@@ -49,7 +49,7 @@ func TestAttachedModelListing(t *testing.T) {
 	}
 	for rule, want := range map[ComputeModelRule]string{
 		ComputeModelRuleFloor:    "Your team allows models in a TEE or on your device",
-		ComputeModelRuleTeeOnly:  "TEE only is on",
+		ComputeModelRuleTier:     "Not private is off",
 		ComputeModelRuleProvider: "Your team doesn't allow Claude Code",
 		ComputeModelRuleAllow:    "Check your allowed models",
 	} {

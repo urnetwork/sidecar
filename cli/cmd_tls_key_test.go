@@ -1,7 +1,7 @@
 // ur tls key rotate: a yes on the terminal reaches the daemon's method with what the person said of the old key, a no
 // reaches nothing, a device that serves no certificate hears of no old one, and the method is a confirmed one that only a target hosting Sidecars has.
 
-package main
+package cli
 
 import (
 	"context"

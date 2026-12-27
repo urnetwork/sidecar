@@ -1,6 +1,6 @@
 // The person's schedule review and filing, with the same terms and
 // kind 29 approval as T18. Keep the sheet on the controlling terminal.
-package main
+package cli
 
 import (
 	"cmp"
@@ -156,6 +156,7 @@ func runUrProgramSchedule(ctx context.Context, cli *urCli, options docopt.Opts) 
 			}
 			if pending == (sidecar.Id{}) {
 				pending = *result.ApprovalId
+				cli.waitedOn = append(cli.waitedOn, pending)
 				fmt.Fprintf(cli.stderr, "Waiting for approval %s on your devices.\n", pending)
 			}
 		default:

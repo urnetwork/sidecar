@@ -1,6 +1,6 @@
 // What a daemon that started on a full disk opens by itself once there is room.
 
-package main
+package cli
 
 import (
 	"context"

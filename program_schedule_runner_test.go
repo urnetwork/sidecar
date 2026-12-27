@@ -120,7 +120,7 @@ func TestProgramScheduleRunnerPersonalClaim(t *testing.T) {
 	if err != nil || history.heads[recordIdOf(done.body.GetScheduleId())] != done || !history.running(claim, claim.writer, recordIdOf(claim.body.GetLastRunId())) {
 		t.Fatal("the person's Run did not replay", err)
 	}
-	if count, busy, err := history.usage(recordIdOf(done.body.GetProgramId()), time.UnixMilli(302)); err != nil || busy || count != 2 {
+	if count, busy, err := history.usage(recordIdOf(done.body.GetProgramId()), time.UnixMilli(302), nil); err != nil || busy || count != 2 {
 		t.Fatalf("the day counts %d runs, busy %t, %v", count, busy, err)
 	}
 	for name, change := range map[string]func(last, claim, done *programScheduleVersion){
@@ -171,7 +171,7 @@ func TestProgramScheduleRunnerEndsAcrossAnApproval(t *testing.T) {
 		t.Fatal("a run its approval's change found going can't end", err)
 	}
 	program, now := recordIdOf(approved.body.GetProgramId()), time.UnixMilli(203)
-	if count, active, err := history.usage(program, now); err != nil || count != 1 || active {
+	if count, active, err := history.usage(program, now, nil); err != nil || count != 1 || active {
 		t.Fatal("after its end", count, active, err)
 	}
 	for name, change := range map[string]func(approved, done *programScheduleVersion){
@@ -204,7 +204,7 @@ func TestProgramScheduleRunnerEndsAcrossAnApproval(t *testing.T) {
 		if err != nil {
 			t.Fatal(name, err)
 		}
-		if count, active, err := history.usage(recordIdOf(approved.body.GetProgramId()), now); err != nil || count != 1 || active != want {
+		if count, active, err := history.usage(recordIdOf(approved.body.GetProgramId()), now, nil); err != nil || count != 1 || active != want {
 			t.Fatal(name, count, active, err)
 		}
 		runner := recordIdOf(approved.body.GetRunnerSidecarId())

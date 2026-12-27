@@ -154,21 +154,23 @@ var scrubGenericRules = []*redactRule{
 
 // Values that are never a secret: placeholders and templates, documented examples, markers and stand-ins
 // (§37.5's never row).
-var scrubNeverPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`\$\{[^}]*\}`),
-	regexp.MustCompile(`\{\{[^}]*\}\}`),
-	regexp.MustCompile(`^<[^<>]+>$`),
-	regexp.MustCompile(`^\$[A-Za-z_][A-Za-z0-9_]*$`),
-	regexp.MustCompile(`(?i)example`),
-	regexp.MustCompile(`(?i)placeholder`),
-	regexp.MustCompile(`(?i)changeme`),
-	regexp.MustCompile(`(?i)^your[-_ ]`),
-	regexp.MustCompile(`(?i)[-_]here$`),
-	regexp.MustCompile(`(?i)x{5,}`),
-	regexp.MustCompile(`\*{3,}`),
-	regexp.MustCompile(`\[REDACTED:`),
-	regexp.MustCompile(`⟦`),
-}
+var scrubNeverPatterns = sync.OnceValue(func() []*regexp.Regexp {
+	return []*regexp.Regexp{
+		regexp.MustCompile(`\$\{[^}]*\}`),
+		regexp.MustCompile(`\{\{[^}]*\}\}`),
+		regexp.MustCompile(`^<[^<>]+>$`),
+		regexp.MustCompile(`^\$[A-Za-z_][A-Za-z0-9_]*$`),
+		regexp.MustCompile(`(?i)example`),
+		regexp.MustCompile(`(?i)placeholder`),
+		regexp.MustCompile(`(?i)changeme`),
+		regexp.MustCompile(`(?i)^your[-_ ]`),
+		regexp.MustCompile(`(?i)[-_]here$`),
+		regexp.MustCompile(`(?i)x{5,}`),
+		regexp.MustCompile(`\*{3,}`),
+		regexp.MustCompile(`\[REDACTED:`),
+		regexp.MustCompile(`⟦`),
+	}
+})
 
 // The user part immediately before a connection string's password.
 var scrubUrlPasswordPrefix = sync.OnceValue(func() *regexp.Regexp {
@@ -186,7 +188,7 @@ func scrubNeverCandidate(class ScrubClass, value []byte) bool {
 	if class != ScrubClassVendor && class != ScrubClassGeneric {
 		return false
 	}
-	for _, pattern := range scrubNeverPatterns {
+	for _, pattern := range scrubNeverPatterns() {
 		if pattern.Match(value) {
 			return true
 		}

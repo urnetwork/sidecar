@@ -47,6 +47,7 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "calendar list", usage: "--from <time> --to <time>", tool: CalendarToolList},
 		{name: "web-search", usage: "<query>... [--objective <text>] [--mode <mode>]", tool: WebSearchToolName},
 		{name: "git", usage: "<subcommand> [arguments]", tool: HarnessToolGit},
+		{name: "jj", usage: "<subcommand> [arguments]", tool: HarnessToolJj},
 		{name: "threads", usage: "[--where <place>]", tool: "threads_list"},
 		{name: "models show", usage: "<name>", tool: inferModelsListToolName},
 		{name: "models", usage: "[--filter <provider|local|tee>]", tool: inferModelsListToolName},
@@ -151,7 +152,7 @@ func harnessUrRefusal(words []string) error {
 		name += " " + words[1]
 	}
 	switch words[0] {
-	case "approve", "approvals", "secrets", "redact", "redactions", "connect", "install", "setup", "doctor":
+	case "approve", "approvals", "secrets", "redact", "redactions", "connect", "provider-key", "install", "setup", "doctor":
 		return errors.New("Only the person can run that command.")
 	case "bash":
 		return errors.New("Use the bash tool in an enclave.")
@@ -161,7 +162,8 @@ func harnessUrRefusal(words []string) error {
 		return errors.New("Use the web_fetch tool.")
 	}
 	switch name {
-	case "models set", "program share":
+	case "models set", "program share", "settings confirm", "agents revoke",
+		"agents team", "agents ask", "agents asked", "agents answer", "agents answers", "agents use", "agents share", "agents end":
 		return errors.New("Only the person can run that command.")
 	case "agents send", "agents broadcast", "agents prompt", "agents launch":
 		return fmt.Errorf("Use the agent_%s tool.", words[1])
@@ -195,7 +197,7 @@ func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, wo
 	}
 	fields := map[string]any{}
 	switch {
-	case self.name == "git" || self.name == "rg" || self.name == "grep" && schema.properties["args"] != nil:
+	case self.name == "git" || self.name == "jj" || self.name == "rg" || self.name == "grep" && schema.properties["args"] != nil:
 		if len(words) == 0 {
 			return nil, invalid
 		}

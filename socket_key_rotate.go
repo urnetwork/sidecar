@@ -8,10 +8,14 @@
 //	         member device's removal and a compromise at once, any other holder's end batched, a covered agent's reap
 //	         and an unpaired device's none. Where the config repo's own shrink (holders_shrunk_at) is newer than
 //	         everything the rows explain, it is a batched one itself, so no departure is missed
+//	made     a head with no socket/key, a network's from before BootstrapNetwork made one with the first head, gets one
+//	         from the next head a config writer saves
 //	rotate   a due rotation rides whichever head a config writer saves next, and the first head past the overlap clears
 //	         the previous key (ConfigWriter.plan). The device that made the removal saves one for it at once
 //	         (Sidecar.saveBridgeBlockAfter), as for the bridge block
-//	watch    every config writer's device that is on saves a head for a rotation that is still due (socket_key_watch.go)
+//	who      only a device whose member may change the access policy does any of it, since the file is among the policy's
+//	         (config_base_changes.go): an IT admin's writer, which folds the log, leaves it to theirs
+//	watch    every such device that is on saves a head for a rotation that is still due (socket_key_watch.go)
 //
 // Peers learn a key from a config head they verified and by no other way: nothing here sends one, and a device with only
 // the previous key finds listeners under it until the overlap ends and then reads the head that holds the new one.
@@ -194,6 +198,28 @@ func (self *ConfigClient) socketKeyRotation(state *ConfigState, head *ConfigHead
 		}
 	}
 	return rotation, nil
+}
+
+// next, which sidecarId's writer is about to save on state at now, with the K_sock it owes: a first one where it holds
+// none, another where the rotation is due, and next itself otherwise, or where sidecarId's member may not change the
+// policy's files. self is what state asks of next's file, nil where that isn't known. settles says that next's file
+// stands, so a head saved for anything else clears its previous key once the overlap is over (settle).
+func (self *socketKeyRotation) step(state *ConfigState, sidecarId Id, next *ConfigHead, now time.Time) (head *ConfigHead, settles bool, err error) {
+	switch {
+	case !configBaseMayChange(state, sidecarId, configPolicySigns):
+		return next, false, nil
+	case !next.HasFile(ConfigHeadSocketKeyPath):
+		// no policy of a network without the file names an application's socket, so no rule changes. Two writers making one
+		// at once leave one: a head is saved over the version it was read at, and the other's retry reads the first one's
+		head, err = socketKeyWithFile(next, NewSocketKeyFile())
+		return head, false, err
+	case self == nil:
+		return next, false, nil
+	case self.verdict.Due:
+		head, err = self.rotate(next, state.n, now)
+		return head, false, err
+	}
+	return next, true, nil
 }
 
 // head with K_sock rotated at the log position n, for a head saved at now.

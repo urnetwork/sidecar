@@ -105,15 +105,15 @@ func templateEvalCauses(err error) string {
 // as it was fenced for it.
 func TestProgramTemplateEvalWriters(t *testing.T) {
 	ctx, agents, _, world, _ := newTemplateEvalAgentTest(t, ApprovalStatusApproved,
-		harnessTextCall("Run make.\n"), harnessTextCall("```\nUse make to build.\n```"), harnessTextCall("Run make all, then the tests."))
+		harnessTextCall("Run make.\n"), harnessTextCall("```\nUse make to build.\n```"), harnessTextCall("Run make all, then the tests.\n\n=== commands ===\nmake all\n\n  make test\n"))
 	text, err := agents.Reword(ctx, "AGENTS.md", "Run make.\n", nil)
 	if err != nil || text != "Use make to build.\n" {
 		t.Fatalf("the rule in other words is %q: %v", text, err)
 	}
 	evidence := HarnessUntrustedText("as-written trajectory", "$ make")
-	draft, err := agents.Draft(ctx, harnessTestModel, "how the agents work", "Run make.\n", evidence)
-	if err != nil || draft != "Run make all, then the tests.\n" {
-		t.Fatalf("the draft is %q: %v", draft, err)
+	draft, err := agents.Draft(ctx, &ProgramEvalDraftAsk{Model: harnessTestModel, Scope: "how the agents work", Instructions: "Improve how the agents work.", Rule: "Run make.\n", Evidence: evidence})
+	if err != nil || draft.Text != "Run make all, then the tests.\n" || !slices.Equal(draft.Commands, []string{"make all", "make test"}) {
+		t.Fatalf("the draft is %+v: %v", draft, err)
 	}
 	requests := world.router.made()
 	if len(requests) != 3 {
@@ -127,7 +127,7 @@ func TestProgramTemplateEvalWriters(t *testing.T) {
 	if first := strings.Join(templateAgentTexts(requests[0]), "\n"); !strings.Contains(first, HarnessUntrustedText("AGENTS.md", "Run make.\n")) || strings.Contains(first, "The template's own words.") {
 		t.Errorf("the writer reads %q", first)
 	}
-	if last := strings.Join(templateAgentTexts(requests[2]), "\n"); !strings.Contains(last, evidence) || !strings.Contains(last, HarnessUntrustedText("the rule", "Run make.\n")) || strings.Contains(last, "Use make to build.") {
+	if last := strings.Join(templateAgentTexts(requests[2]), "\n"); !strings.Contains(last, evidence) || !strings.Contains(last, "Improve how the agents work.") || !strings.Contains(last, HarnessUntrustedText("the rule", "Run make.\n")) || strings.Contains(last, "Use make to build.") {
 		t.Errorf("the drafter reads %q", last)
 	}
 	if agents.Spent() != 3000 {

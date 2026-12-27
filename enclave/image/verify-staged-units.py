@@ -30,6 +30,7 @@ LOCAL_SOCKETS = {
 }
 
 BASE_UNITS = frozenset("""
+    -.slice system.slice emergency.target run-lock.mount kmod-static-nodes.service
     default.target basic.target cryptsetup.target cryptsetup-pre.target integritysetup.target
     local-fs.target local-fs-pre.target multi-user.target paths.target remote-fs.target
     remote-fs-pre.target slices.target sockets.target swap.target sysinit.target timers.target
@@ -39,7 +40,7 @@ BASE_UNITS = frozenset("""
     dev-hugepages.mount dev-mqueue.mount proc-sys-fs-binfmt_misc.mount
     proc-sys-fs-binfmt_misc.automount sys-kernel-config.mount sys-kernel-debug.mount
     sys-kernel-tracing.mount tmp.mount
-    systemd-journald.service systemd-journald-flush.service systemd-journal-catalog-update.service
+    systemd-journald.service systemd-journal-flush.service systemd-journal-catalog-update.service
     systemd-udevd.service systemd-udev-trigger.service systemd-udev-load-credentials.service
     systemd-udev-settle.service systemd-remount-fs.service systemd-modules-load.service
     systemd-sysctl.service systemd-tmpfiles-setup.service systemd-tmpfiles-setup-dev.service

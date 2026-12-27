@@ -28,6 +28,12 @@
 // of what it printed: what crashed it is that run's failure, as it would have crashed the run here. A run no child took,
 // since none could start, runs here. Nothing is rerun (R-TEST-9).
 //
+// A child that ends with an error once its runs are answered fails the report too, by an error that names those runs and
+// carries what it printed: the race detector lets a process finish and tells of a data race in its output and its exit
+// status alone. A child the parent killed, which it does only when its own context ends, fails nothing by its end. The
+// parent goes by what it did, not by the exit status. A child prints a line naming each run as it begins, so what it
+// prints of a race stands under the run that raced.
+//
 // Each result keeps its run's place: a report lists seeds, failures, lost writes and replays in the order the runs were
 // made, whichever child finished first, so it reads the same however the children were scheduled.
 //
@@ -39,6 +45,7 @@
 package fault
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -49,6 +56,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -61,8 +69,10 @@ type RuleProcessSettings struct {
 	// How many child processes of this test binary the runs take at once, each holding one Net at a time. One or
 	// fewer runs every run in this process.
 	Count int
-	// How much of a child's output, from its end, the failure of a run it ended during carries.
+	// How much of a child's output, from its end, a failure by that child's end carries.
 	OutputTailByteCount int
+	// How much it carries where the child printed a data race, from the run that raced first on.
+	OutputRaceByteCount int
 }
 
 // Half the host's CPUs: a run keeps about one busy, and make check runs other packages beside this one.
@@ -70,6 +80,7 @@ func DefaultRuleProcessSettings() *RuleProcessSettings {
 	return &RuleProcessSettings{
 		Count:               max(1, runtime.NumCPU()/2),
 		OutputTailByteCount: 16 * 1024,
+		OutputRaceByteCount: 32 * 1024,
 	}
 }
 
@@ -165,6 +176,11 @@ func (self *ruleRun) id(scheduleId string) string {
 		scheduleId = lostWriteId(scheduleId, *self.Lost)
 	}
 	return scheduleId
+}
+
+// The run as a failure names it.
+func (self *ruleRun) name(scheduleId string) string {
+	return fmt.Sprintf("%s seed %d", self.id(scheduleId), self.Seed)
 }
 
 // What one run left, and how long it took in real time.
@@ -273,13 +289,13 @@ func ruleChildCount(settings *RuleSettings, name *ruleChildName) int {
 }
 
 // Sends runs to up to count children rebuilding name's builder, whose schedules run as scheduleId, and returns each
-// run's outcome in runs' order, nil for a run no child took, which the caller runs itself, and how many children
-// started.
-func runInChildren(ctx context.Context, name *ruleChildName, scheduleId string, runs []*ruleRun, count int, settings *RuleProcessSettings) ([]*ruleOutcome, int) {
+// run's outcome in runs' order, nil for a run no child took, which the caller runs itself, how many children started,
+// and an error for each that ended with one outside a run.
+func runInChildren(ctx context.Context, name *ruleChildName, scheduleId string, runs []*ruleRun, count int, settings *RuleProcessSettings) ([]*ruleOutcome, int, []error) {
 	outcomes := make([]*ruleOutcome, len(runs))
 	executable, err := os.Executable()
 	if err != nil {
-		return outcomes, 0
+		return outcomes, 0, nil
 	}
 	queue := make(chan int, len(runs))
 	for index := range runs {
@@ -288,17 +304,18 @@ func runInChildren(ctx context.Context, name *ruleChildName, scheduleId string, 
 	close(queue)
 	started := atomic.Int64{}
 	waitGroup := sync.WaitGroup{}
-	for range min(count, len(runs)) {
+	endErrs := make([]error, min(count, len(runs)))
+	for index := range endErrs {
 		waitGroup.Go(func() {
 			child := &ruleChild{executable: executable, name: name, scheduleId: scheduleId, runs: runs, outcomes: outcomes, settings: settings}
 			if child.start(ctx) {
 				started.Add(1)
-				child.serve(queue)
+				endErrs[index] = child.serve(queue)
 			}
 		})
 	}
 	waitGroup.Wait()
-	return outcomes, int(started.Load())
+	return outcomes, int(started.Load()), slices.DeleteFunc(endErrs, func(err error) bool { return err == nil })
 }
 
 // One child process and the runs it answers. Each run's outcome is written by the one child that took the run off the
@@ -316,14 +333,25 @@ type ruleChild struct {
 	encoder *json.Encoder
 	decoder *json.Decoder
 	results *os.File
-	output  *tailBuffer
+	output  *ruleChildOutput
+	// the runs it has answered, as failures name them
+	answered []string
+	// this process killed it, its context over
+	killed atomic.Bool
 }
 
 // Starts the child and sends it its builder's name. false when it could not start, and then nothing of it is left.
 func (self *ruleChild) start(ctx context.Context) bool {
 	self.command = exec.CommandContext(ctx, self.executable, "-test.run=^"+ruleChildEntry+"$", "-test.count=1", "-test.timeout=0")
 	self.command.Env = append(os.Environ(), ruleChildEnvironment+"=1")
-	self.output = newTailBuffer(self.settings.OutputTailByteCount)
+	self.command.Cancel = func() error {
+		err := self.command.Process.Kill()
+		if err == nil {
+			self.killed.Store(true)
+		}
+		return err
+	}
+	self.output = &ruleChildOutput{tailByteCount: self.settings.OutputTailByteCount, raceByteCount: self.settings.OutputRaceByteCount}
 	self.command.Stdout = self.output
 	self.command.Stderr = self.output
 	results, resultsWriter, err := os.Pipe()
@@ -355,15 +383,15 @@ func (self *ruleChild) start(ctx context.Context) bool {
 	return true
 }
 
-// Takes runs off queue one at a time until it is empty or the child ends, then ends the child.
-func (self *ruleChild) serve(queue <-chan int) {
+// Takes runs off queue one at a time until it is empty or the child ends, then ends the child. The error is of its end
+// outside a run, nil for none; one that ended under a run is that run's failure.
+func (self *ruleChild) serve(queue <-chan int) error {
 	for index := range queue {
 		run := *self.runs[index]
 		run.Index = index
 		if err := self.encoder.Encode(&run); err != nil {
 			// the child never had the run, so it is left for the caller, which runs it itself
-			self.end()
-			return
+			return self.endErr(self.end(), true)
 		}
 		childResult := &ruleChildResult{}
 		if err := self.decoder.Decode(childResult); err != nil || childResult.Index != index {
@@ -377,11 +405,24 @@ func (self *ruleChild) serve(queue <-chan int) {
 				},
 				childEnded: true,
 			}
-			return
+			return nil
 		}
 		self.outcomes[index] = &ruleOutcome{result: childResult.result(), took: childResult.Took}
+		self.answered = append(self.answered, run.name(self.scheduleId))
 	}
-	self.end()
+	return self.endErr(self.end(), false)
+}
+
+// The failure that the child's end is, waitErr its wait's error, nil for none: see the file header. early says it had
+// ended before this process was done with it, which it never does by itself.
+func (self *ruleChild) endErr(waitErr error, early bool) error {
+	if self.killed.Load() || waitErr == nil && !early {
+		return nil
+	}
+	return fmt.Errorf(
+		"%s: a child process ended (%v) outside a run, having answered %d, %s, and its output was:\n%s",
+		self.scheduleId, waitErr, len(self.answered), strings.Join(self.answered, ", "), self.output,
+	)
 }
 
 // Closes the child's stdin, between runs, which ends it, and waits for it.
@@ -447,6 +488,7 @@ func serveRuleChild(ctx context.Context, input io.Reader, output io.Writer, exit
 	}()
 	encoder := json.NewEncoder(output)
 	for run := range runs {
+		fmt.Fprintf(os.Stderr, "%s%s\n", ruleChildRunText, run.name(header.ScheduleId))
 		started := time.Now()
 		result := run.run(ctx, header.ScheduleId, builder, twinOf, settings)
 		took := time.Since(started)
@@ -459,36 +501,57 @@ func serveRuleChild(ctx context.Context, input io.Reader, output io.Writer, exit
 	return nil
 }
 
-// The last limit bytes written to it. Safe for concurrent use.
-type tailBuffer struct {
-	limit int
+// What the line a child prints as a run begins starts with, before the run's name.
+const ruleChildRunText = "rule child runs "
+
+// What the race detector prints of each data race.
+const ruleChildRaceText = "WARNING: DATA RACE"
+
+// What a child printed: its last tailByteCount bytes, or, once it printed a data race, what it printed from the line of
+// the run that raced on, at most raceByteCount bytes. Safe for concurrent use.
+type ruleChildOutput struct {
+	tailByteCount int
+	raceByteCount int
 
 	stateLock sync.Mutex
 	data      []byte
-	// bytes dropped from the front
-	dropped int
+	raced     bool
+	// the bytes left out in front of data and after it
+	beforeByteCount int
+	afterByteCount  int
 }
 
-func newTailBuffer(limit int) *tailBuffer {
-	return &tailBuffer{limit: max(0, limit)}
-}
-
-func (self *tailBuffer) Write(data []byte) (int, error) {
+func (self *ruleChildOutput) Write(data []byte) (int, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.data = append(self.data, data...)
-	if over := len(self.data) - self.limit; 0 < over {
-		self.data = append(self.data[:0], self.data[over:]...)
-		self.dropped += over
+	leftOut := 0
+	if !self.raced {
+		if at := bytes.Index(self.data, []byte(ruleChildRaceText)); 0 <= at {
+			self.raced = true
+			leftOut = max(0, bytes.LastIndex(self.data[:at], []byte(ruleChildRunText)))
+		} else {
+			leftOut = max(0, len(self.data)-self.tailByteCount)
+		}
+	}
+	self.data = append(self.data[:0], self.data[leftOut:]...)
+	self.beforeByteCount += leftOut
+	if over := len(self.data) - self.raceByteCount; self.raced && 0 < over {
+		self.data = self.data[:self.raceByteCount]
+		self.afterByteCount += over
 	}
 	return len(data), nil
 }
 
-func (self *tailBuffer) String() string {
+func (self *ruleChildOutput) String() string {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if 0 < self.dropped {
-		return fmt.Sprintf("[%d bytes before]\n%s", self.dropped, self.data)
+	text := string(self.data)
+	if 0 < self.beforeByteCount {
+		text = fmt.Sprintf("[%d bytes before]\n%s", self.beforeByteCount, text)
 	}
-	return string(self.data)
+	if 0 < self.afterByteCount {
+		text = fmt.Sprintf("%s\n[%d bytes after]", text, self.afterByteCount)
+	}
+	return text
 }

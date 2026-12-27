@@ -31,6 +31,7 @@ func RegisterSmtpQuotaScripts(redis *FakeRedis) {
 	redis.RegisterScript(smtpedgeservice.SmtpQuotaReserveScript.Name, smtpQuotaReserveTwin)
 	redis.RegisterScript(smtpedgeservice.SmtpQuotaDebitScript.Name, smtpQuotaDebitTwin)
 	redis.RegisterScript(smtpedgeservice.SmtpQuotaCloseScript.Name, smtpQuotaCloseTwin)
+	redis.RegisterScript(smtpedgeservice.SmtpQuotaProofScript.Name, smtpQuotaProofTwin)
 	redis.RegisterScript(smtpedgeservice.SmtpQuotaHaltScript.Name, smtpQuotaHaltTwin)
 	redis.RegisterScript(smtpedgeservice.SmtpHourCountScript.Name, smtpHourCountTwin)
 	redis.RegisterScript(smtpedgeservice.SmtpHourUncountScript.Name, smtpHourUncountTwin)
@@ -158,10 +159,10 @@ func smtpQuotaReserveTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, error
 	}
 	recipients := args[2]
 	if over(args[6], recipients) {
-		return smtpTwinReply(int64(3), int64(0), day, "recipients_per_message", ""), nil
+		return smtpTwinReply(int64(3), int64(0), day, "recipients_per_message", strconv.FormatInt(recipients, 10)), nil
 	}
 	if over(args[7], args[3]) {
-		return smtpTwinReply(int64(3), int64(0), day, "message_bytes", ""), nil
+		return smtpTwinReply(int64(3), int64(0), day, "message_bytes", strconv.FormatInt(args[3], 10)), nil
 	}
 	fieldValues, err := call.HashGetAll(key)
 	if err != nil {
@@ -187,7 +188,7 @@ func smtpQuotaReserveTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, error
 		}
 	}
 	if over(args[11], members+1) {
-		return smtpTwinReply(int64(3), int64(0), day, "concurrent_connections", ""), nil
+		return smtpTwinReply(int64(3), int64(0), day, "concurrent_connections", strconv.FormatInt(members, 10)), nil
 	}
 	untilTomorrow := (day+1)*86400000 - now
 	connections, err := smtpTwinHashNumber(call, key, fmt.Sprintf("c:%d", day))
@@ -195,21 +196,21 @@ func smtpQuotaReserveTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, error
 		return nil, err
 	}
 	if over(args[4], connections+reservedConnections+1) {
-		return smtpTwinReply(int64(3), untilTomorrow, day, "connections_per_day", ""), nil
+		return smtpTwinReply(int64(3), untilTomorrow, day, "connections_per_day", strconv.FormatInt(connections+reservedConnections, 10)), nil
 	}
 	debitedRecipients, err := smtpTwinHashNumber(call, key, fmt.Sprintf("r:%d", day))
 	if err != nil {
 		return nil, err
 	}
 	if over(args[5], debitedRecipients+reservedRecipients+recipients) {
-		return smtpTwinReply(int64(3), untilTomorrow, day, "recipients_per_day", ""), nil
+		return smtpTwinReply(int64(3), untilTomorrow, day, "recipients_per_day", strconv.FormatInt(debitedRecipients+reservedRecipients, 10)), nil
 	}
 	bytes, err := smtpTwinHashNumber(call, key, fmt.Sprintf("b:%d", day))
 	if err != nil {
 		return nil, err
 	}
 	if args[8] != -1 && args[8] <= bytes {
-		return smtpTwinReply(int64(3), untilTomorrow, day, "bytes_per_day", ""), nil
+		return smtpTwinReply(int64(3), untilTomorrow, day, "bytes_per_day", strconv.FormatInt(bytes, 10)), nil
 	}
 	burstField := ""
 	if burst := args[9]; burst != -1 {
@@ -225,7 +226,7 @@ func smtpQuotaReserveTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, error
 			return nil, err
 		}
 		if burst < used+1 {
-			return smtpTwinReply(int64(3), (index+1)*window-now, day, "burst", ""), nil
+			return smtpTwinReply(int64(3), (index+1)*window-now, day, "burst", strconv.FormatInt(used, 10)), nil
 		}
 		if _, err := smtpTwinHashAdd(call, key, burstField, 1); err != nil {
 			return nil, err
@@ -328,6 +329,45 @@ func smtpQuotaCloseTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, error) 
 		}
 	}
 	return RedisIntegerReply(1), nil
+}
+
+// smtpedgeservice.SmtpQuotaProofScript.
+func smtpQuotaProofTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, error) {
+	if len(call.Keys) != 1 || len(call.Args) != 4 {
+		return nil, errSmtpTwinArguments
+	}
+	key := call.Keys[0]
+	now := call.Now().UnixMilli()
+	field := "v:" + call.Args[0]
+	bytes, err := smtpTwinArg(call, 1)
+	if err != nil {
+		return nil, err
+	}
+	limit, err := smtpTwinArg(call, 2)
+	if err != nil {
+		return nil, err
+	}
+	keyTtl, err := smtpTwinArg(call, 3)
+	if err != nil {
+		return nil, err
+	}
+	used, err := smtpTwinHashNumber(call, key, field)
+	if err != nil {
+		return nil, err
+	}
+	if limit != -1 && limit < used+bytes {
+		return smtpTwinReply(int64(3), (now/86400000+1)*86400000-now), nil
+	}
+	if _, err := smtpTwinHashAdd(call, key, field, bytes); err != nil {
+		return nil, err
+	}
+	if err := call.HashExpire(key, []string{field}, time.Duration(keyTtl)*time.Millisecond); err != nil {
+		return nil, err
+	}
+	if _, err := call.Expire(key, time.Duration(keyTtl)*time.Millisecond); err != nil {
+		return nil, err
+	}
+	return smtpTwinReply(int64(1), int64(0)), nil
 }
 
 // smtpedgeservice.SmtpQuotaHaltScript.

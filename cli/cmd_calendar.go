@@ -26,7 +26,7 @@
 // check to a caller with a harness process among its ancestors, so an agent's shell can neither save, remove nor
 // redirect a link. Every string the daemon answers reaches the terminal through HarnessSanitizeLine.
 
-package main
+package cli
 
 import (
 	"context"
@@ -47,7 +47,7 @@ const urCalendarUsage = "  ur calendar [--from=<date>] [--to=<date>] [--calendar
 	"  ur calendar link ls [--json] [--network=<net>]\n" +
 	"  ur calendar link rm <label> [--network=<net>]\n" +
 	"  ur calendar link default <label> [--network=<net>]\n" +
-	"  ur calendar reconcile <approval-id> <index> (--applied | --send) [--network=<net>]"
+	"  ur calendar reconcile <approval-id> <event> (--applied | --send) [--network=<net>]"
 
 var (
 	// A daemon that answers the OAuth forms unbuilt: one older than MAILCAL-M13-12.
@@ -124,6 +124,8 @@ func urCalendarRefusalFix(code string) string {
 		return "the provider refused the user name or app password"
 	case string(sidecar.CalendarCodeAddressRefused):
 		return "the address is not an https calendar URL or host URnetwork's network reaches"
+	case string(sidecar.CalendarCodePrivateName):
+		return "the address is a private name of your network, and this device's way into the network does not stand now"
 	}
 	if text := sidecar.CalendarErrorText(sidecar.CalendarErrorCode(code)); text != "" {
 		return text

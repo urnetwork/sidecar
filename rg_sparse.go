@@ -128,7 +128,7 @@ func (self *rgSparseFile) look() {
 	if self.held = repository.objects.Local(self.oid); self.held {
 		return
 	}
-	if locator, err := repository.promisorTable().read(self.oid); err == nil && locator != nil {
+	if locator, err := repository.promises.read(self.oid); err == nil && locator != nil {
 		self.byteCount = locator.Size
 	}
 }

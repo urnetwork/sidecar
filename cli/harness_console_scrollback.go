@@ -1,6 +1,6 @@
 // Projects a finite Console transcript and tracks its reading position across layouts.
 
-package main
+package cli
 
 import (
 	"sort"

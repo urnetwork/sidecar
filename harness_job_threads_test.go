@@ -94,7 +94,7 @@ func TestHarnessJobResultAfterTheDeadlineStop(t *testing.T) {
 // sibling still holds its reference. The last release runs it exactly once.
 func TestHarnessJobSharedWorkspaceLastRelease(t *testing.T) {
 	calls := 0
-	owner := &harnessWorkspaceRef{owners: 1, finish: func() error { calls++; return nil }}
+	owner := &harnessWorkspaceRef{owners: 1, finish: func(harnessCloseOutcome) error { calls++; return nil }}
 	reader, err := owner.acquire()
 	if err != nil {
 		t.Fatal(err)

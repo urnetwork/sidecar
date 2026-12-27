@@ -16,11 +16,15 @@
 //     (D-MAIL-7, D-DNS-11);
 //   - receive: a sign-up message through the router to the burner, and one to another local part at its label, each
 //     250 once deposited; the owner's ingest takes both, and OneTimeCodes gives the message's code;
-//   - burn: Burn asks no approval and calls api not at all (owner decision 32); the receiver, its mailcfg read again as
-//     a hint of the change has it, answers 550 5.1.1 for the label at RCPT, any local part alike, with the zone's
-//     serial and rows as before, and the vault entry and the burner read burned;
-//   - never: the label and the burner's address reach no store a server holds in the clear, which the capture's
-//     scan reads (I-13), nor the router's log.
+//   - burn: Burn asks no approval (owner decision 32) and publishes the label's null MX, one write that leaves two rows at
+//     the label, the null MX and the copy that every owner below * holds (owner decision 714), so an edge answers MX 0 .
+//     at the label, * for its other types, and * at any other label, whichever devices are on (BOUNCE-1); the
+//     receiver, its mailcfg read again as a hint of the change has it, answers 550 5.1.1 for the label at RCPT, any
+//     local part alike, and the vault entry and the burner read burned;
+//   - never: the burner's address reaches no store a server holds in the clear, which the capture's scan reads (I-13),
+//     nor the router's log, nor does its label, but in DNS's rows once it burned (dns-1). A scan before the burn shows
+//     that no store holds the label by then, and one after it that the stores the tier names (S10Settings.BurnedStores)
+//     do, each of them, so the first one looked where it had to.
 //
 // The replying half, a first selector keeping <blabel>'s MX and A and a last restoring the wildcard-only state, is
 // MAIL-M9-06's, with M9's sending.
@@ -29,6 +33,7 @@ package mailworld
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -59,6 +64,92 @@ type S10Settings struct {
 	// Serves the network's zone on the run's Net: nil for S10FakeZone, T2's. T3 gives a harness on server's store
 	// with the network's rows written through model.
 	Zone func(ctx context.Context, t testing.TB, run *sidecartest.ScenarioRun, networkId sidecar.Id) (*S10Zone, error)
+	// POST /mail/burned's server half over that zone, for the device that burns: nil for S10FakeBurned, T2's. It
+	// answers once every edge serves the result.
+	Burned func(ctx context.Context, t testing.TB, run *sidecartest.ScenarioRun, zone *S10Zone, networkId sidecar.Id, device *sidecartest.AdmissionDevice) (S10Burned, error)
+	// The Postgres items of the run's capture that hold a burned label, dns-1's: each must once the label burned, and
+	// none may before. None on T2, whose capture reads no Postgres.
+	BurnedStores []string
+	// How long the router's Redis keeps key yet: nil where the tier's Redis doesn't say, T2's.
+	RedisTtl func(ctx context.Context, key string) (time.Duration, error)
+}
+
+// mx-1's bound on how long the fleet's daily key k stays in Redis (§2.8; D-OPS-16).
+const s10FleetKeyMaxTtl = 25 * time.Hour
+
+// mx-1's row in Redis: the fleet's daily key k, raw at {vhk}mx:<yyyymmdd>, for a day of the run's own clock.
+type s10FleetKey struct {
+	clock     sidecar.Clock
+	startTime time.Time
+	// the names a scan passed it under
+	keys map[string]bool
+}
+
+// Whether finding is k where mx-1 keeps it, and nothing else. Kept to one goroutine: the flow's scans and the runner's
+// come one after another.
+func (self *s10FleetKey) allowed(finding *sidecartest.PrivacyFinding) bool {
+	key, isRedis := strings.CutPrefix(finding.Source, "redis ")
+	dayText, isDaily := strings.CutPrefix(key, "{vhk}mx:")
+	if finding.NeedleKind != "secret" || finding.Form != "raw" || finding.View != "" || !isRedis || !isDaily {
+		return false
+	}
+	const utcDay = 24 * time.Hour
+	day, err := time.Parse("20060102", dayText)
+	if err != nil || day.Before(self.startTime.UTC().Truncate(utcDay)) || day.After(self.clock.Now().UTC().Truncate(utcDay)) {
+		return false
+	}
+	self.keys[key] = true
+	return true
+}
+
+// Whether a scan saw k, and each name it saw is gone from Redis within mx-1's bound, where the tier says.
+func (self *s10FleetKey) check(ctx context.Context, settings *S10Settings) error {
+	if len(self.keys) == 0 {
+		return errors.New("no scan read the fleet's daily key in Redis")
+	}
+	if settings.RedisTtl == nil {
+		return nil
+	}
+	for key := range self.keys {
+		if ttl, err := settings.RedisTtl(ctx, key); err != nil {
+			return fmt.Errorf("the expiry of %s: %w", key, err)
+		} else if ttl <= 0 || s10FleetKeyMaxTtl < ttl {
+			return fmt.Errorf("%s stays for %s, past its %s", key, ttl, s10FleetKeyMaxTtl)
+		}
+	}
+	return nil
+}
+
+// A scan of everything the run's capture reads as it stands, which must find nothing no row declares.
+func s10ScanClean(run *sidecartest.ScenarioRun) error {
+	texts := []string{}
+	for _, finding := range run.Net.Capture().Scan() {
+		texts = append(texts, finding.String())
+	}
+	if len(texts) != 0 {
+		return fmt.Errorf("the scan found %s", strings.Join(texts, "; "))
+	}
+	return nil
+}
+
+// Has DNS refuse mail at the labels, and answers those it does (MailBinding.PublishBurned).
+type S10Burned func(ctx context.Context, labels []string) ([]string, error)
+
+// T2's (S10Settings.Burned): the labels' null MX and the copies it plans, as server's write plans them, in the
+// harness's store.
+func S10FakeBurned(ctx context.Context, t testing.TB, run *sidecartest.ScenarioRun, zone *S10Zone, networkId sidecar.Id, device *sidecartest.AdmissionDevice) (S10Burned, error) {
+	harness := zone.Harness
+	return func(ctx context.Context, labels []string) ([]string, error) {
+		rows := []dnsservice.DnsRecordSet{}
+		for _, label := range labels {
+			rows = append(rows, dnsservice.DnsRecordSet{
+				Owner: label + "." + zone.Label + "." + harness.Root(), Type: dns.TypeMX, Ttl: harness.Settings().Ttl.Mx,
+				Kind: dnsservice.DnsRecordKindSystem, Rdata: []string{"0 ."},
+			})
+		}
+		apex := dns.CanonicalName(zone.Label + "." + harness.Root())
+		return labels, s10WriteZone(ctx, harness, networkId, harness.Root(), apex, rows, nil)
+	}, nil
 }
 
 // T2's zone (S10Settings.Zone): a harness on a FakeDnsStore of the Net's, the network at M8Label with §12.7's rows.
@@ -82,11 +173,12 @@ func S10FakeZone(ctx context.Context, t testing.TB, run *sidecartest.ScenarioRun
 // §15.9's word-number label.
 var s10BurnerLabelPattern = regexp.MustCompile(`^[a-z]+-[0-9]{4}$`)
 
-// The zone as one moment of the DNS harness's store and edge show it, for a label: the root's serial, the owners at
-// or under the label's name, and what an edge answers for its MX.
+// The zone as one moment of the DNS harness's store and edge show it, for a label: the root's serial, the rows at or
+// under the label's name, by owner and whole, and what an edge answers for its MX.
 type s10Zone struct {
 	serial     uint64
 	labelRows  []string
+	labelSets  []dnsservice.DnsRecordSet
 	mxRcode    int
 	mxExchange []string
 }
@@ -113,6 +205,7 @@ func s10ZoneOf(ctx context.Context, harness *sidecartest.DnsHarness, networkZone
 		owner := dns.Fqdn(strings.ToLower(row.Owner))
 		if owner == name || strings.HasSuffix(owner, "."+name) {
 			zone.labelRows = append(zone.labelRows, owner)
+			zone.labelSets = append(zone.labelSets, row.Clone())
 		}
 	}
 	query := &dns.Msg{}
@@ -144,6 +237,76 @@ func s10WildcardOnly(zone *s10Zone, serial uint64, mxHost string) error {
 	return nil
 }
 
+// A row as s10NullMx compares it: its owner, type, kind and data.
+func s10RowText(row dnsservice.DnsRecordSet) string {
+	return fmt.Sprintf("%s %d %s %q", dns.CanonicalName(row.Owner), row.Type, row.Kind, row.Rdata)
+}
+
+// Whether zone is a burned receive-only label's at serial: at the label the null MX's row and the one copy row an owner
+// below * holds, which carries no data of its own (§12.7), nothing else there or under it, and an edge answering the
+// null MX (RFC 7505).
+func s10NullMx(zone *s10Zone, serial uint64, name string) error {
+	have := []string{}
+	for _, row := range zone.labelSets {
+		have = append(have, s10RowText(row))
+	}
+	slices.Sort(have)
+	want := []string{
+		s10RowText(dnsservice.DnsRecordSet{Owner: name, Type: dns.TypeMX, Kind: dnsservice.DnsRecordKindSystem, Rdata: []string{"0 ."}}),
+		s10RowText(dnsservice.DnsRecordSet{Owner: name, Type: dnsservice.DnsCopyType, Kind: dnsservice.DnsRecordKindCopy}),
+	}
+	slices.Sort(want)
+	switch {
+	case zone.serial != serial:
+		return fmt.Errorf("the zone stands at serial %d, not %d", zone.serial, serial)
+	case !slices.Equal(have, want):
+		return fmt.Errorf("the rows at or under the label are %v, not its null MX and its copy", have)
+	case zone.mxRcode != dns.RcodeSuccess || !slices.Equal(zone.mxExchange, []string{"0 ."}):
+		return fmt.Errorf("the label's MX answers %s %v, not the null MX", dns.RcodeToString[zone.mxRcode], zone.mxExchange)
+	}
+	return nil
+}
+
+// The TXT an edge answers for name, sorted.
+func s10TextsOf(ctx context.Context, harness *sidecartest.DnsHarness, name string) ([]string, error) {
+	query := &dns.Msg{}
+	query.SetQuestion(dns.Fqdn(name), dns.TypeTXT)
+	reply, err := harness.Query(ctx, harness.Settings().Ns[0], query)
+	if err != nil {
+		return nil, err
+	}
+	if reply.Rcode != dns.RcodeSuccess {
+		return nil, fmt.Errorf("%s TXT answers %s", name, dns.RcodeToString[reply.Rcode])
+	}
+	texts := []string{}
+	for _, record := range reply.Answer {
+		if txt, ok := record.(*dns.TXT); ok {
+			texts = append(texts, strings.Join(txt.Txt, ""))
+		}
+	}
+	slices.Sort(texts)
+	return texts, nil
+}
+
+// Whether an edge answers a burned label's addresses and TXT as it answers a label with no rows: from *, SPF's -all
+// among them, since the burn replaces its MX alone.
+func s10AnswersWildcard(ctx context.Context, harness *sidecartest.DnsHarness, networkZone string, label string) error {
+	for _, answers := range []func(ctx context.Context, harness *sidecartest.DnsHarness, name string) ([]string, error){s10AddressesOf, s10TextsOf} {
+		have, err := answers(ctx, harness, label+"."+networkZone)
+		if err != nil {
+			return err
+		}
+		want, err := answers(ctx, harness, s10WildcardProbeLabel+"."+networkZone)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(have, want) {
+			return fmt.Errorf("the label answers %v, the wildcard %v", have, want)
+		}
+	}
+	return nil
+}
+
 // S10's receive-only half as a scenario (the file header's flow): settings nil is T2's.
 func S10ReceiveOnly(t testing.TB, settings *S10Settings) *sidecartest.Scenario {
 	if settings == nil {
@@ -159,6 +322,13 @@ func s10Run(t testing.TB, settings *S10Settings) func(ctx context.Context, run *
 		otherLocalPart := run.CanaryText("mail local part")
 		subject := run.CanaryText("mail subject")
 		bodyCanary := run.CanaryText("mail body")
+
+		// mx-1 keeps the fleet's daily key k in Redis, which testHookSecret hands the capture, under a day's name alone
+		capture := run.Net.Capture()
+		fleetKey := &s10FleetKey{clock: run.Net.Clock(), startTime: run.Net.Clock().Now(), keys: map[string]bool{}}
+		if err := capture.DeclareWhere("mx-1", "K_mxc_day", sidecartest.PrivacyClassRedis, fleetKey.allowed); err != nil {
+			return err
+		}
 
 		// the network's log on the Net's tier, then its zone, whose label the tier gives: §12.7's wildcard MX and the
 		// mail host, served by every edge
@@ -180,6 +350,14 @@ func s10Run(t testing.TB, settings *S10Settings) func(ctx context.Context, run *
 		harness := served.Harness
 		defer harness.Close()
 		serial := served.Serial
+		newBurned := settings.Burned
+		if newBurned == nil {
+			newBurned = S10FakeBurned
+		}
+		burned, err := newBurned(ctx, t, run, served, admission.NetworkId(), admission.Owner())
+		if err != nil {
+			return err
+		}
 
 		// the world on the run's hosts: evs's and the router's writes recorded as theirs for the stored-state asserts, and
 		// what the world writes in another's stead on the Net's host
@@ -192,6 +370,16 @@ func s10Run(t testing.TB, settings *S10Settings) func(ctx context.Context, run *
 					return run.Net.Host()
 				}
 				return run.Host(service)
+			},
+			PublishBurned: func(ctx context.Context, sidecarId sidecar.Id, labels []string, takenBack bool) (*sidecar.MailBurnedResult, error) {
+				if sidecarId != admission.Owner().SidecarId || takenBack {
+					return nil, fmt.Errorf("a device that burned nothing published %d labels, or took them back", len(labels))
+				}
+				published, err := burned(ctx, labels)
+				if err != nil {
+					return nil, err
+				}
+				return &sidecar.MailBurnedResult{Published: published}, nil
 			},
 		})
 		mxHost := world.Mail.Settings().MxHost()
@@ -209,8 +397,17 @@ func s10Run(t testing.TB, settings *S10Settings) func(ctx context.Context, run *
 			created.Info == nil || created.Info.Replying || created.EntryId == (sidecar.Id{}) {
 			return fmt.Errorf("create: the burner %+v", created)
 		}
-		run.Net.Capture().Forbid("a burner's label", []byte(created.Label))
-		run.Net.Capture().Forbid("a burner's address", []byte(created.Address))
+		capture.Forbid("a burner's label", []byte(created.Label))
+		capture.Forbid("a burner's address", []byte(created.Address))
+		// a dns edge is sent the label in a lookup, a sender's and this flow's own zone reads, and answers it with no query
+		// kept (dns-2; §15.9), so the label passes in the queries this flow sends its one edge and in no other item: not
+		// the edges' records, nor the upstream resolver's queries
+		ownQueries := sidecartest.DefaultDnsHarnessSettings().Name + " " + harness.Settings().Ns[0] + " over tcp"
+		if err := capture.DeclareWhere("dns-2", "a burner's label", sidecartest.PrivacyClassDnsEdgeQuery, func(finding *sidecartest.PrivacyFinding) bool {
+			return finding.Source == ownQueries && finding.Form == "raw" && finding.View == ""
+		}); err != nil {
+			return err
+		}
 		zone, err := s10ZoneOf(ctx, harness, world.Zone(), created.Label)
 		if err != nil {
 			return err
@@ -251,7 +448,14 @@ func s10Run(t testing.TB, settings *S10Settings) func(ctx context.Context, run *
 			return fmt.Errorf("the burner's vault entry %+v: %v", entries, err)
 		}
 
-		// burn: local, with no approval and no call to api (owner decision 32), and the label refused at RCPT from then on
+		// a live burner's label and address stand in no store a server holds, DNS's rows and journal among them, with its
+		// mail taken and read
+		if err := s10ScanClean(run); err != nil {
+			return fmt.Errorf("before the burn: %w", err)
+		}
+
+		// burn: with no approval (owner decision 32) and no other call to api than its null MX's, and the label refused
+		// at RCPT from then on
 		callsBefore := world.Api.Calls()
 		actionsBefore := world.Gate.ActionCount()
 		if err := world.OwnerMail.Burn(ctx, created.Address); err != nil {
@@ -262,6 +466,20 @@ func s10Run(t testing.TB, settings *S10Settings) func(ctx context.Context, run *
 		}
 		if actions := world.Gate.ActionCount(); actions != actionsBefore {
 			return fmt.Errorf("a burn reached the gate: %d actions after %d", actions, actionsBefore)
+		}
+		// from the burn on, and no sooner, the label is a row of DNS's (dns-1): in the stores the tier names, as its text
+		burnedStores := map[string]bool{}
+		if 0 < len(settings.BurnedStores) {
+			if err := capture.DeclareWhere("dns-1", "a burner's label", sidecartest.PrivacyClassPostgres, func(finding *sidecartest.PrivacyFinding) bool {
+				if !slices.Contains(settings.BurnedStores, finding.Source) || finding.Form != "raw" ||
+					finding.View != "" && finding.View != "quoted-printable" {
+					return false
+				}
+				burnedStores[finding.Source] = true
+				return true
+			}); err != nil {
+				return err
+			}
 		}
 		world.SyncReceiver()
 		for _, recipient := range []string{created.Address, other} {
@@ -274,8 +492,18 @@ func s10Run(t testing.TB, settings *S10Settings) func(ctx context.Context, run *
 		if err != nil {
 			return err
 		}
-		if err := s10WildcardOnly(zone, serial, mxHost); err != nil {
+		if err := s10NullMx(zone, serial+1, created.Label+"."+world.Zone()); err != nil {
 			return fmt.Errorf("a burn: %w", err)
+		}
+		if err := s10AnswersWildcard(ctx, harness, world.Zone(), created.Label); err != nil {
+			return fmt.Errorf("a burned label's other types: %w", err)
+		}
+		probe, err := s10ZoneOf(ctx, harness, world.Zone(), s10WildcardProbeLabel)
+		if err != nil {
+			return err
+		}
+		if err := s10WildcardOnly(probe, serial+1, mxHost); err != nil {
+			return fmt.Errorf("another label after a burn: %w", err)
 		}
 		entries, err = world.OwnerMail.VaultEntries(ctx)
 		if err != nil || len(entries) != 1 || entries[0].GetState() != protocol.VaultEntryState_VAULT_ENTRY_BURNED {
@@ -291,24 +519,21 @@ func s10Run(t testing.TB, settings *S10Settings) func(ctx context.Context, run *
 		}
 
 		// the capture reads the router's and the session's logs and the host's metrics beside the stores, none of which
-		// may hold the label or an address (I-13); mx-1 keeps the fleet's daily key k in Redis at {vhk}mx:<yyyymmdd>,
-		// which testHookSecret hands the capture
-		capture := run.Net.Capture()
-		if err := capture.Declare("mx-1", "K_mxc_day", sidecartest.PrivacyClassRedis); err != nil {
-			return err
-		}
-		// a dns edge is sent the label in an MX lookup, a sender's and this flow's own zone reads, and answers it from
-		// the wildcard with no query kept (dns-2; §15.9), so the label passes in the queries an edge was sent and in
-		// no other class, the edges' records and the upstream resolver's queries included
-		if err := capture.Declare("dns-2", "a burner's label", sidecartest.PrivacyClassDnsEdgeQuery); err != nil {
-			return err
-		}
+		// may hold the label or an address (I-13)
 		for _, line := range world.Mail.LogLines() {
 			capture.AddItem(&sidecartest.PrivacyItem{Class: sidecartest.PrivacyClassLog, Name: "mail log", Body: []byte(line)})
 		}
 		for _, line := range run.Net.Fakes().Metrics.Dump() {
 			capture.AddItem(&sidecartest.PrivacyItem{Class: sidecartest.PrivacyClassMetric, Name: "metric", Body: []byte(line)})
 		}
-		return nil
+		if err := s10ScanClean(run); err != nil {
+			return fmt.Errorf("after the burn: %w", err)
+		}
+		for _, name := range settings.BurnedStores {
+			if !burnedStores[name] {
+				return fmt.Errorf("the scan read no burned label in %s, so it says nothing of the time before the burn", name)
+			}
+		}
+		return fleetKey.check(ctx, settings)
 	}
 }

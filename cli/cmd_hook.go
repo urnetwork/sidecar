@@ -11,6 +11,9 @@
 // hook says on stderr that the event is lost. After `ur update` it is the new release's hook that calls the old daemon,
 // until that restarts: the daemon takes the event all the same, and hands it no task (daemon_hello.go).
 //
+// On an ephemeral machine it names, at a session's start, the network the machine is in, for the person to see
+// (mcp.HookEphemeralNetworkNotice).
+//
 // Claude Code and Codex may print a verified save summary on UserPromptSubmit, one admitted task reply, or at
 // SessionStart the open threads of the session's folder as added context.
 // For Grok Build's beforeMCPExecution it prints permission ask for ur's outward tools from the catalog built
@@ -29,7 +32,7 @@
 // --tui is on the commands of Grok Build's TUI's own file, which the daemon takes a TUI's events from alone, where that
 // file is under the GROK_HOME the hook runs with (mcp's hook_grok_tui.go).
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -111,6 +114,8 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			}
 			if answer := mcp.HookAnswerFor(event); answer != nil {
 				cli.stdout.Write(append(answer, '\n'))
+			} else if notice := urHookNetworkNotice(cli, event); notice != nil {
+				cli.stdout.Write(append(notice, '\n'))
 			} else if !event.Unknown && !event.Drifted && event.SessionId != "" &&
 				(event.Kind == mcp.HookEventStop || event.Kind == mcp.HookEventUserPrompt || event.Kind == mcp.HookEventPermissionRequest || mcp.HookTakesContext(event)) {
 				taskEvent = event
@@ -206,6 +211,22 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 	}
 	return nil
+}
+
+// The line that names an ephemeral machine's network at a session's start (mcp.HookEphemeralNetworkNotice), nil for none.
+func urHookNetworkNotice(cli *urCli, event *mcp.HookEvent) []byte {
+	if event.Kind != mcp.HookEventSessionStart || cli.stateDirectory == nil {
+		return nil
+	}
+	stateDirectory, err := cli.stateDirectory(cli.instance)
+	if err != nil {
+		return nil
+	}
+	network, ok := sidecar.DaemonEphemeralNetworkOf(stateDirectory)
+	if !ok {
+		return nil
+	}
+	return mcp.HookEphemeralNetworkNotice(event, network)
 }
 
 // The note of a hook's event that reaches no daemon (mcp's hook_note.go). It is written beside the call and never waited

@@ -67,6 +67,7 @@ var gkmMatrixAllowed = map[string][]gkmMatrixClass{
 	"POST /gkm/groups/{group_id}/recovery-wraps/{g}/{c8}": {gkmClassRead, gkmClassWrite, gkmClassAdmin},
 	"POST /gkm/groups/{group_id}/ladder":                  {gkmClassAdmin},
 	"GET /gkm/repos/{repo_id}/drop-key":                   {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly, gkmClassDeposit},
+	"GET /gkm/repos/{repo_id}/holder":                     {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
 	"GET /gkm/recovery/{member_id}/wraps":                 {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly, gkmClassRecovery, gkmClassParked},
 	"POST /gkm/recovery/{member_id}/wraps":                {gkmClassRead, gkmClassWrite, gkmClassAdmin},
 	"DELETE /gkm/recovery/{member_id}/wraps":              {gkmClassRead, gkmClassWrite, gkmClassAdmin},

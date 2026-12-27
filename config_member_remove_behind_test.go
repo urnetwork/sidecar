@@ -28,20 +28,20 @@ func TestMemberRemovalOfOneThisLogLacksReadsItsEndFirst(t *testing.T) {
 		t.Fatal("the device was told of the member")
 	}
 	world.publish()
-	plan, err := admin.PlanMemberRemoval(ctx, member)
+	plan, err := admin.PlanMemberRevokeWithKeys(ctx, member)
 	if err != nil || !slices.Equal(plan.DeviceIds, []Id{first.sidecarId}) || len(plan.Inboxes) != 1 || plan.Inboxes[0].RepoId != groupId {
 		t.Fatalf("a member admitted since: %+v, %v", plan, err)
 	}
-	if _, err := admin.PlanMemberRemoval(ctx, testConfigId("nobody")); !errors.Is(err, ErrMemberPlanNoMember) {
+	if _, err := admin.PlanMemberRevokeWithKeys(ctx, testConfigId("nobody")); !errors.Is(err, ErrMemberPlanNoMember) {
 		t.Errorf("one the log does not hold: %v", err)
 	}
-	if _, err := admin.SignMemberRevoke(ctx, testConfigId("nobody"), SidecarActConfirmed, nil); !errors.Is(err, ErrMemberPlanNoMember) {
+	if _, err := admin.SignMemberRevoke(ctx, testConfigId("nobody"), "", SidecarActConfirmed, nil); !errors.Is(err, ErrMemberPlanNoMember) {
 		t.Errorf("one the log does not hold, signed: %v", err)
 	}
 
 	held := func(why string) {
 		for _, loses := range []bool{false, true} {
-			_, err := admin.RemoveMember(ctx, &MemberRemoveArgs{MemberId: testConfigId("nobody"), Origin: SidecarActConfirmed, LoseInboxes: loses})
+			_, err := admin.SignMemberRevokeWith(ctx, &MemberRemoveArgs{MemberId: testConfigId("nobody"), Origin: SidecarActConfirmed, LoseInboxes: loses})
 			if !errors.Is(err, ErrMemberPlanBehind) || errors.Is(err, ErrMemberPlanNoMember) {
 				t.Errorf("%s, inboxes lost %v: %v", why, loses, err)
 			}
@@ -57,7 +57,7 @@ func TestMemberRemovalOfOneThisLogLacksReadsItsEndFirst(t *testing.T) {
 	last := swapLast([]byte{0xff})
 	held("a log that can't be read")
 	swapLast(last)
-	if _, err := admin.PlanMemberRemoval(ctx, testConfigId("nobody")); !errors.Is(err, ErrMemberPlanNoMember) {
+	if _, err := admin.PlanMemberRevokeWithKeys(ctx, testConfigId("nobody")); !errors.Is(err, ErrMemberPlanNoMember) {
 		t.Errorf("the log read again: %v", err)
 	}
 	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: client.State().Pin().GetVersion() + 1})

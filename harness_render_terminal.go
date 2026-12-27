@@ -256,6 +256,9 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 				}
 			}
 		}
+		if notStored := event.NotesNotStored(); notStored != nil {
+			self.noteWithLock(prefix, notStored.Text())
+		}
 		var status, detail string
 		if event.Decode("check", &status) {
 			event.Decode("checkDetail", &detail)
@@ -308,6 +311,10 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		var cut HarnessPlanCut
 		if event.Decode("cut", &cut) {
 			self.noteWithLock(prefix, cut.Line())
+		}
+	case HarnessEventProviderOnce:
+		if name := event.fields.str("provider"); name != "" {
+			self.noteWithLock(prefix, HarnessSanitizeLine(name)+" · once. Your model settings didn't change.")
 		}
 	case HarnessEventFirstPass:
 		var first HarnessPassResult
@@ -440,6 +447,14 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventAgentExited:
 		self.noteWithLock(prefix, fmt.Sprintf("↳ %s exited: %s", harnessTerminalString(event, "name"),
 			harnessTerminalString(event, "stopReason")))
+	case HarnessEventSessionLeft:
+		moved := false
+		event.Decode("moved", &moved)
+		if moved {
+			self.noteWithLock(prefix, "this session went on on another device")
+		} else {
+			self.noteWithLock(prefix, "another device takes this session")
+		}
 	case HarnessEventAttachStatus:
 		self.noteWithLock(prefix, fmt.Sprintf("⇄ %s: %s (%s)", harnessTerminalString(event, "state"),
 			harnessTerminalString(event, "harness"), harnessTerminalString(event, "mode")))
@@ -934,6 +949,10 @@ func (self *HarnessTerminalRenderer) uiRequestWithLock(ctx context.Context, pref
 			}
 			self.writeLine(prefix + line)
 		}
+		if message := HarnessSanitizeLine(request.Message); message != "" {
+			// why it is asked, and that a call may have been paid already: read before an option is taken
+			self.writeLine(prefix + "  " + message)
+		}
 		for i, option := range request.Options {
 			self.writeLine(prefix + fmt.Sprintf("  %d. %s", i+1, HarnessSanitizeLine(option)))
 		}
@@ -998,7 +1017,8 @@ func (self *HarnessTerminalRenderer) uiResponseWithLock(prefix string, event *Ha
 	switch {
 	case acknowledged:
 		self.noteWithLock(prefix, "  (acknowledged)")
-	case cancelled:
+	case cancelled || len(event.FieldNames()) == 1:
+		// also of another device's agent, where the answer isn't told
 		self.noteWithLock(prefix, "  (the dialog closed)")
 	default:
 		self.noteWithLock(prefix, "  (answered)")

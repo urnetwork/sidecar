@@ -3,6 +3,8 @@
 package sidecar
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"errors"
 	"testing"
 
@@ -143,6 +145,35 @@ func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
 	moving := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVING, "m1", 0)
 	moved := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", protocol.EvsStoreMode_EVS_STORE_NETWORK)
 	arriving := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_ARRIVING, "m2", 0)
+	begun := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", protocol.EvsStoreMode_EVS_STORE_NETWORK)
+	begun.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN
+	done := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", protocol.EvsStoreMode_EVS_STORE_NETWORK)
+	done.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE
+	// a hidden copy that is given up, under the migration that brought it
+	givenUp := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m2", protocol.EvsStoreMode_EVS_STORE_ISLAND)
+	givenUp.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN
+	givenUpWhole := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m2", protocol.EvsStoreMode_EVS_STORE_ISLAND)
+	whole := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, "m2", 0)
+	bound := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, "m2", 0)
+	bound.MigrationGroupForms = bytes.Repeat([]byte{4}, GkmWholeFormsInventoryByteCount)
+	bound.MovedGkmFloor = 3
+	bound.MigrationWitnessRevision = 1
+	bound.MigrationWitnessUpdate = bytes.Repeat([]byte{5}, EvsWholeWitnessUpdateByteCount)
+	floorKept := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m2", protocol.EvsStoreMode_EVS_STORE_ISLAND)
+	floorKept.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN
+	floorKept.MovedGkmFloor = 3
+	// a merge's hidden copy, and the next one, which follows only the one given up before it
+	merged := func(migrationId Id) *protocol.EvsRepoObject {
+		object := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, "m2", 0)
+		object.MigrationId, object.MigrationSourceGenesis = migrationId.Bytes(), bytes.Repeat([]byte{6}, sha256.Size)
+		return object
+	}
+	givenUpId := evsTestId("m2")
+	givenUpDone := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m2", protocol.EvsStoreMode_EVS_STORE_ISLAND)
+	givenUpDone.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE
+	givenUpGenesis := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m2", protocol.EvsStoreMode_EVS_STORE_ISLAND)
+	givenUpGenesis.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN
+	givenUpGenesis.MigrationSourceGenesis = bytes.Repeat([]byte{6}, sha256.Size)
 	wholeArriving := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, "m1", 0)
 	registering := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, "m1", 0)
 	registering.MigrationGroupForms, registering.MigrationWitnessRevision = make([]byte, GkmWholeFormsInventoryByteCount), 1
@@ -153,6 +184,26 @@ func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
 		prior, next *protocol.EvsRepoObject
 		ok          bool
 	}{
+		{prior: arriving, next: givenUp, ok: true},
+		{prior: whole, next: givenUp, ok: true},
+		{prior: bound, next: givenUp, ok: true},
+		{prior: merged(givenUpId), next: givenUp, ok: true},
+		{prior: merged(givenUpId), next: givenUpWhole},
+		{prior: merged(givenUpId), next: givenUpGenesis},
+		{prior: merged(evsTestId("m3")), next: givenUp},
+		{prior: givenUpDone, next: merged(NextHostedMergeArrivalId(givenUpId)), ok: true},
+		{prior: givenUp, next: merged(NextHostedMergeArrivalId(givenUpId))},
+		{prior: givenUpDone, next: merged(givenUpId)},
+		{prior: givenUpDone, next: merged(evsTestId("m3"))},
+		{prior: givenUpDone, next: merged(NextHostedMergeArrivalId(NextHostedMergeArrivalId(givenUpId)))},
+		{prior: active, next: merged(givenUpId)},
+		{prior: arriving, next: givenUpWhole},
+		{prior: arriving, next: begun},
+		{prior: bound, next: floorKept},
+		{prior: active, next: givenUp},
+		{prior: done, next: whole, ok: true},
+		{prior: moved, next: whole},
+		{prior: begun, next: whole},
 		{prior: active, next: moving, ok: true},
 		{prior: moving, next: active, ok: true},
 		{prior: moving, next: moved, ok: true},
@@ -169,10 +220,18 @@ func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
 		{prior: moving, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_ACTIVE, "m1", 0)},
 		{prior: moved, next: evsTestRepoObject(protocol.EvsRepoState_EVS_REPO_SHREDDING, "deletion")},
 		{prior: moved, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m1", protocol.EvsStoreMode_EVS_STORE_ISLAND)},
-		// a whole arrival is given back by its own migration alone, naming the store that keeps the repo
-		{prior: wholeArriving, next: moved, ok: true},
+		// the frees' beginning and end, and no arrival between them
+		{prior: moved, next: begun, ok: true},
+		{prior: begun, next: done, ok: true},
+		{prior: done, next: begun, ok: true},
+		{prior: begun, next: moved},
+		{prior: begun, next: arriving},
+		{prior: done, next: arriving, ok: true},
+		// a whole arrival is given back by its own migration alone, naming the store that keeps the repo, its frees begun
+		{prior: wholeArriving, next: begun, ok: true},
+		{prior: wholeArriving, next: moved},
 		// what a registration that was cut off has still to write goes with the copy, and holds up every other end
-		{prior: registering, next: moved, ok: true},
+		{prior: registering, next: begun, ok: true},
 		{prior: registering, next: sealed},
 		{prior: sealed, next: moved},
 		{prior: wholeArriving, next: evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_MOVED, "m3", protocol.EvsStoreMode_EVS_STORE_ISLAND)},
@@ -185,7 +244,7 @@ func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
 			t.Errorf("case %d, %s to %s: %v", i, c.prior.GetState(), c.next.GetState(), err)
 		}
 	}
-	for _, object := range []*protocol.EvsRepoObject{moving, moved, arriving} {
+	for _, object := range []*protocol.EvsRepoObject{moving, moved, arriving, begun, done} {
 		objectBytes, err := MarshalEvsRepoObject(object)
 		if err != nil {
 			t.Fatalf("%s: %v", object.GetState(), err)
@@ -198,5 +257,10 @@ func TestEvsRepoMigrationTransitionsTakeOnlyTheirEdges(t *testing.T) {
 	short.MigrationId = short.MigrationId[:8]
 	if _, err := MarshalEvsRepoObject(short); !errors.Is(err, ErrEvsRepoInvalid) {
 		t.Fatalf("a migration id of 8 bytes: %v", err)
+	}
+	freed := evsTestMigrationObject(protocol.EvsRepoState_EVS_REPO_ARRIVING, "m2", 0)
+	freed.MovedFrees = protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE
+	if _, err := MarshalEvsRepoObject(freed); !errors.Is(err, ErrEvsRepoInvalid) {
+		t.Fatalf("an arrival with frees: %v", err)
 	}
 }

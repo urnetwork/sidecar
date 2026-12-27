@@ -13,6 +13,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -30,8 +31,13 @@ type revokeTestAuthority struct {
 	signatures map[Id]int
 	keys       map[Id][]*bridge.KeyRow
 	entryTimes map[uint64]time.Time
+	// the statement each entry carries, or the proposal it completed
+	statements map[uint64][]byte
 	// the types that need more than one counted signer, beside SidecarRevokes of a target with signatures > 1
 	proposalTypes map[bridge.SignedType]bool
+	// the merge entries, and the kind of each repo that stands
+	merges    []ConfigHostedMerge
+	repoKinds map[Id]protocol.RepoKind
 
 	// Created by a cloud snapshot and closed before these facts change, under stateLock.
 	cloudSnapshotInvalidated chan struct{}
@@ -40,6 +46,8 @@ type revokeTestAuthority struct {
 var (
 	_ SidecarRevokeAuthority   = (*revokeTestAuthority)(nil)
 	_ SidecarProposalAuthority = (*revokeTestAuthority)(nil)
+	_ SidecarAuthorityEntries  = (*revokeTestAuthority)(nil)
+	_ SidecarAuthorityMerges   = (*revokeTestAuthority)(nil)
 )
 
 func newRevokeTestAuthority(base *testActAuthority) *revokeTestAuthority {
@@ -51,8 +59,23 @@ func newRevokeTestAuthority(base *testActAuthority) *revokeTestAuthority {
 		signatures:       map[Id]int{},
 		keys:             map[Id][]*bridge.KeyRow{},
 		entryTimes:       map[uint64]time.Time{},
+		statements:       map[uint64][]byte{},
 		proposalTypes:    map[bridge.SignedType]bool{},
+		repoKinds:        map[Id]protocol.RepoKind{},
 	}
+}
+
+func (self *revokeTestAuthority) HostedStoreMerges() []ConfigHostedMerge {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.merges)
+}
+
+func (self *revokeTestAuthority) RepoStands(repoId Id) (protocol.RepoKind, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kind, stands := self.repoKinds[repoId]
+	return kind, stands
 }
 
 func (self *revokeTestAuthority) Admission(sidecarId Id) *AclSidecar {
@@ -140,6 +163,12 @@ func (self *revokeTestAuthority) EntryTime(n uint64) (time.Time, bool) {
 	defer self.stateLock.Unlock()
 	entryTime, ok := self.entryTimes[n]
 	return entryTime, ok
+}
+
+func (self *revokeTestAuthority) EntryCarries(n uint64, statementId []byte) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return statementId != nil && bytes.Equal(self.statements[n], statementId)
 }
 
 func (self *revokeTestAuthority) ProposalRequired(statement *SidecarStatement) bool {
@@ -288,7 +317,9 @@ func TestDevicesListsThisMembersSidecars(t *testing.T) {
 	world.admit(parkedId, world.memberId, 9)
 	world.editRow(parkedId, func(row *bridge.SidecarRow) { row.ParkedAt = 30 })
 	world.admit(revokedId, world.memberId, 10)
-	world.editRow(revokedId, func(row *bridge.SidecarRow) { row.RevokedAt = 31 })
+	world.editRow(revokedId, func(row *bridge.SidecarRow) {
+		row.RevokedAt, row.RevokeReason = 31, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST
+	})
 	world.admit(suspendedId, world.memberId, 11)
 	world.authority.edit(func() { world.authority.suspended[suspendedId] = true })
 	world.admit(workerId, world.memberId, 12)
@@ -297,6 +328,12 @@ func TestDevicesListsThisMembersSidecars(t *testing.T) {
 	})
 	world.admit(burnerId, world.memberId, 13)
 	world.authority.edit(func() { world.authority.sidecars[burnerId].Ephemeral = true })
+	// each has the member's consent but the other live one, so what keeps the rest from answering approvals is their own
+	world.authority.edit(func() {
+		for _, sidecarId := range []Id{parkedId, revokedId, suspendedId, workerId, burnerId} {
+			world.authority.consents[[2]Id{sidecarId, world.memberId}] = true
+		}
+	})
 	// another member's device and a tagged agent this member sponsors are no devices of its
 	world.admit(NewId(), NewId(), 14)
 	agentId := NewId()
@@ -321,6 +358,23 @@ func TestDevicesListsThisMembersSidecars(t *testing.T) {
 		}
 		if device.ReadOnly != (device.SidecarId == workerId) || device.Ephemeral != (device.SidecarId == burnerId) {
 			t.Errorf("device %s flags: %+v", device.SidecarId, device)
+		}
+		if device.CanApprove != (device.SidecarId == world.selfId) {
+			t.Errorf("device %s answers approvals: %+v", device.SidecarId, device)
+		}
+		if (device.RevokeReason == DeviceRevokeLost) != (device.SidecarId == revokedId) || device.SidecarId != revokedId && device.RevokeReason != "" {
+			t.Errorf("why device %s was revoked: %+v", device.SidecarId, device)
+		}
+	}
+	for reason, expected := range map[bridge.SidecarRevokeReason]string{
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED:     "removed",
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE:  "compromise",
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED:    "unpaired",
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REAPED:      "reaped",
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNSPECIFIED: "",
+	} {
+		if name := memberDeviceRevokeReason(&bridge.SidecarRow{RevokedAt: 3, RevokeReason: reason}); name != expected {
+			t.Errorf("%v is %q", reason, name)
 		}
 	}
 

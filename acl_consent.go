@@ -307,7 +307,7 @@ func (self *AclState) ApprovalCapable(sidecarId Id) bool {
 // (acl_compute_predicates.go's file comment).
 func (self *AclState) CanApplyTag(signerSidecarId Id, tagId Id) bool {
 	signer := self.sidecarState(signerSidecarId)
-	if !aclConfigSignerAdmission(signer) || signer.revoked || signer.parked || signer.suspended || signer.memberGone {
+	if !aclConfigSignerAdmission(signer) || signer.revoked || signer.parked || self.logSuspended(signer) || signer.memberGone {
 		return false
 	}
 	atomIndex, found := self.atomIndexes[tagId]

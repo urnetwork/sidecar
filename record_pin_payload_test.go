@@ -26,7 +26,7 @@ func testPinPayloadWithLimits(t *testing.T, mode StorageMode, limits recordPaylo
 	writer := streams.world.writerId
 	host := &Sidecar{
 		instance: disk.instance, networkId: disk.networkId, ctx: t.Context(), done: make(chan struct{}),
-		settings: DefaultSidecarSettings(), log: NewNoopLogger(),
+		settings: testDefaultSettings(), log: NewNoopLogger(),
 		identity: &SidecarIdentity{NetworkId: *disk.networkId, SidecarId: writer},
 	}
 	tracker := host.storeTracker()

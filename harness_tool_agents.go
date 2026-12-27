@@ -403,7 +403,7 @@ func harnessAgentPromptCall(ctx context.Context, tool *harnessAgentTool, call *H
 			return nil, err
 		}
 	}
-	origin := HarnessRunOrigin(call.Run().Id(), caller.id, !typed && call.Run().Tainted())
+	origin := HarnessRunOrigin(call.Run().Id(), caller.id, !typed && call.Run().Tainted()).workOf(caller)
 	mode := in.Mode
 	switch mode {
 	case "", harnessAgentPromptModePrompt:

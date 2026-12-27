@@ -18,7 +18,7 @@ import (
 // folders from their own Harness, with or without an app host.
 func TestHarnessWorkspacePublicationClock(t *testing.T) {
 	clock := fixedClock{at: time.Unix(978307200, 0)}
-	harness := &Harness{clock: clock, workspaceParent: t.TempDir(), workspaceCap: 1024, settings: DefaultHarnessSettings()}
+	harness := &Harness{clock: clock, workspaceParent: t.TempDir(), workspaceCap: 1024, settings: DefaultHarnessSettings(), hostSet: make(chan struct{})}
 	for _, host := range []HarnessHost{nil, &harnessTestHost{directory: t.TempDir(), mobile: true}} {
 		harness.SetHost(host)
 		args := harness.workspaceArgs()
@@ -171,8 +171,8 @@ func TestHarnessWorkspaceCapCountsWorktrees(t *testing.T) {
 	}
 }
 
-// A run that is taken up again finds the files it left: where its folder still is, or by its name where an app's folder
-// moved with the app. The names in them are found, and the cap counts them.
+// A run that is taken up again finds the files it left, where its folder still is or where an app's folder moved with the
+// app: its record holds the folder's name alone. The names in them are found, and the cap counts them.
 func TestHarnessWorkspaceOpenedAgain(t *testing.T) {
 	for _, moved := range []bool{false, true} {
 		parent := t.TempDir()
@@ -184,27 +184,30 @@ func TestHarnessWorkspaceOpenedAgain(t *testing.T) {
 		if _, err := left.WriteFile("work/draft.md", []byte(strings.Repeat("d", 700))); err != nil {
 			t.Fatal(err)
 		}
-		if err := left.leave(); err != nil {
+		if err := harness.newWorkspaceRef(left).leave(harnessRunStays); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := left.WriteFile("late.md", []byte("x")); !errors.Is(err, ErrHarnessWorkspaceRemoved) {
 			t.Fatalf("a write after the workspace was left: %v", err)
 		}
-		open := &harnessOpenRun{RunId: NewId(), Workspace: left.keptPath()}
+		open := &harnessOpenRun{RunId: NewId(), Workspace: left.folderName()}
 		if moved {
 			again := t.TempDir()
-			if err := os.Rename(left.HostPath(), filepath.Join(again, filepath.Base(left.HostPath()))); err != nil {
-				t.Fatal(err)
+			for _, name := range []string{left.folderName(), left.folderName() + harnessWorkspaceLockSuffix} {
+				if err := os.Rename(filepath.Join(parent, name), filepath.Join(again, name)); err != nil {
+					t.Fatal(err)
+				}
 			}
 			harness.workspaceParent = again
 		}
-		workspace, kept, err := harness.reopenedWorkspace(t.Context(), open, HarnessProfileLocal)
+		reopened, err := harness.reopenWorkspace(t.Context(), open)
 		if err != nil {
 			t.Fatal(err)
 		}
+		workspace := reopened.ref.workspace
 		t.Cleanup(func() { workspace.Remove() })
-		if !kept || filepath.Dir(workspace.keptPath()) != harness.workspaceParent {
-			t.Fatalf("moved %v: kept %v at %s", moved, kept, workspace.keptPath())
+		if !reopened.taken || reopened.note != harnessWorkspaceStandsNote || workspace.folderName() != left.folderName() || filepath.Dir(workspace.HostPath()) != harness.workspaceParent {
+			t.Fatalf("moved %v: taken %v at %s, %q", moved, reopened.taken, workspace.HostPath(), reopened.note)
 		}
 		if content, _, err := workspace.ReadFile("work/draft.md", 1024); err != nil || len(content) != 700 {
 			t.Fatalf("moved %v: the draft: %d bytes, %v", moved, len(content), err)
@@ -218,68 +221,106 @@ func TestHarnessWorkspaceOpenedAgain(t *testing.T) {
 	}
 }
 
-// One that nothing was written to leaves no folder behind, and its run is taken up in a fresh one.
+// One that nothing was written to leaves no folder behind, and its run is taken up in a fresh one, whose agent hears of no
+// files that are gone. It is so for a child that shared it too.
 func TestHarnessWorkspaceLeftEmptyIsRemoved(t *testing.T) {
-	harness := &Harness{clock: fixedClock{at: time.Unix(978307200, 0)}, log: NewNoopLogger(), workspaceParent: t.TempDir(), workspaceCap: 1024, settings: DefaultHarnessSettings()}
-	left, err := newHarnessWorkspace(harness.workspaceArgs())
-	if err != nil {
+	starts := newTestHarnessStarts(t)
+	starts.first(newHarnessLaunchTestWorld(t, newHarnessScriptedRouter(t), starts.args()))
+	parent := starts.world.agent(t, &HarnessAgentSpec{Name: "lead"}).(*harnessAgent)
+	if _, err := starts.world.harness.launch(t.Context(), parent.id, &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel, Workspace: "shared"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := left.leave(); err != nil {
-		t.Fatal(err)
+	left := parent.workspace.folderName()
+	starts.world.harness.Close()
+	if starts.stands(left) || starts.stands(left+harnessWorkspaceLockSuffix) {
+		t.Fatal("the empty workspace stands")
 	}
-	if _, err := os.Stat(left.HostPath()); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the empty workspace stands: %v", err)
+	harness, reopened, err := starts.next()
+	if err != nil || len(reopened) != 2 {
+		t.Fatalf("reopened %d: %v", len(reopened), err)
 	}
-	workspace, kept, err := harness.reopenedWorkspace(t.Context(), &harnessOpenRun{RunId: NewId(), Workspace: left.keptPath()}, HarnessProfileLocal)
-	if err != nil || kept {
-		t.Fatalf("a run whose folder is gone: kept %v, %v", kept, err)
+	again, _ := harness.agentOf(parent.id)
+	for _, agent := range reopened {
+		agent := agent.(*harnessAgent)
+		if name := agent.workspace.folderName(); name == left || name != again.workspace.folderName() || starts.registered()[agent.run.Id()] != name {
+			t.Errorf("%s goes on in %s, and its record names %q", agent.name, name, starts.registered()[agent.run.Id()])
+		}
+		if agent.workspaceNote != "" {
+			t.Errorf("%s hears of files it never had: %q", agent.name, agent.workspaceNote)
+		}
 	}
-	t.Cleanup(func() { workspace.Remove() })
-	if _, err := workspace.WriteFile("work.md", []byte("x")); err != nil {
+	if _, err := again.workspace.WriteFile("work.md", []byte("x")); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // Only a folder of a workspace's own form is taken up: one under another name, a link, a file, or one that other
-// accounts may write to is left alone, and the run gets a fresh workspace.
+// accounts may open is left alone, and the run gets a fresh workspace.
 func TestHarnessWorkspaceOpenedAgainRefusals(t *testing.T) {
 	parent, elsewhere := t.TempDir(), t.TempDir()
 	harness := &Harness{clock: fixedClock{at: time.Unix(978307200, 0)}, log: NewNoopLogger(), workspaceParent: parent, workspaceCap: 1024, settings: DefaultHarnessSettings()}
-	folder := func(name string, mode os.FileMode) string {
-		path := filepath.Join(parent, name)
-		if err := errors.Join(os.Mkdir(path, 0o700), os.WriteFile(filepath.Join(path, "kept.md"), []byte("kept"), 0o600), os.Chmod(path, mode)); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
-	link := filepath.Join(parent, "ur-harness-11")
-	if err := errors.Join(os.WriteFile(filepath.Join(elsewhere, "kept.md"), []byte("kept"), 0o600), os.Symlink(elsewhere, link)); err != nil {
-		if runtime.GOOS == "windows" {
-			t.Skip("this account makes no links")
-		}
-		t.Fatal(err)
-	}
-	file := filepath.Join(parent, "ur-harness-12")
-	if err := os.WriteFile(file, []byte("kept"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	paths := []string{folder("documents", 0o700), folder("ur-harness-", 0o700), folder("ur-harness-x1", 0o700), link, file, filepath.Join(parent, "ur-harness-13"), parent}
-	if runtime.GOOS != "windows" {
-		paths = append(paths, folder("ur-harness-14", 0o755), folder("ur-harness-15", 0o770))
-	}
-	for _, path := range paths {
-		workspace, kept, err := harness.reopenedWorkspace(t.Context(), &harnessOpenRun{RunId: NewId(), Workspace: path}, HarnessProfileLocal)
+	// a workspace's own folder with its lock file, as a run that is gone left it
+	made := func() string {
+		hostPath, lock, err := makeHarnessFolder(parent, harness.workspaceOwner())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if kept || workspace.HostPath() == path {
+		if err := errors.Join(lock.release(), os.WriteFile(filepath.Join(hostPath, "kept.md"), []byte("kept"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		return hostPath
+	}
+	folder := func(name string) string {
+		path := filepath.Join(parent, name)
+		if err := errors.Join(os.Mkdir(path, 0o700), os.WriteFile(filepath.Join(path, "kept.md"), []byte("kept"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	// something else under a workspace's own name, whose lock file still stands
+	instead := func(put func(path string) error) string {
+		path := made()
+		if err := errors.Join(os.RemoveAll(path), put(path)); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skip("this account makes no links")
+			}
+			t.Fatal(err)
+		}
+		return filepath.Base(path)
+	}
+	if err := os.WriteFile(filepath.Join(elsewhere, "kept.md"), []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := instead(func(path string) error { return os.Symlink(elsewhere, path) })
+	file := instead(func(path string) error { return os.WriteFile(path, []byte("kept"), 0o600) })
+	missing := instead(func(path string) error { return nil })
+	names := []string{folder("documents"), folder("ur-harness-"), folder("ur-harness-x1"), link, file, missing, ".", made()}
+	if runtime.GOOS != "windows" {
+		for _, mode := range []os.FileMode{0o755, 0o770} {
+			path := made()
+			if err := os.Chmod(path, mode); err != nil {
+				t.Fatal(err)
+			}
+			names = append(names, filepath.Base(path))
+		}
+	}
+	for _, name := range names {
+		path := name
+		if !filepath.IsAbs(name) {
+			path = filepath.Join(parent, name)
+		}
+		reopened, err := harness.reopenWorkspace(t.Context(), &harnessOpenRun{RunId: NewId(), Workspace: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		workspace := reopened.ref.workspace
+		if reopened.taken || workspace.HostPath() == path || reopened.note != harnessWorkspaceGoneNote {
 			t.Errorf("%s was taken up", filepath.Base(path))
 		}
 		if err := workspace.Remove(); err != nil {
 			t.Error(err)
 		}
-		if filepath.Base(path) == "ur-harness-13" {
+		if name == missing {
 			continue
 		}
 		if _, err := os.Lstat(path); err != nil {

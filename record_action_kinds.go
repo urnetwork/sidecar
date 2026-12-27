@@ -98,6 +98,9 @@ const (
 // cover (QD-1010; approvalRequestUsesCheck).
 const approvalRequestFieldUses protoreflect.FieldNumber = 18
 
+// ApprovalRequest's earlier act, version 4's (approvalRequestEarlierCheck).
+const approvalRequestFieldEarlier protoreflect.FieldNumber = 19
+
 // Every one of them, which a request of a kind whose row names none may not set, in the order an approver's render
 // shows them: the name first, as what a listen is.
 var approvalRequestDetailFields = []protoreflect.FieldNumber{
@@ -126,6 +129,12 @@ type CanonicalActionKindFields struct {
 	// predecessor_grant_id and publish_generation, 122 and 123 (BR5; QD-1867). An action setting 122 or 123 is version
 	// 7's, which the builder picks where its caller names none.
 	Version7 []protoreflect.FieldNumber
+	// Fields the kind may fill only at version 9: a category's site and the label a rotation replaces, 124 and 125
+	// (§15.9). An action setting one is version 9's, which the builder picks where its caller names none.
+	Version9 []protoreflect.FieldNumber
+	// Fields the kind may fill only at version 10: the agent, the level and the limit of a request for one agent, 126 to
+	// 128. An action setting one is version 10's, which the builder picks where its caller names none.
+	Version10 []protoreflect.FieldNumber
 	// The fields an action bound for a GrantActivate or a gate may carry beside kind, version and scope, which api,
 	// every reader's GrantActivate check and each gate admit and nothing more (QD-064). Empty for a kind no server
 	// path takes, which every server refuses.
@@ -237,14 +246,13 @@ var canonicalActionKindRows = append([]*CanonicalActionKindFields{
 		TemplateBound:    []protoreflect.FieldNumber{canonicalActionFieldRequireDefaultEgress},
 	},
 	{
-		// mail_alias_create(alias, group?) (§15.8). A burner's also names the host of its site, and a rotation's the
-		// mailcfg record of the label it replaces, by repo and path: a use is known by its action's bytes, so without
-		// them one site's address would answer for another site's of the same name, and a rotation for the creation
+		// mail_alias_create(alias, group?) (§15.8), and at version 9 a category's address, the alias its local part, for
+		// a site or after the label a rotation replaces (§15.9), so no approval of one is an approval of the other
 		Kind:     SidecarActionAliasCreate,
 		Required: []protoreflect.FieldNumber{22},
-		Optional: []protoreflect.FieldNumber{5, 14, 15, 36},
-		Versions: []uint32{1},
-		Domains:  []protoreflect.FieldNumber{5},
+		Optional: []protoreflect.FieldNumber{36},
+		Versions: []uint32{1, canonicalActionVersionCategory},
+		Version9: []protoreflect.FieldNumber{canonicalActionFieldCategorySite, canonicalActionFieldFollowsLabel},
 	},
 	{
 		// mail_alias_delete(alias): the alias and its mailcfg record's repo, path and base version (§16.6's evs row)
@@ -299,12 +307,16 @@ var canonicalActionKindRows = append([]*CanonicalActionKindFields{
 	{
 		// directory_request's access request at version 3 (16.11), which approvers know since MCP-M6-01; a
 		// worker's port rides sealed_detail, so its clear fields name no port (QD-740)
-		Kind:     SidecarActionAccessRequest,
-		Required: []protoreflect.FieldNumber{canonicalActionFieldGrantDst, 11},
-		Optional: []protoreflect.FieldNumber{8, 14, 26, 29, canonicalActionFieldSealedDetail},
-		Versions: []uint32{canonicalActionVersionAccessRequest, canonicalActionVersionHarnessGrant},
-		// Only version 8 carries rule_id. Version 3 still excludes it.
-		Server: []protoreflect.FieldNumber{8, canonicalActionFieldGrantDst, 11, 14, 26, 28, 29, canonicalActionFieldSealedDetail},
+		Kind:      SidecarActionAccessRequest,
+		Required:  []protoreflect.FieldNumber{canonicalActionFieldGrantDst, 11},
+		Optional:  []protoreflect.FieldNumber{8, 14, 26, 29, canonicalActionFieldSealedDetail},
+		Versions:  []uint32{canonicalActionVersionAccessRequest, canonicalActionVersionHarnessGrant, canonicalActionVersionAgentRequest},
+		Version10: []protoreflect.FieldNumber{canonicalActionFieldAgentId, canonicalActionFieldAgentLevel, canonicalActionFieldSpendLimitNanoUsd},
+		// Only versions 8 and 10 carry rule_id. Version 3 still excludes it.
+		Server: []protoreflect.FieldNumber{
+			8, canonicalActionFieldGrantDst, 11, 14, 26, 28, 29, canonicalActionFieldSealedDetail,
+			canonicalActionFieldAgentId, canonicalActionFieldAgentLevel, canonicalActionFieldSpendLimitNanoUsd,
+		},
 	},
 	{
 		// run_restore: the run, its preview and, for shell paths, the paths named (16.7)
@@ -337,14 +349,16 @@ func CanonicalActionFields(kind SidecarActionKind) (*CanonicalActionKindFields, 
 
 // Whether an action of this row at version may fill field.
 func (self *CanonicalActionKindFields) allows(field protoreflect.FieldNumber, version uint32) bool {
-	if version == canonicalActionVersionHarnessGrant {
-		return self.Kind == SidecarActionAccessRequest && (field == canonicalActionFieldKind || field == canonicalActionFieldVersion || slices.Contains(canonicalActionGrantFields, field))
+	if canonicalActionAsksForAgents(version) {
+		return self.Kind == SidecarActionAccessRequest && (field == canonicalActionFieldKind || field == canonicalActionFieldVersion ||
+			slices.Contains(canonicalActionGrantFields, field) || (version == canonicalActionVersionAgentRequest && slices.Contains(self.Version10, field)))
 	}
 	return slices.Contains(canonicalActionCommonFields, field) || slices.Contains(self.Required, field) ||
 		slices.Contains(self.Optional, field) || (version == 2 && slices.Contains(self.Version2, field)) ||
 		(version == canonicalActionVersionCompute && slices.Contains(self.Version5, field)) ||
 		(version == canonicalActionVersionTlsSignIn && slices.Contains(self.Version6, field)) ||
-		(version == canonicalActionVersionTlsRefile && slices.Contains(self.Version7, field))
+		(version == canonicalActionVersionTlsRefile && slices.Contains(self.Version7, field)) ||
+		(version == canonicalActionVersionCategory && slices.Contains(self.Version9, field))
 }
 
 // Whether name is a domain in the one form a row's Domains fields take: dot-separated labels of 1 to 63 lowercase

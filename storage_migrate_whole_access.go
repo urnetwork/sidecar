@@ -108,9 +108,14 @@ func openStorageWholeAccess(ctx context.Context, sidecar *Sidecar, source Storag
 	if err := follower.Client().CatchUp(ctx); err != nil {
 		return nil, errors.Join(errStorageMigrateRetryPending, err)
 	}
-	service, state, err := sidecar.storageWholeGkmSource(source)
+	held, state, err := sidecar.storageWholeGkmSource(source)
 	if err != nil {
 		return nil, err
+	}
+	service, ok := held.(*StorageService)
+	if !ok {
+		// only the program that holds the store's log itself can hand it over
+		return nil, ErrStorageStoreUnreachable
 	}
 	if whole.past, err = sidecar.storageWholePast(ctx, service, state); err != nil {
 		return nil, errors.Join(errStorageMigrateRetryPending, err)
@@ -344,7 +349,7 @@ func (self *storageWholeAccess) giveBack(ctx context.Context, cause error) error
 
 // The held log sequences on at the tip it stopped at, and the move closes.
 func (self *storageWholeAccess) sequenceOn(ctx context.Context) error {
-	if err := self.service.ConfigSequencer().ContinueMoved(ctx, self.service.networkId); err != nil {
+	if err := self.service.ContinueLog(ctx); err != nil {
 		return err
 	}
 	return self.sidecar.abandonStoreMove()
@@ -416,7 +421,7 @@ func (self *Sidecar) storageWholePast(ctx context.Context, service *StorageServi
 	if err != nil {
 		return nil, err
 	}
-	if moved != nil && moved.Holder == (Id{}) && moved.From != nil {
+	if moved != nil && moved.HolderId == (Id{}) && moved.From != nil {
 		return moved.From, nil
 	}
 	return self.storageHostedLogPast(ctx, state)

@@ -55,7 +55,13 @@ func (self *Daemon) AddSidecar(networkId Id, sidecar *Sidecar) error {
 		return err
 	}
 	self.networkIdSidecars[networkId] = sidecar
-	self.showHostedBeside(sidecar)
+	self.tellHostedWithLock()
+	if sidecar.instance != nil {
+		if self.removeBusyChecks == nil {
+			self.removeBusyChecks = map[Id]func(){}
+		}
+		self.removeBusyChecks[networkId] = sidecar.instance.addBusyCheck(self.ownBusy)
+	}
 	return nil
 }
 
@@ -64,6 +70,11 @@ func (self *Daemon) RemoveSidecar(networkId Id) *Sidecar {
 	self.stateLock.Lock()
 	sidecar := self.networkIdSidecars[networkId]
 	delete(self.networkIdSidecars, networkId)
+	self.tellHostedWithLock()
+	if remove := self.removeBusyChecks[networkId]; remove != nil {
+		remove()
+		delete(self.removeBusyChecks, networkId)
+	}
 	keeper := self.enclaveKeepers[networkId]
 	delete(self.enclaveKeepers, networkId)
 	if keeper != nil {
@@ -92,6 +103,29 @@ func (self *Daemon) stopEnclaveKeepers() {
 	for _, keeper := range keepers {
 		keeper.detach()
 	}
+}
+
+// Tells the daemon which Sidecar is in no network and waits for the next login; nil once it joined one, or for none. The
+// host owns it. A request is a use of its keychain too, or a daemon that nobody signed in to yet would refuse a login
+// under the idle lock (§5.9).
+func (self *Daemon) SetWaitingSidecar(sidecar *Sidecar) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.waitingSidecar = sidecar
+}
+
+// Every hosted network's Sidecar in network id order, then the one that waits for a login.
+func (self *Daemon) runningSidecars() []*Sidecar {
+	sidecars := []*Sidecar{}
+	for _, network := range self.Sidecars() {
+		sidecars = append(sidecars, network.Sidecar)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.waitingSidecar != nil {
+		sidecars = append(sidecars, self.waitingSidecar)
+	}
+	return sidecars
 }
 
 // Every hosted network, in network id order.

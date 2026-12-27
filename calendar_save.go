@@ -273,9 +273,12 @@ func (self *CalendarLinkSaves) check(ctx context.Context, args *CalendarLinkChec
 	if egress == "" {
 		egress = AclComputeEgressAuto
 	}
-	if err := transport.Admit(nil); err != nil {
+	device, err := transport.Admit(ctx, nil)
+	if err != nil {
 		return nil, err
 	}
+	defer device.end()
+	ctx = device.context(ctx)
 	var pin []byte
 	if args.Pin != "" {
 		if !calendarLinkPinValid(args.Pin) {
@@ -447,7 +450,10 @@ func calendarLinkCheckIcs(ctx context.Context, transport *CalendarTransport, arg
 	if !ok {
 		return nil, fmt.Errorf("%w: an ics address that does not read", ErrCalendarLinkInvalid)
 	}
-	private := egressHolder.overlay != nil && egressHolder.overlay.PrivateName(name)
+	private, err := transport.typedPrivateName(ctx, egressHolder, name)
+	if err != nil {
+		return nil, err
+	}
 	plainHttp := strings.EqualFold(raw.Scheme, calendarLinkHttpScheme)
 	check := &CalendarLinkCheck{
 		Label:     args.Label,
@@ -605,6 +611,7 @@ func (self *CalendarLinkSaves) Save(ctx context.Context, args *CalendarLinkCheck
 // The methods.
 const (
 	DaemonMethodCalendarLinkLs      = "calendar.link.ls"
+	DaemonMethodCalendarLinkMember  = "calendar.link.member"
 	DaemonMethodCalendarLinkCheck   = "calendar.link.check"
 	DaemonMethodCalendarLinkSet     = "calendar.link.set"
 	DaemonMethodCalendarLinkRm      = "calendar.link.rm"
@@ -629,6 +636,12 @@ const (
 // The params every link method takes.
 type DaemonCalendarParams struct {
 	Network string `json:"network,omitempty"`
+}
+
+// calendar.link.member's params: the member the app expects.
+type DaemonCalendarMemberParams struct {
+	Network  string `json:"network,omitempty"`
+	MemberId Id     `json:"member_id"`
 }
 
 // calendar.link.check's and calendar.link.set's params: the link as CalendarLinkCheckArgs takes it, its secret beside.

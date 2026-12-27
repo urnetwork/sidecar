@@ -14,7 +14,7 @@
 // An installed template runs in the enclave its schedule names (§41.7), so its run is always confirmed there too,
 // whether or not --enclave names it. The template's id names its program where the person has one alone.
 
-package main
+package cli
 
 import (
 	"context"

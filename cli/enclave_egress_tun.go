@@ -8,7 +8,8 @@
 //	auto     the gate at auto, then the enclave's window to a public exit (sidecar.EnclaveEgressWindow) opened as the
 //	         tun's destination, without which the gate passes nothing, then the default routes on
 //	exits    the gate at exits, so the bridge routes to the exits its rules name, then the default routes on
-//	direct   as none: what leaves then leaves by the enclave's own interface, which the plan's table opens
+//	direct   as none: what leaves then leaves by the enclave's own interface, which the plan's table opens and the
+//	         kernel forwards the containers' replies from; under every other mode it forwards none from there
 //	order    a mode closes before it opens, so nothing of one mode's rides another's way, and route local traffic is
 //	         off throughout, so a destination that goes leaves default traffic refused rather than on the host's routes
 //	check    a mode is applied only where the tun says it is: the bridge's rules in force carry it, the routes are on or
@@ -18,7 +19,7 @@
 //
 // Safe for concurrent use.
 
-package main
+package cli
 
 import (
 	"context"
@@ -121,12 +122,14 @@ type urEnclaveBridge struct {
 type urEnclaveEgressTun struct {
 	networkId sidecar.Id
 	running   *sidecar.Sidecar
-	// Turns the kernel's forwarding on for the tun's device, which the containers' replies need
-	// (sidecar.EnclaveEgressForwardTun); nil for none.
-	forward func(device string) error
+	// Turns the kernel's forwarding on for the tun's device, which the containers' replies need, and for the host's own
+	// interfaces where direct is true, off there otherwise (sidecar.EnclaveEgressForward); nil for none.
+	forward func(tunInterface string, direct bool) error
 
 	// serializes modes
 	modeLock sync.Mutex
+	// the kernel may forward on the host's own interfaces since direct was last applied, read under modeLock
+	forwardsDirect bool
 
 	stateLock sync.Mutex
 	// the daemon's bridges, nil until they are composed: every mode is then refused
@@ -176,18 +179,45 @@ func (self *urEnclaveEgressTun) SetEgressMode(ctx context.Context, mode sidecar.
 	if err := self.apply(bridges, network, sidecar.EnclaveEgressNone); err != nil {
 		return err
 	}
-	if mode != sidecar.EnclaveEgressAuto && mode != sidecar.EnclaveEgressExits {
+	if self.forwardsDirect {
+		if err := self.setForward(bridges, false); err != nil {
+			return err
+		}
+	}
+	switch mode {
+	case sidecar.EnclaveEgressNone:
 		return nil
+	case sidecar.EnclaveEgressAuto, sidecar.EnclaveEgressExits, sidecar.EnclaveEgressDirect:
+	default:
+		return fmt.Errorf("%w: mode %q", sidecar.ErrEnclaveEgressNotApplied, mode)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if self.forward != nil {
-		if err := self.forward(bridges.tunStatus().Device); err != nil {
-			return err
-		}
+	if err := self.setForward(bridges, mode == sidecar.EnclaveEgressDirect); err != nil {
+		return err
+	}
+	if mode == sidecar.EnclaveEgressDirect {
+		return nil
 	}
 	return self.apply(bridges, network, mode)
+}
+
+// Has the kernel forward for the tun's device, and for the host's own interfaces with direct alone. Under modeLock.
+func (self *urEnclaveEgressTun) setForward(bridges *urBridgeDaemon, direct bool) error {
+	if self.forward == nil {
+		return nil
+	}
+	status := bridges.tunStatus()
+	if status == nil {
+		return fmt.Errorf("%w: ur tun went down", sidecar.ErrEnclaveEgressNotApplied)
+	}
+	self.forwardsDirect = self.forwardsDirect || direct
+	if err := self.forward(status.Device, direct); err != nil {
+		return err
+	}
+	self.forwardsDirect = direct
+	return nil
 }
 
 // Moves the gate, the destination and the choices to mode, one of none, auto and exits, and holds the tun to it.

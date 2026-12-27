@@ -384,3 +384,23 @@ func TestMemberPageSupportLogPrunesASingleSegmentPastANewByteCap(t *testing.T) {
 		t.Fatal("the reopened ring kept a sealed segment above its byte cap")
 	}
 }
+
+// A page's own support client makes its bundle from the page's ring, as the message being written would carry it. What
+// the page hands to its host and components stays a writer.
+func TestMemberPageSupportClientReadsThePageRing(t *testing.T) {
+	log := NewMemberPageSupportLog(nil, newSupportLogTestClock())
+	t.Cleanup(log.Close)
+	sidecar := newTestSidecar(t)
+	sidecar.settings.SupportLog = log.Writer()
+	client, err := newSidecarSupportClient(sidecar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	if client.log != log.ring {
+		t.Fatal("the page's support client has no log to make a bundle from")
+	}
+	if _, reads := sidecar.settings.SupportLog.(*SupportLog); reads {
+		t.Fatal("the page hands its ring to every component")
+	}
+}

@@ -99,7 +99,7 @@ const (
 const supportLogSegmentMagic = "urnetwork-support-log-v1\n"
 
 // A segment's name: its first second, zero-padded so names sort by time, then a sequence for two in one second.
-var supportLogSegmentNamePattern = regexp.MustCompile(`^([0-9]{12})-([0-9]{6})\.seg$`)
+var supportLogSegmentNamePattern = &lazyRegexp{expression: `^([0-9]{12})-([0-9]{6})\.seg$`}
 
 // The ring's token key, beside its segments.
 const supportLogKeyFileName = "key"

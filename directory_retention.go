@@ -142,7 +142,7 @@ func (self *DirectoryClient) RetentionWaiting(settings *DirectoryErasureSettings
 		}
 		class := entry.Kind().Class()
 		policy := policies[class]
-		if class == RecordClassLog || policy == nil || policy.KeepDays == 0 || policy.Archive {
+		if class == RecordClassLog || policy == nil || policy.KeepDays == 0 || policy.Archive || policy.Waits {
 			continue
 		}
 		dueMillis := entry.PushTimeMillis + (time.Duration(policy.KeepDays) * retention.Day).Milliseconds()

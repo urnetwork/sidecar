@@ -49,6 +49,14 @@ func harnessPersonLaunch(cmd *HarnessRpcCommand) (*HarnessAgentSpec, error) {
 		budget.Id = NewId()
 		spec.Budget = budget
 	}
+	// the outside git repositories the person chose with it, as an app on this machine sends them. A host from before
+	// them refuses the launch, and they are left out where there are none
+	if cmd.Field("git_repositories") != nil {
+		count++
+		if !cmd.Decode("git_repositories", &spec.GitHostRepositories) || len(spec.GitHostRepositories) == 0 || !harnessGitHostsHold(spec) {
+			return nil, ErrHarnessRpcRefused
+		}
+	}
 	if len(cmd.fields) != count {
 		return nil, ErrHarnessRpcRefused
 	}

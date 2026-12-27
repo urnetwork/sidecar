@@ -26,6 +26,15 @@ func testPlanCatalog() []computetest.FakePlanModel {
 	return []computetest.FakePlanModel{{Id: "plain", Visible: true, ContextWindow: 8192}, {Id: "hidden", Visible: false, ContextWindow: 8192}}
 }
 
+// How a plan's call leaves where the person chose nothing: by the device itself, and by auto in a page, which opens no
+// connection of its own (DESIGN-COMPUTE §30.8).
+func testPlanExit() sidecar.ModelEgress {
+	if runtime.GOOS == "js" {
+		return sidecar.ModelEgressAuto
+	}
+	return sidecar.ModelEgressDevice
+}
+
 // A real login, its Responses fixture and its router.
 type testPlanPath struct {
 	*testPlanFixture
@@ -249,14 +258,59 @@ func TestPlanCallChecksInOrder(t *testing.T) {
 	path.refused("provider")
 }
 
-// No plan can meet a TEE assurance floor.
+// Every rule of a plan's call broken at once, then mended one after another: each refusal is the next rule's, in the order
+// they have always had, and nothing is sent before the last. The rules in the middle are shared with a person's own keys
+// (checkPersonal), whose needs may not change this order.
+func TestPlanRefusalsRuleByRule(t *testing.T) {
+	path := newTestPlanPath(t)
+	router, key, network := path.router, path.router.Key, path.router.Network
+	sources := []string{"policy", "key", "network", "marks", "disclosure"}
+	for _, source := range sources {
+		router.Broken(source, true)
+	}
+	path.request.Binding = &sidecar.InferBinding{Handle: "h"}
+	key.Allow, key.TeeOnly = []string{}, true
+	network.Floor, network.Providers = sidecar.ComputeLabelAp, []string{}
+	network.DirectStopped, network.DirectPaused = []string{sidecar.PlanIdGrok}, []string{sidecar.PlanIdGrok}
+	network.Egress = sidecar.AclComputeModelEgressExits
+	for _, step := range []struct {
+		code   sidecar.InferErrorCode
+		reason string
+		words  string
+		mend   func()
+	}{
+		{sidecar.InferErrorModelRefused, "source", "this gateway has no permission", func() { path.request.Binding = nil }},
+		{sidecar.InferErrorModelRefused, "policy", "policy is no longer current", func() { router.Broken("policy", false) }},
+		{sidecar.InferErrorModelRefused, "allow", "the models key does not read", func() { router.Broken("key", false) }},
+		{sidecar.InferErrorModelRefused, "allow", "no glob of allow matches it", func() { key.Allow = nil }},
+		{sidecar.InferErrorModelRefused, "source", "the network's compute block does not read", func() { router.Broken("network", false) }},
+		{sidecar.InferErrorModelRefused, "floor", "", func() { network.Floor = sidecar.ComputeLabelNone }},
+		{sidecar.InferErrorModelRefused, "provider", "", func() { network.Providers = []string{"*"} }},
+		{sidecar.InferErrorModelRefused, string(sidecar.ComputeModelRuleProviderStopped), "", func() { network.DirectStopped = nil }},
+		{sidecar.InferErrorModelRefused, string(sidecar.ComputeModelRuleProviderPaused), "", func() { network.DirectPaused = nil }},
+		{sidecar.InferErrorModelRefused, "tier", "", func() { key.TeeOnly = false }},
+		{sidecar.InferErrorModelRefused, "egress", "the selected exit is no longer allowed", func() { network.Egress = "" }},
+		{sidecar.InferErrorModelRefused, "marks", "", func() { router.Broken("marks", false) }},
+		{sidecar.InferErrorDisclosureRequired, "", "", func() { router.Broken("disclosure", false) }},
+	} {
+		_, err := router.Infer(t.Context(), path.request)
+		var refused *sidecar.InferError
+		if !errors.As(err, &refused) || refused.Code != step.code || step.reason != "" && refused.Reason != step.reason || !strings.Contains(refused.Message, step.words) || len(path.api.Requests()) != 1 {
+			t.Fatalf("wanted %s %s %q, got %v", step.code, step.reason, step.words, err)
+		}
+		step.mend()
+	}
+	path.answer()
+}
+
+// No plan can meet a TEE assurance floor, nor the tiers of a person who has Not private off.
 func TestPlanFloorAndTeeOnlyRefuse(t *testing.T) {
 	path := newTestPlanPath(t)
 	path.router.Network.Floor = sidecar.ComputeLabelAp
 	path.refused("floor")
 	path.router.Network.Floor = sidecar.ComputeLabelNone
 	path.router.Key.TeeOnly = true
-	path.refused("tee_only")
+	path.refused("tier")
 }
 
 // The signed exception list for other model paths never admits a plan.
@@ -390,12 +444,13 @@ func TestPlanStoreFalseAndHostedToolsOff(t *testing.T) {
 	}
 }
 
-// Record completed token usage without a priced catalog or payment.
+// Record completed token usage and the exit the call left by, without a priced catalog or payment.
 func TestPlanCallRecordedWhole(t *testing.T) {
 	path := newTestPlanPath(t)
 	usage := path.answer()
 	receipt, err := sidecar.InferModelCall(&sidecar.InferModelCallArgs{Call: &sidecar.InferCall{Request: path.request, Name: path.request.Model, Entry: path.model()}, Usage: usage, CatalogVersion: 9})
-	if err != nil || receipt.Route != "plan" || receipt.Provider != "grok" || receipt.InputTokens != 13 || receipt.OutputTokens != 7 || receipt.CacheReadTokens != 2 || receipt.CatalogVersion != 0 || receipt.ReportedMicroUsd != 0 {
+	if err != nil || receipt.Route != "plan" || receipt.Provider != "grok" || receipt.InputTokens != 13 || receipt.OutputTokens != 7 || receipt.CacheReadTokens != 2 || receipt.CatalogVersion != 0 || receipt.ReportedMicroUsd != 0 ||
+		receipt.Exit != string(testPlanExit()) {
 		t.Fatalf("plan receipt: %v %v", receipt, err)
 	}
 }

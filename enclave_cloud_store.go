@@ -160,7 +160,8 @@ func (self *EnclaveCloudStore) indexerHolds(networkId Id) bool {
 	running.storage.stateLock.Lock()
 	limits := running.storage.limits.limits
 	selected := running.storage.limits.networkId
-	live := selected != nil && *selected == networkId && limits != nil && limits.Tier == storageTierCommunity
+	local, _ := storageLimitsStoreLocal(limits)
+	live := selected != nil && *selected == networkId && local
 	running.storage.stateLock.Unlock()
 	if !live {
 		return false

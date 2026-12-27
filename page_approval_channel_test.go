@@ -125,12 +125,12 @@ func TestPageWorkerSignsAnApprovalOnThePage(t *testing.T) {
 		t.Fatalf("pending: %+v %v", view, err)
 	}
 	item := view.Items[0]
-	if item.Id != request.ApprovalId().String() || item.Channel != "device" || !strings.Contains(item.Text, "198.51.100.7") {
+	if item.Id != request.ApprovalId().String() || item.Channel != "device" || !strings.Contains(item.Text, "198.51.100.7") || item.Page == nil {
 		t.Fatalf("wrong approval card: %+v", item)
 	}
-	// the page's own request takes presence, which this page has none of: shown, decided by nothing
+	// the page's own request takes presence, which this page has none of: shown, and only the person's no is taken
 	if ownItem := view.Items[1]; ownItem.Id != own.ApprovalId().String() || ownItem.Channel != "presence" ||
-		ownItem.Presence != PagePresenceUnavailable || len(ownItem.Decisions) != 0 {
+		ownItem.Presence != PagePresenceUnavailable || !slices.Equal(ownItem.Decisions, []string{SidecarDecisionDeny}) {
 		t.Fatalf("own approval card: %+v", ownItem)
 	}
 	decision := PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove}
@@ -144,7 +144,7 @@ func TestPageWorkerSignsAnApprovalOnThePage(t *testing.T) {
 	if err := channel.Decide(t.Context(), decision); !errors.Is(err, ErrSidecarApprovalDecision) || world.decisionCount() != 0 {
 		t.Fatalf("signed after the shown entry changed: %v", err)
 	}
-	wrong := &SidecarRequestDecision{Decision: decision.Decision, pageEntry: item.entry}
+	wrong := &SidecarRequestDecision{Decision: decision.Decision, RequestSha256: item.entry.RequestSha256, pageEntry: item.entry}
 	if err := world.approver.Decide(t.Context(), request.ApprovalId(), wrong, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarApprovalUnknown) {
 		t.Fatalf("the final lookup accepted a different entry: %v", err)
 	}
@@ -171,6 +171,39 @@ func TestPageWorkerSignsAnApprovalOnThePage(t *testing.T) {
 	}
 	if _, _, err := reserveTestUse(t, ledger, request.ApprovalId(), "another use", uses); !errors.Is(err, ErrApprovalSpent) {
 		t.Fatalf("a second spend: %v", err)
+	}
+}
+
+// The page's own request to receive the network's mail is a card there, with the one sentence that says what a yes
+// allows and for how long; without a presence key it is shown and takes the person's no alone.
+func TestPageApprovalShowsItsOwnRequestToReceiveMail(t *testing.T) {
+	world := newTestApproverWorld(t)
+	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
+	own := world.sidecar.currentIdentity().SidecarId
+	action, err := NewCanonicalAction(&protocol.CanonicalAction{
+		Kind: uint32(SidecarActionListen), RuleId: bytes.Repeat([]byte{1}, aclAtomByteCount), Subject: own.Bytes(), GrantDst: []string{approvalRenderMailSocket},
+		GrantAllow: []string{"listen"}, ExpiresMillis: AclGrantNoEnd(world.sidecar.clock.Now()).UnixMilli(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := world.putDetail(own, action, &SidecarActionDetail{SocketName: aclMailReceiverName})
+	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer channel.Close()
+	view, err := channel.Pending(t.Context(), "")
+	if err != nil || len(view.Items) != 1 {
+		t.Fatalf("pending: %+v %v", view, err)
+	}
+	item := view.Items[0]
+	want := fmt.Sprintf("Let device %x receive the network's mail until mail is turned off there, the device is removed or an admin takes this back", own.Bytes())
+	if item.Id != request.ApprovalId().String() || item.SidecarId != own.String() || item.Meaning != want || !strings.Contains(item.Text, want) {
+		t.Errorf("the card %+v", item)
+	}
+	if item.Channel != "presence" || item.Presence != PagePresenceUnavailable || !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) {
+		t.Errorf("without a presence key: %+v", item)
 	}
 }
 
@@ -321,6 +354,95 @@ func TestPageWorkerConfirmsAnAdmissionOnThePage(t *testing.T) {
 	own := PageDeviceAdmission(state, identity, false)
 	if own == nil || own.Row.GetOwnerConfirmedAt() == 0 {
 		t.Fatalf("missing confirmed page admission: %+v", own)
+	}
+}
+
+// Deny on ur.io takes the waiting device off the network's list, signs nothing, and leaves no answer behind that would hide
+// the same device when it asks again. Where the server says that it is another admin's to refuse, the card stays.
+func TestDenyOnThePageRefusesAWaitingDevice(t *testing.T) {
+	world := newTestCleanupWorld(t, 100, nil)
+	t.Cleanup(world.sidecar.InstallApproverLog(&testApproverLog{}))
+	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer channel.Close()
+	request := &SidecarAdmissionRequest{SidecarId: NewId(), MemberId: world.device.memberId, IdentityPublicKey: bytes.Repeat([]byte{7}, bridge.SigningPublicKeySize)}
+	served := world.sidecar.sidecarApi.Transport()
+	deny := func(answer string) (*scriptedApiTransport, error) {
+		t.Helper()
+		if _, err := world.sidecar.OpenAdmission(request); err != nil {
+			t.Fatal(err)
+		}
+		view, err := channel.Pending(t.Context(), "")
+		if err != nil || len(view.Items) != 1 || view.Items[0].Kind != SidecarApprovalAdmission {
+			t.Fatalf("pending: %+v %v", view, err)
+		}
+		item := view.Items[0]
+		approvalId, err := ParseId(item.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		transport := answerWith(http.StatusOK, answer)
+		world.sidecar.sidecarApi.setTransport(transport)
+		defer world.sidecar.sidecarApi.setTransport(served)
+		return transport, channel.Decide(t.Context(), PageApprovalDecision{ApprovalId: approvalId, Decision: SidecarDecisionDeny, Confirmation: item.Confirmation})
+	}
+	before := world.api.postCount()
+	if _, err := deny(`{"error":{"message":"No.","code":"forbidden"}}`); !errors.Is(err, ErrSidecarApprovalNotEligible) {
+		t.Fatalf("another admin's to refuse: %v", err)
+	}
+	// it still waits, and the same device asks again after it was refused
+	for range 2 {
+		transport, err := deny(`{}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if asked, body := transport.onlyRequest(t); asked.URL.Path != "/sidecar/waiting-refuse" || !strings.Contains(string(body), request.SidecarId.String()) {
+			t.Fatalf("asked %s: %s", asked.URL, body)
+		}
+		if view, err := channel.Pending(t.Context(), ""); err != nil || len(view.Items) != 0 {
+			t.Fatalf("after it: %+v %v", view, err)
+		}
+	}
+	if world.api.postCount() != before {
+		t.Error("refusing signed something")
+	}
+}
+
+// The key origin's sheet names the device that is refused by the Worker's own card (decision 1476). A name that came after the
+// person read the card changes nothing of what they decide.
+func TestACardNamesTheDeviceThatWaits(t *testing.T) {
+	world := newTestCleanupWorld(t, 100, nil)
+	t.Cleanup(world.sidecar.InstallApproverLog(&testApproverLog{}))
+	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer channel.Close()
+	request := &SidecarAdmissionRequest{SidecarId: NewId(), MemberId: world.device.memberId, IdentityPublicKey: bytes.Repeat([]byte{7}, bridge.SigningPublicKeySize)}
+	if _, err := world.sidecar.OpenAdmission(request); err != nil {
+		t.Fatal(err)
+	}
+	card := func() PageApprovalItem {
+		t.Helper()
+		view, err := channel.Pending(t.Context(), "")
+		if err != nil || len(view.Items) != 1 {
+			t.Fatalf("pending: %+v %v", view, err)
+		}
+		return view.Items[0]
+	}
+	unnamed := card()
+	world.sidecar.admissionNames.Store(request.SidecarId, &sidecarAdmissionName{name: "Studio Mac", askedAt: world.sidecar.clock.Now()})
+	named := card()
+	if unnamed.Claims != nil && unnamed.Claims.DeviceName != "" || named.Claims == nil || named.Claims.DeviceName != "Studio Mac" {
+		t.Fatalf("named %+v, then %+v", unnamed.Claims, named.Claims)
+	}
+	if named.Confirmation != unnamed.Confirmation {
+		t.Error("the name is a part of what is confirmed")
+	}
+	if named.Recovery != nil || named.SidecarId != request.SidecarId.String() {
+		t.Errorf("the card is %+v", named)
 	}
 }
 

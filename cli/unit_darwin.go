@@ -3,7 +3,7 @@
 // through purego with CGO_ENABLED=0: launchd answers the descriptors in an array the caller frees. A daemon launchd did
 // not start, or a LaunchAgent with no gateway socket, takes none.
 
-package main
+package cli
 
 import (
 	"errors"

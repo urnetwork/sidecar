@@ -1,9 +1,7 @@
-package main
+package cli
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -19,10 +17,6 @@ type testUrStorageJoin struct {
 	next      func(reply *urStorageJoinReply)
 	joins     []urStorageJoinParams
 	refreshes int
-	preview   sidecar.DeviceAdmissionPreview
-	approvals []urDeviceAdmission
-	// how the admission a yes signs ends
-	admitted error
 }
 
 func (self *testUrStorageJoin) start(t *testing.T) *urCli {
@@ -61,19 +55,6 @@ func (self *testUrStorageJoin) start(t *testing.T) *urCli {
 			defer self.stateLock.Unlock()
 			self.joins = append(self.joins, *params)
 			return copyReply(), nil
-		}},
-		{Name: urMethodDevicePreview, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			return &self.preview, nil
-		}},
-		{Name: urMethodDeviceConfirm, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			args := urDeviceAdmission{}
-			if err := decodeUrParams(call, &args); err != nil {
-				return nil, err
-			}
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			self.approvals = append(self.approvals, args)
-			return newUrAdmissionConfirmReply(self.admitted)
 		}},
 	}
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
@@ -243,48 +224,7 @@ func TestUrStorageJoinSaysThatOnlyHttpsGetsThrough(t *testing.T) {
 	}
 }
 
-// The store's device admits exactly the device and number it showed, and only after a yes on the terminal.
-func TestUrApproveDeviceSignsOnlyAfterTerminalYes(t *testing.T) {
-	number, target := strings.Repeat("654321", 10), sidecar.NewId()
-	join := &testUrStorageJoin{preview: sidecar.DeviceAdmissionPreview{SafetyNumber: number, NetworkId: sidecar.NewId(), MemberId: sidecar.NewId()}}
-	cli := join.start(t)
-	for _, answer := range []string{"n", "yes"} {
-		exit, screen, output := runTestUrStorageJoin(t, cli, answer, "approve", "device", target.String(), "--network=example")
-		if exit != urExitOk || !strings.Contains(screen, sidecar.FormatSafetyNumber(number)) || !strings.Contains(screen, target.String()) {
-			t.Fatalf("%s: exit %d screen %q output %q", answer, exit, screen, output)
-		}
-		if answer == "n" && len(join.approvals) != 0 {
-			t.Fatal("a no admitted the device")
-		}
-	}
-	if len(join.approvals) != 1 || join.approvals[0].Target != target || join.approvals[0].Network != "example" || join.approvals[0].DeviceAdmissionPreview != join.preview {
-		t.Fatalf("approvals: %+v", join.approvals)
-	}
-
-	// api's answer to a signed admission was lost: it goes again, so it is neither a failure nor an approval yet
-	for _, row := range []struct {
-		err    error
-		exit   int
-		said   string
-		unsaid string
-	}{
-		{err: fmt.Errorf("%w: %w", sidecar.ErrSidecarActPending, errors.New("502")), exit: urExitOk, said: "signed: the network's answer was lost", unsaid: "approved"},
-		{exit: urExitOk, said: "Device " + target.String() + " approved.", unsaid: "signed:"},
-		{err: errors.New("the device's request ended"), exit: urExitFailed, said: "the device's request ended", unsaid: "approved"},
-	} {
-		func() {
-			join.stateLock.Lock()
-			defer join.stateLock.Unlock()
-			join.admitted = row.err
-		}()
-		exit, _, output := runTestUrStorageJoin(t, cli, "yes", "approve", "device", target.String(), "--network=example")
-		if exit != row.exit || !strings.Contains(output, row.said) || strings.Contains(output, row.unsaid) {
-			t.Errorf("%v: exit %d output %q", row.err, exit, output)
-		}
-	}
-}
-
-// The composed daemon serves the four methods, each signing one behind a confirmation.
+// The composed daemon serves both methods, the signing one behind a confirmation.
 func TestUrStorageJoinMethodsAreRegistered(t *testing.T) {
 	confirms := map[string]bool{}
 	for _, extension := range urDaemonMethodExtensions {
@@ -292,7 +232,7 @@ func TestUrStorageJoinMethodsAreRegistered(t *testing.T) {
 			confirms[method.Name] = method.Confirm
 		}
 	}
-	for name, confirm := range map[string]bool{urMethodStorageJoinStatus: false, urMethodStorageJoin: true, urMethodDevicePreview: false, urMethodDeviceConfirm: true} {
+	for name, confirm := range map[string]bool{urMethodStorageJoinStatus: false, urMethodStorageJoin: true} {
 		if got, ok := confirms[name]; !ok || got != confirm {
 			t.Errorf("%s: registered %t, confirm %t", name, ok, got)
 		}

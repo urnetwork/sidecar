@@ -110,9 +110,17 @@ func (self *testHotkeySigner) Hotkey(provider ComputeProviderId) (*ComputeHotkey
 	return &ComputeHotkey{Ss58: testDirectSpendingHotkey, PublicKey: self.key.Public().(ed25519.PublicKey), Scheme: ComputeBtauthSchemeEd25519}, nil
 }
 
-func (self *testHotkeySigner) SignBtauth(ctx context.Context, provider ComputeProviderId, message []byte) ([]byte, error) {
+func (self *testHotkeySigner) Permit(ctx context.Context, provider ComputeProviderId, spend ComputeHotkeySpend) error {
+	return ctx.Err()
+}
+
+// Every call names the reservation it pays from.
+func (self *testHotkeySigner) SignBtauth(ctx context.Context, provider ComputeProviderId, message []byte, spend *ComputeHotkeySpend) ([]byte, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if spend == nil || spend.RequestId == (sidecar.Id{}) || spend.NanoUsd <= 0 {
+		return nil, errors.New("a call that names no cost")
+	}
 	if self.failing {
 		return nil, errors.New("the signer refused")
 	}
@@ -690,6 +698,10 @@ func TestAuthorizeRefusesPastTheNetworksFloorAndProviders(t *testing.T) {
 			reason: string(sidecar.ComputeModelRuleFloor)},
 		{name: "providers", rows: &protocol.AclComputeRows{AssuranceFloor: protocol.ComputeAssurance_COMPUTE_ASSURANCE_NONE, Providers: []string{"chutes"}},
 			reason: string(sidecar.ComputeModelRuleProvider)},
+		{name: "not private off", rows: &protocol.AclComputeRows{Providers: []string{"*"}, Tiers: []string{"enterprise", "light"}},
+			reason: string(sidecar.ComputeModelRuleTier)},
+		{name: "a tier of a later release", rows: &protocol.AclComputeRows{Providers: []string{"*"}, Tiers: []string{"later"}},
+			reason: string(sidecar.ComputeModelRuleTier)},
 	} {
 		world := newTestDirectWorld(t, func(world *testDirectWorld) { world.rows = c.rows })
 		requireDirectRefusal(t, world.authorize(world.request(testComputeId("request-1"), "{}")), ComputeRefusalModelRefused, c.reason)

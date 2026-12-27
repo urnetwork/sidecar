@@ -2,7 +2,7 @@
 // the hosted Sidecar's keychain, registered for the wizard from init. The daemon has no hardware key store, so each
 // stack's key is a software key in its keychain (the root's cloud_key.go).
 
-package main
+package cli
 
 import (
 	"github.com/urnetwork/sidecar"

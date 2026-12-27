@@ -110,9 +110,12 @@ func (self *EnclaveSshBinding) StartHarness(ctx context.Context, container *Encl
 		removeGate()
 		return nil, err
 	}
+	stopTemplates := self.bridge.owner.startTemplateRoom(serve, role, self.host.id, self.host.device, check)
 	return &EnclaveDaemonService{
 		Done: serve.Done(),
 		Close: func() {
+			// first, while the container still takes its checkouts away
+			stopTemplates()
 			cancel()
 			stop()
 			harness.Close()

@@ -26,8 +26,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -346,24 +348,42 @@ func (self testWaitAppliedKeylessHeads) ReadConfigHead(ctx context.Context, conf
 	return nil, fmt.Errorf("%w: no generation of the config repo held", sidecar.ErrConfigHeadUnavailable)
 }
 
-// A config writer's base that forks its own follower: the owner's device saves a head holding a ServiceSettings record
-// signed by a device the log never admitted, which api, judging rows alone, appends, and at which the owner's follower,
-// judging the head at the state before the base, forks, the record's signer not standing. The save returns that fork
+// Config heads as heads reads them up to version, and past it a head that is not the one its base names.
+type testWaitAppliedOtherHeads struct {
+	heads   sidecar.ConfigHeadReader
+	version atomic.Uint64
+}
+
+func (self *testWaitAppliedOtherHeads) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*sidecar.ConfigHead, error) {
+	if self.version.Load() < configVersion {
+		return nil, fmt.Errorf("%w: another head at version %d", sidecar.ErrConfigHeadMismatch, configVersion)
+	}
+	return self.heads.ReadConfigHead(ctx, configVersion, configHeadSha256)
+}
+
+// A config writer's base that forks its own follower: the owner's device saves a head, api appends the base naming it,
+// and the config repo gives the owner's follower another head than the one named. The save returns that fork
 // with the base's pin as soon as the follow records it, though the follow ran only after the save's wait looked at the
 // log and parked with 30 s left on its ctx, and the follower stands stopped below the base with that fork.
+//
+// A record signed by a device the log never admitted can't be the setup here: a writer pushes no head holding one
+// (config_records_in_force.go; TestAWriterPushesNoRecordReadersRefuse), so api never sees its base.
 func TestAWriterWhoseBaseForksItsOwnFollowerReturnsTheFork(t *testing.T) {
 	// its ServiceSettings records are the test's own, so the network holds no feature a fresh record would clear
 	sidecar.WithAuthFeaturesImplementedForTest(t, 0, nil)
 	world := newTestWriterWorld(t)
 	world.started()
 	projection := &testWaitAppliedProjection{reader: world.reader()}
-	client := testWaitAppliedClient(world, projection, world.heads, nil, nil)
-	before := world.caughtUp(client).Pin()
+	heads := &testWaitAppliedOtherHeads{heads: world.heads}
+	heads.version.Store(math.MaxUint64)
+	client := testWaitAppliedClient(world, projection, heads, nil, nil)
+	state := world.caughtUp(client)
+	before := state.Pin()
+	heads.version.Store(state.Base().GetConfigVersion())
 	ctx := newTestWaitAppliedCtx(t, world.ctx, false)
 	// api landing the base arms the ctx, so its next Done is the save's wait's
 	writer := world.writer(world.owner, client, &testWaitAppliedPublisher{publisher: world.publisher(), landed: ctx.arm}, 0, nil)
-	stranger := testWriterDeviceOf("never admitted", testWriterId("never admitted member"))
-	settings := world.statement(stranger, bridge.SignedType_SIGNED_SERVICE_SETTINGS, &protocol.ServiceSettings{MailStrict: true})
+	settings := world.statement(world.owner, bridge.SignedType_SIGNED_SERVICE_SETTINGS, &protocol.ServiceSettings{MailStrict: true})
 
 	var pin *bridge.AuthPin
 	err := testWaitAppliedRun(t, projection, ctx, func() error {
@@ -378,7 +398,7 @@ func TestAWriterWhoseBaseForksItsOwnFollowerReturnsTheFork(t *testing.T) {
 		t.Fatalf("the save answered %v, want its follower's fork", err)
 	}
 	if pin == nil || pin.GetVersion() != before.GetVersion()+1 || fork.N != pin.GetVersion() ||
-		!strings.Contains(fork.Reason, sidecar.ConfigHeadServiceSettingsPath+": its signer") || !strings.Contains(fork.Reason, "is not standing") {
+		!strings.Contains(fork.Reason, "another head at version") {
 		t.Fatalf("the base landed at %v after %d, and the follower forked at %d: %s", pin, before.GetVersion(), fork.N, fork.Reason)
 	}
 	if client.Fork() != fork || !proto.Equal(client.Pin(), before) {
@@ -581,6 +601,8 @@ func TestAJoiningDevicesFullPassForkStopsItsRowsOnlyPass(t *testing.T) {
 	owner := testWaitAppliedClient(world, world.reader(), world.heads, nil, nil)
 	world.caughtUp(owner)
 	writer := world.writer(world.owner, owner, world.publisher(), 0, nil)
+	// a writer of this build pushes no record that readers refuse
+	writer.AskNoRecordSignerForTest()
 	stranger := testWriterDeviceOf("never admitted", testWriterId("never admitted member"))
 	settings := world.statement(stranger, bridge.SignedType_SIGNED_SERVICE_SETTINGS, &protocol.ServiceSettings{MailStrict: true})
 	saveCtx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))

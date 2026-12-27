@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -94,6 +95,10 @@ type AgentsClientArgs struct {
 	// The device's sealed store, read at each use, which holds the outbox of messages composed and not yet landed
 	// (agents_outbox.go). Nil, or an error, sends no message.
 	Store func() (SidecarStore, error)
+	// Runs item once this device may work and its client is there, in a context that also ends as the app is paused, and
+	// answers false once ctx has ended: the client's own rounds, which nobody waits for (Sidecar.agentsWork). Nil runs it
+	// at once.
+	work func(ctx context.Context, item func(ctx context.Context)) bool
 	// The store this device's clients use now (Sidecar.RefreshCurrentStore): on a Community island the skill's answers
 	// name it (agents_list.go's AgentsIsland, D-SKILL-13). Nil answers as a hosted store does.
 	CurrentStore func() StorageStoreRef
@@ -109,6 +114,9 @@ type AgentsClient struct {
 	args     *AgentsClientArgs
 	settings *SkillSettings
 	clock    Clock
+
+	// how far the versions of its repos' paths were read (agents_walk.go)
+	walks *agentsWalks
 
 	stateLock      sync.Mutex
 	alarmedPushIds map[Id]bool
@@ -141,6 +149,8 @@ type AgentsClient struct {
 	outboxAnswered chan struct{}
 	// Has runRetire make a pass (agents_retire.go).
 	retireWake chan struct{}
+	// The last pass failed or found no agents, so a change of the network has it made again.
+	retireOwed atomic.Bool
 	// Held by the status write that reads its agent's card through statusCards (statusCard).
 	statusCardsToken chan struct{}
 	statusCards      *agentCardsKept
@@ -162,7 +172,7 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 	if clock == nil {
 		clock = RealClock{}
 	}
-	client := &AgentsClient{args: args, settings: settings, clock: clock, alarmedPushIds: map[Id]bool{},
+	client := &AgentsClient{args: args, settings: settings, clock: clock, walks: newAgentsWalks(), alarmedPushIds: map[Id]bool{},
 		unread: map[agentsUnreadKey]*agentsUnread{}, teamInboxToken: make(chan struct{}, 1), parentCardsToken: make(chan struct{}, 1),
 		outboxLanding: map[AgentMessageId]int{}, outboxUndropped: map[string]bool{}, outboxWake: make(chan struct{}, 1),
 		outboxAnswered: make(chan struct{}, 1), retireWake: make(chan struct{}, 1)}
@@ -172,11 +182,11 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 	return client, nil
 }
 
-// Registers the client on every Sidecar of a compute leg, and has it land what its outbox still holds, and retire what
-// ended, once the network's authority is installed, the first time after a start that the store opens and the repos are
-// reached. An agent's registration that ends has its card retire at once.
+// Registers the client on every Sidecar of a compute leg. Its upkeep (agents_upkeep.go) lands what its outbox still holds
+// and retires what ended, once the network's authority is installed, the first time after a start that the store opens
+// and the repos are reached. An agent's registration that ends has its card retire at once.
 func init() {
-	registerComputeComponent(agentsComponentName, newSidecarAgentsRunning, nil)
+	registerComputeComponent(agentsComponentName, newSidecarAgents, nil)
 	registerSidecarEntryListener(func(sidecar *Sidecar, entry *SidecarAuthorityEntry) {
 		if entry != nil {
 			return
@@ -191,19 +201,6 @@ func init() {
 			client.wakeRetire()
 		}
 	})
-}
-
-// newSidecarAgents, its outbox and its retirement of ended agents' cards running on the Sidecar's lifetime.
-func newSidecarAgentsRunning(sidecar *Sidecar) (*AgentsClient, error) {
-	client, err := newSidecarAgents(sidecar)
-	if err != nil {
-		return nil, err
-	}
-	if sidecar.ctx != nil {
-		go client.runOutbox(sidecar.ctx)
-		go client.runRetire(sidecar.ctx)
-	}
-	return client, nil
 }
 
 // The client on sidecar: its evs client, verified state, keychain's agent registrations and config names, each read
@@ -282,6 +279,7 @@ func newSidecarAgents(sidecar *Sidecar) (*AgentsClient, error) {
 		Store: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(agentsStoreName, agentsStoreName)
 		},
+		work:         sidecar.agentsWork,
 		CurrentStore: sidecar.RefreshCurrentStore,
 		teamTier:     sidecar.teamTier,
 		teamCatchUp: func(ctx context.Context) error {
@@ -439,37 +437,92 @@ func (self *AgentsClient) alarm(repoId Id, version *EvsHistoryVersion) {
 	self.args.Alarm(&RecordAlarm{Reason: SidecarRecordAlarmPathRule, LogId: repoId, SidecarId: &signerId})
 }
 
-// A card as a reader takes it, at place. Agents that start at once write their cards beside each other, and a read they
-// overtook would end the start of the one that made it, so it is made again (evsReadAgain).
+// A card as a reader takes it, at place, read on until it is judged (readWholeCard). Agents that start at once write
+// their cards beside each other, and a read they overtook would end the start of the one that made it, so it is made
+// again (evsReadAgain).
 func (self *AgentsClient) readCard(ctx context.Context, place *agentsPlace, name AgentName) (*AgentCardRead, error) {
 	return evsReadAgain(ctx, self.settings.CardReadAttemptCount, func() (*AgentCardRead, error) {
 		return self.readCardFrom(ctx, place, evsLooked(ctx, place.agentsRepo), name)
 	})
 }
 
+// readCard for a caller that reads many: one read of each, ErrAgentCardUnfinished where a card needs another.
+func (self *AgentsClient) readListedCard(ctx context.Context, place *agentsPlace, name AgentName) (*AgentCardRead, error) {
+	return self.readCardBy(ctx, place, place.agentsRepo, name, self.walks.readCard)
+}
+
 // readCard, of place's agents repo as repo reads it.
 func (self *AgentsClient) readCardFrom(ctx context.Context, place *agentsPlace, repo AgentsRepoAccess, name AgentName) (*AgentCardRead, error) {
+	return self.readCardBy(ctx, place, repo, name, self.walks.readWholeCard)
+}
+
+// The card at name as read judges it, and an alarm for each version it passed over, but those a removed device wrote of
+// its own cards.
+func (self *AgentsClient) readCardBy(ctx context.Context, place *agentsPlace, repo AgentsRepoAccess, name AgentName,
+	read func(ctx context.Context, repo AgentsRepoAccess, repoId Id, judge *agentCardJudge, name AgentName) (*AgentCardRead, error)) (*AgentCardRead, error) {
+	earlier := []*EvsHistoryVersion{}
 	for {
 		passedOver := []*EvsHistoryVersion{}
-		read, err := agentsReaderCheck(ctx, repo, place.authority, place.memberId, name, self.settings, func(version *EvsHistoryVersion) {
+		judge := &agentCardJudge{authority: place.authority, memberId: place.memberId, settings: self.settings, alarm: func(version *EvsHistoryVersion) {
 			passedOver = append(passedOver, version)
-		})
+		}}
+		card, err := read(ctx, repo, place.agentsRepoId, judge, name)
+		for _, version := range earlier {
+			// a walk tells of a version once, so one that the state before passed over is asked for again
+			isPassedOver := card != nil && slices.Contains(card.PassedOver, version.Version) ||
+				card == nil && !newAgentsSigner(place.authority, place.memberId, version.SignerSidecarId).hasSay()
+			if isPassedOver && !slices.ContainsFunc(passedOver, func(other *EvsHistoryVersion) bool { return other.Version == version.Version }) {
+				passedOver = append(passedOver, version)
+			}
+		}
 		if 0 < len(passedOver) {
 			// a device newer than place wrote as another's sidecar would: judged again where the log has moved since,
 			// read whole or not, since an alarm names the device
 			if moved, stateErr := self.followState(place); stateErr == nil && moved {
+				earlier = passedOver
 				continue
 			}
 		}
 		for _, version := range passedOver {
-			self.alarm(place.agentsRepoId, version)
+			if !self.isFormerDevices(ctx, place, repo, card, name, version) {
+				self.alarm(place.agentsRepoId, version)
+			}
 		}
 		if err == nil || errors.Is(err, ErrAgentCardWithheld) {
 			self.wasRead(agentsUnreadKey{repoId: place.agentsRepoId, name: name, what: agentsUnreadListedCard},
 				agentsUnreadKey{repoId: place.agentsRepoId, name: name, what: agentsUnreadSenderCard})
 		}
-		return read, err
+		return card, err
 	}
+}
+
+// Whether version, which was passed over, is what a device since removed or lost wrote of name's card while it was the
+// member's (agentCardFormerWriter). Its bytes are read for such a device alone; one that doesn't read is not.
+func (self *AgentsClient) isFormerDevices(ctx context.Context, place *agentsPlace, repo AgentsRepoAccess, read *AgentCardRead, name AgentName,
+	version *EvsHistoryVersion) bool {
+	if version.Ignored || version.Removed || !place.authority.FormerDevice(version.SignerSidecarId, place.memberId, version.AuthPosition) {
+		return false
+	}
+	buffer := &agentCardBuffer{maxByteCount: self.settings.CardMaxByteCount}
+	if _, err := repo.ReadHead(ctx, &EvsReadArgs{Path: AgentCardPath(name), Version: version.Version}, buffer); err != nil {
+		return false
+	}
+	card, err := ParseAgentCard(buffer.data, self.settings)
+	if err != nil || card.Name != name {
+		return false
+	}
+	current := (*AgentCard)(nil)
+	if read != nil {
+		current = read.Card
+	}
+	return agentCardFormerWriter(place.authority, place.memberId, current, card, version)
+}
+
+// How this client judges place's cards for a summary, each version passed over alarmed.
+func (self *AgentsClient) cardJudge(place *agentsPlace) *agentCardJudge {
+	return &agentCardJudge{authority: place.authority, memberId: place.memberId, settings: self.settings, alarm: func(version *EvsHistoryVersion) {
+		self.alarm(place.agentsRepoId, version)
+	}}
 }
 
 // What a store or gkm did not give while the reader had the rest of what it judges a message by. Each is counted for

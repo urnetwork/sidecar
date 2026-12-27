@@ -95,6 +95,10 @@ type recordEvsWorld struct {
 	streams    map[sidecar.Id]*sidecar.RecordEvsStreams
 	// the sidecars filed as not member devices, a tagged sidecar's place
 	tagged map[sidecar.Id]bool
+	// the devices removed, by the position that removed each, and those removed as compromised, by the first position
+	// it reaches (remove)
+	removedAt        map[sidecar.Id]uint64
+	compromisedSince map[sidecar.Id]uint64
 	// the device that holds each repo's group from its creation
 	ownerId sidecar.Id
 	// run before a filed statement lands, nil for none
@@ -191,6 +195,7 @@ func newRecordEvsWorld(t *testing.T, adjust ...func(settings *evsservice.EvsSett
 		clients:    map[sidecar.Id]*sidecar.EvsClient{},
 		streams:    map[sidecar.Id]*sidecar.RecordEvsStreams{},
 		tagged:     map[sidecar.Id]bool{},
+		removedAt:  map[sidecar.Id]uint64{}, compromisedSince: map[sidecar.Id]uint64{},
 	}
 	network := connect.Id(world.networkId).String()
 	if err := host.Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n", network)); err != nil {
@@ -299,6 +304,13 @@ func (self *recordEvsWorld) publishWithLock(devices bool) {
 	}
 	slices.SortFunc(memberDevices, sidecar.Id.Cmp)
 	sidecarRows, member := sidecartest.FakeGkmAuthMemberDevices(self.memberId, memberDevices...)
+	for _, row := range sidecarRows {
+		sidecarId := sidecar.Id(row.GetSidecarId())
+		row.RevokedAt = self.removedAt[sidecarId]
+		if since := self.compromisedSince[sidecarId]; since != 0 {
+			row.Cascades = []*bridge.CascadeSpanRow{{From: since, Until: row.RevokedAt}}
+		}
+	}
 	rows.Sidecars = sidecarRows
 	rows.Members = []*bridge.MemberRow{member}
 	view := self.authLog.Append(&sidecartest.FakeGkmAuthFixture{Rows: rows, IdentityKeys: identityKeys, RepoReaders: readers, RepoWriters: writers})
@@ -372,6 +384,18 @@ func (self *recordEvsWorld) Grant(repoId sidecar.Id, sidecarId sidecar.Id, scope
 	}
 	self.publishWithLock(true)
 	return nil
+}
+
+// Removes sidecarId: its row stays, stamped with the removal's position, and every repo's rows are without it.
+func (self *recordEvsWorld) remove(sidecarId sidecar.Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.removedAt[sidecarId] = self.evsView.Pin().GetVersion() + 1
+	for _, repo := range self.repos {
+		delete(repo.grants, sidecarId)
+		repo.admins = slices.DeleteFunc(repo.admins, func(adminId sidecar.Id) bool { return adminId == sidecarId })
+	}
+	self.publishWithLock(true)
 }
 
 // Closes repoId's gate as a holder's removal does: the repo's holders shrink at a position the gate's view holds and
@@ -623,6 +647,71 @@ func (self *recordEvsWorld) newClient(sidecarId sidecar.Id, store sidecar.Sideca
 	defer self.stateLock.Unlock()
 	self.clients[sidecarId] = client
 	return client
+}
+
+// A key client of a device that was given no key of its person's vault yet.
+type recordEvsKeyWaitingGkm struct {
+	sidecar.GkmClient
+}
+
+var errRecordEvsKeyWaiting = fmt.Errorf("%w: %w: %w", sidecar.ErrRecordVaultKeyWaiting, sidecar.ErrGkmUnavailable, sidecar.ErrGkmKeyMissing)
+
+func (self *recordEvsKeyWaitingGkm) CurrentRepoKey(ctx context.Context, repoId sidecar.Id) (*sidecar.EvsRepoKey, error) {
+	return nil, errRecordEvsKeyWaiting
+}
+
+func (self *recordEvsKeyWaitingGkm) RepoKey(ctx context.Context, repoId sidecar.Id, generation uint64) (*sidecar.EvsRepoKey, error) {
+	return nil, errRecordEvsKeyWaiting
+}
+
+func (self *recordEvsKeyWaitingGkm) EnsureWritable(ctx context.Context, repoId sidecar.Id) (*sidecar.EvsRepoKey, error) {
+	return nil, errRecordEvsKeyWaiting
+}
+
+// Why a vault's key is missing reaches whoever reads the record or writes to it: the page can't word it otherwise.
+func TestRecordEvsStreamsKeepTheReasonOfAMissingKey(t *testing.T) {
+	world := newRecordEvsWorld(t)
+	ctx := t.Context()
+	repoId, err := world.NewRepo(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deviceId := sidecar.NewId()
+	if err := world.Grant(repoId, deviceId, sidecartest.RecordStreamsScope{Read: true, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	client := world.newClient(deviceId, sidecartest.NewFakeStore().Root(), func(args *sidecar.EvsClientArgs) {
+		args.Gkm = &recordEvsKeyWaitingGkm{GkmClient: args.Gkm}
+	})
+	streams := world.streamsOn(deviceId, client, sidecartest.NewFakeStore().Root())
+	path, err := sidecar.RecordStreamPath(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a stream of another device's, without which there is nothing to list
+	writerId := sidecar.NewId()
+	if err := world.Grant(repoId, writerId, sidecartest.RecordStreamsScope{Read: true, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ := recordEvsWorldRow(world)
+	if _, err := world.For(writerId).Append(ctx, repoId, &sidecar.RecordStreamPush{
+		PushId: sidecar.NewEvsPushId(), WriterSidecarId: writerId, SlotId: sidecar.NewEvsSlotId(), AuthPin: world.Pin(),
+		SlotRows: []*sidecar.RecordSlotRow{{Row: first}}, Entries: []*sidecar.RecordStreamEntry{{Path: path, Entry: sidecar.BlobOf([]byte("entry"))}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	row, _, _ := recordEvsWorldRow(world)
+	_, listed := streams.Streams(ctx, repoId)
+	_, read := streams.ReadStream(ctx, repoId, deviceId, 0)
+	_, written := streams.Append(ctx, repoId, &sidecar.RecordStreamPush{
+		PushId: sidecar.NewEvsPushId(), WriterSidecarId: deviceId, SlotId: sidecar.NewEvsSlotId(), AuthPin: world.Pin(),
+		SlotRows: []*sidecar.RecordSlotRow{{Row: row}}, Entries: []*sidecar.RecordStreamEntry{{Path: path, Entry: sidecar.BlobOf([]byte("entry"))}},
+	})
+	for call, err := range map[string]error{"Streams": listed, "ReadStream": read, "Append": written} {
+		if reason := sidecar.RecordVaultWaitingReason(err); reason != sidecar.RecordVaultWaitingKey {
+			t.Errorf("%s: %q for %v", call, reason, err)
+		}
+	}
 }
 
 // RECORD-M2-03's conformance suite on T2: the binding over the real engine keeps every rule the fake keeps, on

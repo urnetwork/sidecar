@@ -3,7 +3,7 @@
 // status` (SEARCH-M10-30) call with the MCP tools' arguments; and search.sync, `ur search sync`'s
 // (sidecar.DaemonSearchSyncMethods).
 
-package main
+package cli
 
 import (
 	"github.com/urnetwork/sidecar"

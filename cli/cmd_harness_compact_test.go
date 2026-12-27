@@ -1,8 +1,10 @@
-package main
+package cli
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,5 +50,63 @@ func TestUrHarnessCompactAsksForASummary(t *testing.T) {
 	}
 	if prompts := fake.callsOf(sidecar.HarnessDaemonMethodPrompt); len(prompts) != 0 {
 		t.Fatalf("/compact prompted the agent %d times", len(prompts))
+	}
+}
+
+// A compaction that outlasts its first call is asked after until it ends, from the session that began it. The person's
+// next prompt goes out meanwhile, and why the compaction failed is told once it has.
+func TestUrHarnessCompactWaitsForItsEndWhileThePersonTypesOn(t *testing.T) {
+	fake := newTestUrHarnessDaemon()
+	compactionId, release := sidecar.NewId(), make(chan struct{})
+	fake.compact = func(ctx context.Context, params *sidecar.HarnessCompactParams) (*sidecar.HarnessCompactReply, error) {
+		switch {
+		case params.Compaction == nil:
+			return &sidecar.HarnessCompactReply{Compaction: compactionId}, nil
+		case *params.Compaction != compactionId || params.Instructions != "" || params.WaitMs <= 0:
+			return nil, errors.New("asked after another compaction")
+		}
+		select {
+		case <-release:
+			return nil, errors.New("the model refused the summary")
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), fake.register)
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	shown := newSyncBuffer()
+	cli.stdout = shown
+	tty := &testUrHarnessTty{lines: make(chan string)}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	finished := make(chan int, 1)
+	go func() {
+		finished <- cli.main(context.Background(), []string{"ur", "harness", "--agent=helper"})
+	}()
+
+	tty.lines <- "/compact Keep the totals."
+	fake.await(t, sidecar.HarnessDaemonMethodCompact)
+	fake.await(t, sidecar.HarnessDaemonMethodCompact)
+	tty.lines <- "What is left to do?"
+	fake.await(t, sidecar.HarnessDaemonMethodPrompt)
+	close(release)
+	deadline := time.After(urTestTimeout)
+	for !strings.Contains(shown.String(), "the model refused the summary") {
+		select {
+		case <-deadline:
+			t.Fatalf("the view shows %q", shown.String())
+		case <-time.After(time.Millisecond):
+		}
+	}
+	tty.lines <- "/quit"
+	select {
+	case code := <-finished:
+		if code != urExitOk {
+			t.Fatalf("exit %d: %s", code, stderr.String())
+		}
+	case <-time.After(urTestTimeout):
+		t.Fatal("the view did not end at /quit")
+	}
+	if calls := fake.callsOf(sidecar.HarnessDaemonMethodCompact); len(calls) != 2 || !calls[1].confirmed {
+		t.Fatalf("the compaction was asked after %d times", len(calls))
 	}
 }

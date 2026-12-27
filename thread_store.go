@@ -123,6 +123,8 @@ type threadVersionLog interface {
 	append(ctx context.Context, thread *Thread, replaces *Id, joins []Id, source RecordSource) (Id, Id, error)
 	// Sends what was appended now, not with the log's next push.
 	flush(ctx context.Context) error
+	// This device, which writes what is appended here.
+	writerId() Id
 }
 
 // The person's threads over their verified vault record.
@@ -346,11 +348,62 @@ func (self *ThreadStore) AddListener(listener func(*ThreadVersion)) func() {
 // The person's own vault, which their consented devices and their agents' enclaves write.
 func (self *threadRecordLog) vault() (Id, error) {
 	writer := self.record.writer
-	vaultId, ok := recordThreadVault(writer.auth(), writer.sidecarId)
+	auth := writer.auth()
+	vaultId, ok := recordThreadVault(auth, writer.sidecarId)
 	if !ok {
-		return Id{}, ErrThreadVaultUnavailable
+		return Id{}, recordVaultWaiting(auth, writer.sidecarId, ErrThreadVaultUnavailable)
 	}
 	return vaultId, nil
+}
+
+// See threadVersionLog.
+func (self *threadRecordLog) writerId() Id {
+	return self.record.writer.sidecarId
+}
+
+// This device, the writer of its versions.
+func (self *ThreadStore) Writer() Id {
+	return self.log.writerId()
+}
+
+// Calls arrived after each sync of the vault that brought the person's Drop, written by another of their devices, of an
+// action that waits on this one (§36.13), until the answer is called. It runs with the log's sync lock held, so arrived
+// only takes note of it. A store over no record hears of none.
+func (self *ThreadStore) WatchDrops(arrived func()) func() {
+	log, ok := self.log.(*threadRecordLog)
+	if !ok {
+		return func() {}
+	}
+	writerId := log.writerId()
+	var readLock sync.Mutex
+	// how far the threads of the vault were looked through
+	var readLogId Id
+	readCount := 0
+	return log.record.WatchSyncs(func(logId Id) {
+		if vaultId, err := log.vault(); err != nil || vaultId != logId {
+			return
+		}
+		entries := func() []*RecordReadEntry {
+			readLock.Lock()
+			defer readLock.Unlock()
+			if readLogId != logId {
+				readLogId, readCount = logId, 0
+			}
+			entries, count := log.record.Reader().EntriesOfKinds(logId, readCount, RecordKindThread)
+			readCount = count
+			return entries
+		}()
+		if slices.ContainsFunc(entries, func(entry *RecordReadEntry) bool {
+			if bytes.Equal(entry.Header.Header.GetWriterSidecarId(), writerId[:]) || entry.State.KeyGone() {
+				return false
+			}
+			body := &protocol.ThreadBody{}
+			return entry.Body == nil || proto.Unmarshal(entry.Body, body) == nil && ThreadWhat(body.GetWhat()) == ThreadWhatParkedCall &&
+				ThreadState(body.GetState()) == ThreadStateDropped && bytes.Equal(body.GetSource().GetSidecarId(), writerId[:])
+		}) {
+			arrived()
+		}
+	})
 }
 
 // The key of the time past which a context's reads of the threads no longer wait for the vault, on the machine's clock
@@ -848,6 +901,10 @@ func threadMergeFiling(held *Thread, filing *Thread, agent bool, nowMillis int64
 		merged.Where.Fingerprint = bytes.Clone(where.Fingerprint)
 		changed = true
 	}
+	if approvalIds := threadApprovalIds(merged.Where.ApprovalIds, where.ApprovalIds); !agent && !slices.Equal(approvalIds, merged.Where.ApprovalIds) {
+		merged.Where.ApprovalIds = approvalIds
+		changed = true
+	}
 	if where.Count != 0 && where.Count != merged.Where.Count {
 		merged.Where.Count = where.Count
 		changed = true
@@ -973,6 +1030,12 @@ func (self *threadRecordLog) readForReport(ctx context.Context, settings *Thread
 	cancel()
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
+	}
+	if reportRun != nil && slices.ContainsFunc(reader.shownEntriesOfKinds(vaultId, RecordKindThread), func(entry *RecordReadEntry) bool {
+		// a report of the run whose writer's right was not judged counts, and nothing says for how much
+		return entry.Right != RecordEntryRightJudged && bytes.Equal(entry.Header.Header.GetRunId(), reportRun[:])
+	}) {
+		return nil, nil, ErrThreadVaultUnavailable
 	}
 	entries, _ := reader.EntriesOfKinds(vaultId, 0, RecordKindThread)
 	versions := map[Id]*ThreadVersion{}

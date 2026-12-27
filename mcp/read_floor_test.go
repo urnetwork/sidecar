@@ -63,9 +63,9 @@ func TestMcpReadFloorOnAGatewayHarness(t *testing.T) {
 	env.tools.setReadFloor("", harness, grant, errors.New("unreadable"))
 	wantMcpError(t, read(), McpCodeRefused, "cannot verify")
 	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.Id{}, nil)
-	wantMcpError(t, read(), McpCodeRefused, "turn TEE only off")
+	wantMcpError(t, read(), McpCodeRefused, "turn Not private on")
 	lines := env.server.ReadRefusals(context.Background(), env.networkId)
-	if len(lines) != 1 || !strings.Contains(lines[0], "claude relay") || !strings.Contains(lines[0], "turn TEE only off") || strings.Contains(lines[0], "private result") {
+	if len(lines) != 1 || !strings.Contains(lines[0], "claude relay") || !strings.Contains(lines[0], "turn Not private on") || strings.Contains(lines[0], "private result") {
 		t.Fatalf("missing or unsafe refusal %v", lines)
 	}
 	reused := harness
@@ -208,7 +208,7 @@ func TestMcpReadFloorKeepsMailAndSearchPrivate(t *testing.T) {
 	}
 	process := mail.claude.Process().Identity
 	mail.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, process, sidecar.Id{}, nil)
-	wantMcpError(t, mailRead(), McpCodeRefused, "TEE only is on. Start it with ur claude")
+	wantMcpError(t, mailRead(), McpCodeRefused, "Not private is off. Start it with ur claude")
 	mail.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, process, sidecar.NewId(), nil)
 	if response := mailRead(); response.Error != nil || !bytes.Contains(response.Result, []byte("synthetic mail")) {
 		t.Fatal("the gateway message was unavailable")

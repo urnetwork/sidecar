@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The wizard's first-boot identity check (D-CORE-26). The console names the candidate.
 // The current signed binding supplies its keys. Admission and enclave evidence are separate steps.
@@ -36,7 +36,7 @@ func (self *Sidecar) cloudBootReader() (cloudBootReader, error) {
 		identity.SidecarId == (Id{}) || identity.ClientId == (Id{}) || identity.Generation < 1 {
 		return cloudBootReader{}, ErrSidecarNoIdentity
 	}
-	anchor, err := self.LogAnchor()
+	genesisSha256, err := self.followedGenesis()
 	if err != nil {
 		return cloudBootReader{}, err
 	}
@@ -46,7 +46,7 @@ func (self *Sidecar) cloudBootReader() (cloudBootReader, error) {
 	_, epoch := self.sidecarApi.currentBearer()
 	return cloudBootReader{
 		networkId: *networkId, sidecarId: identity.SidecarId, clientId: identity.ClientId,
-		generation: identity.Generation, apiEpoch: epoch, genesis: [sha256.Size]byte(anchor.GenesisSha256),
+		generation: identity.Generation, apiEpoch: epoch, genesis: [sha256.Size]byte(genesisSha256),
 	}, nil
 }
 

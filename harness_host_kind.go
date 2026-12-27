@@ -15,7 +15,7 @@ import (
 )
 
 var (
-	harnessCommandAssignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_./:,=+-]*$`)
+	harnessCommandAssignment = &lazyRegexp{expression: `^[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_./:,=+-]*$`}
 	harnessCommandProgram    = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$`)
 	})

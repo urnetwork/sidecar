@@ -31,7 +31,7 @@ func (self *Sidecar) OpenStorageWholeGkmSource(ctx context.Context, source Stora
 	if err != nil {
 		return nil, err
 	}
-	if !bytes.Equal(source.GenesisSha256, snapshot.GenesisSha256()) || snapshot.NetworkId() != service.networkId {
+	if !bytes.Equal(source.GenesisSha256, snapshot.GenesisSha256()) || snapshot.NetworkId() != service.NetworkId() {
 		snapshot.Release()
 		return nil, ErrSidecarAnchorMismatch
 	}
@@ -49,13 +49,7 @@ func (self *Sidecar) FreezeStorageWholeGkmWrites(ctx context.Context, source Sto
 	if err != nil {
 		return nil, err
 	}
-	freezer, ok := service.gkm.(interface {
-		FreezeMigrationWrites(context.Context) (func(), error)
-	})
-	if !ok {
-		return nil, fmt.Errorf("%w: the source's GKM writes cannot be frozen", ErrStorageMigrationIncomplete)
-	}
-	return freezer.FreezeMigrationWrites(ctx)
+	return service.freezeGkmWrites(ctx)
 }
 
 // Opens the destination's GKM endpoint with a repo scope from the fully verified log it has just adopted. The
@@ -65,7 +59,7 @@ func (self *Sidecar) OpenStorageWholeGkmDestination(source StorageStoreRef, dest
 	if err != nil {
 		return nil, err
 	}
-	if adopted == nil || !proto.Equal(state.Pin(), adopted) || !bytes.Equal(source.GenesisSha256, destination.GenesisSha256) {
+	if adopted == nil || !state.OnChain(adopted) || !bytes.Equal(source.GenesisSha256, destination.GenesisSha256) {
 		return nil, fmt.Errorf("%w: the destination has not adopted the verified source log", ErrStorageMigrationIncomplete)
 	}
 	return self.storageWholeGkmClient(state, destination, repoId)
@@ -109,7 +103,7 @@ func (self *Sidecar) storageWholeGkmClient(state *ConfigState, store StorageStor
 }
 
 // This device's held service and the confirmed, independently anchored source log.
-func (self *Sidecar) storageWholeGkmSource(source StorageStoreRef) (*StorageService, *ConfigState, error) {
+func (self *Sidecar) storageWholeGkmSource(source StorageStoreRef) (storageHeldGkmSource, *ConfigState, error) {
 	identity := self.currentIdentity()
 	if identity == nil || source.HolderId == nil || *source.HolderId != identity.SidecarId ||
 		(source.Mode != StorageModeIsland && source.Mode != StorageModeNetwork) {
@@ -119,8 +113,8 @@ func (self *Sidecar) storageWholeGkmSource(source StorageStoreRef) (*StorageServ
 	if storage == nil {
 		return nil, nil, ErrStorageStoreUnreachable
 	}
-	service := storage.Service()
-	if service == nil || service.networkId != identity.NetworkId {
+	service, ok := storage.held().(storageHeldGkmSource)
+	if !ok || service.NetworkId() != identity.NetworkId {
 		return nil, nil, ErrStorageStoreUnreachable
 	}
 	state, err := self.storageWholeSourceState(source)

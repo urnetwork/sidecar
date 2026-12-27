@@ -1,12 +1,15 @@
 // ur mount (§11.11, owner decision 24; EVS1-M2-38) and git's credential helper for a mount's http front
 // (plan-EVS1-git-http-credential):
 //
-//	ur mount add <dir> [--repo=<repo_id>] [--agent=<label>] [--private] [--network=<network>]
+//	ur mount add <dir> [--repo=<repo_id>] [--agent=<label>] [--private] [--jj] [--network=<network>]
 //	                                                        mounts the repo for stock git, the daemon serving it from a
 //	                                                        plain bare repository, its committer set in <dir>'s clone;
 //	                                                        without --repo the repo <dir> is mounted for already, or a
 //	                                                        new one named as <dir> is, after the person's yes on
 //	                                                        /dev/tty, --private keeping it out of a team's directory
+//	  --jj                                                  makes that clone too, a new one at <dir> with jj beside git
+//	                                                        in it (DESIGN-THIRD-PASS.md 52.3), as ur jj setup sets one
+//	                                                        up. It borrows the mount's store (52.2)
 //	ur mount share <dir> <member_id> [--write] [--network=<network>]
 //	                                                        after the person's yes, files a RepoGrant for reading, or
 //	                                                        with --write for writing too, or an EvsShare for an
@@ -23,8 +26,13 @@
 // stands: git reaches it as ur:// either way. They open git's ssh listener too (Daemon.GitSsh), for the network's
 // devices whose registered SSH key may use the repo, and print its address and host key once it serves; until a device
 // has such a key the port stays closed, and they say so.
+//
+// git-credential gives a mount's secret for a host that the daemon's own listener answers and for no other, since
+// whatever holds another port may be anybody's. For a mount asked of such a port it says what works, which is the repo's
+// ur:// address, and for reading the bare repository's own path. A push to that path is refused by its hooks, since the
+// daemon opened no session for it.
 
-package main
+package cli
 
 import (
 	"bufio"
@@ -33,6 +41,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -56,7 +65,7 @@ func init() {
 	registerUrCommand(&urCommand{
 		name: "mount",
 		usage: strings.Join([]string{
-			"  ur mount add <dir> [--repo=<repo_id>] [--agent=<label>] [--private] [--network=<network>]",
+			"  ur mount add <dir> [--repo=<repo_id>] [--agent=<label>] [--private] [--jj] [--network=<network>]",
 			"  ur mount share <dir> <member_id> [--write] [--network=<network>]",
 		}, "\n"),
 		summary: "serve a repo to stock git from a local bare repository, which the daemon keeps in sync with evs",
@@ -167,21 +176,21 @@ func (self *urDaemonNetwork) standingRecordOf(ctx context.Context, network strin
 
 // A target whose confirmed commands file statements: the poster of the person's yes, for the network a call names.
 type urStatementTarget interface {
-	confirmedStatements(network string) (sidecar.EvsFileStatementFunction, error)
+	confirmedStatements(ctx context.Context, network string) (sidecar.EvsFileStatementFunction, error)
 }
 
-func (self *urDaemonNetwork) confirmedStatements(network string) (sidecar.EvsFileStatementFunction, error) {
+func (self *urDaemonNetwork) confirmedStatements(ctx context.Context, network string) (sidecar.EvsFileStatementFunction, error) {
 	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
-	return running.ConfirmedStatements(self.presenceCheck(running)), nil
+	return running.ConfirmedStatements(self.presenceCheck(ctx, running)), nil
 }
 
 // The poster of a confirmed command over target, nil where the target has none, which leaves the client's own.
-func urConfirmedStatements(target any, network string) (sidecar.EvsFileStatementFunction, error) {
+func urConfirmedStatements(ctx context.Context, target any, network string) (sidecar.EvsFileStatementFunction, error) {
 	if statements, ok := target.(urStatementTarget); ok {
-		return statements.confirmedStatements(network)
+		return statements.confirmedStatements(ctx, network)
 	}
 	return nil, nil
 }
@@ -209,8 +218,8 @@ type urGitHttpTarget interface {
 	// The pin of the certificate it serves off loopback.
 	gitHttpFingerprint() (string, error)
 	// Basic's user and a mount's secret for what git asks, of whichever hosted network has the mount: git names none, and
-	// the one listener serves them all. Nothing for a host that is not this daemon's listener.
-	gitHttpCredential(params *urGitCredentialParams) (*urGitCredentialReply, error)
+	// the one listener serves them all. No secret for a host that is not this daemon's listener.
+	gitHttpCredential(ctx context.Context, params *urGitCredentialParams) (*urGitCredentialReply, error)
 }
 
 // A target whose daemon serves its network's mounts over git's ssh (Daemon.GitSsh).
@@ -242,7 +251,7 @@ func (self *urDaemonNetwork) gitHttpFingerprint() (string, error) {
 	return self.daemon.GitHttp().Fingerprint()
 }
 
-func (self *urDaemonNetwork) gitHttpCredential(params *urGitCredentialParams) (*urGitCredentialReply, error) {
+func (self *urDaemonNetwork) gitHttpCredential(ctx context.Context, params *urGitCredentialParams) (*urGitCredentialReply, error) {
 	networks := []string{}
 	for _, hosted := range self.hosted() {
 		networks = append(networks, hosted.NetworkId.String())
@@ -263,10 +272,11 @@ func (self *urDaemonNetwork) gitHttpCredential(params *urGitCredentialParams) (*
 			unread = err
 			continue
 		}
-		if !self.gitHttpAnswers(params.Host) {
-			continue
+		reply, err := urGitCredentialOf(ctx, client, mounts, params, self.gitHttpAnswers(params.Host))
+		if err != nil {
+			return nil, err
 		}
-		if reply := urGitCredentialOf(mounts, params); reply.Username != "" {
+		if reply.Username != "" || reply.Address != "" {
 			return reply, nil
 		}
 	}
@@ -408,13 +418,21 @@ type urMountAddParams struct {
 	Dir     string `json:"dir"`
 	RepoId  string `json:"repo_id"`
 	Agent   string `json:"agent,omitempty"`
+	// The directory is to be a jj clone, so a repo jj does not check out is refused.
+	Jj bool `json:"jj,omitempty"`
 }
 
 type urMountAddReply struct {
-	RepoId  string            `json:"repo_id"`
-	BareDir string            `json:"bare_dir"`
-	Http    *urMountHttpReply `json:"http,omitempty"`
-	Ssh     *urMountSshReply  `json:"ssh,omitempty"`
+	RepoId  string `json:"repo_id"`
+	BareDir string `json:"bare_dir"`
+	// The repo's ur:// address, which git clones, fetches and pushes with.
+	Address string `json:"address,omitempty"`
+	// Whether the clone in Dir reads its pushed history from the daemon's store, and else why it keeps its own, empty for
+	// both where Dir holds no clone.
+	Borrows  bool              `json:"borrows,omitempty"`
+	KeepsOwn string            `json:"keeps_own,omitempty"`
+	Http     *urMountHttpReply `json:"http,omitempty"`
+	Ssh      *urMountSshReply  `json:"ssh,omitempty"`
 }
 
 // evs.mount.find's and evs.mount.create's params and reply: the directory's repo, none for a directory no mount names.
@@ -443,7 +461,8 @@ func urMountOf(client *sidecar.EvsClient, dir string) (*sidecar.EvsMounts, *side
 	return mounts, nil, nil
 }
 
-// evs.git.credential's params and reply: git's credential fields, and Basic's user and password.
+// evs.git.credential's params and reply: git's credential fields, and Basic's user and password for a mount the daemon's
+// listener serves. For one asked of another port of this computer, the addresses that work in place of it.
 type urGitCredentialParams struct {
 	Protocol string `json:"protocol"`
 	Host     string `json:"host"`
@@ -453,6 +472,8 @@ type urGitCredentialParams struct {
 type urGitCredentialReply struct {
 	Username string `json:"username,omitempty"`
 	Password string `json:"password,omitempty"`
+	Address  string `json:"address,omitempty"`
+	BareDir  string `json:"bare_dir,omitempty"`
 }
 
 // The mount methods over target, when it hosts a Sidecar.
@@ -491,10 +512,27 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := mount.Sync().ReplayFollowed(ctx); err != nil {
 					return nil, fmt.Errorf("the repo is mounted and its first sync did not finish: %w", err)
 				}
-				return &urMountAddReply{
-					RepoId: repoId.String(), BareDir: mount.BareDir,
-					Http: urMountHttp(ctx, target, params.Network, mounts, mount), Ssh: urMountSsh(target, params.Network, mounts, mount),
-				}, nil
+				// a harness run is told where the repo's files are, so it is tainted as reading them would
+				if err := mount.AdmitCaller(ctx); err != nil {
+					return nil, err
+				}
+				if params.Jj {
+					if err := mount.CheckJj(ctx); err != nil {
+						return nil, err
+					}
+				}
+				reply := &urMountAddReply{RepoId: repoId.String(), BareDir: mount.BareDir, Address: urMountAddress(client, repoId)}
+				// after the sync, so the store holds what the clone would keep
+				if lending, err := mount.LendStore(ctx, params.Dir); err == nil {
+					reply.Borrows, reply.KeepsOwn = lending.Lent, lending.KeepsOwn
+				} else if ctx.Err() != nil {
+					return nil, err
+				} else {
+					// the mount works without it
+					reply.KeepsOwn = err.Error()
+				}
+				reply.Http, reply.Ssh = urMountHttp(ctx, target, params.Network, mounts, mount), urMountSsh(target, params.Network, mounts, mount)
+				return reply, nil
 			},
 		},
 		{
@@ -547,7 +585,7 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if mount == nil {
 					return nil, fmt.Errorf("no repo is mounted for %s: run ur mount add first", params.Dir)
 				}
-				statements, err := urConfirmedStatements(target, params.Network)
+				statements, err := urConfirmedStatements(ctx, target, params.Network)
 				if err != nil {
 					return nil, err
 				}
@@ -580,7 +618,7 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				statements, err := urConfirmedStatements(target, params.Network)
+				statements, err := urConfirmedStatements(ctx, target, params.Network)
 				if err != nil {
 					return nil, err
 				}
@@ -608,28 +646,52 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if !ok {
 					return &urGitCredentialReply{}, nil
 				}
-				return front.gitHttpCredential(params)
+				return front.gitHttpCredential(ctx, params)
 			},
 		},
 	}
 }
 
-// Basic's user and the mount's secret for a path naming a mount, over http or https to a host the daemon serves, which
-// the caller has asked its listener; nothing for any other (plan-EVS1-git-http-credential).
-func urGitCredentialOf(mounts *sidecar.EvsMounts, params *urGitCredentialParams) *urGitCredentialReply {
+// A repo's ur:// address on the network client is of, by the network's id, which no relabeling moves.
+func urMountAddress(client *sidecar.EvsClient, repoId sidecar.Id) string {
+	return (&sidecar.GitRemoteUrl{Network: client.NetworkId().String(), RepoId: repoId}).String()
+}
+
+// What git gets for a path naming a mount, over http or https (plan-EVS1-git-http-credential): Basic's user and the mount's
+// secret where served, which the caller has asked the daemon's listener of the host; for another port of this computer,
+// which may be anybody's, no secret and the addresses that work. Nothing for any other host or path.
+func urGitCredentialOf(ctx context.Context, client *sidecar.EvsClient, mounts *sidecar.EvsMounts, params *urGitCredentialParams, served bool) (*urGitCredentialReply, error) {
 	if params.Protocol != "http" && params.Protocol != "https" {
-		return &urGitCredentialReply{}
+		return &urGitCredentialReply{}, nil
+	}
+	host := params.Host
+	if index := strings.LastIndex(host, ":"); index != -1 && !strings.HasSuffix(host, "]") {
+		host = host[:index]
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if !served && host != "127.0.0.1" && host != "::1" && host != "localhost" {
+		return &urGitCredentialReply{}, nil
 	}
 	first, _, _ := strings.Cut(strings.TrimPrefix(params.Path, "/"), "/")
 	repoId, err := sidecar.EvsGitRepoOf("id:" + strings.TrimSuffix(first, ".git"))
 	if err != nil {
-		return &urGitCredentialReply{}
+		return &urGitCredentialReply{}, nil
 	}
 	mount, ok := mounts.Get(repoId)
-	if !ok || mount.HttpPassword() == "" {
-		return &urGitCredentialReply{}
+	if !ok {
+		return &urGitCredentialReply{}, nil
 	}
-	return &urGitCredentialReply{Username: sidecar.EvsGitHttpUser, Password: mount.HttpPassword()}
+	// a harness run is told where the repo's files are, or how to read them, as ur mount add tells it
+	if err := mount.AdmitCaller(ctx); err != nil {
+		return nil, err
+	}
+	if served {
+		if mount.HttpPassword() == "" {
+			return &urGitCredentialReply{}, nil
+		}
+		return &urGitCredentialReply{Username: sidecar.EvsGitHttpUser, Password: mount.HttpPassword()}, nil
+	}
+	return &urGitCredentialReply{Address: urMountAddress(client, repoId), BareDir: mount.BareDir}, nil
 }
 
 // ur mount add or share.
@@ -650,6 +712,13 @@ func runUrMount(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if repoId != "" && private {
 			return errors.New("--private goes with a new repo: leave --repo out")
 		}
+		// before a repo is made: a jj clone that cannot be made leaves nothing behind
+		var jj *sidecar.EvsJj
+		if urOptionBool(options, "--jj") {
+			if jj, err = cli.openMountJj(ctx, absolute); err != nil {
+				return err
+			}
+		}
 		created := false
 		if repoId == "" {
 			if repoId, created, err = urMountRepo(ctx, cli, network, absolute, private); err != nil {
@@ -660,21 +729,80 @@ func runUrMount(ctx context.Context, cli *urCli, options docopt.Opts) error {
 				return nil
 			}
 		}
+		params := &urMountAddParams{Network: network, Dir: absolute, RepoId: repoId, Agent: agent, Jj: jj != nil}
 		reply := &urMountAddReply{}
-		if err := cli.callDaemon(ctx, urMethodMountAdd, &urMountAddParams{Network: network, Dir: absolute, RepoId: repoId, Agent: agent}, false, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodMountAdd, params, false, reply); err != nil {
 			if created {
 				return fmt.Errorf("repo %s was made and is not mounted, so run this again with --repo=%s: %w", repoId, repoId, err)
 			}
 			return err
 		}
+		if jj != nil {
+			return cli.mountAddJj(ctx, jj, params, reply)
+		}
 		cli.printf("repo %s is mounted for %s\n", reply.RepoId, absolute)
-		cli.printf("  the daemon serves it from %s\n", reply.BareDir)
+		cli.printf("  the daemon keeps it in %s\n", reply.BareDir)
+		cli.printMountHistory(reply)
 		reply.Http.print(cli)
 		reply.Ssh.print(cli)
-		cli.printf("  a clone also reaches it as ur://<network>/id:%s\n", reply.RepoId)
+		if reply.Address != "" {
+			cli.printf("  %s\n", urMountWays(reply.Address, reply.BareDir))
+		}
 		return nil
 	}
 	return errors.New("ur mount takes add or share")
+}
+
+// How git on this computer reaches a mounted repo, whatever serves it.
+func urMountWays(address string, bareDir string) string {
+	return fmt.Sprintf("clone it and push to it as %s. Git on this computer can also read it from %s, not push there", address, bareDir)
+}
+
+// The person's jj for a new clone at dir, a directory that holds nothing yet.
+func (self *urCli) openMountJj(ctx context.Context, dir string) (*sidecar.EvsJj, error) {
+	if entries, err := os.ReadDir(dir); err == nil && 0 < len(entries) {
+		return nil, fmt.Errorf("%s holds files, and --jj makes a new clone: name a new directory, or run ur jj setup in a jj repository you have", dir)
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return self.openJj(ctx)
+}
+
+// ur mount add --jj, once the repo is mounted as reply says: cloned through ur:// by the person's jj, set up as ur jj
+// setup does, and its history borrowed from the mount's store.
+func (self *urCli) mountAddJj(ctx context.Context, jj *sidecar.EvsJj, params *urMountAddParams, reply *urMountAddReply) error {
+	identity := &urJjIdentityReply{}
+	if err := self.callDaemon(ctx, sidecar.DaemonMethodJjIdentity, &urJjIdentityParams{Network: params.Network, RepoId: reply.RepoId, Agent: params.Agent}, false, identity); err != nil {
+		return err
+	}
+	repoId, err := sidecar.ParseId(reply.RepoId)
+	if err != nil {
+		return err
+	}
+	// the network by its id, which no relabeling moves
+	remote := &sidecar.GitRemoteUrl{Network: identity.NetworkId.String(), RepoId: repoId}
+	result, err := jj.Clone(ctx, remote.String(), params.Dir, identity.committer())
+	if err != nil {
+		return err
+	}
+	// again, now that the clone stands: the git beside jj takes the same committer
+	if err := self.callDaemon(ctx, urMethodMountAdd, params, false, reply); err != nil {
+		return err
+	}
+	self.printf("repo %s is mounted for %s\n", reply.RepoId, params.Dir)
+	self.printMountHistory(reply)
+	self.printJjSetup(result, identity)
+	return nil
+}
+
+// Where the clone's history is, for a person.
+func (self *urCli) printMountHistory(reply *urMountAddReply) {
+	switch {
+	case reply.Borrows:
+		self.printf("  its pushed history is read from there, so it takes no space twice\n  if you move this folder, run git fetch in it once\n")
+	case reply.KeepsOwn != "":
+		self.printf("  it keeps its own copy of the history: %s\n", sidecar.ApprovalPrintable(reply.KeepsOwn))
+	}
 }
 
 // Gives the repo mounted for dir to the member once the person says yes on the terminal.
@@ -732,7 +860,9 @@ func urMountRepo(ctx context.Context, cli *urCli, network string, dir string, pr
 }
 
 // ur git-credential get: git's credential fields on stdin, Basic's user and password on stdout for a mount the daemon
-// serves, nothing for any other host; store and erase do nothing, the secret living in the daemon.
+// serves, nothing for any other host, so git asks its next helper or the person. For a mount asked of another port of
+// this computer a line on stderr, which git shows, says what works. store and erase do nothing, the secret living in the
+// daemon.
 func runUrGitCredential(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	operation, _ := options.String("<operation>")
 	if operation != "get" {
@@ -764,6 +894,9 @@ func runUrGitCredential(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	if reply.Username != "" {
 		fmt.Fprintf(cli.stdout, "username=%s\npassword=%s\n", reply.Username, reply.Password)
+	}
+	if reply.Address != "" {
+		fmt.Fprintf(cli.stderr, "ur: this daemon serves nothing at %s: %s\n", params.Host, urMountWays(reply.Address, reply.BareDir))
 	}
 	return nil
 }

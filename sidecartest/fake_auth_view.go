@@ -53,6 +53,8 @@ type FakeGkmAuthFixture struct {
 	AuditReaders map[sidecar.Id][]sidecar.Id
 	// The Genesis's config repo, whose row Repo adds where the rows hold none. Zero: no config repo.
 	ConfigRepoId sidecar.Id
+	// The stores given over to the log's own (sidecar.ConfigState.HostedStoreMerges).
+	HostedStoreMerges []sidecar.ConfigHostedMerge
 }
 
 // A copy that shares nothing the test may change later.
@@ -69,6 +71,7 @@ func (self *FakeGkmAuthFixture) clone() *FakeGkmAuthFixture {
 		return cloned
 	}
 	cloned.ConfigRepoId = self.ConfigRepoId
+	cloned.HostedStoreMerges = slices.Clone(self.HostedStoreMerges)
 	if self.Rows != nil {
 		cloned.Rows = proto.Clone(self.Rows).(*bridge.ProjectionRows)
 	}
@@ -99,19 +102,26 @@ func (self *FakeGkmAuthFixture) clone() *FakeGkmAuthFixture {
 // A chain of fixture states, positions 1 on.
 type FakeGkmAuthLog struct {
 	stateLock sync.Mutex
-	views     []*FakeGkmAuthView
+	// A_0
+	genesisChain []byte
+	views        []*FakeGkmAuthView
 	// the oldest position a reader retains (§7.9's retain row)
 	retainedFrom uint64
 }
 
 func NewFakeGkmAuthLog() *FakeGkmAuthLog {
-	return &FakeGkmAuthLog{retainedFrom: 1}
+	return NewFakeGkmAuthLogOf("fake gkm auth log genesis")
+}
+
+// A log of its own Genesis, told from another by its name.
+func NewFakeGkmAuthLogOf(genesis string) *FakeGkmAuthLog {
+	chain := sha256.Sum256([]byte(genesis))
+	return &FakeGkmAuthLog{genesisChain: chain[:], retainedFrom: 1}
 }
 
 // A_0, which the first position hashes.
-func fakeGkmAuthGenesisChain() []byte {
-	chain := sha256.Sum256([]byte("fake gkm auth log genesis"))
-	return chain[:]
+func (self *FakeGkmAuthLog) GenesisSha256() []byte {
+	return bytes.Clone(self.genesisChain)
 }
 
 // A_n from A_{n-1}, n and the position's own rows.
@@ -127,7 +137,7 @@ func fakeGkmAuthChain(previousChain []byte, version uint64, rowsBytes []byte) []
 func (self *FakeGkmAuthLog) Append(fixture *FakeGkmAuthFixture) *FakeGkmAuthView {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	previousChain := fakeGkmAuthGenesisChain()
+	previousChain := self.genesisChain
 	if 0 < len(self.views) {
 		previousChain = self.views[len(self.views)-1].pin.GetChain()
 	}
@@ -182,6 +192,26 @@ type FakeGkmAuthView struct {
 	pin     *bridge.AuthPin
 	fixture *FakeGkmAuthFixture
 	acl     *protocol.AclRows
+}
+
+// A_0 of its log.
+func (self *FakeGkmAuthView) GenesisSha256() []byte {
+	return self.log.GenesisSha256()
+}
+
+// The stores given over to it.
+func (self *FakeGkmAuthView) HostedStoreMerges() []sidecar.ConfigHostedMerge {
+	return slices.Clone(self.fixture.HostedStoreMerges)
+}
+
+// The entry of the store whose Genesis has this hash.
+func (self *FakeGkmAuthView) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
+	for _, merge := range self.fixture.HostedStoreMerges {
+		if merge.SourceGenesisSha256 == sourceGenesisSha256 {
+			return merge, true
+		}
+	}
+	return sidecar.ConfigHostedMerge{}, false
 }
 
 func (self *FakeGkmAuthView) Pin() *bridge.AuthPin {

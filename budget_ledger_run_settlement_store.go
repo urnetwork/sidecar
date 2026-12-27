@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // A private settlement store for an independently anchored fixture authority. It keeps an exact V2
 // admission snapshot and ordered verified settlement evidence in the same sealed ledger file.
@@ -532,7 +532,7 @@ func (self *budgetRunSettlementStore) commit(replay budgetRunSettlementReplay, f
 	if err != nil {
 		return empty, err
 	}
-	if _, err := writeBudgetLedgerState(self.store, self.settings, data, true); err != nil {
+	if _, err := writeBudgetLedgerState(self.store, self.settings, data); err != nil {
 		return empty, err
 	}
 	publication := budgetRunSettlementPublication{owner: self.floor.owner, head: replay.head, result: replay.result}

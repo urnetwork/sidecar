@@ -106,7 +106,20 @@ func SessionHarnessEntryWithTrust(entry *HarnessPiEntry, untrusted bool, sender 
 
 // A Pi entry's trust: whether it carries the member untrusted, and the sender it names.
 func sessionHarnessEntryTrust(entry *HarnessPiEntry) (bool, string) {
-	raw := entry.Field(sessionHarnessUntrustedMember)
+	return sessionHarnessTrustOf(entry.Field(sessionHarnessUntrustedMember))
+}
+
+// sessionHarnessEntryTrust of an item that need not be a Pi entry, reading its trust alone.
+func sessionHarnessItemTrust(item []byte) (bool, string) {
+	members := map[string]json.RawMessage{}
+	if json.Unmarshal(item, &members) != nil {
+		return false, ""
+	}
+	return sessionHarnessTrustOf(members[sessionHarnessUntrustedMember])
+}
+
+// What the member untrusted says, nil where there is none.
+func sessionHarnessTrustOf(raw json.RawMessage) (bool, string) {
 	if raw == nil {
 		return false, ""
 	}
@@ -140,17 +153,9 @@ func (sessionHarnessRenderer) Context(path []*SessionRenderNode, systemNodeId *I
 
 // The request (the file header's rows).
 func (sessionHarnessRenderer) Render(context *SessionRenderContext) (*InferRequest, error) {
-	params := &sessionHarnessCallParams{}
-	request := &params.InferRequest
-	if len(context.Params) != 0 {
-		decoder := json.NewDecoder(bytes.NewReader(context.Params))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(params); err != nil {
-			return nil, fmt.Errorf("%w: params %s does not take: %v", ErrSessionRenderRefused, SessionRendererHarness3, err)
-		}
-		if request.Messages != nil || request.Tools != nil {
-			return nil, fmt.Errorf("%w: params that hold messages or tools", ErrSessionRenderRefused)
-		}
+	request, untrusted, err := sessionHarnessRequestOf(context.Params, SessionRendererHarness3)
+	if err != nil {
+		return nil, err
 	}
 	system, tools, skillSectionByteCounts, err := sessionHarnessSystem(context.System)
 	if err != nil {
@@ -164,8 +169,8 @@ func (sessionHarnessRenderer) Render(context *SessionRenderContext) (*InferReque
 		request.Tools = tools
 	}
 	request.harnessSkillSectionByteCounts = skillSectionByteCounts
-	untrustedResults := make(map[Id]bool, len(params.UntrustedToolResults))
-	for _, id := range params.UntrustedToolResults {
+	untrustedResults := make(map[Id]bool, len(untrusted))
+	for _, id := range untrusted {
 		untrustedResults[id] = true
 	}
 	for _, node := range context.Nodes {
@@ -180,6 +185,24 @@ func (sessionHarnessRenderer) Render(context *SessionRenderContext) (*InferReque
 		}
 	}
 	return request, nil
+}
+
+// The request a call's params hold, with no messages and no tools, and the tool results whose writer was not verified.
+// id is the renderer that takes them.
+func sessionHarnessRequestOf(encoded []byte, id string) (*InferRequest, []Id, error) {
+	params := &sessionHarnessCallParams{}
+	request := &params.InferRequest
+	if len(encoded) != 0 {
+		decoder := json.NewDecoder(bytes.NewReader(encoded))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(params); err != nil {
+			return nil, nil, fmt.Errorf("%w: params %s does not take: %v", ErrSessionRenderRefused, id, err)
+		}
+		if request.Messages != nil || request.Tools != nil {
+			return nil, nil, fmt.Errorf("%w: params that hold messages or tools", ErrSessionRenderRefused)
+		}
+	}
+	return request, params.UntrustedToolResults, nil
 }
 
 // The system text, tools and skill section sizes of the system messages in force: the first whole, each later one a patch.
@@ -368,7 +391,8 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 	case HarnessPiRoleAssistant:
 		rendered := &InferMessage{Role: InferRoleAssistant}
 		var carry planReasoning
-		if !item.Untrusted && !untrustedWriter && message.object.decode(harnessPlanReasoningMember, &carry) && planLoginIdKnown(carry.Provider) && message.object.str("provider") == carry.Provider {
+		if !item.Untrusted && !untrustedWriter && message.object.decode(harnessPlanReasoningMember, &carry) &&
+			(planLoginIdKnown(carry.Provider) || ProviderKeySlug(carry.Provider)) && message.object.str("provider") == carry.Provider {
 			rendered.planReasoning = &carry
 		}
 		texts, thinking := []string{}, []string{}
@@ -441,21 +465,26 @@ func sessionHarnessMessage(item *SessionRenderItem, untrustedWriter bool) (*Infe
 	return nil, nil
 }
 
+// The entry a node's place in a context is read from.
+func sessionHarnessContextEntry(node *SessionRenderNode) (*HarnessPiEntry, error) {
+	item := node.Item
+	if sessionHasPackedWorkArguments(item) {
+		// This copy is only for structural selection. The input keeps the
+		// original item and part pointers for hash, send and display.
+		restored, err := SessionItemRestore(item, node.Parts, nil)
+		if err != nil {
+			return nil, err
+		}
+		item = restored
+	}
+	return sessionHarnessEntryOf(item)
+}
+
 // Selects system entries and context after the last compaction while preserving the original journal nodes.
 func sessionHarnessContext(path []*SessionRenderNode, systemNodeId *Id) (*SessionRenderInput, error) {
 	entries := make([]*HarnessPiEntry, 0, len(path))
 	for _, node := range path {
-		item := node.Item
-		if sessionHasPackedWorkArguments(item) {
-			// This copy is only for structural selection. The input below keeps
-			// the original item and part pointers for hash, send and display.
-			restored, err := SessionItemRestore(item, node.Parts, nil)
-			if err != nil {
-				return nil, err
-			}
-			item = restored
-		}
-		entry, err := sessionHarnessEntryOf(item)
+		entry, err := sessionHarnessContextEntry(node)
 		if err != nil {
 			return nil, err
 		}

@@ -196,7 +196,8 @@ func (self *EnclaveCathedralPins) check(settings *AttestSettings) error {
 	return nil
 }
 
-// Cathedral's pins in this policy, ErrEnclavePolicyPins for a nil policy and one that pins none this build can read.
+// Cathedral's pins in this policy, ErrEnclavePolicyPins for a nil policy, one that pins none this build can read, and one
+// that revokes the chip it pins: no room is made or started on that host any more.
 func (self *ComputePolicy) CathedralPins(settings *AttestSettings) (*EnclaveCathedralPins, error) {
 	if self == nil {
 		return nil, fmt.Errorf("%w: there is no verified policy", ErrEnclavePolicyPins)
@@ -204,6 +205,9 @@ func (self *ComputePolicy) CathedralPins(settings *AttestSettings) (*EnclaveCath
 	line, err := ParseEnclavePolicyLine(self.Enclaves, settings)
 	if err != nil {
 		return nil, err
+	}
+	if self.ChipRevoked(ComputePolicyChipAmdChipId, line.Cathedral.AmdChipId) {
+		return nil, fmt.Errorf("%w: cathedral's chip is revoked", ErrEnclavePolicyPins)
 	}
 	return line.Cathedral, nil
 }

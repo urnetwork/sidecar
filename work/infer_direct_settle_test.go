@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestComputeDirectSettleRunsWhatIsInstalled(t *testing.T) {
@@ -38,5 +39,30 @@ func TestComputeDirectSettleRunsWhatIsInstalled(t *testing.T) {
 	removeLater()
 	if _, err := job.Run(context.Background(), nil); !errors.Is(err, ErrComputeJobDepsNotInstalled) {
 		t.Fatalf("a run after the last removal: %v", err)
+	}
+}
+
+// Direct calls are settled every minute from a process that installed the run, and one that installed none has no
+// schedule for it, so it fails nothing while no provider is called directly.
+func TestComputeDirectSettleIsScheduledWhereItIsInstalled(t *testing.T) {
+	scheduled := func() *ComputeJob {
+		for _, job := range ComputeJobDesign(nil) {
+			if job.Name == ComputeJobDirectSettle {
+				return job
+			}
+		}
+		t.Fatal("compute_direct_settle is no job of the design")
+		return nil
+	}
+	if job := scheduled(); job.Cadence != ComputeJobCadenceQueued {
+		t.Fatalf("with nothing installed it has cadence %d", job.Cadence)
+	}
+	remove := InstallComputeDirectSettle(func(ctx context.Context) error { return nil })
+	if job := scheduled(); job.Cadence != ComputeJobCadenceEvery || job.Interval != time.Minute {
+		t.Fatalf("installed it has cadence %d every %v", job.Cadence, job.Interval)
+	}
+	remove()
+	if job := scheduled(); job.Cadence != ComputeJobCadenceQueued {
+		t.Fatalf("removed it has cadence %d", job.Cadence)
 	}
 }

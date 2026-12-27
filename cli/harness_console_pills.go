@@ -1,5 +1,5 @@
 // The console uses the same daemon views and person-only question answers as the line commands.
-package main
+package cli
 
 import (
 	"context"

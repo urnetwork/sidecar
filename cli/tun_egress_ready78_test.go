@@ -1,6 +1,6 @@
 //go:build (linux && !android) || (darwin && !ios)
 
-package main
+package cli
 
 import (
 	"context"
@@ -47,9 +47,9 @@ func TestTunCommandReportsRequiredEgressThroughoutMockExitOutage(t *testing.T) {
 	setBridge(1, true)
 
 	daemon := startTestUrDaemon(t, dir, func(d *sidecar.Daemon) {
-		// An inert registry entry supplies identity resolution only. The
+		// The registry entry supplies identity resolution, and says who calls. The
 		// held bridge above has no transport, follower, or service clients.
-		if err := d.AddSidecar(networkID, &sidecar.Sidecar{}); err != nil {
+		if err := d.AddSidecar(networkID, newTestUrHosted(t)(networkID)); err != nil {
 			t.Fatal(err)
 		}
 		for _, method := range urTunMethods(&urDaemonNetwork{daemon: d, bridges: bridges}) {

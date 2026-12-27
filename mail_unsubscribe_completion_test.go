@@ -156,7 +156,7 @@ func TestMailUnsubscribeOnApprovalKeepsItsGatePrivate(t *testing.T) {
 	client, confirmed := host.mail.client, &MailUnsubscribeArgs{Confirmed: true}
 	owner := &Sidecar{}
 	var completion *mailCompletion
-	completion, err := client.newCompletion(t.Context(), func(id Id) {
+	completion, err := client.newCompletion(t.Context(), nil, func(id Id) {
 		if _, err := client.Unsubscribe(t.Context(), ref, confirmed); !errors.Is(err, ErrSidecarGateDenied) {
 			t.Errorf("an ordinary tap while the call waits: %v", err)
 		}

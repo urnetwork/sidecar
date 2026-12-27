@@ -39,12 +39,12 @@
 //	  that already answer the end after their select (api_service_token_retry.go, tls_custom_domain.go wait,
 //	  gkm_rekey.go take, the CT watch's and the certificate manager's loops)
 //	no context case, or no timer: enclave_container.go kill, infer_engine_process.go Generate,
-//	  smtpedgeservice/connection.go watch, mxedgeservice/splice.go run, gkm_recovery.go followRecoveryBinding,
-//	  mcp/resources.go run, mcp/limits.go run, device/bridge_reach.go runReach, tlsedgeservice/splice.go admitChunk and
+//	  smtpedgeservice/connection.go watch, mxedgeservice/splice.go run, mcp/resources.go run,
+//	  mcp/limits.go run, device/bridge_reach.go runReach, tlsedgeservice/splice.go admitChunk and
 //	  splice (its done is the copies'), pushservice's wake sender dispatcher, socketsservice's runRemovals
-//	the step past the end checks the context first: acl_gate.go's loader, evsservice/purge.go run (next answers
-//	  stop), bridge_forward.go's Forwarder run (the loop's top reads the hint and checks the context before any step,
-//	  and a request is handed only while the loop lives, onRun selecting on the same end), socket_registrar.go run
+//	the step past the end checks the context first: acl_gate.go's loader, gkm_recovery.go followRecoveryBinding,
+//	  evsservice/purge.go run (next answers stop), bridge_forward.go's Forwarder run (the loop's top reads the hint and
+//	  checks the context before any step, and a request is handed only while the loop lives, onRun selecting on the same end), socket_registrar.go run
 //	  (the loop's top), search_member_host.go run (open refuses an ended host), acl_contract.go run (loadHeads),
 //	  sidecar_core.go run, envelope_reassembly.go run (its expire gives back reservations, and close waits for it),
 //	  cli/daemon_desktop_tls.go's two loops, mail_direct.go runAssigned and bridge_discovery_component.go watch (each
@@ -69,7 +69,7 @@
 //	  runSendWatch, mail_component_receive.go's zone wait, record_approval_state.go Run, push_poll.go run and
 //	  runCoreSync (an answer it keeps is read by no one: currentCore answers nil once the generation has ended),
 //	  harness_retry.go waitUntil, infer_compute_client.go wait, infer_download.go's waits,
-//	  model/compute_model_mirror.go readChunk, host_edge_clients.go refreshAuth, sidecar_generation_http.go's two,
+//	  host_edge_clients.go refreshAuth, sidecar_generation_http.go's two,
 //	  certsservice's caaWait and solver wait, dnsservice/feed.go parkUntil, evsservice's budget_client.go runWeights,
 //	  quota_gate.go, hdd_admission.go, budget_loop.go and hdd_loop.go Run (a lease's take fails on it, and what a
 //	  failed take forgets is the holding the end's release gives up), collect_markers.go Collect, marker.go

@@ -242,7 +242,16 @@ func TestAutoCapableChecksVerifiedProjectionHistory(t *testing.T) {
 	if verdict := net.pushBase(net.owner, rows, net.n, state.Base().GetConfigVersion()+1, state.threshold); !verdict.Accepted() {
 		t.Fatalf("synthetic projection: %v", verdict.Refusal)
 	}
-	projection := net.apiAtTip()
+	// no log gives these rows, so a reader that held the log would refuse the base: only one that starts there takes it
+	started := func() *ConfigLog {
+		t.Helper()
+		log, err := RestoreConfigLogRowsOnly(testConfigLogSettings(), net.log.Retained(), net.rowsOnlySource(), net.log.Pin())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return log
+	}
+	projection := started()
 	check := func(state *ConfigState, wantLive bool) {
 		t.Helper()
 		row := state.SidecarRow(bare.sidecarId)
@@ -276,11 +285,7 @@ func TestAutoCapableChecksVerifiedProjectionHistory(t *testing.T) {
 	check(projection.State(), true)
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
 		net.revocation(valid, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
-	latest := net.apiAtTip()
-	restored, err := RestoreConfigLogRowsOnly(testConfigLogSettings(), latest.Retained(), net.rowsOnlySource(), latest.Pin())
-	if err != nil {
-		t.Fatal(err)
-	}
+	restored := started()
 	historical, err := restored.StateAt(projection.Pin())
 	if err != nil {
 		t.Fatal(err)

@@ -48,6 +48,28 @@ func TestHeadStopAlarmsUnwitnessedAt24Hours(t *testing.T) {
 	}
 }
 
+// A sleeping phone is worth waking from 12 h without a witness, half of the alarm's time, and a witness ends it.
+func TestHeadStopWakesAPhoneFromHalfOfTheAlarmsTime(t *testing.T) {
+	fixture := newTestHeadStop(t)
+	due := func(want bool) {
+		t.Helper()
+		if (fixture.stop.takeSummons(NewId(), fixture.clock.Now()) == headStopSummonsDue) != want {
+			t.Fatalf("a wake due %v", !want)
+		}
+	}
+	fixture.advance(12*time.Hour-time.Minute, false)
+	due(false)
+	fixture.advance(time.Minute, false)
+	due(true)
+	if fixture.exchange(testHeadPeer, fixture.device.message(testMainChain.pin(10))) == nil {
+		t.Fatal("no witness")
+	}
+	due(false)
+	fixture.advance(12*time.Hour, false)
+	due(true)
+	fixture.noAlarm()
+}
+
 // A device that was off or asleep as its alarm came due compares first: the alarm waits one HeadCheckInterval, a witness
 // in it raises none, and one that finds no witness alarms as it ends.
 func TestHeadStopComparesBeforeItAlarmsAfterAnAbsence(t *testing.T) {

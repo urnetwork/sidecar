@@ -362,7 +362,7 @@ func TestConfigReleaseAnswersTheDeviceTheLogNamesAlone(t *testing.T) {
 	if status, code := release(peer(across.next)); status != http.StatusOK {
 		t.Fatalf("the device the log names: %d %s", status, code)
 	}
-	if moved, err := sequencer.MovedTo(ctx, net.networkId); err != nil || moved == nil || moved.Holder != across.next.sidecarId {
+	if moved, err := sequencer.MovedTo(ctx, net.networkId); err != nil || moved == nil || moved.HolderId != across.next.sidecarId {
 		t.Fatalf("the stop: %+v, %v", moved, err)
 	}
 	if status, code := release(peer(across.next)); status != http.StatusOK {

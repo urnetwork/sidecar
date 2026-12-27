@@ -85,7 +85,7 @@ func TestEnclaveIndexerBootComponents(t *testing.T) {
 			t.Fatal("missing role component", name)
 		}
 	}
-	if mail, search := indexer.Health(); mail || search || len(world.leg.componentList()) != 3 {
+	if indexer.Health() != (EnclaveReadiness{}) || len(world.leg.componentList()) != 3 {
 		t.Fatal("a configured service was ready or an unrelated service started")
 	}
 	indexer.Service.Close()
@@ -215,18 +215,18 @@ func TestEnclaveIndexerBootHealth(t *testing.T) {
 	host := world.host(t)
 	require := func(wantMail, wantSearch bool) {
 		t.Helper()
-		if mail, search := host.health(); mail != wantMail || search != wantSearch {
-			t.Fatalf("mail=%v search=%v, expected %v and %v", mail, search, wantMail, wantSearch)
+		if health := host.health(); health != (EnclaveReadiness{MailReceiverUp: wantMail, MailReceiving: wantMail, SearchUp: wantSearch}) {
+			t.Fatalf("%+v, expected mail %v and search %v", health, wantMail, wantSearch)
 		}
 	}
 	require(false, false)
-	host.mailUp = func() bool { return true }
+	host.mailUp = func() (bool, bool) { return true, true }
 	require(true, false)
 	host.searchUp = func() bool { return true }
 	require(true, true)
 	host.mailUp = nil
 	require(false, true)
-	host.mailUp = host.searchUp
+	host.mailUp = func() (bool, bool) { return true, true }
 	world.running.identity.Generation++
 	require(false, false)
 	world.running.identity.Generation--
@@ -237,6 +237,11 @@ func TestEnclaveIndexerBootHealth(t *testing.T) {
 	require(false, false)
 	world.running.storage.limits.limits = &QuotaLimits{Tier: storageTierCommunity}
 	require(false, false)
+	// Pro without a compute plan keeps its own storage as Community does, and this guest holds no store of it
+	world.running.storage.limits.limits = &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}}
+	require(false, false)
+	world.running.storage.limits.limits = &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: -1}}
+	require(true, true)
 	world.running.storage.limits.limits = &QuotaLimits{Tier: "pro"}
 	require(true, true)
 	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
@@ -275,8 +280,9 @@ func TestEnclaveIndexerBootPrivateReceiver(t *testing.T) {
 		t.Fatal("the receiver did not start")
 	}
 	defer func() { host.cancel(); <-receiver.done }()
-	if mail, search := host.health(); !mail || search {
-		t.Fatalf("receiver-only health: %v %v", mail, search)
+	// it runs, and is not up: nobody let it listen, and the mail edge has nothing of it
+	if health := host.health(); health != (EnclaveReadiness{}) {
+		t.Fatalf("a receiver that nobody let listen: %+v", health)
 	}
 	status := receiver.Status()
 	if status.Listening || status.Serving || len(receiverWorld.publisher.publishes()) != 0 || receiverWorld.listenCalls.Value() != 0 {
@@ -285,8 +291,34 @@ func TestEnclaveIndexerBootPrivateReceiver(t *testing.T) {
 	socket.stateLock.Lock()
 	socket.generation = nil
 	socket.stateLock.Unlock()
-	if mail, _ := host.health(); mail {
+	if host.health().MailReceiverUp {
 		t.Fatal("detached registrar still healthy")
+	}
+}
+
+// Up is what lets a start run and be charged, and receiving what a member is told: both need the listen and the mail edge's
+// registration, and a Team's first 24 hours leave it up and not receiving.
+func TestEnclaveIndexerMailHealth(t *testing.T) {
+	later := time.UnixMilli(1)
+	for _, c := range []struct {
+		name            string
+		status          MailReceiverStatus
+		allowed         bool
+		startTime       time.Time
+		up, isReceiving bool
+	}{
+		{name: "not allowed, nothing registered"},
+		{name: "the listen taken back, still registered", status: MailReceiverStatus{Listening: true, Serving: true}},
+		{name: "allowed, not registered", allowed: true},
+		{name: "a live key without a registration", allowed: true, status: MailReceiverStatus{Serving: true}},
+		{name: "registered, its key not live yet", allowed: true, status: MailReceiverStatus{Listening: true}, up: true},
+		{name: "a Team's 24 hours", startTime: later, status: MailReceiverStatus{Listening: true, Serving: true}, up: true},
+		{name: "a Team's 24 hours, not registered", startTime: later},
+		{name: "receiving", allowed: true, status: MailReceiverStatus{Listening: true, Serving: true}, up: true, isReceiving: true},
+	} {
+		if up, isReceiving := enclaveIndexerMailHealth(c.status, c.allowed, c.startTime); up != c.up || isReceiving != c.isReceiving {
+			t.Errorf("%s: up %v, receiving %v", c.name, up, isReceiving)
+		}
 	}
 }
 
@@ -450,8 +482,8 @@ func TestEnclaveIndexerBootSearch(t *testing.T) {
 	go func() { defer close(done); host.serveSearch(remote, dispatcher, registration) }()
 	defer func() { host.cancel(); <-done }()
 	world.clock.awaitPending(t, 1)
-	if mail, search := host.health(); mail || !search {
-		t.Fatalf("search-only health: %v %v", mail, search)
+	if health := host.health(); health != (EnclaveReadiness{SearchUp: true}) {
+		t.Fatalf("search-only health: %+v", health)
 	}
 	if registered, features := dispatcher.state(); registered || features != 0 {
 		t.Fatal("advertised before a signed designation")
@@ -459,7 +491,7 @@ func TestEnclaveIndexerBootSearch(t *testing.T) {
 	set := net.sealedIndexerSet(world.guest, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, key, protocol.IndexerService_INDEXER_SERVICE_SEARCH)
 	set.SidecarId, set.EnclaveId = nil, world.joined.Bootstrap.GetEnclaveId()
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, set)
-	if _, search := host.health(); search {
+	if host.health().SearchUp {
 		t.Fatal("healthy without a required registration")
 	}
 	world.clock.advance(running.settings.Search.ServeRecheckInterval)
@@ -467,11 +499,11 @@ func TestEnclaveIndexerBootSearch(t *testing.T) {
 	if registered, features := dispatcher.state(); !registered || features != SubprotocolFeatureServesSearch {
 		t.Fatal("sealed search was not registered")
 	}
-	if _, search := host.health(); !search {
+	if !host.health().SearchUp {
 		t.Fatal("live registered engine did not report healthy")
 	}
 	engine.Close()
-	if _, search := host.health(); search {
+	if host.health().SearchUp {
 		t.Fatal("closed engine remained healthy")
 	}
 	host.cancel()

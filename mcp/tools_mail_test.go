@@ -254,7 +254,9 @@ func (self *fakeMcpMailClient) Send(ctx context.Context, args *sidecar.MailSendA
 	case outcome == nil:
 		return nil, sidecar.ErrMailSendUncertain
 	case outcome.State == sidecar.ApprovalOutcomeDone:
-		return result(testMailSendId(outcome.EffectRef)), nil
+		sent := result(testMailSendId(outcome.EffectRef))
+		sent.SentBefore, _ = outcome.DoneBefore()
+		return sent, nil
 	case outcome.State == sidecar.ApprovalOutcomeNotDone:
 		return nil, sidecar.ErrSidecarEffectNotDone
 	}
@@ -926,11 +928,18 @@ func TestRecipientsIncludeBcc(t *testing.T) {
 		t.Fatalf("the W call's entry: %+v", calls)
 	}
 	env.approve(pending.ApprovalId, 1)
-	sent, _ := testMailData[mcpMailSendOut](t, env.callTool(conn, "2025-11-25", "mail_send", arguments))
-	if sent.Status != mcpMailStatusSent || !slices.ContainsFunc(sent.Recipients, func(recipient *mcpMailRecipientOut) bool {
+	sent, envelope := testMailData[mcpMailSendOut](t, env.callTool(conn, "2025-11-25", "mail_send", arguments))
+	if sent.Status != mcpMailStatusSent || envelope.DoneBefore != "" || !slices.ContainsFunc(sent.Recipients, func(recipient *mcpMailRecipientOut) bool {
 		return recipient.Address == "auditor@outside.example" && recipient.Outcome == "queued"
 	}) {
-		t.Fatalf("the approved send: %+v", sent)
+		t.Fatalf("the approved send: %+v, done before %q", sent, envelope.DoneBefore)
+	}
+	// the same mail again is not sent again, and says when it was
+	sentTime := env.net.Clock().Now()
+	env.net.Clock().Advance(time.Minute)
+	again, envelope := testMailData[mcpMailSendOut](t, env.callTool(conn, "2025-11-25", "mail_send", arguments))
+	if again.MessageId != sent.MessageId || envelope.DoneBefore != sentTime.UTC().Format(time.RFC3339) {
+		t.Fatalf("the same mail again: %+v, done before %q, not %s", again, envelope.DoneBefore, sentTime)
 	}
 }
 

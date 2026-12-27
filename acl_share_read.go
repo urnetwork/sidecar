@@ -14,8 +14,8 @@
 //
 // The receipt's entry, its seq in the reader's log and its day's budget are RECORD's (record_receipt.go), and the
 // deposit's scope is AclExchangeScopes' repo:<id>:deposit, which EvsAccess gives every such reader (acl_evs.go). evs's
-// read path calls the gate through EvsClient.SetPreDecrypt (evs_read.go): NewAclShareReadGate is the gate to install
-// there, judging each read on the engine and then depositing through RECORD's binding.
+// read path judges each read the same way on its client's own config state (evs_read_access.go), which its receipt gate
+// asks before it deposits (evs_receipt_gate.go); NewAclShareReadGate is that gate over an AclEngine.
 //
 // Safe for concurrent use. The deposit is the read's linearization point, between the acl_share_read.deposit barriers.
 // Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret.
@@ -24,25 +24,9 @@ package sidecar
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 )
-
-// The installed state does not let this sidecar read the repo at the read's time: a share past its expires, a revoked
-// or suspended reader, a repo deleted or held by no row. Nothing was deposited.
-var ErrAclShareReadRefused = errors.New("acl: the read is refused")
-
-// One read's admission at the reader.
-type AclShareRead struct {
-	// Whether this sidecar reads the repo at the read's time.
-	Allowed bool
-	// Whether that read must land a read receipt before anything is decrypted: an owner-bound repo this sidecar reads
-	// and does not write.
-	RequiresReceipt bool
-	// What gave the read, an EvsShare with the position of the entry that carried it among them, or why there is none.
-	AclDecision
-}
 
 // Whether this sidecar's read of a repo at now needs a read receipt first, and whether it may read at all: a reader of
 // an owner-bound repo who is not its writer, its EvsShares' subjects and the audit reader, needs one; a writer and a
@@ -52,25 +36,10 @@ func (self *AclEngine) ReadRequiresReceipt(repoId Id, now time.Time) AclShareRea
 	if installed == nil {
 		return AclShareRead{AclDecision: aclDeny(AclReasonNoState)}
 	}
-	state := installed.state
-	access := state.EvsAccess(installed.self, repoId, AclTokenAudienceEvs, time.UnixMilli(self.checkRepoMs(state, installed.self, now)))
-	if !access.Rights.Has(AclEvsRead) {
-		// a deposit alone reads nothing; with no rights the access says why
-		decision := access.AclDecision
-		if access.Rights != 0 || decision.Reason == 0 {
-			decision = aclDeny(AclReasonNoGrant)
-		}
-		return AclShareRead{AclDecision: decision}
-	}
-	repo := state.Repo(repoId)
-	return AclShareRead{
-		Allowed:         true,
-		RequiresReceipt: repo != nil && aclRepoKindOwnerBound(repo.GetKind()) && !access.Rights.Has(AclEvsWrite),
-		AclDecision:     access.AclDecision,
-	}
+	return installed.state.shareRead(installed.self, repoId, time.UnixMilli(self.checkRepoMs(installed.state, installed.self, now)))
 }
 
-// The read gate evs's read path calls before it decrypts a read's objects (EvsClient.SetPreDecrypt): each read judged
+// The read gate over an AclEngine, called before a read's objects are decrypted (EvsPreDecryptFunction): each read judged
 // on engine at clock's now; a read the state refuses answers ErrAclShareReadRefused before any deposit; one that needs
 // a receipt deposits it and returns only once deposit has, wrapping its refusal in ErrEvsReceiptGate; every other read
 // passes. A nil deposit refuses every read that needs a receipt, and a nil clock reads real time.

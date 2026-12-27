@@ -1,5 +1,5 @@
 // Reads the controlling tty device of this process on Linux.
-package main
+package cli
 
 import (
 	"os"

@@ -255,6 +255,8 @@ func (self *harnessParkedCalls) restored(ctx context.Context, agent *harnessAgen
 	if approvals, says := self.harness.approvals.(harnessApprovalActions); says {
 		// without it a sealed part is made afresh, and the person asked again
 		entry.action, _ = approvals.Action(record.Approval)
+		// one that was withdrawn has the call made again (git_host_tool.go)
+		entry.repositoryUse = entry.action != nil && SidecarActionKind(entry.action.Action.GetKind()) == SidecarActionGitRepositoryUse
 	}
 	entry.lost = false
 	return entry

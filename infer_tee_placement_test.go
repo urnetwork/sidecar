@@ -103,11 +103,11 @@ func TestTeePlacementRules(t *testing.T) {
 	if err := (&InferCall{Floor: ComputeLabelA2}).placementAllows(t.Context(), noProof, now); err == nil {
 		t.Fatal("an anonymous holder met A2")
 	}
-	check := inferTeePlacement{private: true}
-	if !strings.Contains(check.refusal(nil), "anonymous_private") {
+	check := inferTeePlacement{private: true, privateNamedOnly: true}
+	if !strings.Contains(check.refusal(nil), "holder isn't named") {
 		t.Fatal("private work sent to an anonymous holder")
 	}
-	check.anonymousPrivate = true
+	check.privateNamedOnly = false
 	if !strings.Contains(check.refusal(nil), "anonymous_eu") {
 		t.Fatal("private waiver widened billing rule")
 	}
@@ -170,8 +170,8 @@ func TestTeePlacementAnonymousBilling(t *testing.T) {
 		t.Fatal(reason)
 	}
 	private := inferTeePlacementOf(admin, nil)
-	private.private = true
-	if !strings.Contains(private.refusal(nil), "anonymous_private") {
+	private.private, private.privateNamedOnly = true, true
+	if !strings.Contains(private.refusal(nil), "holder isn't named") {
 		t.Fatal("billing outcome overrode a private mark")
 	}
 	admin.Residency = `"custodian"`

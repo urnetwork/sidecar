@@ -69,6 +69,7 @@ func TestSignedTypeNumbersStable(t *testing.T) {
 		{signedType: SignedType_SIGNED_AUTHORITY_COSIGN, number: 0x1213},
 		{signedType: SignedType_SIGNED_RECOVERY_VETO, number: 0x1214},
 		{signedType: SignedType_SIGNED_PROJECTION_HEADER, number: 0x1215},
+		{signedType: SignedType_SIGNED_ROLE_RIGHTS, number: 0x1216},
 
 		{signedType: SignedType_SIGNED_GEN_ROTATE, number: 0x1301},
 		{signedType: SignedType_SIGNED_READER_KEY, number: 0x1302},
@@ -90,6 +91,9 @@ func TestSignedTypeNumbersStable(t *testing.T) {
 		{signedType: SignedType_SIGNED_TLS_LINK, number: 0x1503},
 
 		{signedType: SignedType_SIGNED_SMTP_OUTBOX, number: 0x1601},
+
+		// §15.9's burned labels (DESIGN-THIRD-PASS entry 5, part G)
+		{signedType: SignedType_SIGNED_MAIL_BURNED, number: 0x1701},
 
 		{signedType: SignedType_SIGNED_RECORD_HEADER, number: 0x1801},
 		{signedType: SignedType_SIGNED_APPROVAL_DECISION, number: 0x1802},

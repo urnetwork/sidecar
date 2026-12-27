@@ -3,7 +3,7 @@
 // changes nothing; a window that is no number is refused before anything is sent; and the lines name each root's
 // state. What the methods do against evs is the root package's (evs_index_build_test.go).
 
-package main
+package cli
 
 import (
 	"context"
@@ -57,6 +57,12 @@ func TestEvsIndexSettingsAndRebuildAreConfirmOnly(t *testing.T) {
 	cli.openTty = func() (urTty, error) { return nil, errors.New("no terminal") }
 	if code := cli.main(context.Background(), []string{"ur", "evs", "index", repoId.String(), "status"}); code == urExitOk || !strings.Contains(stderr.String(), "the evs client is not up") {
 		t.Errorf("status: exit %d: %s", code, stderr.String())
+	}
+	// a rebuild that can't be done says so before it asks the person
+	cli, _, stderr = newTestUrCli(daemon.socketPath)
+	cli.openTty = func() (urTty, error) { return nil, errors.New("no terminal") }
+	if code := cli.main(context.Background(), []string{"ur", "evs", "index", repoId.String(), "rebuild"}); code == urExitOk || !strings.Contains(stderr.String(), "the evs client is not up") {
+		t.Errorf("a rebuild that can't be done: exit %d: %s", code, stderr.String())
 	}
 	// a no changes nothing, and nothing is sent
 	cli, stdout, _ := newTestUrCli(daemon.socketPath)

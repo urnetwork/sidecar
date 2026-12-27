@@ -56,13 +56,22 @@ func (self *testWebSearchSearcher) count() int {
 // A policy that offers a line or not.
 type testWebSearchToolPolicy struct {
 	offered bool
+	// The line's engines, in its order; nil for Parallel alone.
+	engines []string
 }
 
 func (self *testWebSearchToolPolicy) Line(ctx context.Context) (*WebSearchPolicyLine, error) {
 	if !self.offered {
 		return nil, webSearchRefusal(WebSearchCodeSearchOff, nil, "the signed policy carries no search line")
 	}
-	return &WebSearchPolicyLine{Host: "parallelmpp.example"}, nil
+	line := &WebSearchPolicyLine{}
+	for _, engine := range self.engines {
+		line.Engines = append(line.Engines, &WebSearchPolicyEngine{Engine: engine, Host: engine + ".example", CeilingAmount: 15000})
+	}
+	if self.engines == nil {
+		line.Engines = []*WebSearchPolicyEngine{{Engine: WebSearchEngineParallel, Host: "parallelmpp.example", CeilingAmount: 15000}}
+	}
+	return line, nil
 }
 
 func (self *testWebSearchToolPolicy) Price(ctx context.Context, engine string, mode string) (*WebSearchPrice, error) {
@@ -98,12 +107,14 @@ func (self *testWebSearchNetwork) MayQuery(ctx context.Context) (bool, error) {
 	return !self.denied, nil
 }
 
-// search:parallel's state: acknowledged at a version, the current one, and whose scope covers the sidecar.
+// The engines' disclosures: acknowledged at a version, the current one, and whose scope covers the sidecar.
 type testWebSearchDisclosures struct {
 	stateLock    sync.Mutex
 	version      uint32
 	acknowledged uint32
 	scope        ComputeDisclosureScope
+	// The ids no acknowledgment covers, whatever acknowledged says.
+	uncovered map[string]bool
 }
 
 func (self *testWebSearchDisclosures) Check(ctx context.Context, id string) (*ComputeDisclosureVerdict, error) {
@@ -113,7 +124,7 @@ func (self *testWebSearchDisclosures) Check(ctx context.Context, id string) (*Co
 	if scope == "" {
 		scope = ComputeDisclosureScopePerson
 	}
-	covered := self.version <= self.acknowledged
+	covered := self.version <= self.acknowledged && !self.uncovered[id]
 	return &ComputeDisclosureVerdict{Id: id, Version: self.version, Asks: true, Scope: scope, Acknowledged: self.acknowledged,
 		Covered: covered, Askable: !covered && scope == ComputeDisclosureScopePerson}, nil
 }
@@ -157,6 +168,7 @@ func (self *testWebSearchRunUrls) AddSearchResults(runId Id, urls []string) {
 // The answer a fake search gives: two results in Parallel's shape.
 func testWebSearchToolAnswer() *WebSearchAnswer {
 	answer := &WebSearchAnswer{
+		Engine: WebSearchEngineParallel,
 		Results: []*WebSearchResult{
 			{Url: "https://one.search.example/a", Title: "One", PublishDate: "2026-01-02", Excerpts: []string{"first excerpt"}},
 			{Url: "https://two.search.example/b", Title: "Two", Excerpts: []string{"second excerpt", "more"}},
@@ -374,6 +386,9 @@ func TestWebSearchToolStubRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	answer := testWebSearchToolAnswer()
+	if stub.Engine != WebSearchEngineParallel || len(stub.PassedOver) != 0 {
+		t.Fatalf("the stub's engine %q, passed over %v", stub.Engine, stub.PassedOver)
+	}
 	if stub.Call.Objective != "synthetic objective" || !slices.Equal(stub.Call.Queries, []string{"synthetic keyword query"}) ||
 		stub.Call.Mode != "fast" || stub.Results != 2 || stub.AnswerSha256[:2] != "aa" || len(stub.Nonce) != 64 ||
 		len(stub.Transaction) != 64 || stub.PriceNanoUsd != 12_000_000 || stub.Text != "[web_search: 2 results; not kept]" {
@@ -510,6 +525,66 @@ func TestWebSearchToolModes(t *testing.T) {
 	}
 	if world.searcher.queries[0].Mode != "advanced" {
 		t.Fatalf("asked in %q", world.searcher.queries[0].Mode)
+	}
+}
+
+// Which engines a search may ask (decision 1498): the signed line's in its order, within the network's rule and the
+// person's choice, asked for one alone only within both; and of those, the first whose disclosure is asked for, with
+// the others only where theirs is covered already.
+func TestWebSearchToolEngines(t *testing.T) {
+	both := []string{WebSearchEngineBrave, WebSearchEngineParallel}
+	for _, c := range []struct {
+		name      string
+		search    *ComputeSearchPolicy
+		asked     string
+		uncovered []string
+		engines   []string
+		code      string
+		disclosed string
+	}{
+		{name: "the line's order", engines: both},
+		{name: "asked for one", asked: "parallel", engines: []string{"parallel"}},
+		{name: "asked for no engine there is", asked: "other", code: WebSearchCodeInvalid},
+		{name: "the person's one", search: &ComputeSearchPolicy{Enabled: true, chosen: "parallel"}, engines: []string{"parallel"}},
+		{name: "never past the person's one", search: &ComputeSearchPolicy{Enabled: true, chosen: "parallel"}, asked: "brave", code: WebSearchCodeEngineRefused},
+		{name: "the network's", search: &ComputeSearchPolicy{Enabled: true, Engines: []string{"parallel"}}, engines: []string{"parallel"}},
+		{name: "never past the network's", search: &ComputeSearchPolicy{Enabled: true, Engines: []string{"parallel"}}, asked: "brave", code: WebSearchCodeEngineRefused},
+		{name: "the person's one the network leaves out", search: &ComputeSearchPolicy{Enabled: true, Engines: []string{"brave"}, chosen: "parallel"}, code: WebSearchCodeEngineRefused},
+		{name: "none the network leaves on", search: &ComputeSearchPolicy{Enabled: true, Engines: []string{"other"}}, code: WebSearchCodeEngineRefused},
+		{name: "an engine chosen that isn't offered", search: &ComputeSearchPolicy{Enabled: true, chosen: "other"}, code: WebSearchCodeSearchOff},
+		{name: "the second not disclosed", uncovered: []string{"search:parallel"}, engines: []string{"brave"}},
+		{name: "the first not disclosed", uncovered: []string{"search:brave"}, disclosed: "search:brave"},
+	} {
+		world := newTestWebSearchToolWorld(t)
+		world.policy.engines, world.network.search = both, c.search
+		world.disclosures.uncovered = map[string]bool{}
+		for _, id := range c.uncovered {
+			world.disclosures.uncovered[id] = true
+		}
+		args := &WebSearchSurfaceArgs{Surface: WebSearchSurfaceMcp, Queries: []string{"synthetic keyword query"}, Engine: c.asked}
+		_, err := world.tool.SearchSurface(t.Context(), args)
+		required := (*DisclosureRequiredError)(nil)
+		switch {
+		case c.disclosed != "":
+			if !errors.As(err, &required) || required.Id != c.disclosed || world.searcher.count() != 0 {
+				t.Errorf("%s: %v", c.name, err)
+			}
+		case c.code != "":
+			if WebSearchErrorCode(err) != c.code || world.searcher.count() != 0 {
+				t.Errorf("%s: %v", c.name, err)
+			}
+		case err != nil || world.searcher.count() != 1 || !slices.Equal(world.searcher.queries[0].Engines, c.engines):
+			t.Errorf("%s: %v, asked %+v", c.name, err, world.searcher.queries)
+		}
+	}
+	// the engine is never the model's to name, and its search is held to the same rules
+	world := newTestWebSearchToolWorld(t)
+	world.policy.engines, world.network.search = both, &ComputeSearchPolicy{Enabled: true, Engines: []string{"parallel"}}
+	if strings.Contains(string(world.tool.Schema()), `"engine"`) {
+		t.Fatalf("the model may name the engine: %s", world.tool.Schema())
+	}
+	if _, err := world.execute(`{"queries":["synthetic"]}`); err != nil || !slices.Equal(world.searcher.queries[0].Engines, []string{"parallel"}) {
+		t.Fatalf("the network's engine: %v", err)
 	}
 }
 

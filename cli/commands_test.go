@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bufio"
@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -82,22 +84,70 @@ type testUrDaemon struct {
 	done       chan struct{}
 }
 
+// Makes networks for a test's daemon to host, each with a store of its own: the daemon asks every hosted network's runs
+// whether an agent calls, and takes a network that can't answer for a yes.
+func newTestUrHosted(t *testing.T) func(networkId sidecar.Id) *sidecar.Sidecar {
+	t.Helper()
+	hosted, end := startTestUrHosted(t)
+	t.Cleanup(end)
+	return hosted
+}
+
+// newTestUrHosted until end, for a test each of whose cases has a test network: a program runs one at a time.
+func startTestUrHosted(t *testing.T) (hosted func(networkId sidecar.Id) *sidecar.Sidecar, end func()) {
+	t.Helper()
+	net := sidecartest.NewNet(t.Context(), nil)
+	instance, err := net.StartInstance("hosted", nil)
+	if err != nil {
+		net.Close()
+		t.Fatal(err)
+	}
+	return func(networkId sidecar.Id) *sidecar.Sidecar {
+			t.Helper()
+			running, err := instance.AddSidecarIn(networkId, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return running
+		}, func() {
+			instance.Close()
+			net.Close()
+		}
+}
+
 // Starts a daemon in directory, with register run on it before it serves.
 func startTestUrDaemon(t *testing.T, directory string, register func(daemon *sidecar.Daemon)) *testUrDaemon {
 	t.Helper()
-	return startTestUrDaemonWith(t, directory, sidecar.DefaultSidecarSettings().LocalSettings, register)
+	// its callers are the test's own processes, whoever started the test
+	return startTestUrDaemonWith(t, directory, sidecartest.ProcessesFrom(os.Getpid()), register)
+}
+
+func startTestUrDaemonWith(t *testing.T, directory string, processes sidecar.ProcessTable, register func(daemon *sidecar.Daemon)) *testUrDaemon {
+	t.Helper()
+	return startTestUrDaemonOf(t, directory, processes, sidecar.DefaultSidecarSettings().LocalSettings, register)
 }
 
 // startTestUrDaemon on local, the settings of its socket and its calls.
-func startTestUrDaemonWith(t *testing.T, directory string, local *sidecar.SidecarLocalSettings, register func(daemon *sidecar.Daemon)) *testUrDaemon {
+func startTestUrDaemonLocal(t *testing.T, directory string, local *sidecar.SidecarLocalSettings, register func(daemon *sidecar.Daemon)) *testUrDaemon {
+	t.Helper()
+	return startTestUrDaemonOf(t, directory, sidecartest.ProcessesFrom(os.Getpid()), local, register)
+}
+
+func startTestUrDaemonOf(t *testing.T, directory string, processes sidecar.ProcessTable, local *sidecar.SidecarLocalSettings, register func(daemon *sidecar.Daemon)) *testUrDaemon {
 	t.Helper()
 	socketPath := filepath.Join(directory, "s")
+	settings := sidecar.DefaultSidecarSettings()
+	settings.Ingest.Processes = sidecartest.ProcessesFrom(os.Getpid())
 	daemon, err := sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
 		Instance:       "test",
 		StateDirectory: directory,
 		SocketPath:     socketPath,
 		Local:          local,
+		Ingest:         settings.Ingest,
 		Version:        sidecar.Version,
+		Processes:      processes,
+		// a handler that keeps its params fails in every test here
+		EndedParamsFill: 0xff,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -115,6 +165,30 @@ func startTestUrDaemonWith(t *testing.T, directory string, local *sidecar.Sideca
 		<-started.done
 	})
 	return started
+}
+
+// A daemon that hosts a test's Sidecars and never runs, so it answers no call. Closed at the test's end.
+func newTestUrHostingDaemon(t *testing.T) *sidecar.Daemon {
+	t.Helper()
+	directory := shortTestDirectory(t)
+	settings := sidecar.DefaultSidecarSettings()
+	daemon, err := sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
+		Instance:       "test",
+		StateDirectory: directory,
+		SocketPath:     filepath.Join(directory, "s"),
+		Local:          settings.LocalSettings,
+		Ingest:         settings.Ingest,
+		Version:        sidecar.Version,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		daemon.Close()
+		// Run gives it back, and this daemon never ran
+		daemon.ReleaseLock()
+	})
+	return daemon
 }
 
 // A terminal that answers the lines a test gives it, recording what ur wrote to it.
@@ -167,9 +241,18 @@ func newTestUrCli(socketPath string) (*urCli, *bytes.Buffer, *bytes.Buffer) {
 	cli.stdoutIsTerminal = func() bool { return false }
 	cli.openTty = func() (urTty, error) { return nil, errors.New("no terminal in this test") }
 	cli.socketPath = func(instance string) (string, error) { return socketPath, nil }
+	// startTestUrDaemon's, never this person's
+	cli.stateDirectory = func(instance string) (string, error) { return filepath.Dir(socketPath), nil }
 	cli.spawnDaemon = func(args []string) error { return errors.New("nothing spawns in this test") }
 	cli.getenv = func(name string) string { return "" }
 	cli.settings.SpawnRetryInterval = time.Millisecond
+	cli.settings.MailReceivingWait = 0
+	cli.settings.MailReceivingInterval = time.Millisecond
+	// one read: a test whose daemon reads a log waits for it itself
+	cli.settings.LoginStandingTimeout = 0
+	cli.settings.KeptCountRetryWait = 0
+	cli.settings.ApprovalSeenWait = 0
+	cli.settings.ApprovalSeenInterval = time.Millisecond
 	// no test reads the embedded host table or dials a host it names
 	cli.serviceUrls = func(settings *sidecar.SidecarSettings) error { return errors.New("no service urls in this test") }
 	cli.hostList = func() (*sidecar.SidecarHostList, error) { return nil, errors.New("no host table in this test") }
@@ -399,11 +482,26 @@ func TestGitRemoteUrDispatchesOnItsWindowsNames(t *testing.T) {
 
 // A fake of what the daemon's methods act on, recording what reached it.
 type testUrDaemonTarget struct {
-	stateLock   sync.Mutex
-	unlockPass  []string
-	authKeys    []string
-	invites     []string
-	logouts     int
+	stateLock sync.Mutex
+	// a key store holds the key, so no pass is needed
+	keyStoreOpens bool
+	keyStoreWait  osKeyStoreWait
+	passIsSet     bool
+	retryAfter    time.Duration
+	// The key store's dialog: a call is told on shown, and waits for the answer. Nil shows none.
+	shown      chan struct{}
+	answers    chan bool
+	unlockPass []string
+	authKeys   []string
+	// whether each came from below an agent's program
+	firstEphemerals []bool
+	logouts         int
+	// how many of them were told to delete the storage or to leave it, and what a sign-out reads of it, nil for none
+	storageDeletes int
+	storageKeeps   int
+	storage        *sidecar.SidecarLogoutStorage
+	// the storage earlier sign-outs left here
+	kept        []sidecar.SidecarKeptStorage
 	statusValue sidecar.SidecarStatus
 }
 
@@ -418,26 +516,99 @@ func (self *testUrDaemonTarget) stats() sidecar.SidecarStats {
 func (self *testUrDaemonTarget) unlock(pass []byte) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if len(pass) == 0 && !self.keyStoreOpens {
+		return sidecar.ErrSidecarStoreLocked
+	}
 	self.unlockPass = append(self.unlockPass, string(pass))
 	return nil
 }
 
 func (self *testUrDaemonTarget) lock() {}
 
-func (self *testUrDaemonTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (int64, error) {
+func (self *testUrDaemonTarget) keyStoreStanding() (osKeyStoreKind, osKeyStoreWait, bool) {
+	return "", self.keyStoreWait, self.passIsSet && !self.keyStoreOpens
+}
+
+func (self *testUrDaemonTarget) passRetryAfter() time.Duration {
+	return self.retryAfter
+}
+
+func (self *testUrDaemonTarget) openKeyStore(ctx context.Context) bool {
+	if self.shown == nil {
+		return false
+	}
+	self.shown <- struct{}{}
+	select {
+	case opened := <-self.answers:
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.keyStoreOpens = opened
+		return opened
+	case <-ctx.Done():
+		self.shown <- struct{}{}
+		return false
+	}
+}
+
+func (self *testUrDaemonTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (*urEnrollReply, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.authKeys = append(self.authKeys, credential.AuthKey)
-	self.invites = append(self.invites, credential.Invite)
+	self.firstEphemerals = append(self.firstEphemerals, credential.FirstEphemeral)
 	credential.Erase()
-	return 1, nil
+	return &urEnrollReply{Generation: 1}, nil
 }
 
 func (self *testUrDaemonTarget) logout(ctx context.Context, networkId sidecar.Id, params *urLogoutParams, pid int) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.logouts += 1
+	if params.DeleteStorage {
+		self.storageDeletes += 1
+	}
+	if params.KeepUnreadableStorage {
+		self.storageKeeps += 1
+	}
 	return nil
+}
+
+func (self *testUrDaemonTarget) logoutStorage(ctx context.Context, networkId sidecar.Id) (*sidecar.SidecarLogoutStorage, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.storage == nil {
+		return &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageNone}, nil
+	}
+	return self.storage, nil
+}
+
+func (self *testUrDaemonTarget) keptStorage() []sidecar.SidecarKeptStorage {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.kept)
+}
+
+func (self *testUrDaemonTarget) keptStorageContents(ctx context.Context, key string) (*sidecar.SidecarLogoutStorage, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !slices.ContainsFunc(self.kept, func(kept sidecar.SidecarKeptStorage) bool { return kept.Key == key }) || self.storage == nil {
+		return nil, sidecar.ErrSidecarNoKeptStorage
+	}
+	return self.storage, nil
+}
+
+func (self *testUrDaemonTarget) deleteKeptStorage(ctx context.Context, key string, peerPid int) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	count := len(self.kept)
+	self.kept = slices.DeleteFunc(self.kept, func(kept sidecar.SidecarKeptStorage) bool { return kept.Key == key })
+	if len(self.kept) == count {
+		return sidecar.ErrSidecarNoKeptStorage
+	}
+	return nil
+}
+
+func (self *testUrDaemonTarget) passSet() (bool, error) {
+	return true, nil
 }
 
 func (self *testUrDaemonTarget) changePass(oldPass []byte, newPass []byte) error {
@@ -464,8 +635,8 @@ func startTestControlDaemon(t *testing.T, target urDaemonTarget, hostStores func
 // ur unlock reads the pass from the terminal alone: what stdin holds never reaches the daemon, and with no terminal
 // it refuses rather than read stdin.
 func TestPassNeverFromStdin(t *testing.T) {
-	target := &testUrDaemonTarget{}
-	daemon := startTestControlDaemon(t, target, nil)
+	target := &testUrDaemonTarget{passIsSet: true, keyStoreWait: osKeyStoreWaitFailed}
+	daemon := startTestUnlockDaemon(t, target, "bash")
 	cli, _, stderr := newTestUrCli(daemon.socketPath)
 	cli.stdin = strings.NewReader("stdin-pass\n")
 	if code := cli.main(context.Background(), []string{"ur", "unlock"}); code != urExitFailed {
@@ -483,6 +654,176 @@ func TestPassNeverFromStdin(t *testing.T) {
 	if len(target.unlockPass) != 1 || target.unlockPass[0] != "tty-pass" {
 		t.Errorf("the daemon got %v", target.unlockPass)
 	}
+	if !strings.Contains(stderr.String(), "Your pass opens it too.") {
+		t.Errorf("the pass was asked for with %q", stderr.String())
+	}
+}
+
+// Where no pass is set none is asked for: ur unlock says what keeps it from the key.
+func TestUnlockAsksForNoPassThatIsNotSet(t *testing.T) {
+	target := &testUrDaemonTarget{keyStoreWait: osKeyStoreWaitFailed}
+	daemon := startTestUnlockDaemon(t, target, "bash")
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: []string{"tty-pass"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(context.Background(), []string{"ur", "unlock"}); code != urExitFailed {
+		t.Errorf("exit %d", code)
+	}
+	if len(target.unlockPass) != 0 || len(tty.lines) != 1 || !strings.Contains(stderr.String(), sidecar.ErrSidecarStoreLocked.Error()) {
+		t.Errorf("said %q, passes %d, lines left %d", stderr.String(), len(target.unlockPass), len(tty.lines))
+	}
+}
+
+// Where a key store holds the key there is no pass to type, so ur unlock asks for none (§5.9). It is still the person's:
+// it needs a terminal.
+func TestUnlockByTheKeyStoreAsksNoPass(t *testing.T) {
+	target := &testUrDaemonTarget{keyStoreOpens: true}
+	daemon := startTestUnlockDaemon(t, target, "bash")
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "unlock"}); code != urExitFailed || len(target.unlockPass) != 0 {
+		t.Fatalf("no terminal: exit %d, %v", code, target.unlockPass)
+	}
+	tty := &testTty{lines: []string{"tty-pass"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(context.Background(), []string{"ur", "unlock"}); code != urExitOk {
+		t.Fatalf("exit %d: %q", code, stderr.String())
+	}
+	if len(target.unlockPass) != 1 || target.unlockPass[0] != "" || len(tty.lines) != 1 {
+		t.Errorf("the daemon got %q, lines left %d", target.unlockPass, len(tty.lines))
+	}
+}
+
+// A closed key store asks the person itself, for a press and for nothing else: not for a harness, a plain unlock, a pass
+// or a store that failed otherwise. Status answers while it asks, and a caller who leaves takes the dialog away.
+func TestUnlockShowsTheKeyStoresDialogForAPressAlone(t *testing.T) {
+	newTarget := func(wait osKeyStoreWait) *testUrDaemonTarget {
+		return &testUrDaemonTarget{keyStoreWait: wait, passIsSet: true, retryAfter: 90 * time.Second, shown: make(chan struct{}, 2), answers: make(chan bool)}
+	}
+	for _, row := range []struct {
+		name, parent string
+		wait         osKeyStoreWait
+		params       *urPassParams
+	}{
+		{"under a harness", "claude", osKeyStoreWaitClosed, &urPassParams{Dialog: true}},
+		{"a plain unlock", "bash", osKeyStoreWaitClosed, &urPassParams{}},
+		{"with a pass", "bash", osKeyStoreWaitClosed, &urPassParams{Pass: []byte("synthetic"), Dialog: true}},
+		{"no keyring", "bash", osKeyStoreWaitUnreached, &urPassParams{Dialog: true}},
+	} {
+		target := newTarget(row.wait)
+		daemon := startTestUnlockDaemon(t, target, row.parent)
+		cli, _, _ := newTestUrCli(daemon.socketPath)
+		cli.callDaemon(context.Background(), urMethodUnlock, row.params, false, nil)
+		if len(target.shown) != 0 {
+			t.Errorf("%s: a dialog", row.name)
+		}
+	}
+
+	target := newTarget(osKeyStoreWaitClosed)
+	daemon := startTestUnlockDaemon(t, target, "bash")
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	// the dialog stands and its caller was told so, before anybody answers it or leaves
+	press := func(ctx context.Context) chan error {
+		t.Helper()
+		answered := make(chan error, 1)
+		told := make(chan string, 1)
+		go func() {
+			answered <- urCallDaemonFollowing(ctx, cli, urMethodUnlock, &urPassParams{Dialog: true}, false, nil, func(method string, params json.RawMessage) {
+				told <- method
+			})
+		}()
+		select {
+		case <-target.shown:
+		case err := <-answered:
+			t.Fatalf("answered without a dialog: %v", err)
+		}
+		select {
+		case method := <-told:
+			if method != urNotificationKeyStoreDialog {
+				t.Errorf("the caller was told of %q", method)
+			}
+		case <-time.After(urTestTimeout):
+			t.Fatal("the caller wasn't told of the dialog")
+		}
+		return answered
+	}
+	first := press(context.Background())
+	status := &urStatusReply{}
+	if err := cli.callDaemon(context.Background(), urMethodStatus, nil, false, status); err != nil {
+		t.Fatal(err)
+	}
+	if status.KeyStoreWait != string(osKeyStoreWaitClosed) || !status.PassOpens || status.PassRetryAfterMs != 90_000 {
+		t.Errorf("status beside the dialog: %+v", status)
+	}
+	target.answers <- false
+	if err := <-first; err == nil || !strings.Contains(err.Error(), sidecar.ErrSidecarStoreLocked.Error()) {
+		t.Errorf("a closed dialog: %v", err)
+	}
+
+	leavingCtx, leave := context.WithCancel(context.Background())
+	second := press(leavingCtx)
+	leave()
+	<-second
+	<-target.shown
+
+	third := press(context.Background())
+	target.answers <- true
+	if err := <-third; err != nil {
+		t.Error(err)
+	}
+}
+
+// Under a harness ur unlock is refused, with a terminal and with the right pass too, and no pass is asked for.
+func TestUnlockUnderAHarnessIsRefused(t *testing.T) {
+	for _, keyStoreOpens := range []bool{true, false} {
+		target := &testUrDaemonTarget{keyStoreOpens: keyStoreOpens}
+		daemon := startTestUnlockDaemon(t, target, "claude")
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{"tty-pass"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(context.Background(), []string{"ur", "unlock"}); code != urExitFailed {
+			t.Errorf("exit %d", code)
+		}
+		if !strings.Contains(stderr.String(), sidecar.ErrDaemonUnlockRefused.Error()) || len(tty.lines) != 1 {
+			t.Errorf("said %q, lines left %d", stderr.String(), len(tty.lines))
+		}
+		err := cli.callDaemon(context.Background(), urMethodUnlock, &urPassParams{Pass: []byte("tty-pass")}, false, nil)
+		if err == nil || !strings.Contains(err.Error(), sidecar.ErrDaemonUnlockRefused.Error()) {
+			t.Errorf("a pass by the socket: %v", err)
+		}
+		if len(target.unlockPass) != 0 {
+			t.Errorf("the daemon tried %d passes", len(target.unlockPass))
+		}
+	}
+}
+
+// A daemon over target whose callers run under a process named parent.
+func startTestUnlockDaemon(t *testing.T, target urDaemonTarget, parent string) *testUrDaemon {
+	t.Helper()
+	return startTestUrDaemonWith(t, shortTestDirectory(t), testCallerTable{parent: parent}, func(daemon *sidecar.Daemon) {
+		if err := registerUrDaemonMethods(daemon, "test", target, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// This process, the daemon's caller in a test, under parent.
+type testCallerTable struct {
+	parent string
+}
+
+func (self testCallerTable) Process(pid int) (*sidecar.ProcessInfo, error) {
+	switch pid {
+	case os.Getpid():
+		// the caller is the process that connected, by its start too
+		caller, err := sidecar.SystemProcessTable().Process(pid)
+		if err != nil {
+			return nil, err
+		}
+		return &sidecar.ProcessInfo{Identity: caller.Identity, ParentPid: math.MaxInt32, Name: "ur"}, nil
+	case math.MaxInt32:
+		return &sidecar.ProcessInfo{Identity: sidecar.ProcessIdentity{Pid: pid, StartMillis: 1}, ParentPid: 1, Name: self.parent}, nil
+	}
+	return nil, sidecar.ErrProcessUnknown
 }
 
 // ur login drops the OAuth token before anything reaches the daemon, which gets only the single-use key.
@@ -490,17 +831,19 @@ func TestLoginDropsOauthToken(t *testing.T) {
 	target := &testUrDaemonTarget{}
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, _, stderr := newTestUrCli(daemon.socketPath)
-	oauthToken := "synthetic-oauth-token"
+	// "" until the sign-in in the browser ends: ur asks the daemon about the app before it opens one
+	oauthToken := ""
 	dropped := false
 	var calledBeforeDrop bool
 	dial := cli.dialDaemon
 	cli.dialDaemon = func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
-		if !dropped {
+		if oauthToken != "" {
 			calledBeforeDrop = true
 		}
 		return dial(ctx, socketPath, hello)
 	}
-	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
+		oauthToken = "synthetic-oauth-token"
 		return "ur-authkey-synthetic", func() {
 			dropped = true
 			oauthToken = ""
@@ -522,16 +865,16 @@ func TestLoginDropsOauthToken(t *testing.T) {
 	}
 }
 
-// ur login --invite gives the sign-in and the daemon the whole link, and is refused, with nobody signed in, beside the
-// options of a device that is enrolled already.
+// ur login --invite gives the sign-in the whole link and the daemon what it vouches for, and is refused, with nobody
+// signed in, beside the options of a device that is enrolled already.
 func TestLoginInviteReachesTheDaemon(t *testing.T) {
-	target := &testUrDaemonTarget{}
-	daemon := startTestControlDaemon(t, target, nil)
+	target := &testUrInvitedTarget{networkId: sidecar.NewId()}
+	daemon := startTestUrMembersDaemon(t, target, &testUrMembers{})
 	cli, _, stderr := newTestUrCli(daemon.socketPath)
 	link, bearer, _ := newTestUrTeamInvite(t)
 	logins := []string{}
-	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
-		logins = append(logins, invite)
+	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
+		logins = append(logins, invite.link)
 		return "ur-authkey-synthetic", nil, nil
 	}
 	for _, option := range []string{"--replace", "--network=acme"} {
@@ -547,8 +890,13 @@ func TestLoginInviteReachesTheDaemon(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "login", "--invite=" + link}); code != urExitOk {
 		t.Fatalf("exit %d: %q", code, stderr.String())
 	}
-	if !slices.Equal(logins, []string{link}) || !slices.Equal(target.invites, []string{link}) || !slices.Equal(target.authKeys, []string{"ur-authkey-synthetic"}) {
-		t.Errorf("the sign-in and the daemon did not each get the link once: %d and %d", len(logins), len(target.invites))
+	invite, err := sidecar.ParseMemberInvite(link, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(logins, []string{link}) || !slices.Equal(target.authKeys, []string{"ur-authkey-synthetic"}) ||
+		!reflect.DeepEqual(target.anchors, []*sidecar.SidecarEnrollAnchor{invite.Fragment().EnrollAnchor()}) {
+		t.Errorf("the sign-in and the daemon did not each get the link once: %d and %d", len(logins), len(target.anchors))
 	}
 }
 
@@ -556,7 +904,7 @@ func TestLoginInviteReachesTheDaemon(t *testing.T) {
 func TestCommandErrorPrintsNoInvite(t *testing.T) {
 	cli, _, stderr := newTestUrCli("")
 	link, bearer, _ := newTestUrTeamInvite(t)
-	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 		return "", nil, errors.New("api refused " + bearer)
 	}
 	if code := cli.main(context.Background(), []string{"ur", "login", "--invite=" + link}); code != urExitFailed || !strings.Contains(stderr.String(), "api refused ") {
@@ -599,7 +947,7 @@ func TestStatusHoldsNoSecret(t *testing.T) {
 	}
 	for name := range fields {
 		switch name {
-		case "instance", "state", "reason", "generation", "no_sidecar", "key_store", "credential_stores", "stats":
+		case "instance", "state", "reason", "generation", "no_sidecar", "key_store", "credential_stores", "credential_store_advice", "stats":
 		default:
 			t.Errorf("status's reply carries %q", name)
 		}
@@ -627,7 +975,8 @@ func TestLogoutConfirmsOnTty(t *testing.T) {
 	target := &testUrDaemonTarget{}
 	daemon := startTestControlDaemon(t, target, nil)
 	// logout is network-scoped: the daemon hosts one network, which it acts on (CORE-M3-05)
-	if err := daemon.daemon.AddSidecar(sidecar.NewId(), &sidecar.Sidecar{}); err != nil {
+	networkId := sidecar.NewId()
+	if err := daemon.daemon.AddSidecar(networkId, newTestUrHosted(t)(networkId)); err != nil {
 		t.Fatal(err)
 	}
 	cli, _, _ := newTestUrCli(daemon.socketPath)
@@ -636,7 +985,136 @@ func TestLogoutConfirmsOnTty(t *testing.T) {
 		t.Errorf("a no logged out: exit %d, logouts %d", code, target.logouts)
 	}
 	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
-	if code := cli.main(context.Background(), []string{"ur", "logout"}); code != urExitOk || target.logouts != 1 {
-		t.Errorf("a yes did not log out: exit %d, logouts %d", code, target.logouts)
+	if code := cli.main(context.Background(), []string{"ur", "logout"}); code != urExitOk || target.logouts != 1 || target.storageDeletes != 0 {
+		t.Errorf("a yes did not log out: exit %d, logouts %d, %d with the storage", code, target.logouts, target.storageDeletes)
+	}
+}
+
+// ur storage kept lists what sign-outs left here by its network and what a start over left by its old device, and deletes
+// one only after a yes on the terminal. An old device's says first what is in it, and stays where others use it.
+func TestStorageKeptDeletesOnlyWhatThePersonNames(t *testing.T) {
+	first, second, networkId, oldId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	target := &testUrDaemonTarget{
+		kept: []sidecar.SidecarKeptStorage{
+			{Key: first.String(), NetworkId: first, Reason: sidecar.SidecarKeptStorageSignOut, KeptAtMs: 1},
+			{Key: second.String(), NetworkId: second, Reason: sidecar.SidecarKeptStorageSignOut, KeptAtMs: 1},
+			{Key: "place/" + oldId.String(), NetworkId: networkId, Reason: sidecar.SidecarKeptStorageStartOver, OldSidecarId: oldId, CanUse: true, KeptAtMs: 1},
+		},
+		storage: &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageOwn, FolderCount: 2},
+	}
+	daemon := startTestControlDaemon(t, target, nil)
+	for _, c := range []struct {
+		args  []string
+		line  string
+		code  int
+		left  int
+		wants string
+		// what the question says, and whether others use the old device's storage
+		asks   string
+		shared bool
+	}{
+		{args: []string{"ur", "storage", "kept"}, left: 3, wants: second.String()},
+		{args: []string{"ur", "storage", "kept"}, left: 3, wants: oldId.String()},
+		{args: []string{"ur", "storage", "kept", "delete", first.String()}, line: "n", left: 3, wants: "nothing changed"},
+		{args: []string{"ur", "storage", "kept", "delete", "desk"}, line: "y", code: urExitFailed, left: 3, wants: "no network's id"},
+		{args: []string{"ur", "storage", "kept", "delete", first.String()}, line: "y", left: 2, wants: "deleted"},
+		{args: []string{"ur", "storage", "kept", "delete", first.String()}, line: "y", code: urExitFailed, left: 2, wants: "nothing was deleted"},
+		{args: []string{"ur", "storage", "kept", "delete", networkId.String()}, line: "y", code: urExitFailed, left: 2, wants: "nothing was deleted"},
+		{args: []string{"ur", "storage", "kept", "delete", oldId.String()}, line: "n", left: 2, wants: "nothing changed", asks: "It has 2 folders of files."},
+		{args: []string{"ur", "storage", "kept", "delete", oldId.String()}, line: "y", code: urExitFailed, left: 2, wants: "others use this storage", shared: true},
+		{args: []string{"ur", "storage", "kept", "delete", oldId.String()}, line: "y", left: 1, wants: "deleted", asks: "can't be taken back"},
+	} {
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{c.line}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		target.storage.State = sidecar.SidecarLogoutStorageOwn
+		if c.shared {
+			target.storage.State = sidecar.SidecarLogoutStorageShared
+		}
+		if code := cli.main(context.Background(), c.args); code != c.code || len(target.keptStorage()) != c.left ||
+			!strings.Contains(stdout.String()+stderr.String(), c.wants) || !strings.Contains(tty.written.String(), c.asks) {
+			t.Errorf("%v with %q: exit %d, %d left, %q %q, asked %q", c.args, c.line, code, len(target.keptStorage()), stdout.String(), stderr.String(), tty.written.String())
+		}
+	}
+}
+
+// ur logout on a device that holds the network's storage says what goes for good and asks for it apart from the
+// sign-out. With --json, or no terminal, only --delete-storage says yes. Storage that can't be read stays, asked for
+// apart too, and only --keep-unreadable-storage says that yes. Neither flag stands for the other, and storage that others
+// use refuses the sign-out whatever the flags, naming who.
+func TestLogoutAsksForTheStorageItDeletes(t *testing.T) {
+	own := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageOwn, FolderCount: 2, MailboxCount: 1, StoreByteCount: 3 << 20}
+	awayId, personId := sidecar.NewId(), sidecar.NewId()
+	shared := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageShared, FolderCount: 1, Others: []sidecar.SidecarLogoutOther{
+		{SidecarId: awayId, Name: "old laptop", Mine: true}, {MemberId: personId},
+	}}
+	unread := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageUnknown}
+	hosted := newTestUrHosted(t)
+	for _, c := range []struct {
+		name    string
+		storage *sidecar.SidecarLogoutStorage
+		args    []string
+		// the terminal's answers, nil for no terminal
+		lines  []string
+		out    bool
+		kept   bool
+		failed bool
+		says   []string
+	}{
+		{name: "a no to the loss", storage: own, lines: []string{"n"}, says: []string{"Only this device", "3 MiB", "2 folders of files, 1 mailbox", "URnetwork has no copy", "nothing changed"}},
+		{name: "a no to the sign-out", storage: own, lines: []string{"y", "n"}, says: []string{"nothing changed"}},
+		{name: "a yes to both", storage: own, lines: []string{"y", "y"}, out: true, says: []string{"logged out"}},
+		{name: "no terminal", storage: own, failed: true, says: []string{"--delete-storage"}},
+		{name: "no terminal, the flag", storage: own, args: []string{"--delete-storage"}, out: true},
+		{name: "json", storage: own, args: []string{"--json"}, lines: []string{"y", "y"}, failed: true, says: []string{`"logged_out":false`, `"state":"own"`, "--delete-storage"}},
+		{name: "the other flag", storage: own, args: []string{"--keep-unreadable-storage"}, lines: []string{"y", "y"}, failed: true, says: []string{"--delete-storage"}},
+		{name: "json, the flag", storage: own, args: []string{"--json", "--delete-storage"}, out: true, says: []string{`"logged_out":true`}},
+		{name: "shared", storage: shared, lines: []string{"y", "y"}, failed: true, says: []string{"old laptop", awayId.String(), personId.String(), "isn't possible yet"}},
+		{name: "shared, the flag", storage: shared, args: []string{"--delete-storage"}, failed: true, says: []string{"old laptop"}},
+		{name: "shared, the other flag", storage: shared, args: []string{"--keep-unreadable-storage"}, failed: true, says: []string{"old laptop"}},
+		{name: "unreadable, a no", storage: unread, lines: []string{"n"}, says: []string{"It stays here", "nothing changed"}},
+		{name: "unreadable, a yes", storage: unread, lines: []string{"y", "y"}, out: true, kept: true, says: []string{"logged out"}},
+		{name: "unreadable, no terminal", storage: unread, failed: true, says: []string{"--keep-unreadable-storage"}},
+		{name: "unreadable, the other flag", storage: unread, args: []string{"--delete-storage"}, lines: []string{"y", "y"}, failed: true, says: []string{"--keep-unreadable-storage"}},
+		{name: "unreadable, the flag", storage: unread, args: []string{"--json", "--keep-unreadable-storage"}, out: true, kept: true, says: []string{`"logged_out":true`}},
+		{name: "being moved", storage: &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageUnknown, Moving: true}, args: []string{"--json"},
+			failed: true, says: []string{`"moving":true`, "ur storage migrate"}},
+	} {
+		target := &testUrDaemonTarget{storage: c.storage}
+		daemon := startTestControlDaemon(t, target, nil)
+		networkId := sidecar.NewId()
+		if err := daemon.daemon.AddSidecar(networkId, hosted(networkId)); err != nil {
+			t.Fatal(err)
+		}
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		cli.openTty = func() (urTty, error) {
+			if c.lines == nil {
+				return nil, errors.New("no terminal here")
+			}
+			line := c.lines[0]
+			c.lines = c.lines[1:]
+			return &testTty{lines: []string{line}}, nil
+		}
+		code := cli.main(context.Background(), append([]string{"ur", "logout"}, c.args...))
+		target.stateLock.Lock()
+		logouts, deletes, keeps := target.logouts, target.storageDeletes, target.storageKeeps
+		target.stateLock.Unlock()
+		wantLogouts, wantDeletes, wantKeeps := 0, 0, 0
+		if c.out {
+			wantLogouts = 1
+			if c.kept {
+				wantKeeps = 1
+			} else {
+				wantDeletes = 1
+			}
+		}
+		if (code != urExitOk) != c.failed || logouts != wantLogouts || deletes != wantDeletes || keeps != wantKeeps {
+			t.Errorf("%s: exit %d, %d sign-outs, %d with the storage, %d without: %s", c.name, code, logouts, deletes, keeps, stderr.String())
+		}
+		for _, text := range c.says {
+			if !strings.Contains(stdout.String()+stderr.String(), text) {
+				t.Errorf("%s: %q isn't in %q %q", c.name, text, stdout.String(), stderr.String())
+			}
+		}
 	}
 }

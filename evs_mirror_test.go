@@ -100,6 +100,24 @@ func TestEvsMirrorPlanFollowsTheMirrorDesignations(t *testing.T) {
 	}
 }
 
+// Deleted history never reads as a fault to mend, nor hides one.
+func TestEvsMirrorCoverageTextTellsDeletedHistoryFromAFault(t *testing.T) {
+	for _, test := range []struct {
+		reasons        []string
+		droppedReasons []string
+		want           string
+	}{
+		{want: "full"},
+		{droppedReasons: []string{"d"}, want: "complete, except for deleted history: d"},
+		{reasons: []string{"a", "b"}, want: "partial: a; b"},
+		{reasons: []string{"a"}, droppedReasons: []string{"d"}, want: "partial: a; d"},
+	} {
+		if text := evsMirrorCoverageText(test.reasons, test.droppedReasons); text != test.want {
+			t.Errorf("%q, want %q", text, test.want)
+		}
+	}
+}
+
 func TestEvsMirrorStatusLinesNameWhatIsAndIsNotMirrored(t *testing.T) {
 	test := newEvsMirrorTestNet(t)
 	state := test.net.log.State()
@@ -167,6 +185,36 @@ func TestEvsMirrorStatusLinesNameWhatIsAndIsNotMirrored(t *testing.T) {
 	}
 }
 
+// Where no indexer is designated for mirror the lines say so once and call no repo covered, though indexers serve other
+// services. With nothing reading the signs, no line says that none is held.
+func TestEvsMirrorStatusLinesClaimNoCopyWhereNoneIsKept(t *testing.T) {
+	test := newEvsMirrorTestNet(t)
+	searchOnly := func(indexer ConfigIndexer) ([]protocol.IndexerService, bool) {
+		return []protocol.IndexerService{protocol.IndexerService_INDEXER_SERVICE_SEARCH}, true
+	}
+	lines, err := EvsMirrorStatusLines(t.Context(), &EvsMirrorStatusArgs{
+		State: test.net.log.State(), SidecarId: test.net.owner.sidecarId, Services: searchOnly,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join(lines, "\n")
+	for _, want := range []string{
+		"unmirrored: network " + test.net.log.State().NetworkId().String() + ": no indexer is designated for mirror",
+		"indexer:    " + test.net.owner.sidecarId.String() + " (network scope): services search",
+		"indexer:    " + test.laptopA.sidecarId.String() + " (member scope): services search",
+	} {
+		if strings.Count(text, want) != 1 {
+			t.Errorf("not one line %q in:\n%s", want, text)
+		}
+	}
+	for _, untrue := range []string{"coverage:", "designated to mirror it", "newest sign", "no sign of it"} {
+		if strings.Contains(text, untrue) {
+			t.Errorf("the lines say %q:\n%s", untrue, text)
+		}
+	}
+}
+
 func TestEvsMirrorKeepsTheConfigAndRecordClassKinds(t *testing.T) {
 	for kind, kept := range map[protocol.RepoKind]bool{
 		protocol.RepoKind_REPO_KIND_GENERAL:     false,
@@ -189,6 +237,8 @@ func TestEvsMirrorSettingsRefuseNonPositiveBounds(t *testing.T) {
 	for _, mutate := range []func(settings *EvsMirrorSettings){
 		func(settings *EvsMirrorSettings) { settings.HeadLag = 0 },
 		func(settings *EvsMirrorSettings) { settings.CheckMaxAge = -1 },
+		func(settings *EvsMirrorSettings) { settings.DropUnlistedAge = 0 },
+		func(settings *EvsMirrorSettings) { settings.CitedAskInterval = 0 },
 		func(settings *EvsMirrorSettings) { settings.ReadObjectCount = 0 },
 		func(settings *EvsMirrorSettings) { settings.ReadRangeCount = 0 },
 		func(settings *EvsMirrorSettings) { settings.ReadRangeByteCount = 0 },

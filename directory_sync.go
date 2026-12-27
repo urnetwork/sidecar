@@ -314,6 +314,11 @@ func (self *DirectoryClient) Sync(ctx context.Context) (err error) {
 	if directoryAfterRead != nil {
 		directoryAfterRead(self, directoryId, entries)
 	}
+	if err == nil {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.readId = directoryId
+	}
 	return err
 }
 
@@ -565,7 +570,7 @@ func (self *directoryStreams) DepositRefs(ctx context.Context, repoId Id) ([]*Re
 }
 
 // None.
-func (self *directoryStreams) ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, visit func(deposit *RecordStreamDepositVersion) error) error {
+func (self *directoryStreams) ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, opens func(deposit *RecordStreamDepositVersion) bool, visit func(deposit *RecordStreamDepositVersion) error) error {
 	return nil
 }
 

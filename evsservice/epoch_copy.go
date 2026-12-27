@@ -257,7 +257,7 @@ func (self *copyRun) run() error {
 	if self.result.Superseded || len(self.sourceEpochs) == 0 {
 		return nil
 	}
-	index, err := newCopyMoveIndex(spoolPlace{blobs: self.host.Blobs})
+	index, err := newCopyMoveIndex(hostSpoolPlace(self.host))
 	if err != nil {
 		return err
 	}
@@ -361,7 +361,7 @@ func (self *copyRun) loadMoves() (*copyMoveOrder, error) {
 		if err != nil {
 			return nil, fmt.Errorf("the map's part %d: %w", part, err)
 		}
-		pathMap, err := scanCopyMapPart(spoolPlace{blobs: self.host.Blobs}, object, hasher, func(move *sidecar.EvsScannedPathMove) error {
+		pathMap, err := scanCopyMapPart(hostSpoolPlace(self.host), object, hasher, func(move *sidecar.EvsScannedPathMove) error {
 			if ordered && move.Path.Compare(previous) <= 0 {
 				return invalid(fmt.Sprintf("part %d holds moves out of order", part))
 			}

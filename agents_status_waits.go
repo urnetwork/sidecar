@@ -51,13 +51,13 @@ func (self *AgentStatusWaits) valid() bool {
 	return self != nil && self.NeedsYou != 0 && self.Oldest.valid()
 }
 
-// The four native producers use the same clock and closed vocabulary.
+// The native producers use the same clock and closed vocabulary.
 func (self *AgentStatusWait) valid() bool {
 	if self == nil || self.At.IsZero() || self.At.Location() != time.UTC {
 		return false
 	}
 	switch self.Kind {
-	case AgentWorkAttentionApproval, AgentWorkAttentionQuestion, AgentWorkAttentionPlanLimit, AgentWorkAttentionHarnessPrompt:
+	case AgentWorkAttentionApproval, AgentWorkAttentionQuestion, AgentWorkAttentionPlanLimit, AgentWorkAttentionHarnessPrompt, AgentWorkAttentionSettings:
 		return true
 	}
 	return false

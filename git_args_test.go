@@ -70,7 +70,7 @@ func TestArgsWhitelist(t *testing.T) {
 	commands := gitArgsCommandNames()
 	for _, argv := range [][]string{
 		{"rebase", "-i", "HEAD~3"}, {"cherry-pick", "abc"}, {"revert", "HEAD"}, {"bisect", "start"}, {"blame", "a.txt"},
-		{"submodule", "update"}, {"worktree", "add", "x"}, {"lfs", "pull"}, {"config", "user.name", "x"}, {"help"}, {"gc"},
+		{"submodule", "update"}, {"lfs", "pull"}, {"config", "user.name", "x"}, {"help"}, {"gc"},
 		{"am"}, {"filter-branch"}, {"hook", "run", "pre-commit"},
 	} {
 		_, err := gitParseArgs(argv)
@@ -91,7 +91,7 @@ func TestArgsWhitelist(t *testing.T) {
 	// a flag §13.5 does not name answers the command's own forms, never a default
 	for _, argv := range [][]string{
 		{"merge", "--no-ff", "topic"}, {"merge", "-m", "x", "topic"}, {"commit", "-S", "-m", "x"}, {"commit", "--no-verify", "-m", "x"},
-		{"log", "--graph"}, {"log", "-p"}, {"diff", "--color"}, {"diff", "--word-diff"}, {"push", "--force"}, {"push", "-f"},
+		{"log", "--graph"}, {"log", "-p"}, {"diff", "--color"}, {"diff", "--word-diff"}, {"push", "--mirror"}, {"push", "--tags"},
 		{"status", "-uno"}, {"status", "--ignored"}, {"add", "-p"}, {"add", "--force", "x"}, {"pull", "--rebase"},
 		{"reset", "--keep"}, {"checkout", "-b", "x"}, {"branch", "-m", "a", "b"}, {"stash", "-u"}, {"grep", "-P", "x"},
 		{"clone", "--depth=1", "ur://lab/id:00000000-0000-0000-0000-000000000001"}, {"status", "--short=x"},

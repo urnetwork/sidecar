@@ -599,6 +599,31 @@ func TestAclListenOnSockets(t *testing.T) {
 	}
 }
 
+// A browser's device listens for its network's mail and for nothing else, whatever a rule gives it. The same rule gives a
+// device that is no browser each of the names.
+func TestAclABrowserListensForMailAlone(t *testing.T) {
+	fixture := newAclTestFixture()
+	owner := fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	page, computer := fixture.device(owner), fixture.device(owner)
+	fixture.view.sidecars[page].Row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_BROWSER)
+	sockets := []AclSocketName{
+		{PublicName: "smtp/25/mx"}, {PublicName: "smtp/25/mx.sales"}, {PublicName: "tls/443/blog"}, {NameToken: aclTestTokenPath(4)},
+	}
+	for _, device := range []Id{page, computer} {
+		fixture.rule([]Id{fixture.sidecarAtom(device)}, []*protocol.AclTarget{aclSocketRowTarget(false, aclTestTokenPath(4)),
+			{PublicName: "tls/*"}, {PublicName: "smtp/*"}}, protocol.AclAction_ACL_ACTION_LISTEN)
+	}
+	state := fixture.state(t)
+	for i, socket := range sockets {
+		if decision := state.MayListen(AclSidecarSubject(computer), socket, aclTestNow); !decision.Allowed {
+			t.Errorf("%+v: a computer was refused: %s", socket, decision.Reason)
+		}
+		if decision := state.MayListen(AclSidecarSubject(page), socket, aclTestNow); decision.Allowed != (i == 0) {
+			t.Errorf("%+v: a browser was allowed: %t (%s)", socket, decision.Allowed, decision.Reason)
+		}
+	}
+}
+
 // A publish grant takes dns hosts label by label, and its decision carries the grant's audience, mode and
 // pin.
 func TestAclPublishCarriesItsGrant(t *testing.T) {

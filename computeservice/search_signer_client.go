@@ -15,11 +15,17 @@
 // is ErrSearchSignerCall naming the path and status alone, never a byte of the body, and the admission answers capacity.
 //
 // The client's credentials are the block's vault file compute-searchsigner-client.yml (server/computehost's
-// HostSearchSignerClientFileName), read through ComputeEngineDeps.SecretFile: a YAML mapping of url (the signer's https
-// base url), certificate and key (the broker's client certificate and its private key, PEM) and ca (the certificates
-// the signer's own chains to, PEM), the connection TLS 1.3 alone. No hostname is written here: the url is the vault's.
-// A block whose file does not read holds no client, and every search answers capacity. Until SRCH-M13-03 lands the
-// signer, a test's fake stands in (computeservice's search fixture).
+// HostSearchSignerClientFileName), read through ComputeEngineDeps.SecretFile: a YAML mapping of urls (the https base url
+// of each of the signer's hosts, or url for one alone), certificate and key (the broker's client certificate and its
+// private key, PEM) and ca (the certificates the signer's own chains to, PEM), the connection TLS 1.3 alone. No hostname
+// is written here: the urls are the vault's.
+// The hosts must share one database, with the caps and stops, and one Redis, with the tickets; then any of them answers
+// for all. With a Redis each, one ticket could be signed twice for two payees (xops' COMPUTE-OPERATIONS.md, "The search
+// signer's hosts"). So a call that doesn't reach one, or that one answers with a server's error, goes to the next
+// within the call's one bound, and the host that answered is asked first from then on. A sign asked twice re-signs to
+// the same bytes, so nothing is authorized twice by it.
+// A block whose file does not read holds no client, and every search answers capacity. A test's fake stands in
+// (computeservice's search fixture).
 //
 // Safe for concurrent use.
 
@@ -36,6 +42,8 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"sync"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 	"gopkg.in/yaml.v3"
@@ -77,33 +85,50 @@ type SearchSignerClient interface {
 
 // The client's vault file.
 type searchSignerClientFile struct {
-	Url         string `yaml:"url"`
-	Certificate string `yaml:"certificate"`
-	Key         string `yaml:"key"`
-	Ca          string `yaml:"ca"`
+	Url         string   `yaml:"url"`
+	Urls        []string `yaml:"urls"`
+	Certificate string   `yaml:"certificate"`
+	Key         string   `yaml:"key"`
+	Ca          string   `yaml:"ca"`
 }
 
 // The client over HTTPS.
 type httpSearchSignerClient struct {
-	baseUrl  *url.URL
+	baseUrls []*url.URL
 	client   *http.Client
 	settings *ComputeSearchSettings
+
+	stateLock sync.Mutex
+	// the index in baseUrls of the host that answered last, asked first
+	first int
 }
 
 // A client of the signer at baseUrl, an https url, through client, whose transport holds the broker's mTLS
 // credentials.
 func NewSearchSignerHttpClient(baseUrl string, client *http.Client, settings *ComputeSearchSettings) (SearchSignerClient, error) {
+	return NewSearchSignerHostsHttpClient([]string{baseUrl}, client, settings)
+}
+
+// As NewSearchSignerHttpClient, of the signer at each of baseUrls, one a host (see the file header).
+func NewSearchSignerHostsHttpClient(baseUrls []string, client *http.Client, settings *ComputeSearchSettings) (SearchSignerClient, error) {
 	if settings == nil {
 		settings = DefaultComputeSearchSettings()
 	}
-	parsed, err := url.Parse(baseUrl)
-	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return nil, errors.New("searchsigner's url is no https base url")
+	if len(baseUrls) == 0 {
+		return nil, errors.New("searchsigner's client names no url")
+	}
+	parsedUrls := []*url.URL{}
+	for _, baseUrl := range baseUrls {
+		parsed, err := url.Parse(baseUrl)
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+			return nil, errors.New("searchsigner's url is no https base url")
+		}
+		parsedUrls = append(parsedUrls, parsed)
 	}
 	if client == nil {
 		return nil, errors.New("searchsigner's client holds no transport")
 	}
-	return &httpSearchSignerClient{baseUrl: parsed, client: sidecar.HttpClientWithoutRedirects(client), settings: settings}, nil
+	return &httpSearchSignerClient{baseUrls: parsedUrls, client: sidecar.HttpClientWithoutRedirects(client), settings: settings}, nil
 }
 
 // The client the block's vault file describes, through secretFile. An error naming the file alone where it does not
@@ -143,35 +168,76 @@ func newSearchSignerClientFromSecretFile(secretFile func(name string) ([]byte, e
 		},
 		ForceAttemptHTTP2: true,
 	}
-	return NewSearchSignerHttpClient(file.Url, &http.Client{Transport: transport}, settings)
+	urls := file.Urls
+	if file.Url != "" {
+		if 0 < len(urls) {
+			return nil, fmt.Errorf("%s holds both url and urls", ComputeSearchSignerClientFileName)
+		}
+		urls = []string{file.Url}
+	}
+	return NewSearchSignerHostsHttpClient(urls, &http.Client{Transport: transport}, settings)
 }
 
-// POSTs body to path and answers the reply's body, within the settings' bounds.
+// POSTs body to path at the host that answered last, then at each other while one doesn't serve, and answers the
+// reply's body, within the settings' bounds.
 func (self *httpSearchSignerClient) post(ctx context.Context, path string, body []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, self.settings.SignerTimeout)
 	defer cancel()
-	target := self.baseUrl.JoinPath(path)
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), bytes.NewReader(body))
+	first := func() int {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.first
+	}()
+	var err error
+	for i := range self.baseUrls {
+		index := (first + i) % len(self.baseUrls)
+		// a host that hangs leaves the others their share of the bound
+		hostCtx, hostCancel := ctx, context.CancelFunc(func() {})
+		if deadline, ok := ctx.Deadline(); ok {
+			hostCtx, hostCancel = context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(self.baseUrls)-i))
+		}
+		data, down, hostErr := self.postHost(hostCtx, self.baseUrls[index], path, body)
+		hostCancel()
+		if hostErr == nil {
+			func() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				self.first = index
+			}()
+			return data, nil
+		}
+		err = hostErr
+		if !down || ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, err
+}
+
+// POSTs body to path at one host; down where it doesn't serve, so another host may: unreachable, a server's error, or an
+// answer that did not arrive.
+func (self *httpSearchSignerClient) postHost(ctx context.Context, baseUrl *url.URL, path string, body []byte) (data []byte, down bool, err error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, baseUrl.JoinPath(path).String(), bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s", ErrSearchSignerCall, path)
+		return nil, false, fmt.Errorf("%w: %s", ErrSearchSignerCall, path)
 	}
 	request.Header.Set("Content-Type", computeContentTypeProtobuf)
 	response, err := self.client.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s unreachable", ErrSearchSignerCall, path)
+		return nil, true, fmt.Errorf("%w: %s unreachable", ErrSearchSignerCall, path)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: %s answered %s", ErrSearchSignerCall, path, strconv.Itoa(response.StatusCode))
+		return nil, http.StatusInternalServerError <= response.StatusCode, fmt.Errorf("%w: %s answered %s", ErrSearchSignerCall, path, strconv.Itoa(response.StatusCode))
 	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, self.settings.SignerAnswerMaxByteCount+1))
+	data, err = io.ReadAll(io.LimitReader(response.Body, self.settings.SignerAnswerMaxByteCount+1))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s's answer did not arrive", ErrSearchSignerCall, path)
+		return nil, true, fmt.Errorf("%w: %s's answer did not arrive", ErrSearchSignerCall, path)
 	}
 	if self.settings.SignerAnswerMaxByteCount < int64(len(data)) {
-		return nil, fmt.Errorf("%w: %s's answer passes its bound", ErrSearchSignerCall, path)
+		return nil, false, fmt.Errorf("%w: %s's answer passes its bound", ErrSearchSignerCall, path)
 	}
-	return data, nil
+	return data, false, nil
 }
 
 // POSTs message to path and reads the reply into reply, nil for an empty one.

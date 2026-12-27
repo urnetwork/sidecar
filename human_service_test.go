@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/url"
 	"testing"
+	"time"
 )
 
 // A call that waits for the person is one call: it counts when it is made with their answer, so a device allowed one
@@ -26,7 +27,7 @@ func TestHumanInputServiceCountsAnAskedCallOnce(t *testing.T) {
 			call := &ServiceCall{RepoId: repoId, Method: "POST", Host: "first.example", Path: "/login", HasBody: true,
 				Body: `{"password":"⟦ask:password:Registry⟧"}`, Class: ServiceRuleSend}
 			arguments := &serviceCallArguments{env: env, input: input, human: true}
-			if err := component.admitSend(env, call, arguments); err != nil {
+			if _, err := component.admitSend(ctx, env, call, arguments); err != nil {
 				return nil, err
 			}
 			body, values, err := component.humanBody(ctx, call, &url.URL{Scheme: "https", Host: call.Host, Path: call.Path}, arguments)
@@ -49,6 +50,8 @@ func TestHumanInputServiceCountsAnAskedCallOnce(t *testing.T) {
 	input = created
 	limits := DefaultOauthSettings()
 	limits.DeviceCallMaxCount = 1
+	// a call past the rate is refused at once, not kept waiting for its turn
+	limits.DeviceLimit = &DeviceLimitSettings{RoomRetryInterval: time.Second}
 	component = &ServiceComponent{settings: limits, rates: newServiceRates(limits, world.clock)}
 	agent := world.agent(t, nil)
 	log := harnessCollect(t, agent)
@@ -59,9 +62,14 @@ func TestHumanInputServiceCountsAnAskedCallOnce(t *testing.T) {
 	if err := agent.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if calls := component.rates.runIdCalls[agent.Run().Id()]; len(component.rates.deviceTimes) != 0 || len(component.rates.agentIdTimes) != 0 ||
+	placeCount := func() int {
+		component.rates.device.stateLock.Lock()
+		defer component.rates.device.stateLock.Unlock()
+		return len(component.rates.device.places)
+	}
+	if calls := component.rates.runIdCalls[agent.Run().Id()]; placeCount() != 0 || len(component.rates.agentIdTimes) != 0 ||
 		calls == nil || calls.calls != 0 {
-		t.Fatalf("a call that waits is counted: %d of the device's, %+v of the run's", len(component.rates.deviceTimes), calls)
+		t.Fatalf("a call that waits is counted: %d of the device's, %+v of the run's", placeCount(), calls)
 	}
 	close(host.release)
 	events := log.until(t, HarnessEventCallResumed)
@@ -72,8 +80,8 @@ func TestHumanInputServiceCountsAnAskedCallOnce(t *testing.T) {
 	if want := `{"password":"` + sample + `"}`; len(filled) != 1 || filled[0] != want {
 		t.Fatalf("%d calls were made in a second that allows one", len(filled))
 	}
-	if calls := component.rates.runIdCalls[agent.Run().Id()]; len(component.rates.deviceTimes) != 1 || calls.calls != 1 {
-		t.Fatalf("one call made counts %d of the device's and %d of the run's", len(component.rates.deviceTimes), calls.calls)
+	if calls := component.rates.runIdCalls[agent.Run().Id()]; placeCount() != 1 || calls.calls != 1 {
+		t.Fatalf("one call made counts %d of the device's and %d of the run's", placeCount(), calls.calls)
 	}
 }
 

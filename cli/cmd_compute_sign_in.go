@@ -10,7 +10,7 @@
 // Community reads no spend and buys nothing (§9.10), and so does a network whose log api holds, whose own devices api
 // knows. An act keeps its own confirmation, and the consent comes on top of it.
 
-package main
+package cli
 
 import (
 	"context"
@@ -128,47 +128,4 @@ func urComputeActSignedIn(ctx context.Context, cli *urCli, options docopt.Opts, 
 		return nil, err
 	}
 	return nil, &urComputeRefusalError{code: httpErr.Code}
-}
-
-// `ur compute buy` for the owner of networkId: credits through Checkout, or with asset an invoice.
-func urComputeBuySignedIn(ctx context.Context, cli *urCli, options docopt.Opts, networkId sidecar.Id, credits int64, asset string) error {
-	if asset == "" {
-		command, err := sidecar.ComputeCreditsCommand(networkId, credits)
-		if err != nil {
-			return err
-		}
-		return urComputeCheckoutSignedIn(ctx, cli, options, command, 0, nil)
-	}
-	quantity, err := sidecar.ComputeInvoiceQuantity(sidecar.DefaultComputeClientSettings(), credits, asset)
-	if err != nil {
-		return err
-	}
-	command, err := sidecar.ComputeInvoiceCommand(networkId, asset, quantity)
-	if err != nil {
-		return err
-	}
-	body, err := urComputeActSignedIn(ctx, cli, options, command, nil)
-	if err != nil {
-		return err
-	}
-	invoice, err := sidecar.ReadComputeInvoice(body, asset, quantity)
-	if err != nil {
-		return err
-	}
-	printUrComputeInvoice(cli, credits, invoice)
-	return nil
-}
-
-// Runs a checkout's command, tier 0 for credits, and prints what it answered.
-func urComputeCheckoutSignedIn(ctx context.Context, cli *urCli, options docopt.Opts, command *sidecar.AdminCommand, tier sidecar.ComputeTier, review *sidecar.ComputeTierReview) error {
-	body, err := urComputeActSignedIn(ctx, cli, options, command, nil)
-	if err != nil {
-		return err
-	}
-	checkout, err := sidecar.ReadComputeCheckout(body, tier)
-	if err != nil {
-		return err
-	}
-	printUrComputeCheckout(cli, checkout, tier, review)
-	return nil
 }

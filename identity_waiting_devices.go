@@ -12,8 +12,8 @@
 //
 // Another member's device is asked about only by a device that may admit it alone and only while the network's
 // self_admit is off: with it on, each member lets in their own. A new member's first device, which has no other to let
-// it in, is asked about whatever self_admit says by the device that issued its invite, once its join verifies
-// (member_invite_join.go).
+// it in, goes in by its invite's proof alone (identity_member_invite.go): api's word that one came sends the device that
+// made the invite to read the joins, so its person is told without asking for the list.
 
 package sidecar
 
@@ -66,9 +66,6 @@ func (self *Sidecar) openWaitingDevicesPass(ctx context.Context) error {
 	if err := self.closeAdmittedItems(); err != nil {
 		return err
 	}
-	if err := self.dropUsedMemberInvites(); err != nil {
-		return err
-	}
 	devices := self.waitingDevices.get()
 	if most := self.settings.waitingDeviceCount(); most < len(devices) {
 		devices = devices[:most]
@@ -82,21 +79,21 @@ func (self *Sidecar) openWaitingDevicesPass(ctx context.Context) error {
 		return nil
 	}
 	var errs []error
+	if err := self.openInvitedDevices(ctx, devices); err != nil {
+		errs = append(errs, err)
+	}
 	for _, device := range devices {
+		// an invited person's first device is asked about by its join's proof (openInvitedDevices). A later device of the
+		// person's own may name the invite too, having signed in by the same link, and only they can let it in
+		if device.InviteId != nil && device.MemberId != own.MemberId {
+			continue
+		}
 		if device.SidecarId == identity.SidecarId || authority.Admission(device.SidecarId) != nil && !self.takesStorePaired(authority, device.SidecarId) {
 			continue
 		}
-		asks := (device.MemberId == own.MemberId || !sidecarSelfAdmits(authority)) && self.admitsFor(authority, device.SidecarId, device.MemberId, nil)
-		if !asks {
-			if device.InviteId == nil {
-				continue
-			}
-			if kept, err := self.keepsMemberInvite(*device.InviteId); err != nil {
-				errs = append(errs, err)
-				continue
-			} else if !kept {
-				continue
-			}
+		if device.MemberId != own.MemberId && sidecarSelfAdmits(authority) || self.admissionRefusal(authority,
+			&sidecarApprovalRecord{Kind: SidecarApprovalAdmission, SidecarId: &device.SidecarId, MemberId: &device.MemberId}) != nil {
+			continue
 		}
 		held, err := self.holdsAdmissionItem(device.SidecarId)
 		if err != nil {
@@ -110,10 +107,6 @@ func (self *Sidecar) openWaitingDevicesPass(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		if !asks && request.inviteId == nil {
-			// api named an invite of this device's that the device's join does not prove
-			continue
-		}
 		itemId, err := self.OpenAdmission(request)
 		if err != nil {
 			errs = append(errs, err)
@@ -123,6 +116,60 @@ func (self *Sidecar) openWaitingDevicesPass(ctx context.Context) error {
 		self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: &sidecarId, ApprovalId: &itemId})
 	}
 	return errors.Join(errs...)
+}
+
+// Reads the joins of the invites this device made where api names a device that came by one of them and that this device
+// has not asked about, and tells its person of each new item. The invite api names is a hint: only a join that verifies
+// becomes an item (TakeMemberJoins).
+func (self *Sidecar) openInvitedDevices(ctx context.Context, devices []SidecarSyncCoreDevice) error {
+	came := false
+	for _, device := range devices {
+		if device.InviteId == nil {
+			continue
+		}
+		held, err := self.holdsAdmissionItem(device.SidecarId)
+		if err != nil {
+			return err
+		}
+		if held {
+			continue
+		}
+		invite, err := self.memberInvite(*device.InviteId)
+		if errors.Is(err, ErrSidecarMemberInviteUnknown) {
+			// another device's invite
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		invite.erase()
+		came = true
+	}
+	if !came {
+		return nil
+	}
+	record, err := self.readAlarmRecord()
+	if err != nil {
+		return err
+	}
+	asked := map[Id]bool{}
+	for _, item := range record.Items {
+		if item.Join != nil && item.SidecarId != nil {
+			asked[*item.SidecarId] = true
+		}
+	}
+	results, err := self.ReadMemberJoins(ctx)
+	if err != nil {
+		return err
+	}
+	for _, result := range results {
+		if result.ApprovalId == nil || asked[result.SidecarId] {
+			continue
+		}
+		sidecarId := result.SidecarId
+		self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: &sidecarId, ApprovalId: result.ApprovalId})
+	}
+	return nil
 }
 
 // Whether sidecarId, paired with this device for reach alone, is the one the log names to take the network's store over.

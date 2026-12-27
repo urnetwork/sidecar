@@ -4,7 +4,8 @@
 //	compute_provider_prices   hourly, on taskworker: each enabled provider's catalog read through its adapter and
 //	                          stored (PROV's computeProviderReadPrices); then a full rebuild where the last one is
 //	                          CatalogRebuildInterval old or none stands, whatever was pruned since, a provider whose
-//	                          read failed keeping its standing models; else a prune that takes out at once a model
+//	                          read failed keeping the models and prices it had, for CatalogStandingMaxAge from its last
+//	                          good read; else a prune that takes out at once a model
 //	                          whose cost passed its price or whose provider stopped offering it (§4.5), published as a
 //	                          new version where anything changed; each direct provider's costliest worst case
 //	                          recomputed and published (ComputeDirectExposure); and once a month, for each TEE seller
@@ -18,7 +19,8 @@
 //	                          catalog_stale, so a modified client cannot keep an old price (§6.3)
 //
 // A build: each enabled, gated inference provider's models, named <provider>-<model>-<effort> by §6.3's normalization
-// over the provider's whole id list (sidecar.InferNormalizeModelId); two ids that still give one name keep the one the
+// over the provider's whole id list (sidecar.InferNormalizeModelId), or over the names its adapter gives beside ids that
+// name no model (ComputeProviderModel.Name); two ids that still give one name keep the one the
 // broker's newest verified policy names (§5.4), else neither; a TEE model needs a current policy pin and a live
 // profile, under a production policy its provider's production gate passing (broker_catalog_eligibility.go), and an
 // offer from its adapter at the isolation the signed label promises, and takes its label and serving-code disclosure
@@ -420,7 +422,7 @@ type computeCatalogBuildArgs struct {
 	// Each TEE model's cached price the seller's bill confirmed (D-CACHE-25, broker_cached_price_check.go), by seller
 	// and its own id: the current version's, with the month's check's new ones over them. nil confirms none.
 	CachedChecks map[computeCatalogCachedKey]*computeCatalogCachedCheck
-	// The version standing before the build, whose models a provider's failed read keeps. nil keeps none.
+	// The version standing before the build, whose models stand for a provider whose catalog didn't read. nil for none.
 	Standing      *protocol.InferCatalogAnswer
 	Settings      *ComputeBrokerSettings
 	InferSettings *sidecar.InferSettings
@@ -706,6 +708,11 @@ func computeCatalogProviderModels(read *computeProviderCatalogRead, args *comput
 			faults = append(faults, fmt.Sprintf("%s's %s does not price: %s", read.Provider, part, err))
 			continue
 		}
+		if input <= 0 || output <= 0 {
+			// a price the provider left out reads as 0, which would serve the model free
+			faults = append(faults, fmt.Sprintf("%s's %s has no price", read.Provider, part))
+			continue
+		}
 		cache, err := computeCatalogRetailCache(providerModel.Cache, catalog.GammaNanoUsd, ledger)
 		if err != nil {
 			faults = append(faults, fmt.Sprintf("%s's %s's cache does not price: %s", read.Provider, part, err))
@@ -762,7 +769,25 @@ func computeCatalogProviderModels(read *computeProviderCatalogRead, args *comput
 	return models, faults
 }
 
-// A full build (§6.3): every enabled provider's models, held to the device's rules, and the sections. Answers the
+// The current version's models of a provider whose catalog didn't read this hour, at the prices they stand at, held to
+// the policy as a prune holds them (§4.7: its last read stands). None where no version stands, or where its last good
+// read is unknown or older than CatalogStandingMaxAge.
+func computeCatalogStandingModels(read *computeProviderCatalogRead, args *computeCatalogBuildArgs) []*protocol.InferCatalogModel {
+	if args.Standing == nil || !read.stands(args.Settings.CatalogStandingMaxAge, args.Now) {
+		return nil
+	}
+	standing := &protocol.InferCatalogAnswer{}
+	for _, catalogModel := range args.Standing.GetModels() {
+		if ComputeProviderId(catalogModel.GetProvider()) == read.Provider {
+			standing.Models = append(standing.Models, catalogModel)
+		}
+	}
+	kept, _, _ := computeCatalogPrune(standing, []*computeProviderCatalogRead{read}, args)
+	return kept.GetModels()
+}
+
+// A full build (§6.3): every enabled provider's models, held to the device's rules, and the sections. A provider whose
+// catalog didn't read keeps the models the current version lists. Answers the
 // answer, its version unset, and the faults of what it left out.
 func computeCatalogBuild(ctx context.Context, args *computeCatalogBuildArgs) (*protocol.InferCatalogAnswer, []string, error) {
 	answer := &protocol.InferCatalogAnswer{
@@ -771,14 +796,13 @@ func computeCatalogBuild(ctx context.Context, args *computeCatalogBuildArgs) (*p
 		Sections:    []*protocol.InferCatalogSection{},
 	}
 	faults := []string{}
-	failed := []*computeProviderCatalogRead{}
 	view := args.view()
 	for _, read := range args.Reads {
 		if read == nil {
 			continue
 		}
 		if read.Catalog == nil {
-			failed = append(failed, read)
+			answer.Models = append(answer.Models, computeCatalogStandingModels(read, args)...)
 			continue
 		}
 		if kind, _ := ComputeProviderKindOf(read.Provider); kind != ComputeProviderKindInference {
@@ -787,11 +811,6 @@ func computeCatalogBuild(ctx context.Context, args *computeCatalogBuildArgs) (*p
 		models, modelFaults := computeCatalogProviderModels(read, args, view)
 		answer.Models = append(answer.Models, models...)
 		faults = append(faults, modelFaults...)
-	}
-	if 0 < len(failed) && args.Standing != nil {
-		// a failed read's last one stands, for the models that still qualify, as at any other hour
-		kept, _, _ := computeCatalogPrune(args.Standing, failed, args)
-		answer.Models = append(answer.Models, kept.Models...)
 	}
 	for _, section := range args.sections() {
 		body, err := section.build(ctx, computeCatalogSectionArgs(args, section.name))
@@ -836,7 +855,7 @@ func computeCatalogHold(answer *protocol.InferCatalogAnswer, settings *ComputeBr
 // The current version pruned by the hour's reads (§4.5): a model whose provider's read succeeded and no longer offers
 // it, whose provider is no longer enabled and gated, whose TEE policy coverage or adapter kind changed, or whose cost at
 // the read passed any of its three prices, taken out at once. A failed read keeps otherwise eligible models at their
-// last read.
+// last read, for CatalogStandingMaxAge from it.
 func computeCatalogPrune(current *protocol.InferCatalogAnswer, reads []*computeProviderCatalogRead, args *computeCatalogBuildArgs) (*protocol.InferCatalogAnswer, []string, bool) {
 	readsByProvider := map[ComputeProviderId]*computeProviderCatalogRead{}
 	for _, read := range reads {
@@ -857,6 +876,10 @@ func computeCatalogPrune(current *protocol.InferCatalogAnswer, reads []*computeP
 		}
 		if reason := view.refusal(catalogModel); reason != "" {
 			reasons = append(reasons, reason)
+			continue
+		}
+		if read.Catalog == nil && !read.LastReadTime.IsZero() && !read.stands(args.Settings.CatalogStandingMaxAge, args.Now) {
+			reasons = append(reasons, fmt.Sprintf("%s-%s: its provider has not answered since %s", provider, catalogModel.GetModel(), read.LastReadTime.UTC().Format(time.RFC3339)))
 			continue
 		}
 		if read.Catalog == nil {
@@ -1072,12 +1095,19 @@ func (self *ComputeEngine) computeCatalogAt(ctx context.Context, version uint64)
 	return nil, NewComputeRefusal(ComputeRefusalCatalogStale)
 }
 
-// GET /v1/catalog filters a copy of the current version, preserving the stored version for pricing.
+// GET /v1/catalog filters a copy of the current version, preserving the stored version for pricing; an empty catalog
+// before any version is published.
 func serveComputeCatalog(request *ComputeRequest) {
 	engine := request.Engine()
 	versions, err := engine.catalog.newest(request.Ctx, 0)
-	if err != nil || len(versions) == 0 {
+	if err != nil {
 		request.Unavailable()
+		return
+	}
+	if len(versions) == 0 {
+		// nothing is for sale here yet, which is an answer and no fault: the device tells a person their other ways to a
+		// model (sidecar's InferNoModel). Its version 0 names no selection, and every published one is newer.
+		request.Reply(&protocol.InferCatalogAnswer{BrokerTimeMs: request.Now().UnixMilli()})
 		return
 	}
 	answer := proto.Clone(versions[0].Answer).(*protocol.InferCatalogAnswer)
@@ -1143,6 +1173,12 @@ type ComputeProviderPricesJob struct {
 	store         computeCatalogVersionStore
 	cachedCheck   *ComputeCachedPriceCheck
 
+	// Each provider's newest good read by this process, and a provider's stored reads for one it has none of. nil
+	// storedReads knows of none.
+	readTimeLock sync.Mutex
+	readTimes    map[ComputeProviderId]time.Time
+	storedReads  func(ctx context.Context, provider ComputeProviderId) ([]*ComputeProviderPriceRead, error)
+
 	// cachedStateLock guards the cached-price check's state: for each seller, the newest month whose bill was read
 	// (or that sends none), and the confirmations no published version carries yet. A process that restarts checks the
 	// month once more, which changes nothing a version already carries.
@@ -1182,6 +1218,7 @@ func NewComputeProviderPricesJob(args *ComputeProviderPricesJobArgs) (*ComputePr
 		clock:         clock,
 		log:           log,
 		readPrices:    args.testReadPrices,
+		readTimes:     map[ComputeProviderId]time.Time{},
 		store:         args.testStore,
 	}
 	if args.Metrics != nil {
@@ -1205,6 +1242,7 @@ func NewComputeProviderPricesJob(args *ComputeProviderPricesJobArgs) (*ComputePr
 		self.readPrices = func(ctx context.Context, now time.Time) ([]*computeProviderCatalogRead, error) {
 			return computeProviderReadPrices(ctx, args.Registry, providerStore, now)
 		}
+		self.storedReads = providerStore.LatestPriceReads
 	}
 	if self.store == nil {
 		if args.Db == nil {
@@ -1305,9 +1343,16 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 	}
 	for _, read := range reads {
 		if read.Err != nil {
-			// Its last read stands for models that still qualify for the current catalog.
+			// Its last read stands for models that still qualify for the current catalog, for CatalogStandingMaxAge.
 			self.log.Warningf("[compute] compute_provider_prices: %s's catalog did not read: %s", read.Provider, read.Err)
+			if read.LastReadTime, err = self.lastRead(ctx, read.Provider); err != nil {
+				return fmt.Errorf("compute_provider_prices: %s's last read did not read: %w", read.Provider, err)
+			}
+			continue
 		}
+		self.readTimeLock.Lock()
+		self.readTimes[read.Provider] = now
+		self.readTimeLock.Unlock()
 	}
 	newest, err := self.store.Newest(ctx, 1)
 	if err != nil {
@@ -1437,6 +1482,27 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 	}
 	self.publishExposures(current, exposures)
 	return nil
+}
+
+// When provider's catalog last read: the newer of this process's own newest good read and the newest any worker stored;
+// zero for none.
+func (self *ComputeProviderPricesJob) lastRead(ctx context.Context, provider ComputeProviderId) (time.Time, error) {
+	self.readTimeLock.Lock()
+	last := self.readTimes[provider]
+	self.readTimeLock.Unlock()
+	if self.storedReads == nil {
+		return last, nil
+	}
+	reads, err := self.storedReads(ctx, provider)
+	if err != nil {
+		return time.Time{}, err
+	}
+	for _, read := range reads {
+		if last.Before(read.ReadTime) {
+			last = read.ReadTime
+		}
+	}
+	return last, nil
 }
 
 // D-CACHE-25's month (broker_cached_price_check.go): where the job checks cached prices and a version stands, each

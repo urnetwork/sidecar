@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !js && !ios_extension && !sidecar_http
 
 package sidecar_test
 
@@ -16,4 +16,13 @@ func TestBudgetLedgerReviewDevice(t *testing.T) {
 	running := world.host(network, nil)
 	world.standing(running, network)
 	sidecar.VerifyReviewDeviceBudgetForTest(t, running)
+}
+
+// What ur compute budget shows is what the device admits, and a raise the person approved lifts both.
+func TestDeviceBudgetsAndRaise(t *testing.T) {
+	world := newConfigFollowWorld(t, 1, nil)
+	network := world.networks[0]
+	running := world.host(network, nil)
+	world.standing(running, network)
+	sidecar.VerifyDeviceBudgetsForTest(t, running)
 }

@@ -101,6 +101,11 @@ func (self *pageHarnessApprovals) Render(approvalId sidecar.Id) (*sidecar.Approv
 	return sidecar.RenderApprovalRequest(request), nil
 }
 
+// The page asks another device for nothing here, so there is nothing to take back.
+func (self *pageHarnessApprovals) CancelAsked(ctx context.Context, asked *sidecar.ApprovalAsked, origin sidecar.SidecarActOrigin) (func(ctx context.Context) error, error) {
+	return nil, sidecar.ErrSidecarApprovalNotEligible
+}
+
 // Supplies the page's approver with the fixture's approval log.
 type pageDecisionLog struct {
 	sidecar.ApproverLog
@@ -303,6 +308,8 @@ func TestPageHarnessUsesCarrierApprovalAndContinuesOnDesktop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// the page approves the request that it drew
+	var shownRequestSha256 string
 	world.host = func(_ context.Context, method string, request json.RawMessage) (any, error) {
 		var requested string
 		if err := json.Unmarshal(request, &requested); err != nil {
@@ -319,6 +326,7 @@ func TestPageHarnessUsesCarrierApprovalAndContinuesOnDesktop(t *testing.T) {
 				if err != nil || len(items) != 1 || items[0].ApprovalId.String() != approvalId || items[0].Render == nil || !strings.Contains(items[0].Render.Text(), pageHarnessEmail) {
 					return nil, fmt.Errorf("page did not render the invitation: %v (%d items)", err, len(items))
 				}
+				shownRequestSha256 = items[0].RequestSha256
 				return approvalId, nil
 			case <-ctx.Done():
 				return nil, ctx.Err()
@@ -328,7 +336,7 @@ func TestPageHarnessUsesCarrierApprovalAndContinuesOnDesktop(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			if err := approver.Decide(ctx, approvalId, &sidecar.SidecarRequestDecision{Decision: sidecar.SidecarDecisionApprove}, sidecar.SidecarActConfirmed, nil); err != nil {
+			if err := approver.Decide(ctx, approvalId, &sidecar.SidecarRequestDecision{Decision: sidecar.SidecarDecisionApprove, RequestSha256: shownRequestSha256}, sidecar.SidecarActConfirmed, nil); err != nil {
 				return nil, err
 			}
 			// The previous turn is idle until the approved result reaches the model.

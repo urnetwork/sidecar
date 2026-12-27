@@ -39,7 +39,8 @@
 //
 // The bindings a compile waits for are fetched on a goroutine of their own (GET /sidecar/identity), verified under the
 // identity key the config admits (VerifyBridgeBinding), kept in the cache and the component's store, and only change
-// the compile's inputs. So are the binding of a client the device role refused and the current one of the target of a
+// the compile's inputs. So are the exits the person chose for models, which a compile takes as last read, and a change
+// of which wants another, the binding of a client the device role refused, and the current one of the target of a
 // link that was refused or got no session (bridge_refused_client.go). A read of any of them that api does not answer, a
 // peer's first binding among them, is tried again after CompileRetryInterval, doubling to CompileRetryMaxInterval, with
 // no compile and no refusal; api's answer that it has none is asked for again by the next compile or refresh alone. A
@@ -111,12 +112,14 @@ type BridgeConfigSource interface {
 // One entry of the log as the component hands it to the sink.
 type BridgeConfigEntry struct {
 	N uint64
-	// The AuthEntry as the log keeps it, verbatim.
+	// The AuthEntry as the log keeps it, verbatim. Nil for one past a hold, which brings its denials alone.
 	EntryBytes []byte
 	// The denials it carried as the judge decided them, each held at N.
 	Denials []BridgeDenial
 	// Whether it carried denials and nothing else, so it wants no compile, unless one revokes a device or a member.
 	Pure bool
+	// Whether it was read past a hold (config_held.go), so the log may still bring what stands up to there.
+	PastHold bool
 }
 
 // One denial an entry carried: what BridgeStateSink.Revoke takes.
@@ -227,7 +230,7 @@ type BridgeComponentArgs struct {
 	// The zones the names answer under (§12.9), the network's label's first, read at each compile and each listing
 	// (Sidecar.PrivateNameZones): the label may land after the bridge starts, and RefreshNameZones then asks for a
 	// compile. Nil and an empty answer give no private names. And the labels the zone publishes, which no client name
-	// shadows.
+	// shadows. Both until SetNameZones gives others.
 	NameZones      func() []string
 	PublishedNames func() []string
 	// The network's acknowledgment of listeners:publish, read at each compile (Sidecar.ListenersNetworkAck), which the
@@ -298,7 +301,15 @@ type BridgeComponent struct {
 	requests chan func()
 	// Local selection changes share the compile's normal coalescing and rate limit.
 	modelExitsChanged chan time.Time
-	nameZonesChanged  chan time.Time
+	// The model exits as last read, and the read that runs (readModelExits), run's own.
+	modelExitIds     []Id
+	modelExitsReads  chan bridgeModelExitsRead
+	modelExitsRuns   bool
+	modelExitsWanted bool
+	modelExitsDone   sync.WaitGroup
+	// the zones and published names SetNameZones gave, nil for args' own; read under stateLock, wanted by nameZonesChanged
+	nameZones        *BridgeNameZones
+	nameZonesChanged chan time.Time
 	// rules whose key came late are judged, at the pin the last compile had
 	rulesJudged chan time.Time
 	// moves when the entry callback adds to pending
@@ -397,6 +408,7 @@ func NewBridgeComponent(ctx context.Context, args *BridgeComponentArgs) (*Bridge
 		done:              make(chan struct{}),
 		requests:          make(chan func()),
 		modelExitsChanged: make(chan time.Time, 1),
+		modelExitsReads:   make(chan bridgeModelExitsRead, 1),
 		nameZonesChanged:  make(chan time.Time, 1),
 		rulesJudged:       make(chan time.Time, 1),
 		tip:               NewMonitorValue[uint64](0),
@@ -422,6 +434,9 @@ func NewBridgeComponent(ctx context.Context, args *BridgeComponentArgs) (*Bridge
 			return
 		}
 		read := bridgeConfigEntryOf(log, entry.Pin.GetVersion())
+		if entry.PastHold {
+			read = &BridgeConfigEntry{N: entry.Pin.GetVersion(), Denials: bridgeEffectDenials(entry.Effects), Pure: true, PastHold: true}
+		}
 		if read == nil {
 			return
 		}
@@ -677,7 +692,8 @@ func (self *BridgeComponent) catchUp(ctx context.Context) error {
 			// every entry above the state in force, its denials again: a judged denial held only in memory before a
 			// restart is held again before the provider
 			self.revokedThrough = min(self.revokedThrough, decision.StatePin.GetVersion())
-			self.handEntries(self.args.Config.BridgeEntries(self.revokedThrough+1, state.Pin().GetVersion()))
+			tip := state.Pin().GetVersion()
+			self.handEntries(append(self.args.Config.BridgeEntries(self.revokedThrough+1, tip), bridgeHeldEntries(self.args.Config.Log(), tip)...))
 			self.compileNow()
 		})
 		if err != nil {
@@ -763,6 +779,7 @@ func (self *BridgeComponent) Close() {
 		self.removeJudged()
 	}
 	<-self.done
+	self.modelExitsDone.Wait()
 	<-self.shareMode.done
 	<-self.bindingsDone
 	if self.paired != nil {
@@ -875,7 +892,10 @@ func (self *BridgeComponent) run() {
 				self.wantCompileAt(self.clock.Now())
 			}
 		case at := <-self.modelExitsChanged:
+			self.readModelExits()
 			self.wantCompileAt(at)
+		case read := <-self.modelExitsReads:
+			self.takeModelExits(read)
 		case at := <-self.nameZonesChanged:
 			self.wantCompileAt(at)
 		case at := <-self.rulesJudged:
@@ -888,6 +908,51 @@ func (self *BridgeComponent) run() {
 	}
 }
 
+// Takes the zones the private names answer under and the labels the network's zone publishes in place of args', and
+// wants a compile where they differ from the ones held (Sidecar.FollowBridgeNameZones). Nil is ignored.
+func (self *BridgeComponent) SetNameZones(names *BridgeNameZones) {
+	if self == nil || names == nil {
+		return
+	}
+	at := self.clock.Now()
+	changed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if names.equal(self.nameZones) {
+			return false
+		}
+		self.nameZones = &BridgeNameZones{Zones: slices.Clone(names.Zones), PublishedNames: slices.Clone(names.PublishedNames)}
+		return true
+	}()
+	if !changed {
+		return
+	}
+	select {
+	case self.nameZonesChanged <- at:
+	default:
+	}
+}
+
+// The zones and published names a compile takes: the ones SetNameZones gave, else args'.
+func (self *BridgeComponent) heldNameZones() *BridgeNameZones {
+	held := func() *BridgeNameZones {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.nameZones
+	}()
+	if held != nil {
+		return held
+	}
+	held = &BridgeNameZones{}
+	if self.args.NameZones != nil {
+		held.Zones = self.args.NameZones()
+	}
+	if self.args.PublishedNames != nil {
+		held.PublishedNames = self.args.PublishedNames()
+	}
+	return held
+}
+
 // Request a fresh read of the person's selections. A write or an unavailable
 // named target can signal while the bridge is already compiling.
 func (self *BridgeComponent) RefreshModelExits() {
@@ -897,6 +962,44 @@ func (self *BridgeComponent) RefreshModelExits() {
 	select {
 	case self.modelExitsChanged <- self.clock.Now():
 	default:
+	}
+}
+
+// A read of the model exits, and the clock before anybody could see its end (wantCompileAt).
+type bridgeModelExitsRead struct {
+	ids []Id
+	at  time.Time
+}
+
+// Reads the model exits beside run: they are the person's, kept in their vault, and neither an entry nor a compile waits
+// for a store that doesn't answer. One read at a time, and one more where another was wanted meanwhile. On run's goroutine.
+func (self *BridgeComponent) readModelExits() {
+	if self.args.ModelExitIds == nil {
+		return
+	}
+	if self.modelExitsRuns {
+		self.modelExitsWanted = true
+		return
+	}
+	self.modelExitsRuns = true
+	self.modelExitsDone.Go(func() {
+		ctx, cancel := context.WithTimeout(self.ctx, self.settings.BindingFetchTimeout)
+		defer cancel()
+		ids := self.args.ModelExitIds(ctx)
+		self.modelExitsReads <- bridgeModelExitsRead{ids: ids, at: self.clock.Now()}
+	})
+}
+
+// Takes a read's end: other exits than the last compile had want another. On run's goroutine.
+func (self *BridgeComponent) takeModelExits(read bridgeModelExitsRead) {
+	self.modelExitsRuns = false
+	if !slices.Equal(read.ids, self.modelExitIds) {
+		self.modelExitIds = read.ids
+		self.wantCompileAt(read.at)
+	}
+	if self.modelExitsWanted {
+		self.modelExitsWanted = false
+		self.readModelExits()
 	}
 }
 
@@ -965,8 +1068,9 @@ func (self *BridgeComponent) compileDueAt() time.Time {
 
 // Hands the sink entries read from the log, oldest first: those above the newest it holds with ApplyDeltas, then each
 // denial of every entry above the newest whose denials it was handed, at the entry's own position, never 0. A gap
-// below the first read is filled from the log first. The compile an entry wants is wanted from a reading taken before
-// the sink is handed any of them. On run's goroutine.
+// below the first read is filled from the log first. An entry past a hold hands its denials and moves no position: once
+// a release reads on there, the log hands every entry up to it too. The compile an entry wants is wanted from a reading
+// taken before the sink is handed any of them. On run's goroutine.
 func (self *BridgeComponent) handEntries(reads []*BridgeConfigEntry) {
 	sink := self.currentSink()
 	if sink == nil || len(reads) == 0 {
@@ -981,7 +1085,7 @@ func (self *BridgeComponent) handEntries(reads []*BridgeConfigEntry) {
 	}
 	entries := [][]byte{}
 	for _, read := range reads {
-		if decision.Pin.GetVersion() < read.N && read.N == decision.Pin.GetVersion()+uint64(len(entries))+1 {
+		if read.EntryBytes != nil && decision.Pin.GetVersion() < read.N && read.N == decision.Pin.GetVersion()+uint64(len(entries))+1 {
 			entries = append(entries, read.EntryBytes)
 		}
 	}
@@ -992,7 +1096,7 @@ func (self *BridgeComponent) handEntries(reads []*BridgeConfigEntry) {
 		}
 	}
 	for _, read := range reads {
-		if read.N <= self.revokedThrough {
+		if read.N <= self.revokedThrough && !read.PastHold {
 			continue
 		}
 		for _, denial := range read.Denials {
@@ -1006,6 +1110,9 @@ func (self *BridgeComponent) handEntries(reads []*BridgeConfigEntry) {
 				// a served share whose grant this revokes stands no more, before any compile drops it
 				self.shareMode.revoke(denial.Id)
 			}
+		}
+		if read.PastHold {
+			continue
 		}
 		if !read.Pure || slices.ContainsFunc(read.Denials, func(denial BridgeDenial) bool { return bridgeStatementRemoves(denial.Type) }) {
 			self.wantCompileAt(at)
@@ -1059,6 +1166,41 @@ func bridgeConfigEntryFrom(kept *configKeptEntry) *BridgeConfigEntry {
 		read.Denials = append(read.Denials, denial)
 	}
 	return read
+}
+
+// The denials among an entry's effects.
+func bridgeEffectDenials(effects []*SidecarAuthorityEffect) []BridgeDenial {
+	denials := []BridgeDenial{}
+	for _, effect := range effects {
+		if denial, ok := bridgeStatementDenial(effect.Type, effect.Body); ok {
+			denials = append(denials, denial)
+		}
+	}
+	return denials
+}
+
+// The people and devices removed past a hold that log was kept with or stopped at (config_held.go), as entries past its
+// tip that bring their denials alone. None for a nil log.
+func bridgeHeldEntries(log *ConfigLog, tip uint64) []*BridgeConfigEntry {
+	if log == nil {
+		return nil
+	}
+	held := log.held.Load()
+	if held == nil {
+		return nil
+	}
+	entries := []*BridgeConfigEntry{}
+	for _, removal := range held.removals {
+		if removal.N <= tip {
+			continue
+		}
+		if len(entries) == 0 || entries[len(entries)-1].N != removal.N {
+			entries = append(entries, &BridgeConfigEntry{N: removal.N, Pure: true, PastHold: true})
+		}
+		entry := entries[len(entries)-1]
+		entry.Denials = append(entry.Denials, bridgeEffectDenials(configHeldEffects([]configHeldRemoval{removal}))...)
+	}
+	return entries
 }
 
 // The entries a ConfigClient keeps in [from, through], each with its denials (BridgeConfigSource). It waits for no
@@ -1162,6 +1304,7 @@ func (self *BridgeComponent) compileNow() {
 	if base == nil {
 		return
 	}
+	self.readModelExits()
 	anchorErr := self.anchor(sink)
 	err := func() error {
 		ctx, cancel := context.WithTimeout(self.ctx, self.settings.BindingFetchTimeout)
@@ -1178,11 +1321,14 @@ func (self *BridgeComponent) compileNow() {
 		if err != nil {
 			return err
 		}
+		names := self.heldNameZones()
 		local := &BridgeCompileLocal{
 			SidecarId:           identity.SidecarId,
 			Bindings:            self.bindings.Snapshot(),
 			PreviousBlock:       self.block,
 			PreviousBlockRecord: self.blockRecord,
+			NameZones:           names.Zones,
+			PublishedNames:      names.PublishedNames,
 			ShareTables:         self.shareTables.Rows(),
 			Settings:            self.settings.Compile,
 
@@ -1190,18 +1336,10 @@ func (self *BridgeComponent) compileNow() {
 			// a daemon's egress leaves by the compute block's exits under exits (QD-1478)
 			LinkComputeExits: true,
 			DedicatedHarness: bridgeSupportsDedicatedHarness(sink),
-		}
-		if self.args.ModelExitIds != nil {
-			local.ModelExitIds = self.args.ModelExitIds(ctx)
+			ModelExitIds:     self.modelExitIds,
 		}
 		if self.args.DaemonListeners != nil {
 			local.DaemonListeners = self.args.DaemonListeners()
-		}
-		if self.args.NameZones != nil {
-			local.NameZones = self.args.NameZones()
-		}
-		if self.args.PublishedNames != nil {
-			local.PublishedNames = self.args.PublishedNames()
 		}
 		if self.args.ListenersNetworkAck != nil {
 			local.ListenersNetworkAck = self.args.ListenersNetworkAck(ctx)

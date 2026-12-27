@@ -1,22 +1,30 @@
 //go:build !ios_extension && !sidecar_http
 
 // The verified local member scope an app's Team read publishes under (the sdk's SidecarTeam.MembersForMemberWithApi;
-// AN-86 of the Android needs): CaptureMemberTeamScope pins this device's committed enrollment (its network row, the
-// opened keychain and the hash of its signed identity record, whose inner binding it verifies again), the standing
-// config client with its log and state, and the installed ConfigAuthority, and refuses unless the expected member is
-// the signed, consented member this device's admission names, an admission with no deadline and no revocation (a
-// Team member device's). Current checks every pin again
+// AN-86 of the Android needs), over the member replica an app opens. ur daemon opens none, so CaptureMemberTeamScope
+// refuses there; the daemon's team.read and member.review.* methods take the scope over the daemon's own config follower,
+// by the name captureDaemonMemberTeamScope, and so does a person's control session that lists the member's other devices
+// (harness_remote_daemon.go), searches the member's sessions (session_search_member_daemon.go), or exports or shares a
+// program (withDaemonMemberTeamScope; program_export_daemon.go, program_share_daemon.go). Nothing else does: opening an
+// agent on another device, a device's management, an enclave's tools, an agent's own listing and a program's export by
+// any other call stay refused without a replica. A capture pins this device's
+// committed enrollment (its network row, the opened keychain and the hash of its signed identity record, whose inner
+// binding it verifies again), the standing config client with its log and state, and the installed ConfigAuthority, and
+// refuses unless the expected member is the signed, consented member this device's admission names, an admission with no
+// deadline and no revocation (a Team member device's). Current checks every pin again
 // without waiting on a busy owner: a lock it cannot take at once, a later head, a fork, a new authority, a closed
 // replica, follower or client, an ended generation, a locked instance or a changed identity record each answer false,
 // and the caller publishes nothing. SettledCurrent is that check for work a person may already have approved, which a
-// lock held for a moment must not refuse: it waits such a lock out, under its ctx, and checks every pin again. A
-// network ur daemon hosts has no replica: its running generation stands in the replica's place there, with the config
-// component that follows for it.
+// lock held for a moment must not refuse: it waits such a lock out, under its ctx, and checks every pin again. In the
+// daemon's own form the running generation stands in the replica's place, with the config component that follows for it.
 //
 // The other wait is the first capture's. A caller whose ctx has a deadline waits for the keychain's persistence gate
 // (keys_keychain.go's persistLock), so a write in flight on the same keychain delays the capture rather than refusing
 // it; ctx, the Sidecar, its instance, the replica, the follower and its client each end that wait, and Current then
 // checks the original pins. A caller with no deadline keeps the immediate refusal.
+//
+// A capture that met a held lock, or a pin that moved while it ran, says ErrMemberTeamScopeBusy: that is no answer
+// about the member, so a caller with one yes or no to give captures again.
 
 package sidecar
 
@@ -25,6 +33,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -33,9 +42,12 @@ import (
 // The device cannot establish a current verified member scope.
 var ErrMemberTeamScopeRefused = errors.New("the current member configuration is unavailable")
 
-// What a check answers beside ErrMemberTeamScopeRefused when it met a lock other work holds: it says nothing of the
-// scope then, and a caller outside this package that can wait may ask again.
-var ErrMemberTeamScopeBusy = errors.New("other work holds what the member configuration check reads")
+// A refusal that is no answer about the member: a lock was held, or a pin moved. It is an ErrMemberTeamScopeRefused too,
+// and a caller that can wait may ask again.
+var ErrMemberTeamScopeBusy = fmt.Errorf("%w: it was busy", ErrMemberTeamScopeRefused)
+
+// The busy check whose pin moved under it, which a new capture settles. No lock was held, so nothing is there to wait for.
+var errMemberTeamScopeMoved = fmt.Errorf("%w: what it was read under moved", ErrMemberTeamScopeBusy)
 
 // A check that met a lock other work holds, so it says nothing of the scope. A caller that does not wait reads it as
 // ErrMemberTeamScopeRefused.
@@ -46,17 +58,13 @@ type memberTeamScopeBusy struct {
 
 // The refusal, with why.
 func (self *memberTeamScopeBusy) Error() string {
-	return ErrMemberTeamScopeRefused.Error() + ": other work holds what the check reads"
+	return ErrMemberTeamScopeBusy.Error() + ": other work holds what the check reads"
 }
 
-// ErrMemberTeamScopeRefused, so a busy check fails closed wherever it is not taken again.
+// ErrMemberTeamScopeBusy, and with it ErrMemberTeamScopeRefused, so a busy check fails closed wherever it is not taken
+// again.
 func (self *memberTeamScopeBusy) Unwrap() error {
-	return ErrMemberTeamScopeRefused
-}
-
-// ErrMemberTeamScopeBusy too, for a caller that asks again.
-func (self *memberTeamScopeBusy) Is(target error) bool {
-	return target == ErrMemberTeamScopeBusy
+	return ErrMemberTeamScopeBusy
 }
 
 // The busy check that met one of locks.
@@ -80,7 +88,7 @@ type MemberTeamScope struct {
 	host       *Sidecar
 	owner      connectionStatusOwner
 	generation *sidecarGeneration
-	// ends with the replica, or with the generation where there is none
+	// ends with the replica, with the generation where there is none, or with the follower a daemon that is offline runs
 	sourceCtx       context.Context
 	instanceChanged <-chan struct{}
 	network         SidecarNetworkRecord
@@ -95,21 +103,31 @@ type MemberTeamScope struct {
 	authorityEpoch  uint64
 }
 
-// The follower behind owner's verified reads, with the ctx its source ends by: the member replica's own, or the
-// config component of a generation no replica stands in front of, as ur daemon runs one.
-func (self *Sidecar) memberTeamFollower(owner connectionStatusOwner) (*SidecarConfigFollower, context.Context) {
-	switch {
-	case owner.replica != nil:
-		return owner.replica.follower, owner.replica.ctx
-	case owner.generation != nil:
-		return self.ConfigFollower(), owner.generation.ctx
-	}
-	return nil, nil
+// Reads the member scope one named owner gives: a review that reads its scope again keeps the form it opened with.
+type memberTeamScopeCapture func(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error)
+
+// Verifies that the expected member owns the active local enrollment of this app's member replica. A Sidecar with no
+// replica is refused.
+func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
+	return self.captureMemberTeamScopeFrom(ctx, expectedMemberId, func(owner connectionStatusOwner) *SidecarConfigFollower {
+		if owner.replica == nil {
+			return nil
+		}
+		return owner.replica.follower
+	})
 }
 
-// Verifies that the expected member owns this device's enrollment, through its active local replica or the generation
-// a daemon runs.
-func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
+// CaptureMemberTeamScope for ur daemon's own team.read and member.review.* methods, its listing of the member's other
+// devices, its search of the member's sessions and its program.export and program.share methods, which check the person's
+// own control session first: where no replica is registered, the verified config is the
+// daemon's own follower's.
+func (self *Sidecar) captureDaemonMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
+	return self.captureMemberTeamScopeFrom(ctx, expectedMemberId, self.memberTeamFollower)
+}
+
+// The expected member's scope over the follower that followerOf names for the active owner, refused where it names none.
+func (self *Sidecar) captureMemberTeamScopeFrom(ctx context.Context, expectedMemberId Id,
+	followerOf func(owner connectionStatusOwner) *SidecarConfigFollower) (*MemberTeamScope, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -123,9 +141,15 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 	if err != nil {
 		return nil, ErrMemberTeamScopeRefused
 	}
-	follower, sourceCtx := self.memberTeamFollower(owner)
+	follower := followerOf(owner)
 	if follower == nil {
 		return nil, ErrMemberTeamScopeRefused
+	}
+	sourceCtx := follower.ctx
+	if owner.replica != nil {
+		sourceCtx = owner.replica.ctx
+	} else if owner.generation != nil {
+		sourceCtx = owner.generation.ctx
 	}
 	identity := owner.identity
 	instanceState, instanceChanged := self.instance.State()
@@ -234,8 +258,32 @@ func memberTeamAdmitted(state *ConfigState, sidecarId Id, memberId Id) bool {
 
 // CaptureMemberTeamScope, once every lock it reads that other work holds has been let go. See SettledCurrent.
 func (self *Sidecar) captureSettledMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
+	return self.settleMemberTeamScope(ctx, self.CaptureMemberTeamScope, expectedMemberId)
+}
+
+// The mark of a ctx whose caller is a daemon method that checked the person's control session.
+type daemonMemberTeamScopeKey struct{}
+
+// ctx for what a daemon's own method does once it checked the person's control session, where the member's scope is read
+// below it (memberTeamScopeCaptureOf).
+func withDaemonMemberTeamScope(ctx context.Context) context.Context {
+	return context.WithValue(ctx, daemonMemberTeamScopeKey{}, true)
+}
+
+// The form of the member's scope that ctx's caller may take: the daemon's own under withDaemonMemberTeamScope, else the
+// one an app's member replica gives.
+func (self *Sidecar) memberTeamScopeCaptureOf(ctx context.Context) memberTeamScopeCapture {
+	if checked, _ := ctx.Value(daemonMemberTeamScopeKey{}).(bool); checked {
+		return self.captureDaemonMemberTeamScope
+	}
+	return self.CaptureMemberTeamScope
+}
+
+// The scope capture gives, once every lock it reads that other work holds has been let go: a daemon's own method, which
+// checked the person's control session, hands its own form over.
+func (self *Sidecar) settleMemberTeamScope(ctx context.Context, capture memberTeamScopeCapture, expectedMemberId Id) (*MemberTeamScope, error) {
 	for {
-		scope, err := self.CaptureMemberTeamScope(ctx, expectedMemberId)
+		scope, err := capture(ctx, expectedMemberId)
 		var busy *memberTeamScopeBusy
 		if !errors.As(err, &busy) {
 			return scope, err
@@ -269,7 +317,7 @@ func (self *MemberTeamScope) waitForKeychainIdle(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return ErrMemberTeamScopeRefused
+	return errMemberTeamScopeMoved
 }
 
 // Answers the member's role in the captured signed config. Check Current before publishing it.
@@ -292,13 +340,14 @@ func (self *MemberTeamScope) NetworkId() Id {
 	return self.owner.identity.NetworkId
 }
 
-// Samples the committed network row and open keychain without opening storage.
-func cachedMemberTeamNetwork(instance *SidecarInstance, networkId Id) (SidecarNetworkRecord, *keychain) {
+// Samples the committed network row and open keychain without opening storage. False when the instance is busy.
+func cachedMemberTeamNetwork(instance *SidecarInstance, networkId Id) (SidecarNetworkRecord, *keychain, bool) {
 	if !instance.stateLock.TryLock() {
-		return SidecarNetworkRecord{}, nil
+		return SidecarNetworkRecord{}, nil, false
 	}
 	defer instance.stateLock.Unlock()
-	return cachedMemberTeamNetworkWithLock(instance, networkId)
+	record, opened := cachedMemberTeamNetworkWithLock(instance, networkId)
+	return record, opened, true
 }
 
 // The same with instance's state lock held.
@@ -311,6 +360,30 @@ func cachedMemberTeamNetworkWithLock(instance *SidecarInstance, networkId Id) (S
 		}
 	}
 	return SidecarNetworkRecord{}, nil
+}
+
+// The follower owner's verified config comes from: its replica's, or the one a daemon runs. Nil for a stopped one.
+func (self *Sidecar) memberTeamFollower(owner connectionStatusOwner) *SidecarConfigFollower {
+	if owner.replica != nil {
+		return owner.replica.follower
+	}
+	follower := self.ConfigFollower()
+	if follower == nil || follower.sidecar != self {
+		return nil
+	}
+	return follower
+}
+
+// The file client of the captured owner: its replica's, or the daemon's own. Nil where it has none for this network.
+func (self *MemberTeamScope) evs() *EvsClient {
+	evs := self.host.EvsClient()
+	if replica := self.owner.replica; replica != nil {
+		evs = replica.Evs()
+	}
+	if evs == nil || evs.NetworkId() != self.NetworkId() {
+		return nil
+	}
+	return evs
 }
 
 // Samples the exact standing config client and its lifetime. Checks refusals and closes before public standing state
@@ -347,7 +420,7 @@ func memberTeamClientForked(client *ConfigClient) (bool, *sync.Mutex) {
 			return true, nil
 		}
 	}
-	return client.startFork.Load() != nil || client.keptHold.Load() != nil, nil
+	return client.stoppedAtStart(), nil
 }
 
 // Rechecks the pinned enrollment and config without waiting on a busy owner or opening storage.
@@ -456,7 +529,7 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 	network, opened := cachedMemberTeamNetworkWithLock(instance, identity.NetworkId)
 	instance.stateLock.Unlock()
 	if network != self.network || opened != self.keychain {
-		return ErrMemberTeamScopeRefused
+		return errMemberTeamScopeMoved
 	}
 	if !opened.persistLock.TryLock() {
 		return &memberTeamScopeBusy{wait: self.waitForKeychainIdle}
@@ -470,7 +543,7 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 	opened.stateLock.Unlock()
 	// The instance and persistence gates keep the checked record installed while a local action uses the keychain.
 	if !sameRecord {
-		return ErrMemberTeamScopeRefused
+		return errMemberTeamScopeMoved
 	}
 
 	if !host.memberReplicaLock.TryLock() {
@@ -481,14 +554,17 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 		return memberTeamScopeHeld(&host.stateLock)
 	}
 	defer host.stateLock.Unlock()
-	replica := self.owner.replica
-	installed, _ := host.memberReplica.(*MemberReplica)
-	if host.closed || host.networkId == nil || *host.networkId != identity.NetworkId || installed != replica ||
-		!connectionStatusIdentityMatches(host.identity, identity) || host.endedGeneration >= identity.Generation ||
-		host.generation != self.generation || self.sourceCtx.Err() != nil {
+	registered, known := host.registeredMemberReplicaWithLock()
+	if !known || host.closed || host.networkId == nil || *host.networkId != identity.NetworkId ||
+		!connectionStatusIdentityMatches(host.identity, identity) || host.endedGeneration >= identity.Generation {
 		return ErrMemberTeamScopeRefused
 	}
-	if replica == nil && self.generation != self.owner.generation {
+	replica := self.owner.replica
+	if registered != replica || host.generation != self.generation ||
+		self.owner.generation != nil && self.generation != self.owner.generation {
+		return errMemberTeamScopeMoved
+	}
+	if self.sourceCtx.Err() != nil {
 		return ErrMemberTeamScopeRefused
 	}
 	if replica != nil && (replica.identity.NetworkId != identity.NetworkId || replica.identity.SidecarId != identity.SidecarId ||
@@ -503,9 +579,11 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 		return memberTeamScopeHeld(&host.authorities.stateLock)
 	}
 	defer host.authorities.stateLock.Unlock()
-	if host.authorities.authority != self.authority || host.authorities.changes != self.authorityEpoch ||
-		host.configFollower.Load() != self.follower {
+	if host.configFollower.Load() != self.follower {
 		return ErrMemberTeamScopeRefused
+	}
+	if host.authorities.authority != self.authority || host.authorities.changes != self.authorityEpoch {
+		return errMemberTeamScopeMoved
 	}
 	if !self.follower.stateLock.TryLock() {
 		return memberTeamScopeHeld(&self.follower.stateLock)
@@ -516,7 +594,7 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 		return memberTeamScopeHeld(held)
 	}
 	if client != self.client || changed != self.followerChanged {
-		return ErrMemberTeamScopeRefused
+		return errMemberTeamScopeMoved
 	}
 	if !self.log.stateLock.TryLock() {
 		return memberTeamScopeHeld(&self.log.stateLock)
@@ -524,14 +602,16 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 	defer self.log.stateLock.Unlock()
 	select {
 	case <-self.instanceChanged:
-		return ErrMemberTeamScopeRefused
+		return errMemberTeamScopeMoved
 	default:
 	}
 	if host.ctx.Err() != nil || self.sourceCtx.Err() != nil || instance.ctx.Err() != nil ||
-		self.follower.ctx.Err() != nil || client.ctx.Err() != nil || client.startFork.Load() != nil ||
-		client.unconfirmed.Load() != nil || client.configLog.Load() != self.log || self.log.fork != nil ||
-		self.log.rederive != nil || self.log.State() != self.state {
+		self.follower.ctx.Err() != nil || client.ctx.Err() != nil || client.stoppedAtStart() ||
+		client.unconfirmed.Load() != nil || self.log.fork != nil || self.log.rederive != nil {
 		return ErrMemberTeamScopeRefused
+	}
+	if client.configLog.Load() != self.log || self.log.State() != self.state {
+		return errMemberTeamScopeMoved
 	}
 	if use != nil {
 		return use()

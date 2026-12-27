@@ -161,7 +161,8 @@ func TestFakeCloudGrantRefusesOutsideScope(t *testing.T) {
 
 // An enclave kind's VM keeps B and the nonce in its metadata beside the invite, and its console takes the evidence lines
 // the test writes. Its VM alone is deleted (D-ENC-19): its console and metadata go, it reports gone, and every call on
-// the VM is refused, while the stack, its data disk, stands and Delete still removes it.
+// the VM is refused, while the stack, its data disk, stands and Delete still removes it. The disk its create made goes
+// alone only after the VM and by its own id, and another history (SetNextDisk) keeps it.
 func TestFakeCloudDeletesAnEnclavesVmAlone(t *testing.T) {
 	ctx := context.Background()
 	net := NewNet(ctx, nil)
@@ -194,10 +195,37 @@ func TestFakeCloudDeletesAnEnclavesVmAlone(t *testing.T) {
 	if !ok {
 		t.Fatal("the fake deletes no VM alone")
 	}
+	disks, ok := adapter.(sidecar.CloudMadeDiskDeleter)
+	if !ok {
+		t.Fatal("the fake deletes no disk alone")
+	}
+	madeId := resources.Names[sidecar.CloudNameMadeDisk]
+	if found, err := adapter.FindStack(ctx, stackId); madeId == "" || err != nil || found.Names[sidecar.CloudNameMadeDisk] != "" {
+		t.Fatalf("the made disk %q, and the stack found: %+v, %v", madeId, found, err)
+	}
+	made, err := disks.DataDisk(ctx, resources)
+	if err != nil || made == nil || made.Id != madeId || !made.IsLabelled || !made.IsMadeEmpty || !made.IsOnVm || made.IsOnOther || made.WasDetached || made.AttachedAt.IsZero() {
+		t.Fatalf("the disk as made: %+v, %v", made, err)
+	}
+	if err := disks.DeleteDataDisk(ctx, resources, madeId); fakeCloudCode(err) != sidecar.CloudCodeConflict {
+		t.Fatalf("the delete of a disk in use: %v", err)
+	}
 	for range 2 {
 		if err := deleter.DeleteVm(ctx, resources); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if disk, err := disks.DataDisk(ctx, resources); err != nil || disk == nil || disk.IsOnVm || !disk.WasDetached || !disk.AttachedAt.Equal(made.AttachedAt) {
+		t.Fatalf("the disk without its VM: %+v, %v", disk, err)
+	}
+	if err := disks.DeleteDataDisk(ctx, resources, "another"); fakeCloudCode(err) != sidecar.CloudCodeConflict {
+		t.Fatalf("the delete by another id: %v", err)
+	}
+	if err := disks.DeleteDataDisk(ctx, resources, madeId); err != nil {
+		t.Fatal(err)
+	}
+	if disk, err := disks.DataDisk(ctx, resources); err != nil || disk != nil {
+		t.Fatalf("a deleted disk: %+v, %v", disk, err)
 	}
 	if !cloud.VmDeleted(stackId) {
 		t.Fatal("the VM stands")

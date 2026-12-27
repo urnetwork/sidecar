@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // compute_low (DESIGN-COMPUTE §9.9, CF-12; BAL-M12-17): the SidecarEvent each member device raises with the network's
 // new compute state at each change of it the device sees, declared here rather than in sidecar_types.go, which BAL

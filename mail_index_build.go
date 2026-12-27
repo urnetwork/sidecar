@@ -30,10 +30,11 @@
 // trap). The builder's never row (indexExcluded) holds the same line.
 //
 // The pushes the content ref gives are those that wrote the messages' versions, each with its signed time, which is
-// what a build reads of pushes (QD-689's reading 5); it is no coverage reader, and no other caller takes it. Who builds
-// and when is the composition's: a device holding the mail, at the end of the migration to format 2 (FS-72), or for a
-// mailbox an older index never covered. Paths are this device's plaintext and go into no log or error (I-13). Not safe
-// for concurrent use: one build at a time.
+// what a build reads of pushes (QD-689's reading 5); it is no coverage reader, and no other caller takes it. A person
+// builds with ur evs index rebuild, and the mail component of a device that administers the repo builds once by itself
+// (mail_component_index.go): after the migration to format 2 (FS-72), or for a mailbox an older index never covered.
+// Paths are this device's plaintext and go into no log or error (I-13). Not safe for concurrent use: one build at a
+// time.
 
 package sidecar
 
@@ -104,32 +105,43 @@ func MailIndexFirstBuild(ctx context.Context, args *MailIndexBuildArgs) (*MailIn
 	if args == nil || args.Repo == nil {
 		return nil, ErrMailIndexBuildArgs
 	}
-	settings := args.Settings
-	if settings == nil {
-		settings = DefaultMailIndexBuildSettings()
-	}
-	log := args.Log
-	if log == nil {
-		log = NewNoopLogger()
-	}
-	refId, err := args.Repo.RefIdOf(ctx, EvsMainRefName)
+	content, err := newMailIndexContent(ctx, args.Repo, args.Settings, args.Log)
 	if err != nil {
 		return nil, err
 	}
-	content := &mailIndexContent{
-		repo:     args.Repo,
-		store:    newMailEvsStore(args.Repo, nil, settings.Store),
-		refId:    refId,
-		settings: settings,
-		log:      log,
+	defer content.close()
+	return content.build(ctx, args.GroupInbox)
+}
+
+// The first build where one is owed: the repo holds mail, its index is on, and no whole build of it ever stood, so what
+// came before the index is in none. Nil with no error where none is owed, which a repo built once answers from its
+// index's own files, with no message read.
+func MailIndexBuildOnce(ctx context.Context, args *MailIndexBuildArgs) (*MailIndexBuildResult, error) {
+	if args == nil || args.Repo == nil {
+		return nil, ErrMailIndexBuildArgs
+	}
+	status, err := args.Repo.IndexStatus(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, root := range status.Roots {
+		switch {
+		case root.Companion:
+			// ur/index, which holds no mail
+		case root.State != EvsIndexStateOn && root.State != EvsIndexStateNone, root.RootNumber == indexMailRootNumber && 0 < root.BuiltThrough:
+			return nil, nil
+		}
+	}
+	content, err := newMailIndexContent(ctx, args.Repo, args.Settings, args.Log)
+	if err != nil {
+		return nil, err
 	}
 	defer content.close()
-	rebuilt, err := args.Repo.IndexRebuild(ctx, &EvsIndexRebuildArgs{contents: []indexContentRef{content}, groupInbox: args.GroupInbox})
-	result := &MailIndexBuildResult{RefId: refId, MessageCount: content.messageCount(), LeftOutCount: content.leftOut}
-	if rebuilt != nil {
-		result.Version, result.Skipped, result.EntryCount = rebuilt.Version, rebuilt.Skipped, rebuilt.EntryCount
+	listed, err := content.listMessages(ctx)
+	if err != nil || len(listed) == 0 {
+		return nil, err
 	}
-	return result, err
+	return content.build(ctx, args.GroupInbox)
 }
 
 // One message of the list, as its m/ entry stands.
@@ -163,6 +175,32 @@ type mailIndexContent struct {
 	open *Blob
 	// Messages State left out unopenable since the last load.
 	leftOut int
+}
+
+// The mail of repo's main ref; nil settings take DefaultMailIndexBuildSettings, and a nil log logs nothing. The caller
+// closes it.
+func newMailIndexContent(ctx context.Context, repo *EvsRepo, settings *MailIndexBuildSettings, log Logger) (*mailIndexContent, error) {
+	if settings == nil {
+		settings = DefaultMailIndexBuildSettings()
+	}
+	if log == nil {
+		log = NewNoopLogger()
+	}
+	refId, err := repo.RefIdOf(ctx, EvsMainRefName)
+	if err != nil {
+		return nil, err
+	}
+	return &mailIndexContent{repo: repo, store: newMailEvsStore(repo, nil, settings.Store), refId: refId, settings: settings, log: log}, nil
+}
+
+// The repo's index built whole from this mail.
+func (self *mailIndexContent) build(ctx context.Context, groupInbox bool) (*MailIndexBuildResult, error) {
+	rebuilt, err := self.repo.IndexRebuild(ctx, &EvsIndexRebuildArgs{contents: []indexContentRef{self}, groupInbox: groupInbox})
+	result := &MailIndexBuildResult{RefId: self.refId, MessageCount: self.messageCount(), LeftOutCount: self.leftOut}
+	if rebuilt != nil {
+		result.Version, result.Skipped, result.EntryCount = rebuilt.Version, rebuilt.Skipped, rebuilt.EntryCount
+	}
+	return result, err
 }
 
 // See indexContentRef.

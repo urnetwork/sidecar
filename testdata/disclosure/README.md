@@ -17,8 +17,9 @@ reads disclosure texts only from the newest compute policy it verified (§5.4), 
 - The six `harness:<binary>` texts fill §2.8's attached harness form from the `<harness>`, `<vendor>`, `<readers>` and
   `<training>` lists for each binary (§7.12, CO-52, §47.8), with the line on what TEE only keeps from the harness, which
   runs sent to it (D-FL-1) and its reads through MCP (D-FL-2) both hold.
-- `support:urnetwork`'s `<retention>` holds a test value, `30 days`, not the words of any agreement: a policy's text
-  takes them from the policy's support line, which the agreement with the triage model's provider sets (§28.13).
+- `support:urnetwork` is §28.13's own form, for a support line whose list of companies is empty. `support_forms.json`
+  holds both forms as a change set's `support_forms` takes them; the policy's builder fills the companies' form from
+  the signed list (`support_disclosure.go`).
 - `connect:custom` is §25.12's form with `<service>` worded generically, as the owner's answer to question
   `ctrust-m11-01-connect-custom-text` gives it (QD-1440): "your <service> account" reads "your account at a service you
   added yourself" and every other `<service>` "that service", a list item's first letter raised to a capital, with its

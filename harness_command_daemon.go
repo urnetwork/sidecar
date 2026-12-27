@@ -101,21 +101,29 @@ func HarnessCommandDaemonMethod(hosted func() []DaemonNetwork) *DaemonMethod {
 		if err != nil {
 			return nil, errHarnessCommandCaller
 		}
-		bound, err := webSearchAncestorRunsOn(ctx, store, SystemProcessTable(), call.Sidecar.settings.Ingest, int(call.Hello.PeerPid))
+		bound, err := webSearchAncestorRunsOn(ctx, store, call.Sidecar.settings.Ingest.processTable(), call.Sidecar.settings.Ingest, int(call.Hello.PeerPid))
 		if err != nil || len(bound) == 0 && harnessDaemonHostedAncestor(ctx, call, hosted, (*Sidecar).HarnessAncestor) {
 			return nil, errHarnessCommandCaller
+		}
+		found, err := call.Sidecar.callerRunsBeside(ctx, int(call.Hello.PeerPid))
+		if err != nil {
+			return nil, errHarnessCommandCaller
+		}
+		beside := []*harnessCommandRun{}
+		for _, run := range found {
+			beside = append(beside, &harnessCommandRun{store: run.Runs, id: run.RunId})
 		}
 		harness, err := call.Sidecar.Harness()
 		if err != nil {
 			return nil, err
 		}
-		return harness.terminalCommand(ctx, params, bound, call.Agent)
+		return harness.terminalCommand(ctx, params, bound, call.Agent, beside...)
 	}}
 }
 
 // The run view exists only during this call. A terminal without a run can still read a skill or
 // write to the person's repository but cannot reach a job, retained result, memory or mentor.
-func (self *Harness) terminalCommand(ctx context.Context, params *HarnessCommandParams, bound []*RunFile, identity *SidecarAgent) (*HarnessCommandReply, error) {
+func (self *Harness) terminalCommand(ctx context.Context, params *HarnessCommandParams, bound []*RunFile, identity *SidecarAgent, beside ...*harnessCommandRun) (*HarnessCommandReply, error) {
 	command, ok := harnessTerminalCommand(params.Words)
 	if !ok || params.Stdin != nil && (!utf8.ValidString(*params.Stdin) || command.input == "") {
 		return nil, errHarnessDaemonParams
@@ -128,7 +136,7 @@ func (self *Harness) terminalCommand(ctx context.Context, params *HarnessCommand
 	if len(bound) == 0 && slices.Contains([]string{"jobs", "result", "memory", "mentor"}, params.Words[0]) {
 		return nil, errHarnessCommandNoRun
 	}
-	runs := &harnessCommandRuns{HarnessRunStore: self.runs}
+	runs := &harnessCommandRuns{HarnessRunStore: self.runs, beside: beside}
 	for _, file := range bound {
 		if file == nil || file.RunId == (Id{}) || self.runs == nil {
 			return nil, errHarnessCommandCaller
@@ -140,6 +148,9 @@ func (self *Harness) terminalCommand(ctx context.Context, params *HarnessCommand
 		if !slices.Contains(runs.ids, file.RunId) {
 			runs.ids = append(runs.ids, file.RunId)
 		}
+	}
+	if err := self.outsideRefusal(runs.ids...); err != nil {
+		return nil, err
 	}
 	run := &HarnessRun{runs: runs, gate: self.gate, approvals: self.approvals, autoVerdicts: self.autoVerdicts}
 	name := ""

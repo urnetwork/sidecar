@@ -44,8 +44,13 @@ func (self *Sidecar) childReachWhile(ctx context.Context, target RemoteHarnessTa
 		return nil, ErrHarnessRpcRefused
 	}
 	view, err := sponsorCrossingView(self, read, target.MemberId, state, self.clock.Now())
-	if err != nil || view.guest != target.writer || view.enclave.Incarnation != target.Incarnation || "enclave:"+view.enclave.Name != target.Name ||
-		!holds() {
+	if err != nil || view.guest != target.writer || view.enclave.Incarnation != target.Incarnation || "enclave:"+view.enclave.Name != target.Name {
+		return nil, ErrHarnessRpcRefused
+	}
+	if _, err := self.enclaveTierAllowed(ctx, view.enclave.Provider, ComputeLabel(view.enclave.Label)); err != nil {
+		return nil, err
+	}
+	if !holds() {
 		return nil, ErrHarnessRpcRefused
 	}
 	return view, nil

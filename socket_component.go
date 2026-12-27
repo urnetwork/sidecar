@@ -13,8 +13,8 @@
 // activates in its host's config client, the one whose follower installs that engine's states, before the listen
 // registers (socket_listen.go), registers the listen kind's Lookup on its host while it lives, and resolves labels
 // through the authenticated network APIs. Each prerequisite is required by its consumer. ur.io's page Worker's
-// (SocketComponentArgs.StoreDialOnly) dials evs/store, a Community network's store another device holds, and answers
-// every other dial and every listen ErrSocketUnavailable (D-SOCK-18). Connect legs only. Safe for concurrent use.
+// keeps to the names of its build's settings, its mail's and a Community network's store's (socket_names_held.go;
+// D-SOCK-18). Connect legs only. Safe for concurrent use.
 
 package sidecar
 
@@ -45,8 +45,6 @@ type SocketComponentArgs struct {
 	// listen's default weight and max_streams and the most ALPN ids and protocol bytes it registers. Nil takes
 	// DefaultSocketFormatSettings.
 	Format *SocketFormatSettings
-	// Only evs/store is dialed, and nothing is listened on: the page Worker's (D-SOCK-18).
-	StoreDialOnly bool
 	// Sidecar.Sign, which claims each registration (§9.5).
 	Sign func(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error)
 	// nil is real time.
@@ -249,7 +247,6 @@ type SocketComponent struct {
 	networkId        Id
 	settings         *SidecarSocketSettings
 	format           *SocketFormatSettings
-	storeDialOnly    bool
 	clock            Clock
 	log              Logger
 	// removes the listen kind's Lookup the host's gate reconciles a reserved use by; nil without a host
@@ -279,6 +276,8 @@ type SocketComponent struct {
 	// the identities the listeners list has fetched, each kept SidecarSocketListenersSettings.IdentityKeepTimeout
 	// (socket_listeners.go)
 	listenerIdentities socketListenerIdentities
+	// the Go apps that came to an application name (socket_go_app.go)
+	goAppVisits socketGoAppVisits
 }
 
 // The args a SocketComponent takes from this Sidecar for the network it is enrolled in: its settings, Sign, the clock
@@ -289,12 +288,11 @@ func (self *Sidecar) SocketComponentArgs() (*SocketComponentArgs, error) {
 		return nil, fmt.Errorf("%w: sockets needs an enrolled network", errInvalidSettings)
 	}
 	return &SocketComponentArgs{
-		NetworkId:     *networkId,
-		Settings:      self.settings.Sockets,
-		StoreDialOnly: sidecarEnrolledPageLeg,
-		Sign:          self.Sign,
-		Clock:         self.clock,
-		Log:           self.log,
+		NetworkId: *networkId,
+		Settings:  self.settings.Sockets,
+		Sign:      self.Sign,
+		Clock:     self.clock,
+		Log:       self.log,
 	}, nil
 }
 
@@ -355,20 +353,11 @@ func NewSocketComponent(ctx context.Context, args *SocketComponentArgs) (*Socket
 		format:        format,
 		clock:         registrar.clock,
 		log:           registrar.log,
-		storeDialOnly: args.StoreDialOnly,
 		listeners:     map[*SocketListener]bool{},
 		listenActions: NewGrantActionKeeper[socketListenActionKey](),
 	}
 	component.listenAction = component.socketListenAction
 	return component, nil
-}
-
-// Refuses a dial of another socket than evs/store, and a listen, on a page Worker's component.
-func (self *SocketComponent) checkNotStoreDialOnly() error {
-	if self.storeDialOnly {
-		return &SocketCodeError{Err: ErrSocketUnavailable}
-	}
-	return nil
 }
 
 // "sockets".
@@ -430,11 +419,16 @@ func (self *SocketComponent) Attach(env *SidecarEnv) error {
 	return nil
 }
 
-// Whether a listener serves, which keeps the daemon up while one lives (§5.8).
+// Whether a listener serves, which keeps the daemon up while one lives (§5.8), but one that yields to the idle lock.
 func (self *SocketComponent) Active() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return 0 < len(self.listeners)
+	for listener := range self.listeners {
+		if !listener.yieldsToIdleLock {
+			return true
+		}
+	}
+	return false
 }
 
 // One live listen of the component as DESIGN-COMPUTE §26.4's sock row reads it (LSTN-M13-04): its namespace and

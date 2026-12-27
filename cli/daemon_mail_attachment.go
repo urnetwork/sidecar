@@ -10,7 +10,7 @@
 //
 // Params are read strictly. The reply names the file, for the app to open or show; nothing logs it (I-13).
 
-package main
+package cli
 
 import (
 	"context"

@@ -15,10 +15,12 @@
 //	                                                them, each inline record's body cut out to inl/, the head and
 //	                                                erasure pin it was read at, and what its chain used; the name is
 //	                                                keyed (cache/key), so none shows a path
+//	  <repo>/cache/erased                           how far the repo's ERASEs are applied here: what one names leaves the
+//	                                                cache (evs_mirror_cache_erased.go)
 //	  <repo>/cache/dir/<name>                       a directory's listing a List verified: its rows' names and kinds,
 //	                                                the head, erasure pin and read record it was listed at, replaced at
 //	                                                each listing; keyed as ver/'s names are
-//	  <repo>/cache/erased                           the repo's ERASEs as the last read of its erasure ref verified them,
+//	  <repo>/cache/erasures                         the repo's ERASEs as the last read of its erasure ref verified them,
 //	                                                without their keys, and the head read (evs_erase_offline.go)
 //	  <repo>/cache/destroyed                        what this device learned was erased or dropped, and what of it is still
 //	                                                to leave the cache (evs_mirror_cache_destroyed.go)
@@ -61,9 +63,10 @@
 // (EvsMirror's segments). Cache-only objects count for no coverage: coverage reads the families and the mirror's
 // state alone (evs_mirror_coverage.go).
 //
-// The cap: the person's choice in storage.state, which the cache reads as it opens (EvsClientArgs.CacheCap) and takes at
-// once when it changes (SetCacheCap), else EvsSettings.CacheByteCount, D-CORE-24's 2 GiB on phones and browsers and none
-// on desktops. 0 is none. A lower cap evicts at once.
+// The cap: EvsSettings.CacheByteCount at first, D-CORE-24's 2 GiB on phones and browsers and none on desktops, then
+// the person's choice, which storage.state keeps: a client starts at it (EvsClientArgs.CacheCap), the cache reads it as
+// it opens, and the client's component takes it again at each generation and when the person changes it
+// (followCacheCap). 0 is none. A lower cap evicts at once.
 //
 // Memory: a page at a time, every file streamed to or from a blob (§11.15's working set; owner decision 814). Safe for
 // concurrent use.
@@ -123,6 +126,8 @@ type EvsCacheUsage struct {
 	PinnedByteCount int64
 	QueuedByteCount int64
 	FileCount       int
+	// Of ByteCount and pinned, the bundled git's stores (git_store_directory.go), as last measured.
+	GitStoreByteCount int64
 }
 
 // A cached file's kind.
@@ -146,7 +151,7 @@ const (
 	evsCacheVersionDirectory = "ver/"
 	evsCacheInlineDirectory  = "inl/"
 	evsCacheListingDirectory = "dir/"
-	evsCacheErasuresName     = "erased"
+	evsCacheErasuresName     = "erasures"
 	evsCacheIndexDirectory   = "index/"
 	evsCacheKeyName          = "key"
 	evsCacheOfflineName      = "offline"
@@ -348,19 +353,27 @@ type evsMirrorCache struct {
 	// the cap storage.state keeps (EvsClientArgs.CacheCap), nil for none kept
 	chosenCap func() (int64, error)
 
+	// held while the cap in force is read and set, so of two changes at once the later stays
+	capLock sync.Mutex
+
 	lock         sync.Mutex
 	loaded       bool
 	legacyDrops  bool
 	capByteCount int64
-	key          []byte
-	offline      map[Id]bool
-	pages        []evsCachePageSummary
-	total        evsCachePageSummary
+	// what the device's git stores hold, counted against the cap beside total
+	gitStoreByteCount int64
+	key               []byte
+	offline           map[Id]bool
+	pages             []evsCachePageSummary
+	total             evsCachePageSummary
 	// what was destroyed of each repo, as its file holds it, the repos a read applies it to now, and when one where that
 	// failed is tried again (evs_mirror_cache_destroyed.go)
 	destroyed  map[Id]*evsCacheDestroyedRecord
 	applying   map[Id]bool
 	applyAfter map[Id]time.Time
+	// the head of each repo's erasure ref through which its ERASEs are applied but for those that don't count in full
+	// (evs_mirror_cache_erased.go)
+	erasedHeldBack map[Id]evsCacheErased
 	// the looks at what this device may read (cacheDropUnread), counted for the reads that begin; and the last one's: the
 	// Genesis of the log it was judged by, and the repos it named readable
 	unreadCount    atomic.Uint64
@@ -372,6 +385,8 @@ type evsMirrorCache struct {
 	waitCount   int
 	waitHolder  *EvsHolderOfflineError
 	waitChanged func()
+	// holds one after a slot copy was put, for a pass over the network's ERASEs that found none (evs_mirror_cache_erased.go)
+	slotAdded chan struct{}
 }
 
 // The client's cache, made at first use with the client's settings and store.
@@ -380,7 +395,10 @@ func (self *EvsClient) mirrorCache() *evsMirrorCache {
 	defer self.partsLock.Unlock()
 	cache, ok := self.cache.(*evsMirrorCache)
 	if !ok {
-		cache = &evsMirrorCache{component: self.args.Store, settings: self.settings, chosenCap: self.args.CacheCap, capByteCount: self.settings.CacheByteCount}
+		cache = &evsMirrorCache{
+			component: self.args.Store, settings: self.settings, chosenCap: self.args.CacheCap, capByteCount: self.cacheCapByteCount,
+			slotAdded: make(chan struct{}, 1),
+		}
 		self.cache = cache
 	}
 	return cache
@@ -440,16 +458,38 @@ func (self *EvsClient) CacheUsage() (*EvsCacheUsage, error) {
 	if made, err := cache.loadIfMadeWithLock(); err != nil {
 		return nil, err
 	} else if !made {
-		return &EvsCacheUsage{Active: active, CapByteCount: cache.capByteCount}, nil
+		return &EvsCacheUsage{
+			Active: active, CapByteCount: cache.capByteCount, ByteCount: cache.gitStoreByteCount, PinnedByteCount: cache.gitStoreByteCount,
+			GitStoreByteCount: cache.gitStoreByteCount,
+		}, nil
 	}
 	return &EvsCacheUsage{
-		Active:          active,
-		CapByteCount:    cache.capByteCount,
-		ByteCount:       cache.total.byteCount,
-		PinnedByteCount: cache.total.pinnedByteCount,
-		QueuedByteCount: cache.total.queuedByteCount,
-		FileCount:       cache.total.fileCount,
+		Active:            active,
+		CapByteCount:      cache.capByteCount,
+		ByteCount:         cache.total.byteCount + cache.gitStoreByteCount,
+		PinnedByteCount:   cache.total.pinnedByteCount + cache.gitStoreByteCount,
+		QueuedByteCount:   cache.total.queuedByteCount,
+		FileCount:         cache.total.fileCount,
+		GitStoreByteCount: cache.gitStoreByteCount,
 	}, nil
+}
+
+// Counts the device's git stores against the cache's cap, each once whatever number of worktrees borrow it
+// (DESIGN-COMPUTE §52.2's cap row): what is not pinned makes room for them at once.
+func (self *EvsClient) countGitStores(byteCount int64) error {
+	cache := self.mirrorCache()
+	cache.lock.Lock()
+	defer cache.lock.Unlock()
+	grown := cache.gitStoreByteCount < byteCount
+	cache.gitStoreByteCount = byteCount
+	if !grown || cache.capByteCount == 0 {
+		return nil
+	}
+	if made, err := cache.loadIfMadeWithLock(); err != nil || !made {
+		return err
+	}
+	_, err := cache.evictWithLock()
+	return err
 }
 
 // Sets the cache's cap, the person's choice (storage.state's cache; `ur storage cache <size>|none`): 0 is none. A
@@ -467,6 +507,21 @@ func (self *EvsClient) SetCacheCap(byteCount int64) error {
 	}
 	_, err := cache.evictWithLock()
 	return err
+}
+
+// Takes the cache cap in force as it stands now (EvsClientArgs.CacheCap). One that can't be read leaves the cap as it is.
+func (self *EvsClient) followCacheCap() error {
+	if self.args.CacheCap == nil {
+		return nil
+	}
+	cache := self.mirrorCache()
+	cache.capLock.Lock()
+	defer cache.capLock.Unlock()
+	byteCount, err := self.args.CacheCap()
+	if err != nil {
+		return err
+	}
+	return self.SetCacheCap(byteCount)
 }
 
 // Keeps a repo offline on this device, or stops (DESIGN-UI.md's Keep offline; §11.11's evict row): every file of it
@@ -510,6 +565,22 @@ func (self *EvsClient) CacheKeptOffline(repoId Id) (bool, error) {
 		return false, err
 	}
 	return cache.offline[repoId], nil
+}
+
+// The repos kept offline, in id order; none where nothing was ever cached.
+func (self *EvsClient) CacheKeptOfflineRepos() ([]Id, error) {
+	cache := self.mirrorCache()
+	cache.lock.Lock()
+	defer cache.lock.Unlock()
+	repoIds := []Id{}
+	if made, err := cache.loadIfMadeWithLock(); err != nil || !made {
+		return repoIds, err
+	}
+	for repoId := range cache.offline {
+		repoIds = append(repoIds, repoId)
+	}
+	slices.SortFunc(repoIds, func(a Id, b Id) int { return a.Cmp(b) })
+	return repoIds, nil
 }
 
 // The storage status's cache fields from this client's cache (§5.4's SidecarStorageState.CacheBytes): a
@@ -1061,7 +1132,7 @@ func (self *evsMirrorCache) heldWithLock(repoId Id, name string) (bool, error) {
 // files, a queue's among them, may hold it past its cap (§11.11's evict row). Answers how many files went.
 func (self *evsMirrorCache) evictWithLock() (int, error) {
 	evicted := 0
-	for 0 < self.capByteCount && self.capByteCount < self.total.byteCount {
+	for 0 < self.capByteCount && self.capByteCount < self.total.byteCount+self.gitStoreByteCount {
 		page, oldest := -1, int64(math.MaxInt64)
 		for index, summary := range self.pages {
 			if summary.oldest < oldest {
@@ -1076,7 +1147,7 @@ func (self *evsMirrorCache) evictWithLock() (int, error) {
 			return evicted, err
 		}
 		store := map[Id]SidecarStore{}
-		over := self.total.byteCount - self.capByteCount
+		over := self.total.byteCount + self.gitStoreByteCount - self.capByteCount
 		kept := make([]*evsCacheEntry, 0, len(entries))
 		for index, entry := range entries {
 			if 0 < over && entry.pins == 0 && entry.accessed <= oldest {
@@ -1111,6 +1182,49 @@ type evsCacheStoreRef struct {
 	GenesisSha256 [sha256.Size]byte `json:"genesis_sha256"`
 }
 
+// A repo's record in its cache's directory: how far its ERASEs are applied to the cache (evs_mirror_cache_erased.go). The
+// ERASEs themselves are evsCacheErasuresName's.
+const evsCacheErasedName = "erased"
+
+// A place in the erasure ref's history: the version, and the chain there, by which another history shows.
+type evsCacheErased struct {
+	Version uint64            `json:"version"`
+	Chain   [sha256.Size]byte `json:"chain"`
+}
+
+// How far the repo's ERASEs are applied to the cache, nil where none are or the record does not read. Taken before
+// what it answers for is looked up: the record is written after what the ERASEs name is gone.
+func (self *evsMirrorCache) erasedThrough(repoId Id) *evsCacheErased {
+	store, err := self.repoStore(repoId)
+	if err != nil {
+		return nil
+	}
+	erased, err := evsCacheReadJson[evsCacheErased](store, evsCacheErasedName)
+	if err != nil {
+		return nil
+	}
+	return erased
+}
+
+// Whether no ERASE through pin, the erasure ref's, names what this was read with: it was read at that pin, or the
+// cache had let go of all those ERASEs name before it was looked up. A pin that a reseed lowered vouches for its own
+// reads alone, since an earlier one may be of the history lost.
+func (self *evsCachedVersion) matchesErasurePin(pin *EvsPin) bool {
+	switch {
+	case pin == nil:
+		return self.erasureVersion == 0 && self.erasureChain == nil
+	case self.erasureVersion == pin.Version && self.erasureChain != nil:
+		return *self.erasureChain == pin.Chain
+	case pin.Loss != nil:
+		return false
+	case pin.Version == 0:
+		// read before anything asked for the ref, which holds nothing
+		return true
+	}
+	return self.erased != nil && *self.erased == evsCacheErased{Version: pin.Version, Chain: pin.Chain} &&
+		self.erasureVersion < pin.Version
+}
+
 // Whether other names the same store, whichever device holds it. A store that moved whole keeps its Genesis, its repos'
 // ids and their histories (§11.13.1's move row), and a device goes over to a holder only once it verified that Genesis
 // there, so what waits for the store is delivered to the device that holds it now.
@@ -1138,6 +1252,8 @@ type evsCachedVersion struct {
 	// the erasure ref's pin before it was read: missing chain for a read made before any erasure pin
 	erasureVersion uint64
 	erasureChain   *[sha256.Size]byte
+	// how far the repo's ERASEs were applied to the cache before this was looked up, nil for none; never stored with it
+	erased *evsCacheErased
 	// read with its push's provenance, nil where the push gave none
 	provenanceRead bool
 	provenance     *EvsPushProvenance
@@ -1538,6 +1654,15 @@ func (self *EvsClient) cacheRead(
 	if err := cache.loadWithLock(); err != nil {
 		return err
 	}
+	// a read that began before an ERASE this device heard of since would put back what the ERASE took
+	// (evs_mirror_cache_erased.go)
+	pin, _, err := self.pins.Pin(repoId, EvsErasureRefId(repoId))
+	if err != nil {
+		return err
+	}
+	if !cached.matchesErasurePin(pin) {
+		return nil
+	}
 	if gone, err := self.cacheDestroyedSinceWithLock(cache, repoId, erasurePin, result.head); err != nil || gone {
 		return err
 	}
@@ -1649,6 +1774,10 @@ func (self *EvsClient) cacheRead(
 				return evsCacheCopy(writer, blob.Reader(), blob.Size())
 			}); err != nil {
 				return err
+			}
+			select {
+			case cache.slotAdded <- struct{}{}:
+			default:
 			}
 			if result.keptSlots != nil {
 				result.keptSlots[name] = true

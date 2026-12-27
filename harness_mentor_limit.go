@@ -43,8 +43,8 @@ func (self *harnessAgent) localStandIn(catalog *InferCatalog) string {
 	return name
 }
 
-// Which priced models may stand in for the run's mentor. A price list shows no label, so it offers only what the person's
-// pairing already lets read the run.
+// Which priced models may stand in for the run's mentor. The question asks for no word on who reads the run, so it offers
+// only what a consult then takes: a model of the worker's label and tier, or any where the pairing or the page allows it.
 func (self *harnessAgent) paidStandIns(ctx context.Context) (func(name string, entry *InferCatalogEntry) bool, error) {
 	worker, err := self.harness.modelEntry(ctx, self.currentModel())
 	if err != nil {
@@ -52,7 +52,8 @@ func (self *harnessAgent) paidStandIns(ctx context.Context) (func(name string, e
 	}
 	limited := self.pairedMentor()
 	return func(name string, entry *InferCatalogEntry) bool {
-		return name != worker.Name && name != limited && (entry.Label == worker.Entry.Label || self.spec.MentorLabelAcknowledged)
+		return name != worker.Name && name != limited && (self.spec.MentorLabelAcknowledged || self.harness.tiersPage() ||
+			!harnessMentorElsewhere(&InferCatalogResolution{Name: name, Entry: entry}, worker))
 	}, nil
 }
 

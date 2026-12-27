@@ -155,7 +155,7 @@ func (self *harnessAgent) checkoutTree(ctx context.Context) (string, error) {
 func (self *harnessAgent) checkCheckout(ctx context.Context, report string) harnessOutcome {
 	return self.checkPinned(ctx, func() harnessOutcome {
 		checks := self.outcome(ctx, report)
-		if self.spec.Test == "" && len(self.amplifier.commands) == 0 && len(self.amplifier.files) == 0 && !harnessTestClaim().MatchString(report) && checks.status != "failed" {
+		if self.spec.Test == "" && len(self.amplifier.commands) == 0 && len(self.amplifier.files) == 0 && !harnessTestClaim.MatchString(report) && checks.status != "failed" {
 			checks = self.testOutcome(ctx, self.repositoryTest)
 		}
 		return checks
@@ -174,6 +174,9 @@ func (self *harnessAgent) checkPinned(ctx context.Context, check func() harnessO
 	}
 	if self.spec.Test == "" && self.repositoryTest == "" {
 		return harnessOutcome{status: "none", detail: "No configured repository test."}
+	}
+	if self.worksForGuest() {
+		return harnessOutcome{status: "none", detail: harnessGuestUntested}
 	}
 	checks := check()
 	if checks.status != "passed" {
@@ -384,7 +387,7 @@ func (self *harnessAgent) commitCheckout(ctx context.Context, branch string) (st
 
 // File claims can name only a bounded literal repository path. Even a
 // recognized path must differ from the original and be a regular blob.
-var harnessCheckoutPath = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]*$`)
+var harnessCheckoutPath = &lazyRegexp{expression: `^[A-Za-z0-9_][A-Za-z0-9_./-]*$`}
 
 // Check the report against materialized bytes in the current checkout.
 // Report text can never become a command, revision, option or pathspec.

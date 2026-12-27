@@ -217,7 +217,8 @@ type verifiedMigrationPathMapPart struct {
 }
 
 // Checks the complete map before publishing any part. An arrival can receive the parts in any order, but the
-// numbers, source head, increasing token order and SHA-256 must agree with the original signed PATH_EPOCH.
+// numbers, source head, increasing token order and SHA-256 must agree with the original signed PATH_EPOCH. Each part is
+// read from a spool of its own in spools (pathMapReadScratch).
 func readMigrationPathMap(ctx context.Context, spools spoolPlace, cluster sidecar.BlobCluster, root string, statement *sidecar.EvsStatement, stage sidecar.Id, view sidecar.GkmAuthView, moved bool) (*verifiedMigrationPathMap, error) {
 	push := statement.Push
 	result := &verifiedMigrationPathMap{statement: statement, root: root, stage: stage}
@@ -325,7 +326,7 @@ func (self *EvsEngine) prepareMigrationPathMap(attempt *pushAttempt, stage sidec
 	}
 	root := migrationPathMapRoot(attempt.repoId, reseed.arrival)
 	moved := reseed.movedAuthorization()
-	checked, err := readMigrationPathMap(request.Ctx, spoolPlace{blobs: self.host.Blobs}, attempt.cluster, root, attempt.statement, stage, view, moved)
+	checked, err := readMigrationPathMap(request.Ctx, hostSpoolPlace(self.host), attempt.cluster, root, attempt.statement, stage, view, moved)
 	switch {
 	case errors.Is(err, sidecar.ErrBlobNotFound), errors.Is(err, errMigrationPathMapInvalid):
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_MAP_PARTS)
@@ -532,7 +533,7 @@ func (self *EvsEngine) completeFencedMigrationPathMap(request *EvsRequest, view 
 		}
 		moved = prior != nil && prior.moved && standing.Version <= prior.version
 	}
-	checked, err := readMigrationPathMap(ctx, spoolPlace{blobs: self.host.Blobs}, cluster, root, statement, stage, view, moved)
+	checked, err := readMigrationPathMap(ctx, hostSpoolPlace(self.host), cluster, root, statement, stage, view, moved)
 	if err != nil {
 		return err
 	}

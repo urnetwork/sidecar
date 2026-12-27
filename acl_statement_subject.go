@@ -56,7 +56,7 @@ func AclDerivedAtom(kind byte, value []byte) Id {
 // The active rule a grant_id names, an activated grant's, or nil.
 func (self *AclState) grantRule(grantId []byte) *aclRule {
 	for i := range self.rules {
-		if bytes.Equal(self.rules[i].row.GetRuleId(), grantId) {
+		if !self.rules[i].mailEnclave && bytes.Equal(self.rules[i].row.GetRuleId(), grantId) {
 			return &self.rules[i]
 		}
 	}
@@ -116,7 +116,7 @@ func (self *AclState) grantSubject(rule *aclRule) (Id, bool) {
 // the rule's approvers name for the grant's subject and destinations at this state (§8.6). A grant whose requests
 // rule this head deleted has no approver.
 func (self *AclState) grantApprover(rule *aclRule, signer *aclSidecarState, timeMs int64) bool {
-	if !self.ApprovalCapable(signer.id) || len(rule.row.GetSourceRuleId()) == 0 {
+	if !self.sidecarLogSigner(signer) || len(rule.row.GetSourceRuleId()) == 0 {
 		return false
 	}
 	subjectId, ok := self.grantSubject(rule)

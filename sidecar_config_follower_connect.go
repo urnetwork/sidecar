@@ -111,6 +111,17 @@ func (self *MemberReplica) EvsComponent() *EvsComponent {
 	return NewEvsComponent(self.evs)
 }
 
+// Adds the replica's evs component to its Sidecar until the replica closes: what other devices commit is heard, a
+// change queued while the store's holder was away is delivered, and copies of erased versions leave the cache.
+func (self *MemberReplica) attachEvs() error {
+	remove, err := self.running.AddComponent(self.EvsComponent())
+	if err != nil {
+		return err
+	}
+	self.removeEvs = remove
+	return nil
+}
+
 // The client EvsComponent attaches, whether or not the enrolled anchor has been checked yet: its own calls wait or
 // refuse until then.
 func (self *MemberReplica) ComponentEvs() *EvsClient {
@@ -123,10 +134,44 @@ func (self *MemberReplica) installRecovery(group *GkmGroupClient) {
 	self.removeRecovery = self.running.InstallNetworkRecovery(group)
 }
 
-// Runs the enrolled device’s record writer and resumes pending erasures with its client generation.
-func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord) (func(), error) {
-	record.SetVaultFiler(self.sidecar.fileMemberVault)
-	record.watchGrantActivations(self.sidecar)
-	record.watchApprovalDeliveries(self.sidecar)
-	return self.sidecar.AddComponent(NewRecordComponent(record))
+// Readies what runs the enrolled device’s record writer, resumes pending erasures and keeps the member's vault made with
+// its client generation, and answers what starts it, the team's directory with it. The vault's keeper is made here, before the
+// writer is bound to the network: bound first, it could seal for a vault that nobody finished. It is the one that files the
+// vault for the push loop too, whose request or run waits for one, so two never file at once.
+func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord, config *ConfigClient, evs *EvsClient) (func() (func(), error), error) {
+	vault, err := newRecordVaultMember(record, config, evs, func(ctx context.Context) error {
+		_, err := self.WaitStanding(ctx)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	vault.filing = self.sidecar.awaitFiling
+	return func() (func(), error) {
+		record.SetVaultFiler(func(ctx context.Context) error {
+			if err := self.sidecar.awaitFiling(ctx); err != nil {
+				return err
+			}
+			_, err := vault.vault.Ensure(ctx)
+			return err
+		})
+		record.watchGrantActivations(self.sidecar)
+		record.watchApprovalDeliveries(self.sidecar)
+		component := NewRecordComponent(record).(*recordComponent)
+		component.vault = vault
+		removeRecord, err := self.sidecar.AddComponent(component)
+		if err != nil || !self.args.HostApprovals {
+			return removeRecord, err
+		}
+		// the team's directory acts for its person, as the gate does, so a host with none reads it alone
+		removeDirectory, err := self.hostDirectory(record, config, evs)
+		if err != nil {
+			removeRecord()
+			return nil, err
+		}
+		return func() {
+			removeDirectory()
+			removeRecord()
+		}, nil
+	}, nil
 }

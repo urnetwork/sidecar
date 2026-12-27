@@ -35,11 +35,16 @@ func (self *EnclaveProvisioner) standing(enclaveId Id) ([]Id, error) {
 	if state == nil {
 		return nil, ErrEnclaveSettingsUnavailable
 	}
+	return enclaveStanding(state, enclaveId), nil
+}
+
+// The sidecars that state still admits as an incarnation of the enclave, oldest first.
+func enclaveStanding(state *ConfigState, enclaveId Id) []Id {
 	tagId := EnclaveIdTagAtom(enclaveId)
 	return slices.DeleteFunc(state.EnclaveIncarnations(tagId), func(sidecarId Id) bool {
 		admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(sidecarId))
 		return !ok || admission.EnclaveTagId != tagId
-	}), nil
+	})
 }
 
 // Revokes every incarnation of the enclave still admitted. Only for one whose rooms have all ended: the broker makes an

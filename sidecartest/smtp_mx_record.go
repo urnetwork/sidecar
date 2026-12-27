@@ -94,6 +94,9 @@ type RecordMxSettings struct {
 	Suite uint16
 	// 1.3: a NewSessionTicket ahead of the reply inside TLS with this index, 1 the EHLO reply's. 0 none.
 	TicketBeforeReply int
+	// 1.3: a NewSessionTicket once the client's application record with this number was read, 1 EHLO's, so that one
+	// comes while a message is on its way. 0 none.
+	TicketAfterClientRecord int
 	// 1.3: a KeyUpdate, update_not_requested, ahead of that reply. 0 none.
 	KeyUpdateBeforeReply int
 	// 1.3: zero octets of padding on every record of a reply.
@@ -447,8 +450,10 @@ type rmxConn struct {
 	// application octets opened and not yet read
 	readPending []byte
 	readErr     error
-	writeLock   sync.Mutex
-	replyIndex  int
+	// application records opened
+	clientRecordCount int
+	writeLock         sync.Mutex
+	replyIndex        int
 }
 
 func (self *rmxConn) readRecord() ([]byte, error) {
@@ -873,6 +878,12 @@ func (self *rmxConn) Read(buffer []byte) (int, error) {
 		switch recordType {
 		case rmxRecordApplicationData:
 			self.readPending = content
+			self.clientRecordCount += 1
+			if self.version == tls.VersionTLS13 && self.mx.settings.TicketAfterClientRecord == self.clientRecordCount {
+				if err := self.sendTicket(); err != nil {
+					self.readErr = err
+				}
+			}
 		case rmxRecordAlert:
 			self.readErr = io.EOF
 		case rmxRecordHandshake:
@@ -923,6 +934,13 @@ func (self *rmxConn) sendKeyUpdateWithLock() error {
 	var err error
 	self.serverCipher, err = self.newApplicationCipher(self.serverSecret)
 	return err
+}
+
+// See sendTicketWithLock.
+func (self *rmxConn) sendTicket() error {
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
+	return self.sendTicketWithLock()
 }
 
 // A NewSessionTicket the client never asked for, for nothing to resume.

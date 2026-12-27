@@ -17,7 +17,7 @@
 // /dev/tty, never to stdout, which an agent's shell would read. The daemon's ring lives under <state>/support-log,
 // opened when the daemon starts (startUrSupportLog), and every Sidecar the daemon hosts writes through it.
 
-package main
+package cli
 
 import (
 	"context"
@@ -52,6 +52,7 @@ func init() {
 			"  ur support report <code> [--network=<net>]\n" +
 			"  ur support watch [<id>] [--notes] [--network=<net>]\n" +
 			"  ur support delete <id> [--network=<net>]\n" +
+			"  ur support erase <id> [--network=<net>]\n" +
 			"  ur support settings [--network=<net>]\n" +
 			"  ur support set [--agents=<switch>] [--agent-logs=<switch>] [--network=<net>]\n" +
 			"  ur support auto [--json] [--network=<net>]\n" +
@@ -142,8 +143,8 @@ func urSupportStopReason(ctx context.Context, err error, idledOut bool) sidecar.
 	return sidecar.SupportLogStopReasonClosed
 }
 
-// Whether the call's process has a harness process of a hosted network's runs among its ancestors. True too where the
-// daemon cannot name the caller, the closed reading (record_disclose_ancestor.go).
+// Whether the call's process runs under a harness (sidecar.Daemon's HarnessAncestor). True too where the daemon cannot
+// name the caller, the closed reading (record_disclose_ancestor.go).
 func urSupportUnderHarness(ctx context.Context, daemon *sidecar.Daemon, call *sidecar.DaemonCall) bool {
 	return sidecar.DaemonSupportUnderHarness(ctx, daemon, call)
 }

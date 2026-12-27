@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"archive/zip"
@@ -109,7 +109,7 @@ func TestUrSupportLogsReadsSentBundleFromSelectedNetwork(t *testing.T) {
 	const firstOnlyRef = "02020202020202020202020202020202"
 	first, second := sidecar.Id{0x42}, sidecar.Id{0x43}
 	// Host the actual enrolled Sidecars without serving a daemon socket.
-	daemon := &sidecar.Daemon{}
+	daemon := newTestUrHostingDaemon(t)
 	var secondSidecar *sidecar.Sidecar
 	for _, held := range []struct {
 		network sidecar.Id
@@ -188,6 +188,7 @@ func TestUrSupportLogsReadsSentBundleFromSelectedNetwork(t *testing.T) {
 	}
 	// A stale registration can point at a Sidecar whose current enrollment serves a different network.
 	daemon.RemoveSidecar(first)
+	daemon.RemoveSidecar(second)
 	if err := daemon.AddSidecar(first, secondSidecar); err != nil {
 		t.Fatal(err)
 	}

@@ -32,6 +32,7 @@ type testSteeredProver struct {
 	entered      chan struct{}
 	prepareCount int
 	measureCount int
+	takeCount    int
 }
 
 func (self *testSteeredProver) PrepareKeys(ctx context.Context) (*sidecar.SmtpProverReadiness, error) {
@@ -54,6 +55,12 @@ func (self *testSteeredProver) Measure(ctx context.Context) (*sidecar.SmtpProver
 	return self.FakeSmtpProver.Measure(ctx)
 }
 
+func (self *testSteeredProver) TakeMeasure(measure *sidecar.SmtpProverMeasure) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.takeCount += 1
+}
+
 func (self *testSteeredProver) set(readiness *sidecar.SmtpProverReadiness, blocking bool) chan struct{} {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -68,31 +75,80 @@ func (self *testSteeredProver) counts() (int, int) {
 	return self.prepareCount, self.measureCount
 }
 
+func (self *testSteeredProver) takes() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.takeCount
+}
+
 // A host over a steered prover, its p/ in mailbox, mail enabled while enabled says so.
 func newTestProverHost(t *testing.T, clock *sidecartest.FakeClock, mailbox sidecar.SmtpMailbox, enabled func() bool) (*sidecar.SmtpProverHost, *testSteeredProver, sidecar.Id) {
 	t.Helper()
+	return newTestProverHostOver(t, &sidecar.SmtpProverHostArgs{Mailbox: mailbox, MailEnabled: enabled, Settings: sidecar.DefaultSmtpSenderSettings(), Clock: clock})
+}
+
+// newTestProverHost over args, which names neither the prover nor the host.
+func newTestProverHostOver(t *testing.T, args *sidecar.SmtpProverHostArgs) (*sidecar.SmtpProverHost, *testSteeredProver, sidecar.Id) {
+	t.Helper()
 	proverSettings := sidecartest.DefaultFakeSmtpProverSettings()
 	proverSettings.Measure = &sidecar.SmtpProverMeasure{
-		DataProofBytes: 3 * 1024 * 1024, DataBytesPerSecond: 400, MeasureTime: clock.Now(), UnitTime: 4 * time.Second,
+		DataProofBytes: 3 * 1024 * 1024, DataBytesPerSecond: 400, MeasureTime: args.Clock.Now(), UnitTime: 4 * time.Second,
 		HeadByteCount: 831, HeaderRecordByteCount: 1199, EnvelopeGroupCount: 13,
 	}
 	prover := &testSteeredProver{FakeSmtpProver: sidecartest.NewFakeSmtpProver(proverSettings)}
 	prover.set(&sidecar.SmtpProverReadiness{}, false)
-	sidecarId := sidecar.NewId()
-	host, err := sidecar.NewSmtpProverHost(&sidecar.SmtpProverHostArgs{
-		Prover: prover, Mailbox: mailbox, SidecarId: sidecarId, MailEnabled: enabled, Settings: sidecar.DefaultSmtpSenderSettings(), Clock: clock,
-	})
+	args.Prover, args.SidecarId = prover, sidecar.NewId()
+	host, err := sidecar.NewSmtpProverHost(args)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return host, prover, sidecarId
+	return host, prover, args.SidecarId
 }
 
 func testReadyKeySet(id byte) *sidecar.SmtpProverKeySet {
 	return &sidecar.SmtpProverKeySet{Id: bytes.Repeat([]byte{id}, 32), ReadySuites: []uint16{0x1303, 0x1301}}
 }
 
-// A host whose member has not enabled mail never checks keys, so it fetches nothing (§2.8 smtp-7).
+// With ProverMeasureOnSend no idle moment measures (ur.io's page loads a program for it): the first waiting mail asks for
+// the measure, which wakes the outbox once, and a later one is taken after a send, when it is due.
+func TestSmtpProverHostMeasuresOnlyForASend(t *testing.T) {
+	ctx := context.Background()
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	mailbox := sidecartest.NewFakeSmtpMailbox(nil)
+	settings := sidecar.DefaultSmtpSenderSettings()
+	settings.ProverMeasureOnSend = true
+	wakes := 0
+	host, prover, _ := newTestProverHostOver(t, &sidecar.SmtpProverHostArgs{
+		Mailbox: mailbox, MailEnabled: func() bool { return true }, Measured: func() { wakes += 1 }, Settings: settings, Clock: clock,
+	})
+	prover.set(&sidecar.SmtpProverReadiness{KeySets: []*sidecar.SmtpProverKeySet{testReadyKeySet(0x61)}, Done: true}, false)
+	// two idle steps, after which it has measured count times and woken the outbox once at most
+	check := func(when string, count int) {
+		t.Helper()
+		for range 2 {
+			if err := host.Idle(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, measureCount := prover.counts(); measureCount != count || wakes != min(count, 1) || (host.Measure() != nil) != (0 < count) {
+			t.Fatalf("%s: %d measures, %d wakes, a measure %v", when, measureCount, wakes, host.Measure())
+		}
+	}
+	check("with nothing to send", 0)
+	host.AskMeasure()
+	host.AskMeasure()
+	check("with a mail that waits", 1)
+	host.AskMeasure()
+	check("once measured", 1)
+	host.HoldForSend()()
+	check("after a send", 1)
+	clock.Advance(settings.ProverMeasureInterval)
+	check("when it is due again", 1)
+	host.HoldForSend()()
+	check("after a send when it is due", 2)
+}
+
+// A host whose member has not enabled mail never checks keys, so it measures nothing either.
 func TestSmtpProverHostWithoutMailCallsNoPrepare(t *testing.T) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	mailbox := sidecartest.NewFakeSmtpMailbox(nil)
@@ -139,6 +195,59 @@ func TestSmtpProverHostRecordsNoProverRecordBeforeAFamilyIsReady(t *testing.T) {
 	}
 	if keySets := host.ReadyKeySets(); len(keySets) != 1 || host.Cap() != 3*1024*1024 {
 		t.Errorf("ready %x, cap %d", keySets, host.Cap())
+	}
+}
+
+// A host that starts again takes the measure it recorded, and measures again under another key set or once it is due.
+func TestSmtpProverHostStartedAgainTakesItsRecord(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	mailbox := sidecartest.NewFakeSmtpMailbox(nil)
+	first, prover, sidecarId := newTestProverHost(t, clock, mailbox, func() bool { return true })
+	ready := func(id byte) *sidecar.SmtpProverReadiness {
+		return &sidecar.SmtpProverReadiness{KeySets: []*sidecar.SmtpProverKeySet{testReadyKeySet(id)}, Done: true}
+	}
+	prover.set(ready(0x61), false)
+	if err := first.Idle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	settings := sidecar.DefaultSmtpSenderSettings()
+	for _, vector := range []struct {
+		name         string
+		after        time.Duration
+		keySet       byte
+		sidecarId    sidecar.Id
+		measureCount int
+	}{
+		{name: "the same day", after: time.Hour, keySet: 0x61, sidecarId: sidecarId},
+		{name: "another device", keySet: 0x61, sidecarId: sidecar.NewId(), measureCount: 1},
+		{name: "another key set", keySet: 0x62, sidecarId: sidecarId, measureCount: 1},
+		// the record is the one another key set's host left
+		{name: "the same key set still", keySet: 0x62, sidecarId: sidecarId},
+		{name: "once it is due", after: settings.ProverMeasureInterval, keySet: 0x62, sidecarId: sidecarId, measureCount: 1},
+	} {
+		clock.Advance(vector.after)
+		prover.set(ready(vector.keySet), false)
+		_, before := prover.counts()
+		takenBefore := prover.takes()
+		host, err := sidecar.NewSmtpProverHost(&sidecar.SmtpProverHostArgs{
+			Prover: prover, Mailbox: mailbox, SidecarId: vector.sidecarId, MailEnabled: func() bool { return true }, Settings: settings, Clock: clock,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := host.Idle(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if _, after := prover.counts(); after-before != vector.measureCount {
+			t.Errorf("%s: %d measures", vector.name, after-before)
+		}
+		// a prover that was given neither refuses every send
+		if taken := prover.takes() - takenBefore; taken != 1-vector.measureCount {
+			t.Errorf("%s: the prover took %d recorded measures", vector.name, taken)
+		}
+		if host.Cap() != 3*1024*1024 || len(host.ReadyKeySets()) != 1 {
+			t.Errorf("%s: a cap of %d under %d key sets", vector.name, host.Cap(), len(host.ReadyKeySets()))
+		}
 	}
 }
 

@@ -510,7 +510,8 @@ func Fs145AppRefusals(net *Net, app Fs145App, restart bool) *Schedule {
 		cloud string
 		fault fs145Fault
 	}{
-		{cloud: sidecar.CloudGcp, fault: fs145Fault{vector: computetest.FakeTeeFaultMeasurement, check: sidecar.AttestTeeCheckMeasurement}},
+		// firmware Google endorsed nothing of
+		{cloud: sidecar.CloudGcp, fault: fs145Fault{vector: computetest.FakeTeeFaultMeasurement, check: sidecar.AttestTeeCheckCollateral}},
 		{cloud: sidecar.CloudAws, fault: fs145Fault{vector: computetest.FakeTeeFaultMeasurement, check: sidecar.AttestTeeCheckMeasurement}},
 		{cloud: sidecar.CloudGcp, fault: fs145Fault{vector: computetest.FakeTeeFaultRtmr, check: sidecar.AttestTeeCheckMeasurement}},
 		{cloud: sidecar.CloudGcp, fault: fs145Fault{copiedOf: "indexer", check: sidecar.AttestTeeCheckBinding}},

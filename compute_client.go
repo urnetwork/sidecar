@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The device's compute client (DESIGN-COMPUTE §3.2, §9; BAL-M12-17): one per Sidecar, a compute component on every leg
 // but the VPN component and the page Worker (§15.4), which `ur compute` (through DaemonComputeMethods), the sdk's
@@ -30,6 +30,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -289,6 +290,11 @@ func (self *ComputeClient) Balance(ctx context.Context) (*ComputeBalance, error)
 	return self.readBalanceWith(ctx, nil)
 }
 
+// A person's balance with the period under way, for the apps' compute bar: one read, and no reserves.
+func (self *ComputeClient) BalanceOfPeriod(ctx context.Context) (*ComputeBalance, error) {
+	return self.readBalanceWith(ctx, func(context.Context, *ComputeBalance) error { return nil })
+}
+
 // A person's balance and open reserves take two reads. Check the same
 // enrollment at each send and before presenting either result.
 func (self *ComputeClient) readBalanceWith(ctx context.Context, complete func(context.Context, *ComputeBalance) error) (*ComputeBalance, error) {
@@ -333,7 +339,12 @@ func (self *ComputeClient) readBalanceWith(ctx context.Context, complete func(co
 		self.balanceRead++
 		return self.balanceRead
 	}()
-	balance, err := api.ComputeBalance(ctx)
+	// Only a person's own read asks for the period; a device's own polls stay as small as they were.
+	readBalance := api.ComputeBalance
+	if complete != nil {
+		readBalance = api.ComputeBalanceWithPeriod
+	}
+	balance, err := readBalance(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -536,7 +547,7 @@ func (self *ComputeClient) Statement(ctx context.Context, month string) (*Comput
 	return self.labeler(ctx, charged...).StatementView(statement), nil
 }
 
-// Reads the server's omitted-width view with its IDs named on the device.
+// Reads the spend view of the last 30 days and all time, with its IDs named on the device.
 func (self *ComputeClient) Spend(ctx context.Context, by ComputeSpendBy) (*ComputeSpendView, error) {
 	api, err := self.api()
 	if err != nil {
@@ -906,12 +917,6 @@ func (self *ComputeClient) checkSpendPublication(ctx context.Context, generation
 	}
 }
 
-// Whether the identities name the same network, Sidecar, client and generation.
-func computeSpendIdentityMatches(expected *SidecarIdentity, current *SidecarIdentity) bool {
-	return current != nil && current.NetworkId == expected.NetworkId && current.SidecarId == expected.SidecarId &&
-		current.ClientId == expected.ClientId && current.Generation == expected.Generation
-}
-
 // Refunds a Stripe lot's unspent part (§9.12): an Owner's or a Billing admin's act, which the daemon takes only
 // confirmed. The balance is read again after it.
 func (self *ComputeClient) Refund(ctx context.Context, lotId Id) (*ComputeRefund, error) {
@@ -967,7 +972,7 @@ type computeGrantAgents interface {
 // What a filed raise came to: done once the approved raise reached the broker, or pending on the approval a person
 // decides.
 type ComputeBudgetRaiseResult struct {
-	// done or approval_pending.
+	// done, approval_pending or uncertain.
 	Outcome    string `json:"outcome"`
 	ApprovalId *Id    `json:"approval_id,omitempty"`
 	// done's: the approval the broker took the raise by, nil where its answer names none
@@ -978,6 +983,9 @@ type ComputeBudgetRaiseResult struct {
 const (
 	ComputeBudgetRaiseDone    = "done"
 	ComputeBudgetRaisePending = "approval_pending"
+	// The approved raise was sent and no answer came: whether the limit was raised isn't known yet. The same raise asked
+	// again goes on under its one use, so it never raises twice.
+	ComputeBudgetRaiseUncertain = "uncertain"
 )
 
 // Kind 21's effect for one stored action, BAL-M12-16's ComputeBudgetRaiseEffect, which sends the approved raise to
@@ -996,16 +1004,22 @@ func registerComputeBudgetRaiseEffect(effect func(client *ComputeClient, action 
 // Files kind 21 (§16.3) for args through §5.4's gate: a version-5 compute_budget_raise action, its BudgetFields in
 // field 43 and its sealed detail naming a gateway grant where args does, which a person approves on an
 // approval-capable device, never an agent's own (§27.4: the classifier never decides kind 21). Answers
-// approval_pending with the approval's id while the person decides, and done once the broker stored the approved
-// raise; a retry after the decision spends it, and one while the raise holds is done again. Once the raise ended, was
-// denied, came to nothing or ran out of time, the same args ask the person anew (budget_raises.go), unless they name the
-// approval. An approved raise the broker refused or never answered, or whose period ended before its answer came, is
+// approval_pending with the approval's id while the person decides, done once the broker stored the approved raise, and
+// uncertain while its answer is missing; a retry presents the action its request was filed with, so after the decision it
+// spends it, after a restart too, one whose answer is missing goes on under its one use, and one while the raise holds is
+// done again. Once the raise ended, was taken back, came to nothing or ran out of time, the same args ask the person anew
+// (budget_raises.go), unless they name the approval; so does the person's own next press after their no, which they hear
+// once (person_start.go). An approved raise the broker refused, or whose period ended before its answer came, is
 // ErrComputeBudgetRaiseNotDone. Refused before anything is filed while BAL-M12-16's effect is not in this build
 // (ErrComputeBudgetRaiseUnavailable).
 func (self *ComputeClient) RaiseBudget(ctx context.Context, args *ComputeBudgetRaiseArgs) (*ComputeBudgetRaiseResult, error) {
 	filed := []*StoredCanonicalAction{}
 	if filer, ok := self.host.(computeBudgetRaiseFiler); ok && args != nil {
 		filed = filer.filedBudgetRaises(args)
+	}
+	if args != nil && args.ApprovalId != nil {
+		// whoever still waits on it hears a no to it, however often they ask
+		ctx = WithPersonWaits(ctx, append(slices.Clone(personWaits(ctx)), *args.ApprovalId)...)
 	}
 	stored, effect, err := self.budgetRaiseActionAgain(ctx, args, filed...)
 	if err != nil {
@@ -1045,23 +1059,22 @@ func (self *ComputeClient) authorizeBudgetRaise(ctx context.Context, args *Compu
 	if err != nil {
 		return nil, err
 	}
-	result := &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseDone}
 	// the gate's nil says the approval was spent; what the raise came to is its outcome
-	if outcome := action.Outcome; outcome != nil {
-		now := self.clock.Now()
-		switch {
-		case outcome.State != ApprovalOutcomeDone && outcome.Err != nil:
-			return nil, fmt.Errorf("%w: %w", ErrComputeBudgetRaiseNotDone, outcome.Err)
-		case outcome.State != ApprovalOutcomeDone:
-			return nil, fmt.Errorf("%w: its use is %s", ErrComputeBudgetRaiseNotDone, outcome.State)
-		case budgetRaiseAnswerEnded(stored, outcome.EffectRef, now, now):
-			// the broker had taken it, and its answer came after the day or month it raised
-			return nil, fmt.Errorf("%w: the %s it raised has ended; ask again to raise this one", ErrComputeBudgetRaiseNotDone, args.Period)
-		}
-		if answer, err := ParseComputeBudgetRaiseReference(outcome.EffectRef); err == nil {
-			if approvalId, err := IdFromBytes(answer.GetApprovalId()); err == nil {
-				result.spentApprovalId = &approvalId
-			}
+	outcome := action.Outcome
+	if outcome == nil || outcome.State != ApprovalOutcomeDone && outcome.State != ApprovalOutcomeNotDone {
+		return &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseUncertain}, nil
+	}
+	if outcome.State == ApprovalOutcomeNotDone {
+		return nil, fmt.Errorf("%w: %w", ErrComputeBudgetRaiseNotDone, cmp.Or(outcome.Err, ErrSidecarEffectNotDone))
+	}
+	if now := self.clock.Now(); budgetRaiseAnswerEnded(stored, outcome.EffectRef, now, now) {
+		// the broker had taken it, and its answer came after the day or month it raised
+		return nil, fmt.Errorf("%w: the %s it raised has ended; ask again to raise this one", ErrComputeBudgetRaiseNotDone, args.Period)
+	}
+	result := &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseDone}
+	if answer, err := ParseComputeBudgetRaiseReference(outcome.EffectRef); err == nil {
+		if approvalId, err := IdFromBytes(answer.GetApprovalId()); err == nil {
+			result.spentApprovalId = &approvalId
 		}
 	}
 	return result, nil

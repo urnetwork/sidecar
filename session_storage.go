@@ -69,9 +69,11 @@ type SessionRunSize struct {
 	// The device that wrote it: an agents' enclave is one of the member's devices.
 	WriterSidecarId Id `json:"device"`
 	// The run it continues, from its stage-2 context entry: a run and its continuations are one conversation.
-	ContinuesRunId *Id   `json:"continues,omitempty"`
-	FirstMillis    int64 `json:"first_millis"`
-	LastMillis     int64 `json:"last_millis"`
+	ContinuesRunId *Id `json:"continues,omitempty"`
+	// For a helper's run, the run of the agent that started it, in whose session it worked: from a context entry.
+	HelperOfRunId *Id   `json:"helper_of,omitempty"`
+	FirstMillis   int64 `json:"first_millis"`
+	LastMillis    int64 `json:"last_millis"`
 	// Its session entries and blobs, and their bytes in the vault, blobs apart.
 	NodeCount     int   `json:"node_count"`
 	BlobCount     int   `json:"blob_count"`
@@ -81,6 +83,11 @@ type SessionRunSize struct {
 	WithheldCount int `json:"withheld_count,omitempty"`
 	DroppedCount  int `json:"dropped_count,omitempty"`
 	ErasedCount   int `json:"erased_count,omitempty"`
+	// Entries and blobs whose writer's right this device could not judge (record_unchecked.go): shown, and named so.
+	UncheckedCount int `json:"unchecked_count,omitempty"`
+	// The device whose merge brought the run in and vouches for its writer, nil for any other run
+	// (record_merge_vouched.go).
+	VouchedBy *Id `json:"vouched_by,omitempty"`
 	// Open in this device's Harness now.
 	Open bool `json:"open,omitempty"`
 	// The current verified claim, independent of Open and WriterSidecarId.
@@ -283,7 +290,7 @@ func sessionSizeSnapshot(reader *RecordReader, sizes *SessionSizes, open map[Id]
 	if log.payloadReserved {
 		return nil, errRecordPayloadMode
 	}
-	entries := log.ordered
+	entries := log.shownWithLock()
 	for _, entry := range entries {
 		header := entry.Header.Header
 		size := sessionEntryByteCount(entry)
@@ -370,6 +377,12 @@ func sessionRunSizeAdd(run *SessionRunSize, runId Id, open bool, entry *RecordRe
 	case entry.State == RecordEntryDropped:
 		run.DroppedCount += 1
 	}
+	if entry.Right == RecordEntryRightUnchecked {
+		run.UncheckedCount += 1
+	}
+	if vouchedBy := entry.VouchedBy; vouchedBy != (Id{}) {
+		run.VouchedBy = &vouchedBy
+	}
 	if entry.Kind() == RecordKindSessionEntry {
 		run.NodeCount += 1
 		run.NodeByteCount = sessionSizeSum(run.NodeByteCount, size)
@@ -380,7 +393,7 @@ func sessionRunSizeAdd(run *SessionRunSize, runId Id, open bool, entry *RecordRe
 	return run
 }
 
-// Adds the run's label, model and continuation from a held context entry.
+// Adds the run's label, model, continuation and whose helper it is from a held context entry.
 func sessionRunSizeContext(run *SessionRunSize, entry *RecordReadEntry) {
 	body := &protocol.ContextBody{}
 	if entry.Body == nil || proto.Unmarshal(entry.Body, body) != nil {
@@ -395,6 +408,10 @@ func sessionRunSizeContext(run *SessionRunSize, entry *RecordReadEntry) {
 	if continues := body.GetContinuesRunId(); len(continues) == len(Id{}) {
 		id := recordIdOf(continues)
 		run.ContinuesRunId = &id
+	}
+	if helperOf := body.GetHelperOfRunId(); len(helperOf) == len(Id{}) {
+		id := recordIdOf(helperOf)
+		run.HelperOfRunId = &id
 	}
 }
 
@@ -442,7 +459,7 @@ func sessionSizeGroups(groups map[Id]*SessionSizeGroup) []*SessionSizeGroup {
 // A run's tree, its bodies fetched only now.
 func (self *SessionStorage) tree(ctx context.Context, vaultId Id, runId Id) ([]*SessionTreeNode, error) {
 	parts := sessionTreeParts{}
-	view, err := self.record.SessionReader().open(ctx, vaultId, runId, parts)
+	view, err := self.record.SessionReader().openShown(ctx, vaultId, runId, parts)
 	if err != nil {
 		return nil, err
 	}
@@ -741,7 +758,7 @@ func (self *RecordReader) sessionHoldInputs(ctx context.Context, vaultId Id) (*r
 	if log == nil {
 		return inputs, nil
 	}
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		header := entry.Header.Header
 		if len(header.GetRunId()) != len(Id{}) {
 			continue

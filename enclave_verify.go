@@ -38,8 +38,11 @@
 //
 // Held until a provider needs one (QD-1634), each refused by name: launch data (MRCONFIGID, HOST_DATA = SHA-256(B)), the
 // replayed register and its event log, an SVSM vTPM's quote and credential activation (go-tpm), and setup over SSH's
-// secret s; GPU evidence waits for M15. Google Cloud's Shielded vTPM (QD-1667) passes only where the caller holds the
-// evidence to the signed release (EnclaveVerifyArgs.cloud), and an answer with its quote is otherwise refused.
+// secret s; GPU evidence waits for M15.
+//
+// The person's own cloud: evidence of gcp or aws is judged beside its signed release (EnclaveVerifyArgs.cloud,
+// attest_verifier.go), Google Cloud's Shielded vTPM quote (QD-1667) with it, and is refused where the caller brings no
+// release check, as is an answer of any other provider with such a quote.
 //
 // Safe for concurrent use: stateLock guards the spent nonces alone, and no lock is held across a call out.
 
@@ -200,8 +203,7 @@ type EnclaveVerifyArgs struct {
 	// Step 5's answer, as the broker relayed it (EnclaveClient.Evidence) or an EVIDENCE result carries it.
 	Answer *protocol.EnclaveEvidenceAnswer
 	// The person's own cloud alone: what holds this incarnation's CPU evidence to the signed release beside the policy,
-	// the vTPM's quote in Answer with it (cloud_enclave_release.go). Nil checks the policy alone, and then an answer
-	// with a vTPM quote is refused, since nothing would check the quote.
+	// the vTPM's quote in Answer with it (cloud_enclave_release.go). Nil refuses every gcp or aws incarnation.
 	cloud attestCloudVerifier
 }
 

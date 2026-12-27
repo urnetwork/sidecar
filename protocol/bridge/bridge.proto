@@ -442,6 +442,8 @@ message BridgeShareGrant {
   bytes alias_table_sha256 = 7;        // SHA-256 of the sealed alias table X's approving admin opened
   uint64 target_table_version = 8;
   uint64 alias_table_version = 9;
+  BridgeIpv4Prefix block = 10;         // X's block as the share was activated: a target inside it is served only while
+                                       // it is still X's block, so an address never comes to mean something else
 }
 
 // The share seal's bodies (§17.9; QD-108): each sealed under K with its label, padded by pad to a multiple of 256 B.

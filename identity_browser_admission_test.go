@@ -244,6 +244,17 @@ func testBrowserApproval(t *testing.T, mode string, dropped bool) {
 	if len(api.delta.postsSoFar()) != 0 {
 		t.Fatal("preview signed a statement")
 	}
+	// on a computer the yes takes its unlock, once for all that it signs (owner decision 1489)
+	declined, asked := errors.New("the person didn't unlock"), []sidecarLetIn{}
+	unlocking := func(answer error) context.Context {
+		return withDeviceUnlock(t.Context(), func(ctx context.Context, asker *Sidecar, device sidecarLetIn) error {
+			asked = append(asked, device)
+			return answer
+		})
+	}
+	if err := running.ConfirmBrowserAdmission(unlocking(declined), target, *preview, nil); !errors.Is(err, declined) || len(api.delta.postsSoFar()) != 0 {
+		t.Fatalf("a yes without the unlock: %v, %d statements", err, len(api.delta.postsSoFar()))
+	}
 	if dropped {
 		// the admission is refused after its answer was lost: the person's next confirmation signs another
 		api.delta.answers = []string{"lost", "refused"}
@@ -269,7 +280,10 @@ func testBrowserApproval(t *testing.T, mode string, dropped bool) {
 	if mode == BrowserAdmissionBurner {
 		api.delta.answers = []string{"ok", "lost"}
 	}
-	err = running.ConfirmBrowserAdmission(t.Context(), target, *preview, nil)
+	err = running.ConfirmBrowserAdmission(unlocking(nil), target, *preview, nil)
+	if want := (sidecarLetIn{deviceId: target, number: number}); len(asked) != 2 || asked[0] != want || asked[1] != want {
+		t.Fatalf("the person was asked for %+v", asked)
+	}
 	if mode == BrowserAdmissionPage && err != nil || mode == BrowserAdmissionBurner && !errors.Is(err, ErrSidecarActPending) {
 		t.Fatal(err)
 	}

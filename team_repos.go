@@ -21,6 +21,9 @@
 //	          creator formed the group and died before it delivered the key, no device can finish it: this goes on
 //	          asking, TeamRepoMaxRetryWait apart, and a person deletes it and has a new one filed (ur admin directory
 //	          new, ur admin record new). A directory left so holds up no team record, which needs nothing of it
+//	switch    no directory is filed while SidecarDirectorySettings.AccessRequests is off (owner decision 1490); the team
+//	          record is, and a directory that stands filed is finished
+//	phone     a filing waits as every unattended one does until the app may file (Sidecar.awaitFiling)
 //	when      as the log moves and as api answers the limits, which it is asked every LimitsRefreshInterval
 //	          (storage_limits.go). Where the log shows more than one member, which only a team's does, and api's last word
 //	          is another tier, a move of the log asks again, TeamRepoTierWait apart, and so does an ask that failed. A
@@ -87,6 +90,10 @@ type teamRepoFiler struct {
 	stands func(ctx context.Context, repoId Id) (bool, error)
 	// holds this device's filing until unlock
 	lock func(ctx context.Context) (unlock func(), err error)
+	// waits until this device may file of its own accord (Sidecar.awaitFiling)
+	await func(ctx context.Context) error
+	// no directory is filed (SidecarDirectorySettings.AccessRequests is off)
+	noDirectory bool
 	// the repos this device filed or looked at that are active, nil before the store is read
 	activeIds []Id
 	loaded    bool
@@ -174,8 +181,10 @@ func (self *Sidecar) newTeamRepoFiler(client *EvsClient) *teamRepoFiler {
 			filed.FileStatement = self.fileTeamRepoCreate
 			return client.CreateRepo(ctx, &filed)
 		},
-		stands: client.repoPastCreation,
-		lock:   client.lockTeamRepos,
+		stands:      client.repoPastCreation,
+		lock:        client.lockTeamRepos,
+		await:       self.awaitFiling,
+		noDirectory: !self.settings.Directory.AccessRequests,
 	}
 }
 
@@ -299,7 +308,7 @@ func (self *teamRepoFiler) pass(ctx context.Context, tier string) time.Duration 
 		return 0
 	}
 	now := self.clock.Now()
-	due := slices.ContainsFunc(teamRepoKinds, func(kind protocol.RepoKind) bool { return teamRepoDue(state, sidecarId, kind) })
+	due := slices.ContainsFunc(teamRepoKinds, func(kind protocol.RepoKind) bool { return self.due(state, sidecarId, kind) })
 	var wait time.Duration
 	if due {
 		due, wait = self.files(ctx, state, sidecarId, tier, now)
@@ -331,6 +340,11 @@ func (self *teamRepoFiler) pass(ctx context.Context, tier string) time.Duration 
 	}
 	self.retryWait, self.retryTime = 0, time.Time{}
 	return wait
+}
+
+// Whether a team repo of kind is this device's to file, as far as the log says (teamRepoDue).
+func (self *teamRepoFiler) due(state *ConfigState, sidecarId Id, kind protocol.RepoKind) bool {
+	return !(self.noDirectory && kind == protocol.RepoKind_REPO_KIND_DIRECTORY) && teamRepoDue(state, sidecarId, kind)
 }
 
 // Whether this device files what is due now, and else how long until it looks again, zero for the next change.
@@ -367,6 +381,10 @@ func (self *teamRepoFiler) files(ctx context.Context, state *ConfigState, sideca
 // Files what is still due at the log's tip, where due allows it, and resumes what this device filed, the directory
 // first. One of another device's that fails is answered once the rest had its turn.
 func (self *teamRepoFiler) file(ctx context.Context, sidecarId Id, due bool) error {
+	// before the lock, which a person's own command asks for
+	if err := self.await(ctx); err != nil {
+		return err
+	}
 	unlock, err := self.lock(ctx)
 	if err != nil {
 		return err
@@ -395,7 +413,7 @@ func (self *teamRepoFiler) file(ctx context.Context, sidecarId Id, due bool) err
 			}
 			self.log.Infof("[team]the %s %s was left unfinished by the device that filed it: this one goes on with it", teamRepoName(kind), anotherId)
 		}
-		if !another && !(due && teamRepoDue(state, sidecarId, kind)) && !self.unfinished(state, sidecarId, kind) {
+		if !another && !(due && self.due(state, sidecarId, kind)) && !self.unfinished(state, sidecarId, kind) {
 			continue
 		}
 		args.FinishAnothers = another

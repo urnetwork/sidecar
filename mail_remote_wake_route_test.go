@@ -276,7 +276,7 @@ func TestMailRemoteWakeRechecksTheBatchAndRetry(t *testing.T) {
 			return slices.Clone(peers)
 		},
 		Send: func(ctx context.Context, ids []Id, topic string, version uint64) error {
-			return wake.hintPaired(ctx, push, ids, topic, version)
+			return push.hintPaired(ctx, ids, topic, version, wake.stillNeeded)
 		},
 	})
 	if err != nil {

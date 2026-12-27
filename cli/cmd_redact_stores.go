@@ -4,7 +4,7 @@
 //
 //	ur redactions stores <entry>... [--network=<net>]
 
-package main
+package cli
 
 import (
 	"context"

@@ -26,6 +26,8 @@ type testProgramRunner struct {
 	schedule  sidecar.Id
 	activated time.Time
 	calls     atomic.Int32
+	// what the person allowed before the approval that the gate has now, by its id
+	decided map[sidecar.Id][]byte
 }
 
 // The clock is set to the exact activation header, independent of how long
@@ -114,6 +116,32 @@ func TestSchedulerSkipsPastWindowAndNotes(t *testing.T) {
 	}
 	if result := r.at(2*time.Hour + grace); result.Outcome != sidecar.ProgramScheduleCompleted || r.calls.Load() != 1 {
 		t.Fatal(result)
+	}
+}
+
+// A program's page says which time its schedule passed over, and why, until a
+// later one has another outcome.
+func TestScheduleListSaysWhichTimeWasSkipped(t *testing.T) {
+	r := newTestProgramRunner(t, 0)
+	sheet := sidecar.NewProgramSchedules(r.world.standing, r.world.records.clock, nil, nil)
+	last := func() (string, time.Time) {
+		t.Helper()
+		rows, err := sheet.List(t.Context())
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("%+v, %v", rows, err)
+		}
+		return rows[0].LastOutcome, rows[0].LastTime
+	}
+	if outcome, at := last(); outcome != "" || !at.IsZero() {
+		t.Fatal("before the first time", outcome, at)
+	}
+	r.at(time.Hour + 20*time.Minute)
+	if outcome, at := last(); outcome != sidecar.ProgramScheduleSkippedLate || !at.Equal(r.activated.Add(time.Hour)) {
+		t.Fatal("a time it passed over", outcome, at)
+	}
+	r.at(2 * time.Hour)
+	if outcome, at := last(); outcome != sidecar.ProgramScheduleCompleted || !at.Equal(r.activated.Add(2*time.Hour)) {
+		t.Fatal("the run after it", outcome, at)
 	}
 }
 
@@ -606,7 +634,8 @@ func TestSchedulerPlanRefusalStopsWithoutRetry(t *testing.T) {
 }
 
 // A run its plan stopped says so in the signed schedule, where the person reads it the next morning: the runner's notice
-// of it is long gone. The schedule goes on with the next occurrence.
+// of it is long gone. A limit resets, so the schedule goes on with the next occurrence. A plan whose login or model is
+// gone stays so until the person acts, and pauses the schedule (owner decision 1256).
 func TestSchedulerKeepsWhyThePlanStoppedARun(t *testing.T) {
 	for want, refusal := range map[string]error{
 		sidecar.ProgramScheduleStoppedPlanLimit: sidecar.ErrScheduledPlanLimit,
@@ -626,6 +655,16 @@ func TestSchedulerKeepsWhyThePlanStoppedARun(t *testing.T) {
 			t.Fatalf("%s: the schedule reads %+v, %v", want, rows, err)
 		}
 		r.scheduler.Run = run
+		if want == sidecar.ProgramScheduleStoppedPlanEnded {
+			if !rows[0].Paused || rows[0].WaitsOn != sidecar.ProgramScheduleReasonModel || !rows[0].NextRun.IsZero() {
+				t.Fatalf("%s: the schedule goes on: %+v", want, rows[0])
+			}
+			r.world.records.clock.AdvanceTo(r.activated.Add(2 * time.Hour))
+			if _, err := r.scheduler.RunDue(t.Context(), r.schedule); !errors.Is(err, sidecar.ErrProgramScheduleRefused) || r.calls.Load() != 1 {
+				t.Fatalf("%s: a paused schedule ran %d times, %v", want, r.calls.Load(), err)
+			}
+			continue
+		}
 		if next := r.at(2 * time.Hour); next.Outcome != sidecar.ProgramScheduleCompleted {
 			t.Fatalf("%s: the next occurrence came to %+v", want, next)
 		}

@@ -29,10 +29,21 @@ type ProgramSettings struct {
 	ImportSetups *ProgramImportSetupSettings
 	// Eval-suite runs per arm and task (§41.19), at least three.
 	EvalRunCount int
+	// Whether a model may be chosen that drafts changes or writes a first skill for a library (§54.5, §54.6). Off until
+	// the host of the runs hands a plan its ProgramEvalDraftSources: until then nothing is drafted, so no price is named
+	// and no choice offered, and a model chosen earlier can only be taken away.
+	EvalDrafts bool
 	// Smallest paired benefit required for a draft, expressed as a fraction.
 	EvalMargin float64
 	// Maximum bytes in one rule, model reply or quoted trajectory.
 	EvalDraftByteCount int
+	// The share of its known runs, from 0 to 1, under which a skill is rarely opened (§54.3): its text isn't judged, and
+	// the next draft works on its description. Zero never says so.
+	EvalRarelyOpenedBelow float64
+	// Commands one draft may rely on (§54.5), each run once before the draft is measured. Zero allows a draft none.
+	EvalDraftCommandCount int
+	// The fewest tasks a first skill for a library is measured on (§54.6). With fewer, nothing runs.
+	EvalTeachTaskCount int
 	// Verified repository and enclave access supplied by the host. Nil leaves the gallery available.
 	TemplateHost ProgramTemplateHost `json:"-"`
 	// Maximum output bytes read for each check. Zero refuses all machine output.
@@ -145,11 +156,13 @@ type ProgramSettings struct {
 	// reads the vault, where the vault's other writers overtook the read, which refused nothing: 4, past evs's own reads
 	// again (EvsSettings.ReadStaleRetryCount). Positive.
 	ScheduleReadAttemptCount int
-	// How long a runner waits before it reads its schedules again after a read that failed. Zero never reads again.
+	// How long a runner waits before it reads its schedules again after a read that failed, as on a device that is
+	// offline. A change wakes it sooner. Zero never reads again.
 	ScheduleReadRetryInterval time.Duration
 	// How long after its due time a run still starts on time, whatever its catch-up window: a runner that is awake at the
 	// time takes a moment to read the schedule before it starts, and a window of 0 skips only what came due while it was
-	// off. Zero starts a run only within its catch-up window.
+	// off. A run whose timer fired within it stays on time however long that read takes. Zero starts a run only within its
+	// catch-up window, or from a timer that fires in the due millisecond.
 	ScheduleStartGrace time.Duration
 	// Scheduled runs per program per day. Zero allows none.
 	ScheduleRunDayMaxCount int
@@ -255,8 +268,11 @@ func DefaultProgramSettings() *ProgramSettings {
 		EvalRunCount:               3,
 		EvalMargin:                 0.02,
 		EvalDraftByteCount:         64 * 1024,
+		EvalRarelyOpenedBelow:      0.5,
+		EvalDraftCommandCount:      20,
+		EvalTeachTaskCount:         9,
 		TemplateOutputMaxByteCount: 8 * 1024 * 1024,
-		TemplateToolMaxByteCount:   512 * 1024 * 1024,
+		TemplateToolMaxByteCount:   1024 * 1024 * 1024,
 		TemplateToolPlatform:       "linux/amd64",
 		TemplateToolFetchTimeout:   10 * time.Minute,
 

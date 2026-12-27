@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 func newSkillInstructionsTestServer(t *testing.T, settings *sidecar.SidecarSettings) (*McpServer, *HarnessInstallArgs) {
@@ -31,6 +32,7 @@ func newSkillInstructionsTestServer(t *testing.T, settings *sidecar.SidecarSetti
 		StateDirectory: state,
 		SocketPath:     filepath.Join(state, "s"),
 		Local:          settings.LocalSettings,
+		Ingest:         sidecartest.IngestFrom(os.Getpid()),
 		Version:        sidecar.Version,
 		Home:           home,
 	})

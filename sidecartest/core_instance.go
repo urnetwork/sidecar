@@ -25,8 +25,21 @@ type TestInstanceArgs struct {
 	// Runs on each Sidecar a start makes, the further one an enrollment takes and one per recorded network at a
 	// restart, before it enrolls or comes Online. An error ends that start. Nil for none.
 	Start func(running *sidecar.Sidecar) error
-	// The instance's disk, nil for a memory backend of its own.
+	// The disk its state is on; nil for one in memory.
 	Backend sidecar.SidecarStoreBackend
+	// The policy each Sidecar's host names, as an app's does (sidecar.SidecarForegroundHost). ForegroundOnly false is a
+	// daemon's host, which names none.
+	Foreground sidecar.SidecarForegroundSettings
+}
+
+// A test host with an app role's policy.
+type testSidecarForegroundHost struct {
+	*testSidecarHost
+	foreground sidecar.SidecarForegroundSettings
+}
+
+func (self *testSidecarForegroundHost) SidecarForegroundSettings() sidecar.SidecarForegroundSettings {
+	return self.foreground
 }
 
 // One instance hosting a Sidecar per network (the file's comment).
@@ -52,8 +65,8 @@ type TestInstance struct {
 	closed     bool
 }
 
-// An instance on its own memory backend, or args.Backend, and key store, unlocked by the key store, hosting no network yet. args may be
-// nil.
+// An instance on its own memory backend, or args.Backend, and its own key store, unlocked by it, hosting no network yet.
+// args may be nil.
 func (self *Net) StartInstance(name string, args *TestInstanceArgs) (*TestInstance, error) {
 	api, err := self.Api()
 	if err != nil {
@@ -73,6 +86,9 @@ func (self *Net) StartInstance(name string, args *TestInstanceArgs) (*TestInstan
 		args:     args,
 		backend:  backend,
 		keyStore: sidecar.NewSidecarMemoryKeyStore(),
+	}
+	if args.Backend != nil {
+		testInstance.backend = args.Backend
 	}
 	if err := testInstance.start(); err != nil {
 		return nil, err
@@ -110,7 +126,8 @@ func (self *TestInstance) start() error {
 		cancel()
 		return err
 	}
-	if err := instance.Unlock(nil); err != nil {
+	// ur goes on with a lost key too: its networks wait for the person
+	if err := instance.Unlock(nil); err != nil && !errors.Is(err, sidecar.ErrSidecarKeystoreLost) {
 		instance.Close()
 		cancel()
 		return err
@@ -140,7 +157,10 @@ func (self *TestInstance) start() error {
 // A Sidecar on the instance's store of networkId, nil for one that enrolls next, with Start run on it.
 func (self *TestInstance) startSidecar(ctx context.Context, instance *sidecar.SidecarInstance, networkId *sidecar.Id) (*sidecar.Sidecar, error) {
 	settings, _ := self.newSettings()
-	host := &testSidecarHost{store: instance.Store(networkId), keyStore: self.keyStore}
+	var host sidecar.SidecarHost = &testSidecarHost{store: instance.Store(networkId), keyStore: self.keyStore}
+	if self.args.Foreground.ForegroundOnly {
+		host = &testSidecarForegroundHost{testSidecarHost: host.(*testSidecarHost), foreground: self.args.Foreground}
+	}
 	running, err := sidecar.NewSidecar(ctx, host, nil, settings)
 	if err != nil {
 		return nil, err
@@ -198,6 +218,24 @@ func (self *TestInstance) AddSidecarIn(networkId sidecar.Id, anchor *sidecar.Sid
 	return running, nil
 }
 
+// Starts another Sidecar for networkId in the place of one that closed, as a daemon hosts a network again.
+func (self *TestInstance) HostAgain(networkId sidecar.Id) (*sidecar.Sidecar, error) {
+	self.stateLock.Lock()
+	instance, instanceCtx := self.instance, self.ctx
+	self.stateLock.Unlock()
+	if instance == nil {
+		return nil, errors.New("the instance is closed")
+	}
+	running, err := self.startSidecar(instanceCtx, instance, &networkId)
+	if err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.sidecars[networkId] = running
+	return running, nil
+}
+
 // The Sidecar hosting networkId, nil for none.
 func (self *TestInstance) Sidecar(networkId sidecar.Id) *sidecar.Sidecar {
 	self.stateLock.Lock()
@@ -232,6 +270,32 @@ func (self *TestInstance) Restart() error {
 	self.stateLock.Unlock()
 	for _, running := range sidecars {
 		if err := AwaitSidecarState(ctx, running, sidecar.SidecarStateOnline); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Restarts on a computer whose key store lost every item, and which lost the keychain.wrap of each of networkIds too. No
+// network comes Online by itself: each Sidecar is Unenrolled with SidecarReasonKeystoreLost, which this waits for. Not
+// for use beside another call.
+func (self *TestInstance) RestartWithoutKeys(networkIds ...sidecar.Id) error {
+	if err := self.stop(); err != nil {
+		return err
+	}
+	self.keyStore = sidecar.NewSidecarMemoryKeyStore()
+	for _, networkId := range networkIds {
+		if err := self.backend.Remove("net/" + networkId.String() + "/keychain.wrap"); err != nil {
+			return err
+		}
+	}
+	if err := self.start(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(self.net.ctx, self.net.settings.SidecarOnlineTimeout)
+	defer cancel()
+	for _, record := range self.Instance().Networks() {
+		if err := AwaitSidecarState(ctx, self.Sidecar(record.NetworkId), sidecar.SidecarStateUnenrolled); err != nil {
 			return err
 		}
 	}

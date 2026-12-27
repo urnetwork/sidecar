@@ -65,6 +65,30 @@ func ProgramsShareOfRows(rows *protocol.AclComputeRows) protocol.ProgramsShareMo
 	return ProgramsShareModeOf(rows.GetProgramsShare())
 }
 
+// What a policy that takes programs.share from before to after does to the programs already shared, for the person who
+// saves it: "" where it changes nothing. A share keeps the audience its person approved, so one for any URnetwork account
+// that team or off held back is open to any account again once the setting is anyone.
+func ProgramsShareChange(before protocol.ProgramsShareMode, after protocol.ProgramsShareMode) string {
+	before, after = ProgramsShareModeOf(before), ProgramsShareModeOf(after)
+	if before == after {
+		return ""
+	}
+	wasOff := before == protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF
+	switch after {
+	case protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE:
+		if wasOff {
+			return "links to shared programs work again: those shared with any URnetwork account for every signed-in account, the others for this network's members"
+		}
+		return "links shared with any URnetwork account work again for every signed-in account"
+	case protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM:
+		if wasOff {
+			return "links to shared programs work again, for this network's members alone"
+		}
+		return "only this network's members can open the agents and the file of a shared program, those shared with any URnetwork account too"
+	}
+	return "nobody can share a program, and no link to a shared program works"
+}
+
 // The audience a share's signed-in routes take under mode (§29.12, DESIGN §13.7): under anyone, accounts for a share
 // that asked anyone and members for one that asked the team; under team, members whatever the share asked; under off,
 // ErrProgramsShareOff, since no share is served. shareAudience is the share's own, ProgramShareAudienceAnyone or

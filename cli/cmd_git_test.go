@@ -1,4 +1,4 @@
-package main
+package cli
 
 // GIT-M13-07's ur git tests (DESIGN-COMPUTE §13.8): ur git sends git's argv as given, flags and all, with its absolute
 // working directory to git.run, prints git's stdout and stderr apart and exits with git's status; --network first names

@@ -63,8 +63,11 @@
 //	           write through EvsRepo.Write, which queues while the holder is away or behind a change already waiting,
 //	           answering status queued with queue_id and the queue's count and no version; base_queue_id, beside a
 //	           base_version of 0, writes behind a queued change of the path, and a base_version of a path with a change
-//	           waiting is the conflict FAILED_PRECONDITION answers. A delivery conflict raises evs_conflict, which the
-//	           daemon's events carry and ur://evs's subscriptions of the path hear (resources_evs.go). An outward write
+//	           waiting is the conflict FAILED_PRECONDITION answers. A change waits as long as what holds it up can pass,
+//	           which evs_repos' store says with waiting_for where the holder answers. One that ends unsaved, refused for
+//	           good or in conflict, no longer waits: its content is kept for the person (owner decision 1458), the
+//	           store's unsaved counts it, a write on it says so, and it raises evs_conflict, which the daemon's events
+//	           carry and ur://evs's subscriptions of the path hear (resources_evs.go). An outward write
 //	           names a version the holder has, never a queued change: its effect is refused EVS_HOLDER_OFFLINE before
 //	           its Reserve while the holder is away (§16.6's step 3), and one whose push the queue took after its
 //	           Reserve answers queued, the use uncertain until delivered (EvsWriteEffect). The installed catalog
@@ -223,6 +226,8 @@ var (
 	errMcpEvsErased      = NewMcpError(McpCodeFailedPrecondition, "this version was erased", false)
 	errMcpEvsAbsent      = NewMcpError(McpCodeFailedPrecondition, "nothing stands at that path", false)
 	errMcpEvsConflict    = NewMcpError(McpCodeFailedPrecondition, "the path moved past base_version: read it again and write on its version", false)
+	errMcpEvsBaseKept    = NewMcpError(McpCodeFailedPrecondition, "the queued change you wrote on wasn't saved: the store refused it or has a newer version. It no longer waits: its content is kept on this device, and the person decides about it in Storage. Read the path again and write on its version", false)
+	errMcpEvsQueueFull   = NewMcpError(McpCodeUnavailable, "nothing was written: the store's holder is away, and this device has no more room for changes that wait for it. The person can make room in Storage", true)
 	errMcpEvsGitRef      = NewMcpError(McpCodeFailedPrecondition, "EVS_GIT_REF: the repo's ref is git-mode, and this daemon has no local tier to commit through", false)
 	errMcpEvsVersioning  = NewMcpError(McpCodeFailedPrecondition, "versioning off is refused here: outside format 2, in a locked repo or on a git-mode ref every version is kept", false)
 	errMcpEvsCollected   = NewMcpError(McpCodeFailedPrecondition, "this version was replaced and is versionless, so evs keeps none of its content: read the path's newest version", false)
@@ -338,6 +343,10 @@ func mcpEvsError(err error) error {
 		return errMcpEvsHeld
 	case errors.Is(err, sidecar.ErrHarnessHoldUnavailable):
 		return errMcpEvsHoldUnknown
+	case errors.Is(err, sidecar.ErrEvsQueueFull):
+		return errMcpEvsQueueFull
+	case errors.Is(err, sidecar.ErrEvsQueueBaseKept):
+		return errMcpEvsBaseKept
 	case errors.As(err, &conflict), errors.Is(err, sidecar.ErrEvsPathMoved):
 		return errMcpEvsConflict
 	case errors.Is(err, sidecar.ErrEvsGitRef):
@@ -478,6 +487,10 @@ type mcpEvsStoreOut struct {
 	Reachable bool `json:"reachable"`
 	// This device's pushes waiting in the write queue for the holder.
 	Queued int `json:"queued"`
+	// Why they wait although the holder answers: storage_full, or locked, this device; absent for none.
+	WaitingFor string `json:"waiting_for,omitempty"`
+	// Changes of this device that the holder didn't take. They no longer wait: the person decides about each.
+	Unsaved int `json:"unsaved,omitempty"`
 	// The holder at its cap or its disk's reserve, refusing pushes that add payload.
 	Full bool `json:"full"`
 	// A downgrade's or a lapse's grace, the hosted store read-only meanwhile; absent for none.
@@ -492,7 +505,9 @@ type mcpEvsGraceOut struct {
 
 // The store a status names, as evs_repos shows it.
 func mcpEvsStoreOf(state *sidecar.SidecarStorageState) *mcpEvsStoreOut {
-	store := &mcpEvsStoreOut{Mode: state.Mode, Queued: state.Queued, Full: state.Full}
+	store := &mcpEvsStoreOut{
+		Mode: state.Mode, Queued: state.Queued, WaitingFor: string(state.QueueWaits), Unsaved: state.Conflicts, Full: state.Full,
+	}
 	hosted := state.Mode == string(sidecar.StorageModeHosted)
 	if !hosted {
 		store.Holder, store.HolderThis = state.Holder, state.HolderThis
@@ -699,6 +714,8 @@ type mcpEvsDropPreviewOut struct {
 	// Whether evs resolved the versions this device listed; false names nothing else, and asks for a fresh look at
 	// evs_history first.
 	ListMatch bool `json:"list_match"`
+	// What a drop now would leave, a sentence each, as a person reads it before they agree.
+	Stays []string `json:"stays,omitempty"`
 }
 
 // A dry run's error as evs_drop_preview answers it, by constant text.
@@ -1173,6 +1190,7 @@ func mcpEvsWriteOutward(ctx context.Context, call *McpCall, network McpEvsNetwor
 		return nil, errMcpEvsOutward
 	}
 	outcome := sidecarAction.Outcome
+	call.noteUse(outcome)
 	switch {
 	case outcome == nil:
 		return nil, errMcpEvsUncertain
@@ -1464,6 +1482,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		return &mcpEvsDropPreviewOut{
 			PreviewId: hex.EncodeToString(preview.PreviewId), Versions: preview.VersionCount, FreesBytes: preview.FreedBytes,
 			SharedBytes: preview.SharedBytes, InlineBytes: preview.InlineBytes, Young: preview.YoungBytes, ListMatch: true,
+			Stays: preview.Stays(),
 		}, nil
 	})
 

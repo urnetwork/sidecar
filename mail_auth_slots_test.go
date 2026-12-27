@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js
+//go:build !sidecar_http
 
 // MAIL-M7-09's check slots (§15.5's receiver row, FS-121) on a fake clock: 4 messages check at once and the rest wait
 // in arrival order; a waiter whose session ends leaves the line; a message's 30 s start when its slot takes it, not

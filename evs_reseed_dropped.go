@@ -264,7 +264,7 @@ func (self *EvsRepo) replayDrops(head *EvsVerifiedHead, statementAt func(version
 // What a move's copy answers for content its source did not serve, err unless the ref moved past the listed head: a DROP
 // that committed since may have taken it, so the copy lists the source again, ErrEvsReadStale.
 func (self *evsMirrorRun) migrationListAgain(ctx context.Context, head *EvsVerifiedHead, err error) error {
-	heads, _, listErr := self.mirror.listHeadsFrom(ctx)
+	heads, _, _, listErr := self.mirror.listHeadsFrom(ctx)
 	if listErr != nil {
 		return listErr
 	}

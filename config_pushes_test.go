@@ -103,6 +103,24 @@ func TestConfigPushesWalkToTheHead(t *testing.T) {
 	}
 }
 
+// A device that takes a whole log over walks a config repo of any length, held to the same rules past the cap that a
+// request's pushes have.
+func TestConfigPushesWalkAWholeRepoPastTheCap(t *testing.T) {
+	ref := newConfigPushesTestRef(t, NewId())
+	header := ref.header(ConfigPushesMaxCount + 2)
+	pushes := ref.between(0, ConfigPushesMaxCount+2)
+	if err := CheckConfigPushes(ref.repoId, nil, header, pushes); !errors.Is(err, ErrConfigRule) {
+		t.Fatalf("a request's walk past the cap: %v", err)
+	}
+	if err := checkConfigPushesWalk(ref.repoId, nil, header, pushes); err != nil {
+		t.Fatalf("a whole repo's walk: %v", err)
+	}
+	pushes[ConfigPushesMaxCount+1] = pushes[ConfigPushesMaxCount]
+	if err := checkConfigPushesWalk(ref.repoId, nil, header, pushes); !errors.Is(err, ErrConfigRule) {
+		t.Fatalf("a push out of its place past the cap: %v", err)
+	}
+}
+
 // Every way a push or a header breaks the walk is refused as a rule.
 func TestConfigPushesRefuseABrokenWalk(t *testing.T) {
 	ref := newConfigPushesTestRef(t, NewId())

@@ -11,12 +11,14 @@
 //
 // rsa-sha256 (RFC 6376) and ed25519-sha256 (RFC 8463), relaxed and simple. rsa-sha1 and any l= are
 // refused (RFC 8301, §14.6's no l=), as are RSA keys under 1024 bits (RFC 8301) or past
-// ReportDkimRsaKeyBitCount. At most ReportDkimSignatureCount signatures are read per header block.
+// ReportDkimRsaKeyBitCount. At most ReportDkimSignatureCount signatures are read per header block, §14.6's second one
+// first in VerifyHeaders.
 // Keys are public, so nothing here passes through testHookSecret.
 
 package smtpedgeservice
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ed25519"
@@ -26,6 +28,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -311,6 +314,27 @@ func NewSmtpDkimVerifier(settings *SmtpEdgeSettings, txt SmtpDnsTxtSource, looku
 	return &SmtpDkimVerifier{settings: settings, txt: txt, lookups: lookups, clock: clock}
 }
 
+// How §14.6's second signature begins, which Z5 holds every header block to exactly once (smtpproof's SPEC.md).
+const smtpDkimFixedPrefix = "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; h=from:date:message-id:x-ur-ref:feedback-id; "
+
+// fields with the second signature first, so the count VerifyHeaders reads always holds it, however many others stand
+// above it. The rest keep their order.
+func smtpDkimFixedFirst(fields []*smtpHeaderField) []*smtpHeaderField {
+	ordered := slices.Clone(fields)
+	slices.SortStableFunc(ordered, func(a *smtpHeaderField, b *smtpHeaderField) int {
+		fixedA := bytes.HasPrefix(a.raw, []byte(smtpDkimFixedPrefix))
+		fixedB := bytes.HasPrefix(b.raw, []byte(smtpDkimFixedPrefix))
+		switch {
+		case fixedA == fixedB:
+			return 0
+		case fixedA:
+			return -1
+		}
+		return 1
+	})
+	return ordered
+}
+
 // The DKIM-Signature fields of a header block, parsed, at most ReportDkimSignatureCount.
 func (self *SmtpDkimVerifier) signatures(fields []*smtpHeaderField) []*smtpDkimSignature {
 	signatures := []*smtpDkimSignature{}
@@ -372,7 +396,7 @@ func (self *SmtpDkimVerifier) VerifyHeaders(ctx context.Context, headerBlock []b
 		return nil, err
 	}
 	results := []*SmtpDkimResult{}
-	for _, signature := range self.signatures(fields) {
+	for _, signature := range self.signatures(smtpDkimFixedFirst(fields)) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}

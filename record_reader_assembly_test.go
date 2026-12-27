@@ -9,7 +9,9 @@ import (
 )
 
 // All records monitor the shared reader. Only enrollment installs the
-// pinned history wake and the writer's bounded review pass (QD-2051).
+// pinned history wake, the writer's bounded review pass (QD-2051), the
+// writing of answers that a revoked approval waits for and the pass that
+// closes the days of the inventory of agents.
 func testRecordAssembly(t *testing.T, record *SidecarRecord, reader *RecordReader, enrolled bool) {
 	t.Helper()
 	if reader == nil || record.Reader() != reader || record.Ingester().reader != reader ||
@@ -18,8 +20,9 @@ func testRecordAssembly(t *testing.T, record *SidecarRecord, reader *RecordReade
 		t.Fatal("record did not share one unused reader")
 	}
 	if enrolled {
-		if reader.pinSession == nil || len(reader.syncHooks) != 2 || len(record.tendHooks) != 1 {
-			t.Fatal("enrolled reader lost its pins, monitor, history wake or review pass")
+		if reader.pinSession == nil || len(reader.syncHooks) != 2 || len(record.tendHooks) != 3 || record.inventory == nil {
+			t.Fatalf("enrolled reader lost its pins, monitor, history wake, review pass, revoked answers or the inventory's pass: %d sync hooks, %d tend hooks",
+				len(reader.syncHooks), len(record.tendHooks))
 		}
 	} else if reader.pinSession != nil || len(reader.syncHooks) != 1 || len(record.tendHooks) != 0 {
 		t.Fatal("standalone reader must have only the log monitor")
@@ -88,7 +91,7 @@ func TestRecordReaderAssemblyFailure(t *testing.T) {
 	if err != nil || record == nil || streams.writer != record.writer || record.reader == rejected {
 		t.Fatalf("standalone retry did not bind its own writer, error %v", err)
 	}
-	host := &Sidecar{ctx: t.Context(), done: make(chan struct{}), settings: DefaultSidecarSettings(), log: NewNoopLogger()}
+	host := &Sidecar{ctx: t.Context(), done: make(chan struct{}), settings: testDefaultSettings(), log: NewNoopLogger()}
 	t.Cleanup(host.closeRecordPinSession)
 	host.instance, host.networkId = disk.instance, disk.networkId
 	host.identity = &SidecarIdentity{NetworkId: *disk.networkId, SidecarId: world.writerId}
@@ -134,7 +137,7 @@ func (self *testRecordIngestMetadata) Sync(ctx context.Context, logId Id) error 
 
 func TestRecordReaderAssemblyEnrolled(t *testing.T) {
 	disk := evsTestDiskStore(t).(*sealedStore)
-	host := &Sidecar{ctx: t.Context(), done: make(chan struct{}), settings: DefaultSidecarSettings(), log: NewNoopLogger()}
+	host := &Sidecar{ctx: t.Context(), done: make(chan struct{}), settings: testDefaultSettings(), log: NewNoopLogger()}
 	t.Cleanup(host.closeRecordPinSession)
 	refuses := func(want error) {
 		t.Helper()

@@ -13,6 +13,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -31,7 +32,7 @@ func newMailSendDaemonTestWorld(t *testing.T, backends *DaemonMailSendBackends) 
 	sidecar, _, _ := newIdentityTestSidecar(t)
 	identity := sidecar.Identity()
 	daemon := newDispatchTestDaemon(t)
-	if err := daemon.AddSidecar(identity.NetworkId, sidecar); err != nil {
+	if err := daemon.AddSidecar(identity.NetworkId, withTestRuns(t, sidecar, identity.NetworkId)); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range DaemonMailSendMethods(backends) {
@@ -44,6 +45,12 @@ func newMailSendDaemonTestWorld(t *testing.T, backends *DaemonMailSendBackends) 
 
 // One control request for method, its params params encoded, or as given where they are a string; its response.
 func (self *mailSendDaemonTestWorld) call(t *testing.T, method string, params any) *daemonRpcResponse {
+	t.Helper()
+	return self.callFrom(t, os.Getpid(), method, params)
+}
+
+// call from the process pid, as the socket names it, 0 where it names none.
+func (self *mailSendDaemonTestWorld) callFrom(t *testing.T, pid int, method string, params any) *daemonRpcResponse {
 	t.Helper()
 	request := &daemonRpcRequest{JsonRpc: "2.0", Id: json.RawMessage("1"), Method: method}
 	switch params := params.(type) {
@@ -61,7 +68,7 @@ func (self *mailSendDaemonTestWorld) call(t *testing.T, method string, params an
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dispatchTest(self.daemon, DaemonModeControl, string(line))
+	return dispatchTestFrom(self.daemon, DaemonModeControl, string(line), pid)
 }
 
 // Fails unless response is a handler's refusal whose text names want.
@@ -72,17 +79,83 @@ func testMailSendDaemonRefused(t *testing.T, when string, response *daemonRpcRes
 	}
 }
 
-// Four methods on a network, none a Confirm one: three reads and a submission the gate holds.
+// Nine methods on a network: six reads, a submission the gate holds, and a person's two own acts, a cancel and mail
+// off, the Confirm ones.
 func TestDaemonMailSendMethodsAreReadsAndASubmission(t *testing.T) {
 	names := []string{}
 	for _, method := range DaemonMailSendMethods(nil) {
 		names = append(names, method.Name)
-		if !method.Network || method.Confirm || method.Handler == nil {
+		if !method.Network || method.Confirm != (method.Name == DaemonMethodMailCancelSend || method.Name == DaemonMethodMailDisable) || method.Handler == nil {
 			t.Errorf("%s: network %t, confirm %t", method.Name, method.Network, method.Confirm)
 		}
 	}
-	if !slices.Equal(names, []string{"mail.check_send", "mail.send_result", "mail.sends", "mail.send"}) {
+	if !slices.Equal(names, []string{"mail.outside_sender", "mail.waiting_sends", "mail.other_receivers", "mail.disable", "mail.check_send", "mail.send_result", "mail.cancel_send", "mail.sends", "mail.send"}) {
 		t.Errorf("the methods %v", names)
+	}
+}
+
+// A thread, a draft's id and its files come from the person's own app alone: a caller under a harness, and one nobody can
+// name, is refused with them, and sends without them as before.
+func TestDaemonMailSendTakesAThreadAndFilesFromThePerson(t *testing.T) {
+	draftId := NewId()
+	plain := DaemonMailDraftParams{From: "ann@acme.root.example", To: []string{"a@outside.example"}, Subject: "s", Text: "t"}
+	for name, c := range map[string]struct {
+		change  func(params *DaemonMailDraftParams)
+		harness func(ctx context.Context, call *DaemonCall) bool
+		refused bool
+	}{
+		"a harness's own words":    {change: func(params *DaemonMailDraftParams) {}, harness: func(ctx context.Context, call *DaemonCall) bool { return true }, refused: false},
+		"a harness's answer":       {change: func(params *DaemonMailDraftParams) { params.InReplyTo = "a@x.example" }, harness: func(ctx context.Context, call *DaemonCall) bool { return true }, refused: true},
+		"a harness's references":   {change: func(params *DaemonMailDraftParams) { params.References = []string{"a@x.example"} }, harness: func(ctx context.Context, call *DaemonCall) bool { return true }, refused: true},
+		"a harness's thread":       {change: func(params *DaemonMailDraftParams) { params.ReplySubject = "Lease" }, harness: func(ctx context.Context, call *DaemonCall) bool { return true }, refused: true},
+		"a harness's draft":        {change: func(params *DaemonMailDraftParams) { params.DraftId = &draftId }, harness: func(ctx context.Context, call *DaemonCall) bool { return true }, refused: true},
+		"a harness's file":         {change: func(params *DaemonMailDraftParams) { params.Files = []*MailDraftFile{{Id: NewId()}} }, harness: func(ctx context.Context, call *DaemonCall) bool { return true }, refused: true},
+		"a file of no draft":       {change: func(params *DaemonMailDraftParams) { params.Files = []*MailDraftFile{nil} }, harness: func(ctx context.Context, call *DaemonCall) bool { return true }, refused: true},
+		"a caller nobody can name": {change: func(params *DaemonMailDraftParams) { params.InReplyTo = "a@x.example" }, harness: nil, refused: true},
+		"the person's thread": {change: func(params *DaemonMailDraftParams) {
+			params.InReplyTo, params.References, params.ReplySubject = "b@x.example", []string{"a@x.example"}, "Lease"
+		}, harness: func(ctx context.Context, call *DaemonCall) bool { return false }, refused: false},
+		"the person's draft's file": {change: func(params *DaemonMailDraftParams) {
+			params.DraftId, params.Files = &draftId, []*MailDraftFile{{Id: NewId()}}
+		}, harness: func(ctx context.Context, call *DaemonCall) bool { return false }, refused: false},
+	} {
+		checked, sent := []*MailSendArgs{}, []*MailSendArgs{}
+		world := newMailSendDaemonTestWorld(t, &DaemonMailSendBackends{
+			UnderHarness: c.harness,
+			Check: func(ctx context.Context, sidecar *Sidecar, args *MailSendArgs) (*SmtpSendCheck, error) {
+				checked = append(checked, args)
+				return &SmtpSendCheck{}, nil
+			},
+			Send: func(ctx context.Context, sidecar *Sidecar, args *MailSendArgs) (*MailSendResult, error) {
+				sent = append(sent, args)
+				return &MailSendResult{SendId: NewId()}, nil
+			},
+		})
+		params := plain
+		params.Network = world.networkId.String()
+		c.change(&params)
+		for _, method := range []string{DaemonMethodMailCheckSend, DaemonMethodMailSend} {
+			pid, refusal := os.Getpid(), ErrMailSendPersonOnly
+			if c.harness == nil {
+				// the socket names no process, and mail.send's row refuses such a caller before its handler reads the draft
+				if pid = 0; method == DaemonMethodMailSend {
+					refusal = ErrDaemonMethodPersonOnly
+				}
+			}
+			response := world.callFrom(t, pid, method, &params)
+			if c.refused {
+				testMailSendDaemonRefused(t, name+" at "+method, response, refusal)
+			} else if response.Error != nil {
+				t.Errorf("%s at %s: %s", name, method, response.Error.Message)
+			}
+		}
+		if want := map[bool]int{true: 0, false: 1}[c.refused]; len(checked) != want || len(sent) != want {
+			t.Errorf("%s: %d checked and %d sent", name, len(checked), len(sent))
+			continue
+		}
+		if !c.refused && (sent[0].InReplyTo != params.InReplyTo || sent[0].ReplySubject != params.ReplySubject || !slices.Equal(sent[0].References, params.References) || len(sent[0].Files) != len(params.Files)) {
+			t.Errorf("%s was sent as %+v", name, sent[0])
+		}
 	}
 }
 
@@ -93,13 +166,14 @@ func TestDaemonMailCheckSendAnswersADraftsDomains(t *testing.T) {
 	checked := []*MailSendArgs{}
 	answerNothing := false
 	world := newMailSendDaemonTestWorld(t, &DaemonMailSendBackends{
+		UnderHarness: func(ctx context.Context, call *DaemonCall) bool { return false },
 		Check: func(ctx context.Context, sidecar *Sidecar, args *MailSendArgs) (*SmtpSendCheck, error) {
 			checked = append(checked, args)
 			if answerNothing {
 				return nil, nil
 			}
 			return &SmtpSendCheck{Domains: []*SmtpDomainCheck{
-				{Domain: "chunking.example", Mode: SmtpModeBdat, ByteCount: 2048, CapByteCount: 1024, ExpectedDelay: 30 * time.Second, Prediction: SmtpCheckOk},
+				{Domain: "chunking.example", Mode: SmtpModeBdat, ByteCount: 2048, CapByteCount: 1024, ExpectedDelay: 30 * time.Second, Prediction: SmtpCheckOk, UploadByteCount: 3_000_000},
 				nil,
 				{Domain: "plain.example", Mode: SmtpModeData, ByteCount: 2048, CapByteCount: 1024, ExpectedDelay: 40 * time.Minute, Prediction: SmtpCheckTooLarge},
 				{Domain: "new.example", ByteCount: 2048, Prediction: SmtpCheckUnknown},
@@ -107,27 +181,29 @@ func TestDaemonMailCheckSendAnswersADraftsDomains(t *testing.T) {
 		},
 	})
 	params := &DaemonMailDraftParams{
-		Network: world.networkId.String(),
-		From:    "ann@acme.root.example",
-		To:      []string{"a@chunking.example"},
-		Cc:      []string{"b@plain.example"},
-		Bcc:     []string{"c@new.example"},
-		Subject: "Plans",
-		Text:    "Dinner at eight.",
+		Network:   world.networkId.String(),
+		From:      "ann@acme.root.example",
+		To:        []string{"a@chunking.example"},
+		Cc:        []string{"b@plain.example"},
+		Bcc:       []string{"c@new.example"},
+		Subject:   "Plans",
+		Text:      "Dinner at eight.",
+		InReplyTo: "b@x.example", References: []string{"a@x.example"},
 	}
 	response := world.call(t, DaemonMethodMailCheckSend, params)
 	if response.Error != nil {
 		t.Fatal(response.Error.Message)
 	}
 	want := `{"domains":[` +
-		`{"domain":"chunking.example","mode":1,"byte_count":2048,"cap_byte_count":1024,"expected_delay_ms":30000,"prediction":1},` +
+		`{"domain":"chunking.example","mode":1,"byte_count":2048,"cap_byte_count":1024,"expected_delay_ms":30000,"prediction":1,"upload_byte_count":3000000},` +
 		`{"domain":"plain.example","mode":2,"byte_count":2048,"cap_byte_count":1024,"expected_delay_ms":2400000,"prediction":2},` +
 		`{"domain":"new.example","mode":0,"byte_count":2048,"cap_byte_count":0,"expected_delay_ms":0,"prediction":3}]}`
 	if string(response.Result) != want {
 		t.Errorf("the check answered %s", response.Result)
 	}
 	if len(checked) != 1 || checked[0].From != params.From || !slices.Equal(checked[0].To, params.To) || !slices.Equal(checked[0].Cc, params.Cc) ||
-		!slices.Equal(checked[0].Bcc, params.Bcc) || checked[0].Subject != params.Subject || checked[0].Text != params.Text {
+		!slices.Equal(checked[0].Bcc, params.Bcc) || checked[0].Subject != params.Subject || checked[0].Text != params.Text ||
+		checked[0].InReplyTo != params.InReplyTo || !slices.Equal(checked[0].References, params.References) {
 		t.Fatalf("the check took %+v", checked)
 	}
 

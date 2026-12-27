@@ -2,8 +2,8 @@
 
 package sidecar_test
 
-// The device's x402 client for Parallel's gateway (SRCH-M13-02), on computetest.FakeParallel and FakeBase with a fake
-// clock, a loopback dialer and a broker that opens the payee and signs as searchsigner would, with the real seal and
+// The device's x402 client (SRCH-M13-02), here for Parallel's gateway alone, as a line that names no other engine has it,
+// on computetest.FakeParallel and FakeBase (both engines: websearch_engines_test.go), with a fake clock, a loopback dialer and a broker that opens the payee and signs as searchsigner would, with the real seal and
 // digest: the fake gateway checks every signature for real and settles it on the fake chain. The answers are built from
 // the gateway's documented schema, never recorded ones.
 
@@ -31,16 +31,57 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
 
+// The terms our service answers, or its failure.
+type testWebSearchTerms struct {
+	stateLock sync.Mutex
+	terms     *sidecar.ComputeTerms
+	err       error
+	reads     int
+}
+
+func (self *testWebSearchTerms) Terms(ctx context.Context) (*sidecar.ComputeTerms, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.reads += 1
+	return self.terms, self.err
+}
+
+func (self *testWebSearchTerms) set(terms *sidecar.ComputeTerms, err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.terms, self.err = terms, err
+}
+
+// The terms of a network that accepted version accepted of a clause published at version 2, 0 for none, its searches
+// open or not.
+func testWebSearchTermsAt(accepted int64, open bool) *sidecar.ComputeTerms {
+	terms := &sidecar.ComputeTerms{
+		TermsVersion:    1,
+		WebSearchClause: &sidecar.ComputeTermsClause{Version: 2, Text: "synthetic terms"},
+		MayAccept:       true,
+		SearchAccepted:  0 < accepted,
+		SearchCurrent:   accepted == 2,
+		SearchOpen:      open,
+	}
+	if 0 < accepted {
+		terms.Accepted = []*sidecar.ComputeTermsAcceptance{{Clause: sidecar.ComputeTermsClauseWebSearch, Version: accepted, MemberId: sidecar.NewId()}}
+	}
+	return terms
+}
+
 // The world a search runs in.
 type testWebSearchWorld struct {
-	t             *testing.T
-	clock         *sidecartest.FakeClock
-	base          *computetest.FakeBase
-	parallel      *computetest.FakeParallel
+	t        *testing.T
+	clock    *sidecartest.FakeClock
+	base     *computetest.FakeBase
+	parallel *computetest.FakeParallel
+	// nil where the line names Parallel alone
+	brave         *computetest.FakeBrave
 	payer         *computetest.FakeEvmKey
 	signer        hpke.PrivateKey
 	line          *sidecar.WebSearchPolicyLine
 	policy        *testWebSearchPolicy
+	terms         *testWebSearchTerms
 	broker        *testWebSearchBroker
 	dialer        *testWebSearchDialer
 	budget        *testWebSearchBudget
@@ -55,6 +96,8 @@ type testWebSearchWorld struct {
 type testWebSearchWorldArgs struct {
 	parallelSettings *computetest.FakeParallelSettings
 	settings         *sidecar.WebSearchSettings
+	// the line names Brave before Parallel (decision 1498)
+	brave bool
 }
 
 func newTestWebSearchWorld(t *testing.T, args *testWebSearchWorldArgs) *testWebSearchWorld {
@@ -77,15 +120,25 @@ func newTestWebSearchWorld(t *testing.T, args *testWebSearchWorldArgs) *testWebS
 	base.Fund(payer.Address(), big.NewInt(1_000_000_000))
 	signer := testWebSearchSignerKey(t, "websearch signer")
 	line := &sidecar.WebSearchPolicyLine{
-		Host:          computetest.FakeParallelHost,
-		Network:       base.Network(),
-		ChainId:       base.ChainId(),
-		Asset:         sidecar.WebSearchAddress(base.Usdc()),
-		AssetName:     computetest.FakeBaseUsdcName,
-		AssetVersion:  computetest.FakeBaseUsdcVersion,
-		CeilingAmount: 15000,
-		Payer:         sidecar.WebSearchAddress(payer.Address()),
-		SignerKey:     signer.PublicKey(),
+		Network:      base.Network(),
+		ChainId:      base.ChainId(),
+		Asset:        sidecar.WebSearchAddress(base.Usdc()),
+		AssetName:    computetest.FakeBaseUsdcName,
+		AssetVersion: computetest.FakeBaseUsdcVersion,
+		Payer:        sidecar.WebSearchAddress(payer.Address()),
+		SignerKey:    signer.PublicKey(),
+		Engines: []*sidecar.WebSearchPolicyEngine{
+			{Engine: sidecar.WebSearchEngineParallel, Host: computetest.FakeParallelHost, CeilingAmount: 15000, PayeeFresh: true},
+		},
+	}
+	var brave *computetest.FakeBrave
+	if args.brave {
+		if brave, err = computetest.NewFakeBrave(&computetest.FakeBraveArgs{Clock: clock, Seed: "websearch", Base: base}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(brave.Close)
+		line.Engines = append([]*sidecar.WebSearchPolicyEngine{{Engine: sidecar.WebSearchEngineBrave, Host: computetest.FakeBraveHost,
+			CeilingAmount: 5000, Payees: []sidecar.WebSearchAddress{sidecar.WebSearchAddress(brave.Payee())}}}, line.Engines...)
 	}
 	settings := args.settings
 	if settings == nil {
@@ -96,6 +149,7 @@ func newTestWebSearchWorld(t *testing.T, args *testWebSearchWorldArgs) *testWebS
 		clock:    clock,
 		base:     base,
 		parallel: parallel,
+		brave:    brave,
 		payer:    payer,
 		signer:   signer,
 		line:     line,
@@ -103,6 +157,10 @@ func newTestWebSearchWorld(t *testing.T, args *testWebSearchWorldArgs) *testWebS
 		store:    sidecartest.NewFakeStore(),
 	}
 	world.policy = &testWebSearchPolicy{line: line, price: &sidecar.WebSearchPrice{CatalogVersion: 7, NanoUsdPerSearch: 12_000_000}}
+	if args.brave {
+		world.policy.bravePrice = &sidecar.WebSearchPrice{CatalogVersion: 7, NanoUsdPerSearch: 6_000_000}
+	}
+	world.terms = &testWebSearchTerms{terms: testWebSearchTermsAt(2, true)}
 	world.broker = &testWebSearchBroker{world: world}
 	world.dialer = &testWebSearchDialer{world: world, exits: []string{"exit-a", "exit-b"}}
 	world.budget = &testWebSearchBudget{holds: map[sidecar.Id]int64{}}
@@ -116,16 +174,21 @@ func newTestWebSearchWorld(t *testing.T, args *testWebSearchWorldArgs) *testWebS
 
 // A client over the world's seams, as a restart builds one.
 func (self *testWebSearchWorld) newClient() *sidecar.WebSearchClient {
+	roots := self.parallel.RootCAs()
+	if self.brave != nil {
+		roots = computetest.FakeWebSearchRootCAs(self.brave, self.parallel)
+	}
 	client, err := sidecar.NewWebSearchClient(&sidecar.WebSearchClientArgs{
 		Settings:      self.settings,
 		Policy:        self.policy,
+		Terms:         self.terms,
 		Broker:        self.broker,
 		Dialer:        self.dialer,
 		Budget:        self.budget,
 		Outcomes:      self.outcomes,
 		ComputeNeeded: self.computeNeeded,
 		Clock:         self.clock,
-		RootCAs:       self.parallel.RootCAs(),
+		RootCAs:       roots,
 		Version:       "2026.11.27-test",
 	})
 	if err != nil {
@@ -143,9 +206,11 @@ type testWebSearchPolicy struct {
 	stateLock sync.Mutex
 	line      *sidecar.WebSearchPolicyLine
 	price     *sidecar.WebSearchPrice
-	lineErr   error
-	priceErr  error
-	refreshes int
+	// search/brave/context's, nil where the catalog doesn't sell it
+	bravePrice *sidecar.WebSearchPrice
+	lineErr    error
+	priceErr   error
+	refreshes  int
 	// the price RefreshCatalog moves to, nil for none
 	refreshed *sidecar.WebSearchPrice
 }
@@ -165,10 +230,16 @@ func (self *testWebSearchPolicy) Price(ctx context.Context, engine string, mode 
 	if self.priceErr != nil {
 		return nil, self.priceErr
 	}
-	if engine != sidecar.WebSearchEngineParallel {
+	held := self.price
+	switch {
+	case engine == sidecar.WebSearchEngineBrave && mode == sidecar.WebSearchKindContext:
+		if held = self.bravePrice; held == nil {
+			return nil, &sidecar.WebSearchError{Code: sidecar.WebSearchCodeSearchOff, Message: "not sold"}
+		}
+	case engine != sidecar.WebSearchEngineParallel:
 		return nil, errors.New("another engine")
 	}
-	price := *self.price
+	price := *held
 	return &price, nil
 }
 
@@ -246,13 +317,20 @@ func (self *testWebSearchBroker) Authorize(ctx context.Context, request *protoco
 		return nil, refusal
 	}
 	asset, _ := sidecar.WebSearchAddressOf(request.Asset)
-	if asset != world.line.Asset || request.Network != world.line.Network || world.line.CeilingAmount < request.Amount {
+	entry := world.line.Engine(request.Engine)
+	if entry == nil {
+		return nil, &sidecar.ComputeServiceError{Route: "POST /v1/search/authorize", Status: http.StatusConflict, Code: "search_off", Reason: sidecar.WebSearchReasonEngine}
+	}
+	if asset != world.line.Asset || request.Network != world.line.Network || entry.CeilingAmount < request.Amount {
 		return nil, &sidecar.ComputeServiceError{Route: "POST /v1/search/authorize", Status: http.StatusBadRequest, Code: "capacity"}
 	}
-	binding := &sidecar.WebSearchSealBinding{Amount: request.Amount, Asset: world.line.Asset, Network: world.line.Network}
+	binding := &sidecar.WebSearchSealBinding{Engine: request.Engine, Amount: request.Amount, Asset: world.line.Asset, Network: world.line.Network}
 	payee, answerKey, err := sidecar.WebSearchOpenPayee(world.signer, request.SealedPayee, binding, world.settings)
 	if err != nil {
 		return nil, &sidecar.ComputeServiceError{Route: "POST /v1/search/authorize", Status: http.StatusBadRequest, Code: "capacity"}
+	}
+	if payTo, err := sidecar.WebSearchAddressOf(payee.PayTo); err != nil || !entry.Pays(payTo) {
+		return nil, &sidecar.ComputeServiceError{Route: "POST /v1/search/authorize", Status: http.StatusConflict, Code: "search_off", Reason: sidecar.WebSearchReasonEngine}
 	}
 	self.stateLock.Lock()
 	if self.nonces == nil {
@@ -381,7 +459,11 @@ func (self *testWebSearchSession) DialContext(ctx context.Context, network strin
 	self.stateLock.Lock()
 	self.dials = append(self.dials, address)
 	self.stateLock.Unlock()
-	return self.dialer.world.parallel.DialContext(ctx, network, address)
+	world := self.dialer.world
+	if host, _, err := net.SplitHostPort(address); err == nil && world.brave != nil && host == computetest.FakeBraveHost {
+		return world.brave.DialContext(ctx, network, address)
+	}
+	return world.parallel.DialContext(ctx, network, address)
 }
 
 func (self *testWebSearchSession) Close() error {
@@ -666,7 +748,7 @@ func TestWebSearchClientBodyAndHeaders(t *testing.T) {
 			}
 		}
 		if request.Header.Get("Content-Type") != "application/json" || request.Header.Get("Accept-Encoding") != "identity" ||
-			request.Header.Get("User-Agent") != "ur/2026.11.27-test" {
+			request.Header.Get("User-Agent") != "ur/2026.11.27-test (URnetwork; https://ur.io)" {
 			t.Errorf("request %d's fixed headers: %v", i, request.Header)
 		}
 		if (request.Payment != nil) != (i%2 == 1) {
@@ -1129,8 +1211,8 @@ func TestWebSearchClientTicketLapsed(t *testing.T) {
 	}
 }
 
-// At most 25 searches a minute from a device: the 26th is rate_limited with when a place frees, before anything is
-// sent, and one goes again once the window passes.
+// At most 25 searches a minute from a device: the 26th waits its turn, asking for no egress, and past half of
+// AnswerTimeout is rate_limited with when a place frees; one whose place frees sooner goes as it does.
 func TestWebSearchClientPace(t *testing.T) {
 	world := newTestWebSearchWorld(t, nil)
 	world.dialer.refuse = errors.New("planted: no egress, so each search ends after its place in the pace")
@@ -1140,17 +1222,29 @@ func TestWebSearchClientPace(t *testing.T) {
 		}
 		world.clock.Advance(time.Second)
 	}
+	search := func() chan error {
+		answered := make(chan error, 1)
+		go func() {
+			_, err := world.client.Search(context.Background(), testWebSearchQuery())
+			answered <- err
+		}()
+		sidecar.AwaitWebSearchTurnsForTest(t, world.client, 1)
+		return answered
+	}
+	answered := search()
+	world.clock.Advance(world.settings.AnswerTimeout / 2)
 	var refusal *sidecar.WebSearchError
-	if _, err := world.client.Search(context.Background(), testWebSearchQuery()); !errors.As(err, &refusal) || refusal.Code != sidecar.WebSearchCodeRateLimited ||
-		refusal.RetryAfter != 35*time.Second {
+	if err := <-answered; !errors.As(err, &refusal) || refusal.Code != sidecar.WebSearchCodeRateLimited || refusal.RetryAfter != 20*time.Second {
 		t.Fatalf("the 26th: %v", err)
 	}
 	if len(world.dialer.asked) != world.settings.DevicePaceCount {
 		t.Fatal("the 26th asked for egress")
 	}
-	world.clock.Advance(35 * time.Second)
-	if _, err := world.client.Search(context.Background(), testWebSearchQuery()); sidecar.WebSearchErrorCode(err) != sidecar.WebSearchCodeUnavailable {
-		t.Fatalf("after the window: %v", err)
+	world.clock.Advance(10 * time.Second)
+	answered = search()
+	world.clock.Advance(10 * time.Second)
+	if err := <-answered; sidecar.WebSearchErrorCode(err) != sidecar.WebSearchCodeUnavailable {
+		t.Fatalf("one whose place came free: %v", err)
 	}
 }
 
@@ -1198,6 +1292,22 @@ func TestWebSearchClientBudgetFirst(t *testing.T) {
 	}
 	if world.broker.requestCount() != 0 || len(world.parallel.Requests()) != 0 || len(world.dialer.asked) != 0 {
 		t.Fatal("past the budget, the gateway or the broker was asked")
+	}
+}
+
+// A search refused before it leaves, here at the budget, takes no place in the device's pace: twice as many as the pace
+// holds are each told so at once, and the next one goes.
+func TestWebSearchClientRefusedTakesNoPace(t *testing.T) {
+	world := newTestWebSearchWorld(t, nil)
+	world.budget.refuse = errors.New("planted: the agent's day budget is spent")
+	for i := range 2 * world.settings.DevicePaceCount {
+		if _, err := world.client.Search(t.Context(), testWebSearchQuery()); sidecar.WebSearchErrorCode(err) != sidecar.WebSearchCodeInsufficientQuota {
+			t.Fatalf("search %d: %v", i, err)
+		}
+	}
+	world.budget.refuse = nil
+	if _, err := world.client.Search(t.Context(), testWebSearchQuery()); err != nil {
+		t.Fatalf("a search after them: %v", err)
 	}
 }
 

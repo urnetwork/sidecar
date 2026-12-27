@@ -42,7 +42,11 @@ func (self *ProgramStore) templateSummaryVersion(ctx context.Context, id Id) (*P
 	if view.log == nil || history.unavailable[id] {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
-	version := history.latestProgramVersions(programVersionLineage(history), &id)[id]
+	newest, unchecked := history.checkedPrograms(&id)
+	if unchecked[id] != nil {
+		return nil, ErrProgramUnchecked
+	}
+	version := newest[id]
 	if version == nil {
 		return nil, ErrProgramNotFound
 	}

@@ -14,8 +14,8 @@
 //	                       path where no file stands, through a private temporary file beside it (ProgramExportResult);
 //	                       the review is spent, whatever the outcome
 //
-// Both are refused to a caller with a harness process among its ancestors unless ur confirmed them on /dev/tty, as
-// program.* acts are (ErrProgramPersonAct, §29.6).
+// Both are refused to a caller with a harness process among its ancestors, as program.* acts are (program_daemon.go;
+// ErrProgramPersonAct, §29.6).
 
 package sidecar
 
@@ -126,6 +126,7 @@ func programExportDaemonMethods(export func(ctx context.Context, call *DaemonCal
 			if err := programPersonAct(ctx, call, source); err != nil {
 				return nil, err
 			}
+			ctx = withDaemonMemberTeamScope(ctx)
 			exporter, err := export(ctx, call, params.Network)
 			if err != nil {
 				return nil, err
@@ -148,6 +149,7 @@ func programExportDaemonMethods(export func(ctx context.Context, call *DaemonCal
 			if err := programPersonAct(ctx, call, source); err != nil {
 				return nil, err
 			}
+			ctx = withDaemonMemberTeamScope(ctx)
 			exporter, err := export(ctx, call, params.Network)
 			if err != nil {
 				return nil, err
@@ -166,6 +168,7 @@ func programExportDaemonMethods(export func(ctx context.Context, call *DaemonCal
 			if err := programPersonAct(ctx, call, source); err != nil {
 				return nil, err
 			}
+			ctx = withDaemonMemberTeamScope(ctx)
 			exporter, err := export(ctx, call, params.Network)
 			if err != nil {
 				return nil, err
@@ -183,6 +186,7 @@ func programExportDaemonMethods(export func(ctx context.Context, call *DaemonCal
 			if err := programPersonAct(ctx, call, source); err != nil {
 				return nil, err
 			}
+			ctx = withDaemonMemberTeamScope(ctx)
 			exporter, err := export(ctx, call, params.Network)
 			if err != nil {
 				return nil, err

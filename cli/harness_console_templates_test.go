@@ -1,6 +1,6 @@
 // The console shares the same preview and approval methods as ur program new.
 // A local fixture observes the confirmation boundary without any live runner.
-package main
+package cli
 
 import (
 	"context"
@@ -20,6 +20,12 @@ func TestUrProgramTemplateConsole(t *testing.T) {
 	var writes atomic.Int32
 	var reads atomic.Int32
 	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		// as a release answers: nobody provides imports, and the person's own agents' enclave takes templates
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodEnclaveProvider, Handler: func(context.Context, *sidecar.DaemonCall) (any, error) {
+			return &sidecar.EnclaveProviderAnswer{None: true, Templates: true}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
 		for _, method := range []string{sidecar.DaemonMethodProgramTemplatePreview, sidecar.DaemonMethodProgramTemplateInstall} {
 			err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: method, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				var request sidecar.ProgramTemplateRequest
@@ -126,6 +132,60 @@ func TestUrProgramTemplateConsole(t *testing.T) {
 	key(urHarnessKeyText, "y")
 	if !strings.Contains(draw(), "Waiting for approval review") || writes.Load() != 1 {
 		t.Fatalf("wanted one filing, got %d", writes.Load())
+	}
+}
+
+// Beside a daemon that installs no template they are listed, and Enter asks neither for a repository nor for a preview: one that
+// says so, one from before it had to say, and one from before the question.
+func TestUrProgramTemplateConsoleNotYet(t *testing.T) {
+	for name, answer := range map[string]map[string]any{"none": {"none": true, "templates": false}, "no word of templates": {"none": false}, "no such method": nil} {
+		t.Run(name, func(t *testing.T) { testUrProgramTemplateConsoleNotYet(t, answer) })
+	}
+}
+
+// answer is the daemon's, nil for one that lacks the method.
+func testUrProgramTemplateConsoleNotYet(t *testing.T, answer map[string]any) {
+	var asked atomic.Int32
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range []string{sidecar.DaemonMethodEnclaveProvider, sidecar.DaemonMethodProgramTemplatePreview} {
+			if answer == nil && method == sidecar.DaemonMethodEnclaveProvider {
+				continue
+			}
+			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: method, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				if method != sidecar.DaemonMethodEnclaveProvider || string(call.Params) != `{"network":"net"}` {
+					t.Error(method, string(call.Params))
+					return nil, sidecar.ErrProgramInvalid
+				}
+				asked.Add(1)
+				return answer, nil
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, _, _ := newTestUrCli(started.socketPath)
+	view := &urHarnessView{cli: cli, network: "net", person: true}
+	size := urHarnessConsoleSize{columns: 90, rows: 15}
+	for _, repository := range []string{"", "acme/api"} {
+		gallery, err := openUrTemplateConsole(view, repository)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if list := strings.Join(gallery.layout(size).rows, "\n"); !strings.Contains(list, "› Guardrails") {
+			t.Fatal("the templates are not listed", list)
+		}
+		gallery.receive(t.Context(), view, &urHarnessConsoleInputEvent{key: urHarnessKeyEnter})
+		text := strings.Join(gallery.layout(size).rows, "\n")
+		if !strings.Contains(text, urNotYet) || gallery.repositoryInput || gallery.preview != nil || gallery.ask {
+			t.Fatal("reviewed without a provider", text)
+		}
+	}
+	want := int32(2)
+	if answer == nil {
+		want = 0
+	}
+	if asked.Load() != want {
+		t.Fatal("asked", asked.Load())
 	}
 }
 

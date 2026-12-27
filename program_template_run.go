@@ -28,6 +28,11 @@ type ProgramTemplateRunChecks interface {
 	RegressionFailures(ctx context.Context, base, candidate map[string]string) (map[string]bool, error)
 }
 
+// An optional answer of a checker that only checks. Its runs record what they find and start no fix.
+type templateFixer interface {
+	Fixes() bool
+}
+
 // Only the instructions selected by the measured cell, ordinary task evidence
 // and the real remaining limits go to the fixer. No credentials travel here.
 type ProgramTemplateFixRequest struct {
@@ -251,10 +256,17 @@ func (self *templateRun) verify(ctx context.Context) error {
 		}
 		verified[name] = true
 	}
-	if !suite {
+	// a suite holds what a fix may have broken, so a run that fixes nothing needs none
+	if !suite && self.fixes() {
 		return fmt.Errorf("%w: missing whole suite", errTemplateReport)
 	}
 	return nil
+}
+
+// Whether the run may change files, as one does whose work says nothing of it.
+func (self *templateRun) fixes() bool {
+	fixer, ok := self.work.(templateFixer)
+	return !ok || fixer.Fixes()
 }
 
 // Runs one row on a tree under the base's rules. more is the time beside the row's own that a step was given.
@@ -483,6 +495,11 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		result.notes = append(result.notes, self.notes[noted:]...)
 	}
 	templateNoteLines(result.notes, self.guard.base)
+	if !self.fixes() {
+		// it only checks: its observations say what it found, and no agent starts
+		result.left = len(findings)
+		return result, nil
+	}
 	if len(open) == 0 && len(edits) == 0 && proposal == "" {
 		if len(findings) != 0 {
 			// each is its owner's to answer, or has no evidence to be had, and no agent is asked

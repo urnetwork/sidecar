@@ -317,16 +317,23 @@ func computeCreditLotWithPeriod(env operator.Env, ctx context.Context, settings 
 		if err != nil || !answer.Credited || period == nil {
 			return err
 		}
-		monthly, err := model.ComputeAutoRenewGetInTx(env, ctx, tx, request.NetworkId, model.ComputeAutoRenewModeMonthly, true)
-		if err != nil {
-			return err
-		}
-		if !computeMonthlyLeavesTier(monthly, period) {
-			// Another subscription owns the network's tier.
-			return nil
+		if period.Market.Store() {
+			// beside another plan, a store's month takes no place here: its report (ComputeMonthlyStoreReport), which
+			// alone knows whether it renews, says which is the network's plan, and what the other one's days are owed
+			rows, err := computePlanRowsInTx(env, ctx, tx, period.NetworkId, true)
+			if err != nil {
+				return err
+			}
+			live := computePlanLive(rows.monthly, rows.tier, now)
+			held := live != (computePlanRef{}) && live != computePlanRef{market: period.Market, marketRef: period.MarketRef}
+			if held || !computeMonthlyLeavesTier(rows.monthly, period) {
+				return nil
+			}
 		}
 		// the mail enclave's month is reserved from the grant before anything else is admitted on it (§48.13)
-		reserved, err = computeTierPeriodInTx(env, ctx, tx, settings, period, now)
+		reserved, err = computeTierReservingInTx(env, ctx, tx, settings, period.NetworkId, now, func() error {
+			return computePlanPeriodInTx(env, ctx, tx, settings, period, now)
+		})
 		return err
 	}, operator.DbIsolationReadCommitted)
 	if err != nil {

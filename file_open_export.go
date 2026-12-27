@@ -19,6 +19,9 @@ type fileExportTicket struct {
 	action string
 	link   *protocol.FileLink
 	vault  Id
+	// what is handed out, of the file at this place
+	path string
+	data []byte
 	// What the platform did with the copy, once it said so, until the
 	// person's record holds it.
 	owed *FileDestination
@@ -33,7 +36,7 @@ func (self *fileOpenSession) prepareExport(current *fileEditorVersion, action st
 	}
 	key := newFileIdentity()
 	ticket := hex.EncodeToString(key[:])
-	self.export = &fileExportTicket{id: ticket, action: action, link: link, vault: vault}
+	self.export = &fileExportTicket{id: ticket, action: action, link: link, vault: vault, path: current.path, data: current.data}
 	return &FileExportData{Ticket: ticket, Name: path.Base(current.path), Content: append([]byte{}, current.data...), Version: current.token, Warning: FileExportWarning}, nil
 }
 

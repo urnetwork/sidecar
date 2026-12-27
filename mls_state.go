@@ -15,8 +15,11 @@
 //
 // A file is a run of sections, each a big-endian uint32 length and that many bytes, so a reader holds one section at
 // a time: a state is a header section, then one section per ratchet_tree entry, which is how a 2.83 MB tree streams
-// in and out with no second copy, as iOS needs (§18.4). A reader reads every file to its end, because the store
-// authenticates its last chunk only there, so a cut file is a failure and never a shorter state.
+// in and out with no second copy, as iOS needs (§18.4). A draft's header holds its commit's message, its Welcome and the
+// leaves it removes, which grow with the devices one commit adds and removes, past a section at a few hundred: so it is
+// a long body, full sections and then a shorter one, and a header that fits in one section is that section alone. A
+// reader reads every file to its end, because the store authenticates its last chunk only there, so a cut file is a
+// failure and never a shorter state.
 //
 // Loads only one group's tree at a time, the caller's (§18.4's budgets): nothing here caches a state. Another
 // epoch's secrets are never written: a state file holds one epoch, and the draft holds the next only until the
@@ -110,6 +113,31 @@ func mlsReadStateSection(reader io.Reader) ([]byte, error) {
 	body := make([]byte, byteCount)
 	if _, err := io.ReadFull(reader, body); err != nil {
 		return nil, mlsStateReadFault(err)
+	}
+	return body, nil
+}
+
+// Writes a long body: full sections, then the shorter one that ends it, empty after a body of full ones alone.
+func mlsWriteStateBody(writer io.Writer, body []byte) error {
+	for mlsStateSectionMaxByteCount <= len(body) {
+		if err := mlsWriteStateSection(writer, body[:mlsStateSectionMaxByteCount]); err != nil {
+			return err
+		}
+		body = body[mlsStateSectionMaxByteCount:]
+	}
+	return mlsWriteStateSection(writer, body)
+}
+
+// Reads one long body, a section at a time, so no length read from a damaged file allocates more than one section.
+func mlsReadStateBody(reader io.Reader) ([]byte, error) {
+	body, err := mlsReadStateSection(reader)
+	if err != nil {
+		return nil, err
+	}
+	for last := body; len(last) == mlsStateSectionMaxByteCount; body = append(body, last...) {
+		if last, err = mlsReadStateSection(reader); err != nil {
+			return nil, err
+		}
 	}
 	return body, nil
 }
@@ -596,7 +624,7 @@ func (self *mlsStateStore) putDraft(groupId Id, staged *mlsStagedState) error {
 		return err
 	}
 	return self.put(mlsStateGroupName(groupId, "draft"), func(writer io.Writer) error {
-		if err := mlsWriteStateSection(writer, encodedHeader); err != nil {
+		if err := mlsWriteStateBody(writer, encodedHeader); err != nil {
 			return err
 		}
 		return mlsWriteGroupState(writer, staged.next)
@@ -604,7 +632,7 @@ func (self *mlsStateStore) putDraft(groupId Id, staged *mlsStagedState) error {
 }
 
 // This member's draft on a group whose header want takes: ErrSidecarStoreAbsent when none is there, and nil with no
-// error when want refuses it, read no further than its header section, so matching a commit against a draft never
+// error when want refuses it, read no further than its header, so matching a commit against a draft never
 // loads the draft's next epoch. A draft want takes is read to its end, as every file here is, before anything of
 // it is used.
 func (self *mlsStateStore) draft(groupId Id, suite *mlsCipherSuite, settings *mlsGroupSettings, credentialValidator mlsCredentialValidator, want func(staged *mlsStagedState) bool) (*mlsStagedState, error) {
@@ -613,10 +641,33 @@ func (self *mlsStateStore) draft(groupId Id, suite *mlsCipherSuite, settings *ml
 		return nil, err
 	}
 	defer reader.Close()
-	header, err := mlsReadStateSection(reader)
+	header, err := mlsReadStateBody(reader)
 	if err != nil {
 		return nil, err
 	}
+	staged, err := mlsDecodeDraftHeader(header)
+	if err != nil {
+		return nil, err
+	}
+	if !want(staged) {
+		return nil, nil
+	}
+	if staged.next, err = mlsReadGroupState(reader, suite, settings, credentialValidator); err != nil {
+		return nil, err
+	}
+	if err := mlsReadStateEnd(reader); err != nil {
+		staged.next.erase()
+		return nil, err
+	}
+	if staged.next.epoch() != staged.baseEpoch+1 || !bytes.Equal(staged.next.groupId(), groupId.Bytes()) {
+		staged.next.erase()
+		return nil, fmt.Errorf("%w: a draft not of its group's next epoch", errMlsStateFormat)
+	}
+	return staged, nil
+}
+
+// A draft's staged commit as its header holds it, without its next epoch.
+func mlsDecodeDraftHeader(header []byte) (*mlsStagedState, error) {
 	decoder, err := mlsStateDecoder(header)
 	if err != nil {
 		return nil, err
@@ -643,20 +694,6 @@ func (self *mlsStateStore) draft(groupId Id, suite *mlsCipherSuite, settings *ml
 	}
 	if len(staged.welcome) == 0 {
 		staged.welcome = nil
-	}
-	if !want(staged) {
-		return nil, nil
-	}
-	if staged.next, err = mlsReadGroupState(reader, suite, settings, credentialValidator); err != nil {
-		return nil, err
-	}
-	if err := mlsReadStateEnd(reader); err != nil {
-		staged.next.erase()
-		return nil, err
-	}
-	if staged.next.epoch() != staged.baseEpoch+1 || !bytes.Equal(staged.next.groupId(), groupId.Bytes()) {
-		staged.next.erase()
-		return nil, fmt.Errorf("%w: a draft not of its group's next epoch", errMlsStateFormat)
 	}
 	return staged, nil
 }

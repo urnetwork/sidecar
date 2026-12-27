@@ -6,7 +6,9 @@
 //	                                 its held bytes counted as freed, so no field, value or count shows a hold (owner
 //	                                 decision 184); an entry whose 30 d have passed has left the listing whether or not
 //	                                 a write has evicted it yet, a held one, which the table keeps for its deletions,
-//	                                 too, so a held drop leaves when its done twin would (owner decision 643)
+//	                                 too, so a held drop leaves when its done twin would (owner decision 643); a pending
+//	                                 one whose append came late and that nothing shows whether it ran has the reason
+//	                                 UNPROVEN (drop_late.go)
 //	POST .../drops/preview           (admin) EvsDropPreviewRequest: its paths held to an EvsDropPath's shape, map_parts
 //	                                 empty or one per older lineage entry, and the counts within 1,048,576 in all (409
 //	                                 DROP_LIST); counted against evs_drop_previews_per_day (§20.4), 429 past it; the
@@ -74,7 +76,9 @@ func (self *EvsEngine) serveDrops(request *EvsRequest) {
 		request.Unavailable(nil)
 		return
 	}
-	request.Reply(DropStatuses(read.State, read.ReadAt, self.drops.Settings()))
+	reply := DropStatuses(read.State, read.ReadAt, self.drops.Settings())
+	self.drops.explainLate(request.Ctx, request.RepoId, read.State, read.ReadAt, reply)
+	request.Reply(reply)
 }
 
 // The listing of a table at now (§11.20's GET .../drops): void records whose entries have left, as their drop_id and

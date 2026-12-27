@@ -86,7 +86,7 @@ INTRO = {
           "signature covers. The keyless device role parses only `protocol/bridge`'s `signed.proto`, `auth.proto` "
           "and `bridge.proto` (§4.4)."),
     'E': ("Compiled from the sections' Interfaces subsections and the tables they point to (§12.8's routes), with "
-          "§2.8, §4.6, §19.4, §19.5, §19.6 and §19.7. Routes are documented in connect/api/bringyour.yml and classified in "
+          "§2.8, §4.6, §19.4, §19.5, §19.6 and §19.7. Routes are documented in sidecar/api/sidecar.yml and classified in "
           "server/api/route_authz.go (§7); migrations continue from 926, each group pending under `sidecar_pending` "
           "until its own milestone's Gn-out registers it (§19.7). evs and gkm keep no Postgres rows: their durable "
           "state is objects in the file cluster (owner decision 2), placed per repo on one metadata cluster (owner "
@@ -290,6 +290,11 @@ ROUTES = _replace(ROUTES, '`GET /gkm/groups/<id>/gen?since=`, `/wraps/<g>`, `/dr
      "Generations; the caller's deliveries of g, the object at want first and its prefix on a miss, which hints "
      "wrap-pending (§10.6's late wraps); the newest GenRotate for depositors (up to 64 after since), sealed "
      'GroupInfo on demand (an older one also hints wrap-pending, KF5), pending Welcomes', '§10.14'))
+ROUTES = _insert_after(ROUTES, '`GET /gkm/groups/<id>/gen?since=`, `/wraps/<g>?recipient=&want=<k8>&since=`, '
+                               '`/drop-key?since=<g>`, `/group-info?want=<epoch>`; `GET /gkm/welcomes`',
+    ('`GET /gkm/repos/<id>/holder?without=`', "Client (gkm token), an Owner's own device",
+     "Whether another device has the repo's keys, before a lost device's copy of it is given up; nothing of a key",
+     '§10.14'))
 ROUTES = _replace(ROUTES, '`PUT\\|GET\\|DELETE /evs/v1/repos/<id>[?now=1]`; `POST /evs/v1/repos/<id>/restore`, `/reseed`',
     ('`PUT\\|GET\\|DELETE /evs/v1/repos/<id>[?now=1]`; `POST /evs/v1/repos/<id>/restore`, `/reseed`',
      'Client (evs token; DELETE, restore and reseed `admin`)',
@@ -318,6 +323,13 @@ ROUTES = _replace(ROUTES, '`POST /mail/enable`; `GET /mail/status`',
     ('`POST /mail/enable`; `GET /mail/status`', 'Client',
      "Turn on §12's mail records, the wildcard MX included, and the MTA-STS system publish, for which each receiver's "
      "`smtp/25/mx` listen grant stands in for `tls/` grants (§9.10); status", '§15.15'))
+ROUTES = _insert_after(ROUTES, '`POST /mail/enable`; `GET /mail/status`',
+    ('`POST /mail/enable-again`', "Network, Admin role, a person's own act",
+     "Take back an Owner's or Admin's turning mail off (owner decision 1257)", '§15.15'))
+ROUTES = _insert_after(ROUTES, '`POST /mail/enable`; `GET /mail/status`',
+    ('`POST /mail/disable`', "Network, Admin role, a person's own act",
+     "Turn mail off for the whole network; its addresses, stored mail and devices' published keys stay "
+     "(owner decision 1166)", '§15.15'))
 ROUTES = _replace(ROUTES, '`POST /dns/records`',
     ('`POST /dns/records`', "Service token (aud `dns`); §8.10's gate for §8 `admin` on `dns:<host>` (I-8)",
      "The same for sidecars and §16's tools; under a decision, a retry under its `Idempotency-Key: <effect_key>` gets "
@@ -664,7 +676,7 @@ ROUTES = _replace(ROUTES, '`POST /network/remove-client`',
      "statement verified under the caller's identity key and checked against api's member rows, kept only as the "
      "admin event (D-TEAM-38; owner decision 816)", '§5.15, §7.10'))
 ROUTES = _insert_after(ROUTES, '`POST /network/config/reseed`',
-    ('`POST /network/config/adopt`', 'Client (a Pro or Team network with no entry 0 at api)',
+    ('`POST /network/config/adopt`', 'Client (a hosted network with no entry 0 at api)',
      "An upgrade's first migration uploads its Community store's log, {genesis, entries from the retention point, "
      "their bases' rows, config_pushes from version 1}: api checks it as a new device would, as a site-loss upload "
      "and by descent from C_0, writes entry 0 and the entries at their positions and becomes the log's writer, "
@@ -720,6 +732,10 @@ TABLES = _replace(TABLES, _QUOTAT,
      "chosen) and `grace_end_time`, which §19.4's grace pass writes and which last until the grace ends (D-QUOTA-18; "
      "owner decision 816); daily usage per network and meter; debits until applied; usage batches by id", 'MG2',
      '§20.14'))
+TABLES = _insert_after(TABLES, _QUOTAT,
+    ('`network_plan_end`', 'api',
+     "The day a network's plan ended, whether the person ended it, and since when neither a plan nor credit pays for "
+     "what it stores with us (owner decision 1504)", 'its own', '§20.14'))
 _TW = [r for r in SERVICES if r[0] == 'taskworker (existing)']
 assert len(_TW) == 1 and _TW[0][2].count('usage rollups and Stripe meters; ') == 1, 'taskworker row moved'
 SERVICES = _replace(SERVICES, 'taskworker (existing)',
@@ -773,7 +789,7 @@ ROUTES = _replace(ROUTES, '`POST /network/remove-client`',
 _AD = [r for r in ROUTES if r[0] == '`POST /network/config/adopt`']
 assert len(_AD) == 1 and _AD[0][2].count('refusing a second adoption (§7.9') == 1, 'adopt row moved'
 ROUTES = _replace(ROUTES, '`POST /network/config/adopt`',
-    (_AD[0][0], 'Client (a Pro or Team network with no entry 0 at api, or one inside a downgrade\'s or lapse\'s grace)',
+    (_AD[0][0], 'Client (a hosted network with no entry 0 at api, or one inside a downgrade\'s or lapse\'s grace)',
      _AD[0][2].replace('refusing a second adoption (§7.9',
                        "refusing a second but for a renewal inside a grace, which returns its log's entries past api's "
                        "tip at their positions, gates enforcing again (D-TEAM-36; owner decision 816's answer 20; §7.9"),
@@ -870,10 +886,9 @@ _trace('346-350', '"Community / Pro / Team',
         "transfer and storage, at existing rates (owner decision 122); sends, entries and endpoints are hard caps"))
 _trace('355', '"Encrypted Storage 1GB, 20GB, 200GB"',
        ('355', '"Encrypted Storage 1GB, 20GB, 200GB"', '§20.4; §11.13 (D-EVS-16); §20.13',
-        'departed (Q-QUOTA-1, owner 122, 816, 911)',
-        "Local on Community, on its own devices (owner decision 816), and 100 GiB on Pro, each paid Team seat adding "
-        "Pro's, pooled (owner decision 911); in GiB, "
-        "pro.yml's binary unit and owner decision 122's price unit"))
+        'departed (Q-QUOTA-1, owner 122, 816, 911; CO-125)',
+        "Local on Community and on Pro without a compute plan, on the network's own devices (owner decision 816); "
+        "hosted on compute plans and Team, with no quota, charged by the hour on compute credits"))
 _trace('356', '"Send Emails/day 5 200 20000"',
        ('356', '"Send Emails/day 5 200 20000"', '§14.7; §20.4', 'refined (Q-SMTP-2, owner 30); amended for Team (owner 911)',
         "Outbound connections per day; a hard cap (owner decision 27); Team's is Pro's a paid seat, pooled (owner "

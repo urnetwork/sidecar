@@ -8,13 +8,12 @@
 // run whose next call would pass its budget's room is refused at admission, before the provider; and after the writer
 // restarts, the reopened run resumes with the room it had left, which takes one more call and refuses the next.
 
-package main
+package cli
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"testing"
 
@@ -24,7 +23,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
-	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
 const (
@@ -126,16 +124,7 @@ func TestDaemonHarnessWeakRunBudgetThroughUrHarness(t *testing.T) {
 			t.Errorf("the writer did not close: %v", err)
 		}
 	}()
-	memberId := world.networks[0].Owner().MemberId
-	keys, err := urDaemonGkmClient(writer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
-		Sidecar: writer, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &memberId,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	world.awaitVault(engines, writer)
 	// the fixture's sequencer takes the device's signed agent repository declarations, and its record writes directly
 	prepare := func(device *sidecar.Sidecar) {
 		t.Helper()
@@ -333,19 +322,7 @@ func TestDaemonHarnessWeakRunBudgetThroughUrHarness(t *testing.T) {
 		t.Fatalf("the tight run has %d left, want %d", got, left)
 	}
 
-	// the writer restarts as after a crash, the tight run's open-run marker kept, and its Harness reopens the run
-	store, markerName, err := sidecar.HarnessVaultTestOpenRunFile(writer, tight.Run().Id())
-	if err != nil {
-		t.Fatal(err)
-	}
-	marker, err := store.Open(markerName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	saved, err := io.ReadAll(marker)
-	if err := errors.Join(err, marker.Close()); err != nil {
-		t.Fatal(err)
-	}
+	// the writer stops and starts as a daemon does, which closes no run, and its Harness reopens the tight one
 	settle(harness)
 	harness = nil
 	writerId := writer.Identity().SidecarId
@@ -359,27 +336,6 @@ func TestDaemonHarnessWeakRunBudgetThroughUrHarness(t *testing.T) {
 	writer = restarted
 	world.standing(writer, world.networks[0])
 	prepare(writer)
-	store, markerName, err = sidecar.HarnessVaultTestOpenRunFile(writer, tight.Run().Id())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if current, err := store.Open(markerName); err == nil {
-		current.Close()
-	} else if errors.Is(err, sidecar.ErrSidecarStoreAbsent) {
-		output, err := store.Create(markerName)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := output.Write(saved); err != nil {
-			output.Close()
-			t.Fatal(err)
-		}
-		if err := errors.Join(output.Commit(), output.Close()); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		t.Fatal(err)
-	}
 	harness, err = writer.Harness()
 	if err != nil {
 		t.Fatal(err)

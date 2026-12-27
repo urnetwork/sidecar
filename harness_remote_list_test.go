@@ -20,10 +20,16 @@ import (
 func newTestRemoteHarnessRoster(t *testing.T) (*Sidecar, *testEnclaveNet) {
 	t.Helper()
 	net := newTestEnclaveNet(t)
-	return newTestRemoteHarnessCore(t, net, net.sponsorDevice), net
+	return newTestRemoteHarnessRosterOn(t, net), net
 }
 
-// newTestRemoteHarnessRoster's, at another device of the member.
+// The roster of the sponsor's device on net.
+func newTestRemoteHarnessRosterOn(t *testing.T, net *testEnclaveNet) *Sidecar {
+	t.Helper()
+	return newTestRemoteHarnessCore(t, net, net.sponsorDevice)
+}
+
+// newTestRemoteHarnessRosterOn's, at another device of the member.
 func newTestRemoteHarnessCore(t *testing.T, net *testEnclaveNet, device testConfigDevice) *Sidecar {
 	t.Helper()
 	core, replica, _ := newTestConnectionReplica(t, testConnectionStatusReplicaArgs{}, net.testConfigNet, net.member, device)
@@ -74,12 +80,12 @@ func TestRemoteHarnessDevicesMatchMemberAndSigner(t *testing.T) {
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(tagged, net.member, testConfigId("enclave")))
 	net.registerRemoteHarnessKey(tagged, "tagged key", bridge.KeyPurpose_KEY_PURPOSE_SSH)
 
-	rows, err := core.remoteHarnessDevices(t.Context(), net.member)
+	rows, err := core.remoteHarnessDevices(t.Context(), core.CaptureMemberTeamScope, net.member)
 	want := remoteHarnessDevice{Id: "device:" + desktop.sidecarId.String(), Kind: "device", State: "unknown"}
 	if err != nil || len(rows) != 1 || rows[0] != want {
 		t.Fatalf("device candidates = %+v, %v, want %+v", rows, err, want)
 	}
-	if rows, err := core.remoteHarnessDevices(t.Context(), net.ownerMemberId); rows != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+	if rows, err := core.remoteHarnessDevices(t.Context(), core.CaptureMemberTeamScope, net.ownerMemberId); rows != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
 		t.Fatalf("another member's roster = %+v, %v", rows, err)
 	}
 }
@@ -89,18 +95,18 @@ func TestRemoteHarnessDevicesExpireOffline(t *testing.T) {
 	core, net := newTestRemoteHarnessRoster(t)
 	key := net.registerRemoteHarnessKey(net.admitRemoteHarnessDevice("expiring"), "short lived", bridge.KeyPurpose_KEY_PURPOSE_SSH)
 	core.clock = fixedClock{at: time.UnixMilli(key.NotAfter - 1)}
-	if rows, err := core.remoteHarnessDevices(t.Context(), net.member); err != nil || len(rows) != 1 {
+	if rows, err := core.remoteHarnessDevices(t.Context(), core.CaptureMemberTeamScope, net.member); err != nil || len(rows) != 1 {
 		t.Fatalf("just before expiry = %+v, %v", rows, err)
 	}
 	core.clock = fixedClock{at: time.UnixMilli(key.NotAfter)}
-	if rows, err := core.remoteHarnessDevices(t.Context(), net.member); err != nil || rows == nil || len(rows) != 0 {
+	if rows, err := core.remoteHarnessDevices(t.Context(), core.CaptureMemberTeamScope, net.member); err != nil || rows == nil || len(rows) != 0 {
 		t.Fatalf("at expiry = %+v, %v", rows, err)
 	}
 	// A slow local clock cannot revive a key the signed log has already outlived.
 	core.clock = fixedClock{at: time.UnixMilli(key.NotAfter - 1)}
 	net.timeMs = key.NotAfter
 	net.admitRemoteHarnessDevice("later admission")
-	if rows, err := core.remoteHarnessDevices(t.Context(), net.member); err != nil || len(rows) != 0 {
+	if rows, err := core.remoteHarnessDevices(t.Context(), core.CaptureMemberTeamScope, net.member); err != nil || len(rows) != 0 {
 		t.Fatalf("after signed advance = %+v, %v", rows, err)
 	}
 }
@@ -114,7 +120,7 @@ func TestRemoteHarnessDevicesLoseRevokedAndSuspendedSigners(t *testing.T) {
 	key := net.registerRemoteHarnessKey(first, "first key", bridge.KeyPurpose_KEY_PURPOSE_SSH)
 	net.registerRemoteHarnessKey(second, "second key", bridge.KeyPurpose_KEY_PURPOSE_SSH)
 	net.registerRemoteHarnessKey(third, "third key", bridge.KeyPurpose_KEY_PURPOSE_SSH)
-	if rows, err := core.remoteHarnessDevices(t.Context(), net.member); err != nil || len(rows) != 3 {
+	if rows, err := core.remoteHarnessDevices(t.Context(), core.CaptureMemberTeamScope, net.member); err != nil || len(rows) != 3 {
 		t.Fatalf("before withdrawal = %+v, %v", rows, err)
 	}
 	net.mustPost(first, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{Header: net.header(), KeyId: key.KeyId})
@@ -122,7 +128,7 @@ func TestRemoteHarnessDevicesLoseRevokedAndSuspendedSigners(t *testing.T) {
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
 		Header: net.header(), Subject: third.sidecarId.Bytes(), SuspendId: aclTestSuspendId("remote device"),
 	})
-	if rows, err := core.remoteHarnessDevices(t.Context(), net.member); err != nil || rows == nil || len(rows) != 0 {
+	if rows, err := core.remoteHarnessDevices(t.Context(), core.CaptureMemberTeamScope, net.member); err != nil || rows == nil || len(rows) != 0 {
 		t.Fatalf("after withdrawal = %+v, %v", rows, err)
 	}
 }
@@ -139,26 +145,19 @@ func TestRemoteHarnessDevicesRequireFreshKeyAfterCascade(t *testing.T) {
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_ADMISSION_CONFIRM, &protocol.AdmissionConfirm{
 		Header: net.header(), SidecarId: desktop.sidecarId.Bytes(),
 	})
-	if rows, err := core.remoteHarnessDevices(t.Context(), net.member); err != nil || len(rows) != 0 {
+	if rows, err := core.remoteHarnessDevices(t.Context(), core.CaptureMemberTeamScope, net.member); err != nil || len(rows) != 0 {
 		t.Fatalf("void registration = %+v, %v", rows, err)
 	}
 	net.registerRemoteHarnessKey(desktop, "replacement key", bridge.KeyPurpose_KEY_PURPOSE_SSH)
-	if rows, err := core.remoteHarnessDevices(t.Context(), net.member); err != nil || len(rows) != 1 {
+	if rows, err := core.remoteHarnessDevices(t.Context(), core.CaptureMemberTeamScope, net.member); err != nil || len(rows) != 1 {
 		t.Fatalf("fresh registration = %+v, %v", rows, err)
 	}
 }
 
-// Duplicate names take config's normal suffixes. Ids and order survive loss of the cached names.
-func TestRemoteHarnessDevicesKeepDistinctIdsForDuplicateNames(t *testing.T) {
-	core, net := newTestRemoteHarnessRoster(t)
-	first := net.admitRemoteHarnessDevice("first desktop")
-	second := net.admitRemoteHarnessDevice("second desktop")
-	net.registerRemoteHarnessKey(second, "second desktop key", bridge.KeyPurpose_KEY_PURPOSE_SSH)
-	net.registerRemoteHarnessKey(first, "first desktop key", bridge.KeyPurpose_KEY_PURPOSE_SSH)
-	names := &protocol.ConfigNameTable{Names: []*protocol.ConfigName{
-		{SidecarId: second.sidecarId.Bytes(), Name: "desk"},
-		{SidecarId: first.sidecarId.Bytes(), Name: "desk"},
-	}}
+// Posts a base whose head carries the names, and has the client hold that head. Answers the held one.
+func (self *testEnclaveNet) holdConfigNames(client *ConfigClient, names *protocol.ConfigNameTable) *configClientLocalHead {
+	self.t.Helper()
+	t, net := self.t, self
 	settings := &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureEnclaves)}
 	head, err := NewConfigHead(map[string][]byte{
 		ConfigHeadGenesisPath:         net.signedGenesis,
@@ -189,8 +188,24 @@ func TestRemoteHarnessDevicesKeepDistinctIdsForDuplicateNames(t *testing.T) {
 	if verdict := net.push(entry); !verdict.Accepted() {
 		t.Fatal(verdict.Refusal)
 	}
+	held := &configClientLocalHead{version: version, chain: digest, head: head}
+	client.localHead.Store(held)
+	return held
+}
+
+// Duplicate names take config's normal suffixes. Ids and order survive loss of the cached names.
+func TestRemoteHarnessDevicesKeepDistinctIdsForDuplicateNames(t *testing.T) {
+	core, net := newTestRemoteHarnessRoster(t)
+	first := net.admitRemoteHarnessDevice("first desktop")
+	second := net.admitRemoteHarnessDevice("second desktop")
+	net.registerRemoteHarnessKey(second, "second desktop key", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	net.registerRemoteHarnessKey(first, "first desktop key", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	names := &protocol.ConfigNameTable{Names: []*protocol.ConfigName{
+		{SidecarId: second.sidecarId.Bytes(), Name: "desk"},
+		{SidecarId: first.sidecarId.Bytes(), Name: "desk"},
+	}}
 	client := core.MemberReplica().Config()
-	client.localHead.Store(&configClientLocalHead{version: version, chain: digest, head: head})
+	held := net.holdConfigNames(client, names)
 	want := []remoteHarnessDevice{
 		{Id: "device:" + first.sidecarId.String(), Name: "desk", Kind: "device", State: "unknown"},
 		{Id: "device:" + second.sidecarId.String(), Name: "desk-2", Kind: "device", State: "unknown"},
@@ -198,7 +213,7 @@ func TestRemoteHarnessDevicesKeepDistinctIdsForDuplicateNames(t *testing.T) {
 	if second.sidecarId.Cmp(first.sidecarId) < 0 {
 		slices.Reverse(want)
 	}
-	if rows, err := core.remoteHarnessDevices(t.Context(), net.member); err != nil || !slices.Equal(rows, want) {
+	if rows, err := core.remoteHarnessDevices(t.Context(), core.CaptureMemberTeamScope, net.member); err != nil || !slices.Equal(rows, want) {
 		t.Fatalf("named devices = %+v, %v, want %+v", rows, err, want)
 	}
 	// the member's own device list, which `ur devices` and the app show, gives the same names
@@ -218,10 +233,11 @@ func TestRemoteHarnessDevicesKeepDistinctIdsForDuplicateNames(t *testing.T) {
 	if names := listed(); names[first.sidecarId] != "desk" || names[second.sidecarId] != "desk-2" || names[net.sponsorDevice.sidecarId] != "" {
 		t.Fatalf("the device list's names = %v", names)
 	}
-	digest[0] ^= 1
-	client.localHead.Store(&configClientLocalHead{version: version, chain: digest, head: head})
+	other := *held
+	other.chain[0] ^= 1
+	client.localHead.Store(&other)
 	want[0].Name, want[1].Name = "", ""
-	if rows, err := core.remoteHarnessDevices(t.Context(), net.member); err != nil || !slices.Equal(rows, want) {
+	if rows, err := core.remoteHarnessDevices(t.Context(), core.CaptureMemberTeamScope, net.member); err != nil || !slices.Equal(rows, want) {
 		t.Fatalf("unverified names = %+v, %v, want %+v", rows, err, want)
 	}
 	if names := listed(); names[first.sidecarId] != "" || names[second.sidecarId] != "" {
@@ -254,10 +270,10 @@ func TestRemoteHarnessDevicesRefuseChangedSnapshot(t *testing.T) {
 		net.mustPost(desktop, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{Header: net.header(), KeyId: key.KeyId})
 	}}
 	core.clock = clock
-	if rows, err := core.remoteHarnessDevices(t.Context(), net.member); clock.advance != nil || rows != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+	if rows, err := core.remoteHarnessDevices(t.Context(), core.CaptureMemberTeamScope, net.member); clock.advance != nil || rows != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
 		t.Fatalf("stale snapshot = %+v, %v", rows, err)
 	}
-	if rows, err := core.remoteHarnessDevices(t.Context(), net.member); err != nil || len(rows) != 1 {
+	if rows, err := core.remoteHarnessDevices(t.Context(), core.CaptureMemberTeamScope, net.member); err != nil || len(rows) != 1 {
 		t.Fatalf("fresh snapshot = %+v, %v", rows, err)
 	}
 }
@@ -271,7 +287,7 @@ func TestRemoteHarnessListWaitsOutOtherWork(t *testing.T) {
 	lock := &core.instance.operationLock
 	clock := &testRemoteHarnessClock{fixedClock: fixedClock{at: time.UnixMilli(net.timeMs)}, advance: lock.Lock}
 	core.clock = clock
-	rows, err := core.remoteHarnessDevices(t.Context(), net.member)
+	rows, err := core.remoteHarnessDevices(t.Context(), core.CaptureMemberTeamScope, net.member)
 	lock.Unlock()
 	var busy *memberTeamScopeBusy
 	if rows != nil || !errors.As(err, &busy) || !errors.Is(err, ErrMemberTeamScopeRefused) {

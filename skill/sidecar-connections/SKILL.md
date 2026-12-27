@@ -1,8 +1,9 @@
 ---
 name: sidecar-connections
 description: >-
-  Read when a task needs a service your person connected, such as an account's calendar or API: what is connected,
-  asking for a missing service, typed tools before service_call, and which writes and sends wait for approval.
+  Read before you start when a task needs the person's account at an online service, to look something up, post it or
+  change it there, or when they want an account linked while its password stays with them. Also to see which accounts
+  are linked. Not for writing code against an API.
 ---
 
 - Start with `connections_list`. It shows each connection's label, service, account, features and state, whether

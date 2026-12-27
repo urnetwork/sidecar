@@ -16,7 +16,9 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/evsgit"
 )
 
-// A second save sees the same tip and the same thread. Another device can recover the uncommitted edit.
+// A save goes on where an earlier one stopped once it had made the branch, and a second one sees the same tip and the same
+// thread, one the person finished too. A branch of that name at another commit is what the run saved before: the save goes
+// on from it, and both stay in its history. Another device can recover the uncommitted edit.
 func TestThreadWorkspacePreservedOnTheRunsOwnBranch(t *testing.T) {
 	world, writer, bundled := newGitWorld(t)
 	dir := writer.Clone()
@@ -37,6 +39,7 @@ func TestThreadWorkspacePreservedOnTheRunsOwnBranch(t *testing.T) {
 	}
 	args := &sidecar.ThreadWorkspaceArgs{Store: store, Source: sidecar.ThreadSource{Kind: sidecar.ThreadSourceRun, RunId: &runId, AgentId: &agentId},
 		Committer: &sidecar.GitCommitter{ClientId: bundled.ClientId, Name: "bundled"}}
+	gitStock(t, work, "branch", branch)
 	filed, err := repo.PreserveThreadWorkspace(t.Context(), args)
 	if err != nil || !filed.Opened || filed.Version.Thread.What != sidecar.ThreadWhatWorkspace || filed.Version.Thread.Where.Branch != branch {
 		t.Fatalf("filing: %+v %v", filed, err)
@@ -44,6 +47,27 @@ func TestThreadWorkspacePreservedOnTheRunsOwnBranch(t *testing.T) {
 	again, err := repo.PreserveThreadWorkspace(t.Context(), args)
 	if err != nil || again.Opened || again.Version.Thread.Id != filed.Version.Thread.Id || *again.Version.Thread.Where.Oid != *filed.Version.Thread.Where.Oid {
 		t.Fatalf("retry: %+v %v", again, err)
+	}
+	if _, err := store.Close(t.Context(), filed.Version.Thread.Id, sidecar.ThreadStateFinished, &sidecar.ThreadClose{
+		By: sidecar.ThreadCloserPerson, AtMillis: store.Now().UnixMilli(), Evidence: sidecar.ThreadEvidenceFinished,
+	}, sidecar.RecordSourceApprover); err != nil {
+		t.Fatal(err)
+	}
+	if again, err = repo.PreserveThreadWorkspace(t.Context(), args); err != nil || again.Opened || again.Version.Thread.Id != filed.Version.Thread.Id {
+		t.Fatalf("a save after the person finished its thread: %+v %v", again, err)
+	}
+	otherRunId := sidecar.NewId()
+	gitStock(t, work, "branch", "ur/"+hex.EncodeToString(otherRunId[:])+"/open", "main")
+	other := *args
+	other.Source.RunId = &otherRunId
+	before := strings.TrimSpace(gitStock(t, work, "rev-parse", "main"))
+	joined, err := repo.PreserveThreadWorkspace(t.Context(), &other)
+	if err != nil || !joined.Opened || joined.Version.Thread.Where.Branch != "ur/"+hex.EncodeToString(otherRunId[:])+"/open" {
+		t.Fatalf("a branch of the run's name at another commit: %+v %v", joined, err)
+	}
+	if history := gitStock(t, work, "log", "--format=%H", joined.Version.Thread.Where.Branch); !strings.Contains(history, before) ||
+		!strings.Contains(history, filed.Version.Thread.Where.Oid.String()) {
+		t.Fatalf("a commit of the run's branch is gone from its history: %s", history)
 	}
 	for name, want := range map[string]string{"main": "original\n", branch: "saved edit\n"} {
 		_, _, clone, _ := gitWorldClone(t, world, bundled, name, "")

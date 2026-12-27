@@ -1,5 +1,5 @@
 // Bridges for smtpedgeservice_test to the splice: one stream served as the ur/smtpedge listener hands it over,
-// the proof RPCs as the dispatcher calls them, the record splitter and the live connections.
+// what its parts hold, the record splitter and the live connections.
 
 package smtpedgeservice
 
@@ -21,14 +21,10 @@ func (self *SmtpEdgeService) ServeTestStream(networkId sidecar.Id, clientId side
 	self.serveStream(conn, &smtpPreambleStream{NetworkId: networkId, ClientId: clientId, SidecarId: sidecarId})
 }
 
-// SMTP_PROOF's handler, called as the dispatcher would for sourceId.
-func (self *SmtpEdgeService) HandleProofForTest(ctx context.Context, sourceId sidecar.Id, body []byte) ([]byte, error) {
-	return self.handleProof(ctx, &sidecar.SubprotocolRequest{SourceId: sourceId, Body: body})
-}
-
-// SMTP_HANDSHAKE's handler, as above.
-func (self *SmtpEdgeService) HandleHandshakeForTest(ctx context.Context, sourceId sidecar.Id, body []byte) ([]byte, error) {
-	return self.handleHandshake(ctx, &sidecar.SubprotocolRequest{SourceId: sourceId, Body: body})
+// What the engine's parts hold and wait for now: octets of proofs, checks running and checks waiting.
+func (self *SmtpEdgeService) ProofLoadForTest() (heldByteCount int64, runningCount int, waitCount int) {
+	runningCount, waitCount = self.proofTurns.counts()
+	return self.proofMemory.heldByteCount(), runningCount, waitCount
 }
 
 // How many connections are live.

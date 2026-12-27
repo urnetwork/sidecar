@@ -87,7 +87,6 @@ func TestComputeLedgerSettingsMatchTheClient(t *testing.T) {
 		{"ReserveEstimateAboveNanoUsd", ledger.ReserveEstimateAboveNanoUsd, client.StoragePrice.EstimateAboveNanoUsd},
 		{"PromoCodeMinCharacterCount", ledger.PromoCodeMinCharacterCount, client.PromoCodeMinCharacterCount},
 		{"PromoCodeMaxCharacterCount", ledger.PromoCodeMaxCharacterCount, client.PromoCodeMaxCharacterCount},
-		{"SpendDayCount", ledger.SpendDayCount, client.SpendDayCount},
 		{"ChargesPageRowCount", ledger.ChargesPageRowCount, client.ChargesPageRowCount},
 		{"AnswerMaxRowCount", ledger.AnswerMaxRowCount, client.AnswerMaxRowCount},
 	} {

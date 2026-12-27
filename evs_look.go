@@ -201,7 +201,7 @@ func (self *evsLooks) end() {
 // The answer held for args, true, or the one read gives now, which is held from then on where it may be. A nil self holds
 // none.
 func (self *evsLooks) answer(ctx context.Context, repo *evsLookedRepo, method string, args *EvsReadArgs, read func() (*evsLookAnswer, error)) (*evsLookAnswer, bool, error) {
-	if self == nil || args == nil || args.RefName != nil || args.RefId != nil || args.Fresh {
+	if self == nil || args == nil || args.RefName != nil || args.RefId != nil || args.After != nil || args.Fresh {
 		answer, err := read()
 		return answer, false, err
 	}

@@ -30,7 +30,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"slices"
 	"strings"
 )
@@ -125,6 +124,9 @@ func (self *GitRepository) BranchDelete(ctx context.Context, name string, force 
 	}
 	if head.Symbolic == GitBranchPrefix+name {
 		return EvsGitOid{}, fmt.Errorf("%w: '%s'", ErrGitBranchCurrent, name)
+	}
+	if err := self.checkBranchElsewhere(name); err != nil {
+		return EvsGitOid{}, err
 	}
 	oid, err := self.refs.Read(GitBranchPrefix + name)
 	if err != nil {
@@ -251,6 +253,9 @@ func (self *GitRepository) Switch(ctx context.Context, branch string, create boo
 		}
 		target, result.Created, result.Tracking = *tracked, true, GitRemoteName+"/"+branch
 	}
+	if err := self.checkBranchElsewhere(branch); err != nil {
+		return nil, err
+	}
 	if err := self.checkoutTwoWay(ctx, &target, result); err != nil {
 		return nil, err
 	}
@@ -324,7 +329,7 @@ func (self *GitRepository) checkoutTwoWay(ctx context.Context, target *EvsGitOid
 		}
 		if _, err := self.fileSystem.Lstat(path); err == nil {
 			return true, nil
-		} else if !errors.Is(err, fs.ErrNotExist) {
+		} else if !gitNothingStands(err) {
 			return false, err
 		}
 		return false, nil

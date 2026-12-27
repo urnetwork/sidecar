@@ -104,10 +104,14 @@ func SidecarEgressCodeOf(err error) SidecarEgressCode {
 	return ""
 }
 
-// The ranges connect's public check passes that no public host holds, refused beside it: RFC 1122's this-network block
-// and RFC 1112's reserved 240.0.0.0/4 with the broadcast address. Facts of the address registry, not tunables.
+// The ranges connect's public check passes, or may, that no public host holds, refused beside it: RFC 1122's
+// this-network block; RFC 1112's reserved 240.0.0.0/4 with the broadcast address; and what a provider's network answers
+// itself, its two anycast services inside 192.0.0.0/24 and Azure's platform address, where a virtual machine finds the
+// provider's own services. Facts of the address registry and of Azure's documentation, not tunables.
 var egressNoHostPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("168.63.129.16/32"),
+	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("240.0.0.0/4"),
 }
 

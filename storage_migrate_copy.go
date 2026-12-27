@@ -149,6 +149,7 @@ func (self *storageMigrationRun) copyRoundTaking(ctx context.Context, repo *Side
 	if err != nil {
 		return 0, err
 	}
+	self.tookByteCount = synced.ByteCount
 	if 0 < synced.MissingCount {
 		return 0, fmt.Errorf("%w: the source did not serve %d objects its pushes name", ErrStorageMigrateCopy, synced.MissingCount)
 	}
@@ -167,6 +168,7 @@ func (self *storageMigrationRun) copyRoundTaking(ctx context.Context, repo *Side
 		replay = destination.reseedMigration
 	}
 	result, err := replay(ctx, mirror.Store(), self.migration.MigrationId, final)
+	self.arrivedVersionCount = result.ArrivedVersionCount
 	if !result.Whole() {
 		for _, ref := range result.Refs {
 			if ref.Stopped != nil {

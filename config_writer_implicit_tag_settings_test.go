@@ -259,9 +259,16 @@ func testImplicitTagWriterOtherSeal(digest [sha256.Size]byte) []byte {
 // Verifies a refusal, want, happened before any head or BASE-producing operation and left both positions exact.
 func (self *testImplicitTagWriterWorld) requireVeto(want error, publish func() (*bridge.AuthPin, error)) {
 	self.world.t.Helper()
+	self.requireVetoReading(0, want, publish)
+}
+
+// requireVeto's, of a writer that reads the push history readCount times first, which moves nothing.
+func (self *testImplicitTagWriterWorld) requireVetoReading(readCount int64, want error, publish func() (*bridge.AuthPin, error)) {
+	self.world.t.Helper()
 	world := self.world
 	before, version, chain := self.head()
-	beforeCalls := self.calls.counts()
+	wantCalls := self.calls.counts()
+	wantCalls[2] += readCount
 	beforeState := self.client.State()
 	oldTip, err := world.api.Tip(world.ctx, world.networkId)
 	if err != nil {
@@ -279,8 +286,8 @@ func (self *testImplicitTagWriterWorld) requireVeto(want error, publish func() (
 	if after != before || newVersion != version || newChain != chain || self.client.State() != beforeState || !proto.Equal(newTip, oldTip) {
 		world.t.Error("the refused write moved the ref or authorization log")
 	}
-	if afterCalls := self.calls.counts(); afterCalls != beforeCalls {
-		world.t.Errorf("prepare, commit, push history, BASE signature, BASE post counts changed from %v to %v", beforeCalls, afterCalls)
+	if calls := self.calls.counts(); calls != wantCalls {
+		world.t.Errorf("prepare, commit, push history, BASE signature, BASE post counts are %v, not %v", calls, wantCalls)
 	}
 }
 
@@ -348,7 +355,8 @@ func TestConfigWriterRefusesPendingBit16AndAllowsRepair(t *testing.T) {
 	if _, current, _ := fixture.head(); current != version+1 || current != push.Version {
 		t.Fatal("the fixture ref did not contain the pending head")
 	}
-	fixture.requireVeto(sidecar.ErrImplicitTagInventoryUnsealed, func() (*bridge.AuthPin, error) {
+	// the head is another push than the base's, so the writer reads who pushed it before it judges the head
+	fixture.requireVetoReading(1, sidecar.ErrImplicitTagInventoryUnsealed, func() (*bridge.AuthPin, error) {
 		return fixture.writer.PublishBase(fixture.world.ctx, false)
 	})
 	fixture.saveFile(sidecar.ConfigHeadServiceSettingsPath, kept)

@@ -284,7 +284,7 @@ func (self *FakeApi) rowsSource(ctx context.Context) sidecar.ConfigRowsOnlySourc
 // The core's own error, so matching either matches both.
 var ErrFakeApiGenesisMissing = sidecar.ErrConfigSequencerGenesisMissing
 
-// The JSON shapes of §7.9's routes, which server's handlers answer alike (TEAM-M2-13, connect/api/bringyour.yml).
+// The JSON shapes of §7.9's routes, which server's handlers answer alike (TEAM-M2-13, api/sidecar.yml).
 type fakeApiConfigPin struct {
 	N     uint64 `json:"n"`
 	Chain []byte `json:"chain"`
@@ -321,6 +321,9 @@ func (self *FakeApi) addConfigRoutes() {
 	self.mux.HandleFunc("POST /network/config/delta", self.handleConfigDelta)
 	self.mux.HandleFunc("POST /network/config/projection", self.handleConfigProjectionPublish)
 	self.mux.HandleFunc("GET /network/config/projection", self.handleConfigProjection)
+	self.mux.HandleFunc("POST /network/config/adopt", self.handleConfigAdopt)
+	self.mux.HandleFunc("GET /network/storage/move", self.handleStorageMoves)
+	self.mux.HandleFunc("POST /network/storage/move", self.handleStorageMoveReport)
 }
 
 // Whether the client's bound sidecar stands admitted at the network's tip, as api's admitted rule reads it.

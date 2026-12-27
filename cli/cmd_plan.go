@@ -1,6 +1,6 @@
 // ur plan on a desktop. Authorization pages and user codes go straight
 // to the controlling terminal. Confirmation never comes from standard input.
-package main
+package cli
 
 import (
 	"context"
@@ -25,8 +25,17 @@ const urPlanUsage = "  ur plan ls [--json] [--network=<net>]\n" +
 	"  ur plan replace <id> [--network=<net>]\n" +
 	"  ur plan enclave <enclave-id> (on | off) [--network=<net>]\n" + urPlanGatewayUsage
 
+// Whether this build starts a plan's sign-in at all. Tests replace it.
+var urPlanSignInOn = func() bool {
+	return sidecar.DefaultPlanSettings().SignInOn
+}
+
 // The daemon and UI share one account projection.
 func runUrPlan(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	if (urOptionBool(options, "connect") || urOptionBool(options, "replace")) && !urPlanSignInOn() {
+		// said before anything is asked: no notice, no disclosure, no question. The daemon refuses the same act by itself
+		return sidecar.ErrPlanSigninDark
+	}
 	if urOptionBool(options, "enclave") {
 		return runUrPlanEnclave(ctx, cli, options)
 	}

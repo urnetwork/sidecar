@@ -14,6 +14,18 @@ import (
 	"time"
 )
 
+// The processes a test's Sidecar reads its callers' ancestry from: the system's with this process at the top, where the
+// system gives any (daemon_peer_process_test.go), else nil.
+var testSettingsProcesses ProcessTable
+
+// The default settings for a test's Sidecar or daemon: its callers' ancestry is testSettingsProcesses', so that whoever
+// runs the tests, a person or an agent, is no part of what they show.
+func testDefaultSettings() *SidecarSettings {
+	settings := DefaultSidecarSettings()
+	settings.Ingest.Processes = testSettingsProcesses
+	return settings
+}
+
 // The pass at its least cost, so a suite runs Argon2id many times. A test about the default cost says
 // so, and §5.9's numbers are held in settings_test.go.
 func cheapKeychainSettings() *SidecarSettings {
@@ -153,6 +165,15 @@ func (self *testClock) after(timeout time.Duration) <-chan time.Time {
 func openTestInstance(t *testing.T, backend SidecarStoreBackend, keyStore SidecarKeyStore, settings *SidecarSettings,
 	clock *testClock) *SidecarInstance {
 	t.Helper()
+	instance := buildTestInstance(t, backend, keyStore, settings, clock)
+	t.Cleanup(instance.Close)
+	return instance
+}
+
+// The same instance, which the caller closes: a Cleanup would hold it and its medium to the test's end.
+func buildTestInstance(t *testing.T, backend SidecarStoreBackend, keyStore SidecarKeyStore, settings *SidecarSettings,
+	clock *testClock) *SidecarInstance {
+	t.Helper()
 	instance, err := newSidecarInstance(
 		context.Background(),
 		&SidecarInstanceArgs{Backend: backend, KeyStore: keyStore, Settings: settings},
@@ -163,7 +184,6 @@ func openTestInstance(t *testing.T, backend SidecarStoreBackend, keyStore Sideca
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(instance.Close)
 	return instance
 }
 
@@ -173,6 +193,34 @@ func newInstanceOn(t *testing.T, backend SidecarStoreBackend, keyStore SidecarKe
 	settings := cheapKeychainSettings()
 	settings.KeychainSettings.AutoLockTimeout = 0
 	return openTestInstance(t, backend, keyStore, settings, newTestClock())
+}
+
+// Gives a bare Sidecar what every Sidecar that a daemon hosts has: its network, and an open store that keeps its runs. The
+// daemon reads them to tell an agent's call from a person's, and takes every caller for an agent's where they don't read
+// (Daemon.HarnessAncestor). No run is in it, so a call of the test's own process is the person's. A Sidecar that stands
+// Locked leaves that state, as it does once its store is open: a person's request waits for that (Sidecar.Use).
+func withTestRuns(t *testing.T, sidecar *Sidecar, networkId Id) *Sidecar {
+	t.Helper()
+	if sidecar.settings == nil {
+		sidecar.settings = cheapKeychainSettings()
+	}
+	if sidecar.log == nil {
+		sidecar.log = NewNoopLogger()
+	}
+	if sidecar.networkId == nil {
+		sidecar.networkId = &networkId
+	}
+	if sidecar.instance == nil {
+		sidecar.instance = newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+		if err := sidecar.instance.Unlock(nil); err != nil {
+			t.Fatal(err)
+		}
+		enrollTestNetwork(t, sidecar.instance, *sidecar.networkId)
+	}
+	if sidecar.lifecycleState() == SidecarStateLocked && !sidecar.applyTransition(sidecarTransition{to: SidecarStateUnenrolled}) {
+		t.Fatal("no move to unenrolled")
+	}
+	return sidecar
 }
 
 // Every file and its bytes, for proving nothing changed.
@@ -235,6 +283,9 @@ func readBackend(t *testing.T, backend SidecarStoreBackend, path string) []byte 
 	return content
 }
 
+// Whose enrollTestNetwork's networks are.
+var testEnrolledSignIn = SidecarSignIn{MemberId: Id{0xa1}, ClientId: Id{0xc1}}
+
 // One enrolled network, as CORE-M1-09 leaves it.
 func enrollTestNetwork(t *testing.T, instance *SidecarInstance, networkId Id) *keychain {
 	t.Helper()
@@ -245,12 +296,20 @@ func enrollTestNetwork(t *testing.T, instance *SidecarInstance, networkId Id) *k
 	if err := opened.secrets("identity").Put("seed", []byte("synthetic seed of "+networkId.String())); err != nil {
 		t.Fatal(err)
 	}
-	err = instance.RecordNetwork(SidecarNetworkRecord{
+	record := SidecarNetworkRecord{
 		NetworkId:         networkId,
 		ClientId:          NewId(),
 		SidecarId:         NewId(),
 		ConnectInstanceId: NewId(),
-	})
+		MemberId:          testEnrolledSignIn.MemberId,
+	}
+	if instance.startOverPending(networkId) {
+		// the new device of a network that was started over, whose first generation this is
+		record.Generation = 1
+		err = instance.commitNetworkRecord(record, false, func() error { return nil })
+	} else {
+		err = instance.RecordNetwork(record)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

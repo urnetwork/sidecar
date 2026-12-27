@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Kind 19 on a synthetic device. No broker, service token, remote host or real
 // provisioning is used. The signed config, sealed action and gate dispatch are real.
@@ -30,10 +30,12 @@ type testEnclaveLaunch struct {
 	runErr    error
 	outcomes  bool
 	mailboxes int
-	verdict   ComputeDisclosureVerdict
-	request   []byte
-	deciding  func()
-	done      *EnclaveLaunchReview
+	// the quoted machine keeps a volume of its own
+	persistent bool
+	verdict    ComputeDisclosureVerdict
+	request    []byte
+	deciding   func()
+	done       *EnclaveLaunchReview
 }
 
 // Replies only from the mutable local offer.
@@ -49,7 +51,7 @@ func (self *testEnclaveLaunch) QuoteIndexer(ctx context.Context, networkId Id, r
 	quote := EnclaveIndexerQuote{
 		Tier: enclaveTierPro, Provider: EnclaveProviderCathedral, Shape: EnclaveIndexerShapeFor(nil, self.mailboxes).ShapeId,
 		MailboxCount: self.mailboxes, MonthlyNanoUsd: 4_380_000_000, HourNanoUsd: self.quote.HourNanoUsd,
-		ReserveOptOut: !reserveMonth, ReserveFunded: true, PinnedHost: true, Disclosure: "Synthetic room",
+		ReserveOptOut: !reserveMonth, ReserveFunded: true, PinnedHost: true, PersistentVolume: self.persistent, Disclosure: "Synthetic room",
 	}
 	if reserveMonth {
 		quote.ReserveNanoUsd = 4_320_000_000
@@ -80,6 +82,40 @@ func TestEnclaveLaunchIndexerShape(t *testing.T) {
 	}
 	if _, err := newTestEnclaveLaunch(t, false).launch.IndexerShape(ctx); !errors.Is(err, ErrEnclaveIndexerAdmin) {
 		t.Fatal("ordinary member received a network quote", err)
+	}
+}
+
+// The indexer of a Pro network without a compute plan holds the network's store, so it needs a volume; a compute
+// plan's indexes the hosted store and needs none.
+func TestEnclaveLaunchIndexerHoldsALocalProNetworksStore(t *testing.T) {
+	for _, plan := range []struct {
+		name       string
+		storage    int64
+		persistent bool
+		offered    bool
+		store      bool
+	}{
+		{name: "a compute plan", storage: -1, offered: true},
+		{name: "Pro, no volume", storage: 0},
+		{name: "Pro, a volume", storage: 0, persistent: true, offered: true, store: true},
+	} {
+		test := newTestEnclaveLaunch(t, true)
+		test.mailboxes, test.persistent = 5, plan.persistent
+		test.launch.device.storage.limits.limits = &QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: plan.storage}}
+		review := &EnclaveLaunchReview{EnclaveId: NewEnclaveId(), Role: "indexer", ReserveMonth: true}
+		if err := test.launch.actor(review); err != nil {
+			t.Fatal(err)
+		}
+		offer, err := test.launch.indexerOffer(t.Context(), review)
+		if !plan.offered {
+			if !errors.Is(err, ErrEnclaveIndexerUnavailable) {
+				t.Errorf("%s: %+v, %v", plan.name, offer, err)
+			}
+			continue
+		}
+		if err != nil || offer.Store != plan.store {
+			t.Errorf("%s: %+v, %v", plan.name, offer, err)
+		}
 	}
 }
 
@@ -279,7 +315,7 @@ func newTestEnclaveLaunch(t *testing.T, owner bool) *testEnclaveLaunch {
 	sign := func(purpose string, kind bridge.SignedType, body []byte) (*bridge.Signed, error) {
 		return &bridge.Signed{Body: body, SignerId: net.owner.sidecarId.Bytes(), Signature: net.owner.signingKey().Sign(purpose, kind, body), Type: uint32(kind)}, nil
 	}
-	head, err := configHeadWithAuthFeatures(testConfigHead(t, net.testConfigNet), sign, AuthFeatureEnclaves|AuthFeatureComputePolicy)
+	head, err := configHeadWithAuthFeatures(testConfigHead(t, net.testConfigNet), sign, AuthFeatureEnclaves|AuthFeatureComputePolicy|AuthFeatureEnclaveMail)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,10 +352,13 @@ func newTestEnclaveLaunch(t *testing.T, owner bool) *testEnclaveLaunch {
 	test.launch = &EnclaveLauncher{
 		device: device, store: store, host: test,
 		state: func() (*ConfigState, error) { return net.log.State(), nil },
-		check: func(context.Context, string) (*ComputeDisclosureVerdict, error) { return &test.verdict, nil },
+		check: func(context.Context, string, string) (*ComputeDisclosureVerdict, error) { return &test.verdict, nil },
 		seal: func(ctx context.Context, clear *protocol.CanonicalAction, detail *protocol.CanonicalActionDetail5) (*StoredCanonicalAction, error) {
 			return NewSealedCanonicalAction5(clear, detail, testConfigSealKey(testActionDetailGeneration), net.log.State().NetworkId(), testActionDetailRandom())
 		},
+		// a device that can look at the reader itself (TestADeviceThatCantLookRentsNoEnclaveForTheMail has another)
+		mailOpen: func() bool { return true },
+		mailOn:   func(context.Context) (bool, error) { return true, nil },
 	}
 	t.Cleanup(device.InstallGate(test))
 	t.Cleanup(device.RegisterEffectLookup(SidecarActionEnclaveCreate, test.Lookup))

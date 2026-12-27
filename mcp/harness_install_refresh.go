@@ -502,6 +502,11 @@ func refreshHarnessSkillsOf(args *HarnessSkillRefreshArgs, seal *HarnessSeal, re
 		return err
 	}
 	defer lock.Close()
+	if stopped, err := harnessInstallStopped(args.StateDirectory, seal.Harness, "", args.Ingest); err != nil {
+		return err
+	} else if stopped {
+		return fmt.Errorf("an install stopped before its end: ur uninstall %s puts back what it changed", seal.Harness)
+	}
 
 	record, before, err := readHarnessSkillRecord(installArgs, seal)
 	if err != nil {

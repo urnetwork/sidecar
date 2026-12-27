@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur admin settings (admin_settings_cmd.go; §7.9's Settings fields): the change sends nothing with no terminal or on a
 // no, and goes confirmed on a yes carrying exactly the options given; a value other than on or off refuses before
@@ -50,7 +50,7 @@ func (self *testUrAdminSettingsStand) methods() []*sidecar.DaemonMethod {
 	return []*sidecar.DaemonMethod{
 		answer(urMethodAdminSettingsShow, false, func(params *urAdminSettingsParams) any { return self.show }),
 		answer(urMethodAdminSettings, true, func(params *urAdminSettingsParams) any {
-			return &urAdminSettingsReply{Team: true, MailStrict: "off", RecordCost: params.RecordCost, RecordRequired: params.RecordRequired, SelfAdmit: params.SelfAdmit, Carried: self.changeCarried}
+			return &urAdminSettingsReply{Team: true, MailStrict: "off", RecordCost: params.RecordCost, RecordRequired: params.RecordRequired, GoApps: params.GoApps, SelfAdmit: params.SelfAdmit, Carried: self.changeCarried}
 		}),
 		answer(urMethodAdminSettingsFeature, true, func(params *urAdminSettingsParams) any {
 			return &sidecar.AuthFeatureStatus{Name: params.Feature, On: true, Implemented: true, Supported: true, SupportKnown: true}
@@ -82,7 +82,7 @@ func testUrAdminSettingsCli(t *testing.T, stand *testUrAdminSettingsStand) (*urC
 func TestUrAdminSettingsSignsOnlyAfterAYes(t *testing.T) {
 	stand := &testUrAdminSettingsStand{}
 	cli, stdout := testUrAdminSettingsCli(t, stand)
-	args := []string{"ur", "admin", "settings", "--record-cost=off", "--record-required=on"}
+	args := []string{"ur", "admin", "settings", "--record-cost=off", "--record-required=on", "--go-apps=off"}
 	if code := cli.main(context.Background(), args); code != urExitFailed {
 		t.Fatalf("with no terminal: exit %d", code)
 	}
@@ -103,14 +103,14 @@ func TestUrAdminSettingsSignsOnlyAfterAYes(t *testing.T) {
 		t.Fatalf("on a yes it sent %v, confirmed %v", calls, confirmed)
 	}
 	sent := &urAdminSettingsParams{}
-	if err := json.Unmarshal(params[0], sent); err != nil || *sent != (urAdminSettingsParams{RecordCost: "off", RecordRequired: "on"}) {
+	if err := json.Unmarshal(params[0], sent); err != nil || *sent != (urAdminSettingsParams{RecordCost: "off", RecordRequired: "on", GoApps: "off"}) {
 		t.Fatalf("it asked %+v: %v", sent, err)
 	}
-	if question := tty.written.String(); !strings.Contains(question, "record_cost off, record_required on") {
+	if question := tty.written.String(); !strings.Contains(question, "record_cost off, record_required on, go_apps off") {
 		t.Errorf("the question: %q", question)
 	}
 	if text := stdout.String(); !strings.Contains(text, "record_cost:     off: per-run cost totals go to each member's vault alone") ||
-		!strings.Contains(text, "record_required: on") {
+		!strings.Contains(text, "record_required: on") || !strings.Contains(text, "go_apps:         off") {
 		t.Errorf("it printed:\n%s", text)
 	}
 }
@@ -150,6 +150,7 @@ func TestUrAdminSettingsRefusesAValueBeforeAsking(t *testing.T) {
 		{"ur", "admin", "settings", "--record-cost=maybe"},
 		{"ur", "admin", "settings", "--mail-strict=true"},
 		{"ur", "admin", "settings", "--record-required=1"},
+		{"ur", "admin", "settings", "--go-apps=no"},
 		{"ur", "admin", "settings", "--self-admit=no"},
 	} {
 		if code := cli.main(context.Background(), args); code == urExitOk || asked {
@@ -212,6 +213,7 @@ func testUrAdminSettingsFeatureShow(pausing []sidecar.Id, admins []sidecar.Id) *
 			{Name: "listeners", Implemented: false, SupportKnown: true, AdminMemberIds: admins},
 			{Name: "enclaves", On: true, Implemented: true, Supported: true, SupportKnown: true, AdminMemberIds: admins},
 			{Name: "implicit_tag_owners", Implemented: true, Supported: true, SupportKnown: true, AdminMemberIds: admins},
+			{Name: "mail_rules", Implemented: true, Supported: true, SupportKnown: true, MayTurnOn: true, AdminMemberIds: admins, PausingKnown: true},
 		},
 	}
 }

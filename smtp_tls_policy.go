@@ -43,7 +43,7 @@
 // only checks, a read of the domain's allowance at TL4 and one pin write. Nothing here logs, and no
 // error names a host or domain (I-13).
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 
@@ -119,6 +119,10 @@ type SmtpTlsRefusal struct {
 	Level SmtpTlsLevel
 	// The pin's level, for a refused downgrade.
 	PinLevel SmtpTlsLevel
+	// Whether an MTA-STS policy would have lifted the MX to the level it lacks, and the domain names one that this
+	// device could not fetch: the refusal stands for this connection, and a later one may find the policy. A party on
+	// the way can cause it, so it is no reason to give the message back.
+	PolicyUnfetched bool
 	// Whether the MX lacked only TL3's half that this device's own MX lookup gives, which had no usable answer: PKIX
 	// holds for its name, and an answer naming it would have been enough. The refusal stands for this connection; a
 	// later one may have the answer, so the sender holds the message on its schedule rather than end it (§14.4).
@@ -320,7 +324,7 @@ func (self *SmtpTlsPolicy) Authenticate(ctx context.Context, request *SmtpTlsReq
 	var policyErr error
 	var lookups sync.WaitGroup
 	lookups.Go(func() {
-		authentication.mtaStsPolicy, policyErr = self.mtaSts.Policy(ctx, domain)
+		authentication.mtaStsPolicy, authentication.mtaStsUnfetched, policyErr = self.mtaSts.policy(ctx, domain)
 	})
 	lookups.Go(func() {
 		authentication.mxView, authentication.mxUnanswered = self.lookupMx(ctx, domain)
@@ -359,6 +363,18 @@ func (self *smtpTlsAllowanceEffect) Run(ctx context.Context, effectKey []byte) (
 		return nil, err
 	}
 	return allowance.effectRef(), nil
+}
+
+var _ SidecarEffectStanding = (*smtpTlsAllowanceEffect)(nil)
+
+// See SidecarEffectStanding: the store holds the allowance made under this key, which a later one for the domain
+// replaces.
+func (self *smtpTlsAllowanceEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
+	allowance, err := self.allowances.effect(effectKey)
+	if err != nil {
+		return false, err
+	}
+	return allowance != nil && allowance.heldAt(self.allowances.clock.Now()), nil
 }
 
 // The user's allowance to send to recipientDomain at TL4 until expireTime, the zero time for an
@@ -486,6 +502,8 @@ type SmtpTlsAuthentication struct {
 	messageAllowed bool
 	// TL2's policy, nil when none applies
 	mtaStsPolicy *SmtpMtaStsPolicy
+	// whether the domain names a policy that could not be fetched
+	mtaStsUnfetched bool
 	// TL3's view, nil when no usable answer came
 	mxView *smtpTlsMxView
 	// whether it is nil since no usable answer came, not since the domain does not exist
@@ -548,6 +566,13 @@ func (self *SmtpTlsAuthentication) VerifyPeer(chain []*x509.Certificate) error {
 	}
 	now := self.policy.clock.Now()
 	refuse := func(refusal *SmtpTlsRefusal) error {
+		// a policy makes TL2, which is enough for all but a pin of TL1 and an MX that failed outright
+		switch refusal.Kind {
+		case SmtpTlsRefusalUnauthenticated, SmtpTlsRefusalRequireTls:
+			refusal.PolicyUnfetched = self.mtaStsUnfetched
+		case SmtpTlsRefusalBelowPin:
+			refusal.PolicyUnfetched = self.mtaStsUnfetched && SmtpTlsLevelMtaSts <= refusal.PinLevel
+		}
 		// an answer naming the MX makes TL3 where PKIX holds, which is enough for all but a stronger pin, REQUIRETLS and
 		// an MX that failed outright
 		switch refusal.Kind {

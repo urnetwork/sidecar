@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -20,9 +21,11 @@ func TestComputeUpsellFromOneTable(t *testing.T) {
 		action ComputeAction
 		tier   string
 		member bool
-		cap    int64
-		sheet  string
-		plan   string
+		// api knows nobody by the device's token, and a person buys signed in
+		signedIn bool
+		cap      int64
+		sheet    string
+		plan     string
 	}{
 		{action: ComputeAction{Action: "model", Reason: "balance"}, sheet: "tiers", plan: "pro"},
 		{action: ComputeAction{Action: "search", Reason: "balance"}, sheet: "tiers", plan: "mini"},
@@ -32,6 +35,8 @@ func TestComputeUpsellFromOneTable(t *testing.T) {
 		{action: ComputeAction{Action: "search", Reason: "balance", CanBuyCredits: true}, tier: "ultra", sheet: "credits", plan: "credits"},
 		{action: ComputeAction{Action: "model", Reason: "balance"}, tier: "ultra", sheet: "renewal", plan: "ultra"},
 		{action: ComputeAction{Action: "model", Reason: "balance"}, member: true, sheet: "request", plan: "pro"},
+		{action: ComputeAction{Action: "model", Reason: "balance"}, member: true, signedIn: true, sheet: "tiers", plan: "pro"},
+		{action: ComputeAction{Action: "model", Reason: "balance", CanLink: true}, member: true, signedIn: true, tier: "mini", cap: 5, sheet: "upgrade", plan: "pro"},
 		{action: ComputeAction{Action: "model", Reason: "balance"}, cap: 10},
 		{action: ComputeAction{Action: "model", Reason: "balance", CanLink: true}, tier: "mini", cap: 5, sheet: "upgrade", plan: "pro"},
 		{action: ComputeAction{Action: "local", Reason: "balance"}},
@@ -39,7 +44,7 @@ func TestComputeUpsellFromOneTable(t *testing.T) {
 		{action: ComputeAction{Action: "model", Reason: "held"}},
 		{action: ComputeAction{Action: "model", Reason: "balance", Onboarding: true}},
 	} {
-		facts := &ComputeTiers{MayBuy: !test.member, Plans: []*ComputePlan{
+		facts := &ComputeTiers{MayBuy: !test.member, BuysSignedIn: test.signedIn, Plans: []*ComputePlan{
 			{Name: "URnetwork Pro"}, {Tier: "mini", Name: "Compute Mini", ComputeCredits: 5},
 			{Tier: "pro", Name: "Compute Pro", ComputeCredits: 15}, {Tier: "ultra", Name: "Compute Ultra", ComputeCredits: 70},
 		}}
@@ -71,11 +76,34 @@ func TestComputeUpsellFromOneTable(t *testing.T) {
 	}
 }
 
+// While credit is on sale and no plan is, since no enclave can run yet, the work leads to credit where this build sells it:
+// with no plan, and with one that a larger one would follow. A network whose storage closes the plans sees them with why.
+func TestComputeUpsellToCreditsWhileNoPlanIsSold(t *testing.T) {
+	for _, test := range []struct {
+		label      string
+		tiers      ComputeTiers
+		buyCredits bool
+		want       ComputeUpsell
+	}{
+		{label: "no plan", tiers: ComputeTiers{MayBuy: true, CreditOpen: true}, buyCredits: true, want: ComputeUpsell{Sheet: "credits", Plan: "credits"}},
+		{label: "a plan", tiers: ComputeTiers{MayBuy: true, CreditOpen: true, Period: &ComputePeriod{Tier: "mini"}}, buyCredits: true, want: ComputeUpsell{Sheet: "credits", Plan: "credits"}},
+		{label: "a store's build", tiers: ComputeTiers{MayBuy: true, CreditOpen: true}, want: ComputeUpsell{Sheet: "tiers", Plan: "mini"}},
+		{label: "own storage", tiers: ComputeTiers{MayBuy: true, CreditOpen: true, NotForSale: ComputeRefusalOwnStorage}, buyCredits: true, want: ComputeUpsell{Sheet: "tiers", Plan: "mini"}},
+		{label: "nothing on sale", tiers: ComputeTiers{MayBuy: true}, buyCredits: true, want: ComputeUpsell{Sheet: "tiers", Plan: "mini"}},
+		{label: "both on sale", tiers: ComputeTiers{MayBuy: true, SalesOpen: true, CreditOpen: true}, buyCredits: true, want: ComputeUpsell{Sheet: "tiers", Plan: "mini"}},
+		{label: "a member", tiers: ComputeTiers{CreditOpen: true}, buyCredits: true, want: ComputeUpsell{Sheet: "request", Plan: "mini"}},
+	} {
+		if got := test.tiers.Upsell(ComputeAction{Action: ComputeActionSearch, Reason: "balance", CanBuyCredits: test.buyCredits}); *got != test.want {
+			t.Errorf("%s: %+v, want %+v", test.label, got, test.want)
+		}
+	}
+}
+
 // §48.7's list, whole: the build and its storefront decide what a device may buy at the top plan, over anything the
 // app says of itself (TIER-3).
 func TestComputeBuildDecidesCredits(t *testing.T) {
 	facts := &ComputeTiers{
-		MayBuy: true, SalesOpen: true, Period: &ComputePeriod{Tier: "ultra", EndMs: 1797600000000}, Plans: []*ComputePlan{{Tier: "ultra", ComputeCredits: 70}},
+		MayBuy: true, SalesOpen: true, CreditOpen: true, Period: &ComputePeriod{Tier: "ultra", EndMs: 1797600000000}, Plans: []*ComputePlan{{Tier: "ultra", ComputeCredits: 70}},
 		Paygo: &ComputePaygo{State: "on", CapNanoUsd: 5, PeriodBlocksNanoUsd: 5, BlockNanoUsd: 5},
 	}
 	for _, test := range []struct {
@@ -115,8 +143,8 @@ func TestComputeBuildDecidesCredits(t *testing.T) {
 			t.Errorf("%s in %q opened %+v, want %s", test.distribution, test.storefront, got, sheet)
 		}
 	}
-	// while sales are closed no build is offered credits to buy
-	facts.SalesOpen = false
+	// while no credit is on sale no build is offered any to buy
+	facts.CreditOpen = false
 	if got := facts.Upsell(ComputeAction{Action: ComputeActionModel, Reason: "balance", Distribution: "web"}); got.Sheet != "renewal" {
 		t.Errorf("with sales closed the web build opened %+v", got)
 	}
@@ -148,6 +176,39 @@ func TestComputeNeededDismissalPerAction(t *testing.T) {
 	case <-host.events:
 		t.Fatal("another prompt")
 	default:
+	}
+}
+
+// Team's seats are kept through the client and the daemon's relay, and a plan the server gave
+// no price for stays without one.
+func TestComputePlanSeatsAndMissingPriceTravel(t *testing.T) {
+	team := `{"plan":"team","name":"Team","month_nano_usd":11,"included_seats":4,"seat_month_nano_usd":7,"seat_year_nano_usd":56,"transfer_tib_nano_usd":3}`
+	body := func(team string) string {
+		return `{"plans":[{"plan":"community","name":"Community","month_nano_usd":0},{"plan":"network_pro","name":"Pro"},{"plan":"mini"},{"plan":"pro"},{"plan":"ultra"},` + team + `],"network_plan":"team","paygo":{"state":"off"},"price_list":{}}`
+	}
+	read := func(answer string) (*ComputeTiers, error) {
+		client, _, _ := newTestRecentComputeClient(t, testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
+			"GET /compute/tiers": func(request *http.Request, body []byte) (int, string) { return 200, answer },
+		}))
+		return client.Tiers(t.Context())
+	}
+	tiers, err := read(body(team))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, expected := range map[int]string{
+		0: `{"plan":"community","name":"Community","month_nano_usd":0}`,
+		1: `{"plan":"network_pro","name":"Pro"}`,
+		5: team,
+	} {
+		if data, err := json.Marshal(tiers.Plans[index]); err != nil || string(data) != expected {
+			t.Errorf("plan %d: %s, %v", index, data, err)
+		}
+	}
+	for _, field := range []string{"included_seats", "seat_month_nano_usd", "seat_year_nano_usd", "transfer_tib_nano_usd"} {
+		if _, err := read(body(`{"plan":"team","` + field + `":-1}`)); err == nil {
+			t.Errorf("took a negative %s", field)
+		}
 	}
 }
 
@@ -333,6 +394,51 @@ func TestComputePlanClientWire(t *testing.T) {
 	}
 }
 
+// A plan that another store bills stops no payment: the client sends the checkout, and api adds that plan's paid days to
+// the new one (§48.6). A purchase past a limit comes back with the most that can be bought now.
+func TestComputePlanBesideAnotherStoreAndTheMostThatWorks(t *testing.T) {
+	page := "https://" + testComputeCheckoutHost + "/plan"
+	answer := `{"url":"` + page + `","expire_time_ms":1795003600000}`
+	status := 200
+	transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
+		"POST /compute/checkout": func(request *http.Request, body []byte) (int, string) { return status, answer },
+	})
+	client, _, _ := newTestRecentComputeClient(t, transport)
+	checkout, err := client.Subscribe(t.Context(), "pro")
+	if err != nil || checkout.Url != page {
+		t.Fatalf("subscribe %v %v", checkout, err)
+	}
+	for _, market := range []string{"stripe", "app_store", "google_play"} {
+		network := NewId()
+		tiers := &ComputeTiers{
+			NetworkId: &network, NetworkPlan: "community", SalesOpen: true, MayBuy: true,
+			Plans:  []*ComputePlan{{Plan: "pro", Tier: "pro", MonthNanoUsd: 29_990_000_000}},
+			Period: &ComputePeriod{Tier: "mini", State: "active", Market: market, StartMs: 1, EndMs: 2},
+		}
+		if review := tiers.Review(ComputeTierPro); review == nil || review.Current != *tiers.Period || review.MonthNanoUsd != 29_990_000_000 {
+			t.Errorf("%s: no change to review: %+v", market, review)
+		}
+	}
+	status = 409
+	for _, test := range []struct {
+		body string
+		most int64
+		wait uint32
+	}{
+		{body: `{"code":"balance_cap","max_nano_usd":40000000000}`, most: 40_000_000_000},
+		{body: `{"code":"daily_limit","retry_after_ms":7000}`, wait: 7000},
+		{body: `{"code":"daily_limit","retry_after_ms":7000,"max_nano_usd":-5}`, wait: 7000},
+		{body: `{"code":"daily_limit","retry_after_ms":7000,"max_nano_usd":"all"}`, wait: 7000},
+	} {
+		answer = test.body
+		_, err := client.Subscribe(t.Context(), "pro")
+		var apiErr *SidecarApiError
+		if !errors.As(err, &apiErr) || apiErr.MaxNanoUsd != test.most || apiErr.RetryAfterMs != test.wait {
+			t.Errorf("%s: %+v", test.body, err)
+		}
+	}
+}
+
 // The store's device is named from this network's own config (§48.6), never by the server, and the line is one a person
 // reads whether or not the name is known.
 func TestComputeStorePlanNamesItsDevice(t *testing.T) {
@@ -434,9 +540,14 @@ func TestComputeInvoiceRejectsUnreviewedFields(t *testing.T) {
 			t.Fatal("accepted extra invoice data")
 		}
 	}
-	for _, bad := range []string{`{"refusal":{"code":"spaced text"}}`, `{"refusal":{"code":"limit","refund_code":"private"}}`, `{"refusal":{"code":"limit","code":"other"}}`, `{"refusal":{"code":"limit","retry_after_ms":-1}}`, invoice + invoice} {
+	for _, bad := range []string{`{"refusal":{"code":"spaced text"}}`, `{"refusal":{"code":"limit","refund_code":"private"}}`, `{"refusal":{"code":"limit","code":"other"}}`, `{"refusal":{"code":"limit","retry_after_ms":-1}}`, `{"refusal":{"code":"limit","max_nano_usd":-1}}`, `{"refusal":{"code":"limit","max_nano_usd":"1"}}`, invoice + invoice} {
 		if result, err := ReadComputeInvoice([]byte(bad), "btc", 2); result != nil || err == nil {
 			t.Fatal("accepted a malformed reply")
 		}
+	}
+	_, err := ReadComputeInvoice([]byte(`{"refusal":{"code":"daily_limit","retry_after_ms":5,"max_nano_usd":40000000000}}`), "btc", 2)
+	var apiErr *SidecarApiError
+	if !errors.As(err, &apiErr) || apiErr.Code != "daily_limit" || apiErr.RetryAfterMs != 5 || apiErr.MaxNanoUsd != 40_000_000_000 {
+		t.Fatalf("lost the most that works now: %v", err)
 	}
 }

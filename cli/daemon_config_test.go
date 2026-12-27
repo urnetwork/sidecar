@@ -7,7 +7,7 @@
 // bridges come up; and a Sidecar takes one follower. Every wait is on a channel or a monitor, bounded by a real-time
 // guard only a broken wiring reaches.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -47,6 +47,8 @@ type testUrFollowWorld struct {
 	following atomic.Pointer[urBridgeDaemon]
 	// each build a follower's standing started, as the daemon's barrier hands it
 	followBuilt chan testUrFollowBuilt
+	// nil where the daemon's devices read each head as it was saved
+	headPolicy atomic.Pointer[testUrHeadPolicy]
 }
 
 // One build a follower's standing started.
@@ -322,6 +324,46 @@ func TestUrDaemonFollowsVerifiedForwardApproval(t *testing.T) {
 	}
 }
 
+// ur tun ip <ip> on the bridge ur daemon builds: the person's command claims the address through the network's own filer,
+// so it stands in the log; the same call with no confirmation is refused, and so is a second address.
+func TestUrTunIpClaimsAnAddressInTheLog(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	network := world.networks[0]
+	running := world.host(network, nil)
+	world.saveBlock(network, 80)
+	key, _, err := sidecar.NewGkmFirstGeneration(network.ConfigRepoId(), network.Id("tun ip config group"), &sidecar.GkmGenerationArgs{
+		Cause: sidecar.GkmCauseRequest, Auth: network.Tip(), Time: network.Clock().Now(), HoldersSha256: make([]byte, sha256.Size),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(running.InstallConfigKeys(testUrForwardKeys{key}))
+	world.standing(running, network)
+	daemon := world.daemon(running)
+
+	client, err := sidecar.DialDaemon(world.ctx, daemon.socketPath, &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, Version: sidecar.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.Call(world.ctx, urMethodTunIp, &urTunParams{Address: "100.80.3.7"}, false, &urTunIpReply{}); err == nil || !strings.Contains(err.Error(), errUrTunIpPerson.Error()) {
+		t.Fatalf("a claim nobody confirmed: %v", err)
+	}
+	ur := func(address string) (string, string, int) {
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		code := cli.main(world.ctx, []string{"ur", "tun", "ip", address})
+		return stdout.String(), stderr.String(), code
+	}
+	if stdout, stderr, code := ur("100.80.3.7"); code != urExitOk || !strings.Contains(stdout, "claimed    100.80.3.7") {
+		t.Fatalf("ur tun ip 100.80.3.7: %d %s%s", code, stdout, stderr)
+	}
+	network.Sync()
+	world.standing(running, network)
+	if stdout, stderr, code := ur("100.80.3.8"); code == urExitOk {
+		t.Fatalf("a second address: %s%s", stdout, stderr)
+	}
+}
+
 // A member's only device may take its harness's own prompt, or a yes on ur's terminal, for the person's (§16.6's
 // harness_ok). The daemon's bridge build has to give the network's gate those prompts: without them the gate files the
 // same request and nobody could ever answer it.
@@ -490,6 +532,12 @@ type testUrConfigHeads struct {
 	running *sidecar.Sidecar
 }
 
+// A policy that the daemon's devices alone read, in every head after a config version.
+type testUrHeadPolicy struct {
+	after  uint64
+	source []byte
+}
+
 func (self *testUrConfigHeads) ReadConfigHead(ctx context.Context, version uint64, configHeadSha256 []byte) (*sidecar.ConfigHead, error) {
 	networkId := self.running.NetworkId()
 	if networkId == nil {
@@ -497,7 +545,11 @@ func (self *testUrConfigHeads) ReadConfigHead(ctx context.Context, version uint6
 	}
 	for _, network := range self.world.networks {
 		if network.NetworkId() == *networkId {
-			return network.Heads().ReadConfigHead(ctx, version, configHeadSha256)
+			head, err := network.Heads().ReadConfigHead(ctx, version, configHeadSha256)
+			if policy := self.world.headPolicy.Load(); err == nil && policy != nil && policy.after < version {
+				return head.WithFile(sidecar.ConfigHeadPolicyPath, policy.source)
+			}
+			return head, err
 		}
 	}
 	return nil, sidecar.ErrConfigHeadUnavailable
@@ -674,7 +726,7 @@ func TestDaemonRebuildsABridgeWhoseFollowerWasReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	previous := running.ConfigFollower()
-	args := urConfigFollowerArgs(running, func(follower *sidecar.SidecarConfigFollower) { world.bridges.follow(running, follower) }, sidecar.NewNoopLogger())
+	args := urConfigFollowerArgs(running, sidecar.NewNoopLogger(), func(follower *sidecar.SidecarConfigFollower) { world.bridges.follow(running, follower) })
 	previous.Close()
 	start, err := args.PrepareStoreJoin()
 	if err != nil {
@@ -694,7 +746,7 @@ func TestDaemonRebuildsABridgeWhoseFollowerWasReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := world.awaitFollowBuilt(network)
-	if second == first || second.follower == previous || second.follower != running.ConfigFollower() {
+	if second == first || first.followed() || !second.followed() {
 		t.Fatal("the bridge still follows the closed follower")
 	}
 	world.awaitEnforcing(second)
@@ -717,7 +769,7 @@ func (self *testUrFollowWorld) refuseTheReturningTun(refusal error) *testTunInte
 	if _, err := self.bridges.tunUp(network.NetworkId(), running, nil); err != nil {
 		self.t.Fatal(err)
 	}
-	args := urConfigFollowerArgs(running, func(follower *sidecar.SidecarConfigFollower) { self.bridges.follow(running, follower) }, sidecar.NewNoopLogger())
+	args := urConfigFollowerArgs(running, sidecar.NewNoopLogger(), func(follower *sidecar.SidecarConfigFollower) { self.bridges.follow(running, follower) })
 	running.ConfigFollower().Close()
 	start, err := args.PrepareStoreJoin()
 	if err != nil {
@@ -820,6 +872,9 @@ func TestTunNamesTheRefusalOfANetworksFollower(t *testing.T) {
 	if shown := statusOut.String(); !strings.Contains(shown, "config:   followed, at position") ||
 		!strings.Contains(shown, "config:   refused: ") || !strings.Contains(shown, "another genesis") {
 		t.Fatalf("ur status printed:\n%s", shown)
+	} else if strings.Count(shown, "witness:") != 1 || !strings.Contains(shown, "witness:  none: this computer doesn't compare") {
+		// hosted storage, whose log no daemon compares yet
+		t.Errorf("ur status says of the comparison with other devices:\n%s", shown)
 	}
 
 	cli, _, stderr := newTestUrCli(daemon.socketPath)
@@ -876,7 +931,7 @@ func TestUrDesktopTlsInstallsTheDaemonPublisher(t *testing.T) {
 	service := &urDesktopTls{
 		running: running, follower: running.ConfigFollower(), stateDirectory: t.TempDir(), network: &urDaemonNetwork{},
 	}
-	if _, err := urTlsClientNames(world.ctx, running.ConfigFollower()); err != nil {
+	if _, err := service.follower.ClientNames(world.ctx); err != nil {
 		t.Fatalf("client names from the verified config head: %v", err)
 	}
 	var publish *sidecar.DaemonMethod
@@ -892,7 +947,7 @@ func TestUrDesktopTlsInstallsTheDaemonPublisher(t *testing.T) {
 	if _, err := publish.Handler(world.ctx, call); !errors.Is(err, sidecar.ErrTlsComponentAbsent) {
 		t.Fatalf("publish before TLS installation: %v", err)
 	}
-	remove, err := service.install(world.ctx, running.ConfigFollower(), sidecar.NewNoopLogger())
+	remove, err := service.install(world.ctx, sidecar.NewNoopLogger())
 	if err != nil {
 		t.Fatal(err)
 	}

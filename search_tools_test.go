@@ -764,6 +764,30 @@ func TestSearchMailDisplayMasksEveryRetainedCode(t *testing.T) {
 	}
 }
 
+// Where nobody counted the changes not yet searchable, a search's progress leaves them out and gives no 0; a count is
+// given, and the format has room for a counted 0.
+func TestSearchToolsLeaveOutWhatNobodyCounted(t *testing.T) {
+	encode := func(value any) string {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(encoded)
+	}
+	if text := encode(searchToolProgressOf(&SearchProgress{Total: 1})); strings.Contains(text, "uncovered") {
+		t.Errorf("a progress that nobody counted: %s", text)
+	}
+	if text := encode(searchToolProgressOf(&SearchProgress{Total: 1, Uncovered: 2})); !strings.Contains(text, `"uncovered":2`) {
+		t.Errorf("a counted progress: %s", text)
+	}
+	none := 0
+	for _, value := range []any{&SearchToolProgress{Uncovered: &none}, &SearchToolRepoStatus{Uncovered: &none}, &SearchToolCoverage{Uncovered: &none}} {
+		if text := encode(value); !strings.Contains(text, `"uncovered":0`) {
+			t.Errorf("a counted 0: %s", text)
+		}
+	}
+}
+
 // So does search_agents: a group's hits leave out each document id that the check takes for a secret's value.
 func TestSearchAgentsScreenedWholeLeavesOutSuchAnId(t *testing.T) {
 	world := newTestAgentsWorld(t)

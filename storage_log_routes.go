@@ -36,12 +36,21 @@ type ConfigLogCaller struct {
 
 // The routes' limits: a request body's most bytes, and how many re-seed
 // uploads, of how many bytes together and for how long, a store holds while a
-// restore gathers them.
+// restore gathers them. And the holder's own device, which a restore's
+// in-process upload is judged by.
 type ConfigLogRouteSettings struct {
 	RequestMaxByteCount   int64
 	ReseedUploadCount     int
 	ReseedUploadByteCount int64
 	ReseedUploadTtl       time.Duration
+	// The device that holds the store. An upload from inside its process shows
+	// no key, so it is taken in this device's name alone. Nil, or a zero id,
+	// takes none without a key.
+	HolderId func() Id
+	// The whole move to a device that the person started here and that waits for
+	// the log to go there, or ErrConfigHandoffNotStarted. It runs under the
+	// log's gate, so it must not call the sequencer. Nil hands the log to nobody.
+	HandoffTo func(ctx context.Context, holderId Id) (migrationId Id, err error)
 }
 
 // The defaults: 16 MiB a request, and 32 uploads of 16 MiB together, each
@@ -351,12 +360,20 @@ func (self *ConfigLogRoutes) postConfigReseed(ctx context.Context, caller Config
 	if err := self.sequencer.checkMoved(self.networkId); err != nil {
 		return nil, err
 	}
+	if !self.uploadsAsItself(caller) {
+		return nil, configLogUnadmitted()
+	}
 	checkpoint, state, err := self.reseedState(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if err := checkpoint.movedRefusal(); err != nil {
 		return nil, err
+	}
+	if !checkpoint.restoring() {
+		if err := checkpoint.refusal(); err != nil {
+			return nil, err
+		}
 	}
 	if !checkpoint.restoring() && (state == nil || checkpoint.Committed == nil) {
 		return nil, configSequencerRestoreRequired()
@@ -412,6 +429,17 @@ func (self *ConfigLogRoutes) postConfigReseed(ctx context.Context, caller Config
 	}
 	clear(self.uploads)
 	return &ConfigReseedAnswer{Tip: run.Tip(), StoppedAt: run.StoppedAt(), Written: true}, nil
+}
+
+// Whether a caller may upload under the id it names: one that shows a key is
+// judged by its row, and one inside the process, which shows none, must be the
+// holder's own device. An export's holder could otherwise lift a restore's
+// wait by naming any device of its log.
+func (self *ConfigLogRoutes) uploadsAsItself(caller ConfigLogCaller) bool {
+	if !caller.InProcess || len(caller.IdentityPublicKey) != 0 {
+		return true
+	}
+	return self.settings.HolderId != nil && caller.SidecarId != (Id{}) && caller.SidecarId == self.settings.HolderId()
 }
 
 // Resolve caller standing from the newest proved state on the floor's chain.
@@ -556,7 +584,8 @@ func configLogPinReply(pin *bridge.AuthPin) *sidecarConfigPinReply {
 // must be of this network and, unless in process, a classified client: GET
 // /network/config/projection, streamed from Blobs, GET
 // /sidecar/signing-key/<hex hash>, and POST /network/config/delta,
-// /network/config/projection and /network/config/reseed, with api's bodies
+// /network/config/projection, /network/config/reseed,
+// /network/config/handoff and /network/config/release, with api's bodies
 // and codes.
 func (self *ConfigLogRoutes) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	peer, ok := StoragePeerOf(req.Context())
@@ -672,6 +701,16 @@ func (self *ConfigLogRoutes) ServeHTTP(w http.ResponseWriter, req *http.Request)
 				}
 			}
 		}
+	case req.Method == http.MethodPost && req.URL.Path == "/network/config/handoff":
+		var args sidecarConfigHandoffWire
+		if err = self.decode(w, req, &args); err == nil {
+			tip := &bridge.AuthPin{}
+			if args.Tip != nil {
+				tip = &bridge.AuthPin{Version: args.Tip.N, Chain: args.Tip.Chain}
+			}
+			err = self.PostConfigHandoff(ctx, caller, tip)
+			result = configLogPinReply(tip)
+		}
 	default:
 		http.NotFound(w, req)
 		return
@@ -752,6 +791,8 @@ func (self *ConfigSequencerError) HttpErrorResultBody() any {
 		message = "The local store has moved."
 	case "restore_required":
 		message = "The local store must restore its log."
+	case configHandoffNotStartedCode:
+		message = "No move of this store to that device was started."
 	}
 	body := struct {
 		Error  string                 `json:"error"`

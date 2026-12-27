@@ -1,6 +1,6 @@
 // `ur status` names the release its daemon runs, so a person sees an update has reached it (UPD-1).
 
-package main
+package cli
 
 import (
 	"bytes"

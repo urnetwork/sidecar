@@ -51,6 +51,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -391,6 +392,52 @@ func checkDropIndexRewrite(view *PushView, change *sidecar.EvsCheckedChange) *Ev
 		return boundary("an index rewrite past Padmé of the chain it replaces")
 	}
 	return nil
+}
+
+// What a segment holds beside its records' own bytes, its header and each record's keys, rounded far up.
+const dropUploadOverheadByteCount = 1024
+
+// Whether what a DROP uploads is no larger than the versions it writes again, which it is for them alone: all of its new
+// segments, as their receipts count them and not as its locators say, against the chains that the heads naming them
+// replace, with the eighth that Padmé adds at most and each segment's and record's overhead. 5c asks it of a network at
+// its storage limit, whose drops may upload there (quota_gate.go). A head past it, a file whose changes say much in few
+// bytes, waits for room as any payload does. The seal asks it, not a part, which has not every change; a version step 4
+// read no bytes of counts as none.
+func dropUploadsFit(view *PushView) bool {
+	uploads := map[[sha256.Size]byte]bool{}
+	uploadedByteCount, allowedByteCount := uint64(0), uint64(0)
+	for _, object := range view.Payload.NewObjects {
+		if object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT && len(object.Id) == sha256.Size {
+			uploads[[sha256.Size]byte(object.Id)] = true
+			uploadedByteCount += object.PaddedSize
+			allowedByteCount += dropUploadOverheadByteCount
+		}
+	}
+	if len(uploads) == 0 {
+		return true
+	}
+	for _, change := range view.Payload.Changes {
+		if !change.WritesEntry() {
+			continue
+		}
+		entry, err := parseEvsEntryVersion(change.EntryVersion)
+		if err != nil {
+			continue
+		}
+		namesUpload := slices.ContainsFunc(entry.GetChain(), func(locator *protocol.EvsLocator) bool {
+			return len(locator.GetId()) == sha256.Size && uploads[[sha256.Size]byte(locator.GetId())]
+		})
+		if !namesUpload {
+			continue
+		}
+		replaced, err := replacedEntryVersion(view.Paths[change.TokenPath.KeyString()])
+		if err != nil || replaced == nil {
+			continue
+		}
+		replacedByteCount := evsChainRecordByteCount(replaced)
+		allowedByteCount += replacedByteCount + replacedByteCount/8 + dropUploadOverheadByteCount
+	}
+	return uploadedByteCount <= allowedByteCount
 }
 
 // One written boundary's change: the path's next version, a file of versioning 0, self-contained.

@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -31,31 +32,37 @@ func (self *mailClientTestApi) Limits(ctx context.Context) (*QuotaLimits, error)
 // The native client uses the in-memory RPC test store.
 func newMailClientFixtureStore(t *testing.T) SidecarStore { return newTestMemoryStore() }
 
-// Mail turned off here stays off across a restart, and a refused disable leaves it on. A device that enabled mail itself
-// follows another's disable at its next status read, but not a read that began before its own enable.
+// A store that creates no file: a word it can't keep doesn't stand.
+type mailClientTestFullStore struct {
+	SidecarStore
+}
+
+func (self *mailClientTestFullStore) Create(name string) (SidecarStoreWriter, error) {
+	return nil, ErrSidecarStoreFailed
+}
+
+// Mail turned off here stays off across a restart, this device's alone, and an off that the store doesn't keep leaves it
+// on. The network's off, an Owner's or Admin's own act (`ur admin mail disable`), stops a device that enabled mail itself
+// at its next status read, but not by a read that began before its own enable; that enable stands for when mail is on
+// again.
 func TestMailClientTurnsMailOff(t *testing.T) {
 	ctx := t.Context()
 	world := newMailClientTestWorld(t)
 	mailboxId := world.enable()
-	setApi := func(change func(api *mailClientTestApi)) {
-		world.api.stateLock.Lock()
-		defer world.api.stateLock.Unlock()
-		change(world.api)
+	kept := world.client.store
+	world.client.store = &mailClientTestFullStore{SidecarStore: kept}
+	if err := world.client.Disable(ctx); !errors.Is(err, ErrSidecarStoreFailed) || !world.client.Enabled() || !world.newClient().Enabled() {
+		t.Fatalf("an off that was not kept: %v, mail on %t", err, world.client.Enabled())
 	}
-	refused := errors.New("not an admin")
-	setApi(func(api *mailClientTestApi) { api.disableErr = refused })
-	if err := world.client.Disable(ctx); !errors.Is(err, refused) || !world.client.Enabled() || !world.newClient().Enabled() {
-		t.Fatalf("a refused disable: %v, mail on %t", err, world.client.Enabled())
-	}
-	setApi(func(api *mailClientTestApi) { api.disableErr = nil })
+	world.client.store = kept
 	if err := world.client.Disable(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if world.client.Enabled() || world.newClient().Enabled() {
 		t.Fatal("mail is on after the disable, or after a restart")
 	}
-	if status, err := world.client.Status(ctx); err != nil || status.Enabled || status.Prompt != "" {
-		t.Fatalf("the status with mail off %+v: %v", status, err)
+	if status, err := world.client.Status(ctx); err != nil || !status.Enabled || !status.DisabledHere || status.Prompt != "" || world.client.Enabled() {
+		t.Fatalf("the status with mail off on this device alone %+v: %v", status, err)
 	}
 
 	// on again: the mailbox is the one it had
@@ -70,9 +77,18 @@ func TestMailClientTurnsMailOff(t *testing.T) {
 	if !world.client.Enabled() {
 		t.Fatal("a status asked for before the enable turned mail off")
 	}
-	setApi(func(api *mailClientTestApi) { api.status = &MailNetworkStatus{} })
-	if status, err := world.client.Status(ctx); err != nil || status.Enabled || world.client.Enabled() || world.newClient().Enabled() {
-		t.Fatalf("another device's disable left mail on here: %+v, %v", status, err)
+	world.api.stateLock.Lock()
+	world.api.status = &MailNetworkStatus{}
+	world.api.stateLock.Unlock()
+	if status, err := world.client.Status(ctx); err != nil || status.Enabled || status.DisabledHere || world.client.Enabled() {
+		t.Fatalf("the network's off left mail on here: %+v, %v", status, err)
+	}
+	restarted := world.newClient()
+	if !restarted.Enabled() {
+		t.Fatal("the network's off ended this device's own enable")
+	}
+	if _, err := restarted.networkStatus(ctx, world.api); err != nil || restarted.Enabled() {
+		t.Fatalf("a restarted device passes over the network's off: %v", err)
 	}
 }
 
@@ -195,6 +211,125 @@ func TestMailClientEnablesListsAndReads(t *testing.T) {
 	}
 }
 
+// Mail that an Owner or Admin turned off for the whole network (owner decision 1257): this device's enable is refused, by
+// the status it read or by the enable itself where it had read none, makes nothing where the status says so, and goes
+// through once an Owner or Admin turned mail on again.
+func TestMailClientEnableIsRefusedWhileTheNetworksOffStands(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	turnOff := func(off bool) {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		world.api.status, world.api.enableErr = &MailNetworkStatus{Enabled: !off}, nil
+		if off {
+			world.api.status.TurnedOffTime = time.UnixMilli(testMailIngestPushMillis)
+			world.api.enableErr = fmt.Errorf("%w: a synthetic refusal", ErrMailTurnedOff)
+		}
+	}
+	turnOff(true)
+	if _, err := world.client.networkStatus(t.Context(), world.api); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.client.Enable(t.Context()); !errors.Is(err, ErrMailTurnedOff) || world.client.Enabled() || world.api.enableCount != 0 {
+		t.Fatalf("the enable: %v, on %t, %d calls", err, world.client.Enabled(), world.api.enableCount)
+	}
+	if repos, _, err := world.client.mailRepos(); err != nil {
+		t.Fatal(err)
+	} else if repo, ok := repos.MailConfigRepo(); ok {
+		t.Errorf("a refused enable made mailcfg %v", repo)
+	}
+	if status, err := world.client.Status(t.Context()); err != nil || status.Enabled || status.Network == nil || status.Network.TurnedOffTime.IsZero() {
+		t.Errorf("the status: %+v, %v", status, err)
+	}
+
+	// a device that has read no status yet learns it of the enable
+	if _, err := world.newClient().Enable(t.Context()); !errors.Is(err, ErrMailTurnedOff) || world.api.enableCount != 1 {
+		t.Errorf("with no status read: %v, %d calls", err, world.api.enableCount)
+	}
+
+	turnOff(false)
+	if _, err := world.client.Enable(t.Context()); err != nil || !world.client.Enabled() {
+		t.Errorf("once mail is on again: %v", err)
+	}
+}
+
+// A turning on that broke off after the network's mailcfg was filed and before it had a key: mail stays off, the
+// members are told, so an app knows who may turn it on, and the next one finishes that mailcfg and files no other.
+func TestMailClientEnableFinishesOneThatBrokeOff(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	ctx := t.Context()
+	broken := errors.New("the connection broke")
+	world.repos.failCreation = broken
+	world.configRepo.failReads = fmt.Errorf("%w: %w", ErrGkmUnavailable, ErrGkmKeyMissing)
+	if _, err := world.client.Enable(ctx); !errors.Is(err, broken) || world.client.Enabled() || world.api.enableCount != 0 {
+		t.Fatalf("the first: %v, on %t", err, world.client.Enabled())
+	}
+
+	// as the app started again finds it
+	world.client.Close()
+	client := world.newClient()
+	people, err := client.People(ctx)
+	if err != nil || len(people) != 1 || !people[0].Me || people[0].MemberId != world.member || len(people[0].Addresses) != 0 {
+		t.Fatalf("the people: %+v, %v", people, err)
+	}
+	if _, err := client.Aliases(ctx); !errors.Is(err, ErrGkmKeyMissing) {
+		t.Errorf("the addresses: %v", err)
+	}
+	world.configRepo.failReads = nil
+	if _, err := client.Enable(ctx); err != nil || !client.Enabled() || world.api.enableCount != 1 {
+		t.Fatalf("the second: %v, on %t", err, client.Enabled())
+	}
+	repos, _, err := client.mailRepos()
+	if err != nil {
+		t.Fatal(err)
+	}
+	configRepoId, _ := repos.MailConfigRepo()
+	world.repos.stateLock.Lock()
+	creations := slices.Clone(world.repos.creations)
+	world.repos.stateLock.Unlock()
+	if len(creations) != 3 || creations[1].Kind != protocol.RepoKind_REPO_KIND_MAILCFG || creations[1].ResumeRepoId == nil ||
+		*creations[1].ResumeRepoId != configRepoId || creations[2].Kind != protocol.RepoKind_REPO_KIND_MAILBOX {
+		t.Errorf("%d creations were asked for: %+v", len(creations), creations)
+	}
+	if keyed, err := repos.holdsKey(ctx, configRepoId); err != nil || !keyed {
+		t.Errorf("the mailcfg has a key: %t, %v", keyed, err)
+	}
+	// once more is no other
+	if _, err := client.Enable(ctx); err != nil {
+		t.Errorf("the third: %v", err)
+	}
+	world.repos.stateLock.Lock()
+	defer world.repos.stateLock.Unlock()
+	if len(world.repos.creations) != 3 {
+		t.Errorf("a third turning on asked for %d creations", len(world.repos.creations)-3)
+	}
+}
+
+// Over a mailcfg that another device filed and this one has no key of, mail that is off stays off: that device may have
+// broken off before it made one. Where mail is on already this device only waits for its key.
+func TestMailClientEnableWaitsForAnothersMailConfig(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	ctx := t.Context()
+	_, other := world.repos.fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	world.repos.rebuild()
+	if err := world.repos.file(other, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{RepoId: NewEvsRepoId().Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILCFG}); err != nil {
+		t.Fatal(err)
+	}
+	client := world.newClient()
+	if _, err := client.Enable(ctx); !errors.Is(err, ErrMailConfigUnseated) || client.Enabled() || world.api.enableCount != 0 {
+		t.Errorf("while mail is off: %v, on %t", err, client.Enabled())
+	}
+	// a gkm that can't be reached is not another device that has to finish
+	world.repos.failKey = ErrGkmUnavailable
+	if _, err := client.Enable(ctx); !errors.Is(err, ErrGkmUnavailable) || errors.Is(err, ErrMailConfigUnseated) || client.Enabled() {
+		t.Errorf("while the key can't be asked for: %v, on %t", err, client.Enabled())
+	}
+	world.repos.failKey = nil
+	world.api.status = &MailNetworkStatus{Enabled: true}
+	if _, err := client.Enable(ctx); err != nil || !client.Enabled() {
+		t.Errorf("while mail is on: %v, on %t", err, client.Enabled())
+	}
+}
+
 // A same-network deposit whose signer may send as its From reads as a member's, outside mail as untrusted.
 func TestMailClientMarksOutsideMailUntrustedAndAMembersMailNot(t *testing.T) {
 	world := newMailClientTestWorld(t)
@@ -305,6 +440,44 @@ func TestMailClientListsOneAddress(t *testing.T) {
 	}
 	if _, err := world.client.ListAddress(ctx, "", nil); !errors.Is(err, ErrMailClientInvalid) {
 		t.Fatalf("no address: %v", err)
+	}
+}
+
+// A send outside the network counts from its hold to its release, however often that is called, and holds the prover
+// host as long.
+func TestMailClientSaysWhileItSendsOutside(t *testing.T) {
+	client, err := NewMailClient(&MailClientArgs{NetworkId: testNetworkId, SidecarId: NewId(), Store: newTestMemoryStore()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := 0
+	hold := client.holdOutsideSend(func() func() {
+		held += 1
+		return func() { held -= 1 }
+	})
+	sending, changed := client.OutsideSending()
+	if sending {
+		t.Fatal("it sends before anything was sent")
+	}
+	first, second := hold(), hold()
+	select {
+	case <-changed:
+	default:
+		t.Fatal("nothing told of the first send")
+	}
+	first()
+	first()
+	if sending, changed = client.OutsideSending(); !sending || held != 1 {
+		t.Fatalf("sending %t with one of two sends left, %d held", sending, held)
+	}
+	second()
+	select {
+	case <-changed:
+	default:
+		t.Fatal("nothing told of the last send's end")
+	}
+	if sending, _ = client.OutsideSending(); sending || held != 0 {
+		t.Fatalf("sending %t after both ended, %d held", sending, held)
 	}
 }
 
@@ -576,8 +749,7 @@ func TestMailComponentFilesALateDevicesRepoAdminOnItsNextPass(t *testing.T) {
 	}
 }
 
-// What the component's ingestor erases goes from the device's own copies too, and an erasure begun is journaled on the
-// device: its ingest arguments carry both.
+// What the component's ingestor erases goes from the device's own copies too: its ingest arguments carry their purge.
 func TestMailComponentsIngestorErasesTheDevicesOwnCopies(t *testing.T) {
 	world := newMailClientTestWorld(t)
 	mailboxId := world.enable()
@@ -590,9 +762,9 @@ func TestMailComponentsIngestorErasesTheDevicesOwnCopies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := world.client.ingestArgs(&mailComponentRun{ctx: t.Context()}, binding)
-	if args.Purge == nil || args.Journal == nil {
-		t.Fatalf("an erasure takes the device's own copies with %v and is journaled in %v", args.Purge, args.Journal)
+	args := world.client.ingestArgs(&mailComponentRun{ctx: t.Context()}, binding, mailboxId)
+	if args.Purge == nil {
+		t.Fatal("an erasure leaves the device's own copies")
 	}
 	before, _ := world.client.imapHints.Get()
 	if err := args.Purge.PurgeMail(t.Context(), mailboxId, []Id{received.id}); err != nil {

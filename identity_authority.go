@@ -104,6 +104,10 @@ type SidecarAuthorityEntry struct {
 	// Whether the entry applied. A statement or tick every verifier refuses keeps its position and its place in the
 	// chain, and the log goes on past it (config_apply.go, FS-102).
 	Applied bool
+	// Set for an entry past a hold (config_held.go): the authority took the people and devices in Effects from what it
+	// answers and nothing else, its Pin stays where the hold is, and it judges the entry itself once this version is
+	// updated. So whoever counts entries by position, or answers one with an entry of its own, waits for that.
+	PastHold bool
 	// What took effect at the entry, in order: what §5.6's alarms read, so a proposal's completion and a window's
 	// activation alarm where they take effect, not where they were proposed.
 	Effects []*SidecarAuthorityEffect
@@ -188,6 +192,59 @@ type SidecarIndexerDesignation struct {
 type SidecarIndexerAuthority interface {
 	// The designations naming sidecarId that stand, retired ones left out.
 	IndexerDesignations(sidecarId Id) []SidecarIndexerDesignation
+}
+
+// What one device's signature is worth on an admission of a new untagged device, as §7.9's SidecarAdmit signers count it
+// at the newest state.
+type SidecarAdmissionSigning struct {
+	// Whether it counts at all. False for a device whose member may not admit this one, and for one no person approves
+	// on (§16.6's approval-capable).
+	Counts bool
+	// How many counted signers the admission needs: 1 for a device of a member outside the AdminSet, which the one
+	// signature then admits, and k for an AdminSet member's, whose admission goes as an AuthorityProposal.
+	SignaturesNeeded int
+}
+
+// A new untagged device's admission waiting for a further signer: an open AuthorityProposal of its SidecarAdmit, either
+// an AdminSet member's, short of its k, or one its member's recovery key signed while self_admit is off, which one
+// admin's cosign completes. One that waits out Recovery's 72 h window too, as an AdminSet member's own recovery, is one
+// as long as it is short of the signatures it takes, and none where the recovery key's is enough.
+type SidecarAdmissionProposal struct {
+	// §7.9's 32-byte proposal_id, which a cosign names.
+	ProposalId []byte
+	SidecarId  Id
+	MemberId   Id
+	// What the proposed SidecarAdmit carries.
+	IdentityPublicKey []byte
+	Capabilities      uint32
+	// The entry that carried it.
+	ProposedAt uint64
+	// Whether the member's recovery key proposed it, and when the window began that it waits out with its signatures, unix
+	// milliseconds, 0 for none.
+	RecoverySigned bool
+	WindowTimeMs   int64
+	// The members whose signatures count so far, one signature each, and how many the admission needs in all.
+	CountedMemberIds []Id
+	SignaturesNeeded int
+}
+
+// An authority that also answers who may admit a new device and what waits for further signers: §7.9's signers row and
+// its counted one (ConfigState.AdmissionSigning, ConfigState.AdmissionProposals). Optional: under an authority without
+// it a new device's admission is its own member's consented device's alone.
+type SidecarAdmissionAuthority interface {
+	// What signerId's signature is worth on an admission of sidecarId under memberId.
+	AdmissionSigning(signerId Id, sidecarId Id, memberId Id) SidecarAdmissionSigning
+	// The admissions that wait for further signers, oldest first.
+	AdmissionProposals() []*SidecarAdmissionProposal
+}
+
+// An authority that also answers who holds which role and who may let a new person in: §7.9's MemberAdmit row
+// (ConfigState.MemberAdmitSigning). Optional: under an authority without it this device lets nobody new in.
+type SidecarMemberAuthority interface {
+	// The member's role at the newest state, false for one it does not hold.
+	MemberRole(memberId Id) (bridge.MemberRole, bool)
+	// What signerId's signature is worth on a MemberAdmit that gives memberId role.
+	MemberAdmitSigning(signerId Id, memberId Id, role bridge.MemberRole) SidecarAdmissionSigning
 }
 
 // The Sidecar's installed authority, under its own lock.

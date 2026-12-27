@@ -1,14 +1,17 @@
-// ur logout's review (§5.6): the terminal names each repo whose only copy goes with the device and offers its move and its
-// export before it asks, a no signs nothing out, a review that fails ends the command, one that cannot be made is said
-// and asked about, and the daemon takes no sign-out whose review no longer holds, nor one a harness runs. What a review
-// holds is the root's (identity_logout_review_test.go).
+// What `ur logout` says is lost for good before it asks (owner decisions 1167 and 1171): the keys of the person's only
+// device, and a storage this device holds alone. And its review (§5.6): the terminal names each repo whose only copy goes
+// with the device and offers its move and its export before it asks, a no signs nothing out, a review that fails ends the
+// command, one that cannot be made is said and asked about, and the daemon takes no sign-out whose review no longer holds,
+// nor one a harness runs. What a review holds is the root's (identity_logout_review_test.go).
 
-package main
+package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +19,171 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+func TestLogoutSaysWhatIsLostForGood(t *testing.T) {
+	this := &sidecar.DaemonDevice{SidecarId: sidecar.NewId(), This: true, State: sidecar.MemberDeviceLive}
+	other := func(change func(device *sidecar.DaemonDevice)) *sidecar.DaemonDevice {
+		device := &sidecar.DaemonDevice{SidecarId: sidecar.NewId(), State: sidecar.MemberDeviceLive}
+		if change != nil {
+			change(device)
+		}
+		return device
+	}
+	const only, held = "This is your only device in the network.", "Signing out deletes it for good"
+	const mayBeOnly, mayHold = "If this is your only device", "The storage on this device can't be read"
+	sentences := []string{only, held, mayBeOnly, mayHold}
+	none := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageNone}
+	own := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageOwn, StoreByteCount: 1 << 20}
+	for _, c := range []struct {
+		when       string
+		devices    []*sidecar.DaemonDevice
+		devicesErr error
+		storage    *sidecar.SidecarLogoutStorage
+		want       []string
+	}{
+		{when: "another device lives on", devices: []*sidecar.DaemonDevice{this, other(nil)}, storage: none},
+		{when: "the only device", devices: []*sidecar.DaemonDevice{this}, storage: none, want: []string{only}},
+		{when: "beside devices whose keys don't last", want: []string{only}, storage: none, devices: []*sidecar.DaemonDevice{this,
+			other(func(device *sidecar.DaemonDevice) { device.Ephemeral = true }),
+			other(func(device *sidecar.DaemonDevice) { device.ReadOnly = true }),
+			other(func(device *sidecar.DaemonDevice) { device.State = "revoked" }),
+		}},
+		{when: "it holds the storage", devices: []*sidecar.DaemonDevice{this, other(nil)}, want: []string{held}, storage: own},
+		{when: "the only device, with the storage", devices: []*sidecar.DaemonDevice{this}, want: []string{only, held}, storage: own},
+		{when: "another device holds the storage", devices: []*sidecar.DaemonDevice{this, other(nil)}, storage: none},
+		{when: "neither can be read", devicesErr: errors.New("synthetic"), want: []string{mayBeOnly, mayHold},
+			storage: &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageUnknown}},
+	} {
+		daemon := &testUrSocketDaemon{}
+		logouts := 0
+		cli, stdout, _ := startTestUrSocketCli(t,
+			daemon.method(sidecar.DaemonMethodDevicesList, func(json.RawMessage) (any, error) {
+				return &sidecar.DaemonDevicesListReply{Devices: c.devices}, c.devicesErr
+			}),
+			daemon.method(urMethodLogoutStorage, func(json.RawMessage) (any, error) { return c.storage, nil }),
+			daemon.method(urMethodLogoutReview, func(json.RawMessage) (any, error) { return &urLogoutReviewReply{}, nil }),
+			daemon.method(urMethodLogout, func(json.RawMessage) (any, error) {
+				logouts += 1
+				return nil, nil
+			}))
+		// read before the first question, whichever that is
+		before := ""
+		cli.openTty = func() (urTty, error) {
+			before = stdout.String()
+			return &testTty{lines: []string{"n"}}, nil
+		}
+		if code := cli.main(context.Background(), []string{"ur", "logout"}); code != urExitOk || logouts != 0 {
+			t.Errorf("%s: a no exits %d after %d sign-outs", c.when, code, logouts)
+		}
+		for _, sentence := range sentences {
+			if strings.Contains(before, sentence) != slices.Contains(c.want, sentence) {
+				t.Errorf("%s: %q in %q", c.when, sentence, before)
+			}
+		}
+	}
+}
+
+// With --json the answer stands alone on stdout, and the person at the terminal still reads what goes with the keys.
+func TestLogoutsJsonKeepsWhatIsLostOffStdout(t *testing.T) {
+	daemon := &testUrSocketDaemon{}
+	cli, stdout, stderr := startTestUrSocketCli(t,
+		daemon.method(sidecar.DaemonMethodDevicesList, func(json.RawMessage) (any, error) {
+			return &sidecar.DaemonDevicesListReply{Devices: []*sidecar.DaemonDevice{{SidecarId: sidecar.NewId(), This: true, State: sidecar.MemberDeviceLive}}}, nil
+		}),
+		daemon.method(urMethodLogoutStorage, func(json.RawMessage) (any, error) {
+			return &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageNone}, nil
+		}),
+		daemon.method(urMethodLogoutReview, func(json.RawMessage) (any, error) { return &urLogoutReviewReply{}, nil }))
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"n"}}, nil }
+	code := cli.main(context.Background(), []string{"ur", "logout", "--json"})
+	reply := &urLogoutReply{}
+	if err := json.Unmarshal([]byte(stdout.String()), reply); err != nil || code != urExitOk || reply.LoggedOut {
+		t.Errorf("exit %d, %v: %q", code, err, stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "This is your only device in the network.") {
+		t.Errorf("nothing said what is lost: %q", stderr.String())
+	}
+}
+
+// A sign-out whose erase outlasts the call is done: ur says so and exits 0, and says that the rest goes by itself.
+func TestLogoutIsDoneWhileItsEraseGoesOn(t *testing.T) {
+	daemon := &testUrSocketDaemon{}
+	refusal := errors.Join(sidecar.ErrSidecarErasePending, errors.New("a file is still in use"))
+	cli, stdout, stderr := startTestUrSocketCli(t,
+		daemon.method(urMethodLogoutStorage, func(json.RawMessage) (any, error) {
+			return &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageNone}, nil
+		}),
+		daemon.method(urMethodLogoutReview, func(json.RawMessage) (any, error) { return &urLogoutReviewReply{}, nil }),
+		daemon.method(urMethodLogout, func(json.RawMessage) (any, error) { return nil, refusal }))
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+	const goesOn = "still being erased"
+	if code := cli.main(t.Context(), []string{"ur", "logout"}); code != urExitOk ||
+		!strings.HasSuffix(stdout.String(), "logged out\n") || !strings.Contains(stderr.String(), goesOn) {
+		t.Errorf("exit %d: %q, %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	reply := &urLogoutReply{}
+	code := cli.main(t.Context(), []string{"ur", "logout", "--json"})
+	if err := json.Unmarshal(stdout.Bytes(), reply); err != nil || code != urExitOk || !reply.LoggedOut || !reply.ErasePending {
+		t.Errorf("--json: exit %d, %v: %q", code, err, stdout.String())
+	}
+	// a sign-out that didn't happen stays an error
+	refusal = sidecar.ErrSidecarLogoutPending
+	stdout.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "logout"}); code != urExitFailed || strings.Contains(stdout.String(), "logged out") {
+		t.Errorf("a refused sign-out: exit %d: %q", code, stdout.String())
+	}
+}
+
+// What the person already answered is not asked again, and a flag answers for this device alone: a yes to the storage
+// covers the only copies in it, a flag also what can't be told, and neither the shared inboxes whose keys go with the
+// device, which take a person at the terminal.
+func TestLogoutsYesToTheStorageCoversItsOnlyCopies(t *testing.T) {
+	own := &sidecar.SidecarLogoutStorage{State: sidecar.SidecarLogoutStorageOwn, StoreByteCount: 1 << 20}
+	copies := &urLogoutReviewReply{ReviewSha256: "copies", OnlyCopies: []*urLogoutRepo{{RepoId: "synthetic-repo", Kind: "general"}}}
+	inboxes := &urLogoutReviewReply{ReviewSha256: "inboxes", Inboxes: []string{"nobody else reads the synthetic inbox"}}
+	unknown := &urLogoutReviewReply{Unknown: "synthetic: it can't be told"}
+	for _, c := range []struct {
+		when    string
+		args    []string
+		review  *urLogoutReviewReply
+		answers []string
+		noTty   bool
+		signs   bool
+	}{
+		{when: "a yes to the storage", review: copies, answers: []string{"y", "y"}, signs: true},
+		{when: "a no to the sign-out after it", review: copies, answers: []string{"y", "n"}},
+		{when: "the flag", args: []string{"--delete-storage"}, review: copies, noTty: true, signs: true},
+		{when: "the flag, and what can't be told", args: []string{"--delete-storage", "--json"}, review: unknown, noTty: true, signs: true},
+		{when: "the flag, and an inbox", args: []string{"--delete-storage"}, review: inboxes, noTty: true},
+		{when: "the flag, and a yes to the inbox", args: []string{"--delete-storage"}, review: inboxes, answers: []string{"y"}, signs: true},
+	} {
+		daemon := &testUrSocketDaemon{}
+		var signed []*urLogoutParams
+		cli, stdout, stderr := startTestUrSocketCli(t,
+			daemon.method(urMethodLogoutStorage, func(json.RawMessage) (any, error) { return own, nil }),
+			daemon.method(urMethodLogoutReview, func(json.RawMessage) (any, error) { return c.review, nil }),
+			daemon.method(urMethodLogout, func(raw json.RawMessage) (any, error) {
+				params := &urLogoutParams{}
+				if err := json.Unmarshal(raw, params); err != nil {
+					return nil, err
+				}
+				signed = append(signed, params)
+				return nil, nil
+			}))
+		tty := &testTty{lines: c.answers}
+		cli.openTty = func() (urTty, error) {
+			if c.noTty {
+				return nil, errors.New("synthetic: no terminal")
+			}
+			return tty, nil
+		}
+		code := cli.main(t.Context(), append([]string{"ur", "logout"}, c.args...))
+		if (len(signed) == 1) != c.signs || c.signs && (code != urExitOk || !signed[0].DeleteStorage || signed[0].ReviewSha256 != c.review.ReviewSha256) {
+			t.Errorf("%s: exit %d, signed out by %+v: %q, %q", c.when, code, signed, stdout.String(), stderr.String())
+		}
+	}
+}
 
 // A daemon target whose reviews a test sets. Each logout.review answers the next one, the last one again and again, and a
 // sign-out that names another than the one standing is stale.
@@ -50,6 +218,16 @@ func (self *testUrLogoutTarget) logout(ctx context.Context, networkId sidecar.Id
 	}
 	self.signedOut = append(self.signedOut, params)
 	return nil
+}
+
+// An app reads each shared inbox row by row, beside the sentence that the terminal shows.
+func TestLogoutReviewNamesEachInboxForAnApp(t *testing.T) {
+	inbox := &sidecar.InboxKeys{RepoId: sidecar.NewId(), Inbox: protocol.RepoInbox_REPO_INBOX_ADMIN, Keys: sidecar.InboxKeysNobody}
+	reply := urLogoutReviewReplyOf(&sidecar.SidecarLogoutReview{Inboxes: []*sidecar.InboxKeys{inbox}}, nil)
+	if len(reply.Inboxes) != 1 || reply.Inboxes[0] != inbox.Notice() || len(reply.InboxRows) != 1 ||
+		*reply.InboxRows[0] != (sidecar.InboxKeysAnswer{RepoId: inbox.RepoId, Inbox: "admin", Keys: "nobody", Notice: inbox.Notice(), Holds: true}) {
+		t.Errorf("the reply: %+v", reply)
+	}
 }
 
 // What the terminal tells and asks for each review, and which review the device then signs out by.
@@ -168,23 +346,23 @@ type testUrLogoutSidecar struct {
 	calls   []string
 }
 
-func (self *testUrLogoutSidecar) LogoutReviewed(ctx context.Context, args *sidecar.SidecarLogoutArgs) error {
+func (self *testUrLogoutSidecar) BeginLogoutReviewed(ctx context.Context, args *sidecar.SidecarLogoutArgs) (sidecar.Id, error) {
 	if args.Origin != sidecar.SidecarActConfirmed || args.HarnessAncestor {
-		return sidecar.ErrSidecarActMode
+		return sidecar.Id{}, sidecar.ErrSidecarActMode
 	}
 	if self.unknown != nil {
-		return self.unknown
+		return sidecar.Id{}, self.unknown
 	}
 	if args.ReviewSha256 != self.review {
-		return sidecar.ErrSidecarLogoutReviewStale
+		return sidecar.Id{}, sidecar.ErrSidecarLogoutReviewStale
 	}
 	self.calls = append(self.calls, "reviewed")
-	return nil
+	return sidecar.Id{}, nil
 }
 
-func (self *testUrLogoutSidecar) Logout(ctx context.Context) error {
+func (self *testUrLogoutSidecar) BeginLogout(ctx context.Context, args *sidecar.SidecarLogoutArgs) (sidecar.Id, error) {
 	self.calls = append(self.calls, "unreviewed")
-	return nil
+	return sidecar.Id{}, nil
 }
 
 // The daemon signs out by the review alone, and without one only while the device can make none.

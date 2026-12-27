@@ -6,7 +6,7 @@
 //
 //	commands  init, clone, status, add, rm, mv, commit, log, show, branch, switch, checkout, restore and reset
 //	          (GIT-M13-05), diff (GIT-M13-04), fetch and push (GIT-M13-02, GIT-M13-03), merge and pull (GIT-M13-06),
-//	          stash, tag and grep (GIT-M14-01); each takes §13.5's flags alone
+//	          stash, tag and grep (GIT-M14-01), and worktree (§52.8's Q-JJ-7); each takes §13.5's flags alone
 //	parsing   each command reads its own flags, `--` ending them; a flag it does not take answers git's
 //	          `error: unknown option` and exit 129 before anything is read or written, never passing through to a
 //	          default. The git tool's whitelist and its `not supported by ur git` answers are GIT-M13-07's, over this
@@ -31,6 +31,8 @@ import (
 
 // What one command runs with.
 type GitRunArgs struct {
+	// Told of each repository the command opens or makes, GitRun's own, which settles and closes it.
+	opened func(repository *GitRepository)
 	// Installed only by the local Harness, never by the command parser.
 	observedBranch func(*GitRepository, *GitCommitResult, *GitPushResult)
 	// The worktree's file system, its root the worktree: an empty one for clone and init, which make one there.
@@ -40,9 +42,17 @@ type GitRunArgs struct {
 	Settings *GitSettings
 	// argv after `git`: the command and its arguments.
 	Args []string
+	// Args are ur jj's (jj_run.go), over the same repository.
+	Jj bool
 	// Resolves a remote's <net> to its network's evs client and the run's taint, refusing a repo the agent may not
 	// reach (the git tool's refuses one evs_repos does not list, GIT-M13-07); nil reaches no EVS.
 	Connect func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error)
+	// What reaches a repository on an outside host by the address given (git_host_remote.go); nil reaches none.
+	connectHost func(address string) (*GitHostRemoteArgs, error)
+	// Sends a push to an outside host once the person approved it; its error says what became of it.
+	pushHost func(ctx context.Context, repository *GitRepository, push *GitHostPush, ask *gitHostPushAsk) error
+	// The directories worktree add, list and remove may reach; nil refuses them.
+	Worktrees *GitWorktreeDirectories
 	// Makes a new repo for init where the policy lets this agent; nil refuses.
 	CreateRepo GitCreateRepo
 	// This sidecar's client and the agent's name, which every commit carries (owner decision 81).
@@ -166,12 +176,39 @@ func GitRun(ctx context.Context, args *GitRunArgs) *GitResult {
 		"switch": gitRunSwitch, "checkout": gitRunCheckout, "restore": gitRunRestore, "reset": gitRunReset,
 		"diff": gitRunDiff, "fetch": gitRunFetch, "push": gitRunPush, "merge": gitRunMerge, "pull": gitRunPull,
 		"stash": gitRunStash, "tag": gitRunTag, "grep": gitRunGrep,
+		"worktree": gitRunWorktree,
 	}[command]
+	reads := gitRunReads[command]
+	if args.Jj {
+		run, reads = jjRun, false
+	}
 	if run == nil {
 		out.err(fmt.Sprintf("git: '%s' is not a git command. See 'git --help'.", command))
 		return &GitResult{Stderr: out.stderr.String(), ExitCode: 1}
 	}
-	if err := run(ctx, args, settings, rest, out); err != nil {
+	opened := []*GitRepository{}
+	held := *args
+	held.opened = func(repository *GitRepository) { opened = append(opened, repository) }
+	err := run(ctx, &held, settings, rest, out)
+	for _, repository := range opened {
+		// a command a full disk stopped has said so, and what comes here would only meet the same disk
+		if !reads && !gitDiskFull(err) {
+			if settleErr := repository.settle(ctx); settleErr != nil {
+				if gitDiskFull(settleErr) {
+					settleErr = ErrGitDiskFull
+				}
+				// the history stays whole in the worktree, and the next command that writes moves it
+				out.err("warning: this worktree's history was not moved to the device's store: " + strings.TrimPrefix(settleErr.Error(), "git: "))
+			}
+			if packErr := repository.packContainerStore(ctx); packErr != nil {
+				out.err("warning: this container's git store was not packed: " + strings.TrimPrefix(packErr.Error(), "git: "))
+			}
+		}
+		if closeErr := repository.Close(); err == nil {
+			err = closeErr
+		}
+	}
+	if err != nil {
 		unknown := (*gitUnknownOptionError)(nil)
 		switch {
 		case errors.As(err, &unknown):
@@ -184,13 +221,30 @@ func GitRun(ctx context.Context, args *GitRunArgs) *GitResult {
 	return &GitResult{Stdout: out.stdout.String(), Stderr: out.stderr.String(), ExitCode: out.exitCode, Details: out.details}
 }
 
+// The commands that make no object, after which nothing of the worktree is moved to the device's store (git_borrow.go).
+var gitRunReads = map[string]bool{"init": true, "status": true, "log": true, "show": true, "diff": true, "grep": true, "worktree": true}
+
 // The worktree's repository, connected to its remote's evs where the caller resolves one.
 func gitRunOpen(ctx context.Context, args *GitRunArgs, settings *GitSettings) (*GitRepository, error) {
 	repository, err := OpenGitRepository(ctx, &GitOpenArgs{FileSystem: args.FileSystem, Settings: settings})
 	if err != nil {
 		return nil, err
 	}
-	if remote := repository.Remote(); remote != "" && args.Connect != nil {
+	if args.opened != nil {
+		args.opened(repository)
+	}
+	if remote := repository.Remote(); gitHostRemote(remote) {
+		if args.connectHost == nil {
+			return nil, ErrGitHostNone
+		}
+		hostArgs, err := args.connectHost(remote)
+		if err != nil {
+			return nil, err
+		}
+		if err := repository.ConnectHost(hostArgs); err != nil {
+			return nil, err
+		}
+	} else if remote != "" && args.Connect != nil {
 		parsed, err := ParseGitRemoteUrl(remote)
 		if err != nil {
 			return nil, err
@@ -255,24 +309,35 @@ func gitRunClone(ctx context.Context, args *GitRunArgs, settings *GitSettings, r
 			return &gitUnknownOptionError{option: arg}
 		}
 	}
-	remote, err := ParseGitRemoteUrl(url)
-	if err != nil {
-		return err
-	}
-	if args.Connect == nil {
-		return ErrGitNotConnected
-	}
-	evsArgs, err := args.Connect(ctx, remote)
-	if err != nil {
-		return err
+	cloneArgs := &GitCloneArgs{Url: url, FileSystem: args.FileSystem, Settings: settings, Branch: branch, Sparse: sparse}
+	if gitHostRemote(url) && args.connectHost != nil {
+		hostArgs, err := args.connectHost(url)
+		if err != nil {
+			return err
+		}
+		cloneArgs.Url, cloneArgs.Host = hostArgs.open.Address, hostArgs
+	} else {
+		remote, err := ParseGitRemoteUrl(url)
+		if err != nil {
+			return err
+		}
+		if args.Connect == nil {
+			return ErrGitNotConnected
+		}
+		if cloneArgs.Evs, err = args.Connect(ctx, remote); err != nil {
+			return err
+		}
 	}
 	if dir == "" {
 		dir = args.Dir
 	}
 	out.err("Cloning into '" + dir + "'...")
-	_, result, err := GitClone(ctx, &GitCloneArgs{Url: url, FileSystem: args.FileSystem, Settings: settings, Branch: branch, Sparse: sparse, Evs: evsArgs})
+	repository, result, err := GitClone(ctx, cloneArgs)
 	if err != nil {
 		return err
+	}
+	if args.opened != nil {
+		args.opened(repository)
 	}
 	if result.Tip == nil {
 		out.err("warning: You appear to have cloned an empty repository.")
@@ -971,6 +1036,9 @@ func gitRunDiff(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 			continue
 		}
 		if _, err := repository.ResolveRev(ctx, rev); err != nil {
+			if !errors.Is(err, ErrGitRevUnknown) {
+				return err
+			}
 			diffArgs.Paths = append(diffArgs.Paths, revs[index:]...)
 			break
 		}
@@ -1040,10 +1108,15 @@ func gitRunFetch(ctx context.Context, args *GitRunArgs, settings *GitSettings, r
 // (fetch first)`; or push [origin] <tag>, a tag's push as its tag ref's creation (GIT-M14-01).
 func gitRunPush(ctx context.Context, args *GitRunArgs, settings *GitSettings, rest *gitArgs, out *gitRunOutput) error {
 	pushArgs := &GitPushArgs{RunTainted: args.RunTainted, AgentId: args.AgentId}
+	forced, deletes := false, false
 	names, err := gitRunPaths(rest, func(arg string) (bool, error) {
 		switch arg {
 		case "-u", "--set-upstream":
 			pushArgs.SetUpstream = true
+		case "-f", "--force":
+			forced = true
+		case "-d", "--delete":
+			deletes = true
 		default:
 			return false, nil
 		}
@@ -1055,9 +1128,7 @@ func gitRunPush(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 	if 0 < len(names) && names[0] == GitRemoteName {
 		names = names[1:]
 	}
-	switch len(names) {
-	case 0:
-	case 1:
+	if len(names) == 1 {
 		local, remote, found := strings.Cut(names[0], ":")
 		if found && (local == "" || remote == "") {
 			// stock git deletes the remote branch of ":<branch>", where an empty name here would be the current branch
@@ -1067,16 +1138,25 @@ func gitRunPush(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 		pushArgs.Branch = strings.TrimPrefix(local, GitBranchPrefix)
 		if found {
 			pushArgs.RemoteBranch = strings.TrimPrefix(remote, GitBranchPrefix)
-		} else if pushArgs.SetUpstream {
+		} else {
+			// as git does: a branch that is named goes to its own name, whatever it tracks
 			pushArgs.RemoteBranch = pushArgs.Branch
 		}
-	default:
-		out.fail(128, errors.New("ur git pushes one branch at a time"))
-		return nil
 	}
 	repository, err := gitRunOpen(ctx, args, settings)
 	if err != nil {
 		return err
+	}
+	if repository.host != nil {
+		return gitRunHostPush(ctx, args, repository, pushArgs, forced, deletes, names, out)
+	}
+	if forced || deletes {
+		out.fail(129, errors.New("ur git pushes to EVS by adding commits alone: it neither forces nor deletes"))
+		return nil
+	}
+	if 1 < len(names) {
+		out.fail(128, errors.New("ur git pushes one branch at a time"))
+		return nil
 	}
 	if len(names) == 1 && !pushArgs.SetUpstream && !strings.Contains(names[0], ":") {
 		// a tag: refs/tags/<name> named outright, or a name only a tag holds

@@ -2,7 +2,7 @@
 // network the harness runs under, and where a network's runs cannot be read, as a lost or damaged one's cannot, the
 // process names decide, so the person starts a lost network over and an agent's shell does not.
 
-package main
+package cli
 
 import (
 	"context"
@@ -30,9 +30,9 @@ func (self *testCallerProcesses) Process(pid int) (*sidecar.ProcessInfo, error) 
 }
 
 // A running Sidecar whose network's keychain is lost, by the state the instance finds after its wrap was removed.
-func newTestLostSidecar(ctx context.Context, t *testing.T, net *sidecartest.Net) (sidecar.Id, *sidecar.Sidecar) {
+func newTestLostSidecar(ctx context.Context, t *testing.T, net *sidecartest.Net, memberId sidecar.Id) (sidecar.Id, *sidecar.Sidecar) {
 	t.Helper()
-	networkId, lost := newTestUnopenedSidecar(ctx, t, net, sidecar.SidecarStateUnenrolled, func(backend sidecar.SidecarStoreBackend, wrap string) error {
+	networkId, lost := newTestUnopenedSidecar(ctx, t, net, memberId, sidecar.SidecarStateUnenrolled, func(backend sidecar.SidecarStoreBackend, wrap string) error {
 		return backend.Remove(wrap)
 	})
 	if status := lost.Status(); status.Reason != sidecar.SidecarReasonKeystoreLost {
@@ -41,8 +41,9 @@ func newTestLostSidecar(ctx context.Context, t *testing.T, net *sidecartest.Net)
 	return networkId, lost
 }
 
-// A Sidecar enrolled in a network, whose keychain's wrap harm then changed, started again and in state.
-func newTestUnopenedSidecar(ctx context.Context, t *testing.T, net *sidecartest.Net, state sidecar.SidecarState,
+// A Sidecar memberId enrolled in a network, the zero id for nobody that it names, whose keychain's wrap harm then changed,
+// started again and in state.
+func newTestUnopenedSidecar(ctx context.Context, t *testing.T, net *sidecartest.Net, memberId sidecar.Id, state sidecar.SidecarState,
 	harm func(backend sidecar.SidecarStoreBackend, wrap string) error) (sidecar.Id, *sidecar.Sidecar) {
 	t.Helper()
 	prepared, err := net.StartSidecar("lost", nil)
@@ -78,6 +79,7 @@ func newTestUnopenedSidecar(ctx context.Context, t *testing.T, net *sidecartest.
 		}
 	}
 	networkId := sidecar.NewId()
+	prepared.Api.SetPersonalOwner(networkId, memberId)
 	enrolling, end := open(nil)
 	if err := sidecartest.AwaitSidecarState(ctx, enrolling, sidecar.SidecarStateUnenrolled); err != nil {
 		t.Fatal(err)
@@ -116,7 +118,7 @@ func TestStartOverRefusesACallerAHarnessRuns(t *testing.T) {
 	defer cancel()
 	net := sidecartest.NewNet(ctx, nil)
 	t.Cleanup(net.Close)
-	networkId, lost := newTestLostSidecar(ctx, t, net)
+	networkId, lost := newTestLostSidecar(ctx, t, net, sidecar.NewId())
 	other, err := net.AddSidecarIn("harness", sidecar.NewId(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -177,6 +179,28 @@ func TestStartOverRefusesACallerAHarnessRuns(t *testing.T) {
 	}
 }
 
+// A lost network whose record names nobody stays lost: nothing says that the person at the terminal is the one whose device
+// it was.
+func TestStartOverOfADeviceThatNamesNobodyIsRefused(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
+	defer cancel()
+	net := sidecartest.NewNet(ctx, nil)
+	t.Cleanup(net.Close)
+	networkId, lost := newTestLostSidecar(ctx, t, net, sidecar.Id{})
+	daemon := &sidecar.Daemon{}
+	if err := daemon.AddSidecar(networkId, lost); err != nil {
+		t.Fatal(err)
+	}
+	pid := os.Getpid()
+	target := &urDaemonNetwork{daemon: daemon, processes: &testCallerProcesses{pid: pid, names: []string{"ur", "zsh", "terminal"}}}
+	if result, err := target.startOver(ctx, networkId.String(), pid); result != nil || !errors.Is(err, errUrKeysNoMember) {
+		t.Errorf("a device that names nobody was started over: %+v, %v", result, err)
+	}
+	if status := lost.Status(); status.Reason != sidecar.SidecarReasonKeystoreLost {
+		t.Errorf("the refusal changed the lost network: %+v", status)
+	}
+}
+
 // With every hosted network's runs read, a runtime other programs run on too is no harness, and a harness ur is not set
 // up in, which reports no run, is one by its name. A network whose keychain does not open leaves the others to the
 // person, by the names, and a run file that does not open in an open keychain leaves them to nobody.
@@ -192,7 +216,7 @@ func TestCallerUnderHarnessByName(t *testing.T) {
 	read := []sidecar.DaemonNetwork{{NetworkId: home.NetworkId(), Sidecar: home.Sidecar()}}
 	unread := append([]sidecar.DaemonNetwork{{NetworkId: sidecar.NewId(), Sidecar: &sidecar.Sidecar{}}}, read...)
 	pid := os.Getpid()
-	damagedId, damaged := newTestUnopenedSidecar(ctx, t, net, sidecar.SidecarStateLocked, func(backend sidecar.SidecarStoreBackend, wrap string) error {
+	damagedId, damaged := newTestUnopenedSidecar(ctx, t, net, sidecar.NewId(), sidecar.SidecarStateLocked, func(backend sidecar.SidecarStoreBackend, wrap string) error {
 		file, err := backend.CreateTemp()
 		if err != nil {
 			return err

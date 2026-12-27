@@ -64,8 +64,12 @@ func (self *serviceCallArguments) forgetAsked() {
 	}
 }
 
-// A private input that was not given, as the call's refusal.
+// A private input that was not given, as the call's refusal. An agent told that the person refused would not know to go
+// on elsewhere where this device can't ask.
 func serviceHumanRefusal(err error) *ServiceError {
+	if errors.Is(err, ErrHumanInputNotHere) {
+		return serviceRefusal(ServiceCodeRefused, err, "human-only input can't be asked for on this device")
+	}
 	if errors.Is(err, ErrHumanInputRepeated) {
 		// no dialog opened this time, and the agent must read why, so that it stops asking (§37.20)
 		return serviceRefusal(ServiceCodeRefused, err, "declined twice")
@@ -139,7 +143,10 @@ func (self *ServiceComponent) humanBody(ctx context.Context, call *ServiceCall, 
 		}
 		return asked.filled, asked.values, nil
 	}
-	if arguments.input == nil || target.Scheme != "https" || target.Hostname() != call.Host || target.User != nil || target.Port() != "" && target.Port() != "443" || !call.HasBody {
+	if arguments.input == nil {
+		return nil, nil, ErrHumanInputNotHere
+	}
+	if target.Scheme != "https" || target.Hostname() != call.Host || target.User != nil || target.Port() != "" && target.Port() != "443" || !call.HasBody {
 		return nil, nil, ErrHumanInputUnavailable
 	}
 	_, fields, err := humanServiceBody(call.Body, nil)
@@ -152,8 +159,10 @@ func (self *ServiceComponent) humanBody(ctx context.Context, call *ServiceCall, 
 	if err != nil {
 		if parked := (*harnessParkedError)(nil); errors.As(err, &parked) {
 			// the call waits for the person and nothing left: its rates count it when it is made with their answer
-			self.rates.giveBack(arguments.taken)
-			arguments.taken = nil
+			if taken := arguments.taken; taken != nil {
+				taken.giveBack()
+				arguments.taken = nil
+			}
 		}
 		return nil, nil, err
 	}

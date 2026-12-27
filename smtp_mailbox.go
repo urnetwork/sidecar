@@ -16,7 +16,7 @@
 // sends, which are all it can read while the holder is away. A mailbox that is no SmtpHolderMailbox is one no other
 // device holds, whose every write commits where it is made.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 
@@ -96,7 +96,8 @@ type SmtpMailbox interface {
 	RemoveOutbox(ctx context.Context, effectKey []byte) error
 
 	// Replaces or/<h>/<effect_key> with one outcome per recipient domain. The record is kept 30 days
-	// (§15.7), and each outcome's tls_level is the sent copy's I-11 label for that domain.
+	// (§15.7), and each outcome's tls_level is the sent copy's I-11 label for that domain. ErrSmtpMailboxNotTaken,
+	// nothing written, over the record of a send a person took back (SmtpOutcomeCancelled).
 	WriteOutcomes(ctx context.Context, effectKey []byte, outcomes []*SmtpDomainOutcome) error
 	// The effect keys of every or/ record still kept, in no promised order.
 	ListOutcomes(ctx context.Context) ([][]byte, error)

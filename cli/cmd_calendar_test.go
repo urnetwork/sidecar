@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur calendar link (cmd_calendar.go, cmd_calendar_link.go; MAILCAL-M13-04): a link's secret read only from /dev/tty,
 // never argv, the environment or a pipe; the check shown there and the person's yes before the Confirm method saves;
@@ -139,7 +139,7 @@ func TestUrCalendarLinkSetRefusals(t *testing.T) {
 	harnessed.underHarness = true
 	cli, output, _ = testUrCalendarCli(t, harnessed, []string{testUrCalendarPassword, "yes"})
 	if code := cli.main(context.Background(), []string{"ur", "calendar", "link", "set", "personal", "--caldav=caldav.fastmail.example", "--user=bo"}); code != urExitFailed ||
-		!strings.Contains(output.stderr.String(), "harness") {
+		!strings.Contains(output.stderr.String(), errUrCalendarUnderHarness.Error()) {
 		t.Errorf("under a harness: exit %d: %s", code, output.stderr.String())
 	}
 	if calls, _, _ := harnessed.recorded(); len(calls) != 0 {

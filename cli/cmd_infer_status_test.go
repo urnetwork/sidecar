@@ -2,7 +2,7 @@
 // what the device counted and the dispute's outcome; a network with none, or whose charge watch does not answer, prints
 // nothing.
 
-package main
+package cli
 
 import (
 	"errors"

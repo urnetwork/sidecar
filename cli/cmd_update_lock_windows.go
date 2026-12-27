@@ -3,7 +3,7 @@
 // The person's update lock (DESIGN-COMPUTE §45.10) on Windows: LockFileEx, exclusive, on update.lock beside their
 // update state, which the system drops when its holder dies. No daily check runs here, so only `ur update` takes it.
 
-package main
+package cli
 
 import (
 	"errors"

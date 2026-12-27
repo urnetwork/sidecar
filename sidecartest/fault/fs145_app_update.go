@@ -37,8 +37,8 @@ import (
 
 // The two releases after fs145ImageVersion.
 const (
-	fs145SecondImageVersion = "fs145-2"
-	fs145ThirdImageVersion  = "fs145-3"
+	fs145SecondImageVersion = "2026.12.20-146"
+	fs145ThirdImageVersion  = "2026.12.21-147"
 )
 
 // The person's update of name's enclave on Google Cloud, followed to its end in the app: her phone says yes, or no with
@@ -246,8 +246,9 @@ func Fs145AppUpdate(net *Net, app Fs145App, restart bool) *Schedule {
 			return fs145AppNoUpdate(ctx, world, sidecar.CloudKindAgentsEnclave, "agents", sidecar.CloudCodeInvalid, "newest image already")
 		}),
 		fsCloudDo("setup", world.fsCloudWorld, func(context.Context) error {
-			second = world.tee.release(fs145SecondImageVersion)
-			return nil
+			var err error
+			second, err = world.tee.publish(fs145SecondImageVersion)
+			return err
 		}),
 		person(func(ctx context.Context) error {
 			for name, offered := range map[string]bool{"indexer": true, "agents": true, "agents on AWS": false} {
@@ -291,7 +292,8 @@ func Fs145AppUpdate(net *Net, app Fs145App, restart bool) *Schedule {
 				return err
 			}
 			world.tee.boots(stackId, second)
-			world.tee.armStack(stackId, fs145Fault{vector: computetest.FakeTeeFaultMeasurement, check: sidecar.AttestTeeCheckMeasurement})
+			// another image: its firmware is endorsed, its own registers are not the policy's
+			world.tee.armStack(stackId, fs145Fault{vector: computetest.FakeTeeFaultRtmr, check: sidecar.AttestTeeCheckMeasurement})
 			world.give(fmt.Sprintf("ur-%s-2", stackId))
 			_, updateErr := fs145AppMove(ctx, world, sidecar.CloudKindAgentsEnclave, "agents", false)
 			if err := fs145AppRefused(world, "agents", before, updateErr, sidecar.CloudCodeEvidence, "refused by the check "+sidecar.AttestTeeCheckMeasurement+":"); err != nil {
@@ -319,7 +321,10 @@ func Fs145AppUpdate(net *Net, app Fs145App, restart bool) *Schedule {
 			return fs145AppNoUpdate(ctx, world, sidecar.CloudKindIndexerEnclave, "indexer", sidecar.CloudCodeInvalid, "newest image already")
 		}),
 		person(func(ctx context.Context) error {
-			third = world.tee.release(fs145ThirdImageVersion)
+			var err error
+			if third, err = world.tee.publish(fs145ThirdImageVersion); err != nil {
+				return err
+			}
 			machine, stackId, err := fs145AppMachine(world, "indexer")
 			if err != nil {
 				return err

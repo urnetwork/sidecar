@@ -44,6 +44,8 @@ var canonicalActionFieldByteCounts = map[protoreflect.FieldNumber]int{
 	14: recordIdByteCount,
 	26: recordIdByteCount,
 	30: recordIdByteCount,
+	// a request's one agent
+	canonicalActionFieldAgentId: recordIdByteCount,
 	// a share's other network
 	canonicalActionFieldShareNetworkId: recordIdByteCount,
 	// version 5's subject, a calendar link's repo id and its target's SHA-256 (DESIGN-COMPUTE §16.3, §23.9); the ids
@@ -152,17 +154,23 @@ func newCanonicalAction(action *protocol.CanonicalAction, known func(version uin
 	return parseStoredCanonicalAction(stored, known)
 }
 
-// The version an action of row's kind is built at: its own, or where it sets none (0), version 7 for one that sets a
-// field only version 7 carries, a re-file's predecessor_grant_id or publish_generation (QD-1867), version 6 for one
+// The version an action of row's kind is built at: its own, or where it sets none (0), version 10 for one that names
+// the agent it asks for, its level or its limit, version 7 for one that sets a field only version 7 carries, a
+// re-file's predecessor_grant_id or publish_generation (QD-1867), version 6 for one
 // that sets a field only version 6 and 7 carry, a publish's open_routes or visitor_pays (owner decisions 811, 812;
-// QD-1510), so a publish setting either is version 6 whoever builds it, and otherwise the kind's default, the row's
-// first.
+// QD-1510), so a publish setting either is version 6 whoever builds it, version 9 for one that sets a category's site
+// or the label it follows (§15.9), and otherwise the kind's default, the row's first.
 func canonicalActionBuildVersion(action *protocol.CanonicalAction, row *CanonicalActionKindFields) uint32 {
 	if version := action.GetVersion(); version != 0 || len(row.Versions) == 0 {
 		return version
 	}
 	message := action.ProtoReflect()
 	fields := message.Descriptor().Fields()
+	for _, number := range row.Version10 {
+		if field := fields.ByNumber(number); field != nil && message.Has(field) {
+			return canonicalActionVersionAgentRequest
+		}
+	}
 	for _, number := range row.Version7 {
 		if slices.Contains(row.Version6, number) {
 			continue
@@ -174,6 +182,11 @@ func canonicalActionBuildVersion(action *protocol.CanonicalAction, row *Canonica
 	for _, number := range row.Version6 {
 		if field := fields.ByNumber(number); field != nil && message.Has(field) {
 			return canonicalActionVersionTlsSignIn
+		}
+	}
+	for _, number := range row.Version9 {
+		if field := fields.ByNumber(number); field != nil && message.Has(field) {
+			return canonicalActionVersionCategory
 		}
 	}
 	return row.Versions[0]

@@ -22,6 +22,8 @@ type ProgramTemplateDraftSettings struct {
 	Repository string `json:"repository"`
 	Version    string `json:"version"`
 	DraftModel string `json:"draft_model,omitempty"`
+	// The library it teaches, which a change of the model keeps, "" for none.
+	Library string `json:"library,omitempty"`
 }
 
 // Only an unmodified installed eval release can use this short review.
@@ -34,7 +36,7 @@ func (self *Program) canChangeTemplateDrafts() bool {
 // A running, waiting or unknown outcome is never evidence of an idle schedule.
 func templateDraftIdle(outcome string) bool {
 	switch outcome {
-	case "", ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded,
+	case "", ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleInterrupted, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded,
 		ProgramScheduleSkippedLate, ProgramScheduleSkippedLimit:
 		return true
 	}
@@ -187,7 +189,7 @@ func (self *ProgramStanding) draftScope(ctx context.Context, change *programTemp
 func (self *ProgramStanding) reviewTemplateDrafts(ctx context.Context, request *ProgramTemplateRequest) (*programTemplateDraftChange, error) {
 	if request.Template != "evals" || !request.DraftChange || request.Update || request.ProgramId == nil || *request.ProgramId == (Id{}) ||
 		request.EntryId == nil || *request.EntryId == (Id{}) || request.ReviewerModel != "" || request.ReviewerQuote != "" ||
-		request.Trigger != "" || request.Zone != "" || request.Repository != "" || request.CodeOwner != "" {
+		request.Trigger != "" || request.Zone != "" || request.Repository != "" || request.Library != "" || request.CodeOwner != "" {
 		return nil, ErrProgramInvalid
 	}
 	if self.program.TemplateHost == nil {
@@ -245,7 +247,16 @@ func (self *ProgramStanding) reviewTemplateDrafts(ctx context.Context, request *
 	if err := program.checkedTemplateReceipt(ctx, repo); err != nil {
 		return nil, err
 	}
-	preview.Drafts, err = self.quoteDrafts(repo, preview.Template, request.DraftModel)
+	library := program.Template.Selection.Library
+	if !templateLibraryChoiceFits(preview.Template, library, request.DraftModel) {
+		// a skill needs a model to write it
+		return nil, ErrProgramInvalid
+	}
+	preview.Drafts, err = self.quoteDrafts(repo, preview.Template, request.DraftModel, library)
+	if err != nil {
+		return nil, err
+	}
+	preview.Teach, err = self.previewTeach(repo, library, preview.RunNanoUsd)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +346,7 @@ func (self *ProgramStanding) changeTemplateDrafts(ctx context.Context, request *
 		if err := store.checkReadVault(ctx, change.selection.vaultId); err != nil {
 			return nil, err
 		}
-		ref, err := store.Put(ctx, &ProgramPutArgs{Program: change.proposed, Replaces: &change.version.EntryId, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
+		ref, err := store.Put(ctx, &ProgramPutArgs{Program: change.proposed, Replaces: &change.version.EntryId, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveProgram})
 		if err != nil {
 			return nil, err
 		}

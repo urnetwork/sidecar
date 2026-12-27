@@ -138,7 +138,7 @@ func newTestScrubMemoryWorld(t *testing.T) *testScrubMemoryWorld {
 			return scrubHistory{RedactionList: world.list, keptOnly: true}.projectHistory(text)
 		},
 		write: func(ctx context.Context, store *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
-			return store.store.updateFileAt(ctx, store.place, harnessMemoryPath, change, nil)
+			return store.store.updateFileAt(ctx, store.place, harnessMemoryPath, nil, change, nil)
 		},
 	}
 	world.memory = &scrubMemory{open: func() (*scrubMemoryFile, error) {

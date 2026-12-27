@@ -40,11 +40,13 @@ func (self *HarnessRemoteSession) managedModels(ctx context.Context, asked *Harn
 
 // Reads the managed host's picker for one type of work.
 func (self *HarnessManagement) Models(ctx context.Context, asked *HarnessRemoteModels) (*InferPicker, error) {
-	self.host.lock.Lock()
-	defer self.host.lock.Unlock()
-	link, err := self.dialedWithLock(ctx)
+	var picker *InferPicker
+	err := self.ask(ctx, self.answerTimeout(), func(ctx context.Context, link *HarnessRemoteSession) (err error) {
+		picker, err = link.managedModels(ctx, asked)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	return link.managedModels(ctx, asked)
+	return picker, nil
 }

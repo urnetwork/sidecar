@@ -124,7 +124,7 @@ func (self *programScheduleHistory) templateInstalls(head *programScheduleVersio
 			continue
 		}
 		switch outcome := v.body.GetLastOutcome(); outcome {
-		case ProgramScheduleRunning, ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramSchedulePausedTimeout:
+		case ProgramScheduleRunning, ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleInterrupted, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramSchedulePausedTimeout:
 			current.outcome = outcome
 			if raw := v.body.GetLastResultJson(); len(raw) != 0 {
 				if result := programTemplateRunResult(raw, nil); result != nil {
@@ -299,7 +299,7 @@ func (self *ProgramScheduler) claimInstall(ctx context.Context, scheduleId, expe
 		return nil, nil, ErrProgramStandingHistoryUnproved
 	}
 	settings := &self.Standing.program
-	outcome, err := view.history.permitted(recordIdOf(head.body.GetProgramId()), clockOrReal(self.Clock).Now(), settings.ScheduleRunDayMaxCount)
+	outcome, err := view.history.permitted(recordIdOf(head.body.GetProgramId()), clockOrReal(self.Clock).Now(), settings.ScheduleRunDayMaxCount, self.ended(view.history))
 	if err != nil {
 		return nil, nil, err
 	}

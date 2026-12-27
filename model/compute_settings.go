@@ -95,6 +95,17 @@ type ComputeLedgerSettings struct {
 	// it stopped: 500. A reading: §14.5 names no figure.
 	AutoRenewBatchCount int
 
+	// §48.6's other plans (compute_other_plan.go): the least time a plan's next bill is moved by, an hour, under which
+	// two stores' clocks and a purchase's minutes are let go; the rows one run works on, 100; the waits after a store
+	// that failed, from a minute, doubling to an hour; after how many failures a person is asked to end the other plan
+	// themselves, 4, about a quarter of an hour; and after how many URnetwork is told, 8. Readings: the design names none.
+	OtherPlanMoveMinTime      time.Duration
+	OtherPlanBatchCount       int
+	OtherPlanRetryInterval    time.Duration
+	OtherPlanRetryMaxInterval time.Duration
+	OtherPlanAskTryCount      int32
+	OtherPlanAlarmTryCount    int32
+
 	// §9.11's promotion codes: each lot at most $10; lapsing PromoLapse (30 days) after redemption; one code a
 	// network in PromoNetworkInterval (30 days); after PromoFailureDayMaxCount (5) failed codes in a UTC day, a
 	// network's attempts answer rate_limited until the next.
@@ -121,6 +132,8 @@ type ComputeLedgerSettings struct {
 
 	// §9.12: a Stripe lot's unspent part is refundable for 30 days from purchase.
 	RefundWindow time.Duration
+	// How long after a self-serve refund the ledger asks Stripe for it once more, past the request's own try: 5 minutes.
+	RefundSendDelay time.Duration
 	// §9.12: a deleted network's unspent purchased credit goes back to the card within 90 days of purchase.
 	ClosureRefundWindow time.Duration
 	// How far back a closure reads the App Store's monthly grants for subscriptions that may still bill, as Pro's are
@@ -282,6 +295,9 @@ type ComputeLedgerSettings struct {
 	// The longest a meter event may be retried under the same id. Leave
 	// an hour inside Stripe's 24 hour deduplication window.
 	PaygoMeterRetryWindow time.Duration
+	// How long a network is told that the last setup it finished isn't used
+	// (ComputePaygoSetupEnded), and that longer than Stripe repeats an event, 72 hours.
+	PaygoSetupEndedMaxAge time.Duration
 	// §48.11's storage: 0.05 credits a GB-month (CO-126) of the network's logical stored bytes, a GB being
 	// StorageGbByteCount (10^9) bytes, as 48.11's "100 GB reserves 4.93 credits" counts it; a month of storage is
 	// StorageMonthTime, 730 hours, so an hour's charge is the GB-month price ÷ 730; charged every StorageChargeInterval,
@@ -306,6 +322,10 @@ type ComputeLedgerSettings struct {
 	// lead.
 	StorageSuspendDeleteAfter     time.Duration
 	StorageSuspendWarningLeadDays []int
+	// Since when a person can bring their network's hosted storage home to their own devices (owner decisions 1188 and
+	// 1203): the days above count from it where the suspension is older. Zero, the default, says that nobody can yet, and
+	// then no hosted store is deleted for a suspension, warned of or given a day: it stays, read-only.
+	StorageMoveHomeTime time.Time
 	// §48.13's month reserve: 30 days of the shape's price, renewed at the period's end, the sponsor's devices and the
 	// billing contacts told MonthReserveWarning (3 days) before when available cannot cover the next (D-TIER-6).
 	MonthReserveTime    time.Duration
@@ -336,6 +356,17 @@ type ComputeLedgerSettings struct {
 	// until the owner publishes the terms, keeps the rule off: compute_credit_expiry lapses nothing and owes no notice,
 	// and the balance route names no date, while credits added still move the stored date.
 	CreditExpiryTermsTime *time.Time
+	// The times in which nothing could spend a network's credit, which move that date on (owner decision 1507;
+	// controller/compute_credit_closed.go): one check every CreditClosedInterval, an hour. One counts from
+	// CreditClosedLeast, a day.
+	CreditClosedInterval time.Duration
+	CreditClosedLeast    time.Duration
+	// How long after a check that found everything closed it counts as closed with no answer since: three days. Neither
+	// a check that fails nor one that comes late then shortens it, and one that never comes again doesn't keep it
+	// going.
+	CreditClosedUnseenMax time.Duration
+	// The networks asked about at once.
+	CreditClosedWorkerCount int
 
 	// D-BAL-11: at most 10 disputes a network a UTC day; disputes from at least 3 networks past 0.5% of a provider's
 	// requests in a day page (DisputePageBasisPoints 50, in hundredths of a percent).
@@ -388,6 +419,8 @@ type ComputeLedgerSettings struct {
 	SpendMemberAnswerMaxByteCount int64
 	// §14.3's charges route: 100 rows a page, the device's ChargesPageRowCount.
 	ChargesPageRowCount int
+	// The lots a page of the credits holds at least, whole months together, while the network has as many.
+	LotsPageRowCount int
 	// The most rows a charges, statement or spend answer holds: 10,000, the device's AnswerMaxRowCount, past which
 	// the device refuses an answer whole.
 	AnswerMaxRowCount int
@@ -513,6 +546,13 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		ThresholdFailureMaxCount:   3,
 		AutoRenewBatchCount:        500,
 
+		OtherPlanMoveMinTime:      1 * time.Hour,
+		OtherPlanBatchCount:       100,
+		OtherPlanRetryInterval:    1 * time.Minute,
+		OtherPlanRetryMaxInterval: 1 * time.Hour,
+		OtherPlanAskTryCount:      4,
+		OtherPlanAlarmTryCount:    8,
+
 		PromoMaxNanoUsd:                usd(10),
 		PromoLapse:                     30 * day,
 		PromoNetworkInterval:           30 * day,
@@ -526,6 +566,7 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		PromoTextMaxByteCount:          256,
 
 		RefundWindow:              30 * day,
+		RefundSendDelay:           5 * time.Minute,
 		ClosureRefundWindow:       90 * day,
 		ClosureStoreWindow:        92 * day,
 		ClosureStoreGrantMaxCount: 24,
@@ -611,6 +652,7 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		PaygoFirstBillAtMaxNanoUsd:  usd(50),
 		PaygoCapNanoUsd:             usd(200),
 		PaygoMeterRetryWindow:       23 * time.Hour,
+		PaygoSetupEndedMaxAge:       7 * 24 * time.Hour,
 		StorageGbMonthNanoUsd:       cents(5),
 		StorageGbByteCount:          1_000_000_000,
 		StorageMonthTime:            730 * time.Hour,
@@ -627,9 +669,14 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		CreditExpiryInterval:        day,
 		CreditExpiryBatchCount:      500,
 		CreditExpiryTermsTime:       nil,
+		CreditClosedInterval:        time.Hour,
+		CreditClosedLeast:           day,
+		CreditClosedUnseenMax:       3 * day,
+		CreditClosedWorkerCount:     8,
 
 		StorageSuspendDeleteAfter:     30 * day,
 		StorageSuspendWarningLeadDays: []int{14, 7, 1},
+		StorageMoveHomeTime:           time.Time{},
 
 		DisputeNetworkDayMaxCount: 10,
 		DisputePageNetworkCount:   3,
@@ -654,6 +701,7 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		SpendDayCount:                 spend.LegacyDayCount,
 		SpendMemberAnswerMaxByteCount: spend.MemberAnswerMaxByteCount,
 		ChargesPageRowCount:           100,
+		LotsPageRowCount:              20,
 		AnswerMaxRowCount:             10_000,
 	}
 }

@@ -8,7 +8,10 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"path"
+	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -78,8 +81,8 @@ func harnessGuidanceTrusted(history *EvsHistory, info *EvsFileInfo, signer func(
 	return true
 }
 
-// Called after the repo read grant, before emitting a result. A missing
-// AGENTS.md alone selects CLAUDE.md. A refused or oversized file never does.
+// Called after the repo read grant, before emitting a result: the repository's
+// instructions, then the skills it has by name.
 func (self *harnessDesignResult) guidance(ctx context.Context, network harnessDesignNetwork, repo harnessEvsRepo, repoId Id, ref string) (string, error) {
 	call := self.call
 	if call == nil || call.guidance == nil || call.guidanceBytes <= 0 || network.RepoKind(repoId) != protocol.RepoKind_REPO_KIND_GENERAL {
@@ -97,40 +100,174 @@ func (self *harnessDesignResult) guidance(ctx context.Context, network harnessDe
 	}
 	runId := call.Run().Id()
 	ctx = WithEvsReadContext(ctx, &EvsReadContext{Purpose: RecordReadPurposeRead, RunId: &runId})
-	limit, _ := harnessEvsReadLimit(network.Mcp())
-	limit = min(limit, call.guidanceBytes)
+	reader := &harnessGuidanceReader{result: self, network: network, repo: repo, repoId: repoId, ref: ref, signer: harnessGuidanceSigner(network, identity.SidecarId)}
+	instructions, err := reader.instructions(ctx)
+	if err != nil {
+		return "", err
+	}
+	skills, err := reader.skills(ctx, call.guidanceSkillCount)
+	if err != nil {
+		return "", err
+	}
+	if instructions != "" && skills != "" {
+		instructions += "\n\n"
+	}
+	return instructions + skills, nil
+}
+
+// One repository's first touch.
+type harnessGuidanceReader struct {
+	result  *harnessDesignResult
+	network harnessDesignNetwork
+	repo    harnessEvsRepo
+	repoId  Id
+	ref     string
+	signer  func(Id) bool
+}
+
+// Whether the path may be read, by the guard that every tool's call goes through.
+func (self *harnessGuidanceReader) admits(ctx context.Context, operation harnessRepoOperation, name string) bool {
+	target := harnessEvsTarget(ctx, self.network, self.repoId, operation, name)
+	target.Ref = self.ref
+	return harnessGuard([]harnessGuardTarget{target}) == nil
+}
+
+// A file's text up to limit bytes, "" for one that can't be shown, and whether every version of it is the member's own.
+func (self *harnessGuidanceReader) read(ctx context.Context, name string, limit int64) (text string, trusted bool, err error) {
+	args := &EvsReadArgs{Path: name, MaxByteCount: limit, Provenance: true, NoWait: true, RefName: []byte(self.ref)}
+	content := &harnessLimitedBuffer{limit: limit}
+	info, err := self.repo.ReadHead(ctx, args, content)
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return "", false, err
+	}
+	if err != nil || info == nil || content.over || !utf8.Valid(content.buffer.Bytes()) {
+		return "", false, ctx.Err()
+	}
+	self.result.Meter(int64(content.buffer.Len()))
+	if info.Provenance.MarksLimitedUse() {
+		if err := self.result.call.Run().Mark(ctx, HarnessMarkLimitedUse); err != nil {
+			return "", false, err
+		}
+	}
+	history, err := self.repo.History(ctx, args)
+	return content.buffer.String(), err == nil && harnessGuidanceTrusted(history, info, self.signer), ctx.Err()
+}
+
+// The text as it goes into a result: the member's own as it is, any other in the fence, with the run marked.
+func (self *harnessGuidanceReader) shown(ctx context.Context, text string, trusted bool) (string, error) {
+	if trusted {
+		self.result.Member()
+		return text, nil
+	}
+	if err := self.result.Untrusted(ctx); err != nil {
+		return "", err
+	}
+	return self.result.Fence(text), nil
+}
+
+// A missing AGENTS.md alone selects CLAUDE.md. A refused or oversized file never does.
+func (self *harnessGuidanceReader) instructions(ctx context.Context) (string, error) {
+	limit, _ := harnessEvsReadLimit(self.network.Mcp())
+	limit = min(limit, self.result.call.guidanceBytes)
 	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
-		target := harnessEvsTarget(ctx, network, repoId, harnessRepoRead, name)
-		target.Ref = ref
-		if harnessGuard([]harnessGuardTarget{target}) != nil {
+		if !self.admits(ctx, harnessRepoRead, name) {
 			return "", nil
 		}
-		args := &EvsReadArgs{Path: name, MaxByteCount: limit, Provenance: true, NoWait: true, RefName: []byte(ref)}
-		content := &harnessLimitedBuffer{limit: limit}
-		info, err := repo.ReadHead(ctx, args, content)
+		text, trusted, err := self.read(ctx, name, limit)
 		if errors.Is(err, ErrEvsPathAbsent) {
 			continue
 		}
-		if err != nil || info == nil || content.over || !utf8.Valid(content.buffer.Bytes()) {
-			return "", ctx.Err()
+		if err != nil || text == "" {
+			return "", err
 		}
-		self.Meter(int64(content.buffer.Len()))
-		if info.Provenance.MarksLimitedUse() {
-			if err := call.Run().Mark(ctx, HarnessMarkLimitedUse); err != nil {
-				return "", err
-			}
-		}
-		history, err := repo.History(ctx, args)
-		text := content.buffer.String()
-		if err != nil || !harnessGuidanceTrusted(history, info, harnessGuidanceSigner(network, identity.SidecarId)) {
-			if err := self.Untrusted(ctx); err != nil {
-				return "", err
-			}
-			text = self.Fence(text)
-		} else {
-			self.Member()
+		text, err = self.shown(ctx, text, trusted)
+		if err != nil {
+			return "", err
 		}
 		return name + "\n" + text, ctx.Err()
 	}
 	return "", nil
+}
+
+// The repository's skills, each its name, its description and its file, up to count of them. The texts stay in their
+// files, and the model decides whether to read one. A skill whose file can't be read or names none isn't listed, but it
+// counts among the files that are opened, so a folder full of such files ends the search too.
+func (self *harnessGuidanceReader) skills(ctx context.Context, count int) (string, error) {
+	limit, _ := harnessEvsReadLimit(self.network.Mcp())
+	most := DefaultSkillSettings().DescriptionCharCount
+	var lines []string
+	seen := map[string]bool{}
+	trusted, more := true, false
+	// each folder may hold a copy of the same skills
+	reads := count * len(skillFolders)
+	for _, folder := range skillFolders {
+		if count <= 0 || !self.admits(ctx, harnessRepoList, folder) {
+			continue
+		}
+		listing, err := self.repo.List(ctx, &EvsReadArgs{Path: folder, NoWait: true, RefName: []byte(self.ref)})
+		if err != nil || listing == nil {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			continue
+		}
+		for _, entry := range listing.Entries {
+			if entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY {
+				continue
+			}
+			file := path.Join(folder, string(entry.Name), skillFileName)
+			if !programPlainText(file, false) || !self.admits(ctx, harnessRepoRead, file) {
+				continue
+			}
+			if len(lines) == count || reads <= 0 {
+				more = true
+				break
+			}
+			reads--
+			text, own, err := self.read(ctx, file, limit)
+			if errors.Is(err, ErrEvsPathAbsent) {
+				continue
+			}
+			if err != nil {
+				return "", err
+			}
+			name, err := importDeclaredSkill([]byte(text))
+			if err != nil || seen[name] {
+				continue
+			}
+			seen[name] = true
+			front, _, _ := skillFrontMatter(text)
+			description, _ := front["description"].(string)
+			lines = append(lines, "- "+name+": "+harnessSkillDescription(description, most)+" ("+file+")")
+			trusted = trusted && own
+		}
+	}
+	if len(lines) == 0 {
+		return "", nil
+	}
+	if more {
+		lines = append(lines, "- and more, in the same folders")
+	}
+	text, err := self.shown(ctx, strings.Join(lines, "\n"), trusted)
+	if err != nil {
+		return "", err
+	}
+	return "The repository's skills by name and description, each a file that can be read:\n" + text, ctx.Err()
+}
+
+// A description on one line, cut at most characters.
+func harnessSkillDescription(description string, most int) string {
+	description = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, description)), " ")
+	if characters := []rune(description); most < len(characters) {
+		description = strings.TrimSpace(string(characters[:most])) + "…"
+	}
+	if description == "" {
+		return "no description"
+	}
+	return description
 }

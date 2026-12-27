@@ -3,7 +3,7 @@
 // project installs through the command's dispatch, terminal consent and the sealed writer; a harness not in this
 // release refused; and the command's earlier names, with ur uninstall's, unknown commands that write nothing.
 
-package main
+package cli
 
 import (
 	"bytes"

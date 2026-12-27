@@ -1,7 +1,6 @@
 // A late NewSessionTicket during DATA's body: the message's parts cover no server record, so a part that
 // opens no client record, of the env kind, covers it, since a ticket is no reply, while any reply there
-// stays unprovable (Z7, Z8; DESIGN-DETAILS 3.2.3's last row). The circuit runs on a quick env shape, and
-// the production shapes are checked to hold such a part.
+// stays unprovable (Z7, Z8; DESIGN-DETAILS 3.2.3's last row).
 
 package smtpproof
 
@@ -54,13 +53,6 @@ func testTicket(bodyBytes int) []byte {
 func TestAPartThatOpensNoRecordCoversALateTicketAndNoReply(t *testing.T) {
 	t.Parallel()
 	for _, leg := range testTlsLegs()[:2] {
-		shape := testPartShape(partKindEnvelope, suiteFamily(leg.suites[0]), 0)
-		shape.clientBlocks = 1
-		shape.serverBlocks = 7
-		if leg.suites[0] == tlsSuiteChacha20Poly1305Sha256 {
-			shape.serverBlocks = 2
-		}
-		compiled := testCompileShape(t, shape)
 		capture := testLaterPartCapture(t, leg)
 		cases := []struct {
 			name      string
@@ -78,40 +70,29 @@ func TestAPartThatOpensNoRecordCoversALateTicketAndNoReply(t *testing.T) {
 			if c.check == "" && len(failures) != 0 || c.check != "" && (len(failures) != 1 || failures[0].check != c.check) {
 				t.Errorf("%s: %s: the relation says %v", leg.name, c.name, failures)
 			}
-			assignment, err := partAssignment(shape, statement)
-			if err != nil {
-				// a record the shape cannot even hold is refused before any proof, as unprovable
-				if c.check == "" {
-					t.Errorf("%s: %s: %v", leg.name, c.name, err)
-				}
-				continue
-			}
-			assignWitness(assignment, statement, witness)
-			if err := testPartSolved(t, compiled, assignment); (err == nil) != (c.check == "") {
+			if err := testPartSolved(statement, witness); (err == nil) != (c.check == "") {
 				t.Errorf("%s: %s: the circuit says %v", leg.name, c.name, err)
 			}
 		}
 	}
 }
 
-func TestProductionShapesHoldALateTicketInAPartOfItsOwn(t *testing.T) {
-	// finding a shape builds an assignment and compiles nothing, so this runs in both legs
+func TestTheEdgeTakesALateTicketInAPartOfItsOwn(t *testing.T) {
 	for _, leg := range testTlsLegs()[:2] {
 		capture := testLaterPartCapture(t, leg)
-		plain, _ := capture.part(t, 4)
-		withTicket, _ := testLateRecordPart(t, capture, testTicket(250))
-		plainShape, err := partShapeFor(DefaultProofSettings(), plain)
-		if err != nil || plainShape.kind != partKindBody || plainShape.serverBlocks != 0 {
-			t.Errorf("%s: a body part takes %+v, %v", leg.name, plainShape, err)
-		}
-		ticketShape, err := partShapeFor(DefaultProofSettings(), withTicket)
-		if err != nil || ticketShape.kind != partKindEnvelope {
-			t.Errorf("%s: a part over a ticket takes %+v, %v", leg.name, ticketShape, err)
-		}
-		// past the env shape's server blocks there is no shape, and the send fails closed
-		tooLong, _ := testLateRecordPart(t, capture, testTicket(2000))
-		if shape, err := partShapeFor(DefaultProofSettings(), tooLong); err == nil {
-			t.Errorf("%s: a 2000-octet ticket took %+v", leg.name, shape)
+		run := &proverRun{settings: DefaultProverSettings()}
+		for _, ticketBytes := range []int{250, 2000} {
+			withTicket, _ := testLateRecordPart(t, capture, testTicket(ticketBytes))
+			roles, err := partRoles(withTicket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kind, err := partKindOf(withTicket, roles); err != nil || kind != partKindEnvelope {
+				t.Errorf("%s: a part over a ticket of %d octets is of kind %d, %v", leg.name, ticketBytes, kind, err)
+			}
+			if err := run.partFits(withTicket); err != nil {
+				t.Errorf("%s: a ticket of %d octets: %v", leg.name, ticketBytes, err)
+			}
 		}
 	}
 }
@@ -132,7 +113,7 @@ func testProverAfterPart4(t *testing.T, capture *testCapturedParts, plaintext []
 		preamble: session.preamble,
 		// the connection's C and rho, as the run drew them after the handshake
 		keyCommitment:     statement.keyCommitment,
-		keyBlind:          witness.keyBlind,
+		keyHashBlind:      witness.keyHashBlind,
 		serverIn:          make(chan *proverServerEvent, 1),
 		records:           make([]*proverServerRecord, statement.serverRecordCount),
 		nextPart:          5,
@@ -166,14 +147,14 @@ func TestATicketReadDuringTheBodyTakesAPartBeforeTheNext(t *testing.T) {
 		// part 5 as the capture sealed it, which now goes after a part over the ticket
 		next, witness := capture.part(t, 5)
 		spec := &proverPart{
-			last:          next.last,
-			plaintexts:    witness.clientPlaintexts,
-			carryIn:       next.carryIn,
-			carryInState:  witness.carryInState,
-			carryInBlind:  witness.carryInBlind,
-			carryOut:      next.carryOut,
-			carryOutBlind: witness.carryOutBlind,
-			wireCarry:     true,
+			last:              next.last,
+			plaintexts:        witness.clientPlaintexts,
+			carryIn:           next.carryIn,
+			carryInState:      witness.carryInState,
+			carryInHashBlind:  witness.carryInHashBlind,
+			carryOut:          next.carryOut,
+			carryOutHashBlind: witness.carryOutHashBlind,
+			wireCarry:         true,
 		}
 		for _, record := range next.clientRecords {
 			spec.sealed = append(spec.sealed, &tlsSealedRecord{seq: record.seq, raw: record.raw})
@@ -200,8 +181,8 @@ func TestATicketReadDuringTheBodyTakesAPartBeforeTheNext(t *testing.T) {
 			t.Errorf("%s: the body part is %+v", leg.name, body)
 		}
 		for _, statement := range backend.statements {
-			if _, err := partShapeFor(DefaultProofSettings(), statement); err != nil {
-				t.Errorf("%s: no production shape for part %d: %v", leg.name, statement.index, err)
+			if err := run.partFits(statement); err != nil {
+				t.Errorf("%s: part %d: %v", leg.name, statement.index, err)
 			}
 		}
 	}
@@ -221,7 +202,7 @@ func TestAReplyDuringTheBodyEndsTheSendWithItsCode(t *testing.T) {
 func TestSendDataOf100KiBInPartsThroughTheGate(t *testing.T) {
 	// D-SMTP-16's DATA size: every octet opened, in parts of a body record each, leading dots stuffed, through
 	// the real gate with the relation as its verifier, to the MX as one transaction of the message
-	// itself. Every part finds a production shape, so the circuits as built hold such a send
+	// itself, and every part within the edge's limit
 	var body strings.Builder
 	for i := 0; body.Len() < 100*1024; i += 1 {
 		if i%25 == 0 {
@@ -240,18 +221,17 @@ func TestSendDataOf100KiBInPartsThroughTheGate(t *testing.T) {
 		if send.result.Mode != partModeData {
 			t.Errorf("%s: mode %d", leg.name, send.result.Mode)
 		}
-		// the key part, the envelope's, the header block's, then a body part each body record the body
-		// shape holds, the end mark and QUIT on the last
+		// the key part, the envelope's, the header block's, then a body part each body record, the end mark
+		// and QUIT on the last
 		parts := len(send.backend.statements)
-		family := suiteFamily(leg.suites[0])
-		body := settings.Proof.shape(ShapeKindBody, family, 0)
-		least := 3 + (int(job.Preamble.MessageByteCount)+body.BodyBlocks*body.blockBytes()-1)/(body.BodyBlocks*body.blockBytes())
-		if parts < least {
-			t.Errorf("%s: %d parts for %d octets, want at least %d", leg.name, parts, job.Preamble.MessageByteCount, least)
+		headerEnd := bytes.Index(job.Message, []byte(literalCrlf+literalCrlf)) + 2*len(literalCrlf)
+		want := 3 + (int(job.Preamble.MessageByteCount)-headerEnd+settings.DataRecordByteCount-1)/settings.DataRecordByteCount
+		if parts != want {
+			t.Errorf("%s: %d parts for %d octets, want %d", leg.name, parts, job.Preamble.MessageByteCount, want)
 		}
 		for _, statement := range send.backend.statements {
-			if _, err := partShapeFor(DefaultProofSettings(), statement); err != nil {
-				t.Errorf("%s: part %d: %v", leg.name, statement.index, err)
+			if bound := partBitBound(statement); partWitnessBitMaxCount < bound {
+				t.Errorf("%s: part %d is of up to %d witness bits", leg.name, statement.index, bound)
 			}
 		}
 		t.Logf("%s: %d octets in %d parts", leg.name, job.Preamble.MessageByteCount, parts)

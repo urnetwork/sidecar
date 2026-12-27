@@ -164,7 +164,7 @@ func (self *EnclaveBroker) dispatch(req *ComputeRequest, launch *EnclaveLaunchRe
 			req.RefuseCode(ComputeRefusalScope)
 			return
 		}
-		req.Reply(self.view(previous))
+		req.Reply(self.view(req.Ctx, previous))
 		return
 	}
 	if !errors.Is(err, ErrEnclaveNotFound) {
@@ -188,6 +188,15 @@ func (self *EnclaveBroker) dispatch(req *ComputeRequest, launch *EnclaveLaunchRe
 			req.Refuse(&ComputeRefusal{Code: ComputeRefusalPaused, RetryAfter: req.engine.settings.PausedRetryAfter})
 			return
 		}
+		if errors.Is(err, ErrEnclaveKeeperLimit) {
+			// the one answer of this code here: a person has to start it
+			req.RefuseCode(ComputeRefusalRateLimited)
+			return
+		}
+		if devices := (*EnclaveDeviceLimitError)(nil); errors.As(err, &devices) {
+			req.Refuse(&ComputeRefusal{Code: ComputeRefusalDeviceLimit, Devices: devices})
+			return
+		}
 		if refusal := enclaveFundsRefusal(err); refusal != nil {
 			req.Refuse(refusal)
 			return
@@ -202,7 +211,7 @@ func (self *EnclaveBroker) dispatch(req *ComputeRequest, launch *EnclaveLaunchRe
 		req.Unavailable()
 		return
 	}
-	req.Reply(self.view(row))
+	req.Reply(self.view(req.Ctx, row))
 }
 
 // Whether previous is the committed row of exactly this launch.

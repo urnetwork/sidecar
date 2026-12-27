@@ -49,9 +49,17 @@ const (
 	InferCatalogKindDirect InferCatalogKind = "direct"
 	// A person's own connected subscription. No broker or price applies.
 	InferCatalogKindPlan InferCatalogKind = "plan"
+	// A person's own provider API key (DESIGN-THIRD-PASS §56). No broker applies, and the provider charges the person.
+	InferCatalogKindKey InferCatalogKind = "key"
 	// A search endpoint, not a model (§21).
 	InferCatalogKindSearch InferCatalogKind = "search"
 )
+
+// Whether the person's own account at the provider answers, a plan's or a key's: URnetwork holds and charges nothing
+// for it, only the person's own yes covers it, and nothing chooses it for them.
+func (self InferCatalogKind) personal() bool {
+	return self == InferCatalogKindPlan || self == InferCatalogKindKey
+}
 
 // A signed model's optional bench results (§31.8). The zero value always
 // takes the strength's defaults. A comparable value binds every option to the
@@ -223,8 +231,19 @@ type InferDeviceCapabilities struct {
 	Accelerators []InferAccelerator `json:"accelerators"`
 }
 
+// Whether the device was sold with at least byteCount of memory. A system keeps part of its memory for itself and for its
+// graphics and reports the rest: a laptop of 16 GiB says 15.4 or less and a phone of 6 GiB about 5.5. A floor names what a
+// device is sold with, so what it reports may lie below it by the settings' DeviceMemoryHeldFraction.
+func (self *InferDeviceCapabilities) holdsMemory(byteCount int64, settings *InferSettings) bool {
+	held := min(max(settings.DeviceMemoryHeldFraction, 0), 1)
+	return byteCount-int64(float64(byteCount)*held) <= self.MemoryByteCount
+}
+
 // A copy sharing nothing.
 func (self *InferDeviceCapabilities) clone() *InferDeviceCapabilities {
+	if self == nil {
+		return nil
+	}
 	clone := *self
 	clone.Accelerators = slices.Clone(self.Accelerators)
 	return &clone
@@ -235,11 +254,11 @@ func (self *InferDeviceCapabilities) clone() *InferDeviceCapabilities {
 type InferLocalModel struct {
 	// The manifest's files that serve this device's platform; a build per accelerator where there are several.
 	Files []*InferManifestModelFile `json:"files"`
-	// The least memory it runs in, in bytes.
+	// The least memory a device that runs it is sold with, in bytes.
 	MinMemoryByteCount int64 `json:"min_memory_byte_count"`
 	// What it runs on.
 	Accelerators []InferAccelerator `json:"accelerators"`
-	// Decode rates measured on reference devices.
+	// Decode rates measured on reference devices, on what this device has too.
 	DecodeRates []*InferDecodeRate `json:"decode_rates,omitempty"`
 }
 
@@ -349,6 +368,9 @@ type InferCatalogEntry struct {
 	plan       *planSelection
 	PlanName   string `json:"plan_name,omitempty"`
 	ModelsAtMs int64  `json:"models_at_ms,omitempty"`
+	// Only the owner's own store can attach a key to an entry (provider_key_models.go), and what its row says of it.
+	key *providerKeySelection
+	Key *InferKeyModel `json:"key,omitempty"`
 	// The provider's slug: local for this device's models, a remote provider's, or a search endpoint's engine.
 	Provider string `json:"provider"`
 	// The model part of its names; empty for a search endpoint.
@@ -399,10 +421,13 @@ type InferCatalogEntry struct {
 	Search *InferSearchEndpoint `json:"search,omitempty"`
 	// Why this device may not use it; empty when it may.
 	Unavailable string `json:"unavailable,omitempty"`
-	// The rule of the router's check that refused it, where one did. The person's lists show it (InferModelsEntry).
-	refusedBy ComputeModelRule
+	// Unavailable only for want of a connection: it is a remote model, and the person's settings can't be read now.
+	NeedsConnection bool `json:"needs_connection,omitempty"`
 	// The signed remote selection. Never part of a catalog's JSON.
 	policyModel *inferCatalogPolicyModel
+	// The rule of the router's check that refused it, where a list refused it (limit). The person's lists show it
+	// (InferModelsEntry), and by the tiers' rule a surface names the switch.
+	refusedBy ComputeModelRule
 }
 
 // A copy with its own model fields. The signed selection, when present, is immutable and shared.
@@ -419,6 +444,7 @@ func (self *InferCatalogEntry) clone() *InferCatalogEntry {
 	if self.Remote != nil {
 		clone.Remote = self.Remote.clone()
 	}
+	clone.Key = self.Key.clone()
 	if self.Search != nil {
 		searchClone := *self.Search
 		clone.Search = &searchClone
@@ -512,6 +538,9 @@ func (self *InferCatalogEntry) DisclosureId() string {
 	if self.Kind == InferCatalogKindPlan {
 		return PlanDisclosureId(self.Provider)
 	}
+	if self.Kind == InferCatalogKindKey && self.Key != nil {
+		return providerKeyDisclosurePrefix + self.Key.Provider
+	}
 	if self.Kind == InferCatalogKindSearch {
 		return searchDisclosurePrefix + self.Provider
 	}
@@ -548,6 +577,10 @@ func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 		return fmt.Sprintf("an entry whose name passes %d bytes", settings.NameMaxByteCount)
 	}
 	name := self.Provider + "-" + self.Model
+	if (self.Kind == InferCatalogKindKey) != ProviderKeySlug(self.Provider) || (self.Kind == InferCatalogKindKey) != (self.key != nil && self.Key != nil) {
+		// a name that ends its provider in key says that the person's own key pays, and no other entry may say it
+		return "the entry " + name + " mixing a person's own key with another kind"
+	}
 	switch self.Kind {
 	case InferCatalogKindLocal:
 		if self.Provider != computeLocalProvider || self.Label != ComputeLabelLocal || self.Local == nil ||
@@ -557,6 +590,10 @@ func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 	case InferCatalogKindPlan:
 		if !planLoginIdKnown(self.Provider) || self.plan == nil || self.Label != ComputeLabelNone || self.Local != nil || self.Remote != nil || self.Search != nil || inferDropTeeMarks(self.Model) != self.Model {
 			return "an invalid personal plan model"
+		}
+	case InferCatalogKindKey:
+		if self.Label != ComputeLabelNone || self.plan != nil || self.Local != nil || self.Remote != nil || self.Search != nil || inferDropTeeMarks(self.Model) != self.Model {
+			return "an invalid model of a person's own key"
 		}
 	case InferCatalogKindTee, InferCatalogKindDirect:
 		labelFits := (self.Kind == InferCatalogKindTee && self.Label.Tee()) ||
@@ -616,16 +653,50 @@ func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 	return ""
 }
 
+// Why a device lists no model of its own, for an app to say in the person's language; LocalUnavailable has the words for
+// a log. Empty where it lists one.
+type InferLocalNone string
+
+const (
+	// this build has no engine for a device of this kind, or no model for it
+	InferLocalNoneUnsupported InferLocalNone = "unsupported"
+	// the engine's program is not where the app or ur has it: what is installed is not whole
+	InferLocalNoneEngineMissing InferLocalNone = "engine_missing"
+	// the system cannot confine the engine, so none runs (R-INFER-2)
+	InferLocalNoneSystem InferLocalNone = "system"
+	// what the device can run did not read, now
+	InferLocalNoneUnread InferLocalNone = "unread"
+)
+
+// Which reason an engine's Capabilities refused for.
+func inferLocalNoneOf(err error) InferLocalNone {
+	switch {
+	case errors.Is(err, ErrInferEngineMissing):
+		return InferLocalNoneEngineMissing
+	case errors.Is(err, ErrInferEngineUnconfined):
+		return InferLocalNoneSystem
+	case errors.Is(err, errInferEngineNotRunnable):
+		return InferLocalNoneUnsupported
+	}
+	return InferLocalNoneUnread
+}
+
 // The catalog this device sees. Built by NewInferCatalog, NewInferLocalCatalog or Join, and never changed after.
 type InferCatalog struct {
 	entries []*InferCatalogEntry
 	// the device its local entries were judged for; nil for a catalog with no device
 	device *InferDeviceCapabilities
-	// why it lists no local entry, or empty
+	// why it lists no local entry, or empty, and which of InferLocalNone's reasons that is
 	localUnavailable string
+	localNone        InferLocalNone
 	// why it offers no remote entry, or empty
 	remoteUnavailable string
-	settings          *InferSettings
+	// whether that is because the remote catalog didn't read, and the rules its models were refused by (infer_no_model.go)
+	remoteUnread  bool
+	remoteRefused []string
+	// the tiers that were off as the list was limited
+	tiersOff []ModelTier
+	settings *InferSettings
 	// every canonical name, alias and search id, to the entry it names
 	nameEntries map[string]*InferCatalogEntry
 	// each model's entry, by <provider>-<model>
@@ -648,6 +719,9 @@ func inferRefuseLocalEntries(entries []*InferCatalogEntry) error {
 	for _, entry := range entries {
 		if entry != nil && (entry.Kind == InferCatalogKindPlan || planLoginIdKnown(entry.Provider) || entry.Provider == PlanIdGoogle || entry.plan != nil || entry.PlanName != "" || entry.ModelsAtMs != 0) {
 			return fmt.Errorf("%w: a plan model outside the person's login", ErrInferCatalogInvalid)
+		}
+		if entry != nil && (entry.Kind == InferCatalogKindKey || ProviderKeySlug(entry.Provider) || entry.key != nil || entry.Key != nil) {
+			return fmt.Errorf("%w: a model of a person's own key outside their own store", ErrInferCatalogInvalid)
 		}
 		if entry != nil && (entry.Kind == InferCatalogKindLocal || entry.Label == ComputeLabelLocal ||
 			entry.Provider == computeLocalProvider) {
@@ -749,7 +823,15 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 		localUnavailable = "this build pins no local engine for this device's platform"
 	}
 	if localUnavailable != "" {
-		return newInferCatalog(nil, device, localUnavailable, settings)
+		catalog, err := newInferCatalog(nil, device, localUnavailable, settings)
+		if err != nil {
+			return nil, err
+		}
+		catalog.localNone = InferLocalNoneUnsupported
+		if device == nil || device.Platform == "" {
+			catalog.localNone = InferLocalNoneUnread
+		}
+		return catalog, nil
 	}
 	// every device has a CPU, whatever else it lists
 	deviceAccelerators := slices.Clone(device.Accelerators)
@@ -778,13 +860,20 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 			unavailable = inferBrowserUnavailable
 		case device.MemoryByteCount <= 0:
 			unavailable = "this device's memory is unknown"
-		case device.MemoryByteCount < model.MinMemoryByteCount:
+		case !device.holdsMemory(model.MinMemoryByteCount, settings):
 			unavailable = fmt.Sprintf("it needs %.1f GiB of memory, and this device has %.1f GiB",
 				float64(model.MinMemoryByteCount)/inferGibByteCount, float64(device.MemoryByteCount)/inferGibByteCount)
 		case len(files) == 0:
 			unavailable = "no build of it serves this device's platform"
 		case !runnable:
 			unavailable = "no build of it runs on this device's accelerators"
+		}
+		// a rate measured on what this device lacks, a GPU's on a device that runs on its CPU alone, promises too much
+		decodeRates := []*InferDecodeRate{}
+		for _, rate := range model.DecodeRates {
+			if rate != nil && slices.Contains(deviceAccelerators, rate.Accelerator) {
+				decodeRates = append(decodeRates, rate)
+			}
 		}
 		strength, measured, _ := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, false, model.LegacyHarness)
 		// newInferCatalog copies each entry, so the catalog shares none of the manifest's slices
@@ -808,7 +897,7 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 				Files:              files,
 				MinMemoryByteCount: model.MinMemoryByteCount,
 				Accelerators:       model.Accelerators,
-				DecodeRates:        model.DecodeRates,
+				DecodeRates:        decodeRates,
 			},
 			Unavailable: unavailable,
 		})
@@ -823,7 +912,12 @@ func (self *InferCatalog) Join(entries []*InferCatalogEntry) (*InferCatalog, err
 	if err := inferRefuseLocalEntries(entries); err != nil {
 		return nil, err
 	}
-	return newInferCatalog(slices.Concat(self.entries, entries), self.device, self.localUnavailable, self.settings)
+	joined, err := newInferCatalog(slices.Concat(self.entries, entries), self.device, self.localUnavailable, self.settings)
+	if err != nil {
+		return nil, err
+	}
+	joined.localNone = self.localNone
+	return joined, nil
 }
 
 // Every entry, in order: copies.
@@ -847,6 +941,11 @@ func (self *InferCatalog) Device() *InferDeviceCapabilities {
 // lists some, available or not.
 func (self *InferCatalog) LocalUnavailable() string {
 	return self.localUnavailable
+}
+
+// Which reason LocalUnavailable is, empty where it says none.
+func (self *InferCatalog) LocalNone() InferLocalNone {
+	return self.localNone
 }
 
 // Why it offers no remote entry, where a filter or floor left none. Empty otherwise.
@@ -939,7 +1038,7 @@ func (self *InferCatalog) localDefault(includeUnavailable bool) (string, *InferC
 	}
 	for _, localDefault := range self.settings.LocalDefaults {
 		if localDefault == nil || !slices.Contains(localDefault.DeviceClasses, device.Class) ||
-			device.MemoryByteCount < localDefault.MinMemoryByteCount ||
+			!device.holdsMemory(localDefault.MinMemoryByteCount, self.settings) ||
 			(localDefault.UnifiedMemory && !device.UnifiedMemory) {
 			continue
 		}
@@ -971,7 +1070,7 @@ type InferCatalogFilter struct {
 
 // Whether the entry is a remote model.
 func (self *InferCatalogEntry) remote() bool {
-	return self.Kind == InferCatalogKindTee || self.Kind == InferCatalogKindDirect || self.Kind == InferCatalogKindPlan
+	return self.Kind == InferCatalogKindTee || self.Kind == InferCatalogKindDirect || self.Kind.personal()
 }
 
 // The entries filter shows, the catalog's device and local view with them. Where the catalog held a remote entry and
@@ -1051,7 +1150,11 @@ func (self *InferCatalog) derive(replace func(entry *InferCatalogEntry) *InferCa
 		entries:           []*InferCatalogEntry{},
 		device:            self.device,
 		localUnavailable:  self.localUnavailable,
+		localNone:         self.localNone,
 		remoteUnavailable: self.remoteUnavailable,
+		remoteUnread:      self.remoteUnread,
+		remoteRefused:     self.remoteRefused,
+		tiersOff:          self.tiersOff,
 		settings:          self.settings,
 		nameEntries:       map[string]*InferCatalogEntry{},
 		modelEntries:      map[string]*InferCatalogEntry{},

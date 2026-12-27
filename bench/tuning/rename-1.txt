@@ -1,0 +1,186 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: rename-1
+kind: rename
+date: 2026-12-23
+license: MPL-2.0
+
+In this project, rename the function `fetchUser` to `loadUser`, everywhere it is defined, called or written about. Other names stay as they are.
+-- before/docs/api.md --
+# Users
+
+- `fetchUser(id)` answers one user, or null.
+- `fetchUserGroups(id)` answers the names of the groups. It calls `fetchUser` first.
+- `prefetchUsers(ids)` calls `fetchUser` for each id at once.
+-- before/src/admin/audit.js --
+import * as users from "../users.js";
+
+const readers = { user: users.fetchUser, groups: users.fetchUserGroups };
+
+export async function describe(entry) {
+  const read = readers[entry.kind];
+  return { ...entry, subject: await read(entry.id) };
+}
+-- before/src/session.js --
+import { fetchUser, fetchUserGroups } from "./users.js";
+
+export async function openSession(token) {
+  const claims = verify(token);
+  const user = await fetchUser(claims.sub);
+  if (!user) throw new Error("fetchUser found no user for this token");
+  const groups = await fetchUserGroups(user.id);
+  return { user, groups, openedAt: Date.now() };
+}
+-- before/src/store.js --
+export const store = { async get() { return null; }, async list() { return []; } };
+-- before/src/users.js --
+// Reads users from the store.
+import { store } from "./store.js";
+
+// fetchUser answers one user, or null.
+export async function fetchUser(id) {
+  const row = await store.get("users", id);
+  return row ? toUser(row) : null;
+}
+
+// fetchUserGroups answers the names of the groups a user is in.
+export async function fetchUserGroups(id) {
+  const user = await fetchUser(id);
+  if (!user) return [];
+  return store.list("groups", { member: user.id });
+}
+
+export async function prefetchUsers(ids) {
+  return Promise.all(ids.map(fetchUser));
+}
+
+function toUser(row) {
+  return { id: row.id, name: row.name, email: row.email };
+}
+-- before/test/users.test.js --
+import { fetchUser, fetchUserGroups } from "../src/users.js";
+
+test("fetchUser answers null for nobody", async () => {
+  expect(await fetchUser("nobody")).toBe(null);
+});
+
+test("fetchUserGroups answers nothing for nobody", async () => {
+  expect(await fetchUserGroups("nobody")).toEqual([]);
+});
+-- after/docs/api.md --
+# Users
+
+- `loadUser(id)` answers one user, or null.
+- `fetchUserGroups(id)` answers the names of the groups. It calls `loadUser` first.
+- `prefetchUsers(ids)` calls `loadUser` for each id at once.
+-- after/src/admin/audit.js --
+import * as users from "../users.js";
+
+const readers = { user: users.loadUser, groups: users.fetchUserGroups };
+
+export async function describe(entry) {
+  const read = readers[entry.kind];
+  return { ...entry, subject: await read(entry.id) };
+}
+-- after/src/session.js --
+import { loadUser, fetchUserGroups } from "./users.js";
+
+export async function openSession(token) {
+  const claims = verify(token);
+  const user = await loadUser(claims.sub);
+  if (!user) throw new Error("loadUser found no user for this token");
+  const groups = await fetchUserGroups(user.id);
+  return { user, groups, openedAt: Date.now() };
+}
+-- after/src/users.js --
+// Reads users from the store.
+import { store } from "./store.js";
+
+// loadUser answers one user, or null.
+export async function loadUser(id) {
+  const row = await store.get("users", id);
+  return row ? toUser(row) : null;
+}
+
+// fetchUserGroups answers the names of the groups a user is in.
+export async function fetchUserGroups(id) {
+  const user = await loadUser(id);
+  if (!user) return [];
+  return store.list("groups", { member: user.id });
+}
+
+export async function prefetchUsers(ids) {
+  return Promise.all(ids.map(loadUser));
+}
+
+function toUser(row) {
+  return { id: row.id, name: row.name, email: row.email };
+}
+-- after/test/users.test.js --
+import { loadUser, fetchUserGroups } from "../src/users.js";
+
+test("loadUser answers null for nobody", async () => {
+  expect(await loadUser("nobody")).toBe(null);
+});
+
+test("fetchUserGroups answers nothing for nobody", async () => {
+  expect(await fetchUserGroups("nobody")).toEqual([]);
+});
+-- wrong/docs/api.md --
+# Users
+
+- `loadUser(id)` answers one user, or null.
+- `loadUserGroups(id)` answers the names of the groups. It calls `loadUser` first.
+- `preloadUsers(ids)` calls `loadUser` for each id at once.
+-- wrong/src/admin/audit.js --
+import * as users from "../users.js";
+
+const readers = { user: users.loadUser, groups: users.loadUserGroups };
+
+export async function describe(entry) {
+  const read = readers[entry.kind];
+  return { ...entry, subject: await read(entry.id) };
+}
+-- wrong/src/session.js --
+import { loadUser, loadUserGroups } from "./users.js";
+
+export async function openSession(token) {
+  const claims = verify(token);
+  const user = await loadUser(claims.sub);
+  if (!user) throw new Error("loadUser found no user for this token");
+  const groups = await loadUserGroups(user.id);
+  return { user, groups, openedAt: Date.now() };
+}
+-- wrong/src/users.js --
+// Reads users from the store.
+import { store } from "./store.js";
+
+// loadUser answers one user, or null.
+export async function loadUser(id) {
+  const row = await store.get("users", id);
+  return row ? toUser(row) : null;
+}
+
+// loadUserGroups answers the names of the groups a user is in.
+export async function loadUserGroups(id) {
+  const user = await loadUser(id);
+  if (!user) return [];
+  return store.list("groups", { member: user.id });
+}
+
+export async function preloadUsers(ids) {
+  return Promise.all(ids.map(loadUser));
+}
+
+function toUser(row) {
+  return { id: row.id, name: row.name, email: row.email };
+}
+-- wrong/test/users.test.js --
+import { loadUser, loadUserGroups } from "../src/users.js";
+
+test("loadUser answers null for nobody", async () => {
+  expect(await loadUser("nobody")).toBe(null);
+});
+
+test("loadUserGroups answers nothing for nobody", async () => {
+  expect(await loadUserGroups("nobody")).toEqual([]);
+});

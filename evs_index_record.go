@@ -264,7 +264,7 @@ func (self *indexRecordReaderStream) appendCopies(entries []*indexRecordEntry, e
 			slotKeys:   slotKeys,
 			body:       body,
 			unreadable: entry.BodyInvalid || entry.BodyGeneric,
-			keyGone:    entry.State.KeyGone(),
+			keyGone:    entry.State.TextGone(),
 		})
 	}
 	return entries
@@ -715,7 +715,7 @@ var (
 	indexRecordDecidedBy      = map[uint32]string{0: "unknown", 1: "user", 2: "config", 3: "hook", 4: "classifier"}
 	indexRecordEvents         = map[uint32]string{1: "opened", 2: "closed"}
 	indexRecordRouteKinds     = map[uint32]string{1: "forward", 2: "expose", 3: "route", 4: "map"}
-	indexRecordUseStates      = map[uint32]string{1: "done", 2: "not_done", 3: "uncertain"}
+	indexRecordUseStates      = map[uint32]string{1: "done", 2: "not_done", 3: "uncertain", approvalUseRetired: "retired"}
 	indexRecordDecisions      = map[uint32]string{1: "approve", 2: "deny"}
 	indexRecordChannels       = map[uint32]string{1: "device", 2: "presence", 3: "harness"}
 	indexRecordReadPurposes   = map[uint32]string{1: "read", 2: "search", 3: "export", 4: "disclosure"}
@@ -906,6 +906,15 @@ type IndexRecordLog struct {
 }
 
 // The log logId of kind logKind, read by reader through streams.
+//
+// Nothing builds an index from it yet. Whoever connects it settles first what an ERASE this device can't vouch for does
+// (evs_erase_judged.go), since a merge that leaves its documents out makes that ERASE real under this device's name:
+//   - the buckets that hold a document it names wait, neither merged nor rolled up, until the person has answered for
+//     the device that signed it, and every other bucket goes on;
+//   - until then the document's text is found by no search and handed to no agent;
+//   - the question stands with the device's others ("Review and keep", plan/SDK-GAPS.md), not in a place of its own;
+//   - a run card with such an entry among its sources waits by itself. Taken as blocked, as it is today, one such run
+//     stops the stream's pin, and with it the index of all that comes after.
 func newIndexRecordLog(reader indexRecordLogReader, streams RecordStreams, logId Id, logKind protocol.RepoKind, settings *IndexRecordSettings, format *IndexFormatSettings) (*IndexRecordLog, error) {
 	if reader == nil || streams == nil || format == nil {
 		return nil, errIndexRecordArgs
@@ -942,7 +951,9 @@ func (self *IndexRecordLog) ReadErasures(ctx context.Context) error {
 		if erasure.Version <= self.erasureVersion {
 			continue
 		}
-		self.erasures = append(self.erasures, erasure)
+		if !erasure.Unchecked {
+			self.erasures = append(self.erasures, erasure)
+		}
 		self.erasureVersion = erasure.Version
 	}
 	return nil

@@ -45,6 +45,7 @@ type testInferEngineConfineReport struct {
 	ExecOutside  int    `json:"exec_outside"`
 	NoNewPrivs   int    `json:"no_new_privs"`
 	SeccompMode  int    `json:"seccomp_mode"`
+	Dumpable     int    `json:"dumpable"`
 	ConfineError string `json:"confine_error,omitempty"`
 }
 
@@ -114,6 +115,11 @@ func testInferEngineConfineProbe() int {
 		mode = -1
 	}
 	report.SeccompMode = mode
+	dumpable, err := unix.PrctlRetInt(unix.PR_GET_DUMPABLE, 0, 0, 0, 0)
+	if err != nil {
+		dumpable = -1
+	}
+	report.Dumpable = dumpable
 	json.NewEncoder(os.Stdout).Encode(report)
 	return 0
 }
@@ -178,6 +184,14 @@ func TestEngineConfinedLinuxRefusesSocket(t *testing.T) {
 	}
 	if report.NoNewPrivs != 1 || report.SeccompMode != unix.SECCOMP_MODE_FILTER {
 		t.Errorf("no_new_privs %d, seccomp mode %d", report.NoNewPrivs, report.SeccompMode)
+	}
+}
+
+// A crash of the helper leaves no dump: its memory holds the conversation in hand.
+func TestEngineConfinedLinuxLeavesNoDump(t *testing.T) {
+	report, _ := testInferEngineRunConfined(t)
+	if report.Dumpable != 0 {
+		t.Errorf("dumpable %d", report.Dumpable)
 	}
 }
 

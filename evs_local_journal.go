@@ -73,6 +73,9 @@ type EvsJournalRef struct {
 	Conflict *evsGitConflictIntent `json:"conflict,omitempty"`
 	// A linked conflict target remains fenced until the source handoff is complete.
 	TransferFrom *Id `json:"transfer_from,omitempty"`
+	// The mount's bare repository was made again under the updates: their commits, pins and local ref went with the old
+	// one, and each waits for mend's look (evs_local_mend.go).
+	Remade bool `json:"remade,omitempty"`
 	// Oldest first. More than one shared update can wait behind a local acceptance on Community.
 	Updates []*EvsJournalUpdate `json:"updates,omitempty"`
 	// Every push id sent for them and not yet resolved, oldest first.
@@ -98,6 +101,8 @@ type EvsJournalUpdate struct {
 	State      EvsJournalState `json:"state"`
 	Kind       EvsJournalKind  `json:"kind"`
 	ReceivedMs int64           `json:"received_ms"`
+	// The writing run's tainted bit (evsGitReceiveCommand.runTainted), for a push that goes out after this receive ended.
+	Tainted bool `json:"tainted,omitempty"`
 }
 
 // One attempt sent for a ref's updates.
@@ -228,6 +233,11 @@ func (self *EvsJournalRef) add(old *EvsGitOid, new *EvsGitOid, state EvsJournalS
 	}
 	self.Updates = append(self.Updates, update)
 	return update
+}
+
+// Whether a tainted run made one of the updates.
+func (self *EvsJournalRef) tainted() bool {
+	return slices.ContainsFunc(self.Updates, func(update *EvsJournalUpdate) bool { return update.Tainted })
 }
 
 // Called only after the receive moved the local ref. Keep the acceptance of a shared update in the same

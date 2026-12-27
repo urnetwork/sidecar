@@ -36,39 +36,28 @@ func testSuiteVersion(suite uint16) uint16 {
 	return tlsVersion12
 }
 
-// The octets of a header block's first record under a suite: what its family's msg shape's head holds,
-// which is headerSplit's first size.
-func testHeadBytes(suite uint16) int {
-	shape := DefaultProofSettings().shape(ShapeKindMessage, suiteFamily(suite), 0)
-	return shape.recordContentBytes(shape.HeadBlocks, testSuiteVersion(suite))
-}
+// The octets of a header block's first record in a capture that asks for two. The planner puts a block in one, so these
+// captures set the cut themselves.
+const testHeadByteCount = 1024
 
-// A header block of two records under a suite whose first record ends cut octets into tail: the single
+// A header block of two records whose first record ends cut octets into tail: the single
 // fields and the fixed signature first, as SMTP-M9-04 orders them, one filler line that brings tail's
 // start to cut octets before the first record's end, tail, whose lines end in CRLF, and the final CRLF.
-func testCutHeaderBlock(suite uint16, tail string, cut int) string {
+func testCutHeaderBlock(tail string, cut int) string {
 	base := strings.TrimSuffix(testHeaderBlock(), "\r\n")
 	prefix := "X-Filler: "
-	filler := testHeadBytes(suite) - cut - len(base) - len(prefix) - len("\r\n")
+	filler := testHeadByteCount - cut - len(base) - len(prefix) - len("\r\n")
 	if filler < 0 {
 		return ""
 	}
 	return base + prefix + strings.Repeat("f", filler) + "\r\n" + tail + "\r\n"
 }
 
-// The header block ExportCutHeaderCapture sends on a leg; empty when the cut is too far into tail for
-// any filler.
-func ExportCutHeaderBlock(legIndex int, tail string, cut int) string {
-	leg := testTlsLegs()[legIndex%len(testTlsLegs())]
-	return testCutHeaderBlock(leg.suites[0], tail, cut)
-}
-
-// A header block of two records on a leg whose first record ends with the line of the single field
+// A header block of two records whose first record ends with the line of the single field
 // named, moved there from its place among the others, then a field after it in the second record: the
 // scan's state at the cut is a line's start just after a single field's line. Empty for a name testHeaderBlock
 // has no line of.
-func ExportSingleEndsHeaderBlock(legIndex int, name string) string {
-	leg := testTlsLegs()[legIndex%len(testTlsLegs())]
+func ExportSingleEndsHeaderBlock(name string) string {
 	var line string
 	var kept []string
 	for _, candidate := range strings.SplitAfter(strings.TrimSuffix(testHeaderBlock(), "\r\n"), "\r\n") {
@@ -81,7 +70,7 @@ func ExportSingleEndsHeaderBlock(legIndex int, name string) string {
 	}
 	rest := strings.Join(kept, "")
 	prefix := "X-Filler: "
-	filler := testHeadBytes(leg.suites[0]) - len(rest) - len(prefix) - len("\r\n") - len(line)
+	filler := testHeadByteCount - len(rest) - len(prefix) - len("\r\n") - len(line)
 	if line == "" || filler < 0 {
 		return ""
 	}
@@ -122,6 +111,7 @@ func ExportMessageCapture(t *testing.T, legIndex int, data bool, message string,
 		settings.ForceData = true
 		settings.testDataRecordByteCount = 12
 	}
+	settings.testHeaderRecordByteCount = testHeadByteCount
 	job := testMessageJob(message, data)
 	send := testRunSend(t, leg, testMxDefaults(), settings, job)
 	testExpectOneTransaction(t, leg, send, job)
@@ -133,7 +123,7 @@ func ExportMessageCapture(t *testing.T, legIndex int, data bool, message string,
 // As ExportCapture, with a header block of two records whose first ends cut octets into tail.
 func ExportCutHeaderCapture(t *testing.T, legIndex int, data bool, tail string, cut int) *ExportedCapture {
 	t.Helper()
-	block := ExportCutHeaderBlock(legIndex, tail, cut)
+	block := testCutHeaderBlock(tail, cut)
 	if block == "" {
 		t.Fatalf("no header block ends its first record %d octets into its tail", cut)
 	}
@@ -164,8 +154,10 @@ func ExportSplitNameMxCapture(t *testing.T, legName string, data bool, mx sideca
 	if leg == nil {
 		t.Fatalf("no leg %s", legName)
 	}
-	job := testMessageJob(testCutHeaderBlock(leg.suite, testSplitNameTail, testSplitNameOctets)+testExportBody, data)
-	send := testRunSendToMx(t, leg.suites, mx, testMxModeSettings(data), job)
+	job := testMessageJob(testCutHeaderBlock(testSplitNameTail, testSplitNameOctets)+testExportBody, data)
+	settings := testMxModeSettings(data)
+	settings.testHeaderRecordByteCount = testHeadByteCount
+	send := testRunSendToMx(t, leg.suites, mx, settings, job)
 	if send.err != nil || !send.result.Accepted {
 		t.Fatalf("%s: %+v, %v (edge: %v)", legName, send.result, send.err, send.edge.failure())
 	}
@@ -191,11 +183,11 @@ func (self *exportedKindVerifier) verifyPart(ctx context.Context, statement *par
 		return err
 	}
 	self.kinds[statement.index] = map[partKind]string{
-		partKindKey:      string(ShapeKindKey),
-		partKindEnvelope: string(ShapeKindEnvelope),
-		partKindMessage:  string(ShapeKindMessage),
-		partKindHeader:   string(ShapeKindHeader),
-		partKindBody:     string(ShapeKindBody),
+		partKindKey:      "key",
+		partKindEnvelope: "env",
+		partKindMessage:  "msg",
+		partKindHeader:   "hdr",
+		partKindBody:     "body",
 	}[kind]
 	if self.witness == nil || 0 < len(relationCheckPart(statement, self.witness)) {
 		return errors.New("the relation refuses the part")
@@ -203,7 +195,7 @@ func (self *exportedKindVerifier) verifyPart(ctx context.Context, statement *par
 	return nil
 }
 
-// The kind DESIGN-DETAILS 3.2.5's step 8 gives each part of a capture, by index, as its catalog shape names
+// The kind DESIGN-DETAILS 3.2.5's step 8 gives each part of a capture, by index, as the table names
 // it ("key", "env", "msg", "hdr" or "body"), for the parts a fresh gate takes before it first refuses.
 func ExportPartKinds(capture *ExportedCapture) map[uint32]string {
 	preamble := newSessionPreamble(capture.Preamble, DefaultProofSettings())

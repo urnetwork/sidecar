@@ -144,7 +144,8 @@ type DirectoryRequestView struct {
 // What a filer asks.
 type DirectoryRequestAsk struct {
 	Target *protocol.RequestTarget
-	// A repo's RepoGrantRole, 1 deposit, 2 reader, 3 writer; a worker's or a socket's AclAction dial.
+	// A repo's RepoGrantRole, 1 deposit, 2 reader, 3 writer, and 0 for reader, so nobody asks for more than to look
+	// without saying so; a worker's or a socket's AclAction dial.
 	Role uint32
 	// The grant's expiry asked, 0 for the approver's default.
 	GrantExpiresMillis int64
@@ -232,6 +233,9 @@ type DirectoryRequestsBinding struct {
 	Limits func(ctx context.Context) (*QuotaLimits, error)
 	// The endorsement; unbound, only a person's own request is filed.
 	Endorse DirectoryEndorser
+	// Refuses a call that is no person's own act: an agent's tool or a program that calls this process. Asked before a
+	// person's request, a decision and a cancel, with nothing written. Nil refuses none, where the caller already did.
+	Person func(ctx context.Context) error
 	// Seals a reach action's detail (Sidecar.SealActionDetail); unbound, no worker request is filed.
 	Sealer CanonicalActionDetailSealer
 	// The grant an approved reach activates (§8.6's requests): a stored action that names the requests rule taking
@@ -265,6 +269,7 @@ type directoryRequestFiling struct {
 	runId      *Id
 	timeMillis int64
 	notAfter   int64
+	noticePath string
 	// The endorsement a once-only decision gave it, nil for none, and what its filing answered.
 	endorsementSha256 []byte
 	filed             *DirectoryRequestFiled
@@ -291,6 +296,9 @@ type DirectoryAccessRequests struct {
 	leases map[string]func()
 	filed  []*directoryRequestFiling
 	closed bool
+	// see followWakePaths
+	wakePathsFollower func(ctx context.Context)
+	wakePathsFollowed bool
 }
 
 // This client's requests, made unbound at the first ask: BindRequests binds their seams.
@@ -334,8 +342,12 @@ func (self *DirectoryClient) BindRequests(binding *DirectoryRequestsBinding) *Di
 // leaves them nil: the decider's journal over its approval ledger, the action detail's sealer and opener, and the
 // access_request and access_decided events. The limits, the endorsement, the statement signer and the receipts are
 // the composition's to pass; each left nil refuses what needs it. What the daemon's composition calls beside the
-// directory's component; nil in a network whose client cannot be made yet.
+// directory's component; nil in a network whose client cannot be made yet, and while SidecarDirectorySettings.AccessRequests
+// is off, which leaves every request, decision and cancel unbound.
 func (self *Sidecar) BindDirectoryRequests(binding *DirectoryRequestsBinding) *DirectoryAccessRequests {
+	if !self.settings.Directory.AccessRequests {
+		return nil
+	}
 	client, err := self.DirectoryClient()
 	if err != nil {
 		return nil
@@ -366,7 +378,12 @@ func (self *Sidecar) BindDirectoryRequests(binding *DirectoryRequestsBinding) *D
 // read_only client, ErrDirectoryNone without a directory, a *DirectoryLimitError past a limit,
 // ErrDirectoryRequestsClosed for a closed target and *ApprovalPendingError while an endorsement is awaited.
 func (self *DirectoryClient) Request(ctx context.Context, ask *DirectoryRequestAsk) (*DirectoryRequestFiled, error) {
-	return self.Requests().File(ctx, ask)
+	requests := self.Requests()
+	filed, err := requests.File(ctx, ask)
+	if err == nil {
+		requests.wakePathsMayDiffer(ctx)
+	}
+	return filed, err
 }
 
 // The requests filter keeps, the older first: this sidecar's own in any state, and others' that stand under their
@@ -646,6 +663,11 @@ func (self *DirectoryAccessRequests) File(ctx context.Context, ask *DirectoryReq
 		return nil, err
 	}
 	reach := targetKind != DirectoryTargetKindRepo
+	if !reach && ask.Role == 0 {
+		looking := *ask
+		looking.Role = uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_READER)
+		ask = &looking
+	}
 	memberId, isMember := auth.MemberOf(sidecarId)
 	filedBy := ask.FiledBy
 	if !isMember {
@@ -654,6 +676,11 @@ func (self *DirectoryAccessRequests) File(ctx context.Context, ask *DirectoryReq
 	}
 	if filedBy != DirectoryFiledByPerson && filedBy != DirectoryFiledByAgent && filedBy != DirectoryFiledByTaggedSidecar {
 		return nil, directoryRefusal("filed_by %d", filedBy)
+	}
+	if ask.FiledBy == DirectoryFiledByPerson && binding.Person != nil {
+		if err := binding.Person(ctx); err != nil {
+			return nil, err
+		}
 	}
 	notAfter := ask.NotAfter
 	if notAfter == 0 {
@@ -850,7 +877,7 @@ func (self *DirectoryAccessRequests) File(ctx context.Context, ask *DirectoryReq
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.filed = append(self.filed, &directoryRequestFiling{
-			requestId: requestId, runId: ask.RunId, timeMillis: nowMillis, notAfter: request.NotAfterMillis,
+			requestId: requestId, runId: ask.RunId, timeMillis: nowMillis, notAfter: request.NotAfterMillis, noticePath: noticePath,
 			endorsementSha256: onceSha256, filed: filed,
 		})
 	}()
@@ -967,17 +994,7 @@ func (self *DirectoryAccessRequests) receivedRequests() map[Id]bool {
 			}
 		}
 	}
-	phone, _ := self.client.part(directoryPhoneNoticesPartName, func() any { return nil }).(*DirectoryPhoneNotices)
-	if phone == nil {
-		return received
-	}
-	if document, err := phone.load(); err == nil {
-		for text, row := range document.Requests {
-			if requestId, err := directoryParseIdText(text); err == nil && row.Outcome != "" {
-				received[requestId] = true
-			}
-		}
-	}
+	self.phoneReceived(received)
 	return received
 }
 

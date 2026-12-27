@@ -1,5 +1,5 @@
 // Exercise the command’s disclosure and confirmation paths against a synthetic catalog.
-package main
+package cli
 
 import (
 	"encoding/json"

@@ -1,4 +1,4 @@
-package main
+package cli
 
 // The grant end ur socket listen prints (owner decision 687) against an in-process daemon whose socket methods a test
 // stands in for: the listen's line ends until <time>, its grant's end in RFC 3339, which ur socket's listing repeats;

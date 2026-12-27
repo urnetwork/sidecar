@@ -1,8 +1,8 @@
 // The sentence a person reads when a limit refuses them (§20.7's Sentences; PAY-6, TIER-22). Every door answers the
-// same QuotaRefusal: a key, the limit, what is used and when or how it lifts. This is the one place that says it in
-// words, for the CLI, the apps and the page Worker alike, so a limit reads the same at DNS, evs, api and mail. A
-// sentence names the limit and its number and nothing of the network, a name or a path, so it may be shown and logged.
-// The apps that carry localized strings read the refusal's fields instead.
+// same QuotaRefusal: a key, the limit, what is used and when or how it lifts. This is the one place that says it in the
+// words of an error, at DNS, evs and the config log alike. A sentence names the limit and its number and nothing of the
+// network, a name or a path, so it may be shown and logged. What the apps, ur and the MCP tools show a person in its
+// place, with what helps, is QuotaRefusalTextOf's (owner decision 1496).
 
 package sidecar
 

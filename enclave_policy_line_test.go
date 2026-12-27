@@ -12,8 +12,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 )
 
 // A whole enclaves line of synthetic pins.
@@ -55,6 +53,22 @@ func TestEnclavePolicyLineReadsStrictly(t *testing.T) {
 	}
 	if _, err := (*ComputePolicy)(nil).CathedralPins(nil); !errors.Is(err, ErrEnclavePolicyPins) {
 		t.Errorf("no policy: %v", err)
+	}
+}
+
+// A policy that revokes the chip it pins pins nothing; another chip's revocation, or the same id as another kind of
+// chip, takes nothing from it.
+func TestEnclavePolicyPinsNoRevokedChip(t *testing.T) {
+	policy := &ComputePolicy{Enclaves: []byte(testEnclavePolicyLine)}
+	policy.Revoked.Chips = []*ComputePolicyChip{
+		{Kind: ComputePolicyChipAmdChipId, Id: "00c41b0000000002"}, {Kind: ComputePolicyChipIntelPpid, Id: "00c41b0000000001"},
+	}
+	if pins, err := policy.CathedralPins(nil); err != nil || pins.AmdChipId != "00c41b0000000001" {
+		t.Errorf("other chips revoked: %+v, %v", pins, err)
+	}
+	policy.Revoked.Chips = append(policy.Revoked.Chips, &ComputePolicyChip{Kind: ComputePolicyChipAmdChipId, Id: "00c41b0000000001"})
+	if pins, err := policy.CathedralPins(nil); pins != nil || !errors.Is(err, ErrEnclavePolicyPins) {
+		t.Errorf("the pinned chip revoked: %+v, %v", pins, err)
 	}
 }
 
@@ -121,10 +135,11 @@ func TestEnclavePolicyRoomImage(t *testing.T) {
 func TestEnclavePolicyLineBuilder(t *testing.T) {
 	for _, staging := range []bool{false, true} {
 		world := newTestAttestStoreWorld(t)
-		args := &ComputePolicyBuilderArgs{Staging: staging, ReleaseKeys: []ssh.PublicKey{world.keys.release.PublicKey()}, Clock: world.clock}
+		args := &ComputePolicyBuilderArgs{Staging: staging, ReleaseKeys: world.keys.releaseKeys(), Clock: world.clock}
+		args.Settings = DefaultComputePolicyBuildSettings()
+		args.Settings.EnclavesSignable = false
 		guarded := NewComputePolicyBuilder(args)
 		args.Settings = DefaultComputePolicyBuildSettings()
-		args.Settings.EnclavesSignable = true
 		compatible := NewComputePolicyBuilder(args)
 		changes := testAttestFirstChanges()
 		request := &ComputePolicyBuildArgs{Changes: changes, NotAfter: testAttestNow.Add(24 * time.Hour)}

@@ -38,15 +38,17 @@
 // A vault merge's streams (RecordMergeStreams; §11.12's vault row, §11.13.1's boundary row, RECORD.md section 4.1,
 // D-RECORD-16): a merge stream is read once its EvsMoved closes it, never while it is open, which neither alarms nor
 // leaves the log incomplete. The EvsMoved names this log, the stream's ref and migration, and the head the binding
-// states, v and C_v, and verifies under its signer's identity key, a repo admin in the state now: the ingester that
-// closed the stream, or another that vouches for the same boundary beside it, since the first may have gone
-// (record_merge_vouch.go). A stream this reader took to that head before stays taken whoever goes: its pin, kept across
-// a restart, says so. The binding's verified history must reach that exact boundary before any of its entries can be
-// read at no pin (D-EVS-82):
+// states, v and C_v, and verifies under its signer's identity key: a repo admin in the state now or the device of the
+// log's merge entry (record_merge_vouched.go), or another repo admin that vouches for the same boundary beside it, since
+// the first may have gone (record_merge_vouch.go). One at a pin this state hasn't reached waits, with the log incomplete
+// and no alarm. A stream this reader took to that head before stays taken whoever goes, but for the merge entry's device
+// removed as compromised: its pin, kept across a restart, says so. The binding's verified history must reach that exact
+// boundary before any of its entries can be read at no pin (D-EVS-82):
 //
-//	2 header  verifies under its writer's identity key in the state now, signed by its writer, and names this log or
-//	          the merge's source vault, the first entry naming another log fixing it for the stream; a writer this
-//	          state holds a compromise revocation of from at or before the merge push's pin is refused
+//	2 header  verifies under its writer's identity key in the state now, or under the key the merge entry's device
+//	          vouches for, signed by its writer, and names this log or the merge's source vault, the first entry naming
+//	          another log fixing it for the stream; a writer this state holds a compromise revocation of from at or
+//	          before the merge push's pin is refused
 //	3 right   no pin judged and no right asked: the writer's right was judged in the source's log, where its pins
 //	          lie; nor section 6.3's narrowing, which judges at the entry's policy_version, a position of that log
 //	4 chain   each writer's chain in the entry's own log: a writer's merged chain from another log is kept apart from
@@ -55,7 +57,9 @@
 //	5 body    as any entry's, with the merge stream's slot rows; a merged entry with no row, as the merge files an
 //	          entry the source erased, reads erased; one filed apart is refused, as a merge stream holds no body file
 //	erasure   a merged erasure entry erases only the entries merged from its own log, an expiry reading expired: its
-//	          right was its source's, so it erases nothing this log's own writers wrote
+//	          right was its source's, so it erases nothing this log's own writers wrote. One of a writer vouched for
+//	          erases nothing: what it named came without its key
+//	coverage  a merged coverage entry says nothing of its writer's bodies here: its seqs are its own log's
 //
 // Each merged copy sits under RecordMergeStreamId, never a sidecar's id. RecordReadEntry.SourceLogId tells a merged
 // entry.
@@ -103,6 +107,9 @@ const (
 	RecordEntryExpired RecordEntryState = "expired"
 	// Past keep_days with archive set (section 8).
 	RecordEntryArchived RecordEntryState = "archived"
+	// An ERASE names it that nobody here can vouch for: its key and its files stand, and its body is held back
+	// (record_hidden.go).
+	RecordEntryHidden RecordEntryState = "hidden"
 	// A later branch of a writer's fork.
 	RecordEntryForked RecordEntryState = "forked"
 	// A checkpoint leaf with no entry, after a site loss.
@@ -217,6 +224,14 @@ type RecordReadEntry struct {
 	PushTimeMillis int64
 	// time_millis more than TimeSkewTimeout past the push time.
 	Skewed bool
+	// What this reader knows of its writer's right at its own pin (record_unchecked.go). Entries and every other reader
+	// answer judged ones alone, and EntriesApart the rest.
+	Right RecordEntryRight
+	// The device whose merge entry vouches for its writer, whom this log never admitted, zero for any other entry: Right
+	// is then RecordEntryRightVouched for good (record_merge_vouched.go).
+	VouchedBy Id
+	// The eraser whose ERASE hides it, zero for any other entry (record_hidden.go).
+	HiddenBy Id
 	// Every copy, first read first.
 	Copies []*RecordEntryCopy
 }
@@ -525,6 +540,8 @@ type recordReadLog struct {
 	// use a sink, always under syncLock and cleared before unlock.
 	syncLock sync.Mutex
 	payloads *recordPayloadSink
+	// The signatures of the stream being read, checked ahead, under syncLock as payloads is.
+	signatures *recordSignatures
 
 	// the reader's stateLock guards the rest
 	// With an index, pins holds only the local head used by program views.
@@ -536,6 +553,20 @@ type recordReadLog struct {
 	streamVersions map[Id]uint64
 	leafEntries    map[[sha256.Size]byte]*RecordReadEntry
 	ordered        []*RecordReadEntry
+	// the entries read whose writer's right was not judged at their own pin, in read order, what each stream held that
+	// failed a check, and what this device keeps of the chains with such entries, nil until read (record_unchecked.go)
+	apart []*RecordReadEntry
+	// ordered with those among it, nil while none was read
+	withApart     []*RecordReadEntry
+	refusedCounts map[Id]int
+	// one signed header of each writer in this log, for a vault's merge alone, whose entries come without theirs
+	writerSigned map[Id][]byte
+	judgedChains map[Id]*recordJudgedChain
+	// what other devices' entries among ordered say they judged, by writer, how far ordered was read for them, and what
+	// was raised of them (record_judged_word.go)
+	writerWords    map[Id][]recordJudgedWord
+	wordCursor     int
+	wordFindings   map[recordWordFinding]bool
 	writerChains   map[Id]*recordReadChain
 	erasureVersion uint64
 	erasedKeys     map[RecordSlotKey]bool
@@ -547,6 +578,8 @@ type recordReadLog struct {
 	entryIds      map[Id]*RecordReadEntry
 	// the erased entries an erasure of reason 2 named: they read expired (record_retention.go)
 	expiredEntryIds map[Id]bool
+	// what the ERASEs that nobody here can vouch for name, nil for none (record_hidden.go)
+	hidden *recordHidden
 	// the redactions' erasures read, by id; those of any other reason that named entries, each with its first ERASE's time;
 	// and every erasure whose newest ERASE says that more of it is to come, the search index's part (erasuresOpen)
 	redactionErasureIds map[Id]bool
@@ -563,6 +596,8 @@ type recordReadLog struct {
 	writerDroppedRanges map[Id][]*protocol.SeqRange
 	// each merge stream's source vault, the log its first merged entry naming another log named
 	mergeSourceLogIds map[Id]Id
+	// each closed merge stream's writers its device vouches for, as its boundary was last judged, nil for none
+	mergeVouched map[Id]*recordMergeVouched
 	// the writer each merged chain is of, by the id it is kept under (recordMergedChainId), for its alarms
 	chainWriterIds map[Id]Id
 	// the entries a merged erasure entry named, each with the log that erasure's log_id names, and true where its
@@ -571,6 +606,8 @@ type recordReadLog struct {
 	// An ordinary push that published a prefix before a slot or borrowed body failed to read, by stream.
 	// Keep this across changes of store until the reader finishes the push.
 	partialVersions map[Id]uint64
+	// each run's session entries, for a page of one (session_page.go, which no ios_extension leg links): held as any
+	sessionRuns any
 	// the entries forgotten since this process first read the log, which an index into its order counts (EntriesOfKinds)
 	orderedBase int
 	// the losses this reader went on from, once their file was read, and the ref of each stream whose head states none
@@ -680,6 +717,7 @@ func (self *RecordReader) readLog(logId Id) *recordReadLog {
 			logId:           logId,
 			streamVersions:  map[Id]uint64{},
 			leafEntries:     map[[sha256.Size]byte]*RecordReadEntry{},
+			refusedCounts:   map[Id]int{},
 			writerChains:    map[Id]*recordReadChain{},
 			erasedKeys:      map[RecordSlotKey]bool{},
 			erasedEntryIds:  map[Id]bool{},
@@ -693,6 +731,7 @@ func (self *RecordReader) readLog(logId Id) *recordReadLog {
 			streamCounterEntries: map[Id]map[uint64]*RecordReadEntry{},
 			writerDroppedRanges:  map[Id][]*protocol.SeqRange{},
 			mergeSourceLogIds:    map[Id]Id{},
+			mergeVouched:         map[Id]*recordMergeVouched{},
 			chainWriterIds:       map[Id]Id{},
 			mergedErasedEntryIds: map[recordMergedErased]bool{},
 		}
@@ -806,12 +845,24 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 	if err != nil {
 		return err
 	}
-	func() {
+	// What the last sync found stands while this one runs, since every stream still holds all that sync read, and falls
+	// where this one fails. A private generation is whole only once it is published. What a view reads changes only
+	// where this sync changes it (the file header's search row).
+	published := false
+	notWhole := func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		// what a view reads changes only where this sync changes it (the file header's search row)
 		log.complete = false
-	}()
+	}
+	if payloads != nil {
+		notWhole()
+	} else {
+		defer func() {
+			if !published {
+				notWhole()
+			}
+		}()
+	}
 	testHookBarrier("record.sync.before", recordChainIdText(logId))
 	if _, err := self.takeLosses(ctx, streams, log, heads); err != nil {
 		return err
@@ -838,6 +889,9 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 		complete = complete && mergedComplete
 	}
 	if err := self.readErasures(ctx, streams, log); err != nil {
+		return err
+	}
+	if err := self.settleApart(ctx, auth, log, complete); err != nil {
 		return err
 	}
 	if err := self.checkChains(ctx, streams, auth, log); err != nil {
@@ -888,6 +942,7 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 			ordinary = self.ordinarySync
 		}
 		log.complete = complete && (!log.payloadReserved || len(self.syncHooks) == 0)
+		published = true
 		hooks = slices.Clone(self.syncHooks)
 	}); err != nil {
 		return err
@@ -941,6 +996,7 @@ func (self *RecordReader) readStreams(ctx context.Context, streams RecordStreams
 			func() {
 				self.stateLock.Lock()
 				defer self.stateLock.Unlock()
+				log.complete = false
 				log.searchChangedWithLock()
 			}()
 			streamId := head.SidecarId
@@ -991,6 +1047,11 @@ func (self *RecordReader) readStreams(ctx context.Context, streams RecordStreams
 			}
 			take := func(versions []*RecordStreamVersion) (bool, error) {
 				defer CloseRecordStreamVersions(versions)
+				log.signatures = newRecordSignatures(auth, self.settings.SignatureCheckCount, versions, readVersion)
+				defer func() {
+					log.signatures.close()
+					log.signatures = nil
+				}()
 				for _, version := range versions {
 					ahead, err := visit(version, nil)
 					if err != nil || ahead {
@@ -1083,9 +1144,13 @@ func (self *recordReadLog) lockSync(ctx context.Context) error {
 	return recordLockContext(ctx, &self.syncLock)
 }
 
-// Takes lock once its holder lets it go, or answers ctx's error where ctx ends first; the lock, taken after that, goes
-// back at once. The goroutine waiting for it ends as the holder lets go.
+// Takes lock: at once where nobody holds it, an ended ctx too, which bounds the wait alone. Else once its holder lets it
+// go, or answers ctx's error where ctx ends first; the lock, taken after that, goes back at once. The goroutine waiting
+// for it ends as the holder lets go. A lock that can't be tried is waited for from the start.
 func recordLockContext(ctx context.Context, lock sync.Locker) error {
+	if tried, ok := lock.(interface{ TryLock() bool }); ok && tried.TryLock() {
+		return nil
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -1106,8 +1171,8 @@ func recordLockContext(ctx context.Context, lock sync.Locker) error {
 	}
 }
 
-// The log's streams as read, by stream id, each push a copy, and whether the last sync read every stream to its
-// head: false while a push waits on a pin this state has not reached, or a stream wound back.
+// The log's streams as read, by stream id, each push a copy, and whether the last sync that ended read every stream to
+// its head: false while a push waits on a pin this state has not reached, a stream wound back, or that sync failed.
 func (self *RecordReader) Streams(logId Id) ([]*RecordReadStream, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -1127,6 +1192,33 @@ func (self *RecordReader) Streams(logId Id) ([]*RecordReadStream, bool) {
 	}
 	slices.SortFunc(streams, func(a *RecordReadStream, b *RecordReadStream) int { return a.StreamSidecarId.Cmp(b.StreamSidecarId) })
 	return streams, log.complete
+}
+
+// The time of the newest entry each writer has in the log, by its sidecar id: the writer's word, and no later than evs
+// says it came. A writer's entries reach the log in the order it wrote them, up to a batch a push, so what it wrote
+// before that time is here where Streams says the log was read to its heads; a push's own time says no such thing.
+func (self *RecordReader) NewestEntryTimes(logId Id) map[Id]time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	times := map[Id]time.Time{}
+	log, ok := self.logs[logId]
+	if !ok {
+		return times
+	}
+	for _, entry := range log.ordered {
+		if entry == nil || entry.Header == nil || entry.Header.Header == nil {
+			continue
+		}
+		writerId, err := IdFromBytes(entry.Header.Header.GetWriterSidecarId())
+		if err != nil {
+			continue
+		}
+		at := time.UnixMilli(min(entry.Header.Header.GetTimeMillis(), entry.PushTimeMillis)).UTC()
+		if times[writerId].Before(at) {
+			times[writerId] = at
+		}
+	}
+	return times
 }
 
 // A missing header has no kind, even when the caller requests kind zero.
@@ -1228,7 +1320,7 @@ func (self *RecordReader) EntryOfLeaf(logId Id, leaf [sha256.Size]byte) (*Record
 		return nil, false
 	}
 	entry, held := log.leafWithLock(leaf)
-	if !held {
+	if !held || entry.Right != RecordEntryRightJudged {
 		return nil, false
 	}
 	return entry.clone(), true
@@ -1317,6 +1409,7 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 		chainId Id
 	}
 	arrivals := []*arrived{}
+	refusedCount := 0
 	// The native local vault and a private native projection may borrow the body.
 	// Other public readers and closed merge streams keep their read boundary.
 	local := !merged && (log.pinIndex != nil || log.payloads != nil)
@@ -1351,6 +1444,7 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 			}
 		}
 		if err != nil {
+			refusedCount += 1
 			self.raise(SidecarRecordAlarmBadEntry, log.logId, &streamId)
 			continue
 		}
@@ -1359,8 +1453,12 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 		if merged {
 			verified, chainId, err = self.verifyMerged(auth, log, streamId, fields, version)
 		} else {
-			arrival := &RecordEntryArrival{StreamSidecarId: streamId, PushPin: version.AuthPin, UnretainedAtHead: self.unretainedAtHead}
-			verified, err = VerifyRecordEntry(auth, log.logId, fields.signed, arrival)
+			arrival := &RecordEntryArrival{
+				StreamSidecarId: streamId, PushPin: version.AuthPin, UnretainedAtHead: self.unretainedAtHead,
+				// a private payload generation has no place apart for an entry not judged
+				RowsPastRetention: !log.payloadReserved,
+			}
+			verified, err = verifyRecordEntry(auth, log.logId, fields.signed, arrival, log.signatures.of(streamEntry))
 			if errors.Is(err, ErrRecordAuthAhead) {
 				return true, nil
 			}
@@ -1377,6 +1475,7 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 			if !errors.Is(err, ErrRecordAuthNotRetained) {
 				self.raise(SidecarRecordAlarmBadEntry, log.logId, &writerId)
 			}
+			refusedCount += 1
 			continue
 		}
 		if self.forVaultMerge || local {
@@ -1385,6 +1484,7 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 			fields.signed = nil
 			verified.Signed = nil
 			if self.forVaultMerge {
+				self.keepWriterSigned(log, verified)
 				verified.SignedBytes = nil
 			}
 		}
@@ -1417,7 +1517,8 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 		header := arrival.verified.Header
 		writerId := recordIdOf(header.Header.GetWriterSidecarId())
 		// a merged entry's narrowing was judged in its source's log, at positions of that log (the file header)
-		if !merged && !self.kindAdmitted(auth, log.logId, writerId, header) {
+		if !merged && !self.kindAdmitted(auth, log.logId, writerId, arrival.verified) {
+			refusedCount += 1
 			self.log.Warningf("[record]an entry of %s in log %s refused: it may not write kind %d there", writerId, log.logId, header.Kind())
 			self.raise(SidecarRecordAlarmBadEntry, log.logId, &writerId)
 			continue
@@ -1465,6 +1566,9 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 				return nil
 			}
 			held = true
+			if !arrival.verified.RightUnchecked && arrival.verified.VouchedBy == (Id{}) && entry.VouchedBy == (Id{}) {
+				log.judgeEntryWithLock(arrival.chainId, entry)
+			}
 			repeated := false
 			// A retry still contributes every leaf to the push, but its verified prefix
 			// already recorded those locations. Distinct paths and slots are new copies.
@@ -1487,6 +1591,8 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 			var discard *Blob
 			if gone {
 				discard = recordEraseArrivalWithLock(entry)
+			} else {
+				log.hideWithLock(entry)
 			}
 			log.searchChangedWithLock()
 			if arrival.fields.bodyApart && !repeated {
@@ -1510,6 +1616,12 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 			Flagged:        header.Header.GetTainted(),
 			PushTimeMillis: version.TimeMillis,
 			Copies:         []*RecordEntryCopy{entryCopy},
+		}
+		if arrival.verified.RightUnchecked {
+			entry.Right = RecordEntryRightUnchecked
+		}
+		if vouchedBy := arrival.verified.VouchedBy; vouchedBy != (Id{}) {
+			entry.Right, entry.VouchedBy = RecordEntryRightVouched, vouchedBy
 		}
 		skew := self.settings.TimeSkewTimeout
 		entry.Skewed = time.Duration(header.Header.GetTimeMillis()-version.TimeMillis)*time.Millisecond > skew
@@ -1581,6 +1693,9 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 		// A normal or closed merge push and its watermark commit together.
 		log.streamPushes[streamId] = append(log.streamPushes[streamId], push)
 		log.streamVersions[streamId] = version.Version
+		if 0 < refusedCount {
+			log.refusedCounts[streamId] += refusedCount
+		}
 		log.searchChangedWithLock()
 		return nil
 	})
@@ -1676,10 +1791,11 @@ func (self *RecordReader) publishArrival(ctx context.Context, log *recordReadLog
 		if entry.State == RecordEntryErased && expired {
 			entry.State = RecordEntryExpired
 		}
+		log.hideWithLock(entry)
 		if log.notes == nil {
 			log.leafEntries[entry.Leaf] = entry
 		}
-		log.ordered = append(log.ordered, entry)
+		log.addWithLock(entry)
 		if entry.BodyApart {
 			log.noteBodyApartWithLock(streamId, location, entry)
 		}
@@ -1710,7 +1826,7 @@ func (self *RecordReader) publishArrival(ctx context.Context, log *recordReadLog
 // coverage and body files still use the ids, sequence, state, leaf and locations. Keep a spilled blob until
 // the usual erasure or end-of-sync cleanup so its removal and error handling stay in the same order.
 func (self *RecordReader) applyReadEntry(log *recordReadLog, writerId Id, entry *RecordReadEntry) {
-	if entry.Kind() == RecordKindErasure && entry.Body != nil && self.erasureStands(log.logId, entry) {
+	if entry.Kind() == RecordKindErasure && entry.Body != nil && entry.Right == RecordEntryRightJudged && self.erasureStands(log.logId, entry) {
 		self.applyErasureEntry(log, entry)
 	}
 	if entry.Kind() == RecordKindCoverage && entry.Body != nil {
@@ -1734,8 +1850,9 @@ func (self *RecordReader) applyReadEntry(log *recordReadLog, writerId Id, entry 
 
 // Reads the log's merge streams past what this reader read (the file header's merge row): each closed one's history
 // after checking its history reaches its EvsMoved; an open one waits unread. False where the marker or the history
-// disagrees with the closed head, with an alarm for each such stream. errRecordLossTaken, with nothing of the log read,
-// where the look at their heads showed a loss this reader had read past.
+// disagrees with the closed head, with an alarm for each such stream, and where one closed at a pin this state hasn't
+// reached waits, with none. errRecordLossTaken, with nothing of the log read, where the look at their heads showed a
+// loss this reader had read past.
 func (self *RecordReader) readMerged(ctx context.Context, merge RecordMergeStreams, streams RecordStreams, auth RecordAuthView, log *recordReadLog) (bool, error) {
 	heads, err := merge.MergedStreams(ctx, log.logId)
 	if err != nil {
@@ -1760,7 +1877,11 @@ func (self *RecordReader) readMerged(ctx context.Context, merge RecordMergeStrea
 			continue
 		}
 		ingesterId := head.SidecarId
-		boundary, err := recordMergeBoundary(auth, log.logId, head)
+		boundary, vouched, err := recordMergeBoundary(auth, log.logId, head)
+		if errors.Is(err, ErrRecordAuthAhead) {
+			complete = false
+			continue
+		}
 		if errors.Is(err, errRecordMergeUnvouched) {
 			took, tookErr := self.tookMergedWithLock(log, head)
 			if tookErr != nil {
@@ -1786,6 +1907,7 @@ func (self *RecordReader) readMerged(ctx context.Context, merge RecordMergeStrea
 				log.streamRefIds[streamId] = head.RefId
 				log.searchChangedWithLock()
 			}
+			log.mergeVouched[streamId] = vouched
 			return log.streamVersions[streamId]
 		}()
 		pinned, err := self.pinnedVersion(log, streamId)
@@ -1848,6 +1970,41 @@ func recordMergeHistoryReaches(versions []*RecordStreamVersion, afterVersion uin
 	return len(versions) != 0 && versionNumber == headVersion && bytes.Equal(versions[len(versions)-1].Chain, headChain)
 }
 
+// A merge stream's EvsMoved checked for logId's reader (the file header's merge row): naming the log, the stream's ref
+// and migration, and the exact head the binding states, v and C_v, and signed under evs-moved by a device that may close
+// it (judgeRecordMergeSigner), its identity key in auth verifying it, or vouched for by another, a repo admin of the log
+// in auth (record_merge_vouch.go). The boundary it names and whom its signer vouches for, ErrRecordAuthAhead for one this
+// state can't judge yet, or ErrRecordEntryRefused: errRecordMergeUnvouched where a signer who stands is all it lacks.
+func recordMergeBoundary(auth RecordAuthView, logId Id, head *RecordMergeHead) (*EvsMovedBoundary, *recordMergeVouched, error) {
+	signed, boundary, err := recordMergeClosed(logId, head)
+	if err != nil {
+		return nil, nil, err
+	}
+	vouched, err := judgeRecordMergeSigner(auth, logId, boundary, head.WriterKeys)
+	if errors.Is(err, ErrRecordAuthAhead) {
+		return nil, nil, err
+	}
+	if err == nil {
+		key := auth.IdentityKey(boundary.SignerId)
+		if len(key) == 0 {
+			err = fmt.Errorf("%w: no identity key for an EvsMoved's signer", ErrRecordEntryRefused)
+		} else if verifyErr := bridge.VerifySigned(signed, evsMovedPurpose, bridge.SignedType_SIGNED_EVS_MOVED, bridge.SignedKeyAlgSigning, key); verifyErr != nil {
+			err = fmt.Errorf("%w: an EvsMoved's signature: %w", ErrRecordEntryRefused, verifyErr)
+		} else {
+			return boundary, vouched, nil
+		}
+	}
+	if merge, ok := recordMergeEntryOf(auth, boundary.SourceGenesisSha256); ok && merge.GivesOver(boundary.SignerId) {
+		// the log's merge entry judges its device, which it outlives: what refuses that one stays refused
+		return nil, nil, err
+	}
+	// whoever closed it was judged above, at its pin too, so another's word counts here alone
+	if slices.ContainsFunc(recordMergeSigners(auth, logId, head), func(signerId Id) bool { return signerId != boundary.SignerId }) {
+		return boundary, nil, nil
+	}
+	return nil, nil, fmt.Errorf("%w: %w", errRecordMergeUnvouched, err)
+}
+
 // Whether this reader took the merge stream through head before, in this run or, by its pin, in one before it. The caller
 // holds the log's sync lock.
 func (self *RecordReader) tookMergedWithLock(log *recordReadLog, head *RecordMergeHead) (bool, error) {
@@ -1867,19 +2024,22 @@ func (self *RecordReader) verifyMerged(auth RecordAuthView, log *recordReadLog, 
 	if fields.bodyApart {
 		return nil, Id{}, fmt.Errorf("%w: a merged entry filed apart", ErrRecordEntryRefused)
 	}
-	sourceLogId, fixed := func() (Id, bool) {
+	sourceLogId, fixed, vouched := func() (Id, bool, *recordMergeVouched) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		sourceLogId, fixed := log.mergeSourceLogIds[streamId]
-		return sourceLogId, fixed
+		return sourceLogId, fixed, log.mergeVouched[streamId]
 	}()
 	var source *Id
 	if fixed {
 		source = &sourceLogId
 	}
-	verified, entryLogId, err := verifyRecordMergedEntry(auth, log.logId, fields.signed, source, version.AuthPin.GetVersion())
+	verified, entryLogId, err := verifyRecordMergedEntry(auth, log.logId, fields.signed, source, version.AuthPin.GetVersion(), vouched)
 	if err != nil {
 		return nil, Id{}, err
+	}
+	if verified.VouchedBy != (Id{}) && log.payloadReserved {
+		return nil, Id{}, fmt.Errorf("%w: a private payload generation has no place apart for an entry not judged", ErrRecordEntryRefused)
 	}
 	if entryLogId != log.logId && !fixed {
 		func() {
@@ -1896,9 +2056,10 @@ func (self *RecordReader) verifyMerged(auth RecordAuthView, log *recordReadLog, 
 // section 4.1): its Signed is a record header signed by its writer, verifying under the writer's identity key in the
 // state now; its log_id names logId or sourceLogId, any other log where sourceLogId is nil; and no compromise
 // revocation of the writer reaches position, the merge push's pin, 0 for a push with none, which nothing passes. No
-// pin is judged and no right asked: the entry's were judged in its source's log (D-EVS-82). Its verified header and
-// the log its log_id names, or ErrRecordEntryRefused.
-func verifyRecordMergedEntry(auth RecordAuthView, logId Id, signedBytes []byte, sourceLogId *Id, position uint64) (*RecordVerifiedHeader, Id, error) {
+// pin is judged and no right asked: the entry's were judged in its source's log (D-EVS-82). An entry of another log
+// whose writer vouched names verifies under that key instead, whatever the state says of the id
+// (record_merge_vouched.go). Its verified header and the log its log_id names, or ErrRecordEntryRefused.
+func verifyRecordMergedEntry(auth RecordAuthView, logId Id, signedBytes []byte, sourceLogId *Id, position uint64, vouched *recordMergeVouched) (*RecordVerifiedHeader, Id, error) {
 	header, signed, err := recordSignedHeader(signedBytes)
 	if err != nil {
 		return nil, Id{}, fmt.Errorf("%w: %v", ErrRecordEntryRefused, err)
@@ -1917,17 +2078,26 @@ func verifyRecordMergedEntry(auth RecordAuthView, logId Id, signedBytes []byte, 
 	if position == 0 {
 		return nil, Id{}, fmt.Errorf("%w: no push pin", ErrRecordEntryRefused)
 	}
-	if since, compromised := auth.CompromisedSince(writerId); compromised && since <= position {
-		return nil, Id{}, fmt.Errorf("%w: its writer's compromise revocation reaches the merge", ErrRecordEntryRefused)
+	verified := &RecordVerifiedHeader{Header: header, Signed: signed, SignedBytes: bytes.Clone(signedBytes)}
+	var key []byte
+	if entryLogId != logId {
+		key = vouched.key(writerId)
 	}
-	key := auth.IdentityKey(writerId)
+	if key != nil {
+		verified.VouchedBy = vouched.deviceId
+	} else {
+		if since, compromised := auth.CompromisedSince(writerId); compromised && since <= position {
+			return nil, Id{}, fmt.Errorf("%w: its writer's compromise revocation reaches the merge", ErrRecordEntryRefused)
+		}
+		key = auth.IdentityKey(writerId)
+	}
 	if len(key) == 0 {
 		return nil, Id{}, fmt.Errorf("%w: no identity key for its writer", ErrRecordEntryRefused)
 	}
-	if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, key); err != nil {
+	if err := verifyRecordSignature(signed, key); err != nil {
 		return nil, Id{}, fmt.Errorf("%w: its signature: %v", ErrRecordEntryRefused, err)
 	}
-	return &RecordVerifiedHeader{Header: header, Signed: signed, SignedBytes: bytes.Clone(signedBytes)}, entryLogId, nil
+	return verified, entryLogId, nil
 }
 
 // The label recordMergedChainId digests under, a format value of this device's own.
@@ -1947,20 +2117,45 @@ func recordMergedChainId(logId Id, entryLogId Id, writerId Id) Id {
 	return Id(digest.Sum(nil)[:16])
 }
 
+// Keeps the first signed header of each writer of log, for a vault's merge: another log's state judges by it whether it
+// takes that writer's entries. One that came from another log judges nobody, since a merge refuses it by itself.
+func (self *RecordReader) keepWriterSigned(log *recordReadLog, verified *RecordVerifiedHeader) {
+	writerId := recordIdOf(verified.Header.Header.GetWriterSidecarId())
+	if recordIdOf(verified.Header.Header.GetLogId()) != log.logId {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if log.writerSigned[writerId] != nil {
+		return
+	}
+	if log.writerSigned == nil {
+		log.writerSigned = map[Id][]byte{}
+	}
+	log.writerSigned[writerId] = verified.SignedBytes
+}
+
 // Section 6.3's writer column where it narrows what step 3 admits: a receipt-only depositor files read entries of
 // source observed alone, and a vault's membership and key entries come only from its own member's devices.
-func (self *RecordReader) kindAdmitted(auth RecordAuthView, logId Id, writerId Id, header *StoredRecordHeader) bool {
+func (self *RecordReader) kindAdmitted(auth RecordAuthView, logId Id, writerId Id, verified *RecordVerifiedHeader) bool {
+	header := verified.Header
 	kind := header.Kind()
 	if recordProgramKind(kind) {
 		// VerifyRecordEntry already checked the member and vault at this direct push's authenticated pin.
 		return true
+	}
+	observedRead := kind == RecordKindRead && RecordSource(header.Header.GetSource()) == RecordSourceObserved
+	if past := verified.past; past != nil {
+		// where the rows do not say, the entry is not judged, and nothing takes it for one of that kind
+		return (past.right.receipts != recordPastYes || observedRead) &&
+			(kind != RecordKindMembership && kind != RecordKindKey || past.ownVault != recordPastNo)
 	}
 	judged, err := auth.AtPosition(max(header.Header.GetPolicyVersion(), 1))
 	if err != nil {
 		judged = auth
 	}
 	if judged.ReceiptOnly(logId, writerId) {
-		return kind == RecordKindRead && RecordSource(header.Header.GetSource()) == RecordSourceObserved
+		return observedRead
 	}
 	if kind == RecordKindMembership || kind == RecordKindKey {
 		memberId, ok := judged.Member(writerId)
@@ -2190,7 +2385,16 @@ func (self *recordReadLog) chainEntryWithLock(chainId, writerId Id, entry *Recor
 			self.chainWriterIds[chainId] = writerId
 		}
 	}
-	return chain.add(entry.Header.Header.GetSeq(), [sha256.Size]byte(entry.Header.Header.GetPrevSha256()), entry.Leaf)
+	seq := entry.Header.Header.GetSeq()
+	verdict := chain.add(seq, [sha256.Size]byte(entry.Header.Header.GetPrevSha256()), entry.Leaf)
+	// one a device vouches for is never judged, so nothing here may settle it (record_merge_vouched.go)
+	if entry.Right != RecordEntryRightJudged && entry.VouchedBy == (Id{}) && !verdict.forked {
+		if chain.unjudged == nil {
+			chain.unjudged = map[uint64]*RecordReadEntry{}
+		}
+		chain.unjudged[seq] = entry
+	}
+	return verdict
 }
 
 // Only body-apart availability can change a previously published
@@ -2262,8 +2466,11 @@ func recordSeqInRanges(ranges []*protocol.SeqRange, seq uint64) bool {
 }
 
 // A coverage entry's bodies_dropped (DESIGN-COMPUTE §24.10): its writer's withheld bodies at those seqs read dropped,
-// and so do any whose headers come later.
+// and so do any whose headers come later. A merged one names seqs of the log it came from, never this log's.
 func (self *RecordReader) applyCoverageEntry(log *recordReadLog, writerId Id, coverage *RecordReadEntry) {
+	if _, merged := coverage.SourceLogId(); merged {
+		return
+	}
 	body := &protocol.Coverage{}
 	if err := proto.Unmarshal(coverage.Body, body); err != nil || len(body.GetBodiesDropped()) == 0 {
 		return
@@ -2271,7 +2478,7 @@ func (self *RecordReader) applyCoverageEntry(log *recordReadLog, writerId Id, co
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	log.writerDroppedRanges[writerId] = append(log.writerDroppedRanges[writerId], body.GetBodiesDropped()...)
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if entry.State == RecordEntryWithheld && recordIdOf(entry.Header.Header.GetWriterSidecarId()) == writerId &&
 			recordSeqInRanges(body.GetBodiesDropped(), entry.Header.Header.GetSeq()) {
 			log.setBodyStateWithLock(entry, RecordEntryDropped)
@@ -2285,7 +2492,7 @@ func (self *RecordReader) checkBodies(auth RecordAuthView, log *recordReadLog) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	gone := map[Id]bool{}
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if entry.State != RecordEntryWithheld {
 			continue
 		}
@@ -2434,7 +2641,7 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		pendings := []*pending{}
-		for _, entry := range log.ordered {
+		for _, entry := range log.shownWithLock() {
 			if entry.State != RecordEntryDeferred {
 				continue
 			}
@@ -2685,8 +2892,8 @@ func (self *RecordReader) pin(log *recordReadLog) error {
 			if _, retained := pins.writerHeads[writerId]; retained {
 				continue
 			}
-			if 0 < chain.head {
-				pins.writerHeads[writerId] = RecordChainHead{Seq: chain.head, Leaf: chain.seqLeafs[chain.head]}
+			if head := chain.judgedHead(); 0 < head.Seq {
+				pins.writerHeads[writerId] = head
 			}
 		}
 		return pins
@@ -2761,14 +2968,19 @@ func (self *RecordReader) readErasures(ctx context.Context, streams RecordStream
 		log.searchChangedWithLock()
 	}
 	for _, erasure := range erasures {
+		log.erasureVersion = max(log.erasureVersion, erasure.Version)
+		// an erasure's note names its entries (record_erase.go), so the ERASE alone is its record until the erasure
+		// entry lands; a note of another kind's names none
+		body, ok := recordErasureNoteBody(erasure)
+		if erasure.Unchecked {
+			log.hideNamedWithLock(erasure.EraserSidecarId, erasure.destroyedKeys(), body.GetEntryIds())
+			continue
+		}
 		for _, key := range erasure.destroyedKeys() {
 			log.erasedKeys[*key] = true
 		}
-		// an erasure's note names its entries (record_erase.go), so the ERASE alone is its record until the erasure
-		// entry lands; a note of another kind's names none
-		body, noted := recordErasureNoteBody(erasure)
 		log.takeErasureWithLock(erasure, body)
-		if noted {
+		if ok {
 			for _, entryId := range body.GetEntryIds() {
 				if len(entryId) == len(Id{}) {
 					log.erasedEntryIds[Id(entryId)] = true
@@ -2778,9 +2990,8 @@ func (self *RecordReader) readErasures(ctx context.Context, streams RecordStream
 				}
 			}
 		}
-		log.erasureVersion = max(log.erasureVersion, erasure.Version)
 	}
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if log.erasedEntryIds[entry.EntryId] {
 			recordEraseEntryWithLock(entry)
 			continue
@@ -2790,6 +3001,7 @@ func (self *RecordReader) readErasures(ctx context.Context, streams RecordStream
 				recordEraseEntryWithLock(entry)
 			}
 		}
+		log.hideWithLock(entry)
 	}
 	log.refreshRedactedWithLock()
 	log.markExpiredWithLock()
@@ -2808,7 +3020,7 @@ func (self *recordReadLog) erasedCopyWithLock(entry *RecordReadEntry) bool {
 
 // Shows as expired each erased entry an erasure of reason 2 named (RECORD.md section 5.5's states row).
 func (self *recordReadLog) markExpiredWithLock() {
-	for _, entry := range self.ordered {
+	for _, entry := range self.shownWithLock() {
 		if _, expired := self.erasedEntryWithLock(entry); entry.State == RecordEntryErased && expired {
 			entry.State = RecordEntryExpired
 		}
@@ -2825,7 +3037,7 @@ func (self *RecordReader) setArchived(logId Id, entryIds []Id) {
 	log := self.readLog(logId)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		switch {
 		case entry.State == RecordEntryLive && archived[entry.EntryId]:
 			entry.State = RecordEntryArchived
@@ -2890,7 +3102,7 @@ func (self *RecordReader) noteErased(logId Id, entryIds []Id, keys []*RecordSlot
 		}
 		return
 	}
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if log.erasedEntryIds[entry.EntryId] {
 			recordEraseEntryWithLock(entry)
 		}
@@ -2931,16 +3143,29 @@ func (self *RecordReader) erasureStands(logId Id, entry *RecordReadEntry) bool {
 
 // An erasure entry's named entries: erased here, and refused by an ingester (section 5.4's erased step). A merged
 // erasure entry, whose right its source's log judged (the file header's merge row), erases only the entries merged
-// from that log, an expiry among them reading expired, so no writer of the source erases an entry of this log.
+// from that log, an expiry among them reading expired, so no writer of the source erases an entry of this log. One of a
+// writer removed as compromised hides them alone (record_hidden.go).
 func (self *RecordReader) applyErasureEntry(log *recordReadLog, erasure *RecordReadEntry) {
 	body := &protocol.ErasureBody{}
 	if err := proto.Unmarshal(erasure.Body, body); err != nil {
 		return
 	}
 	sourceLogId, merged := erasure.SourceLogId()
+	eraserId := recordIdOf(erasure.Header.Header.GetWriterSidecarId())
+	compromised := false
+	if auth := self.auth(); auth != nil {
+		_, compromised = auth.CompromisedSince(eraserId)
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	log.searchChangedWithLock()
+	if compromised && !merged {
+		log.hideNamedWithLock(eraserId, nil, body.GetEntryIds())
+		for _, entry := range log.shownWithLock() {
+			log.hideWithLock(entry)
+		}
+		return
+	}
 	for _, entryId := range body.GetEntryIds() {
 		if len(entryId) != len(Id{}) {
 			continue
@@ -2954,7 +3179,7 @@ func (self *RecordReader) applyErasureEntry(log *recordReadLog, erasure *RecordR
 			log.expiredEntryIds[Id(entryId)] = true
 		}
 	}
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if erased, _ := log.erasedEntryWithLock(entry); erased {
 			recordEraseEntryWithLock(entry)
 		}
@@ -2994,6 +3219,7 @@ func recordEraseEntryWithLock(entry *RecordReadEntry) {
 	entry.BodyGeneric = false
 	entry.BodyInvalid = false
 	entry.State = RecordEntryErased
+	entry.HiddenBy = Id{}
 }
 
 // The log's entries as read, in read order, each a copy.
@@ -3018,14 +3244,15 @@ func (self *RecordReader) Entries(logId Id) []*RecordReadEntry {
 // limit gives an empty page. An error returns no entries and no count.
 func (self *RecordReader) EntriesPage(ctx context.Context, logId Id, from int, limit int) ([]*RecordReadEntry, int, error) {
 	// A private generation cannot lend a body handle beyond its lease.
-	return recordReaderPage(ctx, self, logId, from, limit, (*RecordReadEntry).clone, nil)
+	return recordReaderPage(ctx, self, logId, from, limit, func(log *recordReadLog) []*RecordReadEntry { return log.ordered }, (*RecordReadEntry).clone, nil)
 }
 
 // Use one lock for the resident rows and count. Projectors only copy
 // fields under that lock. A reserved reader takes its own snapshot after
 // unlock so no storage, decoding or caller callback holds the reader.
+// entriesOf picks the log's judged entries or all it shows.
 func recordReaderPage[T any](ctx context.Context, reader *RecordReader, logId Id, from int, limit int,
-	project func(*RecordReadEntry) *T, reserved func(*recordReadLog) ([]*T, int, error)) ([]*T, int, error) {
+	entriesOf func(log *recordReadLog) []*RecordReadEntry, project func(*RecordReadEntry) *T, reserved func(*recordReadLog) ([]*T, int, error)) ([]*T, int, error) {
 	if from < 0 || limit < 0 {
 		return nil, 0, errors.New("record: negative page index or limit")
 	}
@@ -3045,11 +3272,12 @@ func recordReaderPage[T any](ctx context.Context, reader *RecordReader, logId Id
 			ownerLog = log
 			return nil, 0
 		}
-		total := len(log.ordered)
+		entries := entriesOf(log)
+		total := len(entries)
 		start := min(from, total)
 		count := min(limit, total-start)
 		page := make([]*T, 0, count)
-		for _, entry := range log.ordered[start : start+count] {
+		for _, entry := range entries[start : start+count] {
 			select {
 			case <-done:
 				return nil, 0
@@ -3079,7 +3307,12 @@ func (self *RecordReader) Entry(logId Id, entryId Id) (*RecordReadEntry, bool) {
 	if !ok {
 		return nil, false
 	}
-	for _, entry := range log.ordered {
+	return recordEntryAmong(log.ordered, entryId)
+}
+
+// A copy of the entry with this ID, and whether there is one.
+func recordEntryAmong(entries []*RecordReadEntry, entryId Id) (*RecordReadEntry, bool) {
+	for _, entry := range entries {
 		if entry.EntryId == entryId {
 			return entry.clone(), true
 		}
@@ -3098,7 +3331,7 @@ func (self *RecordReader) Erased(logId Id, entryId Id) bool {
 	if log.erasedEntryIds[entryId] {
 		return true
 	}
-	for _, entry := range log.ordered {
+	for _, entry := range log.shownWithLock() {
 		if entry.EntryId != entryId {
 			continue
 		}

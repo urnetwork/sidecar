@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // Exercise attended console sessions against a private daemon and a real terminal.
-package main
+package cli
 
 import (
 	"context"

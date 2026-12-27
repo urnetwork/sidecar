@@ -3,7 +3,7 @@
 // uses its request names or the person's smaller count and refused a larger one (QD-1010), a request shown refused
 // never prompted, no terminal refused, a cancel, and the deciding methods Confirm ones.
 
-package main
+package cli
 
 import (
 	"context"
@@ -24,6 +24,7 @@ type testUrRequestsTarget struct {
 	testUrApprovalsTarget
 	requests         []*sidecar.SidecarRequestItem
 	requestDecisions []string
+	shown            []string
 	cancels          []sidecar.Id
 }
 
@@ -35,6 +36,7 @@ func (self *testUrRequestsTarget) pendingRequests(ctx context.Context, network s
 func (self *testUrRequestsTarget) decideRequest(ctx context.Context, network string, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error {
 	self.networks = append(self.networks, urMethodApprovalsRequest+" "+network)
 	self.requestDecisions = append(self.requestDecisions, approvalId.String()+" "+decision.Decision+" "+strings.Repeat("+", int(decision.Uses)))
+	self.shown = append(self.shown, decision.RequestSha256)
 	return nil
 }
 
@@ -230,10 +232,11 @@ func testUrTemplateRequestItem(t *testing.T, uses uint32) *sidecar.SidecarReques
 		t.Fatal(err)
 	}
 	return &sidecar.SidecarRequestItem{
-		ApprovalId: approvalId,
-		EntryId:    sidecar.NewId(),
-		Render:     sidecar.RenderApprovalRequest(request),
-		Decisions:  []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny},
+		ApprovalId:    approvalId,
+		RequestSha256: request.Sha256Hex(),
+		EntryId:       sidecar.NewId(),
+		Render:        sidecar.RenderApprovalRequest(request),
+		Decisions:     []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny},
 	}
 }
 
@@ -262,6 +265,9 @@ func TestApproveRequestUsesAndCancel(t *testing.T) {
 
 	if code := approve(item.ApprovalId); code != urExitOk || len(target.requestDecisions) != 1 || target.requestDecisions[0] != item.ApprovalId.String()+" approve " {
 		t.Fatalf("no --uses: exit %d, %v", code, target.requestDecisions)
+	}
+	if !slices.Equal(target.shown, []string{item.RequestSha256}) || item.RequestSha256 == "" {
+		t.Errorf("the decision names %q, the terminal showed %q", target.shown, item.RequestSha256)
 	}
 	if printed := tty.written.String(); !strings.Contains(printed, "  uses: 3") || !strings.Contains(printed, "covers up to 3 actions") {
 		t.Errorf("the terminal showed:\n%s", printed)

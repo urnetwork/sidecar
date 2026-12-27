@@ -26,9 +26,19 @@ for unit in getty.target getty@.service serial-getty@.service container-getty@.s
     ssh.service ssh.socket sshd.service sshd.socket systemd-ssh-generator.service \
     systemd-networkd.service systemd-networkd.socket systemd-resolved.service \
     cloud-init-local.service cloud-init.service cloud-config.service cloud-final.service \
-    systemd-firstboot.service systemd-logind.service systemd-user-sessions.service systemd-timesyncd.service
+    systemd-firstboot.service systemd-logind.service systemd-user-sessions.service systemd-timesyncd.service \
+    getty-static.service systemd-ask-password-console.path systemd-ask-password-console.service \
+    systemd-ask-password-wall.path systemd-ask-password-wall.service systemd-bsod.service \
+    systemd-battery-check.service systemd-hibernate-clear.service systemd-sysusers.service ldconfig.service \
+    systemd-pcrmachine.service systemd-pcrphase.service systemd-pcrphase-initrd.service systemd-pcrphase-sysinit.service \
+    systemd-tpm2-setup-early.service systemd-tpm2-setup.service modprobe@.service sys-fs-fuse-connections.mount \
+    var-lib-machines.mount systemd-repart.service remote-cryptsetup.target remote-veritysetup.target
 do
     ln -sf /dev/null "$units/$unit"
+done
+# These are the initramfs's own, which has them from dracut's modules.
+for installed_unit in "$root"/usr/lib/systemd/system/dracut-*.service; do
+    if test -e "$installed_unit" || test -L "$installed_unit"; then ln -sf /dev/null "$units/${installed_unit##*/}"; fi
 done
 
 # Only the internal journal and device-event sockets may be activated by the base system.
@@ -53,6 +63,10 @@ if test -f "$source/kernel.config"; then
             exit 1
         fi
     done < "$source/kernel.config"
+    # Dracut's initramfs, for the early firewall. mkosi puts it into the UKI in the place of its own initrd.
+    kernel=${1##*/config-}
+    mkdir -p "${ARTIFACTDIR:?}/io.mkosi.initrd"
+    mkosi-chroot dracut --force --no-hostonly --reproducible --kver "$kernel" "$ARTIFACTDIR/io.mkosi.initrd/ur-enclave.initrd"
     mkdir -p "$units/multi-user.target.wants"
     ln -sf ../ur-enclave-boot.service "$units/multi-user.target.wants/ur-enclave-boot.service"
 fi

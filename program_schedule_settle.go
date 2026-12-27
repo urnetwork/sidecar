@@ -6,11 +6,16 @@
 //
 //	behind  this process knows the claims it has a run behind. Any other claim of this runner's has none, and never
 //	        will: a claimed occurrence is used up
-//	ended   before its next claim the runner writes the end that is missing, "stopped", with the time left alone, so
-//	        what came due meanwhile is judged by the catch-up window as ever. An install is the exception: its own
-//	        approval's worker takes it up again (§41.7)
+//	ended   before its next claim the runner writes the end that is missing, "interrupted", which is no failure of the
+//	        program's, with the time left alone, so what came due meanwhile is judged by the catch-up window as ever.
+//	        The run isn't started again: what it did before may already have had its effect. An install is the
+//	        exception: its own approval's worker takes it up again (§41.7)
+//	over    how a run ended whose end the vault didn't take, as on a device that went offline, stays with this process
+//	        until it does
 //	kept    what a template's run delivers is sealed beside its claim on the runner before its person is asked, and
 //	        again after each step that left the runner, so the end says which branch and pull request are the program's
+//	removed a claim of a device that was removed from the network holds nothing back either: that one records nothing
+//	        any more. One that is only offline may still run it
 package sidecar
 
 import (
@@ -23,10 +28,13 @@ import (
 	"time"
 )
 
-// The claims of one device that a run of this process stands behind: each run's id, with its program's.
+// The claims of one device that a run of this process stands behind, across the watches that follow each other there:
+// each run's id, with its program's.
 type programScheduleRuns struct {
 	stateLock sync.Mutex
 	programs  map[Id]Id
+	// how runs ended whose end the record doesn't have yet
+	over map[Id]ProgramScheduleResult
 }
 
 // A run starts behind its claim.
@@ -66,6 +74,60 @@ func (self *programScheduleRuns) of(program Id) bool {
 	return false
 }
 
+// Keeps how a run ended until the record has it.
+func (self *programScheduleRuns) keep(result ProgramScheduleResult) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.over == nil {
+		self.over = map[Id]ProgramScheduleResult{}
+	}
+	self.over[result.RunId] = result
+}
+
+// How a run ended that this process still has to record.
+func (self *programScheduleRuns) kept(run Id) (ProgramScheduleResult, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	result, ok := self.over[run]
+	return result, ok
+}
+
+// The record has the run's end.
+func (self *programScheduleRuns) recorded(run Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.over, run)
+}
+
+// Whether a claim keeps its program busy no more, though the record has no end of it: it is this device's own with no
+// run behind it, or its device was removed from the network. Only one process holds a device's state, so a run that
+// this one doesn't have is over. Another device's run is never judged here.
+func (self *ProgramScheduler) over(claim *programScheduleVersion) bool {
+	runner := recordIdOf(claim.body.GetRunnerSidecarId())
+	return runner == self.RunnerId && !self.Standing.runs.has(recordIdOf(claim.body.GetLastRunId())) || self.removed != nil && self.removed(runner)
+}
+
+// over for the claims of history, but for this runner's own install, which its worker takes up again.
+func (self *ProgramScheduler) ended(history *programScheduleHistory) func(*programScheduleVersion) bool {
+	return func(claim *programScheduleVersion) bool {
+		if recordIdOf(claim.body.GetRunnerSidecarId()) == self.RunnerId {
+			if install, err := history.claimsInstall(claim); err != nil || install {
+				return false
+			}
+		}
+		return self.over(claim)
+	}
+}
+
+// Whether claim is the install that the approval it was made under asked for (§41.7).
+func (self *programScheduleHistory) claimsInstall(claim *programScheduleVersion) (bool, error) {
+	asked, err := self.activation(claim)
+	if err != nil {
+		return false, err
+	}
+	return recordIdOf(claim.body.GetLastRunId()) == templateInstallRunId(asked.entryId), nil
+}
+
 // The runner's claim whose end an active schedule doesn't hold, whichever approval it was made under. Nil for none.
 func (self *programScheduleHistory) unended(head *programScheduleVersion, runner Id) *programScheduleVersion {
 	if head == nil || head.body.GetState() != programScheduleStateActive || !bytes.Equal(head.body.GetRunnerSidecarId(), runner[:]) {
@@ -97,11 +159,11 @@ func (self *ProgramScheduler) cutOff(view *programScheduleView) (*programSchedul
 		if claim == nil || self.Standing.runs.has(recordIdOf(claim.body.GetLastRunId())) {
 			continue
 		}
-		asked, err := view.history.activation(claim)
+		install, err := view.history.claimsInstall(claim)
 		if err != nil {
 			return nil, nil, err
 		}
-		if recordIdOf(claim.body.GetLastRunId()) == templateInstallRunId(asked.entryId) && bytes.Equal(head.body.GetApprovalId(), claim.body.GetApprovalId()) {
+		if install && bytes.Equal(head.body.GetApprovalId(), claim.body.GetApprovalId()) {
 			// its worker takes it up again
 			continue
 		}
@@ -147,8 +209,15 @@ func (self *ProgramScheduler) endCutOff(ctx context.Context, record *SidecarReco
 	if err != nil {
 		return err
 	}
+	if over, ok := self.Standing.runs.kept(run); ok {
+		// this process saw the end, and why
+		if over.Template == nil && result != nil {
+			over.Template = result.Template
+		}
+		result = &over
+	}
 	if result == nil {
-		result = &ProgramScheduleResult{Outcome: ProgramScheduleStopped}
+		result = &ProgramScheduleResult{Outcome: ProgramScheduleInterrupted}
 		programs, err := store.standingView(ctx, recordIdOf(claim.body.GetProgramId()))
 		if err != nil {
 			return err
@@ -167,7 +236,10 @@ func (self *ProgramScheduler) endCutOff(ctx context.Context, record *SidecarReco
 	if err := view.write(ctx, head, result); err != nil {
 		return err
 	}
+	self.Standing.runs.recorded(run)
 	self.dropEnd(schedule)
+	// a watch tells the person of a failure, and its page reads anew
+	self.Standing.changes.changed()
 	return nil
 }
 

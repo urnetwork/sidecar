@@ -4,7 +4,7 @@
 // recorded event to the daemon whole, force-asking for ur's outward tools with no daemon, and saying nothing of a
 // payload it cannot read.
 
-package main
+package cli
 
 import (
 	"bytes"

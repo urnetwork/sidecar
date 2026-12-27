@@ -21,8 +21,9 @@
 //   - second selector: a rotation's call publishes another and retires the first in one write that adds no copy but
 //     the new selector's own (QD-1190), and key expiry's run once the first's keep has passed takes it out with its
 //     own copy while the label's copies stay;
-//   - burn: Burn retires the label's last selector through the laptop's SmtpDkimKeys and changes no DNS (the zone's
-//     serial as before), while the receiver answers 550 5.1.1 for the label at once (§15.9's burn row);
+//   - burn: Burn retires the label's last selector through the laptop's SmtpDkimKeys, which changes no DNS (the zone's
+//     serial as before), while the receiver answers 550 5.1.1 for the label at once (§15.9's burn row). This world binds
+//     no POST /mail/burned, so what follows is the selectors' alone: the null MX is the receive-only half's to show;
 //   - last selector: key expiry's run once that keep has passed takes the last selector out, its write deleting the
 //     copies, so nothing stands at or under the label and the wildcard answers it alone again;
 //   - never: the burner's address reaches no store a server holds in the clear, nor does its label, but in DNS's rows
@@ -248,7 +249,7 @@ func s10ReplyingRun(t testing.TB, settings *S10ReplyingSettings) func(ctx contex
 			return fmt.Errorf("the first selector's expiry: %w", err)
 		}
 
-		// burn: the last selector retired, no DNS change, and the label refused at RCPT at once
+		// burn: the last selector retired with no DNS change of its own, and the label refused at RCPT at once
 		if err := world.Owner.Burn(ctx, created.Address); err != nil {
 			return fmt.Errorf("burn: %w", err)
 		}
@@ -577,9 +578,9 @@ func (self *s10FakeDkim) keyRdata(publicKey []byte) string {
 	return strings.Join(parts, " ")
 }
 
-// The zone's rows as they stand: every row at or under the apex.
-func (self *s10FakeDkim) zoneRows(ctx context.Context) ([]dnsservice.DnsRecordSet, error) {
-	snapshot, err := self.harness.Store().Snapshot(ctx, self.root)
+// The zone's rows as they stand in harness's store: every row of root at or under apex.
+func s10ZoneRows(ctx context.Context, harness *sidecartest.DnsHarness, root string, apex string) ([]dnsservice.DnsRecordSet, error) {
+	snapshot, err := harness.Store().Snapshot(ctx, root)
 	if err != nil {
 		return nil, err
 	}
@@ -593,26 +594,31 @@ func (self *s10FakeDkim) zoneRows(ctx context.Context) ([]dnsservice.DnsRecordSe
 		if err != nil {
 			return nil, err
 		}
-		if dns.IsSubDomain(self.apex, dns.CanonicalName(row.Owner)) {
+		if dns.IsSubDomain(apex, dns.CanonicalName(row.Owner)) {
 			rows = append(rows, row.Clone())
 		}
 	}
 }
 
-// One journal write of upserts and deletes with the copies they plan, served by every edge before it returns.
-func (self *s10FakeDkim) writeWithLock(ctx context.Context, upserts []dnsservice.DnsRecordSet, deletes []dnsservice.DnsRecordKey) error {
-	rows, err := self.zoneRows(ctx)
+// One journal write of upserts and deletes with the copies they plan, as server's writers plan them, served by every
+// edge before it returns.
+func s10WriteZone(ctx context.Context, harness *sidecartest.DnsHarness, networkId sidecar.Id, root string, apex string, upserts []dnsservice.DnsRecordSet, deletes []dnsservice.DnsRecordKey) error {
+	rows, err := s10ZoneRows(ctx, harness, root, apex)
 	if err != nil {
 		return err
 	}
-	copyUpserts, copyDeletes := dnsservice.PlanCopyRows(self.apex, dnsservice.DnsRowsAfter(rows, upserts, deletes))
-	_, err = self.harness.WriteServed(ctx, &dnsservice.DnsZoneWrite{
-		Root:      self.root,
-		NetworkId: self.networkId,
+	copyUpserts, copyDeletes := dnsservice.PlanCopyRows(apex, dnsservice.DnsRowsAfter(rows, upserts, deletes))
+	_, err = harness.WriteServed(ctx, &dnsservice.DnsZoneWrite{
+		Root:      root,
+		NetworkId: networkId,
 		Upserts:   append(slices.Clone(upserts), copyUpserts...),
 		Deletes:   append(slices.Clone(deletes), copyDeletes...),
 	})
 	return err
+}
+
+func (self *s10FakeDkim) writeWithLock(ctx context.Context, upserts []dnsservice.DnsRecordSet, deletes []dnsservice.DnsRecordKey) error {
+	return s10WriteZone(ctx, self.harness, self.networkId, self.root, self.apex, upserts, deletes)
 }
 
 func (self *s10FakeDkim) SmtpDkimKeys(ctx context.Context, args *sidecar.SmtpDkimKeysArgs) (*sidecar.SmtpDkimKeysResult, error) {

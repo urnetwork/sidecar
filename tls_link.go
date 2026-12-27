@@ -13,6 +13,13 @@
 // its grant has. The cookie is checked the same way on every request, so a GrantRevoke or the grant's expiry ends
 // every link of the grant at the next request, and any listener of the grant honors it with no shared state.
 //
+// A publication for a port of this device makes its own link (tls_publish_link.go), short enough to be sent in any chat:
+// at the same path t is a random secret, no token, traded for the same cookie and checked on every request as a token
+// is, against its hash, which the publication's front alone holds. There is one at a time: a new link ends the one
+// before, its cookies and the connections that came by it, and the end of the publication ends the last. No other
+// listener of the grant honors it. A token that this device signed counts at no such front, so nothing outlives the link;
+// another signer's does as said above.
+//
 // Nothing here logs a token or a host (I-7, I-13).
 
 package sidecar
@@ -21,12 +28,11 @@ import (
 	"bytes"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
-	"strconv"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -43,6 +49,8 @@ const (
 	tlsLinkPath           = "/.well-known/ur/link"
 	tlsLinkQueryParameter = "t"
 	tlsLinkNonceByteCount = 16
+	// A publication's own link: the bytes of its secret.
+	tlsLinkSecretByteCount = 32
 )
 
 var (
@@ -88,54 +96,66 @@ func SignTlsLinkToken(token *protocol.TlsLinkToken, sign TlsKeyAttestationSignFu
 // The link a guest opens: https://<host>/.well-known/ur/link?t=<base64url of signedToken>. host is the token's, with
 // :<port> after it where the endpoint's port is not 443.
 func TlsLinkUrl(host string, signedToken []byte) string {
-	return "https://" + host + tlsLinkPath + "?" + tlsLinkQueryParameter + "=" + base64.RawURLEncoding.EncodeToString(signedToken)
+	return tlsLinkUrlAt("https://"+host, signedToken)
 }
 
-// The link a guest opens at an endpoint this sidecar publishes under audience link: a new token signed by sign for the
-// grant policy holds for the endpoint named name at now, and the origin it opens at, serverName with the port where it
-// is not 443. The link ends with its grant, or lifetime after now under a grant that never ends. Of several rules that
-// grant the publish it names the one that ends last. ErrTlsLinkToken with no link grant in force.
-func newTlsGuestLink(policy TlsFrontPolicy, sidecarId Id, name string, host string, serverName string, port int, lifetime time.Duration,
-	now time.Time, sign TlsKeyAttestationSignFunction) (string, error) {
-	grant := policy.PublishGrant(name, host, now)
-	if grant == nil || grant.Audience != protocol.AclAudience_ACL_AUDIENCE_LINK {
-		return "", fmt.Errorf("%w: no link grant in force", ErrTlsLinkToken)
-	}
-	var grantId []byte
-	var expireTime time.Time
-	for _, held := range grant.GrantIds {
-		rule := policy.PublishGrantOf(sidecarId, held, name, host, now)
-		if rule == nil || rule.Audience != protocol.AclAudience_ACL_AUDIENCE_LINK {
-			continue
-		}
-		end := rule.Expires
-		if end.IsZero() {
-			end = now.Add(lifetime)
-		}
-		if grantId == nil || expireTime.Before(end) {
-			grantId, expireTime = held, end
-		}
-	}
-	if grantId == nil {
-		return "", fmt.Errorf("%w: no link grant in force", ErrTlsLinkToken)
-	}
-	token, err := NewTlsLinkToken(grantId, serverName, expireTime)
-	if err != nil {
-		return "", err
-	}
-	signed, err := SignTlsLinkToken(token, sign)
-	if err != nil {
-		return "", err
-	}
-	authority := serverName
-	if port != 443 {
-		authority = net.JoinHostPort(serverName, strconv.Itoa(port))
-	}
-	return TlsLinkUrl(authority, signed), nil
+// The link that carries value, a signed token or a secret, at an endpoint's own address, its port with it where that is
+// not 443.
+func tlsLinkUrlAt(address string, value []byte) string {
+	return address + tlsLinkPath + "?" + tlsLinkQueryParameter + "=" + base64.RawURLEncoding.EncodeToString(value)
 }
 
-// The token value holds, a link URL's t or a __Host-ur-link cookie, if it verifies for conn under grant, the
-// endpoint's grant at now: see the file header.
+// The one link of a publication, as its front holds it: the secret itself is not there.
+type tlsFrontLink struct {
+	secretSha256 [sha256.Size]byte
+	// the grant it was made under and the name it opens, also by the own addresses that lead to it
+	grantId []byte
+	host    string
+	until   time.Time
+}
+
+// A new secret and the link it opens.
+func newTlsFrontLink(grantId []byte, host string, until time.Time) ([]byte, *tlsFrontLink, error) {
+	secret := make([]byte, tlsLinkSecretByteCount)
+	if _, err := cryptorand.Read(secret); err != nil {
+		return nil, nil, err
+	}
+	return secret, &tlsFrontLink{secretSha256: sha256.Sum256(secret), grantId: bytes.Clone(grantId), host: host, until: until}, nil
+}
+
+// When the link of value ends, a link URL's t or a __Host-ur-link cookie, if it opens conn under grant, the endpoint's
+// grant at now: the publication's own, or a token (verifyLink).
+func (self *tlsAudienceCheck) linkUntil(value string, conn *TlsFrontConn, grant *TlsPublishGrant, now time.Time) (time.Time, error) {
+	if len(value) != base64.RawURLEncoding.EncodedLen(tlsLinkSecretByteCount) {
+		token, err := self.verifyLink(value, conn, grant, now)
+		if err != nil {
+			return time.Time{}, err
+		}
+		return time.UnixMilli(int64(token.GetExpireTimeMillis())), nil
+	}
+	link := self.front.currentLink()
+	secret, err := base64.RawURLEncoding.Strict().DecodeString(value)
+	if err != nil || link == nil {
+		return time.Time{}, ErrTlsLinkToken
+	}
+	hash := sha256.Sum256(secret)
+	if subtle.ConstantTimeCompare(hash[:], link.secretSha256[:]) != 1 {
+		return time.Time{}, ErrTlsLinkToken
+	}
+	// as a token is held to its grant
+	if grant == nil || grant.Audience != protocol.AclAudience_ACL_AUDIENCE_LINK || link.host != conn.ServerName() && self.front.customEntry(conn.ServerName()) == nil ||
+		!now.Before(link.until) || !grant.holds(link.grantId) {
+		return time.Time{}, ErrTlsLinkToken
+	}
+	target := self.front.target
+	own := self.front.policy.PublishGrantOf(self.front.sidecarId, link.grantId, target.Name, target.host(), now)
+	if own == nil || own.Audience != protocol.AclAudience_ACL_AUDIENCE_LINK || (!own.Expires.IsZero() && own.Expires.Before(link.until)) {
+		return time.Time{}, ErrTlsLinkToken
+	}
+	return link.until, nil
+}
+
+// The token value holds, if it verifies for conn under grant, the endpoint's grant at now: see the file header.
 func (self *tlsAudienceCheck) verifyLink(value string, conn *TlsFrontConn, grant *TlsPublishGrant, now time.Time) (*protocol.TlsLinkToken, error) {
 	settings := self.front.settings
 	if value == "" || grant == nil || grant.Audience != protocol.AclAudience_ACL_AUDIENCE_LINK ||
@@ -167,7 +187,7 @@ func (self *tlsAudienceCheck) verifyLink(value string, conn *TlsFrontConn, grant
 	}
 	expireTime := time.UnixMilli(int64(token.GetExpireTimeMillis()))
 	if token.GetHost() != conn.ServerName() || !now.Before(expireTime) || len(token.GetNonce()) != tlsLinkNonceByteCount ||
-		!grant.holds(token.GetGrantId()) {
+		!grant.holds(token.GetGrantId()) || self.front.ownLinks && signerId == self.front.sidecarId {
 		return nil, ErrTlsLinkToken
 	}
 	target := self.front.target
@@ -179,7 +199,7 @@ func (self *tlsAudienceCheck) verifyLink(value string, conn *TlsFrontConn, grant
 	return token, nil
 }
 
-// GET /.well-known/ur/link?t=...: the token traded for __Host-ur-link, then 302 to /, under a link grant alone.
+// GET /.well-known/ur/link?t=...: the token or the secret traded for __Host-ur-link, then 302 to /, under a link grant alone.
 func (self *tlsHttpFront) serveLink(w http.ResponseWriter, r *http.Request, conn *TlsFrontConn) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		tlsHttpAnswer(w, http.StatusMethodNotAllowed)
@@ -192,15 +212,15 @@ func (self *tlsHttpFront) serveLink(w http.ResponseWriter, r *http.Request, conn
 		return
 	}
 	value := r.URL.Query().Get(tlsLinkQueryParameter)
-	token, err := self.front.audience.verifyLink(value, conn, grant, now)
+	until, err := self.front.audience.linkUntil(value, conn, grant, now)
 	header := w.Header()
 	header.Set("Referrer-Policy", "no-referrer")
 	if err != nil {
 		tlsHttpAnswer(w, http.StatusForbidden)
 		return
 	}
-	lifetime := min(self.front.settings.LinkCookieLifetime, time.UnixMilli(int64(token.GetExpireTimeMillis())).Sub(now))
-	// The double signature alone exceeds a browser cookie once base64url encoded.
+	lifetime := min(self.front.settings.LinkCookieLifetime, until.Sub(now))
+	// A token's double signature alone exceeds a browser cookie once base64url encoded.
 	self.front.settings.linkCookies().set(w, r, value, max(1, int(lifetime/time.Second)))
 	header.Set("Cache-Control", "no-store")
 	header.Set("Location", "/")

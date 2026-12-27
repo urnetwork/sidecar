@@ -2,7 +2,7 @@
 // mail.sends and mail.send, each on its call's network, none a Confirm one, none relayed by ur native-host, registered once beside
 // every other method of the daemon; a target that hosts no Sidecars serves none.
 
-package main
+package cli
 
 import (
 	"slices"
@@ -20,14 +20,16 @@ func TestDaemonServesTheMailSendMethods(t *testing.T) {
 		}
 	})
 	methods := urDaemonMethods("default", &urDaemonNetwork{daemon: started.daemon}, osKeyStoreKeyFile, nil)
-	for _, name := range []string{sidecar.DaemonMethodMailCheckSend, sidecar.DaemonMethodMailSendResult, sidecar.DaemonMethodMailSends, sidecar.DaemonMethodMailSend} {
+	for _, name := range []string{
+		sidecar.DaemonMethodMailCheckSend, sidecar.DaemonMethodMailSendResult, sidecar.DaemonMethodMailCancelSend, sidecar.DaemonMethodMailSends, sidecar.DaemonMethodMailSend,
+	} {
 		served := 0
 		for _, method := range methods {
 			if method.Name != name {
 				continue
 			}
 			served += 1
-			if method.Confirm || !method.Network {
+			if method.Confirm != (name == sidecar.DaemonMethodMailCancelSend) || !method.Network {
 				t.Errorf("%s: Confirm %t, Network %t", name, method.Confirm, method.Network)
 			}
 		}

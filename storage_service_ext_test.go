@@ -217,6 +217,9 @@ func TestStorageServiceFillsTheHostItsEnginesTake(t *testing.T) {
 		host.Push == nil || host.Metrics == nil || host.Gates == nil || host.ClockCheck == nil || host.Authenticator == nil || host.Clock == nil {
 		t.Fatalf("a part is missing from the host: %+v", host)
 	}
+	if host.ClockCheck.Sure() || host.RequestClock() == nil || !host.RequestClock().Sure() {
+		t.Fatal("the store waits for its clock to be measured before it takes a write, or a deletion doesn't")
+	}
 	if networkId, ok := sidecar.StorageHostNetworkId(host); !ok || networkId != world.networkId {
 		t.Fatalf("the host names network %v, %v", networkId, ok)
 	}

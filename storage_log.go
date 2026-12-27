@@ -25,10 +25,14 @@ type ConfigSequencer struct {
 	cluster  BlobCluster
 	settings ConfigSequencerSettings
 	hooks    ConfigSequencerHooks
+	// when its store opened
+	openedAt time.Time
 
 	stateLock sync.Mutex
 	networks  map[Id]*configSequencerNetwork
 	idle      chan struct{}
+	// each followed log's tip that the hosted store was seen to have (FollowHosted)
+	hostedTips map[Id]*bridge.AuthPin
 }
 
 // The sequencer's limits and parts: the attempts at an append and at a
@@ -105,6 +109,10 @@ type ConfigSequencerHooks struct {
 	// A zero holder names api's local_store answer. A nonzero holder names a
 	// completed handoff and is included in local_store_moved.
 	Moved func(Id) (holder Id, moved bool)
+	// Asked before a holder's first append since its store opened, of a log its control files don't know to have gone:
+	// where the hosted store stands with the log of that Genesis (storage_log_hosted.go). An error refuses nothing, but for
+	// ErrConfigHostedNotConnected in the first minute.
+	Hosted func(ctx context.Context, id Id, genesisSha256 [sha256.Size]byte) (ConfigHostedLog, error)
 	// Judges each try at an entry's create right before it is sent, after every other check of the append, and answers
 	// the context it is sent with. An error sends nothing; a *ConfigSequencerError is the append's answer as it is.
 	Admit func(context.Context, Id) (context.Context, error)
@@ -130,6 +138,10 @@ type configSequencerNetwork struct {
 	bases      []configSequencerBase
 	lastTick   *time.Time
 	checkpoint ConfigSequencerCheckpoint
+	// whether the hosted store answered that it doesn't have this log, and when to ask again where it didn't answer
+	// (storage_log_hosted.go)
+	hostedAsked bool
+	hostedAskAt time.Time
 	// the keys its rows name by hash that its verifiers applied or the
 	// look-up found (D-TEAM-44), kept through clearVerifier while the
 	// sequencer holds the network, so a verifier loaded again from a base's
@@ -205,6 +217,7 @@ func NewConfigSequencer(cluster BlobCluster, settings *ConfigSequencerSettings, 
 		networks: map[Id]*configSequencerNetwork{},
 		idle:     make(chan struct{}),
 	}
+	sequencer.openedAt = resolved.Clock.Now()
 	if hooks != nil {
 		sequencer.hooks = *hooks
 	}
@@ -715,6 +728,22 @@ func (self *ConfigSequencer) catchUp(ctx context.Context, network *configSequenc
 	return nil
 }
 
+// Handles a base the verifier refused at the cached tip while its header names
+// a position past the next one: its writer read entries that another sequencer
+// over this store appended. Where the store holds them they are applied and the
+// append judges again (true). Anything else leaves the refusal standing (false).
+func (self *ConfigSequencer) followBase(ctx context.Context, network *configSequencerNetwork, signedHeader []byte) (bool, error) {
+	tip := network.log.Pin()
+	header, err := configBaseHeader(signedHeader)
+	if err != nil || header.GetVersion() <= tip.GetVersion()+1 {
+		return false, nil
+	}
+	if err := self.catchUp(ctx, network); err != nil {
+		return false, configSequencerUnavailable(tip, err)
+	}
+	return tip.GetVersion() < network.log.Pin().GetVersion(), nil
+}
+
 // Runs visit on the network's verifier, caught up to the store, under the
 // network's gate. The log is nil for a network that has none yet and is
 // borrowed for the call: visit must not keep it, nor call the sequencer for
@@ -860,17 +889,19 @@ func (self *ConfigSequencer) append(ctx context.Context, id Id, request configSe
 	if err := self.checkpointRead(ctx, network); err != nil {
 		return nil, configSequencerUnavailable(nil, err)
 	}
-	if err := network.checkpoint.movedRefusal(); err != nil {
+	if err := network.checkpoint.refusal(); err != nil {
 		return nil, err
-	}
-	if network.checkpoint.restoring() {
-		return nil, configSequencerRestoreRequired()
 	}
 	if err := self.load(ctx, network, request.genesis); err != nil {
 		return nil, configSequencerUnavailable(nil, err)
 	}
 	if network.log == nil {
 		return nil, &ConfigSequencerError{Status: http.StatusForbidden, Code: "config_no_log", Err: errors.New("only base 1 with its genesis starts a log")}
+	}
+	if request.genesis == nil {
+		if err := self.askHosted(ctx, network); err != nil {
+			return nil, err
+		}
 	}
 	if request.genesis != nil {
 		if !bytes.Equal(request.genesis, network.genesis) {
@@ -904,6 +935,15 @@ func (self *ConfigSequencer) append(ctx context.Context, id Id, request configSe
 		if err != nil {
 			if request.kind == bridge.AuthEntryKindStatement && (errors.Is(err, ErrConfigReplay) || errors.Is(err, ErrConfigSigner)) {
 				progressed, followErr := self.followStatementPin(ctx, network, request.body, timeMs)
+				if followErr != nil {
+					return nil, followErr
+				}
+				if progressed {
+					continue
+				}
+			}
+			if request.kind == bridge.AuthEntryKindBase && errors.Is(err, ErrConfigTipMoved) {
+				progressed, followErr := self.followBase(ctx, network, request.body)
 				if followErr != nil {
 					return nil, followErr
 				}

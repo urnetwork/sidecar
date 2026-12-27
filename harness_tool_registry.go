@@ -179,6 +179,18 @@ func (self *HarnessToolRegistry) Tool(name string, profile HarnessProfile) (Harn
 	return registered.tool, registered.spec, true
 }
 
+// The tool a run is given for name. A run has one front end for its repositories: where the person chose jj (git_front.go)
+// it stands in git's place, unless the names the run may use hold git alone.
+func (self *HarnessToolRegistry) frontEnd(name string, profile HarnessProfile, ceiling []string) string {
+	if name != HarnessToolGit || self == nil || 0 < len(ceiling) && !slices.Contains(ceiling, HarnessToolJj) {
+		return name
+	}
+	if _, _, ok := self.Tool(HarnessToolJj, profile); !ok {
+		return name
+	}
+	return HarnessToolJj
+}
+
 // The profile's normal tools, sorted. Explicit-only sends are absent.
 func (self *HarnessToolRegistry) Names(profile HarnessProfile) []string {
 	names := []string{}

@@ -6,13 +6,16 @@
 // (compute-plan-searchsigner-migrations, QD-1375). Every step is additive and works with the release running when it
 // applies (connect/CODESTYLE.md's migration rules), and none changes once M13's exit registers the group.
 //
-//	search_signer_nonce        each nonce issued: its value, the authorization's minute and window, its outcome at
-//	                           the finality cursor (open, settled, lapsed, out_of_band) with the block it went final
-//	                           in, and the broker's answer to its report (unanswered, attributed, unattributed,
-//	                           released); no ticket, payee or network. Kept a day past its window once answered
+//	search_signer_nonce        each nonce issued: its value, the search engine it pays, whether that engine is paid at
+//	                           addresses the policy names, the authorization's minute and window, its outcome at the
+//	                           finality cursor (open, settled, lapsed, out_of_band) with the block it went final in,
+//	                           and the broker's answer to its report (unanswered, attributed, unattributed, released);
+//	                           no ticket, payee or network. Kept a day past its window once answered
 //	search_signer_day          each UTC day's authorizations by their minute: issued, settled, attributed and
 //	                           unattributed, counts and values in the asset's units; no network, nonce or payee. Seven
 //	                           years
+//	search_signer_engine_day   each UTC day's issued count and value by search engine, which each engine's own daily cap
+//	                           reads. Seven years
 //	search_signer_cursor       the signer's positions on Base: the finalized block compute_search_settle has read to
 //	                           (finalized), and the block a stop was found at with its reason (stop), which holds
 //	                           signing stopped across a restart until an operator clears it
@@ -21,6 +24,9 @@
 //	search_signer_screen       the screen's addresses, each with its list's source and fetch time (SRCH-M13-05)
 //
 //	search_signer_operator_stop the latest platform operator revision, apart from the watcher's stop (QD-2004)
+//
+//	search_signer_float        the payer's address and what it held at the last refill pass, in the asset's units, for
+//	                           the operator's status; one row
 //
 // Every value is the signer's alone: the payee lives only in its Redis, with the ticket, until the broker answers the
 // authorization's report (tickets.go).
@@ -40,6 +46,8 @@ func SearchSignerMigrations() []*operator.Migration {
 				CREATE TABLE search_signer_nonce (
 					nonce bytea NOT NULL,
 					value bigint NOT NULL,
+					engine text NOT NULL,
+					payee_named boolean NOT NULL,
 					minute_time timestamptz NOT NULL,
 					valid_after timestamptz NOT NULL,
 					valid_before timestamptz NOT NULL,
@@ -49,6 +57,7 @@ func SearchSignerMigrations() []*operator.Migration {
 					PRIMARY KEY (nonce),
 					CHECK (octet_length(nonce) = 32),
 					CHECK (0 < value),
+					CHECK (octet_length(engine) BETWEEN 1 AND 32),
 					CHECK (valid_after < valid_before),
 					CHECK (outcome IN (0, 1, 2, 3)),
 					CHECK ((outcome = 0) = (final_block IS NULL)),
@@ -94,6 +103,20 @@ func SearchSignerMigrations() []*operator.Migration {
 					PRIMARY KEY (day),
 					CHECK (0 <= issued_count AND 0 <= issued_value AND 0 <= settled_count AND 0 <= settled_value),
 					CHECK (0 <= attributed_count AND 0 <= attributed_value AND 0 <= unattributed_count AND 0 <= unattributed_value)
+				)
+			`,
+		},
+		{
+			Id: "search_signer_engine_day",
+			Sql: `
+				CREATE TABLE search_signer_engine_day (
+					day date NOT NULL,
+					engine text NOT NULL,
+					issued_count bigint NOT NULL,
+					issued_value bigint NOT NULL,
+					PRIMARY KEY (day, engine),
+					CHECK (octet_length(engine) BETWEEN 1 AND 32),
+					CHECK (0 <= issued_count AND 0 <= issued_value)
 				)
 			`,
 		},
@@ -156,6 +179,17 @@ func SearchSignerMigrations() []*operator.Migration {
                 );
                 INSERT INTO search_signer_operator_stop (singleton, revision, reason) VALUES (true, 0, '')
             `,
+		},
+		{
+			Id: "search_signer_float",
+			Sql: `
+				CREATE TABLE search_signer_float (
+					singleton boolean PRIMARY KEY CHECK (singleton),
+					payer bytea NOT NULL CHECK (octet_length(payer) = 20),
+					balance bigint NOT NULL CHECK (0 <= balance),
+					read_time timestamptz NOT NULL
+				)
+			`,
 		},
 	}
 }

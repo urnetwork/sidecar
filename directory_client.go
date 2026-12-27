@@ -83,6 +83,12 @@ type DirectoryClientArgs struct {
 	// (§16.11's default row): "" for none, and nil knows none, so the item names the repo by its kind and id until an
 	// admin announces it at a higher version.
 	RepoDisplayName func(repoId Id) string
+	// Announces nothing that no person chose to show: no run, and no repo for predating the directory
+	// (SidecarDirectorySettings.AnnounceUnasked, which Sidecar.DirectoryClient reads).
+	HoldUnasked bool
+	// The repos that the person whose device this is noted as not shown to their team, as their vault holds them now
+	// (git_repository_unshown.go): an error where that can't be read, and nil where nobody notes any.
+	UnshownRepos func(ctx context.Context) (map[Id]bool, error)
 	// Each run's taint, which a run's item carries as written (directory_run.go, RECORD-M6-16); nil reads every run
 	// tainted.
 	Runs RecordRunView
@@ -117,6 +123,9 @@ type DirectoryClient struct {
 	repoLabeled   func(repoId Id) bool
 	// what a repo predating the directory is announced under (DirectoryClientArgs.RepoDisplayName), nil for none
 	repoDisplayName func(repoId Id) string
+	holdUnasked     bool
+	// the person's notes (DirectoryClientArgs.UnshownRepos), nil for none
+	unshownRepos func(ctx context.Context) (map[Id]bool, error)
 	// each run's taint, for a run's item (DirectoryClientArgs.Runs)
 	runView RecordRunView
 	// the network every card and repo file names, and the signer of this sidecar's (DirectoryClientArgs)
@@ -140,12 +149,18 @@ type DirectoryClient struct {
 	viewPending bool
 	// when the last sync started, Unix milliseconds; 0 before any
 	lastSyncMillis int64
+	// the directory that a sync of this process has read to its end, zero for none
+	readId Id
+	// See HoldUpkeep, nil for never
+	upkeepHeld func() (held bool, changed <-chan struct{})
 	// no loop syncs this client, so what a person asks is synced for first (syncForAsk)
 	syncOnAsk bool
 	// the fold of the directory read now, nil until one is asked for and after a lost read
 	fold *DirectoryFold
 	// the highest version of each repo's item this client wrote, until the copy reads it back
 	repoWrittenVersions map[Id]uint64
+	// the repos of which a reading of the person's notes showed none (directoryUnshownPass)
+	repoUnnoted map[Id]bool
 	// this sidecar's run announcements (directory_run.go, which no ios_extension leg links), made at the first Runs:
 	// held as any, so this file, which the forwarding leg links, names none of their types
 	runs any
@@ -222,12 +237,15 @@ func NewDirectoryClient(args *DirectoryClientArgs) (*DirectoryClient, error) {
 		authFunc:      args.Auth,
 
 		repoDisplayName: args.RepoDisplayName,
+		holdUnasked:     args.HoldUnasked,
+		unshownRepos:    args.UnshownRepos,
 		runView:         runView,
 		runsConfig:      args.RunsConfig,
 		networkId:       args.NetworkId,
 		sign:            args.Sign,
 
 		repoWrittenVersions: map[Id]uint64{},
+		repoUnnoted:         map[Id]bool{},
 		parts:               map[string]any{},
 	}
 	self.reader = self.newReader()
@@ -388,6 +406,33 @@ func (self *DirectoryClient) Bind(cards DirectoryCards, auth func() DirectoryAut
 	self.signal()
 }
 
+// While held says so, a sync reads and the loop leaves the upkeep after it: what this device writes in the directory of its
+// own accord comes with a sync of its own once held has changed. For a phone that a wake alone lets run.
+func (self *DirectoryClient) HoldUpkeep(held func() (held bool, changed <-chan struct{})) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.upkeepHeld = held
+}
+
+func (self *DirectoryClient) upkeepWaits() (bool, <-chan struct{}) {
+	held := func() func() (bool, <-chan struct{}) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.upkeepHeld
+	}()
+	if held == nil {
+		return false, nil
+	}
+	return held()
+}
+
+// Whether this process has read directoryId once.
+func (self *DirectoryClient) hasRead(directoryId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.readId == directoryId
+}
+
 // The authorization state now, failing closed.
 func (self *DirectoryClient) auth() DirectoryAuthView {
 	authFunc := func() func() DirectoryAuthView {
@@ -453,6 +498,7 @@ func (self *DirectoryClient) dropCopy() error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.fold = nil
+	self.readId = Id{}
 	clear(self.repoWrittenVersions)
 	return nil
 }
@@ -633,6 +679,7 @@ func (self *DirectoryClient) dueMillis() int64 {
 // starts once ctx has ended, a wake the due time's timer gave as ctx ended included, so the schedule keeps its last
 // sync and AfterSync hears of none past the end, and an ended ctx asks the clock for nothing.
 func (self *DirectoryClient) Run(ctx context.Context) {
+	owed := false
 	// select takes either of its ready cases at random: a wake taken as ctx ended reads as the end
 	for ctx.Err() == nil {
 		nowMillis := self.clock.Now().UnixMilli()
@@ -643,17 +690,25 @@ func (self *DirectoryClient) Run(ctx context.Context) {
 				self.lastSyncMillis = nowMillis
 				self.viewPending = false
 			}()
-			err := self.syncAndKeep(ctx)
+			err := self.syncAndKeep(ctx, &owed)
 			if self.afterSync != nil {
 				self.afterSync(err)
 			}
 			continue
+		}
+		var changed <-chan struct{}
+		if owed {
+			if owed, changed = self.upkeepWaits(); !owed {
+				changed = nil
+				self.ViewSync()
+			}
 		}
 		// for the next sync's due time itself (QD-1425); signal never blocks, so a due already reached may signal here
 		stop := ClockAfterFuncAt(self.clock, time.UnixMilli(self.dueMillis()), self.signal)
 		select {
 		case <-ctx.Done():
 		case <-self.wake:
+		case <-changed:
 		}
 		stop()
 	}
@@ -661,13 +716,18 @@ func (self *DirectoryClient) Run(ctx context.Context) {
 
 // One sync of the loop and what follows it. A panic in it, over what members wrote in the directory, is a sync that
 // stopped: the next one is due as after any other, and the daemon, or the app, and its other networks run on.
-func (self *DirectoryClient) syncAndKeep(ctx context.Context) (err error) {
+// While the upkeep is held (HoldUpkeep) it reads alone, and owed says so.
+func (self *DirectoryClient) syncAndKeep(ctx context.Context, owed *bool) (err error) {
 	defer self.endPanickedSync(&err)
 	if err := self.Sync(ctx); err != nil {
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[directory]a sync stopped: %s", err)
 		}
 		return err
+	}
+	// a wake's sync reads alone: what this device writes comes as its person does
+	if *owed, _ = self.upkeepWaits(); *owed {
+		return nil
 	}
 	// what this device's repo rights call for once it has read the directory (RECORD-M6-15)
 	if _, err := self.MaintainRepos(ctx); err != nil {
@@ -741,6 +801,8 @@ func (self *Sidecar) DirectoryClient() (*DirectoryClient, error) {
 		Alarm:          record.writer.alarm,
 		Clock:          self.settings.ClockOrReal(),
 		Settings:       self.settings.Directory,
+		HoldUnasked:    !self.settings.Directory.AnnounceUnasked,
+		UnshownRepos:   self.unshownRepos,
 		RecordSettings: self.settings.Record,
 		Log:            self.log,
 		Writer:         record.Writer(),

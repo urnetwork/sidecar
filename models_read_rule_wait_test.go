@@ -252,7 +252,7 @@ func TestEnclaveLaunchIsJudgedByTheHeadsPolicy(t *testing.T) {
 		installedAtRead = append(installedAtRead, !fixture.core.computePolicyInstalling())
 		return fixture.core.ConfigFollower().Client().State(), nil
 	}
-	disclosed := func(context.Context, string) (*ComputeDisclosureVerdict, error) {
+	disclosed := func(context.Context, string, string) (*ComputeDisclosureVerdict, error) {
 		return nil, errors.New("the policy let the launch through")
 	}
 	broker := &testEnclaveLaunch{quote: EnclaveLaunchQuote{Provider: EnclaveProviderCathedral, HourNanoUsd: 6_000_000}}

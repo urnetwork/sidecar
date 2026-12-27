@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A plan's price (question storage-plan-cloud-prices, QD-1541): live on GCP through the Billing Catalog, decoded as a
 // stream by its adapter; on AWS from the dated price table each promoted release publishes, listed in its sums. The

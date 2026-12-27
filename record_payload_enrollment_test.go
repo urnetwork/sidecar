@@ -56,7 +56,7 @@ func testPayloadEnrollmentFor(t *testing.T, world *DirectoryAuthTestNetwork) *te
 	identity := &SidecarIdentity{NetworkId: network, SidecarId: member, IdentityPublicKey: state.IdentityKey(member)}
 	host := &Sidecar{
 		instance: instance, networkId: &network, ctx: t.Context(), done: make(chan struct{}),
-		settings: DefaultSidecarSettings(), log: NewNoopLogger(), identity: identity,
+		settings: testDefaultSettings(), log: NewNoopLogger(), identity: identity,
 	}
 	t.Cleanup(host.closeRecordPinSession)
 	tracker := host.storeTracker()

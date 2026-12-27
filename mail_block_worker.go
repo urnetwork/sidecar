@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The holder grants one device a ten-minute claim. A lost claim cannot
 // replace another device's result. An approved POST is an idempotent job,
@@ -140,10 +140,11 @@ func (self *MailClient) blockReply(ctx context.Context, record *mailBlockDecisio
 	}
 	for _, outcome := range outcomes {
 		switch outcome.Outcome {
-		case SmtpOutcomeSent:
+		case SmtpOutcomeSent, SmtpOutcomeUnconfirmed:
+			// an unconfirmed reply may have arrived, and is not sent twice
 			record.State = "sent"
 			return nil
-		case SmtpOutcomeRefused, SmtpOutcomeFailed, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused:
+		case SmtpOutcomeRefused, SmtpOutcomeFailed, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused, SmtpOutcomeCancelled:
 			record.fail("delivery")
 			return nil
 		}
@@ -200,10 +201,15 @@ func (self *MailClient) blockWork(ctx context.Context, book *mailBlockBook, reco
 	if err != nil {
 		return err
 	}
-	switch current.Card.Unsubscribe {
-	case "mailto":
+	if current.ruled() && !current.begun() {
+		// the rule may be off, or the list opened, since the rule decided on it
+		err = self.listRuleCovers(ctx, current)
+	}
+	switch {
+	case err != nil:
+	case current.Card.Unsubscribe == "mailto":
 		err = self.blockReply(ctx, current, now)
-	case "post":
+	case current.Card.Unsubscribe == "post":
 		if current.FirstAttempt != 0 && !now.Before(current.deadline()) || len(current.Refs) == 0 {
 			current.fail("timeout")
 			break
@@ -228,6 +234,9 @@ func (self *MailClient) blockWork(ctx context.Context, book *mailBlockBook, reco
 		self.log.Infof("[mail]an unsubscribe has not left yet: %s", mailBlockReason(err))
 		var pending *ApprovalPendingError
 		switch {
+		case errors.Is(err, errMailListRuleOver):
+			// nothing was sent, and nothing will be
+			current.State, current.NextTry = mailListRuleStopped, 0
 		case errors.As(err, &pending):
 			current.State = "approval"
 			current.next(now, self.settings.Vault.blockSettings().RetryInterval)
@@ -386,7 +395,8 @@ func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 	if err != nil || len(book.decisions) == 0 {
 		return wait
 	}
-	if err := self.publishMailBlocks(run.ctx, book); errors.Is(err, ErrDeviceSealNoReaderKey) {
+	// the person blocked these senders before: what their receivers read is this device's to keep
+	if err := self.publishMailBlocks(withStatementUpkeep(run.ctx), book); errors.Is(err, ErrDeviceSealNoReaderKey) {
 		// a receiver that is away for a week holds up no unsubscribe, nor its end
 		wait = cmp.Or(wait, self.settings.Vault.blockSettings().RetryInterval)
 	} else if err != nil {
@@ -414,6 +424,9 @@ func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 		}
 		if record.due(self.sidecarId, now) {
 			_ = self.blockWork(run.ctx, book, record, now)
+		}
+		if err := self.labelListRule(run.ctx, book, book.decisions[key]); err != nil && run.ctx.Err() == nil {
+			self.log.Warningf("[mail]a message a rule unsubscribed from has no label yet: %v", err)
 		}
 		next := book.decisions[key]
 		if next.State == "pending" || next.State == "queued" || next.State == "approval" {

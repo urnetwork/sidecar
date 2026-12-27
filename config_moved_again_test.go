@@ -523,7 +523,7 @@ func TestARemovalsPlansNameWhatWasMovedIn(t *testing.T) {
 	})
 	admin, _ := testServiceSettingsSidecar(t, world, "owner laptop", world.net.ownerMemberId)
 
-	plan, err := admin.PlanMemberRemoval(ctx, member)
+	plan, err := admin.PlanMemberRevokeWithKeys(ctx, member)
 	if err != nil {
 		t.Fatal(err)
 	}

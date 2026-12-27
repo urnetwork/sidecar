@@ -346,7 +346,7 @@ func (self *templatePullHost) send(ctx context.Context, method, path string, bod
 		return nil, errTemplateNoHost
 	}
 	env := &ServiceToolEnv{RunId: self.args.run, Tainted: func() bool { return true }, CountsTainted: true}
-	if err := self.component.admit(env, judgment.call, false); err != nil {
+	if _, err := self.component.hold(env, judgment.call, false); err != nil {
 		return nil, err
 	}
 	return &serviceWriteEffect{component: self.component, env: env, judgment: judgment, arguments: arguments}, nil

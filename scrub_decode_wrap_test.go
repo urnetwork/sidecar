@@ -115,7 +115,7 @@ func TestScrubWrapsAreTheLinesOfOneValue(t *testing.T) {
 		"one two three\nfour five six\n":               0,
 	} {
 		lines := 0
-		for _, wrap := range scrubWraps([]byte(text), scrubRuns([]byte(text), scrubIsBase64, 2, 16), scrubIsBase64, 2) {
+		for _, wrap := range scrubWraps([]byte(text), scrubLongRuns([]byte(text), scrubIsBase64, 2, 16), scrubIsBase64, 2) {
 			lines += len(wrap)
 		}
 		if lines != want {

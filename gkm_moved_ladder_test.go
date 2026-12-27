@@ -17,6 +17,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 func TestGkmMovedLadderRequiresDestinationOwnerAndExactSourceBytes(t *testing.T) {
@@ -71,6 +72,14 @@ func TestGkmMovedLadderRequiresDestinationOwnerAndExactSourceBytes(t *testing.T)
 	if err != nil || carried.Digest != move.Digest || form.GetGeneration() != 1 {
 		t.Fatalf("the destination owner's moved form: %v", err)
 	}
+	// a device that joined at a later base retains no state at the form's pin: the signer's right of today is asked
+	joined := &gkmPrunedView{GkmAuthView: destination.state(), before: view.Pin().GetVersion()}
+	if _, _, err := sidecar.GkmVerifyMovedGroupForm(joined, source.repoId, sign(owner)); err != nil {
+		t.Fatalf("the owner's moved form past what is retained: %v", err)
+	}
+	if _, _, err := sidecar.GkmVerifyMovedGroupForm(joined, source.repoId, sign(other)); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Fatalf("a moved form by another member's admin past what is retained: %v", err)
+	}
 	facts := &sidecar.GkmGroupFormFacts{GroupId: newGroup, PreviousGroupId: source.groupId, Generation: 1, Moved: carried}
 	if _, err := sidecar.GkmVerifyMovedGeneration(source.repoId, facts, 1, func(uint64) ([]byte, error) { return raw, nil }); err != nil {
 		t.Fatalf("the source-only signer's exact carried generation: %v", err)
@@ -84,6 +93,19 @@ func TestGkmMovedLadderRequiresDestinationOwnerAndExactSourceBytes(t *testing.T)
 	if _, err := sidecar.GkmVerifyMovedGeneration(source.repoId, facts, 1, func(uint64) ([]byte, error) { return otherBytes, nil }); !errors.Is(err, sidecar.ErrGkmAuthentication) {
 		t.Fatalf("a carried generation with different signed bytes: %v", err)
 	}
+}
+
+// A state that retains none at or before a position.
+type gkmPrunedView struct {
+	sidecar.GkmAuthView
+	before uint64
+}
+
+func (self *gkmPrunedView) At(pin *bridge.AuthPin) (sidecar.GkmAuthView, error) {
+	if pin.GetVersion() <= self.before {
+		return nil, sidecar.ErrGkmAuthNotRetained
+	}
+	return self.GkmAuthView.At(pin)
 }
 
 // An independent destination writer takes its first carried key over an authenticated LATE delivery and
@@ -118,6 +140,175 @@ func TestGkmMovedFirstWriterRotatesWithTheDriverOffline(t *testing.T) {
 	}
 }
 
+// A device that joins after a move, before anybody wrote to the repo, gets its keys from any writer that is there: the carried
+// generation covers no holder of this log, so the writer's next pass rotates past it, and the new device opens both.
+func TestGkmMovedKeysReachADeviceThatJoinsAfterTheMove(t *testing.T) {
+	destination := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	driver, writer := destination.flows[destination.a], destination.flows[destination.b]
+	writer.mls = nil
+	writer.restart()
+	destView := destination.stateFor()
+	repoId := destination.repoId
+	carried, _ := stageMovedGkmGroup(t, destination, destView, driver, false, writer)
+	driver.stateless = true
+	if err := writer.client.SyncRepo(destination.ctx, repoId); err != nil {
+		t.Fatalf("the writer's sync: %v", err)
+	}
+
+	joined := destination.flow(destination.admit("joined"))
+	joined.mls = nil
+	joined.restart()
+	destination.grant(false, joined.gkmWorldDevice)
+	destination.stateFor()
+	pending, _, err := writer.client.KeyDeliveryPending(destination.ctx, repoId)
+	if err != nil || !pending {
+		t.Fatalf("nothing is pending for the new device: %t %v", pending, err)
+	}
+	if err := writer.client.RunPending(destination.ctx, repoId); err != nil {
+		t.Fatalf("the writer's pass: %v", err)
+	}
+	if err := joined.client.SyncRepo(destination.ctx, repoId); err != nil {
+		t.Fatalf("the new device's sync: %v", err)
+	}
+	for generation := uint64(1); generation <= 2; generation += 1 {
+		key, err := joined.client.RepoKey(destination.ctx, repoId, generation)
+		if err != nil || key == nil || key.Generation() != generation {
+			t.Fatalf("the new device's key of generation %d: %v", generation, err)
+		}
+		if generation == 1 && !bytes.Equal(key.Commitment(), carried.key.Commitment()) {
+			t.Fatal("the new device opened another key than the one that was carried")
+		}
+	}
+	if len(joined.alarms) != 0 || len(writer.alarms) != 0 {
+		t.Fatalf("alarms: %v %v", joined.alarms, writer.alarms)
+	}
+}
+
+// Names what stageMovedGkmGroup carried in the destination's merge entry, as the move's device filed it, and appends it.
+func (self *gkmFlowWorld) enterMovedGkmGroup(driver *gkmFlowDevice, migrationId sidecar.Id) *sidecar.ConfigHostedMerge {
+	self.t.Helper()
+	signed, err := proto.MarshalOptions{Deterministic: true}.Marshal(self.store.repoForms[self.repoId][0])
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.merges = []sidecar.ConfigHostedMerge{{
+		SourceGenesisSha256: sha256.Sum256([]byte(gkmMovedSourceGenesis)), SidecarId: driver.id, MigrationId: migrationId, At: self.nextPosition(),
+		Repos: []sidecar.ConfigHostedMergeRepo{{RepoId: self.repoId, GroupFormSha256: sha256.Sum256(signed)}},
+	}}
+	self.stateFor()
+	return &self.merges[0]
+}
+
+// The keys that a device brought in outlive it: once it was removed and the log dropped every pin of its move, a writer that
+// was offline the whole time takes them, rotates past them, and gives them to a device that joins a year later (decision
+// 1439).
+func TestGkmMovedKeysOutliveTheDeviceThatBroughtThem(t *testing.T) {
+	destination := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	driver, writer := destination.flows[destination.a], destination.flows[destination.b]
+	writer.mls = nil
+	writer.restart()
+	destView := destination.stateFor()
+	repoId := destination.repoId
+	carried, migrationId := stageMovedGkmGroup(t, destination, destView, driver, false, writer)
+	destination.enterMovedGkmGroup(driver, migrationId)
+	driver.stateless = true
+	destination.revoke(driver.gkmWorldDevice)
+	destination.log.Retain(destination.stateFor().Pin().GetVersion())
+
+	writer.restart()
+	if key, err := writer.client.EnsureWritable(destination.ctx, repoId); err != nil || key == nil || key.Generation() != 2 {
+		t.Fatalf("the writer that was offline: %v %v", key, err)
+	}
+	joined := destination.flow(destination.admit("joined"))
+	joined.mls = nil
+	joined.restart()
+	destination.grant(false, joined.gkmWorldDevice)
+	destination.log.Retain(destination.stateFor().Pin().GetVersion())
+	// the pass that the hint about the new device starts: generation 2 stands since before it joined, so there is nothing to
+	// rotate, and the sync before the pending work hands it on
+	if pending, _, err := writer.client.KeyDeliveryPending(destination.ctx, repoId); err != nil || !pending {
+		t.Fatalf("nothing is pending for the new device: %t %v", pending, err)
+	}
+	if err := writer.client.SyncRepo(destination.ctx, repoId); err != nil {
+		t.Fatalf("the writer's sync: %v", err)
+	}
+	if err := writer.client.RunPending(destination.ctx, repoId); err != nil {
+		t.Fatalf("the writer's pending work: %v", err)
+	}
+	if err := joined.client.SyncRepo(destination.ctx, repoId); err != nil {
+		t.Fatalf("the new device's sync: %v", err)
+	}
+	for _, device := range []*gkmFlowDevice{writer, joined} {
+		for generation := uint64(1); generation <= 2; generation += 1 {
+			key, err := device.client.RepoKey(destination.ctx, repoId, generation)
+			if err != nil || key == nil || key.Generation() != generation || generation == 1 && !bytes.Equal(key.Commitment(), carried.key.Commitment()) {
+				t.Fatalf("%s's key of generation %d: %v", device.label, generation, err)
+			}
+		}
+		if len(device.alarms) != 0 {
+			t.Fatalf("%s's alarms: %v", device.label, device.alarms)
+		}
+	}
+}
+
+// A person who has nothing left but the 12 words opens what a device brought in that is gone since.
+func TestGkmMovedRecoveryOutlivesTheDeviceThatBroughtTheKeys(t *testing.T) {
+	world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	driver, writer, recovering := world.flows[world.a], world.flows[world.b], world.flows[world.x]
+	driver.recoveryKeyAt = func(state sidecar.GkmAuthView, memberId sidecar.Id) (*sidecar.GkmRecoveryKey, error) {
+		return world.recoveryKeys[memberId], nil
+	}
+	for _, device := range []*gkmFlowDevice{driver, writer, recovering} {
+		device.mls = nil
+		device.restart()
+	}
+	memberId := sidecar.NewId()
+	member := &bridge.MemberRow{MemberId: memberId.Bytes()}
+	world.members = append(world.members, member)
+	recovering.row.MemberId = memberId.Bytes()
+	binding, public := bindGkmMovedRecoveryMember(t, world, recovering, member, "the 12 words")
+	world.recoveryKeys[memberId] = public
+	destView := world.stateFor()
+	source := newGkmMovedSource(t, world)
+	source.admitAlso(driver.gkmWorldDevice)
+	carried, migrationId := stageMovedGkmGroupFrom(t, source, world, destView, driver, true, driver, writer)
+	if err := driver.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatalf("the driver takes its carried generation: %v", err)
+	}
+	if result, err := driver.client.RecoveryWrapMigration(world.ctx, world.repoId, memberId); err != nil || result != sidecar.GkmMigrationDelivered {
+		t.Fatalf("the moved recovery wrap: %v %v", result, err)
+	}
+	entry := world.enterMovedGkmGroup(driver, migrationId)
+	world.revoke(driver.gkmWorldDevice)
+	world.log.Retain(world.stateFor().Pin().GetVersion())
+	recover := func() error {
+		recovering.secrets = newGkmFakeSecrets()
+		recovering.restart()
+		args := &sidecar.GkmRecoverArgs{Binding: binding, ConfigRepoId: world.repoId, Anchor: func(ctx context.Context, key *sidecar.EvsRepoKey) error {
+			if key.Generation() != 1 || !bytes.Equal(key.Commitment(), carried.key.Commitment()) {
+				t.Errorf("recovery opened generation %d", key.Generation())
+			}
+			return nil
+		}}
+		if err := recovering.client.AnchorRecovery(world.ctx, args); err != nil {
+			return err
+		}
+		progress, err := recovering.client.RunRecovery(world.ctx, args)
+		if err == nil && (len(progress) != 1 || progress[0].Generation != 1) {
+			t.Errorf("recovery's progress: %+v", progress)
+		}
+		return err
+	}
+	if err := recover(); err != nil {
+		t.Fatalf("recovery after the device is gone: %v", err)
+	}
+	entry.Repos = nil
+	world.log.Retain(world.stateFor().Pin().GetVersion())
+	if err := recover(); err == nil {
+		t.Fatal("recovery took keys that no entry names")
+	}
+}
+
 func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 	world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	driver, writer, recovering := world.flows[world.a], world.flows[world.b], world.flows[world.x]
@@ -143,7 +334,9 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 	binding, public := bindGkmMovedRecoveryMember(t, world, recovering, member, "before rotation")
 	world.recoveryKeys[memberId] = public
 	destView := world.stateFor()
-	carried, _ := stageMovedGkmGroup(t, world, destView, driver, true, driver, writer)
+	source := newGkmMovedSource(t, world)
+	source.admitAlso(driver.gkmWorldDevice)
+	carried, _ := stageMovedGkmGroupFrom(t, source, world, destView, driver, true, driver, writer)
 	if err := driver.client.SyncRepo(world.ctx, world.repoId); err != nil {
 		t.Fatalf("the driver takes its carried generation: %v", err)
 	}
@@ -158,7 +351,10 @@ func TestGkmMovedRecoveryOpensAcrossTheFirstRotationAndRebind(t *testing.T) {
 		t.Helper()
 		recovering.secrets = newGkmFakeSecrets()
 		recovering.restart()
+		recovering.sourceAuth = nil
 		if pinned != nil {
+			// it was in the source's log too, and holds a key of the ladder that the driver carried from there
+			recovering.sourceAuth = func([]byte) sidecar.GkmAuthView { return source.log.Tip() }
 			if err := recovering.client.TestHoldGeneration(world.repoId, world.groupId, pinned.generation, pinned.key); err != nil {
 				t.Fatal(err)
 			}
@@ -349,10 +545,24 @@ func bindGkmMovedRecoveryMember(t *testing.T, world *gkmFlowWorld, device *gkmFl
 // Installs a cross-log carry from a signer and auth pin unknown to the destination.
 func stageMovedGkmGroup(t *testing.T, destination *gkmFlowWorld, destView sidecar.GkmAuthView, driver *gkmFlowDevice, destinationNamed bool, recipients ...*gkmFlowDevice) (*gkmWorldGeneration, sidecar.Id) {
 	t.Helper()
-	repoId, groupId := destination.repoId, destination.groupId
+	return stageMovedGkmGroupFrom(t, newGkmMovedSource(t, destination), destination, destView, driver, destinationNamed, recipients...)
+}
 
+// A world of another log that holds destination's repo, at no state yet.
+func newGkmMovedSource(t *testing.T, destination *gkmFlowWorld) *gkmWorld {
+	t.Helper()
 	source := newGkmWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
-	source.repoId, source.repo.RepoId = repoId, repoId.Bytes()
+	source.log = sidecartest.NewFakeGkmAuthLogOf(gkmMovedSourceGenesis)
+	source.repoId, source.repo.RepoId = destination.repoId, destination.repoId.Bytes()
+	return source
+}
+
+const gkmMovedSourceGenesis = "first writer's source Genesis"
+
+// stageMovedGkmGroup from a source the test made.
+func stageMovedGkmGroupFrom(t *testing.T, source *gkmWorld, destination *gkmFlowWorld, destView sidecar.GkmAuthView, driver *gkmFlowDevice, destinationNamed bool, recipients ...*gkmFlowDevice) (*gkmWorldGeneration, sidecar.Id) {
+	t.Helper()
+	repoId, groupId := destination.repoId, destination.groupId
 	previousGroupId := source.groupId
 	if destinationNamed {
 		// The source can itself have carried earlier groups. Give one earlier source generation the destination id.
@@ -377,7 +587,7 @@ func stageMovedGkmGroup(t *testing.T, destination *gkmFlowWorld, destView sideca
 		t.Fatal(err)
 	}
 	move := &sidecar.GkmMovedLadder{
-		MigrationId: sidecar.NewId(), SourceGenesis: sha256.Sum256([]byte("first writer's source Genesis")),
+		MigrationId: sidecar.NewId(), SourceGenesis: sha256.Sum256([]byte(gkmMovedSourceGenesis)),
 		Digest: fold.Digest(), Cause: sidecar.GkmCauseRemove,
 	}
 	body, err := proto.Marshal(&protocol.GroupForm{

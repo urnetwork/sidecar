@@ -32,7 +32,8 @@
 //     it, never from a negative balance. So storage alone spends the balance to nothing before it draws the reserve
 //     down: a remainder too small for one hour, kept back, would leave the account unsuspended (§9.9: a balance above
 //     zero) while the reserve ran out, and the 30 days would then start with nothing to pay them. An hour is charged
-//     no more than the suspended store still holds (compute_storage.go).
+//     no more than the suspended store still holds, and a store that stays longer than the 30 days is charged no
+//     further (compute_storage.go); the sample goes on naming it, so what its reserve still holds stays set aside.
 //   - A chargeback's suspension (§9.11): where the balance, the reserve left out, is below zero, the reserve, taken
 //     last, is cut by what the balance lacks; the cut is gone, neither drawn nor returned.
 //   - One a network (Q-TIER-32): a Team's whichever member's device adds the bytes, on its shared balance.

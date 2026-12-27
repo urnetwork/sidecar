@@ -89,8 +89,14 @@ type ListenersSettings struct {
 	// The least time between two writes of a device's list: 1 min. A hide is written at once whatever it says.
 	// Positive.
 	PublishMinInterval time.Duration
-	// How often an unchanged list is written again: 6 h. Positive.
+	// How often an unchanged list is written again: 6 h. While the repo keeps every version (§19.11's format2 gate
+	// closed) it is only looked at then, and written where the repo holds another or none. Positive.
 	PublishRefreshInterval time.Duration
+	// While the repo keeps every version, the changed lists of 24 hours after which the least time between two is
+	// PublishKeptInterval: 20 and 90 min, proposed. A write stores 6 to 7 KB, most of it its signature, so a device whose
+	// ports change all day writes about 620 times a month and stays under 5 MB. Positive.
+	PublishKeptDayCount int
+	PublishKeptInterval time.Duration
 	// The longest one write of a device's file may take before it counts as failed, which the schedule retries: 2 min,
 	// proposed: the design names none. Positive.
 	PublishWriteTimeout time.Duration
@@ -128,6 +134,12 @@ type ListenersSettings struct {
 	// 15 s, proposed, §6.6's default call timeout, within which a host's dump at once and its build answer. Positive, and
 	// within §6.6's call cap, MaxCallTimeout (55 s), past which a call is refused.
 	AskTimeout time.Duration
+	// Asking a device whose list is past half of OfflineAge whether it is there (listeners_ask.go's seen row): the least
+	// time between two asks of one device, 5 min; the most devices one List asks, 64, the newest lists first; and the
+	// longest a list with no view open waits for the answers, 5 s. Proposed. Positive.
+	SeenAskInterval time.Duration
+	SeenAskMaxCount int
+	SeenAskWait     time.Duration
 	// The longest a live ask waits first for the lists the network's store holds, which tell a list written before the
 	// answer from a later one of the same minute: 2 s, proposed. Past it, or with the store out of reach, the ask goes on
 	// with those the viewer has taken. Positive.
@@ -188,6 +200,8 @@ func DefaultListenersSettings() *ListenersSettings {
 		PublishDelay:                  10 * time.Second,
 		PublishMinInterval:            1 * time.Minute,
 		PublishRefreshInterval:        6 * time.Hour,
+		PublishKeptDayCount:           20,
+		PublishKeptInterval:           90 * time.Minute,
 		PublishWriteTimeout:           2 * time.Minute,
 		AcknowledgmentRecheckInterval: 15 * time.Second,
 		AcknowledgmentReadTimeout:     30 * time.Second,
@@ -200,6 +214,9 @@ func DefaultListenersSettings() *ListenersSettings {
 		ViewReadTimeout:      1 * time.Minute,
 		ViewSubnetMaxCount:   512,
 		AskTimeout:           15 * time.Second,
+		SeenAskInterval:      5 * time.Minute,
+		SeenAskMaxCount:      64,
+		SeenAskWait:          5 * time.Second,
 		AskStoredReadTimeout: 2 * time.Second,
 		MapTimeout:           11 * time.Minute,
 		DaemonWatchWait:      25 * time.Second,
@@ -228,6 +245,7 @@ func (self *ListenersSettings) validate() error {
 		{name: "PublishDelay", value: self.PublishDelay},
 		{name: "PublishMinInterval", value: self.PublishMinInterval},
 		{name: "PublishRefreshInterval", value: self.PublishRefreshInterval},
+		{name: "PublishKeptInterval", value: self.PublishKeptInterval},
 		{name: "PublishWriteTimeout", value: self.PublishWriteTimeout},
 		{name: "AcknowledgmentRecheckInterval", value: self.AcknowledgmentRecheckInterval},
 		{name: "AcknowledgmentReadTimeout", value: self.AcknowledgmentReadTimeout},
@@ -238,6 +256,8 @@ func (self *ListenersSettings) validate() error {
 		{name: "ViewLeaseWait", value: self.ViewLeaseWait},
 		{name: "ViewReadTimeout", value: self.ViewReadTimeout},
 		{name: "AskTimeout", value: self.AskTimeout},
+		{name: "SeenAskInterval", value: self.SeenAskInterval},
+		{name: "SeenAskWait", value: self.SeenAskWait},
 		{name: "AskStoredReadTimeout", value: self.AskStoredReadTimeout},
 		{name: "MapTimeout", value: self.MapTimeout},
 		{name: "DaemonWatchWait", value: self.DaemonWatchWait},
@@ -261,6 +281,8 @@ func (self *ListenersSettings) validate() error {
 		{name: "FieldMaxByteCount", value: self.FieldMaxByteCount},
 		{name: "FileMaxByteCount", value: self.FileMaxByteCount},
 		{name: "LabelMaxCount", value: self.LabelMaxCount},
+		{name: "PublishKeptDayCount", value: self.PublishKeptDayCount},
+		{name: "SeenAskMaxCount", value: self.SeenAskMaxCount},
 		{name: "ModelTokenMaxCharCount", value: self.ModelTokenMaxCharCount},
 		{name: "ModelDescriptionMaxByteCount", value: self.ModelDescriptionMaxByteCount},
 		{name: "RulePlanMaxCount", value: self.RulePlanMaxCount},

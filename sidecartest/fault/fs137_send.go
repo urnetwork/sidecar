@@ -18,7 +18,8 @@
 //     is". The network's own members' sends to it are deposits, the deposit case's (TestFs137Deposit).
 //   - The edge is SMTP's stub on T2 and the receiver's mail checks run on the world's resolver, which knows nothing of
 //     the sender's domain: the message is deposited as unauthenticated mail, which is what FS-137 asks of it. T3's
-//     TestFs137SendOnT3 is server's sidecart3's, which hands the case the T3 Net's clock and Redis.
+//     TestFs137SendOnT3 and TestFs137DepositOnT3 are server's sidecart3's, which hands the cases the T3 Net's clock and
+//     Redis.
 
 package fault
 

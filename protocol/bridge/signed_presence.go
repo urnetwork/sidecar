@@ -5,7 +5,7 @@
 // device's identity key signs it, a double signature, and the presence key countersigns it beside that signature, never
 // alone (D-MCP-43; owner decision 821's answer 2).
 //
-// §16.6's webauthn-es256 profile lives here too, because protocol/bridge imports nothing upward: the MCP area extends
+// §16.6's two WebAuthn profiles live here too, because protocol/bridge imports nothing upward: the MCP area extends
 // this file's table rather than supplying a function. The table is values, so a release changes it and nothing
 // registers into it.
 //
@@ -20,14 +20,16 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math/bits"
 	"slices"
+	"strings"
 )
 
-// §16.6's webauthn-es256 profile. The authenticator data is the rp id's SHA-256, a flags byte, then a 4-byte counter
-// (WebAuthn §6.1).
+// §16.6's webauthn-es256 and webauthn-rs256, which differ in the key and its signature alone. The authenticator data is
+// the rp id's SHA-256, a flags byte, then a 4-byte counter (WebAuthn §6.1).
 const (
 	webAuthnRpId                          = "ur.io"
 	webAuthnClientDataTypeGet             = "webauthn.get"
@@ -38,21 +40,91 @@ const (
 	webAuthnAuthenticatorDataMinSize      = sha256.Size + 1 + 4
 )
 
-// §16.6's "profile's per-platform list" (QD-073): the client data's origin of every webauthn-es256 assertion, a
+// One certificate that signs released builds of the Android app.
+type androidReleaseCertificate struct {
+	// Where a build signed by it ships.
+	channel string
+	// The certificate's SHA-256, as apksigner and assetlinks.json print it.
+	sha256 string
+}
+
+// ANDROID'S RELEASE CERTIFICATES, the one place they are named (QD-073, answered 2026-12-23). Each signs builds people install, so each is an origin a presence key's assertion may come from. All five are in the assetlinks.json
+// that ur.io publishes, which a passkey for ur.io needs too; the GitHub and Solana ones were read from the published APKs
+// of 2026.12.22 as well.
+//
+// The published assetlinks.json lists more than these: three that sign no published APK, which count as debug keys.
+// Those stay out, as does Play's upload key, since Google signs again before the store serves a build. An entry lets
+// any app signed by that certificate answer for a presence key, so a retired certificate is taken out again.
+//
+// Ethos (2F:D8:AF:11:..., in the test's list) has shipped no build since 2026-09-04: add it when that build ships again.
+//
+// Every verifier (api, evs, gkm and the devices) reads the table it was built with, so a new entry reaches them before
+// the app that needs it.
+var androidReleaseCertificates = []androidReleaseCertificate{
+	{
+		channel: "Google Play, the key Google signs with",
+		sha256:  "4B:B1:1E:A6:5A:B6:A6:84:D4:F0:F7:6B:A2:85:26:69:65:D6:36:2B:62:33:F8:58:A4:63:F9:03:EB:4E:B1:7C",
+	},
+	{
+		channel: "Google Play, upgraded key, RSA",
+		sha256:  "14:40:32:06:53:BE:D2:EE:65:A4:8D:84:A5:58:FA:78:DE:65:C1:12:DA:F0:BC:E8:4D:3D:75:00:1A:32:27:F9",
+	},
+	{
+		channel: "Google Play, upgraded key, ML-DSA",
+		sha256:  "12:8F:C9:CF:48:CF:C3:38:25:5D:B7:0A:5F:8E:0D:75:99:44:DC:14:F1:77:51:24:8E:86:94:28:4A:5E:56:8B",
+	},
+	{
+		channel: "GitHub and F-Droid",
+		sha256:  "77:78:38:77:01:94:47:C1:F1:6C:EA:6F:AF:D8:27:46:DF:57:F4:F4:82:30:4E:08:0F:9C:C6:08:CF:B2:E0:97",
+	},
+	{
+		channel: "Solana dApp Store",
+		sha256:  "BD:F9:03:A2:71:80:2A:E8:50:14:03:C5:AA:E2:0E:D4:A9:77:39:F7:AF:B9:A4:AD:76:56:53:25:DC:A5:14:2A",
+	},
+}
+
+const (
+	// What iOS and macOS passkeys, Windows Hello through the platform WebAuthn API and a FIDO key over CTAP2, whose
+	// client data ur writes, report.
+	webAuthnWebOrigin = "https://ur.io"
+	// What a browser reports for ur.io's key origin, whose own document asks beside the words of what is approved
+	// (owner decision 1437). It isn't in webAuthnOrigins: what may be asked for there says so (asKeyOrigin), a
+	// countersignature and a browser's new key, and for a browser nothing else counts (the KeyOrigin checks here).
+	webAuthnKeyOrigin = "https://sidecar.ur.io"
+	// What Android reports before the unpadded base64url SHA-256 of the app's current signing certificate.
+	webAuthnAndroidOriginPrefix = "android:apk-key-hash:"
+)
+
+// §16.6's "profile's per-platform list" (QD-073): the client data's origin of every WebAuthn assertion, a
 // KeyRegister's own proof or a countersignature, equals one of these byte for byte, with no subdomain, prefix or
-// wildcard. https://ur.io is what iOS and macOS passkeys, Windows Hello through the platform WebAuthn API and a FIDO key
-// over CTAP2, whose client data ur writes, report. Android's entry is android:apk-key-hash: and the unpadded base64url
-// SHA-256 of the one certificate that signs released builds, which the owner supplies and which lands with M8's Android
-// host. Until then every Android passkey is refused, and a debug-signed build always is, since the origin is what tells
-// it from a release.
+// wildcard, and no page of another origin was above the one that asked. A countersignature may also come from
+// webAuthnKeyOrigin. A debug-signed Android build is always refused, since the origin is what tells it from a release.
 //
 // A release changes these values, so tests verify against testdata/signed/origins.json's fixture origins instead.
-var webAuthnOrigins = [...]string{"https://ur.io"}
+var webAuthnOrigins = webAuthnOriginsOf(androidReleaseCertificates)
+
+// The web's origin, then each certificate's. A fingerprint that is no SHA-256 adds none, so a typing error refuses.
+func webAuthnOriginsOf(certificates []androidReleaseCertificate) []string {
+	origins := []string{webAuthnWebOrigin}
+	for _, certificate := range certificates {
+		hash, err := hex.DecodeString(strings.ReplaceAll(certificate.sha256, ":", ""))
+		if err != nil || len(hash) != sha256.Size {
+			continue
+		}
+		origins = append(origins, webAuthnAndroidOriginPrefix+base64.RawURLEncoding.EncodeToString(hash))
+	}
+	return origins
+}
 
 // A native host must recognize the current release origin before asking
 // for a new credential. The complete verifier checks the returned bytes.
 func WebAuthnOriginAllowed(origin string) bool {
-	return slices.Contains(webAuthnOrigins[:], origin)
+	return slices.Contains(webAuthnOrigins, origin)
+}
+
+// Android's part of the table, for the app's own check of the build it runs in.
+func WebAuthnAndroidOrigins() []string {
+	return slices.Clone(webAuthnOrigins[1:])
 }
 
 // §7.9's act: m is 1 to 65,535, so its deepest leaf has 16 hashes to the root.
@@ -116,11 +188,30 @@ func PresenceActPath(statementDigests [][sha256.Size]byte, actIndex uint32) ([][
 // row, or one registered to the approver, for a presence decision (§16.6's spend check, D-MCP-43); and decides that a
 // countersignature is required at all, ignoring it where neither asks for one (TEAM-M2-06).
 //
-// A presence key is P-256, so SignedKeyAlgDouble refuses. For SignedKeyAlgEcdsaP256 the user verification is the
-// access control the key was created with, which no verifier can see (§16.6). For SignedKeyAlgWebAuthnEs256 the rp id
+// A presence key is no double key, so SignedKeyAlgDouble refuses. For SignedKeyAlgEcdsaP256 the user verification is
+// the access control the key was created with, which no verifier can see (§16.6). For the WebAuthn profiles the rp id
 // hash, client data type and origin come from this file's table.
 func VerifyPresenceCountersign(signed *Signed, purpose string, keyAlg SignedKeyAlg, publicKey []byte) error {
-	return verifyPresenceCountersign(signed, purpose, keyAlg, publicKey, webAuthnOrigins[:])
+	return verifyPresenceCountersign(signed, purpose, keyAlg, publicKey, webAuthnOrigins)
+}
+
+// VerifyPresenceCountersign for a passkey that ur.io's key origin asked for itself, and nobody else (asKeyOrigin). A
+// script on ur.io's page can have the person touch their passkey for a challenge of its own, under words of its own;
+// what comes of it names ur.io's origin, or the frame's under another page, and is refused here. A platform key's
+// countersignature names no origin and is refused too.
+func VerifyKeyOriginCountersign(signed *Signed, purpose string, keyAlg SignedKeyAlg, publicKey []byte) error {
+	if err := checkKeyOriginAlg(keyAlg); err != nil {
+		return err
+	}
+	return verifyPresenceCountersignFrom(signed, purpose, keyAlg, publicKey, (*webAuthnClientData).asKeyOrigin)
+}
+
+// Whether a key of keyAlg says in what it signs where it was asked.
+func checkKeyOriginAlg(keyAlg SignedKeyAlg) error {
+	if keyAlg != SignedKeyAlgWebAuthnEs256 && keyAlg != SignedKeyAlgWebAuthnRs256 {
+		return fmt.Errorf("%w: algorithm %d is no passkey's", ErrSignedKey, int(keyAlg))
+	}
+	return nil
 }
 
 // VerifyPresenceCountersign's checks with origins in place of webAuthnOrigins. Only tests pass another list, the
@@ -131,6 +222,19 @@ func verifyPresenceCountersign(
 	keyAlg SignedKeyAlg,
 	publicKey []byte,
 	origins []string,
+) error {
+	return verifyPresenceCountersignFrom(signed, purpose, keyAlg, publicKey, func(clientData *webAuthnClientData) bool {
+		return clientData.asTopDocument(origins) || clientData.asKeyOrigin()
+	})
+}
+
+// The checks of a countersignature that was asked for where allowed takes.
+func verifyPresenceCountersignFrom(
+	signed *Signed,
+	purpose string,
+	keyAlg SignedKeyAlg,
+	publicKey []byte,
+	allowed func(clientData *webAuthnClientData) bool,
 ) error {
 	if signed == nil {
 		return ErrSignedMissing
@@ -174,21 +278,43 @@ func verifyPresenceCountersign(
 		digest := sha256.Sum256(countersignedBytes)
 		return verifyP256Signature(publicKey, digest[:], evidence.GetSignature())
 
-	case SignedKeyAlgWebAuthnEs256:
-		if err := checkWebAuthnAssertion(evidence, countersignedBytes, origins); err != nil {
+	case SignedKeyAlgWebAuthnEs256, SignedKeyAlgWebAuthnRs256:
+		if err := checkWebAuthnAssertion(evidence, countersignedBytes, allowed); err != nil {
 			return err
 		}
-		return verifyWebAuthnSignature(evidence, evidence.GetSignature(), publicKey)
+		return verifyWebAuthnSignature(evidence, evidence.GetSignature(), keyAlg, publicKey)
 
 	default:
 		return fmt.Errorf("%w: algorithm %d is no presence key's", ErrSignedKey, int(keyAlg))
 	}
 }
 
-// §16.6's webauthn-es256 checks that come before the signature, over message, a statement's signed bytes or an act's
+// The fields of an assertion's client data that are checked. crossOrigin says that a page of another origin was above
+// the document that asked, and topOrigin which one, where the browser says it.
+type webAuthnClientData struct {
+	Type        string `json:"type"`
+	Challenge   string `json:"challenge"`
+	Origin      string `json:"origin"`
+	CrossOrigin bool   `json:"crossOrigin"`
+	TopOrigin   string `json:"topOrigin"`
+}
+
+// An app or a page of one of origins, with no page of another origin above it.
+func (self *webAuthnClientData) asTopDocument(origins []string) bool {
+	return slices.Contains(origins, self.Origin) && !self.CrossOrigin && self.TopOrigin == ""
+}
+
+// ur.io's key origin, in ur.io's page or in a window of its own (owner decision 1437). Safari names no topOrigin: there
+// the key origin's own policy, which lets ur.io alone frame it, is what stands.
+func (self *webAuthnClientData) asKeyOrigin() bool {
+	return self.Origin == webAuthnKeyOrigin &&
+		(self.TopOrigin == "" || self.CrossOrigin && self.TopOrigin == webAuthnWebOrigin)
+}
+
+// §16.6's WebAuthn checks that come before the signature, over message, a statement's signed bytes or an act's
 // countersigned bytes: the rp id hash, UP and UV, the client data's type, a challenge that is message's SHA-256, and an
-// origin equal to one of origins. Both checks call this, so neither can leave the origin to its caller.
-func checkWebAuthnAssertion(evidence *WebAuthnEvidence, message []byte, origins []string) error {
+// origin that allowed takes. Both checks call this, so neither can leave the origin to its caller.
+func checkWebAuthnAssertion(evidence *WebAuthnEvidence, message []byte, allowed func(clientData *webAuthnClientData) bool) error {
 	authenticatorData := evidence.GetAuthenticatorData()
 	if len(authenticatorData) < webAuthnAuthenticatorDataMinSize {
 		return fmt.Errorf("%w: authenticator data of %d bytes", ErrSignedEvidence, len(authenticatorData))
@@ -202,12 +328,8 @@ func checkWebAuthnAssertion(evidence *WebAuthnEvidence, message []byte, origins 
 		return fmt.Errorf("%w: UP or UV unset", ErrSignedEvidence)
 	}
 
-	var clientData struct {
-		Type      string `json:"type"`
-		Challenge string `json:"challenge"`
-		Origin    string `json:"origin"`
-	}
-	if err := json.Unmarshal(evidence.GetClientDataJson(), &clientData); err != nil {
+	clientData := &webAuthnClientData{}
+	if err := json.Unmarshal(evidence.GetClientDataJson(), clientData); err != nil {
 		return fmt.Errorf("%w: client data: %w", ErrSignedEvidence, err)
 	}
 	if clientData.Type != webAuthnClientDataTypeGet {
@@ -217,18 +339,71 @@ func checkWebAuthnAssertion(evidence *WebAuthnEvidence, message []byte, origins 
 	if clientData.Challenge != base64.RawURLEncoding.EncodeToString(challenge[:]) {
 		return fmt.Errorf("%w: challenge", ErrSignedEvidence)
 	}
-	if !slices.Contains(origins, clientData.Origin) {
-		return fmt.Errorf("%w: origin %q", ErrSignedEvidence, clientData.Origin)
+	if !allowed(clientData) {
+		return fmt.Errorf("%w: origin %q, cross-origin %t, top origin %q",
+			ErrSignedEvidence, clientData.Origin, clientData.CrossOrigin, clientData.TopOrigin)
 	}
 	return nil
 }
 
-// §16.6's check of the client data a webauthn-es256 key's create ceremony answers on the host that asked: its type is
+// What a passkey signs so that the key origin's own sheet shows a person their secret in this browser (§18.8):
+// "urnetwork-sidecar-v1/key-origin-unlock" || 0x00 || nonce, the nonce being the asking Worker's and used once. No purpose,
+// no act and no statement begins this way, so the answer approves nothing anywhere.
+func KeyOriginUnlockBytes(nonce [sha256.Size]byte) []byte {
+	unlockBytes := make([]byte, 0, len(signedBytesPrefix)+len(keyOriginUnlockPurpose)+1+len(nonce))
+	unlockBytes = append(unlockBytes, signedBytesPrefix...)
+	unlockBytes = append(unlockBytes, keyOriginUnlockPurpose...)
+	unlockBytes = append(unlockBytes, 0x00)
+	return append(unlockBytes, nonce[:]...)
+}
+
+// Checks evidence as the answer of the presence key with publicKey over KeyOriginUnlockBytes of nonce: a countersignature's
+// checks, but from the key origin's own document alone (asKeyOrigin). ur.io's page runs its passkeys at its own origin, so
+// nothing it can ask the person for is one.
+func VerifyKeyOriginUnlock(evidence *WebAuthnEvidence, nonce [sha256.Size]byte, keyAlg SignedKeyAlg, publicKey []byte) error {
+	if err := checkKeyOriginAlg(keyAlg); err != nil {
+		return err
+	}
+	if err := checkWebAuthnAssertion(evidence, KeyOriginUnlockBytes(nonce), (*webAuthnClientData).asKeyOrigin); err != nil {
+		return err
+	}
+	return verifyWebAuthnSignature(evidence, evidence.GetSignature(), keyAlg, publicKey)
+}
+
+// §16.6's check of the client data a WebAuthn key's create ceremony answers on the host that asked: its type is
 // webauthn.create, and its origin equals one of this file's table, as an assertion's does. The challenge is the
 // caller's to compare, which alone knows what it asked. The root calls this for an app's and a browser's new key, so
 // the origin table stays here, with one reader. None of it goes into the KeyRegister (owner decision 608).
 func CheckWebAuthnRegistrationClientData(clientDataJson []byte) error {
-	return checkWebAuthnRegistrationClientData(clientDataJson, webAuthnOrigins[:])
+	return checkWebAuthnRegistrationClientData(clientDataJson, webAuthnOrigins)
+}
+
+// The same check of a passkey that ur.io's key origin made itself, and nobody else (asKeyOrigin). Nothing signs these
+// bytes, so they say where a browser that is honest made the key; what holds a script off is that the page Worker takes
+// them from the key origin's document alone.
+func CheckKeyOriginRegistrationClientData(clientDataJson []byte) error {
+	return checkKeyOriginClientData(clientDataJson, webAuthnClientDataTypeCreate)
+}
+
+// Where the key origin asked for an assertion, of the client data alone: what the page Worker looks at before it takes an
+// answer. The signature over it is the verifiers' above.
+func CheckKeyOriginAssertionClientData(clientDataJson []byte) error {
+	return checkKeyOriginClientData(clientDataJson, webAuthnClientDataTypeGet)
+}
+
+func checkKeyOriginClientData(clientDataJson []byte, clientDataType string) error {
+	clientData := &webAuthnClientData{}
+	if err := json.Unmarshal(clientDataJson, clientData); err != nil {
+		return fmt.Errorf("%w: client data: %w", ErrSignedEvidence, err)
+	}
+	if clientData.Type != clientDataType {
+		return fmt.Errorf("%w: client data type", ErrSignedEvidence)
+	}
+	if !clientData.asKeyOrigin() {
+		return fmt.Errorf("%w: origin %q, cross-origin %t, top origin %q",
+			ErrSignedEvidence, clientData.Origin, clientData.CrossOrigin, clientData.TopOrigin)
+	}
+	return nil
 }
 
 // CheckWebAuthnRegistrationClientData's checks with origins in place of webAuthnOrigins. Only tests pass another list,
@@ -250,13 +425,17 @@ func checkWebAuthnRegistrationClientData(clientDataJson []byte, origins []string
 	return nil
 }
 
-// Checks §16.6's DER ECDSA P-256 signature over authenticatorData || SHA-256(clientDataJSON), which is Signed.signature
-// for a webauthn-es256 signer and the evidence's own for a countersignature.
-func verifyWebAuthnSignature(evidence *WebAuthnEvidence, signature []byte, publicKey []byte) error {
+// Checks a WebAuthn key's signature over authenticatorData || SHA-256(clientDataJSON), which is Signed.signature for a
+// signer and the evidence's own for a countersignature: DER ECDSA P-256 for webauthn-es256, RSASSA-PKCS1-v1_5 with
+// SHA-256 for webauthn-rs256.
+func verifyWebAuthnSignature(evidence *WebAuthnEvidence, signature []byte, keyAlg SignedKeyAlg, publicKey []byte) error {
 	clientDataHash := sha256.Sum256(evidence.GetClientDataJson())
 	digest := sha256.New()
 	digest.Write(evidence.GetAuthenticatorData())
 	digest.Write(clientDataHash[:])
+	if keyAlg == SignedKeyAlgWebAuthnRs256 {
+		return verifyRsaSignature(publicKey, digest.Sum(nil), signature)
+	}
 	return verifyP256Signature(publicKey, digest.Sum(nil), signature)
 }
 

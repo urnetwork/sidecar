@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // BudgetLedger (DESIGN-COMPUTE §16.4; D-CACL-6, IC-6, IC-11; CACL-M12-05): the daemon's own tallies of the budgets it can
 // see, its agents', its grants' and its runs' and its own calls', by budget and UTC day, UTC month or run, from each
@@ -20,11 +20,20 @@
 // so the check sees what this device was charged and no more. A run's budget is the device's alone, and the Harness
 // holds and settles each of its priced calls against the run's tally and its capped ancestors' (harness_run_budget.go).
 //
-// The ledger is one file in the sidecar's network store, rewritten whole at each change (SidecarStore's commit swaps
-// it in at once), its tallies pruned past BudgetSettings.LedgerRetention. A hold older than that is a call's whose daemon
-// ended before it settled: it is settled at its worst case, as a charge no one learned, so holds left by crashes never
-// fill the ledger and refuse every priced call for good. Safe for concurrent use. Device legs only, and
-// not plain js, where compute_balance's view (compute_tools.go) is not built.
+// The ledger is one document in the sidecar's network store (state_document.go): its file, and beside it, in a store with
+// a log, the holds and settlements since, so each appends the rows it changes and not the whole (DESIGN-COMPUTE §53.2).
+// Its tallies are pruned past BudgetSettings.LedgerRetention. A hold older than that is a call's whose daemon ended
+// before it settled: it is settled at its worst case, as a charge no one learned, so holds left by crashes never fill the
+// ledger and refuse every priced call for good. A hold or settlement counts in memory from its append on,
+// for the next check to see, and its caller hears of it once it is durable, by a sync that others' share; one a failed
+// sync took back is read out of memory again. The private formats past the first (budget_ledger_run_reservation.go)
+// write their one file whole.
+//
+// In a browser the file is in the person's own database, which only the tab that holds their Web Lock opens (DESIGN
+// §18.8), and a write there answers once it is on the disk: so every tab spends from this one ledger, and a hold taken
+// before a payment is still counted after the tab was killed.
+//
+// Safe for concurrent use.
 
 package sidecar
 
@@ -35,6 +44,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -107,6 +117,62 @@ type budgetLedgerState struct {
 	runBudget *budgetLedgerRunState
 }
 
+// What one hold or settlement changes: rows set, and rows taken out by their keys.
+type budgetLedgerChange struct {
+	Tallies        []*budgetLedgerTally `json:"tallies,omitempty"`
+	RemovedTallies []string             `json:"removed_tallies,omitempty"`
+	Holds          []*budgetLedgerHold  `json:"holds,omitempty"`
+	RemovedHolds   []string             `json:"removed_holds,omitempty"`
+}
+
+// What takes the ledger from held to state.
+func budgetLedgerChangeOf(held *budgetLedgerState, state *budgetLedgerState) *budgetLedgerChange {
+	change := &budgetLedgerChange{}
+	keyTallies := map[string]*budgetLedgerTally{}
+	for _, tally := range held.Tallies {
+		keyTallies[budgetLedgerTallyKey(tally.Budget, tally.Window)] = tally
+	}
+	for _, tally := range state.Tallies {
+		key := budgetLedgerTallyKey(tally.Budget, tally.Window)
+		if before := keyTallies[key]; before == nil || *before != *tally {
+			change.Tallies = append(change.Tallies, tally)
+		}
+		delete(keyTallies, key)
+	}
+	change.RemovedTallies = slices.Sorted(maps.Keys(keyTallies))
+	calls := map[string]bool{}
+	for _, hold := range held.Holds {
+		calls[hold.Call] = true
+	}
+	for _, hold := range state.Holds {
+		if !calls[hold.Call] {
+			// a hold never changes
+			change.Holds = append(change.Holds, hold)
+		}
+		delete(calls, hold.Call)
+	}
+	change.RemovedHolds = slices.Sorted(maps.Keys(calls))
+	return change
+}
+
+// Makes a change, its rows in the order they were first set.
+func (self *budgetLedgerState) apply(change *budgetLedgerChange) {
+	for _, tally := range change.Tallies {
+		if held := self.tally(budgetLedgerTallyKey(tally.Budget, tally.Window)); held != nil {
+			*held = *tally
+		} else {
+			self.Tallies = append(self.Tallies, tally)
+		}
+	}
+	self.Tallies = slices.DeleteFunc(self.Tallies, func(tally *budgetLedgerTally) bool {
+		return slices.Contains(change.RemovedTallies, budgetLedgerTallyKey(tally.Budget, tally.Window))
+	})
+	self.Holds = append(self.Holds, change.Holds...)
+	self.Holds = slices.DeleteFunc(self.Holds, func(hold *budgetLedgerHold) bool {
+		return slices.Contains(change.RemovedHolds, hold.Call)
+	})
+}
+
 // A tally's key: its budget's and its window.
 func budgetLedgerTallyKey(budget string, window string) string {
 	return budget + "@" + window
@@ -128,6 +194,12 @@ type BudgetLedger struct {
 
 	stateLock sync.Mutex
 	state     *budgetLedgerState
+	// The ledger's files, nil for the private formats, and SidecarStoreEpoch as they were read: once it moves, some of
+	// state may be taken back.
+	document *storeDocument
+	epoch    uint64
+	// The newest append, nil before the first.
+	lastAppend *SidecarStoreCommit
 	// Set only by the private owner of a V2 ledger. The floor comes from outside the ledger file.
 	runBudgetOwner       *budgetLedgerRunOwner
 	runBudgetNeedsCommit bool
@@ -142,11 +214,9 @@ func NewBudgetLedger(args *BudgetLedgerArgs) (*BudgetLedger, error) {
 	if err != nil {
 		return nil, err
 	}
-	state, err := ledger.load()
-	if err != nil {
+	if err := ledger.loadWithLock(); err != nil {
 		return nil, err
 	}
-	ledger.state = state
 	return ledger, nil
 }
 
@@ -162,16 +232,47 @@ func newBudgetLedgerForStore(args *BudgetLedgerArgs) (*BudgetLedger, error) {
 	return &BudgetLedger{store: args.Store, settings: settings, clock: args.Clock}, nil
 }
 
-// The legacy file as stored, or an empty legacy ledger where there is none.
-func (self *BudgetLedger) load() (*budgetLedgerState, error) {
-	data, err := self.readState()
-	if errors.Is(err, ErrSidecarStoreAbsent) {
-		return &budgetLedgerState{Version: budgetLedgerVersion, Tallies: []*budgetLedgerTally{}, Holds: []*budgetLedgerHold{}}, nil
-	}
+// Reads the ledger's files, an empty ledger where there is none. Under stateLock, or before anything has the ledger.
+func (self *BudgetLedger) loadWithLock() error {
+	epoch := SidecarStoreEpoch(self.store)
+	entries, err := self.store.List(budgetLedgerFileName)
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("%w: %w", ErrBudgetLedgerUnreadable, err)
 	}
-	return decodeBudgetLedgerLegacy(data)
+	names := []string{}
+	for _, entry := range entries {
+		names = append(names, entry.Name)
+	}
+	state := &budgetLedgerState{Version: budgetLedgerVersion, Tallies: []*budgetLedgerTally{}, Holds: []*budgetLedgerHold{}}
+	document, err := openStoreDocument(self.store, budgetLedgerFileName, names, int64(self.settings.LedgerMaxByteCount), func(content []byte, isChange bool) error {
+		if !isChange {
+			var err error
+			state, err = decodeBudgetLedgerLegacy(content)
+			return err
+		}
+		change := &budgetLedgerChange{}
+		if err := json.Unmarshal(content, change); err != nil {
+			return err
+		}
+		state.apply(change)
+		return nil
+	})
+	if err != nil {
+		if !errors.Is(err, ErrBudgetLedgerUnreadable) {
+			err = fmt.Errorf("%w: %w", ErrBudgetLedgerUnreadable, err)
+		}
+		return err
+	}
+	self.state, self.document, self.epoch, self.lastAppend = state, document, epoch, nil
+	return nil
+}
+
+// Reads the ledger's files again where a failed sync may have taken back what memory holds. Under stateLock.
+func (self *BudgetLedger) refreshWithLock() error {
+	if self.document == nil || self.epoch == SidecarStoreEpoch(self.store) {
+		return nil
+	}
+	return self.loadWithLock()
 }
 
 // Decodes the legacy format with its existing rules.
@@ -194,8 +295,16 @@ func (self *BudgetLedger) readState() ([]byte, error) {
 	return readBudgetLedgerState(self.store, self.settings)
 }
 
-// Reads the sealed budget file within the existing component bound.
+// Reads the sealed budget file within the existing component bound. A ledger with changes beside it does not read here:
+// the private formats take the first format's file only as the whole of it.
 func readBudgetLedgerState(store SidecarStore, settings *BudgetSettings) ([]byte, error) {
+	entries, err := store.List(budgetLedgerFileName + ".")
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBudgetLedgerUnreadable, err)
+	}
+	if len(entries) != 0 {
+		return nil, fmt.Errorf("%w: the file has changes beside it", ErrBudgetLedgerUnreadable)
+	}
 	reader, err := store.Open(budgetLedgerFileName)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return nil, err
@@ -211,24 +320,108 @@ func readBudgetLedgerState(store SidecarStore, settings *BudgetSettings) ([]byte
 	return data, nil
 }
 
-// Writes state whole, then installs it. Under stateLock.
-func (self *BudgetLedger) save(state *budgetLedgerState) error {
-	var file any = state
-	if self.runBudgetOwner != nil {
-		if err := self.validateRunBudgetState(state); err != nil {
+// Appends what state changes, or state whole where it is time for that, installs it, and answers the append to wait for
+// once stateLock is let go. ErrSidecarStoreBatchStale where a failed sync has moved the epoch since batch began. isEnd
+// says the change ends a hold, which no bound on the whole refuses: it goes as a change then. Under stateLock.
+func (self *BudgetLedger) appendWithLock(batch *SidecarStoreBatch, state *budgetLedgerState, isEnd bool) (*SidecarStoreCommit, error) {
+	change, err := json.Marshal(budgetLedgerChangeOf(self.state, state))
+	if err != nil {
+		return nil, err
+	}
+	document, err := self.document.put(batch, self.store, change, func() ([]byte, error) { return self.encodeWhole(state) })
+	if isEnd && errors.Is(err, ErrBudgetLedgerFull) && SidecarStoreIsAtomic(self.store) {
+		document, err = self.document.putChange(batch, self.store, change), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	commit, err := batch.Append()
+	if err != nil {
+		return nil, err
+	}
+	self.state, self.document, self.lastAppend = state, document, commit
+	keepStoreDocumentFold(self.store, document, self.fold)
+	return commit, nil
+}
+
+// The first format's file.
+func (self *BudgetLedger) encodeWhole(state *budgetLedgerState) ([]byte, error) {
+	data, err := json.Marshal(state)
+	if err != nil {
+		return nil, err
+	}
+	if self.settings.LedgerMaxByteCount < len(data) {
+		return nil, fmt.Errorf("%w: the file would pass its bound", ErrBudgetLedgerFull)
+	}
+	return data, nil
+}
+
+// Writes the ledger's file whole, as an older version reads it, where it has changes (state_document.go).
+func (self *BudgetLedger) fold() error {
+	return self.change(func(batch *SidecarStoreBatch) (*SidecarStoreCommit, error) {
+		if !self.document.hasChanges() {
+			return nil, nil
+		}
+		data, err := self.encodeWhole(self.state)
+		if err != nil {
+			return nil, err
+		}
+		document := self.document.putWhole(batch, self.store, data)
+		commit, err := batch.Append()
+		if err != nil {
+			return nil, err
+		}
+		self.document = document
+		return commit, nil
+	})
+}
+
+// Runs edit under stateLock on the state as it stands, and waits for what it appended with the lock let go: again
+// where a failed sync took back what it stood on. edit answers no append where it changed nothing.
+func (self *BudgetLedger) change(edit func(batch *SidecarStoreBatch) (*SidecarStoreCommit, error)) error {
+	return retryStaleSidecarStore(context.Background(), self.store, func() error {
+		commit, err := func() (*SidecarStoreCommit, error) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			if err := self.confirmRunBudgetState(); err != nil {
+				return nil, err
+			}
+			batch := NewSidecarStoreBatch(self.store)
+			if err := self.refreshWithLock(); err != nil {
+				return nil, err
+			}
+			return edit(batch)
+		}()
+		if err != nil || commit == nil {
 			return err
 		}
-		file = budgetLedgerRunFile{budgetLedgerState: state, RunBudget: state.runBudget}
+		return commit.Wait()
+	})
+}
+
+// Installs state, durable or on its way to it: whole at once in the private formats, else by appendWithLock. Under
+// stateLock.
+func (self *BudgetLedger) installWithLock(batch *SidecarStoreBatch, state *budgetLedgerState, isEnd bool) (*SidecarStoreCommit, error) {
+	if self.runBudgetOwner != nil {
+		return nil, self.save(state)
 	}
-	data, err := json.Marshal(file)
+	return self.appendWithLock(batch, state, isEnd)
+}
+
+// Writes a private format's state whole, then installs it. Under stateLock.
+func (self *BudgetLedger) save(state *budgetLedgerState) error {
+	if err := self.validateRunBudgetState(state); err != nil {
+		return err
+	}
+	data, err := json.Marshal(budgetLedgerRunFile{budgetLedgerState: state, RunBudget: state.runBudget})
 	if err != nil {
 		return err
 	}
-	committing, err := writeBudgetLedgerState(self.store, self.settings, data, self.runBudgetOwner != nil)
+	committing, err := writeBudgetLedgerState(self.store, self.settings, data)
 	if err != nil {
 		if committing {
-			// Directory sync can fail after rename. No later V2 write may replace that file from this snapshot.
-			self.runBudgetNeedsCommit = self.runBudgetOwner != nil
+			// Directory sync can fail after rename. No later write may replace that file from this snapshot.
+			self.runBudgetNeedsCommit = true
 		}
 		return err
 	}
@@ -237,9 +430,9 @@ func (self *BudgetLedger) save(state *budgetLedgerState) error {
 	return nil
 }
 
-// Replaces the one sealed file. The result reports whether a commit was attempted, including an
-// uncertain rename followed by failed directory sync. V1 retains its existing writer behavior.
-func writeBudgetLedgerState(store SidecarStore, settings *BudgetSettings, data []byte, requireWhole bool) (bool, error) {
+// Replaces the one sealed file of a private format. The result reports whether a commit was attempted, including an
+// uncertain rename followed by failed directory sync.
+func writeBudgetLedgerState(store SidecarStore, settings *BudgetSettings, data []byte) (bool, error) {
 	if settings.LedgerMaxByteCount < len(data) {
 		return false, fmt.Errorf("%w: the file would pass its bound", ErrBudgetLedgerFull)
 	}
@@ -252,7 +445,7 @@ func writeBudgetLedgerState(store SidecarStore, settings *BudgetSettings, data [
 	if err != nil {
 		return false, err
 	}
-	if requireWhole && written != len(data) {
+	if written != len(data) {
 		return false, io.ErrShortWrite
 	}
 	return true, writer.Commit()
@@ -291,7 +484,11 @@ func budgetLedgerWindow(budget *ComputeBudget, now time.Time) (string, int64) {
 		start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 		return "m:" + now.Format("200601"), start.AddDate(0, 1, 0).UnixMilli()
 	}
-	return "r:" + hex.EncodeToString(budget.SubjectId.Bytes()), 0
+	endsMs := int64(0)
+	if !budget.Ends.IsZero() {
+		endsMs = budget.Ends.UnixMilli()
+	}
+	return "r:" + hex.EncodeToString(budget.SubjectId.Bytes()), endsMs
 }
 
 // The tally keyed key in state, nil for none.
@@ -341,6 +538,9 @@ func (self *BudgetLedger) Check(budgets []*ComputeBudget, worstCase uint64) erro
 	if self.runBudgetRetired || self.runBudgetNeedsCommit {
 		return ErrBudgetLedgerUnreadable
 	}
+	if err := self.refreshWithLock(); err != nil {
+		return err
+	}
 	return self.state.check(budgets, worstCase, self.clock.Now())
 }
 
@@ -348,7 +548,7 @@ func (self *BudgetLedger) Check(budgets []*ComputeBudget, worstCase uint64) erro
 func (self *BudgetLedger) Room(budget *ComputeBudget) uint64 {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.runBudgetRetired || self.runBudgetNeedsCommit {
+	if self.runBudgetRetired || self.runBudgetNeedsCommit || self.refreshWithLock() != nil {
 		return 0
 	}
 	if !budget.DeviceCounts {
@@ -361,24 +561,26 @@ func (self *BudgetLedger) Room(budget *ComputeBudget) uint64 {
 // ErrBudgetExceeded where one has no room, ErrBudgetHoldExists for a call held already, ErrBudgetLedgerFull past the
 // settings' bounds; nothing is held then.
 func (self *BudgetLedger) Hold(callId Id, budgets []*ComputeBudget, worstCase uint64) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if err := self.confirmRunBudgetState(); err != nil {
-		return err
-	}
+	return self.change(func(batch *SidecarStoreBatch) (*SidecarStoreCommit, error) {
+		return self.holdWithLock(batch, callId, budgets, worstCase)
+	})
+}
+
+// Hold, up to its wait.
+func (self *BudgetLedger) holdWithLock(batch *SidecarStoreBatch, callId Id, budgets []*ComputeBudget, worstCase uint64) (*SidecarStoreCommit, error) {
 	now := self.clock.Now()
 	if err := self.state.check(budgets, worstCase, now); err != nil {
-		return err
+		return nil, err
 	}
 	call := hex.EncodeToString(callId.Bytes())
 	if slices.ContainsFunc(self.state.Holds, func(hold *budgetLedgerHold) bool { return hold.Call == call }) {
-		return ErrBudgetHoldExists
+		return nil, ErrBudgetHoldExists
 	}
 	state := self.copyState()
 	// first, or a ledger filled by holds no call will end would never take another
 	self.prune(state, now)
 	if self.settings.LedgerHoldMaxCount <= len(state.Holds) {
-		return fmt.Errorf("%w: %d holds open", ErrBudgetLedgerFull, len(state.Holds))
+		return nil, fmt.Errorf("%w: %d holds open", ErrBudgetLedgerFull, len(state.Holds))
 	}
 	hold := &budgetLedgerHold{Call: call, Tallies: []string{}, AmountNanoUsd: worstCase, HeldMs: now.UnixMilli()}
 	for _, budget := range budgets {
@@ -387,14 +589,14 @@ func (self *BudgetLedger) Hold(callId Id, budgets []*ComputeBudget, worstCase ui
 		}
 		key, tally, err := self.tallyFor(state, budget, now)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		tally.HeldNanoUsd += worstCase
 		tally.ChangedMs = now.UnixMilli()
 		hold.Tallies = append(hold.Tallies, key)
 	}
 	state.Holds = append(state.Holds, hold)
-	return self.save(state)
+	return self.installWithLock(batch, state, false)
 }
 
 // The tally of budget's window at at in state, made where it has none yet, and its key.
@@ -415,26 +617,23 @@ func (self *BudgetLedger) tallyFor(state *budgetLedgerState, budget *ComputeBudg
 // Counts chargeNanoUsd, which the broker charged a call that held nothing here, in each day's and month's budget the
 // device counts, in the period of at. It is counted whole though a budget has less room: it was spent.
 func (self *BudgetLedger) Charge(budgets []*ComputeBudget, chargeNanoUsd uint64, at time.Time) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if err := self.confirmRunBudgetState(); err != nil {
-		return err
-	}
-	now := self.clock.Now()
-	state := self.copyState()
-	for _, budget := range budgets {
-		if !budget.DeviceCounts || budget.Period == ComputeBudgetPeriodRun {
-			continue
+	return self.change(func(batch *SidecarStoreBatch) (*SidecarStoreCommit, error) {
+		now := self.clock.Now()
+		state := self.copyState()
+		for _, budget := range budgets {
+			if !budget.DeviceCounts || budget.Period == ComputeBudgetPeriodRun {
+				continue
+			}
+			_, tally, err := self.tallyFor(state, budget, at)
+			if err != nil {
+				return nil, err
+			}
+			tally.SettledNanoUsd += chargeNanoUsd
+			tally.ChangedMs = now.UnixMilli()
 		}
-		_, tally, err := self.tallyFor(state, budget, at)
-		if err != nil {
-			return err
-		}
-		tally.SettledNanoUsd += chargeNanoUsd
-		tally.ChangedMs = now.UnixMilli()
-	}
-	self.prune(state, now)
-	return self.save(state)
+		self.prune(state, now)
+		return self.installWithLock(batch, state, false)
+	})
 }
 
 // Settles callId's hold at chargeNanoUsd, the broker's charge, in each tally it counted in, the hold dropped; a charge
@@ -451,15 +650,18 @@ func (self *BudgetLedger) Release(callId Id) error {
 
 // Ends callId's hold, settling charge where one is given.
 func (self *BudgetLedger) end(callId Id, chargeNanoUsd *uint64) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if err := self.confirmRunBudgetState(); err != nil {
-		return err
-	}
+	return self.change(func(batch *SidecarStoreBatch) (*SidecarStoreCommit, error) {
+		return self.endWithLock(batch, callId, chargeNanoUsd)
+	})
+}
+
+// end, up to its wait.
+func (self *BudgetLedger) endWithLock(batch *SidecarStoreBatch, callId Id, chargeNanoUsd *uint64) (*SidecarStoreCommit, error) {
 	call := hex.EncodeToString(callId.Bytes())
 	index := slices.IndexFunc(self.state.Holds, func(hold *budgetLedgerHold) bool { return hold.Call == call })
 	if index < 0 {
-		return nil
+		// ended by an append that may still wait for its sync, or never held: the last append says when that is durable
+		return self.lastAppend, nil
 	}
 	now := self.clock.Now()
 	state := self.copyState()
@@ -477,28 +679,39 @@ func (self *BudgetLedger) end(callId Id, chargeNanoUsd *uint64) error {
 	}
 	state.Holds = slices.Delete(state.Holds, index, index+1)
 	self.prune(state, now)
-	return self.save(state)
+	return self.installWithLock(batch, state, true)
 }
 
-// The agents with a tally in a window open at now.
-func (self *BudgetLedger) agents(now time.Time) []Id {
+// The agents with a tally in a window open at now, by id: those that spent or hold something here in its day or month.
+func (self *BudgetLedger) agents(now time.Time) ([]Id, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.runBudgetRetired || self.runBudgetNeedsCommit {
+		return nil, ErrBudgetLedgerUnreadable
+	}
+	if err := self.refreshWithLock(); err != nil {
+		return nil, err
+	}
 	agentIds := []Id{}
 	for _, tally := range self.state.Tallies {
 		parts := strings.Split(tally.Budget, ":")
 		if len(parts) != 3 || parts[0] != ComputeBudgetNameAgent || tally.EndsMs <= now.UnixMilli() {
 			continue
 		}
-		id, err := hex.DecodeString(parts[1])
+		raw, err := hex.DecodeString(parts[1])
 		if err != nil {
-			continue
+			return nil, ErrBudgetLedgerUnreadable
 		}
-		if agentId, err := IdFromBytes(id); err == nil {
+		agentId, err := IdFromBytes(raw)
+		if err != nil {
+			return nil, ErrBudgetLedgerUnreadable
+		}
+		if !slices.Contains(agentIds, agentId) {
 			agentIds = append(agentIds, agentId)
 		}
 	}
-	return agentIds
+	slices.SortFunc(agentIds, func(a Id, b Id) int { return a.Cmp(b) })
+	return agentIds, nil
 }
 
 // Settles holds older than LedgerRetention at their worst case, then drops tallies whose window ended that long before
@@ -629,32 +842,6 @@ func (self *Sidecar) computeBudgetCall(agentId *Id, now time.Time) (*ComputeBudg
 		call.Raises = budgets.raisesOf(identity)
 	}
 	return call, nil
-}
-
-// What a remote call holds at its worst (§9.7): its model's context window at the input price and its most output at
-// the output price, each per million tokens, rounded up to the nano-USD; false where the catalog gives no price or the
-// product passes 64 bits, which no budget then admits.
-func computeBudgetWorstCase(entry *InferCatalogEntry) (uint64, bool) {
-	if entry == nil || entry.Remote == nil || entry.ContextWindow < 0 || entry.MaxOutput < 0 ||
-		entry.Remote.InputNanoUsdPerMillion < 0 || entry.Remote.OutputNanoUsdPerMillion < 0 {
-		return 0, false
-	}
-	const tokensPerPriceUnit = 1_000_000
-	input, inputOk := computeBudgetProduct(uint64(entry.ContextWindow), uint64(entry.Remote.InputNanoUsdPerMillion))
-	output, outputOk := computeBudgetProduct(uint64(entry.MaxOutput), uint64(entry.Remote.OutputNanoUsdPerMillion))
-	if !inputOk || !outputOk || input+output < input {
-		return 0, false
-	}
-	sum := input + output
-	return sum/tokensPerPriceUnit + min(sum%tokensPerPriceUnit, 1), true
-}
-
-// a times b, and false where it passes 64 bits.
-func computeBudgetProduct(a uint64, b uint64) (uint64, bool) {
-	if a != 0 && b > ^uint64(0)/a {
-		return 0, false
-	}
-	return a * b, true
 }
 
 // The device's budget check for INFER's router (InferBudgetGate): the budgets a call from this sidecar spends, defaults
@@ -810,6 +997,12 @@ func (self *sidecarRunBudgets) Ledger() (HarnessRunBudgetLedger, error) {
 
 // See HarnessRunBudgets.
 func (self *sidecarRunBudgets) WorstCase(entry *InferCatalogEntry) (uint64, bool) {
+	if entry != nil && entry.Kind == InferCatalogKindKey {
+		if entry.Key == nil || entry.Key.Price == nil {
+			return 0, false
+		}
+		return uint64(entry.Key.Price.worst(entry.ContextWindow, entry.MaxOutput)), true
+	}
 	return computeBudgetWorstCase(entry)
 }
 

@@ -10,8 +10,11 @@
 //	         checked; a partition past Search.TooBroadCandidateCount answers too_broad
 //	result   Search.PageByteCount of hits a page; a hit's fields and snippet within their caps
 //
-// A call holds one daemon slot and one of its session's from its start to its page's return. Waits are on channels
-// and the engine's clock, never a sleep. Safe for concurrent use.
+// A call holds one of its session's slots from its start to its page's return, and one daemon slot while it works: it
+// gives that one up while it waits for the network (searchAdmission.yield: a sync of a log it opens, a shard "search
+// more" downloads), so slow calls never stop local searches (DESIGN-THIRD-PASS §53.6). What it keeps meanwhile is what
+// an open search keeps between its pages. Waits are on channels and the engine's clock, never a sleep. Safe for
+// concurrent use.
 
 package sidecar
 
@@ -99,8 +102,8 @@ func (self *searchLimits) takeToken(limits *searchSessionLimits) (bool, time.Tim
 }
 
 // Admits one call of session: a new search takes a rate token first; then a session slot and a daemon slot, each
-// waited for until ctx ends, which answers ErrSearchBusy. The answer releases both slots.
-func (self *searchLimits) admit(ctx context.Context, session Id, newSearch bool) (func(), error) {
+// waited for until ctx ends, which answers ErrSearchBusy. Its release gives both slots back.
+func (self *searchLimits) admit(ctx context.Context, session Id, newSearch bool) (*searchAdmission, error) {
 	limits := self.sessionOf(session)
 	if newSearch && session != searchLocalSession {
 		for {
@@ -121,19 +124,65 @@ func (self *searchLimits) admit(ctx context.Context, session Id, newSearch bool)
 	case <-ctx.Done():
 		return nil, ErrSearchBusy
 	}
-	select {
-	case self.daemon <- struct{}{}:
-	case <-ctx.Done():
+	admission := &searchAdmission{limits: self, session: limits}
+	if err := admission.hold(ctx); err != nil {
 		<-limits.slots
-		return nil, ErrSearchBusy
+		return nil, err
 	}
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			<-self.daemon
-			<-limits.slots
-		})
-	}, nil
+	return admission, nil
+}
+
+// One admitted call: its slots, until release. Not safe for concurrent use: the call's own goroutine alone holds,
+// yields and releases.
+type searchAdmission struct {
+	limits  *searchLimits
+	session *searchSessionLimits
+	// whether it holds its daemon slot
+	held bool
+}
+
+// The context key a call's admission rides under, to where the call waits for the network.
+type searchAdmissionKey struct{}
+
+// ctx carrying the admission.
+func (self *searchAdmission) context(ctx context.Context) context.Context {
+	return context.WithValue(ctx, searchAdmissionKey{}, self)
+}
+
+// The admission ctx carries, nil for none.
+func searchAdmissionOf(ctx context.Context) *searchAdmission {
+	admission, _ := ctx.Value(searchAdmissionKey{}).(*searchAdmission)
+	return admission
+}
+
+// Takes the daemon slot the call works in where it holds none, in the order calls ask, or answers ErrSearchBusy where
+// ctx ends first. A nil admission holds nothing.
+func (self *searchAdmission) hold(ctx context.Context) error {
+	if self == nil || self.held {
+		return nil
+	}
+	select {
+	case self.limits.daemon <- struct{}{}:
+		self.held = true
+		return nil
+	case <-ctx.Done():
+		return ErrSearchBusy
+	}
+}
+
+// Gives the daemon slot up for a wait for the network, after which the call holds again before it works on. A nil
+// admission gives nothing.
+func (self *searchAdmission) yield() {
+	if self != nil && self.held {
+		self.held = false
+		<-self.limits.daemon
+	}
+}
+
+// Ends the call: gives back the slots it holds.
+func (self *searchAdmission) release() {
+	self.yield()
+	<-self.session.slots
 }
 
 // A page's context: ctx, ended at Search.PageCpu on the engine's clock as well. The answer releases its timer.

@@ -1,13 +1,14 @@
 // ur admin settings (§7.9's Settings fields; owner decisions 302, 305; QD-204; question
 // service-settings-7-9-admin-settings-command, built on its recommendation):
 //
-//	ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>] [--self-admit=<self_admit>]
+//	ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>] [--go-apps=<go_apps>] [--self-admit=<self_admit>]
 //	ur admin settings --feature=<feature>
 //
 // Each value is on or off. With no option it prints them as this device honors them: mail_strict, §15.4's
 // mail.strict, off unless set; record_cost, whether per-run cost totals go to the team record as well as each
 // member's vault, on unless the Team turns it off; record_required, whether each member's ur install writes
-// fail-closed hooks, off unless set; self_admit, whether each member's own approved device lets in that member's new
+// fail-closed hooks, off unless set; go_apps, whether the members' Go apps may join the network, on unless the Team
+// turns it off (DESIGN-COMPUTE §58.6; CO-201); self_admit, whether each member's own approved device lets in that member's new
 // ones, on unless the network turns it off, when an Owner's or Admin's device lets in every one (owner decision 112);
 // and DESIGN-COMPUTE §16.6's authorization features, each on or off with whether this
 // device may turn it on. Otherwise it signs, only after a yes on /dev/tty, through a Confirm method: the daemon files
@@ -17,10 +18,11 @@
 // with a harness process among its ancestors, by the pid it read off the socket, and no MCP tool reaches any of it, so
 // record_required is never set through MCP.
 //
-// --feature turns one authorization feature on (CACL-M11-03): agent_repos, compute_policy, listeners or enclaves, a
-// name that is none refused before anything is asked. It reads the feature's state first and refuses, asking nothing,
-// one this device may not turn on, saying why: this release does not implement it, the services serving the network do
-// not yet, or only the network's Owners and Admins can, whom it names. Otherwise the question says the feature stays
+// --feature turns one authorization feature on (CACL-M11-03): agent_repos, compute_policy, listeners, enclaves,
+// mail_rules, team_roles, a Team's own roles (§7.5), enclave_mail, the network's mail in the enclave that an Owner or
+// Admin names (DESIGN-COMPUTE §11.10), or publish_until_ended, a public name with no end (§13.9), a name that is none
+// refused before anything is asked. It reads the feature's state first and refuses, asking nothing, one this device may
+// not turn on, saying why: this release does not implement it, the services serving the network do not yet, or only the network's Owners and Admins can, whom it names. Otherwise the question says the feature stays
 // on, since no command turns one off, and which of the network's sidecars would pause until they update; on a yes the
 // Confirm method admin.settings.feature files it (sidecar.TurnOnAuthFeature), which the daemon refuses as the root does.
 //
@@ -33,7 +35,7 @@
 // under that signer, as every reader holds it, until an Owner or Admin, or for VersioningRules a Network admin, files a
 // fresh one; a device that could not read the head's records now says so.
 
-package main
+package cli
 
 import (
 	"context"
@@ -58,7 +60,7 @@ const (
 var _ = registerUrAdminPart(&urAdminPart{
 	word: "settings",
 	usage: []string{
-		"  ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>] [--self-admit=<self_admit>] [--network=<network>]",
+		"  ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>] [--go-apps=<go_apps>] [--self-admit=<self_admit>] [--network=<network>]",
 		"  ur admin settings --feature=<feature> [--network=<network>]",
 	},
 	run: runUrAdminSettings,
@@ -75,6 +77,7 @@ type urAdminSettingsParams struct {
 	MailStrict     string `json:"mail_strict,omitempty"`
 	RecordCost     string `json:"record_cost,omitempty"`
 	RecordRequired string `json:"record_required,omitempty"`
+	GoApps         string `json:"go_apps,omitempty"`
 	SelfAdmit      string `json:"self_admit,omitempty"`
 	// admin.settings.feature's alone: the feature's name.
 	Feature string `json:"feature,omitempty"`
@@ -91,6 +94,7 @@ type urAdminSettingsReply struct {
 	MailStrict     string `json:"mail_strict,omitempty"`
 	RecordCost     string `json:"record_cost,omitempty"`
 	RecordRequired string `json:"record_required,omitempty"`
+	GoApps         string `json:"go_apps,omitempty"`
 	// Absent from a daemon that could not say, or an older one.
 	SelfAdmit string `json:"self_admit,omitempty"`
 	// Each authorization feature as this device sees it, in bit order; absent where the daemon could not say.
@@ -100,6 +104,39 @@ type urAdminSettingsReply struct {
 	Carried []*sidecar.ConfigCarriedRecord `json:"carried,omitempty"`
 	// The daemon could not read the head's records now, so Carried says nothing.
 	CarriedUnknown bool `json:"carried_unknown,omitempty"`
+	// The records a save left out of the head, signed by a device that may not sign them; empty for none.
+	LeftOut []*sidecar.ConfigLeftOutRecord `json:"left_out,omitempty"`
+}
+
+// admin.settings.feature's answer: the feature as it stands, and what the save left out.
+type urAdminSettingsFeatureReply struct {
+	*sidecar.AuthFeatureStatus
+	LeftOut []*sidecar.ConfigLeftOutRecord `json:"left_out,omitempty"`
+}
+
+// Tells the person whose save left records out of the head which, and which device signed each, on stderr.
+func (self *urCli) printConfigLeftOut(leftOut []*sidecar.ConfigLeftOutRecord) {
+	for _, record := range leftOut {
+		if record != nil {
+			fmt.Fprintf(self.stderr, "%s\n", urConfigLeftOutLine(record))
+		}
+	}
+}
+
+// One record left out as ur prints it.
+func urConfigLeftOutLine(record *sidecar.ConfigLeftOutRecord) string {
+	words := "left out: %s in config version %d, signed by %s, which may not sign it; the record in force before it stands"
+	if record.Record != sidecar.ConfigHeadServiceSettingsPath && record.Record != sidecar.ConfigHeadVersioningRulesPath {
+		words = "left out: %s in config version %d, pushed by %s, which may not change it; the one in force before it stands"
+	}
+	return fmt.Sprintf(words, record.Record, record.ConfigVersion, urConfigRecordSigner(record))
+}
+
+func urConfigRecordSigner(record *sidecar.ConfigLeftOutRecord) string {
+	if record.MemberId != nil {
+		return record.SignerId.String() + " of member " + record.MemberId.String()
+	}
+	return record.SignerId.String()
 }
 
 // What lists the head's carried records: a Sidecar is one.
@@ -166,6 +203,7 @@ func urAdminSettingsReplyOf(honored *sidecar.ConfigTeamSettings) *urAdminSetting
 		MailStrict:     urAdminSettingsWord(honored.MailStrict),
 		RecordCost:     urAdminSettingsWord(honored.RecordCost),
 		RecordRequired: urAdminSettingsWord(honored.RecordRequired),
+		GoApps:         urAdminSettingsWord(honored.GoApps),
 	}
 }
 
@@ -189,17 +227,20 @@ func urAdminSettingsChangeOf(params *urAdminSettingsParams) (*sidecar.ServiceSet
 	if change.RecordRequired, err = urAdminSettingsValue("--record-required", params.RecordRequired); err != nil {
 		return nil, err
 	}
+	if change.GoApps, err = urAdminSettingsValue("--go-apps", params.GoApps); err != nil {
+		return nil, err
+	}
 	if change.SelfAdmit, err = urAdminSettingsValue("--self-admit", params.SelfAdmit); err != nil {
 		return nil, err
 	}
 	return change, nil
 }
 
-// The feature --feature names, one of the five.
+// The feature --feature names.
 func urAdminSettingsFeatureOf(name string) (sidecar.AuthFeature, error) {
 	feature, err := sidecar.ParseAuthFeature(name)
 	if err != nil {
-		return 0, fmt.Errorf("--feature is agent_repos, compute_policy, listeners, enclaves, implicit_tag_owners or address_moves, not %q", name)
+		return 0, fmt.Errorf("--feature is agent_repos, compute_policy, listeners, enclaves, implicit_tag_owners, address_moves, mail_rules, team_roles, enclave_mail or publish_until_ended, not %q", name)
 	}
 	return feature, nil
 }
@@ -245,12 +286,18 @@ func urAdminSettingsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				// a person confirmed it on /dev/tty, which the Confirm method holds the call to
-				filed, err := call.Sidecar.SaveServiceSettings(ctx, change, sidecar.SidecarActConfirmed)
+				var filed *sidecar.ConfigTeamSettings
+				leftOut, err := call.Sidecar.ConfigSaveLeftOut(func() error {
+					var err error
+					filed, err = call.Sidecar.SaveServiceSettings(ctx, change, sidecar.SidecarActConfirmed)
+					return err
+				})
 				if err != nil {
 					return nil, err
 				}
 				// the save returns once this device took the base naming the head, so the listing is that head's
 				reply := urAdminSettingsReplyOf(filed)
+				reply.LeftOut = leftOut
 				urAdminSettingsSelfAdmit(call.Sidecar, reply)
 				urAdminSettingsListCarried(ctx, call.Sidecar, reply)
 				return reply, nil
@@ -271,17 +318,26 @@ func urAdminSettingsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				}
 				// a person confirmed it on /dev/tty or in an app's UI, which the Confirm method holds the call to; the
 				// root refuses a caller under a harness process
-				return call.Sidecar.TurnOnAuthFeature(ctx, &sidecar.AuthFeatureTurnOnArgs{
-					Feature:         feature,
-					Confirmed:       true,
-					HarnessAncestor: call.Sidecar.HarnessAncestor(ctx, urCallPid(call)),
+				reply := &urAdminSettingsFeatureReply{}
+				reply.LeftOut, err = call.Sidecar.ConfigSaveLeftOut(func() error {
+					var err error
+					reply.AuthFeatureStatus, err = call.Sidecar.TurnOnAuthFeature(ctx, &sidecar.AuthFeatureTurnOnArgs{
+						Feature:         feature,
+						Confirmed:       true,
+						HarnessAncestor: call.Sidecar.HarnessAncestor(ctx, urCallPid(call)),
+					})
+					return err
 				})
+				if err != nil {
+					return nil, err
+				}
+				return reply, nil
 			},
 		},
 	}
 }
 
-// The params the options ask for: a value other than on or off, or a feature that is none of the five, refuses here,
+// The params the options ask for: a value other than on or off, or no feature of the network, refuses here,
 // before anything is asked or signed.
 func urAdminSettingsParamsOf(options docopt.Opts) (*urAdminSettingsParams, error) {
 	params := &urAdminSettingsParams{
@@ -289,6 +345,7 @@ func urAdminSettingsParamsOf(options docopt.Opts) (*urAdminSettingsParams, error
 		MailStrict:     urOptionString(options, "--mail-strict"),
 		RecordCost:     urOptionString(options, "--record-cost"),
 		RecordRequired: urOptionString(options, "--record-required"),
+		GoApps:         urOptionString(options, "--go-apps"),
 		SelfAdmit:      urOptionString(options, "--self-admit"),
 		Feature:        urOptionString(options, "--feature"),
 	}
@@ -360,6 +417,9 @@ func printUrAdminSettings(cli *urCli, reply *urAdminSettingsReply) {
 	}
 	cli.printf("record_cost:     %s: per-run cost totals go to %s\n", reply.RecordCost, where)
 	cli.printf("record_required: %s\n", reply.RecordRequired)
+	if reply.GoApps != "" {
+		cli.printf("go_apps:         %s: whether members' Go apps may join the network\n", reply.GoApps)
+	}
 	switch reply.SelfAdmit {
 	case "on":
 		cli.printf("self_admit:      on: each member's approved device lets in that member's new ones\n")
@@ -447,7 +507,7 @@ func runUrAdminSettings(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if params.Feature != "" {
 		return runUrAdminSettingsFeature(ctx, cli, params)
 	}
-	if params.MailStrict == "" && params.RecordCost == "" && params.RecordRequired == "" && params.SelfAdmit == "" {
+	if params.MailStrict == "" && params.RecordCost == "" && params.RecordRequired == "" && params.GoApps == "" && params.SelfAdmit == "" {
 		reply := &urAdminSettingsReply{}
 		if err := cli.callDaemon(ctx, urMethodAdminSettingsShow, params, false, reply); err != nil {
 			return err
@@ -465,6 +525,9 @@ func runUrAdminSettings(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if params.RecordRequired != "" {
 		changes = append(changes, "record_required "+params.RecordRequired)
 	}
+	if params.GoApps != "" {
+		changes = append(changes, "go_apps "+params.GoApps)
+	}
 	if params.SelfAdmit != "" {
 		changes = append(changes, "self_admit "+params.SelfAdmit)
 	}
@@ -479,6 +542,7 @@ func runUrAdminSettings(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if err := cli.callDaemon(ctx, urMethodAdminSettings, params, true, reply); err != nil {
 		return err
 	}
+	cli.printConfigLeftOut(reply.LeftOut)
 	cli.printf("ServiceSettings filed, honored from the base that names the head:\n")
 	printUrAdminSettings(cli, reply)
 	return nil
@@ -515,11 +579,12 @@ func runUrAdminSettingsFeature(ctx context.Context, cli *urCli, params *urAdminS
 	if !confirmed {
 		return errors.New("not confirmed: nothing was signed")
 	}
-	reply := &sidecar.AuthFeatureStatus{}
+	reply := &urAdminSettingsFeatureReply{AuthFeatureStatus: &sidecar.AuthFeatureStatus{}}
 	if err := cli.callDaemon(ctx, urMethodAdminSettingsFeature, &urAdminSettingsParams{Network: params.Network, Feature: params.Feature}, true, reply); err != nil {
 		return err
 	}
+	cli.printConfigLeftOut(reply.LeftOut)
 	cli.printf("%s filed into the network's ServiceSettings, on from the base that names the head:\n", reply.Name)
-	printUrAdminSettingsFeature(cli, reply)
+	printUrAdminSettingsFeature(cli, reply.AuthFeatureStatus)
 	return nil
 }

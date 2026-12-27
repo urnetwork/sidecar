@@ -1,7 +1,8 @@
 // Keep both member disclosures and the projection label visible in narrow terminals.
-package main
+package cli
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -114,6 +115,45 @@ func TestUrHarnessConsolePickBeforeRun(t *testing.T) {
 	if len(calls) != 3 || calls[0] != sidecar.DaemonMethodModelsList || calls[1] != sidecar.DaemonMethodModelsList ||
 		calls[2] != sidecar.DaemonMethodModelsSet || !confirmed[2] {
 		t.Fatalf("calls %v, confirmed %v", calls, confirmed)
+	}
+}
+
+// A new session that only waits for a pick says why there is no model and names the ways to one, where the person has none
+// to pick. Any other refusal stays as it is, and so does this one while the models can't be read.
+func TestUrHarnessSaysWhyThereIsNoModel(t *testing.T) {
+	missing := &sidecar.DaemonRpcError{Message: sidecar.ErrInferPickRequired.Error()}
+	other := &sidecar.DaemonRpcError{Message: sidecar.ErrHarnessPersonOnly.Error()}
+	none := &sidecar.InferModelsListing{NoModel: &sidecar.InferNoModel{Why: sidecar.InferNoModelNoneYet, Ways: []*sidecar.InferNoModelWay{{Way: sidecar.InferNoModelWayPlans}}}}
+	for _, c := range []struct {
+		name    string
+		params  *sidecar.HarnessAgentParams
+		err     error
+		listing any
+		calls   int
+		says    bool
+	}{
+		{name: "no model", params: &sidecar.HarnessAgentParams{}, err: missing, listing: none, calls: 1, says: true},
+		{name: "a model to pick", params: &sidecar.HarnessAgentParams{}, err: missing, listing: testUrModelsListing(), calls: 1},
+		{name: "a list that fails", params: &sidecar.HarnessAgentParams{}, err: missing, listing: errors.New("synthetic outage"), calls: 1},
+		{name: "a named model", params: &sidecar.HarnessAgentParams{Model: "local-fixture-off"}, err: missing, listing: none},
+		{name: "another refusal", params: &sidecar.HarnessAgentParams{}, err: other, listing: none},
+	} {
+		t.Log(c.name)
+		stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {c.listing}}}
+		cli, _, _ := testUrModelsCli(t, stand)
+		err := cli.orNoModel(t.Context(), c.params, c.err)
+		if calls, _, _ := stand.recorded(); len(calls) != c.calls {
+			t.Errorf("calls %v", calls)
+		}
+		if !c.says {
+			if err != c.err {
+				t.Errorf("the refusal became %v", err)
+			}
+			return
+		}
+		if err == nil || !strings.HasPrefix(err.Error(), "there is no model to start with\nURnetwork has no models") || !strings.Contains(err.Error(), "ur plan connect") {
+			t.Errorf("no model says %v", err)
+		}
 	}
 }
 

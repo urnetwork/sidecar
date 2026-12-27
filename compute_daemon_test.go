@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -88,7 +89,7 @@ func newTestComputeDaemonWorldAt(t *testing.T, clock Clock, personal func(contex
 	host.api.SetByJwt(testRecentComputeToken(identity))
 	client := newTestStorageWarningClient(t, host, clock)
 	daemon := newDispatchTestDaemon(t)
-	if err := daemon.AddSidecar(identity.NetworkId, sidecar); err != nil {
+	if err := daemon.AddSidecar(identity.NetworkId, withTestRuns(t, sidecar, identity.NetworkId)); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range DaemonComputeMethods(&DaemonComputeBackends{
@@ -225,10 +226,10 @@ func TestDaemonComputeStorageWarningNeedsPersonalControl(t *testing.T) {
 	}
 }
 
-// One request line of method in mode, its params, confirmed as asked.
+// One request line of method in mode from the test's own process, its params, confirmed as asked.
 func (self *testComputeDaemonWorld) call(t *testing.T, mode string, method string, params any, confirmed bool) *daemonRpcResponse {
 	t.Helper()
-	return self.callFromPeer(t, mode, 0, method, params, confirmed)
+	return self.callFromPeer(t, mode, os.Getpid(), method, params, confirmed)
 }
 
 // Send a call with the peer PID that the daemon obtained from the socket.

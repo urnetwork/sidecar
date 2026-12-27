@@ -17,8 +17,10 @@
 //	             its cap takes no allowance or turn; storage and store_weight are no rate key and bind nothing here
 //	             either. A kept key refuses only while the limits are known and enforced, as every local pre-check does
 //	             (§20.5; owner decision 520): with no answer yet nothing is enforced, and while nothing is a dark rule
-//	             neither counts nor refuses (owner decision 522). Read receipts (evs_read_receipts), today's one kept
-//	             family, are such a rule
+//	             neither counts nor refuses (owner decision 522). Read receipts (evs_read_receipts) are such a rule. A
+//	             drop's own uploads at the cap or within the reserve (evs_drop_upload_bytes) are the other kept family,
+//	             counted whatever api answered, against the holder's own DropUploadMaxByteCount a UTC day, since they
+//	             spend this disk's room
 //	OverLimit    the store's cap or its disk's reserve, the StorageCapSource's refusal, under the store's network in
 //	             StorageNetworkIdRefusals, upgrade false (QD-1534), so evs refuses payload-adding writes as at the
 //	             storage limit (§20.7's limit row) and passes maintenance, deletes, erasures and config; a nil source
@@ -82,6 +84,9 @@ type StorageQuotaSettings struct {
 	// window already turned is dropped, is the call's error, counted nothing, which an engine answers unavailable.
 	// Positive.
 	RateCounterMaxCount int
+	// The most a day's drops write past the store's cap or within its disk's reserve, the newest versions they keep:
+	// 256 MiB, a quarter of the reserve's 1 GiB. It reads at least QuotaDropUploadMinByteCount.
+	DropUploadMaxByteCount int64
 	// The limits evs reads from Limits by name, each none while nothing is enforced: §11.10's subscription caps,
 	// evs_subscribers_per_repo, config_admissions (the listeners repo's) and evs_repos_per_client. The hosted evs's other
 	// two, its write budget's weight and a spent network's read rate, are none of a held store's (§11.13.1's work row,
@@ -94,11 +99,12 @@ type StorageQuotaSettings struct {
 // The defaults.
 func DefaultStorageQuotaSettings() *StorageQuotaSettings {
 	return &StorageQuotaSettings{
-		DebitIdLifetime:     48 * time.Hour,
-		DebitIdMaxCount:     16 * 1024,
-		RateCounterMaxCount: 16 * 1024,
-		EngineLimitKeys:     []string{"evs_subscribers_per_repo", "config_admissions", "evs_repos_per_client"},
-		RateKeys:            DefaultQuotaRateKeySettings(),
+		DebitIdLifetime:        48 * time.Hour,
+		DebitIdMaxCount:        16 * 1024,
+		RateCounterMaxCount:    16 * 1024,
+		DropUploadMaxByteCount: 256 * 1024 * 1024,
+		EngineLimitKeys:        []string{"evs_subscribers_per_repo", "config_admissions", "evs_repos_per_client"},
+		RateKeys:               DefaultQuotaRateKeySettings(),
 	}
 }
 
@@ -193,11 +199,13 @@ func (self *StorageQuota) Limits(ctx context.Context, networkId connect.Id) (*Qu
 	}
 	limits, known := self.knownLimits()
 	if known && limits.Enforced {
-		return &QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits), Enforced: true}, nil
+		return &QuotaLimits{Tier: limits.Tier, Limits: maps.Clone(limits.Limits), Enforced: true, StorageHosted: limits.StorageHosted, StorageRule: limits.StorageRule, StorageIncluded: limits.StorageIncluded, Move: limits.Move}, nil
 	}
 	answer := &QuotaLimits{Limits: map[string]int64{}}
 	if known {
 		answer.Tier = limits.Tier
+		answer.StorageHosted, answer.StorageRule = limits.StorageHosted, limits.StorageRule
+		answer.StorageIncluded, answer.Move = limits.StorageIncluded, limits.Move
 		for key := range limits.Limits {
 			answer.Limits[key] = quotaLimitNone
 		}
@@ -275,13 +283,19 @@ func (self *StorageQuota) countKept(keptKeys []string, keyRules map[string]*Quot
 		counters[i] = counter
 	}
 	// judge every counter before counting any: a refusal counts nothing and records nothing
-	if enforced {
-		for i, key := range keptKeys {
-			rule := keyRules[key]
-			limit := rule.Limit(limits)
-			if limit != quotaLimitNone && limit < counters[i].used+keyAmounts[key] {
-				return rule.Refusal(limits, counters[i].used, now), nil
-			}
+	for i, key := range keptKeys {
+		rule := keyRules[key]
+		limit := quotaLimitNone
+		switch {
+		case rule.LimitKey == quotaLimitKeyDropUploadBytesPerDay:
+			limit = max(self.settings.DropUploadMaxByteCount, rule.MinLimit)
+		case enforced:
+			limit = rule.Limit(limits)
+		}
+		if limit != quotaLimitNone && limit < counters[i].used+keyAmounts[key] {
+			refusal := rule.Refusal(limits, counters[i].used, now)
+			refusal.Limit = limit
+			return refusal, nil
 		}
 	}
 	for i, key := range keptKeys {

@@ -1,6 +1,6 @@
 // Starting an agent on a remote host from its attached terminal (DESIGN-COMPUTE §7.10, QD-2088). The host makes it a new
 // root of its own, over the management link this terminal already holds, and nothing of this device's goes with it.
-package main
+package cli
 
 import (
 	"context"

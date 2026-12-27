@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -23,7 +24,8 @@ func testWorkPlanReminderTools() map[string]*HarnessToolSpec {
 
 func testWorkPlanReminderPrompt(t *testing.T, world *harnessTestWorld, agent HarnessAgent, calls ...*harnessScriptedCall) []*InferRequest {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(10*time.Second))
+	// only ends a run that hangs: thirty turns take 4 to 11 seconds on a busy machine
+	ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(60*time.Second))
 	defer cancel()
 	start := len(world.router.made())
 	world.router.script(calls...)
@@ -273,8 +275,26 @@ func TestHarnessWorkPlanReminderKeepsCapBeforeVaultSync(t *testing.T) {
 	}
 }
 
+// A registry whose store fails only while a reminder is reserved: a run writes in the same file that it is at work.
+type testWorkPlanReminderFaultRuns struct {
+	*harnessStoreOpenRuns
+	store *testWorkPlanReminderFaultStore
+}
+
+func newTestWorkPlanReminderFaultRuns(store *testWorkPlanReminderFaultStore) *testWorkPlanReminderFaultRuns {
+	return &testWorkPlanReminderFaultRuns{store: store,
+		harnessStoreOpenRuns: &harnessStoreOpenRuns{store: func() (SidecarStore, error) { return store, nil }}}
+}
+
+func (self *testWorkPlanReminderFaultRuns) spendWorkPlanReminder(runId Id, count int) (int, error) {
+	self.store.isReserving.Store(true)
+	defer self.store.isReserving.Store(false)
+	return self.harnessStoreOpenRuns.spendWorkPlanReminder(runId, count)
+}
+
 type testWorkPlanReminderFaultStore struct {
 	SidecarStore
+	isReserving        atomic.Bool
 	readFailures       int
 	failCommit         bool
 	replaceOnCommit    bool
@@ -282,7 +302,7 @@ type testWorkPlanReminderFaultStore struct {
 }
 
 func (self *testWorkPlanReminderFaultStore) Open(name string) (io.ReadCloser, error) {
-	if self.readFailures != 0 {
+	if self.isReserving.Load() && self.readFailures != 0 {
 		self.readFailures--
 		return nil, errors.New("the registry read did not complete")
 	}
@@ -291,7 +311,7 @@ func (self *testWorkPlanReminderFaultStore) Open(name string) (io.ReadCloser, er
 
 func (self *testWorkPlanReminderFaultStore) Create(name string) (SidecarStoreWriter, error) {
 	writer, err := self.SidecarStore.Create(name)
-	if err != nil || !self.failCommit {
+	if err != nil || !self.failCommit || !self.isReserving.Load() {
 		return writer, err
 	}
 	self.failCommit = false
@@ -318,7 +338,7 @@ func (self *testWorkPlanReminderCommitWriter) Commit() error {
 // Read failures before the write leave both slots available for later turns.
 func TestHarnessWorkPlanReminderRetriesRegistryRead(t *testing.T) {
 	store := &testWorkPlanReminderFaultStore{SidecarStore: testWorkPlanReminderRegistryStore(t)}
-	registry := &harnessStoreOpenRuns{store: func() (SidecarStore, error) { return store, nil }}
+	registry := newTestWorkPlanReminderFaultRuns(store)
 	world := newHarnessTestWorld(t, nil, testWorkPlanReminderTools(), &HarnessArgs{OpenRuns: registry})
 	agent := world.agent(t, nil)
 	for range 5 {
@@ -349,7 +369,7 @@ func TestHarnessWorkPlanReminderReconcilesCommitErrors(t *testing.T) {
 		t.Log(c.name)
 		store := &testWorkPlanReminderFaultStore{SidecarStore: testWorkPlanReminderRegistryStore(t),
 			replaceOnCommit: c.replaceOnCommit, failCommitReadback: c.failCommitReadback}
-		registry := &harnessStoreOpenRuns{store: func() (SidecarStore, error) { return store, nil }}
+		registry := newTestWorkPlanReminderFaultRuns(store)
 		world := newHarnessTestWorld(t, nil, testWorkPlanReminderTools(), &HarnessArgs{OpenRuns: registry})
 		agent := world.agent(t, nil)
 		for range 5 {

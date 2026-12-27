@@ -260,7 +260,7 @@ func TestHarnessParkedCallExpiresOverRestart(t *testing.T) {
 func TestHarnessParkedCallDroppedBeforeRestart(t *testing.T) {
 	daemon := newTestParkedDaemon(t, nil)
 	runId := daemon.agent.run.Id()
-	if !daemon.harness.parked.withdraw(daemon.agent.id, runId, daemon.view.Id, Id{}) {
+	if _, withdrawn := daemon.harness.parked.withdraw(daemon.agent.id, runId, daemon.view.Id); !withdrawn {
 		t.Fatal("the waiting call was not withdrawn")
 	}
 	daemon.agent.parkedWorkers.Wait()

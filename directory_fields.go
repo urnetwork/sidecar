@@ -33,11 +33,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -93,13 +91,11 @@ const (
 )
 
 // A field that is exactly one shared marker, which DirectoryRedact leaves where a field matched.
-var directorySharedMarkerPattern = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^\[REDACTED:[a-z0-9-]{1,64}\]$`)
-})
+var directorySharedMarkerPattern = &lazyRegexp{expression: `^\[REDACTED:[a-z0-9-]{1,64}\]$`}
 
 // Either marker form, the rule its group: a field holding one takes the shared form whole, so no HMAC a local
 // redaction wrote reaches the directory.
-var directoryAnyMarkerPattern = regexp.MustCompile(`\[REDACTED:([a-z0-9-]+)(?::[0-9a-f]{8})?\]`)
+var directoryAnyMarkerPattern = &lazyRegexp{expression: `\[REDACTED:([a-z0-9-]+)(?::[0-9a-f]{8})?\]`}
 
 // A refusal, naming the field and never its value.
 func directoryRefusal(format string, args ...any) error {
@@ -108,7 +104,7 @@ func directoryRefusal(format string, args ...any) error {
 
 // Whether text is exactly one shared marker, [REDACTED:<rule>].
 func directorySharedMarker(text string) bool {
-	return directorySharedMarkerPattern().MatchString(text)
+	return directorySharedMarkerPattern.MatchString(text)
 }
 
 // Whether text is a label of at most maxByteCount bytes, [a-z0-9-]{1,maxByteCount}.

@@ -65,6 +65,9 @@ const (
 	DnsApiCodeVersionConflict = "version_conflict"
 	// Every use of the decision is taken or cancelled (§16.6's 409 SPENT).
 	DnsApiCodeSpent = "spent"
+	// A use that may have been written before (DnsRecordsApproval.Again), on a network that keeps its own storage, of
+	// whose uses the server keeps none: nothing was written, 409.
+	DnsApiCodeUseNotKept = "use_not_kept"
 	// A limit of §20 or §21.7: the body is the QuotaRefusal, 402 or 429.
 	DnsApiCodeQuota = "quota"
 	// The service cannot answer now, a restore or a state it has not loaded: 503, with Retry-After.
@@ -94,6 +97,9 @@ type DnsRecordsApproval struct {
 	// A multi-use decision's template, which the decisions hash and the action falls inside; omitted when they
 	// hash the action itself.
 	Template []byte `json:"template,omitempty"`
+	// The use may have been written before: a retry, or a use that a restart cut off. A server that keeps the network's
+	// uses answers it from the use's row; one that keeps none writes nothing and answers DnsApiCodeUseNotKept.
+	Again bool `json:"again,omitempty"`
 }
 
 // The body of POST /dns/records and POST /network/dns/records: §12.8's {expect_version, upserts, deletes}.

@@ -9,7 +9,7 @@
 //
 // Params are read strictly, and nothing here logs an address (I-13).
 
-package main
+package cli
 
 import (
 	"context"
@@ -102,7 +102,7 @@ func urIdAdminMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				statements, err := urMailStatements(target, network)
+				statements, err := urMailStatements(ctx, target, network)
 				if err != nil {
 					return nil, err
 				}

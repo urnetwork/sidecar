@@ -187,6 +187,12 @@ func (self *AclState) repoAdminSigner(repo *aclRepoState, signer *aclSidecarStat
 // Whether a rule in force gives the sidecar admin on the repo or on evs:*, within §8.6's ceiling: what lets a tagged
 // or ephemeral sidecar create a general or record repo (plan-ACL-small-readings #4).
 func (self *AclState) ruleGrantsRepoAdmin(sidecar *aclSidecarState, repoId Id, nowMs int64) bool {
+	if state, ok := self.view.(*ConfigState); ok {
+		if unrecorded := state.asksUnrecorded(); unrecorded != nil {
+			// no record holds the policy: whether the repo came to be, the base being checked says
+			return unrecorded.lets(func(base *ConfigState) bool { return true })
+		}
+	}
 	explicit := self.repoRules[repoId]
 	for w := 0; w < self.ruleWordCount; w += 1 {
 		word := self.wildcardRepoRules[w]
@@ -471,7 +477,7 @@ func (self *AclState) checkRepoAdmin(statement *AclStatement, admin *protocol.Re
 			return nil, fmt.Errorf("%w: a RepoAdmin add on a deleted repo", ErrConfigRule)
 		}
 		added := self.sidecarState(sidecarId)
-		if added == nil || added.hardDeny(statement.TimeMs) != 0 {
+		if added == nil || self.logDeny(added, statement.TimeMs) != 0 {
 			return nil, fmt.Errorf("%w: a RepoAdmin add of a sidecar that does not stand", ErrConfigRule)
 		}
 		if repo.ownerBound() {

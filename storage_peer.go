@@ -110,6 +110,9 @@ type StoragePeer struct {
 	joinAt *bridge.AuthPin
 	// The holder's own sidecar, calling its service in process (§11.13.1's socket row): no stream, no Hello.
 	InProcess bool
+	// The merge of this device's own store into the hosted store, in process, which writes here while nobody else may
+	// (storage_merge_gate.go).
+	mover bool
 	// api's word on the peer's client, which the stream server asks before the store judges it (GET
 	// /sidecar/identity?client_id=, storage-community-api): the member it belongs to, zero for none or not asked, and
 	// whether api lists it tagged or ephemeral, no member's device. Only an unadmitted peer's class and its own

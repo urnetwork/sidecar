@@ -165,7 +165,7 @@ func TestPageRunResumesAfterReload(t *testing.T) {
 	}
 	joined := strings.Join(texts, "\n")
 	if !strings.Contains(joined, "Note the synthetic plan.") || !strings.Contains(joined, "noted once") ||
-		!strings.Contains(joined, "Noted before the reload.") || !strings.HasSuffix(joined, "Go on from the plan.") {
+		!strings.Contains(joined, "Noted before the reload.") || !strings.HasSuffix(joined, "Go on from the plan.\n"+harnessWorkspaceGoneNote) {
 		t.Fatalf("the call after the reload: %q", joined)
 	}
 	if notes.Load() != 1 {

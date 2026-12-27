@@ -125,7 +125,7 @@ func TestPlanSupportLogReadsEachPolicyOnce(t *testing.T) {
 	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: world.clock})
 	offer := func(document []byte) {
 		t.Helper()
-		if _, err := store.Offer(document, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, document)); err != nil {
+		if _, err := store.Offer(document, testAttestSign(t, world.keys.release, ComputePolicyNamespace, document)); err != nil {
 			t.Fatal(err)
 		}
 	}

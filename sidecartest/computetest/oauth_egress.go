@@ -39,6 +39,8 @@ type FakeOauthEgressWindow struct {
 	// Under auto, the exit it reported: the one asked for, or one drawn; zero otherwise.
 	ClientId sidecar.Id
 	Country  string
+	// Whose window it is to keep, nil for no one's.
+	Keep *sidecar.Id
 	// The hosts its lookups resolved, in order.
 	Lookups []string
 }
@@ -107,6 +109,7 @@ func (self *FakeOauthEgress) Session(ctx context.Context, args *sidecar.ServiceE
 		Egress:  args.Egress,
 		Exit:    args.Exit,
 		Exclude: slices.Clone(args.Exclude),
+		Keep:    args.Keep,
 	}
 	if args.Egress == sidecar.AclComputeEgressAuto {
 		window.Country = args.Country

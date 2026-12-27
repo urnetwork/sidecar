@@ -82,7 +82,7 @@ func TestSignMemberRevokeIsHeldForAnInboxsKeys(t *testing.T) {
 	sidecar, _, deltaApi, _ := newTestMemberRemoveSidecar(t, net)
 	ctx := context.Background()
 	held := &InboxKeysError{}
-	if _, err := sidecar.SignMemberRevoke(ctx, member, SidecarActConfirmed, nil); !errors.Is(err, ErrInboxKeysLost) || !errors.As(err, &held) ||
+	if _, err := sidecar.SignMemberRevoke(ctx, member, testMemberRevokePlanId(t, sidecar, member), SidecarActConfirmed, nil); !errors.Is(err, ErrInboxKeysLost) || !errors.As(err, &held) ||
 		len(held.Inboxes) != 1 || held.Inboxes[0].RepoId != groupId || held.Inboxes[0].Keys != InboxKeysNobody {
 		t.Fatalf("the removal of a group's only reader: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestSignMemberRevokeIsHeldForAnInboxsKeys(t *testing.T) {
 		t.Fatalf("a held removal posted %d statements", len(posts))
 	}
 
-	if _, err := sidecar.RemoveMember(ctx, &MemberRemoveArgs{MemberId: member, Origin: SidecarActConfirmed, LoseInboxes: true}); err != nil {
+	if _, err := sidecar.SignMemberRevokeWith(ctx, &MemberRemoveArgs{MemberId: member, Origin: SidecarActConfirmed, LoseInboxes: true}); err != nil {
 		t.Fatalf("a removal by a person who read what is lost: %v", err)
 	}
 	if posts := deltaApi.postsSoFar(); len(posts) != 1 {

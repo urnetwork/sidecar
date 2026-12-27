@@ -37,12 +37,16 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 	"compute-3": {
 		{Kind: MetadataFamilyTable, Name: "compute_charge_lot"}, {Kind: MetadataFamilyTable, Name: "compute_charge_total"},
 		{Kind: MetadataFamilyTable, Name: "compute_charge_pruned"}, {Kind: MetadataFamilyTable, Name: "compute_account"},
+		// the times in which nothing could spend the account's credit (owner decision 1507)
+		{Kind: MetadataFamilyTable, Name: "compute_credit_closed"},
 		// an operator's hold and its projection (CARCH-M12-01, QD-1438)
 		{Kind: MetadataFamilyTable, Name: "compute_abuse_hold"}, {Kind: MetadataFamilyRedis, Name: "{cmp_}:"},
 	},
 	"compute-4": {
 		{Kind: MetadataFamilyRedis, Name: "{cmpe_}"}, {Kind: MetadataFamilyTable, Name: "compute_enclave"},
 		{Kind: MetadataFamilyTable, Name: "compute_enclave_event"},
+		// a network's one MCP enclave, and how many there ever were (DESIGN-MCP.md §51.6, §51.27)
+		{Kind: MetadataFamilyTable, Name: "compute_mcp_enclave"}, {Kind: MetadataFamilyTable, Name: "compute_mcp_enclave_count"},
 		// credit set aside, an enclave's month and a network's storage retention (DESIGN-SECOND-PASS.md §48.17, §48.19)
 		{Kind: MetadataFamilyTable, Name: "compute_reserve"},
 	},
@@ -52,6 +56,8 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 		// a network's compute tier and its pay as you go (DESIGN-SECOND-PASS.md §48.17, §48.19)
 		{Kind: MetadataFamilyTable, Name: "compute_tier"}, {Kind: MetadataFamilyTable, Name: "compute_paygo"},
 		{Kind: MetadataFamilyTable, Name: "compute_paygo_setup"}, {Kind: MetadataFamilyTable, Name: "compute_paygo_usage"},
+		// its plans bought where another store billed one already (DESIGN-COMPUTE §48.6)
+		{Kind: MetadataFamilyTable, Name: "compute_other_plan"},
 	},
 	// the treasury's tables as the owner's simplification of 2026-12-02 leaves them (GAMMA-M12-01, CONTRACTS C-49), the
 	// recorded payment compute_payout among them (QD-1637), and the prepaid USDC or Chutes gamma account (QD-1793, QD-2020)
@@ -69,6 +75,7 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 		{Kind: MetadataFamilyRedis, Name: "{cmpr_}"}, {Kind: MetadataFamilyRedis, Name: "{cmps}"}, {Kind: MetadataFamilyRedis, Name: "{cmpa}"},
 		{Kind: MetadataFamilyTable, Name: "compute_search_flag"}, {Kind: MetadataFamilyTable, Name: "search_signer_nonce"},
 		{Kind: MetadataFamilyTable, Name: "search_signer_day"}, {Kind: MetadataFamilyTable, Name: "search_signer_cursor"},
+		{Kind: MetadataFamilyTable, Name: "search_signer_engine_day"}, {Kind: MetadataFamilyTable, Name: "search_signer_float"},
 		{Kind: MetadataFamilyTable, Name: "search_signer_operator_stop"},
 		{Kind: MetadataFamilyTable, Name: "search_signer_facilitator"}, {Kind: MetadataFamilyTable, Name: "search_signer_screen"},
 	},

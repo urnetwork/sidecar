@@ -10,7 +10,7 @@
 // network a command no remote names takes (a commit with no remote, the unsupported counts); a worktree's remote names
 // its own. The daemon runs the command under its request bound, so a long clone can pass it (incomplete).
 
-package main
+package cli
 
 import (
 	"context"
@@ -59,6 +59,11 @@ func urGitMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 
 // ur git: see the file header. Answers git's exit status.
 func runUrGit(ctx context.Context, cli *urCli, args []string) int {
+	return runUrGitFront(ctx, cli, "ur git", args, false)
+}
+
+// Runs args as git's, or ur jj's, through git.run. named is the command a refusal names.
+func runUrGitFront(ctx context.Context, cli *urCli, named string, args []string, jj bool) int {
 	network := ""
 	if 0 < len(args) {
 		if value, found := strings.CutPrefix(args[0], "--network="); found {
@@ -69,13 +74,13 @@ func runUrGit(ctx context.Context, cli *urCli, args []string) int {
 	}
 	dir, err := cli.cwd()
 	if err != nil {
-		fmt.Fprintf(cli.stderr, "ur git: the working directory does not read: %s\n", err)
+		fmt.Fprintf(cli.stderr, "%s: the working directory does not read: %s\n", named, err)
 		return urExitFailed
 	}
 	reply := &sidecar.DaemonGitRunResult{}
-	params := &sidecar.DaemonGitRunParams{Args: append([]string{}, args...), Dir: dir, Network: network}
+	params := &sidecar.DaemonGitRunParams{Args: append([]string{}, args...), Jj: jj, Dir: dir, Network: network}
 	if err := cli.awaitDaemon(ctx, sidecar.DaemonMethodGitRun, params, false, reply); err != nil {
-		fmt.Fprintf(cli.stderr, "ur git: %s\n", urTerminalText(sidecar.RedactCredentials(err.Error())))
+		fmt.Fprintf(cli.stderr, "%s: %s\n", named, urTerminalText(sidecar.RedactCredentials(err.Error())))
 		return urExitFailed
 	}
 	io.WriteString(cli.stdout, reply.Stdout)

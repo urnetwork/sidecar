@@ -35,7 +35,14 @@ type ComputeNetworkDisclosureReview struct {
 // Opens the texts an expected Owner or Admin may acknowledge on this app's enrolled device.
 func (self *Sidecar) CaptureNetworkDisclosureReview(ctx context.Context, expectedNetworkId, expectedMemberId Id,
 	expectedGeneration int64, locale string) (*ComputeNetworkDisclosureReview, *ComputeDisclosureList, error) {
-	scope, err := self.CaptureMemberTeamScope(ctx, expectedMemberId)
+	return self.captureNetworkDisclosureReviewFrom(ctx, self.CaptureMemberTeamScope, expectedNetworkId, expectedMemberId,
+		expectedGeneration, locale)
+}
+
+// CaptureNetworkDisclosureReview over the member scope capture reads.
+func (self *Sidecar) captureNetworkDisclosureReviewFrom(ctx context.Context, capture memberTeamScopeCapture,
+	expectedNetworkId, expectedMemberId Id, expectedGeneration int64, locale string) (*ComputeNetworkDisclosureReview, *ComputeDisclosureList, error) {
+	scope, err := capture(ctx, expectedMemberId)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrNetworkDisclosureRefused, err)
 	}
@@ -70,31 +77,11 @@ func (self *Sidecar) CaptureNetworkDisclosureReview(ctx context.Context, expecte
 	if err != nil {
 		return nil, nil, err
 	}
-	network, err := self.ComputeNetworkDisclosures()
+	list, err := self.networkDisclosureListOf(ctx, actor.registry, snapshot, locale)
 	if err != nil {
 		return nil, nil, err
-	}
-	entries, err := network.Entries(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	entriesById := make(map[string]*ComputeNetworkDisclosure, len(entries))
-	for _, entry := range entries {
-		entriesById[entry.Id] = entry
 	}
 	review := &ComputeNetworkDisclosureReview{scope: scope, actor: actor, api: api, store: store, snapshot: snapshot, locale: locale}
-	list := &ComputeDisclosureList{
-		PolicyVersion: snapshot.policy.Version,
-		Locale:        computeDisclosureLocaleTag(locale, actor.registry.Settings()),
-		Disclosures:   []*ComputeDisclosureView{},
-	}
-	for _, disclosure := range snapshot.disclosures {
-		if computeNetworkDisclosureCovers(disclosure.Id) {
-			view := NewComputeDisclosureView(disclosure, locale)
-			view.Network = entriesById[view.Id]
-			list.Disclosures = append(list.Disclosures, view)
-		}
-	}
 	if err := review.Current(ctx); err != nil {
 		return nil, nil, err
 	}

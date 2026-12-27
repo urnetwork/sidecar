@@ -35,9 +35,10 @@ func harnessDeviceManagement(link HarnessAttachLink) bool {
 }
 
 // Preserve only the opaque id and the activity state to list or wait on
-// another member's agent. Even sorting by a private name could reveal it.
+// another member's agent, and what its device tells this caller of their own
+// work. Even sorting by a private name could reveal it.
 func harnessRequestedAgent(row HarnessManageAgent) HarnessManageAgent {
-	return HarnessManageAgent{Id: row.Id, Status: row.Status}
+	return HarnessManageAgent{Id: row.Id, Status: row.Status, Guest: row.Guest}
 }
 
 // Neither the agent's model, its program nor its session or name is

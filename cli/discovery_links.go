@@ -3,7 +3,7 @@
 // links (AWDL and low-latency WLAN), which mDNSResponder leaves out of its own default browses as point-to-point; the
 // IPv4 addresses the Linux and Windows querier finds on each; and this host's own, which name an instance its own.
 
-package main
+package cli
 
 import (
 	"net"

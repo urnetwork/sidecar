@@ -3,8 +3,9 @@
 // The protected page's browser presence (page-member-presence; CO-48, §16.6's host table and its browser profile,
 // §18.8's split): the page Worker approves its own requests on the PRESENCE channel, with a presence key of the
 // browser's authenticator registered to this device, and another Sidecar's on DEVICE. The Worker runs no WebAuthn
-// itself. Each ceremony an operation needs goes to the protected top-level https://ur.io page as a typed prompt, which
-// the page runs on the person's fresh click (mmm's browser-presence.js) and answers with the browser's bounded fields:
+// itself. Each ceremony an operation needs goes to the key origin's own document, https://sidecar.ur.io in ur.io's page or
+// in a window of its own, as a typed prompt, which that document runs on the person's fresh click beside what is approved,
+// and answers with the browser's bounded fields. ur.io's own page answers none (owner decision 1441):
 //
 //	session   one operation that takes presence runs as a session, at most one per channel: enrolling this browser's
 //	          key (RegisterPresenceKey), deciding this sidecar's own request, or an admission whose act a live key of
@@ -20,7 +21,7 @@
 //	          are read again (page_approval_channel.go)
 //
 // Where the leg has no browser presence (the sidecar_http leg, or a page that turned none on), the page's own
-// requests show unavailable and decide nothing. Safe for concurrent use.
+// requests show unavailable and take the person's no alone. Safe for concurrent use.
 
 package sidecar
 
@@ -30,6 +31,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The ceremonies a prompt names.
@@ -40,6 +43,8 @@ const (
 	PagePresenceProveRegistration = "prove_registration"
 	// An enrolled credential's assertion over an act's countersigned bytes: a decision, or a covered config act.
 	PagePresenceDecide = "decide"
+	// No ceremony of the authenticator's: the person's press in the key origin's sheet (page_member_press.go).
+	PagePresencePress = "press"
 )
 
 // The states a page's presence shows.
@@ -116,6 +121,11 @@ type PagePresenceCeremony struct {
 	Challenge    []byte `json:"challenge"`
 	UserId       []byte `json:"user_id,omitempty"`
 	CredentialId []byte `json:"credential_id,omitempty"`
+	// What a decide signs, for the sheet that asks to say it: empty where nothing is signed (page_member_unlock.go).
+	Signs []PresenceActSign `json:"signs,omitempty"`
+	// What it does, in the lines that the sheet draws: who, what and how much (harness_save_facts.go). A step of a save
+	// without them is refused.
+	Facts []*ApprovalLine `json:"facts,omitempty"`
 }
 
 // The browser's answer to a ceremony, the bounded fields browser-presence.js copies: a create's credential id, public
@@ -219,12 +229,21 @@ func (self *pagePresenceSession) next(ctx context.Context) (*PagePresenceStep, e
 	}
 }
 
-// Takes the waiting ceremony's one answer; false where none waits.
-func (self *pagePresenceSession) answer(answer *PagePresenceAnswer) bool {
+// The ceremony that waits, for its one answer: the person's press, or the authenticator's. Nil where none of that kind waits.
+func (self *pagePresenceSession) takeAsked(isPress bool) *pagePresenceRound {
 	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	round := self.asked
+	if round == nil || (round.ceremony.Operation == PagePresencePress) != isPress {
+		return nil
+	}
 	self.asked = nil
-	self.stateLock.Unlock()
+	return round
+}
+
+// Takes the waiting ceremony's one answer; false where none waits, or one for the person's press alone.
+func (self *pagePresenceSession) answer(answer *PagePresenceAnswer) bool {
+	round := self.takeAsked(false)
 	if round == nil {
 		return false
 	}
@@ -368,6 +387,54 @@ func (self *PageApprovalChannel) EnrollPresence(ctx context.Context, confirmatio
 			self.notify()
 		}
 	})
+}
+
+// Whether this browser holds a live presence key of this device, which PresenceCheck asks for.
+func (self *PageApprovalChannel) PresenceHeld() bool {
+	_, state := self.presenceState()
+	return state == PagePresenceReady
+}
+
+// The presence check of an act this Worker makes for the person's press on one of its screens, nil while the browser
+// holds no live key of this device. Each call of it runs a session of its own: ask hands the page the session's one
+// ceremony, and the page answers it with AnswerPresence or ends it with CancelPresence, as any other's. The session
+// ends with ctx too, and there is no evidence once the page may no longer decide.
+func (self *PageApprovalChannel) PresenceCheck(ctx context.Context, ask func(step *PagePresenceStep)) SidecarPresenceCheck {
+	host, state := self.presenceState()
+	if state != PagePresenceReady {
+		return nil
+	}
+	return func(message []byte) (*bridge.WebAuthnEvidence, error) {
+		var evidence *bridge.WebAuthnEvidence
+		ended := make(chan error, 1)
+		step, err := self.beginPresence(ctx, func(sessionCtx context.Context, session *pagePresenceSession) error {
+			stop := context.AfterFunc(ctx, session.cancel)
+			defer stop()
+			answered, err := host.check(session)(message)
+			if err != nil {
+				return err
+			}
+			if err := self.ready(sessionCtx); err != nil {
+				return err
+			}
+			// an answer can overtake the cancel of a caller who left
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			evidence = answered
+			return nil
+		}, func(err error) {
+			ended <- err
+		})
+		if err != nil {
+			return nil, err
+		}
+		ask(step)
+		if err := <-ended; err != nil {
+			return nil, err
+		}
+		return evidence, nil
+	}
 }
 
 // Gives the waiting ceremony of session sessionId the browser's answer and answers the session's next step.

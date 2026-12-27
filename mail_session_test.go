@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // MAIL-M7-14's session through the receiver (MAIL-M7-13) on its fakes, over the in-memory stream seam and a fake
 // clock, with a sender speaking SMTP after the handshake: 250 only once every deposit is durable, held at evs, and
@@ -162,8 +162,19 @@ type mailSessionTestWorld struct {
 // A world whose session server takes mutate's changes to its args, serving once the receiver's key is live.
 func newMailSessionTestWorld(t *testing.T, mutate func(args *MailSessionArgs)) *mailSessionTestWorld {
 	t.Helper()
+	world := newMailSessionTestServer(t, newMailReceiverTestWorld(t, nil), mutate)
+	world.newReceiver(func(receiverArgs *MailReceiverArgs) {
+		receiverArgs.Serve = world.server.Serve
+	})
+	world.startServing()
+	return world
+}
+
+// The same world over receivers, whose receiver the caller makes and starts.
+func newMailSessionTestServer(t *testing.T, receivers *mailReceiverTestWorld, mutate func(args *MailSessionArgs)) *mailSessionTestWorld {
+	t.Helper()
 	world := &mailSessionTestWorld{
-		mailReceiverTestWorld: newMailReceiverTestWorld(t, nil),
+		mailReceiverTestWorld: receivers,
 		recipients: map[string]*MailSessionRecipient{
 			testMailSessionAlice: {Known: true, Address: testMailSessionAlice, RepoId: NewId()},
 			testMailSessionBob:   {Known: true, Address: testMailSessionBob, RepoId: NewId()},
@@ -225,10 +236,6 @@ func newMailSessionTestWorld(t *testing.T, mutate func(args *MailSessionArgs)) *
 		t.Fatal(err)
 	}
 	world.server = server
-	world.newReceiver(func(receiverArgs *MailReceiverArgs) {
-		receiverArgs.Serve = server.Serve
-	})
-	world.startServing()
 	return world
 }
 

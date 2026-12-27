@@ -16,7 +16,7 @@
 // where the mail app has it, which ur says here and ur mail status app by app (mail_app_tls.go). The design
 // names this command's flags nowhere: --network is ur mail's, as cli/UI.md records (plan-CORE-cli-ui-missing).
 
-package main
+package cli
 
 import (
 	"context"

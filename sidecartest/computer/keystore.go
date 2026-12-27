@@ -216,6 +216,12 @@ func (self *KeyStore) answer(call *busMessage) *busMessage {
 			alias = keyStoreNoObject
 		}
 		reply.signature, reply.body = "o", []any{alias}
+	case name == "Get(ss)" && call.path == keyStorePath && call.body[1] == "Collections":
+		collections := []any{}
+		if self.collection != KeyStoreNone {
+			collections = append(collections, keyStoreCollection)
+		}
+		reply.signature, reply.body = "v", []any{busVariant{signature: "ao", value: collections}}
 	case name == "Get(ss)" && call.path == keyStoreCollection && call.body[1] == "Locked":
 		reply.signature, reply.body = "v", []any{busVariant{signature: "b", value: self.collection == KeyStoreLocked}}
 	case name == "SearchItems(a{ss})":

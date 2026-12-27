@@ -12,6 +12,11 @@ func (self *Sidecar) OpenPageMemberReplica(ctx context.Context) (*MemberReplica,
 	return self.openMemberReplica(ctx, true)
 }
 
+// Nothing: this leg runs no component.
+func (self *MemberReplica) attachEvs() error {
+	return nil
+}
+
 // The browser opens its replica after enrollment. Its owner closes the follower with the network.
 func (self *Sidecar) attachConfigFollower(follower *SidecarConfigFollower) (func(), error) {
 	return nil, follower.followIdentity(self.Identity())
@@ -27,10 +32,11 @@ func (self *MemberReplica) setStatementPoster(args *EvsClientArgs) {}
 // Browser enrollment is through the owner's signed-in handoff.
 func (self *MemberReplica) installRecovery(group *GkmGroupClient) {}
 
-// This leg holds no island, so a child never makes a Genesis here.
-func (self *Sidecar) firstUseMakesGenesis() bool {
-	return !self.Paired()
-}
+// This leg links no bootstrap (sidecar_config_bootstrap.go), so nothing here starts a network.
+const sidecarBootstraps = false
+
+// Nor does it say where a device stands that waits to be let in (identity_waiting.go).
+func (self *Sidecar) tellWaiting() {}
 
 // This leg holds no island, so no first use makes its Genesis.
 func (self *Sidecar) StorageIslandFirstUse() bool {
@@ -44,14 +50,14 @@ func (self *Sidecar) holdsOwnIsland() bool {
 
 // Browser children read the signed genesis their network serves. Only the native
 // standalone owner's follower can publish a candidate when the log is empty.
-func (self *SidecarConfigFollower) trustFirstOwnerGenesis(_ context.Context, source *storageFirstUse, served []byte, readErr error) error {
+func (self *SidecarConfigFollower) trustFirstOwnerGenesis(_ context.Context, source *storageFirstUse, projection *ConfigProjection, readErr error) error {
 	if readErr != nil {
 		return readErr
 	}
-	return self.trustFirstUseGenesis(source, served, nil)
+	return self.trustFirstUseGenesis(source, projection.SignedGenesis, nil)
 }
 
 // HTTP members only read the record. The bound receipt and erasure readers share the follower’s authority.
-func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord) (func(), error) {
-	return nil, nil
+func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord, config *ConfigClient, evs *EvsClient) (func() (func(), error), error) {
+	return func() (func(), error) { return nil, nil }, nil
 }

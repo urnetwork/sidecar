@@ -3,8 +3,8 @@
 // What a device's mail is tuned by (MAIL-M7-17): MailSettings, one object for every part of §15 on a device, the
 // mailcfg table, ingest, the mailbox view and its writers, the component's own waits, and on the legs a receiver
 // builds on its receiver, sessions and checks (MailReceiveSettings, mail_settings_receive.go). DefaultMailSettings is
-// the one default, the leg's: a daemon's, and on the phone legs their app's, which ApplyMobileMailSettings makes of it
-// rather than keeping a second copy of a number (owner decision 815).
+// the one default, the leg's: a daemon's, and on the phone legs their app's and on a Worker ur.io's page's, which
+// ApplyMobileMailSettings makes of it rather than keeping a second copy of a number (owner decisions 815, 1150).
 
 package sidecar
 
@@ -42,6 +42,8 @@ type MailSettings struct {
 	Burner *MailBurnerSettings
 	// Mail's search join (mail_search.go); nil takes DefaultMailSearchSettings.
 	Search *MailSearchSettings
+	// A search of the mail wherever it is, on Burner's page (mail_find.go); nil takes DefaultMailFindSettings.
+	Find *MailFindSettings
 	// The apps' inbox calls (mail_inbox.go): their scans and flag changes; nil takes DefaultMailInboxSettings.
 	Inbox *MailInboxSettings
 	// Remote mail on a Community device paired with the receiver, and the receiver's route (mail_remote.go); nil takes
@@ -58,6 +60,13 @@ type MailSettings struct {
 	// The most bytes Read takes of one message: the largest mail_inbound_message_bytes (50 MiB, §20.4) and the
 	// headers ingest adds, as ingest's own bound holds a deposit.
 	ReadMaxByteCount int
+	// What agents' reads of messages keep and hold in memory (mail_read_kept.go); nil takes
+	// DefaultMailAgentReadSettings.
+	AgentRead *MailAgentReadSettings
+	// A message as it was sent, on the person's screen (mail_sent.go); nil takes DefaultMailSentSettings.
+	Sent *MailSentSettings
+	// The messages a person has not sent (mail_draft.go); nil takes DefaultMailDraftSettings.
+	Draft *MailDraftSettings
 	// The header fields Read returns of a message, the most of each field's bytes, and the most fields.
 	ReadHeaderValueMaxByteCount int
 	// The names SaveAttachment tries in a folder that holds the attachment's own, "report (2).pdf" after "report.pdf",
@@ -74,10 +83,17 @@ type MailSettings struct {
 	CheckInterval time.Duration
 	// Desktop DNS checks on held keys. A nonpositive interval suppresses the daily timer.
 	RecordsCheckInterval time.Duration
+	// How often the component erases what has stood its days in a repo's trash (mail_component_trash.go), and the
+	// shortest wait after a shred that failed or was cut off.
+	TrashShredInterval time.Duration
+	TrashRetryInterval time.Duration
+	// How often the component asks whether a mail repo's index still needs its one whole build, at most
+	// (mail_component_index.go).
+	IndexLookInterval time.Duration
 	// Local report and approval bounds. Nil disables guided suggestions.
 	Guided *MailGuidedSettings
-	// How often it looks while the Sidecar holds nothing to bind yet: no evs component, or no verified state, which
-	// land without telling mail.
+	// How often it looks while the Sidecar holds nothing to bind yet, no evs component or no verified state, beside each
+	// time that the Sidecar tells of its config follower or replica (Sidecar.WatchMemberReplica).
 	UnboundCheckInterval time.Duration
 	// How long turning mail on waits for the first binding on a device that was just enrolled, and a send for the detail
 	// of the policy that names its From (awaitPolicyDetail). Nonpositive asks once.
@@ -133,6 +149,9 @@ func DefaultMailSettings() *MailSettings {
 		ApprovalPendingMaxCount:     8,
 		CheckInterval:               5 * time.Minute,
 		RecordsCheckInterval:        24 * time.Hour,
+		TrashShredInterval:          24 * time.Hour,
+		TrashRetryInterval:          10 * time.Minute,
+		IndexLookInterval:           time.Hour,
 		Guided:                      DefaultMailGuidedSettings(),
 		UnboundCheckInterval:        30 * time.Second,
 		EnableBindTimeout:           20 * time.Second,
@@ -146,6 +165,8 @@ func DefaultMailSettings() *MailSettings {
 		ApplyMobileMailSettings(settings, MailHostProfileIos)
 	case sidecarLegAndroid:
 		ApplyMobileMailSettings(settings, MailHostProfileAndroid)
+	case sidecarLegWorker:
+		ApplyMobileMailSettings(settings, MailHostProfilePage)
 	}
 	return settings
 }
@@ -154,18 +175,18 @@ func DefaultMailSettings() *MailSettings {
 func (self *MailSettings) valid() bool {
 	return self != nil && self.Config != nil && self.Ingest != nil && self.Store != nil && self.Receive != nil && self.Imap != nil &&
 		self.Send.valid() && self.Outbox.valid() && self.Forward.valid() && self.Vault != nil && self.Vault.blockSettings().valid() && self.Codes.valid() && self.Burner.valid() &&
-		(self.Inbox == nil || self.Inbox.valid()) && (self.Password == nil || self.Password.valid()) && self.Community.valid() &&
+		(self.Inbox == nil || self.Inbox.valid()) && (self.Sent == nil || self.Sent.valid()) && (self.Draft == nil || self.Draft.valid()) && (self.Find == nil || self.Find.valid()) && (self.Password == nil || self.Password.valid()) && self.Community.valid() &&
 		(self.Remote == nil || self.Remote.valid()) && (self.RemoteWake == nil || self.RemoteWake.valid()) &&
 		0 < self.ReadMaxByteCount && 0 < self.ReadHeaderValueMaxByteCount && 0 < self.ReadHeaderMaxCount && 0 < self.AttachmentNameTryMaxCount &&
 		0 < self.ApprovalPendingMaxCount && 0 < self.AddressScanMaxCount && 0 < self.CheckInterval && 0 < self.UnboundCheckInterval && 0 < self.GroupWatchMaxCount &&
-		0 < self.IndexerKeyTimeout
+		0 < self.IndexerKeyTimeout && 0 < self.TrashShredInterval && 0 < self.TrashRetryInterval && 0 < self.IndexLookInterval
 }
 
 // §18.4's values for an app host of profile (MAIL-M8-04): the profile, which listens only while the app is open and
 // is never a mail indexer, and on the legs a receiver builds on its phone values: max_streams' 16 sessions and the 4
 // check slots as §15.5 fixes them, and 2 deposits at once, the spool keeping every message off the heap
 // (applyMobileMailSettings). The phone legs' DefaultMailSettings applies it with their app's profile (owner decision
-// 815); exported so a host keeps no second copy of a number.
+// 815), a Worker's with ur.io's page's; exported so a host keeps no second copy of a number.
 func ApplyMobileMailSettings(settings *MailSettings, profile MailHostProfile) {
 	if settings == nil {
 		return

@@ -94,7 +94,7 @@ func (self *Sidecar) programScheduleApproval(ctx context.Context, id Id) (*progr
 	}
 	// A later cancellation still counts. Look only in the same synced,
 	// verified vault that supplied the approval and the decision.
-	if programScheduleCancelled(auth, request, approvals.reader.Entries(log)) {
+	if programScheduleCancelled(auth, request, approvals.answers(log)) {
 		return nil, ErrProgramScheduleRefused
 	}
 	if protocol.ApprovalVerdict(decision.Decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE ||
@@ -121,12 +121,14 @@ func (self *Sidecar) programScheduleApproval(ctx context.Context, id Id) (*progr
 	return &programScheduleApproval{action: bytes.Clone(request.Action.Bytes), member: owner, channel: protocol.ApprovalChannel(decision.Decision.GetChannel())}, ctx.Err()
 }
 
-// Whether entries, the log of request, hold a cancel of it by a member who
-// may give one (recordAnswerCloses). A sidecar that deposits in the vault can
-// file one in another's name, and that ends no schedule.
+// Whether entries, the log of request, hold what ends its schedule: a cancel
+// of it by a member who may give one, or an answer whose writer's right was
+// not judged (recordAnswerStops). A sidecar that deposits in the vault can
+// file a cancel in another's name, and that ends no schedule.
 func programScheduleCancelled(auth RecordAuthView, request *StoredApprovalRequest, entries []*RecordReadEntry) bool {
 	return slices.ContainsFunc(entries, func(answer *RecordReadEntry) bool {
 		answered, ok := recordAnswerApprovalId(answer)
-		return ok && answered == request.ApprovalId() && answer.Kind() == RecordKindApprovalCancel && recordAnswerCloses(auth, request, answer)
+		return ok && answered == request.ApprovalId() && (answer.Kind() == RecordKindApprovalCancel || answer.Right != RecordEntryRightJudged) &&
+			recordAnswerStops(auth, request, answer)
 	})
 }

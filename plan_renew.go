@@ -161,7 +161,7 @@ type planRenewerArgs struct {
 	// A watch of a repo's writes, as a Sidecar's repo change listener; nil polls alone.
 	Watch func(repoId Id, notify func()) func()
 	Http  PlanHttpSource
-	// The person's current choice, nil when a fixture always uses the saved route.
+	// The person's current choice as they made it, nil when a fixture always uses the saved route.
 	Choice func(context.Context, string) (ModelEgress, error)
 	// Whether this device's calls leave as a page's do (ModelEgress.onLeg); nil says they do not.
 	Page func() bool
@@ -474,7 +474,7 @@ func (self *PlanRenewer) presentAttempt(ctx context.Context, attempt *Connection
 			// a token goes to no host the plans line does not list (§30.4): not presented
 			return nil, planRefusal(PlanCodeUnreachable, definition.Id, nil, "the login's token endpoint is off the plan's signed hosts")
 		}
-		client, err := self.http(ctx, definition.Id, connection.Plan.Egress)
+		client, err := self.http(ctx, definition.Id, connection.Plan.Egress.onLeg(self.page != nil && self.page()))
 		if err != nil {
 			return nil, planRefusal(PlanCodeUnreachable, definition.Id, err, "the plan's exit is not available")
 		}

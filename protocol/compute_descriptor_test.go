@@ -50,13 +50,21 @@ var testComputeDesignPlacements = []struct {
 		name: "ComputeSearchAuthorizeRequest", path: "protocol/websearch.proto",
 		fields: []string{
 			"1 catalog_version uint64", "2 request_id bytes", "3 agent_id bytes", "4 attempt uint32", "5 sealed_payee bytes",
-			"6 amount uint64", "7 asset bytes", "8 network string", "9 outcomes SearchOutcomes",
+			"6 amount uint64", "7 asset bytes", "8 network string", "9 outcomes SearchOutcomes", "10 engine string",
 		},
 	},
 	{name: "SearchPayee", path: "protocol/websearch.proto", fields: []string{"1 pay_to bytes", "2 nonce bytes"}},
 	{
 		name: "SearchOutcomes", path: "protocol/websearch.proto",
-		fields: []string{"1 ok uint32", "2 provider_error uint32", "3 timeout uint32", "4 refused uint32"},
+		fields: []string{"1 ok uint32", "2 provider_error uint32", "3 timeout uint32", "4 refused uint32", "5 engines repeated SearchEngineOutcomes"},
+	},
+	{
+		name: "SearchEngineOutcomes", path: "protocol/websearch.proto",
+		fields: []string{
+			"1 engine string", "2 ok uint32", "3 provider_error uint32", "4 timeout uint32", "5 refused uint32", "6 passed_unavailable uint32",
+			"7 passed_refused uint32", "8 passed_rate_limited uint32", "9 passed_price uint32", "10 passed_payee uint32", "11 passed_offer uint32",
+			"12 passed_closed uint32",
+		},
 	},
 	{
 		name: "ComputeSearchAuthorization", path: "protocol/websearch.proto",

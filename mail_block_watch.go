@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // How a receiver hears that a block set it may read changed (§15.9.2's "Taking effect", D-BW-16).
 //

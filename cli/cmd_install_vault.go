@@ -8,7 +8,7 @@
 // ur harness needs the vault too, since a session's claim is written there before its first entry, so its first session
 // asks for the yes itself (harnessRecordVault).
 
-package main
+package cli
 
 import (
 	"context"

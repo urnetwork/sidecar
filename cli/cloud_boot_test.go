@@ -3,12 +3,13 @@
 // enrollment through urDaemonNetwork.enroll on the Net's api, the boot record on the fake's serial port, and the
 // wizard's device proposing the admission from that record alone (OpenCloudIndexerAdmission).
 
-package main
+package cli
 
 import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -323,6 +324,7 @@ func (self *testCloudBootWorld) start() *urDaemonNetwork {
 		StateDirectory: directory,
 		SocketPath:     filepath.Join(directory, "s"),
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
+		Ingest:         sidecartest.IngestFrom(os.Getpid()),
 		Version:        sidecar.Version,
 	})
 	if err != nil {

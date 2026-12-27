@@ -1,7 +1,7 @@
 // The sink adapter over a posture store that has no room: what was not kept is named as that, so the root hands it
 // again (sidecar.ErrBridgeStateNotKept), and what the posture refuses is not.
 
-package main
+package cli
 
 import (
 	"bytes"

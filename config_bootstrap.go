@@ -76,7 +76,9 @@ type ConfigBootstrapArgs struct {
 	// row by its hash (identity_key_sha256; D-TEAM-44), as an invite fragment, a pin and its safety number do.
 	SidecarId         Id
 	IdentityPublicKey []byte
-	Sign              ConfigSignFunction
+	// This device runs in a browser, which the Genesis says for good (owner decision 1436).
+	Browser bool
+	Sign    ConfigSignFunction
 	// The config repo the Genesis names, a fresh id.
 	ConfigRepoId Id
 	// The time the first device began its durable draft, kept across retries. Zero uses Clock.
@@ -98,6 +100,9 @@ type ConfigBootstrapArgs struct {
 	// The first head's files beside its genesis, a policy or a ServiceSettings; nil for none. A bridge/block or a
 	// socket/key here stands, and none is drawn.
 	Files map[string][]byte
+	// The first head turns on no authorization feature beside those of the ServiceSettings in Files: a retry whose push
+	// is sealed already, perhaps by a build that implemented fewer. False turns on each this build implements.
+	KeepAuthFeatures bool
 	// The first bridge block's draw (the file header); nil is crypto/rand's reader.
 	BridgeBlockRandom io.Reader
 	// An island's Genesis on Community: the first head takes the network's derived block, never a draw (§17.4's
@@ -123,6 +128,10 @@ type ConfigFirstHead struct {
 	// The config kind's commit, once the repo is active (EvsClient.CommitConfigHead).
 	Commit func(ctx context.Context, push *ConfigHeadPush) error
 }
+
+// The log begins with this device's genesis, and didn't take the base that came with it: another base 1 of this device
+// may stand there, from an earlier try whose answer was lost.
+var errConfigOwnGenesisStands = errors.New("this device's genesis stands")
 
 // What BootstrapNetwork came to.
 type ConfigBootstrapResult struct {
@@ -165,6 +174,9 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 		OwnerIdentityPublicKey: bytes.Clone(args.IdentityPublicKey),
 		TimeMs:                 genesisTime.UnixMilli(),
 	}
+	if args.Browser {
+		genesis.OwnerCapabilities = configCapabilityBrowser
+	}
 	signedGenesis, err := configSignRecord(args.Sign, bridge.SignedType_SIGNED_GENESIS, genesis)
 	if err != nil {
 		return nil, err
@@ -174,6 +186,10 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 	}
 	genesisChain := bridge.GenesisChain(signedGenesis)
 
+	features := AuthFeaturesImplemented()
+	if args.KeepAuthFeatures {
+		features = 0
+	}
 	files := map[string][]byte{}
 	for path, data := range args.Files {
 		files[path] = bytes.Clone(data)
@@ -189,6 +205,7 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 		}
 	}
 	if files[ConfigHeadSocketKeyPath] == nil {
+		// §9.4's K_sock, which a config writer creates with the repo (§8.8)
 		if files[ConfigHeadSocketKeyPath], err = MarshalSocketKeyFile(NewSocketKeyFile()); err != nil {
 			return nil, fmt.Errorf("config bootstrap: the first socket-name key: %w", err)
 		}
@@ -206,7 +223,7 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 		}
 		// the features first, so the starting policy plans on the head it lands in: Team's starting document holds the
 		// rules of each feature the head turns on, whose forms its compile refuses before (AclTeamStartDocumentFor)
-		if head, err = configHeadWithAuthFeatures(head, args.Sign, AuthFeaturesImplemented()); err != nil {
+		if head, err = configHeadWithAuthFeatures(head, args.Sign, features); err != nil {
 			return nil, fmt.Errorf("config bootstrap: the first head's features: %w", err)
 		}
 		if initialize := args.First.Initialize; initialize != nil {
@@ -218,7 +235,7 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 				return nil, errors.New("config bootstrap: the starting policy did not preserve Genesis")
 			}
 		}
-		if head, err = configHeadWithAuthFeatures(head, args.Sign, AuthFeaturesImplemented()); err != nil {
+		if head, err = configHeadWithAuthFeatures(head, args.Sign, features); err != nil {
 			return nil, fmt.Errorf("config bootstrap: the first head's features: %w", err)
 		}
 		key, err := args.First.Draft(ctx, genesisLog.State())
@@ -229,7 +246,7 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 			return nil, fmt.Errorf("config bootstrap: the first head: %w", err)
 		}
 	} else {
-		if head, err = configHeadWithAuthFeatures(head, args.Sign, AuthFeaturesImplemented()); err != nil {
+		if head, err = configHeadWithAuthFeatures(head, args.Sign, features); err != nil {
 			return nil, fmt.Errorf("config bootstrap: the first head's features: %w", err)
 		}
 		if push, err = args.Heads.PrepareConfigHead(ctx, head, 0); err != nil {
@@ -245,6 +262,10 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 		return nil, err
 	}
 	rowsSha256 := sha256.Sum256(rows)
+	authFeatures, err := ProjectionHeaderAuthFeatures(rows)
+	if err != nil {
+		return nil, err
+	}
 	signedHeader, err := configSignRecord(args.Sign, bridge.SignedType_SIGNED_PROJECTION_HEADER, &bridge.ProjectionHeader{
 		NetworkId:        args.NetworkId.Bytes(),
 		Version:          1,
@@ -254,6 +275,7 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 		ConfigHeadSha256: bytes.Clone(push.Chain[:]),
 		RowsSha256:       rowsSha256[:],
 		RowsByteCount:    uint32(len(rows)),
+		AuthFeatures:     authFeatures,
 	})
 	if err != nil {
 		return nil, err
@@ -275,7 +297,7 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 		}
 		// this device's genesis holds entry 0, so its base 1 is entry 1: retrying the same base answers it
 		if pin, publishErr = args.Publisher.PublishConfigBase(ctx, base); publishErr != nil {
-			return nil, publishErr
+			return nil, fmt.Errorf("%w: %w", errConfigOwnGenesisStands, publishErr)
 		}
 	}
 
@@ -306,11 +328,12 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 	return &ConfigBootstrapResult{SignedGenesis: signedGenesis, GenesisChain: genesisChain, Won: true, Pin: pin, Push: push, State: state}, nil
 }
 
-// The features a first head turns on, with no prompt (§16.6's v1 row, QD-1672). A format a later release adds is no
-// default: an Owner or Admin turns it on (Sidecar.TurnOnAuthFeature), implicit_tag_owners only by its own reviewed
-// activation (Sidecar.ActivateImplicitTagOwners; QD-1754, QD-1801), and address_moves with a change of a Team's own
-// roles too (Sidecar.SaveTeamRole).
-const authFeaturesFirstHead = AuthFeatureAgentRepos | AuthFeatureComputePolicy | AuthFeatureListeners | AuthFeatureEnclaves
+// The features a first head turns on, with no prompt (§16.6's v1 row, QD-1672): every one this release's first networks
+// start with. A format a later release adds is no default: an Owner or Admin turns it on (Sidecar.TurnOnAuthFeature),
+// implicit_tag_owners only by its own reviewed activation (Sidecar.ActivateImplicitTagOwners; QD-1754, QD-1801), and
+// address_moves with a change of a Team's own roles too (acl_save_address_moves.go).
+const authFeaturesFirstHead = AuthFeatureAgentRepos | AuthFeatureComputePolicy | AuthFeatureListeners | AuthFeatureEnclaves |
+	AuthFeatureMailRules | AuthFeatureTeamRoles | AuthFeatureAgentRequests | AuthFeatureEnclaveMail | AuthFeaturePublishUntilEnded
 
 // Applies the automatic first-head defaults, preserving current settings. An existing record stays byte-identical
 // when it already carries those defaults. Implicit tag ownership must first be confirmed on an existing network.

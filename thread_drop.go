@@ -23,6 +23,9 @@ type ThreadDropFile struct {
 	Name  string `json:"name"`
 	Size  int64  `json:"size"`
 	State string `json:"state"`
+	// State by name, one of threadDropChange's values, and whether the change is that the file went. An app words it (T37)
+	Change  string `json:"change,omitempty"`
+	Deleted bool   `json:"deleted,omitempty"`
 }
 
 // The state of a file the removal deletes and no archive keeps.
@@ -297,7 +300,8 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 			return ErrThreadNoSession
 		}
 		d.work.drop = &threadDropDecision{gone: true}
-		d.preview.Lines = append(d.preview.Lines, container.unreachable("archive")+" or remove, so only this thread is dropped. Restore the thread within 30 days.")
+		d.preview.note(ThreadNote{Id: ThreadNotePullDropped, Count: threadKeptDays(drops.settings.DroppedKept)},
+			container.unreachable("archive")+" or remove, so only this thread is dropped. Restore the thread within 30 days.")
 		d.preview.Loss = &ThreadDropPreview{Holder: holderId, Repository: t.Where.Repository, Branch: t.Where.Branch, Worktree: t.Where.Worktree}
 		return nil
 	}
@@ -312,7 +316,7 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 		if container != nil {
 			carrier = "This device archives the work and then removes it once the enclave can be reached. Restore ends 30 days after removal."
 		}
-		d.preview.Lines = append(d.preview.Lines, threadDropWaits+holderName, carrier,
+		d.preview.note(ThreadNote{Id: ThreadNoteDropWaits, Text: holderId}, threadDropWaits+holderName, carrier,
 			"It asks you again if the work changed, or if removing it would delete files no archive keeps.")
 		loss := &ThreadDropPreview{Holder: holderId, Repository: t.Where.Repository, Branch: t.Where.Branch, Worktree: t.Where.Worktree}
 		if t.Where.Oid != nil {
@@ -340,7 +344,7 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 				continue
 			}
 			if entry.Phase == "restoring" || entry.Phase == "reopening" {
-				d.preview.Blocked = "This is on its way back. " + keeperName + " goes on with it by itself"
+				d.preview.block(ThreadBlockedReturning, keeperName, "This is on its way back. "+keeperName+" goes on with it by itself")
 				return nil
 			}
 			if entry.Phase == "dropped" {
@@ -350,11 +354,12 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 		}
 		receipt := &op.journal.Receipt
 		if container != nil && (container.gone || receipt.Label.Place == (threadArchivePlace{}) && v.WriterSidecarId == place.Holder) {
-			d.preview.Blocked = container.unreachable("restore")
+			d.preview.block(ThreadBlockedEnclave, container.name, container.unreachable("restore"))
 			return nil
 		}
 		if container != nil && receipt.Label.Place == (threadArchivePlace{}) {
-			d.preview.Blocked = "Restore this on " + drops.deviceName(v.WriterSidecarId) + ", which dropped it and holds its archive's key"
+			dropper := drops.deviceName(v.WriterSidecarId)
+			d.preview.block(ThreadBlockedOtherDevice, dropper, "Restore this on "+dropper+", which dropped it and holds its archive's key")
 			return nil
 		}
 		if receipt.Label.Place != place || receipt.ClosedMillis != t.Close.AtMillis || receipt.UntilMillis != time.UnixMilli(t.Close.AtMillis).Add(drops.settings.DroppedKept).UnixMilli() {
@@ -370,13 +375,13 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 		}
 		err := files.restorable(ctx, t, op.snapshot)
 		if container != nil && errors.Is(err, errThreadContainerUnreachable) {
-			d.preview.Blocked = container.unreachable("restore")
+			d.preview.block(ThreadBlockedEnclave, container.name, container.unreachable("restore"))
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		d.preview.Lines = append(d.preview.Lines, "Restore on "+holderName+" without replacing any existing work")
+		d.preview.note(ThreadNote{Id: ThreadNoteRestores, Text: holderId}, "Restore on "+holderName+" without replacing any existing work")
 		d.preview.Lines = append(d.preview.Lines, threadRestoreLines(t.What)...)
 	} else {
 		for _, entry := range j {
@@ -401,15 +406,15 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 			return err
 		}
 		op.journal.Receipt.Label = threadArchiveLabel{Place: place, Thread: t.Id, Revision: v.EntryId, Inventory: sha256.Sum256(op.raw)}
-		d.preview.Lines = append(d.preview.Lines,
+		d.preview.note(ThreadNote{Id: ThreadNoteArchived, Text: threadReviewId(place.Holder), Count: threadKeptDays(drops.settings.DroppedKept)},
 			"Archive first. Ignored files are excluded.",
 			"Restore requires this same device and its protected local key ("+keeperName+").",
 			"Losing this device or key can permanently lose this work. Restore ends 30 days after removal.")
 		if len(op.snapshot.Held) != 0 {
-			d.preview.Lines = append(d.preview.Lines, "This repository is too large to archive whole. The archive keeps what only this work has, and Restore needs the repository for the rest.")
+			d.preview.note(ThreadNote{Id: ThreadNoteArchivePartial}, "This repository is too large to archive whole. The archive keeps what only this work has, and Restore needs the repository for the rest.")
 		}
 		if container != nil {
-			d.preview.Lines = append(d.preview.Lines, "Restore puts this back in "+holderName+", and only until that enclave is stopped: its disk ends then.")
+			d.preview.note(ThreadNote{Id: ThreadNoteEnclaveEnds, Text: holderName}, "Restore puts this back in "+holderName+", and only until that enclave is stopped: its disk ends then.")
 		}
 	}
 	loss := op.snapshot.Loss
@@ -434,9 +439,10 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 	for _, file := range loss.Files {
 		d.preview.Lines = append(d.preview.Lines, fmt.Sprintf("%s  %s  %d bytes", file.State, file.Name, file.Size))
 	}
-	d.preview.Lines = append(d.preview.Lines, fmt.Sprintf("Archive uses %d bytes before encryption and padding", len(op.raw)))
+	d.preview.note(ThreadNote{Id: ThreadNoteArchiveBytes, Count: int64(len(op.raw))},
+		fmt.Sprintf("Archive uses %d bytes before encryption and padding", len(op.raw)))
 	if choice.Backlog != "" && t.Where.PullRequest != "" {
-		d.preview.Lines = append(d.preview.Lines, "The pull request will stay open. Close it on its host.")
+		d.preview.note(ThreadNote{Id: ThreadNotePullOpen}, "The pull request will stay open. Close it on its host.")
 		return nil
 	}
 	return nil

@@ -4,10 +4,10 @@
 //
 //	asked      the incarnation the log admitted, over the overlay, by the EVIDENCE call: its peer must hold the identity
 //	           key its admission names, before and after the call
-//	answered   B, naming this network, this enclave and the indexer's role, with evidence on this device's own nonce and
-//	           the keys it binds, the identity key among them
-//	provider   the broker's word for whom to hold the evidence to. A wrong one passes nothing: a provider that gives
-//	           evidence must give it, and Cathedral, which gives none, is consented to as that and with no label
+//	answered   B, naming this network, this enclave and the indexer's role, with the keys it binds, the identity key among
+//	           them, and both its services running
+//	provider   the broker's word for whom to hold the answer to. A wrong one passes nothing: Cathedral, which gives no
+//	           evidence, is consented to as that and with no label, and every other is refused (enclaveIndexerChecks)
 //	own cloud  its evidence needs the machine type and region its owner's device keeps, so another member's device
 //	           passes none of it yet: the member may withdraw a grant and make none
 //
@@ -27,17 +27,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// This device's own verification, which it uses unless its host installed another.
-func (self *Sidecar) deviceEnclaveIndexerVerification() *EnclaveIndexerVerification {
-	return &EnclaveIndexerVerification{
-		Services: self.heldIndexerServices(),
-		// No device but the incarnation's own knows that a newer one receives, so the one before it is asked for as
-		// long as it stands.
-		Receives: func(Id) bool { return false },
-		Verify:   self.verifyEnclaveIndexer,
-	}
-}
-
 // Opens a designation's services with the config repo's keys this device already holds.
 func (self *Sidecar) heldIndexerServices() MailIndexerServices {
 	return ConfigIndexerServicesOpener(func(generation uint64) *EvsRepoKey {
@@ -55,7 +44,7 @@ func (self *Sidecar) heldIndexerServices() MailIndexerServices {
 
 // The admission of a standing incarnation of the network's indexer enclave.
 func enclaveIndexerAdmitted(state *ConfigState, enclaveId Id, sidecarId Id, now time.Time) (*bridge.SidecarRow, error) {
-	if state == nil || enclaveId == (Id{}) || state.Suspended(sidecarId) {
+	if state == nil || enclaveId == (Id{}) || !state.AuthFeatureOn(AuthFeatureEnclaves) || state.Suspended(sidecarId) || state.Parked(sidecarId) {
 		return nil, ErrEnclaveIndexerGrant
 	}
 	row, standing := state.standingSidecar(sidecarId, now.UnixMilli())
@@ -66,13 +55,15 @@ func enclaveIndexerAdmitted(state *ConfigState, enclaveId Id, sidecarId Id, now 
 	return row, nil
 }
 
-// See EnclaveIndexerVerification.Verify and the file header.
-func (self *Sidecar) verifyEnclaveIndexer(ctx context.Context, enclaveId Id, sidecarId Id) (EnclaveIndexerConsent, error) {
-	refuse := func(why string, err error) (EnclaveIndexerConsent, error) {
+// See EnclaveIndexerVerification.Verify and the file header. The second answer is what the incarnation said, whose
+// receiving the device's check keeps (enclaveIndexerCheck.verify). An answer that isn't the indexer's wraps
+// ErrEnclaveIndexerGrant.
+func (self *Sidecar) verifyEnclaveIndexer(ctx context.Context, enclaveId Id, sidecarId Id) (EnclaveIndexerConsent, *protocol.EnclaveEvidenceResult, error) {
+	refuse := func(why string, err error) (EnclaveIndexerConsent, *protocol.EnclaveEvidenceResult, error) {
 		if err == nil {
-			err = ErrEnclaveEvidenceInvalid
+			err = fmt.Errorf("%w: %w", ErrEnclaveIndexerGrant, ErrEnclaveEvidenceInvalid)
 		}
-		return EnclaveIndexerConsent{}, fmt.Errorf("the indexer's %s: %w", why, err)
+		return EnclaveIndexerConsent{}, nil, fmt.Errorf("the indexer's %s: %w", why, err)
 	}
 	state, err := self.verifiedConfigState()
 	if err != nil {
@@ -122,6 +113,13 @@ func (self *Sidecar) verifyEnclaveIndexer(ctx context.Context, enclaveId Id, sid
 	if err != nil {
 		return refuse("answer", err)
 	}
+	// admitted still, once it has answered
+	if state, err = self.verifiedConfigState(); err != nil {
+		return refuse("admission", err)
+	}
+	if _, err = enclaveIndexerAdmitted(state, enclaveId, sidecarId, self.clock.Now()); err != nil {
+		return refuse("admission", err)
+	}
 	provider, err := self.enclaveIndexerProvider(ctx, enclaveId, sidecarId, bootstrap, result.Bootstrap)
 	if err != nil {
 		return refuse("provider", err)
@@ -131,55 +129,55 @@ func (self *Sidecar) verifyEnclaveIndexer(ctx context.Context, enclaveId Id, sid
 		Provider: provider, Bootstrap: result.Bootstrap, Nonce: nonce, Answer: result.Answer})
 	switch {
 	case errors.Is(err, ErrEnclaveUnattested) && enclaveRoomAnswer(result.Answer, false):
-		return consent, nil
+		return consent, result, nil
 	case err != nil:
 		return refuse("evidence", err)
 	}
 	consent.Label = verified.Result.GetLabel()
-	return consent, nil
+	return consent, result, nil
 }
 
 // Holds the incarnation's answer to its admission: B is this network's indexer, its two services run and nothing of an
-// agents' enclave does, and the keys it binds name the identity the log admitted and the peer proved.
+// agents' enclave does, and the keys it binds name the identity the log admitted and the peer proved. One in a person's own
+// cloud is refused, and so is evidence beside a room's keys: neither can be judged here yet. Each refusal wraps
+// ErrEnclaveIndexerGrant.
 func enclaveIndexerAnswered(result *protocol.EnclaveEvidenceResult, row *bridge.SidecarRow, identity []byte, networkId Id, enclaveId Id,
 	formats *EnclaveFormatSettings) (*protocol.EnclaveBootstrap, error) {
 	bootstrap, err := ParseEnclaveBootstrap(result.GetBootstrap(), formats)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrEnclaveIndexerGrant, err)
+	}
+	if bootstrap.GetCloud() != "" {
+		return nil, fmt.Errorf("%w: %w", ErrEnclaveIndexerGrant, ErrEnclaveUnattested)
 	}
 	hash, bound := bridge.SigningKeyHash(identity), result.GetAnswer().GetKeys().GetIdentityPublicKey()
 	switch {
 	case !bytes.Equal(bootstrap.GetNetworkId(), networkId.Bytes()) || !bytes.Equal(bootstrap.GetEnclaveId(), enclaveId.Bytes()),
 		bootstrap.GetRole() != protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER,
+		!enclaveRoomAnswer(result.GetAnswer(), false),
 		!bytes.Equal(bound, hash[:]) || !bytes.Equal(bound, row.GetIdentityKeySha256()),
 		result.GetHarnessServing() || result.GetCardsTakenOver() || !result.GetMailReceiverUp() || !result.GetSearchUp():
-		return nil, ErrEnclaveEvidenceInvalid
+		return nil, fmt.Errorf("%w: %w", ErrEnclaveIndexerGrant, ErrEnclaveEvidenceInvalid)
 	}
 	return bootstrap, nil
 }
 
-// The provider the incarnation of bootstrap runs at: the person's own cloud as B names it, else the broker's word, held
-// to this very incarnation. It is kept for the notice.
+// The provider the incarnation of bootstrap runs at: the broker's word, held to this very incarnation. It is kept for the
+// notice.
 func (self *Sidecar) enclaveIndexerProvider(ctx context.Context, enclaveId Id, sidecarId Id, bootstrap *protocol.EnclaveBootstrap, raw []byte) (string, error) {
-	provider := bootstrap.GetCloud()
-	if provider == "" {
-		client, err := self.EnclaveClient()
-		if err != nil {
-			return "", err
-		}
-		view, err := client.Get(ctx, enclaveId)
-		if err != nil {
-			return "", err
-		}
-		hash := EnclaveBootstrapSha256(raw)
-		if view.GetRole() != protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER || view.GetIncarnation() != bootstrap.GetIncarnation() ||
-			!bytes.Equal(view.GetBootstrapSha256(), hash[:]) {
-			return "", ErrEnclaveEvidenceInvalid
-		}
-		provider = view.GetProvider()
+	client, err := self.EnclaveClient()
+	if err != nil {
+		return "", err
 	}
-	if provider == "" {
-		return "", ErrEnclaveEvidenceInvalid
+	view, err := client.Get(ctx, enclaveId)
+	if err != nil {
+		return "", err
+	}
+	hash := EnclaveBootstrapSha256(raw)
+	provider := view.GetProvider()
+	if view.GetRole() != protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER || view.GetIncarnation() != bootstrap.GetIncarnation() ||
+		!bytes.Equal(view.GetBootstrapSha256(), hash[:]) || provider == "" {
+		return "", fmt.Errorf("%w: %w", ErrEnclaveIndexerGrant, ErrEnclaveEvidenceInvalid)
 	}
 	if component, err := sidecarComputeComponent[enclaveMailboxComponent](self, enclaveMailboxComponentName); err == nil {
 		component.keepProvider(sidecarId, provider)
@@ -201,7 +199,7 @@ func (self *Sidecar) enclaveIndexerDisclosure(ctx context.Context, running Id) f
 			if err != nil {
 				return "", "", err
 			}
-			asking, cancel := context.WithTimeout(ctx, self.enclaveNoticeSettings().ReadinessPollTimeout)
+			asking, cancel := context.WithTimeout(ctx, self.enclaveSettings().ReadinessPollTimeout)
 			defer cancel()
 			view, err := client.Get(asking, enclaveId)
 			if err != nil {
@@ -227,19 +225,11 @@ func (self *Sidecar) enclaveIndexerDisclosure(ctx context.Context, running Id) f
 	}
 }
 
-// The enclave settings this device was made with, the defaults where it has none.
-func (self *Sidecar) enclaveNoticeSettings() *EnclaveSettings {
-	if self.settings == nil || self.settings.Enclave == nil {
-		return DefaultEnclaveSettings()
-	}
-	return self.settings.Enclave
-}
-
 // What this device tells its person of the network's indexer enclave: nil where none reads the network's mail. The
 // provider is left out where it cannot be read now, since the member is told at once all the same.
 func (self *Sidecar) enclaveIndexerNotice(ctx context.Context, state *ConfigState, services MailIndexerServices) (*MailIndexerNotice, error) {
 	now := self.clock.Now()
-	settings := self.enclaveNoticeSettings()
+	settings := self.enclaveSettings()
 	running := Id{}
 	if indexer, ok := state.EnclaveIndexer(now.UnixMilli(), settings.IndexerTeamReceptionDelay, nil); ok && indexer.HasRunning {
 		running = indexer.Running
@@ -252,7 +242,7 @@ func (self *Sidecar) enclaveIndexerNotice(ctx context.Context, state *ConfigStat
 		ReadsFromMillis: notice.ReadAt.UnixMilli(), Provider: notice.Provider, Disclosure: notice.Disclosure, MailAccess: notice.MailAccess}
 	if member, ok := configRowMember(state.SidecarRow(notice.SignerId)); ok {
 		told.SetUpByMember = &member
-		told.SetUpByName = self.configMemberEmails()[member]
+		told.SetUpByName = self.computeConfigMemberEmails()[member]
 	}
 	return told, nil
 }

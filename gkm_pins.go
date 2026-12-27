@@ -220,24 +220,65 @@ func (self *GkmGroupClient) pinsMoved(repoId Id, stored *gkmRepoPins, next *gkmR
 
 // Reads every held repo's pins, and for each group this device is a leaf of its epoch's leaves, into memory: what
 // GenHeads, GroupHeads and AckGroups answer from. Run once when the client starts and at each resync; every pin's
-// move keeps it current between.
+// move keeps it current between, and one that moves while this reads stays. A repo whose pins don't read is in the error,
+// and memory keeps what it had of it.
 func (self *GkmGroupClient) LoadHeads() error {
+	repoIdPins := map[Id]*gkmRepoPins{}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for repoId, head := range self.repoIdHeads {
+			repoIdPins[repoId] = head.pins
+		}
+	}()
 	repoIds, err := self.heldRepoIds()
 	if err != nil {
 		return err
 	}
 	repoIdHeads := map[Id]*gkmRepoHead{}
+	unread := map[Id]bool{}
+	errs := []error{}
 	for _, repoId := range repoIds {
 		pins, err := self.repoPins(repoId)
+		if errors.Is(err, ErrGkmKeyMissing) {
+			continue
+		}
 		if err != nil {
+			unread[repoId] = true
+			errs = append(errs, fmt.Errorf("repo %s: %w", repoId, err))
 			continue
 		}
 		repoIdHeads[repoId] = &gkmRepoHead{pins: pins, leafIds: self.pinnedLeafIds(pins)}
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	for repoId, head := range self.repoIdHeads {
+		if unread[repoId] || head.pins != repoIdPins[repoId] {
+			repoIdHeads[repoId] = head
+		}
+	}
 	self.repoIdHeads = repoIdHeads
-	return nil
+	return errors.Join(errs...)
+}
+
+// The longest pause between two tries of loadHeadsAgain.
+const gkmHeadsRetryTimeout = time.Minute
+
+// LoadHeads after a start at which the keychain didn't read, as while it is locked: again after RecoveryRetryInterval, each
+// pause twice as long as the last up to gkmHeadsRetryTimeout, until it read once. A resync comes only once an hour.
+func (self *GkmGroupClient) loadHeadsAgain(ctx context.Context) {
+	delay := self.settings.RecoveryRetryInterval
+	for {
+		if self.wait(ctx, delay) != nil {
+			return
+		}
+		var err error
+		if !self.runHintItem(ctx, func() { err = self.LoadHeads() }) || err == nil {
+			return
+		}
+		self.logFlowError("heads", err)
+		delay = min(max(2*delay, time.Second), gkmHeadsRetryTimeout)
+	}
 }
 
 // A snapshot of the heads memory holds, in group id order, with the newest state.
@@ -538,7 +579,7 @@ func (self *GkmGroupClient) CatchUpGen(ctx context.Context, through *protocol.Ge
 		return HeadCheckCatchUpUnserved, err
 	}
 	if err := manager.refreshGenerationsInFlow(ctx, state); err != nil {
-		if errors.Is(err, ErrGkmAuthOffChain) {
+		if errors.Is(err, ErrGkmAuthOffChain) && !errors.Is(err, errGkmOtherLog) {
 			return HeadCheckCatchUpForked, nil
 		}
 		return HeadCheckCatchUpUnserved, err

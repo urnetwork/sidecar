@@ -31,6 +31,7 @@ type HarnessRemoteChild struct {
 	ended        bool
 	checked      bool
 	answer       string
+	leavesActs   bool
 	listeners    []func()
 	held         func()
 	// Orders the message that says how the child ended with the agent_wait that reads the same (hearRemoteChild).
@@ -284,6 +285,7 @@ func (self *HarnessRemoteChild) follow(ctx context.Context, remote *HarnessRemot
 			return "", false, fmt.Errorf("the link may not be used any more: %w", err)
 		}
 		if result.Ended {
+			self.leavesActs = result.Open
 			text, checked := self.accept(ctx, result)
 			if text == "" {
 				if err := self.refusal(ctx); err != nil {
@@ -425,6 +427,10 @@ func (self *Harness) launchRemoteOnce(ctx context.Context, parent *harnessAgent,
 	if parent != nil && parent.run != nil {
 		attempt.tainted = parent.run.Tainted()
 	}
+	if parent != nil && len(parent.currentWork().guests) != 0 {
+		attempt.step = "its parent works for somebody with a spending limit"
+		return nil, errHarnessGuestElsewhere
+	}
 	network, ok := self.network.(*harnessSidecarNetwork)
 	if !ok || network == nil || network.sidecar == nil || target.scope == nil || !target.standing() ||
 		target.writer == (Id{}) || target.CallerId == (Id{}) || target.writer == target.CallerId || target.Name == "" ||
@@ -554,6 +560,16 @@ func (self *Harness) launchRemoteOnce(ctx context.Context, parent *harnessAgent,
 	if err := parent.journalChild(life, entry, spec); err != nil {
 		return nil, err
 	}
+	// the child acts from the first subscription on
+	ended, err := parent.nameRemoteChild(life, registered.Run, target.writer)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if !keep {
+			ended(true, false)
+		}
+	}()
 	if !stop() || life.Err() != nil {
 		return nil, ErrHarnessRpcRefused
 	}
@@ -587,6 +603,7 @@ func (self *Harness) launchRemoteOnce(ctx context.Context, parent *harnessAgent,
 		}
 		remote.Close()
 		cancel()
+		ended(text != "", child.leavesActs)
 		reason := HarnessStopError
 		if text != "" {
 			reason = HarnessStopEnded

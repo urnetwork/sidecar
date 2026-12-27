@@ -64,7 +64,7 @@ func TestAclComputeDescriptor(t *testing.T) {
 		"00.ACL_ACTION_UNSPECIFIED", "01.ACL_ACTION_DIAL", "02.ACL_ACTION_LISTEN", "03.ACL_ACTION_ROUTE",
 		"04.ACL_ACTION_READ", "05.ACL_ACTION_WRITE", "06.ACL_ACTION_ADMIN", "07.ACL_ACTION_DEPOSIT",
 		"08.ACL_ACTION_PUBLISH", "09.ACL_ACTION_SEND", "10.ACL_ACTION_INFER", "11.ACL_ACTION_CREATE",
-		"12.ACL_ACTION_BUY", "13.ACL_ACTION_QUERY", "14.ACL_ACTION_SSH",
+		"12.ACL_ACTION_BUY", "13.ACL_ACTION_QUERY", "14.ACL_ACTION_SSH", "15.ACL_ACTION_ATTACH",
 	}; !slices.Equal(got, want) {
 		t.Errorf("AclAction:\n got %q\nwant %q", got, want)
 	}
@@ -86,7 +86,7 @@ func TestAclComputeDescriptor(t *testing.T) {
 		"1 assurance_floor ComputeAssurance", "2 enclave_assurance_floor ComputeAssurance", "3 providers repeated string",
 		"4 enclave_shapes repeated string", "5 search_enabled bool", "6 search_day_max uint32",
 		"7 budgets repeated AclComputeBudgetRow", "8 programs_share ProgramsShareMode", "9 direct_stopped repeated string", "10 residency string",
-		"11 own_device_attach_off bool",
+		"11 own_device_attach_off bool", "12 tiers repeated string",
 	})
 	testComputeMessageFields(t, testAclProtoPath, "AclComputeBudgetRow", 1, protowire.MaxValidNumber, []string{
 		"1 subject bytes", "2 per uint32", "3 day_nano_usd uint64", "4 month_nano_usd uint64",

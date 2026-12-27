@@ -287,7 +287,8 @@ func TestDaemonEventsWaitEndsWithTheSession(t *testing.T) {
 func TestDaemonSessionAnswersEveryLineInOrder(t *testing.T) {
 	started := startTestDaemon(t, nil)
 	if err := started.daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.echo", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-		return json.RawMessage(call.Params), nil
+		// a copy: the daemon wipes a call's params once its handler has answered
+		return json.RawMessage(slices.Clone(call.Params)), nil
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -377,6 +378,8 @@ func fullTestSidecarEvent(t *testing.T) SidecarEvent {
 		case reflect.Uint32:
 			// a set of bits, such as AuthFeatures, each value a set the event names
 			field.SetUint(uint64(1 + i%8))
+		case reflect.Bool:
+			field.SetBool(true)
 		case reflect.Pointer:
 			switch field.Type() {
 			case reflect.TypeFor[*Id]():
@@ -388,6 +391,7 @@ func fullTestSidecarEvent(t *testing.T) SidecarEvent {
 					State:       "waiting",
 					ObjectsLeft: 7,
 					BytesLeft:   8192,
+					Unreached:   at.Add(time.Second),
 					NextTry:     at.Add(time.Minute),
 					Finish:      at.Add(time.Hour),
 				}))
@@ -430,6 +434,7 @@ var testDaemonEventKeys = map[string][]string{
 	"Count": {"count"}, "VerifiedSince": {"verified_since_ms"}, "RecordAlarm": {"record_alarm"},
 	"BridgeAlarm": {"bridge_alarm"}, "DnsAlarm": {"dns_alarm"}, "CtAlarm": {"ct_alarm"},
 	"MailReceiverAlarm": {"mail_receiver_alarm"}, "AuthFeatures": {"auth_features"}, "DisclosureId": {"disclosure_id"},
+	"IdleLocked": {"idle_locked"},
 }
 
 // Every field an event carries reaches the reply under its key, its times in milliseconds, and the reply shares
@@ -549,7 +554,7 @@ func TestDaemonEventsReplyHoldsNoSecret(t *testing.T) {
 		erasureKeys = append(erasureKeys, key)
 	}
 	slices.Sort(erasureKeys)
-	if want := []string{"bytes_left", "erasure_id", "finish_ms", "next_try_ms", "objects_left", "state"}; !slices.Equal(erasureKeys, want) {
+	if want := []string{"bytes_left", "erasure_id", "finish_ms", "next_try_ms", "objects_left", "state", "unreached_ms"}; !slices.Equal(erasureKeys, want) {
 		t.Errorf("an erasure's keys %v, want %v", erasureKeys, want)
 	}
 }

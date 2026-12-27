@@ -185,7 +185,7 @@ func templateVultureFindings(data []byte) ([]string, error) {
 }
 
 // A hunk's header, with how many lines of the old file and the new it spans.
-var templateHunkHeader = regexp.MustCompile(`^@@ -[0-9]+(?:,([0-9]+))? \+[0-9]+(?:,([0-9]+))? @@`)
+var templateHunkHeader = &lazyRegexp{expression: `^@@ -[0-9]+(?:,([0-9]+))? \+[0-9]+(?:,([0-9]+))? @@`}
 
 // One finding for each hunk of a rewrite a codemod would make, by its file and
 // the lines it takes away and puts in, so the same rewrite is the same finding

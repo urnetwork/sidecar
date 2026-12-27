@@ -101,8 +101,8 @@ type forwarderCompiled struct {
 	ForwardDelegationId []byte `json:"forward_delegation_id,omitempty"`
 	// The Community paired reach answers used by this compile.
 	CommunityPairedDigest []byte `json:"community_paired_digest,omitempty"`
-	// The zones its names answer under, none in a record written before a hand-off carried them.
-	NameZones []string `json:"name_zones,omitempty"`
+	// The private names' zones used by this compile (BridgeNameZones.digest), empty for none.
+	NameZonesDigest []byte `json:"name_zones_digest,omitempty"`
 	// Whether the state lacks a binding api has not answered for, which a restart asks for with a compile of its own.
 	BindingsUnanswered bool `json:"bindings_unanswered,omitempty"`
 }
@@ -300,7 +300,9 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 	if err != nil {
 		self.markCompileOutcome()
 		var runError *ConfigRunError
-		if errors.Is(err, ErrConfigFork) || errors.Is(err, ErrConfigEntryMalformed) || errors.Is(err, ErrConfigRowsUnavailable) || errors.As(err, &runError) {
+		if forwarderRefusedBase(err) {
+			// the stored log is api's own and stays: api would serve the same base again, perhaps with nothing before it
+		} else if errors.Is(err, ErrConfigFork) || errors.Is(err, ErrConfigEntryMalformed) || errors.Is(err, ErrConfigRowsUnavailable) || errors.As(err, &runError) {
 			// what the store holds is no log this network's rule table accepts: it starts again from api's retention
 			// point, and the posture keeps what it has verified
 			if resetErr := self.records.resetLog(); resetErr == nil {
@@ -388,11 +390,11 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		SidecarId:        self.args.SidecarId,
 		DedicatedHarness: bridgeSupportsDedicatedHarness(self.args.Sink),
 		Bindings:         self.bindings.Snapshot(),
-		NameZones:        self.nameZones,
 		Settings:         self.settings.Compile,
 	}
-	if self.args.PublishedNames != nil {
-		local.PublishedNames = self.args.PublishedNames()
+	nameZones := self.NameZones()
+	if nameZones != nil {
+		local.NameZones, local.PublishedNames = nameZones.Zones, nameZones.PublishedNames
 	}
 	pairedDigest, err := self.args.Community.compileLocal(local, state)
 	if err != nil {
@@ -448,7 +450,7 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		LinkTargets:           slices.Clone(compiled.LinkTargets),
 		StateByteCount:        int64(len(stateBytes)),
 		CommunityPairedDigest: pairedDigest,
-		NameZones:             slices.Clone(self.nameZones),
+		NameZonesDigest:       nameZones.digest(),
 		BindingsUnanswered:    self.bindingWaitUnanswered(),
 	}
 	if compiled.Block != nil {
@@ -600,6 +602,10 @@ func (self *Forwarder) judge(settings *ConfigLogSettings, signedGenesis []byte, 
 				err = fork
 			}
 		}
+		if forwarderRefusedBase(err) {
+			// a start at the refused base would believe what this reader just refused
+			return nil, nil, err
+		}
 		if err != nil {
 			// a store whose previous base does not restore is judged from its newest, as a new device judges it
 			self.log.Warningf("[forward]%s the log did not restore at its previous base, so the compile judges from its newest: %v", self.args.NetworkId, err)
@@ -634,6 +640,12 @@ func (self *Forwarder) judge(settings *ConfigLogSettings, signedGenesis []byte, 
 		return nil, nil, err
 	}
 	return log, anchor, nil
+}
+
+// Whether err is the log's refusal of a base, not another log.
+func forwarderRefusedBase(err error) bool {
+	fork := &ConfigForkError{}
+	return errors.As(err, &fork) && fork.RefusedBase
 }
 
 // Step 3: the head the base names, from the store or its reader, held to the base (the file's comment), and kept. A

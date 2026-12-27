@@ -141,17 +141,21 @@ func testCloudGcpNewStack() sidecar.CloudCreateParams {
 	}
 }
 
-// Fails t unless err refuses with CLOUD_SIGN_IN naming the stack's project.
-func testCloudGcpWantsFirstProject(t *testing.T, what string, code string, message string) {
+// Fails t unless the refusal is want, in no project's name, and the stack's record keeps the first project as its place.
+func (self *testCloudGcpProjects) wantsFirst(t *testing.T, what string, stackId sidecar.Id, want string, code string, message string) {
 	t.Helper()
-	if code != sidecar.CloudCodeSignIn || !strings.Contains(message, testCloudGcpProject) {
+	if code != want || strings.Contains(message, testCloudGcpProject) || strings.Contains(message, testCloudGcpOtherProject) {
 		t.Fatalf("%s: %s, %q", what, code, message)
+	}
+	kept, err := self.status(t, stackId)
+	if err != nil || kept.Record == nil || kept.Record.Resources != nil || kept.Record.Planned == nil || kept.Record.Planned.Account != testCloudGcpProject {
+		t.Fatalf("%s: the record's place: %+v, %v", what, kept, err)
 	}
 }
 
 // A create past the quota leaves a disk that bills in the first project. With the person signed in to another project
-// for the next stack, neither the delete nor another try takes that project for the stack's: both ask for the first,
-// the record stays, and nothing is made in the other. The stack's own sign-in names no project and is bound to the
+// for the next stack, neither the delete nor another try takes that project for the stack's: the record keeps the first
+// as its place, and nothing is made in the other. The stack's own sign-in names no project and is bound to the
 // first, and the delete then leaves nothing.
 func TestCloudGcpPartialStackIsDeletedInItsOwnProject(t *testing.T) {
 	projects := newTestCloudGcpProjects(t)
@@ -162,7 +166,8 @@ func TestCloudGcpPartialStackIsDeletedInItsOwnProject(t *testing.T) {
 	params := testCloudGcpNewStack()
 	stackId := *params.NewStackId
 	stopped := projects.create(t, params)
-	if stopped.Code != sidecar.CloudCodeRefused || stopped.Record.Resources != nil || stopped.Record.Account != testCloudGcpProject {
+	if stopped.Code != sidecar.CloudCodeRefused || stopped.Record.Resources != nil || stopped.Record.Planned == nil ||
+		stopped.Record.Planned.Account != testCloudGcpProject {
 		t.Fatalf("the create past the quota: %s, %+v", stopped.Code, stopped.Record)
 	}
 	stack := sidecar.NewCloudGcpStackForTest(stackId, testCloudGcpProject, testCloudGcpProjectNumber, testCloudGcpRegion, testCloudGcpZone)
@@ -178,18 +183,18 @@ func TestCloudGcpPartialStackIsDeletedInItsOwnProject(t *testing.T) {
 	if err == nil {
 		t.Fatal("the stack was deleted under another project's sign-in")
 	}
-	testCloudGcpWantsFirstProject(t, "the delete under another project's sign-in", testCloudGcpRpcCode(err), err.Error())
+	projects.wantsFirst(t, "the delete under another project's sign-in", stackId, sidecar.CloudCodeSignIn, testCloudGcpRpcCode(err), err.Error())
 	if kept, err := projects.status(t, stackId); err != nil || kept.Record == nil || !slices.Equal(projects.first.Resources(), left) {
 		t.Fatalf("after the refused delete: %+v, %v, %q", kept, err, projects.first.Resources())
 	}
 	projects.first.SetQuotaSpent(false)
 	again := projects.create(t, sidecar.CloudCreateParams{StackId: &stackId})
-	testCloudGcpWantsFirstProject(t, "another try under another project's sign-in", again.Code, again.Message)
+	projects.wantsFirst(t, "another try under another project's sign-in", stackId, sidecar.CloudCodeOtherAccount, again.Code, again.Message)
 	if made := projects.other.Resources(); len(made) != 0 {
 		t.Fatalf("made in the other project: %q", made)
 	}
 
-	if _, err := projects.signIn(t, projects.other, stackId, testCloudGcpOtherProject); testCloudGcpRpcCode(err) != sidecar.CloudCodeSignIn {
+	if _, err := projects.signIn(t, projects.other, stackId, testCloudGcpOtherProject); testCloudGcpRpcCode(err) != sidecar.CloudCodeOtherAccount {
 		t.Fatalf("the stack's sign-in took another project: %v", err)
 	}
 	credential, err := projects.signIn(t, projects.first, stackId, "")
@@ -222,7 +227,8 @@ func TestCloudGcpStoppedCreateGoesOnInItsOwnProject(t *testing.T) {
 	})
 	params := testCloudGcpNewStack()
 	stackId := *params.NewStackId
-	if stopped := projects.create(t, params); stopped.Code == "" || stopped.Record.Resources != nil || stopped.Record.Account != testCloudGcpProject {
+	if stopped := projects.create(t, params); stopped.Code == "" || stopped.Record.Resources != nil || stopped.Record.Planned == nil ||
+		stopped.Record.Planned.Account != testCloudGcpProject {
 		t.Fatalf("the create whose answer was lost: %s, %+v", stopped.Code, stopped.Record)
 	}
 	projects.first.LoseAnswers(nil)
@@ -233,7 +239,7 @@ func TestCloudGcpStoppedCreateGoesOnInItsOwnProject(t *testing.T) {
 		t.Fatalf("the stack's own sign-in: %v", err)
 	}
 	finished := projects.create(t, sidecar.CloudCreateParams{StackId: &stackId})
-	if finished.Pending != "admission" || finished.Record.Account != "" || finished.Record.Resources == nil ||
+	if finished.Pending != "admission" || finished.Record.Planned != nil || finished.Record.Resources == nil ||
 		finished.Record.Resources.Account != testCloudGcpProject || len(projects.other.Resources()) != 0 {
 		t.Fatalf("the create gone on with: %s %s, %+v", finished.Code, finished.Message, finished.Record)
 	}

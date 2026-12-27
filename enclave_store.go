@@ -169,6 +169,8 @@ type EnclaveSettingsFile struct {
 	Released []*EnclaveReleasedVersion `json:"released,omitempty"`
 	// Kind 20's effect key, where the person turned default egress off (§11.8), empty for none.
 	EgressOffEffectKey string `json:"egress_off_effect_key,omitempty"`
+	// What the person accepted as they made it, nil where an agent did or before it was kept (enclave_again.go).
+	Accepted *EnclaveAcceptedTerms `json:"accepted,omitempty"`
 	// Each incarnation's provisioning, oldest first.
 	Incarnations []*EnclaveProvisionState `json:"incarnations,omitempty"`
 }
@@ -222,6 +224,11 @@ func (self *EnclaveSettingsFile) check(enclaveId Id, settings *EnclaveSettings) 
 		return fmt.Errorf("%w: %d released versions", ErrEnclaveSettingsInvalid, len(self.Released))
 	case 0 < len(self.Harness) && !json.Valid(self.Harness):
 		return fmt.Errorf("%w: harness", ErrEnclaveSettingsInvalid)
+	}
+	if self.Accepted != nil {
+		if err := self.Accepted.check(); err != nil {
+			return err
+		}
 	}
 	for _, chipId := range self.ChipIds {
 		if decoded, err := hex.DecodeString(chipId); err != nil || len(decoded) == 0 || hex.EncodeToString(decoded) != chipId {
@@ -340,6 +347,8 @@ type EnclaveSettingsRead struct {
 type EnclaveSettingsStore struct {
 	args     *EnclaveSettingsStoreArgs
 	settings *EnclaveSettings
+	// how far each file's versions were read
+	walks *vaultFileWalks
 
 	stateLock sync.Mutex
 	// the pushes whose versions were alarmed on, each once
@@ -355,7 +364,7 @@ func NewEnclaveSettingsStore(args *EnclaveSettingsStoreArgs) (*EnclaveSettingsSt
 	if settings == nil {
 		settings = DefaultEnclaveSettings()
 	}
-	return &EnclaveSettingsStore{args: args, settings: settings, alarmedPushIds: map[Id]bool{}}, nil
+	return &EnclaveSettingsStore{args: args, settings: settings, walks: newVaultFileWalks(), alarmedPushIds: map[Id]bool{}}, nil
 }
 
 // Where this sidecar reads and writes: its member's vault.
@@ -398,8 +407,9 @@ func (self *EnclaveSettingsStore) place() (*enclaveSettingsPlace, error) {
 
 // The enclave's file as this sidecar reads it now: the newest version a member's device that is no enclave wrote, each
 // one above it passed over and alarmed. A file nothing took reads as no file. ErrEnclaveSettingsUnreadable where the
-// version taken does not read, or no version among the newest SettingsReadVersionMaxCount is one the store takes. A read
-// that the vault's other writers overtook is made again (evsReadAgain): a step of the enclave's would end on it.
+// version taken does not read, or a read passed over SettingsReadVersionMaxCount versions and found none the store
+// takes: the next read goes on from there (vault_file_walk.go). A read that the vault's other writers overtook is made
+// again (evsReadAgain): a step of the enclave's would end on it.
 func (self *EnclaveSettingsStore) Read(ctx context.Context, enclaveId Id) (*EnclaveSettingsRead, error) {
 	return evsReadAgain(ctx, self.settings.SettingsReadAttemptCount, func() (*EnclaveSettingsRead, error) {
 		place, err := self.place()
@@ -414,52 +424,35 @@ func (self *EnclaveSettingsStore) Read(ctx context.Context, enclaveId Id) (*Encl
 func (self *EnclaveSettingsStore) readAt(ctx context.Context, place *enclaveSettingsPlace, enclaveId Id) (*EnclaveSettingsRead, error) {
 	path := EnclaveSettingsPath(enclaveId)
 	read := &EnclaveSettingsRead{EnclaveId: enclaveId, vaultId: place.vaultId}
-	// The newest version alone answers nearly every read. The older ones, a request each, are asked for only where the
-	// store passes that one over: a file is written at every step of its enclave, and read more often still.
-	var history *EvsHistory
-	for _, versionCount := range []int{1, 0} {
-		var err error
-		history, err = place.vault.History(ctx, &EvsReadArgs{Path: path, VersionCount: versionCount})
-		if errors.Is(err, ErrEvsPathAbsent) {
-			return read, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		if history.Whole || 0 < len(history.Versions) && !history.Versions[0].Ignored &&
-			place.authority.ConfigWriter(history.Versions[0].SignerSidecarId, place.memberId) {
-			break
-		}
-	}
-	read.head = history.HeadVersion
-	if 0 < len(history.Versions) {
-		read.base, read.basePushId = history.Versions[0].Version, history.Versions[0].PushId
-	}
-	for i, version := range history.Versions {
-		if self.settings.SettingsReadVersionMaxCount <= i {
-			return nil, fmt.Errorf("%w: no version among the newest %d is one a member's device wrote", ErrEnclaveSettingsUnreadable, self.settings.SettingsReadVersionMaxCount)
-		}
-		if version.Ignored || !place.authority.ConfigWriter(version.SignerSidecarId, place.memberId) {
-			read.PassedOver = append(read.PassedOver, version.Version)
-			if !version.Ignored {
-				self.alarm(place.vaultId, version)
-			}
-			continue
-		}
-		read.Version, read.WriterSidecarId, read.authPosition = version.Version, version.SignerSidecarId, version.AuthPosition
-		if version.Removed {
-			return read, nil
-		}
-		file, err := self.readVersion(ctx, place, enclaveId, version.Version)
-		if err != nil {
-			return nil, err
-		}
-		read.File = file.keptAt(place.authority)
+	// the newest version alone answers nearly every read: the walk asks for the older ones only where the store passes that
+	// one over, since a file is written at every step of its enclave, and read more often still
+	walk, err := self.walks.read(ctx, place.vault, vaultFileKey{vaultId: place.vaultId, path: path}, newVaultFileJudge(place.authority, place.memberId), &EvsReadArgs{}, self.settings.SettingsReadVersionMaxCount)
+	if errors.Is(err, ErrEvsPathAbsent) {
 		return read, nil
 	}
-	if !history.Whole {
-		return nil, fmt.Errorf("%w: the versions the read reached hold none a member's device wrote", ErrEnclaveSettingsUnreadable)
+	if err != nil {
+		return nil, err
 	}
+	read.head, read.base, read.basePushId, read.PassedOver = walk.head, walk.newest.Version, walk.newest.PushId, walk.passedOver
+	for _, version := range walk.writers {
+		self.alarm(place.vaultId, version)
+	}
+	version := walk.taken
+	if version == nil {
+		if walk.isUnfinished() {
+			return nil, fmt.Errorf("%w: none of the newest %d versions is one a member's device wrote, and the older ones are not read yet", ErrEnclaveSettingsUnreadable, len(read.PassedOver))
+		}
+		return read, nil
+	}
+	read.Version, read.WriterSidecarId, read.authPosition = version.Version, version.SignerSidecarId, version.AuthPosition
+	if version.Removed {
+		return read, nil
+	}
+	file, err := self.readVersion(ctx, place, enclaveId, version.Version)
+	if err != nil {
+		return nil, err
+	}
+	read.File = file.keptAt(place.authority)
 	return read, nil
 }
 

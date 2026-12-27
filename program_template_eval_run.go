@@ -39,6 +39,9 @@ type templateEvalRooms interface {
 	// EvalRoom, EvalWrite and EvalLeft of different rooms may run at the same time. The others have one caller at a time.
 	EvalRoom(ctx context.Context, guest Id, slot int, commit string, env map[string]string) (*programTemplateRoom, error)
 	EvalWrite(ctx context.Context, room *programTemplateRoom, file, text string, stands bool) error
+	// Runs one command line in an open room, and answers what it printed, its errors with the rest. One that doesn't end in
+	// its time is stopped, and that is an answer too.
+	EvalCommand(ctx context.Context, room *programTemplateRoom, command string) (output string, exit int, timedOut bool, err error)
 	// The tree an agent left, and its room gone.
 	EvalLeft(ctx context.Context, room *programTemplateRoom) (map[string]string, error)
 	// Commits files to the reports' branch and answers the commit.
@@ -301,9 +304,17 @@ type templateEvalWork struct {
 
 	stateLock sync.Mutex
 	rooms     map[Id]*programTemplateRoom
+	placed    map[Id]*templateEvalPlaced
 	attempts  map[Id]*templateEvalAttempt
 	// What an agent left, until it is graded, nil for a tree that no repository's checks take.
 	left map[Id]*templateEvalLeft
+}
+
+// What an arm laid in a room: the rule's text alone, and the whole file with it.
+type templateEvalPlaced struct {
+	text    string
+	content string
+	stands  bool
 }
 
 // The tree of a finished run, and what its arm had laid in the rule's file.
@@ -357,22 +368,49 @@ func (self *templateEvalWork) Admit(ctx context.Context, task ProgramEvalTask) (
 	return ProgramEvalSnapshot{Guest: guest, BaseCommit: task.BaseCommit, DependenciesReady: true, RemoteRemoved: true, LaterHistoryRemoved: true, Egress: "none", Tainted: true}, nil
 }
 
-// Lays the arm's text where the rule stands, has an agent work and takes what it left out of its room, which goes.
-func (self *templateEvalWork) Work(ctx context.Context, snapshot ProgramEvalSnapshot, task, text string) error {
+// Lays the arm's text where the rule stands. A room is a commit's tree with no history, so nothing in it holds the rule
+// in another version. These rooms take a rule's file and no skill's folder.
+func (self *templateEvalWork) Place(ctx context.Context, snapshot ProgramEvalSnapshot, placement *templateEvalPlacement) (*templateEvalReach, error) {
 	room := func() *programTemplateRoom {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		room := self.rooms[snapshot.Guest]
-		delete(self.rooms, snapshot.Guest)
-		return room
+		return self.rooms[snapshot.Guest]
 	}()
-	if room == nil {
+	if room == nil || placement.Skill != "" || placement.Path != self.rule.path {
+		return nil, ErrProgramEvalEvidence
+	}
+	content, stands := self.rule.with(placement.Rule)
+	if err := self.evaluation.rooms.EvalWrite(ctx, room, self.rule.path, content, stands); err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.placed == nil {
+		self.placed = map[Id]*templateEvalPlaced{}
+	}
+	self.placed[snapshot.Guest] = &templateEvalPlaced{text: placement.Rule, content: content, stands: stands}
+	return &templateEvalReach{Rule: placement.Rule, HistoryRemoved: true}, nil
+}
+
+// See templateEvalWorker. No arm of a rule's file has a skill whose opening a record could show.
+func (self *templateEvalWork) Transcript(ctx context.Context, snapshot ProgramEvalSnapshot) (*SkillTranscript, error) {
+	return nil, ctx.Err()
+}
+
+// Has an agent work and takes what it left out of its room, which goes.
+func (self *templateEvalWork) Work(ctx context.Context, snapshot ProgramEvalSnapshot, task string) error {
+	room, placed := func() (*programTemplateRoom, *templateEvalPlaced) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		room, placed := self.rooms[snapshot.Guest], self.placed[snapshot.Guest]
+		delete(self.rooms, snapshot.Guest)
+		delete(self.placed, snapshot.Guest)
+		return room, placed
+	}()
+	if room == nil || placed == nil {
 		return ErrProgramEvalEvidence
 	}
-	content, stands := self.rule.with(text)
-	if err := self.evaluation.rooms.EvalWrite(ctx, room, self.rule.path, content, stands); err != nil {
-		return err
-	}
+	text, content, stands := placed.text, placed.content, placed.stands
 	attempt, err := self.evaluation.agents.Work(ctx, room, self.rule.name(), text, self.evaluation.tasks[task].text)
 	if err != nil {
 		return err
@@ -397,6 +435,30 @@ func (self *templateEvalWork) Work(ctx context.Context, snapshot ProgramEvalSnap
 		self.left[snapshot.Guest] = &templateEvalLeft{tree: left, content: content, stands: stands}
 	}
 	return nil
+}
+
+// Runs one of a draft's commands in a room of its own on the task's base commit, which goes with what the command left.
+func (self *templateEvalWork) command(ctx context.Context, task ProgramEvalTask, command string) (*ProgramEvalCommand, error) {
+	snapshot, err := self.Admit(ctx, task)
+	if err != nil {
+		return nil, err
+	}
+	room := func() *programTemplateRoom {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		room := self.rooms[snapshot.Guest]
+		delete(self.rooms, snapshot.Guest)
+		return room
+	}()
+	output, exit, timedOut, err := self.evaluation.rooms.EvalCommand(ctx, room, command)
+	if err != nil {
+		return nil, err
+	}
+	var refusal *programTemplateRefusal
+	if _, err := self.evaluation.rooms.EvalLeft(ctx, room); ctx.Err() != nil || err != nil && !errors.Is(err, ErrProgramInvalid) && (!errors.As(err, &refusal) || refusal.passing) {
+		return nil, cmp.Or(err, ctx.Err())
+	}
+	return &ProgramEvalCommand{Snapshot: snapshot, ExitCode: exit, TimedOut: timedOut, Output: output}, nil
 }
 
 // Grades what the agent left, once every agent of its batch has stopped.
@@ -476,7 +538,7 @@ func (self *templateEvaluation) measure(ctx context.Context, rule *templateEvalR
 		return nil, err
 	}
 	result := &templateEvalResult{stored: &templateEvalStored{Format: templateEvalStoredFormat, Rule: rule.name(), Preview: plan.preview, Tasks: plan.tasks, Arms: plan.arms, Report: report}}
-	if report.Verdict == "hurts" || report.Verdict == "costs more for nothing" {
+	if report.Verdict == templateVerdictHurts || report.Verdict == templateVerdictCosts {
 		result.proposals = append(result.proposals, templateEvalProposal{rule: rule, change: ProgramTemplateChangeRemove, words: report.Words(), report: report.public(rule.name())})
 	}
 	if self.drafts == nil {
@@ -491,7 +553,7 @@ func (self *templateEvaluation) measure(ctx context.Context, rule *templateEvalR
 
 // Has the drafting model edit the rule from a quarter of the tasks' runs, and measures each draft on the others.
 func (self *templateEvaluation) draft(ctx context.Context, plan *templateEvalPlan, work *templateEvalWork, pilot *templateEvalPilot, result *templateEvalResult) error {
-	drafting, err := newProgramEvalDraftPlan(plan.tasks, plan.arms[1], self.drafts.Model, self.settings, plan.cell(self.cell), pilot)
+	drafting, err := newProgramEvalDraftPlan(plan.tasks, plan.preview.rule(plan.arms[1]), self.drafts.Model, self.settings, plan.cell(self.cell), pilot)
 	if err != nil {
 		return err
 	}
@@ -504,11 +566,12 @@ func (self *templateEvaluation) draft(ctx context.Context, plan *templateEvalPla
 		AsWritten: func(ctx context.Context, task ProgramEvalTask, repeat int) (*ProgramEvalTrajectory, error) {
 			run := plan.runs[1][at(task)*plan.preview.Runs+repeat]
 			attempt := work.attempts[run.snapshot.Guest]
-			return &ProgramEvalTrajectory{Run: attempt.run, Snapshot: run.snapshot, Private: attempt.private, Read: func(context.Context) (string, string, error) {
+			return &ProgramEvalTrajectory{Run: attempt.run, Snapshot: run.snapshot, Private: attempt.private, Passed: run.counts.Passed, LimitHit: attempt.limitHit, Read: func(context.Context) (string, string, error) {
 				return templateEvalExcerpt(attempt.trajectory, share), templateEvalExcerpt(attempt.output, share), nil
 			}}, nil
 		},
 		Draft: self.agents.Draft,
+		Check: work.command,
 	})
 	if errors.Is(err, ErrHarnessApprovalRefused) {
 		// a schedule has nobody to take a private run across to another model (§7.8)
@@ -528,7 +591,7 @@ func (self *templateEvaluation) draft(ctx context.Context, plan *templateEvalPla
 	}
 	gain := 0.0
 	for _, draft := range drafts {
-		runs, err := templateEvalRuns(ctx, work, []string{draft.text}, drafting.held, plan.preview.Runs, plan.seen)
+		runs, err := templateEvalRuns(ctx, work, plan, []string{draft.text}, drafting.held, plan.seen)
 		if err != nil {
 			return err
 		}

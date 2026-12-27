@@ -114,6 +114,8 @@ type tlsPublishGateBackend struct {
 	grants    *AclGrantFiler
 	sidecar   *sidecarTlsPublishBackend
 	directory string
+	// what a test makes of the endpoint, nil for itself
+	wrap func(endpoint tlsPublishEndpoint) tlsPublishEndpoint
 
 	stateLock sync.Mutex
 	served    []*tlsPublishGateServe
@@ -148,6 +150,10 @@ func (self *tlsPublishGateBackend) priorGrant(action *StoredCanonicalAction, det
 	return self.sidecar.priorGrant(action, detail, runId, agentId, now)
 }
 
+func (self *tlsPublishGateBackend) withdraw(ctx context.Context, approvalId Id) error {
+	return self.sidecar.withdraw(ctx, approvalId)
+}
+
 func (self *tlsPublishGateBackend) authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	return self.world.sidecar.Authorize(ctx, action, decision)
 }
@@ -158,6 +164,10 @@ func (self *tlsPublishGateBackend) ensureCertificate(ctx context.Context) error 
 
 func (self *tlsPublishGateBackend) daemonPorts() []int {
 	return nil
+}
+
+func (self *tlsPublishGateBackend) planLongest(ctx context.Context) time.Duration {
+	return 0
 }
 
 func (self *tlsPublishGateBackend) recordProbeRefusal(refusal TlsProbeRefusal) {
@@ -181,6 +191,9 @@ func (self *tlsPublishGateBackend) serve(ctx context.Context, target *TlsFrontTa
 	}()
 	if err != nil {
 		return nil, err
+	}
+	if self.wrap != nil {
+		return self.wrap(listener), nil
 	}
 	return &tlsPublishGateEndpoint{SocketListener: listener}, nil
 }
@@ -212,11 +225,6 @@ func (self *tlsPublishGateBackend) refileCurrent(successor []byte, predecessor [
 
 func (self *tlsPublishGateBackend) clientCertificateDirectory() (string, error) {
 	return self.directory, nil
-}
-
-// These publishes are for members; none asks for a guest link.
-func (self *tlsPublishGateBackend) guestLink(name string, host string, serverName string, port int, lifetime time.Duration, now time.Time) (string, error) {
-	return "", ErrTlsLinkToken
 }
 
 func (self *tlsPublishGateBackend) now() time.Time {

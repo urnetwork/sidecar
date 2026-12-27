@@ -28,18 +28,23 @@ type ComputeReconcileReader struct {
 	BalanceDay          func(ctx context.Context, provider int16, day time.Time) (*model.ComputeProviderBalanceDay, error)
 }
 
-// The gap and weekly margin thresholds of §10.7.
+// The gap and weekly margin thresholds of §10.7, and how a process runs the report (gamma_reconcile_run.go).
 type GammaReconcileSettings struct {
 	BillGapBasisPoints      int64
 	WeeklyMarginBasisPoints int64
-	// How old the hourly check's newest balance may be at a midnight the daily job compares: DefaultGammaReconcileSettings'
-	// 65 minutes is one check's interval and five minutes for it to run.
-	BalanceReadMaxAge time.Duration
+	// How far from a day's midnight the balance reads on either side of it may be. The reads are hourly.
+	BalanceReadMaxGap time.Duration
+	// How long after a UTC day's end it is compared, as work.ComputeJobSettings' ReconcileTimeOfDay.
+	TimeOfDay time.Duration
+	// How often a process sets the gauges again.
+	PublishInterval time.Duration
 }
 
-// The default daily gap is 1%, and the default weekly margin threshold is 5%.
+// The default daily gap is 1%, and the default weekly margin threshold is 5%. A midnight takes balance reads within 3
+// hours of it, a day is compared from 04:00 UTC after it, and the gauges are set hourly.
 func DefaultGammaReconcileSettings() *GammaReconcileSettings {
-	return &GammaReconcileSettings{BillGapBasisPoints: 100, WeeklyMarginBasisPoints: 500, BalanceReadMaxAge: 65 * time.Minute}
+	return &GammaReconcileSettings{BillGapBasisPoints: 100, WeeklyMarginBasisPoints: 500,
+		BalanceReadMaxGap: 3 * time.Hour, TimeOfDay: 4 * time.Hour, PublishInterval: time.Hour}
 }
 
 // How the bill was obtained. The unavailable basis has no comparable bill.
@@ -110,7 +115,7 @@ func NewGammaReconciler(reader ComputeReconcileReader, billing map[ComputeProvid
 	}
 	providers := make(map[ComputeProviderCode]ComputeProviderBilling, len(billing))
 	for provider, bill := range billing {
-		if provider <= ComputeProviderCodeNone || provider == ComputeProviderCodeParallel {
+		if provider <= ComputeProviderCodeNone || computeProviderCodeIsSearch(provider) {
 			return nil, fmt.Errorf("%w: provider %d is outside the treasury reports", ErrComputeReconcileData, provider)
 		}
 		providers[provider] = bill
@@ -179,7 +184,7 @@ func (self *GammaReconciler) Reconcile(ctx context.Context, day time.Time, asOf 
 			return fmt.Errorf("%w: unexpected or duplicate provider day", ErrComputeReconcileData)
 		}
 		seen[key] = true
-		if code == ComputeProviderCodeParallel {
+		if computeProviderCodeIsSearch(code) {
 			return nil
 		}
 		total := totals[code]

@@ -1,7 +1,7 @@
 //go:build !sidecar_http && !ios_extension
 
-// A policy save's preview (AclSavePreview; §8.8's Saving) in JSON, as the daemon answers ur acl push and ur admin roles
-// and the sdk answers an app, so a person reads alike what they are about to sign wherever they confirm it. Ids are text,
+// A policy save's preview (AclSavePreview; §8.8's Saving) in JSON, as the daemon answers ur acl push and the
+// sdk answers an app, so a person reads alike what they are about to sign wherever they confirm it. Ids are text,
 // and the emails go no further than the person's own devices.
 //
 // Beside it stand the bodies of the daemon's policy methods, acl.show, acl.test, acl.push.plan and acl.push (sidecar/cli's
@@ -77,12 +77,23 @@ type AclPolicyPlanAnswer struct {
 	Digest      string               `json:"digest"`
 	Tests       *AclPolicyTestAnswer `json:"tests"`
 	AclSavePreviewAnswer
+	// What the save would leave out of the current head, and what others pushed that it would publish too; empty for none.
+	LeftOut []*ConfigLeftOutRecord `json:"left_out,omitempty"`
+	Pending []*ConfigLeftOutRecord `json:"pending,omitempty"`
+	// What the save does to the addresses of the Team's devices, where it changes a role (acl_save_address_moves.go).
+	AddressMoves *TeamAddressMovesAnswer `json:"address_moves,omitempty"`
+	// Whom the save lets in and shuts out, as a change by edits shows it; a count of -1 where that couldn't be worked out.
+	Effects     []*AclPolicyEffect  `json:"effects,omitempty"`
+	EffectCount int                 `json:"effect_count,omitempty"`
+	Warnings    []*AclPolicyWarning `json:"warnings,omitempty"`
 }
 
 // The plan as it is answered.
 func (self *AclSavePlan) Answer() *AclPolicyPlanAnswer {
 	return &AclPolicyPlanAnswer{
 		Digest: hex.EncodeToString(self.Digest[:]), Tests: self.Tests.Answer(), PreviewOnly: self.PreviewOnly, AclSavePreviewAnswer: *self.Preview.Answer(),
+		LeftOut: self.LeftOut, Pending: self.Pending, Effects: self.Effects, EffectCount: self.EffectCount, Warnings: self.Warnings,
+		AddressMoves: self.AddressMoves.Answer(),
 	}
 }
 
@@ -101,6 +112,8 @@ func AclPolicyPlanAnswerOf(plan *AclSavePlan, err error) (*AclPolicyPlanAnswer, 
 // The saved policy's base: its position in the log.
 type AclPolicySaveAnswer struct {
 	EntryVersion uint64 `json:"n"`
+	// The records a save left out of the head, signed by a device that may not sign them; empty for none.
+	LeftOut []*ConfigLeftOutRecord `json:"left_out,omitempty"`
 }
 
 // One repo's readers before and after.
@@ -143,6 +156,8 @@ type AclSavePreviewAnswer struct {
 	Resolutions   []*AclSaveResolutionAnswer   `json:"resolutions,omitempty"`
 	RulesAdded    []string                     `json:"rules_added,omitempty"`
 	RulesRemoved  []string                     `json:"rules_removed,omitempty"`
+	// What a changed programs.share does to the programs already shared, empty for none.
+	ProgramsShare string `json:"programs_share,omitempty"`
 }
 
 // Ids as text.
@@ -156,7 +171,7 @@ func aclSaveIdTexts(ids []Id) []string {
 
 // The preview as it is answered.
 func (self *AclSavePreview) Answer() *AclSavePreviewAnswer {
-	answer := &AclSavePreviewAnswer{RulesAdded: aclSaveIdTexts(self.RulesAdded), RulesRemoved: aclSaveIdTexts(self.RulesRemoved)}
+	answer := &AclSavePreviewAnswer{RulesAdded: aclSaveIdTexts(self.RulesAdded), RulesRemoved: aclSaveIdTexts(self.RulesRemoved), ProgramsShare: self.ProgramsShare}
 	for _, change := range self.Readers {
 		answer.Readers = append(answer.Readers, &AclSaveReaderChangeAnswer{RepoId: change.RepoId.String(), Added: aclSaveIdTexts(change.Added), Removed: aclSaveIdTexts(change.Removed)})
 	}

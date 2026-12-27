@@ -247,6 +247,7 @@ func newSidecarRecord(args *SidecarRecordArgs, newReader recordReaderFactory) (*
 		ingestDue:  true,
 	}
 	writer.addCommitHook(func(logId Id) { self.markIngestDue() })
+	writer.setDrained(self.approvals.noteDrained)
 	self.log = newRecordLog(self, args.Witness)
 	reader.addSyncHook(self.log.monitor)
 	self.export = newRecordExport(self)
@@ -347,6 +348,9 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 		Runs: self,
 		Alarm: func(alarm *RecordAlarm) {
 			logId := alarm.LogId
+			if alarm.WordSidecarId != nil {
+				self.log.Warningf("[record]%s in log %s: what device %s says it judged of %s is not on its chain", alarm.Reason, logId, alarm.WordSidecarId, alarm.SidecarId)
+			}
 			self.emitEvent(SidecarEvent{Kind: SidecarEventRecordAlarm, RepoId: &logId, SidecarId: alarm.SidecarId, RecordAlarm: alarm.Reason})
 		},
 		Clock:    self.settings.ClockOrReal(),
@@ -405,8 +409,15 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 	if recordSidecarFlags != nil {
 		review.route = recordSidecarFlags(self, record)
 	}
-	record.tendHooks = append(record.tendHooks, review.step)
+	record.tendHooks = append(record.tendHooks, review.step, self.stepRevokeAnswers)
 	record.reader.addSyncHook(record.wakeHistory())
+	record.keepInventory(func() []byte {
+		state, err := self.configState()
+		if err != nil {
+			return nil
+		}
+		return bytes.Clone(state.SidecarRow(identity.SidecarId).GetDelegationId())
+	})
 	if recordSidecarSharing != nil {
 		record.sharing = recordSidecarSharing(self, record)
 	}

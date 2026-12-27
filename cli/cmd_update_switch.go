@@ -26,7 +26,7 @@
 // asked, nothing is done (stillInstalled). A Ctrl-C stops the steps before the switch and the self-test, never what puts
 // things back.
 
-package main
+package cli
 
 import (
 	"archive/tar"
@@ -206,7 +206,7 @@ func (self *urUpdater) printPreview(install *urUpdateInstall, result *urUpdateCh
 		}
 	}
 	self.cli.printf("  daemons        %s\n", self.host.daemonsLine(result.running.text, result.version.text))
-	self.cli.printf("  release notes  %s/v%s\n", self.settings.ReleaseNotesBaseUrl, result.version.text)
+	self.cli.printf("  release notes  %s\n", self.settings.releaseNotesUrl(result.version))
 	for _, note := range result.notes() {
 		self.cli.printf("  %s\n", note)
 	}
@@ -336,7 +336,7 @@ func (self *urUpdater) updateScript(ctx context.Context, install *urUpdateInstal
 		return fmt.Errorf("refused: ur %s's signed SHA256SUMS lists no %s", version, archive)
 	}
 	if !sized {
-		return fmt.Errorf("refused: ur %s's latest.json lists no size for %s", version, archive)
+		return fmt.Errorf("refused: ur %s's ur-release.json lists no size for %s", version, archive)
 	}
 	lib := self.settings.ScriptLibDirectory
 	bin := self.settings.ScriptBinDirectory
@@ -420,7 +420,7 @@ func (self *urUpdater) updateScript(ctx context.Context, install *urUpdateInstal
 		return nil
 	}
 
-	address := fmt.Sprintf("%s/v%s/%s", self.settings.ArtifactBaseUrl, version, archive)
+	address := self.settings.releaseFileUrl(result.version, archive)
 	if err := self.download(ctx, address, archive, cached, size); err != nil {
 		return err
 	}
@@ -487,7 +487,7 @@ func (self *urUpdater) selfTestThrough(ctx context.Context, link string, version
 	if err != nil {
 		return fmt.Errorf("%s --version failed: %w", link, err)
 	}
-	if urUpdateReleaseName(strings.TrimSpace(string(output))) != urProgramName+" "+version {
+	if urReleaseName(strings.TrimSpace(string(output))) != urProgramName+" "+version {
 		return fmt.Errorf("%s --version named %q, not ur %s", link, strings.TrimSpace(string(output)), version)
 	}
 	if output, err := self.host.run(ctx, []string{link, "update", "--self-test"}); err != nil {
@@ -496,12 +496,9 @@ func (self *urUpdater) selfTestThrough(ctx context.Context, link string, version
 	return nil
 }
 
-// `ur update --self-test`, run by the update on a new release through its link: this build's release keys parse, and
-// the folder it runs from holds it as a plain file.
+// `ur update --self-test`, run by the update on a new release through its link: the new ur starts, which it does only
+// where its release keys parse, and the folder it runs from holds it as a plain file.
 func (self *urUpdater) selfTest() error {
-	if _, err := self.host.releaseKeys(); err != nil {
-		return err
-	}
 	executable, err := self.host.executable()
 	if err != nil {
 		return err

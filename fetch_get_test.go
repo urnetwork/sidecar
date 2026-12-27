@@ -93,6 +93,13 @@ func (self *testFetchSession) Close() error {
 	return nil
 }
 
+// Whether the session was closed.
+func (self *testFetchSession) ended() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.closed
+}
+
 // Every connection dialed, in order.
 func (self *testFetchSession) dialed() []*testFetchConn {
 	self.stateLock.Lock()
@@ -565,11 +572,13 @@ func TestFetchInsecureMarked(t *testing.T) {
 	}
 }
 
-// The device's rate: DeviceFetchSecondMaxCount fetches a window pass, the next is refused rate_limited naming when to
-// retry, before anything leaves, and one passes again once the window moves on.
+// The device's rate: DeviceFetchSecondMaxCount fetches a window pass, the next, where no fetch may wait
+// (TestWebFetchesPastTheRateAllSucceed where one may), is refused rate_limited naming when to retry, before anything
+// leaves, and one passes again once the window moves on.
 func TestFetchDeviceRate(t *testing.T) {
 	world := newTestFetchWorld(t, func(settings *sidecar.FetchSettings) {
 		settings.DeviceFetchSecondMaxCount = 5
+		settings.DeviceLimit = &sidecar.DeviceLimitSettings{}
 	})
 	for i := range 5 {
 		if _, err := world.get("https://site.example/corpus/plain.txt"); err != nil {

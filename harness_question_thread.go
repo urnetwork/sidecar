@@ -173,14 +173,15 @@ func (self *threadDecision) dropQuestion(ctx context.Context, wait *harnessQuest
 			}
 			self.preview.Untrusted = self.preview.Untrusted || version.Flagged
 			if thread.DefaultChoice != "" {
-				self.preview.Lines = append(self.preview.Lines, "Default already in effect", thread.DefaultChoice)
+				self.preview.note(ThreadNote{Id: ThreadNoteDefaultStands, Text: thread.DefaultChoice}, "Default already in effect", thread.DefaultChoice)
 			}
 		}
 	}
 	if len(self.asked) == 0 {
 		return ErrThreadNeedsOwner
 	}
-	self.preview.Lines = append(self.preview.Lines, "Drop without continuing the run. Restore within 30 days.")
+	self.preview.note(ThreadNote{Id: ThreadNoteQuestionDropped, Count: threadKeptDays(self.store.Settings().DroppedKept)},
+		"Drop without continuing the run. Restore within 30 days.")
 	self.question = wait
 	return nil
 }

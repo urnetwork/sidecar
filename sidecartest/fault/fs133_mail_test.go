@@ -110,29 +110,69 @@ func (self *fs133MailRepo) AppendFlags(ctx context.Context, month sidecar.MailYe
 	return len(records), nil
 }
 
-func (self *fs133MailRepo) Create(ctx context.Context, path string, content []byte) (bool, error) {
+// How many of records no AppendFlags brought.
+func (self *fs133MailRepo) LackingFlags(ctx context.Context, month sidecar.MailYearMonth, records [][]byte) (int, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if _, ok := self.files[path]; ok {
-		return false, nil
+	lackingCount := 0
+	for _, record := range records {
+		if !slices.ContainsFunc(self.flags, func(flag []byte) bool { return bytes.Equal(flag, record) }) {
+			lackingCount += 1
+		}
 	}
-	self.files[path] = bytes.Clone(content)
-	return true, nil
+	return lackingCount, nil
 }
 
-func (self *fs133MailRepo) CreateOnce(ctx context.Context, path string, content sidecar.BlobSource) (bool, error) {
-	entry, err := io.ReadAll(sidecar.NewBlobReader(content))
+func (self *fs133MailRepo) Create(ctx context.Context, path string, content sidecar.BlobSource) (bool, error) {
+	contentBytes, err := io.ReadAll(sidecar.NewBlobReader(content))
 	if err != nil {
 		return false, err
 	}
-	if func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.removed[path]
-	}() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if _, ok := self.files[path]; ok || self.removed[path] {
 		return false, nil
 	}
-	return self.Create(ctx, path, entry)
+	self.files[path] = contentBytes
+	return true, nil
+}
+
+func (self *fs133MailRepo) Stood(ctx context.Context, path string) (bool, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	_, ok := self.files[path]
+	return ok || self.removed[path], nil
+}
+
+// The deposits whose message has no file yet: put stands for the ingest that files it.
+func (self *fs133MailRepo) DepositedIds(ctx context.Context) (map[sidecar.Id]bool, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ids := map[sidecar.Id]bool{}
+	for _, plaintext := range self.deposits {
+		_, trailer, err := fs133MailDeposit(plaintext)
+		if err != nil {
+			return nil, err
+		}
+		id, err := sidecar.IdFromBytes(trailer.GetMerged().GetId())
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := self.files[sidecar.MailMessagePath(sidecar.MailYearMonthOf(trailer.GetMerged().GetTime()), id)]; !ok {
+			ids[id] = true
+		}
+	}
+	return ids, nil
+}
+
+// The source here got no mail that it did not file.
+func (self *fs133MailRepo) UnfiledCount(ctx context.Context, isErased func(messageId sidecar.Id, opens bool) bool) (int, error) {
+	return 0, nil
+}
+
+// No message waits to be sent here, so no signer is anybody's.
+func (self *fs133MailRepo) SendsFor(signerId sidecar.Id) bool {
+	return false
 }
 
 // Removes path, which then stood once.
@@ -147,15 +187,21 @@ func (self *fs133MailRepo) remove(path string) {
 }
 
 // A deposit's message and trailer, split from its tail as ingest splits it.
-func fs133MailSplit(t *testing.T, plaintext []byte) ([]byte, *protocol.MailDeposit) {
-	t.Helper()
+func fs133MailDeposit(plaintext []byte) ([]byte, *protocol.MailDeposit, error) {
 	length := int(binary.BigEndian.Uint32(plaintext[len(plaintext)-4:]))
 	trailerAt := len(plaintext) - 4 - length
 	trailer := &protocol.MailDeposit{}
-	if err := proto.Unmarshal(plaintext[trailerAt:len(plaintext)-4], trailer); err != nil {
+	err := proto.Unmarshal(plaintext[trailerAt:len(plaintext)-4], trailer)
+	return plaintext[:trailerAt], trailer, err
+}
+
+func fs133MailSplit(t *testing.T, plaintext []byte) ([]byte, *protocol.MailDeposit) {
+	t.Helper()
+	message, trailer, err := fs133MailDeposit(plaintext)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return plaintext[:trailerAt], trailer
+	return message, trailer
 }
 
 func TestFs133MailMergeUnitesEachMessageOnce(t *testing.T) {

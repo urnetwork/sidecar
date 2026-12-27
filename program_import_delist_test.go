@@ -13,8 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 )
 
 // The hash names testFeaturedReview's synthetic release only.
@@ -56,16 +54,16 @@ func TestProgramFeaturedWithdrawalReader(t *testing.T) {
 	}
 }
 
-// A supported reader is necessary even to sign an empty array. A later
-// unrelated edit preserves the exact pin and other policy lines.
+// With the switch off not even an empty array is signed, whichever way it
+// comes. A later unrelated edit preserves the exact pin and other policy lines.
 func TestProgramFeaturedWithdrawalBuilder(t *testing.T) {
 	for _, staging := range []bool{false, true} {
 		world := newTestAttestStoreWorld(t)
-		args := &ComputePolicyBuilderArgs{Staging: staging, ReleaseKeys: []ssh.PublicKey{world.keys.release.PublicKey()}, Clock: world.clock}
-		guarded := NewComputePolicyBuilder(args)
-		args.Settings = DefaultComputePolicyBuildSettings()
-		args.Settings.FeaturedDelistingsSignable = true
+		args := &ComputePolicyBuilderArgs{Staging: staging, ReleaseKeys: world.keys.releaseKeys(), Clock: world.clock}
 		compatible := NewComputePolicyBuilder(args)
+		args.Settings = DefaultComputePolicyBuildSettings()
+		args.Settings.FeaturedDelistingsSignable = false
+		guarded := NewComputePolicyBuilder(args)
 		changes := testAttestFirstChanges()
 		request := &ComputePolicyBuildArgs{Changes: changes, NotAfter: testAttestNow.Add(24 * time.Hour)}
 		changes.FeaturedDelistings = json.RawMessage(strings.Replace(testFeaturedWithdrawal, "security", "licence", 1))
@@ -122,16 +120,14 @@ func TestProgramFeaturedLocalWithdrawal(t *testing.T) {
 	if _, err := gate.featuredSkills(release); !errors.Is(err, ErrComputePolicyNotCurrent) {
 		t.Fatalf("card without policy %v", err)
 	}
-	settings := DefaultComputePolicyBuildSettings()
-	settings.FeaturedDelistingsSignable = true
-	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Settings: settings, ReleaseKeys: []ssh.PublicKey{world.keys.release.PublicKey()}, Clock: world.clock})
+	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{ReleaseKeys: world.keys.releaseKeys(), Clock: world.clock})
 	offer := func(changes *ComputePolicyChangeSet) {
 		t.Helper()
 		built, err := builder.Build(&ComputePolicyBuildArgs{Previous: store.Newest(), Changes: changes, NotAfter: testAttestNow.Add(24 * time.Hour)})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.Offer(built.Document, testAttestSign(t, world.keys.policy, ComputePolicyNamespace, built.Document)); err != nil {
+		if _, err := store.Offer(built.Document, testAttestSign(t, world.keys.release, ComputePolicyNamespace, built.Document)); err != nil {
 			t.Fatal(err)
 		}
 	}

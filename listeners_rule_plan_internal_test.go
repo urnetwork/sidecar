@@ -1,14 +1,16 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
-// The rule plan's own parts: the document edit, the listeners rule it writes as Team's starting document holds it, and
-// the daemon's rule methods over a component with no reach installed.
+// The rule plan's own parts: the document edit, the listeners rule it writes as Team's starting document holds it, the
+// daemon's rule methods over a component with no reach installed, and what a browser asks the person's key before an add.
 
 package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -155,5 +157,118 @@ func TestListenersRuleReachesTheDaemon(t *testing.T) {
 	reply, err := call(DaemonMethodListenersAddRule, add, true)
 	if result, ok := reply.(*ListenersRuleResult); err != nil || !ok || result.Result != ListenersRuleStale {
 		t.Errorf("an unknown plan: %+v, %v", reply, err)
+	}
+}
+
+// In a browser the person's own key confirms a rule over the exact plan, its document and the head it goes onto, and an
+// answer to another question confirms nothing (owner decision 1165). An app asks nothing here.
+func TestListenersRuleInABrowserIsConfirmedForWhatItIs(t *testing.T) {
+	world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
+	document, base := []byte(`{"grants":[]}`), &ConfigHeadTip{Version: 7, Chain: [sha256.Size]byte{1}}
+	confirm := func(document []byte, base *ConfigHeadTip, digest byte) error {
+		asked, err := world.core.confirmAclDocument(t.Context(), HarnessSaveAccessRule, document, base, [sha256.Size]byte{digest}, func() []*ApprovalLine {
+			return aclPolicyFacts(nil, document, nil)
+		})
+		if !asked {
+			t.Error("nobody was asked")
+		}
+		return err
+	}
+	if err := confirm(document, base, 2); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(saver.asked, []HarnessSave{HarnessSaveAccessRule}) {
+		t.Fatalf("asked for %v", saver.asked)
+	}
+	saver.message = saver.seen[0]
+	for name, err := range map[string]error{
+		"another document": confirm([]byte(`{"grants":[{}]}`), base, 2),
+		"another version":  confirm(document, &ConfigHeadTip{Version: 8, Chain: base.Chain}, 2),
+		"another head":     confirm(document, &ConfigHeadTip{Version: 7, Chain: [sha256.Size]byte{2}}, 2),
+		"another plan":     confirm(document, base, 3),
+		"the same again":   confirm(document, base, 2),
+	} {
+		if !errors.Is(err, ErrSidecarActPresence) {
+			t.Errorf("%s took the first answer: %v", name, err)
+		}
+	}
+	saver.key = nil
+	if err := confirm(document, base, 2); !errors.Is(err, ErrSidecarActPresence) {
+		t.Errorf("a browser without the key: %v", err)
+	}
+	world.core.SetHarnessSavePresence(nil)
+	if asked, err := world.core.confirmAclDocument(t.Context(), HarnessSaveAccessRule, document, base, [sha256.Size]byte{2}, func() []*ApprovalLine {
+		t.Error("an app made the lines of a sheet")
+		return nil
+	}); asked || err != nil {
+		t.Errorf("in an app: asked %t, %v", asked, err)
+	}
+}
+
+// While the person was asked, a name of the document came to stand for somebody else: what they confirmed is another
+// plan, and it isn't saved, though the head stayed.
+func TestAclSaveIsThePlanThatWasAsked(t *testing.T) {
+	world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
+	head, err := NewConfigHead(map[string][]byte{ConfigHeadGenesisPath: newTestConfigNet(t).signedGenesis, ConfigHeadPolicyPath: []byte(`{"grants":[]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, second := range map[string]byte{"the same plan": 1, "another plan": 2} {
+		saver.asked = nil
+		digests := []byte{1, second}
+		_, err := world.core.aclSaveAsked(t.Context(), HarnessSaveAccessRule, func() (*ConfigWriter, *AclSavePlan, error) {
+			// the save itself refuses it for its tests, which nobody ran
+			plan := &AclSavePlan{Head: head, ref: &ConfigHeadTip{Version: 7}, Digest: [sha256.Size]byte{digests[0]}}
+			digests = digests[1:]
+			return &ConfigWriter{}, plan, nil
+		})
+		if err == nil || errors.Is(err, ErrAclSaveUnconfirmed) != (second != 1) || len(saver.asked) != 1 || len(digests) != 0 {
+			t.Errorf("%s: %v, asked for %v", name, err, saver.asked)
+		}
+	}
+}
+
+// So is what a browser saves of a public name's routes and invites, in the policy's document or in a record of their own.
+func TestTlsBlockSaveIsThePlanThatWasAsked(t *testing.T) {
+	world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
+	head, err := NewConfigHead(map[string][]byte{ConfigHeadGenesisPath: newTestConfigNet(t).signedGenesis})
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := func(text string, digest byte) *TlsBlockSavePlan {
+		// the save itself refuses it for its tests, which nobody ran
+		return &TlsBlockSavePlan{BaseHead: head, Head: head, source: []byte(text), document: &AclSavePlan{Head: head, Digest: [sha256.Size]byte{digest}}}
+	}
+	record := func(text string) *TlsBlockSavePlan {
+		return &TlsBlockSavePlan{BaseHead: head, Head: head, record: []byte(text)}
+	}
+	for name, plans := range map[string]struct {
+		shown, now *TlsBlockSavePlan
+		same       bool
+	}{
+		"the same document":                  {shown: document("a", 1), now: document("a", 1), same: true},
+		"another document":                   {shown: document("a", 1), now: document("b", 1), same: false},
+		"a name stands for somebody else":    {shown: document("a", 1), now: document("a", 2), same: false},
+		"the same record":                    {shown: record("a"), now: record("a"), same: true},
+		"another record":                     {shown: record("a"), now: record("b"), same: false},
+		"a first document came with its own": {shown: record("a"), now: document("a", 1), same: false},
+	} {
+		saver.asked = nil
+		next := []*TlsBlockSavePlan{plans.shown, plans.now}
+		_, err := world.core.tlsBlockSaveAsked(t.Context(), func() (*ConfigWriter, *TlsBlockSavePlan, *ConfigHeadTip, error) {
+			plan := next[0]
+			next = next[1:]
+			return &ConfigWriter{}, plan, &ConfigHeadTip{Version: 7}, nil
+		})
+		if err == nil || errors.Is(err, ErrAclSaveUnconfirmed) == plans.same || !slices.Equal(saver.asked, []HarnessSave{HarnessSaveAccessRules}) || len(next) != 0 {
+			t.Errorf("%s: %v, asked for %v", name, err, saver.asked)
+		}
+	}
+	saver.asked = nil
+	unchanged := func() (*ConfigWriter, *TlsBlockSavePlan, *ConfigHeadTip, error) {
+		return &ConfigWriter{}, &TlsBlockSavePlan{Unchanged: true}, &ConfigHeadTip{Version: 7}, nil
+	}
+	if pin, err := world.core.tlsBlockSaveAsked(t.Context(), unchanged); pin != nil || err != nil || len(saver.asked) != 0 {
+		t.Errorf("a save that changes nothing: %v, %v, asked for %v", pin, err, saver.asked)
 	}
 }

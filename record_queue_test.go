@@ -19,21 +19,28 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// The writer's gkm client with a drop key of its repo, so that a deposit there seals.
+func queuedDepositGkm(t *testing.T, writer *evsQueueTestWriter) GkmClient {
+	t.Helper()
+	repoId := writer.world.repoId
+	key, err := evsTestRepoKey(repoId, 1).DropKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &mailSendCheckpointGkm{GkmClient: writer.gkm, drop: &GkmDropKey{
+		RepoId: repoId, GroupId: evsTestId("record queue group"), Generation: 1,
+		Commitment: evsTestBytes("record queue commitment", 32), PublicKey: key.PublicKey().Bytes(),
+		NotAfter: writer.test.clock.Now().Add(time.Hour),
+	}}
+}
+
 // The RECORD depositor and a FILE client use the same durable EVS queue. Their component stores stay separate.
 func queuedRecordDepositor(t *testing.T, writer *evsQueueTestWriter, store SidecarStore) *SidecarRecord {
 	t.Helper()
 	client := writer.test.client
 	repoId := writer.world.repoId
 	signer := writer.world.signer
-	key, err := evsTestRepoKey(repoId, 1).DropKeyPair()
-	if err != nil {
-		t.Fatal(err)
-	}
-	client.args.Gkm = &mailSendCheckpointGkm{GkmClient: writer.gkm, drop: &GkmDropKey{
-		RepoId: repoId, GroupId: evsTestId("record queue group"), Generation: 1,
-		Commitment: evsTestBytes("record queue commitment", 32), PublicKey: key.PublicKey().Bytes(),
-		NotAfter: writer.test.clock.Now().Add(time.Hour),
-	}}
+	client.args.Gkm = queuedDepositGkm(t, writer)
 	streams, err := NewRecordEvsStreams(&RecordEvsStreamsArgs{Client: client, Store: store})
 	if err != nil {
 		t.Fatal(err)
@@ -347,6 +354,46 @@ func TestRecordQueueRebuildKeepsPositionAndBatch(t *testing.T) {
 	}
 	if !record.writer.landed(note.LogId, note.Seq) || record.writer.landed(next.LogId, next.Seq) {
 		t.Fatal("the replacement consumed a later entry")
+	}
+}
+
+// A push of bodies alone that was refused goes again under a new id, with the same bodies, still with no slot, and reads
+// back after a restart.
+func TestRecordQueueRebuildsAPushOfBodiesAlone(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	record := queuedRecordDepositor(t, writer, testRecordStore(t))
+	recordWriter := record.writer
+	path, err := RecordBodyPath(7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, plan, err := recordWriter.newPlan(t.Context(), recordWriter.auth(), writer.world.repoId)
+	if err != nil || plan.Order == nil {
+		t.Fatalf("a plan with no place in the queue: %+v, %v", plan, err)
+	}
+	plan.Bodies = []*recordPlanBody{{Seq: 9, Counter: 7, Path: path}}
+	if err := recordWriter.installPlan(plan); err != nil {
+		t.Fatal(err)
+	}
+	queue := writer.test.client.writeQueue()
+	entry, err := queue.admitRecord(recordWriter, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry.Record.Rebuild, entry.Record.Recount = &plan.PushId, true
+	replacement, err := queue.rebuildRecord(ctx, recordWriter, entry, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := recordWriter.readPlans()
+	if err != nil || len(kept) != 1 {
+		t.Fatalf("the plan does not read back: %d, %v", len(kept), err)
+	}
+	for _, got := range []*recordPushPlan{replacement, kept[0]} {
+		if got.PushId == plan.PushId || got.SlotId != (Id{}) || len(got.Entries) != 0 || len(got.Bodies) != 1 || *got.Bodies[0] != *plan.Bodies[0] ||
+			got.Order == nil || got.Order.QueueId != plan.Order.QueueId {
+			t.Fatalf("the rebuilt push %+v of %+v", got, plan)
+		}
 	}
 }
 

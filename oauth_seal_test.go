@@ -77,6 +77,8 @@ type testDeviceSealWorld struct {
 	stateLock  sync.Mutex
 	devices    map[Id]*testDeviceSealDevice
 	consentIds map[Id][]Id
+	// the devices that are enclaves' incarnations
+	enclaveIds []Id
 	// the devices whose admission no writer has read yet, so a new value is not sealed for them unasked
 	unseenIds  map[Id]bool
 	repos      map[Id]*testDeviceSealRepo
@@ -209,6 +211,13 @@ func (self *testDeviceSealWorld) withdraw(memberId Id, device Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.consentIds[memberId] = slices.DeleteFunc(self.consentIds[memberId], func(listed Id) bool { return listed == device })
+}
+
+// Puts device back among memberId's consented devices: approved again.
+func (self *testDeviceSealWorld) consent(memberId Id, device Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.consentIds[memberId] = append(self.consentIds[memberId], device)
 }
 
 // Leaves devices out of what a writer reads of its member's devices, as where they joined while it wrote: a value sealed
@@ -441,6 +450,12 @@ func (self *testDeviceSealDevice) consented(device Id, memberId Id) (bool, error
 	return slices.Contains(self.world.consentIds[memberId], device), nil
 }
 
+func (self *testDeviceSealDevice) enclave(device Id) (bool, error) {
+	self.world.stateLock.Lock()
+	defer self.world.stateLock.Unlock()
+	return slices.Contains(self.world.enclaveIds, device), nil
+}
+
 // The page Workers of a world are its page devices.
 func (self *testDeviceSealDevice) devices(memberId Id) ([]Id, error) {
 	self.world.stateLock.Lock()
@@ -597,6 +612,10 @@ func (self *testDeviceSealDevice) write(ctx context.Context, repoId Id, writes [
 	self.world.stateLock.Unlock()
 	if beforeWrite != nil {
 		beforeWrite(repoId, self.id)
+	}
+	if err := ctx.Err(); err != nil {
+		// a write whose call ended meanwhile does not land, as over the network
+		return err
 	}
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()

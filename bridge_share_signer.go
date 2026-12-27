@@ -7,10 +7,13 @@
 //	file    bridge/share/<share_id hex>, a BridgeShareSigner{share_id, g, a seed, its Signed ShareCert}: a config file,
 //	        not a statement, so only config writers' heads change it and their signatures cover it. The seed is a
 //	        double signing key's (§6.9; owner decision 821), whose 1,984-byte public key the cert certifies
-//	renew   on a device that holds the ShareKey and writes the config, each ShareRenewInterval and at each new
-//	        generation: g := the config's generation as this device holds it; due := no file, or the file's generation
-//	        below g, or its cert with less than ShareRenewBelow left; due -> SaveHead replaces the file with
-//	        Certify(share_id, g), the head sealed at g. evs refuses a head sealed at g once g no longer covers the
+//	renew   on the device that holds the ShareKey, with nobody at it (decision 1438): each ShareRenewInterval and at
+//	        each entry of the log. g := the config's generation as this device holds it; due := the file's generation
+//	        below g, or its cert with less than ShareRenewBelow left. A share with no file is never due: a person's yes
+//	        writes the first. Due -> the newest log is read, the share must still stand as it was accepted, turned on
+//	        and not ended by either side (BridgeFiler.shareRenewable), and RenewShareSigner replaces the file with
+//	        Certify(share_id, g), whose cert ends with the share, in a base that changes nothing else and that every
+//	        reader holds to that (config_share_renewal.go). evs refuses a head sealed at g once g no longer covers the
 //	        config's holders_shrunk_at (§10.6's write gate): the signer that did not land is dropped, the device reads
 //	        the generation again, and starts over with a new seed, as it does at once where another writer's head
 //	        landed first. A pass that left a due signer unwritten is followed by another after ShareRenewRetryInterval,
@@ -23,8 +26,9 @@
 //	resign  a new signer -> the host re-signs each live window client of that share's links, whose next contracts
 //	        carry it (BridgeComponent.ResignShares)
 //	bound   a holder device revoked, or a holder member no longer an admin, can still certify until the sharing
-//	        network revokes the share: every compile of the accepting network names it in bridge_alarm
-//	        share_holder_removed (BridgeShareHolderRemoved, bridge_compile.go), once a share and id
+//	        network revokes the share, though with the team_roles feature on a base takes the file only from one who may
+//	        change the access policy (config_base_changes.go): every compile of the accepting network names it in
+//	        bridge_alarm share_holder_removed (BridgeShareHolderRemoved, bridge_compile.go), once a share and id
 //
 // The write gate is the fence against a stale holder: a holder that read generation 7, certified it and writes after
 // the network rotated to 8 for a removal cannot land the file in a head sealed at 7, so the removed sidecar, which
@@ -39,7 +43,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,11 +64,6 @@ var (
 	// was refused. A signer that did not land is dropped, never written again.
 	ErrBridgeShareSignerRenew = errors.New("bridge share signer renewal did not land")
 )
-
-// bridge/share/<share_id hex>, the path of a share's BridgeShareSigner in the accepting network's head.
-func ConfigHeadBridgeSharePath(shareId Id) string {
-	return ConfigHeadBridgeSharePrefix + hex.EncodeToString(shareId.Bytes())
-}
 
 // A share's signer as a sidecar role may sign with it (the file's use row). Its seed stays inside: nothing prints
 // or exports it.
@@ -230,7 +228,8 @@ type BridgeShareSignerSettings struct {
 	// How often a holder looks at each share it holds the ShareKey of: 1 h (DESIGN-DETAILS 12.2.2's
 	// ShareRenewInterval).
 	RenewInterval time.Duration
-	// A cert with less than this left is renewed at its generation: 72 h, §17.9's 3 days (ShareRenewBelow).
+	// A cert with less than this left is renewed at its generation: 144 h, so a device that runs now and then renews at
+	// each start, and its 7 days begin anew each day it runs (ShareRenewBelow).
 	RenewBelow time.Duration
 	// How many times one renewal starts over at once, after the write gate refused its head and the generation moved, or
 	// after another writer's head landed first: 3. Each start makes a new seed. Non-positive tries once.
@@ -246,7 +245,7 @@ type BridgeShareSignerSettings struct {
 func DefaultBridgeShareSignerSettings() *BridgeShareSignerSettings {
 	return &BridgeShareSignerSettings{
 		RenewInterval:         time.Hour,
-		RenewBelow:            72 * time.Hour,
+		RenewBelow:            144 * time.Hour,
 		RenewAttemptCount:     3,
 		RenewRetryInterval:    5 * time.Second,
 		RenewRetryMaxInterval: 5 * time.Minute,
@@ -260,14 +259,26 @@ type BridgeShareSignerRenewerArgs struct {
 	// The accepting network's verified config, and the reader of the head its base names.
 	Config BridgeFilerConfig
 	Heads  ConfigHeadReader
-	// This device's config writer; nil, or a nil answer, where none runs: nothing is renewed.
-	HeadWriter func() BridgeHeadWriter
+	// What publishes a renewal, and can publish nothing else; nil, or a nil answer, where none runs: nothing is renewed.
+	Writer func() BridgeShareSignerWriter
+	// Reads the newest log, before a due share is looked at: a device that slept renews nothing on what it knew then.
+	CatchUp func(ctx context.Context) error
+	// Whether the share stands as its person took it, and when it ends, 0 for no end known (BridgeFiler.shareRenewable):
+	// an error renews nothing.
+	Renewable func(ctx context.Context, shareId Id) (int64, error)
 	// The config repo's generation as this device holds it (GkmClient.CurrentRepoKey's).
 	Generation func(ctx context.Context) (uint64, error)
 	Clock      Clock
 	Log        Logger
 	Settings   *BridgeShareSignerSettings
 }
+
+// The one act a renewal needs of a config writer: ConfigWriter is one.
+type BridgeShareSignerWriter interface {
+	RenewShareSigner(ctx context.Context, shareId Id, file []byte) (*bridge.AuthPin, error)
+}
+
+var _ BridgeShareSignerWriter = (*ConfigWriter)(nil)
 
 // The renew loop of a ShareKey's holder (the file's renew row).
 type BridgeShareSignerRenewer struct {
@@ -277,10 +288,10 @@ type BridgeShareSignerRenewer struct {
 	log      Logger
 }
 
-// A renewer over args, whose Keyring, Config and Generation are required.
+// A renewer over args, whose Keyring, Config, Generation, CatchUp and Renewable are required.
 func NewBridgeShareSignerRenewer(args *BridgeShareSignerRenewerArgs) (*BridgeShareSignerRenewer, error) {
-	if args == nil || args.Keyring == nil || args.Config == nil || args.Generation == nil {
-		return nil, fmt.Errorf("%w: a share signer renewer needs its keyring, config and generation", errInvalidSettings)
+	if args == nil || args.Keyring == nil || args.Config == nil || args.Generation == nil || args.CatchUp == nil || args.Renewable == nil {
+		return nil, fmt.Errorf("%w: a share signer renewer needs its keyring, config, generation, log and judge", errInvalidSettings)
 	}
 	settings := DefaultBridgeShareSignerSettings()
 	if args.Settings != nil {
@@ -305,55 +316,65 @@ func NewBridgeShareSignerRenewer(args *BridgeShareSignerRenewerArgs) (*BridgeSha
 	return &BridgeShareSignerRenewer{args: args, settings: settings, clock: clock, log: loggerOrDefault(args.Log)}, nil
 }
 
-// The share's signer file in the newest verified head, nil for none or one no sidecar signs with, which is due.
-func (self *BridgeShareSignerRenewer) current(ctx context.Context, shareId Id) (*BridgeShareSignerFile, error) {
+// Whether the share's signer file, as the newest verified head holds it, is due for generation: false for a head with no
+// file, since no renewal writes a share's first.
+func (self *BridgeShareSignerRenewer) due(ctx context.Context, shareId Id, generation uint64) (bool, error) {
 	state := self.args.Config.State()
 	if state == nil {
-		return nil, fmt.Errorf("%w: no verified state", ErrBridgeShareSignerRenew)
+		return false, fmt.Errorf("%w: no verified state", ErrBridgeShareSignerRenew)
 	}
 	base := state.Base()
 	if base == nil || self.args.Heads == nil {
-		return nil, nil
+		return false, nil
 	}
 	head, err := self.args.Heads.ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
 	if err != nil {
-		return nil, fmt.Errorf("%w: the head: %w", ErrBridgeShareSignerRenew, err)
+		return false, fmt.Errorf("%w: the head: %w", ErrBridgeShareSignerRenew, err)
+	}
+	if head == nil || len(head.recordSha256(ConfigHeadBridgeSharePath(shareId))) == 0 {
+		return false, nil
 	}
 	use, err := ReadBridgeShareSigner(head, shareId)
 	if err != nil {
-		// a file no sidecar signs with is replaced
-		return nil, nil
+		// a renewal goes on from the signer that stands, and this is none: the share is ended, or accepted again
+		return false, fmt.Errorf("%w: %w", ErrBridgeShareSignerRenew, err)
 	}
-	return use, nil
+	return use.Generation < generation || use.NotAfterMs-self.clock.Now().UnixMilli() < self.settings.RenewBelow.Milliseconds(), nil
 }
 
 // One pass for one share (the file's renew row): true when a new signer landed, false when none was due.
 // ErrBridgeShareSignerRenew when one was due and did not land; the signer it made is dropped.
 func (self *BridgeShareSignerRenewer) Renew(ctx context.Context, shareId Id) (bool, error) {
-	var writer BridgeHeadWriter
-	if self.args.HeadWriter != nil {
-		writer = self.args.HeadWriter()
+	var writer BridgeShareSignerWriter
+	if self.args.Writer != nil {
+		writer = self.args.Writer()
 	}
 	if writer == nil {
 		return false, fmt.Errorf("%w: no config writer runs for this network on this device", ErrBridgeShareSignerRenew)
 	}
 	var failed error
 	for range max(1, self.settings.RenewAttemptCount) {
-		generation, err := self.args.Generation(ctx)
-		if err != nil || generation == 0 {
-			return false, fmt.Errorf("%w: the config's generation: %w", ErrBridgeShareSignerRenew, errors.Join(err, failed))
-		}
-		current, err := self.current(ctx, shareId)
-		if err != nil {
+		// first on what this device holds, so a pass with nothing due calls nobody, then on the newest log
+		generation, due, err := self.look(ctx, shareId, failed)
+		if err != nil || !due {
 			return false, err
 		}
-		nowMs := self.clock.Now().UnixMilli()
-		due := current == nil || current.Generation < generation || current.NotAfterMs-nowMs < self.settings.RenewBelow.Milliseconds()
-		if !due {
+		if err := self.args.CatchUp(ctx); err != nil {
+			return false, fmt.Errorf("%w: the newest log: %w", ErrBridgeShareSignerRenew, err)
+		}
+		if generation, due, err = self.look(ctx, shareId, failed); err != nil || !due {
+			return false, err
+		}
+		endsMs, err := self.args.Renewable(ctx, shareId)
+		if err != nil {
+			return false, fmt.Errorf("%w: %w", ErrBridgeShareSignerRenew, err)
+		}
+		if self.endsWithShare(ctx, shareId, generation, endsMs) {
+			// it runs as long as the share does already
 			return false, nil
 		}
 		// every start certifies a new seed: one that did not land is never written again
-		file, err := self.args.Keyring.Certify(ctx, shareId, generation)
+		file, err := self.args.Keyring.CertifyUntil(ctx, shareId, generation, endsMs)
 		if err != nil {
 			return false, fmt.Errorf("%w: %w", ErrBridgeShareSignerRenew, err)
 		}
@@ -364,9 +385,7 @@ func (self *BridgeShareSignerRenewer) Renew(ctx context.Context, shareId Id) (bo
 		barrierKey := shareId.String()
 		// between the holder's read of the generation and its write: where a removal's rotation races it
 		testHookBarrier("bridge_share_signer.renew.write.before", barrierKey)
-		_, err = writer.SaveHead(ctx, func(head *ConfigHead) (*ConfigHead, error) {
-			return head.WithFile(ConfigHeadBridgeSharePath(shareId), fileBytes)
-		})
+		_, err = writer.RenewShareSigner(ctx, shareId, fileBytes)
 		testHookBarrier("bridge_share_signer.renew.write.after", barrierKey)
 		if err == nil {
 			return true, nil
@@ -384,6 +403,30 @@ func (self *BridgeShareSignerRenewer) Renew(ctx context.Context, shareId Id) (bo
 		}
 	}
 	return false, fmt.Errorf("%w: %w", ErrBridgeShareSignerRenew, failed)
+}
+
+// The config's generation as this device holds it, and whether the share is due at it.
+func (self *BridgeShareSignerRenewer) look(ctx context.Context, shareId Id, failed error) (uint64, bool, error) {
+	generation, err := self.args.Generation(ctx)
+	if err != nil || generation == 0 {
+		return 0, false, fmt.Errorf("%w: the config's generation: %w", ErrBridgeShareSignerRenew, errors.Join(err, failed))
+	}
+	due, err := self.due(ctx, shareId, generation)
+	return generation, due, err
+}
+
+// Whether the share's file is of generation and its cert runs to the share's end, so a new one would end no later.
+func (self *BridgeShareSignerRenewer) endsWithShare(ctx context.Context, shareId Id, generation uint64, endsMs int64) bool {
+	state := self.args.Config.State()
+	if endsMs == 0 || state == nil || state.Base() == nil {
+		return false
+	}
+	head, err := self.args.Heads.ReadConfigHead(ctx, state.Base().GetConfigVersion(), state.Base().GetConfigHeadSha256())
+	if err != nil {
+		return false
+	}
+	use, err := ReadBridgeShareSigner(head, shareId)
+	return err == nil && use != nil && generation <= use.Generation && endsMs <= use.NotAfterMs
 }
 
 // One pass over every share this device holds the ShareKey of. Answers the shares renewed, and the passes that failed
@@ -429,9 +472,8 @@ func (self *BridgeShareSignerRenewer) contain(run func() error) (err error) {
 
 // Runs passes each RenewInterval, and at once at each signal of wake, a new generation's, until ctx ends. A failed
 // pass is logged by its shares' ids and tried again after RenewRetryInterval, doubling at each further failure up to
-// RenewRetryMaxInterval. No pass starts once ctx has ended, a wake or a
-// timer taken as it ended included, so no due share certifies a seed on the dead context that never lands; an ended
-// ctx asks the clock for nothing.
+// RenewRetryMaxInterval. No pass starts once ctx has ended, a wake or a timer taken as it ended included, so no due share
+// certifies a seed on the dead context that never lands; an ended ctx asks the clock for nothing.
 func (self *BridgeShareSignerRenewer) Run(ctx context.Context, wake <-chan struct{}) {
 	// select takes any of its ready cases at random: a wake or a timer taken as ctx ended reads as the end
 	retryInterval := time.Duration(0)

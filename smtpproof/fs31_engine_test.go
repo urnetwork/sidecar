@@ -3,8 +3,8 @@
 // FS-31's edge where the leg links smtpedgeservice's cross-module entry (SmtpEdgeTestListener, which only the
 // sidecar_testhooks build has): the real engine on sidecartest's fakes, in an MxWorld whose recipient domain's MX is
 // the row's, the preamble's gate, quota and issued values as in production, the stream served as the ur/smtpedge
-// listener serves one admitted on a ticket, and each SHTS and part reaching the engine's handlers through the
-// sender's own SmtpProofChannel. The verifier is smtpproof's Verifier holding FS-31's key set over the row's backend,
+// listener serves one admitted on a ticket, and each SHTS and part reaching the engine on it through the
+// sender's own SmtpProofStream. The verifier is smtpproof's Verifier holding FS-31's key set over the row's backend,
 // so every session is edgeSession; what the engine's sessions refused is recorded as they refuse it.
 //
 // A forging edge (ExportedFs31EdgeArgs.ForgeServerFrom) sits between the MX and the engine's socket: from the MX's
@@ -120,9 +120,7 @@ func fs31EngineLimits(recipientLimit int) *sidecar.QuotaLimits {
 // Starts the engine in its world, its verifier smtpproof's Verifier holding FS-31's key set over the row's backend,
 // then serves one stream to it and answers the preamble as the engine does.
 func (self *fs31EngineEdgeWorld) open(ctx context.Context, declared *smtpproof.ExportedFs31Declared) (*smtpproof.ExportedFs31Opened, error) {
-	// a session reads the clock start makes, which no session opens before
-	verifier := self.args.NewVerifier(func() time.Time { return self.clock.Now() })
-	if err := self.start(ctx, verifier); err != nil {
+	if err := self.start(ctx, self.args.NewVerifier()); err != nil {
 		return nil, err
 	}
 	sidecarEnd := self.stream()
@@ -158,7 +156,8 @@ func (self *fs31EngineEdgeWorld) open(ctx context.Context, declared *smtpproof.E
 	opened.FeedbackId = result.GetFeedbackId()
 	opened.MxHost = result.GetMxHost()
 	opened.EnvelopeDomain = "b." + fs31EngineLabel + "." + fs31EngineRoot
-	opened.Channel = sidecar.NewSmtpProofTestChannel(&fs31EngineCaller{edge: self}, self.edgeClientId, result.GetSendId(), sidecar.DefaultSmtpSenderSettings())
+	stream := sidecar.NewSmtpProofStream(sidecarEnd, result.GetSendId(), sidecar.DefaultSmtpSenderSettings(), nil)
+	opened.Conn, opened.Channel = stream, stream
 	return opened, nil
 }
 
@@ -316,19 +315,6 @@ func (self *fs31EngineEdgeWorld) refusal() error {
 	return self.verifier.refusal()
 }
 
-// The sender's calls landing on the engine's handlers as the listener's dispatcher hands them over, from the client
-// the stream's ticket names as dialer.
-type fs31EngineCaller struct {
-	edge *fs31EngineEdgeWorld
-}
-
-func (self *fs31EngineCaller) Call(ctx context.Context, clientId sidecar.Id, messageType protocol.MessageType, body []byte, options *sidecar.CallOptions) ([]byte, error) {
-	if clientId != self.edge.edgeClientId {
-		return nil, errors.New("a call to a client the ticket does not name")
-	}
-	return self.edge.listener.Call(ctx, self.edge.clientId, messageType, body)
-}
-
 // smtpproof's Verifier as the engine holds it, every session it opens recorded.
 type fs31Verifier struct {
 	verifier sidecar.SmtpProofVerifier
@@ -441,6 +427,12 @@ func (self *fs31Session) DiscloseShts(shts []byte) ([][]byte, error) {
 	return forward, err
 }
 
+func (self *fs31Session) OpenPart(part *sidecar.SmtpProofPart) error {
+	err := self.session.OpenPart(part)
+	self.keep(nil, err)
+	return err
+}
+
 func (self *fs31Session) VerifyPart(ctx context.Context, part *sidecar.SmtpProofPart) ([][]byte, error) {
 	forward, err := self.session.VerifyPart(ctx, part)
 	self.keep(forward, err)
@@ -469,7 +461,7 @@ func (self *fs31EngineDialer) DialMx(ctx context.Context, sendingAddress netip.A
 }
 
 // The sidecar's own sender's dialer onto a world's engine: each stream as the ur/smtpedge listener hands one over, and
-// its calls and outcome landing on the engine's handlers from the client the ticket names.
+// its outcome landing on the engine's handler from the client the ticket names.
 type fs31EngineSenderDialer struct {
 	edge *fs31EngineEdgeWorld
 }
@@ -484,10 +476,6 @@ func (self *fs31EngineSenderDialer) DialSmtpEdge(ctx context.Context) (sidecar.S
 type fs31EngineSenderStream struct {
 	net.Conn
 	edge *fs31EngineEdgeWorld
-}
-
-func (self *fs31EngineSenderStream) ProofChannel(sendId []byte) sidecar.SmtpProofChannel {
-	return sidecar.NewSmtpProofTestChannel(&fs31EngineCaller{edge: self.edge}, self.edge.edgeClientId, sendId, sidecar.DefaultSmtpSenderSettings())
 }
 
 func (self *fs31EngineSenderStream) SendOutcome(ctx context.Context, outcome *protocol.SmtpOutcome) error {
@@ -608,9 +596,10 @@ func fs31SendThroughTheEngine(t *testing.T, edge *fs31EngineEdgeWorld, keySet *s
 // FS-31's last clause from the sender's side: an honest TLS 1.2 MX answers the message 451 while the edge forges 250
 // for it. The edge holds no key, so its forgery is a record sealed under a key of its own, and it reads nothing of the
 // MX's replies; it cannot tell the 451 it replaced from a 250. The sidecar's own SmtpSender, through the real engine
-// over this package's Prover under a relation key set, keeps the message, deferred to a retry and never sent, and the
-// MX took no transaction. The control beside it, the same world with an honest edge and an MX taking the message,
-// sends it.
+// over this package's Prover under a relation key set, never takes the message for sent. The MX had the whole of it and
+// no answer of its own reached the sender, so the send ends unconfirmed, which the person is told and no device sends
+// again by itself (smtp_once_test.go); and the MX took no transaction. The control beside it, the same world with an
+// honest edge and an MX taking the message, sends it.
 func TestFs31TheSenderKeepsAMessageTheEdgeForgedSent(t *testing.T) {
 	for _, forged := range []bool{false, true} {
 		script := sidecartest.DefaultMxScript()
@@ -659,7 +648,7 @@ func TestFs31TheSenderKeepsAMessageTheEdgeForgedSent(t *testing.T) {
 			}
 			continue
 		}
-		if outcome.Outcome != sidecar.SmtpOutcomeDeferred || outcome.RetryAfter <= 0 || outcome.ReplyCode == 250 {
+		if outcome.Outcome != sidecar.SmtpOutcomeUnconfirmed || outcome.RetryAfter != 0 || outcome.ReplyCode == 250 {
 			t.Errorf("a forged 250: %+v", outcome)
 		}
 		if len(transactions) != 0 {

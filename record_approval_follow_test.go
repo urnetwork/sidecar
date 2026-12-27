@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http && !js
+
 package sidecar
 
 // A phone's lease of its vault's approvals (record_approval_follow.go).
@@ -26,10 +28,10 @@ func TestPhoneApprovalLeasesOutliveTheApp(t *testing.T) {
 		return app
 	}
 	older := open()
-	if _, err := older.client.Repo(world.repoId).Subscribe(t.Context(), &EvsSubscribeArgs{}); err != nil {
+	if _, err := older.client.Repo(world.repoId).Subscribe(t.Context(), &EvsSubscribeArgs{Wakes: true}); err != nil {
 		t.Fatal(err)
 	}
-	leaser := &approvalPhoneSubscriptions{ctx: t.Context(), evs: older.client}
+	leaser := newApprovalPhoneEvsLeaser(t.Context(), older.client)
 	hinted := 0
 	if _, err := leaser.Lease(notices, func(lease ApprovalPhoneLease) {
 		if lease != notices {
@@ -59,7 +61,7 @@ func TestPhoneApprovalLeasesOutliveTheApp(t *testing.T) {
 	}
 
 	next := open()
-	leaser = &approvalPhoneSubscriptions{ctx: t.Context(), evs: next.client}
+	leaser = newApprovalPhoneEvsLeaser(t.Context(), next.client)
 	standing, err := leaser.Standing(world.repoId)
 	if err != nil || len(standing) != 2 || !slices.Contains(standing, notices) || !slices.Contains(standing, whole) {
 		t.Fatalf("what the closed app left: %+v, %v", standing, err)
@@ -81,4 +83,44 @@ func TestPhoneApprovalLeasesOutliveTheApp(t *testing.T) {
 	if count := len(next.client.subscriber.subscriptions); count != 1 {
 		t.Fatalf("the store holds %d subscriptions of one lease", count)
 	}
+}
+
+// The open app leases the approvals only while its person wants them on this phone, since those leases wake the closed
+// app too, and goes on with them, and with its hints, once they are turned on again.
+func TestTheOpenAppLeasesNoApprovalsItsPersonTurnedOff(t *testing.T) {
+	world := newEvsPhoneWorld(t)
+	hinted := 0
+	resync := func() { hinted += 1 }
+	world.sidecar.wakeLeasesState().resync.Store(&resync)
+	bind := func() *ApprovalPhone {
+		phone, err := world.sidecar.bindOpenApprovalPhone(t.Context(), world.evs.client, resync)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return phone
+	}
+	open := bind()
+	if resynced, err := open.Resync(t.Context()); err != nil || len(resynced.Leased) != 1 {
+		t.Fatalf("the open app: %+v, %v", resynced, err)
+	}
+	if _, err := world.sidecar.HoldWakeLeases(t.Context(), &WakeLeasesArgs{}); err != nil {
+		t.Fatal(err)
+	}
+	if !open.isClosed() || bind() != nil {
+		t.Error("the open app still leases what wakes the closed one")
+	}
+	world.leases.await(t, nil)
+	if hinted != 0 {
+		t.Errorf("%d hints with the approvals off", hinted)
+	}
+	if held, err := world.sidecar.HoldWakeLeases(t.Context(), &WakeLeasesArgs{Approvals: true}); err != nil || len(held.Approvals.Leased) != 1 {
+		t.Fatalf("turned on again: %+v, %v", held, err)
+	}
+	if hinted != 1 {
+		t.Errorf("the open app was told %d times that the approvals are on again", hinted)
+	}
+	if phone := bind(); phone == nil || phone != world.sidecar.ApprovalPhone() {
+		t.Error("the open app follows another part than the one that holds the leases")
+	}
+	world.leases.await(t, []string{world.repo.leaseField(approvalNoticeDirectory)})
 }

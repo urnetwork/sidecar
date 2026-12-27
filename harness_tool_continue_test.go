@@ -53,10 +53,10 @@ func TestHarnessContinuationPerson(t *testing.T) {
 	yes := true
 	answer := &HarnessUiResponse{Id: request.Id, Confirmed: &yes}
 	if harnessRelayedDialog(request) != nil || harnessRemoteAnswer(request, answer) || ui.Respond(answer) == nil ||
-		ui.RespondConfirmed(agent, answer, SidecarActUnconfirmed) == nil || ui.RespondConfirmed(NewId(), answer, SidecarActConfirmed) == nil || pending.answer != nil {
+		ui.RespondConfirmed(t.Context(), agent, answer, SidecarActUnconfirmed) == nil || ui.RespondConfirmed(t.Context(), NewId(), answer, SidecarActConfirmed) == nil || pending.answer != nil {
 		t.Fatal("foreign or unconfirmed response advanced the call")
 	}
-	if err := ui.RespondConfirmed(agent, answer, SidecarActConfirmed); err != nil || pending.answer == nil || pending.answer.continuationReview != "held" {
+	if err := ui.RespondConfirmed(t.Context(), agent, answer, SidecarActConfirmed); err != nil || pending.answer == nil || pending.answer.continuationReview != "held" {
 		t.Fatal(err)
 	}
 	encoded, err := json.Marshal(pending.answer)

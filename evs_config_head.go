@@ -762,18 +762,14 @@ func (self *EvsConfigHeadReader) readPayloads(ctx context.Context, head *EvsVeri
 		if record == nil {
 			return nil, fmt.Errorf("%w: the push record at version %d, which evs did not serve", ErrEvsObjectMissing, statement.Version)
 		}
-		// the batch record as its place holds it: its header, then the push's statement and payload. A store the config
-		// repo was re-seeded into, as a whole move does, keeps it under the reseed type (QD-725, §11.13.1)
-		batchRecord, err := ParseEvsBatchRecord(record)
-		if err != nil || batchRecord.Type != protocol.EvsBatchRecordType_EVS_BATCH_PUSH && batchRecord.Type != protocol.EvsBatchRecordType_EVS_BATCH_RESEED {
-			return nil, fmt.Errorf("%w: a push record that is not one push's", ErrEvsEntryRefused)
+		// the batch record as its place holds it: its header, then the push's statement and payload, as the push left it
+		// or as a move or a restore carried it in, with no slot body (QD-806). A store the config repo was re-seeded into,
+		// as a whole move does, keeps it under the reseed type (QD-725, §11.13.1)
+		batchRecord, tail, err := repo.parseReadBatchRecord(record)
+		if err != nil {
+			return nil, fmt.Errorf("%w: a push record that does not parse", ErrEvsEntryRefused)
 		}
-		statementBytes, payloadBytes, err := ParseEvsPushRecordBody(batchRecord.Body)
-		if err != nil || !bytes.Equal(statementBytes, statement.Statement.Bytes) {
-			return nil, fmt.Errorf("%w: a push record of another statement", ErrEvsEntryRefused)
-		}
-		// as evs keeps it, with no slot body (QD-806)
-		payload, err := EvsCheckRecordPayload(statement.Statement, payloadBytes)
+		payload, err := repo.checkReadPushPayload(statement.Statement, batchRecord, tail, false)
 		if err != nil {
 			return nil, err
 		}
@@ -1055,6 +1051,8 @@ func (self *EvsConfigHeadReader) readVersion(ctx context.Context, head *EvsVerif
 		defer objects.close()
 	}
 	result := &evsReadResult{refId: head.RefId, head: head, keys: keys, objects: objects, maxByteCount: maxByteCount, receiptExempt: atAnchor}
+	// the config head is ur's own to read: no call gives its files to a caller
+	ctx = withoutEvsContentGuard(ctx)
 	verified := &EvsVerifiedPath{
 		TokenPath: version.tokenPath, EntryBytes: version.entryBytes, Entry: version.entry,
 		Statement: &EvsStatement{Push: version.push}, CommitVersion: version.commitVersion,

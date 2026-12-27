@@ -52,7 +52,7 @@ import (
 
 var _ sidecar.HttpEngine = (*GkmEngine)(nil)
 
-// What every body travels as: a protocol/gkm.proto message, a bare Signed, or MLS bytes (connect's bringyour.yml).
+// What every body travels as: a protocol/gkm.proto message, a bare Signed, or MLS bytes (api/sidecar.yml).
 const gkmContentType = "application/octet-stream"
 
 // What the engine takes beyond its host and settings. A nil seam fails closed.

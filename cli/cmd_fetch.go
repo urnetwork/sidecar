@@ -16,7 +16,7 @@
 // The daemon sends its fetches' Accept-Language from the host's locale, read from its environment as it starts
 // (runUrDaemon's settings, every network's Sidecar taking them; urFetchHostLanguage). A URL is never logged (I-13).
 
-package main
+package cli
 
 import (
 	"context"

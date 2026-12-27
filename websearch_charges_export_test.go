@@ -10,6 +10,6 @@ import (
 )
 
 // The searches the vault projection reads holds between since and until, read as a Sidecar's own check reads them.
-func WebSearchChargeRecordsForTest(ctx context.Context, projection *RecordProjection, reader *SessionReader, since time.Time, until time.Time) (*WebSearchRecordedSearches, error) {
-	return webSearchChargeRecordsOf(ctx, projection, reader, DefaultWebSearchSettings(), since, until)
+func WebSearchChargeRecordsForTest(ctx context.Context, projection *RecordProjection, record *SidecarRecord, since time.Time, until time.Time) (*WebSearchRecordedSearches, error) {
+	return webSearchChargeRecordsOf(ctx, projection, record, DefaultWebSearchSettings(), since, until)
 }

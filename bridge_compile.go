@@ -528,7 +528,7 @@ func (self *bridgeCompiler) openLedger(settings *BridgeLedgerSettings) error {
 		if removed, gone := BridgeShareHolderRemoved(self.state, alias.Signer); gone {
 			alarmed[shareId] = true
 			self.alarm(SidecarBridgeAlarmShareHolderRemoved, 0, removed,
-				"share "+shareId+": the device that accepted it is revoked or its member is no longer an admin, and can still certify its signers; the sharing network revokes the share and invites again")
+				"share "+shareId+": the device that accepted it is revoked or its member is no longer an admin, so no device here uses it; it can still certify its signers until the sharing network ends the share and invites again")
 		}
 	}
 	return nil

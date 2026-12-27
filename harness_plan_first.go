@@ -170,7 +170,8 @@ func (self *harnessAgent) showPlan(ctx context.Context, revision uint64, card st
 		limit.close()
 		cancel()
 	}}
-	request := &HarnessUiRequest{waitRow: "K-96", waitHolds: HarnessWaitHoldsRun, Method: HarnessUiSelect, Title: "Review the plan\n" + card, Options: []string{"Go", "Steer", "Stop"}}
+	request := &HarnessUiRequest{waitRow: "K-96", waitHolds: HarnessWaitHoldsRun, Method: HarnessUiSelect, Title: "Review the plan\n" + card, Options: []string{HarnessPlanGo, HarnessPlanSteer, HarnessPlanStop},
+		Purpose: HarnessUiPurposePlanReview, Facts: &HarnessUiFacts{PlanRevision: revision}}
 	go func() {
 		choice, err := self.harness.ui.Ask(askCtx, self.run.Id(), self.id, request)
 		shown.answered <- harnessPlanAnswer{choice: choice, err: err}
@@ -256,7 +257,7 @@ func (self *harnessAgent) reviewPlan(ctx context.Context, final bool, messages *
 		return stop
 	}
 	switch *choice.Value {
-	case "Go":
+	case HarnessPlanGo:
 		// A late answer authorizes exactly the revision displayed. A replacement
 		// or a cleared plan remains read-only until it has its own review.
 		if latest, _ := self.currentPlan(); latest != revision {
@@ -273,8 +274,8 @@ func (self *harnessAgent) reviewPlan(ctx context.Context, final bool, messages *
 			}
 			return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}
-	case "Steer":
-		answer, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiInput, Title: "How should the plan change?"})
+	case HarnessPlanSteer:
+		answer, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiInput, Title: "How should the plan change?", Purpose: HarnessUiPurposePlanSteer})
 		if ctx.Err() != nil {
 			return self.aborted()
 		}

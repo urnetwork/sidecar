@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"iter"
 	"maps"
 	"net/http/httptest"
 	"net/netip"
@@ -118,6 +119,25 @@ func (self *fakeComputeAuthState) Caller(principal *sidecar.Principal) (*Compute
 	copied := *caller
 	copied.Principal = principal
 	return &copied, ComputeAuthAllowed
+}
+
+// See computeNetworkCallers: each admitted sidecar of the network, but an enclave's incarnation.
+func (self *fakeComputeAuthState) Callers(ctx context.Context, networkId sidecar.Id) (iter.Seq[*ComputeCaller], ComputeAuthFeatures, ComputeAuthAnswer) {
+	features, answer := self.Features(networkId)
+	if answer != ComputeAuthAllowed {
+		return nil, 0, answer
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	callers := []*ComputeCaller{}
+	for sidecarId, caller := range self.callers {
+		if caller.NetworkId == networkId && !caller.EnclaveIncarnation {
+			copied := *caller
+			copied.Principal = testComputePrincipal(networkId, sidecarId)
+			callers = append(callers, &copied)
+		}
+	}
+	return slices.Values(callers), features, ComputeAuthAllowed
 }
 
 func (self *fakeComputeAuthState) Features(networkId sidecar.Id) (ComputeAuthFeatures, ComputeAuthAnswer) {
@@ -420,7 +440,8 @@ func newComputeFixture(t testing.TB, options *computeFixtureOptions) *computeFix
 		testAdmissionChecks: options.admissionChecks,
 		testCatalogStore:    options.catalogStore,
 		testAbuseHoldStore:  self.abuseHolds,
-		testSearch:          &computeSearchTestDeps{flags: self.searchFlags},
+		testSearch:          &computeSearchTestDeps{flags: self.searchFlags, providers: testSearchEnginesOpen},
+		testNoSales:         true,
 	}
 	if options.editDeps != nil {
 		options.editDeps(deps)

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js
+//go:build !sidecar_http
 
 // Bridges for MAIL-M7-09's external tests: RFC 6376's canonicalization and signature check, which the RFC's own
 // examples test, and how many check slots are taken and waited for, so a test knows its arrivals have queued.

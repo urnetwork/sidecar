@@ -4,7 +4,7 @@
 // The old device stays admitted until the person revokes it. The daemon refuses the call without that confirmation, as it
 // does every Confirm method's, and from a harness (caller_harness.go).
 
-package main
+package cli
 
 import (
 	"cmp"
@@ -49,9 +49,15 @@ func (self *urDaemonNetwork) startOver(ctx context.Context, network string, pid 
 		return nil, errors.New("no sidecar runs for network " + networkId.String())
 	}
 	under := self.callerUnderHarness(ctx, pid)
-	result, err := running.StartOverAsNewDevice(ctx, sidecar.SidecarActConfirmed, under)
-	if under && errors.Is(err, sidecar.ErrSidecarActMode) {
+	// as in ur keychain start-over, the person at the terminal is the one whose device this was. Whoever signs in next
+	// has to be that member too, which the enrollment checks
+	memberId, _ := sidecar.ParseId(running.Enrollment().MemberId)
+	result, err := running.StartOverAsNewDevice(ctx, sidecar.SidecarSignIn{MemberId: memberId}, sidecar.SidecarActConfirmed, under)
+	switch {
+	case under && errors.Is(err, sidecar.ErrSidecarActMode):
 		return nil, errUrCallerUnderHarness
+	case memberId == (sidecar.Id{}) && errors.Is(err, sidecar.ErrSidecarOtherMember):
+		return nil, errUrKeysNoMember
 	}
 	return result, err
 }

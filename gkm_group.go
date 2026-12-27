@@ -28,7 +28,9 @@
 // unconfirmed state, so a seal, a commit, a rotation, an admission, and a key of any other repo refuse with
 // ErrGkmUnavailable until the follower stands and AuthAdvanced gives the first verified state.
 //
-// Locks: a manager's flowLock is held across a whole flow and its I/O. Held key reads only take its keyReadLock.
+// Locks: a manager's flowLock is held across a whole flow and its I/O, which gkm can keep waiting for minutes, so a
+// caller for a key, a seal, a deposit or a repo's first group waits for it only while its context lasts: a loop held up
+// here still ends with its device's close. Held key reads only take its keyReadLock.
 // Shredding and recovery anchor publication take keyReadLock exclusively under flowLock. Neither is taken under
 // stateLock, which guards only the newest state and the manager table. Safe for concurrent use.
 
@@ -122,7 +124,10 @@ type GkmGroupClientArgs struct {
 	SupportLog SupportLogWriter
 	SidecarId  Id
 	NetworkId  Id
-	Api        GkmGroupApi
+	// The Delegation whose DelegationWraps this sidecar opens in place of deliveries to itself, by ReaderPrivateKey,
+	// which then answers the Delegation's reader key: a Go app's run (go_app_join.go). Nil for any other.
+	DelegationId []byte
+	Api          GkmGroupApi
 	// Signs with the identity key: GenRotates, deliveries and GroupForms.
 	Sign GkmSignFunction
 	// The network's keychain.ur under gkm's namespace (§5.9).
@@ -135,6 +140,26 @@ type GkmGroupClientArgs struct {
 	// The private key of a ReaderKey this sidecar signed, by its key's digest: GkmUpkeep.ReaderPrivateKey. Nil opens
 	// no delivery.
 	ReaderPrivateKey func(keySha256 []byte) (hpke.PrivateKey, error)
+	// RK_g where this sidecar's keychain holds it outside of Secrets, nil for a generation it doesn't: Sidecar.GkmHeldKey
+	// for a migration's clients, whose records are their own. What this sidecar made itself it wrapped to nobody
+	// (gkm_deliver.go), so no delivery gives it. Taken only for the very statement it was kept with: C_g, group and
+	// authorization pin. Nil looks nowhere, as for a merge's destination.
+	HeldKey func(repoId Id, generation uint64) *EvsRepoKey
+	// RK_g of a generation that this sidecar made at this client's own log with another client: a merged repo's first
+	// write rotates it (gkm_access.go) while the merge still delivers its keys. Taken only for a statement that this
+	// sidecar signed at a pin on the state's chain, which no store can state of another log's, and none that a moved
+	// form carries. Otherwise as HeldKey. Nil looks nowhere.
+	OwnKey func(repoId Id, generation uint64) *EvsRepoKey
+	// A_0 of the log this sidecar enrolled in, nil where none is recorded: the log of records that name none and whose
+	// pin the state retains no longer (gkm_log.go). An error ends the flow that asks. Nil takes them as the state's.
+	EnrolledLog func() ([]byte, error)
+	// This sidecar's identity key, which tells a carried form it signed itself (gkm_log.go). Nil knows none as its own.
+	IdentityPublicKey []byte
+	// The newest state this sidecar verified of the log whose A_0 is genesisSha256, one it followed before the log its
+	// states are of now; nil for a log it holds none of. A form that carries that log's ladder is judged there too
+	// (gkm_log.go). Nil takes no carried form over generations this sidecar holds, but one it signed itself.
+	// Sidecar.GkmSourceAuth answers it from what the sidecar kept of that log.
+	SourceAuth func(genesisSha256 []byte) GkmAuthView
 	// The reader key of the Delegation that admitted this sidecar, which its pre-approved auth key's bundle left in the
 	// keychain (§10.5's covered row; identity_bundle.go): what opens that Delegation's wraps. ErrGkmKeyMissing where none
 	// is kept. Nil reads by ReaderWraps alone.
@@ -169,6 +194,10 @@ type GkmGroupClientArgs struct {
 	// after its commits and rotations, since the witness stop never holds a Remove, a rotation or a revocation
 	// (owner decision 129). Nil allows.
 	SealAllowed func(groupId Id) error
+	// The fork at which the log behind this client's states stopped, nil while it follows. Meanwhile nobody is added to
+	// a group and nobody is handed a key, since a newer entry may have revoked them; removes and rotations go on
+	// (owner decision 129). Nil never stops.
+	AuthFork func() error
 	// Waits, before EnsureWritable's flow, until this device has read the authorization log to its end since it started
 	// (config_client_start_read.go). Nil waits for nothing.
 	AwaitStartRead func(ctx context.Context) error
@@ -303,8 +332,19 @@ func NewGkmGroupClient(args *GkmGroupClientArgs) (*GkmGroupClient, error) {
 	}, nil
 }
 
-// §7.9's applier, after each entry it applies. It never blocks, and a state at or below one already given changes
-// nothing (I-16). The flows a new state makes due, a commit of pending changes and a rotation, run when their
+// Whether a key client that holds held, nil for none, takes state in its place: one at a later position, or one at the same
+// position without somebody who was removed past a hold (configRemovedThrough; decision 1247). Everything that keeps the
+// newest state for a key client asks here, so that a removal reaches the keys behind each of them.
+func GkmAuthNewer(state GkmAuthView, held GkmAuthView) bool {
+	if held == nil {
+		return true
+	}
+	n, heldN := state.Pin().GetVersion(), held.Pin().GetVersion()
+	return heldN < n || heldN == n && configRemovedThrough(held) < configRemovedThrough(state)
+}
+
+// §7.9's applier, after each entry it applies. It never blocks, and a state that isn't newer than one already given changes
+// nothing (GkmAuthNewer; I-16). The flows a new state makes due, a commit of pending changes and a rotation, run when their
 // driver calls RunPending: at a pending hint, at EnsureWritable (KEYS-M2-22) and at the hint intake's resync. Once
 // hints are attached, a KeyDelivery client also takes the first wrap of each repo the new state lets it read, and
 // writes the first wraps of the admissions it signed that the new state holds (deliverAdmittedFirstWraps).
@@ -314,7 +354,7 @@ func (self *GkmGroupClient) AuthAdvanced(state GkmAuthView) {
 	}
 	self.stateLock.Lock()
 	before := self.state
-	if before != nil && state.Pin().GetVersion() <= before.Pin().GetVersion() {
+	if !GkmAuthNewer(state, before) {
 		self.stateLock.Unlock()
 		return
 	}
@@ -335,6 +375,9 @@ func (self *GkmGroupClient) AuthAdvanced(state GkmAuthView) {
 	}
 	if ctx != nil && self.KeyDeliveryOnly() && before != nil {
 		go self.runHintItem(ctx, func() { self.deliverAdmittedFirstWraps(ctx, before, state) })
+	}
+	if ctx != nil {
+		go self.runHintItem(ctx, func() { self.forgetShredded(ctx, state) })
 	}
 }
 
@@ -500,6 +543,11 @@ func (self *GkmGroupClient) currentState() (GkmAuthView, error) {
 	return self.state, nil
 }
 
+// Whether a fork stops the log behind this client's states.
+func (self *GkmGroupClient) authForked() bool {
+	return self.args.AuthFork != nil && self.args.AuthFork() != nil
+}
+
 // The state a join of the config group runs at (QD-817): the newest verified state, else the newest unconfirmed one the
 // config follower handed over before it stands, with the config repo it serves; confirmed says which.
 // ErrGkmUnavailable with neither, and in a process that does not hold the network's state.
@@ -656,6 +704,11 @@ type gkmGroupManager struct {
 	flowLock gkmFlowLock
 	// serializes held key reads with a shred and publishing the result of a recovery anchor
 	keyReadLock sync.RWMutex
+	// under flowLock: the first look at which the rows named no other device that held a vault's missing key, zero
+	// where the last look found one (vaultKeyWaiting)
+	noKeyHolderSince time.Time
+	// under flowLock: this process raised the alarm for records of another log than its state's (alarmOtherLog)
+	otherLogAlarmed bool
 	// guards writableTurn; held for no I/O, and no other lock is taken under it
 	turnLock sync.Mutex
 	// the writers that wait for flowLock, nil while none waits (gkm_access.go)
@@ -812,8 +865,9 @@ func (self *GkmGroupClient) newestHeldGeneration(repoId Id) (*gkmHeldGeneration,
 	return decodeGkmHeldGeneration(encoded)
 }
 
-// Keeps a generation. A record already there at g with another commitment is a fork and is never replaced; one with
-// the same commitment gains the key or the poison this one carries, and loses neither.
+// Keeps a generation. A record already there at g of another statement is a fork and is never replaced, its key with
+// it, even where both name one C_g: a commitment says nothing of a statement's log or holders. One of the same
+// statement gains the key or the poison this one carries, and loses neither.
 func (self *GkmGroupClient) putHeldGeneration(repoId Id, held *gkmHeldGeneration) error {
 	defer lockGkmRepoRecords(repoId)()
 	if err := self.records.checkForgotten(repoId); err != nil {
@@ -823,9 +877,9 @@ func (self *GkmGroupClient) putHeldGeneration(repoId Id, held *gkmHeldGeneration
 	existing, err := self.heldGeneration(repoId, rotate.GetGeneration())
 	switch {
 	case err == nil:
-		if !bytes.Equal(existing.generation.Rotate.GetCommitment(), rotate.GetCommitment()) {
-			self.alarm(&GkmAlarm{Kind: GkmAlarmHead, RepoId: repoId, Generation: rotate.GetGeneration(), Reason: GkmRefusalFork, Detail: "a second commitment at a generation this device holds"})
-			return fmt.Errorf("%w: generation %d holds another commitment", ErrGkmAuthOffChain, rotate.GetGeneration())
+		if !proto.Equal(existing.generation.Rotate, rotate) {
+			self.alarm(&GkmAlarm{Kind: GkmAlarmHead, RepoId: repoId, Generation: rotate.GetGeneration(), Reason: GkmRefusalFork, Detail: "a second statement at a generation this device holds"})
+			return fmt.Errorf("%w: generation %d holds another statement", ErrGkmAuthOffChain, rotate.GetGeneration())
 		}
 		if held.key == nil {
 			held.key = existing.key
@@ -1196,9 +1250,12 @@ func (self *gkmGroupManager) dropOwedWelcome(epoch uint64) error {
 // 6.2.4's welcome step, and its resumption after a kill: each Welcome this device owes is written, with its
 // pointers, if its own commit holds the epoch; one whose commit lost the epoch, or never landed, is dropped, since a
 // staged commit that dies is made again. gkm writes welcome/<n> and each pointer If-None-Match, equal bytes
-// answering success, so a repeat finishes what a crash left.
+// answering success, so a repeat finishes what a crash left. While a fork stops the log each stays owed.
 func (self *gkmGroupManager) writeOwedWelcomes(ctx context.Context, groupId Id) error {
 	client := self.client
+	if client.authForked() {
+		return nil
+	}
 	record, err := self.pendingRecord()
 	if err != nil {
 		return err
@@ -1390,6 +1447,9 @@ func (self *gkmGroupManager) joinInFlow(ctx context.Context, state GkmAuthView, 
 	} else if !errors.Is(err, ErrGkmKeyMissing) {
 		return false, err
 	}
+	if err := self.startRecordsLog(state); err != nil {
+		return false, err
+	}
 	pendingJoin, err := client.args.Mls.JoinWelcome(entry.GetWelcome())
 	if err != nil {
 		return false, err
@@ -1539,11 +1599,20 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 		return
 	}
 	hints.setWorkWait(self.args.beforeWork)
-	func() {
+	// before any write asks: a group whose repo isn't known counts as shared with somebody else (HeadStopState.SealAllowed)
+	if err := self.LoadHeads(); err != nil {
+		self.logFlowError("heads", err)
+		go self.loadHeadsAgain(ctx)
+	}
+	state := func() GkmAuthView {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.hintsCtx = ctx
+		return self.state
 	}()
+	if state != nil {
+		go self.runHintItem(ctx, func() { self.forgetShredded(ctx, state) })
+	}
 	pending := func(repoId Id) {
 		self.hintTask(ctx, "pending", repoId, func() {
 			var granting bool
@@ -1623,7 +1692,10 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 				}
 			}
 		}
-		hints.AddResync(syncReadable)
+		hints.AddResync(func(ctx context.Context) {
+			self.logFlowError("heads", self.LoadHeads())
+			syncReadable(ctx)
+		})
 		hints.SetHandler(protocol.GkmHintKind_GKM_HINT_PENDING, func(ctx context.Context, wake *GkmHintWake) {
 			if wake.GroupId == nil {
 				syncReadable(ctx)

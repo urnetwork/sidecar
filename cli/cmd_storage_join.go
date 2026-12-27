@@ -13,7 +13,7 @@
 //
 // The daemon goes on joining after ur ends, so an interrupted wait loses nothing and the command may be run again.
 
-package main
+package cli
 
 import (
 	"context"

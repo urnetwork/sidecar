@@ -2,7 +2,7 @@
 // lists, beside its entries, the nodes left without their item, the calls whose context it cuts and the runs that
 // continue it; the erasure, after a yes on the terminal, takes the entries the plan listed and names no run.
 
-package main
+package cli
 
 import (
 	"context"
@@ -19,11 +19,12 @@ type testUrRecordEraseRunTarget struct {
 	sameAs sidecar.Id
 	call   sidecar.Id
 	run    sidecar.Id
+	helper sidecar.Id
 }
 
 func (self *testUrRecordEraseRunTarget) recordErasePlan(ctx context.Context, params *urRecordEraseParams, pid int) (*urRecordEraseReply, error) {
 	self.plans = append(self.plans, params)
-	reply := &urRecordEraseReply{LogId: sidecar.NewId(), SameAs: []sidecar.Id{self.sameAs}, Calls: []sidecar.Id{self.call}, Runs: []sidecar.Id{self.run}}
+	reply := &urRecordEraseReply{LogId: sidecar.NewId(), SameAs: []sidecar.Id{self.sameAs}, Calls: []sidecar.Id{self.call}, Runs: []sidecar.Id{self.run}, Helpers: []sidecar.Id{self.helper}}
 	for _, blobId := range self.blobs {
 		reply.Items = append(reply.Items, &urRecordEraseItem{EntryId: blobId, Kind: "session_blob", CopyCount: 1})
 	}
@@ -31,7 +32,7 @@ func (self *testUrRecordEraseRunTarget) recordErasePlan(ctx context.Context, par
 }
 
 func TestRecordEraseRunListsWhatItCuts(t *testing.T) {
-	target := &testUrRecordEraseRunTarget{blobs: []sidecar.Id{sidecar.NewId(), sidecar.NewId()}, sameAs: sidecar.NewId(), call: sidecar.NewId(), run: sidecar.NewId()}
+	target := &testUrRecordEraseRunTarget{blobs: []sidecar.Id{sidecar.NewId(), sidecar.NewId()}, sameAs: sidecar.NewId(), call: sidecar.NewId(), run: sidecar.NewId(), helper: sidecar.NewId()}
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, _, stderr := newTestUrCli(daemon.socketPath)
 	tty := &testTty{lines: []string{"y"}}
@@ -45,7 +46,7 @@ func TestRecordEraseRunListsWhatItCuts(t *testing.T) {
 	}
 	shown := tty.written.String()
 	for _, want := range []string{target.sameAs.String() + "  a node of the run that stays", target.call.String() + "  a model call whose context this cuts",
-		"run " + target.run.String() + " continues or forks"} {
+		"run " + target.run.String() + " continues or forks", "run " + target.helper.String() + " is of a helper that worked for this run: it stays whole"} {
 		if !strings.Contains(shown, want) {
 			t.Errorf("the terminal was not shown %q:\n%s", want, shown)
 		}

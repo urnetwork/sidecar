@@ -5,9 +5,9 @@
 // (daemonPersonWait) the bound stands still, the request's own work so far staying counted, and once the last wait
 // under way ends it runs on with what that work left of it, expiring at once where nothing is left. The daemon's
 // presence prompt is such a wait (daemon_presence.go), whether it runs on the handler's goroutine or on a held act's
-// run for the call that drives the act (daemon_approvals.go). A wait with an end of its own stands outside it too, as a
-// save's whose base is held (pauseRequest, request_pause.go). Once the bound expired or its request ended, a wait changes
-// nothing.
+// run for the call that drives the act (daemon_approvals.go). infer.run waits for a model in the same way
+// (infer_daemon.go). A wait with an end of its own stands outside it too, as a save's whose base is held (pauseRequest,
+// request_pause.go). Once the bound expired or its request ended, a wait changes nothing.
 //
 // Whoever asked bounds the call too, as ur and an app do, and would give up on a request that only waits. So a control
 // session is told when the bound of its request stands still and when it runs on (DaemonNotifyRequestWaits), and the

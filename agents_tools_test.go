@@ -353,7 +353,7 @@ type testAgentsHarnessWorld struct {
 	harness *Harness
 }
 
-func newTestAgentsHarness(t *testing.T, client *AgentsClient) *testAgentsHarnessWorld {
+func newTestAgentsHarness(t *testing.T, client *AgentsClient, changes ...func(args *HarnessArgs)) *testAgentsHarnessWorld {
 	t.Helper()
 	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	router := newHarnessScriptedRouter(t)
@@ -362,10 +362,14 @@ func newTestAgentsHarness(t *testing.T, client *AgentsClient) *testAgentsHarness
 		t.Fatal(err)
 	}
 	skill := NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{Client: func() (*AgentsClient, error) { return client, nil }, Tools: tools, Harness: agentsHarnessName("test")})
-	harness, err := NewHarness(&HarnessArgs{
+	args := &HarnessArgs{
 		Router: router, Journal: newHarnessTestJournal(t), Skill: skill, Runs: runs, Clock: newHarnessTestClock(),
 		Tools: testAgentsHarnessTools(), TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(),
-	})
+	}
+	for _, change := range changes {
+		change(args)
+	}
+	harness, err := NewHarness(args)
 	if err != nil {
 		t.Fatal(err)
 	}

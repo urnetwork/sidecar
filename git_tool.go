@@ -22,8 +22,8 @@
 //	           structured diff for diff and show, and merge's and pull's files and conflicts
 //
 // Commits are this sidecar's client's, the agent's registered name the committer's name (owner decision 81). init of a
-// new repo is refused: the policy's leave for an agent to make one is not built (incomplete), so only an existing repo's
-// init passes, through the same guard. The remote's <net> is not checked against the Harness's network's names (the
+// new repo is refused with where the person makes one (owner decision 1176), so only an existing repo's init passes,
+// through the same guard. The remote's <net> is not checked against the Harness's network's names (the
 // repo's id is, and ids are unique across networks). Safe for concurrent use: each call opens its own repository.
 
 package sidecar
@@ -46,9 +46,9 @@ import (
 const (
 	harnessGitDescription = "Runs git in your workspace with the arguments you give, as argv: the bundled git, whose " +
 		"only remote is EVS (ur://<net>/id:<repo>, a repo evs_repos lists). It takes init, clone, status, diff, add, rm, " +
-		"mv, commit, log, show, branch, switch, checkout, restore, reset, merge, fetch, pull, push, stash, tag and grep " +
-		"with their usual flags; anything else answers what is supported. Name a worktree with -C <dir>. No pager and no " +
-		"color; output past 256 KiB is cut."
+		"mv, commit, log, show, branch, switch, checkout, restore, reset, merge, fetch, pull, push, stash, tag, grep " +
+		"and worktree (add, list, remove) with their usual flags; anything else answers what is supported. Name a worktree " +
+		"with -C <dir>. No pager and no color; output past 256 KiB is cut."
 	harnessGitSchema = `{"type":"object","properties":{"args":{"type":"array","items":{"type":"string"},` +
 		`"description":"git's arguments after git, as argv: [\"status\", \"-s\"]"}},"required":["args"],"additionalProperties":false}`
 )
@@ -57,16 +57,12 @@ const (
 const gitUntrustedName = ".git/ur/untrusted"
 
 var (
-	// The tool's arguments that do not read as argv.
-	errGitToolArgs = errors.New("the git tool takes args, an array of strings: git's argv after git")
 	// A remote whose repo evs_repos does not list for this sidecar.
 	errGitToolRepoUnlisted = errors.New("the remote's repo is not one evs_repos lists for this sidecar")
 	// A call with no workspace to hold its worktree.
 	errGitToolNoWorkspace = errors.New("the git tool runs in the agent's workspace, and this call has none")
 	// A command naming no worktree where the workspace holds several or none.
 	errGitToolWhichWorktree = errors.New("fatal: not a git repository: name the worktree with -C <dir>, or clone one first")
-	// init of a new repo, which no policy lets an agent make yet.
-	errGitToolInitNew = errors.New("making a new repo needs the policy's leave, which agents are not given yet")
 )
 
 // The measured Linux profile supplies its private per-call transport.
@@ -101,10 +97,20 @@ type GitTool struct {
 	// The evs client a call's remote is reached through, the repo's listing checked first; a test's in place of the
 	// network's.
 	evsOf func(ctx context.Context, call *HarnessCall, remote *GitRemoteUrl) (*EvsClient, error)
+	// The person's outside hosts (git_host_tool.go), nil where this device has none set up: the tool then takes ur://
+	// remotes alone.
+	hosts gitHostSource
+	// The person whose agents these are, as their commits name them, nil where they set no name; nil where this device
+	// can't know it.
+	personOf func(ctx context.Context) (*GitPerson, error)
+	// Where hosts and personOf are nil, this device's own, looked up at each use; nil for a Harness with no Sidecar.
+	deviceOf func() *gitHostDevice
 	// The client a call's commits are committed by, nil while the network has no identity.
 	clientOf func() *Id
 	// Where unsupported commands are counted, nil for nowhere.
 	counts *GitUnsupportedCounts
+	// The tool is ur jj, on the same worktrees and under the same rules (jj_run.go).
+	jj bool
 }
 
 // The tool over the Harness's network, with settings (DefaultGitSettings where nil).
@@ -129,22 +135,43 @@ func NewGitTool(harness *Harness, settings *GitSettings) *GitTool {
 		if counts, err := NewGitUnsupportedCounts(network.sidecar.LocalStore(), settings); err == nil {
 			tool.counts = counts
 		}
+		tool.deviceOf = network.sidecar.gitHostDevice
 	}
 	return tool
 }
 
 // See HarnessTool.
 func (self *GitTool) Name() string {
-	return HarnessToolGit
+	return gitFrontName(self.jj)
+}
+
+// The outside hosts of a call, and the person whose agents these are, each nil for none.
+func (self *GitTool) outside() (gitHostSource, func(ctx context.Context) (*GitPerson, error)) {
+	if self.hosts != nil || self.personOf != nil || self.deviceOf == nil {
+		return self.hosts, self.personOf
+	}
+	if device := self.deviceOf(); device != nil {
+		return device, device.Person
+	}
+	return nil, nil
 }
 
 // See HarnessTool.
 func (self *GitTool) Description() string {
+	if self.jj {
+		return harnessJjDescription
+	}
+	if hosts, _ := self.outside(); hosts != nil {
+		return harnessGitDescription + gitHostToolDescription
+	}
 	return harnessGitDescription
 }
 
 // See HarnessTool.
 func (self *GitTool) Schema() []byte {
+	if self.jj {
+		return []byte(harnessJjSchema)
+	}
 	return []byte(harnessGitSchema)
 }
 
@@ -164,24 +191,11 @@ func (self *GitTool) RunTier(call *HarnessCall, args []byte) string {
 	if err != nil {
 		return HarnessToolTierWrite
 	}
-	parsed, err := gitParseArgs(argv)
+	parsed, err := gitParseFront(self.jj, argv)
 	if err != nil || !parsed.Reads {
 		return HarnessToolTierWrite
 	}
 	return HarnessToolTierRead
-}
-
-// The tool's arguments as argv.
-func gitToolArgv(args []byte) ([]string, error) {
-	in := &struct {
-		Args []string `json:"args"`
-	}{}
-	decoder := json.NewDecoder(strings.NewReader(string(args)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(in); err != nil || in.Args == nil {
-		return nil, errGitToolArgs
-	}
-	return in.Args, nil
 }
 
 // The details GitResult carries for the UI, as the tool and git.run give them (DESIGN-COMPUTE §13.6).
@@ -196,6 +210,8 @@ type GitToolDetails struct {
 	Diff *GitDiffDetails `json:"diff,omitempty"`
 	// merge's and pull's files and conflicts.
 	Merge *GitMergeDetails `json:"merge,omitempty"`
+	// The repository on an outside git host the command opened, and what it pushed there.
+	Outside *GitToolOutside `json:"outside,omitempty"`
 	// What an unsupported command or flag was answered with.
 	Unsupported string `json:"unsupported,omitempty"`
 }
@@ -284,6 +300,9 @@ func gitCloneDirectory(args []string) string {
 		if remote, err := ParseGitRemoteUrl(positionals[0]); err == nil {
 			return remote.RepoId.String()
 		}
+		if gitHostRemote(positionals[0]) {
+			return gitHostDirectory(positionals[0])
+		}
 	}
 	return ""
 }
@@ -323,21 +342,49 @@ func (self *GitTool) worktreeOf(workspace *harnessWorkspace, parsed *GitParsedAr
 	return worktrees[0], nil
 }
 
+// Where this device keeps the store of a remote's repo (git_store.go), for what the Harness itself reads of a worktree:
+// "" for a remote on another network, one that is no address, or a harness with no sidecar or no disk.
+func (self *Harness) gitStoreDirectory(url string) string {
+	if self == nil {
+		return ""
+	}
+	if self.gitStoreOf != nil {
+		return self.gitStoreOf(url)
+	}
+	network, ok := self.network.(*harnessSidecarNetwork)
+	if !ok || network == nil || network.sidecar == nil {
+		return ""
+	}
+	client := network.sidecar.EvsClient()
+	if gitHostRemote(url) {
+		if client == nil {
+			return ""
+		}
+		return client.gitHostStoreDirectory(url)
+	}
+	remote, err := ParseGitRemoteUrl(url)
+	if err != nil {
+		return ""
+	}
+	if identity := network.Identity(); client == nil || identity == nil || remote.Network != identity.NetworkId.String() {
+		return ""
+	}
+	return client.gitStoreDirectory(remote.RepoId)
+}
+
 // The network's evs client for a call's remote, its repo's listing for this sidecar checked first, as evs_repos lists
 // it: held by the network's state, never one the guard keeps from agents, and readable by §8's local allow.
 func (self *GitTool) networkEvs(ctx context.Context, call *HarnessCall, remote *GitRemoteUrl) (*EvsClient, error) {
 	network := self.harness.network
+	readable, installed := network.Allow(protocol.AclAction_ACL_ACTION_READ, AclResource{Kind: AclResourceRepo, RepoId: remote.RepoId}, self.harness.clock.Now())
+	if !installed {
+		// nothing is listed either before a policy stands, which says nothing of this repository
+		return nil, errHarnessDesignNoPolicy
+	}
 	listed := harnessGuardOmit(network.RepoIds(), func(held Id) harnessGuardTarget {
 		return harnessEvsTarget(ctx, network, held, harnessRepoName, "")
 	})
-	if !slices.Contains(listed, remote.RepoId) {
-		return nil, errGitToolRepoUnlisted
-	}
-	readable, installed := network.Allow(protocol.AclAction_ACL_ACTION_READ, AclResource{Kind: AclResourceRepo, RepoId: remote.RepoId}, self.harness.clock.Now())
-	if !installed {
-		return nil, errHarnessDesignNoPolicy
-	}
-	if !readable.Allowed {
+	if !readable.Allowed || !slices.Contains(listed, remote.RepoId) {
 		return nil, errGitToolRepoUnlisted
 	}
 	sidecarNetwork, ok := network.(*harnessSidecarNetwork)
@@ -382,10 +429,10 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if err != nil {
 		return nil, err
 	}
-	parsed, err := gitParseArgs(argv)
+	parsed, err := gitParseFront(self.jj, argv)
 	unsupported := (*GitUnsupportedError)(nil)
 	if errors.As(err, &unsupported) {
-		if unsupported.Flag == "" && unsupported.Command != "" && self.counts != nil {
+		if unsupported.Flag == "" && unsupported.Command != "" && self.counts != nil && !self.jj {
 			// counted by name alone; a count that fails to keep fails nothing of the answer
 			self.counts.Count(unsupported.Command)
 		}
@@ -406,10 +453,11 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if err != nil {
 		return nil, err
 	}
-	fileSystem, closeFileSystem, err := newGitWorkspaceFileSystem(workspace, worktree)
+	opened, worktrees, err := openGitWorkspaceWorktree(workspace, worktree)
 	if err != nil {
 		return nil, err
 	}
+	fileSystem, closeFileSystem := opened.GitFileSystem, opened.close
 	var activity *gitFileActivity
 	var succeeded bool
 	defer func() {
@@ -424,7 +472,15 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 			return nil, fmt.Errorf("%w: %w", errHarnessDesignTaint, err)
 		}
 	}
-	connect := self.connection(call, fileSystem)
+	connection := self.connection(call, fileSystem)
+	connect := func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
+		connected, err := connection(ctx, remote)
+		if err != nil {
+			return nil, err
+		}
+		connected.Directory, connected.Temporary = opened.mainDirectory, true
+		return connected, nil
+	}
 	var committer *GitCommitter
 	if clientId := self.clientOf(); clientId != nil {
 		name := call.AgentName()
@@ -433,6 +489,27 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		}
 		committer = &GitCommitter{ClientId: *clientId, Name: name}
 	}
+	outside, connectHost, pushHost := (*gitHostCall)(nil), (func(string) (*GitHostRemoteArgs, error))(nil), (func(context.Context, *GitRepository, *GitHostPush, *gitHostPushAsk) error)(nil)
+	hosts, personOf := self.outside()
+	personWanted := false
+	if hosts != nil {
+		// what a child's run publishes by itself goes to its parent's remote alone, never to an outside host
+		_, publishes := ctx.Value(harnessBranchRemote{}).(string)
+		outside = &gitHostCall{HarnessRun: run, source: hosts, place: gitOwnHostStore(opened.GitFileSystem), directory: opened.mainDirectory, mark: func() error { return gitMarkUntrusted(fileSystem) }, away: publishes}
+		connectHost, pushHost = outside.connect, outside.push
+	}
+	if personOf != nil && (parsed.jj || gitCommandCommits(parsed.Command)) {
+		if committer == nil {
+			committer = &GitCommitter{}
+		}
+		committer.Person, committer.personErr = personOf(ctx)
+		if hosts != nil {
+			committer.wantPerson = func() {
+				personWanted = true
+				hosts.WantPerson()
+			}
+		}
+	}
 	agentId := call.AgentId()
 	if (parsed.Command == "mv" || parsed.Command == "rm") && callId != "" && call.ToolCallId() == callId {
 		activity = &gitFileActivity{GitFileSystem: fileSystem, workspace: workspace, dir: worktree, agentId: agentId}
@@ -440,11 +517,11 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	}
 	result := GitRun(ctx, &GitRunArgs{
 		observedBranch: call.run.noteProgramGit,
-		FileSystem:     fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Connect: connect,
-		CreateRepo: func(ctx context.Context, network string) (Id, error) { return Id{}, errGitToolInitNew },
-		Committer:  committer, RunTainted: run.Tainted(), AgentId: &agentId,
+		FileSystem:     fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Jj: parsed.jj, Connect: connect, Worktrees: worktrees,
+		connectHost: connectHost, pushHost: pushHost,
+		Committer: committer, RunTainted: run.Tainted(), AgentId: &agentId,
 	})
-	if self.harness != nil && result.ExitCode == 0 && (parsed.Command == "merge" || parsed.Command == "pull" || parsed.Command == "commit") {
+	if self.harness != nil && result.ExitCode == 0 && (parsed.jj && !parsed.Reads || parsed.Command == "merge" || parsed.Command == "pull" || parsed.Command == "commit") {
 		if active, ok := self.harness.Agent(agentId); ok {
 			if agent, ok := active.(*harnessAgent); ok && agent.run == run {
 				details, _ := result.Details.(*GitMergeDetails)
@@ -457,11 +534,19 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if result.ExitCode != 0 {
 		text += fmt.Sprintf("exit status %d\n", result.ExitCode)
 	}
-	details, err := json.Marshal(gitToolDetailsOf(parsed.Command, result, cut))
+	if personWanted {
+		text += gitHostPersonWantedText
+	}
+	held := gitToolDetailsOf(parsed.Command, result, cut)
+	trust := HarnessToolTrusted
+	if outside != nil && outside.outside != nil {
+		// the answer may hold the host's own words
+		held.Outside, trust = outside.outside, HarnessToolUntrusted
+	}
+	details, err := json.Marshal(held)
 	if err != nil {
 		return nil, err
 	}
-	trust := HarnessToolTrusted
 	if result.ExitCode == 0 && call.guidance != nil && call.guidanceBytes > 0 && call.guidance.first("git:"+worktree) {
 		for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
 			info, err := fileSystem.Lstat(name)

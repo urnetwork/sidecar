@@ -19,6 +19,8 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -71,6 +73,68 @@ func TestAttachedToolsRegisterWithAdmission(t *testing.T) {
 	}
 	if _, err := mcpAttachedAuthorize(t.Context(), &McpCall{}, &sidecar.HarnessAuthorizeRequest{}); !errors.Is(err, sidecar.ErrAgentSendOutward) {
 		t.Fatal("unbound approval", err)
+	}
+}
+
+// A tool network whose gate answers every action with one outcome.
+type testMcpRecordedNetwork struct {
+	*fakeMcpToolNetwork
+	outcome *sidecar.SidecarOutcome
+}
+
+func (self *testMcpRecordedNetwork) Authorize(ctx context.Context, action *sidecar.SidecarAction, decision *bridge.Signed) error {
+	action.Outcome = self.outcome
+	return nil
+}
+
+// Every way a tool files an action through the gate puts into its result that the action was done before the call, with
+// when; an action done in the call says nothing of it.
+func TestMcpResultSaysWhenItsActionWasDoneBefore(t *testing.T) {
+	stored := &sidecar.StoredCanonicalAction{Bytes: []byte("a task"), Action: &protocol.CanonicalAction{
+		Kind: uint32(sidecar.SidecarActionTaintedSend), DeviceAction: &protocol.DeviceActionFields{Tool: "harness_run_steer"}}}
+	request := &sidecar.HarnessAuthorizeRequest{Kind: sidecar.SidecarActionTaintedSend, Action: stored, Uses: 1, Effect: &testMcpServiceEffect{},
+		PolicyRisk: sidecar.SidecarRiskNormal, AgentAskedRisk: sidecar.SidecarRiskNormal}
+	at := time.Date(2026, 12, 26, 15, 4, 5, 0, time.UTC)
+	for name, authorize := range map[string]func(call *McpCall) (*sidecar.SidecarOutcome, error){
+		"attached": func(call *McpCall) (*sidecar.SidecarOutcome, error) {
+			return mcpAttachedAuthorize(t.Context(), call, request)
+		},
+		"harness": func(call *McpCall) (*sidecar.SidecarOutcome, error) {
+			return mcpHarnessAuthorize(call)(t.Context(), request)
+		},
+		"calendar": func(call *McpCall) (*sidecar.SidecarOutcome, error) {
+			return mcpCalendarAuthorize(t.Context(), call, request)
+		},
+		"service": func(call *McpCall) (*sidecar.SidecarOutcome, error) {
+			return mcpServiceAuthorize(t.Context(), call, request)
+		},
+	} {
+		for want, recorded := range map[string]time.Time{"": {}, "2026-12-26T15:04:05Z": at} {
+			outcome := &sidecar.SidecarOutcome{State: sidecar.ApprovalOutcomeDone, RecordedTime: recorded}
+			call := &McpCall{RunId: sidecar.NewId(), Network: &testMcpRecordedNetwork{outcome: outcome}}
+			if got, err := authorize(call); err != nil || got != outcome {
+				t.Fatalf("%s: %+v, %v", name, got, err)
+			}
+			envelope, err := newMcpResult(call).envelope([]byte("{}"), 0)
+			if err != nil || envelope.DoneBefore != want {
+				t.Errorf("%s: the result says done before %q, not %q: %v", name, envelope.DoneBefore, want, err)
+			}
+		}
+	}
+}
+
+// A tool that can act declares done_before in its result, and no other tool does.
+func TestMcpToolsThatActDeclareDoneBefore(t *testing.T) {
+	catalog := NewDaemonMcpCatalog(newTestMcpServer(newFakeMcpDaemon(), sidecartest.NewFakeClock(sidecartest.DefaultClockStart())), nil)
+	for _, registered := range catalog.sorted() {
+		schema, ok := registered.tool.OutputSchema.(*jsonschema.Schema)
+		if !ok {
+			t.Fatal(registered.tool.Name, "schema")
+		}
+		acts := registered.mayAct || registered.tier == McpTierOutward
+		if declared := schema.Properties["done_before"] != nil; declared != acts {
+			t.Errorf("%s: acts %t, done_before declared %t", registered.tool.Name, acts, declared)
+		}
 	}
 }
 

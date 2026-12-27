@@ -37,7 +37,8 @@
 //	          push seals no agent provenance (evs_deposit.go seals an empty one), so from.agent_id stays the depositor's
 //	          word and Sender.AgentId nil
 //	watch     AgentsClient.WatchDeposits leases each repo it ingests whole, every ref a deposit ref among them, and
-//	          ingests at each change, at most once a WatchPassMinInterval; the ingest's own write fires the inbox's lease,
+//	          ingests at each change, at most once a WatchPassMinInterval. Each device runs one for the agents it hosts and
+//	          the person's me (agents_upkeep.go) while somebody else is in the network; the ingest's own write fires the inbox's lease,
 //	          so the delivery (agents_deliver.go) hands the message on
 //
 // On the compute legs. Safe for concurrent use.
@@ -148,6 +149,8 @@ type AgentIngestArgs struct {
 	// The agents whose own repos this sidecar ingests, by name: the agents it hosts. A child with no repo of its own
 	// has none.
 	Agents []AgentName
+	// Every agent this sidecar hosts, by the standing cards that name it, in place of naming each.
+	Own bool
 	// The person's me's repo too, from an untagged consented device of the member.
 	Me bool
 }
@@ -230,11 +233,11 @@ func (self *AgentsClient) ingestRepos(ctx context.Context, place *agentsPlace, a
 		}
 		add(read.Card)
 	}
-	if args.Me && untagged {
+	if args.Own || args.Me && untagged {
 		views, left, err := self.everyCardRead(ctx, place, false, readCard)
 		found := false
 		for _, view := range views {
-			if view.Card.Person() {
+			if view.Card.Person() && args.Me && untagged || !view.Card.Person() && args.Own && view.Card.SidecarId == place.sidecarId {
 				found = true
 				add(view.Card)
 			}
@@ -248,6 +251,33 @@ func (self *AgentsClient) ingestRepos(ctx context.Context, place *agentsPlace, a
 		}
 	}
 	return repoIds, firstErr
+}
+
+// Whether anybody could deposit into this member's agent repos: the member has agents, and the network a sidecar that is
+// no untagged device of theirs. Where there is none a watch would lease and read for nothing.
+func (self *AgentsClient) takesDeposits() (bool, error) {
+	place, err := self.placeWithRepo()
+	if err != nil {
+		return false, err
+	}
+	depositors, ok := place.authority.(agentsDepositorsAuthority)
+	return !ok || depositors.anyDepositor(place.memberId), nil
+}
+
+// What a state says of a network's depositors at once. An authority without it is taken to have some.
+type agentsDepositorsAuthority interface {
+	// Whether a standing sidecar is no untagged device of memberId. Who may deposit where is DepositAllowed's to say.
+	anyDepositor(memberId Id) bool
+}
+
+// See agentsDepositorsAuthority.
+func (self *agentsStateAuthority) anyDepositor(memberId Id) bool {
+	for sidecarId, row := range self.state.sidecars {
+		if row.GetRevokedAt() == 0 && !self.UntaggedConsented(sidecarId, memberId) {
+			return true
+		}
+	}
+	return false
 }
 
 // One repo's depositors, each one's standing deposits ingested and its settled ones consumed, at most
@@ -430,7 +460,7 @@ func (self *AgentsClient) ingestDeposit(ctx context.Context, place *agentsPlace,
 		result.Ingested += 1
 		return true, nil
 	case agentsWriteConflict(err):
-		first, readErr := self.readMessageFirst(ctx, repo, path)
+		first, readErr := self.readWholeMessageFirst(ctx, repoId, repo, path)
 		switch {
 		case readErr == nil && bytes.Equal(first.data, data):
 			// this message, written before: another device's ingest, or this one's before a crash
@@ -648,10 +678,15 @@ func (self *AgentDepositWatch) pass() (*AgentIngestResult, error) {
 	if self.args.AgentsNow != nil {
 		ingest.Agents = slices.Concat(ingest.Agents, self.args.AgentsNow())
 	}
+	if self.args.Ingest.Own {
+		// an agent that starts while this watches has a card first
+		self.lease(place.agentsRepoId, agentCardDirectory)
+	}
 	repoIds, readErr := self.client.ingestRepos(self.ctx, place, &ingest, self.cards.cardReader(self.ctx, place))
 	for _, repoId := range repoIds {
 		self.lease(repoId)
 	}
+	testHookBarrier("agents_deposit.pass.before", place.sidecarId.String())
 	result, err := self.client.ingestAll(self.ctx, place, repoIds)
 	if err == nil {
 		err = readErr
@@ -659,8 +694,8 @@ func (self *AgentDepositWatch) pass() (*AgentIngestResult, error) {
 	return result, err
 }
 
-// Leases repoId whole, every ref, once: a deposit ref's change signals the watch.
-func (self *AgentDepositWatch) lease(repoId Id) {
+// Leases repoId once, whole, every ref, where paths names none: a deposit ref's change signals the watch.
+func (self *AgentDepositWatch) lease(repoId Id, paths ...string) {
 	self.stateLock.Lock()
 	_, leased := self.subscriptions[repoId]
 	self.stateLock.Unlock()
@@ -672,7 +707,7 @@ func (self *AgentDepositWatch) lease(repoId Id) {
 	if repo == nil || !ok {
 		return
 	}
-	subscription, err := subscriber.Subscribe(self.ctx, &EvsSubscribeArgs{Changes: func(change *EvsRepoChange) { self.signal() }})
+	subscription, err := subscriber.Subscribe(self.ctx, &EvsSubscribeArgs{Paths: paths, Changes: func(change *EvsRepoChange) { self.signal() }})
 	if err != nil {
 		return
 	}

@@ -1,5 +1,5 @@
 // Terminal gestures and private-copy behavior use synthetic content.
-package main
+package cli
 
 import (
 	"bufio"
@@ -342,12 +342,12 @@ func (self *testUrDisplacedTty) readLine() (string, error) {
 // said. Any answer but Enter leaves the file closed.
 func TestUrOpenCardSaysWhy(t *testing.T) {
 	const why = "you called it \"the Q3 budget notes\" on Dec 3, in call-notes"
-	for _, c := range []struct{ why, said string }{{why: why, said: "call-notes  \n" + why + "\nRent.\n"}, {said: "call-notes  \nRent.\n"}} {
+	for _, c := range []struct{ why, said string }{{why: why, said: "Changed by call-notes\n" + why + "\nRent.\n"}, {said: "Changed by call-notes\nRent.\n"}} {
 		tty := &testUrDisplacedTty{choice: "n"}
 		editor := &urFileEditor{tty: tty, call: func(context.Context, string, *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
 			return nil, errors.New("a file nobody opened was asked for")
 		}}
-		card := &sidecar.FileCard{Name: "2026-q3.md", Path: "ur://acme/finance/2026-q3.md", Location: "acme", Writer: "call-notes", Preview: "Rent.", Why: c.why}
+		card := &sidecar.FileCard{Name: "2026-q3.md", Path: "ur://acme/finance/2026-q3.md", Location: "acme", ChangedBy: sidecar.FileChangedByAgent, Writer: "call-notes", Preview: "Rent.", Why: c.why}
 		if err := editor.openCard(t.Context(), nil, card, sidecar.FileOpenArgs{}, true); err != nil {
 			t.Fatal(err)
 		}
@@ -483,6 +483,22 @@ func TestUrOpenDisplaced(t *testing.T) {
 	result.ReadOnly, result.Text = "See file history", "withheld"
 	if err := editor.displaced(t.Context(), result); err != nil || calls != 1 || tty.prompts != 2 || strings.Contains(tty.output.String(), "withheld") {
 		t.Fatal("unsafe recovery")
+	}
+}
+
+// The line says what is known of who changed a file, and nothing where nothing is.
+func TestUrFileChanged(t *testing.T) {
+	for _, one := range []struct{ when, by, writer, device, want string }{
+		{"today", sidecar.FileChangedByAgent, "Codex", "Laptop", "Changed today by Codex on Laptop"},
+		{"today", sidecar.FileChangedByPerson, "Sam", "", "Changed today by Sam"},
+		{"today", sidecar.FileChangedByYou, "", "Phone", "Changed today by you on Phone"},
+		{"today", "", "0191b2-an-id", "Phone", "Changed today"},
+		{"", sidecar.FileChangedByYou, "", "", "Changed by you"},
+		{"", "", "", "", ""},
+	} {
+		if got := urFileChanged(one.when, one.by, one.writer, one.device); got != one.want {
+			t.Errorf("%+v: %q", one, got)
+		}
 	}
 }
 

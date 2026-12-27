@@ -31,9 +31,9 @@ type AttestSettings struct {
 	// A larger one is refused before it is decoded. NewSidecar refuses a non-positive one, with which a
 	// ComputePolicyVerifier refuses every policy.
 	PolicyMaxByteCount int
-	// The largest detached signature, <version>.json.sig, a parse reads, in bytes: 16 KiB, a reading: an armored
-	// SSHSIG carrying an OpenSSH certificate of a 4096-bit RSA key takes under 4 KiB. NewSidecar refuses a non-positive
-	// one, with which a ComputePolicyVerifier refuses every signature.
+	// The largest detached signature, <version>.json.sig, a parse reads, in bytes: 16 KiB, a reading: an
+	// ML-DSA-87 signature in base64 is 6 KiB, and a sitting's statement lists some fifteen documents in 1 KiB more.
+	// NewSidecar refuses a non-positive one, with which a ComputePolicyVerifier refuses every signature.
 	SignatureMaxByteCount int
 	// The deepest the policy's JSON nests, objects and arrays counted alike: 32, a reading, three times the deepest
 	// line §5.4 gives, so the search and services lines, which their owners decode, have room. Deeper is refused.
@@ -52,31 +52,41 @@ type AttestSettings struct {
 	// to 0 and no higher. A longer grace is refused, so no policy carries an old acknowledgment further than §2.8
 	// lets it.
 	DisclosureGraceMaxDays int
-	// The longest an OpenSSH certificate of the compute-policy key or the staging key may be valid, from its
-	// valid_after to its valid_before: a year, 366 days so a leap year's fits, as §5.4 has the release key certify
-	// the key "for a year". A certificate valid longer, or forever, is refused. NewSidecar refuses a non-positive one,
+	// How long a signature is good from its signing: a year, 366 days so a leap year's fits, which D-ATTEST-9 sets so
+	// that none is good forever. An older one is refused, whatever it signs. NewSidecar refuses a non-positive one,
 	// with which a ComputePolicyVerifier refuses every certificate.
-	CertificateMaxValidity time.Duration
-	// The fewest bits an RSA key that signs a policy may have: 3072, a reading, NIST's floor past 2030 for keys that
-	// last a year; Ed25519 and ECDSA keys, a hardware token's usual kinds, are not counted in bits. A smaller RSA key
-	// is refused.
-	RsaMinBitCount int
+	SignatureMaxAge time.Duration
+	// How far a signature's time may be ahead of the device's clock: a day, a reading, for a device whose clock is
+	// behind. Past it the clock is wrong, and a policy's dates mean nothing under it.
+	SignatureClockAllowance time.Duration
+	// The longest a policy may run from its signing to its not_after: 90 days, §5.4's, which the pipeline holds every
+	// policy to and a device checks again. Non-positive refuses every policy.
+	PolicyMaxLifetime time.Duration
 	// The largest state file the store reads back, in bytes: 4 MiB, room for a policy of PolicyMaxByteCount and its
 	// signature as base64 with what the store keeps beside them. A larger one is dropped as unreadable.
 	StateMaxByteCount int
 
 	// §5.4's freshness tickets (ATTEST-M12-01). The largest ticket file, <day>.bin, a parse reads, in bytes: 16 KiB,
-	// a reading: a ticket is under 100 bytes beside its armored signature, which SignatureMaxByteCount bounds.
+	// a reading: a ticket is under 100 bytes beside its signature, some 7 KiB, which SignatureMaxByteCount bounds.
 	// NewSidecar refuses a non-positive one, with which a ComputePolicyVerifier refuses every ticket.
 	TicketMaxByteCount int
 	// The longest window a ticket may carry, not_before to not_after: 72 hours, §5.4's, which a device enforces
 	// whatever a signed ticket claims. Shorter refuses more. NewSidecar refuses a non-positive one, with which a
 	// ComputePolicyVerifier refuses every ticket.
 	TicketMaxWindow time.Duration
-	// The longest a batch may run from its sitting to its expiry: 14 days, §5.4's, which bounds how long a withheld
-	// revocation lasts if the ticket host is taken too (IC-9). NewSidecar refuses a non-positive one, with which a
-	// ComputePolicyVerifier refuses every ticket.
+	// The longest a batch the owner signed may run from its sitting to its expiry: 35 days, so they sign about once a
+	// month (owner decision 1216), which bounds how long a withheld revocation lasts if whoever withholds it also holds
+	// the release Mac's unreleased tickets (IC-9). NewSidecar refuses a non-positive one, with which a
+	// ComputePolicyVerifier refuses every ticket of theirs.
 	TicketBatchMaxLifetime time.Duration
+	// The same for a batch the build machine signed: 72 hours, one ticket's window, so none it signed is held in
+	// advance (owner decision 1217). Non-positive refuses every ticket of its.
+	BuilderTicketBatchMaxLifetime time.Duration
+	// The highest version a policy or a ticket of the build machine's may name: a million, a reading, far past what it
+	// ever counts to. A device never goes back below the highest version it has seen, also once that machine's keys
+	// are gone, so without an end to its numbers one signature of its could leave the owner none to go on with. The
+	// owner's have no end. Zero refuses every policy and ticket of its.
+	BuilderPolicyMaxVersion uint64
 	// How far ahead of its not_before a ticket may arrive before the gate raises an alarm: an hour, §5.4's, past which
 	// only a leak from the ticket host or a wrong clock explains it. An early ticket is refused whatever this is.
 	TicketEarlyAlarm time.Duration
@@ -84,9 +94,10 @@ type AttestSettings struct {
 	// days, §5.4's (D-ATTEST-8). Production builds do not read it.
 	StagingPolicyLifetime time.Duration
 	// The serving paths policies and tickets are fetched from, each <base>/<version>.json, its .sig and
-	// <base>/tickets/<day>.bin (QD-1379): ur.io's, https://ur.io/compute/policy/v1 (§5.4's Distribution), and any
-	// mirror after it. ur.io's page Worker takes the key origin's copy instead (sdk's leg_page_js.go). The signature is
-	// what is trusted, so a mirror widens nothing. Empty fetches nothing.
+	// <base>/tickets/<day>.bin (QD-1379): https://apt.ur.io/compute/policy/v1 (§5.4's Distribution), the bucket that
+	// factury/release's compute-policy publishes to beside the package repository, or staging's path there in a staging
+	// build, and any mirror after it. ur.io's page Worker takes the key origin's copy instead (sdk's leg_page_js.go). The
+	// signature is what is trusted, so a mirror widens nothing. Empty fetches nothing.
 	FetchBaseUrls []string
 	// The longest one fetch of one file takes: 30 s, a reading, room for a policy of PolicyMaxByteCount on a slow link.
 	// NewSidecar refuses a non-positive one, with which a source leaves a fetch to its caller's context alone.
@@ -95,7 +106,7 @@ type AttestSettings struct {
 	// fetch (connect/CODESTYLE.md's retry budget). NewSidecar refuses a non-positive one, with which a
 	// ComputePolicyGate lets each lapse ask one.
 	FetchMinInterval time.Duration
-	// How often the fetcher's own schedule runs once remote work has been asked for: 6 hours, a reading, four a
+	// How often the fetcher's own schedule runs once remote work or support has been asked for: 6 hours, a reading, four a
 	// ticket's day, so a released ticket or a revocation's reaches a running device within hours, well inside the 72
 	// hours §5.4 bounds. Zero runs no schedule, leaving fetches to the gate's refreshes. NewSidecar refuses a negative
 	// interval, which reads as zero wherever no Sidecar's settings hold it.
@@ -257,6 +268,12 @@ type AttestSettings struct {
 	CloudReleaseSumsMaxByteCount      int
 	CloudReleaseSignatureMaxByteCount int
 	CloudReleaseManifestMaxByteCount  int
+	// Where a cloud enclave's release is read (cloud_enclave_release.go): ur's releases, each under v<version>, the page
+	// ur update reads them at; the longest one read of its files or of an endorsement may take, a minute, a reading; and
+	// the redirects followed for one file, 3, a reading: the page answers with one, to its object store.
+	CloudReleaseUrl              string
+	CloudReleaseFetchTimeout     time.Duration
+	CloudReleaseRedirectMaxCount int
 	// The largest enclave-measurements.json read, 1 MiB as the other manifest's, and the most machine types it lists for
 	// a cloud: 64, a reading, past every shape the wizard offers.
 	CloudReleaseMeasurementsMaxByteCount int
@@ -288,19 +305,23 @@ func DefaultAttestSettings() *AttestSettings {
 		PolicyMaxStringByteCount: 8 * 1024,
 		PolicyMaxIdByteCount:     256,
 		DisclosureGraceMaxDays:   14,
-		CertificateMaxValidity:   366 * 24 * time.Hour,
-		RsaMinBitCount:           3072,
+		SignatureMaxAge:          366 * 24 * time.Hour,
+		SignatureClockAllowance:  24 * time.Hour,
+		PolicyMaxLifetime:        90 * 24 * time.Hour,
 		StateMaxByteCount:        4 * 1024 * 1024,
 		TicketMaxByteCount:       16 * 1024,
 		TicketMaxWindow:          72 * time.Hour,
-		TicketBatchMaxLifetime:   14 * 24 * time.Hour,
+		TicketBatchMaxLifetime:   35 * 24 * time.Hour,
 		TicketEarlyAlarm:         time.Hour,
 		StagingPolicyLifetime:    7 * 24 * time.Hour,
-		FetchBaseUrls:            []string{"https://ur.io/compute/policy/v1"},
+		FetchBaseUrls:            []string{computePolicyBuildServingUrl},
 		FetchTimeout:             30 * time.Second,
 		FetchMinInterval:         time.Minute,
 		FetchInterval:            6 * time.Hour,
 		FetchMaxPolicySteps:      16,
+
+		BuilderTicketBatchMaxLifetime: 72 * time.Hour,
+		BuilderPolicyMaxVersion:       1000 * 1000,
 
 		PolicyMaxHostByteCount:      253,
 		PolicyMaxHostLabelByteCount: 63,
@@ -366,6 +387,9 @@ func DefaultAttestSettings() *AttestSettings {
 		CloudReleaseSumsMaxByteCount:      1024 * 1024,
 		CloudReleaseSignatureMaxByteCount: 64 * 1024,
 		CloudReleaseManifestMaxByteCount:  1024 * 1024,
+		CloudReleaseUrl:                   "https://github.com/urnetwork/sidecar/releases/download",
+		CloudReleaseFetchTimeout:          time.Minute,
+		CloudReleaseRedirectMaxCount:      3,
 
 		CloudReleaseMeasurementsMaxByteCount: 1024 * 1024,
 		CloudReleaseMachineMaxCount:          64,

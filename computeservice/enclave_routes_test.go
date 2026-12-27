@@ -610,6 +610,88 @@ func TestEnclaveBrokerApprovalLookup(t *testing.T) {
 	broker.relay.close(ref)
 }
 
+// The store's word that a keeper's starts are used up, as its one transaction gives it.
+type testEnclaveLimitStore struct {
+	*testEnclaveLifecycleStore
+	err error
+	// the devices that the last start was judged by
+	devices *ComputeDeviceRoom
+}
+
+func (self *testEnclaveLimitStore) accept(ctx context.Context, requested *EnclaveRecord, start bool, limits enclaveLaunchLimits) (*EnclaveRecord, error) {
+	self.devices = limits.devices
+	return nil, self.err
+}
+
+// A start past the keeper's limit or the network's devices answers a code of its own, so the device tells a person rather
+// than trying again, and no room or hold was made for it. The device's parser takes no member beside the ones here.
+func TestEnclaveBrokerStartLimits(t *testing.T) {
+	rooms, store, provider, holds, _, _ := newTestEnclaveLifecycle(t)
+	refusing := &testEnclaveLimitStore{testEnclaveLifecycleStore: store}
+	rooms.store = refusing
+	authority := &testEnclaveBrokerAuthority{permitted: true}
+	broker, err := NewEnclaveBroker(rooms, authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := testEnclaveBrokerFixture(t, broker)
+	authority.caller, authority.network = f.sidecarId, f.networkId
+	ref := EnclaveIncarnation{NetworkId: f.networkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 2}
+	prior := ref
+	prior.Incarnation = 1
+	role := protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS
+	store.record = &EnclaveRecord{Ref: prior, SponsorSidecarId: f.sidecarId, ShapeId: "cpu-2", Role: role, Provider: ComputeProviderIdCathedral,
+		PricePerHourNanoUsd: 24_000_000, Egress: sidecar.EnclaveEgressAuto, State: enclaveStopped, VmGone: true}
+	store.records = map[EnclaveIncarnation]*EnclaveRecord{prior: store.record}
+	store.events = map[EnclaveIncarnation][]enclaveRunWindowState{}
+	spec := testEnclaveLaunchSpec(t, ref, f.sidecarId, role, rooms.settings.Enclave.Formats)
+	key, err := sidecar.EnclaveStartEffectKey(sidecar.EnclaveStartPerson, spec.Bootstrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := testEnclaveRouteBytes(t, &protocol.EnclaveCreateRequest{StartAuthority: sidecar.EnclaveStartPerson, Role: role, Shape: spec.ShapeId,
+		ProviderPreference: []string{"cathedral"}, Bootstrap: spec.Bootstrap, BootstrapSha256: spec.BootstrapSha256})
+	room := &ComputeDeviceRoom{Limit: 3, Connected: 2, Upgrade: true}
+	var roomErr error
+	rooms.deviceRoom = func(ctx context.Context, networkId sidecar.Id, without []sidecar.Id) (*ComputeDeviceRoom, error) {
+		if networkId != f.networkId {
+			t.Errorf("the devices of %s", networkId)
+		}
+		return room, roomErr
+	}
+	for _, c := range []struct {
+		err    error
+		status int
+		body   string
+	}{
+		{err: ErrEnclaveKeeperLimit, status: http.StatusTooManyRequests, body: `{"code":"rate_limited"}`},
+		{err: &EnclaveDeviceLimitError{Limit: 3, Used: 3, Upgrade: true}, status: http.StatusPaymentRequired, body: `{"code":"device_limit","limit":3,"used":3}`},
+		{err: &EnclaveDeviceLimitError{Limit: 0, Used: 0}, status: http.StatusConflict, body: `{"code":"device_limit","limit":0,"used":0}`},
+	} {
+		refusing.err, refusing.devices = c.err, nil
+		answer := f.serve(http.MethodPost, "/v1/enclaves/"+sidecar.EvsKeyId(ref.EnclaveId)+"/start", f.token(), body,
+			map[string]string{ComputeIdempotencyKeyHeader: enclaveKey(key)})
+		if answer.Code != c.status || strings.TrimSpace(answer.Body.String()) != c.body || answer.Header().Get("Retry-After") != "" {
+			t.Fatalf("%v: %d %s", c.err, answer.Code, answer.Body.String())
+		}
+		if provider.createCount != 0 || holds.holds != 0 {
+			t.Fatalf("%d rooms and %d holds for a refused start", provider.createCount, holds.holds)
+		}
+		if refusing.devices != room {
+			t.Fatalf("judged by %+v", refusing.devices)
+		}
+	}
+	// a count that can't be read refuses nobody
+	roomErr = errors.New("no answer")
+	if devices, _ := rooms.devices(t.Context(), f.networkId); devices != nil {
+		t.Fatalf("judged by an unread count: %+v", devices)
+	}
+	rooms.deviceRoom = nil
+	if devices, _ := rooms.devices(t.Context(), f.networkId); devices != nil {
+		t.Fatalf("judged by no count: %+v", devices)
+	}
+}
+
 // Any member's own device reads that the network's indexer is one and who runs it, which it must know to check it and to
 // tell its person (DESIGN-COMPUTE 11.10), and not what it costs. It ends none.
 func TestEnclaveBrokerTellsMembersOfTheIndexer(t *testing.T) {

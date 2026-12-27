@@ -9,8 +9,6 @@ import (
 	"strings"
 
 	"golang.org/x/net/idna"
-
-	"github.com/mjl-/adns"
 )
 
 // Pedantic enables stricter parsing.
@@ -156,7 +154,7 @@ func ParseDomainLax(s string) (Domain, error) {
 	return Domain{ASCII: s}, nil
 }
 
-// IsNotFound returns whether an error is an adns.DNSError or net.DNSError with
+// IsNotFound returns whether an error is an DNSError or net.DNSError with
 // IsNotFound set.
 //
 // IsNotFound means the requested type does not exist for the given domain (a
@@ -168,7 +166,7 @@ func ParseDomainLax(s string) (Domain, error) {
 // The adns resolver (just like the Go resolver) returns an IsNotFound error for
 // both cases, there is no need to explicitly check for zero entries.
 func IsNotFound(err error) bool {
-	var adnsErr *adns.DNSError
+	var adnsErr *DNSError
 	var dnsErr *net.DNSError
 	return err != nil && (errors.As(err, &adnsErr) && adnsErr.IsNotFound || errors.As(err, &dnsErr) && dnsErr.IsNotFound)
 }

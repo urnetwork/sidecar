@@ -423,6 +423,10 @@ func (self *EvsGitSshFront) commandOf(command string) (string, *EvsMounts, *EvsL
 // Runs service on the mount's bare repository with channel as its stdio, a receive-pack behind a receive session,
 // answering its exit code.
 func (self *EvsGitSshFront) runService(ctx context.Context, channel ssh.Channel, service string, mounts *EvsMounts, mount *EvsLocalRepo, agent string) int {
+	if err := mount.sync.ready(ctx); err != nil {
+		fmt.Fprintln(channel.Stderr(), "ur: the repo cannot be read from evs now")
+		return 1
+	}
 	words, refused := mount.sync.replayForFront(ctx)
 	if words != "" {
 		// git shows its user what the far end's stderr says
@@ -451,7 +455,7 @@ func (self *EvsGitSshFront) runService(ctx context.Context, channel ssh.Channel,
 func evsRunGitService(ctx context.Context, git *EvsGitRunner, verb string, dir string, env []string, in io.Reader, out io.Writer, errOut io.Writer, endStream func()) int {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	command := exec.CommandContext(ctx, git.Path(), verb, dir)
+	command := CommandWithoutWindow(exec.CommandContext(ctx, git.Path(), verb, dir))
 	command.Env = git.Environment(env...)
 	command.Dir = git.home
 	// The daemon leaves stderr nil so the child writes directly to the null device.

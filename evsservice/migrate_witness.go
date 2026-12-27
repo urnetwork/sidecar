@@ -15,6 +15,9 @@ import (
 type mergeWitnessOffer struct {
 	arrival *protocol.EvsRepoObject
 	view    sidecar.GkmAuthView
+	// The device whose store the copy is of offers it. Its store takes writes again after a change-over that was cut, so its
+	// next boundary may cover more than the last one while the copy still arrives.
+	ownDevice bool
 }
 
 // Both records name the same hidden arrival.

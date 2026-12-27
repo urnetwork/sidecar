@@ -57,7 +57,9 @@ type ComputeTeeInvokeTestArgs struct {
 
 // What a test's invoke read: the answer's body to its end or its failure, and the broker's charge once read.
 type ComputeTeeInvokeTestAnswer struct {
-	// The status the path reads: the provider's where it refused the call.
+	// The status of a call that the broker says nothing ran for; 0 for any other.
+	Refused int
+	// The status the path reads: the provider's or the broker's where one refused the call.
 	StatusCode int
 	Answer     []byte
 	ReadError  error
@@ -136,6 +138,9 @@ func (self *ComputeTeeBrokerClientTest) Invoke(ctx context.Context, args *Comput
 	}
 	defer relayed.Body.Close()
 	answer := &ComputeTeeInvokeTestAnswer{StatusCode: relayed.StatusCode}
+	if relayed.Refused {
+		answer.Refused = relayed.StatusCode
+	}
 	answer.Answer, answer.ReadError = io.ReadAll(relayed.Body)
 	if charge := relayed.Charge(); charge != nil {
 		chargeId := charge.ChargeId

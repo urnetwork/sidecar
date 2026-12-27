@@ -16,7 +16,7 @@
 //	    the exact report that would go now for each failure the support log holds, or for one code, printed only to the
 //	    terminal and never sent
 
-package main
+package cli
 
 import (
 	"context"

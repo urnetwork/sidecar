@@ -11,7 +11,7 @@
 // The bridge's resolver passes the names its zone does not hold to this host's own resolvers, each adapter's DNS
 // servers, never an address routed into the tun.
 
-package main
+package cli
 
 import (
 	"crypto/sha256"

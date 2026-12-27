@@ -390,7 +390,7 @@ func templateFailedChecks(checks []ProgramTemplateCheck, reports []*templateMach
 }
 
 // A place in a tool's text output, after the file's extension.
-var templateTextPlace = regexp.MustCompile(`(\.\w+)(?::\d+(?::\d+)?|\(\d+,\d+\))`)
+var templateTextPlace = &lazyRegexp{expression: `(\.\w+)(?::\d+(?::\d+)?|\(\d+,\d+\))`}
 
 // What stays the same about a finding when a fix adds or removes a line above
 // it: its rule, its file and its words. Numbers in the machine forms are lines,

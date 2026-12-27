@@ -93,9 +93,11 @@ func (self *Sidecar) storageJoinHostedList(ctx context.Context, settings *Sideca
 		candidate.Declined = join.declined[verified.genesisSha256]
 		candidate.Confirmed = !candidate.Declined && join.confirmed[verified.genesisSha256]
 		join.stateLock.Unlock()
-		if !candidate.Declined && self.storageJoinJudge(candidate, verified, identity, *networkId, now) &&
-			!candidate.Confirmed && storageJoinPairedWith(ownState, verified.genesis, now) {
-			candidate.Confirmed, candidate.ConfirmedBy = true, StorageJoinConfirmedPaired
+		if !candidate.Declined && self.storageJoinJudge(candidate, verified, identity, *networkId, now) {
+			candidate.KeepsOwn = self.storageJoinKeepsOwn(ctx)(verified.genesisSha256[:])
+			if !candidate.Confirmed && storageJoinPairedWith(ownState, verified.genesis, now) {
+				candidate.Confirmed, candidate.ConfirmedBy = true, StorageJoinConfirmedPaired
+			}
 		}
 		kept[founderId] = candidate
 	}

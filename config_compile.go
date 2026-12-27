@@ -65,6 +65,10 @@ type ConfigCompileRows struct {
 	Indexers []*bridge.IndexerRow
 	// Every enclave tag's claim at folded_through (DESIGN-COMPUTE §11.4; config_enclave.go).
 	TagClaims []*bridge.TagClaimRow
+	// What each own role lets its people manage at folded_through (config_rights.go).
+	RoleRights []*bridge.RoleRightsRow
+	// Every store given over to the hosted store at folded_through (config_hosted_merge.go).
+	HostedMerges []*bridge.HostedMergeRow
 }
 
 // The rows a state holds, as compile reads them: what a writer passes for its state at its fold.
@@ -74,19 +78,9 @@ func ConfigCompileRowsOf(state *ConfigState) *ConfigCompileRows {
 	if state.aclRows != nil {
 		aclStatements = proto.Clone(state.aclRows).(*protocol.AclRows)
 	}
-	return &ConfigCompileRows{
-		recoveryBodies: state.recoveryBodies,
-		Members:        rows.GetMembers(),
-		Sidecars:       rows.GetSidecars(),
-		Delegations:    rows.GetDelegations(),
-		RegisteredKeys: rows.GetRegisteredKeys(),
-		TeamScopes:     rows.GetTeamScopes(),
-		AclStatements:  aclStatements,
-		Proposals:      rows.GetProposals(),
-		Ring:           rows.GetRing(),
-		Indexers:       rows.GetIndexers(),
-		TagClaims:      rows.GetTagClaims(),
-	}
+	compileRows := configCompileLogRows(rows)
+	compileRows.recoveryBodies, compileRows.TeamScopes, compileRows.AclStatements = state.recoveryBodies, rows.GetTeamScopes(), aclStatements
+	return compileRows
 }
 
 // The log-derived part of a base's rows, as compile reads it: L(ft) when a new base keeps the previous base's fold,
@@ -96,18 +90,25 @@ func configCompileRowsFromRows(rows *bridge.ProjectionRows) (*ConfigCompileRows,
 	if err := proto.Unmarshal(rows.GetAcl(), aclStatements); err != nil {
 		return nil, fmt.Errorf("%w: acl: %w", ErrConfigRowsMalformed, err)
 	}
+	compileRows := configCompileLogRows(rows)
+	compileRows.TeamScopes, compileRows.AclStatements = rows.GetTeamScopes(), aclStatements
+	return compileRows, nil
+}
+
+// The part of rows that the log alone gives (configLogPart).
+func configCompileLogRows(rows *bridge.ProjectionRows) *ConfigCompileRows {
 	return &ConfigCompileRows{
 		Members:        rows.GetMembers(),
 		Sidecars:       rows.GetSidecars(),
 		Delegations:    rows.GetDelegations(),
 		RegisteredKeys: rows.GetRegisteredKeys(),
-		TeamScopes:     rows.GetTeamScopes(),
-		AclStatements:  aclStatements,
 		Proposals:      rows.GetProposals(),
 		Ring:           rows.GetRing(),
 		Indexers:       rows.GetIndexers(),
 		TagClaims:      rows.GetTagClaims(),
-	}, nil
+		RoleRights:     rows.GetRoleRights(),
+		HostedMerges:   rows.GetHostedMerges(),
+	}
 }
 
 // L(0) for base 1, which the log before it holds nothing of: the Genesis's owner an Owner, and its first device that
@@ -130,6 +131,7 @@ func configGenesisCompileRows(genesis *bridge.Genesis, genesisChain [sha256.Size
 			IdentityAlg:       configIdentityAlgDouble,
 			MemberId:          bytes.Clone(genesis.GetOwnerMemberId()),
 			AdmissionSha256:   bytes.Clone(genesisChain[:]),
+			Capabilities:      genesis.GetOwnerCapabilities(),
 		}},
 		AclStatements: &protocol.AclRows{},
 	}
@@ -186,22 +188,18 @@ func CompileProjectionRows(head *ConfigHead, rows *ConfigCompileRows) ([]byte, e
 		return nil, fmt.Errorf("config compile: service_settings: %w", err)
 	}
 
-	projection := &bridge.ProjectionRows{Acl: aclBytes, Settings: ConfigProjectionSettings(settings)}
+	projection, err := configLogPart(rows)
+	if err != nil {
+		return nil, err
+	}
+	projection.Acl, projection.Settings = aclBytes, ConfigProjectionSettings(settings)
 	var sortErr error
-	projection.Members = configSortRows(rows.Members, (*bridge.MemberRow).GetMemberId, "members", &sortErr)
-	projection.Sidecars = configSortRows(rows.Sidecars, (*bridge.SidecarRow).GetSidecarId, "sidecars", &sortErr)
-	projection.Delegations = configSortRows(rows.Delegations, (*bridge.DelegationRow).GetDelegationId, "delegations", &sortErr)
-	projection.RegisteredKeys = configSortRows(rows.RegisteredKeys, (*bridge.KeyRow).GetKeyId, "registered_keys", &sortErr)
 	heldScopes := configSortRows(rows.TeamScopes, func(row *bridge.TeamScopeRow) []byte { return []byte(row.GetLabel()) }, "team_scopes", &sortErr)
 	for _, scope := range heldScopes {
 		if err := configCheckTeamScope(scope); err != nil {
 			return nil, err
 		}
 	}
-	projection.Proposals = configSortRows(rows.Proposals, (*bridge.ProposalRow).GetProposalId, "proposals", &sortErr)
-	projection.Indexers = configSortRows(rows.Indexers, configIndexerRowKey, "indexers", &sortErr)
-	projection.Ring = configSortRows(rows.Ring, configRingRowKey, "ring", &sortErr)
-	projection.TagClaims = configSortRows(rows.TagClaims, (*bridge.TagClaimRow).GetTagId, "tag_claims", &sortErr)
 	if sortErr != nil {
 		return nil, sortErr
 	}

@@ -24,6 +24,7 @@ func (self *testRecordMerge) transferArgs() *sidecar.RecordVaultMergeArgs {
 		SourceLogId:         self.source.vaultId,
 		Source:              self.source.streams.For(self.driver.sidecarId),
 		SourceAuth:          func() sidecar.RecordAuthView { return self.source.auth.Tip() },
+		SourceRecord:        self.sourceRecord,
 		DestinationLogId:    self.destination.vaultId,
 		Destination:         self.destination.streams.For(self.driver.sidecarId),
 		DestinationAuth:     func() sidecar.RecordAuthView { return self.destination.auth.Tip() },
@@ -112,8 +113,8 @@ type testRecordMergeDuplicate struct {
 	fail bool
 }
 
-func (self *testRecordMergeDuplicate) ReadDeposits(ctx context.Context, logId sidecar.Id, writer sidecar.Id, visit func(*sidecar.RecordStreamDepositVersion) error) error {
-	return self.RecordStreams.ReadDeposits(ctx, logId, writer, func(deposit *sidecar.RecordStreamDepositVersion) error {
+func (self *testRecordMergeDuplicate) ReadDeposits(ctx context.Context, logId sidecar.Id, writer sidecar.Id, opens func(*sidecar.RecordStreamDepositVersion) bool, visit func(*sidecar.RecordStreamDepositVersion) error) error {
+	return self.RecordStreams.ReadDeposits(ctx, logId, writer, opens, func(deposit *sidecar.RecordStreamDepositVersion) error {
 		for range 2 {
 			if err := visit(deposit); err != nil {
 				return err

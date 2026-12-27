@@ -73,7 +73,7 @@ func (self *ProgramEvalDraftPlan) stored() templateEvalStoredDraftPlan {
 }
 
 // The plan a file was written from, used as it was then. The settings today only bound its texts.
-func (self *templateEvalStoredDraftPlan) plan(rule string, settings *ProgramSettings) *ProgramEvalDraftPlan {
+func (self *templateEvalStoredDraftPlan) plan(rule ProgramEvalRule, settings *ProgramSettings) *ProgramEvalDraftPlan {
 	plan := &ProgramEvalDraftPlan{model: self.Model, rule: rule, settings: *settings, source: self.Source, held: self.Held,
 		power: templateEvalPower{deviation: self.Deviation, minimum: self.Minimum, points: self.Points, conservative: self.Conservative}}
 	plan.settings.EvalRunCount, plan.settings.EvalMargin = self.Runs, self.Margin
@@ -92,7 +92,7 @@ func (self *ProgramTemplateEvalRef) evidence(raw []byte, scope ProgramTemplateRe
 	}
 	evidence := &ProgramTemplateReportEvidence{Scope: scope, Preview: stored.Preview, Tasks: stored.Tasks, Arms: stored.Arms, Report: stored.Report}
 	if stored.Drafts != nil {
-		plan := stored.Drafts.Plan.plan(stored.Arms[1], settings)
+		plan := stored.Drafts.Plan.plan(stored.Preview.rule(stored.Arms[1]), settings)
 		for _, draft := range stored.Drafts.Drafts {
 			evidence.Drafts = append(evidence.Drafts, ProgramTemplateDraftEvidence{Draft: &ProgramEvalDraft{plan: plan, scope: draft.Scope, text: draft.Text}, Grades: draft.Grades})
 		}

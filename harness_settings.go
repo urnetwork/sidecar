@@ -91,10 +91,15 @@ type HarnessSettings struct {
 	RubricCriterionCount int
 	// Maximum bytes of repository instructions. Non-positive disables loading.
 	RepositoryGuidanceByteCount int64
+	// The most of a repository's own skills that are named under its instructions, 0 for none.
+	RepositorySkillCount int
 	// Number of the most relevant earlier tasks. Non-positive omits them.
 	MemoryRecallCount int
 	// Retained entries in the member's vault. Non-positive disables recording.
 	MemoryRecordCount int
+	// How long a run reads on through versions of the memory that weren't read yet before its own notes wait for the end
+	// of the next prompt. Non-positive lets them wait at once.
+	MemoryReadTime time.Duration
 	// Bytes per preference and reminder. Non-positive admits none.
 	MemoryPreferenceByteCount int
 	// Bytes for all standing preferences. Non-positive omits them.
@@ -138,10 +143,15 @@ type HarnessSettings struct {
 	// §7.10, QD-1759. The local term and renewal interval, longest peer
 	// term understood, direct request timeout, and bounds on one sealed
 	// claim and the number of observed held sessions retained for expiry.
-	SessionClaimDuration         time.Duration
-	SessionClaimRenewAfter       time.Duration
-	SessionClaimMaxDuration      time.Duration
-	SessionClaimTimeout          time.Duration
+	SessionClaimDuration    time.Duration
+	SessionClaimRenewAfter  time.Duration
+	SessionClaimMaxDuration time.Duration
+	SessionClaimTimeout     time.Duration
+	// How long a turn waits for an answer before it goes on as offline, and how often the claim is asked for while it isn't proved.
+	SessionClaimOfflineAfter  time.Duration
+	SessionClaimAskAgainAfter time.Duration
+	// How long a session that nothing works in keeps its claim, after which another of the person's devices may go on with it at once.
+	SessionClaimRestAfter        time.Duration
 	SessionClaimByteCount        int
 	SessionClaimObservationCount int
 	// Maximum sealed payload for one enclave run's card and tool ceiling.
@@ -193,6 +203,9 @@ type HarnessSettings struct {
 	// The retries insufficient_quota with reason held takes, each at the time the broker gives (§6.6, §9.7), before the
 	// run reports the error: 3. Non-positive reports it at once.
 	HeldRetryCount int
+	// How long a call its network's own open calls hold is tried again, each time at the time the broker gives, before
+	// the run reports it (owner decision 1266): 15 minutes, past the longest call. Non-positive reports it at once.
+	HeldCallsWait time.Duration
 
 	// §7.4's compaction. The context compacts when its tokens pass the model's window less the reserve, the lesser of
 	// CompactionReserveTokenCount and CompactionReserveFraction of the window: 16,384 tokens and a quarter, so a
@@ -300,12 +313,16 @@ type HarnessSettings struct {
 	Driven *HarnessDrivenSettings
 	// DESIGN-COMPUTE §36's open threads: their bounds, the end check's and the scan's. Nil takes the defaults.
 	Threads *ThreadSettings
+	// How the device saves later what it couldn't as a session ended (harness_kept.go). Nil takes the defaults.
+	Kept *HarnessKeptSettings
 	// Minimum interval between published work updates for an agent, at least the default.
 	WorkUpdateMinInterval time.Duration
 
 	// §34.5's wait helper: the most runs whose waits the Harness keeps for their meters and cards, 256, the run first
 	// seen dropped first once none of its waits is open. Below 1 keeps one.
 	WaitRunCount int
+	// How often a run no one attends looks whether the person confirmed their model settings, at least a second. 30 s.
+	SettingsPollInterval time.Duration
 	// A completed wait longer than this appears in the run result. Non-positive uses the default.
 	LongWaitThreshold time.Duration
 	// §34.6's parked calls (D-PAR-2): whether a call that needs the person parks, answering at once while the agent
@@ -315,6 +332,10 @@ type HarnessSettings struct {
 	// A confirmation, disclosure or connection request waits up to 24 hours.
 	// An approval with its own not_after uses that deadline instead.
 	ParkedCallTimeout time.Duration
+	// How long a run nobody watches waits for the person after a call that may have been paid, before it ends: 7 days, as
+	// an outward action whose review failed (K-139). A scheduled run waits no longer than its own pause limit, and a run in
+	// an enclave, which costs while it waits, no longer than ParkedCallTimeout.
+	LostCallTimeout time.Duration
 	// The most calls one agent holds parked at once: 64. A call past it holds its agent on approval_pending, as with
 	// ParkCalls off, so a runaway loop of parked calls cannot grow without bound.
 	ParkedCallCount int
@@ -332,6 +353,10 @@ type HarnessSettings struct {
 	WorkspaceDesktopByteCount int64
 	WorkspacePhoneByteCount   int64
 	WorkspaceBrowserByteCount int64
+	// How often a workspace on a disk counts what it holds again, and reads its names again when a git command next
+	// ends: 1 hour. Between counts it keeps a running total, so a program writing behind it passes the cap for at most
+	// this long. Non-positive counts again only after a command known to write so.
+	WorkspaceRecountInterval time.Duration
 
 	// Pi's file tools' limits, Pi 1.5.0's defaults (truncate.js, ls.js, grep.js, find.js), which models are trained
 	// on. The most lines read returns at once: 2000. Non-positive returns none.
@@ -366,14 +391,23 @@ type HarnessSettings struct {
 	// How long a command bash stopped, at its limit or at a cancel, has to end with everything it started before the
 	// call fails with none of its output: 30 seconds. Non-positive refuses every call before it runs.
 	BashStopTimeout time.Duration
+	// How long a turn that was stopped may take to write what its outward calls did: 10 seconds. What isn't written by then is asked about
+	// (harness_act_mark.go).
+	ActResultTimeout time.Duration
 
 	// §7.6's delivery: the most message_update events a second the batcher passes for one agent, text, thinking and
 	// tool call deltas folded between them: 30. message_end carries the whole message, so a folded update loses
 	// nothing. Non-positive passes every update.
 	EventRate int
-	// The events a subscriber's queue holds before its oldest delta is folded or, past it, the subscriber is dropped,
-	// so a slow view never holds the loop: 1024. Below 1 holds one.
+	// The events a subscriber's queue holds, so a slow view never holds the loop: 1024. A delta joins the text already
+	// waiting and takes no place of its own. Past the bound the subscriber is told it fell behind and reads the session
+	// from the record. Below 1 holds one.
 	EventSubscriberBufferCount int
+	// The bytes those events hold: 16 MiB, more text than a model writes in many minutes. Non-positive takes the default.
+	EventSubscriberByteCount int64
+	// The most text deltas join into one event: 64 KiB, so appending one copies at most that much. Non-positive takes the
+	// default.
+	EventDeltaRunByteCount int
 	// The minimum time between delivered Work snapshots of one agent.
 	// Default 500 ms gives the two-per-second release limit. Shorter
 	// intervals, including zero, take that minimum.
@@ -385,6 +419,12 @@ type HarnessSettings struct {
 	// §34.8's backstop per run is 32 agents or half the host's logical cores.
 	// An explicitly smaller host capacity applies across runs. Non-positive starts none.
 	AgentConcurrentCount int
+	// The agents one run may have at work on a desktop (DESIGN-COMPUTE §53.7, Q-MANY-8): 200. Phones, browsers and
+	// enclaves keep AgentConcurrentCount, and so does a desktop where that is more, or an explicitly smaller capacity.
+	AgentDesktopConcurrentCount int
+	// How many agents at work a run's shared allowances are set for (DESIGN-THIRD-PASS §53.7): 8. Each one past them adds
+	// a part of each allowance, an eighth. 0 never grows them.
+	RunAllowanceAgentCount int
 	// How long at least an owner's no to a request to manage their device stands, whatever end was asked for (§7.10).
 	// Positive.
 	ManagementRefusalDuration time.Duration
@@ -399,6 +439,8 @@ type HarnessSettings struct {
 	// what a person would wait for an answer. Non-positive answers at once.
 	AgentWaitTimeout    time.Duration
 	AgentWaitMaxTimeout time.Duration
+	// How long another device's stop of an agent waits until the stop stands, before it answers with an error.
+	AbortTimeout time.Duration
 	// How deep sidecar's Harness nests as a connected harness's subagent (DESIGN-MCP.md §51.11; D-AG-24): a subagent's
 	// own subagents are allowed to this depth, 2 by default, and refused past it. Non-positive takes the default.
 	SubagentDepthMax int
@@ -415,6 +457,14 @@ type HarnessSettings struct {
 	// A management link's reconnect waits: 1 second at first, doubling to 60 seconds. Non-positive reconnects at once.
 	ManageLinkReconnectBase time.Duration
 	ManageLinkReconnectMax  time.Duration
+
+	// The entries of one run that may wait for the disk (§53.3): 64, past a turn's largest batch of tool results. Its
+	// next entry then waits, and no other run's does. Below 1 takes one at a time.
+	RecordQueueEntryCount int
+	// The least text of an answer or a tool's result, in bytes, that an open run lets go once no call carries it, to be
+	// read back from its session (harness_record_release.go): 1 KiB, about what a node takes without it. Non-positive
+	// lets none go.
+	ReleasedTextByteCount int
 
 	// §7.11's terminal renderer (HARN-M11-09). The last lines of a tool's output its card shows: 6. Non-positive
 	// shows none.
@@ -435,9 +485,20 @@ type HarnessSettings struct {
 	// them. A seq older than what is kept answers a gap. Non-positive keeps none.
 	DaemonViewEventCount     int
 	DaemonViewEventByteCount int64
+	// The bytes of events kept for all agents together (DESIGN-COMPUTE §53.7): 512 MiB, where 200 agents' own would
+	// come to 3.1 GiB. Past it the oldest event of any agent is dropped. Non-positive keeps none.
+	DaemonViewTotalByteCount int64
 	// The largest event kept whole: 4 MiB. A larger one is kept as a stub naming its type, seq and size. Non-positive
 	// stubs every event.
 	DaemonViewEventMaxByteCount int
+	// The log's bound for each agent until a view of the daemon asks for it, when it is kept for the threads of the app this
+	// Harness runs in (harness_view_watch.go): 4 MiB, an agent no thread watches within it by its current turn alone. Past
+	// it a thread reads the run's record. An event of more than half of it is kept as a stub. Non-positive takes
+	// DaemonViewEventByteCount.
+	ViewEventByteCount int64
+	// The events that stay of an agent because they still hold, such as a job at work, past its current turn: 256. The
+	// oldest go past it, but never one that waits on the person. Non-positive takes 1.
+	ViewStandingEventCount int
 	// What one harness.events reply carries at most: 512 events and 4 MiB, one event always whatever its size. Below 1
 	// carries one.
 	DaemonViewReplyEventCount int
@@ -497,8 +558,10 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ProgramPlanByteCount:        8 * 1024,
 		RubricCriterionCount:        8,
 		RepositoryGuidanceByteCount: 8192,
+		RepositorySkillCount:        20,
 		MemoryRecallCount:           3,
 		MemoryRecordCount:           128,
+		MemoryReadTime:              5 * time.Second,
 		MemoryPreferenceByteCount:   600,
 		MemoryPreferencesByteCount:  2048,
 		MemoryEvidenceByteCount:     1024,
@@ -526,6 +589,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		RetryBase:                    2 * time.Second,
 		RetryMaxWait:                 15 * time.Minute,
 		HeldRetryCount:               3,
+		HeldCallsWait:                15 * time.Minute,
 		HedgeSampleCount:             50,
 		HedgeHistoryCount:            200,
 		HedgeDelay:                   30 * time.Second,
@@ -533,6 +597,9 @@ func DefaultHarnessSettings() *HarnessSettings {
 		SessionClaimRenewAfter:       30 * time.Second,
 		SessionClaimMaxDuration:      5 * time.Minute,
 		SessionClaimTimeout:          10 * time.Second,
+		SessionClaimOfflineAfter:     3 * time.Second,
+		SessionClaimAskAgainAfter:    10 * time.Second,
+		SessionClaimRestAfter:        time.Minute,
 		SessionClaimByteCount:        1024,
 		SessionClaimObservationCount: 256,
 		SessionEnclaveRunByteCount:   16 * 1024,
@@ -580,11 +647,14 @@ func DefaultHarnessSettings() *HarnessSettings {
 		Work:                    DefaultAgentWorkSettings(),
 		Driven:                  DefaultHarnessDrivenSettings(),
 		Threads:                 DefaultThreadSettings(),
+		Kept:                    DefaultHarnessKeptSettings(),
 		WorkUpdateMinInterval:   500 * time.Millisecond,
 		WaitRunCount:            256,
+		SettingsPollInterval:    30 * time.Second,
 		LongWaitThreshold:       2 * time.Minute,
 		ParkCalls:               true,
 		ParkedCallTimeout:       24 * time.Hour,
+		LostCallTimeout:         7 * 24 * time.Hour,
 		ParkedCallCount:         64,
 		ChangedAskCount:         3,
 		ParkedResultByteCount:   50 * 1024,
@@ -592,6 +662,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		WorkspaceDesktopByteCount: 1024 * 1024 * 1024,
 		WorkspacePhoneByteCount:   256 * 1024 * 1024,
 		WorkspaceBrowserByteCount: 64 * 1024 * 1024,
+		WorkspaceRecountInterval:  time.Hour,
 
 		ReadLineCount:     2000,
 		OutputByteCount:   50 * 1024,
@@ -608,28 +679,37 @@ func DefaultHarnessSettings() *HarnessSettings {
 		BashMaxTimeout:      24 * time.Hour,
 		BashStreamByteCount: 256 * 1024,
 		BashStopTimeout:     30 * time.Second,
+		ActResultTimeout:    10 * time.Second,
 
 		EventRate:                  30,
 		EventSubscriberBufferCount: 1024,
+		EventSubscriberByteCount:   16 * 1024 * 1024,
+		EventDeltaRunByteCount:     64 * 1024,
 		WorkEventInterval:          time.Second / 2,
 		WorkEventSuffixByteCount:   16 * 1024 * 1024,
 
 		ManagementRefusalDuration: time.Hour,
 
-		AgentConcurrentCount: harnessHostBackstop(),
-		ExtraSessionCount:    2,
-		PushChildAnswers:     true,
-		SessionQueueCount:    8,
-		AgentDepthCount:      4,
-		AgentWaitTimeout:     10 * time.Minute,
-		AgentWaitMaxTimeout:  30 * time.Minute,
-		SubagentDepthMax:     2,
+		AgentConcurrentCount:        harnessHostBackstop(),
+		AgentDesktopConcurrentCount: 200,
+		RunAllowanceAgentCount:      8,
+		ExtraSessionCount:           2,
+		PushChildAnswers:            true,
+		SessionQueueCount:           8,
+		AgentDepthCount:             4,
+		AgentWaitTimeout:            10 * time.Minute,
+		AgentWaitMaxTimeout:         30 * time.Minute,
+		SubagentDepthMax:            2,
+		AbortTimeout:                10 * time.Second,
 
 		RpcLineByteCount:        16 * 1024 * 1024,
 		RpcReplayEventCount:     4096,
 		RpcReplayByteCount:      64 * 1024 * 1024,
 		ManageLinkReconnectBase: 1 * time.Second,
 		ManageLinkReconnectMax:  60 * time.Second,
+
+		RecordQueueEntryCount: 64,
+		ReleasedTextByteCount: 1024,
 
 		TerminalToolOutputLineCount: 6,
 		TerminalThinkingLineCount:   3,
@@ -639,7 +719,10 @@ func DefaultHarnessSettings() *HarnessSettings {
 
 		DaemonViewEventCount:        4096,
 		DaemonViewEventByteCount:    16 * 1024 * 1024,
+		DaemonViewTotalByteCount:    512 * 1024 * 1024,
 		DaemonViewEventMaxByteCount: 4 * 1024 * 1024,
+		ViewEventByteCount:          4 * 1024 * 1024,
+		ViewStandingEventCount:      256,
 		DaemonViewReplyEventCount:   512,
 		DaemonViewReplyByteCount:    4 * 1024 * 1024,
 		DaemonViewWait:              25 * time.Second,
@@ -689,4 +772,17 @@ func (self *HarnessSettings) longWaitThreshold() time.Duration {
 		return DefaultHarnessSettings().LongWaitThreshold
 	}
 	return self.LongWaitThreshold
+}
+
+// ViewEventByteCount, as a log holds to it.
+func (self *HarnessSettings) viewEventByteCount() int64 {
+	if self.ViewEventByteCount <= 0 {
+		return self.DaemonViewEventByteCount
+	}
+	return self.ViewEventByteCount
+}
+
+// ViewStandingEventCount, as a log holds to it.
+func (self *HarnessSettings) viewStandingCount() int {
+	return max(self.ViewStandingEventCount, 1)
 }

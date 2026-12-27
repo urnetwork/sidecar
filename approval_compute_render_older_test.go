@@ -44,6 +44,9 @@ func testApprovalComputeRenderGolden(t *testing.T, name string, text string) {
 }
 
 // The renders of versions 1, 3 and 4, a detail opened and not, are the goldens written before version 5's render.
+// One line of them moved since, on 24 December 2026 (ede6cb621): the heading over the untrusted text, which said for every
+// version that the agent wrote it, though a mail's sender or a site may have. No signature covers a render. A request's
+// review does (approvalReview), a hash that one daemon makes and compares while the request waits and that is stored nowhere.
 func TestRenderOlderVersionsUnchanged(t *testing.T) {
 	for _, item := range []struct {
 		name   string

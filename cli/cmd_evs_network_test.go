@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -252,7 +252,7 @@ func TestEveryEvsActIsRefusedUnnamedAmongSeveral(t *testing.T) {
 	ctx, id := t.Context(), sidecar.NewId()
 	for name, act := range map[string]func(network string) error{
 		"client":     func(network string) error { _, err := target.evsClientOf(network); return err },
-		"statements": func(network string) error { _, err := target.confirmedStatements(network); return err },
+		"statements": func(network string) error { _, err := target.confirmedStatements(ctx, network); return err },
 		"git http":   func(network string) error { _, err := target.serveGitHttp(network, nil); return err },
 		"git ssh":    func(network string) error { _, err := target.serveGitSsh(network, nil); return err },
 		"rules":      func(network string) error { _, err := target.prefixRulesSidecar(network); return err },
@@ -300,7 +300,7 @@ func TestEveryEvsActIsRefusedUnnamedAmongSeveral(t *testing.T) {
 		asked += 1
 		return nil, errTestUrNamedEvs
 	}
-	if _, err := target.gitHttpCredential(&urGitCredentialParams{Protocol: "http", Host: "127.0.0.1:17000"}); !errors.Is(err, errTestUrNamedEvs) || asked != len(hosted) {
+	if _, err := target.gitHttpCredential(ctx, &urGitCredentialParams{Protocol: "http", Host: "127.0.0.1:17000"}); !errors.Is(err, errTestUrNamedEvs) || asked != len(hosted) {
 		t.Errorf("git's credential, asked of %d networks: %v", asked, err)
 	}
 }

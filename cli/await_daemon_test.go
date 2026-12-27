@@ -1,7 +1,7 @@
 // A daemon method whose work has no bound of its own, Long or Finishes, is awaited: callDaemon ends every call after
 // CallTimeout, and the daemon stops a Long method its caller left, so ur would cut off the work it asked for.
 
-package main
+package cli
 
 import (
 	"go/ast"

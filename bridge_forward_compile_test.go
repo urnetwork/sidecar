@@ -16,6 +16,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -166,7 +167,7 @@ func TestACompileTakesOnlyTheHeadOfItsOwnNetwork(t *testing.T) {
 		t.Fatalf("no head_alarm: %v", world.events.list())
 	}
 	world.forwardHeads.forged.Store(nil)
-	world.advance(forwarder, world.settings.CompileRetryInterval)
+	world.advance(forwarder, world.settings.CompileRetryMaxInterval)
 	if status := forwarder.Status(); world.stateCount() != 1 || status.CompileCount != 1 || len(world.stored(forwarderHeadPrefix)) != 1 {
 		t.Fatalf("the base's own head: %+v", status)
 	}
@@ -290,5 +291,52 @@ func TestACompileRestoresAtThePreviousBaseAndTrimsTheStore(t *testing.T) {
 	linked(restarted, "after a restart")
 	if status := restarted.Status(); status.CompileCount != 1 || status.CompileErrorCount != 0 {
 		t.Errorf("the restart's compiles: %+v", status)
+	}
+}
+
+// A Forwarder that refuses a base (config_base_log_part.go) keeps the state in force and the log it stored: a start at
+// that base, from its store or from an api that serves nothing older, would believe the roles it refused.
+func TestACompileNeverStartsAtABaseItRefused(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	world.rotate(world.recipient())
+	world.bind(world.peer)
+	net := world.net
+	member, writer := net.consentedMember("it admin")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{Header: net.header(),
+		Owners: [][]byte{net.owner.memberId.Bytes()}, ItAdmins: [][]byte{member.Bytes()}})
+	world.ledger.foldLedger(net.n, nil)
+	world.publish()
+	forwarder := world.forwarder()
+	before := forwarder.Status()
+	if _, inForce := forwarder.LinkTargets(); !inForce || before.CompiledPin.GetVersion() != net.n {
+		t.Fatalf("before the forged base: %+v", before)
+	}
+	states, stored := world.stateCount(), len(world.stored(forwarderLogPrefix))
+
+	rows := net.log.State().Rows()
+	for _, row := range rows.Members {
+		if bytes.Equal(row.GetMemberId(), member.Bytes()) {
+			row.Role = bridge.MemberRole_MEMBER_ROLE_OWNER
+		}
+	}
+	base := net.log.State().Base()
+	forged := net.makeBase(writer, rows, net.n, base.GetConfigVersion()+1, base.GetThreshold())
+	world.publish()
+	world.projection.stateLock.Lock()
+	world.projection.entries = append(world.projection.entries, forged)
+	world.projection.retainedFrom = net.n + 1
+	world.projection.stateLock.Unlock()
+	forwarder.ReceiveHint(net.n + 1)
+	world.settle(forwarder)
+	for range 3 {
+		world.advance(forwarder, world.settings.CompileRetryMaxInterval)
+	}
+	status := forwarder.Status()
+	if status.CompiledPin.GetVersion() != before.CompiledPin.GetVersion() || world.stateCount() != states || status.CompileErrorCount == 0 ||
+		!testForwarderAlarmStands(status, string(SidecarBridgeAlarmStateUnverified)) {
+		t.Errorf("after the forged base: %+v, %d states, not %d", status, world.stateCount(), states)
+	}
+	if kept := len(world.stored(forwarderLogPrefix)); kept != stored+1 {
+		t.Errorf("the store holds %d entries, not %d", kept, stored+1)
 	}
 }

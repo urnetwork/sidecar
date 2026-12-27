@@ -1,7 +1,7 @@
 // `ur status`'s context lines (Q-CTXH-14; CTXH-M13-01): a harness not set to the gateway named with the command that
 // sets it, and nothing for a network whose gateway saw every call.
 
-package main
+package cli
 
 import (
 	"strings"

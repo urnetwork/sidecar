@@ -146,6 +146,14 @@ func (self *programTemplateNativeRun) EvalWrite(ctx context.Context, room *progr
 }
 
 // See templateEvalRooms.
+func (self *programTemplateNativeRun) EvalCommand(ctx context.Context, room *programTemplateRoom, command string) (string, int, bool, error) {
+	if self.closed || self.sandbox == nil || room == nil || room.root != self.sandbox.root {
+		return "", 0, false, ErrProgramStandingNotCovered
+	}
+	return self.sandbox.runRoom(ctx, room, command)
+}
+
+// See templateEvalRooms.
 func (self *programTemplateNativeRun) EvalLeft(ctx context.Context, room *programTemplateRoom) (map[string]string, error) {
 	if self.closed || self.sandbox == nil || room == nil || room.root != self.sandbox.root {
 		return nil, ErrProgramStandingNotCovered
@@ -284,6 +292,15 @@ func (self *programTemplateRun) EvalWrite(ctx context.Context, room *programTemp
 }
 
 // See templateEvalRooms.
+func (self *programTemplateRun) EvalCommand(ctx context.Context, room *programTemplateRoom, command string) (string, int, bool, error) {
+	rooms, err := self.evalRooms(ctx)
+	if err != nil {
+		return "", 0, false, err
+	}
+	return rooms.EvalCommand(ctx, room, command)
+}
+
+// See templateEvalRooms.
 func (self *programTemplateRun) EvalLeft(ctx context.Context, room *programTemplateRoom) (map[string]string, error) {
 	rooms, err := self.evalRooms(ctx)
 	if err != nil {
@@ -368,7 +385,8 @@ func (self *programTemplateNative) TemplateQuote(ctx context.Context, owner Prog
 			extra += each * uint64(runs)
 		}
 	}
-	add(drafter.Entry, 2)
+	// two sessions of at most two attempts (ProgramEvalDraftSources.write)
+	add(drafter.Entry, 4)
 	// a draft is measured on every mined task but the quarter it was written from
 	add(worker.Entry, 2*(limits.TaskMaxCount-limits.TaskMaxCount/4)*self.settings.EvalRunCount)
 	return ProgramTemplateDraftQuote{Model: model, Label: string(info.Label), DisclosureId: info.DisclosureId, DisclosureVersion: info.DisclosureVersion, ExtraNanoUsd: templateDraftCents(extra)}, ctx.Err()

@@ -109,13 +109,11 @@ func gatewayPlanLoopback(remote string) bool {
 
 // Read current authority, never the stale copy held by an in-flight request.
 func (self *GatewayCaller) allowsPlan(planId string) bool {
-	if self == nil || !self.loopback || !planLoginIdKnown(planId) || self.Store == nil || self.Grant == nil || self.Grant.Container || self.Token == nil ||
-		len(self.Token.Sha256) != sha256.Size || self.Store.planDevice == nil || !self.Store.planDevice() {
+	if !planLoginIdKnown(planId) {
 		return false
 	}
-	grant, _, err := self.Store.Authenticate([sha256.Size]byte(self.Token.Sha256))
-	return err == nil && !grant.Container && grant.GrantId == self.Grant.GrantId &&
-		grant.Harness == self.Grant.Harness && slices.Contains(grant.Plans, planId)
+	grant := self.personalGrant()
+	return grant != nil && slices.Contains(grant.Plans, planId)
 }
 
 // Counters are per device, harness and subscription across all agent labels.

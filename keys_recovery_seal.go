@@ -498,11 +498,11 @@ func (self *Sidecar) LearnRecoveryBinding(signedType bridge.SignedType, statemen
 	if own == nil || 0 < len(own.TagIds) {
 		return nil
 	}
-	anchor, err := self.LogAnchor()
+	genesisSha256, err := self.followedGenesis()
 	if err != nil {
 		return fmt.Errorf("read the recovery binding's genesis anchor: %w", err)
 	}
-	memberId, keySha256, body, err := openRecoveryBindBody(signedType, statementBytes, self.configKeys(), identity.NetworkId, anchor.GenesisSha256)
+	memberId, keySha256, body, err := openRecoveryBindBody(signedType, statementBytes, self.configKeys(), identity.NetworkId, genesisSha256)
 	if err != nil {
 		return err
 	}

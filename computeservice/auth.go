@@ -66,21 +66,45 @@ const (
 	ComputeAuthFeatureListeners ComputeAuthFeatures = 4
 	// Capability bit 3 and the enclave predicates (§11.4).
 	ComputeAuthFeatureEnclaves ComputeAuthFeatures = 8
-	// An Owner's or Admin's implicit ownership of tags (DESIGN §8.8).
+	// An Owner's or Admin's implicit ownership of tags, which they may admit under where a network has no policy document
+	// (DESIGN §8.8).
 	ComputeAuthFeatureImplicitTagOwners ComputeAuthFeatures = 16
 	// A device's address moves with its first role (DESIGN §17.4).
 	ComputeAuthFeatureAddressMoves ComputeAuthFeatures = 32
+	// A network's own roles and the rights they give.
+	ComputeAuthFeatureTeamRoles ComputeAuthFeatures = 64
+	// A grant of one agent on another person's device.
+	ComputeAuthFeatureAgentRequests ComputeAuthFeatures = 128
+	// The yes to the network's mail in the enclave that a designation names (§11.10).
+	ComputeAuthFeatureEnclaveMail ComputeAuthFeatures = 256
+	// The default policy's rule for a public name with no end.
+	ComputeAuthFeaturePublishUntilEnded ComputeAuthFeatures = 512
+	// The default policies' mail rules.
+	ComputeAuthFeatureMailRules ComputeAuthFeatures = 1024
 )
 
-// The features this release of the broker implements, an identifier set and no tunable: compute_policy, which the
-// broker enforces, and agent_repos, listeners, enclaves, implicit_tag_owners and address_moves, whose entries its
-// verified state takes through the root's log reader, which registers each: one a Team turns on and this set leaves out
-// holds the team's compute. enclaves is here since the root registers it (QD-1890) and a network's first head
-// turns on every feature its creating release implements (QD-1672), so leaving it out would hold every new network's
-// compute. An agents' enclave's own calls are its sponsor's spend, on the routes that say so (ComputeRoute.EnclaveCalls).
+// The features this release of the broker implements, an identifier set and no tunable. It is every one the root
+// registers: a network's first head turns on every feature its creating release implements (QD-1672), so one left out
+// holds every new network's compute, 503 upgrade_required. compute_policy the broker enforces. The entries of the others
+// its verified state takes through the root's log reader. What the broker reads of them:
+//
+//	enclaves             an agents' enclave's own calls are its sponsor's spend, on the routes that say so
+//	                     (ComputeRoute.EnclaveCalls)
+//	implicit_tag_owners  nothing: it decides who may admit a tagged device, which the log reader judges
+//	address_moves        nothing: no route here is an address's
+//	mail_rules           nothing: no route here is a mailbox's
+//	publish_until_ended  nothing: no route here publishes a name
+//	team_roles           nothing: a caller's Role is the built-in one, so a right that an own role gives allows no more
+//	                     here (enclaveManager)
+//	agent_requests       nothing: the log reader judges who may ask, and the agent's own device counts what the asker's
+//	                     calls spend (harness_guest_budget.go)
+//	enclave_mail         nothing: it gives rights on a mail listen and on repos, and no route here is either's
+//
 // server's compute gate states the same set (CACL-M11-03's per-gate bits).
 const ComputeFeaturesImplemented = ComputeAuthFeatureAgentRepos | ComputeAuthFeatureComputePolicy | ComputeAuthFeatureListeners |
-	ComputeAuthFeatureEnclaves | ComputeAuthFeatureImplicitTagOwners | ComputeAuthFeatureAddressMoves
+	ComputeAuthFeatureEnclaves | ComputeAuthFeatureImplicitTagOwners | ComputeAuthFeatureAddressMoves |
+	ComputeAuthFeatureTeamRoles | ComputeAuthFeatureAgentRequests | ComputeAuthFeatureEnclaveMail |
+	ComputeAuthFeaturePublishUntilEnded | ComputeAuthFeatureMailRules
 
 // Who a request is, from the token and the newest verified state. Immutable once the guard has it.
 type ComputeCaller struct {
@@ -171,6 +195,8 @@ type ComputeAdmissionCheck func(request *ComputeRequest) *ComputeRefusal
 type computeNamedAdmissionCheck struct {
 	name  string
 	check ComputeAdmissionCheck
+	// it judges the request's address, which a network alone has none of (sales_answer.go)
+	address bool
 }
 
 // The checks areas registered, in registration order.
@@ -179,7 +205,18 @@ var computeAdmissionChecks = []*computeNamedAdmissionCheck{}
 // Registers a check every admission route runs, from an area's file at init. An empty name, a name taken and a nil
 // check panic.
 func registerComputeAdmissionCheck(name string, check ComputeAdmissionCheck) {
-	if name == "" || check == nil {
+	registerComputeNamedAdmissionCheck(&computeNamedAdmissionCheck{name: name, check: check})
+}
+
+// Registers a check as registerComputeAdmissionCheck does, one that judges the address a request came from.
+func registerComputeAddressAdmissionCheck(name string, check ComputeAdmissionCheck) {
+	registerComputeNamedAdmissionCheck(&computeNamedAdmissionCheck{name: name, check: check, address: true})
+}
+
+// See registerComputeAdmissionCheck.
+func registerComputeNamedAdmissionCheck(named *computeNamedAdmissionCheck) {
+	name := named.name
+	if name == "" || named.check == nil {
 		panic(errors.New("a compute admission check needs a name and a function"))
 	}
 	for _, registered := range computeAdmissionChecks {
@@ -187,7 +224,7 @@ func registerComputeAdmissionCheck(name string, check ComputeAdmissionCheck) {
 			panic(fmt.Errorf("compute admission check %q registered twice", name))
 		}
 	}
-	computeAdmissionChecks = append(computeAdmissionChecks, &computeNamedAdmissionCheck{name: name, check: check})
+	computeAdmissionChecks = append(computeAdmissionChecks, named)
 }
 
 // The gate an area registered, nil until one does.

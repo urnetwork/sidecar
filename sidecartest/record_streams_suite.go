@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -150,6 +151,7 @@ func caseRecordStreamsMergeRef(ctx context.Context, world RecordStreamsWorld, re
 			return err
 		}
 	}
+	// the depositor's own view: a binding may keep the merge ref on its device
 	heads, err := merge.MergeRefs(ctx, repoId)
 	if err != nil {
 		return err
@@ -220,6 +222,7 @@ func caseRecordStreamsMergeStreamCloses(ctx context.Context, world RecordStreams
 	}
 	migrationId := sidecar.NewId()
 	genesis := bytes.Repeat([]byte{0x47}, 32)
+	keys := [][]byte{NewFakeGkmSigner().PublicKey(), NewFakeGkmSigner().PublicKey()}
 	moved := func(head *sidecar.RecordMergeHead, version uint64, genesis []byte) ([]byte, error) {
 		return sidecar.SignEvsMoved(driver.Sign, &sidecar.EvsMovedArgs{
 			RepoId:              repoId,
@@ -235,7 +238,7 @@ func caseRecordStreamsMergeStreamCloses(ctx context.Context, world RecordStreams
 	if err != nil {
 		return err
 	}
-	if err := wantRecordStreamRefusal("an EvsMoved of a stream with nothing in it", merge.CloseMerged(ctx, repoId, migrationId, nothing), protocol.EvsRefusalCode_EVS_REFUSAL_INVALID); err != nil {
+	if err := wantRecordStreamRefusal("an EvsMoved of a stream with nothing in it", merge.CloseMerged(ctx, repoId, migrationId, nothing, keys), protocol.EvsRefusalCode_EVS_REFUSAL_INVALID); err != nil {
 		return err
 	}
 	push := recordStreamsSuitePush(world, driver.SidecarId, "e/0/0/1", "e/0/0/2")
@@ -249,8 +252,8 @@ func caseRecordStreamsMergeStreamCloses(ctx context.Context, world RecordStreams
 	if version, err := recordStreamVersion(ctx, world.For(otherId), repoId, driver.SidecarId); err != nil || version != 0 {
 		return fmt.Errorf("a merge stream read among the streams at %d: %v", version, err)
 	}
-	otherMerge, _ := recordStreamsSuiteMerge(world, otherId)
-	heads, err := otherMerge.MergedStreams(ctx, repoId)
+	// the ingester's own view: a binding may list an open stream to its ingester alone
+	heads, err := merge.MergedStreams(ctx, repoId)
 	if err != nil {
 		return err
 	}
@@ -259,6 +262,7 @@ func caseRecordStreamsMergeStreamCloses(ctx context.Context, world RecordStreams
 		return fmt.Errorf("the merge streams read %+v", heads)
 	}
 	head := heads[0]
+	otherMerge, _ := recordStreamsSuiteMerge(world, otherId)
 	versions, err := otherMerge.ReadMerged(ctx, repoId, driver.SidecarId, migrationId, 0)
 	if err != nil {
 		return err
@@ -272,35 +276,38 @@ func caseRecordStreamsMergeStreamCloses(ctx context.Context, world RecordStreams
 	if err != nil {
 		return err
 	}
-	if err := wantRecordStreamRefusal("a close without admin", otherMerge.CloseMerged(ctx, repoId, migrationId, statement), protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE); err != nil {
+	if err := wantRecordStreamRefusal("a close without admin", otherMerge.CloseMerged(ctx, repoId, migrationId, statement, keys), protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE); err != nil {
 		return err
 	}
 	ahead, err := moved(head, head.Version+1, genesis)
 	if err != nil {
 		return err
 	}
-	if err := wantRecordStreamRefusal("an EvsMoved past the head", merge.CloseMerged(ctx, repoId, migrationId, ahead), protocol.EvsRefusalCode_EVS_REFUSAL_INVALID); err != nil {
+	if err := wantRecordStreamRefusal("an EvsMoved past the head", merge.CloseMerged(ctx, repoId, migrationId, ahead, keys), protocol.EvsRefusalCode_EVS_REFUSAL_INVALID); err != nil {
 		return err
 	}
-	if err := merge.CloseMerged(ctx, repoId, migrationId, statement); err != nil {
+	if err := merge.CloseMerged(ctx, repoId, migrationId, statement, keys); err != nil {
 		return fmt.Errorf("the close: %w", err)
 	}
-	if err := merge.CloseMerged(ctx, repoId, migrationId, statement); err != nil {
+	if err := merge.CloseMerged(ctx, repoId, migrationId, statement, keys); err != nil {
 		return fmt.Errorf("the same close again: %w", err)
 	}
 	another, err := moved(head, head.Version, bytes.Repeat([]byte{0x48}, 32))
 	if err != nil {
 		return err
 	}
-	if err := wantRecordStreamRefusal("another EvsMoved", merge.CloseMerged(ctx, repoId, migrationId, another), protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT); err != nil {
+	if err := wantRecordStreamRefusal("another EvsMoved", merge.CloseMerged(ctx, repoId, migrationId, another, keys), protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT); err != nil {
 		return err
 	}
 	heads, err = otherMerge.MergedStreams(ctx, repoId)
 	if err != nil {
 		return err
 	}
-	if len(heads) != 1 || !bytes.Equal(heads[0].Moved, statement) || heads[0].Version != head.Version || !bytes.Equal(heads[0].Chain, head.Chain) {
-		return errors.New("a closed merge stream does not name its EvsMoved and the head that names")
+	if len(heads) != 1 || !bytes.Equal(heads[0].Moved, statement) || !slices.EqualFunc(heads[0].WriterKeys, keys, bytes.Equal) {
+		return errors.New("a closed merge stream does not name its EvsMoved and its writers' keys")
+	}
+	if heads[0].Version != head.Version || !bytes.Equal(heads[0].Chain, head.Chain) {
+		return errors.New("a closed merge stream does not keep the head its EvsMoved names")
 	}
 	closed, err := otherMerge.ReadMerged(ctx, repoId, driver.SidecarId, migrationId, 0)
 	if err != nil {
@@ -308,7 +315,7 @@ func caseRecordStreamsMergeStreamCloses(ctx context.Context, world RecordStreams
 	}
 	defer sidecar.CloseRecordStreamVersions(closed)
 	if len(closed) != 1 || closed[0].Version != head.Version || !bytes.Equal(closed[0].Chain, head.Chain) || len(closed[0].Entries) != 2 {
-		return errors.New("a closed merge stream did not read back to the head its EvsMoved names")
+		return errors.New("a closed merge stream does not read to the head its EvsMoved names")
 	}
 	late := recordStreamsSuitePush(world, driver.SidecarId, "e/0/0/3")
 	return wantRecordStreamRefusal("a push after the close", errOf(merge.AppendMerged(ctx, repoId, migrationId, late)), protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE)
@@ -338,8 +345,8 @@ func caseRecordStreamsMergeStreamVouched(ctx context.Context, world RecordStream
 	if _, err := merge.AppendMerged(ctx, repoId, migrationId, push); err != nil {
 		return fmt.Errorf("a merge stream's push: %w", err)
 	}
-	only := func() (*sidecar.RecordMergeHead, error) {
-		heads, err := writerMerge.MergedStreams(ctx, repoId)
+	only := func(reader sidecar.RecordMergeStreams) (*sidecar.RecordMergeHead, error) {
+		heads, err := reader.MergedStreams(ctx, repoId)
 		if err == nil && len(heads) != 1 {
 			err = fmt.Errorf("%d merge streams", len(heads))
 		}
@@ -348,7 +355,8 @@ func caseRecordStreamsMergeStreamVouched(ctx context.Context, world RecordStream
 		}
 		return heads[0], nil
 	}
-	head, err := only()
+	// an open stream may be listed to its ingester alone
+	head, err := only(merge)
 	if err != nil {
 		return err
 	}
@@ -378,7 +386,7 @@ func caseRecordStreamsMergeStreamVouched(ctx context.Context, world RecordStream
 	if err := wantRecordStreamRefusal("a vouch for an open merge stream", adminMerge.VouchMerged(ctx, repoId, driver.SidecarId, migrationId, vouch), protocol.EvsRefusalCode_EVS_REFUSAL_INVALID); err != nil {
 		return err
 	}
-	if err := merge.CloseMerged(ctx, repoId, migrationId, closing); err != nil {
+	if err := merge.CloseMerged(ctx, repoId, migrationId, closing, nil); err != nil {
 		return fmt.Errorf("the close: %w", err)
 	}
 	for _, refusal := range refused {
@@ -386,7 +394,7 @@ func caseRecordStreamsMergeStreamVouched(ctx context.Context, world RecordStream
 			return err
 		}
 	}
-	if closed, err := only(); err != nil || len(closed.Vouches) != 0 {
+	if closed, err := only(writerMerge); err != nil || len(closed.Vouches) != 0 {
 		return fmt.Errorf("the closed merge stream before a vouch reads %+v, %v", closed, err)
 	}
 	for range 2 {
@@ -394,7 +402,7 @@ func caseRecordStreamsMergeStreamVouched(ctx context.Context, world RecordStream
 			return fmt.Errorf("the vouch: %w", err)
 		}
 	}
-	vouched, err := only()
+	vouched, err := only(writerMerge)
 	if err != nil {
 		return err
 	}
@@ -450,12 +458,14 @@ func caseRecordStreamsBodiesApart(ctx context.Context, world RecordStreamsWorld,
 		return err
 	}
 	defer sidecar.CloseRecordStreamVersions(versions)
-	if len(versions) != 3 || len(versions[0].Entries) != 2 || len(versions[0].Bodies) != 1 || len(versions[1].Bodies) != 1 ||
-		len(versions[2].Entries) != 0 || len(versions[2].Bodies) != 1 || versions[2].SlotId != (sidecar.Id{}) {
+	if len(versions) != 3 || len(versions[0].Entries) != 2 || len(versions[0].Bodies) != 1 || len(versions[1].Entries) != 1 ||
+		len(versions[1].Bodies) != 1 || len(versions[2].Entries) != 0 || len(versions[2].Bodies) != 1 || versions[2].SlotId != (sidecar.Id{}) {
 		return fmt.Errorf("the versions read: %d", len(versions))
 	}
-	if versions[0].Bodies[0].Path != pathOf(1, true) || versions[1].Bodies[0].Path != pathOf(2, true) {
-		return fmt.Errorf("body files listed at %s and %s", versions[0].Bodies[0].Path, versions[1].Bodies[0].Path)
+	for i, version := range versions {
+		if len(version.Bodies) != 1 || version.Bodies[0].Path != pathOf(uint64(i+1), true) {
+			return fmt.Errorf("version %d lists %d body files, not the one of entry %d", i+1, len(version.Bodies), i+1)
+		}
 	}
 	for _, entry := range versions[0].Entries {
 		if entry.Path == pathOf(1, true) || entry.Path == pathOf(2, true) {
@@ -473,7 +483,7 @@ func caseRecordStreamsBodiesApart(ctx context.Context, world RecordStreamsWorld,
 		protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND); err != nil {
 		return err
 	}
-	if err := wantRecordStreamRefusal("a body no push created", errOf(reader.ReadBody(ctx, repoId, writerId, versions[0].Version, pathOf(4, true))),
+	if err := wantRecordStreamRefusal("a body no push created", errOf(reader.ReadBody(ctx, repoId, writerId, versions[0].Version, pathOf(5, true))),
 		protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND); err != nil {
 		return err
 	}

@@ -1,5 +1,5 @@
 // The one network of a command that does half of its work through the daemon and half at the api with a sign-in of the
-// person's own (§7.8, D-TEAM-7): ur admin members invite and remove, the member directory ur acl push and ur admin roles
+// person's own (§7.8, D-TEAM-7): ur admin members invite and remove, the member directory that ur acl and a role change
 // read, the indexer enclave's key, and the key of a ur login into a network this device holds. The daemon acts on the
 // network --network names, or the only one it hosts, and the person chooses the sign-in's in the browser, so nothing but
 // this keeps a member from being invited to one network and signed into another:
@@ -15,7 +15,7 @@
 // ur compute's commands need none of it: each names its network in the bytes the person consents to, and the api refuses
 // it to a sign-in of another.
 
-package main
+package cli
 
 import (
 	"context"

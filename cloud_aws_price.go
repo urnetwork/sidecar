@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // AWS's list prices for the wizard's plan (question storage-plan-cloud-prices, QD-1541; DESIGN-COMPUTE.md §11.3,
 // §11.7's step 1): AWS has no price API the kept credential's role reaches, so each promoted release publishes a dated
@@ -11,12 +11,11 @@ package sidecar
 
 import (
 	"fmt"
-	"regexp"
 	"time"
 )
 
 // An EC2 instance type's name, as the table keys them.
-var cloudAwsInstanceTypePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*\.[a-z0-9]+$`)
+var cloudAwsInstanceTypePattern = &lazyRegexp{expression: `^[a-z][a-z0-9-]*\.[a-z0-9]+$`}
 
 // Refuses a price table that is not dated YYYY-MM-DD, names a region or instance type out of AWS's forms, or holds a
 // negative price; the zero table, undated and empty, is no table.

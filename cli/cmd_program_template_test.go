@@ -1,5 +1,5 @@
 // Terminal coverage for template preview, update and install.
-package main
+package cli
 
 import (
 	"context"

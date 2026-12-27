@@ -32,7 +32,9 @@ type EnclaveMailboxReview struct {
 	vaultId           Id
 	networkId         Id
 	disclosureVersion uint32
-	needsDisclosure   bool
+	// the disclosure that covers the reader: the tiers' page, or in a policy from before it the provider's own
+	coveredBy       string
+	needsDisclosure bool
 }
 
 // The member's local grant. Verify is the device's own fresh verification
@@ -48,12 +50,14 @@ type EnclaveIndexerGrant struct {
 	Receives func(Id) bool
 	Verify   func(ctx context.Context, enclaveId Id, sidecarId Id) (EnclaveIndexerConsent, error)
 	Check    func(ctx context.Context, disclosureId string) (*ComputeDisclosureVerdict, error)
+	// Whether the enclave's tier is on and the tiers' page accepted (Sidecar.enclaveTierAllowed); nil asks nothing.
+	Tier func(ctx context.Context, provider string, label ComputeLabel) (ModelTier, error)
 	// EnclaveSettings.IndexerReviewTryCount. Zero is one try.
 	Tries int
 }
 
 // An absent, stale, unverified or unacknowledged grant permits no seating.
-var ErrEnclaveIndexerGrant = errors.New("review the verified indexer and grant access to your mailbox")
+var ErrEnclaveIndexerGrant = errors.New("review the network's mail indexer and grant it access to your mailbox")
 
 // The member's own mailbox and a current, verified search indexer.
 // No caller supplies a repo, and remote verification runs without locks.
@@ -126,6 +130,12 @@ func (self *EnclaveIndexerGrant) reviewOnce(ctx context.Context, preview bool) (
 	if consent.EnclaveId != indexer.EnclaveId || consent.Provider == "" || (consent.Provider == EnclaveProviderCathedral) != (consent.Label == "") {
 		return nil, ErrEnclaveIndexerGrant
 	}
+	if self.Tier != nil {
+		// no mail goes to an enclave whose tier is off, a grant from before that included
+		if _, err := self.Tier(ctx, consent.Provider, ComputeLabel(consent.Label)); err != nil {
+			return nil, err
+		}
+	}
 	disclosureId := "enclave:" + consent.Provider
 	verdict, err := self.Check(ctx, disclosureId)
 	if err != nil {
@@ -136,6 +146,14 @@ func (self *EnclaveIndexerGrant) reviewOnce(ctx context.Context, preview bool) (
 		return nil, ErrEnclaveIndexerGrant
 	}
 	needsDisclosure := !verdict.Covered || verdict.Acknowledged < verdict.Version
+	coveredBy, coveredVersion := disclosureId, verdict.Version
+	if verdict.Page != nil {
+		if !verdict.Covered {
+			return nil, verdict.Required("")
+		}
+		// the version accepted, which the grace of a newer one may still cover
+		coveredBy, coveredVersion = verdict.Page.Id, verdict.Page.Acknowledged
+	}
 	if needsDisclosure && !preview {
 		return nil, ErrEnclaveIndexerGrant
 	}
@@ -151,7 +169,7 @@ func (self *EnclaveIndexerGrant) reviewOnce(ctx context.Context, preview bool) (
 	}
 	return &EnclaveMailboxReview{
 		Consent: consent, MemberId: memberId, MailboxId: mailboxId, SidecarId: indexer.Running,
-		vaultId: place.vaultId, networkId: state.NetworkId(), disclosureVersion: verdict.Version, needsDisclosure: needsDisclosure,
+		vaultId: place.vaultId, networkId: state.NetworkId(), disclosureVersion: coveredVersion, coveredBy: coveredBy, needsDisclosure: needsDisclosure,
 	}, nil
 }
 
@@ -159,7 +177,7 @@ func (self *EnclaveIndexerGrant) reviewOnce(ctx context.Context, preview bool) (
 // disclosure acknowledgment must still be in that same file.
 func (self *EnclaveMailboxReview) acknowledged(read *MemberHarnessConfigRead) bool {
 	acks := readComputeDisclosureAcks(read)
-	return read.VaultId == self.vaultId && acks.Gap == "" && acks.Versions["enclave:"+self.Consent.Provider] >= self.disclosureVersion
+	return read.VaultId == self.vaultId && acks.Gap == "" && acks.Versions[self.coveredBy] >= self.disclosureVersion
 }
 
 // Rechecks the exact review after the member confirms on this device.

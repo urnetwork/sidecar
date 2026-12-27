@@ -226,7 +226,8 @@ func (self *GkmGroupClient) foldMovedLadder(ctx context.Context, repoId Id, form
 	return nil
 }
 
-// The ordinary latest form read preserves historical forms and the empty-list answer.
+// The ordinary latest form read preserves historical forms and the empty-list answer. A repo that evs never placed, as
+// one whose creation broke off after its statement, has no group either, and answers 404.
 type gkmLatestGroupFormReader interface {
 	LatestGroupForm(ctx context.Context, repoId Id) (*bridge.Signed, error)
 }
@@ -247,7 +248,7 @@ func (self *GkmGroupClient) serviceForm(ctx context.Context, repoId Id, groupId 
 	switch {
 	case groupId == (Id{}) && readsLatest:
 		signed, err = latest.LatestGroupForm(ctx, repoId)
-		if signed == nil {
+		if signed == nil && !IsGkmStatus(err, http.StatusNotFound) {
 			return nil, err
 		}
 	case groupId == (Id{}) && readsMigration:

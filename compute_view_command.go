@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The compute views an owner reads with their own sign-in (DESIGN-COMPUTE §14, D-CACL-9). On Community api holds no
 // projection that names an Owner's sidecar, so it answers a device's token neither the charges, a statement, the spend

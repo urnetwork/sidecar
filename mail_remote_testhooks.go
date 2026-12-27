@@ -55,7 +55,7 @@ func MailRemoteTestWake(ctx context.Context, client *MailClient, peers func() []
 			return ids
 		},
 		Send: func(ctx context.Context, ids []Id, topic string, version uint64) error {
-			return wake.hintPaired(ctx, push, ids, topic, version)
+			return push.hintPaired(ctx, ids, topic, version, wake.stillNeeded)
 		},
 		Clock:        client.clock,
 		Settings:     client.settings.RemoteWake,
@@ -72,7 +72,7 @@ func MailRemoteTestWake(ctx context.Context, client *MailClient, peers func() []
 	}
 	client.pairedWake = wake
 	client.stateLock.Unlock()
-	return client.ingestArgs(&mailComponentRun{ctx: ctx}, binding).Message, nil
+	return client.ingestArgs(&mailComponentRun{ctx: ctx}, binding, Id{}).Message, nil
 }
 
 // The mailbox a paired desktop's SmtpSender and prover host reach for its proved sends, over filing (the receiver's

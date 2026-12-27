@@ -23,25 +23,34 @@ type FileOpenArgs struct {
 	DraftId   string `json:"draft_id,omitempty"`
 	Restore   bool   `json:"restore,omitempty"`
 	NamesOnly bool   `json:"names_only,omitempty"`
-	Run       string `json:"run,omitempty"`
-	Node      string `json:"node,omitempty"`
-	Link      int    `json:"link,omitempty"`
+	// The words are still being typed: the first cards by name alone, with no file, session or mail opened.
+	Typing bool   `json:"typing,omitempty"`
+	Run    string `json:"run,omitempty"`
+	Node   string `json:"node,omitempty"`
+	Link   int    `json:"link,omitempty"`
 	// Opens a file the editor can't take, for Share and Export from its card (§39.14): no text, draft or save.
 	HandOver bool `json:"hand_over,omitempty"`
 }
 
 // What the person's UI can show before opening the editor.
 type FileCard struct {
-	Name           string   `json:"name"`
-	Path           string   `json:"path"`
-	Location       string   `json:"location"`
-	Size           uint64   `json:"size"`
-	ChangedSeconds int64    `json:"changed_seconds,omitempty"`
-	Writer         string   `json:"writer,omitempty"`
-	Preview        string   `json:"preview,omitempty"`
-	ReadOnly       string   `json:"read_only,omitempty"`
-	Why            string   `json:"why,omitempty"`
-	DraftIds       []string `json:"draft_ids,omitempty"`
+	Name           string `json:"name"`
+	Path           string `json:"path"`
+	Location       string `json:"location"`
+	Size           uint64 `json:"size"`
+	ChangedSeconds int64  `json:"changed_seconds,omitempty"`
+	// Who changed it: a FileChangedBy constant, or empty where that isn't known.
+	ChangedBy string `json:"changed_by,omitempty"`
+	// The agent's or the other person's name.
+	Writer string `json:"writer,omitempty"`
+	// The device it was changed on, empty for this one.
+	WriterDevice string   `json:"writer_device,omitempty"`
+	Preview      string   `json:"preview,omitempty"`
+	ReadOnly     string   `json:"read_only,omitempty"`
+	Why          string   `json:"why,omitempty"`
+	DraftIds     []string `json:"draft_ids,omitempty"`
+	// The email that Why tells of, nil where the file matched another way.
+	Mail *FileFindMailMatch `json:"mail,omitempty"`
 	// A mention's file that is no more: when it was removed, and the last version its repo keeps.
 	DeletedSeconds int64  `json:"deleted_seconds,omitempty"`
 	Version        uint64 `json:"version,omitempty"`
@@ -54,11 +63,20 @@ type FileCard struct {
 	OpenOn string `json:"open_on,omitempty"`
 }
 
+// Says on the card who changed the file last.
+func (self *FileCard) setChange(change fileChange) {
+	self.ChangedBy, self.Writer, self.WriterDevice = change.by, change.writer, change.device
+}
+
 // A short list never discloses candidates that failed current access.
 type FileCardResult struct {
-	Cards    []*FileCard `json:"cards"`
-	More     int         `json:"more,omitempty"`
-	Coverage []string    `json:"coverage,omitempty"`
+	Cards []*FileCard `json:"cards"`
+	// The files that deleted mail alone found, the best first, and how many there are in all.
+	Deleted      []*FileCard `json:"deleted,omitempty"`
+	DeletedCount int         `json:"deleted_count,omitempty"`
+
+	More     int      `json:"more,omitempty"`
+	Coverage []string `json:"coverage,omitempty"`
 }
 
 // Re-read one candidate and re-check its target before displaying it.
@@ -71,7 +89,9 @@ func (self *Sidecar) fileCard(ctx context.Context, agentId, name, why string, se
 	if err != nil {
 		return nil, err
 	}
-	card := &FileCard{Name: path.Base(name), Path: name, Location: revision.location, Writer: revision.writer, ChangedSeconds: revision.changedSeconds, Size: revision.size, Why: why, ReadOnly: revision.viewOnly}
+	self.nameFileChange(ctx, revision)
+	card := &FileCard{Name: path.Base(name), Path: name, Location: revision.location, ChangedSeconds: revision.changedSeconds, Size: revision.size, Why: why, ReadOnly: revision.viewOnly}
+	card.setChange(revision.changedBy())
 	if revision.token != "" {
 		text := fileEditorDecode(revision.data, settings)
 		if card.ReadOnly == "" {
@@ -131,7 +151,13 @@ func (self *Sidecar) fileCards(ctx context.Context, args FileOpenArgs, alone boo
 		}
 		return result, nil
 	}
-	query := FileFindArgs{Query: args.Query, Limit: settings.CardCount}
+	if args.Typing && args.Query != "" && args.AgentId == "" {
+		return self.fileTypedCards(ctx, args.Query, settings)
+	}
+	query := FileFindArgs{Query: args.Query, Limit: settings.CardCount, Mail: FileFindMailPerson}
+	if args.Typing {
+		query.Mail = FileFindMailNone
+	}
 	if args.NamesOnly {
 		query.Limit = DefaultFileFindSettings().MaxResultCount
 	}
@@ -163,18 +189,31 @@ func (self *Sidecar) fileCards(ctx context.Context, args FileOpenArgs, alone boo
 		if match.Kind != "file" || args.Path != "" && match.Path == args.Path {
 			continue
 		}
-		if args.NamesOnly {
+		if args.NamesOnly || args.Typing {
 			// Show the list without opening the contents of each match.
-			result.Cards = append(result.Cards, &FileCard{Name: path.Base(match.Path), Path: match.Path, Location: self.fileListLocation(args.AgentId, match.Path), Why: match.Why, ChangedSeconds: match.ChangedSeconds})
+			result.Cards = append(result.Cards, &FileCard{Name: path.Base(match.Path), Path: match.Path, Location: self.fileListLocation(args.AgentId, match.Path), Why: match.Why, Mail: match.Mail, ChangedSeconds: match.ChangedSeconds})
 			continue
 		}
 		if card, err := self.fileCard(ctx, args.AgentId, match.Path, match.Why, settings); err == nil {
+			card.Mail = match.Mail
 			result.Cards = append(result.Cards, card)
 			if index == 0 && strong {
 				result.More += len(matches.Files) - 1
 				break
 			}
 		}
+	}
+	for _, match := range matches.Deleted {
+		if settings.CardCount <= len(result.Deleted) {
+			break
+		}
+		if card, err := self.fileCard(ctx, args.AgentId, match.Path, match.Why, settings); err == nil {
+			card.Mail = match.Mail
+			result.Deleted = append(result.Deleted, card)
+		}
+	}
+	if 0 < len(result.Deleted) {
+		result.DeletedCount = matches.DeletedCount
 	}
 	return result, ctx.Err()
 }
@@ -230,7 +269,7 @@ func (self *fileOpenStore) keep() {
 // Record a save that got through without an answer. Where somebody else
 // wrote the same text, it is their version, and the person's is taken as it.
 func (self *fileOpenStore) settle(ctx context.Context, base, saved *fileEditorVersion) error {
-	if saved.writer != "" && saved.writer != fileWriterPerson {
+	if saved.writer != "" && saved.writer != fileWriterPerson || saved.change.by != "" && saved.change.by != FileChangedByYou {
 		return nil
 	}
 	told, err := self.sidecar.recordFileChange(ctx, self.sessionAgent(), base, saved)
@@ -273,6 +312,11 @@ type fileEditors struct {
 	waiters        map[*fileEditWaiter]struct{}
 	promptSequence uint64
 	promptSaves    []FilePromptSave
+	// What the person's typing goes over, and the record's writes, each as last read (file_change.go).
+	typed  *fileTypedNames
+	writes *fileWrites
+	// the person's Go apps by their tags
+	goApps map[Id]*goAppWriter
 	// The names of the agents a version's provenance named, by id (fileAgentName).
 	agentNames map[Id]string
 }
@@ -355,7 +399,7 @@ func fileDraftSelection(args FileOpenArgs, ids []Id) (Id, error) {
 // basis, so Save does not treat a newer file as the version it opened.
 func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEditorResult, error) {
 	identity := self.Identity()
-	if identity == nil || args.Path == "" || args.Query != "" || args.NamesOnly {
+	if identity == nil || args.Path == "" || args.Query != "" || args.NamesOnly || args.Typing {
 		return nil, errHarnessDesignNotAllowed
 	}
 	settings := DefaultFileEditorSettings()
@@ -383,6 +427,7 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 		// an image or an archive has a card alone
 		return nil, ErrFileEditorReadOnly
 	}
+	self.nameFileChange(ctx, revision)
 	result := session.result(HarnessFileOpened, revision, revision.data)
 	result.EditByteCount = settings.EditByteCount
 	if revision.viewOnly != "" {
@@ -420,6 +465,9 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 				waiting = false
 			}
 			session.resume(base, edit, waiting)
+			if base.token == revision.token {
+				base.writer, base.byAgent, base.change, base.named = revision.writer, revision.byAgent, revision.change, true
+			}
 			result = session.result("draft", base, edit)
 			result.DraftId = hex.EncodeToString(id[:])
 			result.EditByteCount = settings.EditByteCount

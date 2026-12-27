@@ -1,5 +1,5 @@
 // A checklist on the controlling terminal, shared by setup and removal.
-package main
+package cli
 
 import (
 	"context"

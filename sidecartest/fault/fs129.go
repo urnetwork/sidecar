@@ -28,7 +28,7 @@
 //	                                            STORAGE_REFUSED on Pro, for a read_only subject, for one the log does not
 //	                                            admit, and for a member's device once an Owner's stands, nothing signed;
 //	                                            an Owner's next device is named and the one before it is an indexer no
-//	                                            more; the twin designates a persistent daemon, which every reader names
+//	                                            more; the twin designates the desk itself, which every reader names
 //	                                            the store indexer. The network was Pro when the desk first read its tier,
 //	                                            so its store in use is the hosted one where its acts post: a Community
 //	                                            device's own island log is seeded by no track yet
@@ -1392,7 +1392,7 @@ func Fs129OnlineWithANetworkListener(_ *Net) *Schedule {
 }
 
 // The designation clause's world: sidecartest's Fs98World, the owner's desk a real Sidecar in a real daemon serving
-// storage.designate beside the devices methods, and the devices of the owner's member a designation may name: two
+// storage.designate beside the devices methods, and the owner's member's other devices, which a designation names: two
 // persistent daemons and a read_only one, beside another member's daemon. The network was Pro when the desk first read its tier, so its store in use
 // is the hosted one, where it posts, as the network turns Community (an island's own log is seeded by no track yet).
 type fs129DesignateWorld struct {
@@ -1422,6 +1422,7 @@ func (self *fs129DesignateWorld) setup() *Step {
 			admission := self.world.Admission()
 			owner := admission.Owner()
 			self.desk = self.world.AddHost("desk", owner.MemberId, owner, 0)
+			self.devices["desk"] = owner
 			for _, method := range sidecar.DaemonStorageDesignateMethods(self.desk.Daemon) {
 				if err := self.desk.Daemon.RegisterMethod(method); err != nil {
 					return err
@@ -1596,12 +1597,13 @@ func Fs129StoreDesignationsRefused(_ *Net) *Schedule {
 		Steps: []*Step{
 			world.setup(),
 			{Actor: "desk", Action: world.unconfirmed("server")},
-			{Actor: "desk", Action: world.refused("server", "Pro and Team keep the hosted store")},
+			{Actor: "desk", Action: world.refused("server", "a store indexer is for networks that keep their own storage")},
 			{Actor: "owner", Action: world.community},
 			{Actor: "desk", Action: world.refused("reader", "holds no store")},
 			{Actor: "desk", Action: world.refused(sidecar.NewId().String(), "no admitted, standing sidecar")},
-			{Actor: "desk", Action: world.lands("server")},
+			{Actor: "desk", Action: world.lands("desk")},
 			{Actor: "desk", Action: world.refused("member's server", "the store moves only to an Owner's own device")},
+			{Actor: "desk", Action: world.lands("server")},
 			{Actor: "desk", Action: world.lands("spare server")},
 			world.close(),
 		},
@@ -1620,7 +1622,7 @@ func Fs129StoreDesignationLands(_ *Net) *Schedule {
 		Steps: []*Step{
 			world.setup(),
 			{Actor: "owner", Action: world.community},
-			{Actor: "desk", Action: world.lands("server")},
+			{Actor: "desk", Action: world.lands("desk")},
 			world.close(),
 		},
 		Check: []Invariant{world.storeIndexerLanded()},

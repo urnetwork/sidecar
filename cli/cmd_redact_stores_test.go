@@ -1,6 +1,6 @@
 // The person is asked about each file an attached harness keeps itself, every time (DESIGN-COMPUTE §37.13; D-SCRUB-8):
 // what they read, what they are asked, and what alone reaches the daemon. Synthetic paths, and no harness's folder.
-package main
+package cli
 
 import (
 	"context"

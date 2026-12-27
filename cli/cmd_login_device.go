@@ -22,7 +22,7 @@
 // device endpoint is refused here, naming it. Nothing here prints the token, the device code or the command's answer:
 // the person reads the url, the user code, the consent code and errors, which carry statuses and codes, never a body.
 
-package main
+package cli
 
 import (
 	"context"
@@ -253,7 +253,8 @@ func urcliDeviceToken(ctx context.Context, env *urcliDeviceEnv, command *sidecar
 
 	env.sayNetwork()
 	fmt.Fprintf(env.out, "On a device with a browser, open:\n\n  %s\n\nand enter the code:\n\n  %s\n\n", authorization.VerificationUri, authorization.UserCode)
-	fmt.Fprintf(env.out, "Approve only if the page shows this code:\n\n  %s\n\n", consentCode)
+	fmt.Fprintf(env.out, "Or on another terminal of yours, where ur runs: ur approve login %s\n\n", authorization.UserCode)
+	fmt.Fprintf(env.out, "Approve only if it shows this code:\n\n  %s\n\n", consentCode)
 
 	interval := env.device.PollInterval
 	if answered := time.Duration(authorization.Interval) * time.Second; interval < answered {
@@ -360,42 +361,16 @@ func urcliDevicePoll(ctx context.Context, env *urcliDeviceEnv, metadata *urcliDe
 }
 
 // ur login --device's ur-cli: an auth key of at most 5 minutes for the daemon, minted under a token the device grant
-// got, and drop, which erases the token and its DPoP key. A Team's invite is accepted on the approval page of PKCE's
-// login alone (§7.5), so --invite is refused here.
-func urcliDeviceLogin(ctx context.Context, cli *urCli, invite string) (authKey string, drop func(), err error) {
-	if invite != "" {
-		return "", nil, errors.New("--invite is accepted in this computer's browser: run ur login --invite without --device")
-	}
+// got, and drop, which erases the token and its DPoP key. An invite's key is for its Team's network.
+func urcliDeviceLogin(ctx context.Context, cli *urCli, invite *urLoginInvite) (authKey string, drop func(), err error) {
 	env, err := newUrcliDeviceEnv(cli)
 	if err != nil {
 		return "", nil, err
 	}
 	env.network = cli.loginNetwork
-	command, err := urcliLoginCommand()
-	if err != nil {
-		return "", nil, err
-	}
-	grant, err := urcliDeviceToken(ctx, env, command)
-	if err != nil {
-		return "", nil, err
-	}
-	drop = grant.erase
-	body, err := urcliRunCommand(ctx, env.urcliEnv, grant)
-	if err != nil {
-		return "", drop, err
-	}
-	result := &urcliAuthKeyResult{}
-	if err := json.Unmarshal(body, result); err != nil {
-		return "", drop, errors.New("ur-cli: the auth key answer does not parse")
-	}
-	if result.Error != nil {
-		// the model's refusal, which names a rule and never a key
-		return "", drop, fmt.Errorf("ur-cli: the auth key was refused: %s", result.Error.Message)
-	}
-	if _, err := sidecar.ParseAuthKey(result.AuthKey, nil); err != nil {
-		return "", drop, errors.New("ur-cli: the answer holds no auth key")
-	}
-	return result.AuthKey, drop, nil
+	return urcliLoginKey(ctx, env.urcliEnv, invite, func(command *sidecar.AdminCommand) (*urcliAdminGrant, error) {
+		return urcliDeviceToken(ctx, env, command)
+	})
 }
 
 func init() {

@@ -1,6 +1,6 @@
 // ur threads (§36.11, §36.12, §36.13). A successful preview grants nothing. All answers and
 // confirmation come from the controlling terminal, never from argv, stdin or the displayed words.
-package main
+package cli
 
 import (
 	"context"
@@ -20,10 +20,13 @@ const urThreadsUsage = `  ur threads [--network=<net>]
   ur threads drop <id> [--not-a-question] [--network=<net>]
   ur threads restore <id> [--network=<net>]
   ur threads (add | remove) <dir> [--network=<net>]
-  ur threads folders [--network=<net>]`
+  ur threads folders [--network=<net>]
+  ur threads unsaved [--network=<net>]
+  ur threads unsaved push <id> [--repo=<dir>] [--network=<net>]
+  ur threads unsaved delete <id> [--network=<net>]`
 
 func init() {
-	registerUrCommand(&urCommand{name: "threads", usage: urThreadsUsage, summary: "review open questions and work, finish, drop or restore them", run: runUrThreads})
+	registerUrCommand(&urCommand{name: "threads", usage: urThreadsUsage, summary: "review open questions and work, finish, drop or restore them, and what isn't saved yet", run: runUrThreads})
 }
 
 // Keep every untrusted label on a single line. The daemon supplies distinct group ids and counts.
@@ -31,9 +34,9 @@ func urThreadText(text string) string {
 	return strings.Join(strings.Fields(sidecar.HarnessSanitize(text)), " ")
 }
 
-func urThreadsLines(review *sidecar.ThreadReview) []string {
-	lines := []string{}
-	if review.Questions+review.Work+review.Problems == 0 {
+func urThreadsLines(review *sidecar.ThreadReview, left urLeftHere) []string {
+	lines := left.lines()
+	if left.none() && review.Questions+review.Work+review.Problems == 0 {
 		lines = append(lines, "Nothing left behind")
 	}
 	for _, group := range review.Groups {
@@ -66,11 +69,48 @@ func urThreadsLines(review *sidecar.ThreadReview) []string {
 	return lines
 }
 
+// The weekly summary's one line (§36.15): what changed since the last one and is still open, "" for none.
+func urThreadsWeeklyLine(review *sidecar.ThreadReview) string {
+	if review.Digest == nil {
+		return ""
+	}
+	open := map[string]bool{}
+	for _, group := range review.Groups {
+		for _, row := range group.Rows {
+			open[row.Id] = row.ClosedMillis == 0
+		}
+	}
+	count := func(ids []string) int {
+		counted := 0
+		for _, id := range ids {
+			if open[id] {
+				counted += 1
+			}
+		}
+		return counted
+	}
+	parts := []string{}
+	if fresh := count(review.Digest.New); 0 < fresh {
+		parts = append(parts, fmt.Sprintf("%d new", fresh))
+	}
+	if amber := count(review.Digest.Amber); 0 < amber {
+		parts = append(parts, fmt.Sprintf("%d waiting for over a week", amber))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "Since the last weekly summary: " + strings.Join(parts, ", ")
+}
+
 func runUrThreads(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network, _ := options.String("--network")
 	args := &sidecar.ThreadDaemonParams{Network: network}
 	on := func(key string) bool { enabled, _ := options.Bool(key); return enabled }
 	switch {
+	case on("unsaved"):
+		id, _ := options.String("<id>")
+		directory, _ := options.String("--repo")
+		return runUrThreadsUnsaved(ctx, cli, network, on("push"), on("delete"), id, directory)
 	case on("add") || on("remove"):
 		directory, _ := options.String("<dir>")
 		if directory == "" {
@@ -121,8 +161,17 @@ func runUrThreads(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err := cli.callDaemon(ctx, sidecar.ThreadDaemonList, args, false, review); err != nil {
 		return err
 	}
-	for _, line := range urThreadsLines(review) {
+	if line := urThreadsWeeklyLine(review); line != "" {
 		cli.printf("%s\n", line)
+	}
+	for _, line := range urThreadsLines(review, urLeftHereOf(ctx, cli, network)) {
+		cli.printf("%s\n", line)
+	}
+	// a person saw it: a script leaves the notice to them
+	if review.Digest != nil && cli.stdoutIsTerminal != nil && cli.stdoutIsTerminal() {
+		// one that an app settled meanwhile is no failure, and one that stays is said again
+		args.Notice = review.Digest.Id
+		cli.callDaemon(ctx, sidecar.ThreadDaemonAck, args, false, nil)
 	}
 	return nil
 }

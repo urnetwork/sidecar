@@ -229,6 +229,28 @@ func TestTlsSuiteCommunityCountsAPagesOwnEntries(t *testing.T) {
 	}
 }
 
+// The answer names the plan's limit beside the entry that it denied, and nothing beside one denied for another reason or
+// taken.
+func TestTlsSuiteCommunityNamesTheLimitThatDenied(t *testing.T) {
+	world := newTlsCommunityWorld(t)
+	world.setFacts(func(facts *socketsservice.TlsListenFacts) {
+		facts.TlsEndpointsRefusal = &sidecar.QuotaRefusal{LimitKey: "tls_endpoints", Limit: 1, Upgrade: true}
+	})
+	client := world.newCertifiedClient()
+	_, result := world.register(client, 1,
+		world.tlsRegistration(client, "tls/443/blog", time.Hour),
+		world.tlsRegistration(client, "tls/443/shop", time.Hour),
+		world.tlsRegistration(client, "tls/443/wiki", 0),
+	)
+	if len(result.QuotaRefusals) != 3 || result.QuotaRefusals[0] != nil || result.QuotaRefusals[2] != nil ||
+		result.QuotaRefusals[1] == nil || *result.QuotaRefusals[1] != (sidecar.QuotaRefusal{LimitKey: "tls_endpoints", Limit: 1, Used: 1, Upgrade: true}) {
+		t.Fatalf("statuses %s, limits %+v", result.Statuses, result.QuotaRefusals)
+	}
+	if _, result := world.register(client, 2, world.tlsRegistration(client, "tls/443/blog", time.Hour)); result.QuotaRefusals != nil {
+		t.Fatalf("a page that no limit refused names %+v", result.QuotaRefusals)
+	}
+}
+
 func TestTlsSuiteCommunityHoldsTheStatedExpiry(t *testing.T) {
 	world := newTlsCommunityWorld(t)
 	client := world.newCertifiedClient()

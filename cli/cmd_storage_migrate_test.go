@@ -6,7 +6,7 @@
 // native host relays the plain reads and refuses the acts. The root's handlers are tested in
 // daemon_storage_migrate_test.go.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -33,6 +33,10 @@ type testUrMigrations struct {
 	exports   []*sidecar.DaemonStorageExportReply
 	imported  *sidecar.DaemonStorageImportReply
 	status    *sidecar.DaemonStorageReply
+	// what looking for a move to URnetwork answers; with none the daemon is from before that move
+	team *sidecar.DaemonStorageLookForTeamReply
+	// the network's plan; with none the daemon can't say
+	plan string
 	// runs after each act is answered, under the lock
 	afterAct func(call *testUrStorageCall)
 }
@@ -55,7 +59,7 @@ func (self *testUrMigrations) methods() []*sidecar.DaemonMethod {
 		return &sidecar.DaemonMethod{Name: name, Confirm: confirm, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			recorded := &testUrStorageCall{method: name, confirmed: call.Confirmed, params: call.Params}
+			recorded := &testUrStorageCall{method: name, confirmed: call.Confirmed, params: append(json.RawMessage{}, call.Params...)}
 			self.calls = append(self.calls, recorded)
 			return answer(recorded), nil
 		}}
@@ -70,7 +74,14 @@ func (self *testUrMigrations) methods() []*sidecar.DaemonMethod {
 		}
 		return reply
 	}
-	return []*sidecar.DaemonMethod{
+	team := []*sidecar.DaemonMethod{}
+	if self.team != nil {
+		team = append(team, method(sidecar.DaemonMethodStorageLookForTeam, false, func(*testUrStorageCall) any { return self.team }))
+	}
+	if self.plan != "" {
+		team = append(team, method(sidecar.DaemonMethodComputeTiers, false, func(*testUrStorageCall) any { return &sidecar.ComputeTiers{NetworkPlan: self.plan} }))
+	}
+	return append(team,
 		method(sidecar.DaemonMethodStorageMigrations, false, func(*testUrStorageCall) any {
 			return &sidecar.DaemonStorageMigrationsReply{Migrations: testUrNext(&self.lists)}
 		}),
@@ -79,11 +90,15 @@ func (self *testUrMigrations) methods() []*sidecar.DaemonMethod {
 		method(sidecar.DaemonMethodStorageMigrate, true, act),
 		method(sidecar.DaemonMethodStoragePause, true, act),
 		method(sidecar.DaemonMethodStorageResume, true, act),
+		method(sidecar.DaemonMethodStorageGoOnWithout, true, act),
+		method(sidecar.DaemonMethodStorageApproveSecond, true, act),
+		method(sidecar.DaemonMethodStoragePauseSession, true, act),
+		method(sidecar.DaemonMethodStorageAnswerRemoved, true, act),
 		method(sidecar.DaemonMethodStorageStatus, false, func(*testUrStorageCall) any { return self.status }),
 		method(sidecar.DaemonMethodEvents, false, func(*testUrStorageCall) any {
 			return &sidecar.DaemonEventsReply{Events: []*sidecar.DaemonEvent{}, Cursor: "ring:1"}
 		}),
-	}
+	)
 }
 
 // The calls taken so far, in order.
@@ -98,7 +113,8 @@ func (self *testUrMigrations) actsTaken() []*testUrStorageCall {
 	acts := []*testUrStorageCall{}
 	for _, call := range self.taken() {
 		switch call.method {
-		case sidecar.DaemonMethodStorageMigrate, sidecar.DaemonMethodStoragePause, sidecar.DaemonMethodStorageResume, sidecar.DaemonMethodStorageImport:
+		case sidecar.DaemonMethodStorageMigrate, sidecar.DaemonMethodStoragePause, sidecar.DaemonMethodStorageResume, sidecar.DaemonMethodStorageImport,
+			sidecar.DaemonMethodStorageGoOnWithout, sidecar.DaemonMethodStorageApproveSecond, sidecar.DaemonMethodStoragePauseSession, sidecar.DaemonMethodStorageAnswerRemoved:
 			acts = append(acts, call)
 		}
 	}
@@ -712,7 +728,7 @@ func TestUrStorageMigrateExportPollsUntilDone(t *testing.T) {
 	}
 	if got, want := stdout.String(), "exporting: 0 objects, 0 B listed, 0 B written\n"+
 		"exporting: 3 objects, 3 MiB listed, 1 MiB written\n"+
-		"exported 3 objects, 3 MiB, into "+filepath.Join(dir, "urnetwork-export")+" (2 MiB written now, 1 MiB already there)\n"; got != want {
+		"exported 3 objects, 3 MiB, into "+filepath.Join(dir, "urnetwork-export")+" (2 MiB written now, 1 MiB already there)\n"+urStorageExportRestores+"\n"; got != want {
 		t.Errorf("stdout %q, want %q", got, want)
 	}
 	calls := migrations.taken()

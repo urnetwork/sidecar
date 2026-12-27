@@ -5,7 +5,7 @@
 // the push: a hook never fails open. The session id names a session and grants nothing, and git's environment holds
 // no credential.
 
-package main
+package cli
 
 import (
 	"bufio"

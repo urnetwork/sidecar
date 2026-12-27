@@ -308,27 +308,39 @@ func smtpAddressDomain(value string, settings *SmtpEdgeSettings) string {
 	return domain
 }
 
-// A Received field's from-clause address and its time: the first address literal in brackets before
-// the by clause (RFC 5321 §4.4's TCP-info), and the date after the last semicolon.
+// The address a Received field's from clause names: the first address literal in brackets (RFC 5321 §4.4's
+// TCP-info), or, with none, the last comment that is an address alone, as some receivers write it.
+func smtpReceivedAddress(fromClause string) (netip.Addr, bool) {
+	if _, rest, ok := strings.Cut(fromClause, "["); ok {
+		literal, _, ok := strings.Cut(rest, "]")
+		if !ok {
+			return netip.Addr{}, false
+		}
+		address, err := netip.ParseAddr(strings.TrimPrefix(strings.TrimPrefix(literal, "IPv6:"), "ipv6:"))
+		return address.Unmap(), err == nil
+	}
+	open := strings.LastIndexByte(fromClause, '(')
+	if open < 0 {
+		return netip.Addr{}, false
+	}
+	comment, _, ok := strings.Cut(fromClause[open+1:], ")")
+	if !ok {
+		return netip.Addr{}, false
+	}
+	address, err := netip.ParseAddr(strings.TrimSpace(comment))
+	return address.Unmap(), err == nil
+}
+
+// A Received field's from-clause address (smtpReceivedAddress) and its time, the date after the last semicolon.
 func smtpReceivedHop(value string) (netip.Addr, time.Time, bool) {
 	fromClause := value
-	// searched in an ASCII-lowered copy, which keeps every byte where it was: strings.ToLower rewrites
-	// invalid UTF-8, so an index into its result need not be an index into value
-	if by := strings.Index(smtpAsciiLower(value), " by "); 0 <= by {
+	// searched in an ASCII-lowered copy with a fold's tab as a space, which keeps every byte where it was:
+	// strings.ToLower rewrites invalid UTF-8, so an index into its result need not be an index into value
+	if by := strings.Index(strings.ReplaceAll(smtpAsciiLower(value), "\t", " "), " by "); 0 <= by {
 		fromClause = value[:by]
 	}
-	open := strings.IndexByte(fromClause, '[')
-	if open < 0 {
-		return netip.Addr{}, time.Time{}, false
-	}
-	close := strings.IndexByte(fromClause[open:], ']')
-	if close < 0 {
-		return netip.Addr{}, time.Time{}, false
-	}
-	literal := fromClause[open+1 : open+close]
-	literal = strings.TrimPrefix(strings.TrimPrefix(literal, "IPv6:"), "ipv6:")
-	address, err := netip.ParseAddr(literal)
-	if err != nil {
+	address, ok := smtpReceivedAddress(fromClause)
+	if !ok {
 		return netip.Addr{}, time.Time{}, false
 	}
 	var receivedTime time.Time
@@ -344,5 +356,5 @@ func smtpReceivedHop(value string) (netip.Addr, time.Time, bool) {
 			receivedTime = parsed
 		}
 	}
-	return address.Unmap(), receivedTime, true
+	return address, receivedTime, true
 }

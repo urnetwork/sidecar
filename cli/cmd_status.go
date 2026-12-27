@@ -8,7 +8,7 @@
 // (DESIGN-COMPUTE §45.10; cmd_update_status.go), and §18.9's host probes, the rung and any interception
 // (cmd_status_hosts.go).
 
-package main
+package cli
 
 import (
 	"context"
@@ -33,6 +33,10 @@ func init() {
 	urStatusSections = append(urStatusSections, printUrStatusPrefix)
 }
 
+// Why a device is not connected at its network's number of devices, and what helps, as status and login say it.
+const urDeviceLimitHeld = "this device isn't connected: your network has as many devices connected as its plan allows. " +
+	"Disconnect URnetwork on another device or change to a bigger plan. It stays signed in"
+
 func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	cli.statusNeedsDoctor = false
 	stats, _ := options.Bool("--stats")
@@ -50,6 +54,13 @@ func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if callErr == nil {
 		if reply.Version != "" && reply.Version != sidecar.Version {
 			cli.statusNeedsDoctor = true
+		}
+		networks := []string{}
+		for _, network := range reply.Networks {
+			networks = append(networks, network.NetworkId.String())
+		}
+		for i, kept := range urKeptCounts(ctx, cli, networks) {
+			reply.Networks[i].kept = &kept
 		}
 		printUrStatus(cli, reply)
 		for _, section := range urStatusSections {
@@ -83,7 +94,7 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 	out := cli.printed()
 	fmt.Fprintf(out, "instance:   %s\n", reply.Instance)
 	if reply.Version != "" {
-		fmt.Fprintf(out, "version:    %s\n", urUpdateReleaseName(reply.Version))
+		fmt.Fprintf(out, "version:    %s\n", urReleaseName(reply.Version))
 	}
 	if reply.NoSidecar != "" {
 		fmt.Fprintf(out, "sidecar:    none: %s\n", reply.NoSidecar)
@@ -101,7 +112,31 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 			state += " (" + network.Reason + ")"
 		}
 		fmt.Fprintf(out, "network:    %s  %s, generation %d\n", network.NetworkId, state, network.Generation)
+		switch {
+		case network.LostPassOpens:
+			fmt.Fprintln(out, "  keys:     this computer lost its keys: ur unlock opens it with the pass you had then, or ur keychain recover with your recovery code")
+		case network.Reason == string(sidecar.SidecarReasonKeystoreLost):
+			fmt.Fprintln(out, "  keys:     this computer lost its keys: ur keychain recover with your recovery code, or ur keychain start-over without it")
+		case 0 < len(network.KeptDevices):
+			fmt.Fprintln(out, "  keys:     this computer started over here: ur keychain start-over --undo takes it back until another device lets it in")
+		}
+		if network.DeviceLimitRetryMs != 0 {
+			fmt.Fprintf(out, "  devices:  %s, and tries again by itself at %s\n",
+				urDeviceLimitHeld, time.UnixMilli(network.DeviceLimitRetryMs).Format("15:04"))
+		}
+		if network.UpdateRequired {
+			fmt.Fprintf(out, "  version:  %s: %s\n", urNewerVersionNeeds, cli.newerVersionWay(reply))
+		}
 		printUrNetworkConfig(cli, &network)
+		printUrNetworkWitness(out, &network)
+		printUrNetworkStanding(out, &network)
+		printUrNoRecoveryCode(out, &network)
+		printUrNetworkRemovals(out, &network)
+		if network.kept != nil {
+			if line := network.kept.line(); line != "" {
+				fmt.Fprintf(out, "  unsaved:  %s\n", line)
+			}
+		}
 		printUrNetworkSecureUpdate(cli, &network)
 		printUrNetworkHeadCheck(cli, &network)
 		printUrNetworkRecordHolds(cli, &network)
@@ -124,19 +159,22 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 	}
 	if keyStore == string(osKeyStoreUnavailable) {
 		keyStore += " (which store holds the unlock key cannot be read: the daemon's log says why)"
-	} else if reply.KeyStoreRefusal != "" {
-		keyStore += " (" + urKeyStoreRefusalText(reply.KeyStoreRefusal) + ")"
 	}
 	fmt.Fprintf(out, "key store:  %s\n", keyStore)
+	if line := osKeyStoreWaitLine(osKeyStoreKind(reply.KeyStore), osKeyStoreWait(reply.KeyStoreWait), reply.PassOpens); line != "" {
+		fmt.Fprintf(out, "locked:     %s\n", line)
+	}
 	if reply.ClockSkew != nil {
 		// the clock named as the cause, in the apps' approved words (DESIGN-MCP.md §51.27)
 		for _, message := range sidecar.DeviceClockMessages(*reply.ClockSkew, runtime.GOOS) {
 			fmt.Fprintf(out, "clock:      %s\n", message)
 		}
 	}
+	for _, advice := range reply.CredentialStoreAdvice {
+		fmt.Fprintf(out, "warning:    %s\n", advice)
+	}
 	if 0 < len(reply.CredentialStores) {
-		fmt.Fprintf(out, "warning:    a URnetwork %s on this host holds a network credential; enrollment is refused until it is gone\n",
-			strings.Join(reply.CredentialStores, " and "))
+		fmt.Fprintf(out, "            Until then this computer can't be added to a network.\n")
 	}
 	if reply.Stats != nil {
 		printUrStats(cli, reply.Stats)
@@ -165,22 +203,12 @@ func printUrNetworkSecureUpdate(cli *urCli, network *urNetworkStatus) {
 	}
 }
 
-// What the comparison with the network's other devices found, under the network line (§6.4): when one last confirmed this
-// device's view, what it could not verify, the removals no other device holds yet, and why new content waits, each with
-// what ends it.
+// Why new content waits on the comparison with the network's other devices, under the network line (§6.4), each with what
+// ends it. What the comparison found beside is printUrNetworkWitness's and printUrNetworkRemovals's.
 func printUrNetworkHeadCheck(cli *urCli, network *urNetworkStatus) {
 	out := cli.stdout
 	at := func(ms int64) string {
 		return time.UnixMilli(ms).UTC().Format(time.RFC3339)
-	}
-	if network.WitnessedAtMs != 0 {
-		fmt.Fprintf(out, "  compared: another device confirmed what this one holds of the network at %s\n", at(network.WitnessedAtMs))
-	}
-	if 0 < network.UnverifiedCount {
-		fmt.Fprintf(out, "  compared: other devices name %d places in the network's log that this one cannot verify; it asks again\n", network.UnverifiedCount)
-	}
-	for _, position := range network.UnwitnessedRevocations {
-		fmt.Fprintf(out, "  removal:  the one at position %d stands; no other device has confirmed yet that it sees it, as the next one opened will\n", position)
 	}
 	for _, stop := range network.SealStops {
 		reason := "this device cannot check the network with its others"
@@ -210,6 +238,9 @@ func printUrNetworkConfig(cli *urCli, network *urNetworkStatus) {
 	switch {
 	case network.Config == "":
 		cli.printf("  config:   not followed, so nothing on the network is admitted\n")
+	case network.ConfigChecking != nil:
+		cli.printf("  config:   checking the network's log on this device: %d of %d entries; nothing on the network is admitted before\n",
+			network.ConfigChecking.Done, network.ConfigChecking.Total)
 	case network.ConfigHeldAt != 0:
 		cli.printf("  config:   held at position %d: the network turned on %s, which this ur does not know, so it signs and approves nothing here; run ur update\n",
 			network.ConfigHeldAt, network.ConfigLacks)

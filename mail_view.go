@@ -164,6 +164,12 @@ type mailViewMonth struct {
 	flags   *mailFlagMerger
 	// Passed over while building.
 	unreadable int
+	// The group repos that the references name and that this device couldn't read.
+	unreadGroupIds []Id
+	// What its messages say of files, and whom the person wrote to, where the view keeps them (mail_file_names.go);
+	// nil elsewhere.
+	files  map[Id]*mailFileRow
+	sentTo map[uint64]bool
 	// Why a segment or a reference was passed over that only the store's holder, away, can give; nil where none was.
 	away error
 }
@@ -204,6 +210,8 @@ func newMailViewSegment(source Id, month MailYearMonth, n uint32, content []byte
 // A mailbox's list. See the file header.
 type MailView struct {
 	args *MailViewArgs
+	// Set before its first read, for the search's join alone.
+	keepsFiles bool
 
 	stateLock sync.Mutex
 	// The months as the first page found them, newest first, nil until a list reads them.
@@ -314,6 +322,11 @@ func (self *MailView) List(ctx context.Context, args *MailListArgs) (*MailListPa
 					invalidate = true
 					continue
 				}
+				if gone, err := self.uncheckedGone(ctx, mask, entry.RepoId, key.id); err != nil {
+					return nil, err
+				} else if gone {
+					continue
+				}
 			}
 			page.Entries = append(page.Entries, entry)
 			if len(page.Entries) == limit && (position+1 < len(month.keys) || monthName != monthNames[len(monthNames)-1]) {
@@ -402,6 +415,11 @@ func (self *MailView) find(ctx context.Context, month MailYearMonth, id Id) (*ma
 			if mask != nil {
 				if _, erased := mask.erased(id); erased {
 					self.InvalidateMonth(month)
+					return nil, mailViewKey{}, ErrMailViewEntryAbsent
+				}
+				if gone, err := self.uncheckedGone(ctx, mask, viewMonth.sources[key.source], id); err != nil {
+					return nil, mailViewKey{}, err
+				} else if gone {
 					return nil, mailViewKey{}, ErrMailViewEntryAbsent
 				}
 			}
@@ -592,6 +610,9 @@ func (self *mailMonthsAhead) close() {
 // Reads a month: its i/ segments, its r/ references and their group repos' segments, then the f/ ops of each.
 func (self *MailView) buildMonth(ctx context.Context, month MailYearMonth) (*mailViewMonth, error) {
 	viewMonth := &mailViewMonth{month: month, keys: []mailViewKey{}, sources: []Id{self.args.MailboxId}}
+	if self.keepsFiles {
+		viewMonth.files, viewMonth.sentTo = map[Id]*mailFileRow{}, map[uint64]bool{}
+	}
 	// the mailbox's own entries
 	if err := self.readKeys(ctx, viewMonth, self.args.Mailbox, 0, nil); err != nil {
 		return nil, err
@@ -618,6 +639,7 @@ func (self *MailView) buildMonth(ctx context.Context, month MailYearMonth) (*mai
 			store, err := self.args.Groups(ctx, repoId)
 			if err != nil {
 				viewMonth.unreadable += 1
+				viewMonth.unreadGroupIds = append(viewMonth.unreadGroupIds, repoId)
 				continue
 			}
 			source := uint16(len(viewMonth.sources))
@@ -625,6 +647,7 @@ func (self *MailView) buildMonth(ctx context.Context, month MailYearMonth) (*mai
 			if err := self.readKeys(ctx, viewMonth, store, source, func(id Id) bool { return references[id] == repoId }); err != nil {
 				viewMonth.keys = viewMonth.keys[:keyCount]
 				viewMonth.unreadable += 1
+				viewMonth.unreadGroupIds = append(viewMonth.unreadGroupIds, repoId)
 				continue
 			}
 			viewMonth.sources = append(viewMonth.sources, repoId)
@@ -724,6 +747,9 @@ func (self *MailView) readKeys(ctx context.Context, viewMonth *mailViewMonth, st
 				time: timeMillis, id: id, segment: uint32(n), source: source, record: uint16(index),
 				spamScore: mailIndexRecordSpamScore(record),
 			})
+			if self.keepsFiles {
+				viewMonth.noteFiles(source, id, record)
+			}
 			return nil
 		})
 		if walkErr != nil {
@@ -972,16 +998,9 @@ func (self *MailView) segment(ctx context.Context, viewMonth *mailViewMonth, key
 // this device's cache keeps from an earlier read, the app's last run's among them, and is withheld where neither holds
 // every one the device has learned of.
 func (self *MailView) readErased(ctx context.Context, repoId Id) (*mailErasedView, error) {
-	store := self.args.Mailbox
-	if repoId != self.args.MailboxId {
-		if self.args.Groups == nil {
-			return nil, ErrMailViewEntryAbsent
-		}
-		var err error
-		store, err = self.args.Groups(ctx, repoId)
-		if err != nil {
-			return nil, err
-		}
+	store, err := self.sourceStore(ctx, repoId)
+	if err != nil {
+		return nil, err
 	}
 	reader, ok := store.(interface {
 		Erasures(context.Context, uint64) ([]*EvsErasure, error)
@@ -996,7 +1015,7 @@ func (self *MailView) readErased(ctx context.Context, repoId Id) (*mailErasedVie
 		self.erased[repoId] = mask
 	}
 	self.stateLock.Unlock()
-	_, err := mask.refresh(ctx, reader.Erasures)
+	_, err = mask.refresh(ctx, reader.Erasures)
 	if !errors.Is(err, ErrEvsHolderOffline) {
 		return mask, err
 	}
@@ -1023,6 +1042,57 @@ func (self *MailView) readErased(ctx context.Context, repoId Id) (*mailErasedVie
 		return mask, err
 	}
 	return mask, nil
+}
+
+// Whether a committed ERASE names a message: in the mailbox, or in a group's repo that its month, as this device reads it
+// now, refers to.
+func (self *MailView) Erased(ctx context.Context, month MailYearMonth, id Id) (bool, error) {
+	repoIds := []Id{self.args.MailboxId}
+	viewMonth, err := self.month(ctx, month)
+	if err != nil {
+		return false, err
+	}
+	for _, repoId := range viewMonth.sources {
+		if !slices.Contains(repoIds, repoId) {
+			repoIds = append(repoIds, repoId)
+		}
+	}
+	for _, repoId := range repoIds {
+		mask, err := self.readErased(ctx, repoId)
+		if err != nil {
+			return false, err
+		}
+		if mask != nil {
+			if _, erased := mask.erased(id); erased {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// The store of the repo a row's message is in.
+func (self *MailView) sourceStore(ctx context.Context, repoId Id) (mailStore, error) {
+	if repoId == self.args.MailboxId {
+		return self.args.Mailbox, nil
+	}
+	if self.args.Groups == nil {
+		return nil, ErrMailViewEntryAbsent
+	}
+	return self.args.Groups(ctx, repoId)
+}
+
+// Whether a row's message opens no more though nobody can vouch for the ERASE that names it: not shown, as after any
+// erasure. A search asks no store, so it may still find one, which then does not open.
+func (self *MailView) uncheckedGone(ctx context.Context, mask *mailErasedView, repoId Id, id Id) (bool, error) {
+	if _, named := mask.uncheckedMessage(id); !named {
+		return false, nil
+	}
+	store, err := self.sourceStore(ctx, repoId)
+	if err != nil {
+		return false, err
+	}
+	return mask.uncheckedGone(ctx, store, id)
 }
 
 // Checks only the previously synced erasure ref, for joins whose query must select no reads.

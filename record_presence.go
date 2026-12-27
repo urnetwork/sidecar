@@ -12,15 +12,17 @@
 //
 // protocol/bridge holds the checks that need no state, the rp id, flags, client data, origin table and signatures,
 // because the keyless device role verifies there; this file adds what a key's row gives: the algorithm from the KeyRow
-// and never from the message (§6.9's algorithm), so an ES256 assertion presented to an ecdsa-p256-sha256 key fails. No
+// and never from the message (§6.9's algorithm), so an ES256 assertion presented to an ecdsa-p256-sha256 key fails, and
+// a key registered as one kind never verifies as another. No
 // check here compares a signCount: a countersignature's never is (D-MCP-19), each statement carrying its own nonce
 // (§7.9's replay), and a registration's has no count before it.
 //
 // What a key's row cannot say stays with the caller: that the key is its signer's or approver's, registered through an
 // I-8 channel, not void and within its not_after at the verifying state (TEAM-M2-06's LiveKeys); which device's
 // identity key signed a presence decision, and that it may (record_spend.go); that a statement needs a
-// countersignature at all (§7.9's presence row); and that an ecdsa-p256-sha256 key was created with
-// kSecAccessControlUserPresence, a creation rule no verifier can see, which MCP-M3-09's prompts keep. Every key shows
+// countersignature at all (§7.9's presence row); and that an ecdsa-p256-sha256 key was created to ask for its person at
+// each use, by kSecAccessControlUserPresence in a Secure Enclave or by the Android Keystore's user authentication with
+// no time window, a creation rule no verifier can see, which MCP-M3-09's prompts and the apps keep. Every key shows
 // under one label, presence (owner decision 608).
 //
 // No key is created, derived or unwrapped here, since these checks take public keys only, so nothing calls
@@ -61,9 +63,9 @@ var (
 	ErrPresenceRegistration = errors.New("presence registration refused")
 )
 
-// §6.9's SignedKeyAlg for a presence key's row, which the row's alg fixes, never the message: webauthn-es256 or
-// ecdsa-p256-sha256. Refuses a row that is missing, of another purpose, revoked at the state it was read from, or of
-// any other algorithm. A row's not_after and void are the caller's, at the verifying state.
+// §6.9's SignedKeyAlg for a presence key's row, which the row's alg fixes, never the message: webauthn-es256,
+// webauthn-rs256 or ecdsa-p256-sha256. Refuses a row that is missing, of another purpose, revoked at the state it was
+// read from, or of any other algorithm. A row's not_after and void are the caller's, at the verifying state.
 func PresenceKeyAlg(key *bridge.KeyRow) (bridge.SignedKeyAlg, error) {
 	if key == nil {
 		return 0, fmt.Errorf("%w: no key row", ErrPresenceKey)
@@ -82,6 +84,8 @@ func presenceSignedKeyAlg(keyAlg bridge.KeyAlg) (bridge.SignedKeyAlg, error) {
 	switch keyAlg {
 	case bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256:
 		return bridge.SignedKeyAlgWebAuthnEs256, nil
+	case bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256:
+		return bridge.SignedKeyAlgWebAuthnRs256, nil
 	case bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256:
 		return bridge.SignedKeyAlgEcdsaP256, nil
 	}
@@ -132,21 +136,58 @@ func VerifyPresenceCountersignature(signed *bridge.Signed, purpose string, key *
 	return bridge.VerifyPresenceCountersign(signed, purpose, keyAlg, key.GetPublicKey())
 }
 
+// VerifyPresenceCountersignature for an act that a browser signs (Browsers, §7.9): the passkey must have been asked for by
+// ur.io's key origin itself, beside its own words of what is approved, so that no script on ur.io's page can borrow a touch
+// for an act that it words. A key that doesn't say where it was asked is none of a browser's.
+func VerifyBrowserPresenceCountersignature(signed *bridge.Signed, purpose string, key *bridge.KeyRow) error {
+	keyAlg, err := PresenceKeyAlg(key)
+	if err != nil {
+		return err
+	}
+	if signed != nil && !bytes.Equal(signed.GetWebauthn().GetKeyId(), key.GetKeyId()) {
+		return fmt.Errorf("%w: the countersignature names another key", bridge.ErrSignedEvidence)
+	}
+	return bridge.VerifyKeyOriginCountersign(signed, purpose, keyAlg, key.GetPublicKey())
+}
+
+// The check of a countersignature by a device that is a browser or isn't.
+func verifyPresenceCountersignatureOf(isBrowser bool, signed *bridge.Signed, purpose string, key *bridge.KeyRow) error {
+	if isBrowser {
+		return VerifyBrowserPresenceCountersignature(signed, purpose, key)
+	}
+	return VerifyPresenceCountersignature(signed, purpose, key)
+}
+
 // Checks a presence key's own signature over the KeyRegister that registers it (§16.6's register row; QD-086). register
 // is signed's body as ParseConfigStatement parsed it, and signed the statement as received, whose identity signature
 // and rule are the caller's (TEAM-M2-06).
 //
 // The proof is KeyRegister's fields 9 and 10, written last: the body is sliced at field 9's first byte, never
 // re-marshaled or emptied, and the new key's signature covers §6.9's signed bytes over what comes before, purpose
-// key-proof and type SIGNED_KEY_REGISTER. Field 9 holds a DER signature for both profiles; webauthn-es256 adds field 10,
-// its authenticator data and client data, whose challenge is those signed bytes' SHA-256, with UP and UV set and an
-// origin on the release table, checked by bridge.VerifySigned like any webauthn-es256 statement. ecdsa-p256-sha256 has
+// key-proof and type SIGNED_KEY_REGISTER. Field 9 holds the signature as the key's profile has it; the WebAuthn
+// profiles add field 10, their authenticator data and client data, whose challenge is those signed bytes' SHA-256, with
+// UP and UV set and an origin on the release table, checked by bridge.VerifySigned. ecdsa-p256-sha256 has
 // no field 10. Anything after the proof, a repeat of either field or field 10 first is refused.
 //
 // The key's algorithm and public key are register's, which must be what the sliced bytes give, so a register parsed
 // from other bytes is refused. A KeyRegister of purpose sshsig carries no proof and is refused here: its rule checks
 // that fields 9 and 10 are empty instead.
 func VerifyPresenceRegistration(register *protocol.KeyRegister, signed *bridge.Signed) error {
+	return verifyPresenceRegistration(register, signed, bridge.VerifySigned)
+}
+
+// VerifyPresenceRegistration for a key that a browser registers (Browsers, §7.9): a passkey whose own proof ur.io's key
+// origin asked for itself.
+func VerifyBrowserPresenceRegistration(register *protocol.KeyRegister, signed *bridge.Signed) error {
+	return verifyPresenceRegistration(register, signed, bridge.VerifyKeyOriginSigned)
+}
+
+// The two checks above, the proof's signature checked by verify.
+func verifyPresenceRegistration(
+	register *protocol.KeyRegister,
+	signed *bridge.Signed,
+	verify func(signed *bridge.Signed, purpose string, expectedType bridge.SignedType, keyAlg bridge.SignedKeyAlg, publicKey []byte) error,
+) error {
 	if register == nil || signed == nil {
 		return fmt.Errorf("%w: no KeyRegister", ErrPresenceRegistration)
 	}
@@ -186,9 +227,9 @@ func VerifyPresenceRegistration(register *protocol.KeyRegister, signed *bridge.S
 		if keyWebAuthn != nil {
 			return fmt.Errorf("%w: webauthn evidence beside an ecdsa-p256-sha256 key's proof", ErrPresenceRegistration)
 		}
-	case bridge.SignedKeyAlgWebAuthnEs256:
+	case bridge.SignedKeyAlgWebAuthnEs256, bridge.SignedKeyAlgWebAuthnRs256:
 		if keyWebAuthn == nil {
-			return fmt.Errorf("%w: a webauthn-es256 key's proof without its evidence", ErrPresenceRegistration)
+			return fmt.Errorf("%w: a WebAuthn key's proof without its evidence", ErrPresenceRegistration)
 		}
 		evidence := &bridge.WebAuthnEvidence{}
 		if err := proto.Unmarshal(keyWebAuthn, evidence); err != nil {
@@ -196,7 +237,7 @@ func VerifyPresenceRegistration(register *protocol.KeyRegister, signed *bridge.S
 		}
 		proofSigned.Webauthn = evidence
 	}
-	err = bridge.VerifySigned(
+	err = verify(
 		proofSigned,
 		PresenceKeyProofPurpose,
 		bridge.SignedType_SIGNED_KEY_REGISTER,
@@ -274,4 +315,24 @@ func presenceRegistrationProof(body []byte) (int, []byte, []byte, error) {
 		return 0, nil, nil, fmt.Errorf("%w: %d bytes after the proof", ErrPresenceRegistration, len(body)-offset)
 	}
 	return prefixSize, keySignature, keyWebAuthn, nil
+}
+
+// §16.6's profile names as the keys methods carry a key's algorithm.
+const (
+	DaemonPresenceAlgWebAuthnEs256   = "webauthn-es256"
+	DaemonPresenceAlgWebAuthnRs256   = "webauthn-rs256"
+	DaemonPresenceAlgEcdsaP256Sha256 = "ecdsa-p256-sha256"
+)
+
+// The key algorithm a keys call names.
+func daemonPresenceKeyAlg(name string) (bridge.KeyAlg, bool) {
+	switch name {
+	case DaemonPresenceAlgWebAuthnEs256:
+		return bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, true
+	case DaemonPresenceAlgWebAuthnRs256:
+		return bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256, true
+	case DaemonPresenceAlgEcdsaP256Sha256:
+		return bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256, true
+	}
+	return 0, false
 }

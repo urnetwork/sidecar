@@ -24,7 +24,11 @@ func newTestMailForwardDueWorld(t *testing.T) (*mailClientTestWorld, string, *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	return world, label, clock, world.client.ingestArgs(&mailComponentRun{ctx: t.Context()}, binding)
+	mailboxId, err := world.client.mailboxId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return world, label, clock, world.client.ingestArgs(&mailComponentRun{ctx: t.Context()}, binding, mailboxId)
 }
 
 // The messages the client keeps due.

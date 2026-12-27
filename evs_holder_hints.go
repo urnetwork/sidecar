@@ -13,7 +13,6 @@ package sidecar
 import (
 	"context"
 	"sync"
-	"time"
 )
 
 // The hints stream of the store the client reaches now: nil for the hosted store, whose hints are api's, and for a
@@ -75,29 +74,7 @@ func (self *EvsClient) runHolderHints(ctx context.Context, subprotocol *Subproto
 // comparison and is asked for at once too: its next try can be SubscribeResyncInterval away, after a final refusal of the
 // store that the device left for this one, and in a repo that a followed move has yet to bring up that ask is what leases
 // it at the holder (storage_follow.go's hints row). It never blocks.
-func (self *EvsClient) holderHintsOpened() {
-	subscriber := self.subscriber
-	owed := func() bool {
-		subscriber.stateLock.Lock()
-		defer subscriber.stateLock.Unlock()
-		if len(subscriber.subscriptions) == 0 {
-			return false
-		}
-		now := self.clock.Now()
-		for _, state := range subscriber.subscriptions {
-			if state.leasedAt.IsZero() {
-				state.leaseDueAt = time.Time{}
-			}
-		}
-		if subscriber.resetResyncAt.IsZero() || now.Before(subscriber.resetResyncAt) {
-			subscriber.resetResyncAt = now
-		}
-		return true
-	}()
-	if owed {
-		subscriber.wakeRounds()
-	}
-}
+func (self *EvsClient) holderHintsOpened() { self.renewLeases() }
 
 // A page replica's store hints stream, kept on each client generation until its replica's follower ends.
 type pageStoreHints struct {

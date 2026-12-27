@@ -43,12 +43,11 @@ func callDaemonStorage(t *testing.T, method *DaemonMethod, sidecar *Sidecar, par
 func TestDaemonStorageMethodsAreRegisteredPlainAndConfirm(t *testing.T) {
 	methods := daemonStorageMethodsByName(newDispatchTestDaemon(t))
 	for name, confirm := range map[string]bool{
-		DaemonMethodStorageStatus: false,
-		DaemonMethodStorageCache:  false,
-		DaemonMethodStorageKeep:   false,
-		DaemonMethodStorageCap:    true,
-
-		DaemonMethodStorageFormat2: true,
+		DaemonMethodStorageStatus:      false,
+		DaemonMethodStorageCache:       false,
+		DaemonMethodStorageKeepOffline: false,
+		DaemonMethodStorageCap:         true,
+		DaemonMethodStorageFormat2:     true,
 	} {
 		method := methods[name]
 		if method == nil || method.Confirm != confirm || !method.Network {
@@ -140,6 +139,9 @@ func TestDaemonStorageStatusCacheAndCap(t *testing.T) {
 	}
 	if reply.Storage == nil || reply.Storage.Mode != "island" || !reply.Storage.HolderThis || reply.Storage.HolderId == nil || *reply.Storage.HolderId != thisId {
 		t.Fatalf("status %+v", reply.Storage)
+	}
+	if reply.NotOpen != "" {
+		t.Fatalf("a store whose opening nobody tried is not open: %q", reply.NotOpen)
 	}
 
 	// storage.cache at once, with no confirmation

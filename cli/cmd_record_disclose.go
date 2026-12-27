@@ -15,7 +15,7 @@
 // values pin one generation, Ed25519 and ML-DSA-44 in either order. A note must verify under one complete pair.
 // The command exits 0 when every check passed, 1 when one failed, and 2 when the file cannot be read.
 
-package main
+package cli
 
 import (
 	"context"
@@ -244,7 +244,7 @@ func urRecordDiscloseMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 }
 
-// An error that ends ur with a code of its own.
+// An error that ends ur with a code of its own. With no err there is nothing left to say, and ur prints nothing.
 type urExitError struct {
 	code int
 	err  error
@@ -252,6 +252,9 @@ type urExitError struct {
 
 // The error's own text.
 func (self *urExitError) Error() string {
+	if self.err == nil {
+		return fmt.Sprintf("exit %d", self.code)
+	}
 	return self.err.Error()
 }
 

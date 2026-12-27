@@ -24,10 +24,11 @@ type enclaveIndexerHost struct {
 
 	stateLock  sync.Mutex
 	attachment *SidecarEnv
-	mailUp     func() bool
-	searchUp   func() bool
-	stopped    bool
-	workers    sync.WaitGroup
+	// whether it may listen and the mail edge has it, and whether the edge gives it streams now
+	mailUp   func() (up bool, receiving bool)
+	searchUp func() bool
+	stopped  bool
+	workers  sync.WaitGroup
 }
 
 // Derives the role from the boot and this Sidecar's own verified state.
@@ -95,18 +96,20 @@ func (self *enclaveIndexerHost) admission() (*ConfigState, error) {
 	return state, nil
 }
 
-// The same limits determine which store actually serves. A Community island
-// and an unstarted network store cannot supply this service.
+// The same limits determine which store actually serves: the hosted one on a
+// compute plan and Team, and this guest's own where the network keeps its
+// storage itself, Community's or Pro's without a compute plan. An island and
+// an unstarted network store cannot supply this service.
 func (self *enclaveIndexerHost) storageReady(state *ConfigState) bool {
 	limits, ok := self.running.StorageLimits()
 	if !ok {
 		return false
 	}
 	mode, holder, _ := self.running.knownStorageModeAndHolder()
-	switch limits.Tier {
-	case "pro", "team":
+	switch local, known := storageLimitsStoreLocal(limits); {
+	case known && !local:
 		return mode == StorageModeHosted
-	case storageTierCommunity:
+	case known:
 		id := self.identity.SidecarId
 		if mode != StorageModeNetwork || holder == nil || *holder != id || state.teamNetwork() ||
 			state.SidecarRow(id).GetCapabilities()&configCapabilityPersistentDisk == 0 {
@@ -203,18 +206,21 @@ func (self *enclaveIndexerHost) Close() {
 }
 
 // Evidence never opens a service or asks a remote API.
-func (self *enclaveIndexerHost) health() (bool, bool) {
+func (self *enclaveIndexerHost) health() EnclaveReadiness {
 	self.stateLock.Lock()
 	env, mail, search := self.attachment, self.mailUp, self.searchUp
 	self.stateLock.Unlock()
 	if env == nil || env.Ctx.Err() != nil || !self.live() {
-		return false, false
+		return EnclaveReadiness{}
 	}
-	mailReady, searchReady := mail != nil && mail(), search != nil && search()
+	health := EnclaveReadiness{SearchUp: search != nil && search()}
+	if mail != nil {
+		health.MailReceiverUp, health.MailReceiving = mail()
+	}
 	if env.Ctx.Err() != nil || !self.live() {
-		return false, false
+		return EnclaveReadiness{}
 	}
-	return mailReady, searchReady
+	return health
 }
 
 // No offline or island fallback when a dependency goes away.

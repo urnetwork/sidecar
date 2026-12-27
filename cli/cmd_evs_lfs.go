@@ -9,7 +9,7 @@
 // a version every device reads as the default, 30 days, alarming. A window under 7 days is refused before anything is
 // sent, since the tip check's 5-day freshness rests on it.
 
-package main
+package cli
 
 import (
 	"context"

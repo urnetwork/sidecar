@@ -32,7 +32,7 @@ func TestMailMergeCarriesWhatWaitsToBeSent(t *testing.T) {
 
 	merge := &MailMergeArgs{
 		Source:      &mailMergeTestSource{mailTestStore: source.store, repo: source.repo},
-		Destination: &mailMergeTestDestination{world: destination, merger: NewId()},
+		Destination: &mailMergeTestDestination{world: destination, merger: NewId(), senders: map[Id]bool{signer.sidecarId: true}},
 	}
 	result, err := MailMerge(ctx, merge)
 	if err != nil || result.Written != 2 {

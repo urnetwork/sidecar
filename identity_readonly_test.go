@@ -65,7 +65,8 @@ func testReadOnlySigns(t *testing.T, sidecarId Id) []testReadOnlySign {
 		{name: "a receipt deposit", signedType: bridge.SignedType_SIGNED_EVS_PUSH, body: testReadOnlyBody(t, &protocol.EvsPush{
 			RefKind: uint32(protocol.EvsRefKind_EVS_REF_DEPOSIT), OwnerSidecarId: sidecarId.Bytes(), SignerSidecarId: sidecarId.Bytes()}), allowed: true},
 		{name: "another's revocation", signedType: bridge.SignedType_SIGNED_SIDECAR_REVOKE, body: testReadOnlyBody(t, &bridge.SidecarRevoke{SidecarId: other.Bytes()}), allowed: false},
-		{name: "an admission", signedType: bridge.SignedType_SIGNED_SIDECAR_ADMIT, body: testReadOnlyBody(t, &protocol.SidecarAdmit{SidecarId: other.Bytes()}), allowed: false},
+		// for a while, since a member's own first device needs its invite's proof (identity_first_device.go)
+		{name: "an admission", signedType: bridge.SignedType_SIGNED_SIDECAR_ADMIT, body: testReadOnlyBody(t, &protocol.SidecarAdmit{SidecarId: other.Bytes(), Ephemeral: true}), allowed: false},
 		{name: "an OwnerConfirm", signedType: bridge.SignedType_SIGNED_OWNER_CONFIRM, body: testReadOnlyBody(t, &protocol.OwnerConfirm{SidecarId: other.Bytes()}), allowed: false},
 		{name: "an EvsShare", signedType: bridge.SignedType_SIGNED_EVS_SHARE, body: []byte("share"), allowed: false},
 		{name: "a KeyRegister", signedType: bridge.SignedType_SIGNED_KEY_REGISTER, body: []byte("key"), allowed: false},

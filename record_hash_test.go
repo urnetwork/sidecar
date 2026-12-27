@@ -475,8 +475,11 @@ func testRecordDecisionBody(request *StoredApprovalRequest, channel protocol.App
 		AuthPin:            &bridge.AuthPin{Version: 412, Chain: bytes.Repeat([]byte{0x12}, 32)},
 		Version:            1,
 	}
-	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS {
+	switch channel {
+	case protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS:
 		decision.EvidenceSha256 = bytes.Repeat([]byte{0x13}, 32)
+	case ApprovalChannelUnlock:
+		decision.Version = approvalDecisionVersionUnlock
 	}
 	return decision
 }
@@ -636,20 +639,27 @@ func TestRecordHashesRefuseWhatTheirFormulasCannotHold(t *testing.T) {
 
 // What an approver and a spender refuse in a request: an unknown version or field, a risk SidecarRisk does not name,
 // no expiry, a payload_sha256 or action_id that is not its action's, and an action ParseStoredCanonicalAction refuses.
-// Version 3 is known from QD-2011, so 4 stands for a version this build does not know; its uses rules are
-// TestParseStoredApprovalRequestHoldsUsesToItsVersion's.
+// Version 3 is known from QD-2011 and version 4 names an earlier act, so 5 stands for one this build does not know; the
+// uses rules are TestParseStoredApprovalRequestHoldsUsesToItsVersion's.
 func TestParseStoredApprovalRequestRefuses(t *testing.T) {
 	storedAction := testRecordStored(t, testRecordDnsAction())
 	cases := map[string]struct {
 		change func(request *protocol.ApprovalRequest)
 		err    error
 	}{
-		"version 4": {
+		"version 5": {
+			change: func(request *protocol.ApprovalRequest) {
+				request.Version = 5
+				request.Uses = 1
+			},
+			err: ErrApprovalVersionUnknown,
+		},
+		"version 4 without its earlier act": {
 			change: func(request *protocol.ApprovalRequest) {
 				request.Version = 4
 				request.Uses = 1
 			},
-			err: ErrApprovalVersionUnknown,
+			err: ErrRecordStoredInvalid,
 		},
 		"version 2 without its uses": {change: func(request *protocol.ApprovalRequest) { request.Version = 2 }, err: ErrRecordStoredInvalid},
 		"version 0":                  {change: func(request *protocol.ApprovalRequest) { request.Version = 0 }, err: ErrApprovalVersionUnknown},
@@ -702,6 +712,7 @@ func TestParseSignedApprovalDecisionRefuses(t *testing.T) {
 		protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE,
 		protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE,
 		protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS,
+		ApprovalChannelUnlock,
 	} {
 		decision := testRecordDecision(t, request, channel)
 		if !decision.Binds(request) {
@@ -724,8 +735,8 @@ func TestParseSignedApprovalDecisionRefuses(t *testing.T) {
 		change func(decision *protocol.ApprovalDecision)
 		err    error
 	}{
-		// Through version 4 is defined; 5 stands for a version this build does not know.
-		"version 5":            {change: func(decision *protocol.ApprovalDecision) { decision.Version = 5 }, err: ErrApprovalVersionUnknown},
+		// Through version 5 is defined; 6 stands for a version this build does not know.
+		"version 6":            {change: func(decision *protocol.ApprovalDecision) { decision.Version = 6 }, err: ErrApprovalVersionUnknown},
 		"version 2, no events": {change: func(decision *protocol.ApprovalDecision) { decision.Version = 2 }, err: ErrRecordStoredInvalid},
 		"verdict 0":            {change: func(decision *protocol.ApprovalDecision) { decision.Decision = 0 }, err: ErrRecordStoredInvalid},
 		"verdict 3":            {change: func(decision *protocol.ApprovalDecision) { decision.Decision = 3 }, err: ErrRecordStoredInvalid},

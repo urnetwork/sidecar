@@ -19,6 +19,13 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
 
+// The counts of searches that Parallel alone was asked, as they leave: the totals and its own.
+func testWebSearchParallelOutcomes(counts *protocol.SearchEngineOutcomes) *protocol.SearchOutcomes {
+	counts.Engine = sidecar.WebSearchEngineParallel
+	return &protocol.SearchOutcomes{Ok: counts.Ok, ProviderError: counts.ProviderError, Timeout: counts.Timeout, Refused: counts.Refused,
+		Engines: []*protocol.SearchEngineOutcomes{counts}}
+}
+
 // Outcomes ride the next authorization and leave the log; a device that searches no more sends them in the daily
 // report once its interval passes, and not before; what is kept is counts alone, and it survives a restart.
 func TestWebSearchOutcomeLogReported(t *testing.T) {
@@ -36,11 +43,11 @@ func TestWebSearchOutcomeLogReported(t *testing.T) {
 		t.Fatal(err)
 	}
 	received := world.broker.received(t)
-	if len(received) != 2 || !proto.Equal(received[1].Outcomes, &protocol.SearchOutcomes{ProviderError: 1}) {
+	if len(received) != 2 || !proto.Equal(received[1].Outcomes, testWebSearchParallelOutcomes(&protocol.SearchEngineOutcomes{ProviderError: 1})) {
 		t.Fatalf("the second authorization carried %v", received[1].Outcomes)
 	}
 	unreported, err := world.outcomes.Unreported()
-	if err != nil || !proto.Equal(unreported, &protocol.SearchOutcomes{Ok: 1}) {
+	if err != nil || !proto.Equal(unreported, testWebSearchParallelOutcomes(&protocol.SearchEngineOutcomes{Ok: 1})) {
 		t.Fatalf("unreported %v, %v", unreported, err)
 	}
 	// the file holds counts and a time, nothing of a search
@@ -57,7 +64,7 @@ func TestWebSearchOutcomeLogReported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kept, err := restarted.Unreported(); err != nil || !proto.Equal(kept, &protocol.SearchOutcomes{Ok: 1}) {
+	if kept, err := restarted.Unreported(); err != nil || !proto.Equal(kept, testWebSearchParallelOutcomes(&protocol.SearchEngineOutcomes{Ok: 1})) {
 		t.Fatalf("after a restart: %v, %v", kept, err)
 	}
 	world.outcomes = restarted
@@ -70,7 +77,7 @@ func TestWebSearchOutcomeLogReported(t *testing.T) {
 	if err := world.client.ReportOutcomes(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(world.broker.reports) != 1 || !proto.Equal(world.broker.reports[0], &protocol.SearchOutcomes{Ok: 1}) {
+	if len(world.broker.reports) != 1 || !proto.Equal(world.broker.reports[0], testWebSearchParallelOutcomes(&protocol.SearchEngineOutcomes{Ok: 1})) {
 		t.Fatalf("the daily report %v", world.broker.reports)
 	}
 	if left, _ := restarted.Unreported(); left != nil {
@@ -97,7 +104,7 @@ func TestWebSearchOutcomeLogWaitsForNoReportOfAClockThatRanAhead(t *testing.T) {
 	}
 	count := func(outcomes *sidecar.WebSearchOutcomeLog) *protocol.SearchOutcomes {
 		t.Helper()
-		if err := outcomes.Add(sidecar.WebSearchOutcomeOk); err != nil {
+		if err := outcomes.Add(sidecar.WebSearchEngineParallel, sidecar.WebSearchOutcomeOk); err != nil {
 			t.Fatal(err)
 		}
 		due, err := outcomes.ReportDue()
@@ -115,7 +122,7 @@ func TestWebSearchOutcomeLogWaitsForNoReportOfAClockThatRanAhead(t *testing.T) {
 		t.Fatal(err)
 	}
 	right := open(world.clock)
-	if due = count(right); !proto.Equal(due, &protocol.SearchOutcomes{Ok: 1}) {
+	if due = count(right); !proto.Equal(due, &protocol.SearchOutcomes{Ok: 1, Engines: []*protocol.SearchEngineOutcomes{{Engine: sidecar.WebSearchEngineParallel, Ok: 1}}}) {
 		t.Fatalf("once the clock was right the report was %v", due)
 	}
 	if err := right.Reported(due); err != nil {
@@ -130,26 +137,41 @@ func TestWebSearchOutcomeLogWaitsForNoReportOfAClockThatRanAhead(t *testing.T) {
 func TestWebSearchOutcomeLogClasses(t *testing.T) {
 	world := newTestWebSearchWorld(t, nil)
 	for _, class := range []string{sidecar.WebSearchOutcomeOk, sidecar.WebSearchOutcomeProviderError, sidecar.WebSearchOutcomeTimeout, sidecar.WebSearchOutcomeRefused, sidecar.WebSearchOutcomeRefused} {
-		if err := world.outcomes.Add(class); err != nil {
+		if err := world.outcomes.Add(sidecar.WebSearchEngineParallel, class); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := world.outcomes.Add("cancelled"); !errors.Is(err, sidecar.ErrWebSearchOutcomeClass) {
+	if err := world.outcomes.Add(sidecar.WebSearchEngineParallel, "cancelled"); !errors.Is(err, sidecar.ErrWebSearchOutcomeClass) {
 		t.Fatalf("an unknown class: %v", err)
 	}
+	if err := world.outcomes.Add("kagi", sidecar.WebSearchOutcomeOk); !errors.Is(err, sidecar.ErrWebSearchOutcomeClass) {
+		t.Fatalf("an unknown engine: %v", err)
+	}
+	for _, reason := range []string{sidecar.WebSearchPassedPayee, sidecar.WebSearchPassedClosed, sidecar.WebSearchPassedPayee} {
+		if err := world.outcomes.AddPassed(sidecar.WebSearchEngineBrave, reason); err != nil {
+			t.Fatal(err)
+		}
+	}
 	unreported, err := world.outcomes.Unreported()
-	if err != nil || !proto.Equal(unreported, &protocol.SearchOutcomes{Ok: 1, ProviderError: 1, Timeout: 1, Refused: 2}) {
+	if err != nil || !proto.Equal(unreported, &protocol.SearchOutcomes{Ok: 1, ProviderError: 1, Timeout: 1, Refused: 2, Engines: []*protocol.SearchEngineOutcomes{
+		{Engine: sidecar.WebSearchEngineBrave, PassedPayee: 2, PassedClosed: 1},
+		{Engine: sidecar.WebSearchEngineParallel, Ok: 1, ProviderError: 1, Timeout: 1, Refused: 2},
+	}}) {
 		t.Fatalf("counts %v, %v", unreported, err)
 	}
 	// a part reported: what came since stays
-	if err := world.outcomes.Reported(&protocol.SearchOutcomes{Ok: 1, Refused: 1}); err != nil {
+	if err := world.outcomes.Reported(&protocol.SearchOutcomes{Ok: 1, Refused: 1, Engines: []*protocol.SearchEngineOutcomes{
+		{Engine: sidecar.WebSearchEngineBrave, PassedPayee: 1, PassedClosed: 1}, {Engine: sidecar.WebSearchEngineParallel, Ok: 1, Refused: 1},
+	}}); err != nil {
 		t.Fatal(err)
 	}
-	if left, _ := world.outcomes.Unreported(); !proto.Equal(left, &protocol.SearchOutcomes{ProviderError: 1, Timeout: 1, Refused: 1}) {
+	if left, _ := world.outcomes.Unreported(); !proto.Equal(left, &protocol.SearchOutcomes{ProviderError: 1, Timeout: 1, Refused: 1, Engines: []*protocol.SearchEngineOutcomes{
+		{Engine: sidecar.WebSearchEngineBrave, PassedPayee: 1}, {Engine: sidecar.WebSearchEngineParallel, ProviderError: 1, Timeout: 1, Refused: 1},
+	}}) {
 		t.Fatalf("left %v", left)
 	}
 	world.store.FailWritesAfter(0)
-	if err := world.outcomes.Add(sidecar.WebSearchOutcomeOk); err == nil {
+	if err := world.outcomes.Add(sidecar.WebSearchEngineParallel, sidecar.WebSearchOutcomeOk); err == nil {
 		t.Fatal("a count whose write failed answered nil")
 	}
 }

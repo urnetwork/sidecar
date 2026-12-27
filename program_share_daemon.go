@@ -14,8 +14,8 @@
 //	program.unshare       {share} or {program, all}: the person's act; revokes one share, or every share of the program
 //	                      (ProgramUnshareResult)
 //
-// Each is refused to a caller with a harness process among its ancestors unless ur confirmed it on /dev/tty, as
-// program.* acts are (ErrProgramPersonAct, §29.6). The device answering is one that runs ur daemon, so the sheet names it
+// Each is refused to a caller with a harness process among its ancestors, as program.* acts are (program_daemon.go;
+// ErrProgramPersonAct, §29.6). The device answering is one that runs ur daemon, so the sheet names it
 // among the devices that will serve the share.
 
 package sidecar
@@ -30,6 +30,7 @@ const (
 	DaemonMethodProgramShareReview = "program.share.review"
 	DaemonMethodProgramShare       = "program.share"
 	DaemonMethodProgramUnshare     = "program.unshare"
+	DaemonMethodProgramShareNarrow = "program.share.narrow"
 )
 
 // program.share.review's params.
@@ -43,6 +44,8 @@ type DaemonProgramShareReviewParams struct {
 	Proposal  string   `json:"proposal,omitempty"`
 	Citations []string `json:"citations,omitempty"`
 	Binary    []string `json:"binary,omitempty"`
+	// Who may sign in to the graph and the file: team, the network's members, which none reads as, or anyone.
+	Audience string `json:"audience,omitempty"`
 	// What the sharer says of an import (§43.5).
 	Description string `json:"description,omitempty"`
 }
@@ -59,6 +62,12 @@ type DaemonProgramUnshareParams struct {
 	Share   string `json:"share,omitempty"`
 	Program string `json:"program,omitempty"`
 	All     bool   `json:"all,omitempty"`
+}
+
+// program.share.narrow's params: the share, which the network's members alone sign in to from then on.
+type DaemonProgramShareNarrowParams struct {
+	Network string `json:"network,omitempty"`
+	Share   string `json:"share"`
 }
 
 // What the share methods are built on outside ur daemon, as an app's tests build them: the shares a call's network
@@ -86,7 +95,7 @@ func ProgramShareDaemonMethods(daemon *Daemon) []*DaemonMethod {
 	}, programDaemonUnderHarness(daemon))
 }
 
-// program.share.review, program.share and program.unshare over args, as ur daemon serves them. Nil without Shares.
+// program.share.review, program.share, program.unshare and program.share.narrow over args, as ur daemon serves them. Nil without Shares.
 func NewDaemonProgramShareMethods(args *DaemonProgramShareArgs) []*DaemonMethod {
 	if args == nil || args.Shares == nil {
 		return nil
@@ -115,11 +124,13 @@ func programShareDaemonMethods(shares func(ctx context.Context, call *DaemonCall
 			if err := programPersonAct(ctx, call, source); err != nil {
 				return nil, err
 			}
+			ctx = withDaemonMemberTeamScope(ctx)
 			component, err := shares(ctx, call, params.Network)
 			if err != nil {
 				return nil, err
 			}
-			return component.Review(ctx, &ProgramShareArgs{ProgramId: id, Goal: params.Goal, History: params.History, Proposal: params.Proposal, Citations: params.Citations, Binary: params.Binary, Description: params.Description, daemon: true}, true)
+			return component.Review(ctx, &ProgramShareArgs{ProgramId: id, Goal: params.Goal, History: params.History, Proposal: params.Proposal, Citations: params.Citations, Binary: params.Binary,
+				Audience: params.Audience, Description: params.Description, daemon: true}, true)
 		}},
 		{Name: DaemonMethodProgramShare, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramShareParams
@@ -165,6 +176,23 @@ func programShareDaemonMethods(shares func(ctx context.Context, call *DaemonCall
 				return component.Unshare(ctx, params.Share, true)
 			}
 			return component.UnshareAll(ctx, programId, true)
+		}},
+		{Name: DaemonMethodProgramShareNarrow, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramShareNarrowParams
+			if err := programDaemonParams(call, DaemonMethodProgramShareNarrow, &params); err != nil {
+				return nil, err
+			}
+			if params.Share == "" {
+				return nil, fmt.Errorf("%w: program.share.narrow takes a share", ErrProgramInvalid)
+			}
+			if err := programPersonAct(ctx, call, source); err != nil {
+				return nil, err
+			}
+			component, err := shares(ctx, call, params.Network)
+			if err != nil {
+				return nil, err
+			}
+			return component.Narrow(ctx, params.Share, true)
 		}},
 	}
 }

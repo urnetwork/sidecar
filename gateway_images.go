@@ -8,6 +8,9 @@
 //	read      the image's own bytes say its format, whatever its data URL claims: PNG, JPEG and GIF through the
 //	          standard library, WebP through golang.org/x/image's decoder; its header's size is read first, and one
 //	          past ImageDecodePixelCount is refused unread, so a small file that declares a vast image takes nothing
+//	memory    the pixels alone don't say what decoding takes: a byte each for a palette, 16 for an interlaced PNG of 16
+//	          bits, up to 24 for a JPEG stored in passes. The most the decoder can hold is counted from the image's own
+//	          bytes (mail_sent_picture_memory.go), and one past ImageDecodeMaxByteCount is refused undecoded
 //	webp      at golang.org/x/image v0.45.0 or later, every repository's version since QD-1454: v0.44.0's decoder
 //	          allocated every prefix code group up to the highest a VP8L image named, of 2^16, about 170 MiB from a file
 //	          of a few bytes (GO-2026-6222), and v0.45.0's refuses one naming more than libwebp's 2600; a frame must
@@ -53,13 +56,15 @@ const (
 	gatewayDataUrlBase64 = ";base64"
 )
 
-// One image format the gateway reads: how its header and its pixels decode, and its media type.
+// One image format the gateway reads: how its header and its pixels decode, the most bytes its decoder holds for an
+// image of width by height, and its media type.
 type gatewayImageFormat struct {
-	name         string
-	mediaType    string
-	magic        func(data []byte) bool
-	decodeConfig func(data []byte) (image.Config, error)
-	decode       func(data []byte) (image.Image, error)
+	name            string
+	mediaType       string
+	magic           func(data []byte) bool
+	decodeConfig    func(data []byte) (image.Config, error)
+	decodeByteCount func(data []byte, model color.Model, width int64, height int64) int64
+	decode          func(data []byte) (image.Image, error)
 }
 
 // The formats, read by their own magic bytes rather than image's registry, so what the gateway takes does not depend
@@ -72,7 +77,8 @@ var gatewayImageFormats = []*gatewayImageFormat{
 		decodeConfig: func(data []byte) (image.Config, error) {
 			return png.DecodeConfig(bytes.NewReader(data))
 		},
-		decode: func(data []byte) (image.Image, error) { return png.Decode(bytes.NewReader(data)) },
+		decodeByteCount: mailSentPngByteCount,
+		decode:          func(data []byte) (image.Image, error) { return png.Decode(bytes.NewReader(data)) },
 	},
 	{
 		name:      gatewayImageFormatJpeg,
@@ -80,6 +86,9 @@ var gatewayImageFormats = []*gatewayImageFormat{
 		magic:     func(data []byte) bool { return bytes.HasPrefix(data, []byte("\xff\xd8\xff")) },
 		decodeConfig: func(data []byte) (image.Config, error) {
 			return jpeg.DecodeConfig(bytes.NewReader(data))
+		},
+		decodeByteCount: func(data []byte, model color.Model, width int64, height int64) int64 {
+			return mailSentJpegNoteOf(data).decodeByteCount(width, height)
 		},
 		decode: func(data []byte) (image.Image, error) { return jpeg.Decode(bytes.NewReader(data)) },
 	},
@@ -91,6 +100,9 @@ var gatewayImageFormats = []*gatewayImageFormat{
 		},
 		decodeConfig: func(data []byte) (image.Config, error) {
 			return gif.DecodeConfig(bytes.NewReader(data))
+		},
+		decodeByteCount: func(data []byte, model color.Model, width int64, height int64) int64 {
+			return mailSentGifByteCount(width, height)
 		},
 		// an animation's first frame, as the APIs read one
 		decode: func(data []byte) (image.Image, error) { return gif.Decode(bytes.NewReader(data)) },
@@ -104,6 +116,10 @@ var gatewayImageFormats = []*gatewayImageFormat{
 		// the canvas when a VP8X chunk leads, which the decoder holds every frame to (see the file header's webp row)
 		decodeConfig: func(data []byte) (image.Config, error) {
 			return webp.DecodeConfig(bytes.NewReader(data))
+		},
+		decodeByteCount: func(data []byte, model color.Model, width int64, height int64) int64 {
+			byteCount, _ := mailSentWebpByteCount(data, width, height)
+			return byteCount
 		},
 		decode: func(data []byte) (image.Image, error) { return webp.Decode(bytes.NewReader(data)) },
 	},
@@ -254,6 +270,11 @@ func gatewayReencodeImage(settings *GatewaySettings, data []byte) (string, []byt
 	if settings.ImageDecodePixelCount <= 0 || uint64(settings.ImageDecodePixelCount) < uint64(config.Width)*uint64(config.Height) {
 		return "", nil, gatewayInvalidRequest(GatewayErrorCodeInvalidImage, "",
 			"a %dx%d image, past the %d pixels the gateway reads", config.Width, config.Height, settings.ImageDecodePixelCount)
+	}
+	// the pixels are bounded, so the count can't overflow
+	if decodeByteCount := format.decodeByteCount(data, config.ColorModel, int64(config.Width), int64(config.Height)); settings.ImageDecodeMaxByteCount < decodeByteCount {
+		return "", nil, gatewayInvalidRequest(GatewayErrorCodeInvalidImage, "",
+			"a %dx%d %s image that can take %d bytes of memory to read, past the %d the gateway gives one", config.Width, config.Height, format.name, decodeByteCount, settings.ImageDecodeMaxByteCount)
 	}
 	source, err := format.decode(data)
 	if err != nil {

@@ -114,10 +114,10 @@ func TestCloudReleaseMeasurementInBoth(t *testing.T) {
 	}), errCloudReleaseUnlisted, "")
 	want("a release that does not verify", admit(func(args *CloudEnclaveEvidenceArgs) {
 		files := *args.Release
-		files.MldsaSignature = nil
+		files.Signatures = nil
 		args.Release = &files
 	}), ErrCloudReleaseRefused, "")
-	want("another release's version", admit(func(args *CloudEnclaveEvidenceArgs) { args.ReleaseVersion = "2026.12.17-1" }), errCloudReleaseManifest, "")
+	want("another release's version", admit(func(args *CloudEnclaveEvidenceArgs) { args.ReleaseVersion = "2026.12.17-1" }), errCloudReleaseSignature, "")
 	want("collateral through the broker's cache", admit(func(args *CloudEnclaveEvidenceArgs) { args.Collateral = world.client }), errCloudReleaseCollateral, "")
 	want("a TDX quote on AWS", admit(func(args *CloudEnclaveEvidenceArgs) { args.Cpu = ComputePolicyCpuTdx }), ErrAttestTeeUnverified, AttestTeeCheckPolicy)
 	want("a cloud the wizard does not know", admit(func(args *CloudEnclaveEvidenceArgs) { args.Cloud = "azure" }), ErrAttestTeeUnverified, AttestTeeCheckPolicy)
@@ -178,6 +178,31 @@ func TestCloudReleaseRefusesGoogleUntilImageMeasurementsShip(t *testing.T) {
 	if verified != nil || !errors.Is(err, errCloudReleaseUnlisted) {
 		t.Fatalf("a Google incarnation: %+v, %v", verified, err)
 	}
+
+	// a release that lists the image's registers admits it, labeled A1 as the policy's line is, only by those very
+	// registers; no release of ours carries them yet
+	world.profile.PayloadRootSha256 = strings.Repeat("7", 64)
+	for _, listed := range []struct {
+		label    string
+		rtmr2    string
+		admitted bool
+	}{
+		{label: "the registers", rtmr2: hex.EncodeToString(world.body.rtmrs[2][:]), admitted: true},
+		{label: "another image's RTMR2", rtmr2: strings.Repeat("66", 48)},
+	} {
+		listing, measured := newTestCloudRelease(t, testCloudReleaseManifestText(strings.Repeat("55", 48))), *world.profile
+		measured.Rtmr2 = listed.rtmr2
+		listing.signWith(t, listing.files.Manifest, testCloudReleaseMeasurements(t, testCloudReleaseVersion, &measured, "c3-standard-4", 4))
+		args.Release, args.ReleaseKeys = listing.files, listing.keys
+		verified, err := VerifyCloudEnclaveEvidence(context.Background(), args)
+		switch {
+		case listed.admitted && (err != nil || verified.Label != ComputeLabelA1 || verified.Tdx == nil || verified.Endorsed == nil):
+			t.Fatalf("%s: %+v, %v", listed.label, verified, err)
+		case !listed.admitted && (verified != nil || !errors.Is(err, errCloudReleaseUnlisted)):
+			t.Fatalf("%s: %+v, %v", listed.label, verified, err)
+		}
+	}
+	args.Release, args.ReleaseKeys = release.files, release.keys
 
 	// the quote's own refusals come first: another bootstrap in RTMR3
 	other := sha256.Sum256([]byte("another bootstrap"))

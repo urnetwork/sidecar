@@ -1,7 +1,7 @@
 //go:build linux && ur_enclave
 
 // Measured boot's daemon composition. The incarnation keeps the same process, memory Sidecar and firewall.
-package main
+package cli
 
 import (
 	"context"
@@ -64,8 +64,8 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 	defer os.RemoveAll(runtime)
 
 	// Install the plan before following config. Both roles then refuse fetches before and after applying none.
-	egressTun := &urEnclaveEgressTun{networkId: networkId, running: running, forward: func(device string) error {
-		return sidecar.EnclaveEgressForwardTun(boot.Settings.Enclave.Egress, device)
+	egressTun := &urEnclaveEgressTun{networkId: networkId, running: running, forward: func(tunInterface string, direct bool) error {
+		return sidecar.EnclaveEgressForward(boot.Settings.Enclave.Egress, tunInterface, direct)
 	}}
 	egress, err := sidecar.NewEnclaveEgressPlan(&sidecar.EnclaveEgressPlanArgs{
 		Settings: boot.Settings.Enclave.Egress, Firewall: boot.Firewall, Log: boot.Settings.Log, Tun: egressTun,

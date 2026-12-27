@@ -386,6 +386,8 @@ func (self *EvsRepo) uploadSegments(ctx context.Context, sealed *EvsSealedWrite,
 	if len(pending) == 0 {
 		return nil
 	}
+	// a DROP's kept heads, which a full storage takes within a day's allowance (evs_drop_push.go's quota row)
+	dropsOwn := sealed.Plan != nil && sealed.Plan.drop != nil && sealed.Plan.drop.uploadsKeptHeadsAlone()
 	uploadCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	work := make(chan *EvsSealedSegment)
@@ -396,7 +398,7 @@ func (self *EvsRepo) uploadSegments(ctx context.Context, sealed *EvsSealedWrite,
 		go func() {
 			defer wait.Done()
 			for segment := range work {
-				if err := self.uploadSegment(uploadCtx, segment, pushId, sealed.scope); err != nil {
+				if err := self.uploadSegment(uploadCtx, segment, pushId, sealed.scope, dropsOwn); err != nil {
 					errs <- err
 					cancel()
 				}
@@ -423,17 +425,22 @@ func (self *EvsRepo) uploadSegments(ctx context.Context, sealed *EvsSealedWrite,
 
 // One segment's PUT under scope (rw when empty), retried with its same bytes after a 429 or 503 that refuses nothing
 // or no answer at all, the lb's 502 or 504 among them, and its receipt held to the segment. A typed holder cap or
-// disk refusal with no window is returned without a timed retry. Each attempt streams the segment from its blob, never holding it (owner decision 814); a chunk that fails its seal
+// disk refusal with no window is returned without a timed retry, and so is the end of the day's allowance for a drop's
+// own uploads, which dropsOwn marks them as. Each attempt streams the segment from its blob, never holding it (owner decision 814); a chunk that fails its seal
 // ends the call.
-func (self *EvsRepo) uploadSegment(ctx context.Context, segment *EvsSealedSegment, pushId Id, scope string) error {
+func (self *EvsRepo) uploadSegment(ctx context.Context, segment *EvsSealedSegment, pushId Id, scope string, dropsOwn bool) error {
 	if scope == "" {
 		scope = evsScopeWrite
 	}
 	content := segment.content
+	path := "/evs/v1/repos/" + evsUrlId(self.repoId) + "/segments/" + hex.EncodeToString(segment.Id[:]) + "?push=" + evsUrlId(pushId)
+	if dropsOwn {
+		path += "&drop=1"
+	}
 	call := &evsCall{
 		route:  "PUT /evs/v1/repos/{repo_id}/segments/{segment_id}",
 		method: http.MethodPut,
-		path:   "/evs/v1/repos/" + evsUrlId(self.repoId) + "/segments/" + hex.EncodeToString(segment.Id[:]) + "?push=" + evsUrlId(pushId),
+		path:   path,
 		repoId: self.repoId,
 		role:   scope,
 		rawBody: &evsRawBody{byteCount: content.Size(), open: func() (io.ReadCloser, error) {
@@ -444,7 +451,7 @@ func (self *EvsRepo) uploadSegment(ctx context.Context, segment *EvsSealedSegmen
 	receipt := &protocol.EvsUploadReceipt{}
 	if err := self.client.retryRefusingNothingExcept(ctx, func() error {
 		return self.client.http.callMessage(ctx, call, receipt)
-	}, (*EvsError).noWindowLocalCapacity); err != nil {
+	}, func(refusal *EvsError) bool { return refusal.noWindowLocalCapacity() || refusal.dropUploadsSpent() }); err != nil {
 		return err
 	}
 	receiptBytes, err := proto.Marshal(receipt)
@@ -495,8 +502,20 @@ func (self *EvsRepo) uploadSegment(ctx context.Context, segment *EvsSealedSegmen
 // A store whose holder is another device that could not be dialed (*EvsHolderOfflineError; storage_current_remote.go)
 // ends the call at once too: nothing was sent, the holder's link redials on its own, and the caller queues the write
 // or shows the holder offline (D-SDK-37), which PushRetryCount tries a second apart would only delay.
+//
+// In a round of the write queue a call goes again only as often as a read does, ReadRetryCount times, and not past a
+// wait of ReadRetryMaxWait: the change stays queued, and the other repos' changes go on (owner decision 1464).
 func (self *EvsClient) retryRefusingNothing(ctx context.Context, call func() error) error {
 	return self.retryRefusingNothingExcept(ctx, call, nil)
+}
+
+// Marks the ctx of a round of the write queue: what it sends goes again only as retryRefusingNothing says of a round.
+// It stands here since the page's build has no queue.
+type evsQueueRoundKey struct{}
+
+func inEvsQueueRound(ctx context.Context) bool {
+	round, _ := ctx.Value(evsQueueRoundKey{}).(bool)
+	return round
 }
 
 // Runs call again after answers that refuse nothing, up to the push retry count, ending at a failure stop says is
@@ -504,6 +523,11 @@ func (self *EvsClient) retryRefusingNothing(ctx context.Context, call func() err
 func (self *EvsClient) retryRefusingNothingExcept(ctx context.Context, call func() error, stop func(*EvsError) bool) error {
 	// the first of the exchange's invalid_scope answers to this call, zero while none came
 	var scopeRefusedAt time.Time
+	retryCount, retryMaxWait := self.settings.PushRetryCount, time.Duration(0)
+	if inEvsQueueRound(ctx) {
+		// other changes wait behind this one, and the write queue has pauses of its own
+		retryCount, retryMaxWait = min(retryCount, self.settings.ReadRetryCount), self.settings.ReadRetryMaxWait
+	}
 	for attempt := 0; ; attempt += 1 {
 		if err := self.checkQueuedSend(ctx); err != nil {
 			return err
@@ -518,7 +542,7 @@ func (self *EvsClient) retryRefusingNothingExcept(ctx context.Context, call func
 			errors.Is(err, errEvsQueueStoreChanged) {
 			return err
 		}
-		if self.settings.PushRetryCount <= attempt {
+		if retryCount <= attempt {
 			return err
 		}
 		wait := self.settings.ReadRetryWait
@@ -558,6 +582,9 @@ func (self *EvsClient) retryRefusingNothingExcept(ctx context.Context, call func
 		}
 		// a retry's wait, cut at the scope wait's end, a time waited for itself (QD-1425)
 		wait = min(wait, self.settings.PushRetryMaxWait)
+		if 0 < retryMaxWait && retryMaxWait < wait {
+			return err
+		}
 		var retry <-chan time.Time
 		if scopeWaitEnd.IsZero() {
 			retry = self.clock.After(wait)

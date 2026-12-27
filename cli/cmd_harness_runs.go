@@ -19,7 +19,7 @@
 // harness.runs_prune, which here is `ur record erase --run`, and the app's search for its own member,
 // harness.runs_search_member (the root's session_search_member_daemon.go).
 
-package main
+package cli
 
 import (
 	"context"
@@ -119,7 +119,7 @@ func (self *urDaemonNetwork) harnessRunsPrunePlan(ctx context.Context, running *
 	if err != nil {
 		return nil, err
 	}
-	return record.SessionPrunePlanWithStatements(ctx, spec, false, running.ConfirmedStatements(self.presenceCheck(running)))
+	return record.SessionPrunePlanWithStatements(ctx, spec, false, running.ConfirmedStatements(self.presenceCheck(ctx, running)))
 }
 
 // The person's confirmed prune. The first erasure this device makes in a log files its admin row there by the person's
@@ -129,7 +129,7 @@ func (self *urDaemonNetwork) harnessRunsPrune(ctx context.Context, running *side
 	if err != nil {
 		return nil, err
 	}
-	pruned, err := record.SessionPruneWithStatements(ctx, spec, true, false, running.ConfirmedStatements(self.presenceCheck(running)))
+	pruned, err := record.SessionPruneWithStatements(ctx, spec, true, false, running.ConfirmedStatements(self.presenceCheck(ctx, running)))
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +142,7 @@ func urHarnessRunsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if !ok {
 		return nil
 	}
-	return []*sidecar.DaemonMethod{
+	methods := []*sidecar.DaemonMethod{
 		{
 			Name: sidecar.HarnessDaemonMethodRuns,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -211,6 +211,7 @@ func urHarnessRunsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			},
 		},
 	}
+	return append(methods, sidecar.HarnessSessionPageDaemonMethods(runs.harnessRunsUnderHarness)...)
 }
 
 // A byte count as a person reads it.

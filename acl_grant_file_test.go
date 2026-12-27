@@ -353,3 +353,28 @@ func TestAclActiveGrantHoldsEachActionToItsDestinations(t *testing.T) {
 		}
 	}
 }
+
+// A filer over the current engine judges a grant by the engine that stands now: with none, or with one that has no state
+// yet, no grant stands and nothing is filed, whatever the one before held.
+func TestAclGrantFilerActsOnTheCurrentEngine(t *testing.T) {
+	world := newAclGrantFileWorld(t)
+	grantId := world.activate.GetGrantId()
+	engine := world.engine
+	filer := NewAclGrantFilerOver(nil, func() *AclEngine { return engine })
+	if !filer.grantStands(grantId, aclTestNow) || !filer.held(grantId) {
+		t.Fatal("CONTROL FAILED: the grant doesn't stand on the world's engine")
+	}
+	for name, now := range map[string]*AclEngine{"no engine": nil, "an engine without a state": NewAclEngine(world.cast.laptop, nil, nil, nil)} {
+		engine = now
+		if filer.grantStands(grantId, aclTestNow) || filer.held(grantId) {
+			t.Errorf("%s: the grant stands", name)
+		}
+		if _, err := filer.Action(t.Context(), &protocol.CanonicalAction{Kind: uint32(SidecarActionPublish)}, &AclGrantRequest{Subject: world.cast.laptop}, aclTestNow); !errors.Is(err, ErrAclGrantFile) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	engine = world.engine
+	if !filer.grantStands(grantId, aclTestNow) {
+		t.Error("the engine that stands again isn't asked")
+	}
+}

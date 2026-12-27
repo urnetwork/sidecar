@@ -132,10 +132,13 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 80, 89, []string{"80 support SupportFields"})
 	// Programs use field 90 for kinds 28 and 29 and reserve 91 to 119 (QD-1675).
 	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 90, 119, []string{"90 device_action DeviceActionFields"})
-	// A publish's version-6 sign-in fields (QD-1510), and a version-7 re-file's predecessor and publication (QD-1867).
+	// A publish's version-6 sign-in fields (QD-1510), a version-7 re-file's predecessor and publication (QD-1867),
+	// a version-9 mail category's site and the label a rotation replaces, and a version-10 request's one agent, its
+	// level and its limit.
 	testComputeMessageFields(t, testRecordProtoPath, "CanonicalAction", 120, 129, []string{"120 open_routes bool", "121 visitor_pays uint32",
-		"122 predecessor_grant_id bytes", "123 publish_generation bytes"})
-	if action.Fields().Len() != 41-4+17+1+1+2+2 {
+		"122 predecessor_grant_id bytes", "123 publish_generation bytes", "124 category_site string", "125 follows_label string",
+		"126 agent_id bytes", "127 agent_level uint32", "128 spend_limit_nano_usd uint64"})
+	if action.Fields().Len() != 41-4+17+1+1+2+2+2+3 {
 		t.Errorf("CanonicalAction holds %d fields", action.Fields().Len())
 	}
 	for number := protoreflect.FieldNumber(1); number <= 41; number++ {
@@ -231,19 +234,22 @@ func TestCanonicalActionVersion5Descriptor(t *testing.T) {
 		30: "SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE",
 		31: "SIDECAR_ACTION_KIND_DELIVERY_REVIEW",
 		32: "SIDECAR_ACTION_KIND_THREADS_FINISH",
+		33: "SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE",
+		34: "SIDECAR_ACTION_KIND_GIT_PUSH",
 	}
 	for number, name := range wantKinds {
 		if SidecarActionKind_name[number] != name {
 			t.Errorf("kind %d is %q", number, SidecarActionKind_name[number])
 		}
 	}
-	if len(SidecarActionKind_name) != 33 || SidecarActionKind_name[18] != "SIDECAR_ACTION_KIND_MAIL_TLS_UNAUTHENTICATED" {
+	if len(SidecarActionKind_name) != 35 || SidecarActionKind_name[18] != "SIDECAR_ACTION_KIND_MAIL_TLS_UNAUTHENTICATED" {
 		t.Errorf("SidecarActionKind holds %d values", len(SidecarActionKind_name))
 	}
 }
 
-// §23.9's selected at version 2, §27.9's automatic decision at version 3 and §29.10's standing basis at version 4.
-func TestApprovalDecisionVersions2Through4Descriptor(t *testing.T) {
+// §23.9's selected at version 2, §27.9's automatic decision at version 3 and §29.10's standing basis at version 4;
+// version 5, a computer's own unlock (DESIGN.md §16.6), adds a channel and no field.
+func TestApprovalDecisionVersions2Through5Descriptor(t *testing.T) {
 	testComputeMessageFields(t, testRecordProtoPath, "ApprovalDecision", 1, protowire.MaxValidNumber, []string{
 		"1 approval_id bytes", "2 request_sha256 bytes", "3 payload_sha256 bytes", "4 decision uint32", "5 uses uint32",
 		"6 not_after_millis int64", "7 approver_member_id bytes", "8 channel uint32", "9 sshsig bytes",
@@ -254,7 +260,7 @@ func TestApprovalDecisionVersions2Through4Descriptor(t *testing.T) {
 		t.Error("ApprovalDecision reserves a number")
 	}
 	if ApprovalChannel_name[4] != "APPROVAL_CHANNEL_AUTO" || ApprovalChannel_name[5] != "APPROVAL_CHANNEL_STANDING" ||
-		len(ApprovalChannel_name) != 6 {
+		ApprovalChannel_name[6] != "APPROVAL_CHANNEL_UNLOCK" || len(ApprovalChannel_name) != 7 {
 		t.Errorf("ApprovalChannel holds %v", ApprovalChannel_name)
 	}
 	testComputeMessageFields(t, testRecordProtoPath, "StandingBasis", 1, protowire.MaxValidNumber, []string{

@@ -2,7 +2,7 @@
 
 // Use the actual foreground terminal and authenticated local event
 // subscription. A finite synthetic token producer can never reach an engine.
-package main
+package cli
 
 import (
 	"context"

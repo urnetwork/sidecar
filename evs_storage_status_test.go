@@ -40,3 +40,36 @@ func TestEvsStorageStatusCountsVersionlessAndHistory(t *testing.T) {
 		t.Fatalf("the versioned paths: %d, unnamed %d", len(status.Paths), status.UnnamedByteCount)
 	}
 }
+
+// A ref's storage reads after a small file's history was dropped: evs no longer says what the dropped versions held, so
+// they count for nothing, and the rest is counted as before.
+func TestEvsStorageStatusPastADroppedSmallFile(t *testing.T) {
+	writer, server, _ := newEvsTestDropPusher(t)
+	for _, version := range []string{"1", "2"} {
+		writer.writeBeside(t, 0, map[string]string{"notes.md": "notes " + version, "beside.md": "beside " + version})
+	}
+	writer.drop(t, server, "notes.md", true)
+	before, err := writer.repo.StorageStatus(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer.world.elides(t, "notes.md", writer.newest("notes.md"))
+	after, err := writer.repo.StorageStatus(t.Context(), nil)
+	if err != nil || len(before.Paths) != 2 || len(after.Paths) != 2 {
+		t.Fatalf("storage %+v before evs withheld a version, %+v after, %v", before, after, err)
+	}
+	byteCounts := map[string]uint64{}
+	for _, path := range before.Paths {
+		byteCounts[path.Path] = path.ByteCount
+	}
+	for _, path := range after.Paths {
+		// an executed drop's versions count for nothing before evs withholds them too
+		if path.ByteCount == 0 || byteCounts[path.Path] < path.ByteCount || path.Path != "notes.md" && path.ByteCount != byteCounts[path.Path] {
+			t.Errorf("%s holds %d bytes, %d before evs withheld its versions", path.Path, path.ByteCount, byteCounts[path.Path])
+		}
+	}
+	// the paths come largest first: beside.md's two versions, then the one the drop left of notes.md
+	if after.Paths[0].Path != "beside.md" || after.Paths[0].ByteCount <= after.Paths[1].ByteCount {
+		t.Errorf("%s holds %d bytes, %s %d", after.Paths[0].Path, after.Paths[0].ByteCount, after.Paths[1].Path, after.Paths[1].ByteCount)
+	}
+}

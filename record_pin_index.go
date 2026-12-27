@@ -145,6 +145,21 @@ func (self *recordPinHost) search(index *recordPinIndex, low, high int64, id Id)
 	return recordPinRow{}, nil
 }
 
+// The heads the index holds for writerIds.
+func (self *recordPinHost) heads(ctx context.Context, index *recordPinIndex, writerIds map[Id]bool) (map[Id]RecordChainHead, error) {
+	if err := self.enter(); err != nil {
+		return nil, err
+	}
+	defer self.leave()
+	heads := map[Id]RecordChainHead{}
+	return heads, index.walk(ctx, func(row recordPinRow, writer bool) error {
+		if writer && writerIds[row.Id] {
+			heads[row.Id] = RecordChainHead{Seq: row.Seq, Leaf: row.Leaf}
+		}
+		return nil
+	})
+}
+
 // Visit all stream rows then writer rows in order.
 func (self *recordPinIndex) walk(ctx context.Context, visit func(recordPinRow, bool) error) error {
 	in := self.rows.Reader()

@@ -28,21 +28,6 @@ import (
 // No repo admin of the log in the state now signed for a merge stream's boundary.
 var errRecordMergeUnvouched = fmt.Errorf("%w: no repo admin stands who signed for its boundary", ErrRecordEntryRefused)
 
-// A merge stream's EvsMoved checked for logId's reader (record_reader.go's merge row): naming the log, the stream's ref
-// and migration and the exact head the binding states, v and C_v, and signed by a repo admin of the log in auth, or
-// vouched for by one. The boundary it names, or ErrRecordEntryRefused, errRecordMergeUnvouched where a signer who stands
-// is all it lacks.
-func recordMergeBoundary(auth RecordAuthView, logId Id, head *RecordMergeHead) (*EvsMovedBoundary, error) {
-	_, boundary, err := recordMergeClosed(logId, head)
-	if err != nil {
-		return nil, err
-	}
-	if len(recordMergeSigners(auth, logId, head)) == 0 {
-		return nil, errRecordMergeUnvouched
-	}
-	return boundary, nil
-}
-
 // The Signed EvsMoved that closes a merge stream of logId and the boundary it names: its ingester's word for the exact
 // head the binding states, its signature and its signer's standing still to be checked. Else ErrRecordEntryRefused.
 func recordMergeClosed(logId Id, head *RecordMergeHead) (*bridge.Signed, *EvsMovedBoundary, error) {

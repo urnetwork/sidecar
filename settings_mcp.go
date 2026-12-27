@@ -39,9 +39,20 @@ type SidecarMcpSettings struct {
 	// How long past not_after a local use reserved before it may still complete its effect under its effect_key:
 	// 10 min (§16.6's expiry row). Past it a retry only reconciles, by the kind's Lookup.
 	ApprovalCompleteTimeout time.Duration
+	// How long a use that proved it did nothing answers the same action asked again: 1 min, for whoever waited on the same
+	// approval and comes a little later. Past it the action asks afresh (owner decision 1461).
+	ApprovalNotDoneAnswerTimeout time.Duration
 	// How often the requester's inbox asks the approval log for the decisions of its pending requests with no hint that
 	// one came, the fallback behind ur://approval/{id}: 30 s, a reading, since §16.8 names hints and no poll.
 	ApprovalPollInterval time.Duration
+	// When the inbox polls again after its start, while a request waits: 1 s. A decision made right before the app closed
+	// is in this device's journal then, and reaches the log a moment after the next start.
+	ApprovalStartPollInterval time.Duration
+	// How many times it does so, each at twice the time of the one before: 5, so at 1, 2, 4, 8 and 16 s.
+	ApprovalStartPollCount int
+	// How long the inbox waits for this device's record to send a decision made here before it reads the log all the same:
+	// 10 s.
+	ApprovalSendTimeout time.Duration
 	// How soon after one ask a hint of the approval log has the inbox ask again, so that a busy log is read once an
 	// interval while a request waits: 1 s, a reading.
 	ApprovalHintInterval time.Duration
@@ -158,6 +169,16 @@ type SidecarIngestSettings struct {
 	// `ur hook` passes its stdin to the daemon and exits 0 within this: 300 ms. With --required, whose exit stops the
 	// harness, it waits up to HookPathTimeout.
 	HookExitTimeout time.Duration
+	// A hook is answered once its taint and path holds are durable, and its entry follows, unless the answer needs it or
+	// the Team requires the record (DESIGN-COMPUTE §53.10's Q-MANY-5, decided 2026-12-23: on). Off, every answer waits
+	// for its entry too.
+	HookAnswersFirst bool
+	// The entries that may follow their hooks' answers at once, over every run, past which a hook waits for its own: 256,
+	// a reading.
+	HookFollowCount int
+	// The bytes of the payloads those entries hold until then, past which a hook waits for its own too: 64 MiB, a
+	// reading, a quarter of what that many payloads of PayloadByteCount hold.
+	HookFollowByteCount int64
 	// How long the daemon may take to offer an open session, or to change its offer, after a hook or a handshake
 	// reports it (§7.12): 30 s, a reading. Its lease, its agent's card and the offer are each written to the network,
 	// which outlasts HookExitTimeout on an ordinary connection, so the caller leaves and the daemon goes on. Past it
@@ -214,6 +235,9 @@ type SidecarIngestSettings struct {
 	// The most ancestors a pid's ancestry reads before it stops, a bound on the work one lookup does: 64, far past
 	// any real process tree.
 	AncestorDepthCount int
+	// The processes those ancestries are read from; nil is the system's. The tests give one in which their own process
+	// has no starter, since the harness of an agent that runs them stands above it.
+	Processes ProcessTable
 	// A run's restore point on disk: 256 MiB.
 	RestorePointByteCount int64
 	// A path's bytes are held from its PreToolUse to its PostToolUse at most this long: 10 min.
@@ -405,6 +429,12 @@ type SidecarRecordSettings struct {
 	HoldReasonByteCount int
 	// The most one deposit batch carries, unless one entry alone passes it: 1 MiB (section 5.4).
 	DepositByteCount int
+	// How many of the entries its ingest refused a device keeps, a log (section 5.4's refused row): 1,024. 0 keeps none.
+	RefusedEntryCount int
+	// The most those entries hold together, a log: 64 MiB. An entry past a quarter of it is not kept.
+	RefusedByteCount int64
+	// How long one of them is kept: 30 days.
+	RefusedAge time.Duration
 	// A reader holds an opened body in RecordReadEntry.Body up to this; past it the body stays in
 	// RecordReadEntry.BodyBlob, streamed through its open, its commitment and an agent signature's hash and never held
 	// whole: 1 MiB (owner decision 815's follow-up 17; D-RECORD-17; §11.15's working set).
@@ -417,6 +447,10 @@ type SidecarRecordSettings struct {
 	ReadAgentVersion2ByteCount int
 	// An AgentSignedBody's agent id, key id, signature or certificate past this does not read: 64 KiB.
 	ReadAgentFieldByteCount int
+	// Header signatures a sync checks at once, ahead of the entries it takes in order: half the device's cores, so a
+	// first sync of a long log leaves the rest to the person, and 1 in the network extension; 1 checks each entry as it is
+	// taken (section 5.5's step 2).
+	SignatureCheckCount int
 	// An entry whose time_millis is past its push's time_ms by more than this reads as skewed: 10 min
 	// (section 5.3's time row). An ingester takes the same tolerance for section 5.4's right step, §16.11's
 	// 10 min between a log entry ending a depositor's right and the deposit's push.
@@ -424,6 +458,9 @@ type SidecarRecordSettings struct {
 	// A depositing writer's chain gap stays open this long before it alarms, since one ingester's push can
 	// land before another's: 1 h (section 5.5's chain step).
 	ChainGapTimeout time.Duration
+	// A device admitted after another was removed says what it judged of that one's entries once it is this old: 14
+	// days (section 5.5's old pin row).
+	JudgedWordAge time.Duration
 	// A run card is re-projected this often: 5 min (§16.10's re-index).
 	CardInterval time.Duration
 	// The expiry pass runs this often on a log admin's daemon: 24 h (section 8).
@@ -448,31 +485,35 @@ type SidecarRecordSettings struct {
 // A fresh value each call, as DefaultSidecarSettings's is.
 func defaultSidecarMcpSettings() *SidecarMcpSettings {
 	return &SidecarMcpSettings{
-		InstructionsHeadCharCount:   512,
-		InstructionsCharCount:       2048,
-		SessionCallCount:            8,
-		SessionWriteRate:            SidecarRate{Count: 20, Burst: 20, Interval: 1 * time.Second},
-		ResultByteCount:             256 * 1024,
-		CallTimeout:                 30 * time.Second,
-		ResourceByteCount:           16 * 1024 * 1024,
-		ApprovalFileRetention:       30 * 24 * time.Hour,
-		ApprovalRequestTimeout:      24 * time.Hour,
-		ApprovalCompleteTimeout:     10 * time.Minute,
-		ApprovalPollInterval:        30 * time.Second,
-		ApprovalHintInterval:        1 * time.Second,
-		ApprovalPhoneLeaseRenewAge:  24 * time.Hour,
-		ApprovalPhoneLeaseExpiry:    7 * 24 * time.Hour,
-		ApprovalPhoneResyncInterval: time.Hour,
-		ApprovalPhoneRetryWait:      5 * time.Second,
-		ApprovalActivateRetryWait:   time.Minute,
-		ApprovalActivateRetryLimit:  time.Hour,
-		ApprovalDeliverTimeout:      10 * time.Second,
-		PresenceKeyLifetime:         365 * 24 * time.Hour,
-		SshSigningKeyLifetime:       365 * 24 * time.Hour,
-		RunFileRetention:            30 * 24 * time.Hour,
-		RunFileByteCount:            1024 * 1024,
-		SecretMatch:                 DefaultSecretMatchSettings(),
-		HarnessRun:                  DefaultSidecarMcpHarnessRunSettings(),
+		InstructionsHeadCharCount:    512,
+		InstructionsCharCount:        2048,
+		SessionCallCount:             8,
+		SessionWriteRate:             SidecarRate{Count: 20, Burst: 20, Interval: 1 * time.Second},
+		ResultByteCount:              256 * 1024,
+		CallTimeout:                  30 * time.Second,
+		ResourceByteCount:            16 * 1024 * 1024,
+		ApprovalFileRetention:        30 * 24 * time.Hour,
+		ApprovalRequestTimeout:       24 * time.Hour,
+		ApprovalCompleteTimeout:      10 * time.Minute,
+		ApprovalNotDoneAnswerTimeout: 1 * time.Minute,
+		ApprovalPollInterval:         30 * time.Second,
+		ApprovalStartPollInterval:    1 * time.Second,
+		ApprovalStartPollCount:       5,
+		ApprovalSendTimeout:          10 * time.Second,
+		ApprovalHintInterval:         1 * time.Second,
+		ApprovalPhoneLeaseRenewAge:   24 * time.Hour,
+		ApprovalPhoneLeaseExpiry:     7 * 24 * time.Hour,
+		ApprovalPhoneResyncInterval:  time.Hour,
+		ApprovalPhoneRetryWait:       5 * time.Second,
+		ApprovalActivateRetryWait:    time.Minute,
+		ApprovalActivateRetryLimit:   time.Hour,
+		ApprovalDeliverTimeout:       10 * time.Second,
+		PresenceKeyLifetime:          365 * 24 * time.Hour,
+		SshSigningKeyLifetime:        365 * 24 * time.Hour,
+		RunFileRetention:             30 * 24 * time.Hour,
+		RunFileByteCount:             1024 * 1024,
+		SecretMatch:                  DefaultSecretMatchSettings(),
+		HarnessRun:                   DefaultSidecarMcpHarnessRunSettings(),
 	}
 }
 
@@ -489,6 +530,9 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		SpoolCursorRecordCount: 64,
 		TranscriptTailInterval: 30 * time.Second,
 		HookExitTimeout:        300 * time.Millisecond,
+		HookAnswersFirst:       true,
+		HookFollowCount:        256,
+		HookFollowByteCount:    64 * 1024 * 1024,
 		AttachedObserveTimeout: 30 * time.Second,
 		PresencePromptTimeout:  60 * time.Second,
 		HookPathTimeout:        10 * time.Second,
@@ -598,12 +642,17 @@ func defaultSidecarRecordSettings() *SidecarRecordSettings {
 		HoldNoticeInterval:         1 * time.Hour,
 		HoldReasonByteCount:        240,
 		DepositByteCount:           1024 * 1024,
+		RefusedEntryCount:          1024,
+		RefusedByteCount:           64 * 1024 * 1024,
+		RefusedAge:                 30 * 24 * time.Hour,
 		ReadBodyByteCount:          1024 * 1024,
 		ReadBodyWholeByteCount:     2 * 1024 * 1024,
 		ReadAgentVersion2ByteCount: 8*1024*1024 + 64*1024,
 		ReadAgentFieldByteCount:    64 * 1024,
+		SignatureCheckCount:        defaultSignatureCheckCount(),
 		TimeSkewTimeout:            10 * time.Minute,
 		ChainGapTimeout:            1 * time.Hour,
+		JudgedWordAge:              14 * 24 * time.Hour,
 		CardInterval:               5 * time.Minute,
 		ExpiryInterval:             24 * time.Hour,
 		ExpiryDelay:                10 * time.Minute,

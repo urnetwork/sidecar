@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -75,28 +76,20 @@ func (self *mailTestLogger) snapshot() []string {
 type mailClientTestApi struct {
 	stateLock   sync.Mutex
 	enableCount int
-	// what POST /mail/disable refuses with, while set
-	disableErr error
-	status     *MailNetworkStatus
+	// what the enable answers in place of turning mail on, nil for none
+	enableErr error
+	status    *MailNetworkStatus
 }
 
 func (self *mailClientTestApi) MailEnable(ctx context.Context) (*MailEnabled, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.enableCount += 1
+	if self.enableErr != nil {
+		return nil, self.enableErr
+	}
 	self.status = &MailNetworkStatus{Enabled: true}
 	return &MailEnabled{EnabledTime: time.UnixMilli(testMailIngestPushMillis)}, nil
-}
-
-// Turns mail off, or refuses as the test set.
-func (self *mailClientTestApi) MailDisable(ctx context.Context) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.disableErr != nil {
-		return self.disableErr
-	}
-	self.status = &MailNetworkStatus{}
-	return nil
 }
 
 func (self *mailClientTestApi) MailStatus(ctx context.Context) (*MailNetworkStatus, error) {
@@ -109,12 +102,22 @@ func (self *mailClientTestApi) MailStatus(ctx context.Context) (*MailNetworkStat
 	return &copied, nil
 }
 
+// Has client take the network's status as a pass that read it does.
+func setTestMailNetworkEnabled(client *MailClient, enabled bool) {
+	client.stateLock.Lock()
+	defer client.stateLock.Unlock()
+	client.setNetworkEnabledWithLock(enabled)
+}
+
 // The repos' parts over the worlds' stand-ins: the access log's, mailcfg's and the mailbox's.
 type mailClientTestParts struct {
 	world *mailClientTestWorld
 }
 
 func (self *mailClientTestParts) store(repoId Id) mailStore {
+	if erase := self.world.erases[repoId]; erase != nil {
+		return erase.eraseStore
+	}
 	if group := self.world.groups[repoId]; group != nil {
 		return group.store
 	}
@@ -138,7 +141,31 @@ func (self *mailClientTestParts) ingestor(repoId Id, args *MailIngestArgs) (*Mai
 		source = group
 	}
 	args.Authority = source.authority
+	if erase := self.world.erases[repoId]; erase != nil {
+		return newMailIngestor(repoId, source.repo, erase.eraseStore, args), nil
+	}
 	return newMailIngestor(repoId, source.repo, source.store, args), nil
+}
+
+// The newest push of a repo on an erase store, which keeps its pushes' times; the other stand-ins date none.
+func (self *mailClientTestParts) pushTime(repoId Id) time.Time {
+	if erase := self.world.erases[repoId]; erase != nil {
+		return erase.eraseStore.newestPushTime()
+	}
+	return time.Time{}
+}
+
+// An eraser of a repo on an erase store, each made counted; the other stand-ins hold no slots an ERASE could name.
+func (self *mailClientTestParts) eraser(repoId Id, args *MailEraserArgs) (*MailEraser, error) {
+	erase := self.world.erases[repoId]
+	if erase == nil {
+		return nil, ErrMailReposAbsent
+	}
+	self.world.eraserCount.Add(1)
+	if self.world.eraserOf != nil {
+		return self.world.eraserOf(repoId, args), nil
+	}
+	return newMailEraser(repoId, erase.eraseStore, erase.repo, args), nil
 }
 
 // The watch of the repo's stand-in, whose wake a test calls as the hint of a change of the repo.
@@ -161,10 +188,15 @@ func (self *mailClientTestParts) groupRefs(groupId, mailboxId Id) (*MailGroupRef
 
 // A member's device with mail on its in-memory stand-ins.
 type mailClientTestWorld struct {
-	t               *testing.T
-	repos           *mailReposTestWorld
-	ingest          *mailIngestTestWorld
-	groups          map[Id]*mailIngestTestWorld
+	t      *testing.T
+	repos  *mailReposTestWorld
+	ingest *mailIngestTestWorld
+	groups map[Id]*mailIngestTestWorld
+	// the repos that stand on an erase store, and how many erasers the clients made of them
+	erases      map[Id]*mailEraseTestWorld
+	eraserCount atomic.Int64
+	// a test's own eraser of such a repo, nil for the usual one
+	eraserOf        func(repoId Id, args *MailEraserArgs) *MailEraser
 	configRepo      *mailConfigTestRepo
 	configAuthority *mailConfigTestAuthority
 	gate            *mailConfigTestGate

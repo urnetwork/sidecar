@@ -87,7 +87,9 @@ func configLogSuiteCases() []configLogSuiteCase {
 		{name: "a timeout that applied nothing repeats the PUT and lands once", run: caseConfigLogTimeoutUnapplied},
 		{name: "a timeout with another entry there is a loss, and the statement lands next", run: caseConfigLogTimeoutLoss},
 		{name: "a statement refused at the tip answers 403 with the tip and writes nothing", run: caseConfigLogRefused},
+		{name: "a browser's passkey, and what it countersigns, lands from the key origin alone", run: caseConfigLogBrowserPasskey},
 		{name: "a base lands, one signed at an old tip answers 409, and a stale compile 403", run: caseConfigLogBases},
+		{name: "a base signed past what an api instance has read lands there", run: caseConfigLogBaseAhead},
 		{name: "a base whose config pushes do not walk to its head answers 403 and writes nothing", run: caseConfigLogDescent},
 		{name: "two genesis race base 1 and one wins", run: caseConfigLogGenesisRace},
 		{name: "a base 1 whose genesis step failed finishes on its retry", run: caseConfigLogGenesisRetry},
@@ -319,6 +321,11 @@ func (self *configLogSuiteConfigRepo) pushes(from uint64, to uint64) [][]byte {
 // body signed by the device's identity key under its type's purpose, as a Signed's bytes.
 func (self *configLogSuiteEnv) sign(signer configLogSuiteDevice, signedType bridge.SignedType, body proto.Message) []byte {
 	bodyBytes, _ := proto.MarshalOptions{Deterministic: true}.Marshal(body)
+	return self.signBody(signer, signedType, bodyBytes)
+}
+
+// A statement by signer whose body is these bytes, as a KeyRegister's are with its own proof written last.
+func (self *configLogSuiteEnv) signBody(signer configLogSuiteDevice, signedType bridge.SignedType, bodyBytes []byte) []byte {
 	purpose, _ := sidecar.ConfigStatementPurpose(signedType)
 	signed := &bridge.Signed{
 		Body:      bodyBytes,
@@ -385,6 +392,32 @@ func (self *configLogSuiteEnv) baseNaming(signer configLogSuiteDevice, tip *brid
 	})
 }
 
+// The rows a base folding through foldedThrough holds: the log's own there, from the cluster's entries, as a verifier
+// that opens no config head replays them.
+func (self *configLogSuiteEnv) foldRows(foldedThrough uint64) ([]byte, error) {
+	log, err := sidecar.NewConfigLogRowsOnly(sidecar.DefaultConfigLogSettings(), self.signedGenesis)
+	if err != nil {
+		return nil, err
+	}
+	entries := [][]byte{}
+	for n := uint64(1); n <= foldedThrough; n += 1 {
+		entry, err := self.read(sidecar.ConfigEntryKey(self.networkId, n))
+		if err != nil {
+			return nil, err
+		}
+		if entry == nil {
+			return nil, fmt.Errorf("the cluster holds no entry %d", n)
+		}
+		entries = append(entries, entry)
+	}
+	if _, err := log.ApplyRun(entries, sidecar.ConfigRowsOnlySource(func(networkId sidecar.Id, rowsSha256 []byte) ([]byte, error) {
+		return self.read(sidecar.ConfigRowsKey(networkId, rowsSha256))
+	})); err != nil {
+		return nil, err
+	}
+	return proto.MarshalOptions{Deterministic: true}.Marshal(log.State().Rows())
+}
+
 // The tail_verdicts a base after tip folding through foldedThrough carries (DESIGN-DETAILS 5.2.2), as the cluster
 // holds the tail: every statement and tick the suite lands takes effect, and a base carries 0. Two bits an entry,
 // entry foldedThrough+1+j at bits 2j and 2j+1 of byte j/4; empty when nothing is unfolded or a read fails, which the
@@ -431,13 +464,19 @@ func (self *configLogSuiteEnv) memberAdmit() []byte {
 
 // A SidecarAdmit by the owner of a device of the owner's member.
 func (self *configLogSuiteEnv) sidecarAdmit(device configLogSuiteDevice) []byte {
-	return self.sign(self.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{
+	return self.sidecarAdmitBy(self.owner, device, 0)
+}
+
+// A SidecarAdmit by signer of a member's device, with the capability bits.
+func (self *configLogSuiteEnv) sidecarAdmitBy(signer configLogSuiteDevice, device configLogSuiteDevice, capabilities uint32) []byte {
+	return self.sign(signer, bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{
 		Header:            self.header(),
 		NetworkId:         self.networkId.Bytes(),
 		SidecarId:         device.sidecarId.Bytes(),
 		IdentityPublicKey: IdentityPublicKeyOf(device.key),
 		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          device.memberId.Bytes(),
+		Capabilities:      capabilities,
 	})
 }
 
@@ -764,6 +803,106 @@ func caseConfigLogRefused(env *configLogSuiteEnv) error {
 	return nil
 }
 
+// A passkey that a browser registers, and one it lets a device in with: refused where ur.io's page asked for the touch,
+// with nothing written, and taken where the key origin did. A device that is no browser registers one as before.
+func caseConfigLogBrowserPasskey(env *configLogSuiteEnv) error {
+	sequencer := env.sequencer()
+	if err := env.start(sequencer); err != nil {
+		return err
+	}
+	browser, laptop := env.device(env.ownerMemberId), env.device(env.ownerMemberId)
+	for _, admitted := range []struct {
+		device       configLogSuiteDevice
+		capabilities uint32
+	}{
+		{device: browser, capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_BROWSER)},
+		{device: laptop},
+	} {
+		if _, err := env.post(sequencer, env.sidecarAdmitBy(env.owner, admitted.device, admitted.capabilities)); err != nil {
+			return fmt.Errorf("a device's admission: %w", err)
+		}
+	}
+	register := func(device configLogSuiteDevice, name string, origin string) (*FixturePresenceKey, error) {
+		key := NewFixturePresenceKey(env.networkId.String()+name, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
+		key.Origin = origin
+		body, err := key.RegisterBody(&protocol.KeyRegister{
+			Header: env.header(), MemberId: device.memberId.Bytes(), NotAfter: env.clock.Now().Add(24 * time.Hour).UnixMilli(),
+		})
+		if err != nil {
+			return nil, err
+		}
+		_, err = env.post(sequencer, env.signBody(device, bridge.SignedType_SIGNED_KEY_REGISTER, body))
+		return key, err
+	}
+	refused := func(what string, err error) error {
+		if _, err := configLogSuiteRefusal(err, http.StatusForbidden); err != nil {
+			return fmt.Errorf("%s: %w", what, err)
+		}
+		if entry, err := env.entry(env.tip.GetVersion() + 1); err != nil || entry != nil {
+			return fmt.Errorf("%s was written: %v", what, err)
+		}
+		return nil
+	}
+	_, err := register(browser, "made on the page", FixturePresenceOrigin)
+	if err := refused("a browser's key that ur.io's page made", err); err != nil {
+		return err
+	}
+	key, err := register(browser, "made in the key origin", FixturePresenceKeyOrigin)
+	if err != nil {
+		return fmt.Errorf("a browser's key that the key origin made: %w", err)
+	}
+	if _, err := register(laptop, "an app's", FixturePresenceOrigin); err != nil {
+		return fmt.Errorf("an app's key: %w", err)
+	}
+	admit := func(origin string) error {
+		key.Origin = origin
+		signed := &bridge.Signed{}
+		if err := proto.Unmarshal(env.sidecarAdmitBy(browser, env.device(env.ownerMemberId), 0), signed); err != nil {
+			return err
+		}
+		purpose, _ := sidecar.ConfigStatementPurpose(bridge.SignedType_SIGNED_SIDECAR_ADMIT)
+		if err := key.Countersign(browser.sidecarId.Bytes(), []*FixturePresenceStatement{{Purpose: purpose, Signed: signed}}); err != nil {
+			return err
+		}
+		signedBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
+		if err != nil {
+			return err
+		}
+		_, err = env.post(sequencer, signedBytes)
+		return err
+	}
+	if err := refused("a device that a browser lets in with a touch on ur.io's page", admit(FixturePresenceOrigin)); err != nil {
+		return err
+	}
+	if err := admit(FixturePresenceKeyOrigin); err != nil {
+		return fmt.Errorf("a device that a browser lets in with a touch in the key origin: %w", err)
+	}
+	return nil
+}
+
+// Its writer read the log at one instance and posts the base to another, which last looked two entries before.
+func caseConfigLogBaseAhead(env *configLogSuiteEnv) error {
+	first, second := env.sequencer(), env.sequencer()
+	if err := env.start(first); err != nil {
+		return err
+	}
+	for _, sequencer := range []ConfigLogSequencer{second, first, first} {
+		if _, err := env.post(sequencer, env.memberAdmit()); err != nil {
+			return err
+		}
+	}
+	rows, err := env.foldRows(4)
+	if err != nil {
+		return err
+	}
+	signedHeader := env.base(env.owner, env.tip, rows, 4, 2)
+	pin, err := second.AppendBase(env.ctx, env.networkId, signedHeader, rows, nil, env.configRepo.pushes(1, 2))
+	if err != nil {
+		return fmt.Errorf("a base two entries ahead: %w", err)
+	}
+	return env.checkEntry(pin, bridge.AuthEntryKindBase, signedHeader)
+}
+
 func caseConfigLogBases(env *configLogSuiteEnv) error {
 	sequencer := env.sequencer()
 	if err := env.start(sequencer); err != nil {
@@ -773,12 +912,15 @@ func caseConfigLogBases(env *configLogSuiteEnv) error {
 		return err
 	}
 	oldTip := env.tip
-	rows := env.baseOneRows(env.owner, env.signedGenesis)
+	rows, err := env.foldRows(2)
+	if err != nil {
+		return err
+	}
 	if _, err := env.post(sequencer, env.memberAdmit()); err != nil {
 		return err
 	}
 	// signed at the old tip: the tip moved
-	_, err := sequencer.AppendBase(env.ctx, env.networkId, env.base(env.owner, oldTip, rows, 2, 2), rows, nil, env.configRepo.pushes(1, 2))
+	_, err = sequencer.AppendBase(env.ctx, env.networkId, env.base(env.owner, oldTip, rows, 2, 2), rows, nil, env.configRepo.pushes(1, 2))
 	refusal, err := configLogSuiteRefusal(err, http.StatusConflict)
 	if err != nil {
 		return fmt.Errorf("a base at an old tip: %w", err)
@@ -1094,15 +1236,24 @@ func (self *ConfigLogSuiteWorld) Start(sequencer ConfigLogSequencer) error {
 	return self.env.start(sequencer)
 }
 
-// A compactor's fold: a base at the tip folding every entry before it, over rows (the owner's base-1 rows when nil),
-// naming the config head's next version with its push. What bounds the entries a verifier retains (§7.9's retain
-// row); the keyless sequencer takes the rows on their signer's word, as clients check the fold.
+// The rows of a base folding every entry through the tip: the log's own there (§7.9's base row).
+func (self *ConfigLogSuiteWorld) FoldRows() ([]byte, error) {
+	return self.env.foldRows(self.env.tip.GetVersion())
+}
+
+// A compactor's fold: a base at the tip folding every entry before it, over rows (FoldRows' when nil), naming the config
+// head's next version with its push. What bounds the entries a verifier retains (§7.9's retain row). The keyless
+// sequencer refuses rows whose members, devices or other parts the log gives differ from the log's, and takes the rest on
+// the signer's word, as clients check it.
 func (self *ConfigLogSuiteWorld) PostFold(sequencer ConfigLogSequencer, rows []byte) (*bridge.AuthPin, error) {
 	if self.configVersion == 0 {
 		self.configVersion = 1
 	}
 	if rows == nil {
-		rows = self.env.baseOneRows(self.env.owner, self.env.signedGenesis)
+		var err error
+		if rows, err = self.FoldRows(); err != nil {
+			return nil, err
+		}
 	}
 	tip := self.env.tip
 	version := self.configVersion + 1

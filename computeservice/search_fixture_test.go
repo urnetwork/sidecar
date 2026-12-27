@@ -144,9 +144,11 @@ type fakeComputeSearchLedger struct {
 	settings  *model.ComputeLedgerSettings
 	accounts  map[sidecar.Id]*fakeSearchAccount
 	clauses   map[sidecar.Id]bool
-	caps      map[sidecar.Id]int64
-	ops       map[sidecar.Id]*fakeSearchOp
-	charges   []*fakeSearchCharge
+	// whether the clause is published at all
+	clausePublished bool
+	caps            map[sidecar.Id]int64
+	ops             map[sidecar.Id]*fakeSearchOp
+	charges         []*fakeSearchCharge
 	// what each subject was charged or holds today, by subject and UTC day
 	spentNanoUsds map[string]int64
 	// every move in order: "hold <op>", "release <op>", "settle <op>"
@@ -191,6 +193,12 @@ func (self *fakeComputeSearchLedger) setClause(networkId sidecar.Id, accepted bo
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.clauses[networkId] = accepted
+}
+
+func (self *fakeComputeSearchLedger) setClausePublished(published bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.clausePublished = published
 }
 
 func (self *fakeComputeSearchLedger) setCap(networkId sidecar.Id, searchCap int64) {
@@ -274,6 +282,12 @@ func (self *fakeComputeSearchLedger) ClauseAccepted(ctx context.Context, network
 	return self.clauses[networkId], nil
 }
 
+func (self *fakeComputeSearchLedger) ClausePublished() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.clausePublished
+}
+
 func (self *fakeComputeSearchLedger) SearchCap(ctx context.Context, networkId sidecar.Id) (int64, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -347,6 +361,9 @@ func (self *fakeComputeSearchLedger) hold(ctx context.Context, request *ComputeS
 	}
 	if opKey != request.OpKey || !start.Equal(request.Minute) {
 		return nil, errors.New("a hold under another key than D-BAL-14's")
+	}
+	if !computeProviderCodeIsSearch(request.Provider) {
+		return nil, errors.New("a hold that names no search engine")
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -641,7 +658,15 @@ func (self *fakeComputeSearchAcl) ComputeAllows(subject sidecar.AclSubject, targ
 	return sidecar.AclDecision{Allowed: allowed}
 }
 
-// A synthetic search line: a .example host, a test chain, an asset, a payer and a signer key drawn from labels.
+// Both engines' gates passed.
+func testSearchEnginesOpen(ctx context.Context) (map[ComputeProviderId]ComputeProviderStatus, error) {
+	return map[ComputeProviderId]ComputeProviderStatus{
+		ComputeProviderIdBrave: ComputeProviderStatusGated, ComputeProviderIdParallel: ComputeProviderStatusGated,
+	}, nil
+}
+
+// A synthetic search line of both engines: .example hosts, a test chain, an asset, a payer, Brave's payee and a signer
+// key drawn from labels.
 func testComputeSearchLine(t testing.TB) (*sidecar.WebSearchPolicyLine, hpke.PrivateKey) {
 	t.Helper()
 	seed := sha256.Sum256([]byte("compute search test signer key"))
@@ -651,14 +676,17 @@ func testComputeSearchLine(t testing.TB) (*sidecar.WebSearchPolicyLine, hpke.Pri
 	}
 	asset := sha256.Sum256([]byte("compute search test asset"))
 	payer := sha256.Sum256([]byte("compute search test payer"))
+	bravePayee := sha256.Sum256([]byte("compute search test brave payee"))
 	line := &sidecar.WebSearchPolicyLine{
-		Host:          "gateway.example",
-		Network:       "eip155:84532",
-		ChainId:       84532,
-		AssetName:     "USD Coin",
-		AssetVersion:  "2",
-		CeilingAmount: 15_000,
-		SignerKey:     key.PublicKey(),
+		Network:      "eip155:84532",
+		ChainId:      84532,
+		AssetName:    "USD Coin",
+		AssetVersion: "2",
+		SignerKey:    key.PublicKey(),
+		Engines: []*sidecar.WebSearchPolicyEngine{
+			{Engine: sidecar.WebSearchEngineBrave, Host: "brave.example", CeilingAmount: 7_500, Payees: []sidecar.WebSearchAddress{sidecar.WebSearchAddress(bravePayee[:20])}},
+			{Engine: sidecar.WebSearchEngineParallel, Host: "gateway.example", CeilingAmount: 15_000},
+		},
 	}
 	copy(line.Asset[:], asset[:])
 	copy(line.Payer[:], payer[:])
@@ -673,6 +701,8 @@ type computeSearchFixtureOptions struct {
 	sharedWith *computeSearchFixture
 	// {cmpa}'s persistence as the host reads it; nil: off
 	persistence *ComputeRedisPersistence
+	// the engines' statuses; nil: both gated
+	providers func(ctx context.Context) (map[ComputeProviderId]ComputeProviderStatus, error)
 	// no persistence reader at all
 	noPersistenceReader bool
 	// nil: the engine's own log
@@ -749,6 +779,9 @@ func newComputeSearchFixture(t testing.TB, options *computeSearchFixtureOptions)
 					copied := *self.persistence
 					return &copied, nil
 				}
+			}
+			if options.providers != nil {
+				deps.testSearch.providers = options.providers
 			}
 			deps.testSearch.acl = func(caller *ComputeCaller) computeSearchAcl {
 				self.stateLock.Lock()
@@ -855,7 +888,7 @@ func testSearchRequestId(label string) []byte {
 	return hash[:16]
 }
 
-// An authorize request for requestId's attempt at the gateway's price, under catalog version 1.
+// An authorize request for requestId's attempt on Parallel at its price, under catalog version 1.
 func (self *computeSearchFixture) request(requestId []byte, attempt uint32) *protocol.ComputeSearchAuthorizeRequest {
 	return &protocol.ComputeSearchAuthorizeRequest{
 		CatalogVersion: 1,
@@ -865,7 +898,15 @@ func (self *computeSearchFixture) request(requestId []byte, attempt uint32) *pro
 		Amount:         10_000,
 		Asset:          self.line.Asset[:],
 		Network:        self.line.Network,
+		Engine:         sidecar.WebSearchEngineParallel,
 	}
+}
+
+// As request, on Brave at its price.
+func (self *computeSearchFixture) braveRequest(requestId []byte, attempt uint32) *protocol.ComputeSearchAuthorizeRequest {
+	request := self.request(requestId, attempt)
+	request.Engine, request.Amount = sidecar.WebSearchEngineBrave, 5_000
+	return request
 }
 
 // Serves request with token (the fixture's sidecar's for ""), answering the recorder and, on 200, the response.

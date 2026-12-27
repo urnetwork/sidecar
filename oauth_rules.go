@@ -21,7 +21,6 @@
 package sidecar
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -50,7 +49,7 @@ const (
 )
 
 // A pattern's named segment, {name}, which matches one segment as * does.
-var serviceRuleNamedSegmentPattern = regexp.MustCompile(`^\{[A-Za-z][A-Za-z0-9_]*\}$`)
+var serviceRuleNamedSegmentPattern = &lazyRegexp{expression: `^\{[A-Za-z][A-Za-z0-9_]*\}$`}
 
 // One rule of a definition's (§25.4's rules).
 type ServiceRule struct {

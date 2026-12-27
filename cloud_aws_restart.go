@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // New boot values for an AWS VM: a new invite where the VM did not enroll before its first one lapsed, and an enclave's
 // B, nonce and invite where it restarts as its next incarnation (DESIGN-COMPUTE.md §11.3's kept credential, §11.7's

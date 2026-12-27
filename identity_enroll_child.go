@@ -40,6 +40,10 @@ type SidecarEnrollment struct {
 	Enrolled       bool   `json:"enrolled"`
 	ParentClientId string `json:"parent_client_id"`
 	Generation     int64  `json:"generation"`
+	// Whose sidecar this is: the member its own client token names (SidecarTokenMemberId), or sidecar.json while the
+	// keychain does not open, for a team is one network of several people. While a start over waits for its new device,
+	// not enrolled, the person who confirmed it. Empty where nothing names one, and from an older core.
+	MemberId string `json:"member_id"`
 }
 
 // The enrollment as persisted, independently of whether its client is running. The parent is attribution only.
@@ -49,18 +53,26 @@ func (self *Sidecar) Enrollment() SidecarEnrollment {
 	if self.instance == nil || networkId == nil {
 		return enrollment
 	}
+	owner, _ := self.instance.recordedOwner(*networkId)
 	row, ok := self.networkRecordOf(*networkId)
 	if !ok {
+		enrollment.setMember(owner.memberId)
 		return enrollment
 	}
 	enrollment.Enrolled = true
 	if row.Child && row.ParentClientId != (Id{}) {
 		enrollment.ParentClientId = row.ParentClientId.String()
 	}
+	secrets := self.instance.secrets(*networkId, sidecarCoreSecretsNamespace)
+	memberId, _, err := sidecarBoundMemberId(secrets, *networkId)
+	if err != nil {
+		memberId = owner.memberId
+	}
+	enrollment.setMember(memberId)
 	enrollment.Generation = row.Generation
 	if row.Generation == 0 {
 		// An older file left the generation in the keychain. Read it only if it belongs to this row's client.
-		record, err := loadSidecarIdentity(self.instance.secrets(*networkId, sidecarCoreSecretsNamespace))
+		record, err := loadSidecarIdentity(secrets)
 		if err == nil {
 			defer record.keys.erase()
 			if record.identity.ClientId == row.ClientId && record.identity.SidecarId == row.SidecarId {
@@ -71,10 +83,20 @@ func (self *Sidecar) Enrollment() SidecarEnrollment {
 	return enrollment
 }
 
-// Enrolls this sidecar as a child of its host's device client, credential.MintChild minting it, joining a Team by
-// invite, nil for none. Called by Enroll.
-func (self *Sidecar) enrollChild(ctx context.Context, credential *SidecarEnrollCredential, invite *MemberInvite) error {
-	return self.enrollMintedClient(ctx, credential, nil, invite, credential.MintChild)
+// Names the member the sidecar is bound to, and nobody for the zero id.
+func (self *SidecarEnrollment) setMember(memberId Id) {
+	if memberId != (Id{}) {
+		self.MemberId = memberId.String()
+	}
+}
+
+// Enrolls this sidecar as a child of its host's device client, credential.MintChild minting it. Called by Enroll.
+func (self *Sidecar) enrollChild(ctx context.Context, credential *SidecarEnrollCredential) error {
+	if err := self.enrollMintedClient(ctx, credential, nil, bindingChild, credential.MintChild); err != nil {
+		return err
+	}
+	self.endNetworkStart()
+	return nil
 }
 
 // Binds a top-level, read-only browser client to this keychain. The key-origin
@@ -84,13 +106,18 @@ func (self *Sidecar) EnrollPageClient(ctx context.Context, networkId Id, ephemer
 	if networkId == (Id{}) || mint == nil {
 		return ErrSidecarApiArgs
 	}
-	return self.enrollMintedClient(ctx, &SidecarEnrollCredential{Ephemeral: ephemeral}, &networkId, nil,
+	operation := bindingPage
+	if ephemeral {
+		operation = bindingBurner
+	}
+	return self.enrollMintedClient(ctx, &SidecarEnrollCredential{Ephemeral: ephemeral}, &networkId, operation,
 		func(ctx context.Context, _ []byte) (*SidecarAuthClientResult, error) { return mint(ctx) })
 }
 
-// Child and browser clients use the same identity binding and storage order. Only a device's
-// child mint takes the ClientKey before binding or records the child lifecycle, and only one joins by an invite.
-func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *SidecarEnrollCredential, pageNetwork *Id, invite *MemberInvite, mint func(context.Context, []byte) (*SidecarAuthClientResult, error)) error {
+// Child, browser and network-starting clients use the same identity binding and storage order. Only a device's
+// child mint takes the ClientKey before binding or records the child lifecycle.
+func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *SidecarEnrollCredential, pageNetwork *Id, operation sidecarBindingOperation,
+	mint func(context.Context, []byte) (*SidecarAuthClientResult, error)) error {
 	if self.instance == nil || self.sidecarApi == nil {
 		return ErrSidecarClosed
 	}
@@ -105,28 +132,25 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	knownNetworkId := self.enrolledNetworkId()
-	if invite != nil && knownNetworkId != nil {
-		// a sidecar of a network it holds re-enrolls; an invite admits a new device
-		return ErrMemberInviteEnrollment
-	}
 	startingOver := self.isStartingOver(knownNetworkId)
-	allowStartOver := startingOver && pageNetwork == nil && !credential.Replace && !credential.Ephemeral
+	allowStartOver := startingOver && operation == bindingChild && !credential.Replace && !credential.Ephemeral
 	if (startingOver || self.isStartingOver(pageNetwork)) && !allowStartOver {
 		return ErrSidecarStartOverPending
 	}
-	source := sidecarBindingSource{operation: bindingChild, parentClientId: credential.ParentClientId}
-	if pageNetwork != nil {
-		if knownNetworkId != nil && *pageNetwork != *knownNetworkId {
-			return ErrSidecarEnrolled
-		}
-		source = sidecarBindingSource{operation: bindingPage}
-		if credential.Ephemeral {
-			source.operation = bindingBurner
-		}
+	source := sidecarBindingSource{operation: operation, parentClientId: credential.ParentClientId}
+	if pageNetwork != nil && knownNetworkId != nil && *pageNetwork != *knownNetworkId {
+		return ErrSidecarEnrolled
 	}
+	// a client with no parent lives by its own marks alone
+	topLevel := operation != bindingChild
 	enrollErr := self.checkEnrollable(credential)
 	if enrollErr != nil && !errors.Is(enrollErr, ErrSidecarEnrolled) {
 		return enrollErr
+	}
+	if knownNetworkId != nil && credential.MemberId != (Id{}) {
+		if err := self.checkContinues(*knownNetworkId, credential.MemberId, false); err != nil {
+			return err
+		}
 	}
 	if !startingOver {
 		if bound, err := self.resumeBinding(ctx, knownNetworkId, credential.Replace, source, nil); err != nil || bound != nil {
@@ -137,7 +161,7 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 		return enrollErr
 	}
 	// only a device's first child: a re-enrollment has its journal, and a page client is minted once by its code
-	first := knownNetworkId == nil && !startingOver && pageNetwork == nil
+	first := knownNetworkId == nil && !startingOver && operation == bindingChild
 	unanswered := self.takeUnansweredChild(ctx, first, credential.ParentClientId)
 	var previous *sidecarIdentityRecord
 	previousByJwt := ""
@@ -228,11 +252,11 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 		}
 		return cause
 	}
-	if !result.AdminRefused || !result.StrictExp || (pageNetwork != nil && (!result.DeclaresNoEgress || result.ForwardOnly)) {
+	if !result.AdminRefused || !result.StrictExp || (topLevel && (!result.DeclaresNoEgress || result.ForwardOnly)) {
 		// the child could administer the network or outlive its 7 days: nothing of it is kept (D-CORE-7, §7.4)
 		return abandon(ErrSidecarEnrollNotAdminRefused)
 	}
-	if pageNetwork != nil {
+	if topLevel {
 		claims := parseSidecarJwt(result.ByClientJwt).claims
 		if claims["admin_refused"] != true || claims["strict_exp"] != true || claims["declares_no_egress"] != true || claims["forward_only"] == true {
 			return abandon(ErrSidecarEnrollNotAdminRefused)
@@ -258,6 +282,12 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 		return abandon(ErrSidecarStartOverPending)
 	}
 
+	if previous != nil || startingOver {
+		if err := self.checkSameMember(networkId, result.ByClientJwt, source.operation); err != nil {
+			return abandon(err)
+		}
+	}
+
 	var signedBinding []byte
 	if unanswered.bound() {
 		signedBinding = unanswered.signedBinding
@@ -268,6 +298,8 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 			ClientId:   clientId,
 			Generation: generation,
 			IssuedAt:   self.clock.Now(),
+			// a page and a burner are browsers, and a device that was one stays one under the same identity
+			Browser: operation == bindingPage || operation == bindingBurner || previous != nil && previous.identity.Browser,
 		}, keys.identitySeed, keys.clientKeySeed)
 		if err != nil {
 			return abandon(err)
@@ -277,16 +309,8 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 		_, err := self.changeBinding(ctx, previous, keys, signedBinding, result.ByClientJwt, previousByJwt, source, false, nil)
 		return err
 	}
-	var join *SidecarInviteJoin
-	if invite != nil {
-		// the same join each try, since the keys and the binding of one that got no answer are
-		join, err = invite.joinOf(result.ByClientJwt, networkId, sidecarId, keys.identityPublicKey())
-		if err != nil {
-			return abandon(err)
-		}
-	}
 	testHookBarrier("identity.bind.before", sidecarId.String())
-	boundGeneration, err := childApi.BindJoining(ctx, signedBinding, join)
+	boundGeneration, err := childApi.Bind(ctx, signedBinding)
 	testHookBarrier("identity.bind.after", sidecarId.String())
 	var refusal *SidecarApiError
 	if err != nil && first && (!errors.As(err, &refusal) || http.StatusInternalServerError <= refusal.Status) {
@@ -307,7 +331,7 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 	err = self.persistFirstEnrollment(ctx, &sidecarFirstEnrollment{
 		record: SidecarNetworkRecord{
 			NetworkId: networkId, ClientId: clientId, SidecarId: sidecarId, Generation: generation,
-			Child: pageNetwork == nil, ParentClientId: source.parentClientId,
+			Child: !topLevel, ParentClientId: source.parentClientId,
 		},
 		keys: keys, binding: signedBinding, byJwt: result.ByClientJwt, readerKeySeed: readerKeySeed, anchor: anchor,
 		knownNetwork: knownNetworkId != nil, startingOver: startingOver, allowStartOver: allowStartOver,

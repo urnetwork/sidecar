@@ -5,6 +5,7 @@ package computeservice
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/model"
@@ -66,20 +67,52 @@ func (self *ComputeEngine) RecoverTeeCharge(ctx context.Context, opKey sidecar.I
 		if self.clock.Now().Before(op.grant.expires) {
 			return errComputeTeePending
 		}
-		decision, err := (computeTeeOutcome{release: true, accountHeld: true}).encode()
+		outcome, err := broker.unsent(ctx, op, operations.settings.TeeRecoverAfter)
+		if err != nil {
+			return err
+		}
+		decision, err := outcome.encode()
 		if err != nil {
 			return err
 		}
 		if err := model.ComputeTeeCancelBeforeDispatch(ctx, db, opKey, row.Operation, decision, self.clock.Now()); err != nil {
 			return err
 		}
-		return broker.release(ctx, op, true)
+		return broker.release(ctx, op, outcome.accountHeld)
 	}
 	_, err = broker.settle(ctx, op, "")
 	if errors.Is(err, errComputeTeeUnserved) {
 		return nil
 	}
+	if err != nil && !self.clock.Now().Before(op.grant.issued.Add(operations.settings.OpReleaseAfter)) {
+		// nobody will say any more what it used, and no one is charged by a guess (§9.7): what it cost is URnetwork's,
+		// and the account's next balance shows it
+		if broker.release(ctx, op, true) != nil {
+			return errComputeTeePending
+		}
+		self.log.Warningf("[compute] a TEE call whose usage never became known was given up at no charge: %s", opKey)
+		return nil
+	}
 	return err
+}
+
+// The release of a call that expired before it was sent. The broker that admitted it may have ended, or got no answer from
+// the account's store, before the account held anything. Then only the customer's hold goes back: a release that waits
+// for an account reservation nobody made never ends. A reservation still on its way counts as none only settle after
+// the grant's end, which is longer than an admission takes.
+func (self *computeTeeBroker) unsent(ctx context.Context, op computeTeeOperation, settle time.Duration) (computeTeeOutcome, error) {
+	history, ok := self.account.store.(computeTeeAccountHistory)
+	if !ok {
+		return computeTeeOutcome{}, errComputeTeePending
+	}
+	_, err := history.disposition(ctx, op.grant.pick.terms.account, op.opKey)
+	switch {
+	case err == nil:
+		return computeTeeOutcome{release: true, accountHeld: true}, nil
+	case errors.Is(err, errComputeUsdcRequestNotReserved) && !self.now().Before(op.grant.expires.Add(settle)):
+		return computeTeeOutcome{release: true}, nil
+	}
+	return computeTeeOutcome{}, errComputeTeePending
 }
 
 // Run before the ordinary compute_op_recover pass. A failed lookup leaves its operation

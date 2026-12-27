@@ -3,7 +3,7 @@
 // issue again; a model's refusal fails the run; and the part takes no default word, since an issue retires the IdP's
 // bearer.
 
-package main
+package cli
 
 import (
 	"context"

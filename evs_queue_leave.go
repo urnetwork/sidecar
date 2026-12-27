@@ -230,7 +230,7 @@ func (self *evsQueue) noteLeftWithLock(store SidecarStore, genesis [sha256.Size]
 // Has each repo of left, the note, made anew: one begun already is on the island this device had before the store took it
 // back, and the island it goes to now is another. A repo nothing waits for any more is not made there at all.
 func (self *evsQueue) makeLeftAnewWithLock(store SidecarStore, left *evsQueueLeft) error {
-	waiting, err := self.waitingWithLock(store, func(record *evsQueueRecord) bool { return record.Kept == nil && record.State == EvsQueueWaiting })
+	waiting, err := self.waitingWithLock(store, func(record *evsQueueRecord) bool { return record.Aside == nil && record.State == EvsQueueWaiting })
 	if err != nil {
 		return err
 	}
@@ -476,7 +476,7 @@ func (self *evsQueue) leftBehind(genesis [sha256.Size]byte, island bool) ([]*evs
 	records, err := self.waitingWithLock(store, func(record *evsQueueRecord) bool {
 		elsewhere := record.Source != nil && record.Source.GenesisSha256 != genesis
 		return !record.Filling && (record.setAside() ||
-			elsewhere && (record.Kept != nil || record.Kind != EvsQueueKindRecord && !(island && left.carries(record))))
+			elsewhere && (record.Aside != nil || record.Kind != EvsQueueKindRecord && !(island && left.carries(record))))
 	})
 	names := map[string]string{}
 	if left != nil {
@@ -663,13 +663,12 @@ func (self *evsQueue) pushLeft(ctx context.Context, store SidecarStore, genesis 
 			continue
 		}
 		if write.Content == nil {
-			record.State, record.Code = EvsQueueRefused, EvsQueueCodeContent
-			return self.end(record)
+			return self.refuse(ctx, record, EvsQueueCodeContent)
 		}
 		blob, err := self.contentBlob(record.RepoId, record.QueueId, write.Content, budget)
 		if errors.Is(err, ErrEvsQueueContent) {
-			record.State, record.Code = EvsQueueRefused, EvsQueueCodeContent
-			return self.end(record)
+			// one failed read ends nothing (evs_queue_deliver.go's unread row)
+			return self.unread(ctx, record, err)
 		}
 		if err != nil {
 			return err

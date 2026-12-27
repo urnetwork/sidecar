@@ -2,7 +2,7 @@
 // The normal draft, history, completion, search, clipboard, events and
 // display frame see only masks. Escape releases the buffer and leaves a
 // pending human prompt with its owner.
-package main
+package cli
 
 import (
 	"bytes"
@@ -16,6 +16,10 @@ import (
 
 	"github.com/urnetwork/sidecar"
 )
+
+// Ends every result of a redaction, which never rewrites git history
+// (DESIGN-COMPUTE.md §37.10).
+const urRedactionCommits = "Commits aren't changed. If this text is in one, change the password or key."
 
 // The view owner supplies actions over the daemon and the private
 // presence channel. There is deliberately no ordinary chat callback.
@@ -100,6 +104,25 @@ func (self *urHarnessConsoleInputView) beginHuman(owner *urHarnessConsolePrivacy
 	return true
 }
 
+// What the person reads before they type field: the warning, who asks and why, the call, and where the value goes. All of
+// it but our own words is an agent's or a host's text, for the caller to sanitize.
+func urHumanRequestText(request *sidecar.HumanInputRequest, field sidecar.HumanInputField) string {
+	dest := request.Destination
+	warning := ""
+	if request.Tainted {
+		warning = "This run read outside content. Check where this goes.\n"
+	}
+	text := fmt.Sprintf("%s%s asks for %q (%s)\n%s\nCall %q\nDestination %q %s", warning, urHarnessHumanAsker(request), field.Label, field.Kind,
+		urHarnessHumanTask(request), request.Call, dest.Origin, dest.Warning)
+	if dest.ConnectionId != (sidecar.Id{}) {
+		text += fmt.Sprintf("\nConnection %s", dest.ConnectionId)
+	}
+	if dest.EnclaveId != (sidecar.Id{}) {
+		text += fmt.Sprintf("\nEnclave %q (%s), egress %q. Files saved by the command may be visible to agents.", dest.Provider, dest.Label, dest.Egress)
+	}
+	return text
+}
+
 // Paint only the agent's public request, its destination and the mask.
 // The taint warning precedes all agent-supplied text and control bytes
 // are removed by the same sanitizer as the rest of the viewport.
@@ -108,19 +131,7 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 	title := "Redact"
 	if request := edit.request; request != nil {
 		field := request.Fields[edit.index]
-		dest := request.Destination
-		warning := ""
-		if request.Tainted {
-			warning = "This run read outside content. Check where this goes.\n"
-		}
-		title = fmt.Sprintf("%s%s asks for %q (%s)\n%s\nCall %q\nDestination %q %s", warning, urHarnessHumanAsker(request), field.Label, field.Kind,
-			urHarnessHumanTask(request), request.Call, dest.Origin, dest.Warning)
-		if dest.ConnectionId != (sidecar.Id{}) {
-			title += fmt.Sprintf("\nConnection %s", dest.ConnectionId)
-		}
-		if dest.EnclaveId != (sidecar.Id{}) {
-			title += fmt.Sprintf("\nEnclave %q (%s), egress %q. Files saved by the command may be visible to agents.", dest.Provider, dest.Label, dest.Egress)
-		}
+		title = urHumanRequestText(request, field)
 		switch {
 		case field.Saved:
 			title += fmt.Sprintf("\nUse your saved %q in this run?", field.Label)
@@ -156,7 +167,7 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 		if preview.NeverLeft {
 			title += "\n" + urRedactionNeverLeft
 		}
-		title += "\nRedact all, and wherever it is met from now on?"
+		title += "\nRedact all, and wherever it is met from now on?\n" + urRedactionCommits
 	}
 	if edit.result != "" {
 		title = edit.result
@@ -309,7 +320,11 @@ func (self *urHarnessConsoleInputView) submitPrivate() {
 		}
 		current, currentErr := owner.human.Approval(edit.uses)
 		shown, shownErr := request.Approval(edit.uses)
-		if currentErr != nil || shownErr != nil || !bytes.Equal(current, shown) || owner.submit == nil || owner.submit(owner.ctx, request, edit.values, slices.Clone(edit.uses)) != nil {
+		if currentErr != nil || shownErr != nil || !bytes.Equal(current, shown) || owner.submit == nil {
+			self.endPrivate("This request has changed. Open Needs you to read it again.")
+			return
+		}
+		if err := owner.submit(owner.ctx, request, edit.values, slices.Clone(edit.uses)); err != nil {
 			self.endPrivate(urHarnessHumanUnverified)
 			return
 		}
@@ -362,13 +377,14 @@ func (self *urHarnessConsoleInputView) submitPrivate() {
 		if decided.NeverLeft {
 			rest = urRedactionNeverLeft + " " + rest
 		}
-		self.endPrivate(redacted + " " + rest)
+		// the hint is one row, so what the person may have to do comes first
+		self.endPrivate(redacted + " " + urRedactionCommits + " " + rest)
 		return
 	}
 	// a line for each place it went is more than the hint holds, so the takeover stays until the person has read them
 	edit.close()
 	edit.cancel, edit.done = false, redacted
-	edit.result = strings.Join(slices.Concat([]string{redacted}, left, []string{rest}), "\n")
+	edit.result = strings.Join(slices.Concat([]string{redacted}, left, []string{urRedactionCommits, rest}), "\n")
 	self.paintPrivate()
 }
 

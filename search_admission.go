@@ -23,7 +23,7 @@ import (
 var errSearchAdmissionEnded = errors.New("search: the call ended before the view of a hit answered")
 
 // What one call admits; a nil member admits everything.
-type searchAdmission struct {
+type searchView struct {
 	row func(repoId Id, docKind int, path string) bool
 	hit func(ctx context.Context, hit *SearchHitRef) bool
 }
@@ -38,8 +38,8 @@ type searchRankAdmission interface {
 var _ searchRankAdmission = (*searchEngineStream)(nil)
 
 // The admission of a call that leaves mail out where excludeMail, and what admit and visible refuse.
-func newSearchAdmission(excludeMail bool, admit func(repoId Id, path string) bool, visible func(ctx context.Context, hit *SearchHitRef) bool) *searchAdmission {
-	return &searchAdmission{
+func newSearchView(excludeMail bool, admit func(repoId Id, path string) bool, visible func(ctx context.Context, hit *SearchHitRef) bool) *searchView {
+	return &searchView{
 		row: func(repoId Id, docKind int, path string) bool {
 			if excludeMail && searchDocumentIsMail(docKind, path) {
 				return false
@@ -57,7 +57,7 @@ func searchDocumentIsMail(docKind int, path string) bool {
 }
 
 // Sets what the pages from now on admit: the call's, a cursor's page taking its own call's.
-func (self *searchEngineStream) setAdmission(admission *searchAdmission) {
+func (self *searchEngineStream) setAdmission(admission *searchView) {
 	self.pageLock.Lock()
 	defer self.pageLock.Unlock()
 	self.admission = admission

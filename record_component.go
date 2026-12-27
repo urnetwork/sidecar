@@ -19,6 +19,8 @@ import (
 // it.
 type recordComponent struct {
 	record *SidecarRecord
+	// makes the member's vault and this device its admin, nil where the record is bound to no member's config
+	vault *recordVaultMember
 	// each attached generation's loop, waited for at Close
 	runs sync.WaitGroup
 }
@@ -46,8 +48,16 @@ func (self *recordComponent) Name() string {
 }
 
 // Starts the generation's push loop, which ends with env.Ctx, and beside it resumes any erasure a kill cut short
-// (record_erase.go) and shares the person's redactions with their other devices (scrub_share.go).
+// (record_erase.go), keeps the member's vault made (record_vault_member.go) and shares the person's redactions with their
+// other devices (scrub_share.go).
 func (self *recordComponent) Attach(env *SidecarEnv) error {
+	if self.vault != nil {
+		self.runs.Add(1)
+		go func() {
+			defer self.runs.Done()
+			self.vault.run(env.Ctx)
+		}()
+	}
 	if sharing, ok := self.record.sharing.(*scrubShare); ok {
 		self.runs.Add(1)
 		go func() {

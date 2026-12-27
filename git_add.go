@@ -24,7 +24,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"path"
 	"slices"
 	"strings"
@@ -132,10 +131,10 @@ func (self *GitRepository) Add(ctx context.Context, args *GitAddArgs) error {
 		seen[entry.Path] = true
 		state := GitEntryModified
 		if entry.Stage == 0 {
-			if state, err = self.worktree.EntryState(ctx, entry, indexTime); err != nil {
+			if state, err = self.worktree.changeState(ctx, entry, indexTime); err != nil {
 				return err
 			}
-		} else if _, err := self.fileSystem.Lstat(entry.Path); errors.Is(err, fs.ErrNotExist) {
+		} else if info, err := self.fileSystem.Lstat(entry.Path); gitNothingStands(err) || err == nil && info.IsDir() {
 			state = GitEntryDeleted
 		}
 		switch state {
@@ -175,6 +174,10 @@ func (self *GitRepository) Add(ctx context.Context, args *GitAddArgs) error {
 				next, err := self.stageFile(name, nil)
 				if err != nil {
 					return err
+				}
+				for directory := path.Dir(name); directory != "."; directory = path.Dir(directory) {
+					// a file that the directory took the place of, where no path named it
+					staged.Remove(directory)
 				}
 				if err := staged.Set(next); err != nil {
 					return err

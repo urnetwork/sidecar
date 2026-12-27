@@ -56,8 +56,12 @@ type harnessCallResult struct {
 	details     json.RawMessage
 	keep        bool
 	isError     bool
-	untrusted   bool
-	durationMs  *int64
+	// no result yet: the call runs on as a job, or waits for a person (harness_act_mark.go)
+	isReceipt bool
+	// the other calls whose results it holds, a job tool's
+	resultOf   []string
+	untrusted  bool
+	durationMs *int64
 	// whether the tool is built into sidecar, whose keep: false the record honors (§24.9)
 	builtIn bool
 	// why the call never reached its tool, HarnessRefusedCallTool or HarnessRefusedCallArguments, empty where it did
@@ -77,8 +81,13 @@ func (self *harnessCallResult) message(timestampMs int64, withDetails bool) *Har
 	if !withDetails || !self.keep {
 		details = nil
 	}
-	return NewHarnessPiToolResultMessage(self.toolCall.Id, self.toolCall.Name,
+	message := NewHarnessPiToolResultMessage(self.toolCall.Id, self.toolCall.Name,
 		[]*HarnessPiBlock{NewHarnessPiTextBlock(self.text)}, details, self.isError, timestampMs)
+	if self.isReceipt {
+		message.object.set(harnessReceiptMember, true)
+	}
+	harnessStampResultOf(message, self.resultOf)
+	return message
 }
 
 // Whether err refused the entry of an ordinary read for its size, which its details are part of. The model reads the
@@ -133,8 +142,8 @@ type harnessOwnToolKey struct{}
 // Runs one call: the tool found in the agent's set, the call built, the hooks told if it runs long.
 func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolCall *HarnessPiToolCall, args []byte, job *harnessJob) *harnessCallResult {
 	result := &harnessCallResult{toolCall: toolCall, keep: true}
-	if !self.lease.holds() {
-		result.text = ErrSessionClaimUnavailable.Error()
+	if err := self.lease.work(ctx); err != nil {
+		result.text = err.Error()
 		result.isError = true
 		return result
 	}
@@ -225,11 +234,13 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 		answer := self.harness.parked.park(self, call, spec, tool, &resolvedCall, parked)
 		result.text = answer.text
 		result.details = answer.details
+		result.isReceipt = true
 		return result
 	}
 	result.commandStarted = call.commandStarted.Load()
 	if err != nil {
 		result.text = err.Error()
+		result.details = harnessNeedDetailsOf(err)
 		result.isError = true
 		result.noteUnparsed(err)
 		return result
@@ -238,6 +249,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	result.files = ran.files
 	result.readback = call.readback
 	result.writtenPath = ran.result.writtenPath
+	result.resultOf = ran.result.resultOf
 	result.executed = &resolvedCall
 	result.text = ran.result.Text
 	result.details = ran.result.Details
@@ -285,9 +297,11 @@ func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCa
 	}()
 	call.guidance = &self.guidance
 	call.guidanceBytes = self.harness.settings.RepositoryGuidanceByteCount
+	call.guidanceSkillCount = self.harness.settings.RepositorySkillCount
 	call.parseGates = self.controls.ParseGates.enabled(strong)
 	call.commandSyntax = self.controls.CommandSyntax.enabled(strong)
 	call.agent = self
+	call.work = self.currentWork()
 	call.parkable = func() bool {
 		return self.harness.approvals != nil && self.harness.parked.reserve(call)
 	}
@@ -531,6 +545,9 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 					}
 					return nil, ctx.Err()
 				}
+				if err != nil {
+					self.persistActs(ctx, []*harnessCallResult{result})
+				}
 			}
 			if err != nil {
 				return nil, err
@@ -595,10 +612,15 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 	for i, result := range results {
 		if result == nil {
 			message.earlyReads = nil
-			return nil, self.pause(ctx, message, toolCalls[i:], done, turnCount, nil, results[i:])
+			err := self.pause(ctx, message, toolCalls[i:], done, turnCount, nil, results[i:])
+			if err != errHarnessBackgrounded {
+				self.persistActs(ctx, results[i:])
+			}
+			return nil, err
 		}
 		resultMessage, err := self.persistResult(ctx, result, meterFor(i))
 		if err != nil {
+			self.persistActs(ctx, results[i:])
 			return nil, err
 		}
 		done = append(done, resultMessage)
@@ -618,6 +640,24 @@ func (self *harnessAgent) persistResult(ctx context.Context, result *harnessCall
 		self.emitCalendarProposals(result.calendarProposals, seq)
 	}
 	return shown, nil
+}
+
+// The turn has ended before these results were written. Those of calls that did something outward are written all the same, so that the
+// model knows of it when the session goes on. One that can't be written stays open (harness_act_mark.go).
+func (self *harnessAgent) persistActs(ctx context.Context, results []*harnessCallResult) {
+	if ctx.Err() == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.harness.settings.ActResultTimeout)
+	defer cancel()
+	for _, result := range results {
+		if result == nil || result.isReceipt || !self.run.openActs.isUnrecorded(result.toolCall.Id) {
+			continue
+		}
+		if _, err := self.persistResult(ctx, result, nil); err != nil {
+			self.harness.log.Warningf("[harness]what a stopped turn did could not be written: %v", err)
+		}
+	}
 }
 
 // Writes the ordinary result entry before work state or result messages become visible.
@@ -681,6 +721,7 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 		shown = NewHarnessPiToolResultMessage(result.toolCall.Id, result.toolCall.Name,
 			[]*HarnessPiBlock{NewHarnessPiTextBlock(result.text)}, result.details, result.isError, timestampMs)
 		shown.readResult = result.readResult
+		shown.entryId, shown.entryUntrusted = entry.Id(), result.untrusted
 		if meter != nil {
 			shown.object.set(harnessTurnMeterMember, meter)
 		}

@@ -284,15 +284,16 @@ func (self *programImportStoreRepository) branch(ctx context.Context, run Progra
 // reaches, and that one as its base: no base where there is none within the bound.
 func (self *programImportStoreRepository) commits(ctx context.Context, scratch *programImportScratch, branch *programImportBranch) error {
 	source := newGitPushSource(scratch.objects)
-	published := map[EvsGitOid]bool{}
+	// what the branch has past the store's main, nil where that has no commit yet
+	var past map[EvsGitOid]bool
 	if main := scratch.tips[string(EvsMainRefName)]; main != nil {
 		var err error
-		if published, err = source.closureOf(ctx, []EvsGitOid{*main}); err != nil {
+		if past, err = source.past(ctx, branch.Tip, []EvsGitOid{*main}); err != nil {
 			return err
 		}
 	}
 	at := branch.Tip
-	for !published[at] {
+	for past == nil || past[at] {
 		parents, err := source.parentsOf(ctx, at)
 		if err != nil {
 			return err

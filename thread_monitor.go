@@ -138,21 +138,7 @@ func (self *ThreadMonitor) run() {
 		changed = self.drops.wake
 	}
 	for {
-		next := self.nextFolder
-		if !self.nextLoad.IsZero() && (next.IsZero() || self.nextLoad.Before(next)) {
-			next = self.nextLoad
-		}
-		if !digest.IsZero() && (next.IsZero() || digest.Before(next)) {
-			next = digest
-		}
-		if !cleanup.IsZero() && (next.IsZero() || cleanup.Before(next)) {
-			next = cleanup
-		}
-		for _, session := range self.sessions {
-			if next.IsZero() || session.due.Before(next) {
-				next = session.due
-			}
-		}
+		next := self.nextLook(digest, cleanup)
 		var wake <-chan time.Time
 		var stop func() bool
 		if !next.IsZero() {
@@ -228,6 +214,33 @@ func (self *ThreadMonitor) run() {
 	}
 }
 
+// When the monitor looks again at what is due, given the next weekly check and the next cleanup: zero for never.
+func (self *ThreadMonitor) nextLook(digest time.Time, cleanup time.Time) time.Time {
+	next := self.nextFolder
+	if !self.nextLoad.IsZero() && (next.IsZero() || self.nextLoad.Before(next)) {
+		next = self.nextLoad
+	}
+	if !digest.IsZero() {
+		if next.IsZero() || digest.Before(next) {
+			next = digest
+		}
+		// a timer stands still while the computer sleeps, so one that is set for days comes that much too late: the date is
+		// looked at in between
+		if look := self.clock.Now().Add(self.store.Settings().FolderInterval); look.Before(next) {
+			next = look
+		}
+	}
+	if !cleanup.IsZero() && (next.IsZero() || cleanup.Before(next)) {
+		next = cleanup
+	}
+	for _, session := range self.sessions {
+		if next.IsZero() || session.due.Before(next) {
+			next = session.due
+		}
+	}
+	return next
+}
+
 // Validate after resolving aliases, including a symlink to home or to the disk root.
 func threadMonitorFolder(folder string) (string, error) {
 	if !filepath.IsAbs(folder) {
@@ -241,13 +254,15 @@ func threadMonitorFolder(folder string) (string, error) {
 	if err != nil || !info.IsDir() {
 		return "", ErrThreadFolderRefused
 	}
-	home, err := os.UserHomeDir()
+	homes, err := personHomes()
 	if err != nil {
 		return "", ErrThreadFolderRefused
 	}
-	homeInfo, err := os.Stat(home)
-	if err != nil || os.SameFile(homeInfo, info) {
-		return "", ErrThreadFolderRefused
+	for _, home := range homes {
+		homeInfo, err := os.Stat(home)
+		if err != nil || os.SameFile(homeInfo, info) {
+			return "", ErrThreadFolderRefused
+		}
 	}
 	return resolved, nil
 }
@@ -478,10 +493,10 @@ func threadSessionRepositories(ctx context.Context, folder string) ([]string, er
 		if resolved, err := threadMonitorFolder(directory); err != nil || resolved != directory {
 			return nil, nil
 		}
-		if _, err := os.Lstat(filepath.Join(directory, ".git")); err == nil {
-			return []string{directory}, nil
-		} else if !os.IsNotExist(err) {
+		if held, err := threadHoldsRepository(directory); err != nil {
 			return nil, err
+		} else if held {
+			return []string{directory}, nil
 		}
 	}
 	return nil, nil

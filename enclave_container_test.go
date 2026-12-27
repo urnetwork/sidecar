@@ -50,6 +50,10 @@ func TestEnclaveContainerPlan(t *testing.T) {
 	if argv[0] != settings.SystemdRunPath || nspawn < 0 || !enclaveTestHas(argv[:nspawn], "--scope") {
 		t.Fatalf("the start is not systemd-run's scope around nspawn: %v", argv)
 	}
+	// the OOM killer takes it before the daemon
+	if choom := argv[nspawn-4 : nspawn]; !slices.Equal(choom, []string{settings.ChoomPath, "--adjust", "500", "--"}) {
+		t.Errorf("its OOM score: %v", choom)
+	}
 	// the scope's limits leave the daemon its share, and its devices are closed but for the basics
 	for _, want := range []string{
 		"--unit=ur-agents.scope", "--slice=ur-containers.slice", "--property=Delegate=yes",
@@ -61,8 +65,8 @@ func TestEnclaveContainerPlan(t *testing.T) {
 	}
 	for _, want := range []string{
 		"--keep-unit", "--register=no", "--settings=no", "--machine=ur-agents", "--directory=" + agents.RootPath,
-		"--private-users=524288:65536", "--private-users-ownership=map", "--network-veth", "--resolv-conf=off",
-		"--kill-signal=SIGRTMIN+3", "--oom-score-adjust=500",
+		"--private-users=524288:65536", "--private-users-ownership=off", "--network-veth", "--resolv-conf=off",
+		"--kill-signal=SIGRTMIN+3",
 		"--system-call-filter=~io_uring_setup io_uring_enter io_uring_register userfaultfd",
 		"--bind-ro=/usr/bin/ur:/usr/local/bin/ur",
 		"--bind-ro=/usr/bin/ur:" + settings.SeccompShimMountPath,
@@ -119,6 +123,10 @@ func TestEnclaveContainerPlan(t *testing.T) {
 	}
 	if !slices.Equal(exec.Argv, want) || exec.Name != enclaveSeccompShimName || exec.CgroupPath != agents.ExecCgroupPath || !exec.CgroupLeaf {
 		t.Errorf("the exec is %v as %s in %s", exec.Argv, exec.Name, exec.CgroupPath)
+	}
+	// each command takes a share of its own, so one build can't starve the rest (D5)
+	if exec.Limits == nil || *exec.Limits != (EnclaveContainerExecLimits{CpuWeight: 100, MemoryMaxPercent: 50}) {
+		t.Errorf("one command's limits are %+v", exec.Limits)
 	}
 	if !slices.Equal(exec.Env, []string{"HOME=/root", "PATH=" + settings.ExecSearchPath}) {
 		t.Errorf("the exec's environment is %v", exec.Env)
@@ -198,6 +206,9 @@ func TestEnclaveContainerSettingsRefuseOverlaps(t *testing.T) {
 		func(settings *EnclaveContainerSettings) { settings.StartPollInterval = 0 },
 		func(settings *EnclaveContainerSettings) { settings.Socket.MountPath = "/run/ur/other.sock" },
 		func(settings *EnclaveContainerSettings) { settings.Socket.SessionCount = 0 },
+		func(settings *EnclaveContainerSettings) { settings.Socket.McpSessionCount = 0 },
+		func(settings *EnclaveContainerSettings) { settings.Agents.ExecCpuWeight = 10001 },
+		func(settings *EnclaveContainerSettings) { settings.Edit.ExecMemoryMaxPercent = 101 },
 	}
 	for i, change := range cases {
 		settings := DefaultEnclaveContainerSettings()
@@ -226,7 +237,8 @@ func enclaveTestSeccompData(nr uint32, arch uint32, args ...uint32) []byte {
 func TestEnclaveSeccompProfile(t *testing.T) {
 	profile := EnclaveContainerSeccompProfile()
 	allow := int(enclaveSeccompRetAllow)
-	kill := int(enclaveSeccompRetKillProcess)
+	killAction := uint32(enclaveSeccompRetKillProcess) // over an int on 32-bit, where the VM's answer wraps the same way
+	kill := int(killAction)
 	eperm := int(enclaveSeccompRetErrno | enclaveSeccompErrnoEperm)
 	enosys := int(enclaveSeccompRetErrno | enclaveSeccompErrnoEnosys)
 	cloneNewNs := uint32(0x00020000)
@@ -682,6 +694,34 @@ func TestEnclaveContainerStartsAndStopsInOrder(t *testing.T) {
 	}
 	if _, err := container.RootHandle(); !errors.Is(err, ErrEnclaveContainerState) {
 		t.Errorf("a stopped container's root: %v", err)
+	}
+}
+
+// A stop that took all of its caller's time still withdraws the container's rules, and the firewall takes the next start.
+func TestEnclaveContainerStopOutlivesItsCaller(t *testing.T) {
+	firewall := NewEnclaveHostFirewall(&EnclaveHostFirewallArgs{System: &testEnclaveFirewallSystem{}})
+	if err := firewall.Install(t.Context(), &EnclaveFirewallPlan{TunInterface: "ur-ur", Mode: EnclaveEgressNone}); err != nil {
+		t.Fatal(err)
+	}
+	settings := DefaultEnclaveContainerSettings()
+	container, err := NewEnclaveContainer(&EnclaveContainerArgs{
+		Settings: settings, Role: EnclaveContainerRoleAgents, Firewall: firewall,
+		System: &enclaveContainerTestSystem{t: t, leaderPolls: 2, terminates: true},
+		Clock:  &enclaveContainerTestClock{firing: map[time.Duration]bool{settings.StartPollInterval: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := container.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := container.Stop(ended); err != nil {
+		t.Fatal(err)
+	}
+	if installed, err := firewall.Installed(); err != nil || len(installed.Containers) != 0 {
+		t.Errorf("the firewall after the stop: %+v, %v", installed, err)
 	}
 }
 

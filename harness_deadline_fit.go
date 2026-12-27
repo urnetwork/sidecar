@@ -225,10 +225,10 @@ func (self *Harness) reviewedFirstPass(ctx context.Context, agentId, runId Id, r
 // estimate of its own score, cost or elapsed time.
 func (self *harnessAgent) recordDeliveryTime(reading HarnessDeadline) {
 	count := self.harness.settings.Deadline.HistoryCount
-	if reading.EstimateMinutes <= 0 || reading.Due.IsZero() || count < 1 || !reading.FirstReady.After(reading.Requested) {
+	if reading.EstimateMinutes <= 0 || reading.Due.IsZero() || count < 1 || !reading.FirstReady.After(reading.began()) {
 		return
 	}
-	self.harness.durations.addRun(int(math.Ceil(reading.FirstReady.Sub(reading.Requested).Minutes()*100/float64(reading.EstimateMinutes))), count)
+	self.harness.durations.addRun(int(math.Ceil(reading.FirstReady.Sub(reading.began()).Minutes()*100/float64(reading.EstimateMinutes))), count)
 }
 
 // Timestamp starts and completions from committed reports. A changed estimate
@@ -346,7 +346,7 @@ func (self *harnessAgent) deadlineFit(at time.Time) HarnessDeadlineFit {
 	if reading.Due.IsZero() || !reading.FirstReady.IsZero() || len(plan.Steps) == 0 {
 		return fit
 	}
-	review, reserve := self.harness.durations.allowances(self.harness.settings.Deadline, max(0, reading.Due.Sub(reading.Requested)))
+	review, reserve := self.harness.durations.allowances(self.harness.settings.Deadline, max(0, reading.Due.Sub(reading.began())))
 	fit.ReviewMinutes = harnessDueMinutes(review)
 	forecast := time.Duration(math.MaxInt64)
 	if corrected/time.Duration(100-reserve) < time.Duration(math.MaxInt64/100) {
@@ -370,8 +370,8 @@ func (self *harnessAgent) deadlineFit(at time.Time) HarnessDeadlineFit {
 // nothing left to cut. The forecast alone then says whether the plan fits.
 func (self *harnessAgent) skeletonLate(reading HarnessDeadline, remaining *AgentWorkPlan, at time.Time) time.Duration {
 	settings := self.harness.settings.Deadline
-	part := reading.Due.Sub(reading.Requested) / 100
-	check := reading.Requested.Add(part * time.Duration(settings.ReviewPercent))
+	part := reading.Due.Sub(reading.began()) / 100
+	check := reading.began().Add(part * time.Duration(settings.ReviewPercent))
 	if settings.SkeletonPercent <= 0 || settings.ReviewPercent <= 0 || at.Before(check) {
 		return 0
 	}
@@ -386,7 +386,7 @@ func (self *harnessAgent) skeletonLate(reading HarnessDeadline, remaining *Agent
 	if plan == nil || !slices.ContainsFunc(plan.Steps, func(step AgentWorkStep) bool { return step.Skeleton }) {
 		return 0
 	}
-	return at.Sub(reading.Requested.Add(part * time.Duration(settings.SkeletonPercent)))
+	return at.Sub(reading.began().Add(part * time.Duration(settings.SkeletonPercent)))
 }
 
 // The skeleton and the checks stay in the first pass at every cut.
@@ -466,11 +466,11 @@ func (self *harnessAgent) reviewFit(at time.Time) string {
 		return ""
 	}
 	state := &self.deadline
-	period := reading.Due.Sub(reading.Requested) / 100 * time.Duration(self.harness.settings.Deadline.ReviewPercent)
+	period := reading.Due.Sub(reading.began()) / 100 * time.Duration(self.harness.settings.Deadline.ReviewPercent)
 	if period <= 0 {
 		return ""
 	}
-	quarter := int(at.Sub(reading.Requested) / period)
+	quarter := int(at.Sub(reading.began()) / period)
 	state.lock.Lock()
 	review := state.reviewNeeded || quarter > state.quarter
 	state.reviewNeeded = false

@@ -353,6 +353,8 @@ type testRecordDevice struct {
 	signProvenance sidecar.RecordAgentSignFunction
 	// the record's randomness, nil for the system's (record_retention_test.go)
 	random io.Reader
+	// the rights it judges by, nil for the world's (record_ingest_unjudged_test.go, record_unchecked_test.go)
+	auth func() sidecar.RecordAuthView
 	// this device's own clock, nil for the world's
 	clock sidecar.Clock
 
@@ -436,6 +438,9 @@ func (self *testRecordDevice) authorization() sidecar.RecordAuthView {
 	}()
 	if asked != nil {
 		asked()
+	}
+	if self.auth != nil {
+		return self.auth()
 	}
 	return self.world.auth.Tip()
 }

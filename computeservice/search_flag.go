@@ -46,11 +46,14 @@ const (
 	ComputeSearchOffReasonClause = sidecar.WebSearchOffReasonClause
 	// The compute block's search.enabled is false.
 	ComputeSearchOffReasonPolicy = "policy"
+	// The network has the privacy tier off that the signed policy gives the engine asked.
+	ComputeSearchOffReasonTier = "tier"
 	// No compute:search query rule names the caller.
 	ComputeSearchOffReasonQuery = "query"
 	// A sanctions record suspends the network's search until reviewed.
 	ComputeSearchOffReasonReview = "review"
-	// The signed policy carries no search line, or the catalog version lists no search: before G-SRCH-parallel.
+	// The signed policy carries no search line, or the catalog version lists no search. One engine closed alone is
+	// sidecar.WebSearchReasonEngine (search_engines.go).
 	ComputeSearchOffReasonPolicyLine = "policy_line"
 )
 

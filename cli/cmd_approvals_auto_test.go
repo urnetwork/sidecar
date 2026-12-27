@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -49,7 +49,10 @@ func TestUrApprovalsPrintsStoredSettings(t *testing.T) {
 		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{
 			Name: sidecar.DaemonMethodApprovalsSettings,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				calls <- call
+				// the daemon fills a call's params once its handler is done
+				kept := *call
+				kept.Params = slices.Clone(call.Params)
+				calls <- &kept
 				switch string(call.Params) {
 				case `{}`:
 					return &sidecar.SafetyApprovalSettings{Preference: "auto", DisclosureVersion: 3, Acknowledged: false}, nil
@@ -265,7 +268,10 @@ func TestUrApprovalsAutoPrintsTheHistory(t *testing.T) {
 		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{
 			Name: sidecar.DaemonMethodApprovalsHistory,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				calls <- call
+				// the daemon fills a call's params once its handler is done
+				kept := *call
+				kept.Params = slices.Clone(call.Params)
+				calls <- &kept
 				return history, nil
 			},
 		}); err != nil {

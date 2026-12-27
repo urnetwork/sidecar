@@ -100,8 +100,10 @@ type checkRun struct {
 	// Application records in each direction, in order.
 	clientRecords [][]byte
 	serverRecords [][]byte
-	closed        bool
-	parts         []*acceptedPart
+	// 1.2's explicit nonces in the server's protected records so far.
+	serverNonces map[string]bool
+	closed       bool
+	parts        []*acceptedPart
 	// The edge's state over parts (DESIGN-DETAILS 3.2.5): the next record a part opens, the server
 	// records covered, the replies proven and commands opened, the mode, k, the carry the next scan
 	// opens and DATA's octets so far.
@@ -184,6 +186,10 @@ func (self *checkRun) step(event *Event) {
 		case err != nil:
 			self.fail("E1", 0, err)
 		case recordType == recordApplicationData:
+			if shake.version == versionTls12 && self.repeatsNonce(event.ServerRecord) {
+				self.fail("E3", 0, errors.New("a server record under a nonce the server used before"))
+				return
+			}
 			self.serverRecords = append(self.serverRecords, event.ServerRecord)
 		case recordType == recordAlert && shake.version == versionTls12:
 			self.closed = true
@@ -209,6 +215,23 @@ func (self *checkRun) step(event *Event) {
 			self.release()
 		}
 	}
+}
+
+// Notes a 1.2 server record's explicit nonce, and says whether the server's Finished or an earlier record had it.
+func (self *checkRun) repeatsNonce(record []byte) bool {
+	const end = recordHeaderBytes + explicitNonceBytes
+	if len(record) < end {
+		return false
+	}
+	if self.serverNonces == nil {
+		self.serverNonces = map[string]bool{string(self.shake.serverFinished12[recordHeaderBytes:end]): true}
+	}
+	nonce := string(record[recordHeaderBytes:end])
+	if self.serverNonces[nonce] {
+		return true
+	}
+	self.serverNonces[nonce] = true
+	return false
 }
 
 // Server records the 1.3 flight check found after the server's Finished are application records.
@@ -265,7 +288,7 @@ func (self *checkRun) acceptPart(part *Part) (*acceptedPart, error) {
 			part.ServerRecordCount != 0 || part.ReplyCount != 0 || part.HeaderRecordCount != 0 || len(part.Carry) != 0 || part.Last {
 			return nil, errors.New("the key part opens EHLO alone and covers and names nothing else")
 		}
-		if _, err := parseKeyCommitment(part.KeyCommitment); err != nil {
+		if err := parseCommitment(part.KeyCommitment); err != nil {
 			return nil, err
 		}
 	} else if len(part.KeyCommitment) != 0 {
@@ -425,7 +448,7 @@ func (self *checkRun) acceptPart(part *Part) (*acceptedPart, error) {
 
 	// the carry: on a part that opens a header or body record, and no other
 	if accepted.opensScan {
-		if _, err := parseCommitment(part.Carry); err != nil {
+		if err := parseCommitment(part.Carry); err != nil {
 			return nil, err
 		}
 	} else if len(part.Carry) != 0 {
@@ -524,7 +547,7 @@ func (self *checkRun) relation(accepted *acceptedPart) []*Failure {
 			if 1 < ordinal {
 				if witness.CarryInState != headerState(self.header, self.lastRecordStart(), ordinal == 2, bulk) {
 					fail("Z5", errors.New("the part starts its scan from another state than the record before left"))
-				} else if err := checkCarry(accepted.carryIn, witness.CarryInState, witness.CarryInBlind); err != nil {
+				} else if err := checkCarry(accepted.carryIn, commitDomainHeader, witness.CarryInState, witness.CarryInBlind); err != nil {
 					fail("Z5", err)
 				}
 			}
@@ -542,7 +565,7 @@ func (self *checkRun) relation(accepted *acceptedPart) []*Failure {
 				}
 			}
 			if !hasFailed(failures, "Z5") {
-				if err := checkCarry(accepted.carryOut, headerState(header, start, ordinal == 1, bulk), witness.CarryOutBlind); err != nil {
+				if err := checkCarry(accepted.carryOut, commitDomainHeader, headerState(header, start, ordinal == 1, bulk), witness.CarryOutBlind); err != nil {
 					fail("Z5", err)
 				}
 			}
@@ -554,7 +577,7 @@ func (self *checkRun) relation(accepted *acceptedPart) []*Failure {
 			bodyOpened = true
 			if witness.CarryInState != bodyState(self.body) {
 				fail("Z6", errors.New("the body record starts its scan from another state than the record before left"))
-			} else if err := checkCarry(accepted.carryIn, witness.CarryInState, witness.CarryInBlind); err != nil {
+			} else if err := checkCarry(accepted.carryIn, commitDomainBody, witness.CarryInState, witness.CarryInBlind); err != nil {
 				fail("Z6", err)
 			}
 			body := append(bytes.Clone(self.body), content...)
@@ -566,7 +589,7 @@ func (self *checkRun) relation(accepted *acceptedPart) []*Failure {
 				}
 			}
 			if !hasFailed(failures, "Z6") {
-				if err := checkCarry(accepted.carryOut, bodyState(body), witness.CarryOutBlind); err != nil {
+				if err := checkCarry(accepted.carryOut, commitDomainBody, bodyState(body), witness.CarryOutBlind); err != nil {
 					fail("Z6", err)
 				}
 			}
@@ -583,8 +606,8 @@ func (self *checkRun) relation(accepted *acceptedPart) []*Failure {
 	}
 	if part.Mode == modeData && part.Last && !bodyOpened {
 		// an empty body: the end mark at the start state, which the part leaves as it was
-		if witness.CarryInState != scanPosLf || checkCarry(accepted.carryIn, witness.CarryInState, witness.CarryInBlind) != nil ||
-			checkCarry(accepted.carryOut, witness.CarryInState, witness.CarryOutBlind) != nil {
+		if witness.CarryInState != scanPosLf || checkCarry(accepted.carryIn, commitDomainBody, witness.CarryInState, witness.CarryInBlind) != nil ||
+			checkCarry(accepted.carryOut, commitDomainBody, witness.CarryInState, witness.CarryOutBlind) != nil {
 			fail("Z6", errors.New("an empty body's end mark does not start a line"))
 		}
 	}
@@ -753,7 +776,7 @@ func (self *checkRun) release() {
 				quit = true
 			}
 		} else {
-			// BDAT's unopened body: at most this many octets reach the MX (SPEC.md 9.5)
+			// BDAT's unopened body: at most this many octets reach the MX (SPEC.md 9.7)
 			content := self.contentBytes(record)
 			if content < 0 {
 				self.fail("E3", part.part.Index, errors.New("a body record too short to carry an octet"))

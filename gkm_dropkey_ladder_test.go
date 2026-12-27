@@ -2,7 +2,7 @@
 
 // §10.5's depositor rule over a ladder it cannot read in one answer, and over one a merge carried in (§10.14's drop-key
 // row, 64 GenRotates an answer; §10.5's merge row, D-KEYS-29). A depositor reads neither forms nor keys, so all it has
-// is the GenRotates: with none pinned it takes the newest, from its pin it follows the chain however far back that
+// is the GenRotates: from its pin, or from generation 1 with none pinned, it follows the chain however far back that
 // lies, and it waits at a generation signed in another store's log until a writer rotates past it here.
 
 package sidecar_test
@@ -35,8 +35,8 @@ func (self *gkmFlowWorld) dropLadder(view sidecar.GkmAuthView, parent *gkmWorldG
 }
 
 // More rotations than one drop-key answer carries, as a repo whose readers come and go makes within weeks. A depositor
-// new to the repo deposits to the newest, though it reads no chain down to generation 1. One whose pin lies further
-// back than an answer reaches follows the chain from that pin, page by page, and moves it.
+// new to the repo follows the chain from generation 1, and one whose pin lies further back than an answer reaches from
+// that pin, page by page; each deposits to the newest and pins it.
 func TestADepositorSealsPastALadderLongerThanOneAnswer(t *testing.T) {
 	world, away := newGkmDropWorld(t)
 	if dropKey, err := away.client.DropKey(world.ctx, world.repoId); err != nil || dropKey.Generation != 2 {
@@ -59,7 +59,7 @@ func TestADepositorSealsPastALadderLongerThanOneAnswer(t *testing.T) {
 		depositor *gkmFlowDevice
 		routes    []string
 	}{
-		{label: "a depositor with no pin", depositor: fresh, routes: []string{"DropKeys"}},
+		{label: "a depositor with no pin", depositor: fresh, routes: []string{"DropKeys", "DropKeysFrom"}},
 		{label: "a depositor pinned below the answer", depositor: away, routes: []string{"DropKeys", "DropKeysFrom"}},
 	} {
 		asked := len(world.store.callsOf(test.depositor.label))
@@ -119,7 +119,8 @@ func TestADepositorSealsToAMergedMailboxOnceItsDeviceTurnedTheKey(t *testing.T) 
 	writer.restart()
 	depositor := world.flow(world.admit("depositor", sidecar.NewId()))
 	destView := world.stateFor()
-	stageMovedGkmGroup(t, world, destView, driver, false, writer)
+	_, migrationId := stageMovedGkmGroup(t, world, destView, driver, false, writer)
+	world.enterMovedGkmGroup(driver, migrationId)
 	driver.stateless = true
 
 	if dropKey, err := depositor.client.DropKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmWait) {

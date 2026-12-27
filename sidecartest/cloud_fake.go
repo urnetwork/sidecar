@@ -5,10 +5,12 @@
 // credential it carried for FS-144's scope and privacy checks. Its VMs write their boot line to the serial console when
 // the test says they booted, and an enclave's evidence lines when the test writes them (AppendConsole). An enclave
 // kind's VM keeps B and the nonce in its metadata beside the invite (EnclaveMetadata), and its VM alone can be deleted,
-// its data disk kept (DeleteVm, D-ENC-19). RestartVm gives the VM new boot values over the same disks and console, as a
-// restarted enclave's (cloud_enclave_restart.go). Google Cloud's adapter moves an enclave to a second VM of its stack
-// (cloud_enclave_update.go), the stack's one data disk on one of the two at a time, under the person's sign-in for the
-// stack (SignInFor), which the disk's move spends. It names no real project, account or endpoint.
+// its data disk kept (DeleteVm, D-ENC-19), or deleted after it by its own id (DeleteDataDisk). What the cloud says of the
+// next stack's disk is the one its create made, or another history (SetNextDisk). RestartVm gives the VM new boot values
+// over the same disks and console, as a restarted enclave's (cloud_enclave_restart.go). Google Cloud's adapter moves an
+// enclave to a second VM of its stack (cloud_enclave_update.go), the stack's one data disk on one of the two at a time,
+// under the person's sign-in for the stack (SignInFor), which the disk's move spends. It names no real project, account
+// or endpoint.
 
 package sidecartest
 
@@ -16,9 +18,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -74,6 +78,11 @@ type fakeCloudStack struct {
 	disk *fakeCloudVm
 	// whether the person's sign-in for an image update is at hand
 	signedIn bool
+	// the data disk: its id, when it was attached to the VM, what else it is (SetNextDisk), and that it was deleted alone
+	diskId         string
+	diskAttachedAt time.Time
+	diskHistory    FakeCloudDisk
+	diskDeleted    bool
 }
 
 // The VM resources name, nil for one the cloud never made. Resources with no VM's name mean the newest.
@@ -101,6 +110,24 @@ func (self *fakeCloudStack) newest() *fakeCloudVm {
 	return self.vms[len(self.vms)-1]
 }
 
+// What a stack's data disk is in the cloud beside the empty one its create made, "" for that one.
+type FakeCloudDisk string
+
+const (
+	// It stood there before the create, which found it.
+	FakeCloudDiskFound FakeCloudDisk = "found"
+	// It was made from a snapshot.
+	FakeCloudDiskCopied FakeCloudDisk = "copied"
+	// Another machine has it attached too.
+	FakeCloudDiskShared FakeCloudDisk = "shared"
+	// It was taken off a machine before.
+	FakeCloudDiskMoved FakeCloudDisk = "moved"
+	// Another disk stands under its name since.
+	FakeCloudDiskReplaced FakeCloudDisk = "replaced"
+	// The cloud says nothing of it.
+	FakeCloudDiskUnread FakeCloudDisk = "unread"
+)
+
 // A cloud in memory (the file's comment). Its zero value is not usable: Net.AddCloud or NewFakeCloud makes one.
 type FakeCloud struct {
 	cloud string
@@ -110,6 +137,8 @@ type FakeCloud struct {
 	grants    map[string]*FakeCloudGrant
 	stacks    map[sidecar.Id]*fakeCloudStack
 	calls     []*CloudCall
+	// the next stack's (SetNextDisk)
+	nextDisk FakeCloudDisk
 }
 
 // A cloud named cloud ("gcp" or "aws") on the Net's clock.
@@ -248,6 +277,7 @@ type FakeCloudStack struct {
 	DataDiskGiB int64
 	State       string
 	VmDeleted   bool
+	DiskDeleted bool
 	Vms         []*FakeStackVm
 	// the stack's trusted identities, by their certificates' SHA-256
 	Identities  []string
@@ -266,7 +296,7 @@ func (self *FakeCloud) Stacks() []*FakeCloudStack {
 		}
 		view := &FakeCloudStack{
 			Resources: cloneFakeCloudResources(stack.resources), MachineType: stack.plan.MachineType, DataDiskGiB: stack.plan.DataDiskGiB,
-			State: stack.disk.state, VmDeleted: stack.disk.deleted, Vms: []*FakeStackVm{}, Identities: identities, InviteCount: stack.inviteCount,
+			State: stack.disk.state, VmDeleted: stack.disk.deleted, DiskDeleted: stack.diskDeleted, Vms: []*FakeStackVm{}, Identities: identities, InviteCount: stack.inviteCount,
 		}
 		if stack.gone {
 			view.State = FakeCloudGone
@@ -281,7 +311,14 @@ func (self *FakeCloud) Stacks() []*FakeCloudStack {
 	return stacks
 }
 
-// Whether the VM that had the stack's data disk was deleted alone, the disk standing.
+// The next stack made has disk as its data disk.
+func (self *FakeCloud) SetNextDisk(disk FakeCloudDisk) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.nextDisk = disk
+}
+
+// Whether the VM that had the stack's data disk was deleted apart from the stack, whatever became of the disk.
 func (self *FakeCloud) VmDeleted(stackId sidecar.Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -357,7 +394,7 @@ func (self *fakeCloudAdapter) run(op string, stackId sidecar.Id, body func(stack
 	}
 	stack := self.cloud.stacks[stackId]
 	if stack == nil || stack.gone {
-		if op == "find" {
+		if op == "find" || op == "delete" {
 			return body(nil)
 		}
 		return &sidecar.CloudError{Code: sidecar.CloudCodeUnknownStack, Reason: "the cloud holds no such stack"}
@@ -394,6 +431,26 @@ func (self *fakeCloudAdapter) Plan(ctx context.Context, args *sidecar.CloudPlanA
 	}, nil
 }
 
+// The names under the credential's account that CreateStack takes.
+func (self *fakeCloudAdapter) PlanStack(ctx context.Context, args *sidecar.CloudCreateArgs) (*sidecar.CloudStackResources, error) {
+	credential, err := self.credential(args.StackId)
+	if err != nil {
+		return nil, err
+	}
+	if credential == nil {
+		return nil, &sidecar.CloudError{Code: sidecar.CloudCodeSignIn, Reason: "this device keeps no credential for the stack"}
+	}
+	return self.names(args, credential), nil
+}
+
+func (self *fakeCloudAdapter) names(args *sidecar.CloudCreateArgs, credential *sidecar.CloudCredential) *sidecar.CloudStackResources {
+	name := "ur-" + args.StackId.String()
+	return &sidecar.CloudStackResources{
+		StackId: args.StackId, Cloud: self.cloud.cloud, Account: credential.Account, Region: args.Plan.Region,
+		Names: map[string]string{"instance": name, "disk": name + "-data"},
+	}
+}
+
 // Makes the stack under the credential's account, its invite in the VM's metadata.
 func (self *fakeCloudAdapter) CreateStack(ctx context.Context, args *sidecar.CloudCreateArgs) (*sidecar.CloudStackResources, error) {
 	credential, err := self.credential(args.StackId)
@@ -408,20 +465,26 @@ func (self *fakeCloudAdapter) CreateStack(ctx context.Context, args *sidecar.Clo
 	if stack, ok := self.cloud.stacks[args.StackId]; ok && !stack.gone {
 		return nil, &sidecar.CloudError{Code: sidecar.CloudCodeConflict, Reason: "the stack's resources exist"}
 	}
-	name := "ur-" + args.StackId.String()
-	resources := &sidecar.CloudStackResources{
-		StackId: args.StackId, Cloud: self.cloud.cloud, Account: credential.Account, Region: args.Plan.Region,
-		Names: map[string]string{"instance": name, "disk": name + "-data"},
-	}
+	resources := self.names(args, credential)
 	vm := &fakeCloudVm{
-		name: name, invite: args.Invite, state: FakeCloudRunning, bootstrap: slices.Clone(args.Bootstrap), nonce: slices.Clone(args.Nonce),
+		name: resources.Names["instance"], invite: args.Invite, state: FakeCloudRunning,
+		bootstrap: slices.Clone(args.Bootstrap), nonce: slices.Clone(args.Nonce),
 	}
-	stack := &fakeCloudStack{resources: resources, plan: *args.Plan, inviteCount: 1, vms: []*fakeCloudVm{vm}, disk: vm}
+	stack := &fakeCloudStack{
+		resources: resources, plan: *args.Plan, inviteCount: 1, vms: []*fakeCloudVm{vm}, disk: vm,
+		diskId: sidecar.NewId().String(), diskAttachedAt: self.cloud.clock.Now(), diskHistory: self.cloud.nextDisk,
+	}
+	self.cloud.nextDisk = ""
 	if args.Identity != nil {
 		stack.identities = append(stack.identities, args.Identity)
 	}
 	self.cloud.stacks[args.StackId] = stack
-	return cloneFakeCloudResources(resources), nil
+	// only the create itself knows that it made the disk: the stack found later names no such id
+	made := cloneFakeCloudResources(resources)
+	if stack.diskHistory != FakeCloudDiskFound && (args.Plan.Kind == sidecar.CloudKindIndexerEnclave || args.Plan.Kind == sidecar.CloudKindAgentsEnclave) {
+		made.Names[sidecar.CloudNameMadeDisk] = stack.diskId
+	}
+	return made, nil
 }
 
 // The stack by its label, on its newest VM, nil where none exists.
@@ -435,6 +498,11 @@ func (self *fakeCloudAdapter) FindStack(ctx context.Context, stackId sidecar.Id)
 		return nil
 	})
 	return resources, err
+}
+
+// Nothing: the fake cloud's build names its client, templates and images.
+func (self *fakeCloudAdapter) MissingToMake(kind string) string {
+	return ""
 }
 
 // The serial console's first maxByteCount bytes.
@@ -481,6 +549,9 @@ func (self *fakeCloudAdapter) Resize(ctx context.Context, resources *sidecar.Clo
 // Deletes every VM of the stack and its disk.
 func (self *fakeCloudAdapter) Delete(ctx context.Context, resources *sidecar.CloudStackResources) error {
 	return self.run("delete", resources.StackId, func(stack *fakeCloudStack) error {
+		if stack == nil {
+			return nil
+		}
 		stack.gone = true
 		for _, vm := range stack.vms {
 			vm.end()
@@ -501,6 +572,41 @@ func (self *fakeCloudAdapter) DeleteVm(ctx context.Context, resources *sidecar.C
 			vm.deleted = true
 			vm.end()
 		}
+		return nil
+	})
+}
+
+// What the cloud says of the stack's data disk, nil once it was deleted.
+func (self *fakeCloudAdapter) DataDisk(ctx context.Context, resources *sidecar.CloudStackResources) (*sidecar.CloudDataDisk, error) {
+	var disk *sidecar.CloudDataDisk
+	err := self.run("disk", resources.StackId, func(stack *fakeCloudStack) error {
+		if stack.diskHistory == FakeCloudDiskUnread {
+			return errors.New("the cloud answered nothing")
+		}
+		if stack.diskDeleted {
+			return nil
+		}
+		isOnVm := stack.vm(resources) == stack.disk
+		disk = &sidecar.CloudDataDisk{
+			Id: stack.diskId, IsLabelled: true, IsMadeEmpty: stack.diskHistory != FakeCloudDiskCopied, IsOnVm: isOnVm && !stack.disk.deleted,
+			IsOnOther:   stack.diskHistory == FakeCloudDiskShared || !isOnVm && !stack.disk.deleted,
+			WasDetached: stack.disk.deleted || stack.diskHistory == FakeCloudDiskMoved, AttachedAt: stack.diskAttachedAt,
+		}
+		if stack.diskHistory == FakeCloudDiskReplaced {
+			disk.Id = "another " + stack.diskId
+		}
+		return nil
+	})
+	return disk, err
+}
+
+// Deletes the stack's data disk alone, by its own id and attached to nothing.
+func (self *fakeCloudAdapter) DeleteDataDisk(ctx context.Context, resources *sidecar.CloudStackResources, diskId string) error {
+	return self.run("delete_disk", resources.StackId, func(stack *fakeCloudStack) error {
+		if !stack.disk.deleted || stack.diskDeleted || stack.diskId != diskId || stack.diskHistory != "" {
+			return &sidecar.CloudError{Code: sidecar.CloudCodeConflict, Reason: "the disk is another one or in use"}
+		}
+		stack.diskDeleted = true
 		return nil
 	})
 }
@@ -611,6 +717,7 @@ func (self *fakeCloudMover) MoveDataDisk(ctx context.Context, from *sidecar.Clou
 			source.state = FakeCloudStopped
 		}
 		stack.disk, stack.signedIn = vm, false
+		stack.diskHistory, stack.diskAttachedAt = FakeCloudDiskMoved, self.cloud.clock.Now()
 		return nil
 	})
 }

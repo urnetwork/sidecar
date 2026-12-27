@@ -62,7 +62,6 @@ import (
 	"io"
 	"net/url"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -174,14 +173,14 @@ const (
 // The patterns of §25.4's names: an id and a feature's name; a typed tool's name; a private-use scheme, RFC 3986's
 // scheme with a dot, a reversed domain (RFC 8252 section 7.1); a scope token, RFC 6749's; a claim's name.
 var (
-	serviceIdPattern      = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
-	serviceFeaturePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
-	serviceToolPattern    = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	serviceSchemePattern  = regexp.MustCompile(`^[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+$`)
-	serviceScopePattern   = regexp.MustCompile(`^[\x21\x23-\x5b\x5d-\x7e]+$`)
-	serviceClaimPattern   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
-	serviceLocalePattern  = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
-	serviceClientPattern  = regexp.MustCompile(`^[\x21-\x7e]+$`)
+	serviceIdPattern      = &lazyRegexp{expression: `^[a-z][a-z0-9-]*$`}
+	serviceFeaturePattern = &lazyRegexp{expression: `^[a-z][a-z0-9_-]*$`}
+	serviceToolPattern    = &lazyRegexp{expression: `^[a-z][a-z0-9_]*$`}
+	serviceSchemePattern  = &lazyRegexp{expression: `^[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+$`}
+	serviceScopePattern   = &lazyRegexp{expression: `^[\x21\x23-\x5b\x5d-\x7e]+$`}
+	serviceClaimPattern   = &lazyRegexp{expression: `^[A-Za-z][A-Za-z0-9_]*$`}
+	serviceLocalePattern  = &lazyRegexp{expression: `^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`}
+	serviceClientPattern  = &lazyRegexp{expression: `^[\x21-\x7e]+$`}
 )
 
 // Every member name the format declares, exactly as written. encoding/json matches a member to a field whatever its

@@ -227,11 +227,18 @@ func newTestConfigProjection(net *testConfigNet) *testConfigProjection {
 func (self *testConfigProjection) publish(net *testConfigNet) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.entries = append([][]byte(nil), net.entries...)
+	self.signedGenesis, self.entries = net.signedGenesis, append([][]byte(nil), net.entries...)
 	self.rows = map[[sha256.Size]byte][]byte{}
 	for rowsSha256, rows := range net.source.rows {
 		self.rows[rowsSha256] = rows
 	}
+}
+
+// Hides the entries from position from on, none for 0.
+func (self *testConfigProjection) withhold(from uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.withheldFrom = from
 }
 
 // How many reads api answered.
@@ -337,6 +344,9 @@ type testConfigHeadReader struct {
 	forged *ConfigHead
 	// a bridge/block record every head holds, nil for none
 	blockRecord []byte
+	// the policy of every head folded through policyFrom or later, 0 for none
+	policy     []byte
+	policyFrom uint64
 	// the store is away, so no head reads
 	away bool
 }
@@ -413,7 +423,17 @@ func (self *testConfigHeadReader) ReadConfigHead(ctx context.Context, configVers
 		}
 		after = point
 	}
+	if self.policyFrom != 0 && self.policyFrom <= head.FoldedThrough() {
+		return head.WithFile(ConfigHeadPolicyPath, self.policy)
+	}
 	return head, nil
+}
+
+// Has every head folded through from or later hold policy; none for 0.
+func (self *testConfigHeadReader) holdPolicy(policy string, from uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.policy, self.policyFrom = []byte(policy), from
 }
 
 // The record a head holds for the entry at n.
@@ -460,6 +480,14 @@ type testConfigClientWorld struct {
 	stateLock sync.Mutex
 	events    []SidecarEvent
 	forks     []HeadFork
+	// what a client's own follower waits for, nothing where nil (testConfigNoFollower)
+	beforeWork sidecarWorkWait
+}
+
+// Holds a client's own follower until the client is closed, so that a test's CatchUp is its only follow.
+func testConfigNoFollower(ctx context.Context) (func(), error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
 }
 
 func newTestConfigClientWorld(t *testing.T) *testConfigClientWorld {

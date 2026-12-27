@@ -158,7 +158,7 @@ func TestProgramStandingManifestCanReappearAfterErasedExecutionChange(t *testing
 	edit := sidecar.ProgramPutArgs{
 		Program: &renamed, Replaces: &revertedRef.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
 	}
-	if ref, err := coldStore.Put(ctx, &edit); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+	if ref, err := testProgramPut(ctx, coldStore, &edit); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 		t.Fatalf("a confirmed edit used the revert's unresolved ancestry: %+v, %v", ref, err)
 	}
 	surviving := requireCurrent(coldRecord, renamedRef, originalRef, first.sidecarId, renamed.Name, originalDigest)
@@ -166,7 +166,7 @@ func TestProgramStandingManifestCanReappearAfterErasedExecutionChange(t *testing
 		t.Fatal("the surviving signed definition differs from the one read before the execution edit")
 	}
 	edit.Replaces = &renamedRef.EntryId
-	if ref, err := coldStore.Put(ctx, &edit); err != nil || ref == nil || ref.Spooled ||
+	if ref, err := testProgramPut(ctx, coldStore, &edit); err != nil || ref == nil || ref.Spooled ||
 		ref.LogId != world.vaultId || ref.EntryId == (sidecar.Id{}) || ref.EntryId == renamedRef.EntryId {
 		t.Fatalf("the same writer could not edit the surviving proved version: %+v, %v", ref, err)
 	}
@@ -313,22 +313,35 @@ type testStandingWorld struct {
 func newTestStandingWorld(t *testing.T) *testStandingWorld {
 	t.Helper()
 	records := newTestRecordWorld(t)
+	world := newTestStandingDevice(t, records, records.device(true))
+	world.create()
+	return world
+}
+
+// The standing approvals of device, one of records' member's.
+func newTestStandingDevice(t *testing.T, records *testRecordWorld, device *testRecordDevice) *testStandingWorld {
+	t.Helper()
 	world := &testStandingWorld{
 		t:        t,
 		records:  records,
-		device:   records.device(true),
+		device:   device,
 		gate:     &testStandingGate{approvalId: sidecar.NewId()},
 		settings: sidecar.DefaultProgramStandingSettings(),
 		log:      &testStandingSupportLog{},
 	}
 	world.open()
+	return world
+}
+
+// Writes the world's program.
+func (self *testStandingWorld) create() {
+	self.t.Helper()
 	program := testVaultProgram()
 	program.Agents = append(program.Agents, sidecar.ProgramAgent{Spec: sidecar.HarnessAgentSpec{
 		Name: "helper", Model: "none-model", Profile: sidecar.HarnessProfileLocal, Instructions: "Help with the example.\n",
 	}, Role: "Helper"})
-	world.program = program
-	world.ref = world.put(program, nil, sidecar.RecordSourceObserved)
-	return world
+	self.program = program
+	self.ref = self.put(program, nil, sidecar.RecordSourceObserved)
 }
 
 // A new life of the device's daemon over what its store holds: its record, program store and standing approvals.
@@ -1191,7 +1204,7 @@ func TestStandingApprovalThroughTheGate(t *testing.T) {
 		Request: request, Disclosures: testStandingDisclosures{"inference:example": "Example runs the model outside any enclave"},
 	})
 	if render.Unshown || !strings.HasPrefix(render.Meaning, "Give program Example standing approval") {
-		t.Fatalf("the approver's card: %q, %v", render.Meaning, render.Compute.Withheld)
+		t.Fatalf("the approver's card: %q\n%s", render.Meaning, render.Text())
 	}
 	if bodies := world.schedules(review.Approval.Schedule.ScheduleId); len(bodies) != 0 {
 		t.Fatalf("%d versions before the approval", len(bodies))

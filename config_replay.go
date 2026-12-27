@@ -305,9 +305,9 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 	start := &configKeptEntry{n: baseN, chain: chains[baseIndex], entry: baseEntry, entryBytes: rowsSource.ownBytes(baseBytes), verdictHeld: true}
 	// a feature this release lacks holds a reader that starts at b, before anything of b is built (§16.6's hold)
 	if indexed == nil {
-		err = self.checkBaseAuthFeatures(genesisState, start, rowsBytes)
+		err = self.checkBaseAuthFeatures(genesisState, start, header, rowsBytes)
 	} else {
-		err = self.checkBaseFeatures(genesisState, start, AuthFeature(indexed.rows.GetSettings().GetAuthFeatures()))
+		err = self.checkBaseFeatures(genesisState, start, header, AuthFeature(indexed.rows.GetSettings().GetAuthFeatures()))
 	}
 	if err != nil {
 		return err
@@ -334,6 +334,9 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 	var previousHeader *bridge.ProjectionHeader
 	if previousBase != nil {
 		previousHeader = previousBase.header
+		if err := configCheckHeaderFeaturesKept(previousHeader, header); err != nil {
+			return fmt.Errorf("%w: base %d: %w", ErrConfigFork, baseN, err)
+		}
 	}
 
 	// the kept entries before b, which the tail's re-application and the next base's fold read; those b's rows fold
@@ -372,6 +375,8 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 	if err != nil {
 		return fmt.Errorf("%w: base %d: %w", ErrConfigFork, baseN, err)
 	}
+	// b's rows alone, before the tail applies on next: what the records of its head are held to
+	foldedState := configFoldedState(next)
 
 	// b's signer, judged where a reader present at b-1 judges it (applyBase; QD-1192): a config writer at S(b-1), whose
 	// identity key there verifies b's signature. b's rows alone are S(folded_through)'s, and a writer may keep the fold
@@ -416,9 +421,17 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 			Anchor: rebuilt,
 			// and at which this reader judges the head's bridge block as one a head first holds (QD-1205)
 			AnchorState: rebuilt,
+			baseChain:   start.chain,
+			records: newConfigRecordsReplay(self, &configRecordsReplayArgs{
+				Base: start, Header: header, SignerId: signerId, SignerKeySha256: bridge.SigningKeyHash(signerKey),
+				Rows: rows, Folded: foldedState, Verdicts: verdicts,
+			}),
 		})
 		if errors.Is(err, ErrConfigHeadUnavailable) {
 			return err
+		}
+		if errors.Is(err, ErrAclPolicyUnknownWord) {
+			return self.holdAtWord(start)
 		}
 		if err != nil {
 			return fmt.Errorf("%w: base %d's config head: %w", ErrConfigFork, baseN, err)
@@ -450,11 +463,17 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 	// An outside full reader can keep its CheckHead argument. The
 	// internal checks never exposed the owned bytes to their callers.
 	_, privatePage := rowsSource.next.(*configClientRowsSource)
-	self.retainBase(result, rowsBytes, self.rowsOnly || rowsSource.privateRestart || privatePage)
+	if indexed != nil {
+		rowsBytes = indexed.logRows
+	}
+	self.retainBase(result, rowsSha256, rowsBytes, self.rowsOnly || rowsSource.privateRestart || privatePage)
+	if indexed != nil {
+		self.indexedAcl = indexed.acl
+	}
 	testHookBarrier("config.restore", self.networkId.String())
 	// StateAt's window starts here: no state before b was built
 	self.history.reset(result, start)
-	self.state.Store(result)
+	self.storeState(result)
 	return nil
 }
 

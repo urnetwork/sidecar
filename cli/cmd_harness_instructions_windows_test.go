@@ -2,7 +2,7 @@
 
 // The Windows editor receives console handles and an independent pathname.
 
-package main
+package cli
 
 import (
 	"errors"

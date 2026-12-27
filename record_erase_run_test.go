@@ -10,6 +10,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"strings"
@@ -79,6 +80,50 @@ func TestRecordEraseRunLeavesNoEntry(t *testing.T) {
 	}
 }
 
+// The marks of a run's acts go with its conversation, whole or its session entries alone, and nothing is left that a device could ask about.
+func TestRecordEraseRunTakesItsActMarks(t *testing.T) {
+	for _, scope := range []sidecar.RecordEraseRunScope{sidecar.RecordEraseRunAll, sidecar.RecordEraseRunContext} {
+		func() {
+			t.Log(string(scope))
+			world := newTestSessionAdminWorld(t)
+			run, act := testSessionRun(), sha256.Sum256([]byte("a synthetic act"))
+			harness := world.harness()
+			if err := harness.ToolResult(run, "result", "", "a synthetic result"); err != nil {
+				t.Fatal(err)
+			}
+			if err := harness.ActMark(run, "mark", "result", sidecar.SidecarActionAliasCreate, act[:]); err != nil {
+				t.Fatal(err)
+			}
+			if err := harness.Wait(run); err != nil {
+				t.Fatal(err)
+			}
+			if err := world.record.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			open := func() [][]byte {
+				t.Helper()
+				view, err := world.world.device(true).open().SessionReader().Open(t.Context(), world.world.vaultId, run.RunId)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return sidecar.OpenActHashesForTest(view)
+			}
+			if hashes := open(); len(hashes) != 1 || !bytes.Equal(hashes[0], act[:]) {
+				t.Fatalf("another device reads the open acts %x", hashes)
+			}
+			if _, err := world.record.SessionPrune(t.Context(), &sidecar.SessionPruneSpec{RunId: &run.RunId, Scope: scope}, true, false); err != nil {
+				t.Fatal(err)
+			}
+			if hashes := open(); len(hashes) != 0 {
+				t.Errorf("after the erasure another device reads the open acts %x", hashes)
+			}
+			if _, stand := testRecordEraseKinds(t, world, run.RunId); slices.Contains(stand, sidecar.RecordKindSessionEntry) {
+				t.Errorf("session entries stand: %v", stand)
+			}
+		}()
+	}
+}
+
 // --context erases the run's session entries and blobs, its context, model call and coverage entries standing.
 func TestRecordEraseContextOnly(t *testing.T) {
 	world := newTestSessionAdminWorld(t)
@@ -143,6 +188,12 @@ func TestRecordEraseNodeErasesItsBlobsAndListsSameAs(t *testing.T) {
 	continuer := sidecar.NewId()
 	testRecordAppend(t, world.record, &sidecar.RecordDraft{Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceObserved, RunId: &continuer,
 		Body: &protocol.ContextBody{Stage: 2, Harness: sidecar.HarnessRunHarnessName, ContinuesRunId: run.RunId.Bytes(), ContinuesEntryId: journaled[4].Entry.EntryId.Bytes()}})
+	// a helper of the run, and a helper of that one: both stay, and are named
+	helper, below := sidecar.NewId(), sidecar.NewId()
+	for _, started := range [][2]sidecar.Id{{below, helper}, {helper, run.RunId}} {
+		testRecordAppend(t, world.record, &sidecar.RecordDraft{Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceObserved, RunId: &started[0],
+			Body: &protocol.ContextBody{Stage: 1, Harness: sidecar.HarnessRunHarnessName, HelperOfRunId: started[1].Bytes()}})
+	}
 	if err := world.record.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -168,6 +219,9 @@ func TestRecordEraseNodeErasesItsBlobsAndListsSameAs(t *testing.T) {
 	}
 	if !slices.Equal(plan.Impact.Calls, []sidecar.Id{callRef.EntryId}) || !slices.Equal(plan.Impact.Runs, []sidecar.Id{continuer}) {
 		t.Fatalf("the plan's calls %v and runs %v", plan.Impact.Calls, plan.Impact.Runs)
+	}
+	if !slices.Equal(plan.Impact.Helpers, []sidecar.Id{helper, below}) {
+		t.Fatalf("the plan's helpers %v, not %s and %s", plan.Impact.Helpers, helper, below)
 	}
 	if gone, _ := testRecordEraseKinds(t, world, run.RunId); len(gone) != 0 {
 		t.Fatal("a plan erased something")

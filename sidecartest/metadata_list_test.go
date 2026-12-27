@@ -97,7 +97,7 @@ func TestMetadataListNamesSection22sFamilies(t *testing.T) {
 		},
 		MetadataFamilyObject: {
 			"place/", "repo/", "head/", "log/", "pb/", "hp/", "idx/", "slot/", "pmap/", "pidx/", "spidx/",
-			"hold/", "seg/", "pack/", "proj/", "projrows/", "rev/", "gkm/", "drops/", "dropscan/",
+			"hold/", "held/", "seg/", "pack/", "proj/", "projrows/", "rev/", "gkm/", "drops/", "dropscan/",
 		},
 		MetadataFamilyTable:  {"network_client_lease", "mail_connection_record"},
 		MetadataFamilyColumn: {"helo_name"},

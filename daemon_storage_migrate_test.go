@@ -97,6 +97,12 @@ func TestDaemonStorageMigrateMethodsAreRegisteredPlainAndConfirm(t *testing.T) {
 		DaemonMethodStorageMigrate:    true,
 		DaemonMethodStoragePause:      true,
 		DaemonMethodStorageResume:     true,
+
+		DaemonMethodStorageLookForTeam:   false,
+		DaemonMethodStorageGoOnWithout:   true,
+		DaemonMethodStorageAnswerRemoved: true,
+		DaemonMethodStoragePauseSession:  true,
+		DaemonMethodStorageApproveSecond: true,
 	}
 	if len(methods) != len(want) {
 		t.Fatalf("%d methods", len(methods))

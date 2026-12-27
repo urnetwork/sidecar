@@ -3,9 +3,10 @@
 // A device's address moves with its first role (§17.4's Role ranges; owner decisions 909, 911): the filing half of the
 // move every reader takes (bridge_statement_rules.go's move row).
 //
-//	due       a host of a Team with roles of its own holds an address where its first role has none: outside that role's
-//	          range, or with no role, inside a role's (teamBridgeAddressPolicy). Read from the verified head, rows and
-//	          ledger alone, so nobody asks for a move and none can be asked that the team's signed roles do not call for
+//	due       a host of a Team whose access policy gives roles ranges holds an address where its role has none: outside
+//	          that role's range, or with no role that has one, inside a role's (teamBridgeAddressPolicy). Read from the
+//	          verified head's access policy, the rows and the ledger alone, so nobody asks for a move and none can be asked
+//	          that the team's signed policy does not call for
 //	where     the address of the host's own that it left there less than 30 days before, which is free to it alone, else
 //	          a free one drawn at random as a claim is. A full range moves nobody: the host keeps its address, live as
 //	          before, until an admin grows the range, nor one with no role while the ranges hold every free address; nor
@@ -13,8 +14,9 @@
 //	who       the host itself, with nobody asked, since an admin signed the role (MoveAddress), or an admin's device on a
 //	          person's confirmed command for one that is off (AssignAddress): the two signers every reader takes a claim
 //	          from. Two at once name one address to replace, so the first in log order moves it and the other is void
-//	when      once the network turned address_moves on, which a Team's admin does with a change of its roles once every
-//	          device of the team can read a move (Sidecar.SaveTeamRole); until then the host keeps its address
+//	when      once the network turned address_moves on, which an Owner's or Admin's change of its roles does, in the same
+//	          signed head, once every device of the team can read a move (acl_save_address_moves.go); until then the host
+//	          keeps its address
 //	how often a host moves on its own again only AddressMoveInterval after its last move, by the log's time, and files
 //	          again only AddressMoveRetryInterval after a move of its own that is void, so no void one fills the log
 //
@@ -38,18 +40,11 @@ import (
 // it stays where it is until one of them is free.
 var ErrBridgeAddressMovesHeld = errors.New("the device moved to as many addresses in the last 30 days as one may")
 
-// Whether a move of the network's addresses may be due at all, without reading its head: moves are on, and its newest
-// head, where this reader opened one, holds roles of the team's own.
-func (self *ConfigState) addressMovesRun() bool {
-	settings, known := self.HeadSettings()
-	return self.AuthFeatureOn(AuthFeatureAddressMoves) && (!known || 0 < len(settings.GetTeamRoles()))
-}
-
 // Whether sidecarId holds an address where its first role has none (the file's due row).
 func (self *bridgeFileView) moveDue(sidecarId Id) bool {
 	policy, ok := self.policy.(*teamBridgeAddressPolicy)
 	held := self.ledger.Address(sidecarId)
-	return ok && held != nil && !policy.holds(policy.firstRole(sidecarId), held.HostBits)
+	return ok && held != nil && !policy.holds(policy.roleOf(sidecarId), held.HostBits)
 }
 
 // The address a BridgeAddress of sidecarId filed now replaces: 0 for one that holds none, whose claim is its first; the
@@ -76,7 +71,7 @@ func (self *bridgeFileView) ownTombstone(sidecarId Id) (uint32, bool) {
 	if !ok {
 		return 0, false
 	}
-	role := policy.firstRole(sidecarId)
+	role := policy.roleOf(sidecarId)
 	end := bridgeUpperHostBits
 	if self.ledger.LowerTakenCount() == bridgeLowerHostCount {
 		end *= 2
@@ -100,7 +95,7 @@ func (self *bridgeFileView) drawMove(plan *BridgeAddressPlan, sidecarId Id, rand
 	if err != nil {
 		return 0, err
 	}
-	if policy, ok := self.policy.(*teamBridgeAddressPolicy); !ok || !policy.holds(policy.firstRole(sidecarId), ipv4&0xffff) {
+	if policy, ok := self.policy.(*teamBridgeAddressPolicy); !ok || !policy.holds(policy.roleOf(sidecarId), ipv4&0xffff) {
 		return 0, fmt.Errorf("%w: every address outside the roles' ranges is taken", ErrTeamRoleRangeFull)
 	}
 	return ipv4, nil
@@ -194,7 +189,7 @@ func (self *BridgeFiler) FollowAddress(ctx context.Context) {
 // log does not move before, 0 for no look but the log's.
 func (self *BridgeFiler) keepAddress(ctx context.Context) time.Duration {
 	state := self.args.Config.State()
-	if state == nil || !state.addressMovesRun() {
+	if state == nil || !state.AuthFeatureOn(AuthFeatureAddressMoves) {
 		return 0
 	}
 	view, err := self.view(ctx)

@@ -255,6 +255,7 @@ func TestGammaTreasurySettingsDefaults(t *testing.T) {
 		settings.ManualPageUnder != 5*24*time.Hour || settings.ManualTopUpTo != 14*24*time.Hour ||
 		settings.MintImpactMaxBasisPoints != 100 || settings.PriceFeedMaxAgeBlocks != 300 ||
 		settings.MintMinUnits != computeservice.GammaUnitsPerGamma/10 || settings.FloorMaxUsd != 1_000_000 ||
+		settings.NetworkOpenPercent != 5 ||
 		settings.ConfigMaxByteCount != 64*1024 || settings.ConfigProviderMaxCount != 64 || settings.RecordTextMaxByteCount != 1024 {
 		t.Fatalf("defaults %+v", settings)
 	}

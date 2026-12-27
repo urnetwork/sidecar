@@ -43,7 +43,7 @@
 // on it. A host route sits on another adapter, so one a daemon that died left stays until the host restarts or a
 // person removes it: it reads as another program's route, which ur tun leaves alone.
 
-package main
+package cli
 
 import (
 	"crypto/sha1"

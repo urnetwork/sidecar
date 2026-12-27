@@ -57,7 +57,7 @@ func TestHarnessRemoteQuestionAnswer(t *testing.T) {
 		return &HarnessRemoteQuestion{Agent: request.AgentId, Run: request.RunId,
 			Response: &HarnessQuestionResponse{Id: request.Id, Answers: []HarnessQuestionAnswer{{Question: 0, Choices: []int{1}}}}}
 	}
-	if err := link.watchLink(ctx, &HarnessWatchOptions{Level: "all"}, func(channel *HarnessRemoteSession, event *HarnessEvent) {
+	if _, err := link.watchLink(ctx, &HarnessWatchOptions{Level: "all"}, func(channel *HarnessRemoteSession, event *HarnessEvent) {
 		view.deliver(channel, event)
 		shown <- event
 	}); err != nil {

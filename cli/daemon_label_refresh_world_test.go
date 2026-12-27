@@ -7,10 +7,11 @@
 // (dns_label_refresh.go), which this test waits at, so no row here is filed by hand; the barrier links only on this
 // leg, and daemon_label_resolution_test.go's push runs on both.
 
-package main
+package cli
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -97,6 +98,7 @@ func TestDaemonLabelRefreshFilesEachNetworksNamesFromApi(t *testing.T) {
 		StateDirectory: directory,
 		SocketPath:     filepath.Join(directory, "s"),
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
+		Ingest:         sidecartest.IngestFrom(os.Getpid()),
 		Version:        sidecar.Version,
 		LabelRoot:      testUrLabelRoot,
 		Home:           home,

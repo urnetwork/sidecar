@@ -125,9 +125,10 @@ func (self *Sidecar) browserAdmissionRequest(ctx context.Context, target Id, ter
 		}
 		if terms.Mode == BrowserAdmissionMemberPage {
 			// Api checks the same top-level browser binding for both tiers of browser authority.
-			// The member-only capability is selected by the consenting device's confirmed act.
+			// The member-only capability is selected by the consenting device's confirmed act, and says what the device
+			// is whatever its binding says of it.
 			bindingMode = BrowserAdmissionPage
-			caps = 0
+			caps = configCapabilityBrowser
 		}
 	case BrowserAdmissionBurner:
 		mail, ok := authority.(browserMailboxAuthority)
@@ -164,11 +165,11 @@ func (self *Sidecar) browserAdmissionRequest(ctx context.Context, target Id, ter
 			return nil, "", ErrSidecarApprovalAuthority
 		}
 	}
-	anchor, err := self.LogAnchor()
+	genesisSha256, err := self.followedGenesis()
 	if err != nil {
 		return nil, "", err
 	}
-	number, err := SafetyNumber(anchor.GenesisSha256, binding.IdentityKeySha256())
+	number, err := SafetyNumber(genesisSha256, binding.IdentityKeySha256())
 	if err != nil {
 		return nil, "", err
 	}
@@ -213,6 +214,7 @@ func (self *Sidecar) ConfirmBrowserAdmission(ctx context.Context, target Id, pre
 	if authority == nil {
 		return ErrSidecarActNoAuthority
 	}
+	ctx = self.letsInDevice(ctx, sidecarLetIn{deviceId: target, number: actual}, nil)
 	existing := authority.Admission(target)
 	wasAdmitted := existing != nil
 	if existing == nil {

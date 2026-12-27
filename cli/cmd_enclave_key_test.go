@@ -1,7 +1,7 @@
 // The indexer's key made by ur itself: one consent for one command before the launch, one run of it, and the daemon
 // given the key alone. A launch nobody stands by for starts nothing.
 
-package main
+package cli
 
 import (
 	"context"

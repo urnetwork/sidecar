@@ -200,6 +200,9 @@ type GkmServiceSettings struct {
 	// The most generation keys one listing of a group's gen/ reads before it alarms: 65,536, far past what years of
 	// monthly and REMOVE rotations leave.
 	GenerationListMaxCount int
+	// The most generations one GET .../holder looks through for another device with the repo's keys. A repo of more
+	// answers that it can't be told.
+	HolderGenerationMaxCount int
 	// §10.8's ladder route takes at most this many Signed GenRotates a call (QD-074 rule 4): 64, a format value whose
 	// default is the client's (sidecar.GkmSettings.LadderBatchCount), so the two sides keep one.
 	LadderMaxCount int
@@ -319,6 +322,7 @@ func DefaultGkmServiceSettings() *GkmServiceSettings {
 
 		GenerationsReplyMaxCount:   1024,
 		GenerationListMaxCount:     64 * 1024,
+		HolderGenerationMaxCount:   256,
 		LadderMaxCount:             sidecar.DefaultGkmSettings().LadderBatchCount,
 		ReformCloseWriteCount:      4,
 		ReformClosingStallAge:      10 * time.Minute,
@@ -411,6 +415,7 @@ func (self *GkmServiceSettings) Validate() error {
 		{name: "AckTtl", value: int64(self.AckTtl)},
 		{name: "GenerationsReplyMaxCount", value: int64(self.GenerationsReplyMaxCount)},
 		{name: "GenerationListMaxCount", value: int64(self.GenerationListMaxCount)},
+		{name: "HolderGenerationMaxCount", value: int64(self.HolderGenerationMaxCount)},
 		{name: "LadderMaxCount", value: int64(self.LadderMaxCount)},
 		{name: "ReformCloseWriteCount", value: int64(self.ReformCloseWriteCount)},
 		{name: "ReformClosingStallAge", value: int64(self.ReformClosingStallAge)},

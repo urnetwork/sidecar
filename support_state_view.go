@@ -30,6 +30,8 @@ type SupportStateView struct {
 	Reached bool               `json:"reached"`
 	// The last successful read of the current endpoint, or zero before the first.
 	ReachedAtMillis int64 `json:"reached_at_ms"`
+	// Support is open and wasn't asked yet, as where the person never agreed to its notice: Reached then says nothing.
+	Unasked bool `json:"unasked,omitempty"`
 }
 
 // The latest observation for one support endpoint.
@@ -123,6 +125,7 @@ func (self *SupportClient) State() (*SupportStateView, error) {
 			view.Reason = SupportStateNoToken
 		default:
 			view.Open = true
+			view.Unasked = reach.host != host
 		}
 	}
 	return view, nil
@@ -171,8 +174,10 @@ type SupportWakeView struct {
 // When the gates are open, a control wake has no read-only operation to run.
 const SupportWakeReadUnsupported SupportStateReason = "wake_read_unsupported"
 
-// The reply to an unconfirmed daemon wake. Reads readiness without fetching a token or scheduling the outbound pass.
+// The reply to an unconfirmed daemon wake, which an app's page asks as it opens. Reads readiness without fetching a
+// token or scheduling the outbound pass.
 func (self *SupportClient) PassiveWakeView() *SupportWakeView {
+	self.turnTo()
 	state, err := self.State()
 	if err != nil {
 		return &SupportWakeView{Message: err.Error()}

@@ -16,7 +16,7 @@
 // ancestors, files the export's disclosure entry in the vault and answers the lines once it lands, with email
 // addresses and phone numbers hashed under record.redact.pii. The lines go to stdout, or with --out to a new file.
 
-package main
+package cli
 
 import (
 	"context"
@@ -102,8 +102,8 @@ func (self *urDaemonNetwork) harnessExport(ctx context.Context, params *sidecar.
 	if err != nil {
 		return nil, err
 	}
-	if err := running.TaintAncestorRuns(ctx, pid); err != nil {
-		return nil, fmt.Errorf("the runs of the harness this command runs under could not be tainted: %w", err)
+	if err := urHarnessTaintError(running.TaintAncestorRuns(ctx, pid)); err != nil {
+		return nil, err
 	}
 	args := &sidecar.SessionPiExportArgs{RunId: params.Run, Confirmed: confirmed}
 	if spool, err := running.Spool(); err == nil {
@@ -270,10 +270,10 @@ func runUrHarnessContinue(ctx context.Context, cli *urCli, options docopt.Opts) 
 		return err
 	}
 	if params.Enclave != "" {
-		cli.printf("agent %q (%s) runs %s in enclave %q, continuing run %s\n", continued.Name, continued.AgentId, continued.NewRunId, params.Enclave, plan.RunId)
+		cli.printf("session %q (%s) runs %s in enclave %q, continuing run %s\n", continued.Name, continued.AgentId, continued.NewRunId, params.Enclave, plan.RunId)
 		return nil
 	}
-	cli.printf("agent %s (%s) runs %s, continuing run %s; ur harness --agent=%s talks to it\n", continued.Name, continued.AgentId,
+	cli.printf("session %s (%s) runs %s, continuing run %s; ur harness --agent=%s talks to it\n", continued.Name, continued.AgentId,
 		continued.NewRunId, plan.RunId, continued.Name)
 	return nil
 }

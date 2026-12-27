@@ -2,30 +2,31 @@
 
 // §15.9's burners on a device (R-MAIL-6, R-MAIL-7, R-MAIL-11, D-MAIL-7, I-8, I-14, R-CTX-25; MAIL-M8-01): a burner is
 // <name>@<blabel>.<net>.<root> under the network's wildcard MX, so a receive-only burner has no record, key or server
-// state of its own: only its burner/<h>/<blabel> record in mailcfg, which receivers resolve (D-MAIL-7).
+// state of its own until it burns: only its burner/<h>/<blabel> record in mailcfg, which receivers resolve (D-MAIL-7).
 //
 //	create   CreateBurner(site) is an I-8 outward action: mailcfg writes the record only once Authorize passes,
 //	         created only if absent and carrying the use's effect_key, whose DRBG draws the label
 //	         (mail_burner_labels.go), so a retry or a restart's Lookup finds its own burner and burns no second label
 //	         (MailConfig.CreateBurnerRecord). <name> is the site's name, its registrable domain's first label, else
-//	         "mail"; any local part reaches the label (§15.9). The action names the site's host beside it, since two
+//	         "mail"; any local part reaches the label (§15.9). The action names the site itself beside it, since two
 //	         sites may share a name and the gate answers an action done before by that use's outcome. Then a vault
 //	         entry for the site, at an id the label names, so a retry finds the entry it made
-//	         (MailVault.PutVaultEntry); only the owner's consented devices
-//	         write one, and a burner another device creates has none
+//	         (MailVault.PutVaultEntry) and leaves it as it stands, since it may hold a login by then; only the owner's
+//	         consented devices write one, and a burner another device creates has none
 //	limits   with no server burner state, mail_burners_active and mail_burner_creates_per_day apply here, from GET
 //	         /sidecar/limits (§20.4), over the network's burner records: those not burned, and those created within
-//	         BurnerSettings.CreatesWindow. A limit not there to read refuses, never an unbounded creation; -1 is none,
-//	         as both read while the answer's enforced is false, so their refusals ship dark as api's do (§20.5;
-//	         owner decision 520), the limits still read so that an answer that does not come still refuses. A device
-//	         that holds the mail repos itself and is offline at a sign-up is held to the answer its core kept last, so
-//	         the label is drawn at once in its own store; one that never had an answer refuses
+//	         BurnerSettings.CreatesWindow. A device that holds the mail repos itself and is offline at a sign-up is
+//	         held to the answer its core kept last, so the label is drawn at once in its own store. Both are limits of
+//	         the plan, so where none was ever read they refuse nothing: a person within their plan goes on while api is
+//	         away (owner decision 1496). -1 is none, as both read while the answer's enforced is false (§20.5; owner
+//	         decision 520)
 //	copy     before this member's first burner, CreateBurner answers §15.9's foreground-only copy while coverage is
 //	         foreground-only or none (mail_coverage.go). It never refuses for coverage (owner decision 12)
 //	burn     local, with no approval (owner decision 32): the record's next version marks the label burned, so
 //	         receivers answer 550 5.1.1 from its hint on and the label is never reissued, and its vault entries read
-//	         burned. Pause answers the same, reversibly. Neither changes DNS or the server: a replying burner's
-//	         selector retiring does, which is MAIL-M9-03's, and the receiver's listener and certificate are shared
+//	         burned. Then DNS refuses the label's mail for good, so it bounces with every device off
+//	         (mail_burner_bounce.go), and a replying burner's selector retires (MAIL-M9-03). Pause answers 550 too,
+//	         reversibly, and changes neither DNS nor the server. The receiver's listener and certificate are shared
 //	never    a burner is linkable through <net>, and an alias names the network (R-MAIL-7): an address here is spelled
 //	         under the network's label, never its alias, and product copy says the rest
 //	remote   on a Community device whose store holds no mail repos (mail_remote.go's place; D-MAIL-19, D-SDK-41;
@@ -42,6 +43,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -68,8 +70,8 @@ var (
 	// What CreateBurner, Burn or PauseBurner was given is out of shape: no site, or no burner's address or label.
 	// Names no site or address.
 	ErrMailBurnerInvalid = errors.New("mail burner: invalid")
-	// A local burner limit refused the creation: the network is at mail_burners_active or mail_burner_creates_per_day,
-	// or the limit is not there to read. errors.As finds *MailBurnerLimitError naming which.
+	// A local burner limit refused the creation: the network is at mail_burners_active or
+	// mail_burner_creates_per_day. errors.As finds *MailBurnerLimitError naming which.
 	ErrMailBurnerLimit = errors.New("mail burner: at a limit")
 	// The burner was made but its vault entry was not written: the answer still names the burner, and Burn or the
 	// vault takes it from there.
@@ -80,7 +82,7 @@ var (
 type MailBurnerLimitError struct {
 	// The limit's key: mail_burners_active or mail_burner_creates_per_day.
 	Limit string
-	// Its value, 0 where it was not there to read, and the count it was held against.
+	// Its value and the count it was held against.
 	Value int64
 	Count int
 }
@@ -182,9 +184,7 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 	}
 
 	localPart := mailBurnerLocalPart(site)
-	info, err := config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{
-		Alias: localPart, SiteHost: mailBurnerActionHost(site), MailboxRepoId: mailboxId, Action: args.Action,
-	})
+	info, err := config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: localPart, Site: mailBurnerSite(site), MailboxRepoId: mailboxId, Action: args.Action})
 	if err != nil {
 		return nil, err
 	}
@@ -200,9 +200,14 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 		Info:         info,
 	}
 	entryId := mailBurnerVaultEntryId(info.Label)
-	if _, err := self.PutVaultEntry(ctx, &protocol.VaultEntry{
-		EntryId: entryId.Bytes(), Address: created.Address, Title: site, Urls: []string{site}, State: protocol.VaultEntryState_VAULT_ENTRY_LIVE,
-	}); err != nil {
+	// the entry an earlier run made may hold a login by now, which a bare one written over it would lose
+	_, err = self.VaultEntry(ctx, entryId)
+	if errors.Is(err, ErrMailVaultEntryAbsent) {
+		_, err = self.PutVaultEntry(ctx, &protocol.VaultEntry{
+			EntryId: entryId.Bytes(), Address: created.Address, Title: site, Urls: []string{site}, State: protocol.VaultEntryState_VAULT_ENTRY_LIVE,
+		})
+	}
+	if err != nil {
 		return created, fmt.Errorf("%w: %w", ErrMailBurnerNoVaultEntry, err)
 	}
 	created.EntryId = entryId
@@ -213,12 +218,16 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 func (self *MailClient) checkBurnerLimits(ctx context.Context, binding *MailBinding, burners []*MailBurnerInfo, settings *MailBurnerSettings) error {
 	limits, err := binding.Api.Limits(ctx)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		kept, ok := (*QuotaLimits)(nil), false
 		if binding.KeptLimits != nil {
 			kept, ok = binding.KeptLimits()
 		}
-		if !ok {
-			return fmt.Errorf("%w: the limits were not read: %w", ErrMailBurnerLimit, err)
+		if !ok || kept == nil {
+			// limits of the plan that were never read stop nobody
+			return nil
 		}
 		limits = kept
 	}
@@ -237,12 +246,11 @@ func (self *MailClient) checkBurnerLimits(ctx context.Context, binding *MailBind
 		key   string
 		count int
 	}{{key: mailLimitBurnersActive, count: active}, {key: mailLimitBurnerCreatesPerDay, count: createdRecently}} {
-		// none while the limits are dark
-		value := quotaLocalLimit(limits, limit.key)
+		// none while the limits are dark, and for a key the answer lacks
+		value := quotaLocalPlanLimit(limits, limit.key)
 		switch {
 		case value == mailBurnerLimitUnboundedValue:
 		case value <= 0 || value <= int64(limit.count):
-			// a key an enforced answer lacks reads 0, not included: refused, never unbounded
 			return &MailBurnerLimitError{Limit: limit.key, Value: value, Count: limit.count}
 		}
 	}
@@ -258,8 +266,9 @@ func mailBurnerVaultEntryId(label string) Id {
 	return entryId
 }
 
-// The host site names, lowercase with no trailing dot or port, or what is there in its place.
-func mailBurnerSiteHost(site string) string {
+// The site a burner is for, as its approval names it: site's registrable domain, else its host as given. Two pages of
+// one site are one site here, and two sites that share their first label are two.
+func mailBurnerSite(site string) string {
 	host := site
 	if parsed, err := url.Parse(site); err == nil && parsed.Host != "" {
 		host = parsed.Host
@@ -270,25 +279,16 @@ func mailBurnerSiteHost(site string) string {
 	if index := strings.LastIndex(host, ":"); 0 <= index && !strings.Contains(host[index:], "]") {
 		host = host[:index]
 	}
-	return host
-}
-
-// The host a burner's action names, empty for a site that names no domain.
-func mailBurnerActionHost(site string) string {
-	if host := mailBurnerSiteHost(site); canonicalActionDomainForm(host) {
-		return host
+	if registrable, ok := mailRegistrableDomain(host); ok {
+		return registrable
 	}
-	return ""
+	return cmp.Or(host, site)
 }
 
 // The local part a burner for site takes: the first label of its host's registrable domain, letters and digits
 // only, else mail.
 func mailBurnerLocalPart(site string) string {
-	host := mailBurnerSiteHost(site)
-	name := host
-	if registrable, ok := mailRegistrableDomain(host); ok {
-		name = registrable
-	}
+	name := mailBurnerSite(site)
 	if label, _, ok := strings.Cut(name, "."); ok {
 		name = label
 	}
@@ -356,10 +356,12 @@ func (self *MailClient) Burn(ctx context.Context, addressOrLabel string) error {
 	if err := self.retireBurnerSelectors(ctx, label); err != nil {
 		self.log.Warningf("[mail]a burned label's selectors did not retire yet: %v", err)
 	}
-	return self.burnVaultEntries(ctx, label)
+	err = self.burnVaultEntries(ctx, label)
+	self.bounceBurned(ctx, label)
+	return err
 }
 
-// Marks burned each vault entry of an address at label. A device that may not read the vault leaves them.
+// Marks burned each vault entry of an address at label, in Trash too. A device that may not read the vault leaves them.
 func (self *MailClient) burnVaultEntries(ctx context.Context, label string) error {
 	entries, err := self.VaultEntries(ctx)
 	if errors.Is(err, ErrMailVaultNotConsented) || errors.Is(err, ErrMailNoMailbox) {
@@ -372,19 +374,27 @@ func (self *MailClient) burnVaultEntries(ctx context.Context, label string) erro
 	if binding, _, err := self.bound(); err == nil && binding.Network != nil {
 		row = binding.Network()
 	}
-	for _, entry := range entries {
+	burns := func(entry *protocol.VaultEntry) bool {
 		recipient, err := ParseMailRecipient(row.Root, entry.GetAddress())
-		if err != nil || recipient.Kind != MailAddressKindBurner || recipient.BurnerLabel != label ||
-			entry.GetState() == protocol.VaultEntryState_VAULT_ENTRY_BURNED {
+		return err == nil && recipient.Kind == MailAddressKindBurner && recipient.BurnerLabel == label &&
+			entry.GetState() != protocol.VaultEntryState_VAULT_ENTRY_BURNED
+	}
+	for _, entry := range entries {
+		if !burns(entry) {
 			continue
 		}
 		burned := proto.Clone(entry).(*protocol.VaultEntry)
 		burned.State = protocol.VaultEntryState_VAULT_ENTRY_BURNED
-		if _, err := self.PutVaultEntry(ctx, burned); err != nil {
+		// one that went to Trash meanwhile is marked there
+		if _, err := self.PutVaultEntry(ctx, burned); err != nil && !errors.Is(err, errMailVaultEntryTrashed) {
 			return err
 		}
 	}
-	return nil
+	vault, err := self.Vault()
+	if err != nil {
+		return err
+	}
+	return vault.burnTrashed(ctx, burns)
 }
 
 // Pauses a burner, or resumes it with paused false (the file header's burn row): receivers answer a paused label as
@@ -482,12 +492,23 @@ func (self *mailRemoteBurnerEffect) Run(ctx context.Context, effectKey []byte) (
 	return wire.EffectRef, nil
 }
 
+var _ SidecarEffectStanding = (*mailRemoteBurnerEffect)(nil)
+
+// See SidecarEffectStanding: the receiver still lists the burner the use made, not burned.
+func (self *mailRemoteBurnerEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
+	_, err := self.call.recordedBurner(ctx, effectRef, self.site)
+	if errors.Is(err, ErrMailConfigBurned) || errors.Is(err, ErrMailConfigNotMade) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // A burner made through the receiver (CreateBurner on a paired device; the file header's remote row): its canonical
-// action names the local part the receiver's mailcfg names, so this device's gate holds and reserves the act as it
+// action names the site and the local part the receiver's mailcfg names, so this device's gate holds and reserves the act as it
 // would the local one.
 func (self *mailRemoteCall) createBurner(ctx context.Context, site string, action MailConfigActionArgs) (*MailBurnerCreated, error) {
 	effect := &mailRemoteBurnerEffect{call: self, site: site}
-	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: mailBurnerLocalPart(site), Host: mailBurnerActionHost(site)}
+	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: mailBurnerLocalPart(site), CategorySite: mailBurnerSite(site)}
 	outcome, err := self.gatedAct(ctx, canonical, &action, effect)
 	if err != nil {
 		return nil, err
@@ -520,11 +541,16 @@ func (self *mailRemoteCall) createBurner(ctx context.Context, site string, actio
 
 // The burner a recorded use made, by the label its effect reference names, read from the receiver's burners: its
 // address spelled under the network's label as CreateBurner spells it, and its site's vault entry where the receiver's
-// vault holds one at the id the label names. ErrMailConfigUncertain where the receiver lists no such burner.
+// vault holds one at the id the label names. ErrMailConfigUncertain where the receiver lists no such burner, and
+// ErrMailConfigNotMade where the use made an address instead.
 func (self *mailRemoteCall) recordedBurner(ctx context.Context, effectRef []byte, site string) (*MailBurnerCreated, error) {
 	_, label, ok := parseMailConfigEffectRef(effectRef)
 	if !ok {
 		return nil, fmt.Errorf("%w: an effect reference that names no label", ErrMailConfigUncertain)
+	}
+	if label == "" {
+		// the use made an address, no burner
+		return nil, ErrMailConfigNotMade
 	}
 	burners, err := self.burners(ctx)
 	if err != nil {

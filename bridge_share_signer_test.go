@@ -39,6 +39,11 @@ type testBridgeShareHolder struct {
 	beaten int
 	// the generation each SaveHead was sealed at, and the files it refused
 	refused [][]byte
+	// how often the newest log was read, and what a renewal is told of the log and of the share
+	catchUps int
+	offline  error
+	ended    error
+	endsMs   int64
 }
 
 // The write gate: a head sealed at the holder's generation lands only when that generation covers the config's
@@ -47,8 +52,11 @@ type testBridgeShareHolderWriter struct {
 	holder *testBridgeShareHolder
 }
 
-func (self testBridgeShareHolderWriter) SaveHead(ctx context.Context, edit func(head *ConfigHead) (*ConfigHead, error)) (*bridge.AuthPin, error) {
+func (self testBridgeShareHolderWriter) RenewShareSigner(ctx context.Context, shareId Id, file []byte) (*bridge.AuthPin, error) {
 	holder := self.holder
+	edit := func(head *ConfigHead) (*ConfigHead, error) {
+		return head.WithFile(ConfigHeadBridgeSharePath(shareId), file)
+	}
 	holder.stateLock.Lock()
 	sealedAt := holder.generation
 	beforeWrite := holder.beforeWrite
@@ -98,9 +106,25 @@ func newTestBridgeShareHolder(t *testing.T) *testBridgeShareHolder {
 	if _, err := keyring.Create(context.Background(), holder.shareId); err != nil {
 		t.Fatal(err)
 	}
+	// the first signer, which the accept writes
+	first, err := keyring.Certify(context.Background(), holder.shareId, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstBytes, err := proto.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.heads.SaveHead(context.Background(), func(head *ConfigHead) (*ConfigHead, error) {
+		return head.WithFile(ConfigHeadBridgeSharePath(holder.shareId), firstBytes)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	holder.renewer, err = NewBridgeShareSignerRenewer(&BridgeShareSignerRenewerArgs{
 		Keyring: keyring, Config: testBridgeFileConfig{net: world.net}, Heads: world.heads,
-		HeadWriter: func() BridgeHeadWriter { return testBridgeShareHolderWriter{holder: holder} },
+		Writer:    func() BridgeShareSignerWriter { return testBridgeShareHolderWriter{holder: holder} },
+		CatchUp:   holder.catchUp,
+		Renewable: holder.renewable,
 		Generation: func(ctx context.Context) (uint64, error) {
 			holder.stateLock.Lock()
 			defer holder.stateLock.Unlock()
@@ -112,6 +136,20 @@ func newTestBridgeShareHolder(t *testing.T) *testBridgeShareHolder {
 		t.Fatal(err)
 	}
 	return holder
+}
+
+// The newest log read, and how the share stands on it, as a test set them.
+func (self *testBridgeShareHolder) catchUp(ctx context.Context) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.catchUps += 1
+	return self.offline
+}
+
+func (self *testBridgeShareHolder) renewable(ctx context.Context, shareId Id) (int64, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.endsMs, self.ended
 }
 
 // The network rotates its config to generation, for a removal when shrunk: evs then takes no head sealed below it.
@@ -155,19 +193,18 @@ func (self *testBridgeShareHolder) renew(want bool) {
 // nothing.
 func TestRenewalIsDueOnlyWhenItsRowSays(t *testing.T) {
 	holder := newTestBridgeShareHolder(t)
-	holder.renew(true)
 	first := holder.file()
 	if first == nil || first.GetConfigGeneration() != 7 {
 		t.Fatalf("the first signer: %v", first.GetConfigGeneration())
 	}
 	_, saves := holder.world.heads.savedHead()
 	holder.renew(false)
-	holder.world.clock.advance(95 * time.Hour)
+	holder.world.clock.advance(23 * time.Hour)
 	holder.renew(false)
-	if _, again := holder.world.heads.savedHead(); again != saves {
-		t.Fatalf("a pass that was not due saved %d heads", again-saves)
+	if _, again := holder.world.heads.savedHead(); again != saves || holder.catchUps != 0 {
+		t.Fatalf("a pass that was not due saved %d heads and read the log %d times", again-saves, holder.catchUps)
 	}
-	// under 3 days left: renewed at its generation
+	// under 6 days left: renewed at its generation, over the newest log
 	holder.world.clock.advance(2 * time.Hour)
 	holder.renew(true)
 	second := holder.file()
@@ -182,9 +219,13 @@ func TestRenewalIsDueOnlyWhenItsRowSays(t *testing.T) {
 		t.Fatal("the renewal at a new generation")
 	}
 	holder.renew(false)
+	if holder.catchUps != 2 {
+		t.Errorf("two renewals read the newest log %d times", holder.catchUps)
+	}
 	// a device with no config writer renews nothing
 	renewer, err := NewBridgeShareSignerRenewer(&BridgeShareSignerRenewerArgs{
 		Keyring: holder.keys.keyring, Config: testBridgeFileConfig{net: holder.world.net}, Heads: holder.world.heads,
+		CatchUp: holder.catchUp, Renewable: holder.renewable,
 		Generation: func(ctx context.Context) (uint64, error) { return 9, nil }, Clock: holder.world.clock,
 	})
 	if err != nil {
@@ -197,9 +238,45 @@ func TestRenewalIsDueOnlyWhenItsRowSays(t *testing.T) {
 	if renewed, err := holder.renewer.RenewAll(context.Background()); err != nil || len(renewed) != 0 {
 		t.Errorf("a pass over every share: %v, %v", renewed, err)
 	}
-	if _, err := holder.renewer.Renew(context.Background(), testConfigId("holder share not held")); !errors.Is(err, ErrBridgeShareSignerRenew) {
-		t.Errorf("a share whose key is not held: %v", err)
+	// a share whose file no person's yes wrote is never due
+	if landed, err := holder.renewer.Renew(context.Background(), testConfigId("holder share not held")); err != nil || landed {
+		t.Errorf("a share the config holds no file of: %t, %v", landed, err)
 	}
+}
+
+// A renewal goes no further than the person's yes: the renewed cert ends with the share, a share that runs as long as
+// its cert is not renewed again, and with the share ended, the log out of reach or no word how it stands, nothing is
+// certified and nothing written.
+func TestRenewalEndsWithItsShare(t *testing.T) {
+	holder := newTestBridgeShareHolder(t)
+	first := holder.file()
+	_, saves := holder.world.heads.savedHead()
+	holder.world.clock.advance(100 * time.Hour)
+	for name, set := range map[string]func(){
+		"a share that was ended": func() { holder.ended = ErrBridgeShareNotRenewable },
+		"the log out of reach":   func() { holder.offline = errors.New("offline") },
+	} {
+		holder.ended, holder.offline = nil, nil
+		set()
+		if landed, err := holder.renewer.Renew(context.Background(), holder.shareId); landed || !errors.Is(err, ErrBridgeShareSignerRenew) {
+			t.Errorf("%s: landed %t, %v", name, landed, err)
+		}
+	}
+	if _, again := holder.world.heads.savedHead(); again != saves || !bytes.Equal(holder.file().GetSignerSeed(), first.GetSignerSeed()) {
+		t.Fatal("a refused renewal wrote a head")
+	}
+	holder.ended, holder.offline = nil, nil
+	holder.endsMs = holder.world.clock.Now().Add(80 * time.Hour).UnixMilli()
+	holder.renew(true)
+	head, _ := holder.world.heads.savedHead()
+	use, err := ReadBridgeShareSigner(head, holder.shareId)
+	if err != nil || use.NotAfterMs != holder.endsMs {
+		t.Fatalf("the renewed cert ends at %d, the share at %d: %v", use.NotAfterMs, holder.endsMs, err)
+	}
+	holder.renew(false)
+	// turned on for longer by a person: renewed again
+	holder.endsMs = holder.world.clock.Now().Add(700 * time.Hour).UnixMilli()
+	holder.renew(true)
 }
 
 // A key store that panics as it reads the key named so.
@@ -229,7 +306,22 @@ func TestAShareWhoseRenewalPanicsLeavesTheOthersRenewed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := keyring.Create(ctx, testConfigId("holder share beside")); err != nil {
+	// a second share this device took, with the signer its accept wrote
+	beside := testConfigId("holder share beside")
+	if _, err := keyring.Create(ctx, beside); err != nil {
+		t.Fatal(err)
+	}
+	first, err := keyring.Certify(ctx, beside, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstBytes, err := proto.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.world.heads.SaveHead(ctx, func(head *ConfigHead) (*ConfigHead, error) {
+		return head.WithFile(ConfigHeadBridgeSharePath(beside), firstBytes)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	shareIds, err := keyring.Shares(ctx)
@@ -238,8 +330,10 @@ func TestAShareWhoseRenewalPanicsLeavesTheOthersRenewed(t *testing.T) {
 	}
 	renewer, err := NewBridgeShareSignerRenewer(&BridgeShareSignerRenewerArgs{
 		Keyring: keyring, Config: testBridgeFileConfig{net: holder.world.net}, Heads: holder.world.heads,
-		HeadWriter: func() BridgeHeadWriter { return testBridgeShareHolderWriter{holder: holder} },
-		Generation: func(ctx context.Context) (uint64, error) { return 7, nil },
+		Writer:  func() BridgeShareSignerWriter { return testBridgeShareHolderWriter{holder: holder} },
+		CatchUp: holder.catchUp, Renewable: holder.renewable,
+		// both signers are of the generation before
+		Generation: func(ctx context.Context) (uint64, error) { return 8, nil },
 		Clock:      holder.world.clock, Log: NewNoopLogger(),
 	})
 	if err != nil {
@@ -261,7 +355,6 @@ func TestAShareWhoseRenewalPanicsLeavesTheOthersRenewed(t *testing.T) {
 // cert.
 func TestAStaleHoldersRenewalIsRefusedAndRemade(t *testing.T) {
 	holder := newTestBridgeShareHolder(t)
-	holder.renew(true)
 	before := holder.file()
 	// the rotation lands between the holder's read of the generation and its write
 	holder.world.clock.advance(100 * time.Hour)
