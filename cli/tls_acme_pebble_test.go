@@ -19,6 +19,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
+	"github.com/urnetwork/sidecar/tlsacme"
 )
 
 func TestTlsAcmeClientOrdersOnPebble(t *testing.T) {
@@ -27,7 +28,7 @@ func TestTlsAcmeClientOrdersOnPebble(t *testing.T) {
 	defer cancel()
 	settings := sidecar.DefaultTlsCustomSettings()
 	settings.Profile = sidecartest.PebbleProfileTlsServer
-	client, err := newUrTlsAcmeClient(pebble.DirectoryUrl, pebble.HttpClient, settings)
+	client, err := tlsacme.NewClient(pebble.DirectoryUrl, pebble.HttpClient, settings)
 	if err != nil {
 		t.Fatal(err)
 	}

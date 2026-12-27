@@ -18864,6 +18864,16 @@ Flags: `--port` (443, or a listed port), `--expires`, `--audience`, `--alpn`, `-
 10. One device serves a name. A device ends its name as taken once another device was granted the same one, whether it learns that at the yes or later, so of two that were approved at the same time neither serves it.
 11. Whoever loses their way in loses what they have open too. The front holds a WebSocket, a long answer and a raw connection to the rules again every 10 s, and ends the visitor's connection once the same request would be refused: an invitation taken back, a path that is no longer public, a member removed, a link or a sign-in that ended.
 
+**An address on a domain of the network's own (UI-60).** A name that a person gives to a port, from an app or by `ur bridge public-tls www.example.com:3000`, may have a host at or under a domain that the network has proved (§7.6) as its address, on every plan. It is one name with two addresses. The one of ours is made from the host (`www-example-com`), since the zone leads the host to it. The approval says both, the own one first, and nothing on the way after it opens more than that yes.
+
+1. Such a host counts toward the plan's DNS entries, not toward its public names. A new or restricted network's cap counts both (§13.9).
+2. The person agrees to the certificate authority's terms as they publish, and sees whose they are. The computer makes the domain's certificate account itself, once, and keeps its key in the `secret` repo of its person, who is an Owner or Admin. It makes none where the terms changed since.
+3. By A and AAAA records, the default: a CAA record that names the domain's own account comes first. This computer reads it from public DNS, orders nothing without it, and only then says that the host can be added to the network's zone (§12.8, strong). By one CNAME record (§12.8, weak): the host is added first, and the page says beside the button that URnetwork could get certificates for it as well.
+4. The host is added, and taken out again, by a person's own sign-in alone, since the server asks for a role there: from the app by a press, or by `ur`. The computer that serves the name can't.
+5. No certificate is ordered before public DNS leads the host to the name's own addresses and nowhere else, as an order that fails makes the next one wait. The computer looks again by itself, every 20 s at first and at most every 5 min.
+6. A stop, an end and a restart end both addresses at once. The host stays in the zone, where it opens nothing, so that the same name can be published again without new records. Taking the ended name off the list takes the host out too, unless it leads to a name of another device by then.
+7. The certificate authority's client is in `ur` and in a Mac's app, which does all of this for its Mac without `ur` (decision 1423). No phone and no page has it. A computer without it, or of a Team scope, offers no own domain.
+
 An enclave gives no port a public name: a public way in would change what an enclave promises and its measured image. A phone and a browser publish none either.
 
 ### 13.11 Alternatives considered
@@ -29475,7 +29485,7 @@ Breakers act early: `<root>` cannot be replaced, and listings also block platfor
 
 | State | Entry | Effect |
 |---|---|---|
-| probation | under 7 days old | same-network mail deposits only (D-SMTP-14); 1 endpoint, publishes ≤24 h; ≤5 user RRsets (`probation_dns_entries`), none A, AAAA or CNAME; no name sent to review, aliases or outbound shares |
+| probation | under 7 days old | same-network mail deposits only (D-SMTP-14); 1 endpoint, a page and the own host that leads to it as one (owner decision 1544), publishes ≤24 h; ≤5 user RRsets (`probation_dns_entries`), none A, AAAA or CNAME; no name sent to review, aliases or outbound shares |
 | standard | 7+ days old, in no other state | tier defaults (§20); internet mail 24 h after `POST /mail/enable` (§14.7) |
 | trusted | tier `team` with a verified `network_domain` row; its `team` grant, not its line, in window across the last 30 days with no unresolved `invoice.payment_failed`; no action in 90 days but one lifted as wrong; it falls to standard when its Team lapses, its domain stops verifying or an action ends its 90 days | Team thresholds (§14.8); brand use |
 | restricted | a host, label or network kill, or a network halt, within 30 days, unless lifted as wrong; a burner label's halt, a no-strike action (21.4) and a quota suspension (§20.7) never count | probation limits; internet mail resumes after the halt at Community caps |

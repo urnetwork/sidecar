@@ -129,7 +129,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"team.access.check", "team.access.edit.plan", "team.access.sessions.plan", "team.agents", "team.agents.answers",
 		"team.agents.page", "team.agents.use", "team.own", "team.rights.plan", "team.roles.on.plan", "team.roles.plan",
 		"tls.name_choices",
-		"tls.name_forget", "tls.name_link", "tls.name_publish", "tls.name_stop", "tls.names", "tls.publish",
+		"tls.name_check", "tls.name_forget", "tls.name_link", "tls.name_publish", "tls.name_stop", "tls.names", "tls.publish",
 		// plans of the person's own acts
 		"calendar.link.check", "enclave.again_offer", "enclave.again_wait", "enclave.change_plan", "enclave.egress_plan", "enclave.held", "enclave.keeper_plan",
 		"enclave.launch_plan", "mail.indexer_plan",
