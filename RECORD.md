@@ -891,6 +891,8 @@ message ContextBody {                       // context
   AttachedRun run = 18;                     // V: one attached task at its start, stage 2 only (QD-1604)
   reserved 19 to 21;
   reserved "run_thread", "asked_sidecar_id", "asked_agent_label", "asked_tainted";
+  bytes helper_of_run_id = 22;              // V: 16 bytes in a helper's run, one that an agent started within its own
+                                            // session: that agent's run. Else empty
 }
 message AttachedRun {
   bytes thread_id = 1;                      // 16 bytes, the asking thread
