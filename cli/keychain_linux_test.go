@@ -11,9 +11,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 
@@ -75,6 +77,49 @@ func TestTheUsersOwnBusIsFoundInItsPlace(t *testing.T) {
 	}
 	if paths := secretServiceBusPaths("", filepath.Dir(file), uid); len(paths) != 0 {
 		t.Errorf("a file for the directory: %v", paths)
+	}
+}
+
+// A shell that names no session bus finds the user's own where systemd has one, in the session's runtime directory or at
+// its usual place, and nothing where none stands or where it is another's.
+func TestSessionBusAddress(t *testing.T) {
+	uid := os.Geteuid()
+	root := shortTestDirectory(t)
+	withBus, without := filepath.Join(root, "1"), filepath.Join(root, "2")
+	usual := filepath.Join(root, strconv.Itoa(uid))
+	for _, made := range []string{withBus, without, usual} {
+		if err := os.Mkdir(made, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, directory := range []string{withBus, usual} {
+		listener, err := net.Listen("unix", filepath.Join(directory, "bus"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+	}
+	if err := os.WriteFile(filepath.Join(without, "bus"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		environment map[string]string
+		runtime     string
+		uid         int
+		want        []string
+	}{
+		{environment: map[string]string{"DBUS_SESSION_BUS_ADDRESS": "unix:path=/synthetic", "XDG_RUNTIME_DIR": withBus}, runtime: root, uid: uid, want: []string{"/synthetic"}},
+		{runtime: root, uid: uid, want: []string{filepath.Join(usual, "bus")}},
+		{environment: map[string]string{"XDG_RUNTIME_DIR": withBus}, runtime: root, uid: uid, want: []string{filepath.Join(withBus, "bus")}},
+		// a file is no bus, so the usual place is looked at
+		{environment: map[string]string{"XDG_RUNTIME_DIR": without}, runtime: root, uid: uid, want: []string{filepath.Join(usual, "bus")}},
+		{environment: map[string]string{"XDG_RUNTIME_DIR": without}, runtime: filepath.Join(root, "3"), uid: uid},
+		// the calling person's, as under sudo -E
+		{environment: map[string]string{"XDG_RUNTIME_DIR": withBus}, runtime: root, uid: uid + 1},
+	} {
+		if paths := sessionBusPaths(func(name string) string { return c.environment[name] }, c.runtime, c.uid); !slices.Equal(paths, c.want) {
+			t.Errorf("%v in %s: %q, not %q", c.environment, c.runtime, paths, c.want)
+		}
 	}
 }
 
@@ -145,7 +190,7 @@ func TestAnotherUsersBusIsRefused(t *testing.T) {
 func TestTheSecretServiceOverARealBus(t *testing.T) {
 	bus := startTestBus(t)
 	service := startTestSecretService(t, bus)
-	store := newNotedKeyStore(nil, &fakeKeyStoreFiles{files: map[string][]byte{}}, func(ctx context.Context) (secretServiceConnection, error) {
+	store := newNotedKeyStore(nil, &fakeKeyStoreFiles{files: map[string][]byte{}}, 10*time.Second, func(ctx context.Context) (secretServiceConnection, error) {
 		return connectSecretServiceAt(ctx, []string{bus}, os.Geteuid())
 	})
 	requireRead := func(name string, value string, want sidecar.SidecarKeyStoreStatus, wantWait osKeyStoreWait) {
@@ -191,9 +236,13 @@ func TestTheSecretServiceOverARealBus(t *testing.T) {
 		t.Errorf("delete: %d", status)
 	}
 	requireRead("deleted", "", sidecar.SidecarKeyStoreAbsent, "")
-	// the note says the keyring, and there is none any more: the key went with it, and a write makes no keyring
+	// the note says the keyring, and none stands now, as before one opens in some desktops: that proves no loss, a delete
+	// doesn't take the item for gone, and a write makes no keyring
 	set(false, true)
-	requireRead("no keyring at all", "", sidecar.SidecarKeyStoreAbsent, "")
+	requireRead("no keyring at all", "", sidecar.SidecarKeyStoreLocked, osKeyStoreWaitUnreached)
+	if status := store.DeleteSecret("synthetic-item"); status != sidecar.SidecarKeyStoreLocked {
+		t.Errorf("a delete with no keyring at all: %d", status)
+	}
 	if status := store.PutSecret("synthetic-item", []byte("synthetic")); status == sidecar.SidecarKeyStoreOk {
 		t.Error("a put with no keyring at all")
 	}
@@ -273,7 +322,12 @@ func TestTheSecretServicesDialogOverARealBus(t *testing.T) {
 
 	// a desktop with no keyring yet: only a write finds it closed, and one is made only where the caller says it may
 	set(false, false, true)
-	requireClosed("no collection yet", false)
+	if _, err := connection.closed(); !errors.Is(err, errNoCollection) {
+		t.Errorf("no collection yet: %v", err)
+	}
+	if isBare, err := connection.bare(); err != nil || !isBare {
+		t.Errorf("no collection yet: bare %t, %v", isBare, err)
+	}
 	if isLocked, err := connection.put("synthetic-item", []byte("synthetic")); err != nil || !isLocked {
 		t.Errorf("a put with no collection yet: locked %t, %v", isLocked, err)
 	}

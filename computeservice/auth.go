@@ -66,12 +66,21 @@ const (
 	ComputeAuthFeatureListeners ComputeAuthFeatures = 4
 	// Capability bit 3 and the enclave predicates (§11.4).
 	ComputeAuthFeatureEnclaves ComputeAuthFeatures = 8
-	// The tag ids an Owner or Admin may admit under where a network has no policy document.
+	// An Owner's or Admin's implicit ownership of tags, which they may admit under where a network has no policy document
+	// (DESIGN §8.8).
 	ComputeAuthFeatureImplicitTagOwners ComputeAuthFeatures = 16
-	// The default policies' mail rules.
-	ComputeAuthFeatureMailRules ComputeAuthFeatures = 32
+	// A device's address moves with its first role (DESIGN §17.4).
+	ComputeAuthFeatureAddressMoves ComputeAuthFeatures = 32
 	// A network's own roles and the rights they give.
 	ComputeAuthFeatureTeamRoles ComputeAuthFeatures = 64
+	// A grant of one agent on another person's device.
+	ComputeAuthFeatureAgentRequests ComputeAuthFeatures = 128
+	// The yes to the network's mail in the enclave that a designation names (§11.10).
+	ComputeAuthFeatureEnclaveMail ComputeAuthFeatures = 256
+	// The default policy's rule for a public name with no end.
+	ComputeAuthFeaturePublishUntilEnded ComputeAuthFeatures = 512
+	// The default policies' mail rules.
+	ComputeAuthFeatureMailRules ComputeAuthFeatures = 1024
 )
 
 // The features this release of the broker implements, an identifier set and no tunable. It is every one the root
@@ -79,17 +88,23 @@ const (
 // holds every new network's compute, 503 upgrade_required. compute_policy the broker enforces. The entries of the others
 // its verified state takes through the root's log reader. What the broker reads of them:
 //
-//	enclaves             an agents' enclave's own calls stay refused by name (the guard's bit-3 step) until ENC's routes
-//	                     and BAL's reading of an incarnation's spend land, and the enclave routes answer not_built
-//	                     (computeRouteUnbuilt)
+//	enclaves             an agents' enclave's own calls are its sponsor's spend, on the routes that say so
+//	                     (ComputeRoute.EnclaveCalls)
 //	implicit_tag_owners  nothing: it decides who may admit a tagged device, which the log reader judges
+//	address_moves        nothing: no route here is an address's
 //	mail_rules           nothing: no route here is a mailbox's
+//	publish_until_ended  nothing: no route here publishes a name
 //	team_roles           nothing: a caller's Role is the built-in one, so a right that an own role gives allows no more
 //	                     here (enclaveManager)
+//	agent_requests       nothing: the log reader judges who may ask, and the agent's own device counts what the asker's
+//	                     calls spend (harness_guest_budget.go)
+//	enclave_mail         nothing: it gives rights on a mail listen and on repos, and no route here is either's
 //
 // server's compute gate states the same set (CACL-M11-03's per-gate bits).
 const ComputeFeaturesImplemented = ComputeAuthFeatureAgentRepos | ComputeAuthFeatureComputePolicy | ComputeAuthFeatureListeners |
-	ComputeAuthFeatureEnclaves | ComputeAuthFeatureImplicitTagOwners | ComputeAuthFeatureMailRules | ComputeAuthFeatureTeamRoles
+	ComputeAuthFeatureEnclaves | ComputeAuthFeatureImplicitTagOwners | ComputeAuthFeatureAddressMoves |
+	ComputeAuthFeatureTeamRoles | ComputeAuthFeatureAgentRequests | ComputeAuthFeatureEnclaveMail |
+	ComputeAuthFeaturePublishUntilEnded | ComputeAuthFeatureMailRules
 
 // Who a request is, from the token and the newest verified state. Immutable once the guard has it.
 type ComputeCaller struct {
@@ -111,9 +126,16 @@ type ComputeCaller struct {
 	Ephemeral bool
 	// Admitted under a Delegation (the row's delegation_id).
 	DelegationAdmitted bool
-	// Capability bit 3: an agents' enclave's incarnation (§11.4), which the guard refuses until the broker reads its
-	// spend as its sponsor's (ComputeFeaturesImplemented).
+	// Capability bit 3: an agents' enclave's incarnation (§11.4), which the guard lets call the routes marked
+	// ComputeRoute.EnclaveCalls alone.
 	EnclaveIncarnation bool
+	// An agents' enclave's sponsor, whom its calls count to (§9.4), from the verified row; the zero id for every other
+	// caller. It says who pays and whose model and search rules hold, and makes the caller no member: MemberId stays
+	// zero, so nothing takes an enclave for one of its sponsor's devices.
+	SponsorId sidecar.Id
+	// The enclave's own tag, tag:enclave-<id>, by which its other incarnations are found, whose spend its budget counts
+	// too; the zero id for every other caller.
+	EnclaveTagId sidecar.Id
 	// The verified state the caller was read from, for the areas' own reads of the projection; nil from a state that
 	// keeps none, which an area reading it answers as unknown.
 	Snapshot *sidecar.AclGateSnapshot
@@ -127,6 +149,19 @@ type ComputeCaller struct {
 // Whether the caller is a tagged sidecar.
 func (self *ComputeCaller) Tagged() bool {
 	return 0 < len(self.TagIds)
+}
+
+// The member the caller's charges count to (§9.4): an untagged sidecar's own, on Community the network's owner, or an
+// agents' enclave's sponsor; nil for any other tagged sidecar.
+func (self *ComputeCaller) ChargedMemberId() *sidecar.Id {
+	memberId := self.MemberId
+	if self.EnclaveIncarnation {
+		memberId = self.SponsorId
+	}
+	if memberId == (sidecar.Id{}) {
+		return nil
+	}
+	return &memberId
 }
 
 // The newest verified authorization state the broker holds, per network. Safe for concurrent use. Where Community

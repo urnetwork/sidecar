@@ -140,6 +140,24 @@ func TestMailApprovedRecipientSparesTheGate(t *testing.T) {
 	if actionsAfter, _ := world.gate.counts(); actionsAfter != actionsBefore {
 		t.Fatal("an approved recipient's send asked the gate")
 	}
+	// the send whose use the gate holds takes the gate, which answers that use, the record notwithstanding
+	current, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := *current
+	held.SendReserved = func(action *StoredCanonicalAction, runId *Id, agentId *Id) bool {
+		return action.Action.GetRecipients()[0] == recipient
+	}
+	world.client.Bind(&held)
+	actionsBefore, _ = world.gate.counts()
+	if _, err := world.client.Send(ctx, &MailSendArgs{From: testMailSendFrom, To: []string{recipient}, Text: "x"}); err == nil {
+		t.Fatal("the held send went on the record")
+	}
+	if actionsAfter, _ := world.gate.counts(); actionsAfter != actionsBefore+1 {
+		t.Fatal("the held send passed the gate by")
+	}
+	world.client.Bind(current)
 	if _, err := world.client.Send(ctx, &MailSendArgs{From: testMailSendFrom, To: []string{recipient}, Text: "x", Action: MailConfigActionArgs{RunId: &tainted}}); err == nil {
 		t.Fatal("a tainted run's send went on a record")
 	}
@@ -170,6 +188,52 @@ func TestMailApprovedRecipientSparesTheGate(t *testing.T) {
 	}
 	if removed, err := approved.Remove(ctx, testMailSendFrom, recipient); err != nil || removed {
 		t.Fatalf("a second removal: %v %v", removed, err)
+	}
+}
+
+// An address at the person's own domain keeps its approvals as the network's address of the same name does, in the same
+// mailbox and apart from it, and a person takes one back by the address they send from.
+func TestMailApprovedRecipientOfACustomDomainSparesTheGate(t *testing.T) {
+	const custom, recipient = "ann@brand.example", "someone@outside.example"
+	world, _, _ := newMailSendTestWorld(t)
+	ctx := t.Context()
+	func() {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		world.api.status = &MailNetworkStatus{Enabled: true, VerifiedDomains: []string{"brand.example"}, MaySendFromCustomDomains: true}
+	}()
+	accepting := &testMailApprovedState{}
+	binding, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := *binding
+	copied.SpendState = func() (SpendState, error) { return accepting, nil }
+	world.client.Bind(&copied)
+
+	approved := world.client.ApprovedRecipients()
+	action := testMailApprovedAction(t, custom, recipient)
+	approved.Record(ctx, custom, []string{recipient}, [][]byte{accepting.decision(t, action)}, action.Bytes)
+	if !approved.ApprovedAll(ctx, custom, []string{recipient}) {
+		t.Fatal("a written record does not approve its pair")
+	}
+	if approved.ApprovedAll(ctx, testMailSendFrom, []string{recipient}) {
+		t.Fatal("approval for the customer's domain covered the network's own address")
+	}
+	testMailSubmitHold(world.gate, true)
+	actionsBefore, _ := world.gate.counts()
+	result, err := world.client.Send(ctx, &MailSendArgs{From: "Ann@Brand.Example", To: []string{recipient}, Text: "x"})
+	if err != nil || result.Recipients[0].Outcome != MailSendQueued {
+		t.Fatalf("an approved recipient's send %+v: %v", result, err)
+	}
+	if actionsAfter, _ := world.gate.counts(); actionsAfter != actionsBefore {
+		t.Fatal("an approved recipient's send asked the gate")
+	}
+	if removed, err := approved.Remove(ctx, " Ann@Brand.Example ", recipient); err != nil || !removed {
+		t.Fatalf("the pair as a person types it: %v %v", removed, err)
+	}
+	if approved.ApprovedAll(ctx, custom, []string{recipient}) {
+		t.Fatal("a removed record approves")
 	}
 }
 
@@ -303,5 +367,81 @@ func TestMailApprovedRecipientRecordedByAGatedSend(t *testing.T) {
 	}
 	if !world.client.ApprovedRecipients().ApprovedAll(ctx, testMailSendFrom, []string{recipient}) {
 		t.Fatal("the gated send recorded no approval")
+	}
+}
+
+// A send whose first try queued it and lost its answer goes on at the next press as the same send, and the decision it
+// was approved on stands for its recipients from then on, as if the first answer had come.
+func TestMailApprovedRecipientRecordedByASendTriedAgain(t *testing.T) {
+	world, _, _ := newMailSendTestWorld(t)
+	ctx := context.Background()
+	recipient := "someone@outside.example"
+	draft := &MailSendArgs{From: testMailSendFrom, To: []string{recipient}, Subject: "Plans", Text: "Dinner at eight."}
+	plan, err := world.client.planSend(t.Context(), draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	action, err := mailSendAction(draft, plan, DefaultMailSendSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepting := &testMailApprovedState{}
+	gate := &testMailApprovedGate{}
+	binding, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := *binding
+	copied.Gate = gate
+	copied.SpendState = func() (SpendState, error) { return accepting, nil }
+	world.client.Bind(&copied)
+
+	// the first try stops after its envelope is queued and before anything is written of the approval
+	first, err := world.client.Send(ctx, draft)
+	if err != nil || first.Recipients[0].Outcome != MailSendQueued {
+		t.Fatalf("the first try %+v: %v", first, err)
+	}
+	if world.client.ApprovedRecipients().ApprovedAll(ctx, testMailSendFrom, []string{recipient}) {
+		t.Fatal("a send with no decision approved its recipient")
+	}
+	gate.decision = accepting.decision(t, action)
+	again, err := world.client.Send(ctx, draft)
+	if err != nil || again.SendId != first.SendId {
+		t.Fatalf("the second try %+v is not the first's send %s: %v", again, first.SendId, err)
+	}
+	if !world.client.ApprovedRecipients().ApprovedAll(ctx, testMailSendFrom, []string{recipient}) {
+		t.Fatal("the send tried again recorded no approval")
+	}
+}
+
+// The mail client a running device binds asks the installed approval gate which sends it holds a use of, so the send
+// that a restart or a refusal interrupted goes back to the gate that spent it, whatever its recipient's record says.
+func TestMailClientReadsTheGatesHeldUses(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	running, _, _ := newIdentityTestSidecar(t)
+	t.Cleanup(running.InstallGate(world.gate))
+	client, err := NewMailClient(&MailClientArgs{NetworkId: testNetworkId, SidecarId: NewId(), Store: newTestMemoryStore()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	client.sidecar = running
+	client.bindFromSidecar(t.Context(), nil)
+	stored := world.mailAction("someone@example.com")
+	held := func() bool {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		if client.binding.SendReserved == nil {
+			t.Fatal("the mail client asks no gate for its held uses")
+		}
+		return client.binding.SendReserved(stored, &world.runId, &world.agentId)
+	}
+	request := world.approved(stored)
+	if held() {
+		t.Fatal("an approval not used yet reads as used")
+	}
+	world.reserveDirect(request, stored)
+	if !held() {
+		t.Fatal("a held use was not found")
 	}
 }

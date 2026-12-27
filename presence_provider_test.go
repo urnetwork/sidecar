@@ -99,8 +99,8 @@ func TestBrowserKeyRegistersFromTheKeyOrigin(t *testing.T) {
 	if err := VerifyBrowserPresenceRegistration(register, posted[0]); err != nil {
 		t.Errorf("the key's own proof: %v", err)
 	}
-	if len(register.GetAttestation()) != 0 || key.Label != PresenceLabelAsserted {
-		t.Errorf("attestation %d bytes, label %d", len(register.GetAttestation()), key.Label)
+	if len(register.GetAttestation()) != 0 {
+		t.Errorf("attestation %d bytes", len(register.GetAttestation()))
 	}
 	if !bytes.Contains(register.GetKeyWebauthn().GetClientDataJson(), []byte(`"other_keys_can_be_added_here"`)) ||
 		!bytes.Equal(register.GetKeyId(), key.KeyId) || register.GetAlg() != bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {

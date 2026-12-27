@@ -15,7 +15,8 @@
 //     (an honest device pays no challenge above it), and a version listing no search answers search_off. An engine the
 //     line doesn't name, the version doesn't sell, or whose own gate hasn't admitted it (search_engines.go) answers
 //     search_off with the reason engine, on which alone the device asks its next engine
-//  5. search_off, naming the fix, unless the network's compute block leaves search on, a compute:search query rule
+//  5. search_off, naming the fix, unless the network's compute block leaves search on, with the privacy tier that the
+//     signed policy gives the engine (§59.5: Brave's is Privacy light, Parallel's Not private), a compute:search query rule
 //     names the caller (§16.2, CACL's ComputeAllows over the projection's rows), and the network accepted the compute
 //     terms' web search clause (BAL-M13-03, read through ComputeSearchLedger). On Community, which has no projection,
 //     §16.5's defaults: search on, every caller, DefaultDayMaxCount, the clause still read (D-CACL-9)
@@ -23,8 +24,8 @@
 //     signer is asked again with its ticket, the sealed payee the retry sent and the admission's own amount and minute,
 //     and re-signs to the same bytes, so a retry neither holds nor signs anew; one in flight answers capacity. A retry
 //     names its admission's engine, amount, device and agent, else it is none and answers invalid
-//  7. the hold, by the ledger's search script on {cmp_<network_id>} under D-BAL-14's key, its row committed before the
-//     answer admits: insufficient_quota for the balance (grace, suspended, below zero, promotional credit paying none,
+//  7. the network's count of the day rebuilt where its key was lost (search_limits.go), then the hold, by the ledger's
+//     search script on {cmp_<network_id>} under D-BAL-14's key, its row committed before the answer admits: insufficient_quota for the balance (grace, suspended, below zero, promotional credit paying none,
 //     §9.9, §9.11), a budget (§16.4, §16.5) or open holds, capacity where the ledger cannot take it
 //  8. the limits' second script (search_limits.go): the network's rate and its day under day_max (DefaultDayMaxCount
 //     where the policy sets none), never above the search cap, then the payer's global rate with each active network's
@@ -40,9 +41,15 @@
 //     marks them reported only on one (websearch_client.go): a refused request's come again with its next, and a
 //     retry's were counted with the authorization it repeats
 //
+// The unpaid request that brings the offer carries the query to the gateway, so a device first asks GET
+// compute/v1/search/admission, behind the same guard and admission checks, for the refusals that need no offer: the
+// pause, step 3's policy line and step 5. It answers 200 with no body, or the refusal that step gives, and holds,
+// claims, signs and counts nothing, so its yes admits no search: every step above is taken at the authorization.
+//
 // The broker never sees a payee, a nonce, a query, a mode or a result: the sealed payee and the sealed authorization
-// pass through as bytes. No line is written per authorization (the route is NoLog): urnetwork_compute_search_
-// authorizations_total{outcome} and the guard's per-route counters count them (§14.2's Logs, IC-13).
+// pass through as bytes. No line is written per authorization or per question before it (both routes are NoLog):
+// urnetwork_compute_search_authorizations_total{outcome} and the guard's per-route counters count them (§14.2's Logs,
+// IC-13).
 //
 // Each seam fails closed: with no web search clause published, no network has accepted one, so every search answers
 // search_off; with no signer client (the block's vault file) or no {cmpa} instance and its persistence reader (the
@@ -54,6 +61,7 @@ package computeservice
 import (
 	"bytes"
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -66,6 +74,7 @@ import (
 
 func init() {
 	registerComputeRoutes(map[string]ComputeHandler{
+		ComputeRouteSearchAdmission: computeSearchAdmissionHandler,
 		ComputeRouteSearchAuthorize: computeSearchAuthorizeHandler,
 	})
 }
@@ -112,6 +121,8 @@ type computeSearchTestDeps struct {
 	flags computeSearchFlagStore
 	// The providers' statuses, in place of the registry's.
 	providers func(ctx context.Context) (map[ComputeProviderId]ComputeProviderStatus, error)
+	// The day's charges, in place of the Env's.
+	charges computeSearchChargeDayStore
 }
 
 // One engine's web search: the admission, its stores, the suspension and the report loop. Safe for concurrent use.
@@ -391,42 +402,52 @@ func (self *ComputeSearchAdmission) checkOffer(ctx context.Context, body *protoc
 	return self.checkEngine(ctx, parsed.engine)
 }
 
-// What the caller's state allows (step 5): search_off naming the switch that is off, or the day cap and whether the
-// policy names budgets of its own.
+// Whether rows let one of engines read a search: its privacy tier on, by the tier that the signed policy gives it, the
+// device's own word aside, which may only be lower (§59.2), and none that is Not private under a floor (§47.6).
+func (self *ComputeSearchAdmission) tierOn(rows *protocol.AclComputeRows, engines []string) bool {
+	gate := sidecar.NewComputeModelGate(computeDirectNetworkModels(rows), nil, nil)
+	var policy *sidecar.ComputePolicy
+	if self.engine.deps.Policy != nil {
+		policy = self.engine.deps.Policy()
+	}
+	return slices.ContainsFunc(engines, func(engine string) bool { return gate.AllowsSearch(policy.SearchTier(engine)) == nil })
+}
+
+// What the caller's state allows a search on one of engines (step 5): search_off naming the switch that is off, or the
+// day cap.
 //
 // A Community caller has no projection to read (D-CACL-9): §16.5's defaults leave search on for every caller, with no
 // day cap of the policy's (DefaultDayMaxCount) and no budgets of its own, and only the clause, BAL's record of the
 // network's terms and no policy, is read.
-func (self *ComputeSearchAdmission) checkCaller(ctx context.Context, caller *ComputeCaller, now time.Time) (dayMax uint32, policyBudgets bool, refusal *ComputeRefusal) {
+func (self *ComputeSearchAdmission) checkCaller(ctx context.Context, caller *ComputeCaller, engines []string, now time.Time) (dayMax uint32, refusal *ComputeRefusal) {
 	var rows *protocol.AclComputeRows
 	if !caller.Community {
 		acl := self.acl(caller)
 		if acl == nil {
-			return 0, false, NewComputeRefusal(ComputeRefusalUnavailable)
+			return 0, NewComputeRefusal(ComputeRefusalUnavailable)
 		}
 		rows = acl.ComputeRows()
 		if rows != nil && !rows.GetSearchEnabled() {
-			return 0, false, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonPolicy}
+			return 0, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonPolicy}
 		}
-		// whoever searches reads the question, so a search is Not private (DESIGN-COMPUTE §59.5)
-		if tiers := sidecar.ComputeRowsTiers(rows); tiers != nil && !slices.Contains(tiers, sidecar.ModelTierNotPrivate) {
-			return 0, false, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonTier}
+		if !self.tierOn(rows, engines) {
+			return 0, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonTier}
 		}
 		decision := acl.ComputeAllows(sidecar.AclSidecarSubject(caller.SidecarId),
 			sidecar.AclComputeTarget{Resource: protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_SEARCH},
 			protocol.AclAction_ACL_ACTION_QUERY, now)
 		if !decision.Allowed {
-			return 0, false, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonQuery}
+			return 0, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonQuery}
 		}
 	}
 	accepted, err := self.ledger().ClauseAccepted(ctx, caller.NetworkId)
 	if err != nil {
-		return 0, false, NewComputeRefusal(ComputeRefusalUnavailable)
+		return 0, NewComputeRefusal(ComputeRefusalUnavailable)
 	}
 	if !accepted {
-		return 0, false, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonClause}
+		return 0, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonClause}
 	}
-	return rows.GetSearchDayMax(), 0 < len(rows.GetBudgets()), nil
+	return rows.GetSearchDayMax(), nil
 }
 
 // A capacity refusal of the broker's own, with its retry.
@@ -539,7 +560,7 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 		return nil, refusal
 	}
 	now := self.engine.clock.Now()
-	dayMax, policyBudgets, refusal := self.checkCaller(ctx, caller, now)
+	dayMax, refusal := self.checkCaller(ctx, caller, []string{parsed.engine}, now)
 	if refusal != nil {
 		return nil, refusal
 	}
@@ -598,10 +619,18 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 	}
 
 	// step 7: the hold, its row committed first
-	var memberId *sidecar.Id
-	if caller.MemberId != (sidecar.Id{}) {
-		member := caller.MemberId
-		memberId = &member
+	incarnationIds, ok := computeEnclaveIncarnationIds(caller, clock.now)
+	if !ok {
+		dropClaim()
+		return nil, NewComputeRefusal(ComputeRefusalUnavailable)
+	}
+	// the day's count rebuilt first where it was lost, so no search held beside this one is in it
+	if err := self.limits.rebuild(ctx, caller.NetworkId, clock); err != nil {
+		dropClaim()
+		if errors.Is(err, errComputeSearchLedgerUnread) {
+			return nil, self.capacity(ComputeSearchCapacityReasonLedger)
+		}
+		return nil, self.capacity(ComputeSearchCapacityReasonAdmissions)
 	}
 	testHookBarrier(BarrierComputeSearchHoldBefore, sidecar.EvsKeyId(opKey))
 	if refusal := self.engine.paymentPause(ctx); refusal != nil {
@@ -609,19 +638,20 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 		return nil, refusal
 	}
 	hold, err := self.ledger().Hold(ctx, &ComputeSearchHoldRequest{
-		NetworkId:          caller.NetworkId,
-		RequestId:          parsed.requestId,
-		Attempt:            int16(parsed.attempt),
-		OpKey:              opKey,
-		Minute:             minute,
-		SidecarId:          caller.SidecarId,
-		AgentId:            parsed.agentId,
-		MemberId:           memberId,
-		Tagged:             caller.Tagged(),
-		PolicyNamesBudgets: policyBudgets,
-		CatalogVersion:     int64(parsed.catalogVersion),
-		Provider:           provider,
-		HoldNanoUsd:        retail,
+		NetworkId:      caller.NetworkId,
+		RequestId:      parsed.requestId,
+		Attempt:        int16(parsed.attempt),
+		OpKey:          opKey,
+		Minute:         minute,
+		SidecarId:      caller.SidecarId,
+		AgentId:        parsed.agentId,
+		MemberId:       caller.ChargedMemberId(),
+		Tagged:         caller.Tagged(),
+		IncarnationIds: incarnationIds,
+		PolicyBudgets:  computePolicyBudgets(caller, clock.now),
+		CatalogVersion: int64(parsed.catalogVersion),
+		Provider:       provider,
+		HoldNanoUsd:    retail,
 	})
 	testHookBarrier(BarrierComputeSearchHoldAfter, sidecar.EvsKeyId(opKey))
 	switch {
@@ -702,7 +732,41 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 	return nil, self.signerRefusal(response.GetRefusal(), clock)
 }
 
-// The route's handler (see the file header).
+// Whether a search of caller's could be admitted, as far as no offer is needed to tell (see the file header).
+func (self *ComputeSearchAdmission) check(ctx context.Context, caller *ComputeCaller) *ComputeRefusal {
+	if caller == nil {
+		return NewComputeRefusal(ComputeRefusalUnavailable)
+	}
+	if refusal := self.engine.paymentPause(ctx); refusal != nil {
+		return refusal
+	}
+	line, _, refusal := self.policyLine()
+	if refusal != nil {
+		return refusal
+	}
+	engines := []string{}
+	for _, entry := range line.Engines {
+		engines = append(engines, entry.Engine)
+	}
+	_, refusal = self.checkCaller(ctx, caller, engines, self.engine.clock.Now())
+	return refusal
+}
+
+// GET /v1/search/admission's handler (see the file header).
+func computeSearchAdmissionHandler(request *ComputeRequest) {
+	admission := request.engine.search
+	if admission == nil {
+		request.Unavailable()
+		return
+	}
+	if refusal := admission.check(request.Ctx, request.Caller); refusal != nil {
+		request.Refuse(refusal)
+		return
+	}
+	request.Reply(nil)
+}
+
+// POST /v1/search/authorize's handler (see the file header).
 func computeSearchAuthorizeHandler(request *ComputeRequest) {
 	admission := request.engine.search
 	if admission == nil {

@@ -327,6 +327,18 @@ func TestComputeSalesWebSearch(t *testing.T) {
 	sales.require("no device may search")
 	fixture.setAcl(fixture.networkId, &fakeComputeSearchAcl{allowed: true, rows: &protocol.AclComputeRows{}})
 	sales.require("the network's search off")
+	// one engine whose privacy tier is on is enough, and none isn't
+	tiered := testBrokerTiersPolicy()
+	tiered.Search, tiered.NotAfterMs = inForce.Search, inForce.NotAfterMs
+	fixture.setPolicy(tiered)
+	for tier, open := range map[string]bool{"light": true, "not_private": true, "enterprise": false} {
+		fixture.setAcl(fixture.networkId, &fakeComputeSearchAcl{allowed: true, rows: &protocol.AclComputeRows{SearchEnabled: true, Tiers: []string{tier}}})
+		if open {
+			sales.require("a network with "+tier+" alone", ComputeSalesWebSearch)
+		} else {
+			sales.require("a network with " + tier + " alone")
+		}
+	}
 	fixture.setAcl(fixture.networkId, &fakeComputeSearchAcl{allowed: true})
 	fixture.setPolicy(&sidecar.ComputePolicy{NotAfterMs: inForce.NotAfterMs})
 	sales.require("no search line")

@@ -47,6 +47,8 @@ const (
 	HarnessSaveFactRole    = "role"
 	// An own role of the Team, by its id, the rights that it gets and loses, and how many signatures the change takes.
 	HarnessSaveFactOwnRole    = "own_role"
+	// The group at the sign-in provider that a role follows, as the policy writes it.
+	HarnessSaveFactGroup      = "group"
 	HarnessSaveFactGains      = "gains"
 	HarnessSaveFactLoses      = "loses"
 	HarnessSaveFactSignatures = "signatures_needed"
@@ -72,6 +74,8 @@ const (
 	HarnessSaveFactMostMinutes = "most_minutes"
 	// The devices that pause until they are updated.
 	HarnessSaveFactPauses = "pauses"
+	// the devices whose address changes, which reconnect then
+	HarnessSaveFactReconnects = "reconnects"
 	// The texts that agents follow: the instructions, a remembered text, and a program's version.
 	HarnessSaveFactInstructions = "instructions"
 	HarnessSaveFactMemory       = "memory"
@@ -119,7 +123,10 @@ const (
 	HarnessSaveWordMemberRestored    = "member_restored"
 	HarnessSaveWordRoleChanged       = "role_changed"
 	HarnessSaveWordRightsChanged     = "rights_changed"
+	HarnessSaveWordRoleFollows       = "role_follows"
+	HarnessSaveWordRoleFollowsNone   = "role_follows_none"
 	HarnessSaveWordOwnRolesOn        = "own_roles_on"
+	HarnessSaveWordAddressMovesOn    = "address_moves_on"
 	HarnessSaveWordTeamDeleted       = "team_deleted"
 	HarnessSaveWordDeviceAdmitted    = "device_admitted"
 	HarnessSaveWordEnclaveAdmitted   = "enclave_admitted"
@@ -133,6 +140,8 @@ const (
 	HarnessSaveWordPolicyChanged     = "policy_changed"
 	HarnessSaveWordProviderStopped   = "provider_stopped"
 	HarnessSaveWordProviderResumed   = "provider_resumed"
+	HarnessSaveWordOwnKeysOn         = "own_keys_on"
+	HarnessSaveWordOwnKeysOff        = "own_keys_off"
 	HarnessSaveWordShareInvited      = "share_invited"
 	HarnessSaveWordShareAccepted     = "share_accepted"
 	HarnessSaveWordShareTurnedOn     = "share_turned_on"
@@ -670,6 +679,20 @@ func (self *harnessSaveFacts) change(view *TeamAccessView, names map[Id]string, 
 			self.part(HarnessSaveWordRightsChanged, "what a role may do changes").ownRole(view, *change.RoleId).person(view, person.MemberId).
 				rights(HarnessSaveFactGains, person.Gains).rights(HarnessSaveFactLoses, person.Loses)
 		}
+	case TeamAccessChangeRoleFollow:
+		if change.Follows {
+			self.part(HarnessSaveWordRoleFollows, "a role is taken from who leaves a group at the sign-in provider")
+		} else {
+			self.part(HarnessSaveWordRoleFollowsNone, "a role follows no group at the sign-in provider any more")
+		}
+		if change.RoleId != nil {
+			self.ownRole(view, *change.RoleId)
+		} else {
+			self.role(HarnessSaveFactRole, change.Role)
+		}
+		if change.FollowGroup != "" {
+			self.add(HarnessSaveFactGroup, HarnessSaveFactGroup, approvalFactText(HarnessSaveFactGroup, change.FollowGroup)...)
+		}
 	case TeamAccessChangeDeviceAdmit:
 		self.part(HarnessSaveWordDeviceAdmitted, "a device is let in").devices(ApprovalLineDevice, names, *change.SidecarId)
 		if change.MemberId != nil {
@@ -746,8 +769,8 @@ func (self *harnessSaveFacts) ownRole(view *TeamAccessView, roleId Id) *harnessS
 }
 
 // What a save of the network's policy changes: each rule that comes or goes, whom a name stands for from now on, and the
-// changed lines of the document, which hold everything else too.
-func aclPolicyFacts(before []byte, after []byte, resolutions []AclSaveResolution) []*ApprovalLine {
+// changed lines of the document, which hold everything else too. further adds what the save does beside the document.
+func aclPolicyFacts(before []byte, after []byte, resolutions []AclSaveResolution, further ...func(facts *harnessSaveFacts)) []*ApprovalLine {
 	facts := &harnessSaveFacts{}
 	was, wasRead := aclPolicyRulesOf(before)
 	now, nowRead := aclPolicyRulesOf(after)
@@ -776,6 +799,9 @@ func aclPolicyFacts(before []byte, after []byte, resolutions []AclSaveResolution
 		facts.add(HarnessSaveFactStandsFor, HarnessSaveFactStandsFor, values...)
 	}
 	facts.whole(HarnessSaveFactPolicyLines, aclPolicyChangedLines(string(before), string(after)))
+	for _, add := range further {
+		add(facts)
+	}
 	return facts.made()
 }
 

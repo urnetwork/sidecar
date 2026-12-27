@@ -397,6 +397,73 @@ func TestSmtpDkimUnansweredRetireIsSentAgain(t *testing.T) {
 	}
 }
 
+// A publisher that takes at most 32 selectors a call, as the server does.
+type smtpDkimBoundedTestPublisher struct {
+	smtpDkimTestPublisher
+}
+
+// Refuses more names in one call than the service takes.
+func (self *smtpDkimBoundedTestPublisher) SmtpDkimKeys(ctx context.Context, args *SmtpDkimKeysArgs) (*SmtpDkimKeysResult, error) {
+	if 32 < len(args.Publish)+len(args.Retire) {
+		return nil, &SidecarApiError{Status: http.StatusBadRequest, Code: "smtp_dkim_args"}
+	}
+	return self.smtpDkimTestPublisher.SmtpDkimKeys(ctx, args)
+}
+
+// Seventy burners burned while the server could not be reached all retire at the next call that does, each once, though
+// one call takes 32 selectors.
+func TestSmtpDkimRetiresMoreSelectorsThanOneCallTakes(t *testing.T) {
+	_, secrets := newSmtpDkimTestSecrets(t)
+	publisher := &smtpDkimBoundedTestPublisher{}
+	keys := newSmtpDkimTestKeys(secrets, publisher, newSmtpDkimTestClock())
+	network, err := keys.Current(context.Background(), testDkimNetworkDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network.Release()
+	const burnedCount = 70
+	for range burnedCount {
+		selector, err := newSmtpDkimSelector()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// the network's public key stands in for each burner's own, which a retire does not send
+		if err := keys.putWithPublishLock(&smtpDkimRecord{
+			Version: smtpDkimRecordVersion, Selector: selector, Domain: testDkimBurnerDomain, State: smtpDkimStateRetiring,
+			PublicKey: network.PublicKey,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	again, err := keys.Current(context.Background(), testDkimNetworkDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.Release()
+	records, err := keys.loadWithPublishLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	retired := 0
+	for _, record := range records {
+		if record.State == smtpDkimStateRetired {
+			retired += 1
+		}
+	}
+	posted := map[string]int{}
+	for _, call := range publisher.calls {
+		for _, retire := range call.Retire {
+			posted[retire.Selector] += 1
+		}
+	}
+	if retired != burnedCount || len(posted) != burnedCount || publisher.callCount() != 1+3 {
+		t.Fatalf("%d of %d retired, %d posted in %d calls", retired, burnedCount, len(posted), publisher.callCount())
+	}
+	if records[network.Selector].State != smtpDkimStatePublished {
+		t.Error("the network's own selector is no longer published")
+	}
+}
+
 // A publish whose answer never came is sent again with the same selector and key, and nothing new is
 // made for the domain in between.
 func TestSmtpDkimUnansweredPublishSendsTheSameKey(t *testing.T) {

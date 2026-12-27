@@ -426,6 +426,19 @@ func (self *gkmGroupManager) ownStagedWinner(state GkmAuthView, winner []byte, s
 		held.Body.GetDeliveryKind() == uint32(GkmDeliveryStaged)
 }
 
+// Waits until what gkm shed may be sent again: the time refusal names, else ShedRetryWait. gkm wrote nothing of it.
+// Answers refusal at once where it names more than ReadRetryMaxWait.
+func (self *GkmGroupClient) waitShed(ctx context.Context, refusal *GkmError) error {
+	wait := refusal.RetryAfter
+	if wait <= 0 {
+		wait = self.settings.ShedRetryWait
+	}
+	if self.settings.ReadRetryMaxWait < wait {
+		return refusal
+	}
+	return self.wait(ctx, wait)
+}
+
 // Stages every delivery of key, generation g+1's RK', to the targets: step 2 of Rotate, and KF1's step 4 for
 // generation 1. Returns once every one stands at gkm, this call's or an earlier try's.
 func (self *gkmGroupManager) stageDeliveries(ctx context.Context, state GkmAuthView, groupId Id, key *EvsRepoKey, targets []*gkmDeliveryTarget) error {
@@ -476,9 +489,9 @@ func (self *gkmGroupManager) stageDeliveries(ctx context.Context, state GkmAuthV
 	// one batch, sent until every item has a definite answer
 	upload := func(staged *batch) error {
 		pending := staged.items
-		for sendCount := 0; 0 < len(pending); sendCount += 1 {
+		for sendCount, shedCount := 0, 0; 0 < len(pending); {
 			if client.settings.RotateStageSendCount <= sendCount {
-				return fmt.Errorf("%w: a batch of %d deliveries %w", ErrGkmUnavailable, len(pending), errAnswerLost)
+				return gkmUnanswered("%d deliveries", len(pending))
 			}
 			var reply *protocol.GkmWrapBatchReply
 			var err error
@@ -502,6 +515,7 @@ func (self *gkmGroupManager) stageDeliveries(ctx context.Context, state GkmAuthV
 				return fmt.Errorf("%w: %d results for %d deliveries", ErrGkmReplyInvalid, len(reply.GetResults()), len(pending))
 			}
 			again := []*gkmStagedItem{}
+			shed := false
 			for index, result := range reply.GetResults() {
 				item := pending[index]
 				if err := client.confirmStagedMigrationRecovery(item, result); err != nil {
@@ -518,6 +532,10 @@ func (self *gkmGroupManager) stageDeliveries(ctx context.Context, state GkmAuthV
 					}
 				case 0:
 					again = append(again, item)
+				case http.StatusTooManyRequests:
+					// shed under load, nothing written: the same bytes go again once there is room
+					again = append(again, item)
+					shed = true
 				case http.StatusConflict, http.StatusForbidden:
 					return fmt.Errorf("%w: %w", ErrGkmWait, errGkmStagedRefused)
 				default:
@@ -525,6 +543,18 @@ func (self *gkmGroupManager) stageDeliveries(ctx context.Context, state GkmAuthV
 				}
 			}
 			pending = again
+			if !shed {
+				sendCount += 1
+				continue
+			}
+			refusal := &GkmError{Status: http.StatusTooManyRequests}
+			shedCount += 1
+			if client.settings.ShedSendCount <= shedCount {
+				return refusal
+			}
+			if err := client.waitShed(ctx, refusal); err != nil {
+				return err
+			}
 		}
 		return nil
 	}
@@ -611,12 +641,16 @@ func (self *GkmGroupClient) DeliverMigration(ctx context.Context, repoId Id, rec
 	if err != nil {
 		return 0, err
 	}
+	waits := func(reason string) (GkmMigrationDelivery, error) {
+		self.noteMigrationWait(repoId, "a delivery", reason)
+		return GkmMigrationWaits, nil
+	}
 	manager := self.manager(repoId)
 	manager.flowLock.Lock()
 	defer manager.flowLock.Unlock()
 	late, err := manager.lateDeliveryInFlow()
 	if errors.Is(err, ErrGkmAuthAhead) {
-		return GkmMigrationWaits, nil
+		return waits("this device's log is behind the generation")
 	}
 	if err != nil {
 		return 0, err
@@ -627,7 +661,7 @@ func (self *GkmGroupClient) DeliverMigration(ctx context.Context, repoId Id, rec
 		}
 	}
 	if late == nil {
-		return GkmMigrationWaits, nil
+		return waits("this device holds no key of the generation that it may hand on")
 	}
 	held := false
 	switch wrapType {
@@ -642,7 +676,7 @@ func (self *GkmGroupClient) DeliverMigration(ctx context.Context, repoId Id, rec
 	late.migration = true
 	outcome, err := manager.deliverLateToInFlow(ctx, late, recipient)
 	if errors.Is(err, ErrGkmWait) {
-		return GkmMigrationWaits, nil
+		return waits("the store refused it for now")
 	}
 	if err != nil {
 		return 0, err
@@ -650,7 +684,31 @@ func (self *GkmGroupClient) DeliverMigration(ctx context.Context, repoId Id, rec
 	if outcome == gkmLateDelivered || outcome == gkmLateStood {
 		return GkmMigrationDelivered, nil
 	}
-	return GkmMigrationWaits, nil
+	return waits("the recipient has no current key, or the generation is no longer the newest")
+}
+
+// Logs why what (a delivery, a recovery wrap) of a moved repo waits, each reason once, since the run that makes it asks
+// again and again (storage_migrate.go's retryKeys) for recipients that may wait for different ones.
+func (self *GkmGroupClient) noteMigrationWait(repoId Id, what string, reason string) {
+	noted := what + " waits: " + reason
+	if func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.repoIdMigrationWaits[repoId][noted] {
+			return true
+		}
+		if self.repoIdMigrationWaits == nil {
+			self.repoIdMigrationWaits = map[Id]map[string]bool{}
+		}
+		if self.repoIdMigrationWaits[repoId] == nil {
+			self.repoIdMigrationWaits[repoId] = map[string]bool{}
+		}
+		self.repoIdMigrationWaits[repoId][noted] = true
+		return false
+	}() {
+		return
+	}
+	self.log.Infof("[gkm]a moved repo's keys: %s", noted)
 }
 
 // Whether this device is the granting device of a delivery of repoId to recipient at its newest verified state
@@ -792,7 +850,7 @@ func (self *gkmGroupManager) lateDeliveryInFlow() (*gkmLateDelivery, error) {
 		floor = formFloor
 	}
 	if state.Pin().GetVersion() < floor.GetVersion() {
-		return nil, fmt.Errorf("%w: this state is below gen/%d's pin", ErrGkmAuthAhead, rotate.GetGeneration())
+		return nil, gkmPinAhead(floor.GetVersion(), "this state is below gen/%d's pin", rotate.GetGeneration())
 	}
 	if errors.Is(gkmPinStanding(state, floor), ErrGkmAuthOffChain) {
 		return nil, nil
@@ -976,6 +1034,14 @@ func (self *gkmGroupManager) deliverLateOnceInFlow(ctx context.Context, late *gk
 		case 0:
 			// not tried: the same bytes go again
 			continue
+		case http.StatusTooManyRequests:
+			refusal := &GkmError{Status: http.StatusTooManyRequests}
+			if client.settings.RotateStageSendCount <= sendCount+1 {
+				return 0, refusal
+			}
+			if err := client.waitShed(ctx, refusal); err != nil {
+				return 0, err
+			}
 		case http.StatusPreconditionFailed:
 			return gkmLateStood, self.judgeLateWinner(late, args, result.GetWinner())
 		case http.StatusConflict:
@@ -987,7 +1053,7 @@ func (self *gkmGroupManager) deliverLateOnceInFlow(ctx context.Context, late *gk
 			return 0, &GkmError{Status: int(result.GetStatus())}
 		}
 	}
-	return 0, fmt.Errorf("%w: a late delivery %w", ErrGkmUnavailable, errAnswerLost)
+	return 0, gkmUnanswered("a late delivery")
 }
 
 // §10.6's late wraps at a sync, the KeyDelivery resync's answer (KEYS-M2-20): what the asks this device's lost
@@ -1237,9 +1303,15 @@ func (self *gkmGroupManager) stagedHoldersInFlow(late *gkmLateDelivery) (func(ho
 	if !errors.Is(err, ErrGkmAuthNotRetained) {
 		return nil, fmt.Errorf("gen/%d's state: %w", rotate.GetGeneration(), err)
 	}
-	claimVersion := rotate.GetAuth().GetVersion()
+	return gkmStagedByRows(late.state, rotate.GetAuth().GetVersion()), nil
+}
+
+// Whether a holder at state is one a claim at claimVersion, a position state no longer retains, staged for, by its row
+// alone (stagedHoldersInFlow's last row): the holders a sync's late answer sends nothing to, so the ones a creation
+// resumed that long after its gen/1 stages for (finishCreate).
+func gkmStagedByRows(state GkmAuthView, claimVersion uint64) func(holder GkmHolder) bool {
 	delegationAt := func(delegationId []byte) uint64 {
-		for _, delegation := range late.state.Delegations() {
+		for _, delegation := range state.Delegations() {
 			if bytes.Equal(delegation.GetDelegationId(), delegationId) {
 				return delegation.GetAt()
 			}
@@ -1254,7 +1326,7 @@ func (self *gkmGroupManager) stagedHoldersInFlow(late *gkmLateDelivery) (func(ho
 			if err != nil {
 				return true
 			}
-			row := late.state.SidecarRow(sidecarId)
+			row := state.SidecarRow(sidecarId)
 			return row == nil || max(row.GetAdmittedAt(), row.GetLiveSince()) <= claimVersion
 		case GkmHolderDelegation:
 			return delegationAt(holder.Id) <= claimVersion
@@ -1262,7 +1334,7 @@ func (self *gkmGroupManager) stagedHoldersInFlow(late *gkmLateDelivery) (func(ho
 			return delegationAt(holder.ForwardDelegationId) <= claimVersion
 		}
 		return true
-	}, nil
+	}
 }
 
 // The keychain's record of the recipients a sync answered for one generation of a repo (answerLateInFlow): version |
@@ -1391,8 +1463,9 @@ func (self *GkmGroupClient) heldRepoIds() ([]Id, error) {
 // A Delegation's dwraps (§10.5): the device that signed a Delegation writes, for each repo it holds whose key the
 // Delegation's reach holds, one LATE DelegationWrap of the newest generation to the Delegation's reader key, so its
 // agents read at once. Each is a late delivery under its checks, and a repo this device may not deliver for is
-// passed over: another holder answers its wrap-pending. For a forwarding Delegation the reach is the config alone,
-// and its sidecar calls this once GkmApi.UploadDelegationKey has stored the key's object (DESIGN-DETAILS 4.2.6's S3
+// passed over: another holder answers its wrap-pending. So is a repo of another log, which this device holds keys of
+// since before it joined this one, as a phone does of the island it had. For a forwarding Delegation the reach is the
+// config alone, and its sidecar calls this once GkmApi.UploadDelegationKey has stored the key's object (DESIGN-DETAILS 4.2.6's S3
 // and S4), at a newer one's supersession as at its first.
 func (self *GkmGroupClient) DeliverDelegationWraps(ctx context.Context, delegationId []byte) error {
 	if len(delegationId) != gkmDelegationIdByteCount {
@@ -1402,9 +1475,17 @@ func (self *GkmGroupClient) DeliverDelegationWraps(ctx context.Context, delegati
 	if err != nil {
 		return err
 	}
+	state, err := self.currentState()
+	if err != nil {
+		return err
+	}
 	recipient := "d:" + hex.EncodeToString(delegationId)
 	errs := []error{}
 	for _, repoId := range repoIds {
+		if state.Repo(repoId) == nil {
+			// another log's
+			continue
+		}
 		manager := self.manager(repoId)
 		err := func() error {
 			manager.flowLock.Lock()

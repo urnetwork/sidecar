@@ -140,7 +140,6 @@ func TestClaudeGatewaySettingsRefused(t *testing.T) {
 		"helper newline": func(s *harnessTemplate) { s.urPath += "\nfoo" },
 		"invalid agent":  func(s *harnessTemplate) { s.gateway.Agent = "bad label" },
 		"no gateway":     func(s *harnessTemplate) { s.gateway = nil },
-		"default":        func(s *harnessTemplate) { s.gateway.Default = true },
 		"port":           func(s *harnessTemplate) { s.gateway.Port = 65536 },
 		"grant":          func(s *harnessTemplate) { s.gateway.NetworkId = sidecar.Id{} },
 		"missing tier":   func(s *harnessTemplate) { delete(s.gateway.Tiers, "opus") },

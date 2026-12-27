@@ -28,7 +28,8 @@
 //	    a change to the models key: printed, then taken on a yes at /dev/tty, refused without a terminal and, by the
 //	    daemon, to a caller with a harness process among its ancestors (DESIGN §5.8); a Confirm method, never MCP.
 //	    --mcp-mail=off keeps mail and calendars from every MCP session (QD-1658)
-//	    --search-engine names the one engine web searches may ask; auto is Brave, then Parallel where Brave can't take it
+//	    --search-engine names the one engine web searches may ask; auto is Brave, then Parallel where Brave can't take it,
+//	    each only while its own privacy tier is on (ur models tiers)
 //	    --alternate model=entry,entry names other providers of that model. model= removes that list
 //	    --egress sets the default remote model route unless --provider names one provider (DESIGN-COMPUTE §30.8)
 //
@@ -46,11 +47,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/docopt/docopt-go"
 
@@ -139,6 +142,10 @@ type urLocalInference struct {
 	engine *sidecar.InferEngineProcess
 	pull   *sidecar.InferPull
 	pulls  *sidecar.InferPulls
+	// §27.5's classifier beside the models: the release's files in the instance's engine and model directories, and the
+	// engine helper that scores with them; nil where they do not build, which leaves every tainted action to the person
+	safetyFiles  *sidecar.SafetyModelStore
+	safetyScorer *sidecar.SafetyEngineScorer
 }
 
 // What a pull reaches the api and the engine's release through: a hosted network's api transport, bound to its egress,
@@ -162,6 +169,9 @@ func (self *urDaemonApiTransport) RoundTrip(request *http.Request) (*http.Respon
 
 // The file beside the engine's and the models' folders that notes for which ur or app ur-engine's trial went well.
 const urEngineTriedName = "engine-tried"
+
+// The file beside them that keeps how fast this computer reads its memory, which says whether it is too slow for a model.
+const urEngineSpeedName = "engine-speed"
 
 // The instance's local engine and pull over its engine and model files, kept outside stateDirectory in the instance's
 // folder of <ur>/_local (InferDesktopLocalDirectory), which the daemon closes at its end; nil, logged, where they do not
@@ -198,6 +208,7 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 		StateDirectory:  stateDirectory,
 		Models:          pull,
 		TriedPath:       filepath.Join(files, urEngineTriedName),
+		SpeedPath:       filepath.Join(files, urEngineSpeedName),
 		Settings:        inferSettings,
 		Clock:           settings.Clock,
 		Log:             log,
@@ -208,16 +219,70 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 	}
 	local.pull, local.engine = pull, engine
 	local.pulls = sidecar.NewInferPulls(ctx, pull.Pull, inferSettings)
+	if err := local.startSafety(stateDirectory, files, settings, inferSettings, daemon, log); err != nil {
+		log.Warningf("[ur]no automatic approvals here: %s", err)
+	}
 	return local
 }
 
-// Makes the instance's engine running's local engine.
+// Builds the instance's classifier (DESIGN-COMPUTE §27.5): its store over the instance's engine and model directories,
+// which answers unavailable until it verifies the release's files there, and its scorer, which starts a confined helper
+// of its own at the first score.
+func (self *urLocalInference) startSafety(stateDirectory string, files string, settings *sidecar.SidecarSettings, inferSettings *sidecar.InferSettings,
+	daemon *sidecar.Daemon, log sidecar.Logger) error {
+	store, err := sidecar.NewSafetyModelStore(&sidecar.SafetyModelStoreArgs{
+		Device:          self.engine.Capabilities,
+		ModelDirectory:  sidecar.InferModelDirectory(files),
+		EngineDirectory: sidecar.InferEngineDirectory(files),
+		Transport:       &urDaemonApiTransport{daemon: daemon},
+		Settings:        settings.Safety,
+		Clock:           settings.Clock,
+		Log:             log,
+	})
+	if err != nil {
+		return err
+	}
+	scorer, err := sidecar.NewSafetyEngineScorer(&sidecar.SafetyEngineScorerArgs{
+		NewProcess: func() (sidecar.SafetyEngineProcess, error) {
+			return sidecar.NewInferEngineProcess(&sidecar.InferEngineProcessArgs{
+				EngineDirectory: sidecar.InferEngineDirectory(files),
+				ModelDirectory:  sidecar.InferModelDirectory(files),
+				StateDirectory:  stateDirectory,
+				Settings:        inferSettings,
+				Clock:           settings.Clock,
+				Log:             log,
+			})
+		},
+		Files:    store,
+		Settings: settings.Safety,
+		Clock:    settings.Clock,
+		Log:      log,
+	})
+	if err != nil {
+		return err
+	}
+	self.safetyFiles, self.safetyScorer = store, scorer
+	return nil
+}
+
+// Makes the instance's engine running's local engine, and its classifier the one that decides running's tainted
+// actions.
 func (self *urLocalInference) attach(running *sidecar.Sidecar, log sidecar.Logger) {
 	if self == nil {
 		return
 	}
 	if err := running.SetInferLocalEngine(self.engine); err != nil {
 		log.Warningf("[ur]a network runs no local model: %s", err)
+	}
+	if self.safetyScorer == nil {
+		return
+	}
+	safety, err := running.Safety()
+	if err == nil {
+		err = safety.SetRuntime(self.safetyScorer, self.safetyFiles)
+	}
+	if err != nil {
+		log.Warningf("[ur]a network asks for every tainted action: %s", err)
 	}
 }
 
@@ -237,6 +302,9 @@ func (self *urLocalInference) closePulls() {
 func (self *urLocalInference) close() {
 	if self != nil {
 		self.closePulls()
+		if self.safetyScorer != nil {
+			self.safetyScorer.Close()
+		}
 		self.engine.Close()
 	}
 }
@@ -315,7 +383,7 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return err
 		}
 		if id == "" {
-			for _, line := range urModelsUnderLines(listing) {
+			for _, line := range append(urModelsUnderLines(listing), urModelsMissingLines(listing)...) {
 				cli.printf("%s\n", line)
 			}
 			return nil
@@ -455,7 +523,9 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 		if entry.Kind == sidecar.InferCatalogKindLocal {
 			lines = append(lines, "    Local · free · on this device")
 		}
-		if entry.Signed && entry.HarnessStrength != "" {
+		// a plan's list is the company's own and unsigned, but its models' strengths are not the company's word: the signed
+		// policy marks or measured them, and any other runs strong
+		if (entry.Signed || entry.Kind == sidecar.InferCatalogKindPlan) && entry.HarnessStrength != "" {
 			source := "not yet measured"
 			switch {
 			case entry.Measured && entry.MeasuredOn != "":
@@ -468,6 +538,9 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 			lines = append(lines, fmt.Sprintf("    harness: %s (%s)", entry.HarnessStrength, source), "    "+urHarnessStrengthExplanation)
 			if line := urHarnessSettingsLine(entry.HarnessSettings); line != "" {
 				lines = append(lines, "    "+line)
+			}
+			if entry.Probe.Refuses() {
+				lines = append(lines, "    "+sidecar.HarnessSanitizeLine("no harness runs: "+entry.Probe.Refusal()))
 			}
 		}
 		if entry.Tuned != nil {
@@ -484,6 +557,12 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 		lines = append(lines, "no model is offered here")
 	}
 	lines = append(lines, urModelsUnderLines(listing)...)
+	return append(lines, urModelsMissingLines(listing)...)
+}
+
+// Why listing offers no local or no remote model, whichever view shows the models it does offer.
+func urModelsMissingLines(listing *sidecar.InferModelsListing) []string {
+	lines := []string{}
 	if listing.LocalUnavailable != "" {
 		lines = append(lines, "no local model: "+sidecar.HarnessSanitizeLine(listing.LocalUnavailable))
 	}
@@ -584,6 +663,18 @@ func urModelsPullError(pullErr *sidecar.InferPullError) error {
 	return fmt.Errorf("%s%s: %s%s", pullErr.Code, where, sidecar.HarnessSanitizeLine(pullErr.Message), fix)
 }
 
+// What a watch says that ended before its pull did. An interrupt leaves the pull to the daemon; a daemon that stopped
+// took it along, and what passed is kept.
+func urModelsPullCut(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+		return &urExitError{code: urExitInterrupted, err: errors.New("no longer watching: the daemon goes on with the pull, and ur models pull again shows it")}
+	case errors.Is(err, io.EOF), errors.Is(err, syscall.ECONNRESET):
+		return urModelsPullError(&sidecar.InferPullError{Code: string(sidecar.InferErrorCanceled), Message: "the daemon stopped"})
+	}
+	return err
+}
+
 // ur models pull: the daemon's pull of name followed to its end, a line at each chunk.
 func runUrModelsPull(ctx context.Context, cli *urCli, network string, name string) error {
 	params := &sidecar.DaemonModelsPullParams{Network: network, Name: name, Follow: true}
@@ -598,7 +689,7 @@ func runUrModelsPull(ctx context.Context, cli *urCli, network string, name strin
 		}
 	})
 	if err != nil {
-		return err
+		return urModelsPullCut(ctx, err)
 	}
 	if reply.State != sidecar.DaemonModelsPullDone {
 		return urModelsPullError(reply.Error)
@@ -652,7 +743,7 @@ func urModelsSettingsLines(settings *sidecar.InferModelsSettings) []string {
 		mcpMail = "on"
 	}
 	lines = append(lines, "sign_in_mail: "+sidecar.HarnessSanitizeLine(settings.SignInMail), "mcp_mail: "+mcpMail,
-		"search_engine: "+urSearchEngineText(settings.SearchEngine))
+		"search_engine: "+urSearchEngineText(settings.SearchEngine, settings.SearchEnginesOff))
 	for _, name := range slices.Sorted(maps.Keys(settings.Alternates)) {
 		lines = append(lines, fmt.Sprintf("alternates %s: %s", sidecar.HarnessSanitizeLine(name), sidecar.HarnessSanitizeLine(strings.Join(settings.Alternates[name], ", "))))
 	}
@@ -715,9 +806,11 @@ func runUrModelsSettings(ctx context.Context, cli *urCli, network string, jsonOu
 func urModelsEgressAddress(addressKind string) string {
 	switch addressKind {
 	case sidecar.ModelEgressAddressDevice:
-		return "this device's own address"
+		return "this device's address, through your VPN while it is on"
 	case sidecar.ModelEgressAddressNetworkExit:
 		return "an exit's address, the network choosing it"
+	case sidecar.ModelEgressAddressEnclave:
+		return "your enclave's address"
 	}
 	return sidecar.HarnessSanitizeLine(addressKind)
 }
@@ -842,14 +935,28 @@ func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonMode
 	return params, nil
 }
 
-// A choice of search engine with what it means: whose the question becomes.
-func urSearchEngineText(engine string) string {
+// A choice of search engine with what it means: whose the question becomes, and that it's nobody's where the privacy
+// tier of the engine is off, as off names them.
+func urSearchEngineText(engine string, off map[string]sidecar.ModelTier) string {
 	if engine == "" || engine == sidecar.WebSearchEngineAuto {
-		names := []string{}
+		names, why := []string{}, []string{}
 		for _, one := range sidecar.WebSearchEngines {
-			names = append(names, sidecar.WebSearchEngineName(one))
+			if tier, isOff := off[one]; isOff {
+				why = append(why, sidecar.WebSearchTierOffText(one, tier))
+			} else {
+				names = append(names, sidecar.WebSearchEngineName(one))
+			}
+		}
+		switch {
+		case len(names) == 0:
+			return sidecar.WebSearchEngineAuto + " (no web search: " + strings.Join(why, ", ") + ")"
+		case 0 < len(why):
+			return sidecar.WebSearchEngineAuto + " (" + strings.Join(names, ", then ") + " only: " + strings.Join(why, ", ") + ")"
 		}
 		return sidecar.WebSearchEngineAuto + " (" + strings.Join(names, ", then ") + ")"
+	}
+	if tier, isOff := off[engine]; isOff {
+		return engine + " (no web search: " + sidecar.WebSearchTierOffText(engine, tier) + ")"
 	}
 	return engine + " (" + sidecar.WebSearchEngineName(engine) + " only)"
 }
@@ -896,7 +1003,7 @@ func urModelsSetLines(now *sidecar.InferModelsSettings, params *sidecar.DaemonMo
 		change("mcp_mail", onOff(now.McpMail), onOff(*params.McpMail))
 	}
 	if params.SearchEngine != nil {
-		change("search_engine", urSearchEngineText(now.SearchEngine), urSearchEngineText(*params.SearchEngine))
+		change("search_engine", urSearchEngineText(now.SearchEngine, now.SearchEnginesOff), urSearchEngineText(*params.SearchEngine, now.SearchEnginesOff))
 	}
 	if params.Allow != nil {
 		from := "every model"
@@ -918,6 +1025,14 @@ func urModelsSetLines(now *sidecar.InferModelsSettings, params *sidecar.DaemonMo
 	return lines
 }
 
+// What the terminal asks once the change is shown: a pick, which the command takes alone, by its task type (§40.16).
+func urModelsSetQuestion(params *sidecar.DaemonModelsSetParams) string {
+	for task := range params.Picks {
+		return "Pick this for " + sidecar.PickerTask(task).Label() + "?"
+	}
+	return "set the models key?"
+}
+
 // ur models set: the change printed, a yes taken on /dev/tty, then the Confirm method; refused without a terminal.
 func runUrModelsSet(ctx context.Context, cli *urCli, network string, options docopt.Opts,
 	callDaemon func(ctx context.Context, method string, params any, confirmed bool, result any, spawnArgs ...string) error) error {
@@ -935,6 +1050,11 @@ func runUrModelsSet(ctx context.Context, cli *urCli, network string, options doc
 	}
 	if (params.Residency != nil || params.AddSeller != "") && !now.Placement {
 		return errors.New("the daemon did not report a readable placement policy")
+	}
+	if engine := params.SearchEngine; engine != nil {
+		if tier, isOff := now.SearchEnginesOff[*engine]; isOff {
+			return fmt.Errorf("searches can't go to %s alone: %s. ur models tiers turns it on", sidecar.WebSearchEngineName(*engine), sidecar.WebSearchTierOffText(*engine, tier))
+		}
 	}
 	if params.Egress != nil {
 		if now.NetworkId == (sidecar.Id{}) {
@@ -964,7 +1084,7 @@ func runUrModelsSet(ctx context.Context, cli *urCli, network string, options doc
 	}
 	tty, err := cli.openTty()
 	if err != nil {
-		return fmt.Errorf("%w: %w", errUrNoTty, err)
+		return fmt.Errorf("nothing changed: %w: %w", errUrNoTty, err)
 	}
 	if params.Egress != nil {
 		lines = append([]string{"network " + params.Network}, lines...)
@@ -974,7 +1094,7 @@ func runUrModelsSet(ctx context.Context, cli *urCli, network string, options doc
 	if err != nil {
 		return err
 	}
-	confirmed, err := confirmOnTty(cli, "set the models key?")
+	confirmed, err := confirmOnTty(cli, urModelsSetQuestion(params))
 	if err != nil {
 		return err
 	}

@@ -12,6 +12,37 @@ import (
 	"time"
 )
 
+// A run with drafts on names one model more than its approval has agents, and starts and proves itself like any other. A
+// model that neither the agents nor the drafts account for still refuses both.
+func TestScheduledHostTakesAnEvaluationsDrafts(t *testing.T) {
+	for _, drafts := range []*ProgramTemplateDraftQuote{nil, {Model: "none-drafter", Label: string(ComputeLabelA1), ExtraNanoUsd: 1}} {
+		start, _, clock := testScheduledExecution(t)
+		device := NewId()
+		start.Approval.Schedule.RunnerSidecarId = device
+		start.Approval.Template = &ProgramTemplateApproval{Id: "evals", Drafts: drafts}
+		origin := start.origin()
+		origin.clock = clock
+		origin.refresh = func(context.Context) (*ProgramScheduledStart, error) { return start, nil }
+		ctx := origin.bind(t.Context())
+		agents := []string{}
+		host := &ProgramScheduleHost{CheckModel: func(ctx context.Context, model ProgramScheduledModel) error {
+			agents = append(agents, model.Agent)
+			return nil
+		}}
+		current := func() bool { return true }
+		if err := host.preflight(ctx, start, device, current); err != nil || len(agents) != len(start.Approval.Agents) {
+			t.Fatalf("with the drafts %+v a run of %d agents asked about %v: %v", drafts, len(start.Approval.Agents), agents, err)
+		}
+		if !origin.currentInference(ctx) {
+			t.Fatalf("with the drafts %+v the run can't prove its approval", drafts)
+		}
+		origin.models["unnamed"] = "none-drafter"
+		if err := host.preflight(ctx, start, device, current); !errors.Is(err, ErrProgramScheduleRefused) || origin.currentInference(ctx) {
+			t.Fatalf("with the drafts %+v a run took a model its approval doesn't name: %v", drafts, err)
+		}
+	}
+}
+
 // Every model, including a child, must match the signed selection.
 // A terminal refusal cannot disclose the provider's opaque error.
 func TestScheduledHostChecksEachApprovedModel(t *testing.T) {
@@ -120,4 +151,41 @@ func TestScheduledHostGenerationAndIdle(t *testing.T) {
 	if _, err := component.replace(t.Context()); !errors.Is(err, ErrSidecarClosed) {
 		t.Fatal("reopened closed component", err)
 	}
+}
+
+// A daemon whose schedules cannot be read yet looks again by itself, tells the person once, and stops with its
+// generation.
+func TestScheduledHostLooksAgainForItsSchedules(t *testing.T) {
+	core, _, _, _ := newTestDaemonMemberTeamScope(t)
+	clock := newHarnessTestClock()
+	core.settings.Clock = clock
+	interval := DefaultProgramSettings().ScheduleReadRetryInterval
+	notices := make(chan ProgramScheduleNotice, 4)
+	component := &programScheduleComponent{
+		lifetime: t.Context(), network: core.Identity().NetworkId, local: core, hosted: func() bool { return true },
+		host: ProgramScheduleHost{Report: func(notice ProgramScheduleNotice) { notices <- notice }},
+	}
+	generation, err := component.replace(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		component.watch(generation, core.Identity())
+	}()
+	if notice := <-notices; !errors.Is(notice.Err, ErrProgramScheduleRefused) {
+		t.Fatalf("the schedules' first read came to %+v", notice)
+	}
+	for range 4 {
+		if err := clock.AwaitTimers(t.Context(), 1); err != nil {
+			t.Fatal(err)
+		}
+		clock.Advance(interval)
+	}
+	if len(notices) != 0 {
+		t.Fatal("the person heard of the same failure again")
+	}
+	component.Close()
+	<-ended
 }

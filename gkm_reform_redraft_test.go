@@ -12,6 +12,7 @@ package sidecar_test
 import (
 	"bytes"
 	"errors"
+	"net/http"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -99,6 +100,69 @@ func TestAReformRefusedForAnotherStandingReformWaitsWithoutDraftingAgain(t *test
 	}
 	if generation := world.store.newestGeneration(world.groupId); generation != 1 {
 		t.Errorf("the old group holds generation %d", generation)
+	}
+}
+
+// The network goes as a re-form is sent: every answer is lost, and the caller learns that nothing answered, so a move
+// that asked for it waits instead of failing. With gkm back the same re-form goes on.
+func TestAReformWhoseAnswersAreLostSaysThatNothingAnswered(t *testing.T) {
+	world := newGkmFenceWorld(t)
+	a := world.flows[world.a]
+	world.store.afterFaults["Reform"] = 1000
+	if _, err := a.client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId}); !errors.Is(err, sidecar.ErrGkmNoAnswer) || !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Fatalf("a re-form none of whose answers came: %v", err)
+	}
+	world.store.afterFaults["Reform"] = 0
+	if _, err := a.client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId}); err != nil {
+		t.Fatalf("the re-form with gkm back: %v", err)
+	}
+	if forms := world.store.repoForms[world.repoId]; len(forms) != 2 {
+		t.Errorf("the repo holds %d forms, want its first and the one that was sent again", len(forms))
+	}
+}
+
+// A re-form cut short before its POST, its device then away while the log moved on: gkm, which judges a form at its
+// pin, refuses one pinned before what it retains. The draft goes and another is made at the state the device now has,
+// once, and the re-form stands. A form at that very state refused the same way is the answer it was, sent once.
+func TestAReformDraftedBeforeWhatGkmRetainsIsDraftedAgain(t *testing.T) {
+	world := newGkmFenceWorld(t)
+	a := world.flows[world.a]
+	world.store.plantCount("Reform", true, sidecar.DefaultGkmSettings().CommitSendCount)
+	if _, err := a.client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId}); !errors.Is(err, sidecar.ErrGkmNoAnswer) {
+		t.Fatalf("a re-form none of whose POSTs reached gkm: %v", err)
+	}
+	_, draftedGroupId, _, found, err := a.client.TestReformRecord(world.repoId)
+	if err != nil || !found {
+		t.Fatalf("the re-form cut short left no record: %v", err)
+	}
+	state := world.stateFor()
+	a.restart()
+	posted := world.store.callCount("Reform")
+	world.store.refuseOnce("Reform", http.StatusForbidden)
+	newGroupId, err := a.client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId})
+	if err != nil {
+		t.Fatalf("the re-form resumed at a later state: %v", err)
+	}
+	if calls := world.store.callCount("Reform") - posted; calls != 2 {
+		t.Errorf("the resumed re-form posted %d times, want 2", calls)
+	}
+	forms := world.store.repoForms[world.repoId]
+	form := &protocol.GroupForm{}
+	if len(forms) != 2 || proto.Unmarshal(forms[1].GetBody(), form) != nil || sidecar.Id(form.GetGroupId()) != newGroupId ||
+		newGroupId == draftedGroupId || !proto.Equal(form.GetAuth(), state.Pin()) {
+		t.Fatalf("the repo's forms after the re-form: %d, the newest pinned at %d", len(forms), form.GetAuth().GetVersion())
+	}
+	if _, _, _, found, err := a.client.TestReformRecord(world.repoId); found || err != nil {
+		t.Errorf("a's re-form record stands after the re-form: %v", err)
+	}
+
+	refused := newGkmFenceWorld(t)
+	refused.store.refuseTimes("Reform", http.StatusForbidden, 2)
+	if _, err := refused.flows[refused.a].client.ReformGroup(refused.ctx, &sidecar.GkmReformArgs{RepoId: refused.repoId}); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Fatalf("a form refused at the device's own state: %v", err)
+	}
+	if calls := refused.store.callCount("Reform"); calls != 1 {
+		t.Errorf("a form refused at the device's own state was posted %d times", calls)
 	}
 }
 

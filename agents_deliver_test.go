@@ -11,7 +11,10 @@ package sidecar
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -134,6 +137,87 @@ func TestWatchDeliversOnLease(t *testing.T) {
 	}
 }
 
+// A pass reads each card once, whoever asks for it: a target, the parents its inbox is found by, the member's repos and
+// the senders of every thread. An agent with hundreds of helpers under way read each of their cards several times a pass.
+func TestWatchReadsEachCardOnce(t *testing.T) {
+	env := newTestAgentDeliverEnv(t)
+	world := env.world
+	var opened *AgentSendResult
+	for _, body := range []string{"one", "two"} {
+		sent, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		opened = sent
+	}
+	if _, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "fix", To: "orchestrator", Thread: opened.Message.Thread,
+		ThreadRepoId: opened.RepoId, Body: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	fix, boss := 0, 0
+	unwrapped := env.laptop.args.Repo
+	env.laptop.args.Repo = func(repoId Id) AgentsRepoAccess {
+		repo := unwrapped(repoId)
+		if repo == nil {
+			return nil
+		}
+		return &testCountedHistoryRepo{path: AgentCardPath(env.boss.Name), count: &boss,
+			AgentsRepoAccess: &testCountedHistoryRepo{AgentsRepoAccess: repo, path: AgentCardPath(env.fix.Name), count: &fix}}
+	}
+	delivery := newTestAgentsDelivery("fix", "orchestrator")
+	watch := newTestAgentsWatch(t, env.laptop, &AgentWatchArgs{Agents: []AgentName{"fix", "orchestrator"}, Delivery: delivery})
+	if delivered := delivery.drain(); len(delivered) != 3 || fix != 1 || boss != 1 {
+		t.Fatalf("the first pass delivered %d messages and read the two agents' cards %d and %d times", len(delivered), fix, boss)
+	}
+	fix, boss = 0, 0
+	watch.watch.Poke()
+	watch.pass(t)
+	if delivered := delivery.drain(); len(delivered) != 0 || fix != 1 || boss != 1 {
+		t.Fatalf("the next pass delivered %d messages and read the two agents' cards %d and %d times", len(delivered), fix, boss)
+	}
+	fix, boss = 0, 0
+	if _, err := env.laptop.Untaken(world.ctx, &AgentUntakenArgs{Agent: "fix"}); err != nil || fix != 1 || boss != 1 {
+		t.Fatalf("what waits for one agent read the two agents' cards %d and %d times, %v", fix, boss, err)
+	}
+}
+
+// A delivery that one agent's run refuses.
+type testAgentsRefusingDelivery struct {
+	*testAgentsDelivery
+	refuses AgentName
+}
+
+// Refuses the one agent's messages and takes every other's.
+func (self *testAgentsRefusingDelivery) Deliver(ctx context.Context, delivery *AgentDelivery) error {
+	if delivery.Agent == self.refuses {
+		return errors.New("the run took nothing")
+	}
+	return self.testAgentsDelivery.Deliver(ctx, delivery)
+}
+
+// A thread to every agent reaches each of them, whichever run fails to take it, and the one that failed is offered it
+// again.
+func TestWatchDeliversAThreadPastARunThatRefusesIt(t *testing.T) {
+	env := newTestAgentDeliverEnv(t)
+	world := env.world
+	if _, err := env.phone.Broadcast(world.ctx, &AgentSendArgs{Person: true, Subject: "status", Body: "report"}); err != nil {
+		t.Fatal(err)
+	}
+	delivery := &testAgentsRefusingDelivery{testAgentsDelivery: newTestAgentsDelivery("orchestrator", "fix"), refuses: "orchestrator"}
+	watch := newTestAgentsManualWatch(t, env.laptop, &AgentWatchArgs{Agents: []AgentName{"orchestrator", "fix"}, Delivery: delivery})
+	if err := watch.pass(); err == nil {
+		t.Fatal("a pass whose delivery failed ended well")
+	}
+	if delivered := delivery.drain(); len(delivered) != 1 || delivered[0].Agent != "fix" {
+		t.Fatalf("beside a run that refuses, the pass delivered %+v", delivered)
+	}
+	delivery.refuses = ""
+	testAgentsPass(t, watch)
+	if delivered := delivery.drain(); len(delivered) != 1 || delivered[0].Agent != "orchestrator" {
+		t.Fatalf("once it refuses no more, the pass delivered %+v", delivered)
+	}
+}
+
 func TestClosedRunTakesOnceOnReopen(t *testing.T) {
 	env := newTestAgentDeliverEnv(t)
 	world := env.world
@@ -194,6 +278,139 @@ func TestClosedRunTakesOnceOnReopen(t *testing.T) {
 	}
 	if untaken, err := env.laptop.Untaken(world.ctx, &AgentUntakenArgs{Agent: "fix"}); err != nil || len(untaken) != 0 {
 		t.Fatalf("untaken after the reopening: %d, %v", len(untaken), err)
+	}
+}
+
+// A repo whose next listing of a thread fails, once.
+type testAgentsUnreadRepo struct {
+	AgentsRepoAccess
+	path string
+	fail *atomic.Bool
+}
+
+// Fails once, while armed, for the one path.
+func (self *testAgentsUnreadRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
+	if args.Path == self.path && self.fail.CompareAndSwap(true, false) {
+		return nil, errors.New("evs did not answer")
+	}
+	return self.AgentsRepoAccess.List(ctx, args)
+}
+
+// A thread that a pass could not read has lost none of its waiting messages: they are told of still, since when they
+// waited first.
+func TestWatchKeepsItsHeldWaitsOverAFailedRead(t *testing.T) {
+	env := newTestAgentDeliverEnv(t)
+	world := env.world
+	world.settings.WatchRetryWait = 0
+	opened, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fail := &atomic.Bool{}
+	access := env.laptop.args.Repo
+	env.laptop.args.Repo = func(repoId Id) AgentsRepoAccess {
+		return &testAgentsUnreadRepo{AgentsRepoAccess: access(repoId), path: AgentThreadPath(opened.Message.Thread), fail: fail}
+	}
+	delivery := newTestAgentsDelivery()
+	told := make(chan []*HarnessWaitRecord, 8)
+	since := world.now()
+	watch := newTestAgentsWatch(t, env.laptop, &AgentWatchArgs{Agents: []AgentName{"fix"}, Delivery: delivery,
+		Held: func(agent AgentName, waits []*HarnessWaitRecord) { told <- waits }})
+	holds := func(step string) {
+		t.Helper()
+		if waits := <-told; len(waits) != 1 || waits[0].Row != "K-62" || !waits[0].Started.Equal(since) {
+			t.Fatalf("%s: the pass told of %+v", step, waits)
+		}
+	}
+	holds("the first pass")
+	world.clock.Set(since.Add(time.Minute))
+	fail.Store(true)
+	watch.watch.Poke()
+	if err := <-watch.passed; err == nil {
+		t.Fatal("the pass read a thread evs did not answer for")
+	}
+	holds("the failed pass")
+	watch.pass(t)
+	holds("the pass after it")
+	delivery.setOpen("fix", true)
+	watch.watch.Poke()
+	watch.pass(t)
+	if waits := <-told; len(waits) != 0 || len(delivery.drain()) != 1 {
+		t.Fatalf("a message handed on still waits: %+v", waits)
+	}
+}
+
+// One agent's card that the store fails for good holds up neither another agent's inbox nor another sender's messages, and
+// its own messages come unverified in the end: a watch lists the cards, and then reads the messages, each of which waits
+// CardUnreadTimeout for the card.
+func TestWatchDeliversPastAnUnreadCard(t *testing.T) {
+	env := newTestAgentDeliverEnv(t)
+	world := env.world
+	if _, err := env.laptop.Register(world.ctx, &AgentRegisterArgs{Name: "scout", Harness: "ur 1.0", Model: "local-gemma"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, from := range []AgentName{"orchestrator", "scout"} {
+		if _, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: from, To: "fix", Body: "from " + string(from)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refuseTestAgentCard(env.laptop, "orchestrator")
+	delivery := newTestAgentsDelivery("fix", "orchestrator")
+	watch := &AgentInboxWatch{client: env.laptop, args: &AgentWatchArgs{Agents: []AgentName{"orchestrator", "fix"}, Delivery: delivery},
+		taken: &agentsStoreTaken{client: env.laptop}, limiter: NewAgentWakeLimiter(world.settings), ctx: world.ctx,
+		settings: world.settings, clock: world.clock, subscriptions: map[Id]*EvsSubscription{}, cards: newAgentCardsKept(env.laptop)}
+	delivered := map[string]time.Duration{}
+	start := world.now()
+	for elapsed := time.Duration(0); elapsed <= 2*world.settings.CardUnreadTimeout; elapsed += world.settings.WatchRetryWait {
+		world.clock.Set(start.Add(elapsed))
+		if err := watch.pass(); err == nil {
+			t.Fatalf("after %s a pass that could not read a watched agent's card ended well", elapsed)
+		}
+		for _, handed := range delivery.drain() {
+			body := handed.Message.Message.Body
+			if _, again := delivered[body]; again || handed.Agent != "fix" || handed.Message.Trust.FromVerified != (body == "from scout") {
+				t.Fatalf("after %s %q was handed to %s again %t, %+v", elapsed, body, handed.Agent, again, handed.Message.Trust)
+			}
+			delivered[body] = elapsed
+		}
+	}
+	timeout := world.settings.CardUnreadTimeout
+	if want := map[string]time.Duration{"from scout": timeout, "from orchestrator": 2 * timeout}; !maps.Equal(delivered, want) {
+		t.Fatalf("the messages came after %v, want %v", delivered, want)
+	}
+	if world.alarmCount() != 1 || world.alarms[0].Reason != SidecarRecordAlarmBadEntry {
+		t.Fatalf("the message nothing confirms raised %+v", world.alarms)
+	}
+}
+
+// A reply stands in the repo its thread was opened in. One that waits for the agent that opened the thread is untaken
+// there too, and its watch delivers it.
+func TestUntakenReadsReplyInAnotherAgentsRepo(t *testing.T) {
+	env := newTestAgentDeliverEnv(t)
+	world := env.world
+	opened, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "run the tests"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "fix", To: "orchestrator", Thread: opened.Message.Thread,
+		ThreadRepoId: opened.RepoId, Body: "all pass"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened.RepoId != env.fix.InboxRepoId || reply.RepoId != opened.RepoId || env.boss.InboxRepoId == opened.RepoId {
+		t.Fatalf("the reply stands in %s, wanted fix's own repo", reply.RepoId)
+	}
+	untaken, err := env.laptop.Untaken(world.ctx, &AgentUntakenArgs{Agent: "orchestrator"})
+	if err != nil || len(untaken) != 1 || untaken[0].Message.Id != reply.Message.Id {
+		t.Fatalf("the orchestrator's untaken messages: %d, %v", len(untaken), err)
+	}
+	delivery := newTestAgentsDelivery("orchestrator")
+	newTestAgentsWatch(t, env.laptop, &AgentWatchArgs{Agents: []AgentName{"orchestrator"}, Delivery: delivery})
+	if delivered := delivery.drain(); len(delivered) != 1 || delivered[0].Message.Message.Id != reply.Message.Id {
+		t.Fatalf("the orchestrator was handed %d messages", len(delivered))
+	}
+	if untaken, err := env.laptop.Untaken(world.ctx, &AgentUntakenArgs{Agent: "orchestrator"}); err != nil || len(untaken) != 0 {
+		t.Fatalf("untaken after its watch: %d, %v", len(untaken), err)
 	}
 }
 

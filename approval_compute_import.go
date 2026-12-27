@@ -33,6 +33,8 @@ type ProgramImportSettings struct {
 	NameMaxByteCount int
 	// Maximum number of host names per phase. Zero leaves no network.
 	HostMaxCount int
+	// Maximum hosts the setup's byte log names. Zero names only the approved ones.
+	UsageMaxCount int
 	// Maximum value in bytes of a non-secret environment variable. Zero permits only empty values.
 	EnvMaxByteCount int
 	// Minimum minutes before idle stop. Zero permits immediate stops.
@@ -43,15 +45,51 @@ type ProgramImportSettings struct {
 	IdleMinutes uint32
 	// Default monthly budget for time and tokens. Zero refuses all spending.
 	MonthNanoUsd uint64
-	// Time available to the pack setup with its socket unmounted. Zero refuses setup.
-	SetupTimeout time.Duration
+	// Minimum minutes for a setup's four phases together (K-122). Zero permits any shorter time.
+	SetupMinMinutes uint32
+	// Maximum minutes for them. Zero refuses every time an import names.
+	SetupMaxMinutes uint32
+	// Minutes for them when unspecified, and of an import signed before its values had them. Zero leaves setup no time.
+	SetupMinutes uint32
+	// Time to undo what a Get left that was not signed. Zero undoes nothing.
+	RollbackTimeout time.Duration
+	// The commits of one branch a pull request is proposed for (§43.12): at most 250, the most a git host lists of one,
+	// a reading. A longer branch stays in the person's store. Zero proposes none.
+	BranchCommitMaxCount int
+	// The title a pull request takes from its branch's first commit: at most 256 characters, what a git host takes, a
+	// reading. Zero proposes none.
+	PullTitleMaxCharCount int
+}
+
+// The formats an import may hold, in the order that decides its default harness (§43.6). A device names what it found
+// from this list, and an approver refuses a name or an order it doesn't know.
+const (
+	importFormatAgentPlugins      = "Agent Plugins 1.0.0"
+	importFormatClaudeMarketplace = "Claude Code marketplace"
+	importFormatClaudePlugin      = "Claude Code plugin"
+	importFormatCodex             = "Codex plugin or marketplace"
+	importFormatGemini            = "Gemini CLI extension"
+	importFormatSetup             = "A pack with its own setup"
+	importFormatSkills            = "Agent Skills"
+	importFormatServers           = "MCP servers"
+	importFormatContext           = "Context files alone"
+)
+
+// Every format's name, in that order.
+func importFormats() []string {
+	return []string{
+		importFormatAgentPlugins, importFormatClaudeMarketplace, importFormatClaudePlugin, importFormatCodex, importFormatGemini,
+		importFormatSetup, importFormatSkills, importFormatServers, importFormatContext,
+	}
 }
 
 // A fresh copy for every device or approver.
 func DefaultProgramImportSettings() *ProgramImportSettings {
 	return &ProgramImportSettings{
+		BranchCommitMaxCount: 250, PullTitleMaxCharCount: 256,
 		CommandMaxCount: 256, CommandNameMaxByteCount: 128, CommandDescriptionMaxByteCount: 1024,
-		NameMaxByteCount: 32, HostMaxCount: 20, EnvMaxByteCount: 256, IdleMinMinutes: 5, IdleMaxMinutes: 240, IdleMinutes: 30, MonthNanoUsd: 20_000_000_000, SetupTimeout: 20 * time.Minute}
+		NameMaxByteCount: 32, HostMaxCount: 20, UsageMaxCount: 256, EnvMaxByteCount: 256, IdleMinMinutes: 5, IdleMaxMinutes: 240, IdleMinutes: 30, MonthNanoUsd: 20_000_000_000,
+		SetupMinMinutes: 20, SetupMaxMinutes: 60, SetupMinutes: 20, RollbackTimeout: 20 * time.Minute}
 }
 
 // The protocol requires full commits and exact digests. A path through a branch is never a pin.
@@ -144,12 +182,13 @@ func (self *ProgramImportSettings) validImport(detail *protocol.CanonicalActionD
 	if !importCommit(fields.Commit) || fields.UpdateOf != "" && !importCommit(fields.UpdateOf) || len(fields.TreeSha256) != sha256.Size ||
 		len(fields.Formats) == 0 || !slices.Contains([]string{"claude", "codex"}, fields.Harness) || fields.Model == "" || strings.IndexFunc(fields.Model, unicode.IsControl) >= 0 || !slices.Contains([]string{"cpu-2", "cpu-4", "cpu-8"}, fields.Size) ||
 		fields.IdleStop < self.IdleMinMinutes || fields.IdleStop > self.IdleMaxMinutes || fields.BudgetMonth == 0 ||
+		fields.SetupMinutes != 0 && (fields.SetupMinutes < self.SetupMinMinutes || fields.SetupMinutes > self.SetupMaxMinutes) ||
 		!slices.Contains([]string{"default", "none", "hosts"}, fields.Egress) || (fields.Egress == "hosts") != (len(fields.RuntimeHosts) > 0) ||
 		fields.Repo != "ask" && fields.Repo != "none" && !importRepository(fields.Repo) || len(fields.Licences) == 0 {
 		return false
 	}
 	// A new or reordered format needs a reader that understands its default harness.
-	formats := []string{"Agent Plugins 1.0.0", "Claude Code marketplace", "Claude Code plugin", "Codex plugin or marketplace", "Gemini CLI extension", "A pack with its own setup", "Agent Skills", "MCP servers", "Context files alone"}
+	formats := importFormats()
 	previous := -1
 	for _, name := range fields.Formats {
 		current := slices.Index(formats, name)
@@ -213,6 +252,9 @@ func (self *ProgramImportSettings) validImport(detail *protocol.CanonicalActionD
 func importRef(ref string) bool {
 	return fs.ValidPath(ref) && ref != "." && !strings.HasPrefix(ref, "-") && !strings.Contains(ref, "..") && !strings.ContainsAny(ref, "~^:?*[\\@ ") && strings.IndexFunc(ref, unicode.IsControl) < 0
 }
+
+// What removing an import deletes and keeps, as its page, the terminal and the approval card say it (§43.16).
+const importRemovalLine = "This deletes the enclave and its snapshot. Your program history, branches and open pull requests stay."
 
 // The approved runtime network determines whether the private-data crossing rule applies.
 func importReach(egress string) string {

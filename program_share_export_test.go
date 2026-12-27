@@ -21,3 +21,8 @@ func ProgramShareArchiveForTest(ctx context.Context, program *Program, created t
 	}
 	return err
 }
+
+// When the program that version belongs to was made, as the manifest of its export says.
+func ProgramExportCreatedForTest(ctx context.Context, store *ProgramStore, vaultId Id, version *ProgramVersion) (time.Time, error) {
+	return programExportCreated(ctx, store, vaultId, version)
+}

@@ -235,7 +235,9 @@ type EnclaveIndexerNotice struct {
 	Disclosure   string    `json:"disclosure"`
 	MailAccess   string    `json:"mail_access"`
 	// The incarnation that receives, or will once ReadAt has passed; the zero Id while none is let in.
-	SidecarId Id   `json:"sidecar_id"`
+	SidecarId Id `json:"sidecar_id"`
+	// It receives now: the log lets it listen for the network's mail, its time has come, and a short time ago it told this
+	// device that the mail edge gives it streams. False while any of that isn't known.
 	Receiving bool `json:"receiving"`
 	// The device that started that incarnation and let it in, and its member: another than the signer's after a restart, by
 	// the keeper too.
@@ -269,7 +271,9 @@ func (self *EnclaveIndexerNotice) Key() string {
 }
 
 // The provider and its disclosure must be resolved by the reader for this
-// exact enclave id. Retiring the signed designation removes its notice.
+// exact enclave id. Where they cannot be read now they are left empty: the
+// member is told at once all the same, and of who runs it at a later read.
+// Retiring the signed designation removes its notice.
 func (self *ConfigState) IndexerNotice(now time.Time, settings *EnclaveSettings, services MailIndexerServices,
 	disclosure func(enclaveId Id) (provider string, line string, err error)) (*EnclaveIndexerNotice, error) {
 	if self == nil || settings == nil || settings.IndexerTeamReceptionDelay <= 0 || services == nil || disclosure == nil {
@@ -291,11 +295,8 @@ func (self *ConfigState) IndexerNotice(now time.Time, settings *EnclaveSettings,
 		return nil, nil
 	}
 	provider, line, err := disclosure(indexer.EnclaveId)
-	if err != nil {
-		return nil, err
-	}
-	if provider == "" || line == "" {
-		return nil, ErrEnclaveIndexerUnavailable
+	if err != nil || provider == "" || line == "" {
+		provider, line = "", ""
 	}
 	return &EnclaveIndexerNotice{
 		EnclaveId: indexer.EnclaveId, SignerId: indexer.Signer,

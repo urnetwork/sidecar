@@ -7,8 +7,8 @@
 //     charge's stored_bytes), × 0.05 credits a GB-month × 720 hours ÷ 730 (StorageRetentionTargetNanoUsd: 4.93
 //     credits for 100 GB, 49.3 for 1 TB), retained bytes at full price (Q-TIER-30), bytes only a preservation hold or
 //     URnetwork's deferred clean-up keeps left out, as the count leaves them out (Q-TIER-35, owner decision 184);
-//  3. the difference moves: up from the balance, all of it or none, or down to the balance as credits, never to a
-//     card.
+//  3. the difference moves: up from the balance, or down to the balance as credits, never to a card. A growth the
+//     balance can't fund whole moves nothing for it, while the balance still pays what it has of the hour itself.
 //
 // Steps 1 to 3 run in compute_settle's booking of the hour's storage charge, in its transaction under the network's
 // fence, after the batch's rows moved to applied (computeStorageReserveBookInTx), so a charge draws the reserve once
@@ -23,13 +23,17 @@
 // charge's lots fall and so does the reserve, and the balance does not move while the reserve covers the hour.
 //
 //   - Unfunded: where the balance, the reserve's own holding left out, can't fund the whole difference, the reserve
-//     keeps what it has and its target says what it lacks; amount_nano_usd < target_nano_usd puts the network on evs's
-//     over-limit list for storage (server's model.GetQuotaOverLimit), payload-adding writes refused with the compute
-//     balance's answer while reads, downloads, exports, deletes, erasures, maintenance pushes and the migration wizard
-//     go on, and nothing is deleted. A top-up that funds the target takes it off the list at the next hour.
+//     keeps what it has, the hour's charge refilled as far as the balance goes, and its target says what it lacks;
+//     amount_nano_usd < target_nano_usd puts the network on evs's over-limit list for storage (server's
+//     model.GetQuotaOverLimit), payload-adding writes refused with the compute balance's answer while reads,
+//     downloads, exports, deletes, erasures, maintenance pushes and the migration wizard go on, and nothing is
+//     deleted. A top-up that funds the target takes it off the list at the next hour.
 //   - Suspended: the hourly charges go on drawing the reserve, so Q-TIER-22's 30 days before deletion are paid from
-//     it, never from a negative balance. A store that stays longer is charged no further (compute_storage.go), and the
-//     sample goes on naming it, so what its reserve still holds stays set aside.
+//     it, never from a negative balance. So storage alone spends the balance to nothing before it draws the reserve
+//     down: a remainder too small for one hour, kept back, would leave the account unsuspended (§9.9: a balance above
+//     zero) while the reserve ran out, and the 30 days would then start with nothing to pay them. An hour is charged
+//     no more than the suspended store still holds, and a store that stays longer than the 30 days is charged no
+//     further (compute_storage.go); the sample goes on naming it, so what its reserve still holds stays set aside.
 //   - A chargeback's suspension (§9.11): where the balance, the reserve left out, is below zero, the reserve, taken
 //     last, is cut by what the balance lacks; the cut is gone, neither drawn nor returned.
 //   - One a network (Q-TIER-32): a Team's whichever member's device adds the bytes, on its shared balance.
@@ -81,7 +85,8 @@ type ComputeStorageReserveMove struct {
 	CutNanoUsd int64
 	// What the reserve holds after.
 	HeldNanoUsd int64
-	// The balance could not fund the target: the network belongs on evs's over-limit list for storage.
+	// The balance could not fund the target: the network belongs on evs's over-limit list for storage. FundedNanoUsd
+	// is then what it still paid of the hour's own charge.
 	Unfunded bool
 }
 
@@ -110,7 +115,10 @@ func ComputeStorageReservePlan(settings *model.ComputeLedgerSettings, input *Com
 			move.FundedNanoUsd = need
 			held += need
 		} else {
+			// while the balance pays, it pays the hour, to its last nano-USD (see the file header's suspended row)
 			move.Unfunded = true
+			move.FundedNanoUsd = min(max(0, balance), move.DrawnNanoUsd)
+			held += move.FundedNanoUsd
 		}
 	case move.TargetNanoUsd < held:
 		move.ReturnedNanoUsd = held - move.TargetNanoUsd

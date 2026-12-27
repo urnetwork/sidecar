@@ -14,10 +14,13 @@
 //   - Each TCP connection, and each UDP source, dials the target's overlay address through the backend's userspace
 //     stack, a connect.Tun whose packets run through Bridge.RouteBurst, so a forward needs no tun and no root. The
 //     target's own hook admits or refuses each flow by the grant (§17.6): the listener enforces nothing the target
-//     does not.
+//     does not. The grant takes effect on each device as its own network log moves, so in a forward's first moment the
+//     target may not hold it yet: a TCP connection refused then is dialed again and waits (ForwardSettleTimeout).
 //   - A forward stops at its grant's expiry, by the clock, and when a reread of the grant finds it no longer active
 //     (DaemonBridges.GrantsChanged), which is how a GrantRevoke closes its listener. Stopping closes the listener
 //     and resets every connection it carries.
+//   - A target whose address moved, with its role (§17.4's Role ranges) or a cycled block, is dialed where it stands
+//     from that reread on: the listener stays, and the connections to the old address are reset.
 //   - The expiry is a wall-clock time and its wait a runtime timer, which stops while the host sleeps, so a forward
 //     the host slept past, or a step of its clock passed, would carry its connections for the timer's remaining awake
 //     time (§17.8's after sleep or a clock step, owner decision 789's seam; QD-1422). DaemonBridges.CheckClock arms
@@ -66,6 +69,8 @@ type daemonBridgeForward struct {
 	udpLocal []net.PacketConn
 	ctx      context.Context
 	cancel   context.CancelFunc
+	// when it opened, by the clock
+	openedAt time.Time
 
 	stateLock sync.Mutex
 	expiresAt time.Time
@@ -153,6 +158,7 @@ func (self *DaemonBridges) Forward(ctx context.Context, networkId Id, running *S
 		address:   netip.AddrPortFrom(route.Address, uint16(params.Port)),
 		ctx:       forwardCtx,
 		cancel:    cancel,
+		openedAt:  self.clock.Now(),
 		conns:     map[net.Conn]bool{},
 		udpFlows:  map[netip.AddrPort]*daemonBridgeUdpFlow{},
 	}
@@ -332,8 +338,8 @@ func (self *daemonBridgeForward) expired() bool {
 	return !self.expiresAt.IsZero() && !self.bridges.clock.Now().Before(self.expiresAt)
 }
 
-// Rereads the forward's grant: closes the forward when it is no longer active, and moves its expiry when that
-// changed. A reread that fails leaves the forward as it is, since the target's hook refuses what the grant no longer
+// Rereads the forward's grant: closes the forward when it is no longer active, follows its target to an address it moved
+// to, and moves its expiry when that changed. A reread that fails leaves the forward as it is, since the target's hook refuses what the grant no longer
 // admits either way.
 func (self *daemonBridgeForward) recheck(ctx context.Context) error {
 	route, err := self.backend.ForwardRoute(ctx, self.request, self.grantId)
@@ -341,16 +347,56 @@ func (self *daemonBridgeForward) recheck(ctx context.Context) error {
 		self.bridges.log.Infof("[bridge]forward %s grant unread", self.id)
 		return err
 	}
-	if route == nil || !route.Live || route.Address != self.address.Addr() {
+	if route == nil || !route.Live || !route.Address.IsValid() {
 		self.close(ErrDaemonBridgeGrantEnded)
 		return ErrDaemonBridgeGrantEnded
 	}
+	self.follow(route.Address)
 	self.setExpiry(route.ExpiresAt)
 	if self.expired() {
 		self.close(ErrDaemonBridgeGrantEnded)
 		return ErrDaemonBridgeGrantEnded
 	}
 	return nil
+}
+
+// Dials the target at address from now on, where it moved from the one the forward held (§17.4's Role ranges) or the
+// network's block was cycled: the listener stays, so what a person set up goes on, and each connection to the old
+// address, which its host no longer answers, is reset.
+func (self *daemonBridgeForward) follow(address netip.Addr) {
+	conns := func() []net.Conn {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed || self.address.Addr() == address {
+			return nil
+		}
+		self.address = netip.AddrPortFrom(address, self.address.Port())
+		return self.takeConnsWithLock()
+	}()
+	for _, conn := range conns {
+		(&daemonSocketTcpEnd{conn: conn}).Abort()
+	}
+}
+
+// Where the forward dials now.
+func (self *daemonBridgeForward) target() netip.AddrPort {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.address
+}
+
+// Every connection and UDP flow the forward carries, which the caller ends. Under stateLock.
+func (self *daemonBridgeForward) takeConnsWithLock() []net.Conn {
+	conns := make([]net.Conn, 0, len(self.conns)+len(self.udpFlows))
+	for conn := range self.conns {
+		conns = append(conns, conn)
+	}
+	for _, flow := range self.udpFlows {
+		conns = append(conns, flow.remote)
+	}
+	clear(self.conns)
+	clear(self.udpFlows)
+	return conns
 }
 
 // Closes the listeners alone.
@@ -377,16 +423,7 @@ func (self *daemonBridgeForward) close(reason error) {
 			self.stopExpiry()
 			self.stopExpiry = nil
 		}
-		conns := make([]net.Conn, 0, len(self.conns)+len(self.udpFlows))
-		for conn := range self.conns {
-			conns = append(conns, conn)
-		}
-		for _, flow := range self.udpFlows {
-			conns = append(conns, flow.remote)
-		}
-		clear(self.conns)
-		clear(self.udpFlows)
-		return conns, true
+		return self.takeConnsWithLock(), true
 	}()
 	if !ended {
 		return
@@ -429,13 +466,41 @@ func (self *daemonBridgeForward) untrack(conn net.Conn) {
 	delete(self.conns, conn)
 }
 
-// Dials the target over the userspace stack, within ForwardDialTimeout on the forward's clock.
+// Dials the target where the forward holds it now.
 func (self *daemonBridgeForward) dial() (net.Conn, error) {
+	return self.dialAt(self.target())
+}
+
+// Dials target over the userspace stack, within ForwardDialTimeout on the forward's clock.
+func (self *daemonBridgeForward) dialAt(target netip.AddrPort) (net.Conn, error) {
 	dialCtx, cancel := context.WithCancel(self.ctx)
 	defer cancel()
 	stop := self.bridges.clock.AfterFunc(self.bridges.settings.ForwardDialTimeout, cancel)
 	defer stop()
-	return self.backend.DialForward(dialCtx, self.protocol, self.address)
+	return self.backend.DialForward(dialCtx, self.protocol, target)
+}
+
+// dial, again while the target may not hold the grant yet (the file's comment).
+func (self *daemonBridgeForward) dialSettled() (net.Conn, error) {
+	clock, settings := self.bridges.clock, self.bridges.settings
+	settledAt := self.openedAt.Add(settings.ForwardSettleTimeout)
+	for refused := 0; ; refused += 1 {
+		remote, err := self.dial()
+		if err == nil {
+			if 0 < refused {
+				self.bridges.log.Infof("[bridge]forward %s reached its target %s after it opened, refused %d times before", self.id, clock.Now().Sub(self.openedAt), refused)
+			}
+			return remote, nil
+		}
+		if self.ctx.Err() != nil || !clock.Now().Before(settledAt) {
+			return nil, err
+		}
+		select {
+		case <-self.ctx.Done():
+			return nil, err
+		case <-clock.After(settings.ForwardSettleInterval):
+		}
+	}
 }
 
 // Accepts until the listener closes, each connection spliced to a dial of the target.
@@ -464,7 +529,7 @@ func (self *daemonBridgeForward) serveTcp(conn net.Conn) {
 		return
 	}
 	defer self.untrack(conn)
-	remote, err := self.dial()
+	remote, err := self.dialSettled()
 	if err != nil {
 		(&daemonSocketTcpEnd{conn: conn}).Abort()
 		return
@@ -505,8 +570,8 @@ func (self *daemonBridgeForward) runUdp(local net.PacketConn) {
 	}
 }
 
-// The source's flow, dialed when it is new; nil when the forward has closed, is at its limit of sources, or the dial
-// failed, and the datagram is dropped.
+// The source's flow, dialed when it is new; nil when the forward has closed, is at its limit of sources, the dial
+// failed, or the target moved while it was dialed (follow), and the datagram is dropped.
 func (self *daemonBridgeForward) udpFlow(local net.PacketConn, sourceAddress net.Addr, source netip.AddrPort) *daemonBridgeUdpFlow {
 	flow, full := func() (*daemonBridgeUdpFlow, bool) {
 		self.stateLock.Lock()
@@ -519,7 +584,8 @@ func (self *daemonBridgeForward) udpFlow(local net.PacketConn, sourceAddress net
 	if full || self.expired() {
 		return nil
 	}
-	remote, err := self.dial()
+	target := self.target()
+	remote, err := self.dialAt(target)
 	if err != nil {
 		return nil
 	}
@@ -527,7 +593,8 @@ func (self *daemonBridgeForward) udpFlow(local net.PacketConn, sourceAddress net
 	kept := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed {
+		if self.closed || self.address != target {
+			// a flow to where the target no longer stands would last for as long as its source sends
 			return false
 		}
 		self.udpFlows[source] = flow

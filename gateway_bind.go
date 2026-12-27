@@ -110,20 +110,24 @@ type GatewayBinding struct {
 	// The union the router checks.
 	Tainted bool
 	Marks   []string
+	// the gateway that bound the call, nil for a binding a test wrote
+	server *GatewayServer
 }
 
-// The router's view: the grant and the handle, whose marks it reads again as they stand then (BindingMarks).
+// The router's view: the grant and the handle, whose marks it reads again as they stand then (BindingMarks) from the
+// gateway that bound the call.
 func (self *GatewayBinding) InferBinding() *InferBinding {
-	return &InferBinding{GrantId: self.GrantId, Handle: self.Handle}
+	binding := &InferBinding{GrantId: self.GrantId, Handle: self.Handle}
+	if self.server != nil {
+		binding.gateway = self.server
+	}
+	return binding
 }
 
 // binding for a call this gateway sends to the router, which asks this gateway for its marks.
 func (self *GatewayServer) inferBinding(binding *GatewayBinding) *InferBinding {
 	bound := binding.InferBinding()
-	asked := *bound
-	bound.marks = func(ctx context.Context) ([]string, error) {
-		return self.BindingMarks(ctx, &asked)
-	}
+	bound.gateway = self
 	return bound
 }
 
@@ -200,7 +204,7 @@ func (self *GatewayServer) BindCall(ctx context.Context, caller *GatewayCaller, 
 			return nil, err
 		}
 	}
-	binding := &GatewayBinding{AgentId: caller.Grant.AgentId, GrantId: caller.Grant.GrantId}
+	binding := &GatewayBinding{AgentId: caller.Grant.AgentId, GrantId: caller.Grant.GrantId, server: self}
 	handles := []*GatewayRunHandle{}
 	if handle := caller.Token.Handle; handle != nil {
 		runId, err := binder.BindRun(ctx, caller.Network, caller.Grant.Harness, handle, sessionId)

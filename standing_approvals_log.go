@@ -160,9 +160,9 @@ func standingFactKey(kind StandingApprovalKind, request *StoredApprovalRequest) 
 		if use, err := parseGitRepositoryUse(request.Action.Action.GetDeviceAction()); err == nil {
 			return use.Repository
 		}
-	case StandingApprovalTemplate, StandingApprovalFinish:
+	case StandingApprovalTemplate, StandingApprovalFinish, StandingApprovalAssistant:
 		return request.ApprovalId().String()
-	case StandingApprovalExpose, StandingApprovalEgress, StandingApprovalGroupAddress, StandingApprovalSpendingLimit:
+	case StandingApprovalExpose, StandingApprovalEgress, StandingApprovalGroupAddress, StandingApprovalSpendingLimit, StandingApprovalMailServer:
 		return standingApprovalStartKey(kind, request)
 	default:
 		grantId := AclGrantId(request.ApprovalId(), request.Action.PayloadSha256())

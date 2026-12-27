@@ -28,6 +28,8 @@ type supportReadingScope struct {
 	log            *ConfigLog
 	state          *ConfigState
 	binding        string
+	// whether the verified admission carries tags, so that the writer is no member's own device
+	tagged bool
 }
 
 // One issued binding per support client. A fresh store opening, enrollment or installed authority retires it.
@@ -109,6 +111,7 @@ func (self *Sidecar) captureSupportScope(ctx context.Context, networkId Id, pers
 		return nil, ErrSupportUnavailable
 	}
 	reading.notAfterMillis = notAfter
+	reading.tagged = 0 < len(admission.TagIds) && !admission.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
 	if admission.MemberId != (Id{}) && !admission.Ephemeral && len(admission.TagIds) == 0 && notAfter == 0 &&
 		!admission.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE) {
 		acl, err := reading.state.Acl()

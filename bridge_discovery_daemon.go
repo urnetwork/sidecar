@@ -370,7 +370,7 @@ func (self *BridgeDiscoveryComponent) Set(setting string, value string, unhide b
 			// the limit bounds what a hide adds: a refusal here writes nothing (commitStateIf)
 			nextCount := len(state.HiddenPorts) + len(state.HiddenInstances)
 			if heldCount < nextCount && self.settings.HideCount < nextCount {
-				return fmt.Errorf("%w: the hide set holds its limit", ErrBridgeDiscoveryRefused)
+				return fmt.Errorf("%w: the hide set holds its limit of %d; unhide one first", ErrBridgeDiscoveryRefused, self.settings.HideCount)
 			}
 			hidden = self.store != nil && ((!heldDevice && state.HiddenDevice) || heldCount < nextCount)
 			return nil

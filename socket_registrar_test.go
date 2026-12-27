@@ -1124,6 +1124,7 @@ func TestDefaultSocketSettingsMatchDesign(t *testing.T) {
 		ListenPositionWait:      2 * time.Second,
 		TicketKeyOverlap:        60 * time.Second,
 		ListenGrantLandTimeout:  30 * time.Second,
+		ListenDetailTimeout:     30 * time.Second,
 		ReceiverMaxStreams:      16,
 	}
 	got := *DefaultSidecarSettings().Sockets
@@ -1432,7 +1433,7 @@ func TestSocketRegistrarLoopCallsOnceAtATime(t *testing.T) {
 	// while the first call is out
 	world.registrar.hint(PushNotice{Topic: PushTopicSock, Version: 7})
 	world.registrar.hint(PushNotice{Topic: PushTopicSock, Version: 8})
-	registration.setServing(false)
+	registration.setServing(false, 1)
 	if _, err := world.registrar.add(testSocketArgs("tls/443/api")); err != nil {
 		t.Fatal(err)
 	}
@@ -1516,6 +1517,44 @@ func TestSocketRegistrarLoopWaitsOutRetryAfter(t *testing.T) {
 	}
 }
 
+// A denial that names the plan's limit is the limit's error: denied, api's refusal with its numbers, and the sentence a
+// person reads. A list of another length, and a key that is no code, name nothing.
+func TestSocketRegistrarVerdictNamesThePlansLimit(t *testing.T) {
+	refusal := &QuotaRefusal{LimitKey: AclTlsEndpointsLimitKey, Limit: 1, Used: 1, Upgrade: true}
+	for name, refusals := range map[string][]*QuotaRefusal{
+		"named":          {refusal},
+		"another length": {refusal, refusal},
+		"no code":        {{LimitKey: "Tls Endpoints", Limit: 1, Used: 1}},
+		"none":           nil,
+	} {
+		world := newTestSocketRegistrarWorld(t)
+		registration, err := world.registrar.add(testSocketArgs("tls/443/blog"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.registrar.attach(context.Background(), world.service.registrations, world.signer.publicKey())
+		call := world.awaitCall(t)
+		answer := call.answerOf(SocketRegistrationStatusDenied)
+		answer.QuotaRefusals = refusals
+		world.answerAndSettle(t, call, answer)
+		status, err := registration.verdict(context.Background())
+		if status != SocketRegistrationStatusDenied {
+			t.Fatalf("%s: verdict %q, %v", name, status, err)
+		}
+		if name != "named" {
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			continue
+		}
+		limited := (*SidecarApiError)(nil)
+		if !errors.Is(err, ErrSocketDenied) || !errors.As(err, &limited) || limited.QuotaRefusal == nil || *limited.QuotaRefusal != *refusal ||
+			err.Error() != "Public addresses in use: 1 of 1. Stop one, or change to a bigger plan." {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // A new ring makes blinded names' rows again, signing only the new path and keeping the claim of the one it had, and the
 // set goes at once; a new identity key signs every claim again (§9.4, plan-SOCK-ksock-rotation).
 func TestSocketRegistrarLoopMakesRowsAgainForANewRingOrKey(t *testing.T) {
@@ -1592,6 +1631,55 @@ func TestSocketRegistrarLoopMakesRowsAgainForANewRingOrKey(t *testing.T) {
 		t.Errorf("while signing is refused: %d registrations", len(kept.args.Registrations))
 	}
 	world.answerAndSettle(t, kept, kept.answerOf(SocketRegistrationStatusOk))
+}
+
+// A page whose answer never came may have been taken, so an unlisten that comes before the next try still sends the
+// empty set: with none, the service would hold the name for its whole lease and give out tickets nobody answers. Once
+// the empty set lands, nothing goes again.
+func TestSocketRegistrarUnlistensAPageWhoseAnswerWasLost(t *testing.T) {
+	state := newTestSocketState(nil, 0.5)
+	entry := addTestSocketEntry(t, state, newTestSocketSigner("a"), nil, testSocketArgs("tls/443/blog"), testSocketNow)
+	call, _ := state.next(testSocketNow)
+	if call == nil || len(call.args.Registrations) != 1 {
+		t.Fatalf("the first page %+v", call)
+	}
+	state.finish(call, nil, context.DeadlineExceeded, testSocketNow, testSocketNow)
+	if !state.removeEntry(entry.listenId) {
+		t.Fatal("the entry was not there")
+	}
+	call, _ = state.next(state.retryAt)
+	if call == nil || len(call.args.Registrations) != 0 || call.args.KeyStart != nil || call.args.KeyEnd != nil {
+		t.Fatalf("no empty set after the unlisten: %+v", call)
+	}
+	state.finish(call, testSocketAnswer(call, SocketRegistrationStatusOk), nil, state.retryAt, state.retryAt)
+	if call, wakeAt := state.next(testSocketNow.Add(time.Hour)); call != nil || !wakeAt.IsZero() {
+		t.Errorf("after the empty set landed: a call %+v, or a wait until %v", call, wakeAt)
+	}
+}
+
+// A device's own clock stands still while it sleeps, and its heartbeat's time carries a reading of that clock. Once the
+// device slept past its leases the set is due all the same at the next look, and so is a try again it slept past.
+func TestSocketRegistrarCountsTheSleepTowardsItsHeartbeat(t *testing.T) {
+	state := newTestSocketState(nil, 0.5)
+	at := time.Now()
+	addTestSocketEntry(t, state, newTestSocketSigner("a"), nil, testSocketArgs("tls/443/blog"), at)
+	runTestSocketRound(t, state, at)
+	if call, wakeAt := state.next(at.Add(time.Second)); call != nil || !wakeAt.Equal(state.heartbeatAt) {
+		t.Fatalf("a second on, awake: a call %+v, or a wait until %v", call, wakeAt)
+	}
+	woken := testClockSlept(t, at, time.Second, time.Minute)
+	call, _ := state.next(woken)
+	if call == nil || len(call.args.Registrations) != 1 {
+		t.Fatalf("a second on by the device's own clock and a minute by the wall's: %+v", call)
+	}
+
+	state.finish(call, nil, context.DeadlineExceeded, woken, woken)
+	if call, _ := state.next(woken); call != nil {
+		t.Fatal("no wait after a failed call")
+	}
+	if call, _ := state.next(testClockSlept(t, woken, time.Millisecond, time.Minute)); call == nil || len(call.args.Registrations) != 1 {
+		t.Errorf("a try again the device slept past: %+v", call)
+	}
 }
 
 // A Listen waiting for its verdict ends when its entry is removed or the registrar closes, never with a verdict it

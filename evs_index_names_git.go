@@ -1,66 +1,60 @@
 //go:build !ios_extension && !sidecar_http
 
-// Reuse the bundled git's exact and similarity pairing, including its
-// file-size refusal and its normal rename threshold.
+// The files a git push moved, as the bundled git pairs a removal with an addition of the same push: its exact and
+// similarity passes, its file-size refusal and its rename threshold and limit (DESIGN-COMPUTE §39.5's file id row).
 package sidecar
 
 import (
-	"cmp"
 	"context"
-	"io"
+	"errors"
 	"slices"
+	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
-// No filesystem or process is opened by this adapter.
+// Gives the index companion git's rename detection, and the hosts a search remote whose repos an indexer serves.
 func init() {
-	indexGitNameMoves = indexGitMovesOf
+	evsGitMoves = evsGitMovesOf
+	repoIndexServesSearch = searchRemoteServesSearch
 }
 
-// Compare the prior state of each deletion with additions in that same
-// push. Never pair a modification, a copy or an unavailable source.
-func indexGitMovesOf(ctx context.Context, changes []*indexNameChange) (map[string]string, error) {
-	if !slices.ContainsFunc(changes, func(c *indexNameChange) bool { return c.state.removed }) ||
-		!slices.ContainsFunc(changes, func(c *indexNameChange) bool { return !c.state.removed }) {
-		return nil, nil
-	}
+// Where each path the changes moved a file to had it before. Never a modification or a copy. A blob too large to compare,
+// or that source or ctx did not give, pairs by its id alone, and the error says that some were not read.
+func evsGitMovesOf(ctx context.Context, changes []*EvsGitPathChange, source EvsGitBlobSource) (map[string]string, error) {
 	settings := DefaultGitSettings()
 	files := []*GitDiffFile{}
-	sources := map[EvsGitOid]*indexContentState{}
+	deletedCount := 0
 	for _, change := range changes {
-		if change.unit.version <= 1 {
-			continue
-		}
-		before, err := change.ref.content.State(ctx, change.name, change.unit.version-1)
-		if err != nil {
-			return nil, err
-		}
-		state := change.state
-		if state.removed {
-			state = before
-		} else if before != nil && before.version != 0 && !before.removed {
-			continue
-		}
-		if state == nil || state.content == nil || state.unopenable || state.byteCount > uint64(settings.FileByteCount) {
-			continue
-		}
-		oid, err := EvsGitBlobOid(io.NewSectionReader(state.content, 0, int64(state.byteCount)), int64(state.byteCount))
-		if err != nil {
-			return nil, err
-		}
-		sources[oid] = state
-		if change.state.removed {
-			files = append(files, &GitDiffFile{Status: GitDiffDeleted, OldPath: change.name, OldMode: 0o100644, OldOid: &oid})
-		} else {
-			files = append(files, &GitDiffFile{Status: GitDiffAdded, NewPath: change.name, NewMode: 0o100644, NewOid: &oid})
+		stood, stands := change.Stood == protocol.EvsEntryKind_EVS_ENTRY_FILE, change.Kind == protocol.EvsEntryKind_EVS_ENTRY_FILE
+		switch {
+		case stood && !stands:
+			oid := change.StoodOid
+			files = append(files, &GitDiffFile{Status: GitDiffDeleted, OldPath: change.Path, OldMode: EvsGitModeFile, OldOid: &oid})
+			deletedCount += 1
+		case !stood && stands:
+			oid := change.Oid
+			files = append(files, &GitDiffFile{Status: GitDiffAdded, NewPath: change.Path, NewMode: EvsGitModeFile, NewOid: &oid})
 		}
 	}
-	slices.SortFunc(files, func(a, b *GitDiffFile) int { return cmp.Compare(a.OldPath+a.NewPath, b.OldPath+b.NewPath) })
-	pairs, _, err := GitRenames(ctx, files, func(ctx context.Context, oid EvsGitOid) ([]byte, error) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+	if deletedCount == 0 || deletedCount == len(files) {
+		return nil, nil
+	}
+	slices.SortFunc(files, func(a *GitDiffFile, b *GitDiffFile) int {
+		return strings.Compare(a.OldPath+a.NewPath, b.OldPath+b.NewPath)
+	})
+	var readErr error
+	pairs, _, err := GitRenames(context.WithoutCancel(ctx), files, func(_ context.Context, oid EvsGitOid) ([]byte, error) {
+		if readErr == nil {
+			readErr = ctx.Err()
 		}
-		state := sources[oid]
-		return io.ReadAll(io.NewSectionReader(state.content, 0, int64(state.byteCount)))
+		content := &evsGitMoveBlob{limit: settings.FileByteCount}
+		if readErr == nil {
+			if _, err := source.CopyBlob(ctx, oid, content); err != nil && !errors.Is(err, ErrGitFileTooLarge) {
+				readErr, content.bytes = err, nil
+			}
+		}
+		return content.bytes, nil
 	}, settings.RenameDiffLimit, settings)
 	if err != nil {
 		return nil, err
@@ -71,5 +65,21 @@ func indexGitMovesOf(ctx context.Context, changes []*indexNameChange) (map[strin
 			moved[file.NewPath] = file.OldPath
 		}
 	}
-	return moved, nil
+	return moved, readErr
+}
+
+// A blob held to compare, empty for one past limit, which no pass takes for like another.
+type evsGitMoveBlob struct {
+	limit int64
+	bytes []byte
+}
+
+// See io.Writer.
+func (self *evsGitMoveBlob) Write(data []byte) (int, error) {
+	if self.limit < int64(len(self.bytes)+len(data)) {
+		self.bytes = nil
+		return 0, ErrGitFileTooLarge
+	}
+	self.bytes = append(self.bytes, data...)
+	return len(data), nil
 }

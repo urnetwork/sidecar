@@ -124,6 +124,10 @@ func sshJoinCommandAllowed(command *HarnessRpcCommand) bool {
 	case HarnessRpcGetState, HarnessRpcGetMessages:
 		return len(command.fields) == 0
 	case HarnessRpcSubscribe:
+		// from its next event, or past one the view has already shown
+		if len(command.fields) == 0 {
+			return true
+		}
 		var after uint64
 		return len(command.fields) == 1 && command.Decode("from_seq", &after) && string(command.Field("from_seq")) != "null"
 	case HarnessRpcPrompt:
@@ -145,10 +149,11 @@ func (self *harnessAgent) joinedPrompt(ctx context.Context, sessionId Id, comman
 	if !command.Decode("message", &text) {
 		return nil, ErrHarnessRpcRefused
 	}
+	origin := HarnessPersonOrigin().elsewhere()
 	send := func() error {
-		err := self.PromptAs(ctx, HarnessPersonOrigin(), text, nil)
+		err := self.PromptAs(ctx, origin, text, nil)
 		if errors.Is(err, ErrHarnessAgentRunning) {
-			err = self.FollowUpAs(ctx, HarnessPersonOrigin(), text)
+			err = self.FollowUpAs(ctx, origin, text)
 		}
 		return err
 	}

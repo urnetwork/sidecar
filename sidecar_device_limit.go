@@ -3,12 +3,27 @@
 // A device that its network's number of connected devices holds off (concurrent_clients, §20.8): api's numbers beside
 // the hold, so its person reads how many of how many are connected, and the end of the hold once there is room, so that
 // disconnecting another device helps within DeviceLimitRoomInterval and not only when the hold ends by itself.
+//
+// The device that holds the network's own storage gets in at the limit too (decision 1560): the platform lets it in
+// once api lists it as the one that serves the storage, which it registers over HTTPS while it is held off. So its hold
+// ends as soon as that registration stands, and after each interval while it does, whatever the count.
 
 package sidecar
 
 import (
 	"time"
 )
+
+// Whether this device serves its network's own storage, registered with api, and a channel that closes as that changes.
+// Set by the leg that can hold it (storage_join.go), nil on the others.
+var servesNetworkStore func(sidecar *Sidecar) (serves bool, changed <-chan struct{})
+
+func (self *sidecarConnectGeneration) servesNetworkStore() (serves bool, changed <-chan struct{}) {
+	if servesNetworkStore == nil {
+		return false, nil
+	}
+	return servesNetworkStore(self.leg.sidecar)
+}
 
 // Follows the platform's hold until the generation ends.
 func (self *sidecarConnectGeneration) watchDeviceLimit() {
@@ -27,6 +42,11 @@ func (self *sidecarConnectGeneration) watchDeviceLimit() {
 				return
 			case <-changed:
 			}
+			continue
+		}
+		serves, servesChanged := self.servesNetworkStore()
+		if looked && serves {
+			self.platformClient.EndDeviceLimitHold()
 			continue
 		}
 		if limits, err := core.sidecarApi.Limits(self.generation.ctx); err == nil {
@@ -56,6 +76,10 @@ func (self *sidecarConnectGeneration) watchDeviceLimit() {
 				return
 			case <-changed:
 				_, held, changed = self.platformClient.DeviceLimitHold()
+			case <-servesChanged:
+				if serves, servesChanged = self.servesNetworkStore(); serves {
+					next = nil
+				}
 			case <-next:
 				next = nil
 			}

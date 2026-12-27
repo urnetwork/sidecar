@@ -9,8 +9,8 @@
 //	               (§21.10) and pages; the network's search goes on until the review decides
 //
 // The suspension is read at every search admission as one of CARCH-M12-01's abuse flags (abuse_hold.go's
-// registerComputeAbuseFlag), on POST /v1/search/authorize alone, and answers search_off naming review, the network's
-// other compute untouched. A broker instance answers it from what it last read for SuspensionCacheMaxAge, and the
+// registerComputeAbuseFlag), on GET /v1/search/admission and POST /v1/search/authorize alone, and answers search_off
+// naming review, the network's other compute untouched. A broker instance answers it from what it last read for SuspensionCacheMaxAge, and the
 // instance that records a refusal answers it at once. An operator's review clears it: `sidecarctl compute resume
 // <network> --search --review <reference>` (QD-1374, CARCH's command, which reviews the records through
 // model.ComputeSearchFlagReview); until that lands, a suspended network stays suspended.
@@ -35,7 +35,7 @@ import (
 func init() {
 	registerComputeAbuseFlag(&ComputeAbuseFlag{
 		Name:   "search_suspension",
-		Routes: []string{ComputeRouteSearchAuthorize},
+		Routes: []string{ComputeRouteSearchAdmission, ComputeRouteSearchAuthorize},
 		Check:  computeSearchSuspensionCheck,
 	})
 }
@@ -43,10 +43,10 @@ func init() {
 // search_off's reasons: which switch is off, so the device can name the fix.
 const (
 	// The compute terms' web search clause is not accepted: an Owner or Admin accepts it (§21.9).
-	ComputeSearchOffReasonClause = "clause"
+	ComputeSearchOffReasonClause = sidecar.WebSearchOffReasonClause
 	// The compute block's search.enabled is false.
 	ComputeSearchOffReasonPolicy = "policy"
-	// The network has the tier Not private off, which every search provider is.
+	// The network has the privacy tier off that the signed policy gives the engine asked.
 	ComputeSearchOffReasonTier = "tier"
 	// No compute:search query rule names the caller.
 	ComputeSearchOffReasonQuery = "query"

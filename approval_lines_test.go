@@ -877,7 +877,7 @@ func TestApprovalMeanings(t *testing.T) {
 	said[ApprovalNoteDoesManageAgents] = true
 	// a request for one agent is acl_agent_request.go's test
 	said[ApprovalNoteDoesSeeAgent], said[ApprovalNoteDoesPromptAgent] = true, true
-	said[ApprovalAdmissionMeaning().Id] = true
+	said[ApprovalAdmissionMeaning().Id], said[ApprovalBrowserMeaning().Id] = true, true
 	// a recovery's are TestApprovalRecoveryMeanings'
 	for _, stopBy := range []string{SidecarStopByOwner, SidecarStopByAdmin} {
 		for i := range 4 {
@@ -1135,6 +1135,10 @@ func TestApprovalLinesSharing(t *testing.T) {
 	publish.ExpiresMillis = 0
 	if got := testApprovalLinesOf(t, buildTestAction(t, publish)); !slices.Contains(got, "until | word no_end") {
 		t.Errorf("a publish without an end:\n%s", strings.Join(got, "\n"))
+	}
+	publish.ExpiresMillis = AclGrantNoEnd(aclTestNow).UnixMilli()
+	if got := testApprovalLinesOf(t, buildTestAction(t, publish)); !slices.Contains(got, "until | word no_end") {
+		t.Errorf("a publish asked with no end:\n%s", strings.Join(got, "\n"))
 	}
 	if got := testApprovalLinesOf(t, buildTestAction(t, testBuildableActions()["egress_change"])); slices.ContainsFunc(got, func(line string) bool { return strings.HasPrefix(line, "until") }) {
 		t.Errorf("a change of exits:\n%s", strings.Join(got, "\n"))

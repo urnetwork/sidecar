@@ -168,6 +168,143 @@ func TestEnclaveDaemonAgentsRole(t *testing.T) {
 	}
 }
 
+// A guest that enrolls before a device has delivered its first wraps waits for them, at the settings and at the cards,
+// and ends with the missing key's own reason where none comes before the joining bound.
+func TestEnclaveDaemonWaitsForItsFirstWraps(t *testing.T) {
+	args := testEnclaveDaemonArgs(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	reads, takeovers := 0, 0
+	readSettings := args.Agents.ReadSettings
+	args.Agents.ReadSettings = func(ctx context.Context) (*EnclaveDaemonSponsorSettings, error) {
+		reads++
+		if reads < 3 {
+			return nil, fmt.Errorf("%w: no generation of the repo is held", ErrGkmUnavailable)
+		}
+		return readSettings(ctx)
+	}
+	args.Agents.TakeOverCards = func(context.Context) error {
+		takeovers++
+		if takeovers < 2 {
+			return fmt.Errorf("%w: no generation of the repo is held", ErrGkmUnavailable)
+		}
+		return nil
+	}
+	served := false
+	args.Support = testEnclaveDaemonSupport(func(code SupportLogCode, _ ...SupportLogField) {
+		if code == SupportLogCodeEnclaveDaemonServing {
+			served = true
+			cancel()
+		}
+	})
+	daemon, err := NewEnclaveDaemon(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Run(ctx); err != nil || !served || reads != 3 || takeovers != 2 {
+		t.Fatalf("a guest ahead of its wraps: served %t, %d settings reads, %d takeovers, %v", served, reads, takeovers, err)
+	}
+
+	late := testEnclaveDaemonArgs(t)
+	joining, end := context.WithCancel(t.Context())
+	defer end()
+	late.Agents.ReadSettings = func(context.Context) (*EnclaveDaemonSponsorSettings, error) {
+		end()
+		return nil, fmt.Errorf("%w: no generation of the repo is held", ErrGkmUnavailable)
+	}
+	late.Clock = testEnclaveDaemonClock{held: DefaultEnclaveDaemonSettings().ReadinessPollInterval}
+	if daemon, err = NewEnclaveDaemon(late); err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Run(joining); !errors.Is(err, context.Canceled) || !errors.Is(err, ErrGkmUnavailable) {
+		t.Fatalf("a guest whose wraps never came: %v", err)
+	}
+}
+
+// A guest started right after a stop joins while the config repo still waits for the generation past the last
+// incarnation's revocation. Its address claim is refused with nothing signed, and it claims again until a device has
+// rotated the key. Any other refusal ends the boot at once.
+func TestEnclaveDaemonJoinWaitsForACoveringConfigKey(t *testing.T) {
+	args := testEnclaveDaemonArgs(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	refused := func(reason error) error {
+		return fmt.Errorf("%w: %w: no current config key: %w", ErrSidecarEffectNotDone, ErrBridgeFileNoState, errors.Join(reason, ErrConfigSealGenerationMissing))
+	}
+	waits := []error{refused(ErrGkmWait), refused(ErrGkmAuthAhead), refused(ErrGkmKeyMissing)}
+	claims := 0
+	join := args.JoinNetwork
+	args.JoinNetwork = func(ctx context.Context) (netip.Addr, error) {
+		claims++
+		if claims <= len(waits) {
+			return netip.Addr{}, waits[claims-1]
+		}
+		return join(ctx)
+	}
+	served := false
+	args.Support = testEnclaveDaemonSupport(func(code SupportLogCode, _ ...SupportLogField) {
+		if code == SupportLogCodeEnclaveDaemonServing {
+			served = true
+			cancel()
+		}
+	})
+	daemon, err := NewEnclaveDaemon(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Run(ctx); err != nil || !served || claims != len(waits)+1 {
+		t.Fatalf("a guest ahead of the rotation: served %t after %d claims, %v", served, claims, err)
+	}
+
+	denied := testEnclaveDaemonArgs(t)
+	claims = 0
+	denied.JoinNetwork = func(context.Context) (netip.Addr, error) {
+		claims++
+		return netip.Addr{}, refused(ErrGkmNotWriter)
+	}
+	if daemon, err = NewEnclaveDaemon(denied); err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Run(t.Context()); !errors.Is(err, ErrGkmNotWriter) || claims != 1 {
+		t.Fatalf("a refused claim: %d claims, %v", claims, err)
+	}
+}
+
+// A key found missing between two agents' cards has the join try again, and the first agent's card then names this
+// incarnation already: its receipt is kept, so the held runs of both agents are there to reopen.
+func TestEnclaveDaemonKeepsCardReceiptsAcrossTries(t *testing.T) {
+	env := newTestAgentsEnclaveEnv(t)
+	world := env.world
+	if _, err := world.client(env.first).Register(world.ctx, &AgentRegisterArgs{Name: "tester", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	second := testConfigId("agents build1 incarnation 2")
+	world.addIncarnation(second, env.enclave)
+	world.revoke(env.first)
+	client := world.client(second)
+	world.nextWriteErrs = []error{nil, fmt.Errorf("%w: the commit got no answer", ErrGkmUnavailable)}
+	daemon, err := NewEnclaveDaemon(testEnclaveDaemonArgs(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards := &enclaveCardTakeover{}
+	tries := 0
+	var transfers map[AgentName]enclaveCardTransfer
+	if err := daemon.awaitKeys(t.Context(), func(ctx context.Context) (err error) {
+		tries++
+		transfers, err = cards.take(ctx, client)
+		return err
+	}); err != nil || tries != 2 {
+		t.Fatalf("the takeover after %d tries: %v", tries, err)
+	}
+	for _, name := range []AgentName{"builder", "tester"} {
+		transfer := transfers[name]
+		if transfer.previous.SidecarId != env.first || transfer.current.SidecarId != second || transfer.version == 0 {
+			t.Errorf("%s's receipt: %+v", name, transfer)
+		}
+	}
+}
+
 // TestEnclaveDaemonSelfRevokesOnStopping distinguishes a failed liveness read from an authenticated stop.
 func TestEnclaveDaemonSelfRevokesOnStopping(t *testing.T) {
 	testEnclaveDaemonStop(t, nil)
@@ -673,15 +810,6 @@ func TestEnclaveDaemonSignsNothingButItsOwn(t *testing.T) {
 	if daemon.Readiness() != (EnclaveReadiness{}) {
 		t.Fatal("the absent agents' role became ready")
 	}
-	daemon.MarkTaintedInput(EnclaveEgressExits)
-	if daemon.TaintedInput() {
-		t.Fatal("the flag was set outside egress none")
-	}
-	daemon.MarkTaintedInput(EnclaveEgressNone)
-	daemon.MarkTaintedInput(EnclaveEgressAuto)
-	if !daemon.TaintedInput() {
-		t.Fatal("a tainted input taken at egress none was forgotten")
-	}
 }
 
 // TestEnclaveDaemonReadsSponsorSettingsOnly holds both vault paths to ordinary sponsor devices.
@@ -811,12 +939,13 @@ func TestEnclaveDaemonIndexerRole(t *testing.T) {
 	args.StartIndexer = func(context.Context, netip.Addr) (*EnclaveDaemonIndexer, error) {
 		return &EnclaveDaemonIndexer{
 			Service: &EnclaveDaemonService{Done: done, Close: func() { close(done) }},
-			Health: func() (bool, bool) {
+			Health: func() EnclaveReadiness {
 				select {
 				case liveness <- time.Time{}:
 				default:
 				}
-				return true, false
+				// what an agents' enclave says is nothing of its
+				return EnclaveReadiness{MailReceiverUp: true, HarnessServing: true, CardsTakenOver: true}
 			},
 		}, nil
 	}
@@ -967,8 +1096,12 @@ func TestEnclaveEvidencePeerIsAConsentedMembersDevice(t *testing.T) {
 		if got := running.EnclaveEvidencePeer(peer.id); got != peer.want {
 			t.Errorf("%s: %v, want %v", peer.name, got, peer.want)
 		}
+		// of them all, the sponsor's own device alone reads what the enclave took in while it was offline (QD-1991)
+		if got, want := running.EnclaveSponsorPeer(peer.id), peer.id == net.sponsorDevice.sidecarId; got != want {
+			t.Errorf("%s: the sponsor's %v, want %v", peer.name, got, want)
+		}
 	}
-	if testComputeSidecar().EnclaveEvidencePeer(net.sponsorDevice.sidecarId) {
+	if idle := testComputeSidecar(); idle.EnclaveEvidencePeer(net.sponsorDevice.sidecarId) || idle.EnclaveSponsorPeer(net.sponsorDevice.sidecarId) {
 		t.Error("a Sidecar following no config took a peer")
 	}
 }

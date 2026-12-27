@@ -11,6 +11,16 @@
 //	          PublishRefreshInterval with the key unchanged, and at once for a hide or a withholding (a file whose
 //	          withheld reason the last write did not carry), each a versionless s/<sidecar_id> (ListenersFileWriter).
 //	          A write that fails is tried again PublishMinInterval after it began, with what the list holds then
+//	kept      while the repo keeps every version (ListenersKeptFiles: §19.11's format2 gate is closed), a write is for
+//	          good, so the writer reads what stands before each and writes nothing where that lists the same: no list is
+//	          written again by the clock or by a restart, and one the store lost or never had, as after a move to
+//	          another, is there again within PublishRefreshInterval. After PublishKeptDayCount changed lists in 24 hours
+//	          the next waits PublishKeptInterval; a hide or a withholding still goes out at once. That holds the device
+//	          that changes all day under 5 MB a month (listeners_kept_test.go)
+//	wait      a due write that could not land for what this device itself knows to be missing (listenersFileWaiter: a
+//	          verified state in its first seconds, the network's repo before its filer has filed it, a right, what
+//	          format the store takes) is not begun: each pass looks again, PublishDelay later at the latest, and
+//	          the first that finds nothing missing writes it
 //	hook      the set in force is the last written file's listed set less every port the newest build no longer lists:
 //	          a removal (a socket closed, a second socket sharing its port, a hide, a withholding) reaches the sink at
 //	          once, on the wake that built it, before any write, and an addition only once the write that lists it has
@@ -26,14 +36,16 @@
 //
 // Rebuild asks for a build from any goroutine and returns at once; Rebuilt waits for one asked later than a call. A
 // write runs on a goroutine of its own, so the hook's removals never wait for one. Nothing a dump holds reaches a log
-// but counts (I-13). Safe for concurrent use.
+// but counts, and of a write's error its kind alone (listenersWriteErrorKind; I-13). Safe for concurrent use.
 
 package sidecar
 
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"sync"
 	"time"
@@ -49,6 +61,23 @@ type ListenersFileWriter interface {
 	// device is its filer and none stands. An error means nothing landed, as far as the publisher counts, and it tries
 	// again on its schedule.
 	WriteListenersFile(ctx context.Context, data []byte) error
+}
+
+// A ListenersFileWriter whose repo may keep every version of the file. One that is not this keeps the newest alone.
+type ListenersKeptFiles interface {
+	ListenersFileWriter
+	// Whether a write made now adds a version that stays.
+	KeepsVersions() bool
+}
+
+// The time PublishKeptDayCount counts writes over.
+const listenersKeptDay = 24 * time.Hour
+
+// A ListenersFileWriter that can tell beforehand that a write could not land. Optional beside it.
+type listenersFileWaiter interface {
+	// What this device knows to be missing for a write to land, nil for nothing: from what it holds, with no request.
+	// The publisher asks it on its loop.
+	FileWaits() error
 }
 
 // One build of the list as the gate leaves it.
@@ -169,14 +198,19 @@ type listenersPublisher struct {
 	failedHookCount  uint64
 
 	// the loop's own state, read and written on its goroutine alone
-	written       *listenersPublication
-	writtenAt     time.Time
+	written   *listenersPublication
+	writtenAt time.Time
+	// when each write of a changed list that landed in the last listenersKeptDay began, oldest first
+	landedTimes   []time.Time
 	writing       bool
 	writeEnded    chan struct{}
 	lastAttemptAt time.Time
 	lastChangeAt  time.Time
 	failed        bool
 	urgent        bool
+	// while a due write waits (listenersFileWaiter): when to look again at the latest, and the kind last said to the log
+	waitLookAt time.Time
+	waitKind   string
 	// the last observed gate reason, held across builds with unavailable inputs
 	reportedWithheld protocol.ListenersWithheld
 	// the last set's generation the sink took
@@ -355,9 +389,13 @@ func (self *listenersPublisher) pass() {
 	if resend {
 		self.resendOwed = true
 	}
+	now := self.args.clock.Now()
 	if result != nil {
 		self.writing = false
 		if result.err == nil {
+			if self.written == nil || self.written.key != result.publication.key {
+				self.landedTimes = append(self.landedTimes, result.at)
+			}
 			self.written, self.writtenAt, self.failed = result.publication, result.at, false
 			func() {
 				self.stateLock.Lock()
@@ -372,10 +410,12 @@ func (self *listenersPublisher) pass() {
 				defer self.stateLock.Unlock()
 				self.failedWriteCount += 1
 			}()
-			self.args.log.Warningf("[listeners] a write of this device's list failed; it is tried again on the schedule")
+			if !self.waits(now) {
+				self.args.log.Warningf("[listeners] a write of this device's list failed (%s); it is tried again on the schedule",
+					listenersWriteErrorKind(result.err))
+			}
 		}
 	}
-	now := self.args.clock.Now()
 	current := self.Current()
 	if current != nil && !current.changesAt.IsZero() && !now.Before(current.changesAt) {
 		rebuild = true
@@ -385,10 +425,86 @@ func (self *listenersPublisher) pass() {
 	}
 	self.applyHook(now)
 	if !self.writing {
-		if due := self.dueAt(now); !due.IsZero() && !now.Before(due) {
+		if due := self.dueAt(now); !due.IsZero() && !now.Before(due) && !self.waits(now) {
 			self.startWrite(now)
 		}
 	}
+}
+
+// Whether a write now adds a version that stays (the file's kept row).
+func (self *listenersPublisher) keepsVersions() bool {
+	files, ok := self.args.writer.(ListenersKeptFiles)
+	return ok && files.KeepsVersions()
+}
+
+// Until when a changed list waits at now because the last day's writes are for good (the file's kept row); zero for no
+// wait.
+func (self *listenersPublisher) keptUntil(now time.Time) time.Time {
+	settings := self.args.settings
+	since := now.Add(-listenersKeptDay)
+	self.landedTimes = slices.DeleteFunc(self.landedTimes, func(at time.Time) bool { return !since.Before(at) })
+	landedCount := len(self.landedTimes)
+	if landedCount < settings.PublishKeptDayCount || !self.keepsVersions() {
+		return time.Time{}
+	}
+	return self.landedTimes[landedCount-1].Add(settings.PublishKeptInterval)
+}
+
+// Whether a write could not land yet for what the writer knows to be missing (the file's wait row). Said once for each
+// kind, as information: nothing failed.
+func (self *listenersPublisher) waits(now time.Time) bool {
+	waiter, ok := self.args.writer.(listenersFileWaiter)
+	if !ok {
+		return false
+	}
+	err := waiter.FileWaits()
+	if err == nil {
+		self.waitLookAt, self.waitKind = time.Time{}, ""
+		return false
+	}
+	self.waitLookAt = now.Add(self.args.settings.PublishDelay)
+	if kind := listenersWriteErrorKind(err); kind != self.waitKind {
+		self.waitKind = kind
+		self.args.log.Infof("[listeners] this device's list waits to be written (%s)", kind)
+	}
+	return true
+}
+
+// The kind of what kept a write from landing, all a log says of it: the error itself may name a repo, a path or a
+// device (I-13).
+func listenersWriteErrorKind(err error) string {
+	if refusal, ok := EvsErrorOf(err); ok {
+		return fmt.Sprintf("evs refused it, %d %s", refusal.Status, refusal.Code)
+	}
+	if refusal, ok := GkmErrorOf(err); ok {
+		return fmt.Sprintf("gkm refused it, %d", refusal.Status)
+	}
+	var netError net.Error
+	switch {
+	case errors.Is(err, ErrListenersNoState), errors.Is(err, ErrEvsNoConfig):
+		return "no verified state of the network yet"
+	case errors.Is(err, ErrListenersRepoNoState):
+		return "no listeners repo of the network stands"
+	case errors.Is(err, ErrListenersRepoNoRight):
+		return "no right to write it"
+	case errors.Is(err, ErrEvsFormatUnsupported):
+		return "the store has not said yet which files it takes"
+	case errors.Is(err, ErrListenersRepoUnwired):
+		return "nothing files the listeners repo here"
+	case errors.Is(err, ErrConfigRefused):
+		return "the network's log refused the listeners repo"
+	case errors.Is(err, ErrGkmKeyMissing), errors.Is(err, ErrListenersRepoNoKey), errors.Is(err, ErrEvsRepoKeying):
+		return "no key of the listeners repo yet"
+	case errors.Is(err, ErrEvsHolderOffline), errors.Is(err, ErrStorageStoreUnreachable):
+		return "the store is out of reach"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "no answer in time"
+	case errors.Is(err, context.Canceled):
+		return "cut short"
+	case errors.Is(err, ErrGkmNoAnswer), errors.As(err, &netError):
+		return "no answer"
+	}
+	return "another error"
 }
 
 // Takes a build as the newest: the debounce's change time where its key moved, and urgent where it follows a hide or
@@ -469,7 +585,7 @@ func (self *listenersPublisher) dueAt(now time.Time) time.Time {
 	if !self.lastAttemptAt.IsZero() {
 		due = listenersLater(due, self.lastAttemptAt.Add(settings.PublishMinInterval))
 	}
-	return due
+	return listenersLater(due, self.keptUntil(now))
 }
 
 // The later of two times.
@@ -490,7 +606,9 @@ func (self *listenersPublisher) nextWakeAt() time.Time {
 		}
 	}
 	if !self.writing {
-		take(self.dueAt(now))
+		if due := self.dueAt(now); !due.IsZero() {
+			take(listenersLater(due, self.waitLookAt))
+		}
 	}
 	if current := self.Current(); current != nil {
 		take(current.changesAt)
@@ -600,7 +718,10 @@ func (self *listenersPublisher) applyHook(now time.Time) {
 				defer self.stateLock.Unlock()
 				self.failedHookCount += 1
 			}()
-			self.args.log.Warningf("[listeners] the hook did not take the listed set; it is tried again")
+			if self.hookRetryAt.IsZero() {
+				// once until it takes one: a phone with no VPN component refuses each retry for as long as its app runs
+				self.args.log.Warningf("[listeners] the hook did not take the listed set; it is tried again")
+			}
 			self.hookRetryAt = now.Add(self.args.settings.HookRetryInterval)
 			return
 		}
@@ -654,16 +775,47 @@ func listenersListedSetEqual(a *ListenersListedSet, b *ListenersListedSet) bool 
 
 // ListenersFileWriter over a Sidecar's evs client and standing config: the network's listeners repo from the state,
 // filed first through FileListenersRepo where this device is its filer and none stands, and resumed through it where
-// this device filed it and no write has landed in it here yet, so a creation a kill cut short is placed and activated
+// this device filed it and has not seen it active here yet, so a creation a kill cut short is placed and activated
 // before a write needs it; then s/<sidecar_id> written versionless, as format 2's gate admits (§11.7), and outside it as
-// the path's own versioning, where every version is kept, as the approval notices are written. A repo deleted, or none
-// yet on a device that is no filer, is an error the schedule tries again. Safe for concurrent use.
+// the path's own versioning, where every version is kept, as the approval notices are written. There each write reads
+// what stands first, and writes nothing where it lists the same. A repo deleted, or none yet on a device that is no
+// filer, is an error the schedule tries again. What of this the device knows with no request FileWaits says beforehand.
+// Safe for concurrent use.
 type listenersSidecarFiles struct {
-	sidecar *Sidecar
+	sidecar  *Sidecar
+	settings *ListenersSettings
 
 	stateLock sync.Mutex
-	// the repos a write of this device's file landed in: active, so nothing of their creation is resumed again
-	landed map[Id]bool
+	// the repos whose creation this device ended here, or a write of its file landed in: active, so nothing of their
+	// creation is resumed again
+	active map[Id]bool
+}
+
+// See listenersFileWaiter. A store whose format 2 is closed takes the list too, with every version kept
+// (writeListenersFile), so only one whose gate this device does not know yet is waited for.
+func (self *listenersSidecarFiles) FileWaits() error {
+	client := self.sidecar.EvsClient()
+	state, sidecarId, ok := listenersSidecarState(self.sidecar)
+	if client == nil || !ok {
+		return ErrListenersNoState
+	}
+	repoId, creates, err := self.standing(state, sidecarId)
+	if err != nil {
+		return err
+	}
+	if !creates && !listenersRepoWriter(state, repoId, sidecarId, client.clock.Now()) {
+		return ErrListenersRepoNoRight
+	}
+	if _, known := client.Format2Gate(); !known {
+		return fmt.Errorf("%w: this device does not know yet how its store takes the list", ErrEvsFormatUnsupported)
+	}
+	return nil
+}
+
+// See ListenersKeptFiles. Before the client runs nothing says that the gate is open, so a version counts as kept.
+func (self *listenersSidecarFiles) KeepsVersions() bool {
+	client := self.sidecar.EvsClient()
+	return client == nil || !client.Format2Admitted()
 }
 
 // See ListenersFileWriter.
@@ -677,53 +829,101 @@ func (self *listenersSidecarFiles) WriteListenersFile(ctx context.Context, data 
 	if err != nil {
 		return err
 	}
-	versioning := EvsVersioningKeepSetting
-	if client.Format2Admitted() {
-		versioning = EvsVersioningOff
-	}
-	_, err = client.Repo(repoId).WritePaths(ctx, &EvsWritePathsArgs{
-		Writes: []*EvsPathWrite{{
-			Path:    ListenersFilePath(sidecarId),
-			Content: bytes.NewReader(data),
-			Options: &EvsWriteOptions{Versioning: versioning},
-		}},
-	})
-	if err != nil {
+	if err := writeListenersFile(ctx, client.Repo(repoId), sidecarId, data, self.settings); err != nil {
 		return err
 	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if self.landed == nil {
-			self.landed = map[Id]bool{}
-		}
-		self.landed[repoId] = true
-	}()
+	self.noteActive(repoId)
 	return nil
 }
 
-// The network's listeners repo, filed where this device files it and none stands, and resumed where this device filed
-// it and no write landed in it here yet.
+// Writes data as sidecarId's file in the network's listeners repo, under the versioning its gate gives
+// (EvsListenersVersioning). Where that keeps every version, nothing is written over a file that lists the same, and a
+// version is written whole: a file this small rides in its own version with its chain, so a diff would add to each
+// version and save nothing.
+func writeListenersFile(ctx context.Context, repo *EvsRepo, sidecarId Id, data []byte, settings *ListenersSettings) error {
+	kept := !repo.client.Format2Admitted()
+	versioning := EvsVersioningOff
+	if kept {
+		if listenersFileStands(ctx, repo, sidecarId, data, settings) {
+			return nil
+		}
+		versioning = EvsVersioningKeepSetting
+	}
+	_, err := repo.WritePaths(ctx, &EvsWritePathsArgs{
+		Writes: []*EvsPathWrite{{
+			Path:            ListenersFilePath(sidecarId),
+			Content:         bytes.NewReader(data),
+			ForceCheckpoint: kept,
+			Options:         &EvsWriteOptions{Versioning: versioning},
+		}},
+	})
+	return err
+}
+
+// Whether the file that stands at sidecarId's path lists what data lists, updated aside; false where none stands or it
+// does not read, so data is written.
+func listenersFileStands(ctx context.Context, repo *EvsRepo, sidecarId Id, data []byte, settings *ListenersSettings) bool {
+	held := &listenersCappedBuffer{max: settings.FileMaxByteCount}
+	_, err := repo.ReadHead(ctx, &EvsReadArgs{
+		RefName: EvsMainRefName, Path: ListenersFilePath(sidecarId), Fresh: true, MaxByteCount: int64(settings.FileMaxByteCount),
+	}, held)
+	if err != nil || held.refused {
+		return false
+	}
+	standing, err := ParseListenersFile(held.Bytes(), sidecarId, settings)
+	if err != nil {
+		return false
+	}
+	next, err := ParseListenersFile(data, sidecarId, settings)
+	if err != nil {
+		return false
+	}
+	standing.Updated, next.Updated = 0, 0
+	return proto.Equal(standing, next)
+}
+
+// Notes that the repo is active, so nothing of its creation is resumed again.
+func (self *listenersSidecarFiles) noteActive(repoId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.active == nil {
+		self.active = map[Id]bool{}
+	}
+	self.active[repoId] = true
+}
+
+// The network's listeners repo at the state, and whether its creation is this device's to do first: to file it where
+// none stands, its id zero, or to resume the one it filed and has not seen active here. An error where it is deleted,
+// or where none stands that this device files.
+func (self *listenersSidecarFiles) standing(state *ConfigState, sidecarId Id) (repoId Id, creates bool, err error) {
+	repo := state.ListenersRepo()
+	if repo == nil {
+		if !ListenersRepoDue(state, sidecarId) {
+			return Id{}, false, fmt.Errorf("%w: none stands yet, and this device does not file it", ErrListenersRepoNoState)
+		}
+		return Id{}, true, nil
+	}
+	deletion := repo.GetDeletion()
+	if deletion != nil && deletion.GetDeletedAt() != 0 && deletion.GetRestoredAt() == 0 {
+		return Id{}, false, fmt.Errorf("%w: the network's listeners repo is deleted", ErrListenersRepoNoState)
+	}
+	repoId, err = IdFromBytes(repo.GetRepoId())
+	if err != nil {
+		return Id{}, false, fmt.Errorf("%w: a listeners repo row of %d bytes: %w", ErrListenersRepoNoState, len(repo.GetRepoId()), err)
+	}
+	active := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.active[repoId]
+	}()
+	return repoId, !active && listenersRepoCreatedBy(repo, sidecarId), nil
+}
+
+// The network's listeners repo, its creation done first where it is this device's (standing).
 func (self *listenersSidecarFiles) repo(ctx context.Context, client *EvsClient, state *ConfigState, sidecarId Id) (Id, error) {
-	if repo := state.ListenersRepo(); repo != nil {
-		deletion := repo.GetDeletion()
-		if deletion != nil && deletion.GetDeletedAt() != 0 && deletion.GetRestoredAt() == 0 {
-			return Id{}, fmt.Errorf("%w: the network's listeners repo is deleted", ErrListenersRepoNoState)
-		}
-		repoId, err := IdFromBytes(repo.GetRepoId())
-		if err != nil {
-			return Id{}, fmt.Errorf("%w: a listeners repo row of %d bytes: %w", ErrListenersRepoNoState, len(repo.GetRepoId()), err)
-		}
-		landed := func() bool {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			return self.landed[repoId]
-		}()
-		if landed || !listenersRepoCreatedBy(repo, sidecarId) {
-			return repoId, nil
-		}
-	} else if !ListenersRepoDue(state, sidecarId) {
-		return Id{}, fmt.Errorf("%w: none stands yet, and this device does not file it", ErrListenersRepoNoState)
+	repoId, creates, err := self.standing(state, sidecarId)
+	if err != nil || !creates {
+		return repoId, err
 	}
 	authority, ok := self.sidecar.authority().(*ConfigAuthority)
 	if !ok || client.args.FileStatement == nil {
@@ -740,5 +940,6 @@ func (self *listenersSidecarFiles) repo(ctx context.Context, client *EvsClient, 
 		// refused, or filed with its placement or activation cut short, which the next write resumes
 		return Id{}, err
 	}
+	self.noteActive(result.RepoId)
 	return result.RepoId, nil
 }

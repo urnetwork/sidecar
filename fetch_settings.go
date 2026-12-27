@@ -33,6 +33,10 @@ type FetchSettings struct {
 	// How long a session waits for its window to open and name the exit it leaves by: the window client minted, an exit
 	// found and its contract made. 20 s, §22.4's whole fetch. Positive.
 	EgressWindowOpenTimeout time.Duration
+	// How long an exit that opened where no other did is taken at once by a session that avoids it, which would else wait
+	// EgressWindowOpenTimeout for another every time, as each web search on a network with one exit did. 10 min. Not
+	// negative; zero looks for another each time.
+	EgressOnlyExitKeepTimeout time.Duration
 	// How long one lookup through a window's DoH may take, both families together. 10 s. Positive.
 	EgressResolveTimeout time.Duration
 	// How long one pinned dial through a window may take, every checked address raced. 10 s. Positive.
@@ -187,6 +191,7 @@ func defaultEgressModelWindowMaxCount() int {
 func DefaultFetchSettings() *FetchSettings {
 	return &FetchSettings{
 		EgressWindowOpenTimeout:      20 * time.Second,
+		EgressOnlyExitKeepTimeout:    10 * time.Minute,
 		EgressResolveTimeout:         10 * time.Second,
 		EgressDialTimeout:            10 * time.Second,
 		EgressSendTimeout:            5 * time.Second,
@@ -260,6 +265,9 @@ func (self *FetchSettings) validateEgress() error {
 	if self.EgressWindowOpenTimeout <= 0 || self.EgressResolveTimeout <= 0 || self.EgressDialTimeout <= 0 ||
 		self.EgressSendTimeout <= 0 || self.EgressExitAddressesTimeout <= 0 {
 		return errors.New("fetch settings: an egress timeout that is not positive")
+	}
+	if self.EgressOnlyExitKeepTimeout < 0 {
+		return errors.New("fetch settings: an only exit kept for a negative time")
 	}
 	if !self.EgressExitAddressesWire.Valid() {
 		return errors.New("fetch settings: no limits for an exit's own addresses")

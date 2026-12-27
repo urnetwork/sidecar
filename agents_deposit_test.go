@@ -12,6 +12,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"slices"
 	"testing"
@@ -159,7 +160,7 @@ func newTestAgentsManualWatch(t *testing.T, client *AgentsClient, args *AgentWat
 	t.Cleanup(cancel)
 	watch := &AgentInboxWatch{client: client, args: args, taken: &agentsStoreTaken{client: client}, limiter: NewAgentWakeLimiter(client.settings),
 		ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1), done: make(chan struct{}), settings: client.settings, clock: client.clock,
-		subscriptions: map[Id]*EvsSubscription{}}
+		subscriptions: map[Id]*EvsSubscription{}, cards: newAgentCardsKept(client)}
 	return watch
 }
 
@@ -449,6 +450,98 @@ func TestDepositForgedFromRefused(t *testing.T) {
 	}
 	if result.Ingested != 0 || result.Refused != 1 || world.alarmsOf(SidecarRecordAlarmBadEntry) != 1 {
 		t.Fatalf("the forged person's deposit: %+v, %d bad_entry", result, world.alarmsOf(SidecarRecordAlarmBadEntry))
+	}
+}
+
+// A gkm that does not answer says nothing of a deposit, whose sender and recipient the label key confirms: it stands,
+// unrefused and with no alarm about its sender, and the next pass with the key writes it. Nor does it say of an address
+// that it names another repo, and a reply waits where it may belong to who asked for the work.
+func TestDepositStandsWhileTheLabelKeyIsUnread(t *testing.T) {
+	env := newTestAgentsCrossEnv(t)
+	world := env.world
+	sent, err := env.a.Send(world.ctx, &AgentSendArgs{From: "alice", ToAddress: env.bobAddress(), Body: "look at the diff"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	errGkm := errors.New("gkm did not answer")
+	labelKey := env.b.args.LabelKey
+	env.b.args.LabelKey = func(ctx context.Context) (*AgentRepoLabelKey, error) { return nil, errGkm }
+	ingest := &AgentIngestArgs{Agents: []AgentName{"bob"}}
+	if result, err := env.b.IngestDeposits(world.ctx, ingest); !errors.Is(err, errGkm) || result.Refused != 0 || result.Ingested != 0 {
+		t.Fatalf("the ingest without the label key: %+v, %v", result, err)
+	}
+	if standing := world.standingDeposits(env.bob.InboxRepoId); standing != 1 || world.alarmCount() != 0 {
+		t.Fatalf("%d deposits stand, %d alarms", standing, world.alarmCount())
+	}
+	toAlice := &AgentAddress{MemberId: world.member, Name: "alice", RepoId: env.alice.InboxRepoId}
+	if _, err := env.b.Send(world.ctx, &AgentSendArgs{From: "bob", ToAddress: toAlice, Body: "which one"}); !errors.Is(err, errGkm) ||
+		errors.Is(err, ErrAgentAddressUnverified) {
+		t.Fatalf("a send whose address was not checked: %v", err)
+	}
+	env.b.args.LabelKey = labelKey
+	if result, err := env.b.IngestDeposits(world.ctx, ingest); err != nil || result.Ingested != 1 || result.Refused != 0 {
+		t.Fatalf("the ingest with the label key: %+v, %v", result, err)
+	}
+	if read := env.only(t, env.b, env.bob.InboxRepoId, sent.Message.Thread, 1); !read.Trust.FromVerified || world.alarmCount() != 0 {
+		t.Fatalf("the message bob reads: %+v, %d alarms", read.Trust, world.alarmCount())
+	}
+	if _, err := env.b.Send(world.ctx, &AgentSendArgs{From: "bob", ToAddress: toAlice, Body: "which one"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// evs refuses the ingest's write over a directory another writer began at the same moment. No message holds the id then:
+// the deposit stands, unrefused and with no alarm, and the next pass writes it, where giving it up would lose another
+// member's message for good.
+func TestDepositRefusedOverADirectoryStandsForTheNextPass(t *testing.T) {
+	env := newTestAgentsCrossEnv(t)
+	world := env.world
+	sent, err := env.a.Send(world.ctx, &AgentSendArgs{From: "alice", ToAddress: env.bobAddress(), Body: "look at the diff"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.refuseOverDirectory(1)
+	ingest := &AgentIngestArgs{Agents: []AgentName{"bob"}}
+	if result, err := env.b.IngestDeposits(world.ctx, ingest); !errors.Is(err, errTestAgentsDirectory) || result.Refused != 0 || result.Ingested != 0 {
+		t.Fatalf("the ingest evs refused over a directory: %+v, %v", result, err)
+	}
+	if standing := world.standingDeposits(env.bob.InboxRepoId); standing != 1 || world.alarmCount() != 0 {
+		t.Fatalf("%d deposits stand, %d alarms", standing, world.alarmCount())
+	}
+	if result, err := env.b.IngestDeposits(world.ctx, ingest); err != nil || result.Ingested != 1 || result.Refused != 0 {
+		t.Fatalf("the next pass: %+v, %v", result, err)
+	}
+	if read := env.only(t, env.b, env.bob.InboxRepoId, sent.Message.Thread, 1); read.Message.Body != "look at the diff" {
+		t.Fatalf("bob reads %q", read.Message.Body)
+	}
+}
+
+// A reply to a message that names who asked for its work goes there. Where the label key that confirms that address is not
+// read, nothing goes out, and least of all to the sender in its place.
+func TestReplyWaitsForAReplyToNotChecked(t *testing.T) {
+	env := newTestAgentsCrossEnv(t)
+	world := env.world
+	place, err := env.b.placeWithRepo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	asker := &AgentAddress{MemberId: world.member, Name: "alice", RepoId: env.alice.InboxRepoId}
+	message := &AgentMessage{Seq: 1, Kind: AgentMessageKindMessage, ReplyTo: asker}
+	thread := &AgentThreadRead{Messages: []*AgentMessageRead{{Message: message, Trust: &AgentMessageTrust{Class: AgentMessageTrustUntrusted,
+		FromVerified: true, Sender: AgentMessageSender{MemberId: world.member, SidecarId: world.laptop, Name: "helper",
+			RepoId: testConfigId("agents helper repo")}}}}}
+	if place.memberId == world.member {
+		t.Fatal("alice is of another member than the reader")
+	}
+	errGkm := errors.New("gkm did not answer")
+	labelKey := env.b.args.LabelKey
+	env.b.args.LabelKey = func(ctx context.Context) (*AgentRepoLabelKey, error) { return nil, errGkm }
+	if target, err := agentsReplyRecipient(world.ctx, env.b, "bob", false, thread, false); !errors.Is(err, errGkm) || target != nil {
+		t.Fatalf("the reply without the label key: %+v, %v", target, err)
+	}
+	env.b.args.LabelKey = labelKey
+	if target, err := agentsReplyRecipient(world.ctx, env.b, "bob", false, thread, false); err != nil || *target.Address != *asker {
+		t.Fatalf("the reply goes to %+v, %v", target, err)
 	}
 }
 

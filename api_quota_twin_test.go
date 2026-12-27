@@ -52,6 +52,8 @@ func TestQuotaTwinEncodesAsOperatorCoresDoes(t *testing.T) {
 		`Move *QuotaStorageMove json:"move,omitempty"`,
 		`BilledOutsideEeaUk bool json:"billed_outside_eea_uk,omitempty"`,
 		`StorageMoveOpen bool json:"storage_move_open,omitempty"`,
+		`StorageHomeOpen bool json:"storage_home_open,omitempty"`,
+		`PlanEnd *QuotaPlanEnd json:"plan_end,omitempty"`,
 		`DevicesConnected *int64 json:"devices_connected,omitempty"`,
 		`FirstDaysEndTime *time.Time json:"first_days_end_time,omitempty"`,
 	}
@@ -66,6 +68,16 @@ func TestQuotaTwinEncodesAsOperatorCoresDoes(t *testing.T) {
 	}
 	if fields := quotaTwinFields(reflect.TypeFor[QuotaStorageMove]()); !slices.Equal(fields, moveFields) {
 		t.Errorf("QuotaStorageMove's fields are %q, want %q", fields, moveFields)
+	}
+	planEndFields := []string{
+		`State string json:"state"`,
+		`EndTime time.Time json:"end_time"`,
+		`DeleteTime *time.Time json:"delete_time,omitempty"`,
+		`Chosen bool json:"chosen"`,
+		`ByteCount int64 json:"byte_count,omitempty"`,
+	}
+	if fields := quotaTwinFields(reflect.TypeFor[QuotaPlanEnd]()); !slices.Equal(fields, planEndFields) {
+		t.Errorf("QuotaPlanEnd's fields are %q, want %q", fields, planEndFields)
 	}
 
 	refusal := QuotaRefusal{LimitKey: "evs_stored_bytes", Limit: 1 << 40, Used: 1<<40 + 1, RetryAfterMs: 60000, Upgrade: true}

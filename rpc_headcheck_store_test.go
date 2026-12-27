@@ -14,6 +14,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -689,7 +691,6 @@ func TestADeviceAloneSealsOnAfterARestart(t *testing.T) {
 				projection: &sidecarConfigFollowerProjection{source: storeRef},
 			})
 			witness := newPageWitness(ctx, running, newPageWitnessSources(running), DefaultPageWitnessSettings())
-			witness.localOnly = true
 			// what the witness asks once the generation's transport stands, which none does here
 			stops, err := witness.stopState(&SidecarEnv{Identity: identity}, storeRef)
 			if err != nil {
@@ -821,16 +822,339 @@ func TestHeadCheckStoreStopsFollowTheSelectedGenesis(t *testing.T) {
 	if err := first.SealAllowed(groupId); !errors.Is(err, ErrHeadStop) {
 		t.Fatalf("the first store's persisted fork was lost: %v", err)
 	}
-	// The same native component must leave existing hosted behavior in place after a return to hosted storage.
-	witness.localOnly = true
+	// Hosted is a store of its own too, with its own persisted stops.
 	tracker.stateLock.Lock()
 	tracker.inUse = StorageStoreRef{Mode: StorageModeHosted}
 	tracker.stateLock.Unlock()
-	if _, err := witness.stopState(env, witness.sources.storeRef()); !errors.Is(err, errPageWitnessNoReplica) {
-		t.Fatalf("the native witness attached to hosted storage: %v", err)
+	hosted, err := witness.stopState(env, witness.sources.storeRef())
+	if err != nil || hosted == first {
+		t.Fatalf("hosted storage did not start its own state: %v", err)
 	}
-	if err := witness.SealAllowed(groupId); err != nil {
-		t.Fatalf("the native store's stop reached hosted storage: %v", err)
+	if err := hosted.SealAllowed(groupId); err != nil {
+		t.Fatalf("the local store's fork stopped hosted storage: %v", err)
+	}
+	hosted.ReportFork(HeadFork{Kind: HeadForkGen, GroupId: groupId})
+	setStore(2)
+	if second, err = witness.stopState(env, witness.sources.storeRef()); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.SealAllowed(groupId); err != nil {
+		t.Fatalf("hosted storage's fork stopped a local store: %v", err)
+	}
+}
+
+// A native device whose store is hosted keeps §6.4's stops with no dispatcher up, as while it is offline: it seals until
+// its witness bound, a fork stops at once and over a restart, and a state that does not open stops too. A page, which
+// writes only online, seals nothing meanwhile.
+func TestHeadCheckStopsAHostedStoresSealsOffline(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	clock := newTestArmedClock()
+	settings := DefaultSidecarSettings()
+	settings.Log, settings.Clock = NewNoopLogger(), clock
+	identity := &SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}
+	start := func(native bool) (*Sidecar, *pageWitness) {
+		running := newSidecarBase(&testSidecarHost{}, settings)
+		running.instance = instance
+		running.setIdentity(nil, identity)
+		witness := newPageWitness(t.Context(), running, newPageWitnessSources(running), DefaultPageWitnessSettings())
+		t.Cleanup(witness.close)
+		witness.native = native
+		witness.installSealingGuard()
+		return running, witness
+	}
+	forked, unaffected := NewId(), NewId()
+	page, pageHeadCheck := start(false)
+	if err := page.headSealAllowed(unaffected); !errors.Is(err, errPageWitnessNoReplica) {
+		t.Fatalf("a page with no dispatcher: %v", err)
+	}
+	pageHeadCheck.close()
+
+	device, witness := start(true)
+	if err := device.headSealAllowed(forked); err != nil {
+		t.Fatalf("a new device offline: %v", err)
+	}
+	device.reportHeadFork(HeadFork{Kind: HeadForkGen, GroupId: forked})
+	if err := device.headSealAllowed(forked); !errors.Is(err, ErrHeadStop) {
+		t.Fatalf("a fork found offline did not stop its group: %v", err)
+	}
+	witness.close()
+
+	// the bound counts from this state's first start, over the restart
+	clock.advance((WitnessBoundMinHours - 1) * time.Hour)
+	device, witness = start(true)
+	if err := device.headSealAllowed(forked); !errors.Is(err, ErrHeadStop) {
+		t.Fatalf("the fork did not survive the restart: %v", err)
+	}
+	if err := device.headSealAllowed(unaffected); err != nil {
+		t.Fatalf("an unaffected group before the bound: %v", err)
+	}
+	clock.advance(time.Hour)
+	stopped := &HeadStopError{}
+	if err := device.headSealAllowed(unaffected); !errors.As(err, &stopped) || stopped.Cause != HeadStopUnwitnessed {
+		t.Fatalf("a shared group at the bound: %v", err)
+	}
+	witness.close()
+
+	store, err := instance.Store(&identity.NetworkId).Directory(headCheckStopDirectory(StorageStoreRef{}), sidecarAuthlogClass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := store.Create(headStopFileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.Write([]byte("{")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	device, _ = start(true)
+	if err := device.headSealAllowed(unaffected); !errors.Is(err, errHeadStopDocument) {
+		t.Fatalf("a state that does not open: %v", err)
+	}
+}
+
+// A native device joins HeadCheck on the hosted store in each client generation, and keeps its stops between them.
+func TestHeadCheckJoinsANativeDeviceOnTheHostedStore(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	settings := DefaultSidecarSettings()
+	settings.Log = NewNoopLogger()
+	running := newSidecarBase(&testSidecarHost{}, settings)
+	running.instance = instance
+	identity := &SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}
+	running.setIdentity(nil, identity)
+	running.leg = &sidecarConnectLeg{sidecar: running}
+	follower := &SidecarConfigFollower{
+		ctx:    t.Context(),
+		cancel: func() {},
+		args: &SidecarConfigFollowerArgs{
+			HeadCheckClients: func() (*GkmGroupClient, *EvsClient) { return nil, nil },
+		},
+		state: NewMonitorValue(SidecarConfigFollowerWaiting),
+	}
+	remove, err := running.attachConfigFollower(follower)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	witness, ok := running.headCheckStops().(*pageWitness)
+	if !ok || !witness.native {
+		t.Fatal("a native host has no witness of its own")
+	}
+	world := newTestHeadCheckWorldOf(t, 10)
+	peerIdentity := newTestRpcIdentity()
+	world.pair.authority.admit(peerIdentity.sidecarId, peerIdentity.identitySeed, nil)
+	forked := NewId()
+	for generation := range 2 {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		dispatcher := world.pair.add(peerIdentity, nil)
+		if err := witness.attach(&SidecarEnv{Ctx: ctx, Identity: identity, Subprotocol: dispatcher.subprotocol, SidecarApi: &SidecarApi{}}); err != nil {
+			t.Fatal(err)
+		}
+		awaitTestPage(t, "the hosted store's witness joined", witness.joinedCount, func(count int) bool { return count == 1 })
+		if dispatcher.subprotocol.headCheck.Load() == nil {
+			t.Fatal("the dispatcher answers no HeadCheck")
+		}
+		if generation == 0 {
+			witness.ReportFork(HeadFork{Kind: HeadForkGen, GroupId: forked})
+		}
+		if err := running.headSealAllowed(forked); !errors.Is(err, ErrHeadStop) {
+			t.Fatalf("generation %d: the fork did not stop its group: %v", generation, err)
+		}
+		if err := running.headSealAllowed(NewId()); err != nil {
+			t.Fatalf("generation %d: an unaffected group: %v", generation, err)
+		}
+		cancel()
+		awaitTestPage(t, "the witness left with its generation", witness.joinedCount, func(count int) bool { return count == 0 })
+		if err := running.headSealAllowed(NewId()); err != nil {
+			t.Fatalf("after generation %d, offline: %v", generation, err)
+		}
+	}
+}
+
+// A native device's dispatcher starts before its own log has loaded, as an app that opens again does. Its start's round
+// asks for the other device of the network as soon as the follower stands, with no clock moved, and once.
+func TestHeadCheckNativeStartRoundsOnceItsLogStands(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	settings := validSidecarSettings()
+	settings.Log = NewNoopLogger()
+	running := newSidecarBase(&testSidecarHost{}, settings)
+	running.instance = instance
+	identity := &SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}
+	running.setIdentity(nil, identity)
+	running.leg = &sidecarConnectLeg{sidecar: running}
+	net := newTestConfigNet(t)
+	net.admitDevice(net.owner, testConfigDevice{sidecarId: identity.SidecarId, memberId: net.ownerMemberId, key: testConfigDeviceKey("laptop")}, 0)
+	client := &ConfigClient{cancel: func() {}, position: NewMonitorValue[uint64](0)}
+	follower := &SidecarConfigFollower{
+		ctx:    t.Context(),
+		cancel: func() {},
+		args: &SidecarConfigFollowerArgs{
+			HeadCheckClients: func() (*GkmGroupClient, *EvsClient) { return nil, nil },
+		},
+		state:      NewMonitorValue(SidecarConfigFollowerWaiting),
+		client:     client,
+		projection: &sidecarConfigFollowerProjection{source: running.headCheckStoreRef()},
+	}
+	running.configFollower.Store(follower)
+	remove, err := running.attachConfigFollower(follower)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	witness := running.headCheckStops().(*pageWitness)
+	world := newTestHeadCheckWorldOf(t, 10)
+	world.pair.authority.admit(net.owner.sidecarId, newTestRpcIdentity().identitySeed, nil)
+	dispatcher := world.pair.add(nil, nil)
+	// whom the device's rounds asked api for, which it does for each peer with no standing Hello
+	asked := make(chan string, 16)
+	api, err := newSidecarApi(settings, &evsTestTransport{handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		asked <- request.URL.Path
+		writer.WriteHeader(http.StatusNotFound)
+	})}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.byJwt = "a.b.c"
+	if err := witness.attach(&SidecarEnv{Ctx: t.Context(), Identity: identity, Subprotocol: dispatcher.subprotocol, SidecarApi: api}); err != nil {
+		t.Fatal(err)
+	}
+	awaitTestPage(t, "the witness joined", witness.joinedCount, func(count int) bool { return count == 1 })
+	roundCount := dispatcher.subprotocol.headCheck.Load().roundCount
+	rounds := func(want uint64) {
+		t.Helper()
+		awaitTestPage(t, "a round", roundCount, func(count uint64) bool { return want <= count })
+	}
+	rounds(1)
+	client.configLog.Store(net.log)
+	client.position.Set(net.log.Pin().GetVersion())
+	follower.state.Set(SidecarConfigFollowerCatchingUp)
+	if len(asked) != 0 {
+		t.Fatalf("a device whose log has not loaded asked for %s", <-asked)
+	}
+	follower.state.Set(SidecarConfigFollowerStanding)
+	rounds(2)
+	if len(asked) != 1 {
+		t.Fatalf("the start asked for %d devices, not the network's other one", len(asked))
+	}
+	if path := <-asked; path != "/sidecar/identity/"+net.owner.sidecarId.String() {
+		t.Fatalf("the start asked for %s", path)
+	}
+	// the log moves on: the next round is the interval's
+	client.position.Set(net.log.Pin().GetVersion() + 1)
+	dispatcher.clock.Advance(dispatcher.settings.HeadCheckInterval)
+	rounds(3)
+	if count, _ := roundCount.Get(); count != 3 || len(asked) != 1 {
+		t.Fatalf("%d rounds and %d more asked for after an interval", count, len(asked))
+	}
+}
+
+// A native device's HeadCheck summons by api's wake route, and takes its member's other standing devices for the possible
+// app hosts: not itself, an agent, another member's device, a paired one or a revoked one. The page Worker summons no one.
+func TestHeadCheckNativeDeviceSummonsItsMembersDevices(t *testing.T) {
+	for _, native := range []bool{true, false} {
+		func() {
+			instance, enrollment := newTestEnrolledInstance(t)
+			net := newTestConfigNet(t)
+			tagId := testConfigId("ci tag")
+			net.withTagOwner(tagId, net.ownerMemberId)
+			phone := net.device("phone", net.ownerMemberId)
+			net.admitDevice(net.owner, phone, 0)
+			other := net.admitMemberDevice("another")
+			paired := net.admitPaired("a television")
+			revoked := net.device("revoked device", net.ownerMemberId)
+			net.admitDevice(net.owner, revoked, 0)
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(revoked, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+			agent := net.device("agent", Id{})
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(agent, []Id{tagId}, false, net.timeMs+24*60*60*1000, 0))
+			net.admitDevice(net.owner, testConfigDevice{sidecarId: enrollment.sidecarId, memberId: net.ownerMemberId, key: testConfigDeviceKey("laptop")}, 0)
+
+			settings := validSidecarSettings()
+			settings.Log = NewNoopLogger()
+			running := newSidecarBase(&testSidecarHost{}, settings)
+			running.instance = instance
+			identity := &SidecarIdentity{NetworkId: enrollment.networkId, SidecarId: enrollment.sidecarId}
+			running.setIdentity(nil, identity)
+			client := &ConfigClient{cancel: func() {}, position: NewMonitorValue(net.log.Pin().GetVersion())}
+			client.configLog.Store(net.log)
+			running.configFollower.Store(&SidecarConfigFollower{
+				ctx:    t.Context(),
+				cancel: func() {},
+				args: &SidecarConfigFollowerArgs{
+					HeadCheckClients: func() (*GkmGroupClient, *EvsClient) { return nil, nil },
+				},
+				state:      NewMonitorValue(SidecarConfigFollowerStanding),
+				client:     client,
+				projection: &sidecarConfigFollowerProjection{source: running.headCheckStoreRef()},
+			})
+			type wakeRequest struct {
+				route string
+				body  string
+			}
+			requests := make(chan wakeRequest, 1)
+			api, err := newSidecarApi(settings, &evsTestTransport{handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if request.URL.Path != "/sidecar/wake" {
+					writer.WriteHeader(http.StatusNotFound)
+					return
+				}
+				body, err := io.ReadAll(request.Body)
+				if err != nil {
+					t.Error(err)
+				}
+				requests <- wakeRequest{route: request.Method + " " + request.URL.Path, body: string(body)}
+				writer.Write([]byte("{}"))
+			})}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			api.byJwt = "a.b.c"
+			dispatcher := newTestHeadCheckWorldOf(t, 10).pair.add(nil, nil)
+			witness := newPageWitness(t.Context(), running, newPageWitnessSources(running), DefaultPageWitnessSettings())
+			defer witness.close()
+			witness.native = native
+			if err := witness.attach(&SidecarEnv{Ctx: t.Context(), Identity: identity, Subprotocol: dispatcher.subprotocol, SidecarApi: api}); err != nil {
+				t.Fatal(err)
+			}
+			awaitTestPage(t, "the witness joined", witness.joinedCount, func(count int) bool { return count == 1 })
+			env := dispatcher.subprotocol.headCheck.Load().env
+			if !native {
+				if env.Wake != nil || env.AppHost != nil {
+					t.Fatal("the page Worker summons devices")
+				}
+				return
+			}
+			if env.Wake == nil || env.AppHost == nil {
+				t.Fatal("a native device summons no one")
+			}
+			for _, c := range []struct {
+				name      string
+				sidecarId Id
+				appHost   bool
+			}{
+				{name: "the member's phone", sidecarId: phone.sidecarId, appHost: true},
+				{name: "the member's desktop", sidecarId: net.owner.sidecarId, appHost: true},
+				{name: "this device", sidecarId: enrollment.sidecarId},
+				{name: "an agent", sidecarId: agent.sidecarId},
+				{name: "another member's device", sidecarId: other.sidecarId},
+				{name: "a paired device", sidecarId: paired.sidecarId},
+				{name: "a revoked device", sidecarId: revoked.sidecarId},
+				{name: "a device the state does not name", sidecarId: NewId()},
+			} {
+				if got := env.AppHost(c.sidecarId); got != c.appHost {
+					t.Errorf("%s may be summoned: %t", c.name, got)
+				}
+			}
+			if err := env.Wake(t.Context(), phone.sidecarId); err != nil {
+				t.Fatal(err)
+			}
+			want := wakeRequest{route: sidecarWakeRoute, body: `{"sidecar_id":"` + phone.sidecarId.String() + `"}`}
+			if got := testAwait(t, requests, "the summons"); got != want {
+				t.Errorf("the summons was %+v, not %+v", got, want)
+			}
+		}()
 	}
 }
 
@@ -864,7 +1188,6 @@ func TestHeadCheckStoreRestartWaitsForPersistedStops(t *testing.T) {
 			sources := newPageWitnessSources(running)
 			initial := newPageWitness(t.Context(), running, sources, DefaultPageWitnessSettings())
 			defer initial.close()
-			initial.localOnly = true
 			stop, err := initial.stopState(&SidecarEnv{Identity: identity}, island)
 			if err != nil {
 				t.Fatal(err)
@@ -904,7 +1227,7 @@ func TestHeadCheckStoreRestartWaitsForPersistedStops(t *testing.T) {
 			env := &SidecarEnv{Ctx: ctx, Identity: identity, Subprotocol: generation.subprotocol, SidecarApi: &SidecarApi{}}
 			witness := newPageWitness(t.Context(), running, sources, DefaultPageWitnessSettings())
 			defer witness.close()
-			witness.localOnly = true
+			witness.native = true
 			func() {
 				witness.startLock.Lock()
 				defer witness.startLock.Unlock()

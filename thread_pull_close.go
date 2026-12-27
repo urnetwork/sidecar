@@ -91,6 +91,12 @@ func (self *threadWorkHost) previewPullClose(ctx context.Context, d *threadDecis
 	scope := ThreadPullScope{Member: place.Member, Holder: place.Holder, Thread: t.Id, Revision: v.EntryId,
 		Repository: t.Where.Repository, Branch: t.Where.Branch, PullRequest: t.Where.PullRequest}
 	proof := ""
+	if v.Pending && !v.Forked {
+		// with no vault to take it the sheet offers no close
+		if landed, err := d.store.land(ctx, t.Id, v.EntryId); err == nil {
+			v = landed
+		}
+	}
 	if !v.Flagged && !v.Pending && !v.Forked {
 		_, proof, _ = self.resolvePullClose(ctx, scope)
 	}
@@ -139,6 +145,9 @@ func (self *threadPullEffect) current(ctx context.Context) (*SidecarAction, erro
 // authorizes this effect. A refusal leaves the successfully archived thread dropped and its pull open.
 func (self *threadPullEffect) request(ctx context.Context, dropped Id) error {
 	self.dropped = dropped
+	if _, err := self.store.land(ctx, self.scope.Thread, dropped); err != nil {
+		return err
+	}
 	action, err := self.current(ctx)
 	if err != nil {
 		return err

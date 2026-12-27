@@ -55,6 +55,9 @@ func (self *EnclaveLauncher) IndexerShape(ctx context.Context) (string, error) {
 	if err := self.mailRole(review.Role); err != nil {
 		return "", err
 	}
+	if err := self.mailReady(ctx, review); err != nil {
+		return "", err
+	}
 	offer, err := self.indexerOffer(ctx, review)
 	if err != nil {
 		return "", err

@@ -20,6 +20,8 @@ type testUrProgramRunDaemon struct {
 	program    *sidecar.Program
 	result     *sidecar.ProgramRunResult
 	management func(*sidecar.ProgramRunArgs) (*sidecar.ProgramRunResult, error)
+	// Answers an installed template's run, nil for the run's own refusal.
+	template func(*sidecar.ProgramRunArgs) (*sidecar.ProgramRunResult, error)
 
 	stateLock sync.Mutex
 	asked     []sidecar.ProgramRunArgs
@@ -59,6 +61,9 @@ func (self *testUrProgramRunDaemon) register(t *testing.T) func(daemon *sidecar.
 				self.stateLock.Unlock()
 				if args.Enclave != "" && self.management != nil {
 					return self.management(args)
+				}
+				if self.template != nil {
+					return self.template(args)
 				}
 				result, err := run.Start(ctx, args)
 				if errors.Is(err, errTestUrProgramRunHarness) {
@@ -235,5 +240,50 @@ func TestUrProgramRunInEnclave(t *testing.T) {
 	}
 	if got := tty.written.String(); strings.Count(got, "Run program "+id+" with these inputs on enclave build-box?") != 3 || strings.Contains(got, "private text") {
 		t.Fatal("review did not identify the exact target privately")
+	}
+}
+
+// An installed template asks the person first and names its schedule's enclave, without --enclave and without an agent
+// to follow, since its checks come before any.
+func TestUrProgramRunTemplate(t *testing.T) {
+	program := &sidecar.Program{Id: sidecar.NewId(), Kind: sidecar.ProgramKindTemplate, Name: "Guardrails", Entry: "fixer", Trusted: true,
+		Agents: []sidecar.ProgramAgent{{Spec: sidecar.HarnessAgentSpec{Name: "fixer", Model: "example-model",
+			Profile: sidecar.HarnessProfileEnclave, Instructions: "Fix what the checks found."}, Role: "Fixer"}}}
+	schedule := sidecar.NewId()
+	fake := &testUrProgramRunDaemon{program: program, template: func(args *sidecar.ProgramRunArgs) (*sidecar.ProgramRunResult, error) {
+		if !args.Confirmed || args.Program != program.Id || args.Enclave != "" || len(args.Inputs) != 0 {
+			return nil, sidecar.ErrProgramConfirmationRequired
+		}
+		return &sidecar.ProgramRunResult{Program: program.Id, Name: program.Name, Run: sidecar.NewId(), Schedule: &schedule, Enclave: "build1"}, nil
+	}}
+	started := startTestUrDaemon(t, shortTestDirectory(t), fake.register(t))
+	cli, stdout, stderr := newTestUrCli(started.socketPath)
+	id := program.Id.String()
+	cli.openTty = func() (urTty, error) { return nil, errors.New("no terminal") }
+	if code := cli.main(t.Context(), []string{"ur", "program", "run", id}); code == urExitOk || len(fake.calls()) != 0 {
+		t.Fatalf("ran without its person: %q", stdout.String())
+	}
+	tty := &testTty{lines: []string{"n", "y"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(t.Context(), []string{"ur", "program", "run", id}); code != urExitOk || len(fake.calls()) != 0 || !strings.Contains(stdout.String(), "Nothing started.") {
+		t.Fatalf("declined, exit %d: %q %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "program", "run", id}); code != urExitOk || len(fake.calls()) != 1 {
+		t.Fatalf("exit %d: %q", code, stderr.String())
+	}
+	if out := stdout.String(); !strings.HasPrefix(out, "Started template Guardrails on enclave build1, run ") || strings.Contains(out, "ur harness") {
+		t.Fatalf("printed %q", out)
+	}
+	if asked := tty.written.String(); !strings.Contains(asked, "Run template Guardrails now, in the enclave its schedule names and within its budget?") {
+		t.Fatalf("asked %q", asked)
+	}
+	// the template's own id names it too, asked the same way, and a template nobody installed starts nothing
+	tty = &testTty{lines: []string{"y"}}
+	if code := cli.main(t.Context(), []string{"ur", "program", "run", "guardrails"}); code != urExitOk || len(fake.calls()) != 2 || strings.Count(tty.written.String(), "Run template Guardrails now, ") != 1 {
+		t.Fatalf("by name, exit %d: %q", code, stderr.String())
+	}
+	if code := cli.main(t.Context(), []string{"ur", "program", "run", "mutation"}); code == urExitOk || len(fake.calls()) != 2 || !strings.Contains(stderr.String(), "no program was made from mutation") {
+		t.Fatalf("a template nobody installed, exit %d: %q", code, stderr.String())
 	}
 }

@@ -26,6 +26,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -33,6 +34,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -45,6 +48,22 @@ var EvsMainRefName = []byte("main")
 type EvsRepo struct {
 	client *EvsClient
 	repoId Id
+	// files the lifecycle acts' statements in place of the client's poster (FiledBy)
+	fileStatement EvsFileStatementFunction
+}
+
+// This repo with its lifecycle acts, Delete, Restore and Shred, filing through poster, as a daemon's confirmed command
+// does (EvsCreateRepoArgs.FileStatement). A nil poster is the client's own.
+func (self *EvsRepo) FiledBy(poster EvsFileStatementFunction) *EvsRepo {
+	return &EvsRepo{client: self.client, repoId: self.repoId, fileStatement: poster}
+}
+
+// What files this repo's lifecycle statements, nil for none.
+func (self *EvsRepo) statements() EvsFileStatementFunction {
+	if self.fileStatement != nil {
+		return self.fileStatement
+	}
+	return self.client.args.FileStatement
 }
 
 // The repo's id.
@@ -80,11 +99,15 @@ type EvsReadArgs struct {
 	// History: walks the newest life alone, ending at its creation with no read below it, as Lookup under a
 	// base_version of 0 does (evs_lookup.go); else History walks every life (evs_history.go).
 	NewestLife bool
-	// History: the most versions one answer lists, 0 for EvsSettings.HistoryVersionCount, which bounds it either way.
+	// History: the most versions one answer lists, one round each, for a caller that wants the newest alone; 0 for
+	// EvsSettings.HistoryVersionCount, which bounds it either way.
 	VersionCount int
 	// History: goes on where the walk of this earlier answer for the same path ended at its bound (EvsHistory.More), the
 	// first version held to what the last one listed says it replaced, as within one walk. Version is not read.
 	After *EvsHistory
+	// History: that the ref never wrote the path is kept in this device's cache, as a List of it keeps it
+	// (evs_list_offline.go), so while the store's holder is away a List of the path tells the caller so.
+	KeepAbsence bool
 	// ReadHead and ReadVersion: the most of the file the caller takes, 0 for any size. A version whose sealed size is
 	// past it is refused with ErrEvsReadTooLarge once its fields open, before a record of its chain is fetched or read,
 	// so a caller bounded to far less never has a 2 GiB file read (the evs_read tools; owner decision 815).
@@ -122,6 +145,9 @@ type EvsFileInfo struct {
 	// The ref's head the read verified and pinned.
 	HeadVersion uint64
 	headChain   [32]byte
+	// For how long at least the store had refused this network no write for its plan as it answered a fresh read, 1 while
+	// it did, in ms (EvsReadFrame.takes_writes_ms); 0 where it did not say.
+	takesWritesMs uint64
 	// Under the repo's prefix write rules (DESIGN-DETAILS 16.2.5): the versions over this one that this device
 	// ignores, 0 where it is evs's newest; and held or update where a rule set this device cannot read yet, pending
 	// or a later release's, holds back everything above the version shown, empty otherwise.
@@ -192,7 +218,9 @@ type EvsListing struct {
 	RefId       Id
 	Path        string
 	HeadVersion uint64
-	Entries     []*EvsListEntry
+	// The head's chain, which a later read verifies the pushes since from (evs_touched.go).
+	headChain [sha256.Size]byte
+	Entries   []*EvsListEntry
 	// Set where the store's holder was away and the cache answered (evs_list_offline.go): the listing this device
 	// verified at HeadVersion, with its own waiting changes laid over it, and when it was listed (CachedAt). nil for
 	// the holder's own answer.
@@ -234,6 +262,9 @@ type EvsHistory struct {
 	// predecessor, at an answer that did not descend, at an overlay's
 	// base, or with BelowUnknown. An answer that goes on after another judges the path from its head on.
 	Whole bool
+	// The walk ended at a directory that stands at the path, which evs serves for every number: what a file there had
+	// below it is not to be read.
+	underDirectory bool
 	// where the walk goes on below the last version, nil where it did not end at its bound
 	next *evsHistoryStep
 }
@@ -271,6 +302,9 @@ type EvsHistoryVersion struct {
 	// The authorization pin its push was signed at, which never falls along a ref (§11.8's fence), so no version below
 	// this one was signed at a later one. 0 at or below a moved boundary, where another log numbers the pins.
 	AuthVersion uint64
+	// The same as the push itself says it, at a moved boundary too: what the signer was then, a row that has changed
+	// since does not show.
+	AuthPosition uint64
 	// The removal that ended the path at this version, if it is one.
 	Removed bool
 	// A creation, which names no version it replaces and starts a life of the path: the first version, or one made
@@ -333,6 +367,8 @@ type EvsWriteArgs struct {
 	// Community, while a change of the path waits in the write queue, a write naming a version is a conflict at once,
 	// D-MCP-36's any other base_version: it names the queued change instead (IfQueued; evs_queue.go).
 	IfBaseVersion *uint64
+	// The push that made IfBaseVersion's version, as the caller read it (EvsPathWrite.IfPushId), nil for none named.
+	IfPushId *Id
 	// The queued change the write is made on, `queued:<id>` (ParseEvsQueuedBase; §11.11's queue row, D-MCP-36): the
 	// write queues behind it and is delivered held to the version that change lands at. One that is not the path's
 	// newest queued change is a conflict at once. Nil for none.
@@ -373,6 +409,8 @@ type EvsDepositArgs struct {
 	// ErrEvsNotHolder where the store's holder is another device, as a Community mail receiver's deposit is, whose 250
 	// must mean durable where the mailbox is.
 	RequireHolder bool
+	// The deposit commits at the store's holder now or is refused, never queued: a move's, whose source is freed next.
+	Committed bool
 	// the write queue's own delivery (evs_queue_deliver.go), which never queues again
 	queued bool
 }
@@ -424,6 +462,12 @@ type EvsImportArgs struct {
 	// Ends the unfinished import of Dir, Ref and Target: its helper refs deleted, its record and source ref dropped,
 	// the target left at the cut it reached.
 	Abandon bool
+	// Dir is an export a storage merge made of a repo of another store. The merge brings every git-lfs object that store
+	// holds before it imports, so the import asks for none, where a person's own repository is held to what its tip needs.
+	StoreExport bool
+	// Further checkouts or repositories of this device whose git-lfs stores may hold what the tip needs, by their absolute
+	// directories.
+	LfsDirs []string
 }
 
 // What an import did: its id, the pushes it sent, the target's tip at its end, and each helper ref it made, in the
@@ -433,6 +477,9 @@ type EvsImportResult struct {
 	PushIds  []Id
 	Tip      EvsGitOid
 	Helpers  [][]byte
+	// The source's git-lfs store holds objects its imported tip does not need, as those of older commits, which an import
+	// does not bring.
+	LfsLeft bool
 }
 
 // The local tier's import, which a desktop leg's mount registry serves (evs_local_import.go).
@@ -442,15 +489,24 @@ type evsLocalImporter interface {
 
 // What Export writes (§11.12's export row).
 type EvsExportArgs struct {
-	// The new bare repository's directory, which must not hold one already.
+	// The new bare repository's directory, which must not hold one already. What an export that did not finish left there
+	// is made anew.
 	Dir string
-	// The refs' name bytes; nil exports every ref but ur/index and ur/lfs.
+	// The refs' name bytes; nil exports every branch and tag, main first, but those LeftOut names (evs_export_refs.go).
 	RefNames [][]byte
 }
 
-// What Export wrote: each ref's git name and tip.
+// What Export wrote: each ref's git name and tip, and each ref it did not write with why.
 type EvsExportResult struct {
-	Refs []*EvsExportedRef
+	Refs    []*EvsExportedRef
+	LeftOut []*EvsExportLeftOut
+}
+
+// One ref an export did not write, and why, in words a person reads.
+type EvsExportLeftOut struct {
+	// Its git name, refs/heads/<b> or refs/tags/<t>; its ref id's hex where no key opens its name.
+	GitRef string
+	Reason string
 }
 
 // One exported ref.
@@ -492,6 +548,11 @@ type EvsMountArgs struct {
 	Dir string
 	// The agent label committer.name carries; empty: the sidecar's id.
 	AgentLabel string
+	// The person mounts it themselves, so git's http and ssh listeners serve it too (evs_local_daemon_networks.go). False
+	// for a mount that an agent's program asked for, or that is made on the way to something else.
+	Person bool
+	// Told each other repo that lost the directory to this mount, nil for nobody.
+	Released func(repoId Id)
 }
 
 // A mount's place on this device.
@@ -544,56 +605,177 @@ func (self *EvsRepo) Delete(ctx context.Context, now bool) error {
 	if err := self.admitContent(ctx, evsContentWrite, ""); err != nil {
 		return err
 	}
-	if self.client.args.FileStatement == nil {
+	return evsDeleteOutcome(self.onNewestDeletion(ctx, func() (bool, error) {
+		call, filed, err := self.fileDelete(ctx, now)
+		if err != nil {
+			return filed, err
+		}
+		return filed, self.callLifecycle(ctx, call)
+	}))
+}
+
+// What a filed RepoDelete's route call says of the deletion.
+func evsDeleteOutcome(err error) error {
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
+		// the repo's creation never ended, so evs holds nothing of it, and the statement alone deletes it
+		return nil
+	}
+	return err
+}
+
+// Delete by any consented device of an owner-bound repo's owner, not only the one that made it: a device that is no
+// admin of the repo files its own RepoAdmin{add} first, which the log takes of such a device alone (§8.8's RepoAdmin
+// row). Neither api's gate nor evs's may hold that entry when the route is called.
+func (self *EvsRepo) DeleteOwned(ctx context.Context, now bool) error {
+	if err := self.admitContent(ctx, evsContentWrite, ""); err != nil {
+		return err
+	}
+	if self.statements() == nil {
 		return ErrEvsNoStatementPoster
 	}
-	deletion := &protocol.RepoDelete{RepoId: self.repoId.Bytes(), DeletionId: NewEvsRepoId().Bytes(), Now: now}
-	if err := self.client.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_DELETE, deletion); err != nil {
-		return fmt.Errorf("evs: RepoDelete: %w", err)
+	if self.administers() {
+		return self.Delete(ctx, now)
 	}
-	return self.takeDeletion(ctx, now)
+	identity := self.client.args.Identity()
+	admin := &protocol.RepoAdmin{RepoId: self.repoId.Bytes(), SidecarId: identity.SidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}
+	if err := self.statements()(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, admin); err != nil {
+		return fmt.Errorf("evs: RepoAdmin: %w", err)
+	}
+	call, _, err := self.fileDelete(ctx, now)
+	if err != nil {
+		return err
+	}
+	return evsDeleteOutcome(self.callFreshAdmin(ctx, call, func(err error) bool {
+		return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE) ||
+			errors.Is(err, errEvsNoServiceToken) && sidecarServiceTokenRefusalOf(err).scopeRefused
+	}))
+}
+
+// Whether the newest verified state names this device an admin of the repo that stands; true too where the client
+// cannot tell, whose statement the log then judges.
+func (self *EvsRepo) administers() bool {
+	if self.client.args.Config == nil || self.client.args.Identity == nil {
+		return true
+	}
+	state, identity := self.client.args.Config(), self.client.args.Identity()
+	if state == nil || identity == nil || state.Repo(self.repoId) == nil {
+		return true
+	}
+	return EvsRepoAdminIn(state, self.repoId, identity.SidecarId)
+}
+
+// The repo's newest RepoDelete in the newest verified state, restored or not: nil for none, and before a state verified.
+func (self *EvsRepo) newestDeletion() *protocol.AclRepoDeletionRow {
+	if self.client.args.Config == nil {
+		return nil
+	}
+	state := self.client.args.Config()
+	if state == nil {
+		return nil
+	}
+	return state.Repo(self.repoId).GetDeletion()
+}
+
+// Runs ask, a statement and its route, which answers whether it filed the statement. One that filed none, since the
+// newest verified state showed it filed before, and that evs answers 409 STATEMENT_MISSING may rest on a state that
+// trails the log: another device restored the repo since, or deleted it again. So the log is followed once, and ask
+// runs again if the repo's newest RepoDelete is another now or is restored. Where it is as it was, evs's projection is
+// what trails, and its refusal stands.
+func (self *EvsRepo) onNewestDeletion(ctx context.Context, ask func() (bool, error)) error {
+	before := self.newestDeletion()
+	filed, err := ask()
+	if filed || !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING) {
+		return err
+	}
+	if follow := self.client.args.ConfigFollow; follow != nil {
+		if followErr := follow(ctx); followErr != nil {
+			self.client.log.Infof("[evs]the follow after evs missed a statement of repo %s: %v", self.repoId, followErr)
+		}
+	}
+	if proto.Equal(before, self.newestDeletion()) {
+		return err
+	}
+	_, err = ask()
+	return err
+}
+
+// Whether the newest verified state holds an unrestored RepoDelete of the repo with this now: one filed before, whose
+// call may have never reached evs. The log refuses another of the same repo.
+func (self *EvsRepo) deleteStands(now bool) bool {
+	deletion := self.newestDeletion()
+	return len(deletion.GetDeletionId()) != 0 && deletion.GetRestoredAt() == 0 && deletion.GetNow() == now
+}
+
+// Files RepoDelete{repo_id, a new deletion_id, now}, unless one stands already, and answers the DELETE that follows it
+// and whether it filed one.
+func (self *EvsRepo) fileDelete(ctx context.Context, now bool) (*evsCall, bool, error) {
+	if self.statements() == nil {
+		return nil, false, ErrEvsNoStatementPoster
+	}
+	stands := self.deleteStands(now)
+	if !stands {
+		deletion := &protocol.RepoDelete{RepoId: self.repoId.Bytes(), DeletionId: NewEvsRepoId().Bytes(), Now: now}
+		if err := self.statements()(ctx, bridge.SignedType_SIGNED_REPO_DELETE, deletion); err != nil {
+			return nil, false, fmt.Errorf("evs: RepoDelete: %w", err)
+		}
+	}
+	return self.deletionCall(now), !stands, nil
 }
 
 // Has evs take the RepoDelete the log holds of the repo, which it does once however often it is asked.
 func (self *EvsRepo) takeDeletion(ctx context.Context, now bool) error {
+	return self.callLifecycle(ctx, self.deletionCall(now))
+}
+
+// The DELETE that takeDeletion sends.
+func (self *EvsRepo) deletionCall(now bool) *evsCall {
 	path := "/evs/v1/repos/" + evsUrlId(self.repoId)
 	if now {
 		path += "?now=1"
 	}
-	return self.callLifecycle(ctx, &evsCall{
+	return &evsCall{
 		route:  "DELETE /evs/v1/repos/{repo_id}",
 		method: http.MethodDelete,
 		path:   path,
 		repoId: self.repoId,
 		role:   evsScopeAdmin,
-	})
+	}
 }
 
 // §11.12's restore: files RepoRestore of the deletion the newest verified config state holds for the repo, then
-// POST /evs/v1/repos/<id>/restore. A repo past deleted answers 409 SHREDDING.
+// POST /evs/v1/repos/<id>/restore. A deletion that state shows restored already is not filed again, which the log
+// would refuse: the route alone goes, since the call after that statement may have never reached evs, and a repo that
+// stands active answers it as done. A repo past deleted answers 409 SHREDDING.
 func (self *EvsRepo) Restore(ctx context.Context) error {
 	if err := self.admitContent(ctx, evsContentWrite, ""); err != nil {
 		return err
 	}
-	if self.client.args.FileStatement == nil {
+	if self.statements() == nil {
 		return ErrEvsNoStatementPoster
 	}
 	if self.client.args.Config == nil {
 		return ErrEvsNoConfig
 	}
-	state := self.client.args.Config()
-	if state == nil {
+	if self.client.args.Config() == nil {
 		return ErrEvsNoConfig
 	}
-	deletion := state.Repo(self.repoId).GetDeletion()
-	if len(deletion.GetDeletionId()) == 0 || deletion.GetNow() || deletion.GetRestoredAt() != 0 {
-		return fmt.Errorf("%w: the repo has no restorable deletion", errInvalidSettings)
+	return self.onNewestDeletion(ctx, func() (bool, error) { return self.restoreNewest(ctx) })
+}
+
+// Restore on the state as it stands now, answering whether it filed the RepoRestore.
+func (self *EvsRepo) restoreNewest(ctx context.Context) (bool, error) {
+	deletion := self.newestDeletion()
+	if len(deletion.GetDeletionId()) == 0 || deletion.GetNow() {
+		return false, fmt.Errorf("%w: the repo has no restorable deletion", errInvalidSettings)
 	}
-	restore := &protocol.RepoRestore{RepoId: self.repoId.Bytes(), DeletionId: deletion.GetDeletionId()}
-	if err := self.client.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_RESTORE, restore); err != nil {
-		return fmt.Errorf("evs: RepoRestore: %w", err)
+	restored := deletion.GetRestoredAt() != 0
+	if !restored {
+		restore := &protocol.RepoRestore{RepoId: self.repoId.Bytes(), DeletionId: deletion.GetDeletionId()}
+		if err := self.statements()(ctx, bridge.SignedType_SIGNED_REPO_RESTORE, restore); err != nil {
+			return false, fmt.Errorf("evs: RepoRestore: %w", err)
+		}
 	}
-	return self.callLifecycle(ctx, &evsCall{
+	return !restored, self.callLifecycle(ctx, &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/restore",
 		method: http.MethodPost,
 		path:   "/evs/v1/repos/" + evsUrlId(self.repoId) + "/restore",
@@ -776,6 +958,21 @@ func EvsCheckListenersRepoRef(push *protocol.EvsPush) error {
 	return nil
 }
 
+// The one versioning a listeners repo's file is written with: versionless inside §19.11's format2 gate, so only the
+// newest list exists, and outside it 0, every version kept, since format 1 has no other (DESIGN-COMPUTE §26.6).
+// EvsVersioningFor gives a write it, and evs refuses any other.
+func EvsListenersVersioning(format2Admitted bool) uint32 {
+	if format2Admitted {
+		return uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS)
+	}
+	return uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT)
+}
+
+// Whether versioning is one a list may stand with: either side of the gate, which a network passes once.
+func evsListenersVersioned(versioning uint32) bool {
+	return versioning == EvsListenersVersioning(true) || versioning == EvsListenersVersioning(false)
+}
+
 // Generic views have not been made safe for signed listener slots. Read named slots with ReadHead or ReadVersion.
 var ErrListenersRepoViewNotBuilt = errors.New("evs: this generic view is not supported for the listeners repo")
 
@@ -833,7 +1030,8 @@ func listenersRepoReadStatement(version *EvsVerifiedPath) *EvsStatement {
 }
 
 // Checks signed attribution before reconstruction releases any bytes. Cleanup needs a proved config writer and
-// revoked target at its own pin. A removal of a parent directory cannot stand for a slot cleanup.
+// revoked target at its own pin. A removal of a parent directory cannot stand for a slot cleanup. A list written
+// outside §19.11's format2 gate is of versioning 0 and one inside it versionless; either may be a slot's newest.
 func checkListenersRepoReadVersion(view GkmAuthView, repoId Id, path string, version *EvsVerifiedPath, now time.Time) error {
 	if version.Absent && version.WalkedRemoval == nil {
 		return nil
@@ -860,7 +1058,7 @@ func checkListenersRepoReadVersion(view GkmAuthView, repoId Id, path string, ver
 		return nil
 	}
 	if targetId != signerId || version.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) ||
-		version.Entry.GetVersioning() != uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS) {
+		!evsListenersVersioned(version.Entry.GetVersioning()) {
 		return ErrEvsVersionIgnored
 	}
 	return nil

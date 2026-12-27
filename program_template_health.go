@@ -81,6 +81,25 @@ func (self *templateRuleHealth) report(eligible bool) ProgramTemplateCheckHealth
 // An authenticated runner records a new observation, or updates an existing
 // outcome. It cannot mark, resume, replace a closed outcome or reopen a rule.
 func (self *templateRuleHealth) observe(observation templateHealthFinding) error {
+	if err := self.record(observation); err != nil {
+		return err
+	}
+	self.settle()
+	return nil
+}
+
+// Marks made before the check had its twenty findings count once it has them.
+// One run can bring many findings, which count together: the check pauses after
+// the last of them and never between two, which would refuse the run's rest.
+func (self *templateRuleHealth) settle() {
+	stats := self.report(false)
+	if self.ResumedAt == nil && stats.Measured && 10*stats.NotUseful > stats.Reported {
+		self.Paused = true
+	}
+}
+
+// One observation of a run, before the rule settles.
+func (self *templateRuleHealth) record(observation templateHealthFinding) error {
 	if observation.Id == (Id{}) || observation.NotUseful || observation.Merged && !observation.Closed {
 		return ErrProgramInvalid
 	}
@@ -99,9 +118,6 @@ func (self *templateRuleHealth) observe(observation templateHealthFinding) error
 		return ErrProgramInvalid
 	}
 	self.Findings = append(self.Findings, observation)
-	if len(self.Findings) == 20 && self.report(false).NotUseful > 2 {
-		self.Paused = true
-	}
 	if len(self.Findings) > 50 {
 		self.Findings = slices.Delete(self.Findings, 0, len(self.Findings)-50)
 	}

@@ -48,8 +48,8 @@ const (
 	standingTornOutcome
 )
 
-// Exercise the granted branch only after the signed schedule has been verified.
-type standingBranchRun func(signed *sidecar.ProgramFinishWorldForTest, record *sidecar.SidecarRecord, schedule sidecar.Id)
+// Exercise the granted branch only after the signed schedule has been verified. answers is the phone's record.
+type standingBranchRun func(signed *sidecar.ProgramFinishWorldForTest, record, answers *sidecar.SidecarRecord, schedule sidecar.Id)
 
 // Prepare the exact publication grant and retain its repositories for the run.
 type standingBranchSetup func(world *testRecordWorld, laptop *testRecordDevice, network sidecar.Id, requester *sidecar.Sidecar) ([]sidecar.ProgramStandingFinish, standingBranchRun)
@@ -354,8 +354,8 @@ func testStandingActivation(t *testing.T, mode standingActivationMode, setup sta
 	}
 	assertStandingActivation(t, requester, answers, world.vaultId, request, filed.ScheduleId, filed.ScheduleEntryId, program, grant)
 	if signed != nil {
-		signed.Check(t, ctx, requester, approvalId, request.Action.Bytes)
-		runBranch(signed, record, filed.ScheduleId)
+		signed.Check(t, ctx, requester, answers, approvalId, request.Action.Bytes)
+		runBranch(signed, record, answers, filed.ScheduleId)
 	}
 }
 

@@ -7,8 +7,8 @@
 //
 //   - grep matches each line of each file against the pattern (Go's RE2, which reads ripgrep's common syntax; literal
 //     quotes it; ignoreCase folds case), a glob narrowing the files, context lines around each match, at most limit
-//     matches (HarnessSettings.GrepMatchCount where none is named), each line cut to GrepLineCharCount characters,
-//     the output to OutputByteCount bytes, with Pi's notices. A file larger than GrepFileByteCount, or one holding a
+//     matches (HarnessSettings.GrepMatchCount where none is named), each line cut to GrepLineCharCount characters
+//     once the live check has read it whole, the output to OutputByteCount bytes, with Pi's notices. A file larger than GrepFileByteCount, or one holding a
 //     NUL in its first GrepBinaryProbeByteCount bytes, as ripgrep skips binary files, is not searched.
 //   - find lists the paths beneath the search directory that match a glob, a pattern without a slash matching each
 //     name and one with a slash the whole relative path, ** spanning directories, at most limit of them
@@ -27,6 +27,7 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -52,7 +53,9 @@ func init() {
 		name string
 		new  func(harness *Harness) HarnessTool
 	}{
-		{name: "grep", new: func(harness *Harness) HarnessTool { return &harnessGrepTool{settings: harness.settings} }},
+		{name: "grep", new: func(harness *Harness) HarnessTool {
+			return &harnessGrepTool{settings: harness.settings, harness: harness}
+		}},
 		{name: "find", new: func(harness *Harness) HarnessTool {
 			return &harnessFindTool{settings: harness.settings, harness: harness}
 		}},
@@ -149,6 +152,7 @@ type harnessGrepArgs struct {
 // Pi's grep, in Go.
 type harnessGrepTool struct {
 	settings *HarnessSettings
+	harness  *Harness
 }
 
 // grep.
@@ -176,8 +180,17 @@ func (self *harnessGrepTool) Tier() string {
 	return HarnessToolTierRead
 }
 
-// line cut to the settings' characters, as Pi's truncateLine does.
-func (self *harnessGrepTool) cut(line string) (string, bool) {
+// line cut to the settings' characters, as Pi's truncateLine does, after the live check has read it whole: of a value the
+// person hid the check of the finished result could not tell the part before the cut.
+func (self *harnessGrepTool) cut(ctx context.Context, line string) (string, bool) {
+	if utf8.RuneCountInString(line) <= self.settings.GrepLineCharCount {
+		return line, false
+	}
+	if run := harnessRunOf(ctx); run != nil {
+		line = run.checkedText(line)
+	} else if self.harness != nil {
+		line = self.harness.checkedText(line)
+	}
 	if utf8.RuneCountInString(line) <= self.settings.GrepLineCharCount {
 		return line, false
 	}
@@ -212,7 +225,7 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 	}
 	info, held, err := workspace.Stat(searchName)
 	if err != nil {
-		return nil, fmt.Errorf("Path not found: %s", searchName)
+		return nil, harnessMissingFolder(ctx, workspace, searchName)
 	}
 	contextLines := 0
 	if grep.Context != nil && 0 < *grep.Context {
@@ -259,7 +272,7 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 				start, end = max(0, i-contextLines), min(len(lines)-1, i+contextLines)
 			}
 			for current := start; current <= end; current += 1 {
-				text, cut := self.cut(strings.ReplaceAll(lines[current], "\r", ""))
+				text, cut := self.cut(ctx, strings.ReplaceAll(lines[current], "\r", ""))
 				linesTruncated = linesTruncated || cut
 				if current == i {
 					outputLines = append(outputLines, fmt.Sprintf("%s:%d: %s", display, current+1, text))
@@ -376,7 +389,7 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 	if self.harness != nil && self.harness.clock != nil {
 		now = self.harness.clock.Now()
 	}
-	var candidates []*fileCandidate
+	var sets []*fileNameSet
 	var turns []*fileTurn
 	if !strings.HasPrefix(find.Path, "ur://") {
 		held, err := harnessWorkspacePath(find.Path)
@@ -386,40 +399,47 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 		if err := workspace.usable(); err != nil {
 			return nil, err
 		}
-		snapshot := workspace.names.snapshot()
-		candidates, err = snapshot.candidates(held, settings)
-		if err != nil {
+		set, ok := workspace.names.findSetUnder(held, settings)
+		if !ok {
 			return nil, fmt.Errorf("Path not found: %s", find.Path)
 		}
-		turns = snapshot.turns
+		set.own = true
+		sets = append(sets, set)
+		turns = workspace.names.heldTurns()
 	}
 	var coverage []string
-	var history *fileHistory
+	var withHistory func(context.Context, func([]*fileTurn) error) (string, error)
+	var mail fileMailFound
 	if strings.HasPrefix(find.Path, "ur://") || find.Everywhere || find.Query != "" && find.Path == "" && self.harness != nil && self.harness.network != nil {
 		remote, missing, err := self.repoNames(ctx, options)
 		if err != nil {
 			return nil, err
 		}
 		workspace.names.rememberRepos(remote)
-		candidates = append(candidates, remote...)
+		sets = append(sets, remote...)
 		coverage = missing
 		if network, ok := self.harness.network.(*harnessSidecarNetwork); ok && find.Query != "" {
-			history = network.sidecar.fileHistory(ctx)
-			if history != nil {
-				turns = append(turns, history.turns...)
-			} else {
-				coverage = append(coverage, "Session history unavailable")
-			}
 			options.Mail = harnessFindMail(ctx, call, network.sidecar)
-			coverage = append(coverage, network.sidecar.matchFileMail(ctx, options, settings, now, candidates)...)
+			var missing []string
+			mail, missing = network.sidecar.matchFileMail(ctx, options, settings, now, sets)
+			coverage = append(coverage, missing...)
+			withHistory = network.sidecar.rankWithHistory
 		}
 	}
-	found, err := findFileNames(ctx, options, settings, now, candidates, turns, include)
-	if err != nil {
-		return nil, err
+	var found *FileFindResult
+	rank := func(said []*fileTurn) error {
+		var err error
+		found, err = findFileNames(ctx, options, settings, now, sets, &fileFindAccess{turns: slices.Concat(turns, said), untrusted: include, mail: mail})
+		return err
 	}
-	if history != nil && !history.valid() {
-		return nil, ErrSearchCursorExpired
+	if withHistory == nil {
+		if err := rank(nil); err != nil {
+			return nil, err
+		}
+	} else if missing, err := withHistory(ctx, rank); err != nil {
+		return nil, err
+	} else if missing != "" {
+		coverage = append(coverage, missing)
 	}
 	if found.Private {
 		if call == nil || call.Run() == nil {
@@ -429,25 +449,18 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 			return nil, err
 		}
 	}
-	results := []string{}
-	for _, match := range found.Files {
-		line := match.Path
-		if match.Kind == "folder" {
-			line += "/"
-		}
-		if match.Why != "" {
-			line += " — " + match.Why
-		}
-		results = append(results, line)
+	if call != nil && call.Run() != nil {
+		call.Run().countFind(ctx, found)
 	}
+	results := found.Lines()
 	if len(results) == 0 {
 		results = append(results, "No files found matching pattern")
 	}
 	if found.Remaining > 0 {
 		results = append(results, fmt.Sprintf("%d more. Narrow the search.", found.Remaining))
 	}
-	if found.Withheld > 0 {
-		results = append(results, fmt.Sprintf("%d untrusted results withheld.", found.Withheld))
+	if withheld := found.WithheldLine(); withheld != "" {
+		results = append(results, withheld)
 	}
 	results = append(results, coverage...)
 	truncation := harnessTruncateHead(results, len(results), self.settings.OutputByteCount)

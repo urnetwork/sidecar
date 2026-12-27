@@ -5,7 +5,10 @@
 // action of its own, which waits for the person's approval, and an allowance kept until it ends.
 //
 //	who     the person alone: SidecarActConfirmed, and every other origin is refused before the gate is asked
-//	end     the person ends one before its time without an approval, since that takes a right away
+//	yes     the person's own approval of the one domain, on another device, with a key, or by this computer's own unlock
+//	        where the choice has an end (approvalUnlockStarts, owner decision 1558)
+//	end     the person ends one before its time without an approval, since that takes a right away. It stands under
+//	        Settings, Approvals until then (standing_approvals_start.go), which the approval's cancel tells their other devices
 //	where   one store a client, in the client's own directory, so a phone that runs no sender keeps its person's
 //	        allowances too. This device's senders ask the same one (mail_component_smtp.go, mail_remote_prover_sidecar.go)
 //	lookup  registered with kind mail's on the client's gate (registerOutboxLookup), without which the gate refuses
@@ -81,7 +84,22 @@ func (self *MailClient) EndUnauthenticated(ctx context.Context, recipientDomain 
 	if !ok {
 		return ErrSmtpTlsRequest
 	}
-	return self.tlsAllowances().end(domain)
+	allowance, err := self.tlsAllowances().Allowance(domain)
+	if err != nil {
+		return err
+	}
+	if err := self.endAllowance(domain); err != nil {
+		return err
+	}
+	if allowance != nil && allowance.ApprovalId != nil && self.sidecar != nil {
+		self.sidecar.tellStandingEnd(ctx, *allowance.ApprovalId)
+	}
+	return nil
+}
+
+// Ends the allowance of recipientDomain, in its store's form, and tells nobody (standingMailServers).
+func (self *MailClient) endAllowance(recipientDomain string) error {
+	return self.tlsAllowances().end(recipientDomain)
 }
 
 // The domains the person allowed on this device whose allowances hold now, by domain.

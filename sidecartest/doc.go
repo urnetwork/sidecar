@@ -54,6 +54,14 @@
 //     the audience state then, and MxProofLedger, the proofs an outbound edge accepted beside what each MX took.
 //   - intercepting_proxy.go, CC4's TLS-intercepting fixture proxy with its own CA, which ur status reports: what it
 //     decrypts is a capture source, and InterceptingOrigin is the real target behind it.
+//   - outside_party.go, the outside services a hosted world reaches over HTTPS or plain HTTP: one party with its own
+//     hosts, CA and post-quantum TLS, a log of every call, faults that count where they acted and an error for a call
+//     nobody planned. On it stand fake_support.go, URnetwork's support workspace as devices see it, with support_desk.go
+//     the people who answer, who work the real service too; audit_webhook_sink.go, a company's audit webhook, with
+//     siem_sink.go the log system behind it, which checks the audit's chain and takes the record exports; and
+//     fake_slack.go, an incoming webhook, for the monitor.
+//   - scim_client.go, a company's identity provider writing to the directory over SCIM 2.0; mail_reports_feed.go, the
+//     mailbox providers' DMARC and TLS reports and complaints; and metrics_scrape.go, what a metrics collector reads.
 //   - fault, the FS schedule runner (§22.8), with catalog.yml, §22.8's rows and §23.6's gates, and
 //     §22.8's rules across runs: twins, every write's lost response, the explorer and replays; the
 //     oracle's StoreView over every store and readers' keys (store_view*.go, oracle.go); and GateFile,

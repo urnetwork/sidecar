@@ -17,11 +17,13 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -144,6 +146,37 @@ func TestActivateShareAskedAgainAfterADenialAsksAnew(t *testing.T) {
 	}
 	if _, after := world.heads.savedHead(); after != saves || world.api.postCount() != 0 {
 		t.Fatalf("a denied activation changed the config: %d statements posted", world.api.postCount())
+	}
+}
+
+// Where the policy lost the share's requests rule since the invite, no request is filed, and the refusal says which rule it
+// lacks: there is no request whose card could.
+func TestActivateShareSaysWhatThePolicyLacks(t *testing.T) {
+	world := newTestBridgeShareWorld(t, true)
+	world.withSharesRule()
+	gate := installTestGrantGate(t, world.testBridgeFileWorld)
+	ctx := t.Context()
+	invite, err := world.filer.Invite(ctx, world.confirmed(), &BridgeShareInviteRequest{Targets: []*BridgeShareTargetRequest{
+		{Host: world.hostId, Prefix: netip.MustParsePrefix("192.168.7.0/24")},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.completed(invite, 0x8100)
+	preview, err := world.filer.PreviewShare(ctx, world.confirmed(), invite.ShareId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.withRequestsRule(func(rows *protocol.AclRows, rule *protocol.AclRequestRule) {
+		// the network's own members alone
+		rows.Requests, rule.SrcAtoms = nil, [][]byte{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER).Bytes()}
+	})
+	if _, err := world.filer.ActivateShare(ctx, world.confirmed(), preview, 0); !errors.Is(err, ErrAclRequestNoMatch) ||
+		!strings.Contains(err.Error(), "no requests rule from network:* or that network to these devices") {
+		t.Fatalf("the activation: %v", err)
+	}
+	if gate.approvals.filedCount() != 0 || world.api.postCount() != 0 {
+		t.Fatalf("%d requests filed, %d statements posted", gate.approvals.filedCount(), world.api.postCount())
 	}
 }
 

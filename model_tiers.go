@@ -3,7 +3,8 @@
 //
 //	enterprise   it runs on a device of the person's, or this device checked all the code that reads their work and
 //	             who holds the machine
-//	light        it runs in protected hardware, and part of that isn't proven
+//	light        it runs in protected hardware, and part of that isn't proven; or its company can read what it is sent
+//	             and the owner vouches for how it treats that, as for Cathedral's machines and for Brave's search
 //	not_private  the provider reads what it is sent
 //
 // The signed policy's tiers line names the highest tier each provider may have, by its disclosure's id, and its

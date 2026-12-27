@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -45,7 +46,8 @@ func testAttestWholeChanges(t *testing.T) *ComputePolicyChangeSet {
 	changes.Custody = []*ComputePolicyCustody{{Provider: "teetest", Registry: "test-registry", Chips: []*ComputePolicyChip{
 		{Kind: ComputePolicyChipIntelPpid, Id: testAttestMeasured("chip", 16)}}}}
 	changes.Search, changes.Services = testAttestSearchLine(t), testAttestServicesLine(t)
-	changes.Optional = ComputePolicyOptionalLines{EnclavePolicyLineName: json.RawMessage(testEnclavePolicyLine(testAttestNow.Add(48 * time.Hour).UnixMilli()))}
+	changes.Disclosures = append(changes.Disclosures, testAttestSearchDisclosures(t)...)
+	changes.Optional = ComputePolicyOptionalLines{EnclavePolicyLineName: json.RawMessage(testEnclavePolicyLineUntil(testAttestNow.Add(48 * time.Hour).UnixMilli()))}
 	return changes
 }
 
@@ -144,13 +146,22 @@ func TestPolicyBuilderRefusesMissingAndMadeUpValues(t *testing.T) {
 				`{"cathedral": {"host": "host-test-1", "amd_chip_id": "` + testAttestMeasured("chip", 32) + `", "images": []}}`)}
 		}, says: []string{"optional.enclaves.cathedral.images is empty, so no cloud computer could start"}},
 		{name: "a word for a search line", edit: func(t *testing.T, changes *ComputePolicyChangeSet) { changes.Search = json.RawMessage(`"parallel"`) },
-			says: []string{"search is no line a device can read, which needs host, asset, ceiling_amount, payer and signer_key"}},
+			says: []string{"search is no line a device can read, which needs asset, payer, signer_key and engines"}},
 		{name: "an empty search line", edit: func(t *testing.T, changes *ComputePolicyChangeSet) { changes.Search = json.RawMessage(`{}`) },
 			says: []string{"search is no line a device can read"}},
 		{name: "a payer of zeros", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
 			line := testWebSearchLine(t)
 			changes.Search = json.RawMessage(strings.Replace(string(changes.Search), line.Payer.Hex(), "0x"+zeros(20), 1))
 		}, says: []string{"search.payer is all zeros: put in the address of our payer"}},
+		{name: "Brave's payment address of zeros", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
+			testAttestSearchEdit(t, changes, testWebSearchLine(t).Engine(WebSearchEngineBrave).Payees[0].Hex(), "0x"+zeros(20))
+		}, says: []string{"search.engines, brave, payees is all zeros: put in the address that brave names in its own offer"}},
+		{name: "a misspelt engine", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
+			testAttestSearchEdit(t, changes, `"engine":"brave"`, `"engine":"brvae"`)
+		}, says: []string{`search.engines holds an engine that devices leave out, "brvae"`}},
+		{name: "a rail no device pays on", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
+			testAttestSearchEdit(t, changes, `"engine":"parallel"`, `"engine":"parallel","rail":"tempo"`)
+		}, says: []string{`search.engines holds an engine that devices leave out, "parallel" on rail "tempo"`}},
 		{name: "a services line of something else", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
 			changes.Services = json.RawMessage(`[{"service": "test"}]`)
 		}, says: []string{"services is no line a device can read"}},
@@ -186,6 +197,56 @@ func TestPolicyBuilderRefusesMissingAndMadeUpValues(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// The search line with one text in place of another.
+func testAttestSearchEdit(t *testing.T, changes *ComputePolicyChangeSet, old string, replacement string) {
+	t.Helper()
+	line := &bytes.Buffer{}
+	if err := json.Compact(line, changes.Search); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(line.String(), old) != 1 {
+		t.Fatalf("the search line holds %q %d times", old, strings.Count(line.String(), old))
+	}
+	changes.Search = json.RawMessage(strings.Replace(line.String(), old, replacement, 1))
+}
+
+// A search line signs only with the text of each of its engines, since no device asks an engine whose text it can't
+// show; the refusal names the one that is missing, also when a later change takes it away.
+func TestPolicyBuilderWantsATextForEachSearchEngine(t *testing.T) {
+	builder, _, _ := newTestAttestBuilder(t, false, testAttestNow)
+	good, err := builder.Build(&ComputePolicyBuildArgs{Changes: testAttestWholeChanges(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engines := testWebSearchLine(t).Engines
+	if len(engines) < 2 {
+		t.Fatalf("the line has %d engines, want the default and one more", len(engines))
+	}
+	for _, entry := range engines {
+		id := WebSearchDisclosureId(entry.Engine)
+		without := testAttestWholeChanges(t)
+		without.Disclosures = slices.DeleteFunc(without.Disclosures, func(change *ComputePolicyDisclosureChange) bool { return change.Disclosure.Id == id })
+		_, missingErr := builder.Build(&ComputePolicyBuildArgs{Changes: without})
+		_, removedErr := builder.Build(&ComputePolicyBuildArgs{
+			Previous: good.Policy,
+			Changes:  &ComputePolicyChangeSet{Remove: &ComputePolicyRemovals{Disclosures: []string{id}}},
+		})
+		for step, err := range map[string]error{"never put in": missingErr, "taken away": removedErr} {
+			testAttestWantBuildRefused(t, id+" "+step, err, errComputePolicyBuildValue)
+			if err != nil && !strings.Contains(err.Error(), "put in the disclosure "+id) {
+				t.Errorf("%s %s: %v doesn't name it", id, step, err)
+			}
+		}
+	}
+
+	// with the line gone the texts may go too
+	if _, err := builder.Build(&ComputePolicyBuildArgs{Previous: good.Policy, Changes: &ComputePolicyChangeSet{
+		Remove: &ComputePolicyRemovals{Search: true, Disclosures: []string{WebSearchDisclosureId(engines[0].Engine)}},
+	}}); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -89,10 +89,10 @@ const (
 	HarnessSaveTeamChange HarnessSave = "team_change"
 	// An invite into the Team, by its address, role and days (MakeMemberInvite).
 	HarnessSaveTeamInvite HarnessSave = "team_invite"
-	// The deletion of an enclave that was never let into the network, which no request is filed for (dropUnplaced).
-	HarnessSaveEnclaveDelete HarnessSave = "enclave_delete"
 	// A repository that the Team sees from then on, by its name (confirmRepoShown).
 	HarnessSaveTeamRepository HarnessSave = "team_repository"
+	// Whether the Team's members may use provider keys of their own (SetMemberProviderKeys).
+	HarnessSaveTeamOwnKeys HarnessSave = "team_own_keys"
 	// The deletion of the whole Team (ConfirmTeamDeletion).
 	HarnessSaveTeamDelete HarnessSave = "team_delete"
 	// A Team's own roles, turned on for good.
@@ -108,6 +108,8 @@ const (
 	// What opens git hosts outside URnetwork to the person's agents: an SSH key, a repository, a host's key
 	// (git_host_presence.go).
 	HarnessSaveGitHost HarnessSave = "git_host"
+	// A sign-in to a connected service on ur.io (oauth_page_sign_in.go).
+	HarnessSaveConnection HarnessSave = "connection"
 	// A readable copy of everything the person has (takeout_page.go).
 	HarnessSaveTakeout HarnessSave = "takeout"
 	// Automatic approvals turned on, whose confirmation every other device checks (safety_modes_proof.go). Turning them to

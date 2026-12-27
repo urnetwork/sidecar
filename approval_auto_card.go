@@ -55,7 +55,7 @@ var safetyRuleWords = map[uint32]string{
 	14: "this device no longer holds everything the run read",
 	15: "it would send private data to support",
 	16: "it names a file",
-	17: "it sends a run or a steer to an attached harness's session",
+	17: "it sends a run or a steer to a connected harness",
 	18: "your agent writes to support while Not private is off, for you or for your team",
 	19: "the action's target may have been copied from untrusted text",
 }

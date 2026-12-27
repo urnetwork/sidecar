@@ -37,8 +37,8 @@ type RemoteHarnessView struct {
 	TierOff bool      `json:"tier_off,omitempty"`
 }
 
-// The expected member's other devices with a live SSH key, from one verified config, in sidecar id order. It
-// probes nothing. A changed enrollment or signed head during the read refuses the whole list
+// The expected member's other devices with a live SSH key, from one verified config, in sidecar id order, and on a
+// Community island the devices it is paired with whose key is known (D-ACL-29). It probes nothing. A changed enrollment or signed head during the read refuses the whole list
 // (ErrMemberTeamScopeRefused), as does a member other than this device's.
 func (self *Sidecar) RemoteHarnessesForMember(ctx context.Context, expectedMemberId Id) ([]*RemoteHarnessView, error) {
 	return self.remoteHarnessViews(ctx, self.CaptureMemberTeamScope, expectedMemberId)
@@ -89,25 +89,7 @@ func (self *Sidecar) remoteHarnessDevices(ctx context.Context, capture memberTea
 	}
 
 	// Registration expiry advances between entries, even while the replica is offline.
-	nowMs := max(state.TimeMs(), self.clock.Now().UnixMilli())
-	devices := map[Id]bool{}
-	for _, key := range state.MemberKeys(expectedMemberId) {
-		if key.GetPurpose() != bridge.KeyPurpose_KEY_PURPOSE_SSH || key.GetAlg() != bridge.KeyAlg_KEY_ALG_SSH_ED25519 ||
-			len(key.GetPublicKey()) != ed25519.PublicKeySize || key.GetRevokedAt() != 0 || key.GetNotAfter() <= nowMs ||
-			state.CascadeVoids(key.GetSigner(), key.GetAt()) {
-			continue
-		}
-		sidecarId, err := IdFromBytes(key.GetSigner())
-		if err != nil || sidecarId == scope.owner.identity.SidecarId || devices[sidecarId] {
-			continue
-		}
-		row, standing := state.standingSidecar(sidecarId, nowMs)
-		memberId, untagged := configRowMember(row)
-		if !standing || !untagged || memberId != expectedMemberId || state.Suspended(sidecarId) {
-			continue
-		}
-		devices[sidecarId] = true
-	}
+	devices := remoteHarnessDeviceIds(state, scope.owner.identity.SidecarId, expectedMemberId, self.clock.Now().UnixMilli(), self.PairedSshKeys())
 
 	rows := make([]remoteHarnessDevice, 0, len(devices))
 	for _, id := range slices.SortedFunc(maps.Keys(devices), Id.Cmp) {
@@ -115,11 +97,45 @@ func (self *Sidecar) remoteHarnessDevices(ctx context.Context, capture memberTea
 			Id: "device:" + id.String(), Name: names[id], Kind: "device", State: "unknown",
 		})
 	}
-	if !scope.Current() {
-		return nil, ErrMemberTeamScopeRefused
+	// A lock other work holds for a moment says nothing of the scope: the list waits for it and reads again.
+	if err := scope.withCurrent(nil); err != nil {
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	return rows, nil
+}
+
+// The member's other standing devices with a live SSH key under state, at nowMs or the state's own time past it, and
+// the paired devices of that member whose stated key stands.
+func remoteHarnessDeviceIds(state *ConfigState, callerId Id, memberId Id, nowMs int64, paired []*PairedSshKey) map[Id]bool {
+	nowMs = max(state.TimeMs(), nowMs)
+	devices := map[Id]bool{}
+	for _, key := range state.MemberKeys(memberId) {
+		if key.GetPurpose() != bridge.KeyPurpose_KEY_PURPOSE_SSH || key.GetAlg() != bridge.KeyAlg_KEY_ALG_SSH_ED25519 ||
+			len(key.GetPublicKey()) != ed25519.PublicKeySize || key.GetRevokedAt() != 0 || key.GetNotAfter() <= nowMs ||
+			state.CascadeVoids(key.GetSigner(), key.GetAt()) {
+			continue
+		}
+		sidecarId, err := IdFromBytes(key.GetSigner())
+		if err != nil || sidecarId == callerId || devices[sidecarId] {
+			continue
+		}
+		row, standing := state.standingSidecar(sidecarId, nowMs)
+		rowMemberId, untagged := configRowMember(row)
+		if !standing || !untagged || rowMemberId != memberId || state.Suspended(sidecarId) {
+			continue
+		}
+		devices[sidecarId] = true
+	}
+	for _, key := range paired {
+		row := state.SidecarRow(key.SidecarId)
+		rowMemberId, untagged := configRowMember(row)
+		owner, live := sshPairedOwner(state, paired, key.PublicKey, nowMs)
+		if live && owner == key.SidecarId && untagged && rowMemberId == memberId && key.SidecarId != callerId {
+			devices[key.SidecarId] = true
+		}
+	}
+	return devices
 }

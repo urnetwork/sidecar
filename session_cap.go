@@ -16,9 +16,11 @@
 //	          hash and size, the run's gap oversize; a body waits in the device's spool budget,
 //	          SidecarIngestSettings.SpoolByteCount shared with §16.7's spool, and past it the oldest held bodies are
 //	          dropped, each named in bodies_dropped of a coverage entry the writer files for its run at the drop, gap
-//	          spool_drop; once there is room the hold lifts and each held body leaves in a later push
+//	          spool_drop; once a check finds room the hold lifts and each held body leaves, in a push of its own where
+//	          no entry waits to carry it
 //	warning   at WarningFraction of the network's storage or of the member's share: the largest runs named, and the bytes
-//	          the one tap must free to bring history under ExpiryTargetFraction of that cap (SessionStorage's expiry)
+//	          the one tap must free to bring history under ExpiryTargetFraction of that cap (SessionStorage's expiry);
+//	          none at the storage of a hosted network whose bytes api reports, which counts erased ones too
 //
 // On Community (D-CTXH-13; owner decision 816) the store is no plan's storage, and the same caps take its size from its
 // holder, whatever the tier's limits say; Pro and Team read as above, unchanged:
@@ -36,7 +38,8 @@
 //	          meets the holder away leaves the vault as this device holds it
 //	share     the network's one member's share is all of it, whatever the compute block says
 //
-// Check runs at each CapCheckInterval on a Sidecar (session_component.go), reading the vault as its reader holds it,
+// Check runs at each CapCheckInterval on a Sidecar, and shortly while none has read the store in use
+// (session_component.go), reading the vault as its reader holds it,
 // and after a storage view and an expiry, each syncing it first; the storage limit is read again past
 // LimitReadInterval, the holder's status at each check. A run made past a cap continues only on its own device until
 // its bodies leave, since its newest nodes are withheld (session_continue.go's tip row).
@@ -107,6 +110,8 @@ type SessionStoreStatus struct {
 	CapBytes     int64 `json:"cap_bytes"`
 	DiskBytes    int64 `json:"disk_bytes"`
 	FreeBytes    int64 `json:"free_bytes"`
+	// The free space the holder keeps: under it the store refuses payload as at its cap.
+	ReserveBytes int64 `json:"reserve_bytes,omitempty"`
 	// When this device read it, Unix milliseconds.
 	ReadMillis int64 `json:"read_millis"`
 	// The originating store selection. A restart rebinds an offline snapshot only after checking its identity.
@@ -139,7 +144,8 @@ func SessionMemberShareOf(share *SessionMemberShare, memberCount int, settings *
 type SessionCapSources struct {
 	// The network's storage limit in bytes, -1 for none: QuotaLimits' storage through quotaLocalLimit.
 	StorageLimit func(ctx context.Context) (int64, error)
-	// The network's stored bytes as api reports them; false while no route reports them.
+	// The network's stored bytes as api last counted them; false while it has no count. An error leaves the last count
+	// standing.
 	NetworkStored func(ctx context.Context) (int64, bool, error)
 	// The network's members, for auto's 2/n.
 	MemberCount func() (int, error)
@@ -173,7 +179,7 @@ type SessionCapState struct {
 	AtNetworkCap bool `json:"at_network_cap,omitempty"`
 	AtMemberCap  bool `json:"at_member_cap,omitempty"`
 	// At WarningFraction of a cap: which, and the bytes the one tap frees to bring history under ExpiryTargetFraction
-	// of it; empty and 0 where none warns.
+	// of it; empty and 0 where none warns, and 0 at a cap whose count keeps erased bytes (expiryUsed).
 	Warning    string `json:"warning,omitempty"`
 	ExpiryNeed int64  `json:"expiry_need,omitempty"`
 	// The person's switch that expires the oldest blobs again at each cap.
@@ -251,6 +257,9 @@ type SessionCaps struct {
 	// the storage limit as last read, and when, kept LimitReadInterval
 	limit       int64
 	limitMillis int64
+	// the network's stored bytes as api last reported them, and whether it has
+	stored      int64
+	storedKnown bool
 }
 
 // Caps over args, installed on the record's writer and the journal: their hold and cut read the caps' last check.
@@ -293,7 +302,7 @@ func (self *SessionCaps) partCapped(proposed uint64) bool {
 }
 
 // The writer calls after it journals the candidates, before releasing a body in a push. A body is held for one of two
-// reasons, and each ends by itself, with a signal to the writer that then sends what waits (recordWriter.holdsBodies):
+// reasons, and each ends by itself, with a signal to the writer that then sends what waits (recordWriter.bodiesStay):
 //
 //	not known   which store is in use, as at a start before the tier was read: until the tracker names it
 //	            (sidecarSession.storeKnown)
@@ -362,6 +371,28 @@ func (self *SessionCaps) active(state *SessionCapState) bool {
 		return state == nil || (state.StoreSize == "" && !state.StatusUnavailable)
 	}
 	return state != nil && selection != 0 && state.selection == selection
+}
+
+// Whether history has what it needs of the store in use: a hosted one before any check, any other once a check read it.
+// Until then the bodies wait.
+func (self *SessionCaps) read() bool {
+	self.stateLock.Lock()
+	state := self.state
+	self.stateLock.Unlock()
+	return self.active(state) && (state == nil || !state.StatusUnavailable)
+}
+
+// Whether history waits for a check: none has read the store in use, or none has run here and bodies wait that an
+// earlier process held back.
+func (self *SessionCaps) awaited() bool {
+	if !self.read() {
+		return true
+	}
+	if self.State() != nil {
+		return false
+	}
+	held, err := self.record.writer.holdsBodies()
+	return err == nil && held
 }
 
 // The last check's state, nil before the first.
@@ -523,6 +554,23 @@ func (self *SessionCaps) storageLimit(ctx context.Context) (int64, error) {
 	return limit, nil
 }
 
+// The network's stored bytes as api last reported them, and false while it has not.
+func (self *SessionCaps) networkStored(ctx context.Context) (int64, bool, error) {
+	if self.sources.NetworkStored == nil {
+		return 0, false, nil
+	}
+	stored, ok, err := self.sources.NetworkStored(ctx)
+	if err != nil && ctx.Err() != nil {
+		return 0, false, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err == nil {
+		self.stored, self.storedKnown = stored, ok
+	}
+	return self.stored, self.storedKnown, nil
+}
+
 // Check, the vault synced first where sync is set, else read as the reader holds it: the tick's, which leaves the
 // record's syncs to their own schedule.
 func (self *SessionCaps) check(ctx context.Context, sync bool) (*SessionCapState, error) {
@@ -601,15 +649,15 @@ func (self *SessionCaps) check(ctx context.Context, sync bool) (*SessionCapState
 			}
 			return nil, err
 		}
-		state = &SessionCapState{NetworkUsed: vault, NetworkUsedEstimated: true, MemberUsed: history, CheckedMillis: self.clock.Now().UnixMilli()}
-		if self.sources.NetworkStored != nil {
-			stored, ok, err := self.sources.NetworkStored(ctx)
-			if err != nil {
-				return nil, err
-			}
-			if ok {
-				state.NetworkUsed, state.NetworkUsedEstimated = stored, false
-			}
+		state = &SessionCapState{NetworkUsed: vault, NetworkUsedEstimated: true, MemberUsed: history,
+			CheckedMillis: self.clock.Now().UnixMilli()}
+		stored, ok, err := self.networkStored(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			// api counts in windows, so its count can lack what a device just pushed, and the network holds the vault
+			state.NetworkUsed, state.NetworkUsedEstimated = max(stored, vault), false
 		}
 		memberCount := 1
 		if self.sources.MemberCount != nil {
@@ -683,6 +731,10 @@ func (self *SessionCaps) check(ctx context.Context, sync bool) (*SessionCapState
 			self.stateLock.Unlock()
 		}
 	}
+	if 0 < state.HeldBodyCount && !state.Capped() {
+		// there is room again: what waited goes now, not beside the writer's next entry
+		self.record.writer.releaseBodies(vaultId)
+	}
 	if community != nil && community.keepErr != nil {
 		err = errors.Join(err, fmt.Errorf("session caps: the holder's status was not kept: %w", community.keepErr))
 	}
@@ -717,8 +769,22 @@ func (self *SessionCaps) setCaps(state *SessionCapState, limit int64) {
 			continue
 		}
 		state.Warning = warn.name
-		state.ExpiryNeed = max(warn.used-int64(self.settings.ExpiryTargetFraction*float64(warn.base)), 0)
+		state.ExpiryNeed = max(state.expiryUsed(warn.name)-int64(self.settings.ExpiryTargetFraction*float64(warn.base)), 0)
 		break
+	}
+}
+
+// The bytes an expiry brings under ExpiryTargetFraction of capName. What api reports of a hosted network keeps erased
+// bytes until its store compacts, which nothing schedules (owner decision 247), so there an expiry has nothing to free:
+// the tap is not offered, and the person's switch takes no blob.
+func (self *SessionCapState) expiryUsed(capName string) int64 {
+	switch {
+	case capName == SessionCapMember:
+		return self.MemberUsed
+	case self.StoreSize == "" && !self.NetworkUsedEstimated:
+		return 0
+	default:
+		return self.NetworkUsed
 	}
 }
 
@@ -1183,7 +1249,7 @@ func SessionStoreStatusOf(ctx context.Context, endpoint StorageEndpoint, setting
 	return status, nil
 }
 
-// Keep the four counters of EvsStoreStatus. The migration list may fill the entire reply.
+// Keep the five counters of EvsStoreStatus. The migration list may fill the entire reply.
 // Validate its framing one row at a time and keep no migration objects.
 func sessionReadStoreStatus(body *Blob, counted bool) (*SessionStoreStatus, error) {
 	reader := body.Reader()
@@ -1207,6 +1273,8 @@ func sessionReadStoreStatus(body *Blob, counted bool) (*SessionStoreStatus, erro
 			status.DiskBytes = count
 		case 4:
 			status.FreeBytes = count
+		case 5:
+			status.ReserveBytes = count
 		}
 		return nil
 	})

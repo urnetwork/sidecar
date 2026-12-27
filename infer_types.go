@@ -114,9 +114,9 @@ type InferBinding struct {
 	// The gateway's key for the harness process the token binds; empty for an unbound token, whose calls are checked
 	// against every run of the grant's live harness processes.
 	Handle string `json:"handle,omitempty"`
-	// The marks of the gateway that bound the call, as they stand at the check (GatewayServer.BindingMarks). Nil for a
-	// binding no gateway of this process made, whose marks nobody here can read.
-	marks func(ctx context.Context) ([]string, error)
+	// The gateway that made the binding, which reads its runs' marks (infer_check_marks_source.go); nil for one no
+	// gateway of this process made, whose call the router refuses.
+	gateway inferBindingMarks
 }
 
 // Whose budget a call spends (§16.4).
@@ -198,6 +198,10 @@ type InferRequest struct {
 	// A question of a feature's own to this device's model, which runs only while no other call wants the engine and
 	// ends as soon as one does (infer_question_line.go).
 	yields bool
+	// The bench's own probe, which alone still reaches a pair that failed one (harness_probe.go).
+	harnessProbe bool
+	// A person's single call through the daemon, which belongs to no run of the Harness.
+	outsideHarness bool
 	// A local observation only. The hedge gets fresh evidence and a new invocation.
 	teeRace       *inferTeeRace
 	teeHedge      *inferTeeHedge
@@ -205,6 +209,9 @@ type InferRequest struct {
 	// Catalog or measured first-token p95 for this model and prompt band.
 	// Never taken from a caller's JSON or persisted into a session.
 	cacheFirstTokenP95 time.Duration
+	// The call a summary's fork extends, on that call and on the fork: the fork goes after the call's first token.
+	cacheLead    *inferCacheLead
+	cacheFollows *inferCacheLead
 	// A hedge already waited on this prefix. A Harness follower records K-140.
 	cacheBypassFanout bool
 	cachePing         *harnessCacheHead
@@ -213,6 +220,8 @@ type InferRequest struct {
 	cacheProgramId Id
 	cacheTaskType  string
 	cacheBurst     *harnessCacheBurst
+	// The program's agent a run's own turn counts for (infer_program_usage.go).
+	programUse *inferProgramUse
 }
 
 // Marks a final call for the provider's write policy. This dispatch hint never enters the journal.
@@ -308,6 +317,22 @@ func (self InferApiForm) changesSettingsInBand() bool {
 	return self == InferApiMessages || self == InferApiResponses
 }
 
+// Whether a change of effort on entry goes in-band over a route that speaks form. OpenAI's Responses takes the
+// configuration_update item. Nothing shows that xAI's does, and a request it refused would stop a run, so on a Grok plan
+// the change is the next request's own effort, a planned break (entry 25 §50.4 rule 2).
+func (self InferApiForm) changesEffortInBand(entry *InferCatalogEntry) bool {
+	if entry != nil && entry.Kind == InferCatalogKindPlan && entry.Provider != PlanIdChatGpt {
+		return false
+	}
+	return self.changesSettingsInBand()
+}
+
+// Whether form takes a tool's definition deferred: left out of the prefix, and read where a tool result refers to it, so
+// a load moves no byte that came before it (entry 25 §50.4 rules 1 and 9, D-CACHE-31).
+func (self InferApiForm) defersTools() bool {
+	return self == InferApiMessages
+}
+
 // A tool call the model makes: its id, the tool's name, and its arguments as JSON text, whole on tool_call_end and a
 // delta on tool_call_args.
 type InferToolCall struct {
@@ -326,6 +351,15 @@ type InferUsage struct {
 	// Recorded by the native Harness only, outside all usage and gateway JSON.
 	planReasoning *planReasoning
 	modelExit     ModelEgress
+	// The broker's catalog version a TEE or direct call named, for its model_call (§6.8).
+	catalogVersion uint64
+	// The device's own request id of a TEE or direct call, which the network's charge for it names (§9.4's subject_ref),
+	// for its model_call; zero for a local or plan call, which no broker charges.
+	requestId Id
+	// See ChargeUnknown.
+	chargeUnknown bool
+	// The provider's own word that the answer stopped at its output limit, where its API gives one. See CutByLength.
+	outputCut bool
 	// All the call's input, the provider's input fields summed (InferOpenAiUsage, InferResponsesUsage and
 	// InferMessagesUsage read each API's): reads, writes and fresh input together.
 	InputTokens  uint64 `json:"input_tokens"`
@@ -345,11 +379,30 @@ type InferUsage struct {
 	ProviderChargeNanoUsd uint64 `json:"provider_charge_nano_usd,omitempty"`
 	// Part of the call's full amount past the budget reservation (§44.4).
 	OverrunNanoUsd uint64 `json:"overrun_nano_usd,omitempty"`
+	// The budget that part ran past, by category and period (agent_day), empty where the broker names none.
+	BindingBudget string `json:"binding_budget,omitempty"`
+	// The model a direct provider served in place of the one declared, by its catalog name without the provider, or
+	// "other" for one outside the catalog; empty where it served what was declared (§6.6).
+	ServedModel string `json:"served_model,omitempty"`
 	// Legacy covered amounts from older broker replies. New settlements return zero.
 	CoveredNanoUsd uint64 `json:"covered_nano_usd,omitempty"`
 	// Why the call's cache served less than its request shared with the one before, as the device labeled it
 	// (D-CACHE-23, infer_cache_miss.go); nil where it missed nothing or nothing compared it. It stays on the device.
 	CacheMiss *InferCacheMiss `json:"cache_miss,omitempty"`
+}
+
+// Whether the provider counted the call and no charge for it has come from the broker, so ChargeNanoUsd says nothing. It
+// stays on the device.
+func (self *InferUsage) ChargeUnknown() bool {
+	return self.chargeUnknown
+}
+
+// Whether the answer was cut at its output limit, so its last words or a tool call's arguments may be missing (§7.4's
+// Length stop row, §8.5): the provider said so, or the output reached maxOutput, the request's maximum or, with none
+// asked, the model's; 0 for one nobody gave. The router's end names no reason, so an engine that says nothing of how it
+// stopped is judged by its count alone. False without a usage.
+func (self *InferUsage) CutByLength(maxOutput int64) bool {
+	return self != nil && (self.outputCut || (0 < maxOutput && uint64(maxOutput) <= self.OutputTokens))
 }
 
 // The input that was neither read from a cache nor written to one: all input less reads and writes, never below 0.

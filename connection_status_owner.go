@@ -12,8 +12,9 @@ import (
 	"fmt"
 )
 
-// A lock was held, so nothing of the owner was read. It is an ErrConnectionRefused.
-var errConnectionStatusBusy = fmt.Errorf("%w: it was busy", ErrConnectionRefused)
+// A read that found its owner, its network's state or a lock of theirs moving, and so published nothing: it says
+// nothing of who asks, and the next read may answer (see SettledConnectionRead).
+var errConnectionReadMoved = fmt.Errorf("%w: its state moved under the read", ErrConnectionRefused)
 
 // The local enrollment and the owner of its verified reads. The transport is relevant only without a member
 // replica. The identity's public fields are immutable.
@@ -53,11 +54,11 @@ func connectionStatusIdentityMatches(a, b *SidecarIdentity) bool {
 // memberReplicaLock before stateLock, including when it installs a fresh replica.
 func (self *Sidecar) connectionStatusOwner() (connectionStatusOwner, error) {
 	if !self.memberReplicaLock.TryLock() {
-		return connectionStatusOwner{}, errConnectionStatusBusy
+		return connectionStatusOwner{}, errConnectionReadMoved
 	}
 	defer self.memberReplicaLock.Unlock()
 	if !self.stateLock.TryLock() {
-		return connectionStatusOwner{}, errConnectionStatusBusy
+		return connectionStatusOwner{}, errConnectionReadMoved
 	}
 	defer self.stateLock.Unlock()
 	if self.closed || (self.ctx != nil && self.ctx.Err() != nil) {
@@ -98,4 +99,13 @@ func (self *Sidecar) registeredMemberReplicaWithLock() (*MemberReplica, bool) {
 	}
 	replica, _ := self.memberReplica.(*MemberReplica)
 	return replica, replica != nil
+}
+
+// The follower behind owner's verified reads: the member replica's own, or, for a network ur daemon hosts, which opens
+// no replica, the config component that follows for it. Nil where neither runs.
+func (self *Sidecar) connectionStatusFollower(owner connectionStatusOwner) *SidecarConfigFollower {
+	if owner.replica != nil {
+		return owner.replica.follower
+	}
+	return self.ConfigFollower()
 }

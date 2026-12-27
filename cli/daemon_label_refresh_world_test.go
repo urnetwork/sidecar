@@ -120,6 +120,12 @@ func TestDaemonLabelRefreshFilesEachNetworksNamesFromApi(t *testing.T) {
 		daemon.Close()
 		<-done
 	})
+	// ur status names each network as .ur does
+	for _, status := range (&urDaemonNetwork{daemon: daemon}).networkStatuses() {
+		if want := map[sidecar.Id]string{alpha.networkId: "a7q2m9x4k1", bravo.networkId: bravoNames.Label}[status.NetworkId]; status.Name != want {
+			t.Errorf("the daemon names network %s %q, not %q", status.NetworkId, status.Name, want)
+		}
+	}
 	for name, network := range names {
 		project := filepath.Join(home, "project-"+name)
 		writeTestUrDotUr(t, project, name)

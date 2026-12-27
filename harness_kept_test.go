@@ -390,8 +390,8 @@ func TestHarnessKeptOfASessionThatWentOnElsewhere(t *testing.T) {
 	}
 }
 
-// Two clones of one repository in a session's folder go to the same branch. The first is saved, and what the second has
-// is only here: it isn't tried again and again, nor said to be saved by the device.
+// Two clones of one repository in a session's folder go to the same branch: the second goes on from what the first saved,
+// so the commits of both are in its history, and the folder goes.
 func TestHarnessKeptOfASecondClone(t *testing.T) {
 	kept := newTestHarnessKept(t, newTestHarnessStarts(t))
 	kept.commitNote("In the first.\n", "Add the note")
@@ -404,18 +404,19 @@ func TestHarnessKeptOfASecondClone(t *testing.T) {
 	kept.writer.world.otherRef([]byte(threadRunBranch(kept.agent.Run().Id())))
 	folder := kept.close(func(ctx context.Context) error { return nil })
 	kept.await(nil)
-	held := kept.kept()
-	if held.Id != folder || len(held.Repositories) != 1 {
-		t.Fatalf("%+v", held)
-	}
-	if row := *held.Repositories[0]; row != (HarnessKeptRepository{Directory: "work2", Remote: kept.remote(), CommitCount: 1, Way: HarnessKeptStays}) {
-		t.Errorf("%+v", row)
-	}
-	kept.await(nil)
-	kept.starts.holds(folder, "Add the note")
+	kept.gone(folder)
 	if threads, err := kept.store.List(t.Context()); err != nil || len(threads) != 1 {
 		t.Errorf("%d threads: %v", len(threads), err)
 	}
+	branch := threadRunBranch(kept.agent.Run().Id())
+	other := newTestHarnessGitDevice(t, kept.writer.otherDevice(t, "second device"), nil)
+	events = other.prompt("What was saved?",
+		testHarnessGitCall(t, "clone", "clone", other.remote(), "copy"),
+		testHarnessGitCall(t, "fetch", "-C", "copy", "fetch", "origin", branch),
+		testHarnessGitCall(t, "switch", "-C", "copy", "switch", branch),
+		testHarnessGitCall(t, "log", "-C", "copy", "log"))
+	other.answered(events, "log", "Add the note")
+	other.answered(events, "log", "Another note")
 }
 
 // A branch that a refused version stopped keeps no session's work in its repository from being saved: it has what stood

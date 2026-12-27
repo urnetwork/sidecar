@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -16,8 +17,8 @@ import (
 )
 
 // A save goes on where an earlier one stopped once it had made the branch, and a second one sees the same tip and the same
-// thread, one the person finished too. A branch of that name at another commit is somebody else's. Another device can
-// recover the uncommitted edit.
+// thread, one the person finished too. A branch of that name at another commit is what the run saved before: the save goes
+// on from it, and both stay in its history. Another device can recover the uncommitted edit.
 func TestThreadWorkspacePreservedOnTheRunsOwnBranch(t *testing.T) {
 	world, writer, bundled := newGitWorld(t)
 	dir := writer.Clone()
@@ -59,14 +60,70 @@ func TestThreadWorkspacePreservedOnTheRunsOwnBranch(t *testing.T) {
 	gitStock(t, work, "branch", "ur/"+hex.EncodeToString(otherRunId[:])+"/open", "main")
 	other := *args
 	other.Source.RunId = &otherRunId
-	if _, err := repo.PreserveThreadWorkspace(t.Context(), &other); !errors.Is(err, sidecar.ErrGitBranchExists) {
-		t.Fatalf("a branch of the run's name at another commit: %v", err)
+	before := strings.TrimSpace(gitStock(t, work, "rev-parse", "main"))
+	joined, err := repo.PreserveThreadWorkspace(t.Context(), &other)
+	if err != nil || !joined.Opened || joined.Version.Thread.Where.Branch != "ur/"+hex.EncodeToString(otherRunId[:])+"/open" {
+		t.Fatalf("a branch of the run's name at another commit: %+v %v", joined, err)
+	}
+	if history := gitStock(t, work, "log", "--format=%H", joined.Version.Thread.Where.Branch); !strings.Contains(history, before) ||
+		!strings.Contains(history, filed.Version.Thread.Where.Oid.String()) {
+		t.Fatalf("a commit of the run's branch is gone from its history: %s", history)
 	}
 	for name, want := range map[string]string{"main": "original\n", branch: "saved edit\n"} {
 		_, _, clone, _ := gitWorldClone(t, world, bundled, name, "")
 		content, err := os.ReadFile(filepath.Join(clone, "README.md"))
 		if err != nil || string(content) != want {
 			t.Fatalf("branch %q: %q, %v", name, content, err)
+		}
+	}
+}
+
+// A run taken up again after its work was saved goes on from the branch it was on before, or in a new clone where its
+// folder is gone. What it leaves then is saved too, on the same branch after what was saved first, and is the same thread.
+func TestThreadWorkspacePreservedAgainOnceItsRunWentOn(t *testing.T) {
+	for _, cloned := range []bool{false, true} {
+		world, writer, bundled := newGitWorld(t)
+		dir := writer.Clone()
+		writer.Commit(dir, "first", map[string]*string{"README.md": evsgit.Text("original\n")})
+		if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+			t.Fatalf("the fixture push: %s", out)
+		}
+		store := testThreadStore(t, newTestRecordWorld(t).device(true).open())
+		runId, agentId := sidecar.NewId(), sidecar.NewId()
+		args := &sidecar.ThreadWorkspaceArgs{Store: store, Source: sidecar.ThreadSource{Kind: sidecar.ThreadSourceRun, RunId: &runId, AgentId: &agentId},
+			Committer: &sidecar.GitCommitter{ClientId: bundled.ClientId, Name: "bundled"}}
+		repo, _, work, _ := gitWorldClone(t, world, bundled, "main", "")
+		if err := os.WriteFile(filepath.Join(work, "README.md"), []byte("saved edit\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		first, err := repo.PreserveThreadWorkspace(t.Context(), args)
+		if err != nil {
+			t.Fatalf("cloned %v: the first save: %v", cloned, err)
+		}
+		if cloned {
+			repo, _, work, _ = gitWorldClone(t, world, bundled, "main", "")
+		} else if _, err := repo.Switch(t.Context(), "main", false, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(work, "later.txt"), []byte("after the restart\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		again, err := repo.PreserveThreadWorkspace(t.Context(), args)
+		if err != nil {
+			t.Fatalf("cloned %v: the second save: %v", cloned, err)
+		}
+		saved, tip := first.Version.Thread.Where, again.Version.Thread.Where
+		if again.Opened || again.Version.Thread.Id != first.Version.Thread.Id || tip.Branch != saved.Branch || *tip.Oid == *saved.Oid {
+			t.Fatalf("cloned %v: the second save filed %+v after %+v", cloned, tip, saved)
+		}
+		_, _, clone, _ := gitWorldClone(t, world, bundled, tip.Branch, "")
+		for name, want := range map[string]string{"README.md": "original\n", "later.txt": "after the restart\n"} {
+			if content, err := os.ReadFile(filepath.Join(clone, name)); err != nil || string(content) != want {
+				t.Fatalf("cloned %v: %s on the run's branch: %q, %v", cloned, name, content, err)
+			}
+		}
+		if history := gitStock(t, clone, "log", "--format=%H"); !strings.Contains(history, saved.Oid.String()) {
+			t.Fatalf("cloned %v: what was saved first is not in the branch's history: %s", cloned, history)
 		}
 	}
 }

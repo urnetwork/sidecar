@@ -60,6 +60,10 @@ func harnessManageCommand(cmd *HarnessRpcCommand, requested bool) (Id, bool) {
 	switch cmd.Type {
 	case HarnessRpcPrompt, HarnessRpcSteer, HarnessRpcFollowUp:
 		var text string
+		if _, _, paired := harnessPairedText(cmd); paired && !requested && cmd.Decode("message", &text) && text != "" {
+			// signed for the link itself: only one with a paired device takes it
+			return id, true
+		}
 		if requested && cmd.Type == HarnessRpcFollowUp || len(cmd.fields) != 5 || !cmd.Decode("message", &text) || text == "" {
 			return Id{}, false
 		}
@@ -71,6 +75,11 @@ func harnessManageCommand(cmd *HarnessRpcCommand, requested bool) (Id, bool) {
 			return Id{}, false
 		}
 		if len(cmd.fields) != 1 {
+			return Id{}, false
+		}
+	case HarnessRpcDeadline, HarnessRpcQuestions, HarnessRpcThread:
+		// the run's own person alone, never another member's device
+		if requested || len(cmd.fields) != 2 || cmd.Field("params") == nil {
 			return Id{}, false
 		}
 	default:

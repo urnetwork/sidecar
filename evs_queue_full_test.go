@@ -3,13 +3,15 @@
 // The write queue at a holder with no room, its store at its cap or its disk full: what waits stays, uncounted and
 // with its content, however many rounds the holder refuses, and lands once when there is room. Meanwhile the device that
 // made it shows it waiting and the holder full, and its mail receiver has senders come again; a holder that is away, or
-// an answer lost, says nothing of room.
+// an answer lost, says nothing of room. A removal behind what waits goes ahead where it touches no path a change before it
+// names, since a full store takes removals (evs_queue_deliver.go's full row; §11.13.1's refusal row).
 
 package sidecar
 
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -439,4 +441,133 @@ func TestEvsQueueShowsAFullHolderThatRefusesARecord(t *testing.T) {
 	}
 	writer.requireCommitted(t, queueId)
 	requireEvsQueueTestStatus(t, "room again", device, 0, false)
+}
+
+// Refuses the next count pushes as a held store does at limitKey.
+func (self *evsQueueTestWriter) refuseForRoom(limitKey string, count int) {
+	self.server.stateLock.Lock()
+	defer self.server.stateLock.Unlock()
+	for range count {
+		self.server.pushRefusals = append(self.server.pushRefusals, &evsTestRefusal{
+			status: http.StatusForbidden,
+			reply: &protocol.EvsRefusalReply{
+				Code:  protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT,
+				Quota: &protocol.EvsQuotaRefusal{LimitKey: limitKey, Limit: 10, Used: 10},
+			},
+		})
+	}
+}
+
+// At the cap and within the disk's reserve alike, a change made while the holder was away waits past
+// QueueFailureCount refusals and a restart, and lands once, with what follows it, when there is room.
+func TestEvsQueueWaitsOutAFullStore(t *testing.T) {
+	for _, limitKey := range []string{"store_cap", "store_disk"} {
+		writer := newEvsQueueTestWriter(t)
+		writer.test.client.settings.QueueFailureCount = 2
+		writer.commit(t, "full/seed.txt", []byte("seed"))
+		writer.holder.goAway()
+		firstId := writer.queue(t, "full/a.txt", []byte("made while away"), 1, nil)
+		secondId := writer.queue(t, "full/b.txt", []byte("made after it"), 2, nil)
+		writer.holder.comeBack()
+		for round := range 4 {
+			writer.refuseForRoom(limitKey, 1)
+			if err := writer.test.client.DeliverQueue(t.Context()); !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT) {
+				t.Fatalf("%s, round %d: %v", limitKey, round, err)
+			}
+			if round == 1 {
+				writer.restart(t)
+				writer.test.client.settings.QueueFailureCount = 2
+			}
+		}
+		waiting, err := writer.test.client.QueueWaiting(true)
+		if err != nil || len(waiting) != 2 || waiting[0].QueueId != firstId || waiting[1].QueueId != secondId {
+			t.Fatalf("%s: the changes kept while the store is full: %+v, %v", limitKey, waiting, err)
+		}
+		if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+			t.Fatalf("%s: once there is room: %v", limitKey, err)
+		}
+		writer.requireCommittedOnceInOrder(t, firstId, secondId)
+		writer.requireRead(t, "full/a.txt", []byte("made while away"))
+		writer.requireRead(t, "full/b.txt", []byte("made after it"))
+	}
+}
+
+// Another refusal under the same code, a plan's quota, is of no room either, which passes: the change stays past
+// QueueFailureCount rounds, with nothing told as refused, and lands once the plan takes it (owner decision 1458).
+func TestEvsQueueKeepsAChangeRefusedByAPlansQuota(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	client.settings.QueueFailureCount = 2
+	writer.commit(t, "full/seed.txt", []byte("seed"))
+	writer.holder.goAway()
+	queueId := writer.queue(t, "full/a.txt", []byte("a"), 1, nil)
+	writer.holder.comeBack()
+	for round := range client.settings.QueueFailureCount + 2 {
+		writer.refuseForRoom("evs_file_size", 1)
+		if err := client.DeliverQueue(t.Context()); !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT) {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		if entry := writer.entry(t, queueId); entry.State != EvsQueueWaiting {
+			t.Fatalf("round %d, a change past another limit: %+v", round, entry)
+		}
+	}
+	if status, err := client.QueueStatus(); err != nil || status.Refused != 0 || status.Count != 1 || status.Waits != EvsQueueWaitsFull {
+		t.Fatalf("the status: %+v, %v", status, err)
+	}
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommittedOnceInOrder(t, queueId)
+	writer.requireRead(t, "full/a.txt", []byte("a"))
+}
+
+// The person frees room from the device whose own change waits for it: the removal of another path lands first, the
+// removal of the waiting change's path stays behind it, and the change lands after.
+func TestEvsQueueRemovalGoesPastAChangeWaitingForRoom(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	writer.commit(t, "full/old.txt", []byte("large and old"))
+	writer.holder.goAway()
+	waitingId := writer.queue(t, "full/new.txt", []byte("waits for room"), 1, nil)
+	removalId := writer.queue(t, "full/old.txt", nil, 2, nil)
+	ownRemovalId := writer.queue(t, "full/new.txt", nil, 3, nil)
+	writer.holder.comeBack()
+	writer.refuseForRoom("store_cap", 1)
+	if err := client.DeliverQueue(t.Context()); !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT) {
+		t.Fatalf("the round at the cap: %v", err)
+	}
+	writer.requireCommitted(t, removalId)
+	if _, _, err := writer.read(t, "full/old.txt"); !errors.Is(err, ErrEvsPathAbsent) {
+		t.Fatalf("the removed path: %v", err)
+	}
+	waiting, err := client.QueueWaiting(true)
+	if err != nil || len(waiting) != 2 || waiting[0].QueueId != waitingId || waiting[1].QueueId != ownRemovalId {
+		t.Fatalf("what waits for room: %+v, %v", waiting, err)
+	}
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommittedOnceInOrder(t, removalId, waitingId, ownRemovalId)
+}
+
+// The same where the store moved whole to another holder while both waited: the removal still goes ahead there.
+func TestEvsQueueRemovalGoesPastInAStoreThatMovedWhole(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	writer.commit(t, "full/old.txt", []byte("large and old"))
+	writer.holder.goAway()
+	waitingId := writer.queue(t, "full/new.txt", []byte("waits for room"), 1, nil)
+	removalId := writer.queue(t, "full/old.txt", nil, 2, nil)
+	writer.holder.holderId = evsTestId("the next holder")
+	writer.hold(t)
+	writer.holder.comeBack()
+	writer.refuseForRoom("store_cap", 1)
+	if err := client.DeliverQueue(t.Context()); !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT) {
+		t.Fatalf("the round at the cap: %v", err)
+	}
+	writer.requireCommitted(t, removalId)
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommittedOnceInOrder(t, removalId, waitingId)
 }

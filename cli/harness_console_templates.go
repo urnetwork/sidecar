@@ -63,8 +63,9 @@ func urTemplateRepository(repository string) bool {
 // An unavailable host can deny a request, but never replace the selection.
 func (self *urTemplateConsole) load(ctx context.Context, view *urHarnessView) {
 	provider := &sidecar.EnclaveProviderAnswer{}
-	// an older daemon has no such method, and its preview says the rest
-	if err := view.cli.callDaemon(ctx, sidecar.DaemonMethodEnclaveProvider, &sidecar.EnclaveProviderParams{Network: view.network}, false, provider); err == nil && provider.None {
+	err := view.cli.callDaemon(ctx, sidecar.DaemonMethodEnclaveProvider, &sidecar.EnclaveProviderParams{Network: view.network}, false, provider)
+	// a daemon from before the question installs none either. Any other failure is the preview's to say
+	if urDaemonLacksMethod(err) || err == nil && !provider.Templates {
 		self.message = urNotYet
 		return
 	}
@@ -100,14 +101,18 @@ func (self *urTemplateConsole) file(ctx context.Context, view *urHarnessView) {
 	self.preview = nil
 	self.ask = false
 	result := &sidecar.ProgramTemplateResult{}
-	if err := view.cli.callDaemon(ctx, sidecar.DaemonMethodProgramTemplateInstall, &self.request, true, result); err != nil {
+	if err := view.cli.awaitDaemon(ctx, sidecar.DaemonMethodProgramTemplateInstall, &self.request, true, result); err != nil {
 		self.message = "Check Programs for the result before trying again."
 		return
 	}
 	switch {
 	case result.Pending != "":
 		self.message = "Waiting for approval " + sidecar.HarnessSanitizeLine(result.Pending)
-	case result.Parked:
+	case result.Words != "":
+		self.message = sidecar.HarnessSanitizeLine(result.Words)
+	case result.Running:
+		self.message = "Approved. The first run is on its way."
+	case result.Parked && result.Pull == "":
 		self.message = "Waiting for review. Nothing pushed."
 	default:
 		self.message = "Program " + result.Program.String() + " · " + sidecar.HarnessSanitizeLine(result.Branch)

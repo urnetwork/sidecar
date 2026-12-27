@@ -17,8 +17,7 @@
 //	         below 90%, since the list is then gone
 //	list     PreviewCleanup: TEAM-M4-01's CleanupList at the newest verified state, the same on every admin device at
 //	         one pin, each Worker with its admission position and time from its row (QD-646), never a clock of this
-//	         device's, its leaf's last change where a group this device is a leaf of shows one (KEYS-M4-01's group
-//	         view, identity_act_stale.go), and the counted signatures its revocation needs; a ListId over what a
+//	         device's, when it last ran where that can be read (identity_worker_use.go), and the counted signatures its revocation needs; a ListId over what a
 //	         revoke signs
 //	revoke   a person's confirmation alone, on /dev/tty or in an app (D-CORE-13), on an admin's approval-capable device:
 //	         the list derived again at the tip and refused with nothing signed unless its ListId is the one this
@@ -44,6 +43,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -75,8 +75,7 @@ type SidecarCleanupWorker struct {
 	// clock of this device's. AdmittedTime is zero for a row that carries none.
 	AdmittedAt   uint64
 	AdmittedTime time.Time
-	// Its leaf's last change, the newest a group this device is a leaf of shows; zero where none does or no group view
-	// is installed.
+	// When its newest ReaderKey was made, as SidecarWorkerUse says it; zero where that cannot be read.
 	LastChange time.Time
 	// The counted signatures its revocation needs: 1, or k for an AdminSet member's Worker, whose revocation then goes
 	// as a proposal other AdminSet devices cosign (§7.9's several row).
@@ -123,8 +122,53 @@ type SidecarCleanupRevocation struct {
 	Revoked []Id
 	// §7.9's 32-byte proposal_id of each revocation that went as a proposal, by Worker, while cosigns are due.
 	Proposals map[Id][]byte
+	// When a proposal lapses unless others signed it. Zero with none.
+	NotAfter time.Time
 	// The statements are signed and kept, and a post's answer was lost: they go again with the same bytes.
 	Pending bool
+}
+
+// The proposal_id, in hex, of each revocation that waits for others, in the list's order.
+func (self *SidecarCleanupRevocation) ProposalIds() []string {
+	proposalIds := []string{}
+	if self != nil {
+		for _, workerId := range self.Revoked {
+			if proposalId, ok := self.Proposals[workerId]; ok {
+				proposalIds = append(proposalIds, hex.EncodeToString(proposalId))
+			}
+		}
+	}
+	return proposalIds
+}
+
+// What the act did and what waits still, for a person to read: empty where each Worker was revoked by this one signature.
+func (self *SidecarCleanupRevocation) Text() string {
+	if self == nil || len(self.Proposals) == 0 {
+		return ""
+	}
+	workers := func(count int) string {
+		if count == 1 {
+			return "1 page Worker"
+		}
+		return fmt.Sprintf("%d page Workers", count)
+	}
+	text := "No page Worker is revoked yet. "
+	if revoked := len(self.Revoked) - len(self.Proposals); 0 < revoked {
+		text = "Revoked " + workers(revoked) + ". "
+		if self.Pending {
+			text = "Signed the revocation of " + workers(revoked) + ". "
+		}
+	}
+	waits, stays := " waits", " and stays"
+	if 1 < len(self.Proposals) {
+		waits, stays = " wait", " and stay"
+	}
+	text += workers(len(self.Proposals)) + waits + " for another Owner's or Admin's signature," + stays + " admitted until then. The request lapses on " +
+		self.NotAfter.UTC().Format(sidecarProposalTimeFormat) + "."
+	if self.Pending {
+		text += " The network's answer was lost, so what was signed is sent again until it lands."
+	}
+	return text
 }
 
 // The cleanup kind (identity_approvals.go's table).
@@ -280,7 +324,7 @@ func sidecarCleanupListId(members []SidecarCleanupMember) Id {
 }
 
 // The list at the authority's newest verified state for admissionCap, as identity's device shows it: CleanupList's
-// members and Workers, each Worker's leaf's last change from the group view where it answers, its signatures from the
+// members and Workers, when each Worker last ran where that can be read, its signatures from the
 // log, and Presence from the log's rule over the statements a revoke signs.
 func (self *Sidecar) deriveCleanup(ctx context.Context, authority SidecarAuthority, identity *SidecarIdentity, admissionCap int) *SidecarCleanupList {
 	list := &SidecarCleanupList{AdmissionCap: admissionCap, Members: []SidecarCleanupMember{}}
@@ -308,27 +352,16 @@ func (self *Sidecar) deriveCleanup(ctx context.Context, authority SidecarAuthori
 		list.Members = append(list.Members, listed)
 	}
 
-	// each Worker's leaf's last change, where a group this device is a leaf of shows one; what the view cannot answer
-	// shows none, since the list and what a revoke signs rest on the log alone
+	// when each Worker last ran; what cannot be read shows none, since the list and what a revoke signs rest on the log
+	// alone
 	if workerIds := list.workerIds(); 0 < len(workerIds) {
-		if view := self.staleGroupView(); view != nil {
-			leaves, err := view.StaleLeaves(ctx, workerIds)
-			var byWorker map[Id][]*SidecarStaleLeaf
-			if err == nil {
-				byWorker, err = sidecarStaleLeavesByWorker(leaves, workerIds)
-			}
-			if err != nil {
-				self.log.Infof("[identity]the cleanup list shows no leaf's last change: %s", err)
-			}
-			for i := range list.Members {
-				for j := range list.Members[i].Workers {
-					worker := &list.Members[i].Workers[j]
-					for _, leaf := range byWorker[worker.SidecarId] {
-						if worker.LastChange.Before(leaf.LastChange) {
-							worker.LastChange = leaf.LastChange
-						}
-					}
-				}
+		uses, err := self.readWorkerUses(ctx, workerIds)
+		if err != nil {
+			self.log.Infof("[identity]the cleanup list shows no Worker's last use: %s", err)
+		}
+		for _, member := range list.Members {
+			for index := range member.Workers {
+				member.Workers[index].LastChange = uses[member.Workers[index].SidecarId].LastChange
 			}
 		}
 	}
@@ -441,10 +474,21 @@ func (self *Sidecar) RevokeCleanup(ctx context.Context, approvalId Id, origin Si
 	if revokeErr != nil && !errors.Is(revokeErr, ErrSidecarActPending) {
 		return revocation, revokeErr
 	}
-	if err := self.closeApprovalItem(approvalId, SidecarDecisionRevoke); err != nil {
+	if err := self.closeApprovalItem(item, SidecarDecisionRevoke, revokeErr != nil); err != nil {
 		return revocation, err
 	}
 	return revocation, revokeErr
+}
+
+// As DecideApproval, with what a cleanup's revoke did, which may leave Workers waiting for others' signatures. Nil for
+// any other decision.
+func (self *Sidecar) DecideApprovalCleanup(ctx context.Context, approvalId Id, decision string, origin SidecarActOrigin, check SidecarPresenceCheck) (*SidecarCleanupRevocation, error) {
+	if decision == SidecarDecisionRevoke {
+		if _, err := self.openCleanupItem(approvalId); err == nil {
+			return self.RevokeCleanup(ctx, approvalId, origin, check)
+		}
+	}
+	return nil, self.DecideApproval(ctx, approvalId, decision, origin, check)
 }
 
 // Signs item's revoke: the list at the tip, the shown one's ListId or ErrSidecarCleanupStale, then one act of
@@ -511,6 +555,7 @@ func (self *Sidecar) revokeCleanupItem(ctx context.Context, authority SidecarAut
 	}
 	for index, workerId := range proposals {
 		revocation.Proposals[workerId] = act.proposalId(index)
+		revocation.NotAfter = time.UnixMilli(act.statements[index].notAfterMs)
 	}
 
 	testHookBarrier("identity.cleanup.sign.before", item.ItemId.String())
@@ -530,8 +575,15 @@ func (self *Sidecar) revokeCleanupItem(ctx context.Context, authority SidecarAut
 	// the revocations that landed, as a device's does (QD-1205): a proposal's lands at its completing cosign, whose
 	// device saves then (identity_revoke_cosign.go)
 	var newest *bridge.AuthPin
-	for _, pin := range pins {
-		if pin != nil && (newest == nil || newest.GetVersion() < pin.GetVersion()) {
+	for index, pin := range pins {
+		if pin == nil {
+			continue
+		}
+		if _, proposed := proposals[index]; !proposed {
+			// each shows until another device holds it, as a device's removal does (§6.4's revoker row)
+			self.trackRevocation(pin.GetVersion())
+		}
+		if newest == nil || newest.GetVersion() < pin.GetVersion() {
 			newest = pin
 		}
 	}

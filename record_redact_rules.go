@@ -28,6 +28,9 @@ type redactRule struct {
 	allow []string
 	// Patterns a whole match containing a match of any of is not a secret: a name that says what it holds is none.
 	allowMatch []string
+	// Whether the secret's alphabet holds a period, so the period of a sentence that ends in it is matched too: it is
+	// cut off the secret, which is then the same value wherever it is written (DESIGN-COMPUTE §37.5).
+	sentenceEnd bool
 	// A PII rule: run only while the harness config hashes PII, and never by Scan, since PII is no credential.
 	pii bool
 	// The rule's class (scrub_rules.go); empty derives it: always for ur's formats and private keys, pii for PII,
@@ -35,8 +38,13 @@ type redactRule struct {
 	class ScrubClass
 }
 
-// gitleaks' trailing delimiter, which keeps a token from matching inside a longer word.
-const redactTokenEnd = "(?:[\\x60'\"\\s;]|\\\\[nr]|$)"
+// gitleaks' trailing delimiter, which keeps an assignment's value from matching inside a longer word.
+const redactValueEnd = "(?:[\\x60'\"\\s;]|\\\\[nr]|$)"
+
+// What ends a token of a known format: whatever cannot go on a longer word, a path, a host or an encoding, so that one
+// before a comma or a closing bracket, or at a sentence's end, is the value met everywhere else (DESIGN-COMPUTE §37.5's
+// ends). A sentence's mark ends one only where no such character follows it.
+const redactTokenEnd = "(?:[^\\w.:!?/+=@%#$~-]|[.:!?]+(?:[^\\w.:!?/+=@%#$~-]|$)|$)"
 
 // The rules, in the order a marker's rule is chosen where two overlap: §16.7's own first.
 var redactRules = []*redactRule{
@@ -46,24 +54,35 @@ var redactRules = []*redactRule{
 		keywords: []string{"-----begin"},
 		pattern:  "(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\\s\\S-]{64,}?KEY(?: BLOCK)?-----",
 	},
-	// one a payload cut before its END: the header and the base64 that follows it
+	// one a payload cut before its END: the header and the base64 that follows it. It stops at the five hyphens of an
+	// END line, which it takes, since what follows a whole block is not the key's.
 	{
 		id:       "private-key",
 		keywords: []string{"-----begin"},
-		pattern:  "(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[A-Za-z0-9+/=\\s:,-]{16,}",
+		pattern: "(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----(?:-{0,4}[A-Za-z0-9+/=\\s:,]){16,}" +
+			"(?:-----END[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----)?",
 	},
-	// §16.7's JWTs, gitleaks' jwt
+	// §16.7's JWTs, gitleaks' jwt, whose value takes a backslash before a slash alone: in JSON text any other opens an
+	// escape after the token, such as the line break before the next word, and the token with that word would be a new
+	// value of the list
 	{
 		id:       "jwt",
 		keywords: []string{"ey"},
-		pattern:  "\\b(ey[a-zA-Z0-9]{17,}\\.ey[a-zA-Z0-9\\/\\\\_-]{17,}\\.(?:[a-zA-Z0-9\\/\\\\_-]{10,}={0,2})?)" + redactTokenEnd,
-		entropy:  3,
+		pattern: "\\b(ey[a-zA-Z0-9]{17,}\\.ey(?:[a-zA-Z0-9/_-]|\\\\/){17,}\\.(?:(?:[a-zA-Z0-9/_-]|\\\\/){10,}={0,2})?)" +
+			redactTokenEnd,
+		entropy: 3,
 	},
 	// URnetwork's auth key with any client-only #bundle, whole (§7.8): ur-authkey-<id>-<secret>[#<bundle>]
 	{
 		id:       "ur-authkey",
 		keywords: []string{"ur-authkey-"},
 		pattern:  "ur-authkey-[A-Za-z0-9_#-]+",
+	},
+	// A Team invite's link with its client-only part, or its bearer alone (§7.5): ur-invite-<id>-<secret>[#<fragment>]
+	{
+		id:       "ur-invite",
+		keywords: []string{"ur-invite-"},
+		pattern:  "ur-invite-[a-z2-7]{26}-[A-Za-z0-9_#-]+",
 	},
 	// URnetwork's API key (§7.8)
 	{
@@ -229,12 +248,16 @@ var redactRules = []*redactRule{
 		keywords: []string{"pscale_tkn_"},
 		pattern:  "\\b(pscale_tkn_(?i)[\\w=\\.-]{32,64})" + redactTokenEnd,
 		entropy:  3,
+
+		sentenceEnd: true,
 	},
 	{
 		id:       "planetscale-password",
 		keywords: []string{"pscale_pw_"},
 		pattern:  "(?i)\\b(pscale_pw_(?i)[\\w=\\.-]{32,64})" + redactTokenEnd,
 		entropy:  3,
+
+		sentenceEnd: true,
 	},
 	{id: "prefect-api-token", keywords: []string{"pnu_"}, pattern: "\\b(pnu_[a-zA-Z0-9]{36})" + redactTokenEnd, entropy: 2},
 	{

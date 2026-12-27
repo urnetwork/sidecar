@@ -96,6 +96,37 @@ func TestRecordPinSessionCold(t *testing.T) {
 	}
 }
 
+// An island's reader keeps only its own head in memory, and still answers for every other writer (PROG-3).
+func TestRecordPinSessionWriterHeads(t *testing.T) {
+	logId, canonical := coldPinDocument(t, 1027, 1025)
+	host, reader, _ := testPinSession(t, logId)
+	if err := reader.chain.writeFile(recordPinName(logId), canonical); err != nil {
+		t.Fatal(err)
+	}
+	want, err := readRecordPins(reader.chain, logId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.Sync(t.Context(), logId); err != ErrRecordStreamsUnavailable {
+		t.Fatalf("cold Sync: %v", err)
+	}
+	log := reader.readLog(logId)
+	if log.pinIndex == nil || len(log.pins.writerHeads) > 1 || len(want.writerHeads) < 2 {
+		t.Fatalf("the pins of %d writers are not indexed", len(want.writerHeads))
+	}
+	unpinned := NewId()
+	want.writerHeads[unpinned] = RecordChainHead{}
+	for writer, head := range want.writerHeads {
+		if got, err := reader.pinnedHead(log, writer); err != nil || got != head {
+			t.Fatalf("the pinned head of %s is %+v, want %+v: %v", writer, got, head, err)
+		}
+	}
+	host.closeRecordPinSession()
+	if _, err := reader.pinnedHead(log, unpinned); err != ErrSidecarClosed {
+		t.Fatalf("a closed reader's pinned head: %v", err)
+	}
+}
+
 // A successful rename with an error reported afterwards.
 type pinLateFailure struct {
 	SidecarStore
@@ -157,7 +188,7 @@ func TestRecordPinSessionSwap(t *testing.T) {
 	}
 	reader.chain.store = store
 	durable, err := readRecordPins(reader.chain, logId)
-	if err != nil || durable.streamVersions[missing] != 4 || durable.streamVersions[local] != 3 || durable.writerHeads[local].Seq != 2 || durable.writerHeads[behind].Seq != 7 || durable.writerHeads[missing].Seq != 9 {
+	if err != nil || durable.streamVersions[missing] != 4 || durable.streamVersions[local] != 3 || durable.writerHeads[local] != original.writerHeads[local] || durable.writerHeads[behind].Seq != 7 || durable.writerHeads[missing].Seq != 9 {
 		t.Fatalf("incorrect candidate: %v %v", durable, err)
 	}
 	if err := reader.Sync(t.Context(), logId); err != nil {
@@ -326,5 +357,41 @@ func TestRecordPinSessionCallbackPanic(t *testing.T) {
 		if len(session.owned) != 1 || !session.owned[reader.readLog(logId).pinIndex.rows] {
 			t.Fatal("abandoned candidate or lost previous generation")
 		}
+	}
+}
+
+// A program's run of another writer is judged against that writer's head in the index too: the pins held in memory name
+// this device's own stream alone, by which no other writer's run would ever open.
+func TestProgramRunsOtherWriterIsPinnedByTheIndex(t *testing.T) {
+	logId, canonical := coldPinDocument(t, 1027, 1025)
+	_, reader, _ := testPinSession(t, logId)
+	if err := reader.chain.writeFile(recordPinName(logId), canonical); err != nil {
+		t.Fatal(err)
+	}
+	want, err := readRecordPins(reader.chain, logId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.Sync(t.Context(), logId); err != ErrRecordStreamsUnavailable {
+		t.Fatalf("cold Sync: %v", err)
+	}
+	log := reader.readLog(logId)
+	store, looked := &ProgramStore{record: &SidecarRecord{reader: reader}}, 0
+	for writer, head := range want.writerHeads {
+		if _, held := log.pins.writerHeads[writer]; held {
+			continue
+		}
+		if looked += 1; looked == 8 {
+			break
+		}
+		// nothing of the writer's record is read yet, so the view names how far it is pinned
+		log.writerChains[writer] = newRecordReadChain()
+		var behind *programRecordBehindError
+		if err := store.viewProgramWriterOnce(t.Context(), logId, writer, Id{}, nil); !errors.As(err, &behind) || behind.pinned != head.Seq || head.Seq == 0 {
+			t.Fatalf("another writer's run, pinned at %d: %v", head.Seq, err)
+		}
+	}
+	if looked == 0 {
+		t.Fatal("the pins in memory name every writer")
 	}
 }

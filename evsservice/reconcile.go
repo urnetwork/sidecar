@@ -5,11 +5,14 @@
 //	apply  the newest projection's RepoDelete a repo/ lacks is applied as DELETE would apply it (decideDelete), from
 //	       its row's time and signer on any day (QD-743, QD-798), so a RepoDelete whose entry the gate's log no longer
 //	       keeps, or never held, still reaches deleted and its shred's start; and a projected RepoRestore of the
-//	       deletion repo/ shows as restore would (decideRestore), each P0 lifecycle
+//	       deletion repo/ shows, or of a later one, as restore would (decideRestore), each P0 lifecycle. A hidden copy
+//	       whose repo is deleted before it opened is given up (decideTakeBackDeleted)
 //	queue  each deleted repo's start, 7 d 10 min after its RepoDelete's entry, and each shredding repo's shred, under
-//	       the shred's once keys (shred.go); and a moved repo's frees while the store still holds an object of it or
-//	       they have not written their end, since a kill or a queue that did not answer between the move's completion
-//	       and its queueing leaves them unqueued
+//	       the shred's once keys (shred.go); and a moved repo's frees while the store still holds an object or a key of
+//	       it or they have not written their end, since a kill or a queue that did not answer between the move's
+//	       completion and its queueing leaves them unqueued, and the hosted evs has no queue of its own (it holds no
+//	       Postgres), so there this walk is what frees a repo that moved home. A moved repo's frees ask nothing of the
+//	       projection, which a device's store has yet to load as it opens
 //	held   the final pass of every removal of which held/ keeps something (held.go), which deletes that once no hold
 //	       covers the repo: evacuation's records come there with no pass queued
 //
@@ -50,7 +53,7 @@ type EvsReconcileCounts struct {
 	Repos int
 	// Statements applied: deletions and restores.
 	Applied int
-	// Shred passes queued.
+	// Shred passes queued, a moved repo's frees among them.
 	Queued int
 	// Repos left as they were for an error, which the next walk tries again.
 	Failed int
@@ -182,7 +185,10 @@ func reconcileRepo(ctx context.Context, host *sidecar.ServiceHost, deletions Evs
 		return err
 	}
 	object := read.Object
-	if deletions != nil && len(object.GetNetworkId()) == 16 {
+	// a statement of the projection changes no repo/ in another state
+	applies := object.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE || object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED ||
+		evsRepoHiddenCopy(object.GetState())
+	if deletions != nil && applies && len(object.GetNetworkId()) == 16 {
 		deletion, err := deletions.RepoDeletion(ctx, sidecar.Id(object.GetNetworkId()), repoId)
 		if err != nil {
 			return err
@@ -190,10 +196,12 @@ func reconcileRepo(ctx context.Context, host *sidecar.ServiceHost, deletions Evs
 		var decide repoDecide
 		switch {
 		case deletion == nil:
-		case deletion.Restored && object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED && evsRepoNamesDeletion(object, deletion.DeletionId):
+		case deletion.Restored && object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED &&
+			(evsRepoNamesDeletion(object, deletion.DeletionId) || evsRepoDeletedBefore(object, deletion)):
 			decide = decideRestore(deletion, host.ClockOrReal().Now())
 		case !deletion.Restored && !evsRepoNamesDeletion(object, deletion.DeletionId) &&
-			(object.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE || object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED && deletion.Now):
+			(object.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE ||
+				object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED && (deletion.Now || evsRepoDeletedBefore(object, deletion))):
 			decide = decideDelete(deletion, host.ClockOrReal().Now())
 		case !deletion.Restored && evsRepoHiddenCopy(object.GetState()) && evsDeletedCopyGoes(object, deletion, host.ClockOrReal().Now()):
 			// deleted before its move got this far: nothing else would ever take the copy away

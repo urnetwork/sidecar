@@ -96,6 +96,8 @@ type EvsLfsObject struct {
 	SignedAt time.Time
 	// The object's removal stands: it was pruned at SignedAt.
 	Removed bool
+	// The stored bytes of its content, its entry's padded size: 0 for one removed, never held or just written.
+	ByteCount int64
 }
 
 // Whether the store holds the object.
@@ -119,6 +121,8 @@ type EvsLfsStore struct {
 	// the newest versions read or written, by oid, the most recently used at the front, LfsNewestCacheCount at most
 	cached map[EvsLfsOid]*list.Element
 	order  *list.List
+	// the repo's losses (EvsPinStore.repoLossCount) that the versions cached were read or written after
+	lossCount uint64
 }
 
 // The store of repo.
@@ -127,6 +131,19 @@ func NewEvsLfsStore(repo *EvsRepo) *EvsLfsStore {
 		repo: repo, settings: repo.client.settings, clock: repo.client.clock,
 		cached: map[EvsLfsOid]*list.Element{}, order: list.New(),
 	}
+}
+
+// Whether the repo keeps git-lfs objects at all: its ur/lfs has a version, read from evs now.
+func (self *EvsLfsStore) Exists(ctx context.Context) (bool, error) {
+	refId, err := self.repo.resolveRefId(ctx, EvsLfsRefName, nil)
+	if err != nil {
+		return false, err
+	}
+	head, err := self.repo.readHeadSummary(ctx, refId, true)
+	if err != nil {
+		return false, err
+	}
+	return head.Version != 0, nil
 }
 
 // The store's write options: the reserved writer, whose versioning EvsVersioningFor fixes.
@@ -153,9 +170,10 @@ func (self *EvsLfsStore) Put(ctx context.Context, oid EvsLfsOid, size int64, con
 	if blob.Size() != size || EvsLfsOid(digest.Sum(nil)) != oid {
 		return nil, fmt.Errorf("%w: %s", ErrEvsLfsObjectInvalid, oid)
 	}
+	lossCount := self.dropLost()
 	zero := uint64(0)
 	write := &EvsPathWrite{Path: EvsLfsPath(oid), Content: blob, IfVersion: &zero, Options: evsLfsWriteOptions()}
-	written, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: EvsLfsRefName, Writes: []*EvsPathWrite{write}})
+	written, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: EvsLfsRefName, Writes: []*EvsPathWrite{write}, insists: true})
 	var conflict *EvsPathConflictError
 	switch {
 	case errors.As(err, &conflict):
@@ -173,7 +191,7 @@ func (self *EvsLfsStore) Put(ctx context.Context, oid EvsLfsOid, size int64, con
 		return nil, err
 	}
 	object := &EvsLfsObject{Oid: oid, Version: written.PathVersions[0], SignedAt: self.clock.Now()}
-	self.keep(object)
+	self.keep(object, lossCount)
 	return object, nil
 }
 
@@ -221,6 +239,7 @@ func (self *EvsLfsStore) Touch(ctx context.Context, objects []*EvsLfsObject) (*E
 	if len(objects) == 0 {
 		return &EvsWritePathsResult{}, nil
 	}
+	lossCount := self.dropLost()
 	writes := make([]*EvsPathWrite, 0, len(objects))
 	for _, object := range objects {
 		if !object.Present() {
@@ -229,14 +248,14 @@ func (self *EvsLfsStore) Touch(ctx context.Context, objects []*EvsLfsObject) (*E
 		version := object.Version
 		writes = append(writes, &EvsPathWrite{Path: EvsLfsPath(object.Oid), Touch: true, IfVersion: &version, Options: evsLfsWriteOptions()})
 	}
-	written, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: EvsLfsRefName, Writes: writes})
+	written, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: EvsLfsRefName, Writes: writes, insists: true})
 	if err != nil {
 		self.forget(objects)
 		return nil, err
 	}
 	now := self.clock.Now()
 	for i, object := range objects {
-		self.keep(&EvsLfsObject{Oid: object.Oid, Version: written.PathVersions[i], SignedAt: now})
+		self.keep(&EvsLfsObject{Oid: object.Oid, Version: written.PathVersions[i], SignedAt: now}, lossCount)
 	}
 	return written, nil
 }
@@ -280,6 +299,7 @@ func (self *EvsLfsStore) Newest(ctx context.Context, oids []EvsLfsOid, fresh boo
 
 // Newest.
 func (self *EvsLfsStore) newest(ctx context.Context, oids []EvsLfsOid, fresh bool) ([]*EvsLfsObject, error) {
+	lossCount := self.dropLost()
 	found := make([]*EvsLfsObject, len(oids))
 	asked := []int{}
 	for i, oid := range oids {
@@ -310,7 +330,7 @@ func (self *EvsLfsStore) newest(ctx context.Context, oids []EvsLfsOid, fresh boo
 			object := evsLfsObjectOf(oids[i], result.replies[j])
 			// only a stored object is kept: one absent or removed may be stored by another writer at any time
 			if object.Present() {
-				self.keep(object)
+				self.keep(object, lossCount)
 			} else {
 				self.forget([]*EvsLfsObject{object})
 			}
@@ -327,6 +347,7 @@ func evsLfsObjectOf(oid EvsLfsOid, verified *EvsVerifiedPath) *EvsLfsObject {
 	case verified == nil || verified.Absent || verified.Ignored:
 	case verified.Entry != nil && verified.Entry.GetKind() == uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE):
 		object.Version = verified.Entry.GetVersion()
+		object.ByteCount = int64(verified.Entry.GetPaddedSize())
 		object.SignedAt = time.UnixMilli(verified.Statement.Push.GetTimeMs())
 	case verified.Removal != nil:
 		object.Version = verified.Removal.GetPathVersion()
@@ -334,6 +355,21 @@ func evsLfsObjectOf(oid EvsLfsOid, verified *EvsVerifiedPath) *EvsLfsObject {
 		object.SignedAt = time.UnixMilli(verified.Statement.Push.GetTimeMs())
 	}
 	return object
+}
+
+// Empties the cache where the repo lost history since it was filled, as an import of an older export or a site loss
+// takes it: a version it shows may be one the store holds no more, and the tip check would let a tip go without the
+// object. Answers the losses that what is read or written from here on is kept under.
+func (self *EvsLfsStore) dropLost() uint64 {
+	lossCount := self.repo.client.pins.repoLossCount(self.repo.repoId)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.lossCount != lossCount {
+		self.lossCount = lossCount
+		clear(self.cached)
+		self.order.Init()
+	}
+	return lossCount
 }
 
 // The cache's entry for oid, moved to the front.
@@ -349,10 +385,13 @@ func (self *EvsLfsStore) lookup(oid EvsLfsOid) (*EvsLfsObject, bool) {
 	return &object, true
 }
 
-// Keeps object as its oid's newest, least recently used out past the bound.
-func (self *EvsLfsStore) keep(object *EvsLfsObject) {
+// Keeps object, read or written after lossCount losses, as its oid's newest, least recently used out past the bound.
+func (self *EvsLfsStore) keep(object *EvsLfsObject, lossCount uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.lossCount != lossCount {
+		return
+	}
 	kept := *object
 	if element, ok := self.cached[object.Oid]; ok {
 		element.Value = &kept

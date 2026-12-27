@@ -151,6 +151,34 @@ func TestHarnessAmplifierAttemptsAndFallback(t *testing.T) {
 	}
 }
 
+// The question after the last attempt names the failed check and shows its evidence: no engine failed.
+func TestHarnessAmplifierOfferNamesTheCheck(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, nil, nil)
+	for range 6 {
+		router.script(harnessTextCall("I wrote absent.go"))
+	}
+	agent := world.agent(t, nil)
+	defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
+	log := harnessCollect(t, agent)
+	if err := agent.Prompt(t.Context(), "Check the result.", nil); err != nil {
+		t.Fatal(err)
+	}
+	events := log.until(t, HarnessEventUiRequest)
+	request := events[len(events)-1].UiRequest()
+	if request.Title != harnessTestModel+" failed: "+HarnessStopCheckFailed || !strings.Contains(request.Message, "no recorded write") ||
+		!slices.Contains(request.Options, HarnessFailureAnotherModel) {
+		t.Fatalf("the choice after the failed check: %+v", request)
+	}
+	if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Cancelled: true}); err != nil {
+		t.Fatal(err)
+	}
+	events = log.until(t, HarnessEventAgentSettled)
+	if stop := harnessStopReason(events[len(events)-1]); stop != HarnessStopCheckFailed {
+		t.Fatalf("the run stopped for %s", stop)
+	}
+}
+
 // The last consult remains available at delivery even if the worker
 // repeatedly asks. No mentor request can dispatch tools.
 func TestHarnessAmplifierMentorCap(t *testing.T) {
@@ -212,6 +240,8 @@ func TestHarnessAmplifierReaderOrigins(t *testing.T) {
 		allowed := text == `{"amount":12,"day":"2028-02-29"}`
 		if allowed {
 			router.script(harnessTextCall("Recorded the value."))
+		} else {
+			router.script(harnessTextCall("The reader gave no value."))
 		}
 		count := len(router.made())
 		if err := child.Prompt(t.Context(), "read", nil); err != nil {
@@ -224,16 +254,28 @@ func TestHarnessAmplifierReaderOrigins(t *testing.T) {
 			t.Fatal(err)
 		}
 		requests := router.made()
+		if len(requests) != count+2 {
+			t.Fatalf("expected one automatic reply, calls %d", len(requests)-count)
+		}
+		request := requests[count+1]
+		if request.AgentId == nil || *request.AgentId != parent.Id() || len(request.Messages) == 0 {
+			t.Fatal("the reader's end did not reach the parent")
+		}
+		heard := request.Messages[len(request.Messages)-1].Text()
 		if allowed {
-			if len(requests) != count+2 {
-				t.Fatalf("expected one automatic reply, calls %d", len(requests)-count)
+			if strings.Contains(heard, harnessChildNoAnswer) || !strings.Contains(heard, "amount") {
+				t.Fatalf("the validated response did not reach the parent: %s", heard)
 			}
-			req := requests[count+1]
-			if req.AgentId == nil || *req.AgentId != parent.Id() || len(req.Messages) == 0 || !strings.Contains(req.Messages[len(req.Messages)-1].Text(), "amount") {
-				t.Fatal("the validated response did not reach the parent")
+		} else {
+			// the parent hears that there is no answer in the host's own words, and never what the reader wrote (D-PAR-6)
+			written, err := json.Marshal(text)
+			if err != nil {
+				t.Fatal(err)
 			}
-		} else if len(requests) != count+1 {
-			t.Fatal("invalid reader response woke the parent")
+			if !strings.Contains(heard, harnessChildNoAnswer+"\n") || !strings.Contains(heard, "its answer was withheld") ||
+				strings.Contains(heard, text) || strings.Contains(heard, strings.Trim(string(written), `"`)) || strings.Contains(heard, "amount") {
+				t.Fatalf("the parent heard of an invalid reader response as: %s", heard)
+			}
 		}
 		func() {
 			reader := child.(*harnessAgent)
@@ -399,5 +441,91 @@ func TestHarnessAmplifierRepositoryChecks(t *testing.T) {
 	}
 	if check != "passed" {
 		t.Errorf("check %q", check)
+	}
+}
+
+// A repository whose image lacks the program its tests need, as HSTR-10's nights find it.
+type harnessBareContainer struct {
+	harnessAmplifierContainer
+}
+
+// Lists a Go repository, and finds no go for its tests.
+func (self *harnessBareContainer) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
+	self.commands = append(self.commands, slices.Clone(spec.Argv))
+	process := &testHarnessBashProcess{exited: make(chan struct{})}
+	switch {
+	case len(self.commands) == 1:
+		fmt.Fprint(spec.Stdout, "go\nLinux\nLayout\ngo.mod\nTools\n")
+	case !slices.Contains(spec.Argv, "-n"):
+		fmt.Fprint(spec.Stderr, "/bin/bash: line 1: go: command not found")
+		process.exit(harnessExitNotFound)
+	}
+	process.exit(0)
+	return process, nil
+}
+
+// HSTR-10. A test whose program the enclave lacks shows nothing of the work, so the run ends once, not checked, and says
+// why. A report that claims the tests passed is still sent back, and once it claims nothing, a run that started no command
+// has nothing to check.
+func TestHarnessAmplifierTestProgramMissing(t *testing.T) {
+	for _, claims := range []bool{false, true} {
+		router := newHarnessScriptedRouter(t)
+		world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{harnessToolBash: harnessToolSpecs[harnessToolBash]}, &HarnessArgs{Container: &harnessBareContainer{}})
+		first := harnessToolsCall([3]string{"tests", harnessToolBash, `{"command":"go test ./..."}`})
+		if claims {
+			first = harnessTextCall("Tests passed.")
+		}
+		router.script(first, harnessTextCall("I stopped here, no test ran."))
+		events := harnessAmplifierPrompt(t, world.agent(t, nil))
+		calls := router.made()
+		if len(calls) != 2 {
+			t.Fatalf("claimed %t: %d calls", claims, len(calls))
+		}
+		data, _ := json.Marshal(calls[1])
+		if strings.Contains(string(data), "Check failed. Repair the result before delivering it.") != claims {
+			t.Errorf("claimed %t: the second request holds %s", claims, data)
+		}
+		var check, detail string
+		for _, event := range events {
+			if event.Type == HarnessEventAgentEnd {
+				event.Decode("check", &check)
+				event.Decode("checkDetail", &detail)
+			}
+		}
+		want := "the tests could not run: go is not installed"
+		if claims {
+			want = "no independently checkable result"
+		}
+		if check != "none" || detail != want {
+			t.Errorf("claimed %t: the run ended %q, %q", claims, check, detail)
+		}
+	}
+	for command, want := range map[string]string{"go test ./...": "go", "cd app && CGO_ENABLED=0 go test ./...": "go", "make test": "make"} {
+		if program := harnessTestProgram(command); program != want {
+			t.Errorf("%q starts %q, want %q", command, program, want)
+		}
+	}
+}
+
+// The provider's own word that an answer was cut counts where its tokens do not show it: the answer goes on, and is not
+// asked for again.
+func TestHarnessAmplifierGoesOnFromTheProvidersCut(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, nil, nil)
+	cut := harnessTextCall("first half")
+	for _, event := range cut.events {
+		if event.Kind == InferEventUsage {
+			event.Usage.outputCut = true
+		}
+	}
+	router.script(cut, harnessTextCall("second half"), harnessTextCall("unexpected"))
+	harnessAmplifierPrompt(t, world.agent(t, nil))
+	requests := router.made()
+	if len(requests) != 2 {
+		t.Fatalf("%d calls for an answer in two halves", len(requests))
+	}
+	data, _ := json.Marshal(requests[1])
+	if !strings.Contains(string(data), "first half") || !strings.Contains(string(data), "output token limit") {
+		t.Errorf("the second call does not go on from the first: %s", data)
 	}
 }

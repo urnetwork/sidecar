@@ -56,7 +56,7 @@ func AclDerivedAtom(kind byte, value []byte) Id {
 // The active rule a grant_id names, an activated grant's, or nil.
 func (self *AclState) grantRule(grantId []byte) *aclRule {
 	for i := range self.rules {
-		if bytes.Equal(self.rules[i].row.GetRuleId(), grantId) {
+		if !self.rules[i].mailEnclave && bytes.Equal(self.rules[i].row.GetRuleId(), grantId) {
 			return &self.rules[i]
 		}
 	}
@@ -172,11 +172,29 @@ func (self *AclState) suspendClass(signer *aclSidecarState, subjectId Id) uint32
 	if aclSignerAdmin(signer) && !self.adminSetDevice(subject) {
 		return AclSuspendClassAdmin
 	}
-	if subject != nil && subject.valid && subject.hasOwner && signer.class == AclSubjectClassMemberDevice &&
-		!signer.readOnly && signer.memberId == subject.owner {
+	if ownerId, owned := self.suspendOwner(subject); owned && signer.class == AclSubjectClassMemberDevice &&
+		!signer.readOnly && signer.memberId == ownerId {
 		return AclSuspendClassOwner
 	}
 	return 0
+}
+
+// The member who suspends the subject as its owner or sponsor. An agents' enclave's row names its sponsor beside its
+// tags and takes no subject class, so its owner is read from the row: the person whose vault it opens stops it as they
+// stop any other agent of theirs (DESIGN-COMPUTE §11.4; §8.8). Whether the subject is suspended already does not count,
+// so the same member lifts what they suspended.
+func (self *AclState) suspendOwner(subject *aclSidecarState) (Id, bool) {
+	if subject == nil {
+		return Id{}, false
+	}
+	if subject.valid && subject.hasOwner {
+		return subject.owner, true
+	}
+	row := subject.facts.Row
+	if subject.tagged && configRowAgentsShape(row) && bytes.Equal(row.GetSponsor(), subject.memberId.Bytes()) && self.view.Member(subject.memberId) != nil {
+		return subject.memberId, true
+	}
+	return Id{}, false
 }
 
 // The active Suspend of a subject under a suspend_id, or nil.

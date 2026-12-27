@@ -67,11 +67,52 @@ type PageApprovalItem struct {
 	// What the request for a new device says of it, on any other admission and on the alarm of one; nil on every other card.
 	// It is no part of Confirmation: a name that came later changes nothing that is decided.
 	Claims *PageApprovalClaims `json:"claims,omitempty"`
-	entry  *pageApprovalEntryRef
+	// An invited person's first device: whom approving it lets in, by this browser's own record of the invite; nil on every
+	// other card. It is part of Confirmation, so what a person approves is what they read.
+	Invited *PageApprovalInvited `json:"invited,omitempty"`
+	// Which browsers letting this one in signs out, said before the yes; nil on every other card and where it signs out
+	// nobody. It is part of Confirmation but for the names, and approving signs out exactly these.
+	SignsOut *PageApprovalSignsOut `json:"signs_out,omitempty"`
+	entry    *pageApprovalEntryRef
 	// A request on the presence channel, this sidecar's own, a teammate's request for a repo, whose approval takes the
 	// key too, or a recovery that the browser's key alone lets on: whether this browser can decide it (PagePresenceReady),
 	// may enroll a key first (PagePresenceEnroll) or has no presence (PagePresenceUnavailable).
 	Presence string `json:"presence,omitempty"`
+	// The person answered it in this browser and the signed answer has not reached the record yet: the card says so and
+	// takes no second answer.
+	AnswerUnsent bool `json:"answer_unsent,omitempty"`
+}
+
+// The browsers that letting one in signs out, with the sentence that says so (approval_signs_out.go).
+type PageApprovalSignsOut struct {
+	*SidecarSignsOut
+	Note *ApprovalNote `json:"note"`
+}
+
+func pageApprovalSignsOutOf(signsOut *SidecarSignsOut) *PageApprovalSignsOut {
+	if note := signsOut.Note(); note != nil {
+		return &PageApprovalSignsOut{SidecarSignsOut: signsOut, Note: note}
+	}
+	return nil
+}
+
+func (self *PageApprovalSignsOut) ids() []Id {
+	if self == nil {
+		return nil
+	}
+	return self.Ids()
+}
+
+// It as a confirmation takes it: a name that came later changes nothing that is decided.
+func (self *PageApprovalSignsOut) unnamed() *PageApprovalSignsOut {
+	if self == nil {
+		return nil
+	}
+	browsers := slices.Clone(self.Browsers)
+	for index := range browsers {
+		browsers[index].Name = ""
+	}
+	return &PageApprovalSignsOut{SidecarSignsOut: &SidecarSignsOut{Browsers: browsers, Days: self.Days, Mine: self.Mine}}
 }
 
 // What a request to let a device in says of the device, which nobody checked (SidecarAdmissionClaims).
@@ -81,6 +122,16 @@ type PageApprovalClaims struct {
 	// Whose it is said to be: this person's own, or the address of whom, "" where none is known.
 	Mine        bool   `json:"mine,omitempty"`
 	MemberEmail string `json:"member_email,omitempty"`
+}
+
+// Whom approving an invited person's first device lets into the Team, and as what (SidecarApprovalItem.Invite).
+type PageApprovalInvited struct {
+	// As the inviting person typed it.
+	Email string `json:"email"`
+	// The role that approving gives, as TeamAccess names one.
+	Role string `json:"role"`
+	// The person is in the network already: approving lets the device in and changes no role.
+	InTeam bool `json:"in_team,omitempty"`
 }
 
 // A snapshot of pending cards, with the revision that the next watch waits on.
@@ -209,9 +260,12 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 	// all of them at once, since a device that is left out is asked for again
 	claims := self.deviceClaims(ctx, pending)
 	recoveries := self.pageRecoveries(pending, claims)
+	signsOut := self.sidecar.AdmissionSignsOut(ctx, pending)
 	for _, item := range pending {
 		recovery := recoveries[item.ApprovalId]
-		if (item.Kind != SidecarApprovalAdmission && item.Kind != SidecarApprovalAdmissionAlarm && recovery == nil) || len(item.Decisions) == 0 {
+		// an act the person signed here that waits for others is a card without a decision, which says for whom
+		waits := item.Kind == SidecarApprovalProposal && item.Proposal != nil
+		if !waits && ((item.Kind != SidecarApprovalAdmission && item.Kind != SidecarApprovalAdmissionAlarm && recovery == nil) || len(item.Decisions) == 0) {
 			continue
 		}
 		view := PageApprovalItem{Id: item.ApprovalId.String(), Kind: item.Kind, RaisedMillis: item.RaisedAt.UnixMilli(),
@@ -223,6 +277,8 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		if item.MemberId != nil {
 			view.MemberId = item.MemberId.String()
 		}
+		view.Invited = pageApprovalInvitedOf(item)
+		view.SignsOut = pageApprovalSignsOutOf(signsOut[item.ApprovalId])
 		if item.SafetyNumber == "" && !pageApprovalLetsRun(item.Kind) {
 			view.Decisions = slices.DeleteFunc(view.Decisions, func(decision string) bool { return decision == SidecarDecisionApprove })
 		}
@@ -230,6 +286,9 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 			view.Claims = self.claimsOf(item, claims)
 		} else if !self.recoveryCard(&view, recovery) {
 			continue
+		}
+		if waits {
+			view.Text = item.Proposal.Text
 		}
 		items = append(items, view)
 	}
@@ -244,17 +303,22 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 	}
 	_, presenceState := self.presenceState()
 	for _, item := range requests {
-		if item.Render == nil || item.ApprovalId == (Id{}) || len(item.Decisions) == 0 {
+		if item.Render == nil || item.ApprovalId == (Id{}) || len(item.Decisions) == 0 && !item.AnswerUnsent {
 			continue
 		}
 		view := PageApprovalItem{Id: item.ApprovalId.String(), Kind: SidecarApprovalRequest,
 			SidecarId: item.Render.RequesterSidecarId.String(), Action: item.Render.KindName, Channel: approvalChannelName(item.Channel),
-			Text: item.Render.Text(), Meaning: item.Render.Meaning, Page: item.Render.Page(), Decisions: slices.Clone(item.Decisions),
-			Calendar: item.Calendar, Retired: item.Retired,
+			Text: item.Render.Text(), Meaning: item.Render.Meaning, Page: item.Render.Page(), Decisions: append([]string{}, item.Decisions...),
+			Calendar: item.Calendar, Retired: item.Retired, AnswerUnsent: item.AnswerUnsent,
 			entry: &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId, RequestSha256: item.RequestSha256}}
 		view.Worded = view.Page.Worded(view.Calendar)
 		if !item.RaisedAt.IsZero() {
 			view.RaisedMillis = item.RaisedAt.UnixMilli()
+		}
+		if item.Files != nil && item.Files.Withheld == "" {
+			// a page shows no file, so it approves no message naming one (DESIGN-COMPUTE §28.8)
+			view.Text += "\nIts files are not shown in a browser, so it takes no approval here: approve it with ur or an app on the device that holds them."
+			view.Decisions = slices.DeleteFunc(view.Decisions, func(decision string) bool { return decision == SidecarDecisionApprove })
 		}
 		switch item.Channel {
 		case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE:
@@ -262,12 +326,17 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
 			// this sidecar's own request takes a live presence key of this device held in this browser (§16.6's host
 			// table, CO-48), never device: until one is held the card shows why and takes the person's no alone
-			view.Presence = presenceState
+			if !item.AnswerUnsent {
+				view.Presence = presenceState
+			}
 			if presenceState != PagePresenceReady {
 				view.Decisions = slices.DeleteFunc(view.Decisions, func(decision string) bool { return decision != SidecarDecisionDeny })
 			}
 		default:
 			continue
+		}
+		if item.AnswerUnsent {
+			view.Text += "\nYou answered this here. The answer is signed and not sent yet: it goes out once this browser is online."
 		}
 		items = append(items, view)
 	}
@@ -281,17 +350,26 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		return slices.Clone(self.decided)
 	}()
 	items = slices.DeleteFunc(items, func(item PageApprovalItem) bool {
-		return slices.ContainsFunc(decided, func(id Id) bool { return item.Id == id.String() })
+		return !item.AnswerUnsent && slices.ContainsFunc(decided, func(id Id) bool { return item.Id == id.String() })
 	})
 	for i := range items {
 		card := items[i]
 		card.Claims = nil
+		card.SignsOut = card.SignsOut.unnamed()
 		items[i].Confirmation = self.confirmation(struct {
 			Card  PageApprovalItem
 			Entry *pageApprovalEntryRef
 		}{Card: card, Entry: card.entry})
 	}
 	return &PageApprovalView{Items: items, Revision: pageApprovalDigest(items)}, approver, nil
+}
+
+// Whom approving item lets in, nil for a device of nobody that this browser invited.
+func pageApprovalInvitedOf(item *SidecarApprovalItem) *PageApprovalInvited {
+	if item.Invite == nil {
+		return nil
+	}
+	return &PageApprovalInvited{Email: item.Invite.Email, Role: teamAccessRoleName(item.Invite.AdmitRole), InTeam: item.Invite.MemberStands}
 }
 
 // What item's card says of its device, nil for nothing. The person whom this browser invited is named by its own record where
@@ -574,12 +652,13 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 						return err
 					}
 				}
-				return self.sidecar.DecideApproval(ctx, decision.ApprovalId, decision.Decision, SidecarActConfirmed, check)
+				return self.sidecar.DecideApproval(WithSignsOutShown(ctx, item.SignsOut.ids()), decision.ApprovalId, decision.Decision, SidecarActConfirmed, check)
 			}
 			recheck = func(ctx context.Context) error { return nil }
 			_, state := self.presenceState()
-			// refusing signs nothing and asks for no key, so a key that is busy elsewhere holds it up no more
-			presence = !refuses && (keyed || state == PagePresenceReady)
+			// refusing signs nothing and asks for no key, so a key that is busy elsewhere holds it up no more, and taking a
+			// notice away signs nothing either
+			presence = !refuses && (keyed || state == PagePresenceReady) && item.Kind != SidecarApprovalProposal
 		}
 		decided := func(err error) {
 			if err == nil || errors.Is(err, ErrSidecarActPending) {
@@ -672,6 +751,8 @@ type PageBrowserAdmission struct {
 	Mode         string `json:"mode"`
 	SafetyNumber string `json:"safety_number"`
 	Confirmation string `json:"confirmation"`
+	// As PageApprovalItem.SignsOut.
+	SignsOut *PageApprovalSignsOut `json:"signs_out,omitempty"`
 }
 
 // Previews target's admission as a full member device or read-only, with this channel's confirmation digest.
@@ -690,9 +771,11 @@ func (self *PageApprovalChannel) browserAdmission(ctx context.Context, target Id
 	if err := self.ready(ctx); err != nil {
 		return nil, nil, err
 	}
+	signsOut := pageApprovalSignsOutOf(preview.SignsOut)
 	view := &PageBrowserAdmission{SidecarId: target.String(), MemberId: preview.MemberId.String(), Mode: preview.Terms.Mode,
-		SafetyNumber: FormatSafetyNumber(preview.SafetyNumber)}
+		SafetyNumber: FormatSafetyNumber(preview.SafetyNumber), SignsOut: signsOut.unnamed()}
 	view.Confirmation = self.confirmation(view)
+	view.SignsOut = signsOut
 	return view, preview, nil
 }
 

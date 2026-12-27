@@ -662,18 +662,18 @@ func TestPendingRemoveRetriesUntilApiAnswers(t *testing.T) {
 }
 
 // §7.10's stale revocation on Community keeps its removal too, re-checked before the removal goes as before its config
-// post (D-TEAM-29): a Worker still stale is removed at api at once, the holder away; one holding a leaf again by then
+// post (D-TEAM-29): a Worker still stale is removed at api at once, the holder away; one that ran again by then
 // has neither its removal nor its revocation posted, and no removal stays.
 func TestRemoveAtApiStaleRevocationIsRechecked(t *testing.T) {
 	for _, back := range []bool{false, true} {
 		world := newTestStaleWorld(t, true)
 		removeApi := newRemoveTestApi(t, world.sidecar, world.deltaApi, true)
 		worker := world.admitWorker()
-		world.view.set(world.groupId, worker, SidecarStaleLeafRemoved, true)
+		world.view.set(worker, true)
 		if back {
 			// the removal's re-check, the view's second answer, finds the Worker resynced (KF5)
 			world.view.changeAt[2] = func() {
-				world.view.set(world.groupId, worker, SidecarStaleLeafLive, true)
+				world.view.set(worker, false)
 			}
 		}
 		act, revocations := world.admissionAct(t)
@@ -686,7 +686,7 @@ func TestRemoveAtApiStaleRevocationIsRechecked(t *testing.T) {
 		removes := removeApi.removesSoFar()
 		if back {
 			if len(removes) != 0 {
-				t.Fatalf("a Worker holding a leaf again was removed at api: %d removals", len(removes))
+				t.Fatalf("a Worker that ran again was removed at api: %d removals", len(removes))
 			}
 		} else {
 			if len(removes) != 1 {
@@ -811,7 +811,7 @@ func TestARevocationWhosePostWasLostGoesAgainOnItsOwn(t *testing.T) {
 	world, _ := newRemoveTestWorld(t, false)
 	clock := newRemoveTestClock(world.clock)
 	world.sidecar.clock = clock
-	world.sidecar.settings.StatementRetryInterval = removeTestRetryInterval
+	world.sidecar.settings.PendingStatementRetryInterval = removeTestRetryInterval
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	world.sidecar.ctx, world.sidecar.cancel = ctx, cancel
@@ -879,4 +879,16 @@ func removeTestAloneStatement(t *testing.T, world *revokeTestWorld) []byte {
 		t.Fatal(err)
 	}
 	return signed
+}
+
+// Settings that leave the removal's times out take the defaults' own, so the two never differ.
+func TestRemovalTimesLeftOutAreTheDefaults(t *testing.T) {
+	defaults := DefaultSidecarSettings()
+	left := &SidecarSettings{}
+	if left.pendingRemoveRetryInterval() != defaults.PendingRemoveRetryInterval || defaults.PendingRemoveRetryInterval <= 0 {
+		t.Errorf("a pending removal goes again after %s, by default %s", left.pendingRemoveRetryInterval(), defaults.PendingRemoveRetryInterval)
+	}
+	if left.replacedRemoveTimeout() != defaults.ReplacedRemoveTimeout || defaults.ReplacedRemoveTimeout <= 0 {
+		t.Errorf("a replaced client's removal has %s, by default %s", left.replacedRemoveTimeout(), defaults.ReplacedRemoveTimeout)
+	}
 }

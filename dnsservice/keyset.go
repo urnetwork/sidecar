@@ -114,19 +114,6 @@ func dnsP384PublicKeyText(public crypto.PublicKey) (string, bool) {
 	return base64.StdEncoding.EncodeToString(point[1:]), true
 }
 
-// A public key's DNSKEY field as an identity to compare: empty for nil, as a signer that has not read
-// its key gives, and for anything not a P-384 key.
-func dnsPublicKeyIdentity(public crypto.PublicKey) string {
-	if public == nil {
-		return ""
-	}
-	text, ok := dnsP384PublicKeyText(public)
-	if !ok {
-		return ""
-	}
-	return text
-}
-
 // Whether two DNSKEYs carry the same key: protocol, algorithm and public key, flags aside, since
 // one key may be published with the SEP bit or without.
 func dnsSameKey(a *dns.DNSKEY, b *dns.DNSKEY) bool {
@@ -175,6 +162,12 @@ func (self *DnsSigningKeys) Window() *DnsKeyWindow {
 // The ZSK these keys sign with, or nil when they sign through a DnsZskSigner.
 func (self *DnsSigningKeys) Zsk() crypto.Signer {
 	return self.zsk
+}
+
+// Whether public is the ZSK these keys sign with: not for nil, as a signer that has not read its key gives.
+func (self *DnsSigningKeys) signedBy(public crypto.PublicKey) bool {
+	publicText, ok := dnsP384PublicKeyText(public)
+	return ok && self.zskId == sha256.Sum256([]byte(publicText))
 }
 
 // The KSK's window end, past which no signature made here is valid.

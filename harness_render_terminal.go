@@ -39,6 +39,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The renderer's own escapes: ANSI's select graphic rendition codes, and OSC 8's link brackets with ST.
@@ -107,10 +109,12 @@ type harnessTerminalBlock struct {
 
 // What the status line shows.
 type harnessTerminalStatus struct {
-	model         string
-	label         ComputeLabel
-	cpu           string
-	profile       string
+	model   string
+	label   ComputeLabel
+	cpu     string
+	profile string
+	// Who holds the TEE's machine and where its seller says it is (InferHolderLine), empty for a label with no TEE.
+	holder        string
 	chargeNanoUsd uint64
 	runNanoUsd    uint64
 }
@@ -258,17 +262,13 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		var status, detail string
 		if event.Decode("check", &status) {
 			event.Decode("checkDetail", &detail)
-			label := "Not checked"
-			switch status {
-			case "passed":
-				label = "Checked"
-			case "failed":
-				label = "Check failed"
+			self.noteWithLock(prefix, HarnessCheckText(status, detail))
+		}
+		var asks []AgentWorkAsk
+		if event.Decode("asks", &asks) {
+			for _, line := range harnessAskLines(asks) {
+				self.noteWithLock(prefix, line)
 			}
-			if detail != "" {
-				label += ": " + HarnessSanitizeLine(detail)
-			}
-			self.noteWithLock(prefix, label)
 		}
 		var views []*HarnessThreadView
 		if event.Decode(harnessThreadsLeftOpenMember, &views) {
@@ -281,6 +281,9 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 					mark = " (untrusted text)"
 				}
 				self.noteWithLock(prefix, "Problem reported: "+view.Title+mark)
+			}
+			for _, line := range HarnessThreadsLeftOpenLines(views) {
+				self.noteWithLock(prefix, line)
 			}
 		}
 		var waits []HarnessWaitRecord
@@ -307,20 +310,22 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventPlanCut:
 		var cut HarnessPlanCut
 		if event.Decode("cut", &cut) {
-			self.noteWithLock(prefix, "Cut "+HarnessSanitizeLine(cut.Step)+" → later · "+HarnessSanitizeLine(cut.Why))
+			self.noteWithLock(prefix, cut.Line())
 		}
 	case HarnessEventProviderOnce:
 		if name := event.fields.str("provider"); name != "" {
 			self.noteWithLock(prefix, HarnessSanitizeLine(name)+" · once. Your model settings didn't change.")
 		}
-	case HarnessEventSkeleton:
-		if event.Field("withheld") == nil {
-			self.noteWithLock(prefix, "Skeleton working")
-		}
 	case HarnessEventFirstPass:
 		var first HarnessPassResult
-		if event.Decode("first_pass", &first) {
-			self.noteWithLock(prefix, "First pass ready at "+first.At.Local().Format("3:04 pm"))
+		if harnessTerminalString(event, "stage") == HarnessFirstPassSkeleton {
+			self.noteWithLock(prefix, "Skeleton working")
+		} else if event.Decode("first_pass", &first) {
+			note := "First pass ready at "
+			if first.Stage == harnessPassPartial {
+				note = "First pass still open, delivered what works at "
+			}
+			self.noteWithLock(prefix, note+first.At.Local().Format("3:04 pm"))
 		}
 	case HarnessEventLaterStep:
 		var result HarnessPassResult
@@ -402,7 +407,15 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventPlanLimit:
 		var reset int64
 		event.Decode("resetAtMs", &reset)
-		self.noteWithLock(prefix, fmt.Sprintf("%s plan limit, resets at %s", harnessTerminalString(event, "plan"), time.UnixMilli(reset).UTC().Format(time.RFC3339)))
+		of, mentor := "", false
+		if event.Decode("mentor", &mentor) && mentor {
+			of = "the mentor's "
+		}
+		if standIn := harnessTerminalString(event, "standIn"); standIn != "" {
+			self.noteWithLock(prefix, "mentor for this run: "+standIn)
+			break
+		}
+		self.noteWithLock(prefix, fmt.Sprintf("%s%s plan limit, resets at %s", of, harnessTerminalString(event, "plan"), time.UnixMilli(reset).UTC().Format(time.RFC3339)))
 	case HarnessEventUsage:
 		if move := harnessTerminalString(event, "providerMove"); move != "" {
 			self.noteWithLock(prefix, move)
@@ -417,7 +430,11 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 			self.status.model = model
 		}
 		if meter := event.TurnMeter(); meter != nil {
-			self.noteWithLock(prefix, meter.Text())
+			self.noteWithLock(prefix, meter.PersonText())
+		}
+		// what the provider charged past a budget, or for a model nobody asked for (§44.4)
+		if note := event.DirectCharge(); note != nil {
+			self.noteWithLock(prefix, note.Text())
 		}
 		// the call's cache miss as the device labeled it, the latest the run's usage shows (entry 25 §50.5)
 		if miss := event.CacheMiss(); miss != nil {
@@ -441,6 +458,9 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventAttachStatus:
 		self.noteWithLock(prefix, fmt.Sprintf("⇄ %s: %s (%s)", harnessTerminalString(event, "state"),
 			harnessTerminalString(event, "harness"), harnessTerminalString(event, "mode")))
+	case HarnessEventRedaction:
+		// a console draws the run again; what a terminal already printed stays there
+		self.noteWithLock(prefix, "(redacted on this device: what this terminal already printed may still show the text)")
 	case HarnessEventUiRequest:
 		self.uiRequestWithLock(ctx, prefix, event)
 	case HarnessEventUiResponse:
@@ -451,8 +471,12 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 }
 
 // A registered card through its type's terminal rendering, each line sanitized and printed in the renderer's style; a
-// type this build does not know prints a note.
+// type this build does not know prints a note, and one whose content the daemon kept from this view prints nothing.
 func (self *HarnessTerminalRenderer) cardWithLock(prefix string, event *HarnessEvent) {
+	withheld := false
+	if event.Decode("withheld", &withheld) && withheld {
+		return
+	}
 	render := HarnessEventTerminalRendering(event.Type)
 	if render == nil {
 		self.noteWithLock(prefix, fmt.Sprintf("(a %s event this build does not show)", event.Type))
@@ -654,7 +678,8 @@ func (self *HarnessTerminalRenderer) statusLineWithLock(ctx context.Context) str
 	return self.style(harnessTerminalDim, "── "+strings.Join(parts, " · "))
 }
 
-// The badge for the label the last attestation event named (§7.6): local, none, AP, or a TEE label with its profile.
+// The badge for the label the last attestation event named (§7.6): local, none, AP, or a TEE label with its profile,
+// each TEE's with its machine's holder and its seller's region as a claim (§4.3.1, D-TEE-2).
 func (self *HarnessTerminalRenderer) badgeWithLock() string {
 	switch self.status.label {
 	case ComputeLabelLocal:
@@ -662,7 +687,7 @@ func (self *HarnessTerminalRenderer) badgeWithLock() string {
 	case ComputeLabelNone:
 		return "not in a TEE: the provider can read this"
 	case ComputeLabelAp:
-		return "provider trusted"
+		return self.status.holder + " · provider trusted"
 	case ComputeLabelA1, ComputeLabelA2:
 		badge := "TEE"
 		if self.status.cpu != "" {
@@ -671,7 +696,7 @@ func (self *HarnessTerminalRenderer) badgeWithLock() string {
 		if self.status.profile != "" {
 			badge += ", profile " + HarnessSanitizeLine(self.status.profile)
 		}
-		return badge + " (" + self.status.label.Words() + ")"
+		return badge + " (" + self.status.label.Words() + ") · " + self.status.holder
 	case "":
 		return "label not shown yet"
 	}
@@ -705,12 +730,19 @@ func (self *HarnessTerminalRenderer) attestationWithLock(event *HarnessEvent) {
 	}
 	self.status.cpu, self.status.profile = "", ""
 	result := struct {
-		Cpu       string `json:"cpu"`
-		ProfileId string `json:"profileId"`
+		Label       string `json:"label"`
+		Cpu         string `json:"cpu"`
+		ProfileId   string `json:"profileId"`
+		Holder      string `json:"holder"`
+		Custodian   string `json:"custodian"`
+		RegionClaim string `json:"regionClaim"`
 	}{}
 	if event.Decode("result", &result) {
 		self.status.cpu, self.status.profile = result.Cpu, result.ProfileId
 	}
+	self.status.holder = HarnessSanitizeLine(InferHolderLine(self.status.label, &protocol.AttestationResult{
+		Label: result.Label, Holder: result.Holder, Custodian: result.Custodian, RegionClaim: result.RegionClaim,
+	}))
 }
 
 // nano-USD as dollars: to the micro-dollar, at least two decimals.
@@ -908,7 +940,15 @@ func (self *HarnessTerminalRenderer) uiRequestWithLock(ctx context.Context, pref
 	question := self.style(harnessTerminalYellow, "? ")
 	switch request.Method {
 	case HarnessUiSelect:
-		self.writeLine(prefix + question + HarnessSanitizeLine(request.Title))
+		// a plan's card is several lines, those under the first set in so none reads as the view's own
+		for i, line := range strings.Split(HarnessSanitize(request.Title), "\n") {
+			if i == 0 {
+				line = question + line
+			} else {
+				line = "  " + line
+			}
+			self.writeLine(prefix + line)
+		}
 		if message := HarnessSanitizeLine(request.Message); message != "" {
 			// why it is asked, and that a call may have been paid already: read before an option is taken
 			self.writeLine(prefix + "  " + message)
@@ -982,6 +1022,21 @@ func (self *HarnessTerminalRenderer) uiResponseWithLock(prefix string, event *Ha
 		self.noteWithLock(prefix, "  (the dialog closed)")
 	default:
 		self.noteWithLock(prefix, "  (answered)")
+	}
+}
+
+// Shows request again, before any other dialog that waits, where the person's answer to it was not sent.
+func (self *HarnessTerminalRenderer) Reopen(ctx context.Context, enclave string, request *HarnessUiRequest) {
+	self.renderLock.Lock()
+	defer self.renderLock.Unlock()
+	prefix := ""
+	if enclave != "" {
+		prefix = self.style(harnessTerminalDim, "["+HarnessSanitizeLine(enclave)+"] ")
+	}
+	others := self.dialogs
+	self.uiRequestWithLock(ctx, prefix, NewHarnessUiRequestEvent(request))
+	if len(others) < len(self.dialogs) {
+		self.dialogs = append([]*HarnessUiRequest{self.dialogs[len(others)]}, others...)
 	}
 }
 

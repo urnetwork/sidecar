@@ -198,3 +198,36 @@ func TestDaemonReplaceTellsThatTheOldSignInsEnded(t *testing.T) {
 		t.Fatalf("%d are listed after nobody signed in again", len(views))
 	}
 }
+
+// Where a Replace can begin (D-CONN-12): an iPhone lists a connection that a desktop made, whose record holds no token of
+// an iPhone's, as one it replaces itself, and one of a service with no client for an iPhone as another device's to replace.
+func TestReplaceViewsSayWhereAReplacementBegins(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	ctx := testConnectContext(t)
+	google, own := connect.connectGoogle(desktop, "personal").Entry.RepoId, connect.connectOwn(desktop).Entry.RepoId
+	phone := connect.world.Device(&sidecar.ConnectDeviceArgsForTest{Platform: sidecar.DeviceSealPlatformIos})
+	lost := connect.world.Device(nil)
+	for _, repoId := range []sidecar.Id{google, own} {
+		connect.share(repoId, desktop, phone)
+		connect.share(repoId, desktop, lost)
+		if connect.world.Connection(repoId).TokenFor(sidecar.DeviceSealPlatformIos) != nil {
+			t.Fatal("the desktop's sign-in wrote an iPhone's token")
+		}
+	}
+	lifecycle := phone.Lifecycle()
+	lifecycle.Step(ctx)
+	connect.world.Revoke(lost, &sidecar.ConnectRevokeArgsForTest{KeepEntries: true})
+	lifecycle.Step(ctx)
+	views, err := lifecycle.Replace().Views(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	here := map[sidecar.Id]bool{}
+	for _, view := range views {
+		here[view.RepoId] = view.Here
+	}
+	if len(here) != 2 || !here[google] || here[own] {
+		t.Fatalf("on the iPhone a replacement begins for %v, want %s alone of %s and %s", here, google, google, own)
+	}
+}

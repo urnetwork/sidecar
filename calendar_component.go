@@ -15,7 +15,9 @@
 //	          target and reads the calendar's sharing and publishing again, and writes nothing, answering
 //	          destination_changed for every event still to send, unless the repo id is field 54's, the target field
 //	          55's and the audience field 52's: the use is then spent with nothing more written, and the model's next
-//	          call files a new request. A read that fails writes nothing and leaves the use uncertain for a retry
+//	          call files a new request. So is a use whose link the provider refuses (link_rejected): nothing goes until
+//	          the person sets the link again. Any other read that fails writes nothing and leaves the use uncertain for
+//	          a retry, as a refused link leaves an event already sending
 //	send      each selected event without a receipt, one at a time in index order, within the use's expiry (the
 //	          decisions' not_after): its receipt fsynced as sending, then its request, then its result fsynced, done
 //	          with the revision written and the resource's reference, not_done with a code, or conflict. An addition
@@ -405,14 +407,11 @@ func (self *CalendarComponent) Lookup(ctx context.Context, canonical []byte, eff
 	return outcome, err
 }
 
-// Waits until at, false where ctx ends first.
+// Waits until at, when a write whose answer was lost may be read, false where ctx ends first.
 func (self *CalendarComponent) waitUntil(ctx context.Context, at time.Time) bool {
-	select {
-	case <-self.clock.After(at.Sub(self.clock.Now())):
-		return true
-	case <-ctx.Done():
-		return false
-	}
+	wait := &HarnessWait{Row: "K-70", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+		On: "the calendar, to read whether it took a change", Deadline: at}
+	return WaitRegistered(ctx, self.clock, wait, nil, func() error { return nil }) == nil
 }
 
 // When a receipt left sending may be read (the file header's settle row).
@@ -436,50 +435,9 @@ func (self *calendarDispatchCall) close() {
 // The recheck (the file header's recheck row): the link opened where its repo id, target and audience are the
 // action's; destination_changed, with nothing opened, where any is not; an error where a read failed.
 func (self *CalendarComponent) recheck(ctx context.Context, use *calendarUse) (*calendarDispatchCall, CalendarErrorCode, error) {
-	action := use.stored.Action
-	repoId, err := IdFromBytes(action.GetCalendarLink())
-	if err != nil {
-		return nil, CalendarCodeDestinationChanged, nil
-	}
-	links, err := self.links()
-	if err != nil {
-		return nil, "", err
-	}
-	entries, err := links.List(ctx)
-	if err != nil {
-		return nil, "", err
-	}
-	var entry *CalendarLinkEntry
-	for _, each := range entries {
-		if each.RepoId == repoId {
-			entry = each
-		}
-	}
-	if entry == nil {
-		return nil, CalendarCodeDestinationChanged, nil
-	}
-	transport, err := self.transport()
-	if err != nil {
-		return nil, "", err
-	}
-	// an OAuth form's target binds its connection's issuer and subject, read from the member's record
-	target, err := calendarLinkTargetOf(ctx, transport, entry.Link)
-	if err != nil || !bytes.Equal(target, action.GetCalendarTarget()) {
-		return nil, CalendarCodeDestinationChanged, nil
-	}
-	// the dispatch asks no one: the write's own call opened the connection here before it filed the action
-	call, err := calendarToolOpen(ctx, links, transport, entry, nil)
-	if err != nil {
-		return nil, "", err
-	}
-	audience, err := call.client.Audience(ctx)
-	if err != nil {
-		call.close()
-		return nil, "", err
-	}
-	if audience.Text() != action.GetCalendarAudience() {
-		call.close()
-		return nil, CalendarCodeDestinationChanged, nil
+	call, _, code, err := self.openAction(ctx, use.stored.Action)
+	if err != nil || code != "" {
+		return nil, code, err
 	}
 	if caldav, ok := call.client.(*CalendarCaldavClient); ok {
 		// the person's own addresses, which a write to an event with attendees names: read before any receipt, so a
@@ -489,7 +447,57 @@ func (self *CalendarComponent) recheck(ctx context.Context, use *calendarUse) (*
 			return nil, "", err
 		}
 	}
-	return &calendarDispatchCall{call: call, zone: calendarToolZone(entry.Link)}, "", nil
+	return &calendarDispatchCall{call: call, zone: calendarToolZone(call.entry.Link)}, "", nil
+}
+
+// The link action names, opened where its repo id, target and audience are still the action's, with the audience the
+// provider reports now; destination_changed, with nothing opened, where any is not; an error where a read failed.
+func (self *CalendarComponent) openAction(ctx context.Context, action *protocol.CanonicalAction) (*calendarToolCall, *CalendarAudience, CalendarErrorCode, error) {
+	repoId, err := IdFromBytes(action.GetCalendarLink())
+	if err != nil {
+		return nil, nil, CalendarCodeDestinationChanged, nil
+	}
+	links, err := self.links()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	entries, err := links.List(ctx)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	var entry *CalendarLinkEntry
+	for _, each := range entries {
+		if each.RepoId == repoId {
+			entry = each
+		}
+	}
+	if entry == nil {
+		return nil, nil, CalendarCodeDestinationChanged, nil
+	}
+	transport, err := self.transport()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	// an OAuth form's target binds its connection's issuer and subject, read from the member's record
+	target, err := calendarLinkTargetOf(ctx, transport, entry.Link)
+	if err != nil || !bytes.Equal(target, action.GetCalendarTarget()) {
+		return nil, nil, CalendarCodeDestinationChanged, nil
+	}
+	// this asks no one: the write's own call opened the connection here before it filed the action
+	call, err := calendarToolOpen(ctx, links, transport, entry, nil)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	audience, err := call.client.Audience(ctx)
+	if err != nil {
+		call.close()
+		return nil, nil, "", err
+	}
+	if audience.Text() != action.GetCalendarAudience() {
+		call.close()
+		return nil, nil, CalendarCodeDestinationChanged, nil
+	}
+	return call, audience, "", nil
 }
 
 // One dispatch of use (see the file header): the outcome, its answers the reference where done, and when the receipt it
@@ -534,14 +542,19 @@ func (self *CalendarComponent) dispatchWithUseLock(ctx context.Context, use *cal
 	defer func() {
 		call.close()
 	}()
-	// the recheck, once a dispatch, before its first write; changed where the destination is not the action's
+	// the recheck, once a dispatch, before its first write; changed where the destination is not the action's, rejected
+	// where the provider refuses the link
 	changed := CalendarErrorCode("")
+	var rejected error
 	opened := func() (*calendarDispatchCall, error) {
-		if call != nil || changed != "" {
-			return call, nil
+		if call != nil || changed != "" || rejected != nil {
+			return call, rejected
 		}
 		var err error
 		call, changed, err = self.recheck(ctx, use)
+		if CalendarErrorCodeOf(err) == CalendarCodeLinkRejected {
+			rejected = err
+		}
 		return call, err
 	}
 	stopped := false
@@ -561,12 +574,16 @@ func (self *CalendarComponent) dispatchWithUseLock(ctx context.Context, use *cal
 				}
 				continue
 			}
-			if _, err := opened(); err != nil {
+			if _, err := opened(); err != nil && rejected == nil {
 				// nothing was sent: the use stays uncertain for a retry, which rechecks
 				return nil, err
 			}
-			if changed != "" {
-				receipts[index], err = self.result(ledger, use, index, event, CalendarReceiptNotDone, changed, nil, "")
+			unsent := changed
+			if rejected != nil {
+				unsent = CalendarCodeLinkRejected
+			}
+			if unsent != "" {
+				receipts[index], err = self.result(ledger, use, index, event, CalendarReceiptNotDone, unsent, nil, "")
 				if err != nil {
 					return nil, err
 				}
@@ -793,17 +810,37 @@ func calendarHeldRule(rule string) string {
 // recurs, whose instances the zone places; every attendee approved, and no other but its organizer; and each reminder
 // approved, none the change took away. A value a provider wrote in another way reads as not held, the closed reading.
 func calendarEventHolds(read *CalendarEvent, action *protocol.CalendarEventAction, zone *time.Location) bool {
+	return read != nil && len(calendarEventDifferences(read, action, zone)) == 0
+}
+
+// What of the event read does not hold what action approved (calendarEventHolds), named in URnetwork's words and never
+// in the provider's; empty where it holds all of it.
+func calendarEventDifferences(read *CalendarEvent, action *protocol.CalendarEventAction, zone *time.Location) []string {
 	approved, err := calendarEventOfAction(action, nil, zone)
-	if err != nil || read == nil {
-		return false
+	if err != nil {
+		return []string{"details"}
 	}
-	if calendarHeldText(read.Title) != calendarHeldText(approved.Title) || !read.Start.Equal(approved.Start) || !read.End.Equal(approved.End) ||
-		read.AllDay != approved.AllDay || calendarHeldText(read.Location) != calendarHeldText(approved.Location) ||
-		calendarHeldText(read.Description) != calendarHeldText(approved.Description) ||
-		calendarHeldRule(read.Recurrence) != calendarHeldRule(approved.Recurrence) ||
-		(approved.Recurrence != "" && approved.Zone != "" && read.Zone != approved.Zone) {
-		return false
+	differences := []string{}
+	differs := func(name string, holds bool) {
+		if !holds {
+			differences = append(differences, name)
+		}
 	}
+	differs("title", calendarHeldText(read.Title) == calendarHeldText(approved.Title))
+	differs("start", read.Start.Equal(approved.Start))
+	differs("end", read.End.Equal(approved.End))
+	differs("all-day setting", read.AllDay == approved.AllDay)
+	differs("location", calendarHeldText(read.Location) == calendarHeldText(approved.Location))
+	differs("description", calendarHeldText(read.Description) == calendarHeldText(approved.Description))
+	differs("repeat rule", calendarHeldRule(read.Recurrence) == calendarHeldRule(approved.Recurrence))
+	differs("time zone", approved.Recurrence == "" || approved.Zone == "" || read.Zone == approved.Zone)
+	differs("guests", calendarHeldGuests(read, action))
+	differs("reminders", calendarHeldReminders(read, action))
+	return differences
+}
+
+// Whether read invites everybody action approved, and nobody else but its organizer.
+func calendarHeldGuests(read *CalendarEvent, action *protocol.CalendarEventAction) bool {
 	organizer := ""
 	if read.Organizer != nil {
 		organizer = strings.ToLower(calendarActionAttendee(read.Organizer.Address))
@@ -824,6 +861,11 @@ func calendarEventHolds(read *CalendarEvent, action *protocol.CalendarEventActio
 			return false
 		}
 	}
+	return true
+}
+
+// Whether read holds each reminder action approved, and none it took away.
+func calendarHeldReminders(read *CalendarEvent, action *protocol.CalendarEventAction) bool {
 	reminders := calendarActionReminders(read.Reminders)
 	for _, reminder := range action.GetReminders() {
 		if !slices.Contains(reminders, reminder) {
@@ -869,6 +911,15 @@ func (self *CalendarComponent) write(ctx context.Context, call *calendarDispatch
 	if err != nil {
 		return nil, err
 	}
+	if event.GetOccurrence() != "" {
+		occurrence, ok := calendarOccurrenceAt(event.GetOccurrence(), call.zone)
+		if !ok {
+			return nil, calendarRefusal(CalendarCodeInvalidEvent, nil)
+		}
+		if read, err = calendarOccurrenceRead(ctx, client, read, occurrence); err != nil {
+			return nil, err
+		}
+	}
 	if read.Revision != event.GetExpected() {
 		return nil, calendarRefusal(CalendarCodeConflict, nil)
 	}
@@ -890,7 +941,7 @@ func (self *CalendarComponent) writeAt(ctx context.Context, call *calendarDispat
 		if err != nil {
 			return nil, err
 		}
-		changed.Overrides = read.Overrides
+		calendarSeriesMove(read, changed, NewCalendarIcsCaps(self.settings, 0, 0))
 		changed.Ref, changed.Revision = read.Ref, read.Revision
 		return client.Update(ctx, changed, expected, nil)
 	}
@@ -903,7 +954,7 @@ func (self *CalendarComponent) writeAt(ctx context.Context, call *calendarDispat
 	if event.GetOperation() == approvalComputeEventOperationRemove {
 		// an occurrence's removal is an EXDATE written into its series, and no override in its place
 		series.ExceptionDates = append(slices.Clone(read.ExceptionDates), occurrence)
-		return client.Update(ctx, &series, expected, nil)
+		return calendarOccurrenceWrite(ctx, client, event.GetOperation(), &series, calendarSeriesInstance(read, occurrence, occurrence), expected)
 	}
 	// the instance as it stands, its organizer and its attendees' answers among what the action does not name, the
 	// action's values over it
@@ -913,7 +964,7 @@ func (self *CalendarComponent) writeAt(ctx context.Context, call *calendarDispat
 	}
 	instance.Recurrence = ""
 	series.Overrides = append(series.Overrides, instance)
-	return client.Update(ctx, &series, expected, nil)
+	return calendarOccurrenceWrite(ctx, client, event.GetOperation(), &series, instance, expected)
 }
 
 // What a read makes of an event left sending (§23.9's table: CalDAV's row, and Google's and Microsoft's by

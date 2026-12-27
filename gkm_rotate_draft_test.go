@@ -75,6 +75,39 @@ func TestGkmRotateResumesADraftWithinItsBound(t *testing.T) {
 	}
 }
 
+// A generation found poisoned after a rotation past it was drafted, as a LATE delivery to this device does: the draft's
+// cause no longer holds, since only a REMOVE may stand on a poisoned generation, and a member that saw the same refuses
+// any other. The rotation draws afresh with cause REMOVE instead of claiming the draft.
+func TestGkmRotateDrawsARemoveOverAParentPoisonedSinceItsDraft(t *testing.T) {
+	world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.holdAll()
+	a, b := world.flows[world.a], world.flows[world.b]
+	world.store.refuseOnce("ClaimGeneration", http.StatusForbidden)
+	if _, err := a.client.RotateRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmWait) {
+		t.Fatalf("the refused claim: %v", err)
+	}
+	if !a.client.TestHasRotateDraft(world.repoId) {
+		t.Fatalf("the refused claim left no draft")
+	}
+	for _, device := range []*gkmFlowDevice{a, b} {
+		if err := device.client.TestPoisonGeneration(world.repoId, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if key, err := a.client.RotateRepo(world.ctx, world.repoId); err != nil || key.Generation() != 2 {
+		t.Fatalf("the rotation past the poisoned generation: %v", err)
+	}
+	if cause := sidecar.GkmCause(world.storedGeneration(world.log.Tip(), 2).Rotate.GetCause()); cause != sidecar.GkmCauseRemove {
+		t.Fatalf("cause %d on a poisoned generation", cause)
+	}
+	if err := b.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if key, poisoned, found, err := b.client.TestHeldGeneration(world.repoId, 2); err != nil || !found || key == nil || poisoned {
+		t.Errorf("a member that holds the parent as poisoned refuses the rotation: found %t, poisoned %t, %v", found, poisoned, err)
+	}
+}
+
 // A re-form claims no rotation draft of the old group in the new one: the group's only leaf is its creator a, at epoch
 // 0, and a's rotation to generation 2 dies at its claim, its answer's read failing too, leaving a draft that names the
 // old group with a leaf wrap at epoch 0 and no other delivery. After a site loss a re-forms the group, whose epoch 0

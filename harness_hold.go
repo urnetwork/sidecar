@@ -12,8 +12,10 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -71,11 +73,22 @@ type HarnessHoldWriter struct {
 	PushId       Id
 	WriterId     Id
 	AgentId      Id
-	RunId        Id
-	SponsorId    Id
-	Container    bool
-	ReachesOut   bool
-	Private      bool
+	// The agent its push names where that is the writer's card, whose id outlasts the running agent, as a summary's does;
+	// zero where the push names AgentId.
+	CardId     Id
+	RunId      Id
+	SponsorId  Id
+	Container  bool
+	ReachesOut bool
+	Private    bool
+}
+
+// The agent the push's own provenance must name.
+func (self *HarnessHoldWriter) pushAgentId() Id {
+	if self.CardId != (Id{}) {
+		return self.CardId
+	}
+	return self.AgentId
 }
 
 // The enclave daemon's current authenticated view of its sponsor's file
@@ -109,6 +122,8 @@ type HarnessHeldVersion struct {
 	Tainted         bool   `json:"tainted"`
 	ProvenanceKnown bool   `json:"provenance_known"`
 	Attributed      bool   `json:"attributed"`
+	// What it waits for, in the person's words (K-31).
+	Waits string `json:"waits"`
 }
 
 // Version zero denotes no visible file, never an instruction to read head.
@@ -128,28 +143,34 @@ type HarnessHoldSelection struct {
 // No trustworthy selection can be made. The caller must not fall back to head.
 var ErrHarnessHoldUnavailable = errors.New("the current held versions cannot be verified")
 
-// Require the current running incarnation and its sponsor's verified settings.
+// Require the current running incarnation and its sponsor's verified settings. A refusal says for this device's own log
+// what did not hold; no caller tells the container more than ErrHarnessHoldUnavailable.
 func (self *HarnessHold) view(ctx context.Context) (*HarnessHoldView, error) {
+	refuse := func(why string) (*HarnessHoldView, error) {
+		return nil, fmt.Errorf("%w: %s", ErrHarnessHoldUnavailable, why)
+	}
 	if self == nil || self.Repo == nil || self.Observe == nil {
-		return nil, ErrHarnessHoldUnavailable
+		return refuse("no reader of the sponsor's settings here")
 	}
 	view, err := self.Observe(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if view == nil || view.SponsorId == (Id{}) || view.EnclaveId == (Id{}) || view.DeviceId == (Id{}) || view.Incarnation == 0 ||
-		view.Settings == nil || view.Settings.Version == 0 || view.Settings.WriterSidecarId == (Id{}) ||
+	if view == nil || view.SponsorId == (Id{}) || view.EnclaveId == (Id{}) || view.DeviceId == (Id{}) || view.Incarnation == 0 {
+		return refuse("the enclave's own admission is not whole")
+	}
+	if view.Settings == nil || view.Settings.Version == 0 || view.Settings.WriterSidecarId == (Id{}) ||
 		view.Settings.EnclaveId != view.EnclaveId || view.Settings.File == nil {
-		return nil, ErrHarnessHoldUnavailable
+		return refuse("no written settings of this enclave")
 	}
 	file := view.Settings.File
 	if file.EnclaveId != view.EnclaveId || file.Role != "agents" || len(file.Incarnations) == 0 {
-		return nil, ErrHarnessHoldUnavailable
+		return refuse("the settings are no agents' enclave's")
 	}
 	current := file.Incarnations[len(file.Incarnations)-1]
 	if current == nil || current.Incarnation != view.Incarnation || current.Step != EnclaveStepRunning ||
 		current.SidecarId == nil || *current.SidecarId != view.DeviceId || view.DeviceId == view.Settings.WriterSidecarId {
-		return nil, ErrHarnessHoldUnavailable
+		return refuse("the settings' newest incarnation is not this one, running")
 	}
 	return view, nil
 }
@@ -181,7 +202,7 @@ func (self *HarnessHold) writer(ctx context.Context, path HarnessHoldPath, versi
 	}
 	proof, err := self.Writer(ctx, path.RepoId, version.PushId)
 	if err != nil || proof == nil || proof.RepoId != path.RepoId || proof.Path != path.Path || proof.Version != version.Version || proof.PushId != version.PushId || proof.WriterId != version.SignerSidecarId ||
-		proof.AgentId != *provenance.AgentId || proof.RunId == (Id{}) || proof.SponsorId == (Id{}) {
+		proof.AgentId == (Id{}) || proof.pushAgentId() != *provenance.AgentId || proof.RunId == (Id{}) || proof.SponsorId == (Id{}) {
 		return nil
 	}
 	return proof
@@ -200,7 +221,8 @@ func (self *HarnessHold) judge(ctx context.Context, view *HarnessHoldView, path 
 	if known && !provenance.Tainted {
 		return nil
 	}
-	held := &HarnessHeldVersion{PushId: version.PushId, HarnessHoldVersion: key, Ref: key.Ref(), WriterId: version.SignerSidecarId, ProvenanceKnown: known, Tainted: known && provenance.Tainted}
+	waits := heldWaitOn(&HarnessWait{Row: "K-31", Cause: HarnessWaitApproval, Holds: HarnessWaitHoldsCall, On: "your release of this version"}, time.Time{})
+	held := &HarnessHeldVersion{Waits: waits, PushId: version.PushId, HarnessHoldVersion: key, Ref: key.Ref(), WriterId: version.SignerSidecarId, ProvenanceKnown: known, Tainted: known && provenance.Tainted}
 	if proof := self.writer(ctx, path, version); proof != nil {
 		if proof.SponsorId == view.SponsorId && proof.Container && proof.ReachesOut && !proof.Private {
 			return nil
@@ -218,14 +240,14 @@ func (self *HarnessHold) walk(ctx context.Context, view *HarnessHoldView, path H
 	}
 	repo := self.Repo(path.RepoId)
 	if repo == nil {
-		return ErrHarnessHoldUnavailable
+		return fmt.Errorf("%w: no repo to read", ErrHarnessHoldUnavailable)
 	}
 	history, err := repo.History(ctx, &EvsReadArgs{Path: path.Path, Fresh: true, NewestLife: true, Provenance: true})
 	if err != nil {
 		return err
 	}
 	if history == nil || history.Path != path.Path || history.RefId == (Id{}) {
-		return ErrHarnessHoldUnavailable
+		return fmt.Errorf("%w: no history of the path", ErrHarnessHoldUnavailable)
 	}
 	var previous uint64
 	for _, version := range history.Versions {
@@ -233,7 +255,7 @@ func (self *HarnessHold) walk(ctx context.Context, view *HarnessHoldView, path H
 			return err
 		}
 		if version == nil || version.Version == 0 || previous != 0 && previous <= version.Version {
-			return ErrHarnessHoldUnavailable
+			return fmt.Errorf("%w: the path's versions are out of order", ErrHarnessHoldUnavailable)
 		}
 		previous = version.Version
 		if version.Removed || version.State != "kept" {
@@ -334,10 +356,17 @@ func harnessHoldContent(ctx context.Context, repo HarnessHoldRepo, key HarnessHo
 	if err != nil {
 		return nil, nil, err
 	}
-	if result.overflow || info == nil || info.Path != key.Path || info.Version != key.Version || info.PushId != push ||
-		info.SignerSidecarId != signer || info.Queued != nil || info.Offline != nil || info.Drop != nil ||
-		info.Size != uint64(result.data.Len()) {
-		return nil, nil, ErrHarnessHoldUnavailable
+	if info == nil {
+		return nil, nil, fmt.Errorf("%w: the read says nothing of its version", ErrHarnessHoldUnavailable)
+	}
+	if result.overflow || info.Path != key.Path || info.Version != key.Version || info.PushId != push ||
+		info.SignerSidecarId != signer || info.Size != uint64(result.data.Len()) {
+		return nil, nil, fmt.Errorf("%w: the version read is not the one listed: version %d for %d, its push %t, its signer %t, %d bytes for %d", ErrHarnessHoldUnavailable,
+			info.Version, key.Version, info.PushId == push, info.SignerSidecarId == signer, result.data.Len(), info.Size)
+	}
+	if info.Queued != nil || info.Offline != nil || info.Drop != nil {
+		return nil, nil, fmt.Errorf("%w: the version read is no confirmed one: queued %t, offline %t, dropped %t", ErrHarnessHoldUnavailable,
+			info.Queued != nil, info.Offline != nil, info.Drop != nil)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err

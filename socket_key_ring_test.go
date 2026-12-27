@@ -222,15 +222,15 @@ func TestSocketKeyFileRotatesAndSettles(t *testing.T) {
 		t.Fatal("two files share a key")
 	}
 	rotatedAtMs := int64(1767323045000)
-	rotated, err := RotateSocketKeyFile(created, rotatedAtMs)
+	rotated, err := RotateSocketKeyFile(created, 12, rotatedAtMs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(rotated.GetPreviousKey(), created.GetCurrentKey()) || bytes.Equal(rotated.GetCurrentKey(), created.GetCurrentKey()) ||
-		rotated.GetRotatedAtMs() != rotatedAtMs {
+		rotated.GetRotatedAtMs() != rotatedAtMs || rotated.GetCoveredN() != 12 || rotated.GetCoveredMs() != rotatedAtMs {
 		t.Fatalf("a rotation: %+v", rotated)
 	}
-	if _, err := RotateSocketKeyFile(created, 0); !errors.Is(err, ErrSocketKeyFileInvalid) {
+	if _, err := RotateSocketKeyFile(created, 12, 0); !errors.Is(err, ErrSocketKeyFileInvalid) {
 		t.Fatalf("a rotation at no time: %v", err)
 	}
 	overlapEndMs := rotatedAtMs + settings.Overlap.Milliseconds()
@@ -240,7 +240,7 @@ func TestSocketKeyFileRotatesAndSettles(t *testing.T) {
 	}
 	settled, changed, err := SettleSocketKeyFile(rotated, overlapEndMs, settings)
 	if err != nil || !changed || len(settled.GetPreviousKey()) != 0 || settled.GetRotatedAtMs() != 0 ||
-		!bytes.Equal(settled.GetCurrentKey(), rotated.GetCurrentKey()) {
+		!bytes.Equal(settled.GetCurrentKey(), rotated.GetCurrentKey()) || settled.GetCoveredN() != 12 || settled.GetCoveredMs() != rotatedAtMs {
 		t.Fatalf("the head at the overlap's end: %+v %v %v", settled, changed, err)
 	}
 	if _, changed, _ := SettleSocketKeyFile(settled, overlapEndMs+1, settings); changed {
@@ -252,7 +252,7 @@ func TestSocketKeyFileRotatesAndSettles(t *testing.T) {
 // paths byte for byte, at any time on any clock (§8.8: readers recompile, so nothing here reads one).
 func TestSocketKeyRingRecompileEqualsTheWriters(t *testing.T) {
 	settings := DefaultSocketKeyRingSettings()
-	rotated, err := RotateSocketKeyFile(NewSocketKeyFile(), 1767323045000)
+	rotated, err := RotateSocketKeyFile(NewSocketKeyFile(), 12, 1767323045000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,26 +373,5 @@ func TestSocketKeyRotationAlarmsAtExactly24Hours(t *testing.T) {
 	}
 	if verdict := SocketKeyRotationDue(triggers, alarmAtMs, settings); !verdict.Alarm {
 		t.Fatalf("at 24 h: %+v", verdict)
-	}
-	// a rotation in the head covers the trigger, and the alarm goes with it
-	pending := PendingSocketKeyTriggers(triggers, removedAtMs)
-	if verdict := SocketKeyRotationDue(pending, alarmAtMs, settings); verdict.Due || verdict.Alarm {
-		t.Fatalf("after a rotation covering it: %+v", verdict)
-	}
-}
-
-// A rotation covers what came at or before its time, and what came after stays pending.
-func TestPendingSocketKeyTriggersFollowTheRotation(t *testing.T) {
-	triggers := []*SocketKeyTrigger{
-		{Event: SocketKeyEventHolderShrink, TimeMs: 100},
-		{Event: SocketKeyEventMemberRemoved, TimeMs: 200},
-		{Event: SocketKeyEventCompromise, TimeMs: 300},
-	}
-	pending := PendingSocketKeyTriggers(triggers, 200)
-	if len(pending) != 1 || pending[0].TimeMs != 300 {
-		t.Fatalf("pending %v", pending)
-	}
-	if len(PendingSocketKeyTriggers(triggers, 0)) != 3 {
-		t.Fatal("a file never rotated covered something")
 	}
 }

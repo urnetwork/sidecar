@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -34,11 +35,21 @@ type tlsNamesTestBackend struct {
 	links     bool
 	plan      time.Duration
 	elsewhere bool
-	granted   bool
-	held      bool
-	state     ApprovalStatusState
-	callbacks []func()
-	reads     *CallbackList[func()]
+	// another device was granted the name
+	grantedThere bool
+	held         bool
+	// what the network's log says of the grant after a start: nil for the one that was asked for, and an error
+	standing    func(plan *tlsPublishPlan) *TlsPublishGrant
+	standingErr error
+	// the plan can't be read
+	noPlan bool
+	bootId string
+	// this device's grants with no end in the log, but for the revoked ones, and why they can't be read
+	endlessGrants []*tlsNameLeft
+	endlessErr    error
+	state         ApprovalStatusState
+	callbacks     []func()
+	reads         *CallbackList[func()]
 	// the reads of the poll, and those that an open name looked at
 	readCount int
 	lookCount int
@@ -111,6 +122,49 @@ func (self *tlsNamesTestBackend) planLongest(ctx context.Context) time.Duration 
 	return self.plan
 }
 
+func (self *tlsNamesTestBackend) planNow(ctx context.Context) (time.Duration, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.plan, !self.noPlan
+}
+
+func (self *tlsNamesTestBackend) grantNow(ctx context.Context, plan *tlsPublishPlan, grantId []byte) (*TlsPublishGrant, error) {
+	if self.grantGone(grantId, self.gate.now()) {
+		return nil, ErrAclGrantEnded
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.standingErr != nil {
+		return nil, self.standingErr
+	}
+	if self.standing != nil {
+		return self.standing(plan), nil
+	}
+	return tlsNamesTestGrant(plan), nil
+}
+
+func (self *tlsNamesTestBackend) granted(plan *tlsPublishPlan, now time.Time) bool { return false }
+
+func (self *tlsNamesTestBackend) endless(ctx context.Context) ([]*tlsNameLeft, error) {
+	grants, err := func() ([]*tlsNameLeft, error) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.Clone(self.endlessGrants), self.endlessErr
+	}()
+	return slices.DeleteFunc(grants, func(grant *tlsNameLeft) bool { return self.grantGone(grant.grantId, self.gate.now()) }), err
+}
+
+func (self *tlsNamesTestBackend) boot() string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.bootId
+}
+
+// A grant with no end that says exactly what plan opens.
+func tlsNamesTestGrant(plan *tlsPublishPlan) *TlsPublishGrant {
+	return &TlsPublishGrant{Audience: plan.audience, AppMode: plan.appMode, OpenRoutes: plan.openRoutes, VisitorPays: plan.visitorPays}
+}
+
 func (self *tlsNamesTestBackend) heldElsewhere(plan *tlsPublishPlan, now time.Time) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -120,7 +174,7 @@ func (self *tlsNamesTestBackend) heldElsewhere(plan *tlsPublishPlan, now time.Ti
 func (self *tlsNamesTestBackend) grantedElsewhere(plan *tlsPublishPlan, now time.Time) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.granted
+	return self.grantedThere
 }
 
 func (self *tlsNamesTestBackend) certified() bool { return self.held }
@@ -184,6 +238,24 @@ func newTlsNamesTestWorld(t *testing.T) *tlsNamesTestWorld {
 func (self *tlsNamesTestWorld) open(t *testing.T) {
 	self.names = openTlsNames(t.Context(), self.publisher, self.backend, self.store, self.clock, nil)
 	t.Cleanup(self.names.close)
+}
+
+// ur ends and starts again, with between while it is off.
+func (self *tlsNamesTestWorld) restart(t *testing.T, between ...func()) {
+	t.Helper()
+	self.names.close()
+	self.publisher.close()
+	for _, change := range between {
+		change()
+	}
+	self.publisher = newTlsPublisher(self.gate, nil)
+	self.open(t)
+	self.names.bringBack()
+}
+
+// The address of the world's program.
+func (self *tlsNamesTestWorld) target() string {
+	return netip.AddrPortFrom(self.backend.services[self.port].address, uint16(self.port)).String()
 }
 
 func (self *tlsNamesTestWorld) ask() *TlsNamePublishParams {
@@ -380,7 +452,7 @@ func TestTlsNamesHoldTheYesToWhatWasShown(t *testing.T) {
 		"a shorter time":           {end: TlsNameEndChanged, edit: func(world *tlsNamesTestWorld) { world.backend.longest = time.Hour }},
 		"a smaller plan":           {end: TlsNameEndChanged, edit: func(world *tlsNamesTestWorld) { world.backend.plan = time.Hour }},
 		"held by another now":      {end: TlsNameEndTaken, edit: func(world *tlsNamesTestWorld) { world.backend.elsewhere = true }},
-		"approved for another too": {end: TlsNameEndTaken, edit: func(world *tlsNamesTestWorld) { world.backend.granted = true }},
+		"approved for another too": {end: TlsNameEndTaken, edit: func(world *tlsNamesTestWorld) { world.backend.grantedThere = true }},
 		"the unnamed one started again": {end: TlsNameEndChanged, edit: func(world *tlsNamesTestWorld) {
 			world.backend.services[world.port] = &tlsNameService{name: "vite", owner: ListenersOwnerProgram, address: world.backend.services[world.port].address, socket: 2}
 		}},
@@ -488,7 +560,7 @@ func TestTlsNamesAreServedByOneDevice(t *testing.T) {
 	world.until(t, TlsNameOpen)
 	world.backend.stateLock.Lock()
 	service := world.backend.services[world.port]
-	world.backend.granted = true
+	world.backend.grantedThere = true
 	world.backend.stateLock.Unlock()
 	world.backend.read(world.port, service)
 	if ended := world.until(t, TlsNameEnded); ended.Ended != TlsNameEndTaken || !world.gate.endpoints[0].closed || len(world.revoked()) != 1 || len(world.publisher.list()) != 0 {
@@ -695,34 +767,24 @@ func TestTlsNamesSayWhyTheyEndWhileTheyClose(t *testing.T) {
 	}
 }
 
-// After a restart nothing opens by itself. What asked or was open says so, and has no grant and no request left.
+// A name that still asks when ur starts again says so, and has no request left. One that was open comes back
+// (tls_names_back_test.go).
 func TestTlsNamesEndAtARestart(t *testing.T) {
-	for _, open := range []bool{false, true} {
-		world := newTlsNamesTestWorld(t)
-		world.publish(t)
-		if open {
-			world.backend.approve()
-			world.until(t, TlsNameOpen)
-		}
-		world.names.close()
-		world.publisher.close()
-		served, asked := world.served(), len(world.gate.authorized)
-		world.publisher = newTlsPublisher(world.gate, nil)
-		world.open(t)
-		ended := world.until(t, TlsNameEnded)
-		if ended.Ended != TlsNameEndRestarted || ended.ApprovalId != nil || ended.Name != "demo" || ended.Port != world.port || ended.ExpiresMs != world.ask().ExpiresMs {
-			t.Fatalf("%+v", ended)
-		}
-		testAwaitDone(t, "the restart to leave nothing behind", func() bool { return len(world.names.owed()) == 0 })
-		if world.served() != served || len(world.gate.authorized) != asked || (len(world.revoked()) == 1) != open || (len(world.backend.withdrawn) == 1) == open {
-			t.Fatalf("open %v: revoked %x, taken back %v", open, world.revoked(), world.backend.withdrawn)
-		}
-		// the same sheet again asks a person again
-		world.gate.approved = false
-		world.backend.state = ApprovalStatusPending
-		if name := world.publish(t); name.State != TlsNameAsking || len(world.gate.authorized) != asked+1 {
-			t.Fatalf("%+v", name)
-		}
+	world := newTlsNamesTestWorld(t)
+	world.publish(t)
+	asked := len(world.gate.authorized)
+	world.restart(t)
+	ended := world.until(t, TlsNameEnded)
+	if ended.Ended != TlsNameEndRestarted || ended.ApprovalId != nil || ended.Name != "demo" || ended.Port != world.port || ended.ExpiresMs != world.ask().ExpiresMs {
+		t.Fatalf("%+v", ended)
+	}
+	testAwaitDone(t, "the restart to leave nothing behind", func() bool { return len(world.names.owed()) == 0 })
+	if world.served() != 0 || len(world.gate.authorized) != asked || len(world.revoked()) != 0 || len(world.backend.withdrawn) != 1 {
+		t.Fatalf("%d served, revoked %x, taken back %v", world.served(), world.revoked(), world.backend.withdrawn)
+	}
+	// the same sheet again asks a person again
+	if name := world.publish(t); name.State != TlsNameAsking || len(world.gate.authorized) != asked+1 {
+		t.Fatalf("%+v", name)
 	}
 }
 
@@ -758,8 +820,8 @@ func TestTlsNamesBesideTheTerminals(t *testing.T) {
 	}
 }
 
-// A name for whoever has the link answers the link to the person, on this computer and over a link, once it is open. It
-// is not in the file. The person makes a new one without an approval; a name of another choice, and one that ended, has
+// A name for whoever has the link answers the link to the person, on this computer and over a link, once it is open. The
+// sealed store keeps it while the name is open and no longer. The person makes a new one without an approval; a name of another choice, and one that ended, has
 // none.
 func TestTlsNamesAnswerTheLinkToThePerson(t *testing.T) {
 	world := newTlsNamesTestWorld(t)
@@ -824,7 +886,7 @@ func TestTlsNamesAnswerTheLinkToThePerson(t *testing.T) {
 	world.names.stateLock.Lock()
 	defer world.names.stateLock.Unlock()
 	if kept, err := json.Marshal(world.names.rows); err != nil || strings.Contains(string(kept), "secret") {
-		t.Fatalf("the link is kept: %v", err)
+		t.Fatalf("the link outlives its name: %v", err)
 	}
 	reader, err := world.store.Open(tlsNamesFile)
 	if err != nil {
@@ -832,7 +894,7 @@ func TestTlsNamesAnswerTheLinkToThePerson(t *testing.T) {
 	}
 	defer reader.Close()
 	if kept, err := io.ReadAll(reader); err != nil || len(kept) == 0 || bytes.Contains(kept, []byte("secret")) {
-		t.Fatalf("the link is in the file: %v", err)
+		t.Fatalf("the link outlives its name in the file: %v", err)
 	}
 }
 
@@ -951,6 +1013,24 @@ func TestHarnessNamesChangeIsAskedOfAPerson(t *testing.T) {
 	}
 }
 
+// On a network that keeps its own log the sockets service refuses the address, once the grant stands: the name ends with the
+// same numbers, and its grant is taken back.
+func TestTlsNamesSayTheLimitTheirListenMet(t *testing.T) {
+	refusal := &QuotaRefusal{LimitKey: AclTlsEndpointsLimitKey, Limit: 20, Used: 20, Upgrade: true}
+	world := newTlsNamesTestWorld(t)
+	world.publish(t)
+	world.gate.serveErr = &net.OpError{Op: "listen", Net: "ur", Err: newSocketListenLimitError(refusal)}
+	world.backend.approve()
+	ended := world.until(t, TlsNameEnded)
+	if ended.Ended != TlsNameEndLimit || ended.Limit == nil || *ended.Limit != *refusal {
+		t.Fatalf("%+v, limit %+v", ended, ended.Limit)
+	}
+	testAwaitDone(t, "the grant to be taken back", func() bool { return len(world.revoked()) == 1 })
+	if world.served() != 0 || len(world.publisher.list()) != 0 {
+		t.Errorf("%d served, %d open", world.served(), len(world.publisher.list()))
+	}
+}
+
 // Past the plan's public addresses the name ends at once, with the numbers: nothing is served and no grant is left.
 func TestTlsNamesSayTheLimitThatEndedThem(t *testing.T) {
 	refusal := &QuotaRefusal{LimitKey: AclTlsEndpointsLimitKey, Limit: 1, Used: 1, UntilMs: 1772600000000}
@@ -966,5 +1046,66 @@ func TestTlsNamesSayTheLimitThatEndedThem(t *testing.T) {
 	}
 	if world.served() != 0 || len(world.publisher.list()) != 0 || len(world.revoked()) != 0 {
 		t.Errorf("%d served, %d open, revoked %x", world.served(), len(world.publisher.list()), world.revoked())
+	}
+}
+
+// Where the rules and the plan let a name stay, the sheet can ask for no end: the name then says no time and stays until
+// the person stops it, and one asked for an hour still ends after an hour.
+func TestTlsNamesStayUntilThePersonEndsThem(t *testing.T) {
+	world := newTlsNamesTestWorld(t)
+	world.backend.longest = AclMaxExpiryNone
+	choices, err := world.names.choices(t.Context(), &TlsNameChoicesParams{Port: world.port})
+	if err != nil || choices.LongestMs != TlsNameNoEndMs {
+		t.Fatalf("%+v, %v", choices, err)
+	}
+	ask := world.ask()
+	ask.ExpiresMs = TlsNameNoEndMs
+	published, err := world.names.publish(t.Context(), ask)
+	if err != nil || published.Problem != "" || published.Name == nil || published.Name.UntilMs != 0 || published.Name.ExpiresMs != TlsNameNoEndMs {
+		t.Fatalf("%+v, %v", published, err)
+	}
+	if asked := world.gate.lastStoredAction.Action.GetExpiresMillis(); !AclGrantHasNoEnd(asked) || asked == 0 {
+		t.Fatalf("the request asks until %d", asked)
+	}
+	world.backend.approve()
+	if name := world.until(t, TlsNameOpen); name.UntilMs != 0 {
+		t.Fatalf("%+v", name)
+	}
+	world.clock.Advance(400 * 24 * time.Hour)
+	world.backend.read(world.port, world.backend.services[world.port])
+	world.settled(t)
+	if name := world.until(t, TlsNameOpen); world.served() != 1 {
+		t.Fatalf("after a year: %+v", name)
+	}
+	if stopped, err := world.names.stop(t.Context(), published.Name.Key); err != nil || stopped.Name.Ended != TlsNameEndStopped {
+		t.Fatalf("%+v, %v", stopped, err)
+	}
+
+	// an hour, under the same rule
+	world = newTlsNamesTestWorld(t)
+	world.backend.longest = AclMaxExpiryNone
+	ask = world.ask()
+	ask.ExpiresMs = time.Hour.Milliseconds()
+	if published, err = world.names.publish(t.Context(), ask); err != nil || published.Problem != "" {
+		t.Fatalf("%+v, %v", published, err)
+	}
+	world.backend.approve()
+	if name := world.until(t, TlsNameOpen); name.UntilMs != world.clock.Now().Add(time.Hour).UnixMilli() {
+		t.Fatalf("%+v", name)
+	}
+	world.clock.Advance(time.Hour)
+	if name := world.until(t, TlsNameEnded); name.Ended != TlsNameEndTime {
+		t.Fatalf("%+v", name)
+	}
+
+	// and where the plan has a bound, no end can't be asked for
+	world = newTlsNamesTestWorld(t)
+	world.backend.longest, world.backend.plan = AclMaxExpiryNone, 7*24*time.Hour
+	if choices, err = world.names.choices(t.Context(), &TlsNameChoicesParams{Port: world.port}); err != nil || choices.LongestMs != (7*24*time.Hour).Milliseconds() {
+		t.Fatalf("%+v, %v", choices, err)
+	}
+	ask.ExpiresMs = TlsNameNoEndMs
+	if published, err = world.names.publish(t.Context(), ask); err != nil || published.Problem != TlsNameProblemChanged || len(world.gate.authorized) != 0 {
+		t.Fatalf("%+v, %v", published, err)
 	}
 }

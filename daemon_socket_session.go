@@ -23,6 +23,8 @@ const (
 	DaemonSocketSessionFailed = "failed"
 	// §9.9's ErrSocketReset, which a dial answers when its stream reset before it was handed back.
 	DaemonSocketSessionReset = "reset"
+	// ErrSocketOffline: the daemon has no connection to the platform.
+	DaemonSocketSessionOffline = "offline"
 )
 
 // The address names a network this daemon does not host.
@@ -30,7 +32,7 @@ var ErrDaemonSocketNoNetwork = errors.New("the daemon hosts no network by that n
 
 // The line a socket session's daemon writes once its dial ends, before any byte of the stream.
 type DaemonSocketSessionAnswer struct {
-	// DaemonSocketSessionOk, or a SocketErrorCode, reset, no_network or failed.
+	// DaemonSocketSessionOk, or a SocketErrorCode, reset, offline, no_network or failed.
 	Status string `json:"status"`
 	// How long to wait, for the codes §9.9 gives one.
 	RetryAfterMs uint32 `json:"retry_after_ms,omitempty"`
@@ -58,6 +60,8 @@ func DaemonSocketSessionError(answer *DaemonSocketSessionAnswer) error {
 		codeErr.Err = ErrSocketUnavailable
 	case DaemonSocketSessionReset:
 		codeErr.Err = ErrSocketReset
+	case DaemonSocketSessionOffline:
+		codeErr.Err = ErrSocketOffline
 	case DaemonSocketSessionNoNetwork:
 		return ErrDaemonSocketNoNetwork
 	default:

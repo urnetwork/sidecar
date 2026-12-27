@@ -187,7 +187,8 @@ func TestUrMailEnableStartsAgainOnAYes(t *testing.T) {
 		{name: "a no", args: []string{"enable"}, answer: "n", device: "Ada's phone", code: urExitFailed, asked: "Ada's phone began to turn mail on", stderr: "mail stays off"},
 		{name: "a yes", args: []string{"enable"}, answer: "yes", device: "Ada's phone", code: urExitOk, asked: "No mail was kept there", over: true},
 		{name: "no name", args: []string{"enable"}, answer: "yes", code: urExitOk, asked: "Another of the network's devices began", over: true},
-		{name: "no terminal", args: []string{"enable"}, noTty: true, code: urExitFailed, stderr: "run ur mail enable in a terminal here"},
+		{name: "no terminal", args: []string{"enable"}, noTty: true, code: urExitFailed, stderr: errUrNoTty.Error()},
+		{name: "an address, no terminal", args: []string{"address", "add", "bo"}, noTty: true, code: urExitFailed, stderr: "run ur mail enable in a terminal here"},
 		{name: "an address, a no", args: []string{"address", "add", "bo"}, answer: "", code: urExitFailed, asked: "Start again on this device?", stderr: "mail stays off"},
 		{name: "an address, a yes", args: []string{"address", "add", "bo"}, answer: "y", code: urExitOk, asked: "Start again on this device?", over: true, created: []string{"bo"}},
 		{name: "a program", args: []string{"address", "add", "bo", "--json"}, answer: "yes", code: urExitFailed, stderr: "run ur mail enable in a terminal here"},
@@ -196,7 +197,12 @@ func TestUrMailEnableStartsAgainOnAYes(t *testing.T) {
 		client := newTestUrMailTerminalClient()
 		client.enableErr = begun
 		client.setStatus(&sidecar.MailClientStatus{Unfinished: &sidecar.MailUnfinished{RepoId: left, Device: step.device, MayReplace: true}})
-		cli, terminal := startTestUrMailTerminal(t, client, nil, step.answer)
+		lines := []string{step.answer}
+		if step.args[0] == "enable" {
+			// whether mail is to be on at all comes first
+			lines = []string{"yes", step.answer}
+		}
+		cli, terminal := startTestUrMailTerminal(t, client, nil, lines...)
 		if step.noTty {
 			cli.openTty = noTty
 		}
@@ -228,19 +234,19 @@ func TestUrMailEnableStartsAgainOnAYes(t *testing.T) {
 		client := newTestUrMailTerminalClient()
 		client.enableErr, client.overErrs = begun, []error{step.err}
 		client.setStatus(&sidecar.MailClientStatus{Unfinished: &sidecar.MailUnfinished{RepoId: left, Device: "Ada's phone", MayReplace: true}})
-		cli, terminal := startTestUrMailTerminal(t, client, nil, "yes", "yes")
+		cli, terminal := startTestUrMailTerminal(t, client, nil, "yes", "yes", "yes")
 		code := cli.main(t.Context(), []string{"ur", "mail", "enable"})
 		if _, stderr := terminal.output(); code != step.code || !strings.Contains(stderr, step.words) || len(client.overs) != step.overs {
 			t.Errorf("%v: exit %d, started again over %v, printed %q", step.err, code, client.overs, stderr)
 		}
 	}
 
-	// one that was finished is only waited for: nobody is asked, and nothing says it was left
+	// one that was finished is only waited for: nobody is asked about it, and nothing says it was left
 	client := newTestUrMailTerminalClient()
 	client.enableErr = fmt.Errorf("a synthetic cause: %w", sidecar.ErrMailConfigUnseated)
 	cli, terminal := startTestUrMailTerminal(t, client, nil, "yes")
 	code := cli.main(t.Context(), []string{"ur", "mail", "enable"})
-	if _, stderr := terminal.output(); code != urExitFailed || terminal.tty.written.Len() != 0 || len(client.overs) != 0 ||
+	if _, stderr := terminal.output(); code != urExitFailed || strings.Count(terminal.tty.written.String(), "?") != 1 || len(client.overs) != 0 ||
 		!strings.Contains(stderr, "waits for the key") || strings.Contains(stderr, "didn't finish") {
 		t.Errorf("while the key is waited for: exit %d, asked %q, printed %q", code, terminal.tty.written.String(), stderr)
 	}
@@ -412,6 +418,7 @@ func TestUrMailAddressAddSaysHowMailArrivesAfterARestart(t *testing.T) {
 func TestUrMailEnableTakesOverFromAGoneReceiverOnAYes(t *testing.T) {
 	for _, step := range []struct {
 		name      string
+		args      []string
 		answer    string
 		noTty     bool
 		chosenErr error
@@ -422,17 +429,22 @@ func TestUrMailEnableTakesOverFromAGoneReceiverOnAYes(t *testing.T) {
 	}{
 		{name: "a no", answer: "n", code: urExitFailed, asked: "gone for good", stderr: "nothing was changed"},
 		{name: "a yes", answer: "yes", code: urExitOk, asked: "don't come along", chosen: 1},
-		{name: "no terminal", noTty: true, code: urExitFailed, stderr: "run ur mail enable in a terminal here"},
+		{name: "no terminal", noTty: true, code: urExitFailed, stderr: errUrNoTty.Error()},
+		{name: "an address, no terminal", args: []string{"address", "add", "bo"}, noTty: true, code: urExitFailed, stderr: "run ur mail enable in a terminal here"},
 		{name: "another device still receives", answer: "yes", chosenErr: fmt.Errorf("%w: another device of the network receives", sidecar.ErrMailReceiverChoice),
 			code: urExitFailed, asked: "Receive mail here?", stderr: "another of its devices still receives", chosen: 1},
 	} {
 		client := newTestUrMailTerminalClient()
 		client.enableErr, client.chosenErr = sidecar.ErrMailOnReceiver, step.chosenErr
-		cli, terminal := startTestUrMailTerminal(t, client, nil, step.answer)
+		// whether mail is to be on at all comes first
+		cli, terminal := startTestUrMailTerminal(t, client, nil, "yes", step.answer)
 		if step.noTty {
 			cli.openTty = func() (urTty, error) { return nil, errors.New("no such device") }
 		}
-		code := cli.main(t.Context(), []string{"ur", "mail", "enable"})
+		if step.args == nil {
+			step.args = []string{"enable"}
+		}
+		code := cli.main(t.Context(), append([]string{"ur", "mail"}, step.args...))
 		_, stderr := terminal.output()
 		asked := terminal.tty.written.String()
 		if code != step.code || !strings.Contains(stderr, step.stderr) || !strings.Contains(asked, step.asked) || step.asked == "" && asked != "" {

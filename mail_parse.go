@@ -3,9 +3,9 @@
 // §15.7's message walk (R-MAIL-1, D-MAIL-5, D-MAIL-14): what an IndexEntry, a reader's list, the spam score and
 // the code check take from a message's bytes, by one bounded pass with emersion/go-message's textproto. It keeps
 // From, Subject, Message-ID and the thread's first id from the header, the first text part's start, and each
-// attachment's name, media type and size as carried. It never decodes an attachment, never enters a message/rfc822
-// part, and never looks anything up: a message is judged from the evidence sealed at reception (D-MAIL-14), so
-// nothing here reaches DNS.
+// attachment's name, media type and size as carried. It decodes no attachment but the one a person saves
+// (MailParseAttachment), never enters a message/rfc822 part, and never looks anything up: a message is judged from the
+// evidence sealed at reception (D-MAIL-14), so nothing here reaches DNS.
 //
 // The walk is bounded in settings (MailParseSettings): the header section's bytes, each part header's bytes, the
 // multipart nesting, the parts visited and the bytes decoded. A bound stops only what it bounds, and the message
@@ -225,6 +225,8 @@ type mailParseWalk struct {
 	visitor mailParseVisitor
 	// the leaves met, the first being 1
 	leafCount int
+	// the attachment a person saves, nil for a walk that takes none
+	take *mailParseTake
 }
 
 // What sees a walk's entities, in the message's order, within the walk's bounds: how a message is shown as it was sent
@@ -252,6 +254,38 @@ type mailParseLeaf struct {
 	body io.Reader
 }
 
+// The one attachment a walk decodes, and what came of it.
+type mailParseTake struct {
+	// its place among the message's attachments, as MailParsed.Attachments counts them
+	index int
+	out   io.Writer
+	taken *MailAttachmentPart
+	// out's own error
+	err error
+}
+
+// Writes to out, keeping its error apart from the decoder's.
+func (self *mailParseTake) Write(data []byte) (int, error) {
+	count, err := self.out.Write(data)
+	if err == nil && count < len(data) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		self.err = err
+	}
+	return count, err
+}
+
+// One attachment as MailParseAttachment wrote it: its name and media type as an IndexEntry holds them, a sender's words.
+type MailAttachmentPart struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+	// The bytes written, its transfer encoding undone.
+	ByteCount int64 `json:"byte_count"`
+	// The encoding broke, or the message ended inside it: what was written is what came before that.
+	Damaged bool `json:"damaged,omitempty"`
+}
+
 // A walk of message under settings, nil taking DefaultMailParseSettings. A reader's own error, such as a store
 // failing mid-read, is the only error: a malformed message or a bound gives what was read, its cut marked.
 func MailParseMessage(message io.Reader, settings *MailParseSettings) (*MailParsed, error) {
@@ -277,6 +311,34 @@ func mailParseVisit(message io.Reader, settings *MailParseSettings, visitor mail
 	walk.parsed.Text = mailCleanText(walk.text, max(settings.DecodedMaxByteCount, 0))
 	walk.parsed.Snippet = mailSnippet(walk.parsed.Text)
 	return walk.parsed, nil
+}
+
+// Writes the message's attachment index, from 0 in MailParsed.Attachments' order, to out, its transfer encoding undone,
+// and reads no further. The walk is MailParseMessage's, under the same settings, so the index names the same part; nil
+// where the walk met no such attachment. An error is message's own or out's.
+func MailParseAttachment(message io.Reader, index int, out io.Writer, settings *MailParseSettings) (*MailAttachmentPart, error) {
+	if settings == nil {
+		settings = DefaultMailParseSettings()
+	}
+	walk := &mailParseWalk{
+		settings: settings,
+		source:   &mailParseSource{reader: message},
+		parsed:   &MailParsed{Attachments: []*protocol.MailAttachment{}},
+		take:     &mailParseTake{index: index, out: out},
+	}
+	walk.message()
+	if walk.take.err != nil {
+		return nil, walk.take.err
+	}
+	if walk.source.err != nil {
+		return nil, walk.source.err
+	}
+	return walk.take.taken, nil
+}
+
+// Whether the walk has the one attachment it was for.
+func (self *mailParseWalk) took() bool {
+	return self.take != nil && self.take.taken != nil
 }
 
 // The top-level entity: its header, then its body as a multipart or a leaf.
@@ -484,7 +546,7 @@ func (self *mailParseWalk) multipart(body io.Reader, boundary string, depth int)
 		}
 		self.parsed.PartCount += 1
 		self.entity(part.Header.Get, part, depth)
-		if self.source.err != nil || self.parsed.Cut&(MailParseCutParts|MailParseCutPartHeader) != 0 {
+		if self.took() || self.source.err != nil || self.parsed.Cut&(MailParseCutParts|MailParseCutPartHeader) != 0 {
 			return
 		}
 		// what entity left unread, so the next boundary is found
@@ -514,7 +576,7 @@ func (self *mailParseWalk) leaf(get func(string) string, body io.Reader, mediaTy
 		}
 	}
 	if !text {
-		self.attachment(body, mediaType, name)
+		self.attachment(get, body, mediaType, name)
 		return
 	}
 	self.parsed.TextUnshown = self.parsed.TextUnshown || mediaType == "text/html" || self.textSeen
@@ -527,8 +589,19 @@ func (self *mailParseWalk) leaf(get func(string) string, body io.Reader, mediaTy
 	self.decodeText(get, body, mediaType, params["charset"])
 }
 
-// Reads an attachment through, counting its bytes as carried, and lists it while the IndexEntry has room.
-func (self *mailParseWalk) attachment(body io.Reader, mediaType string, name string) {
+// Reads an attachment through, counting its bytes as carried, and lists it while the IndexEntry has room. The one the
+// walk is for is decoded to its writer instead.
+func (self *mailParseWalk) attachment(get func(string) string, body io.Reader, mediaType string, name string) {
+	if self.take != nil && self.take.index == self.parsed.AttachmentCount {
+		size, err := io.Copy(self.take, mailTransferDecoder(get("Content-Transfer-Encoding"), body))
+		self.take.taken = &MailAttachmentPart{
+			Name:      mailCleanLine(name, mailIndexAttachmentNameMaxByteCount),
+			Type:      mailCleanLine(mediaType, mailIndexAttachmentTypeMaxByteCount),
+			ByteCount: size,
+			Damaged:   err != nil,
+		}
+		return
+	}
 	size, _ := io.Copy(io.Discard, body)
 	self.parsed.AttachmentCount += 1
 	if mailIndexAttachmentMaxCount <= len(self.parsed.Attachments) {

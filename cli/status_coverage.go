@@ -3,15 +3,15 @@
 // indexer designated for mirror keeps, a network no indexer mirrors, and each indexer with its services and the
 // newest sign of it this device holds (sidecar.EvsMirrorStatusLines). The lines carry ids and counts only (I-13).
 //
-// The daemon answers them through urDaemonCoverage, which daemon_status.go fills. No program keeps a mirror yet, so the
-// lines say that in place of a coverage, and list the indexers.
+// The daemon answers them through urDaemonCoverage, which daemon_status.go fills: from the mirrors its composition binds
+// to each network (daemon_clients.go; Sidecar.BindMirrors). A network whose clients it has not built yet, or whose config
+// is not verified yet, says so in one line, never a coverage it cannot read.
 
 package cli
 
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -94,7 +94,7 @@ func urStatusCoverageOf(ctx context.Context, hosted []sidecar.DaemonNetwork,
 func printUrStatusCoverage(ctx context.Context, cli *urCli) {
 	reply := &urStatusCoverageReply{}
 	if err := cli.callDaemon(ctx, urMethodStatusCoverage, struct{}{}, false, reply); err != nil {
-		fmt.Fprintf(cli.stdout, "coverage:   not read: %s\n", err)
+		cli.printf("coverage:   not read: %s\n", err)
 		return
 	}
 	printUrCoverageReply(cli, reply)
@@ -104,11 +104,11 @@ func printUrStatusCoverage(ctx context.Context, cli *urCli) {
 func printUrCoverageReply(cli *urCli, reply *urStatusCoverageReply) {
 	for _, network := range reply.Networks {
 		if network.Unknown != "" {
-			fmt.Fprintf(cli.stdout, "coverage:   network %s unknown: %s\n", network.NetworkId, network.Unknown)
+			cli.printf("coverage:   network %s unknown: %s\n", network.NetworkId, network.Unknown)
 			continue
 		}
 		for _, line := range network.Lines {
-			fmt.Fprintf(cli.stdout, "%s\n", line)
+			cli.printf("%s\n", line)
 		}
 	}
 }

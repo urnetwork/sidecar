@@ -6,6 +6,7 @@
 package mcp
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
@@ -70,6 +71,48 @@ func TestContextCapsAreSettings(t *testing.T) {
 	call("toolu_3")
 	if calls := hourEnv.writer.of(sidecar.RecordKindToolCall); len(calls) != 2 || calls[1].Body.(*protocol.ToolCallBody).ToolUseId != "toolu_3" {
 		t.Errorf("a ten-minute run-hour: %d tool calls", len(calls))
+	}
+}
+
+// Every context entry of a run carries the config hash sealed for its harness and folder as it stands at the entry, and
+// none where no seal holds or nothing reads one (SCOPE-6).
+func TestContextCarriesTheSealedConfigHash(t *testing.T) {
+	sealed := bytes.Repeat([]byte{7}, 32)
+	for _, test := range []struct {
+		read HarnessConfigSha256
+		want []byte
+	}{
+		{read: func(string, string) ([]byte, error) { return sealed, nil }, want: sealed},
+		{read: func(string, string) ([]byte, error) { return sealed, ErrHarnessConfig }},
+		{},
+	} {
+		env := newIngestTestEnv(t)
+		asked := map[string]bool{}
+		if test.read != nil {
+			env.server.Binder().SetConfigSha256(func(harness string, cwd string) ([]byte, error) {
+				asked[harness+" in "+cwd] = true
+				return test.read(harness, cwd)
+			})
+		}
+		harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+		if err := harness.SessionStart("session-1", "startup"); err != nil {
+			t.Fatal(err)
+		}
+		if err := harness.Hook(harness.Payload("session-1", "UserPromptSubmit", map[string]any{"prompt": "Hello world"})); err != nil {
+			t.Fatal(err)
+		}
+		contexts := env.writer.of(sidecar.RecordKindContext)
+		if len(contexts) != 2 {
+			t.Fatalf("%d context entries", len(contexts))
+		}
+		for _, entry := range contexts {
+			if body := entry.Body.(*protocol.ContextBody); !bytes.Equal(body.ConfigSha256, test.want) {
+				t.Errorf("stage %d carries the config hash %x, not %x", body.Stage, body.ConfigSha256, test.want)
+			}
+		}
+		if test.read != nil && (len(asked) != 1 || !asked["claude in "+env.cwd]) {
+			t.Errorf("the hash was read for %v", asked)
+		}
 	}
 }
 

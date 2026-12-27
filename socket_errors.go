@@ -13,7 +13,9 @@
 package sidecar
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"syscall"
 	"time"
 
@@ -24,6 +26,8 @@ import (
 type socketErrorValue struct {
 	text  string
 	errno syscall.Errno
+	// the value this one is a case of, nil for none
+	value error
 }
 
 // The text alone.
@@ -31,8 +35,11 @@ func (self *socketErrorValue) Error() string {
 	return self.text
 }
 
-// The errno, so errors.Is(err, syscall.ECONNREFUSED) holds for no listener and busy.
+// The value it is a case of, or the errno, so errors.Is(err, syscall.ECONNREFUSED) holds for no listener and busy.
 func (self *socketErrorValue) Unwrap() error {
+	if self.value != nil {
+		return self.value
+	}
 	if self.errno == 0 {
 		return nil
 	}
@@ -44,6 +51,13 @@ var (
 	// Find's pick found nothing live and matching, or every ticket's listener refused or timed out
 	// without a better answer.
 	ErrSocketNoListener error = &socketErrorValue{text: "socket has no listener", errno: syscall.ECONNREFUSED}
+	// No listener answered because this device has no connection to the platform, which carries every stream: Find
+	// answered over HTTPS, all that gets through on §18.9's rung 3. A case of ErrSocketNoListener.
+	ErrSocketOffline error = &socketErrorValue{
+		text: "this device has no connection to the platform, which carries sockets, mail and a store on another device, " +
+			"and only HTTPS gets through",
+		value: ErrSocketNoListener,
+	}
 	// Every matching listener is at max_streams.
 	ErrSocketBusy error = &socketErrorValue{text: "socket listeners are busy", errno: syscall.ECONNREFUSED}
 	// The projection, or the listener's own evaluation of its config, does not allow the dial.
@@ -64,6 +78,21 @@ type SocketCodeError struct {
 	RetryAfter time.Duration
 	// With ErrSocketReset, the StreamReset's code (§6.7). RST_UNSPECIFIED otherwise.
 	ResetCode protocol.StreamResetCode
+	// With ErrSocketNoListener, what the first ticket that reached none ended with, nil where the dial had none to try. For this
+	// device's log alone (SocketDialCause): the text leaves it out.
+	Cause error
+}
+
+// Why a dial that found no listener found none, for this device's log: "" where err says so itself.
+func SocketDialCause(err error) string {
+	var codeErr *SocketCodeError
+	if !errors.As(err, &codeErr) || !errors.Is(codeErr.Err, ErrSocketNoListener) {
+		return ""
+	}
+	if codeErr.Cause == nil {
+		return "no ticket was found"
+	}
+	return codeErr.Cause.Error()
 }
 
 // The value's text, with the wait or the reset code when there is one.
@@ -97,6 +126,27 @@ func socketFindError(refusal *SocketError) *SocketCodeError {
 		return &SocketCodeError{Err: ErrSocketUnavailable, RetryAfter: retryAfter}
 	}
 	return &SocketCodeError{Err: ErrSocketDenied}
+}
+
+// A listen that a limit of the network's plan denied, refusal the limit as the service named it: ErrSocketDenied, and api's
+// own refusal by a limit beside it, so whoever reads one of those reads this one too (tlsNames, ur). Its text is the
+// sentence a person reads of the limit.
+type socketListenLimitError struct {
+	limited *SidecarApiError
+}
+
+func newSocketListenLimitError(refusal *QuotaRefusal) *socketListenLimitError {
+	return &socketListenLimitError{
+		limited: &SidecarApiError{Route: "POST /socket/registrations", Status: http.StatusPaymentRequired, QuotaRefusal: refusal},
+	}
+}
+
+func (self *socketListenLimitError) Error() string {
+	return self.limited.Error()
+}
+
+func (self *socketListenLimitError) Unwrap() []error {
+	return []error{&SocketCodeError{Err: ErrSocketDenied}, self.limited}
 }
 
 // The error a listener's StreamReject is once a dialer has no ticket left to try (§9.6): busy, denied

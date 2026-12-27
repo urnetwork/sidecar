@@ -10,8 +10,9 @@
 //     DirectUploadMaxDuration is not sent (context_length), and each send's own rate is measured on its connection, under
 //     the TLS layer, for the next;
 //   - the authorization: the request id, the catalog version, the declared maxima, the hash and a nonce from the broker's
-//     clock; a nonce the broker finds off its clock is proposed again once from the clock its refusal carried, and on an
-//     attempt after a missed window the broker's held, the earlier nonce's window still open, is waited out within
+//     clock; a nonce the broker finds off its clock is proposed again once from the clock its refusal carried, and one it
+//     took already, by the ask whose answer was lost on the way and which the client sent again, gives way to a new one;
+//     the broker's held, an earlier nonce of the request with its window still open, is waited out within
 //     DirectRetryAfterMaxDuration; the answer must sign the policy's receiver, the half's target and the request's nonce;
 //   - the request: the half's headers, the six btauth/1 headers and the very bytes hashed, written once, the write held to
 //     the nonce's DirectNonceMaxAge on the broker's clock by a timer on the path's clock that cuts the connection where
@@ -43,12 +44,13 @@ import (
 const inferDirectHttpsPort uint16 = 443
 
 // The broker's refusal words the attempt acts on: identifiers of the broker's closed sets (computeservice's
-// ComputeDirectInvalidNonce and ComputeDirectHeldWindow).
+// ComputeDirectInvalidNonce, ComputeDirectInvalidNonceReused and ComputeDirectHeldWindow).
 const (
-	inferDirectBrokerInvalid      = "invalid"
-	inferDirectBrokerInvalidNonce = "nonce"
-	inferDirectBrokerHeld         = "held"
-	inferDirectBrokerHeldWindow   = "window"
+	inferDirectBrokerInvalid            = "invalid"
+	inferDirectBrokerInvalidNonce       = "nonce"
+	inferDirectBrokerInvalidNonceReused = "nonce_reused"
+	inferDirectBrokerHeld               = "held"
+	inferDirectBrokerHeldWindow         = "window"
 )
 
 // An attempt whose request did not arrive inside btauth/1's window: the caller asks again with a new nonce.
@@ -70,7 +72,7 @@ type inferDirectResult struct {
 
 // Steps 2 to 5 on a new connection: the result of an authorized attempt, beside errInferDirectWindowMissed for a window
 // missed or the call's error; no result where the attempt ended before an authorization.
-func (self *InferDirectPath) attempt(ctx context.Context, call *InferCall, plan *inferDirectPlan, attempt int, emit InferEmit) (*inferDirectResult, error) {
+func (self *InferDirectPath) attempt(ctx context.Context, call *InferCall, plan *inferDirectPlan, emit InferEmit) (*inferDirectResult, error) {
 	conn, err := self.open(ctx, call, plan.direct.ApiHost)
 	if err != nil {
 		return nil, err
@@ -82,7 +84,7 @@ func (self *InferDirectPath) attempt(ctx context.Context, call *InferCall, plan 
 			return nil, &InferError{Code: InferErrorContextLength, Model: call.Name, Message: "the request is larger than this link uploads inside btauth/1's window"}
 		}
 	}
-	answer, request, err := self.authorize(ctx, call, plan, attempt)
+	answer, request, err := self.authorize(ctx, call, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +119,7 @@ func (self *InferDirectPath) attempt(ctx context.Context, call *InferCall, plan 
 }
 
 // The authorization (step 3): the answer and the request it answered, or the call's error.
-func (self *InferDirectPath) authorize(ctx context.Context, call *InferCall, plan *inferDirectPlan, attempt int) (*protocol.InferAuthorizeAnswer, *protocol.InferAuthorizeRequest, error) {
+func (self *InferDirectPath) authorize(ctx context.Context, call *InferCall, plan *inferDirectPlan) (*protocol.InferAuthorizeAnswer, *protocol.InferAuthorizeRequest, error) {
 	var sent *protocol.InferAuthorizeRequest
 	ask := func(version uint64, brokerNow time.Time) *protocol.InferAuthorizeRequest {
 		sent = &protocol.InferAuthorizeRequest{
@@ -137,7 +139,7 @@ func (self *InferDirectPath) authorize(ctx context.Context, call *InferCall, pla
 		}
 		return sent
 	}
-	nonceRetried := false
+	nonceRetried, reuseRetried := false, false
 	waited := time.Duration(0)
 	for {
 		answer, err := self.broker.Authorize(ctx, ask)
@@ -151,14 +153,20 @@ func (self *InferDirectPath) authorize(ctx context.Context, call *InferCall, pla
 				// the refusal carried the broker's clock: propose from it once more
 				nonceRetried = true
 				continue
-			case refusal.Code == inferDirectBrokerHeld && refusal.Reason == inferDirectBrokerHeldWindow && 0 < attempt &&
-				0 < refusal.RetryAfter && waited+refusal.RetryAfter <= self.settings.DirectRetryAfterMaxDuration:
+			case refusal.Code == inferDirectBrokerInvalid && refusal.Reason == inferDirectBrokerInvalidNonceReused && !reuseRetried:
+				// The broker took this nonce, and its answer was lost: the client sent the same ask again. Under a new nonce
+				// the broker finds the request's earlier one, and signs again once that was never served, so its hold does
+				// not stay in the way of the person's next call.
+				reuseRetried = true
+				continue
+			case refusal.Code == inferDirectBrokerHeld && refusal.Reason == inferDirectBrokerHeldWindow && 0 < refusal.RetryAfter &&
+				waited+refusal.RetryAfter <= self.settings.DirectRetryAfterMaxDuration:
 				// the earlier nonce's window is still open: the broker signs again once its lookup reads unknown
 				waited += refusal.RetryAfter
-				select {
-				case <-ctx.Done():
-					return nil, nil, inferErrorOf(ctx.Err())
-				case <-self.clock.After(refusal.RetryAfter):
+				wait := &HarnessWait{Row: "K-9", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+					On: "what became of the model call whose answer was lost", Deadline: self.clock.Now().Add(refusal.RetryAfter)}
+				if err := WaitRegistered(ctx, self.clock, wait, nil, func() error { return nil }); err != nil {
+					return nil, nil, inferErrorOf(err)
 				}
 				continue
 			}
@@ -241,7 +249,15 @@ func (self *InferDirectPath) open(ctx context.Context, call *InferCall, host str
 	if ctx.Err() != nil {
 		return nil, inferErrorOf(ctx.Err())
 	}
-	return nil, newInferError(InferErrorCapacity, "the provider's host did not answer: %s", err)
+	return nil, newInferError(InferErrorCapacity, "%s", inferDirectLeftBy(call, "the provider's host did not answer: "+err.Error()))
+}
+
+// message with the choice that call left by, where the person made one: what failed may be the exit, not the provider.
+func inferDirectLeftBy(call *InferCall, message string) string {
+	if call.Egress == "" {
+		return message
+	}
+	return message + ": " + modelEgressLeftBy(call.Egress)
 }
 
 // Steps 4 and 5: the request written once on conn inside windowLeft, then the stream read until callEnd on the path's
@@ -318,7 +334,7 @@ func (self *InferDirectPath) send(ctx context.Context, call *InferCall, plan *in
 		case ctx.Err() != nil:
 			return nil, false, inferErrorOf(ctx.Err())
 		}
-		failure := newInferError(InferErrorCapacity, "the provider did not answer the request")
+		failure := newInferError(InferErrorCapacity, "%s", inferDirectLeftBy(call, "the provider did not answer the request"))
 		if written == 0 {
 			// the connection had ended, so nothing of the request left the device
 			return nil, false, failure

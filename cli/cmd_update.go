@@ -85,9 +85,11 @@ type urUpdateSettings struct {
 	CallerTimeout time.Duration
 	// How many of a process's ancestors the caller rule reads: 64, past any terminal, multiplexer and harness chain.
 	CallerAncestorDepthCount int
-	// The process names that read as a harness when no daemon answers (cmd_update_caller.go), as GatewaySettings'
-	// HarnessProcessNames read: node runs Claude Code from npm. A name matches as itself or followed by "-".
+	// The process names that read as a harness (cmd_update_caller.go), as GatewaySettings' HarnessProcessNames read: node
+	// runs Claude Code from npm. A name matches as itself or followed by "-".
 	HarnessProcessNames []string
+	// Which of them are runtimes other programs run on too, so they read as a harness only when no daemon answers: node.
+	HarnessRuntimeNames []string
 
 	// How far ahead of the api's time the computer's clock may run before ur names it and judges by the api's time:
 	// a day (§45.7's ahead).
@@ -174,6 +176,7 @@ func defaultUrUpdateSettings() *urUpdateSettings {
 		CallerTimeout:            5 * time.Second,
 		CallerAncestorDepthCount: 64,
 		HarnessProcessNames:      sidecar.HarnessProgramNames(),
+		HarnessRuntimeNames:      []string{"node"},
 
 		ClockAheadAllowance:  24 * time.Hour,
 		ClockBehindAllowance: 1 * time.Hour,
@@ -325,6 +328,12 @@ type urUpdater struct {
 	host     *urUpdateHost
 	// the client its requests share, made at the first (cmd_update_check.go)
 	client *http.Client
+	// the state's last and next check on a daemon's schedule (cmd_update_daily.go)
+	checkedAt   urUpdateScheduleTime
+	nextCheckAt urUpdateScheduleTime
+	// whether the schedule's last change could not be written, and the failed checks in a row it counts since
+	unkept      bool
+	failedCount int
 }
 
 // An updater on this ur's settings and host.

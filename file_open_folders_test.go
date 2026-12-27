@@ -57,4 +57,45 @@ func TestFileEditorPromptSave(t *testing.T) {
 	if !strings.Contains(saves[0].Line(), "notes/look%20%22now%22.md") {
 		t.Fatal("unsafe path")
 	}
+	if line := saves[0].Line(); strings.Contains(line, "version") {
+		t.Fatalf("a file on a disk was told of with a version: %s", line)
+	}
+	saves[0].Version = 4
+	if line := saves[0].Line(); !strings.Contains(line, " (version 4): +1 −1 lines.") {
+		t.Fatalf("a repo file was told of without its version: %s", line)
+	}
+}
+
+// A save of a mounted folder's file is told of once the folder is scanned again: a scan that did not reach it, as while
+// its disk is out, takes nothing from what the agent may read.
+func TestFileSaveToldOnceItsFolderIsScannedAgain(t *testing.T) {
+	agent, workspace, told := testFileNoticedAgent(t)
+	canonical, anchor, err := fileFolderDirectory(workspace.HostPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.stateLock.Lock()
+	var notice *fileAgentNotice
+	for _, held := range agent.fileNotices {
+		notice = held
+	}
+	agent.stateLock.Unlock()
+	core := notice.owner
+	index := &fileFolder{root: filepath.ToSlash(canonical), anchor: anchor, deviceId: core.Identity().SidecarId, names: &workspace.names, ready: true}
+	if _, err := core.folderSet().register(index.root, index); err != nil {
+		t.Fatal(err)
+	}
+	notice.path = index.root + "/notes.md"
+	for _, step := range []struct {
+		ready bool
+		want  int
+	}{{ready: false, want: 0}, {ready: true, want: 1}, {ready: true, want: 1}} {
+		index.status(step.ready, "")
+		if err := agent.deliverFileNotices(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if count := told(); count != step.want {
+			t.Fatalf("with the folder scanned %t the agent was told of the save %d times, want %d", step.ready, count, step.want)
+		}
+	}
 }

@@ -335,16 +335,28 @@ type fakeProviderChatRequest struct {
 	Provider  *struct {
 		Zdr bool `json:"zdr"`
 	} `json:"provider"`
+	// Responses' name for the output bound, and Messages' for the caller.
+	MaxOutputTokens int64 `json:"max_output_tokens"`
+	Metadata        *struct {
+		UserId string `json:"user_id"`
+	} `json:"metadata"`
 }
 
 // One call: the model and the account, then the next scripted turn.
 func (self *FakeInferenceProvider) serveCall(writer http.ResponseWriter, request *http.Request, body []byte, signer *FakeBtauthSigner, nonce int64) {
-	chat := &fakeProviderChatRequest{}
-	if err := json.Unmarshal(body, chat); err != nil || chat.Model == "" {
+	api := fakeProviderFormOf(request.URL.Path)
+	chat, err := fakeProviderReadRequest(api, body)
+	if err != nil || chat.Model == "" {
 		self.refuse(writer, request, http.StatusBadRequest, fakeProviderErrorInvalidRequest, err)
 		return
 	}
 	zeroRetentionAsked := chat.Provider != nil && chat.Provider.Zdr
+	var responded *FakeInferenceTurn
+	if self.respond != nil {
+		responded = self.respond(&FakeInferenceCall{Hotkey: signer.Hotkey(), Nonce: nonce, BodySha256: FakeBtauthBodySha256(body),
+			Method: request.Method, Target: request.RequestURI, Api: api, DeclaredModel: chat.Model, Stream: chat.Stream,
+			MaxTokens: chat.MaxTokens, ZeroRetentionAsked: zeroRetentionAsked, User: chat.User, Body: slices.Clone(body), Started: self.clock.Now()})
+	}
 	call, turn, served, refusalStatus, refusalWord := func() (*FakeInferenceCall, *FakeInferenceTurn, *FakeInferenceModel, int, string) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -364,11 +376,15 @@ func (self *FakeInferenceProvider) serveCall(writer http.ResponseWriter, request
 		if self.balances[signer.Hotkey()] < worstCase {
 			return nil, nil, nil, http.StatusPaymentRequired, fakeProviderErrorInsufficientBalance
 		}
-		if len(self.turns) == 0 {
+		scripted := slices.IndexFunc(self.turns, func(turn *FakeInferenceTurn) bool { return bytes.Contains(body, []byte(turn.Match)) })
+		turn := responded
+		if 0 <= scripted {
+			turn = self.turns[scripted]
+			self.turns = slices.Delete(slices.Clone(self.turns), scripted, scripted+1)
+		}
+		if turn == nil {
 			return nil, nil, nil, http.StatusInternalServerError, ErrFakeProviderUnscripted.Error()
 		}
-		turn := self.turns[0]
-		self.turns = self.turns[1:]
 		served := declared
 		servedId := declared.ModelId
 		if turn.ServedModel != "" {
@@ -385,6 +401,7 @@ func (self *FakeInferenceProvider) serveCall(writer http.ResponseWriter, request
 			BodySha256:          FakeBtauthBodySha256(body),
 			Method:              request.Method,
 			Target:              request.RequestURI,
+			Api:                 api,
 			DeclaredModel:       chat.Model,
 			ServedModel:         servedId,
 			Stream:              chat.Stream,
@@ -417,9 +434,9 @@ func (self *FakeInferenceProvider) serveCall(writer http.ResponseWriter, request
 	if turn.OnAccept != nil {
 		turn.OnAccept(request.RemoteAddr, slices.Clone(body))
 	}
-	if self.cache != nil && turn.ErrorStatus == 0 {
+	if cache := self.CacheOf(api); cache != nil && turn.ErrorStatus == 0 {
 		// the input side is the cache's, read from the bytes sent; the turn gives the output
-		cached, err := self.cache.Observe(FakePrefixCacheKey{Instance: turn.Instance, Account: signer.Hotkey()}, body)
+		cached, err := cache.Observe(FakePrefixCacheKey{Instance: turn.Instance, Account: signer.Hotkey(), Model: call.ServedModel}, body)
 		if err != nil {
 			self.endCall(call, FakeInferenceCallFailed, 0)
 			self.refuse(writer, request, http.StatusBadRequest, fakeProviderErrorInvalidRequest, err)
@@ -447,18 +464,41 @@ func (self *FakeInferenceProvider) serveCall(writer http.ResponseWriter, request
 		self.streamCall(writer, request, call, turn, chargeMicro)
 		return
 	}
-	self.answerCall(writer, call, turn, chargeMicro)
+	if !self.refuseUnstreamed(writer, request, call) {
+		self.answerCall(writer, call, turn, chargeMicro)
+	}
 }
 
-// Ends call in state, debiting chargeMicro where it finished.
+// Takes one finished call's charge from hotkey's balance and tells OnCharged's listeners; a call that cost nothing does
+// neither.
+func (self *FakeInferenceProvider) debit(hotkey string, chargeMicro int64) {
+	if chargeMicro == 0 {
+		return
+	}
+	listeners := func() []func(hotkey string, chargeMicro int64) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.balances[hotkey] -= chargeMicro
+		return slices.Clone(self.chargeListeners)
+	}()
+	// a listener is the test's, so it runs with no lock held
+	for _, listener := range listeners {
+		listener(hotkey, chargeMicro)
+	}
+}
+
+// Ends call in state, debiting chargeMicro where it finished and telling OnCharged's listeners before the call reads as
+// ended.
 func (self *FakeInferenceProvider) endCall(call *FakeInferenceCall, state FakeInferenceCallState, chargeMicro int64) {
+	if state == FakeInferenceCallFinished {
+		self.debit(call.Hotkey, chargeMicro)
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	call.State = state
 	call.Ended = self.clock.Now()
 	if state == FakeInferenceCallFinished {
 		call.ChargeMicro = chargeMicro
-		self.balances[call.Hotkey] -= chargeMicro
 	}
 	close(self.callEnded)
 	self.callEnded = make(chan struct{})
@@ -469,6 +509,9 @@ func (self *FakeInferenceProvider) receipt(call *FakeInferenceCall, turn *FakeIn
 	charged := chargeMicro
 	if turn.ReceiptChargeMicro != 0 {
 		charged = turn.ReceiptChargeMicro
+	}
+	if call.Api != sidecar.InferApiChatCompletions {
+		return self.formReceipt(call, charged)
 	}
 	responseHash := sha256.Sum256(responseBytes)
 	payload, err := json.Marshal(&FakeInferenceReceipt{
@@ -574,27 +617,35 @@ func (self *FakeInferenceProvider) streamCall(writer http.ResponseWriter, reques
 		}
 		return true
 	}
-	chunk := func(delta map[string]any, finishReason any, usage *fakeProviderUsageJson, engy *fakeProviderEngyJson) []byte {
-		value := map[string]any{
-			"id":      "chatcmpl-" + call.RequestId,
-			"object":  "chat.completion.chunk",
-			"created": call.Started.Unix(),
-			"model":   call.ServedModel,
-			"choices": []map[string]any{{"index": 0, "delta": delta, "finish_reason": finishReason}},
+	var engy *fakeProviderEngyJson
+	if self.kind == FakeInferenceProviderEngy {
+		engy = &fakeProviderEngyJson{RequestId: call.RequestId, ChargedMicro: chargeMicro}
+	}
+	frames := fakeProviderFramesOf(call, engy)
+	writeAll := func(batch [][]byte) bool {
+		for _, frame := range batch {
+			if !write(frame) {
+				return false
+			}
 		}
-		if usage != nil {
-			value["usage"] = usage
-		}
-		if engy != nil {
-			value["x_engy"] = engy
-		}
-		body, _ := json.Marshal(value)
-		return append(append([]byte("data: "), body...), '\n', '\n')
+		return true
 	}
 	setDeltas := func(count int) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		call.DeltaCount = count
+	}
+	if !writeAll(frames.start()) {
+		self.endCall(call, FakeInferenceCallClosed, 0)
+		return
+	}
+	if chat, ok := frames.(*fakeProviderChatFrames); ok {
+		for _, delta := range turn.Reasoning {
+			if !writeAll(chat.reasoning(delta)) {
+				self.endCall(call, FakeInferenceCallClosed, 0)
+				return
+			}
+		}
 	}
 	for index, delta := range turn.Deltas {
 		if 0 < turn.CutAfterDeltas && index == turn.CutAfterDeltas {
@@ -607,7 +658,7 @@ func (self *FakeInferenceProvider) streamCall(writer http.ResponseWriter, reques
 				return
 			}
 		}
-		if !write(chunk(map[string]any{"content": delta}, nil, nil, nil)) {
+		if !writeAll(frames.text(delta)) {
 			self.endCall(call, FakeInferenceCallClosed, 0)
 			return
 		}
@@ -619,11 +670,12 @@ func (self *FakeInferenceProvider) streamCall(writer http.ResponseWriter, reques
 			return
 		}
 	}
-	var engy *fakeProviderEngyJson
-	if self.kind == FakeInferenceProviderEngy {
-		engy = &fakeProviderEngyJson{RequestId: call.RequestId, ChargedMicro: chargeMicro}
+	ending, err := frames.finish(turn.ToolCalls)
+	if err != nil {
+		self.endCall(call, FakeInferenceCallCut, 0)
+		return
 	}
-	if !write(chunk(map[string]any{}, "stop", fakeProviderUsageOf(call.Usage), engy)) {
+	if !writeAll(ending) {
 		self.endCall(call, FakeInferenceCallClosed, 0)
 		return
 	}
@@ -649,7 +701,7 @@ func (self *FakeInferenceProvider) streamCall(writer http.ResponseWriter, reques
 			}()
 		}
 	}
-	write([]byte("data: [DONE]\n\n"))
+	write(frames.last())
 	self.endCall(call, FakeInferenceCallFinished, chargeMicro)
 }
 

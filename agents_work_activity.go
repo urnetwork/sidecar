@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"sync"
@@ -231,9 +232,15 @@ func (self agentWorkTime) duration(at time.Time) time.Duration {
 
 // State for one registered agent. All fields are owned by the tree lock.
 type agentWorkActivityState struct {
-	planWait   string
-	running    bool
-	queued     bool
+	planWait string
+	// why the agent's inbox messages wait, past a wake limit
+	inboxWait string
+	// why others wait for a turn the person drives (K-63), which a limit's reason goes before
+	inboxHeld string
+	running   bool
+	queued    bool
+	// parked calls whose answers will wake the agent
+	parked     int
 	lastActive time.Time
 	clock      agentWorkTime
 	operations map[*agentWorkOperationState]bool
@@ -293,6 +300,17 @@ func (self *agentWorkActivity) setQueued(agentId Id, queued bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.stateWithLock(agentId).queued = queued
+}
+
+// Counts the agent's parked calls. One that leaves after its agent registers nothing anew.
+func (self *agentWorkActivity) addParked(agentId Id, delta int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if delta < 0 && self.agentIdStates[agentId] == nil {
+		return
+	}
+	state := self.stateWithLock(agentId)
+	state.parked = max(0, state.parked+delta)
 }
 
 // An actual invocation, with independent nested waits while it is blocked.
@@ -476,6 +494,9 @@ func (self *agentWorkActivity) member(agentId Id, at time.Time) (AgentWorkMember
 	if state.planWait != "" {
 		member.Busy = AgentStateWaiting
 		member.Activity = state.planWait
+	} else if !state.running && !state.queued {
+		// it stays idle: only its messages wait
+		member.Activity = cmp.Or(state.inboxWait, state.inboxHeld)
 	}
 	member.RunningCount = state.clock.active
 	if state.running || state.queued || 0 < len(state.operations) {
@@ -602,7 +623,8 @@ func harnessObserveWorkWait(ctx context.Context, runId, agentId Id, label string
 func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *InferRequest, expected *InferCatalogResolution,
 	activity, waitRow string, receive func(*InferEvent), observed *inferDispatchedCall) error {
 	// Mask the request before either router can dispatch it.
-	request = self.liveCheckRequest(request, expected)
+	checked := self.liveCheckRequest(request, expected)
+	self.noteRedactedHistory(ctx, request, checked)
 	open := self.harness.router.Infer
 	if router, ok := self.harness.router.(harnessSelectionRouter); ok && (expected != nil || observed != nil) {
 		open = func(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
@@ -619,10 +641,11 @@ func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *In
 			inner(event)
 		}
 	}
-	events, err := open(ctx, request)
+	events, err := open(ctx, checked)
 	if err != nil {
 		return err
 	}
+	observed.maskedFrom(request, checked)
 	self.relayInferenceWork(ctx, events, activity, waitRow, receive)
 	return nil
 }
@@ -859,4 +882,26 @@ func (self *agentWorkActivity) setPlanWait(agentId Id, reason string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.stateWithLock(agentId).planWait = reason
+}
+
+// Keeps why an idle agent's messages wait past a limit visible until one is handed on or its person speaks. Whether what
+// shows changed.
+func (self *agentWorkActivity) setInboxWait(agentId Id, reason string) bool {
+	return self.setInbox(agentId, func(state *agentWorkActivityState) { state.inboxWait = reason })
+}
+
+// Keeps why an idle agent's messages from outside wait visible while one does, "" once none does. Whether what shows
+// changed.
+func (self *agentWorkActivity) setInboxHeld(agentId Id, reason string) bool {
+	return self.setInbox(agentId, func(state *agentWorkActivityState) { state.inboxHeld = reason })
+}
+
+// Makes one change of an agent's inbox reasons.
+func (self *agentWorkActivity) setInbox(agentId Id, change func(state *agentWorkActivityState)) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	state := self.stateWithLock(agentId)
+	before := cmp.Or(state.inboxWait, state.inboxHeld)
+	change(state)
+	return before != cmp.Or(state.inboxWait, state.inboxHeld)
 }

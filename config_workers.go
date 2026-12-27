@@ -6,11 +6,10 @@
 // The device act that revokes stale Workers in an admission is CORE-M4-02's (identity_act_stale.go), and the cleanup
 // prompt CORE-M6-04's; this file supplies what both read from the log.
 //
-// The log cannot see a leaf's staleness. §10.9 judges it from each group's tree, which only a device that is a leaf of
-// the group reads (§7.10's stale row), so nothing here decides staleness or drops a Worker by age: PageWorkers lists
-// every read_only member device the log holds admitted, however long ago, and CleanupList orders Workers by their
-// admission positions alone. That is why an admin's device revokes, in an admission act, only what its own groups showed
-// removed, and why the cleanup list leaves each revocation to an admin's choice.
+// The log cannot see when a Worker last ran: its ReaderKey at gkm says that (gkm_worker_use.go), so nothing here decides
+// staleness or drops a Worker by age. PageWorkers lists every device in a browser that the log holds admitted, however
+// long ago, and CleanupList orders Workers by their admission positions alone, and leaves each revocation to an admin's
+// choice.
 //
 // Everything here is a function of one state alone, its rows and pin, so every device at one pin answers alike, a
 // rows-only gate included; admissions_near_cap's list is then the same on every admin device.
@@ -37,7 +36,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// One of a member's page Workers (§18.8): a read_only member device of the member that the log holds admitted.
+// One of a member's page Workers (§18.8): a device of theirs that runs in a browser and that the log holds admitted.
 type ConfigPageWorker struct {
 	SidecarId Id
 	// The position its admission took effect at (SidecarRow.admitted_at): its SidecarAdmit's entry, or the cosign or
@@ -97,10 +96,17 @@ func configAdmissionsNearCap(count int, admissionCap int) bool {
 
 // The member a row's page Worker belongs to, false for a row that is no page Worker standing at timeMs: a read_only
 // member device, untagged and not ephemeral, whose admission stands, parked and suspended ones included since each
-// still holds an admission.
+// still holds an admission. It is what may hold no secrets of its member; a list of browsers asks configBrowserMember.
 func configPageWorkerMember(row *bridge.SidecarRow, timeMs int64) (Id, bool) {
+	memberId, ok := configBrowserMember(row, timeMs)
+	return memberId, ok && configRowReadOnly(row)
+}
+
+// The same for a row that runs in a browser: a full device of its member there (configCapabilityBrowser), or a page that
+// only reads.
+func configBrowserMember(row *bridge.SidecarRow, timeMs int64) (Id, bool) {
 	memberId, untagged := configRowMember(row)
-	if !untagged || row.GetEphemeral() || !configRowReadOnly(row) || !configAdmissionStands(row, timeMs) {
+	if !untagged || row.GetEphemeral() || !sidecarRunsInPage(row.GetCapabilities()) || !configAdmissionStands(row, timeMs) {
 		return Id{}, false
 	}
 	return memberId, true
@@ -116,13 +122,13 @@ func configSortPageWorkers(workers []ConfigPageWorker) {
 	})
 }
 
-// The member's page Workers: its read_only member devices whose admission stands at this state's time, oldest
+// The member's page Workers: its devices in browsers whose admission stands at this state's time, oldest
 // admission first. Empty for an id no admission names, a removed member's among them, since its removal revoked its
 // devices.
 func (self *ConfigState) PageWorkers(memberId Id) []ConfigPageWorker {
 	workers := []ConfigPageWorker{}
 	for sidecarId, row := range self.sidecars {
-		if rowMemberId, ok := configPageWorkerMember(row, self.timeMs); ok && rowMemberId == memberId {
+		if rowMemberId, ok := configBrowserMember(row, self.timeMs); ok && rowMemberId == memberId {
 			workers = append(workers, configPageWorkerOf(sidecarId, row))
 		}
 	}
@@ -153,8 +159,8 @@ func (self *ConfigState) AdmissionCountAt(timeMs int64) int {
 // its newest, oldest admission first, for an admin to revoke, so Workers that no member device answers for are freed
 // before api refuses an admission at the cap. admissionCap is the network's config_admissions from GET /sidecar/limits
 // (QD-250), which no reader can derive from the log; non-positive lists nothing. Members come in id order, and a member
-// with one Worker or none is left out. Whether this device is an admin's, and each Worker's leaf's last change where a
-// group of this device shows one, are the caller's to add (CORE-M6-04): the list is the log's alone, so every admin
+// with one Worker or none is left out. Whether this device is an admin's, and when each Worker last ran, are
+// the caller's to add (CORE-M6-04): the list is the log's alone, so every admin
 // device at one pin shows the same. Each Worker carries its admission position and its admission time, both from its
 // row (SidecarRow.admitted_time_ms, QD-646), so a device shows a Worker's time whatever entries it retains.
 func CleanupList(state *ConfigState, admissionCap int) []ConfigCleanupMember {
@@ -164,7 +170,7 @@ func CleanupList(state *ConfigState, admissionCap int) []ConfigCleanupMember {
 	}
 	workersByMember := map[Id][]ConfigPageWorker{}
 	for sidecarId, row := range state.sidecars {
-		if memberId, ok := configPageWorkerMember(row, state.timeMs); ok {
+		if memberId, ok := configBrowserMember(row, state.timeMs); ok {
 			workersByMember[memberId] = append(workersByMember[memberId], configPageWorkerOf(sidecarId, row))
 		}
 	}
@@ -187,7 +193,7 @@ func CleanupList(state *ConfigState, admissionCap int) []ConfigCleanupMember {
 
 // The member's page Workers at the newest verified state; empty before the client reads its first.
 func (self *ConfigAuthority) PageWorkers(memberId Id) []ConfigPageWorker {
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return []ConfigPageWorker{}
 	}
@@ -196,7 +202,7 @@ func (self *ConfigAuthority) PageWorkers(memberId Id) []ConfigPageWorker {
 
 // The admissions config_admissions counts at the newest verified state; 0 before the client reads its first.
 func (self *ConfigAuthority) AdmissionCount() int {
-	state := self.client.State()
+	state := self.state()
 	if state == nil {
 		return 0
 	}
@@ -205,5 +211,5 @@ func (self *ConfigAuthority) AdmissionCount() int {
 
 // §7.10's cleanup list at the newest verified state; empty before the client reads its first.
 func (self *ConfigAuthority) CleanupList(admissionCap int) []ConfigCleanupMember {
-	return CleanupList(self.client.State(), admissionCap)
+	return CleanupList(self.state(), admissionCap)
 }

@@ -50,7 +50,9 @@ func TestMemberDeviceScopeListsTheSignedMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	devices := empty.Devices()
-	if len(devices) != 1 || !devices[0].This || devices[0].SidecarId != net.owner.sidecarId {
+	if len(devices) != 1 || !devices[0].This || devices[0].SidecarId != net.owner.sidecarId ||
+		// it founded the network
+		devices[0].AdmittedAt.UnixMilli() != testConfigStartMs {
 		t.Fatalf("the authorized inventory with no other devices was %+v", devices)
 	}
 	otherMember, other := net.consentedMember("outside the opening member")

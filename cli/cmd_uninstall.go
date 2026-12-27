@@ -77,7 +77,7 @@ func runUrUninstallGateway(ctx context.Context, cli *urCli, options docopt.Opts)
 		return err
 	}
 	if diff := plan.Diff(); diff != "" {
-		fmt.Fprint(cli.stdout, diff)
+		cli.printf("%s", diff)
 	}
 	confirmed, err := confirmOnTty(cli, fmt.Sprintf("take the gateway's settings out of %s's files and revoke its grant?", harness))
 	if err != nil {

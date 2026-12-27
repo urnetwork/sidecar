@@ -23,6 +23,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/connect"
 )
 
 // What a list of models shows: `ur models`' --local, --tee and --provider, and the picker's TEE switch (§6.3, §15.1).
@@ -75,7 +77,7 @@ type InferModelsEntry struct {
 	SellerEligible bool `json:"seller_eligible,omitempty"`
 	// The sellers a run could start at and what they ask, where there are at least two.
 	Sellers *InferModelsSellers `json:"sellers,omitempty"`
-	// The policy check that refused this task. No member globs or host errors enter the listing.
+	// The router's check that refused this model or task (§6.4). No member globs or host errors enter the listing.
 	RefusedBy ComputeModelRule `json:"refused_by,omitempty"`
 	// The projected price in nano-USD per solved task when a caller supplied totals.
 	SolvedTaskNanoUsd *float64 `json:"solved_task_nano_usd,omitempty"`
@@ -118,6 +120,9 @@ type InferModelsEntry struct {
 	License          string          `json:"license,omitempty"`
 	// Token counts from the signed Harness bench, per task type and strength (§50.5).
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
+	// The Harness probe's newest result there, from the signed policy alone (§31.4). A model that failed it stays usable to
+	// a call that is no Harness run's, so the failure is no reason in Unavailable.
+	Probe *HarnessProbe `json:"probe,omitempty"`
 	// Why this device may not use it; empty when it may (§6.3).
 	Unavailable string `json:"unavailable,omitempty"`
 	// Unavailable only for want of a connection, which the app says in its own words.
@@ -133,8 +138,11 @@ type InferModelsEntry struct {
 	// Its use waits for the tiers' page alone, never for a question of its own.
 	onPage bool
 	// Whether a signed source vouches for its name and label: the release manifest for a local model, the newest
-	// verified policy for a remote one. Any other's shows only between the untrusted-data markers.
+	// verified policy for a remote one, and for a plan's in the picker the release's own table. Any other's shows only
+	// between the untrusted-data markers.
 	Signed bool `json:"signed"`
+	// The plan whose sign-in brings the model, for a picker's offer (planOffers).
+	connect string
 }
 
 // One catalog search endpoint with its price and the verified policy's disclosure summary.
@@ -142,7 +150,7 @@ type InferModelsSearchEntry struct {
 	Name     string       `json:"name"`
 	Provider string       `json:"provider"`
 	Label    ComputeLabel `json:"label"`
-	// Its pill, always not_private: the provider reads every question.
+	// Its engine's pill (ComputePolicy.SearchTier): every engine reads the questions it answers.
 	Tier ModelTier `json:"tier"`
 	// The catalog price, in USD as an exact decimal number.
 	UsdPerSearch json.Number `json:"usd_per_search"`
@@ -171,6 +179,10 @@ type InferModelsListing struct {
 	NoModel *InferNoModel `json:"no_model,omitempty"`
 	// Endpoints with a price and a matching disclosure under the current search policy.
 	Search []InferModelsSearchEntry `json:"search,omitempty"`
+	// The device the local entries were judged for, nil for none known.
+	device *InferDeviceCapabilities
+	// Models only a login the person has not made would bring, refused with why, for the picker alone (planOffers).
+	planOffers []*InferModelsEntry
 }
 
 // The summary line of the disclosure id in policy, its first locale's, English: empty where there is none. A key's is this
@@ -207,6 +219,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 	filtered := catalog.Filter(catalogFilter)
 	device := filtered.Device()
 	listing := &InferModelsListing{
+		device:            device,
 		Entries:           []*InferModelsEntry{},
 		Recommended:       recommended,
 		LocalUnavailable:  filtered.LocalUnavailable(),
@@ -262,6 +275,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			listed.Signed = entry.matchesPolicyModel()
 			if listed.Signed {
 				listed.BenchCache = slices.Clone(entry.BenchCache)
+				listed.Probe = entry.Probe.clone()
 				listed.SellerEligible = inferTeeMultipleSellers(entry, policy)
 			}
 		}
@@ -319,7 +333,7 @@ func inferModelsSearchEntries(catalog *InferCatalog, policy *ComputePolicy, sett
 			Name:         entry.SearchId(),
 			Provider:     entry.Provider,
 			Label:        entry.Label,
-			Tier:         ModelTierNotPrivate,
+			Tier:         policy.SearchTier(entry.Provider),
 			UsdPerSearch: inferModelsSearchPrice(entry.Search.NanoUsdPerSearch),
 			Disclosure:   disclosure,
 		})
@@ -353,8 +367,29 @@ func (self *Sidecar) inferCurrentPolicy() *ComputePolicy {
 // This Sidecar's list of models (§6.3, §15.1, §15.3): its router's catalog, as the checks list it, filtered, with the
 // newest verified policy's disclosure lines and, where pull is not nil, each local model's file state. TEE rows
 // must still have their signed selection and a current profile after projection. A list with a pull offers this device's
-// models for download, so the local engine is tried first (inferTriedEngine).
+// models for download, so the local engine is tried first (inferTriedEngine). A list for a task type is a person's
+// look at the picker, which no service learns of (§40.17): it reads their repos as this device holds them (evs_look.go).
 func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter, pull *InferPull) (*InferModelsListing, error) {
+	if filter != nil && filter.Task != "" {
+		again := *filter
+		ctx = withEvsLook(ctx, func(ctx context.Context) {
+			connect.HandleError(func() { self.reviewedInferModels(ctx, &again, nil) })
+		})
+	}
+	return self.reviewedInferModels(ctx, filter, pull)
+}
+
+// inferModels with the reviewer beside its picker.
+func (self *Sidecar) reviewedInferModels(ctx context.Context, filter *InferModelsFilter, pull *InferPull) (*InferModelsListing, error) {
+	listing, err := self.inferModels(ctx, filter, pull)
+	if err == nil && listing.Picker != nil {
+		listing.Picker.Reviewer = self.pickerReviewer(ctx, listing.Picker)
+	}
+	return listing, err
+}
+
+// InferModels without the reviewer beside the picker, whose own choice reads this list.
+func (self *Sidecar) inferModels(ctx context.Context, filter *InferModelsFilter, pull *InferPull) (*InferModelsListing, error) {
 	router, err := self.InferRouter()
 	if err != nil {
 		return nil, err
@@ -384,6 +419,11 @@ func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter,
 			return nil, err
 		}
 		listing.deviceModel, _ = catalog.localDefault(true)
+		table.vouchPlans(listing)
+		listing.planOffers = self.planOffers(ctx, table)
+		if filter.TaskEstimate == nil {
+			listing.placeTask(table, PickerTask(filter.Task))
+		}
 		listing.Picker, err = BuildInferPicker(listing, table, PickerTask(filter.Task), filter.All, settings.Picks[filter.Task])
 		if err != nil {
 			return nil, err
@@ -519,6 +559,9 @@ type InferModelsSettings struct {
 	SearchEngine string `json:"search_engine"`
 	// The engines the network leaves on, nil where it names none.
 	NetworkSearchEngines []string `json:"network_search_engines,omitempty"`
+	// The engines that no search asks whatever SearchEngine says, each with its privacy tier, which is off for the person
+	// or the network; only as this device read it.
+	SearchEnginesOff map[string]ModelTier `json:"search_engines_off,omitempty"`
 	// The explicit model egress choices, keyed by provider or default (§30.8).
 	Egress map[string]ModelEgress `json:"egress,omitempty"`
 	// Each harness's tiers, harness to tier to canonical name.
@@ -792,8 +835,29 @@ func (self *Sidecar) InferModelsSettings(ctx context.Context) (*InferModelsSetti
 		settings.NetworkResidency, settings.NetworkTiers = json.RawMessage(network.Residency), network.Tiers
 		settings.NetworkSearchEngines = view.Search().Engines
 	}
+	settings.SearchEnginesOff = self.searchEnginesOff(ctx)
 	settings.McpReadRule, _ = self.currentMcpReadRule(identity, read)
 	return settings, nil
+}
+
+// The engines that no search asks for their privacy tier, off for the person or the network (§59.5), nil where the
+// policy or the settings don't read, which no search passes either.
+func (self *Sidecar) searchEnginesOff(ctx context.Context) map[string]ModelTier {
+	policy := self.inferCurrentPolicy()
+	if policy == nil || len(policy.Search) == 0 {
+		return nil
+	}
+	gate, err := self.modelTierGate(ctx)
+	if err != nil {
+		return nil
+	}
+	off := map[string]ModelTier{}
+	for _, engine := range WebSearchEngines {
+		if tier := policy.SearchTier(engine); gate.AllowsSearch(tier) != nil {
+			off[engine] = tier
+		}
+	}
+	return off
 }
 
 // The settings the change says a value for, which are answered by it though the value is the one that counts already.

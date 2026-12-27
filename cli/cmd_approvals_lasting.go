@@ -46,10 +46,14 @@ var urLastingKinds = map[sidecar.StandingApprovalKind]urLastingKind{
 	sidecar.StandingApprovalNetwork:  {what: "Share access", ends: "The other network and yours can't reach each other this way any more."},
 	sidecar.StandingApprovalAccess:   {what: "Access request", ends: urLastingLosesAccess},
 
+	sidecar.StandingApprovalAssistant: {what: "Assistant outside URnetwork", ends: "It is signed out at once and reads nothing more. What it read stays with its company."},
+
 	sidecar.StandingApprovalExpose:        {what: "Let your network in", ends: "Your network's devices can't reach this any more."},
 	sidecar.StandingApprovalEgress:        {what: "The way to the internet", ends: "It goes back to automatic. This asks you to approve it once more."},
 	sidecar.StandingApprovalGroupAddress:  {what: "A group's mail address", ends: "The address is deleted. This asks you to approve it once more."},
 	sidecar.StandingApprovalSpendingLimit: {what: "A higher spending limit", ends: "The limit from before counts again. What was spent stays spent."},
+	sidecar.StandingApprovalMailServer: {what: "Send mail to an unverified server",
+		ends: "Mail to this domain goes out only while its mail server can be authenticated."},
 }
 
 // Why nothing was taken back, by the daemon's refusal. One that ended before is no failure (urApprovalsTakeBackGone).
@@ -263,7 +267,11 @@ func runUrApprovalsTakeBack(ctx context.Context, cli *urCli, network string, opt
 		}
 		return errors.New("no lasting approval has this id: it ended, or ur approvals lasting lists it under another")
 	}
-	approval := reading.Approvals[index]
+	return urApprovalsTakeBack(ctx, cli, network, reading, reading.Approvals[index])
+}
+
+// Takes one approval of the list back, as the file header says.
+func urApprovalsTakeBack(ctx context.Context, cli *urCli, network string, reading *sidecar.StandingApprovalsReading, approval *sidecar.StandingApproval) error {
 	if blocked := urLastingBlocked(reading, approval); blocked != "" {
 		return errors.New(blocked)
 	}

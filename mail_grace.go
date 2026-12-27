@@ -15,9 +15,11 @@
 //	          them in order as ever
 //	waiting   MailIngestor.Waiting and MailClient.WaitingMail (mail_grace_waiting.go): the standing deposits read and built as ingest would
 //	          write them, labels, scores and all, from this device's own read, written nowhere and consumed by no one,
-//	          which a list's first page shows beside the mailbox's own (MailClient.ListSelected, MailInboxPage.Waiting;
-//	          MailWaitingViewEntries, MailViewEntry.Waiting); at most
-//	          WaitingMaxCount, read in ingest's order, the list saying where more stand unread
+//	          which a list shows beside the mailbox's own (MailWaitingViewEntries, MailViewEntry.Waiting), the apps' on its
+//	          first page alone (MailInboxPage.Waiting); at most
+//	          WaitingMaxCount, read in ingest's order, the list saying where more stand unread. The client's lists
+//	          and reads take them in (mail_grace_list.go). A returned unsubscribe reply among them is listed as any
+//	          other: the history is corrected when ingest files it (mail_block_bounce.go)
 //	sends     the internet recipients of a send answer internet_waits, nothing kept, queued or gated for them, and no
 //	          sent copy is kept, since the hosted outbox and sent copies take no writes (D-SMTP-24); a same-network
 //	          recipient's deposit goes as in any send, a lapse's grace taking it within its room and a chosen
@@ -27,6 +29,11 @@
 //	          /mail/status's storage_full, which api reads true in that grace and past a lapse's paid limit (server's
 //	          GetMailReceiverStatus); a Community receiver whose mail repos are in its own store reads that store's cap
 //	          instead (MailSessionArgs.StoreOwnsFull), so api's grace never refuses mail a local store would take
+//
+//	unpaid    a network whose log is with us, and that neither a plan nor credit pays for, is in no grace and takes no
+//	          mail either: evs refuses every deposit, so a sender's server is answered 451 and tries again, and what
+//	          had come in and was not yet ingested waits and is shown as above. It reads as a chosen downgrade's with
+//	          no end, and paying ends it
 //
 // The wizard's move of the mail repos, first of all repos (D-MAIL-21), lifts all of this on the device once its
 // EvsClient reaches the store they moved to. Paying lifts the grace, which QuotaLimits then no longer names.
@@ -50,17 +57,21 @@ import (
 type MailGrace struct {
 	// StorageGraceKindLapse, StorageGraceKindChosen or StorageGraceKindChange.
 	Kind string
-	// When the hosted copies are deleted.
+	// When the hosted copies are deleted; zero where the network is in no grace and nothing pays.
 	End time.Time
 	// The mail repos this device reaches are the hosted store's, read-only for the grace.
 	Hosted bool
 }
 
 // The grace limits names, for mail repos this device reaches in the hosted store or not: nil outside one, as for an
-// end with no kind SidecarApi.Limits would have refused.
+// end with no kind SidecarApi.Limits would have refused. Where nothing pays for what is with us (storageLimitsUnpaid) it
+// is a chosen downgrade's without an end.
 func MailGraceOf(limits *QuotaLimits, hosted bool) *MailGrace {
 	kind, end, ok := storageGraceOf(limits)
 	if !ok {
+		if storageLimitsUnpaid(limits) {
+			return &MailGrace{Kind: StorageGraceKindChosen, Hosted: hosted}
+		}
 		return nil
 	}
 	return &MailGrace{Kind: kind, End: end, Hosted: hosted}
@@ -99,6 +110,8 @@ type MailWaiting struct {
 	Entry *protocol.IndexEntry
 	// Its label and what it rests on, nil for a merge's message, whose row carries its source's.
 	Label *MailLabelResult
+	// The flags ingest would set as it files the message: Trash and Blocked for a blocked sender's (D-BW-6), else none.
+	Flags *MailFlags
 	// Outside mail (MailEntryUntrusted).
 	Untrusted bool
 }
@@ -113,18 +126,60 @@ type MailWaitingList struct {
 
 // The repo's standing deposits, each read and built as Ingest would write it (the file header's waiting row), with
 // nothing written, consumed or alarmed: what a device shows while the repo is read-only. A deposit ingest would leave
-// standing or settle with no message, a receipt, one not judged yet, an erased one or one refused, is not shown, nor is
-// a blocked sender's; one that does not open is passed over. Safe beside a running pass, which it does not wait for.
+// standing or settle with no message, a receipt, one not judged yet, an erased one or one refused, is not shown; one that
+// does not open is passed over. A blocked sender's is in Trash (MailWaiting.Flags). Safe beside a running pass, which it
+// does not wait for.
 func (self *MailIngestor) Waiting(ctx context.Context) (*MailWaitingList, error) {
 	list := &MailWaitingList{Waiting: []*MailWaiting{}}
+	more, err := self.eachWaiting(ctx, func(waiting *MailWaiting, _ BlobSource) error {
+		list.Waiting = append(list.Waiting, waiting)
+		return nil
+	})
+	list.More = more
+	return list, err
+}
+
+// Reads one of the messages Waiting shows: read gets it and what its m/ file would hold, good until read returns.
+// Whether it waits, and read's error.
+func (self *MailIngestor) readWaiting(ctx context.Context, month MailYearMonth, id Id, read func(waiting *MailWaiting, content BlobSource) error) (bool, error) {
+	errRead := errors.New("the waiting message was read")
+	_, err := self.eachWaiting(ctx, func(waiting *MailWaiting, content BlobSource) error {
+		if waiting.Month != month || mailEntryId(waiting.Entry) != id {
+			return nil
+		}
+		if err := read(waiting, content); err != nil {
+			return err
+		}
+		return errRead
+	})
+	if errors.Is(err, errRead) {
+		return true, nil
+	}
+	return false, err
+}
+
+// See MailWaiting.Flags. No trash time is known yet: Trash's 30 days run from the filing.
+func mailWaitingFlags(prepared *mailPreparedDeposit) *MailFlags {
+	if prepared.blocked {
+		return &MailFlags{Trash: true, Labels: []string{MailLabelBlocked}}
+	}
+	return &MailFlags{}
+}
+
+// Calls visit with each message Waiting shows, and what its m/ file would hold, until visit answers an error. Whether
+// more stand past WaitingMaxCount.
+func (self *MailIngestor) eachWaiting(ctx context.Context, visit func(waiting *MailWaiting, content BlobSource) error) (more bool, err error) {
 	if self.authority == nil || !self.authority.Ingests(self.repoId, self.sidecarId) {
-		return list, ErrMailNotIngester
+		return false, ErrMailNotIngester
 	}
 	// the view's own erasures, so a pass running beside it keeps its own
 	erased := newMailErasedView()
 	if _, err := erased.refresh(ctx, self.repo.Erasures); err != nil {
-		return list, err
+		return false, err
 	}
+	// what the filter learned since the last pass counts here too
+	self.scorer.Refresh()
+	// prepares only, which writes nothing: a store that refuses writes stops no read
 	reader := &MailIngestor{
 		repoId: self.repoId, sidecarId: self.sidecarId, root: self.root, repo: self.repo, index: self.index,
 		scorer: self.scorer, erased: erased, authority: self.authority, operators: self.operators, args: self.args,
@@ -132,23 +187,20 @@ func (self *MailIngestor) Waiting(ctx context.Context) (*MailWaitingList, error)
 	}
 	depositorIds, err := self.repo.Depositors(ctx)
 	if err != nil {
-		return list, err
+		return false, err
 	}
 	// what settles or stands is no one's count here
 	scratch := &MailIngestPass{}
 	errFull := errors.New("waiting list full")
+	count := 0
 	for _, depositorId := range depositorIds {
-		if list.More {
-			break
-		}
 		if self.authority.DepositorClass(self.repoId, depositorId, nil) == MailDepositorReceipts {
 			continue
 		}
 		afterVersion := uint64(0)
 		for {
 			readErr := self.repo.ReadDeposits(ctx, depositorId, afterVersion, func(deposit *EvsDeposit, body BlobSource) error {
-				if self.settings.WaitingMaxCount <= len(list.Waiting) {
-					list.More = true
+				if self.settings.WaitingMaxCount <= count {
 					return errFull
 				}
 				afterVersion = max(afterVersion, deposit.Version)
@@ -156,40 +208,42 @@ func (self *MailIngestor) Waiting(ctx context.Context) (*MailWaitingList, error)
 				if err != nil {
 					return err
 				}
-				if verdict != mailDepositWrite || prepared.blocked {
-					// a blocked sender's goes to the trash, so it is no mail to wait for
+				if verdict != mailDepositWrite {
 					return nil
 				}
-				list.Waiting = append(list.Waiting, &MailWaiting{
+				count += 1
+				return visit(&MailWaiting{
 					RepoId: self.repoId, DepositorId: depositorId, Month: prepared.month, Entry: prepared.entry,
-					Label: prepared.label, Untrusted: MailEntryUntrusted(prepared.entry),
-				})
-				return nil
+					Label: prepared.label, Flags: mailWaitingFlags(prepared), Untrusted: MailEntryUntrusted(prepared.entry),
+				}, prepared.content)
 			})
+			if errors.Is(readErr, errFull) {
+				return true, nil
+			}
 			var openError *EvsDepositOpenError
-			if !list.More && errors.As(readErr, &openError) && openError.Deposit != nil && afterVersion < openError.Deposit.Version && ctx.Err() == nil {
+			if errors.As(readErr, &openError) && openError.Deposit != nil && afterVersion < openError.Deposit.Version && ctx.Err() == nil {
 				// one that does not open is passed over, as ingest's read goes on past it
 				afterVersion = openError.Deposit.Version
 				continue
 			}
-			if readErr != nil && !errors.Is(readErr, errFull) {
-				return list, readErr
+			if readErr != nil {
+				return false, readErr
 			}
 			break
 		}
 	}
-	return list, nil
+	return false, nil
 }
 
 // The waiting deposits as a list's entries, each marked Waiting, newest first as a list orders them: shown beside the
-// mailbox's own, never in a folder of its, since nothing of them is written yet.
+// mailbox's own, though nothing of them is written yet.
 func MailWaitingViewEntries(list *MailWaitingList) []*MailViewEntry {
 	entries := []*MailViewEntry{}
 	if list == nil {
 		return entries
 	}
 	for _, waiting := range list.Waiting {
-		entries = append(entries, &MailViewEntry{RepoId: waiting.RepoId, Entry: waiting.Entry, Flags: &MailFlags{}, Waiting: true})
+		entries = append(entries, &MailViewEntry{RepoId: waiting.RepoId, Entry: waiting.Entry, Flags: waiting.Flags, Waiting: true})
 	}
 	slices.SortStableFunc(entries, func(a *MailViewEntry, b *MailViewEntry) int {
 		if a.Entry.GetTime() != b.Entry.GetTime() {

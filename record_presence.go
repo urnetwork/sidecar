@@ -22,8 +22,8 @@
 // identity key signed a presence decision, and that it may (record_spend.go); that a statement needs a
 // countersignature at all (§7.9's presence row); and that an ecdsa-p256-sha256 key was created to ask for its person at
 // each use, by kSecAccessControlUserPresence in a Secure Enclave or by the Android Keystore's user authentication with
-// no time window, a creation rule no verifier can see, which MCP-M3-09's prompts and the apps keep. Labels, attested or
-// asserted, are record_presence_attest.go's.
+// no time window, a creation rule no verifier can see, which MCP-M3-09's prompts and the apps keep. Every key shows
+// under one label, presence (owner decision 608).
 //
 // No key is created, derived or unwrapped here, since these checks take public keys only, so nothing calls
 // testHookSecret. Safe for concurrent use. On every leg: nothing here names a connect type.

@@ -83,6 +83,90 @@ func testFileEditorHost(t *testing.T) (*Sidecar, *harnessWorkspace, Id) {
 	return core, workspace, agentId
 }
 
+// OPEN-9. An agent told of one save that has not read the file since is told of the next one from the version it last
+// read, with the diff, each once. Once it read the file again, the diff starts there.
+func TestFileSaveAfterAToldOneIsDiffedFromTheLastRead(t *testing.T) {
+	core, workspace, agentId := testFileEditorHost(t)
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	world.router.script(harnessTextCall("Ready."))
+	opened := world.agent(t, nil)
+	harnessPromptIdle(t, opened, "Wait for me.")
+	// the turn it started tells notices too
+	if err := opened.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.harness.stateLock.Lock()
+	agent := world.harness.agents[opened.Id()]
+	world.harness.stateLock.Unlock()
+	harness, err := core.Harness()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the device's session is the running agent's: what is filed for one is delivered by the other
+	host := harness.agents[agentId]
+	host.fileNotices = map[fileIdentity]*fileAgentNotice{}
+	agent.stateLock.Lock()
+	agent.fileNotices = host.fileNotices
+	agent.stateLock.Unlock()
+
+	const name = "notes.md"
+	caller, receiver, _ := newTestHarnessRpcSession(t, testHarnessPersonHeader(), HarnessRpcModeSession, DefaultHarnessSettings())
+	detach, err := core.AttachFileSession("demo", &testFileSessionLink{caller: caller, receiver: receiver, handle: core.FileSessionHandler(agentId)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(detach)
+	target, err := core.fileRouteTarget(fileSaveRoute{Host: "demo"}, name, DefaultFileEditorSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, err := target.read(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := func() {
+		link := proto.CloneOf(version.link)
+		link.Who, link.Kind, link.AgentId = 2, 2, agentId.Bytes()
+		workspace.names.remember("", []fileWords{{text: "read the note"}}, []*protocol.FileLink{link}, core.clock.Now(), false, false)
+	}
+	reads()
+	told := func() []string {
+		agent.stateLock.Lock()
+		defer agent.stateLock.Unlock()
+		lines := []string{}
+		for _, node := range agent.contextNodes {
+			if line, err := node.entry.Json(); err == nil && bytes.Contains(line, []byte("The person saved "+name)) {
+				lines = append(lines, string(line))
+			}
+		}
+		return lines
+	}
+	for index, step := range []struct {
+		text  string
+		diff  string
+		reads bool
+	}{{text: "first", diff: `-before+first`}, {text: "second", diff: `-before+second`, reads: true}, {text: "third", diff: `-second+third`}} {
+		if version, err = target.save(t.Context(), version, []byte(step.text)); err != nil {
+			t.Fatal(err)
+		}
+		// the agent of the running harness opens the file by the device's session
+		harness.agents[agent.id] = host
+		for range 2 {
+			if err := agent.deliverFileNotices(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		delete(harness.agents, agent.id)
+		lines := told()
+		if len(lines) != index+1 || !strings.Contains(lines[index], ": +1 −1 lines. ") || !strings.Contains(lines[index], step.diff) {
+			t.Fatalf("after the save of %q the agent was told %q", step.text, lines)
+		}
+		if step.reads {
+			reads()
+		}
+	}
+}
+
 // A person can save the exact file read. A stale save cannot replace
 // another writer's bytes. Reusing a host label cannot revive the old link.
 func TestFileEditorAttachedWorkspace(t *testing.T) {
@@ -114,7 +198,7 @@ func TestFileEditorAttachedWorkspace(t *testing.T) {
 	}
 	activity := proto.CloneOf(start.link)
 	activity.Who, activity.Kind, activity.AgentId = 2, 2, agentId.Bytes()
-	workspace.names.remember([]fileWords{{text: "read the note"}}, []*protocol.FileLink{activity}, core.clock.Now(), false, false)
+	workspace.names.remember("", []fileWords{{text: "read the note"}}, []*protocol.FileLink{activity}, core.clock.Now(), false, false)
 	saved, err := target.save(ctx, start, []byte("after"))
 	if err != nil || saved.token == start.token || !bytes.Equal(start.link.FileId, saved.link.FileId) {
 		t.Fatalf("save %v, %v", saved, err)
@@ -171,6 +255,65 @@ func TestFileEditorAttachedWorkspace(t *testing.T) {
 	}
 	if data, _, err := workspace.ReadFile(name, 1024); err != nil || !bytes.Equal(data, binary) {
 		t.Fatalf("binary changed %q, %v", data, err)
+	}
+}
+
+// The apps name the session a file is opened in by its agent. An attached agent's file is read and saved at its host, a
+// path there never falls back to this device, and once the link has gone the card names the host that is away.
+func TestFileEditorFollowsAnAttachedAgent(t *testing.T) {
+	host, workspace, agentId := testFileEditorHost(t)
+	phone, _, _ := testFileEditorHost(t)
+	const name = "notes.md"
+	asked := FileOpenArgs{AgentId: agentId.String(), Path: name}
+	ctx := t.Context()
+	if cards, err := phone.FileCards(ctx, asked); err == nil && len(cards.Cards) != 0 {
+		t.Fatalf("an agent of no attached host showed %+v", cards)
+	}
+	caller, receiver, _ := newTestHarnessRpcSession(t, testHarnessPersonHeader(), HarnessRpcModeSession, DefaultHarnessSettings())
+	detach, err := phone.AttachFileSession("enclave:build1", &testFileSessionLink{caller: caller, receiver: receiver, handle: host.FileSessionHandler(agentId)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(detach)
+	phone.nameFileSession("enclave:build1", agentId)
+	cards, err := phone.FileCards(ctx, asked)
+	if err != nil || len(cards.Cards) != 1 || cards.Cards[0].Location != "enclave:build1" || cards.Cards[0].Preview != "before" || cards.Cards[0].ReadOnly != "" {
+		t.Fatalf("the card %+v, %v", cards, err)
+	}
+	if args := phone.fileHostArgs(asked); args.Host != "enclave:build1" || args.AgentId != "" || args.Path != name {
+		t.Fatalf("the file leads to %+v", args)
+	}
+	for _, elsewhere := range []FileOpenArgs{
+		{AgentId: agentId.String(), Path: "ur://notes.example/notes.md"},
+		{AgentId: NewId().String(), Path: name},
+		{Path: name},
+	} {
+		if args := phone.fileHostArgs(elsewhere); args != elsewhere {
+			t.Fatalf("%+v leads to %+v", elsewhere, args)
+		}
+	}
+	for _, outside := range []string{"/etc/passwd", "../private"} {
+		if cards, err := phone.FileCards(ctx, FileOpenArgs{AgentId: agentId.String(), Path: outside}); !errors.Is(err, errHarnessDesignNotAllowed) {
+			t.Fatalf("%s showed %+v, %v", outside, cards, err)
+		}
+	}
+	detach()
+	away, err := phone.FileCards(ctx, asked)
+	if err != nil || len(away.Cards) != 1 || away.Cards[0].Path != name || away.Cards[0].Location != "enclave:build1" ||
+		away.Cards[0].ReadOnly != "build1 is offline" || away.Cards[0].Preview != "" {
+		t.Fatalf("the card of a host that is away %+v, %v", away, err)
+	}
+	if cards, err := phone.FileCards(ctx, FileOpenArgs{AgentId: agentId.String(), Path: "/etc/passwd"}); !errors.Is(err, errHarnessDesignNotAllowed) {
+		t.Fatalf("a path outside showed %+v, %v while the host was away", cards, err)
+	}
+	if opened, err := phone.FileOpen(ctx, asked); !errors.Is(err, ErrFileHostAway) || err.Error() != "build1 is offline" {
+		t.Fatalf("opened %+v, %v", opened, err)
+	}
+	if err := fileHostAway("device:" + NewId().String()); err != ErrFileHostAway {
+		t.Fatalf("a host without a name is told as %v", err)
+	}
+	if data, _, err := workspace.ReadFile(name, 1024); err != nil || string(data) != "before" {
+		t.Fatalf("the host's file reads %q, %v", data, err)
 	}
 }
 

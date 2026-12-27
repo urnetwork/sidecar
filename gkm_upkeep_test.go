@@ -350,6 +350,232 @@ func TestGkmUpkeepSendsTheSameReaderKeyAfterAFailedUpload(t *testing.T) {
 	}
 }
 
+// A device whose clock ran ahead as it signed: gkm refuses a key valid that far off, and once api's first answer has set
+// the clock right the next try signs a fresh pair, valid at once, instead of sending the refused key until its date
+// comes. The same where the clock ran ahead over a key gkm serves, which stays the current one.
+func TestGkmUpkeepSignsAFreshReaderKeyOnceAClockThatRanAheadIsRight(t *testing.T) {
+	for _, ahead := range []time.Duration{3 * time.Hour, 20 * 24 * time.Hour, 400 * 24 * time.Hour} {
+		fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+		right := fixture.clock.Now()
+		fixture.clock.Advance(ahead)
+		fixture.api.readerKeyErr = &GkmError{Status: http.StatusForbidden}
+		fixture.pass()
+		if digests := fixture.heldDigests(); len(digests) != 1 || len(fixture.api.readerKeys) != 0 {
+			t.Fatalf("%s ahead: %d keys held, %d uploaded", ahead, len(digests), len(fixture.api.readerKeys))
+		}
+		fixture.clock.Advance(-ahead)
+		fixture.api.readerKeyErr = nil
+		fixture.upkeep.retryReaderKey(context.Background())
+		if len(fixture.api.readerKeys) != 1 {
+			t.Fatalf("%s ahead: no ReaderKey went up once the clock was right", ahead)
+		}
+		digest, notAfter := gkmTestReaderKeyOf(t, fixture.api.readerKeys[0])
+		if want := right.Add(GkmReaderKeyLifetime); !notAfter.Equal(want) {
+			t.Errorf("%s ahead: the key that went up lasts until %s, want %s", ahead, notAfter, want)
+		}
+		if current := fixture.upkeep.CurrentReaderKeySha256(); !bytes.Equal(current, digest) {
+			t.Errorf("%s ahead: the current key is %x, want %x", ahead, current, digest)
+		}
+		fixture.pass()
+		if len(fixture.api.readerKeys) != 1 || len(fixture.events) != 0 {
+			t.Errorf("%s ahead: %d uploads and events %+v after another pass", ahead, len(fixture.api.readerKeys), fixture.events)
+		}
+	}
+
+	// the key that stood goes on standing, and is sent again where gkm lost it
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{})
+	fixture.pass()
+	stood, _ := gkmTestReaderKeyOf(t, fixture.api.readerKeys[0])
+	fixture.api.readerKeyErr = &GkmError{Status: http.StatusForbidden}
+	fixture.clock.Advance(10 * 24 * time.Hour)
+	fixture.pass()
+	fixture.clock.Advance(-10 * 24 * time.Hour)
+	fixture.api.readerKeyErr = nil
+	fixture.pass()
+	if len(fixture.api.readerKeys) != 1 || !bytes.Equal(fixture.upkeep.CurrentReaderKeySha256(), stood) {
+		t.Errorf("a key gkm serves was replaced for a clock that ran ahead: %d uploads", len(fixture.api.readerKeys))
+	}
+	fixture.api.servedSet = true
+	fixture.upkeep.CheckReaderKey()
+	fixture.pass()
+	if len(fixture.api.readerKeys) != 2 {
+		t.Fatalf("%d uploads after gkm lost the key", len(fixture.api.readerKeys))
+	}
+	if again, _ := gkmTestReaderKeyOf(t, fixture.api.readerKeys[1]); !bytes.Equal(again, stood) {
+		t.Error("another key than the current one went up again")
+	}
+}
+
+// What was last done while the clock ran ahead is done again once it is right: the daily check of gkm's copy, the acks
+// that retention reads and the KeyPackages, none of which waits for the date the clock showed.
+func TestGkmUpkeepWaitsForNoTimeAClockThatRanAheadKept(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+	fixture.ackGroups = []*GkmAckGroup{{RepoId: NewId(), GroupId: NewId(), Epoch: 3}}
+	const ahead = 400 * 24 * time.Hour
+	fixture.clock.Advance(ahead)
+	fixture.pass()
+	checks, uploads, acks := fixture.api.selfCheckReadCount, len(fixture.api.keyPackageUploads), len(fixture.api.acks)
+	if checks != 1 || uploads != 1 || acks != 1 {
+		t.Fatalf("a first pass: %d checks, %d KeyPackage uploads, %d acks", checks, uploads, acks)
+	}
+	fixture.clock.Advance(-ahead)
+	for passCount := 0; passCount < 2; passCount += 1 {
+		fixture.pass()
+		if fixture.api.selfCheckReadCount != 2 || len(fixture.api.keyPackageUploads) != 2 || len(fixture.api.acks) != 2 {
+			t.Errorf("pass %d at the right time: %d checks, %d KeyPackage uploads, %d acks; want 2 of each", passCount, fixture.api.selfCheckReadCount, len(fixture.api.keyPackageUploads), len(fixture.api.acks))
+		}
+	}
+	if last := fixture.api.keyPackageUploads[1]; len(last) != DefaultGkmSettings().KeyPackageCount+1 {
+		t.Errorf("%d KeyPackages went up again, want a full set and a last-resort one", len(last))
+	}
+}
+
+// A leaf's last path is the later of what its credential and this device's record show, and neither where a clock that
+// ran ahead dated it, so the next path never waits for that date; a time within gkm's skew of now still counts, and
+// before anything has set the clock a time ahead of it counts too, since the clock may run behind.
+func TestGkmLastPathLeavesOutAClockThatRanAhead(t *testing.T) {
+	now := time.Date(2026, time.November, 8, 9, 10, 11, 0, time.UTC)
+	const day = 24 * time.Hour
+	at := func(offset time.Duration) time.Time { return now.Add(offset) }
+	for _, c := range []struct {
+		leafChange, committedAt, want time.Time
+	}{
+		{leafChange: at(-3 * day), committedAt: at(-2 * day), want: at(-2 * day)},
+		{leafChange: at(-2 * day), committedAt: at(-3 * day), want: at(-2 * day)},
+		{leafChange: at(-2 * day), want: at(-2 * day)},
+		{committedAt: at(400 * day)},
+		{leafChange: at(400 * day), committedAt: at(400 * day)},
+		{leafChange: at(400 * day), committedAt: at(-2 * day), want: at(-2 * day)},
+		{leafChange: at(-2 * day), committedAt: at(400 * day), want: at(-2 * day)},
+		{leafChange: at(GkmClockSkew), committedAt: at(-2 * day), want: at(GkmClockSkew)},
+		{leafChange: at(GkmClockSkew + time.Millisecond), committedAt: at(-2 * day), want: at(-2 * day)},
+	} {
+		if got := gkmLastPath(c.leafChange, c.committedAt, now, true); !got.Equal(c.want) {
+			t.Errorf("a leaf of %s with a path recorded at %s: last path %s, want %s", c.leafChange, c.committedAt, got, c.want)
+		}
+		later := c.leafChange
+		if later.Before(c.committedAt) {
+			later = c.committedAt
+		}
+		if got := gkmLastPath(c.leafChange, c.committedAt, now, false); !got.Equal(later) {
+			t.Errorf("by a clock nothing has set, a leaf of %s with a path recorded at %s: last path %s, want %s", c.leafChange, c.committedAt, got, later)
+		}
+	}
+}
+
+// The upkeep built again over the same keychain, as at a restart, its clock's reading of api as read says.
+func (self *gkmUpkeepFixture) restart(read *bool) {
+	self.t.Helper()
+	args := *self.upkeep.args
+	args.clockRead = func() bool { return *read }
+	upkeep, err := newGkmUpkeep(context.Background(), &args)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.upkeep = upkeep
+}
+
+// A device that lost its time starts with its clock behind, until api's first answer sets it. The ReaderKey and the
+// KeyPackages gkm took read as dated ahead then, and they stand: no other pair goes up over the one that holders seal to,
+// and no set of KeyPackages is made that gkm has no room for.
+func TestGkmUpkeepKeepsWhatWentUpWhileItsClockRunsBehind(t *testing.T) {
+	for _, behind := range []time.Duration{time.Hour, 3 * 24 * time.Hour, 400 * 24 * time.Hour} {
+		fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+		fixture.pass()
+		digest, _ := gkmTestReaderKeyOf(t, fixture.api.readerKeys[0])
+		created := fixture.created
+		read := false
+		fixture.restart(&read)
+		fixture.clock.Advance(-behind)
+		fixture.pass()
+		// what the pass asked set the clock right
+		read = true
+		fixture.clock.Advance(behind)
+		fixture.pass()
+		if len(fixture.api.readerKeys) != 1 || len(fixture.api.keyPackageUploads) != 1 || fixture.created != created {
+			t.Errorf("%s behind: %d ReaderKeys and %d sets of KeyPackages went up, %d KeyPackages made; want one, one and %d",
+				behind, len(fixture.api.readerKeys), len(fixture.api.keyPackageUploads), fixture.created, created)
+		}
+		if current := fixture.upkeep.CurrentReaderKeySha256(); !bytes.Equal(current, digest) {
+			t.Errorf("%s behind: the current key is %x, want %x", behind, current, digest)
+		}
+	}
+}
+
+// A clock a year ahead reads every private key as long past its time. Until api's answer has set the clock, or gkm took a
+// key signed near what it shows, none is erased: deliveries are still sealed to the one gkm serves.
+func TestGkmUpkeepErasesNoKeyByAClockNothingHasSet(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{})
+	fixture.pass()
+	digest, _ := gkmTestReaderKeyOf(t, fixture.api.readerKeys[0])
+	read := false
+	fixture.restart(&read)
+	const ahead = 400 * 24 * time.Hour
+	fixture.clock.Advance(ahead)
+	fixture.api.readerKeyErr = &GkmError{Status: http.StatusForbidden}
+	fixture.pass()
+	if _, err := fixture.upkeep.ReaderPrivateKey(digest); err != nil {
+		t.Fatalf("the key gkm serves, by a clock a year ahead: %v", err)
+	}
+	read = true
+	fixture.clock.Advance(-ahead)
+	fixture.api.readerKeyErr = nil
+	fixture.upkeep.retryReaderKey(context.Background())
+	if current := fixture.upkeep.CurrentReaderKeySha256(); len(fixture.api.readerKeys) != 1 || !bytes.Equal(current, digest) {
+		t.Errorf("%d uploads once the clock is right, and the current key is %x, want the first, %x", len(fixture.api.readerKeys), current, digest)
+	}
+
+	// a device that never reads api's clock erases by the keys that gkm goes on taking
+	fixture = newGkmUpkeepFixture(t, GkmUpkeepRole{})
+	read = false
+	fixture.restart(&read)
+	fixture.pass()
+	digest, notAfter := gkmTestReaderKeyOf(t, fixture.api.readerKeys[0])
+	keptUntil := notAfter.Add(DefaultGkmSettings().ReaderKeyKeepAfterNotAfter)
+	for fixture.clock.Now().Before(keptUntil) {
+		if _, err := fixture.upkeep.ReaderPrivateKey(digest); err != nil {
+			t.Fatalf("%s before its time is over: %v", keptUntil.Sub(fixture.clock.Now()), err)
+		}
+		fixture.clock.Advance(24 * time.Hour)
+		fixture.pass()
+	}
+	if _, err := fixture.upkeep.ReaderPrivateKey(digest); !errors.Is(err, ErrGkmKeyMissing) {
+		t.Errorf("30 days past its not_after: %v", err)
+	}
+}
+
+// The pair signed while the clock ran ahead is no current one again once the date it carries has come: gkm refused it, and
+// the fresh pair that went up in its place is replaced at its own 6 days. Where gkm's clock ran ahead too and took it, the
+// key a late ask names is the fresh one that gkm serves since.
+func TestGkmUpkeepLeavesAPairSignedAheadBehind(t *testing.T) {
+	const ahead = 3 * 24 * time.Hour
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{})
+	fixture.clock.Advance(ahead)
+	fixture.api.readerKeyErr = &GkmError{Status: http.StatusForbidden}
+	fixture.pass()
+	fixture.clock.Advance(-ahead)
+	fixture.api.readerKeyErr = nil
+	fixture.pass()
+	fixture.clock.Advance(ahead + time.Hour)
+	fixture.pass()
+	if len(fixture.api.readerKeys) != 1 {
+		t.Errorf("%d ReaderKeys went up by the date the clock had shown, want the fresh one alone", len(fixture.api.readerKeys))
+	}
+
+	fixture = newGkmUpkeepFixture(t, GkmUpkeepRole{})
+	fixture.clock.Advance(ahead)
+	fixture.pass()
+	fixture.clock.Advance(-ahead)
+	fixture.pass()
+	if len(fixture.api.readerKeys) != 2 {
+		t.Fatalf("%d uploads, want the one signed ahead and a fresh one", len(fixture.api.readerKeys))
+	}
+	fresh, _ := gkmTestReaderKeyOf(t, fixture.api.readerKeys[1])
+	if current := fixture.upkeep.CurrentReaderKeySha256(); !bytes.Equal(current, fresh) {
+		t.Errorf("the current key is %x, want the one gkm serves, %x", current, fresh)
+	}
+}
+
 // The daily self-check (g0-recheck-0-readerkey-forgery #2): a valid key gkm serves that this keychain never signed
 // raises key_changed naming its digest; gkm serving none, or an older key of its own, sends the current one again.
 func TestGkmUpkeepSelfCheckRaisesKeyChangedForAForeignKey(t *testing.T) {
@@ -377,13 +603,342 @@ func TestGkmUpkeepSelfCheckRaisesKeyChangedForAForeignKey(t *testing.T) {
 	if len(fixture.events) != 1 || fixture.events[0].Kind != SidecarEventKeyChanged || !bytes.Equal(fixture.events[0].Evidence[0], foreignDigest) {
 		t.Fatalf("events %+v", fixture.events)
 	}
-	// gkm lost it: the next pass sends the current one again
+	// gkm lost it: the self-check's own pass sends the current one again
 	fixture.api.served = nil
 	fixture.clock.Advance(24 * time.Hour)
 	fixture.pass()
-	fixture.pass()
 	if len(fixture.api.readerKeys) != 2 || !bytes.Equal(fixture.api.readerKeys[0].GetBody(), fixture.api.readerKeys[1].GetBody()) {
 		t.Errorf("after gkm lost it: %d uploads", len(fixture.api.readerKeys))
+	}
+}
+
+// A gkm that no longer serves a key it took has lost this device's records, or is a new store's (§7.9): the daily check
+// sends the key and a full set of KeyPackages in its own pass.
+func TestGkmUpkeepSendsItsKeysAgainWhereTheCheckMissesThem(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+	fixture.pass()
+	fixture.clock.Advance(24 * time.Hour)
+	fixture.pass()
+	if len(fixture.api.readerKeys) != 1 || len(fixture.api.keyPackageUploads) != 1 {
+		t.Fatalf("while gkm serves the key: %d ReaderKeys, %d KeyPackage uploads", len(fixture.api.readerKeys), len(fixture.api.keyPackageUploads))
+	}
+	fixture.api.servedSet, fixture.api.served = true, nil
+	fixture.clock.Advance(24 * time.Hour)
+	fixture.pass()
+	fixture.requireSentTwice()
+}
+
+// The key and the full set of KeyPackages each went up twice, the same key both times.
+func (self *gkmUpkeepFixture) requireSentTwice() {
+	self.t.Helper()
+	if len(self.api.readerKeys) != 2 || !bytes.Equal(self.api.readerKeys[0].GetBody(), self.api.readerKeys[1].GetBody()) {
+		self.t.Fatalf("%d ReaderKeys sent, or another key", len(self.api.readerKeys))
+	}
+	if len(self.api.keyPackageUploads) != 2 || len(self.api.keyPackageUploads[1]) != len(self.api.keyPackageUploads[0]) {
+		self.t.Fatalf("%d KeyPackage uploads, or not a full set", len(self.api.keyPackageUploads))
+	}
+}
+
+// An api whose store can change, which may not answer its first reads there.
+type gkmTestMovingApi struct {
+	*gkmTestUpkeepApi
+	moves *MonitorValue[int]
+	// what the next self-check reads answer, in order
+	readRefusals chan error
+}
+
+// How often the store changed, and its next change.
+func (self *gkmTestMovingApi) storeMoves() (int, <-chan struct{}) {
+	return self.moves.Get()
+}
+
+// The next refusal told, or the key.
+func (self *gkmTestMovingApi) ReaderKey(ctx context.Context, sidecarId Id) (*bridge.Signed, error) {
+	select {
+	case err := <-self.readRefusals:
+		return nil, err
+	default:
+		return self.gkmTestUpkeepApi.ReaderKey(ctx, sidecarId)
+	}
+}
+
+// The network's store moves while a device runs (§7.9), and the new one's gkm holds none of the device's records: the
+// move itself starts the check, one the new store does not answer is tried again as an upload is, a second later, and
+// the key, the KeyPackages and the ack go up then, so a delivery to this device, a merged repo's or a rotation's, waits
+// neither for the next pass nor for the next day.
+func TestGkmUpkeepSendsItsKeysToANewStoreAtOnce(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+	fixture.ackGroups = []*GkmAckGroup{{RepoId: NewId(), GroupId: NewId(), Epoch: 3}}
+	api := &gkmTestMovingApi{gkmTestUpkeepApi: fixture.api, moves: NewMonitorValue(0), readRefusals: make(chan error, 1)}
+	fixture.upkeep.args.Api = api
+	start := fixture.clock.Now()
+	fixture.run()
+	awaitGkmUpkeepPasses(fixture.upkeep, 0)
+	sent := func() (readerKeys int, keyPackages int, acks int) {
+		api.stateLock.Lock()
+		defer api.stateLock.Unlock()
+		return len(api.readerKeys), len(api.keyPackageUploads), len(api.acks)
+	}
+	if readerKeys, keyPackages, acks := sent(); readerKeys != 1 || keyPackages != 1 || acks != 1 {
+		t.Fatalf("at the first store: %d ReaderKeys, %d KeyPackage uploads, %d acks", readerKeys, keyPackages, acks)
+	}
+
+	func() {
+		api.stateLock.Lock()
+		defer api.stateLock.Unlock()
+		api.servedSet, api.served = true, nil
+	}()
+	api.readRefusals <- &GkmError{Status: http.StatusServiceUnavailable}
+	api.moves.Set(1)
+	awaitGkmUpkeepPasses(fixture.upkeep, 1)
+	if readerKeys, keyPackages, acks := sent(); readerKeys != 1 || keyPackages != 1 || acks != 1 {
+		t.Fatalf("before the new store answers: %d ReaderKeys, %d KeyPackage uploads, %d acks", readerKeys, keyPackages, acks)
+	}
+	awaitGkmTestArmed(fixture.clock, time.Second)
+	fixture.clock.Advance(time.Second)
+	awaitGkmUpkeepPasses(fixture.upkeep, 2)
+	fixture.upkeep.Close()
+	fixture.requireSentTwice()
+	if _, _, acks := sent(); acks != 2 {
+		t.Errorf("%d acks once the new store answers", acks)
+	}
+	if now := fixture.clock.Now(); !now.Equal(start.Add(time.Second)) {
+		t.Errorf("the clock moved to %s", now)
+	}
+}
+
+// A move that comes while a pass is at the old store is not lost with that pass: another looks at the new one at once.
+func TestGkmUpkeepSendsItsKeysToAStoreItMovedToInAPass(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+	api := &gkmTestMovingApi{gkmTestUpkeepApi: fixture.api, moves: NewMonitorValue(0), readRefusals: make(chan error, 1)}
+	fixture.upkeep.args.Api = api
+	entered, release := make(chan struct{}), make(chan struct{})
+	api.readerKeyEntered, api.readerKeyRelease = entered, release
+	start := fixture.clock.Now()
+	fixture.run()
+	<-entered
+	func() {
+		api.stateLock.Lock()
+		defer api.stateLock.Unlock()
+		api.readerKeyEntered, api.readerKeyRelease = nil, nil
+		api.servedSet, api.served = true, nil
+	}()
+	api.moves.Set(1)
+	close(release)
+	awaitGkmUpkeepPasses(fixture.upkeep, 1)
+	fixture.upkeep.Close()
+	if readerKeys, keyPackages := len(api.readerKeys), len(api.keyPackageUploads); readerKeys != 2 || keyPackages != 1 {
+		t.Errorf("%d ReaderKeys and %d KeyPackage uploads, not one ReaderKey at each store and the KeyPackages at the new one", readerKeys, keyPackages)
+	}
+	if now := fixture.clock.Now(); !now.Equal(start) {
+		t.Errorf("the clock moved to %s", now)
+	}
+}
+
+// A store that took the KeyPackages and refused the ReaderKey is left for another, which holds neither: both go there,
+// though the key is no longer marked as sent.
+func TestGkmUpkeepSendsItsKeyPackagesPastAStoreThatRefusedItsKey(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+	api := &gkmTestMovingApi{gkmTestUpkeepApi: fixture.api, moves: NewMonitorValue(0), readRefusals: make(chan error, 1)}
+	fixture.upkeep.args.Api = api
+	requireSent := func(name string, wantReaderKeys int, wantKeyPackages int) {
+		t.Helper()
+		if readerKeys, keyPackages := len(api.readerKeys), len(api.keyPackageUploads); readerKeys != wantReaderKeys || keyPackages != wantKeyPackages {
+			t.Fatalf("%s: %d ReaderKeys and %d KeyPackage uploads, not %d and %d", name, readerKeys, keyPackages, wantReaderKeys, wantKeyPackages)
+		}
+	}
+	fixture.pass()
+	requireSent("the first store", 1, 1)
+	api.servedSet, api.served = true, nil
+	api.readerKeyRefusals = []error{&GkmError{Status: http.StatusServiceUnavailable}}
+	api.moves.Set(1)
+	fixture.pass()
+	requireSent("a store that refuses the key", 1, 2)
+	api.moves.Set(2)
+	fixture.pass()
+	requireSent("the store after it", 2, 3)
+}
+
+// A device joins the network's store with clients built for it, so its upkeep begins there and hears of no move (§7.9),
+// while its keychain says that its ReaderKey went up, to the store it left: the first check, which the new store does
+// not answer or which had no scope to ask with yet, is tried again as an upload is, a second later, and not at the next
+// pass an hour off. Until the key is there no device can hand this one the config's key, and its join does not end.
+func TestGkmUpkeepSendsItsKeysToTheStoreItBeginsAt(t *testing.T) {
+	for _, refusal := range []error{
+		&GkmError{Status: http.StatusServiceUnavailable}, ErrStorageStoreUnreachable, ErrGkmNoScope,
+		// a holder whose gate has yet to take the entry that admits this device
+		&GkmError{Status: http.StatusForbidden}, fmt.Errorf("%w: %w", errGkmPeerRefused, ErrGkmTokenRefused),
+	} {
+		fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+		fixture.pass()
+		first := fixture.api
+		if len(first.readerKeys) != 1 {
+			t.Fatalf("%d ReaderKeys at the store it left", len(first.readerKeys))
+		}
+
+		joined := &gkmTestMovingApi{gkmTestUpkeepApi: &gkmTestUpkeepApi{}, moves: NewMonitorValue(0), readRefusals: make(chan error, 2)}
+		joined.readRefusals <- refusal
+		joined.readRefusals <- refusal
+		args := *fixture.upkeep.args
+		args.Api = joined
+		upkeep, err := NewGkmUpkeep(context.Background(), &args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(upkeep.Close)
+		awaitGkmUpkeepPasses(upkeep, 0)
+		if taken, tried := joined.readerKeyCounts(); taken != 0 || tried != 0 {
+			t.Fatalf("%v: %d ReaderKeys sent before the store answered the check", refusal, tried)
+		}
+		// the second try meets the refusal too, and the wait doubles
+		awaitGkmTestArmed(fixture.clock, time.Second)
+		fixture.clock.Advance(time.Second)
+		awaitGkmTestArmed(fixture.clock, 2*time.Second)
+		fixture.clock.Advance(2 * time.Second)
+		awaitGkmUpkeepPasses(upkeep, 1)
+		upkeep.Close()
+		if len(joined.readerKeys) != 1 || !bytes.Equal(joined.readerKeys[0].GetBody(), first.readerKeys[0].GetBody()) {
+			t.Fatalf("%v: %d ReaderKeys at the store it joined, or another key", refusal, len(joined.readerKeys))
+		}
+		if len(joined.keyPackageUploads) != 1 {
+			t.Fatalf("%v: %d KeyPackage uploads at the store it joined", refusal, len(joined.keyPackageUploads))
+		}
+	}
+}
+
+// Secrets whose deletes fail as often as told.
+type gkmTestFailingSecrets struct {
+	*gkmTestSecrets
+	deleteFailures chan error
+}
+
+// The next failure told, or the delete.
+func (self *gkmTestFailingSecrets) Delete(name string) error {
+	select {
+	case err := <-self.deleteFailures:
+		return err
+	default:
+		return self.gkmTestSecrets.Delete(name)
+	}
+}
+
+// The store that a device joined says it holds no key of it, and the keychain does not take that down, as a locked one
+// does not: the store counts as unread, so the check comes again within seconds and not a day later, and until then no
+// late ask names a key that the store does not hold.
+func TestGkmUpkeepReadsAStoreAgainWhereItsKeychainFailed(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+	fixture.pass()
+	secrets := &gkmTestFailingSecrets{gkmTestSecrets: fixture.secrets, deleteFailures: make(chan error, 1)}
+	secrets.deleteFailures <- errors.New("the keychain is locked")
+	joined := &gkmTestUpkeepApi{}
+	args := *fixture.upkeep.args
+	args.Api, args.Secrets = joined, secrets
+	upkeep, err := newGkmUpkeep(context.Background(), &args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upkeep.pass(t.Context())
+	if len(joined.readerKeys) != 0 || upkeep.CurrentReaderKeySha256() != nil {
+		t.Fatalf("%d ReaderKeys sent, or one named, while the keychain failed", len(joined.readerKeys))
+	}
+	if retry := upkeep.readerKeyRetry; retry == nil || retry.backoff != upkeep.settings.ReaderKeyRetryWait {
+		t.Fatalf("no try comes soon after the keychain failed: %+v", retry)
+	}
+	upkeep.retryReaderKey(t.Context())
+	if len(joined.readerKeys) != 1 || upkeep.CurrentReaderKeySha256() == nil {
+		t.Fatalf("%d ReaderKeys at the store it joined, or none named", len(joined.readerKeys))
+	}
+}
+
+// A late ask that named no key, as the store had yet to say what it holds, is made again once that store answered, by a
+// pass and by a try between passes alike, and not before.
+func TestGkmUpkeepAsksAgainOnceTheStoreAnswered(t *testing.T) {
+	for _, c := range []struct {
+		what string
+		step func(upkeep *GkmUpkeep)
+	}{
+		{what: "a pass", step: func(upkeep *GkmUpkeep) { upkeep.pass(t.Context()) }},
+		{what: "a try between passes", step: func(upkeep *GkmUpkeep) { upkeep.retryReaderKey(t.Context()) }},
+	} {
+		fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+		fixture.pass()
+		hints, err := NewGkmHints(t.Context(), &GkmHintsArgs{Clock: fixture.clock})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// with its loop over, what is asked of it stays to be seen
+		hints.Close()
+		asked := func() bool {
+			hints.stateLock.Lock()
+			defer hints.stateLock.Unlock()
+			return hints.resyncAsked
+		}
+		joined := &gkmTestMovingApi{gkmTestUpkeepApi: &gkmTestUpkeepApi{}, moves: NewMonitorValue(0), readRefusals: make(chan error, 1)}
+		joined.readRefusals <- &GkmError{Status: http.StatusServiceUnavailable}
+		args := *fixture.upkeep.args
+		args.Api, args.Hints = joined, hints
+		upkeep, err := newGkmUpkeep(t.Context(), &args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if upkeep.CurrentReaderKeySha256() != nil {
+			t.Fatalf("%s: a key named before the store answered", c.what)
+		}
+		c.step(upkeep)
+		if asked() {
+			t.Fatalf("%s: asked again at a store that gave no answer", c.what)
+		}
+		c.step(upkeep)
+		if !asked() || upkeep.CurrentReaderKeySha256() == nil {
+			t.Fatalf("%s: the store answered, asked again %t, a key named %t", c.what, asked(), upkeep.CurrentReaderKeySha256() != nil)
+		}
+	}
+}
+
+// A re-formed group means that gkm may have lost the ReaderKeys with it: the check asked for reads gkm's copy within the
+// day of the last one, and the same pass sends the current key again where it is gone. Until gkm answers, no late ask
+// may name the key; one that gkm still serves is not sent again; and a check gkm refused is tried again as an upload is.
+func TestGkmUpkeepSendsTheReaderKeyAgainThatASiteLossTook(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{})
+	fixture.pass()
+	digest := fixture.upkeep.CurrentReaderKeySha256()
+	if digest == nil {
+		t.Fatal("the first pass sent no ReaderKey")
+	}
+	fixture.pass()
+	if fixture.api.selfCheckReadCount != 1 {
+		t.Fatalf("%d checks within a day that nobody asked for", fixture.api.selfCheckReadCount)
+	}
+
+	fixture.upkeep.CheckReaderKey()
+	if fixture.upkeep.CurrentReaderKeySha256() != nil {
+		t.Error("a late ask may name a key that gkm may have lost")
+	}
+	fixture.pass()
+	if fixture.api.selfCheckReadCount != 2 || len(fixture.api.readerKeys) != 1 {
+		t.Errorf("a key gkm still serves: %d checks, %d uploads", fixture.api.selfCheckReadCount, len(fixture.api.readerKeys))
+	}
+	if !bytes.Equal(fixture.upkeep.CurrentReaderKeySha256(), digest) {
+		t.Error("the key gkm confirmed is not the current one")
+	}
+
+	fixture.api.servedSet = true
+	fixture.api.readerKeyErr = &GkmError{Status: http.StatusServiceUnavailable}
+	fixture.upkeep.CheckReaderKey()
+	fixture.pass()
+	if retry := fixture.readerKeyRetry(); retry == nil || fixture.upkeep.CurrentReaderKeySha256() != nil {
+		t.Errorf("after the refused upload of the lost key: retry %+v", retry)
+	}
+	fixture.api.readerKeyErr = nil
+	fixture.upkeep.retryReaderKey(context.Background())
+	if len(fixture.api.readerKeys) != 2 || !bytes.Equal(fixture.api.readerKeys[0].GetBody(), fixture.api.readerKeys[1].GetBody()) {
+		t.Fatalf("after gkm lost it: %d uploads", len(fixture.api.readerKeys))
+	}
+	if !bytes.Equal(fixture.upkeep.CurrentReaderKeySha256(), digest) || fixture.readerKeyRetry() != nil {
+		t.Error("the key sent again is not the current one, or a retry is still due")
+	}
+	if len(fixture.events) != 0 {
+		t.Errorf("events %+v", fixture.events)
 	}
 }
 

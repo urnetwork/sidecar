@@ -69,6 +69,10 @@ type harnessViewRing struct {
 	standing map[string]*harnessViewStanding
 	// the threads that watch the agent
 	threadCount int
+	// the seqs of the kept events that a status watch is shown, oldest first, and the newest such seq that is no longer
+	// kept, or that may have come before the journal
+	statusSeqs []uint64
+	statusGone uint64
 
 	closed bool
 	// when the agent closed, among the closed agents, for dropping the oldest
@@ -90,6 +94,22 @@ func (self *harnessViewRing) changedWithLock() <-chan struct{} {
 type harnessViewRunAttachment struct {
 	detach           func()
 	nextWorkEstimate time.Time
+}
+
+// Whether a watch of status alone is shown events of the type.
+func harnessStatusWatched(eventType HarnessEventType) bool {
+	switch eventType {
+	case HarnessEventAgentStart, HarnessEventAgentEnd, HarnessEventAgentSettled, HarnessEventAgentExited, HarnessEventAgentSpawned:
+		return true
+	}
+	return false
+}
+
+// Follows what the journal dropped. With the log's stateLock held.
+func (self *harnessViewRing) dropStatusWithLock() {
+	for kept := self.journal.oldestAfter(); len(self.statusSeqs) != 0 && self.statusSeqs[0] <= kept; self.statusSeqs = self.statusSeqs[1:] {
+		self.statusGone = self.statusSeqs[0]
+	}
 }
 
 // Every agent's kept events, and the person's attachments.
@@ -171,7 +191,7 @@ func (self *harnessViewLog) changedWithLock() <-chan struct{} {
 func (self *harnessViewLog) ringWithLock(agentId Id, seq uint64) *harnessViewRing {
 	ring, ok := self.agentRings[agentId]
 	if !ok {
-		ring = &harnessViewRing{journal: harnessEventJournal{base: seq, seq: seq}}
+		ring = &harnessViewRing{journal: harnessEventJournal{base: seq, seq: seq}, statusGone: seq}
 		self.agentRings[agentId] = ring
 	}
 	return ring
@@ -302,6 +322,7 @@ func (self *harnessViewLog) beginAt(agentId Id, seq uint64) {
 	ring := self.ringWithLock(agentId, seq)
 	ring.journal = harnessEventJournal{base: seq, seq: seq}
 	ring.standing, ring.started = nil, false
+	ring.statusSeqs, ring.statusGone = nil, seq
 	self.countWithLock(ring)
 	self.notifyWithLock(ring)
 }
@@ -524,6 +545,9 @@ func (self *harnessViewLog) add(agentId Id, event *HarnessEvent) {
 	if isDelta {
 		added = ring.journal.addDelta(run, settings.eventDeltaRunByteCount(), eventCount, byteCount)
 	} else if added = ring.journal.add(event.Seq, encoded, eventCount, byteCount); added {
+		if harnessStatusWatched(event.Type) {
+			ring.statusSeqs = append(ring.statusSeqs, event.Seq)
+		}
 		self.startWithLock(ring, event)
 		self.standWithLock(ring, event, encoded)
 	}
@@ -538,6 +562,7 @@ func (self *harnessViewLog) add(agentId Id, event *HarnessEvent) {
 			oldest.journal.dropOldest()
 			self.countWithLock(oldest)
 		}
+		ring.dropStatusWithLock()
 		self.notifyWithLock(ring)
 	}
 }
@@ -700,6 +725,71 @@ func (self *harnessViewLog) read(agentId Id, after uint64, eventCount int, byteC
 	}()
 	read.events = harnessEventJournalEncode(reads)
 	return read
+}
+
+// Where a view that had the agent's events up to after reads on, seq being the last the agent gave: at after, or, where
+// what followed it isn't all kept, as far back as a closed agent's log goes and at the newest of an open one, whose log
+// would drop more before it was read; subscribe begins sooner where the person has yet to learn something. Lost says that
+// some events are not kept, and follows that any may come. To a status watch only the events it is shown count: an agent
+// that streams past the log's bounds took nothing from it.
+func (self *harnessViewLog) resume(agentId Id, after uint64, seq uint64, status bool) (from uint64, lost bool, follows bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ring, ok := self.agentRings[agentId]
+	if !ok {
+		return seq, after != seq, false
+	}
+	journal := &ring.journal
+	if journal.seq < after {
+		// the agent's events were numbered anew since
+		return journal.seq, true, !ring.closed
+	}
+	_, next, gap := journal.read(after, 1, 0)
+	if !gap {
+		return after, false, !ring.closed || after < journal.seq
+	}
+	if status {
+		ring.dropStatusWithLock()
+		if ring.statusGone <= after {
+			from = journal.seq
+			for _, shown := range ring.statusSeqs {
+				if after < shown {
+					from = shown - 1
+					break
+				}
+			}
+			return from, false, !ring.closed || from < journal.seq
+		}
+	}
+	if !ring.closed || len(journal.events) == 0 {
+		return journal.seq, true, !ring.closed
+	}
+	return next - 1, true, true
+}
+
+// The seq before the agent's newest start or settling that is kept, whether it works since, and whether one is kept.
+func (self *harnessViewLog) workAfter(agentId Id) (before uint64, works bool, kept bool) {
+	events := func() []harnessEventJournalEntry {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if ring, ok := self.agentRings[agentId]; ok {
+			return slices.Clone(ring.journal.events)
+		}
+		return nil
+	}()
+	for _, event := range slices.Backward(events) {
+		var envelope struct {
+			Type HarnessEventType `json:"type"`
+		}
+		if json.Unmarshal(event.json, &envelope) != nil {
+			continue
+		}
+		switch envelope.Type {
+		case HarnessEventAgentStart, HarnessEventAgentSettled:
+			return event.seq - 1, envelope.Type == HarnessEventAgentStart, true
+		}
+	}
+	return 0, false, false
 }
 
 // Marks the person attached to the run for the life of session, the done channel of the view's session, once for each

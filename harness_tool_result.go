@@ -8,12 +8,17 @@
 //	        (§7.4's threshold until the bench sets one, §31.8), in bytes at TokenEstimateByteCount a token
 //	record  the whole result stays in the record: the tool result entry keeps its whole text, with a resultCap member
 //	        naming where the turn's view cuts it, so the record, `ur harness show` and every rebuild read it whole
+//	check   a result past the cap passes the live check whole before it is cut, and is kept as the check left it; so does
+//	        what result_read reads a part of (§37.8)
 //	view    the renderer (session_render_harness.go) sends the text's first lines up to ResultCapHeadFraction of the
 //	        cap, a line saying how much is left out, and its last lines in the rest, fenced as the result's trust has
 //	        it; then the notice, the Harness's own text, before the meter: the lines left out, the entry's id, and
 //	        result_read's call that reads them. Each turn so appends the view, not the whole result, which slows
 //	        compaction and raises the cache's share (§50.4 rule 6); the cut is the member's, so a later model change
 //	        or release never moves bytes already sent
+//	lines   a line ends at a newline; a result that is one JSON line, as a command's is with its whole output in it,
+//	        ends its lines at the escaped newlines of its strings, so the view and result_read cut it where the
+//	        output's own lines end and no part of a long log is out of reach
 //	read    result_read(id, from?, lines?): an R tool of both profiles and modes, in the small set, reading a tool
 //	        result of the calling agent's own run by its entry id, from a line, up to the model's result cap; what it
 //	        returns keeps the trust of the result it reads
@@ -30,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -39,6 +45,17 @@ const HarnessToolResultRead = "result_read"
 
 // The member of a tool result message naming where the turn's view cuts its text.
 const harnessResultCapMember = "resultCap"
+
+// The result's member that says why a call never reached its tool. The model reads the refusal's words, and the bench
+// counts the reasons (§31.4).
+const harnessRefusedCallMember = "refusedCall"
+
+const (
+	// The turn did not offer the tool.
+	HarnessRefusedCallTool = "tool"
+	// The arguments do not fit the tool's declaration.
+	HarnessRefusedCallArguments = "arguments"
+)
 
 // The model's instructions for result_read, fixed by the build.
 const harnessResultReadDescription = "Returns text from this run’s tool result or a message the person wrote, by the id its notice " +
@@ -79,13 +96,37 @@ func harnessResultCapByteCount(settings *HarnessSettings, workingBudget int64) i
 	return capByteCount
 }
 
-// The number of lines text holds: its newlines, and one more where its last line has none.
-func harnessLineCount(text string) int {
-	count := strings.Count(text, "\n")
-	if text != "" && !strings.HasSuffix(text, "\n") {
-		count += 1
+// Where each line of text ends, in bytes from its start (the file header's lines row): one line at least where text
+// holds any byte, the last line's end being text's.
+func harnessResultLineEnds(text string) []int {
+	ends := []int{}
+	for i := 0; i < len(text); i += 1 {
+		if text[i] == '\n' {
+			ends = append(ends, i+1)
+		}
 	}
-	return count
+	if (len(ends) == 0 || ends[0] == len(text)) && json.Valid([]byte(text)) {
+		// one line of JSON: a backslash is only ever the start of an escape, two bytes of which are read here
+		ends = ends[:0]
+		for i := 0; i+1 < len(text); i += 1 {
+			if text[i] == '\\' {
+				i += 1
+				if text[i] == 'n' {
+					ends = append(ends, i+1)
+				}
+			}
+		}
+	}
+	if text != "" && (len(ends) == 0 || ends[len(ends)-1] < len(text)) {
+		ends = append(ends, len(text))
+	}
+	return ends
+}
+
+// How many of ends are at or before byteCount.
+func harnessResultLinesWithin(ends []int, byteCount int) int {
+	index, _ := slices.BinarySearch(ends, byteCount+1)
+	return index
 }
 
 // The cut of text under capByteCount (the file header's view row), nil where it fits whole or no cap applies.
@@ -96,27 +137,21 @@ func harnessResultCapOf(settings *HarnessSettings, text string, capByteCount int
 	headShare := min(max(settings.ResultCapHeadFraction, 0), 1)
 	headBudget := int(float64(capByteCount) * headShare)
 	tailBudget := capByteCount - headBudget
+	ends := harnessResultLineEnds(text)
 	// the head: whole lines within its budget, else the first line's bytes up to it, cut at a character
 	head := 0
-	for head < len(text) {
-		end := strings.IndexByte(text[head:], '\n')
-		if end < 0 || headBudget < head+end+1 {
-			break
-		}
-		head += end + 1
-	}
-	if head == 0 {
+	if count := harnessResultLinesWithin(ends, headBudget); 0 < count {
+		head = ends[count-1]
+	} else {
 		head = harnessCutAtRune(text, headBudget)
 	}
 	// the tail: whole lines within its budget, else the last line's bytes up to it, starting at a character
 	tail := 0
-	for {
-		before := strings.TrimSuffix(text[:len(text)-tail], "\n")
-		start := strings.LastIndexByte(before, '\n') + 1
-		if start <= head || tailBudget < len(text)-start {
+	for _, start := range ends {
+		if head < start && start < len(text) && len(text)-start <= tailBudget {
+			tail = len(text) - start
 			break
 		}
-		tail = len(text) - start
 	}
 	if tail == 0 {
 		start := max(len(text)-tailBudget, head+1)
@@ -128,8 +163,8 @@ func harnessResultCapOf(settings *HarnessSettings, text string, capByteCount int
 	if len(text) <= head+tail {
 		return nil
 	}
-	return &harnessResultCap{ByteCount: len(text), HeadByteCount: head, TailByteCount: tail, LineCount: harnessLineCount(text),
-		FromLine: strings.Count(text[:head], "\n") + 1, ToLine: strings.Count(text[:len(text)-tail-1], "\n") + 1, Readable: readable}
+	return &harnessResultCap{ByteCount: len(text), HeadByteCount: head, TailByteCount: tail, LineCount: len(ends),
+		FromLine: harnessResultLinesWithin(ends, head) + 1, ToLine: harnessResultLinesWithin(ends, len(text)-tail-1) + 1, Readable: readable}
 }
 
 // The first bytes of text up to byteCount, cut where a character starts.
@@ -139,6 +174,16 @@ func harnessCutAtRune(text string, byteCount int) int {
 		end -= 1
 	}
 	return end
+}
+
+// Why the result's call never reached its tool, empty where it did, and for a result written before the harness said.
+func (self *HarnessPiMessage) RefusedCall() string {
+	return self.object.str(harnessRefusedCallMember)
+}
+
+// Whether the model reads the result cut to its cap.
+func (self *HarnessPiMessage) ResultCapped() bool {
+	return harnessResultCapRead(self) != nil
 }
 
 // The cut message's member names, nil where it has none or none that fits its text.
@@ -282,7 +327,7 @@ func (self *harnessResultReadTool) Execute(ctx context.Context, callId string, a
 	} else {
 		capByteCount = harnessResultCapByteCount(self.harness.settings, 0)
 	}
-	read := harnessResultLines(text, from, lines, capByteCount)
+	read := harnessResultLines(agent.run.checkedText(text), from, lines, capByteCount)
 	trust := HarnessToolTrusted
 	if untrusted {
 		trust = HarnessToolUntrusted
@@ -293,20 +338,18 @@ func (self *harnessResultReadTool) Execute(ctx context.Context, callId string, a
 // The lines of text from line from, at most lines of them (0 for as many as fit) and at most capByteCount bytes (0 for
 // no cap), whole lines where any fits; and, where the cap stops it short, a last line saying where to read on.
 func harnessResultLines(text string, from int64, lines int64, capByteCount int) string {
-	lineCount := harnessLineCount(text)
+	ends := harnessResultLineEnds(text)
+	lineCount := len(ends)
 	if int64(lineCount) < from {
 		return fmt.Sprintf("[the result has %d lines, none from line %d]", lineCount, from)
 	}
 	start := 0
-	for line := int64(1); line < from; line += 1 {
-		start += strings.IndexByte(text[start:], '\n') + 1
+	if 1 < from {
+		start = ends[from-2]
 	}
 	end, taken, partial := start, int64(0), false
 	for end < len(text) && (lines == 0 || taken < lines) {
-		lineEnd := len(text)
-		if next := strings.IndexByte(text[end:], '\n'); 0 <= next {
-			lineEnd = end + next + 1
-		}
+		lineEnd := ends[from-1+taken]
 		if 0 < capByteCount && capByteCount < lineEnd-start {
 			if end == start {
 				// one line past the cap: its first bytes

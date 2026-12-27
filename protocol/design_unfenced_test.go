@@ -71,8 +71,9 @@ message HeadCheckResult {
 }
 
 // sidecar/protocol/config.proto
-// plan-SOCK-ksock-rotation #2's K_sock file, which the owner's answer gives with its numbers.
-message SocketKeyFile { bytes current_key = 1; bytes previous_key = 2; int64 rotated_at_ms = 3; }
+// plan-SOCK-ksock-rotation #2's K_sock file, which the owner's answer gives with its numbers, and what its newest
+// rotation covered, which outlives the overlap so that no later head rotates again for the same departure.
+message SocketKeyFile { bytes current_key = 1; bytes previous_key = 2; int64 rotated_at_ms = 3; uint64 covered_n = 4; int64 covered_ms = 5; }
 // Whether the members' Go apps join the network (CO-201; DESIGN-COMPUTE.md §58.6).
 enum GoAppsMode { GO_APPS_MODE_UNSPECIFIED = 0; GO_APPS_MODE_ON = 1; GO_APPS_MODE_OFF = 2; }
 // plan-TEAM-config-head-format #1's fold records, which the owner's answer gives with their numbers.
@@ -80,8 +81,12 @@ message ConfigRecord { bytes id = 1; uint64 n = 2; int64 time_ms = 3; uint32 kin
 message ConfigFold { uint64 after = 1; uint64 folded_through = 2; repeated ConfigRecord records = 3; }
 // §7.7's names file: the resolution names it a deterministically encoded protobuf and gives no fields, so these
 // are TEAM-M2-08's reading, open until §7.9's records freeze.
-message ConfigNameTable { repeated ConfigName names = 1; }
+message ConfigNameTable { repeated ConfigName names = 1; repeated ConfigAuthKeyName auth_keys = 2; repeated ConfigRepoName repos = 3; }
 message ConfigName { bytes sidecar_id = 1; string name = 2; }
+// QD-1763's names, which §7.5 keeps under each auth key's id in the encrypted config and gives no fields.
+message ConfigAuthKeyName { bytes auth_key_id = 1; string name = 2; }
+// The repos' display names (§11.12), kept beside them and given no fields there.
+message ConfigRepoName { bytes repo_id = 1; string name = 2; }
 // plan-TEAM-config-head-format #1's tags, groups, rules, labels and resolve files, which the answers name as
 // deterministically encoded protobufs: the tables plan-ACL-atom-and-rule-ids #1 and #3 and
 // plan-ACL-selector-resolution describe, ACL-M2-04's reading of their fields, open until §7.9's records freeze.
@@ -175,6 +180,8 @@ message ForwardingHandOff {
   Pending pending = 1; bytes key_set_id = 2; bytes forward_client_id = 3; string forward_client_jwt = 4;
   int64 strict_exp_ms = 5; bytes config_repo_id = 6; bytes config_group_id = 7; bytes signed_delegation = 8;
   AuthPin delegation_at = 9;
+  // §12.9's zones for the component's own names (owner decisions 85, 197)
+  repeated string name_zones = 10;
 }
 
 // sidecar/protocol/bridge/bridge.proto
@@ -192,6 +199,8 @@ message BridgeRules {
   // QD-2105. Only a matching private SSH consumer reads these optional witnesses.
   repeated BridgeRuleEntry harness_targets = 13;
   repeated BridgeRuleSubject harness_callers = 14;
+  // §17.4: a paired Community device's unclaimed address, where device SSH alone is answered.
+  fixed32 paired_ssh_address = 15;
 }
 message BridgeRuleComputeExit { string exit = 1; repeated BridgeRuleLink links = 2; }
 message BridgeRuleEntry {
@@ -405,6 +414,8 @@ enum EvsReadObjectKind {
   EVS_READ_OBJECT_MAP_PART = 3; EVS_READ_OBJECT_LOG_PAGE = 4; EVS_READ_OBJECT_BATCH_RECORD = 5;
   // QD-725 (question evsb-m2-19-reseed-route-body): the ref's Signed EvsReseed, served with the head.
   EVS_READ_OBJECT_RESEED = 6;
+  // 11.13.1's older row: the repo's EvsImported from reseed-import/<repo>/_.
+  EVS_READ_OBJECT_IMPORTED = 7;
 }
 // 11.8's repo/, place and slot/ rows, by plan-EVS1-format-bytes#9 and plan-EVSB-repo-network, with 11.12's
 // Migration's migration_id and destination mode (owner decision 816; storage-plan-wire-numbers, QD-1580), and
@@ -489,17 +500,23 @@ message EvsReseedRequest {
   // QD-836 (question evs-reseed-parts-request-bound): a push in parts goes one part a call, then a seal naming the
   // parts' places.
   uint32 part_number = 6; repeated EvsPlace part_places = 7;
+  // EVS2-M10-22: what a DROP took of an earlier push is proven by the DROP itself.
+  repeated EvsReseedDrop drops = 8;
 }
+message EvsReseedDrop { bytes statement = 1; bytes body = 2; }
 // 11.12's Migration's take, list, cut and store rows (owner decision 816), the storage plan's bodies
 // (storage-plan-wire-numbers, QD-1580): take is the re-seed body with the merge's Signed EvsMoved after it, the list
 // pages logical keys hashed as served (QD-1558), and the cut is the row's {migration_id, to} with the destination's mode
 // a move to moved names (storage-wire-readings, QD-1714).
 message EvsMigrateRequest {
   bytes statement = 1; bytes payload = 2; repeated bytes parts = 3; bytes slot_id = 4; bytes slot = 5;
-  uint32 part_number = 6; repeated EvsPlace part_places = 7; bytes moved = 8;
+  uint32 part_number = 6; repeated EvsPlace part_places = 7; bytes moved = 8; repeated EvsReseedDrop drops = 9;
+  EvsImported imported = 10;
 }
+// 11.13.1's older row: an import's Signed EvsReseed over the whole repo and the refs it covers.
+message EvsImported { bytes statement = 1; bytes refs = 2; }
 message EvsObjectsReply { repeated EvsListedObject objects = 1; string after = 2; }
-message EvsListedObject { string key = 1; uint64 byte_count = 2; bytes sha256 = 3; }
+message EvsListedObject { string key = 1; uint64 byte_count = 2; bytes sha256 = 3; string entry_state = 4; }
 message EvsMoveRequest { bytes migration_id = 1; EvsRepoState to = 2; EvsStoreMode moved_to = 3; }
 message EvsStoreObjectsReply { repeated EvsListedObject objects = 1; string after = 2; }
 message EvsLeaseRequest { bytes ref_id = 1; uint64 base_version = 2; uint32 ms = 3; }
@@ -522,6 +539,8 @@ message EvsRefusalReply {
   EvsDepositHead deposit_head = 9;
   // 11.12's 409 MOVED naming the destination's mode (storage-plan-wire-numbers, QD-1580)
   EvsStoreMode moved_to = 10;
+  // 11.12's 409 REPO_KEYING of a whole move's arrival (e2e-open-1)
+  bool arriving = 11;
 }
 message EvsQuotaRefusal {
   string limit_key = 1; int64 limit = 2; int64 used = 3; uint32 retry_after_ms = 4; bool upgrade = 5;
@@ -533,7 +552,7 @@ message EvsReadRequest {
   bytes ref_id = 1; uint64 pin_version = 2; bool fresh = 3; repeated EvsReadPath paths = 4;
   repeated EvsReadRange ranges = 5; repeated bytes slot_ids = 6; repeated EvsReadMap maps = 7;
   repeated uint64 log_pages = 8; repeated EvsReadPush pushes = 9; repeated EvsReadRef refs = 10;
-  repeated uint64 held_drops = 11;
+  repeated uint64 held_drops = 11; bool imported = 12;
 }
 // DESIGN-DETAILS 9.2.2: a read's commit_version.
 message EvsReadPath { repeated EvsSourcePath token_paths = 1; uint64 version = 2; uint64 commit_version = 3; }
@@ -688,7 +707,7 @@ message ListenersAskerView {
 message ComputeBudgetRaiseRequest { repeated bytes decisions = 1; bytes action = 2; }
 message ComputeBudgetRaiseAnswer {
   bytes approval_id = 1; uint32 use_index = 2; bytes subject_id = 3; uint32 period = 4; uint64 amount = 5;
-  int64 expire_ms = 6; bool device_only = 7;
+  int64 expire_ms = 6; bool device_only = 7; int64 create_ms = 8;
 }
 
 // sidecar/protocol/enclave.proto
@@ -728,8 +747,13 @@ message EnclavePublicKeys {
 }
 message EnclaveEvidenceAnswer {
   bytes evidence = 1; repeated bytes gpu_evidence = 2; EnclavePublicKeys keys = 3; Signed setup_statement = 4;
-  bytes event_log = 5; bytes certificate_table = 6; bytes identity_public_key = 7;
+  bytes event_log = 5; bytes certificate_table = 6; bytes identity_public_key = 7; EnclaveVtpmQuote vtpm_quote = 8;
 }
+message EnclaveVtpmQuote {
+  bytes ak_certificate = 1; repeated bytes ak_chain = 2; bytes attest = 3; bytes signature = 4;
+  repeated EnclaveVtpmPcr pcrs = 5;
+}
+message EnclaveVtpmPcr { uint32 index = 1; bytes value = 2; }
 message EnclaveProvisionBundle {
   string auth_key = 1; bytes genesis_sha256 = 2; AuthPin head = 3; bytes enclave_settings = 4; bytes harness_config = 5;
   bytes sidecar_id = 6;
@@ -738,10 +762,15 @@ message EnclaveSetupStatement {
   bytes enclave_id = 1; uint64 incarnation = 2; bytes bootstrap_sha256 = 3; bytes payload_root_sha256 = 4;
   bytes keys_sha256 = 5; bytes evidence_sha256 = 6; bytes ssh_keys_sha256 = 7;
 }
-message EnclaveEvidenceRequest { bytes nonce = 1; }
+message EnclaveEvidenceRequest { bytes nonce = 1; bool offline_input = 2; }
+// An agents' incarnation's word on the untrusted input it took while its egress was none (§11.8, QD-1991).
+enum EnclaveOfflineInput {
+  ENCLAVE_OFFLINE_INPUT_UNSPECIFIED = 0; ENCLAVE_OFFLINE_INPUT_NONE = 1; ENCLAVE_OFFLINE_INPUT_TAKEN = 2;
+}
 message EnclaveEvidenceResult {
   EnclaveEvidenceAnswer answer = 1; bytes bootstrap = 2; bool mail_receiver_up = 3; bool search_up = 4;
-  bool harness_serving = 5; bool cards_taken_over = 6; bool input_known = 7; bool took_tainted = 8;
+  bool harness_serving = 5; bool cards_taken_over = 6; EnclaveOfflineInput offline_input = 7;
+  reserved 8; bool mail_receiving = 9;
 }
 // The settings sealed to P that the device that made B sends an admitted incarnation in the person's own cloud over the
 // overlay, ENCLAVE_SETTINGS (0x1408) and ENCLAVE_SETTINGS_RESULT (0x1409), storage-plan-cloud-settings-rpc's answer
@@ -771,6 +800,12 @@ message EnclaveReadyReport {
   bool cards_taken_over = 4;
   bool mail_receiver_up = 5;
   bool search_up = 6;
+}
+// §6.3's enclave section, the catalog's machines (§11.3), a design addition of §6.3's "The enclave section"
+message EnclaveCatalogSection { repeated EnclaveCatalogShape shapes = 1; }
+message EnclaveCatalogShape {
+  string provider = 1; string shape_id = 2; string cpu = 3; string label = 4; int64 hour_nano_usd = 5;
+  string region_claim = 6;
 }
 
 // sidecar/protocol/infer.proto
@@ -851,6 +886,8 @@ message InferSettleAnswer {
   int64 charge_nano_usd = 5; int64 covered_nano_usd = 6; int64 retry_after_ms = 7;
   // overrun-second-pass-usage, §44.4. URnetwork covers nothing.
   int64 overrun_nano_usd = 8;
+  // the budget the usage event names, §44.4 and QD-1979
+  string binding_budget = 9;
 }
 // DESIGN-COMPUTE.md §6.7's charge_mismatch on POST compute/v1/infer/dispute: compute-8's fields, the request id with
 // the device's and the provider's usage numbers, and the provider and the charge they name, which the design writes
@@ -873,12 +910,17 @@ message InferDisputeAnswer { bool recorded = 1; }
 // (teep-m12b-broker-relay-prepare-invoke-wire).
 message InferPrepareRequest {
   uint64 catalog_version = 1; string model = 2; bytes request_id = 3; bytes agent_id = 4; uint64 policy_version = 5;
+  InferNonceAuthority nonce_authority = 6;
 }
 enum InferNonceAuthority {
   INFER_NONCE_AUTHORITY_UNSPECIFIED = 0; INFER_NONCE_AUTHORITY_DEVICE = 1; INFER_NONCE_AUTHORITY_BEACON = 2;
 }
 message InferPrepareAnswer {
   repeated InferPreparedInstance instances = 1; uint64 nonce_lifetime_ms = 2; InferNonceAuthority nonce_authority = 3;
+  repeated InferBeaconEvidence beacon_evidence = 4;
+}
+message InferBeaconEvidence {
+  string instance_id = 1; uint64 round = 2; bytes round_signature = 3; bytes document = 4;
 }
 message InferPreparedInstance {
   string instance_id = 1; bytes e2e_public_key = 2; repeated string nonces = 3; uint32 load_hint_milli = 4;
@@ -1040,7 +1082,14 @@ enum VaultTotpAlgorithm {
 }
 message VaultUsedAt { string registrable_domain = 1; uint64 first = 2; uint64 last = 3; }
 // §15.7's forward and ra/ rows.
-message MailForward { string address = 1; repeated string burners = 2; uint64 verified_time_ms = 3; }
+message MailForward {
+  string address = 1; repeated string burners = 2; uint64 verified_time_ms = 3; repeated string addresses = 4;
+  uint32 day = 5; uint32 day_count = 6; uint32 day_left_count = 7; repeated bytes recent = 8; MailForwardPause pause = 9;
+  uint64 pause_time_ms = 10;
+}
+enum MailForwardPause {
+  MAIL_FORWARD_PAUSE_UNSPECIFIED = 0; MAIL_FORWARD_PAUSE_REFUSED = 1; MAIL_FORWARD_PAUSE_STOPPED = 2;
+}
 message MailReverseAlias { string original_sender = 1; string burner_address = 2; }
 // The reverse aliases' key in vault/ and rcpt/'s record, which the answers to mail-m9-04-reverse-alias-key (QD-1095)
 // and mail-m9-01-recipient-approval-bytes (QD-1094) give with their numbers.
@@ -1051,6 +1100,7 @@ message MailRecipientApproval { string alias = 1; string recipient = 2; bytes de
 message SmtpOutboxEntry {
   bytes effect_key = 1; bytes message_sha256 = 2; string sender = 3; repeated string recipients = 4;
   uint32 flags = 5; repeated string tl4_domains = 6; uint64 create_time_ms = 7; uint64 approval_not_after = 8;
+  uint64 send_before_ms = 9;
 }
 // §14.5's modes, numbered as SmtpProof.mode, and its outcomes, in the order written; §15.7's or/ row, one file a send.
 enum MailSendMode { MAIL_SEND_MODE_UNSPECIFIED = 0; MAIL_SEND_BDAT = 1; MAIL_SEND_DATA = 2; }
@@ -1062,7 +1112,7 @@ enum MailOutcomeKind {
 message MailOutcome {
   string domain = 1; MailSendMode mode = 2; uint64 byte_count = 3; uint64 cap_byte_count = 4;
   MailOutcomeKind outcome = 5; uint32 reply_code = 6; uint32 retry_after_ms = 7; uint64 update_time_ms = 8;
-  uint32 tls_level = 9;
+  uint32 tls_level = 9; string limit_key = 10; uint64 limit = 11; uint64 used = 12; bool upgrade = 13;
 }
 // The record's send_id is QD-1122's (question mail-m9-06-send-result-owner): the send its o/ entry's Message-ID names.
 message MailOutcomeRecord { repeated MailOutcome outcomes = 1; bytes send_id = 2; repeated MailRecipientProgress recipient_progress = 3; }
@@ -1080,8 +1130,10 @@ message MailProverRecord {
 // §15.7's s/model row and plan-MAIL-format-bytes#5's two fields, counts MAIL-M7-12's.
 message MailSpamModel { uint32 version = 1; repeated uint32 counts = 2; }
 // QD-1727's s/inboxes file in the member's sealed mailbox. Its four fields are numbered in their documented order.
-message MailInboxPreferences { repeated MailInboxPreferenceEntry entries = 1; }
+message MailInboxPreferences { repeated MailInboxPreferenceEntry entries = 1; MailReportPreferences reports = 2; }
 message MailInboxPreferenceEntry { string address = 1; string display_name = 2; bool exclude_from_all = 3; bool mute_notifications = 4; }
+// The member's spam report switches and the notice read (§15.9's Mail tools item 3, QD-1768).
+message MailReportPreferences { bool network_off = 1; bool provider_on = 2; uint64 notice_time_ms = 3; }
 
 // sidecar/protocol/record.proto
 // record-m2-01-canonical-action-detail's answer (QD-740): what CanonicalAction.sealed_detail opens to, a dial or
@@ -1216,15 +1268,20 @@ var testFenceAdditions = []struct {
 	{message: "RecoveryBindingRow", field: testFenceField{name: "time_ms", number: 6, typeName: "int64"}, question: "owner decision 1381"},
 	{message: "RecoveryBindingRow", field: testFenceField{name: "contested_at", number: 7, typeName: "uint64"}, question: "owner decision 1381"},
 	// Go apps on the network, and a Go app's own Delegation (DESIGN-COMPUTE.md §58.6)
-	{message: "ServiceSettings", field: testFenceField{name: "go_apps", number: 13, typeName: "GoAppsMode"}, question: "CO-201"},
+	{message: "ServiceSettings", field: testFenceField{name: "go_apps", number: 14, typeName: "GoAppsMode"}, question: "CO-201"},
 	{message: "ProjectionSettings", field: testFenceField{name: "go_apps", number: 4, typeName: "uint32"}, question: "CO-201"},
 	{message: "Delegation", field: testFenceField{name: "go_app", number: 8, typeName: "bytes"}, question: "CO-200"},
 	{message: "DelegationRow", field: testFenceField{name: "go_app", number: 17, typeName: "bytes"}, question: "CO-200"},
 	// the privacy tiers that a network's members may use (DESIGN-COMPUTE.md §59.5)
-	{message: "AclComputeRows", field: testFenceField{name: "tiers", number: 11, typeName: "string", repeated: true}, question: "DESIGN-COMPUTE.md §59.5"},
+	{message: "AclComputeRows", field: testFenceField{name: "tiers", number: 12, typeName: "string", repeated: true}, question: "DESIGN-COMPUTE.md §59.5"},
 	// sharing with another network: the block its targets were chosen in, and who asked for it
 	{message: "BridgeShareGrant", field: testFenceField{name: "block", number: 10, typeName: "BridgeIpv4Prefix"}, question: "§17.9; decision 1434"},
-	{message: "AclRule", field: testFenceField{name: "maker_sidecar_id", number: 15, typeName: "bytes"}, question: "§17.9; decision 1434"},
+	{message: "AclRule", field: testFenceField{name: "maker_sidecar_id", number: 19, typeName: "bytes"}, question: "§17.9; decision 1434"},
+	// what a template's last run came to, which its runner writes with the run's end
+	{message: "ProgramScheduleBody", field: testFenceField{name: "last_result_json", number: 17, typeName: "bytes"}, question: "DESIGN-COMPUTE.md §41.8 (TMPL-3, TMPL-4)"},
+	// a review's rating and a fix check's answer, which the card shows the person (DESIGN-MCP.md §51.24)
+	{message: "SupportFields", field: testFenceField{name: "rating", number: 10, typeName: "uint32"}, question: "Q-AG-24 (CO-164)"},
+	{message: "SupportFields", field: testFenceField{name: "worked", number: 11, typeName: "uint32"}, question: "Q-AG-24 (CO-164)"},
 }
 
 // Numbers an owner's answer reserves in a message the design fences, ahead of design-records' fold, each with the

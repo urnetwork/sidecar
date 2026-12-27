@@ -57,11 +57,13 @@ func evsTestMapperRotate(t *testing.T, writer *evsTestWriter) {
 
 // An index of a ref's root and count files in it, each name nameByteCount long and drawn from its number, made as Walk
 // visits it and never held, so a test maps tens of thousands of paths without as many pushes: exact at head, with
-// nothing created after it.
+// nothing created after it but created.
 type evsTestMapIndex struct {
 	head          *EvsNameIndexHead
 	count         int
 	nameByteCount int
+	// what CreatedAfter answers
+	created []*EvsIndexedPath
 }
 
 // An index of count files exact at the writer's ref's verified head.
@@ -97,7 +99,7 @@ func (self *evsTestMapIndex) Walk(ctx context.Context, visit func(path *EvsIndex
 }
 
 func (self *evsTestMapIndex) CreatedAfter(ctx context.Context, version uint64) ([]*EvsIndexedPath, error) {
-	return nil, nil
+	return self.created, nil
 }
 
 // Interrupts the mapper immediately after a key lookup, while the rest of the writer fixture stays live.
@@ -393,6 +395,56 @@ func TestEvsMapperTailCoversLaterCreations(t *testing.T) {
 	tokenPath, _ := ParseEvsChangedTokenPath(move.GetNewTokenPath())
 	if !tokenPath.Equal(writer.world.tokensAt("late", 2)) || len(move.GetSources()) != 1 || move.GetSources()[0].GetEpoch() != 1 {
 		t.Errorf("the tail move %v", move)
+	}
+}
+
+// §11.6's tail row: a creation costs the mapper a longer tail, never a fresh map. A tail past one part's 1 MiB, some
+// thousand creations during one map's upload, goes in parts under one seal and lands the epoch: posted as one part it
+// carried no payload, was refused at every try, and the epoch waited until the map was past its age. In git mode the
+// seal's lease is taken. The moves ascend by new token path, one a creation.
+func TestEvsMapperSendsATailPastOnePartInParts(t *testing.T) {
+	for _, mode := range []protocol.EvsRefMode{protocol.EvsRefMode_EVS_REF_FILE, protocol.EvsRefMode_EVS_REF_GIT} {
+		writer := newEvsTestMapperWriter(t)
+		writer.world.mode = mode
+		index := newEvsTestMapIndex(t, writer, 3, 16)
+		const createdCount = 6
+		for i := range createdCount {
+			// few long names in place of some thousand short ones
+			name := append(fmt.Appendf(nil, "created %d ", i), bytes.Repeat([]byte("n"), 300*1024)...)
+			index.created = append(index.created, &EvsIndexedPath{Names: [][]byte{name}, Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE})
+		}
+		unregister := writer.test.client.RegisterNameIndex(writer.world.repoId, writer.world.refId, index)
+		defer unregister()
+		if err := writer.repo.TickMapper(context.Background(), writer.world.refId); err != nil {
+			t.Fatalf("%s: the tick: %v", mode, err)
+		}
+		commit := writer.world.commits[len(writer.world.commits)-1]
+		partCount := int(commit.parsed.Push.GetPartCount())
+		if writer.world.currentEpoch != 2 || partCount < 2 || len(writer.server.postedParts) != partCount {
+			t.Fatalf("%s: epoch %d, %d parts posted of %d", mode, writer.world.currentEpoch, len(writer.server.postedParts), partCount)
+		}
+		if leased := 0 < writer.server.leases; leased != (mode == protocol.EvsRefMode_EVS_REF_GIT) {
+			t.Errorf("%s: the seal lease taken %t", mode, leased)
+		}
+		checked, _, err := EvsCheckSeal(commit.parsed, commit.built.Parts, nil)
+		if err != nil || len(checked.TailMoves) != createdCount {
+			t.Fatalf("%s: the committed tail: %v", mode, err)
+		}
+		previous := EvsTokenPath{}
+		for i, item := range checked.TailMoves {
+			move := &protocol.EvsPathMove{}
+			if err := proto.Unmarshal(item, move); err != nil {
+				t.Fatal(err)
+			}
+			tokenPath, err := ParseEvsChangedTokenPath(move.GetNewTokenPath())
+			if err != nil || (0 < i && 0 <= previous.Compare(tokenPath)) {
+				t.Errorf("%s: move %d is not past the one before it: %v", mode, i, err)
+			}
+			previous = tokenPath
+		}
+		if left, err := blobStoreOf(writer.test.client.args.Store).List(blobDirectory); err != nil || len(left) != 0 {
+			t.Errorf("%s: %d spilled files left once it landed: %v", mode, len(left), err)
+		}
 	}
 }
 

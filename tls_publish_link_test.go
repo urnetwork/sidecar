@@ -30,9 +30,13 @@ type tlsPublishLinkTestEndpoint struct {
 	err     error
 }
 
-func (self *tlsPublishLinkTestEndpoint) makeLink(address string, longest time.Duration) (string, error) {
+func (self *tlsPublishLinkTestEndpoint) makeLink(address string, longest time.Duration, before string) (string, error) {
 	if self.err != nil {
 		return "", self.err
+	}
+	if before != "" {
+		self.address, self.longest = address, longest
+		return before, nil
 	}
 	self.address, self.longest, self.made = address, longest, self.made+1
 	return fmt.Sprintf("%s/secret-%d", address, self.made), nil
@@ -85,7 +89,7 @@ func TestTlsPublishLinkIsOneAtATime(t *testing.T) {
 	address := "https://" + tlsFrontTestServerName
 	newLink := func() string {
 		t.Helper()
-		link, err := endpoint.makeLink(address, time.Hour)
+		link, err := endpoint.makeLink(address, time.Hour, "")
 		client.CloseIdleConnections()
 		if err != nil || !strings.HasPrefix(link, address+tlsLinkPath+"?t=") || len(link) != len(address+tlsLinkPath+"?t=")+43 {
 			t.Fatalf("%q, %v", link, err)
@@ -154,7 +158,7 @@ func TestTlsPublishLinkRefusesAnythingElse(t *testing.T) {
 	address := "https://" + tlsFrontTestServerName
 	none := TlsLinkUrl(tlsFrontTestServerName, bytes.Repeat([]byte{0}, tlsLinkSecretByteCount))
 	tlsPublishLinkTestRefused(t, client, "before any link", none)
-	link, err := endpoint.makeLink(address, time.Hour)
+	link, err := endpoint.makeLink(address, time.Hour, "")
 	client.CloseIdleConnections()
 	if err != nil {
 		t.Fatal(err)
@@ -209,6 +213,65 @@ func TestTlsPublishLinkRefusesAnythingElse(t *testing.T) {
 	}
 }
 
+// The guest link of a publish opens its endpoint (§13.10), under the 32-byte id of a grant an approval activated as
+// under a policy rule's 16: it names the rule that ends last and ends with it, or longest from now where none ends, and
+// carries the port where that is not 443. Under any other audience, and once the grant ended, there is none to make.
+func TestTlsGuestLinkOpensThePublishItWasMadeFor(t *testing.T) {
+	fixture, endpoint, _, grant := newTlsPublishLinkFixture(t)
+	policy := fixture.policy
+	now := fixture.clock.Now()
+	longest := 7 * 24 * time.Hour
+	address := "https://" + tlsFrontTestServerName
+	client := fixture.httpClient(tlsAlpnHttp11)
+	activated := sha256.Sum256([]byte("a grant an approval activated"))
+	for _, c := range []struct {
+		grantId []byte
+		expires time.Time
+		want    time.Time
+	}{
+		{grantId: NewId().Bytes(), expires: now.Add(48 * time.Hour), want: now.Add(48 * time.Hour)},
+		{grantId: activated[:], expires: now.Add(48 * time.Hour), want: now.Add(48 * time.Hour)},
+		{grantId: activated[:], want: now.Add(longest)},
+	} {
+		func() {
+			policy.stateLock.Lock()
+			defer policy.stateLock.Unlock()
+			grant.GrantIds, grant.Expires = [][]byte{c.grantId}, c.expires
+		}()
+		link, err := endpoint.makeLink(address, longest, "")
+		client.CloseIdleConnections()
+		if err != nil {
+			t.Fatalf("a grant id of %d bytes: %v", len(c.grantId), err)
+		}
+		if made := fixture.front.currentLink(); made.host != tlsFrontTestServerName || !made.until.Equal(c.want) || !bytes.Equal(made.grantId, c.grantId) {
+			t.Errorf("a grant id of %d bytes: the link is at %q until %s", len(c.grantId), made.host, made.until)
+		}
+		if response := tlsLinkTestOpen(t, client, link); response.StatusCode != http.StatusFound {
+			t.Errorf("a grant id of %d bytes: the front answered its link %d", len(c.grantId), response.StatusCode)
+		}
+	}
+	link, err := endpoint.makeLink(address+":8443", longest, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed, err := url.Parse(link); err != nil || parsed.Host != tlsFrontTestServerName+":8443" {
+		t.Errorf("on 8443 the link is %v, %v", parsed, err)
+	}
+	func() {
+		policy.stateLock.Lock()
+		defer policy.stateLock.Unlock()
+		grant.Expires = now.Add(time.Hour)
+	}()
+	fixture.clock.advance(time.Hour)
+	if link, err := endpoint.makeLink(address, longest, ""); !errors.Is(err, ErrTlsPublishUnavailable) || link != "" {
+		t.Errorf("a grant that ended made %q (%v)", link, err)
+	}
+	policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+	if link, err := endpoint.makeLink(address, longest, ""); !errors.Is(err, ErrTlsPublishUnavailable) || link != "" {
+		t.Errorf("a members publish made %q (%v)", link, err)
+	}
+}
+
 // A link can't be made where the grant in force is no link's. It opens nothing once its grant is another one, and under a
 // grant with no end it has one.
 func TestTlsPublishLinkNeedsItsGrant(t *testing.T) {
@@ -217,7 +280,7 @@ func TestTlsPublishLinkNeedsItsGrant(t *testing.T) {
 	address := "https://" + tlsFrontTestServerName + ":8443"
 	link := func() string {
 		t.Helper()
-		link, err := endpoint.makeLink(address, time.Hour)
+		link, err := endpoint.makeLink(address, time.Hour, "")
 		client.CloseIdleConnections()
 		if err != nil || !strings.HasPrefix(link, address+"/") {
 			t.Fatalf("%q, %v", link, err)
@@ -239,7 +302,7 @@ func TestTlsPublishLinkNeedsItsGrant(t *testing.T) {
 	fixture.clock.advance(time.Hour)
 	tlsPublishLinkTestRefused(t, client, "under a grant with no end", standing)
 	fixture.policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
-	if link, err := endpoint.makeLink(address, time.Hour); link != "" || !errors.Is(err, ErrTlsPublishUnavailable) {
+	if link, err := endpoint.makeLink(address, time.Hour, ""); link != "" || !errors.Is(err, ErrTlsPublishUnavailable) {
 		t.Fatalf("under members: %q, %v", link, err)
 	}
 }
@@ -331,5 +394,33 @@ func TestTlsRefileMakesAndEndsTheLink(t *testing.T) {
 	}
 	if len(publisher.list()) != 1 {
 		t.Error("the publication went")
+	}
+}
+
+// After a start the link that was given away opens the name again, and nothing else is taken for one.
+func TestTlsPublishLinkOpensAgainAfterAStart(t *testing.T) {
+	fixture, endpoint, _, _ := newTlsPublishLinkFixture(t)
+	client := fixture.httpClient(tlsAlpnHttp11)
+	address := "https://" + tlsFrontTestServerName
+	link, err := endpoint.makeLink(address, time.Hour, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the front of a start knows no link
+	endpoint.endLink()
+	client.CloseIdleConnections()
+	tlsPublishLinkTestRefused(t, client, "before it is made again", link)
+	for _, before := range []string{"https://" + tlsFrontTestServerName, link + "A", link[:len(link)-1], address + tlsLinkPath + "?t="} {
+		if made, err := endpoint.makeLink(address, time.Hour, before); made != "" || !errors.Is(err, ErrTlsLinkToken) || strings.Contains(err.Error(), before) {
+			t.Errorf("a link of another form: %q, %v", made, err)
+		}
+	}
+	again, err := endpoint.makeLink(address, time.Hour, link)
+	client.CloseIdleConnections()
+	if err != nil || again != link {
+		t.Fatalf("the link changed: %v", err)
+	}
+	if response := tlsLinkTestOpen(t, client, link); response.StatusCode != http.StatusFound {
+		t.Fatalf("the link after a start: %d", response.StatusCode)
 	}
 }

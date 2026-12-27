@@ -23,9 +23,12 @@
 // The file is a format, so its parse is strict: one JSON value in at most the settings' ManifestMaxByteCount, no
 // member twice and none unknown, this version, and every entry whole: a hash on every file, an index pin on every
 // model file and none on an engine file, an https URL, a known platform on every engine and no platform or model
-// twice. macOS on Intel and Windows on arm64 have no engine build
-// and get remote models only (§6.5), so an entry for either is refused, as is any other platform the design names
-// none for. A refusal names the first fault it met and never the document's bytes.
+// twice. A platform the design names no engine for is refused. A refusal names the first fault it met and never the
+// document's bytes.
+//
+// LiteRT-LM's release holds the C library of macOS on Intel only in the framework for Swift, CLiteRTLM_mac.xcframework,
+// whose one file serves both kinds of Mac. So darwin/amd64 pins that file, the one both Mac apps carry, under the
+// publisher's name; every other desktop pins its own library in the C API's zip.
 //
 // A parsed manifest is read only, so safe for concurrent use.
 
@@ -39,8 +42,10 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 )
 
@@ -73,14 +78,18 @@ const inferManifestVersion = 1
 
 // The platforms a manifest may name, as GOOS/GOARCH: the desktops whose ur runs the ur-engine helper, whose engine
 // entries list its files (§6.5), and the phones, whose apps bundle the engine, whose entries pin its version alone.
-// The macOS app reads darwin/arm64's version and bundles its own copy.
+// The macOS apps read their own platform's version and bundle their own copy. Any other platform gets remote models only.
 var (
-	inferDesktopPlatforms = []string{"darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64"}
+	inferDesktopPlatforms = []string{"darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64", "windows/arm64"}
 	// android/amd64 is a Chromebook or an emulator
 	inferPhonePlatforms = []string{"ios/arm64", "android/arm64", "android/amd64"}
-	// No engine is built for these, and they get remote models only (§6.5).
-	inferUnbuiltPlatforms = []string{"darwin/amd64", "windows/arm64"}
 )
+
+// The page Worker's platform, for which no manifest pins an engine.
+const inferBrowserPlatform = "js/wasm"
+
+// What the picker says of a local model in ur.io's page (§40.16).
+const inferBrowserUnavailable = "Runs on your computers, not in a browser tab"
 
 // What runs a local model, as the manifest and a device's capabilities name it.
 type InferAccelerator string
@@ -108,7 +117,9 @@ var inferModalities = []InferModality{InferModalityText, InferModalityImage}
 var inferManifestFileNamePattern = &lazyRegexp{expression: `^[A-Za-z0-9][A-Za-z0-9._-]*$`}
 
 // A SHA-256, in lowercase hex.
-var inferManifestSha256Pattern = &lazyRegexp{expression: `^[0-9a-f]{64}$`}
+var inferManifestSha256Pattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{64}$`)
+})
 
 // A pinned engine version: LiteRT-LM's, such as v0.19.1.
 var inferManifestEngineVersionPattern = &lazyRegexp{expression: `^v?[0-9]+(\.[0-9]+){1,3}([-+][0-9A-Za-z.]+)?$`}
@@ -156,6 +167,9 @@ type InferManifestEngine struct {
 	// LiteRT-LM's version, pinned for this platform alone, so a release that breaks one platform keeps the last good
 	// one there (Q-INFER-2).
 	Version string `json:"version"`
+	// Whether the library ends its process on an x86-64 processor without AVX, as LiteRT-LM's for Linux does; a model
+	// is not offered on one.
+	NeedsAvx bool `json:"needs_avx,omitempty"`
 	// The engine's C library, which the helper loads with purego; at least one on a desktop, none on a phone.
 	Libraries []*InferManifestFile `json:"libraries"`
 	// The closed GPU plugins, if any.
@@ -257,6 +271,11 @@ type InferManifestModel struct {
 	License string `json:"license"`
 	// The least memory a device needs to run it, in bytes, as the device is sold (InferSettings.DeviceMemoryHeldFraction).
 	MinMemoryByteCount int64 `json:"min_memory_byte_count"`
+	// How much of its weights the engine reads for each token it writes, in bytes: the length of the file's
+	// tf_lite_prefill_decode section, without the tables of which a token takes one row and what reads images and sound.
+	// A device that can't read this much memory often enough a second is too slow for the model (infer_engine_speed.go).
+	// Absent asks nothing of a device's speed.
+	DecodeByteCount int64 `json:"decode_byte_count,omitempty"`
 	// What it runs on.
 	Accelerators []InferAccelerator `json:"accelerators"`
 	// Its files, at least one.
@@ -406,13 +425,10 @@ func (self *InferManifest) validate(settings *InferSettings) error {
 
 // Nil when platform is one an entry may name, else why not.
 func inferManifestPlatformFault(platform string) string {
-	switch {
-	case slices.Contains(inferDesktopPlatforms, platform) || slices.Contains(inferPhonePlatforms, platform):
+	if slices.Contains(inferDesktopPlatforms, platform) || slices.Contains(inferPhonePlatforms, platform) {
 		return ""
-	case slices.Contains(inferUnbuiltPlatforms, platform):
-		return "a platform with no engine build (" + platform + "), which gets remote models only"
 	}
-	return "an unknown platform"
+	return "a platform with no engine build"
 }
 
 // Nil when the engine entry is whole.
@@ -458,7 +474,7 @@ func (self *InferManifestFile) fault(settings *InferSettings) string {
 	if self.ByteCount <= 0 || settings.ManifestFileMaxByteCount < self.ByteCount {
 		return fmt.Sprintf("the file %s with a size outside 1 to %d bytes", self.Name, settings.ManifestFileMaxByteCount)
 	}
-	if !inferManifestSha256Pattern.MatchString(self.Sha256) {
+	if !inferManifestSha256Pattern().MatchString(self.Sha256) {
 		return "the file " + self.Name + " with no SHA-256"
 	}
 	if self.Deflated != nil {
@@ -522,6 +538,9 @@ func (self *InferManifestModel) validate(settings *InferSettings) error {
 	if self.MinMemoryByteCount <= 0 {
 		return fault("no minimum memory")
 	}
+	if self.DecodeByteCount < 0 || settings.ManifestFileMaxByteCount < self.DecodeByteCount {
+		return fault("weights read for a token outside 0 to %d bytes", settings.ManifestFileMaxByteCount)
+	}
 	if len(self.Accelerators) == 0 {
 		return fault("no accelerator")
 	}
@@ -541,7 +560,7 @@ func (self *InferManifestModel) validate(settings *InferSettings) error {
 		if fileFault := file.fault(settings); fileFault != "" {
 			return fault("%s", fileFault)
 		}
-		if !inferManifestSha256Pattern.MatchString(file.IndexSha256) {
+		if !inferManifestSha256Pattern().MatchString(file.IndexSha256) {
 			return fault("the file %s with no index pin", file.Name)
 		}
 		if file.Deflated != nil {

@@ -93,7 +93,7 @@ func (self *SearchSigner) Reports(ctx context.Context) (*protocol.SearchSignerRe
 			if answered.applied {
 				self.answers.Add(1, searchSignerAnswerWordLost)
 				if answered.outcome == searchSignerOutcomeOutOfBand {
-					self.alarm(SearchSignerAlarmReport, "an out-of-band settlement's ticket was lost: no sanctions record can name its network")
+					self.alarm(SearchSignerAlarmOutOfBandUnknown, "an out-of-band settlement's ticket was lost: no sanctions record can name its network")
 				}
 			}
 			continue
@@ -171,7 +171,7 @@ func (self *SearchSigner) Answer(ctx context.Context, answers *protocol.SearchSi
 			if record != nil {
 				if err := self.tickets.drop(ctx, nonce, record); err != nil {
 					// the map lapses at its ttl; the row's answer stands
-					self.alarm(SearchSignerAlarmStore, "an answered authorization's ticket was not dropped")
+					self.alarm(SearchSignerAlarmTicket, "an answered authorization's ticket was not dropped")
 				}
 			}
 		}

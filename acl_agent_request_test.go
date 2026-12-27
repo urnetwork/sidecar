@@ -237,8 +237,7 @@ func TestAgentRequestSaysWhatItGives(t *testing.T) {
 	}
 }
 
-// A network with a device of a member that others may ask for, its agent_requests feature on or off. Only a test
-// implements the feature.
+// A network with a device of a member that others may ask for, its agent_requests feature on or off.
 func newTestAgentRequestNet(t *testing.T, on bool) *testEnclaveNet {
 	t.Helper()
 	testAgentRequestsImplemented(t)
@@ -369,10 +368,32 @@ func TestAgentRequestIsNeverForAWholeDevice(t *testing.T) {
 	testHarnessActivated(t, net, host.sidecarId, at)
 }
 
-// This release names the feature and does not implement it, so no network can turn it on.
-func TestAgentRequestFeatureIsNotImplemented(t *testing.T) {
-	if AuthFeaturesImplemented()&AuthFeatureAgentRequests != 0 {
-		t.Error("this build implements agent_requests, which its release must decide")
+// A new Team's people may ask each other for a session from its start, and only that session's person answers. Without the
+// feature the start's document has no such rule.
+func TestAgentRequestsAreATeamsFromItsStart(t *testing.T) {
+	if AuthFeaturesImplemented()&AuthFeatureAgentRequests == 0 {
+		t.Fatal("this build doesn't implement agent_requests")
+	}
+	asks := func(features AuthFeature) []*protocol.AclRequestRule {
+		t.Helper()
+		team := newAclTeamWorld(t, string(AclTeamStartDocumentFor(features)))
+		input := team.world.input()
+		input.AuthFeatures = features
+		rows, err := CompileAcl(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.DeleteFunc(rows.GetRequests(), func(rule *protocol.AclRequestRule) bool {
+			return !slices.Equal(rule.GetActions(), []uint32{uint32(protocol.AclAction_ACL_ACTION_SSH)})
+		})
+	}
+	if rules := asks(AuthFeaturesImplemented() &^ AuthFeatureAgentRequests); len(rules) != 0 {
+		t.Errorf("a team without the feature may ask for sessions: %v", rules)
+	}
+	rules := asks(AuthFeaturesImplemented())
+	owner := AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_DST_OWNER)
+	if len(rules) != 1 || len(rules[0].GetApproverAtoms()) != 1 || !bytes.Equal(rules[0].GetApproverAtoms()[0], owner.Bytes()) {
+		t.Fatalf("a new team's rule for sessions: %v", rules)
 	}
 }
 
@@ -531,5 +552,43 @@ func TestAgentRequestKeepsItsTermsAtABase(t *testing.T) {
 	}
 	if aclSortRule(again.rule); !proto.Equal(again.rule, rule) {
 		t.Errorf("applied again: %v, not %v", again.rule, rule)
+	}
+}
+
+// A device that files grants settles its forwards and its person's requests to manage another member's agents, all of
+// them or one, until it closes, and an action that is no such request proves nothing of one.
+func TestAclGrantFilerSettlesTheRequestedKinds(t *testing.T) {
+	world := newAclGrantFileWorld(t)
+	sidecar := newTestSidecar(t)
+	filer := NewAclGrantFiler(sidecar, world.engine)
+	remove := filer.registerRequested()
+	for _, kind := range []SidecarActionKind{SidecarActionForward, SidecarActionAccessRequest} {
+		if sidecar.records.effectLookups[kind] == nil {
+			t.Fatalf("kind %d is refused before its use", kind)
+		}
+	}
+	lookup := sidecar.records.effectLookups[SidecarActionAccessRequest].lookup
+	if outcome, err := lookup(t.Context(), []byte("no action"), nil); err != nil || outcome.State != ApprovalOutcomeUncertain {
+		t.Fatalf("a foreign action's outcome is %+v, %v", outcome, err)
+	}
+	// a use whose grant the log holds is done, whichever of the requests it was
+	spendCtx := withApprovalSpend(t.Context(), &ApprovalSpend{ApprovalId: world.grant.approvalId, Action: world.grant.actionBytes})
+	effectKey := bytes.Repeat([]byte{0x11}, 32)
+	for _, level := range testAgentLevels {
+		stored, err := NewCanonicalAction(testAgentRequestAction(NewId(), NewId(), NewId(), level))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome, err := lookup(spendCtx, stored.Bytes, effectKey); err != nil || outcome.State != ApprovalOutcomeDone ||
+			!bytes.Equal(outcome.EffectRef, world.activate.GetGrantId()) {
+			t.Fatalf("a request at level %d whose grant stands: %+v, %v", level, outcome, err)
+		}
+		if outcome, err := lookup(t.Context(), stored.Bytes, effectKey); err != nil || outcome.State != ApprovalOutcomeUncertain {
+			t.Fatalf("a request at level %d with no approval: %+v, %v", level, outcome, err)
+		}
+	}
+	remove()
+	if count := len(sidecar.records.effectLookups); count != 0 {
+		t.Fatalf("a closed network still settles %d kinds", count)
 	}
 }

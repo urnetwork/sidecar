@@ -272,6 +272,33 @@ func TestStandingApprovalsGrants(t *testing.T) {
 	}
 }
 
+// A name that stays until the person ends it says no day in the list, and one with an end says its own.
+func TestStandingApprovalsGrantWithNoEnd(t *testing.T) {
+	const host, socket = "blog.example", "tls/443/blog.example"
+	cast := newAclStatementCast()
+	ruleId := cast.fixture.requestRule([]Id{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER)}, []*protocol.AclTarget{{PublicName: host}, {PublicName: socket}},
+		[]protocol.AclAction{protocol.AclAction_ACL_ACTION_PUBLISH, protocol.AclAction_ACL_ACTION_LISTEN}, []Id{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_SELF)}, 0)
+	action := buildTestAction(t, (&aclGrantFileWorld{publishRule: ruleId}).publishAction(cast.laptop, host, socket, "publish", "listen"))
+	grant := newAclTestGrantOf(action.Bytes, cast.laptop).approve(t, cast.member, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, aclTestDecisionNotAfter)
+	cast.activated(t, grant)
+	day := aclTestNow.Add(24 * time.Hour).UnixMilli()
+	for expiresMs, want := range map[int64]int64{AclGrantNoEnd(aclTestNow).UnixMilli(): 0, day: day} {
+		found := false
+		for _, rule := range cast.fixture.rows.Rules {
+			if bytes.Equal(rule.RuleId, grant.activate().GetGrantId()) {
+				rule.Expires, found = expiresMs, true
+			}
+		}
+		if !found {
+			t.Fatal("the grant has no rule")
+		}
+		listed := newTestListedGrant(t, cast.fixture.state(t), grant, cast.phone, cast.fixture.next())
+		if row := listed.row(); row.Kind != StandingApprovalPublish || row.ExpiresMs != want {
+			t.Errorf("%d: %+v", expiresMs, row)
+		}
+	}
+}
+
 // A device that can't revoke a grant says where that is done: the device that holds it, in a network whose admins alone
 // approve such grants.
 func TestStandingApprovalsGrantEndsElsewhere(t *testing.T) {

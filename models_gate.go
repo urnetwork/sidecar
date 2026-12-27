@@ -83,6 +83,10 @@ type ComputeNetworkModels struct {
 	AnonymousEu              bool
 	outsideEuAndUk           bool
 	ownerApprovedAnonymousEu bool
+	// AnonymousEu is on in the current policy and no Owner's device
+	// turned it on, which the refusal says, since saving it again
+	// approves nothing.
+	unapprovedAnonymousEu bool
 	// True only when the signed projection is enforced by a current
 	// compatible broker, or no broker projection applies to the path.
 	ResidencyEnforced bool
@@ -171,6 +175,15 @@ func (self *ComputeModelGate) AllowsTier(tier ModelTier) error {
 	return nil
 }
 
+// AllowsTier for a web search engine of tier. An engine carries no label, so a network's floor above none, which leaves
+// out everything that is Not private, binds it as Not private off does (§47.6, §59.5).
+func (self *ComputeModelGate) AllowsSearch(tier ModelTier) error {
+	if self.floor != ComputeLabelNone && tier == ModelTierNotPrivate {
+		return &ComputeModelRefusedError{Rule: ComputeModelRuleFloor, Reason: "your network lets nothing that is Not private read your work"}
+	}
+	return self.AllowsTier(tier)
+}
+
 // Nil where a model named name, of label, may run here; else a *ComputeModelRefusedError naming the rule, or a name
 // outside §6.3's grammar. name is the canonical name the call runs, which the router resolves an alias to first; the
 // provider is its first part.
@@ -200,9 +213,9 @@ func (self *ComputeModelGate) Allows(name string, label ComputeLabel) error {
 		case computeProvidersRefusal(self.providers, parsed.Provider) != "":
 			return refuse(ComputeModelRuleProvider, computeProvidersRefusal(self.providers, parsed.Provider))
 		case label == ComputeLabelNone && slices.Contains(self.directStopped, parsed.Provider):
-			return refuse(ComputeModelRuleProviderStopped, "your network stopped using "+parsed.Provider)
+			return refuse(ComputeModelRuleProviderStopped, "your network stopped using "+inferProviderWord(parsed.Provider))
 		case label == ComputeLabelNone && slices.Contains(self.directPaused, parsed.Provider):
-			return refuse(ComputeModelRuleProviderPaused, parsed.Provider+" is paused for your network")
+			return refuse(ComputeModelRuleProviderPaused, inferProviderWord(parsed.Provider)+" is paused for your network")
 		}
 	}
 	// what this device can say from the label alone: a model outside protected hardware is Not private whatever its

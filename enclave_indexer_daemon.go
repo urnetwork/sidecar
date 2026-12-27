@@ -24,10 +24,11 @@ type enclaveIndexerHost struct {
 
 	stateLock  sync.Mutex
 	attachment *SidecarEnv
-	mailUp     func() bool
-	searchUp   func() bool
-	stopped    bool
-	workers    sync.WaitGroup
+	// whether it may listen and the mail edge has it, and whether the edge gives it streams now
+	mailUp   func() (up bool, receiving bool)
+	searchUp func() bool
+	stopped  bool
+	workers  sync.WaitGroup
 }
 
 // Derives the role from the boot and this Sidecar's own verified state.
@@ -140,16 +141,23 @@ func (self *Sidecar) StartEnclaveIndexer(ctx context.Context, joined *EnclaveGue
 		sockets.Close()
 		return nil, err
 	}
+	// before the host can listen; a gate that stands already is kept
+	removeGate := self.installGate(&enclaveIndexerListenGate{host: host}, true)
+	if removeGate == nil {
+		removeGate = func() {}
+	}
 	remove, err := self.AddComponent(host)
 	if err != nil {
 		host.Close()
 		removeSockets()
+		removeGate()
 		return nil, err
 	}
 	service := &EnclaveDaemonService{Done: host.ctx.Done(), Close: func() {
 		host.cancel()
 		remove()
 		removeSockets()
+		removeGate()
 	}}
 	return &EnclaveDaemonIndexer{Service: service, Health: host.health}, nil
 }
@@ -190,18 +198,21 @@ func (self *enclaveIndexerHost) Close() {
 }
 
 // Evidence never opens a service or asks a remote API.
-func (self *enclaveIndexerHost) health() (bool, bool) {
+func (self *enclaveIndexerHost) health() EnclaveReadiness {
 	self.stateLock.Lock()
 	env, mail, search := self.attachment, self.mailUp, self.searchUp
 	self.stateLock.Unlock()
 	if env == nil || env.Ctx.Err() != nil || !self.live() {
-		return false, false
+		return EnclaveReadiness{}
 	}
-	mailReady, searchReady := mail != nil && mail(), search != nil && search()
+	health := EnclaveReadiness{SearchUp: search != nil && search()}
+	if mail != nil {
+		health.MailReceiverUp, health.MailReceiving = mail()
+	}
 	if env.Ctx.Err() != nil || !self.live() {
-		return false, false
+		return EnclaveReadiness{}
 	}
-	return mailReady, searchReady
+	return health
 }
 
 // No offline or island fallback when a dependency goes away.

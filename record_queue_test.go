@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The writer's gkm client with a drop key of its repo, so that a deposit there seals.
@@ -75,6 +77,13 @@ type queuedRecordPosts struct {
 	requests [][]byte
 	pushes   []*protocol.EvsPush
 	refuseAt int
+	// what the refusal says, BASE_STALE where it is unset
+	refusal protocol.EvsRefusalCode
+	// the deposit ref's head as the store holds it, whichever device has the store: a deposit on another base is refused
+	// with it. Any base lands where it is unset.
+	head *protocol.EvsDepositHead
+	// what evs says of each push where it is set, unspecified to take it
+	refuse func(push *protocol.EvsPush) protocol.EvsRefusalCode
 }
 
 func captureQueuedRecordPosts(t *testing.T, writer *evsQueueTestWriter) *queuedRecordPosts {
@@ -104,10 +113,26 @@ func captureQueuedRecordPosts(t *testing.T, writer *evsQueueTestWriter) *queuedR
 		version := statement.Push.GetBaseVersion() + 1
 		head := &protocol.EvsDepositHead{Version: version, Chain: evsTestBytes("record queue head", 32)}
 		var reply proto.Message = &protocol.EvsPushReply{Version: version, DepositHead: head}
-		if seen.refuseAt == len(seen.pushes) {
+		stale := seen.head != nil && seen.head.GetVersion() != statement.Push.GetBaseVersion()
+		if stale {
+			head = seen.head
+		} else if seen.head != nil {
+			seen.head = head
+		}
+		if stale || seen.refuseAt == len(seen.pushes) {
 			response.WriteHeader(http.StatusConflict)
-			reply = &protocol.EvsRefusalReply{
+			refusal := &protocol.EvsRefusalReply{
 				PushId: statement.Push.GetPushId(), Code: protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE, DepositHead: head,
+			}
+			if seen.refusal != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
+				refusal.Code, refusal.DepositHead = seen.refusal, nil
+			}
+			reply = refusal
+		}
+		if seen.refuse != nil {
+			if code := seen.refuse(statement.Push); code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
+				response.WriteHeader(http.StatusConflict)
+				reply = &protocol.EvsRefusalReply{PushId: statement.Push.GetPushId(), Code: code, DepositHead: head}
 			}
 		}
 		encoded, err := proto.Marshal(reply)
@@ -227,6 +252,82 @@ func TestRecordQueueKeepsUnansweredDepositAtOriginalGenesis(t *testing.T) {
 	}
 }
 
+// A deposit whose holder was switched off before its answer may stand there too, though the device then finds the holder
+// away: a later refusal of the same request does not make it a second deposit.
+func TestRecordQueueKeepsADepositWhoseHolderLeftBeforeItsAnswer(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	store := testRecordStore(t)
+	record := queuedRecordDepositor(t, writer, store)
+	seen := captureQueuedRecordPosts(t, writer)
+	seen.refuseAt = 2
+	loseFirstAnswer(writer, func() bool { return len(seen.requests) != 0 })
+	note := queueRecordNote(t, record, "one deposit")
+	if err := record.Flush(t.Context()); !errors.Is(err, ErrEvsHolderOffline) || len(seen.requests) != 1 {
+		t.Fatalf("the holder left before its answer: %v, %d posts", err, len(seen.requests))
+	}
+	plan := record.writer.currentPlan(note.LogId)
+	writer.restart(t)
+	record = queuedRecordDepositor(t, writer, store)
+	if err := writer.test.client.DeliverQueue(t.Context()); err == nil || len(seen.requests) != 2 {
+		t.Fatalf("a refusal of the deposit sent again: %v, %d posts", err, len(seen.requests))
+	}
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	entry := writer.requireCommitted(t, plan.Order.QueueId)
+	if *entry.PushId != plan.PushId || len(seen.requests) != 3 || !bytes.Equal(seen.requests[0], seen.requests[2]) {
+		t.Fatalf("the deposit became a second one: %d posts", len(seen.requests))
+	}
+}
+
+// The holder leaves with the answer to the first request for which posted is true.
+func loseFirstAnswer(writer *evsQueueTestWriter, posted func() bool) {
+	transport := writer.holder.next
+	left := false
+	writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		response, err := transport.RoundTrip(request)
+		if err != nil || left || !posted() {
+			return response, err
+		}
+		left = true
+		response.Body.Close()
+		return nil, &EvsHolderOfflineError{HolderId: writer.holder.holderId, Holder: "desk", Err: ErrStorageHolderOffline, Unanswered: true}
+	})
+}
+
+// A holder that comes back only once the lost deposit's time has passed never took it, and never will (I-EVS-3): the record
+// goes under a new push id, and the changes queued behind it go too.
+func TestRecordQueueRebuildsALostDepositWhoseTimeHasPassed(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	store := testRecordStore(t)
+	record := queuedRecordDepositor(t, writer, store)
+	seen := captureQueuedRecordPosts(t, writer)
+	seen.refuseAt, seen.refusal = 2, protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE
+	loseFirstAnswer(writer, func() bool { return len(seen.requests) != 0 })
+	note := queueRecordNote(t, record, "one deposit")
+	if err := record.Flush(t.Context()); !errors.Is(err, ErrEvsHolderOffline) || len(seen.requests) != 1 {
+		t.Fatalf("the holder left before its answer: %v, %d posts", err, len(seen.requests))
+	}
+	plan := record.writer.currentPlan(note.LogId)
+	writer.holder.goAway()
+	later := writer.queue(t, "later.txt", []byte("later"), 2, nil)
+	writer.test.clock.advance(11 * time.Minute)
+	writer.restart(t)
+	writer.holder.comeBack()
+	record = queuedRecordDepositor(t, writer, store)
+	if err := writer.test.client.DeliverQueue(t.Context()); err == nil || len(seen.requests) != 2 || !bytes.Equal(seen.requests[0], seen.requests[1]) {
+		t.Fatalf("the lost deposit sent again: %v, %d posts", err, len(seen.requests))
+	}
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil || len(seen.requests) != 3 {
+		t.Fatalf("the deposit under a new push id: %v, %d posts", err, len(seen.requests))
+	}
+	entry := writer.requireCommitted(t, plan.Order.QueueId)
+	writer.requireCommitted(t, later)
+	if *entry.PushId == plan.PushId || !bytes.Equal(seen.pushes[2].GetPushId(), entry.PushId[:]) || !record.writer.landed(note.LogId, note.Seq) {
+		t.Fatalf("the record landed as %+v, first sent as %s", entry, plan.PushId)
+	}
+}
+
 // A first, definitive refusal spends only the attempt. The replacement cannot include a later capture.
 func TestRecordQueueRebuildKeepsPositionAndBatch(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
@@ -293,6 +394,47 @@ func TestRecordQueueRebuildsAPushOfBodiesAlone(t *testing.T) {
 			got.Order == nil || got.Order.QueueId != plan.Order.QueueId {
 			t.Fatalf("the rebuilt push %+v of %+v", got, plan)
 		}
+	}
+}
+
+// A refused push of held bodies alone is rebuilt under another push id, with no slot still and each body at its
+// header's n, a recount moving none.
+func TestRecordQueueRebuildsBodiesAlone(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	record := queuedRecordDepositor(t, writer, testRecordStore(t))
+	logId := writer.world.repoId
+	queue := writer.test.client.writeQueue()
+	_, order, err := record.writer.boundStreams().(*RecordEvsStreams).newRecordOrder(t.Context())
+	if err != nil || order == nil {
+		t.Fatalf("no holder's order: %v", err)
+	}
+	path, err := RecordBodyPath(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := &recordPushPlan{
+		Version: recordPlanVersion, LogId: logId, PushId: NewEvsPushId(),
+		Order: order, Bodies: []*recordPlanBody{{Seq: 3, Counter: 4, Path: path}},
+	}
+	if err := record.writer.installPlan(plan); err != nil {
+		t.Fatal(err)
+	}
+	queued, err := queue.admitRecord(record.writer, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, recount := range []bool{false, true} {
+		refused := plan.PushId
+		queued.Record.Rebuild, queued.Record.Recount = &refused, recount
+		rebuilt, err := queue.rebuildRecord(t.Context(), record.writer, queued, plan)
+		if err != nil {
+			t.Fatalf("recount %t: %v", recount, err)
+		}
+		if rebuilt.PushId == refused || rebuilt.SlotId != (Id{}) || len(rebuilt.Entries) != 0 ||
+			!slices.EqualFunc(rebuilt.Bodies, plan.Bodies, func(a *recordPlanBody, b *recordPlanBody) bool { return *a == *b }) {
+			t.Fatalf("recount %t rebuilt %+v", recount, rebuilt)
+		}
+		plan = rebuilt
 	}
 }
 
@@ -430,13 +572,6 @@ func TestRecordQueueHoldsItsOriginAndPlanBeforeUpload(t *testing.T) {
 	writer.test.client.args.QueueFirst = nil
 	writer.restart(t)
 	record = queuedRecordDepositor(t, writer, store)
-	holder := writer.holder.holderId
-	writer.holder.holderId = NewId()
-	writer.hold(t)
-	if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueStoreChanged) || len(writer.server.uploads) != 0 {
-		t.Fatalf("another holder started this plan: %v", err)
-	}
-	writer.holder.holderId = holder
 	writer.holder.genesis = [32]byte{2}
 	writer.hold(t)
 	if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueStoreChanged) || len(writer.server.uploads) != 0 {
@@ -448,12 +583,222 @@ func TestRecordQueueHoldsItsOriginAndPlanBeforeUpload(t *testing.T) {
 	if err := writer.test.client.DeliverQueue(t.Context()); !errors.Is(err, ErrEvsQueueContent) || len(seen.requests) != 0 {
 		t.Fatalf("delivery without the writer's plan: %v", err)
 	}
+	// the store moved whole to another device meanwhile, which takes the plan as it stands
+	writer.holder.holderId = NewId()
+	writer.hold(t)
 	queuedRecordDepositor(t, writer, store)
 	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if entry := writer.requireCommitted(t, plan.Order.QueueId); len(seen.requests) != 1 || *entry.PushId != plan.PushId {
 		t.Fatal("re-binding the original writer did not resume its original push")
+	}
+}
+
+// A store that moved whole holds this device's earlier deposits too. The next holder names their head as it refuses a
+// deposit sealed on none, and the deposit lands on that head, with what waited behind it.
+func TestRecordQueueDepositsOnTheNextHoldersHead(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	record := queuedRecordDepositor(t, writer, testRecordStore(t))
+	seen := captureQueuedRecordPosts(t, writer)
+	seen.head = &protocol.EvsDepositHead{}
+	queueRecordNote(t, record, "made at the first holder")
+	if err := record.Flush(t.Context()); err != nil || seen.head.GetVersion() != 1 {
+		t.Fatalf("the first deposit: %v, head %v", err, seen.head)
+	}
+	note := queueRecordNote(t, record, "planned before the move")
+	writer.test.client.args.QueueFirst = func(context.Context) error { return errors.New("pending revocation") }
+	if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueFirst) {
+		t.Fatalf("the plan was not kept: %v", err)
+	}
+	plan := record.writer.currentPlan(note.LogId)
+	later := writer.queue(t, "later.txt", []byte("later"), 2, nil)
+	writer.test.client.args.QueueFirst = nil
+	writer.holder.holderId = NewId()
+	writer.hold(t)
+	var err error
+	for range 3 {
+		// a round ends at the refusal, and the next one seals the deposit again
+		if err = writer.test.client.DeliverQueue(t.Context()); err == nil {
+			break
+		}
+	}
+	if err != nil || seen.head.GetVersion() != 2 {
+		t.Fatalf("the deposit did not land at the next holder: %v, %d posts, head %v", err, len(seen.pushes), seen.head)
+	}
+	writer.requireCommitted(t, plan.Order.QueueId)
+	writer.requireCommitted(t, later)
+}
+
+// The verified log of the device's store, which holds its Genesis and the pins of its own chain alone.
+type recordQueueTestLog struct {
+	*evsTestConfig
+	genesis [32]byte
+	chain   []byte
+}
+
+func (self *recordQueueTestLog) OnChain(pin *bridge.AuthPin) bool {
+	if pin.GetVersion() == 0 {
+		return bytes.Equal(pin.GetChain(), self.genesis[:])
+	}
+	return bytes.Equal(pin.GetChain(), self.chain)
+}
+
+// What waits for the store in the queue goes to this device's own service once the device took the store over whole: a
+// deposit never sent, one refused as the store moved, and one whose answer was lost, as it was sent. A store of its own with
+// another Genesis gets none (the reverse of HOME-4's move).
+func TestRecordQueueDeliversHereWhatWaitedForTheLastHolder(t *testing.T) {
+	for _, at := range []string{"never sent", "refused as moving", "its answer lost"} {
+		writer := newEvsQueueTestWriter(t)
+		client := writer.test.client
+		client.settings.PushRetryCount = 0
+		seen := captureQueuedRecordPosts(t, writer)
+		record := queuedRecordDepositor(t, writer, testRecordStore(t))
+		note := queueRecordNote(t, record, "stated before the move")
+		sent := 1
+		switch at {
+		case "never sent":
+			writer.holder.goAway()
+			sent = 0
+		case "refused as moving":
+			seen.refuse = func(*protocol.EvsPush) protocol.EvsRefusalCode { return protocol.EvsRefusalCode_EVS_REFUSAL_MOVING }
+		case "its answer lost":
+			loseFirstAnswer(writer, func() bool { return len(seen.requests) != 0 })
+		}
+		if err := record.Flush(t.Context()); err == nil || len(seen.requests) != sent {
+			t.Fatalf("%s: at the last holder: %v, %d posts", at, err, len(seen.requests))
+		}
+		seen.refuse = nil
+		plan := record.writer.currentPlan(note.LogId)
+		if plan == nil || plan.Order == nil {
+			t.Fatalf("%s: the deposit has no place in the queue: %+v", at, plan)
+		}
+		writer.takeOver(t, [32]byte{2})
+		if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueStoreChanged) || len(seen.requests) != sent {
+			t.Fatalf("%s: a store with another Genesis got the plan: %v, %d posts", at, err, len(seen.requests))
+		}
+		writer.takeOver(t, [32]byte{1})
+		if err := client.DeliverQueue(t.Context()); err != nil || len(seen.requests) != sent+1 {
+			t.Fatalf("%s: at this device's own store: %v, %d posts", at, err, len(seen.requests))
+		}
+		entry := writer.requireCommitted(t, plan.Order.QueueId)
+		if *entry.PushId != plan.PushId || record.writer.currentPlan(note.LogId) != nil || client.QueueCount() != 0 {
+			t.Fatalf("%s: this device's own store's answer did not settle the plan", at)
+		}
+		if at == "its answer lost" && !bytes.Equal(seen.requests[0], seen.requests[1]) {
+			t.Fatal("a deposit that may stand was made a second one")
+		}
+		// the next one goes to the store at once
+		queueRecordNote(t, record, "stated at the own store")
+		if err := record.Flush(t.Context()); err != nil || len(seen.requests) != sent+2 {
+			t.Fatalf("%s: the next deposit: %v, %d posts", at, err, len(seen.requests))
+		}
+	}
+}
+
+// A deposit planned while this device held the store itself has no place in the queue. The store that then moved whole to
+// another device gets it there all the same: one never sent, or refused as the store moved, built anew, and one whose
+// answer was lost as it was sent. A store with another Genesis, or a log its pin is not on, gets none (HOME-4).
+func TestRecordQueueDeliversWhatWasPlannedAtTheOwnStore(t *testing.T) {
+	for _, at := range []string{"never sent", "refused as moving", "its answer lost"} {
+		writer := newEvsQueueTestWriter(t)
+		client := writer.test.client
+		client.settings.PushRetryCount = 0
+		log := &recordQueueTestLog{evsTestConfig: writer.world.config, genesis: [32]byte{1}, chain: writer.world.config.Pin().GetChain()}
+		client.args.Config = func() GkmAuthView { return log }
+		seen := captureQueuedRecordPosts(t, writer)
+		own := &evsQueueTestHolder{next: writer.holder.next, holderId: client.args.Identity().SidecarId}
+		if err := client.SetStoreEndpoint(StorageEndpoint{Url: "https://evs.example", Transport: own, PeerAuthenticated: true}); err != nil {
+			t.Fatal(err)
+		}
+		record := queuedRecordDepositor(t, writer, testRecordStore(t))
+		note := queueRecordNote(t, record, "stated before the move")
+		sent := 0
+		switch at {
+		case "never sent":
+			plan, err := record.writer.buildPlan(t.Context(), record.writer.auth(), note.LogId, true)
+			if err != nil || plan == nil {
+				t.Fatalf("%s: %v, %v", at, plan, err)
+			}
+			if err := record.writer.installPlan(plan); err != nil {
+				t.Fatal(err)
+			}
+		case "refused as moving":
+			seen.refuse = func(*protocol.EvsPush) protocol.EvsRefusalCode { return protocol.EvsRefusalCode_EVS_REFUSAL_MOVING }
+			if err := record.Flush(t.Context()); err == nil {
+				t.Fatalf("%s: the moving store took the deposit", at)
+			}
+			seen.refuse, sent = nil, 1
+		case "its answer lost":
+			own.dropAfterApplying(1)
+			if err := record.Flush(t.Context()); err == nil {
+				t.Fatalf("%s: the deposit was answered", at)
+			}
+			sent = 1
+		}
+		plan := record.writer.currentPlan(note.LogId)
+		if plan == nil || plan.Order != nil || len(seen.requests) != sent {
+			t.Fatalf("%s: plan %+v, %d posts", at, plan, len(seen.requests))
+		}
+		// the device goes over to a store of another log, then to one it has not followed the plan's pin on
+		writer.holder.genesis = [32]byte{2}
+		writer.hold(t)
+		if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueStoreChanged) || len(seen.requests) != sent {
+			t.Fatalf("%s: another Genesis got the plan: %v, %d posts", at, err, len(seen.requests))
+		}
+		writer.holder.genesis, log.chain = [32]byte{1}, evsTestBytes("another chain", 32)
+		writer.hold(t)
+		if err := record.Flush(t.Context()); !errors.Is(err, errEvsQueueStoreChanged) || len(seen.requests) != sent {
+			t.Fatalf("%s: a plan off the log was sent: %v, %d posts", at, err, len(seen.requests))
+		}
+		log.chain = writer.world.config.Pin().GetChain()
+		if err := record.Flush(t.Context()); err != nil || len(seen.requests) != sent+1 {
+			t.Fatalf("%s: at the next holder: %v, %d posts", at, err, len(seen.requests))
+		}
+		if !bytes.Equal(seen.pushes[sent].GetPushId(), plan.PushId[:]) || record.writer.currentPlan(note.LogId) != nil || client.QueueCount() != 0 {
+			t.Fatalf("%s: the next holder's answer did not settle the plan", at)
+		}
+		if at == "its answer lost" && !bytes.Equal(seen.requests[0], seen.requests[1]) {
+			t.Fatal("a deposit that may stand was made a second one")
+		}
+		if at == "refused as moving" && bytes.Equal(seen.requests[0], seen.requests[1]) {
+			t.Fatal("a deposit that no store took went as it was built for the store that moved")
+		}
+	}
+}
+
+// A store brought back from an older copy stands before the head this device kept of its own deposits, so a deposit goes
+// by the head the refusal names, lower as it is: a record's, and one made straight to the repo.
+func TestDepositsFollowAStoreThatWentBack(t *testing.T) {
+	for _, straight := range []bool{false, true} {
+		writer := newEvsQueueTestWriter(t)
+		record := queuedRecordDepositor(t, writer, testRecordStore(t))
+		seen := captureQueuedRecordPosts(t, writer)
+		seen.head = &protocol.EvsDepositHead{}
+		deposit := func(text string) error {
+			if straight {
+				_, err := writer.repo.Deposit(t.Context(), &EvsDepositArgs{Body: strings.NewReader(text), Size: int64(len(text))})
+				return err
+			}
+			queueRecordNote(t, record, text)
+			err := record.Flush(t.Context())
+			for round := 0; round < 3 && err != nil; round += 1 {
+				err = writer.test.client.DeliverQueue(t.Context())
+			}
+			return err
+		}
+		for _, text := range []string{"one", "two", "three"} {
+			if err := deposit(text); err != nil {
+				t.Fatalf("straight %v, %s: %v", straight, text, err)
+			}
+		}
+		if seen.head.GetVersion() != 3 {
+			t.Fatalf("straight %v: the ref stands at %v", straight, seen.head)
+		}
+		seen.head = &protocol.EvsDepositHead{Version: 1, Chain: evsTestBytes("record queue head", 32)}
+		if err := deposit("after the older copy"); err != nil || seen.head.GetVersion() != 2 {
+			t.Fatalf("straight %v: %v, the ref stands at %v after %d posts", straight, err, seen.head, len(seen.pushes))
+		}
 	}
 }
 

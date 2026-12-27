@@ -5,7 +5,8 @@
 // rtnetlink from the daemon itself, never a spawned ip, which would not inherit a CAP_NET_ADMIN granted to ur by file:
 //
 //	device     ur-<instance>, up, its MTU the settings'; creating it takes CAP_NET_ADMIN or root, refused clearly
-//	           otherwise (errUrTunPrivilege), and a host with no /dev/net/tun is named as such
+//	           otherwise (errUrTunPrivilege), and a host with no /dev/net/tun is named as such; a CAP_NET_ADMIN the
+//	           daemon holds permitted alone, as in the bringyour/ur image, is raised first
 //	addresses  this host's overlay /32s on the device, so the kernel picks one as the source of what the tun carries
 //	routes     each of Bridge.Routes() through the device in the main table, ur's protocol and the settings' metric,
 //	           created exclusively: a route another interface holds at the same prefix and metric keeps it, counted
@@ -60,6 +61,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/urnetwork/connect"
 	"golang.org/x/sys/unix"
@@ -171,8 +173,32 @@ func urTunLinuxError(err error) error {
 	return err
 }
 
+// Puts CAP_NET_ADMIN into effect where the daemon holds it permitted alone, as the bringyour/ur image's file capability
+// gives it: one in effect from the start would keep ur from running at all in a container without NET_ADMIN
+// (docker/ur/Dockerfile). Every thread takes it, since any of them may ask the kernel later.
+func urTunLinuxRaiseNetAdmin() error {
+	header := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	sets := [2]unix.CapUserData{}
+	if err := unix.Capget(&header, &sets[0]); err != nil {
+		return err
+	}
+	set, bit := &sets[unix.CAP_NET_ADMIN/32], uint32(1)<<(unix.CAP_NET_ADMIN%32)
+	if set.Permitted&bit == 0 || set.Effective&bit != 0 {
+		return nil
+	}
+	set.Effective |= bit
+	if _, _, errno := syscall.AllThreadsSyscall(unix.SYS_CAPSET, uintptr(unsafe.Pointer(&header)), uintptr(unsafe.Pointer(&sets[0])), 0); errno != 0 {
+		return errno
+	}
+	return nil
+}
+
 // Opens the device, with virtio offloads where the kernel takes them and without where it does not, then sets it up.
 func (self *urTunLinuxSystem) Open(name string, mtu int) (urTunInterface, error) {
+	if err := urTunLinuxRaiseNetAdmin(); err != nil {
+		// the open below refuses in the person's words
+		self.log.Warningf("[tun]CAP_NET_ADMIN was not raised: %s", err)
+	}
 	device, err := urTunLinuxCreate(name, mtu, true)
 	if err != nil && !errors.Is(err, errUrTunPrivilege) && !errors.Is(err, errUrTunNoDevice) {
 		// a kernel without TUNSETOFFLOAD's flags, or a sandbox's tun: the plain device carries the same packets
@@ -300,6 +326,8 @@ type urTunLinuxRoute struct {
 	// each next hop's interface and gateway, a gateway invalid where it has none
 	oifs     []int
 	gateways []netip.Addr
+	// its metric, of which the kernel takes the least
+	priority uint32
 }
 
 // Every route of family in every table, AF_UNSPEC for both.
@@ -337,6 +365,10 @@ func urTunLinuxRoutes(family int) ([]urTunLinuxRoute, error) {
 			case unix.RTA_TABLE:
 				if len(attribute.Value) == 4 {
 					route.table = binary.NativeEndian.Uint32(attribute.Value)
+				}
+			case unix.RTA_PRIORITY:
+				if len(attribute.Value) == 4 {
+					route.priority = binary.NativeEndian.Uint32(attribute.Value)
 				}
 			case unix.RTA_OIF:
 				if len(attribute.Value) == 4 {
@@ -1080,7 +1112,7 @@ func (self *urTunLinuxInterface) setIpv6ExitsWithLock(host *urTunLinuxExitsHost)
 
 // Takes off what the exits put on, IPv4's first, the rule that sends traffic to the tun first, keeping account of what
 // would not come off, so a later call tries it again; then IPv6's half the same way (clearIpv6ExitsWithLock); and the
-// mark last, once neither family's rule that sends traffic to the tun stands. While such a rule stays, the main table's
+// mark last, back to the settings' StandingMark, once neither family's rule that sends traffic to the tun stands. While such a rule stays, the main table's
 // rule ahead of it stays too, and its default route goes anyway, so a stuck rule finds an empty table and leaves the
 // rest to the main table. The carved IPv4 addresses' throws go once IPv4's rule or default route has: until then a
 // lookup of one still needs its throw. IPv6's go the same way by IPv6's.
@@ -1112,7 +1144,7 @@ func (self *urTunLinuxInterface) clearExitsWithLock() error {
 	}
 	clearErr = errors.Join(clearErr, self.clearIpv6ExitsWithLock())
 	if self.exitsMark && !self.exitsMarkRule && !self.exitsIpv6MarkRule {
-		self.system.setEgressMark(0)
+		self.system.setEgressMark(self.system.settings.StandingMark)
 		self.exitsMark = false
 	}
 	return clearErr

@@ -17,9 +17,10 @@
 //	          skill.summary_minutes of it (SkillSettings.SummaryMinutes, 15, within 5 to 60; Q-SKILL-3, QD-1353), at a
 //	          task's end, at session end and on request; at a turn's end a due summary puts a reminder in the agent's
 //	          next turn (the Harness's steer), and the next due turn's end past SummaryReminderCount reminders writes a
-//	          mechanical summary from AgentSummaryFactSet (files touched, commands run, the last user request)
-//	facts     sidecar's own agents keep them as their calls end, and the person's last request, each redacted before it
-//	          is written; where none can be read a mechanical summary says so, rather than inventing any
+//	          mechanical summary from AgentSummaryFacts (files touched, commands run, the last user request)
+//	facts     a Harness agent answers AgentSummaryFacts from its run (harness_summary_facts.go), each redacted before it
+//	          is written; of an agent that answers none a mechanical summary says the Harness kept no facts, rather than
+//	          inventing any
 //	read      held to the card's own sidecar as cards are: the newest version that sidecar pushed, however many others
 //	          wrote over it, the newest of each other writer alarmed once a push (agents_walk.go)
 //
@@ -33,7 +34,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -154,32 +154,45 @@ type AgentSummaryWrite struct {
 // Writes summary/<name>.md as a new version (see the file header): ErrAgentCardAbsent where no unretired card stands at
 // the name, ErrAgentsNotWriter where it is another sidecar's agent. An agent's own summary resets its summary clock.
 func (self *AgentsClient) WriteSummary(ctx context.Context, write *AgentSummaryWrite) error {
+	_, err := self.writeSummary(ctx, write)
+	return err
+}
+
+// See WriteSummary. Answers where the version landed.
+func (self *AgentsClient) writeSummary(ctx context.Context, write *AgentSummaryWrite) (*agentSummaryRecord, error) {
 	if write == nil || write.Summary == nil {
-		return fmt.Errorf("%w: a summary write", errInvalidSettings)
+		return nil, fmt.Errorf("%w: a summary write", errInvalidSettings)
 	}
 	place, err := self.placeWithRepo()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	read, err := self.ownCard(ctx, place, write.Name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	data, err := EncodeAgentSummary(write.Summary, self.settings)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	agentId := read.Card.AgentId
-	_, err = place.agentsRepo.WritePaths(ctx, &EvsWritePathsArgs{
+	pushed, err := place.agentsRepo.WritePaths(ctx, &EvsWritePathsArgs{
 		Writes:  []*EvsPathWrite{{Path: AgentSummaryPath(write.Name), Content: bytes.NewReader(data)}},
 		AgentId: &agentId,
 		Tainted: write.Tainted,
+		insists: true,
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	agentsHarnessTurnHook.summaryWritten(agentId)
-	return nil
+	if write.Summary.Source == AgentSummarySourceAgent {
+		agentsHarnessTurnHook.summaryWritten(agentId)
+	}
+	record := &agentSummaryRecord{Name: string(write.Name), RepoId: place.agentsRepoId.String(), PushId: pushed.PushId.String(), CardId: agentId.String()}
+	if len(pushed.PathVersions) == 1 {
+		record.Version = pushed.PathVersions[0]
+	}
+	return record, nil
 }
 
 // One summary path as a reader judged it.
@@ -192,6 +205,8 @@ type AgentSummaryRead struct {
 	WriterSidecarId Id
 	Provenance      *EvsPushProvenance
 	Trusted         bool
+	// For a model, a newer version is held for the sponsor's release (holdFromModel).
+	Held bool
 	// The versions passed over, newest first, at most SkillSettings.SummaryHistoryMaxCount.
 	PassedOver []uint64
 	// No summary was found so far, and one may stand below the versions read: the next read goes on there.
@@ -318,70 +333,18 @@ func (self *AgentsClient) Summary(ctx context.Context, name AgentName) (*AgentSu
 	return self.readSummary(ctx, place, card.Card)
 }
 
-// What a mechanical summary is made from (§20.6), newest last.
+// An agent that says what a mechanical summary is made from (§20.6), nil where it can't.
+type AgentSummaryFacts interface {
+	SummaryFacts() *AgentSummaryFactSet
+}
+
+var _ AgentSummaryFacts = (*harnessAgent)(nil)
+
+// One run's facts, newest last.
 type AgentSummaryFactSet struct {
 	FilesTouched    []string
 	CommandsRun     []string
 	LastUserRequest string
-}
-
-// Adds value as the newest of values, once, keeping the newest maxCount.
-func agentSummaryFact(values []string, value string, maxCount int) []string {
-	values = slices.DeleteFunc(values, func(kept string) bool { return kept == value })
-	values = append(values, value)
-	return slices.Delete(values, 0, max(len(values)-max(maxCount, 0), 0))
-}
-
-// Keeps what a tool call that worked touched or ran, for a mechanical summary. The turn loop's alone.
-func (self *harnessAgent) keepSummaryFacts(result *harnessCallResult) {
-	maxCount := DefaultSkillSettings().SummaryFactCount
-	if result.writtenPath != "" {
-		self.summaryFacts.FilesTouched = agentSummaryFact(self.summaryFacts.FilesTouched, result.writtenPath, maxCount)
-	}
-	if call := result.executed; call != nil && call.Name == harnessToolBash {
-		var in harnessBashArgs
-		if json.Unmarshal(call.Arguments, &in) == nil && in.Command != nil {
-			self.summaryFacts.CommandsRun = agentSummaryFact(self.summaryFacts.CommandsRun, *in.Command, maxCount)
-		}
-	}
-}
-
-// The run's facts as a summary may hold them, which the member's cloud agents read too: each redacted whole, before the
-// summary cuts it. Nil, so the summary says none were kept, where the redactor cannot be read. The turn loop's alone.
-func (self *harnessAgent) redactedSummaryFacts() *AgentSummaryFactSet {
-	owner, ok := self.harness.network.(*harnessSidecarNetwork)
-	if !ok {
-		return nil
-	}
-	spool, err := owner.sidecar.Spool()
-	if err != nil || spool.Redactor() == nil {
-		return nil
-	}
-	return self.summaryFactsBy(spool.Redactor())
-}
-
-// The run's facts, each redacted by redactor.
-func (self *harnessAgent) summaryFactsBy(redactor *Redactor) *AgentSummaryFactSet {
-	redact := func(text string) string {
-		redacted, _ := redactor.Redact([]byte(text))
-		return string(redacted)
-	}
-	facts := &AgentSummaryFactSet{}
-	for _, file := range self.summaryFacts.FilesTouched {
-		facts.FilesTouched = append(facts.FilesTouched, redact(file))
-	}
-	for _, command := range self.summaryFacts.CommandsRun {
-		facts.CommandsRun = append(facts.CommandsRun, redact(command))
-	}
-	facts.LastUserRequest = redact(func() string {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if len(self.personMessages) == 0 {
-			return ""
-		}
-		return self.personMessages[len(self.personMessages)-1].text
-	}())
-	return facts
 }
 
 // What a turn's end asks of the agent's summary.
@@ -742,12 +705,21 @@ func (self *AgentSummaryClock) MechanicalSummary(facts *AgentSummaryFactSet) *Ag
 	return summary
 }
 
-// The agent's own summary reset its clock, where the turn hook holds one.
-func (self *agentsTurnHook) summaryWritten(agentId Id) {
-	self.stateLock.Lock()
-	entry := self.agentIdClocks[agentId]
-	self.stateLock.Unlock()
-	if entry != nil {
-		entry.clock.Written()
+// The agent whose card carries cardId wrote its own summary, which resets its clock where the turn hook holds one. A
+// Harness agent's own id is new each run, so its clock is found by its card.
+func (self *agentsTurnHook) summaryWritten(cardId Id) {
+	written := func() []*AgentSummaryClock {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		clocks := []*AgentSummaryClock{}
+		for agentId, entry := range self.agentIdClocks {
+			if agentId == cardId || entry.cardId == cardId {
+				clocks = append(clocks, entry.clock)
+			}
+		}
+		return clocks
+	}()
+	for _, clock := range written {
+		clock.Written()
 	}
 }

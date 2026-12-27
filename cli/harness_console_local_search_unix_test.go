@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -52,6 +53,24 @@ func TestUrHarnessConsoleLocalMemberSearch(t *testing.T) {
 // Records one prompt in the synthetic member's actual signed vault and opens it before the local search.
 func testUrHarnessConsoleMemberDaemon(t *testing.T) (*urCli, string, sidecar.Id) {
 	t.Helper()
+	member := newTestUrHarnessMember(t)
+	return member.cli, member.running.Identity().NetworkId.String(), member.runId
+}
+
+// A daemon hosting one member's device, whose vault holds a run of one prompt.
+type testUrHarnessMember struct {
+	cli      *urCli
+	daemon   *sidecar.Daemon
+	world    *testUrFollowWorld
+	running  *sidecar.Sidecar
+	record   *sidecar.SidecarRecord
+	vaultId  sidecar.Id
+	runId    sidecar.Id
+	memberId sidecar.Id
+}
+
+func newTestUrHarnessMember(t *testing.T) *testUrHarnessMember {
+	t.Helper()
 	world, running, _, record, vault, _ := hostedRecordNote(t, false)
 	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
 	runs, err := running.Runs()
@@ -72,6 +91,8 @@ func testUrHarnessConsoleMemberDaemon(t *testing.T) (*urCli, string, sidecar.Id)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// the mark the Harness puts on what the person typed
+	encoded = bytes.Replace(encoded, []byte(`"role":"user"`), []byte(`"role":"user","personMessage":true`), 1)
 	if _, err := journal.Journal(world.ctx, run, &sidecar.SessionNode{Key: item.Id(), Type: sidecar.SessionNodeMessage, Item: encoded}); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +113,8 @@ func testUrHarnessConsoleMemberDaemon(t *testing.T) (*urCli, string, sidecar.Id)
 		}
 	})
 	cli, _, _ := newTestUrCli(started.socketPath)
-	return cli, network.String(), run.RunId
+	return &testUrHarnessMember{cli: cli, daemon: started.daemon, world: world, running: running, record: record, vaultId: vault, runId: run.RunId,
+		memberId: world.networks[0].Owner().MemberId}
 }
 
 // Supplies the display and a test-only consumer of exactly one completed search intent.

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar"
@@ -59,6 +60,33 @@ func TestPromptProgramNameIsRedacted(t *testing.T) {
 	}
 }
 
+// A session's first prompt is redacted for its program before its run journals it, so the redaction list first meets
+// what the person pasted there. The question it opens is still the run's (DESIGN-COMPUTE §37.7; SCRUB-1).
+func TestPromptProgramAsksInItsRun(t *testing.T) {
+	host := newTestProgramHost(t)
+	list, err := sidecar.NewRedactionList(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.redactor.SetList(list, func() bool { return true })
+	// the real programs alone, as a Sidecar's Harness has them, with no counter over them
+	sidecar.SetHarnessProgramsForTest(host.harness, host.records.HarnessPrograms)
+	agent, _ := host.newSession("writer")
+	host.prompt(agent, testProgramPersonPid, true, sidecar.HarnessPromptModePrompt, "Push with ghp_"+"A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8")
+	view, err := list.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runId := agent.Run().Id()
+	if len(view.Entries) != 1 || view.Entries[0].FirstSeenRunId == nil || *view.Entries[0].FirstSeenRunId != runId ||
+		view.Entries[0].FirstSeenPlace != "prompt" || len(view.Entries[0].SeenAgainRunIds) != 0 {
+		t.Fatalf("the pasted token is listed as %+v, not first met in run %s", view.Entries, runId)
+	}
+	if len(view.Asks) != 1 || view.Asks[0].RunId == nil || *view.Asks[0].RunId != runId {
+		t.Fatalf("the pasted token opened the questions %+v, not run %s's", view.Asks, runId)
+	}
+}
+
 // The first prompt writes the program's one version; later prompts and a launch write none; the person's act (a
 // rename, written as the later tasks' acts are, replacing the newest version) writes the next, which the session's
 // later prompts leave standing; and a record retried over a version that stands, as after a restart, counts as
@@ -74,6 +102,17 @@ func TestPromptProgramRecordedAtStartAndActs(t *testing.T) {
 	}
 
 	host.prompt(agent, testProgramPersonPid, true, sidecar.HarnessPromptModePrompt, "Make it shorter")
+	// the child's end wakes its parent, whose turn on it ends before the person writes again (D-PAR-6)
+	heard := make(chan struct{}, 1)
+	unsubscribe := agent.Subscribe(func(event *sidecar.HarnessEvent) {
+		if event.Type == sidecar.HarnessEventAgentEnd {
+			select {
+			case heard <- struct{}{}:
+			default:
+			}
+		}
+	})
+	defer unsubscribe()
 	child, err := host.harness.Launch(t.Context(), agent.Id(), &sidecar.HarnessLaunchSpec{
 		Name: "editor", Model: testProgramModel, Instructions: "Proofread the announcement.",
 	})
@@ -81,6 +120,12 @@ func TestPromptProgramRecordedAtStartAndActs(t *testing.T) {
 		t.Fatal(err)
 	}
 	host.idle(child)
+	select {
+	case <-heard:
+	case <-time.After(sidecar.ScaledForTest(60 * time.Second)):
+		t.Fatal("the child's end woke no turn of its parent")
+	}
+	host.idle(agent)
 	if versions := host.versionsOf(program); len(versions) != 1 {
 		t.Fatalf("a later prompt and a launch left %d versions", len(versions))
 	}

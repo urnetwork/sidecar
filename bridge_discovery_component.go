@@ -11,8 +11,9 @@
 //	          viewer asks only a host §8.10's reach(viewer, host) admits; the answer holds while the view equals since,
 //	          up to the asked hold and WatchHoldTimeout, and carries what the hook passes for the viewer
 //	viewer    while this device runs ur tun or the advertising proxy (Viewing), each generation watches the hosts its
-//	          own rules reach, its own member's first, at most WatchHostCount, calling again at once after each answer,
-//	          but no sooner than WatchMinInterval after the last call to that host began;
+//	          own rules reach, its own member's first, at most WatchHostCount, each at the client its links reach now,
+//	          calling again at once after each answer, but no sooner than WatchMinInterval after the last call to that
+//	          host began;
 //	          it keeps an instance only at an address its host serves by the config, a /32 of the host or a prefix or
 //	          exposed prefix it advertises, and only where its own router sends that address to the host, a LAN prefix
 //	          of its own winning; it withdraws a host's instances once its watch has failed for HostLossTimeout, at
@@ -109,6 +110,10 @@ type BridgeDiscoveryArgs struct {
 	Viewing func() bool
 	// Takes the whole view at each change, on the component's goroutine; it must not block. Nil drops it.
 	OnView func(view []*BridgeDiscoveryViewInstance)
+	// Hears that the instances the gatherer finds on this machine's own links came or went, on the gatherer's
+	// goroutine, so the advertising proxy's names rule reads them at once (Q-BRIDGE-11); it must not block. Nil tells
+	// no one.
+	OnLocalNames func()
 	// The filings a share makes (bridge_discovery_share.go): nil refuses every share.
 	Filer BridgeDiscoveryFiler
 	// What the platform's advertising proxy holds, for ur bridge devices; nil shows none.
@@ -151,6 +156,9 @@ type BridgeDiscoveryComponent struct {
 	reportedPublishing bool
 	// removes the routes callback
 	removeRoutesCallback func()
+	// held, by a value in it, across a share's filing and across paying owed withdrawals, so a route shared again is
+	// never withdrawn behind its share (bridge_discovery_share.go); buffered one
+	withdrawTurn chan struct{}
 
 	stateLock sync.Mutex
 	// the sealed settings, nil until the first generation's store reads; the store
@@ -158,10 +166,17 @@ type BridgeDiscoveryComponent struct {
 	stateErr error
 	store    SidecarStore
 	gathered []*BridgeDiscoveryGathered
+	// what of gathered the names rule reads, as OnLocalNames last told it
+	localNames string
 	// until when a watch served, and the person's own view, keep the gatherer running; whether it runs
 	watchDemandEnd time.Time
 	viewDemandEnd  time.Time
 	gatherRunning  bool
+	// whether the host loop's pass over the owed withdrawals runs now; whether the last one left any, so a failure that
+	// lasts is logged once; and when the next may start after one that did, zero for at once
+	withdrawing     bool
+	withdrawFailed  bool
+	withdrawRetryAt time.Time
 	// each host's last answer, and how many of its instances the checks dropped
 	answers      map[Id]*bridgeDiscoveryHostAnswer
 	droppedCount map[Id]int
@@ -199,6 +214,7 @@ func NewBridgeDiscoveryComponent(args *BridgeDiscoveryArgs) (*BridgeDiscoveryCom
 		cancel:       cancel,
 		done:         make(chan struct{}),
 		wake:         make(chan struct{}, 1),
+		withdrawTurn: make(chan struct{}, 1),
 		viewWake:     connect.NewMonitor(),
 		hostView:     connect.NewMonitorValue[*bridgeDiscoveryHostView](&bridgeDiscoveryHostView{version: 1}),
 		answers:      map[Id]*bridgeDiscoveryHostAnswer{},
@@ -386,6 +402,7 @@ func (self *BridgeDiscoveryComponent) run() {
 		now := self.clock.Now()
 		input, serving, published := self.refresh(now)
 		self.upkeepShares(input, now)
+		self.upkeepWithdrawals(now)
 
 		// the gatherer runs while a watch of a serving host asked, the person's own view asked, or the viewer keeps
 		// remote instances whose names the advertising proxy holds against the LAN's (Q-BRIDGE-11)
@@ -409,6 +426,7 @@ func (self *BridgeDiscoveryComponent) run() {
 				self.stateLock.Lock()
 				defer self.stateLock.Unlock()
 				self.gathered = nil
+				self.localNames = ""
 			}()
 		}
 
@@ -425,6 +443,9 @@ func (self *BridgeDiscoveryComponent) run() {
 				if now.Before(end) {
 					next = bridgeDiscoveryEarlier(next, end)
 				}
+			}
+			if now.Before(self.withdrawRetryAt) {
+				next = bridgeDiscoveryEarlier(next, self.withdrawRetryAt)
 			}
 		}()
 		if self.ctx.Err() != nil {
@@ -473,7 +494,21 @@ func bridgeDiscoveryEarlier(a time.Time, b time.Time) time.Time {
 	return a
 }
 
-// The gatherer's report, which keeps each snapshot while gatherCtx stands and wakes run.
+// What the names rule reads of what the gatherer holds: each instance's name and type and its target's label, but for
+// this machine's own registrations.
+func bridgeDiscoveryLocalNames(gathered []*BridgeDiscoveryGathered) string {
+	names := []string{}
+	for _, item := range gathered {
+		if !item.LocalOnly {
+			names = append(names, strings.ToLower(item.Service)+"\x00"+strings.ToLower(item.Name)+"\x00"+BridgeDiscoveryHostLabel(item.HostName))
+		}
+	}
+	slices.Sort(names)
+	return strings.Join(slices.Compact(names), "\x01")
+}
+
+// The gatherer's report, which keeps each snapshot while gatherCtx stands and wakes run, and tells OnLocalNames where
+// the instances it holds moved.
 func (self *BridgeDiscoveryComponent) gatheredReport(gatherCtx context.Context) func(gathered []*BridgeDiscoveryGathered) {
 	return func(gathered []*BridgeDiscoveryGathered) {
 		if gatherCtx.Err() != nil {
@@ -486,10 +521,19 @@ func (self *BridgeDiscoveryComponent) gatheredReport(gatherCtx context.Context) 
 				snapshot = append(snapshot, &held)
 			}
 		}
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.gathered = snapshot
-		self.pokeWithLock()
+		names := bridgeDiscoveryLocalNames(snapshot)
+		changed := func() bool {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.gathered = snapshot
+			self.pokeWithLock()
+			changed := self.localNames != names
+			self.localNames = names
+			return changed
+		}()
+		if changed && self.args.OnLocalNames != nil {
+			self.args.OnLocalNames()
+		}
 	}
 }
 
@@ -568,8 +612,9 @@ func (self *BridgeDiscoveryComponent) handleWatch(ctx context.Context, request *
 // The viewer (the file's viewer row) on one generation's dispatcher: a watch per host while Viewing, until ctx ends.
 func (self *BridgeDiscoveryComponent) viewer(ctx context.Context, dispatcher bridgeDiscoveryDispatcher) {
 	type watching struct {
-		host   BridgeDiscoveryHost
-		cancel context.CancelFunc
+		// the host's client the watch asks
+		clientId Id
+		cancel   context.CancelFunc
 	}
 	watchers := map[Id]*watching{}
 	defer func() {
@@ -591,14 +636,19 @@ func (self *BridgeDiscoveryComponent) viewer(ctx context.Context, dispatcher bri
 				self.withdrawHost(hostId)
 				continue
 			}
-			watcher.host = hosts[index]
+			if hosts[index].ClientId != watcher.clientId {
+				// the sidecar runs under a new client, enrolled again or paired (§5.8): it is asked there from now on,
+				// and what it answered under the last one stands until it answers or is lost
+				watcher.cancel()
+				delete(watchers, hostId)
+			}
 		}
 		for _, host := range hosts {
 			if _, held := watchers[host.SidecarId]; held {
 				continue
 			}
 			watchCtx, cancel := context.WithCancel(ctx)
-			watchers[host.SidecarId] = &watching{host: host, cancel: cancel}
+			watchers[host.SidecarId] = &watching{clientId: host.ClientId, cancel: cancel}
 			go self.watch(watchCtx, dispatcher, host)
 		}
 		// the checks again: a route the router no longer sends to a host withdraws what it held there
@@ -825,6 +875,11 @@ func (self *BridgeDiscoveryComponent) rebuildView() time.Time {
 		self.redeliverView = false
 		if !redeliver && bridgeDiscoveryViewEqual(self.view, view) {
 			return false
+		}
+		if (len(self.view) == 0) != (len(view) == 0) {
+			// the host loop runs the gatherer while the view holds an instance, for the names rule: from now, not from
+			// the next upkeep
+			self.pokeWithLock()
 		}
 		self.view = view
 		return true

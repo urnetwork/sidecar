@@ -147,6 +147,9 @@ type ListenersComponentArgs struct {
 	Emit SidecarEventFunction
 	// What the viewer asks a host live with (listeners_ask.go). Nil leaves the viewer no live ask.
 	Ask ListenersAsker
+	// Runs "map it"'s command on an enclave as root where Map is given no session of its own (listeners_enclave_session.go).
+	// Nil runs none, so a map refuses.
+	RootSession ListenersRootSession
 	// What Bridge's blocked endpoint plans a rule over and adds it with (listeners_rule_plan.go). Nil plans and adds
 	// none.
 	Rules ListenersRules
@@ -296,11 +299,12 @@ func newSidecarListenersComponent(sidecar *Sidecar) (*ListenersComponent, error)
 		},
 		Acknowledgments: &listenersSidecarAcknowledgments{sidecar: sidecar},
 		Network:         &listenersSidecarNetworkPolicy{sidecar: sidecar},
-		Files:           &listenersSidecarFiles{sidecar: sidecar},
+		Files:           &listenersSidecarFiles{sidecar: sidecar, settings: listenersSettingsOrDefault(sidecar.settings.Listeners)},
 		ViewNetwork:     newListenersAppNetwork(sidecar),
 		ViewFiles:       &listenersSidecarViewFiles{sidecar: sidecar, settings: listenersSettingsOrDefault(sidecar.settings.Listeners)},
 		Emit:            sidecar.emitEvent,
 		Ask:             &listenersSidecarAsker{sidecar: sidecar, settings: listenersSettingsOrDefault(sidecar.settings.Listeners)},
+		RootSession:     newListenersRootSession(sidecar),
 		Rules:           &listenersSidecarRules{sidecar: sidecar},
 	})
 }

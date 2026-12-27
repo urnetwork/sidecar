@@ -17,8 +17,13 @@
 //	             a release creates before a feature is on saves a document every reader compiles, as the compile
 //	             refuses the feature's forms until then: agent_repos' deposit of autogroup:member into every agent repo,
 //	             evs:kind:agent (QD-1433), which a Team narrows per agent; listeners' rule, every client to
-//	             listener:* (DESIGN-COMPUTE §26.7), which a Team narrows by source, host or port; and enclaves' rule,
-//	             attach on autogroup:self (DESIGN-COMPUTE §7.10; owner decision 1144)
+//	             evs:kind:agent (QD-1433), which a Team narrows per agent; listeners' rule, every client to
+//	             listener:* (DESIGN-COMPUTE §26.7), which a Team narrows by source, host or port; enclaves' rule,
+//	             attach on autogroup:self (DESIGN-COMPUTE §7.10; owner decision 1144); the ssh rule of each member's
+//	             devices to their own enclaves (§16.5), whose line names two features joined by a plus, as ssh compiles
+//	             under compute_policy and an enclave is admitted under enclaves; and agent_requests' requests rule, by
+//	             which a member asks for one session on a teammate's device, answered by that teammate alone (owner
+//	             decision 1490)
 //	approvers    a requests rule's approvers: 2 lights up on Team: ACL-M2-07's quorum counts k, and validation takes
 //	             it only under acl_approvers_two
 //	scope hosts  Q-TLS-3's <host>.<scope> and *.<scope> as dns: hosts, the matching tls/<port>/ names and
@@ -63,37 +68,61 @@ func AclTeamStartDocumentFor(features AuthFeature) []byte {
 	return document
 }
 
-// source with each feature block kept or dropped for features: a block opens with a line "// +<feature>" and closes
-// with "// -<feature>", one feature's at a time; a marker naming no feature, a block opened twice or left open is an
-// error.
+// The features a block's marker names, joined by plus signs where its rules need several.
+func aclTeamStartBlockFeatures(names string) (AuthFeature, error) {
+	features := AuthFeature(0)
+	for _, name := range strings.Split(names, "+") {
+		feature, err := ParseAuthFeature(name)
+		if err != nil {
+			return 0, err
+		}
+		features |= feature
+	}
+	return features, nil
+}
+
+// source with each feature block kept or dropped for features, kept only where every feature its marker names is on;
+// the blocks are aclDocumentBlocksFor's, and a marker naming no feature is an error.
 func aclTeamStartDocumentFor(source []byte, features AuthFeature) ([]byte, error) {
+	document, err := aclDocumentBlocksFor(source, func(name string) (bool, error) {
+		feature, err := aclTeamStartBlockFeatures(name)
+		return features&feature == feature, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("Team's starting document: %w", err)
+	}
+	return document, nil
+}
+
+// source with each block kept where keep says so and dropped where not, the marker lines dropped either way: a block
+// opens with a line "// +<name>" and closes with "// -<name>", one block at a time; a name keep does not know, a block
+// opened inside another, one closed under another name or one left open is an error.
+func aclDocumentBlocksFor(source []byte, keep func(name string) (bool, error)) ([]byte, error) {
 	document := []byte{}
-	open := AuthFeature(0)
+	open, kept := "", true
 	for _, line := range bytes.SplitAfter(source, []byte("\n")) {
 		marker := strings.TrimSpace(string(line))
 		if name, opens := strings.CutPrefix(marker, "// +"); opens {
-			feature, err := ParseAuthFeature(name)
-			if err != nil || open != 0 {
-				return nil, fmt.Errorf("Team's starting document: a block %q opened inside another or naming no feature", marker)
+			keeps, err := keep(name)
+			if err != nil || open != "" {
+				return nil, fmt.Errorf("a block %q opened inside another or naming nothing known", marker)
 			}
-			open = feature
+			open, kept = name, keeps
 			continue
 		}
 		if name, closes := strings.CutPrefix(marker, "// -"); closes {
-			feature, err := ParseAuthFeature(name)
-			if err != nil || feature != open {
-				return nil, fmt.Errorf("Team's starting document: a block %q closing none that is open", marker)
+			if open == "" || name != open {
+				return nil, fmt.Errorf("a block %q closing none that is open", marker)
 			}
-			open = 0
+			open, kept = "", true
 			continue
 		}
-		if open != 0 && features&open == 0 {
-			continue
+		if kept {
+			document = append(document, line...)
 		}
-		document = append(document, line...)
 	}
-	if open != 0 {
-		return nil, fmt.Errorf("Team's starting document: %s's block is left open", open)
+	if open != "" {
+		return nil, fmt.Errorf("the block %s is left open", open)
 	}
 	return document, nil
 }

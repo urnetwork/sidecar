@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -44,14 +45,18 @@ func testEnclaveIndexerAnswer(t *testing.T, change func(args *EnclaveBootstrapAr
 func TestTheNetworksIndexerAnswersAsItself(t *testing.T) {
 	formats := DefaultEnclaveFormatSettings()
 	result, identity, args := testEnclaveIndexerAnswer(t, nil)
-	provider, err := enclaveIndexerAnswerOf(result, args.NetworkId, args.EnclaveId, identity, formats)
-	if err != nil || provider != EnclaveProviderCathedral {
-		t.Fatalf("its own answer: %q, %v", provider, err)
+	hash := bridge.SigningKeyHash(identity)
+	row := &bridge.SidecarRow{IdentityKeySha256: hash[:]}
+	if bootstrap, err := enclaveIndexerAnswered(result, row, identity, args.NetworkId, args.EnclaveId, formats); err != nil || bootstrap == nil {
+		t.Fatalf("its own answer: %v, %v", bootstrap, err)
+	}
+	if !enclaveIndexerChecks(EnclaveProviderCathedral) || enclaveIndexerChecks(EnclaveProviderGcp) || enclaveIndexerChecks(EnclaveProviderAws) || enclaveIndexerChecks("") {
+		t.Error("where a reader can be looked at")
 	}
 	refused := func(what string, result *protocol.EnclaveEvidenceResult, identity []byte) {
 		t.Helper()
-		if provider, err := enclaveIndexerAnswerOf(result, args.NetworkId, args.EnclaveId, identity, formats); provider != "" || !errors.Is(err, ErrEnclaveIndexerGrant) {
-			t.Errorf("%s: %q, %v", what, provider, err)
+		if bootstrap, err := enclaveIndexerAnswered(result, row, identity, args.NetworkId, args.EnclaveId, formats); bootstrap != nil || !errors.Is(err, ErrEnclaveIndexerGrant) {
+			t.Errorf("%s: %v, %v", what, bootstrap, err)
 		}
 	}
 	for what, change := range map[string]func(*EnclaveBootstrapArgs){
@@ -70,6 +75,7 @@ func TestTheNetworksIndexerAnswersAsItself(t *testing.T) {
 		"no answer":            func(result *protocol.EnclaveEvidenceResult) { result.Answer = nil },
 		"an agents' readiness": func(result *protocol.EnclaveEvidenceResult) { result.HarnessServing = true },
 		"evidence beside keys": func(result *protocol.EnclaveEvidenceResult) { result.Answer.Evidence = []byte{1} },
+		"no search":            func(result *protocol.EnclaveEvidenceResult) { result.SearchUp = false },
 	} {
 		other := proto.Clone(result).(*protocol.EnclaveEvidenceResult)
 		change(other)
@@ -152,9 +158,38 @@ func TestEveryMemberIsToldOfTheNetworksIndexer(t *testing.T) {
 	if notice, err = device.EnclaveIndexerNotice(t.Context()); err != nil || !notice.Answered.Equal(at) || !strings.Contains(notice.MailAccess, enclaveIndexerCathedralMailWarning) {
 		t.Fatalf("after its answer: %+v, %v", notice, err)
 	}
+	// a day later its time has come: it receives now only while it said so a short time ago, and the log lets it listen
 	device.clock.(*mailReceiverTestClock).Advance(24 * time.Hour)
-	if notice, err = device.EnclaveIndexerNotice(t.Context()); err != nil || !notice.Receiving || component.check.receives(host.sidecarId) {
+	if notice, err = device.EnclaveIndexerNotice(t.Context()); err != nil || notice.Receiving || component.check.receives(host.sidecarId) {
 		t.Fatalf("a day later: %+v, %v", notice, err)
+	}
+	says := func(receiving bool) {
+		component.check.keep(enclaveIndexerAnswer{enclaveId: enclaveId, sidecarId: host.sidecarId, provider: EnclaveProviderCathedral,
+			receiving: receiving, at: device.clock.Now()}, []Id{host.sidecarId})
+	}
+	says(true)
+	if notice, err = device.EnclaveIndexerNotice(t.Context()); err != nil || notice.Receiving {
+		t.Fatalf("it says that it receives, and nobody let it listen: %+v, %v", notice, err)
+	}
+	for configVersion := net.log.State().Base().GetConfigVersion() + 1; configVersion <= testEnclaveConfigVersionCount; configVersion += 1 {
+		net.source.settings[[sha256.Size]byte(testConfigHeadSha256(configVersion))] = &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureEnclaves | AuthFeatureEnclaveMail)}
+	}
+	if verdict := net.fold(net.owner, net.n, net.log.State().Base().GetConfigVersion()+1); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	again := net.sealedIndexerSet(host, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, key, protocol.IndexerService_INDEXER_SERVICE_MAIL, protocol.IndexerService_INDEXER_SERVICE_SEARCH)
+	again.SidecarId, again.EnclaveId = nil, enclaveId.Bytes()
+	again.SealedServices, again.SealedMailServices = nil, again.SealedServices
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, again)
+	device.InstallAuthority(&storageJoinTestAuthority{testActAuthority: newTestActAuthority(), state: net.log.State()})
+	device.clock.(*mailReceiverTestClock).Advance(24 * time.Hour)
+	says(true)
+	if notice, err = device.EnclaveIndexerNotice(t.Context()); err != nil || !notice.Receiving {
+		t.Fatalf("with the yes to its mail and its answer: %+v, %v", notice, err)
+	}
+	says(false)
+	if notice, err = device.EnclaveIndexerNotice(t.Context()); err != nil || notice.Receiving {
+		t.Fatalf("it says that the mail edge doesn't have it: %+v, %v", notice, err)
 	}
 
 	// whom the device would ask at all

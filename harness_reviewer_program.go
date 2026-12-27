@@ -159,6 +159,8 @@ func (self *Sidecar) programReviewersAt(ctx context.Context, program *Program, e
 	if err != nil {
 		return nil, err
 	}
+	// an enclave lists its sponsor's models by one read of their picks, for every agent
+	ctx = self.withModelEnclaveConfigCheck(ctx)
 	names := make([]string, 0, len(program.Agents))
 	for _, agent := range program.Agents {
 		names = append(names, agent.Spec.Model)

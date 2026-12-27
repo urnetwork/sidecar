@@ -317,7 +317,17 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 	cancelCtx, cancel := context.WithCancel(ctx)
 	// the platform transports' TLS under ServiceKeyExchange (service_tls_connect.go): the generations' clients, the
 	// egress windows' and BringYourApi's
-	strategy := connect.NewClientStrategy(cancelCtx, ServicePlatformClientStrategySettings(settings.Connect.ClientStrategySettings, settings.ServiceKeyExchange))
+	// It outlives the Sidecar's own end by CloseReportTimeout at most: the last client reports the contracts it closes
+	// as it ends, and those bytes are billed by that report.
+	strategyCtx, strategyCancel := CloseReportContext(cancelCtx, settings.Connect.CloseReportTimeout)
+	strategy := connect.NewClientStrategy(strategyCtx, ServicePlatformClientStrategySettings(settings.Connect.ClientStrategySettings, settings.ServiceKeyExchange))
+	closeStrategy := func() {
+		strategy.Close()
+		strategyCancel()
+	}
+	if opened := settings.Connect.ClientStrategyOpened; opened != nil {
+		opened(strategy)
+	}
 	platform := settings.Connect.Platform
 	if platform == nil {
 		platform = connectSidecarPlatform{}
@@ -332,16 +342,17 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 	sidecarApi, err := newSidecarApi(settings, apiTransport, self.clock.Now)
 	if err != nil {
 		cancel()
-		strategy.Close()
+		closeStrategy()
 		return nil, err
 	}
 	self.sidecarApi = sidecarApi
 	leg := &sidecarConnectLeg{
-		sidecar:  self,
-		strategy: strategy,
-		platform: platform,
-		budget:   NewSubprotocolBudget(settings.ProtocolSettings, settings.MemoryBudgetByteCount),
-		tls:      newTlsDeviceState(settings.Tls),
+		sidecar:       self,
+		strategy:      strategy,
+		closeStrategy: closeStrategy,
+		platform:      platform,
+		budget:        NewSubprotocolBudget(settings.ProtocolSettings, settings.MemoryBudgetByteCount),
+		tls:           newTlsDeviceState(settings.Tls),
 	}
 	if storage := sidecarStorageComponentFor(self, settings); storage != nil {
 		// the device's limits and storage mode on every host, and the store it holds where the host set StorageEngines
@@ -351,7 +362,7 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 	for _, component := range components {
 		if err := leg.addComponent(component); err != nil {
 			cancel()
-			strategy.Close()
+			closeStrategy()
 			return nil, err
 		}
 	}
@@ -359,11 +370,33 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 	return self, nil
 }
 
+// A context for what a closing client still needs: it keeps ctx's values and ends timeout after ctx does, or at its
+// cancel, which every caller makes. connect sends a closed client's contract close reports by the client strategy and
+// gives each up when the strategy ends, leaving the relayed bytes unbilled and the grant reserved until the platform
+// expires the contract; so a strategy lives by this rather than by the context whose end closes its clients. timeout
+// bounds a close that cannot reach the api.
+func CloseReportContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	reportCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		// real time, not the Sidecar's clock: it bounds a request on the network
+		timeoutCtx, timeoutCancel := context.WithTimeout(reportCtx, timeout)
+		defer timeoutCancel()
+		<-timeoutCtx.Done()
+		cancel()
+	})
+	return reportCtx, func() {
+		stop()
+		cancel()
+	}
+}
+
 // The connect legs' half of a Sidecar: the components, and what every generation's client shares.
 type sidecarConnectLeg struct {
 	sidecar  *Sidecar
 	strategy *connect.ClientStrategy
-	platform SidecarPlatform
+	// Closes strategy and releases the context it lives by (CloseReportContext).
+	closeStrategy func()
+	platform      SidecarPlatform
 	// §6's process-wide caps for this Sidecar's dispatchers, inside MemoryBudgetByteCount (§6.6). Several networks
 	// in one daemon share one from CORE-M6-01.
 	budget *SubprotocolBudget
@@ -485,6 +518,12 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 		Admissions: sidecarSubprotocolAdmissions{sidecar: self.sidecar},
 		// D-PROTO-25's restricted sessions, on for Community only (Sidecar.SetRestrictedSessions)
 		RestrictedSessions: self.sidecar.RestrictedSessions,
+		// what shows an away holder of the store back (§9.9)
+		PeerHeard: func(peer *SubprotocolPeerIdentity, answer bool) {
+			if storagePeerHeard != nil {
+				storagePeerHeard(self.sidecar, peer.SidecarId, answer)
+			}
+		},
 	})
 	if err != nil {
 		api.Close()
@@ -493,8 +532,19 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 	}
 	// §6.8's push: the resident's frames to the machine, its versions kept beside the pins, and core's
 	// notices to the core, every one a bare resync until a body carries more (plan-CORE-core-hint-body)
+	keyListing := newClientKeyListing(platformClient.Client.ClientKeyManager(), !clientSettings.SkipPostQuantumKeyPublication, self.sidecar.log,
+		func() (*connect.GetClientKeyResult, error) {
+			return api.GetClientKeySync(&connect.GetClientKeyArgs{ClientId: platformArgs.ClientId})
+		})
 	pushClientSettings := DefaultPushClientSettings()
 	pushClientSettings.SyncRefetchInterval = settings.ProtocolSettings.SyncRefetchInterval
+	pushClientSettings.UnhintedRefetchInterval = settings.ProtocolSettings.UnhintedRefetchInterval
+	var refused func()
+	if generation.coreByRequests {
+		// a page whose socket is refused hears of a closed account or an ended session by its requests alone: a 401 asks
+		// for a refresh and nothing more, whose own refusal ends the generation (§5.6)
+		refused = func() { generation.authorizationClosed(false) }
+	}
 	pushClient, err := NewPushClient(generation.ctx, &PushClientEnv{
 		Subprotocol: subprotocol,
 		Store:       store,
@@ -503,6 +553,9 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 		Clock:       self.sidecar.clock,
 		Log:         self.sidecar.log,
 		Event:       self.sidecar.emitEvent,
+		// a resident made again may follow a loss of what the platform kept of this client
+		ResidentStarted: keyListing.residentStarted,
+		Refused:         refused,
 	})
 	if err != nil {
 		subprotocol.Close()
@@ -518,6 +571,12 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 		return nil, err
 	}
 
+	// core's answers come once the generation is published, so its floor is applied to this dispatcher alone (§6.4)
+	generation.applySecureFloor = func(floor uint32) bool {
+		subprotocol.SetRaisedSecureFloor(floor)
+		return SecureVersion < floor
+	}
+
 	connectGeneration := &sidecarConnectGeneration{
 		leg:             self,
 		generation:      generation,
@@ -526,6 +585,7 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 		auth:            auth,
 		subprotocol:     subprotocol,
 		pushClient:      pushClient,
+		keyListing:      keyListing,
 		closePlatform:   closePlatform,
 		watchDone:       make(chan struct{}),
 		deviceLimitDone: make(chan struct{}),
@@ -556,7 +616,7 @@ func (self *sidecarConnectLeg) close() {
 	for _, component := range components {
 		component.Close()
 	}
-	self.strategy.Close()
+	self.closeStrategy()
 }
 
 // One generation's connect half.
@@ -567,7 +627,9 @@ type sidecarConnectGeneration struct {
 	api            *connect.BringYourApi
 	subprotocol    *Subprotocol
 	// §6.8's push on subprotocol, which a reconnect resyncs
-	pushClient    *PushClient
+	pushClient *PushClient
+	// the platform's listing of the client's key, looked at as each resident starts
+	keyListing    *clientKeyListing
 	closePlatform func()
 	watchStarted  atomic.Bool
 	watchDone     chan struct{}
@@ -590,29 +652,37 @@ func (self *sidecarConnectGeneration) start() {
 	} else {
 		close(self.deviceLimitDone)
 	}
+	go self.keyListing.run(self.generation.ctx)
 	self.reconcileComponents()
 }
 
-// Online and Offline as the client connects and loses its connection, until the generation ends.
+// Online and Offline as the client connects and loses its connection, until the generation ends, and, while it is not
+// connected, whether a person looks at the app: they wait at it for what no push can tell it (§6.8).
 func (self *sidecarConnectGeneration) watchConnection() {
 	defer close(self.watchDone)
 	reported := false
 	first := true
 	for {
 		connected, changed := self.platformClient.Connected()
+		foreground, foregroundChanged := self.leg.sidecar.SearchForeground()
+		self.pushClient.SetReached(connected)
 		if first || connected != reported {
 			// a reconnect resyncs every topic: what was hinted while away is gone (§6.8)
 			if connected && !first {
 				self.pushClient.Resync()
+				// a platform that hosts no push sends no reset, and a reconnect has a new resident too
+				self.keyListing.residentStarted()
 			}
 			first = false
 			reported = connected
 			self.generation.connectionChanged(connected)
 		}
+		self.pushClient.SetUnhinted(!connected && foreground)
 		select {
 		case <-self.generation.ctx.Done():
 			return
 		case <-changed:
+		case <-foregroundChanged:
 		}
 	}
 }
@@ -648,4 +718,8 @@ func (self *sidecarConnectGeneration) closeAndWait() {
 	self.subprotocol.Close()
 	self.closePlatform()
 	self.api.Close()
+	if self.watchStarted.Load() {
+		// its reads end with the api, and its waits with the generation and the client
+		<-self.keyListing.done
+	}
 }

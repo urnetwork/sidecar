@@ -13,6 +13,8 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -41,10 +43,12 @@ type storageClashTestStore struct {
 	// repos whose refs answer NOT_FOUND, as a store holding none does
 	missing map[string]bool
 	calls   []string
+	// the ident of each cut a protected move made
+	cuts map[string]Id
 }
 
 func newStorageClashTestStore(evs http.Handler) *storageClashTestStore {
-	return &storageClashTestStore{evs: evs, sizes: map[string]uint64{}, states: map[string]protocol.EvsRepoState{}, missing: map[string]bool{}}
+	return &storageClashTestStore{evs: evs, sizes: map[string]uint64{}, states: map[string]protocol.EvsRepoState{}, missing: map[string]bool{}, cuts: map[string]Id{}}
 }
 
 func (self *storageClashTestStore) record(repo string, call string) {
@@ -106,6 +110,8 @@ func (self *storageClashTestStore) ServeHTTP(writer http.ResponseWriter, request
 		self.states[repo] = move.GetTo()
 		self.stateLock.Unlock()
 		writer.WriteHeader(http.StatusOK)
+	case request.Method == http.MethodPost && route == "move/migration":
+		self.serveProtectedMove(writer, request, repo)
 	case request.Method == http.MethodPut && route == "":
 		self.record(repo, "place")
 		writer.WriteHeader(http.StatusOK)
@@ -123,14 +129,49 @@ func (self *storageClashTestStore) ServeHTTP(writer http.ResponseWriter, request
 	}
 }
 
+// A merge's own move of its source: the cut it names, or a new one, kept until the repo is active again.
+func (self *storageClashTestStore) serveProtectedMove(writer http.ResponseWriter, request *http.Request, repo string) {
+	body, _ := io.ReadAll(request.Body)
+	move := &protocol.EvsMoveRequest{}
+	if err := proto.Unmarshal(body, move); err != nil {
+		writer.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	self.record(repo, "protected move "+move.GetTo().String())
+	self.stateLock.Lock()
+	self.states[repo] = move.GetTo()
+	cut, held := self.cuts[repo]
+	if !held {
+		cut = NewId()
+		self.cuts[repo] = cut
+	}
+	self.stateLock.Unlock()
+	repoId, _ := hex.DecodeString(repo)
+	reply, _ := proto.Marshal(&protocol.EvsRepoObject{
+		RepoId: repoId, State: move.GetTo(), MovedTo: move.GetMovedTo(), MigrationId: move.GetMigrationId(),
+		MigrationSourceCut: cut.Bytes(),
+	})
+	writer.WriteHeader(http.StatusOK)
+	writer.Write(reply)
+}
+
 // A config writer's seam that reads two fixed configs and records what it signs.
 type storageClashTestConfig struct {
 	stateLock sync.Mutex
 	configs   map[Id]*StorageConfigState
 	signed    []*StorageConfigState
+	// another writer's save, which lands once between a plan's reads and whatever the merge does next
+	meanwhile func()
+	readCount int
 }
 
 func (self *storageClashTestConfig) ReadConfig(ctx context.Context, repo *EvsRepo, maxByteCount int64) (*StorageConfigState, error) {
+	if self.meanwhile != nil {
+		if self.readCount += 1; 2 < self.readCount {
+			// the plan has read both configs
+			self.landMeanwhile()
+		}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if config := self.configs[repo.repoId]; config != nil {
@@ -142,10 +183,22 @@ func (self *storageClashTestConfig) ReadConfig(ctx context.Context, repo *EvsRep
 	return &StorageConfigState{Policy: []byte("{}")}, nil
 }
 
-// Records what it signs, and makes it the destination's config, as the config writer's save would.
-func (self *storageClashTestConfig) SignConfig(ctx context.Context, destination *EvsRepo, policy []byte, names []*StorageConfigName) error {
+// Lands the other writer's save that waits, if any.
+func (self *storageClashTestConfig) landMeanwhile() {
+	if meanwhile := self.meanwhile; meanwhile != nil {
+		self.meanwhile, self.readCount = nil, 0
+		meanwhile()
+	}
+}
+
+// Records what it signs, and makes it the destination's config, as the config writer's save would, over held alone.
+func (self *storageClashTestConfig) SignConfig(ctx context.Context, destination *EvsRepo, held []byte, policy []byte, names []*StorageConfigName) error {
+	self.landMeanwhile()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if config := self.configs[destination.repoId]; config != nil && !bytes.Equal(config.Policy, held) {
+		return errors.Join(errStorageMigrateSourcePending, ErrAclSaveStale)
+	}
 	self.signed = append(self.signed, &StorageConfigState{Policy: bytes.Clone(policy), Names: slices.Clone(names)})
 	next := &StorageConfigState{Policy: bytes.Clone(policy)}
 	if held := self.configs[destination.repoId]; held != nil {
@@ -847,6 +900,282 @@ func TestStorageMigrateClashClaimsAnswerThroughCheckpoint(t *testing.T) {
 	}
 }
 
+// A repo created in the source that never got its first key, as an app's when its device joins the destination right
+// then, holds nothing to move: the others move without it, and a merge of it alone is done.
+func TestStorageMigrateLeavesAnUnkeyedRepoOut(t *testing.T) {
+	for _, alone := range []bool{false, true} {
+		test := newStorageClashTest(t)
+		unkeyed := []*SidecarMigrationRepo{
+			test.sourceRepo("letters", protocol.RepoKind_REPO_KIND_GENERAL, "letters", 0),
+			test.sourceRepo("drafts", protocol.RepoKind_REPO_KIND_GENERAL, "drafts", 0),
+		}
+		var notes *SidecarMigrationRepo
+		if !alone {
+			notes = test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes", 10)
+			test.heldRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes")
+		}
+		test.sourceClient = newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if slices.ContainsFunc(unkeyed, func(repo *SidecarMigrationRepo) bool {
+				return strings.Contains(request.URL.Path, evsUrlId(repo.RepoId))
+			}) {
+				evsTestRefuse(writer, &evsTestRefusal{
+					status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING},
+				})
+				return
+			}
+			test.source.ServeHTTP(writer, request)
+		}), newEvsTestStore(t)).client
+		engine := test.engine()
+		test.propose(engine)
+		if alone {
+			if done, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed); err != nil || done.State != SidecarMigrationDone || len(done.Repos) != 0 {
+				t.Fatalf("a merge of unkeyed repos alone: %v, %v", done, err)
+			}
+			continue
+		}
+		migration := test.startClashed(engine)
+		if len(migration.Repos) != 1 || migration.Repos[0].RepoId != notes.RepoId {
+			t.Fatalf("the merge names %d repos beside the one that holds something", len(migration.Repos)-1)
+		}
+		done, err := engine.ResolveClash(t.Context(), *storageClashTestClashOf(t, migration, notes).ClashId, string(SidecarMigrationSkip), SidecarActConfirmed)
+		if err != nil || done.State != SidecarMigrationDone {
+			t.Fatalf("the merge beside unkeyed repos: %v, %v", done, err)
+		}
+	}
+}
+
+// A repo whose creation the log took and whose store never did, as when its device was killed between the two, holds
+// nothing: a whole move goes on without it, and takes it after all where its device reached the old store meanwhile.
+// One this device has read before is lost at its store, and stops the move.
+func TestStorageMigrateWholeGoesOnPastARepoItsStoreNeverHeld(t *testing.T) {
+	test := newStorageClashTest(t)
+	unplaced := test.sourceRepo("listeners", protocol.RepoKind_REPO_KIND_GENERAL, "listeners", 1)
+	placed := false
+	never := &evsTestRefusal{
+		status: http.StatusNotFound, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND},
+	}
+	answer := never
+	test.sourceClient = newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if !placed && strings.Contains(request.URL.Path, evsUrlId(unplaced.RepoId)) {
+			evsTestRefuse(writer, answer)
+			return
+		}
+		test.source.ServeHTTP(writer, request)
+	}), newEvsTestStore(t)).client
+	engine := test.engine()
+	test.propose(engine)
+	unplaced.Admin, unplaced.Step = true, SidecarMigrationStepNone
+	holder := testConfigId("nas")
+	run := &storageMigrationRun{engine: engine, source: test.sourceClient, destination: test.destinationClient, migration: &SidecarMigration{
+		MigrationId: test.migrationId, Whole: true, LogHandedOver: true, State: SidecarMigrationRunning,
+		Destination: &StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holder}, Repos: []*SidecarMigrationRepo{unplaced},
+	}}
+	if err := run.inventory(t.Context()); err != nil || unplaced.Step != SidecarMigrationStepInventoried || unplaced.ObjectCount != 0 {
+		t.Fatalf("counting a repo its store never held: %+v, %v", unplaced, err)
+	}
+	next, err := run.wholeStep(t.Context(), unplaced)
+	if err != nil || next != SidecarMigrationStepFreed || !unplaced.Unplaced {
+		t.Fatalf("moving a repo its store never held: %s, %+v, %v", next, unplaced, err)
+	}
+	unplaced.Step = next
+	if err := run.checkUnplaced(t.Context()); err != nil || !unplaced.Finished() {
+		t.Fatalf("asked again, the store still holds nothing: %+v, %v", unplaced, err)
+	}
+	// an answer that says nothing of the repo lets no client switch: its device may have pushed there meanwhile
+	for _, silent := range []*evsTestRefusal{
+		{status: http.StatusServiceUnavailable, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE}},
+		{status: http.StatusForbidden, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE}},
+	} {
+		answer = silent
+		if err := run.checkUnplaced(t.Context()); !errors.Is(err, errStorageMigrateRetryPending) || !unplaced.Unplaced || !unplaced.Finished() {
+			t.Fatalf("a store that answers %d was read as holding nothing: %+v, %v", silent.status, unplaced, err)
+		}
+	}
+	answer = &evsTestRefusal{
+		status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED},
+	}
+	if err := run.checkUnplaced(t.Context()); err != nil || !unplaced.Finished() {
+		t.Fatalf("a repo deleted there since holds up the switch: %+v, %v", unplaced, err)
+	}
+	placed = true
+	if err := run.checkUnplaced(t.Context()); !errors.Is(err, errStorageMigrateRetryPending) || unplaced.Finished() || unplaced.Unplaced || unplaced.ObjectCount == 0 {
+		t.Fatalf("its device reached the old store meanwhile: %+v, %v", unplaced, err)
+	}
+	lost := &EvsError{Status: http.StatusNotFound, Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}
+	if !run.unplacedAtSource(unplaced.RepoId, lost) {
+		t.Fatal("a repo this device never read counts as one its store lost")
+	}
+	if err := test.sourceClient.Pins().Raise(&EvsPin{RepoId: unplaced.RepoId, RefId: testConfigId("main"), Version: 3, Chain: sha256.Sum256([]byte("chain"))}); err != nil {
+		t.Fatal(err)
+	}
+	if run.unplacedAtSource(unplaced.RepoId, lost) {
+		t.Fatal("a repo this device has read counts as one its store never held")
+	}
+}
+
+// A whole move whose last repo is finished asks the old store again right before the switch, however often it stopped on
+// the way: a repo whose device reached that store during a pause moves, and one whose activation got no answer is asked
+// for by the next run. A source that is over is asked nothing: the clients switched before the run was cut off.
+func TestStorageMigrateWholeAsksTheOldStoreAgainAfterEveryStop(t *testing.T) {
+	test := newStorageClashTest(t)
+	unplaced := test.sourceRepo("listeners", protocol.RepoKind_REPO_KIND_GENERAL, "listeners", 1)
+	const absent, unanswered, placed = 0, 1, 2
+	state, activations := absent, 0
+	test.sourceClient = newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch {
+		case state == placed || !strings.Contains(request.URL.Path, evsUrlId(unplaced.RepoId)):
+			test.source.ServeHTTP(writer, request)
+		case state == absent:
+			evsTestRefuse(writer, &evsTestRefusal{
+				status: http.StatusNotFound, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND},
+			})
+		case strings.HasSuffix(request.URL.Path, "/activate"):
+			activations += 1
+			evsTestRefuse(writer, &evsTestRefusal{
+				status: http.StatusServiceUnavailable, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE},
+			})
+		default:
+			evsTestRefuse(writer, &evsTestRefusal{
+				status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING},
+			})
+		}
+	}), newEvsTestStore(t)).client
+	unplaced.Admin, unplaced.Unplaced, unplaced.Step = true, true, SidecarMigrationStepFreed
+	holder, genesis := testConfigId("nas"), evsTestBytes("network Genesis", 32)
+	migration := &SidecarMigration{
+		MigrationId: test.migrationId, Whole: true, LogHandedOver: true, Detected: true, State: SidecarMigrationRunning, Reason: SidecarMigrationUpgrade,
+		Source:      StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holder, GenesisSha256: genesis},
+		Destination: &StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: genesis},
+		Repos:       []*SidecarMigrationRepo{unplaced},
+	}
+	engine := test.engine()
+	switched, paused, over := 0, false, false
+	var gone error
+	engine.args.Barrier = func(at StorageMigrateBarrier, migrationId Id, repoId Id) error {
+		if at == StorageMigrateBarrierSwitch && paused {
+			return errStorageMigratePaused
+		}
+		return nil
+	}
+	engine.args.WholeAccess = func(ctx context.Context, source StorageStoreRef, destination StorageStoreRef, sourceNeeded bool) (*StorageMigrationWholeAccess, error) {
+		access := &StorageMigrationWholeAccess{SourceOver: over, Switch: func(ctx context.Context) error {
+			switched += 1
+			return nil
+		}}
+		if !sourceNeeded {
+			return access, nil
+		}
+		if gone != nil {
+			return nil, gone
+		}
+		access.Source, access.Destination = test.sourceClient, test.destinationClient
+		access.Repos = func(ctx context.Context) ([]*SidecarMigrationRepo, error) {
+			return nil, errors.New("the log left already")
+		}
+		access.HandOver = func(ctx context.Context, migrationId Id, check func([]*SidecarMigrationRepo) error) error {
+			return errors.New("the log left already")
+		}
+		access.Arrive = func(ctx context.Context, migrationId Id, repoId Id) error { return errors.New("no repo arrives here") }
+		return access, nil
+	}
+	drive := func() error {
+		t.Helper()
+		migration.State = SidecarMigrationRunning
+		run, err := engine.newWholeRun(t.Context(), migration)
+		if err != nil {
+			return err
+		}
+		return run.drive(t.Context())
+	}
+	paused = true
+	if err := drive(); err != nil || migration.State != SidecarMigrationPaused || switched != 0 {
+		t.Fatalf("paused before the switch: %+v, %v", migration, err)
+	}
+	paused, state = false, unanswered
+	for asked := 1; asked <= 2; asked++ {
+		before := activations
+		if err := drive(); !errors.Is(err, errStorageMigrateRetryPending) || migration.State != SidecarMigrationPaused || activations == before || switched != 0 {
+			t.Fatalf("run %d with no answer to the activation: %+v, %v", asked, migration, err)
+		}
+	}
+	state = placed
+	if err := drive(); !errors.Is(err, errStorageMigrateRetryPending) || unplaced.Unplaced || unplaced.Step != SidecarMigrationStepInventoried ||
+		unplaced.ObjectCount == 0 || switched != 0 {
+		t.Fatalf("its device reached the old store during the pause: %+v, %v", unplaced, err)
+	}
+	unplaced.Unplaced, unplaced.Step = true, SidecarMigrationStepFreed
+	run := &storageMigrationRun{engine: engine, migration: migration, whole: &StorageMigrationWholeAccess{}}
+	if err := run.checkUnplaced(t.Context()); !errors.Is(err, errStorageWholeUnasked) || !errors.Is(err, errStorageMigrateRetryPending) {
+		t.Fatalf("a run without its source goes on to the switch: %v", err)
+	}
+	// api's word that it holds no log of the network's ends a hosted source alone
+	gone = errors.Join(errStorageMigrateRetryPending, &SidecarApiError{Status: http.StatusConflict, Code: storageLogLocalCode})
+	if err := drive(); !errors.Is(err, errStorageMigrateRetryPending) || switched != 0 {
+		t.Fatalf("a held store that did not open was passed over: %v", err)
+	}
+	migration.Source, *migration.Destination = *migration.Destination, migration.Source
+	if err := drive(); err != nil || migration.State != SidecarMigrationDone || switched != 1 {
+		t.Fatalf("the hosted store is gone, its grace over: %+v, %v", migration, err)
+	}
+	gone, over = errors.New("the store closed as the clients left it"), true
+	if err := drive(); err != nil || migration.State != SidecarMigrationDone || switched != 2 {
+		t.Fatalf("cut off after the switch: %+v, %v", migration, err)
+	}
+}
+
+// A repo that waits for its first key holds nothing either: a whole move goes on without it and asks once more before
+// the stores switch. One whose keys are there, whose device stopped before it said so, is activated and moves as any.
+func TestStorageMigrateWholeGoesOnPastARepoWithNoKeyYet(t *testing.T) {
+	test := newStorageClashTest(t)
+	unkeyed := test.sourceRepo("drafts", protocol.RepoKind_REPO_KIND_GENERAL, "drafts", 1)
+	const waiting, keyed, active = 0, 1, 2
+	state, activations := waiting, 0
+	test.sourceClient = newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if state == active || !strings.Contains(request.URL.Path, evsUrlId(unkeyed.RepoId)) {
+			test.source.ServeHTTP(writer, request)
+			return
+		}
+		code := protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING
+		if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/activate") {
+			activations += 1
+			if state == keyed {
+				state = active
+				writer.WriteHeader(http.StatusOK)
+				return
+			}
+			code = protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY
+		}
+		evsTestRefuse(writer, &evsTestRefusal{status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: code}})
+	}), newEvsTestStore(t)).client
+	engine := test.engine()
+	test.propose(engine)
+	unkeyed.Admin, unkeyed.Step = true, SidecarMigrationStepNone
+	holder := testConfigId("nas")
+	run := &storageMigrationRun{engine: engine, source: test.sourceClient, destination: test.destinationClient, migration: &SidecarMigration{
+		MigrationId: test.migrationId, Whole: true, LogHandedOver: true, State: SidecarMigrationRunning,
+		Destination: &StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holder}, Repos: []*SidecarMigrationRepo{unkeyed},
+	}}
+	if err := run.inventory(t.Context()); err != nil || unkeyed.Step != SidecarMigrationStepInventoried || unkeyed.ObjectCount != 0 {
+		t.Fatalf("counting a repo with no key: %+v, %v", unkeyed, err)
+	}
+	next, err := run.wholeStep(t.Context(), unkeyed)
+	if err != nil || next != SidecarMigrationStepFreed || !unkeyed.Unplaced {
+		t.Fatalf("moving a repo with no key: %s, %+v, %v", next, unkeyed, err)
+	}
+	unkeyed.Step = next
+	if err := run.checkUnplaced(t.Context()); err != nil || !unkeyed.Finished() || activations != 3 {
+		t.Fatalf("asked again, it still has no key: %+v, %v, after %d activations", unkeyed, err, activations)
+	}
+	state = keyed
+	if err := run.checkUnplaced(t.Context()); !errors.Is(err, errStorageMigrateRetryPending) || unkeyed.Finished() || unkeyed.Unplaced || unkeyed.ObjectCount == 0 {
+		t.Fatalf("its key came meanwhile: %+v, %v", unkeyed, err)
+	}
+	state, unkeyed.Step, unkeyed.ObjectCount = keyed, SidecarMigrationStepNone, 0
+	if err := run.inventory(t.Context()); err != nil || unkeyed.Step != SidecarMigrationStepInventoried || unkeyed.ObjectCount == 0 {
+		t.Fatalf("counting a repo whose keys are there: %+v, %v", unkeyed, err)
+	}
+}
+
 func TestStorageMigrateClashDestinationSelectionKeepsTrustedRefs(t *testing.T) {
 	test := newStorageClashTest(t)
 	engine := test.engine()
@@ -885,6 +1214,33 @@ func TestStorageMigrateClashDestinationSelectionKeepsTrustedRefs(t *testing.T) {
 		!current.Source.Equal(proposal.Source) || !bytes.Equal(current.Destinations[0].GenesisSha256, first) ||
 		!bytes.Equal(current.Destinations[1].GenesisSha256, second) || *current.Destinations[1].HolderId != holder {
 		t.Fatalf("the candidate references changed: %+v", current)
+	}
+}
+
+// One holder's stores of two Geneses are two, whichever of them is the network's: what an export brought back to the
+// device that holds the network's store moves into that store. Under one Genesis, or one that is not known, they may be one
+// service, and nothing is cut there.
+func TestStorageMigrateTakesTwoStoresOfOneHolder(t *testing.T) {
+	holder := evsTestId("the holder of both")
+	first, second := evsTestBytes("the first Genesis", 32), evsTestBytes("the second Genesis", 32)
+	for _, modes := range [][2]StorageMode{
+		{StorageModeIsland, StorageModeIsland}, {StorageModeIsland, StorageModeNetwork}, {StorageModeNetwork, StorageModeIsland},
+	} {
+		for _, c := range []struct {
+			source, destination []byte
+			two                 bool
+		}{
+			{source: first, destination: second, two: true},
+			{source: first, destination: first},
+			{source: first},
+			{destination: second},
+		} {
+			err := storageMigrateCheckHolders(StorageStoreRef{Mode: modes[0], HolderId: &holder, GenesisSha256: c.source},
+				StorageStoreRef{Mode: modes[1], HolderId: &holder, GenesisSha256: c.destination})
+			if c.two && err != nil || !c.two && !errors.Is(err, ErrStorageMigrationIncomplete) {
+				t.Errorf("%s into %s, two stores %t: %v", modes[0], modes[1], c.two, err)
+			}
+		}
 	}
 }
 
@@ -989,6 +1345,347 @@ func TestStorageMigrateClashCrossLogRequiresVerifiedRelease(t *testing.T) {
 	}
 	if len(test.source.callsOf(same.RepoId)) != 0 || len(test.source.callsOf(named.RepoId)) != 0 || len(test.source.callsOf(listeners.RepoId)) != 0 {
 		t.Fatal("unavailable cross-log routes changed the source")
+	}
+}
+
+// Another device makes the network's mailcfg after the detection found none: the log refuses the mover's, which is then
+// asked as the meeting that it is, and any other refusal stays one to retry or skip.
+func TestStorageMigrateClashOfASingletonMadeMeanwhile(t *testing.T) {
+	test := newStorageClashTest(t)
+	mailcfg := test.sourceRepo("mailcfg", protocol.RepoKind_REPO_KIND_MAILCFG, "", 10)
+	notes := test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "", 10)
+	made := test.heldRepo("mailcfg", protocol.RepoKind_REPO_KIND_MAILCFG, "")
+	storageClashTestInboxRows(test)
+	for _, repo := range slices.Concat(test.repos, test.held) {
+		repo.Kind = protocol.RepoKind_REPO_KIND_UNSPECIFIED
+	}
+	test.merges = NewStorageMergeRegistry()
+	test.merges.Register(protocol.RepoKind_REPO_KIND_MAILCFG, func(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error) {
+		return &StorageMergeResult{Written: 1}, nil
+	})
+	held := []*SidecarMigrationRepo{}
+	migration := &SidecarMigration{MigrationId: test.migrationId, Repos: test.repos, Source: StorageStoreRef{Mode: StorageModeIsland},
+		Destination: &StorageStoreRef{Mode: StorageModeNetwork}}
+	run := &storageMigrationRun{engine: test.engine(), migration: migration, source: test.sourceClient, destination: test.destinationClient,
+		keys: &StorageMigrateKeys{},
+		mergeAccess: &StorageMigrationMergeAccess{
+			Repos:      func(ctx context.Context) ([]*SidecarMigrationRepo, error) { return held, nil },
+			Readmit:    func(ctx context.Context) ([]*StorageMigrateReadmit, error) { return nil, nil },
+			CreateRepo: func(ctx context.Context, migrationId Id, repoId Id) error { return ErrConfigRefused },
+		}}
+	if err := run.detect(t.Context()); err != nil || len(migration.Clashes) != 0 {
+		t.Fatalf("the detection: %+v, %v", migration.Clashes, err)
+	}
+	var raised *storageMigrateClashError
+	if err := run.place(t.Context(), mailcfg); !errors.As(err, &raised) || raised.reason != SidecarMigrationClashRefused {
+		t.Fatalf("a refusal with no other mailcfg in the log: %v", err)
+	}
+
+	held = test.held
+	if err := run.place(t.Context(), notes); !errors.As(err, &raised) || len(migration.Clashes) != 0 {
+		t.Fatalf("a refused repo the network may hold many of: %+v, %v", migration.Clashes, err)
+	}
+	var asked *storageMigrateReopenError
+	if err := run.place(t.Context(), mailcfg); !errors.As(err, &asked) {
+		t.Fatalf("a refusal with another mailcfg in the log: %v", err)
+	}
+	clash := storageClashTestClashOf(t, migration, mailcfg)
+	if clash.Reason != SidecarMigrationClashSingleton || *clash.WithRepoId != made.RepoId || clash.Order != 1 || !clash.Open() ||
+		!slices.Equal(clash.Choices, []SidecarMigrationResolution{SidecarMigrationMerge, SidecarMigrationSkip}) || !migration.openClash() {
+		t.Fatalf("the clash: %+v", clash)
+	}
+}
+
+// Two logs name a member's mailbox, its addresses and its vault each their own: each pair meets as one clash, whose
+// kinds are read from the logs' own rows. The mail and the addresses may merge, the vault where the migration's stores
+// bind its merge and only there, and nothing of the source goes before the destination's log and repo answer with what
+// the merge wrote.
+func TestStorageMigrateClashMergesBetweenTwoLogs(t *testing.T) {
+	test := newStorageClashTest(t)
+	mailbox := test.sourceRepo("mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, "", 10)
+	mailcfg := test.sourceRepo("mailcfg", protocol.RepoKind_REPO_KIND_MAILCFG, "", 10)
+	vault := test.sourceRepo("vault", protocol.RepoKind_REPO_KIND_VAULT, "", 10)
+	notes := test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "", 10)
+	heldMailbox := test.heldRepo("mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, "")
+	test.heldRepo("mailcfg", protocol.RepoKind_REPO_KIND_MAILCFG, "")
+	test.heldRepo("vault", protocol.RepoKind_REPO_KIND_VAULT, "")
+	test.heldRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "")
+	storageClashTestInboxRows(test)
+	member, other := evsTestId("sam"), evsTestId("another member")
+	rowOf := func(client *EvsClient, repoId Id) *protocol.AclRepo {
+		return client.args.Config().(*storageClashTestRepoRows).rows[repoId]
+	}
+	for _, repo := range []*SidecarMigrationRepo{mailbox, vault} {
+		rowOf(test.sourceClient, repo.RepoId).OwnerMemberId = member.Bytes()
+	}
+	for _, repo := range test.held[:3] {
+		if repo.Kind != protocol.RepoKind_REPO_KIND_MAILCFG {
+			rowOf(test.destinationClient, repo.RepoId).OwnerMemberId = member.Bytes()
+		}
+	}
+	// what the inventory of a merge knows: each repo's id alone
+	for _, repo := range slices.Concat(test.repos, test.held) {
+		repo.Kind = protocol.RepoKind_REPO_KIND_UNSPECIFIED
+	}
+	test.destination.evs = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		body, _ := proto.Marshal(&protocol.EvsRefsReply{Format: 1, All: true})
+		writer.WriteHeader(http.StatusOK)
+		writer.Write(body)
+	})
+	merges := []Id{}
+	keysMissing := true
+	test.merges = NewStorageMergeRegistry()
+	for _, kind := range []protocol.RepoKind{
+		protocol.RepoKind_REPO_KIND_MAILBOX, protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_VAULT, protocol.RepoKind_REPO_KIND_GENERAL,
+	} {
+		test.merges.Register(kind, func(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error) {
+			if keysMissing {
+				return nil, fmt.Errorf("the destination's mailbox: %w", ErrGkmKeyMissing)
+			}
+			merges = append(merges, args.Destination.RepoId())
+			return &StorageMergeResult{Written: 1}, nil
+		})
+	}
+	keysOf := []Id{}
+	migration := &SidecarMigration{MigrationId: test.migrationId, Repos: test.repos, Source: StorageStoreRef{Mode: StorageModeIsland},
+		Destination: &StorageStoreRef{Mode: StorageModeNetwork}}
+	run := &storageMigrationRun{engine: test.engine(), migration: migration, source: test.sourceClient, destination: test.destinationClient,
+		mergeAccess: &StorageMigrationMergeAccess{
+			Repos:   func(ctx context.Context) ([]*SidecarMigrationRepo, error) { return test.held, nil },
+			Readmit: func(ctx context.Context) ([]*StorageMigrateReadmit, error) { return nil, nil },
+			TargetKeys: func(ctx context.Context, repoId Id) error {
+				keysOf = append(keysOf, repoId)
+				return nil
+			},
+		}}
+	if err := run.detect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	merge, skip := SidecarMigrationMerge, SidecarMigrationSkip
+	for repo, choices := range map[*SidecarMigrationRepo][]SidecarMigrationResolution{mailbox: {merge, skip}, mailcfg: {merge, skip}, vault: {skip}} {
+		clash := storageClashTestClashOf(t, migration, repo)
+		if clash.Reason != SidecarMigrationClashSingleton || !slices.Equal(clash.Choices, choices) {
+			t.Fatalf("%s meets the destination's as %s, choices %v", repo.Kind, clash.Reason, clash.Choices)
+		}
+	}
+	if migration.clashOfRepo(notes.RepoId) != nil || len(migration.Clashes) != 3 {
+		t.Fatalf("the clashes: %+v", migration.Clashes)
+	}
+	// another member's vault is no clash with this one's
+	rowOf(test.destinationClient, test.held[2].RepoId).OwnerMemberId = other.Bytes()
+	apart := &storageMigrationRun{engine: run.engine, migration: &SidecarMigration{MigrationId: test.migrationId, Source: migration.Source,
+		Destination: migration.Destination, Repos: []*SidecarMigrationRepo{{RepoId: vault.RepoId}}},
+		source: run.source, destination: run.destination, mergeAccess: run.mergeAccess}
+	if err := apart.detect(t.Context()); err != nil || len(apart.migration.Clashes) != 0 {
+		t.Fatalf("two members' vaults: %+v, %v", apart.migration.Clashes, err)
+	}
+
+	migration.clashOfRepo(mailbox.RepoId).Choice = merge
+	step := func(want SidecarMigrationStep) error {
+		t.Helper()
+		next, err := run.repoStep(t.Context(), mailbox, run.routeOf(mailbox))
+		if next != want {
+			t.Fatalf("the mailbox went to %s, not %s: %v", next, want, err)
+		}
+		if err == nil {
+			mailbox.Step = next
+		}
+		return err
+	}
+	if err := step(SidecarMigrationStepCut); err != nil || mailbox.SourceCutId == nil {
+		t.Fatalf("the source's cut: %v", err)
+	}
+	if err := step(SidecarMigrationStepMerged); !errors.Is(err, errStorageMigrateSourcePending) {
+		t.Fatalf("a merge before this device's key of the destination's mailbox: %v", err)
+	}
+	keysMissing = false
+	if err := step(SidecarMigrationStepMerged); err != nil || !slices.Equal(merges, []Id{heldMailbox.RepoId}) || !slices.Contains(keysOf, heldMailbox.RepoId) {
+		t.Fatalf("the merge: into %v with the keys of %v, %v", merges, keysOf, err)
+	}
+	row := rowOf(test.destinationClient, heldMailbox.RepoId)
+	row.Deletion = &protocol.AclRepoDeletionRow{DeletedAt: 1}
+	if err := step(SidecarMigrationStepFreed); !errors.Is(err, errStorageMigrateSourcePending) || !errors.Is(err, ErrStorageMigrateMismatch) {
+		t.Fatalf("the source's release after the destination's mailbox was deleted: %v", err)
+	}
+	row.Deletion = nil
+	test.destination.missing[evsUrlId(heldMailbox.RepoId)] = true
+	if err := step(SidecarMigrationStepFreed); !errors.Is(err, errStorageMigrateSourcePending) {
+		t.Fatalf("the source's release with no answer of the destination's: %v", err)
+	}
+	if state := test.source.states[evsUrlId(mailbox.RepoId)]; state != protocol.EvsRepoState_EVS_REPO_MOVING {
+		t.Fatalf("the source is %s before its release", state)
+	}
+	delete(test.destination.missing, evsUrlId(heldMailbox.RepoId))
+	if err := step(SidecarMigrationStepFreed); err != nil || test.source.states[evsUrlId(mailbox.RepoId)] != protocol.EvsRepoState_EVS_REPO_MOVED {
+		t.Fatalf("the source's release: %v", err)
+	}
+	// a vault's merge these stores bind none of, one registered for a single log aside: nothing is cut
+	migration.clashOfRepo(vault.RepoId).Choice = merge
+	if _, err := run.repoStep(t.Context(), vault, run.routeOf(vault)); !errors.Is(err, ErrStorageMigrationIncomplete) || len(test.source.callsOf(vault.RepoId)) != 0 {
+		t.Fatalf("a vault's merge into another log: %v", err)
+	}
+	rowOf(test.destinationClient, test.held[2].RepoId).OwnerMemberId = member.Bytes()
+	vaultInto := []Id{}
+	run.mergeAccess.MergeVault = func(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error) {
+		vaultInto = append(vaultInto, args.Destination.RepoId())
+		return &StorageMergeResult{Written: 1}, nil
+	}
+	moved := &SidecarMigrationRepo{RepoId: vault.RepoId}
+	bound := &storageMigrationRun{engine: run.engine, migration: &SidecarMigration{MigrationId: test.migrationId, Source: migration.Source,
+		Destination: migration.Destination, Repos: []*SidecarMigrationRepo{moved}},
+		source: run.source, destination: run.destination, mergeAccess: run.mergeAccess}
+	if err := bound.detect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	clash := storageClashTestClashOf(t, bound.migration, moved)
+	if !slices.Equal(clash.Choices, []SidecarMigrationResolution{merge, skip}) {
+		t.Fatalf("a bound vault merge offers %v", clash.Choices)
+	}
+	clash.Choice = merge
+	for _, want := range []SidecarMigrationStep{SidecarMigrationStepCut, SidecarMigrationStepMerged, SidecarMigrationStepFreed} {
+		next, err := bound.repoStep(t.Context(), moved, bound.routeOf(moved))
+		if err != nil || next != want {
+			t.Fatalf("the vault went to %s, not %s: %v", next, want, err)
+		}
+		moved.Step = next
+	}
+	if !slices.Equal(vaultInto, []Id{test.held[2].RepoId}) || test.source.states[evsUrlId(vault.RepoId)] != protocol.EvsRepoState_EVS_REPO_MOVED {
+		t.Fatalf("the vault merged into %v, its source %s", vaultInto, test.source.states[evsUrlId(vault.RepoId)])
+	}
+}
+
+// Two logs' configs each name a repo "notes": the two meet as a clash by kind and name, a third of that name in another
+// kind meets nothing, and every repo that moves takes its name along in one signing, the kept one its device's.
+func TestStorageMigrateClashByNameBetweenTwoLogs(t *testing.T) {
+	test := newStorageClashTest(t)
+	general, record := protocol.RepoKind_REPO_KIND_GENERAL, protocol.RepoKind_REPO_KIND_RECORD
+	notes := test.sourceRepo("notes", general, "", 10)
+	photos := test.sourceRepo("photos", general, "", 10)
+	ledger := test.sourceRepo("ledger", record, "", 10)
+	unnamed := test.sourceRepo("unnamed", general, "", 10)
+	code := test.sourceRepo("code", general, "", 10)
+	held := test.heldRepo("notes", general, "notes")
+	test.heldRepo("ledger", general, "ledger")
+	test.heldRepo("unnamed", general, "")
+	test.heldRepo("code", general, "code")
+	storageClashTestInboxRows(test)
+	for _, repo := range slices.Concat(test.repos, test.held) {
+		repo.Kind = protocol.RepoKind_REPO_KIND_UNSPECIFIED
+	}
+	sourceNames := map[Id]string{notes.RepoId: "notes", photos.RepoId: "photos", ledger.RepoId: "ledger", code.RepoId: "code"}
+	test.source.evs = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		reply := &protocol.EvsRefsReply{Format: 1, All: true}
+		if strings.Contains(request.URL.Path, evsUrlId(code.RepoId)) {
+			refId := evsTestId("code main")
+			reply.Refs = append(reply.Refs, &protocol.EvsHeadSummary{RefId: refId.Bytes(), Version: 1, RefMode: protocol.EvsRefMode_EVS_REF_GIT})
+		}
+		body, _ := proto.Marshal(reply)
+		writer.WriteHeader(http.StatusOK)
+		writer.Write(body)
+	})
+	merged := func(context.Context, *StorageMergeArgs) (*StorageMergeResult, error) {
+		return &StorageMergeResult{}, nil
+	}
+	test.merges = NewStorageMergeRegistry()
+	test.merges.Register(general, merged)
+	signed := []map[Id]string{}
+	var refusal error
+	rename := func(ctx context.Context, names map[Id]string) error {
+		if refusal != nil {
+			return refusal
+		}
+		signed = append(signed, maps.Clone(names))
+		return nil
+	}
+	runOf := func(rename func(context.Context, map[Id]string) error) *storageMigrationRun {
+		repos := []*SidecarMigrationRepo{}
+		for _, repo := range test.repos {
+			repos = append(repos, &SidecarMigrationRepo{RepoId: repo.RepoId, Admin: true})
+		}
+		return &storageMigrationRun{engine: test.engine(), source: test.sourceClient, destination: test.destinationClient,
+			migration: &SidecarMigration{MigrationId: test.migrationId, Repos: repos,
+				Source: StorageStoreRef{Mode: StorageModeIsland}, Destination: &StorageStoreRef{Mode: StorageModeNetwork}},
+			mergeAccess: &StorageMigrationMergeAccess{
+				SourceLabel: "Pixel",
+				Repos:       func(ctx context.Context) ([]*SidecarMigrationRepo, error) { return test.held, nil },
+				SourceNames: func(ctx context.Context) (map[Id]string, error) { return sourceNames, nil },
+				Rename:      rename,
+			}}
+	}
+	run := runOf(rename)
+	if err := errors.Join(run.readSourceNames(t.Context()), run.detect(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	keepBoth, merge, skip := SidecarMigrationKeepBoth, SidecarMigrationMerge, SidecarMigrationSkip
+	clash := storageClashTestClashOf(t, run.migration, notes)
+	if clash.Reason != SidecarMigrationClashName || *clash.WithRepoId != held.RepoId || clash.KeepBothName != "notes (Pixel)" ||
+		!slices.Equal(clash.Choices, []SidecarMigrationResolution{keepBoth, merge, skip}) {
+		t.Fatalf("the two repos named notes: %+v", clash)
+	}
+	// a git ref merges through a device's own mounts alone
+	if clash := storageClashTestClashOf(t, run.migration, code); !slices.Equal(clash.Choices, []SidecarMigrationResolution{keepBoth, skip}) {
+		t.Fatalf("a git repo's choices: %v", clash.Choices)
+	}
+	if len(run.migration.Clashes) != 2 {
+		t.Fatalf("the clashes: %+v", run.migration.Clashes)
+	}
+	run.migration.clashOfRepo(notes.RepoId).Choice = keepBoth
+	run.migration.clashOfRepo(code.RepoId).Choice = skip
+
+	refusal = errors.New("the network takes one base a minute")
+	if err := run.carryNames(t.Context()); !errors.Is(err, errStorageMigrateRetryPending) || run.migration.NamesCarried {
+		t.Fatalf("a signing that did not land: %v, carried %t", err, run.migration.NamesCarried)
+	}
+	refusal = nil
+	for range 2 {
+		if err := run.carryNames(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[Id]string{notes.RepoId: "notes (Pixel)", photos.RepoId: "photos", ledger.RepoId: "ledger"}
+	if len(signed) != 1 || !maps.Equal(signed[0], want) {
+		t.Fatalf("the names signed: %v, not once %v", signed, want)
+	}
+	if kept := storageMigrateKeptName(strings.Repeat("é", 64), "Pixel"); len(kept) != 128 || !strings.HasSuffix(kept, "é (Pixel)") {
+		t.Fatalf("a long name kept beside another: %d bytes, %q", len(kept), kept)
+	}
+	// keep both's own step names its repo through the same seam
+	if err := run.rename(t.Context(), run.migration.repo(notes.RepoId)); err != nil || len(signed) != 2 || !maps.Equal(signed[1], map[Id]string{notes.RepoId: "notes (Pixel)"}) {
+		t.Fatalf("the kept repo's rename: %v, %v", signed, err)
+	}
+
+	// into a store an export brought back, that store's repo is the one named for the export and the other keeps its name
+	restored := runOf(rename)
+	restored.migration.DestinationExportMillis = time.Date(2026, time.November, 20, 15, 4, 5, 0, time.UTC).UnixMilli()
+	if err := errors.Join(restored.readSourceNames(t.Context()), restored.detect(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	if clash := storageClashTestClashOf(t, restored.migration, notes); clash.KeepBothName != "notes (export 20 Nov)" || !clash.KeepBothHeld {
+		t.Fatalf("beside an export's copy: %+v", clash)
+	}
+	restored.migration.clashOfRepo(notes.RepoId).Choice = keepBoth
+	restored.migration.clashOfRepo(code.RepoId).Choice = skip
+	signed = nil
+	if err := errors.Join(restored.carryNames(t.Context()), restored.rename(t.Context(), restored.migration.repo(notes.RepoId))); err != nil {
+		t.Fatal(err)
+	}
+	both := map[Id]string{notes.RepoId: "notes", held.RepoId: "notes (export 20 Nov)"}
+	carried := map[Id]string{photos.RepoId: "photos", ledger.RepoId: "ledger"}
+	maps.Copy(carried, both)
+	if len(signed) != 2 || !maps.Equal(signed[0], carried) || !maps.Equal(signed[1], both) {
+		t.Fatalf("the names signed beside an export's copy: %v", signed)
+	}
+
+	// a device that may not sign the destination's settings is offered no keep both, and moves its repos unnamed
+	member := runOf(nil)
+	if err := errors.Join(member.readSourceNames(t.Context()), member.detect(t.Context()), member.carryNames(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	if clash := storageClashTestClashOf(t, member.migration, notes); !slices.Equal(clash.Choices, []SidecarMigrationResolution{merge, skip}) || clash.KeepBothName != "" {
+		t.Fatalf("a member's choices: %+v", clash)
+	}
+	if unnamedRepo := run.migration.repo(unnamed.RepoId); unnamedRepo.Name != "" || run.migration.clashOfRepo(unnamed.RepoId) != nil {
+		t.Fatalf("a repo without a name: %+v", unnamedRepo)
 	}
 }
 
@@ -1967,6 +2664,41 @@ func TestStorageMigrateReplaysMoreVersionsThanOneHistory(t *testing.T) {
 			t.Fatalf("run %d: %+v, %v", run+1, result, err)
 		}
 		storageSameIdRequire(t, test.destination, filePath, "version 10")
+	}
+}
+
+// A store that is away as the run opens it leaves the move paused and says why, and the resume with it back goes on.
+func TestStorageMigrateStoreAwayAsTheRunOpensPauses(t *testing.T) {
+	test := newStorageClashTest(t)
+	test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes", 10)
+	test.heldRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes")
+	engine := test.engine()
+	test.propose(engine)
+	client := engine.args.Client
+	engine.args.Client = func(context.Context, StorageStoreRef) (*EvsClient, error) {
+		return nil, fmt.Errorf("open the store: %w", &EvsHolderOfflineError{HolderId: test.pixel, Holder: "nas", Err: errors.New("no listener")})
+	}
+	migration, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+	if _, offline := EvsHolderOfflineOf(err); !offline || migration.State != SidecarMigrationPaused || migration.Error == "" {
+		t.Fatalf("a start with the store away: %+v, %v", migration, err)
+	}
+	if kept, err := engine.Get(test.migrationId); err != nil || kept.State != SidecarMigrationPaused || kept.Error != migration.Error {
+		t.Fatalf("the record of it: %+v, %v", kept, err)
+	}
+	engine.args.Client = client
+	if migration, err := engine.Resume(t.Context(), test.migrationId, SidecarActConfirmed); !errors.Is(err, ErrStorageClashOpen) || migration.State != SidecarMigrationClashed {
+		t.Fatalf("the resume with the store back: %+v, %v", migration, err)
+	}
+}
+
+// A repo whose keys got no answer from gkm is tried again, so a move whose network goes in that step pauses as it does
+// in any other. A client that has no gkm at all is not.
+func TestStorageMigrateTriesARepoAgainWhereGkmGaveNoAnswer(t *testing.T) {
+	if err := fmt.Errorf("repo %s, toward placed: %w", NewId(), gkmUnanswered("the re-form")); !StoreUnanswered(err) {
+		t.Errorf("a lost answer ends the move: %v", err)
+	}
+	if StoreUnanswered(ErrGkmUnavailable) {
+		t.Error("a client without gkm is asked again")
 	}
 }
 

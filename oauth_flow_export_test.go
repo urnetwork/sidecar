@@ -130,6 +130,12 @@ func (self *ConnectWorldForTest) HoldWrites(hold func(repoId Id, writer Id)) {
 	self.world.beforeWrite = hold
 }
 
+// Blocks until a wait set after the clock's first count waits is due within timeout from now, so an Advance by timeout
+// fires it.
+func (self *ConnectWorldForTest) AwaitWaitDue(count int, timeout time.Duration) {
+	self.world.clock.awaitWaitDue(count, self.world.clock.Now().Add(timeout))
+}
+
 // Runs after once each write a device's store makes ends, landed or not, with its error; nil runs none.
 func (self *ConnectWorldForTest) AfterWrites(after func(repoId Id, writer Id, err error)) {
 	self.stateLock.Lock()
@@ -253,6 +259,9 @@ type ConnectDeviceArgsForTest struct {
 	Log Logger
 	// Nil writes no support events.
 	SupportLog SupportLogWriter
+	// The person's answer in the key origin's sheet on a page: what is saved, its lines and what the passkey is over. Nil
+	// has nobody answer.
+	ConfirmSave func(save HarnessSave, facts []*ApprovalLine, content []byte) error
 }
 
 // One device of the world: see the file header.
@@ -376,9 +385,15 @@ func (self *ConnectDeviceForTest) Restart() {
 			return !args.Tagged && !args.ReadOnly && !args.NotApprovalCapable, nil
 		},
 		Authorizer: func() ConnectAuthorizer { return args.Authorizer },
-		Settings:   args.Settings,
-		Clock:      world.world.clock,
-		Log:        args.Log,
+		ConfirmSave: func(ctx context.Context, saving *harnessSaving) error {
+			if args.ConfirmSave == nil {
+				return ErrSidecarActPresence
+			}
+			return args.ConfirmSave(saving.save, saving.facts, saving.content)
+		},
+		Settings: args.Settings,
+		Clock:    world.world.clock,
+		Log:      args.Log,
 	})
 	if err != nil {
 		world.t.Fatal(err)
@@ -393,6 +408,13 @@ func (self *ConnectDeviceForTest) Restart() {
 		world.t.Fatal(err)
 	}
 	self.Connector, self.Client = connector, client
+}
+
+// Has each write the device's store makes answer err in place of landing, nil to land.
+func (self *ConnectDeviceForTest) FailWrites(err error) {
+	self.world.world.stateLock.Lock()
+	defer self.world.world.stateLock.Unlock()
+	self.repos.writeErr = err
 }
 
 // One sync of repoId by the device's keeper: it seals for the askers and drops what it should.

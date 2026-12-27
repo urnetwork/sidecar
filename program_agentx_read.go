@@ -458,6 +458,7 @@ func (self *agentxInventory) UnmarshalJSONFrom(decoder *jsontext.Decoder) error 
 type agentxManifest struct {
 	Deadline     agentxDeadlineSeconds    `json:"deadline"`
 	ItemDeadline agentxDeadlineSeconds    `json:"item_deadline"`
+	QuestionWait agentxDeadlineSeconds    `json:"question_timeout"`
 	Format       int                      `json:"format"`
 	Id           string                   `json:"id"`
 	Kind         ProgramKind              `json:"kind"`
@@ -658,10 +659,10 @@ func agentxCheckedDefinition(manifest *agentxManifest, members map[string]agentx
 	// A declaration needs an exact execution digest, as the writer requires. A legacy archive without one may still
 	// carry a budget that digest cannot represent.
 	definition.DeclaredWork = plan
-	if err := definition.setDeadlineSeconds(uint64(manifest.Deadline), uint64(manifest.ItemDeadline)); err != nil {
+	if err := definition.setDeadlineSeconds(uint64(manifest.Deadline), uint64(manifest.ItemDeadline), uint64(manifest.QuestionWait)); err != nil {
 		return nil, agentxRefusal("archive deadline")
 	}
-	if plan != nil || manifest.Deadline != 0 || manifest.ItemDeadline != 0 {
+	if plan != nil || manifest.Deadline != 0 || manifest.ItemDeadline != 0 || manifest.QuestionWait != 0 {
 		if _, err := programManifestSha256WithWork(definition, work); err != nil {
 			return nil, agentxRefusal("archive execution manifest")
 		}

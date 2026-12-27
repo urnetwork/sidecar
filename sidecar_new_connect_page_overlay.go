@@ -749,6 +749,7 @@ type pageOverlaySidecarNetwork struct {
 	compiled        *BridgeCompiled
 	compiledState   *ConfigState
 	compiledVersion uint64
+	compiledPaired  *BridgeCompileLocal
 	// the block the last compile held, and the record it came from (QD-1205)
 	block       *bridge.BridgeBlock
 	blockRecord []byte
@@ -884,11 +885,15 @@ func (self *pageOverlaySidecarNetwork) Compile(ctx context.Context, sidecarId Id
 			return nil, err
 		}
 	}
+	paired, err := self.pairedLocal(ctx, state, sidecarId)
+	if err != nil {
+		return nil, err
+	}
 	version := self.bindings.Version()
 	held := func() *BridgeCompiled {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.compiledState == state && self.compiledVersion == version {
+		if self.compiledState == state && self.compiledVersion == version && samePageOverlayPaired(self.compiledPaired, paired) {
 			return self.compiled
 		}
 		return nil
@@ -920,6 +925,11 @@ func (self *pageOverlaySidecarNetwork) Compile(ctx context.Context, sidecarId Id
 		Bindings:            self.bindings.Snapshot(),
 		PreviousBlock:       block,
 		PreviousBlockRecord: blockRecord,
+
+		Community:             paired.Community,
+		StorageModeUnverified: paired.StorageModeUnverified,
+		PairedPeers:           paired.PairedPeers,
+		RefusedPairedPeers:    paired.RefusedPairedPeers,
 	}, nil)
 	if err != nil {
 		return nil, err
@@ -927,10 +937,41 @@ func (self *pageOverlaySidecarNetwork) Compile(ctx context.Context, sidecarId Id
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.compiled, self.compiledState, self.compiledVersion = compiled, state, version
+		self.compiled, self.compiledState, self.compiledVersion, self.compiledPaired = compiled, state, version, paired
 		self.block, self.blockRecord = compiled.Block, compiled.BlockRecord
 	}()
 	return compiled, nil
+}
+
+// The devices this island is paired with as this compile routes them (D-ACL-29; §17.4's Community addresses): the
+// paired half of the local facts, as the bridge compiles it, over the reach each answered last. sidecarId, where it is
+// one of them with no answer yet, is asked now, within BindingFetchTimeout, and its refusal is the compile's.
+func (self *pageOverlaySidecarNetwork) pairedLocal(ctx context.Context, state *ConfigState, sidecarId Id) (*BridgeCompileLocal, error) {
+	local := &BridgeCompileLocal{}
+	if sidecarId != (Id{}) && configRowPaired(state.SidecarRow(sidecarId)) && self.sidecar.PairedBridgeStorageMode() == StorageModeIsland &&
+		self.sidecar.lastIslandPairReach(sidecarId) == nil {
+		askCtx, cancel := context.WithTimeout(ctx, self.settings.BindingFetchTimeout)
+		defer cancel()
+		if _, err := self.sidecar.IslandPairReach(askCtx, sidecarId); err != nil {
+			return nil, fmt.Errorf("%w: a paired device that does not answer: %w", ErrPageOverlayRefused, err)
+		}
+	}
+	bridgePairedLocal(self.sidecar, func() []*BridgePairedPeer {
+		answers := []*BridgePairedPeer{}
+		for _, peerId := range bridgePairedSidecars(state) {
+			if answer := BridgePairedPeerOf(peerId, self.sidecar.lastIslandPairReach(peerId)); answer != nil {
+				answers = append(answers, answer)
+			}
+		}
+		return answers
+	}, state, local)
+	return local, nil
+}
+
+// Whether two compiles take the paired devices alike.
+func samePageOverlayPaired(a, b *BridgeCompileLocal) bool {
+	return a != nil && b != nil && a.Community == b.Community && a.StorageModeUnverified == b.StorageModeUnverified &&
+		slices.EqualFunc(a.PairedPeers, b.PairedPeers, sameBridgePairedPeer) && slices.Equal(a.RefusedPairedPeers, b.RefusedPairedPeers)
 }
 
 // Fetches sidecarId's binding and keeps it once it verifies under the identity key state admits: the device's current

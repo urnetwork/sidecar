@@ -231,8 +231,8 @@ func (self *gkmReconcilerWorld) wrapKey(generation uint64, c8 string, recipient 
 
 // §2.8's TTLs on a fake clock: a lost claim's staged deliveries and recovery wraps at 24 h, a generation's deliveries
 // once the next generation exists, a delivery to an older key 30 days after one to a newer key, KeyPackages and
-// claims at 90 days and a revoked sidecar's KeyPackages at once, a ReaderKey past its not_after, and Welcomes at 90
-// days with a pointer gone at its recipient's ack.
+// claims at 90 days and a revoked sidecar's KeyPackages at once, a ReaderKey 400 days past its not_after and a revoked
+// sidecar's at it, and Welcomes at 90 days with a pointer gone at its recipient's ack.
 func TestGkmSweepHonorsEachTtl(t *testing.T) {
 	world := newGkmReconcilerWorld(t)
 	fixture := world.fixture
@@ -268,10 +268,12 @@ func TestGkmSweepHonorsEachTtl(t *testing.T) {
 	for _, key := range []string{kpKey, kpClaimKey, revokedKpKey} {
 		fixture.put("meta-1", key, []byte("a KeyPackage or claim"))
 	}
-	// a ReaderKey lapsing in 7 days
-	readerKeyKey := GkmReaderKeyKey(leaf)
-	readerKeyBody := fixture.marshal(&protocol.ReaderKey{SidecarId: leaf.Bytes(), XwingPublicKey: bytes.Repeat([]byte{1}, 1216), NotAfter: start.Add(7 * 24 * time.Hour).UnixMilli()})
-	fixture.put("meta-1", readerKeyKey, fixture.marshal(&bridge.Signed{Body: readerKeyBody, Type: uint32(bridge.SignedType_SIGNED_READER_KEY)}))
+	// ReaderKeys lapsing in 7 days
+	readerKeyKey, revokedReaderKeyKey := GkmReaderKeyKey(leaf), GkmReaderKeyKey(revoked)
+	for sidecarId, key := range map[sidecar.Id]string{leaf: readerKeyKey, revoked: revokedReaderKeyKey} {
+		readerKeyBody := fixture.marshal(&protocol.ReaderKey{SidecarId: sidecarId.Bytes(), XwingPublicKey: bytes.Repeat([]byte{1}, 1216), NotAfter: start.Add(7 * 24 * time.Hour).UnixMilli()})
+		fixture.put("meta-1", key, fixture.marshal(&bridge.Signed{Body: readerKeyBody, Type: uint32(bridge.SignedType_SIGNED_READER_KEY)}))
+	}
 
 	fixture.clock.Advance(23 * time.Hour)
 	newKeyWrap := world.wrapKey(2, c8, recipient, 2)
@@ -305,8 +307,8 @@ func TestGkmSweepHonorsEachTtl(t *testing.T) {
 	if stands("meta-1", pointerKey) {
 		t.Errorf("a Welcome pointer stayed past its recipient's ack")
 	}
-	if stands("meta-1", readerKeyKey) {
-		t.Errorf("a ReaderKey stayed past its not_after")
+	if stands("meta-1", revokedReaderKeyKey) || !stands("meta-1", readerKeyKey) {
+		t.Errorf("past not_after the revoked sidecar's ReaderKey stands %t, the closed one's %t", stands("meta-1", revokedReaderKeyKey), stands("meta-1", readerKeyKey))
 	}
 	if !stands("meta-2", welcomeKey) || !stands("meta-1", kpKey) || !stands("meta-1", kpClaimKey) {
 		t.Errorf("an object went before its 90 days")
@@ -322,6 +324,17 @@ func TestGkmSweepHonorsEachTtl(t *testing.T) {
 	world.sweep()
 	if stands("meta-2", welcomeKey) || stands("meta-1", kpKey) || stands("meta-1", kpClaimKey) {
 		t.Errorf("a Welcome, KeyPackage or claim stayed past 90 days")
+	}
+
+	fixture.clock.Advance(309 * 24 * time.Hour)
+	world.sweep()
+	if !stands("meta-1", readerKeyKey) {
+		t.Errorf("a ReaderKey went before 400 days past its not_after")
+	}
+	fixture.clock.Advance(2 * 24 * time.Hour)
+	world.sweep()
+	if stands("meta-1", readerKeyKey) {
+		t.Errorf("a ReaderKey stayed 400 days past its not_after")
 	}
 }
 

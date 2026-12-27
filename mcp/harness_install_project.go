@@ -112,6 +112,19 @@ func (self *harnessInstallProject) rememberDirectories(path string) error {
 	return nil
 }
 
+// Lets go of a directory about to be removed, which the later checks would miss otherwise.
+func (self *harnessInstallProject) forgetDirectory(path string) error {
+	relative, err := self.relative(path)
+	if err != nil {
+		return err
+	}
+	if directory := self.directories[relative]; directory != nil {
+		directory.root.Close()
+	}
+	delete(self.directories, relative)
+	return nil
+}
+
 // Pins a link's meaning before reading its contents. A plain or absent file needs no link identity.
 func (self *harnessInstallProject) rememberFile(path string) error {
 	info, err := self.root.Lstat(path)

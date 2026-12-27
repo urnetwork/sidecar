@@ -13,6 +13,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -260,6 +261,46 @@ func TestEvsLfsStoreLockedRepoWritesVersioningZero(t *testing.T) {
 	}
 	if entry := lfs.entry(t, oid); entry.GetVersioning() != uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT) {
 		t.Fatalf("a locked repo's creation wrote versioning %d", entry.GetVersioning())
+	}
+}
+
+// Outside §19.11's format2 gate an object is refused with its reason and nothing is sent: written versioned, every
+// reader ignores it, so the person's file would look saved and open nowhere. A locked repo's objects are versioned, so
+// one stored there reads. Once the gate opens the same push stores the object, which reads back.
+func TestEvsLfsStoreRefusesOutsideTheGate(t *testing.T) {
+	lfs := newEvsTestLfsStore(t)
+	admitted := false
+	lfs.writer.test.client.SetFormat2Source(func() bool { return admitted })
+	content, oid := evsTestLfsObject("a photo", 600)
+	if _, err := lfs.put(t, oid, content); !errors.Is(err, ErrEvsFormatUnsupported) || !strings.Contains(err.Error(), "git-lfs files need storage format 2") {
+		t.Fatalf("an object put outside the gate: %v", err)
+	}
+	if posted := len(lfs.writer.server.postedStatements); posted != 0 {
+		t.Fatalf("a refused object sent %d statements", posted)
+	}
+
+	admitted = true
+	if _, err := lfs.put(t, oid, content); err != nil {
+		t.Fatalf("the object once the gate opened: %v", err)
+	}
+	read := bytes.Buffer{}
+	if _, err := lfs.store.Get(t.Context(), oid, &read); err != nil || !bytes.Equal(read.Bytes(), content) {
+		t.Fatalf("the object read back as %d bytes: %v", read.Len(), err)
+	}
+
+	locked := newEvsTestLfsStore(t)
+	locked.writer.test.client.SetFormat2Source(func() bool { return false })
+	locked.writer.world.config.stateLock.Lock()
+	repo := proto.Clone(locked.writer.world.config.repo).(*protocol.AclRepo)
+	repo.Lock = protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED
+	locked.writer.world.config.repo = repo
+	locked.writer.world.config.stateLock.Unlock()
+	if _, err := locked.put(t, oid, content); err != nil {
+		t.Fatalf("an object put in a locked repo outside the gate: %v", err)
+	}
+	read.Reset()
+	if _, err := locked.store.Get(t.Context(), oid, &read); err != nil || !bytes.Equal(read.Bytes(), content) {
+		t.Fatalf("a locked repo's object read back as %d bytes: %v", read.Len(), err)
 	}
 }
 

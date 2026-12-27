@@ -228,14 +228,21 @@ type tlsCustomTestKeys struct {
 	stateLock sync.Mutex
 	files     map[Id][]byte
 	locals    map[string][]byte
+	// what each read of a repo answers instead, nil for its file
+	unread error
+	// what a read of a local copy answers instead, nil for the copy
+	localUnread error
 }
 
 func (self *tlsCustomTestKeys) ReadKeyFile(ctx context.Context, repoId Id, domain string) ([]byte, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.unread != nil {
+		return nil, self.unread
+	}
 	data, ok := self.files[repoId]
 	if !ok {
-		return nil, ErrTlsCustomKeyUnavailable
+		return nil, ErrTlsCustomKeyFileAbsent
 	}
 	return data, nil
 }
@@ -250,13 +257,32 @@ func (self *tlsCustomTestKeys) WriteKeyFile(ctx context.Context, repoId Id, doma
 func (self *tlsCustomTestKeys) LocalKeyFile(domain string) []byte {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.localUnread != nil {
+		return nil
+	}
 	return self.locals[domain]
+}
+
+func (self *tlsCustomTestKeys) ReadLocalKeyFile(domain string) ([]byte, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.localUnread != nil {
+		return nil, self.localUnread
+	}
+	return self.locals[domain], nil
 }
 
 func (self *tlsCustomTestKeys) SetLocalKeyFile(domain string, data []byte) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.locals[domain] = data
+	return nil
+}
+
+func (self *tlsCustomTestKeys) DeleteLocalKeyFile(domain string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.locals, domain)
 	return nil
 }
 

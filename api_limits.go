@@ -62,21 +62,25 @@ func (self *SidecarApi) Limits(ctx context.Context) (*QuotaLimits, error) {
 	if err != nil {
 		return nil, err
 	}
-	return answer.QuotaLimits, nil
+	return &answer.QuotaLimits, nil
 }
 
-// GET /sidecar/limits's whole body: the network's limits, and beside them what api says to every device that asks.
-type SidecarLimitsAnswer struct {
-	*QuotaLimits
+// The body whole: QuotaLimits, and beside it what is no field of the limits every device and host reads.
+type sidecarLimitsAnswer struct {
+	QuotaLimits
+	// the reason for a grace, which api gives only a device whose person may see the network's billing (§20.7):
+	// StorageGraceReasonPaymentFailed in a lapse, else ""
+	GraceReason string `json:"grace_reason"`
 	// api's database was restored from a backup of this time, in unix milliseconds, from which it may miss what was
 	// written. Where the network keeps its own log, a device sends the removals that it signed since then again
-	// (identity_remove_again.go). 0 and left out otherwise.
-	RestoredSinceMs int64 `json:"restored_since_ms,omitempty"`
+	// (identity_remove_again.go). 0 for never
+	RestoredSinceMs int64 `json:"restored_since_ms"`
 }
 
-// Limits, with what stands beside them.
-func (self *SidecarApi) limitsAnswer(ctx context.Context) (*SidecarLimitsAnswer, error) {
-	answer := &SidecarLimitsAnswer{QuotaLimits: &QuotaLimits{}}
+// Limits, with what stands beside them. A reason for a grace this build does not know, or one beside another kind, reads
+// as none, so no app claims a failed payment on a word it cannot read.
+func (self *SidecarApi) limitsAnswer(ctx context.Context) (*sidecarLimitsAnswer, error) {
+	answer := &sidecarLimitsAnswer{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     sidecarLimitsRoute,
 		operation: "limits",
@@ -111,6 +115,9 @@ func (self *SidecarApi) limitsAnswer(ctx context.Context) (*SidecarLimitsAnswer,
 		if !isSidecarApiCode(limitKey) || limit < -1 {
 			return nil, fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
 		}
+	}
+	if answer.GraceKind != StorageGraceKindLapse || answer.GraceReason != StorageGraceReasonPaymentFailed {
+		answer.GraceReason = ""
 	}
 	return answer, nil
 }

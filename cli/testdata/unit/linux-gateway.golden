@@ -7,6 +7,10 @@ Description=URnetwork sidecar daemon, instance work
 Type=simple
 ExecStart="/opt/urnetwork/bin/ur" "daemon" "--instance" "work" "--unit"
 Restart=on-failure
+KillMode=mixed
+Delegate=cpu memory
+DelegateSubgroup=daemon
+TimeoutStopSec=690
 
 [Install]
 WantedBy=default.target
@@ -24,6 +28,7 @@ FileDescriptorName=gateway
 WantedBy=sockets.target
 --- install
 systemctl --user daemon-reload
+systemctl --user stop ur@work.socket ur@work
 systemctl --user enable --now ur@work.socket
 systemctl --user enable ur@work
 systemctl --user restart ur@work

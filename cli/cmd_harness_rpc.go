@@ -7,7 +7,8 @@
 //	    ur_list_agents {} for each open agent's name, id, model, run, parent and status; the other management commands
 //	    answer that they are not available yet
 //	ur harness rpc [--session=<id> | --new] [--network=<net>]
-//	    one session's mode: not built yet, refused before any daemon is reached
+//	    one session's mode: Pi's RPC, the first line ur_hello with mode "session", for the open session of that id, or
+//	    a new one, which stays open once something was asked of it (harness_rpc_daemon_session.go lists the commands)
 //
 // The link reaches the ur Harness alone, so neither form takes a harness (§15.1's `harness rpc --session --new`;
 // DESIGN-SECOND-PASS entry 22, D-HIMP-7, D-HIMP-20: no enclave runs PiG): `--harness` is an unknown option, refused as
@@ -16,7 +17,7 @@
 // Each answer comes back on stdout one a line, made terminal-safe (sidecar.HarnessJsonTerminalSafe), the same JSON
 // value. Lines the person types at the terminal are read from /dev/tty and the session is opened confirmed, so the
 // daemon takes it as the person's where no harness process is among ur's ancestors; lines piped to stdin go
-// unconfirmed, an unknown run's, which the management mode refuses for now. A session the daemon refuses answers its
+// unconfirmed, an unknown run's, which both modes refuse for now. A session the daemon refuses answers its
 // first line failed and ends, and ur exits failed. Over SSH, the enclave's or device's SSH server joins this exec to
 // its Harness itself (§12.5), under the origin it verified; this command is the local relay alone.
 
@@ -39,24 +40,31 @@ import (
 const urHarnessRpcUsage = "  ur harness rpc [--session=<id> | --new] [--network=<net>]\n" +
 	"  ur harness rpc --manage [--network=<net>]"
 
-// Until the session mode lands.
-var errUrHarnessRpcSessionNotBuilt = errors.New("the session mode of ur harness rpc is not built yet: only --manage is served")
+// A --session that is no id.
+var errUrHarnessRpcSessionId = errors.New("--session takes an open session's id, as list_sessions shows it")
 
 // Registers ur harness rpc.
 func init() {
 	registerUrHarnessSubcommand(&urHarnessSubcommand{name: "rpc", usage: urHarnessRpcUsage, run: runUrHarnessRpc})
 }
 
-// ur harness rpc: the management mode relayed to the daemon, the session mode refused.
+// ur harness rpc: either mode relayed to the daemon, which serves it.
 func runUrHarnessRpc(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	manage, _ := options.Bool("--manage")
-	if !manage {
-		return errUrHarnessRpcSessionNotBuilt
-	}
 	network, _ := options.String("--network")
 	hello := cli.hello(sidecar.DaemonModeHarnessRpc)
 	hello.Network = network
 	hello.RpcMode = string(sidecar.HarnessRpcModeManage)
+	if !manage {
+		hello.RpcMode = string(sidecar.HarnessRpcModeSession)
+		if named, _ := options.String("--session"); named != "" {
+			sessionId, err := parseUrRecordId(named)
+			if err != nil || sessionId == (sidecar.Id{}) {
+				return errUrHarnessRpcSessionId
+			}
+			hello.RpcSession = sessionId.String()
+		}
+	}
 	hello.RpcHarness = sidecar.HarnessRpcHarnessUr
 	// what the person types is read from /dev/tty; anything else on stdin is relayed as it comes, unconfirmed
 	var tty urTty

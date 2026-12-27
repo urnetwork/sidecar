@@ -174,6 +174,8 @@ type InferModelDownload struct {
 	log           Logger
 	freeByteCount func(directory string) (int64, error)
 	carriedIndex  func(fileSha256 string) []byte
+	// writes a checked chunk into the part: the file's own WriteAt, but for a test's
+	writeChunkAt func(part *os.File, data []byte, offset int64) (int, error)
 	// the api's client, which follows no redirect, since the api sends none
 	apiClient *http.Client
 
@@ -221,6 +223,7 @@ func NewInferModelDownload(args *InferModelDownloadArgs) (*InferModelDownload, e
 		log:           loggerOrDefault(args.Log),
 		freeByteCount: freeByteCount,
 		carriedIndex:  carriedIndex,
+		writeChunkAt:  (*os.File).WriteAt,
 		apiClient: &http.Client{
 			Transport: args.Transport,
 			CheckRedirect: func(request *http.Request, via []*http.Request) error {
@@ -234,7 +237,7 @@ func NewInferModelDownload(args *InferModelDownloadArgs) (*InferModelDownload, e
 // The state of file in the download's directory, refused unless its pins are whole: a lowercase hex SHA-256 and index
 // pin, and a size from 0 to the settings' ManifestFileMaxByteCount.
 func (self *InferModelDownload) File(file *InferManifestModelFile) (*InferModelFile, error) {
-	if file == nil || !inferManifestSha256Pattern.MatchString(file.Sha256) || !inferManifestSha256Pattern.MatchString(file.IndexSha256) ||
+	if file == nil || !inferManifestSha256Pattern().MatchString(file.Sha256) || !inferManifestSha256Pattern().MatchString(file.IndexSha256) ||
 		file.ByteCount < 0 || self.settings.ManifestFileMaxByteCount < file.ByteCount {
 		return nil, fmt.Errorf("%w: a model file whose pins are not whole", ErrInferManifestInvalid)
 	}
@@ -334,7 +337,7 @@ func (self *InferModelDownload) Fetch(ctx context.Context, file *InferManifestMo
 	run := newInferDownloadRun(self, modelFile, listener)
 	defer run.closeFiles()
 	if err := run.fetch(ctx); err != nil {
-		return nil, err
+		return nil, run.storageError(err)
 	}
 	return modelFile, nil
 }
@@ -640,6 +643,17 @@ func (self *inferDownloadRun) checkRoom(leftByteCount int64) error {
 	return nil
 }
 
+// err, or download_no_space where the volume filled after checkRoom passed: another app took the room while the chunks
+// came. The part and its done list stand, so the next fetch goes on from them once there is room.
+func (self *inferDownloadRun) storageError(err error) error {
+	var downloadErr *InferDownloadError
+	if errors.As(err, &downloadErr) || !inferDownloadDiskFull(err) {
+		return err
+	}
+	return &InferDownloadError{Code: InferDownloadErrorNoSpace, Sha256: self.file.Sha256, Chunk: -1,
+		Message: "its volume filled before the download was whole", err: err}
+}
+
 // The index, the build's own where it carries one that passes the pin, else the api's: kept beside the file once it
 // passes its pin. One of the api's off its pin is fetched again
 // ModelChunkRetryCount times, then download_corrupt; the api holding none is download_absent; the api unreachable,
@@ -893,7 +907,7 @@ func (self *inferDownloadRun) fetchApiChunk(ctx context.Context, chunk *InferMod
 // fetches the chunk again; none marks a chunk whose bytes are not durable.
 func (self *inferDownloadRun) writeChunk(chunk *InferModelChunk, data []byte) error {
 	key := self.file.Sha256 + ":" + strconv.Itoa(chunk.Number)
-	if _, err := self.part.WriteAt(data, chunk.Offset); err != nil {
+	if _, err := self.download.writeChunkAt(self.part, data, chunk.Offset); err != nil {
 		return fmt.Errorf("model download: writing chunk %d: %w", chunk.Number, err)
 	}
 	if err := self.part.Sync(); err != nil {

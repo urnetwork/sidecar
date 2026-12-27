@@ -14,8 +14,8 @@
 //	            never goes past the network's rule or a choice of one engine. The objective and the mode are
 //	            Parallel's: Brave reads the queries alone
 //	page        where the policy has the page of the privacy tiers, a first search shows that page instead and takes its
-//	            one yes, which is for every model and provider (cmd_models_tiers.go); web search is of the tier Not
-//	            private, and none is sent while that is off
+//	            one yes, which is for every model and provider (cmd_models_tiers.go); Brave's search is
+//	            of the tier Privacy light and Parallel's Not private, and an engine whose tier is off gets nothing
 //	disclosure  before that page, at a terminal no run binds, a first search shows its engine's whole text, search:brave or search:parallel, on /dev/tty and takes the
 //	            person's acknowledgment by CTRUST's flow (urAskDisclosureOnTty), then asks again; without a terminal
 //	            it answers disclosure_required naming `ur disclosures ack` and that id; with a harness process
@@ -98,7 +98,7 @@ func runUrWebSearch(ctx context.Context, cli *urCli, options docopt.Opts) error 
 			return err
 		}
 		if reply.Ask == nil {
-			fmt.Fprint(cli.stdout, reply.Output)
+			cli.printf("%s", reply.Output)
 			return nil
 		}
 		if answered[reply.Ask.Code] {
@@ -111,7 +111,7 @@ func runUrWebSearch(ctx context.Context, cli *urCli, options docopt.Opts) error 
 				return err
 			}
 		case sidecar.DaemonWebSearchAskTerms:
-			if _, _, err := acceptUrComputeTermsOnTty(ctx, cli, network); errors.Is(err, errUrNoTty) {
+			if _, _, err := acceptUrComputeTermsOnTty(ctx, cli, docopt.Opts{"--network": network}); errors.Is(err, errUrNoTty) {
 				return fmt.Errorf("%s: this network hasn't accepted version %d of the terms for web search; an Owner or an Admin reads and "+
 					"accepts it in the app's compute settings or at a terminal with ur compute terms accept; nothing was sent",
 					sidecar.WebSearchCodeTermsRequired, reply.Ask.TermsVersion)

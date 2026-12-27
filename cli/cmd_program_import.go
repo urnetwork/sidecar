@@ -107,7 +107,7 @@ func runUrProgramImport(ctx context.Context, cli *urCli, options docopt.Opts) er
 		pack := sheet.ProgramPackReview
 		if sheet.FileKind != sidecar.ProgramKindImport || sheet.ReviewId != "" || sheet.Trusted || sheet.Entry != "" ||
 			len(sheet.Agents) != 0 || len(sheet.Models) != 0 || sheet.Schedule != nil || sheet.History.InFile ||
-			sheet.TemplateOrigin != "" || pack == nil || pack.Reference == nil || pack.Offer == nil {
+			sheet.TemplateOrigin != "" || pack == nil || pack.Reference == nil {
 			return sidecar.ErrProgramImportShared
 		}
 		ref := pack.Reference

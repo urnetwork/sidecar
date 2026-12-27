@@ -9,8 +9,9 @@
 //	          state holds no directory is personal, or cannot be judged, and announces nothing: off
 //	member    the harness config's claims, {"default", "projects": {<project key>: value}} with agents.<label>'s
 //	          override, in the author's vault (plan-MCP-harness-config-schema), read through SidecarClaimsConfig; the
-//	          member's value for the project, else its default, replaces the team's. None read, the team's stands, as
-//	          for a tagged sidecar, which reads no vault (QD-577)
+//	          member's value for the project, else its default, replaces the team's. None set, the team's stands, as
+//	          for a tagged sidecar, which reads no vault (QD-577); a vault that does not answer may hold an off, so the
+//	          session runs under off
 //	.ur       a committed .ur's claims narrows that value at once and widens it only once the member has confirmed it
 //	          for the project, on /dev/tty or in an app and never through MCP, since a committed file must not widen
 //	          what a member shares (D-CORE-18). Until then the session runs the narrower value and names the wider one
@@ -131,8 +132,8 @@ type SidecarMemberClaims struct {
 }
 
 // The member's claims from the harness config in the author's vault (plan-MCP-harness-config-schema #1, QD-577): its
-// reader is the vault's, which applies agents.<label>'s override. nil with no error when the config sets none or
-// cannot be read, so the team's default stands, and the reader names a config_unreadable gap in the run's Coverage.
+// reader is the vault's, which applies agents.<label>'s override. nil with no error when the config sets none, a file
+// that does not parse among them, so the team's default stands; an error when it did not read, and nothing is announced.
 // Safe for concurrent use.
 type SidecarClaimsConfig interface {
 	MemberClaims(ctx context.Context, networkId Id, agentLabel string) (*SidecarMemberClaims, error)
@@ -174,9 +175,14 @@ type SidecarClaimsResolution struct {
 	Pending SidecarClaims
 	// SidecarClaimsSource*.
 	Source string
-	// The session's project and the label its runs announce when it is no evs repo (SidecarProject.ProjectLabel).
+	// The session's project and the label its runs announce when it is no evs repo (SidecarProject.ProjectLabel); a
+	// clone of an evs repo's is the repo's name, which a run names only while the repo is announced.
 	ProjectKey   string
 	ProjectLabel string
+	// The session's work tree is a clone of an evs repo, and which (daemon_claims_repo.go). One whose repo this device
+	// cannot tell has no id and no label: its runs name no repo, project or branch.
+	EvsRepo bool
+	RepoId  *Id
 }
 
 // D-CORE-18's rule over inputs (see the file header). Never answers a value wider than the member's, or the team's
@@ -283,8 +289,19 @@ func saveSidecarClaimsConfirmation(store SidecarStore, confirmation *SidecarClai
 
 // The member's claims reader the daemon's settings name, nil for none.
 func (self *Daemon) claimsConfig() SidecarClaimsConfig {
-	return self.settings.Claims
+	if self.settings.Claims != nil || daemonClaimsConfigOf == nil {
+		return self.settings.Claims
+	}
+	return daemonClaimsConfigOf(self)
 }
+
+// The harness configs of the networks a daemon hosts, set by daemon_claims_config.go, which no leg without the harness
+// config links. Nil reads none.
+var daemonClaimsConfigOf func(daemon *Daemon) SidecarClaimsConfig
+
+// The evs repo a work tree is a clone of (Daemon.sessionEvsRepo), set by daemon_claims_repo.go, which no leg without the
+// daemon's git links.
+var daemonClaimsRepoOf func(daemon *Daemon, networkId Id, tree *SidecarProjectTree) (repoId *Id, name string, cloned bool)
 
 // What a session's value for networkId rests on, read now: the verified state's directory and team default, the
 // member's harness config, the session's `.ur` and project, and the person's choice for it. Whatever cannot be read
@@ -326,11 +343,13 @@ func (self *Daemon) claimsInputs(ctx context.Context, session *daemonSession, ne
 		if label == "" && project != nil {
 			label = project.Agent
 		}
-		if member, err := config.MemberClaims(ctx, networkId, label); err == nil {
-			inputs.Member = member
-		} else if self.log.V(1).Enabled() {
-			self.log.Infof("[daemon]the harness config's claims did not read, and the team's default stands")
+		member, err := config.MemberClaims(ctx, networkId, label)
+		if err != nil {
+			// the member may have opted out there
+			member = &SidecarMemberClaims{Default: SidecarClaimsOff}
+			self.log.Infof("[daemon]the harness config's claims did not read, so a session announces nothing: %s", err)
 		}
+		inputs.Member = member
 	}
 	if inputs.ProjectKey != "" {
 		if store, err := sidecarClaimsStore(sidecar); err == nil {
@@ -346,7 +365,12 @@ func (self *Daemon) claimsInputs(ctx context.Context, session *daemonSession, ne
 func (self *Daemon) resolveSessionClaims(ctx context.Context, session *daemonSession, networkId Id) *SidecarClaimsResolution {
 	inputs, tree, project := self.claimsInputs(ctx, session, networkId)
 	resolution := ResolveSidecarClaims(inputs)
-	resolution.ProjectLabel = project.ProjectLabel(tree)
+	if daemonClaimsRepoOf != nil {
+		resolution.RepoId, resolution.ProjectLabel, resolution.EvsRepo = daemonClaimsRepoOf(self, networkId, tree)
+	}
+	if !resolution.EvsRepo {
+		resolution.ProjectLabel = project.ProjectLabel(tree)
+	}
 	return resolution
 }
 

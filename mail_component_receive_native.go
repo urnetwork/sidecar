@@ -24,7 +24,16 @@ func newMailReceiverDoh() *MailReceiverResolver {
 
 // The lookups of the network's own mail records that this receiver checks its keys by.
 func mailReceiverRecordLookup(root string, lookups *mailReceiverLookups, clock Clock) mailKeyLookup {
-	return newMailAuthority(root, lookups.doh, clock, DefaultDnsWatchStrictSettings().LookupTimeout).lookup
+	return lookups.authority(root).lookup
+}
+
+// The receiver's own record as the root's name servers serve it, never as a public resolver holds it.
+func (self *mailReceiverLookups) authority(root string) *mailAuthority {
+	authority := newMailAuthority(root, self.doh, self.clock, DefaultDnsWatchStrictSettings().LookupTimeout)
+	if self.dialAuthority != nil {
+		authority.exchange = mailAuthorityExchange(self.dialAuthority)
+	}
+	return authority
 }
 
 // Answers the addresses the server assigns this receiver as the network's direct MX, while it may be one.
@@ -55,6 +64,10 @@ func serveMailReceiverDirect(receiver *MailReceiver, sessions *MailSessionServer
 			sessions.log.Warningf("[mail]direct MX listener settings: %v", err)
 			return
 		}
+		listen := (&net.ListenConfig{}).Listen
+		if args.Settings.Direct != nil && args.Settings.Direct.Listen != nil {
+			listen = args.Settings.Direct.Listen
+		}
 		direct.runAssigned(ctx, sessions.settings.StatusInterval, func(ctx context.Context) []netip.Addr {
 			if !args.DirectMxEligible() {
 				return nil
@@ -64,6 +77,6 @@ func serveMailReceiverDirect(receiver *MailReceiver, sessions *MailSessionServer
 				return nil
 			}
 			return status.DirectMxAddresses
-		}, (&net.ListenConfig{}).Listen)
+		}, listen)
 	}
 }

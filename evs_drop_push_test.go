@@ -220,6 +220,41 @@ func TestEvsDropHistoryNowTakesNoWindow(t *testing.T) {
 	}
 }
 
+// A device that pins a drop asks search for a round, since evs hints no index's lease of it; a write asks for none.
+func TestEvsDropAsksSearchForARound(t *testing.T) {
+	writer, server, _ := newEvsTestDropPusher(t)
+	reader := writer.world.reader(t, evsTestId("searching reader"))
+	reader.client.args.Gkm = writer.gkm
+	reader.client.args.Transport = &evsTestTransport{handler: writer.server}
+	reader.client.http.transport = wrapSidecarApiTransport(reader.client.args.Transport)
+	reader.client.EnableFormat2Reader()
+	asked := []Id{}
+	reader.client.setSearchHint(func(repoId Id) { asked = append(asked, repoId) })
+	read := func() {
+		t.Helper()
+		if _, err := reader.client.Repo(writer.world.repoId).ReadHead(t.Context(), &EvsReadArgs{Path: "a.txt", Fresh: true}, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	evsTestDropHistory(t, writer, server, "a.txt", 500, 2)
+	read()
+	if len(asked) != 0 {
+		t.Fatalf("two writes asked search for %d rounds", len(asked))
+	}
+	preview, err := writer.repo.DropHistoryPreview(t.Context(), &EvsDropPreviewArgs{Paths: []string{"a.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.repo.DropHistory(t.Context(), &EvsDropHistoryArgs{PreviewId: preview.PreviewId, ConfirmPath: "a.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	read()
+	read()
+	if len(asked) != 1 || asked[0] != writer.world.repoId {
+		t.Fatalf("a drop read twice asked search for %d rounds, wanted 1", len(asked))
+	}
+}
+
 // A drop with no dry run, a typed path that is not the previewed one, now without its word, and the word without now
 // are refused before anything is sent.
 func TestEvsDropHistoryRefusesWhatThePersonDidNotConfirm(t *testing.T) {
@@ -372,16 +407,6 @@ func TestEvsDropHistoryRemovedBoundaryAndItsCancel(t *testing.T) {
 		NotBeforeMs: pushed.NotBefore.UnixMilli(), State: protocol.EvsDropState_EVS_DROP_PENDING,
 	}}
 	server.stateLock.Unlock()
-	cancelled, err := writer.repo.CancelDrop(context.Background(), &EvsCancelDropArgs{DropId: pushed.DropId})
-	if err != nil {
-		t.Fatal(err)
-	}
-	drops = capture.drops(t)
-	cancel := drops[len(drops)-1].Drop.History
-	if cancel.GetAction() != 2 || !bytes.Equal(cancel.GetCancelsDropId(), pushed.DropId.Bytes()) || cancel.GetCancelsVersion() != pushed.Version ||
-		cancel.GetNotBeforeMs() != 0 || cancelled.DropVersion != pushed.Version || len(drops[len(drops)-1].Changes) != 0 {
-		t.Fatalf("the cancel's body %v", cancel)
-	}
 	// within the margin of the window's end: refused here, nothing sent
 	server.stateLock.Lock()
 	server.drops[0].NotBeforeMs = writer.test.client.clock.Now().Add(30 * time.Second).UnixMilli()
@@ -392,6 +417,19 @@ func TestEvsDropHistoryRemovedBoundaryAndItsCancel(t *testing.T) {
 	}
 	if len(capture.drops(t)) != sent {
 		t.Fatalf("a late cancel sent")
+	}
+	server.stateLock.Lock()
+	server.drops[0].NotBeforeMs = pushed.NotBefore.UnixMilli()
+	server.stateLock.Unlock()
+	cancelled, err := writer.repo.CancelDrop(context.Background(), &EvsCancelDropArgs{DropId: pushed.DropId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	drops = capture.drops(t)
+	cancel := drops[len(drops)-1].Drop.History
+	if cancel.GetAction() != 2 || !bytes.Equal(cancel.GetCancelsDropId(), pushed.DropId.Bytes()) || cancel.GetCancelsVersion() != pushed.Version ||
+		cancel.GetNotBeforeMs() != 0 || cancelled.DropVersion != pushed.Version || len(drops[len(drops)-1].Changes) != 0 {
+		t.Fatalf("the cancel's body %v", cancel)
 	}
 }
 

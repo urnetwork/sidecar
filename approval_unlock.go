@@ -49,8 +49,8 @@ var ErrApprovalUnlockLasting = errors.New("the computer's own unlock approves wh
 
 // The acts an unlock approves whoever asks, each over once it ran. A kind that is not here is refused, a new one too
 // until somebody judged it: approvalUnlockStarts has those that last and that the person may start. In neither: an invite,
-// a write to what agents are configured by, an access request, mail to a server nobody can authenticate, an enclave's
-// direct egress. Nor a payment, which no request carries yet, so that nothing says what a prompt for one would name.
+// a write to what agents are configured by, an access request, an enclave's direct egress. Nor a payment, which no request
+// carries yet, so that nothing says what a prompt for one would name.
 var approvalUnlockKinds = []SidecarActionKind{
 	SidecarActionAliasCreate,
 	SidecarActionAliasDelete,
@@ -104,7 +104,8 @@ func approvalUnlockHere(action *StoredCanonicalAction, requester Id, person bool
 	return approvalUnlockSingle(action, requester)
 }
 
-// nil where action lasts and an unlock may approve it once requester's own person started it: owner decision 1472's list.
+// nil where action lasts and an unlock may approve it once requester's own person started it: owner decision 1472's list,
+// with mail to one domain whose mail server can't be authenticated, until an end (owner decision 1558).
 // Each is about requester itself or the person's own agent, and stands under Settings, Approvals with its end. A kind that
 // is not here is refused.
 func approvalUnlockStarts(action *StoredCanonicalAction, requester Id) error {
@@ -136,6 +137,9 @@ func approvalUnlockStarts(action *StoredCanonicalAction, requester Id) error {
 		takes = true
 	case SidecarActionAliasCreate:
 		takes = canonical.GetAliasGroup() != "" && len(canonical.GetGrantDst()) == 0 && len(canonical.GetGrantAllow()) == 0
+	case SidecarActionMailTlsUnauthenticated:
+		// one without an end is for another device or a key
+		takes = canonical.GetHost() != "" && 0 < canonical.GetExpiresMillis() && !AclGrantHasNoEnd(canonical.GetExpiresMillis())
 	case SidecarActionThreadsFinish:
 		plan, err := readThreadFinishAction(canonical.GetDeviceAction())
 		takes = err == nil && plan.Always
@@ -170,6 +174,8 @@ func approvalUnlockSingle(action *StoredCanonicalAction, requester Id) error {
 			return fmt.Errorf("%w: a git repository that agents may use from then on", ErrApprovalUnlockLasting)
 		}
 		return nil
+	case kind == SidecarActionAssistantUse:
+		return fmt.Errorf("%w: an outside assistant that reads from then on", ErrApprovalUnlockLasting)
 	case kind == SidecarActionListen:
 		if _, ok := approvalMailListen(canonical, requester); !ok {
 			return fmt.Errorf("%w: a listen that is not for this device's mail", ErrApprovalUnlockLasting)

@@ -6,8 +6,9 @@
 //	                                          unless --port names 8443, 8883 or 5671; --audience members (the default),
 //	                                          members-device, link, public, accounts or invited; --tcp for a raw stream,
 //	                                          with --audience public or link; --alpn=<id>[,<id>] the ALPN ids served;
-//	                                          --expires how long the grant lasts; --proxy-protocol to have the target
-//	                                          sent PROXY v2
+//	                                          --expires how long the grant lasts, or none for until --stop, which the
+//	                                          Community plan and a network's first days don't have; --proxy-protocol to
+//	                                          have the target sent PROXY v2
 //	    --sign-in                             the one switch (owner decision 811): visitors sign in with URnetwork,
 //	                                          under accounts or --audience's choice, every route required until
 //	                                          routes are set
@@ -21,11 +22,18 @@
 //	                                          while the name stays up (tls.set_sign_in, BR5), after its own approval.
 //	                                          Run again, it finishes an opening whose answer was lost
 //	    --no-invites                          empties the invite list, so nobody is invited any more
+//	ur bridge public-tls <host>:<port> --domain=<domain>
+//	                                          publishes at a host on a domain of the network's own, and --remove <host>
+//	                                          takes such a host out of the network's zone (bridge_public_tls_own.go)
 //	ur bridge public-tls --new-link <host>    makes the link of a publish under --audience link anew: the one before
 //	                                          ends, with everyone who came by it
 //	ur bridge public-tls --stop <host>        ends the publish and revokes the grant its approval activated
 //	ur bridge public-tls --status             lists this device's publishes, each with its audience, routes, open
-//	                                          routes and visitors pay, its certificates and its CT watch
+//	                                          routes and visitors pay, its certificates and its CT watch, and first
+//	                                          those that wait to come back, each with why
+//
+// The publish belongs to the daemon and not to the command, so it comes back by itself each time ur runs again on this
+// computer, until its grant ends or --stop. While it can't, --status says why, and --stop ends it too.
 //
 // Without an active approved grant the command prints the approval prompt and waits, asking the daemon again until the
 // decision lands or the wait runs out (§16.6), as expose and forward do. On a publish it prints the URL, for a raw
@@ -64,6 +72,8 @@ import (
 // ur bridge public-tls's usage lines, which ur bridge's usage carries.
 var urBridgePublicTlsUsage = []string{
 	"  ur bridge public-tls <publish> [--port=<port>] [--expires=<duration>] [--audience=<audience>] [--alpn=<ids>] [--tcp] [--proxy-protocol] [--sign-in] [--route=<route>]... [--visitors-pay=<mode>] [--invite=<email>]... [--network=<name>]",
+	"  ur bridge public-tls <publish> --domain=<domain> [--cname] [--expires=<duration>] [--audience=<audience>] [--network=<name>]",
+	"  ur bridge public-tls --remove <host> [--network=<name>]",
 	"  ur bridge public-tls --rules <host> [--port=<port>] [--route=<route>]... [--invite=<email>]... [--no-invites] [--network=<name>]",
 	"  ur bridge public-tls --new-link <host> [--port=<port>] [--network=<name>]",
 	"  ur bridge public-tls --stop <host> [--port=<port>] [--network=<name>]",
@@ -132,7 +142,9 @@ func parseUrBridgePublicTls(publish string, port string, expires string, audienc
 	if params.Port, err = parseUrBridgePublicTlsPort(port); err != nil {
 		return nil, err
 	}
-	if expires != "" {
+	if expires == "none" {
+		params.ExpiresMs = sidecar.TlsNameNoEndMs
+	} else if expires != "" {
 		duration, err := time.ParseDuration(expires)
 		if err != nil || duration <= 0 {
 			return nil, usage
@@ -331,10 +343,20 @@ func runUrBridgePublicTls(ctx context.Context, cli *urCli, options docopt.Opts) 
 	if status, _ := options.Bool("--status"); status {
 		return runUrBridgePublicTlsStatus(ctx, cli, network)
 	}
+	if domain, _ := options.String("--domain"); domain != "" {
+		return runUrBridgePublicTlsOwn(ctx, cli, options, network, domain)
+	}
+	if remove, _ := options.Bool("--remove"); remove {
+		host, _ := options.String("<host>")
+		return runUrBridgePublicTlsRemove(ctx, cli, network, host)
+	}
 	if stop, _ := options.Bool("--stop"); stop {
 		host, _ := options.String("<host>")
 		number, err := parseUrBridgePublicTlsPort(port)
 		if err != nil {
+			return err
+		}
+		if stopped, err := stopUrBridgeOwnPage(ctx, cli, network, host); stopped || err != nil {
 			return err
 		}
 		return runUrBridgePublicTlsStop(ctx, cli, &sidecar.DaemonTlsUnpublishParams{Network: network, Host: host, Port: number})
@@ -434,9 +456,12 @@ func printUrBridgePublicTls(cli *urCli, publish *sidecar.DaemonTlsPublishStatus)
 	if publish.ClientCertificateFile != "" {
 		cli.printf("client certificate and key  %s\n", publish.ClientCertificateFile)
 	}
-	if 0 < publish.ExpiresMs {
+	switch {
+	case 0 < publish.ExpiresMs:
 		cli.printf("expires    %s\n", time.UnixMilli(publish.ExpiresMs).UTC().Format(time.RFC3339))
-	} else {
+	case publish.GrantId != "":
+		cli.printf("expires    when you end it with --stop\n")
+	default:
 		cli.printf("expires    with its standing grant\n")
 	}
 	cli.printf("audience   %s\n", publish.Audience)
@@ -447,6 +472,9 @@ func printUrBridgePublicTls(cli *urCli, publish *sidecar.DaemonTlsPublishStatus)
 		}
 	}
 	cli.printf("%s\n", publish.Passthrough)
+	if 0 < publish.OlderTlsSessionCount {
+		cli.printf("older TLS  %d visitor sessions had no post-quantum protection, as the visitor's software lacks it\n", publish.OlderTlsSessionCount)
+	}
 	if !publish.Serving {
 		cli.printf("warning: nothing answers on the local port yet; visitors are refused until it does\n")
 	}
@@ -506,6 +534,9 @@ func runUrBridgePublicTlsPublish(ctx context.Context, cli *urCli, params *sideca
 	} else if reply.Publish.Audience == sidecar.TlsPublishAudienceLink && reply.Publish.AppMode == sidecar.TlsPublishAppModeHttp {
 		cli.printf("warning: no link could be made, so nobody gets in yet: ur bridge public-tls --new-link %s makes one\n", params.Host)
 	}
+	if reply.Publish.GrantId != "" {
+		cli.printf("it comes back by itself each time ur runs again here; ur install-daemon starts ur with the computer\n")
+	}
 	cli.printf("ur bridge public-tls --stop %s ends it\n", params.Host)
 	return nil
 }
@@ -523,6 +554,13 @@ func runUrBridgePublicTlsNewLink(ctx context.Context, cli *urCli, network string
 	}
 	reply := &sidecar.TlsNamePublished{}
 	params := &sidecar.TlsNameKeyParams{Network: network, Key: urBridgePublicTlsName(host, port)}
+	if strings.Contains(host, ".") {
+		if name, err := urBridgeOwnLive(ctx, cli, network, host); err != nil {
+			return err
+		} else if name != nil {
+			params.Key = name.Key
+		}
+	}
 	// it opens nothing that the person's yes to the publish didn't
 	if err := cli.callDaemon(ctx, sidecar.TlsMethodNameLink, params, false, reply); err != nil {
 		return err
@@ -531,7 +569,11 @@ func runUrBridgePublicTlsNewLink(ctx context.Context, cli *urCli, network string
 		return errors.New("the daemon answered no link")
 	}
 	cli.printf("the link before it has ended\n")
-	printUrBridgePublicTlsLink(cli, reply.Name.Link)
+	link := reply.Name.Link
+	if own := reply.Name.Own; own != nil && own.Host == urBridgeOwnName(host) && own.Link != "" {
+		link = own.Link
+	}
+	printUrBridgePublicTlsLink(cli, link)
 	return nil
 }
 
@@ -721,13 +763,37 @@ func runUrBridgePublicTlsStop(ctx context.Context, cli *urCli, params *sidecar.D
 	return nil
 }
 
+// Why a name isn't open yet, and what opens it.
+func urBridgePublicTlsWaits(waits string, port int) string {
+	switch waits {
+	case sidecar.TlsNameWaitsNetwork:
+		return "ur hasn't read the network's rules since it started. It opens by itself after that"
+	case sidecar.TlsNameWaitsPortClosed:
+		return fmt.Sprintf("nothing listens on port %d. It opens by itself once its program does", port)
+	case sidecar.TlsNameWaitsChanged:
+		return fmt.Sprintf("port %d has another program than the one you approved, or one that ur can't tell from it. To give the name to this one, stop it and publish again", port)
+	case sidecar.TlsNameWaitsPlan:
+		return "the network's plan doesn't let it be open now. It opens by itself once the plan does"
+	case sidecar.TlsNameWaitsRules:
+		return "the network's rules don't let it be open now. It opens by itself once they do"
+	case sidecar.TlsNameWaitsTaken:
+		return "another device has the name. It opens by itself once the name is free"
+	case sidecar.TlsNameWaitsCertificate:
+		return "it has no certificate yet. ur tries again by itself"
+	}
+	return "it couldn't be opened yet. ur tries again by itself"
+}
+
 func runUrBridgePublicTlsStatus(ctx context.Context, cli *urCli, network string) error {
 	reply := &sidecar.DaemonTlsStatusReply{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodTlsStatus, &sidecar.DaemonTlsStatusParams{Network: network}, false, reply); err != nil {
 		return err
 	}
-	if len(reply.Publishes) == 0 {
+	if len(reply.Publishes)+len(reply.Waiting) == 0 {
 		cli.printf("no publishes\n")
+	}
+	for _, name := range reply.Waiting {
+		cli.printf("waits      %s  %s\n", sidecar.HarnessSanitizeLine(name.ServerName), urBridgePublicTlsWaits(name.Waits, name.Port))
 	}
 	for _, publish := range reply.Publishes {
 		printUrBridgePublicTls(cli, publish)
@@ -747,5 +813,5 @@ func runUrBridgePublicTlsStatus(ctx context.Context, cli *urCli, network string)
 	if reply.CtWatchDegraded {
 		cli.printf("CT watch degraded\n")
 	}
-	return nil
+	return printUrBridgeOwnPages(ctx, cli, network)
 }

@@ -9,14 +9,15 @@ import (
 	"testing"
 )
 
-// Nobody but a person's own confirmed control session changes a role or its rights or signs another admin's change, and
+// Nobody but a person's own confirmed control session changes a role, its rights or its entry in the rules, turns the
+// Team's own roles on, or signs another admin's change, and
 // no other session reads the plan: an agent's MCP session and a harness's hook are refused by each method, whatever they
 // say of a confirmation. ur daemon gives an MCP session to its MCP server, which has none of these methods; this is the
 // daemon's own answer to one that would reach it.
 func TestNoAgentsSessionChangesARoleOrItsRights(t *testing.T) {
 	daemon := newDispatchTestDaemon(t)
-	methods := slices.Concat(DaemonTeamRoleMethods(daemon), DaemonTeamRightsMethods(daemon))
-	plans := []string{DaemonMethodTeamRolesPlan, DaemonMethodTeamRightsPlan}
+	methods := slices.Concat(DaemonTeamRoleMethods(daemon), DaemonTeamRightsMethods(daemon), DaemonTeamRulesMethods(func() []DaemonNetwork { return nil }))
+	plans := []string{DaemonMethodTeamRolesPlan, DaemonMethodTeamRightsPlan, DaemonMethodTeamRulesPlan, DaemonMethodTeamRolesOnPlan}
 	for _, method := range methods {
 		if err := daemon.RegisterMethod(method); err != nil {
 			t.Fatal(err)

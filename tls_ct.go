@@ -26,6 +26,9 @@
 // which is what catches a removed holder of the account key (17.5). A state this build does not know is no
 // certificate.
 //
+// A certificate a source gives that does not parse has no key to compare, so no row attests it: it alarms as unattested,
+// each such leaf by itself.
+//
 // A precertificate and its certificate, and one certificate seen by both sources, are one: certificates compare by
 // their key and names alone. Two sources disagreeing is no alarm by itself; each certificate either source shows is
 // judged. An alarm names its leaf by SHA-256, §5.4's Evidence[0]: the certificate's where a source shows it, else the
@@ -40,7 +43,9 @@
 // found known, which stay known after their rows are deleted, and the alarms standing. Each pass judges the standing
 // alarms again, so one whose row arrives late is withdrawn. An alarm's event, ct_alarm with the leaf's SHA-256 as
 // Evidence[0], is raised once a process, and again when its reason changes or its leaf is named better, so an alarm
-// raised before any source showed its certificate is told again once one does. Safe for concurrent use.
+// raised before any source showed its certificate is told again once one does. The file also keeps when the last pass
+// that was not degraded ran, so a host that restarts more often than CtWatchInterval still passes once that has gone
+// by: its first wait counts from that pass (firstWait). Safe for concurrent use.
 
 package sidecar
 
@@ -74,8 +79,8 @@ type TlsCtIdentities interface {
 	PinnedSince(sidecarId Id, at time.Time) bool
 }
 
-// The identities of authority's verified state. A sidecar's key is first pinned by the entry that admitted it, and
-// that entry's time is the log's, read through ProposedSince.
+// The identities of authority's verified state. A sidecar's key is first pinned by the entry that admitted it, whose time
+// its row keeps. For a row of a base from before rows did, it is the log's, read through ProposedSince.
 type tlsCtAuthorityIdentities struct {
 	authority SidecarAuthority
 }
@@ -103,16 +108,21 @@ func (self *tlsCtAuthorityIdentities) PinnedSince(sidecarId Id, at time.Time) bo
 	if admission == nil || admission.Row == nil {
 		return true
 	}
-	n, _, ok := self.authority.ProposedSince(at)
-	// with no entry timed at or after at, every pin is older
-	return ok && n <= admission.Row.GetAdmittedAt()
+	if admittedTimeMs := admission.Row.GetAdmittedTimeMs(); admittedTimeMs != 0 {
+		return at.UnixMilli() <= admittedTimeMs
+	}
+	n, entryTime, ok := self.authority.ProposedSince(at)
+	// With no entry timed at or after at, every pin is older. A position with no time stands for entries the log folded
+	// away: no word that this one, whose time nobody kept, is as new as at.
+	return ok && !entryTime.IsZero() && n <= admission.Row.GetAdmittedAt()
 }
 
 // One standing alarm.
 type TlsCtAlarm struct {
 	Reason SidecarCtAlarm `json:"reason"`
 	// The source that showed the certificate first.
-	Source     string    `json:"source"`
+	Source string `json:"source"`
+	// Empty for a certificate that does not parse.
 	SpkiSha256 []byte    `json:"spki_sha256"`
 	DnsNames   []string  `json:"dns_names"`
 	NotBefore  time.Time `json:"not_before"`
@@ -141,6 +151,9 @@ type tlsCtStateFile struct {
 	Cursors map[string]string  `json:"cursors,omitempty"`
 	Known   []*tlsCtKnownEntry `json:"known,omitempty"`
 	Alarms  []*TlsCtAlarm      `json:"alarms,omitempty"`
+	// When the last pass that was not degraded ran, in Unix milliseconds, or before any when the watch first started
+	// here.
+	PassTimeMillis int64 `json:"pass_time_ms,omitempty"`
 }
 
 // What the watch says of itself.
@@ -221,6 +234,9 @@ func newTlsCtWatch(ctx context.Context, args *TlsCtWatchArgs) (*tlsCtWatch, erro
 	if settings.CtWatchInterval <= 0 || settings.CtWatchJitter < 0 || settings.CtWatchInterval <= settings.CtWatchJitter {
 		return nil, fmt.Errorf("%w: a ct watch's interval is past its jitter", errInvalidSettings)
 	}
+	if settings.CtWatchStartMinWait < 0 {
+		return nil, fmt.Errorf("%w: a ct watch's first wait is not negative", errInvalidSettings)
+	}
 	log := args.Log
 	if log == nil {
 		log = NewNoopLogger()
@@ -247,7 +263,7 @@ func newTlsCtWatch(ctx context.Context, args *TlsCtWatchArgs) (*tlsCtWatch, erro
 		done:       make(chan struct{}),
 		raised:     map[string]bool{},
 	}
-	go self.run(runCtx)
+	go self.run(runCtx, self.firstWait())
 	return self, nil
 }
 
@@ -282,21 +298,41 @@ func (self *tlsCtWatch) nextWait() time.Duration {
 	return wait
 }
 
-// Runs a pass about every CtWatchInterval, jittered, until ctx ends. No pass starts once ctx has ended, at a wait whose
-// timer fired with the end included, so Close leaves no pass to run on a dead context and mark the watch degraded; an
-// ended ctx asks the clock for nothing.
-func (self *tlsCtWatch) run(ctx context.Context) {
+// How long until the first pass (watchFirstWait), counting from the last one the file holds. A file that holds none, or
+// one from after now, a clock set back, begins the count now. A file that does not read is the passes' to say.
+func (self *tlsCtWatch) firstWait() time.Duration {
+	self.passLock.Lock()
+	defer self.passLock.Unlock()
+	now := self.clock.Now()
+	state, err := self.readState()
+	if err != nil {
+		return self.nextWait()
+	}
+	if last := state.PassTimeMillis; 0 < last && last <= now.UnixMilli() {
+		return watchFirstWait(self.nextWait(), now.Sub(time.UnixMilli(last)), self.settings.CtWatchStartMinWait)
+	}
+	state.PassTimeMillis = now.UnixMilli()
+	// a store that does not take it begins the count again at the next start
+	self.writeState(state)
+	return self.nextWait()
+}
+
+// Runs a pass after wait and then about every CtWatchInterval, jittered, until ctx ends. No pass starts once ctx has
+// ended, at a wait whose timer fired with the end included, so Close leaves no pass to run on a dead context and mark
+// the watch degraded; an ended ctx asks the clock for nothing.
+func (self *tlsCtWatch) run(ctx context.Context, wait time.Duration) {
 	defer close(self.done)
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
-		case <-self.clock.After(self.nextWait()):
+		case <-self.clock.After(wait):
 		}
 		// select takes either of two ready cases at random: a timer that fired as ctx ended reads as the end
 		if ctx.Err() != nil {
 			return
 		}
 		self.Pass(ctx)
+		wait = self.nextWait()
 	}
 }
 
@@ -356,6 +392,15 @@ func tlsCtCertificateKey(spkiSha256 []byte, dnsNames []string) string {
 		digest.Write([]byte(name))
 	}
 	return hex.EncodeToString(digest.Sum(nil))
+}
+
+// What an alarm's certificate compares by: tlsCtCertificateKey, with the leaf in the key's place for one that does not
+// parse.
+func tlsCtAlarmKey(alarm *TlsCtAlarm) string {
+	if len(alarm.SpkiSha256) == 0 {
+		return tlsCtCertificateKey(alarm.CertSha256, alarm.DnsNames)
+	}
+	return tlsCtCertificateKey(alarm.SpkiSha256, alarm.DnsNames)
 }
 
 // Whether a row in state is a certificate the watch reads a logged one back against (see the file header).
@@ -478,7 +523,7 @@ func (self *tlsCtWatch) Pass(ctx context.Context) int {
 	candidates := map[string]*TlsCtAlarm{}
 	order := []string{}
 	add := func(candidate *TlsCtAlarm) {
-		key := tlsCtCertificateKey(candidate.SpkiSha256, candidate.DnsNames)
+		key := tlsCtAlarmKey(candidate)
 		held, ok := candidates[key]
 		if !ok {
 			candidates[key] = candidate
@@ -512,17 +557,23 @@ func (self *tlsCtWatch) Pass(ctx context.Context) int {
 			certificates, next, err := source.Issuances(ctx, domain, state.Cursors[cursorKey])
 			if err != nil {
 				sourceFailed = true
-				continue
+				if len(certificates) == 0 {
+					continue
+				}
+				// what it read before it failed is judged, and the next pass goes on from there
 			}
 			cursors[cursorKey] = next
 			for _, certificate := range certificates {
 				candidate := &TlsCtAlarm{
-					Source:     certificate.Source,
-					SpkiSha256: certificate.SpkiSha256[:],
-					DnsNames:   certificate.DnsNames,
-					NotBefore:  certificate.NotBefore,
-					NotAfter:   certificate.NotAfter,
-					SeenTime:   now,
+					Source:    certificate.Source,
+					DnsNames:  certificate.DnsNames,
+					NotBefore: certificate.NotBefore,
+					NotAfter:  certificate.NotAfter,
+					SeenTime:  now,
+				}
+				// none for a certificate that does not parse
+				if certificate.SpkiSha256 != ([sha256.Size]byte{}) {
+					candidate.SpkiSha256 = certificate.SpkiSha256[:]
 				}
 				// Cert Spotter gives none for an issuance it knows only by its precertificate
 				if certificate.CertSha256 != ([sha256.Size]byte{}) {
@@ -556,7 +607,10 @@ func (self *tlsCtWatch) Pass(ctx context.Context) int {
 		}
 	}
 
-	next := &tlsCtStateFile{Format: tlsCtStateFormat, Cursors: state.Cursors, Alarms: alarms}
+	next := &tlsCtStateFile{Format: tlsCtStateFormat, Cursors: state.Cursors, Alarms: alarms, PassTimeMillis: state.PassTimeMillis}
+	if !sourceFailed {
+		next.PassTimeMillis = now.UnixMilli()
+	}
 	for cursorKey, cursor := range cursors {
 		next.Cursors[cursorKey] = cursor
 	}
@@ -601,7 +655,7 @@ func (self *tlsCtWatch) endPass(now time.Time, degraded bool, alarms []*TlsCtAla
 			self.status.Alarms = alarms
 			for _, alarm := range alarms {
 				// a certificate whose reason changed, or whose leaf is named better, is told again
-				key := tlsCtCertificateKey(alarm.SpkiSha256, alarm.DnsNames) + " " + string(alarm.Reason) + " " + hex.EncodeToString(alarm.CertSha256)
+				key := tlsCtAlarmKey(alarm) + " " + string(alarm.Reason) + " " + hex.EncodeToString(alarm.CertSha256)
 				if !self.raised[key] {
 					self.raised[key] = true
 					raise = append(raise, alarm)

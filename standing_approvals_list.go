@@ -12,7 +12,7 @@
 //	listen, publish, forward, route, device_access, network_share, access
 //	                  a grant in force that a request asked for: of a device of the person's, or one whose request this
 //	                  device reads                                            by its GrantRevoke
-//	expose, egress, group_address, spending_limit
+//	expose, egress, group_address, spending_limit, mail_server
 //	                  what the person starts at one computer: standing_approvals_start.go
 //
 // What stands is read from what enforces it, never from the log of approvals alone, so a yes whose effect ended by itself
@@ -26,8 +26,8 @@
 // process by the daemon's rows (standing_approvals_daemon.go).
 //
 // Not in the list, and ended elsewhere: an invite, which no approval gives today (the team's page, ur admin members); an
-// enclave's direct egress (the enclave's page); a gateway grant's higher limit (its own page); a write to an agent's
-// settings, which is over once it ran; and mail to a server that can't be authenticated, which no app asks for yet.
+// enclave's direct egress (the enclave's page); a gateway grant's higher limit (its own page); and a write to an agent's
+// settings, which is over once it ran.
 //
 // Safe for concurrent use.
 
@@ -178,6 +178,8 @@ type StandingApproval struct {
 	// A template's uses, and those left; 0 for every other kind.
 	Uses     uint32 `json:"uses,omitempty"`
 	UsesLeft uint32 `json:"uses_left,omitempty"`
+	// What an assistant outside URnetwork may do; nil for every other kind.
+	Assistant *AssistantUse `json:"assistant,omitempty"`
 	// Whether agents on the person's cloud computers may use a repository too.
 	CloudComputers bool `json:"cloud_computers,omitempty"`
 	// The device of the person's that can take it back, nil where this one can.
@@ -456,6 +458,13 @@ func standingApprovalDescribe(approval *StandingApproval, fact *standingApproval
 		if use, err := parseGitRepositoryUse(device); err == nil {
 			approval.Name = use.Repository
 		}
+	case StandingApprovalAssistant:
+		if use, err := parseAssistantUse(device); err == nil {
+			approval.Name, approval.SidecarId, approval.Assistant = use.Name, use.SidecarId, use
+			if fact.usedMs != 0 {
+				approval.ExpiresMs = assistantUseEnd(use, fact.usedMs)
+			}
+		}
 	case StandingApprovalFinish:
 		if plan, err := readThreadFinishAction(device); err == nil {
 			approval.Name = plan.Items[0].Repository
@@ -463,7 +472,7 @@ func standingApprovalDescribe(approval *StandingApproval, fact *standingApproval
 	case StandingApprovalTemplate:
 		approval.Action = approvalKindName(SidecarActionKind(action.GetKind()))
 		approval.Name = cmp.Or(action.GetHost(), action.GetDnsName(), action.GetPath(), action.GetAlias())
-	case StandingApprovalExpose, StandingApprovalEgress, StandingApprovalGroupAddress, StandingApprovalSpendingLimit:
+	case StandingApprovalExpose, StandingApprovalEgress, StandingApprovalGroupAddress, StandingApprovalSpendingLimit, StandingApprovalMailServer:
 		standingApprovalDescribeStart(approval, fact)
 	default:
 		standingApprovalDescribeGrant(approval, action)
@@ -700,7 +709,9 @@ func (self *StandingApprovals) grants(selfId Id, engine func() (*AclEngine, erro
 					approval.NetworkId = state.shareRuleNetwork(rule)
 				}
 				approval.Id = standingApprovalId(approval.Kind, grantId)
-				approval.ExpiresMs = rule.expiresMs
+				if !AclGrantHasNoEnd(rule.expiresMs) {
+					approval.ExpiresMs = rule.expiresMs
+				}
 				// §8.8: the grant's subject, one who may approve it, or an admin
 				if !aclSignerAdmin(own) && !state.grantSubjectIs(rule, selfId) && !state.grantApprover(rule, own, now.UnixMilli()) {
 					if approval.AdminEnds = lets || !single; !approval.AdminEnds {

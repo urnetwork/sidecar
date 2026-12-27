@@ -82,14 +82,22 @@ func TestSidecarSupportNetworkReadsVerifiedComputePolicy(t *testing.T) {
 	// Follow signed successors through one client so every read must see the freshly installed policy.
 	rowsSource := &configClientRowsSource{client: config, ctx: t.Context(), rows: net.source.rows}
 	defaults := SupportNetworkSettings{Egress: SupportEgressOn, Agents: true, Logs: true}
+	indexer := &networkSupportIndexerSource{sidecar: core}
+	if grant, err := indexer.SupportIndexerGrant(); grant != nil || !errors.Is(err, ErrComputePolicyUnread) {
+		t.Fatalf("the indexer enclave's grant before the policy is read: %+v, %v", grant, err)
+	}
 	for _, step := range []struct {
 		policy string
 		want   SupportNetworkSettings
+		// the network's grant for its indexer enclave, nil for none
+		grant *SupportAutoGrant
 	}{
 		{want: defaults},
 		{policy: `{"grants":[],"compute":{}}`, want: defaults},
 		{policy: `{"grants":[],"compute":{"support":{"egress":"persons","agents":false}}}`,
 			want: SupportNetworkSettings{Egress: SupportEgressPersons, Logs: true}},
+		{policy: `{"grants":[],"compute":{"support":{"indexer":{"granted":1790000000,"expires":1792592000}}}}`,
+			want: defaults, grant: &SupportAutoGrant{GrantedSeconds: 1_790_000_000, ExpiresSeconds: 1_792_592_000}},
 		{policy: `{"grants":[],"compute":{"support":{"egress":"auto_only","logs":false}}}`,
 			want: SupportNetworkSettings{Egress: SupportEgressAutoOnly, Agents: true}},
 		{policy: `{"grants":[],"compute":{"support":{"egress":"off","agents":false,"logs":false}}}`,
@@ -140,6 +148,9 @@ func TestSidecarSupportNetworkReadsVerifiedComputePolicy(t *testing.T) {
 		}
 		if got, err := client.currentSources().networkSettings(); err != nil || got == nil || *got != step.want {
 			t.Fatalf("network settings at config %d = %+v, %v, want %+v", version, got, err, step.want)
+		}
+		if grant, err := indexer.SupportIndexerGrant(); err != nil || (grant == nil) != (step.grant == nil) || grant != nil && *grant != *step.grant {
+			t.Fatalf("the indexer enclave's grant at config %d = %+v, %v, want %+v", version, grant, err, step.grant)
 		}
 	}
 	if state, err := client.State(); err != nil || state == nil || state.Open || state.Reason != SupportStateReleaseOff {

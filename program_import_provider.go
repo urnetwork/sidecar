@@ -50,6 +50,9 @@ type programImportClaim struct {
 	budget        uint64
 	image         ProgramSha256
 	previousEntry Id
+	// The import's own name and the vault its snapshot is kept in.
+	name    string
+	vaultId Id
 }
 
 // The provisional lease exposes neither a general remote terminal nor
@@ -169,7 +172,7 @@ func programImportGatewayModel(settings *InferModelsSettings, listing *InferMode
 // The device reads metadata only. No inference request or sign-in is
 // prepared by this lookup, even when a pack names a personal model.
 func (self *programImportOwner) GatewayModel(ctx context.Context, harness, task, model string) (string, error) {
-	if err := self.current(ctx); err != nil {
+	if err := self.reviewing(ctx); err != nil {
 		return "", err
 	}
 	if harness != "codex" && harness != "claude" || task != "build" {
@@ -207,12 +210,12 @@ func (self *programImportOwner) GatewayModel(ctx context.Context, harness, task,
 	if _, err = importModelPrice(ctx, self, name); err != nil {
 		return "", err
 	}
-	return name, self.current(ctx)
+	return name, self.reviewing(ctx)
 }
 
-// Check the name, repository, monthly ceiling and permission to create a remote enclave.
+// Check the name, repository, monthly ceiling and, where this device can create one, permission for a remote enclave.
 func (self *programImportOwner) AllowProgram(ctx context.Context, name, repo string, budget uint64) error {
-	if err := self.current(ctx); err != nil {
+	if err := self.reviewing(ctx); err != nil {
 		return err
 	}
 	if !isDnsLowerLdhLabel(name) || len(name) > DefaultProgramImportSettings().NameMaxByteCount || budget == 0 ||
@@ -226,10 +229,12 @@ func (self *programImportOwner) AllowProgram(ctx context.Context, name, repo str
 	if ceilings == nil || ceilings.MonthNanoUsd != 0 && budget > ceilings.MonthNanoUsd {
 		return ErrProgramImportChanged
 	}
-	if err = self.provider.host.gate.RemoteWork(ctx, ComputeRemoteEnclaveCreate); err != nil {
-		return err
+	if self.provider != nil {
+		if err = self.provider.host.gate.RemoteWork(ctx, ComputeRemoteEnclaveCreate); err != nil {
+			return err
+		}
 	}
-	return self.current(ctx)
+	return self.reviewing(ctx)
 }
 
 // Copy the enrolled image's skill list so a caller cannot change the review.

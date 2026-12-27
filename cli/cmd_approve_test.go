@@ -4,7 +4,10 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -20,20 +23,27 @@ type testUrApprovalsTarget struct {
 	testUrDaemonTarget
 	items     []*sidecar.SidecarApprovalItem
 	decisions []string
+	// how a decision ends
+	decideErr error
 	// the plan a revoke answer signs, nil for a device that may sign none
 	revokePlan *sidecar.DeviceRevokePlan
+	// the network each call named, after its method
+	networks []string
 }
 
-func (self *testUrApprovalsTarget) pendingApprovals(ctx context.Context) ([]*sidecar.SidecarApprovalItem, error) {
+func (self *testUrApprovalsTarget) pendingApprovals(ctx context.Context, network string) ([]*sidecar.SidecarApprovalItem, error) {
+	self.networks = append(self.networks, urMethodApprovalsList+" "+network)
 	return self.items, nil
 }
 
-func (self *testUrApprovalsTarget) decideApproval(ctx context.Context, approvalId sidecar.Id, decision string) error {
+func (self *testUrApprovalsTarget) decideApproval(ctx context.Context, network string, approvalId sidecar.Id, decision string) error {
+	self.networks = append(self.networks, urMethodApprovalsDecide+" "+network)
 	self.decisions = append(self.decisions, approvalId.String()+" "+decision)
-	return nil
+	return self.decideErr
 }
 
-func (self *testUrApprovalsTarget) approvalRevokePlan(ctx context.Context, approvalId sidecar.Id) (*sidecar.DeviceRevokePlan, error) {
+func (self *testUrApprovalsTarget) approvalRevokePlan(ctx context.Context, network string, approvalId sidecar.Id) (*sidecar.DeviceRevokePlan, error) {
+	self.networks = append(self.networks, urMethodApprovalsRevokePlan+" "+network)
 	if self.revokePlan == nil {
 		return nil, &sidecar.DeviceRevokeError{Code: sidecar.DeviceRevokeCodeNotCapable}
 	}
@@ -51,7 +61,10 @@ func TestApproveShowsSafetyNumber(t *testing.T) {
 		Kind:         sidecar.SidecarApprovalAdmissionAlarm,
 		SidecarId:    &subject,
 		SafetyNumber: number,
-		Decisions:    []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionRevoke, sidecar.SidecarDecisionDeny},
+		Invite: &sidecar.SidecarApprovalInvite{SidecarMemberInvite: sidecar.SidecarMemberInvite{
+			InviteId: sidecar.NewId(), Email: "kim@team.example", Role: bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN, AdmitRole: bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN,
+		}},
+		Decisions: []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionRevoke, sidecar.SidecarDecisionDeny},
 	}}}
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, stdout, _ := newTestUrCli(daemon.socketPath)
@@ -67,6 +80,9 @@ func TestApproveShowsSafetyNumber(t *testing.T) {
 	if !strings.Contains(tty.written.String(), sidecar.FormatSafetyNumber(number)) {
 		t.Errorf("the terminal showed no safety number: %q", tty.written.String())
 	}
+	if !strings.Contains(tty.written.String(), "Approving also lets them into the network as billing admin.") {
+		t.Errorf("the terminal says nothing of the role the approval signs: %q", tty.written.String())
+	}
 	tty = &testTty{lines: []string{"yes"}}
 	if code := cli.main(context.Background(), []string{"ur", "approve", approvalId.String()}); code != urExitOk || len(target.decisions) != 1 || target.decisions[0] != approvalId.String()+" approve" {
 		t.Fatalf("a yes: exit %d, %v", code, target.decisions)
@@ -74,6 +90,35 @@ func TestApproveShowsSafetyNumber(t *testing.T) {
 	tty = &testTty{lines: []string{"yes"}}
 	if code := cli.main(context.Background(), []string{"ur", "approve", approvalId.String(), "--deny"}); code != urExitOk || target.decisions[1] != approvalId.String()+" deny" {
 		t.Errorf("--deny: exit %d, %v", code, target.decisions)
+	}
+}
+
+// A recovery this device refuses is listed with what ends the refusal: the recovered device's revocation, or for one that
+// admitted no device the undoing of what it changed. One it applied has no such line.
+func TestApproveListsWhatEndsARefusedRecovery(t *testing.T) {
+	recovered := sidecar.NewId()
+	for _, row := range []struct {
+		name      string
+		refused   bool
+		sidecarId *sidecar.Id
+		until     string
+	}{
+		{name: "of a device", refused: true, sidecarId: &recovered, until: "no further until the recovered device is revoked\n"},
+		{name: "of no device", refused: true, until: "no further until what it changed is undone\n"},
+		{name: "applied", sidecarId: &recovered},
+	} {
+		target := &testUrApprovalsTarget{items: []*sidecar.SidecarApprovalItem{{
+			ApprovalId: sidecar.NewId(), Kind: sidecar.SidecarApprovalRecoveryUnseen, SidecarId: row.sidecarId, Position: 41, Refused: row.refused,
+			Decisions: []string{sidecar.SidecarDecisionRevoke, sidecar.SidecarDecisionDeny},
+		}}}
+		cli, stdout, _ := newTestUrCli(startTestControlDaemon(t, target, nil).socketPath)
+		if code := cli.main(t.Context(), []string{"ur", "approve"}); code != urExitOk {
+			t.Fatalf("%s: exit %d", row.name, code)
+		}
+		screen := stdout.String()
+		if strings.Contains(screen, "this device refuses that recovery") != row.refused || !strings.Contains(screen, row.until) {
+			t.Errorf("a refused recovery %s reads %q", row.name, screen)
+		}
 	}
 }
 
@@ -151,9 +196,12 @@ func TestApproveDeviceOpensAndAsks(t *testing.T) {
 		code    int
 		opens   bool
 		decides bool
+		// the device says that it is a browser
+		browser bool
 		says    string
 	}{
 		{name: "yes", answer: "yes", code: urExitOk, opens: true, decides: true, says: ": approve"},
+		{name: "yes to a browser", answer: "yes", code: urExitOk, opens: true, decides: true, browser: true, says: ": approve"},
 		{name: "no", answer: "n", code: urExitOk, opens: true, says: "nothing changed"},
 		{name: "no terminal", code: urExitFailed, says: "terminal"},
 		{name: "another device was faster", answer: "yes", gone: true, code: urExitFailed, opens: true, says: "waits no more"},
@@ -164,7 +212,7 @@ func TestApproveDeviceOpensAndAsks(t *testing.T) {
 		if !test.gone {
 			target.items = []*sidecar.SidecarApprovalItem{{
 				ApprovalId: approvalId, Kind: sidecar.SidecarApprovalAdmission, SidecarId: &sidecarId, SafetyNumber: number,
-				Decisions: []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny},
+				Decisions: []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny}, Browser: test.browser,
 			}}
 		}
 		daemon := startTestControlDaemon(t, target, nil)
@@ -191,6 +239,94 @@ func TestApproveDeviceOpensAndAsks(t *testing.T) {
 			if asked := test.opens && !test.gone; asked != strings.Contains(tty.written.String(), shown) {
 				t.Errorf("%s: %q on the terminal: %v, want %v", test.name, shown, !asked, asked)
 			}
+		}
+		if said := strings.Contains(tty.written.String(), sidecar.ApprovalBrowserMeaning().Text); said != test.browser {
+			t.Errorf("%s: what a browser can do was said: %v", test.name, said)
+		}
+	}
+}
+
+// The network's answer to a signed admission was lost: it goes again, so ur approve device says neither that it failed nor
+// that the device is let in.
+func TestApproveDeviceSaysASignedAdmissionGoesAgain(t *testing.T) {
+	for _, test := range []struct {
+		err    error
+		code   int
+		says   string
+		unsaid string
+	}{
+		{err: fmt.Errorf("%w: %w", sidecar.ErrSidecarActPending, errors.New("502")), code: urExitOk, says: "signed, but the network hasn't confirmed it yet", unsaid: ": approve"},
+		{err: errors.New("the device's request ended"), code: urExitFailed, says: "the device's request ended", unsaid: "signed"},
+	} {
+		sidecarId := sidecar.NewId()
+		target := &testUrDeviceTarget{}
+		target.approvalId, target.decideErr = sidecar.NewId(), test.err
+		target.items = []*sidecar.SidecarApprovalItem{{
+			ApprovalId: target.approvalId, Kind: sidecar.SidecarApprovalAdmission, SidecarId: &sidecarId, SafetyNumber: strings.Repeat("0123456789", 6),
+			Decisions: []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny},
+		}}
+		cli, stdout, stderr := newTestUrCli(startTestControlDaemon(t, target, nil).socketPath)
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+		code := cli.main(t.Context(), []string{"ur", "approve", "device", sidecarId.String()})
+		if printed := stdout.String() + stderr.String(); code != test.code || !strings.Contains(printed, test.says) || strings.Contains(printed, test.unsaid) {
+			t.Errorf("%v: exit %d, printed %q", test.err, code, printed)
+		}
+	}
+}
+
+// A target whose waiting browser signs out others, and which keeps what the person was shown of them.
+type testUrSignsOutTarget struct {
+	testUrApprovalsTarget
+	signsOut map[sidecar.Id]*sidecar.SidecarSignsOut
+	shown    [][]sidecar.Id
+}
+
+func (self *testUrSignsOutTarget) admissionSignsOut(ctx context.Context, items []*sidecar.SidecarApprovalItem) map[sidecar.Id]*sidecar.SidecarSignsOut {
+	return self.signsOut
+}
+
+func (self *testUrSignsOutTarget) decideApproval(ctx context.Context, network string, approvalId sidecar.Id, decision string) error {
+	if ids, told := sidecar.SignsOutShown(ctx); told {
+		self.shown = append(self.shown, ids)
+	}
+	return self.testUrApprovalsTarget.decideApproval(ctx, network, approvalId, decision)
+}
+
+// Before a yes to a browser the terminal says which others it signs out, and the yes names exactly those; one that signs out
+// nobody says nothing and names none, and a no says nothing of a list.
+func TestApproveSaysWhichBrowsersItSignsOut(t *testing.T) {
+	signing, plain := sidecar.NewId(), sidecar.NewId()
+	first, second := sidecar.NewId(), sidecar.NewId()
+	target := &testUrSignsOutTarget{signsOut: map[sidecar.Id]*sidecar.SidecarSignsOut{signing: {Days: 90, Mine: true, Browsers: []sidecar.SidecarSignedOutBrowser{
+		{SidecarId: first, Name: "Firefox on Linux", LastUseMs: 1}, {SidecarId: second, Name: "Safari on iPad", LastUseMs: 2}}}}}
+	for _, approvalId := range []sidecar.Id{signing, plain} {
+		target.items = append(target.items, &sidecar.SidecarApprovalItem{ApprovalId: approvalId, Kind: sidecar.SidecarApprovalAdmission, Browser: true,
+			SafetyNumber: strings.Repeat("0123456789", 6), Decisions: []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny}})
+	}
+	daemon := startTestControlDaemon(t, target, nil)
+	for _, each := range []struct {
+		args  []string
+		says  bool
+		shown [][]sidecar.Id
+	}{
+		{[]string{signing.String()}, true, [][]sidecar.Id{{first, second}}},
+		{[]string{plain.String()}, false, [][]sidecar.Id{{}}},
+		{[]string{signing.String(), "--deny"}, false, nil},
+	} {
+		target.shown = nil
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{"yes"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(t.Context(), append([]string{"ur", "approve"}, each.args...)); code != urExitOk {
+			t.Fatalf("%v: exit %d: %s%s", each.args, code, stdout.String(), stderr.String())
+		}
+		for _, text := range []string{"This also signs out 2 browsers you haven't used for 90 days.", "Firefox on Linux, last used on", "Safari on iPad, last used on"} {
+			if strings.Contains(tty.written.String(), text) != each.says {
+				t.Errorf("%v: %q said: %v", each.args, text, !each.says)
+			}
+		}
+		if !slices.EqualFunc(target.shown, each.shown, slices.Equal[[]sidecar.Id]) {
+			t.Errorf("%v: the decision names %v", each.args, target.shown)
 		}
 	}
 }
@@ -355,6 +491,80 @@ func TestApproveSaysWhyADeviceIsNotLetIn(t *testing.T) {
 	for id, text := range urApprovalRefusalTexts {
 		if text == "" || id == "" {
 			t.Errorf("%q says %q", id, text)
+		}
+	}
+}
+
+// An act this device's person signed that waits for others is told in words, under the command that signed it and in the
+// list, and takes no decision; once it ended the notice is taken away on a yes.
+func TestUrTellsWhomAnActWaitsFor(t *testing.T) {
+	approvalId, proposalId, subject, alarmId := sidecar.NewId(), bytes.Repeat([]byte{0x9a}, 32), sidecar.NewId(), sidecar.NewId()
+	waits := "The revocation of device phone has not taken effect: it waits for one more Owner's or Admin's signature (ada@team.example)."
+	waiting := &sidecar.SidecarApprovalItem{
+		ApprovalId: approvalId, Kind: sidecar.SidecarApprovalProposal, SidecarId: &subject, ProposalId: proposalId, Decisions: []string{},
+		Proposal: &sidecar.SidecarProposalStanding{Outcome: sidecar.SidecarProposalWaiting, Text: waits},
+	}
+	target := &testUrApprovalsTarget{
+		items: []*sidecar.SidecarApprovalItem{waiting, {
+			ApprovalId: alarmId, Kind: sidecar.SidecarApprovalAdmissionAlarm, SidecarId: &subject, Decisions: []string{sidecar.SidecarDecisionRevoke},
+		}},
+		revokePlan: &sidecar.DeviceRevokePlan{SidecarId: subject, Reason: sidecar.DeviceRevokeCompromise, Signatures: 2},
+	}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: []string{"yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	for _, args := range [][]string{{"ur", "approve"}, {"ur", "approve", approvalId.String()}, {"ur", "approve", alarmId.String(), "--revoke"}} {
+		stdout.Reset()
+		if code := cli.main(context.Background(), args); code != urExitOk || !strings.Contains(stdout.String(), waits) {
+			t.Fatalf("%v: exit %d: %q %q", args, code, stdout.String(), stderr.String())
+		}
+	}
+	if len(target.decisions) != 1 || target.decisions[0] != alarmId.String()+" revoke" || strings.Contains(stdout.String(), ": revoke\n") {
+		t.Fatalf("decided %v and said %q", target.decisions, stdout.String())
+	}
+
+	waiting.Decisions = []string{sidecar.SidecarDecisionDeny}
+	waiting.Proposal = &sidecar.SidecarProposalStanding{Outcome: sidecar.SidecarProposalLapsed, Text: "It lapsed. The device is not revoked."}
+	tty = &testTty{lines: []string{"yes"}}
+	stdout.Reset()
+	if code := cli.main(context.Background(), []string{"ur", "approve", approvalId.String()}); code != urExitOk || !strings.Contains(stdout.String(), "is not revoked") ||
+		len(target.decisions) != 2 || target.decisions[1] != approvalId.String()+" deny" {
+		t.Fatalf("the end: exit %d, %v: %q", code, target.decisions, stdout.String())
+	}
+}
+
+// A listed act that no proposal stands for, whose post's answer was lost until its time ended, waits for nobody's
+// signature: after a revocation of the same device was signed, it is not what this device says it waits for.
+func TestUrTellsNoWaitOfAnActWithoutAProposal(t *testing.T) {
+	subject, alarmId := sidecar.NewId(), sidecar.NewId()
+	lost := "The revocation of device phone was signed, and its time ended before the network's answer came."
+	waits := "The revocation of device phone has not taken effect: it waits for one more Owner's or Admin's signature."
+	act := func(proposalId []byte, text string) *sidecar.SidecarApprovalItem {
+		return &sidecar.SidecarApprovalItem{
+			ApprovalId: sidecar.NewId(), Kind: sidecar.SidecarApprovalProposal, SidecarId: &subject, ProposalId: proposalId, Decisions: []string{},
+			Proposal: &sidecar.SidecarProposalStanding{Outcome: sidecar.SidecarProposalWaiting, Text: text},
+		}
+	}
+	alarm := &sidecar.SidecarApprovalItem{
+		ApprovalId: alarmId, Kind: sidecar.SidecarApprovalAdmissionAlarm, SidecarId: &subject, Decisions: []string{sidecar.SidecarDecisionRevoke},
+	}
+	for _, row := range []struct {
+		name  string
+		items []*sidecar.SidecarApprovalItem
+		waits bool
+	}{
+		{name: "the lost act alone", items: []*sidecar.SidecarApprovalItem{act(nil, lost), alarm}},
+		{name: "a proposal behind it", items: []*sidecar.SidecarApprovalItem{act(nil, lost), act(bytes.Repeat([]byte{0x9a}, 32), waits), alarm}, waits: true},
+	} {
+		target := &testUrApprovalsTarget{items: row.items, revokePlan: &sidecar.DeviceRevokePlan{SidecarId: subject, Reason: sidecar.DeviceRevokeCompromise, Signatures: 2}}
+		cli, stdout, stderr := newTestUrCli(startTestControlDaemon(t, target, nil).socketPath)
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+		if code := cli.main(t.Context(), []string{"ur", "approve", alarmId.String(), "--revoke"}); code != urExitOk || !strings.Contains(stdout.String(), "is suspended until another Owner or Admin signs too") {
+			t.Fatalf("%s: exit %d: %q %q", row.name, code, stdout.String(), stderr.String())
+		}
+		if strings.Contains(stdout.String(), lost) || strings.Contains(stdout.String(), waits) != row.waits {
+			t.Errorf("%s: the revocation waits for %q", row.name, stdout.String())
 		}
 	}
 }

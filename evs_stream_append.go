@@ -24,7 +24,8 @@
 //	          815)
 //	slots     each entry file is a record-class file, its chain under a fresh key in a new slot of its own
 //	          (evs_upload.go), which an ERASE of a body row never touches; the caller's slot object follows them in
-//	          the new-objects list, its keys from SlotKeys under fek_g of the generation EnsureWritable gave
+//	          the new-objects list, its keys from SlotKeys under fek_g of the generation EnsureWritable gave; a push
+//	          of held body files alone (DESIGN-COMPUTE §24.10) names none, each opened with its entry's row
 //	pin       the push declares the newest verified config state's pin, as every push does (evs_push.go), and is
 //	          refused while that state is below the caller's AuthPin or off its chain: the entries' policy_version
 //	          must not pass the pin readers judge them at (RECORD.md section 5.5's right step)
@@ -44,6 +45,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -66,8 +68,8 @@ type EvsStreamPushArgs struct {
 	RefName []byte
 	// Drawn by the caller per statement: a rebuilt push takes another.
 	PushId Id
-	// The caller's slot object's id, drawn as PushId is; zero, with no SlotKeys, for a push of files whose keys another
-	// push's slot holds.
+	// The caller's slot object's id, drawn as PushId is; zero, with nil SlotKeys, for a push that brings no slot, as one of
+	// files whose keys another push's slot holds.
 	SlotId Id
 	// The slot object's keys under fek, the generation the push seals to, in ascending key_index: at least one, at
 	// most §11.8's 64, each of fek's generation.
@@ -95,15 +97,41 @@ type EvsStreamCommit struct {
 	TimeMs  int64
 }
 
+// args' slot object, its keys wrapped under repoKey's FEK and of its generation alone.
+func evsStreamSlot(args *EvsStreamPushArgs, repoKey *EvsRepoKey) (*EvsSealedSlot, error) {
+	fek, err := NewEvsFekKey(repoKey)
+	if err != nil {
+		return nil, err
+	}
+	slotKeys, err := args.SlotKeys(fek)
+	if err != nil {
+		return nil, err
+	}
+	for _, slotKey := range slotKeys {
+		if slotKey.GetGeneration() != repoKey.Generation() {
+			return nil, fmt.Errorf("%w: a slot key of generation %d in a push sealed to %d", ErrEvsWriteInvalid, slotKey.GetGeneration(), repoKey.Generation())
+		}
+	}
+	slotBytes, err := EvsEncodeSlotObject(&protocol.EvsSlotObject{Keys: slotKeys})
+	if err != nil {
+		return nil, err
+	}
+	return &EvsSealedSlot{Id: args.SlotId, Body: slotBytes}, nil
+}
+
 // Seals, uploads and signs args' push: see the file header. Nothing is posted.
 func (self *EvsRepo) BuildStreamPush(ctx context.Context, args *EvsStreamPushArgs) (*EvsStreamPush, error) {
 	switch {
 	case args == nil || len(args.RefName) == 0 || len(args.Files) == 0 || args.AuthPin == nil:
 		return nil, fmt.Errorf("%w: a stream push needs its ref, files and pin", ErrEvsWriteInvalid)
 	case args.PushId == (Id{}) || (args.SlotId == (Id{})) != (args.SlotKeys == nil):
-		return nil, fmt.Errorf("%w: a stream push of no push or slot id", ErrEvsWriteInvalid)
+		return nil, fmt.Errorf("%w: a stream push of no push id, or of a slot id or slot keys alone", ErrEvsWriteInvalid)
 	}
-	sidecarId := self.client.args.Identity().SidecarId
+	identity := self.client.args.Identity()
+	if identity == nil {
+		return nil, fmt.Errorf("evs write: %w: %w", ErrEvsNoConfig, ErrSidecarNoIdentity)
+	}
+	sidecarId := identity.SidecarId
 	writes := make([]*EvsPathWrite, 0, len(args.Files))
 	// each file's content in a blob of the push's one budget, held to its size (the file header's files row)
 	budget := self.client.newBlobBudget()
@@ -184,29 +212,14 @@ func (self *EvsRepo) BuildStreamPush(ctx context.Context, args *EvsStreamPushArg
 	}
 	defer sealed.Close()
 	if args.SlotKeys != nil {
-		fek, err := NewEvsFekKey(repoKey)
+		slot, err := evsStreamSlot(args, repoKey)
 		if err != nil {
 			return nil, err
 		}
-		slotKeys, err := args.SlotKeys(fek)
-		if err != nil {
-			return nil, err
+		if slices.ContainsFunc(sealed.Slots, func(drawn *EvsSealedSlot) bool { return drawn.Id == slot.Id }) {
+			return nil, fmt.Errorf("%w: a slot id an entry's chain drew", ErrEvsWriteInvalid)
 		}
-		for _, slotKey := range slotKeys {
-			if slotKey.GetGeneration() != repoKey.Generation() {
-				return nil, fmt.Errorf("%w: a slot key of generation %d in a push sealed to %d", ErrEvsWriteInvalid, slotKey.GetGeneration(), repoKey.Generation())
-			}
-		}
-		slotBytes, err := EvsEncodeSlotObject(&protocol.EvsSlotObject{Keys: slotKeys})
-		if err != nil {
-			return nil, err
-		}
-		for _, slot := range sealed.Slots {
-			if slot.Id == args.SlotId {
-				return nil, fmt.Errorf("%w: a slot id an entry's chain drew", ErrEvsWriteInvalid)
-			}
-		}
-		sealed.Slots = append(sealed.Slots, &EvsSealedSlot{Id: args.SlotId, Body: slotBytes})
+		sealed.Slots = append(sealed.Slots, slot)
 	}
 	if err := self.uploadSegments(ctx, sealed, args.PushId); err != nil {
 		return nil, err

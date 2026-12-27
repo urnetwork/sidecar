@@ -25,18 +25,38 @@ const (
 	EvsMigrationRefsPageMaxCount = 128
 )
 
+// The reply header of GET .../refs while the host's reseed gate is on (§19.10): devices send back what a loss cost it, so
+// a ref or a version another device holds may be missing from the listing. A host leaves it out otherwise.
+const (
+	EvsRefsReseedHeader = "Evs-Refs-Reseed"
+	EvsRefsReseedOn     = "on"
+)
+
+// The snapshot a store's holder keeps for a device that exports the store (§11.12's store row; D-EVS-79): the query
+// parameter of GET /evs/v1/store/objects and /evs/v1/store/object/<key>, EvsStoreSnapshotNew to take one and then its id,
+// and the reply headers that name it and when it was taken, in ms since the epoch.
+const (
+	EvsStoreSnapshotParameter  = "snapshot"
+	EvsStoreSnapshotNew        = "new"
+	EvsStoreSnapshotHeader     = "Evs-Store-Snapshot"
+	EvsStoreSnapshotTimeHeader = "Evs-Store-Snapshot-Time"
+)
+
 // What an EvsClient reads.
 type EvsSettings struct {
 	// The longest one call to evs takes, its body streamed: 55 s, the lb's 60 s idle bound less a margin, since a
 	// read reply streams up to 32 MiB of ranges (§11.9) and the push sender's own deadline is its caller's.
 	RequestTimeout time.Duration
-	// How many times a read retries a 429 or a 503 that refuses nothing, each after its retry_after_ms: 3. A push's
-	// retries are the push sender's (§11.8's retry id row), never this.
+	// How many times a read retries a 429 or a 503 that refuses nothing, evs's or the token exchange's, each after its
+	// retry_after_ms: 3. A push's retries are the push sender's (§11.8's retry id row), never this.
 	ReadRetryCount int
 	// The longest retry_after_ms a read waits out before giving up with the refusal: 30 s.
 	ReadRetryMaxWait time.Duration
 	// The wait before a retry when evs names none: 1 s.
 	ReadRetryWait time.Duration
+	// What a cut answer must bring of the ranges a read asked for to count as no failed try, and the least one request
+	// then asks for (evs_read_resume.go): 64 KiB, the block evs sends ranges in. Positive.
+	ReadResumeByteCount int64
 	// The most one buffered reply may hold, 4 MiB. Read frames and log pages stream separately.
 	ReplyMaxByteCount int64
 	// Wire limit for a streamed GET .../log answer, 5 MiB. At 1,000 statements of 4,334 B with the widest
@@ -49,6 +69,10 @@ type EvsSettings struct {
 	// behind, the reader re-pins at the head and marks the gap. Framing, the retained slice across pages
 	// and the verifier's decoded objects make the operation's live memory a separate measure.
 	CatchUpByteCount int64
+	// How many heads that do not extend a ref's pin raise head_alarm (fork) while the pin stands where it is, each once
+	// (evs_fork_alarms.go): 16, so a store that answers another head at every read cannot bury the alarm in alarms.
+	// Non-positive bounds nothing.
+	HeadForkAlarmCount int
 	// The per-path read records a head reader keeps for one network, least recently used out
 	// (g0-recheck-0-head-reader-read-paths#1): 65,536 (DESIGN-COMPUTE §53.7).
 	HeadReadRecordCount int
@@ -103,13 +127,40 @@ type EvsSettings struct {
 	ImportHelperCount int
 	// How deep one helper ref may nest inside another: 8 (QD-604).
 	ImportHelperDepth int
+	// How long an import waits to know whether the network stores git-lfs objects, which a device does not while it comes
+	// back online: 1 min.
+	ImportGateWaitTimeout time.Duration
+	// How long a write of a sealed secret waits to know whether its network takes versionless files, which a device does
+	// not for a moment after each change to the network, the creation of the secret's own repo included: 10 s, as
+	// OauthSettings.ConnectionGateWaitMax. It goes versioned after that. Zero asks once.
+	SealGateWaitTimeout time.Duration
 	// The most of a segment a read fetches whole: 256 KiB (§11.9's rounds row); a larger one is read by
 	// 64 KiB-aligned ranges.
 	SegmentWholeByteCount int64
 	// The most one system git command of the local tier runs: 5 min, past the receive hook's 3 min (§11.11).
 	GitCommandTimeout time.Duration
+	// How much longer than GitCommandTimeout a lock of a ref stands before it is one that a stopped git left and is
+	// removed: 1 min (DESIGN-DETAILS 8.5's stuck lock row).
+	GitLockMargin time.Duration
+	// The longest a local fetch, or the writing of a bundle, may go without a word of its progress: 1 h. A mount's fetch
+	// starts at GitCommandTimeout, which doubles each time one ends at it.
+	GitFetchSilentMaxTimeout time.Duration
+	// The longest one that says that it moves may run: 7 days, more than any repository takes, so a disk or a program that
+	// gives a byte now and then holds none open for good.
+	GitMovingMaxTimeout time.Duration
+	// How long one pass of the store join waits for the branches of a store left to be fetched: 10 s. They go on coming
+	// beside it, and a later pass takes them.
+	GitLeftPassTimeout time.Duration
+	// What is kept of the end of a git command's error output: 64 KiB, its progress being as long as its work.
+	GitErrorByteCount int
 	// How long a per-ref daemon lock waits before it gives up: 3 min, the hook's own bound (§11.11's journal row).
 	RefLockTimeout time.Duration
+
+	// How long a git session that names its repo by the config's name waits until this device holds the config, which a
+	// daemon that has just started is still opening, and how often it looks: 20 s, as long as ur mount waits for the
+	// same, and 100 ms.
+	GitNamesWaitTimeout  time.Duration
+	GitNamesPollInterval time.Duration
 
 	// DESIGN-DETAILS 8.2.2's receive and sync settings (evs_local_receive.go, evs_local_sync.go). The time an update
 	// may spend waiting on evs to take what it refused for now (429, PATH_EPOCH_DUE, a lease), and on
@@ -137,6 +188,10 @@ type EvsSettings struct {
 	ReplayBatchVersionCount int
 	// Every followed ref is replayed this often, beside hints and pushes' answers: 1 h, as a hint is lossy.
 	SyncResyncInterval time.Duration
+	// How long a mount or a git session waits for the repo's first key on a device that was given the repo a moment ago
+	// (awaitFirstKey), inside the bound of ur's control call: 20 s, past the 15 s and jitter after which another writer
+	// delivers what the admitting device did not. Nonpositive asks once.
+	FirstKeyTimeout time.Duration
 	// Conflict branches a ref may have before its sync stops settling, its local ref left alone: 64 (QD-602).
 	ConflictBranchCount int
 	// Between two git gc runs of one mount: 24 h.
@@ -184,6 +239,9 @@ type EvsSettings struct {
 	// (SEGMENT_STALE, SEGMENT_GONE, SLOT_STALE, GATE_CLOSED, BASE_STALE, TIME_STALE), or re-tokenizes it after 412
 	// PATH_EPOCH, the two counted together: 8.
 	PushRebuildCount int
+	// How many times a write that insists (EvsWritePathsArgs.insists) starts over, with PushRebuildCount rebuilds anew,
+	// where the ref's other writers overtook every plan of it and nothing of it was taken or refused: 8.
+	PushOvertakenCount int
 	// A retoken keeps a segment's receipt while it is under this old, 22 h, and uploads the segment again past it,
 	// since evs adopts an upload only under 24 h old (DESIGN-DETAILS 9.2.5).
 	RetokenReceiptMaxAge time.Duration
@@ -200,7 +258,8 @@ type EvsSettings struct {
 	// The format's bound on the epochs one read names a path in (EvsFormatSettings.ReadPathMaxEpochCount), which a
 	// read keeps to whatever ReadEpochCount says.
 	ReadPathMaxEpochCount int
-	// The verified listings a client keeps in memory for lookups, by ref, directory and head version: 256.
+	// The verified listings a client keeps in memory for lookups and searches, by ref, directory and head version, a
+	// search visiting every directory of a repo: 2,048.
 	ListingCacheCount int
 	// The verified files and push records a client's reads keep in memory for one another, in all: 16 MiB, and 2 MiB on
 	// a phone, 4 MiB in a Worker, whose memory is far less. Zero shares nothing, and each read works alone.
@@ -212,6 +271,37 @@ type EvsSettings struct {
 	// joins a newer one or asks for itself: 2 s, longer than evs ordinarily takes to begin an answer, and little beside
 	// RequestTimeout, which a request with no answer takes, and which it waits for others' reads in all.
 	ReadJoinTimeout time.Duration
+	// The files and directories this device's own pushes changed that a client remembers for each ref, the newest ones,
+	// so that a listing cached before a push shows what the push wrote and removed while the store's holder is away
+	// (evs_list_offline.go). A listing cached before one it no longer remembers is the holder's to give: 1,024.
+	OwnChangeCount int
+	// The checked file versions a client keeps in memory, each ref's at its newest head searched, so that the searches
+	// of one run ask evs once which files an index still speaks for: 65,536.
+	FileVersionCacheCount int
+	// The merged indexes a client keeps in memory, each ref's at its newest head searched, so that a run's next search
+	// reads no shard again, nor any at all once the store is out of reach: 32 MiB of them, each for an hour after its
+	// last search.
+	SearchIndexCacheByteCount int64
+	SearchIndexKeepTimeout    time.Duration
+	// The text a client keeps in memory of the files its reads showed, against which its device's searches confirm
+	// their hits: 16 MiB, none of a file past 4 MiB, each for an hour after its last use.
+	SearchTextCacheByteCount int64
+	SearchTextMaxByteCount   int64
+	SearchTextKeepTimeout    time.Duration
+	// The memory a client gives to what it holds for a person's looks at their repos (evs_look.go), all repos
+	// together: 8 MiB. A look past it asks evs, as any other read does.
+	LookHeldByteCount int64
+	// The pushes past a ref's names partition a find reads, the newest first, and a writer folds in: 256. Zero reads
+	// none, so a ref any writer without the partition pushed to reads "indexing".
+	NamePushCount int
+	// The paths those pushes change, at most, in one reading: 4,096.
+	NameChangeCount int
+	// The newest buckets of ur/index whose slots a find of a git-mode ref reads for what the index holds of it: 2, so a
+	// month's first days still show the month before. Non-positive reads none and takes the ref's log from its start.
+	NameCoverageBucketCount int
+	// The names a client keeps decoded in memory, over all its refs, so that a find reads a ref's partition again only
+	// once the ref or its index moved: 250,000, a phone's or a browser's 20,000. A ref of more is read at every find.
+	NamesHeldCount int
 	// A writer raises evs_alarm epoch_overdue this long past a due's due_by_ms: 1 h (§11.6's alarm row).
 	EpochOverdueAfter time.Duration
 	// And raises it again for the same ref and due generation at most this often: 24 h (DESIGN-DETAILS 9.2.8).
@@ -276,6 +366,31 @@ type EvsSettings struct {
 	// ResumeRepoId waits on again. A non-positive count asks once.
 	GroupFormWait      time.Duration
 	GroupFormWaitCount int
+	// A Team's directory and team record (team_repos.go): the network's first Owner device files them at once, and any
+	// other device that may waits TeamRepoOtherWait, 1 min, first, so that two do not file at once; as long after it
+	// first sees one another device filed, it asks evs whether that one stands and goes on with it if not. What fails
+	// goes again after TeamRepoRetryWait, 10 s, doubled to at most TeamRepoMaxRetryWait, 10 min. Where the log shows
+	// members and api's last word is no Team, this device asks api again as the log moves, TeamRepoTierWait, 1 min,
+	// apart.
+	TeamRepoOtherWait    time.Duration
+	TeamRepoRetryWait    time.Duration
+	TeamRepoMaxRetryWait time.Duration
+	TeamRepoTierWait     time.Duration
+	// Signing a merged repo's EvsMoved again after the device that signed it (sidecar_moved_again.go). A removal, its
+	// review and a base each look at all the repos they concern within MovedAgainWait, 10 s, and one repo's or one ref's
+	// step takes no longer, so a store that does not answer keeps nobody longer and one that does is asked to the end,
+	// MovedAgainParallelCount, 4, at once. Of several devices that may, each after the first waits its
+	// place times MovedAgainTurnWait, 1 min. One that fails goes again after MovedAgainRetryWait, 10 s, doubled to at
+	// most MovedAgainMaxRetryWait, 10 min, until it stands. A config writer holds a base over one that is owed
+	// still, from when it saw the end: its own loop's for MovedAgainHold, 1 h, and one a person's change or a removal
+	// waits for for MovedAgainSaveHold, 1 min, so a store that takes none ends no network's log.
+	MovedAgainWait          time.Duration
+	MovedAgainParallelCount int
+	MovedAgainTurnWait      time.Duration
+	MovedAgainRetryWait     time.Duration
+	MovedAgainMaxRetryWait  time.Duration
+	MovedAgainHold          time.Duration
+	MovedAgainSaveHold      time.Duration
 	// How many times CreateRepo files and places again under another id after evs answers 409 REPO_PLACED, another
 	// creator having placed its id first (§11.8's place row; QD-927): 2. Each files a RepoCreate of its own.
 	RepoPlacedRetryCount int
@@ -347,14 +462,34 @@ type EvsSettings struct {
 	// Retries from a fresh head when a versionless file is replaced during ReadHead or an index changes during
 	// IndexStatus. Default 3. Zero leaves each read with one attempt.
 	ReadReplacedRestartCount int
+	// The most bytes of a segment between two records small files read together lie in that are asked for with them,
+	// 64 KiB, evs's own block of a segment. Non-positive asks for each apart.
+	ReadJoinGapByteCount int64
 	// How many times a read whose head another read of the same client raised the pin past while it was in flight,
 	// and which the pin store cannot place on the pinned history, is read again, fresh, before it answers
 	// ErrEvsReadStale: 4. Each read again asks at the pin then, which only a further overlapping raise passes again.
 	ReadStaleRetryCount int
+	// How many of a ref's newest pushes the client keeps what search counts them by (evs_search_notes.go): 256, a few
+	// tens of bytes each. Non-positive keeps none, so a push its writer left unindexed is not counted.
+	SearchNoteMaxCount int
 	// The chains a client keeps per ref while a read of it is in flight, C at each version its other reads' raises
 	// walked, which judge a head a raise passed (evs_pin_store.go's header): 1,024, at most about 64 KiB a ref and
 	// none once no read is in flight, the oldest out first, past which such a head is read again.
 	PinChainCount int
+	// How many statements' signatures a client keeps as found good, so that a walk that meets one again computes none
+	// (evs_verified_signatures.go): 8,192, at most about 2 MiB, the pushes of a few busy repos. Non-positive keeps none.
+	VerifiedSignatureCount int
+	// What evs may serve of a repo's import, its refs with it (evs_imported.go), in bytes: 1 MiB, some 18,000 refs, which
+	// is also the most a driver signs for.
+	ImportedMaxByteCount int64
+	// How long one ask for a repo's import may take, its retries with it, before the head it was to explain is judged with
+	// no import (evs_imported.go's unanswered row): 30 s, or half of what its caller has left where that is less.
+	ImportAskTimeout time.Duration
+	// How long after an ask that had no answer a read asks again: 10 s.
+	ImportAskAgainInterval time.Duration
+	// How long after a try that did not send every ERASE an import predates a read of the repo tries again
+	// (evs_erase_kept.go): 1 min.
+	ImportedAgainInterval time.Duration
 	// How long a reader waits for its authorization log to reach a statement's pin above the newest state it holds,
 	// before it withholds the statement as ErrConfigPinAhead (QD-1202, as §10.9's judged row has it for gkm: one above
 	// my tip waits until I reach it, one I cannot reach being withheld): one follow's bound,
@@ -384,11 +519,14 @@ type EvsSettings struct {
 	// The daily prune (evs_lfs_prune.go; plan-EVS2-lfs-settings, QD-258): N, the window, is LfsPruneWindow, 30 days,
 	// while the settings file sets none, and never under LfsPruneWindowFloor, 7 days, on which the tip check's 5-day
 	// freshness rests; `ur evs lfs window` takes 7 to LfsWindowMaxDays, 365; and a prune whose removal loses
-	// path-level CAS runs again from its start read at most LfsPruneRerunCount times, 3.
-	LfsPruneWindow      time.Duration
-	LfsPruneWindowFloor time.Duration
-	LfsWindowMaxDays    uint32
-	LfsPruneRerunCount  int
+	// path-level CAS runs again from its start read at most LfsPruneRerunCount times, 3. One push removes up to
+	// LfsPruneRemoveCount objects, 256, and a ref's log is walked LfsPruneWalkVersionCount versions at a time, 1,024.
+	LfsPruneWindow           time.Duration
+	LfsPruneWindowFloor      time.Duration
+	LfsWindowMaxDays         uint32
+	LfsPruneRerunCount       int
+	LfsPruneRemoveCount      int
+	LfsPruneWalkVersionCount int
 	// The most versions of a store's settings file a prune reads for the newest one an admin signed: 10,000, past which
 	// it prunes nothing. Positive.
 	LfsSettingsVersionMaxCount int
@@ -401,6 +539,37 @@ type EvsSettings struct {
 	// command gives up on it.
 	DropPreviewPollInterval time.Duration
 	DropPreviewPollCount    int
+	// The latest a DROP's deletions start after its window's end: 26 h 12 min (§11.7's action row; owner decisions 204,
+	// 397), which a file erasure by history shows as its finish (evs_file_erase.go).
+	DropDeleteStartAfter time.Duration
+	// The erasure previews a client keeps for EraseFile to name: 16, the oldest out first.
+	FileErasePreviewKeepCount int
+	// The most a file's indexed text outgrows its stored bytes by, 4, and the most search documents of one file erasure
+	// its ref's erasure set holds at once, 256, both as mail's erasures read them (MailEraseSettings). An erasure of more
+	// goes out in parts, a CUT each (evs_index_parts.go), at most FileErasePartMaxCount of them, 64: 16,384 documents,
+	// twice what a file of EvsFileMaxByteCount gives.
+	FileEraseTextGrowthFactor int
+	FileEraseDocumentMaxCount int
+	FileErasePartMaxCount     int
+	// The most keys one ERASE names where a file erasure has evs finish the slots of its committed ERASEs, 512, as a
+	// record's erasure names at most (RecordEraserSettings.EraseKeyCount). 0 or less names all at once.
+	FileEraseKeyCount int
+	// How long a file erasure waits to know which storage format its network admits, which a device just back online does
+	// not yet: 30 s.
+	FileEraseGateWaitTimeout time.Duration
+	// Between tries of a file erasure this device has not finished (evs_file_erase_journal.go), a CUT's that a ref's full
+	// erasure set made wait among them: 10 min, doubling after each that fails to 6 h, so one that keeps failing files
+	// at most four of a day's dry runs. 0 runs none by itself.
+	FileEraseRetryInterval time.Duration
+	FileEraseRetryMaxWait  time.Duration
+	// Who may still hold a copy of what an erasure destroyed (evs_erase_holders.go): the newest statements of a ref
+	// read for what each device has synced past, 512, and 128 on a phone or a browser Worker. A device whose newest
+	// one is older than these stays listed.
+	HolderStatementCount int
+	// What peers say they hold, kept from HeadCheck (evs_peer_refs.go): 4,096 of (device, ref), the oldest out first,
+	// each written again only as its version rises or once it is an hour old.
+	PeerRefNoteCount    int
+	PeerRefNoteInterval time.Duration
 	// Drops names at most this many paths a drop covers: 1,024 (I-13).
 	DropNamesCount int
 	// The completed dry runs a client keeps for DropHistory to name by preview id, 16, the oldest out first
@@ -409,6 +578,9 @@ type EvsSettings struct {
 	// A cancel is refused on this device within DropCancelMargin of its drop's not_before_ms, 60 s, as evs refuses one
 	// (§11.7's action row; owner decision 183).
 	DropCancelMargin time.Duration
+	// A drop or cancel this device committed is listed as committed for DropWordKeepDuration, 26 h, where evs's drop table
+	// does not say it yet: evs appends it after its reply, and evacuation within 26 h where that is lost (§11.13's who row).
+	DropWordKeepDuration time.Duration
 	// The checked DROP bodies a device keeps sealed on storage, 4 MiB a client, least recently used out, which a read
 	// names in held_drops so evs sends none of them again (DESIGN-DETAILS 10.2.2's DropBodyKeepByteCount, 10.2.3).
 	DropBodyKeepByteCount int64
@@ -447,10 +619,10 @@ type EvsSettings struct {
 	// QueueChunkByteCount, 4 MiB, each within a segment's 8 MiB. A change the holder doesn't take is sent again after
 	// QueueRetryInterval, then after twice as long each time up to QueueRetryMaxInterval, 5 min. What can pass (no room,
 	// too busy, a key or a token that is missing for the moment) never ends it. A failure of which nothing says that it
-	// passes ends it after QueueFailureCount tries, 8, with its content kept for the person (evs_queue_conflict.go).
-	// QueueByteCount bounds what the changes that wait and those kept for the person hold here, 8 GiB, a phone's 4 GiB
-	// and a browser's 1 GiB: past it a new write is refused where it is made (ErrEvsQueueFull). A queue that holds
-	// nothing takes any one write.
+	// passes ends it after QueueFailureCount tries, 8, with its content kept for the person (evs_queue_conflict.go). A
+	// change that other writers overtook is planned again without a count. QueueByteCount bounds what the changes that
+	// wait and those kept for the person hold here, 8 GiB, a phone's 4 GiB and a browser's 1 GiB: past it a new write is
+	// refused where it is made (ErrEvsQueueFull). A queue that holds nothing takes any one write.
 	QueueRetryInterval    time.Duration
 	QueueRetryMaxInterval time.Duration
 	QueueByteCount        int64
@@ -458,6 +630,15 @@ type EvsSettings struct {
 	QueueResolveWalkCount int
 	QueueChunkByteCount   int64
 	QueueFailureCount     int
+
+	// The most bytes of the network's names partitions this device keeps (DESIGN-COMPUTE §39.5, Q-FILE-8): 0 keeps
+	// every one, as desktops, the daemon and enclaves do. Phones and ur.io's page Worker keep 32 MiB, about 250,000
+	// paths, the repos opened or searched most recently first, and fetch the rest at "Search more"
+	// (ApplyNamesCacheEvsSettings).
+	NamesCacheByteCount int64 `settings:"zero"`
+	// The device in words, "on this phone", where a find says which repos it did not search. Set beside
+	// NamesCacheByteCount.
+	NamesCacheWhere string `settings:"zero"`
 }
 
 // The leg's evs settings: the desktop daemon's, a phone's on the phone legs (ApplyMobileEvsSettings) and a browser
@@ -468,10 +649,12 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadRetryCount:           3,
 		ReadRetryMaxWait:         30 * time.Second,
 		ReadRetryWait:            1 * time.Second,
+		ReadResumeByteCount:      64 * 1024,
 		ReplyMaxByteCount:        4 * 1024 * 1024,
 		LogReplyMaxByteCount:     5 * 1024 * 1024,
 		LogRequestStatementCount: 128,
 		CatchUpByteCount:         4 * 1024 * 1024,
+		HeadForkAlarmCount:       16,
 		HeadReadRecordCount:      65536,
 		DeltaBaseMemoryByteCount: 1024 * 1024,
 		PushPartReadCount:        64,
@@ -491,11 +674,20 @@ func DefaultEvsSettings() *EvsSettings {
 		ImportStepPartCount:      960,
 		ImportStepPostTime:       20 * time.Minute,
 		ImportStepUploadTime:     18 * time.Hour,
+		ImportGateWaitTimeout:    1 * time.Minute,
+		SealGateWaitTimeout:      10 * time.Second,
 		ImportHelperCount:        64,
 		ImportHelperDepth:        8,
 		SegmentWholeByteCount:    256 * 1024,
 		GitCommandTimeout:        5 * time.Minute,
+		GitLockMargin:            1 * time.Minute,
+		GitFetchSilentMaxTimeout: time.Hour,
+		GitMovingMaxTimeout:      7 * 24 * time.Hour,
+		GitLeftPassTimeout:       10 * time.Second,
+		GitErrorByteCount:        64 * 1024,
 		RefLockTimeout:           3 * time.Minute,
+		GitNamesWaitTimeout:      20 * time.Second,
+		GitNamesPollInterval:     100 * time.Millisecond,
 		ReceiveWaitTimeout:       3 * time.Minute,
 		ReceiveBlobMaxByteCount:  EvsFileMaxByteCount,
 		ReceivePublishTimeout:    30 * time.Minute,
@@ -506,6 +698,7 @@ func DefaultEvsSettings() *EvsSettings {
 		JournalResolveInterval:   time.Minute,
 		ReplayBatchVersionCount:  64,
 		SyncResyncInterval:       time.Hour,
+		FirstKeyTimeout:          20 * time.Second,
 		ConflictBranchCount:      64,
 		GcMinInterval:            24 * time.Hour,
 		GcLooseObjectCount:       2000,
@@ -521,17 +714,30 @@ func DefaultEvsSettings() *EvsSettings {
 		PushRetryMaxWait:         60 * time.Second,
 		ExchangeScopeWaitTimeout: 5 * time.Second,
 		PushRebuildCount:         8,
+		PushOvertakenCount:       8,
 		RetokenReceiptMaxAge:     22 * time.Hour,
 		PathEpochDueWait:         10 * time.Second,
 		EpochFreshFor:            5 * time.Second,
 		ReadEpochCount:           8,
-		ListingCacheCount:        256,
+		ListingCacheCount:        2048,
 		ReadShareByteCount:       16 * 1024 * 1024,
 		ReadShareValueByteCount:  1024 * 1024,
 		ReadJoinTimeout:          2 * time.Second,
+		OwnChangeCount:           1024,
+		FileVersionCacheCount:    65536,
+		LookHeldByteCount:        8 * 1024 * 1024,
+		NamePushCount:            256,
+		NameChangeCount:          4096,
+		NameCoverageBucketCount:  2,
+		NamesHeldCount:           250_000,
 		EpochOverdueAfter:        time.Hour,
 		ReadEpochRoundCount:      8,
 
+		SearchIndexCacheByteCount:      32 * 1024 * 1024,
+		SearchIndexKeepTimeout:         time.Hour,
+		SearchTextCacheByteCount:       16 * 1024 * 1024,
+		SearchTextMaxByteCount:         4 * 1024 * 1024,
+		SearchTextKeepTimeout:          time.Hour,
 		ReadPathMaxEpochCount:          DefaultEvsFormatSettings().ReadPathMaxEpochCount,
 		EpochOverdueAlarmInterval:      24 * time.Hour,
 		PathEpochMaxSourceCount:        DefaultEvsFormatSettings().PathEpochMaxSourceCount,
@@ -555,6 +761,17 @@ func DefaultEvsSettings() *EvsSettings {
 		DropKeyWaitCount:               20,
 		GroupFormWait:                  10 * time.Second,
 		GroupFormWaitCount:             12,
+		TeamRepoOtherWait:              time.Minute,
+		TeamRepoRetryWait:              10 * time.Second,
+		TeamRepoMaxRetryWait:           10 * time.Minute,
+		TeamRepoTierWait:               time.Minute,
+		MovedAgainWait:                 10 * time.Second,
+		MovedAgainParallelCount:        4,
+		MovedAgainTurnWait:             time.Minute,
+		MovedAgainRetryWait:            10 * time.Second,
+		MovedAgainMaxRetryWait:         10 * time.Minute,
+		MovedAgainHold:                 time.Hour,
+		MovedAgainSaveHold:             time.Minute,
 		RepoPlacedRetryCount:           2,
 		ReseedDeleteWait:               time.Second,
 		ReseedDeleteWaitCount:          30,
@@ -577,8 +794,15 @@ func DefaultEvsSettings() *EvsSettings {
 		LookupVersionCount:             10000,
 		MaxFormat:                      2,
 		ReadReplacedRestartCount:       3,
+		ReadJoinGapByteCount:           64 * 1024,
 		ReadStaleRetryCount:            4,
+		SearchNoteMaxCount:             256,
 		PinChainCount:                  1024,
+		VerifiedSignatureCount:         8192,
+		ImportedMaxByteCount:           1024 * 1024,
+		ImportAskTimeout:               30 * time.Second,
+		ImportAskAgainInterval:         10 * time.Second,
+		ImportedAgainInterval:          time.Minute,
 		AuthPinWaitTimeout:             DefaultConfigClientSettings().FollowTimeout,
 		LfsPointerMaxByteCount:         1024,
 		LfsObjectMaxByteCount:          2 * 1024 * 1024 * 1024,
@@ -593,12 +817,27 @@ func DefaultEvsSettings() *EvsSettings {
 		LfsWindowMaxDays:               365,
 		LfsPruneRerunCount:             3,
 		LfsSettingsVersionMaxCount:     10000,
+		LfsPruneRemoveCount:            256,
+		LfsPruneWalkVersionCount:       1024,
 		HeadDropFetchByteCount:         4 * 1024 * 1024,
 		DropPreviewPollInterval:        2 * time.Second,
 		DropPreviewPollCount:           300,
+		DropDeleteStartAfter:           26*time.Hour + 12*time.Minute,
+		FileErasePreviewKeepCount:      16,
+		FileEraseTextGrowthFactor:      4,
+		FileEraseDocumentMaxCount:      256,
+		FileErasePartMaxCount:          64,
+		FileEraseKeyCount:              512,
+		FileEraseGateWaitTimeout:       30 * time.Second,
+		FileEraseRetryInterval:         10 * time.Minute,
+		FileEraseRetryMaxWait:          6 * time.Hour,
+		HolderStatementCount:           512,
+		PeerRefNoteCount:               4096,
+		PeerRefNoteInterval:            time.Hour,
 		DropNamesCount:                 1024,
 		DropPreviewKeepCount:           16,
 		DropCancelMargin:               60 * time.Second,
+		DropWordKeepDuration:           26 * time.Hour,
 		DropBodyKeepByteCount:          4 * 1024 * 1024,
 		DropBodyReadCount:              4,
 		StatusPathCount:                5,
@@ -635,8 +874,10 @@ func ApplyWorkerEvsSettings(settings *EvsSettings) {
 	settings.UploadConcurrency = 1
 	settings.PartConcurrency = 1
 	settings.MapUploadCount = 1
+	settings.HolderStatementCount = 128
 	settings.ReadShareByteCount = 4 * 1024 * 1024
 	settings.QueueByteCount = 1024 * 1024 * 1024
+	ApplyNamesCacheEvsSettings(settings, "in this browser")
 }
 
 // What the design gives a phone over the desktop daemon's (owner decision 815): no diff past 1 MiB (§11.7's traps);
@@ -652,9 +893,19 @@ func ApplyMobileEvsSettings(settings *EvsSettings) {
 	settings.MapPartFillByteCount = 1024 * 1024
 	settings.MapUploadCount = 2
 	settings.MapperMobile = true
+	settings.HolderStatementCount = 128
 	settings.SubscribeBackground = false
 	settings.SubscribeWakesOnly = true
 	settings.ReadShareByteCount = 2 * 1024 * 1024
 	settings.ReadShareValueByteCount = 256 * 1024
 	settings.QueueByteCount = 4 * 1024 * 1024 * 1024
+	ApplyNamesCacheEvsSettings(settings, "on this phone")
+}
+
+// What a device that keeps a part of the names takes over the desktop daemon's (Q-FILE-8). where is the device in
+// words, as a find names it. Exported for a host that runs a phone's class on another leg.
+func ApplyNamesCacheEvsSettings(settings *EvsSettings, where string) {
+	settings.NamesCacheByteCount = 32 * 1024 * 1024
+	settings.NamesCacheWhere = where
+	settings.NamesHeldCount = 20_000
 }

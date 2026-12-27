@@ -584,3 +584,152 @@ func TestEvsLookupConfirmsByTheSealedOidUnread(t *testing.T) {
 		t.Fatalf("a confirmed or refused Run pushed: %d posts after %d", writer.server.postCount(), posts)
 	}
 }
+
+// A lookup by content hash while an import lowers the ref's pin, after the walk found the version and before its content
+// came: that version is lost, and the path, looked up again, stands at its base with nothing after it. The lookup ended
+// as a stale read, with no answer for the action.
+func TestEvsLookupByContentLooksAgainAfterAnImport(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	writer.countRangesAsked(t)
+	writer.seed(t)
+	world, client := writer.world, writer.test.client
+	path := "notes/own.txt"
+	exported, err := writer.write(t, path, []byte("in the export"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	export := world.snapshot()
+	version, chain := world.head()
+	// past what an entry holds inline, so the lookup asks for it in a round of its own
+	content := evsReadWorkingSetContent("after the export", 256*1024)
+	if _, err := writer.write(t, path, content); err != nil {
+		t.Fatal(err)
+	}
+	segmentId := evsTestVersionlessId(t, world, path)
+	digest := sha256.Sum256(content)
+	var fetched atomic.Bool
+	world.beforeRead = func(read *protocol.EvsReadRequest) {
+		if len(read.GetRanges()) == 0 || !fetched.CompareAndSwap(false, true) {
+			return
+		}
+		world.restore(export)
+		func() {
+			world.stateLock.Lock()
+			defer world.stateLock.Unlock()
+			delete(world.segments, segmentId)
+		}()
+		// as another call of the client settles the import (settleImport)
+		pin := &EvsPin{RepoId: world.repoId, RefId: world.refId, Version: version, Chain: chain}
+		if err := client.pins.lowerByReseed(pin, evsTestId("migration").Bytes(), writer.test.clock.Now(), 1); err != nil {
+			t.Error(err)
+		}
+		client.forgetRefHead(world.repoId, world.refId, version)
+	}
+	result, err := writer.repo.Lookup(t.Context(), &EvsLookupArgs{Path: path, BaseVersion: exported.PathVersion, ContentSha256: digest[:]})
+	if err != nil || result.State != EvsLookupNone || result.HeadVersion != version || !fetched.Load() {
+		t.Errorf("after the import: %+v %v, the content fetched %t", result, err, fetched.Load())
+	}
+	if alarms := writer.test.alarms(); len(alarms) != 0 {
+		t.Errorf("alarms %v", alarms)
+	}
+}
+
+// A lookup while an import takes the history the action's base was of, where the store in use holds another device's
+// version at the base's number: the path never stood at the action's base there, so the lookup answers other. It answered
+// none, by the number, on which the action is pushed over a version it was not made on.
+func TestEvsLookupTellsAnotherVersionMadeAtItsBaseAfterAnImport(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	writer.countRangesAsked(t)
+	writer.seed(t)
+	world, client := writer.world, writer.test.client
+	path := "notes/own.txt"
+	if _, err := writer.write(t, path, []byte("in the export")); err != nil {
+		t.Fatal(err)
+	}
+	export := world.snapshot()
+	version, chain := world.head()
+	base, err := writer.write(t, path, []byte("the action's base"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// past what an entry holds inline, so the lookup asks for it in a round of its own
+	content := evsReadWorkingSetContent("the action's", 256*1024)
+	if _, err := writer.write(t, path, content); err != nil {
+		t.Fatal(err)
+	}
+	segmentId := evsTestVersionlessId(t, world, path)
+	lost := world.snapshot()
+	world.restore(export)
+	other, err := writer.otherWriter(t, "phone").write(t, path, []byte("another device's"))
+	if err != nil || other.PathVersion != base.PathVersion {
+		t.Fatalf("another device's version: %+v %v, not at %d", other, err, base.PathVersion)
+	}
+	inUse := world.snapshot()
+	world.restore(lost)
+
+	digest := sha256.Sum256(content)
+	var fetched atomic.Bool
+	world.beforeRead = func(read *protocol.EvsReadRequest) {
+		if len(read.GetRanges()) == 0 || !fetched.CompareAndSwap(false, true) {
+			return
+		}
+		world.restore(inUse)
+		func() {
+			world.stateLock.Lock()
+			defer world.stateLock.Unlock()
+			delete(world.segments, segmentId)
+		}()
+		// as another call of the client settles the import (settleImport)
+		pin := &EvsPin{RepoId: world.repoId, RefId: world.refId, Version: version, Chain: chain}
+		if err := client.pins.lowerByReseed(pin, evsTestId("migration").Bytes(), writer.test.clock.Now(), 1); err != nil {
+			t.Error(err)
+		}
+		client.forgetRefHead(world.repoId, world.refId, version)
+	}
+	result, err := writer.repo.Lookup(t.Context(), &EvsLookupArgs{Path: path, BaseVersion: base.PathVersion, ContentSha256: digest[:]})
+	if err != nil || result.State != EvsLookupOther || result.Version != nil || result.HeadVersion != other.Version || !fetched.Load() {
+		t.Errorf("after the import: %+v %v, the content fetched %t", result, err, fetched.Load())
+	}
+	if alarms := writer.test.alarms(); len(alarms) != 0 {
+		t.Errorf("alarms %v", alarms)
+	}
+}
+
+// A lookup begun once an import that took the action's base is settled, where the store in use holds another device's
+// version at the base's number: the path never stood at the push the action names, so the lookup answers other, and the
+// effect writes nothing. By the number alone, or by the push that is there, the path stands at the base.
+func TestEvsLookupTellsAnotherPushThanItsBaseNames(t *testing.T) {
+	path := "notes/own.txt"
+	writer, taken, other := newEvsTestNumberTaken(t, path)
+	content := []byte("the action's")
+	oid, err := evsGitBlobOidOf(bytes.NewReader(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		pushId *Id
+		want   EvsLookupState
+	}{{pushId: &taken.PushId, want: EvsLookupOther}, {pushId: &other.PushId, want: EvsLookupNone}, {want: EvsLookupNone}} {
+		result, err := writer.repo.Lookup(t.Context(), &EvsLookupArgs{Path: path, BaseVersion: taken.PathVersion, BasePushId: c.pushId, GitOid: &oid})
+		if err != nil || result.State != c.want || result.Version != nil || result.HeadVersion != other.Version {
+			t.Fatalf("on the push %v: %+v %v, not %d", c.pushId, result, err, c.want)
+		}
+	}
+	effect := &EvsWriteEffect{Repo: writer.repo, Path: path, BaseVersion: taken.PathVersion, BasePushId: &taken.PushId, Content: bytes.NewReader(content)}
+	if _, err := effect.Run(t.Context(), nil); !errors.Is(err, ErrSidecarEffectNotDone) || !errors.Is(err, ErrEvsPathMoved) {
+		t.Fatalf("the effect on the version read: %v", err)
+	}
+	// the write between the effect's two lookups is held to the push as well
+	if _, err := effect.writePaths(t.Context()); !errors.Is(err, ErrEvsPathMoved) {
+		t.Fatalf("the effect's write on the version read: %v", err)
+	}
+	writer.requireOthers(t, path, other)
+	effect.BasePushId = &other.PushId
+	effectRef, err := effect.Run(t.Context(), nil)
+	if err != nil {
+		t.Fatalf("the effect on the version there: %v", err)
+	}
+	if _, pathVersion, err := ParseEvsEffectRef(effectRef); err != nil || pathVersion != other.PathVersion+1 {
+		t.Fatalf("the effect wrote version %d, %v", pathVersion, err)
+	}
+}

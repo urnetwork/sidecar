@@ -35,7 +35,7 @@ var ErrStorageHolderInvalid = errors.New("storage holder invalid")
 // under; and the store's Genesis digest, which its claim must cover.
 type StorageHolder struct {
 	SidecarId Id
-	// SocketStoreAppModeNetwork or SocketStoreAppModeIsland.
+	// SocketStoreAppModeNetwork, SocketStoreAppModeIsland or SocketStoreAppModeMoved.
 	Mark string
 	// The SHA-256 of the store's Signed Genesis.
 	StoreGenesis []byte
@@ -56,11 +56,11 @@ func (self *StorageHolder) check() error {
 	return checkSocketStoreMark(self.Mark, self.StoreGenesis)
 }
 
-// Whether mark and storeGenesis are a store's: network or island, and a SHA-256.
+// Whether mark and storeGenesis are a store's: network, island or moved, and a SHA-256.
 func checkSocketStoreMark(mark string, storeGenesis []byte) error {
 	switch {
-	case mark != SocketStoreAppModeNetwork && mark != SocketStoreAppModeIsland:
-		return fmt.Errorf("%w: a mark is network or island", ErrStorageHolderInvalid)
+	case !SocketStoreAppModeValid(mark):
+		return fmt.Errorf("%w: a mark is network, island or moved", ErrStorageHolderInvalid)
 	case len(storeGenesis) != socketStoreGenesisByteCount:
 		return fmt.Errorf("%w: a store genesis is a SHA-256", ErrStorageHolderInvalid)
 	}

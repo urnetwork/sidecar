@@ -6,9 +6,11 @@
 //	reserve   ServiceSettings.auth_features (11) and ProjectionSettings.auth_features (3), uint32 bits: agent_repos 1,
 //	          compute_policy 2, listeners 4, enclaves 8, implicit_tag_owners 16 (AuthFeature; QD-1754, QD-1801, whose
 //	          activation is a reviewed act of its own, never a first head's default nor TurnOnAuthFeature's: see
-//	          acl_compile_implicit_tags.go), mail_rules 32 (acl_mail_rules.go); SIDECAR_CAPABILITY_ENCLAVE (8), capability
-//	          bit 3, beside them, which admissions refuse as an unknown bit before the base that turns enclaves on
-//	          (config_enclave.go, which registers it)
+//	          acl_compile_implicit_tags.go), address_moves 32 (owner decisions 909, 911; bridge_statement_rules.go),
+//	          no first head's default either, enclave_mail 256 (config_enclave_mail.go), publish_until_ended 512
+//	          (acl_publish_rules.go), mail_rules 1024 (acl_mail_rules.go); SIDECAR_CAPABILITY_ENCLAVE
+//	          (8), capability bit 3, beside them, which admissions refuse as an unknown bit before the base that
+//	          turns enclaves on (config_enclave.go, which registers it)
 //	compile   each base's rows carry ProjectionSettings.auth_features from its head's ServiceSettings
 //	          (ConfigProjectionSettings), and a network's first head sets every feature its creating release
 //	          implements (BootstrapNetwork); bits only accumulate: a base whose rows clear a bit the base before set is
@@ -30,9 +32,12 @@
 //	          1247). Past the hold it reads on for the people and devices the network removed (config_held.go)
 //	older     a build from before the reservation compiles rows without field 3, so it fails the compile check of the
 //	          base that turns a feature on and goes no further, before any entry uses the feature
-//	update    the log is kept as it stood below the base, with the hold and what was removed since beside it, so an
-//	          updated build resumes there and applies that base as any reader does, its rows checked against its head's
-//	          compile, before it judges on; a build whose kept log holds a base it did not implement, a faulty one, re-derives from the newest
+//	restart   authlog/ names the hold beside the log it ends below, with what was removed since, so a held device that
+//	          restarts, or whose keychain is locked and opened, still seals nothing before its log stands past what it
+//	          read (ConfigLog.keptHold)
+//	update    a build that reads the base resumes where its kept log stopped, below it, and applies that base as any
+//	          reader does, its rows checked against its head's compile, before it judges on; a build whose kept log holds
+//	          a base it did not implement, a faulty one, re-derives from the newest
 //	          base it keeps and writes nothing until its next base's rows and tail verdicts agree (ConfigClient)
 //
 // AuthFeaturesImplemented is this build's identifier set, never a tunable: a feature's owner registers it from its own
@@ -82,17 +87,26 @@ const (
 	// (acl_compile_implicit_tags.go, config_admit.go). Turned on only by the reviewed activation
 	// (Sidecar.ActivateImplicitTagOwners), which seals the inventory's commitment beside the bit.
 	AuthFeatureImplicitTagOwners AuthFeature = 16
-	// The default policies' mail rules (acl_mail_rules.go): each member's own addresses, an Owner's or Admin's groups and
-	// admin's, a receiver's ask with no end, and the forms mail:autogroup:self and mail:autogroup:groups.
-	AuthFeatureMailRules AuthFeature = 32
+	// §17.4's Role ranges (owner decisions 909, 911): a BridgeAddress may name the address of the same sidecar it
+	// replaces, so a device moves with its first role (bridge_statement_rules.go). No first head sets it: a Team's admin
+	// turns it on with a change of its own roles once every device can read a move, or by ur admin settings.
+	AuthFeatureAddressMoves AuthFeature = 32
 	// A network's own roles and the rights they give (RoleRights, config_rights.go), the policy document's roles block,
 	// and the rules that come with them: what a base's signer may change (config_base_changes.go), an Owner's signature to
 	// give or take Billing admin, and an Owner's to make or remove an Owner.
 	AuthFeatureTeamRoles AuthFeature = 64
 	// A grant of one agent on another person's device (version 10 of access_request, acl_agent_request.go), with its
-	// level and its spending limit in the rule. Named here so that no other feature takes the bit; no build implements it
-	// yet, so none turns it on.
+	// level and its spending limit in the rule.
 	AuthFeatureAgentRequests AuthFeature = 128
+	// IndexerSet.sealed_mail_services: the Owner's or Admin's yes by which the one enclave that a designation names
+	// listens for the network's mail, reads its mailcfg and deposits into its mailboxes and vaults
+	// (config_enclave_mail.go).
+	AuthFeatureEnclaveMail AuthFeature = 256
+	// The default policy's rule for a public name with no end (acl_publish_rules.go).
+	AuthFeaturePublishUntilEnded AuthFeature = 512
+	// The default policies' mail rules (acl_mail_rules.go): each member's own addresses, an Owner's or Admin's groups and
+	// admin's, a receiver's ask with no end, and the forms mail:autogroup:self and mail:autogroup:groups.
+	AuthFeatureMailRules AuthFeature = 1024
 )
 
 // Every feature the format names, in bit order, with its name (§16.6's table).
@@ -105,14 +119,22 @@ var authFeatureNames = []struct {
 	{feature: AuthFeatureListeners, name: "listeners"},
 	{feature: AuthFeatureEnclaves, name: "enclaves"},
 	{feature: AuthFeatureImplicitTagOwners, name: "implicit_tag_owners"},
-	{feature: AuthFeatureMailRules, name: "mail_rules"},
+	{feature: AuthFeatureAddressMoves, name: "address_moves"},
 	{feature: AuthFeatureTeamRoles, name: "team_roles"},
 	{feature: AuthFeatureAgentRequests, name: "agent_requests"},
+	{feature: AuthFeatureEnclaveMail, name: "enclave_mail"},
+	{feature: AuthFeaturePublishUntilEnded, name: "publish_until_ended"},
+	{feature: AuthFeatureMailRules, name: "mail_rules"},
 }
 
 // Every bit the format names.
-const authFeaturesKnown = AuthFeatureAgentRepos | AuthFeatureComputePolicy | AuthFeatureListeners | AuthFeatureEnclaves |
-	AuthFeatureImplicitTagOwners | AuthFeatureMailRules | AuthFeatureTeamRoles | AuthFeatureAgentRequests
+func authFeaturesKnown() AuthFeature {
+	known := AuthFeature(0)
+	for _, entry := range authFeatureNames {
+		known |= entry.feature
+	}
+	return known
+}
 
 // The domain of the implicit fragments' rule ids, beside the implicit document's own (aclImplicitRuleId).
 const aclImplicitFeatureRuleDomain = "urnetwork-sidecar-v1/acl-implicit-feature-rule"
@@ -187,7 +209,7 @@ func ParseAuthFeatureNames(names string) AuthFeature {
 	return features
 }
 
-// The feature named name, one of §16.6's five.
+// The feature named name, one the format names.
 func ParseAuthFeature(name string) (AuthFeature, error) {
 	for _, entry := range authFeatureNames {
 		if entry.name == name {
@@ -213,7 +235,7 @@ var authFeatureRegistrations = []*authFeatureRegistration{}
 // feature, a feature registered twice, or a fragment that does not parse or holds more than grants and requests is a
 // build error, which panics as registerComputeComponent does.
 func registerAuthFeature(feature AuthFeature, fragment []byte) {
-	if bits.OnesCount32(uint32(feature)) != 1 || feature&^authFeaturesKnown != 0 {
+	if bits.OnesCount32(uint32(feature)) != 1 || feature&^authFeaturesKnown() != 0 {
 		panic(fmt.Sprintf("authorization feature %d is not one feature", feature))
 	}
 	if slices.ContainsFunc(authFeatureRegistrations, func(registration *authFeatureRegistration) bool {
@@ -274,7 +296,7 @@ func (self *ConfigState) AuthFeatureOn(feature AuthFeature) bool {
 // at or past position, cannot say when the feature turned on and refuses.
 func (self *ConfigState) RequireAuthFeature(feature AuthFeature, position uint64) error {
 	switch {
-	case feature == 0 || feature&^authFeaturesKnown != 0:
+	case feature == 0 || feature&^authFeaturesKnown() != 0:
 		return fmt.Errorf("%w: %d names no feature", ErrAuthFeatureOff, feature)
 	case !self.recordedFeatureOn(feature):
 		return fmt.Errorf("%w: %s is not on at position %d", ErrAuthFeatureOff, feature, position)
@@ -421,14 +443,20 @@ func configCheckBaseAuthFeatures(state *ConfigState, header *bridge.ProjectionHe
 	return configCheckHeaderAuthFeatures(previous, header, features)
 }
 
+// The hold at base n, which turns on lacking, features this release does not implement.
+func newConfigHold(n uint64, lacking AuthFeature) *ConfigForkError {
+	return &ConfigForkError{
+		N:               n,
+		Reason:          fmt.Sprintf("the base turns on %s, which this release does not implement", lacking),
+		UpgradeRequired: lacking,
+	}
+}
+
 // Holds the log at the base kept, which turns on lacking, features this release does not implement (§16.6's hold):
 // the fork stop with UpgradeRequired set, so every later entry is refused as at a fork and every path the stop stops
 // stops, logged as a warning, never a fork's error, and alarmed by the client as upgrade_required, never head_alarm.
 func (self *ConfigLog) holdAtBase(kept *configKeptEntry, lacking AuthFeature) error {
-	return self.hold(kept, &ConfigForkError{
-		Reason:          fmt.Sprintf("the base turns on %s, which this release does not implement", lacking),
-		UpgradeRequired: lacking,
-	})
+	return self.hold(kept, newConfigHold(kept.n, lacking))
 }
 
 // Holds the log at the base kept, whose policy holds a word this release does not know, as at a feature it lacks (owner

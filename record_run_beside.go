@@ -70,8 +70,8 @@ func (self *Sidecar) besideSidecars() []*Sidecar {
 }
 
 // The runs of the other hosted networks whose harness is one of ancestors, as toldProcessAncestors answers them. While
-// another network's keys are lost nobody can tell or taint its runs, so an agent's call fails, NetworkKeysLostError, and
-// a person's goes on (HarnessAncestorOrNamed).
+// another network's keys are lost, or its keychain doesn't open, nobody can tell or taint its runs, so an agent's call
+// fails, with NetworkKeysLostError for lost keys, and a person's goes on (HarnessAncestorOrNamed).
 func (self *Sidecar) besideRuns(ctx context.Context, ancestors []*ProcessInfo) ([]*CallerRun, error) {
 	return self.besideRunsOf(ctx, ancestorRunProcesses(ancestors), func() bool { return agentAbove(ctx, ancestors) })
 }
@@ -98,11 +98,14 @@ func (self *Sidecar) besideRunsOf(ctx context.Context, processes []runProcess, i
 			runIds, err = runs.processRuns(ctx, processes)
 		}
 		if err != nil {
-			if !other.lostKeys(err) {
+			if !other.lostKeys(err) && !other.RunsUnreadable(err) {
 				return nil, err
 			}
 			if !isAgent() {
 				continue
+			}
+			if !other.lostKeys(err) {
+				return nil, err
 			}
 			lost := &NetworkKeysLostError{Err: err}
 			if networkId := other.knownNetworkId(); networkId != nil {

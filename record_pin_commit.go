@@ -19,6 +19,7 @@ func (self *recordPinHost) stage(ctx context.Context, reader *RecordReader, log 
 	out := NewBlobWriter(self.scratch, NewBlobBudget(0))
 	defer out.Abort()
 	gap := false
+	forked := map[Id]bool{}
 	source := func(emit mergeOrderVisit) error {
 		err := log.pinIndex.walk(ctx, func(row recordPinRow, writer bool) error {
 			next := mergeOrderRow{Writer: row.Id, Seq: row.Seq, Leaf: row.Leaf, Ordinal: row.Seq}
@@ -35,7 +36,13 @@ func (self *recordPinHost) stage(ctx context.Context, reader *RecordReader, log 
 				return emit(next)
 			}
 			if chain.seqLeafs[row.Seq] != row.Leaf {
-				return binary.Write(out, binary.BigEndian, recordPinFinding{Writer: row.Id, Fork: true})
+				// Neither a gap nor a fork can replace the head observed before it, as in RecordReader.pin.
+				forked[row.Id] = true
+				if err := binary.Write(out, binary.BigEndian, recordPinFinding{Writer: row.Id, Fork: true}); err != nil {
+					return err
+				}
+				next.Time = recordPinWriterKind
+				return emit(next)
 			}
 			return nil
 		})
@@ -48,7 +55,7 @@ func (self *recordPinHost) stage(ctx context.Context, reader *RecordReader, log 
 			}
 		}
 		for id, chain := range log.writerChains {
-			if head := chain.judgedHead(); head.Seq > 0 {
+			if head := chain.judgedHead(); head.Seq > 0 && !forked[id] {
 				row := mergeOrderRow{Time: recordPinWriterKind, Writer: id, Seq: head.Seq, Leaf: head.Leaf, Ordinal: head.Seq}
 				if err := emit(row); err != nil {
 					return err
@@ -180,5 +187,32 @@ func (self *recordPinHost) pin(ctx context.Context, reader *RecordReader, log *r
 	}()
 	installed = true
 	cleanup = self.drop(previous.rows)
+	return nil
+}
+
+// Puts pins in the place of every one the log's index holds, which no raise does: how pins fall to where a signed loss
+// left the log (record_reader_loss.go).
+func (self *recordPinHost) replace(ctx context.Context, reader *RecordReader, log *recordReadLog, pins *recordPins) error {
+	if err := self.enter(); err != nil {
+		return err
+	}
+	defer self.leave()
+	candidate, err := self.build(ctx, reader.sidecarId, recordMapPinSource(pins))
+	if err != nil {
+		return err
+	}
+	self.keep(candidate.index.rows)
+	if err := candidate.index.write(ctx, reader.chain.store, log.logId); err != nil {
+		return recordMergeCloseError(err, self.drop(candidate.index.rows))
+	}
+	previous := log.pinIndex
+	func() {
+		reader.stateLock.Lock()
+		defer reader.stateLock.Unlock()
+		log.pinIndex, log.pins = candidate.index, candidate.summary
+	}()
+	if err := self.drop(previous.rows); err != nil {
+		reader.log.Warningf("[record]obsolete pin scratch was not removed: %s", err)
+	}
 	return nil
 }

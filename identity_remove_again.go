@@ -4,7 +4,7 @@
 // network that would tell them. The device that signed the removal has it, in the log that it verified:
 //
 //	since   while an operator has it so (sidecar.yml's restored_since), GET /sidecar/limits says since when api's rows may
-//	        be missing something, the backup's time (SidecarLimitsAnswer.RestoredSinceMs). Every device asks for its limits as it
+//	        be missing something, the backup's time (sidecarLimitsAnswer.RestoredSinceMs). Every device asks for its limits as it
 //	        starts and each quarter of an hour (runStorageLimits), and only with them it knows where its log lies
 //	which   every statement of this device alone that removes a client at api (sidecarRemovesAtApi), that took effect in its
 //	        verified log, and that the log dates from then on, sidecarRemoveAgainMargin earlier for the clocks' sake. api

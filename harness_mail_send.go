@@ -111,7 +111,7 @@ func harnessMailDraft(args []byte) (*MailSendArgs, error) {
 // Check decoded values, including escapes, immediately before either
 // reviewer admission or delivery. Loss of the credential matcher blocks.
 func harnessMailPublicDraft(draft *MailSendArgs, matches func([]byte) bool) bool {
-	if draft == nil || matches == nil || len(draft.Cc) != 0 || len(draft.Bcc) != 0 || draft.InReplyTo != "" || draft.ReplySubject != "" || len(draft.References) != 0 || len(draft.Files) != 0 || draft.Uses != 0 ||
+	if draft == nil || matches == nil || draft.Category || len(draft.Cc) != 0 || len(draft.Bcc) != 0 || draft.InReplyTo != "" || draft.ReplySubject != "" || len(draft.References) != 0 || len(draft.Files) != 0 || draft.Uses != 0 ||
 		matches([]byte(draft.From)) || matches([]byte(draft.Subject)) || matches([]byte(draft.Text)) {
 		return false
 	}
@@ -179,7 +179,7 @@ func (self *harnessSendDraft) owner(ctx context.Context, call *HarnessCall) (har
 	if err != nil || mailbox == (Id{}) || ctx.Err() != nil || generation.ctx.Err() != nil {
 		return harnessMailOrigin{}, errHarnessMailSend
 	}
-	return harnessMailOrigin{generation: generation, member: member, client: client, binding: binding, mailbox: mailbox}, nil
+	return harnessMailOrigin{generation: generation, member: member, client: client, source: harnessMailSourceOf(binding), mailbox: mailbox}, nil
 }
 
 // The live sender re-plans each draft. Canonicalization cannot merge
@@ -194,7 +194,7 @@ func (self *harnessSendDraft) plan(ctx context.Context, call *HarnessCall, draft
 		return harnessMailOrigin{}, nil, nil, errHarnessMailSend
 	}
 	plan, err := origin.client.planSend(ctx, draft)
-	if err != nil || origin.binding != plan.binding || plan.fromAddress != draft.From || !slices.Equal(plan.recipients, draft.To) ||
+	if err != nil || plan.binding.Gate != self.device || origin.source != harnessMailSourceOf(plan.binding) || plan.fromAddress != draft.From || !slices.Equal(plan.recipients, draft.To) ||
 		len(plan.outsideRecipients()) > 0 && origin.client.mailWaits() {
 		return harnessMailOrigin{}, nil, nil, errHarnessMailSend
 	}
@@ -219,7 +219,7 @@ func harnessMailWriteAllowed(ctx context.Context, call *HarnessCall, client *Mai
 		}
 	}
 	outside := plan.outsideRecipients()
-	if len(outside) > 0 && !client.ApprovedRecipients().ApprovedAll(ctx, plan.fromAddress, outside) {
+	if len(outside) > 0 && (!client.ApprovedRecipients().ApprovedAll(ctx, plan.fromAddress, outside) || client.sendTakenBack(ctx, plan, draft)) {
 		return false
 	}
 	return ctx.Err() == nil && !run.Tainted() && !plan.binding.RunTainted(run.Id())
@@ -252,7 +252,7 @@ func harnessMailDraftRequest(call *HarnessCall, draft *MailSendArgs, origin harn
 	effect.replan = func(ctx context.Context) (*mailSendPlan, error) {
 		current, plan, stored, err := planDraft(ctx, call, draft)
 		if err != nil || current != origin || !bytes.Equal(stored.Bytes, action.Bytes) ||
-			call.reviewRequired && (call.review == nil || !call.review.files.matches(call.agent.workspace)) ||
+			call.reviewRequired && (call.review == nil || !call.review.stands(ctx, call.agent)) ||
 			call.tier == HarnessToolTierWrite && !harnessMailWriteAllowed(ctx, call, origin.client, draft, plan) ||
 			!call.currentReview(ctx, action) {
 			return nil, errHarnessMailSend
@@ -279,6 +279,7 @@ func (self *harnessSendDraft) authorizeMail(ctx context.Context, call *HarnessCa
 	if err != nil {
 		return nil, err
 	}
+	effect.plan = plan
 	var outcome *SidecarOutcome
 	if harnessMailWriteAllowed(ctx, call, effect.client, effect.content.draft, plan) {
 		call.tier = HarnessToolTierWrite

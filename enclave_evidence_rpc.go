@@ -19,8 +19,11 @@ import (
 type EnclaveReadiness struct {
 	HarnessServing bool
 	CardsTakenOver bool
+	// It may listen for the network's mail, and the mail edge has it. In a Team that begins before its 24 hours are over.
 	MailReceiverUp bool
 	SearchUp       bool
+	// The mail edge gives it streams now, its key being live. No part of what makes a start ready.
+	MailReceiving bool
 }
 
 // What binds the EVIDENCE server to one boot and its quote and authorization sources.
@@ -35,8 +38,9 @@ type EnclaveEvidenceServerArgs struct {
 	Authorize func(Id) bool
 	// Readiness may be nil while the daemon is joining.
 	Readiness func() EnclaveReadiness
-	// Whether an agents' incarnation took untrusted input while its egress was none (§7.10). Nil says nothing of it.
-	TookTainted func() bool
+	// What an agents' incarnation reports of its offline input to peerId, which asked for it: no report to any but a
+	// device of its sponsor's. Nil never reports.
+	OfflineInput func(peerId Id) protocol.EnclaveOfflineInput
 }
 
 // Attaches the same incarnation's EVIDENCE handler to successive client generations.
@@ -48,7 +52,7 @@ type EnclaveEvidenceServer struct {
 	quote     func(context.Context, []byte) (*protocol.EnclaveEvidenceAnswer, error)
 	authorize func(Id) bool
 	readiness func() EnclaveReadiness
-	tainted   func() bool
+	offline   func(peerId Id) protocol.EnclaveOfflineInput
 	closed    atomic.Bool
 }
 
@@ -68,7 +72,7 @@ func NewEnclaveEvidenceServer(args *EnclaveEvidenceServerArgs) (*EnclaveEvidence
 	return &EnclaveEvidenceServer{
 		room:      args.room && bootstrap.GetCloud() == "",
 		bootstrap: bytes.Clone(args.Bootstrap), role: bootstrap.GetRole(), formats: *formats,
-		quote: args.Quote, authorize: args.Authorize, readiness: args.Readiness, tainted: args.TookTainted,
+		quote: args.Quote, authorize: args.Authorize, readiness: args.Readiness, offline: args.OfflineInput,
 	}, nil
 }
 
@@ -105,8 +109,8 @@ func (self *EnclaveEvidenceServer) handle(ctx context.Context, request *Subproto
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED}
 	}
 	evidenceRequest := &protocol.EnclaveEvidenceRequest{}
-	// The one bytes field has only a tag and a length in addition to its nonce.
-	if len(request.Body) > protowire.SizeTag(1)+protowire.SizeBytes(self.formats.NonceByteCount) ||
+	// The bytes field has only a tag and a length in addition to its nonce, the flag a tag and a byte.
+	if len(request.Body) > protowire.SizeTag(1)+protowire.SizeBytes(self.formats.NonceByteCount)+protowire.SizeTag(2)+protowire.SizeVarint(1) ||
 		proto.Unmarshal(request.Body, evidenceRequest) != nil ||
 		len(evidenceRequest.ProtoReflect().GetUnknown()) != 0 ||
 		CheckEnclaveEvidenceRequest(evidenceRequest, &self.formats) != nil {
@@ -139,10 +143,11 @@ func (self *EnclaveEvidenceServer) handle(ctx context.Context, request *Subproto
 		case protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER:
 			result.MailReceiverUp = health.MailReceiverUp
 			result.SearchUp = health.SearchUp
+			result.MailReceiving = health.MailReceiverUp && health.MailReceiving
 		}
 	}
-	if self.tainted != nil && self.role == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS {
-		result.InputKnown, result.TookTainted = true, self.tainted()
+	if evidenceRequest.GetOfflineInput() && self.offline != nil && self.role == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS {
+		result.OfflineInput = self.offline(request.Peer.SidecarId)
 	}
 	if self.closed.Load() {
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE}

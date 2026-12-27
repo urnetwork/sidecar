@@ -823,6 +823,9 @@ func TestFakeCalendarStopsAfterApplying(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatalf("the dropped PUT never ended")
 	}
+	if writes := server.Writes(); len(writes) != 1 || !writes[0].Applied || writes[0].Status != 0 {
+		t.Fatalf("a dropped answer's write is logged as %+v", writes[0])
+	}
 	// recovery's read finds the write applied, and a second create-only PUT keeps one copy
 	if _, err := client.GetCalendarObject(ctx, testCalendarPersonalPath+"index-0.ics"); err != nil {
 		t.Fatal(err)

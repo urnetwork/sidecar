@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -211,5 +212,58 @@ func TestBridgeSinkCarriesAReachEventToTheRoot(t *testing.T) {
 	deviceEvent.Kind = 1
 	if _, err := sidecar.BridgeReachNote(urBridgeReachEvent(deviceEvent)); !errors.Is(err, sidecar.ErrBridgeReachEventInvalid) {
 		t.Fatalf("a kind that is no forward or route: %v", err)
+	}
+}
+
+// A link's window clients close after the generation they were minted in has ended, and still reach api: the reports of
+// the contracts they close bill the bytes they sent. Past CloseReportTimeout nothing leaves by the strategy.
+func TestUrBridgeStrategyLetsClosingClientsReport(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		writer.Write([]byte("{}"))
+	}))
+	defer server.Close()
+	// one report after another by the strategy of an ended generation, until ended says that is enough
+	report := func(timeout time.Duration, ended func(err error) bool) error {
+		settings := sidecar.DefaultSidecarSettings()
+		settings.Connect.CloseReportTimeout = timeout
+		settings.Connect.ClientStrategySettings.ConnectSettings.DialContextSettings = &connect.DialContextSettings{
+			DialContext: func(ctx context.Context, network string, addr string) (net.Conn, error) {
+				return new(net.Dialer).DialContext(ctx, "tcp", server.Listener.Addr().String())
+			},
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		strategy := newUrBridgeStrategy(ctx, settings)
+		defer strategy.Close()
+		cancel()
+		guard := time.After(30 * time.Second)
+		for {
+			_, err := connect.HttpPostWithStrategyRaw(t.Context(), strategy, "http://api.example/connect/control", []byte("{}"), "")
+			if ended(err) {
+				return err
+			}
+			select {
+			case <-guard:
+				return errors.New("the reports never came to an end")
+			default:
+			}
+		}
+	}
+	if err := report(30*time.Second, func(error) bool { return true }); err != nil {
+		t.Errorf("a report after the generation ended: %v", err)
+	}
+	// the strategy's time passes while it reports, and from then on none leaves
+	refused := 0
+	report(time.Millisecond, func(err error) bool {
+		if err != nil {
+			refused++
+		} else if refused != 0 {
+			t.Error("a report left past the time a close may take")
+			return true
+		}
+		return refused == 3
+	})
+	if refused != 3 {
+		t.Errorf("%d reports were refused past the time a close may take", refused)
 	}
 }

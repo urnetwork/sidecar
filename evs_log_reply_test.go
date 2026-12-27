@@ -6,9 +6,11 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"testing"
+	"testing/iotest"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -275,5 +277,38 @@ func TestEvsLogReplySkipsLargeStatementExtension(t *testing.T) {
 	got, gap, err := readEvsLogPage(bytes.NewReader(wire), int64(len(wire)), evsLogPageLimits{remaining: &remaining})
 	if err != nil || gap || remaining != 0 || len(got.GetStatements()) != 1 || string(got.Statements[0].GetStatement()) != "push" {
 		t.Fatalf("large extension, gap %t, error %v, credit %d", gap, err, remaining)
+	}
+}
+
+// A log page whose answers all end before their length says what ended them, and is a lost answer and no malformed one:
+// a caller tells a cut connection from a store that answers wrong. A page that comes whole after one that was cut costs
+// the reader's credit once.
+func TestEvsLogReplyCutShortKeepsItsCause(t *testing.T) {
+	wire, err := proto.Marshal(&protocol.EvsLogReply{Statements: []*protocol.EvsReadStatement{{Version: 1, Statement: []byte("push")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newEvsTestClient(t, nil, newEvsTestStore(t)).client
+	cuts, count := client.http.settings.ReadRetryCount+1, 0
+	client.http.transport = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		count += 1
+		var body io.Reader = bytes.NewReader(wire)
+		if count <= cuts {
+			// as net/http reads a connection that closed before the length its answer stated
+			body = io.MultiReader(bytes.NewReader(wire[:len(wire)-2]), iotest.ErrReader(io.ErrUnexpectedEOF))
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, ContentLength: int64(len(wire)), Body: io.NopCloser(body), Request: request}, nil
+	})
+	page, gap, err := client.http.logPage(t.Context(), NewId(), NewId(), 1, evsLogPageLimits{})
+	failure := storeTransportFailure{}
+	if page != nil || gap || errors.Is(err, ErrEvsReplyInvalid) || !errors.Is(err, ErrEvsReplyCut) || !errors.As(err, &failure) ||
+		!errors.Is(err, io.ErrUnexpectedEOF) || count != cuts {
+		t.Fatalf("a cut page answered %v, %t, %v after %d requests", page, gap, err, count)
+	}
+	cuts, count = 1, 0
+	remaining := int64(6)
+	page, gap, err = client.http.logPage(t.Context(), NewId(), NewId(), 1, evsLogPageLimits{remaining: &remaining})
+	if err != nil || gap || len(page.GetStatements()) != 1 || remaining != 2 || count != 2 {
+		t.Fatalf("a page after one that was cut: %v, %t, %v after %d requests, credit %d", page, gap, err, count, remaining)
 	}
 }

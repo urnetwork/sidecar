@@ -39,11 +39,7 @@ func urHttpsProxy(getenv func(name string) string, host string) (*connect.ProxyS
 	if value == "" {
 		return nil, nil
 	}
-	noProxy := getenv("NO_PROXY")
-	if noProxy == "" {
-		noProxy = getenv("no_proxy")
-	}
-	if urNoProxyCovers(noProxy, host) {
+	if urNoProxyCovers(urNoProxy(getenv), host) {
 		return nil, nil
 	}
 	if !strings.Contains(value, "://") {
@@ -77,6 +73,14 @@ func urHttpsProxy(getenv func(name string) string, host string) (*connect.ProxyS
 		proxySettings.Auth = &proxy.Auth{User: parsed.User.Username(), Password: password}
 	}
 	return proxySettings, nil
+}
+
+// The hosts no proxy is for: NO_PROXY, else no_proxy.
+func urNoProxy(getenv func(name string) string) string {
+	if value := getenv("NO_PROXY"); value != "" {
+		return value
+	}
+	return getenv("no_proxy")
 }
 
 // Whether noProxy, a NO_PROXY value, covers host: * covers every host, and each other entry, comma or space

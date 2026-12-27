@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 )
@@ -60,7 +61,7 @@ func (self *AttachedHarnessHost) SubmitSession(ctx context.Context, relay *Attac
 	}
 	route, err := self.Route(ctx, relay, name)
 	if err != nil || route.Path != path || route.Session != name || route.Active != (AgentThreadId{}) {
-		return errAttachedSession
+		return errors.Join(errAttachedSession, err)
 	}
 	task, err := self.nextRegistered(ctx, relay, name, path, registration)
 	if err != nil || task == nil {
@@ -68,7 +69,7 @@ func (self *AttachedHarnessHost) SubmitSession(ctx context.Context, relay *Attac
 	}
 	route, err = self.Route(ctx, relay, name)
 	if err != nil || route.Path != path || route.Active != task.Thread || ctx.Err() != nil {
-		return errAttachedStale
+		return errors.Join(errAttachedStale, err)
 	}
 	if err := owner.Submit(ctx, relay.Process, program, append(args, "--", task.Text)); err != nil {
 		self.Complete(ctx, relay, name, path, task.Thread, "", "delivery_unknown", "")

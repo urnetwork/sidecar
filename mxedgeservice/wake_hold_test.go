@@ -256,8 +256,8 @@ func TestWakeHoldFifthFromASenderClosesAtOnce(t *testing.T) {
 }
 
 // The holds' bounds at §15.6's own numbers: 4 for a network, then 1,000 across networks, the 1,001st refused, and a
-// release making room again. Only a network's first hold is the one that hints. Each network has a sender /24 of its own
-// here; TestWakeHoldsBoundsForASender holds the sender's.
+// release making room again. Each network has a sender /24 of its own here; TestWakeHoldsBoundsForASender holds the
+// sender's.
 func TestWakeHoldsBoundsAtTheDesignsNumbers(t *testing.T) {
 	settings := testRouterSettings()
 	if !settings.WakeHold || settings.WakeHoldCount != 1000 || settings.WakeHoldNetworkCount != 4 || settings.WakeHoldTimeout != 30*time.Second {
@@ -273,23 +273,22 @@ func TestWakeHoldsBoundsAtTheDesignsNumbers(t *testing.T) {
 		networkId[0], networkId[1] = byte(index), byte(index>>8)
 		networkIds = append(networkIds, networkId)
 		for hold := range 4 {
-			first, ok := holds.Acquire(networkId, senderOf(index))
-			if !ok || first != (hold == 0) {
-				t.Fatalf("hold %d of network %d: ok %v first %v", hold, index, ok, first)
+			if !holds.Acquire(networkId, senderOf(index)) {
+				t.Fatalf("hold %d of network %d refused", hold, index)
 			}
 		}
-		if _, ok := holds.Acquire(networkId, senderOf(1000)); ok {
+		if holds.Acquire(networkId, senderOf(1000)) {
 			t.Fatalf("a 5th hold for network %d", index)
 		}
 	}
 	var lastNetworkId sidecar.Id
 	lastNetworkId[2] = 1
-	if _, ok := holds.Acquire(lastNetworkId, senderOf(1000)); ok {
+	if holds.Acquire(lastNetworkId, senderOf(1000)) {
 		t.Fatal("a 1,001st hold in the process")
 	}
 	holds.Release(networkIds[7], senderOf(7))
-	if first, ok := holds.Acquire(lastNetworkId, senderOf(1000)); !ok || !first {
-		t.Errorf("after a release: ok %v first %v", ok, first)
+	if !holds.Acquire(lastNetworkId, senderOf(1000)) {
+		t.Error("no hold after a release")
 	}
 }
 
@@ -312,7 +311,7 @@ func TestWakeHoldsBoundsForASender(t *testing.T) {
 			count += 1
 			var networkId sidecar.Id
 			networkId[0], networkId[1] = byte(count), byte(count>>8)
-			_, ok := holds.Acquire(networkId, netip.MustParseAddr(sender))
+			ok := holds.Acquire(networkId, netip.MustParseAddr(sender))
 			return networkId, ok
 		}
 		var firstNetworkId sidecar.Id
@@ -459,6 +458,35 @@ func TestWakeHoldWaitsOutSocketsUnavailableWithoutAHint(t *testing.T) {
 	router.service.AwaitSpliceCount(1)
 	if hints := router.host.Push.AllHints(); len(hints) != 0 {
 		t.Errorf("sockets unavailable hinted %d", len(hints))
+	}
+	receiver.writer.Close()
+	client.expectEnd()
+	router.service.AwaitSessionCount(0)
+}
+
+// A hold that began with sockets unavailable hints once a retry's Find answers that no receiver listens: the receivers
+// are lapsed, and nothing else would wake them.
+func TestWakeHoldHintsOnceSocketsAnswersNoListener(t *testing.T) {
+	receiverId := testRouteNetworkId("receiver lapsed behind sockets")
+	router := newTestWakeRouter(t, nil, []sidecar.Id{receiverId})
+	for _, err := range []error{sidecar.ErrSocketUnavailable, sidecar.ErrSocketNoListener, sidecar.ErrSocketNoListener} {
+		router.dialer.answer(&testDialAnswer{err: testSocketError(err)})
+	}
+	client := router.heldFrom(testSender)
+	missTime := router.clock.Now()
+	router.service.AwaitWakeHoldCount(1)
+	for retry := 1; retry <= 2; retry += 1 {
+		router.advanceToTimer(missTime.Add(time.Duration(retry) * 2 * time.Second))
+		router.nextDial()
+	}
+	// the third retry's timer is armed after the second's Find: any hint it sent has joined the group by then
+	router.advanceToTimer(missTime.Add(6 * time.Second))
+	receiver := router.nextDial()
+	router.service.AwaitSpliceCount(1)
+	router.service.AwaitWakeHints()
+	hints := router.host.Push.Hints(testWakeClientOf(receiverId))
+	if len(hints) != 1 || hints[0].Version != uint64(missTime.Add(2*time.Second).UnixMilli()) {
+		t.Errorf("the receivers had %d hints, want one, at the Find that found no listener", len(hints))
 	}
 	receiver.writer.Close()
 	client.expectEnd()

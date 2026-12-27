@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -714,10 +718,198 @@ func TestABlockedActorKeepsTheBatonShortOfTheReadingsItTakes(t *testing.T) {
 	awaitEnded(t, writerA)
 }
 
-// A dump reads back to each goroutine's id, state, top function and creator. Its frames and the wanted functions name
-// this package from one value, since the release's rewrite of quoted paths (§4.9) reaches a path that opens a string
-// and not one inside it, and versions both or neither so (QD-1003); and the dump reads alike under the release's
-// spelling of the path.
+// Every checkStall is a reading: the bounds are over as soon as a hold begins, and as soon as a reading ends.
+func readingStallTestSettings() *BarrierDriverSettings {
+	settings := DefaultBarrierDriverSettings()
+	settings.StallTimeout = 1 * time.Nanosecond
+	settings.StallSampleInterval = 1 * time.Nanosecond
+	return settings
+}
+
+// Reads the holder until a baton's worth of readings and one more saw want, and fails if they took the baton.
+func readHolderUntilSeen(t *testing.T, driver *BarrierDriver, want string) {
+	t.Helper()
+	for seenCount := 0; seenCount <= driver.settings.StallSampleCount; {
+		driver.checkStall()
+		if trace := driver.Trace(); hasStall(trace) {
+			t.Fatalf("a waiting actor lost the baton: %q", traceLines(trace))
+		}
+		driver.stateLock.Lock()
+		if strings.Contains(driver.stallSeen, want) {
+			seenCount += 1
+		}
+		driver.stateLock.Unlock()
+	}
+}
+
+// A server that answers /ready at once and holds every other request until answer, on a connection the calling
+// goroutine dialed and the client's pool keeps, so its reader is no goroutine of an actor that uses it later.
+func newHeldAnswerServer(t *testing.T) (get func(path string) error, answer func()) {
+	t.Helper()
+	held := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ready" {
+			<-held
+		}
+	}))
+	t.Cleanup(server.Close)
+	answer = sync.OnceFunc(func() { close(held) })
+	// before the server's close, which waits for its handlers
+	t.Cleanup(answer)
+	get = func(path string) error {
+		response, err := server.Client().Get(server.URL + path)
+		if err != nil {
+			return err
+		}
+		defer response.Body.Close()
+		_, err = io.Copy(io.Discard, response.Body)
+		return err
+	}
+	if err := get("/ready"); err != nil {
+		t.Fatal(err)
+	}
+	return get, answer
+}
+
+// An actor whose request a store has not answered yet is slow, not blocked, however long the answer takes: its
+// goroutine is parked on a channel, and the connection's reader is one it did not start. It keeps the baton, and the
+// actor behind it runs only after it, as the schedule has it (FS-150's config statements on a loaded machine).
+func TestAnActorWaitingForAStoresAnswerKeepsTheBaton(t *testing.T) {
+	get, answer := newHeldAnswerServer(t)
+	driver, table := newBarrierFixture(t, readingStallTestSettings())
+	writerA := driver.Start(table.Actor(t.Context(), "writerA"), func() error {
+		return get("/object")
+	})
+	writerB := driver.Start(table.Actor(t.Context(), "writerB"), func() error {
+		return nil
+	})
+	readHolderUntilSeen(t, driver, "waiting for an HTTP answer")
+	answer()
+	if err := driver.Settle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitEnded(t, writerA)
+	awaitEnded(t, writerB)
+	if err := writerA.Err(); err != nil {
+		t.Error(err)
+	}
+	if lines := traceLines(driver.Trace()); !slices.Equal(lines, []string{"ran writerA", "ran writerB"}) {
+		t.Errorf("trace %q", lines)
+	}
+}
+
+// The same for an actor that waits on a goroutine it did not start, as a writer waits for its log's follower, while
+// that one waits for the store's answer.
+func TestAnActorWaitingOnAFreeGoroutinesAnswerKeepsTheBaton(t *testing.T) {
+	get, answer := newHeldAnswerServer(t)
+	driver, table := newBarrierFixture(t, readingStallTestSettings())
+	followed := make(chan error, 1)
+	follow := make(chan struct{})
+	go func() {
+		<-follow
+		followed <- get("/log")
+	}()
+	writerA := driver.Start(table.Actor(t.Context(), "writerA"), func() error {
+		close(follow)
+		return <-followed
+	})
+	writerB := driver.Start(table.Actor(t.Context(), "writerB"), func() error {
+		return nil
+	})
+	readHolderUntilSeen(t, driver, "waits for an HTTP answer")
+	answer()
+	if err := driver.Settle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitEnded(t, writerA)
+	awaitEnded(t, writerB)
+	if err := writerA.Err(); err != nil {
+		t.Error(err)
+	}
+	if lines := traceLines(driver.Trace()); !slices.Equal(lines, []string{"ran writerA", "ran writerB"}) {
+		t.Errorf("trace %q", lines)
+	}
+}
+
+// A connection to a store that answered hides no blocked actor: its reader and its server's wait on the network, and
+// nobody waits for an answer.
+func TestAnActorBlockedBesideAnIdleConnectionLosesTheBaton(t *testing.T) {
+	newHeldAnswerServer(t)
+	driver, table := newBarrierFixture(t, readingStallTestSettings())
+	blocked := make(chan struct{})
+	defer close(blocked)
+	driver.Start(table.Actor(t.Context(), "writerA"), func() error {
+		<-blocked
+		return nil
+	})
+	writerB := driver.Start(table.Actor(t.Context(), "writerB"), func() error {
+		return nil
+	})
+	if err := driver.Settle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitEnded(t, writerB)
+	if lines := traceLines(driver.Trace()); !slices.Equal(lines, []string{"ran writerA", "stalled writerA", "ran writerB"}) {
+		t.Errorf("trace %q", lines)
+	}
+}
+
+// Readings that find an actor in one wait and then in the next do not add up: it got on between them. Once it stays
+// in a wait, it loses the baton as any blocked actor does.
+func TestAnActorThatWentOnToAnotherWaitIsReadAnew(t *testing.T) {
+	settings := readingStallTestSettings()
+	driver, table := newBarrierFixture(t, settings)
+	first := make(chan struct{})
+	second := make(chan struct{})
+	defer close(second)
+	started := make(chan uint64, 1)
+	driver.Start(table.Actor(t.Context(), "writerA"), func() error {
+		started <- currentGoroutineId()
+		<-first
+		<-second
+		return nil
+	})
+	holderId := <-started
+	// the wait it is in, once it is parked there and not in the one before
+	parkedAfter := func(before string) string {
+		for {
+			for _, state := range dumpGoroutines(settings.StallDumpByteCount) {
+				if state.id == holderId && state.state == "chan receive" && string(state.frames) != before {
+					return string(state.frames)
+				}
+			}
+		}
+	}
+	firstWait := parkedAfter("")
+	blockedCount := func() int {
+		driver.stateLock.Lock()
+		defer driver.stateLock.Unlock()
+		return driver.stallBlockedCount
+	}
+	// one short of the readings that take the baton
+	for blockedCount() < settings.StallSampleCount-1 {
+		driver.checkStall()
+	}
+	close(first)
+	parkedAfter(firstWait)
+	for blockedCount() != 1 {
+		driver.checkStall()
+		if trace := driver.Trace(); hasStall(trace) {
+			t.Fatalf("readings of two waits took the baton: %q", traceLines(trace))
+		}
+	}
+	for !hasStall(driver.Trace()) {
+		driver.checkStall()
+	}
+	if lines := traceLines(driver.Trace()); !slices.Equal(lines, []string{"ran writerA", "stalled writerA"}) {
+		t.Errorf("trace %q", lines)
+	}
+}
+
+// A dump reads back to each goroutine's id, state, top function, creator, the store's answer it waits for and its
+// frames. Its frames and the wanted functions name this package from one value, since the release's rewrite of quoted
+// paths (§4.9) reaches a path that opens a string and not one inside it, and versions both or neither so (QD-1003); and
+// the dump reads alike under the release's spelling of the path.
 func TestParseGoroutineDump(t *testing.T) {
 	packagePath := "github.com/urnetwork/sidecar/sidecartest"
 	releasePackagePath := "github.com/urnetwork/sidecar/v2026/sidecartest"
@@ -745,6 +937,28 @@ func TestParseGoroutineDump(t *testing.T) {
 			"created by net/http.(*Server).Serve in goroutine 57",
 			"\t/go/src/net/http/server.go:3454 +0x3d8",
 			"",
+			"goroutine 60 [select]:",
+			"net/http.(*persistConn).roundTrip(0x140002c6000, 0x14000306140)",
+			"\t/go/src/net/http/transport.go:3105 +0x7a4",
+			"net/http.(*Transport).roundTrip(0x14000100000, 0x14000304000)",
+			"\t/go/src/net/http/transport.go:688 +0x4e0",
+			"net/http.(*Transport).RoundTrip(...)",
+			"\t/go/src/net/http/roundtrip.go:33",
+			"created by " + framePath + ".(*BarrierDriver).Start in goroutine 41",
+			"\t/src/sidecartest/barrier.go:652 +0x2c0",
+			"",
+			"goroutine 61 [sync.Cond.Wait, 2 minutes]:",
+			"sync.(*Cond).Wait(0x1400012e010)",
+			"\t/go/src/sync/cond.go:71 +0x8c",
+			"github.com/jackc/pgx/v5/pgconn.(*PgConn).peekMessage(0x14000404000)",
+			"\t/pgx/pgconn/pgconn.go:632 +0x5c",
+			"",
+			"goroutine 62 [IO wait]:",
+			"internal/poll.runtime_pollWait(0x1034c8a00, 0x72)",
+			"\t/go/src/runtime/netpoll.go:351 +0xa0",
+			"github.com/redis/go-redis/v9.(*baseClient).withConn(0x14000208000, {0x1031c0, 0x140}, 0x140000a1)",
+			"\t/go-redis/redis.go:1340 +0x120",
+			"",
 			"goroutine 59 [sync.Mutex.Lock (scan)]:",
 			"sync.(*Mutex).Lock(...)",
 			"",
@@ -752,17 +966,28 @@ func TestParseGoroutineDump(t *testing.T) {
 		states := parseGoroutineDump([]byte(dump))
 		got := []string{}
 		for _, state := range states {
-			got = append(got, fmt.Sprintf("%d|%s|%s|%d", state.id, state.state, state.function, state.creatorId))
+			got = append(got, fmt.Sprintf("%d|%s|%s|%d|%s", state.id, state.state, state.function, state.creatorId, state.answer))
 		}
 		want := []string{
-			"41|running|" + framePath + ".dumpGoroutines|1",
-			"1|chan receive|testing.(*T).Run|0",
-			"57|select|" + framePath + ".(*BarrierDriver).awaitBaton|41",
-			"58|IO wait|internal/poll.runtime_pollWait|57",
-			"59|sync.Mutex.Lock (scan)|sync.(*Mutex).Lock|0",
+			"41|running|" + framePath + ".dumpGoroutines|1|",
+			"1|chan receive|testing.(*T).Run|0|",
+			"57|select|" + framePath + ".(*BarrierDriver).awaitBaton|41|",
+			"58|IO wait|internal/poll.runtime_pollWait|57|",
+			"60|select|net/http.(*persistConn).roundTrip|41|an HTTP answer",
+			"61|sync.Cond.Wait|sync.(*Cond).Wait|0|an answer from Postgres",
+			"62|IO wait|internal/poll.runtime_pollWait|0|an answer from Redis",
+			"59|sync.Mutex.Lock (scan)|sync.(*Mutex).Lock|0|",
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: states %q", framePath, got)
+		}
+		// a goroutine's frames are its block without the header, and read the same as the dump's last block
+		wantFrames := "testing.(*T).Run(0x14000102a80, {0x1029d2f4b, 0x2a}, 0x102b5d2c0)\n\t/go/src/testing/testing.go:2102 +0x3c4"
+		if index := slices.IndexFunc(states, func(state *goroutineState) bool { return state.id == 1 }); index < 0 || string(states[index].frames) != wantFrames {
+			t.Errorf("%s: goroutine 1's frames in %q", framePath, got)
+		}
+		if last := parseGoroutineDump([]byte("goroutine 1 [chan receive, 4 minutes]:\n" + wantFrames)); len(last) != 1 || string(last[0].frames) != wantFrames {
+			t.Errorf("%s: the last block's frames differ", framePath)
 		}
 	}
 }
@@ -815,14 +1040,31 @@ func TestGoroutinesBlocked(t *testing.T) {
 		{"another's on the network", []*goroutineState{sampler, {id: 7, state: "select"}, {id: 9, state: "IO wait", creatorId: 3}}, nil, true},
 		{"another's in a system call", []*goroutineState{sampler, {id: 7, state: "select"}, {id: 9, state: "syscall", creatorId: 3}}, nil, true},
 		{"another's runnable", []*goroutineState{sampler, {id: 7, state: "select"}, {id: 9, state: "runnable", creatorId: 3}}, nil, false},
+		{"for a store's answer", []*goroutineState{sampler, {id: 7, state: "select", answer: "an HTTP answer"}, {id: 9, state: "IO wait", creatorId: 3}}, nil, false},
+		{"its own's for a store's answer", []*goroutineState{
+			sampler, {id: 7, state: "chan receive"}, {id: 8, state: "select", creatorId: 7, answer: "an HTTP answer"},
+		}, nil, false},
+		{"another's for a store's answer", []*goroutineState{
+			sampler, {id: 7, state: "chan receive"}, {id: 9, state: "IO wait", creatorId: 3, answer: "an answer from Postgres"},
+		}, nil, false},
 		{"a run it started on the network", []*goroutineState{
 			sampler, {id: 7, state: "select"}, {id: 8, state: "IO wait", creatorId: 7}, {id: 9, state: "IO wait", creatorId: 8},
 		}, map[uint64]bool{7: true, 8: true}, true},
 	}
 	for _, each := range cases {
-		blocked, seen := goroutinesBlocked(each.states, 7, each.runGoroutineIds)
+		for _, state := range each.states {
+			state.frames = []byte(fmt.Sprintf("the frames of %d", state.id))
+		}
+		blocked, seen, frames := goroutinesBlocked(each.states, 7, each.runGoroutineIds)
 		if blocked != each.blocked || seen == "" {
 			t.Errorf("%s: blocked %t, seen %q", each.name, blocked, seen)
+		}
+		wantFrames := ""
+		if each.blocked {
+			wantFrames = "the frames of 7"
+		}
+		if frames != wantFrames {
+			t.Errorf("%s: frames %q", each.name, frames)
 		}
 	}
 }

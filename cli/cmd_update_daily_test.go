@@ -8,6 +8,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -191,6 +192,161 @@ func TestUpdateDailyCheckLockLetsOneDaemonCheck(t *testing.T) {
 	}
 	if reads := testUpdateStatementReads(world.github.recorded()); reads != 1 {
 		t.Fatalf("the statement read %d times", reads)
+	}
+}
+
+// A check made while the computer's clock ran weeks ahead kept its own time and a next one just as far off. Once the clock
+// is set right, the person's next daemon checks within the hour and then once a day, as if it had never checked; a
+// next check drawn less than two periods off is an ordinary one, and stands.
+func TestUpdateDailyCheckOutlivesAClockThatRanAhead(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	ahead := testUpdateStart.Add(40 * 24 * time.Hour)
+	reads := func() int { return testUpdateStatementReads(world.github.recorded()) }
+	stepTestUpdateDaemons(t, []*testUpdateDaemon{{world: world, updater: world.updater(), next: ahead}}, ahead.Add(2*time.Hour), nil)
+	if state := world.readState(); reads() != 1 || state.CheckedAt.Before(ahead) || state.NextCheckAt.Before(ahead) {
+		t.Fatalf("under the clock that ran ahead: %d checks, %+v", reads(), state)
+	}
+
+	checks := []time.Time{}
+	stepTestUpdateDaemons(t, []*testUpdateDaemon{{world: world, updater: world.updater(), next: testUpdateStart}}, testUpdateStart.Add(5*24*time.Hour), func(world *testUpdateWorld, at time.Time) {
+		checks = append(checks, at)
+	})
+	if len(checks) == 0 || testUpdateStart.Add(world.settings.StaleCheckWithin).Before(checks[0]) {
+		t.Fatalf("with the clock set right at %s ur checked at %v, want within the hour", testUpdateStart, checks)
+	}
+	if len(checks) < 4 || 6 < len(checks) {
+		t.Fatalf("ur checked %d times in the five days after: %v", len(checks), checks)
+	}
+
+	// a clock a few minutes ahead at the last check is no reason to check again
+	drawn := world.readState().NextCheckAt
+	world.clock = world.readState().CheckedAt.Add(-5 * time.Minute)
+	if step := world.updater().dailyStep(context.Background()); step.checked || step.err != nil || !world.readState().NextCheckAt.Equal(drawn) {
+		t.Fatalf("minutes before the last check: %+v, and the next is drawn for %s, not %s", step, world.readState().NextCheckAt, drawn)
+	}
+}
+
+// A daemon that started while the computer's clock was years behind, as a board with no clock of its own does until the
+// network sets it, or months ahead, keeps a schedule that far off for as long as it runs. Beside one that started right it
+// checks no more than once a day, and neither takes the other's times for a clock's mistake.
+func TestUpdateDailyCheckOnceADayBesideADaemonOfAWrongStart(t *testing.T) {
+	for _, off := range []time.Duration{-56 * 365 * 24 * time.Hour, 90 * 24 * time.Hour} {
+		for _, wrongAlone := range []bool{false, true} {
+			world := newTestUpdateWorld(t, testUpdateOld)
+			world.installScript(testUpdateOld)
+			world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+			right, wrong := world.updater(), world.updater()
+			checks := []time.Time{}
+			for at := testUpdateStart; at.Before(testUpdateStart.Add(5 * 24 * time.Hour)); at = at.Add(10 * time.Minute) {
+				world.clock = at
+				steps := []*urUpdateDailyStep{wrong.dailyStepAt(context.Background(), at.Add(off), at)}
+				if !wrongAlone {
+					steps = append(steps, right.dailyStepAt(context.Background(), at, at))
+				}
+				for _, step := range steps {
+					if step.err != nil {
+						t.Fatalf("off by %s, at %s: %v", off, at, step.err)
+					}
+					if step.checked {
+						checks = append(checks, at)
+					}
+				}
+			}
+			if len(checks) < 4 || 6 < len(checks) {
+				t.Errorf("off by %s, alone %t, ur checked %d times in five days", off, wrongAlone, len(checks))
+			}
+		}
+	}
+}
+
+// A state that cannot be written, as on a full disk, still says that the check is due: the daemon goes by the one it
+// made, and does not make it again at every look. Once there is room the next check is kept.
+func TestUpdateDailyCheckIsNotRepeatedWhereItCannotBeKept(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	updater := world.updater()
+	ctx := context.Background()
+	drawn := updater.dailyStep(ctx)
+	if drawn.checked || drawn.err != nil {
+		t.Fatalf("the first step: %+v", drawn)
+	}
+	t.Cleanup(func() { os.Chmod(world.state, 0o700) })
+	if err := os.Chmod(world.state, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	world.clock = drawn.next
+	checked := updater.dailyStep(ctx)
+	if !checked.checked || checked.err == nil || !strings.Contains(checked.err.Error(), "the update state could not be kept") {
+		t.Fatalf("the check: %+v", checked)
+	}
+	for range 5 {
+		world.clock = world.clock.Add(world.settings.WatchInterval)
+		if again := updater.dailyStep(ctx); again.checked || again.err != nil || !again.next.Equal(checked.next) {
+			t.Fatalf("a look after it: %+v", again)
+		}
+	}
+	if err := os.Chmod(world.state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	world.clock = checked.next
+	if next := updater.dailyStep(ctx); !next.checked || next.err != nil || !world.readState().CheckedAt.Equal(world.clock) {
+		t.Fatalf("the next day's check: %+v", next)
+	}
+	if reads := testUpdateStatementReads(world.github.recorded()); reads != 2 {
+		t.Fatalf("the latest statement was read %d times", reads)
+	}
+}
+
+// Checks that fail where the state cannot be written, as on a full disk with the network down, are tried again after an
+// hour, then after three, then at the next day's drawn minute all the same, not each hour until there is room. A state
+// that another ur of the person's wrote since counts anew.
+func TestUpdateDailyCheckCountsItsFailuresWhereTheyCannotBeKept(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	world.github.markLatest("")
+	updater := world.updater()
+	ctx := context.Background()
+	step := updater.dailyStep(ctx)
+	if step.checked || step.err != nil {
+		t.Fatalf("the first step: %+v", step)
+	}
+	t.Cleanup(func() { os.Chmod(world.state, 0o700) })
+	if err := os.Chmod(world.state, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	for i, delay := range []time.Duration{time.Hour, 3 * time.Hour} {
+		world.clock = step.next
+		if step = updater.dailyStep(ctx); !step.checked || step.err == nil || !step.next.Equal(world.clock.Add(delay)) {
+			t.Fatalf("failure %d: %+v", i+1, step)
+		}
+	}
+	world.clock = step.next
+	tomorrow := world.clock.Truncate(24 * time.Hour).Add(24 * time.Hour)
+	if step = updater.dailyStep(ctx); !step.checked || step.next.Before(tomorrow) {
+		t.Fatalf("the third failure: %+v", step)
+	}
+
+	// there is room again, and the person's own ur writes the state: this daemon goes by it
+	if err := os.Chmod(world.state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	drawn := world.clock.Add(2 * time.Hour)
+	if err := world.updater().changeState(func(state *urUpdateState) error {
+		state.CheckedAt, state.NextCheckAt, state.FailedCount = world.clock, drawn, 1
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if step = updater.dailyStep(ctx); step.checked || step.err != nil || !step.next.Equal(drawn) {
+		t.Fatalf("the look at the state written since: %+v", step)
+	}
+	world.clock = drawn
+	if step = updater.dailyStep(ctx); !step.checked || !step.next.Equal(drawn.Add(3*time.Hour)) || world.readState().FailedCount != 2 {
+		t.Fatalf("a second failure after it: %+v", step)
 	}
 }
 
@@ -422,11 +578,17 @@ func TestUpdateStatusNamesADaemonOfAnotherRelease(t *testing.T) {
 	cli, stdout, stderr := newTestUrCli(socketPath)
 	cli.settings.Update = world.settings
 	cli.updateHost = world.host
+	// no host is out of reach, so nothing but the daemon's release is the matter
+	cli.hostList = func() (*sidecar.SidecarHostList, error) { return &sidecar.SidecarHostList{}, nil }
 	if code := cli.main(context.Background(), []string{"ur", "status"}); code != urExitOk {
 		t.Fatalf("status exits %d: %q", code, stderr.String())
 	}
 	if want := "daemon:     the daemon runs " + testUpdateOld + "; ur is " + testUpdateNew + ": it restarts when idle\n"; !strings.Contains(stdout.String(), want) {
 		t.Fatalf("status:\n%s", stdout.String())
+	}
+	// and it points at doctor, which can restart it now
+	if !strings.HasSuffix(stdout.String(), "\nur doctor checks this computer's setup and fixes what it can\n") {
+		t.Fatalf("status names no doctor:\n%s", stdout.String())
 	}
 	// elsewhere no daemon restarts by itself, so the refusal stays an error
 	world.host.goos = "darwin"
@@ -486,11 +648,11 @@ func TestUpdateDailyDelayedTimerAndClockChange(t *testing.T) {
 		t.Fatalf("missed the first check: %+v", step)
 	}
 	world.clock = world.clock.Add(-48 * time.Hour)
-	if step := updater.dailyStepAt(ctx, draw.next.Add(time.Minute)); step.checked || step.err != nil {
+	if step := updater.dailyStepAt(ctx, draw.next.Add(time.Minute), world.clock); step.checked || step.err != nil {
 		t.Fatalf("a clock jump triggered a check: %+v", step)
 	}
 	world.github.put(testUpdateFilePath(release.version, "ur-release.json"), append(release.statement, ' '))
-	if next := updater.dailyStepAt(ctx, step.next); !next.checked || next.err == nil {
+	if next := updater.dailyStepAt(ctx, step.next, world.clock); !next.checked || next.err == nil {
 		t.Fatalf("a changed statement passed without verification: %+v", next)
 	}
 }
@@ -505,5 +667,39 @@ func TestUpdateDailyHonorsHttpsProxy(t *testing.T) {
 	requests := world.github.recorded()
 	if !step.checked || step.err == nil || len(requests) != 1 || requests[0].Method != http.MethodConnect || requests[0].Host != "releases.example:443" {
 		t.Fatalf("proxy requests %v, check %+v", testUpdateRequestLines(requests), step)
+	}
+}
+
+// NO_PROXY leaves a host to the computer's own route here as it does for the daemon's dials (https_proxy.go), and a
+// value ur cannot read as a proxy ends the check without repeating the value, which may hold a password.
+func TestUpdateDailyHonorsNoProxy(t *testing.T) {
+	for _, c := range []struct {
+		noProxy map[string]string
+		proxy   bool
+	}{
+		{map[string]string{"NO_PROXY": "other.example,releases.example"}, false},
+		{map[string]string{"no_proxy": ".example"}, false},
+		{map[string]string{"NO_PROXY": "other.example"}, true},
+	} {
+		world := newTestUpdateWorld(t, testUpdateOld)
+		world.environment["HTTPS_PROXY"] = "http://dana:word@proxy.example:3128"
+		for name, value := range c.noProxy {
+			world.environment[name] = value
+		}
+		request, err := http.NewRequest(http.MethodGet, "https://releases.example/releases/latest/download/ur-release.json", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxy, err := world.updater().httpClient().Transport.(*http.Transport).Proxy(request)
+		if err != nil || (proxy != nil) != c.proxy {
+			t.Errorf("with %v the proxy is %v: %v", c.noProxy, proxy, err)
+		}
+	}
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.settings.ReleasesBaseUrl = "https://releases.example/releases"
+	world.environment["HTTPS_PROXY"] = "http://dana:word%zz@proxy.example:3128"
+	world.host.random = func(int64) int64 { return 0 }
+	if step := world.updater().dailyStep(context.Background()); !step.checked || !errors.Is(step.err, errUrHttpsProxy) || strings.Contains(step.err.Error(), "word") || 0 < len(world.github.recorded()) {
+		t.Errorf("a proxy that does not parse: %+v", step)
 	}
 }

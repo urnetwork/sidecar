@@ -220,6 +220,9 @@ type ConfigHead struct {
 	genesis       *bridge.Genesis
 	// folds[i-1] is fold i's shape; its records are read from its file when asked for
 	folds []*configHeadFoldShape
+	// The sidecar whose verified push turned the compute block's anonymous_eu on (evs_config_head.go), zero while it is
+	// off and for a head no push gave: one made from bytes, or one with a block a writer has yet to push.
+	anonymousEuSignerId Id
 }
 
 // One file of a head: its bytes in memory, or a blob that keeps them all on disk (owner decision 815), and its size and
@@ -232,11 +235,6 @@ type configHeadFile struct {
 	digest [sha256.Size]byte
 	// a read of the blob failed, so the evs reader reads this version again rather than answer it
 	failed atomic.Bool
-	// The authorization positions of the newest pushes that wrote this path, the one that wrote this version last and
-	// the one before it first, two at most: each push's own signed pin, as the evs reader verified it. None for a file
-	// no push has written yet, and where the ref doesn't say. What a fresh K_sock covers is judged by them
-	// (config_socket_key.go).
-	pushedAt []uint64
 
 	// a fold's own shape, kept once read (foldShape)
 	shapeLock sync.Mutex
@@ -373,8 +371,9 @@ func NewConfigHead(files map[string][]byte) (*ConfigHead, error) {
 }
 
 // NewConfigHead over files as they are held, in memory or on disk, shared rather than copied; previous, nil for none,
-// is a head whose genesis is kept again where files hold its genesis file, read from nothing. A fold or genesis kept
-// on disk that does not read is ErrConfigHeadUnavailable, never a malformed head.
+// is a head whose genesis is kept again where files hold its genesis file, read from nothing, and whose
+// anonymousEuSignerId is kept where they hold the files its compute block may be in. A fold or genesis kept on disk
+// that does not read is ErrConfigHeadUnavailable, never a malformed head.
 func newConfigHead(files map[string]*configHeadFile, previous *ConfigHead) (*ConfigHead, error) {
 	self := &ConfigHead{files: files}
 	foldIndexes := []uint64{}
@@ -403,6 +402,11 @@ func newConfigHead(files map[string]*configHeadFile, previous *ConfigHead) (*Con
 			return nil, fmt.Errorf("%w: %w", ErrConfigHeadMalformed, err)
 		}
 		self.signedGenesis, self.genesis = bytes.Clone(signedGenesis), genesis
+	}
+
+	if previous != nil && previous.files[ConfigHeadPolicyPath] == files[ConfigHeadPolicyPath] &&
+		previous.files[ConfigHeadComputePath] == files[ConfigHeadComputePath] {
+		self.anonymousEuSignerId = previous.anonymousEuSignerId
 	}
 
 	slices.Sort(foldIndexes)
@@ -704,25 +708,6 @@ func (self *ConfigHead) WithFold(records []ConfigFoldRecord, foldedThrough uint6
 	return self.withChanges(map[string][]byte{ConfigFoldPath(self.FoldCount() + 1): foldBytes})
 }
 
-// The time of the record at n in the head's folds, false for none: one fold read from its file.
-func (self *ConfigHead) recordTimeMs(n uint64) (int64, bool, error) {
-	for i, shape := range self.folds {
-		if n <= shape.after || shape.foldedThrough < n {
-			continue
-		}
-		fold, err := self.foldAt(uint64(i) + 1)
-		if err != nil {
-			return 0, false, err
-		}
-		for _, record := range fold.GetRecords() {
-			if record.GetN() == n {
-				return record.GetTimeMs(), true, nil
-			}
-		}
-	}
-	return 0, false, nil
-}
-
 // The head with one file set, or removed for nil data: a policy edit, a ServiceSettings, a K_sock rotation.
 func (self *ConfigHead) WithFile(path string, data []byte) (*ConfigHead, error) {
 	if err := configHeadFileChangeable(path); err != nil {
@@ -890,7 +875,7 @@ func configHeadRecordSignedBy(state *ConfigState, signed *bridge.Signed, signedT
 		if !state.IsConfigWriter(signerId) {
 			return fmt.Errorf("its signer %s is not the genesis owner's device", signerId)
 		}
-		return bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgDouble, state.IdentityKey(signerId))
+		return state.verifyHeadRecord(signed, purpose, signedType, signerId)
 	}
 	row, standing := state.standingSidecar(signerId, state.TimeMs())
 	if !standing {
@@ -903,7 +888,17 @@ func configHeadRecordSignedBy(state *ConfigState, signed *bridge.Signed, signedT
 	if !allow(state, memberId) {
 		return fmt.Errorf("its signer %s's member holds no role that signs it", signerId)
 	}
-	return bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgDouble, state.IdentityKey(signerId))
+	return state.verifyHeadRecord(signed, purpose, signedType, signerId)
+}
+
+// A head's record under the identity key of its signer, which the caller judged by its row. A source of the key that did
+// not answer is ErrConfigHeadUnavailable, which withholds the base the head belongs to.
+func (self *ConfigState) verifyHeadRecord(signed *bridge.Signed, purpose string, signedType bridge.SignedType, signerId Id) error {
+	identityKey, err := self.findIdentityKey(signerId)
+	if err != nil {
+		return fmt.Errorf("%w: %w: %w", ErrConfigHeadUnavailable, ErrConfigSignerKeyWaits, err)
+	}
+	return bridge.VerifySigned(signed, purpose, signedType, bridge.SignedKeyAlgDouble, identityKey)
 }
 
 // Whether the sidecar may write config heads at state: a config writer (§7.9's Repo paragraph), never an ephemeral

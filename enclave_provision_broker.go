@@ -43,15 +43,15 @@ type enclaveRoomHost struct {
 	client *EnclaveClient
 	store  *EnclaveSettingsStore
 	gate   *ComputePolicyGate
-	// the acts on an enclave's egress, and the filer that they file through (enclave_provision_broker_egress.go)
-	egress *EnclaveEgress
-	filer  *BridgeFiler
+	// the host of its enclaves' egress choices (enclave_provision_broker_egress.go)
+	*EnclaveDeviceEgress
 }
 
 var _ EnclaveProvisionSource = (*enclaveRoomHost)(nil)
 var _ EnclaveStartAuthority = (*enclaveRoomHost)(nil)
 var _ enclavePredecessorHost = (*enclaveRoomHost)(nil)
 var _ enclaveIncarnationHost = (*enclaveRoomHost)(nil)
+var _ EnclaveInspector = (*enclaveRoomHost)(nil)
 
 // Lets provisionHost build the room host, in ur.io's page too.
 func init() {
@@ -76,11 +76,10 @@ func newEnclaveRoomHost(device *Sidecar) (EnclaveProvisionSource, *EnclaveLifecy
 	if err != nil {
 		return nil, nil, err
 	}
-	egress, filer, err := newEnclaveRoomEgress(device, store)
-	if err != nil {
+	host := &enclaveRoomHost{device: device, client: client, store: store, gate: gate}
+	if host.EnclaveDeviceEgress, err = newEnclaveRoomEgress(host); err != nil {
 		return nil, nil, err
 	}
-	host := &enclaveRoomHost{device: device, client: client, store: store, gate: gate, egress: egress, filer: filer}
 	keeper := &EnclaveKeeper{Store: store, Clock: device.clock, Observe: host.observe, RevokeLost: host.revokeEnded}
 	return host, &EnclaveLifecycle{
 		Sidecar: device, Store: store, Keeper: keeper, DecideRemoval: host.Decide,
@@ -478,17 +477,17 @@ func (self *enclaveRoomHost) stopOf(ctx context.Context, target EnclaveLifecycle
 	if _, err := reader.FetchBodies(ctx, place.vaultId, func(entry *RecordReadEntry) bool { return entry.Kind() == RecordKindEnclave }); err != nil {
 		return none, false
 	}
-	entries, complete := reader.enclaveRecords(place.vaultId)
+	entries, complete := reader.enclaveEntriesWhole(place.vaultId)
 	if !complete {
 		return none, false
 	}
-	return enclaveRecordedStop(entries, target, func(writer Id) bool { return place.authority.ConfigWriter(writer, place.memberId) }), true
+	return enclaveStopOfTarget(entries, target, func(writer Id) bool { return place.authority.ConfigWriter(writer, place.memberId) }), true
 }
 
 // The newest stop or loss among entries for target that one of the member's own devices wrote. A room can write to its
 // sponsor's record too, so its own word about its end counts for nothing. A tainted run's stop is read as any other: only
 // the entry's ids and cause are, never its text.
-func enclaveRecordedStop(entries []*RecordReadEntry, target EnclaveLifecycleTarget, writer func(Id) bool) EnclaveStopRecord {
+func enclaveStopOfTarget(entries []*RecordReadEntry, target EnclaveLifecycleTarget, writer func(Id) bool) EnclaveStopRecord {
 	stop := EnclaveStopRecord{}
 	for _, entry := range entries {
 		if entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric || len(entry.Body) == 0 {
@@ -535,19 +534,26 @@ func enclaveStopWithBroker(view *protocol.EnclaveView, stop EnclaveStopRecord, k
 	return stop
 }
 
-// What a removal has done so far. The enclave's cards count as retired once no card of any of its incarnations stands.
+// What a removal has done so far: revoked once no incarnation of the enclave stands, and its cards retired once none of
+// any of them does. An enclave of which nothing was ever admitted is addressed by its own id (enclaveRemovalSubject),
+// and only its settings and the broker's record remain of it.
 func (self *enclaveRoomHost) status(ctx context.Context, target EnclaveLifecycleTarget) (EnclaveRemovalStatus, error) {
 	none := EnclaveRemovalStatus{}
 	state, err := self.device.verifiedConfigState()
 	if err != nil {
 		return none, err
 	}
-	row := state.SidecarRow(target.SidecarId)
-	admission, admitted := ConfigRowEnclaveAdmission(row)
-	if !admitted || admission.EnclaveTagId != EnclaveIdTagAtom(target.EnclaveId) {
+	if state == nil {
+		return none, ErrEnclaveSettingsUnavailable
+	}
+	standing := enclaveStanding(state, target.EnclaveId)
+	never := target.SidecarId == target.EnclaveId
+	admission, admitted := ConfigRowEnclaveAdmission(state.SidecarRow(target.SidecarId))
+	if never && len(standing) != 0 || !never && (!admitted || admission.EnclaveTagId != EnclaveIdTagAtom(target.EnclaveId)) {
 		return none, nil
 	}
-	status := EnclaveRemovalStatus{Known: true, Revoked: row.GetRevokedAt() != 0}
+	// the network's mail indexer is out of the log once its designation is too
+	status := EnclaveRemovalStatus{Known: true, Revoked: len(standing) == 0 && (admission.Agents || !state.enclaveIndexerNamed(target.EnclaveId))}
 	view, err := self.client.Get(ctx, target.EnclaveId)
 	switch {
 	case enclaveRoomUnknown(err):
@@ -556,9 +562,29 @@ func (self *enclaveRoomHost) status(ctx context.Context, target EnclaveLifecycle
 	case err != nil:
 		return none, err
 	case view.GetIncarnation() < target.Incarnation:
-		return none, ErrEnclaveSettingsConflict
-	default:
+		// only a start that was saved and never reached the broker is ahead of it
+		read, _, err := self.room(ctx, target.EnclaveId)
+		if err != nil {
+			return none, err
+		}
+		if !enclaveUnfinished(read.File) {
+			return none, ErrEnclaveSettingsConflict
+		}
 		status.VmGone = view.GetState() == protocol.EnclaveState_ENCLAVE_STATE_DELETED
+	default:
+		switch view.GetState() {
+		case protocol.EnclaveState_ENCLAVE_STATE_DELETED:
+			status.VmGone = true
+		case protocol.EnclaveState_ENCLAVE_STATE_RUNNING, protocol.EnclaveState_ENCLAVE_STATE_STOPPING,
+			protocol.EnclaveState_ENCLAVE_STATE_STOPPED, protocol.EnclaveState_ENCLAVE_STATE_FAILED,
+			protocol.EnclaveState_ENCLAVE_STATE_DELETING:
+		default:
+			status.Starting = true
+		}
+	}
+	if never {
+		status.CardsRetired = true
+		return status, nil
 	}
 	if !admission.Agents {
 		status.CardsRetired = true
@@ -576,12 +602,27 @@ func (self *enclaveRoomHost) status(ctx context.Context, target EnclaveLifecycle
 	return status, nil
 }
 
-// The removal's revocation, on the person's approved removal.
+// The removal's revocation, on the person's approved removal: every incarnation of the enclave that still stands, each by
+// this device's own signed act, and for a mail indexer the end of its designation. A guest that was admitted after its
+// enclave's removal is revoked without an effect's key.
 func (self *enclaveRoomHost) revoke(ctx context.Context, target EnclaveLifecycleTarget, effectKey []byte) error {
-	if len(effectKey) != sha256.Size {
+	if len(effectKey) != 0 && len(effectKey) != sha256.Size {
 		return ErrSidecarGateDenied
 	}
-	return self.device.revokeEnclave(ctx, target, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED)
+	state, err := self.device.verifiedConfigState()
+	if err != nil {
+		return err
+	}
+	if state == nil {
+		return ErrEnclaveSettingsUnavailable
+	}
+	for _, sidecarId := range enclaveStanding(state, target.EnclaveId) {
+		standing := EnclaveLifecycleTarget{EnclaveId: target.EnclaveId, SidecarId: sidecarId, Incarnation: target.Incarnation}
+		if err := self.device.revokeEnclave(ctx, standing, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED); err != nil {
+			return err
+		}
+	}
+	return self.device.retireEnclaveIndexer(ctx, target.EnclaveId)
 }
 
 // The revocation of a room that ended without signing its own. The broker's machine is gone the moment it stops, so a
@@ -627,9 +668,9 @@ func (self *enclaveRoomHost) retire(ctx context.Context, target EnclaveLifecycle
 	return err
 }
 
-// The live card of one incarnation (EnclaveInspector): the broker's view, and why the room ended. An answer that can't be
+// The live card of one incarnation (EnclaveInspector, which the provisioner asks): the broker's view, and why the room ended. An answer that can't be
 // had leaves the card at its saved values.
-func (self *enclaveRoomHost) inspect(ctx context.Context, enclaveId Id, incarnation uint64) (*EnclaveInspection, error) {
+func (self *enclaveRoomHost) InspectEnclave(ctx context.Context, enclaveId Id, incarnation uint64) (*EnclaveInspection, error) {
 	read, place, err := self.room(ctx, enclaveId)
 	if err != nil {
 		return nil, err
@@ -663,13 +704,4 @@ func (self *enclaveRoomHost) inspect(ctx context.Context, enclaveId Id, incarnat
 		}
 	}
 	return inspection, nil
-}
-
-// The provisioner's cards, where its source can read them.
-func (self *EnclaveProvisioner) InspectEnclave(ctx context.Context, enclaveId Id, incarnation uint64) (*EnclaveInspection, error) {
-	host, ok := self.EnclaveProvisionSource.(*enclaveRoomHost)
-	if !ok {
-		return nil, ErrEnclaveSettingsUnavailable
-	}
-	return host.inspect(ctx, enclaveId, incarnation)
 }

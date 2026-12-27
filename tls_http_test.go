@@ -142,8 +142,22 @@ func TestTlsHttpForwardedOnlyOnRequest(t *testing.T) {
 		request.Header.Set("X-Forwarded-Proto", "http")
 		request.Header.Set("X-Forwarded-Port", "80")
 		request.Header.Set("X-Forwarded-Prefix", "/spoofed")
+		// the same names to a service behind CGI or WSGI, HTTP_X_FORWARDED_HOST and the rest
+		request.Header["X_Forwarded_Host"] = []string{"spoofed.example"}
+		request.Header["x_forwarded-proto"] = []string{"http"}
+		request.Header["X-Forwarded_For"] = []string{"198.51.100.66"}
+		request.Header["X_Forwarder_Name"] = []string{"kept"}
 		tlsFrontTestDo(t, fixture.httpClient(tlsAlpnHttp11), request)
 		header := fixture.backend.nextRequest(t).header
+		underscored := []string{}
+		for name := range header {
+			if strings.Contains(name, "_") {
+				underscored = append(underscored, strings.ToLower(name))
+			}
+		}
+		if !slices.Equal(underscored, []string{"x_forwarder_name"}) {
+			t.Errorf("forwarded %t: headers with an underscore %q, want the visitor's own alone", forwarded, underscored)
+		}
 		for _, name := range []string{"X-Forwarded-For", "X-Forwarded-Port", "X-Forwarded-Prefix"} {
 			if values := header.Values(name); 0 < len(values) {
 				t.Errorf("forwarded %t: %s %q", forwarded, name, values)
@@ -263,8 +277,8 @@ func TestTlsHttpTargetTransportNeedsAPass(t *testing.T) {
 }
 
 // §13.7's identity row (owner decision 811): on a sign-in audience's required and optional routes the visitor's own
-// Authorization and every Ur- header, in any case, are stripped, a session's token going in Authorization's place, and
-// an optional route without a session carries neither; on a public route, and on a public or link endpoint, they pass as
+// Authorization and every Ur- header, in any case and with underscores for dashes, are stripped, a session's token going
+// in Authorization's place, and an optional route without a session carries neither; on a public route, and on a public or link endpoint, they pass as
 // sent; the front's cookies go on every route.
 func TestTlsHttpStripsTheVisitorsCredentialsPerMode(t *testing.T) {
 	userId := NewId()
@@ -284,6 +298,7 @@ func TestTlsHttpStripsTheVisitorsCredentialsPerMode(t *testing.T) {
 		request.Header.Set("Authorization", "Bearer visitor-own")
 		request.Header["ur-x"] = []string{"1"}
 		request.Header["UR-Y"] = []string{"2"}
+		request.Header["Ur_Network"] = []string{"spoofed"}
 		request.Header.Set("Ur-Network", "spoofed")
 		request.Header.Set("Urgent", "kept")
 		if response, _ := tlsFrontTestDo(t, client, request); response.StatusCode != http.StatusOK {
@@ -294,7 +309,7 @@ func TestTlsHttpStripsTheVisitorsCredentialsPerMode(t *testing.T) {
 	urHeaders := func(header http.Header) []string {
 		names := []string{}
 		for name := range header {
-			if strings.HasPrefix(strings.ToLower(name), "ur-") {
+			if strings.HasPrefix(strings.ReplaceAll(strings.ToLower(name), "_", "-"), "ur-") {
 				names = append(names, name)
 			}
 		}
@@ -321,7 +336,7 @@ func TestTlsHttpStripsTheVisitorsCredentialsPerMode(t *testing.T) {
 		}
 	}
 	header := send("/open/x", true)
-	if header.Get("Authorization") != "Bearer visitor-own" || len(urHeaders(header)) != 3 {
+	if header.Get("Authorization") != "Bearer visitor-own" || len(urHeaders(header)) != 4 {
 		t.Errorf("a public route: Authorization %q, Ur- headers %q", header.Get("Authorization"), urHeaders(header))
 	}
 	if cookies := header.Values("Cookie"); !slices.Equal(cookies, []string{"theme=dark"}) {
@@ -336,6 +351,50 @@ func TestTlsHttpStripsTheVisitorsCredentialsPerMode(t *testing.T) {
 	tlsFrontTestDo(t, public.httpClient(tlsAlpnHttp11), request)
 	if header := public.backend.nextRequest(t).header; header.Get("Authorization") != "Bearer visitor-own" || header.Get("Ur-X") != "1" {
 		t.Errorf("a public endpoint: %q", header)
+	}
+}
+
+// A service reads more than an underscore as the dash: PHP turns a dot in a header's name into an underscore, and an
+// older CGI server every character but a letter or a digit, so a visitor's X.Forwarded.Host is HTTP_X_FORWARDED_HOST
+// too, beside the front's own. No such spelling of an X-Forwarded- name reaches the service on any route, nor one of an
+// Ur- name on a sign-in audience's optional route; a name that only resembles them does.
+func TestTlsHttpStripsEverySpellingAServiceReadsAsOneName(t *testing.T) {
+	fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
+		grant := fixture.policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+		grant.OpenRoutes = true
+		fixture.policy.setRules([]AclTlsRoute{{Prefix: "/", Mode: AclTlsRouteModeRequired}, {Prefix: "/maybe", Mode: AclTlsRouteModeOptional},
+			{Prefix: "/open", Mode: AclTlsRouteModePublic}}, nil)
+	})
+	client := fixture.httpClient(tlsAlpnHttp11)
+	for _, c := range []struct {
+		path string
+		want []string
+	}{
+		{path: "/maybe", want: []string{"urgent.note", "x.forwarder.name"}},
+		{path: "/open/x", want: []string{"ur.network", "urgent.note", "ur~user", "x.forwarder.name"}},
+	} {
+		request := tlsAudienceTestRequest(t, c.path, "", false)
+		for _, name := range []string{"X.Forwarded.Host", "x.forwarded-proto", "X-Forwarded.Port", "X~Forwarded!For", "Ur.Network", "ur~user",
+			"Urgent.Note", "X.Forwarder.Name"} {
+			request.Header[name] = []string{"visitor"}
+		}
+		if response, _ := tlsFrontTestDo(t, client, request); response.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d", c.path, response.StatusCode)
+		}
+		header := fixture.backend.nextRequest(t).header
+		marked := []string{}
+		for name := range header {
+			if strings.ContainsAny(name, ".~!") {
+				marked = append(marked, strings.ToLower(name))
+			}
+		}
+		slices.Sort(marked)
+		if !slices.Equal(marked, c.want) {
+			t.Errorf("%s: the service got %q, want %q", c.path, marked, c.want)
+		}
+		if values := header.Values("X-Forwarded-Host"); !slices.Equal(values, []string{tlsFrontTestServerName}) {
+			t.Errorf("%s: X-Forwarded-Host %q", c.path, values)
+		}
 	}
 }
 

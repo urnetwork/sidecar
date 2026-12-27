@@ -39,8 +39,12 @@ func TestEvsProvenanceVerifiesAfterAgentSubkeyMintAndRenewal(t *testing.T) {
 	clock := &evsProvenanceTestClock{evsTestClock: newEvsTestClock()}
 	sidecar.instance, sidecar.networkId = instance, &identity.NetworkId
 	sidecar.settings.EvsUrl = "https://evs.example"
+	// at the format's most, a new certificate covers no time before its mint
+	sidecar.settings.AgentSubkeys.Lifetime = sidecar.settings.AgentSubkeys.MaxLifetime
 	sidecar.sidecarApi = &SidecarApi{transport: transport}
 	sidecar.clock = clock
+	// a certificate with no slack before its making, so that a write timed first has to be planned again
+	sidecar.settings.AgentSubkeys.Lifetime = sidecar.settings.AgentSubkeys.MaxLifetime
 	gkm := newEvsTestWriteGkm()
 	args, err := sidecar.EvsClientArgs(gkm, func() GkmAuthView { return world.config }, nil)
 	if err != nil {

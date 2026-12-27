@@ -23,6 +23,8 @@ import (
 const (
 	// A device that waits to join the network, which is no request of the record (ApprovalAdmissionMeaning).
 	ApprovalNoteDoesAdmitDevice = "does_admit_device"
+	// Beside it where the device is a browser (ApprovalBrowserMeaning).
+	ApprovalNoteDoesAdmitBrowser = "does_admit_browser"
 	// A recovery that somebody started (ApprovalRecovery): whose code it was, the reader's own or another's; what
 	// becomes of it, for an Owner's, whose code lets one device in by itself, for an Owner's that takes the other
 	// signatures too, and for anybody else's; that this device can't stop it, since a code of the same
@@ -104,6 +106,7 @@ const (
 // The English sentences by id.
 var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesAdmitDevice:     "The new device gets access to your network. Approve only if it shows the same safety number.",
+	ApprovalNoteDoesAdmitBrowser:    "This is a browser. While ur.io is open in it, the code that the site sends can act for the person who uses it, and can let in other devices that keep their access.",
 	ApprovalNoteDoesRecoverMine:     "Somebody used your recovery code. If it wasn't you, it has to be stopped before the device gets in.",
 	ApprovalNoteDoesRecoverAsk:      "Somebody used this person's recovery code. Ask them in another way whether it was them.",
 	ApprovalNoteDoesRecoverOwner:    "The new device gets in three days after the recovery started, unless an Owner or another device of this person stops it.",
@@ -154,6 +157,8 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesGitCloud:        "Agents on your cloud computers can read this repository from now on. What they read there can reach the internet.",
 	ApprovalNoteDoesGitSession:      "This repository is on your list, but the session has read text from outside, which can mislead an agent. Approving allows it for this session.",
 	ApprovalNoteDoesGitRun:          "This repository is on your list, but you didn't choose it for this scheduled program. Approving allows it for this run. To allow it for every run, change the program's schedule.",
+	ApprovalNoteDoesAssistantRead:   "This assistant can read these parts of your network from now on, and its company gets what it reads.",
+	ApprovalNoteDoesAssistantChange: "It can also change files, sessions and settings there without asking. What reaches other people still asks you.",
 	ApprovalNoteDoesPush:            "Approving sends this push to the git host, once.",
 	ApprovalNoteDoesReplaceCommits:  "This push replaces commits that the git host has now.",
 	ApprovalNoteDoesDeleteRef:       "This push deletes a branch or a tag on the git host.",
@@ -170,6 +175,12 @@ func approvalDoes(id string) *ApprovalNote {
 // What letting in a device that waits does, for the page of its admission, which has no action to render.
 func ApprovalAdmissionMeaning() *ApprovalNote {
 	return approvalDoes(ApprovalNoteDoesAdmitDevice)
+}
+
+// What letting in a browser does beside it, said before the yes wherever one is given (SidecarApprovalItem.Browser; lead's
+// decision 1550).
+func ApprovalBrowserMeaning() *ApprovalNote {
+	return approvalDoes(ApprovalNoteDoesAdmitBrowser)
 }
 
 // What a card of kind Kind says of the recovery it is about (SidecarApprovalItem's fields; owner decisions 1343, 1355 and
@@ -320,6 +331,10 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		}
 		add(map[GitHostAskReason]string{GitHostAskFirst: ApprovalNoteDoesGitList, GitHostAskCloud: ApprovalNoteDoesGitCloud,
 			GitHostAskAgain: ApprovalNoteDoesGitSession, GitHostAskScheduled: ApprovalNoteDoesGitRun}[use.Reason], true)
+	case SidecarActionAssistantUse:
+		use, err := parseAssistantUse(action.GetDeviceAction())
+		add(ApprovalNoteDoesAssistantRead, true)
+		add(ApprovalNoteDoesAssistantChange, err == nil && use.Change)
 	case SidecarActionGitPush:
 		push, err := parseGitPush(action.GetDeviceAction())
 		if err != nil {

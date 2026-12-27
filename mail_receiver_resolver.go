@@ -32,6 +32,10 @@ type MailReceiverResolver struct {
 	Doh MailReceiverDoh
 	// What mail.strict's chain validates to; nil takes DefaultSmtpDnssecAnchors, the DNS root's keys.
 	Anchors *SmtpDnssecAnchors
+	// Reaches the name servers ns1 and ns2 of the dns root, which alone are asked whether they serve the receiver's own
+	// TLSA record, as MailSenderResolver.DialAuthority does for a selector. nil dials them from the device; in a test
+	// binary nil reaches none, so the device can neither find that record gone nor post it again.
+	DialAuthority MailAuthorityDial
 	// Releases Doh once the receiver and its sessions have ended; nil releases nothing.
 	Close func()
 }

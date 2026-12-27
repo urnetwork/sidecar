@@ -563,14 +563,31 @@ func TestBridgeToolPathCloseRefusesWhatIsNotItsOwn(t *testing.T) {
 	if world.api.postCount() != posts {
 		t.Errorf("a refused close posted %d statements", world.api.postCount()-posts)
 	}
-	// the spent approval's call again answers the gate's record and files nothing: the withdrawn id never returns
-	if again, err := world.expose(params); err == nil && again.RuleId == filed.RuleId {
-		if rule := world.ledger().Rule(ruleId); rule != nil && rule.Active() {
-			t.Errorf("the withdrawn rule returned: %+v", rule)
-		}
+	// the same exposure after the withdraw is a new act: the spent approval answers it no more, a request of its own
+	// waits, and once approved it files a rule of its own, since the withdrawn id never returns
+	afresh := world.pendingRequest(world.expose(params))
+	if afresh.ApprovalId() == request.ApprovalId() || world.approvals.filedCount() != requests+1 {
+		t.Fatalf("the exposure asked again after its withdraw: the spent approval's id %t, %d requests", afresh.ApprovalId() == request.ApprovalId(), world.approvals.filedCount()-requests)
 	}
 	if world.api.postCount() != posts {
 		t.Errorf("a call again after the withdraw posted %d statements", world.api.postCount()-posts)
+	}
+	world.approve(afresh)
+	for _, call := range []string{"the approved exposure", "its replay"} {
+		again, err := world.expose(params)
+		if err != nil || again.RuleId != testBridgeEffectRuleId(afresh) || again.RuleId == filed.RuleId {
+			t.Fatalf("%s: %+v %v", call, again, err)
+		}
+	}
+	againId, _ := hex.DecodeString(testBridgeEffectRuleId(afresh))
+	if rule := world.ledger().Rule(againId); rule == nil || !rule.Active() {
+		t.Errorf("the rule filed afresh: %+v", rule)
+	}
+	if rule := world.ledger().Rule(ruleId); rule != nil && rule.Active() {
+		t.Errorf("the withdrawn rule returned: %+v", rule)
+	}
+	if world.api.postCount() != posts+1 {
+		t.Errorf("the approved exposure and its replay posted %d statements", world.api.postCount()-posts)
 	}
 }
 

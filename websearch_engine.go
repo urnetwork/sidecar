@@ -26,6 +26,8 @@
 //	          same way for EngineOfferRest, or until the line's entry changes. One out of reach EngineOutageCount times in
 //	          a row, over its rate, closed, or refusing an offer's terms or a payment goes last for EngineOutageRest, and is
 //	          asked where nothing else can be
+//	tier      an engine is asked only where its own privacy tier is on for the person and their network (§59.5): with Not
+//	          private off a search ends where Brave can't answer it, and Parallel gets nothing
 //	identity  every request names the product, its version and URnetwork in its User-Agent (webSearchUserAgent)
 //
 // Adapters are immutable, and safe for concurrent use.
@@ -74,6 +76,8 @@ const (
 	WebSearchPassedOffer = "offer"
 	// The catalog doesn't sell it now, or the compute service has it closed.
 	WebSearchPassedClosed = "closed"
+	// Its privacy tier is off, for the person or their network. Named only where nobody answered.
+	WebSearchPassedTier = "tier"
 )
 
 // An engine a search passed over before the one it ended at.
@@ -153,8 +157,15 @@ func webSearchPassedText(reason string) string {
 		return "its offer can't be paid"
 	case WebSearchPassedClosed:
 		return "it is switched off for now"
+	case WebSearchPassedTier:
+		return "its privacy tier is off"
 	}
 	return "it didn't answer"
+}
+
+// Why engine, of tier, gets no search while that privacy tier is off, in the words the apps' settings use.
+func WebSearchTierOffText(engine string, tier ModelTier) string {
+	return WebSearchEngineName(engine) + " is off while " + tier.Words() + " is off"
 }
 
 // The line that says which engine answered and which were passed over, for a model and a terminal.
@@ -359,6 +370,24 @@ func webSearchEnded(err error, engine string, passed []*WebSearchPassedOver) err
 	ended.Engine, ended.PassedOver = engine, passed
 	if 0 < len(passed) {
 		ended.Message = strings.TrimPrefix(ended.Message+"; ", "; ") + webSearchPassedOverText(passed)
+	}
+	return &ended
+}
+
+// err, a search's that nobody answered, with those of engines, of line, that weren't asked because their privacy tier is
+// off.
+func webSearchTierOff(err error, line *WebSearchPolicyLine, engines []string) error {
+	var refusal *WebSearchError
+	if !errors.As(err, &refusal) || refusal != err || len(engines) == 0 {
+		return err
+	}
+	ended := *refusal
+	ended.PassedOver = slices.Clone(ended.PassedOver)
+	for _, entry := range line.Engines {
+		if slices.Contains(engines, entry.Engine) {
+			ended.PassedOver = append(ended.PassedOver, &WebSearchPassedOver{Engine: entry.Engine, Reason: WebSearchPassedTier})
+			ended.Message = strings.TrimPrefix(ended.Message+"; ", "; ") + WebSearchTierOffText(entry.Engine, entry.tier())
+		}
 	}
 	return &ended
 }

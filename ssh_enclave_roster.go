@@ -53,13 +53,28 @@ func (self *Sidecar) sshEnclaveRoster(ctx context.Context, member Id) ([]RemoteH
 		rows = append(rows, row)
 		return nil
 	})
-	if errors.Is(err, ErrEnclaveSettingsUnavailable) || errors.Is(err, ErrEnclaveSettingsWriter) {
+	if errors.Is(err, ErrEnclaveSettingsWriter) {
 		return nil, ctx.Err()
+	}
+	if _, offline := EvsHolderOfflineOf(err); offline || errors.Is(err, ErrEnclaveSettingsUnavailable) {
+		// the walk reads the directory as it stands now, so evs answers a holder that is away as an error
+		return nil, errRemoteHarnessUnread
 	}
 	if err != nil {
 		return nil, err
 	}
 	return rows, nil
+}
+
+// What a failed read of an enclave's settings says of it: nothing yet where their holder did not answer, and otherwise that
+// the settings name no such enclave for this device.
+func sshEnclaveReadError(err error) error {
+	for _, final := range []error{ErrEnclaveNameMissing, ErrEnclaveNameAmbiguous, ErrEnclaveSettingsWriter, ErrEnclaveSettingsUnreadable} {
+		if errors.Is(err, final) {
+			return ErrRemoteHarnessUnavailable
+		}
+	}
+	return errRemoteHarnessUnread
 }
 
 // The newest settings record must still name the same running host.
@@ -79,10 +94,14 @@ func sshEnclaveFromSettings(file *EnclaveSettingsFile, target RemoteHarnessTarge
 		return nil, ErrEnclaveEvidenceInvalid
 	}
 	result, err := last.AttestationResult()
-	// Cathedral as offered gives no evidence, so its settings hold no attestation and no label
-	room := file.Provider == EnclaveProviderCathedral
-	if err != nil || room && (result != nil || file.Label != "") ||
-		!room && (result == nil || result.GetProvider() != file.Provider || result.GetLabel() != file.Label) {
+	if err != nil {
+		return nil, ErrEnclaveEvidenceInvalid
+	}
+	// Only a room at Cathedral as offered is recorded with no
+	// attestation, and then with no label either (QD-1632).
+	room := result == nil && file.Provider == EnclaveProviderCathedral
+	if result == nil && (!room || file.Label != "") ||
+		result != nil && (result.GetProvider() != file.Provider || result.GetLabel() != file.Label) {
 		return nil, ErrEnclaveEvidenceInvalid
 	}
 	instance := &sshEnclaveInstance{
@@ -120,11 +139,11 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 	if target.scopeLock == nil {
 		target.scopeLock = new(sync.Mutex)
 	}
-	if target.EnclaveId == (Id{}) || target.writer == (Id{}) || target.scope == nil || !target.currentScope() ||
+	if target.EnclaveId == (Id{}) || target.writer == (Id{}) || target.scope == nil || !target.standing() ||
 		dial == nil || !strings.HasPrefix(target.Name, "enclave:") || !sshLaunchAllowed(ctx, target.writer, session, origin, probe) {
 		return nil, ErrHarnessRpcRefused
 	}
-	local, err := self.sshAttachIdentity()
+	local, err := self.followedSshIdentity(ctx)
 	if err != nil || local.network != target.NetworkId || local.device != target.CallerId || local.device == target.writer {
 		return nil, ErrSshDeviceKeyRefused
 	}
@@ -137,11 +156,17 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 		return nil, ErrHarnessRpcRefused
 	}
 	id, err := store.ResolveName(ctx, target.Name[len("enclave:"):])
-	if err != nil || id != target.EnclaveId {
+	if err != nil {
+		return nil, sshEnclaveReadError(err)
+	}
+	if id != target.EnclaveId {
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	read, err := store.readAt(ctx, place, id)
-	if err != nil || read == nil {
+	if err != nil {
+		return nil, sshEnclaveReadError(err)
+	}
+	if read == nil {
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	verifier, err := self.EnclaveVerifier()
@@ -151,6 +176,12 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 	instance, err := sshEnclaveFromSettings(read.File, target, verifier.formats)
 	if err != nil {
 		return nil, err
+	}
+	// before the dial, whose handshake is timed. The challenge refuses without one.
+	if !EnclaveCloudKnown(instance.provider()) {
+		if gate, err := self.ComputePolicyGate(); err == nil {
+			gate.FetchCurrent(ctx)
+		}
 	}
 	if instance.room {
 		if err := self.sshRoomCurrent(ctx); err != nil {
@@ -169,20 +200,25 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 	if command != nil {
 		grant.login = command.user
 	}
-	if grant.verify() != nil || !target.currentScope() {
+	if err := grant.verifyFollowed(ctx); err != nil {
+		return nil, sshEnclaveRefusalOf(sshEnclaveRefusal(target.Name, err), ErrHarnessRpcRefused)
+	}
+	if !target.standing() {
 		return nil, ErrHarnessRpcRefused
 	}
 	// Carry the already verified admission only to the private
-	// connection, never to the caller or to a public socket.
+	// connection, never to the caller or to a public socket. It is
+	// checked at each read and write, for as long as this device runs.
+	life := target.scope.host.ctx
 	allowed := func() bool {
-		return target.currentScope() && grant.verify() == nil && (command == nil || command.allowed(ctx, target.writer, session, origin, probe))
+		return target.standing() && grant.verifyFollowed(life) == nil && (command == nil || command.allowed(ctx, target.writer, session, origin, probe))
 	}
 	private := context.WithValue(ctx, sshEnclaveWindowKey{}, &sshEnclaveWindow{core: self, network: target.NetworkId, device: target.writer, allowed: allowed})
 	conn, err := dial(private, target.NetworkId, target.writer)
 	if err != nil {
 		return nil, err
 	}
-	if conn == nil || !target.currentScope() || grant.verify() != nil {
+	if conn == nil || !target.standing() || grant.verifyFollowed(ctx) != nil {
 		if conn != nil {
 			conn.Close()
 		}

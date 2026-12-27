@@ -158,7 +158,7 @@ func TestCloudRevokeNativeAuthorityRequiresLiveFollower(t *testing.T) {
 			state: NewMonitorValue(SidecarConfigFollowerStanding), log: world.sidecar.log,
 		}
 		world.sidecar.configFollower.Store(follower)
-		if !world.sidecar.cloudRevokeConfigLive(client, state, networkId, follower, true) {
+		if !world.sidecar.cloudRevokeConfigLive(client, state, networkId, follower, nil) {
 			t.Fatalf("%s: fixture did not start with live authority", scenario)
 		}
 		switch scenario {
@@ -174,7 +174,7 @@ func TestCloudRevokeNativeAuthorityRequiresLiveFollower(t *testing.T) {
 				if client.ctx.Err() != nil || follower.state.Value() != SidecarConfigFollowerStanding {
 					t.Fatal("alarm did not run in the pre-close refusal window")
 				}
-				if world.sidecar.cloudRevokeConfigLive(client, state, networkId, follower, true) {
+				if world.sidecar.cloudRevokeConfigLive(client, state, networkId, follower, nil) {
 					t.Fatal("refused genesis retained cloud authority during its alarm")
 				}
 			}))
@@ -186,13 +186,20 @@ func TestCloudRevokeNativeAuthorityRequiresLiveFollower(t *testing.T) {
 		if client.State() != state || client.Fork() != nil {
 			t.Fatalf("%s: fixture lost the retained state that requires a separate liveness check", scenario)
 		}
-		if world.sidecar.cloudRevokeConfigLive(client, state, networkId, follower, true) {
+		if world.sidecar.cloudRevokeConfigLive(client, state, networkId, follower, nil) {
 			t.Fatalf("%s: cloud authority outlived its follower", scenario)
 		}
 	}
 }
 
 func newNativeCloudRevokeTestWorld(t *testing.T) (*revokeTestWorld, *ConfigClient, *bridge.AuthPin) {
+	t.Helper()
+	world, client, pin, _ := newNativeCloudRevokeTestLog(t)
+	return world, client, pin
+}
+
+// That world with the network whose log its client reads, for a test that moves the log on.
+func newNativeCloudRevokeTestLog(t *testing.T) (*revokeTestWorld, *ConfigClient, *bridge.AuthPin, *testConfigNet) {
 	t.Helper()
 	world := newCloudRevokeTestWorld(t)
 	net := newTestConfigNet(t)
@@ -208,7 +215,7 @@ func newNativeCloudRevokeTestWorld(t *testing.T) (*revokeTestWorld, *ConfigClien
 		NetworkId: net.networkId, SidecarId: net.owner.sidecarId, ClientId: NewId(), Generation: 1,
 	}, keys)
 	cloudRevokeTestEnroll(t, core, identity)
-	world.otherId = target.sidecarId
+	world.otherId, world.memberId = target.sidecarId, target.memberId
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	// Authority installation subscribes to entries on this client while the fixture keeps the verified log fixed.
@@ -220,7 +227,7 @@ func newNativeCloudRevokeTestWorld(t *testing.T) (*revokeTestWorld, *ConfigClien
 	}
 	client.configLog.Store(net.log)
 	t.Cleanup(core.InstallAuthority(client.Authority()))
-	return world, client, landed.Pin
+	return world, client, landed.Pin, net
 }
 
 // ConfigClient.Authority also supports direct installation, with no managed follower.

@@ -9,7 +9,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"net/http"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +27,8 @@ type testEnclaveLaunch struct {
 	net       *testEnclaveNet
 	vault     *testEnclaveDirectory
 	quote     EnclaveLaunchQuote
+	runErr    error
+	outcomes  bool
 	mailboxes int
 	// the quoted machine keeps a volume of its own
 	persistent bool
@@ -128,6 +134,9 @@ func (self *testEnclaveLaunch) Run(ctx context.Context, review EnclaveLaunchRevi
 	if self.done != nil || !bytes.Equal(self.request, canonical) || len(effectKey) != sha256.Size {
 		return nil, ErrSidecarEffectNotDone
 	}
+	if self.runErr != nil {
+		return nil, self.runErr
+	}
 	self.done = &review
 	return review.EnclaveId.Bytes(), nil
 }
@@ -152,7 +161,144 @@ func (self *testEnclaveLaunch) Authorize(ctx context.Context, action *SidecarAct
 	if err == nil {
 		action.Outcome = &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: ref}
 	}
+	if self.outcomes {
+		// as the real gate answers: a failed effect is an outcome, not an error of the gate's
+		action.Outcome = approvalOutcomeOfRun(ref, err, false)
+		return nil
+	}
 	return err
+}
+
+// A start the balance can't cover raises the plan sheet and says why, once for each refusal. A budget's refusal, money
+// held by open work and an unanswered broker raise nothing, and only the last leaves the start pending (TIER-1).
+func TestEnclaveLaunchBalanceRefusalNeedsCompute(t *testing.T) {
+	refused := func(code string, reason string) error {
+		return &ComputeServiceError{Route: enclaveCreateRoute, Status: enclaveRefusalStatuses[code], Code: code, Reason: reason}
+	}
+	for _, c := range []struct {
+		runErr  error
+		actions []string
+		pending bool
+	}{
+		{runErr: refused("insufficient_quota", InferQuotaReasonBalance), actions: []string{ComputeActionEnclave}},
+		{runErr: errors.Join(ErrSidecarEffectNotDone, refused("insufficient_quota", InferQuotaReasonBudget))},
+		{runErr: errors.Join(ErrSidecarEffectNotDone, refused("held", ""))},
+		{runErr: refused("unavailable", ""), pending: true},
+	} {
+		test := newTestEnclaveLaunch(t, true)
+		test.outcomes, test.runErr = true, c.runErr
+		var actions []string
+		test.launch.needed = func(action string) { actions = append(actions, action) }
+		spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Role: "agents", Shape: "cpu-2"}
+		review, err := test.launch.Plan(t.Context(), spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed)
+		if err == nil || errors.Is(err, ErrEnclaveLaunchPending) != c.pending || !c.pending && !errors.Is(err, ErrSidecarEffectNotDone) {
+			t.Errorf("%v: launch answered %v", c.runErr, err)
+		}
+		if !slices.Equal(actions, c.actions) || test.done != nil {
+			t.Errorf("%v: raised %v, started %v", c.runErr, actions, test.done)
+		}
+	}
+}
+
+// A start past one of §11.13's limits names it, and when a day's one ends, and leaves nothing pending. A limit this build
+// can't name, or a day's with no time, stays the broker's own refusal (IMP-5).
+func TestEnclaveLaunchLimitRefusal(t *testing.T) {
+	now := time.Date(2031, time.January, 31, 22, 30, 0, 0, time.UTC)
+	for _, c := range []struct {
+		body string
+		says string
+	}{
+		{body: `{"code":"rate_limited","reason":"enclaves"}`, says: "enclave limit reached, stop another enclave or an idle import first"},
+		{body: `{"code":"rate_limited","reason":"starts","retry_after_ms":5400000}`, says: "daily start limit reached, retry at 2031-02-01T00:00:00Z"},
+		{body: `{"code":"rate_limited","reason":"failed_starts","retry_after_ms":5400000}`, says: "daily limit of failed starts reached, retry at 2031-02-01T00:00:00Z"},
+		{body: `{"code":"rate_limited","reason":"starts"}`},
+		{body: `{"code":"rate_limited","reason":"another"}`},
+		{body: `{"code":"rate_limited"}`},
+	} {
+		refused := enclaveRefusal(enclaveCreateRoute, http.StatusTooManyRequests, []byte(c.body), DefaultInferSettings().ComputeServiceRefusalWordMaxByteCount)
+		if refused == nil {
+			t.Errorf("%s was not read", c.body)
+			continue
+		}
+		err := enclaveLimitRefused(refused, now)
+		var limit *EnclaveLimitError
+		if errors.As(err, &limit) != (c.says != "") || c.says != "" && err.Error() != c.says || !errors.Is(err, refused) {
+			t.Errorf("%s: %v, want %q", c.body, err, c.says)
+		}
+		test := newTestEnclaveLaunch(t, true)
+		test.outcomes, test.runErr = true, err
+		spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Role: "agents", Shape: "cpu-2"}
+		review, err := test.launch.Plan(t.Context(), spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed)
+		if err == nil || errors.Is(err, ErrEnclaveLaunchPending) != (c.says == "") || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: launch answered %v", c.body, err)
+		}
+	}
+	unavailable := error(&ComputeServiceError{Route: enclaveCreateRoute, Status: http.StatusServiceUnavailable, Code: "unavailable"})
+	if err := enclaveLimitRefused(unavailable, now); err != unavailable {
+		t.Errorf("another refusal reads as a limit: %v", err)
+	}
+}
+
+// A provider with no machine for the start leaves nothing pending, and the refusal says so with what to do next
+// (ATTACH-16, QD-1698).
+func TestEnclaveLaunchCapacityRefusal(t *testing.T) {
+	const says = "the provider has no machine open to a new enclave, so nothing started; try again later or choose another provider"
+	refused := enclaveRefusal(enclaveCreateRoute, http.StatusServiceUnavailable, []byte(`{"code":"capacity"}`), DefaultInferSettings().ComputeServiceRefusalWordMaxByteCount)
+	if refused == nil {
+		t.Fatal("the refusal was not read")
+	}
+	err := enclaveLimitRefused(refused, time.Date(2031, time.January, 31, 22, 30, 0, 0, time.UTC))
+	var capacity *EnclaveCapacityError
+	if !errors.As(err, &capacity) || err.Error() != says || !errors.Is(err, refused) {
+		t.Fatalf("the refusal reads as %v", err)
+	}
+	test := newTestEnclaveLaunch(t, true)
+	test.outcomes, test.runErr = true, err
+	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Role: "agents", Shape: "cpu-2"}
+	review, err := test.launch.Plan(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err == nil || errors.Is(err, ErrEnclaveLaunchPending) || !strings.Contains(err.Error(), says) {
+		t.Errorf("the launch answered %v", err)
+	}
+}
+
+// A launch and an import's Get both say what stopped a start that never happened, and are pending only where the effect
+// isn't known, with what kept it from being known (IMP-4).
+func TestEnclaveLaunchOutcome(t *testing.T) {
+	stopped := errors.Join(ErrSidecarEffectNotDone, ErrProgramImportChanged)
+	unproven := &EnclaveUnprovenStartError{Try: 1, TryMaxCount: 3, cause: ErrEnclaveEvidenceInvalid}
+	spent := &EnclaveUnprovenStartError{Try: 3, TryMaxCount: 3, cause: ErrEnclaveEvidenceInvalid}
+	for _, c := range []struct {
+		outcome *SidecarOutcome
+		want    error
+		says    string
+	}{
+		{outcome: &SidecarOutcome{State: ApprovalOutcomeDone}},
+		{outcome: &SidecarOutcome{State: ApprovalOutcomeNotDone, Err: stopped}, want: stopped, says: stopped.Error()},
+		{outcome: &SidecarOutcome{State: ApprovalOutcomeNotDone}, want: ErrEnclaveLaunchPending, says: ErrEnclaveLaunchPending.Error()},
+		{outcome: &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: ErrComputeServiceAnswer}, want: ErrEnclaveLaunchPending,
+			says: ErrEnclaveLaunchPending.Error() + ": " + ErrComputeServiceAnswer.Error()},
+		{outcome: &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: unproven}, want: ErrEnclaveEvidenceInvalid,
+			says: "the new machine did not prove that it runs this enclave, so it was destroyed and nothing is running (try 1 of 3); start the enclave again"},
+		{outcome: &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: spent}, want: ErrEnclaveEvidenceInvalid,
+			says: "the new machine did not prove that it runs this enclave, so it was destroyed and nothing is running (try 3 of 3); remove the enclave and create a new one"},
+		{want: ErrEnclaveLaunchPending, says: ErrEnclaveLaunchPending.Error()},
+	} {
+		err := enclaveLaunchOutcome(c.outcome)
+		if !errors.Is(err, c.want) || errors.Is(err, ErrComputeServiceAnswer) || err != nil && err.Error() != c.says {
+			t.Errorf("%+v: %v, want %q", c.outcome, err, c.says)
+		}
+	}
 }
 
 // A real test config and the existing in-memory member settings world.
@@ -169,7 +315,7 @@ func newTestEnclaveLaunch(t *testing.T, owner bool) *testEnclaveLaunch {
 	sign := func(purpose string, kind bridge.SignedType, body []byte) (*bridge.Signed, error) {
 		return &bridge.Signed{Body: body, SignerId: net.owner.sidecarId.Bytes(), Signature: net.owner.signingKey().Sign(purpose, kind, body), Type: uint32(kind)}, nil
 	}
-	head, err := configHeadWithAuthFeatures(testConfigHead(t, net.testConfigNet), sign, AuthFeatureEnclaves|AuthFeatureComputePolicy)
+	head, err := configHeadWithAuthFeatures(testConfigHead(t, net.testConfigNet), sign, AuthFeatureEnclaves|AuthFeatureComputePolicy|AuthFeatureEnclaveMail)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,8 +356,9 @@ func newTestEnclaveLaunch(t *testing.T, owner bool) *testEnclaveLaunch {
 		seal: func(ctx context.Context, clear *protocol.CanonicalAction, detail *protocol.CanonicalActionDetail5) (*StoredCanonicalAction, error) {
 			return NewSealedCanonicalAction5(clear, detail, testConfigSealKey(testActionDetailGeneration), net.log.State().NetworkId(), testActionDetailRandom())
 		},
-		// as once the network's mail may go to an enclave (TestTheNetworksMailGoesToNoEnclaveYet has the build as it is)
+		// a device that can look at the reader itself (TestADeviceThatCantLookRentsNoEnclaveForTheMail has another)
 		mailOpen: func() bool { return true },
+		mailOn:   func(context.Context) (bool, error) { return true, nil },
 	}
 	t.Cleanup(device.InstallGate(test))
 	t.Cleanup(device.RegisterEffectLookup(SidecarActionEnclaveCreate, test.Lookup))
@@ -336,6 +483,18 @@ func TestEnclaveLaunchStartRechecksStoppedIncarnation(t *testing.T) {
 	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); !errors.Is(err, ErrEnclaveLaunchChanged) || test.request != nil {
 		t.Fatal("raced start", err)
 	}
+	// a new review follows the room a cut off launch left at the broker, by its number, and nothing below the settings'
+	if raised, err := test.launch.Plan(t.Context(), spec); err != nil || raised.Incarnation != review.Incarnation+1 {
+		t.Fatal("a start after a room the settings never named", raised, err)
+	}
+	for _, stopped := range []uint64{0, ^uint64(0)} {
+		kept := test.quote.StoppedIncarnation
+		test.quote.StoppedIncarnation = stopped
+		if refused, err := test.launch.Plan(t.Context(), spec); !errors.Is(err, ErrEnclaveLaunchChanged) {
+			t.Fatal("a start after incarnation", stopped, refused, err)
+		}
+		test.quote.StoppedIncarnation = kept
+	}
 	test.quote.StoppedIncarnation--
 	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err != nil {
 		t.Fatal(err)
@@ -343,6 +502,53 @@ func TestEnclaveLaunchStartRechecksStoppedIncarnation(t *testing.T) {
 	stored, err := ParseStoredCanonicalAction(test.request)
 	if err != nil || stored.Action.GetEnclave().GetReserveMonth() != 2 || stored.Action.GetEnclave().GetReserveNanoUsd() != 0 {
 		t.Fatal("opt-out did not reach kind 19", err)
+	}
+}
+
+// A direct ends with the incarnation its approval named (§11.8): the start that follows is reviewed and signed at auto,
+// and the write that claims its incarnation takes the direct and its key out of the settings, so the new machine leaves
+// by URnetwork's network until its sponsor approves another direct. A row before it still holds the enclave.
+func TestEnclaveLaunchStartEndsADirect(t *testing.T) {
+	test := newTestEnclaveLaunch(t, false)
+	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
+	key := sha256.Sum256([]byte("the direct's approval"))
+	file.Provider, file.Label = EnclaveProviderCathedral, ""
+	file.Egress, file.EgressOffEffectKey = string(EnclaveEgressDirect), hex.EncodeToString(key[:])
+	data, err := MarshalEnclaveSettingsFile(file, DefaultEnclaveSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.vault.save(t, test.net.sponsorDevice.sidecarId, file.EnclaveId, file.Name)
+	test.vault.put(EnclaveSettingsPath(file.EnclaveId), test.net.sponsorDevice.sidecarId, data)
+	test.quote.StoppedIncarnation = file.Incarnations[0].Incarnation
+	spec := EnclaveLaunchSpec{Name: file.Name, StartId: file.EnclaveId}
+	review, err := test.launch.Plan(t.Context(), spec)
+	if err != nil || review.Egress != string(EnclaveEgressAuto) || review.Incarnation != test.quote.StoppedIncarnation+1 {
+		t.Fatalf("the start of a direct enclave: %+v, %v", review, err)
+	}
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := ParseStoredCanonicalAction(test.request)
+	if err != nil || stored.Action.GetEgressMode() != uint32(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO) {
+		t.Fatalf("the signed start: %v, %v", stored, err)
+	}
+
+	// what both provisioners write with the next incarnation's name
+	file.endDirect()
+	if _, err := MarshalEnclaveSettingsFile(file, DefaultEnclaveSettings()); err != nil {
+		t.Fatal(err)
+	}
+	if file.Egress != string(EnclaveEgressAuto) || file.EgressOffEffectKey != "" {
+		t.Fatalf("the settings of the next incarnation: %s, %q", file.Egress, file.EgressOffEffectKey)
+	}
+	next := NewId()
+	if state := enclaveEgressStateIn(nil, file.EnclaveId, next, file); state.Mode != EnclaveEgressAuto {
+		t.Errorf("the next incarnation leaves by %s", state.Mode)
+	}
+	none := []*BridgeLedgerEgress{{Subject: EnclaveIdTagAtom(file.EnclaveId), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE}}
+	if state := enclaveEgressStateIn(none, file.EnclaveId, next, file); state.Mode != EnclaveEgressNone {
+		t.Errorf("the next incarnation leaves by %s under its sponsor's none", state.Mode)
 	}
 }
 
@@ -475,5 +681,60 @@ func TestEnclaveLaunchNoPolicyProof(t *testing.T) {
 	f.launch.state = func() (*ConfigState, error) { return net.log.State(), nil }
 	if f.launch.Launch(t.Context(), spec, *plan, SidecarActConfirmed) == nil || f.request != nil || f.done != nil {
 		t.Fatal("stale grant reached spend")
+	}
+}
+
+// A policy an Owner saved replaces the rules a network starts with, so nobody creates an enclave until it names
+// compute:enclave, and the refusal says that it is the policy's.
+func TestEnclaveLaunchSavedPolicy(t *testing.T) {
+	for policy, allowed := range map[string]bool{
+		`{"grants": [{"src": ["autogroup:member"], "dst": ["mail:*"], "allow": ["listen"]}]}`:          false,
+		`{"grants": [{"src": ["autogroup:member"], "dst": ["compute:enclave"], "allow": ["create"]}]}`: true,
+		// a rule that names shapes creates those alone, and hides no other rule that names this one
+		`{"grants": [{"src": ["autogroup:member"], "dst": ["compute:enclave"], "allow": ["create"], "shapes": ["cpu-2"]}]}`: false,
+		`{"grants": [
+			{"src": ["autogroup:member"], "dst": ["compute:enclave"], "allow": ["create"], "shapes": ["cpu-2"]},
+			{"src": ["autogroup:member"], "dst": ["compute:enclave"], "allow": ["create"], "shapes": ["cpu-1"]}
+		]}`: true,
+	} {
+		net := newTestEnclaveLaunch(t, true).net
+		head, err := testConfigHead(t, net.testConfigNet).WithFile(ConfigHeadPolicyPath, []byte(policy))
+		if err != nil {
+			t.Fatal(err)
+		}
+		document, err := ParseAclPolicy([]byte(policy))
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys, err := AclPolicyRuleKeys(document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules := &protocol.ConfigRuleTable{}
+		// the last rule has the last id, so the evaluation meets the ones before it first
+		for i, key := range keys {
+			ruleId := NewId()
+			ruleId[0] = byte(i)
+			rules.Rules = append(rules.Rules, &protocol.ConfigRuleId{CanonicalSha256: key.CanonicalSha256[:], RuleId: ruleId.Bytes()})
+		}
+		if head, err = head.WithFile(ConfigHeadRulesPath, testConfigMarshal(t, rules)); err != nil {
+			t.Fatal(err)
+		}
+		sign := func(purpose string, kind bridge.SignedType, body []byte) (*bridge.Signed, error) {
+			return &bridge.Signed{Body: body, SignerId: net.owner.sidecarId.Bytes(), Signature: net.owner.signingKey().Sign(purpose, kind, body), Type: uint32(kind)}, nil
+		}
+		if head, err = configHeadWithAuthFeatures(head, sign, AuthFeatureEnclaves|AuthFeatureComputePolicy); err != nil {
+			t.Fatal(err)
+		}
+		settings, _, err := head.ServiceSettings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		net.source.settings[[sha256.Size]byte(testConfigHeadSha256(net.log.State().Base().GetConfigVersion()+1))] = settings
+		net.writerFold(net.owner, head, net.n)
+		rule, err := net.log.State().CathedralLaunchRule(net.owner.sidecarId, "cpu-1", false, time.UnixMilli(net.timeMs))
+		if allowed && (err != nil || rule == (Id{})) || !allowed && !errors.Is(err, ErrSidecarActionPolicy) {
+			t.Errorf("under %s: rule %v, %v", policy, rule, err)
+		}
 	}
 }

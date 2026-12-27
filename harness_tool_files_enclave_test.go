@@ -72,6 +72,32 @@ func (self *testHarnessEnclaveFiles) write(name string, data, expected []byte, c
 	return self.root.Stat(name)
 }
 
+// Take one file away inside the same root.
+func (self *testHarnessEnclaveFiles) remove(name string) error {
+	self.before()
+	return self.root.Remove(name)
+}
+
+// The same root for another holder.
+func (self *testHarnessEnclaveFiles) again() (harnessContainerFiles, error) {
+	root, err := self.root.OpenRoot(".")
+	if err != nil {
+		return nil, err
+	}
+	return &testHarnessEnclaveFiles{root: root, owner: self.owner, before: self.before, live: self.live}, nil
+}
+
+// The fixture's own root stands for the repository, and a copy is a folder in it.
+func (self *testHarnessEnclaveFiles) follow(folder string) {
+	if folder == harnessAttemptSource {
+		return
+	}
+	if root, err := self.root.OpenRoot(strings.TrimPrefix(folder, "/")); err == nil {
+		self.root.Close()
+		self.root = root
+	}
+}
+
 // Every tool taints before its first file operation and returns an
 // untrusted result, including find over the mutation-side snapshot.
 func TestHarnessEnclaveFileToolsResolveInsideRoot(t *testing.T) {

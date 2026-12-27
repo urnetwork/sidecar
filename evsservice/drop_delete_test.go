@@ -197,6 +197,35 @@ func TestDropDeleteDeletesRipeIdsAndLeavesYoungOnes(t *testing.T) {
 	}
 }
 
+// §11.13's delete row: a segment's 404 beside a page in the repo's spidx/ is packed, since a pack may still hold its
+// bytes, which reads withhold until a compaction. A slot is never packed, and another repo's page says nothing here.
+func TestDropDeleteTakesAMissingSegmentBesideASpidxPageAsPacked(t *testing.T) {
+	for _, paged := range []struct {
+		name string
+		page func(world *dropWorld) string
+		want DropOutcome
+	}{
+		{name: "a page of the repo", page: func(world *dropWorld) string { return SpidxKey(world.repoId, 0) }, want: DropOutcomePacked},
+		{name: "a page of another repo", page: func(world *dropWorld) string { return SpidxKey(testId("another-repo"), 0) }, want: DropOutcomeAbsent},
+	} {
+		fixture := newDropDeleteFixture(t)
+		world := fixture.world
+		if _, err := world.cluster.PutIfNoneMatch(world.paidCtx, paged.page(world), []byte("offsets"), nil); err != nil {
+			t.Fatal(err)
+		}
+		segment, slot := DropSegmentId(dropTestId("gone")), DropSlotId(testId("gone-slot"))
+		fixture.horizon = world.clock.Now()
+		fixture.run(segment, slot)
+		answers := fixture.answers()
+		if answers[segment] != paged.want || answers[slot] != DropOutcomeAbsent {
+			t.Fatalf("%s: the segment answered %d, want %d; the slot %d", paged.name, answers[segment], paged.want, answers[slot])
+		}
+		if delta := world.host.Quota.StoredDelta(connect.Id(testId("network-a"))); fixture.segment.deletes() != 0 || delta != 0 {
+			t.Fatalf("%s: %d DELETEs, a stored delta of %d", paged.name, fixture.segment.deletes(), delta)
+		}
+	}
+}
+
 // F9: a segment stored again between its HEAD and its DELETE is another object: the DELETE naming the HEAD's
 // LastModified answers 412, the id is replaced, never retried, and the new object stays.
 func TestDropDeleteNeverRetriesAReplacedSegment(t *testing.T) {

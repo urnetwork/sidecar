@@ -61,7 +61,7 @@ func (self *evsQueueTestWriter) takePushes() {
 }
 
 // Refuses the next push alone, for good.
-func (self *evsQueueTestWriter) refuseNext(code protocol.EvsRefusalCode) {
+func (self *evsQueueTestWriter) refuseNextWith(code protocol.EvsRefusalCode) {
 	status, _ := EvsRefusalStatus(code)
 	self.server.stateLock.Lock()
 	defer self.server.stateLock.Unlock()
@@ -347,6 +347,8 @@ func TestEvsQueueKeepsADepositTheStoreRefuses(t *testing.T) {
 				if err := writer.test.client.DeliverQueue(t.Context()); err == nil {
 					t.Fatal("delivered to a store that can't answer")
 				}
+				// while evs may still take the statement by its time, no refusal of a replay counts
+				writer.test.clock.advance(2*evsQueueStatementPostBound + time.Minute)
 			}
 			gate.refuse(&scope, true)
 			for range writer.test.client.settings.QueueFailureCount {
@@ -483,6 +485,55 @@ func TestEvsQueueTellsAtOnceOfADeletedRepository(t *testing.T) {
 	}
 }
 
+// The settings are behind and show a repository deleted that is back at the holder. They alone refuse only a change that then
+// stays for the person: a mailbox's marks, which nothing would keep, are asked of the holder and land.
+func TestEvsQueueAsksTheHolderWhereARefusalWouldLoseAChange(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.world.autoRefs = true
+	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
+	path := MailFlagPath(MailYearMonthOf(uint64(writer.test.client.clock.Now().UnixMilli())), 0)
+	writer.commit(t, path, []byte("marks"))
+	writer.holder.goAway()
+	queueId := writer.queue(t, path, []byte("later marks"), 1, nil)
+	writer.holder.comeBack()
+	repo := writer.world.config.repo
+	behind := proto.Clone(repo).(*protocol.AclRepo)
+	behind.Deletion = &protocol.AclRepoDeletionRow{DeletionId: NewId().Bytes(), DeletedAt: 7}
+	writer.world.config.repo = behind
+
+	queue := writer.test.client.writeQueue()
+	for _, test := range []struct {
+		name    string
+		kind    protocol.RepoKind
+		record  *evsQueueRecord
+		refused bool
+	}{
+		{name: "a person's file", kind: protocol.RepoKind_REPO_KIND_GENERAL, refused: true,
+			record: &evsQueueRecord{Kind: EvsQueueKindFile, Writes: []*evsQueueWrite{{Path: "a.txt"}}}},
+		{name: "a mailbox's file", kind: protocol.RepoKind_REPO_KIND_MAILBOX,
+			record: &evsQueueRecord{Kind: EvsQueueKindFile, Writes: []*evsQueueWrite{{Path: path}}}},
+		{name: "a message to send", kind: protocol.RepoKind_REPO_KIND_MAILBOX, refused: true,
+			record: &evsQueueRecord{Kind: EvsQueueKindFile, Outbox: true}},
+		{name: "a deposit", kind: protocol.RepoKind_REPO_KIND_MAILBOX, refused: true, record: &evsQueueRecord{Kind: EvsQueueKindDeposit}},
+		{name: "a device's own deposit", kind: protocol.RepoKind_REPO_KIND_RECORD, record: &evsQueueRecord{Kind: EvsQueueKindDeposit}},
+	} {
+		behind.Kind = test.kind
+		test.record.QueueId, test.record.RepoId, test.record.State = NewId(), writer.world.repoId, EvsQueueWaiting
+		if refused := queue.refusedAsDeleted(test.record); refused != test.refused || test.record.State != EvsQueueWaiting {
+			t.Errorf("%s: refused %t by the settings alone, in state %s", test.name, refused, test.record.State)
+		}
+	}
+	behind.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
+
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommitted(t, queueId)
+	writer.kept(t, 0)
+	writer.world.config.repo = repo
+	writer.requireRead(t, path, []byte("later marks"))
+}
+
 // A message whose copy the store refuses stays as a message that reads as it was written, without what the outbox puts before
 // it. Sent again it reaches the holder as the entry its sender signed, once. Where this device may no longer read the mailbox
 // without the store's record of it, nothing is read out here, and deleting it stays.
@@ -491,7 +542,7 @@ func TestEvsQueueKeepsARefusedMessage(t *testing.T) {
 	writer := world.writer
 	result, queueId, signed := world.queue()
 	writer.holder.comeBack()
-	writer.refuseNext(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	writer.refuseNextWith(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -550,7 +601,7 @@ func TestEvsQueueKeepsWhatTheStoreRefuses(t *testing.T) {
 			refusedId := writer.queue(t, "out/a.txt", content, 1, func(args *EvsWriteArgs) { args.EffectKey = "a use" })
 			nextId := writer.queue(t, "out/b.txt", []byte("b"), 2, nil)
 			writer.holder.comeBack()
-			writer.refuseNext(code)
+			writer.refuseNextWith(code)
 			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -589,7 +640,7 @@ func TestEvsQueueKeepsWhatTheStoreRefuses(t *testing.T) {
 			writer.kept(t, 0)
 			writer.restart(t)
 			writer.holder.comeBack()
-			writer.refuseNext(code)
+			writer.refuseNextWith(code)
 			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -623,7 +674,7 @@ func TestEvsQueueSendsNothingAgainOverANewerVersion(t *testing.T) {
 	writer.holder.goAway()
 	refusedId := writer.queue(t, "out/a.txt", []byte("older"), 1, nil)
 	writer.holder.comeBack()
-	writer.refuseNext(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	writer.refuseNextWith(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 	if err := client.DeliverQueue(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -670,7 +721,7 @@ func TestEvsQueueSendsAgainAtTheStoreItReachesNow(t *testing.T) {
 	writer.holder.goAway()
 	refusedId := writer.queue(t, "out/a.txt", []byte("two"), 1, nil)
 	writer.holder.comeBack()
-	writer.refuseNext(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	writer.refuseNextWith(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 	if err := client.DeliverQueue(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -831,7 +882,7 @@ func TestEvsQueueRefusesAWriteItHasNoRoomFor(t *testing.T) {
 	client = writer.test.client
 	client.settings.QueueByteCount = 8000
 	writer.holder.comeBack()
-	writer.refuseNext(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	writer.refuseNextWith(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 	if err := client.DeliverQueue(t.Context()); err != nil {
 		t.Fatal(err)
 	}

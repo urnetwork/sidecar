@@ -7,9 +7,14 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // How many statements the fake api took on POST /network/config/delta.
@@ -75,5 +80,63 @@ func TestPostPendingPassesOverAStatementAnotherPostHandled(t *testing.T) {
 	}
 	if count := world.api.deltaPostCount(); count != 3 {
 		t.Fatalf("a statement another post landed was posted again: %d posts", count)
+	}
+}
+
+// §5.6's sign row: a statement whose post's answer is lost goes again by itself, the same bytes, every
+// PendingStatementRetryInterval until api answers it, and the loop then ends. A refused statement starts none.
+func TestPendingStatementGoesAgainUntilApiAnswers(t *testing.T) {
+	sidecar, _, deltaApi := newActTestSidecar(t)
+	clock := newRemoveTestClock(sidecar.clock.(*identityTestClock))
+	sidecar.clock = clock
+	sidecar.settings.PendingStatementRetryInterval = removeTestRetryInterval
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	sidecar.ctx, sidecar.cancel = ctx, cancel
+	retrying := func() <-chan struct{} {
+		sidecar.pendingStatementRetry.stateLock.Lock()
+		defer sidecar.pendingStatementRetry.stateLock.Unlock()
+		return sidecar.pendingStatementRetry.running
+	}
+	run := func(answers ...string) error {
+		act, err := sidecar.newAct(SidecarActConfirmed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := act.Add(bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{RepoId: NewId().Bytes()}); err != nil {
+			t.Fatal(err)
+		}
+		deltaApi.answers = answers
+		_, err = act.Run(ctx, nil)
+		return err
+	}
+
+	if err := run("refused"); !errors.Is(err, ErrSidecarActRefused) || retrying() != nil {
+		t.Fatalf("a refused statement: %v, or it goes again", err)
+	}
+	if err := run("lost", "lost", "ok"); !errors.Is(err, ErrSidecarActPending) {
+		t.Fatalf("a lost answer: %v", err)
+	}
+	ended := retrying()
+	if ended == nil {
+		t.Fatal("the statement does not go again")
+	}
+	clock.awaitArmed(t, "after the lost answer")
+	clock.fireArmed(t, "the first retry")
+	clock.awaitArmed(t, "after another lost answer")
+	if pendings, err := sidecar.pendingStatements(); err != nil || len(pendings) != 1 {
+		t.Fatalf("%d pending before api answers: %v", len(pendings), err)
+	}
+	clock.fireArmed(t, "the second retry")
+	select {
+	case <-ended:
+	case <-time.After(removeTestAwaitTimeout):
+		t.Fatal("the loop did not end with nothing pending")
+	}
+	if pendings, err := sidecar.pendingStatements(); err != nil || len(pendings) != 0 {
+		t.Fatalf("%d pending once api answered: %v", len(pendings), err)
+	}
+	if posts := deltaApi.postsSoFar(); len(posts) != 4 || !bytes.Equal(posts[1], posts[2]) || !bytes.Equal(posts[2], posts[3]) {
+		t.Fatalf("%d posts, or a retry of other bytes", len(posts))
 	}
 }

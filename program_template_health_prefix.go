@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"bytes"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -60,25 +61,98 @@ func (self templateHealthPosition) before(next templateHealthPosition) bool {
 // stream and header checks. Retain the actual request and decision bytes.
 type templateHealthPrefix struct {
 	schedule programScheduleCatalog
+	// Every request the observation saw under the approval's id, and the one it rests on: the first, until
+	// verifiedObservation settles it.
+	requests []*RecordReadEntry
 	request  *RecordReadEntry
+	// Every decision and cancel of the request that the observation saw, whoever filed it, and the decision it rests on:
+	// the first, until approved settles it.
+	answers  []*RecordReadEntry
 	decision *RecordReadEntry
+}
+
+// The versions of this schedule that others signed after the observation. A
+// version names the one it replaces, so one that follows a version the runner
+// signed later is later too: the update, pause or end of a schedule whose run
+// was over. Nothing orders a version that replaces an earlier one.
+func (self *templateHealthOrigin) following(log *recordReadLog, at templateHealthPosition) map[Id]bool {
+	later, replaces, seen := map[Id]bool{}, map[Id]Id{}, map[Id]bool{}
+	for _, entry := range log.ordered {
+		if entry.Kind() != RecordKindProgramSchedule {
+			continue
+		}
+		position, part := templateHealthPositionOf(entry, log.logId)
+		body := &protocol.ProgramScheduleBody{}
+		if part == nil || proto.Unmarshal(entry.Body, body) != nil || !bytes.Equal(body.GetScheduleId(), self.ScheduleId[:]) {
+			continue
+		}
+		// two versions of one id say nothing about the version that names it
+		if seen[entry.EntryId] {
+			delete(later, entry.EntryId)
+			delete(replaces, entry.EntryId)
+			continue
+		}
+		seen[entry.EntryId] = true
+		if at.before(position) {
+			later[entry.EntryId] = true
+		} else if !self.contains(position) {
+			replaces[entry.EntryId] = recordIdOf(body.GetReplaces())
+		}
+	}
+	for found := true; found; {
+		found = false
+		for id, replaced := range replaces {
+			if later[replaced] {
+				later[id], found = true, true
+				delete(replaces, id)
+			}
+		}
+	}
+	return later
+}
+
+// Whether the entry stands and its body reads as its kind's.
+func templateHealthReads(entry *RecordReadEntry) bool {
+	return entry.State == RecordEntryLive && !entry.BodyInvalid && !entry.BodyGeneric && len(entry.Body) != 0
+}
+
+// Whether an entry that reads is about another schedule or another approval, whatever stream holds it: the request of a
+// sidecar that deposits stands in the stream of the device that took it in. One that doesn't read may be about any.
+func (self *templateHealthOrigin) others(entry *RecordReadEntry) bool {
+	if !templateHealthReads(entry) {
+		return false
+	}
+	switch entry.Kind() {
+	case RecordKindProgramSchedule:
+		body := &protocol.ProgramScheduleBody{}
+		return proto.Unmarshal(entry.Body, body) == nil && !bytes.Equal(body.GetScheduleId(), self.ScheduleId[:])
+	case RecordKindApproval:
+		request := &protocol.ApprovalRequest{}
+		return proto.Unmarshal(entry.Body, request) == nil && !bytes.Equal(request.GetApprovalId(), self.ApprovalId[:])
+	}
+	id, ok := recordAnswerApprovalId(entry)
+	return ok && id != self.ApprovalId
 }
 
 // Reconstruct only this schedule at the observed position. An unreadable
 // earlier cancellation, decision or schedule cannot be treated as absent.
-func (self *templateHealthOrigin) prefix(log *recordReadLog, at templateHealthPosition) (*templateHealthPrefix, error) {
-	if !self.valid() || log == nil || !log.complete || !programDefinitionChainsComplete(log) {
+func (self *templateHealthOrigin) prefix(log *recordReadLog, pins *recordPins, at templateHealthPosition) (*templateHealthPrefix, error) {
+	if !self.valid() || log == nil || !log.complete || !programDefinitionChainsComplete(log, pins) {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
 	prefix := &templateHealthPrefix{schedule: programScheduleCatalog{complete: true}}
+	var following map[Id]bool
 	for _, entry := range log.ordered {
 		switch entry.Kind() {
 		case RecordKindProgramSchedule, RecordKindApproval, RecordKindApprovalCancel, RecordKindApprovalDecision:
 		default:
 			continue
 		}
+		if self.others(entry) {
+			continue
+		}
 		position, part := templateHealthPositionOf(entry, log.logId)
-		if part == nil {
+		if part == nil && (entry.Kind() == RecordKindProgramSchedule || !templateHealthReads(entry)) {
 			return nil, ErrProgramStandingHistoryUnproved
 		}
 		if at.before(position) {
@@ -91,40 +165,44 @@ func (self *templateHealthOrigin) prefix(log *recordReadLog, at templateHealthPo
 			if proto.Unmarshal(entry.Body, body) != nil || protoMessageHoldsUnknown(body.ProtoReflect()) {
 				return nil, ErrProgramStandingHistoryUnproved
 			}
-			if !bytes.Equal(body.GetScheduleId(), self.ScheduleId[:]) {
-				continue
-			}
 			if !included {
-				return nil, ErrProgramStandingHistoryUnproved
+				if following == nil {
+					following = self.following(log, at)
+				}
+				if !following[entry.EntryId] {
+					return nil, ErrProgramStandingHistoryUnproved
+				}
+				continue
 			}
 			prefix.schedule.versions = append(prefix.schedule.versions, &programScheduleVersion{
 				writer: position.writer, enclaveWriter: entry.Header.programRunner, body: body,
 				entryId: entry.EntryId, leaf: entry.Leaf, actionId: entry.Header.Header.GetActionId(), writtenMillis: entry.Header.Header.GetTimeMillis(),
 			})
 		case RecordKindApproval:
-			request := &protocol.ApprovalRequest{}
-			if proto.Unmarshal(entry.Body, request) != nil {
+			if proto.Unmarshal(entry.Body, &protocol.ApprovalRequest{}) != nil {
 				return nil, ErrProgramStandingHistoryUnproved
 			}
-			if !bytes.Equal(request.GetApprovalId(), self.ApprovalId[:]) {
+			if !included {
+				// another's under the same id, deposited or filed later: the member's approval binds the bytes it answered
 				continue
 			}
-			if !included || prefix.request != nil {
-				return nil, ErrProgramStandingHistoryUnproved
+			prefix.requests = append(prefix.requests, entry)
+			if prefix.request == nil {
+				prefix.request = entry
 			}
-			prefix.request = entry
 		case RecordKindApprovalCancel, RecordKindApprovalDecision:
-			id, ok := recordAnswerApprovalId(entry)
-			if !ok {
+			if _, ok := recordAnswerApprovalId(entry); !ok {
 				return nil, ErrProgramStandingHistoryUnproved
 			}
-			if id != self.ApprovalId {
+			if part != nil && !included {
+				// the runner signed what it had read, so this came after: it ends the runs that follow, not what this one saw
 				continue
 			}
-			if !included || prefix.decision != nil || entry.Kind() == RecordKindApprovalCancel {
-				return nil, ErrProgramStandingHistoryUnproved
+			// one that a sidecar deposited has no place of its own here: it can take the approval away, and never give it
+			prefix.answers = append(prefix.answers, entry)
+			if included && prefix.decision == nil && entry.Kind() == RecordKindApprovalDecision {
+				prefix.decision = entry
 			}
-			prefix.decision = entry
 		}
 	}
 	return prefix, nil
@@ -176,6 +254,41 @@ func (self *templateHealthOrigin) running(catalog *programScheduleCatalog, runne
 		return nil, nil, ErrProgramStandingHistoryUnproved
 	}
 	return head, active, nil
+}
+
+// Whether a member's approval carries the observation, by the state at its pin. covers judges one approval. A member who
+// may cancel the request, or who denied it before that approval, takes it away (recordAnswerCloses). What another sidecar
+// filed in the vault in their name takes nothing, and neither does their second device's answer beside the first's.
+func (self *templateHealthPrefix) approved(auth RecordAuthView, covers func(decision *RecordReadEntry) bool) bool {
+	if self.request == nil {
+		return false
+	}
+	request, err := ParseStoredApprovalRequest(self.request.Body)
+	if err != nil {
+		return false
+	}
+	for _, answer := range self.answers {
+		if answer.Kind() == RecordKindApprovalCancel && recordAnswerCloses(auth, request, answer) {
+			return false
+		}
+	}
+	for _, answer := range self.answers {
+		if answer.Kind() != RecordKindApprovalDecision {
+			continue
+		}
+		decision, err := ParseStoredApprovalDecision(answer.Body)
+		switch {
+		case err != nil:
+		case protocol.ApprovalVerdict(decision.Decision.GetDecision()) == protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE:
+			self.decision = answer
+			if covers(answer) {
+				return true
+			}
+		case recordAnswerCloses(auth, request, answer):
+			return false
+		}
+	}
+	return false
 }
 
 // Verify the signed kind 29 at the authenticated observation pin. An
@@ -263,7 +376,7 @@ func (self programHistory) coveredTemplate(previous *programHistoryEntry, approv
 // Tie each authority to the observed writer and the exact historical
 // parent. Neither the latest active schedule nor today's wall clock is
 // used when replaying an older signed observation.
-func (self programHistory) verifiedObservation(log *recordReadLog, auth RecordAuthView, records map[Id]*RecordReadEntry, entry, previous *programHistoryEntry) bool {
+func (self programHistory) verifiedObservation(log *recordReadLog, pins *recordPins, auth RecordAuthView, records map[Id]*RecordReadEntry, entry, previous *programHistoryEntry) bool {
 	if auth == nil || entry.pending || entry.version == nil || entry.version.health == nil {
 		return false
 	}
@@ -289,7 +402,7 @@ func (self programHistory) verifiedObservation(log *recordReadLog, auth RecordAu
 		}
 		member = owner
 	}
-	writers, err := templateHealthWriters(log, state)
+	writers, err := templateHealthWriters(log, pins, state)
 	if err != nil || !proof.provesHeads(log, writers, records[entry.ref.EntryId]) {
 		return false
 	}
@@ -297,7 +410,7 @@ func (self programHistory) verifiedObservation(log *recordReadLog, auth RecordAu
 	if !proof.contains(before) {
 		return false
 	}
-	prefix, err := proof.prefix(log, at)
+	prefix, err := proof.prefix(log, pins, at)
 	if err != nil {
 		return false
 	}
@@ -305,19 +418,27 @@ func (self programHistory) verifiedObservation(log *recordReadLog, auth RecordAu
 	if err != nil {
 		return false
 	}
-	request, _ := templateHealthPositionOf(prefix.request, vault)
-	decision, _ := templateHealthPositionOf(prefix.decision, vault)
 	activation, _ := templateHealthPositionOf(records[active.entryId], vault)
 	claim, _ := templateHealthPositionOf(records[proof.ClaimId], vault)
 	// Exact committed references, never version numbers, link an activation
 	// to a different writer's decision or a claim to its activation.
-	if !proof.contains(request) || !proof.contains(decision) || !proof.contains(activation) || !proof.contains(claim) ||
-		request.writer == activation.writer && !request.before(activation) ||
-		decision.writer == activation.writer && !decision.before(activation) ||
+	if !proof.contains(activation) || !proof.contains(claim) ||
 		activation.writer == claim.writer && !activation.before(claim) || !claim.before(at) ||
 		claim.writer != entry.writer || claim.sequence >= at.sequence {
 		return false
 	}
-	approval, err := prefix.approval(state, member, time.UnixMilli(part.TimeMillis), active, head)
-	return err == nil && self.coveredTemplate(previous, approval)
+	stands := func(entry *RecordReadEntry) bool {
+		position, _ := templateHealthPositionOf(entry, vault)
+		return proof.contains(position) && (position.writer != activation.writer || position.before(activation))
+	}
+	return slices.ContainsFunc(prefix.requests, func(request *RecordReadEntry) bool {
+		prefix.request = request
+		return stands(request) && prefix.approved(state, func(decision *RecordReadEntry) bool {
+			if !stands(decision) {
+				return false
+			}
+			approval, err := prefix.approval(state, member, time.UnixMilli(part.TimeMillis), active, head)
+			return err == nil && self.coveredTemplate(previous, approval)
+		})
+	})
 }

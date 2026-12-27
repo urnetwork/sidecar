@@ -242,7 +242,8 @@ func TestUrDisclosuresListsLocal(t *testing.T) {
 		"inference:engy  version 1  none: not in a TEE  asks before the first call  not acknowledged\n",
 		"inference:chutes  version 3  AP: in a TEE, chutes trusted  asks nothing\n",
 		"harness:claude  version 1  none: not in a TEE  asks before the first run there  not acknowledged\n",
-		"search:parallel  version 1  asks before the first search  not acknowledged\n    Parallel reads this search and may train on it; URnetwork does not see it\n",
+		"search:brave  version 1  asks before the first search  not acknowledged\n    Brave reads this search; URnetwork doesn't see it\n",
+		"search:parallel  version 1  asks before the first search  not acknowledged\n    Parallel and Vercel read this search, and Parallel may train on it; URnetwork doesn't see it\n",
 		"support:urnetwork  version 1  asks before the first message you or your agents send to support  not acknowledged\n",
 	} {
 		if !strings.Contains(stdout.String(), want) {
@@ -677,5 +678,18 @@ func TestUrStatusNamesNetworkDisclosures(t *testing.T) {
 	}
 	if got := urStatusDisclosureLines(networkId, list); len(got) != 0 {
 		t.Errorf("a member's device: %v", got)
+	}
+}
+
+// ur disclosures opens with the staging banner where the daemon says one is due, and shows none otherwise.
+func TestUrDisclosuresShowsTheStagingBanner(t *testing.T) {
+	list := &sidecar.ComputeDisclosureList{Disclosures: []*sidecar.ComputeDisclosureView{{Id: "inference:chutes", Version: 1, Summary: "A summary."}}}
+	released := urDisclosureListLines(list)
+	if slices.Contains(released, urDisclosureStagingText) {
+		t.Fatalf("a released build shows the staging banner: %q", released)
+	}
+	list.Staging = true
+	if staged := urDisclosureListLines(list); !slices.Equal(staged, append([]string{urDisclosureStagingText}, released...)) {
+		t.Fatalf("a staging build shows %q, wanted the banner above %q", staged, released)
 	}
 }

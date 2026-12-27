@@ -14,9 +14,12 @@ import (
 	"errors"
 	"io"
 	"net"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -110,8 +113,11 @@ type testSocketBackend struct {
 	settingsValue *SidecarSocketSettings
 	ring          *SocketKeyRing
 	labelValue    string
-	sidecar       *Id
-	store         SidecarStore
+	// the sockets hold no label until something reads it, as a new device's do
+	labelUnread  atomic.Bool
+	sidecar      *Id
+	store        SidecarStore
+	offlineValue atomic.Bool
 
 	stateLock sync.Mutex
 	pages     map[string]*SocketListResult
@@ -263,7 +269,24 @@ func (self *testSocketBackend) keyRing() *SocketKeyRing {
 }
 
 func (self *testSocketBackend) label() string {
+	if self.labelUnread.Load() {
+		return ""
+	}
 	return self.labelValue
+}
+
+// Whether the network is out of reach now.
+func (self *testSocketBackend) offline() bool {
+	return self.offlineValue.Load()
+}
+
+// The network's label, unavailable while none is set.
+func (self *testSocketBackend) readLabel(ctx context.Context) (string, error) {
+	if self.labelValue == "" {
+		return "", &SocketCodeError{Err: ErrSocketUnavailable}
+	}
+	self.labelUnread.Store(false)
+	return self.labelValue, nil
 }
 
 func (self *testSocketBackend) sidecarId() *Id {
@@ -431,9 +454,17 @@ func TestSocketListenForwardsToTarget(t *testing.T) {
 
 	local := &DaemonSocketLocalReply{}
 	fixture.call(t, DaemonMethodSocketLocal, nil, local)
-	if len(local.Sockets) != 1 || local.Sockets[0].Name != "db/primary" || local.Sockets[0].NetworkId != testRegistrarNetworkId {
+	if len(local.Sockets) != 1 || local.Sockets[0].Name != "db/primary" || local.Sockets[0].NetworkId != testRegistrarNetworkId || local.Sockets[0].Offline {
 		t.Errorf("local %+v", local.Sockets)
 	}
+	// nobody reaches a registered listen while the daemon has no connection to the platform
+	fixture.backend.offlineValue.Store(true)
+	local = &DaemonSocketLocalReply{}
+	fixture.call(t, DaemonMethodSocketLocal, nil, local)
+	if len(local.Sockets) != 1 || !local.Sockets[0].Offline {
+		t.Errorf("local while offline %+v", local.Sockets)
+	}
+	fixture.backend.offlineValue.Store(false)
 	second := &DaemonSocketListenReply{}
 	err = fixture.control.Call(context.Background(), DaemonMethodSocketListen, &DaemonSocketListenParams{Address: "db/primary", Target: strconv.Itoa(port)}, true, second)
 	if err == nil || !strings.Contains(err.Error(), ErrDaemonSocketListening.Error()) {
@@ -488,6 +519,92 @@ func TestSocketServingFollowsTarget(t *testing.T) {
 	fixture.call(t, DaemonMethodSocketLocal, nil, local)
 	if len(local.Sockets) != 1 || !local.Sockets[0].Serving {
 		t.Errorf("local %+v", local.Sockets)
+	}
+}
+
+// A listen forward's listener that runs onServing inside its first SetServing(true) and keeps what it was told, in the
+// order each call ended.
+type testServingListener struct {
+	*testSocketListener
+	once      sync.Once
+	onServing func()
+
+	toldLock sync.Mutex
+	told     []bool
+	// closed once it is told false
+	refused chan struct{}
+}
+
+// Notes what the listener was told, and says once that it serves.
+func (self *testServingListener) SetServing(serving bool) {
+	if serving {
+		self.once.Do(self.onServing)
+	}
+	self.toldLock.Lock()
+	defer self.toldLock.Unlock()
+	self.told = append(self.told, serving)
+	if !serving {
+		close(self.refused)
+	}
+}
+
+// A target that answers the probe and refuses the next conn while the listener is still being told of the answer: the
+// refusal is what the listener is told last. Told in the other order it would take tickets for a target that refuses
+// each of them, and no later refusal would say so, the forward believing it had.
+func TestSocketServingTellsTheListenerTheNewestStateLast(t *testing.T) {
+	fixture := newTestDaemonSockets(t)
+	target, port := startTestEchoTarget(t)
+	defer target.Close()
+	plain, err := fixture.net.listen("db/primary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	listener := &testServingListener{testSocketListener: plain, refused: make(chan struct{})}
+	listen := &daemonSocketListen{
+		sockets:  fixture.started.daemon.Sockets(),
+		name:     "db/primary",
+		target:   "127.0.0.1:" + strconv.Itoa(port),
+		settings: fixture.backend.settingsValue,
+		listener: listener,
+		offline:  fixture.backend.offline,
+		ctx:      ctx,
+		cancel:   cancel,
+		probing:  true,
+	}
+	refusalDone := make(chan struct{})
+	listener.onServing = func() {
+		go func() {
+			defer close(refusalDone)
+			listen.refused()
+		}()
+		// until the refusal has changed the state, and has told it where nothing holds the telling
+		for listen.status().Serving {
+			runtime.Gosched()
+		}
+		if listen.servingLock.TryLock() {
+			listen.servingLock.Unlock()
+			testSocketAwait(t, listener.refused, "the refusal told inside the answer's telling")
+		}
+	}
+	probeDone := make(chan struct{})
+	fixture.clock.flushArmed()
+	go func() {
+		defer close(probeDone)
+		listen.probe()
+	}()
+	fixture.clock.awaitArmed(t, fixture.backend.settingsValue.Forward.TargetProbeInterval)
+	fixture.clock.advance(fixture.backend.settingsValue.Forward.TargetProbeInterval)
+	testSocketAwait(t, refusalDone, "the refusal's end")
+	testSocketAwait(t, probeDone, "the probe's end")
+	told := func() []bool {
+		listener.toldLock.Lock()
+		defer listener.toldLock.Unlock()
+		return slices.Clone(listener.told)
+	}()
+	if len(told) == 0 || told[len(told)-1] || listen.status().Serving {
+		t.Errorf("told %v with the target refusing", told)
 	}
 }
 
@@ -609,6 +726,12 @@ func TestSocketSessionRefusalNamesItsCode(t *testing.T) {
 	var codeErr *SocketCodeError
 	if !errors.Is(err, ErrSocketBusy) || !errors.As(err, &codeErr) || codeErr.RetryAfter != 1500*time.Millisecond {
 		t.Errorf("busy: %v", err)
+	}
+	fixture.backend.stateLock.Lock()
+	fixture.backend.dialErr = &SocketCodeError{Err: ErrSocketOffline}
+	fixture.backend.stateLock.Unlock()
+	if _, err := fixture.session(t, "db/primary", nil); !errors.Is(err, ErrSocketOffline) {
+		t.Errorf("no connection to the platform: %v", err)
 	}
 	if _, err := fixture.session(t, "othernetwk:db/primary", nil); err == nil || errors.Is(err, ErrSocketBusy) {
 		t.Errorf("a network not hosted: %v", err)

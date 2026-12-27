@@ -6,8 +6,10 @@ package smtpedgeservice_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/netip"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +26,7 @@ type joinWorld struct {
 	store       *sidecartest.FakeSmtpEdgeStore
 	settings    *smtpedgeservice.SmtpEdgeSettings
 	attribution *smtpedgeservice.SmtpAttribution
+	clock       *sidecartest.FakeClock
 	networkA    sidecar.Id
 	networkB    sidecar.Id
 	keyA        *sidecartest.SmtpDkimFixtureKey
@@ -56,6 +59,7 @@ func newJoinWorld(t *testing.T) *joinWorld {
 		t:        t,
 		ctx:      ctx,
 		store:    sidecartest.NewFakeSmtpEdgeStore(clock, nil),
+		clock:    clock,
 		settings: settings,
 		networkA: sidecar.NewId(),
 		networkB: sidecar.NewId(),
@@ -322,4 +326,170 @@ func TestAttributionStoresNoReceivedAddress(t *testing.T) {
 
 func bytesContain(haystack []byte, needle []byte) bool {
 	return 0 < len(needle) && bytes.Contains(haystack, needle)
+}
+
+// The headers of message alone, as a person's device reports them (§21.8).
+func (self *joinWorld) joinSigned(message []byte) *smtpedgeservice.SmtpJoinResult {
+	self.t.Helper()
+	headerBlock, _, found := bytes.Cut(message, []byte("\r\n\r\n"))
+	if !found {
+		self.t.Fatal("the message has no header block")
+	}
+	result, err := self.attribution.JoinSigned(self.ctx, append(bytes.Clone(headerBlock), "\r\n\r\n"...))
+	if err != nil {
+		self.t.Fatalf("join: %v", err)
+	}
+	return result
+}
+
+// A person's own report joins the network whose signature verifies over the headers and whose log holds the very
+// send, naming a burner's label as a loop's report does.
+func TestAttributionPersonsReportJoinsTheSignersOwnSend(t *testing.T) {
+	w := newJoinWorld(t)
+	for _, xUrRef := range []string{w.xUrRef, ""} {
+		result := w.joinSigned(joinSign(w.message("n1.root.example", joinMessageIdA, xUrRef, joinSendingAddress), w.keyA))
+		w.expect(result, smtpedgeservice.SmtpConfidenceHigh, w.networkA)
+		if !bytes.Equal(result.Send.SendId, w.send.SendId) || !bytes.Equal(result.MessageIdHash, w.send.MessageIdHash) || result.DkimResult != smtpedgeservice.SmtpDkimResultPass || result.Label != "" {
+			t.Fatalf("result %+v", result)
+		}
+	}
+	burnerKey := sidecartest.NewSmtpDkimFixtureEd25519Key("join-burner", "cccccccccccccccccccccccccc", "otter-1234.n1.root.example")
+	w.store.PutDkimKey(burnerKey.StoredKey(w.networkA))
+	result := w.joinSigned(joinSign(w.message("otter-1234.n1.root.example", joinMessageIdA, w.xUrRef, joinSendingAddress), burnerKey))
+	w.expect(result, smtpedgeservice.SmtpConfidenceHigh, w.networkA)
+	if result.Label != "otter-1234" {
+		t.Fatalf("label %q", result.Label)
+	}
+}
+
+// The edge writes its send log in batches, so a person who reports a message as it comes in is ahead of its record. The
+// report waits for the batch and joins on it, and joins nothing only once a whole batch has passed without the send. One of
+// a message received long ago, or signed by no network, waits for nothing, and one whose caller leaves answers the leaving.
+func TestAttributionPersonsReportWaitsForTheSendLogsBatch(t *testing.T) {
+	w := newJoinWorld(t)
+	const freshId = "<ffffffffffffffffffffffffff@n1.root.example>"
+	at := w.clock.Now()
+	fresh := func(messageId string) []byte {
+		message := w.message("n1.root.example", messageId, "", joinSendingAddress)
+		return bytes.Replace(message, []byte(joinSendTime.Add(time.Minute).Format(time.RFC1123Z)), []byte(at.Format(time.RFC1123Z)), 1)
+	}
+	type answer struct {
+		result *smtpedgeservice.SmtpJoinResult
+		err    error
+	}
+	report := func(ctx context.Context, message []byte) chan *answer {
+		headerBlock, _, _ := bytes.Cut(message, []byte("\r\n\r\n"))
+		answered := make(chan *answer, 1)
+		go func() {
+			result, err := w.attribution.JoinSigned(ctx, append(bytes.Clone(headerBlock), "\r\n\r\n"...))
+			answered <- &answer{result: result, err: err}
+		}()
+		return answered
+	}
+	take := func(what string, answered chan *answer) *answer {
+		t.Helper()
+		select {
+		case got := <-answered:
+			return got
+		case <-w.ctx.Done():
+			t.Fatalf("%s was not answered", what)
+			return nil
+		}
+	}
+	// returns once the join waits for its next look: the DNS bound's own timer stands at another time
+	awaitLook := func(what string) {
+		t.Helper()
+		next := w.clock.Now().Add(w.settings.ReportJoinRetryInterval)
+		for {
+			pending, added := w.clock.WatchTimers()
+			if slices.ContainsFunc(pending, next.Equal) {
+				return
+			}
+			select {
+			case <-added:
+			case <-w.ctx.Done():
+				t.Fatalf("%s: the report waits for no batch", what)
+			}
+		}
+	}
+	step := func(what string) {
+		t.Helper()
+		awaitLook(what)
+		w.clock.Advance(w.settings.ReportJoinRetryInterval)
+	}
+
+	early := report(w.ctx, joinSign(fresh(freshId), w.keyA))
+	step("a report ahead of its send's record")
+	awaitLook("a report ahead of its send's record, looked up once more")
+	send := *w.send
+	send.SendId, send.StartTime, send.EndTime = bytes.Repeat([]byte{0xf1}, smtpedgeservice.SmtpSendIdByteCount), at, at.Add(time.Second)
+	send.MessageIdHash = smtpedgeservice.SmtpMessageIdHash(freshId)
+	w.addSend(&send)
+	w.clock.Advance(w.settings.ReportJoinRetryInterval)
+	got := take("the early report", early)
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	w.expect(got.result, smtpedgeservice.SmtpConfidenceHigh, w.networkA)
+	if !bytes.Equal(got.result.Send.SendId, send.SendId) {
+		t.Errorf("the early report joined send %x", got.result.Send.SendId)
+	}
+
+	began := w.clock.Now()
+	never := report(w.ctx, joinSign(fresh("<never@n1.root.example>"), w.keyA))
+	for w.clock.Now().Sub(began) <= w.settings.SendBatchInterval {
+		step("a report of a message no send carried")
+	}
+	if got := take("the report of no send", never); got.err != nil || got.result.Confidence != "" || got.result.Dropped != smtpedgeservice.SmtpJoinDropUnjoined {
+		t.Errorf("a report of no send, a batch later: %+v, %v", got.result, got.err)
+	}
+
+	for what, message := range map[string][]byte{
+		"a message received long ago": joinSign(w.message("n1.root.example", "<never@n1.root.example>", "", joinSendingAddress), w.keyA),
+		"a message no network signed": fresh("<never@n1.root.example>"),
+	} {
+		if got := take(what, report(w.ctx, message)); got.err != nil || got.result.Confidence != "" {
+			t.Errorf("%s: %+v, %v", what, got.result, got.err)
+		}
+	}
+
+	leaving, leave := context.WithCancel(w.ctx)
+	left := report(leaving, joinSign(fresh("<never@n1.root.example>"), w.keyA))
+	awaitLook("a report whose caller leaves")
+	leave()
+	if got := take("the report whose caller left", left); !errors.Is(got.err, context.Canceled) {
+		t.Errorf("a report whose caller left was answered %+v, %v, so its device would not send it again", got.result, got.err)
+	}
+}
+
+// Whatever a verified loop's word would carry to a medium or a low join carries a person's report to nothing.
+func TestAttributionPersonsReportNeedsTheSignatureAndTheVerySend(t *testing.T) {
+	w := newJoinWorld(t)
+	signed := joinSign(w.message("n1.root.example", joinMessageIdA, w.xUrRef, joinSendingAddress), w.keyA)
+	masked := bytes.Replace(signed, []byte("To: recipient@receiver.example"), []byte("To: xxxxxxxxx@receiver.example"), 1)
+	otherRef, err := smtpedgeservice.IssueSmtpXUrRef(testXUrRefKey, bytes.Repeat([]byte{0xb4}, smtpedgeservice.SmtpSendIdByteCount), w.networkA, smtpedgeservice.SmtpXUrRefDay(joinSendTime))
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := bytes.Replace(signed, []byte(joinSendTime.Add(time.Minute).Format(time.RFC1123Z)), []byte(joinSendTime.Add(3*time.Hour).Format(time.RFC1123Z)), 1)
+	for _, row := range []struct {
+		what    string
+		message []byte
+		dropped string
+	}{
+		{"medium's masked recipient", masked, smtpedgeservice.SmtpJoinDropUnsigned},
+		{"low's bare Message-ID", w.message("n1.root.example", joinMessageIdA, "", joinSendingAddress), smtpedgeservice.SmtpJoinDropUnsigned},
+		{"another network's signature over the reference", joinSign(w.message("n2.root.example", joinMessageIdA, w.xUrRef, joinSendingAddress), w.keyB), smtpedgeservice.SmtpJoinDropUnjoined},
+		{"a signed Message-ID no send carried", joinSign(w.message("n1.root.example", "<never@n1.root.example>", "", joinSendingAddress), w.keyA), smtpedgeservice.SmtpJoinDropUnjoined},
+		{"no Message-ID", joinSign(w.message("n1.root.example", "", "", joinSendingAddress), w.keyA), smtpedgeservice.SmtpJoinDropUnjoined},
+		{"a reference of no send", joinSign(w.message("n1.root.example", joinMessageIdA, otherRef, joinSendingAddress), w.keyA), smtpedgeservice.SmtpJoinDropUnjoined},
+		{"another sending address", joinSign(w.message("n1.root.example", joinMessageIdA, w.xUrRef, joinOtherAddress), w.keyA), smtpedgeservice.SmtpJoinDropUnjoined},
+		{"hours later", late, smtpedgeservice.SmtpJoinDropUnjoined},
+		{"no address of URnetwork's", joinSign(w.message("n1.root.example", joinMessageIdA, w.xUrRef, netip.MustParseAddr("198.51.100.7")), w.keyA), smtpedgeservice.SmtpJoinDropNoReceived},
+	} {
+		result := w.joinSigned(row.message)
+		if result.Confidence != "" || result.Dropped != row.dropped {
+			t.Errorf("%s: joined %q (dropped %q), want dropped %q", row.what, result.Confidence, result.Dropped, row.dropped)
+		}
+	}
 }

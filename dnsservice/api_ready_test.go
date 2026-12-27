@@ -369,4 +369,12 @@ func TestDnsCanaryClean(t *testing.T) {
 	if dnsservice.DnsCanaryClean(future, now, fresh) {
 		t.Error("a verdict from the future is clean")
 	}
+	// an outside failure another API block stamped a moment ahead of this one's clock holds like any fresh one
+	ahead := []dnsservice.DnsCanaryVerdict{
+		{Source: dnsservice.DnsCanarySourceSite, Ok: true, ReportTime: now},
+		{Source: dnsservice.DnsCanarySourceOutside, Ok: false, ReportTime: now.Add(time.Millisecond)},
+	}
+	if dnsservice.DnsCanaryClean(ahead, now, fresh) {
+		t.Error("an outside failure from just after now held nothing")
+	}
 }

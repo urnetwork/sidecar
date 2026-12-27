@@ -15,6 +15,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
 
@@ -86,6 +87,49 @@ func TestWebSearchOutcomeLogReported(t *testing.T) {
 	world.clock.Advance(world.settings.OutcomesReportInterval)
 	if err := world.client.ReportOutcomes(ctx); err != nil || len(world.broker.reports) != 1 {
 		t.Fatalf("an empty report was sent: %v", err)
+	}
+}
+
+// A report sent while the clock ran ahead holds back none once it is right: what a device counted since goes at the next
+// daily report's turn, not a year later.
+func TestWebSearchOutcomeLogWaitsForNoReportOfAClockThatRanAhead(t *testing.T) {
+	world := newTestWebSearchWorld(t, nil)
+	open := func(clock sidecar.Clock) *sidecar.WebSearchOutcomeLog {
+		t.Helper()
+		outcomes, err := sidecar.NewWebSearchOutcomeLog(&sidecar.WebSearchOutcomeLogArgs{Store: world.store.Root(), Settings: world.settings, Clock: clock})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return outcomes
+	}
+	count := func(outcomes *sidecar.WebSearchOutcomeLog) *protocol.SearchOutcomes {
+		t.Helper()
+		if err := outcomes.Add(sidecar.WebSearchEngineParallel, sidecar.WebSearchOutcomeOk); err != nil {
+			t.Fatal(err)
+		}
+		due, err := outcomes.ReportDue()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return due
+	}
+	ran := open(sidecartest.NewFakeClock(world.clock.Now().AddDate(1, 0, 0)))
+	due := count(ran)
+	if due == nil {
+		t.Fatal("a first report is not due")
+	}
+	if err := ran.Reported(due); err != nil {
+		t.Fatal(err)
+	}
+	right := open(world.clock)
+	if due = count(right); !proto.Equal(due, &protocol.SearchOutcomes{Ok: 1, Engines: []*protocol.SearchEngineOutcomes{{Engine: sidecar.WebSearchEngineParallel, Ok: 1}}}) {
+		t.Fatalf("once the clock was right the report was %v", due)
+	}
+	if err := right.Reported(due); err != nil {
+		t.Fatal(err)
+	}
+	if due := count(right); due != nil {
+		t.Fatalf("a second report within the day: %v", due)
 	}
 }
 

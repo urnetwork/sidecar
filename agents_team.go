@@ -41,7 +41,7 @@ func (self *agentsStateAuthority) teamInboxConfigWriter(sidecarId Id) bool {
 // Whether the verified Team inbox still records this sidecar as its creator, so it may resume activation.
 func (self *agentsStateAuthority) teamInboxCreatedBy(repoId Id, sidecarId Id) bool {
 	repo := self.acl.Repo(repoId)
-	return AclRepoIsTeamInbox(repo) && teamDirectoryCreatedBy(repo, sidecarId)
+	return AclRepoIsTeamInbox(repo) && teamRepoCreatedBy(repo, sidecarId)
 }
 
 // The watcher leases a new inbox after the verified log learns of it, including when catch-up imports a newer base.

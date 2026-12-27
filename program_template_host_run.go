@@ -9,6 +9,8 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"sync"
+	"time"
 )
 
 // Private scheduler data. An agent or RPC cannot populate this key.
@@ -107,9 +109,9 @@ func (self *programTemplateOffer) openRun(ctx context.Context, scope ProgramTemp
 		if guest != nil {
 			_ = guest.Close()
 		}
-		return nil, ErrProgramTemplateUnavailable
+		return nil, templateRefused(err)
 	}
-	work := &programTemplateRun{private: guest, files: maps.Clone(v.Files), limit: start.Approval.RunBudget.Amount,
+	work := &programTemplateRun{private: guest, files: maps.Clone(v.Files), limit: start.Approval.RunBudget.Amount, clock: scheduler.Clock,
 		programTemplateGuest: programTemplateGuest{target: target, guest: guest, settings: &s.host.standing.program,
 			checks: access.preview.Checks, pins: maps.Clone(access.preview.ToolPins), recheck: recheck}}
 	if err := work.current(ctx, Id{}); err != nil {
@@ -117,6 +119,36 @@ func (self *programTemplateOffer) openRun(ctx context.Context, scope ProgramTemp
 		return nil, err
 	}
 	return work, nil
+}
+
+// The checkout's repository for this run's delivery, nil where its guest answers no objects or before its base was
+// read. The objects are held to their ids, so the guest decides nothing by answering them (§41.12).
+func (self *programTemplateRun) deliveryObjects(settings *ProgramTemplateDeliverySettings) *templateObjects {
+	guest, ok := self.private.(ProgramTemplateRepositoryGuest)
+	if !ok || self.guard == nil {
+		return nil
+	}
+	return &templateObjects{guest: guest, checkout: self.target, settings: settings}
+}
+
+// Has the run start from the program's own open branch instead of the base commit's tree: every check, fix and witness
+// after this is held to it. Its checks' own files must be the base's.
+func (self *programTemplateRun) takeUp(tree map[string]string) error {
+	if self.guard == nil || self.retained || self.attempts != 0 || len(tree) == 0 || !templateGuestPaths(self.guard.base, tree) {
+		return ErrProgramStandingNotCovered
+	}
+	for name := range tree {
+		if self.guard.controlled(name) && tree[name] != self.guard.base[name] {
+			return ErrProgramStandingNotCovered
+		}
+	}
+	for name := range self.guard.base {
+		if _, stands := tree[name]; !stands && self.guard.controlled(name) {
+			return ErrProgramStandingNotCovered
+		}
+	}
+	self.guard.base = maps.Clone(tree)
+	return nil
 }
 
 // The outer verifier is the sole serial caller. Only a candidate which
@@ -127,9 +159,21 @@ type programTemplateRun struct {
 	files     map[string]string
 	guard     *templateGuard
 	candidate map[string]string
-	limit     uint64
-	turns     int
-	attempts  int
+	// What the guest returned and the person's answers put on it, nil and none where candidate is the guest's own.
+	source map[string]string
+	grants []templateSuppression
+	// What the checks' own tools made of each file before any agent worked here (program_template_tool_fix.go).
+	tooled   map[string]map[string]bool
+	limit    uint64
+	turns    int
+	attempts int
+	// When an evaluation's authority was last proved, on the scheduler's clock (program_template_eval_host.go).
+	clock Clock
+	// held while a proof is read, before proofLock, which guards the fields after it
+	proveLock sync.Mutex
+	proofLock sync.Mutex
+	proved    time.Time
+	renewing  bool
 	witnessed bool
 	finished  bool
 	retained  bool
@@ -208,12 +252,26 @@ func (self *programTemplateRun) CheckTree(ctx context.Context, tree map[string]s
 	if self.candidate != nil {
 		source = self.candidate
 	}
-	expected := self.guard.overlay(source)
+	expected := self.guard.checked(source, check)
 	if !maps.Equal(tree, expected) {
 		return nil, 0, ErrProgramStandingNotCovered
 	}
 	data, exit, err := self.private.CheckTree(ctx, expected, templateGuestCheck(check), pin, maps.Clone(env))
 	return self.output(ctx, data, exit, err)
+}
+
+// The repository's own objects, for what its history says of a finding. Nil where the guest answers none.
+func (self *programTemplateRun) history() templateObjectReader {
+	read := templateObjectsOf(self.guest, self.target)
+	if read == nil {
+		return nil
+	}
+	return func(ctx context.Context, oid string) (string, []byte, error) {
+		if self.retained || self.closed {
+			return "", nil, ErrProgramStandingNotCovered
+		}
+		return read(ctx, oid)
+	}
 }
 
 // A model never selects its own identity, price, deadline or checkout.
@@ -229,6 +287,7 @@ func (self *programTemplateRun) Fix(ctx context.Context, request ProgramTemplate
 	}
 	self.attempts = request.Attempt
 	self.witnessed, self.finished = false, false
+	self.source, self.grants, self.candidate = nil, nil, nil
 	candidate, err := self.private.Fix(ctx, request)
 	if err != nil {
 		return nil, err
@@ -239,14 +298,18 @@ func (self *programTemplateRun) Fix(ctx context.Context, request ProgramTemplate
 	if err := self.current(ctx, Id{}); err != nil {
 		return nil, err
 	}
-	self.candidate = maps.Clone(candidate)
+	self.candidate = nil
+	if !maps.Equal(candidate, self.guard.base) {
+		// an attempt that changed nothing leaves no work to witness or keep
+		self.candidate = maps.Clone(candidate)
+	}
 	return maps.Clone(candidate), nil
 }
 
 // Regression witnesses and final evidence cover the same immutable pair.
 func (self *programTemplateRun) pair(ctx context.Context, base, candidate map[string]string) error {
 	if self.retained || self.candidate == nil || self.guard == nil || !maps.Equal(base, self.guard.base) || !maps.Equal(candidate, self.candidate) ||
-		self.guard.review(candidate) != nil || templateEditLimit(base, candidate) != nil {
+		self.reviewed(candidate) != nil || templateEditRoom(base, candidate, self.settings.templateDelivery().LineMaxCount) != nil {
 		return ErrProgramStandingNotCovered
 	}
 	return self.current(ctx, Id{})
@@ -288,11 +351,23 @@ func (self *programTemplateRun) FinishEvidence(ctx context.Context, base, candid
 	return evidence, nil
 }
 
+// See templateOwnEvidence. The pair is held as FinishEvidence holds it, and the enclave is asked nothing.
+func (self *programTemplateRun) ownEvidence(ctx context.Context, base, candidate map[string]string) error {
+	if !self.witnessed {
+		return ErrProgramStandingNotCovered
+	}
+	if err := self.pair(ctx, base, candidate); err != nil {
+		return err
+	}
+	self.finished = true
+	return nil
+}
+
 // After a successful observation the original program entry is no longer
 // the head. Require its precise signed successor, never a general newer tip.
 func (self *programTemplateRun) Retain(ctx context.Context, scope ProgramTemplateRunScope, review *ProgramTemplateRunReview) error {
 	if self.retained || scope != self.target.Scope || review == nil || self.guard == nil || !self.ready() ||
-		review.Attempts != self.attempts || (len(review.Findings) > 0) != (review.ObservedEntryId != (Id{})) ||
+		review.Attempts != self.attempts || len(review.Findings) > 0 && review.ObservedEntryId == (Id{}) ||
 		!maps.Equal(review.Candidate, self.candidate) || self.candidate != nil && !self.finished {
 		return ErrProgramStandingNotCovered
 	}
@@ -304,6 +379,8 @@ func (self *programTemplateRun) Retain(ctx context.Context, scope ProgramTemplat
 	copy.Candidate = maps.Clone(review.Candidate)
 	copy.Revisions = maps.Clone(review.Revisions)
 	copy.Findings = slices.Clone(review.Findings)
+	copy.Written = maps.Clone(review.Written)
+	copy.Result = review.Result.clone()
 	copy.Paused = slices.Clone(review.Paused)
 	self.retained = true
 	if err := self.private.Retain(ctx, self.target, &copy); err != nil {

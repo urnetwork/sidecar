@@ -8,8 +8,8 @@
 //	fedora    ur-<version>.<x86_64|aarch64>.rpm, then `sudo dnf install -y <copy>`, or `sudo rpm -U <copy>` with no dnf
 //	arch      ur-<version>-<x86_64|aarch64>.pkg.tar.zst, then `sudo pacman -U --noconfirm <copy>`
 //	each      fetched from the GitHub release, stopped past its listed size and checked against the signed sums as
-//	          the person; copied with sudo into /var/cache/ur/, root's, and checked there again; installed by its
-//	          manager; the copy removed after
+//	          the person; copied with sudo into /var/cache/ur/, root's, as the script install's archive is, and checked
+//	          there again; installed by its manager; the copy removed after
 //	never     ur writes no file a package owns: the manager replaces its own files, keeps its database right and runs
 //	          the package's scripts
 //	back      `ur update --rollback` names the manager's way back, the previous release's package, and changes nothing
@@ -141,6 +141,27 @@ func (self *urUpdater) packageCommand(owner *urUpdatePackageOwner, path string) 
 	return []string{"pacman", "-U", "--noconfirm", path}
 }
 
+// The manager's command that removes owner's package, as uninstall.sh runs it after sudo.
+func (self *urUpdater) packageRemoval(owner *urUpdatePackageOwner) []string {
+	have := func(name string) bool {
+		_, err := self.host.lookPath(name)
+		return err == nil
+	}
+	switch owner.manager {
+	case urUpdateManagerDeb:
+		if have("apt-get") {
+			return []string{"apt-get", "remove", owner.name}
+		}
+		return []string{"dpkg", "-r", owner.name}
+	case urUpdateManagerRpm:
+		if have("dnf") {
+			return []string{"dnf", "remove", owner.name}
+		}
+		return []string{"rpm", "-e", owner.name}
+	}
+	return []string{"pacman", "-R", owner.name}
+}
+
 // What --rollback says for a package: its manager's way back.
 func (self *urUpdater) packageWayBack(owner *urUpdatePackageOwner) string {
 	if owner == nil {
@@ -175,18 +196,21 @@ func (self *urUpdater) updatePackage(ctx context.Context, install *urUpdateInsta
 	}
 	cached := filepath.Join(cacheDirectory, name)
 	copied := filepath.Join(self.settings.PackageCacheDirectory, name)
-	steps := []*urUpdateStep{
-		urUpdateSudoStep("install", "-d", "-m", "0755", self.settings.PackageCacheDirectory),
-		urUpdateSudoStep("install", "-m", "0644", cached, copied),
-		urUpdateOwnStep(fmt.Sprintf("checks %s again: its SHA-256 and its size", copied), func() error {
-			if err := urUpdateCheckFile(copied, name, sum, size); err != nil {
-				return fmt.Errorf("%w (the copy in root's folder, so something changed it after the first check)", err)
-			}
-			return nil
-		}),
-		urUpdateSudoStep(self.packageCommand(install.owner, copied)...),
-	}
 	remove := urUpdateSudoStep("rm", "-f", copied)
+	// a copy that a cut-off update left goes first: were it a link, root would write through it
+	steps := slices.Concat(
+		[]*urUpdateStep{urUpdateSudoStep("install", "-d", "-m", "0755", self.settings.PackageCacheDirectory), remove},
+		urUpdateCopySteps(cached, copied, name),
+		[]*urUpdateStep{
+			urUpdateOwnStep(fmt.Sprintf("checks %s again: its SHA-256 and its size", copied), func() error {
+				if err := urUpdateCheckFile(copied, name, sum, size); err != nil {
+					return fmt.Errorf("%w (the copy in root's folder, so something changed it after the first check)", err)
+				}
+				return nil
+			}),
+			urUpdateSudoStep(self.packageCommand(install.owner, copied)...),
+		},
+	)
 	changes := []string{
 		fmt.Sprintf("the next %s package, %s, installed by its own manager, which replaces its own files", install.owner.manager, name),
 	}
@@ -211,9 +235,12 @@ func (self *urUpdater) updatePackage(ctx context.Context, install *urUpdateInsta
 	if err != nil || !approved {
 		return err
 	}
-	err = self.runSteps(ctx, sudo, steps)
-	// the copy goes whatever the manager did
-	if removeErr := self.runSteps(ctx, sudo, []*urUpdateStep{remove}); removeErr != nil && err == nil {
+	if err := self.stillInstalled(install); err != nil {
+		return err
+	}
+	endedCount, err := self.runCountedSteps(ctx, sudo, steps)
+	// the copy, where one was made, goes whatever the manager did, and once the person has pressed Ctrl-C too
+	if removeErr := self.runSteps(context.WithoutCancel(ctx), sudo, urUpdateRemovals(endedCount, remove)); removeErr != nil && err == nil {
 		self.cli.printf("ur %s is installed; removing %s failed: %s\n", version, copied, removeErr)
 		return nil
 	}

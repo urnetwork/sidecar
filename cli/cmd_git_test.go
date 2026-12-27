@@ -7,11 +7,13 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -74,6 +76,20 @@ func TestUrGitPassesArgvAndExitStatus(t *testing.T) {
 	// help and version flags are git's to answer, not ur's
 	if code := testUrRun(cli, "git", "-h"); code != 0 || strings.Join(fake.params[2].Args, "|") != "-h" {
 		t.Fatalf("ur git -h: %d, %+v", code, fake.params)
+	}
+}
+
+// ur git's own failure is printed without the Team invite it names.
+func TestUrGitErrorPrintsNoInvite(t *testing.T) {
+	cli, _, stderr := newTestUrCli(filepath.Join(shortTestDirectory(t), "s"))
+	_, bearer, _ := newTestUrTeamInvite(t)
+	cli.cwd = func() (string, error) { return "/work/repo", nil }
+	cli.spawnDaemon = func(args []string) error { return errors.New("the host refused " + bearer) }
+	if code := testUrRun(cli, "git", "status"); code != urExitFailed || !strings.Contains(stderr.String(), "the host refused ") {
+		t.Fatalf("exit %d: %q", code, stderr.String())
+	}
+	if strings.Contains(stderr.String(), bearer) {
+		t.Errorf("ur git printed an invite: %q", stderr.String())
 	}
 }
 
@@ -175,5 +191,34 @@ func TestUrStatusGitLine(t *testing.T) {
 	printUrStatusGit(context.Background(), cli)
 	if stdout.String() != "" {
 		t.Fatalf("ur status with no counts printed %q", stdout.String())
+	}
+}
+
+// Hands a call each connection only once the time ur has for reaching the daemon has run out, so a call that counts its
+// answer to that time is cut on every order. The daemon itself is reached under the test's own context.
+func lapseTestUrCallTimeout(t *testing.T, cli *urCli) {
+	dial := cli.dialDaemon
+	cli.settings.CallTimeout = time.Millisecond
+	cli.dialDaemon = func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
+		client, err := dial(t.Context(), socketPath, hello)
+		<-ctx.Done()
+		return client, err
+	}
+}
+
+// A clone or a push that takes longer than a call may take still ends well: only ur's connection is under CallTimeout.
+func TestUrGitOutlastsTheCallTimeout(t *testing.T) {
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodGitRun, Long: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return &sidecar.DaemonGitRunResult{Stdout: "pushed\n"}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(started.socketPath)
+	lapseTestUrCallTimeout(t, cli)
+	cli.cwd = func() (string, error) { return "/work/repo", nil }
+	if code := cli.main(t.Context(), []string{"ur", "git", "push"}); code != urExitOk || stdout.String() != "pushed\n" {
+		t.Errorf("ur git push: %d, %q, %q", code, stdout.String(), stderr.String())
 	}
 }

@@ -50,3 +50,39 @@ func TestFileEditorDiskCompareAndSwap(t *testing.T) {
 		t.Fatalf("original %q %v", data, err)
 	}
 }
+
+// A file system without hard links, as a memory stick's often is, still takes a new file, and it replaces none.
+func TestFileEditorDiskCreatesWithoutHardLinks(t *testing.T) {
+	folder := t.TempDir()
+	root, err := os.OpenRoot(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	links := 0
+	target := &fileDiskTarget{root: root, settings: DefaultFileEditorSettings(), writeLock: &sync.Mutex{}, allowed: func(string, bool) bool { return true },
+		link: func(staged, target string) error {
+			if links++; links == 2 {
+				// another program takes the name in the last moment
+				if err := root.WriteFile(target, []byte("theirs"), 0o600); err != nil {
+					t.Error(err)
+				}
+			}
+			return &os.LinkError{Op: "link", Old: staged, New: target, Err: errors.ErrUnsupported}
+		}}
+	for _, c := range []struct {
+		name  string
+		holds string
+		err   error
+	}{{name: "notes (my copy).md", holds: "mine"}, {name: "taken.md", holds: "theirs", err: ErrFileVersionChanged}} {
+		if err := target.save(t.Context(), c.name, nil, []byte("mine")); !errors.Is(err, c.err) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if data, err := root.ReadFile(c.name); err != nil || string(data) != c.holds {
+			t.Errorf("%s holds %q, %v", c.name, data, err)
+		}
+	}
+	if entries, err := os.ReadDir(folder); err != nil || len(entries) != 2 {
+		t.Errorf("the folder holds %v, %v", entries, err)
+	}
+}

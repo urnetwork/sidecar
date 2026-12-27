@@ -143,6 +143,60 @@ func TestADeviceHeldOffTriesOnceTheLimitIsLifted(t *testing.T) {
 	})
 }
 
+// The device that holds the network's own storage tries as soon as it is registered as the one that serves it, long before
+// its next look and though the count shows no room, and at each look while it is held off again.
+func TestTheStoragesDeviceHeldOffTriesOnceItServesTheStorage(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestDeviceRoomPlatform(4)
+	settings := testSidecarSettings(platform)
+	settings.DeviceLimitRoomInterval = time.Hour
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	platform.awaitOpened(t, 1)
+	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1))
+	held := func(status SidecarStatus) bool { return status.DeviceLimit != nil }
+	free := func(status SidecarStatus) bool {
+		return status.DeviceLimit == nil && status.DeviceLimitRetryAt.IsZero()
+	}
+	platform.retryTime.Set(time.Now().Add(15 * time.Minute))
+	awaitSidecarStatus(t, sidecar, held)
+	sidecar.storageJoin().serves.Set(true)
+	awaitSidecarStatus(t, sidecar, free)
+
+	// refused while it is registered already: it waits for its next look, as any device
+	platform.retryTime.Set(time.Now().Add(15 * time.Minute))
+	awaitSidecarStatus(t, sidecar, held)
+	// what must not happen has no event to wait for
+	time.Sleep(200 * time.Millisecond)
+	if status := sidecar.Status(); !held(status) {
+		t.Fatalf("a refused device tried again at once: %+v", status)
+	}
+	// the storage moved away, and came back
+	sidecar.storageJoin().serves.Set(false)
+	time.Sleep(200 * time.Millisecond)
+	if status := sidecar.Status(); !held(status) {
+		t.Fatalf("a device that no longer holds the storage tried again: %+v", status)
+	}
+	sidecar.storageJoin().serves.Set(true)
+	awaitSidecarStatus(t, sidecar, free)
+}
+
+// Held off again though it serves the storage, as while another device has the one place past the limit, it tries at each
+// look.
+func TestTheStoragesDeviceTriesAtEachLook(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestDeviceRoomPlatform(4)
+	settings := testSidecarSettings(platform)
+	settings.DeviceLimitRoomInterval = 20 * time.Millisecond
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	platform.awaitOpened(t, 1)
+	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1))
+	sidecar.storageJoin().serves.Set(true)
+	for range 3 {
+		platform.retryTime.Set(time.Now().Add(15 * time.Minute))
+		testAwaitDone(t, "the hold to end", func() bool { return platform.retryTime.Value().IsZero() })
+	}
+}
+
 // An api that knows no such limit says nothing of room: the hold ends by itself.
 func TestADeviceHeldOffWaitsWhereApiKnowsNoDeviceLimit(t *testing.T) {
 	instance, enrollment := newTestEnrolledInstance(t)

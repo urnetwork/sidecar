@@ -29,7 +29,7 @@ func (self *testUrSharedDaemon) register(daemon *sidecar.Daemon) {
 		confirm bool
 	}{
 		{sidecar.DaemonMethodTeamAgents, false}, {sidecar.DaemonMethodTeamAgentPage, false}, {sidecar.DaemonMethodTeamAgentAnswers, false},
-		{sidecar.DaemonMethodTeamAgentUse, false}, {sidecar.DaemonMethodApprovalsAppRequests, false}, {urMethodApprovalsRequests, false},
+		{sidecar.DaemonMethodTeamAgentUse, false}, {sidecar.DaemonMethodApprovalsAppRequests, false}, {urMethodApprovalsRequests, false}, {urMethodApprovalsList, false},
 		{urMethodApprovalsRequest, true}, {sidecar.DaemonMethodTeamAgentAsk, true}, {sidecar.DaemonMethodTeamAgentCancel, true},
 		{sidecar.DaemonMethodTeamAgentShow, true}, {sidecar.DaemonMethodTeamAgentEnd, true}, {sidecar.DaemonMethodTeamAgentTask, true},
 		{sidecar.DaemonMethodTeamAgentStop, true}, {sidecar.DaemonMethodTeamAgentAnswer, true},
@@ -90,11 +90,17 @@ func openTestUrShared(t *testing.T) *testUrShared {
 // Runs ur agents args with answer typed at each question, and answers its exit code, what it asked and what it printed.
 func (self *testUrShared) run(answer string, args ...string) (code int, asked string, printed string) {
 	self.t.Helper()
+	return self.runUr(answer, append([]string{"agents"}, args...)...)
+}
+
+// run for any command of ur's.
+func (self *testUrShared) runUr(answer string, args ...string) (code int, asked string, printed string) {
+	self.t.Helper()
 	tty := &testTty{lines: []string{answer, answer}}
 	self.cli.openTty = func() (urTty, error) { return tty, nil }
 	self.stdout.Reset()
 	self.stderr.Reset()
-	code = testUrRun(self.cli, append([]string{"agents"}, args...)...)
+	code = testUrRun(self.cli, args...)
 	return code, tty.written.String(), self.stdout.String() + self.stderr.String()
 }
 
@@ -182,7 +188,9 @@ func TestAgentsAnswerDecidesATeammatesRequest(t *testing.T) {
 		items = append(items, &urRequestItem{ApprovalId: id, RequestSha256: sha256, Kind: "agent_access", Text: "a request", Channel: "device", Uses: 1,
 			Decisions: []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny}})
 	}
+	items[0].Kind, items[1].TeamAgent = "mail_send", facts
 	shared.daemon.answers[urMethodApprovalsRequests] = &urRequestsReply{Items: items}
+	shared.daemon.answers[urMethodApprovalsList] = &urApprovalsReply{}
 
 	_, _, printed := shared.run("y", "asked")
 	for _, said := range []string{approvalId.String(), "ana@example.com on phone asks to use your session build", "at most $25.00", "to fix it", "the new access replaces that"} {
@@ -196,16 +204,41 @@ func TestAgentsAnswerDecidesATeammatesRequest(t *testing.T) {
 	if code, _, _ := shared.run("y", "answer", otherId.String(), "--yes"); code == urExitOk || shared.daemon.take(t, nil) != "" {
 		t.Error("a request of another kind was answered here")
 	}
-	params := &urRequestDecideParams{}
-	code, _, printed := shared.run("y", "answer", approvalId.String(), "--yes")
-	if code != urExitOk || shared.daemon.take(t, params) != urMethodApprovalsRequest || params.ApprovalId != approvalId || params.Decision != sidecar.SidecarDecisionApprove || params.RequestSha256 != sha256 {
-		t.Fatalf("a yes: exit %d, %+v, %s", code, params, printed)
+	// ur approve decides the same request, and says the same before its question
+	for _, command := range []struct {
+		yes []string
+		no  []string
+	}{
+		{[]string{"agents", "answer", approvalId.String(), "--yes"}, []string{"agents", "answer", approvalId.String(), "--no"}},
+		{[]string{"approve", approvalId.String()}, []string{"approve", approvalId.String(), "--deny"}},
+	} {
+		params := &urRequestDecideParams{}
+		code, asked, printed := shared.runUr("y", command.yes...)
+		if code != urExitOk || shared.daemon.take(t, params) != urMethodApprovalsRequest || params.ApprovalId != approvalId || params.Decision != sidecar.SidecarDecisionApprove || params.RequestSha256 != sha256 {
+			t.Fatalf("%v: exit %d, %+v, %s", command.yes, code, params, printed)
+		}
+		_, after, said := strings.Cut(asked, urAgentsCantYours+"\n")
+		if !said || !strings.HasPrefix(after, "approve it?") || strings.Contains(after, urAgentsCantYours) {
+			t.Errorf("%v doesn't say once, right above its question, what they can do: %s", command.yes, asked)
+		}
+		if !strings.Contains(asked, "ana@example.com on phone asks to use your session build") || strings.Contains(asked, "\x1b") {
+			t.Errorf("%v doesn't say who asks for what: %q", command.yes, asked)
+		}
+		code, asked, printed = shared.runUr("y", command.no...)
+		if code != urExitOk || shared.daemon.take(t, params) != urMethodApprovalsRequest || params.Decision != sidecar.SidecarDecisionDeny || strings.Contains(asked, urAgentsCantYours) {
+			t.Errorf("%v: exit %d, %+v, %s%s", command.no, code, params, asked, printed)
+		}
+		if _, asked, _ := shared.runUr("n", command.yes...); !strings.Contains(asked, urAgentsCantYours) || shared.daemon.take(t, nil) != "" {
+			t.Errorf("%v: a no at the question was sent: %s", command.yes, asked)
+		}
 	}
-	if !strings.Contains(printed, urAgentsCantYours) {
-		t.Errorf("a yes to tasks doesn't say what they can do: %s", printed)
+	// nothing of it stands over a request of another kind, nor over one to look alone
+	if _, asked, _ := shared.runUr("y", "approve", otherId.String()); strings.Contains(asked, urAgentsCantYours) || strings.Contains(asked, "asks to use") {
+		t.Errorf("another kind: %s", asked)
 	}
-	if code, _, printed := shared.run("y", "answer", approvalId.String(), "--no"); code != urExitOk || shared.daemon.take(t, params) != urMethodApprovalsRequest || params.Decision != sidecar.SidecarDecisionDeny {
-		t.Errorf("a no: exit %d, %+v, %s", code, params, printed)
+	facts.TeamAgentGiven = *testUrSharedGiven(sidecar.TeamAgentLevelLook)
+	if _, asked, _ := shared.runUr("y", "approve", approvalId.String()); strings.Contains(asked, urAgentsCantYours) || !strings.Contains(asked, "asks to use your session build") {
+		t.Errorf("to look alone: %s", asked)
 	}
 }
 
@@ -318,9 +351,17 @@ func TestAgentsShareAndEnd(t *testing.T) {
 		t.Error("nobody of that name has access")
 	}
 
-	page.NotShown = sidecar.TeamAgentNotShownHarness
-	if code, _, _ := shared.run("y", "share", "build", "on"); code == urExitOk || shared.daemon.take(t, nil) != "" {
-		t.Error("one that can't be shared was shown")
+	// of another maker's harness a copy is shown, and the question says of what
+	page.HarnessName, page.Copied, page.Folder = "claude", true, "/work/build"
+	page.Copy = &sidecar.TeamAgentCopyMade{AgentId: sidecar.NewId(), FileCount: 7, LeftOutCount: 2}
+	if code, asked, printed := shared.run("y", "share", "build", "on"); code != urExitOk || shared.daemon.take(t, shown) != sidecar.DaemonMethodTeamAgentShow || shown.AgentId != page.AgentId ||
+		!strings.Contains(asked, "on a copy made now") || !strings.Contains(asked, "git tracks in /work/build") || !strings.Contains(asked, "doesn't use Claude Code") ||
+		!strings.Contains(printed, "copied files: 7") || !strings.Contains(printed, "their size: 2") {
+		t.Errorf("exit %d, %s, %s", code, asked, printed)
+	}
+	page.Folder = ""
+	if _, asked, _ := shared.run("n", "share", "build", "on"); !strings.Contains(asked, "No files are copied") || shared.daemon.take(t, nil) != "" {
+		t.Errorf("a session with no folder: %s", asked)
 	}
 	page.NotShown = sidecar.TeamAgentNotShownClosed
 	if code, _, printed := shared.run("y", "share", "build", "on"); code == urExitOk || !strings.Contains(printed, "isn't open now") || shared.daemon.take(t, nil) != "" {

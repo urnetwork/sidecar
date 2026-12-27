@@ -18,8 +18,10 @@ package cli
 import (
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/docopt/docopt-go"
@@ -57,15 +59,16 @@ func urRecoveryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 // Draws the code, has the daemon sign its binding on a yes, and shows the words on the terminal.
 func runUrKeychainRecoveryRotate(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	compromise, _ := options.Bool("--compromise")
+	network := urOptionString(options, "--network")
 	anchor := &sidecar.DaemonRecoveryAnchorReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodRecoveryAnchor, nil, false, anchor); err != nil {
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodRecoveryAnchor, &urNetworkParams{Network: network}, false, anchor); err != nil {
 		return err
 	}
 	tty, err := cli.openTty()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
-	noCode, waits := urRecoveryCodeStanding(ctx, cli)
+	noCode, waits := urRecoveryCodeStanding(ctx, cli, network)
 	if noCode {
 		fmt.Fprintf(tty, "This makes your recovery code for this network: 12 words that let you back in when you have no device left.\n%s\n", sidecar.RecoveryBackupRule)
 	} else {
@@ -87,22 +90,28 @@ func runUrKeychainRecoveryRotate(ctx context.Context, cli *urCli, options docopt
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	return drawUrRecoveryCode(ctx, cli, anchor, compromise)
+	return drawUrRecoveryCode(ctx, cli, network, anchor, compromise)
 }
 
-// Whether the daemon's only network says that its person has no recovery code, and that one waits to be approved. False where
-// it doesn't say.
-func urRecoveryCodeStanding(ctx context.Context, cli *urCli) (none bool, waits bool) {
+// Whether network, the daemon's only one where none is named, says that its person has no recovery code, and that one waits
+// to be approved. False where it doesn't say.
+func urRecoveryCodeStanding(ctx context.Context, cli *urCli, network string) (none bool, waits bool) {
 	status := &urStatusReply{}
-	if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil || len(status.Networks) != 1 {
+	if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil {
 		return false, false
 	}
-	standing := status.Networks[0].Standing
+	networks := slices.DeleteFunc(status.Networks, func(one urNetworkStatus) bool {
+		return network != "" && one.NetworkId.String() != network && one.Name != network
+	})
+	if len(networks) != 1 {
+		return false, false
+	}
+	standing := networks[0].Standing
 	return standing != nil && standing.NoCode, standing != nil && standing.CodeWaits
 }
 
 // Draws a code after its person's yes, has the daemon bind it, and shows its words once, on the terminal.
-func drawUrRecoveryCode(ctx context.Context, cli *urCli, anchor *sidecar.DaemonRecoveryAnchorReply, compromise bool) error {
+func drawUrRecoveryCode(ctx context.Context, cli *urCli, network string, anchor *sidecar.DaemonRecoveryAnchorReply, compromise bool) error {
 	code, err := sidecar.NewRecoveryCode(rand.Reader)
 	if err != nil {
 		return err
@@ -118,10 +127,11 @@ func drawUrRecoveryCode(ctx context.Context, cli *urCli, anchor *sidecar.DaemonR
 	}
 	genesisSig, err := keys.SignGenesis(anchor.NetworkId, anchor.GenesisSha256)
 	params := &sidecar.DaemonRecoveryBindParams{
-		SigningPublicKey: keys.SigningPublicKey(),
-		XwingPublicKey:   keys.XwingPublicKey(),
-		GenesisSig:       genesisSig,
-		Compromise:       compromise,
+		DaemonRecoveryScope: sidecar.DaemonRecoveryScope{Network: network},
+		SigningPublicKey:    keys.SigningPublicKey(),
+		XwingPublicKey:      keys.XwingPublicKey(),
+		GenesisSig:          genesisSig,
+		Compromise:          compromise,
 	}
 	keys.Erase()
 	if err != nil {
@@ -151,6 +161,10 @@ func drawUrRecoveryCode(ctx context.Context, cli *urCli, anchor *sidecar.DaemonR
 	switch {
 	case len(reply.ProposalId) != 0:
 		fmt.Fprintf(tty, "This code doesn't count yet. An Owner or Admin has to approve it, and nobody approves their own: ur admin changes sign %x on their device.%s they do.\n", reply.ProposalId, keep)
+		proposalId := hex.EncodeToString(reply.ProposalId)
+		if waits := urOwnProposal(ctx, cli, network, func(item *urApprovalItem) bool { return item.ProposalId == proposalId }); waits != nil {
+			fmt.Fprintln(tty, sidecar.HarnessSanitizeLine(waits.Text))
+		}
 	case reply.Pending:
 		fmt.Fprintf(tty, "The binding is signed and its post is still going.%s ur status shows it landed.\n", keep)
 	default:
@@ -182,15 +196,17 @@ func drawUrRecoveryCode(ctx context.Context, cli *urCli, anchor *sidecar.DaemonR
 // only the public keys and that signature (keychain.recovery_bind, a Confirm method), which signs the island's
 // RecoveryBind. No word is ever shown or sent, so one code serves every island of the network.
 func runUrKeychainRecoveryBind(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	network := urOptionString(options, "--network")
 	anchor := &sidecar.DaemonRecoveryAnchorReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodRecoveryAnchor, nil, false, anchor); err != nil {
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodRecoveryAnchor, &urNetworkParams{Network: network}, false, anchor); err != nil {
 		return err
 	}
-	return bindExistingRecoveryCode(ctx, cli, anchor)
+	return bindExistingRecoveryCode(ctx, cli, network, anchor)
 }
 
-// Reads the code, signs the anchor's genesis_sig with its keys and has the daemon sign the binding.
-func bindExistingRecoveryCode(ctx context.Context, cli *urCli, anchor *sidecar.DaemonRecoveryAnchorReply) error {
+// Reads the code, signs the anchor's genesis_sig with its keys and has the daemon sign the binding, in the network the
+// anchor was read of.
+func bindExistingRecoveryCode(ctx context.Context, cli *urCli, network string, anchor *sidecar.DaemonRecoveryAnchorReply) error {
 	text, err := readRecoveryCodeFromTty(cli)
 	if err != nil {
 		return err
@@ -206,9 +222,10 @@ func bindExistingRecoveryCode(ctx context.Context, cli *urCli, anchor *sidecar.D
 	}
 	genesisSig, err := keys.SignGenesis(anchor.NetworkId, anchor.GenesisSha256)
 	params := &sidecar.DaemonRecoveryBindParams{
-		SigningPublicKey: keys.SigningPublicKey(),
-		XwingPublicKey:   keys.XwingPublicKey(),
-		GenesisSig:       genesisSig,
+		DaemonRecoveryScope: sidecar.DaemonRecoveryScope{Network: network},
+		SigningPublicKey:    keys.SigningPublicKey(),
+		XwingPublicKey:      keys.XwingPublicKey(),
+		GenesisSig:          genesisSig,
 	}
 	keys.Erase()
 	if err != nil {
@@ -221,6 +238,7 @@ func bindExistingRecoveryCode(ctx context.Context, cli *urCli, anchor *sidecar.D
 	switch {
 	case len(reply.ProposalId) != 0:
 		cli.printf("this recovery code doesn't count yet: an Owner or Admin has to approve it, and nobody approves their own, with ur admin changes sign %x\n", reply.ProposalId)
+		urPrintProposalWaits(ctx, cli, network, hex.EncodeToString(reply.ProposalId))
 	case reply.Pending || reply.RewrapPending:
 		cli.printf("recovery code bound, pending\n")
 	default:
@@ -230,12 +248,12 @@ func bindExistingRecoveryCode(ctx context.Context, cli *urCli, anchor *sidecar.D
 }
 
 // ur login's offer of a recovery code to a person who has none here, on /dev/tty: first to bind the one they have
-// (D-CORE-25), then to draw a new one, as the apps' first page does. standing is showUrLoginStanding's. A daemon that does
-// not answer the anchor yet (no Genesis anchored) offers nothing, and ur status names the command. The login stands
-// whatever comes of it.
-func offerUrRecoveryCode(ctx context.Context, cli *urCli, standing *urNetworkStanding) error {
+// (D-CORE-25), then to draw a new one, as the apps' first page does. network is the one signed in to, standing is
+// showUrLoginStanding's. A daemon that does not answer the anchor yet (no Genesis anchored) offers nothing, and ur status
+// names the command. The login stands whatever comes of it.
+func offerUrRecoveryCode(ctx context.Context, cli *urCli, network string, standing *urNetworkStanding) error {
 	anchor := &sidecar.DaemonRecoveryAnchorReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodRecoveryAnchor, nil, false, anchor); err != nil {
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodRecoveryAnchor, &urNetworkParams{Network: network}, false, anchor); err != nil {
 		return nil
 	}
 	none := standing != nil && standing.NoCode && !standing.CodeWaits
@@ -252,7 +270,7 @@ func offerUrRecoveryCode(ctx context.Context, cli *urCli, standing *urNetworkSta
 			"If you already have this network's 12-word recovery code, bind it here so one code serves every device.\n")
 		confirmed, err := confirmOnTty(cli, "bind your existing recovery code?")
 		if err == nil && confirmed {
-			err = bindExistingRecoveryCode(ctx, cli, anchor)
+			err = bindExistingRecoveryCode(ctx, cli, network, anchor)
 			if refused := (*urRecoveryUnlockError)(nil); errors.As(err, &refused) {
 				// the login stands without a code
 				cli.printf("%s\n", refused)
@@ -271,7 +289,7 @@ func offerUrRecoveryCode(ctx context.Context, cli *urCli, standing *urNetworkSta
 	}
 	confirmed, err := confirmOnTty(cli, "get your 12 words now?")
 	if err == nil && confirmed {
-		if err = drawUrRecoveryCode(ctx, cli, anchor, false); err == nil {
+		if err = drawUrRecoveryCode(ctx, cli, network, anchor, false); err == nil {
 			return nil
 		}
 		cli.printf("%s\n", sidecar.HarnessSanitizeLine(err.Error()))

@@ -139,7 +139,7 @@ type ComputePriceList struct {
 	SearchNanoUsd int64 `json:"search_nano_usd"`
 	// Each engine's price of a search, the default engine first; empty with SearchNanoUsd 0.
 	Searches []*ComputePriceListSearch `json:"searches,omitempty"`
-	// The pill of a web search (DESIGN-COMPUTE §59), and the page's words and companies for the public answer beside
+	// The least private pill of the search engines (DESIGN-COMPUTE §59), each one's own in Searches; and the page's words and companies for the public answer beside
 	// the list; empty and nil where the signed policy has no page.
 	SearchTier   sidecar.ModelTier                `json:"search_tier,omitempty"`
 	PrivacyTiers *sidecar.ComputePublicModelTiers `json:"-"`
@@ -244,6 +244,8 @@ type ComputePriceListSearch struct {
 	Engine string `json:"engine"`
 	// In nano-USD.
 	NanoUsd int64 `json:"nano_usd"`
+	// Its pill (DESIGN-COMPUTE §59), empty where the signed policy has no page of them.
+	Tier sidecar.ModelTier `json:"tier,omitempty"`
 }
 
 // One seller's offer of a shape, as the hour's read gave it.
@@ -274,6 +276,8 @@ type ComputePriceListArgs struct {
 	Policy *sidecar.ComputePolicy
 	// The frontier comparison card's data. nil: the release's data file (ComputeFrontierReleaseData).
 	Frontier *ComputeFrontierData
+	// The local model's package labels and contexts, as the release cut exports them. nil: this release's file.
+	Local []byte
 	// The markup, the hour's step, and the plans', credits', pay as you go's and storage's figures. nil:
 	// DefaultComputeLedgerSettings.
 	Ledger *ComputeLedgerSettings
@@ -317,7 +321,11 @@ func ComputePriceListOf(args *ComputePriceListArgs) (*ComputePriceList, error) {
 	if ledger.StorageGbMonthNanoUsd <= 0 {
 		return nil, fmt.Errorf("%w: storage's price is positive", ErrComputePriceList)
 	}
-	local, err := computeLocalPriceRow(computeLocalPriceData)
+	localData := args.Local
+	if localData == nil {
+		localData = computeLocalPriceData
+	}
+	local, err := computeLocalPriceRow(localData)
 	if err != nil {
 		return nil, err
 	}
@@ -357,10 +365,16 @@ func ComputePriceListOf(args *ComputePriceListArgs) (*ComputePriceList, error) {
 	}
 	if args.Policy != nil {
 		list.PrivacyTiers = args.Policy.PublicModelTiers()
-		for _, engine := range computePriceListSearchEngines {
-			if tier := args.Policy.PublicModelTier("search:" + engine); tier != "" {
-				list.SearchTier = tier
-				break
+		if list.PrivacyTiers != nil {
+			for i, engine := range computePriceListSearchEngines {
+				if tier := args.Policy.SearchTier(engine); i == 0 {
+					list.SearchTier = tier
+				} else {
+					list.SearchTier = list.SearchTier.Lower(tier)
+				}
+			}
+			for _, search := range list.Searches {
+				search.Tier = args.Policy.SearchTier(search.Engine)
 			}
 		}
 		for _, row := range list.Models {

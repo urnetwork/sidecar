@@ -1,18 +1,20 @@
 package sidecartest
 
 // §22.8's groups row (KEYS-M2-31): the harness at reduced scale in every run, and at full scale, 10, 100 and 1,000
-// leaves with 5,000 wrapped holders under the ios32 surrogate's memory limit, behind -groups-bench-full. The size
+// leaves with 5,000 wrapped holders under the ios32 surrogate's memory limit, behind -groups-bench-full or
+// SIDECAR_GROUPS_BENCH_FULL=1, which a binary that several runs share takes where it takes no flag of ours. The size
 // assertions against §10.6's table are the root's mls_sizes_test.go.
 
 import (
 	"crypto/ed25519"
 	"flag"
+	"os"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-var groupsBenchFull = flag.Bool("groups-bench-full", false, "run §22.8's groups row at full scale: 10, 100 and 1,000 leaves, 5,000 wrapped holders, 32 MiB")
+var groupsBenchFull = flag.Bool("groups-bench-full", os.Getenv("SIDECAR_GROUPS_BENCH_FULL") == "1", "run §22.8's groups row at full scale: 10, 100 and 1,000 leaves, 5,000 wrapped holders, 32 MiB")
 
 // Every row a groups run names, per group and per object.
 var groupsBenchGroupRows = []string{
@@ -85,7 +87,7 @@ func TestGroupsBenchAtReducedScale(t *testing.T) {
 // (§22.9), and this leg's pointers are not that cell's.
 func TestGroupsBenchAtFullScale(t *testing.T) {
 	if !*groupsBenchFull {
-		t.Skip("full scale runs with -groups-bench-full")
+		t.Skip("full scale runs with -groups-bench-full or SIDECAR_GROUPS_BENCH_FULL=1")
 	}
 	settings := DefaultGroupsBenchSettings()
 	report := runGroupsBench(t, settings)

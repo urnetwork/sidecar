@@ -196,7 +196,9 @@ func (self *harnessSessionJournal) questionSession() (*SessionJournal, *SidecarR
 }
 
 // A result has to be durable before a later sequential call can start. Require
-// a stable, complete view proving there is no later local session entry.
+// a stable, complete view proving there is no later local session entry. A child
+// that goes on while the question waits may put its refused files on this run's
+// record (harness_deadline_refused_kept.go), which is no call's result.
 func (self *harnessSessionJournal) questionContinuationClear(ctx context.Context, tail *HarnessJournalNode, stop *harnessQuestionStopProof) (bool, error) {
 	if tail.recordSequence == 0 || tail.recorded == nil || tail.untrustedAccounting {
 		return false, nil
@@ -211,6 +213,9 @@ func (self *harnessSessionJournal) questionContinuationClear(ctx context.Context
 				return false, nil
 			}
 			entry := sessionContinueEntryOf(body.GetItem())
+			if harnessRefusalRecorded(entry) {
+				return false, nil
+			}
 			return stop == nil || !harnessQuestionStopControl(entry) ||
 				stop.matchesControl(header, record.writer.sidecarId, entry, body), nil
 		}, func(view *SessionRunView, writerId Id) (bool, error) {
@@ -227,6 +232,9 @@ func (self *harnessSessionJournal) questionContinuationClear(ctx context.Context
 						return false, ErrHarnessWorkHistory
 					}
 					entry := sessionContinueEntryOf(node.Body.GetItem())
+					if harnessRefusalRecorded(entry) {
+						continue
+					}
 					if stop == nil || !harnessQuestionStopControl(entry) {
 						return true, nil
 					}
@@ -541,12 +549,12 @@ func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn
 		record = &harnessQuestionRecord{Turn: identity, TurnCount: turn.turnCount, CallId: call.ToolCallId(),
 			Request: HarnessQuestionRequest{
 				Id: NewId(), AgentId: call.AgentId(), RunId: runId, Questions: questions,
-				AskedAt: now, Attended: call.Attached(), Tainted: call.Run().Tainted(),
+				AskedAt: now, Attended: call.Attached() || 0 < turn.waits, Tainted: call.Run().Tainted(),
 			},
 		}
 		if !record.Request.Attended {
 			record.Resolution = record.Request.recommend(now, HarnessQuestionUnattended)
-		} else if timeout := self.harness.settings.QuestionTimeout; timeout > 0 {
+		} else if timeout := turn.timeout(self.harness.settings); timeout > 0 {
 			record.Request.Deadline = now.Add(timeout)
 		}
 		prompt.Records = append(prompt.Records, *record)
@@ -561,7 +569,7 @@ func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn
 	if call.Run().Tainted() {
 		record.Request.Tainted = true
 	}
-	wait := &harnessQuestionWait{request: record.Request, prompt: turn.prompt, turn: record.Turn, callId: record.CallId, done: make(chan struct{})}
+	wait := &harnessQuestionWait{request: record.Request, prompt: turn.prompt, turn: record.Turn, callId: record.CallId, driven: 0 < turn.waits, done: make(chan struct{})}
 	self.stateLock.Lock()
 	if self.active[wait.request.Id] != nil {
 		self.stateLock.Unlock()
@@ -888,10 +896,27 @@ func (self *harnessQuestions) replayPersonWords(answer *HarnessQuestionResolutio
 		}
 		for i, record := range prompt.Records {
 			if matchesHarnessQuestionOnPath(agent, position, &record, turns[record.Turn.Key], identify) {
+				noteHarnessQuestionTargets(inputs, &record.Request)
 				noteHarnessQuestionPersonWords(inputs, record.Resolution, position.Order, i+1)
 			}
 		}
 	}
+}
+
+// Keeps a tainted run's question among what the run may have copied from untrusted text, so that a target the person only
+// picked there is not taken for one they named.
+func noteHarnessQuestionTargets(inputs *SafetyInputs, request *HarnessQuestionRequest) {
+	if inputs == nil || !request.Tainted {
+		return
+	}
+	texts := []string{}
+	for _, question := range request.Questions {
+		texts = append(texts, question.Question, question.Header)
+		for _, option := range question.Options {
+			texts = append(texts, option.Label, option.Description, option.Preview)
+		}
+	}
+	inputs.questionTargets(request.RunId, texts)
 }
 
 // Records exact Other text from the person with its durable prompt and call order.
@@ -1033,6 +1058,7 @@ func (self *harnessQuestions) restore(ctx context.Context, agent *harnessAgent, 
 		}
 		for i, record := range prompt.Records {
 			if matchesHarnessQuestionOnPath(agent, position, &record, turns[record.Turn.Key], identify) {
+				noteHarnessQuestionTargets(inputs, &record.Request)
 				noteHarnessQuestionPersonWords(inputs, record.Resolution, position.Order, i+1)
 				key := harnessQuestionReceiptKey{turn: record.Turn.Key, question: record.Request.Id}
 				if record.Resolution == nil && record.hasReceipt(receipts[key]) {
@@ -1553,12 +1579,13 @@ func (self *harnessQuestions) resumeQuestionBatch(ctx context.Context, agent *ha
 
 // Adds the question's prompt and turn identity to the batch context.
 func harnessQuestionBatchTurn(ctx context.Context, message *HarnessPiMessage, prompt harnessQuestionPromptPosition,
-	strength HarnessStrength, questionCap int64, turnCount int, recovered *harnessQuestionRecord) (context.Context, bool) {
+	strength HarnessStrength, questionCap int64, turnCount int, recovered *harnessQuestionRecord, programTimeout time.Duration) (context.Context, bool) {
 	id := message.object.str(harnessQuestionTurnIdMember)
 	if id == "" || prompt.Entry.Key == "" || message.object.str(harnessQuestionPromptIdMember) != prompt.Entry.Key {
 		return ctx, false
 	}
-	turn := harnessQuestionTurn{id: id, prompt: prompt, strength: strength, questionCap: questionCap, turnCount: turnCount, recovered: recovered}
+	turn := harnessQuestionTurn{id: id, prompt: prompt, strength: strength, questionCap: questionCap, turnCount: turnCount, recovered: recovered,
+		programTimeout: programTimeout}
 	return context.WithValue(ctx, harnessQuestionTurnKey{}, turn), recovered != nil
 }
 

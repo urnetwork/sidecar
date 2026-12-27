@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -21,7 +23,9 @@ type RgArgs struct {
 
 // The output includes any omission notices and the command's trusted status.
 type RgResult struct {
-	Text      string `json:"text"`
+	Text string `json:"text"`
+	// What rg prints on its standard error, for a terminal (RgAccess.Apart); elsewhere it is in Text.
+	Errors    string `json:"errors,omitempty"`
 	ExitCode  int    `json:"exit_code"`
 	Stop      string `json:"stop,omitempty"`
 	Untrusted bool   `json:"untrusted,omitempty"`
@@ -38,7 +42,7 @@ func (self *RgAccess) Search(ctx context.Context, in *RgArgs) (*RgResult, error)
 		read.NoSession = true
 	}
 	ctx = WithEvsReadContext(ctx, &read)
-	tool := &harnessRgTool{settings: DefaultHarnessSettings(), search: defaultHarnessRgSettings(), access: self}
+	tool := &harnessRgTool{settings: DefaultHarnessSettings(), search: defaultHarnessRgSettings(), access: self, apart: self.Apart}
 	return tool.searchArgs(ctx, in)
 }
 
@@ -56,18 +60,34 @@ func (self *harnessRgTool) searchArgs(ctx context.Context, in *RgArgs) (*RgResul
 	if err := json.Unmarshal(result.Details, out); err != nil {
 		return nil, err
 	}
-	out.Text = strings.TrimSuffix(result.Text, harnessRgStatusText(out.ExitCode))
+	status := harnessRgStatusText(out.ExitCode)
+	settled := struct {
+		Quiet bool `json:"quiet"`
+	}{}
+	if err := json.Unmarshal(result.Details, &settled); err != nil {
+		return nil, err
+	}
+	if settled.Quiet && out.ExitCode == 0 {
+		status = harnessRgQuietMatch
+	}
+	out.Text = strings.TrimSuffix(result.Text, status)
+	out.Errors = result.diagnostics
 	out.Untrusted = result.Trust == HarnessToolUntrusted
 	return out, nil
 }
 
-// Reuse the read tool's target classification and current policy.
+// Reuse the read tool's target classification and current policy. One of the daemon's own credentials refuses the
+// result. A text that only reads as a token is shown by the live check's marker, and refuses where the check left it.
 func rgNetworkAccess(ctx context.Context, network harnessDesignNetwork, clock Clock) (*RgAccess, error) {
-	matcher, err := network.SecretMatcher()
+	credentials, err := network.CredentialMatcher()
 	if err != nil {
 		return nil, err
 	}
-	access := &RgAccess{Now: clock.Now(), Secret: matcher}
+	tokens, err := network.SecretMatcher()
+	if err != nil {
+		return nil, err
+	}
+	access := &RgAccess{Now: clock.Now(), Secret: credentials, Shown: tokens}
 	kinds := map[Id]protocol.RepoKind{}
 	for _, id := range network.RepoIds() {
 		kind := network.RepoKind(id)
@@ -75,6 +95,7 @@ func rgNetworkAccess(ctx context.Context, network harnessDesignNetwork, clock Cl
 			kinds[id] = kind
 		}
 	}
+	identity := network.Identity()
 	for id, remote := range network.EvsRepoRemotes(kinds) {
 		if _, ok := kinds[id]; !ok {
 			continue
@@ -83,7 +104,7 @@ func rgNetworkAccess(ctx context.Context, network harnessDesignNetwork, clock Cl
 		if err != nil {
 			continue
 		}
-		access.Repos = append(access.Repos, &RgRepo{Remote: remote, Private: kinds[id] == protocol.RepoKind_REPO_KIND_VAULT, Reader: reader, Allow: func(ref, name string) bool {
+		access.Repos = append(access.Repos, &RgRepo{Remote: remote, IdUrl: EvsRepoIdUrl(identity, id), Private: kinds[id] == protocol.RepoKind_REPO_KIND_VAULT, Reader: reader, Allow: func(ref, name string) bool {
 			operation := harnessRepoRead
 			if name == "" {
 				operation = harnessRepoName
@@ -111,6 +132,9 @@ func (self *harnessRgTool) boundAccess(ctx context.Context) (context.Context, *R
 		if err != nil {
 			return ctx, nil, err
 		}
+		if host := self.harness.appHost(); host != nil {
+			access.Mobile = host.Mobile()
+		}
 		access.Taint = func(ctx context.Context) error { return call.Run().Taint(ctx, RunTaintUntrustedData) }
 		access.Mark = call.mark
 		run := call.Run().Id()
@@ -126,10 +150,13 @@ func (self *harnessRgTool) evs(ctx context.Context, options rgWalkOptions, args 
 	if err != nil {
 		return nil, err
 	}
-	budget, err := rgEvsReadBudget(args)
+	output.checked = access.Secret != nil || access.Shown != nil
+	budget, err := access.readBudget(args)
 	if err != nil {
 		return nil, err
 	}
+	// room for the notice of the files a spent budget leaves unsearched
+	output.remaining = max(0, output.remaining-harnessRgUnsearchedByteCount)
 	normalizer, err := indexNewNormalizer(indexLinkedTables())
 	if err != nil {
 		return nil, err
@@ -138,6 +165,9 @@ func (self *harnessRgTool) evs(ctx context.Context, options rgWalkOptions, args 
 	if err != nil {
 		return nil, err
 	}
+	if args.readsEveryFile() {
+		query.Groups = nil
+	}
 	var plan rgWalkPlan
 	defer func() { plan.close() }()
 	workspace, err := self.bindRoots(ctx, &plan, access, options, args, query, output)
@@ -145,6 +175,10 @@ func (self *harnessRgTool) evs(ctx context.Context, options rgWalkOptions, args 
 		return nil, err
 	}
 	if args.Mode != rgArgsModeFiles && args.MaxCount != nil && *args.MaxCount == 0 {
+		return output.result(self.settings.OutputByteCount)
+	}
+	if workspace != nil && args.sortsFiles() {
+		output.diagnostic(true, "rg: --sortr and --sort by a time order the files of ur:// paths. Search the workspace in a call of its own.\n")
 		return output.result(self.settings.OutputByteCount)
 	}
 	tool := *self
@@ -156,10 +190,86 @@ func (self *harnessRgTool) evs(ctx context.Context, options rgWalkOptions, args 
 	if err := plan.usable(ctx); err != nil {
 		return nil, err
 	}
-	if access.Secret != nil && access.Secret([]byte(out.Text)) {
-		return nil, errHarnessDesignSecret
+	if err := self.withheld(ctx, access, out.Text+out.diagnostics, output); err != nil {
+		return nil, err
 	}
 	return out, nil
+}
+
+// Refuses a result over refs that holds a credential as it was read, or that still reads as one the way the caller will
+// show it. output holds the lines that text shows in parts or in another form.
+func (self *harnessRgTool) withheld(ctx context.Context, access *RgAccess, text string, output *harnessRgOutput) error {
+	if access.Secret != nil && (access.Secret([]byte(text)) || access.Secret(output.read)) {
+		return errHarnessDesignSecret
+	}
+	if access.Shown == nil {
+		return nil
+	}
+	shown, err := self.redact(ctx, []byte(text))
+	if err != nil {
+		return err
+	}
+	if access.Shown(shown) || access.Shown(output.shownLines()) {
+		return errHarnessDesignSecret
+	}
+	return nil
+}
+
+// A search over refs that spends its read budget counts what it leaves: the walk goes on, reading no more file, and
+// asks the index which of the files left it rules out, since those are searched.
+type rgUnsearchedFiles struct {
+	// The budget is spent.
+	counting bool
+	// Files the walk offered, and those of them neither read nor ruled out.
+	fileCount       int
+	unsearchedCount int
+}
+
+// The notice of §32.4: how many files the budget left, and how to ask for less or read more.
+func (self *rgUnsearchedFiles) notice(budget int64) string {
+	return "[sidecar] rg stopped at its " + rgByteCountText(budget) + " read limit on this device: " +
+		rgCountText(self.unsearchedCount) + " of " + rgCountText(self.fileCount) +
+		" files not searched. Narrow the paths, -g or -t, use a longer literal, or raise --ur-max-read.\n"
+}
+
+// The most bytes the notice takes, whatever its three numbers.
+const harnessRgUnsearchedByteCount = 256
+
+// A whole number of the largest binary unit a byte count divides by, as --ur-max-read takes one.
+func rgByteCountText(byteCount int64) string {
+	units := []string{"B", "KiB", "MiB", "GiB"}
+	unit := 0
+	for unit+1 < len(units) && 0 < byteCount && byteCount%1024 == 0 {
+		byteCount /= 1024
+		unit += 1
+	}
+	return rgCountText(int(byteCount)) + " " + units[unit]
+}
+
+// A count with a comma between its thousands.
+func rgCountText(count int) string {
+	digits := strconv.Itoa(count)
+	for index := len(digits) - 3; 0 < index; index -= 3 {
+		digits = digits[:index] + "," + digits[index:]
+	}
+	return digits
+}
+
+// How long ago, in the largest whole unit, as a person says it.
+func rgAgoText(age time.Duration) string {
+	for _, unit := range []struct {
+		name   string
+		length time.Duration
+	}{{name: "day", length: 24 * time.Hour}, {name: "hour", length: time.Hour}, {name: "minute", length: time.Minute}} {
+		if unit.length <= age {
+			count := int(age / unit.length)
+			if count == 1 {
+				return "1 " + unit.name + " ago"
+			}
+			return rgCountText(count) + " " + unit.name + "s ago"
+		}
+	}
+	return "less than a minute ago"
 }
 
 // Coverage and withheld counts are trusted notices outside any writer's text.
@@ -168,13 +278,15 @@ func (self *harnessRgOutput) refNotices(plan rgWalkPlan) {
 	for _, root := range plan.roots {
 		if dir, ok := root.(*rgEvsDirectory); ok {
 			withheld += dir.ref.withheld
-			if dir.ref.coverage != "" {
+			if dir.ref.offline {
+				self.diagnostic(false, "[sidecar] searched ", dir.ref.repo.Remote.Url, " ", dir.ref.coverage, ": this device can't reach its store.\n")
+			} else if dir.ref.coverage != "" {
 				self.diagnostic(false, "[sidecar] ", dir.ref.repo.Remote.Url, " ", dir.ref.coverage, "\n")
 			}
 		}
 	}
 	if withheld > 0 {
-		self.diagnostic(false, fmt.Sprintf("[sidecar] %d files from untrusted writers matched and are withheld. --ur-untrusted=include shows them after tainting this run.\n", withheld))
+		self.diagnostic(false, fmt.Sprintf("[sidecar] %d files from untrusted writers matched and are withheld; --ur-untrusted=include shows them, after tainting this run.\n", withheld))
 	}
 }
 
@@ -198,7 +310,11 @@ func (self *harnessRgTool) bindRoots(ctx context.Context, plan *rgWalkPlan, acce
 				if err != nil {
 					return nil, err
 				}
-				root, err := rgWalkWorkspaceRoot(ctx, workspace, options, self.search.walk, true)
+				held := workspace
+				root, err := rgSparseRoot(ctx, self.sparseHost(ctx, held), self.search.sparse, func() (*SearchQuery, error) { return query, nil },
+					func(ctx context.Context) (rgWalkDirectory, error) {
+						return rgWalkWorkspaceRoot(ctx, held, options, self.search.walk, true)
+					})
 				if err != nil {
 					return nil, err
 				}

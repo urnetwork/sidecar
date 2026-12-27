@@ -73,7 +73,7 @@ func (self *evsTestWorld) entrySha256Of(t *testing.T, version uint64, path strin
 // the original's. Once a committed ERASE destroys the secret's key, export writes it as its erased stub in each commit
 // holding it, rewrites c1 and c2 over it, c3 over its rewritten parent though its own tree keeps its oid, and the tag
 // over c2, git fsck clean: c0 keeps its oid, every other byte of a rewritten object is its own, each rewritten commit's
-// note names its original and c1's push's note the stub, no originals are left beside the export, and two exporters
+// note names its original and c1's push's note the stub, no originals are left in the export, and two exporters
 // write one history.
 func TestEvsExportStubsAGitModeBlobAnEraseDestroyedAndRewritesWhatHoldsIt(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
@@ -130,8 +130,8 @@ func TestEvsExportStubsAGitModeBlobAnEraseDestroyedAndRewritesWhatHoldsIt(t *tes
 			t.Fatalf("%s: exported %+v", label, result.Refs)
 		}
 		evsTestGit(t, dir, "fsck", "--strict", "--no-dangling")
-		if left, _ := filepath.Glob(filepath.Join(filepath.Dir(dir), ".ur-export-originals-*")); len(left) != 0 {
-			t.Fatalf("%s: originals left beside the export: %v", label, left)
+		if left, _ := filepath.Glob(filepath.Join(dir, "ur-export-*")); len(left) != 0 {
+			t.Fatalf("%s: originals left in the export: %v", label, left)
 		}
 		return dir, result
 	}

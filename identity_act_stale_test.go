@@ -1,9 +1,9 @@
 package sidecar
 
 // CORE-M4-02: §7.10's stale row on the admitting device. The revocations ride the admission's act, under its one
-// presence check, and post before the admission; each post and retry re-checks the Worker at its groups' current epoch,
-// dropping one that holds a leaf again; a kill between them reposts the same bytes in the same order; an admin's device
-// revokes only what it saw removed and offers nothing; an AdminSet member's Worker goes as its own proposal.
+// presence check, and post before the admission; each post and retry reads the Worker's last use again, dropping one that
+// ran since; a kill between them reposts the same bytes in the same order; an admin's device revokes only what it reads as
+// stale and offers nothing; an AdminSet member's Worker goes as its own proposal; the device list shows a stale one.
 
 import (
 	"bytes"
@@ -20,40 +20,45 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The admitting device's group view as a test scripts it: each Worker's leaves by group, which a test may change between
-// the act's decision and its post, and every Remove it commits.
-type testStaleGroupView struct {
+// When the member's page Workers last ran, as a test scripts it: each Worker's last use, which a test may change between
+// the act's decision and its post.
+type testWorkerUseView struct {
 	stateLock sync.Mutex
-	leaves    map[Id][]*SidecarStaleLeaf
-	// calls to StaleLeaves so far, and a change run before the answer to the call of that number
-	calls      int
-	changeAt   map[int]func()
-	commits    [][2]Id
-	commitErr  error
-	answerErr  error
-	commitSeen func()
+	uses      map[Id]*SidecarWorkerUse
+	// reads so far, and a change run before the answer to the read of that number
+	calls     int
+	changeAt  map[int]func()
+	answerErr error
 }
 
-func newTestStaleGroupView() *testStaleGroupView {
-	return &testStaleGroupView{leaves: map[Id][]*SidecarStaleLeaf{}, changeAt: map[int]func(){}}
+func newTestWorkerUseView() *testWorkerUseView {
+	return &testWorkerUseView{uses: map[Id]*SidecarWorkerUse{}, changeAt: map[int]func(){}}
 }
 
-// Sets workerId's leaf in groupId.
-func (self *testStaleGroupView) set(groupId Id, workerId Id, state SidecarStaleLeafState, writer bool) {
+// When a Worker the test calls live or stale last ran.
+var testWorkerLastChange = time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC)
+
+// Sets workerId's last use.
+func (self *testWorkerUseView) set(workerId Id, stale bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	leaves := slices.DeleteFunc(self.leaves[workerId], func(leaf *SidecarStaleLeaf) bool { return leaf.GroupId == groupId })
-	self.leaves[workerId] = append(leaves, &SidecarStaleLeaf{
-		GroupId:    groupId,
-		WorkerId:   workerId,
-		Epoch:      7,
-		State:      state,
-		Writer:     writer,
-		LastChange: time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC),
-	})
+	self.uses[workerId] = &SidecarWorkerUse{WorkerId: workerId, Stale: stale, StaleDays: 90, LastChange: testWorkerLastChange}
 }
 
-func (self *testStaleGroupView) StaleLeaves(ctx context.Context, workerIds []Id) ([]*SidecarStaleLeaf, error) {
+// The Workers it calls stale, without a read.
+func (self *testWorkerUseView) staleIds() []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ids := []Id{}
+	for workerId, use := range self.uses {
+		if use.Stale {
+			ids = append(ids, workerId)
+		}
+	}
+	return ids
+}
+
+func (self *testWorkerUseView) WorkerUses(ctx context.Context, workerIds []Id) ([]*SidecarWorkerUse, error) {
 	self.stateLock.Lock()
 	self.calls += 1
 	change := self.changeAt[self.calls]
@@ -66,32 +71,14 @@ func (self *testStaleGroupView) StaleLeaves(ctx context.Context, workerIds []Id)
 	if self.answerErr != nil {
 		return nil, self.answerErr
 	}
-	answer := []*SidecarStaleLeaf{}
+	answer := []*SidecarWorkerUse{}
 	for _, workerId := range workerIds {
-		for _, leaf := range self.leaves[workerId] {
-			copied := *leaf
+		if use, ok := self.uses[workerId]; ok {
+			copied := *use
 			answer = append(answer, &copied)
 		}
 	}
 	return answer, nil
-}
-
-func (self *testStaleGroupView) CommitStaleRemove(ctx context.Context, groupId Id, workerId Id) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.commitErr != nil {
-		return self.commitErr
-	}
-	self.commits = append(self.commits, [2]Id{groupId, workerId})
-	if self.commitSeen != nil {
-		self.commitSeen()
-	}
-	for _, leaf := range self.leaves[workerId] {
-		if leaf.GroupId == groupId {
-			leaf.State = SidecarStaleLeafRemoved
-		}
-	}
-	return nil
 }
 
 // The test's world: this device, a member, and the member's page Workers.
@@ -99,15 +86,14 @@ type testStaleWorld struct {
 	sidecar   *Sidecar
 	authority *testActAuthority
 	deltaApi  *testDeltaApi
-	view      *testStaleGroupView
+	view      *testWorkerUseView
 	memberId  Id
-	groupId   Id
 	// the Worker being admitted
 	newWorkerId Id
 }
 
 // This device as memberId's consented device (member true) or an admin's device of another member (member false), with
-// a group view installed.
+// its last uses scripted.
 func newTestStaleWorld(t *testing.T, member bool) *testStaleWorld {
 	t.Helper()
 	sidecar, authority, deltaApi := newActTestSidecar(t)
@@ -115,9 +101,8 @@ func newTestStaleWorld(t *testing.T, member bool) *testStaleWorld {
 		sidecar:     sidecar,
 		authority:   authority,
 		deltaApi:    deltaApi,
-		view:        newTestStaleGroupView(),
+		view:        newTestWorkerUseView(),
 		memberId:    NewId(),
-		groupId:     NewId(),
 		newWorkerId: NewId(),
 	}
 	identity := sidecar.currentIdentity()
@@ -132,7 +117,7 @@ func newTestStaleWorld(t *testing.T, member bool) *testStaleWorld {
 	}
 	authority.consents[[2]Id{identity.SidecarId, ownMemberId}] = true
 	authority.stateLock.Unlock()
-	t.Cleanup(sidecar.InstallStaleGroupView(world.view))
+	t.Cleanup(sidecar.InstallWorkerUseView(world.view))
 	return world
 }
 
@@ -153,6 +138,15 @@ func (self *testStaleWorld) admitWorker() Id {
 	return workerId
 }
 
+// The context of a yes whose person was shown the member's browsers that are closed now.
+func (self *testStaleWorld) shown(t *testing.T) context.Context {
+	if self.sidecar.workerUseView() == nil {
+		return WithSignsOutShown(t.Context(), nil)
+	}
+	pageIds := self.sidecar.pageWorkerIds(self.authority, self.memberId, &self.newWorkerId)
+	return WithSignsOutShown(t.Context(), slices.DeleteFunc(self.view.staleIds(), func(id Id) bool { return !slices.Contains(pageIds, id) }))
+}
+
 // An act admitting the new Worker, with the stale revocations it carries.
 func (self *testStaleWorld) admissionAct(t *testing.T) (*sidecarAct, *SidecarStaleRevocations) {
 	t.Helper()
@@ -167,7 +161,7 @@ func (self *testStaleWorld) admissionAct(t *testing.T) (*sidecarAct, *SidecarSta
 	}); err != nil {
 		t.Fatal(err)
 	}
-	revocations, err := act.AddStaleRevocations(t.Context(), self.memberId, &self.newWorkerId)
+	revocations, err := act.AddStaleRevocations(self.shown(t), self.memberId, &self.newWorkerId)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,8 +221,8 @@ func TestStaleRevocationRidesTheAct(t *testing.T) {
 	world := newTestStaleWorld(t, true)
 	stale := world.admitWorker()
 	live := world.admitWorker()
-	world.view.set(world.groupId, stale, SidecarStaleLeafRemoved, true)
-	world.view.set(world.groupId, live, SidecarStaleLeafLive, true)
+	world.view.set(stale, true)
+	world.view.set(live, false)
 	check, checks, seen := world.presence(t)
 
 	act, revocations := world.admissionAct(t)
@@ -269,8 +263,8 @@ func TestRevocationsPostBeforeAdmission(t *testing.T) {
 	world := newTestStaleWorld(t, true)
 	first := world.admitWorker()
 	second := world.admitWorker()
-	world.view.set(world.groupId, first, SidecarStaleLeafRemoved, true)
-	world.view.set(world.groupId, second, SidecarStaleLeafRemoved, true)
+	world.view.set(first, true)
+	world.view.set(second, true)
 
 	act, _ := world.admissionAct(t)
 	if _, err := act.Run(t.Context(), nil); err != nil {
@@ -296,15 +290,15 @@ func TestRevocationsPostBeforeAdmission(t *testing.T) {
 	}
 }
 
-// §7.10 and §5.9: the decision is made again before the post. A Worker back in a group by a resync between the act's
+// §7.10 and §5.9: the decision is made again before the post. A Worker that runs again between the act's
 // decision and its post is not revoked: its revocation is dropped unposted, and the admission still goes.
-func TestRecheckDropsWorkerBackInAGroup(t *testing.T) {
+func TestRecheckDropsAWorkerThatRanAgain(t *testing.T) {
 	world := newTestStaleWorld(t, true)
 	worker := world.admitWorker()
-	world.view.set(world.groupId, worker, SidecarStaleLeafRemoved, true)
-	// the re-check, the view's second answer, finds it resynced (KF5)
+	world.view.set(worker, true)
+	// the re-check, the view's second answer, finds a new key of it
 	world.view.changeAt[2] = func() {
-		world.view.set(world.groupId, worker, SidecarStaleLeafLive, true)
+		world.view.set(worker, false)
 	}
 
 	act, revocations := world.admissionAct(t)
@@ -330,43 +324,12 @@ func TestRecheckDropsWorkerBackInAGroup(t *testing.T) {
 	}
 }
 
-// A due Remove is this device's to commit, and it commits it after the decision and before the revocation posts; a
-// Worker due in a group where this device is no writer leaf is not stale in its view.
-func TestDueRemoveCommitsBeforeTheRevocation(t *testing.T) {
-	world := newTestStaleWorld(t, true)
-	due := world.admitWorker()
-	notWriter := world.admitWorker()
-	world.view.set(world.groupId, due, SidecarStaleLeafDue, true)
-	world.view.set(world.groupId, notWriter, SidecarStaleLeafDue, false)
-	postsAtCommit := -1
-	world.view.commitSeen = func() {
-		postsAtCommit = len(world.deltaApi.postsSoFar())
-	}
-
-	act, revocations := world.admissionAct(t)
-	if len(revocations.Revoked) != 1 || revocations.Revoked[0] != due {
-		t.Fatalf("revoked %v", revocations.Revoked)
-	}
-	if len(world.view.commits) != 0 {
-		t.Fatal("a Remove committed before the act ran")
-	}
-	if _, err := act.Run(t.Context(), nil); err != nil {
-		t.Fatal(err)
-	}
-	if len(world.view.commits) != 1 || world.view.commits[0] != [2]Id{world.groupId, due} {
-		t.Errorf("commits %v", world.view.commits)
-	}
-	if postsAtCommit != 0 {
-		t.Errorf("the Remove committed after %d posts", postsAtCommit)
-	}
-}
-
 // §5.6's sign row with §7.10: a kill between the revocations and the admission leaves the rest pending, and the next
 // start posts the very same bytes in the act's order, the revocation re-checked first.
 func TestKillBetweenAdmissionAndRevocationsRepostsSameBytes(t *testing.T) {
 	world := newTestStaleWorld(t, true)
 	worker := world.admitWorker()
-	world.view.set(world.groupId, worker, SidecarStaleLeafRemoved, true)
+	world.view.set(worker, true)
 
 	act, _ := world.admissionAct(t)
 	// the revocation's answer is lost: the admission is not posted ahead of it
@@ -403,7 +366,7 @@ func TestKillBetweenAdmissionAndRevocationsRepostsSameBytes(t *testing.T) {
 	// and a kill after the revocation landed reposts only the admission, its same bytes
 	again := newTestStaleWorld(t, true)
 	againWorker := again.admitWorker()
-	again.view.set(again.groupId, againWorker, SidecarStaleLeafRemoved, true)
+	again.view.set(againWorker, true)
 	againAct, _ := again.admissionAct(t)
 	again.deltaApi.answers = []string{"ok", "lost"}
 	if _, err := againAct.Run(t.Context(), nil); !errors.Is(err, ErrSidecarActPending) {
@@ -423,7 +386,7 @@ func TestKillBetweenAdmissionAndRevocationsRepostsSameBytes(t *testing.T) {
 func TestRetryWithoutTheViewKeepsTheActPending(t *testing.T) {
 	world := newTestStaleWorld(t, true)
 	worker := world.admitWorker()
-	world.view.set(world.groupId, worker, SidecarStaleLeafRemoved, true)
+	world.view.set(worker, true)
 	act, _ := world.admissionAct(t)
 	world.deltaApi.answers = []string{"lost"}
 	act.Run(t.Context(), nil)
@@ -441,16 +404,16 @@ func TestRetryWithoutTheViewKeepsTheActPending(t *testing.T) {
 	}
 }
 
-// Owner decision 126: an admin's device revokes only the Workers it saw removed as stale in its own groups, and offers
-// none; a Worker none of its groups seated, or one still live, is the member's to revoke.
-func TestAdminRevokesOnlyWhatItSaw(t *testing.T) {
+// Owner decision 126: an admin's device revokes only the Workers it reads as stale, and offers none; a Worker that nothing
+// says anything of, or one that runs, is the member's to revoke.
+func TestAdminRevokesOnlyWhatItReadsAsStale(t *testing.T) {
 	world := newTestStaleWorld(t, false)
 	seen := world.admitWorker()
-	unseated := world.admitWorker()
+	unread := world.admitWorker()
 	live := world.admitWorker()
-	world.view.set(world.groupId, seen, SidecarStaleLeafRemoved, true)
-	world.view.set(world.groupId, live, SidecarStaleLeafLive, true)
-	_ = unseated
+	world.view.set(seen, true)
+	world.view.set(live, false)
+	_ = unread
 
 	act, revocations := world.admissionAct(t)
 	if len(revocations.Revoked) != 1 || revocations.Revoked[0] != seen {
@@ -464,14 +427,14 @@ func TestAdminRevokesOnlyWhatItSaw(t *testing.T) {
 	}
 	for _, post := range world.deltaApi.postsSoFar() {
 		if signedType, sidecarId := testPostedStatement(t, post); signedType == bridge.SignedType_SIGNED_SIDECAR_REVOKE && sidecarId != seen {
-			t.Errorf("revoked %s, which it did not see removed", sidecarId)
+			t.Errorf("revoked %s, which it did not read as stale", sidecarId)
 		}
 	}
 }
 
-// A Worker no group of this device seated, and every Worker while no group view is installed, is never revoked here:
-// the member's consented device offers it instead.
-func TestNoGroupSeatedRevokesNothing(t *testing.T) {
+// A Worker whose last use nothing says, and every Worker while no view is installed, is never revoked here: the member's
+// consented device offers it instead.
+func TestAWorkerWithoutAKnownLastUseIsNotRevoked(t *testing.T) {
 	world := newTestStaleWorld(t, true)
 	worker := world.admitWorker()
 	_, revocations := world.admissionAct(t)
@@ -481,11 +444,11 @@ func TestNoGroupSeatedRevokesNothing(t *testing.T) {
 
 	none := newTestStaleWorld(t, true)
 	noneWorker := none.admitWorker()
-	none.view.set(none.groupId, noneWorker, SidecarStaleLeafRemoved, true)
-	none.sidecar.InstallStaleGroupView(nil)
+	none.view.set(noneWorker, true)
+	none.sidecar.InstallWorkerUseView(nil)
 	_, noViewRevocations := none.admissionAct(t)
 	if len(noViewRevocations.Revoked) != 0 {
-		t.Errorf("revoked %v with no group view", noViewRevocations.Revoked)
+		t.Errorf("revoked %v with no view", noViewRevocations.Revoked)
 	}
 }
 
@@ -503,7 +466,7 @@ func (self *testProposalAuthority) ProposalRequired(statement *SidecarStatement)
 func TestAdminSetMemberGetsItsOwnProposal(t *testing.T) {
 	world := newTestStaleWorld(t, true)
 	worker := world.admitWorker()
-	world.view.set(world.groupId, worker, SidecarStaleLeafRemoved, true)
+	world.view.set(worker, true)
 	t.Cleanup(world.sidecar.InstallAuthority(&testProposalAuthority{testActAuthority: world.authority}))
 
 	act, revocations := world.admissionAct(t)
@@ -542,7 +505,7 @@ func TestAdminSetMemberGetsItsOwnProposal(t *testing.T) {
 func TestPageWorkerAdmissionCarriesStaleRevocations(t *testing.T) {
 	world := newTestStaleWorld(t, true)
 	worker := world.admitWorker()
-	world.view.set(world.groupId, worker, SidecarStaleLeafRemoved, true)
+	world.view.set(worker, true)
 	approvalId, err := world.sidecar.OpenAdmission(&SidecarAdmissionRequest{
 		SidecarId:         world.newWorkerId,
 		MemberId:          world.memberId,
@@ -552,7 +515,7 @@ func TestPageWorkerAdmissionCarriesStaleRevocations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := world.sidecar.DecideApproval(t.Context(), approvalId, SidecarDecisionApprove, SidecarActConfirmed, nil); err != nil {
+	if err := world.sidecar.DecideApproval(world.shown(t), approvalId, SidecarDecisionApprove, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	posts := world.deltaApi.postsSoFar()
@@ -587,5 +550,75 @@ func TestPendingActRecordRoundTrip(t *testing.T) {
 				t.Errorf("damaged record: %v", err)
 			}
 		}
+	}
+}
+
+// A browser that is a full device of its member (owner decision 1436's bit) leaves the list as a page that only reads
+// does, and no other device ever does, however long ago it ran.
+func TestAClosedFullBrowserIsRevokedAndNoOtherDevice(t *testing.T) {
+	world := newTestStaleWorld(t, true)
+	browser, laptop := world.admitWorker(), world.admitWorker()
+	world.authority.stateLock.Lock()
+	world.authority.sidecars[browser].Row.Capabilities = configCapabilityBrowser
+	world.authority.sidecars[laptop].Row.Capabilities = 0
+	world.authority.stateLock.Unlock()
+	world.view.set(browser, true)
+	world.view.set(laptop, true)
+
+	_, revocations := world.admissionAct(t)
+	if len(revocations.Revoked) != 1 || revocations.Revoked[0] != browser || len(revocations.Offered) != 0 {
+		t.Errorf("revoked %v, offered %+v", revocations.Revoked, revocations.Offered)
+	}
+}
+
+// §5.6's list: a browser reads stale, with its last use, once a read said so, which the first list has made without
+// waiting for it; one that runs again is live at the next read. A device that is no browser is neither.
+func TestDevicesShowsAClosedBrowserAsStale(t *testing.T) {
+	world := newTestStaleWorld(t, true)
+	browser, laptop := world.admitWorker(), world.admitWorker()
+	world.authority.stateLock.Lock()
+	world.authority.sidecars[laptop].Row.Capabilities = 0
+	world.authority.stateLock.Unlock()
+	world.view.set(browser, true)
+	world.view.set(laptop, true)
+	changed := make(chan struct{}, 8)
+	t.Cleanup(world.sidecar.AddEventCallback(func(event SidecarEvent) {
+		if event.Kind == SidecarEventState {
+			changed <- struct{}{}
+		}
+	}))
+	read := func() map[Id]MemberDevice {
+		t.Helper()
+		devices, err := world.sidecar.Devices()
+		if err != nil {
+			t.Fatal(err)
+		}
+		byId := map[Id]MemberDevice{}
+		for _, device := range devices {
+			byId[device.SidecarId] = device
+		}
+		return byId
+	}
+	if first := read(); first[browser].State != MemberDeviceLive {
+		t.Errorf("the browser is %s before any read", first[browser].State)
+	}
+	select {
+	case <-changed:
+	case <-time.After(30 * time.Second):
+		t.Fatal("no event says that the browser became stale")
+	}
+	devices := read()
+	if device := devices[browser]; device.State != MemberDeviceStale || !device.LastChange.Equal(testWorkerLastChange) {
+		t.Errorf("the closed browser is %+v", device)
+	}
+	if device := devices[laptop]; device.State != MemberDeviceLive || !device.LastChange.IsZero() {
+		t.Errorf("the laptop is %+v", device)
+	}
+	world.view.set(browser, false)
+	if _, err := world.sidecar.readWorkerUses(t.Context(), []Id{browser}); err != nil {
+		t.Fatal(err)
+	}
+	if device := read()[browser]; device.State != MemberDeviceLive {
+		t.Errorf("a browser that runs again is %s", device.State)
 	}
 }

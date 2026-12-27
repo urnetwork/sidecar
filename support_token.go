@@ -31,6 +31,20 @@ type SupportTokenForgetter interface {
 	ForgetSupportToken()
 }
 
+// A token source that knows what its last token was granted, so a client reads no more events than the token may.
+type SupportEventsScoper interface {
+	// member for a token that reads its member's whole conversation, mine for one that reads its sidecar's own items
+	SupportEventsScope() string
+}
+
+// The events source's last token may read: its member's, unless the source says that the grant is the sidecar's own.
+func supportEventsScope(source SupportTokenSource) string {
+	if scoper, ok := source.(SupportEventsScoper); ok {
+		return scoper.SupportEventsScope()
+	}
+	return supportEventsMember
+}
+
 // Forgets the source's token when err is the service's refusal of it, a 401; any other answer keeps it.
 func forgetRefusedSupportToken(source SupportTokenSource, err error) {
 	if err == nil || supportServiceResultOf(err) != SupportLogPostResultUnauthorized {
@@ -57,6 +71,8 @@ type sidecarSupportTokenSource struct {
 	tokens supportServiceTokens
 	// where the service's host comes from: the newest verified policy's support line
 	policy SupportPolicySource
+	// what of the scopes this device may ask for by its own log, or why it may ask for none; nil asks for them all
+	permitted func(scopes []string) ([]string, error)
 
 	stateLock sync.Mutex
 	// the resource and scopes of the last grant, asked again while its resource stands; nil asks supportTokenScopes
@@ -93,6 +109,11 @@ func (self *sidecarSupportTokenSource) SupportToken(ctx context.Context) (string
 		}
 		return slices.Clone(self.scopes)
 	}()
+	if self.permitted != nil {
+		if scopes, err = self.permitted(scopes); err != nil {
+			return "", err
+		}
+	}
 	token, granted, err := self.tokens.GrantedServiceToken(ctx, resource, scopes)
 	if err != nil {
 		return "", err
@@ -108,6 +129,17 @@ func (self *sidecarSupportTokenSource) SupportToken(ctx context.Context) (string
 		self.scopes = slices.Clone(granted)
 	}()
 	return token, nil
+}
+
+// See SupportEventsScoper. The exchange grants a tagged sidecar no feedback:read:member, and the service refuses
+// scope=member without it, so such a sidecar reads its own items (§28.9, Q-SUP-9). Before a first grant it is member's.
+func (self *sidecarSupportTokenSource) SupportEventsScope() string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if 0 < len(self.scopes) && !slices.Contains(self.scopes, AclFeedbackScopeReadMember) {
+		return supportEventsMine
+	}
+	return supportEventsMember
 }
 
 // See SupportTokenForgetter: the kept token for the last grant's resource and scopes goes, and the next call asks every

@@ -176,8 +176,8 @@ func TestEgressChangeTemplateBindsTheRequirement(t *testing.T) {
 
 // Every field a row binds in its templates is one of its optional fields, or one only version 6 fills, which a use may
 // leave empty: a required one every use fills, so a template leaving it empty would cover nothing, and one outside the
-// row no action sets. Two kinds bind some: egress_change its requirement of default egress, and a publish its open
-// routes and visitors-pay mode (QD-1510).
+// row no action sets. Three kinds bind some: egress_change its requirement of default egress, a publish its open
+// routes and visitors-pay mode (QD-1510), and bridge_expose what a map dials (DESIGN 17.9).
 func TestTemplateBoundFieldsAreOptional(t *testing.T) {
 	fields := (&protocol.CanonicalAction{}).ProtoReflect().Descriptor().Fields()
 	bindingKinds := []SidecarActionKind{}
@@ -193,9 +193,11 @@ func TestTemplateBoundFieldsAreOptional(t *testing.T) {
 	}
 	row, _ := CanonicalActionFields(SidecarActionEgressChange)
 	publish, _ := CanonicalActionFields(SidecarActionPublish)
-	if !slices.Equal(bindingKinds, []SidecarActionKind{SidecarActionPublish, SidecarActionEgressChange}) ||
+	expose, _ := CanonicalActionFields(SidecarActionExpose)
+	if !slices.Equal(bindingKinds, []SidecarActionKind{SidecarActionPublish, SidecarActionExpose, SidecarActionEgressChange}) ||
+		!slices.Equal(expose.TemplateBound, []protoreflect.FieldNumber{5}) ||
 		!slices.Equal(row.TemplateBound, []protoreflect.FieldNumber{canonicalActionFieldRequireDefaultEgress}) ||
 		!slices.Equal(publish.TemplateBound, []protoreflect.FieldNumber{canonicalActionFieldOpenRoutes, canonicalActionFieldVisitorPays}) {
-		t.Errorf("kinds %v bind fields in their templates, egress_change's %v and a publish's %v", bindingKinds, row.TemplateBound, publish.TemplateBound)
+		t.Errorf("kinds %v bind fields in their templates, egress_change's %v, a publish's %v and an exposure's %v", bindingKinds, row.TemplateBound, publish.TemplateBound, expose.TemplateBound)
 	}
 }

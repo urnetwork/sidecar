@@ -102,6 +102,46 @@ func scriptedTestAnswer(t *testing.T, model *ScriptedModel, call *sidecar.InferC
 	return events
 }
 
+// A turn after a tool's result takes the call that carries it with whatever was said since, and no call that carries
+// another result, or whose model answered that one already.
+func TestScriptedModelMatchesAfterToolResult(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	model := newTestScriptedModel(t, clock, &ScriptedTurn{Match: &ScriptedMatch{AfterToolCallId: "call_7"}, Text: []string{"one"}})
+	result, note := scriptedTestToolResult("call_7", "written"), scriptedTestUser("the next step is ready")
+	for _, messages := range [][]*sidecar.InferMessage{
+		{note},
+		{result, scriptedTestToolResult("call_8", "written"), note},
+		{result, {Role: sidecar.InferRoleAssistant}, note},
+	} {
+		if err := model.Generate(t.Context(), scriptedTestCall(ScriptedModelDefaultName, messages...), (&scriptedTestEvents{}).emit); !errors.Is(err, ErrScriptedModelUnmatched) {
+			t.Fatalf("a call without the newest result answered %v", err)
+		}
+	}
+	if text := scriptedTestAnswer(t, model, scriptedTestCall(ScriptedModelDefaultName, result, note, scriptedTestUser("and a steer"))).text(); text != "one" {
+		t.Fatalf("the call after the result answered %q", text)
+	}
+}
+
+// A turn for a prompt takes the call that carries it with the Harness's notes after it, and no call without the prompt,
+// or whose model answered it already.
+func TestScriptedModelMatchesAfterUserText(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	model := newTestScriptedModel(t, clock, &ScriptedTurn{Match: &ScriptedMatch{AfterUserText: "say alpha"}, Text: []string{"one"}})
+	prompt, note := scriptedTestUser("say alpha in 10 minutes"), scriptedTestUser("deliver the first pass on its checks")
+	for _, messages := range [][]*sidecar.InferMessage{
+		{note},
+		{scriptedTestToolResult("call_7", "say alpha"), note},
+		{prompt, {Role: sidecar.InferRoleAssistant}, note},
+	} {
+		if err := model.Generate(t.Context(), scriptedTestCall(ScriptedModelDefaultName, messages...), (&scriptedTestEvents{}).emit); !errors.Is(err, ErrScriptedModelUnmatched) {
+			t.Fatalf("a call without the prompt answered %v", err)
+		}
+	}
+	if text := scriptedTestAnswer(t, model, scriptedTestCall(ScriptedModelDefaultName, prompt, note)).text(); text != "one" {
+		t.Fatalf("the call after the prompt answered %q", text)
+	}
+}
+
 // Each call takes the first turn not yet taken, in script order, whose match holds: an unmatched turn waits for a call
 // it matches, a call no turn left matches is refused with a named error and takes nothing, and once every turn is
 // taken a call is refused as the script having run out.
@@ -259,6 +299,20 @@ func TestScriptedModelCutsTheStreamWhereTold(t *testing.T) {
 			code:  sidecar.InferErrorCapacity,
 		},
 		{
+			// an answer that goes on around its calls, its deltas counted where they go out
+			turn: &ScriptedTurn{
+				Text: []string{"first"},
+				ToolCalls: []*ScriptedToolCall{
+					{Id: "call_x", Name: "lookup", Arguments: `{}`, Text: []string{"and", "then"}},
+					{Id: "call_y", Name: "lookup", Arguments: `{}`, Text: []string{"done"}},
+				},
+				Cut: &ScriptedCut{AfterDeltas: 5},
+			},
+			trace: []string{"start", "text:first", "tool_call_start:call_x lookup", "tool_call_args:{}", "tool_call_end:call_x {}", "text:and", "text:then",
+				"tool_call_start:call_y lookup", "tool_call_args:{}", "tool_call_end:call_y {}"},
+			code: sidecar.InferErrorEngineFailed,
+		},
+		{
 			turn:  &ScriptedTurn{Text: []string{"a"}, Cut: &ScriptedCut{AfterDeltas: 0}},
 			trace: []string{"start"},
 			code:  sidecar.InferErrorEngineFailed,
@@ -389,6 +443,18 @@ func TestScriptedModelRunsOutWithANamedError(t *testing.T) {
 	if trace := events.trace(); len(trace) != 0 {
 		t.Fatalf("a refused call emitted %v", trace)
 	}
+	// a refused call shifts the later ones, and each turn still names the call that took it
+	late := &ScriptedTurn{Text: []string{"late"}}
+	if err := model.Script(late); err != nil {
+		t.Fatal(err)
+	}
+	if model.Took(late) != nil {
+		t.Fatal("a turn no call has taken names one")
+	}
+	scriptedTestAnswer(t, model, scriptedTestCall(ScriptedModelDefaultName, scriptedTestUser("third")))
+	if took := model.Took(late); took == nil || took.Turn != 1 || took.Request.Messages[0].Text() != "third" || len(model.Calls()) != 3 {
+		t.Fatalf("the late turn was taken by %+v", took)
+	}
 
 	settings := DefaultScriptedModelSettings()
 	settings.CallMaxCount = 2
@@ -452,7 +518,7 @@ func TestScriptedModelManifestListsItsModels(t *testing.T) {
 			}
 		}
 	}
-	unbuilt := &sidecar.InferDeviceCapabilities{Platform: "darwin/amd64", Class: sidecar.InferDeviceClassLaptop, MemoryByteCount: 16 * 1024 * 1024 * 1024}
+	unbuilt := &sidecar.InferDeviceCapabilities{Platform: "freebsd/amd64", Class: sidecar.InferDeviceClassLaptop, MemoryByteCount: 16 * 1024 * 1024 * 1024}
 	catalog, err := sidecar.NewInferLocalCatalog(model.Manifest(), unbuilt, settings)
 	if err != nil {
 		t.Fatal(err)
@@ -480,6 +546,7 @@ func TestScriptedModelRefusesATurnItCannotPlay(t *testing.T) {
 		{ToolCalls: []*ScriptedToolCall{{Id: "call_1", Arguments: "{}"}}},
 		{ToolCalls: []*ScriptedToolCall{{Name: "lookup", Arguments: `{"q":1}`, ArgumentDeltas: []string{`{"q":`}}}},
 		{ToolCalls: []*ScriptedToolCall{{Name: "lookup", Arguments: `{}`, ArgumentDeltas: []string{"", `{}`}}}},
+		{ToolCalls: []*ScriptedToolCall{{Name: "lookup", Arguments: `{}`, Text: []string{""}}}},
 		{Text: []string{"a"}, Cut: &ScriptedCut{AfterDeltas: 2}},
 		{Text: []string{"a"}, Cut: &ScriptedCut{AfterDeltas: -1}},
 		{Text: []string{"a"}, Stall: NewScriptedStall(2)},

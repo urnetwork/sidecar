@@ -8,7 +8,7 @@
 // version 3 for Chutes and version 1 otherwise. Join wrapped lines with a space. Fill the enclave form with each
 // provider's <inside> line and the cloud form with each customer's <label>, <account> and <inside> lines (owner
 // decision 817). The harness form takes each binary's <harness>, <vendor> and <readers> lines (CO-52) and its
-// <training> line (CO-112, §47.8). Hold back the TEE-only promise until D-FL-1 and D-FL-2 both hold (D-FL-7).
+// <training> line (CO-112, §47.8), and what TEE only keeps, which D-FL-1 and D-FL-2 now both hold (D-FL-7, §47.16).
 // Fill the connect form with each service's <revocation> line and use generic wording for connect:custom's
 // <service> (QD-1440). The one translation is a test translation. With
 // SIDECAR_REGENERATE_DISCLOSURE_FIXTURE=1, TestComputeDisclosureTextsVersion1 writes the English texts again from the
@@ -35,8 +35,9 @@ var testDisclosureFixturePath = filepath.Join("testdata", "disclosure", "disclos
 // A support line whose list of companies is empty, which the fixture's support:urnetwork is the form of (§28.13).
 const testDisclosureSupportOwnLine = `{"host":"feedback.test.example","subprocessors":[]}`
 
-// Enable the last Private line when both attached runs and MCP results obey the floor (D-FL-7).
-const testDisclosureHarnessTeeOnlyReady = false
+// Carries the last Private line, since attached runs (harness_attached_gate.go) and MCP results (mcp/read_floor.go)
+// both obey the floor (D-FL-7).
+const testDisclosureHarnessTeeOnlyReady = true
 
 // The fixture's disclosures line.
 func testDisclosureFixture(t testing.TB) []*ComputePolicyDisclosure {
@@ -289,18 +290,13 @@ func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesign
 
 	fences = testDisclosureDesignFences(t, design, "### 21.6 ")
 	texts, _ = testDisclosureDesignParse(t, fences[0])
-	search := texts[""]
-	if search == nil || search.summary != "" {
-		t.Fatalf("§21.6's text %v", search)
+	for _, engine := range WebSearchEngines {
+		id := WebSearchDisclosureId(engine)
+		if texts[id] == nil || texts[id].summary == "" {
+			t.Fatalf("§21.6 holds no %s with its summary", id)
+		}
+		version1[id] = texts[id]
 	}
-	// §21.6's text has no Summary line; its To the UI row gives "the disclosure's one-line summary", which DESIGN-UI.md's
-	// T12 repeats
-	toTheUi := regexp.MustCompile(`the disclosure's one-line summary, "([^"]+)"`).FindStringSubmatch(design)
-	if toTheUi == nil {
-		t.Fatal("§21.6 names no one-line summary")
-	}
-	search.summary = toTheUi[1]
-	version1["search:parallel"] = search
 
 	fences = testDisclosureDesignFences(t, design, "### 25.12 ")
 	texts, fills = testDisclosureDesignParse(t, fences[0])
@@ -554,7 +550,7 @@ func testDisclosureRegenerateFixture(t *testing.T, version1 map[string]*testDisc
 		"inference:local", "inference:chutes", "inference:engy", "inference:saygm",
 		"harness:claude", "harness:codex", "harness:grok", "harness:agy", "harness:gemini", "harness:copilot",
 		"enclave:hippius", "enclave:lium", "enclave:cathedral", "enclave:gcp", "enclave:aws",
-		"search:parallel", "connect:google", "connect:microsoft", "connect:custom",
+		"search:brave", "search:parallel", "connect:google", "connect:microsoft", "connect:custom",
 		"listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok", "plan:google", "import:enclave",
 	}
 	regenerated := []*ComputePolicyDisclosure{}
@@ -680,6 +676,7 @@ func TestComputeDisclosureAsks(t *testing.T) {
 		"enclave:hippius":   {asks: true, label: ComputeLabelAp},
 		"enclave:lium":      {asks: true, label: ComputeLabelAp},
 		"enclave:cathedral": {asks: true, label: ComputeLabelAp},
+		"search:brave":      {asks: true},
 		"search:parallel":   {asks: true},
 		"connect:google":    {asks: true},
 		"connect:microsoft": {asks: true},

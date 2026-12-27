@@ -91,6 +91,8 @@ type HeadFork struct {
 	// The peer whose pin forks, or the prover a proof's fork names. Nil for a fork no peer showed, as
 	// ConfigLog's own.
 	PeerId *Id
+	// The log's own refusal of a recovery it holds a veto of (§7.9's precedence row), which ends once the log goes on.
+	Refused bool
 }
 
 // The fields HeadCheck and HeadCheckResult share (§6.5: the same fields and numbers), as their
@@ -293,12 +295,18 @@ const (
 	headCheckRelationConflict headCheckRelation = 4
 	// Past this device's pin.
 	headCheckRelationAhead headCheckRelation = 5
+	// Past this device's pin and served by api, on the log this device read on past an activation it refuses
+	// (headCheckReadPastSource): not this device's pin, and no open claim.
+	headCheckRelationReadPast headCheckRelation = 6
 )
 
 // pin against myPin, reading the digests behind it from auth.
 func headCheckRelate(auth HeadCheckAuthSource, myPin *bridge.AuthPin, pin *bridge.AuthPin) headCheckRelation {
 	switch {
 	case myPin.GetVersion() < pin.GetVersion():
+		if headCheckReadPast(auth, pin) {
+			return headCheckRelationReadPast
+		}
 		return headCheckRelationAhead
 	case myPin.GetVersion() == pin.GetVersion():
 		if bytes.Equal(myPin.GetChain(), pin.GetChain()) {
@@ -502,7 +510,7 @@ func headCheckReconcile(state headCheckState, mine *headCheckMine, peerId Id, me
 		}
 		pin := relayedCopy.GetPin()
 		switch headCheckRelate(auth, myPin, pin) {
-		case headCheckRelationSame, headCheckRelationOnChain:
+		case headCheckRelationSame, headCheckRelationOnChain, headCheckRelationReadPast:
 			continue
 		case headCheckRelationAhead:
 			next.fetch(mine, myPin, pin, path[0], path, false, &step)
@@ -510,8 +518,8 @@ func headCheckReconcile(state headCheckState, mine *headCheckMine, peerId Id, me
 		next.hold(mine, &headCheckUnverified{pin: headCheckPinCopy(pin), path: path, since: mine.now}, &step)
 	}
 
-	// a claim the peer made itself and no longer makes, now that it is on this device's chain
-	if peerRelation == headCheckRelationSame || peerRelation == headCheckRelationOnChain {
+	// a claim the peer made itself and no longer makes, now that it is on this device's chain or on what it read past it
+	if peerRelation == headCheckRelationSame || peerRelation == headCheckRelationOnChain || peerRelation == headCheckRelationReadPast {
 		next.unverified = slices.DeleteFunc(next.unverified, func(held *headCheckUnverified) bool {
 			return len(held.path) == 1 && held.path[0] == peerId && !headCheckPinEqual(held.pin, peerPin) &&
 				!(message.GetProven() != nil && headCheckPinEqual(held.pin, message.GetProven()))
@@ -674,7 +682,7 @@ func (self *headCheckState) dropFetch(pin *bridge.AuthPin) {
 }
 
 // After api has served what it will (FetchAuth returned, or its deadline passed): judges every pending
-// fetch against this device's pin now. One reached clears what was waiting on it; one api answered with
+// fetch against this device's pin now. One reached or read past clears what was waiting on it; one api answered with
 // another A is a fork for a peer's own pin and UNVERIFIED for a relayed one; one still ahead asks its
 // claimant for a proof once past due. The withheld tip ends its stop once served, and is a fork naming
 // its prover if api answers another A there.
@@ -721,7 +729,7 @@ func (self *headCheckState) servedOrForked(mine *headCheckMine, myPin *bridge.Au
 		return
 	}
 	switch headCheckRelate(mine.sources.Auth, myPin, self.withheld.pin) {
-	case headCheckRelationSame, headCheckRelationOnChain, headCheckRelationUnkept:
+	case headCheckRelationSame, headCheckRelationOnChain, headCheckRelationUnkept, headCheckRelationReadPast:
 		self.withheld = nil
 		step.served = true
 	case headCheckRelationConflict:
@@ -833,7 +841,7 @@ func headCheckRound(state headCheckState, mine *headCheckMine) (headCheckState, 
 	return next, step
 }
 
-// Drops UNVERIFIED pins this device has reached, those with a revoked or parked sidecar on their path,
+// Drops UNVERIFIED pins this device has reached or read past, those with a revoked or parked sidecar on their path,
 // and a fork's proven pin once its peer is revoked or parked, the denial §6.4's FORK row bounds. A pin a
 // peer claimed itself that api now answers with another A is the auth row's fork.
 func (self *headCheckState) sweep(mine *headCheckMine, myPin *bridge.AuthPin, step *headCheckStep) {
@@ -851,7 +859,7 @@ func (self *headCheckState) sweep(mine *headCheckMine, myPin *bridge.AuthPin, st
 			return true
 		}
 		switch headCheckRelate(mine.sources.Auth, myPin, held.pin) {
-		case headCheckRelationSame, headCheckRelationOnChain:
+		case headCheckRelationSame, headCheckRelationOnChain, headCheckRelationReadPast:
 			return true
 		case headCheckRelationConflict:
 			if held.direct {

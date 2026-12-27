@@ -9,8 +9,9 @@
 //	                  subject or a host. Its text is the daemon's own and the person's account, so it does not taint; it
 //	                  gives the run the private mark, as every use of a connection does (§7.8). Refused while the
 //	                  network's connect key is off or its policy unread. A connection being removed is left out
-//	service_call      W as its tool's tier, so a batch's calls run in order, its reads R, its outward calls filed through
-//	                  the run's gate before anything leaves, as the calendar's writes are (calendar_tools.go)
+//	service_call      R for a read and W for every other call, by the rules of the connection's service, W as its tool's
+//	                  own tier, its outward calls filed through the run's gate before anything leaves, as the calendar's
+//	                  writes are (calendar_tools.go)
 //
 // Both are registered for the local profile, in the daemon and the apps, and for the person's enclave (oauth_enclave.go); a
 // Harness no Sidecar hosts has neither. The descriptions and schemas are §25.9's, constants of this build, the path's bound
@@ -184,7 +185,7 @@ func (self *ServiceComponent) Connections(ctx context.Context, env *ServiceToolE
 
 // connections_list's body, as the records and the policy read now.
 func (self *ServiceComponent) connections(ctx context.Context, env *ServiceToolEnv) (*ServiceConnectionsList, error) {
-	view, connect, err := self.connectPolicy(false)
+	view, connect, err := self.connectPolicy(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -314,7 +315,7 @@ func (self *serviceHarnessTool) Schema() []byte {
 	return self.schema
 }
 
-// See HarnessTool: side by side with other tools, a batch's service_calls in order by its tier.
+// See HarnessTool: side by side with other tools, a batch's service_calls in order by the connection each one writes.
 func (self *serviceHarnessTool) Mode() string {
 	return HarnessToolParallel
 }
@@ -322,6 +323,26 @@ func (self *serviceHarnessTool) Mode() string {
 // See HarnessTool and the file header: connections_list R; service_call W, filing kind 26 through the run's gate where
 // §25.10 makes a call outward, before anything leaves.
 func (self *serviceHarnessTool) Tier() string {
+	return self.tier
+}
+
+// See HarnessRunTier: a read is R (§25.10), so it needs no plan first, as a write does. Arguments that do not read are R,
+// for Execute to refuse.
+func (self *serviceHarnessTool) RunTier(call *HarnessCall, args []byte) string {
+	if self.name != ServiceToolCall {
+		return self.tier
+	}
+	component, err := self.component()
+	if err != nil {
+		return self.tier
+	}
+	ctx := context.Background()
+	if call != nil && call.agent != nil && call.agent.lifeCtx != nil {
+		ctx = call.agent.lifeCtx
+	}
+	if component.reads(ctx, args) {
+		return HarnessToolTierRead
+	}
 	return self.tier
 }
 
@@ -370,6 +391,7 @@ func serviceHarnessEnv(call *HarnessCall) *ServiceToolEnv {
 			return MarkServiceRead(ctx, run.runs, run.Id(), definition)
 		},
 		Authorize: run.Authorize,
+		Emit:      call.Emit,
 	}
 	if call.Attached() {
 		env.Ask = call.Ask

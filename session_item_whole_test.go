@@ -113,6 +113,43 @@ func TestSessionItemWholeHoldsATextPartToItsItem(t *testing.T) {
 	}
 }
 
+// An omitted part names the text it was cut from by hash and size, and no other text or item.
+func TestSessionItemMatchesAnOmittedPart(t *testing.T) {
+	text := strings.Repeat("The delivery notes are available to the reviewer.\n", 400)
+	recorded, parts := testSessionItemWholeCut(t, testSessionItemWholeText(text), false, false)
+	if len(parts) != 1 || !parts[0].GetOmitted() {
+		t.Fatal("the fixture did not omit its part")
+	}
+	if !sessionItemMatches(canonicalSessionWorkFixture(t, testSessionItemWholeText(text)), recorded, parts) {
+		t.Fatal("an omitted part did not match its own text")
+	}
+	if !parts[0].GetOmitted() {
+		t.Fatal("the comparison changed the part it read")
+	}
+	changed := testSessionItemWholeText(text)
+	changed["timestamp"] = "2026-12-16T00:00:01.000Z"
+	for name, value := range map[string]map[string]any{
+		"text of the same size":  testSessionItemWholeText(text[:len(text)-2] + "!\n"),
+		"text of another size":   testSessionItemWholeText(text + "x"),
+		"another item around it": changed,
+	} {
+		if sessionItemMatches(canonicalSessionWorkFixture(t, value), recorded, parts) {
+			t.Fatalf("an omitted part matched %s", name)
+		}
+	}
+	// the hash alone, or the size alone, is not enough
+	for name, forge := range map[string]func(part *protocol.SessionPart){
+		"hash": func(part *protocol.SessionPart) { part.Sha256 = bytes.Repeat([]byte{0x5a}, len(part.GetSha256())) },
+		"size": func(part *protocol.SessionPart) { part.Size += 1 },
+	} {
+		forged := proto.CloneOf(parts[0])
+		forge(forged)
+		if sessionItemMatches(canonicalSessionWorkFixture(t, testSessionItemWholeText(text)), recorded, []*protocol.SessionPart{forged}) {
+			t.Fatalf("an omitted part of another %s matched", name)
+		}
+	}
+}
+
 // With no parts the recorded item is the uncut item, byte for byte.
 func TestSessionItemWholeWithoutPartsIsEquality(t *testing.T) {
 	value := testSessionItemWholeText("a short answer")

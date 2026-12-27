@@ -178,7 +178,7 @@ func RunPathEpochCopy(ctx context.Context, host *sidecar.ServiceHost, deps *EvsE
 	}
 	readSettings := *settings
 	// Tail lookup walks a history once. Keeping each record or page in a cache gains no later read.
-	readSettings.RecordCacheByteCount = 0
+	readSettings.RecordCacheByteCount, readSettings.ChangedPathsCacheByteCount = 0, 0
 	readSettings.LogPageCacheByteCount = 0
 	run := &copyRun{
 		ctx:        ctx,
@@ -257,7 +257,7 @@ func (self *copyRun) run() error {
 	if self.result.Superseded || len(self.sourceEpochs) == 0 {
 		return nil
 	}
-	index, err := newCopyMoveIndex(self.host.TemporaryDirectory)
+	index, err := newCopyMoveIndex(hostSpoolPlace(self.host))
 	if err != nil {
 		return err
 	}
@@ -361,7 +361,7 @@ func (self *copyRun) loadMoves() (*copyMoveOrder, error) {
 		if err != nil {
 			return nil, fmt.Errorf("the map's part %d: %w", part, err)
 		}
-		pathMap, err := scanCopyMapPart(self.host.TemporaryDirectory, object, hasher, func(move *sidecar.EvsScannedPathMove) error {
+		pathMap, err := scanCopyMapPart(hostSpoolPlace(self.host), object, hasher, func(move *sidecar.EvsScannedPathMove) error {
 			if ordered && move.Path.Compare(previous) <= 0 {
 				return invalid(fmt.Sprintf("part %d holds moves out of order", part))
 			}
@@ -411,8 +411,8 @@ func (self *copyRun) loadMoves() (*copyMoveOrder, error) {
 	return order, order.sortTail()
 }
 
-func scanCopyMapPart(directory string, object *sidecar.BlobObject, hasher *sidecar.EvsPathMapHasher, visit func(*sidecar.EvsScannedPathMove) error) (*protocol.EvsPathMap, error) {
-	part, _, err := spoolPathMapPart(directory, object, hasher)
+func scanCopyMapPart(spools spoolPlace, object *sidecar.BlobObject, hasher *sidecar.EvsPathMapHasher, visit func(*sidecar.EvsScannedPathMove) error) (*protocol.EvsPathMap, error) {
+	part, _, err := spoolPathMapPart(spools, object, hasher)
 	if err != nil {
 		return nil, err
 	}
@@ -435,7 +435,13 @@ func (self *copyRun) tailMoves(mapSha256 []byte, visit func(*sidecar.EvsScannedP
 		if err != nil {
 			return false, err
 		}
-		statementBytes, payloadBytes, err := sidecar.ParseEvsPushRecordBody(record.Body)
+		var statementBytes, payloadBytes []byte
+		var sealParts []*sidecar.EvsSealPart
+		if record.Type == protocol.EvsBatchRecordType_EVS_BATCH_SEAL {
+			statementBytes, sealParts, err = sidecar.ParseEvsSealRecordBody(record.Body)
+		} else {
+			statementBytes, payloadBytes, err = sidecar.ParseEvsPushRecordBody(record.Body)
+		}
 		if err != nil {
 			return false, err
 		}
@@ -447,6 +453,9 @@ func (self *copyRun) tailMoves(mapSha256 []byte, visit func(*sidecar.EvsScannedP
 		push := statement.Push
 		if push.GetPathEpoch() != self.epoch || !bytes.Equal(push.GetPathMapSha256(), mapSha256) {
 			return false, nil
+		}
+		if 0 < len(sealParts) {
+			return true, self.walkSealedTail(statement, sealParts, visit)
 		}
 		_, tail, err := sidecar.EvsCheckMappedRecordPayload(statement, payloadBytes, true)
 		if err != nil {
@@ -489,6 +498,40 @@ func (self *copyRun) tailMoves(mapSha256 []byte, visit func(*sidecar.EvsScannedP
 		page -= 1
 	}
 	return false, nil
+}
+
+// The tail of a PATH_EPOCH in parts, joined from the parts its seal names and held to the statement, each move visited
+// in order. The parts are held together while they are checked: a tail of so many moves is one mass creation's.
+func (self *copyRun) walkSealedTail(statement *sidecar.EvsStatement, sealParts []*sidecar.EvsSealPart, visit func(*sidecar.EvsScannedPathMove) error) error {
+	parts := make([][]byte, len(sealParts))
+	for i, sealPart := range sealParts {
+		record, err := ReadRecordLocated(self.ctx, self.records, self.locator, self.cluster, self.repoId, self.refId, sealPart.Place)
+		if err != nil {
+			return err
+		}
+		statementBytes, part, _, _, err := sidecar.ParseEvsSealPartRecord(record)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(statementBytes, statement.Bytes) {
+			return fmt.Errorf("%w: a seal's part place holds another push's part", ErrEvsStatementMismatch)
+		}
+		parts[i] = part
+	}
+	payload, _, err := sidecar.EvsCheckStoredSeal(statement, parts)
+	if err != nil {
+		return err
+	}
+	for _, item := range payload.TailMoves {
+		move, err := sidecar.ScanEvsTailMove(item, statement.Push.GetPathEpoch())
+		if err != nil {
+			return err
+		}
+		if err := visit(move); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Waits out the pacing window when this run spent its rate there: the repo's, faster while two or more sources stand,

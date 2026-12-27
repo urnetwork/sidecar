@@ -5,10 +5,7 @@
 // registers nothing; a failed or refused prompt signs nothing and takes the new key off the authenticator; a second key
 // from a device holding a live one is countersigned; a key is removed only from a device with a live key of its own;
 // the daemon's prompt yields a presence decision; each act asks the authenticator afresh; and a registration carries
-// the attestation its authenticator's client answered (QD-730's map) only where it verifies, answering the label its
-// release reads of it (QD-885): asserted for a packed statement off the vendor list and for any statement while its
-// format's pool is empty, attested where its root is pinned, and nothing signed for a forged apple statement against
-// apple's pinned root or for a statement that does not verify.
+// no attestation (owner decision 608).
 
 package sidecar
 
@@ -41,8 +38,8 @@ type testPresenceProvider struct {
 	assertCount   int
 	// what Assert answers instead of an assertion, nil to assert
 	refuse error
-	// a new key's KeyRegister.attestation, nil for none
-	attest  func(key *testPresenceKey) []byte
+	// told of each asking of the person, before Register or Assert answers; nil for none
+	asked   func()
 	removed [][]byte
 }
 
@@ -51,16 +48,15 @@ func newTestPresenceProvider(t testing.TB, alg bridge.KeyAlg) *testPresenceProvi
 }
 
 func (self *testPresenceProvider) Register(ctx context.Context) (*PresenceKeyHandle, error) {
+	if self.asked != nil {
+		self.asked()
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.registerCount += 1
 	key := newTestPresenceKey(self.t, fmt.Sprintf("provider key %d", self.registerCount), self.alg)
 	self.keyIdKeys[hex.EncodeToString(key.keyId)] = key
-	handle := &PresenceKeyHandle{KeyId: bytes.Clone(key.keyId), Alg: key.alg, PublicKey: bytes.Clone(key.publicKey)}
-	if self.attest != nil {
-		handle.Attestation = self.attest(key)
-	}
-	return handle, nil
+	return &PresenceKeyHandle{KeyId: bytes.Clone(key.keyId), Alg: key.alg, PublicKey: bytes.Clone(key.publicKey)}, nil
 }
 
 func (self *testPresenceProvider) Holds(keyId []byte) bool {
@@ -71,6 +67,9 @@ func (self *testPresenceProvider) Holds(keyId []byte) bool {
 }
 
 func (self *testPresenceProvider) Assert(ctx context.Context, keyId []byte, message []byte) (*bridge.WebAuthnEvidence, error) {
+	if self.asked != nil {
+		self.asked()
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.assertCount += 1
@@ -521,234 +520,88 @@ func TestFreshContextEachAct(t *testing.T) {
 	}
 }
 
-// A registration carries what its authenticator's client answered as the key's attestation, QD-730's map of a fmt none
-// object and the create ceremony's client data, once it verifies. One that fails, another key's, client data from an
-// origin off the table, the object with no map around it, or a statement that does not verify, registers nothing,
-// never as asserted, and the new key is taken off the authenticator.
-func TestRegistrationCarriesOnlyAnAttestationThatVerifies(t *testing.T) {
-	cas := newTestAttestCas(t)
+// A person who takes 45 s at the daemon's prompt times no request of 30 s out (§5.8, QD-518): the bound of the control
+// request that signs an act, decides a request or registers a key stands still at each asking, and the rest of its own
+// work's time runs on after it.
+func TestThePersonsTimeAtThePromptIsOutsideTheRequestsBound(t *testing.T) {
 	world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
-	world.provider.attest = func(key *testPresenceKey) []byte {
-		return newTestAttestation(cas, key).attestation(t, "none")
-	}
-	key, err := world.sidecar.RegisterPresenceKey(t.Context(), world.provider, SidecarActConfirmed, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if key.Label != PresenceLabelAsserted {
-		t.Errorf("a fmt none registration's label: %s", key.Label)
-	}
-	posted := postedStatements(t, world.sidecar)
-	if len(posted) != 1 {
-		t.Fatalf("%d statements posted", len(posted))
-	}
-	register := &protocol.KeyRegister{}
-	if err := proto.Unmarshal(posted[0].GetBody(), register); err != nil {
-		t.Fatal(err)
-	}
-	label, err := VerifyPresenceAttestation(register, world.sidecar.clock.Now().UnixMilli())
-	if err != nil || label != PresenceLabelAsserted || len(register.GetAttestation()) == 0 || !bytes.Equal(register.GetKeyId(), key.KeyId) {
-		t.Errorf("the registered key's attestation, %d bytes: %s, %v", len(register.GetAttestation()), label, err)
-	}
-	if err := VerifyPresenceRegistration(register, posted[0]); err != nil {
-		t.Errorf("the key's own proof beside its attestation: %v", err)
-	}
-
-	_, other := testAttestCredentials(t)
-	for i, attest := range []func(key *testPresenceKey) []byte{
-		func(key *testPresenceKey) []byte { return newTestAttestation(cas, other).attestation(t, "none") },
-		func(key *testPresenceKey) []byte {
-			clientData := testAttestClientData("webauthn.create", "https://presence.example")
-			return newTestAttestation(cas, key).withClientData(clientData).attestation(t, "none")
-		},
-		func(key *testPresenceKey) []byte { return newTestAttestation(cas, key).none() },
-		// a packed statement over another ceremony's client data: no empty pool excuses a signature that fails
-		func(key *testPresenceKey) []byte {
-			attestation := newTestAttestation(cas, key)
-			attestation.signedClientDataHash = bytes.Repeat([]byte{0x5a}, sha256.Size)
-			return attestation.attestation(t, "packed")
-		},
-		// and an apple statement whose certificate is another key's
-		func(key *testPresenceKey) []byte {
-			attestation := newTestAttestation(cas, key)
-			attestation.certificateKey = other
-			return attestation.attestation(t, "apple")
-		},
-	} {
-		world.provider.attest = attest
-		removedCount := len(world.provider.removed)
-		_, err := world.sidecar.RegisterPresenceKey(t.Context(), world.provider, SidecarActConfirmed, nil)
-		if !errors.Is(err, ErrPresenceKeyInvalid) || !errors.Is(err, ErrPresenceAttestation) {
-			t.Errorf("failing attestation %d: %v", i, err)
-		}
-		if len(postedStatements(t, world.sidecar)) != 1 || len(world.provider.removed) != removedCount+1 {
-			t.Errorf("failing attestation %d: posted %d, removed %d", i, len(postedStatements(t, world.sidecar)), len(world.provider.removed)-removedCount)
-		}
-	}
-
-	// a Secure Enclave key carries none
-	enclave := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
-	enclave.provider.attest = func(key *testPresenceKey) []byte {
-		return newTestAttestation(cas, key).attestation(t, "none")
-	}
-	if _, err := enclave.sidecar.RegisterPresenceKey(t.Context(), enclave.provider, SidecarActConfirmed, nil); !errors.Is(err, ErrPresenceAttestation) {
-		t.Errorf("an ecdsa-p256-sha256 key with an attestation: %v", err)
-	}
-	if len(postedStatements(t, enclave.sidecar)) != 0 {
-		t.Error("a statement was signed")
-	}
-}
-
-// The KeyRegister a registration under roots posted, the one statement its world's sidecar has signed, and the key the
-// registration answered.
-func registerTestAttestedKey(
-	t *testing.T,
-	world *testPresenceWorld,
-	roots *presenceAttestationRoots,
-) (*SidecarPresenceKey, *protocol.KeyRegister) {
-	t.Helper()
-	key, err := world.sidecar.registerPresenceKey(t.Context(), world.provider, SidecarActConfirmed, nil, roots)
-	if err != nil {
-		t.Fatal(err)
-	}
-	posted := postedStatements(t, world.sidecar)
-	if len(posted) != 1 {
-		t.Fatalf("%d statements posted", len(posted))
-	}
-	register := &protocol.KeyRegister{}
-	if err := proto.Unmarshal(posted[0].GetBody(), register); err != nil {
-		t.Fatal(err)
-	}
-	if err := VerifyPresenceRegistration(register, posted[0]); err != nil {
-		t.Fatalf("the key's own proof beside its attestation: %v", err)
-	}
-	return key, register
-}
-
-// A valid packed statement of a vendor off the release's list registers, labelled asserted (QD-137, QD-885): the
-// statement verifies and chains to no listed root, and the KeyRegister carries it whole.
-func TestValidPackedStatementOffTheListRegistersAsserted(t *testing.T) {
-	cas := newTestAttestCas(t)
-	world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
-	var carried []byte
-	world.provider.attest = func(key *testPresenceKey) []byte {
-		attestation := newTestAttestation(cas, key)
-		attestation.issuer = cas.software
-		carried = attestation.attestation(t, "packed")
-		return carried
-	}
-	key, register := registerTestAttestedKey(t, world, cas.roots())
-	if key.Label != PresenceLabelAsserted {
-		t.Errorf("the label: %s; want %s", key.Label, PresenceLabelAsserted)
-	}
-	if !bytes.Equal(register.GetAttestation(), carried) || len(carried) == 0 {
-		t.Error("the KeyRegister does not carry the authenticator's statement")
-	}
-}
-
-// A forged apple statement, a software key's that verifies in every way but its chain, registers nothing while apple's
-// root is pinned: no statement is signed, never one labelled asserted, and the key is taken off the authenticator.
-func TestForgedAppleStatementWithApplesRootPinnedRefuses(t *testing.T) {
-	cas := newTestAttestCas(t)
-	for _, format := range testAttestSingleVendorFormats {
-		world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
-		world.provider.attest = func(key *testPresenceKey) []byte {
-			attestation := newTestAttestation(cas, key)
-			attestation.issuer = cas.software
-			return attestation.attestation(t, format)
-		}
-		key, err := world.sidecar.registerPresenceKey(t.Context(), world.provider, SidecarActConfirmed, nil, cas.roots())
-		if !errors.Is(err, ErrPresenceKeyInvalid) || !errors.Is(err, ErrPresenceAttestation) || key != nil {
-			t.Errorf("%s by a software CA with its root pinned: %+v, %v", format, key, err)
-		}
-		if len(postedStatements(t, world.sidecar)) != 0 || len(world.provider.removed) != 1 {
-			t.Errorf("%s: posted %d, removed %d", format, len(postedStatements(t, world.sidecar)), len(world.provider.removed))
-		}
-	}
-}
-
-// With an empty pool, the release's until QD-137's step pins roots, a statement that verifies registers labelled
-// asserted in every format, whichever CA made its chain, through the exported registration.
-func TestEmptyPoolRegistersAsserted(t *testing.T) {
-	cas := newTestAttestCas(t)
-	for _, format := range testAttestChainedFormats {
-		for _, issuer := range []*testAttestCa{nil, cas.software} {
-			world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
-			world.provider.attest = func(key *testPresenceKey) []byte {
-				attestation := newTestAttestation(cas, key)
-				attestation.issuer = issuer
-				return attestation.attestation(t, format)
-			}
-			key, err := world.sidecar.RegisterPresenceKey(t.Context(), world.provider, SidecarActConfirmed, nil)
+	world.liveKey(world.sidecarId)
+	world.authority.stateLock.Lock()
+	world.authority.covered[bridge.SignedType_SIGNED_OWNER_CONFIRM] = true
+	world.authority.stateLock.Unlock()
+	approverWorld := &testApproverWorld{t: t, sidecar: world.sidecar, memberId: world.memberId, vaultId: NewId()}
+	approverWorld.log = &testApproverLog{logIds: []Id{approverWorld.vaultId}}
+	approverWorld.approver = NewApprovalApprover(world.sidecar, approverWorld.log)
+	request := approverWorld.put(world.sidecarId, testApproverDnsSet(t, "198.51.100.7"), "")
+	prompt := NewPresencePrompt(world.sidecar, world.provider)
+	for _, act := range []struct {
+		name string
+		// how often the person is asked
+		askedCount int
+		run        func(ctx context.Context) error
+	}{
+		{name: "an act", askedCount: 1, run: func(ctx context.Context) error {
+			act, err := world.sidecar.newAct(SidecarActConfirmed)
 			if err != nil {
-				t.Fatalf("%s, software CA %t: %v", format, issuer != nil, err)
+				return err
 			}
-			if key.Label != PresenceLabelAsserted || len(postedStatements(t, world.sidecar)) != 1 {
-				t.Errorf("%s, software CA %t: label %s, posted %d", format, issuer != nil, key.Label, len(postedStatements(t, world.sidecar)))
+			if err := act.Add(bridge.SignedType_SIGNED_OWNER_CONFIRM, &protocol.OwnerConfirm{SidecarId: world.otherId.Bytes()}); err != nil {
+				return err
 			}
+			_, err = act.Run(ctx, prompt)
+			return err
+		}},
+		{name: "a decision", askedCount: 1, run: func(ctx context.Context) error {
+			return approverWorld.approver.Decide(ctx, request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, prompt)
+		}},
+		{name: "a second key's registration", askedCount: 3, run: func(ctx context.Context) error {
+			_, err := world.sidecar.RegisterPresenceKey(ctx, world.provider, SidecarActConfirmed, prompt)
+			return err
+		}},
+	} {
+		clock := newPresenceActTestClock()
+		expired, asked := 0, 0
+		bound := newDaemonRequestBound(clock, 30*time.Second, func() { expired += 1 })
+		world.provider.asked = func() {
+			asked += 1
+			clock.advance(45 * time.Second)
 		}
+		if err := act.run(withDaemonRequestBound(t.Context(), bound)); err != nil {
+			t.Errorf("%s: %v", act.name, err)
+		}
+		if asked != act.askedCount || expired != 0 {
+			t.Errorf("%s asked the person %d times, and its request timed out %d times", act.name, asked, expired)
+		}
+		clock.advance(30 * time.Second)
+		if expired != 1 {
+			t.Errorf("%s left its request with no bound: it expired %d times once its own work's time passed", act.name, expired)
+		}
+		bound.end()
 	}
 }
 
-// A statement that fails to verify registers nothing, with its format's root pinned and with none pinned alike: each
-// format over another ceremony's client data.
-func TestStatementThatFailsToVerifyRefuses(t *testing.T) {
-	cas := newTestAttestCas(t)
-	for _, format := range append(slices.Clone(testAttestChainedFormats), "packed self") {
-		for i, roots := range []*presenceAttestationRoots{presenceReleaseAttestationRoots(), cas.roots()} {
-			world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
-			world.provider.attest = func(key *testPresenceKey) []byte {
-				attestation := newTestAttestation(cas, key)
-				attestation.signedClientDataHash = bytes.Repeat([]byte{0x5a}, sha256.Size)
-				return attestation.attestation(t, format)
-			}
-			key, err := world.sidecar.registerPresenceKey(t.Context(), world.provider, SidecarActConfirmed, nil, roots)
-			if !errors.Is(err, ErrPresenceKeyInvalid) || !errors.Is(err, ErrPresenceAttestation) || key != nil {
-				t.Errorf("%s against pools %d: %+v, %v", format, i, key, err)
-			}
-			if len(postedStatements(t, world.sidecar)) != 0 || len(world.provider.removed) != 1 {
-				t.Errorf("%s against pools %d: posted %d, removed %d", format, i, len(postedStatements(t, world.sidecar)), len(world.provider.removed))
-			}
+// A presence key registers with no attestation, under both of §16.6's profiles: KeyRegister.attestation, which api
+// stores and serves with the log, stays empty, and the key's own proof verifies beside it (owner decision 608).
+func TestAPresenceKeyRegistersWithNoAttestation(t *testing.T) {
+	for _, alg := range []bridge.KeyAlg{bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256} {
+		world := newTestPresenceWorld(t, alg)
+		key, err := world.sidecar.RegisterPresenceKey(t.Context(), world.provider, SidecarActConfirmed, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", alg, err)
 		}
-	}
-}
-
-// A statement chaining to a root the release pins registers labelled attested, in every chained format.
-func TestPinnedRootRegistersAttested(t *testing.T) {
-	cas := newTestAttestCas(t)
-	for _, format := range testAttestChainedFormats {
-		world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
-		world.provider.attest = func(key *testPresenceKey) []byte {
-			return newTestAttestation(cas, key).attestation(t, format)
+		posted := postedStatements(t, world.sidecar)
+		if len(posted) != 1 {
+			t.Fatalf("%s: %d statements posted", alg, len(posted))
 		}
-		key, _ := registerTestAttestedKey(t, world, cas.roots())
-		if key.Label != PresenceLabelAttested {
-			t.Errorf("%s: %s; want %s", format, key.Label, PresenceLabelAttested)
+		register := &protocol.KeyRegister{}
+		if err := proto.Unmarshal(posted[0].GetBody(), register); err != nil {
+			t.Fatal(err)
 		}
-	}
-}
-
-// A key registered while its format's pool was empty, labelled asserted, labels attested under a later release that
-// pins its root, from the KeyRegister it posted and the time it was registered at alone: no second ceremony, and
-// nothing stored but the statement (QD-885).
-func TestRegisteredLabelRisesWhenALaterReleasePinsItsRoot(t *testing.T) {
-	cas := newTestAttestCas(t)
-	for _, format := range testAttestChainedFormats {
-		world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
-		world.provider.attest = func(key *testPresenceKey) []byte {
-			return newTestAttestation(cas, key).attestation(t, format)
+		if len(register.GetAttestation()) != 0 || !bytes.Equal(register.GetKeyId(), key.KeyId) || register.GetAlg() != alg {
+			t.Errorf("%s: the KeyRegister carries %d bytes of attestation", alg, len(register.GetAttestation()))
 		}
-		key, register := registerTestAttestedKey(t, world, presenceReleaseAttestationRoots())
-		if key.Label != PresenceLabelAsserted {
-			t.Errorf("%s before its root is pinned: %s", format, key.Label)
-		}
-		registeredAt := world.sidecar.clock.Now()
-		label, err := verifyPresenceRegisterAttestation(register, cas.roots(), DefaultPresenceAttestationSettings(), registeredAt)
-		if err != nil || label != PresenceLabelAttested {
-			t.Errorf("%s under a release that pins its root: %s, %v", format, label, err)
-		}
-		if world.provider.registerCount != 1 {
-			t.Errorf("%s: %d registrations", format, world.provider.registerCount)
+		if err := VerifyPresenceRegistration(register, posted[0]); err != nil {
+			t.Errorf("%s: the key's own proof: %v", alg, err)
 		}
 	}
 }

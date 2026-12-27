@@ -73,6 +73,8 @@ func TestUrApprovalsLastingLists(t *testing.T) {
 			{Id: "egress:seven", Kind: sidecar.StandingApprovalEgress, EgressMode: "none", SidecarId: deskId, SidecarName: "desk"},
 			{Id: "group_address:eight", Kind: sidecar.StandingApprovalGroupAddress, Name: "billing@acme.example", SidecarId: deskId, SidecarName: "desk"},
 			{Id: "spending_limit:nine", Kind: sidecar.StandingApprovalSpendingLimit, Name: "$10.00", Period: sidecar.StandingApprovalPeriodDay, ForAgentId: &phoneId, SidecarId: deskId, SidecarName: "desk"},
+			{Id: "mail_server:ten", Kind: sidecar.StandingApprovalMailServer, Name: "old-mail.example", SidecarId: deskId, SidecarName: "desk", ApprovedOn: &deskId, ApprovedOnName: "desk",
+				Channel: "unlock", ExpiresMs: 1_800_000_000_000},
 		},
 		Ended: []*sidecar.StandingApprovalEnded{{Approval: &sidecar.StandingApproval{Kind: sidecar.StandingApprovalFinish, Name: "git.example/c"}, EndedOnName: "phone", EndedMs: 1_800_000_000_000}},
 	}}
@@ -98,6 +100,7 @@ func TestUrApprovalsLastingLists(t *testing.T) {
 		"The way to the internet  none\n  for desk\n",
 		"A group's mail address  billing@acme.example\n",
 		"A higher spending limit  $10.00 a day\n  for desk\n  for the agent " + phoneId.String() + "\n",
+		"Send mail to an unverified server  old-mail.example\n  for desk\n  approved on desk\n  until 2027-01-15T08:00:00Z\n  ur approvals take-back mail_server:ten\n",
 		"\nNo longer allowed\nFinish without asking  git.example/c\n  taken back on phone, 2027-01-15T08:00:00Z\n",
 	} {
 		if !strings.Contains(out, line) {

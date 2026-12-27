@@ -98,6 +98,35 @@ func TestMailImapUidsRiseAndSurviveARestart(t *testing.T) {
 	}
 }
 
+// A mailbox that counts the reads of its erasure notes, each of which a store on evs asks its server for.
+type testMailImapErasureStore struct {
+	*mailTestStore
+	erasureReadCount int
+}
+
+// Counts the read; nothing was erased.
+func (self *testMailImapErasureStore) Erasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error) {
+	self.erasureReadCount += 1
+	return nil, nil
+}
+
+// A folder of several of a person's pages is listed whole on one read of the erasure notes, however many it holds.
+func TestMailImapALongFolderReadsTheErasureNotesOnce(t *testing.T) {
+	mailbox := &testMailImapErasureStore{mailTestStore: newMailTestStore()}
+	clock := &mailTestClock{now: time.UnixMilli(1793923200000)}
+	count := 3*DefaultMailStoreSettings().PageEntryCount + 1
+	for n := range uint64(count) {
+		testMailImapDeliver(t, mailbox.mailTestStore, n+1, 1793923200000+n)
+	}
+	snapshot, err := testMailImapStore(t, mailbox, newTestMemoryStore(), clock).Select(context.Background(), MailImapFolderInbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Messages) != count || mailbox.erasureReadCount != 1 {
+		t.Fatalf("the folder lists %d of %d messages on %d reads of the erasure notes", len(snapshot.Messages), count, mailbox.erasureReadCount)
+	}
+}
+
 // A lost UID store raises UIDVALIDITY: a folder's file gone, or the whole store gone with the clock moved on.
 func TestMailImapLostUidsRaiseValidity(t *testing.T) {
 	ctx := context.Background()

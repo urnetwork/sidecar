@@ -315,7 +315,7 @@ func TestUrMailVaultPutChangesOnlyWhatItNames(t *testing.T) {
 	control := dialTestUrMailDaemon(t, daemon, sidecar.DaemonModeControl)
 	ctx := context.Background()
 	reply := &urMailVaultEntryReply{}
-	if err := control.Call(ctx, urMethodMailVaultPut, map[string]any{"entry_id": sidecar.Id{0x31}, "title": "a new title", "notes": ""}, true, reply); err != nil {
+	if err := control.Call(ctx, urMethodMailVaultPut, map[string]any{"entry_id": sidecar.Id{0x31}, "title": "a new title", "notes": "", "rotate": true}, true, reply); err != nil {
 		t.Fatal(err)
 	}
 	if len(target.client.updates) != 1 {
@@ -323,7 +323,7 @@ func TestUrMailVaultPutChangesOnlyWhatItNames(t *testing.T) {
 	}
 	update := target.client.updates[0]
 	if update.EntryId != (sidecar.Id{0x31}) || update.Title == nil || *update.Title != "a new title" || update.Notes == nil || *update.Notes != "" ||
-		update.Password != nil || update.Address != nil || update.Username != nil || update.Urls != nil || update.Totp != nil || update.ClearTotp {
+		!update.Rotate || update.Password != nil || update.Address != nil || update.Username != nil || update.Urls != nil || update.Totp != nil || update.ClearTotp {
 		t.Fatalf("the update %+v", update)
 	}
 	if reply.Entry == nil || reply.Entry.Title != "a new title" {
@@ -444,6 +444,8 @@ type testUrMailInboxClient struct {
 	lists             []*sidecar.MailListArgs
 	reads             []sidecar.MailMessageRef
 	heads             []bool
+	found             *sidecar.MailSearchPage
+	searches          []*sidecar.MailSearchArgs
 	flagRefs          [][]sidecar.MailMessageRef
 	flags             []*sidecar.MailInboxFlags
 	preferences       map[string]*sidecar.MailInboxPreference
@@ -457,7 +459,7 @@ type testUrMailInboxClient struct {
 	// each file attached, by its draft, its name and its bytes
 	files     map[sidecar.Id]string
 	attachErr error
-	found     []*sidecar.MailFindArgs
+	finds     []*sidecar.MailFindArgs
 	// what LoadSentPictures answers
 	loadId sidecar.Id
 }
@@ -465,7 +467,7 @@ type testUrMailInboxClient struct {
 func (self *testUrMailInboxClient) Find(ctx context.Context, args *sidecar.MailFindArgs) (*sidecar.MailFindResult, error) {
 	self.inboxLock.Lock()
 	defer self.inboxLock.Unlock()
-	self.found = append(self.found, args)
+	self.finds = append(self.finds, args)
 	return &sidecar.MailFindResult{Hits: []*sidecar.MailFindHit{{Id: "202612/a", Subject: args.Text}}, Limited: true, Kept: true,
 		LeftOut: &sidecar.SearchLeftOut{Text: true, BeforeMillis: 7}}, nil
 }
@@ -604,6 +606,13 @@ func testUrMailFile() []byte {
 
 func (self *testUrMailInboxClient) Unread(ctx context.Context) (*sidecar.MailInboxUnread, error) {
 	return self.unread, nil
+}
+
+func (self *testUrMailInboxClient) SearchMessages(ctx context.Context, args *sidecar.MailSearchArgs) (*sidecar.MailSearchPage, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.searches = append(self.searches, args)
+	return self.found, nil
 }
 
 func (self *testUrMailInboxClient) InboxSettings(ctx context.Context) (map[string]*sidecar.MailInboxPreference, error) {
@@ -828,6 +837,37 @@ func TestUrMailInboxReadsTaintTheCallerFirst(t *testing.T) {
 	}
 	if err := control.Call(ctx, urMethodMailRead, map[string]any{"id": "not an id"}, false, &json.RawMessage{}); err == nil || len(client.reads) != 4 {
 		t.Errorf("a read of no id: %v, %d reads", err, len(client.reads))
+	}
+}
+
+// mail.search reaches the core as asked, and taints the caller before an outside message it found goes out, a taint that
+// fails answering nothing.
+func TestUrMailSearchTaintsTheCallerFirst(t *testing.T) {
+	found := func(trust sidecar.MailTrust) *sidecar.MailSearchPage {
+		return &sidecar.MailSearchPage{Messages: []*sidecar.MailSearchMessage{{MailInboxMessage: *testUrMailInboxMessage(1, trust), Match: sidecar.MailSearchMatchConfirmed}}}
+	}
+	client := &testUrMailInboxClient{found: found(sidecar.MailTrustMember)}
+	target := &testUrMailInboxTarget{client: client}
+	control := dialTestUrMailDaemon(t, startTestControlDaemon(t, target, nil), sidecar.DaemonModeControl)
+	params := map[string]any{"network": "acme", "text": "plans", "trash": true, "older": true, "limit": 5}
+	page := &sidecar.MailSearchPage{}
+	if err := control.Call(t.Context(), urMethodMailSearch, params, false, page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Messages) != 1 || page.Messages[0].Id != client.found.Messages[0].Id || page.Messages[0].Match != sidecar.MailSearchMatchConfirmed || len(target.taints) != 0 {
+		t.Fatalf("a member's message found %+v, taints %v", page, target.taints)
+	}
+	if args := client.searches[0]; args.Text != "plans" || !args.IncludeTrash || args.IncludeSpam || !args.More || args.PageSize != 5 {
+		t.Errorf("the search asked %+v", args)
+	}
+	client.found = found(sidecar.MailTrustUntrusted)
+	if err := control.Call(t.Context(), urMethodMailSearch, params, false, page); err != nil || len(target.taints) != 1 || target.pids[0] != os.Getpid() {
+		t.Fatalf("an outside message found: %v, taints %v by %v", err, target.taints, target.pids)
+	}
+	target.taintErr = errors.New("the run store is away")
+	raw := json.RawMessage{}
+	if err := control.Call(t.Context(), urMethodMailSearch, params, false, &raw); err == nil || strings.Contains(string(raw), "a synthetic") {
+		t.Errorf("a search with its taint failing answered %s, %v", raw, err)
 	}
 }
 
@@ -1059,6 +1099,9 @@ func TestUrMailFlagsCheckAllHostedRuns(t *testing.T) {
 	}
 	if recorded, err := selectedRuns.List(ctx); err != nil || len(recorded) != 0 || !other.Sidecar().HarnessAncestor(ctx, pid) {
 		t.Fatalf("the recorded fixture run does not belong solely to the other network: %d, %v", len(recorded), err)
+	}
+	if own, err := selected.Sidecar().HarnessAncestorKnown(ctx, pid); err != nil || own {
+		t.Fatalf("the recorded fixture run does not belong solely to the other network: %v", err)
 	}
 	if client, err := target.mailFlagsClient(ctx, selected.NetworkId().String(), pid); client != nil || !errors.Is(err, errUrMailFlagsPersonOnly) {
 		t.Fatalf("a run from another hosted network reached the selected Mail component: %v", err)

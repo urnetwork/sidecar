@@ -14,7 +14,8 @@
 //	activate  on a spendable decision the gate runs the grant component, AclGrantFiler.Effect: it files GrantActivate
 //	          under the grant_id the approval fixes, AclGrantId(approval_id, payload_sha256), through sidecarAct, whose
 //	          pending statements retry the same bytes against POST /network/config/delta until they land; the grant
-//	          acts at once as a §7.9 delta, so nothing waits for an admin (owner decisions 8, 74)
+//	          acts at once as a §7.9 delta, so nothing waits for an admin (owner decisions 8, 74). For a requester that
+//	          reads no vault the approver's device files it (acl_grant_deliver.go)
 //	lookup    the component's Lookup is that grant_id in the log, the rows' active rule or spent id, so a restart
 //	          reconciles a use and a replay adds no second grant
 //	revoke    GrantRevoke by the subject, an approver or an admin (§8.8's rule, at every verifier); bridge_close files
@@ -522,6 +523,10 @@ func (self *aclGrantEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 			// past the plan's limit: the statement is dropped, so nothing of it can land
 			return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 		}
+		if errors.Is(err, ErrSidecarActPending) {
+			// it is posted again until it lands, so its caller learns which grant that is
+			return nil, &AclGrantUnconfirmedError{GrantId: bytes.Clone(grantId[:]), Err: err}
+		}
 		return nil, err
 	}
 	if self.confirm != nil {
@@ -539,14 +544,8 @@ func (self *aclGrantEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 // Whether the installed state holds a grant_id: an active rule, or a spent id, which every activation and revocation
 // leaves (plan-ACL-folded-grant-state #3).
 func (self *AclGrantFiler) held(grantId []byte) bool {
-	state := self.aclState()
-	if state == nil {
-		return false
-	}
-	if state.spentGrant(grantId) != nil {
-		return true
-	}
-	return slices.ContainsFunc(state.rules, func(rule aclRule) bool { return bytes.Equal(rule.row.GetRuleId(), grantId) })
+	engine := self.aclEngine()
+	return engine != nil && engine.holdsGrant(grantId)
 }
 
 // The grant component's Lookup (§16.6), from the stored action and the spend the gate carries in ctx: done with the
@@ -563,8 +562,13 @@ func (self *AclGrantFiler) Lookup(ctx context.Context, canonical []byte, effectK
 	return &SidecarOutcome{State: ApprovalOutcomeUncertain}, nil
 }
 
-// Registers the grant component's Lookup for the kinds whose action activates a grant: bridge_forward, socket_listen
-// and tls_publish. The answer removes them.
+// access_request's Lookup on a device that files grants: an endorsement's by its decision, a Harness grant's as Lookup's.
+func (self *AclGrantFiler) LookupAccessRequest(ctx context.Context, canonical []byte, effectKey []byte) (*SidecarOutcome, error) {
+	return sidecarAccessRequestLookup(self)(ctx, canonical, effectKey)
+}
+
+// Registers the grant component's Lookup for the kinds whose action activates a grant: bridge_forward, socket_listen,
+// tls_publish and a Harness access_request (LookupAccessRequest). The answer removes them.
 func (self *AclGrantFiler) Register() func() {
 	removes := []func(){self.registerRequested()}
 	for _, kind := range []SidecarActionKind{SidecarActionListen, SidecarActionPublish} {
@@ -581,13 +585,7 @@ func (self *AclGrantFiler) Register() func() {
 // agents.
 func (self *AclGrantFiler) registerRequested() func() {
 	removeForward := self.sidecar.RegisterEffectLookup(SidecarActionForward, self.Lookup)
-	removeAccess := self.sidecar.RegisterEffectLookup(SidecarActionAccessRequest, func(ctx context.Context, canonical, key []byte) (*SidecarOutcome, error) {
-		action, err := ParseStoredCanonicalAction(canonical)
-		if err != nil || !canonicalActionAsksForAgents(action.Action.GetVersion()) {
-			return &SidecarOutcome{State: ApprovalOutcomeUncertain}, nil
-		}
-		return self.Lookup(ctx, canonical, key)
-	})
+	removeAccess := self.sidecar.RegisterEffectLookup(SidecarActionAccessRequest, self.LookupAccessRequest)
 	return func() {
 		removeForward()
 		removeAccess()

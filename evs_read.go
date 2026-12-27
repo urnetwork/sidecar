@@ -271,12 +271,14 @@ type evsReadDropFunction func(*EvsRepo, *evsHttpEndpoint, *EvsVerifiedHead, stri
 // for a caller that will not wait, else the pass again once the holder answers.
 type evsReadOfflineFunction func(ctx context.Context, repo *EvsRepo, refId Id, args *EvsReadArgs, fresh bool, out io.Writer, mailSegment bool, offline *EvsHolderOfflineError) (*EvsFileInfo, error)
 
-// The held store's cache and offline reads, registered by init in evs_read_offline.go. The sidecar_http,
-// sidecar_page and ios_extension builds leave these hooks nil and pass holder errors through unchanged.
+// The held store's cache and offline reads, registered by init in evs_read_offline.go. The sidecar_http and
+// ios_extension builds leave these hooks nil and pass holder errors through unchanged.
 var (
 	evsReadCache       func(repo *EvsRepo) evsReadCacheFunction
 	evsReadOffline     evsReadOfflineFunction
 	evsObserveReadDrop evsReadDropFunction
+	// what a verified head says was destroyed, before it is pinned (evs_mirror_cache_destroyed.go)
+	evsCacheDestroyed func(client *EvsClient, head *EvsVerifiedHead)
 )
 
 // Called before any object of a read is decrypted, with the ids of the objects it names (segments and slots): the
@@ -592,6 +594,11 @@ type evsReadResult struct {
 	searchReceipt *[sha256.Size]byte
 	mailSegment   bool
 	exportPath    string
+	// set only by a read of several files together (evs_read_together.go): the repo's erasures as one look read them for
+	// all of its files, nil for a look of the file's own, and the segment ranges and slots its cache has kept already
+	erasures   evsReadErasures
+	keptRanges map[string]bool
+	keptSlots  map[string]bool
 	// set only by ReadHead and ReadVersion (EvsReadArgs.MaxByteCount): a file past it by its sealed size is refused
 	// before its chain is read, 0 for any size
 	maxByteCount int64
@@ -599,6 +606,11 @@ type evsReadResult struct {
 	// says the caller keeps the sealed ranges after, so they come with it
 	shares       bool
 	keepsObjects bool
+	// set only by ReadHead and ReadVersion: keeps the version the read released for this device's searches
+	// (evs_search_text.go), nil where none confirms against it
+	searchText func(version uint64, content *Blob)
+	// evsReadReply.takesWritesMs of the round that answered
+	takesWritesMs uint64
 }
 
 // One round's reply: its parts as they arrived and their objects, its head verified but not pinned, and the ref pin
@@ -857,12 +869,16 @@ type evsReadReply struct {
 	behind     uint64
 	paths      []*protocol.EvsReadPathReply
 	endpoint   *evsHttpEndpoint
+	// EvsReadFrame.takes_writes_ms, the store's own unsigned word, 0 where it gave none.
+	takesWritesMs uint64
 	// The ref's Signed EvsReseed as evs keeps it, served after a head below the request's pin_version (§11.13;
 	// QD-725); nil when the reply carried none. Unverified: EvsVerifier.AcceptReseed checks it. A merged ref's
 	// EvsMoved, which the same frame carries with every head, is never left here (acceptMovedServed).
 	reseed []byte
 	// The exact moved witness verified from this reply, if it supplied one.
 	moved []byte
+	// the Signed EvsMoved as served, whether the reader took it or not (EvsRepo.MovedOwed)
+	movedServed []byte
 	// Set by postReadSeeingOwnPushes: whether the request this answers was sent fresh, and the version this device's
 	// own push on the ref had committed at when it was, which the head is noted against only once it verifies
 	// (EvsRepo.noteOwnPushesShown)
@@ -879,19 +895,37 @@ func (self *EvsClient) postRead(ctx context.Context, repoId Id, request *protoco
 // postRead, the reply's blobs in budget, a read's earlier rounds', nil for one of the reply's own. A merged ref's
 // EvsMoved in the reply is kept as the ref's boundary here and taken off it (acceptMovedServed).
 func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *protocol.EvsReadRequest, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
-	response, err := self.http.send(ctx, &evsCall{
+	reply, objects, err := self.sendReadResumed(ctx, &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/read",
 		method: http.MethodPost,
 		path:   "/evs/v1/repos/" + evsUrlId(repoId) + "/read",
 		repoId: repoId,
 		role:   evsScopeRead,
-		body:   request,
 		retry:  true,
-	})
+	}, request, budget)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer response.Body.Close()
+	// a merged ref's EvsMoved is kept before anything walks the head it came with (acceptMovedServed)
+	self.acceptMovedServed(repoId, request, reply)
+	// and an import's older history is taken before a pin past it refuses the head (evs_imported.go)
+	fell, err := self.takeImportServed(ctx, repoId, request, reply)
+	if err == nil && evsImportedErasuresAgain != nil {
+		evsImportedErasuresAgain(ctx, self, repoId)
+	}
+	if err == nil && fell || errors.Is(err, ErrEvsReadStale) {
+		err = errEvsRoundStale
+	}
+	if err != nil {
+		objects.close()
+		return nil, nil, err
+	}
+	return reply, objects, nil
+}
+
+// One read reply, whole, or an error with its blobs let go. onCut takes what came of an answer that was cut before that,
+// and its error stands for the cut's.
+func (self *EvsClient) readReplyWithin(response *evsHttpResponse, budget *BlobBudget, onCut func(objects *evsReadObjects) error) (*evsReadReply, *evsReadObjects, error) {
 	objects := newEvsReadObjectsWithin(self, budget)
 	reply := &evsReadReply{endpoint: response.endpoint}
 	frames := NewEvsReadFrames(response.Body)
@@ -903,6 +937,11 @@ func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *p
 			break
 		}
 		if err != nil {
+			if errors.Is(err, ErrEvsReplyCut) {
+				if cutErr := onCut(objects); cutErr != nil {
+					err = cutErr
+				}
+			}
 			objects.close()
 			return nil, nil, err
 		}
@@ -911,7 +950,7 @@ func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *p
 				objects.close()
 				return nil, nil, fmt.Errorf("%w: a second head", ErrEvsReplyInvalid)
 			}
-			reply.head = frame.GetHead()
+			reply.head, reply.takesWritesMs = frame.GetHead(), frame.GetTakesWritesMs()
 		}
 		if frame.GetStatement() != nil {
 			reply.statements = append(reply.statements, frame.GetStatement())
@@ -946,8 +985,6 @@ func (self *EvsClient) postReadWithin(ctx context.Context, repoId Id, request *p
 		objects.close()
 		return nil, nil, err
 	}
-	// a merged ref's EvsMoved is kept before anything walks the head it came with (acceptMovedServed)
-	self.acceptMovedServed(repoId, request, reply)
 	return reply, objects, nil
 }
 
@@ -1058,6 +1095,7 @@ func (self *EvsRepo) readHeadContent(ctx context.Context, args *EvsReadArgs, out
 		return nil, err
 	}
 	observe := self.searchReadObserver(args)
+	out, opened := self.searchOpenedReader(refId, args, out)
 	fresh := args.Fresh
 	for restartCount := 0; ; restartCount += 1 {
 		// nothing reaches out before a version's content is whole and checked, so a failed pass wrote none of it
@@ -1068,6 +1106,9 @@ func (self *EvsRepo) readHeadContent(ctx context.Context, args *EvsReadArgs, out
 				if observe != nil {
 					observe(info)
 				}
+			}
+			if err == nil && info != nil && opened != nil {
+				opened(info)
 			}
 			return info, err
 		}
@@ -1088,9 +1129,22 @@ func (self *EvsRepo) readFile(ctx context.Context, refId Id, args *EvsReadArgs, 
 	return info, err
 }
 
-// readFile from the store: a version verified and reconstructed, and kept in the cache where the store is another
-// device's (evsReadCache).
+// readFile from the store. A pass whose version's content went stale, the ref's pin having fallen since its head was
+// read, wrote nothing to out: the file is read again, fresh, its head judged against the pin as it then stands, at most
+// EvsSettings.ReadStaleRetryCount times before this answers ErrEvsReadStale (errEvsRoundStale).
 func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsReadArgs, fresh bool, out io.Writer, mailSegment bool) (*EvsFileInfo, error) {
+	for staleCount := 0; ; staleCount += 1 {
+		info, err := self.readFileOnce(ctx, refId, args, fresh, out, mailSegment)
+		if !errors.Is(err, errEvsRoundStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
+			return info, err
+		}
+		fresh = true
+	}
+}
+
+// readFileOnline's one pass: a version verified and reconstructed, and kept in the cache where the store is another
+// device's (evsReadCache).
+func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadArgs, fresh bool, out io.Writer, mailSegment bool) (*EvsFileInfo, error) {
 	ctx, _ = self.client.http.withQueueEndpoint(ctx)
 	initialView, err := self.listenersRepoState()
 	if err != nil {
@@ -1110,10 +1164,12 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 	if !listeners && ruled == nil && evsReadCache != nil {
 		keep = evsReadCache(self)
 	}
+	keepText := self.searchTextKeeper(refId, args.Path)
 	result, err := self.read(ctx, refId, []string{args.Path}, args.Version, fresh)
 	if err != nil {
 		return nil, err
 	}
+	takesWritesMs := result.takesWritesMs
 	walk := &evsPrefixRead{}
 	if ruled != nil && args.Version == 0 {
 		// the effective version: evs's newest one this device does not ignore (DESIGN-DETAILS 16.2.5)
@@ -1162,6 +1218,11 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 			self.client.alarm(self.repoId, refId, SidecarEvsAlarmTamper, args.Path, signerId)
 			return nil, err
 		}
+		if args.Version != 0 && verified.Entry != nil && verified.Entry.GetVersioning() == EvsListenersVersioning(false) {
+			// a list that only format 1 kept may show what its person has hidden since: only the newest is a list
+			// (DESIGN-COMPUTE §26.6), so one asked for by number answers as a replaced versionless one does
+			return nil, fmt.Errorf("%w: a listeners file is read at its newest version alone", ErrEvsCollected)
+		}
 	}
 	switch {
 	case verified.Base != nil:
@@ -1177,6 +1238,9 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 	// bytes go to the mailbox's own readers alone
 	result.shares = !mailSegment && !listeners && view == nil && ruled == nil
 	result.keepsObjects = keep != nil
+	if !listeners && view == nil {
+		result.searchText = keepText
+	}
 	if !args.Provenance || evsProvenanceRead == nil {
 		info, err := self.reconstruct(ctx, result, verified, out)
 		if err != nil {
@@ -1184,6 +1248,7 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 		}
 		info.Path = args.Path
 		info.IgnoredAbove, info.RuleState = walk.ignoredAbove, walk.state
+		info.takesWritesMs = takesWritesMs
 		if keep != nil {
 			keep(ctx, result, verified, args, info)
 		}
@@ -1226,9 +1291,13 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 	if _, err := io.Copy(out, content.Reader()); err != nil {
 		return nil, err
 	}
+	if result.searchText != nil {
+		result.searchText(info.Version, content)
+	}
 	info.Mode, info.GitOid, info.Size = fields.GetMode(), oid, fields.GetSize()
 	info.Path = args.Path
 	info.IgnoredAbove, info.RuleState = walk.ignoredAbove, walk.state
+	info.takesWritesMs = takesWritesMs
 	if keep != nil {
 		keep(ctx, result, verified, args, info)
 	}
@@ -1271,7 +1340,7 @@ func (self *EvsClient) acceptMovedServed(repoId Id, request *protocol.EvsReadReq
 		return
 	}
 	moved := reply.reseed
-	reply.reseed = nil
+	reply.reseed, reply.movedServed = nil, moved
 	refId, err := IdFromBytes(request.GetRefId())
 	if err != nil || self.verifier == nil {
 		return

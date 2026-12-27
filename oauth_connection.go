@@ -68,6 +68,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -228,6 +229,20 @@ type ConnectionRefresh struct {
 	Generation uint64 `json:"generation"`
 	// When the attempt was written, in Unix milliseconds by its device's clock.
 	AtMs int64 `json:"at_ms"`
+}
+
+// When another device, which waits for the attempt's write from now, gives it up: wait past the attempt's time, and
+// never more than wait past now. The time is the presenting device's own, and where its clock runs ahead every other
+// device would else wait as long as it does.
+func (self *ConnectionRefresh) lostAt(now time.Time, wait time.Duration) time.Time {
+	return earlierTime(time.UnixMilli(self.AtMs), now).Add(wait)
+}
+
+// Whether the attempt may still bring its answer at now: its time is less than wait past, and no more than wait to come,
+// as only a clock that runs ahead leaves it.
+func (self *ConnectionRefresh) underWay(now time.Time, wait time.Duration) bool {
+	at := time.UnixMilli(self.AtMs)
+	return now.Before(at.Add(wait)) && !now.Add(wait).Before(at)
 }
 
 // Who connected it and when, and who wrote it last and when, in Unix milliseconds by each device's clock.
@@ -416,6 +431,8 @@ func connectionClientFor(definition *ServiceDefinition, platform DeviceSealPlatf
 		return definition.Client(ServicePlatformIos)
 	case DeviceSealPlatformAndroid:
 		return definition.Client(ServicePlatformAndroid)
+	case DeviceSealPlatformPage:
+		return definition.Client(ServicePlatformPage)
 	}
 	return nil
 }

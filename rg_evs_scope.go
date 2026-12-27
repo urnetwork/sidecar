@@ -115,8 +115,12 @@ func (self *rgEvsRef) checkFrame() error {
 		return nil
 	}
 	auth, err := rgEvsAuthorityOf(frame.repo)
-	if err != nil || auth != frame.authority {
+	if err != nil {
 		return errHarnessDesignNotAllowed
+	}
+	if auth != frame.authority {
+		// the configuration moved, which may have changed what this device may read: a new search asks it again
+		return ErrSearchCursorExpired
 	}
 	pins := frame.repo.client.pins
 	id := frame.repo.repoId

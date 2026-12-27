@@ -53,6 +53,10 @@ func TestStatusTelemetryLines(t *testing.T) {
 		if stdout.String() != c.line {
 			t.Errorf("case %d: %q, not %q", i, stdout.String(), c.line)
 		}
+		// ur status names ur doctor under a line that shows a problem, and only then (INST-27)
+		if want := strings.Contains(c.line, "not serving"); cli.statusNeedsDoctor != want {
+			t.Errorf("case %d: names ur doctor %v, not %v", i, cli.statusNeedsDoctor, want)
+		}
 	}
 }
 

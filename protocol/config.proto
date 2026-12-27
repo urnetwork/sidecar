@@ -97,6 +97,12 @@ message IndexerSet {                   // network: an Owner or Admin; member: a 
   // under INDEXER_SCOPE_HOSTED alone (decision 1347): the subject's own word that its store is given over; a retirement
   // of a designation that has one names it by migration_id alone
   HostedMerge merge = 8;
+  // DESIGN-COMPUTE §11.10 (decision 1543): beside enclave_id, its services, sealed as sealed_services are and in their
+  // place, and with that the signer's yes that the one enclave it names receives the network's mail. The place says it in
+  // the clear, since every reader has to judge it alike and the gates open no services. Only under the enclave_mail
+  // feature. To a reader from before the field such a statement designates no service, which it refuses, so none takes it
+  // for a designation without the mail. In every other form the field counts for nothing, as to that reader
+  bytes sealed_mail_services = 9;
 }
 
 // A device's own store given over to the hosted store, whose log this is (§7.9's merge row). From its entry on the
@@ -284,15 +290,18 @@ message ServiceSettings {
   repeated TeamScopeRow team_scopes = 10;  // Team scopes' first bindings, in label order (QD-1163)
   uint32 auth_features = 11;           // the authorization features the network turned on (DESIGN-COMPUTE §16.6;
                                        // owner decision 775): agent_repos 1, compute_policy 2, listeners 4,
-                                       // enclaves 8, implicit_tag_owners 16, mail_rules 32 (the default policies'
-                                       // mail rules); bits only accumulate, each on from the first base whose head
-                                       // sets it, and compiled into ProjectionSettings.auth_features
+                                       // enclaves 8, implicit_tag_owners 16, address_moves 32, publish_until_ended 512
+                                       // (the default policies' rule for a public name with no end), mail_rules 1024
+                                       // (their mail rules); bits only accumulate, each on from the first base whose
+                                       // head sets it, and compiled into ProjectionSettings.auth_features
 
   // QD-1587's reviewed inventory (QD-1754, QD-1801): the 32-byte commitment to the head's tags file an Owner's or
   // Admin's activation of implicit_tag_owners reviewed, which a head with no document must still hold for its compile
   // to project the direct-admission list (AclRows.implicit_admission_tag_ids); empty for none
   bytes implicit_tag_inventory_sha256 = 12;
-  GoAppsMode go_apps = 13;             // on (CO-201)
+  reserved 13;                         // the first draft's rows of a Team's own roles; a role's one place is the access
+                                       //   policy's `roles` (§8.5) with RoleRights (§7.5)
+  GoAppsMode go_apps = 14;             // on (CO-201)
 }
 
 enum VersioningMode {
@@ -314,11 +323,14 @@ message VersioningRule {
 // writer creates it with the repo, and only config writers' heads change it (§8.8). It rides heads only,
 // carries no header, and no server reads it: evs holds the head as ciphertext (§7.9). previous_key and
 // rotated_at_ms are set from a rotation until the first writer head at or after rotated_at_ms + 10 min,
-// which clears both.
+// which clears both. What a rotation covered stays, so no later head rotates again for a holder who left
+// before current_key was made.
 message SocketKeyFile {
   bytes current_key = 1;               // 32 B
   bytes previous_key = 2;              // 32 B during a rotation's overlap, else empty
   int64 rotated_at_ms = 3;             // the rotating head's time, with previous_key, else 0
+  uint64 covered_n = 4;                // the log position the newest rotation stood at; 0 before the first
+  int64 covered_ms = 5;                // the newest rotation's rotated_at_ms, kept past the overlap; 0 before the first
 }
 
 // An Owner, Admin or Network admin. Ordered, first match wins, unmatched paths staying versioned; absent,
@@ -373,11 +385,25 @@ message ConfigFold {
 // sidecar_id, duplicates taking -2, -3 in admission order. Deterministically encoded, in sidecar_id order.
 message ConfigNameTable {
   repeated ConfigName names = 1;
+  repeated ConfigAuthKeyName auth_keys = 2;  // each named auth key (QD-1763), in auth_key_id order
+  repeated ConfigRepoName repos = 3;         // each repo's display name (§11.12), in repo_id order
 }
 
 message ConfigName {
   bytes  sidecar_id = 1;
   string name = 2;                     // a DNS label, as ValidateConfigClientName takes it
+}
+
+// What the network's admins call one of its auth keys, which no server stores or sees.
+message ConfigAuthKeyName {
+  bytes  auth_key_id = 1;              // 16 B, api's network_auth_key id
+  string name = 2;                     // text a person typed, never an authorization input
+}
+
+// What the network's admins call one of its repos. A policy names a repo by its label (ConfigLabelTable), never by this.
+message ConfigRepoName {
+  bytes  repo_id = 1;                  // 16 B
+  string name = 2;                     // text a person typed, never an authorization input
 }
 
 // tags and groups: each tag or group a head's policy names, beside its opaque atom id (plan-ACL-atom-and-rule-ids

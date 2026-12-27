@@ -29,6 +29,9 @@
 package sidecar
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -115,6 +118,8 @@ type computeLowTracker struct {
 	state   ComputeAccountState
 	version uint64
 	notice  *ComputeLowNotice
+	// The newest suspension the reads saw, nil for none.
+	suspension *EnclaveAccountSuspension
 }
 
 // The notice a read of balance at now raises, or nil: a read older than the newest applied, one at the same state, or
@@ -132,6 +137,17 @@ func (self *computeLowTracker) apply(balance *ComputeBalance, now time.Time) *Co
 	self.known = true
 	self.state = balance.State
 	self.version = balance.Version
+	if balance.State == ComputeAccountStateSuspended {
+		// two reads may have a whole payment between them, so another time is another suspension
+		if !known || previous != ComputeAccountStateSuspended || !self.suspension.Start.Equal(balance.stateTime) {
+			self.suspension = &EnclaveAccountSuspension{Start: balance.stateTime}
+		}
+	} else if known && previous == ComputeAccountStateSuspended {
+		self.suspension.Until = balance.stateTime
+		if balance.stateTime.IsZero() {
+			self.suspension.Until = now
+		}
+	}
 	if known && previous == balance.State {
 		if self.notice != nil && self.notice.State == balance.State {
 			self.notice = computeLowNoticeOf(balance, self.notice.Previous, self.notice.Time)
@@ -145,11 +161,15 @@ func (self *computeLowTracker) apply(balance *ComputeBalance, now time.Time) *Co
 	return self.notice.clone()
 }
 
-// A late response from before a top-up must not offer a deletion warning.
-func (self *computeLowTracker) currentSuspension(version uint64) bool {
+// The newest suspension the reads saw, or nil before any: what an enclave's stop is set against (§11.11).
+func (self *computeLowTracker) lastSuspension() *EnclaveAccountSuspension {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.known && self.version == version && self.state == ComputeAccountStateSuspended
+	if self.suspension == nil {
+		return nil
+	}
+	suspension := *self.suspension
+	return &suspension
 }
 
 // The newest notice raised, refreshed by every later read at its state, or nil before any.
@@ -196,6 +216,11 @@ func (self *ComputeClient) Needed(action string) {
 		return
 	}
 	self.ask()
+	self.raiseNeeded(action)
+}
+
+// Whether action's prompt was raised, not muted by Not now.
+func (self *ComputeClient) raiseNeeded(action string) bool {
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	muted := self.closed || now.Before(self.notNow[action])
@@ -203,6 +228,112 @@ func (self *ComputeClient) Needed(action string) {
 	if !muted {
 		self.host.emitEvent(SidecarEvent{Kind: SidecarEventComputeNeeded, Outcome: action})
 	}
+	return !muted
+}
+
+// A host that can read its member's enclave settings.
+type computeEnclaveNamer interface {
+	// The enclave's name, or "" where its settings are not this member's.
+	computeEnclaveName(ctx context.Context, enclaveId Id) (string, error)
+}
+
+// A host whose sealed store outlives this client.
+type computeStoreHost interface {
+	// See Sidecar.LocalStore.
+	LocalStore() SidecarStore
+}
+
+// Where a device keeps the months it raised, by enclave, never sent.
+const computeMonthsRaisedName = "compute-months"
+
+// The file's directory, nil with a host that keeps none.
+func (self *ComputeClient) monthsStore() (SidecarStore, error) {
+	host, ok := self.host.(computeStoreHost)
+	if !ok {
+		return nil, nil
+	}
+	return host.LocalStore().Directory(computeMonthsRaisedName, computeMonthsRaisedName)
+}
+
+// Whether the months this device raised before it last started are read: not while its store is locked. A file that does
+// not read is as none, so its months are raised again and not lost.
+func (self *ComputeClient) readMonthsRaised() bool {
+	self.stateLock.Lock()
+	read := self.monthsRaised != nil
+	self.stateLock.Unlock()
+	if read {
+		return true
+	}
+	raised := map[string]int64{}
+	store, err := self.monthsStore()
+	if err == nil && store != nil {
+		_, err = aclPrefixReadStoreJson(store, computeMonthsRaisedName, &raised)
+	}
+	if errors.Is(err, ErrSidecarStoreLocked) {
+		return false
+	}
+	if err != nil {
+		self.log.Warningf("[compute]the months raised before do not read: %v", err)
+	}
+	if err != nil || raised == nil {
+		raised = map[string]int64{}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.monthsRaised = raised
+	return true
+}
+
+// Keeps month as raised, here and past a restart.
+func (self *ComputeClient) keepMonthRaised(month *ComputeMonthDue) {
+	data, err := func() ([]byte, error) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.monthsRaised[month.EnclaveId.String()] = month.PeriodEndMs
+		return json.Marshal(self.monthsRaised)
+	}()
+	var store SidecarStore
+	if err == nil {
+		store, err = self.monthsStore()
+	}
+	if err == nil && store != nil {
+		err = aclPrefixWriteStoreFile(store, computeMonthsRaisedName, data)
+	}
+	if err != nil {
+		self.log.Warningf("[compute]a month raised is not kept past a restart: %v", err)
+	}
+}
+
+// Raises compute_needed for an enclave whose next month the balance can't reserve, once for that month (§48.13), and not
+// again after a restart. Only a device of the enclave's sponsor can name it, so no other member's device raises it. A name
+// that does not read, or a prompt muted by Not now, is tried again at the next read.
+func (self *ComputeClient) raiseMonthsDue(ctx context.Context, balance *ComputeBalance) {
+	namer, ok := self.host.(computeEnclaveNamer)
+	if !ok {
+		return
+	}
+	if len(balance.MonthsDue) == 0 || !self.readMonthsRaised() {
+		return
+	}
+	for _, month := range balance.MonthsDue {
+		if self.monthRaised(month) {
+			continue
+		}
+		if name, err := namer.computeEnclaveName(ctx, month.EnclaveId); err != nil || name == "" {
+			continue
+		}
+		if !self.raiseNeeded(ComputeActionEnclave) {
+			continue
+		}
+		self.keepMonthRaised(month)
+	}
+}
+
+// Whether month's prompt was raised here before, whatever the month costs now.
+func (self *ComputeClient) monthRaised(month *ComputeMonthDue) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.monthsRaised[month.EnclaveId.String()] == month.PeriodEndMs
 }
 
 // Silence just this kind of action until a day after Not now.

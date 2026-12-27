@@ -12,11 +12,15 @@ package sidecar
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"sync"
+	"sync/atomic"
 )
 
 // A plan's signed origins and the provider the person picked for its traffic.
@@ -24,7 +28,7 @@ type planModelTransport struct {
 	store  *PlanStore
 	dialer *ModelEgressDialer
 	planId string
-	// The way out on this leg, and whether the leg is a page's.
+	// The way out from this device, the person's choice as this leg takes it.
 	choice    ModelEgress
 	page      bool
 	version   uint64
@@ -49,16 +53,20 @@ func (self *planModelTransport) UsePlanExit(exit *ServiceExit) {
 	self.pin = exit.clone()
 }
 
-// A caller may not change a plan's egress merely by asking the client for it.
+// A caller may not change a plan's egress merely by asking the client for it. choice is the person's, or the way it
+// takes from this device.
 func (self *Sidecar) modelPlanHttpClient(ctx context.Context, planId string, choice ModelEgress) (*http.Client, error) {
 	store, err := self.PlanStore()
 	if err != nil {
 		return nil, err
 	}
-	return newModelPlanClient(ctx, store, self.ModelEgressDialer(), planId, choice, modelEgressInPage)
+	return newModelPlanClient(ctx, store, self.ModelEgressDialer(), planId, choice, self.modelEgressPage())
 }
 
 // The client's one plan. Read the policy and route again for each request.
+// The login holds the person's choice, the same on every device: a page's
+// own way out is never written there, or it and their other devices would
+// change the login under each other and drop the exit it keeps.
 func newModelPlanClient(ctx context.Context, store *PlanStore, dialer *ModelEgressDialer, planId string, choice ModelEgress, page bool) (*http.Client, error) {
 	choice = choice.onLeg(page)
 	_, version, err := store.Definition(planId)
@@ -161,13 +169,22 @@ func (self *planModelTransport) RoundTrip(request *http.Request) (*http.Response
 		return nil, planRefusal(PlanCodeOff, self.planId, err, "the policy does not permit this request")
 	}
 	ctx := request.Context()
-	window, err := self.open(ctx)
+	var roots *x509.CertPool
+	if self.dialer.roots != nil {
+		if roots, err = self.dialer.roots(); err != nil {
+			closeRequest()
+			return nil, planRefusal(PlanCodeUnreachable, self.planId, err, "the plan's exit is not available")
+		}
+	}
+	// the first use of an exit writes it to the login, a request of its own (http_request_trace.go)
+	openCtx := withoutClientTrace(ctx)
+	window, err := self.open(openCtx)
 	if err != nil {
 		closeRequest()
 		return nil, planRefusal(PlanCodeUnreachable, self.planId, err, "the plan's exit is not available")
 	}
 	host := request.URL.Hostname()
-	addrs, err := window.Resolve(ctx, host)
+	addrs, err := window.Resolve(openCtx, host)
 	if err != nil {
 		closeRequest()
 		window.Close()
@@ -175,30 +192,40 @@ func (self *planModelTransport) RoundTrip(request *http.Request) (*http.Response
 	}
 	transport := &http.Transport{
 		DisableKeepAlives: true,
+		TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			latest, version, err := self.store.Definition(self.planId)
 			if err != nil || version != self.version || !latest.AllowsUrl(request.URL.String()) || address != net.JoinHostPort(host, "443") {
 				return nil, planRefusal(PlanCodeOff, self.planId, err, "the plan changed while opening the exit")
 			}
-			return window.DialPinned(ctx, host, serviceEgressHttpsPort, addrs)
+			return window.DialPinned(withoutClientTrace(ctx), host, serviceEgressHttpsPort, addrs)
 		},
 	}
-	out := request.Clone(ctx)
+	var reached atomic.Bool
+	out := request.Clone(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		// from here a byte of the request may be on the wire
+		GotConn: func(httptrace.GotConnInfo) { reached.Store(true) },
+	}))
 	if definition.SignIn.Referrer != "" {
 		out.Header.Set("Referer", definition.SignIn.Referrer)
 	}
 	response, err := transport.RoundTrip(out)
 	if err != nil {
 		window.Close()
+		var refused *PlanRefusal
+		if !reached.Load() && !errors.As(err, &refused) {
+			// nothing was sent, so a renewal token it held is unspent (plan_renew.go)
+			return nil, planRefusal(PlanCodeUnreachable, self.planId, err, "no connection reached the company")
+		}
 		return nil, err
 	}
 	response.Body = &planEgressBody{ReadCloser: response.Body, window: window}
 	return response, nil
 }
 
+// The person's choice, as their login keeps it, which stays device in a page.
 // A newly synced selection also applies to a login with an unexpired shared
-// token. An unreadable key never falls back to the previous route. This is the
-// person's own choice, which the login stores: device stays device in a page.
+// token. An unreadable key never falls back to the previous route.
 func (self *Sidecar) modelPlanChoice(ctx context.Context, planId string) (ModelEgress, error) {
 	read, err := self.ModelsKey(ctx)
 	if err != nil {

@@ -20,6 +20,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -432,7 +433,7 @@ func newTestMailToolEnv(t *testing.T) *testMailToolEnv {
 	env.mailNetwork = &fakeMcpMailNetwork{fakeMcpToolNetwork: env.tools, mail: env.mail}
 	env.daemon.hostNetwork(env.networkId, env.mailNetwork)
 	catalog := NewMcpCatalog(env.server.settings.Mcp, env.clock, env.sink)
-	addMailTools(catalog)
+	addMailTools(catalog, newMcpAgentsSessions())
 	catalog.Install(env.server)
 	env.resources = NewMcpResources(t.Context(), env.server)
 	addMailResources(env.resources, env.server)
@@ -1098,6 +1099,26 @@ func TestAliasCreatedOnceUnderRetry(t *testing.T) {
 	}
 }
 
+// An agent asks for its own address alone, by its name, and a person decides: another agent's name, and a group beside
+// it, reach no client.
+func TestMailAliasForTheCallingAgent(t *testing.T) {
+	env := newTestMailToolEnv(t)
+	conn := env.conn("2025-11-25")
+	for _, arguments := range []map[string]any{{"alias": "another", "agent": true}, {"alias": "builder", "group": "accounts", "agent": true}} {
+		response := env.callTool(conn, "2025-11-25", "mail_alias_create", arguments)
+		if response.Error == nil || response.Error.Code != McpCodeInvalidArguments {
+			t.Errorf("%v: %+v", arguments, response.Error)
+		}
+	}
+	if created := env.mail.created(); len(created) != 0 {
+		t.Fatalf("a refused call reached the client: %+v", created)
+	}
+	pending, _ := testMailData[mcpMailAliasWriteOut](t, env.callTool(conn, "2025-11-25", "mail_alias_create", map[string]any{"alias": "builder", "agent": true}))
+	if created := env.mail.created(); pending.Status != mcpMailStatusApprovalPending || len(created) != 1 || !created[0].Agent || created[0].LocalPart != "builder" {
+		t.Fatalf("its own address: %+v", pending)
+	}
+}
+
 // mail_alias_delete is outward: it waits, then removes the record once; an alias no record holds is refused, and
 // mail_aliases lists the network's addresses as a member's data.
 func TestMailAliasDeleteAndList(t *testing.T) {
@@ -1155,6 +1176,19 @@ func TestMailToolRefusalsAreConstant(t *testing.T) {
 		if response.Error == nil || response.Error.Code != c.code || !strings.Contains(response.Error.Message, c.contains) ||
 			strings.Contains(response.Error.Message, "s3cr3t-subject") || strings.Contains(response.Error.Message, "elsewhere.example") {
 			t.Errorf("%s %v: %+v", c.tool, c.args, response.Error)
+		}
+	}
+}
+
+// An address whose record does not open here is a temporary failure to an agent too, as the member's other devices are
+// told it (mail_remote_wire.go): it may ask again, and is not told that the tool broke.
+func TestMcpMailUnopenedAddressIsUnavailable(t *testing.T) {
+	unopened := fmt.Errorf("%w: a file", sidecar.ErrMailConfigUnopened)
+	for name, answer := range map[string]func(err error) error{
+		"a read": mcpMailReadError, "a send": mcpMailSendError, "an alias": mcpMailAliasError,
+	} {
+		if err := answer(unopened); err != errMcpMailUnavailable {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

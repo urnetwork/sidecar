@@ -9,8 +9,8 @@
 //	r        the sidecar reads the repo
 //	rw       it writes it; on the config, evs rw only for config writers, gkm rw for every member device but a
 //	         read_only one (§7.9's commit row, §10.6), so an ephemeral sidecar gets no config rw at either (FS-19)
-//	admin    it administers the repo; in the team directory only its consented, not-read-only admins, its creator and
-//	         the config writers (§8.10, §16.11); on the config every config writer, at evs and gkm (QD-894), §7.9's
+//	admin    it administers the repo; in the team directory only the consented, not-read-only config writers, its
+//	         creator while it is one (§8.10, §16.11); on the config every config writer, at evs and gkm (QD-894), §7.9's
 //	         bootstrap sidecar being the first of them
 //
 // The config repo's row is the state's own, from the Genesis (acl_state.go, QD-719): no rows hold one, and its scopes
@@ -52,6 +52,10 @@
 // forwarding client, an unconsented device, and anything with no member (an untagged admission whose member left, a
 // tagged one with no sponsor); and any sidecar the state does not hold in standing: revoked, parked, suspended or past
 // its not_after.
+//
+// A network that keeps its own storage has no state at our servers (D-ACL-26), so api tells its senders by its record of
+// the client, by the same table (AclFeedbackSenderGrant; server's exchange_scopes.go), and what that record can't say,
+// read_only or paired, the device itself asks its own log before it asks for a token (support_token_own_log.go).
 //
 // Not on the ios_extension leg, whose forwarding role mints no token. Pure: nothing here does I/O or reads a clock.
 
@@ -263,16 +267,24 @@ func AclFeedbackScopes(state *ConfigState, request *AclExchangeRequest) (*AclFee
 	if err != nil {
 		return nil, err
 	}
+	grant := AclFeedbackSenderGrant(sender, memberId, request.Scopes)
+	grant.ProjVersion = state.Pin().GetVersion()
+	return grant, nil
+}
+
+// What the table grants sender of the scopes it asks, each judged alone, in memberId's thread: for a caller that knows
+// who asks, with no log position.
+func AclFeedbackSenderGrant(sender AclFeedbackSender, memberId Id, scopes []string) *AclFeedbackGrant {
 	allowed := aclFeedbackSenderScopes[sender]
-	grant := &AclFeedbackGrant{Scopes: []string{}, Refused: []string{}, Sender: sender, MemberId: memberId, ProjVersion: state.Pin().GetVersion()}
-	for _, scope := range request.Scopes {
+	grant := &AclFeedbackGrant{Scopes: []string{}, Refused: []string{}, Sender: sender, MemberId: memberId}
+	for _, scope := range scopes {
 		if slices.Contains(allowed, scope) && !slices.Contains(grant.Scopes, scope) {
 			grant.Scopes = append(grant.Scopes, scope)
 		} else {
 			grant.Refused = append(grant.Refused, scope)
 		}
 	}
-	return grant, nil
+	return grant
 }
 
 // Who the sidecar is to the feedback service at now, and whose thread it files in, or ErrAclFeedbackRefused.

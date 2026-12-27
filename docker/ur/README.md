@@ -35,9 +35,10 @@ new device with nothing.
 
 A container has no Secret Service (no session D-Bus), so the daemon keeps the
 unlock key's wrap in a 0600 key file in `/var/lib/ur/<instance>/keystore`
-(`cli/keychain_linux.go`), and `ur status` warns about it. Whoever can read the
-volume can read that file: keep the volume on a disk only you can read, and
-don't share it between people.
+(`cli/keychain_linux.go`), and `ur status` warns about it. An agent signed up
+there keeps its wallet key the same way, in `/var/lib/ur/<instance>/agent/wallet.json`.
+Whoever can read the volume can read those files: keep the volume on a disk only
+you can read, and don't share it between people.
 
 `ur mcp` starts the daemon inside the same container when none answers, and
 that daemon stops when the container does. Its socket is
@@ -45,11 +46,19 @@ that daemon stops when the container does. Its socket is
 
 ## ur tun
 
-`ur tun` makes a TUN device, so it also needs:
+`ur tun` makes a TUN device, so its container also needs
+`--cap-add NET_ADMIN --device /dev/net/tun`. The device lives in the daemon and
+ends with it, so run the daemon as the container and ask it for the tun, and
+for anything else ur does while it runs:
 
 ```sh
-docker run --rm -it -v ur:/var/lib/ur --cap-add NET_ADMIN --device /dev/net/tun bringyour/ur tun
+docker run -d --name ur-tun -v ur:/var/lib/ur --cap-add NET_ADMIN --device /dev/net/tun bringyour/ur daemon
+docker exec ur-tun ur tun
 ```
+
+The binary carries `CAP_NET_ADMIN` as a permitted file capability, which
+`ur tun` raises, so ur stays an unprivileged user there too. Under
+`--security-opt no-new-privileges` the kernel ignores it, and `ur tun` refuses.
 
 The MCP server, sign-up and purchases need neither.
 

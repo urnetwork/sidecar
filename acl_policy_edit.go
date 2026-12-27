@@ -135,6 +135,8 @@ type AclPolicyEdit struct {
 	// a built-in role, and the range it gets, "" for none (acl_policy_edit_roles.go)
 	BuiltIn string `json:"built_in,omitempty"`
 	Range   string `json:"range,omitempty"`
+	// the provider's group that a role follows, group:<name>@<domain>, "" for none: of RoleId, or of BuiltIn
+	Directory string `json:"directory,omitempty"`
 }
 
 // An edit that can't be made as it stands.
@@ -409,6 +411,8 @@ type aclPolicyEditor struct {
 	added map[string][]*aclEditItem
 	// the spaces that a top-level key's line begins with
 	indentation []byte
+	// how many addresses in a range are held, nil where nobody says
+	held func(hosts aclRoleRange) int
 }
 
 // Notes why the edit at a place can't stand, for the page to say beside its field.
@@ -461,6 +465,11 @@ func (self *aclPolicyEditor) list(key string, object bool) (*aclPolicyEditList, 
 // source with edits in it. An error is a source that the readers would refuse, or one that an edit made so; an edit
 // that is a conflict or can't be made is in the answer.
 func ApplyAclPolicyEdits(source []byte, edits []*AclPolicyEdit) (*AclPolicyEdited, error) {
+	return applyAclPolicyEdits(source, edits, nil)
+}
+
+// ApplyAclPolicyEdits, a role's range chosen where the fewest addresses are held by held's count.
+func applyAclPolicyEdits(source []byte, edits []*AclPolicyEdit, held func(hosts aclRoleRange) int) (*AclPolicyEdited, error) {
 	if _, err := ParseAclPolicy(source); err != nil {
 		return nil, errors.Join(errAclPolicyEditDocument, err)
 	}
@@ -470,7 +479,7 @@ func ApplyAclPolicyEdits(source []byte, edits []*AclPolicyEdit) (*AclPolicyEdite
 	}
 	self := &aclPolicyEditor{
 		source: source, scanner: scanner, top: top, lists: map[string]*aclPolicyEditList{}, added: map[string][]*aclEditItem{},
-		edited: &AclPolicyEdited{written: map[string]map[int]int{}}, indentation: []byte("  "),
+		edited: &AclPolicyEdited{written: map[string]map[int]int{}}, indentation: []byte("  "), held: held,
 	}
 	if 0 < len(top.members) {
 		line := source[bytes.LastIndexByte(source[:top.members[0].keyStart], '\n')+1 : top.members[0].keyStart]
@@ -496,7 +505,7 @@ func ApplyAclPolicyEdits(source []byte, edits []*AclPolicyEdit) (*AclPolicyEdite
 			self.refuse(0, "", "", AclPolicyRefusedRule, err)
 			return self.edited, nil
 		}
-		if edit := aclPolicyEditRefused(source, edits); 0 <= edit {
+		if edit := aclPolicyEditRefused(source, edits, held); 0 <= edit {
 			self.refuse(edit, "", "", AclPolicyRefusedRule, err)
 			return self.edited, nil
 		}
@@ -524,12 +533,12 @@ func ApplyAclPolicyEdits(source []byte, edits []*AclPolicyEdit) (*AclPolicyEdite
 }
 
 // The first edit of a rule or a role that the readers refuse by itself, -1 for none.
-func aclPolicyEditRefused(source []byte, edits []*AclPolicyEdit) int {
+func aclPolicyEditRefused(source []byte, edits []*AclPolicyEdit, held func(hosts aclRoleRange) int) int {
 	for i, edit := range edits {
 		if edit == nil || edit.Rule == nil && edit.Role == nil {
 			continue
 		}
-		if alone, err := ApplyAclPolicyEdits(source, []*AclPolicyEdit{edit}); err == nil && len(alone.Refusals) != 0 {
+		if alone, err := applyAclPolicyEdits(source, []*AclPolicyEdit{edit}, held); err == nil && len(alone.Refusals) != 0 {
 			return i
 		}
 	}
@@ -586,7 +595,7 @@ func (self *aclPolicyEditor) apply(i int, edit *AclPolicyEdit) error {
 		return self.applyDrop(i, edit)
 	case AclPolicyEditCheckRemove:
 		return self.applyCheck(i, edit)
-	case AclPolicyEditRoleAdd, AclPolicyEditRoleSet, AclPolicyEditRoleRemove, AclPolicyEditRoleRange:
+	case AclPolicyEditRoleAdd, AclPolicyEditRoleSet, AclPolicyEditRoleRemove, AclPolicyEditRoleRange, AclPolicyEditRoleDirectory:
 		return self.applyRole(i, edit)
 	}
 	return fmt.Errorf("%w: an edit of no kind", errAclPolicyEditDocument)

@@ -220,12 +220,16 @@ var canonicalActionKindRows = append([]*CanonicalActionKindFields{
 	},
 	{
 		// bridge_expose: the target, its prefixes or port and the expiry, filed as BridgeRoute or BridgeMap rules
-		// sealed in their bodies, which no server reads (§17.8); its request binds the local port
-		Kind:     SidecarActionExpose,
-		Required: []protoreflect.FieldNumber{26},
-		Optional: []protoreflect.FieldNumber{8, 9, 27},
-		Versions: []uint32{1},
-		Request:  []protoreflect.FieldNumber{approvalRequestFieldLocalPort},
+		// sealed in their bodies, which no server reads (§17.8); its request binds the local port. A map's host is what
+		// it dials (bridgeMapDial): a use is known by its action's bytes, so without it a yes for a port of the device
+		// itself would open the same port of any machine on its LAN, and its approver would not see which. A template
+		// that names no host covers no use that does
+		Kind:          SidecarActionExpose,
+		Required:      []protoreflect.FieldNumber{26},
+		Optional:      []protoreflect.FieldNumber{5, 8, 9, 27},
+		Versions:      []uint32{1},
+		Request:       []protoreflect.FieldNumber{approvalRequestFieldLocalPort},
+		TemplateBound: []protoreflect.FieldNumber{5},
 	},
 	{
 		// egress_change (QD-799): the subject and its mode, and under exits the exits in grant_dst and the requirement

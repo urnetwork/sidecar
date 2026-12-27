@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // What a stand-in daemon's directory methods were sent.
@@ -88,6 +89,45 @@ func TestDirectoryActNeedsTheTerminal(t *testing.T) {
 	}
 	if calls, confirmed := stand.recorded(); len(calls) != 1 || !confirmed[0] {
 		t.Fatalf("the confirmed act: %v %v", calls, confirmed)
+	}
+}
+
+// An authenticator that holds no key of anybody's.
+type testUrKeylessPresence struct{}
+
+func (self *testUrKeylessPresence) Register(ctx context.Context) (*sidecar.PresenceKeyHandle, error) {
+	return nil, sidecar.ErrPresenceUnavailable
+}
+
+func (self *testUrKeylessPresence) Holds(keyId []byte) bool {
+	return false
+}
+
+func (self *testUrKeylessPresence) Assert(ctx context.Context, keyId []byte, message []byte) (*bridge.WebAuthnEvidence, error) {
+	return nil, sidecar.ErrPresenceNoKey
+}
+
+func (self *testUrKeylessPresence) Remove(keyId []byte) error {
+	return nil
+}
+
+// ur directory approve signs its grant under this host's presence prompt, as ur approve does: where the network's log
+// asks for one, a decision without it signs nothing, and the person could approve no request from this computer.
+func TestDirectoryDecisionTakesTheHostsPresenceCheck(t *testing.T) {
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), nil).daemon
+	network := &urDaemonNetwork{daemon: daemon}
+	asked := &sidecar.DirectoryDecideArgs{RequestId: sidecar.NewId(), Approve: true, Note: "seen"}
+	running := &sidecar.Sidecar{}
+	if checked := network.checkedDirectoryDecision(t.Context(), running, asked); checked.Check != nil {
+		t.Error("a host with no authenticator gave a presence check")
+	}
+	daemon.SetPresenceProvider(&testUrKeylessPresence{})
+	checked := network.checkedDirectoryDecision(t.Context(), running, asked)
+	if checked.Check == nil {
+		t.Fatal("the decision takes no presence check")
+	}
+	if checked.RequestId != asked.RequestId || !checked.Approve || checked.Note != asked.Note || asked.Check != nil {
+		t.Errorf("the decision with its check: %+v, asked %+v", checked, asked)
 	}
 }
 

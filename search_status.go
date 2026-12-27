@@ -31,6 +31,7 @@ func (self *SearchEngine) status(repoId *Id, allowRepo func(Id) bool) (*SearchSt
 	}
 	scoped, excluded := searchResolveScope(repos, request)
 	status := &SearchStatus{FormatSupported: true, Excluded: excluded}
+	counted, uncounted := false, false
 	for _, entry := range scoped {
 		refStatus, reason, err := self.refStatus(entry)
 		if err != nil {
@@ -51,7 +52,12 @@ func (self *SearchEngine) status(repoId *Id, allowRepo func(Id) bool) (*SearchSt
 		status.AllCachedByteCount += refStatus.AllCachedByteCount
 		status.AllMissingByteCount += refStatus.AllMissingByteCount
 		status.Uncovered += refStatus.Uncovered
+		if reason == "" {
+			// one ref that nobody counted leaves the whole not counted
+			counted, uncounted = counted || refStatus.UncoveredCounted, uncounted || !refStatus.UncoveredCounted
+		}
 	}
+	status.UncoveredCounted = counted && !uncounted
 	return status, nil
 }
 
@@ -87,12 +93,30 @@ func (self *SearchEngine) refStatus(entry *searchScopedRef) (*SearchStatus, stri
 		reason = SearchExcludedIndexOff
 	case !status.FormatSupported:
 		reason = SearchExcludedUpdate
+	case !snapshot.manifest.readyForRoot(indexRepoRoot(entry.repo.Kind, entry.repo.GroupInbox)):
+		// as a search leaves it out: after an erasure, until a device that writes the index lands the next
+		reason = SearchExcludedUnbuilt
 	}
 	if fromMs := snapshot.LatestFromMs(); 0 < fromMs {
 		status.LatestFrom = time.UnixMilli(fromMs).UTC()
 	}
+	if self.args.Uncovered != nil && !searchRootCompanion(snapshot.manifest.Root) {
+		status.Uncovered = self.args.Uncovered(repoId, refId, snapshot.Pin().Version) + snapshot.Unindexed(refId)
+		status.UncoveredCounted = true
+	}
+	held, err := self.args.Cache.Ref(repoId, entry.ref.indexId())
+	if err != nil {
+		return nil, "", err
+	}
+	kept := map[SearchVersionFile]bool{}
+	if held != nil {
+		for _, file := range held.Files {
+			kept[SearchVersionFile{Path: file.Key.Path, Version: file.Key.Version}] = true
+		}
+	}
 	for _, file := range snapshot.manifest.Files {
-		if file.Partition.All && file.State == SearchManifestHeld {
+		// an all the cache evicted is missing, though the manifest names it until the next round
+		if file.Partition.All && file.State == SearchManifestHeld && kept[SearchVersionFile{Path: file.Path, Version: file.Version}] {
 			status.AllCachedByteCount += file.ByteCount
 		}
 	}

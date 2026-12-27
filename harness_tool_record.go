@@ -88,6 +88,7 @@ const harnessRecordRunCardPrefix = "run/"
 var (
 	errHarnessRecordUnavailable = errors.New("this sidecar holds no record for the network yet")
 	errHarnessRecordLog         = errors.New("this sidecar does not read that log: name vault, team, directory or the id of a log it reads")
+	errHarnessRecordUnread      = errors.New("this sidecar has not read the network's config yet, so it cannot say which logs there are: try again in a moment")
 	errHarnessRecordCursor      = errors.New("the cursor is not one this tool gave for that log")
 	errHarnessRecordArgument    = errors.New("an id is 32 lowercase hex (64 for an action), a time RFC 3339, kind a record kind's name and untrusted withhold or include")
 	errHarnessRecordTargets     = errors.New("the targets do not fit the kind's grammar (RECORD.md section 6.4), or the text or expires does not fit the kind")
@@ -119,6 +120,8 @@ func harnessRecordError(err error) error {
 	switch {
 	case errors.Is(err, ErrSidecarStoreLocked):
 		return errHarnessRecordLocked
+	case errors.Is(err, ErrRecordLogUnread):
+		return errHarnessRecordUnread
 	case errors.Is(err, ErrRecordProjectionLog):
 		return errHarnessRecordLog
 	case errors.Is(err, ErrRecordProjectionCursor):

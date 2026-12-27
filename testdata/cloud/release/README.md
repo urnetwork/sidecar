@@ -34,13 +34,16 @@ it to the wizard's offer (an image for every cloud and kind, an AMI in every AWS
 for every AWS shape at its vCPU count), and admits an AWS m6a.large incarnation whose report carries its m6a.large
 measurement.
 
-## What the release must hold before Google's enclaves pass
+## enclave-measurements.json: the image on Google Cloud
 
-Format 1 lists AWS's SEV-SNP launch measurements alone. The firmware measurement of a Google VM comes from Google's
-signed endorsement (QD-1538). The image's own registers (RTMR1-2 on TDX, the vTPM's PCRs on SEV-SNP) belong in
-enc-m14-08's enclave measurement manifest, which no release carries yet. The device already reads RTMR1 and RTMR2 where
-Google's enclave image lists them as `tdx_registers` (`rtmr1` and `rtmr2`, 48 bytes each in lowercase hex); no tool
-writes that field yet. Until a release has it, `VerifyCloudEnclaveEvidence` refuses every Google incarnation after
-verifying its evidence, and on SEV-SNP it does so with it too, since nothing here lists the vTPM's PCRs.
-TestCloudReleaseRefusesGoogleUntilImageMeasurementsShip checks that refusal, and that a TDX release with the registers
-passes by those very values alone.
+The firmware measurement of a Google VM comes from Google's signed endorsement (QD-1538). The image's own registers,
+RTMR0-3 on TDX and the vTPM's PCRs on SEV-SNP, are the release's to state, in `enclave-measurements.json`, format 2
+(`cloud_release_measurements.go`; DESIGN-COMPUTE.md §11.7). `SHA256SUMS` lists it beside the manifest.
+
+No release carries the file, and the build's local report of the same name is format 1, which the device refuses. Until
+a release carries it, `VerifyCloudEnclaveEvidence` refuses every Google incarnation after verifying its evidence, which
+TestCloudReleaseRefusesGoogleUntilImageMeasurementsShip checks. `cloud_enclave_release_test.go` signs releases that
+carry one, with made-up registers.
+
+Still to come from the build repository: the registers measured on real `n2d` and `c3` machines, for every machine type
+the wizard offers, and Google's certificates.

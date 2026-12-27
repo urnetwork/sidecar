@@ -9,6 +9,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -389,6 +390,81 @@ func TestAStandingRuleFollowsThePolicy(t *testing.T) {
 	}
 	if _, rules := testBridgeCompile(t, documentView(true), net.local()); testBridgeCompileEntry(rules, prefix) == nil {
 		t.Fatal("the route does not come back with the rule")
+	}
+}
+
+// Signing keys no source answers for, api being away.
+type testBridgeUnansweredKeys struct{}
+
+func (self testBridgeUnansweredKeys) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	return nil, errors.New("api is away")
+}
+
+// A peer S may dial and that may not reach S back is named by its link alone. Where no source answers with the peer's
+// identity key, the binding held of it links it as before, its key being the one the row's hash names; with none held,
+// and with one of another key, S waits for the binding, which nothing else would name.
+func TestALinkNeedsNoSourceOfItsTargetsIdentityKey(t *testing.T) {
+	net := newTestBridgeCompileNet(t)
+	target, address := net.other.sidecarId, testBridgePrefix(100, 80, 4, 10, 32)
+	dialRule := testConfigId("dial the peer")
+	rows := &protocol.AclRows{HasDocument: true, Rules: []*protocol.AclRule{{
+		RuleId:   dialRule.Bytes(),
+		SrcAtoms: [][]byte{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER).Bytes()},
+		Targets:  []*protocol.AclTarget{{SidecarId: target.Bytes()}},
+		Actions:  []uint32{uint32(protocol.AclAction_ACL_ACTION_DIAL)},
+	}}}
+	compile := func(answered bool) (*BridgeCompiled, *bridge.BridgeRules) {
+		t.Helper()
+		view := net.view()
+		acl, err := NewAclState(rows, view.state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view.acl, view.aclLocal = acl, &AclLocalPolicy{HasDocument: true, Rules: []AclLocalRule{{RuleId: dialRule}}}
+		if !answered {
+			view.state = configCopyState(view.state)
+			view.state.signingKeys = newConfigSigningKeyStoreOn(nil, nil, testBridgeUnansweredKeys{})
+			if _, err := view.state.findIdentityKey(target); err == nil {
+				t.Fatal("a source answers with the peer's identity key")
+			}
+		}
+		compiled, rules := testBridgeCompile(t, view, net.local())
+		if testBridgeCompileSubject(rules, target) != nil {
+			t.Fatal("the peer reaches S back")
+		}
+		return compiled, rules
+	}
+
+	compiled, rules := compile(true)
+	want := testBridgeCompileEntry(rules, address)
+	if len(want.GetLinks()) != 1 || len(compiled.Waits) != 0 {
+		t.Fatalf("with its key read, the peer's entry is %v and the waits %v", want, compiled.Waits)
+	}
+	compiled, rules = compile(false)
+	if entry := testBridgeCompileEntry(rules, address); !proto.Equal(entry, want) || len(compiled.Waits) != 0 {
+		t.Errorf("with its key not read, the peer's entry is %v and the waits %v, want %v and none", entry, compiled.Waits, want)
+	}
+
+	waits := []BridgeCompileWait{{Kind: BridgeCompileWaitBinding, SidecarId: target}}
+	for _, test := range []struct {
+		name string
+		hold func()
+	}{
+		{name: "no binding held", hold: func() {}},
+		{name: "a binding of another key", hold: func() {
+			clientId := testBridgeCompileClientId(net.other, 2)
+			net.bindings.Record(&BridgeBinding{
+				SidecarId: target, ClientId: clientId, ClientPublicKey: clientId.Bytes(), IdentityPublicKey: net.peer.publicKey(),
+				Generation: 2, Signed: clientId.Bytes(),
+			}, time.UnixMilli(testConfigStartMs))
+		}},
+	} {
+		net.bindings.Forget(target)
+		test.hold()
+		compiled, rules = compile(false)
+		if entry := testBridgeCompileEntry(rules, address); entry == nil || len(entry.GetLinks()) != 0 || !slices.Equal(compiled.Waits, waits) {
+			t.Errorf("%s: the peer's entry is %v and the waits %v, want no link and %v", test.name, entry, compiled.Waits, waits)
+		}
 	}
 }
 

@@ -8,7 +8,11 @@
 //	           omitted), reachable_only, and untrusted withhold or include
 //	words      each device's header (its client name, private name, group, member or tags and its list's age) and each
 //	           entry's address, private name, protocol, kind and badge come from the config and this device's own
-//	           evaluation (listeners_view.go); only the network's entries, never a device's own view
+//	           evaluation (listeners_view.go); only the network's entries, never a device's own view. A sock or tls
+//	           entry's address holds its name, and a device no name of the config's names, another island's, goes by the
+//	           private name it gave: both the listing device's words, so each is given under the token rule below, a
+//	           socket name's "@" beside the rule's characters, and otherwise reads "(name withheld)" or is left out,
+//	           counted
 //	tokens     a description, a label or a program's name, which programs, other devices and any process that ran ur could
 //	           have chosen, reaches the model only as a token: at most ModelTokenMaxCharCount characters of ASCII letters,
 //	           digits, space, '.', '_', '-', '+' and '/', spelling neither untrusted-data marker's words, labeled with its
@@ -50,6 +54,8 @@ const (
 	ListenersToolUntrustedInclude  = "include"
 	// What a description the token rule refuses, or the cap leaves out, reads as.
 	ListenersToolDescriptionWithheld = "(description withheld)"
+	// What the address of a sock or tls entry reads as where the token rule refuses its name.
+	ListenersToolNameWithheld = "(name withheld)"
 )
 
 // §26.9's description, as the model reads it.
@@ -80,7 +86,8 @@ type ListenersToolArgs struct {
 
 // One entry as the model reads it (the file's words and tokens rows).
 type ListenersToolEntry struct {
-	// where a client reaches it, from the config: <overlay>:<port>, sock:<net>:<name>, a tls name and port
+	// where a client reaches it, from the config: <overlay>:<port>, sock:<net>:<name>, a tls name and port, or (name
+	// withheld) for a name the token rule refuses
 	Address     string `json:"address,omitempty"`
 	PrivateName string `json:"private_name,omitempty"`
 	Protocol    string `json:"protocol"`
@@ -115,7 +122,7 @@ type ListenersToolDevice struct {
 // listeners_list's answer.
 type ListenersToolResult struct {
 	Devices []*ListenersToolDevice `json:"devices"`
-	// descriptions the token rule withheld, and those past the result's cap
+	// descriptions and names the token rule withheld, and descriptions past the result's cap
 	WithheldCount int `json:"withheld_count,omitempty"`
 	CappedCount   int `json:"capped_count,omitempty"`
 	// descriptions went whole: untrusted: include, the run tainted first
@@ -139,6 +146,13 @@ func listenersToolToken(text string, settings *ListenersSettings) (string, bool)
 		return "", false
 	}
 	return text, true
+}
+
+// Whether a name the listing device gave, a sock or tls entry's or its own private name, is a token (the file's words
+// row): the token rule's, with the "@" a socket name may hold.
+func listenersToolNameToken(name string, settings *ListenersSettings) bool {
+	_, ok := listenersToolToken(strings.ReplaceAll(name, "@", "_"), settings)
+	return ok
 }
 
 // The network's lists for a model (the file's comment): one device where args names it, the entries this device may
@@ -175,7 +189,7 @@ func (self *ListenersComponent) ToolList(ctx context.Context, args *ListenersToo
 			return nil, fmt.Errorf("%w: %w", ErrListenersToolTaintFirst, err)
 		}
 	}
-	view, err := viewer.List(ctx)
+	view, err := viewer.ListSeen(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -194,6 +208,11 @@ func (self *ListenersComponent) ToolList(ctx context.Context, args *ListenersToo
 			Listed:      device.Listed,
 			Badge:       string(device.Badge.Kind),
 			Entries:     []*ListenersToolEntry{},
+		}
+		if device.ClientName == "" && device.PrivateName != "" && !include && !listenersToolNameToken(device.PrivateName, self.settings) {
+			// no name of the config's: the device's own word for itself
+			toolDevice.PrivateName = ""
+			result.WithheldCount += 1
 		}
 		if device.MemberId != (Id{}) {
 			toolDevice.MemberId = device.MemberId.String()
@@ -225,6 +244,10 @@ func (self *ListenersComponent) ToolList(ctx context.Context, args *ListenersToo
 				Badge:       string(entryView.Badge.Kind),
 				Admits:      string(entryView.Badge.Admits),
 				Description: ListenersToolDescriptionWithheld,
+			}
+			if name := entry.GetName(); name != "" && !include && !listenersToolNameToken(name, self.settings) {
+				toolEntry.Address = ListenersToolNameWithheld
+				result.WithheldCount += 1
 			}
 			if description := entry.GetDesc(); description != "" {
 				given := ""

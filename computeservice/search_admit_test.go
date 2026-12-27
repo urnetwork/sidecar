@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -209,6 +210,107 @@ func TestSearchAdmitRefusals(t *testing.T) {
 		}
 		if signs := len(fixture.signer.signList()); signs != admittedSigns {
 			t.Errorf("%s: %d sign requests, want %d", c.name, signs, admittedSigns)
+		}
+	}
+}
+
+// The broker holds each engine to the pill that the signed policy gives it (decision 1557), so a changed app gets no
+// further than an honest one: with Not private off Brave's search is admitted and Parallel's isn't, with Privacy light
+// off it's the other way round, a Team's floor counts as Not private off, and an engine without a line is Not private.
+func TestSearchAdmitFollowsEachEnginesTier(t *testing.T) {
+	brave, parallel := sidecar.WebSearchEngineBrave, sidecar.WebSearchEngineParallel
+	for i, c := range []struct {
+		tiers    []string
+		floor    protocol.ComputeAssurance
+		unlisted bool
+		admits   []string
+	}{
+		{tiers: nil, admits: []string{brave, parallel}},
+		{tiers: []string{"enterprise", "light"}, admits: []string{brave}},
+		{tiers: []string{"light"}, admits: []string{brave}},
+		{tiers: []string{"enterprise", "not_private"}, admits: []string{parallel}},
+		{tiers: []string{"enterprise"}},
+		{tiers: []string{"later"}},
+		{floor: protocol.ComputeAssurance_COMPUTE_ASSURANCE_AP, admits: []string{brave}},
+		{floor: protocol.ComputeAssurance_COMPUTE_ASSURANCE_A2, tiers: []string{"enterprise", "not_private"}},
+		{tiers: []string{"enterprise", "light"}, unlisted: true},
+	} {
+		fixture := newComputeSearchFixture(t, nil)
+		policy := testBrokerTiersPolicy()
+		policy.Search = fixture.policy.Search
+		if c.unlisted {
+			policy.Tiers = slices.DeleteFunc(policy.Tiers, func(line *sidecar.ComputePolicyTier) bool { return line.Id == "search:brave" })
+		}
+		fixture.setPolicy(policy)
+		fixture.setAcl(fixture.networkId, &fakeComputeSearchAcl{rows: &protocol.AclComputeRows{SearchEnabled: true, Tiers: c.tiers, AssuranceFloor: c.floor}, allowed: true})
+		for engine, request := range map[string]*protocol.ComputeSearchAuthorizeRequest{
+			brave:    fixture.braveRequest(testSearchRequestId(fmt.Sprintf("tier-%d-brave", i)), 1),
+			parallel: fixture.request(testSearchRequestId(fmt.Sprintf("tier-%d-parallel", i)), 1),
+		} {
+			recorder, _ := fixture.authorize(request)
+			if !slices.Contains(c.admits, engine) {
+				requireComputeSearchRefusal(t, recorder, ComputeRefusalSearchOff, ComputeSearchOffReasonTier)
+			} else if recorder.Code != http.StatusOK {
+				t.Errorf("%s under %v with a floor of %s answered %d %s", engine, c.tiers, c.floor, recorder.Code, recorder.Body.String())
+			}
+		}
+		if signs := len(fixture.signer.signList()); signs != len(c.admits) {
+			t.Errorf("under %v: %d sign requests, want %d", c.tiers, signs, len(c.admits))
+		}
+	}
+}
+
+// A device asks before its query leaves whether the broker takes its searches: each refusal that needs no offer, with the
+// code and reason the authorization gives, else 200 with no body. It holds, signs and counts nothing, so a network
+// without a balance is told of it by the authorization alone.
+func TestSearchAdmissionCheck(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		prepare func(fixture *computeSearchFixture)
+		code    ComputeRefusalCode
+		reason  string
+	}{
+		{name: "no search line", code: ComputeRefusalSearchOff, reason: ComputeSearchOffReasonPolicyLine, prepare: func(fixture *computeSearchFixture) {
+			fixture.setPolicy(&sidecar.ComputePolicy{})
+		}},
+		{name: "a line that does not read", code: ComputeRefusalSearchOff, reason: ComputeSearchOffReasonPolicyLine, prepare: func(fixture *computeSearchFixture) {
+			fixture.setPolicy(&sidecar.ComputePolicy{Search: []byte(`{"host":7}`)})
+		}},
+		{name: "no clause", code: ComputeRefusalSearchOff, reason: ComputeSearchOffReasonClause, prepare: func(fixture *computeSearchFixture) {
+			fixture.ledger.setClause(fixture.networkId, false)
+		}},
+		{name: "search off", code: ComputeRefusalSearchOff, reason: ComputeSearchOffReasonPolicy, prepare: func(fixture *computeSearchFixture) {
+			fixture.setAcl(fixture.networkId, &fakeComputeSearchAcl{rows: &protocol.AclComputeRows{SearchEnabled: false}, allowed: true})
+		}},
+		{name: "compute:search denied", code: ComputeRefusalSearchOff, reason: ComputeSearchOffReasonQuery, prepare: func(fixture *computeSearchFixture) {
+			fixture.setAcl(fixture.networkId, &fakeComputeSearchAcl{allowed: false})
+		}},
+		{name: "a refused payee under review", code: ComputeRefusalSearchOff, reason: ComputeSearchOffReasonReview, prepare: func(fixture *computeSearchFixture) {
+			if err := fixture.admission().Suspend().Record(fixture.ctx, fixture.networkId, fixture.sidecarId,
+				model.ComputeSearchFlagReasonPayeeRefused, bytes.Repeat([]byte{0x5a}, 20), nil); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "payments stopped", code: ComputeRefusalPaused, prepare: func(fixture *computeSearchFixture) {
+			fixture.engine.deps.testPaymentStopped = func(context.Context) (bool, error) { return true, nil }
+		}},
+		{name: "no balance", prepare: func(fixture *computeSearchFixture) {
+			fixture.ledger.account(fixture.networkId, func(account *fakeSearchAccount) { account.availableNanoUsd = -1 })
+		}},
+		{name: "nothing amiss", prepare: func(fixture *computeSearchFixture) {}},
+	} {
+		fixture := newComputeSearchFixture(t, nil)
+		c.prepare(fixture)
+		available := fixture.ledger.available(fixture.networkId)
+		recorder := fixture.checkAdmission()
+		if c.code != "" {
+			requireComputeSearchRefusal(t, recorder, c.code, c.reason)
+		} else if recorder.Code != http.StatusOK || recorder.Body.Len() != 0 {
+			t.Errorf("%s: answered %d %q, want 200 with no body", c.name, recorder.Code, recorder.Body.String())
+		}
+		if fixture.ledger.openCount() != 0 || len(fixture.ledger.holdList()) != 0 || fixture.ledger.available(fixture.networkId) != available ||
+			len(fixture.signer.signList()) != 0 || fixture.metrics.Value("urnetwork_compute_search_authorizations_total", computeSearchAuthorizationAuthorized) != 0 {
+			t.Errorf("%s: the question held, signed or counted a search", c.name)
 		}
 	}
 }

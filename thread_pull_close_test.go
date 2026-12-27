@@ -78,6 +78,7 @@ func TestThreadPullCloseRevoked(t *testing.T) {
 func checkThreadPullClose(t *testing.T, scenario string) {
 	t.Helper()
 	h, store, evs := threadDropFixture(t, t.TempDir())
+	store.log.(*threadTestLog).held = true
 	ctx := t.Context()
 	v := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatPullRequest, Title: "Check PR", WaitsOn: ThreadWaitsOnReviewer,
 		Source: ThreadSource{Kind: ThreadSourceFolder, Folder: "work"}, Where: ThreadWhere{Repository: "work", Branch: "topic", PullRequest: "#12"}})

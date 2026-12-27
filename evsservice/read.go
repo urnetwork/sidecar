@@ -48,7 +48,10 @@
 //	         strict prefix w changed by a delta has no adjacent leaves, and its absence carries that delta's
 //	         inclusion proof in present (QD-681); for a path served plain absent, with no version, removal or base,
 //	         so does w's change of the path itself, a write or a removal, and its removal of a strict prefix, which
-//	         the reader judges in its walk's order (QD-979, QD-1043); for any other reply, never those
+//	         the reader judges in its walk's order (QD-979, QD-1043); for any other reply, never those. A reader whose
+//	         pin lies more than ReadAbsenceScanCount versions below the window is sent none for a w below it: the
+//	         statements between pass its catch-up budget, so it re-pins at the head and checks the window's alone
+//	         (§11.9's budget row), and a first read of an old path on a long ref costs no walk of the ref's whole log
 //	history  an older version by number from the entry's folded versions by their leaf places, or with
 //	         commit_version from that push's record by the path's token path in its epoch
 //
@@ -93,7 +96,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
+
+	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -151,6 +157,7 @@ func (self *EvsEngine) serveRead(request *EvsRequest) {
 		read.unavailableOn(err)
 		return
 	}
+	reply.takesWritesMs = read.takesWritesMs()
 	read.stream(reply)
 }
 
@@ -178,6 +185,8 @@ type readReply struct {
 	statements []*protocol.EvsReadStatement
 	behind     uint64
 	paths      []*protocol.EvsReadPathReply
+	// EvsReadFrame.takes_writes_ms, beside the head.
+	takesWritesMs uint64
 	// The ref's Signed EvsMoved, or its Signed EvsReseed if the head is below the reader's pin.
 	reseed []byte
 }
@@ -409,6 +418,25 @@ func (self *readAttempt) headSummary() *protocol.EvsHeadSummary {
 	return summary
 }
 
+// For how long at least the store has refused no write of the repo's network for its plan (QuotaGate.TakesWritesFor), at
+// least 1 so that 0 says nothing: for a read that is not fresh, for another network's device, which is told nothing of
+// what this one pays, and where this host doesn't know.
+func (self *readAttempt) takesWritesMs() uint64 {
+	uploads := self.engine.deps.Uploads
+	if !self.body.GetFresh() || uploads == nil || uploads.Quota == nil {
+		return 0
+	}
+	facts, answer := self.engine.deps.AuthState.Repo(self.request.Principal, self.repoId)
+	if answer != EvsAuthAllowed || facts == nil || facts.NetworkId != networkIdOf(self.request.Principal) {
+		return 0
+	}
+	takes, known := uploads.Quota.TakesWritesFor(connect.Id(facts.NetworkId))
+	if !known {
+		return 0
+	}
+	return uint64(max(1, takes.Milliseconds()))
+}
+
 // Round 1: every path's entry and the window records the newest rule may read, together.
 func (self *readAttempt) readEntries() error {
 	head := self.head.Head
@@ -452,9 +480,9 @@ func (self *readAttempt) readEntries() error {
 	return firstErr
 }
 
-// The places of the window versions after folded_through whose digest may touch a path or a prefix holding it, and
-// of those after a pin below it, where a removal whose marker a collection took may sit (NewestWalked): records the
-// statements after the pin read in round 2 either way.
+// The places of the window versions after folded_through that may touch a path or a prefix holding it, by their digest
+// and the paths they are known to change, and of those after a pin below it, where a removal whose marker a collection
+// took may sit (NewestWalked), by their digest alone: records the statements after the pin read in round 2 either way.
 func (self *readAttempt) windowPlacesTouching() []*protocol.EvsPlace {
 	head := self.head.Head
 	window, err := EvsHeadWindow(head)
@@ -462,17 +490,28 @@ func (self *readAttempt) windowPlacesTouching() []*protocol.EvsPlace {
 		return nil
 	}
 	first := EvsHeadWindowFirstVersion(head)
-	after := min(head.GetFoldedThrough(), self.body.GetPinVersion())
+	pin := self.body.GetPinVersion()
+	after := min(head.GetFoldedThrough(), pin)
+	tokenPaths := []sidecar.EvsTokenPath{}
+	for _, path := range self.paths {
+		if !path.stale {
+			tokenPaths = append(tokenPaths, path.tokens.Current)
+		}
+	}
 	places := []*protocol.EvsPlace{}
 	for i, entry := range window {
-		if first+uint64(i) <= after {
+		version := first + uint64(i)
+		if version <= after {
 			continue
 		}
-		for _, path := range self.paths {
-			if !path.stale && entry.PathsDigest.MayChange(path.tokens.Current) {
-				places = append(places, entry.Place)
-				break
-			}
+		touches := false
+		if pin < version {
+			touches = slices.ContainsFunc(tokenPaths, entry.PathsDigest.MayChange)
+		} else {
+			touches = self.engine.records.mayTouchAny(self.cluster.ClusterId(), entry, self.repoId, self.refId, tokenPaths)
+		}
+		if touches {
+			places = append(places, entry.Place)
 		}
 	}
 	return places
@@ -877,11 +916,17 @@ func (self *readAttempt) attachStatement(reply *protocol.EvsReadPathReply, path 
 // that delta's inclusion proof in the absence's present (QD-681). For a path served plain absent (absent), the path's
 // own change, a write or a removal, and a strict prefix's removal are shown so too, from the record and part these
 // absences read already (QD-1043); beside a version or removal served they are shown by nothing, since either ends it.
+// None below the window for a reader pinned more than ReadAbsenceScanCount versions below it (see the file header).
 func (self *readAttempt) absences(path *readPath, since uint64, deltaVersions map[uint64]bool, absent bool) ([]*protocol.EvsAbsenceProof, error) {
 	head := self.head.Head
 	current := EvsHeadCurrentEpoch(head)
 	absences := []*protocol.EvsAbsenceProof{}
-	for version := max(since, self.body.GetPinVersion()) + 1; version <= head.GetVersion(); version += 1 {
+	pin := self.body.GetPinVersion()
+	from := max(since, pin) + 1
+	if windowFirst := EvsHeadWindowFirstVersion(head); pin+1 < windowFirst && uint64(self.settings.ReadAbsenceScanCount) < windowFirst-(pin+1) {
+		from = max(from, windowFirst)
+	}
+	for version := from; version <= head.GetVersion(); version += 1 {
 		if deltaVersions[version] {
 			continue
 		}

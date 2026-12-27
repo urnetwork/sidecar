@@ -154,6 +154,10 @@ type RecordSealArgs struct {
 // answered with the certificate a reader checks it under (identity_agent.go).
 type RecordAgentSignFunction func(agentId Id, purpose string, message []byte) (*AgentProvenanceSignature, error)
 
+// RecordAgentSignFunction for an entry of entryTimeMillis: a certificate that doesn't cover that time signs nothing,
+// since every reader would find the entry invalid and raise an alarm (QD-159).
+type RecordAgentEntrySignFunction func(agentId Id, purpose string, message []byte, entryTimeMillis int64) (*AgentProvenanceSignature, error)
+
 // A version-3 entry's sealed plaintext around body: the AgentSignedBody's bytes before and after it, the agent's
 // subkey having signed log_id || entry_id || SHA-256(body), which body streams through a chunk at a time, so it is
 // never whole here (record_agent_body.go sets it; owner decision 815's follow-up 17). False with no error where this

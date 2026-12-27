@@ -9,12 +9,14 @@
 //	listen    DaemonLocalListen's submission listener: every interface unless --listen narrows it, implicit TLS
 //	          (RFC 8314 §3) off loopback, chosen per connection by its local address, and plaintext only on 127.0.0.1
 //	          and ::1; a connection that is neither is closed unanswered (mailImapListener's rule). Off loopback the
-//	          certificate is the device's for the address the client reached (D-TRUST-8)
+//	          certificate is the device's for the address the client reached (D-TRUST-8), and the TLS is IMAP's
+//	          (mail_app_tls.go)
 //	greet     go-smtp's ordinary Serve: a local client gets a greeting, unlike a receiver's session after STARTTLS
 //	auth      AUTH PLAIN on every connection, loopback included (I-17), over the one local credential IMAP takes
 //	          (MailLocalLogin, shared with IMAP, so alternating the two buys a guesser nothing): the matching secret
 //	          names the network the session submits for, and a refusal costs the client its delay. MAIL before AUTH
-//	          is refused. STARTTLS is never offered, since off loopback the connection is TLS already
+//	          is refused, and so is a transaction once the credential was replaced (MailLocalSignIn). STARTTLS is never
+//	          offered, since off loopback the connection is TLS already
 //	rcpt      a same-network recipient no record a receiver honors holds is refused at RCPT, 550 5.1.1; any other is
 //	          taken, at most RecipientMaxCount, then 452 4.5.3
 //	data      the message's From header, held to mail:<alias>#send, and the envelope's recipients make the send; the
@@ -23,7 +25,10 @@
 //	          that waits on a person's approval answers 451 4.7.1 naming the approval, nothing kept, deposited or
 //	          queued, so the client sends the same bytes again after `ur approve <id>` and the gate finds its decision;
 //	          the gate's refusal 554 5.7.1; a From this device may not send as 553 5.7.1; a deposit or queue that did
-//	          not commit 451 4.3.0, so the client retries and the repos that took it may get it twice, as §22.7 allows
+//	          not commit, or a send that failed with no refusal, 451 4.3.0, so the client retries and the repos that
+//	          took it may get it twice, as §22.7 allows. An approval is spent once, so the bytes of an approved message
+//	          that went to some recipients alone are answered 554 5.7.1 when they come again, never 250; one that went
+//	          to nobody, nothing tried, waits on a new approval
 //	same uid  a process of the daemon's own OS user may submit as ur does (owner decision 47), and the gate still holds
 //	          what is outward: the credential grants only what the daemon grants its OS user
 //	bounds    at most ConnectionMaxCount sessions at once, a further one answered 421 and closed; each command line
@@ -114,6 +119,8 @@ type MailSubmissionServerArgs struct {
 	Accounts func() []*MailSubmissionAccount
 	// The check and its cost, IMAP's. Nil: one of the server's own.
 	Login *MailLocalLogin
+	// What is told of mail apps whose TLS falls short, IMAP's. Nil tells nothing.
+	Apps *MailAppTls
 	// Nil: real time.
 	Clock Clock
 	// Nil: DefaultMailSubmissionSettings.
@@ -126,6 +133,7 @@ type MailSubmissionServer struct {
 	cancel   context.CancelFunc
 	accounts func() []*MailSubmissionAccount
 	login    *MailLocalLogin
+	apps     *MailAppTls
 	clock    Clock
 	settings *MailSubmissionSettings
 	server   *smtp.Server
@@ -166,6 +174,7 @@ func NewMailSubmissionServer(ctx context.Context, args *MailSubmissionServerArgs
 		cancel:    cancel,
 		accounts:  args.Accounts,
 		login:     login,
+		apps:      args.Apps,
 		clock:     clock,
 		settings:  settings,
 		sessions:  NewMonitorValue(0),
@@ -365,9 +374,11 @@ func (self *DaemonMailSubmission) Start() (*DaemonLocalListenerStatus, error) {
 	if len(self.accounts()) == 0 {
 		return nil, ErrMailSubmissionNoAccount
 	}
+	apps := self.daemon.MailImap().apps
 	server, err := NewMailSubmissionServer(self.ctx, &MailSubmissionServerArgs{
 		Accounts: self.accounts,
 		Login:    self.daemon.MailImap().Login(),
+		Apps:     apps,
 		Clock:    self.daemon.clock,
 	})
 	if err != nil {
@@ -375,10 +386,7 @@ func (self *DaemonMailSubmission) Start() (*DaemonLocalListenerStatus, error) {
 	}
 	listener, err := self.daemon.LocalListen(&DaemonLocalListenArgs{
 		Service: DaemonLocalSubmission,
-		Tls: &tls.Config{
-			MinVersion:     tls.VersionTLS12,
-			GetCertificate: self.certificate,
-		},
+		Tls:     apps.config(DaemonLocalSubmission, self.certificate),
 	})
 	if err != nil {
 		server.Close()

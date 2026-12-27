@@ -65,6 +65,8 @@ var (
 	// 30 s, in which a new vault's maker files itself, it reads ErrRecordVaultKeyWaiting
 	// (GkmSettings.VaultKeyNoDeviceWait), so a page shows each as it comes. The state lasts until a key comes.
 	ErrRecordVaultKeyNoDevice = errors.New("no other device of yours is known to hold the key to your private storage")
+	// errRecordUnrouted's cause where the author is a member whose vault no device has made yet.
+	errRecordNoVault = errors.New("the author has no vault")
 )
 
 // RecordVaultWaitingReason's answers.
@@ -163,26 +165,51 @@ type recordRoute struct {
 }
 
 // This sidecar's author's vault, and whether it deposits there: errRecordUnrouted when it has no author, the author
-// has no vault, or the vault takes neither its stream nor its deposits.
+// has no vault, or the vault takes neither its stream nor its deposits, and ErrRecordLogUnread beside it while this
+// device has no state that would name one.
 func recordVaultRoute(auth RecordAuthView, sidecarId Id) (*recordRoute, error) {
 	authorId, ok := auth.Member(sidecarId)
 	if !ok {
 		authorId, ok = auth.Sponsor(sidecarId)
+	}
+	if !ok && auth.Pin() == nil {
+		return nil, fmt.Errorf("%w: %w", errRecordUnrouted, ErrRecordLogUnread)
 	}
 	if !ok {
 		return nil, fmt.Errorf("%w: no author", errRecordUnrouted)
 	}
 	vaultId, ok := auth.Vault(authorId)
 	if !ok {
-		return nil, recordVaultWaiting(auth, sidecarId, fmt.Errorf("%w: the author has no vault", errRecordUnrouted))
+		return nil, recordVaultWaiting(auth, sidecarId, fmt.Errorf("%w: %w", errRecordUnrouted, errRecordNoVault))
 	}
-	if auth.Consented(vaultId, sidecarId) && auth.Writes(vaultId, sidecarId) {
+	if recordVaultWriter(auth, vaultId, sidecarId) {
 		return &recordRoute{logId: vaultId}, nil
 	}
 	if auth.Deposits(vaultId, sidecarId) && !auth.ReceiptOnly(vaultId, sidecarId) {
 		return &recordRoute{logId: vaultId, deposit: true}, nil
 	}
 	return nil, fmt.Errorf("%w: the vault takes nothing from this sidecar", errRecordUnrouted)
+}
+
+// Whether the sidecar writes its own stream in vaultId as one of the owner's devices do: a consented one, or the owner's
+// agents' enclave by the grant of its admission, which records its runs there (DESIGN-COMPUTE §11.4, §24.5). That grant
+// is no device's consent, and confers none of the owner's authority.
+func recordVaultWriter(auth RecordAuthView, vaultId Id, sidecarId Id) bool {
+	if auth.Consented(vaultId, sidecarId) {
+		return auth.Writes(vaultId, sidecarId)
+	}
+	_, sponsorVaultId, ok := recordProgramRunnerVault(auth, sidecarId)
+	return ok && sponsorVaultId == vaultId
+}
+
+// The author's vault on one of the author's own devices, which alone discloses from it (RECORD.md section 9, §8.5): a
+// consented one that reads it. The owner's agents' enclave writes its stream there and is no such device.
+func recordDisclosureVault(auth RecordAuthView, sidecarId Id) (*recordRoute, bool) {
+	vault, err := recordVaultRoute(auth, sidecarId)
+	if err != nil || vault.deposit || !auth.Consented(vault.logId, sidecarId) || !auth.Reads(vault.logId, sidecarId) {
+		return nil, false
+	}
+	return vault, true
 }
 
 // Section 5.2's path of a stream's nth entry, n from 1 (plan-RECORD-stream-names#4): e/<n div 4,194,304>/<(n div

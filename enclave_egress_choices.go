@@ -74,6 +74,19 @@ type EnclaveEgressChoices struct {
 	lookup func() func()
 }
 
+// Registers the lookups an egress choice's two acts need before device's gate reserves a use of either: kind 20's, and
+// kind 5's where the device's bridge registered none, as an app that hosts no bridge. The answer removes both.
+func registerEnclaveEgressLookups(device *Sidecar, egress *EnclaveEgress, filer *BridgeFiler) func() {
+	removeDirect := egress.Register()
+	removeChange := device.registerEffectLookup(SidecarActionEgressChange, filer.LookupEgress, true)
+	return func() {
+		if removeChange != nil {
+			removeChange()
+		}
+		removeDirect()
+	}
+}
+
 // Nothing is proposed when the device does not have verified host evidence.
 func (self *Sidecar) EnclaveEgressChoices() (*EnclaveEgressChoices, error) {
 	launch, err := self.EnclaveLauncher()
@@ -110,30 +123,45 @@ func (self *EnclaveEgressReview) destination(facts *EnclaveEgressObservation) er
 }
 
 // A device or network override takes precedence over the sponsor's tag.
-// Direct may not turn off a required default. On moving off direct what the
-// settings file then says takes effect first, before the new row is filed,
-// including its none restriction: the review states that mode, so the check
-// after our own write finds the same one.
+// Direct may not turn off a required default, nor open an enclave that such
+// an override holds at none. The indexer takes neither auto nor direct, which
+// its daemon never opens. On moving off direct what the settings file then
+// says takes effect first, before the new row is filed, including its none
+// restriction: the review states that mode, so the check after our own write
+// finds the same one.
 func (self *EnclaveEgressReview) policy(specs []*BridgeLedgerEgress, file *EnclaveSettingsFile, facts *EnclaveEgressObservation) error {
-	if self.Mode == EnclaveEgressDirect {
-		if err := enclaveEgressDirectRole(self.Role); err != nil {
-			return err
-		}
-	}
 	id := self.Target.EnclaveId
 	spec := enclaveEgressSpecOf(specs, id, self.Target.SidecarId)
 	if spec != nil && spec.Subject != EnclaveIdTagAtom(id) && self.Mode != EnclaveEgressDirect {
-		return fmt.Errorf("%w: the current device or network policy overrides this enclave's setting", ErrEnclaveEgressRefused)
+		return enclaveEgressOverridden(spec)
 	}
-	effective := EnclaveEgressStateOf(spec, file)
-	underlying := enclaveEgressUnderDirect(spec, file)
-	if effective.Mode == EnclaveEgressDirect && self.Mode != EnclaveEgressDirect {
-		underlying = EnclaveEgressStateOf(spec, enclaveEgressOffDirect(file, self.Mode))
+	indexer := self.Role == "indexer"
+	if indexer && (self.Mode == EnclaveEgressAuto || self.Mode == EnclaveEgressDirect) {
+		return fmt.Errorf("%w: the network's indexer enclave leaves by an exit of the network alone; choose one, or none", ErrEnclaveEgressRefused)
+	}
+	effective := enclaveEgressStateIn(specs, id, self.Target.SidecarId, file)
+	underlying := effective
+	if effective.Mode == EnclaveEgressDirect {
+		off := *file
+		off.Egress, off.EgressOffEffectKey = "", ""
+		if self.Mode != EnclaveEgressDirect {
+			off.Egress = string(self.Mode)
+		}
+		underlying = enclaveEgressStateIn(specs, id, self.Target.SidecarId, &off)
 	}
 	self.Current, self.BridgeMode, self.BridgeExit = effective.Mode, underlying.Mode, underlying.Exit
-	self.RequireDefault = effective.RequireDefaultEgress || EnclaveEgressStateOf(enclaveEgressSpecOf(specs, id, Id{}), nil).RequireDefaultEgress
+	if indexer && spec == nil {
+		// its daemon reads no settings file, and stays at none until a row names an exit
+		self.Current = EnclaveEgressNone
+	}
+	self.RequireDefault = effective.RequireDefaultEgress
 	if self.RequireDefault && self.Mode != EnclaveEgressExits {
 		return fmt.Errorf("%w: the current policy requires default egress through exits", ErrEnclaveEgressRefused)
+	}
+	if self.Mode == EnclaveEgressDirect {
+		if err := enclaveEgressDirectBar(specs, id, self.Target.SidecarId); err != nil {
+			return err
+		}
 	}
 	if self.BridgeMode == EnclaveEgressNone && self.Mode != EnclaveEgressNone {
 		if !facts.InputKnown {
@@ -252,6 +280,10 @@ func (self *EnclaveEgressChoices) recheck(ctx context.Context, review EnclaveEgr
 		if review.Current != EnclaveEgressDirect || narrowed.EnclaveId != review.Target.EnclaveId ||
 			narrowed.WriterSidecarId != review.DeviceId || narrowed.Version <= review.Version {
 			return ErrEnclaveSettingsConflict
+		}
+		if review.Mode == EnclaveEgressNone && current.BridgeMode == EnclaveEgressNone {
+			// the move off direct closed the enclave in its file before the statement that says so is filed
+			review.BridgeMode, review.BridgeExit = EnclaveEgressNone, ""
 		}
 		review.Version, review.Base, review.Current = narrowed.Version, narrowed.base, review.BridgeMode
 	}

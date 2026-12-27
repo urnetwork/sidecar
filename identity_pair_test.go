@@ -271,3 +271,99 @@ func (self *testPairTarget) PairChild(ctx context.Context, childJwt string) (*Da
 	}
 	return &DaemonPairReply{NetworkId: networkId, Generation: self.sidecar.BoundGeneration()}, nil
 }
+
+// A pairing after an enrollment that was cut off before its commit stands on its own, as the next enrollment does: the
+// anchor, the reader seed and the signed admission left in the network's keychain are of a sidecar that never was, so the
+// paired device keeps none of them and posts nothing.
+func TestAPairingAfterACutOffEnrollmentTakesNothingOfIt(t *testing.T) {
+	backend := &testCommitFaultBackend{SidecarStoreBackend: NewSidecarMemoryBackend()}
+	world := newTestEnrollWorldOn(t, backend)
+	world.api.log = newTestEnrollLog(t, world.api.networkId)
+	log := world.api.log
+	cut, bundle := log.preApproved(t, "cut", 1)
+	backend.arm()
+	if err := world.sidecar.Enroll(t.Context(), &SidecarEnrollCredential{AuthKey: testBundleKey(t, bundle)}); err == nil {
+		t.Fatal("an enrollment that was not committed succeeded")
+	}
+	secrets := world.instance.secrets(world.api.networkId, sidecarCoreSecretsNamespace)
+	if names, err := secrets.List(sidecarPendingStatementPrefix); err != nil || len(names) != 1 {
+		t.Fatalf("the cut enrollment kept %v: %v", names, err)
+	}
+
+	childId := NewId()
+	if err := world.sidecar.Pair(t.Context(), testPairChildToken(world.api.networkId, childId, true)); err != nil {
+		t.Fatal(err)
+	}
+	awaitTestBundleRepost(t, world)
+	if identity := world.sidecar.currentIdentity(); identity == nil || identity.ClientId != childId {
+		t.Fatalf("the paired identity: %+v", identity)
+	}
+	if names, err := secrets.List(sidecarPendingStatementPrefix); err != nil || len(names) != 0 {
+		t.Errorf("the paired device holds the statements %v: %v", names, err)
+	}
+	if anchor, err := world.sidecar.Anchor(); !errors.Is(err, ErrSidecarStoreAbsent) {
+		t.Errorf("the paired device holds the anchor %+v: %v", anchor, err)
+	}
+	if _, err := world.sidecar.delegationPrivateKey(); !errors.Is(err, ErrGkmKeyMissing) {
+		t.Errorf("the paired device holds a reader key: %v", err)
+	}
+	posted := func() int {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		return len(world.api.deltaPosts)
+	}()
+	if admissions := log.net.log.State().Delegation(cut.id).GetAdmissions(); admissions != 0 || posted != 0 {
+		t.Errorf("%d admissions of %d posts", admissions, posted)
+	}
+}
+
+// A caller whose request ended before its pairing or its child's enrollment failed leaves no child behind: the child goes
+// by its own token although the caller is gone, since nobody else holds that token.
+func TestAGoneCallersChildIsRemoved(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		enrolled bool
+		mint     bool
+	}{
+		{name: "a first pairing"},
+		{name: "a re-pair", enrolled: true},
+		{name: "a mint without its marks", mint: true},
+	} {
+		world := newTestEnrollWorld(t)
+		if c.enrolled {
+			if err := world.enroll(t.Context()); err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+		}
+		world.sidecar.sidecarApi.setTransport(testEndedContextTransport{RoundTripper: world.api})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		func() {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			world.api.onBind = cancel
+			world.api.bindRefusal = &testApiRefusal{status: http.StatusBadRequest, code: SidecarApiCodeBindingInvalid}
+		}()
+		childId := NewId()
+		childToken := testPairChildToken(world.api.networkId, childId, true)
+		var err error
+		if c.mint {
+			err = world.sidecar.Enroll(ctx, &SidecarEnrollCredential{
+				ParentClientId: NewId(),
+				MintChild: func(ctx context.Context, clientPublicKey []byte) (*SidecarAuthClientResult, error) {
+					cancel()
+					return &SidecarAuthClientResult{ByClientJwt: childToken, ClientId: childId}, nil
+				},
+			})
+		} else {
+			err = world.sidecar.Pair(ctx, childToken)
+		}
+		if err == nil {
+			t.Fatalf("%s: a gone caller's child was taken", c.name)
+		}
+		if removed := world.api.removedSoFar(); len(removed) != 1 || removed[0] != childId {
+			t.Errorf("%s: %v were removed, not %s alone", c.name, removed, childId)
+		}
+	}
+}

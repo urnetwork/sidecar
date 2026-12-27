@@ -292,6 +292,9 @@ type balanceJobFixture struct {
 	observations  []computeservice.ComputeProviderBalanceObservation
 	// each delivery's time left before its deadline, or -1 where it had none
 	deliverBounds []time.Duration
+	// the recorded payments, and what the job suspended: the provider, then who and why
+	payments  []*model.ComputePayment
+	suspended []string
 }
 
 func (self *balanceJobFixture) EnabledProviders(ctx context.Context) ([]computeservice.ComputeProvider, error) {
@@ -328,6 +331,13 @@ func newBalanceJobFixture(t *testing.T) *balanceJobFixture {
 		Deliver: func(ctx context.Context, observation computeservice.ComputeProviderBalanceObservation) error {
 			self.deliverBounds = append(self.deliverBounds, testDeadlineLeft(ctx))
 			self.observations = append(self.observations, observation)
+			return nil
+		},
+		Payments: func(ctx context.Context, limit int) ([]*model.ComputePayment, error) {
+			return self.payments, nil
+		},
+		Suspend: func(ctx context.Context, id computeservice.ComputeProviderId, change *computeservice.ComputeProviderStatusChange) error {
+			self.suspended = append(self.suspended, string(id), change.By, change.Reason)
 			return nil
 		},
 	}
@@ -489,7 +499,7 @@ func TestProviderBalanceSettingsFitTheRunBudget(t *testing.T) {
 func TestProviderBalanceRunRetriesPerAccount(t *testing.T) {
 	f := newBalanceJobFixture(t)
 	f.job.Settings = computeservice.DefaultComputeProviderBalanceSettings()
-	f.job.Settings.ReadTryCount, f.job.Settings.RetryAfter = 3, 7*time.Second
+	f.job.Settings.ReadTryCount, f.job.Settings.RetryAfter = 3, 5*time.Second
 	f.manual.balance, f.manual.err = math.MaxInt64, errors.New("synthetic private provider detail")
 	f.gamma.balance, f.gamma.err = 600*testDollar, errors.New("transient")
 	f.clock.onWait = func() {
@@ -504,7 +514,7 @@ func TestProviderBalanceRunRetriesPerAccount(t *testing.T) {
 	}
 	if f.db.entries[0].Provider != int16(computeservice.ComputeProviderCodeEngy) || f.observations[0].Lasts != nil ||
 		f.observations[0].PageClass != "compute-provider-balance-low" || f.observations[1].Lasts == nil ||
-		f.observations[1].PageClass != "" || f.observations[1].CheckedAt.Sub(f.observations[0].CheckedAt) != 7*time.Second {
+		f.observations[1].PageClass != "" || f.observations[1].CheckedAt.Sub(f.observations[0].CheckedAt) != 5*time.Second {
 		t.Errorf("writes %+v, observations %+v", f.db.entries, f.observations)
 	}
 }
@@ -582,6 +592,21 @@ func TestProviderBalanceRunRequiresCatalogCoverage(t *testing.T) {
 	if err := f.job.Run(t.Context()); err == nil || strings.Contains(err.Error(), "private") ||
 		f.manual.reads != 0 || f.gamma.reads != 0 || len(f.db.entries)+len(f.observations) != 0 {
 		t.Fatalf("registry failure: %v, writes %+v, observations %+v", err, f.db.entries, f.observations)
+	}
+}
+
+// An account another process reads is neither read, recorded nor paged here, and does not count as a provider without
+// an account, while the rest are read as before (§10.4, §10.5).
+func TestProviderBalanceRunLeavesAnotherProcessesAccount(t *testing.T) {
+	f := newBalanceJobFixture(t)
+	f.enabled = append(f.enabled, &balanceCheckProvider{ComputeProviderBase: computeservice.ComputeProviderBase{ProviderId: computeservice.ComputeProviderIdLium}})
+	f.job.Elsewhere = map[computeservice.ComputeProviderId]bool{computeservice.ComputeProviderIdChutes: true, computeservice.ComputeProviderIdLium: true}
+	if err := f.job.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f.manual.reads != 0 || f.gamma.reads != 1 || len(f.db.entries) != 1 || len(f.observations) != 1 ||
+		f.observations[0].Provider != computeservice.ComputeProviderIdEngy {
+		t.Fatalf("reads %d and %d, writes %+v, observations %+v", f.manual.reads, f.gamma.reads, f.db.entries, f.observations)
 	}
 }
 

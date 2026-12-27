@@ -165,7 +165,10 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 	publish := func() *tlsPublish {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.publishes[name]
+		if publish := self.publishes[name]; publish != nil && !publish.isOver() {
+			return publish
+		}
+		return nil
 	}()
 	if publish == nil {
 		return nil, ErrTlsPublishAbsent
@@ -184,6 +187,11 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 		current.OpenRoutes == settings.OpenRoutes {
 		// what the publication has already: nothing to file
 		return result, nil
+	}
+	if self.keeper != nil {
+		if err := self.keeper.publishStarting(ctx, name); err != nil {
+			return nil, err
+		}
 	}
 	now := self.backend.now()
 	host := socketTlsHost(name)
@@ -277,6 +285,9 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 			return nil, err
 		}
 		if err := tlsPublishOutcomeError(action.Outcome); err != nil {
+			if unconfirmed := (*AclGrantUnconfirmedError)(nil); errors.As(err, &unconfirmed) {
+				self.remember(name, tlsPublishUnopened{grantId: unconfirmed.GrantId, ended: true})
+			}
 			return nil, err
 		}
 	}
@@ -290,6 +301,8 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 			successor = grantId
 		}
 	}
+	// until the publication has it, and where the name is closed meanwhile
+	self.remember(name, tlsPublishUnopened{grantId: successor, ended: true})
 	if len(successor) == 0 || !self.backend.refileCurrent(successor, current.GrantId, self.backend.now()) {
 		return nil, fmt.Errorf("%w: the re-file is not current in this device's engine yet: ask again", ErrTlsPublishUnavailable)
 	}
@@ -301,10 +314,11 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 			return nil, fmt.Errorf("%w: %w", ErrTlsRefileRefused, ErrTlsRefileChanged)
 		}
 		publish.result.GrantId = successor
+		self.dropWithLock(name, successor)
 		publish.result.Audience = tlsPublishAudienceWord(audience)
 		publish.result.VisitorPays = aclVisitorPaysWord(visitorPays)
 		publish.result.OpenRoutes = settings.OpenRoutes
-		publish.result.Expires = time.UnixMilli(stored.Action.GetExpiresMillis()).UTC()
+		publish.result.Expires = tlsPublishExpires(stored.Action.GetExpiresMillis())
 		// turned on again, visitors pay as they agreed, and nothing is left to end
 		publish.result.ChargesToEnd = (publish.result.ChargesToEnd || off) && !tlsRefileVisitorsPay(visitorPays)
 		copied := *publish.result
@@ -319,6 +333,9 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 		endpoint.refreshVisitorGrant()
 	}
 	self.relink(name)
+	if self.keeper != nil {
+		self.keeper.publishChanged(name)
+	}
 
 	// step 4
 	if off {

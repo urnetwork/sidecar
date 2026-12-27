@@ -10,6 +10,8 @@
 // A response over IdempotencyMaxResponseByteCount is never kept: the entry remembers only that it ran
 // and the result_ref its handler set, and a retry gets Error{ALREADY_EXISTS} with that ref. An evicted
 // or refused entry is forgotten, so a retry after it runs the handler again, which is what the caps cost.
+// A call refused before its handler ran, past its peer's bound, did nothing, so nothing of it is kept
+// (abandon) and its retry runs.
 //
 // Read and written under its own lock, held for map and list work only.
 
@@ -58,7 +60,7 @@ type idempotencyEntry struct {
 type idempotencyBegin int
 
 const (
-	// no entry: the caller runs the handler and then calls finish
+	// no entry: the caller runs the handler and then calls finish, or abandon if it runs none
 	idempotencyRun idempotencyBegin = iota
 	// a run is live: wait on the entry's done and answer with its outcome
 	idempotencyJoin
@@ -181,6 +183,17 @@ func (self *idempotencyCache) finish(entry *idempotencyEntry, outcome *idempoten
 	entry.byteCount = byteCount
 	self.peerByteCounts[entry.key.sourceId] += byteCount
 	self.finishedEntries = append(self.finishedEntries, entry)
+}
+
+// Ends entry, whose call was refused before its handler ran: nothing happened to remember, so the entry is
+// forgotten and a retry under its request_id runs. A caller that joined it meanwhile is woken with refusal.
+func (self *idempotencyCache) abandon(entry *idempotencyEntry, refusal *SubprotocolError) {
+	defer close(entry.done)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	entry.outcome = &idempotencyOutcome{refusal: refusal}
+	entry.finished = true
+	self.removeWithLock(entry)
 }
 
 // Forgets everything and gives back what it held: the Subprotocol has closed.

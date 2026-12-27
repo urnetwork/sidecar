@@ -104,7 +104,7 @@ type socketRegistrationArgs struct {
 	Protocol string
 	Version  int
 	Alpns    []string
-	// tls/: "http" or "raw". evs/store: its mark, SocketStoreAppModeNetwork or SocketStoreAppModeIsland. Any other
+	// tls/: "http" or "raw". evs/store: its mark, one of SocketStoreAppModeValid. Any other
 	// name: "".
 	AppMode string
 	// evs/store alone: the SHA-256 of its store's Signed Genesis, which the claim covers (§9.9). Other names: nil.
@@ -269,7 +269,7 @@ func newSocketRegistrarEntry(args *socketRegistrationArgs) (*socketRegistrarEntr
 		appModeValid = args.AppMode == "http" || args.AppMode == "raw"
 	case SocketNamespaceStore:
 		// a mark, the store's Genesis digest and evs-store's protocol and version, all under the claim (§9.9)
-		appModeValid = args.AppMode == SocketStoreAppModeNetwork || args.AppMode == SocketStoreAppModeIsland
+		appModeValid = SocketStoreAppModeValid(args.AppMode)
 		storeValid = len(args.StoreGenesis) == socketStoreGenesisByteCount && args.Protocol == SocketStoreProtocol &&
 			args.Version == SocketStoreProtocolVersion
 	}
@@ -550,6 +550,8 @@ type socketRegistrarCall struct {
 type socketRegistrarEffect struct {
 	owner  *socketRegistration
 	status SocketRegistrationStatus
+	// the plan's limit that denied it, nil for any other verdict
+	refusal *QuotaRefusal
 	// the entry's first verdict, which answers the Listen waiting on it; else the end of a lease the service took
 	first bool
 	// a SOCKET_HINT_DRAIN named the entry
@@ -571,6 +573,9 @@ type socketRegistrarState struct {
 	ring          *SocketKeyRing
 	ringEpoch     uint64
 	identityEpoch uint64
+	// the newest ring that was set, kept while there is none: what the streams open since then are named by
+	// (SocketListener.streamNameTokens)
+	standingRing *SocketKeyRing
 	// some entry's rows are not current, and when the registrar may next try to make them, after a failure
 	rowsStale bool
 	remakeAt  time.Time
@@ -744,6 +749,9 @@ func (self *socketRegistrarState) eagerMoved(entry *socketRegistrarEntry) bool {
 // A newer ring: blinded names' rows are made again under it.
 func (self *socketRegistrarState) setRing(ring *SocketKeyRing) {
 	self.ring = ring
+	if ring != nil {
+		self.standingRing = ring
+	}
 	self.ringEpoch += 1
 	self.rowsStale = true
 	self.remakeAt = time.Time{}
@@ -893,9 +901,10 @@ func (self *socketRegistrarState) sendRows(nowMs int64) []*socketRegistrarSendRo
 }
 
 // Whether a round is due: asked for, a heartbeat, or an entry whose rows to send changed since the newest round, as
-// when a rotation's overlap ends.
+// when a rotation's overlap ends. A heartbeat is due once either of the device's clocks says so: the one that stands
+// still while it sleeps would keep a set whose leases lapsed meanwhile waiting for the rest of the interval.
 func (self *socketRegistrarState) roundDue(now time.Time, nowMs int64) bool {
-	if self.roundPending || !self.heartbeatAt.IsZero() && !now.Before(self.heartbeatAt) {
+	if self.roundPending || !self.heartbeatAt.IsZero() && !clockBeforeEnd(now, self.heartbeatAt) {
 		return true
 	}
 	for _, entry := range self.entries {
@@ -912,7 +921,7 @@ func (self *socketRegistrarState) next(now time.Time) (*socketRegistrarCall, tim
 	if !self.attached {
 		return nil, time.Time{}
 	}
-	if now.Before(self.retryAt) {
+	if clockBeforeEnd(now, self.retryAt) {
 		return nil, self.retryAt
 	}
 	nowMs := now.UnixMilli()
@@ -983,6 +992,9 @@ func (self *socketRegistrarState) roundCall(nowMs int64) *socketRegistrarCall {
 	}
 	if start < end {
 		self.round.sentAny = true
+		// from here on, since a page whose answer is lost may have been taken: an unlisten that comes before the round
+		// ends still tells the service, which would hold the name for a whole lease otherwise
+		self.serverMayHold = true
 	}
 	return self.pageCall(rows[start:end], self.round.keyStart, keyEnd, self.round.setVersion, self.round)
 }
@@ -1110,6 +1122,10 @@ func (self *socketRegistrarState) finish(call *socketRegistrarCall, result *Sock
 	if len(leaseTicketKeys) != len(result.Statuses) {
 		leaseTicketKeys = nil
 	}
+	quotaRefusals := result.QuotaRefusals
+	if len(quotaRefusals) != len(result.Statuses) {
+		quotaRefusals = nil
+	}
 	effects := []*socketRegistrarEffect{}
 	for index, sendRow := range call.rows {
 		entry := sendRow.entry
@@ -1154,7 +1170,12 @@ func (self *socketRegistrarState) finish(call *socketRegistrarCall, result *Sock
 		default:
 			// no lease, whatever the status says, an unknown one included
 			self.dropEntry(entry)
-			effects = append(effects, &socketRegistrarEffect{owner: entry.owner, status: status, first: !entry.answered})
+			effect := &socketRegistrarEffect{owner: entry.owner, status: status, first: !entry.answered}
+			// a key that is no code is no limit's, and nothing of it is shown or logged
+			if quotaRefusals != nil && quotaRefusals[index] != nil && isSidecarApiCode(quotaRefusals[index].LimitKey) {
+				effect.refusal = quotaRefusals[index]
+			}
+			effects = append(effects, effect)
 		}
 	}
 	if call.round != nil && call.round == self.round {
@@ -1232,6 +1253,13 @@ type socketRegistration struct {
 	ended       func(status SocketRegistrationStatus)
 	drainHinted func()
 
+	// under the registrar's lock: the number of the newest read of each thing its listener reports as it moves. A
+	// listener reads under its own lock and hands over once it has let go of it, so of two reads at once the older may
+	// come last, which would stand until the next move: the listener numbers its reads, and an older one is dropped.
+	servingRead     uint64
+	grantExpireRead uint64
+	inflightRead    uint64
+
 	// closed once the service's first verdict is in, or the entry or the registrar ends without one
 	verdictDone   chan struct{}
 	verdictOnce   sync.Once
@@ -1240,8 +1268,8 @@ type socketRegistration struct {
 }
 
 // The service's first verdict on the entry: ok, or the refusal that took it out of the set, which a Listen returns
-// as its error. A failed call is no verdict, since the registrar keeps trying, so this waits until ctx ends, the entry
-// is removed or the registrar closes, each an error.
+// as its error, and a limit of the plan's is one already. A failed call is no verdict, since the registrar keeps trying,
+// so this waits until ctx ends, the entry is removed or the registrar closes, each an error.
 func (self *socketRegistration) verdict(ctx context.Context) (SocketRegistrationStatus, error) {
 	select {
 	case <-self.verdictDone:
@@ -1260,9 +1288,13 @@ func (self *socketRegistration) resolve(status SocketRegistrationStatus, err err
 	})
 }
 
-// §9.9's SetServing: false keeps the lease and takes no tickets (§9.5).
-func (self *socketRegistration) setServing(serving bool) {
+// §9.9's SetServing: false keeps the lease and takes no tickets (§9.5). read is the listener's number for it.
+func (self *socketRegistration) setServing(serving bool, read uint64) {
 	self.registrar.update(func(state *socketRegistrarState) bool {
+		if read <= self.servingRead {
+			return false
+		}
+		self.servingRead = read
 		return state.setServing(self.listenId, serving)
 	})
 }
@@ -1274,9 +1306,14 @@ func (self *socketRegistration) setTls(alpns []string, certifiedNames []string, 
 	})
 }
 
-// A tls/ entry's stated expiry, 0 for none, sent at once under the same listen_id where it moved.
-func (self *socketRegistration) setGrantExpire(grantExpireMillis int64) {
+// A tls/ entry's stated expiry, 0 for none, sent at once under the same listen_id where it moved. read is the
+// listener's number for it.
+func (self *socketRegistration) setGrantExpire(grantExpireMillis int64, read uint64) {
 	self.registrar.update(func(state *socketRegistrarState) bool {
+		if read <= self.grantExpireRead {
+			return false
+		}
+		self.grantExpireRead = read
 		return state.setGrantExpire(self.listenId, grantExpireMillis)
 	})
 }
@@ -1288,10 +1325,15 @@ func (self *socketRegistration) setDraining(draining bool) {
 	})
 }
 
-// The entry's streams in flight, which each later call reports, early when they moved enough.
-func (self *socketRegistration) setInflight(inflight int) {
+// The entry's streams in flight, which each later call reports, early when they moved enough. read is the listener's
+// number for the count.
+func (self *socketRegistration) setInflight(inflight int, read uint64) {
 	now := self.registrar.clock.Now()
 	self.registrar.update(func(state *socketRegistrarState) bool {
+		if read <= self.inflightRead {
+			return false
+		}
+		self.inflightRead = read
 		return state.setInflight(self.listenId, inflight, now)
 	})
 }
@@ -1768,7 +1810,11 @@ func (self *socketRegistrar) deliver(effects []*socketRegistrarEffect) {
 				effect.owner.drainHinted()
 			}
 		case effect.first:
-			effect.owner.resolve(effect.status, nil)
+			if effect.refusal != nil && effect.status == SocketRegistrationStatusDenied {
+				effect.owner.resolve(effect.status, newSocketListenLimitError(effect.refusal))
+			} else {
+				effect.owner.resolve(effect.status, nil)
+			}
 		case effect.owner.ended != nil:
 			effect.owner.ended(effect.status)
 		}

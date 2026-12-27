@@ -17,6 +17,11 @@
 //	          MailConfigActionArgs; a submission and a host's call carry none, which is no run and so untainted
 //	          (§16.6's spend step 1). A same-uid process may submit as ur does (owner decision 47), and the gate still
 //	          holds what is outward
+//	standing  while the network may send no internet mail, a send to internet recipients alone answers internet_refused
+//	          and nobody is asked: a decision spent on a refused send stays with that exact message (AU4), which could
+//	          then not go once the account is verified (DESIGN-COMPUTE §48.4). The queue still reads the standing itself
+//	outbox    a send to internet recipients alone from a device that holds no outbox of its member's answers
+//	          internet_waits, and nobody is asked either: a yes would be spent here on a send that cannot go
 //	template  a draft's uses of 2 or more, mail_send's (owner decision 613): beside the action, a template of the From
 //	          and every recipient, the allowed set (NewMailTemplateAction), which the gate files for those uses in the
 //	          action's place where no decision covers this mail (SidecarAction.Template), so the send answers
@@ -28,8 +33,12 @@
 //	          repeats after its queue committed (AU4) reads the receipt before keeping or depositing again. The outbox's
 //	          Lookup, which the client registers on its gate for kind mail, reconciles a reserved use at a restart
 //	answer    the delivery's MailSendResult; *ApprovalPendingError while a person's decision is awaited; a retry of a
-//	          send whose use is done answers its send_id and when it was sent, the effect not run again (AU4), but for
-//	          one that surely nobody has, which asks anew (mail_send_stands.go)
+//	          send whose use is done answers its send_id, when it was sent and whether it missed a recipient, which its
+//	          checkpoint keeps, the effect not run again (AU4), but for one that surely nobody has, which asks anew
+//	          (mail_send_stands.go): a mail client that sends the same bytes again is not told 250 for mail that never
+//	          went. A submission whose use tried nothing ends not_done, and its bytes sent again ask anew
+//	taken back  the very mail that the person took back passes only by a yes to it alone given since: no use of a
+//	          template, no schedule and no older approval sends it (mail_send_taken_back.go, record_gate_taken_back.go)
 //	holder    on Community, where another device holds the member's store, the effect is a SidecarEffectHolder: a send
 //	          that spends an I-8 decision, to a recipient with no approval record, waits for the holder (D-SMTP-24,
 //	          §16.6's spend step 3), refused retryably with its *EvsHolderOfflineError before any use is reserved, so
@@ -62,17 +71,11 @@ func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, conte
 		return nil, ErrSidecarGateDenied
 	}
 	self.registerOutboxLookup(gate)
-	var stored *StoredCanonicalAction
-	var err error
-	if content.draft != nil {
-		stored, err = mailSendAction(content.draft, plan, self.sendSettings())
-	} else {
-		stored, err = self.mailSubmitAction(content.raw, plan)
-	}
+	stored, err := self.plannedSendAction(plan, content)
 	if err != nil {
 		return nil, err
 	}
-	effect := &mailSendEffect{client: self, replan: replan, content: content, approved: stored.Action}
+	effect := &mailSendEffect{client: self, plan: plan, replan: replan, content: content, approved: stored.Action}
 	action := &SidecarAction{
 		Kind:      SidecarActionMail,
 		Canonical: stored.Bytes,
@@ -82,6 +85,12 @@ func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, conte
 		Summary:   actionArgs.Summary,
 		Effect:    effect,
 		earlier:   actionArgs.earlier,
+		mayAsk: func(ctx context.Context) error {
+			if len(plan.outsideRecipients()) == len(plan.recipients) && !self.holdsOutbox(plan) {
+				return errMailSendNoOutbox
+			}
+			return mailSendMayAsk(plan.binding, plan)(ctx)
+		},
 	}
 	if content.draft != nil && 1 < content.draft.Uses {
 		template, err := NewMailTemplateAction(plan.fromAddress, plan.recipients)
@@ -95,6 +104,12 @@ func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, conte
 	// a paired device's act runs under the key its own gate reserved, this device's gate asked nothing (D-MAIL-22)
 	err = mailRemoteActGateOf(gate).Authorize(mailCompletionAction(ctx, action), action, actionArgs.Decision)
 	testHookBarrier("mail.send.gate.after", "")
+	if errors.Is(err, errMailSendStanding) {
+		return mailSendUnaskedResult(plan, MailSendInternetRefused, err), nil
+	}
+	if errors.Is(err, errMailSendNoOutbox) {
+		return mailSendUnaskedResult(plan, MailSendInternetWaits, nil), nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -113,6 +128,10 @@ func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, conte
 		replay.SentBefore, _ = outcome.DoneBefore()
 		return replay, nil
 	case outcome.State == ApprovalOutcomeNotDone:
+		if result := effect.answer(); result != nil {
+			// nothing was tried, and the result says why for each recipient
+			return result, nil
+		}
 		if outcome.Err != nil {
 			return nil, outcome.Err
 		}
@@ -125,18 +144,142 @@ func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, conte
 
 // The send a done use names whose effect did not run in this call.
 func (self *MailClient) recordedSend(ctx context.Context, plan *mailSendPlan, content *mailSendContent, outcome *SidecarOutcome) (*MailSendResult, error) {
+	var checkpoint *mailSendCheckpoint
+	if len(outcome.effectKey) == mailEffectKeyByteCount {
+		var err error
+		if checkpoint, err = self.readSendCheckpoint(mailSendCheckpointName(outcome.effectKey)); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrMailSendUncertain, err)
+		}
+	}
 	// Earlier gate rows may hold a different id from the queue, or none after removal.
 	if replay, err := self.priorSend(ctx, plan, content, outcome.effectKey); err != nil || replay != nil {
-		return replay, err
+		return replay.missing(checkpoint), err
 	}
 	if len(outcome.EffectRef) == 0 {
-		return content.replayedSend(Id{}, nil)
+		replay, err := content.replayedSend(Id{}, nil)
+		if err != nil {
+			return nil, err
+		}
+		// neither the use nor the outbox names a send
+		replay.missed = true
+		return replay, nil
 	}
 	sendId, err := IdFromBytes(outcome.EffectRef)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the recorded outcome names no send", ErrMailSendUncertain)
+		return nil, fmt.Errorf("%w: %w", ErrMailSendUncertain, errMailSendNamesNone)
 	}
-	return content.replayedSend(sendId, nil)
+	replay, err := content.replayedSend(sendId, nil)
+	return replay.missing(checkpoint), err
+}
+
+// The action a planned send passes the gate as, a draft's or a submission's.
+func (self *MailClient) plannedSendAction(plan *mailSendPlan, content *mailSendContent) (*StoredCanonicalAction, error) {
+	if content.draft != nil {
+		return mailSendAction(content.draft, plan, self.sendSettings())
+	}
+	return self.mailSubmitAction(content.raw, plan)
+}
+
+// Whether the gate holds a use of this very send (MailBinding.SendReserved).
+func (self *MailClient) sendReserved(plan *mailSendPlan, content *mailSendContent, actionArgs MailConfigActionArgs) (bool, error) {
+	held := plan.binding.SendReserved
+	if held == nil {
+		return false, nil
+	}
+	stored, err := self.plannedSendAction(plan, content)
+	if err != nil {
+		return false, err
+	}
+	return held(stored, actionArgs.RunId, actionArgs.AgentId), nil
+}
+
+// Whether err is the gate's own word on a send, a person's, a policy's or the action's, which the same action asked
+// again would only meet again. Any other error says that a step failed, not that the send may not be.
+func mailSendGateRefused(err error) bool {
+	return slices.ContainsFunc([]error{
+		ErrSidecarGateDenied, ErrSidecarActionInvalid, ErrSidecarActionPolicy, ErrSidecarApprovalNotEligible,
+		ErrApprovalDenied, ErrApprovalCancelled, ErrApprovalExpired, ErrApprovalRefused, ErrApprovalSpent,
+		ErrApprovalNoLookup, ErrApprovalTemplateUse, ErrSpendRefused,
+	}, func(refusal error) bool { return errors.Is(err, refusal) })
+}
+
+// Every recipient of a send is outside the network, whose standing lets it send no internet mail now
+// (mailSendStandingError).
+var errMailSendStanding = errors.New("the network may not send internet mail")
+
+// Every recipient of a send is outside the network, and this device holds no outbox of its member's to queue it in.
+var errMailSendNoOutbox = errors.New("this device queues no internet mail")
+
+// errMailSendStanding with what keeps the network's mail inside, nil where the standing says no more.
+type mailSendStandingError struct {
+	limit *QuotaRefusal
+}
+
+// See error.
+func (self *mailSendStandingError) Error() string {
+	return errMailSendStanding.Error()
+}
+
+// See errors.Is.
+func (self *mailSendStandingError) Unwrap() error {
+	return errMailSendStanding
+}
+
+// Whether standing lets the network send internet mail (mail_outbox.go's header, the standing row).
+func mailOutboxStandingAllows(status *AbuseStatus) bool {
+	if status == nil || !status.Verified {
+		return false
+	}
+	switch status.Standing {
+	case AbuseStandingStandard, AbuseStandingTrusted, AbuseStandingRestricted:
+		return true
+	}
+	return false
+}
+
+// What keeps mail inside a network whose standing sends none, nil where status says no more than that.
+func mailInternetLimitOf(status *AbuseStatus) *QuotaRefusal {
+	switch {
+	case status == nil:
+		return nil
+	case !status.Verified:
+		return &QuotaRefusal{LimitKey: "verification"}
+	case status.InternetMailTimeMs != 0:
+		return &QuotaRefusal{LimitKey: QuotaTextMailOutside, UntilMs: status.InternetMailTimeMs}
+	case status.Standing == AbuseStandingProbation:
+		return &QuotaRefusal{LimitKey: QuotaTextMailOutside}
+	}
+	return nil
+}
+
+// SidecarAction.mayAsk of plan's send over binding (the file header's standing row): a *mailSendStandingError while the
+// network may not send to any of its recipients. A standing that does not read asks as ever.
+func mailSendMayAsk(binding *MailBinding, plan *mailSendPlan) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if binding.Standing == nil || len(plan.outsideRecipients()) < len(plan.recipients) {
+			return nil
+		}
+		status, err := binding.Standing(ctx)
+		if err != nil || mailOutboxStandingAllows(status) {
+			return nil
+		}
+		return &mailSendStandingError{limit: mailInternetLimitOf(status)}
+	}
+}
+
+// What a send that err stopped before anybody was asked answers, outcome for every recipient, with the limit that err
+// names: nothing was kept or queued, so it has no send id.
+func mailSendUnaskedResult(plan *mailSendPlan, outcome MailSendOutcome, err error) *MailSendResult {
+	var limit *QuotaRefusal
+	var standing *mailSendStandingError
+	if errors.As(err, &standing) {
+		limit = standing.limit
+	}
+	result := &MailSendResult{}
+	for _, address := range plan.recipients {
+		result.Recipients = append(result.Recipients, &MailSendRecipient{Address: address, Outcome: outcome, Limit: limit})
+	}
+	return result
 }
 
 // The mail_send action plan's send of args passes the gate as (the file header's action row), held to its kind's
@@ -267,6 +410,8 @@ func mailSendApprovalNotAfter(ctx context.Context) time.Time {
 // use.
 type mailSendEffect struct {
 	client *MailClient
+	// the send as it was planned before the gate, by which a mail that the person took back is told (TakenBack)
+	plan *mailSendPlan
 	// the send's plan made again at the spend, held to policy as it stands then
 	replan   func(context.Context) (*mailSendPlan, error)
 	content  *mailSendContent
@@ -318,8 +463,15 @@ func (self *mailSendEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 				queued = append(queued, recipient.Address)
 			}
 		}
+		if result.replayed && 0 < len(result.EffectKey) {
+			// the use's own envelope, queued by an earlier try whose answer never came: it went to all of them at once
+			queued = plan.outsideRecipients()
+		}
 		if 0 < len(queued) {
 			self.client.ApprovedRecipients().Record(ctx, plan.fromAddress, queued, spend.Decisions, spend.Action)
+		} else {
+			self.client.log.Infof("[mail]an approved send queued no internet mail, so it approves no recipient from now on: %d recipients, replayed %t",
+				len(result.Recipients), result.replayed)
 		}
 	}
 	func() {
@@ -327,6 +479,11 @@ func (self *mailSendEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 		defer self.stateLock.Unlock()
 		self.result = result
 	}()
+	if self.content.draft == nil && result.SendId == (Id{}) && !result.replayed {
+		// no deposit, queue or copy was tried. A mail client sends the same bytes until they go, so the use must not answer
+		// for them as done
+		return nil, fmt.Errorf("%w: no recipient could be tried", ErrSidecarEffectNotDone)
+	}
 	// A sent copy alone does not prove delivery. A retry sees only this ref, without the first call's
 	// per-recipient failures.
 	if result.SendId != (Id{}) && (result.replayed || len(result.EffectKey) != 0 || len(result.Delivered()) != 0) {
@@ -335,7 +492,16 @@ func (self *mailSendEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 	return nil, nil
 }
 
-var _ SidecarEffectHolder = (*mailSendEffect)(nil)
+var (
+	_ SidecarEffectHolder  = (*mailSendEffect)(nil)
+	_ SidecarReaskedEffect = (*mailSendEffect)(nil)
+)
+
+// SidecarReaskedEffect's: a submission whose use sent nothing may be asked for again, since a mail client only ever sends
+// its message's same bytes. A draft's sender sends another.
+func (self *mailSendEffect) AsksAgain() bool {
+	return self.content != nil && self.content.draft == nil
+}
 
 // SidecarEffectHolder's (the file header's holder row): the holder of this device's current store as its storage
 // status reads it, nil on a hosted store, one this device holds or one whose holder answers.

@@ -1,6 +1,6 @@
 // ur burner against a fake daemon: create printing the address and the first burner's copy, a creation waiting on a
 // person printing ur approve and exiting 1, ls, pause and resume, and burn only after a yes on the terminal through a
-// confirmed call; and burner.rotate, a remote-mode app's, plain as create is, answering the rotation or its hold, with
+// confirmed call; and burner.rotate, a remote-mode app's too, answering the rotation or its hold on the same yes, with
 // burner.ls carrying the chain.
 
 package cli
@@ -135,6 +135,42 @@ func TestUrBurnerBurnIsConfirmedOnTheTerminal(t *testing.T) {
 		if method.Name == urMethodBurnerBurn && !method.Confirm {
 			t.Error("burn is not a Confirm method")
 		}
+	}
+}
+
+// rotate asks on the terminal first, then prints the new address and what becomes of the old one, stops the old one now
+// only where asked, and prints ur approve and exits 1 while a person's decision is awaited.
+func TestUrBurnerRotate(t *testing.T) {
+	target := &testUrBurnerTarget{client: &testUrBurnerClient{paused: map[string]bool{}}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	const address = "example@otter-4821.acme.root.example"
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"n"}}, nil }
+	if code := cli.main(t.Context(), []string{"ur", "burner", "rotate", address}); code != urExitOk || len(target.client.rotations) != 0 {
+		t.Fatalf("a no rotated: exit %d, %+v", code, target.client.rotations)
+	}
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	for _, c := range []struct {
+		args    []string
+		stopNow bool
+		said    string
+	}{
+		{args: []string{"ur", "burner", "rotate", address}, said: address + " receives until 2026-11-10, then is burned"},
+		{args: []string{"ur", "burner", "rotate", address, "--stop-now"}, stopNow: true, said: address + " is burned: its mail is refused from now on"},
+	} {
+		stdout.Reset()
+		target.client.rotations = nil
+		if code := cli.main(t.Context(), c.args); code != urExitOk || stdout.String() != "example@kite-0042.acme.root.example\n"+c.said+"\n" {
+			t.Errorf("%v: exit %d: %q", c.args, code, stdout.String())
+		}
+		if len(target.client.rotations) != 1 || target.client.rotations[0].Address != address || target.client.rotations[0].StopNow != c.stopNow {
+			t.Errorf("%v rotated %+v", c.args, target.client.rotations)
+		}
+	}
+	target.client.burnerWait = &sidecar.Id{0x62}
+	stdout.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "burner", "rotate", address}); code != urExitFailed || !strings.Contains(stderr.String(), "ur approve "+target.client.burnerWait.String()) {
+		t.Errorf("a held rotation: exit %d: %q", code, stderr.String())
 	}
 }
 
