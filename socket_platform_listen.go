@@ -108,7 +108,11 @@ type socketPlatformClient struct {
 	// the registration, and its ending
 	registration *socketRegistration
 	admission    *socketAdmission
-	remove       func()
+
+	// both under the listener's stateLock: what takes the target off the dispatcher, nil until it is on it, and whether
+	// the service ended the lease, after which no open is taken
+	remove func()
+	ended  bool
 }
 
 // The listener. NewSocketPlatformListener makes one.
@@ -134,6 +138,8 @@ type SocketPlatformListener struct {
 	clientInflights map[*socketPlatformClient]int
 	// closed and replaced at each change of streams, which Drain waits on
 	streamsChanged chan struct{}
+	// how many reads of what the registrations report have been numbered (nextReadWithLock)
+	readCount uint64
 }
 
 // A listener of args.Name on every one of args.Clients, registering at once, until ctx ends or Close. It answers once
@@ -255,7 +261,16 @@ func NewSocketPlatformListener(ctx context.Context, args *SocketPlatformListener
 		if err != nil {
 			return fail(err)
 		}
-		client.remove = remove
+		ended := func() bool {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			client.remove = remove
+			return client.ended
+		}()
+		if ended {
+			// the first answer ended the lease before the target was on the dispatcher, so its end found none to take off
+			remove()
+		}
 	}
 	return self, nil
 }
@@ -275,10 +290,16 @@ func (self *SocketPlatformListener) AwaitRegistered(ctx context.Context) error {
 	return nil
 }
 
-// A client's lease ended: its target leaves its dispatcher and its streams reset.
+// A client's lease ended: its target leaves its dispatcher, no open is taken again and its streams reset.
 func (self *socketPlatformClient) end() {
-	if self.remove != nil {
-		self.remove()
+	remove := func() func() {
+		self.listener.stateLock.Lock()
+		defer self.listener.stateLock.Unlock()
+		self.ended = true
+		return self.remove
+	}()
+	if remove != nil {
+		remove()
 	}
 	self.listener.resetStreams(self, protocol.StreamResetCode_RST_REVOKED)
 }
@@ -311,7 +332,7 @@ func (self *SocketPlatformListener) accept(ctx context.Context, client *socketPl
 	code := func() protocol.StreamRejectCode {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closing {
+		if self.closing || client.ended {
 			return protocol.StreamRejectCode_SR_RETRY
 		}
 		if client.admission.maxStreams <= self.clientInflights[client] {
@@ -327,10 +348,22 @@ func (self *SocketPlatformListener) accept(ctx context.Context, client *socketPl
 	}
 	self.reportInflight(client)
 	if grantExpireMillis := verdict.ticket.GetGrantExpireTimeMillis(); grantExpireMillis != 0 {
-		// for the grant's end itself (QD-1425)
-		tracked.stopExpiry = ClockAfterFuncAt(self.clock, socketGrantEndTime(admissionState, grantExpireMillis), func() {
+		// for the grant's end itself (QD-1425), with no lock held, since an end already passed resets here
+		stop := ClockAfterFuncAt(self.clock, socketGrantEndTime(admissionState, grantExpireMillis), func() {
 			tracked.Reset(protocol.StreamResetCode_RST_REVOKED)
 		})
+		kept := func() bool {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			if self.streams[tracked] == nil {
+				return false
+			}
+			tracked.stopExpiry = stop
+			return true
+		}()
+		if !kept {
+			stop()
+		}
 	}
 	localAddr := &SocketAddr{NetworkId: connect.Id(self.edge), ClientId: connect.Id(client.clientId)}
 	remoteAddr := &SocketAddr{ClientId: connect.Id(request.sourceId)}
@@ -341,11 +374,39 @@ func (self *SocketPlatformListener) accept(ctx context.Context, client *socketPl
 	conn.signedTicket = append([]byte(nil), request.ticketBytes...)
 	select {
 	case self.accepted <- conn:
-		return nil
 	default:
 		// in flight bounds the queue, so this is a close racing the accept
 		tracked.end()
 		return &StreamRejectError{Code: protocol.StreamRejectCode_SR_BUSY}
+	}
+	closing = func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.closing
+	}()
+	if closing && self.resetAccepted(conn) {
+		// a close emptied the queue before this conn joined it, so nobody would ever take it: another client may
+		tracked.end()
+		return &StreamRejectError{Code: protocol.StreamRejectCode_SR_RETRY}
+	}
+	return nil
+}
+
+// Resets every conn that waits to be taken, as a socket's backlog is at its close, but conn, which it takes out and
+// leaves to its caller, whose answer still goes to the dialer. Whether conn was there; nil resets them all.
+func (self *SocketPlatformListener) resetAccepted(conn *SocketConn) bool {
+	found := false
+	for {
+		select {
+		case waiting := <-self.accepted:
+			if waiting == conn {
+				found = true
+				continue
+			}
+			waiting.stream.Reset(protocol.StreamResetCode_RST_CANCELLED)
+		default:
+			return found
+		}
 	}
 }
 
@@ -357,32 +418,44 @@ func (self *SocketPlatformListener) notifyStreamsWithLock() {
 
 // The stream leaves its client's count, which the client's registrar reports.
 func (self *SocketPlatformListener) untrack(stream *socketPlatformStream) {
-	client := func() *socketPlatformClient {
+	client, stopExpiry := func() (*socketPlatformClient, func() bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		client := self.streams[stream]
 		if client == nil {
-			return nil
+			return nil, nil
 		}
 		delete(self.streams, stream)
 		self.clientInflights[client] -= 1
 		self.notifyStreamsWithLock()
-		return client
+		return client, stream.stopExpiry
 	}()
+	if stopExpiry != nil {
+		stopExpiry()
+	}
 	if client != nil {
 		self.reportInflight(client)
 	}
 }
 
-// Hands client's count to its registrar, which reports it at the next call, early when it moved enough (§9.5).
+// Numbers a read of something the clients' registrations report, under the lock it is read under, so that a
+// registration drops an older read handed over after a newer one (socketRegistration).
+func (self *SocketPlatformListener) nextReadWithLock() uint64 {
+	self.readCount += 1
+	return self.readCount
+}
+
+// Hands client's count to its registrar, which reports it at the next call, early when it moved enough (§9.5). Of
+// streams that open or end at once the newest count stands, whichever is handed over last.
 func (self *SocketPlatformListener) reportInflight(client *socketPlatformClient) {
-	inflight := func() int {
+	inflight, read := func() (int, uint64) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.clientInflights[client]
+		return self.clientInflights[client], self.nextReadWithLock()
 	}()
+	testHookBarrier("socket.platform_listen.inflight.before", client.admission.listenId.String())
 	if client.registration != nil {
-		client.registration.setInflight(inflight)
+		client.registration.setInflight(inflight, read)
 	}
 }
 
@@ -423,14 +496,16 @@ func (self *SocketPlatformListener) AcceptSocket(ctx context.Context) (*SocketCo
 
 // §9.9's SetServing on every client: false keeps the leases and takes no tickets (§9.5).
 func (self *SocketPlatformListener) SetServing(serving bool) {
-	func() {
+	read := func() uint64 {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.serving = serving
+		return self.nextReadWithLock()
 	}()
 	for _, client := range self.clients {
+		testHookBarrier("socket.platform_listen.serving.before", client.admission.listenId.String())
 		if client.registration != nil {
-			client.registration.setServing(serving)
+			client.registration.setServing(serving, read)
 		}
 	}
 }
@@ -470,14 +545,7 @@ func (self *SocketPlatformListener) Close() error {
 		client.registrar.close()
 	}
 	self.cancel()
-	for drained := false; !drained; {
-		select {
-		case conn := <-self.accepted:
-			conn.stream.Reset(protocol.StreamResetCode_RST_CANCELLED)
-		default:
-			drained = true
-		}
-	}
+	self.resetAccepted(nil)
 	return nil
 }
 
@@ -520,15 +588,18 @@ func (self *SocketPlatformListener) Drain(ctx context.Context) error {
 	}
 	self.resetStreams(nil, protocol.StreamResetCode_RST_DRAINING)
 	self.Close()
+	// a stream admitted while the first reset ran: none joins the count once the listener is closing
+	self.resetStreams(nil, protocol.StreamResetCode_RST_DRAINING)
 	return drainErr
 }
 
 // One admitted stream, counted in flight until it ends.
 type socketPlatformStream struct {
-	listener   *SocketPlatformListener
-	stream     socketStream
+	listener *SocketPlatformListener
+	stream   socketStream
+	endOnce  sync.Once
+	// stops the wait for the grant's end, nil for none; under the listener's stateLock
 	stopExpiry func() bool
-	endOnce    sync.Once
 }
 
 var _ socketStream = (*socketPlatformStream)(nil)
@@ -536,9 +607,6 @@ var _ socketStream = (*socketPlatformStream)(nil)
 // Takes the stream out of its listener's count, once.
 func (self *socketPlatformStream) end() {
 	self.endOnce.Do(func() {
-		if self.stopExpiry != nil {
-			self.stopExpiry()
-		}
 		self.listener.untrack(self)
 	})
 }

@@ -129,6 +129,10 @@ func (self *testKeeperRestartDb) Exec(_ context.Context, sql string, args ...any
 		return operator.DbResult{RowsAffected: 3}, nil
 	case strings.HasPrefix(sql, "INSERT INTO compute_enclave ("):
 		self.inserts++
+		// nobody signs a keeper's restart, so it keeps the month's choice as the last incarnation has it
+		if off, ok := args[17].(*bool); !ok || off != nil {
+			self.t.Fatal("a keeper's restart chose the month")
+		}
 		self.current.StateTime, self.current.CreatedTime = args[15].(time.Time), args[15].(time.Time)
 	case strings.HasPrefix(sql, "UPDATE compute_enclave SET provider_vm_id"):
 		self.current.VmGone = args[1].(bool)

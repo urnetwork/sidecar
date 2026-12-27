@@ -123,6 +123,66 @@ var iosExtensionLegSeams = []*closureSeam{
 		name:   "cloud_revoke_host.go",
 		reason: "init sets prepareCloudRevokeHost in identity_revoke_cloud.go (QD-2055, QD-2234). Only a native host restores provider adapters after restart. Forwarding leaves this hook nil and keeps known cloud access open until confirmed.",
 	},
+	{
+		name:   "storage_join.go",
+		reason: "init sets identity_anchor.go's joinedLogAnchor (DESIGN 11.13.1): the legs join no store another device holds, as identity_anchor.go says, so there a log's anchor is the enrollment's",
+	},
+	{
+		name:   "storage_join_bundle.go",
+		reason: "init sets identity_pending.go's bundleAdmissionAwaitsStore and resumeBundleStoreJoin (DESIGN 5.6, 7.9): the legs enroll no device and join no store, so no admission waits there for one",
+	},
+	{
+		name:   "storage_join_recover.go",
+		reason: "init sets identity_recover.go's recoveryConfirmedStore (DESIGN 11.13.1): the legs recover no device, so there no recovery asks for a confirmed store",
+	},
+	{
+		name:   "directory_runs_config.go",
+		reason: "init sets directory_client.go's directoryRunsConfigOf (DESIGN-DETAILS 4.2.3): on the legs a directory client keeps no claims value of its member, and the forwarding role links no member harness config",
+	},
+	{
+		name:   "identity_bundle.go",
+		reason: "init sets repostBundleAdmission (START-3, DESIGN §5.6): the legs enroll no device from a bundle, so a generation's start there posts no kept admission again",
+	},
+	{
+		name:   "storage_current_switch.go",
+		reason: "init sets identity_revoke_self.go's sidecarLogHeldLocally (owner decision 816): the legs hold no store, so there the network's log is api's",
+	},
+	{
+		name:   "storage_restore_merge.go",
+		reason: "init sets identity_recover.go's recoveryImportedStore (owner decision 816): the legs hold no store, so there a recovery finds no imported one waiting",
+	},
+	{
+		name:   "directory_host.go",
+		reason: "init sets identity_pending.go's directoryGrantAnswered (§16.11): the legs decide no directory request, so there a grant posted again has no decision to go on with",
+	},
+	{
+		name:   "evs_erase_kept.go",
+		reason: "init sets evs_imported.go's evsImportedErasuresDue and evsImportedErasuresAgain and evs_erase.go's evsErasureHeld (DESIGN 11.12, 11.13.1): the legs erase nothing and keep no ERASE, so there an import has none to apply again",
+	},
+	{
+		name:   "evs_imported_aside.go",
+		reason: "init sets evs_imported.go's evsImportedAside and evsImportedSettled (DESIGN 11.13.1): the legs have no write queue and cache no version, so there an import finds nothing to set apart",
+	},
+	{
+		name:   "evs_mirror_cache_destroyed.go",
+		reason: "init sets evs_read.go's evsCacheDestroyed (D-EVS-76; DESIGN 11.11, 11.12): the legs cache no version, as evs_read_offline.go's seam says, so there a verified head has no copy to let go of",
+	},
+	{
+		name:   "push_core_standing.go",
+		reason: "init sets push_poll.go's sidecarCoreStandingAt (DESIGN 6.8, 7.9): the legs hear of no applied log entry, so there core is asked again at the hourly read",
+	},
+	{
+		name:   "storage_acts.go",
+		reason: "init sets identity_pending.go's storeDesignationNamedSince (owner decision 816): the legs name no store's holder, so no designation waits there for its end",
+	},
+	{
+		name:   "storage_current_remote.go",
+		reason: "init sets sidecar_generation.go's storageHolderReconnected and storagePeerHeard and sidecar_store_handle.go's storageRemoteStoreHandle (owner decision 816): the legs dial no store another device holds, so there nothing is dialed again as a client connects or a peer is heard",
+	},
+	{
+		name:   "storage_holder_asked.go",
+		reason: "init sets storage_status.go's storageStatusHolderAsked (owner decision 816): the legs dial no store, so there the status never says that a holder was not asked yet",
+	},
 }
 
 // The list's header, which a rewrite writes above its sorted names.

@@ -18,11 +18,14 @@
 //	            client public key, its answer confirming admin_refused, strict_exp and forward_only: api answers a
 //	            repeat for the same key with F again, so a resume mints no second F
 //	6 hand off  Pending, the key set, F's id, token and strict_exp, the config repo and group, the Signed Delegation
-//	            and the position that carried it
+//	            and the position that carried it, and the zones the component's names answer under (§12.9), none before
+//	            the network's label is known: the witness carries them as they change
 //
 // A repeat with the record's key_set_id resumes after the steps done, and always mints and hands off again, since the
 // record keeps no token; one with another key set starts over, and its Delegation supersedes the earlier one where it
-// lands (§7.9's forwarding row). One setup runs at a time on a sidecar.
+// lands (§7.9's forwarding row). So does one in another log than the record's: a device that joined another store of its
+// network (owner decision 816) follows a log that holds nothing of the earlier steps, and its component may still offer
+// the same key set. One setup runs at a time on a sidecar.
 //
 // When it is due (ForwardingSetupDue): while no forwarding Delegation of S is live, at each new client generation of S
 // (enrollment, re-enrollment, pairing), and at any run RotationInterval (90 days) or more after the last; after a
@@ -132,6 +135,13 @@ type ForwardingSetupConfig interface {
 
 var _ ForwardingSetupConfig = (*ConfigClient)(nil)
 
+// A config that tells of each entry it applies, as ConfigClient does.
+type forwardingEntries interface {
+	AddEntryCallback(callback SidecarAuthorityEntryFunction) func()
+}
+
+var _ forwardingEntries = (*ConfigClient)(nil)
+
 // What a host gives the setup beyond the sidecar itself.
 type ForwardingSetupSources struct {
 	// The network's verified config.
@@ -156,6 +166,8 @@ type sidecarForwardingSetup struct {
 // What a setup keeps between its steps. JSON in the sealed store, its byte fields in base64.
 type forwardingSetupRecord struct {
 	Version int `json:"version"`
+	// The Genesis of the log the steps are in; empty in a record an earlier version kept.
+	GenesisSha256 []byte `json:"genesis_sha256,omitempty"`
 	// The key set the steps are for, and its public halves as given, deterministically encoded.
 	KeySetId []byte `json:"key_set_id"`
 	Keys     []byte `json:"keys"`
@@ -180,18 +192,50 @@ type forwardingSetupRecord struct {
 }
 
 // Installs forwarding's setup over sources, replacing any before; the answer removes it, if it is still installed.
-// With none installed every setup is refused.
+// With none installed every setup is refused. The callbacks hear of it, and of each entry of a Community network's log
+// that sources' config applies.
 func (self *Sidecar) InstallForwardingSetup(sources *ForwardingSetupSources) func() {
 	setup := &sidecarForwardingSetup{sources: sources, settings: DefaultForwardingSetupSettings()}
 	if sources != nil && sources.Settings != nil {
 		setup.settings = sources.Settings
 	}
 	self.forwardingSetup.Store(setup)
+	removeEntries := func() {}
+	if sources != nil {
+		if log, ok := sources.Config.(forwardingEntries); ok {
+			removeEntries = log.AddEntryCallback(func(*SidecarAuthorityEntry) {
+				if mode := self.PairedBridgeStorageMode(); mode == StorageModeIsland || mode == StorageModeNetwork {
+					self.forwardingChanged()
+				}
+			})
+		}
+	}
+	self.forwardingChanged()
 	var once sync.Once
 	return func() {
 		once.Do(func() {
+			removeEntries()
 			self.forwardingSetup.CompareAndSwap(setup, &sidecarForwardingSetup{})
 		})
+	}
+}
+
+// Calls callback, which must not block, each time the app's VPN component may lack something this role holds: a setup
+// was installed, or a Community network's log applied an entry, which no server tells the component of (§18.6's
+// community row). On hosted api tells it. Until the answer is called.
+func (self *Sidecar) AddForwardingCallback(callback func()) func() {
+	callbackId := self.forwardingCallbacks.Add(callback)
+	return func() {
+		self.forwardingCallbacks.Remove(callbackId)
+	}
+}
+
+// Tells each forwarding callback that a VPN component may lack something of this role's.
+func (self *Sidecar) forwardingChanged() {
+	// before the callbacks, so one that reads the count finds this change in it
+	self.forwardingChangeCount.Add(1)
+	for _, callback := range self.forwardingCallbacks.Get() {
+		callback()
 	}
 }
 
@@ -242,6 +286,26 @@ func (self *Sidecar) loadForwardingSetupRecord(setup *sidecarForwardingSetup) (*
 		return nil, fmt.Errorf("the forwarding setup record is version %d", record.Version)
 	}
 	return record, nil
+}
+
+// The record where its steps are in state's log; nil for none, and for one whose steps are in another store's log, which
+// says nothing of a setup in this one.
+func (self *Sidecar) forwardingSetupRecordIn(setup *sidecarForwardingSetup, state *ConfigState) (*forwardingSetupRecord, error) {
+	record, err := self.loadForwardingSetupRecord(setup)
+	if err != nil || record == nil || !record.in(state) {
+		return nil, err
+	}
+	return record, nil
+}
+
+// Whether the record's steps are in state's log. A record that names no Genesis is told by its Delegation: the log that
+// carried it holds its row, an ended one too, until the retention point has passed it.
+func (self *forwardingSetupRecord) in(state *ConfigState) bool {
+	if len(self.GenesisSha256) != 0 {
+		return bytes.Equal(self.GenesisSha256, state.GenesisSha256())
+	}
+	return self.Step < 2 || self.DelegationAtN < state.RetentionPoint() || state.Pin().GetVersion() < self.DelegationAtN ||
+		state.Delegation(self.DelegationId) != nil
 }
 
 // Replaces the record, whole, at once.
@@ -361,7 +425,7 @@ func (self *Sidecar) ForwardingSetupDue(networkId Id) (ForwardingSetupReason, er
 	if state == nil {
 		return ForwardingSetupNotDue, fmt.Errorf("%w: no verified state", ErrForwardingSetupUnavailable)
 	}
-	record, err := self.loadForwardingSetupRecord(setup)
+	record, err := self.forwardingSetupRecordIn(setup, state)
 	if err != nil {
 		return ForwardingSetupNotDue, err
 	}
@@ -382,7 +446,7 @@ func (self *Sidecar) ConfirmForwardingSetup(networkId Id) error {
 	if state == nil {
 		return fmt.Errorf("%w: no verified state", ErrForwardingSetupUnavailable)
 	}
-	record, err := self.loadForwardingSetupRecord(setup)
+	record, err := self.forwardingSetupRecordIn(setup, state)
 	if err != nil || record == nil || self.forwardingDue(setup, state, record, identity) != ForwardingSetupForeignRevocation {
 		return err
 	}
@@ -416,7 +480,7 @@ func (self *Sidecar) SetUpForwarding(ctx context.Context, networkId Id, keys *br
 	if forks, ok := config.(interface{ Fork() *ConfigForkError }); ok && forks.Fork() != nil {
 		return nil, fmt.Errorf("%w: the config log is forked", ErrForwardingSetupRefused)
 	}
-	record, err := self.loadForwardingSetupRecord(setup)
+	record, err := self.forwardingSetupRecordIn(setup, state)
 	if err != nil {
 		return nil, err
 	}
@@ -440,7 +504,7 @@ func (self *Sidecar) SetUpForwarding(ctx context.Context, networkId Id, keys *br
 	endedSet := sameSet && record.Step >= 2 && state.ForwardingDelegation(identity.SidecarId) == nil &&
 		(state.Delegation(record.DelegationId).GetEndedAt() != 0 || record.DelegationAtN < state.RetentionPoint())
 	if !sameSet || endedSet {
-		fresh := &forwardingSetupRecord{Version: forwardingSetupRecordVersion, KeySetId: bytes.Clone(keys.GetKeySetId()), Keys: keysBytes}
+		fresh := &forwardingSetupRecord{Version: forwardingSetupRecordVersion, GenesisSha256: state.GenesisSha256(), KeySetId: bytes.Clone(keys.GetKeySetId()), Keys: keysBytes}
 		if record != nil {
 			fresh.Generation, fresh.CompletedMs = record.Generation, record.CompletedMs
 		}
@@ -449,6 +513,7 @@ func (self *Sidecar) SetUpForwarding(ctx context.Context, networkId Id, keys *br
 			return nil, err
 		}
 	}
+	record.GenesisSha256 = state.GenesisSha256()
 
 	// 1 and 2: the Delegation, signed and filed, and its entry applied
 	if record.Step < 2 {
@@ -537,6 +602,7 @@ func (self *Sidecar) SetUpForwarding(ctx context.Context, networkId Id, keys *br
 		ConfigGroupId:    repoKey.GroupId().Bytes(),
 		SignedDelegation: bytes.Clone(record.SignedDelegation),
 		DelegationAt:     &bridge.AuthPin{Version: record.DelegationAtN, Chain: bytes.Clone(record.DelegationAtChain)},
+		NameZones:        self.PrivateNameZones(),
 	}
 	record.Generation, record.CompletedMs = identity.Generation, self.clock.Now().UnixMilli()
 	if err := self.advanceForwardingSetup(setup, record, 6); err != nil {
@@ -695,6 +761,8 @@ type ForwardingWitness struct {
 	Refused *bridge.AuthPin
 	// Why a setup is due, which an app's run reads beside the hint.
 	SetupDue ForwardingSetupReason
+	// The zones the component's names answer under (PrivateNameZones), empty before the network's label is known.
+	NameZones []string
 }
 
 // The witness hint for networkId's VPN component (§18.6's witness row).
@@ -715,7 +783,9 @@ func (self *Sidecar) ForwardingWitness(networkId Id) (*ForwardingWitness, error)
 		}
 		return nil, fmt.Errorf("%w: no verified state", ErrForwardingSetupUnavailable)
 	}
-	witness := &ForwardingWitness{Pin: proto.Clone(state.Pin()).(*bridge.AuthPin), Fork: fork != nil, Refused: refusedBasePin(fork)}
+	witness := &ForwardingWitness{
+		Pin: proto.Clone(state.Pin()).(*bridge.AuthPin), Fork: fork != nil, Refused: refusedBasePin(fork), NameZones: self.PrivateNameZones(),
+	}
 	self.headCheckStatuses.stateLock.Lock()
 	headCheck := self.headCheckStatuses.status
 	self.headCheckStatuses.stateLock.Unlock()
@@ -724,7 +794,7 @@ func (self *Sidecar) ForwardingWitness(networkId Id) (*ForwardingWitness, error)
 			witness.Pin, witness.Witnessed = pin, true
 		}
 	}
-	record, err := self.loadForwardingSetupRecord(setup)
+	record, err := self.forwardingSetupRecordIn(setup, state)
 	if err != nil {
 		return nil, err
 	}

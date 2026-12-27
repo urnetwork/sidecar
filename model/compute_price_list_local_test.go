@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -34,6 +35,15 @@ func TestComputePriceListIncludesTheCatalogAndPackageLimits(t *testing.T) {
         {"model":"test-small","device_class":"phone","variant":"S","context_window":32768}]}`))
 	if err != nil || local.Label != "Alternate" || local.RemoteUse || len(local.Devices) != 2 || local.Devices[0].ContextWindow != 32768 || local.Devices[1].ContextWindow != 98304 {
 		t.Fatalf("local %+v %v", local, err)
+	}
+	// The list draws the row from the release it is given, whose remote
+	// harnesses alone turn the note on.
+	for _, remote := range []bool{false, true} {
+		data := fmt.Appendf(nil, `{"label":"Alternate","remote_use":%t,"packages":[{"model":"test-small","device_class":"phone","variant":"S","context_window":32768}]}`, remote)
+		list, err := ComputePriceListOf(&ComputePriceListArgs{Catalog: catalog, Local: data})
+		if err != nil || list.LocalModel.Label != "Alternate" || list.LocalModel.RemoteUse != remote {
+			t.Fatalf("a release with remote use %t lists %+v, %v", remote, list, err)
+		}
 	}
 }
 

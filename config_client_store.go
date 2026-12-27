@@ -3,22 +3,33 @@
 //
 //	every sidecar   its pin and its newest entries' verbatim bytes up to 64 KiB, a base as its header, which every
 //	                entry is, so it serves HeadCheckProof (PROTO-M2-03) and a restart reads the rest from api, never
-//	                landing below the pin
+//	                landing below the pin. Beside them the rows of its newest bases, within the same bytes: where they
+//	                fit and the entries reach back to the newest base, a restart with its store away, as a phone's
+//	                whose holder sleeps, stands as the full tail's does, and reads what it cached (D-EVS-76)
 //	full tail       a member device on §18.4's desktop and CLI hosts, and any device of a store it joined
 //	                (ConfigClientSettings.RetainFullTail): every entry from the retention point and the rows of the
 //	                current and previous bases, from which a restart stands again with no read, its newest base's head
-//	                taken as verified before; and any device while it
-//	                is stopped at a base it refused, with that refusal (config_client_refused.go), or held at one that
-//	                it cannot read, with the people and devices removed since (config_held.go)
+//	                taken as verified before; and any device while it is stopped at a base it refused, with that refusal
+//	                (config_client_refused.go), or held at one that it cannot read, with the people and devices removed
+//	                since (config_held.go)
 //
 // The file is the device's own, sealed by its store; a restart refuses a lower n wherever it reads one, the persisted
 // pin included. A file that does not decode keeps nothing, and the first follow reads from api with no floor but what
 // it can check.
 //
+// Beside the entries it holds the whole keys their signers signed with, which the rows name by hash (§6.9's keys row;
+// D-TEAM-44): a restart judges those entries again, maybe with its store away, and the statements that admitted the
+// signers may lie below them.
+//
 // The file names the authorization features the release that wrote it implemented (§16.6). A restart whose restored log
 // holds a base turning on one it did not, a faulty build's, re-derives: the log is rebuilt from the newest base it keeps,
 // every kept entry after it judged again under this release's rules, and nothing acts on it until the network's next
 // base confirms it (ConfigLog's re-derivation's wait). A file from before the field names none.
+//
+// It names the hold the log stood at too, the base and what that release could not read of it (§16.6's hold). The kept
+// log ends below that base, so without it a restart, as an unlocked keychain's, would stand and seal on the old state
+// until its first follow read the base again. A restart answers the hold from the start, one of the update that reads the
+// base too, until its log stood where the held one had read to (ConfigLog.keptHold).
 //
 // A joining device (QD-817) keeps its rows-only log here until a base is confirmed, so its pin holds across a restart
 // as any pin it held does. A restart that still holds no generation of the config repo restores it rows-only, as the
@@ -33,8 +44,10 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 
 	"google.golang.org/protobuf/proto"
@@ -62,6 +75,7 @@ type configClientDocument struct {
 	Pin           *sidecarConfigPinReply    `json:"pin,omitempty"`
 	Entries       [][]byte                  `json:"entries"`
 	Rows          [][]byte                  `json:"rows,omitempty"`
+	SigningKeys   [][]byte                  `json:"signing_keys,omitempty"`
 	VerifiedHeads []*configClientHeadRecord `json:"verified_heads,omitempty"`
 	// the authorization features the release that wrote the file implemented (§16.6's update row)
 	AuthFeatures uint32 `json:"auth_features,omitempty"`
@@ -117,11 +131,34 @@ type configClientRecoveryRecord struct {
 	Body     []byte            `json:"body"`
 }
 
+// The rows of the current base and then of the previous one, as many of the two as fit in maxByteCount, oldest first.
+func (self *ConfigLog) newestBaseRowBytes(maxByteCount int) [][]byte {
+	state := self.State()
+	kept := [][]byte{}
+	for _, base := range []*configBase{state.base, state.previousBase} {
+		if base == nil || len(base.header.GetRowsSha256()) != sha256.Size {
+			break
+		}
+		rows, held := self.baseRows[[sha256.Size]byte(base.header.GetRowsSha256())]
+		if !held || maxByteCount < len(rows) {
+			break
+		}
+		maxByteCount -= len(rows)
+		kept = append(kept, rows)
+	}
+	slices.Reverse(kept)
+	return kept
+}
+
 // Writes what the log keeps now to authlog/, a joining device's rows-only log while no log is confirmed. No store keeps
 // nothing.
 func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) error {
 	store := self.args.Store
 	log := self.configLog.Load()
+	if log != nil && log.beforeReversal() {
+		// a restart from here would act on a state the reversal undoes: it stands before the activation still
+		return errConfigReversalAhead
+	}
 	if log == nil {
 		log = self.unconfirmed.Load()
 	} else if self.args.keepJoinFloor != nil && log.Fork() == nil {
@@ -158,12 +195,14 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 			first -= 1
 			byteCount += len(log.kept[first].entryBytes)
 		}
+		document.Rows = log.newestBaseRowBytes(self.settings.RetainedEntryByteCount)
 	}
 	// The applying goroutine holds followLock through the save. It can
 	// borrow the immutable retained bytes while writing each value.
 	document.kept = log.kept[first:]
 	// Retained encodes even a log with no entries as an empty list.
 	document.Entries = [][]byte{}
+	document.SigningKeys = state.keptSignerKeys(document.kept)
 	// the heads of the bases this log still stands on
 	named := map[[sha256.Size]byte]bool{}
 	for _, base := range []*configBase{state.base, state.previousBase} {
@@ -212,6 +251,77 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 	return writer.Commit()
 }
 
+// The whole key of each sidecar that signed one of kept's entries, once each, of those this log's store has in memory:
+// the entries were judged by them. No source is asked.
+func (self *ConfigState) keptSignerKeys(kept []*configKeptEntry) [][]byte {
+	if self.signingKeys == nil {
+		return nil
+	}
+	signingKeys := [][]byte{}
+	named := map[Id]bool{}
+	for _, entry := range kept {
+		if entry.entry.GetKind() != bridge.AuthEntryKindStatement && entry.entry.GetKind() != bridge.AuthEntryKindBase {
+			continue
+		}
+		signed := &bridge.Signed{}
+		if err := proto.Unmarshal(entry.entry.GetBody(), signed); err != nil {
+			continue
+		}
+		signerId, err := IdFromBytes(signed.GetSignerId())
+		if err != nil || named[signerId] {
+			continue
+		}
+		named[signerId] = true
+		row := self.sidecars[signerId]
+		if row == nil || len(row.GetIdentityKeySha256()) != bridge.SigningKeyHashSize {
+			continue
+		}
+		if publicKey := self.signingKeys.inMemory([bridge.SigningKeyHashSize]byte(row.GetIdentityKeySha256())); publicKey != nil {
+			signingKeys = append(signingKeys, publicKey)
+		}
+	}
+	return signingKeys
+}
+
+// Whether store's authlog/ file is of the log genesisChain starts, by the Genesis it names before anything else of
+// size. Nothing kept, or a file that does not begin as one, is no.
+func configClientKeepsLogOf(store SidecarStore, genesisChain [sha256.Size]byte) bool {
+	kept, keeps := configClientKeptChain(store)
+	return keeps && kept == genesisChain
+}
+
+// The Genesis chain of the log whose copy store holds, and false for no copy or one that does not read.
+func configClientKeptChain(store SidecarStore) ([sha256.Size]byte, bool) {
+	none := [sha256.Size]byte{}
+	reader, err := store.Open(configClientFileName)
+	if err != nil {
+		return none, false
+	}
+	defer reader.Close()
+	decoder := json.NewDecoder(io.LimitReader(reader, configClientDocumentMaxByteCount))
+	if open, err := decoder.Token(); err != nil || open != json.Delim('{') {
+		return none, false
+	}
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return none, false
+		}
+		if key == "signed_genesis" {
+			signedGenesis := []byte{}
+			if err := decoder.Decode(&signedGenesis); err != nil {
+				return none, false
+			}
+			return bridge.GenesisChain(signedGenesis), true
+		}
+		value, err := decoder.Token()
+		if _, nested := value.(json.Delim); err != nil || nested {
+			return none, false
+		}
+	}
+	return none, false
+}
+
 // Reads authlog/'s file at construction: the pin no restart may land below, the heads verified before, and, where the
 // entries kept reach back to their newest base's tail, the log restored from them with no read. Nothing kept is no
 // error.
@@ -258,7 +368,7 @@ func (self *ConfigClient) restoreFromStore() error {
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			self.floor = &bridge.AuthPin{Version: document.Pin.N, Chain: bytes.Clone(document.Pin.Chain)}
+			self.raiseFloorWithLock(&bridge.AuthPin{Version: document.Pin.N, Chain: bytes.Clone(document.Pin.Chain)})
 		}()
 	}
 	if refused := document.RefusedBase; refused != nil {
@@ -314,6 +424,18 @@ func (self *ConfigClient) restoreFromStore() error {
 		}
 		self.rememberHead(record.ConfigHeadSha256, record.ConfigVersion, [sha256.Size]byte(record.BaseChain), facts, record.RecoveryKnown)
 	}
+	for i := range int(source.signingKeys.size / configProjectionSpanByteCount) {
+		span, err := source.span(source.signingKeys, i)
+		if err != nil {
+			return fmt.Errorf("%w: %w", errConfigClientDocument, err)
+		}
+		publicKey, err := source.valueBytes(span)
+		if err != nil {
+			return err
+		}
+		// bytes of no key are refused, and one no row names verifies nothing
+		_, _ = self.logSettings.SigningKeys.Keep(publicKey)
+	}
 	count := int(source.entries.size / configProjectionSpanByteCount)
 	if count == 0 {
 		return nil
@@ -342,13 +464,34 @@ func (self *ConfigClient) restoreFromStore() error {
 		rowsOnly = !held
 	}
 	// The genesis byte slice belongs only to this log. A restart from
-	// entry 1 must judge every head. A later start uses the newest base.
-	log := newConfigLog(self.logSettings, genesis, self.args.GenesisChain, signedGenesis)
-	log.rowsOnly = rowsOnly
+	// entry 1 judges every head it can read. A later start uses the newest base.
+	newLog := func() *ConfigLog {
+		log := newConfigLog(self.logSettings, genesis, self.args.GenesisChain, signedGenesis)
+		log.rowsOnly = rowsOnly
+		if !rowsOnly {
+			log.vetoes = &self.vetoes.held
+		}
+		return log
+	}
+	restoreNewest := func(log *ConfigLog) error {
+		return log.restoreEntries(count, source.entryAt, configRetainedRowsSource{next: source, privateRestart: true}, nil)
+	}
+	log := newLog()
 	if first.GetN() == 1 {
 		err = source.replayFromGenesis(log, count)
+		if errors.Is(err, ErrConfigHeadUnavailable) || errors.Is(err, ErrConfigRowsUnavailable) {
+			// with its store away the device reads no older base's head, and it keeps the rows of two bases alone: the
+			// newest base's head it verified before (the file header's full tail row). Where that is not held either,
+			// the replay's own reason stands
+			newest := newLog()
+			if newestErr := restoreNewest(newest); newestErr == nil {
+				log, err = newest, nil
+			} else {
+				err = fmt.Errorf("%w; from its newest base: %w", err, newestErr)
+			}
+		}
 	} else {
-		err = log.restoreEntries(count, source.entryAt, configRetainedRowsSource{next: source, privateRestart: true}, nil)
+		err = restoreNewest(log)
 	}
 	if err != nil {
 		// the kept 64 KiB rarely reach a base's tail: the first follow reads the rest from api, held to the pin
@@ -379,6 +522,7 @@ func (self *ConfigClient) restoreFromStore() error {
 		log.adoptHeld(held)
 	}
 	self.configLog.Store(log)
+	self.keptState.Store(log.State())
 	self.position.Set(log.Pin().GetVersion())
 	self.stopped.Set(self.Fork())
 	return nil

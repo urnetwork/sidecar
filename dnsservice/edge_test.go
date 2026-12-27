@@ -474,6 +474,52 @@ func TestEdgeAnswersUdpFromItsView(t *testing.T) {
 	}
 }
 
+// A flood of packets that open with a query's header and do not parse, whose source anyone can write,
+// gets FORMERR within RRL's error rate and no more, and another /24's is answered whole.
+func TestEdgeRrlLimitsAFloodOfMalformedPackets(t *testing.T) {
+	settings := edgeTestSettings(t)
+	settings.Rrl.Slip = 2
+	edge := newTestEdge(t, settings)
+	conn := edge.serveUdp(t)
+	// one question, whose name ends inside its first label: a header alone would parse, as a message with no question
+	malformed := []byte{0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0, 5, 'n'}
+	if err := new(dns.Msg).Unpack(malformed); err == nil {
+		t.Fatal("the packet parses")
+	}
+
+	// two answers, then drop, slip, drop, slip
+	for range 6 {
+		conn.sendBytes(t, malformed, "192.0.2.77")
+	}
+	conn.sendBytes(t, malformed, "198.51.100.5")
+	answered, slipped := 0, 0
+	for {
+		reply, addr := conn.receive(t)
+		if reply.Rcode != dns.RcodeFormatError || reply.Id != 0x1234 {
+			t.Errorf("a malformed packet's answer %v", reply)
+		}
+		if addr.String() == "198.51.100.5:5353" {
+			if reply.Truncated {
+				t.Errorf("the other /24 %v", reply)
+			}
+			break
+		}
+		if reply.Truncated {
+			slipped += 1
+		} else {
+			answered += 1
+		}
+	}
+	if answered != 2 || slipped != 2 || conn.pending() != 0 {
+		t.Errorf("answered %d, slipped %d", answered, slipped)
+	}
+	metrics := edge.host.Metrics
+	if metrics.Value("urnetwork_dnsedge_rrl_limited_total", "error", "drop") != 2 ||
+		metrics.Value("urnetwork_dnsedge_rrl_limited_total", "error", "slip") != 2 {
+		t.Errorf("rrl metrics %v", metrics.Dump())
+	}
+}
+
 // Two generations share the snapshot and ZSK. Only the one that served each
 // unpredictable question can confirm the signature actually seen on the wire.
 func TestEdgeRolloutDenialIdentifiesTheServingProcess(t *testing.T) {

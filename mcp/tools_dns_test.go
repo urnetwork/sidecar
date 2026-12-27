@@ -52,6 +52,8 @@ type testDnsBlock struct {
 	version   uint64
 	keyAnswer map[string][]byte
 	requests  []testDnsRequest
+	// what each owner and type holds by the writes taken
+	values map[string][]string
 }
 
 func newTestDnsBlock(networkId sidecar.Id) *testDnsBlock {
@@ -59,6 +61,7 @@ func newTestDnsBlock(networkId sidecar.Id) *testDnsBlock {
 		zone:      &sidecar.DnsZone{NetworkId: networkId, Root: "example.test.", Label: "acme", Version: 7, RecordSets: []sidecar.DnsZoneRecordSet{}},
 		version:   7,
 		keyAnswer: map[string][]byte{},
+		values:    map[string][]string{},
 	}
 }
 
@@ -82,7 +85,12 @@ func (self *testDnsBlock) RoundTrip(request *http.Request) (*http.Response, erro
 		if self.zone == nil {
 			return answer(http.StatusServiceUnavailable, map[string]string{"code": sidecar.DnsApiCodeUnavailable})
 		}
-		return answer(http.StatusOK, self.zone)
+		zone := *self.zone
+		if name, recordType := request.URL.Query().Get(sidecar.DnsZoneNameQuery), request.URL.Query().Get(sidecar.DnsZoneTypeQuery); name != "" {
+			zone.Named = &sidecar.DnsZoneNamed{Name: name, Type: recordType, Values: self.values[name+" "+recordType]}
+			zone.Version = self.version
+		}
+		return answer(http.StatusOK, &zone)
 	case "POST " + sidecar.DnsRecordsPath:
 		if 0 < len(self.refusals) {
 			refusal := self.refusals[0]
@@ -94,6 +102,15 @@ func (self *testDnsBlock) RoundTrip(request *http.Request) (*http.Response, erro
 			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(stored))}, nil
 		}
 		self.version += 1
+		write := &sidecar.DnsRecordsRequest{}
+		if json.Unmarshal(body, write) == nil {
+			for _, upsert := range write.Upserts {
+				self.values[upsert.Name+" "+upsert.Type] = upsert.Values
+			}
+			for _, deleted := range write.Deletes {
+				delete(self.values, deleted.Name+" "+deleted.Type)
+			}
+		}
 		encoded, _ := json.Marshal(&sidecar.DnsRecordsAnswer{Version: self.version})
 		if key != "" {
 			self.keyAnswer[key] = encoded
@@ -444,13 +461,63 @@ func TestDnsSetWaitsThenWritesOnce(t *testing.T) {
 	}
 }
 
+// A record set, deleted and set again to the same value: the second set asks the person again and is written, and never
+// answers the first one's written with no record there. Repeated while it stands, it answers the outcome it had.
+func TestDnsSetAfterADeleteIsANewAct(t *testing.T) {
+	env := newTestDnsToolEnv(t)
+	conn := env.conn("2025-06-18")
+	set := map[string]any{"name": "www.acme.example.test", "type": "A", "value": "192.0.2.10"}
+	name := map[string]any{"name": "www.acme.example.test", "type": "A"}
+	apply := func(tool string, arguments map[string]any) uint64 {
+		t.Helper()
+		env.approve(testDnsWriteOf(t, env.callTool(conn, "2025-06-18", tool, arguments)))
+		written := testDnsWriteOf(t, env.callTool(conn, "2025-06-18", tool, arguments))
+		if written.Status != "written" {
+			t.Fatalf("%s: %+v", tool, written)
+		}
+		if again := testDnsWriteOf(t, env.callTool(conn, "2025-06-18", tool, arguments)); *again != *written {
+			t.Fatalf("%s repeated while it stands: %+v, want %+v", tool, again, written)
+		}
+		return written.Version
+	}
+	versions := []uint64{apply("dns_set", set), apply("dns_delete", name), apply("dns_set", set), apply("dns_delete", name)}
+	for index, version := range versions {
+		if version != 8+uint64(index) {
+			t.Fatalf("the zone's versions %v", versions)
+		}
+	}
+	if writes := env.block.writes(); len(writes) != len(versions) {
+		t.Errorf("%d writes", len(writes))
+	}
+}
+
+// A value the zone would hold only a part of, as a DKIM key given with no quotes, or an SPF record whose spaces no reader
+// would see, asks nobody and writes nothing; between quotes it is asked for as any other.
+func TestDnsSetAsksForNoValueTheZoneWouldCut(t *testing.T) {
+	env := newTestDnsToolEnv(t)
+	conn := env.conn("2025-06-18")
+	arguments := func(value string) map[string]any {
+		return map[string]any{"name": "mail._domainkey.acme.example.test", "type": "TXT", "value": value}
+	}
+	response := env.callTool(conn, "2025-06-18", "dns_set", arguments("v=DKIM1; k=rsa; p=AAAA"))
+	wantMcpError(t, response, McpCodeInvalidArguments, "only a part of this value")
+	response = env.callTool(conn, "2025-06-18", "dns_set", arguments("v=spf1 include:_spf.example -all"))
+	wantMcpError(t, response, McpCodeInvalidArguments, "without its spaces")
+	if pending := testDnsWriteOf(t, env.callTool(conn, "2025-06-18", "dns_set", arguments(`"v=DKIM1; k=rsa; p=AAAA"`))); pending.Status != "approval_pending" {
+		t.Errorf("a quoted value: %+v", pending)
+	}
+	if writes := env.block.writes(); len(writes) != 0 {
+		t.Errorf("%d writes", len(writes))
+	}
+}
+
 // §22.7's AD4 capture: what the gate at the dns block sees of an approved write. Its body, its headers, the action
 // and each decision hold no run id, no agent id, no recipient and no preview, and the action passes the server
 // column's check; the request this daemon filed holds the run, where no server reads it.
 func TestDnsGateViewHoldsNoRunAgentOrPreview(t *testing.T) {
 	env := newTestDnsToolEnv(t)
 	conn := env.conn("2025-06-18")
-	arguments := map[string]any{"name": "mail.acme.example.test.", "type": "TXT", "value": "v=spf1 -all"}
+	arguments := map[string]any{"name": "mail.acme.example.test.", "type": "TXT", "value": `"v=spf1 -all"`}
 	approvalId := env.approve(testDnsWriteOf(t, env.callTool(conn, "2025-06-18", "dns_set", arguments)))
 	if written := testDnsWriteOf(t, env.callTool(conn, "2025-06-18", "dns_set", arguments)); written.Status != "written" {
 		t.Fatalf("the write: %+v", written)

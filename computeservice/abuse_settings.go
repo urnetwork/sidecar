@@ -8,6 +8,7 @@ package computeservice
 import (
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/urnetwork/sidecar/model"
 )
@@ -17,6 +18,11 @@ type ComputeAbuseSettings struct {
 	// The abuse hold's projection, the same object the staff route's writer reads, so its life is set in one place.
 	// nil: model.DefaultComputeAbuseHoldSettings.
 	Hold *model.ComputeAbuseHoldSettings
+	// The longest an admission waits for a network's standing that this process has not loaded, as after a deploy or
+	// when the network made no call for some minutes: 5 s, one load's 4 s bound and a moment in the loader's queue.
+	// Refused at once, a person's first launch is left unconfirmed, since a device takes the broker's answer to a launch
+	// as final. Non-positive does not wait.
+	StandingWait time.Duration
 	// The countries whose addresses every admission refuses (§17.2's sanctioned users), ISO 3166-1 alpha-2 in lower
 	// case, as GeoLite2 City writes them: Cuba, Iran and North Korea, the countries under comprehensive US sanctions
 	// on 2026-11-27, which counsel confirms before M12's exit (QD-1439, question carch-m12-01-refused-regions).
@@ -34,6 +40,7 @@ type ComputeAbuseSettings struct {
 func DefaultComputeAbuseSettings() *ComputeAbuseSettings {
 	return &ComputeAbuseSettings{
 		Hold:                         model.DefaultComputeAbuseHoldSettings(),
+		StandingWait:                 5 * time.Second,
 		RefusedCountryCodes:          []string{"cu", "ir", "kp"},
 		RefusedSubdivisionGeonameIds: []uint32{703883, 694422, 709716, 702657},
 	}

@@ -83,6 +83,7 @@ func (self *aclCompiler) compileComputeBlock(rows *protocol.AclRows) error {
 	if block.Programs != nil {
 		computeRows.ProgramsShare = block.Programs.Share
 	}
+	computeRows.OwnDeviceAttachOff = block.Harness != nil && !block.Harness.OwnDevices
 	for i, budget := range block.Budgets {
 		for _, subject := range budget.Subjects {
 			atomId, err := self.atom(subject)
@@ -100,6 +101,9 @@ func (self *aclCompiler) compileComputeBlock(rows *protocol.AclRows) error {
 	computeRows.Budgets = aclSortComputeBudgets(computeRows.Budgets)
 	rows.ComputeRows = computeRows
 	self.local.Compute = block
+	if head := self.input.head; head != nil {
+		self.local.anonymousEuSignerId = head.anonymousEuSignerId
+	}
 	return nil
 }
 

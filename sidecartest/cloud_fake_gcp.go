@@ -8,8 +8,9 @@
 // adapter's checks depend on.
 //
 //	compute    networks, subnetworks, firewalls, disks and instances, insert, get, the aggregated list filtered by
-//	           one label, start, stop, setMachineType (stopped alone), setMetadata (the fingerprint read), resize
-//	           (never smaller), delete, setIamPolicy on an instance or disk, and the serial port read from an offset,
+//	           one label, start, stop, setMachineType (stopped alone), setMetadata (the fingerprint read), attachDisk
+//	           and detachDisk (a disk is one VM's at a time), resize (never smaller), delete, setIamPolicy on an
+//	           instance or disk, and the serial port read from an offset,
 //	           paged and keeping only the latest bytes as Compute Engine does; operations answer DONE, or RUNNING for
 //	           as many reads as SetOperationReads says; an insert's names the id of what it made, and a disk says which
 //	           VMs it is attached to and when it was last attached and taken off, or what SetDiskField says in its place
@@ -114,16 +115,18 @@ func (self *fakeGcpPrincipal) name() string {
 
 // One VM the fake holds.
 type fakeGcpInstance struct {
-	body        map[string]any
-	zone        string
-	status      string
-	created     time.Time
-	machineType string
-	labels      map[string]string
-	metadata    []map[string]string
-	fingerprint string
-	policy      []fakeGcpBinding
-	serial      []byte
+	body   map[string]any
+	zone   string
+	status string
+	// Google's explanation of the status, "" for none
+	statusMessage string
+	created       time.Time
+	machineType   string
+	labels        map[string]string
+	metadata      []map[string]string
+	fingerprint   string
+	policy        []fakeGcpBinding
+	serial        []byte
 	// the port's offset of serial's first byte, past what it dropped
 	serialStart int64
 }
@@ -176,11 +179,16 @@ type FakeGcp struct {
 	operationReads   int
 	operations       map[string]int
 	targets          map[string]fakeGcpTarget
-	projectPolicy    []fakeGcpBinding
-	policyEtag       int
-	billing          bool
-	catalogPages     []string
-	iam              *fakeGcpIam
+	// the error code each failed operation ends with
+	operationErrors map[string]string
+	quotaSpent      bool
+	// the calls whose answers are lost, nil for none
+	losesAnswer   func(call FakeGcpCall) bool
+	projectPolicy []fakeGcpBinding
+	policyEtag    int
+	billing       bool
+	catalogPages  []string
+	iam           *fakeGcpIam
 	// what each VM inserted writes to its serial port as it boots, "" for nothing
 	bootSerial string
 	// how many more changes the project takes before it answers none, where cutsOff
@@ -191,6 +199,8 @@ type FakeGcp struct {
 	// the revocations answered 200, and closed at the next one
 	revocations int
 	revoked     chan struct{}
+	// what a VM writes to its serial port as it boots, given its metadata; nil for nothing
+	onVmStart func(instance string, metadata map[string]string) string
 }
 
 // A project per args, on its clock.
@@ -209,16 +219,17 @@ func NewFakeGcp(args *FakeGcpArgs) *FakeGcp {
 		codes:        map[string]*fakeGcpCode{},
 		grantedScope: fakeGcpCloudPlatformScope,
 		person:       FakeGcpPerson, isPersonVerified: true,
-		services:    map[string]bool{},
-		networks:    map[string]map[string]any{},
-		subnetworks: map[string]map[string]any{},
-		firewalls:   map[string]bool{},
-		disks:       map[string]*fakeGcpDisk{},
-		instances:   map[string]*fakeGcpInstance{},
-		operations:  map[string]int{},
-		targets:     map[string]fakeGcpTarget{},
-		billing:     true,
-		iam:         newFakeGcpIam(),
+		services:        map[string]bool{},
+		networks:        map[string]map[string]any{},
+		subnetworks:     map[string]map[string]any{},
+		firewalls:       map[string]bool{},
+		disks:           map[string]*fakeGcpDisk{},
+		instances:       map[string]*fakeGcpInstance{},
+		operations:      map[string]int{},
+		targets:         map[string]fakeGcpTarget{},
+		operationErrors: map[string]string{},
+		billing:         true,
+		iam:             newFakeGcpIam(),
 	}
 }
 
@@ -432,12 +443,52 @@ func (self *FakeGcp) SetBilling(enabled bool) {
 	self.billing = enabled
 }
 
+// What Google says of a VM it stopped with the project's billing.
+const FakeGcpBillingStop = "The instance was stopped because billing is disabled for the project."
+
+// The project's billing lapses: Google stops each running VM, saying why, and starts and inserts none until
+// SetBilling(true).
+func (self *FakeGcp) StopForBilling() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.billing = false
+	for _, vm := range self.instances {
+		if vm.status == "RUNNING" {
+			vm.status, vm.statusMessage = "TERMINATED", FakeGcpBillingStop
+		}
+	}
+}
+
+// Whether the project's quota of vCPUs is spent: a VM's insert then starts an operation that ends QUOTA_EXCEEDED, as
+// Compute Engine's does, and makes no VM.
+func (self *FakeGcp) SetQuotaSpent(spent bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.quotaSpent = spent
+}
+
+// Every call loses matches takes effect and its answer never arrives, as for an app killed while Google worked; nil
+// loses none.
+func (self *FakeGcp) LoseAnswers(loses func(call FakeGcpCall) bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.losesAnswer = loses
+}
+
 // Each VM inserted from now on writes text to its serial port 1 as it boots, as a VM that read its invite and enrolled
 // writes its boot line; "" writes nothing.
 func (self *FakeGcp) SetBootSerial(text string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.bootSerial = text
+}
+
+// Each VM that starts from now on, inserted or started again, writes what onVmStart answers for its name and metadata to
+// its serial port 1. The fake is locked meanwhile, so onVmStart calls none of its methods.
+func (self *FakeGcp) OnVmStart(onVmStart func(instance string, metadata map[string]string) string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.onVmStart = onVmStart
 }
 
 // The VM writes text to its serial port 1, which keeps its latest SerialKeepByteCount bytes.
@@ -468,6 +519,13 @@ func (self *FakeGcp) Instance(name string) (map[string]any, string) {
 	body := map[string]any{}
 	json.Unmarshal(data, &body)
 	return body, vm.status
+}
+
+// Deletes the VM alone, as its owner does in the console.
+func (self *FakeGcp) DeleteInstance(name string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.instances, name)
 }
 
 // The VM's metadata items now, by key.
@@ -660,6 +718,14 @@ func fakeGcpError(request *http.Request, status int, code string) *http.Response
 	}})
 }
 
+// Google's error body for a call into a project whose billing is off: PERMISSION_DENIED with an ErrorInfo naming it.
+func fakeGcpBillingError(request *http.Request) *http.Response {
+	return fakeGcpAnswer(request, http.StatusForbidden, map[string]any{"error": map[string]any{
+		"code": http.StatusForbidden, "status": "PERMISSION_DENIED", "message": "fake: billing is disabled",
+		"details": []any{map[string]any{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "BILLING_DISABLED", "domain": "googleapis.com"}},
+	}})
+}
+
 // One request: its host's service, the principal its bearer names, the handler's answer, and the call kept.
 func (self *FakeGcp) roundTrip(request *http.Request, chain [][]byte) (*http.Response, error) {
 	if err := request.Context().Err(); err != nil {
@@ -706,8 +772,11 @@ func (self *FakeGcp) roundTrip(request *http.Request, chain [][]byte) (*http.Res
 	} else {
 		response = self.handleWithLock(call)
 	}
-	self.calls = append(self.calls, FakeGcpCall{Service: service, Method: request.Method, Path: request.URL.Path,
-		Principal: principalName, Status: response.StatusCode})
+	kept := FakeGcpCall{Service: service, Method: request.Method, Path: request.URL.Path, Principal: principalName, Status: response.StatusCode}
+	self.calls = append(self.calls, kept)
+	if self.losesAnswer != nil && self.losesAnswer(kept) {
+		return nil, errors.New("the connection closed before the answer")
+	}
 	return response, nil
 }
 
@@ -756,10 +825,18 @@ func (self *FakeGcp) handleWithLock(call *fakeGcpRequest) *http.Response {
 // A Compute Engine operation for target in scope (zones/<z>, regions/<r> or global), DONE or RUNNING per
 // SetOperationReads.
 func (self *FakeGcp) operationWithLock(request *http.Request, scope string, target string) *http.Response {
+	return self.operationEndingWithLock(request, scope, target, "")
+}
+
+// An operation that ends with the error code, "" for one that succeeds.
+func (self *FakeGcp) operationEndingWithLock(request *http.Request, scope string, target string, code string) *http.Response {
 	value := make([]byte, 8)
 	rand.Read(value)
 	name := "operation-" + hex.EncodeToString(value)
 	self.operations[name] = self.operationReads
+	if code != "" {
+		self.operationErrors[name] = code
+	}
 	return fakeGcpAnswer(request, http.StatusOK, self.operationBodyWithLock(scope, name, target))
 }
 
@@ -782,6 +859,9 @@ func (self *FakeGcp) operationBodyWithLock(scope string, name string, target str
 	body := map[string]any{"kind": "compute#operation", "name": name, "status": status, "targetLink": target}
 	if target, ok := self.targets[name]; ok {
 		body["operationType"], body["targetId"] = target.operationType, target.id
+	}
+	if code := self.operationErrors[name]; code != "" && status == "DONE" {
+		body["error"] = map[string]any{"errors": []any{map[string]any{"code": code, "message": "fake: " + strings.ToLower(code)}}}
 	}
 	switch {
 	case strings.HasPrefix(scope, "zones/"):
@@ -950,6 +1030,9 @@ func (self *FakeGcp) insertInstanceWithLock(request *http.Request, zone string, 
 			if _, ok := self.disks[fakeGcpLast(source)]; !ok {
 				return fakeGcpError(request, http.StatusBadRequest, "INVALID_ARGUMENT")
 			}
+			if self.diskUserWithLock(fakeGcpLast(source)) != "" {
+				return fakeGcpError(request, http.StatusBadRequest, "RESOURCE_IN_USE_BY_ANOTHER_RESOURCE")
+			}
 		}
 	}
 	interfaces, _ := body["networkInterfaces"].([]any)
@@ -976,6 +1059,12 @@ func (self *FakeGcp) insertInstanceWithLock(request *http.Request, zone string, 
 			metadata = append(metadata, map[string]string{"key": fmt.Sprint(entry["key"]), "value": fmt.Sprint(entry["value"])})
 		}
 	}
+	if !self.billing {
+		return fakeGcpBillingError(request)
+	}
+	if self.quotaSpent {
+		return self.operationEndingWithLock(request, "zones/"+zone, name, "QUOTA_EXCEEDED")
+	}
 	vm := &fakeGcpInstance{
 		body: body, zone: zone, status: "RUNNING", created: self.args.Clock.Now(), machineType: fakeGcpLast(fmt.Sprint(body["machineType"])),
 		labels: labels, metadata: metadata, fingerprint: fakeGcpFingerprint(metadata),
@@ -986,6 +1075,94 @@ func (self *FakeGcp) insertInstanceWithLock(request *http.Request, zone string, 
 	}
 	if self.bootSerial != "" {
 		vm.serial = []byte(self.bootSerial)
+	}
+	self.bootWithLock(name, vm)
+	return nil
+}
+
+// The VM boots: the hook's text joins its serial console.
+func (self *FakeGcp) bootWithLock(name string, vm *fakeGcpInstance) {
+	if self.onVmStart == nil {
+		return
+	}
+	metadata := map[string]string{}
+	for _, item := range vm.metadata {
+		metadata[item["key"]] = item["value"]
+	}
+	vm.serial = append(vm.serial, self.onVmStart(name, metadata)...)
+}
+
+// The VM that has the disk attached, which has it for writing and so alone; empty for none.
+func (self *FakeGcp) diskUserWithLock(disk string) string {
+	for name, vm := range self.instances {
+		disks, _ := vm.body["disks"].([]any)
+		for _, raw := range disks {
+			attached, _ := raw.(map[string]any)
+			if source, _ := attached["source"].(string); source != "" && fakeGcpLast(source) == disk {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+// The VM a disk is attached to, empty for none.
+func (self *FakeGcp) DiskUser(disk string) string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.diskUserWithLock(disk)
+}
+
+// The person, in Google's console, attaches disk to the VM called instance, one of their own, made where it does not
+// stand; Google's own refusal is the error.
+func (self *FakeGcp) AttachByHand(ctx context.Context, zone string, instance string, disk string) error {
+	if _, state := self.Instance(instance); state == "" {
+		made := map[string]any{"name": instance, "machineType": "zones/" + zone + "/machineTypes/e2-small", "disks": []any{map[string]any{"boot": true}}}
+		if err := self.ownerPost(ctx, "zones/"+zone+"/instances", made); err != nil {
+			return err
+		}
+	}
+	return self.ownerPost(ctx, "zones/"+zone+"/instances/"+instance+"/attachDisk", map[string]any{
+		"source": "projects/" + self.args.Project + "/zones/" + zone + "/disks/" + disk, "deviceName": disk, "mode": "READ_WRITE",
+	})
+}
+
+// The person, in Google's console, takes disk off the VM that has it.
+func (self *FakeGcp) DetachByHand(ctx context.Context, zone string, disk string) error {
+	instance := self.DiskUser(disk)
+	body, _ := self.Instance(instance)
+	disks, _ := body["disks"].([]any)
+	for _, raw := range disks {
+		attached, _ := raw.(map[string]any)
+		if source, _ := attached["source"].(string); source != "" && fakeGcpLast(source) == disk {
+			device := url.QueryEscape(fmt.Sprint(attached["deviceName"]))
+			return self.ownerPost(ctx, "zones/"+zone+"/instances/"+instance+"/detachDisk?deviceName="+device, nil)
+		}
+	}
+	return errors.New("no VM has the disk")
+}
+
+// The project's owner posts body to a compute path of the project's.
+func (self *FakeGcp) ownerPost(ctx context.Context, path string, body map[string]any) error {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	address := "https://compute.gcp.example/compute/v1/projects/" + self.args.Project + "/" + path
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+self.OwnerToken())
+	request.Header.Set("Content-Type", "application/json")
+	response, err := self.Transport().RoundTrip(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		answer, _ := io.ReadAll(response.Body)
+		return fmt.Errorf("fake gcp: %d %s", response.StatusCode, answer)
 	}
 	return nil
 }
@@ -1038,7 +1215,7 @@ func fakeGcpFingerprint(items []map[string]string) string {
 
 // The instance as instances.get answers it.
 func (self *FakeGcp) instanceBodyWithLock(name string, vm *fakeGcpInstance) map[string]any {
-	return map[string]any{
+	body := map[string]any{
 		"name":              name,
 		"zone":              "https://compute.gcp.example/compute/v1/projects/" + self.args.Project + "/zones/" + vm.zone,
 		"status":            vm.status,
@@ -1046,7 +1223,12 @@ func (self *FakeGcp) instanceBodyWithLock(name string, vm *fakeGcpInstance) map[
 		"machineType":       "https://compute.gcp.example/compute/v1/projects/" + self.args.Project + "/zones/" + vm.zone + "/machineTypes/" + vm.machineType,
 		"labels":            vm.labels,
 		"metadata":          map[string]any{"fingerprint": vm.fingerprint, "items": vm.metadata},
+		"disks":             vm.body["disks"],
 	}
+	if vm.statusMessage != "" {
+		body["statusMessage"] = vm.statusMessage
+	}
+	return body
 }
 
 // Labels the VM anew, as the person may in the console.
@@ -1112,6 +1294,8 @@ func (self *FakeGcp) instanceWithLock(call *fakeGcpRequest, zone string, name st
 		"POST stop":           "compute.instances.stop",
 		"POST setMachineType": "compute.instances.setMachineType",
 		"POST setMetadata":    "compute.instances.setMetadata",
+		"POST attachDisk":     "compute.instances.attachDisk",
+		"POST detachDisk":     "compute.instances.detachDisk",
 		"POST setIamPolicy":   "compute.instances.setIamPolicy",
 		"GET serialPort":      "compute.instances.getSerialPortOutput",
 	}[call.method+" "+verb]
@@ -1140,9 +1324,49 @@ func (self *FakeGcp) instanceWithLock(call *fakeGcpRequest, zone string, name st
 		}
 		return fakeGcpAnswer(request, http.StatusOK, self.instanceBodyWithLock(name, vm))
 	case "start":
-		vm.status = "RUNNING"
+		if !self.billing {
+			return fakeGcpBillingError(request)
+		}
+		if vm.status != "RUNNING" {
+			vm.status, vm.statusMessage = "RUNNING", ""
+			self.bootWithLock(name, vm)
+		}
+	case "attachDisk":
+		read := map[string]any{}
+		if !call.decode(&read) {
+			return fakeGcpError(request, http.StatusBadRequest, "INVALID_ARGUMENT")
+		}
+		source, _ := read["source"].(string)
+		disk := self.disks[fakeGcpLast(source)]
+		if disk == nil || disk.zone != zone {
+			return fakeGcpError(request, http.StatusBadRequest, "INVALID_ARGUMENT")
+		}
+		if self.diskUserWithLock(fakeGcpLast(source)) != "" {
+			return fakeGcpError(request, http.StatusBadRequest, "RESOURCE_IN_USE_BY_ANOTHER_RESOURCE")
+		}
+		disks, _ := vm.body["disks"].([]any)
+		vm.body["disks"] = append(slices.Clone(disks), any(read))
+		disk.attachedAt = self.args.Clock.Now()
+	case "detachDisk":
+		disks, _ := vm.body["disks"].([]any)
+		kept := []any{}
+		for _, raw := range disks {
+			if attached, _ := raw.(map[string]any); attached["deviceName"] != call.query.Get("deviceName") {
+				kept = append(kept, raw)
+			}
+		}
+		if len(kept) == len(disks) {
+			return fakeGcpError(request, http.StatusBadRequest, "INVALID_ARGUMENT")
+		}
+		held := self.attachedWithLock(vm)
+		vm.body["disks"] = kept
+		for _, disk := range held {
+			if !slices.Contains(self.attachedWithLock(vm), disk) {
+				disk.detachedAt = self.args.Clock.Now()
+			}
+		}
 	case "stop":
-		vm.status = "TERMINATED"
+		vm.status, vm.statusMessage = "TERMINATED", ""
 	case "setMachineType":
 		read := struct {
 			MachineType string `json:"machineType"`
@@ -1154,6 +1378,7 @@ func (self *FakeGcp) instanceWithLock(call *fakeGcpRequest, zone string, name st
 			return fakeGcpError(request, http.StatusBadRequest, "FAILED_PRECONDITION")
 		}
 		vm.machineType = fakeGcpLast(read.MachineType)
+		vm.body["machineType"] = read.MachineType
 	case "setMetadata":
 		read := struct {
 			Fingerprint string              `json:"fingerprint"`
@@ -1232,10 +1457,8 @@ func (self *FakeGcp) diskWithLock(call *fakeGcpRequest, zone string, name string
 	switch verb {
 	case "":
 		if call.method == http.MethodDelete {
-			for _, vm := range self.instances {
-				if slices.Contains(self.attachedWithLock(vm), disk) {
-					return fakeGcpError(request, http.StatusBadRequest, "RESOURCE_IN_USE_BY_ANOTHER_RESOURCE")
-				}
+			if self.diskUserWithLock(name) != "" {
+				return fakeGcpError(request, http.StatusBadRequest, "RESOURCE_IN_USE_BY_ANOTHER_RESOURCE")
 			}
 			delete(self.disks, name)
 			return self.operationWithLock(request, "zones/"+zone, name)

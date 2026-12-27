@@ -114,6 +114,23 @@ func TestResultWithCredentialRefused(t *testing.T) {
 	wantMcpError(t, env.callTool(conn, "2025-06-18", "test_read", map[string]any{"text": "fine"}), McpCodeUnavailable, "credentials cannot be read")
 }
 
+// A token that begins a line of the data, or follows a tab in it, is refused as one inside a line is, though the
+// result's JSON writes the break as an escape whose letter touches it.
+func TestResultWithTokenAtALinesStartRefused(t *testing.T) {
+	env := newTestToolEnv(t)
+	conn := env.conn("2025-06-18")
+	token := "ur_sk_" + "synthetic0value"
+	for name, text := range map[string]string{"a line's start": "the settings\n" + token, "after a tab": "secret\t" + token} {
+		response := env.callTool(conn, "2025-06-18", "test_read", map[string]any{"text": text})
+		if response.Error == nil || response.Error.Code != McpCodeResultRefused || strings.Contains(string(response.Result), token) {
+			t.Errorf("%s: %+v", name, response.Error)
+		}
+	}
+	if response := env.callTool(conn, "2025-06-18", "test_read", map[string]any{"text": "the settings\nare fine"}); response.Error != nil {
+		t.Errorf("text with no token: %+v", response.Error)
+	}
+}
+
 // No error echoes a secret: a handler's error naming its input, invalid arguments carrying the credential, and a
 // handler's own McpError whose text holds it each answer constant text.
 func TestErrorNeverEchoesSecret(t *testing.T) {
@@ -420,5 +437,25 @@ func TestMcpUntrustedItemsPointers(t *testing.T) {
 	whole := mcpUntrustedItems(json.RawMessage(`{"rows":[1,2]}`), sidecar.SafetyInputHeldHash)
 	if len(whole) != 1 || whole[0].Pointer != "" || whole[0].Text != `{"rows":[1,2]}` {
 		t.Errorf("unfenced data %+v", whole)
+	}
+}
+
+// A release read is screened as any result is: by the token forms alone, and over what its text says once it is decoded.
+func TestReleaseReadWithTokenAtALinesStartRefused(t *testing.T) {
+	env := newTestToolEnvWith(t, func(catalog *McpCatalog) {
+		AddTool(catalog, &McpToolSpec[testToolIn]{Name: "test_release", Tier: McpTierRead, Description: "answers the release's text", Release: true},
+			func(ctx context.Context, call *McpCall, in *testToolIn, result *McpResult) (*testToolOut, error) {
+				result.SetSource("test:release")
+				return &testToolOut{Text: in.Text}, nil
+			})
+	})
+	conn := env.conn("2025-06-18")
+	token := "ur_sk_" + "synthetic0value"
+	response := env.callTool(conn, "2025-06-18", "test_release", map[string]any{"text": "the settings\n" + token})
+	if response.Error == nil || response.Error.Code != McpCodeResultRefused || strings.Contains(string(response.Result), token) {
+		t.Errorf("a token at a line's start: %+v", response.Error)
+	}
+	if response := env.callTool(conn, "2025-06-18", "test_release", map[string]any{"text": "the settings\nare fine"}); response.Error != nil {
+		t.Errorf("text with no token: %+v", response.Error)
 	}
 }

@@ -12,6 +12,10 @@
 // (plan-CORE-parent-lost-signal), and one naming an older generation's token is dropped (D-SDK-14). Identity, keys and
 // admission stay; only a verified SidecarRevoke means Revoked.
 //
+// A credential connect reports refused is the host's to refresh too, so the core asks for it through the optional
+// SidecarTokenSourceRefresh. Connect holds its dials for minutes after such a report, and the host's schedule may be
+// days from its next refresh, so without the request a refused sidecar would neither recover nor learn why.
+//
 // On every leg: root Id, no connect type.
 
 package sidecar
@@ -38,6 +42,13 @@ type SidecarTokenSourceLogout interface {
 	// Calls callback with each confirmed rejection of a token the source held, once its host found it current, with
 	// the rejection's cause, session_revoked, network_deleted or empty. Returns the removal.
 	AddLogoutCallback(callback func(byJwt string, cause string)) func()
+}
+
+// The host's schedule asked for early: sdk's Api.RequestJwtRefresh. Optional beside SidecarTokenSource.
+type SidecarTokenSourceRefresh interface {
+	// Asks for a refresh now, on top of the source's schedule. Never blocks, and a request made during a refresh is
+	// honored after it. What comes of it reaches the core as any refresh does: a new token, or a logout.
+	RequestRefresh()
 }
 
 // The causes of a confirmed rejection: one that ends a session (D-SDK-14), and one of a deleted account's network.
@@ -79,6 +90,14 @@ func (self *Sidecar) handOffDpopSigner(source SidecarTokenSource, signer Sidecar
 	return true
 }
 
+// What asks source for a refresh, nil for one that takes no request.
+func hostRefreshRequest(source SidecarTokenSource) func() {
+	if refresher, ok := source.(SidecarTokenSourceRefresh); ok {
+		return refresher.RequestRefresh
+	}
+	return nil
+}
+
 // Follows the host's source for generation until ctx ends: its new tokens, re-sealed and installed, and its logouts.
 // identity is the generation's; persist re-seals a token and install puts it in connect's holders.
 func (self *Sidecar) followTokenSource(ctx context.Context, source SidecarTokenSource, generation int64, identity *SidecarIdentity,
@@ -96,7 +115,7 @@ func (self *Sidecar) followTokenSource(ctx context.Context, source SidecarTokenS
 		if byJwt == self.sidecarApi.currentByJwt() {
 			return
 		}
-		testHookSecret("by_jwt", []byte(byJwt))
+		testHookSecret("by_client_jwt", []byte(byJwt))
 		if err := persist(byJwt); err != nil {
 			self.log.Warningf("[token]a host token was not re-sealed, and is not installed: %s", err)
 			return

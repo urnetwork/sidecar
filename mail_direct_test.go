@@ -2,7 +2,7 @@
 
 // MAIL-M7-23's direct listener on MAIL-M7-14's session world: a session through MailDirectListener greets, refuses
 // plaintext MAIL with 530, takes STARTTLS, then deposits and answers 250 with a MailIngress built locally; a byte behind
-// STARTTLS resets; and the caps answer 421 before the greeting.
+// STARTTLS resets; the caps answer 421 before the greeting; and a plaintext command after a failed handshake gets 451.
 
 package sidecar
 
@@ -123,6 +123,76 @@ func checkMailDirectDeposit(t *testing.T, groups []tls.CurveID, count uint64) {
 	}
 	if !slices.Equal(deposits[0].trailer.GetRecipients(), []string{testMailSessionAlice}) {
 		t.Fatalf("recipients %v", deposits[0].trailer.GetRecipients())
+	}
+}
+
+// A sender whose handshake failed here and that comes back without TLS is told to try again later, from any address of
+// its /24, for an hour: a lasting refusal would end the mail it was to send again. A sender with no such handshake has
+// the lasting one, and the record holds no more senders than its bound.
+func TestMailDirectListenerAsksASenderToTryAgainAfterAFailedHandshake(t *testing.T) {
+	world := newMailSessionTestWorld(t, nil)
+	clock := newMailReceiverTestClock()
+	settings := DefaultMailDirectSettings()
+	settings.ClosedHandshakeMaxCount = 1
+	listener, err := NewMailDirectListener(&MailDirectListenerArgs{
+		Receiver: world.receiver, Sessions: world.server, HostName: "mx.acme.root.example", Clock: clock, Settings: settings,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ends the handshake at once where fails says, else sends MAIL without TLS, and answers its code
+	connect := func(address string, fails bool) int {
+		t.Helper()
+		conn, done := dialMailDirectTest(t, world, listener, address)
+		plain := textproto.NewConn(conn)
+		if _, _, err := plain.ReadResponse(220); err != nil {
+			t.Fatal(err)
+		}
+		if err := plain.PrintfLine("EHLO out.sender.example"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := plain.ReadResponse(250); err != nil {
+			t.Fatal(err)
+		}
+		line := "MAIL FROM:<bounce@sender.example>"
+		if fails {
+			line = "STARTTLS"
+		}
+		if err := plain.PrintfLine("%s", line); err != nil {
+			t.Fatal(err)
+		}
+		code, _, err := plain.ReadResponse(0)
+		if code == 0 {
+			t.Fatalf("%q was not answered: %v", line, err)
+		}
+		conn.Close()
+		<-done
+		return code
+	}
+	if code := connect("192.0.2.40", false); code != 530 {
+		t.Fatalf("a sender that never tried TLS got %d", code)
+	}
+	if code := connect("192.0.2.40", true); code != 220 {
+		t.Fatalf("STARTTLS answered %d", code)
+	}
+	for address, want := range map[string]int{"192.0.2.40": 451, "192.0.2.41": 451, "198.51.100.40": 530} {
+		if code := connect(address, false); code != want {
+			t.Errorf("%s got %d, want %d", address, code, want)
+		}
+	}
+	clock.Advance(settings.ClosedHandshakeTimeout)
+	if code := connect("192.0.2.40", false); code != 530 {
+		t.Errorf("an hour later the sender got %d", code)
+	}
+	// past the bound the newest failure stands
+	connect("192.0.2.40", true)
+	clock.Advance(time.Second)
+	connect("198.51.100.40", true)
+	if code := connect("198.51.100.40", false); code != 451 {
+		t.Errorf("the newest failed handshake is not held: %d", code)
+	}
+	if held := len(listener.closedHandshakeEndTimes); held != 1 {
+		t.Errorf("%d senders held past a bound of one", held)
 	}
 }
 

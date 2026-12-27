@@ -48,6 +48,29 @@ func inferPersonalReadsOf(ctx context.Context) *inferPersonalReads {
 // The person's and the network's rules for call's personal model, and the exit it leaves by: see the file header. The
 // caller has checked that both sources are wired.
 func (self *inferSourceChecker) checkPersonal(ctx context.Context, call *InferCall) (*ComputeModelGate, ModelEgress, error) {
+	return self.checkPersonalOnLeg(ctx, call, modelEgressInPage)
+}
+
+// checkPersonal on a device whose calls leave as a page's do where page, a test's stand-in for one among them.
+func (self *inferSourceChecker) checkPersonalOnLeg(ctx context.Context, call *InferCall, page bool) (*ComputeModelGate, ModelEgress, error) {
+	gate, reads, refused := self.personalGate(ctx, call)
+	if refused != nil {
+		return nil, "", refused
+	}
+	var models *HarnessModelsKey
+	if reads.key != nil {
+		models = reads.key.Key
+	}
+	choice := models.modelEgressOnLeg(call.Entry.Provider, true, page)
+	if network := reads.network; (network != nil && network.Egress != "" && !network.Egress.allows(choice)) || (call.Egress != "" && call.Egress != choice) {
+		return nil, "", inferRefused(call, inferRefusedRuleModelEgress, "the selected exit is no longer allowed")
+	}
+	return gate, choice, nil
+}
+
+// The person's allow list and tiers and the network's rules on the model call names, before any exit, with what they
+// were read from.
+func (self *inferSourceChecker) personalGate(ctx context.Context, call *InferCall) (*ComputeModelGate, *inferPersonalReads, *InferError) {
 	reads := inferPersonalReadsOf(ctx)
 	if !reads.rules {
 		reads.rules = true
@@ -56,30 +79,21 @@ func (self *inferSourceChecker) checkPersonal(ctx context.Context, call *InferCa
 			reads.network, reads.networkErr = self.sources.ComputeBlock.ComputeNetworkModels(ctx)
 		}
 	}
-	key, network := reads.key, reads.network
 	if reads.keyErr != nil {
-		return nil, "", inferRefused(call, string(ComputeModelRuleAllow), "the models key does not read")
+		return nil, nil, inferRefused(call, string(ComputeModelRuleAllow), "the models key does not read")
 	}
-	personal := NewComputeModelGate(nil, key, self.settings)
+	personal := NewComputeModelGate(nil, reads.key, self.settings)
 	// theirs and the network's tiers, both below
 	personal.tiers, personal.networkTiers = ModelTiersAll(), nil
 	if refused := inferModelGateRefusal(call, personal.Allows(call.Name, ComputeLabelNone)); refused != nil {
-		return nil, "", refused
+		return nil, nil, refused
 	}
 	if reads.networkErr != nil {
-		return nil, "", inferRefused(call, InferRefusedRuleSource, "the network's compute block does not read")
+		return nil, nil, inferRefused(call, InferRefusedRuleSource, "the network's compute block does not read")
 	}
-	gate := NewComputeModelGate(network, key, self.settings)
+	gate := NewComputeModelGate(reads.network, reads.key, self.settings)
 	if refused := inferModelGateRefusal(call, gate.Allows(call.Name, ComputeLabelNone)); refused != nil {
-		return nil, "", refused
+		return nil, nil, refused
 	}
-	var models *HarnessModelsKey
-	if key != nil {
-		models = key.Key
-	}
-	choice := models.ModelEgressFor(call.Entry.Provider, true)
-	if (network != nil && network.Egress != "" && !network.Egress.allows(choice)) || (call.Egress != "" && call.Egress != choice) {
-		return nil, "", inferRefused(call, inferRefusedRuleModelEgress, "the selected exit is no longer allowed")
-	}
-	return gate, choice, nil
+	return gate, reads, nil
 }

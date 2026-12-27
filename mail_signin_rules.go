@@ -28,6 +28,10 @@ type MailSignInSettings struct {
 	// The words of a subject that asks for a sign-in, a reset, a verification or a magic link: lowercase, a hyphen a
 	// space, each matched where no letter touches it.
 	SubjectWords []string
+	// The words of a subject that says its message brings a one-time code, matched as SubjectWords are: the first run in
+	// the message with a code's shape is then the code, whatever stands beside it. "Your code" is none: a code of
+	// conduct, a code review.
+	CodeSubjectWords []string
 	// Query keys that hold no secret, a key starting with one of the prefixes among them: where a link was followed
 	// from, its language, where it goes on to; but for a value that holds a query of its own.
 	PlainKeys        []string
@@ -80,6 +84,18 @@ func DefaultMailSignInSettings() *MailSignInSettings {
 			"confirm your identity", "confirm your registration", "confirm your sign up", "confirm your signup",
 			"activate your", "recover your", "account recovery", "finish signing up", "complete your registration",
 			"complete your sign up", "complete your signup",
+		},
+		CodeSubjectWords: []string{
+			"verification code", "security code", "login code", "log in code", "sign in code", "signin code", "access code",
+			"authentication code", "authorization code", "activation code", "temporary code", "one time code",
+			"one time password", "one time passcode", "one time pin", "passcode", "otp",
+			"código de verificación", "codigo de verificacion", "código de seguridad", "código de acceso", "código de verificação",
+			"código de segurança", "código de acesso", "codice di verifica", "codice di sicurezza", "codice di accesso",
+			"code de vérification", "code de sécurité", "code de connexion", "code d'accès", "bestätigungscode", "sicherheitscode",
+			"anmeldecode", "verifizierungscode", "einmalcode", "verificatiecode", "beveiligingscode", "verifieringskod",
+			"engångskod", "bekræftelseskode", "bekreftelseskode", "vahvistuskoodi", "kod weryfikacyjny",
+			"код подтверждения", "код безопасности", "код входа", "код для входа", "одноразовый код",
+			"验证码", "驗證碼", "認証コード", "確認コード", "ワンタイムパスワード", "인증번호", "인증 코드",
 		},
 		PlainKeys: []string{"ref", "source", "lang", "locale", "hl", "gclid", "fbclid", "mc_cid", "mc_eid",
 			"next", "redirect", "redirect_to", "return", "return_to", "returnto", "returnurl", "continue"},
@@ -187,10 +203,15 @@ func (self *MailSignInSettings) carriesSecret(link *url.URL) bool {
 
 // Whether subject asks for a sign-in, a reset, a verification or a magic link: one of SubjectWords.
 func (self *MailSignInSettings) asks(subject string) bool {
+	return self.says(subject, self.SubjectWords)
+}
+
+// Whether subject holds one of words, each lowercase with a hyphen a space, where no letter touches it.
+func (self *MailSignInSettings) says(subject string, words []string) bool {
 	lower := strings.Join(strings.FieldsFunc(mailCodeLower(subject), func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.Is(unicode.Pd, r)
 	}), " ")
-	return slices.ContainsFunc(self.SubjectWords, func(word string) bool {
+	return slices.ContainsFunc(words, func(word string) bool {
 		for offset := 0; offset < len(lower); {
 			index := strings.Index(lower[offset:], word)
 			if index < 0 {
@@ -264,4 +285,25 @@ func (self *mailSignInMaskedCode) each(text string, visit func(start int, end in
 		}
 		visit(span[0], span[1])
 	}
+}
+
+// Whether text is a start of the code and no more: at least its first character, its characters in order whatever
+// spaces and punctuation stand between them, as mask reads the whole code.
+func (self *mailSignInMaskedCode) start(text string) bool {
+	code := []rune(mailCodeLower(self.code))
+	matched, separators := 0, 0
+	for _, r := range mailCodeLower(text) {
+		if !unicode.IsLetter(r) && !unicode.IsNumber(r) {
+			separators += 1
+			if matched == 0 || mailSignInRules.CodeSeparatorMaxCharacterCount < separators {
+				return false
+			}
+			continue
+		}
+		if matched == len(code) || r != code[matched] {
+			return false
+		}
+		matched, separators = matched+1, 0
+	}
+	return 0 < matched && matched < len(code)
 }

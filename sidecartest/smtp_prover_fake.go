@@ -45,8 +45,12 @@ var _ sidecar.SmtpProver = (*FakeSmtpProver)(nil)
 
 var (
 	errFakeSmtpProverJob       = errors.New("fake smtp prover: the job does not hold together")
+	errFakeSmtpProverSignature = errors.New("fake smtp prover: the message is signed under another name than the preamble's")
 	errFakeSmtpProverNoMeasure = errors.New("fake smtp prover: no measure loaded")
 )
+
+// Z5.5's constant, which exactly one line of a sender's message begins with.
+const fakeSmtpFixedSignaturePrefix = "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; h=from:date:message-id:x-ur-ref:feedback-id; "
 
 // The marker in place of a commitment, the length of one on the wire (DESIGN-DETAILS 3.2.2).
 const fakeSmtpCommitmentByteCount = 64
@@ -271,6 +275,8 @@ func fakeSmtpDotStuffed(message []byte) []byte {
 type fakeSmtpReply struct {
 	code  string
 	lines []string
+	// a line of it refuses the sender's authentication
+	checksMailRecords bool
 }
 
 // Reads one whole reply, which may run over several lines and records.
@@ -291,6 +297,7 @@ func readFakeSmtpReply(reader *bufio.Reader) (*fakeSmtpReply, error) {
 			text = line[4:]
 		}
 		reply.lines = append(reply.lines, text)
+		reply.checksMailRecords = reply.checksMailRecords || sidecar.SmtpReplyChecksMailRecords(reply.code, text)
 		if len(line) == 3 || line[3] == ' ' {
 			return reply, nil
 		}
@@ -317,6 +324,8 @@ type fakeSmtpProverRun struct {
 	// the message's last record went, or may have
 	offered bool
 	mode    sidecar.SmtpMode
+	// a reply inside TLS refused the sender's authentication
+	checkMailRecords bool
 }
 
 func (self *FakeSmtpProver) SendSmtp(ctx context.Context, conn net.Conn, job *sidecar.SmtpProofJob, channel sidecar.SmtpProofChannel) (*sidecar.SmtpProofResult, error) {
@@ -354,6 +363,7 @@ func (self *FakeSmtpProver) SendSmtp(ctx context.Context, conn net.Conn, job *si
 	}
 	if result != nil {
 		result.ReplyCodes = slices.Clone(run.replyCodes)
+		result.CheckMailRecords = run.checkMailRecords
 		if slices.ContainsFunc(run.recipientCodes, func(code uint32) bool { return code != 0 }) {
 			result.RecipientReplyCodes = slices.Clone(run.recipientCodes)
 		}
@@ -381,6 +391,11 @@ func (self *fakeSmtpProverRun) run(ctx context.Context, conn net.Conn) (*sidecar
 	headerEnd := bytes.Index(job.Message, []byte("\r\n\r\n"))
 	if headerEnd < 0 {
 		return nil, errFakeSmtpProverJob
+	}
+	// Z5.5: the fixed signature goes on with the d= and s= the preamble declared
+	if _, signature, signed := bytes.Cut(job.Message[:headerEnd], []byte(fakeSmtpFixedSignaturePrefix)); signed &&
+		!bytes.HasPrefix(signature, []byte("d="+job.Preamble.HeaderFromDomain+"; s="+job.Preamble.DkimSelector+"; ")) {
+		return nil, errFakeSmtpProverSignature
 	}
 
 	keyLog := &fakeSmtpKeyLog{}
@@ -695,6 +710,7 @@ func (self *fakeSmtpProverRun) reply() (*fakeSmtpReply, error) {
 	if code, err := strconv.ParseUint(reply.code, 10, 32); err == nil {
 		self.replyCodes = append(self.replyCodes, uint32(code))
 	}
+	self.checkMailRecords = self.checkMailRecords || reply.checksMailRecords
 	func() {
 		self.prover.stateLock.Lock()
 		defer self.prover.stateLock.Unlock()

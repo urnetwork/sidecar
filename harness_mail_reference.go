@@ -12,9 +12,11 @@
 //	           so the journal keeps no message's text. A call that carried the text reads inexact, the record holding
 //	           the reference in its place (harness_record.go's exact)
 //	presence   HarnessMailPresence, the journal's SessionMailPresence: whether each message a reference names still
-//	           stands in the mailbox's view, a read's or a listing's alike, so a rebuild reads a node erased once
-//	           DESIGN §15.7's erasure took one; it reads no message's text. No rebuild is given it yet (ur harness show
-//	           passes none), so a mail node reads by its reference alone there
+//	           stands where the mail tools list and read it (MailClient.messageRepo), a read's or a listing's alike, so a
+//	           rebuild reads a node erased once DESIGN §15.7's erasure took one; it keeps and shows no message's text.
+//	           Erased is said of what was erased alone: a message that waits in a read-only mailbox stands, and one in a
+//	           part of its month that does not read here, a group's this device lost say, is unknown. ur harness show
+//	           gives its rebuild the Sidecar's (session_daemon_show.go)
 //
 // Safe for concurrent use.
 
@@ -25,6 +27,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"sync"
 )
 
 // A reference whose message id names no message of the mailbox's, or one of another repo than the reference's.
@@ -56,17 +59,22 @@ func HarnessMailReference(node *HarnessJournalNode) *SessionMailReference {
 // Whether the messages a mail reference names still stand (see the file header's presence row).
 type HarnessMailPresence struct {
 	tools *HarnessMailTools
+
+	stateLock sync.Mutex
+	// what the receiver this device reads its mail through answered once it was found away, nil for none
+	away error
 }
 
 var _ SessionMailPresence = (*HarnessMailPresence)(nil)
 
-// The presence check over tools' mailbox.
+// The presence check over tools' mailbox, for one rebuild: each further mail node of its path would wait anew on a
+// receiver found away, and is answered as the first was.
 func NewHarnessMailPresence(tools *HarnessMailTools) *HarnessMailPresence {
 	return &HarnessMailPresence{tools: tools}
 }
 
 // See SessionMailPresence: nil where each message the reference names stands in its repo, a reference naming none
-// among them; ErrSessionMailErased where the mailbox's view holds one no longer.
+// among them; ErrSessionMailErased where the mailbox holds one no longer; any other error where that is not known.
 func (self *HarnessMailPresence) Stands(ctx context.Context, reference *SessionMailReference) error {
 	if reference == nil || len(reference.MessageIds) == 0 {
 		return nil
@@ -75,25 +83,45 @@ func (self *HarnessMailPresence) Stands(ctx context.Context, reference *SessionM
 	if err != nil {
 		return err
 	}
-	view, err := client.view()
-	if err != nil {
-		return err
+	self.stateLock.Lock()
+	away := self.away
+	self.stateLock.Unlock()
+	if away != nil {
+		return away
 	}
 	for _, id := range reference.MessageIds {
 		month, messageId, err := harnessMailParseId(id)
 		if err != nil {
 			return errHarnessMailNotTheMessage
 		}
-		entry, err := view.Entry(ctx, month, messageId)
+		repoId, err := client.messageRepo(ctx, month, messageId, reference.RepoId)
 		switch {
+		case errors.Is(err, errMailViewMonthPart):
+			return err
 		case errors.Is(err, ErrMailViewEntryAbsent) || errors.Is(err, ErrEvsPathAbsent):
 			return ErrSessionMailErased
 		case err != nil:
+			if errors.Is(err, errMailReceiverAway) {
+				self.stateLock.Lock()
+				self.away = err
+				self.stateLock.Unlock()
+			}
 			return err
-		case entry.RepoId != reference.RepoId:
+		case !self.tools.names(reference, repoId):
 			// the id now names a message of another repo: not the one the call read
 			return errHarnessMailNotTheMessage
 		}
 	}
 	return nil
+}
+
+// Whether reference can name a message that stands in repoId. A read's names the message's own repo. A listing's names the
+// mailbox it was listed in, whichever group's repo a message of it is in, and none where the device read another's mailbox
+// (a paired receiver's) under no id of its own.
+func (self *HarnessMailTools) names(reference *SessionMailReference, repoId Id) bool {
+	if reference.RepoId == repoId || reference.RepoId == (Id{}) {
+		return true
+	}
+	mailboxId, err := self.mailboxId()
+	return err == nil && reference.RepoId == mailboxId
 }

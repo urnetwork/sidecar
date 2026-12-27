@@ -287,8 +287,9 @@ func TestMailRecordsRestoreBeforeSigning(t *testing.T) {
 	}
 }
 
-// A receiver must check the approved generation again after the final
-// authority lookup. A different current membership cannot inherit the post.
+// A receiver must check the approved generation again after the final authority lookup. A pass that binds the same network
+// again there has the approval taken up anew, with every look repeated under the new binding (MAILDNS-9). Other routes, or
+// a different current membership, cannot inherit the post.
 func TestMailRecordsReceiverRechecksBinding(t *testing.T) {
 	world := newMailReceiverTestWorld(t, nil)
 	receiver := world.newReceiver(nil)
@@ -299,10 +300,11 @@ func TestMailRecordsReceiverRechecksBinding(t *testing.T) {
 	binding.Api = &mailRecordsTestApi{mailClientTestApi: member.api, want: "proposed"}
 	client.Bind(&binding)
 	reads := 0
+	rebind := &binding
 	receiver.recordLookup = func(context.Context, string, uint16) ([]string, error) {
 		reads++
 		if reads == 3 {
-			client.Bind(&binding)
+			client.Bind(rebind)
 		}
 		return []string{"other key"}, nil
 	}
@@ -315,8 +317,42 @@ func TestMailRecordsReceiverRechecksBinding(t *testing.T) {
 		t.Fatal("missing receiver approval", err)
 	}
 	request := &MailRecordsRequest{Action: "replace", Preview: result.Domains[1].Records[0].Replacement}
+	other := binding
+	other.Api = &mailRecordsTestApi{mailClientTestApi: member.api, want: "proposed"}
+	rebind = &other
 	if _, err := client.MailRecords(t.Context(), request); !errors.Is(err, ErrMailRecordsApproval) || reads != 3 || len(world.publisher.publishes()) != before {
+		t.Fatal("receiver published over other routes than the approved ones", err)
+	}
+	client.Bind(&binding)
+	rebind, reads = &binding, 1
+	if _, err := client.MailRecords(t.Context(), request); err != nil || reads != 5 || len(world.publisher.publishes()) != before+1 {
+		t.Fatalf("a pass during the approved replacement: %d publishes after %d reads: %v", len(world.publisher.publishes())-before, reads, err)
+	}
+	client.settings.RecordReplaceAttemptCount = 1
+	reads = 1
+	if _, err := client.MailRecords(t.Context(), request); !errors.Is(err, ErrMailRecordsApproval) || reads != 3 || len(world.publisher.publishes()) != before+1 {
 		t.Fatal("receiver published across a binding change", err)
+	}
+	// a later attempt holds to whom the first was begun for, and over what, whatever is bound as it begins
+	approver := client.mailRecordsApproverOf(client.binding)
+	reads = 3
+	if _, _, err := client.mailRecordsUnderBinding(t.Context(), request, approver); err != nil || len(world.publisher.publishes()) != before+2 {
+		t.Fatal("the same person's attempt under the same routes was refused", err)
+	}
+	stranger := *approver
+	stranger.memberId = evsTestId("another member")
+	if _, takenUnder, err := client.mailRecordsUnderBinding(t.Context(), request, &stranger); !errors.Is(err, ErrMailRecordsApproval) || takenUnder != nil {
+		t.Fatal("an approval passed to another member", err)
+	}
+	if stranger.boundAgain(client, approver) || approver.boundAgain(client, approver) {
+		t.Fatal("an approval is taken up for another member, or under the binding that refused it")
+	}
+	client.Bind(&other)
+	if _, takenUnder, err := client.mailRecordsUnderBinding(t.Context(), request, approver); !errors.Is(err, ErrMailRecordsApproval) || takenUnder != nil {
+		t.Fatal("an approval passed to other routes, bound as its next attempt began", err)
+	}
+	if len(world.publisher.publishes()) != before+2 {
+		t.Fatalf("%d publishes, want 2", len(world.publisher.publishes())-before)
 	}
 }
 
@@ -368,5 +404,44 @@ func TestMailRecordsObservationAuthority(t *testing.T) {
 		member.Domains[0].History[1].Action != "repair" || member.Domains[0].History[2].Action != "check.wrong" ||
 		member.Domains[0].History[2].Time != testApiClock().Add(-time.Hour).UnixMilli() || member.Domains[0].Records[0].Reason != "" {
 		t.Fatal("member inherited admin detail or lost public recovery", err)
+	}
+}
+
+// A pass of the mail component that binds the same repos, state and routes again while an admin reads takes nothing from
+// what they are shown. Other routes, and a role lost meanwhile, do.
+func TestMailRecordsReadSurvivesAPass(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	client := world.client
+	client.settings.Profile = MailHostProfileAndroid
+	binding := *client.binding
+	api := &mailObservationApi{mailRecordsTestApi: &mailRecordsTestApi{mailClientTestApi: world.api}}
+	binding.Api = api
+	client.Bind(&binding)
+	testMailRecordRole(t, world, bridge.MemberRole_MEMBER_ROLE_ADMIN)
+	reads := func(during func()) bool {
+		t.Helper()
+		api.onRead = during
+		result, err := client.GetMailRecords(t.Context(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Domains[0].VerifiedSince != 0 && len(result.Domains[0].History) == 5
+	}
+	if !reads(func() { client.Bind(&binding) }) {
+		t.Error("a pass during the read showed an admin a member's view")
+	}
+	if reads(func() {
+		other := binding
+		other.Api = &mailObservationApi{mailRecordsTestApi: api.mailRecordsTestApi}
+		client.Bind(&other)
+	}) {
+		t.Error("a read over other routes than the client's own kept an admin's view")
+	}
+	client.Bind(&binding)
+	if reads(func() {
+		client.Bind(&binding)
+		testMailRecordRole(t, world, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	}) {
+		t.Error("a member kept an admin's view past a pass")
 	}
 }

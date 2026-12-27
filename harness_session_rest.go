@@ -73,7 +73,9 @@ func (self *harnessSessionLease) isResting() bool {
 
 // When the claim may be given up, false for not as it stands.
 func (self *harnessSessionLease) restAtWithLock() (time.Time, bool) {
-	return self.usedAt.Add(self.claims.settings.SessionClaimRestAfter), self.isIdle != nil && self.holdCount == 0 && self.standing == sessionHeld
+	return self.usedAt.Add(self.claims.settings.SessionClaimRestAfter), self.isIdle != nil && self.holdCount == 0 && self.standing == sessionHeld &&
+		// a read-only store takes no release either
+		!self.away
 }
 
 // Whether no step was taken since restAt was reckoned.
@@ -194,7 +196,7 @@ func (self *harnessSessionLease) wake(ctx context.Context) error {
 }
 
 // Whether nothing works in the agent's session and nothing in it waits.
-func (self *harnessAgent) atRest() bool {
+func (self *harnessAgent) sessionAtRest() bool {
 	isBusy, childIds := func() (bool, []Id) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -208,7 +210,7 @@ func (self *harnessAgent) atRest() bool {
 		return false
 	}
 	for _, childId := range childIds {
-		if child, ok := self.harness.agentOf(childId); ok && !child.atRest() {
+		if child, ok := self.harness.agentOf(childId); ok && !child.sessionAtRest() {
 			return false
 		}
 	}

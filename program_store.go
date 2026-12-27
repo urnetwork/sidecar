@@ -77,6 +77,21 @@ type ProgramUncheckedVersion struct {
 type ProgramDefinitionSnapshot struct {
 	Versions []*ProgramVersion
 	Cursor   ProgramDefinitionCursor
+	// What Versions were selected from, for a proof that needs the versions before them.
+	history programHistory
+}
+
+// The program's version in the snapshot, nil for none.
+func (self *ProgramDefinitionSnapshot) version(programId Id) *ProgramVersion {
+	if self == nil {
+		return nil
+	}
+	for _, version := range self.Versions {
+		if version != nil && version.Program != nil && version.Program.Id == programId {
+			return version
+		}
+	}
+	return nil
 }
 
 // Identifies a definition view within one opened program store and vault.
@@ -163,6 +178,16 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 	return self.putProgramVersion(ctx, args)
 }
 
+// Puts a version and answers once every reader has it (SidecarRecord.Land). A setting of a program's answers after this:
+// a run reads published versions alone, so one started right after the answer would still take what the person replaced.
+func (self *ProgramStore) PutLanded(ctx context.Context, args *ProgramPutArgs) error {
+	ref, err := self.Put(ctx, args)
+	if err != nil {
+		return err
+	}
+	return self.record.Land(ctx, []*RecordEntryRef{ref})
+}
+
 // Shared storage checks for graph changes and verified import results.
 func (self *ProgramStore) putProgramVersion(ctx context.Context, args *ProgramPutArgs) (*RecordEntryRef, error) {
 	return self.put(ctx, args, nil)
@@ -188,7 +213,7 @@ func (self *ProgramStore) put(ctx context.Context, args *ProgramPutArgs, review 
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrProgramConfirmationRequired, err)
 	}
-	ref, terms, err := self.putConfirmed(ctx, args, review, gate, nil)
+	ref, terms, err := self.putAtHead(ctx, args, review, gate, nil)
 	if err != nil || terms == nil {
 		return ref, err
 	}
@@ -196,8 +221,20 @@ func (self *ProgramStore) put(ctx context.Context, args *ProgramPutArgs, review 
 	if err := gate.confirm(ctx, terms.vaultId); err != nil {
 		return nil, err
 	}
-	ref, _, err = self.putConfirmed(ctx, args, review, gate, terms)
+	ref, _, err = self.putAtHead(ctx, args, review, gate, terms)
 	return ref, err
+}
+
+// putConfirmed, all of it again where another entry of this writer's, as one of a run at work, took the head between
+// the check and the write: nothing was signed then, and a person's act isn't refused for it. Every repeat follows an
+// entry that did get in.
+func (self *ProgramStore) putAtHead(ctx context.Context, args *ProgramPutArgs, review func(Id) error, gate *harnessSaveGate, confirmed *programSaveTerms) (*RecordEntryRef, *programSaveTerms, error) {
+	for {
+		ref, terms, err := self.putConfirmed(ctx, args, review, gate, confirmed)
+		if !errors.Is(err, errRecordHeadChanged) || ctx.Err() != nil {
+			return ref, terms, err
+		}
+	}
 }
 
 // Appends the version, or answers what the person has to confirm of it first. confirmed is what they did confirm: a
@@ -216,7 +253,8 @@ func (self *ProgramStore) putConfirmed(ctx context.Context, args *ProgramPutArgs
 			return nil, nil, ErrProgramConfirmationRequired
 		}
 	case RecordSourceObserved:
-		if program.Kind != ProgramKindPrompt || args.Replaces != nil || program.Parent != nil || program.Favorite || program.DeclaredWork != nil || program.Deadline != 0 || program.ItemDeadline != 0 || program.hasReviewerChoice() {
+		if program.Kind != ProgramKindPrompt || args.Replaces != nil || program.Parent != nil || program.Favorite || program.DeclaredWork != nil || program.Deadline != 0 || program.ItemDeadline != 0 ||
+			program.QuestionTimeout != 0 || program.hasReviewerChoice() {
 			return nil, nil, ErrProgramConfirmationRequired
 		}
 		if program.Name == "" {
@@ -249,15 +287,16 @@ func (self *ProgramStore) putConfirmed(ctx context.Context, args *ProgramPutArgs
 		return nil, nil, err
 	}
 	// Take the journal snapshot first. A push that acknowledges one of those entries can now only move it into
-	// the reader's view. A disconnected writer can still use its journal and the entries it already verified.
-	reader := self.record.Reader()
-	syncErr := reader.Sync(ctx, vaultId)
+	// the reader's view. The history is of what this very sync read: another's, cut off in between, would leave a
+	// push unread. A disconnected writer can still use its journal and the entries it already verified.
+	history, complete, syncErr := self.syncProgramHistory(ctx, vaultId, pending, nil)
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	history, complete, err := self.readProgramHistory(ctx, vaultId, pending, nil)
-	if err != nil {
-		return nil, nil, err
+	if syncErr != nil {
+		if history, complete, err = self.readProgramHistory(ctx, vaultId, pending, nil); err != nil {
+			return nil, nil, err
+		}
 	}
 	if history.unavailable[program.Id] {
 		return nil, nil, ErrProgramStandingHistoryUnproved
@@ -335,7 +374,7 @@ func (self *ProgramStore) putConfirmed(ctx context.Context, args *ProgramPutArgs
 		terms = &programSaveTerms{vaultId: vaultId, content: content, facts: programSaveFacts(&program, body)}
 	}
 	if priorHealth != nil {
-		body.TemplateHealthJson, err = priorHealth.carryHealth(&program, self.settings.TemplateMaxByteCount)
+		body.TemplateHealthJson, err = priorHealth.carryHealth(&program, false, self.settings.TemplateMaxByteCount)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -409,6 +448,8 @@ type programJournalEntry struct {
 type programJournal struct {
 	head    RecordChainHead
 	entries []programJournalEntry
+	// The writer's session entries among the links, which programSchedulePending alone reads.
+	sessions []*programJournalSession
 }
 
 // Reads the signed links that a pending program must follow, including journal entries replayed at open.
@@ -470,7 +511,7 @@ func (self *ProgramStore) pendingJournal(vaultId Id) (*programJournal, error) {
 
 // Reads the newest definition of id with a proved and unambiguous lineage.
 func (self *ProgramStore) Get(ctx context.Context, id Id) (*ProgramVersion, error) {
-	scope, newest, unchecked, err := self.versions(ctx, &id, nil)
+	scope, newest, unchecked, err := self.versions(ctx, &id)
 	if err != nil {
 		return nil, err
 	}
@@ -509,9 +550,67 @@ func (self *ProgramStore) Unchecked(ctx context.Context) ([]*ProgramUncheckedVer
 	return versions, nil
 }
 
+// Reads the newest definition of id, as Get does, and after it each proved version it came from, back to the first.
+func (self *ProgramStore) versionPath(ctx context.Context, id Id) ([]*ProgramVersion, error) {
+	scope, history, err := self.syncedProgramHistory(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	if history.unavailable[id] {
+		return nil, ErrProgramStandingHistoryUnproved
+	}
+	lineage := programVersionLineage(history)
+	if history.uncheckedPrograms(lineage)[id] != nil {
+		return nil, ErrProgramUnchecked
+	}
+	version := history.latestProgramVersions(lineage, &id)[id]
+	if version == nil {
+		return nil, ErrProgramNotFound
+	}
+	versions := []*ProgramVersion{version}
+	for version.Replaces != nil && lineage[*version.Replaces] != nil {
+		version = lineage[*version.Replaces].version
+		versions = append(versions, version)
+	}
+	return versions, self.checkReadVault(ctx, scope.vaultId)
+}
+
+// Whether no version of id was ever recorded: the vault's whole history and this writer's journal were read, every
+// program record in them reads, and none is id's. A gap, an erased record or an unreadable one could be, so it is no.
+func (self *ProgramStore) neverRecorded(ctx context.Context, id Id) bool {
+	scope, err := self.readableVaultScope()
+	if err != nil {
+		return false
+	}
+	// the journal first, as put reads it: a push after this only moves an entry into the reader's view
+	pending, err := self.pendingJournal(scope.vaultId)
+	if err != nil {
+		return false
+	}
+	// the definition view is taken only where no writer's chain has a gap, a retained one and one before a pin included
+	view := &programDefinitionView{}
+	history, complete, err := self.syncProgramHistory(ctx, scope.vaultId, pending, view)
+	if err != nil || view.log == nil || !complete || !history.journalProved || history.journalPinned ||
+		len(history.unavailable) != 0 || len(history.missing) != 0 {
+		return false
+	}
+	for _, entry := range history.entries {
+		if entry == nil || entry.version == nil || entry.version.Program.Id == id {
+			return false
+		}
+	}
+	// a version that was not checked is recorded too
+	for _, entry := range history.loose {
+		if entry == nil || entry.version == nil || entry.version.Program.Id == id {
+			return false
+		}
+	}
+	return self.checkReadVault(ctx, scope.vaultId) == nil
+}
+
 // Reads each program's newest verified version, in program-id order.
 func (self *ProgramStore) List(ctx context.Context) ([]*ProgramVersion, error) {
-	scope, newest, _, err := self.versions(ctx, nil, nil)
+	scope, newest, _, err := self.versions(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -527,13 +626,18 @@ func (self *ProgramStore) List(ctx context.Context) ([]*ProgramVersion, error) {
 // a *programReadCrossed, which reads as ErrProgramVaultUnavailable: read it again, and its sync waits that one out.
 func (self *ProgramStore) DefinitionSnapshot(ctx context.Context) (*ProgramDefinitionSnapshot, error) {
 	var view programDefinitionView
-	scope, newest, _, err := self.versions(ctx, nil, &view)
+	scope, history, err := self.syncedProgramHistory(ctx, &view)
 	if err != nil {
 		return nil, err
 	}
+	if view.log == nil || len(history.unavailable) != 0 {
+		return nil, ErrProgramVaultUnavailable
+	}
+	newest, _ := history.checkedPrograms(nil)
 	snapshot := &ProgramDefinitionSnapshot{
 		Versions: programVersionsInOrder(newest),
 		Cursor:   ProgramDefinitionCursor{storeId: self.definitionStoreId, scope: scope, revision: view.revision},
+		history:  history,
 	}
 	reader := self.record.Reader()
 	reader.stateLock.Lock()
@@ -550,6 +654,17 @@ func (self *ProgramStore) DefinitionSnapshot(ctx context.Context) (*ProgramDefin
 		return nil, err
 	}
 	return snapshot, nil
+}
+
+// DefinitionSnapshot for a person's act or page. A read that another sync crossed found nothing wrong with their
+// programs, so it is made again, tryMaxCount reads in all: its own sync waits that one out.
+func (self *ProgramStore) definitions(ctx context.Context, tryMaxCount int) (*ProgramDefinitionSnapshot, error) {
+	for try := 1; ; try++ {
+		view, err := self.DefinitionSnapshot(ctx)
+		if err == nil || !errors.As(err, new(*programReadCrossed)) || tryMaxCount <= try {
+			return view, err
+		}
+	}
 }
 
 // Orders the selected versions as the native definition list exposes them.
@@ -661,37 +776,45 @@ func (self *ProgramStore) checkReadVault(ctx context.Context, vaultId Id) error 
 
 // Captures and syncs the current vault, then selects the newest version of each linked program in it, apart from the
 // programs whose newest was not checked.
-func (self *ProgramStore) versions(ctx context.Context, id *Id, view *programDefinitionView) (
-	programVaultScope, map[Id]*ProgramVersion, map[Id]*ProgramUncheckedVersion, error) {
-	scope, err := self.readableVaultScope()
-	if err != nil {
-		return programVaultScope{}, nil, nil, err
-	}
-	reader := self.record.Reader()
-	if err := reader.Sync(ctx, scope.vaultId); err != nil {
-		return programVaultScope{}, nil, nil, err
-	}
-	if current, err := self.readableVaultScope(); err != nil || current.vaultId != scope.vaultId ||
-		(view != nil && current.memberId != scope.memberId) {
-		return programVaultScope{}, nil, nil, ErrProgramVaultUnavailable
-	}
-	history, _, err := self.readProgramHistory(ctx, scope.vaultId, nil, view)
+func (self *ProgramStore) versions(ctx context.Context, id *Id) (programVaultScope, map[Id]*ProgramVersion, map[Id]*ProgramUncheckedVersion, error) {
+	scope, history, err := self.syncedProgramHistory(ctx, nil)
 	if err != nil {
 		return programVaultScope{}, nil, nil, err
 	}
 	if id != nil && history.unavailable[*id] {
 		return programVaultScope{}, nil, nil, ErrProgramStandingHistoryUnproved
 	}
-	if view != nil && (view.log == nil || len(history.unavailable) != 0) {
-		return programVaultScope{}, nil, nil, ErrProgramVaultUnavailable
-	}
+	newest, unchecked := history.checkedPrograms(id)
+	return scope, newest, unchecked, nil
+}
+
+// The newest version of each linked program, or of id alone, apart from the programs whose newest was not checked, and
+// those.
+func (history programHistory) checkedPrograms(id *Id) (map[Id]*ProgramVersion, map[Id]*ProgramUncheckedVersion) {
 	lineage := programVersionLineage(history)
 	newest := history.latestProgramVersions(lineage, id)
 	unchecked := history.uncheckedPrograms(lineage)
 	for programId := range unchecked {
 		delete(newest, programId)
 	}
-	return scope, newest, unchecked, nil
+	return newest, unchecked
+}
+
+// The history of the member's readable vault, synced first.
+func (self *ProgramStore) syncedProgramHistory(ctx context.Context, view *programDefinitionView) (programVaultScope, programHistory, error) {
+	scope, err := self.readableVaultScope()
+	if err != nil {
+		return programVaultScope{}, programHistory{}, err
+	}
+	history, _, err := self.syncProgramHistory(ctx, scope.vaultId, nil, view)
+	if err != nil {
+		return programVaultScope{}, programHistory{}, err
+	}
+	if current, err := self.readableVaultScope(); err != nil || current.vaultId != scope.vaultId ||
+		(view != nil && current.memberId != scope.memberId) {
+		return programVaultScope{}, programHistory{}, ErrProgramVaultUnavailable
+	}
+	return scope, history, nil
 }
 
 // Readers and the import writer precondition select the same winning
@@ -767,6 +890,18 @@ type programDefinitionView struct {
 // precedence over a journal copy captured before the sync. A definition view additionally requires pinned linkage.
 func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pending *programJournal, view *programDefinitionView) (
 	programHistory, bool, error) {
+	return self.programHistoryIn(ctx, vaultId, pending, view, self.record.Reader().viewPinned)
+}
+
+// readProgramHistory of what a sync of its own reads.
+func (self *ProgramStore) syncProgramHistory(ctx context.Context, vaultId Id, pending *programJournal, view *programDefinitionView) (
+	programHistory, bool, error) {
+	return self.programHistoryIn(ctx, vaultId, pending, view, self.record.Reader().syncPinned)
+}
+
+// readProgramHistory over the view that read takes of the vault.
+func (self *ProgramStore) programHistoryIn(ctx context.Context, vaultId Id, pending *programJournal, view *programDefinitionView,
+	read func(ctx context.Context, logId Id, view func(log *recordReadLog, pins *recordPins)) error) (programHistory, bool, error) {
 	history := programHistory{entries: map[Id]*programHistoryEntry{}}
 	// Only a verified prefix can admit a health transition. Keep the
 	// immutable authorization snapshot separate from the reader lock.
@@ -776,7 +911,7 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 	}
 	var unreadable []*RecordReadEntry
 	complete := false
-	err := self.record.Reader().viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
+	err := read(ctx, vaultId, func(log *recordReadLog, pins *recordPins) {
 		mayHaveMissingEntries := true
 		if log != nil {
 			complete = log.complete
@@ -789,15 +924,15 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 			}
 			if log.pinIndex != nil {
 				mayHaveMissingEntries = mayHaveMissingEntries || log.pinIndex.retainedGap
-			} else if log.pins != nil && !mayHaveMissingEntries {
-				for writer, pin := range log.pins.writerHeads {
+			} else if pins != nil && !mayHaveMissingEntries {
+				for writer, pin := range pins.writerHeads {
 					if chain := log.writerChains[writer]; chain == nil || chain.head < pin.Seq {
 						mayHaveMissingEntries = true
 						break
 					}
 				}
 			}
-			if view != nil && (mayHaveMissingEntries || !programDefinitionChainsComplete(log)) {
+			if view != nil && (mayHaveMissingEntries || !programDefinitionChainsComplete(log, pins)) {
 				return
 			}
 			for _, entry := range log.shownWithLock() {
@@ -863,7 +998,16 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 		for _, entry := range unreadable {
 			history.blockUnknownHealth(entry)
 		}
-		history.verifyHealth(log, auth, &self.settings)
+		// a journal entry or an unreadable one is no part of what the log's revision names
+		proof, whole := programHealthProofOf(log, pins, auth, self.settings.TemplateMaxByteCount)
+		whole = whole && len(unreadable) == 0 && (pending == nil || len(pending.entries) == 0)
+		if whole && log.programHealth == proof {
+			return
+		}
+		history.verifyHealth(log, pins, auth, &self.settings)
+		if whole && len(history.unavailable) == 0 {
+			log.programHealth = proof
+		}
 	})
 	return history, complete, err
 }
@@ -969,8 +1113,9 @@ func (self *programHistory) uncheckedPrograms(lineage map[Id]*programHistoryEntr
 }
 
 // Rechecks the links through each writer's pinned head. Seeing all sequence numbers alone cannot prove their links.
-func programDefinitionChainsComplete(log *recordReadLog) bool {
-	if log.pins == nil {
+// pins are the whole pins of log (viewPinned): beside an index, log.pins names this device alone.
+func programDefinitionChainsComplete(log *recordReadLog, pins *recordPins) bool {
+	if pins == nil {
 		return false
 	}
 	for writerId, chain := range log.writerChains {
@@ -978,7 +1123,7 @@ func programDefinitionChainsComplete(log *recordReadLog) bool {
 			return false
 		}
 		head := programVerifiedHead(log, chain, RecordChainHead{})
-		if head.Seq != uint64(len(chain.seqLeafs)) || len(chain.unjudged) == 0 && log.pins.writerHeads[writerId] != head {
+		if head.Seq != uint64(len(chain.seqLeafs)) || len(chain.unjudged) == 0 && pins.writerHeads[writerId] != head {
 			return false
 		}
 	}
@@ -1118,9 +1263,11 @@ func (self *ProgramStore) programHistoryEntry(entry *RecordReadEntry, pending bo
 		writer: recordIdOf(header.GetWriterSidecarId()), seq: header.GetSeq(),
 		pushTimeMillis: entry.PushTimeMillis, pending: pending, source: source,
 	}
-	if !entry.State.KeyGone() {
+	// a redacted entry whose replacement went as well reads as an erased one
+	redacted := entry.State == RecordEntryRedacted && len(entry.Body) != 0
+	if redacted || !entry.State.KeyGone() {
 		version, err := programVersionOf(entry, &self.settings)
-		if err != nil {
+		if err != nil || redacted && !programShown(version) {
 			return nil
 		}
 		candidate.version = version
@@ -1300,8 +1447,9 @@ func programBodyOf(program *Program, replaces *Id, settings *ProgramSettings) (*
 		ProgramId: program.Id.Bytes(), Kind: programKindNumber(program.Kind), Name: program.Name,
 		Description: program.Description, Source: program.Source, Entry: program.Entry, Trusted: program.Trusted,
 		Favorite: program.Favorite, ManifestSha256: hash[:], WorkJson: work, StartingPrompt: program.startingPrompt,
-		DeadlineSeconds:     uint64(program.Deadline / time.Second),
-		ItemDeadlineSeconds: uint64(program.ItemDeadline / time.Second),
+		DeadlineSeconds:        uint64(program.Deadline / time.Second),
+		ItemDeadlineSeconds:    uint64(program.ItemDeadline / time.Second),
+		QuestionTimeoutSeconds: uint64(program.QuestionTimeout / time.Second),
 	}
 	body.ImportJson, err = program.importBytes()
 	if err != nil {
@@ -1344,6 +1492,7 @@ const (
 	programImportField         = 17
 	programStartingPromptField = 18
 	programHealthField         = 21
+	programQuestionField       = 22
 )
 
 // Checks presence, type and cardinality on the stored bytes before protobuf can merge a known field: a repeated
@@ -1352,7 +1501,7 @@ func programStoredWorkPresent(stored []byte, settings *ProgramSettings) (bool, e
 	present, prompt := false, false
 	hasTemplate, hasHealth := false, false
 	hasImport := false
-	hasDeadline := false
+	hasDeadline, hasQuestion := false, false
 	for len(stored) != 0 {
 		number, wireType, size := protowire.ConsumeField(stored)
 		if size < 0 {
@@ -1402,8 +1551,13 @@ func programStoredWorkPresent(stored []byte, settings *ProgramSettings) (bool, e
 			}
 			hasTemplate = true
 		}
-		if number == 19 || number == 20 {
-			if hasDeadline || wireType != protowire.VarintType {
+		if number == 19 || number == 20 || number == programQuestionField {
+			// one window a program, and its questions' wait beside it
+			held := &hasDeadline
+			if number == programQuestionField {
+				held = &hasQuestion
+			}
+			if *held || wireType != protowire.VarintType {
 				return false, ErrProgramInvalid
 			}
 			_, _, tagSize := protowire.ConsumeTag(stored)
@@ -1411,7 +1565,7 @@ func programStoredWorkPresent(stored []byte, settings *ProgramSettings) (bool, e
 			if seconds == 0 || tagSize != protowire.SizeTag(number) || n != protowire.SizeVarint(seconds) {
 				return false, ErrProgramInvalid
 			}
-			hasDeadline = true
+			*held = true
 		}
 		if number == programWorkField {
 			if present || wireType != protowire.BytesType {
@@ -1451,7 +1605,7 @@ func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings) (*Progr
 				return nil, ErrProgramInvalid
 			}
 		} else if slices.ContainsFunc(body.GetAgents(), func(agent *protocol.ProgramAgentBody) bool { return agent.GetPlanModelPicked() }) || body.GetKind() != programKindNumber(ProgramKindPrompt) || len(body.GetReplaces()) != 0 || body.GetFavorite() ||
-			hasWork || body.GetDeadlineSeconds() != 0 || body.GetItemDeadlineSeconds() != 0 {
+			hasWork || body.GetDeadlineSeconds() != 0 || body.GetItemDeadlineSeconds() != 0 || body.GetQuestionTimeoutSeconds() != 0 {
 			return nil, ErrProgramInvalid
 		}
 	case RecordSourceApprover:
@@ -1501,6 +1655,19 @@ func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings) (*Progr
 
 // Decodes a definition, enforcing settings and the stored manifest binding.
 func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Program, error) {
+	program, err := programDefinitionOf(body, settings)
+	if err != nil {
+		return nil, err
+	}
+	hash, err := programManifestSha256WithWork(program, body.GetWorkJson())
+	if err != nil || !bytes.Equal(hash[:], body.GetManifestSha256()) {
+		return nil, ErrProgramInvalid
+	}
+	return program, nil
+}
+
+// Decodes a definition, enforcing settings but not the manifest digest beside it.
+func programDefinitionOf(body *protocol.ProgramBody, settings *ProgramSettings) (*Program, error) {
 	if len(body.GetAgents()) > settings.AgentMaxCount || len(body.GetEdges()) > settings.EdgeMaxCount ||
 		len(body.GetInputs()) > settings.InputMaxCount {
 		return nil, ErrProgramInvalid
@@ -1591,15 +1758,11 @@ func programFromBody(body *protocol.ProgramBody, settings *ProgramSettings) (*Pr
 		}
 		program.DeclaredWork = plan
 	}
-	if err := program.setDeadlineSeconds(body.GetDeadlineSeconds(), body.GetItemDeadlineSeconds()); err != nil {
+	if err := program.setDeadlineSeconds(body.GetDeadlineSeconds(), body.GetItemDeadlineSeconds(), body.GetQuestionTimeoutSeconds()); err != nil {
 		return nil, err
 	}
 	if err := program.validateDefinition(settings); err != nil {
 		return nil, err
-	}
-	hash, err := programManifestSha256WithWork(program, work)
-	if err != nil || !bytes.Equal(hash[:], body.GetManifestSha256()) {
-		return nil, ErrProgramInvalid
 	}
 	return program, nil
 }

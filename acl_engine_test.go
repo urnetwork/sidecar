@@ -90,6 +90,41 @@ func (self *aclEngineWorld) install(t testing.TB, pin *bridge.AuthPin) (*AclStat
 	return state, local
 }
 
+// The policy a new network starts with names no socket: its * is every application and share/ socket, so a member's
+// phone reaches a socket of the member's laptop, and the names a policy has to name outright stay out of it (START-2).
+func TestAclEngineOpensSocketsUnderTheStartingPolicy(t *testing.T) {
+	world := newAclCompileWorld("starting policy")
+	owner := world.member("owner@acme.example", bridge.MemberRole_MEMBER_ROLE_OWNER)
+	engineWorld := &aclEngineWorld{world: world, laptop: world.device("laptop", owner), phone: world.device("phone", owner)}
+	engineWorld.agent = world.agent("agent", owner, "worker")
+	state, local := engineWorld.install(t, aclTestEnginePin(1, "a"))
+	engine := NewAclEngine(engineWorld.laptop, nil, nil, nil)
+	if err := engine.Install(state, local); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		source  Id
+		name    string
+		allowed bool
+	}{
+		{source: engineWorld.phone, name: "laptop/echo", allowed: true},
+		{source: engineWorld.phone, name: "echo", allowed: true},
+		{source: engineWorld.phone, name: "share/" + testSocketShareToken, allowed: true},
+		{source: engineWorld.agent, name: "laptop/echo", allowed: false},
+	} {
+		inbound := &AclInbound{Source: AclSidecarSubject(c.source), SocketName: c.name, NameToken: world.tokenPath(t, c.name)}
+		if decision := engine.AllowInbound(inbound, aclTestNow); decision.Allowed != c.allowed {
+			t.Errorf("socket %s: allowed %t (%s)", c.name, decision.Allowed, decision.Reason)
+		}
+	}
+	for name, allowed := range map[string]bool{"laptop/echo": true, "tls/443/wiki": false} {
+		check := engine.Check(AclSidecarSubject(engineWorld.phone), protocol.AclAction_ACL_ACTION_DIAL, AclResource{Kind: AclResourceSocket, Name: name}, aclTestNow)
+		if check.Allowed != allowed {
+			t.Errorf("Check of %s: %+v", name, check)
+		}
+	}
+}
+
 // Nothing is allowed before an Install.
 func TestAclEngineRefusesWithNothingInstalled(t *testing.T) {
 	engine := NewAclEngine(NewId(), nil, nil, nil)

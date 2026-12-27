@@ -153,15 +153,25 @@ type testMailMtaStsPublisher struct {
 
 	stateLock   sync.Mutex
 	serverNames []string
+	// a name no certificate covers whatever certified says, empty for none
+	uncertified string
 	handlers    []http.Handler
 	closeCount  int
+	newest      *testMailMtaStsPublish
+}
+
+// Has serverName uncertified from now on, "" for none.
+func (self *testMailMtaStsPublisher) setUncertified(serverName string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.uncertified = serverName
 }
 
 func (self *testMailMtaStsPublisher) Certified(serverName string) bool {
 	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	self.serverNames = append(self.serverNames, serverName)
-	self.stateLock.Unlock()
-	return self.certified.Load()
+	return self.certified.Load() && serverName != self.uncertified
 }
 
 func (self *testMailMtaStsPublisher) Serve(ctx context.Context, handler http.Handler) (io.Closer, error) {
@@ -171,11 +181,23 @@ func (self *testMailMtaStsPublisher) Serve(ctx context.Context, handler http.Han
 	if err := self.serveErr.Load(); err != nil {
 		return nil, *err
 	}
-	return testMailMtaStsCloser(func() {
+	self.newest = &testMailMtaStsPublish{testMailMtaStsCloser: func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.closeCount += 1
-	}), nil
+	}}
+	return self.newest, nil
+}
+
+// A publish that a test ends as the sockets service does.
+type testMailMtaStsPublish struct {
+	testMailMtaStsCloser
+	over atomic.Bool
+}
+
+// See systemPublishOver.
+func (self *testMailMtaStsPublish) isClosed() bool {
+	return self.over.Load()
 }
 
 // Publishes served and closes, so far.
@@ -274,6 +296,49 @@ func TestMailComponentServesMtaStsOnlyOnceCertified(t *testing.T) {
 	}
 }
 
+// An alias claimed while the policy is served is served too, by a publish begun again once the device holds a certificate
+// for the alias's host, and by no other: the running one answers the names it began with.
+func TestMailComponentServesMtaStsForANewAlias(t *testing.T) {
+	world := newTestMailMtaStsWorld(t)
+	alias := ""
+	binding := *world.binding
+	binding.Network = func() NetworkLabelRow {
+		return NetworkLabelRow{Root: "root.example", Label: "acme", Alias: alias}
+	}
+	world.binding = &binding
+	world.publisher.uncertified = "mta-sts.ravenwood.root.example"
+	world.publisher.certified.Store(true)
+	world.world.enable()
+	world.world.client.passReceive(world.run, world.binding)
+	// the listen holds once the receiver posts its key, which it does only while it holds the registration
+	world.receivers.publisher.awaitCount(1)
+	world.world.client.passMtaSts(world.run, world.binding)
+	alias = "ravenwood"
+	world.pass()
+	if serveCount, closeCount := world.publisher.counts(); serveCount != 1 || closeCount != 0 || !world.world.client.mtaStsServing(world.run) {
+		t.Fatalf("with no certificate for the alias: %d served, %d closed", serveCount, closeCount)
+	}
+	world.publisher.setUncertified("")
+	world.pass()
+	world.pass()
+	if serveCount, closeCount := world.publisher.counts(); serveCount != 2 || closeCount != 1 || !world.world.client.mtaStsServing(world.run) {
+		t.Fatalf("with a certificate for the alias: %d served, %d closed", serveCount, closeCount)
+	}
+	world.publisher.stateLock.Lock()
+	handler := world.publisher.handlers[1]
+	world.publisher.stateLock.Unlock()
+	recorder := testMtaStsGet(handler, http.MethodGet, "mta-sts.ravenwood.root.example", "/.well-known/mta-sts.txt")
+	if recorder.Code != http.StatusOK || recorder.Body.String() != MtaStsPolicy("mx.ravenwood.root.example", nil) {
+		t.Errorf("the alias's policy answered %d %q", recorder.Code, recorder.Body.String())
+	}
+	// an alias let go is answered no more by the handler, and the publish stands
+	alias = ""
+	world.pass()
+	if serveCount, closeCount := world.publisher.counts(); serveCount != 2 || closeCount != 1 {
+		t.Errorf("with the alias gone: %d served, %d closed", serveCount, closeCount)
+	}
+}
+
 // A revoked listen grant ends serving: the receiver stops and its publish closes with it. Mail turning off does too.
 func TestMailComponentEndsMtaStsWithTheListenGrant(t *testing.T) {
 	world := newTestMailMtaStsWorld(t)
@@ -294,6 +359,31 @@ func TestMailComponentEndsMtaStsWithTheListenGrant(t *testing.T) {
 	world.pass()
 	if serveCount, _ := world.publisher.counts(); serveCount != 1 {
 		t.Errorf("served again with no grant: %d", serveCount)
+	}
+}
+
+// A publish whose registration the sockets service ended, the receiver's own standing, is served again at the next pass:
+// senders read no policy of the network's until the daemon started anew.
+func TestMailComponentServesMtaStsAgainOnceTheServiceEndedIt(t *testing.T) {
+	world := newTestMailMtaStsWorld(t)
+	world.publisher.certified.Store(true)
+	world.world.enable()
+	world.world.client.passReceive(world.run, world.binding)
+	// the listen holds once the receiver posts its key, which it does only while it holds the registration
+	world.receivers.publisher.awaitCount(1)
+	world.world.client.passMtaSts(world.run, world.binding)
+	if serveCount, _ := world.publisher.counts(); serveCount != 1 {
+		t.Fatalf("%d served", serveCount)
+	}
+	func() {
+		world.publisher.stateLock.Lock()
+		defer world.publisher.stateLock.Unlock()
+		world.publisher.newest.over.Store(true)
+	}()
+	world.pass()
+	world.pass()
+	if serveCount, closeCount := world.publisher.counts(); serveCount != 2 || closeCount != 1 || !world.world.client.mtaStsServing(world.run) {
+		t.Errorf("after the service ended the publish: %d served, %d closed", serveCount, closeCount)
 	}
 }
 

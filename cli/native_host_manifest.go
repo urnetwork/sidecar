@@ -34,6 +34,9 @@ const nativeHostName = nativehost.HostName
 // The instance whose daemon the extension reaches.
 const nativeHostInstance = "default"
 
+// Chromium's family in the order of the directories its manifests go to.
+var nativeHostChromeBrowsers = []string{"Chrome", "Chromium", "Edge", "Brave"}
+
 // URnetwork's extension ids, the only callers a manifest names.
 type nativeHostIds = nativehost.Ids
 
@@ -51,7 +54,9 @@ func parseNativeHostIds(data []byte) (*nativeHostIds, error) {
 
 // One file a plan writes.
 type nativeHostFile struct {
-	path    string
+	path string
+	// The browser a manifest is for; empty for the launcher.
+	browser string
 	content []byte
 	mode    os.FileMode
 }
@@ -105,7 +110,8 @@ func nativeHostPlanWith(env *unitEnv, stateDirectory string, executable string, 
 		plan.files = append(plan.files, nativeHostFile{
 			path:    launcher,
 			content: []byte(fmt.Sprintf("#!/bin/sh\nexec \"%s\" %s \"$@\"\n", executable, hostArguments)),
-			mode:    0o755,
+			// it lies in <state>, which is the person's alone and which their browser runs it from
+			mode: 0o700,
 		})
 	}
 
@@ -157,7 +163,7 @@ func nativeHostPlanWith(env *unitEnv, stateDirectory string, executable string, 
 		}
 		if env.goos == "windows" {
 			path := join(directory, nativeHostName+".chromium.json")
-			plan.files = append(plan.files, nativeHostFile{path: path, content: content, mode: 0o644})
+			plan.files = append(plan.files, nativeHostFile{path: path, browser: "Chrome, Chromium, Edge and Brave", content: content, mode: 0o644})
 			for _, key := range []string{
 				`HKCU\Software\Google\Chrome\NativeMessagingHosts\`,
 				`HKCU\Software\Chromium\NativeMessagingHosts\`,
@@ -168,8 +174,8 @@ func nativeHostPlanWith(env *unitEnv, stateDirectory string, executable string, 
 				plan.uninstall = append(plan.uninstall, []string{"reg", "delete", key + nativeHostName, "/f"})
 			}
 		} else {
-			for _, chromeDirectory := range chromeDirectories {
-				plan.files = append(plan.files, nativeHostFile{path: filepath.Join(chromeDirectory, nativeHostName+".json"), content: content, mode: 0o644})
+			for i, chromeDirectory := range chromeDirectories {
+				plan.files = append(plan.files, nativeHostFile{path: filepath.Join(chromeDirectory, nativeHostName+".json"), browser: nativeHostChromeBrowsers[i], content: content, mode: 0o644})
 			}
 		}
 	}
@@ -180,13 +186,13 @@ func nativeHostPlanWith(env *unitEnv, stateDirectory string, executable string, 
 		}
 		if env.goos == "windows" {
 			path := join(directory, nativeHostName+".firefox.json")
-			plan.files = append(plan.files, nativeHostFile{path: path, content: content, mode: 0o644})
+			plan.files = append(plan.files, nativeHostFile{path: path, browser: "Firefox", content: content, mode: 0o644})
 			key := `HKCU\Software\Mozilla\NativeMessagingHosts\` + nativeHostName
 			plan.install = append(plan.install, []string{"reg", "add", key, "/ve", "/t", "REG_SZ", "/d", path, "/f"})
 			plan.uninstall = append(plan.uninstall, []string{"reg", "delete", key, "/f"})
 		} else {
 			for _, firefoxDirectory := range firefoxDirectories {
-				plan.files = append(plan.files, nativeHostFile{path: filepath.Join(firefoxDirectory, nativeHostName+".json"), content: content, mode: 0o644})
+				plan.files = append(plan.files, nativeHostFile{path: filepath.Join(firefoxDirectory, nativeHostName+".json"), browser: "Firefox", content: content, mode: 0o644})
 			}
 		}
 	}
@@ -204,7 +210,11 @@ func installNativeHostPlan(ctx context.Context, runner unitRunner, plan *nativeH
 		if err == nil && bytes.Equal(existing, file.content) {
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(file.path), 0o755); err != nil {
+		folderMode := os.FileMode(0o755)
+		if file.browser == "" {
+			folderMode = 0o700
+		}
+		if err := os.MkdirAll(filepath.Dir(file.path), folderMode); err != nil {
 			return err
 		}
 		if err := os.WriteFile(file.path, file.content, file.mode); err != nil {

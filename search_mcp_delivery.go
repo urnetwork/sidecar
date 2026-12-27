@@ -2,8 +2,9 @@
 
 // A search or search_agents answer includes an opaque 16-byte doc_key a hit. Its public hex encoding can look like a
 // high-entropy assignment to a field called "key". QD-2160 recognizes only those bytes of a verified local search,
-// before matches merge. A hit has one of two proofs: this device's own signed index of its ref holds the document, or,
-// for a record entry or a run card, this device's own ref key makes the id from the document's ref and name.
+// before matches merge. A hit has one of three proofs: this device's own signed index of its ref holds the document; or,
+// for a record entry or a run card, this device's own ref key makes the id from the document's ref and name; or, for a
+// hit of this device's own scan of a ref with no index, that key makes the ref's id and the document's again.
 package sidecar
 
 import (
@@ -11,7 +12,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"slices"
 	"strings"
 )
 
@@ -41,6 +41,8 @@ type searchMcpDocument struct {
 	pin   SearchSyncPin
 	// The id is proven by the ref key, and pin is unset.
 	computed bool
+	// The scan that found it on a ref with no index; nil for an index's hit.
+	scan *searchEngineScan
 }
 
 // The documents whose id this device may compute itself, each by its kind and the names of that kind: a record entry at
@@ -180,10 +182,39 @@ func searchMcpHeldIndex(engine *SearchEngine, ref *searchOpenedRef, companion bo
 	return args != nil && args.companion == companion && args.repoId == ref.repoId && args.refId == ref.scoped.ref.indexId()
 }
 
-// Only the member's actual local search engine can attach proof. A replacement, a scan of an unindexed ref that is no
-// record stream, a withheld result or an indexer's answer keeps the ordinary whole-response check. arrays are the answer's hits as it
-// encodes them, and views the engine's own hits they were made from, in the same order: one hit no proof covers leaves
-// the whole answer to that check.
+// Makes a scanned hit's document key again from key, the repo's ref key as this device holds it: the ref's verified name
+// has to give the ref's id, and that ref with the path the hit shows the key itself. A scan shows a document's first
+// chunk alone, and a path cut to its row's cap gives another key, so a hit of either kind keeps the ordinary check.
+func (self *searchMcpDocument) derives(key *EvsRefKey) bool {
+	if self.scan == nil || self.scan.scope == nil || self.scan.scope.repo == nil || self.scan.scope.ref == nil || key.checkHeld() != nil {
+		return false
+	}
+	scoped := self.scan.scope
+	if key.RepoId() != self.ref.RepoId || scoped.repo.RepoId != self.ref.RepoId || scoped.ref.RefId != self.ref.RefId {
+		return false
+	}
+	refId, err := EvsRefId(key, []byte(scoped.ref.Name))
+	if err != nil || refId != self.ref.RefId {
+		return false
+	}
+	docKey, err := indexDocKey(key.key, refId, []byte(self.ref.Path), 0)
+	return err == nil && docKey == self.ref.DocKey
+}
+
+// Whether a scanned hit's key can be made again now, from the key this device holds now, while the view the scan read is
+// still the ref's and no erasure covers the version.
+func (self *memberSearchSource) searchMcpScanCurrent(cache *SearchCache, document *searchMcpDocument) bool {
+	key, err := self.refKey(document.ref.RepoId)
+	if err != nil || key == nil || !document.derives(key) || document.scan.view == nil || document.scan.view.valid == nil || !document.scan.view.valid() {
+		return false
+	}
+	erased, err := cache.erasedMask(document.ref.RepoId, document.scan.scope.ref.indexId(), document.ref.DocKey)
+	return err == nil && !erased.Erase && erased.Through < document.ref.Version
+}
+
+// Only the member's actual local search engine can attach proof. A replacement, a withheld result or an indexer's answer
+// keeps the ordinary whole-response check. arrays are the answer's hits as it encodes them, and views the engine's own
+// hits they were made from, in the same order: one hit no proof covers leaves the whole answer to that check.
 func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStream, result any, arrays []searchMcpHits, coverage []*SearchToolCoverage, views []SearchHit) *searchMcpDelivery {
 	hits := []*SearchToolHit{}
 	for _, array := range arrays {
@@ -211,6 +242,14 @@ func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStr
 		}
 		pins[key] = ref.snap.Pin()
 	}
+	scans := map[[2]Id]*searchEngineScan{}
+	for _, scan := range stream.scans {
+		key := [2]Id{scan.scope.repo.RepoId, scan.scope.ref.RefId}
+		if _, indexed := pins[key]; indexed || scans[key] != nil {
+			return nil
+		}
+		scans[key] = scan
+	}
 	recordRefs := searchMcpRecordRefs(self.engine, stream)
 	refKey := source.heldRefKeys()
 	documents := make([]searchMcpDocument, 0, len(views))
@@ -219,13 +258,18 @@ func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStr
 		hit := hits[index]
 		ref := SearchHitRef{RepoId: view.Repo, RefId: view.Ref, RefName: view.refName, Path: view.Path, Version: view.Version,
 			DocKey: view.DocKey, DocKind: view.DocKind}
-		pin := pins[[2]Id{view.Repo, view.Ref}]
-		computed := recordRefs[[2]Id{view.Repo, view.Ref}] && searchMcpComputes(refKey(view.Repo), &ref)
-		if !searchMcpConfirmed(view, hit, coverage, pin, computed) || hit.Network != self.networkId.String() ||
-			hit.HitId != self.engine.cursors.hitId(sessionId, view) {
+		key := [2]Id{view.Repo, view.Ref}
+		pin, scan := pins[key], scans[key]
+		computed := recordRefs[key] && searchMcpComputes(refKey(view.Repo), &ref)
+		confirmed := (computed || scan == nil) && searchMcpConfirmed(view, hit, coverage, pin, computed)
+		if !confirmed && (scan == nil || scan.scope.ref.Companion || !searchMcpScanned(view, hit, coverage, scan)) {
+			// a record stream's hit is proven by the kinds one name has one document of, or not at all
 			return nil
 		}
-		documents = append(documents, searchMcpDocument{hitId: hit.HitId, pin: pin, ref: ref, computed: computed})
+		if hit.Network != self.networkId.String() || hit.HitId != self.engine.cursors.hitId(sessionId, view) {
+			return nil
+		}
+		documents = append(documents, searchMcpDocument{hitId: hit.HitId, pin: pin, scan: scan, ref: ref, computed: computed})
 	}
 	current := func() bool {
 		state := source.state()
@@ -246,33 +290,89 @@ func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStr
 			return false
 		}
 		refKey := source.heldRefKeys()
+		indexed := []searchMcpDocument{}
 		for _, document := range documents {
 			ref, err := self.OpenHit(sessionId, document.hitId)
 			if err != nil || ref == nil || *ref != document.ref || !self.allowRepo(ref.RepoId) || !admit(ref.RepoId, ref.Path) ||
 				document.computed && !searchMcpComputes(refKey(ref.RepoId), ref) {
 				return false
 			}
+			if document.scan != nil && !source.searchMcpScanCurrent(self.engine.args.Cache, &document) {
+				return false
+			}
+			if document.scan == nil && !document.computed {
+				indexed = append(indexed, document)
+			}
 		}
-		indexed := slices.DeleteFunc(slices.Clone(documents), func(document searchMcpDocument) bool { return document.computed })
 		return (len(indexed) == 0 || searchMcpCurrent(source.syncer, indexed)) && !stream.scopeEnded()
 	}
 	return searchMcpBind(result, arrays, running, self.networkId, sessionId, current)
 }
 
-// The source comes from the verified search view. No field in the result is evidence on its own. A hit whose id this
-// device computed needs no coverage by an index, and may come from a scan, which names no partition.
-func searchMcpConfirmed(view *SearchHit, hit *SearchToolHit, coverage []*SearchToolCoverage, pin SearchSyncPin, computed bool) bool {
-	indexed := view.PartitionName != "" && hit != nil && hit.Source == "index"
-	scanned := view.PartitionName == "" && hit != nil && hit.Source == "content"
-	if hit == nil || view.Repo == (Id{}) || view.Ref == (Id{}) || view.Version == 0 || view.DocKey == ([16]byte{}) ||
-		view.Withheld || !view.Trust.shown() || view.Tainted || view.Outside || view.By != "" || !indexed && !(computed && scanned) ||
-		view.State != SearchVerified && view.State != SearchConfirmed || hit.Stub || hit.Match != "confirmed" ||
-		hit.Indexer != "" || hit.RepoId != view.Repo.String() || hit.Ref != view.Ref.String() ||
-		hit.Version != view.Version || hit.Doc.Key != hex.EncodeToString(view.DocKey[:]) {
+// Takes a document id out of an answer that no proof vouches for, one hit of outside mail being enough for that, where the
+// whole-response check reads the id as a secret: it refused the whole answer for it. A hit opens by its hit id or its open
+// action, never by this one. An answer the check passes stays as it is, and all that is left is screened as before.
+// The Harness's search, which takes no proof, passes every answer through here.
+func searchMcpUnproven(secret func([]byte) bool, hits []*SearchToolHit, groups []*SearchToolGroup) error {
+	if secret == nil {
+		return nil
+	}
+	for _, hit := range hits {
+		doc, err := json.Marshal(hit.Doc)
+		if err != nil {
+			return err
+		}
+		if secret(doc) {
+			hit.Doc.Key = ""
+		}
+	}
+	for _, group := range groups {
+		if err := searchMcpUnproven(secret, group.Top, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Whether hit shows view, a document this device confirmed itself and may show whole. No field in the result is evidence
+// on its own.
+func searchMcpShown(view *SearchHit, hit *SearchToolHit) bool {
+	return hit != nil && view.Repo != (Id{}) && view.Ref != (Id{}) && view.Version != 0 && view.DocKey != ([16]byte{}) &&
+		!view.Withheld && view.Trust.shown() && !view.Tainted && !view.Outside && view.By == "" &&
+		(view.State == SearchVerified || view.State == SearchConfirmed) && !hit.Stub && hit.Match == "confirmed" &&
+		hit.Indexer == "" && hit.RepoId == view.Repo.String() && hit.Ref == view.Ref.String() &&
+		hit.Version == view.Version && hit.Doc.Key == hex.EncodeToString(view.DocKey[:])
+}
+
+// A hit this device's scan found on a ref with no index, which the coverage names once and by the scan's own reason.
+func searchMcpScanned(view *SearchHit, hit *SearchToolHit, coverage []*SearchToolCoverage, scan *searchEngineScan) bool {
+	if scan == nil || !searchMcpShown(view, hit) || view.PartitionName != "" || hit.Source != "content" {
 		return false
 	}
+	covered := false
+	for _, row := range coverage {
+		if row != nil && row.RepoId == hit.RepoId && row.RefId == hit.Ref {
+			if covered || row.State != scan.reason {
+				return false
+			}
+			covered = true
+		}
+	}
+	return covered
+}
+
+// The source comes from the verified search view of the signed index. A hit whose id this device computed needs no
+// coverage by an index, and may come from a scan, which names no partition.
+func searchMcpConfirmed(view *SearchHit, hit *SearchToolHit, coverage []*SearchToolCoverage, pin SearchSyncPin, computed bool) bool {
+	if !searchMcpShown(view, hit) {
+		return false
+	}
+	indexed := view.PartitionName != "" && hit.Source == "index"
 	if computed {
-		return true
+		return indexed || view.PartitionName == "" && hit.Source == "content"
+	}
+	if !indexed {
+		return false
 	}
 	document := searchMcpDocument{ref: SearchHitRef{Version: view.Version}, pin: pin}
 	covered := false
@@ -405,6 +505,6 @@ func (self *searchMcpDelivery) verified(result any, running *Sidecar, networkId 
 			return false
 		}
 	}
-	matches, _ := redactMatchesIn(data, false, self.keyRanges)
+	matches, _ := redactMatchesIn(data, false, true, self.keyRanges)
 	return len(matches) == 0 && self.current()
 }

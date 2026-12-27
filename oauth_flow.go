@@ -112,6 +112,9 @@ var (
 	ErrConnectDeclined = errors.New("connect: the person declined")
 	// The person began another sign-in on this device before this one's page came back.
 	ErrConnectReplaced = errors.New("connect: another sign-in was begun on this device")
+	// This platform's client has no page to open: the caller signs in through AuthorizationClient instead, ConnectAndroid
+	// for a new connection and UseHere for one that stands.
+	ErrConnectAuthorizationClient = fmt.Errorf("%w: this platform's client signs in through AuthorizationClient", ErrConnectRefused)
 )
 
 // A sign-in's request, made in memory and kept only while its flow lives (§25.5's request row): the PKCE verifier and
@@ -547,12 +550,12 @@ func (self *Connector) Begin(ctx context.Context, args *ConnectArgs) (*ConnectFl
 	if flow.client == nil {
 		return nil, fmt.Errorf("%w: the definition has no client for this device's platform", ErrConnectionService)
 	}
-	if flow.client.Redirect.Kind == ServiceRedirectAndroidAuthorization {
-		return nil, fmt.Errorf("%w: this platform's client signs in through AuthorizationClient (ConnectAndroid)", ErrConnectRefused)
-	}
 	// the disclosure, the last check before anything leaves the device
 	if err := self.disclosures.BeforeConnect(ctx, flow.definition); err != nil {
 		return nil, err
+	}
+	if flow.client.Redirect.Kind == ServiceRedirectAndroidAuthorization {
+		return nil, ErrConnectAuthorizationClient
 	}
 	ok := false
 	defer func() {
@@ -656,6 +659,9 @@ func (self *ConnectFlow) beginNew(ctx context.Context, args *ConnectArgs, member
 	}
 	self.genericOff = args.GenericOff
 	// judged now, before the browser opens, and again by the save
+	if err := self.store.awaitKept(ctx); err != nil {
+		return false, err
+	}
 	entries, err := self.store.list(ctx, memberId)
 	if err != nil {
 		return false, err
@@ -703,6 +709,11 @@ func (self *ConnectFlow) beginExisting(ctx context.Context, args *ConnectArgs, m
 		}
 		features = connectUnique(append(features, args.Features...))
 	case ConnectPurposeUseHere:
+		if connection.State == ConnectionStateRejected {
+			// the token this device's platform holds is ended, so the person's act here connects it again (§25.7)
+			self.purpose = ConnectPurposeReconnect
+			break
+		}
 		if connection.TokenFor(self.me.Platform) != nil {
 			return serviceRefusal(ServiceCodeRefused, nil, "the connection is usable on this device already")
 		}
@@ -873,18 +884,41 @@ func (self *ConnectFlow) Wait(ctx context.Context) (*ConnectResult, error) {
 		self.Close()
 		return nil, ErrConnectFlowExpired
 	}
-	select {
-	case redirect := <-self.loopback.Taken():
-		return self.Complete(ctx, redirect.String())
-	case <-self.ended:
-		return nil, ErrConnectFlowSpent
-	case <-self.connector.clock.After(remaining):
-		self.Close()
-		return nil, ErrConnectFlowExpired
-	case <-ctx.Done():
-		self.Close()
-		return nil, ctx.Err()
+	redirect, err := self.awaitRedirect(ctx, self.connector.clock, nil)
+	if err != nil {
+		if err != ErrConnectFlowSpent {
+			self.Close()
+		}
+		return nil, err
 	}
+	return self.Complete(ctx, redirect.String())
+}
+
+// Whoever waited for the sign-in left before it came back.
+var errConnectFlowLeft = errors.New("the caller left the sign-in")
+
+// The loopback's one redirect, as long as the flow's state and verifier hold (K-73): ErrConnectFlowExpired once they have
+// lapsed, ErrConnectFlowSpent once the flow ended, errConnectFlowLeft once left closes (nil never does), else
+// ctx's error.
+func (self *ConnectFlow) awaitRedirect(ctx context.Context, clock Clock, left <-chan struct{}) (*url.URL, error) {
+	wait := &HarnessWait{Row: "K-73", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall,
+		On: "your sign-in in the browser", Deadline: self.request.expiresAt}
+	redirect, err := waitForWork(ctx, clock, wait, func(ctx context.Context) (*url.URL, error) {
+		select {
+		case redirect := <-self.loopback.Taken():
+			return redirect, nil
+		case <-self.ended:
+			return nil, ErrConnectFlowSpent
+		case <-left:
+			return nil, errConnectFlowLeft
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	if err != nil && errors.Is(err, ErrHarnessWaitDeadline) {
+		return nil, ErrConnectFlowExpired
+	}
+	return redirect, err
 }
 
 // Completes the sign-in with the redirect the provider sent the browser to (see the file header's checks onward): the
@@ -1321,6 +1355,10 @@ func newSidecarConnect(sidecar *Sidecar) (*connectComponent, error) {
 	if err != nil {
 		return nil, err
 	}
+	// for the connector's lifetime, the Sidecar's
+	connector.AddConnectionListener(func(event *ConnectionEvent) {
+		sidecar.emitEvent(SidecarEvent{Kind: SidecarEventConnection})
+	})
 	client, err := newConnectionClient(&connectionClientArgs{
 		Connector: connector,
 		Notes: func() (SidecarStore, error) {

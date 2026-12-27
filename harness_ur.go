@@ -115,10 +115,26 @@ type harnessUrInvocation struct {
 	model string
 }
 
+// Whether the agent's own calls may name ur: a weak agent's, and those of a run an earlier release moved to a strong
+// harness, which keeps the tools it had (QD-1785). No strong set declares ur itself (HarnessToolSpec.WeakOnly).
+func (self *harnessAgent) servesUr() bool {
+	if self.weakHarness() {
+		return true
+	}
+	self.stateLock.Lock()
+	toolSet := self.toolSet
+	self.stateLock.Unlock()
+	if toolSet == nil {
+		return false
+	}
+	_, spec, declared := toolSet.tool(harnessToolUr)
+	return declared && spec.BuiltIn
+}
+
 // Parse and authorize the route before any tier, tool update or approval is requested. The typed handler
 // retains every access check it already enforces. Refusal text does not echo a secret or arbitrary argv.
 func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpec, args []byte) (*harnessUrInvocation, error) {
-	if spec == nil || !spec.BuiltIn || !self.weakHarness() {
+	if spec == nil || !spec.BuiltIn || !self.servesUr() {
 		return nil, ErrHarnessToolOutsideProfile
 	}
 	var input struct {
@@ -200,6 +216,22 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 		}
 	}
 	return nil, errors.New("No such command in this run. Try ur help.")
+}
+
+// The keys a call touches, a ur call's by the command it runs. A command that only reads names what it reads, so ur
+// agents wait holds nothing its child needs in a workspace they share. So does one that writes toward its own agent's
+// calls alone, as ur agents launch. Any other command writes every key, as a tool that names none, which keeps an
+// outward command behind the reads whose taint its gate checks.
+func (self *harnessAgent) commandKeys(ctx context.Context, tool HarnessTool, spec *HarnessToolSpec, args []byte) []HarnessToolKey {
+	if tool.Name() == harnessToolUr {
+		if command, err := self.urInvocation(ctx, spec, args); err == nil && command.tool.Name() != harnessToolUr && !harnessToolTurnWide(command.tool) {
+			keys := self.callKeys(command.tool, command.args)
+			if !slices.ContainsFunc(keys, func(key HarnessToolKey) bool { return key.Writes && !key.ownCalls }) {
+				return keys
+			}
+		}
+	}
+	return self.callKeys(tool, args)
 }
 
 // Limit models show to a single allowed name without looking up hidden models in another catalog.

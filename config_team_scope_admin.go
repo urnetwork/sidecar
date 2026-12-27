@@ -15,6 +15,8 @@
 //	         included, and reassignment waits for a consented-member transition rule (DESIGN-DEFER.md)
 //	owner    a member the verified state holds, or a tag the head's tags table holds, by its name; one label an owner,
 //	         since a device two scopes take is ambiguous to every reader of its scope (ConfigState.TeamScopeForDevice)
+//	fold     the head folds through the tip, since compile holds a first binding to the members at its fold and the owner
+//	         may have joined since the last one
 //	head     the head's ServiceSettings with the binding added in label order, signed as a new SIGNED_SERVICE_SETTINGS
 //	         and saved through the general config writer, which re-reads the head on a race, or where none runs, as in
 //	         the stock ur daemon, through its writer for confirmed saves, whose EXACT_HEAD push refuses the save if the
@@ -198,7 +200,19 @@ func (self *Sidecar) SaveTeamScope(ctx context.Context, binding *TeamScopeBindin
 	if writer == nil {
 		return AclScope{}, errors.New("no config writer runs for this network on this device")
 	}
-	return configSaveTeamScope(ctx, writer, writer.args.Sign, state, binding, self.clock.Now())
+	return configSaveTeamScope(ctx, &configTeamScopeHeads{writer: writer}, writer.args.Sign, state, binding, self.clock.Now())
+}
+
+// The writer a binding saves through, folded through the tip.
+type configTeamScopeHeads struct {
+	writer *ConfigWriter
+}
+
+var _ configServiceSettingsHeads = (*configTeamScopeHeads)(nil)
+
+// Saves edit's head through the writer, folded through the tip.
+func (self *configTeamScopeHeads) SaveHead(ctx context.Context, edit func(head *ConfigHead) (*ConfigHead, error)) (*bridge.AuthPin, error) {
+	return self.writer.SaveHeadFolded(ctx, edit)
 }
 
 // The Team scopes the newest verified base holds, in label order: what every reader of a scope takes, and nothing a

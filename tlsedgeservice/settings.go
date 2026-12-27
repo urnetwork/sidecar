@@ -71,6 +71,9 @@ type TlsEdgeSettings struct {
 	// Negative entries held at most, past which the oldest goes, so a name scan costs bounded memory.
 	// Default 65,536, about 20 MiB at the longest names.
 	NegativeCacheMaxCount int
+	// How long after a listener answered on a name its no_listener is asked of Find again on each connection and not
+	// cached, once to twice this: an app that restarts serves its visitors as soon as it is back. Default 5 min.
+	NegativeAnsweredTimeout time.Duration
 	// How often the label map's changes are read (plan-TLS-edge-data-source: 5 s, so a withdrawn name
 	// stops mapping within 10 s). A failed read waits this long before the next.
 	NameReloadInterval time.Duration
@@ -174,6 +177,7 @@ func DefaultTlsEdgeSettings() *TlsEdgeSettings {
 		DrainTimeout:              600 * time.Second,
 		NegativeCacheTtl:          30 * time.Second,
 		NegativeCacheMaxCount:     64 * 1024,
+		NegativeAnsweredTimeout:   5 * time.Minute,
 		NameReloadInterval:        5 * time.Second,
 		KillReloadInterval:        60 * time.Second,
 		KillRetryDelay:            1 * time.Second,
@@ -328,6 +332,7 @@ func (self *TlsEdgeSettings) Validate() error {
 		"drain_s":                   int64(self.DrainTimeout),
 		"NegativeCacheTtl":          int64(self.NegativeCacheTtl),
 		"NegativeCacheMaxCount":     int64(self.NegativeCacheMaxCount),
+		"NegativeAnsweredTimeout":   int64(self.NegativeAnsweredTimeout),
 		"NameReloadInterval":        int64(self.NameReloadInterval),
 		"KillReloadInterval":        int64(self.KillReloadInterval),
 		"KillRetryDelay":            int64(self.KillRetryDelay),

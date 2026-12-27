@@ -1,4 +1,4 @@
-// §16.7's redactor (record_redact.go): recall 1.0 on testdata/redact's synthetic corpus with false positives capped,
+// §16.7's redactor (record_redact.go): recall 1.0 on scrubcorpus's synthetic corpus with false positives capped,
 // an auth key's bundle covered whole, markers stable under one key and only under it, idempotence, PII by the harness
 // config, and time linear in a 1 MiB adversarial line, counted by the work the rules do.
 
@@ -7,84 +7,52 @@ package sidecar
 import (
 	"bytes"
 	"crypto/rand"
-	_ "embed"
-	"encoding/json"
 	"fmt"
-	mathrand "math/rand/v2"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 )
 
-// testdata/redact/corpus.json, compiled in, so the js leg reads it too.
-//
-//go:embed testdata/redact/corpus.json
-var redactTestCorpusJson []byte
-
-// The corpus: synthetic positives as templates and benign negatives.
-type redactTestCorpus struct {
-	Comment          string `json:"comment"`
-	FalsePositiveCap int    `json:"false_positive_cap"`
-	Positives        []struct {
-		Rule string `json:"rule"`
-		Text string `json:"text"`
-	} `json:"positives"`
-	Negatives []string `json:"negatives"`
+// What these tests use of sidecartest/scrubcorpus. The external test package installs it, since the root and its
+// internal tests import no sidecartest (§4.4).
+type RedactCorpusForTest struct {
+	// The matches in the benign texts a rule may have before its allowlist has to grow.
+	FalsePositiveCap int
+	Positives        []RedactSpecimenForTest
+	Negatives        []string
+	// Fills every placeholder of text from seed, and answers where the secret between « and » then stands.
+	Expand func(text string, seed uint64) (expanded string, start int, end int, err error)
+	// An ASCII text as written and in each encoding the redactor decodes.
+	Forms func(text string) map[string][]byte
 }
 
+// One text that holds a secret of Rule's kind between « and ».
+type RedactSpecimenForTest struct {
+	Rule string
+	Text string
+}
+
+// Reads the corpus (record_redact_corpus_test.go).
+var LoadRedactCorpusForTest func() (*RedactCorpusForTest, error)
+
 // The corpus, which must decode.
-func loadRedactTestCorpus(t *testing.T) *redactTestCorpus {
+func loadRedactTestCorpus(t *testing.T) *RedactCorpusForTest {
 	t.Helper()
-	corpus := &redactTestCorpus{}
-	if err := json.Unmarshal(redactTestCorpusJson, corpus); err != nil {
+	corpus, err := LoadRedactCorpusForTest()
+	if err != nil {
 		t.Fatal(err)
 	}
 	return corpus
 }
 
-// The corpus's character classes.
-var redactTestClasses = map[string]string{
-	"alnum":    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
-	"lower":    "abcdefghijklmnopqrstuvwxyz0123456789",
-	"upper":    "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
-	"letters":  "abcdefghijklmnopqrstuvwxyz",
-	"hex":      "0123456789abcdef",
-	"b32":      "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
-	"b32lower": "abcdefghijklmnopqrstuvwxyz234567",
-	"b64":      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",
-	"b64url":   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_",
-	"digits":   "0123456789",
-	"age":      "QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L",
-}
-
-var redactTestPlaceholder = regexp.MustCompile(`\{([a-z0-9]+):([0-9]+)\}`)
-
 // A corpus text expanded from its seed: every placeholder filled, and the secret's span between « and ».
 func expandRedactTestText(t *testing.T, text string, seed uint64) (string, int, int) {
 	t.Helper()
-	random := mathrand.New(mathrand.NewPCG(seed, 0x5eed))
-	expanded := redactTestPlaceholder.ReplaceAllStringFunc(text, func(placeholder string) string {
-		groups := redactTestPlaceholder.FindStringSubmatch(placeholder)
-		class, ok := redactTestClasses[groups[1]]
-		if !ok {
-			t.Fatalf("class %s", groups[1])
-		}
-		count, _ := strconv.Atoi(groups[2])
-		out := make([]byte, count)
-		for i := range out {
-			out[i] = class[random.IntN(len(class))]
-		}
-		return string(out)
-	})
-	start := strings.Index(expanded, "«")
-	if start < 0 {
-		return expanded, -1, -1
+	expanded, start, end, err := loadRedactTestCorpus(t).Expand(text, seed)
+	if err != nil {
+		t.Fatal(err)
 	}
-	expanded = strings.Replace(expanded, "«", "", 1)
-	end := strings.Index(expanded, "»")
-	expanded = strings.Replace(expanded, "»", "", 1)
 	return expanded, start, end
 }
 
@@ -149,7 +117,7 @@ func TestRedactorRecall(t *testing.T) {
 	for _, positive := range corpus.Positives {
 		covered[positive.Rule] = true
 	}
-	for _, id := range []string{"private-key", "jwt", "ur-authkey", "urn-api-key", "ur-oauth-secret", "high-entropy",
+	for _, id := range []string{"private-key", "jwt", "ur-authkey", "ur-invite", "urn-api-key", "ur-oauth-secret", "high-entropy",
 		"pii-email", "pii-phone"} {
 		if !covered[id] {
 			t.Errorf("the corpus holds no case of %s", id)
@@ -170,6 +138,27 @@ func TestAuthKeyBundleRedactedWhole(t *testing.T) {
 	}
 	if !strings.HasPrefix(string(redacted), "token [REDACTED:ur-authkey:") || !strings.HasSuffix(string(redacted), "] end") {
 		t.Errorf("redacted %q", redacted)
+	}
+}
+
+// A private key's marker covers its block and no more: a credential on the next line is found and asked about by its own
+// rule. A key a payload cut before its END is covered as far as it goes (§16.7; SCRUB-2).
+func TestPrivateKeyMarkerEndsWithItsBlock(t *testing.T) {
+	cut, _, _ := expandRedactTestText(t, "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\n{alnum:96}", 11)
+	token, _, _ := expandRedactTestText(t, "ghp_{alnum:36}", 12)
+	for _, body := range []string{"{alnum:200}", "{alnum:20}"} {
+		block, _, _ := expandRedactTestText(t, "-----BEGIN PRIVATE KEY-----\n"+body+"\n-----END PRIVATE KEY-----", 13)
+		redacted, matches := newTestRedactor(t).Redact([]byte("deploy with\n" + block + "\npush " + token + "\nand nothing else\n"))
+		if len(matches) != 2 || matches[0].Rule != "private-key" || matches[1].Rule != "github-pat" {
+			t.Fatalf("the block and the token matched %+v", matches)
+		}
+		if !regexp.MustCompile(`^deploy with\n\[REDACTED:private-key:[0-9a-f]{8}\]\npush \[REDACTED:github-pat:[0-9a-f]{8}\]\nand nothing else\n$`).Match(redacted) {
+			t.Errorf("redacted %q", redacted)
+		}
+	}
+	redacted, matches := newTestRedactor(t).Redact([]byte("deploy with\n" + cut))
+	if len(matches) != 1 || !regexp.MustCompile(`^deploy with\n\[REDACTED:private-key:[0-9a-f]{8}\]$`).Match(redacted) {
+		t.Errorf("a cut key left %q (%+v)", redacted, matches)
 	}
 }
 

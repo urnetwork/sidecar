@@ -22,6 +22,9 @@
 //	token forms  every rule of the redactor's (record_redact_rules.go), PII aside, which is no credential: the shapes a
 //	             leaked token of any service takes, the daemon's own or not
 //
+// A tool result is JSON, whose escapes and encoded values can keep both from a match, so a result is checked as it is
+// sent (Matches) and as its reader decodes it (MatchesDecoded).
+//
 // A credential shorter than SecretMatchSettings.CredentialMinByteCount (settings_mcp.go) is skipped, so a short or empty value never
 // matches everything. A match reports the class that matched, "credential" or the redactor's rule, and its offset,
 // never the bytes. What is public is no credential: no public key, no signed ReaderKey or AgentCert, no published DKIM
@@ -44,8 +47,11 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -130,6 +136,58 @@ func (self *SecretMatcher) Match(text []byte) *SecretMatch {
 // Whether text holds a secret.
 func (self *SecretMatcher) Matches(text []byte) bool {
 	return self.Match(text) != nil
+}
+
+// Whether a result holds a secret that its form keeps from Matches. data is the result's JSON, where an escape can stand
+// before a token or inside a credential: a line's break is written \n, so a token that begins a line follows the letter n
+// and meets no rule that asks for a word's start. Its strings are therefore read decoded too, against the credentials and
+// every token of a known format. The generic rules are left to Matches, which reads them in the JSON: decoded, they
+// would refuse a whole source file for one quoted name. encoded is what a value of data encodes, as the bytes of a file
+// answered in base64, in which no rule finds anything. They are held to what the same text would be if it were answered
+// as text, the generic rules in its JSON again, so a source file is not refused for the encoding it was written in. JSON
+// that does not decode is refused.
+func (self *SecretMatcher) MatchesDecoded(data []byte, encoded ...[]byte) bool {
+	for _, value := range encoded {
+		// a run of bytes that are no text stands as one character, which no rule's value holds
+		quoted, err := json.Marshal(string(bytes.ToValidUTF8(value, []byte("\uFFFD"))))
+		if err != nil || self.Matches(quoted) || self.matchesKnown(value) {
+			return true
+		}
+	}
+	if bytes.IndexByte(data, '\\') < 0 {
+		return false
+	}
+	text := &bytes.Buffer{}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	for {
+		token, err := decoder.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return true
+		}
+		if value, ok := token.(string); ok {
+			text.WriteString(value)
+			text.WriteByte('\n')
+		}
+	}
+	return self.matchesKnown(text.Bytes())
+}
+
+// Whether text holds a credential, or a token of a known format.
+func (self *SecretMatcher) matchesKnown(text []byte) bool {
+	if self.MatchesCredential(text) {
+		return true
+	}
+	matches, _ := redactMatchesIn(text, false, false, nil)
+	return 0 < len(matches)
+}
+
+// Whether text holds a credential the daemon itself holds, in any encoding, whatever else in it reads as a token: what
+// I-7 refuses even where the live check marks each token form of the result.
+func (self *SecretMatcher) MatchesCredential(text []byte) bool {
+	return self != nil && slices.ContainsFunc(self.forms, func(form []byte) bool { return bytes.Contains(text, form) })
 }
 
 // How many encoded forms the matcher holds: for a test, never their bytes.

@@ -7,7 +7,8 @@
 //
 // A verifier holding a hash takes the key from Signed.public_key, checks its hash and keeps it
 // (bridge.VerifySignedByHash); one with no key carried asks this store, which reads memory, then disk, then the config
-// head's keys/<hex hash>, then api's GET /sidecar/signing-key/<hex hash>, and refuses bytes whose hash differs
+// head's keys/<hex hash>, then GET /sidecar/signing-key/<hex hash> of api, or of the device that holds a Community
+// network's log (storage_log_routes.go), and refuses bytes whose hash differs
 // wherever they came from, so neither the repo nor api is trusted for them. Nothing here holds rows yet:
 // sig-rows-config, sig-rows-bridge and sig-links move rows to hashes.
 //
@@ -234,13 +235,6 @@ func (self *SigningKeyStore) retain(keep map[[bridge.SigningKeyHashSize]byte]boo
 	})
 }
 
-// The key in memory under keyHash, which the caller must not change, nil for none.
-func (self *SigningKeyStore) inMemory(keyHash [bridge.SigningKeyHashSize]byte) []byte {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.memory[keyHash]
-}
-
 // The keys in memory, which the caller must not change, oldest kept first.
 func (self *SigningKeyStore) held() [][]byte {
 	self.stateLock.Lock()
@@ -269,7 +263,8 @@ func (self *SigningKeyStore) remember(keyHash [bridge.SigningKeyHashSize]byte, p
 }
 
 // The key with keyHash: from memory, disk, the config head or api, in that order, each answer held to the hash, and
-// kept once found. ErrSigningKeyUnknown when none has it.
+// kept once found. ErrSigningKeyUnknown when none has it; any other error but ErrSigningKeyMismatch is a source that
+// could not answer, so the key may still be found.
 func (self *SigningKeyStore) Lookup(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
 	self.stateLock.Lock()
 	held, ok := self.memory[keyHash]
@@ -319,6 +314,13 @@ func (self *SigningKeyStore) Lookup(ctx context.Context, keyHash [bridge.Signing
 	return nil, ErrSigningKeyUnknown
 }
 
+// A copy of the key with keyHash where memory holds it, else nil: the disk and the sources past it are not read.
+func (self *SigningKeyStore) inMemory(keyHash [bridge.SigningKeyHashSize]byte) []byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return bytes.Clone(self.memory[keyHash])
+}
+
 // Whether the store holds the key with keyHash, in memory or on disk, asking neither the config head nor api: a key
 // it holds on disk stays there, read and checked but not put in memory.
 func (self *SigningKeyStore) holds(keyHash [bridge.SigningKeyHashSize]byte) (bool, error) {
@@ -361,6 +363,8 @@ func (self *SigningKeyStore) readDisk(keyHash [bridge.SigningKeyHashSize]byte) (
 		return nil, err
 	}
 	if !signingKeyHashes(data, keyHash) {
+		// Windows removes no file that is open
+		file.Close()
 		if err := self.disk.Remove(name); err != nil {
 			return nil, err
 		}

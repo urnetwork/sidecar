@@ -468,6 +468,67 @@ func TestGkmReconcilerHintsAShrinkAndAnExpiryWithinOneInterval(t *testing.T) {
 	}
 }
 
+// A pass whose store does not answer loses no hint: a removal, an expiry, and a reader added, which closes no gate, are
+// each hinted at the first interval the store answers again, the last once.
+func TestGkmReconcilerHintsAChangeWhoseGateDidNotReadOnceItDoes(t *testing.T) {
+	// the repo's creator, a member device, as the fixture places it
+	writer, readerA, readerB := testId("creator"), testId("sc-reader-a"), testId("sc-reader-b")
+	for _, c := range []struct {
+		label     string
+		readers   []sidecar.Id
+		shrunkAt  uint64
+		expiresIn time.Duration
+		// hints one more interval on: a closed gate's repeat, a change's does not
+		laterCount int
+	}{
+		{label: "a removal", readers: []sidecar.Id{writer}, shrunkAt: 2, laterCount: 2},
+		{label: "a reader added", readers: []sidecar.Id{writer, readerA, readerB}, laterCount: 1},
+		{label: "an expiry", readers: []sidecar.Id{writer, readerA}, expiresIn: 30 * time.Second, laterCount: 2},
+	} {
+		world := newGkmReconcilerWorld(t)
+		fixture := world.fixture
+		interval := world.reconciler.settings.PendingHintInterval
+		for _, sidecarId := range []sidecar.Id{writer, readerA, readerB} {
+			fixture.clientOf(sidecarId)
+		}
+		repoIds := []sidecar.Id{world.repoId}
+		view1 := world.appendState([]sidecar.Id{writer, readerA}, []sidecar.Id{writer}, 0, nil)
+		world.putGeneration(nil, view1.Pin())
+		world.awaitState(view1, func() { world.state.set(world.networkId, view1, repoIds, nil) })
+		expiries := map[sidecar.Id]time.Time{}
+		if 0 < c.expiresIn {
+			expiries[readerA] = fixture.clock.Now().Add(c.expiresIn)
+		}
+		view2 := world.appendState(c.readers, []sidecar.Id{writer}, c.shrunkAt, expiries)
+		change := func() { world.state.set(world.networkId, view2, repoIds, &writer) }
+		if 0 < c.expiresIn {
+			// the expiry's own wake is the pass that does not read
+			world.awaitState(view2, change)
+		}
+		// that pass's read and the next interval's
+		if _, err := fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{
+			Op: sidecartest.FaultOpList, KeyPrefix: GkmFormPrefix(world.repoId), Repeat: 1, Result: sidecartest.FailBeforeApply,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if c.expiresIn == 0 {
+			world.awaitState(view2, change)
+		}
+		world.advance(interval)
+		if count := world.pendingHints(writer); count != 0 {
+			t.Fatalf("%s: %d hints on a gate that did not read", c.label, count)
+		}
+		world.advance(interval)
+		if count := world.pendingHints(writer); count != 1 {
+			t.Errorf("%s: %d hints once the store answers", c.label, count)
+		}
+		world.advance(interval)
+		if count := world.pendingHints(writer); count != c.laterCount {
+			t.Errorf("%s: %d hints an interval later, want %d", c.label, count, c.laterCount)
+		}
+	}
+}
+
 // DESIGN-DETAILS 6.2.3's H1: after a rotation that covers a shrink, the gate is open, yet pending still goes to the
 // writers every DroppedLeafHintInterval while the newest epoch's pin is below the drop, since the dropped holder's
 // leaf may still stand; it stops at the first epoch whose pin passes the drop.
@@ -599,4 +660,100 @@ func TestGkmReconcilerHintsTheConfigWritersOfAKeyingRepoAnAgentCreated(t *testin
 	if count := world.formlessHints(configWriter); count != 4 {
 		t.Errorf("the config writer's hints once the groups stand: %d", count)
 	}
+}
+
+// An agents' enclave's keying agent repo (DESIGN-COMPUTE §16.6) has pending go to its sponsor's devices that administer
+// it, never to the config writers or the enclave, while the incarnation's admission stands. A parked incarnation's is
+// watched with no hint. One revoked, or past its admission with nothing new in the log, is forgotten, placed or not, so
+// no repo nobody will form is hinted, read each interval or holds a place among the gates kept.
+func TestGkmReconcilerForgetsAnEndedEnclavesKeyingRepo(t *testing.T) {
+	world := newGkmReconcilerWorld(t)
+	fixture := world.fixture
+	interval := world.reconciler.settings.PendingHintInterval
+	sponsorDevice, configWriter := testId("sc-sponsor-device"), testId("sc-config-writer")
+	configRepoId, configMemberId := testId("repo-config"), testId("member-config")
+	type enclaveRepo struct {
+		repoId    sidecar.Id
+		enclaveId sidecar.Id
+		notAfter  time.Time
+	}
+	start := fixture.clock.Now()
+	revoked := &enclaveRepo{repoId: testId("repo-revoked"), enclaveId: testId("sc-revoked"), notAfter: start.Add(24 * time.Hour)}
+	expiring := &enclaveRepo{repoId: testId("repo-expiring"), enclaveId: testId("sc-expiring"), notAfter: start.Add(3*interval + interval/2)}
+	unplaced := &enclaveRepo{repoId: testId("repo-unplaced"), enclaveId: testId("sc-unplaced"), notAfter: start.Add(3*interval + interval/2)}
+	repos := []*enclaveRepo{revoked, expiring, unplaced}
+	repoIds := []sidecar.Id{configRepoId}
+	for _, sidecarId := range []sidecar.Id{sponsorDevice, configWriter} {
+		fixture.clientOf(sidecarId)
+	}
+	for _, repo := range repos {
+		fixture.clientOf(repo.enclaveId)
+		repoIds = append(repoIds, repo.repoId)
+	}
+	fixture.placeRepoBy(revoked.repoId, "meta-2", revoked.enclaveId)
+	fixture.placeRepoBy(expiring.repoId, "meta-2", expiring.enclaveId)
+	land := func(change func(row *bridge.SidecarRow)) {
+		t.Helper()
+		sponsorRows, sponsorRow := sidecartest.FakeGkmAuthMemberDevices(world.memberId, sponsorDevice)
+		configRows, configRow := sidecartest.FakeGkmAuthMemberDevices(configMemberId, configWriter)
+		sidecarRows, aclRepos := append(sponsorRows, configRows...), []*protocol.AclRepo{}
+		readers, writers := map[sidecar.Id][]sidecar.Id{}, map[sidecar.Id][]sidecar.Id{configRepoId: {configWriter}}
+		for _, repo := range repos {
+			row := &bridge.SidecarRow{
+				SidecarId: repo.enclaveId.Bytes(), MemberId: world.memberId.Bytes(), Sponsor: world.memberId.Bytes(), TagIds: [][]byte{testId("tag-enclave").Bytes()},
+				Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE), AdmittedAt: 1, NotAfter: repo.notAfter.UnixMilli(),
+			}
+			if repo == revoked && change != nil {
+				change(row)
+			}
+			sidecarRows = append(sidecarRows, row)
+			aclRepos = append(aclRepos, &protocol.AclRepo{
+				RepoId: repo.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_AGENT, OwnerMemberId: world.memberId.Bytes(),
+				ConsentedSidecarIds: [][]byte{sponsorDevice.Bytes(), repo.enclaveId.Bytes()},
+				Admins:              []*protocol.AclRepoAdminRow{{SidecarId: sponsorDevice.Bytes(), Signer: repo.enclaveId.Bytes(), At: 1}},
+			})
+			readers[repo.repoId], writers[repo.repoId] = []sidecar.Id{sponsorDevice, repo.enclaveId}, []sidecar.Id{sponsorDevice, repo.enclaveId}
+			if row.GetRevokedAt() != 0 || row.GetParkedAt() != 0 {
+				readers[repo.repoId], writers[repo.repoId] = []sidecar.Id{sponsorDevice}, []sidecar.Id{sponsorDevice}
+			}
+		}
+		rows := sidecartest.FakeGkmAuthRows(aclRepos...)
+		rows.Sidecars, rows.Members = sidecarRows, []*bridge.MemberRow{sponsorRow, configRow}
+		view := world.log.Append(&sidecartest.FakeGkmAuthFixture{
+			Rows: rows, IdentityKeys: map[sidecar.Id][]byte{}, RepoReaders: readers, RepoWriters: writers, ConfigRepoId: configRepoId,
+		})
+		world.awaitState(view, func() { world.state.set(world.networkId, view, repoIds, nil) })
+	}
+	expect := func(name string, hints int, watched ...*enclaveRepo) {
+		t.Helper()
+		if count := world.formlessHints(sponsorDevice); count != hints {
+			t.Errorf("%s: the sponsor's device holds %d hints, want %d", name, count, hints)
+		}
+		for _, repo := range repos {
+			if count := world.formlessHints(repo.enclaveId); count != 0 {
+				t.Errorf("%s: an enclave was hinted %d times", name, count)
+			}
+			if tracked := world.reconciler.gateTracked(repo.repoId); tracked != slices.Contains(watched, repo) {
+				t.Errorf("%s: %s watched: %t", name, repo.repoId, tracked)
+			}
+		}
+		if count := world.formlessHints(configWriter); count != 0 {
+			t.Errorf("%s: another member's config writer was hinted %d times", name, count)
+		}
+	}
+	land(nil)
+	expect("at the entries", 2, revoked, expiring, unplaced)
+	land(func(row *bridge.SidecarRow) { row.ParkedAt = 2 })
+	parked := world.formlessHints(sponsorDevice)
+	world.advance(interval)
+	expect("one interval parked", parked+1, revoked, expiring, unplaced)
+	land(func(row *bridge.SidecarRow) { row.RevokedAt = 3 })
+	atRevocation := world.formlessHints(sponsorDevice)
+	world.advance(interval)
+	expect("one interval past the revocation", atRevocation+1, expiring, unplaced)
+	world.advance(2 * interval)
+	past := world.formlessHints(sponsorDevice)
+	expect("past the admissions", past)
+	world.advance(2 * interval)
+	expect("two intervals past the admissions", past)
 }

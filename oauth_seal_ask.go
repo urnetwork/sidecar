@@ -47,8 +47,9 @@
 // ReaderKeys its entries stand sealed to, and gkm's upkeep keeps each of those keys past ReaderKeyKeepAfterNotAfter
 // (GkmUpkeepArgs.Held, through registerGkmReaderKeyHold), so an entry not yet re-sealed, as on a device back after
 // weeks away whose upkeep runs before its first sync, still opens. A full sync that read every repo replaces the
-// record; any other sync only adds to it, so a repo it could not read keeps the keys it held. The record names only
-// keys this device still keeps.
+// record; any other sync only adds to it, so a repo it could not read keeps the keys it held. A repo that can hold no
+// record (connectionRepoHoldsNone) counts as read, or one that nobody makes any more would keep every old key for good.
+// The record names only keys this device still keeps.
 //
 // The value is opened only where the sync has work for it, and held for that repo's step alone. Barriers:
 // oauth_seal.write.before and .after around each conditional write, keyed by the repo's id. Safe for concurrent use:
@@ -404,8 +405,8 @@ func (self *DeviceSealKeeper) Sync(ctx context.Context) error {
 	}
 	self.syncLock.Lock()
 	defer self.syncLock.Unlock()
-	// Enumeration grants no access to entries. An agents' daemon may
-	// ask only for plans, as syncRepoOnce checks after parsing each file.
+	// Enumeration grants no access to entries. A page may ask only for
+	// plans, as syncRepoOnce checks after parsing each file.
 	enumerate := planSealer(ctx, self.sealer)
 	me, err := enumerate.host.self()
 	if sidecarEnrolledPageLeg && errors.Is(err, ErrDeviceSealRefused) {
@@ -418,7 +419,12 @@ func (self *DeviceSealKeeper) Sync(ctx context.Context) error {
 	if me.MemberId == nil {
 		return nil
 	}
-	consented, err := enumerate.host.consented(me.SidecarId, *me.MemberId)
+	// The choice of an enclave for plans says nothing of the member's other secrets, so the device's own standing is
+	// read first.
+	consented, err := self.sealer.host.consented(me.SidecarId, *me.MemberId)
+	if err == nil && !consented {
+		consented, err = enumerate.host.consented(me.SidecarId, *me.MemberId)
+	}
 	if err != nil || !consented {
 		return err
 	}
@@ -562,11 +568,12 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		return result, err
 	}
 	kind, file, err := self.readRecord(ctx, repoId)
-	if err != nil {
+	if err != nil && !connectionRepoHoldsNone(err) {
 		return result, err
 	}
 	if kind == nil {
-		// no record this keeper keeps: no entry of this device's stands here
+		// no record this keeper keeps, or a repo that can hold none, as one that nobody makes any more: no entry of this
+		// device's stands here
 		result.Held = [][]byte{}
 		result.heldKnown = true
 		return result, nil
@@ -602,6 +609,11 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 		if scoped && errors.Is(err, ErrDeviceSealRefused) {
 			// a device the kind leaves out holds none of its values and asks for none
 			result.Held = [][]byte{}
+			result.heldKnown = true
+			return result, nil
+		}
+		if plan && me.Platform != DeviceSealPlatformPage && errors.Is(err, ErrDeviceSealRefused) {
+			// the person has not let this enclave hold their logins, so it asks for none
 			result.heldKnown = true
 			return result, nil
 		}
@@ -997,8 +1009,7 @@ func (self *deviceSealSidecarStore) secretRepos(memberId Id) ([]Id, error) {
 	repoIds := []Id{}
 	for _, repoId := range acl.RepoIds() {
 		repo := acl.Repo(repoId)
-		deletion := repo.GetDeletion()
-		if repo.GetKind() != protocol.RepoKind_REPO_KIND_SECRET || (deletion != nil && deletion.GetDeletedAt() != 0 && deletion.GetRestoredAt() == 0) {
+		if repo.GetKind() != protocol.RepoKind_REPO_KIND_SECRET || deviceSealRepoDeleted(repo) {
 			continue
 		}
 		if ownerId, err := IdFromBytes(repo.GetOwnerMemberId()); err == nil && ownerId == memberId {
@@ -1009,19 +1020,54 @@ func (self *deviceSealSidecarStore) secretRepos(memberId Id) ([]Id, error) {
 	return repoIds, nil
 }
 
-// See deviceSealStore: the newest version, verified, with the signer its push's statement names.
+// Whether the row's repo is deleted and not restored.
+func deviceSealRepoDeleted(repo *protocol.AclRepo) bool {
+	deletion := repo.GetDeletion()
+	return deletion != nil && deletion.GetDeletedAt() != 0 && deletion.GetRestoredAt() == 0
+}
+
+// Whether err, a read's, is evs refusing repoId because it was deleted, by the network's log followed once more. evs
+// refuses a deleted repo at once, before this device hears that another of the member's deleted it (§11.12), and one
+// repo gone must not cost the device its list of the others. A refusal the log does not explain stays an error.
+func (self *deviceSealSidecarStore) refusedAsDeleted(ctx context.Context, repoId Id, err error) bool {
+	if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE) {
+		return false
+	}
+	if err := self.sidecar.evsConfigFollow(ctx); err != nil {
+		return false
+	}
+	host := deviceSealSidecarHost{sidecar: self.sidecar}
+	state, err := host.state()
+	if err != nil {
+		return false
+	}
+	acl, err := state.Acl()
+	return err == nil && deviceSealRepoDeleted(acl.Repo(repoId))
+}
+
+// See deviceSealStore: the newest version, verified, with the signer its push's statement names; nil in a repo deleted
+// since this device last followed the network's log.
 func (self *deviceSealSidecarStore) readFile(ctx context.Context, repoId Id, path string, maxByteCount int) (*deviceSealFile, error) {
 	client, err := self.evs()
 	if err != nil {
 		return nil, err
 	}
-	return readDeviceSealFile(ctx, client, repoId, path, maxByteCount)
+	file, err := readDeviceSealFile(ctx, client, repoId, path, maxByteCount)
+	if err != nil && self.refusedAsDeleted(ctx, repoId, err) {
+		return nil, nil
+	}
+	if finished, finishErr := self.finishRepo(ctx, client, repoId, err); finishErr != nil {
+		return nil, finishErr
+	} else if finished {
+		return readDeviceSealFile(ctx, client, repoId, path, maxByteCount)
+	}
+	return file, err
 }
 
 // Reads the bounded seal at the repository head and returns nil when the path is absent.
 func readDeviceSealFile(ctx context.Context, client *EvsClient, repoId Id, path string, maxByteCount int) (*deviceSealFile, error) {
 	out := &deviceSealBoundedBuffer{maxByteCount: maxByteCount}
-	info, err := client.Repo(repoId).ReadHead(ctx, &EvsReadArgs{Path: path}, out)
+	info, err := evsLooked[evsHeadReader](ctx, client.Repo(repoId)).ReadHead(ctx, &EvsReadArgs{Path: path}, out)
 	switch {
 	case errors.Is(err, ErrEvsPathAbsent):
 		return nil, nil
@@ -1036,6 +1082,17 @@ func readDeviceSealFile(ctx context.Context, client *EvsClient, repoId Id, path 
 	}, nil
 }
 
+// Deletes a connection's or a calendar link's repo now, so no restore brings the sealed copies back, on whichever of
+// the member's devices the person disconnects or removes it, not only the one that made it (DESIGN-COMPUTE §25.7's
+// Disconnect row, QD-1659).
+func (self *deviceSealSidecarStore) deleteRepo(ctx context.Context, repoId Id) error {
+	client, err := self.evs()
+	if err != nil {
+		return err
+	}
+	return self.sidecar.deleteSecretRepo(ctx, client, repoId)
+}
+
 // See deviceSealStore.
 func (self *deviceSealSidecarStore) listFiles(ctx context.Context, repoId Id, directory string) ([]string, error) {
 	client, err := self.evs()
@@ -1043,7 +1100,7 @@ func (self *deviceSealSidecarStore) listFiles(ctx context.Context, repoId Id, di
 		return nil, err
 	}
 	listing, err := client.Repo(repoId).List(ctx, &EvsReadArgs{Path: directory})
-	if errors.Is(err, ErrEvsPathAbsent) {
+	if errors.Is(err, ErrEvsPathAbsent) || (err != nil && self.refusedAsDeleted(ctx, repoId, err)) {
 		return []string{}, nil
 	}
 	if err != nil {
@@ -1071,13 +1128,17 @@ func (self *deviceSealSidecarStore) write(ctx context.Context, repoId Id, writes
 // Sends the keeper's exact-head update or the calendar store's path-version update. An ask is versionless where
 // admitted, and a keeper rewrite keeps the standing record's versioning setting.
 func writeDeviceSealPaths(ctx context.Context, client *EvsClient, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) error {
+	admitted, err := deviceSealVersionlessAdmitted(ctx, client, writes)
+	if err != nil {
+		return err
+	}
 	pathWrites := []*EvsPathWrite{}
 	for _, write := range writes {
 		version := write.IfVersion
 		pathWrite := &EvsPathWrite{Path: write.Path, Remove: write.Remove, IfVersion: &version}
 		if !write.Remove {
 			versioning := EvsVersioningKeepSetting
-			if write.Versionless && client.Format2Admitted() {
+			if write.Versionless && admitted {
 				versioning = EvsVersioningOff
 			}
 			pathWrite.Content = bytes.NewReader(write.Content)
@@ -1086,9 +1147,8 @@ func writeDeviceSealPaths(ctx context.Context, client *EvsClient, repoId Id, wri
 		pathWrites = append(pathWrites, pathWrite)
 	}
 	repo := client.Repo(repoId)
-	var err error
 	if head == nil {
-		_, err = repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: pathWrites})
+		_, err = repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: pathWrites, insists: true})
 	} else {
 		_, err = repo.writeSealPathsAtHead(ctx, pathWrites, *head)
 	}
@@ -1097,6 +1157,20 @@ func writeDeviceSealPaths(ctx context.Context, client *EvsClient, repoId Id, wri
 		return fmt.Errorf("%w: %w", errDeviceSealConflict, err)
 	}
 	return err
+}
+
+// Whether writes' versionless files go versionless. An answer still on its way is waited for: a new secret's repo is a
+// change to the network, after which the device asks core for the gate again, and a file written versioned at that moment
+// keeps each later version of the secret for good. False where no write asks for it.
+func deviceSealVersionlessAdmitted(ctx context.Context, client *EvsClient, writes []*deviceSealWrite) (bool, error) {
+	if !slices.ContainsFunc(writes, func(write *deviceSealWrite) bool { return write.Versionless && !write.Remove }) {
+		return false, nil
+	}
+	admitted, err := client.awaitFormat2Admitted(ctx, client.settings.SealGateWaitTimeout)
+	if errors.Is(err, ErrEvsFormat2GateUnknown) {
+		return false, nil
+	}
+	return admitted, err
 }
 
 // A writer that keeps at most maxByteCount bytes and notes a longer stream.

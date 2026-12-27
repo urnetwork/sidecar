@@ -5,7 +5,9 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -242,5 +244,70 @@ func TestRemoteServingRechecksWhenTheConfigFollowerStands(t *testing.T) {
 	world.clock.awaitPending(t, 2)
 	if registered, features := dispatcher.state(); !registered || features != SubprotocolFeatureServesSearch {
 		t.Fatal("standing config failed to wake the waiting registration")
+	}
+}
+
+// An authority whose entries the test delivers.
+type searchServeTestAuthority struct {
+	SidecarAuthority
+	callbacks chan SidecarAuthorityEntryFunction
+}
+
+// An authority that holds one follower's callback for the test.
+func newSearchServeTestAuthority() *searchServeTestAuthority {
+	return &searchServeTestAuthority{callbacks: make(chan SidecarAuthorityEntryFunction, 1)}
+}
+
+// Hands callback to the test, which delivers the entries.
+func (self *searchServeTestAuthority) AddEntryCallback(callback SidecarAuthorityEntryFunction) func() {
+	self.callbacks <- callback
+	return func() {}
+}
+
+// A Community device's first follower closes once the device reaches its store, and the authority of the next one is
+// installed later. A designation that this one brings starts serving at once, not at the next slow look.
+func TestRemoteServingFollowsAnAuthorityInstalledLater(t *testing.T) {
+	world := newSearchTestSidecar(t, nil)
+	designated := &atomic.Bool{}
+	component := newSearchServeComponent(world.sidecar, &DaemonSearchServe{
+		Designated: designated.Load,
+		Handler:    func(context.Context, *SubprotocolRequest) ([]byte, error) { return nil, nil },
+	})
+	dispatcher := newSearchServeTestDispatcher()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		component.follow(ctx, dispatcher)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	world.clock.awaitPending(t, 1)
+	first, next := newSearchServeTestAuthority(), newSearchServeTestAuthority()
+	remove := world.sidecar.setAuthority(first)
+	followedBy := func(name string, authority *searchServeTestAuthority) SidecarAuthorityEntryFunction {
+		select {
+		case callback := <-authority.callbacks:
+			return callback
+		case <-time.After(sidecarTestTimeout):
+			t.Fatalf("the serving does not follow the %s authority", name)
+			return nil
+		}
+	}
+	followedBy("first", first)
+	remove()
+	world.sidecar.setAuthority(next)
+	entry := followedBy("next", next)
+	designated.Store(true)
+	entry(&SidecarAuthorityEntry{})
+	select {
+	case <-dispatcher.changes:
+	case <-time.After(sidecarTestTimeout):
+		t.Fatal("the designation changed no registration")
+	}
+	if registered, _ := dispatcher.state(); !registered {
+		t.Fatal("the designation did not start serving")
 	}
 }

@@ -143,12 +143,12 @@ func (self *harnessThreadReceiver) verified(ctx context.Context, row HarnessMana
 	if err != nil || place.sidecarId != self.link.grant.target {
 		return nil, false
 	}
-	recipient, err := self.client.managementAddress(ctx, place.sidecarId, row.Id)
-	if err != nil || recipient.run != row.Run {
+	recipient, err := self.client.managementAddress(ctx, place.sidecarId, row.Name)
+	if err != nil {
 		return nil, false
 	}
-	name := recipient.to.Name
-	inbox, err := self.client.AgentRepo(ctx, name)
+	name := recipient.Name
+	inbox, err := self.client.personMessageRepo(ctx, place, name, recipient.RepoId)
 	if err != nil || inbox != repo || repo == (Id{}) {
 		return nil, false
 	}
@@ -171,7 +171,7 @@ func (self *harnessThreadReceiver) verified(ctx context.Context, row HarnessMana
 		mode, agent, _, valid := parseAgentManagementSubject(m.Subject)
 		if !valid || agent != row.Id || m.Subject != harnessManagementSubject(mode, row.Id, row.Run, self.link.exchange) ||
 			m.Path() != path || read.RepoId != repo || read.PushId == (Id{}) || read.Version == 0 || len(read.Rewritten) != 0 ||
-			!m.From.Person || m.To == nil || *m.To != recipient.to || m.Kind != AgentMessageKindMessage || m.Body == "" ||
+			!m.From.Person || m.To == nil || *m.To != *recipient || m.Kind != AgentMessageKindMessage || m.Body == "" ||
 			trust == nil || trust.Sender.AgentId != nil || !trust.FromVerified || trust.Sender.MemberId != m.From.MemberId ||
 			!place.authority.UntaggedConsented(self.peer, m.From.MemberId) {
 			return nil, false

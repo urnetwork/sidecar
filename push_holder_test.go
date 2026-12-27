@@ -11,8 +11,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A feed whose versions route never answers, the events it raises, and a lane on it.
@@ -437,4 +439,85 @@ func (self *PushHolderTestLane) Version(topic string) uint64 {
 // The versions refetches asked of the feed.
 func (self *PushHolderTestLane) RefetchAskCount() uint64 {
 	return testPushAskCount(self.feed)
+}
+
+// A device that went over to another store, its own new island once the network's store left it or one it joined, counted
+// team by the other log, whose position stands above every entry of this one for a while. Once its follower read this log
+// to its end at the holder the position falls there and is kept so, and the next entry's hint has the follower read it:
+// it waited for its hourly follow (HOME-6, whose island never showed the person the store indexer they had named).
+func TestPushHolderTeamFallsToTheLogOfTheStoreInUse(t *testing.T) {
+	world := newTestConfigRollbackWorld(t)
+	tip := world.net.n
+	feed, _ := newTestPushHolderFeed(t, newTestPushStore())
+	if newPushHolderLane(feed, NewId()).ApplyResetPart(testPushPart(1, true, PushTopicTeam, int(tip)+20)) {
+		t.Fatal("the other store's reset reopened its stream")
+	}
+	client := world.clientWith(nil, func(args *ConfigClientArgs) {
+		args.Projection = &testConfigHolderProjection{reader: world.projection}
+		args.holderCovered = func(version uint64) bool { return feed.lowerTo(PushTopicTeam, version) }
+	})
+	remove, err := feed.subscribe(PushTopicTeam, client.ReceiveNotice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(remove)
+	world.caughtUp(client)
+	lane := newPushHolderLane(feed, NewId())
+	if lane.ApplyResetPart(testPushPart(7, true, PushTopicTeam, int(tip))) {
+		t.Fatal("the store's reset reopened its stream")
+	}
+	testConfigRollbackFollow(t, client, nil)
+	if version := feed.version(PushTopicTeam); version != tip {
+		t.Fatalf("team %d once the log was read to its end at %d", version, tip)
+	}
+	if kept, err := loadPushVersions(feed.store); err != nil || kept[PushTopicTeam] != tip {
+		t.Fatalf("kept %v, %v", kept, err)
+	}
+
+	world.net.admitMember(world.net.owner, testConfigId("d"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.publish()
+	if lane.ApplyHint(testPushHint(1, PushTopicTeam, world.net.n)) {
+		t.Fatal("the next entry's hint reopened the stream")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	// asks for no follow of its own
+	if _, err := client.WaitPast(ctx, tip); err != nil {
+		t.Fatalf("the next entry was not read at its hint: %v", err)
+	}
+	if version := feed.version(PushTopicTeam); version != world.net.n {
+		t.Fatalf("team %d after the hint of %d", version, world.net.n)
+	}
+}
+
+// The position stays where the log's end says nothing of it: where api serves the log, which judges its own falls, and
+// where a hint of this log names an entry that the holder does not serve yet.
+func TestPushHolderTeamStaysAboveALogThatMayGoOn(t *testing.T) {
+	world := newTestConfigRollbackWorld(t)
+	tip := world.net.n
+	for _, c := range []struct {
+		byHolder bool
+		hinted   bool
+	}{{}, {byHolder: true, hinted: true}} {
+		feed, _ := newTestPushHolderFeed(t, newTestPushStore())
+		client := world.clientWith(nil, func(args *ConfigClientArgs) {
+			args.Store = nil
+			if c.byHolder {
+				args.Projection = &testConfigHolderProjection{reader: world.projection}
+			}
+			args.holderCovered = func(version uint64) bool { return feed.lowerTo(PushTopicTeam, version) }
+		})
+		if c.hinted {
+			client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: tip + 3})
+		}
+		// past the client's own first follow, which may have ended before that hint
+		testConfigRollbackFollow(t, client, nil)
+		if newPushHolderLane(feed, NewId()).ApplyResetPart(testPushPart(1, true, PushTopicTeam, int(tip)+3)) {
+			t.Fatal("a complete reset reopened the stream")
+		}
+		testConfigRollbackFollow(t, client, nil)
+		if version := feed.version(PushTopicTeam); version != tip+3 || client.Pin().GetVersion() != tip {
+			t.Errorf("%+v: team %d, the log read to %d", c, version, client.Pin().GetVersion())
+		}
+	}
 }

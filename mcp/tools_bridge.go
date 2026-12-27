@@ -136,7 +136,9 @@ type mcpBridgeRuleOut struct {
 	// active, pending, void or withdrawn.
 	State    string   `json:"state"`
 	Prefixes []string `json:"prefixes,omitempty"`
-	Ports    []string `json:"ports,omitempty"`
+	// The prefix of the block that reaches a remapped route's subnet, host bits kept; empty for any other rule.
+	Exposed string   `json:"exposed,omitempty"`
+	Ports   []string `json:"ports,omitempty"`
 	// A standing grant covers it, with no approval.
 	Standing bool `json:"standing,omitempty"`
 	// When a map ends, RFC 3339; empty for none.
@@ -165,7 +167,7 @@ type mcpBridgeForwardOut struct {
 
 // bridge_list's data.
 type mcpBridgeListOut struct {
-	// pending, legacy, enforcing_document or enforcing_no_document (§17.8).
+	// pending, legacy, enforcing_doc or enforcing_nodoc (§17.8).
 	State string `json:"state"`
 	// The network's block and the one a change replaced, which drains.
 	Block         string `json:"block,omitempty"`
@@ -328,7 +330,7 @@ func addBridgeTools(catalog *McpCatalog, bridges func() McpBridges) {
 			for _, rule := range list.Rules {
 				out.Rules = append(out.Rules, &mcpBridgeRuleOut{
 					RuleId: rule.RuleId, Kind: rule.Kind, Owner: rule.Owner.String(), Own: rule.Own, State: rule.State,
-					Prefixes: rule.Prefixes, Ports: rule.Ports, Standing: rule.Standing, Expires: mcpBridgeTimeText(rule.ExpiresMs),
+					Prefixes: rule.Prefixes, Exposed: rule.Exposed, Ports: rule.Ports, Standing: rule.Standing, Expires: mcpBridgeTimeText(rule.ExpiresMs),
 				})
 			}
 		}
@@ -527,5 +529,6 @@ func mcpBridgeError(err error) error {
 		errors.Is(err, sidecar.ErrApprovalUnknown), errors.Is(err, sidecar.ErrSidecarGateDenied):
 		return errMcpBridgeHeld
 	}
-	return errMcpFailed
+	// one of no class here is told as any tool's is (mcpWireError)
+	return err
 }

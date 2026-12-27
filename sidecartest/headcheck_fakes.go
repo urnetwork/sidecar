@@ -824,8 +824,8 @@ func (self *FakeHeadCheckHolderView) ServeAll() {
 	self.throughSet = false
 }
 
-// The routes' page after after, cut past the position H serves through, whose tip is then its last entry's, as a
-// page never names a tip past its entries.
+// The routes' page after after, cut past the position H serves through, whose tip is then its last entry's, or on a page
+// left with none the entry's H's log ends at, as a holder names it (ConfigSequencer.Read).
 func (self *FakeHeadCheckHolderView) ReadConfigProjection(ctx context.Context, after uint64) (*sidecar.ConfigProjection, error) {
 	routes, through, throughSet := func() (*sidecar.ConfigLogRoutes, uint64, bool) {
 		self.stateLock.Lock()
@@ -858,6 +858,13 @@ func (self *FakeHeadCheckHolderView) ReadConfigProjection(ctx context.Context, a
 			return nil, err
 		}
 		projection.Tip = &bridge.AuthPin{Version: last.GetN(), Chain: bytes.Clone(chain[:])}
+	} else if end := min(after, through); 0 < end {
+		// the page from before the entry there is cut to it, and names it
+		held, err := self.ReadConfigProjection(ctx, end-1)
+		if err != nil {
+			return nil, err
+		}
+		projection.Tip = held.Tip
 	}
 	return projection, nil
 }
@@ -866,11 +873,12 @@ var _ sidecar.ConfigProjectionReader = (*FakeHeadCheckHolderView)(nil)
 
 // A device follower of the admission world's network reading projection: TEAM-M2-10's ConfigClient on the world's
 // clock, context, config heads and log settings, keeping its log in store (§5.9's authlog/, nil keeping nothing),
-// with a phone's retention, its pin and its newest 64 KiB. What a device of a Community store follows through its
-// holder's log routes (D-PROTO-23), its HeadCheck's auth source. It has read nothing yet; it ends at Close or with the
-// world.
-func (self *AdmissionNet) StoreFollower(projection sidecar.ConfigProjectionReader, store sidecar.SidecarStore) (*sidecar.ConfigClient, error) {
+// with a phone's retention, its pin and as much of its newest entries and bases' rows as fit in retainedByteCount. What a device of a Community store follows through its
+// holder's log routes (D-PROTO-23), its HeadCheck's auth source, the events it raises going to emit. It has read nothing
+// yet; it ends at Close or with the world.
+func (self *AdmissionNet) StoreFollower(projection sidecar.ConfigProjectionReader, store sidecar.SidecarStore, retainedByteCount int, emit sidecar.SidecarEventFunction) (*sidecar.ConfigClient, error) {
 	clientSettings := sidecar.DefaultConfigClientSettings()
+	clientSettings.RetainedEntryByteCount = retainedByteCount
 	clientSettings.Log = sidecar.NewNoopLogger()
 	clientSettings.LogSettings = self.logSettings()
 	return sidecar.NewConfigClient(self.ctx, &sidecar.ConfigClientArgs{
@@ -881,6 +889,7 @@ func (self *AdmissionNet) StoreFollower(projection sidecar.ConfigProjectionReade
 		Store:        store,
 		Clock:        self.clock,
 		Settings:     clientSettings,
+		Emit:         emit,
 	})
 }
 
@@ -935,6 +944,20 @@ func (self *HeadCheckAuthSlot) Vetoes() [][]byte {
 	return nil
 }
 
+func (self *HeadCheckAuthSlot) VetoOrigins() (own [][]byte, peers [][]byte) {
+	source := self.Source()
+	if origins, ok := source.(sidecar.HeadCheckVetoOrigins); ok {
+		return origins.VetoOrigins()
+	}
+	return nil, self.Vetoes()
+}
+
+// Whether the source was served the log through pin past an activation it refuses; false of a source that doesn't tell.
+func (self *HeadCheckAuthSlot) ReadPast(pin *bridge.AuthPin) bool {
+	past, ok := self.Source().(interface{ ReadPast(*bridge.AuthPin) bool })
+	return ok && past.ReadPast(pin)
+}
+
 func (self *HeadCheckAuthSlot) FetchAuth(ctx context.Context, through *bridge.AuthPin) error {
 	if source := self.Source(); source != nil {
 		return source.FetchAuth(ctx, through)
@@ -963,7 +986,10 @@ func (self *HeadCheckAuthSlot) HoldVeto(ctx context.Context, signedVeto []byte) 
 	return errHeadCheckAuthSlotEmpty
 }
 
-var _ sidecar.HeadCheckAuthSource = (*HeadCheckAuthSlot)(nil)
+var (
+	_ sidecar.HeadCheckAuthSource  = (*HeadCheckAuthSlot)(nil)
+	_ sidecar.HeadCheckVetoOrigins = (*HeadCheckAuthSlot)(nil)
+)
 
 // Whether a and b are of two current stores as either's HeadCheck holds the other (D-PROTO-26): either's state
 // holds the other as of another store, or the authority Hello reads admits either with capability bit 5, a paired

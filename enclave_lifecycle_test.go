@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -20,22 +21,24 @@ type testEnclaveRemovalGate struct {
 	effectKey []byte
 }
 
-// No other review or risk level is accepted.
+// No other review or risk level is accepted. As the approval gate does, a use whose effect failed is uncertain and
+// carries why, and is no refusal.
 func (self *testEnclaveRemovalGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	if action.Kind != SidecarActionEnclaveDelete || !bytes.Equal(self.canonical, action.Canonical) ||
 		action.Risk != SidecarRiskHigh || action.Effect == nil {
 		return ErrSidecarGateDenied
 	}
 	spend := &ApprovalSpend{ApprovalId: testConfigId("removal decision"), Action: self.canonical, Decisions: [][]byte{[]byte("confirmed")}}
-	ref, err := action.Effect.Run(withApprovalSpend(ctx, spend), self.effectKey)
-	if err == nil {
-		action.Outcome = &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: ref}
+	action.Outcome = &SidecarOutcome{State: ApprovalOutcomeDone}
+	if action.Outcome.EffectRef, action.Outcome.Err = action.Effect.Run(withApprovalSpend(ctx, spend), self.effectKey); action.Outcome.Err != nil {
+		action.Outcome.State = ApprovalOutcomeUncertain
 	}
-	return err
+	return nil
 }
 
-// The first attempt loses card retirement after the real settings removal.
-// A retry from the decision bytes completes only that outstanding effect.
+// The first attempt loses card retirement before the real settings removal,
+// which is what the removal is asked for again by. A retry from the decision
+// bytes completes only the outstanding effects.
 func TestEnclaveRemoveFourEffects(t *testing.T) {
 	world := newTestEnclaveStoreWorld()
 	store := world.storeOf(t, world.phone)
@@ -83,8 +86,8 @@ func TestEnclaveRemoveFourEffects(t *testing.T) {
 		},
 		Retire: func(ctx context.Context, target EnclaveLifecycleTarget, effectKey []byte) error {
 			read, err := store.Read(ctx, target.EnclaveId)
-			if err != nil || read.Version != 2 || read.File != nil || !status.VmGone || target != want || !bytes.Equal(effectKey, key[:]) {
-				t.Fatal("retired before the settings were gone")
+			if err != nil || read.Version != 1 || read.File == nil || !status.VmGone || target != want || !bytes.Equal(effectKey, key[:]) {
+				t.Fatal("retired before the machine was gone or after the settings were")
 			}
 			calls = append(calls, "retire")
 			if len(calls) == 3 {
@@ -93,6 +96,14 @@ func TestEnclaveRemoveFourEffects(t *testing.T) {
 			status.CardsRetired = true
 			return nil
 		},
+	}
+	lifecycle.recordRemoval = func(ctx context.Context, target EnclaveLifecycleTarget, approvalId Id) error {
+		read, err := store.Read(ctx, target.EnclaveId)
+		if err != nil || read.File == nil || target != want || !status.CardsRetired || approvalId != testConfigId("removal decision") {
+			t.Fatal("recorded before the cards were retired, after the settings were erased or under another decision")
+		}
+		calls = append(calls, "record")
+		return nil
 	}
 	unregister, err := lifecycle.RegisterRemoval()
 	if err != nil {
@@ -114,17 +125,23 @@ func TestEnclaveRemoveFourEffects(t *testing.T) {
 	if result, err := lookup(ctx, plan.Bytes, key[:]); err != nil || result.State != ApprovalOutcomeUncertain {
 		t.Fatal("initial removal status", result, err)
 	}
-	if err := lifecycle.Remove(ctx, plan.Bytes, SidecarActConfirmed, nil); !errors.Is(err, offline) {
+	if err := lifecycle.Remove(ctx, plan.Bytes, SidecarActConfirmed, nil); !errors.Is(err, ErrEnclaveRemovalPending) || !strings.Contains(err.Error(), offline.Error()) {
 		t.Fatal("card retirement failure lost", err)
 	}
 	if result, err := lookup(ctx, plan.Bytes, key[:]); err != nil || result.State != ApprovalOutcomeUncertain {
-		t.Fatal("three effects counted as four", result, err)
+		t.Fatal("two effects counted as four", result, err)
+	}
+	if again, err := lifecycle.RemovalPlan(ctx, file.EnclaveId); err != nil || !bytes.Equal(again.Bytes, plan.Bytes) {
+		t.Fatal("a removal cut off cannot be asked for again", again, err)
 	}
 	if err := lifecycle.Remove(ctx, plan.Bytes, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
+	if read, err := store.Read(ctx, file.EnclaveId); err != nil || read.Version != 2 || read.File != nil {
+		t.Fatal("the settings are still there", read, err)
+	}
 	if result, err := lookup(ctx, plan.Bytes, key[:]); err != nil || result.State != ApprovalOutcomeDone ||
-		!bytes.Equal(result.EffectRef, file.EnclaveId.Bytes()) || !slices.Equal(calls, []string{"revoke", "destroy", "retire", "retire"}) {
+		!bytes.Equal(result.EffectRef, file.EnclaveId.Bytes()) || !slices.Equal(calls, []string{"revoke", "destroy", "retire", "retire", "record"}) {
 		t.Fatal("retry", result, calls, err)
 	}
 	status.Known = false

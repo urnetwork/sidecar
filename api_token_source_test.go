@@ -12,6 +12,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/urnetwork/connect"
 )
 
 // §22.5's §18 row at the core (CORE-M8-01): an sdk host's TokenSource refreshes once it holds the core's signer, and
@@ -27,6 +30,9 @@ type testTokenSource struct {
 	signer          SidecarDpopSigner
 	tokenCallbacks  *CallbackList[func(byJwt string)]
 	logoutCallbacks *CallbackList[func(byJwt string, cause string)]
+	// the refreshes the core asked for, and what the host does about each, nil for nothing yet
+	refreshRequests *MonitorValue[int]
+	answerRefresh   func()
 }
 
 func newTestTokenSource(takesSigner bool) *testTokenSource {
@@ -34,6 +40,7 @@ func newTestTokenSource(takesSigner bool) *testTokenSource {
 		takesSigner:     takesSigner,
 		tokenCallbacks:  NewCallbackList[func(byJwt string)](),
 		logoutCallbacks: NewCallbackList[func(byJwt string, cause string)](),
+		refreshRequests: NewMonitorValue(0),
 	}
 }
 
@@ -64,6 +71,31 @@ func (self *testTokenSource) SetDpopSigner(signer SidecarDpopSigner) error {
 func (self *testTokenSource) AddLogoutCallback(callback func(byJwt string, cause string)) func() {
 	callbackId := self.logoutCallbacks.Add(callback)
 	return func() { self.logoutCallbacks.Remove(callbackId) }
+}
+
+// Counts the ask and runs what the test set for it.
+func (self *testTokenSource) RequestRefresh() {
+	self.refreshRequests.Update(func(count int) int { return count + 1 })
+	if self.answerRefresh != nil {
+		self.answerRefresh()
+	}
+}
+
+// Waits until the core has asked for count refreshes.
+func (self *testTokenSource) awaitRefreshRequests(t *testing.T, count int) {
+	t.Helper()
+	deadline := time.After(sidecarTestTimeout)
+	for {
+		requests, changed := self.refreshRequests.Get()
+		if count <= requests {
+			return
+		}
+		select {
+		case <-changed:
+		case <-deadline:
+			t.Fatalf("the core asked the host for %d refreshes, want %d", requests, count)
+		}
+	}
 }
 
 // The host refreshed: its new token goes to every callback.
@@ -107,15 +139,7 @@ func newTokenSourceTestSidecar(t *testing.T, source *testTokenSource) (*Sidecar,
 	t.Helper()
 	instance, enrollment := newTestEnrolledInstance(t)
 	platform := newTestSidecarPlatform()
-	sidecar, err := NewSidecar(context.Background(), &testTokenSourceHost{testSidecarHost: testSidecarHost{store: instance.Store(&enrollment.networkId)}, source: source}, nil, testSidecarSettings(platform))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), sidecarTestTimeout)
-		defer cancel()
-		sidecar.CloseAndWait(ctx)
-	})
+	sidecar := newTokenSourceTestSidecarOn(t, source, instance, enrollment, platform)
 	platform.connected.Set(true)
 	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOnline, 1))
 	for {
@@ -126,6 +150,21 @@ func newTokenSourceTestSidecar(t *testing.T, source *testTokenSource) (*Sidecar,
 		<-changed
 	}
 	return sidecar, enrollment
+}
+
+// The enrollment's sidecar on platform, on a host with source, closed at the test's end.
+func newTokenSourceTestSidecarOn(t *testing.T, source *testTokenSource, instance *SidecarInstance, enrollment *testEnrollment, platform SidecarPlatform) *Sidecar {
+	t.Helper()
+	sidecar, err := NewSidecar(context.Background(), &testTokenSourceHost{testSidecarHost: testSidecarHost{store: instance.Store(&enrollment.networkId)}, source: source}, nil, testSidecarSettings(platform))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), sidecarTestTimeout)
+		defer cancel()
+		sidecar.CloseAndWait(ctx)
+	})
+	return sidecar
 }
 
 // The public key a DPoP proof's header names.
@@ -274,6 +313,59 @@ func TestHostLogoutEndsOnlyItsGeneration(t *testing.T) {
 		if identity := sidecar.currentIdentity(); identity == nil || identity.SidecarId != enrollment.sidecarId {
 			t.Fatal("a host logout dropped the identity")
 		}
+	}
+}
+
+// The host refreshes in the core's place, so a credential connect reports refused is the host's to refresh: a report
+// while the generation starts asks it, and so does one while the generation runs, which a host's schedule days away
+// would leave Offline. A close for unavailability asks for nothing.
+func TestHostRefreshesARefusedCredential(t *testing.T) {
+	source := newTestTokenSource(true)
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestRefusingSidecarPlatform(connect.AuthorizationCloseRejected)
+	sidecar := newTokenSourceTestSidecarOn(t, source, instance, enrollment, platform)
+	source.awaitRefreshRequests(t, 1)
+
+	refreshed := testClientTokenOf(enrollment.networkId, enrollment.clientId)
+	source.refreshed(refreshed)
+	client := platform.awaitOpened(t, 1)
+	installed := func() string {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		if len(client.auths) == 0 {
+			return ""
+		}
+		return client.auths[len(client.auths)-1].ByJwt
+	}()
+	if installed != refreshed {
+		t.Error("the refreshed token did not reach connect, whose hold only a new one ends")
+	}
+
+	platform.connected.Set(true)
+	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOnline, 1))
+	client.args.PlatformTransportSettings.AuthorizationClosed(connect.AuthorizationCloseUnavailable)
+	client.args.PlatformTransportSettings.AuthorizationClosed(connect.AuthorizationCloseRevoked)
+	source.awaitRefreshRequests(t, 2)
+	if requests := sidecar.runningGeneration().tokenManager.Load().requests.Value(); requests != 2 {
+		t.Errorf("%d refresh requests, want one for each refusal", requests)
+	}
+}
+
+// The host's answer to a refusal of the generation's start may be a logout, given at once: the core follows the source
+// before it asks, so the logout ends the generation.
+func TestHostLogoutOnARefusedStartEndsTheGeneration(t *testing.T) {
+	source := newTestTokenSource(true)
+	instance, enrollment := newTestEnrolledInstance(t)
+	source.answerRefresh = func() {
+		source.loggedOut(enrollment.byJwt, sidecarLogoutCauseSessionRevoked)
+	}
+	platform := newTestRefusingSidecarPlatform(connect.AuthorizationCloseRevoked)
+	sidecar := newTokenSourceTestSidecarOn(t, source, instance, enrollment, platform)
+	// until the start, an enrolled sidecar reads as Unenrolled at the generation it is about to run, for no reason
+	ended := atStatus(SidecarStateUnenrolled, 1)
+	status := awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return ended(status) && status.Reason != "" })
+	if status.Reason != SidecarReasonSessionEnded {
+		t.Errorf("reason %q", status.Reason)
 	}
 }
 

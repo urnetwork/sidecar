@@ -148,8 +148,40 @@ func TestTlsComponentFollowsAGeneration(t *testing.T) {
 	}
 }
 
+// A person's rotation reaches the device's key: a new one stands beside the one serving, whether they ask for it or
+// suspect the old one, which alone is then to be revoked.
+func TestSidecarRotatesItsTlsKeyForItsPerson(t *testing.T) {
+	for _, suspected := range []bool{false, true} {
+		fixture := newAttachedTlsCertFixture(t)
+		sidecar := newTestSidecar(t)
+		sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{&TlsComponent{manager: fixture.manager}}}
+		fixture.ensureIssued()
+		before, pending, err := fixture.keys.TlsKeys()
+		if err != nil || pending != nil {
+			t.Fatalf("suspected %t: a key pending before: %v, %v", suspected, pending, err)
+		}
+		if err := sidecar.RotateTlsKey(t.Context(), suspected); err != nil {
+			t.Fatalf("suspected %t: %v", suspected, err)
+		}
+		current, pending, err := fixture.keys.TlsKeys()
+		if err != nil || pending == nil || current.SpkiSha256() != before.SpkiSha256() || pending.SpkiSha256() == before.SpkiSha256() {
+			t.Fatalf("suspected %t: no new key beside the one serving: %v", suspected, err)
+		}
+		reason := TlsKeyRotationRequest
+		if suspected {
+			reason = TlsKeyRotationSuspicion
+		}
+		if pending.Reason() != reason {
+			t.Errorf("suspected %t: the new key's reason is %v", suspected, pending.Reason())
+		}
+	}
+}
+
 func TestSidecarWithNoTlsComponentRefuses(t *testing.T) {
 	sidecar := newTestSidecar(t)
+	if err := sidecar.RotateTlsKey(t.Context(), true); !errors.Is(err, ErrTlsComponentAbsent) {
+		t.Errorf("rotating the key: %v", err)
+	}
 	if _, err := sidecar.EnsureTlsCertificate(t.Context()); !errors.Is(err, ErrTlsComponentAbsent) {
 		t.Errorf("ensure: %v", err)
 	}
@@ -842,6 +874,60 @@ func TestTlsComponentListenServesTheNetworksNamesOnItsIssuedCertificate(t *testi
 	}
 	if !registrations.registrations[1].isClosed() || component.listening() {
 		t.Error("the component's Close left a listener")
+	}
+}
+
+// Who used an app listener is in the network's record (owner decision 25, §16.8): a component made of a Sidecar writes
+// through that Sidecar's writer, a visitor's receipt names the listener's device, grant and name, and a listen whose
+// record does not open registers nothing.
+func TestTlsComponentListenWritesItsVisitorsReceipts(t *testing.T) {
+	sidecar := newTlsListenTestSidecar(t, newTlsTestClock())
+	args, err := sidecar.TlsForegroundComponentArgs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := sidecar.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if writer, err := args.Record(); err != nil || writer != record.Writer() || args.RecordSettings != sidecar.settings.Record {
+		t.Errorf("a Sidecar's component writes through %v by %v: %v", writer, args.RecordSettings, err)
+	}
+
+	fixture := newAttachedTlsCertFixture(t)
+	fixture.ensureIssued()
+	registrations := &testTlsListenRegistrations{edgeNetworkId: NewId()}
+	component, parts := newTlsListenTestComponent(t, fixture, registrations)
+	component.record = func() (RecordWriter, error) { return nil, ErrSidecarStoreLocked }
+	if _, err := component.listen(t.Context(), "tls/443/app", nil, parts); !errors.Is(err, ErrSidecarStoreLocked) || registrations.count() != 0 {
+		t.Fatalf("a listen with no record to write to: %v, %d registrations", err, registrations.count())
+	}
+
+	writer := newTlsReachTestWriter(t)
+	component.record = func() (RecordWriter, error) { return writer, nil }
+	listener, err := component.listen(t.Context(), "tls/443/app", nil, parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveTestTlsApp(t, listener)
+	serverName := "app." + tlsCertTestLabel + "." + tlsCertTestRoot
+	grantExpire := fixture.clock.Now().Add(24 * time.Hour)
+	client := tlsListenTestClient(t, serverName, func() net.Conn {
+		return tlsListenTestVisit(t, registrations.registrations[0], serverName, grantExpire)
+	})
+	if response, body := tlsFrontTestDo(t, client, tlsListenTestRequest(t, serverName, "/")); response.StatusCode != http.StatusOK || body != "app" {
+		t.Fatalf("the visitor got %d %q", response.StatusCode, body)
+	}
+	listener.Close()
+	grant := parts.Policy.PublishGrant("tls/443/app", "app", fixture.clock.Now())
+	// a connection that ends after the close writes its bytes on a receipt of their own, in either order
+	for streamCount := uint64(0); streamCount == 0; {
+		_, receipt := writer.next(t)
+		if receipt.GetKind() != uint32(RecordReachKindPublish) || receipt.GetServerName() != serverName || len(receipt.GetPeers()) != 1 ||
+			!slices.Equal(receipt.GetOwner(), fixture.sidecarId.Bytes()) || !slices.Equal(receipt.GetGrantId(), grant.GrantIds[0]) {
+			t.Errorf("the visitor's receipt: %+v", receipt)
+		}
+		streamCount += receipt.GetStreamCount()
 	}
 }
 

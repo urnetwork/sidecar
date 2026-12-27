@@ -21,13 +21,16 @@ func testComputeFamilyKeys() map[string][]string {
 	networkId := testComputeId("network-a")
 	hotkey := sha256.Sum256([]byte("a provider's hotkey"))
 	return map[string][]string{
-		"compute-1":  {ComputeNetworkRedisKey(networkId), ComputeDirectInFlightRedisKey(hotkey[:]), ComputeDirectPendingRedisKey(hotkey[:])},
-		"compute-2":  {ComputePromoFailureRedisKey(networkId)},
-		"compute-3":  {model.ComputeAbuseHoldRedisKey(networkId)},
-		"compute-4":  {ComputeEnclaveRedisKey(testComputeId("enclave-1"))},
-		"compute-6":  {ComputeBudgetRedisKey(networkId, testComputeId("agent-1")), ComputeSalesRedisKey(networkId), ComputeSalesQuestionRedisKey(networkId), ComputeSalesWorkRedisKey(networkId)},
-		"compute-9":  {ComputeCollateralRedisKey(sha256.Sum256([]byte("a vendor's item"))), ComputePolicyRedisKey(), ComputePolicyVersionRedisKey(), ComputeSalesAnsweringRedisKey()},
-		"compute-10": {ComputeSearchRateRedisKey(networkId), ComputeSearchLimiterRedisKey(), ComputeSearchAdmissionsRedisKey()},
+		"compute-1": {ComputeNetworkRedisKey(networkId), ComputeDirectInFlightRedisKey(hotkey[:]), ComputeDirectPendingRedisKey(hotkey[:])},
+		"compute-2": {ComputePromoFailureRedisKey(networkId)},
+		"compute-3": {model.ComputeAbuseHoldRedisKey(networkId)},
+		"compute-4": {ComputeEnclaveRedisKey(testComputeId("enclave-1"))},
+		"compute-6": {ComputeBudgetRedisKey(networkId, testComputeId("agent-1")), ComputeSalesRedisKey(networkId), ComputeSalesQuestionRedisKey(networkId), ComputeSalesWorkRedisKey(networkId)},
+		"compute-9": {ComputeCollateralRedisKey(sha256.Sum256([]byte("a vendor's item"))), ComputePolicyRedisKey(), ComputePolicyVersionRedisKey(), ComputeSalesAnsweringRedisKey()},
+		"compute-10": {
+			ComputeSearchRateRedisKey(networkId), ComputeSearchLimiterRedisKey(), ComputeSearchAdmissionsRedisKey(),
+			computeSearchTicketKey(hotkey[:]), computeSearchIndexKey(networkId, testComputeId("request-1"), 1), computeSearchLeaseKey(),
+		},
 		"compute-11": {ComputeSearchOutcomesRedisKey()},
 	}
 }

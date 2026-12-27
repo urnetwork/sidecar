@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -33,8 +34,14 @@ type testUrHarnessDaemon struct {
 	closeReply      any
 	closeError      error
 	holdCloseEvents bool
-	replies         chan *sidecar.HarnessEventsReply
-	called          chan testUrHarnessCall
+	// answers harness.compact, whose compaction ends at once where it is nil
+	compact func(ctx context.Context, params *sidecar.HarnessCompactParams) (*sidecar.HarnessCompactReply, error)
+	// the seq a prompt starts after, as the daemon answers it
+	promptAfter uint64
+	// the agent runs, so a prompt is refused and only a steer is taken
+	running atomic.Bool
+	replies chan *sidecar.HarnessEventsReply
+	called  chan testUrHarnessCall
 
 	stateLock sync.Mutex
 	calls     []testUrHarnessCall
@@ -102,7 +109,14 @@ func (self *testUrHarnessDaemon) register(daemon *sidecar.Daemon) {
 			return self.agent, nil
 		}),
 		answered(sidecar.HarnessDaemonMethodPrompt, func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			return &sidecar.HarnessPromptReply{Disposition: sidecar.HarnessPromptStarted, Untrusted: !call.Confirmed}, nil
+			params := &sidecar.HarnessPromptParams{}
+			if err := json.Unmarshal(call.Params, params); err != nil {
+				return nil, err
+			}
+			if self.running.Load() && params.Mode == sidecar.HarnessPromptModePrompt {
+				return nil, sidecar.ErrHarnessAgentRunning
+			}
+			return &sidecar.HarnessPromptReply{Disposition: sidecar.HarnessPromptStarted, Untrusted: !call.Confirmed, After: self.promptAfter}, nil
 		}),
 		{Name: sidecar.HarnessDaemonMethodEvents, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			self.record(sidecar.HarnessDaemonMethodEvents, call)
@@ -129,6 +143,16 @@ func (self *testUrHarnessDaemon) register(daemon *sidecar.Daemon) {
 			cost := &sidecar.HarnessModelSwitchCost{From: self.agent.Model, To: params.Model, ContextTokens: 80_000, CachedPercent: 78,
 				WriteNanoUsd: 720_000, ReadNanoUsd: 1_200_000}
 			return &sidecar.HarnessModelSwitchReply{Cost: cost, Switched: params.Confirm}, nil
+		}),
+		answered(sidecar.HarnessDaemonMethodCompact, func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			if self.compact == nil {
+				return &sidecar.HarnessCompactReply{Compaction: sidecar.NewId(), Done: true}, nil
+			}
+			params := &sidecar.HarnessCompactParams{}
+			if err := json.Unmarshal(call.Params, params); err != nil {
+				return nil, err
+			}
+			return self.compact(ctx, params)
 		}),
 		answered(sidecar.HarnessDaemonMethodClose, func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			if !self.holdCloseEvents {
@@ -164,7 +188,7 @@ func (self *testUrHarnessTty) Write(p []byte) (int, error) {
 }
 
 // The next line, as a secret one.
-func (self *testUrHarnessTty) readSecretLine() ([]byte, error) {
+func (self *testUrHarnessTty) readSecretLine(prompt string) ([]byte, error) {
 	line, err := self.readLine()
 	return []byte(line), err
 }
@@ -393,6 +417,62 @@ func TestUrHarnessQuestionAnsweredBeforeTheViewEnds(t *testing.T) {
 	view.followUnattended(answer)
 	if err := view.waitsForPerson(); err != nil {
 		t.Fatalf("an answered question ended the view: %v", err)
+	}
+}
+
+// The view waits for the prompt it sent, not for an earlier one its first poll replays, whichever of the prompt's answer
+// and its agent_settled comes first; and a line goes as a prompt while such a replay is halfway through an earlier turn.
+func TestUrHarnessWaitsForItsOwnPromptToSettle(t *testing.T) {
+	fake := newTestUrHarnessDaemon()
+	fake.promptAfter = 4
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), fake.register)
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	ctx := t.Context()
+	event := func(eventType string, seq int) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"type":"%s","agent":"%s","seq":%d}`, eventType, fake.agent.Agent, seq))
+	}
+	open := func() *urHarnessView {
+		return &urHarnessView{cli: cli, agent: fake.agent, settled: make(chan struct{}, 1)}
+	}
+	send := func(view *urHarnessView) {
+		t.Helper()
+		if _, err := view.line(ctx, urHarnessInputLine{text: "And then?"}, &sidecar.HarnessCloseReply{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	view := open()
+	view.show(ctx, event("agent_start", 1))
+	send(view)
+	view.show(ctx, event("agent_settled", 4))
+	if !view.awaitingSettle() {
+		t.Fatal("an earlier turn's end ended the wait for the prompt the view sent")
+	}
+	view.show(ctx, event("agent_start", 5))
+	view.show(ctx, event("agent_settled", 8))
+	if view.awaitingSettle() {
+		t.Fatal("the view still waits after its prompt settled")
+	}
+
+	early := open()
+	early.show(ctx, event("agent_settled", 8))
+	send(early)
+	if early.awaitingSettle() {
+		t.Fatal("a prompt that settled before its answer still holds the view")
+	}
+
+	fake.running.Store(true)
+	send(open())
+	modes := []string{}
+	for _, call := range fake.callsOf(sidecar.HarnessDaemonMethodPrompt) {
+		params := &sidecar.HarnessPromptParams{}
+		if err := json.Unmarshal(call.params, params); err != nil {
+			t.Fatal(err)
+		}
+		modes = append(modes, params.Mode)
+	}
+	if !slices.Equal(modes, []string{"prompt", "prompt", "prompt", "steer"}) {
+		t.Fatalf("the lines went as %v", modes)
 	}
 }
 

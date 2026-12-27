@@ -37,7 +37,7 @@ func (self *testTemplateReviewHost) readChecks(context.Context, *ProgramStore, *
 }
 
 // Only a previously measured report.
-func (self *testTemplateReviewHost) readReport(context.Context, *ProgramStore, *ProgramVersion) (*templateEvalSnapshot, error) {
+func (self *testTemplateReviewHost) readReport(context.Context, *ProgramStore, *ProgramVersion, string) (*templateEvalSnapshot, error) {
 	return self.eval, nil
 }
 
@@ -102,7 +102,7 @@ func TestProgramTemplateReviewPrivate(t *testing.T) {
 	if err != nil || updated.Rules[0].Paused || !run.health.Rules[0].Paused {
 		t.Fatal("altered history", err)
 	}
-	if _, err := service.report(t.Context(), id); err == nil {
+	if _, err := service.report(t.Context(), id, ""); err == nil {
 		t.Fatal("lint report became a measurement")
 	}
 	version.Program.Template = &ProgramTemplate{Id: "evals"}
@@ -113,10 +113,10 @@ func TestProgramTemplateReviewPrivate(t *testing.T) {
 	}
 	host.eval = &templateEvalSnapshot{entry: version.EntryId, program: id, plan: plan, report: report}
 	host.reject = host.reads + 2
-	if _, err := service.report(t.Context(), id); !errors.Is(err, ErrProgramVersionConflict) {
+	if _, err := service.report(t.Context(), id, ""); !errors.Is(err, ErrProgramVersionConflict) {
 		t.Fatal("stale evaluation", err)
 	}
-	if result, err := service.report(t.Context(), id); err != nil || result.Report.Verdict != "helps" {
+	if result, err := service.report(t.Context(), id, ""); err != nil || result.Report.Verdict != "helps" {
 		t.Fatal("lost measured verdict", err)
 	}
 }

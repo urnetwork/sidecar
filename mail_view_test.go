@@ -338,7 +338,7 @@ func TestMailFormatLabelTableIsTheCodes(t *testing.T) {
 		}
 		tabled = append(tabled, strings.Trim(name, "`"))
 	}
-	coded := []string{MailLabelSent, MailLabelSpam, MailLabelNotSpam, MailLabelArchive, MailLabelRuleUnopened}
+	coded := []string{MailLabelSent, MailLabelSpam, MailLabelNotSpam, MailLabelArchive, MailLabelRuleUnopened, MailLabelReported, MailLabelReportedProvider}
 	if !slices.Equal(tabled, coded) {
 		t.Errorf("MAIL-FORMAT.md's label table names %v, and the code %v", tabled, coded)
 	}
@@ -452,6 +452,49 @@ func TestMailViewPassesOverWhatBreaksTheFormat(t *testing.T) {
 	}
 }
 
+// A segment or a reference that does not open hides what it holds alone: the month's other mail is listed and the file
+// counted. A read that fails withholds the page, as it may say more at the next.
+func TestMailViewPassesOverAFileThatDoesNotOpen(t *testing.T) {
+	month := MailYearMonth(202611)
+	away := errors.New("the store is away")
+	store := newMailTestStore()
+	for n := range uint64(3) {
+		entry := testMailIndexEntry(n+1, testMailDayMillis(month, int(n)+1))
+		store.put(MailIndexPath(month, n), mailSegmentAppend(nil, testMailRecord(t, entry)))
+	}
+	testMailFlag(t, store, 1, &MailFlagChange{Month: month, MessageId: testMailId(1), Kind: protocol.MailFlagKind_MAIL_FLAG_SEEN, Set: true})
+	reference, err := proto.Marshal(&protocol.MailGroupRef{RepoId: testMailGroupId.Bytes(), MessageId: testMailId(9).Bytes()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.put(MailGroupRefPath(month, testMailId(9)), reference)
+	// the group reads and no longer holds the referenced message
+	groups := map[Id]mailStore{testMailGroupId: newMailTestStore()}
+	for _, path := range []string{MailIndexPath(month, 1), MailFlagPath(month, 0), MailGroupRefPath(month, testMailId(9))} {
+		want := []uint64{3, 2, 1}
+		if path == MailIndexPath(month, 1) {
+			want = []uint64{3, 1}
+		}
+		for _, readErr := range []error{ErrEvsSealInvalid, ErrEvsErased, ErrEvsObjectMissing, ErrEvsEntryRefused, away} {
+			view := testMailView(&mailUnopenedTestStore{mailStore: store, unopened: []string{path}, err: readErr}, groups, nil)
+			page, err := view.List(t.Context(), &MailListArgs{Folder: MailFolderAll, Limit: 10})
+			if readErr == away {
+				if !errors.Is(err, away) {
+					t.Errorf("%s: a read that fails: %+v, %v", path, page, err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Errorf("%s, %v: %v", path, readErr, err)
+				continue
+			}
+			if got := testMailEntryNumbers(page.Entries); !slices.Equal(got, want) || page.Unreadable != 1 {
+				t.Errorf("%s, %v: listed %v, %d unreadable", path, readErr, got, page.Unreadable)
+			}
+		}
+	}
+}
+
 // Entry and Flags by month and id; one appended after its month was kept is read again once; an absent one is
 // ErrMailViewEntryAbsent.
 func TestMailViewEntryAndFlags(t *testing.T) {
@@ -495,6 +538,66 @@ func TestMailViewObservesTheClock(t *testing.T) {
 	if hlc.Tick() <= ahead {
 		t.Error("the view did not raise the clock")
 	}
+}
+
+// A mail app's folder comes as one page (MailImapStore.listAll): every entry of full segments, each decoded from its own
+// record, newest first and once.
+func TestMailViewListsFullSegmentsAsOnePage(t *testing.T) {
+	const month = MailYearMonth(202601)
+	const segmentCount = 3
+	store := newMailTestStore()
+	want := []uint64{}
+	for segmentNumber := range uint64(segmentCount) {
+		segment := []byte{}
+		for index := range uint64(MailIndexSegmentMaxEntryCount) {
+			number := segmentNumber*MailIndexSegmentMaxEntryCount + index
+			segment = mailSegmentAppend(segment, testMailRecord(t, testMailIndexEntry(number, testMailDayMillis(month, 1)+number)))
+			want = append(want, number)
+		}
+		store.put(MailIndexPath(month, segmentNumber), segment)
+	}
+	slices.Reverse(want)
+	start := time.Now()
+	entries, unreadable := testMailListAll(t, testMailView(store, nil, nil), MailFolderAll, "", 2*len(want))
+	t.Logf("%d entries listed in %s", len(entries), time.Since(start))
+	if numbers := testMailEntryNumbers(entries); unreadable != 0 || !slices.Equal(numbers, want) {
+		t.Fatalf("%d entries listed and %d passed over, not each of the %d newest first", len(numbers), unreadable, len(want))
+	}
+}
+
+// A page reads each row where its kept segment says that it is, and walks no record before it: with a walk for each row, a
+// whole folder cost the square of its months. The bytes that a walk begins with are broken between the two pages, and no
+// row's own are.
+func TestMailViewReadsARowWithoutWalkingItsSegment(t *testing.T) {
+	const month = MailYearMonth(202601)
+	store := newMailTestStore()
+	segment := []byte{}
+	for number := range uint64(6) {
+		segment = mailSegmentAppend(segment, testMailRecord(t, testMailIndexEntry(number, testMailDayMillis(month, 1)+number)))
+	}
+	store.put(MailIndexPath(month, 0), segment)
+	view := testMailView(store, nil, nil)
+	list := func(after *MailListCursor, limit int, want ...uint64) *MailListPage {
+		t.Helper()
+		page, err := view.List(t.Context(), &MailListArgs{Folder: MailFolderAll, After: after, Limit: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if numbers := testMailEntryNumbers(page.Entries); page.Unreadable != 0 || !slices.Equal(numbers, want) {
+			t.Fatalf("listed %v and passed %d over, want %v", numbers, page.Unreadable, want)
+		}
+		return page
+	}
+	first := list(nil, 2, 5, 4)
+	if len(view.segments) != 1 {
+		t.Fatalf("%d segments kept", len(view.segments))
+	}
+	walked := view.segments[0].content
+	clear(walked[:1])
+	if err := mailSegmentRecords(walked, func(index int, record []byte) error { return nil }); !errors.Is(err, ErrMailSegmentInvalid) {
+		t.Fatalf("the segment is still walked: %v", err)
+	}
+	list(first.Next, 10, 3, 2, 1, 0)
 }
 
 // The live heap after a collection, in bytes.

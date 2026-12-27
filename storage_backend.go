@@ -192,6 +192,8 @@ type StorageBackend struct {
 	byteCount int64
 	// whether byteCount is of the whole store
 	isCounted bool
+	// what writes added less what deletes freed since the open, which no count sets
+	grownByteCount int64
 	// a count under way, nil otherwise
 	counting *storageCounting
 
@@ -637,11 +639,20 @@ func (self *StorageBackend) ByteCount() (byteCount int64, isCounted bool) {
 	return self.byteCount, self.isCounted
 }
 
+// What the store's writes added to its files since its open, less what its deletes freed. ByteCount moves when a count
+// ends too, by files that already stood on the disk, so what the disk lost since a moment is told by this alone.
+func (self *StorageBackend) GrownByteCount() int64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.grownByteCount
+}
+
 // A file of key grew, or shrank, by byteCount.
 func (self *StorageBackend) noteBytes(key string, byteCount int64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.byteCount += byteCount
+	self.grownByteCount += byteCount
 	// past the cursor the count will see the file itself
 	if self.counting != nil && key <= self.counting.cursor {
 		self.counting.byteCount += byteCount
@@ -927,6 +938,17 @@ func (self *StorageBackend) HoldExport(ctx context.Context) (*StorageExportHold,
 	return &StorageExportHold{backend: self, hold: hold}, nil
 }
 
+// Takes the export hold of the store whose service filled host, for the evs engine that hands a store out to the device
+// exporting it (§11.12's store row): HoldExport on the store's backend. ErrStorageStoreUnreachable for any other host.
+func StorageHostHoldExport(ctx context.Context, host *ServiceHost) (*StorageExportHold, error) {
+	if host != nil {
+		if store, ok := host.Blobs.(*storageBlobStore); ok && store != nil {
+			return store.backend.HoldExport(ctx)
+		}
+	}
+	return nil, ErrStorageStoreUnreachable
+}
+
 // Makes holdStampMs no earlier than the stamp of any object that stands, once a process: one pass over every object's
 // header, a page of CountPageCount at a time, writes going on between its pages. A write of this process raises
 // holdStampMs before it lands (holdBefore), so what the pass does not meet is bounded too, and from the pass's end on
@@ -1006,11 +1028,7 @@ func (self *StorageExportHold) state(key string) (asideName string, isFresh bool
 func (self *StorageExportHold) Stat(ctx context.Context, key string) (*StorageObject, error) {
 	var found *StorageObject
 	err := self.open(ctx, key, func(object *storageObject) error {
-		found = &StorageObject{
-			Key:       key,
-			ByteCount: object.header.bodyByteCount,
-			Sha256:    slices.Clone(object.header.bodySha256[:]),
-		}
+		found = object.listed(key)
 		return object.file.Close()
 	})
 	if errors.Is(err, ErrBlobNotFound) {
@@ -1051,8 +1069,8 @@ func (self *StorageExportHold) open(ctx context.Context, key string, visit func(
 	})
 }
 
-// The snapshot's objects under keyPrefix after the key after, in key order, from a page of at most limit of the
-// store's keys: the objects, the key the next page starts after, and whether more may follow. A page may hold fewer
+// The snapshot's objects under keyPrefix after the key after, in key order, at most limit, from a page of the store's
+// keys: the objects, the key the next page starts after, and whether more may follow. A page may hold fewer
 // than limit objects, or none, while more follow.
 func (self *StorageExportHold) List(ctx context.Context, keyPrefix string, after string, limit int) (objects []*StorageObject, next string, more bool, err error) {
 	if limit <= 0 {
@@ -1066,14 +1084,7 @@ func (self *StorageExportHold) List(ctx context.Context, keyPrefix string, after
 	live := []*listed{}
 	deadline := backend.clock.Now().Add(backend.settings.RequestTimeout)
 	more, err = backend.list(ctx, keyPrefix, after, limit, deadline, EvsStoreObjectExportable, func(object *storageObject, key string) {
-		live = append(live, &listed{
-			object: &StorageObject{
-				Key:       key,
-				ByteCount: object.header.bodyByteCount,
-				Sha256:    slices.Clone(object.header.bodySha256[:]),
-			},
-			stampMs: object.header.lastModified.UnixMilli(),
-		})
+		live = append(live, &listed{object: object.listed(key), stampMs: object.header.lastModified.UnixMilli()})
 	})
 	if err != nil {
 		return nil, "", false, err
@@ -1134,6 +1145,11 @@ func (self *StorageExportHold) List(ctx context.Context, keyPrefix string, after
 		if err := takeAside(asideKeys[index]); err != nil {
 			return nil, "", false, err
 		}
+	}
+	if limit < len(objects) {
+		// the objects kept aside stand beside the page's keys: what does not fit starts the next page
+		objects = objects[:limit]
+		next, more = objects[limit-1].Key, true
 	}
 	return objects, next, more, nil
 }

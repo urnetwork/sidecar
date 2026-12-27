@@ -133,6 +133,9 @@ func mcpServiceError(err error) error {
 	switch {
 	case errors.Is(err, sidecar.ErrServiceToolArgs):
 		return errMcpServiceArguments
+	case errors.Is(err, sidecar.ErrHumanInputUnavailable):
+		// this device cannot ask the person: the agent reads which can, and sending it again here changes nothing
+		return NewMcpError(McpCodeUnavailable, err.Error(), false)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return errMcpCanceled
 	}
@@ -177,6 +180,10 @@ func mcpServiceEnv(call *McpCall, result *McpResult) *sidecar.ServiceToolEnv {
 		MarkRead: func(ctx context.Context, definition *sidecar.ServiceDefinition) error {
 			if definition == nil {
 				return errMcpServiceUnavailable
+			}
+			// a service's answer is the person's own mail, files or calendar: under the floor as every read is (§47.6)
+			if err := result.UnderReadFloor(ctx, nil); err != nil {
+				return err
 			}
 			if definition.ModelRule == sidecar.ServiceModelAny {
 				return nil

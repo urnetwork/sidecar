@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 
 	"google.golang.org/protobuf/proto"
@@ -15,7 +16,8 @@ import (
 )
 
 // A runner may claim one new occurrence, skip one, or finish its own
-// claimed run. A skipped occurrence retains a possible running id. A run
+// claimed run. A skipped occurrence retains a possible running id. A
+// claim that leaves the time alone is a person's Run or it is refused. A run
 // that didn't complete says why, and may pause the schedule with that
 // (program_schedule_failure.go). Only a person sets it going again.
 func programRunnerTransition(runner Id, previous *programScheduleVersion, body *protocol.ProgramScheduleBody) bool {
@@ -30,9 +32,10 @@ func programRunnerTransition(runner Id, previous *programScheduleVersion, body *
 	expected.LastTimeMillis = body.GetLastTimeMillis()
 	expected.LastRunId = body.GetLastRunId()
 	expected.LastOutcome = body.GetLastOutcome()
+	expected.LastResultJson = body.GetLastResultJson()
 	expected.OffReason = ""
 	switch body.GetLastOutcome() {
-	case ProgramScheduleStopped, ProgramSchedulePausedTimeout:
+	case ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramSchedulePausedTimeout:
 		if len(body.GetOffReason()) > programScheduleReasonMaxByteCount {
 			return false
 		}
@@ -41,7 +44,7 @@ func programRunnerTransition(runner Id, previous *programScheduleVersion, body *
 			expected.State = programScheduleStatePaused
 		}
 	}
-	if !proto.Equal(expected, body) {
+	if !programResultFollows(previous.body, body) || !proto.Equal(expected, body) {
 		return false
 	}
 	advanced := body.GetLastTimeMillis() > previous.body.GetLastTimeMillis()
@@ -49,10 +52,10 @@ func programRunnerTransition(runner Id, previous *programScheduleVersion, body *
 	valid := len(body.GetLastRunId()) == len(Id{}) && recordIdOf(body.GetLastRunId()) != (Id{})
 	switch body.GetLastOutcome() {
 	case ProgramScheduleRunning:
-		return advanced && valid && !same
+		return valid && !same && (advanced || programPersonalClaim(previous.body, body))
 	case ProgramScheduleSkippedBusy, ProgramScheduleSkippedLate, ProgramScheduleSkippedLimit:
 		return advanced && same
-	case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleInterrupted, ProgramSchedulePausedTimeout:
+	case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramScheduleInterrupted, ProgramSchedulePausedTimeout:
 		return same && valid
 	default:
 		return false
@@ -62,17 +65,30 @@ func programRunnerTransition(runner Id, previous *programScheduleVersion, body *
 // Walk from oldest to newest after the chain check. Each runner row
 // belongs to this activation and every finish follows its own claim.
 // Ordinary edits can copy a result but cannot introduce an enclave's
-// permission or settle a different runner's work.
+// permission or settle a different runner's work. A run that its person's
+// new approval found going is still its runner's to end, where that
+// approval names the same runner, and nobody else's.
 func programCheckRunnerWriters(chain []*programScheduleVersion) bool {
 	var previous *programScheduleVersion
 	var activation *programScheduleVersion
 	var active *programScheduleVersion
+	// a claim that was going as its approval was replaced
+	var carried *programScheduleVersion
 	for i := len(chain) - 1; i >= 0; i-- {
 		next := chain[i]
 		body := next.body
+		if previous == nil && len(body.GetLastResultJson()) != 0 || previous != nil && !programResultFollows(previous.body, body) {
+			return false
+		}
 		if previous == nil || !bytes.Equal(body.GetApprovalId(), previous.body.GetApprovalId()) {
 			activation = next
+			if active != nil {
+				carried = active
+			}
 			active = nil
+			if carried != nil && (!bytes.Equal(body.GetRunnerSidecarId(), carried.writer[:]) || !bytes.Equal(body.GetLastRunId(), carried.body.GetLastRunId())) {
+				carried = nil
+			}
 		}
 		if next.enclaveWriter {
 			if activation == next || activation.enclaveWriter || len(activation.actionId) != sha256.Size || len(next.actionId) != 0 ||
@@ -84,12 +100,17 @@ func programCheckRunnerWriters(chain []*programScheduleVersion) bool {
 				if active != nil {
 					return false
 				}
-				active = next
-			case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleInterrupted, ProgramSchedulePausedTimeout:
-				if active == nil || active.writer != next.writer || !bytes.Equal(body.GetLastRunId(), active.body.GetLastRunId()) {
+				active, carried = next, nil
+			case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramScheduleInterrupted, ProgramSchedulePausedTimeout:
+				claim := cmp.Or(active, carried)
+				if claim == nil || claim.writer != next.writer || !bytes.Equal(body.GetLastRunId(), claim.body.GetLastRunId()) {
 					return false
 				}
-				active = nil
+				if programPersonalRun(claim.body) && body.GetLastTimeMillis() != previous.body.GetLastTimeMillis() {
+					// a person's Run never consumes an occurrence of the trigger
+					return false
+				}
+				active, carried = nil, nil
 			}
 		}
 		previous = next

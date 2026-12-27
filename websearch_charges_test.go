@@ -9,6 +9,7 @@ package sidecar
 // the last a Sidecar's own to a broker behind its transport in one test.
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -93,6 +94,17 @@ func (self *testWebSearchDisputeRoute) Dispute(ctx context.Context, dispute *Web
 		self.disputes[dispute.Charge.SubjectRef] = dispute
 	}
 	return nil
+}
+
+// The broker's dispute route: each dispute kept and answered recorded.
+type testWebSearchDisputeBroker struct {
+	disputes []*protocol.InferDispute
+}
+
+// See InferDisputeBroker.
+func (self *testWebSearchDisputeBroker) Dispute(ctx context.Context, dispute *protocol.InferDispute) (*protocol.InferDisputeAnswer, error) {
+	self.disputes = append(self.disputes, dispute)
+	return &protocol.InferDisputeAnswer{Recorded: true}, nil
 }
 
 // The check's world: a member, an agent on a device that writes to the record all the time, a clock, and the fakes.
@@ -371,6 +383,34 @@ func TestWebSearchSurplusReachesTheBroker(t *testing.T) {
 		if sent := fetch.sent(t); len(sent) != before+1 || sent[before].Provider != WebSearchEngineBrave {
 			t.Fatalf("%s: %v", name, sent[before:])
 		}
+	}
+}
+
+// On a Sidecar a surplus goes to INFER's charge watch, which files it with the provider's slug, the charge and its
+// request id; a charge naming a provider this release does not know is not filed.
+func TestWebSearchChargeCheckFilesWithTheChargeWatch(t *testing.T) {
+	world := newTestWebSearchChargeWorld(t)
+	broker := &testWebSearchDisputeBroker{}
+	watch, err := NewInferChargeWatch(context.Background(), &InferChargeWatchArgs{Settings: DefaultInferSettings(), Disputes: broker, Clock: world.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	planted, unknown := world.charge(NewId(), 10*time.Minute), world.charge(NewId(), 12*time.Minute)
+	planted.Provider, planted.Units.Searches = 8, 1
+	unknown.Provider = 99
+	world.charges.charges = []*ComputeChargeRow{planted, unknown}
+	check := world.check(&webSearchSidecarDisputes{chargeWatch: func() (*InferChargeWatch, error) { return watch, nil }})
+	result, err := check.Check(context.Background())
+	if err != nil || len(result.Disputed) != 1 || result.Disputed[0] != planted || result.Failed != 1 {
+		t.Fatalf("the result %+v %v", result, err)
+	}
+	if len(broker.disputes) != 1 || !bytes.Equal(broker.disputes[0].GetRequestId(), planted.SubjectRef.Bytes()) ||
+		!bytes.Equal(broker.disputes[0].GetChargeId(), planted.ChargeId.Bytes()) || broker.disputes[0].GetProvider() != "parallel" ||
+		broker.disputes[0].GetProviderUsage().GetSearches() != 1 || broker.disputes[0].GetDeviceUsage().GetSearches() != 0 {
+		t.Fatalf("filed %v", broker.disputes)
+	}
+	if mismatches := watch.Mismatches(); len(mismatches) != 1 || mismatches[0].RequestId != planted.SubjectRef || !mismatches[0].Disputed {
+		t.Fatalf("kept %+v", mismatches)
 	}
 }
 

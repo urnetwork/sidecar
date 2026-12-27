@@ -82,7 +82,7 @@ func TestHarnessFailureChoiceOffers(t *testing.T) {
 
 	// a buyer is offered add credit
 	router := newHarnessScriptedRouter(t)
-	purchases := &harnessTestPurchases{mayBuy: true}
+	purchases := &harnessTestPlans{harnessTestPurchases: harnessTestPurchases{mayBuy: true}, line: "Compute Pro adds 15 compute credits each month"}
 	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Purchases: purchases})
 	agent := world.agent(t, nil)
 	defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
@@ -91,7 +91,7 @@ func TestHarnessFailureChoiceOffers(t *testing.T) {
 	agent.Prompt(context.Background(), "go", nil)
 	request := asked(world, agent, log)
 	if !slices.Contains(request.Options, HarnessFailureAddCredit) || !strings.Contains(request.Title, "insufficient_quota") ||
-		!strings.Contains(request.Title, harnessTestModel) {
+		!strings.Contains(request.Title, harnessTestModel) || !strings.HasSuffix(request.Message, " Compute Pro adds 15 compute credits each month.") {
 		t.Fatalf("a buyer's choice: %+v", request)
 	}
 	retry := HarnessFailureRetry
@@ -117,6 +117,40 @@ func TestHarnessFailureChoiceOffers(t *testing.T) {
 	world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Cancelled: true})
 	log.until(t, HarnessEventAgentSettled)
 
+	// a device that can run no local model says so and asks again, without that choice, and the others still work
+	router = newHarnessScriptedRouter(t)
+	world = newHarnessTestWorld(t, router, nil, nil)
+	agent = world.agent(t, nil)
+	defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
+	log = harnessCollect(t, agent)
+	router.script(&harnessScriptedCall{refuse: balance}, harnessTextCall("done after all"))
+	agent.Prompt(context.Background(), "go", nil)
+	request = asked(world, agent, log)
+	if !slices.Contains(request.Options, HarnessFailureLocal) || strings.Contains(request.Message, harnessFailureNoLocal) {
+		t.Fatalf("the first question: %+v", request)
+	}
+	// who read this question, as the daemon does for a terminal that attaches, still holds its choices once it is answered
+	listed := world.harness.UiBroker().Pending(agent.Run().Id())[0]
+	offered := slices.Clone(listed.Options)
+	local := HarnessFailureLocal
+	if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Value: &local}); err != nil {
+		t.Fatal(err)
+	}
+	request = asked(world, agent, log)
+	if !slices.Equal(listed.Options, offered) {
+		t.Fatalf("the question before now offers %q, not %q", listed.Options, offered)
+	}
+	if slices.Contains(request.Options, HarnessFailureLocal) || !slices.Contains(request.Options, HarnessFailureRetry) ||
+		request.Message != balance.Message+" "+harnessFailureNoLocal {
+		t.Fatalf("the question after a local model that is not there: %+v", request)
+	}
+	if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Value: &retry}); err != nil {
+		t.Fatal(err)
+	}
+	if events := log.until(t, HarnessEventAgentSettled); harnessStopReason(events[len(events)-1]) != HarnessStopEnded {
+		t.Fatalf("a retry after no local model: %q", harnessStopReason(events[len(events)-1]))
+	}
+
 	// raise the budget files kind 21 and calls again once approved
 	router = newHarnessScriptedRouter(t)
 	approvals := newHarnessTestApprovals()
@@ -130,7 +164,7 @@ func TestHarnessFailureChoiceOffers(t *testing.T) {
 	defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
 	log = harnessCollect(t, agent)
 	router.script(&harnessScriptedCall{refuse: &InferError{Code: InferErrorInsufficientQuota, Reason: InferQuotaReasonBudget,
-		Budget: budget.Id.String(), Period: "day", Model: harnessTestModel, Message: "the day's budget ran out"}},
+		Budget: ComputeBudgetNameAgent, Period: "day", Model: harnessTestModel, Message: "the day's budget ran out"}},
 		harnessTextCall("raised and done"))
 	agent.Prompt(context.Background(), "go", nil)
 	request = asked(world, agent, log)
@@ -149,6 +183,42 @@ func TestHarnessFailureChoiceOffers(t *testing.T) {
 	if events := log.until(t, HarnessEventAgentSettled); harnessStopReason(events[len(events)-1]) != HarnessStopEnded {
 		t.Fatalf("after the raise: %q", harnessStopReason(events[len(events)-1]))
 	}
+
+	// an agent opened with no budget of its own is held to the device's default, which is raised the same way; where the
+	// device holds none there is nothing to raise
+	for _, held := range []uint64{5 * 1000 * 1000 * 1000, 0} {
+		router = newHarnessScriptedRouter(t)
+		defaults := &harnessTestDefaultRaiser{capNanoUsd: held}
+		world = newHarnessTestWorld(t, router, nil, &HarnessArgs{BudgetRaiser: defaults})
+		agent = world.agent(t, nil)
+		defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
+		log = harnessCollect(t, agent)
+		router.script(&harnessScriptedCall{refuse: &InferError{Code: InferErrorInsufficientQuota, Reason: InferQuotaReasonBudget,
+			Budget: ComputeBudgetNameAgent, Period: "day", Model: harnessTestModel, Message: "the agent budget for the day ran out"}})
+		agent.Prompt(context.Background(), "go", nil)
+		request = asked(world, agent, log)
+		if slices.Contains(request.Options, HarnessFailureRaiseBudget) != (held != 0) {
+			t.Fatalf("the choice of an agent with the default budget %d: %+v", held, request)
+		}
+		world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Cancelled: true})
+		log.until(t, HarnessEventAgentSettled)
+	}
+
+	// a budget that is not the agent's: raising the agent's would leave it standing, so no raise is offered
+	router = newHarnessScriptedRouter(t)
+	world = newHarnessTestWorld(t, router, nil, &HarnessArgs{BudgetRaiser: raiser})
+	agent = world.agent(t, &HarnessAgentSpec{Budget: budget})
+	defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
+	log = harnessCollect(t, agent)
+	router.script(&harnessScriptedCall{refuse: &InferError{Code: InferErrorInsufficientQuota, Reason: InferQuotaReasonBudget,
+		Budget: ComputeBudgetNameCeiling, Period: "day", Model: harnessTestModel, Message: "the ceiling budget for the day ran out"}})
+	agent.Prompt(context.Background(), "go", nil)
+	request = asked(world, agent, log)
+	if slices.Contains(request.Options, HarnessFailureRaiseBudget) || !strings.Contains(request.Message, "the ceiling budget for the day") {
+		t.Fatalf("the device ceiling's choice: %+v", request)
+	}
+	world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Cancelled: true})
+	log.until(t, HarnessEventAgentSettled)
 
 	// held: retried at the broker's time, HeldRetryCount times, offering nothing, then reported
 	router = newHarnessScriptedRouter(t)
@@ -234,6 +304,56 @@ func TestHarnessWaitsForAnotherCallOfItsNetwork(t *testing.T) {
 	}
 }
 
+// A refusal's own time holds a run at most RetryMaxWait: one a moment later ends the call at once with an error that
+// says the time, whether a provider at capacity or the broker's held named it, and one at the limit is waited for.
+func TestHarnessRetryWaitsNoLongerThanItsLimit(t *testing.T) {
+	limit := DefaultHarnessSettings().RetryMaxWait
+	for _, test := range []struct {
+		name   string
+		code   InferErrorCode
+		reason string
+		wait   time.Duration
+		calls  int
+	}{
+		{name: "capacity past the limit", code: InferErrorCapacity, wait: limit + time.Second, calls: 1},
+		{name: "capacity at the limit", code: InferErrorCapacity, wait: limit, calls: 2},
+		{name: "held past the limit", code: InferErrorInsufficientQuota, reason: InferQuotaReasonHeld, wait: limit + time.Second, calls: 1},
+		{name: "held at the limit", code: InferErrorInsufficientQuota, reason: InferQuotaReasonHeld, wait: limit, calls: 2},
+	} {
+		router := newHarnessScriptedRouter(t)
+		world := newHarnessTestWorld(t, router, nil, nil)
+		agent := world.agent(t, nil)
+		log := harnessCollect(t, agent)
+		at := world.clock.Now().Add(test.wait)
+		router.script(&harnessScriptedCall{refuse: &InferError{Code: test.code, Reason: test.reason, RetryAtMs: at.UnixMilli(),
+			Model: harnessTestModel, Message: "not now"}}, harnessTextCall("done"))
+		if err := agent.Prompt(context.Background(), "go", nil); err != nil {
+			t.Fatal(err)
+		}
+		if test.calls == 2 {
+			<-router.called
+			if err := world.clock.AwaitTimers(context.Background(), 1); err != nil {
+				t.Fatal(err)
+			}
+			world.clock.Advance(test.wait)
+		}
+		events := log.until(t, HarnessEventAgentSettled)
+		settled := events[len(events)-1]
+		errorMessage := ""
+		settled.Decode("errorMessage", &errorMessage)
+		want := HarnessStopEnded
+		if test.calls == 1 {
+			want = HarnessStopError
+		}
+		if calls := len(router.made()); calls != test.calls || harnessStopReason(settled) != want {
+			t.Fatalf("%s: %d calls, stop %q, %q", test.name, calls, harnessStopReason(settled), errorMessage)
+		}
+		if test.calls == 1 && !strings.Contains(errorMessage, at.UTC().Format(time.RFC3339)) {
+			t.Errorf("%s: the error names no time: %q", test.name, errorMessage)
+		}
+	}
+}
+
 // BAL's purchase rights as a test fixes them.
 type harnessTestPurchases struct {
 	mayBuy bool
@@ -242,6 +362,17 @@ type harnessTestPurchases struct {
 
 func (self *harnessTestPurchases) MayBuy(ctx context.Context) (bool, string, error) {
 	return self.mayBuy, self.who, nil
+}
+
+// Purchase rights that know the plans, as the compute client's do.
+type harnessTestPlans struct {
+	harnessTestPurchases
+	line string
+}
+
+// The line the test set.
+func (self *harnessTestPlans) PlanLine(ctx context.Context) (string, error) {
+	return self.line, nil
 }
 
 // Kind 21's builder as a test stands it in: an action its fake gate takes, as kind 21 for the run's check.
@@ -262,6 +393,17 @@ func (self *harnessTestRaiser) BudgetRaise(ctx context.Context, raise *HarnessBu
 	stored.Action.Kind = uint32(SidecarActionComputeBudgetRaise)
 	return &HarnessAuthorizeRequest{Kind: SidecarActionComputeBudgetRaise, Action: stored, PolicyRisk: SidecarRiskNormal,
 		AgentAskedRisk: SidecarRiskNormal, Effect: &harnessTestEffect{}}, nil
+}
+
+// A raiser that holds every agent to one default cap.
+type harnessTestDefaultRaiser struct {
+	harnessTestRaiser
+	capNanoUsd uint64
+}
+
+// The one default cap, whoever asks.
+func (self *harnessTestDefaultRaiser) BudgetCap(ctx context.Context, raise *HarnessBudgetRaise) (uint64, error) {
+	return self.capNanoUsd, nil
 }
 
 func (self *harnessTestRaiser) count() int {

@@ -212,9 +212,6 @@ func TestComputeDefaultBudgetLinesFollowSection165(t *testing.T) {
 		{subject: sidecarId, budget: ComputeBudgetTagged, period: ComputeBudgetPeriodDay, cap: usd(5)},
 		{subject: sidecarId, budget: ComputeBudgetTagged, period: ComputeBudgetPeriodMonth, cap: usd(50)},
 	})
-	if _, err := ComputeDefaultBudgetLines(settings, &ComputeBudgetCaller{SidecarId: sidecarId, PolicyNamesBudgets: true}); !errors.Is(err, ErrComputeBudgetsUnread) {
-		t.Errorf("a policy's budgets: %v", err)
-	}
 }
 
 // What each call refuses before Redis: the paths not built, a kind a path does not hold or settle, amounts past Lua's

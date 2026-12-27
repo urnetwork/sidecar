@@ -7,9 +7,16 @@
 //	hosted     a compute plan's network and a Team, unchanged: a block drawn at random, cycled or chosen by an admin
 //	           (D-BRIDGE-16); a host's address drawn at random or chosen by `ur tun ip <ip>`; the ledger's first claim in
 //	           log order wins
+//	team       hosted in a Team whose access policy gives roles ranges (acl_policy_roles.go; owner decisions 909, 911,
+//	           1286): the policy in force alone says which roles there are, in which order, who holds each and where its
+//	           addresses lie. A device's address is drawn at random in the range of its first role that has one
+//	           (aclRoleOfDevice) and refused while that is full, one of no such role past every range; a chosen one is
+//	           held to the same; an address held already moves with its device's role where the network turned moves on
+//	           (bridge_address_move.go), and stays elsewhere
 //	community  a network that keeps its own storage, Community's and Pro's without a compute plan (§11.13.1), island or
 //	           network store: the block derived from the network's id (CommunityBridgeBlock), the first head at an
-//	           island's Genesis taking it and a writer's next head taking it where a head holds none; a host's address its first derivation that no other sidecar holds, a taken one moving to the next i;
+//	           island's Genesis taking it and a writer's next head taking it where a head holds none; a host's address
+//	           its first derivation that no other sidecar holds, a taken one moving to the next i;
 //	           `ur tun ip <ip>` takes the derived address, any other refused; a check refusing an address that is no
 //	           derivation of the claimant's id
 //
@@ -27,6 +34,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/bits"
+	"net/netip"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -34,6 +44,8 @@ import (
 var (
 	// A block chosen or cycled for a network that keeps its own storage, whose block is the derived one (D-BRIDGE-30).
 	ErrBridgeBlockCommunity = errors.New("no block is chosen for a network that keeps its own storage: its block is derived from the network's id")
+	// Every address of the role's range is held, or a tombstone of one released within 30 days.
+	ErrTeamRoleRangeFull = errors.New("the role's range is full")
 )
 
 // D-BRIDGE-30 as the owner adopted it (QD-1681): the narrowing is on.
@@ -84,6 +96,111 @@ func (hostedBridgeAddressPolicy) mayChooseAddress(plan *BridgeAddressPlan, sidec
 // See bridgeAddressPolicy: an admin cycles or chooses the block (D-BRIDGE-16).
 func (hostedBridgeAddressPolicy) mayChooseBlock() error {
 	return nil
+}
+
+// A Team's whose roles have ranges: hosted's, but for where in the lower /17 a device's address lies.
+type teamBridgeAddressPolicy struct {
+	hostedBridgeAddressPolicy
+	// Every role's range, the built-in ones' too.
+	ranges []aclRoleRange
+	// The role whose range the device's address lies in, nil for a device of no role that has one.
+	roleOf func(sidecarId Id) *AclLocalRole
+}
+
+// Whether a device whose role is role may stand at host bits: in its role's range, or past every role's.
+func (self *teamBridgeAddressPolicy) holds(role *AclLocalRole, hostBits uint32) bool {
+	if role != nil {
+		return role.hosts.has(hostBits)
+	}
+	return !slices.ContainsFunc(self.ranges, func(hosts aclRoleRange) bool { return hosts.has(hostBits) })
+}
+
+// See bridgeAddressPolicy: a free host of the role's range drawn with random, ErrTeamRoleRangeFull where it has none, so
+// the device stays unaddressed until an admin grows it (§17.4). A device of no role with a range draws past every range,
+// and as a hosted one does once that is full.
+func (self *teamBridgeAddressPolicy) claim(plan *BridgeAddressPlan, sidecarId Id, random io.Reader) (uint32, error) {
+	role := self.roleOf(sidecarId)
+	ipv4, free, err := allocateBridgeAddressWhere(plan, random, func(hostBits uint32) bool { return self.holds(role, hostBits) })
+	switch {
+	case err != nil:
+		return 0, err
+	case free:
+		return ipv4, nil
+	case role != nil:
+		return 0, fmt.Errorf("%w: every address of %s, the role %s's, is taken; an admin of the team grows it", ErrTeamRoleRangeFull,
+			role.hosts.prefix(plan.block.wire()), role.shown())
+	}
+	return AllocateBridgeAddress(plan, random)
+}
+
+// See bridgeAddressPolicy: hosted's rule, and where a claim would draw.
+func (self *teamBridgeAddressPolicy) mayChooseAddress(plan *BridgeAddressPlan, sidecarId Id, ipv4 uint32) error {
+	if err := ValidateBridgeAddress(plan, ipv4); err != nil {
+		return err
+	}
+	role := self.roleOf(sidecarId)
+	if self.holds(role, ipv4&0xffff) {
+		return nil
+	}
+	if role != nil {
+		return fmt.Errorf("%w: a device of the role %s stands in %s", ErrBridgeAddressInvalid, role.shown(), role.hosts.prefix(plan.block.wire()))
+	}
+	return fmt.Errorf("%w: it lies in the range of a role the device does not have", ErrBridgeAddressInvalid)
+}
+
+// The range in a network's block, for a person to read.
+func (self aclRoleRange) prefix(block *bridge.BridgeIpv4Prefix) netip.Prefix {
+	return netip.PrefixFrom(bridgeAddressOf(block.GetAddress()&0xffff0000|self.first), 32-bits.Len32(self.last-self.first))
+}
+
+// The roles that head's access policy holds, as a compile at state gives them (aclCompiler.compileRoles); none for a head
+// with no policy, or one that names no role.
+func aclRolesOfHead(head *ConfigHead, state *ConfigState) ([]AclLocalRole, error) {
+	if head == nil || !head.HasFile(ConfigHeadPolicyPath) {
+		return nil, nil
+	}
+	input, err := NewAclCompileInput(head, ConfigCompileRowsOf(state))
+	if err != nil {
+		return nil, err
+	}
+	compiler, err := newAclCompilerTables(input)
+	if err != nil {
+		return nil, err
+	}
+	if err := compiler.compileRoles(); err != nil {
+		return nil, err
+	}
+	return compiler.local.Roles, nil
+}
+
+// The ranges that roles have.
+func aclRoleRangesOf(roles []AclLocalRole) []aclRoleRange {
+	ranges := []aclRoleRange{}
+	for i := range roles {
+		if hosts := roles[i].hosts; hosts != nil {
+			ranges = append(ranges, *hosts)
+		}
+	}
+	return ranges
+}
+
+// The hosted policy over roles at state: hosted's as it was where none of them has a range.
+func hostedBridgeAddressPolicyOf(roles []AclLocalRole, state *ConfigState) bridgeAddressPolicy {
+	ranges := aclRoleRangesOf(roles)
+	if len(ranges) == 0 {
+		return hostedBridgeAddressPolicy{}
+	}
+	return &teamBridgeAddressPolicy{ranges: ranges, roleOf: func(sidecarId Id) *AclLocalRole { return aclRoleOfDevice(state, roles, sidecarId) }}
+}
+
+// The hosted policy over a head and the state it is in force at, by the roles of the head's access policy. A policy that
+// does not read is an error, so no address is given past it.
+func hostedBridgeAddressPolicyFor(head *ConfigHead, state *ConfigState) (bridgeAddressPolicy, error) {
+	roles, err := aclRolesOfHead(head, state)
+	if err != nil {
+		return nil, err
+	}
+	return hostedBridgeAddressPolicyOf(roles, state), nil
 }
 
 // Community's: derived.

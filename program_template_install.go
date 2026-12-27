@@ -8,7 +8,6 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -40,6 +39,8 @@ type ProgramTemplateDelivery struct {
 	Result ProgramTemplateResult
 	Branch string
 	Title  string
+	// The pull request's description, in the Harness's own words.
+	Body   string
 	Files  map[string]string
 	Parked bool
 	Draft  bool
@@ -52,9 +53,15 @@ type ProgramTemplateResult struct {
 	Schedule    Id     `json:"schedule"`
 	Pending     string `json:"pending,omitempty"`
 	Branch      string `json:"branch,omitempty"`
-	Parked      bool   `json:"parked"`
-	Draft       bool   `json:"draft"`
-	Findings    int    `json:"findings"`
+	// The approved enclave has the first run and has not ended it yet. No branch stands so far.
+	Running  bool `json:"running,omitempty"`
+	Parked   bool `json:"parked"`
+	Draft    bool `json:"draft"`
+	Findings int  `json:"findings"`
+	// The number of the install's own pull request on the repository's host, "" for none.
+	Pull string `json:"pull,omitempty"`
+	// What the enclave's record says the first run came to, "" where only this result says it (§41.29).
+	Words string `json:"words,omitempty"`
 }
 
 // The install's own choices form part of the comparison, including later changes to scope.
@@ -114,7 +121,7 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 	}
 	selected := &ProgramTemplateSelection{
 		Repository: preview.Repository, Base: preview.Base, Zone: preview.Zone, Schedule: preview.Trigger, Model: preview.Model,
-		PreviewSha256: preview.PreviewSha256, ScheduleId: NewId(), Update: request.Update,
+		PreviewSha256: preview.PreviewSha256, ScheduleId: NewId(), Update: request.Update, CodeOwner: preview.CodeOwner,
 	}
 	selected.Files = preview.installPaths()
 	if preview.Drafts != nil {
@@ -123,11 +130,27 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 	if preview.Teach != nil {
 		selected.Library = preview.Teach.Library
 	}
+	versions, err := store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	saved, again, err := self.templateSaved(ctx, versions, request, preview, previous)
+	if err != nil {
+		return nil, err
+	}
+	if previous != nil {
+		selected.From = &previous.EntryId
+	}
 	program.Id = NewId()
 	program.Trusted = true
 	program.Template.Selection = selected
 	var replaces *Id
-	if previous != nil {
+	if again != nil {
+		program.Id = again.version.Program.Id
+		replaces = &again.version.EntryId
+		selected.ScheduleId, selected.After = again.version.Program.Template.Selection.ScheduleId, again.after
+		program.Favorite = again.version.Program.Favorite
+	} else if previous != nil {
 		program.Id = previous.Program.Id
 		replaces = &previous.EntryId
 		selected.ScheduleId = previous.Program.Template.Selection.ScheduleId
@@ -143,22 +166,6 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 	// Refuse an unsupported model before saving even the draft.
 	if _, err := self.models.StandingModel(selected.Model); err != nil {
 		return nil, err
-	}
-	versions, err := store.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var saved *ProgramVersion
-	for _, version := range versions {
-		installed := version.Program.Template
-		if installed == nil || installed.Id != program.Template.Id || installed.Selection == nil || installed.Selection.Repository != preview.Repository {
-			continue
-		}
-		if installed.Selection.PreviewSha256 == selected.PreviewSha256 && version.Program.Trusted && version.Program.matchesTemplateOrigin() {
-			saved = version
-		} else if previous == nil || previous.EntryId != version.EntryId {
-			return nil, ErrProgramVersionConflict
-		}
 	}
 	if saved == nil {
 		ref, err := store.Put(ctx, &ProgramPutArgs{Program: program, Replaces: replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveProgram})
@@ -190,11 +197,18 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 	if err != nil {
 		if pending := (*ApprovalPendingError)(nil); errors.As(err, &pending) {
 			result.Pending = pending.ApprovalId.String()
+			// the approval starts the first run by itself (§41.7)
+			self.filings.follow()
 			return result, nil
 		}
 		return nil, err
 	}
-	return self.ResumeTemplate(ctx, filed.ScheduleId, filed.ScheduleEntryId)
+	done, err := self.ResumeTemplate(ctx, filed.ScheduleId, filed.ScheduleEntryId)
+	if errors.Is(err, errTemplateInstallRunning) {
+		result.Running = true
+		return result, nil
+	}
+	return done, err
 }
 
 // The checks run in the enclave only, with all binaries verified before any invocation.
@@ -217,7 +231,7 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 		count, err := io.Copy(digest, io.LimitReader(artifact, self.TemplateToolMaxByteCount+1))
 		closeErr := artifact.Close()
 		if err != nil || closeErr != nil || count == 0 || count > self.TemplateToolMaxByteCount || ProgramSha256(digest.Sum(nil)) != expected || expected != preview.ToolPins[key] || expected == (ProgramSha256{}) {
-			return fmt.Errorf("%w: %s failed verification", ErrProgramInvalid, check.Tool)
+			return templateToolMismatch(check)
 		}
 		verified[key] = expected
 	}
@@ -233,8 +247,8 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 	if err := workspace.Prepare(ctx, maps.Clone(planned)); err != nil {
 		return err
 	}
-	baseline := map[string][]string{}
-	for _, check := range preview.Checks {
+	var baseline templateBaseline
+	for _, check := range templateReadChecks(preview.Checks) {
 		environment := map[string]string{"DO_NOT_TRACK": "1", "CI": "true", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off", "CARGO_NET_OFFLINE": "true", "UV_OFFLINE": "1", "NEXT_TELEMETRY_DISABLED": "1"}
 		checkCtx, cancel := context.WithTimeout(ctx, time.Duration(check.Seconds)*time.Second)
 		output, exit, err := workspace.Check(checkCtx, check, verified[check.Tool+"@"+check.Version], environment)
@@ -243,21 +257,21 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 		}
 		cancel()
 		if err != nil {
-			return err
+			return templateCommandError(err, check, preview.Runner)
 		}
 		if len(output) > self.TemplateOutputMaxByteCount {
 			return fmt.Errorf("%w: %s output too large", ErrProgramInvalid, check.Tool)
 		}
 		findings, err := templateReadCheck(check.Reader, output, exit)
 		if err != nil {
-			return fmt.Errorf("%s: %w", check.Tool, err)
+			return &templateBrokenCheck{tool: check.Tool}
 		}
 		if preview.Template == "ci-gate" && len(findings) != 0 {
 			return fmt.Errorf("%w: %s gate failed", ErrProgramInvalid, check.Tool)
 		}
-		baseline[check.Tool] = append(baseline[check.Tool], findings...)
-		result.Findings += len(findings)
+		baseline.add(check, findings)
 	}
+	result.Findings = baseline.count
 	actual, err := workspace.Changes(ctx)
 	if err != nil {
 		return err
@@ -281,18 +295,16 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 	if _, exists := actual[preview.Baseline]; exists {
 		return fmt.Errorf("%w: baseline changed outside reader", ErrProgramInvalid)
 	}
-	data, err := json.Marshal(baseline)
-	if err != nil {
+	if actual[preview.Baseline], err = baseline.text(); err != nil {
 		return err
 	}
-	actual[preview.Baseline] = string(data) + "\n"
 	title := "Install " + preview.Name + " " + preview.Version
 	result.Branch = preview.branch()
 	if preview.Previous != "" {
 		title = "Changes checks: " + preview.Name + " " + preview.Version
 	}
 	result.Draft = preview.Hosted && !result.Parked
-	delivery := &ProgramTemplateDelivery{Result: *result, Branch: result.Branch, Title: title, Files: actual, Draft: result.Draft, Parked: result.Parked}
+	delivery := &ProgramTemplateDelivery{Result: *result, Branch: result.Branch, Title: title, Body: preview.body(&baseline), Files: actual, Draft: result.Draft, Parked: result.Parked}
 	if strings.Contains(result.Branch, "..") {
 		return ErrProgramInvalid
 	}

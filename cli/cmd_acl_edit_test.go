@@ -78,11 +78,15 @@ type testUrAclWorld struct {
 	ana   sidecar.Id
 	kim   sidecar.Id
 	rule  sidecar.Id
+	// the daemon's one network, whose member list a sign-in must be for
+	networkId sidecar.Id
+	// what the last run wrote on the terminal
+	asked string
 }
 
 func newTestUrAclWorld(t *testing.T, more ...func(stand *testUrAclEditStand) []*sidecar.DaemonMethod) *testUrAclWorld {
 	t.Helper()
-	world := &testUrAclWorld{ana: sidecar.NewId(), kim: sidecar.NewId(), rule: sidecar.NewId()}
+	world := &testUrAclWorld{ana: sidecar.NewId(), kim: sidecar.NewId(), rule: sidecar.NewId(), networkId: sidecar.NewId()}
 	person := func(id sidecar.Id, email string) *sidecar.TeamAccessPerson {
 		return &sidecar.TeamAccessPerson{MemberId: &id, Email: email, Member: true, InForce: true}
 	}
@@ -109,7 +113,9 @@ func newTestUrAclWorld(t *testing.T, more ...func(stand *testUrAclEditStand) []*
 		}}},
 	}
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
-		methods := world.stand.methods()
+		methods := append(world.stand.methods(), world.stand.method(urMethodAdminNetwork, false, func(call *sidecar.DaemonCall) (any, error) {
+			return &urAdminNetworkReply{NetworkId: &world.networkId}, nil
+		}))
 		for _, add := range more {
 			methods = append(methods, add(world.stand)...)
 		}
@@ -141,7 +147,9 @@ func (self *testUrAclWorld) ur(lines []string, words ...string) int {
 	// the test's own writes to the stand come before the daemon's reads, and the daemon's before what the test reads next
 	self.stand.sync()
 	defer self.stand.sync()
-	return self.cli.main(context.Background(), append([]string{"ur"}, words...))
+	code := self.cli.main(context.Background(), append([]string{"ur"}, words...))
+	self.asked = tty.written.String()
+	return code
 }
 
 // Serves the member list from rows, and answers how often it was read.
@@ -150,7 +158,10 @@ func (self *testUrAclWorld) directory(t *testing.T, rows map[string]sidecar.Id) 
 	old := urAdminRunCommand
 	t.Cleanup(func() { urAdminRunCommand = old })
 	reads := 0
-	urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, device bool) ([]byte, error) {
+	urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, network *urAdminNetwork, device bool) ([]byte, error) {
+		if network == nil || network.networkId != self.networkId {
+			t.Errorf("the member list was asked for %v, and the change is of %s", network, self.networkId)
+		}
 		if command.Method != "GET" || command.Path != "/network/members" || len(command.Body) != 0 {
 			t.Errorf("it ran %s %s with %s", command.Method, command.Path, command.Body)
 		}

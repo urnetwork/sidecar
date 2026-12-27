@@ -7,6 +7,9 @@
 //	Invite        X's admin. The code is 32 random bytes, shown once and kept nowhere; K is derived from it. The target
 //	              table, one row a target with its host's identity key from X's own state (QD-077), is sealed under K
 //	              at version 1 and posted with the code's SHA-256. The table is immutable: a change is a new invite.
+//	              A policy in force that could grant these hosts to no other network, having no requests rule from one
+//	              to them, refuses the invite with that reason, before a code is made or anything posted; the grant
+//	              itself is matched, for the network that accepted, only at the activation.
 //	              K and the table's hash are kept in share/invite/<share_id hex> so the activation finds them.
 //	LookInvite    Y's admin, with the code. Reads the open invite and opens its target table, claiming nothing and
 //	              telling X nothing: the sharing network, the targets, whether they fit, and the look's digest
@@ -267,9 +270,6 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 	if err != nil {
 		return nil, err
 	}
-	if err := self.shareStorage(); err != nil {
-		return nil, err
-	}
 	if request == nil || len(request.Targets) == 0 {
 		return nil, fmt.Errorf("%w: an invite with no target", ErrBridgeFileRefused)
 	}
@@ -289,6 +289,9 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 		if err != nil {
 			return nil, fmt.Errorf("%w: target %d: %w", ErrBridgeFileRefused, index, err)
 		}
+		if err := acts.view.checkShareAddress(target.Host, prefix); err != nil {
+			return nil, fmt.Errorf("%w: target %d: %w", ErrBridgeFileRefused, index, err)
+		}
 		targets.Targets = append(targets.Targets, &bridge.BridgeShareTarget{
 			Index: uint32(index), HostSidecarId: target.Host.Bytes(), HostIdentityPublicKey: hostKey,
 			Prefix: prefix, Protocol: target.Protocol, Ports: target.Ports,
@@ -297,6 +300,13 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 	if err := CheckBridgeShareTargets(targets, self.settings.Ledger); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
 	}
+	// a policy that can grant no network these hosts would refuse the activation, once another network's admin had
+	// accepted for nothing: the invite is refused before a code is made
+	if err := self.shareGrantable(acts, targets); err != nil {
+		return nil, err
+	}
+	// whose word on the share the other network takes from here on (bridge_share_statement.go)
+	targets.Vouchers = acts.view.shareVouchers()
 	code := make([]byte, bridgeShareCodeByteCount)
 	if _, err := io.ReadFull(self.random, code); err != nil {
 		return nil, err
@@ -318,7 +328,7 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 	})
 	testHookBarrier("bridge_share.invite.after", networkId.String())
 	if err != nil {
-		return nil, fmt.Errorf("%w: the invite was not taken: %w", ErrBridgeFileRefused, bridgeShareApiError(err))
+		return nil, fmt.Errorf("%w: the invite was not taken: %w", ErrBridgeFileRefused, err)
 	}
 	if reply == nil || reply.ShareId == (Id{}) {
 		return nil, fmt.Errorf("%w: the invite's answer names no share", ErrBridgeFileUncertain)
@@ -335,6 +345,50 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 		return nil, fmt.Errorf("%w: the invite's key was not kept: %w", ErrBridgeFileUncertain, err)
 	}
 	return &BridgeShareInvite{ShareId: reply.ShareId, Code: code, UseCount: reply.UseCount, ExpireTime: reply.ExpireTime}, nil
+}
+
+// Refuses one address of the network's block as a target at host unless host holds it, or it lies in an alias or an
+// exposed prefix. A host's hook reaches no other device's address (§17.6's rule 2), and its compile reads any it does not
+// hold as the one it moved from (bridgeCompiler.shareTarget), so the share would open host's own ports instead.
+func (self *bridgeFileView) checkShareAddress(host Id, prefix *bridge.BridgeIpv4Prefix) error {
+	hostBits := prefix.GetAddress() & 0xffff
+	if prefix.GetLength() != 32 || self.ledger.upperRangeHolding(hostBits, hostBits) != nil ||
+		!slices.ContainsFunc(bridgePairedBlocks(self.block, self.state.TimeMs()), func(block bridgePrefix) bool {
+			return block.containsAddress(prefix.GetAddress())
+		}) {
+		return nil
+	}
+	if held := self.ledger.Address(host); held == nil || held.HostBits != hostBits {
+		return fmt.Errorf("%s is not that device's address, and a share reaches no other device's", bridgeAddressOf(prefix.GetAddress()))
+	}
+	return nil
+}
+
+// What a policy lacks where it grants no share: the rule a share's grant is matched under (§8.11). from names the
+// networks a rule could name beside network:*.
+func bridgeShareUngrantable(from string, err error) error {
+	return fmt.Errorf("the network's policy has no requests rule from network:* or %s to these devices, "+
+		"which a share is granted under: %w", from, err)
+}
+
+// Refuses targets the policy in force can grant no other network (MatchAclShareInvite), for the grant ActivateShare
+// asks: dial, to every target's host.
+func (self *BridgeFiler) shareGrantable(acts *bridgeShareActs, targets *bridge.BridgeShareTargets) error {
+	if self.args.Grants == nil {
+		return fmt.Errorf("%w: this device files no grant", ErrBridgeFileRefused)
+	}
+	state := self.args.Grants.engine.State()
+	if state == nil {
+		return fmt.Errorf("%w: no state installed", ErrBridgeFileRefused)
+	}
+	dst := []*protocol.AclTarget{}
+	for _, target := range targets.GetTargets() {
+		dst = append(dst, &protocol.AclTarget{SidecarId: target.GetHostSidecarId()})
+	}
+	if err := MatchAclShareInvite(state, acts.view.self, dst, []protocol.AclAction{protocol.AclAction_ACL_ACTION_DIAL}, self.clock.Now()); err != nil {
+		return fmt.Errorf("%w: %w", ErrBridgeFileRefused, bridgeShareUngrantable("another network", err))
+	}
+	return nil
 }
 
 // This network's in-force aliases of a share, by target index.
@@ -498,6 +552,9 @@ func (self *BridgeFiler) AcceptInvite(ctx context.Context, origin *BridgeFileOri
 		// checked before anything is claimed or filed: an accept that cannot write its signer accepts nothing
 		return nil, fmt.Errorf("%w: this device holds no share keyring or runs no config writer", ErrBridgeFileRefused)
 	}
+	if err := self.shareStorageThere(ctx); err != nil {
+		return nil, err
+	}
 	look, seal, err := self.lookInvite(ctx, acts, code)
 	if err != nil {
 		return nil, err
@@ -509,7 +566,7 @@ func (self *BridgeFiler) AcceptInvite(ctx context.Context, origin *BridgeFileOri
 	codeHash := sha256.Sum256(code)
 	row, err := acts.api.ClaimBridgeShare(ctx, codeHash[:], look.TargetTableSha256)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the invite was not claimed: %w", ErrBridgeFileRefused, bridgeShareApiError(err))
+		return nil, fmt.Errorf("%w: the invite was not claimed: %w", ErrBridgeFileRefused, err)
 	}
 	if row == nil || row.ShareId == (Id{}) || row.SharingNetworkId != look.SharingNetworkId {
 		return nil, fmt.Errorf("%w: the claim names no share of the network shown", ErrBridgeFileRefused)
@@ -643,7 +700,7 @@ func (self *BridgeFiler) AcceptInvite(ctx context.Context, origin *BridgeFileOri
 		return nil, fmt.Errorf("%w: the share's targets were not kept: %w", ErrBridgeFileUncertain, err)
 	}
 	// the first signer, before the sharing network is told the share is active
-	if err := self.writeShareSigner(ctx, acts, writer, view, shareId); err != nil {
+	if err := self.writeShareSigner(ctx, acts, writer, view, shareId, look.Vouchers); err != nil {
 		return nil, err
 	}
 	if err := self.completeShare(ctx, acts, &bridgeShareAcceptRecord{
@@ -667,8 +724,9 @@ func (self *BridgeFiler) shareGeneration(ctx context.Context) (uint64, error) {
 	return repoKey.Generation(), nil
 }
 
-// Writes the share's first signer where the head holds none a sidecar would sign with.
-func (self *BridgeFiler) writeShareSigner(ctx context.Context, acts *bridgeShareActs, writer BridgeHeadWriter, view *bridgeFileView, shareId Id) error {
+// Writes the share's first signer where the head holds none a sidecar would sign with, and with it the devices whose word
+// on the share this network takes.
+func (self *BridgeFiler) writeShareSigner(ctx context.Context, acts *bridgeShareActs, writer BridgeHeadWriter, view *bridgeFileView, shareId Id, vouchers []*bridge.BridgeShareVoucher) error {
 	generation, err := self.shareGeneration(ctx)
 	if err != nil {
 		return fmt.Errorf("%w: the config's generation: %w", ErrBridgeFileRefused, err)
@@ -681,6 +739,7 @@ func (self *BridgeFiler) writeShareSigner(ctx context.Context, acts *bridgeShare
 	if err != nil {
 		return fmt.Errorf("%w: the share's signer: %w", ErrBridgeFileRefused, err)
 	}
+	file.Vouchers = vouchers
 	fileBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(file)
 	if err != nil {
 		return err
@@ -772,7 +831,7 @@ func (self *BridgeFiler) ActivateShare(ctx context.Context, origin *BridgeFileOr
 	if err != nil {
 		return nil, err
 	}
-	if err := self.shareStorage(); err != nil {
+	if err := self.shareStorageThere(ctx); err != nil {
 		return nil, err
 	}
 	grants := self.args.Grants
@@ -827,6 +886,10 @@ func (self *BridgeFiler) ActivateShare(ctx context.Context, origin *BridgeFileOr
 		Detail:         &protocol.CanonicalActionDetail{GrantDst: prefixes},
 		ShareNetworkId: opened.AcceptingNetworkId,
 	}, lifetime, func() error { return self.saveRecord(bridgeShareInviteRecordName(opened.ShareId), record) })
+	if errors.Is(err, ErrAclRequestNoMatch) {
+		// no request was filed, so the refusal itself says what the policy lacks
+		return nil, bridgeShareUngrantable("that network", err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -857,6 +920,7 @@ func (self *BridgeFiler) ActivateShare(ctx context.Context, origin *BridgeFileOr
 			return nil, fmt.Errorf("%w: the share's pins did not land: %w", ErrBridgeFileUncertain, err)
 		}
 	}
+	self.stateSharesNow(ctx)
 	return &BridgeFiling{GrantId: grantId, ApprovalId: approvalId}, nil
 }
 

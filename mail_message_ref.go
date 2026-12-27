@@ -1,6 +1,7 @@
 //go:build !ios_extension
 
-// How a message is named, wherever a list, a draft or an app names one: also where no inbox is read (sidecar_http).
+// How a message is named, wherever a list, a draft or an app names one: also where no inbox is read (sidecar_http), as an
+// approval's one completion names the message it acts on there (mail_completion.go).
 
 package sidecar
 

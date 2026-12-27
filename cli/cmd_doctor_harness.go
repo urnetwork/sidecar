@@ -52,7 +52,7 @@ func (self *urDoctor) harness(ctx context.Context, seal *mcp.HarnessSeal, requir
 	if seal.ProjectDirectory != "" {
 		name += " in " + seal.ProjectDirectory
 	}
-	manual := ". Check the files, then run ur install " + seal.Harness
+	manual := ". Check the files, then run " + self.command("install "+seal.Harness)
 	if seal.ProjectDirectory != "" {
 		manual += " --project"
 	}
@@ -103,9 +103,19 @@ func (self *urDoctor) harness(ctx context.Context, seal *mcp.HarnessSeal, requir
 	case required && !seal.RecordRequired:
 		reason = "a Team requires fail-closed hooks"
 	case seal.UrPath != self.executable:
-		reason = "ur's commands name " + seal.UrPath + " instead of " + self.executable
+		what := "ur's commands"
+		if _, hooked := mcp.HookAdapterFor(seal.Harness); hooked {
+			what = "ur's hooks"
+		}
+		if seal.Gateway != nil {
+			what += " and token command"
+		}
+		reason = what + " name " + urDoctorPath(seal.UrPath) + ", not " + self.executable
 	case seal.Locations != plan.Seal.Locations:
 		reason = "the harness now reads a different folder"
+	}
+	if old := urDoctorSkills(plan); len(old) > 0 {
+		reason += "; not this release's skill: " + strings.Join(old, ", ")
 	}
 	preview := fmt.Sprintf("Restore %s from ur install's template and check the seal.\n%s", name, plan.Diff())
 	keep = true
@@ -127,6 +137,17 @@ func (self *urDoctor) harness(ctx context.Context, seal *mcp.HarnessSeal, requir
 			return nil
 		},
 	})
+}
+
+// The skill files of a plan that this release would write differently, which an older or later ur left.
+func urDoctorSkills(plan *mcp.HarnessInstallPlan) []string {
+	paths := []string{}
+	for _, file := range plan.Files {
+		if file.Existed && file.Changed() && filepath.Base(file.Path) == "SKILL.md" {
+			paths = append(paths, file.Path)
+		}
+	}
+	return paths
 }
 
 // A detected program with no seal is an invitation to install, never a repair target.
@@ -178,7 +199,7 @@ func (self *urDoctor) harnesses(ctx context.Context) []urDoctorFinding {
 	rows, _ := cli.findHarnesses(self.env.home)
 	for _, row := range rows {
 		if !installed[row.binary] && !strings.Contains(row.label, "config only:") {
-			findings = append(findings, urDoctorNote(row.binary+" is found and not set up. Run ur install "+row.binary+"."))
+			findings = append(findings, urDoctorNote(row.binary+" is found and not set up. Run "+self.command("install "+row.binary)+"."))
 		}
 	}
 	return findings

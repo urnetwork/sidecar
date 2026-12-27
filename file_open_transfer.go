@@ -132,7 +132,8 @@ func (self *fileSessionVersion) fits(command *HarnessRpcCommand, limit int) bool
 // A read that fits still has the old single-response representation.
 // A continued read always repeats the full identity and size.
 func fileSessionReply(command *HarnessRpcCommand, version *fileEditorVersion, offset int, settings *FileEditorSettings) (*HarnessRpcResponse, int, error) {
-	wire := &fileSessionVersion{Name: version.path, File: version.link, Bytes: version.data, ChangedSeconds: version.changedSeconds, ChangedBy: version.change.by, Writer: version.change.writer, WriterDevice: version.change.device, ReadOnly: version.viewOnly}
+	change := version.changedBy()
+	wire := &fileSessionVersion{Name: version.path, File: version.link, Bytes: version.data, ChangedSeconds: version.changedSeconds, ChangedBy: change.by, Writer: change.writer, WriterDevice: change.device, ReadOnly: version.viewOnly}
 	if len(version.data) > settings.ReadByteCount || offset < 0 || offset != 0 && offset >= len(version.data) {
 		return nil, 0, ErrHarnessRpcMalformed
 	}

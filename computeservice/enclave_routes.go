@@ -23,6 +23,8 @@ type EnclaveBroker struct {
 	records   enclaveDirectory
 	authority EnclaveBrokerAuthority
 	relay     enclaveRelay
+	// The networks' own MCP enclaves (enclave_mcp_install.go). Nil keeps none.
+	mcp *McpEnclaveBroker
 }
 
 // Each call must obtain fresh independent proof for this operation from
@@ -59,10 +61,10 @@ type EnclaveBrokerOffer struct {
 	AccountCpuMaxCount   int
 	Egress               sidecar.EnclaveEgressMode
 	Kept                 bool
-	// What the incarnation's charges are made by, stored with it. nil only where the installation gives its own
-	// attribution.
-	Terms          *EnclaveTerms
-	CommunitySpend sidecar.SpendState
+	CommunitySpend       sidecar.SpendState
+	// What the incarnation's charges name (enclave_charge_terms.go). Nil
+	// where the installation's Attribution keeps them itself.
+	Charge *EnclaveChargeTerms
 }
 
 // Read current records, including the latest incarnation on effect
@@ -215,6 +217,7 @@ func enclaveHandle(req *ComputeRequest) {
 			req.RefuseCode(ComputeRefusalScope)
 			return
 		}
+		broker.seen(req, row)
 		req.Reply(&protocol.EnclaveView{State: row.State, Incarnation: row.Ref.Incarnation})
 		return
 	}
@@ -223,6 +226,10 @@ func enclaveHandle(req *ComputeRequest) {
 		return
 	}
 	if !broker.permit(req, row, nil) {
+		if route == ComputeRouteEnclaveGet && req.IdempotencyKey() == "" && broker.tellsMember(req, row) {
+			req.Reply(broker.memberView(req.Ctx, row))
+			return
+		}
 		req.RefuseCode(ComputeRefusalScope)
 		return
 	}
@@ -246,6 +253,17 @@ func enclaveHandle(req *ComputeRequest) {
 	}
 }
 
+// A room's read of its own state is how the broker hears that it still runs (§11.11). The room gets its answer whether or
+// not the time could be kept, since that answer is also how it learns of its stop.
+func (self *EnclaveBroker) seen(req *ComputeRequest, row *EnclaveRecord) {
+	if !self.rooms.seenDue(row) {
+		return
+	}
+	if err := self.rooms.Observe(req.Ctx, row.Ref); err != nil && req.Ctx.Err() == nil {
+		req.engine.log.Errorf("[compute] the time a running enclave was heard from was not kept: %v", err)
+	}
+}
+
 // Enforce the indexer's administrative boundary in addition to its
 // independent origin check. A tagged device never manages a room.
 func enclaveManager(c *ComputeCaller, role protocol.EnclaveRole) bool {
@@ -259,6 +277,21 @@ func (self *EnclaveBroker) permit(req *ComputeRequest, row *EnclaveRecord, ready
 	return row != nil && row.Ref.valid() && enclaveManager(req.Caller, row.Role) && row.Ref.NetworkId == req.Caller.NetworkId &&
 		self.rooms.installation.permits(req.Ctx, req.Caller, check) &&
 		self.authority.AuthorizeEnclave(req.Ctx, req.Caller, check) == nil
+}
+
+// Whether the caller, a device of any member of row's network, may read that row is its indexer and who runs it. It reads
+// every member's incoming mail, so each member's own device tells its person of it, and holds its evidence to its
+// provider before it grants a mailbox (§11.10). It is no act of management, so it needs no grant of the network's policy.
+func (self *EnclaveBroker) tellsMember(req *ComputeRequest, row *EnclaveRecord) bool {
+	return row.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER && enclaveDevice(req.Caller) && row.Ref.valid() && row.Ref.NetworkId == req.Caller.NetworkId &&
+		self.authority.AuthorizeEnclave(req.Ctx, req.Caller, EnclaveBrokerCheck{Route: req.route.Name, Current: row}) == nil
+}
+
+// The view of tellsMember. Its shape and price are for those who manage it.
+func (self *EnclaveBroker) memberView(ctx context.Context, row *EnclaveRecord) *protocol.EnclaveView {
+	view := self.view(ctx, row)
+	view.Shape, view.PricePerHour = "", 0
+	return view
 }
 
 // A stopped row whose balance ended it, and which may start again once the network holds credit.

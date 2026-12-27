@@ -23,6 +23,7 @@ import (
 // gate records the exact spend and can revoke its evidence after review.
 type testHarnessRelease struct {
 	*testHarnessHold
+	net         *testEnclaveNet
 	release     *HarnessRelease
 	request     *StoredApprovalRequest
 	key         []byte
@@ -63,7 +64,7 @@ func newTestHarnessRelease(t *testing.T) *testHarnessRelease {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host := &testHarnessRelease{testHarnessHold: newTestHarnessHold(), key: bytes.Repeat([]byte{0x42}, sha256.Size)}
+	host := &testHarnessRelease{testHarnessHold: newTestHarnessHold(), net: net, key: bytes.Repeat([]byte{0x42}, sha256.Size)}
 	host.view.SponsorId = net.member
 	host.view.EnclaveId = file.EnclaveId
 	host.view.DeviceId = guest.sidecarId
@@ -129,8 +130,9 @@ func (self *testHarnessRelease) authorize(ctx context.Context, action *SidecarAc
 		return err
 	}
 	spend := &ApprovalSpend{ApprovalId: id, Action: action.Canonical, Decisions: [][]byte{stored}}
-	_, err = action.Effect.Run(withApprovalSpend(ctx, spend), self.key)
-	return err
+	effectRef, err := action.Effect.Run(withApprovalSpend(ctx, spend), self.key)
+	action.Outcome = approvalOutcomeOfRun(effectRef, err, false)
+	return nil
 }
 
 // Make the original request exactly as the release inventory names it.
@@ -220,11 +222,27 @@ func TestHarnessReleaseRequiresCurrentEvidence(t *testing.T) {
 	}
 	test.wrongPush = false
 	test.beforeSpend = func() { test.view.DialsServices = !test.view.DialsServices }
-	if err := test.release.Release(t.Context(), list, refs, SidecarActConfirmed); !errors.Is(err, ErrSidecarEffectNotDone) {
+	if err := test.release.Release(t.Context(), list, refs, SidecarActConfirmed); !errors.Is(err, ErrSidecarEffectNotDone) ||
+		!errors.Is(err, ErrEnclaveSettingsConflict) {
 		t.Fatal("released after service reach changed", err)
 	}
+	test.view.DialsServices = !test.view.DialsServices
+	// another device of the sponsor's changes who receives what is released, and the person is told so
+	test.beforeSpend = func() { test.net.admitDevice(test.net.owner, test.net.device("tablet", test.net.member), 0) }
+	if err := test.release.Release(t.Context(), list, refs, SidecarActConfirmed); !errors.Is(err, ErrSidecarEffectNotDone) ||
+		!errors.Is(err, ErrEnclaveSettingsConflict) || !strings.Contains(err.Error(), harnessYesDevices) {
+		t.Fatal("released after the sponsor's devices changed", err)
+	}
 	read, err := test.release.store.Read(t.Context(), list.EnclaveId)
-	if err != nil || len(read.File.Released) != 0 || test.decisions != 1 {
+	if err != nil || len(read.File.Released) != 0 || test.decisions != 2 {
 		t.Fatal("released without a current approval", err)
+	}
+	// a repo made meanwhile says nothing of the release, so the same decision releases
+	test.beforeSpend = func() { test.net.secretRepo(test.net.sponsorDevice, "made while asked") }
+	if err := test.release.Release(t.Context(), list, refs, SidecarActConfirmed); err != nil {
+		t.Fatal("a repo made meanwhile ended the decision", err)
+	}
+	if read, err := test.release.store.Read(t.Context(), list.EnclaveId); err != nil || len(read.File.Released) != 1 {
+		t.Fatal("the version was not released", err)
 	}
 }

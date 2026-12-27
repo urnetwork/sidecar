@@ -6,7 +6,10 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -39,7 +42,7 @@ func (self *GkmGroupClient) TestVerifyServedForm(repoId Id, signed *bridge.Signe
 	if err != nil {
 		return err
 	}
-	_, err = self.verifyServedForm(state, repoId, signed)
+	_, err = self.verifyServedForm(context.Background(), state, repoId, signed)
 	return err
 }
 
@@ -60,6 +63,38 @@ func (self *GkmGroupClient) TestHoldEpoch(repoId Id, group MlsGroup, header []by
 		pins.epochAuthenticator = group.EpochAuthenticator()
 		pins.epochHeader = header
 	})
+}
+
+// Marks the held generation of a repo as poisoned, as a ladder that does not chain on it does.
+func (self *GkmGroupClient) TestPoisonGeneration(repoId Id, generation uint64) error {
+	held, err := self.heldGeneration(repoId, generation)
+	if err != nil {
+		return err
+	}
+	held.poisoned = true
+	return self.putHeldGeneration(repoId, held)
+}
+
+// Has the held generation carry a GenLink that opens nothing, as a rotator that lies files one. Returns what puts it back.
+func (self *GkmGroupClient) TestBreakGenLink(repoId Id, generation uint64) (restore func() error, err error) {
+	name := gkmGenerationRecordName(repoId, generation)
+	before, err := self.args.Secrets.Get(name)
+	if err != nil {
+		return nil, err
+	}
+	held, err := decodeGkmHeldGeneration(before)
+	if err != nil {
+		return nil, err
+	}
+	held.generation.Rotate.Genlink[0] ^= 1
+	if held.generation.Signed.Body, err = proto.Marshal(held.generation.Rotate); err != nil {
+		return nil, err
+	}
+	broken, err := held.encode()
+	if err != nil {
+		return nil, err
+	}
+	return func() error { return self.args.Secrets.Put(name, before) }, self.args.Secrets.Put(name, broken)
 }
 
 // What this client holds of generation g: its key, nil for one it never opened, and whether it holds it as poisoned;

@@ -11,6 +11,7 @@ import (
 	"crypto/hpke"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -411,22 +412,56 @@ func TestHarnessStandingInstructionsReadAuthorityChanges(t *testing.T) {
 	}
 }
 
-// A path conflict may retry only while the authorization pin that admitted the
-// edit still owns it. The conflicting version is the only committed change.
+// A statement any of the network's devices posts moves its config on, which can
+// land inside a read. The read starts over under the new config, so the person's
+// new run opens; a config that moves under every try ends the read.
+func TestHarnessStandingInstructionsReadConfigMovesOn(t *testing.T) {
+	for _, always := range []bool{false, true} {
+		world := newTestSafetyApprovalWorld(t, `{"version":1,"instructions":"Dana's standing text"}`)
+		admitted := 0
+		world.vault.beforeRead = func(*protocol.EvsReadRequest) {
+			if admitted == 0 || always {
+				admitted += 1
+				world.config.admitMemberDevice(fmt.Sprintf("device %d admitted during the read", admitted))
+			}
+		}
+		read, err := world.core.HarnessInstructions(t.Context())
+		if always {
+			if read != nil || !errors.Is(err, ErrHarnessConfigUnavailable) || admitted < world.core.settings.ModelsKey.ConfigReadAttemptCount {
+				t.Fatalf("a config that never rests: %+v, %v after %d statements", read, err, admitted)
+			}
+			continue
+		}
+		if err != nil || read.Text != "Dana's standing text" || admitted != 1 {
+			t.Fatalf("one statement during the read: %+v, %v after %d statements", read, err, admitted)
+		}
+	}
+}
+
+// Within one attempt a path conflict retries only while the authorization pin that admitted the edit still owns it. Once
+// the pin is gone the edit starts over whole: judged again, and signed under the pin that stands, over the version that won.
 func TestHarnessStandingInstructionsCasAuthorityChanges(t *testing.T) {
 	world, server := newTestSafetyApprovalWriter(t, `{"version":1,"instructions":"old"}`)
 	oldVersion, _ := world.vault.head()
+	oldPin := world.core.MemberReplica().Config().State().Pin()
 	server.onPush = func(statement *EvsStatement) {
 		if len(server.postedStatements) == 1 {
 			world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(`{"version":1,"instructions":"old","other":true}`)})
 			world.config.admitMemberDevice("new member during instruction edit")
+			return
+		}
+		if auth := statement.Push.GetAuth(); proto.Equal(auth, oldPin) || !proto.Equal(auth, world.core.MemberReplica().Config().State().Pin()) {
+			t.Errorf("the edit started over under the pin %v, after %v", auth, oldPin)
 		}
 	}
-	if err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "stale"); !errors.Is(err, ErrHarnessConfigUnavailable) {
-		t.Fatalf("the edit retried after losing its authorization pin: %v", err)
+	if err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "new"); err != nil {
+		t.Fatalf("the edit after losing its authorization pin: %v", err)
 	}
-	if version, _ := world.vault.head(); version != oldVersion+1 || len(server.postedStatements) != 1 {
+	if version, _ := world.vault.head(); version != oldVersion+2 || len(server.postedStatements) != 2 {
 		t.Fatalf("version %d after %d, %d pushes", version, oldVersion, len(server.postedStatements))
+	}
+	if text, _ := testHarnessConfigText(t, world); !strings.Contains(text, `"other":true`) || !strings.Contains(text, `"instructions":"new"`) {
+		t.Fatalf("the edit that started over left %s", text)
 	}
 }
 
@@ -650,6 +685,50 @@ func TestHarnessStandingInstructionsDaemonBoundary(t *testing.T) {
 	t.Fatal("missing instructions write method")
 }
 
+// The first chat on a device its network let in a moment ago, before another device has delivered the first key of the
+// person's vault (HOME-4 on ur.io): the run waits for that key and starts with their instructions. Past the bound it is
+// told what is waited for, which a page answers unavailable, to be asked again, and not failed.
+func TestHarnessStandingInstructionsWaitForTheVaultFirstKey(t *testing.T) {
+	registerTestConfigAclCompiler(t)
+	const original = "Standing instructions of a vault given a moment ago."
+	world, _ := newTestDaemonApprovalSettingsWorld(t, `{"version":1,"instructions":"`+original+`"}`)
+	evs, keys := world.core.EvsClient(), newEvsTestFirstKeyGkm()
+	evs.args.Gkm = keys
+	harness := &Harness{network: &harnessSidecarNetwork{sidecar: world.core}}
+
+	evs.settings = DefaultEvsSettings()
+	evs.settings.FirstKeyTimeout = time.Millisecond
+	_, err := harness.standingInstructions(t.Context())
+	if !errors.Is(err, ErrEvsFirstKeyWaits) || !errors.Is(err, ErrGkmUnavailable) || harnessPageCode(err) != harnessPageCodeUnavailable {
+		t.Errorf("a run's start with no key past its bound: %v", err)
+	}
+
+	evs.settings = DefaultEvsSettings()
+	// the world's own clock fires every wait at once, and the bound would race the key
+	evs.clock = evsTestStillClock{}
+	for len(keys.asked) != 0 {
+		<-keys.asked
+	}
+	type started struct {
+		text string
+		err  error
+	}
+	ended := make(chan started, 1)
+	go func() {
+		text, err := harness.standingInstructions(t.Context())
+		ended <- started{text: text, err: err}
+	}()
+	select {
+	case <-keys.asked:
+	case run := <-ended:
+		t.Fatalf("the run's start ended before the key came: %q, %v", run.text, run.err)
+	}
+	keys.take()
+	if run := <-ended; run.err != nil || run.text != original {
+		t.Errorf("the run's start once the key came: %q, %v", run.text, run.err)
+	}
+}
+
 // The desktop daemon opens no member replica. A member daemon reads and edits the person's standing instructions
 // through its standing follower and attached EVS component, as approvals.settings and approvals.mode do, so every
 // run on it starts with them (§33.7, D-INTENT-3) and the daemon's show and confirmed set methods reach the vault.
@@ -810,5 +889,114 @@ func TestHarnessStandingInstructionsDate(t *testing.T) {
 		if err != nil || view.Text != "Summarize first." || !view.ChangedAt.Equal(stamp) {
 			t.Fatalf("dated view %+v: %v", view, err)
 		}
+	}
+}
+
+// A run opens while the member's store is away: it takes the instructions, the cache mode and the models key the store
+// gave last, and goes on without a memory this device has never read (D-PAR-10). Each is the Sidecar's own read.
+func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
+	ctx := t.Context()
+	world := newTestSafetyApprovalWorld(t, `{"version":1,"instructions":"Dana's standing text","harness":{"cache_longer":"auto"},"models":{"default":"kept-model"}}`)
+	core := world.core
+	check := func(when string) {
+		t.Helper()
+		if read, err := core.HarnessInstructions(ctx); err != nil || read.Text != "Dana's standing text" {
+			t.Errorf("%s, the instructions read %+v: %v", when, read, err)
+		}
+		if mode := core.HarnessCacheLonger(ctx); mode != HarnessCacheLongerAuto {
+			t.Errorf("%s, the cache mode reads %q", when, mode)
+		}
+		if read, err := core.ModelsKey(ctx); err != nil || read.Key.Default != "kept-model" {
+			t.Errorf("%s, the models key reads %+v: %v", when, read, err)
+		}
+	}
+	check("with the store there")
+
+	var asks atomic.Int64
+	core.MemberReplica().evs.http.transport = wrapSidecarApiTransport(&evsTestTransport{
+		handler: http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+			asks.Add(1)
+			http.Error(response, "the store is away", http.StatusServiceUnavailable)
+		}),
+	})
+	check("with the store away")
+	if asks.Load() == 0 {
+		t.Error("no read asked the store that is away")
+	}
+
+	store, err := core.MemberHarnessConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		store.stateLock.Lock()
+		defer store.stateLock.Unlock()
+		store.slow = true
+	}()
+	// a person's own look at the memory waits for the store's word, and a prompt does not
+	if memory, err := core.HarnessMemory(ctx); memory != nil || !harnessStoreAway(err) {
+		t.Errorf("the memory of a store that is away reads %+v: %v", memory, err)
+	}
+	func() {
+		store.stateLock.Lock()
+		defer store.stateLock.Unlock()
+		store.slow = true
+	}()
+	if memory, err := core.promptHarnessMemory(ctx); memory != nil || !errors.Is(err, errHarnessConfigLate) {
+		t.Errorf("a prompt's memory of a store that is slow reads %+v: %v", memory, err)
+	}
+}
+
+// The prompt that opens a run goes on without the memory a slow store has not given: the store's answer comes only once
+// the prompt has gone on, so a prompt that waited for it would hold both.
+func TestHarnessPromptOpensBeforeASlowStoreGivesItsMemory(t *testing.T) {
+	world := newTestSafetyApprovalWorld(t, `{"version":1}`)
+	store, err := world.core.MemberHarnessConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		store.stateLock.Lock()
+		defer store.stateLock.Unlock()
+		store.slow = true
+	}()
+	opened := make(chan struct{})
+	world.vault.beforeRead = func(*protocol.EvsReadRequest) {
+		select {
+		case <-opened:
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Error("the prompt waited for the memory of a store that is slow")
+		}
+	}
+	agent := &harnessAgent{harness: &Harness{network: &harnessSidecarNetwork{sidecar: world.core}}, profile: HarnessProfileLocal}
+	messages := []*HarnessPiMessage{}
+	err = agent.recallMemory(t.Context(), &HarnessOrigin{Kind: HarnessOriginPerson}, "look at the build", &messages)
+	close(opened)
+	if err != nil || len(messages) != 0 {
+		t.Errorf("the prompt opened with %d messages of memory, %v", len(messages), err)
+	}
+}
+
+// The first change a member confirms files their vault through the Sidecar's own models store, so a new member's
+// `ur models set` works before anything of theirs was recorded (MODEL-7): the store alone files nothing.
+func TestSidecarFilesTheVaultOfAMembersFirstChange(t *testing.T) {
+	world := newTestSafetyApprovalWorld(t, `{"version":1}`)
+	net, away := world.config, errors.New("the log is away")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{
+		Header: net.header(), RepoId: world.vault.repoId.Bytes(), DeletionId: NewId().Bytes(),
+	})
+	filed := []*protocol.RepoCreate{}
+	world.core.MemberReplica().evs.args.FileStatement = func(ctx context.Context, signedType bridge.SignedType, body proto.Message) error {
+		if create, ok := body.(*protocol.RepoCreate); ok && signedType == bridge.SignedType_SIGNED_REPO_CREATE {
+			filed = append(filed, create)
+		}
+		return away
+	}
+	allow := func(key *HarnessModelsKey) error { key.TeeOnly = true; return nil }
+	if _, err := world.core.SetModelsKey(t.Context(), testMemberConfigConfirmed, allow); !errors.Is(err, ErrHarnessConfigNoVault) || !errors.Is(err, away) {
+		t.Errorf("a new member's first change: %v", err)
+	}
+	if len(filed) != 1 || filed[0].GetKind() != protocol.RepoKind_REPO_KIND_VAULT {
+		t.Errorf("a new member's first change filed %v, want one vault", filed)
 	}
 }

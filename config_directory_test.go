@@ -142,7 +142,7 @@ func TestAnAdminDeviceThatFindsNoDirectoryFilesIt(t *testing.T) {
 		t.Fatalf("the admin device: %+v %v", filed, err)
 	}
 	directories := testTeamDirectories(team.log.State())
-	if len(directories) != 1 || !teamDirectoryCreatedBy(directories[0], team.adminB.sidecarId) {
+	if len(directories) != 1 || !teamRepoCreatedBy(directories[0], team.adminB.sidecarId) {
 		t.Fatalf("the admin's directory: %v", directories)
 	}
 	// its creator and every config writer administer it: the owner's device too

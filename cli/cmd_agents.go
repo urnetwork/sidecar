@@ -128,7 +128,7 @@ func runUrAgentsSearch(ctx context.Context, cli *urCli, options docopt.Opts) err
 	}
 	// written as a search result of groups, so every format reads one way
 	result := &sidecar.SearchToolResult{
-		Hits: []*sidecar.SearchToolHit{}, Groups: reply.Groups, Coverage: []*sidecar.SearchToolCoverage{}, Counts: reply.Counts,
+		Hits: []*sidecar.SearchToolHit{}, Groups: reply.Groups, Coverage: reply.Coverage, Counts: reply.Counts,
 		Status: sidecar.SearchToolStatus{Complete: reply.Complete, Tainted: reply.Tainted, Trust: reply.Trust},
 	}
 	switch format {
@@ -186,10 +186,14 @@ func runUrAgentsSearch(ctx context.Context, cli *urCli, options docopt.Opts) err
 			}
 		}
 		state := "complete"
-		if !reply.Complete {
-			state = "partial: the wait elapsed"
+		if partial := urSearchPartialReasons(result); 0 < len(partial) {
+			state = "partial: " + strings.Join(partial, ", ")
 		}
 		cli.printf("%s\n", urSearchSafe(fmt.Sprintf("-- %d groups; %d untrusted withheld; %s", len(reply.Groups), reply.Counts.UntrustedWithheld, state)))
+	}
+	// the summary names a gap beside the groups found; it is no "no match" where nothing was found
+	if reply.Complete && 0 < len(reply.Groups) {
+		return nil
 	}
 	return urSearchExit(result, len(reply.Groups))
 }
@@ -319,6 +323,12 @@ func urAgentsLsLines(agent *sidecar.AgentListEntry) []string {
 	if agent.Task != "" {
 		lines = append(lines, "  task: "+agent.Task)
 	}
+	if clock := sidecar.AgentClockText(agent.Deadline, agent.FirstPass, time.Local); clock != "" {
+		lines = append(lines, "  "+clock)
+	}
+	if agent.Check.Told() {
+		lines = append(lines, "  "+agent.Check.Text())
+	}
 	if agent.Summary != "" {
 		lines = append(lines, fmt.Sprintf("  summary, %s old:", time.Duration(agent.SummaryAge)*time.Second))
 		for _, line := range strings.Split(agent.Summary, "\n") {
@@ -334,7 +344,8 @@ func urAgentsLsLines(agent *sidecar.AgentListEntry) []string {
 func runUrAgentsRevoke(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	name := urOptionString(options, "<name>")
 	confirmed, err := confirmOnTty(cli, "End the agent "+urSearchSafe(name)+" on this device for good? What it does in sidecar now stops, its key is "+
-		"deleted, and messages it has not sent yet are dropped. Its files and its record stay.")
+		"deleted, its leave to write to support without asking you ends, and messages it has not sent yet are dropped. Its files and its record stay. "+
+		"A session that starts under the name later is a new agent.")
 	if err != nil {
 		return err
 	}

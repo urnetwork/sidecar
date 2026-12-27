@@ -59,8 +59,13 @@ func (self *SidecarRecord) bindRecordStreams(config *ConfigClient, evs *EvsClien
 		}
 		return open(ctx, logId)
 	})
+	self.setEraseStatements(func() EvsFileStatementFunction { return evs.args.FileStatement })
 	if installReceipts != nil {
 		installReceipts(self.receipts)
+		// what other vaults were merged into this member's stands on the word of a device that may go
+		evs.movedAgain.bindRecords(&recordMergeVoucher{
+			streams: func() RecordStreams { return streams }, auth: auth, reader: self.reader, sign: EvsMovedSign(evs.args.Sign),
+		})
 	}
 	// the approval notices on the vault's main ref (record_approval_notice.go; CTXH-M11-07)
 	self.ApprovalNotices().Bind(func(repoId Id) ApprovalNoticeVault { return NewApprovalNoticeEvsVault(evs.Repo(repoId)) })
@@ -90,9 +95,24 @@ func (self *SidecarConfigFollower) bindRecord(config *ConfigClient) (func(), err
 	if err != nil || removeRecord == nil {
 		return nil, err
 	}
+	stopIndex, err := self.sidecar.bindRecordIndex(self.ctx, record, evs)
+	if err != nil {
+		removeRecord()
+		return nil, err
+	}
+	stopRepoIndex, err := self.sidecar.bindRepoIndex(self.ctx, evs)
+	if err != nil {
+		stopIndex()
+		removeRecord()
+		return nil, err
+	}
 	removeEntries := config.AddEntryCallback(func(*SidecarAuthorityEntry) { record.writer.signal() })
+	stopLostReads := self.bindLostReads(config, evs, record.writer.sidecarId)
 	return func() {
+		stopLostReads()
 		removeEntries()
+		stopRepoIndex()
+		stopIndex()
 		removeRecord()
 	}, nil
 }

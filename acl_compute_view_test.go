@@ -45,7 +45,7 @@ func TestComputePolicyViewDefaults(t *testing.T) {
 		if connect := view.Connect(); connect.Services != nil || !connect.Generic || !connect.Custom || !view.AllowsService("notes") {
 			t.Errorf("%s: connect %+v", name, connect)
 		}
-		if support := view.Support(); support.Egress != "on" || !support.Agents || !support.Logs {
+		if support := view.Support(); support.Egress != "on" || !support.Agents || !support.Logs || support.Indexer != nil {
 			t.Errorf("%s: support %+v", name, support)
 		}
 		if !slices.Equal(view.ApprovalsAuto(), []SidecarActionKind{23, 24, 25, 26, 27}) || !view.ApprovalAutoAllowed(SidecarActionSupportSend) {

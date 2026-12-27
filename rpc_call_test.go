@@ -287,6 +287,42 @@ func TestCallFailsOnAnswersOutsideTheProtocol(t *testing.T) {
 	}
 }
 
+// A call whose caller gives it up while connect still waits for a session with the peer ends CANCELLED then, on a clock
+// that stands still, and not at its deadline: of one envelope, and of a body in several, whose first the peer may hold.
+func TestCallEndsWithItsContextWhileConnectWaitsForASession(t *testing.T) {
+	for _, bodyByteCount := range []int{4, 64 * 1024} {
+		pair := newTestRpcPair(t)
+		a := pair.add(nil, nil)
+		b := pair.add(nil, nil)
+		if err := a.subprotocol.EnsureHello(t.Context(), Id(b.clientId)); err != nil {
+			t.Fatal(err)
+		}
+		// the session is lost after the Hello, so the call's own send waits for the next
+		session := a.holdSession(b.clientId)
+		ctx, cancel := context.WithCancel(t.Context())
+		errs := make(chan error, 1)
+		go func() {
+			_, err := a.subprotocol.Call(ctx, Id(b.clientId), testCallType, make([]byte, bodyByteCount), nil)
+			errs <- err
+		}()
+		if timeout := testAwait(t, session.sends, "the call's send"); timeout != a.settings.DefaultCallTimeout {
+			t.Errorf("a call of %d bytes waits %s for a session, want %s", bodyByteCount, timeout, a.settings.DefaultCallTimeout)
+		}
+		cancel()
+		err := testAwait(t, errs, "the end of the call")
+		if code, _ := SubprotocolErrorCode(err); code != protocol.ErrorCode_ERR_CANCELLED {
+			t.Errorf("a call of %d bytes ended with %v, want CANCELLED", bodyByteCount, err)
+		}
+		// of a body in several envelopes the peer may hold the first: it is told so before the call ends, by a send that
+		// waits for no session
+		if cancels, want := len(session.sends), min(bodyByteCount/(64*1024), 1); cancels != want {
+			t.Errorf("a call of %d bytes sent %d cancels, want %d", bodyByteCount, cancels, want)
+		} else if 0 < want && testAwait(t, session.sends, "the cancel") != 0 {
+			t.Errorf("a call of %d bytes waits to say that it ended", bodyByteCount)
+		}
+	}
+}
+
 // A caller's cancel sends Cancel, which ends the running handler's ctx, and the call answers CANCELLED;
 // the handler's answer is not sent.
 func TestCancelReachesARunningHandler(t *testing.T) {
@@ -418,18 +454,57 @@ func TestHandleRefusesReservedTypes(t *testing.T) {
 func TestCallTooLargeForThePeer(t *testing.T) {
 	pair := newTestRpcPair(t)
 	a := pair.add(nil, nil)
+	bound := 0
 	b := pair.add(nil, func(settings *SidecarProtocolSettings) {
-		// a Hello's bound stays within reassembly's, and above the double-signed binding's ~5.6 KB Hello (§6.5)
-		settings.ReassemblyMaxBodyByteCount = 8 * 1024
-		settings.HelloMaxBodyByteCount = 8 * 1024
+		// as low as reassembly's bound goes: a Hello under double signatures comes near its own, which stays within it
+		// (§6.5)
+		settings.ReassemblyMaxBodyByteCount = settings.HelloMaxBodyByteCount
+		bound = int(settings.HelloMaxBodyByteCount)
 	})
 	testEchoHandler(t, b, nil)
-	_, err := a.subprotocol.Call(t.Context(), Id(b.clientId), testCallType, make([]byte, 8*1024+1), nil)
+	// one at the bound arrives, so what refuses the next is its size and no Hello
+	if echo, err := a.subprotocol.Call(t.Context(), Id(b.clientId), testCallType, make([]byte, bound), nil); err != nil || len(echo) != bound+1 {
+		t.Fatalf("%d B, %v", len(echo), err)
+	}
+	sentCount := len(testSentOfType(a, testCallType))
+	_, err := a.subprotocol.Call(t.Context(), Id(b.clientId), testCallType, make([]byte, bound+1), nil)
 	if code, _ := SubprotocolErrorCode(err); code != protocol.ErrorCode_ERR_TOO_LARGE {
 		t.Errorf("err %v", err)
 	}
-	if len(testSentOfType(a, testCallType)) != 0 {
+	if len(testSentOfType(a, testCallType)) != sentCount {
 		t.Errorf("a body past the peer's bound was sent")
+	}
+}
+
+// An answer past what the caller's Hello says it takes is TOO_LARGE at once, and one at that bound arrives whole. The
+// caller would drop a larger body unread and wait out its deadline, again at each retry.
+func TestAnswerTooLargeForTheCaller(t *testing.T) {
+	pair := newTestRpcPair(t)
+	bound := 0
+	a := pair.add(nil, func(settings *SidecarProtocolSettings) {
+		// as low as reassembly's bound goes (TestCallTooLargeForThePeer)
+		settings.ReassemblyMaxBodyByteCount = settings.HelloMaxBodyByteCount
+		bound = int(settings.HelloMaxBodyByteCount)
+	})
+	b := pair.add(nil, nil)
+	remove, err := b.subprotocol.Handle(testCallType, func(ctx context.Context, request *SubprotocolRequest) ([]byte, error) {
+		return make([]byte, bound+int(request.Body[0])), nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	whole := testAwait(t, testStartCall(a, t.Context(), b, testCallType, []byte{0}, nil), "answer at the caller's bound")
+	if whole.err != nil || len(whole.body) != bound {
+		t.Fatalf("%d B, %v", len(whole.body), whole.err)
+	}
+	sentCount := len(testSentOfType(b, testCallType+1))
+	past := testAwait(t, testStartCall(a, t.Context(), b, testCallType, []byte{1}, nil), "answer to a call whose response its caller cannot take")
+	if code, _ := SubprotocolErrorCode(past.err); code != protocol.ErrorCode_ERR_TOO_LARGE {
+		t.Errorf("err %v", past.err)
+	}
+	if count := len(testSentOfType(b, testCallType+1)); count != sentCount {
+		t.Errorf("%d envelopes of a body its caller drops were sent", count-sentCount)
 	}
 }
 

@@ -62,6 +62,11 @@ func (self *ProgramTemplateCiEvidence) percentile() (time.Duration, bool) {
 
 // The checker counts every generated example, including the discarded ones.
 type ProgramTemplatePropertyEvidence struct {
+	// Its name in the suite's report.
+	Test string
+	// It holds on the code as it is, so there is no input to commit. The runner allows that only for a property it asked
+	// for, never for a finding that was fixed.
+	Quiet              bool
 	Generated          uint64
 	Discarded          uint64
 	SeededMutantCaught bool
@@ -69,10 +74,30 @@ type ProgramTemplatePropertyEvidence struct {
 	Replays            bool
 }
 
-// A property with too many discarded cases cannot support a bug fix.
-func (self ProgramTemplatePropertyEvidence) accepted(tree map[string]string) bool {
-	return self.Generated > 0 && self.Discarded <= (self.Generated-1)/10 && self.SeededMutantCaught &&
-		templatePath(self.Regression) && tree[self.Regression] != "" && self.Replays
+// What a property lacks beside the fault it has to notice, "" for nothing. One with too many discarded cases cannot
+// support a bug fix.
+func (self ProgramTemplatePropertyEvidence) short(tree map[string]string) string {
+	switch {
+	case self.Generated == 0:
+		return "nothing says how many inputs it tried"
+	case self.Discarded > (self.Generated-1)/10:
+		return fmt.Sprintf("it discarded %d of %d inputs, and fewer than one in ten may be", self.Discarded, self.Generated)
+	case self.Quiet:
+		return ""
+	case !templatePath(self.Regression) || tree[self.Regression] == "":
+		return "it keeps no input that failed"
+	case !self.Replays:
+		return "the input it keeps doesn't fail on the code before the fix"
+	}
+	return ""
+}
+
+// The first thing the property lacks, "" for one that counts.
+func (self ProgramTemplatePropertyEvidence) refused(tree map[string]string) string {
+	if lacks := self.short(tree); lacks != "" || self.SeededMutantCaught {
+		return lacks
+	}
+	return "it noticed no fault put into the code it calls"
 }
 
 // Independent replay of a minimized input. An unreproducible finding belongs
@@ -108,20 +133,6 @@ func (self ProgramTemplateFuzzEvidence) outcome(tree map[string]string) (string,
 		return "missing replayable regression", false
 	}
 	return fmt.Sprintf("%s: 3 of 3, %d hits", self.Target, self.Hits), true
-}
-
-// Keep the per-target and whole-run caps. Never continue past the remaining
-// budget just because a target still has coverage to gain.
-func templateFuzzBudget(remaining, perTarget time.Duration, pull bool) time.Duration {
-	if remaining <= 0 {
-		return 0
-	}
-	if pull {
-		perTarget = time.Minute
-	} else if perTarget == 0 {
-		perTarget = 10 * time.Minute
-	}
-	return max(time.Duration(0), min(remaining, perTarget, time.Hour))
 }
 
 // A sweep needs independent corroboration. Host review still belongs to the
@@ -180,8 +191,8 @@ func (self ProgramTemplateFinishEvidence) check(id string, tree map[string]strin
 			return fmt.Errorf("unproved mutation progress")
 		}
 		for _, test := range self.Mutants {
-			if !test.accepted() {
-				return fmt.Errorf("mutant test failed its filters")
+			if lacks := test.refused(); lacks != "" {
+				return fmt.Errorf("mutant test failed its filters: %s", lacks)
 			}
 		}
 	case "properties":
@@ -189,8 +200,8 @@ func (self ProgramTemplateFinishEvidence) check(id string, tree map[string]strin
 			return fmt.Errorf("missing regression evidence")
 		}
 		for _, property := range self.Properties {
-			if !property.accepted(tree) {
-				return fmt.Errorf("invalid property or missing regression")
+			if lacks := property.refused(tree); lacks != "" {
+				return fmt.Errorf("invalid property or missing regression: %s: %s", property.Test, lacks)
 			}
 		}
 		for _, crash := range self.Crashes {

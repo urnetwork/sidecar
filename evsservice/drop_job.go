@@ -11,6 +11,8 @@
 //	executing/horizon  -> executing/mark       the round's H read and past fence_ms + DropCiteBound (F4)
 //	executing/mark     -> executing/verify     every ref scanned to its M_r (F5, mark, EVSB-M10-04)
 //	executing/verify   -> refused {verify}     the two scans disagree below M_r (F6, verify, EVSB-M10-05); pages
+//	executing/verify   -> refused {locked}     verify's reread finds a lock and no round has deleted anything; once an
+//	                                           id is gone the drop has executed, and a lock no longer refuses it
 //	executing/verify   -> observed             format2.drop: observe, D recorded in del files, nothing deleted
 //	executing/verify   -> executing/delete     snap-r written: the round's horizon and both snapshots
 //	executing/delete   -> held                 a hold covers the repo: the rest of D waits (owner decision 184), and the
@@ -33,7 +35,8 @@
 //
 // One job a repo, the table's one running job record, the slot, taken by If-Match once none runs or its owner's lease
 // lapsed LeaseLapse ago by this instance's checked clock; owner until now + LeaseTime, renewed at each table write; a
-// lost If-Match stops the run at once. One job a segment cluster, by a Redis lease holding only the instance id. A job
+// lost If-Match stops the run at once. One job a segment cluster, by a Redis lease holding only the instance id, renewed
+// with the job's own; a job that finds another instance's there waits before its next phase. A job
 // covers the pending drops whose start has passed when it is taken, except that a drop whose cite bound the horizon has
 // not passed is left for the next job whenever another startable drop is past its own; if every startable drop is
 // short, it covers them and waits.
@@ -79,6 +82,18 @@ const (
 	dropJobsMetricName      = "urnetwork_evs_drop_jobs"
 	dropLateMarksMetricName = "urnetwork_evs_drop_late_marks_total"
 	dropScanBytesMetricName = "urnetwork_evs_drop_scan_bytes_total"
+	// drop_index_corrupt's: a list file met failing its trailer or layout, by whichever of evs's reads and the job's mark
+	// meets it
+	dropIndexCorruptMetricName = "urnetwork_evs_drop_index_corrupt_total"
+)
+
+// A late mark's bound, as its series labels it: open where the round's horizon has not passed the object's LastModified
+// + AdoptionBound, which an honest adopter can reach; passed where it has, a broken fence that pages (§19.8's
+// drop_late_mark); unread where the object's HEAD did not answer, which pages too, since nothing shows its fence whole.
+const (
+	dropLateMarkOpen   = "open"
+	dropLateMarkPassed = "passed"
+	dropLateMarkUnread = "unread"
 )
 
 // Why a job waits, as DropJobResult.Waiting says it.
@@ -475,7 +490,7 @@ func NewDropJob(host *sidecar.ServiceHost, deps *DropJobDeps) (*DropJob, error) 
 		logPages:   NewLogPageCache(evsSettings),
 	}
 	if host.Metrics != nil {
-		self.lateMarks = host.Metrics.Counter(dropLateMarksMetricName, "Candidates verify found named above mark's snapshot, marked and kept (§19.8's drop_late_mark).")
+		self.lateMarks = host.Metrics.Counter(dropLateMarksMetricName, "Candidates verify found named above mark's snapshot, marked and kept, by whether the horizon had passed their bound (§19.8's drop_late_mark).", "bound")
 		self.scanBytes = host.Metrics.Counter(dropScanBytesMetricName, "Bytes the drop jobs and dry runs read, by pass.", "pass")
 	}
 	return self, nil
@@ -643,12 +658,39 @@ func (self *DropJob) Run(ctx context.Context, clusterId string, repoId sidecar.I
 	}
 	if errors.Is(err, ErrDropLeaseLost) {
 		// another instance holds it now: it is that instance's to finish
-		return result, nil
+		return result, self.afterLeaseLost(ctx, cluster, repoId, run)
 	}
 	if err == nil {
 		run.wake()
 	}
 	return result, err
+}
+
+// When the repo runs next after a run that lost its job. The job may be gone or waiting by this run's own last write,
+// whose answer was lost: its retry then finds the record no longer this instance's, and nobody else asks for the next
+// run before the daily LIST of drops/. So the table is read once more and says when: a free slot's next start or held
+// job, a waiting job's retry_ms, or the end of the lease of an instance that may have died.
+func (self *DropJob) afterLeaseLost(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, run *dropJobRun) error {
+	read, err := self.table.Read(ctx, cluster, repoId)
+	if err != nil {
+		return err
+	}
+	now := self.clock.Now()
+	switch job := read.State.Job; {
+	case job == nil:
+		run.last = read.State
+		run.wake()
+	case job.Owner == self.instance:
+		run.result.Waiting, run.result.Next = DropWaitLease, now.Add(self.settings.PauseRetryInterval)
+	case job.Owner != (sidecar.Id{}):
+		run.result.Waiting, run.result.Next = DropWaitLease, time.UnixMilli(job.UntilMs).Add(self.settings.LeaseLapse)
+	case job.RetryMs != 0:
+		run.result.Waiting, run.result.Next = DropWaitHorizon, time.UnixMilli(job.RetryMs)
+	}
+	if !run.result.Next.IsZero() && run.result.Next.Before(now) {
+		run.result.Next = now
+	}
+	return nil
 }
 
 // The held jobs whose retry_ms has come, oldest first: each reads the holds again.
@@ -818,6 +860,8 @@ type dropJobRun struct {
 	last *DropTableState
 	// the late entries this run left pending, nothing showing whether they ran
 	unproven map[sidecar.Id]bool
+	// another instance's job held the segment cluster's lease when this run last renewed it
+	clusterTaken bool
 }
 
 // One table write of the run's, as the job's update makes it, keeping what it left.
@@ -882,8 +926,24 @@ func (self *dropJobRun) write(decide func(state *DropTableState, job *DropJobRec
 	self.lastWrite = self.job.clock.Now()
 	if job := read.State.Job; job != nil && job.Owner == self.job.instance {
 		self.leaseUntil = time.UnixMilli(job.UntilMs)
+		self.renewClusterLease()
 	}
 	return read.State, nil
+}
+
+// Renews the segment cluster's lease beside the job's own, which has the same LeaseTime: taken once for a run that
+// lasts hours, it would lapse after two minutes and let every instance's job read and delete there at once. Soft
+// state, so a Redis that does not answer stops nothing; a lease another instance took meanwhile keeps this run from
+// its next phase (gate).
+func (self *dropJobRun) renewClusterLease() {
+	held, err := self.job.takeClusterLease(self.ctx, self.segmentCluster)
+	if err != nil {
+		if self.job.log.V(1).Enabled() {
+			self.job.log.Infof("[evs] drop: the segment cluster's lease was not renewed: %v", err)
+		}
+		return
+	}
+	self.clusterTaken = !held
 }
 
 // Renews the lease once CheckpointInterval has passed since the last write.
@@ -897,8 +957,8 @@ func (self *dropJobRun) renew(ctx context.Context) error {
 	return err
 }
 
-// F0 before a phase: the clock and both clusters' settle, and the lease more than LeaseMargin away, renewed when
-// it is not. Why it must wait, "" for none.
+// F0 before a phase: the clock and both clusters' settle, the lease more than LeaseMargin away, renewed when it is
+// not, and the segment cluster not another instance's. Why it must wait, "" for none.
 func (self *dropJobRun) gate() (string, error) {
 	if self.job.host.ClockCheck == nil || !self.job.host.ClockCheck.Sure() {
 		return DropWaitClock, nil
@@ -910,6 +970,9 @@ func (self *dropJobRun) gate() (string, error) {
 		if _, err := self.write(func(state *DropTableState, job *DropJobRecord, now time.Time) error { return nil }); err != nil {
 			return "", err
 		}
+	}
+	if self.clusterTaken {
+		return DropWaitCluster, nil
 	}
 	return "", nil
 }
@@ -1485,7 +1548,14 @@ func (self *dropJobRun) round(table *DropTableState) (*DropTableState, error) {
 			}
 			return standing, nil
 		},
-		Pace: self.job.pace,
+		// verify is another package's and writes no checkpoint, so its lease is renewed as it reads: a scan past
+		// LeaseTime would else lose the job to an instance that starts the round again, each one as long
+		Pace: func(ctx context.Context, byteCount int64) error {
+			if err := self.renew(ctx); err != nil {
+				return err
+			}
+			return self.job.pace(ctx, byteCount)
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -1500,7 +1570,20 @@ func (self *dropJobRun) round(table *DropTableState) (*DropTableState, error) {
 		self.job.log.Errorf("[evs] page drop_refused_verify: repo %s job %s round %d: the scans disagree: %s", sidecar.EvsKeyId(self.repoId), sidecar.EvsKeyId(self.jobId), round, verified.Detail)
 		return nil, self.end(DropStateRefusedVerify)
 	case verified.Locked:
-		return nil, self.end(DropStateRefusedLocked)
+		// A lock refuses a drop that has taken nothing. Once a round has, the void record of a refusal would show the
+		// listed versions live with their content gone, so the drop has executed and runs to its end.
+		taken := false
+		if !self.last.Job.Resumed {
+			if taken, err = self.takenAny(); err != nil {
+				return nil, err
+			}
+		}
+		if !taken {
+			return nil, self.end(DropStateRefusedLocked)
+		}
+		if self.job.log.V(1).Enabled() {
+			self.job.log.Infof("[evs] drop: repo %s job %s round %d goes on under a lock: an earlier round deleted some of what it lists", sidecar.EvsKeyId(self.repoId), sidecar.EvsKeyId(self.jobId), round)
+		}
 	}
 	if 0 < len(verified.Cancelled) {
 		cancelled := map[sidecar.Id]bool{}
@@ -1532,9 +1615,9 @@ func (self *dropJobRun) round(table *DropTableState) (*DropTableState, error) {
 		}
 	}
 	if 0 < len(verified.LateMarks) {
-		if self.job.lateMarks != nil {
-			self.job.lateMarks.Add(float64(len(verified.LateMarks)))
-		}
+		// told before anything that may stop the run: the round that comes after a stop marks them as any version's
+		// ids, so this is the only word of them. They stay either way, since no DELETE goes before snap-r
+		self.countLateMarks(verified.LateMarks, horizon)
 		if err := self.writeLateMarks(verified.LateMarks); err != nil {
 			return nil, err
 		}
@@ -1562,6 +1645,37 @@ func (self *dropJobRun) round(table *DropTableState) (*DropTableState, error) {
 	})
 }
 
+// Counts verify's late marks by their bound, one HEAD each, and says the ones that page. A candidate no object holds
+// any more is past every bound: a version names what an earlier round deleted.
+func (self *dropJobRun) countLateMarks(lateMarks []DropScanId, horizon time.Time) {
+	counts := map[string]int{}
+	for i, id := range lateMarks {
+		if self.ctx.Err() != nil {
+			counts[dropLateMarkUnread] += len(lateMarks) - i
+			break
+		}
+		cluster, key := dropObjectOf(self.cluster, self.segmentCluster, self.repoId, id)
+		info, err := cluster.Head(self.ctx, key)
+		switch {
+		case err == nil && horizon.Before(info.LastModified.Add(self.job.settings.AdoptionBound)):
+			counts[dropLateMarkOpen] += 1
+		case err == nil, errors.Is(err, sidecar.ErrBlobNotFound):
+			counts[dropLateMarkPassed] += 1
+		default:
+			counts[dropLateMarkUnread] += 1
+		}
+	}
+	for _, bound := range []string{dropLateMarkOpen, dropLateMarkPassed, dropLateMarkUnread} {
+		if count := counts[bound]; 0 < count && self.job.lateMarks != nil {
+			self.job.lateMarks.Add(float64(count), bound)
+		}
+	}
+	if passed, unread := counts[dropLateMarkPassed], counts[dropLateMarkUnread]; 0 < passed || 0 < unread {
+		self.job.log.Errorf("[evs] page drop_late_mark: repo %s job %s: versions after mark's snapshot name %d candidates whose bound the horizon had passed and %d whose object did not read; they stay",
+			sidecar.EvsKeyId(self.repoId), sidecar.EvsKeyId(self.jobId), passed, unread)
+	}
+}
+
 // Writes verify's late marks as the next mark file, repeating the newest file's cursor.
 func (self *dropJobRun) writeLateMarks(lateMarks []DropScanId) error {
 	_, cursorRefId, cursorVersion, err := self.files.Marks(self.ctx)
@@ -1575,10 +1689,26 @@ func (self *dropJobRun) writeLateMarks(lateMarks []DropScanId) error {
 	return self.files.Put(self.ctx, DropFileMark, sequence, EncodeDropMarkFile(self.repoId, self.jobId, sequence, cursorRefId, cursorVersion, lateMarks))
 }
 
+// Whether an id of this job's is gone from its store: deleted, or absent, which a DELETE whose answer was lost also
+// reads as at the next run's HEAD.
+func (self *dropJobRun) takenAny() (bool, error) {
+	answers, err := self.files.Answers(self.ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, outcome := range answers {
+		if outcome == DropOutcomeDeleted || outcome == DropOutcomeAbsent {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // D: the candidates neither marked nor answered for good, from cursor on, in cand order, less every id a held job
 // other than this one holds, its newest answer held (QD-1127). Two drops can list one segment or slot: the held job's
 // bytes for the id left the stored count when it moved it to held, and it deletes the id once its holds end, as its
-// no-hold twin deleted it at once and a later job found it absent, so no id moves to held twice or counts twice.
+// no-hold twin deleted it at once and a later job found it absent, so no id moves to held twice or counts twice. An id
+// found young or held is judged again wherever the cursor stands: neither answer ends it.
 func (self *dropJobRun) deleteSet(cursor DropCursor) ([]*DropCandidate, error) {
 	candidates, err := self.files.Candidates(self.ctx)
 	if err != nil {
@@ -1614,8 +1744,11 @@ func (self *dropJobRun) deleteSet(cursor DropCursor) ([]*DropCandidate, error) {
 		answer := answers[candidate.DropScanId]
 		// The deleter checkpoints its cursor before the job parks. A crash
 		// between them must not turn those retained answers into completion.
+		// A young id is the same: the run that resumes this round's deletes
+		// must meet it again, or it would see none young and end the job
+		// with that content never deleted.
 		if marks[candidate.DropScanId] || heldElsewhere[candidate.DropScanId] || answer.Final() ||
-			(candidate.Cursor.before(cursor) && answer != DropOutcomeHeld) {
+			(candidate.Cursor.before(cursor) && answer != DropOutcomeHeld && answer != DropOutcomeYoung) {
 			continue
 		}
 		set = append(set, candidate)
@@ -1830,7 +1963,7 @@ func dropBodyOfRecord(ctx context.Context, records *RecordCache, locator *Record
 	}
 	var checked *sidecar.EvsCheckedPayload
 	switch record.Type {
-	case protocol.EvsBatchRecordType_EVS_BATCH_PUSH:
+	case protocol.EvsBatchRecordType_EVS_BATCH_PUSH, protocol.EvsBatchRecordType_EVS_BATCH_RESEED:
 		_, payload, err := sidecar.ParseEvsPushRecordBody(record.Body)
 		if err != nil {
 			return nil, err
@@ -1873,7 +2006,17 @@ func dropBodyOfRecord(ctx context.Context, records *RecordCache, locator *Record
 // waits, so a batch never goes with the append lost (DESIGN-DETAILS 10.5's lost-append row).
 func (self *evacuateRun) appendDrop(minute uint32, place *protocol.EvsPlace, record *sidecar.EvsBatchRecord, version uint64) (string, error) {
 	drops := self.evacuator.deps.Drops
-	if drops == nil || (record.Type != protocol.EvsBatchRecordType_EVS_BATCH_PUSH && record.Type != protocol.EvsBatchRecordType_EVS_BATCH_SEAL) {
+	if drops == nil {
+		return "", nil
+	}
+	switch record.Type {
+	case protocol.EvsBatchRecordType_EVS_BATCH_PUSH, protocol.EvsBatchRecordType_EVS_BATCH_SEAL:
+	case protocol.EvsBatchRecordType_EVS_BATCH_RESEED:
+		// a re-seeded one-part push's; a re-seeded part's DROP is its seal's
+		if sidecar.EvsReseedRecordHoldsPart(record) {
+			return "", nil
+		}
+	default:
 		return "", nil
 	}
 	statement, err := EvsBatchRecordStatement(record)

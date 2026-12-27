@@ -44,6 +44,12 @@ type migrateStore struct {
 	engine  *evsservice.EvsEngine
 	// The response presented to the mover, after the store completes its request.
 	reply func(request *http.Request, recorder *httptest.ResponseRecorder) (*http.Response, error)
+	// Called with each of the mover's requests before the store takes it.
+	before func(request *http.Request)
+	// The authorization state a client of the store reads, nil for the world's newest.
+	config func() sidecar.GkmAuthView
+	// Files a client's own statements, nil for none.
+	file func(label string) sidecar.EvsFileStatementFunction
 }
 
 // The world's current site as a store.
@@ -74,6 +80,9 @@ type migrateTransport struct {
 }
 
 func (self *migrateTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if before := self.store.before; before != nil {
+		before(request)
+	}
 	recorder := httptest.NewRecorder()
 	self.store.engine.Handler().ServeHTTP(recorder, request)
 	for {
@@ -97,10 +106,19 @@ func (self *epochWorld) migrateClient(label string, store *migrateStore, sealed 
 	gkm := self.gkm.Client(signer.SidecarId, signer.Sign)
 	gkm.AuthAdvanced(self.currentView())
 	identity := &sidecar.SidecarIdentity{NetworkId: self.networkId, SidecarId: signer.SidecarId, ClientId: self.clientId, Generation: 1, IdentityPublicKey: signer.PublicKey()}
+	config := store.config
+	if config == nil {
+		config = func() sidecar.GkmAuthView { return self.currentView() }
+	}
+	var file sidecar.EvsFileStatementFunction
+	if store.file != nil {
+		file = store.file(label)
+	}
 	client, err := sidecar.NewEvsClient(&sidecar.EvsClientArgs{
-		NetworkId: self.networkId,
-		EvsUrl:    "https://evs.example",
-		Transport: &migrateTransport{store: store},
+		NetworkId:     self.networkId,
+		EvsUrl:        "https://evs.example",
+		Transport:     &migrateTransport{store: store},
+		FileStatement: file,
 		ServiceToken: func(ctx context.Context, resource string, scopes []string) (string, error) {
 			connectSidecarId := connect.Id(signer.SidecarId)
 			return store.host.Authenticator.Issue(&sidecar.Principal{
@@ -112,7 +130,7 @@ func (self *epochWorld) migrateClient(label string, store *migrateStore, sealed 
 		Identity: func() *sidecar.SidecarIdentity { return identity },
 		Gkm:      gkm,
 		Store:    sealed,
-		Config:   func() sidecar.GkmAuthView { return self.currentView() },
+		Config:   config,
 		Clock:    &epochDeviceClock{clock: self.clock},
 		Log:      sidecar.NewNoopLogger(),
 		Settings: sidecar.DefaultEvsSettings(),
@@ -121,6 +139,8 @@ func (self *epochWorld) migrateClient(label string, store *migrateStore, sealed 
 		t.Fatal(err)
 	}
 	t.Cleanup(client.Close)
+	// as every client a move opens
+	client.EnableFormat2Reader()
 	return client
 }
 
@@ -140,6 +160,8 @@ type migrateWorld struct {
 	verified map[sidecar.Id]bool
 	// a merge's entry doesn't stand yet
 	notGiven bool
+	// what a test sets on an engine's args, nil for nothing
+	configure func(args *sidecar.StorageMigrationEngineArgs)
 }
 
 // The world's newest state as the destination's evs reads it: the mover's store is designated, and given over by the
@@ -193,13 +215,22 @@ func (self *migrateWorldView) filedRefs() [sha256.Size]byte {
 
 // The merge world's authenticated GKM seam, with a destination holder waiting for its reader key.
 type migrateWorldKeys struct {
-	world                     *migrateWorld
-	holder                    sidecar.GkmHolder
-	sourceGenesis             [sha256.Size]byte
-	groupFormDigest           [sha256.Size]byte
+	world           *migrateWorld
+	holder          sidecar.GkmHolder
+	sourceGenesis   [sha256.Size]byte
+	groupFormDigest [sha256.Size]byte
+	// the destination's newest group and the source's generation it was formed at, the zero id and 0 before the first form
+	formedGroup      sidecar.Id
+	formedGeneration uint64
+	// a mover that carries nothing past its first form
+	blind                     bool
 	sourceUnavailable         bool
 	wait                      bool
 	forms, grants, deliveries int
+	// files the repo's RepoCreate in the destination's log, nil for a destination whose log names it already
+	createRepo func(ctx context.Context, migrationId sidecar.Id, repoId sidecar.Id) error
+	// hears of each repo the destination serves, nil for a device with no clients there
+	moved func(ctx context.Context, repoId sidecar.Id)
 }
 
 func (self *migrateWorldKeys) SourceHolders(ctx context.Context, repoId sidecar.Id) (sidecar.GkmHolders, error) {
@@ -220,7 +251,10 @@ func (self *migrateWorldKeys) Form(ctx context.Context, repoId sidecar.Id) error
 	if !ok {
 		return errors.New("the fixture has no source group")
 	}
-	destinationGroup := sidecar.NewId()
+	destinationGroup, previousGroup := sidecar.NewId(), sourceGroup
+	if self.formedGroup != (sidecar.Id{}) {
+		previousGroup = self.formedGroup
+	}
 	ladder := sidecar.NewGkmMovedLadderFold(repoId)
 	for generation := uint64(1); generation <= top; generation++ {
 		object, err := world.source.cluster.Get(ctx, sidecar.GkmGenerationPath(sourceGroup, generation))
@@ -241,9 +275,13 @@ func (self *migrateWorldKeys) Form(ctx context.Context, repoId sidecar.Id) error
 	move := &sidecar.GkmMovedLadder{
 		MigrationId: world.migrationId, SourceGenesis: self.sourceGenesis, Digest: ladder.Digest(), Cause: sidecar.GkmCauseRequest,
 	}
+	pin := world.currentView().Pin()
+	if config := world.destination.config; config != nil {
+		pin = config().Pin()
+	}
 	body, err := proto.Marshal(&protocol.GroupForm{
-		RepoId: repoId.Bytes(), GroupId: destinationGroup.Bytes(), PreviousGroupId: sourceGroup.Bytes(),
-		Generation: top, Auth: world.currentView().Pin(), Moved: move.Bytes(),
+		RepoId: repoId.Bytes(), GroupId: destinationGroup.Bytes(), PreviousGroupId: previousGroup.Bytes(),
+		Generation: top, Auth: pin, Moved: move.Bytes(),
 	})
 	if err != nil {
 		return err
@@ -256,11 +294,26 @@ func (self *migrateWorldKeys) Form(ctx context.Context, repoId sidecar.Id) error
 	if err != nil {
 		return err
 	}
-	_, err = world.destination.cluster.PutIfNoneMatch(ctx, gkmservice.GkmFormKey(repoId, 1), raw, nil)
+	_, err = world.destination.cluster.PutIfNoneMatch(ctx, gkmservice.GkmFormKey(repoId, uint64(self.forms)), raw, nil)
 	if err == nil {
 		self.groupFormDigest = sha256.Sum256(raw)
+		self.formedGroup, self.formedGeneration = destinationGroup, top
 	}
 	return err
+}
+
+// Forms again where the source turned the repo's key since the last form.
+func (self *migrateWorldKeys) FollowMigrationSource(ctx context.Context, migrationId sidecar.Id, repoId sidecar.Id, cause sidecar.GkmCause) (bool, error) {
+	if self.blind {
+		return false, nil
+	}
+	if self.sourceUnavailable {
+		return false, errors.New("the source store closed")
+	}
+	if _, top, ok := self.world.gkm.Newest(repoId); !ok || top <= self.formedGeneration {
+		return false, nil
+	}
+	return true, self.Form(ctx, repoId)
 }
 
 // The destination form selected by the fixture's carry.
@@ -300,6 +353,12 @@ func newMigrateWorld(t *testing.T) *migrateWorld {
 	t.Helper()
 	world, writer, _ := newMirrorWorld(t)
 	mirrorWorldAdmin(world, "w")
+	return newMigrateWorldOf(t, world, writer)
+}
+
+// The migration world over what world's current store holds, written by writer, its admin.
+func newMigrateWorldOf(t *testing.T, world *epochWorld, writer *epochDevice) *migrateWorld {
+	t.Helper()
 	migrate := &migrateWorld{
 		epochWorld: world, writer: writer, source: world.currentStore(), destination: world.destinationStore(),
 		records: NewFakeStore().Root(), migrationId: sidecar.NewId(), holderId: sidecar.NewId(),
@@ -446,7 +505,7 @@ func (self *migrateWorld) engine(barrier func(sidecar.StorageMigrateBarrier, sid
 	}
 	sourceClient := self.migrateClient("w", self.source, NewFakeStore().Root())
 	destinationClient := self.migrateClient("w", self.destination, NewFakeStore().Root())
-	engine, err := sidecar.NewStorageMigrationEngine(&sidecar.StorageMigrationEngineArgs{
+	args := &sidecar.StorageMigrationEngineArgs{
 		Store: self.records,
 		Client: func(ctx context.Context, ref sidecar.StorageStoreRef) (*sidecar.EvsClient, error) {
 			if ref.Mode == sidecar.StorageModeHosted {
@@ -476,6 +535,8 @@ func (self *migrateWorld) engine(barrier func(sidecar.StorageMigrateBarrier, sid
 						SidecarId: self.holderId, Kind: sidecar.StorageMigrateReadmitAgent, DelegationId: []byte{1},
 					}}, nil
 				},
+				CreateRepo: self.keys.createRepo,
+				Moved:      self.keys.moved,
 				RefileGrants: func(ctx context.Context, migrationId sidecar.Id, repoId sidecar.Id) error {
 					self.keys.grants++
 					return nil
@@ -483,7 +544,11 @@ func (self *migrateWorld) engine(barrier func(sidecar.StorageMigrateBarrier, sid
 			}, nil
 		},
 		Barrier: checked,
-	})
+	}
+	if self.configure != nil {
+		self.configure(args)
+	}
+	engine, err := sidecar.NewStorageMigrationEngine(args)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -557,6 +622,7 @@ func (self *migrateWorld) checkMoved(migration *sidecar.SidecarMigration, paths 
 	self.useStore(self.destination)
 	defer self.useStore(self.source)
 	reader := self.device("r", nil)
+	reader.client.EnableFormat2Reader()
 	for path, want := range paths {
 		got, _, err := reader.read(path)
 		if err != nil {
@@ -607,6 +673,79 @@ func TestStorageMigrateMovesAHostedRepoToAnIsland(t *testing.T) {
 	// after the cut-over, the source takes no push: 409 MOVED
 	if _, err := world.writer.write("ledger/late", []byte("too late")); err == nil {
 		t.Fatal("the moved source took a push")
+	}
+}
+
+// The time left that a person reads is the record's: the set rate's from the inventory on, and once a repo's copy is
+// whole the one that this copy measured, over the repo that is still to copy.
+func TestStorageMigrateRecordTellsTheTimeLeftItsCopyMeasured(t *testing.T) {
+	const mib = int64(1024 * 1024)
+	world := newMigrateWorld(t)
+	at := time.Unix(1_800_000_000, 0)
+	world.configure = func(args *sidecar.StorageMigrationEngineArgs) {
+		settings := *sidecar.DefaultSidecarStorageSettings().Migrate
+		settings.EstimateByteRate, settings.EstimateSetTime = mib, 10*time.Second
+		args.Settings, args.Clock = &settings, func() time.Time { return at }
+	}
+	var engine *sidecar.StorageMigrationEngine
+	stop := sidecar.StorageMigrateBarrierInventory
+	left := time.Duration(0)
+	barrier := func(barrier sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
+		if barrier == sidecar.StorageMigrateBarrierCopy {
+			at = at.Add(30 * time.Second)
+		}
+		if barrier != stop {
+			return nil
+		}
+		migration, err := engine.Get(migrationId)
+		if err != nil {
+			return err
+		}
+		left = migration.Estimate
+		return sidecar.StorageMigrateKill(barrier)
+	}
+	engine = world.engine(barrier)
+	world.propose(engine)
+	if _, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed); err == nil || !strings.Contains(err.Error(), string(stop)) {
+		t.Fatalf("the kill after the inventory: %v", err)
+	}
+	// a few KiB at 1 MiB/s
+	if left != time.Second {
+		t.Errorf("%s left after the inventory", left)
+	}
+
+	// a second repo in the record, counted before and its copy yet to come
+	migration, err := engine.Get(world.migrationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migration.Detected = true
+	migration.Repos = append(migration.Repos, &sidecar.SidecarMigrationRepo{
+		RepoId: sidecar.NewId(), Admin: true, Step: sidecar.SidecarMigrationStepPlaced, ByteCount: 40 * mib,
+	})
+	record, err := json.Marshal(migration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := world.records.Create("migrate/" + world.migrationId.String() + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write(record); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	stop, left = sidecar.StorageMigrateBarrierFinal, 0
+	engine = world.engine(barrier)
+	if _, err := engine.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed); err == nil || !strings.Contains(err.Error(), string(stop)) {
+		t.Fatalf("the kill after the first repo's copy: %v", err)
+	}
+	// 40 MiB at a few KiB in 30 s with the set rate's 10 s beside them: a quarter of it
+	if left < 150*time.Second || 161*time.Second < left {
+		t.Errorf("%s left once a copy measured a quarter of the set rate", left)
 	}
 }
 
@@ -919,7 +1058,7 @@ func TestStorageMigrateDeliversAfterLosingTheSourceReleaseResponse(t *testing.T)
 				return response, nil
 			},
 			lost: func(err error) bool {
-				return errors.Is(err, io.ErrUnexpectedEOF) && errors.Is(err, sidecar.ErrEvsReplyInvalid)
+				return errors.Is(err, io.ErrUnexpectedEOF) && errors.Is(err, sidecar.ErrEvsReplyCut)
 			},
 		},
 		{

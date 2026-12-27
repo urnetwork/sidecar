@@ -12,8 +12,8 @@
 //	           the Drop came. Until then the thread says that it hasn't confirmed it
 //	order      the ledger decides: a use reserved before the cancel stands, and nothing is reserved after it
 //
-// An action whose agent or app ended before its request did stays in the review, for the same request still answers its
-// next call. Its thread closes once the request ends.
+// An action whose app ended before its request did stays in the review: the next start takes its call up again
+// (harness_wait_reopen.go). Where nobody does, its thread closes once the request ends.
 //
 // Safe for concurrent use.
 package sidecar
@@ -232,7 +232,7 @@ func (self *harnessParkedCalls) settleLeft(version *ThreadVersion) (time.Time, e
 		}
 	}
 	if ends.IsZero() {
-		self.closeThread(thread.Id)
+		self.closeThread(thread.Id, nil)
 	}
 	return ends, nil
 }

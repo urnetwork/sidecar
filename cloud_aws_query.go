@@ -49,8 +49,27 @@ func (self *cloudAwsStatusError) Error() string {
 	return fmt.Sprintf("aws answered %d %s", self.status, self.code)
 }
 
-// errCloudAwsAccessRemoved for 401 and 403, else errCloudAwsResponse.
+// What EC2 says holds an account back, by its error code: a quota, a zone out of machines of the type, or an account
+// AWS blocked, never verified or opted out (https://docs.aws.amazon.com/AWSEC2/latest/APIReference/errors-overview.html).
+// "" for any other code.
+func cloudAwsHoldReason(code string) string {
+	switch code {
+	case "VcpuLimitExceeded", "InstanceLimitExceeded", "VolumeLimitExceeded", "MaxIOPSLimitExceeded":
+		return "the AWS account's quota allows no more of this in the region: ask AWS for more, or choose another region or size"
+	case "InsufficientInstanceCapacity":
+		return "AWS has no machine of this size left in the region now: try later, or choose another region or size"
+	case "Blocked", "PendingVerification", "OptInRequired", "AccountDisabled":
+		return "AWS holds this account back: see its billing and its messages in the AWS console"
+	}
+	return ""
+}
+
+// errCloudAwsHeld for a code that holds the account back whatever the status, errCloudAwsAccessRemoved for any other
+// 401 or 403, else errCloudAwsResponse.
 func (self *cloudAwsStatusError) Unwrap() error {
+	if cloudAwsHoldReason(self.code) != "" {
+		return errCloudAwsHeld
+	}
 	if self.status == http.StatusUnauthorized || self.status == http.StatusForbidden {
 		return errCloudAwsAccessRemoved
 	}
@@ -240,7 +259,12 @@ type cloudAwsInstance struct {
 	instanceType string
 	zone         string
 	isTagged     bool
+	// AWS's words for a stop the person did not make, "" otherwise
+	stopReason string
 }
+
+// The state reason codes of a stop someone asked for: through the API or console, or from inside the VM.
+var cloudAwsAskedStopCodes = []string{"Client.UserInitiatedShutdown", "Client.UserInitiatedHibernate", "Client.InstanceInitiatedShutdown"}
 
 // The EC2 Query parameters of a filter on the stack's tag, and on instanceId or a volume's id where one is given.
 func cloudAwsStackFilter(stackId Id, idParameter string, id string) url.Values {
@@ -288,6 +312,8 @@ func cloudAwsListInstances(ctx context.Context, client *http.Client, settings *c
 			State        string        `xml:"instanceState>name"`
 			InstanceType string        `xml:"instanceType"`
 			Zone         string        `xml:"placement>availabilityZone"`
+			ReasonCode   string        `xml:"stateReason>code"`
+			Reason       string        `xml:"stateReason>message"`
 			Tags         []cloudAwsTag `xml:"tagSet>item"`
 		} `xml:"reservationSet>item>instancesSet>item"`
 	}{}
@@ -304,8 +330,12 @@ func cloudAwsListInstances(ctx context.Context, client *http.Client, settings *c
 		if instance.State == "terminated" {
 			continue
 		}
-		instances = append(instances, &cloudAwsInstance{instanceId: instance.InstanceId, state: instance.State, instanceType: instance.InstanceType,
-			zone: instance.Zone, isTagged: cloudAwsTagged(instance.Tags, stackId)})
+		found := &cloudAwsInstance{instanceId: instance.InstanceId, state: instance.State, instanceType: instance.InstanceType,
+			zone: instance.Zone, isTagged: cloudAwsTagged(instance.Tags, stackId)}
+		if (instance.State == "stopped" || instance.State == "stopping") && !slices.Contains(cloudAwsAskedStopCodes, instance.ReasonCode) {
+			found.stopReason = cloudWords(instance.Reason, settings.ReasonMaxByteCount)
+		}
+		instances = append(instances, found)
 	}
 	return instances, nil
 }

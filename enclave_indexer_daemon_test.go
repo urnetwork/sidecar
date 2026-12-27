@@ -5,7 +5,9 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
+	"net/http"
 	"net/netip"
 	"testing"
 	"time"
@@ -94,6 +96,73 @@ func TestEnclaveIndexerBootComponents(t *testing.T) {
 	}
 	if len(world.leg.componentList()) != 1 {
 		t.Fatal("a registration survived shutdown")
+	}
+}
+
+// The receiver's listen is an outward act, which a Sidecar with no gate
+// refuses. The boot installs one for its own life and keeps a host's.
+func TestEnclaveIndexerBootInstallsItsGate(t *testing.T) {
+	world := newTestEnclaveIndexerBoot(t)
+	own := func() bool {
+		_, stands := world.running.gate().(*enclaveIndexerListenGate)
+		return stands
+	}
+	if own() {
+		t.Fatal("the fixture already has a gate")
+	}
+	indexer, err := world.running.StartEnclaveIndexer(t.Context(), world.joined, world.address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !own() {
+		t.Fatal("the indexer's listen would meet no gate")
+	}
+	indexer.Service.Close()
+	if own() {
+		t.Fatal("the gate outlived its role")
+	}
+	held, remove, err := world.running.InstallApprovalGateIfAbsent(&ApprovalGateSources{States: func() (ApprovalStates, error) { return nil, ErrApprovalNoState }})
+	if err != nil || held == nil {
+		t.Fatal("install the host's own gate", err)
+	}
+	defer remove()
+	if indexer, err = world.running.StartEnclaveIndexer(t.Context(), world.joined, world.address); err != nil {
+		t.Fatal(err)
+	}
+	indexer.Service.Close()
+	if kept, err := world.running.ApprovalGate(); err != nil || kept != held {
+		t.Fatal("the role replaced or removed the host's gate", err)
+	}
+}
+
+// A task an agents' enclave hands to its person's session leaves only as they approve it, and without a gate it would be
+// refused with nobody asked. The role's gate lives as long as the role, and a host's own stays.
+func TestEnclaveAgentsRoleInstallsItsGate(t *testing.T) {
+	running := newTestEnclaveIndexerBoot(t).running
+	ctx, cancel := context.WithCancel(t.Context())
+	remove, err := running.installEnclaveAgentsGate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := running.ApprovalGate(); err != nil {
+		t.Fatal("an agent's request would meet no gate", err)
+	}
+	cancel()
+	remove()
+	if _, err := running.ApprovalGate(); !errors.Is(err, ErrApprovalNoState) {
+		t.Fatal("the gate outlived its role", err)
+	}
+	held, removeHeld, err := running.InstallApprovalGateIfAbsent(&ApprovalGateSources{States: func() (ApprovalStates, error) { return nil, ErrApprovalNoState }})
+	if err != nil || held == nil {
+		t.Fatal("install the host's own gate", err)
+	}
+	defer removeHeld()
+	if remove, err = running.installEnclaveAgentsGate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	remove()
+	if kept, err := running.ApprovalGate(); err != nil || kept != held {
+		t.Fatal("the role replaced or removed the host's gate", err)
 	}
 }
 
@@ -255,6 +324,84 @@ func TestEnclaveIndexerMailHealth(t *testing.T) {
 			t.Errorf("%s: up %v, receiving %v", c.name, up, isReceiving)
 		}
 	}
+}
+
+// An incarnation that receives reads the block sets shared with it before its receiver starts, follows them for as long
+// as the receiver runs, and ends what it followed with it: the receiver alone would take a blocked sender's mail.
+func TestEnclaveIndexerReceivesUnderTheBlockSets(t *testing.T) {
+	world := newTestEnclaveIndexerBoot(t)
+	world.running.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusServiceUnavailable, `{}`))
+	host := world.host(t)
+	env, engine := host.attachment, &AclEngine{}
+	world.running.ConfigFollower().aclEngine = engine
+	world.leg.components = append(world.leg.components, &SocketComponent{generation: &socketGeneration{
+		ctx: host.ctx, subprotocol: env.Subprotocol, sidecarApi: env.SidecarApi, identity: env.Identity,
+	}, policy: NewSocketEnginePolicy(engine)})
+	binding := &MailBinding{Evs: world.running.EvsClient(), Gkm: newGkmRefusingClient(), Engine: engine, Config: host.admission, Api: env.SidecarApi,
+		IndexerServices: func(ConfigIndexer) ([]protocol.IndexerService, bool) { return nil, false }}
+	mail := newMailClientTestWorld(t)
+	mail.enable()
+	client := mail.client
+	client.settings.Receive.ResolverFactory = (&mailCompositionTestResolvers{}).factory
+	run := &mailComponentRun{env: env, ctx: host.ctx, cancel: host.cancel}
+	receiver := func() *MailReceiver {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		return run.receiver
+	}
+	loads := make(chan *MailReceiver, 1)
+	client.componentSeams = &mailComponentSeams{loadBlocks: func(ctx context.Context) { loads <- receiver() }}
+	leaseEnded := make(chan struct{})
+	run.blockWatches.leases = map[Id]func(){NewId(): func() { close(leaseEnded) }}
+
+	received := make(chan bool, 1)
+	go func() { received <- host.receive(client, run, binding) }()
+	if started := testAwait(t, loads, "read of the block sets"); started != nil {
+		t.Error("the receiver started before the block sets were read")
+	}
+	awaitTestState(t, "the receiver", func() bool { return receiver() != nil })
+	host.cancel()
+	if !testAwait(t, received, "end of the receive") {
+		t.Fatal("the incarnation did not receive")
+	}
+	select {
+	case <-leaseEnded:
+	default:
+		t.Fatal("the receive followed no block set")
+	}
+}
+
+// The enclave's receiver runs outside the mail component's passes, so its host follows the block sets shared with it: it
+// looks again at each change, for as long as the receiver runs, and leaves no lease behind.
+func TestEnclaveIndexerFollowsTheBlockSets(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	client := world.client
+	ended := make(chan struct{})
+	run := &mailComponentRun{ctx: t.Context(), cancel: func() {}}
+	run.blockWatches.leases = map[Id]func(){NewId(): func() { close(ended) }}
+	receiver := &MailReceiver{done: make(chan struct{})}
+	changed := func() chan struct{} {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		return client.changed
+	}()
+	left := make(chan struct{})
+	go func() {
+		defer close(left)
+		(&enclaveIndexerHost{}).followBlockSets(client, run, receiver)
+	}()
+	client.changedMailBlocks()
+	<-changed
+	select {
+	case <-left:
+		t.Fatal("a change ended what the receiver follows")
+	case <-ended:
+		t.Fatal("a change ended the lease of a set")
+	default:
+	}
+	close(receiver.done)
+	<-left
+	<-ended
 }
 
 // The status answer cannot activate an unassigned device or substitute

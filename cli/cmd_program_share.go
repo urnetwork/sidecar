@@ -60,7 +60,7 @@ var (
 func init() {
 	registerUrProgramSubcommand(&urProgramSubcommand{
 		words: []string{"share"},
-		usage: "  ur program share <program> [--goal=<text>] [--history] [--audience=<who>] [--network=<net>]",
+		usage: "  ur program share <program> [--goal=<text>] [--history] [--audience=<who>] [--description=<text>] [--network=<net>]",
 		run:   runUrProgramShare,
 	})
 	registerUrProgramSubcommand(&urProgramSubcommand{
@@ -108,7 +108,8 @@ func runUrProgramShare(ctx context.Context, cli *urCli, options docopt.Opts) err
 	}
 	id = selection.program
 	sheet := &sidecar.ProgramShareReview{}
-	params := &sidecar.DaemonProgramShareReviewParams{Network: network, Program: id.String(), History: selection.history, Proposal: selection.proposal, Citations: selection.citations, Audience: audience}
+	params := &sidecar.DaemonProgramShareReviewParams{Network: network, Program: id.String(), History: selection.history, Proposal: selection.proposal, Citations: selection.citations, Audience: audience,
+		Description: urOptionString(options, "--description")}
 	reviewed, err := callUrProgramPersonAct(ctx, cli, sidecar.DaemonMethodProgramShareReview, params, fmt.Sprintf("Review program %s for a share?", id), sheet)
 	if err != nil {
 		return err

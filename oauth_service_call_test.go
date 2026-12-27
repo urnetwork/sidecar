@@ -500,6 +500,20 @@ func TestServiceCallHostOutsideRefused(t *testing.T) {
 	calls.must(`{"connection":"work","method":"GET","path":"https://graph.microsoft.example/v1.0/me/notes/1"}`)
 }
 
+// A device with no private dialog says what the person can use instead, and sends nothing (HUMAN-7, DESIGN-COMPUTE 37.15).
+func TestServiceCallNoPrivateDialog(t *testing.T) {
+	calls := newTestServiceCalls(t, nil)
+	for _, standIn := range []string{"⟦ask:password:Registry⟧", "⟦secret:registry⟧"} {
+		_, err := calls.call(fmt.Sprintf(`{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{"title":%q}}`, standIn))
+		if !errors.Is(err, sidecar.ErrHumanInputUnavailable) {
+			t.Errorf("%s on a device with no private dialog: %v", standIn, err)
+		}
+	}
+	if taken := calls.api.taken(); len(taken) != 0 {
+		t.Fatalf("a call with a stand-in reached the API: %+v", taken)
+	}
+}
+
 // A path that is not canonical is refused; one that is written another way is matched and sent in its canonical form, the
 // query encoded by the daemon.
 func TestServiceCallInvalidPath(t *testing.T) {
@@ -1184,6 +1198,25 @@ func TestServiceCallGenericSwitchOff(t *testing.T) {
 	}
 }
 
+// The connection cards the world's runs were shown.
+func testServiceConnectionCards(t *testing.T, world *sidecar.ServiceWorldForTest) []*sidecar.ConnectionEvent {
+	t.Helper()
+	cards := []*sidecar.ConnectionEvent{}
+	for _, event := range world.Events() {
+		card := &struct {
+			Type string `json:"type"`
+			sidecar.ConnectionEvent
+		}{}
+		if err := json.Unmarshal(event, card); err != nil {
+			t.Fatal(err)
+		}
+		if card.Type == string(sidecar.HarnessEventConnection) {
+			cards = append(cards, &card.ConnectionEvent)
+		}
+	}
+	return cards
+}
+
 // A call needs a connection with that label, active, whose feature is on: no_connection, connection_rejected,
 // service_suspended and feature_missing, each naming what the person or the agent does next.
 func TestServiceCallConnectionState(t *testing.T) {
@@ -1204,6 +1237,15 @@ func TestServiceCallConnectionState(t *testing.T) {
 	}
 	for range 2 {
 		calls.refused(`{"connection":"work","method":"GET","path":"/v1.0/me/notes/1"}`, sidecar.ServiceCodeConnectionRejected)
+		// and the run's views show the person which connection it was and why
+		cards := testServiceConnectionCards(t, calls.world)
+		if len(cards) == 0 {
+			t.Fatal("a rejected connection's call shows no card")
+		}
+		if card := cards[len(cards)-1]; card.Kind != sidecar.ConnectionEventRejected || card.Label != "work" || card.Service != "microsoft" ||
+			card.Account == "" || card.State != sidecar.ConnectionStateRejected || card.Reason != sidecar.ConnectionReasonInvalidGrant {
+			t.Fatalf("a rejected connection's card: %+v", card)
+		}
 	}
 	client, _ := calls.microsoft.Client(computetest.FakeOauthPlatformAny)
 	calls.connectMicrosoft("second", "notes")
@@ -1211,6 +1253,9 @@ func TestServiceCallConnectionState(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls.refused(`{"connection":"second","method":"GET","path":"/v1.0/me/notes/1"}`, sidecar.ServiceCodeServiceSuspended)
+	if cards := testServiceConnectionCards(t, calls.world); len(cards) != 3 || cards[2].Kind != sidecar.ConnectionEventSuspended || cards[2].Label != "second" {
+		t.Fatalf("a suspended connection's card, after %d: %+v", len(cards), cards[len(cards)-1])
+	}
 	if taken := calls.api.taken(); len(taken) != 0 {
 		t.Fatalf("%d requests", len(taken))
 	}
@@ -1651,6 +1696,86 @@ func TestHumanInputServiceCall(t *testing.T) {
 	}
 }
 
+// A host whose person taps Cancel on every dialog.
+type testServiceHumanDecliningHost struct {
+	prompts int
+}
+
+// Counts the dialogs the person was shown.
+func (self *testServiceHumanDecliningHost) Prompt(ctx context.Context, request *sidecar.HumanInputRequest) (*sidecar.HumanInputAnswer, error) {
+	self.prompts += 1
+	return nil, sidecar.ErrHumanInputDeclined
+}
+
+// Nothing is ever approved.
+func (self *testServiceHumanDecliningHost) Verify(ctx context.Context, device sidecar.Id, approved []byte, proof []byte) error {
+	return sidecar.ErrHumanInputDeclined
+}
+
+// A host whose device holds no presence key the person could answer with.
+type testServiceHumanAbsentHost struct {
+	testServiceHumanDecliningHost
+}
+
+// See sidecar.HumanInputReadiness.
+func (self *testServiceHumanAbsentHost) HumanInputReady() bool { return false }
+
+// A device that has the dialog and no presence key asks nobody and says what can answer, never that the person
+// declined, which she did not (HUMAN-7, DESIGN-COMPUTE 37.15).
+func TestHumanInputServiceNoPresence(t *testing.T) {
+	host := &testServiceHumanAbsentHost{}
+	settings := sidecar.DefaultHumanInputSettings()
+	settings.DeviceId = sidecar.NewId()
+	settings.Host = host
+	input, err := sidecar.NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := newTestServiceCalls(t, &testServiceCallsArgs{world: &sidecar.ServiceWorldArgsForTest{HumanInput: input,
+		HumanRefusal: func(context.Context) error {
+			return fmt.Errorf("%w, such as Dana's laptop", sidecar.ErrHumanInputUnavailable)
+		}}})
+	defer input.EndRun(calls.world.RunId())
+	_, err = calls.call(`{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{"title":"⟦ask:password:Registry⟧"}}`)
+	// and names the device that can ask, as this one's component says
+	if !errors.Is(err, sidecar.ErrHumanInputUnavailable) || strings.Contains(err.Error(), "declined") || !strings.Contains(err.Error(), "such as Dana's laptop") {
+		t.Fatalf("a device with no presence key told the agent %v", err)
+	}
+	if host.prompts != 0 || len(calls.api.taken()) != 0 {
+		t.Fatalf("%d dialogs and %d requests, want none", host.prompts, len(calls.api.taken()))
+	}
+	// a call with nothing private needs no presence
+	calls.must(`{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{"title":"Lunch"}}`)
+}
+
+// A stand-in the person declined twice is refused for the rest of the run with no dialog, and the refusal says so: one
+// that reads as any unapproved input does tells the agent to try again.
+func TestHumanInputServiceDeclinedTwice(t *testing.T) {
+	host := &testServiceHumanDecliningHost{}
+	settings := sidecar.DefaultHumanInputSettings()
+	settings.DeviceId = sidecar.NewId()
+	settings.Host = host
+	input, err := sidecar.NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := newTestServiceCalls(t, &testServiceCallsArgs{world: &sidecar.ServiceWorldArgsForTest{HumanInput: input}})
+	defer input.EndRun(calls.world.RunId())
+	const arguments = `{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{"title":"⟦ask:password:Registry⟧"}}`
+	for ask := 1; ask <= 3; ask += 1 {
+		_, err := calls.call(arguments)
+		if sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeRefused {
+			t.Fatalf("ask %d: %v", ask, err)
+		}
+		if repeated := strings.Contains(err.Error(), "declined twice"); repeated != (ask == 3) {
+			t.Fatalf("ask %d told the agent %v", ask, err)
+		}
+	}
+	if host.prompts != 2 || len(calls.api.taken()) != 0 {
+		t.Fatalf("%d dialogs and %d requests, want two and none", host.prompts, len(calls.api.taken()))
+	}
+}
+
 // A late success must not turn an expired write into a completed one.
 // The request reached the fixture, so its result remains uncertain even
 // when a private body requires suppressing transport errors.
@@ -1862,5 +1987,25 @@ func TestServiceComponentDeadlineNeverResent(t *testing.T) {
 	}
 	if outcome := calls.world.Gate.RunAgain(testConnectContext(t), []byte(key)); outcome.State != sidecar.ApprovalOutcomeUncertain || len(calls.api.taken()) != 1 {
 		t.Fatal("a retry settled or repeated the expired write")
+	}
+}
+
+// A connection another device gave up over this one's refresh, which spent nothing, serves this device's next call: the
+// call is not refused for a state its own token puts right.
+func TestServiceCallPutsBackAConnectionGivenUp(t *testing.T) {
+	calls := newTestServiceCalls(t, nil)
+	repoId := calls.connectOwn(calls.desktop).Entry.RepoId
+	laptop := calls.testConnect.world.Device(nil)
+	calls.share(repoId, calls.desktop, laptop)
+	calls.giveUpUnspent(calls.desktop, laptop, repoId, false)
+	calls.testConnect.world.SetEgress(calls.egress)
+	calls.refused(`{"connection":"own","method":"GET","path":"/files"}`, sidecar.ServiceCodeUnreachable)
+	calls.desktop.FailWrites(nil)
+	calls.must(`{"connection":"own","method":"GET","path":"/files"}`)
+	if requests := calls.api.taken(); len(requests) != 1 || requests[0].host != testServiceOwnHost || requests[0].path != "/files" {
+		t.Errorf("the requests: %+v", requests)
+	}
+	if connection := calls.testConnect.world.Connection(repoId); connection.State != sidecar.ConnectionStateActive || connection.Refresh != nil {
+		t.Errorf("the record: %s %s %+v", connection.State, connection.Reason, connection.Refresh)
 	}
 }

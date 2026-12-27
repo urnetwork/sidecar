@@ -67,6 +67,8 @@ type ConfigCompileRows struct {
 	TagClaims []*bridge.TagClaimRow
 	// What each own role lets its people manage at folded_through (config_rights.go).
 	RoleRights []*bridge.RoleRightsRow
+	// Which roles follow a group at folded_through (config_role_follow.go).
+	RoleFollows []*bridge.RoleFollowRow
 	// Every store given over to the hosted store at folded_through (config_hosted_merge.go).
 	HostedMerges []*bridge.HostedMergeRow
 }
@@ -107,6 +109,7 @@ func configCompileLogRows(rows *bridge.ProjectionRows) *ConfigCompileRows {
 		Indexers:       rows.GetIndexers(),
 		TagClaims:      rows.GetTagClaims(),
 		RoleRights:     rows.GetRoleRights(),
+		RoleFollows:    rows.GetRoleFollows(),
 		HostedMerges:   rows.GetHostedMerges(),
 	}
 }

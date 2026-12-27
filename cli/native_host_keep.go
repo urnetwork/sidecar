@@ -82,6 +82,21 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
+// keepNativeHost beside the daemon's start. What it answers ends that and waits for it, since the launcher lies in the
+// daemon's state.
+func (self *urCli) startNativeHost(ctx context.Context, log sidecar.Logger) (end func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		self.keepNativeHost(ctx, log)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
 // Writes the manifests for the browsers of this computer. A failure costs the extension alone.
 func (self *urCli) keepNativeHost(ctx context.Context, log sidecar.Logger) {
 	if err := self.writeNativeHost(ctx); err != nil && ctx.Err() == nil {

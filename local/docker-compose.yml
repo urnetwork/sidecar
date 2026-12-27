@@ -6,7 +6,8 @@
 name: sidecar-test-stack
 
 x-redis-node: &redis-node
-  image: redis:8.10.2@sha256:97ec88159e6d7cfb5ddef9015386087d58a912de80112f06ebdfa78fa5989901
+  # README.md says when a run names another
+  image: ${SIDECAR_LOCAL_REDIS_IMAGE:-redis:8.10.2@sha256:97ec88159e6d7cfb5ddef9015386087d58a912de80112f06ebdfa78fa5989901}
   restart: "no"
   networks: [stack]
   # Each node listens on the port the host dials, and the cluster names that port with 127.0.0.1 as its

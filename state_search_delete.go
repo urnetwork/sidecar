@@ -13,6 +13,8 @@
 //	       of every copy of an erased entry, found by entry_id from the ERASE's note, and the run card of each stream
 //	       holding a copy of a source entry (indexRecordEraseMaskKeys), drops their journal units, and hands the
 //	       journal its again units (15.2.9)
+//	keys   ApplyErasedKeys, the part of it that the ERASE's destroyed slot keys alone tell, which search_lost_read.go
+//	       runs for each ERASE this device commits or reads, whether or not anybody searches
 //	cut    ApplyCut, at a CUT's hint or a synced erasure set: the documents it lists, their journaled and local-layer
 //	       entries dropped and their versions at or below the listed one masked at once, until the sync engine's swap
 //	       brings the set into the version table; a CUT's eraser takes it as IndexEraser's applyCut
@@ -406,6 +408,57 @@ func (self *SearchCache) ApplyErase(ctx context.Context, erase *SearchErase) err
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// ApplyErase as far as an ERASE's destroyed slot keys alone tell, for a caller that holds nothing else of the hint
+// (search_lost_read.go): every kept record under one of them goes with its wrapped block and derived data, and the
+// repo's retained buckets, its open searches and remote cursors ending first and again before it answers. Where the
+// cache keeps nothing under them it changes and ends nothing, so a caller may tell of an ERASE again.
+func (self *SearchCache) ApplyErasedKeys(repoId Id, keys []*EvsErasedKey) error {
+	kept, err := self.keepsSlotKeys(repoId, keys)
+	if err != nil || !kept {
+		return err
+	}
+	self.endRepo(repoId)
+	defer self.endRepo(repoId)
+	_, err = self.DropErasedSlotKeys(repoId, keys)
+	return errors.Join(err, self.DropRetained(repoId))
+}
+
+// Whether the cache keeps a record of the repo under one of the slot keys.
+func (self *SearchCache) keepsSlotKeys(repoId Id, keys []*EvsErasedKey) (bool, error) {
+	named := map[EvsErasedKey]bool{}
+	for _, key := range keys {
+		if key != nil {
+			named[*key] = true
+		}
+	}
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	refKeys, err := self.refKeysWithLock()
+	if err != nil {
+		return false, err
+	}
+	for _, refKey := range refKeys {
+		if refKey[0] != repoId {
+			continue
+		}
+		ref, err := self.loadRefWithLock(refKey[0], refKey[1])
+		if err != nil {
+			return false, err
+		}
+		kept := func() bool {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return slices.ContainsFunc(ref.Files, func(file SearchCacheFile) bool {
+				return file.Kind == searchCacheKindRecord && file.SlotKeyed && named[EvsErasedKey{SlotId: file.SlotId, KeyIndex: file.KeyIndex}]
+			})
+		}()
+		if kept {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Takes from each local layer of an index ref what erase says, sealing again each layer it took something from.

@@ -189,20 +189,32 @@ func harnessMemoryView(ctx context.Context, read func(context.Context) (*Harness
 
 // The memory as a run recalls it, from the state this device holds, with no wait for a newer one.
 func (self *Sidecar) recallHarnessMemory(ctx context.Context) (*HarnessMemory, error) {
+	return self.keptHarnessMemory(ctx, false)
+}
+
+// The memory a prompt opens with. Where this device holds none and the store has not answered in time, the prompt goes
+// on without it, since a turn never waits for the store (D-PAR-10), and a later one has it.
+func (self *Sidecar) promptHarnessMemory(ctx context.Context) (*HarnessMemory, error) {
+	return self.keptHarnessMemory(ctx, true)
+}
+
+// The member's memory for a run to go on with. optional leaves a slow store's silence as errHarnessConfigLate, as a
+// prompt does.
+func (self *Sidecar) keptHarnessMemory(ctx context.Context, optional bool) (*HarnessMemory, error) {
 	storage, err := self.memoryStore()
 	if err != nil {
 		return nil, err
 	}
-	read, err := storage.current(ctx, storage)
+	read, err := self.readHarnessMemberFile(ctx, storage.store, storage.place, harnessMemoryPath, optional)
 	if err != nil {
 		return nil, err
 	}
 	return storage.read(read)
 }
 
-// The memory's file as this member's device reads it now.
+// The memory's file as the vault holds it now, for a run's own write (readOn).
 func (self *Sidecar) readHarnessMemory(ctx context.Context, storage *harnessMemoryStore) (*MemberHarnessConfigRead, error) {
-	return self.readHarnessMemberFile(ctx, storage.store, storage.place, harnessMemoryPath)
+	return self.readHarnessMemberFileBelow(ctx, storage.store, storage.place, harnessMemoryPath, 0)
 }
 
 // The newest notes that count below a version HarnessMemory named (OlderBelow), for the person to read: nothing else
@@ -286,7 +298,9 @@ func (self *harnessMemoryStore) read(read *MemberHarnessConfigRead) (*HarnessMem
 	return memory, nil
 }
 
-// Redact each text separately before any bytes can enter durable storage.
+// Redact each text separately before any bytes can enter durable storage. The memory keeps no credential: a value the
+// person has not answered for is its marker here at once, while the record holds it as written (DESIGN-COMPUTE §31.12,
+// §37.7).
 func (self *harnessMemoryStore) redact(entry *HarnessMemoryEntry) error {
 	if self.redactor == nil {
 		return ErrHarnessConfigUnavailable
@@ -295,10 +309,20 @@ func (self *harnessMemoryStore) redact(entry *HarnessMemoryEntry) error {
 		if *field == "" {
 			continue
 		}
-		clean, _ := self.redactor.Redact([]byte(*field))
+		clean, _ := self.redactor.RedactAt(&RedactWhere{Masked: true}, []byte(*field))
 		*field = string(clean)
 	}
 	return nil
+}
+
+// text, redacted already, cut to at most limit bytes: before a value the person kept that would stand there in part, since
+// they may redact it later and nothing finds half a value (DESIGN-COMPUTE §37.8's cut row).
+func (self *harnessMemoryStore) cut(text string, limit int) string {
+	end := min(len(text), limit)
+	if self.redactor != nil {
+		end = self.redactor.WholeEnd([]byte(text), end)
+	}
+	return strings.ToValidUTF8(text[:end], "")
 }
 
 // One typed transaction. The closure runs again on a competing device's write.
@@ -316,6 +340,10 @@ func (self *harnessMemoryStore) update(ctx context.Context, change func(*Harness
 		for i := range memory.Entries {
 			if err := self.redact(&memory.Entries[i]); err != nil {
 				return nil, err
+			}
+			// what the memory's limit cut away may have been all the words, and no memory opens with a note that has none
+			if strings.TrimSpace(memory.Entries[i].Text) == "" {
+				memory.Entries[i].Text = "…"
 			}
 		}
 		memory.Vault, memory.Version, memory.OlderBelow, memory.PassedOver = Id{}, 0, 0, nil
@@ -433,7 +461,7 @@ func (self *harnessMemoryStore) append(ctx context.Context, vault Id, entries []
 		if err := self.redact(&notes[i]); err != nil {
 			return err
 		}
-		notes[i].boundRepair(settings.MemoryEvidenceByteCount)
+		notes[i].boundRepair(settings.MemoryEvidenceByteCount, self.cut)
 	}
 	write := func() error {
 		_, err := self.update(ctx, func(memory *HarnessMemory) error {

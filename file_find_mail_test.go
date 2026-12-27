@@ -78,14 +78,10 @@ func (self *fileMailTestWorld) flag(n uint64, change *MailFlagChange) {
 
 func (self *fileMailTestWorld) find(args FileFindArgs) *FileFindResult {
 	self.t.Helper()
-	candidates := []*fileCandidate{}
-	for _, candidate := range self.candidates {
-		copied := *candidate
-		candidates = append(candidates, &copied)
-	}
+	sets := []*fileNameSet{newFileNameSet(fileScope{}, "", self.candidates...)}
 	settings, now := DefaultFileFindSettings(), time.UnixMilli(int64(testMailDayMillis(self.month, 28))).UTC()
-	coverage := self.core.matchFileMail(self.t.Context(), args, settings, now, candidates)
-	found, err := findFileNames(self.t.Context(), args, settings, now, candidates, nil, args.Untrusted == "include")
+	mail, coverage := self.core.matchFileMail(self.t.Context(), args, settings, now, sets)
+	found, err := findFileNames(self.t.Context(), args, settings, now, sets, &fileFindAccess{untrusted: args.Untrusted == "include", mail: mail})
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -278,12 +274,9 @@ func TestFileMailNamesFitTheirFiles(t *testing.T) {
 				name.match = from
 			}
 		}
-		attachFileMail(called, settings, candidates)
 		found := map[string]*fileMailMatch{}
-		for _, candidate := range candidates {
-			if candidate.mail != nil {
-				found[candidate.file.Path] = candidate.mail
-			}
+		for row, match := range attachFileMail(called, settings, []*fileNameSet{newFileNameSet(fileScope{}, "", candidates...)}) {
+			found[row.file.Path] = match
 		}
 		return found
 	}

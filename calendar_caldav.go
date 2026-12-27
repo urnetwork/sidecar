@@ -17,7 +17,9 @@
 //	         and a removal DELETE with If-Match on the ETag read. An event with attendees carries ORGANIZER from the
 //	         principal's calendar-user-address-set with SCHEDULE-AGENT=SERVER, since a server schedules only its
 //	         owner's events (RFC 6638 §3.1); a removal sends Schedule-Reply: F where the options say (§8.1). The written
-//	         object is go-ical's encoding of CalendarWriteIcs's calendar, VTIMEZONEs from the release's tzdata
+//	         object is go-ical's encoding of CalendarWriteIcs's calendar, VTIMEZONEs from the release's tzdata. A change
+//	         replaces the object whole, so it writes back what Get read of it beyond the model (calendar_ical_rest.go),
+//	         and is refused, invalid_event, over an object with a part that would be lost
 //	answers  401 link_rejected, 403 naming DAV:need-privileges read_only_link, 404 not_found, 412 conflict (the
 //	         transport's mapping, calendar_http.go)
 //
@@ -46,6 +48,9 @@ import (
 
 // The format a calendar-query's times take (RFC 4791 §9.9): UTC.
 const calendarCaldavTimeLayout = "20060102T150405Z"
+
+// A change of an object that holds a part no write writes back.
+var errCalendarIcsPartial = errors.New("calendar: the event's object holds a part this build does not write")
 
 // What an object's resource name ends in.
 const calendarCaldavObjectSuffix = ".ics"
@@ -191,8 +196,9 @@ type calendarCaldavObject struct {
 	events   []*CalendarEvent
 }
 
-// A REPORT's objects, each object's data read by the capped reader; objects that do not read are counted.
-func (self *CalendarCaldavClient) report(ctx context.Context, body []byte, ownAddresses []string) ([]*calendarCaldavObject, int, error) {
+// A REPORT's objects, each object's data read by the capped reader, with keepRest for a write that may follow; objects
+// that do not read are counted.
+func (self *CalendarCaldavClient) report(ctx context.Context, body []byte, ownAddresses []string, keepRest bool) ([]*calendarCaldavObject, int, error) {
 	request, err := http.NewRequestWithContext(ctx, calendarDavReport, self.collection.String(), bytes.NewReader(body))
 	if err != nil {
 		return nil, 0, calendarRefusal(CalendarCodeUnreachable, err)
@@ -225,7 +231,8 @@ func (self *CalendarCaldavClient) report(ctx context.Context, body []byte, ownAd
 			skipped += 1
 			continue
 		}
-		ics, err := CalendarParseIcs([]byte(*prop.CalendarData), &CalendarParseArgs{Caps: self.caps(), Zone: self.zone, OwnAddresses: ownAddresses})
+		ics, err := CalendarParseIcs([]byte(*prop.CalendarData), &CalendarParseArgs{Caps: self.caps(), Zone: self.zone,
+			OwnAddresses: ownAddresses, KeepRest: keepRest})
 		if err != nil {
 			skipped += 1
 			continue
@@ -285,7 +292,7 @@ func (self *CalendarCaldavClient) List(ctx context.Context, args *CalendarListAr
 	if err != nil {
 		return nil, err
 	}
-	objects, skipped, err := self.report(ctx, calendarCaldavQueryBody(args.Start, args.End, true, ""), ownAddresses)
+	objects, skipped, err := self.report(ctx, calendarCaldavQueryBody(args.Start, args.End, true, ""), ownAddresses, false)
 	if err != nil {
 		return nil, err
 	}
@@ -293,9 +300,11 @@ func (self *CalendarCaldavClient) List(ctx context.Context, args *CalendarListAr
 	for _, object := range objects {
 		for _, event := range object.events {
 			event.Ref, event.Revision = object.ref, object.revision
-			// a server's expansion answers every instance in UTC (RFC 4791 §9.6.5): shown in the calendar's own zone
+			// a server's expansion answers every instance in UTC (RFC 4791 §9.6.5): shown in the calendar's own zone, the
+			// start its occurrence is named by too
 			if event.Zone == time.UTC.String() && !event.AllDay && self.zone != time.UTC {
 				event.Start, event.End, event.Zone = event.Start.In(self.zone), event.End.In(self.zone), self.zone.String()
+				event.RecurrenceId = event.RecurrenceId.In(self.zone)
 			}
 			instances, err := calendarListInstances(event, args, self.settings)
 			if err != nil {
@@ -393,7 +402,7 @@ func (self *CalendarCaldavClient) get(ctx context.Context, ref string, ownAddres
 	if err != nil {
 		return nil, err
 	}
-	ics, err := CalendarParseIcs(data, &CalendarParseArgs{Caps: self.caps(), Zone: self.zone, OwnAddresses: ownAddresses})
+	ics, err := CalendarParseIcs(data, &CalendarParseArgs{Caps: self.caps(), Zone: self.zone, OwnAddresses: ownAddresses, KeepRest: true})
 	if err != nil {
 		return nil, calendarRefusal(CalendarCodeInvalidEvent, err)
 	}
@@ -428,7 +437,7 @@ func (self *CalendarCaldavClient) Get(ctx context.Context, uid string) (*Calenda
 	} else if CalendarErrorCodeOf(err) != CalendarCodeNotFound {
 		return nil, err
 	}
-	objects, _, err := self.report(ctx, calendarCaldavQueryBody(time.Time{}, time.Time{}, false, uid), ownAddresses)
+	objects, _, err := self.report(ctx, calendarCaldavQueryBody(time.Time{}, time.Time{}, false, uid), ownAddresses, true)
 	if err != nil {
 		return nil, err
 	}
@@ -532,13 +541,17 @@ func (self *CalendarCaldavClient) Add(ctx context.Context, event *CalendarEvent,
 	return self.put(ctx, event, calendarCaldavRef(event.Uid), &caldav.PutCalendarObjectOptions{IfNoneMatch: webdav.ConditionalMatch("*")})
 }
 
-// See CalendarClient: the event's resource replaced only at expected (If-Match).
+// See CalendarClient: the event's resource replaced only at expected (If-Match), and never where that would lose a part
+// of it (calendarIcsRewritable).
 func (self *CalendarCaldavClient) Update(ctx context.Context, event *CalendarEvent, expected string, options *CalendarWriteOptions) (*CalendarWritten, error) {
 	if event == nil || event.Uid == "" || event.Ref == "" || expected == "" {
 		return nil, calendarRefusal(CalendarCodeInvalidEvent, nil)
 	}
 	if !self.link.Writable {
 		return nil, calendarRefusal(CalendarCodeReadOnlyLink, nil)
+	}
+	if !calendarIcsRewritable(event) {
+		return nil, calendarRefusal(CalendarCodeInvalidEvent, errCalendarIcsPartial)
 	}
 	return self.put(ctx, event, event.Ref, &caldav.PutCalendarObjectOptions{IfMatch: calendarCaldavIfMatch(expected)})
 }

@@ -55,6 +55,8 @@ type indexContentChange struct {
 	// The change as 16.2.4's verdict judges it; nil where the reader holds none, which the verdict reads as no
 	// change.
 	prefix *AclPrefixChange
+	// The push made the path anew.
+	created bool
 }
 
 // One push of a content ref, as its verified statement shows it.
@@ -91,6 +93,9 @@ type indexContentState struct {
 	// A registered class's documents of the path, from its IndexDocumentSource (§16.8's record entries); nil for files
 	// and mail.
 	documents []*IndexDocument
+	// The path is written once and its documents never change, a record stream's entry: no older version of it holds a
+	// chunk this one lacks.
+	once bool
 	// From the push's provenance (§16.6): the writing run was tainted; mail from outside the network, or an EvsImport's
 	// content.
 	tainted bool

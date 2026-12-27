@@ -32,12 +32,21 @@ type ProgramImportRemovalHost interface {
 	DeleteImport(ctx context.Context, entryId Id, before, removed *ProgramImportReference, action *StoredCanonicalAction) error
 }
 
+// The reference that the removal of an installed import signs.
+func (self *ProgramImportReference) removal() *ProgramImportReference {
+	removed := self.clone()
+	removed.Enclave, removed.Snapshot, removed.Removed = "", "", true
+	return removed
+}
+
 // The display can name what is removed without revealing other imports.
 type ProgramImportRemoval struct {
-	Name    string        `json:"name"`
-	Commit  string        `json:"commit"`
-	Enclave string        `json:"enclave"`
-	Digest  ProgramSha256 `json:"digest"`
+	Name    string `json:"name"`
+	Commit  string `json:"commit"`
+	Enclave string `json:"enclave"`
+	// What is deleted and what is kept, as each surface shows it before its one question (§43.16).
+	Line   string        `json:"line"`
+	Digest ProgramSha256 `json:"digest"`
 }
 
 // The current approval and a sealed reference resolve independently to the
@@ -88,7 +97,8 @@ func (self *ProgramSettings) removal(ctx context.Context, name string) (*Program
 	if err != nil {
 		return nil, nil, nil, Id{}, err
 	}
-	return &ProgramImportRemoval{Name: name, Commit: ref.Fields.Commit, Enclave: ref.Enclave, Digest: sha256.Sum256(raw)}, ref, action, target.EntryId, nil
+	return &ProgramImportRemoval{Name: name, Commit: ref.Fields.Commit, Enclave: ref.Enclave, Digest: sha256.Sum256(raw),
+		Line: importRemovalLine}, ref, action, target.EntryId, nil
 }
 
 // Show the person exactly which installation is affected before confirmation.
@@ -136,16 +146,12 @@ func (self *ProgramSettings) RemovePack(ctx context.Context, name string, review
 		if version != nil && version.EntryId != entryId {
 			return ErrProgramImportChanged
 		}
-		removed := *ref
-		removed.Fields = proto.Clone(ref.Fields).(*protocol.ImportFields)
-		removed.Enclave = ""
-		removed.Snapshot = ""
-		removed.Removed = true
-		if err := host.DeleteImport(ctx, entryId, ref, &removed, verified); err != nil {
+		removed := ref.removal()
+		if err := host.DeleteImport(ctx, entryId, ref, removed, verified); err != nil {
 			return err
 		}
 		if version != nil {
-			if err := self.importStore.replaceImport(ctx, version, &ProgramImportProgress{Phase: "removed", Reference: &removed}); err != nil {
+			if err := self.importStore.replaceImport(ctx, version, &ProgramImportProgress{Phase: "removed", Reference: removed}); err != nil {
 				return err
 			}
 		}

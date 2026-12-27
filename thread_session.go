@@ -67,13 +67,20 @@ func (self *Harness) SessionThreads(ctx context.Context, source ThreadSource, wh
 		if len(result) >= settings.ListMaxCount {
 			break
 		}
-		result = append(result, harnessThreadLine(v, now, t.State == ThreadStateDropped))
+		line := harnessThreadLine(v, now, t.State == ThreadStateDropped)
+		if vault, ok := store.(*ThreadStore); ok {
+			if line, err = vault.toolLine(line); err != nil {
+				return nil, err
+			}
+		}
+		result = append(result, line)
 	}
 	return result, nil
 }
 
-// Validate a complete batch before filing any member. The tool cannot supply an id, state or evidence.
-func (self *Harness) FileSessionThreads(ctx context.Context, source ThreadSource, raw []byte) ([]string, error) {
+// Validate a complete batch before filing any member. The tool cannot supply an id, state or evidence. startedMillis is
+// when the session began, 0 where that is not known: another's thread open before then stands as it is.
+func (self *Harness) FileSessionThreads(ctx context.Context, source ThreadSource, startedMillis int64, raw []byte) ([]string, error) {
 	if self.threads == nil {
 		return nil, ErrHarnessThreadsUnavailable
 	}
@@ -107,7 +114,7 @@ func (self *Harness) FileSessionThreads(ctx context.Context, source ThreadSource
 	}
 	ids := []string{}
 	for _, t := range built {
-		filing, err := store.File(ctx, &ThreadFileArgs{Thread: t, Source: RecordSourceObserved, Agent: true})
+		filing, err := store.File(ctx, &ThreadFileArgs{Thread: t, Source: RecordSourceObserved, Agent: true, StartedMillis: startedMillis})
 		if err != nil {
 			return nil, err
 		}

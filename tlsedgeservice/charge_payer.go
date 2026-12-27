@@ -14,8 +14,10 @@
 //   - its grant's exp passes (cause expired): the visitor's consent has lapsed.
 //
 // Under the grant's ask the connection then pays from the listening network's lease again, which it held the
-// whole time, so a fallback asks Quota nothing; under required it resets with RST_QUOTA, and no byte of it is
-// spent from the listening lease past the end.
+// whole time, so a fallback asks Quota nothing. Only where that lease ran out while the visitor paid does the next
+// chunk ask for the network's lease anew (renewLease), since the network may have bought more since: with nothing
+// bought the connection resets with RST_QUOTA. Under required it resets with RST_QUOTA, and no byte of it is spent
+// from the listening lease past the end.
 //
 // Locks: TlsEdgeService.stateLock holds the indexes and each binding's state; each connection's payer lock holds
 // the binding its splice spends from, and is held across admission so an end takes effect for every later chunk.
@@ -133,15 +135,44 @@ func (self *tlsEdgeConnection) reserveChunk(byteCount int) (*tlsEdgeLease, bool)
 			return nil, false
 		}
 	}
-	if !service.leases.Reserve(self.lease, byteCount) {
+	lease := self.lease.Load()
+	if lease.spent.Load() {
+		if lease = self.renewLease(lease); lease == nil {
+			return nil, false
+		}
+	}
+	if !service.leases.Reserve(lease, byteCount) {
 		return nil, false
 	}
-	return self.lease, false
+	return lease, false
+}
+
+// The listening network's lease as a connection opened now would hold it, in place of spent, which ran out: a visitor
+// paid meanwhile, so resetSpent left the connection open, and the network may have bought more since. nil where no
+// visitor ever paid, when resetSpent is ending the connection, or where the network has nothing to spend still. Asks
+// Quota, so only the splice calls it, holding no lock, and never what ends a binding.
+func (self *tlsEdgeConnection) renewLease(spent *tlsEdgeLease) *tlsEdgeLease {
+	if grantId, _, _ := self.payer.recordFields(); grantId == (sidecar.Id{}) {
+		return nil
+	}
+	leases := self.service.leases
+	lease, err := leases.Acquire(self.target.NetworkId)
+	if err != nil {
+		return nil
+	}
+	if !self.lease.CompareAndSwap(spent, lease) {
+		// the splice's other direction took it first
+		leases.Release(lease)
+		return self.lease.Load()
+	}
+	leases.Release(spent)
+	return lease
 }
 
 // Ends what a network whose lease ran out pays for (§13.6, §20.6): its own listeners' connections it pays for
 // reset with RST_QUOTA, and each binding it pays for as a visitor ends as its grant says, falling back under ask.
-// A connection its network listens for and a visitor pays for goes on. Called off every lock, once a lease.
+// A connection its network listens for and a visitor pays for goes on, and so does one on a newer lease, which
+// the network's next purchase gave it (lease.go). Called off every lock, once a lease.
 func (self *TlsEdgeService) resetSpent(networkId sidecar.Id) {
 	bindings, connections := func() ([]*tlsChargeBinding, []*tlsEdgeConnection) {
 		self.stateLock.Lock()
@@ -150,8 +181,10 @@ func (self *TlsEdgeService) resetSpent(networkId sidecar.Id) {
 		connections := []*tlsEdgeConnection{}
 		for connection := range self.payerNetworkIdSplices[networkId] {
 			if binding := connection.chargeBinding; binding != nil && binding.state == tlsChargeBindingLive && binding.visitorNetworkId == networkId {
-				bindings = append(bindings, binding)
-			} else {
+				if binding.lease.spent.Load() {
+					bindings = append(bindings, binding)
+				}
+			} else if connection.lease.Load().spent.Load() {
 				connections = append(connections, connection)
 			}
 		}

@@ -129,11 +129,15 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 		defer tracker.notifyLock.Unlock()
 		anchor := &SidecarAnchor{GenesisSha256: candidate.GenesisSha256, Head: candidate.head}
 		state, selection := client.State(), follower.storeJoinSelection()
-		ref, err := checkStorageJoinFollower(self, anchor, state, selection)
-		if err != nil || *ref.HolderId != candidate.HolderId {
+		check := checkStorageJoinFollower
+		if candidate.Hosted {
+			check = checkHostedJoinFollower
+		}
+		ref, err := check(self, anchor, state, selection)
+		if err != nil || storageMigrateHolder(ref) != storageMigrateHolder(candidate.storeRef()) {
 			return false
 		}
-		kept, err := self.joinedStorageAnchor(ref)
+		kept, err := self.storageLogAnchor(ref)
 		if err != nil || kept == nil || kept.Head.GetVersion() != anchor.Head.GetVersion() ||
 			!bytes.Equal(kept.Head.GetChain(), anchor.Head.GetChain()) {
 			return false
@@ -263,17 +267,15 @@ func (self *Sidecar) reconcileStorageJoin(ctx context.Context, tier string) bool
 	}
 	if transition.resuming == nil {
 		if transition.selected {
-			candidate := transition.candidate
-			if ref.Mode == StorageModeNetwork && ref.HolderId != nil && *ref.HolderId == candidate.HolderId &&
-				bytes.Equal(ref.GenesisSha256, candidate.GenesisSha256) {
+			if storageMoveSameRef(ref, transition.candidate.storeRef()) {
 				return self.advanceStorageJoin(ctx)
 			}
 		} else if ref.Equal(transition.source) {
-			switch tier {
-			case storageTierCommunity:
-				return self.advanceStorageJoin(ctx)
-			case "":
+			switch {
+			case tier == "":
 				return false
+			case (tier != storageTierCommunity) == transition.candidate.Hosted:
+				return self.advanceStorageJoin(ctx)
 			}
 		}
 	}
@@ -333,15 +335,38 @@ func (self *Sidecar) resumeStorageJoinSelection(ctx context.Context, transition 
 
 // Checks the joined pin, holder designation and device admission against the active and saved selection.
 func checkStorageJoinFollower(sidecar *Sidecar, anchor *SidecarAnchor, state *ConfigState, selection uint64) (StorageStoreRef, error) {
+	return checkStorageFollower(sidecar, anchor, state, selection, func(inUse StorageStoreRef, identity *SidecarIdentity) bool {
+		indexer, designated := state.StoreIndexer()
+		switch {
+		case inUse.HolderId == nil:
+			return false
+		case *inUse.HolderId == identity.SidecarId:
+			// this device's own store, whatever its log designates
+			return true
+		case designated && inUse.Mode == StorageModeNetwork:
+			// a holder keeps the store until its move's handoff, though the log names the device that takes it over by then
+			_, standing := state.standingSidecar(*inUse.HolderId, max(state.timeMs, sidecar.clock.Now().UnixMilli()))
+			return indexer.SidecarId == *inUse.HolderId || standing && !state.Suspended(*inUse.HolderId)
+		}
+		return false
+	})
+}
+
+// Checks the joined pin and device admission against the active and saved selection, whose store held judges.
+func checkStorageFollower(
+	sidecar *Sidecar,
+	anchor *SidecarAnchor,
+	state *ConfigState,
+	selection uint64,
+	held func(inUse StorageStoreRef, identity *SidecarIdentity) bool,
+) (StorageStoreRef, error) {
 	if state == nil || !state.OnChain(anchor.Head) || !bytes.Equal(state.genesisChain[:], anchor.GenesisSha256) {
 		return StorageStoreRef{}, fmt.Errorf("%w: the joined store does not reach the verified join pin", ErrSidecarAnchorMismatch)
 	}
 	inUse, active := sidecar.storeTracker().activeSelection(selection, false)
 	identity := sidecar.currentIdentity()
-	indexer, designated := state.StoreIndexer()
-	if !active || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil ||
-		!bytes.Equal(inUse.GenesisSha256, anchor.GenesisSha256) || !designated || indexer.SidecarId != *inUse.HolderId ||
-		identity == nil || !storageJoinAdmits(state, identity, sidecar.clock.Now()) {
+	if !active || identity == nil || !held(inUse, identity) || !bytes.Equal(inUse.GenesisSha256, anchor.GenesisSha256) ||
+		!storageJoinAdmits(state, identity, sidecar.clock.Now()) {
 		return StorageStoreRef{}, fmt.Errorf("%w: the joined store's selection, designation or admission no longer holds", ErrSidecarAnchorMismatch)
 	}
 	record, err := sidecar.storageStateRecord()

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -102,7 +103,7 @@ func (self *testAgentsRepoAs) History(ctx context.Context, args *EvsReadArgs) (*
 	for _, version := range versions {
 		listed = append(listed, &EvsHistoryVersion{
 			Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer, Time: version.time,
-			Removed: version.removed, Created: version.created, AuthVersion: version.authVersion,
+			Removed: version.removed, Created: version.created, AuthVersion: version.authVersion, AuthPosition: version.version,
 		})
 	}
 	history := testVaultHistory(listed, args)
@@ -154,6 +155,13 @@ func (self *testAgentsRepoAs) WritePaths(ctx context.Context, args *EvsWritePath
 	defer self.repo.world.stateLock.Unlock()
 	if self.repo.world.writeRefused[self.signer] {
 		return nil, ErrEvsWriteInvalid
+	}
+	if 0 < len(self.repo.world.nextWriteErrs) {
+		err := self.repo.world.nextWriteErrs[0]
+		self.repo.world.nextWriteErrs = self.repo.world.nextWriteErrs[1:]
+		if err != nil {
+			return nil, err
+		}
 	}
 	result := &EvsWritePathsResult{}
 	for _, write := range args.Writes {
@@ -228,6 +236,19 @@ func (self *testAgentsRepoAs) List(ctx context.Context, args *EvsReadArgs) (*Evs
 	return listing, nil
 }
 
+// What a write is answered where evs refuses it over a directory another writer began at the same moment, naming none of
+// the paths written.
+var errTestAgentsDirectory = &EvsPathConflictError{
+	Refusal: &EvsError{Status: http.StatusConflict, Code: protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT}, Paths: []string{},
+}
+
+// Has the world's next writeCount writes refused so.
+func (self *testAgentCardsWorld) refuseOverDirectory(writeCount int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.nextWriteErrs = slices.Repeat([]error{errTestAgentsDirectory}, writeCount)
+}
+
 // The world's clock, which moves only when the test sets it.
 type testAgentCardsClock struct {
 	stateLock sync.Mutex
@@ -272,6 +293,14 @@ func (self *testAgentsAuthority) UntaggedConsented(sidecarId Id, memberId Id) bo
 	return self.world.consented[sidecarId] && self.world.members[sidecarId] == memberId
 }
 
+// Whether the device was the member's until after authPosition.
+func (self *testAgentsAuthority) FormerDevice(sidecarId Id, memberId Id, authPosition uint64) bool {
+	self.world.stateLock.Lock()
+	defer self.world.stateLock.Unlock()
+	device, found := self.world.formerDevices[sidecarId]
+	return found && device.memberId == memberId && authPosition < device.removedAt
+}
+
 func (self *testAgentsAuthority) AgentsRepo(memberId Id) (Id, bool) {
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
@@ -291,6 +320,18 @@ func (self *testAgentsAuthority) MemberAgentRepoLabeled(memberId Id, repoId Id, 
 	defer self.world.stateLock.Unlock()
 	owner, found := self.world.agentRepos[repoId]
 	return found && owner == memberId && len(labelMac) == AgentRepoLabelMacByteCount && bytes.Equal(self.world.agentRepoLabels[repoId], labelMac)
+}
+
+// The repo that the enclave made for the label.
+func (self *testAgentsAuthority) EnclaveAgentRepo(enclaveId Id, labelMac []byte) (Id, bool) {
+	self.world.stateLock.Lock()
+	defer self.world.stateLock.Unlock()
+	for repoId, creatorId := range self.world.agentRepoCreators {
+		if creatorId == enclaveId && self.world.enclaves[enclaveId] != nil && bytes.Equal(self.world.agentRepoLabels[repoId], labelMac) {
+			return repoId, true
+		}
+	}
+	return Id{}, false
 }
 
 func (self *testAgentsAuthority) AgentReposOn() bool {
@@ -344,18 +385,29 @@ type testAgentCardsWorld struct {
 	agentRepoLabels map[Id][]byte
 	labelKey        *AgentRepoLabelKey
 	writeRefused    map[Id]bool
-	writeCount      int
+	// why the network's log refuses a sidecar's RepoCreate, for each it refuses
+	createRefusals map[Id]error
+	// no device is awake to form an enclave's repo's group, so its creation ends keying; who created each agent repo,
+	// and each creation's args
+	noFormer          bool
+	agentRepoCreators map[Id]Id
+	creations         []*EvsCreateRepoArgs
+	writeCount        int
 	// the versions listed and the contents read by every device so far, and the pin the next version is signed at
 	versionReadCount int
 	byteReadCount    int
 	authVersion      uint64
 	// how many of the next writes land and lose their answers
 	loseAnswers int
-	beforeWrite func()
+	// what each of the next writes answers in place of landing, nil for one that lands
+	nextWriteErrs []error
+	beforeWrite   func()
 	// each device's agent ids by label, as its keychain keeps them
 	agentIds map[Id]map[string]Id
 	revoked  map[Id]bool
 	alarms   []*RecordAlarm
+	// the devices a member removed; a path version stands in for the position its push signed at
+	formerDevices map[Id]testAgentsFormerDevice
 	// a clock a test moves, whose timers fire, in place of clock; nil for clock
 	timers *harnessTestClock
 	// each repo's subscriptions: called with each path a version lands at
@@ -430,6 +482,7 @@ func newTestAgentCardsWorld(t *testing.T) *testAgentCardsWorld {
 		writeRefused:  map[Id]bool{},
 		agentIds:      map[Id]map[string]Id{},
 		revoked:       map[Id]bool{},
+		formerDevices: map[Id]testAgentsFormerDevice{},
 		watchers:      map[Id][]*testAgentsWatcher{},
 		stores:        map[Id]SidecarStore{},
 		deposits:      map[Id]map[Id][]*testAgentsDeposit{},
@@ -494,6 +547,17 @@ func (self *testAgentCardsWorld) client(sidecarId Id) *AgentsClient {
 			if !aclRepoLabelMacFits(args.Kind, args.LabelMac) {
 				return Id{}, fmt.Errorf("%w: a label of %d bytes on a %s repo", errInvalidSettings, len(args.LabelMac), args.Kind)
 			}
+			if err := self.createRefusals[sidecarId]; err != nil {
+				return Id{}, err
+			}
+			self.creations = append(self.creations, args)
+			var keying error
+			if self.enclaves[sidecarId] != nil && self.noFormer {
+				keying = ErrEvsRepoKeying
+			}
+			if args.ResumeRepoId != nil {
+				return *args.ResumeRepoId, keying
+			}
 			repoId := NewId()
 			memberId := self.members[sidecarId]
 			self.created = append(self.created, args.Kind)
@@ -505,9 +569,13 @@ func (self *testAgentCardsWorld) client(sidecarId Id) *AgentsClient {
 			case protocol.RepoKind_REPO_KIND_AGENT:
 				self.agentRepos[repoId] = memberId
 				self.agentRepoLabels[repoId] = bytes.Clone(args.LabelMac)
+				if self.agentRepoCreators == nil {
+					self.agentRepoCreators = map[Id]Id{}
+				}
+				self.agentRepoCreators[repoId] = sidecarId
 			}
 			self.repo(repoId)
-			return repoId, nil
+			return repoId, keying
 		},
 		LabelKey: func(ctx context.Context) (*AgentRepoLabelKey, error) {
 			self.stateLock.Lock()
@@ -582,6 +650,21 @@ func (self *testAgentCardsWorld) forge(signer Id, card *AgentCard) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	repo.put(signer, AgentCardPath(card.Name), data)
+}
+
+// A device its member removed, and the first position it was no device at.
+type testAgentsFormerDevice struct {
+	memberId  Id
+	removedAt uint64
+}
+
+// The member removes sidecarId at removedAt.
+func (self *testAgentCardsWorld) removeDevice(sidecarId Id, removedAt uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.formerDevices[sidecarId] = testAgentsFormerDevice{memberId: self.members[sidecarId], removedAt: removedAt}
+	delete(self.members, sidecarId)
+	delete(self.consented, sidecarId)
 }
 
 // The alarms raised so far.

@@ -29,6 +29,9 @@ func TestMailExtractOneTimeCodeFindsCodes(t *testing.T) {
 		{subject: "確認コード", text: "認証コード: 667120", want: "667120"},
 		{subject: "Example", text: "Your code for order #551203 is 908877.", want: "908877"},
 		{subject: "Verify your account", text: "Enter 119406 to verify your new device.", want: "119406"},
+		// the subject names the code and the text opens with it
+		{subject: "Your Example verification code", text: "482913\n\nIt expires in 10 minutes.", want: "482913"},
+		{subject: "Example passcode", text: "Hello,\n\n905 118\n", want: "905118"},
 	}
 	for _, c := range cases {
 		if got := MailExtractOneTimeCode(c.subject, c.text); got != c.want {
@@ -54,6 +57,11 @@ func TestMailExtractOneTimeCodeRefusesLookalikes(t *testing.T) {
 		{subject: "Copyright", text: "© 2026 Example. Your verification code will arrive in 2026."},
 		{subject: "Plain mail", text: "No numbers here, just a note about the code we wrote."},
 		{subject: "Ticket", text: "Your code is in ticket 448812."},
+		// a number of the subject's own above a text about code, one past the reach of the subject's code word, and a
+		// longer number the opening's end falls in
+		{subject: "Pull 4821", text: "Code owners were asked to look."},
+		{subject: "Your code", text: strings.Repeat("a few words more ", 5) + "482913"},
+		{subject: "Your code", text: strings.Repeat("-", 170) + "48291300000000000"},
 	}
 	for _, c := range cases {
 		if got := MailExtractOneTimeCode(c.subject, c.text); got != "" {

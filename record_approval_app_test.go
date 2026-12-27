@@ -13,6 +13,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"slices"
@@ -601,6 +602,70 @@ func TestNonCapablePhoneLeasesNothing(t *testing.T) {
 	}
 	if count := len(events.of(SidecarEventApprovalPending)); count != 1 {
 		t.Errorf("%d approval_pending events", count)
+	}
+}
+
+// The approver world's log over a record whose member may have no vault yet: it counts the asks for one.
+type testApproverVaultLog struct {
+	*testApproverLog
+	asks int
+}
+
+// Counts the ask.
+func (self *testApproverVaultLog) AskVault() bool {
+	self.asks += 1
+	return true
+}
+
+// Each resync of a phone that decides its member's requests has the vault they go to made; a device that decides none
+// asks for none.
+func TestPhoneAsksForTheVaultItsRequestsWaitFor(t *testing.T) {
+	world := newTestApproverWorld(t)
+	phone, _, _ := newTestApprovalPhone(t, world, newTestApprovalPhoneLeaser())
+	log := &testApproverVaultLog{testApproverLog: world.log}
+	defer world.sidecar.InstallApproverLog(log)()
+	if _, err := phone.Resync(t.Context()); err != nil || log.asks != 1 {
+		t.Fatalf("the consented phone asked %d times, %v", log.asks, err)
+	}
+	identity := world.sidecar.currentIdentity()
+	func() {
+		world.authority.stateLock.Lock()
+		defer world.authority.stateLock.Unlock()
+		world.authority.sidecars[identity.SidecarId].Row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
+	}()
+	if _, err := phone.Resync(t.Context()); err != nil || log.asks != 1 {
+		t.Fatalf("a read_only device asked %d times, %v", log.asks-1, err)
+	}
+}
+
+// The app of a device that joins a store may look while the store still takes over, its admission already read from the
+// log, so no entry would have it look again before ApprovalPhoneResyncInterval: the end of the change does.
+func TestPhoneLooksAgainOnceItsStoreTookOver(t *testing.T) {
+	local := newTestSidecar(t)
+	looks := make(chan struct{}, 8)
+	pending := memberReplicaJoinPending
+	memberReplicaJoinPending = func(sidecar *Sidecar) bool {
+		if sidecar != local {
+			return pending != nil && pending(sidecar)
+		}
+		looks <- struct{}{}
+		return true
+	}
+	defer func() { memberReplicaJoinPending = pending }()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		local.followApprovalNotices(ctx, &MemberReplica{ctx: ctx, running: local}, &ConfigClient{callbacks: NewCallbackList[SidecarAuthorityEntryFunction]()})
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	testAwait(t, looks, "the app's first look")
+	for range 2 {
+		local.memberReplicaChanged()
+		testAwait(t, looks, "a look once the replica changed")
 	}
 }
 

@@ -381,7 +381,7 @@ func standingGroupAddresses(mailOf func() (standingMail, error)) *standingApprov
 }
 
 // The higher limits a day or a month that the broker took and that aren't over. The log says so on every device: the use
-// carries the broker's answer. The cancel is the end (computeBudgetRaisesOf).
+// carries the broker's answer. The cancel is the end (approvalBudgetRaises).
 func (self *StandingApprovals) limits(ctx context.Context, facts []*standingApprovalFact) ([]*StandingApproval, error) {
 	nowMs := self.clock.Now().UnixMilli()
 	approvals := []*StandingApproval{}

@@ -335,6 +335,10 @@ type EvsPushPlan struct {
 	SourcesStand   bool
 	SealedMetadata []byte
 	NewObjects     []*EvsNewObject
+	// each new segment's upload receipt as a part's record keeps it, its bytes by the segment's id: a part's record holds
+	// the receipts of the new segments its changes name, each once, and the first part's those no change names
+	// (evs_push.go), so buildParts leaves them room beside the part. nil for a push with no upload
+	ReceiptByteCounts map[string]int
 	// one per new slot, in its new-objects item's order: its EvsSlotObject bytes
 	SlotBodies [][]byte
 	Erased     []*EvsErasedKey
@@ -692,7 +696,7 @@ func (self *EvsStatementBuilder) build(plan *EvsPushPlan, format2 bool) (*EvsBui
 			return built, err
 		}
 	}
-	return self.buildParts(push, changes, common, sourcesSection, lists, format2)
+	return self.buildParts(push, changes, common, sourcesSection, lists, plan.ReceiptByteCounts, format2)
 }
 
 // What a payload's sections take with their headers: no more than any payload holding them takes.
@@ -721,7 +725,9 @@ func evsReadDropLists(source EvsDropListsSource) ([]byte, error) {
 }
 
 // A one-part push: its payload with the change list and proofs, refused as errEvsPayloadTooLarge past 1 MiB, so the
-// caller goes to parts; then inline instead if the signed statement stays within StatementMaxByteCount.
+// caller goes to parts; then inline instead if the signed statement stays within StatementMaxByteCount. A payload
+// within 1 MiB whose record, the statement beside it, is past it goes to parts the same way: evs appends the two as
+// one record, and no batch holds one over 1 MiB (§11.8's batches).
 func (self *EvsStatementBuilder) buildOnePart(push *protocol.EvsPush, changes []*evsBuildChange, common *EvsPayload, sourcesSection []byte, format2 bool) (*EvsBuiltPush, error) {
 	payload := &EvsPayload{sections: common.sections}
 	entryVersions := [][]byte{}
@@ -772,6 +778,12 @@ func (self *EvsStatementBuilder) buildOnePart(push *protocol.EvsPush, changes []
 		built.Payload = listedBytes
 		built.ChangeTree = tree
 	}
+	// the record keeps no slot body (QD-806), and its tail the staged bytes
+	recordByteCount := evsBatchPushFramingByteCount + evsSignedStatementSize(push) + len(built.Payload) + stagedByteCount -
+		len(common.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_SLOT_BODIES))
+	if EvsBatchMaxRecordByteCount < recordByteCount {
+		return nil, errEvsPayloadTooLarge
+	}
 	statement, err := self.signStatementOf(push, format2)
 	if err != nil {
 		return nil, err
@@ -818,6 +830,35 @@ type evsBuildPart struct {
 	byteCount int
 	metadata  []byte
 	sections  *EvsPayload
+	// the new segments its changes name, whose receipts its record holds
+	segmentIds map[string]bool
+	// what its record holds beside its statement and its bytes: those receipts and its changes' staged bytes, both
+	// counted in byteCount too
+	besideByteCount int
+}
+
+// The ids of the segments an entry version's chain names that an upload's receipt may stand for: its kind-1 locators'
+// and its unstaged kind-5 ones'. A staged segment rides its part and has none.
+func evsEntrySegmentIds(entryBytes []byte) []string {
+	if entryBytes == nil {
+		return nil
+	}
+	entry := &protocol.EvsEntryVersion{}
+	if err := proto.Unmarshal(entryBytes, entry); err != nil {
+		return nil
+	}
+	segmentIds := []string{}
+	for _, locator := range entry.GetChain() {
+		switch protocol.EvsLocatorKind(locator.GetKind()) {
+		case protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT:
+			segmentIds = append(segmentIds, string(locator.GetId()))
+		case protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT:
+			if !locator.GetStaged() {
+				segmentIds = append(segmentIds, string(locator.GetId()))
+			}
+		}
+	}
+	return segmentIds
 }
 
 // The sections no change carries, in the order they spill into the parts' room. Section 7, the slot bodies, is not
@@ -849,7 +890,11 @@ var evsSpilledSections = []protocol.EvsPayloadSection{
 // while it may yet be the only one; its slices go once its sections are encoded, and a spilling builder writes it to
 // the store then. Lists on disk are read a part's slice at a time, so such a builder holds one part's slices or their
 // encoding, never a second part's beside them (owner decision 815).
-func (self *EvsStatementBuilder) buildParts(push *protocol.EvsPush, changes []*evsBuildChange, common *EvsPayload, sourcesSection []byte, lists EvsDropListsSource, format2 bool) (*EvsBuiltPush, error) {
+//
+// evs appends each part beside the push's statement and the part's receipts as one record of at most 1 MiB, so a
+// part's room is what the record leaves it, at a statement's bound, since the statement is signed last: a part filled
+// to its own 1 MiB would be refused at every retry, and the push never commit.
+func (self *EvsStatementBuilder) buildParts(push *protocol.EvsPush, changes []*evsBuildChange, common *EvsPayload, sourcesSection []byte, lists EvsDropListsSource, receiptByteCounts map[string]int, format2 bool) (*EvsBuiltPush, error) {
 	format := self.format
 	slotBodies := common.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_SLOT_BODIES)
 	if format.SealSlotBodiesMaxByteCount < len(slotBodies) {
@@ -861,10 +906,42 @@ func (self *EvsStatementBuilder) buildParts(push *protocol.EvsPush, changes []*e
 	if len(dropBody) != 0 {
 		dropReserve = len(dropBody) + evsPayloadSectionHeaderByteCount
 	}
+	// the new segments each change names, and the receipts no change's segment has, which the first part's record holds
+	changeSegmentIds := make([][]string, len(changes))
+	looseReceiptByteCount := 0
+	if 0 < len(receiptByteCounts) {
+		named := map[string]bool{}
+		for i, change := range changes {
+			for _, segmentId := range evsEntrySegmentIds(change.planned.EntryVersion) {
+				if _, ok := receiptByteCounts[segmentId]; ok {
+					changeSegmentIds[i] = append(changeSegmentIds[i], segmentId)
+					named[segmentId] = true
+				}
+			}
+		}
+		for segmentId, byteCount := range receiptByteCounts {
+			if !named[segmentId] {
+				looseReceiptByteCount += byteCount + evsBatchItemLengthByteCount
+			}
+		}
+	}
+	// what change i's receipts add to a record that holds those of the segments in held
+	receiptsPast := func(held map[string]bool, i int) int {
+		byteCount := 0
+		counted := map[string]bool{}
+		for _, segmentId := range changeSegmentIds[i] {
+			if !held[segmentId] && !counted[segmentId] {
+				counted[segmentId] = true
+				byteCount += receiptByteCounts[segmentId] + evsBatchItemLengthByteCount
+			}
+		}
+		return byteCount
+	}
+	recordRoom := EvsBatchMaxRecordByteCount - evsBatchPushFramingByteCount - format.StatementMaxByteCount
 	partRoom := func(index int) int {
-		room := format.PartMaxByteCount - format.PartFieldsByteCount
+		room := min(format.PartMaxByteCount, recordRoom) - format.PartFieldsByteCount
 		if index == 0 {
-			room -= dropReserve
+			room -= dropReserve + looseReceiptByteCount
 		}
 		return room
 	}
@@ -874,20 +951,32 @@ func (self *EvsStatementBuilder) buildParts(push *protocol.EvsPush, changes []*e
 		parts = append(parts, &evsBuildPart{sections: &EvsPayload{}})
 	}
 	entryWrites := 0
-	for _, change := range changes {
+	for i, change := range changes {
 		changeByteCount := evsChangePartByteCount(change, pathLength)
 		current := parts[len(parts)-1]
+		receiptByteCount := receiptsPast(current.segmentIds, i)
 		writes := 0
 		if change.planned.EntryVersion != nil {
 			writes = 1
 		}
-		if 0 < len(current.changes) && (format.PartMaxEntryWriteCount < entryWrites+writes || partRoom(len(parts)-1) < current.byteCount+changeByteCount) {
+		if 0 < len(current.changes) && (format.PartMaxEntryWriteCount < entryWrites+writes || partRoom(len(parts)-1) < current.byteCount+changeByteCount+receiptByteCount) {
 			current = &evsBuildPart{sections: &EvsPayload{}}
 			parts = append(parts, current)
 			entryWrites = 0
+			receiptByteCount = receiptsPast(nil, i)
 		}
 		current.changes = append(current.changes, change)
-		current.byteCount += changeByteCount
+		current.byteCount += changeByteCount + receiptByteCount
+		current.besideByteCount += receiptByteCount
+		if 0 < change.planned.StagedByteCount {
+			current.besideByteCount += change.planned.StagedByteCount + evsBatchItemLengthByteCount
+		}
+		for _, segmentId := range changeSegmentIds[i] {
+			if current.segmentIds == nil {
+				current.segmentIds = map[string]bool{}
+			}
+			current.segmentIds[segmentId] = true
+		}
 		entryWrites += writes
 	}
 	if EvsMaxPartCount < len(parts) {
@@ -1050,6 +1139,14 @@ func (self *EvsStatementBuilder) buildParts(push *protocol.EvsPush, changes []*e
 		}
 		if format.PartMaxByteCount < len(partBytes) {
 			return fmt.Errorf("%w: part %d of %d bytes", ErrEvsPushInvalid, i+1, len(partBytes))
+		}
+		besideByteCount := part.besideByteCount
+		if i == 0 {
+			besideByteCount += looseReceiptByteCount
+		}
+		if recordRoom < len(partBytes)+besideByteCount {
+			// one change past a record's room: no part holds it, and evs would refuse the part at every retry
+			return fmt.Errorf("%w: part %d of %d bytes with %d beside it, past what a record holds", ErrEvsPushInvalid, i+1, len(partBytes), besideByteCount)
 		}
 		digest := sha256.Sum256(partBytes)
 		partHashes = append(partHashes, digest[:]...)

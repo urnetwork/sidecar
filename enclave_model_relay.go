@@ -64,11 +64,15 @@ func (self *Sidecar) modelRelayHost(host string) bool {
 // One incarnation's listener. Its only statistic is the number of refusals.
 type enclaveModelRelay struct {
 	ctx       context.Context
-	authorize func(Id) bool
+	authorize func(context.Context, Id) bool
 	listed    func(string) bool
 	open      FetchSessionOpener
-	timeout   time.Duration
-	refused   atomic.Uint64
+	clock     Clock
+	// How long an open may take, and how long its stream may then run: a whole answer, which a model that reasons
+	// streams for minutes.
+	dialTimeout   time.Duration
+	streamTimeout time.Duration
+	refused       atomic.Uint64
 }
 
 // Refuse an edge, a container socket, a restricted session, any ticket, or
@@ -81,7 +85,7 @@ func (self *enclaveModelRelay) connect(ctx context.Context, incoming *StreamInco
 	}
 	if incoming == nil || incoming.Edge || incoming.Target != enclaveModelTarget || len(incoming.Ticket) != 0 ||
 		incoming.Peer == nil || incoming.Peer.Restricted || incoming.Peer.Admission == nil ||
-		incoming.Peer.SidecarId == (Id{}) || self.ctx.Err() != nil || !self.authorize(incoming.Peer.SidecarId) {
+		incoming.Peer.SidecarId == (Id{}) || self.ctx.Err() != nil || !self.authorize(ctx, incoming.Peer.SidecarId) {
 		return refuse()
 	}
 	open := &protocol.EnclaveModelOpen{}
@@ -97,7 +101,7 @@ func (self *enclaveModelRelay) connect(ctx context.Context, incoming *StreamInco
 		return refuse()
 	}
 	addresses, err := session.Resolve(ctx, open.Host)
-	if err != nil || len(addresses) == 0 || self.ctx.Err() != nil || !self.authorize(incoming.Peer.SidecarId) || !self.listed(open.Host) {
+	if err != nil || len(addresses) == 0 || self.ctx.Err() != nil || !self.authorize(ctx, incoming.Peer.SidecarId) || !self.listed(open.Host) {
 		session.Close()
 		return refuse()
 	}
@@ -106,7 +110,7 @@ func (self *enclaveModelRelay) connect(ctx context.Context, incoming *StreamInco
 		session.Close()
 		return refuse()
 	}
-	if ctx.Err() != nil || self.ctx.Err() != nil || !self.authorize(incoming.Peer.SidecarId) || !self.listed(open.Host) {
+	if ctx.Err() != nil || self.ctx.Err() != nil || !self.authorize(ctx, incoming.Peer.SidecarId) || !self.listed(open.Host) {
 		conn.Close()
 		session.Close()
 		return refuse()
@@ -117,21 +121,26 @@ func (self *enclaveModelRelay) connect(ctx context.Context, incoming *StreamInco
 // Accept owns the stream only on success. Stopping the role cancels a
 // pending connect as well as both halves of every live relay.
 func (self *enclaveModelRelay) accept(ctx context.Context, incoming *StreamIncoming) error {
-	dialCtx, cancel := context.WithTimeout(ctx, self.timeout)
+	dialCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	defer self.clock.AfterFunc(self.dialTimeout, cancel)()
 	stop := context.AfterFunc(self.ctx, cancel)
 	defer stop()
 	conn, session, err := self.connect(dialCtx, incoming)
 	if err != nil {
 		return err
 	}
-	go func() {
-		defer session.Close()
-		relayCtx, cancel := context.WithTimeout(self.ctx, self.timeout)
-		defer cancel()
-		enclaveModelCopy(relayCtx, incoming.Stream, conn)
-	}()
+	go self.carry(incoming.Stream, conn, session)
 	return nil
+}
+
+// One accepted stream, until either half ends it, the role stops or it reaches its own bound, which is not the open's.
+func (self *enclaveModelRelay) carry(device net.Conn, company net.Conn, session FetchSession) {
+	defer session.Close()
+	ctx, cancel := context.WithCancel(self.ctx)
+	defer cancel()
+	defer self.clock.AfterFunc(self.streamTimeout, cancel)()
+	enclaveModelCopy(ctx, device, company)
 }
 
 // Forward the TLS records unchanged. Closing both connections wakes a
@@ -165,12 +174,14 @@ func (self *Sidecar) StartEnclaveModelRelay(ctx context.Context, sidecarId Id) e
 		return ErrServiceEgressUnavailable
 	}
 	relay := &enclaveModelRelay{
-		ctx:     ctx,
-		timeout: DefaultPlanSettings().CallTimeout,
-		authorize: func(deviceId Id) bool {
-			state, installed, err := self.computePolicySnapshot()
-			return err == nil && installed.self.Id == sidecarId && dispatcher == self.runningSubprotocol() &&
-				self.webFetchEnclave() && modelEnclavePair(state, deviceId, sidecarId, self.clock.Now())
+		ctx:           ctx,
+		clock:         self.clock,
+		dialTimeout:   self.planSettings().CallTimeout,
+		streamTimeout: self.planSettings().ResponseMaxDuration,
+		authorize: func(ctx context.Context, deviceId Id) bool {
+			identity := self.Identity()
+			return identity != nil && identity.SidecarId == sidecarId && self.settledModelEnclavePair(ctx, deviceId, sidecarId) &&
+				dispatcher == self.runningSubprotocol() && self.webFetchEnclave()
 		},
 		listed: self.modelRelayHost,
 		open:   self.fetchSessionOpener(nil),

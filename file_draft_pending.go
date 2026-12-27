@@ -105,7 +105,7 @@ func (self *filePendingDrafts) load(ctx context.Context, id Id) ([]byte, uint64,
 
 // Try the online path first, except when a local revision already owns
 // this edit. Only a missing host may create the first offline checkpoint.
-func (self *filePendingDrafts) replace(ctx context.Context, id Id, version uint64, data []byte) (uint64, error) {
+func (self *filePendingDrafts) replace(ctx context.Context, id Id, version uint64, data BlobSource) (uint64, error) {
 	if id == (Id{}) || !self.claims.begin(id) {
 		return 0, ErrFileEditorBusy
 	}
@@ -131,7 +131,14 @@ func (self *filePendingDrafts) replace(ctx context.Context, id Id, version uint6
 	}
 	next := *held
 	next.Local++
-	next.Data = bytes.Clone(data)
+	next.Data = nil
+	if data != nil {
+		whole, err := RecordStreamBytes(data)
+		if err != nil {
+			return 0, err
+		}
+		next.Data = whole
+	}
 	if err := self.store.write(&next); err != nil {
 		return 0, err
 	}
@@ -194,7 +201,11 @@ func (self *filePendingDrafts) publish(ctx context.Context, id Id, active *fileD
 		return self.store.remove(id)
 	}
 	target := id
-	remote, err := self.fileDraftVault.replace(ctx, id, pending.Shared, pending.Data)
+	var data BlobSource
+	if pending.Data != nil {
+		data = BlobOf(pending.Data)
+	}
+	remote, err := self.fileDraftVault.replace(ctx, id, pending.Shared, data)
 	if errors.Is(err, ErrFileDraftChanged) {
 		current, version, loadErr := self.fileDraftVault.load(ctx, id)
 		switch {
@@ -208,7 +219,7 @@ func (self *filePendingDrafts) publish(ctx context.Context, id Id, active *fileD
 			target = newFileIdentity()
 			body.Id = hex.EncodeToString(target[:])
 			body.Waiting = false
-			data, encodeErr := json.Marshal(&body)
+			data, encodeErr := body.source()
 			if encodeErr != nil {
 				return encodeErr
 			}

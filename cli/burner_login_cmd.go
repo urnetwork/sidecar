@@ -157,7 +157,7 @@ func runUrBurnerNewPassword(ctx context.Context, cli *urCli, options docopt.Opts
 		return fmt.Errorf("the new password is saved: ur burner password shows it. %w", err)
 	}
 	defer tty.Close()
-	shown := urTerminalText(drawn.Value)
+	shown := urTerminalBytes(drawn.Value)
 	defer clear(shown)
 	if _, err := tty.Write(shown); err != nil {
 		return err
@@ -220,7 +220,13 @@ func runUrBurnerRotate(ctx context.Context, cli *urCli, options docopt.Opts) err
 		return &urExitError{code: urExitFailed, err: fmt.Errorf("the new address waits for approval: run %s, then this command again", where)}
 	}
 	cli.printf("%s\n", sidecar.HarnessSanitizeLine(reply.Address))
-	fmt.Fprintf(cli.stderr, "Change your address at the sites that use %s.\n", sidecar.HarnessSanitizeLine(reply.PreviousAddress))
+	previous := sidecar.HarnessSanitizeLine(reply.PreviousAddress)
+	if params.StopNow {
+		cli.printf("%s is burned: its mail is refused from now on\n", previous)
+	} else {
+		cli.printf("%s receives until %s, then is burned\n", previous, time.UnixMilli(reply.EndsMs).UTC().Format(time.DateOnly))
+	}
+	fmt.Fprintf(cli.stderr, "Change your address at the sites that use %s.\n", previous)
 	return nil
 }
 

@@ -245,6 +245,8 @@ type SidecarProjectTree struct {
 	TopLevel string
 	// A work tree was found: TopLevel holds .git.
 	Git bool
+	// The git directory every work tree of its repository shares, its main tree's .git; "" when the layout does not read.
+	Repository string
 	// The remote's url as the config writes it: origin's, else the first [remote] section's with one; "" for none.
 	Remote string
 	// Each remote's first url, by the remote's name.
@@ -266,6 +268,7 @@ func FindSidecarProjectTree(cwd string, home string, settings *SidecarProjectSet
 		if info, err := os.Lstat(gitPath); err == nil {
 			tree := &SidecarProjectTree{TopLevel: directory, Git: true}
 			if configPath := sidecarGitConfigPath(gitPath, info, settings); configPath != "" {
+				tree.Repository = filepath.Dir(configPath)
 				tree.Remote, tree.Remotes = readSidecarGitRemotes(configPath, settings)
 			}
 			return tree
@@ -583,29 +586,41 @@ func (self *Daemon) resolveNetworkName(name string, interactive bool, idAllowed 
 	return networkId, nil
 }
 
-// Each hosted network's name for a person: its label under the daemon's root where the table holds one, else its
-// alias, else its id.
-func (self *Daemon) hostedNetworkNames() []string {
-	rows := map[Id]NetworkLabelRow{}
-	if table, ok := self.labels().(interface{ Networks() []NetworkLabelRow }); ok {
-		root := canonicalNetworkLabelRoot(self.settings.LabelRoot)
-		for _, row := range table.Networks() {
-			if row.Root == root {
-				rows[row.NetworkId] = row
-			}
+// Whether this daemon names networks at all: with no label root nothing resolves by name, and NetworkName is empty.
+func (self *Daemon) NamesNetworks() bool {
+	return isNetworkLabelRoot(canonicalNetworkLabelRoot(self.settings.LabelRoot))
+}
+
+// The name a person knows networkId by, its label under the daemon's root or, with none, its alias: what `.ur` and a
+// call's network argument take. Empty while the daemon read neither, and with no root.
+func (self *Daemon) NetworkName(networkId Id) string {
+	table, ok := self.labels().(interface{ Networks() []NetworkLabelRow })
+	if !ok {
+		return ""
+	}
+	root := canonicalNetworkLabelRoot(self.settings.LabelRoot)
+	name := ""
+	for _, row := range table.Networks() {
+		if row.Root != root || row.NetworkId != networkId {
+			continue
+		}
+		name = row.Label
+		if name == "" {
+			name = row.Alias
 		}
 	}
+	return name
+}
+
+// Each hosted network's name for a person (NetworkName), by its id where it has none.
+func (self *Daemon) hostedNetworkNames() []string {
 	names := []string{}
 	for _, network := range self.Sidecars() {
-		row := rows[network.NetworkId]
-		switch {
-		case row.Label != "":
-			names = append(names, row.Label)
-		case row.Alias != "":
-			names = append(names, row.Alias)
-		default:
-			names = append(names, network.NetworkId.String())
+		name := self.NetworkName(network.NetworkId)
+		if name == "" {
+			name = network.NetworkId.String()
 		}
+		names = append(names, name)
 	}
 	return names
 }

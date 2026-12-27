@@ -43,6 +43,10 @@ type EnclaveSettings struct {
 	Scratch *EnclaveScratchSettings
 	// The egress modes' application on the incarnation's daemon (enclave_egress.go; ENC-M14-12).
 	Egress *EnclaveEgressSettings
+	// The daemon's resolver, which the agents' container resolves through (enclave_resolver.go).
+	Resolver *EnclaveResolverSettings
+	// Where root's own sessions on the enclave reach the daemon, in a directory of its own (cli's enclave_control.go).
+	ControlSocketPath string
 	// The device's client of the broker's enclave routes (enclave_client.go; ENC-M14-07).
 	Client *EnclaveClientSettings
 	// Step 6's verifier on the device (enclave_verify.go; ENC-M14-07).
@@ -59,6 +63,13 @@ type EnclaveSettings struct {
 	TryMaxCount int
 	// §11.11: silence before a running incarnation shows unreachable, still running and charged. 5 minutes.
 	UnreachableAfter time.Duration
+	// §11.11: how far a stop's time at the broker may stand outside a suspension of the account as the device read it,
+	// whose clock and reads differ from the broker's, and still be the balance's. 10 minutes.
+	BalanceStopSlack time.Duration
+	// §11.7: how old the step running is before its record, where none stands, is held to be missing and is made: the
+	// device that saved the step writes it at once, and its entry reaches the member's other devices within it. 10
+	// minutes.
+	RunningRecordWait time.Duration
 	// §11.11: how long before the image profile's expires an incarnation's card says so and its keeper replaces it. 7
 	// days.
 	ProfileExpiryNotice time.Duration
@@ -74,12 +85,43 @@ type EnclaveSettings struct {
 	// reader (enclave_indexer_check.go) it stays closed whatever this says, as it does for a reader that a device can't
 	// look at. On.
 	IndexerMail bool
+	// §11.10: how far apart a member's devices look whether the indexer's new incarnation is due a seat in their mailbox,
+	// in the order of their ids, and how long one that could not seat it waits until it looks again, twice as long each
+	// time. 5 seconds, 15 seconds and 10 minutes.
+	IndexerReseatTurn    time.Duration
+	IndexerReseatMinWait time.Duration
+	IndexerReseatMaxWait time.Duration
+	// How often a check of the indexer is made anew because the network's log moved while it ran, before the person is
+	// told to try again. 3.
+	IndexerReviewTryCount int
 	// §11.7, §11.13: new machines the keeper takes alone in a week, the next one paging a person. 2.
 	KeeperNewMachineMaxPerWeek int
+	// §11.7: whether this process is a daemon its service manager keeps running, so the device may keep an enclave: `ur
+	// daemon` from the unit `ur install-daemon` installed says so. False, the default, for a daemon somebody's command
+	// started and for an app.
+	AlwaysOn bool `json:"-"`
+	// §11.7: whether the unit that runs this device's daemon is installed, asked where this process was started otherwise,
+	// as by a ur command while the unit is stopped. The device then goes on keeping its enclaves. Nil, the default, where
+	// there is no such unit; an error where that can't be told, which ends nothing.
+	UnitInstalled func() (bool, error) `json:"-"`
+	// §11.7: how long a keeper's review waits for what the enclave costs and has reserved, which it then leaves out. 10
+	// seconds.
+	KeeperSpendingTimeout time.Duration
+	// §11.7: how long a device that stops being a keeper tries to end its appointments before it leaves them to its next
+	// look. 10 seconds.
+	KeeperEndTimeout time.Duration
+	// How often it reads an enclave's settings anew because another write landed meanwhile. 5.
+	KeeperEndTryCount int
 	// §11.6, step 9: how often the device asks a joining incarnation whether its role is ready, and how long each ask
 	// may take. 5 seconds and 30 seconds; the role not ready by joining's timeout fails.
 	ReadinessPollInterval time.Duration
 	ReadinessPollTimeout  time.Duration
+	// §11.7 step 5: how long the broker holds one ask for a room's evidence, or one poll of the room's, before it answers
+	// that there is nothing yet. 25 seconds, inside the 30 the load balancer and the broker's own server give an answer.
+	EvidencePollTimeout time.Duration
+	// §43.16: how long an import's update waits for the enclave it replaced to end, asking each ReadinessPollInterval,
+	// before it says that one may still run. 5 minutes.
+	ReplacedEndTimeout time.Duration
 	// §11.7 step 7: how long the incarnation's client's single-use auth key lasts, from its mint to the enrollment the
 	// bundle carries it to; within api's 5 minutes to 90 days (POST /network/auth-keys). 15 minutes.
 	AuthKeyDuration time.Duration
@@ -89,6 +131,14 @@ type EnclaveSettings struct {
 	SettingsFileMaxByteCount int
 	// The most versions of the file one read passes over, each a round with evs; the next goes on from there. 256.
 	SettingsReadVersionMaxCount int
+	// How many times the file is read where the vault's other writers overtook the read, which refused nothing. 4, past
+	// evs's own reads again (EvsSettings.ReadStaleRetryCount). Positive.
+	SettingsReadAttemptCount int
+	// Readings of the member's whole directory of files a lookup makes while pushes move the vault's head under it, the
+	// first among them, before it is refused as moved. 5.
+	SettingsWalkMaxCount int
+	// The removed enclaves one view of charges is given the last names of, each a read or two of the member's vault. 64.
+	SettingsRemovedNameMaxCount int
 	// Incarnations' provisioning states the file keeps. 16.
 	SettingsIncarnationMaxCount int
 	// Chip identities the file keeps for the keeper's rule (§11.7). 64.
@@ -156,6 +206,8 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		Firewall:                    DefaultEnclaveFirewallSettings(),
 		Scratch:                     DefaultEnclaveScratchSettings(),
 		Egress:                      DefaultEnclaveEgressSettings(),
+		Resolver:                    DefaultEnclaveResolverSettings(),
+		ControlSocketPath:           "/run/ur-enclave-control/ur.sock",
 		Client:                      DefaultEnclaveClientSettings(),
 		Verify:                      DefaultEnclaveVerifySettings(),
 		RequestedTimeout:            15 * time.Minute,
@@ -165,17 +217,31 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		JoiningTimeout:              10 * time.Minute,
 		TryMaxCount:                 3,
 		UnreachableAfter:            5 * time.Minute,
+		BalanceStopSlack:            10 * time.Minute,
+		RunningRecordWait:           10 * time.Minute,
 		ProfileExpiryNotice:         7 * 24 * time.Hour,
 		IndexerReceiveTimeout:       30 * time.Minute,
 		IndexerTeamReceptionDelay:   24 * time.Hour,
 		IndexerMail:                 true,
+		IndexerReseatTurn:           5 * time.Second,
+		IndexerReseatMinWait:        15 * time.Second,
+		IndexerReseatMaxWait:        10 * time.Minute,
+		IndexerReviewTryCount:       3,
 		KeeperNewMachineMaxPerWeek:  2,
+		KeeperSpendingTimeout:       10 * time.Second,
+		KeeperEndTimeout:            10 * time.Second,
+		KeeperEndTryCount:           5,
 		ReadinessPollInterval:       5 * time.Second,
 		ReadinessPollTimeout:        30 * time.Second,
+		EvidencePollTimeout:         25 * time.Second,
+		ReplacedEndTimeout:          5 * time.Minute,
 		AuthKeyDuration:             15 * time.Minute,
 		Tiers:                       DefaultEnclaveTierLimits(),
 		SettingsFileMaxByteCount:    256 * 1024,
 		SettingsReadVersionMaxCount: 256,
+		SettingsReadAttemptCount:    4,
+		SettingsWalkMaxCount:        5,
+		SettingsRemovedNameMaxCount: 64,
 		SettingsIncarnationMaxCount: 16,
 		SettingsChipIdMaxCount:      64,
 		SettingsReleasedMaxCount:    1024,

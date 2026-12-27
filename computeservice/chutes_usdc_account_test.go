@@ -34,6 +34,8 @@ type testChutesUsdcStore struct {
 	foreignBalance *computeUsdcBalance
 	// the store does not answer
 	failing bool
+	// other calls keep the account's row past the lock's wait, so a reservation rolls back
+	busy bool
 }
 
 func newTestChutesUsdcStore(ledger *testComputeUsdcAccount) *testChutesUsdcStore {
@@ -72,6 +74,9 @@ func (self *testChutesUsdcStore) reserve(ctx context.Context, account computeUsd
 	defer self.stateLock.Unlock()
 	if self.failing {
 		return errTestChutesUsdcStore
+	}
+	if self.busy {
+		return fmt.Errorf("test chutes usdc store: %w", operator.ErrDbLockTimeout)
 	}
 	ledger := self.ledger
 	if account != ledger.ref {

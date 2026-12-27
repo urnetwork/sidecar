@@ -126,6 +126,9 @@ type fetchEnclaveComponent struct {
 	newDirect func() (ServiceEgressDialer, error)
 	// Whether the Sidecar's own admission is an enclave's; true where it cannot say.
 	enclaveRow func() bool
+	// A test's way out of a member's own device, in place of the Sidecar's egress (fetch_client_testhooks.go); nil
+	// otherwise.
+	outside FetchSessionOpener
 
 	stateLock sync.Mutex
 	// the enclave's egress, nil on a member's own device
@@ -309,6 +312,9 @@ func (self *fetchEnclaveComponent) openExit(ctx context.Context, route *ComputeR
 // A session by enclaveRoute, read once for one open, or by route where it is nil.
 func (self *fetchEnclaveComponent) openBy(ctx context.Context, route *ComputeRoutePolicy, enclaveRoute *WebFetchEnclaveRoute) (FetchSession, error) {
 	if enclaveRoute == nil {
+		if self.outside != nil {
+			return self.outside(ctx)
+		}
 		egress, err := self.sidecarEgress()
 		if err != nil {
 			return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, err, "no egress on this device")

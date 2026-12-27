@@ -61,9 +61,17 @@ var (
 		"no such thread in your member's inboxes: agent_inbox shows yours", false)
 	errMcpAgentsThreadFull = NewMcpError(McpCodeRefused,
 		"the thread holds as many messages as a thread may: open another", false)
+	errMcpAgentsWaits = NewMcpError(McpCodeFailed,
+		"the message is not sent yet: this device keeps it and sends it by itself once it can, so do not send it again", false)
 	errMcpAgentsOutward = NewMcpError(McpCodeRefused,
 		"a tainted send outside your member's agents requires approval. This MCP tool cannot file that approval; "+
 			"ask your person to send it", false)
+	errMcpAgentsNotApproved = NewMcpError(McpCodeRefused,
+		"not_approved: your person denied or cancelled this, or its approval expired or was spent. Nothing was sent; "+
+			"don't ask again unless they tell you to", false)
+	errMcpAgentsSecret = NewMcpError(McpCodeRefused,
+		"the message is for agents of other people, and it holds something your person's redaction rules keep from them, "+
+			"or those rules cannot be read now; take it out and send it again", false)
 	errMcpAgentsRecipient = NewMcpError(McpCodeInvalidArguments,
 		"name to: the thread's last sender cannot be verified", false)
 	errMcpAgentsScope = NewMcpError(McpCodeRefused,
@@ -80,7 +88,7 @@ func init() {
 		if !mcpAgentsToolsDesigned() {
 			return
 		}
-		addAgentsTools(catalog, server)
+		addAgentsTools(catalog, server.agentsSessions())
 	})
 }
 
@@ -112,6 +120,16 @@ type mcpAgentsSessions struct {
 
 func newMcpAgentsSessions() *mcpAgentsSessions {
 	return &mcpAgentsSessions{names: map[weak.Pointer[McpSession]]sidecar.AgentName{}}
+}
+
+// The server's sessions' registered names, one store for every tool that acts as a session's agent.
+func (self *McpServer) agentsSessions() *mcpAgentsSessions {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.sessionAgents == nil {
+		self.sessionAgents = newMcpAgentsSessions()
+	}
+	return self.sessionAgents
 }
 
 // The name session registered, "" for none.
@@ -160,6 +178,11 @@ func mcpAgentsOf(call *McpCall, result *McpResult, sessions *mcpAgentsSessions) 
 	if err != nil || tools == nil {
 		return nil, nil, errMcpAgentsUnavailable
 	}
+	return tools, mcpAgentsCaller(call, result, sessions), nil
+}
+
+// The caller of the call's session, as mcpAgentsOf answers it.
+func mcpAgentsCaller(call *McpCall, result *McpResult, sessions *mcpAgentsSessions) *sidecar.AgentsToolCaller {
 	caller := &sidecar.AgentsToolCaller{Tainted: call.Tainted, Taint: result.Untrusted}
 	session := call.Session
 	if session != nil {
@@ -174,8 +197,9 @@ func mcpAgentsOf(call *McpCall, result *McpResult, sessions *mcpAgentsSessions) 
 			caller.Agent = string(name)
 		}
 		caller.Registered = func(name sidecar.AgentName) { sessions.set(session, name) }
+		caller.Session = call.sharedSession()
 	}
-	return tools, caller, nil
+	return caller
 }
 
 // A root refusal as the tool answers it: constant text, never a name or an argument.
@@ -196,6 +220,11 @@ func mcpAgentsError(err error) error {
 		return errMcpAgentsRegisterOther
 	case errors.Is(err, sidecar.ErrAgentSendOutward):
 		return errMcpAgentsOutward
+	case errors.Is(err, sidecar.ErrApprovalDenied), errors.Is(err, sidecar.ErrApprovalCancelled),
+		errors.Is(err, sidecar.ErrApprovalExpired), errors.Is(err, sidecar.ErrApprovalSpent):
+		return errMcpAgentsNotApproved
+	case errors.Is(err, sidecar.ErrAgentMessageSecret):
+		return errMcpAgentsSecret
 	case errors.Is(err, sidecar.ErrAgentSendRecipient):
 		return errMcpAgentsRecipient
 	case errors.Is(err, sidecar.ErrAgentFindScope), errors.Is(err, sidecar.ErrAgentBroadcastScope),
@@ -209,6 +238,8 @@ func mcpAgentsError(err error) error {
 		return errMcpAgentsNoThread
 	case errors.Is(err, sidecar.ErrAgentThreadFull):
 		return errMcpAgentsThreadFull
+	case errors.Is(err, sidecar.ErrAgentMessageWaits):
+		return errMcpAgentsWaits
 	case errors.Is(err, sidecar.ErrAgentToolArguments), errors.Is(err, sidecar.ErrAgentNameInvalid),
 		errors.Is(err, sidecar.ErrAgentFindTask), errors.Is(err, sidecar.ErrAgentMessageInvalid):
 		return errMcpAgentsArguments
@@ -234,13 +265,17 @@ func mcpAgentsFenceEntry(result *McpResult, entry *sidecar.AgentListEntry) {
 			*text = result.Fence(*text)
 		}
 	}
+	if entry.Check != nil && entry.Check.Detail != "" {
+		// in a copy, since the entry shares the status it was read from
+		check := *entry.Check
+		check.Detail = result.Fence(check.Detail)
+		entry.Check = &check
+	}
 }
 
-// Registers the tools on catalog, and the run tools beside them, whose attached sessions know a session by the agent
-// it registered here (tools_harness_run.go).
-func addAgentsTools(catalog *McpCatalog, server *McpServer) {
-	sessions := newMcpAgentsSessions()
-	addHarnessRunTools(catalog, server, sessions)
+// Registers the tools on catalog. sessions holds the names of sessions with no agent, which the run tools share
+// (tools_harness_run.go): one session acts as one agent in both.
+func addAgentsTools(catalog *McpCatalog, sessions *mcpAgentsSessions) {
 	mayAct := func(name string) bool {
 		row, _ := mcpAgentsDesignRow(name)
 		return row.mayAct

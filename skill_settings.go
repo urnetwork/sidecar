@@ -36,9 +36,11 @@ type SkillSettings struct {
 	NameSuffixMax int
 	// How long a card waits with no status before any device of its member retires it (§20.5): 30 days. Positive.
 	RetireAfterIdle time.Duration
-	// How long this device rests between two passes that retire the cards of agents that ended or fell silent: a day,
-	// which RetireAfterIdle's month doesn't notice. Positive.
-	RetirePassInterval time.Duration
+	// How often a Sidecar looks for cards to retire (agents_retire.go), besides each time its network's authority is
+	// installed: daily, as against RetireAfterIdle's 30 days. Positive.
+	RetireCheckInterval time.Duration
+	// How soon it looks again after a look that failed: 15 minutes. Positive.
+	RetireRetryWait time.Duration
 	// How long after a card is retired its name may be taken by another agent (§20.5, as an overlay address's tombstone
 	// is, DESIGN §17.4): 30 days. Not negative.
 	NameReuseAfter time.Duration
@@ -51,14 +53,38 @@ type SkillSettings struct {
 	// How many versions of one card path one read walks, and how many it judges by their bytes (agents_walk.go): 256. A
 	// path with more reads as not read to its end, and the next read goes on. Positive.
 	CardHistoryMaxCount int
+	// How long a card's reads may fail, while its store answers for what stands beside it, before readers take the card
+	// for withheld: a minute, two retries of a watch (WatchRetryWait). A list of the cards waits so long for one of
+	// them, and so does a message for its sender's, or for the key that confirms another member's (QD-1434); 0 waits
+	// for none. Not negative.
+	CardUnreadTimeout time.Duration
 	// How many cards one listing reads (AgentsClient.Cards): 1,024, a member's agents with room to spare. Positive.
 	CardListMaxCount int
+	// The most bytes of cards a watch keeps from one pass to the next, and a client from one status it writes to the next
+	// (agents_cards_kept.go): 8 MiB for each, some ten thousand agents' cards. One past them is read from evs at each
+	// pass; 0 keeps none. Not negative.
+	CardKeptByteCount int64
 	// How many times a card's write is tried when another write lands first, each try on a fresh read: 3, since only
 	// the member's own devices and agents write the repo. Positive.
 	CardWriteAttemptCount int
+	// How many times a card is read where the repo's other writers overtook the read, which refused nothing: 4, past
+	// evs's own reads again (EvsSettings.ReadStaleRetryCount). Positive.
+	CardReadAttemptCount int
 	// How many parents a message's landing walks up for a child with no repo of its own (AgentsClient.AgentRepo): 16,
 	// deeper than any launch tree a Harness's eight concurrent agents make. Positive.
 	AncestorWalkMaxCount int
+	// How long an enclave's registration waits before it asks again whether a device of its sponsor has formed the group
+	// of the agent repo it just created (§16.6, §20.5): 2 s, since a device awake forms it in seconds. Positive.
+	EnclaveRepoWait time.Duration
+	// How many such waits it makes: 10, 20 s in all, once for each agent. With no device awake the agent starts without
+	// its repo, and takes it at a later registration or send. Zero asks once.
+	EnclaveRepoWaitCount int `settings:"zero"`
+	// How long a registration waits before it reads the member's agents repo again while another device still forms the
+	// group of the one it just created (§20.4, §20.5): 250 ms, since that takes a few of its requests. Positive.
+	AgentsRepoWait time.Duration
+	// How many such waits it makes: 40, 10 s in all, past which the registration fails with the read's error. Zero waits
+	// for none.
+	AgentsRepoWaitCount int `settings:"zero"`
 
 	// The integration skills (§20.9).
 	// Names carried by this release, read in the release table's order. Nil takes the release defaults: every skill
@@ -95,10 +121,16 @@ type SkillSettings struct {
 	// How old a status reads offline (§20.6): 15 minutes, the clearly intended reading of "whose sidecar holds no live
 	// client", since no reader sees another sidecar's clients. Positive.
 	OfflineAfter time.Duration
+	// Fresh listings of a status after the first, each where the version the last one named was replaced before its
+	// content was read: 3, as EvsSettings.ReadReplacedRestartCount. Zero leaves each read with one listing.
+	StatusReadRestartCount int
 	// The longest activity a status carries, in characters (§20.6): 200. A format limit. Positive.
 	StatusActivityCharCount int
 	// The longest task a status carries, in characters (§20.6): 120. A format limit. Positive.
 	StatusTaskCharCount int
+	// The longest detail of a run's check a status carries, in characters: 200, as an activity's. A format limit.
+	// Positive.
+	StatusCheckCharCount int
 	// The largest status file a reader opens: 2 KiB, the fields' bounds in UTF-8 with room for the names. A format
 	// limit. Positive.
 	StatusMaxByteCount int
@@ -149,9 +181,14 @@ type SkillSettings struct {
 	// How many messages the device's sealed outbox holds unsent: 256, past which a send is refused until some land.
 	// Positive.
 	OutboxMaxCount int
-	// The longest wait between two tries to send what the outbox holds while the device stays connected: an hour, the
-	// first being WatchRetryWait and each next one twice the last. Positive.
+	// How long the outbox waits before it writes again what it could not land, doubled after each try that lands nothing,
+	// at most OutboxRetryMaxWait: 30 seconds and 15 minutes, so a network that comes back has its messages soon and a
+	// store that refuses one for good is asked four times an hour. Positive.
+	OutboxRetryWait    time.Duration
 	OutboxRetryMaxWait time.Duration
+	// How long the outbox goes on sending a message by itself before it drops it, and knows one that it sent for the
+	// call that made it: 7 days, as support's (§28.14). Positive.
+	OutboxWindow time.Duration
 	// How many thread directories, and how many messages in one, a read lists: 1,024. Positive.
 	ThreadListMaxCount int
 
@@ -237,6 +274,9 @@ type SkillSettings struct {
 	// oldest dropped first: 4,096, well past the uses a reconciliation looks back at; a use past them reads uncertain,
 	// never sent again. Positive.
 	EffectRecordMaxCount int
+
+	// A test's clock for the agents alone (SetClockForTest); nil for the device's.
+	clock Clock
 }
 
 // The component's defaults, the only place one is set.
@@ -267,14 +307,22 @@ func DefaultSkillSettings() *SkillSettings {
 		NameDerivedWordCount:  4,
 		NameSuffixMax:         99,
 		RetireAfterIdle:       30 * 24 * time.Hour,
-		RetirePassInterval:    24 * time.Hour,
+		RetireCheckInterval:   24 * time.Hour,
+		RetireRetryWait:       15 * time.Minute,
 		NameReuseAfter:        30 * 24 * time.Hour,
 		CardMaxByteCount:      4 * 1024,
 		CardFieldMaxByteCount: 128,
 		CardHistoryMaxCount:   256,
+		CardUnreadTimeout:     time.Minute,
 		CardListMaxCount:      1024,
+		CardKeptByteCount:     8 * 1024 * 1024,
 		CardWriteAttemptCount: 3,
+		CardReadAttemptCount:  4,
 		AncestorWalkMaxCount:  16,
+		EnclaveRepoWait:       2 * time.Second,
+		EnclaveRepoWaitCount:  10,
+		AgentsRepoWait:        250 * time.Millisecond,
+		AgentsRepoWaitCount:   40,
 
 		Installed: []string{
 			SkillName, SkillGitName, SkillApprovalsName, SkillNetworkName, SkillSharingName, SkillPublishName, SkillMailName,
@@ -288,10 +336,12 @@ func DefaultSkillSettings() *SkillSettings {
 		InstalledRefreshInterval: 10 * time.Minute,
 
 		StatusMinInterval:       time.Minute,
+		StatusReadRestartCount:  3,
 		StatusRefreshInterval:   5 * time.Minute,
 		OfflineAfter:            15 * time.Minute,
 		StatusActivityCharCount: 200,
 		StatusTaskCharCount:     120,
+		StatusCheckCharCount:    200,
 		StatusMaxByteCount:      2 * 1024,
 		SummaryByteCount:        8 * 1024,
 		SummaryMinutes:          15,
@@ -314,7 +364,9 @@ func DefaultSkillSettings() *SkillSettings {
 		MessageHistoryMaxCount:   256,
 		MessageWriteAttemptCount: 3,
 		OutboxMaxCount:           256,
-		OutboxRetryMaxWait:       time.Hour,
+		OutboxRetryWait:          30 * time.Second,
+		OutboxRetryMaxWait:       15 * time.Minute,
+		OutboxWindow:             7 * 24 * time.Hour,
 		ThreadListMaxCount:       1024,
 
 		MaxWakesPerHour:      20,

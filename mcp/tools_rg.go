@@ -48,7 +48,7 @@ func addEvsRg(catalog *McpCatalog) {
 			if _, ok := kinds[id]; !ok {
 				continue
 			}
-			access.Repos = append(access.Repos, &sidecar.RgRepo{Remote: remote, Private: kinds[id] == protocol.RepoKind_REPO_KIND_VAULT, Reader: network.EvsRepo(id), Allow: func(ref, name string) bool {
+			access.Repos = append(access.Repos, &sidecar.RgRepo{Remote: remote, IdUrl: sidecar.EvsRepoIdUrl(network.Identity(), id), Private: kinds[id] == protocol.RepoKind_REPO_KIND_VAULT, Reader: network.EvsRepo(id), Allow: func(ref, name string) bool {
 				op := McpRepoRead
 				if name == "" {
 					op = McpRepoName

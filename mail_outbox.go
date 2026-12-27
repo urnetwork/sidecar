@@ -80,6 +80,8 @@ type MailOutboxQueueArgs struct {
 	Tl4Domains []string
 	// The approval's not_after, whence the entry's retry window; zero for none.
 	ApprovalNotAfter time.Time
+	// From when no host sends the entry any more; zero for never.
+	SendBefore time.Time
 }
 
 // A network's standing as GET /abuse/status gives it (SidecarApi.AbuseStatus).
@@ -169,6 +171,12 @@ func mailOutboxSendIdOfReader(message io.Reader) (Id, bool) {
 	if !ok {
 		return Id{}, false
 	}
+	return mailOutboxSendIdOfMessageId(messageId)
+}
+
+// The send a Message-ID without its brackets names, as an IndexEntry holds one; false for any other form, that of mail
+// to the network's own addresses alone among them, whose id starts with a digit this base32 has not.
+func mailOutboxSendIdOfMessageId(messageId string) (Id, bool) {
 	local, _, found := strings.Cut(messageId, "@")
 	if !found {
 		return Id{}, false
@@ -179,18 +187,6 @@ func mailOutboxSendIdOfReader(message io.Reader) (Id, bool) {
 	}
 	sendId, err := IdFromBytes(idBytes)
 	return sendId, err == nil
-}
-
-// Whether standing lets the network send internet mail (the file header's standing row).
-func mailOutboxStandingAllows(status *AbuseStatus) bool {
-	if status == nil || !status.Verified {
-		return false
-	}
-	switch status.Standing {
-	case AbuseStandingStandard, AbuseStandingTrusted, AbuseStandingRestricted:
-		return true
-	}
-	return false
 }
 
 // Writes args' entry at o/<h>/<effect_key>, created only if absent (see the file header). ErrMailOutboxStanding for a
@@ -211,6 +207,11 @@ func (self *MailOutbox) queue(ctx context.Context, args *MailOutboxQueueArgs, co
 	}
 	if len(args.EffectKey) != mailEffectKeyByteCount || args.Sender == "" || len(args.Recipients) == 0 || message.Size() == 0 {
 		return nil, ErrMailOutboxInvalid
+	}
+	for _, recipient := range args.Recipients {
+		if _, _, ok := SplitSmtpEnvelopeAddress(recipient); !ok {
+			return nil, fmt.Errorf("%w: a recipient no RCPT carries", ErrMailOutboxInvalid)
+		}
 	}
 	if self.waits != nil && self.waits() {
 		// the hosted outbox takes no writes in a downgrade's grace (D-SMTP-24)
@@ -280,6 +281,7 @@ func (self *MailOutbox) queue(ctx context.Context, args *MailOutboxQueueArgs, co
 		Tl4Domains:       slices.Clone(args.Tl4Domains),
 		CreateTime:       self.clock.Now(),
 		ApprovalNotAfter: args.ApprovalNotAfter,
+		SendBefore:       args.SendBefore,
 	}, self.sign)
 	if err != nil {
 		return nil, err

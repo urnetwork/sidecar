@@ -14,10 +14,10 @@
 // while the daemon hosts the network's Sidecar and that Sidecar's Harness: the daemon's peer check already confined it
 // to this uid (§5.8), as every control method is.
 //
-// Only the management mode on the ur Harness is served. The session mode refuses until it is built (HARN-M14-02's
-// remaining part), and any harness but ur is no such harness: no enclave runs PiG (DESIGN-SECOND-PASS entry 22,
-// D-HIMP-7, D-HIMP-20). A session this mode cannot serve is answered in the link's own protocol, a failed response to
-// its first line, naming nothing it sent.
+// The link's two modes are served on the ur Harness: the management mode through HarnessRpcServer, and one session's
+// mode, the person's alone, in harness_rpc_daemon_session.go. Any harness but ur is no such harness: no enclave runs PiG
+// (DESIGN-SECOND-PASS entry 22, D-HIMP-7, D-HIMP-20). A session this daemon cannot serve is answered in the link's own
+// protocol, a failed response to its first line, naming nothing it sent.
 
 package sidecar
 
@@ -36,6 +36,10 @@ type harnessRpcDaemonTarget struct {
 	underHarness bool
 	// Whether the daemon still hosts this Harness for the session's network.
 	current func() bool
+	// Opens the session of a hello that names none, for the person who typed it.
+	open func(ctx context.Context) (*harnessAgent, error)
+	// The network's recorded runs, nil where this daemon reads none.
+	runs harnessRpcDaemonRuns
 }
 
 // Finds the Harness a hello reaches, refusing one that reaches none.
@@ -69,18 +73,23 @@ func NewHarnessRpcDaemonMode(daemon *Daemon) DaemonModeHandler {
 			return nil, err
 		}
 		call := &DaemonCall{Hello: hello, NetworkId: networkId, Sidecar: sidecar}
+		current := func() bool {
+			hosted, ok := daemon.SidecarForNetwork(networkId)
+			if !ok || hosted != sidecar {
+				return false
+			}
+			now, err := hosted.Harness()
+			return err == nil && now == harness
+		}
 		return &harnessRpcDaemonTarget{
 			harness:      harness,
 			sidecarId:    identity.SidecarId,
 			underHarness: harnessDaemonHostedAncestor(ctx, call, daemon.Sidecars, (*Sidecar).HarnessAncestor),
-			current: func() bool {
-				hosted, ok := daemon.SidecarForNetwork(networkId)
-				if !ok || hosted != sidecar {
-					return false
-				}
-				now, err := hosted.Harness()
-				return err == nil && now == harness
+			current:      current,
+			open: func(ctx context.Context) (*harnessAgent, error) {
+				return harness.openRpcSession(ctx, hello.Cwd, sidecar.ConfirmedStatements(daemon.PresencePrompt(sidecar)))
 			},
+			runs: &harnessRpcSidecarRuns{sidecar: sidecar, sidecarId: identity.SidecarId, current: current},
 		}, nil
 	})
 }
@@ -96,10 +105,9 @@ func newHarnessRpcDaemonMode(resolve harnessRpcDaemonResolve) DaemonModeHandler 
 		if hello == nil || hello.Mode != DaemonModeHarnessRpc {
 			return refuse("not a harness-rpc session")
 		}
+		mode := HarnessRpcMode(hello.RpcMode)
 		switch {
-		case HarnessRpcMode(hello.RpcMode) == HarnessRpcModeSession:
-			return refuse("the session mode of ur harness rpc is not built yet: only --manage is served")
-		case HarnessRpcMode(hello.RpcMode) != HarnessRpcModeManage:
+		case mode != HarnessRpcModeManage && mode != HarnessRpcModeSession:
 			return refuse("no such link mode")
 		case hello.RpcHarness != HarnessRpcHarnessUr:
 			return refuse("no such harness")
@@ -113,6 +121,19 @@ func newHarnessRpcDaemonMode(resolve harnessRpcDaemonResolve) DaemonModeHandler 
 			origin = HarnessPersonOrigin()
 		}
 		link.header = &HarnessAttachHeader{SidecarId: target.sidecarId, Mode: HarnessAttachModeCarried, Origin: origin}
+		if mode == HarnessRpcModeSession {
+			if origin.Kind != HarnessOriginPerson {
+				return refuse(errHarnessRpcSessionPerson.Error())
+			}
+			agent, opened, err := target.session(ctx, hello.RpcSession)
+			if err != nil {
+				return refuse(HarnessSanitizeLine(err.Error()))
+			}
+			if opened {
+				defer agent.closeUnused()
+			}
+			return target.serveSession(ctx, link, agent)
+		}
 		server, err := NewHarnessRpcServer(target.harness, func(ctx context.Context, admitted HarnessAttachLink, peer Id, harness *Harness) error {
 			if admitted != HarnessAttachLink(link) || peer != target.sidecarId || harness != target.harness || !target.current() {
 				return ErrHarnessRpcRefused

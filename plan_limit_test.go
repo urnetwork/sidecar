@@ -71,14 +71,57 @@ func TestPlanLimitStopsAndAsks(t *testing.T) {
 	event.Decode("plan", &plan)
 	event.Decode("resetAtMs", &reset)
 	question := run.ask()
-	if plan != PlanIdGrok || reset <= 0 || !slices.Equal(question.Options, []string{PlanLimitWait, PlanLimitLocal, PlanLimitPaid}) {
-		t.Fatalf("limit options: %+v", question)
+	options := []string{}
+	event.Decode("options", &options)
+	// this device runs no model of its own, so it offers none
+	if want := []string{PlanLimitWait, PlanLimitPaid}; plan != PlanIdGrok || reset <= 0 || !slices.Equal(question.Options, want) || !slices.Equal(options, want) {
+		t.Fatalf("limit options: %+v, and %q in the event", question, options)
 	}
 	if question.Purpose != HarnessUiPurposePlanLimit || question.Facts == nil || question.Facts.Plan != plan || question.Facts.ResetAtMs != reset {
 		t.Fatalf("the question's facts: %+v", question)
 	}
 	run.choose(question, PlanLimitWait)
 	run.wait()
+}
+
+// The person is offered only what this device can go on with: a local model that fits it, and a paid one that is priced.
+// A choice it could not carry out ended the run, and nothing said why.
+func TestPlanLimitOffersOnlyWhatTheDeviceHas(t *testing.T) {
+	paid := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
+	gone := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
+	gone.Unavailable = "model_refused"
+	catalogOf := func(memoryGib int64, entry *InferCatalogEntry) *InferCatalog {
+		catalog, err := testInferLocalCatalog(t, testInferManifest(), testInferDevice("darwin/arm64", InferDeviceClassDesktop, memoryGib, true, InferAcceleratorGpu)).Join([]*InferCatalogEntry{entry})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return catalog
+	}
+	router := newHarnessScriptedRouter(t)
+	router.catalog = catalogOf(64, paid)
+	agent := newHarnessTestWorld(t, router, nil, nil).agent(t, &HarnessAgentSpec{Model: "engy-glm-5.2-high"}).(*harnessAgent)
+	for _, test := range []struct {
+		name      string
+		memoryGib int64
+		entry     *InferCatalogEntry
+		want      []string
+	}{
+		{name: "both", memoryGib: 64, entry: paid, want: []string{PlanLimitWait, PlanLimitLocal, PlanLimitPaid}},
+		{name: "a device too small", memoryGib: 4, entry: paid, want: []string{PlanLimitWait, PlanLimitPaid}},
+		{name: "no paid model", memoryGib: 64, entry: gone, want: []string{PlanLimitWait, PlanLimitLocal}},
+		{name: "neither", memoryGib: 4, entry: gone, want: []string{PlanLimitWait}},
+	} {
+		router.stateLock.Lock()
+		router.catalog = catalogOf(test.memoryGib, test.entry)
+		router.stateLock.Unlock()
+		if options := agent.planLimitOptions(t.Context()); !slices.Equal(options, test.want) {
+			t.Errorf("%s: the limit offers %q, want %q", test.name, options, test.want)
+		}
+		listing := InferModelsListingOf(catalogOf(test.memoryGib, test.entry), nil, nil, nil)
+		if choices := listing.PlanLimitChoices(); !slices.Equal(choices, test.want) {
+			t.Errorf("%s: an app's listing offers %q, want %q", test.name, choices, test.want)
+		}
+	}
 }
 
 // A dismissed choice neither charges nor sends another request.
@@ -114,9 +157,14 @@ func TestPlanLimitPaidShowsPriceAndChecksBudget(t *testing.T) {
 		return newInferError(InferErrorModelRefused, "refused by the budget gate")
 	}
 	run.choose(priced, priced.Options[0])
-	run.log.until(t, HarnessEventAgentSettled)
+	events := run.log.until(t, HarnessEventAgentSettled)
 	if len(run.router.made()) != 1 {
 		t.Fatal("a refused priced choice sent a request")
+	}
+	var message string
+	events[len(events)-1].Decode("errorMessage", &message)
+	if !strings.Contains(message, "reached its limit") || !strings.Contains(message, "refused by the budget gate") {
+		t.Fatalf("the run ended with %q, which does not say why the picked model was refused", message)
 	}
 }
 

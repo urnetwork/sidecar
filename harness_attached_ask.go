@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	"slices"
 	"strings"
 )
 
@@ -45,7 +46,7 @@ func (self *attachedVault) decode(data json.RawMessage, into any) error {
 
 // Resolve the thread from its authenticated repo on every use. A locally
 // supplied display copy is never a source of permission or run state.
-func (self *attachedVault) current(ctx context.Context, id string) (*attachedCard, error) {
+func (self *attachedVault) task(ctx context.Context, id string) (*attachedCard, error) {
 	threadId, err := ParseAgentThreadId(id)
 	if err != nil {
 		return nil, errAttachedInput
@@ -55,10 +56,32 @@ func (self *attachedVault) current(ctx context.Context, id string) (*attachedCar
 		return nil, err
 	}
 	card, err := self.card(ctx, thread, nil)
-	if err != nil || card.opening.SignerSidecarId != self.place.sidecarId || card.finished() {
+	if err != nil {
 		return nil, errAttachedStale
 	}
 	return card, nil
+}
+
+// A task this very device sent and that has not ended.
+func (self *attachedVault) current(ctx context.Context, id string) (*attachedCard, error) {
+	card, err := self.task(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if card.opening.SignerSidecarId != self.place.sidecarId || card.finished() {
+		return nil, errAttachedStale
+	}
+	return card, nil
+}
+
+// The one owner check of an agent's task, whichever operation asks: its
+// opening was signed on this very device, by the agent from.
+func (self *attachedVault) askedBy(card *attachedCard, from AgentName) error {
+	opening := card.opening
+	if opening.SignerSidecarId != self.place.sidecarId || opening.Message.From.Person || opening.Message.From.Name != from {
+		return ErrAttachedTaskOther
+	}
+	return nil
 }
 
 // An app action may only continue a thread initiated on this very device.
@@ -192,7 +215,7 @@ func (self *Sidecar) startAttachedPerson(ctx context.Context, vault *attachedVau
 	}
 	matches, err := request.match(choices)
 	if err != nil {
-		return nil, err
+		return nil, self.attachedNoSession(ctx, vault, request.Model, "", err)
 	}
 	if len(matches) != 1 {
 		result := &attachedStartResult{Choices: matches}
@@ -203,7 +226,7 @@ func (self *Sidecar) startAttachedPerson(ctx context.Context, vault *attachedVau
 	}
 	choice := matches[0]
 	run := &AgentAttachedRun{Op: "request", Model: choice.Name, Effort: choice.Effort, Offer: choice.offer.name(), Task: request.Task,
-		WhenBusy: choice.busyChoice(request.WhenBusy), Dir: request.Dir, ReadOnly: request.ReadOnly}
+		WhenBusy: choice.busyChoice(request.WhenBusy), Dir: request.Dir, ReadOnly: request.ReadOnly, Program: request.Program}
 	if !run.valid(vault.agents.settings) || request.Disclosure != nil && request.Offer == "" {
 		return nil, errAttachedInput
 	}
@@ -284,7 +307,9 @@ func (self *Sidecar) AttachedRunAsPerson(ctx context.Context, method string, inp
 				if readErr != nil {
 					return nil, readErr
 				}
-				result, err = match.find(choices)
+				if result, err = match.find(choices); err != nil {
+					err = self.attachedNoSession(ctx, vault, match.Model, "", err)
+				}
 			} else {
 				choices, readErr := self.attachedChoices(ctx, vault)
 				if readErr != nil {
@@ -373,6 +398,44 @@ func (self *Sidecar) attachedTaskChoices(ctx context.Context, vault *attachedVau
 		return nil, err
 	}
 	return attachedVisibleChoices(choices, gate.allowsAttached), nil
+}
+
+// No open session offers the model named. The person's own agent cards keep the
+// harness and the model each closed session ran, so the refusal names the
+// harnesses that offered it before, and says to open one (Q-HARN-20). It names
+// none the current policy refuses, and keeps any other refusal as it is.
+func (self *Sidecar) attachedNoSession(ctx context.Context, vault *attachedVault, model string, binary string, cause error) error {
+	if cause != errAttachedSession || model == "" {
+		return cause
+	}
+	listed, err := vault.agents.List(ctx, &AgentListArgs{IncludeRetired: true})
+	if err != nil {
+		return cause
+	}
+	names := attachedOfferedBefore(listed.Agents, model, binary, func(harness string) bool {
+		return self.checkAttachedModel(ctx, harness) == nil
+	})
+	if len(names) == 0 {
+		return cause
+	}
+	return &AttachedSessionClosedError{Harnesses: names}
+}
+
+// The display names of the connected harnesses the person's agents ran model
+// in, sorted: only binary's where the caller named one, and none admits
+// refuses.
+func attachedOfferedBefore(agents []*AgentListEntry, model string, binary string, admits func(harness string) bool) []string {
+	names := []string{}
+	for _, agent := range agents {
+		name := attachedDisplayName(agent.Harness)
+		if name == "" || !agent.Trusted || agent.Model == "" || binary != "" && agent.Harness != binary || slices.Contains(names, name) ||
+			!HarnessModelNamed("harness/"+agent.Harness+"/"+agent.Model, model) || !admits(agent.Harness) {
+			continue
+		}
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
 }
 
 // Personal offers hide refused sessions before matching a name or

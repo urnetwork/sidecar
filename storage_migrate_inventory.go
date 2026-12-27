@@ -4,7 +4,8 @@
 // /evs/v1/repos/<id>/objects, paged by ?after=, one page held at a time), the destination's room, the admin check the
 // Repos function answers with a device that can where this one cannot, a vault's history counted apart, and the time
 // estimate at SidecarStorageMigrateSettings.EstimateByteRate. The inventory asks the person's review when the
-// destination lacks the room, a repo no admin here can move, or a vault's history is among the repos.
+// destination lacks the room, a repo no admin here can move, or a vault's history is among the repos. A move a
+// designation, a join or a store move records counts its repos before anyone starts it (countRepos), for the bar.
 //
 // The room (question storage-plan-wizard-hosted-room, QD-1581): the Room function's answer, -1 when it cannot tell,
 // which asks no review on its own. A Sidecar's own engine reads, with no I/O (storageMigrationRoom):
@@ -13,10 +14,14 @@
 //	           (storageMigrateHostedRoom); -1 before any answer, where the limit is none, while
 //	           enforce_sidecar_limits is off (a local pre-check refuses nothing dark, quotaLocalLimit), and on Team,
 //	           whose storage_overage_max (2 TiB over the pooled storage) the answer does not carry
-//	held store this device's own: the cap its service enforces less the store's bytes, and the disk's free space less
-//	           Storage.ReserveByteCount, whichever is less (storageMigrateHeldRoom), as the service last sampled them
-//	           into Status; -1 while the service has not answered, and for a store another device holds, whose status
-//	           its holder answers over evs/store (storage-moves, M5)
+//	held store the one in use, this device's own or another's: the cap its service enforces less the store's bytes,
+//	           and the disk's free space less Storage.ReserveByteCount, whichever is less (storageMigrateHeldRoom), as
+//	           the service last sampled them, or its holder last reported them (storage_holder_status.go), into Status;
+//	           -1 while the holder has not answered, and for a store this device does not use
+//
+// While the review waits the room is read again at each reading of the record, and the person may leave repos out until
+// the rest fits (Resolve's skip; D-UI-5). A store that runs out of room under the copy stops the one repo as a no_room
+// clash, which a retry copies again and a skip leaves in its source.
 //
 // The repos (storageMigrateConfigRepos): a Sidecar's own engine proposes every repo its verified config holds but
 // the config repo, which only a whole move carries, after the log (storage_migrate_whole.go); each with this device's
@@ -29,9 +34,9 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
-	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -54,20 +59,30 @@ func storageMigrationInventoried(migration *SidecarMigration) bool {
 func (self *storageMigrationRun) inventory(ctx context.Context) error {
 	migration := self.migration
 	migration.ByteCount = 0
+	kept := make([]*SidecarMigrationRepo, 0, len(migration.Repos))
 	for _, repo := range migration.Repos {
 		if repo.Step != SidecarMigrationStepNone {
 			migration.ByteCount += repo.ByteCount
+			kept = append(kept, repo)
 			continue
 		}
-		objectCount, byteCount := int64(0), int64(0)
-		err := storageMigrateListObjects(ctx, self.source, repo.RepoId, func(object *protocol.EvsListedObject) error {
-			objectCount += 1
-			byteCount += int64(object.GetByteCount())
-			return nil
-		})
+		objectCount, byteCount, err := storageMigrateCountObjects(ctx, self.source, repo.RepoId)
+		if !migration.Whole && storageMigrateUnkeyed(err) {
+			continue
+		}
+		if migration.Whole && err != nil {
+			empty := false
+			if empty, err = self.emptyAtSource(ctx, repo.RepoId, err); empty {
+				// the log names it, so the move does: its step judges it again once the log has stopped
+				objectCount, byteCount = 0, 0
+			} else if err == nil {
+				objectCount, byteCount, err = storageMigrateCountObjects(ctx, self.source, repo.RepoId)
+			}
+		}
 		if err != nil {
 			return err
 		}
+		kept = append(kept, repo)
 		repo.ObjectCount, repo.ByteCount = objectCount, byteCount
 		repo.Step = SidecarMigrationStepInventoried
 		migration.ByteCount += byteCount
@@ -75,6 +90,7 @@ func (self *storageMigrationRun) inventory(ctx context.Context) error {
 			migration.NeedsReview = true
 		}
 	}
+	migration.Repos = kept
 	migration.RoomByteCount = -1
 	if room := self.engine.args.Room; room != nil {
 		roomByteCount, err := room(ctx, *migration.Destination)
@@ -86,12 +102,102 @@ func (self *storageMigrationRun) inventory(ctx context.Context) error {
 	if 0 <= migration.RoomByteCount && migration.RoomByteCount < migration.ByteCount {
 		migration.NeedsReview = true
 	}
-	rate := self.engine.settings.EstimateByteRate
-	if rate <= 0 {
-		rate = DefaultSidecarStorageSettings().Migrate.EstimateByteRate
-	}
-	migration.Estimate = time.Duration(migration.ByteCount/rate+1) * time.Second
+	migration.Estimate = self.timeLeft()
 	return nil
+}
+
+// Whether err is the source's word that a repo of a merge holds nothing there: it was created and never got its first
+// key, and never will, since its device joined the destination meanwhile and makes it again there; or it is still
+// arriving from the store that has all of it. Nothing of it can move, and the other repos do not wait for it.
+func storageMigrateUnkeyed(err error) bool {
+	return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+}
+
+// Whether err, the source's answer for a repo, says that its creation was filed in the log and never reached the store,
+// as when its device was cut off between the two: the store holds nothing of it, and its device creates it wherever the
+// network's store is by then. A repo this device has read any of is no such one: its store lost it, which stops a move.
+func (self *storageMigrationRun) unplacedAtSource(repoId Id, err error) bool {
+	if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) || self.source == nil {
+		return false
+	}
+	pins, pinsErr := self.source.Pins().Pins(&repoId)
+	return pinsErr == nil && len(pins) == 0
+}
+
+// Whether err, the source's answer for a repo of a whole move, says that it holds nothing of it: it never held it, or
+// the repo waits for its first key, so that nobody has written to it. The log carries its row over, and its own device
+// goes on with its creation at the store it uses by then. A repo whose keys are there, whose device stopped before its
+// last call, is activated here as any admin may: false with no error, and its source answers for it from then on.
+func (self *storageMigrationRun) emptyAtSource(ctx context.Context, repoId Id, err error) (bool, error) {
+	if self.unplacedAtSource(repoId, err) {
+		return true, nil
+	}
+	if !storageMigrateUnkeyed(err) || self.source == nil {
+		return false, err
+	}
+	call := evsActivateCall(repoId)
+	call.retry = true
+	err = self.source.http.callMessage(ctx, call, nil)
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY) {
+		return true, nil
+	}
+	return false, err
+}
+
+// Whether a count's answer says that the store holds nothing of a vault: none listed, or it never got its first key.
+func storageMigrateHoldsNone(objectCount int64, err error) bool {
+	return err == nil && objectCount == 0 || storageMigrateUnkeyed(err)
+}
+
+// The objects a store holds of repoId, and their bytes.
+func storageMigrateCountObjects(ctx context.Context, client *EvsClient, repoId Id) (int64, int64, error) {
+	objectCount, byteCount := int64(0), int64(0)
+	err := storageMigrateListObjects(ctx, client, repoId, func(object *protocol.EvsListedObject) error {
+		objectCount += 1
+		byteCount += int64(object.GetByteCount())
+		return nil
+	})
+	return objectCount, byteCount, err
+}
+
+// Copies of repos with what source holds of each, for a proposal's record. A repo the source refuses to list, one
+// deleted there among them, stays at 0; a source that does not answer in time is an error. The hosted store lists a
+// repo for its admins alone, whose token api refuses anyone else, so a whole move asks it for none this device does not
+// administer: the start, which joins the admins or asks, counts those. With leaveEmptyVaults a vault the source says
+// holds nothing, or that has no key yet, is left out (StorageMigrationProposal.LeaveEmptyVaults).
+func (self *StorageMigrationEngine) countRepos(ctx context.Context, source StorageStoreRef, repos []*SidecarMigrationRepo, whole bool, leaveEmptyVaults bool) ([]*SidecarMigrationRepo, error) {
+	timeout := self.settings.ProposalCountTimeout
+	if timeout <= 0 {
+		timeout = DefaultSidecarStorageSettings().Migrate.ProposalCountTimeout
+	}
+	countCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	client, err := self.args.Client(countCtx, source)
+	if err != nil {
+		return nil, err
+	}
+	counted := make([]*SidecarMigrationRepo, 0, len(repos))
+	for _, repo := range repos {
+		copied := repo.clone()
+		if whole && storageRefHosted(source) && !repo.Admin {
+			copied.ObjectCount, copied.ByteCount = 0, 0
+			counted = append(counted, copied)
+			continue
+		}
+		objectCount, byteCount, err := storageMigrateCountObjects(countCtx, client, repo.RepoId)
+		if leaveEmptyVaults && repo.Vault && storageMigrateHoldsNone(objectCount, err) {
+			continue
+		}
+		if err != nil {
+			if _, refused := EvsErrorOf(err); !refused {
+				return nil, err
+			}
+			objectCount, byteCount = 0, 0
+		}
+		copied.ObjectCount, copied.ByteCount = objectCount, byteCount
+		counted = append(counted, copied)
+	}
+	return counted, nil
 }
 
 // Visits every object the store lists for repoId, a page at a time, in key order.
@@ -107,8 +213,8 @@ func storageMigrateListObjects(ctx context.Context, client *EvsClient, repoId Id
 			path:   path,
 			repoId: repoId,
 			role:   evsScopeAdmin,
-			retry:  true,
 		}
+		// asked again by retryRefusingNothing alone: a read's own tries inside each of its own would multiply the two
 		reply := &protocol.EvsObjectsReply{}
 		err := client.retryRefusingNothing(ctx, func() error {
 			reply = &protocol.EvsObjectsReply{}
@@ -122,8 +228,12 @@ func storageMigrateListObjects(ctx context.Context, client *EvsClient, repoId Id
 				return err
 			}
 		}
-		if reply.GetAfter() == "" || reply.GetAfter() == after {
+		if reply.GetAfter() == "" {
 			return nil
+		}
+		if reply.GetAfter() <= after {
+			// never read as the list's end: a copy would leave the rest behind and free it
+			return fmt.Errorf("%w: the store's list of the repo does not go on", ErrStorageMigrateMismatch)
 		}
 		after = reply.GetAfter()
 	}

@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -286,6 +287,117 @@ func TestEvsQueueKeepsAnOnlineAttemptAtItsOriginalStore(t *testing.T) {
 	entry, ok, err := client.QueueLookup("at original store")
 	if err != nil || !ok || entry.State != EvsQueueWaiting || writer.holder.pushCount() != 0 {
 		t.Fatalf("the first store's request was not kept: %+v, %v, %v", entry, ok, err)
+	}
+}
+
+// A store that moved whole keeps its Genesis, and what waits for it goes to the device that holds it now, in the order
+// made: a change queued while the old holder was away, and one that the old holder refused as moved, which goes again
+// as it is and does not wait out the time in which a lost answer could still show.
+func TestEvsQueueFollowsAStoreThatMovedWhole(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		moved bool
+	}{
+		{name: "queued while the old holder was away"},
+		{name: "refused as moved by the old holder", moved: true},
+	} {
+		func() {
+			defer nameTestCase(t, tc.name)()
+			writer := newEvsQueueTestWriter(t)
+			writer.commit(t, "notes.txt", []byte("committed"))
+			refusal := &evsTestRefusal{status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED}}
+			if tc.moved {
+				writer.server.stateLock.Lock()
+				writer.server.pushRefusals = append(writer.server.pushRefusals, refusal)
+				writer.server.stateLock.Unlock()
+			} else {
+				writer.holder.goAway()
+			}
+			firstId := writer.queue(t, "notes.txt", []byte("written as the store moved"), 1, nil)
+			writer.restart(t)
+
+			writer.holder.holderId = evsTestId("the next holder")
+			writer.hold(t)
+			writer.holder.goAway()
+			// the path's newest change is still the one made before the move
+			secondId := writer.queue(t, "notes.txt", []byte("written after it"), 2, func(args *EvsWriteArgs) { args.IfQueued = &firstId })
+			writer.holder.comeBack()
+			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+				t.Fatalf("delivery to the store's next holder: %v", err)
+			}
+			writer.requireCommittedOnceInOrder(t, firstId, secondId)
+			writer.requireRead(t, "notes.txt", []byte("written after it"))
+		}()
+	}
+}
+
+// A caller's context whose time runs out as the test says, not by a clock.
+type evsQueueRunOutTestContext struct {
+	context.Context
+	done chan struct{}
+}
+
+func (self *evsQueueRunOutTestContext) Done() <-chan struct{} {
+	return self.done
+}
+
+// The deadline's error once done is closed.
+func (self *evsQueueRunOutTestContext) Err() error {
+	select {
+	case <-self.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+// A deposit whose caller runs out of time while the holder is silent answers that it waits, since its kept record
+// delivers it: a caller told that it failed would deposit it again.
+func TestEvsQueueKeepsADepositItsCallerRanOutOfTimeFor(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// the request nothing answers
+		silent string
+	}{
+		{name: "before anything was sent", silent: http.MethodPut},
+		{name: "once it may have landed", silent: http.MethodPost},
+	} {
+		func() {
+			defer nameTestCase(t, tc.name)()
+			writer := newEvsQueueTestWriter(t)
+			client := writer.test.client
+			repoId := writer.world.repoId
+			key, err := evsTestRepoKey(repoId, 1).DropKeyPair()
+			if err != nil {
+				t.Fatal(err)
+			}
+			client.args.Gkm = &mailSendCheckpointGkm{GkmClient: writer.gkm, drop: &GkmDropKey{
+				RepoId: repoId, GroupId: evsTestId("queue deposit group"), Generation: 1,
+				Commitment: evsTestBytes("queue deposit commitment", 32), PublicKey: key.PublicKey().Bytes(),
+				NotAfter: writer.test.clock.Now().Add(time.Hour),
+			}}
+			segments := &evsTestTransport{handler: http.HandlerFunc(writer.server.serveSegment)}
+			ctx := &evsQueueRunOutTestContext{Context: t.Context(), done: make(chan struct{})}
+			unanswered := 0
+			writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+				if request.Method != tc.silent {
+					return segments.RoundTrip(request)
+				}
+				if unanswered == 0 {
+					close(ctx.done)
+				}
+				unanswered += 1
+				return nil, context.DeadlineExceeded
+			})
+			body := []byte("the holder said nothing")
+			result, err := writer.repo.Deposit(ctx, &EvsDepositArgs{Body: bytes.NewReader(body), Size: int64(len(body))})
+			if err != nil || result == nil || result.Queued == nil || unanswered == 0 {
+				t.Fatalf("a deposit its caller ran out of time for: %+v, %v, %d unanswered", result, err, unanswered)
+			}
+			if waiting, err := client.QueueWaiting(true); err != nil || len(waiting) != 1 || waiting[0].QueueId != result.Queued.QueueId {
+				t.Fatalf("what waits for the holder: %d changes, %v", len(waiting), err)
+			}
+		}()
 	}
 }
 
@@ -687,6 +799,7 @@ func TestEvsQueueRefusedChangeKeepsItsCode(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	client := writer.test.client
 	client.settings.QueueFailureCount = 2
+	client.args.QueueRepoName = func(Id) string { return "notes" }
 	writer.commit(t, "out/seed.txt", []byte("seed"))
 	writer.holder.goAway()
 	refusedId := writer.queue(t, "out/a.txt", []byte("a"), 1, func(args *EvsWriteArgs) { args.EffectKey = "refused a" })
@@ -729,8 +842,35 @@ func TestEvsQueueRefusedChangeKeepsItsCode(t *testing.T) {
 		t.Fatalf("the status: %+v, %v", status, err)
 	}
 
-	// kept a week, then the refused ones stay for the person, and once deleted are pruned at the next load
 	gkm.set(nil)
+	// a write whose caller had the refusal as its answer is counted, and told nobody else
+	writer.server.stateLock.Lock()
+	writer.server.pushRefusals = append(writer.server.pushRefusals, &evsTestRefusal{
+		status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED},
+	})
+	writer.server.stateLock.Unlock()
+	if result, err := writer.writeWith(t, "out/d.txt", []byte("d"), nil); err == nil {
+		t.Fatalf("a refused write online answered %+v", result)
+	}
+	requireTold := func(when string, count int, repo string, path string, code string) {
+		t.Helper()
+		state := &SidecarStorageState{}
+		writer.test.client.fillQueueStatus(state)
+		if state.Refused != count || state.RefusedRepo != repo || state.RefusedPath != path || state.RefusedCode != code {
+			t.Fatalf("%s the storage status tells of %d, %q in %q: %s", when, state.Refused, state.RefusedPath, state.RefusedRepo, state.RefusedCode)
+		}
+	}
+	if status, err := client.QueueStatus(); err != nil || status.Refused != 3 {
+		t.Fatalf("the status after a refused write online: %+v, %v", status, err)
+	}
+	requireTold("before the restart", 2, "notes", "out/c.txt", EvsQueueCodeFailed)
+	writer.restart(t)
+	requireTold("after the restart", 2, "notes", "out/c.txt", EvsQueueCodeFailed)
+	client = writer.test.client
+	writer.test.clock.advance(client.settings.QueueOutcomeKeep + time.Minute)
+	requireTold("past the keep", 0, "", "", "")
+
+	// kept a week, then the refused ones stay for the person, and once deleted are pruned at the next load
 	writer.test.clock.advance(client.settings.QueueOutcomeKeep + time.Hour)
 	writer.restart(t)
 	if entry, ok, err := writer.test.client.QueueLookup("refused a"); err != nil || !ok || entry.QueueId != refusedId || entry.Code != "REPO_DELETED" {
@@ -782,6 +922,203 @@ func TestEvsQueueKeepsAChangeWhileSealingIsStopped(t *testing.T) {
 		t.Fatal(err)
 	}
 	writer.requireCommittedOnceInOrder(t, queueId)
+}
+
+// A person told that their files were not saved makes one change again, and it is saved: the storage status names that
+// file no more, neither at once nor after a restart, and still names the one nobody saved. The same path in another
+// branch, and a change that is refused too, take nothing back.
+func TestEvsQueueRefusalEndsOnceTheFileIsSaved(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.test.client.args.QueueRepoName = func(Id) string { return "notes" }
+	writer.commit(t, "out/seed.txt", []byte("seed"))
+	refuse := func(count int) {
+		writer.server.stateLock.Lock()
+		defer writer.server.stateLock.Unlock()
+		for range count {
+			writer.server.pushRefusals = append(writer.server.pushRefusals, &evsTestRefusal{
+				status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED},
+			})
+		}
+	}
+	requireTold := func(when string, count int, path string) {
+		t.Helper()
+		state := &SidecarStorageState{}
+		writer.test.client.fillQueueStatus(state)
+		if state.Refused != count || state.RefusedPath != path || (state.RefusedCode != "") != (count != 0) {
+			t.Fatalf("%s the storage status tells of %d, %q: %q, want %d, %q", when, state.Refused, state.RefusedPath, state.RefusedCode, count, path)
+		}
+	}
+	deliver := func() {
+		t.Helper()
+		writer.holder.comeBack()
+		if err := writer.test.client.DeliverQueue(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writer.holder.goAway()
+	writer.queue(t, "out/a.txt", []byte("a"), 1, nil)
+	writer.queue(t, "out/b.txt", []byte("b"), 2, nil)
+	refuse(2)
+	deliver()
+	requireTold("after both were refused", 2, "out/b.txt")
+
+	// refused again: nothing was saved, and its caller had this one as its answer
+	refuse(1)
+	if result, err := writer.writeWith(t, "out/b.txt", []byte("b again"), nil); err == nil {
+		t.Fatalf("a refused write online answered %+v", result)
+	}
+	requireTold("after a second refusal", 2, "out/b.txt")
+
+	writer.commit(t, "out/b.txt", []byte("b at last"))
+	requireTold("once b is saved online", 1, "out/a.txt")
+	writer.restart(t)
+	requireTold("after a restart", 1, "out/a.txt")
+
+	// and through the queue
+	writer.holder.goAway()
+	writer.queue(t, "out/a.txt", []byte("a at last"), 1, nil)
+	requireTold("while the change made again waits", 1, "out/a.txt")
+	deliver()
+	requireTold("once a is saved", 0, "")
+	writer.restart(t)
+	requireTold("after the last restart", 0, "")
+}
+
+// The change is made again where no change in the queue tells that it was saved: on the store of the network itself, or on
+// this device's own island, or by a file editor, which names the exact version, at the holder. The storage status names the
+// file no more, neither at once nor after a restart. A save that evs refuses, and a re-key or a copy, which make no change
+// of the person's, take nothing back.
+func TestEvsQueueRefusalEndsOnceTheFileIsSavedWithNoRecord(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		writer := newEvsQueueTestWriter(t)
+		writer.commit(t, "out/seed.txt", []byte("seed"))
+		refuse := func(count int) {
+			writer.server.stateLock.Lock()
+			defer writer.server.stateLock.Unlock()
+			for range count {
+				writer.server.pushRefusals = append(writer.server.pushRefusals, &evsTestRefusal{
+					status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED},
+				})
+			}
+		}
+		start := func() {
+			writer.restart(t)
+			if !held {
+				endpoint := StorageEndpoint{Url: "https://evs.example", Transport: &evsTestTransport{handler: writer.server}, PeerAuthenticated: true}
+				if err := writer.test.client.SetStoreEndpoint(endpoint); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		requireTold := func(when string, count int, path string) {
+			t.Helper()
+			state := &SidecarStorageState{}
+			writer.test.client.fillQueueStatus(state)
+			if state.Refused != count || state.RefusedPath != path {
+				t.Fatalf("held by another device %t, %s the storage status tells of %d, %q, want %d, %q", held, when, state.Refused, state.RefusedPath, count, path)
+			}
+		}
+		save := func(path string, content string, change func(args *EvsWritePathsArgs)) error {
+			writer.server.know(path)
+			args := &EvsWritePathsArgs{Writes: []*EvsPathWrite{{Path: path, Content: strings.NewReader(content)}}, saves: true}
+			if change != nil {
+				change(args)
+			}
+			_, err := writer.repo.WritePaths(t.Context(), args)
+			return err
+		}
+
+		writer.holder.goAway()
+		writer.queue(t, "out/a.txt", []byte("a"), 1, nil)
+		writer.queue(t, "out/b.txt", []byte("b"), 2, nil)
+		refuse(2)
+		writer.holder.comeBack()
+		if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		requireTold("after both were refused", 2, "out/b.txt")
+
+		start()
+		refuse(1)
+		if err := save("out/b.txt", "b refused", nil); err == nil {
+			t.Fatal("a refused save answered nothing")
+		}
+		requireTold("after a save that was refused", 2, "out/b.txt")
+		if err := save("out/b.txt", "b as it was", func(args *EvsWritePathsArgs) { args.saves = false }); err != nil {
+			t.Fatal(err)
+		}
+		requireTold("after a copy or a re-key", 2, "out/b.txt")
+
+		if held {
+			if err := save("out/b.txt", "b at last", nil); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			writer.commit(t, "out/b.txt", []byte("b at last"))
+		}
+		requireTold("once b is saved", 1, "out/a.txt")
+		start()
+		requireTold("after a restart", 1, "out/a.txt")
+		if err := save("out/a.txt", "a at last", nil); err != nil {
+			t.Fatal(err)
+		}
+		requireTold("once a is saved", 0, "")
+		start()
+		requireTold("after the last restart", 0, "")
+	}
+}
+
+// Which saves take a refusal back: a later one, of every path it wrote, in the same branch of the same repo, or of the
+// repo made again under its name.
+func TestEvsQueueRefusalsPastASavedChange(t *testing.T) {
+	repoId, madeAgain, pushId := testConfigId("refusal repo"), testConfigId("refusal repo made again"), testConfigId("refusal push")
+	refusals := func() []evsQueueRefusal {
+		return []evsQueueRefusal{
+			{seq: 4, repoId: repoId, refName: string(EvsMainRefName), repo: "notes", paths: []string{"a", "b"}, code: "REPO_DELETED"},
+			{seq: 5, repoId: repoId, repo: "notes", code: "REPO_DELETED"},
+		}
+	}
+	saved := func(change func(record *evsQueueRecord), paths ...string) *evsQueueRecord {
+		record := &evsQueueRecord{State: EvsQueueCommitted, Kind: EvsQueueKindFile, Seq: 6, RepoId: repoId, RepoName: "notes", PushId: &pushId}
+		for _, path := range paths {
+			record.Writes = append(record.Writes, &evsQueueWrite{Path: path})
+		}
+		if change != nil {
+			change(record)
+		}
+		return record
+	}
+	for _, c := range []struct {
+		name   string
+		record *evsQueueRecord
+		left   []string
+	}{
+		{name: "one path of two", record: saved(nil, "a"), left: []string{"b"}},
+		{name: "every path", record: saved(nil, "b", "a", "c")},
+		{name: "another path", record: saved(nil, "c"), left: []string{"a", "b"}},
+		{name: "an earlier change", record: saved(func(record *evsQueueRecord) { record.Seq = 3 }, "a", "b"), left: []string{"a", "b"}},
+		{name: "another branch", record: saved(func(record *evsQueueRecord) { record.RefName = []byte("refs/heads/other") }, "a", "b"), left: []string{"a", "b"}},
+		{name: "another repo", record: saved(func(record *evsQueueRecord) { record.RepoId, record.RepoName = madeAgain, "other" }, "a", "b"), left: []string{"a", "b"}},
+		{name: "the repo made again", record: saved(func(record *evsQueueRecord) { record.RepoId = madeAgain }, "a", "b")},
+		{name: "a repo with no name here", record: saved(func(record *evsQueueRecord) { record.RepoId, record.RepoName = madeAgain, "" }, "a", "b"), left: []string{"a", "b"}},
+		{name: "a refused change", record: saved(func(record *evsQueueRecord) { record.State = EvsQueueRefused }, "a", "b"), left: []string{"a", "b"}},
+		{name: "a change that ended with its repo", record: saved(func(record *evsQueueRecord) { record.PushId = nil }, "a", "b"), left: []string{"a", "b"}},
+		{name: "a change the island took", record: saved(func(record *evsQueueRecord) { record.PushId, record.OnIsland = nil, true }, "a", "b")},
+	} {
+		before := refusals()
+		standing := evsQueueRefusalsPast(before, c.record)
+		if len(standing) == 0 || len(standing[len(standing)-1].paths) != 0 {
+			t.Fatalf("%s: a refused deposit fell: %+v", c.name, standing)
+		}
+		left := []string(nil)
+		if len(standing) == 2 {
+			left = standing[0].paths
+		}
+		if !slices.Equal(left, c.left) || !slices.Equal(before[0].paths, []string{"a", "b"}) {
+			t.Errorf("%s: %q stand, want %q; the list before holds %q", c.name, left, c.left, before[0].paths)
+		}
+	}
 }
 
 // One week offline: count changes made a few minutes apart over 7 days, across 8 paths, each path's later changes
@@ -1040,7 +1377,7 @@ func TestEvsQueueRechecksRevocationsBeforeAnOnlineRetry(t *testing.T) {
 	client.settings.PushRetryCount = 2
 	client.settings.ReadRetryWait = 0
 	const effectKey = "foreground retry while revoked"
-	pending := false
+	pending, busy := false, true
 	client.args.QueueFirst = func(context.Context) error {
 		if pending {
 			return ErrSidecarActPending
@@ -1054,6 +1391,9 @@ func TestEvsQueueRechecksRevocationsBeforeAnOnlineRetry(t *testing.T) {
 			return transport.RoundTrip(request)
 		}
 		posts++
+		if !busy {
+			return transport.RoundTrip(request)
+		}
 		pending = true
 		refusal, err := proto.Marshal(&protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_WAIT})
 		if err != nil {
@@ -1076,6 +1416,13 @@ func TestEvsQueueRechecksRevocationsBeforeAnOnlineRetry(t *testing.T) {
 	if err := client.DeliverQueue(t.Context()); !errors.Is(err, ErrSidecarActPending) || posts != 1 {
 		t.Fatalf("background delivery with revocation: %v, %d POSTs", err, posts)
 	}
+
+	// the change waits for the revocation alone: evs applied nothing of the one send, and the next was not made
+	pending, busy = false, false
+	if err := client.DeliverQueue(t.Context()); err != nil || posts != 2 {
+		t.Fatalf("delivery once the revocation is through: %v, %d POSTs", err, posts)
+	}
+	writer.requireCommittedOnceInOrder(t, id)
 }
 
 // A MOVING refusal proves the first send did not apply. If the move aborts, retry its exact request at the source.
@@ -1120,6 +1467,141 @@ func TestEvsQueueReplaysTheSameFileRequestAfterAnAbortedMove(t *testing.T) {
 		t.Fatalf("source POSTs across the aborted move: %d", posts)
 	}
 	writer.requireCommittedOnceInOrder(t, queueId)
+}
+
+// A site loss takes the base of a change that was sent and not answered, and a repo admin's reseed names the shorter
+// history: the statement can never land there, so the change is sealed again on it and those behind it go on, whether
+// the ref has grown since or not. Until the device has the reseed, it takes nothing from the lower head.
+func TestEvsQueueGoesOnAfterItsBaseWasLost(t *testing.T) {
+	for _, grownCount := range []int{0, 1, 2} {
+		writer := newEvsQueueTestWriter(t)
+		world := writer.world
+		func() {
+			world.config.stateLock.Lock()
+			defer world.config.stateLock.Unlock()
+			world.config.repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: world.signer.sidecarId.Bytes()}}
+		}()
+		writer.commit(t, "lost/seed.txt", []byte("seed"))
+		standing := world.snapshot()
+		writer.commit(t, "lost/gone.txt", []byte("gone"))
+		writer.holder.goAway()
+		sentId := writer.queue(t, "lost/sent.txt", []byte("sent"), 1, nil)
+		behindId := writer.queue(t, "lost/behind.txt", []byte("behind"), 2, nil)
+		writer.holder.comeBack()
+		writer.test.client.writeQueue().killAt = func(point string) error {
+			if point == "sent" {
+				return errEvsQueueTestKill
+			}
+			return nil
+		}
+		if err := writer.test.client.DeliverQueue(t.Context()); !errors.Is(err, errEvsQueueTestKill) {
+			t.Fatalf("%d: the kill after SENT: %v", grownCount, err)
+		}
+		writer.restart(t)
+
+		world.restore(standing)
+		if err := writer.test.client.DeliverQueue(t.Context()); err == nil || writer.test.client.QueueCount() != 2 {
+			t.Fatalf("%d: a lower head with no reseed: %v, %d changes wait", grownCount, err, writer.test.client.QueueCount())
+		}
+		version, chain := world.head()
+		reseed, err := SignEvsReseed(world.signer.sign, world.repoId, world.refId, version, chain, []byte("incident"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.test.client.verifier.AcceptReseed(reseed, world.repoId, world.refId, world.headSummaryNow()); err != nil {
+			t.Fatal(err)
+		}
+		if 0 < grownCount {
+			phone := writer.otherWriter(t, "phone")
+			for i := range grownCount {
+				if _, err := phone.write(t, fmt.Sprintf("lost/phone-%d.txt", i), []byte("phone")); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		// the loss is read back from the store, as a device started since has it
+		writer.restart(t)
+		if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+			t.Fatalf("%d: a round after the loss: %v", grownCount, err)
+		}
+		writer.requireCommittedOnceInOrder(t, sentId, behindId)
+		writer.requireRead(t, "lost/sent.txt", []byte("sent"))
+	}
+}
+
+// A push that found the holder gone before it was sent has nothing to wait for: the same statement goes at the next round
+// that reaches the holder, however often it was tried, from the caller's own try and from a delivery alike.
+func TestEvsQueueSendsAgainAPushThatNeverReachedTheHolder(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.commit(t, "seed.txt", []byte("seed"))
+	transport := writer.holder.next
+	unreached := 0
+	writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if 0 < unreached && request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/push") {
+			unreached -= 1
+			request.Body.Close()
+			return nil, &EvsHolderOfflineError{HolderId: writer.holder.holderId, Holder: "desk", Err: ErrStorageHolderOffline}
+		}
+		return transport.RoundTrip(request)
+	})
+	deliver := func(what string, want error) {
+		t.Helper()
+		if err := writer.test.client.DeliverQueue(t.Context()); !errors.Is(err, want) {
+			t.Fatalf("%s: %v, want %v", what, err, want)
+		}
+	}
+
+	// the caller's own try finds the holder gone, and so does the first round
+	unreached = 2
+	posted := writer.postedStatementCount()
+	tried := writer.queue(t, "unsent/tried.txt", []byte("tried"), 1, nil)
+	deliver("a round that finds it gone too", ErrEvsHolderOffline)
+	writer.restart(t)
+	deliver("a round that reaches it", nil)
+	if count := writer.postedStatementCount() - posted; count != 1 {
+		t.Fatalf("the holder was sent %d statements of the change, want 1", count)
+	}
+
+	// a change made with the holder away, whose first push finds it gone again
+	writer.holder.goAway()
+	delivered := writer.queue(t, "unsent/delivered.txt", []byte("delivered"), 1, nil)
+	writer.holder.comeBack()
+	unreached = 1
+	deliver("a delivery that finds it gone", ErrEvsHolderOffline)
+	deliver("the round after it", nil)
+	if count := writer.postedStatementCount() - posted; count != 2 {
+		t.Fatalf("the holder was sent %d statements of the two changes, want 2", count)
+	}
+	writer.requireCommittedOnceInOrder(t, tried, delivered)
+}
+
+// A holder that is switched off with the push in hand reads as away too, and may have committed it: the statement is not
+// sent again before the history says that it did not land.
+func TestEvsQueueWaitsForAPushWhoseHolderLeftBeforeItsAnswer(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.commit(t, "seed.txt", []byte("seed"))
+	transport := writer.holder.next
+	pushes := 0
+	writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/push") {
+			return transport.RoundTrip(request)
+		}
+		if pushes += 1; pushes != 1 {
+			return transport.RoundTrip(request)
+		}
+		request.Body.Close()
+		return nil, &EvsHolderOfflineError{HolderId: writer.holder.holderId, Holder: "desk", Err: ErrStorageHolderOffline, Unanswered: true}
+	})
+	queued := writer.queue(t, "sent/unanswered.txt", []byte("unanswered"), 1, nil)
+	writer.restart(t)
+	if err := writer.test.client.DeliverQueue(t.Context()); !errors.Is(err, errEvsQueuePending) || pushes != 1 {
+		t.Fatalf("a push that the holder may have taken: %v, %d sends", err, pushes)
+	}
+	writer.test.clock.advance(evsQueueStatementPostBound + 2*writer.test.client.settings.JournalResolveMargin)
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil || pushes != 2 {
+		t.Fatalf("once it can no longer land: %v, %d sends", err, pushes)
+	}
+	writer.requireCommittedOnceInOrder(t, queued)
 }
 
 // A crash before the seal leaves the signed statement, every PART body and the seal-only slots durable.
@@ -1342,6 +1824,95 @@ func TestEvsQueueKeepsVerifiedReadBaseAfterInlineEviction(t *testing.T) {
 	writer.requireRead(t, path, []byte("second"))
 }
 
+// The version read of a store is the base of an offline edit after the store moved whole to another device too: without
+// it the edit would land over what a second device wrote meanwhile.
+func TestEvsQueueKeepsAReadsBaseAsItsStoreMoves(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	phone := writer.otherWriter(t, "phone")
+	const path = "moved.txt"
+	if _, err := phone.write(t, path, []byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	_, first, err := evsReadOfflineTestRead(t.Context(), writer.test, writer.world.repoId, &EvsReadArgs{Path: path})
+	if err != nil || first == nil || first.Version == 0 {
+		t.Fatalf("the read before the move: %+v, %v", first, err)
+	}
+	writer.holder.holderId = evsTestId("the next holder")
+	writer.hold(t)
+	writer.holder.goAway()
+	id := writer.queue(t, path, []byte("stale edit"), 1, nil)
+	if base := writer.waitingRecord(t, id).Writes[0].IfVersion; base == nil || *base != first.Version {
+		t.Fatalf("the edit is based on %v, and version %d was read", base, first.Version)
+	}
+	if _, err := phone.write(t, path, []byte("second")); err != nil {
+		t.Fatal(err)
+	}
+	writer.holder.comeBack()
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if entry := writer.entry(t, id); entry.State != EvsQueueConflict {
+		t.Fatalf("the edit of an older version: %+v", entry)
+	}
+	writer.requireRead(t, path, []byte("second"))
+}
+
+// An earlier build noted a path's last write under a name with the store's holder in it. The path's next offline edit is
+// based on that write still, and the note goes over to its present name.
+func TestEvsQueueTakesAnEarlierBuildsPathNote(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	const path = "noted.txt"
+	writer.holder.goAway()
+	first := writer.queue(t, path, []byte("first"), 1, nil)
+	writer.holder.comeBack()
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	version := writer.requireCommitted(t, first).PathVersions[0]
+	source := &evsCacheStoreRef{HolderId: writer.holder.holderId, GenesisSha256: writer.holder.genesis}
+	repoId := writer.world.repoId
+	notes := func() (SidecarStore, string, string) {
+		queue := writer.test.client.writeQueue()
+		queue.lock.Lock()
+		defer queue.lock.Unlock()
+		store, err := queue.store()
+		if err != nil {
+			t.Fatal(err)
+		}
+		earlier := evsQueuePathPrefix + queue.keyed(
+			"evs queue store path", source.HolderId[:], source.GenesisSha256[:], repoId[:], EvsMainRefName, []byte(path),
+		)
+		return store, queue.pathName(source, repoId, nil, path), earlier
+	}
+	store, name, earlierName := notes()
+	note, err := evsCacheReadJson[evsQueuePathNote](store, name)
+	if err != nil || note == nil || note.Written == nil || *note.Written != version {
+		t.Fatalf("the note of the first write: %+v, %v", note, err)
+	}
+	if err := errors.Join(evsCacheWriteJson(store, earlierName, note), store.Remove(name)); err != nil {
+		t.Fatal(err)
+	}
+	writer.restart(t)
+	writer.holder.goAway()
+	second := writer.queue(t, path, []byte("second"), 1, nil)
+	if base := writer.waitingRecord(t, second).Writes[0].IfVersion; base == nil || *base != version {
+		t.Fatalf("the edit is based on %v, and this device wrote version %d last", base, version)
+	}
+	store, name, earlierName = notes()
+	moved, err := evsCacheReadJson[evsQueuePathNote](store, name)
+	if err != nil || moved == nil || moved.Written == nil || *moved.Written != version {
+		t.Fatalf("the note under its present name: %+v, %v", moved, err)
+	}
+	if left, err := evsCacheReadJson[evsQueuePathNote](store, earlierName); err != nil || left != nil {
+		t.Fatalf("the note under its earlier name: %+v, %v", left, err)
+	}
+	writer.holder.comeBack()
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommitted(t, second)
+}
+
 // A complete queue record, with durable content and its effect index, exists before its first segment reaches EVS.
 func requirePreparedQueueEffect(t *testing.T, client *EvsClient, effectKey string, kind EvsQueueKind) *evsQueueRecord {
 	t.Helper()
@@ -1489,6 +2060,112 @@ func TestEvsQueueRebuildsADefinitivelyRefusedDepositAfterRestart(t *testing.T) {
 	entry := writer.requireCommitted(t, id)
 	if posts != 2 || entry.CommitVersion != 2 {
 		t.Fatalf("the replacement deposit did not commit once: %+v, %d posts", entry, posts)
+	}
+}
+
+// A deposit whose answer was lost is replayed as it was sent. Once its holder was away past its time, evs says that no send of
+// it was or will be taken (I-EVS-3), and it is sealed again under a new push id instead of ending uncertain.
+func TestEvsQueueSealsALostDepositAgainOnceItsTimeHasPassed(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	repoId := writer.world.repoId
+	key, err := evsTestRepoKey(repoId, 1).DropKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer.test.client.args.Gkm = &mailSendCheckpointGkm{GkmClient: writer.gkm, drop: &GkmDropKey{
+		RepoId: repoId, GroupId: evsTestId("queue deposit group"), Generation: 1,
+		Commitment: evsTestBytes("queue deposit commitment", 32), PublicKey: key.PublicKey().Bytes(),
+		NotAfter: writer.test.clock.Now().Add(time.Hour),
+	}}
+	seen := captureQueuedRecordPosts(t, writer)
+	seen.refuseAt, seen.refusal = 2, protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE
+	loseFirstAnswer(writer, func() bool { return len(seen.requests) != 0 })
+	body := []byte("a deposit whose holder left")
+	result, err := writer.repo.Deposit(t.Context(), &EvsDepositArgs{Body: bytes.NewReader(body), Size: int64(len(body))})
+	if err != nil || result == nil || result.Queued == nil || len(seen.requests) != 1 {
+		t.Fatalf("the lost deposit was not queued: %+v, %v, %d posts", result, err, len(seen.requests))
+	}
+	writer.holder.goAway()
+	writer.test.clock.advance(11 * time.Minute)
+	writer.restart(t)
+	writer.holder.comeBack()
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatalf("the deposit was not made: %v after %d posts", err, len(seen.requests))
+	}
+	entry := writer.requireCommitted(t, result.Queued.QueueId)
+	if len(seen.requests) != 3 || !bytes.Equal(seen.requests[0], seen.requests[1]) {
+		t.Fatalf("the lost deposit was not replayed once as it was sent: %d posts", len(seen.requests))
+	}
+	if bytes.Equal(seen.pushes[2].GetPushId(), seen.pushes[0].GetPushId()) || !bytes.Equal(seen.pushes[2].GetPushId(), entry.PushId[:]) {
+		t.Fatalf("the deposit landed as %+v", entry)
+	}
+}
+
+// A lost deposit that each replay finds refused on its base stays, however many rounds there are: evs settles it once its
+// statement's time has passed, and the person's file lands under a new push id instead of ending uncertain in 4 minutes.
+func TestEvsQueueKeepsALostDepositThroughEveryRefusalInItsTime(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	repoId := writer.world.repoId
+	key, err := evsTestRepoKey(repoId, 1).DropKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer.test.client.args.Gkm = &mailSendCheckpointGkm{GkmClient: writer.gkm, drop: &GkmDropKey{
+		RepoId: repoId, GroupId: evsTestId("queue deposit group"), Generation: 1,
+		Commitment: evsTestBytes("queue deposit commitment", 32), PublicKey: key.PublicKey().Bytes(),
+		NotAfter: writer.test.clock.Now().Add(time.Hour),
+	}}
+	seen := captureQueuedRecordPosts(t, writer)
+	seen.refuse = func(push *protocol.EvsPush) protocol.EvsRefusalCode {
+		switch {
+		case len(seen.pushes) == 1 || !bytes.Equal(push.GetPushId(), seen.pushes[0].GetPushId()):
+			return protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+		case evsQueueStatementPostBound < writer.test.clock.Now().Sub(time.UnixMilli(push.GetTimeMs())):
+			// evs judges a statement's time before its base
+			return protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE
+		}
+		return protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE
+	}
+	loseFirstAnswer(writer, func() bool { return len(seen.requests) != 0 })
+	body := []byte("a deposit whose holder left")
+	result, err := writer.repo.Deposit(t.Context(), &EvsDepositArgs{Body: bytes.NewReader(body), Size: int64(len(body))})
+	if err != nil || result == nil || result.Queued == nil || len(seen.requests) != 1 {
+		t.Fatalf("the lost deposit was not queued: %+v, %v, %d posts", result, err, len(seen.requests))
+	}
+	settings := writer.test.client.settings
+	rounds := 2 * settings.QueueFailureCount
+	for round := range rounds {
+		if err := writer.test.client.DeliverQueue(t.Context()); err == nil {
+			t.Fatalf("round %d took a refused deposit", round)
+		}
+		if entry := writer.entry(t, result.Queued.QueueId); entry.State != EvsQueueWaiting {
+			t.Fatalf("round %d ended the deposit: %s %s", round, entry.State, entry.Code)
+		}
+		writer.test.clock.advance(settings.QueueRetryInterval)
+	}
+	writer.test.clock.advance(evsQueueStatementPostBound)
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatalf("the deposit was not made: %v after %d posts", err, len(seen.requests))
+	}
+	entry := writer.requireCommitted(t, result.Queued.QueueId)
+	if last := seen.pushes[len(seen.pushes)-1]; !bytes.Equal(last.GetPushId(), entry.PushId[:]) || bytes.Equal(last.GetPushId(), seen.pushes[0].GetPushId()) {
+		t.Fatalf("the deposit landed as %+v", entry)
+	}
+
+	// evs that settles nothing past that time holds the changes behind the deposit no longer
+	seen.refuse = func(*protocol.EvsPush) protocol.EvsRefusalCode { return protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE }
+	posted := len(seen.requests)
+	loseFirstAnswer(writer, func() bool { return posted < len(seen.requests) })
+	result, err = writer.repo.Deposit(t.Context(), &EvsDepositArgs{Body: bytes.NewReader(body), Size: int64(len(body))})
+	if err != nil || result == nil || result.Queued == nil {
+		t.Fatalf("the second lost deposit was not queued: %+v, %v", result, err)
+	}
+	writer.test.clock.advance(2*evsQueueStatementPostBound + time.Minute)
+	for range settings.QueueFailureCount {
+		writer.test.client.DeliverQueue(t.Context())
+	}
+	if entry := writer.entry(t, result.Queued.QueueId); entry.State != EvsQueueRefused || entry.Code != EvsQueueCodeUncertain {
+		t.Fatalf("a deposit that evs never settles is %s %s", entry.State, entry.Code)
 	}
 }
 

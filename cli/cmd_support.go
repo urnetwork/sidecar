@@ -20,10 +20,8 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -36,14 +34,11 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// The control methods ur support calls.
+// The control methods ur support calls, which the root package serves (support_daemon_logs.go).
 const (
-	urMethodSupportLogs   = "support.logs"
-	urMethodSupportExport = "support.export"
+	urMethodSupportLogs   = sidecar.DaemonMethodSupportLogs
+	urMethodSupportExport = sidecar.DaemonMethodSupportExport
 )
-
-// What support.logs refuses to a caller under a harness: a bundle is the person's to read, never an agent's (§28.7).
-var errUrSupportUnderHarness = errors.New("only a person sees the logs for support, at their own terminal, not a program that an agent started")
 
 // Registers ur support.
 func init() {
@@ -59,43 +54,29 @@ func init() {
 			"  ur support delete <id> [--network=<net>]\n" +
 			"  ur support erase <id> [--network=<net>]\n" +
 			"  ur support settings [--network=<net>]\n" +
-			"  ur support set [--agents=<switch>] [--agent-logs=<switch>] [--network=<net>]",
+			"  ur support set [--agents=<switch>] [--agent-logs=<switch>] [--network=<net>]\n" +
+			"  ur support auto [--json] [--network=<net>]\n" +
+			"  ur support auto on [--agent=<name> | --indexer] [--days=<n>] [--network=<net>]\n" +
+			"  ur support auto off [--agent=<name> | --indexer] [--network=<net>]\n" +
+			"  ur support auto preview [<code>] [--network=<net>]",
 		summary: "URnetwork's support conversation, and the support log's bundle",
 		run:     runUrSupport,
 	})
 }
 
-// support.logs' params.
-type urSupportLogsParams struct {
-	Network string `json:"network,omitempty"`
-	// the client_ref of the sent message whose bundle to show, empty for the next message's
-	Sent string `json:"sent,omitempty"`
-	// the item a follow-up continues, whose bundle to show, empty for a new message's
-	Entry string `json:"entry,omitempty"`
-}
-
-// support.logs' reply: the bundle's manifest and its document, which ur renders.
-type urSupportLogsReply struct {
-	Manifest *sidecar.SupportLogManifest       `json:"manifest"`
-	Document *sidecar.SupportLogBundleDocument `json:"document"`
-}
-
-// support.export's params: an item's entry, or a message's client_ref, or neither for the next bundle alone.
-type urSupportExportParams struct {
-	Network string `json:"network,omitempty"`
-	Entry   string `json:"entry,omitempty"`
-	Sent    string `json:"sent,omitempty"`
-}
-
-// support.export's reply: the archive, which ur writes to its file.
-type urSupportExportReply struct {
-	Archive []byte `json:"archive"`
-}
+// What logs and export ask the daemon and what it answers.
+type (
+	urSupportLogsParams   = sidecar.DaemonSupportLogsParams
+	urSupportLogsReply    = sidecar.DaemonSupportLogsReply
+	urSupportExportParams = sidecar.DaemonSupportExportParams
+	urSupportExportReply  = sidecar.DaemonSupportExportReply
+)
 
 // Opens the daemon's ring under <state>/support-log, sets it as every hosted Sidecar's (settings is the one each
-// starts with), records the daemon's start and registers support.logs and support.export. An ephemeral daemon keeps no
-// ring and writes nothing. The answer records the daemon's stop, with why and how long it ran, and closes the ring: the
-// daemon's last act.
+// starts with), records the daemon's start and registers support.logs and support.export. A ring its disk has no room to
+// open holds its events in memory and is opened every SupportSettings.OpenRetryInterval until it is. An ephemeral daemon
+// keeps no ring and writes nothing. The answer records the daemon's stop, with why and how long it ran, and closes the
+// ring: the daemon's last act.
 func startUrSupportLog(daemon *sidecar.Daemon, stateDirectory string, settings *sidecar.SidecarSettings, ephemeral bool,
 	autoSpawned bool, log sidecar.Logger) (func(reason sidecar.SupportLogStopReason), error) {
 	if ephemeral {
@@ -107,6 +88,7 @@ func startUrSupportLog(daemon *sidecar.Daemon, stateDirectory string, settings *
 		Settings:  settings.Support,
 		Clock:     clock,
 		Log:       log,
+		Deferred:  true,
 	})
 	if err != nil {
 		// the daemon runs without one: the support log is never a reason to stop work (§28.14)
@@ -115,28 +97,47 @@ func startUrSupportLog(daemon *sidecar.Daemon, stateDirectory string, settings *
 	}
 	settings.SupportLog = supportLog
 	started := clock.Now()
+	ended := make(chan struct{})
+	if err := supportLog.Start(); err != nil {
+		log.Warningf("[ur]the support log is not on disk yet, trying again every %s: %s", settings.Support.OpenRetryInterval, err)
+		go func() {
+			for {
+				select {
+				case <-ended:
+					return
+				case <-clock.After(settings.Support.OpenRetryInterval):
+				}
+				if supportLog.Start() == nil {
+					log.Infof("[ur]the support log is on disk")
+					return
+				}
+			}
+		}()
+	}
 	supportLog.Event(sidecar.SupportLogCodeDaemonStarted, sidecar.SupportLogFieldRelease(sidecar.Version), sidecar.SupportLogFieldAutoSpawned(autoSpawned))
 	for _, method := range urSupportMethods(daemon, supportLog, settings.Support, clock) {
 		if err := daemon.RegisterMethod(method); err != nil {
+			close(ended)
 			supportLog.Close()
 			return nil, err
 		}
 	}
 	return func(reason sidecar.SupportLogStopReason) {
+		close(ended)
 		supportLog.Event(sidecar.SupportLogCodeDaemonStopped, sidecar.SupportLogFieldStopReason(reason), sidecar.SupportLogFieldUptime(clock.Now().Sub(started)))
 		supportLog.Close()
 	}, nil
 }
 
 // Why the daemon stopped, from how Run returned: an error, the context a signal cancels, an auto-spawned daemon's idle
-// exit, or a close.
-func urSupportStopReason(ctx context.Context, err error, autoSpawned bool) sidecar.SupportLogStopReason {
+// exit (Daemon.IdledOut), or a close, as another ur's word ends an auto-spawned daemon too.
+func urSupportStopReason(ctx context.Context, err error, idledOut bool) sidecar.SupportLogStopReason {
 	switch {
 	case err != nil:
 		return sidecar.SupportLogStopReasonFailed
 	case ctx.Err() != nil:
 		return sidecar.SupportLogStopReasonSignal
-	case autoSpawned:
+	case idledOut:
 		return sidecar.SupportLogStopReasonIdle
 	}
 	return sidecar.SupportLogStopReasonClosed
@@ -145,147 +146,12 @@ func urSupportStopReason(ctx context.Context, err error, autoSpawned bool) sidec
 // Whether the call's process runs under a harness (sidecar.Daemon's HarnessAncestor). True too where the daemon cannot
 // name the caller, the closed reading (record_disclose_ancestor.go).
 func urSupportUnderHarness(ctx context.Context, daemon *sidecar.Daemon, call *sidecar.DaemonCall) bool {
-	return call.Hello == nil || call.Hello.PeerPid <= 0 || daemon.HarnessAncestor(ctx, int(call.Hello.PeerPid))
-}
-
-// What this ur says of itself in a bundle's header: its version; the Harness's and the gateway's once they run here.
-func urSupportLogHost() *sidecar.SupportLogBundleHost {
-	return &sidecar.SupportLogBundleHost{Version: sidecar.Version}
+	return sidecar.DaemonSupportUnderHarness(ctx, daemon, call)
 }
 
 // The support methods over the daemon's ring.
 func urSupportMethods(daemon *sidecar.Daemon, supportLog *sidecar.SupportLog, settings *sidecar.SupportSettings, clock sidecar.Clock) []*sidecar.DaemonMethod {
-	return []*sidecar.DaemonMethod{
-		{
-			Name: urMethodSupportExport,
-			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				params := &urSupportExportParams{}
-				if err := decodeUrParams(call, params); err != nil {
-					return nil, err
-				}
-				// an archive holds bundles and support's replies: the person's to read, never an agent's (§28.7)
-				if urSupportUnderHarness(ctx, daemon, call) {
-					return nil, errUrSupportUnderHarness
-				}
-				archive := &bytes.Buffer{}
-				if params.Entry == "" && params.Sent == "" {
-					if err := sidecar.SupportExportLog(supportLog, urSupportLogHost(), settings, clock, archive); err != nil {
-						return nil, err
-					}
-					return &urSupportExportReply{Archive: archive.Bytes()}, nil
-				}
-				return urSupportExportConversation(ctx, daemon, params)
-			},
-		},
-		{
-			Name: urMethodSupportLogs,
-			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				params := &urSupportLogsParams{}
-				if err := decodeUrParams(call, params); err != nil {
-					return nil, err
-				}
-				if urSupportUnderHarness(ctx, daemon, call) {
-					return nil, errUrSupportUnderHarness
-				}
-				if params.Sent != "" {
-					// the support client keeps each sent message's bundle 7 days (§28.7)
-					return urSupportSentBundle(ctx, daemon, call.Hello, params)
-				}
-				if params.Entry != "" {
-					return urSupportFollowUpBundle(ctx, daemon, call.Hello, params)
-				}
-				bundle, err := supportLog.Bundle(&sidecar.SupportLogBundleArgs{Host: urSupportLogHost()})
-				if err != nil {
-					return nil, err
-				}
-				return &urSupportLogsReply{Manifest: bundle.Manifest, Document: bundle.Document}, nil
-			},
-		},
-	}
-}
-
-// A sent message's bundle from the selected network, or from the device for an unqualified lookup.
-func urSupportSentBundle(ctx context.Context, daemon *sidecar.Daemon, hello *sidecar.DaemonHello, params *urSupportLogsParams) (*urSupportLogsReply, error) {
-	if params.Network != "" {
-		networkId, err := daemon.ResolveNetwork(hello, params.Network)
-		if err != nil {
-			return nil, err
-		}
-		running, ok := daemon.SidecarForNetwork(networkId)
-		if !ok {
-			return nil, &sidecar.DaemonNetworkError{Reason: "unknown"}
-		}
-		document, err := running.SupportSentBundleForNetwork(ctx, networkId, params.Sent)
-		if sidecar.SupportRefusalOf(err) == sidecar.SupportRefusalNotFound {
-			return nil, fmt.Errorf("no bundle sent with message %s is kept on this device", params.Sent)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if current, ok := daemon.SidecarForNetwork(networkId); !ok || current != running {
-			return nil, sidecar.ErrSupportUnavailable
-		}
-		return &urSupportLogsReply{Document: document}, nil
-	}
-	for _, hosted := range daemon.Sidecars() {
-		client, err := hosted.Sidecar.Support()
-		if err != nil {
-			continue
-		}
-		compressed, err := client.SentBundle(params.Sent)
-		if err != nil {
-			continue
-		}
-		document, err := sidecar.SupportLogBundleOpen(compressed, client.Settings().BundleDocumentMaxByteCount)
-		if err != nil {
-			return nil, err
-		}
-		return &urSupportLogsReply{Document: document}, nil
-	}
-	return nil, fmt.Errorf("no bundle sent with message %s is kept on this device", params.Sent)
-}
-
-// The bundle a follow-up on params.Entry would carry, from the selected network's support client, whose view says when
-// the item began (AN-42).
-func urSupportFollowUpBundle(ctx context.Context, daemon *sidecar.Daemon, hello *sidecar.DaemonHello, params *urSupportLogsParams) (*urSupportLogsReply, error) {
-	networkId, err := daemon.ResolveNetwork(hello, params.Network)
-	if err != nil {
-		return nil, err
-	}
-	running, ok := daemon.SidecarForNetwork(networkId)
-	if !ok {
-		return nil, &sidecar.DaemonNetworkError{Reason: "unknown"}
-	}
-	client, err := running.Support()
-	if err != nil {
-		return nil, sidecar.ErrSupportUnavailable
-	}
-	bundle, err := client.FollowUpBundle(ctx, params.Entry)
-	if err != nil {
-		return nil, err
-	}
-	return &urSupportLogsReply{Manifest: bundle.Manifest, Document: bundle.Document}, nil
-}
-
-// An item's or a message's archive, from the hosted network's support client that holds it: the first whose answer is
-// not not_found.
-func urSupportExportConversation(ctx context.Context, daemon *sidecar.Daemon, params *urSupportExportParams) (*urSupportExportReply, error) {
-	for _, hosted := range daemon.Sidecars() {
-		client, err := hosted.Sidecar.Support()
-		if err != nil {
-			continue
-		}
-		archive := &bytes.Buffer{}
-		err = client.Export(ctx, &sidecar.SupportExportArgs{Entry: params.Entry, ClientRef: params.Sent, Host: urSupportLogHost()}, archive)
-		switch {
-		case sidecar.SupportRefusalOf(err) == sidecar.SupportRefusalNotFound:
-			continue
-		case err != nil:
-			return nil, err
-		}
-		return &urSupportExportReply{Archive: archive.Bytes()}, nil
-	}
-	return nil, errors.New("no item or message of that id is kept on this device")
+	return sidecar.DaemonSupportLogMethods(daemon, supportLog, settings, clock)
 }
 
 // ur support export: the archive the daemon builds, written to a new file, never over one; the file goes again where

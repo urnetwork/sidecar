@@ -16,7 +16,8 @@
 //	        10-minute rule on an instance, and the harvest cap counts runs, not minutes. The run moves only for cause:
 //	          a failed check  the call's admission did not verify the kept instance
 //	          a changed key   it verified the instance under another key than the one it was kept with
-//	          a delisting     the device's own list, or prepare's answer, no longer holds it
+//	          a delisting     the device's own list, or prepare's answer, no longer holds it, or the provider answers
+//	                          the call that it has no such instance, and the call moved on to a fresh pair
 //	          a refusal       the instance answered at capacity, and the call moved on to the next of its selection,
 //	                          which the run then keeps; or it refused the call (inferTeeInstanceRefused), and the pin
 //	                          is dropped, so the run's next call draws anew
@@ -202,7 +203,7 @@ func (self *inferTeePins) takeAhead(key inferTeePinKey, scope *inferTeeScope, no
 	ahead := pin.ahead
 	pin.ahead = nil
 	invocation := ahead.invocation
-	if !ahead.scope.same(scope) || invocation == nil || !now.Before(invocation.expires) || invocation.selection == nil ||
+	if !ahead.scope.same(scope) || invocation == nil || !clockBeforeEnd(now, invocation.expires) || invocation.selection == nil ||
 		!invocation.selection.covered(now) {
 		return nil
 	}
@@ -242,10 +243,11 @@ func (self *inferTeePins) waitAhead(ctx context.Context, key inferTeePinKey) err
 	}
 	self.stateLock.Unlock()
 	if ticket != nil {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticket:
+		wait := &HarnessWait{Row: "K-4", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+			On: "proof that the model runs in a TEE", Deadline: RealClock{}.Now().Add(self.settings.AheadTimeout)}
+		// past the fetch's own bound the call makes its own
+		if err := WaitRegistered(ctx, nil, wait, ticket, func() error { return nil }); err != nil {
+			return err
 		}
 	}
 	return ctx.Err()
@@ -348,23 +350,18 @@ func (self *inferTeePath) admitAhead(ctx context.Context, call *InferCall) (*inf
 	if err != nil {
 		return nil, err
 	}
-	admission, err := beginInferTeeAdmission(ctx, call, verifier)
+	scope, err := inferTeeScopeOf(call, verifier.settings)
 	if err != nil {
 		return nil, err
 	}
-	scope := admission.scope
-	agentId := call.Request.agentForBilling()
-	answer, err := self.prepare(ctx, scope, requestId, agentId)
-	if err != nil {
-		admission.spend()
-		return nil, err
-	}
-	invocation, err := admission.takePrepared(ctx, answer, http.MethodPost, scope.invoke, scope.envelope)
+	admitted, err := self.verified(ctx, call, verifier, scope, requestId, inferTeeSendRoute{
+		method: http.MethodPost, endpoint: scope.invoke, envelope: scope.envelope,
+	})
 	if err != nil {
 		return nil, err
 	}
 	return &inferTeeAhead{
-		scope: scope, requestId: requestId, invocation: invocation,
-		catalogVersion: answer.CatalogVersion, agentId: agentId,
+		scope: admitted.scope, requestId: admitted.requestId, invocation: admitted.invocation,
+		catalogVersion: admitted.catalogVersion, agentId: call.Request.agentForBilling(),
 	}, nil
 }

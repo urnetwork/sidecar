@@ -261,7 +261,10 @@ func (self *evsSpooledChanges) next() (*EvsCheckedChange, error) {
 		// a leaf its part's checks parsed: the spool's, not the push's
 		return nil, evsChangeSpoolFailed(err)
 	}
-	return &EvsCheckedChange{Change: change, Leaf: fields[0], TokenPath: tokenPath, EntryVersion: fields[1]}, nil
+	read := &EvsCheckedChange{Change: change, Leaf: fields[0], TokenPath: tokenPath, EntryVersion: fields[1]}
+	// a write whose entry version the spool holds none of came elided: no entry version is empty
+	read.Elided = read.WritesEntry() && len(read.EntryVersion) == 0
+	return read, nil
 }
 
 // Gives the reader's buffer back.

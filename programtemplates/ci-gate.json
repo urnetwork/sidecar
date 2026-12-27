@@ -91,10 +91,43 @@
           "ci",
           "--locked"
         ],
-        "reader": "junit",
+        "reader": "nextest",
         "config": [
           ".config/nextest.toml"
         ],
+        "whole": true,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Swift",
+        "tool": "Swift",
+        "version": "6.4.3",
+        "licence": "Apache-2.0",
+        "command": [
+          "swift",
+          "test",
+          "--parallel",
+          "--xunit-output",
+          "tests.xml"
+        ],
+        "reader": "junit",
+        "config": [],
+        "whole": true,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Kotlin",
+        "tool": "Gradle",
+        "version": "9.9.3",
+        "licence": "Apache-2.0",
+        "command": [
+          "./gradlew",
+          "test"
+        ],
+        "reader": "junit",
+        "config": [],
         "whole": true,
         "seconds": 600,
         "holds": true
@@ -104,7 +137,7 @@
       {
         "language": "Rust",
         "path": ".config/nextest.toml",
-        "strategy": "beside",
+        "strategy": "merge",
         "content": "[profile.ci]\nflaky-result = \"fail\"\n[profile.ci.junit]\npath = \"junit.xml\"\n"
       },
       {
@@ -129,10 +162,10 @@
         "language": "Any",
         "path": ".ur/ci-gate/pins.json",
         "strategy": "adopt",
-        "content": "{\n  \"Go\": \"1.27.5\",\n  \"Vitest\": \"5.1.2\",\n  \"pytest\": \"9.2.0\",\n  \"cargo-nextest\": \"0.9.152\"\n}\n"
+        "content": "{\n  \"Go\": \"1.27.5\",\n  \"Vitest\": \"5.1.2\",\n  \"pytest\": \"9.2.0\",\n  \"cargo-nextest\": \"0.9.152\",\n  \"Swift\": \"6.4.3\",\n  \"Gradle\": \"9.9.3\"\n}\n"
       }
     ],
     "evals": []
   },
-  "checks": "Go, Vitest, pytest, cargo-nextest."
+  "checks": "Go, Vitest, pytest, cargo-nextest, Swift, Gradle."
 }

@@ -8,3 +8,8 @@ import "context"
 func (self *harnessThreads) memberAccess(ctx context.Context, v *ThreadVersion) (*GitEvsArgs, Id, error) {
 	return nil, Id{}, ErrSidecarApprovalAuthority
 }
+
+// See memberAccess: a page merges no branch of an enclave either.
+func (self *harnessThreads) containerAccess(ctx context.Context, holder Id, address string) (*GitEvsArgs, Id, error) {
+	return nil, Id{}, ErrSidecarApprovalAuthority
+}

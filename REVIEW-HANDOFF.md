@@ -426,14 +426,19 @@ What is still missing:
 - **Mail sending.** `SmtpSender` and `SmtpOutboxRunner` are built only when a prover is set
   (`mail_component_smtp.go`), and `cli/smtp_prover.go` returns none while no release pins a key set. So `CheckSend`
   still prices through `p/` records on every host.
-- **Executed drops.** Nothing in production calls `EvsClient.SetDropApplier`. A format-2 executed drop meets
-  `ErrEvsDropApplierMissing` and never reaches `Sidecar.ApplyExecutedDrop` or the restore-point holder.
 - **Team start.** `SaveAclTeamStart` still has no caller. The first Owner's first config head signs the Team starter
   policy instead (307e4ab4).
-- **The DNS watch.** Nothing in production builds a `DnsWatch`, so `DnsWatch.StrictChain` answers false.
-- **evs mirror views.** `NewRecordEvsMirrorView` and `EvsMirrorStatusLines` have no production host.
-- **Mail attachments over MCP.** `mail_read`'s attachment links answer not found, because `MailClient` reads no
-  part's bytes.
+
+Read against the code again on 2026-12-25, these four are no longer missing:
+
+- **Executed drops.** A client bound to format 2 hands an executed drop to its Sidecar's `ApplyExecutedDrop`
+  (2f390bfb), which passes it to the restore-point holder that `ur daemon` registers (b964b54b).
+- **The DNS watch.** `ur daemon` runs one for each network it hosts (400b9347). It is given no strict validator, so
+  `DnsWatch.StrictChain` still answers false there, and the mail receiver checks the strict chain itself (item 4).
+- **evs mirror views.** The daemon keeps the full mirrors its designation asks for, gives them to its record, and
+  `ur status` prints their coverage (8804f3e5).
+- **Mail attachments.** A person saves one from the app (1632879f). Over MCP the links that `mail_read` names still
+  answer not found, by design: an agent lists attachments and opens none (DESIGN-COMPUTE.md §23.4, CO-44).
 
 To find more, search `drafted.txt` for "Nothing constructs", "no Sidecar builds", "nothing calls", "has no caller" and
 "not wired". Check each hit against the code: the review fixes wired some after their entries were written.
@@ -442,7 +447,8 @@ To find more, search `drafted.txt` for "Nothing constructs", "no Sidecar builds"
 
 - **QD-1028.** Move server-hosted sidecar code into `sidecar/{model,controller,work,handler}`. It runs as a barrier
   when the next phase starts.
-- **QD-1035.** Remove presence-key attestation.
+- **QD-1035.** Done 2026-12-25: presence keys register with no attestation, and its verifier, vectors and labels are
+  removed.
 - **QD-1040.** MLS is set aside. Rework key formation onto KeyDelivery wraps, and keep the MLS code dark.
 - **QD-706.** The settings sweep.
 - **QD-641.** The storage-first engine work.

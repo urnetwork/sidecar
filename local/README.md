@@ -12,9 +12,15 @@ Everything binds to loopback above port 50000, and `sidecartest/localstack`'s cl
 anything else. The containers are `sidecar-test-redis-cluster-0` to `-2` and `sidecar-test-minio`. The
 MinIO root user in `docker-compose.yml` is synthetic and reaches nothing but this stack.
 
+`up` pulls an image this machine does not have. Where nothing may be fetched, `SIDECAR_LOCAL_REDIS_IMAGE` and
+`SIDECAR_LOCAL_MINIO_IMAGE` name images it has: `SIDECAR_LOCAL_REDIS_IMAGE=redis:8-alpine` runs the cluster on the image
+the private test Redis runs on. That image is a later Redis than the design's 8.10.2, so `test` then fails in
+`TestRedisClusterIsTheDesignsShape`, which holds the version, and in nothing else.
+
 ```sh
 local/stack.sh up       # starts the stores and forms the cluster
-local/stack.sh test     # runs the suites on them; make stack-test is the same
+local/stack.sh minio    # starts MinIO alone and pulls nothing: what server/sidecar-t3.sh needs of the stack
+local/stack.sh test     # runs the suites and compute's broker on them; make stack-test is the same
 local/stack.sh status
 local/stack.sh down     # stops them and drops what they held
 ```
@@ -25,6 +31,13 @@ side do not collide. A run holds the stack while it runs, and `down` is refused 
 
 `make check` needs no Docker, so it leaves all this out: the real-store tests carry the
 `sidecar_localstack` tag, and fail, rather than skip, when the stack is down.
+
+## The rooms of an evaluation's agents
+
+`local/rooms.sh`, or `make rooms-test`, needs Docker but none of the stack. It runs the tests of the rooms
+that DESIGN-COMPUTE §41.19 gives measured agents on a Linux kernel, in a container of their own with no
+network, since macOS makes no such room. It pulls nothing: its image, `postgres:18` unless
+`SIDECAR_ROOMS_IMAGE` names another, must be on this machine. `test.sh --cadence nightly` runs it.
 
 ## What waits for the fork
 

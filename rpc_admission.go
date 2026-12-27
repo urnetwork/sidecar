@@ -82,15 +82,6 @@ type SubprotocolAdmissions interface {
 	Admitted() bool
 }
 
-// An authority that can follow the log on demand. TEAM-M2-10's adapter implements it over its
-// ConfigClient's follow, and a Hello from a peer the state does not name asks it once. An authority
-// without it is not caught up.
-type SidecarAuthorityCatchUp interface {
-	// Applies what api serves now, answering once that is applied or ctx ends. The state that moved is
-	// read again through SidecarAuthority, never through this.
-	CatchUp(ctx context.Context) error
-}
-
 // An authority that shows §8.8's suspensions, as ConfigAuthority does. One without it shows none.
 type subprotocolSuspensions interface {
 	// Whether an active Suspend names the sidecar.

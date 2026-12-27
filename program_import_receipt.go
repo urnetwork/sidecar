@@ -144,6 +144,12 @@ func (self *programImportReceipt) recover() (ProgramSha256, Id, error) {
 // Compare the entire installed definition with the latest committed entry.
 // Neither a journal-only write nor a same-name replacement is proof.
 func (self *programImportOwner) currentVersion(ctx context.Context, version *ProgramVersion) error {
+	return self.currentVersionIn(ctx, version, nil)
+}
+
+// currentVersion against view, a snapshot of the synced record this step took with nothing but local work since, else
+// against one it takes now.
+func (self *programImportOwner) currentVersionIn(ctx context.Context, version *ProgramVersion, view *ProgramDefinitionSnapshot) error {
 	if err := self.current(ctx); err != nil {
 		return err
 	}
@@ -160,7 +166,14 @@ func (self *programImportOwner) currentVersion(ctx context.Context, version *Pro
 			return ErrProgramVersionConflict
 		}
 	}
-	current, err := self.settings.importVersion(ctx, version.Program.Import)
+	var current *ProgramVersion
+	if view == nil {
+		current, err = self.settings.importVersion(ctx, version.Program.Import)
+	} else if view.Cursor.scope != self.scope {
+		return ErrProgramImportChanged
+	} else {
+		current, err = version.Program.Import.versionIn(view)
+	}
 	if err != nil {
 		return err
 	}
@@ -173,7 +186,13 @@ func (self *programImportOwner) currentVersion(ctx context.Context, version *Pro
 // Callers must still compare provider evidence, membership, live state
 // and the current authenticated budget before permitting an operation.
 func (self *programImportOwner) importReceipt(ctx context.Context, version *ProgramVersion) (*ProgramImportProgress, error) {
-	if err := self.currentVersion(ctx, version); err != nil {
+	return self.importReceiptIn(ctx, version, nil)
+}
+
+// importReceipt for a version taken from view just now: the check before the receipt is read rests on view, whose sync
+// is this step's own, and the check after it syncs the record again, as every one does.
+func (self *programImportOwner) importReceiptIn(ctx context.Context, version *ProgramVersion, view *ProgramDefinitionSnapshot) (*ProgramImportProgress, error) {
+	if err := self.currentVersionIn(ctx, version, view); err != nil {
 		return nil, err
 	}
 	receipt, err := importReceiptFor(self.member.LocalStore(), self.networkId, self.deviceId, self.scope, version)

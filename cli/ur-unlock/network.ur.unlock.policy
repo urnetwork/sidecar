@@ -248,6 +248,16 @@
     </defaults>
   </action>
 
+  <action id="network.ur.unlock.storage-home">
+    <description>Move the network's storage to a device of yours</description>
+    <message>ur was asked to move the storage of the network $(network) to a device of yours, which then has the only copy. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
   <action id="network.ur.unlock.storage-move-without">
     <description>Go on without the device that was moving the storage</description>
     <message>ur was asked to go on without the device $(device) and remove it from your network. What only that device has is lost. Unlock only if you asked for this just now.</message>

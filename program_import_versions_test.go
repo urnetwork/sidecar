@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -27,6 +28,13 @@ func AdvanceImportFixture(t *testing.T, store *ProgramStore, before *ProgramVers
 	return store.replaceImport(t.Context(), before, &ProgramImportProgress{Phase: "ready", Reference: ref, Seal: ProgramSha256{1}})
 }
 
+// A labeler over the store's imports beside the names the enclaves' own settings hold.
+func ImportLabelsFixture(ctx context.Context, store *ProgramStore, settings map[Id]string) *ComputeLabeler {
+	return NewComputeLabeler(ctx, &ComputeLabelSources{
+		Enclaves: func(context.Context) (map[Id]string, error) { return settings, nil }, Imports: store.importEnclaveNames,
+	}, nil, nil, nil)
+}
+
 // No alias, changed source, reused incarnation or removal with edits may
 // take the place of a displayed snapshot.
 func TestProgramImportTransition(t *testing.T) {
@@ -42,7 +50,10 @@ func TestProgramImportTransition(t *testing.T) {
 	for name, edit := range map[string]func(*ProgramImportReference){
 		"incarnation": func(ref *ProgramImportReference) { ref.Enclave = before.Enclave },
 		"previous":    func(ref *ProgramImportReference) { ref.Fields.UpdateOf = strings.Repeat("a", 40) },
-		"same commit": func(ref *ProgramImportReference) { ref.Fields.Commit = before.Fields.Commit },
+		"same commit, another budget": func(ref *ProgramImportReference) {
+			ref.Fields.Commit = before.Fields.Commit
+			ref.Fields.BudgetMonth++
+		},
 		"source": func(ref *ProgramImportReference) {
 			ref.Fields.Source = testProgramImportOtherSource(t, ref.Fields.Source, "another/repo")
 		},
@@ -54,5 +65,27 @@ func TestProgramImportTransition(t *testing.T) {
 		if validImportTransition(before, ref) {
 			t.Errorf("accepted %s", name)
 		}
+	}
+	// Set up again: the same commit with every choice the same, in another enclave
+	again := before.clone()
+	again.Fields.UpdateOf, again.Enclave = before.Fields.Commit, NewId().String()
+	if !validImportTransition(before, again) {
+		t.Error("refused the same commit set up again")
+	}
+	twice := again.clone()
+	twice.Enclave = NewId().String()
+	if !validImportTransition(again, twice) {
+		t.Error("refused a second set up again")
+	}
+	again.Enclave = before.Enclave
+	if validImportTransition(before, again) {
+		t.Error("set up again in the enclave it replaces")
+	}
+}
+
+// A device installs the imports' names among its label sources.
+func TestProgramImportLabelsAreInstalled(t *testing.T) {
+	if sources := newComputeLabelSources(&Sidecar{}, computeLabelSourcesRegistrations); sources.Imports == nil {
+		t.Fatal("no owner installs the imports' names")
 	}
 }

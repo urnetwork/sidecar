@@ -16,7 +16,10 @@
 //	          again answers 409 duplicate, read as conflict; Google makes its own iCalUID, so an event whose id is
 //	          the daemon's digits reads back under the daemon's uid
 //	Update    events.patch at the etag expected (If-Match): 412 conflict, 410 deleted; an occurrence is its instance,
-//	          <series id>_<start in UTC>, Google's own form
+//	          <series id>_<start in UTC>, Google's own form, an all-day one's by its date
+//	occurrence  events.get of that instance, for a write of it alone at its own etag, which its series' does not follow
+//	          once it was moved: a change is the instance's patch and a removal the instance's delete, its series and
+//	          its other instances left as they stand
 //	Delete    events.delete at the etag expected: 412 conflict, 410 deleted
 //	settle    after a lost answer (§23.9's Google row): an addition is found by events.get at its id, a cancelled one
 //	          too, as applied; a change or removal reads as CalDAV's does, a cancelled event gone
@@ -26,8 +29,14 @@
 // already); a 403 or 429 for a usage limit rate_limited with its Retry-After, never link_rejected;
 // forbiddenForNonOrganizer not_organizer; requiredAccessLevel read_only_link; 404 not_found; 409 and 412 conflict; 410
 // deleted; any other 4xx a refusal that wrote nothing (unreachable); a 5xx or a lost answer unreachable, which a
-// write's dispatch keeps sending. RDATEs, and an override's own fields when a series is read whole, are not read yet:
-// a series reads with its rule and EXDATEs alone. Not safe for concurrent use: each call opens its own.
+// write's dispatch keeps sending.
+//
+// A reminder is a popup of the event's own in place of the calendar's; a change that names those standing leaves
+// Google's as they are, its mailed ones too. A patch joins a time to the one standing, so a write clears the form it
+// does not take, a date's or an instant's. A write to a series sets its recurrence whole, so a series reads with every
+// date its EXDATE and RDATE lines give, in whatever zone each names, and one with a date that does not read does not
+// read. An override's own fields when a series is read whole are not read yet, so a moved occurrence is named by the
+// start it had, as a listing's occurrence gives it. Not safe for concurrent use: each call opens its own.
 
 package sidecar
 
@@ -44,6 +53,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/emersion/go-ical"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -58,10 +69,14 @@ type CalendarOauthDoer interface {
 const (
 	calendarGoogleDateLayout     = "2006-01-02"
 	calendarGoogleInstanceLayout = "20060102T150405Z"
-	calendarGoogleCancelled      = "cancelled"
-	calendarGoogleSendAll        = "all"
-	calendarGoogleSendNone       = "none"
-	calendarGoogleUsageLimits    = "usageLimits"
+	// an all-day occurrence's
+	calendarGoogleInstanceDateLayout = "20060102"
+	calendarGoogleCancelled          = "cancelled"
+	calendarGoogleSendAll            = "all"
+	calendarGoogleSendNone           = "none"
+	// a reminder's way: shown on the person's devices
+	calendarGooglePopup       = "popup"
+	calendarGoogleUsageLimits = "usageLimits"
 )
 
 // What a Google client is built on.
@@ -135,6 +150,37 @@ type calendarGoogleAttendee struct {
 	Self           bool   `json:"self,omitempty"`
 	Organizer      bool   `json:"organizer,omitempty"`
 	ResponseStatus string `json:"responseStatus,omitempty"`
+	// what the tools do not show and a change writes back
+	Optional         bool   `json:"optional,omitempty"`
+	Comment          string `json:"comment,omitempty"`
+	AdditionalGuests int    `json:"additionalGuests,omitempty"`
+}
+
+// One reminder of an event's own: popup or email, and its minutes before the start.
+type calendarGoogleReminder struct {
+	Method  string `json:"method"`
+	Minutes int    `json:"minutes"`
+}
+
+// An event's reminders as Google writes them: the calendar's, or its own.
+type calendarGoogleReminders struct {
+	UseDefault bool                      `json:"useDefault"`
+	Overrides  []*calendarGoogleReminder `json:"overrides"`
+}
+
+// The minutes of the event's own reminders, each once, in order; none where it takes the calendar's.
+func (self *calendarGoogleReminders) minutes() []int {
+	minutes := []int{}
+	if self == nil || self.UseDefault {
+		return minutes
+	}
+	for _, reminder := range self.Overrides {
+		if reminder != nil && !slices.Contains(minutes, reminder.Minutes) {
+			minutes = append(minutes, reminder.Minutes)
+		}
+	}
+	slices.Sort(minutes)
+	return minutes
 }
 
 // Google's event resource, the fields the client reads.
@@ -154,6 +200,7 @@ type calendarGoogleEvent struct {
 	ICalUid           string                    `json:"iCalUID"`
 	Sequence          int                       `json:"sequence"`
 	Attendees         []*calendarGoogleAttendee `json:"attendees"`
+	Reminders         *calendarGoogleReminders  `json:"reminders"`
 }
 
 // A page of events.list.
@@ -242,6 +289,15 @@ func (self *CalendarGoogleClient) refusal(response *http.Response) *CalendarErro
 // answer's body decoded into into where set. A refusal as refusal makes it.
 func (self *CalendarGoogleClient) exchange(ctx context.Context, method string, path string, query url.Values, body any,
 	ifMatch string, into any) error {
+	_, err := waitForWork(ctx, nil, calendarAnswerWait(RealClock{}, self.settings), func(callCtx context.Context) (struct{}, error) {
+		return struct{}{}, self.exchangeWithin(callCtx, ctx, method, path, query, body, ifMatch, into)
+	})
+	return err
+}
+
+// The exchange within callCtx, which ends at the request's time or with ctx, its caller's.
+func (self *CalendarGoogleClient) exchangeWithin(callCtx context.Context, ctx context.Context, method string, path string, query url.Values, body any,
+	ifMatch string, into any) error {
 	target := self.base.JoinPath(path)
 	target.RawQuery = query.Encode()
 	var reader io.Reader
@@ -252,8 +308,6 @@ func (self *CalendarGoogleClient) exchange(ctx context.Context, method string, p
 		}
 		reader = bytes.NewReader(data)
 	}
-	callCtx, cancel := context.WithTimeout(ctx, self.settings.RequestTimeout)
-	defer cancel()
 	request, err := http.NewRequestWithContext(callCtx, method, target.String(), reader)
 	if err != nil {
 		return calendarRefusal(CalendarCodeUnreachable, err)
@@ -413,6 +467,34 @@ func calendarGoogleAnswer(status string) string {
 	return ""
 }
 
+// One line of an event's recurrence as the iCalendar property it is, its name and its parameters' names uppercase.
+func calendarGoogleRecurrenceProp(line string) *ical.Prop {
+	name, value, _ := strings.Cut(line, ":")
+	params := strings.Split(name, ";")
+	prop := &ical.Prop{Name: strings.ToUpper(strings.TrimSpace(params[0])), Params: ical.Params{}, Value: strings.TrimSpace(value)}
+	for _, param := range params[1:] {
+		key, text, _ := strings.Cut(param, "=")
+		prop.Params.Set(strings.ToUpper(key), strings.Trim(text, `"`))
+	}
+	return prop
+}
+
+// The line of event's recurrence that name's dates make, each a date for an all-day event, else in UTC.
+func calendarGoogleRecurrenceLine(name string, event *CalendarEvent, dates []time.Time) string {
+	texts := []string{}
+	for _, at := range dates {
+		if event.AllDay {
+			texts = append(texts, at.Format(calendarGoogleInstanceDateLayout))
+		} else {
+			texts = append(texts, at.UTC().Format(calendarGoogleInstanceLayout))
+		}
+	}
+	if event.AllDay {
+		name += ";VALUE=DATE"
+	}
+	return name + ":" + strings.Join(texts, ",")
+}
+
 // An event of Google's as the tools read one, false where it does not read.
 func (self *CalendarGoogleClient) eventOf(google *calendarGoogleEvent) (*CalendarEvent, bool) {
 	if google == nil || google.Id == "" {
@@ -428,21 +510,29 @@ func (self *CalendarGoogleClient) eventOf(google *calendarGoogleEvent) (*Calenda
 	}
 	event := &CalendarEvent{Uid: calendarGoogleUid(google), Title: google.Summary, Start: start, End: end, Zone: zone,
 		AllDay: allDay, Location: google.Location, Description: google.Description, Status: strings.ToUpper(google.Status),
-		Sequence: google.Sequence, Revision: google.Etag, Ref: google.Id}
+		Sequence: google.Sequence, Revision: google.Etag, Ref: google.Id, Reminders: google.Reminders.minutes(),
+		googleReminders: google.Reminders}
 	if event.Uid == "" {
 		return nil, false
 	}
+	// a time with no zone of its own is the event's, a date its calendar's
+	dates := &calendarIcsTimeReader{calendarZone: start.Location()}
 	for _, line := range google.Recurrence {
-		name, value, _ := strings.Cut(line, ":")
-		switch {
-		case strings.EqualFold(name, "RRULE"):
-			event.Recurrence = value
-		case strings.HasPrefix(strings.ToUpper(name), "EXDATE"):
-			for _, text := range strings.Split(value, ",") {
-				if at, err := time.Parse(calendarGoogleInstanceLayout, text); err == nil {
-					event.ExceptionDates = append(event.ExceptionDates, at)
-				}
-			}
+		prop := calendarGoogleRecurrenceProp(line)
+		var err error
+		var read []time.Time
+		switch prop.Name {
+		case ical.PropRecurrenceRule:
+			event.Recurrence = prop.Value
+		case ical.PropExceptionDates:
+			read, err = dates.readList([]ical.Prop{*prop})
+			event.ExceptionDates = append(event.ExceptionDates, read...)
+		case ical.PropRecurrenceDates:
+			read, err = dates.readList([]ical.Prop{*prop})
+			event.RecurrenceDates = append(event.RecurrenceDates, read...)
+		}
+		if err != nil {
+			return nil, false
 		}
 	}
 	if google.OriginalStartTime != nil {
@@ -454,7 +544,11 @@ func (self *CalendarGoogleClient) eventOf(google *calendarGoogleEvent) (*Calenda
 		if attendee == nil || attendee.Email == "" {
 			continue
 		}
-		read := &CalendarAttendee{Address: attendee.Email, Name: attendee.DisplayName, Answer: calendarGoogleAnswer(attendee.ResponseStatus)}
+		read := &CalendarAttendee{Address: attendee.Email, Name: attendee.DisplayName, Answer: calendarGoogleAnswer(attendee.ResponseStatus),
+			Comment: attendee.Comment, GuestCount: attendee.AdditionalGuests}
+		if attendee.Optional {
+			read.Role = calendarAttendeeOptional
+		}
 		event.Attendees = append(event.Attendees, read)
 		if attendee.Self {
 			event.OwnAnswer = strings.ToLower(read.Answer)
@@ -523,7 +617,15 @@ func (self *CalendarGoogleClient) List(ctx context.Context, args *CalendarListAr
 // counting as gone.
 func (self *CalendarGoogleClient) settleRead(ctx context.Context, event *protocol.CalendarEventAction, zone *time.Location) (*CalendarEvent, error) {
 	if event.GetOperation() != approvalComputeEventOperationAdd {
-		return self.Get(ctx, event.GetUid())
+		read, err := self.Get(ctx, event.GetUid())
+		if err != nil || event.GetOccurrence() == "" {
+			return read, err
+		}
+		occurrence, ok := calendarOccurrenceAt(event.GetOccurrence(), zone)
+		if !ok {
+			return read, nil
+		}
+		return self.occurrence(ctx, read, occurrence)
 	}
 	digits, ok := CalendarEventUidDigits(event.GetUid())
 	if !ok {
@@ -577,22 +679,75 @@ func (self *CalendarGoogleClient) Get(ctx context.Context, uid string) (*Calenda
 	return event, nil
 }
 
-// A time as Google takes it: a date for an all-day event, else the instant with its zone, UTC where it names none.
-func calendarGoogleTimeOf(at time.Time, allDay bool, zone string) *calendarGoogleTime {
+// See calendarOccurrenceClient.
+func (self *CalendarGoogleClient) occurrence(ctx context.Context, series *CalendarEvent, recurrenceId time.Time) (*CalendarEvent, error) {
+	id, err := self.idOf(ctx, &CalendarEvent{Uid: series.Uid, Ref: series.Ref, AllDay: series.AllDay, RecurrenceId: recurrenceId})
+	if err != nil {
+		return nil, err
+	}
+	google := &calendarGoogleEvent{}
+	if err := self.exchange(ctx, http.MethodGet, self.eventsPath(id), nil, nil, "", google); err != nil {
+		return nil, err
+	}
+	at := *series
+	at.Ref, at.Revision = google.Id, google.Etag
+	at.Overrides = calendarSeriesOtherOverrides(series, recurrenceId)
+	if google.Status == calendarGoogleCancelled {
+		at.ExceptionDates = append(slices.Clone(series.ExceptionDates), recurrenceId)
+		return &at, nil
+	}
+	instance, ok := self.eventOf(google)
+	if !ok || instance.Uid != series.Uid {
+		return nil, calendarRefusal(CalendarCodeNotFound, nil)
+	}
+	instance.RecurrenceId = recurrenceId
+	at.Overrides = append(at.Overrides, instance)
+	return &at, nil
+}
+
+// A time as Google takes it: a date for an all-day event, else the instant with its zone, UTC where it names none; the
+// other form null, which a patch of an event that had it clears.
+func calendarGoogleTimeOf(at time.Time, allDay bool, zone string) map[string]any {
 	if allDay {
-		return &calendarGoogleTime{Date: at.Format(calendarGoogleDateLayout)}
+		return map[string]any{"date": at.Format(calendarGoogleDateLayout), "dateTime": nil, "timeZone": nil}
 	}
 	if zone == "" {
 		zone = "UTC"
 	}
-	return &calendarGoogleTime{DateTime: at.Format(time.RFC3339), TimeZone: zone}
+	return map[string]any{"date": nil, "dateTime": at.Format(time.RFC3339), "timeZone": zone}
+}
+
+// The reminders a write of event sets, false for none: those it was read with stand where it names the same minutes, and
+// an addition that names none takes the calendar's. One it was read with keeps its way, any other is a popup.
+func calendarGoogleRemindersOf(event *CalendarEvent) (*calendarGoogleReminders, bool) {
+	minutes := slices.Clone(event.Reminders)
+	slices.Sort(minutes)
+	minutes = slices.Compact(minutes)
+	if slices.Equal(minutes, event.googleReminders.minutes()) {
+		return nil, false
+	}
+	written := &calendarGoogleReminders{Overrides: []*calendarGoogleReminder{}}
+	if event.googleReminders != nil && !event.googleReminders.UseDefault {
+		for _, standing := range event.googleReminders.Overrides {
+			if standing != nil && slices.Contains(minutes, standing.Minutes) {
+				written.Overrides = append(written.Overrides, standing)
+			}
+		}
+	}
+	for _, each := range minutes {
+		if !slices.ContainsFunc(written.Overrides, func(kept *calendarGoogleReminder) bool { return kept.Minutes == each }) {
+			written.Overrides = append(written.Overrides, &calendarGoogleReminder{Method: calendarGooglePopup, Minutes: each})
+		}
+	}
+	return written, true
 }
 
 // The fields a write sets, every one the tools manage, an empty one clearing the provider's.
 func calendarGoogleBody(event *CalendarEvent) map[string]any {
 	attendees := []*calendarGoogleAttendee{}
 	for _, attendee := range event.Attendees {
-		written := &calendarGoogleAttendee{Email: attendee.Address, DisplayName: attendee.Name}
+		written := &calendarGoogleAttendee{Email: attendee.Address, DisplayName: attendee.Name,
+			Optional: strings.EqualFold(attendee.Role, calendarAttendeeOptional), Comment: attendee.Comment, AdditionalGuests: attendee.GuestCount}
 		switch attendee.Answer {
 		case "ACCEPTED":
 			written.ResponseStatus = "accepted"
@@ -605,24 +760,30 @@ func calendarGoogleBody(event *CalendarEvent) map[string]any {
 	}
 	recurrence := []string{}
 	if event.Recurrence != "" {
-		recurrence = append(recurrence, "RRULE:"+event.Recurrence)
-		if 0 < len(event.ExceptionDates) {
-			dates := []string{}
-			for _, at := range event.ExceptionDates {
-				dates = append(dates, at.UTC().Format(calendarGoogleInstanceLayout))
-			}
-			recurrence = append(recurrence, "EXDATE:"+strings.Join(dates, ","))
-		}
+		recurrence = append(recurrence, ical.PropRecurrenceRule+":"+event.Recurrence)
 	}
-	return map[string]any{
+	if 0 < len(event.RecurrenceDates) {
+		recurrence = append(recurrence, calendarGoogleRecurrenceLine(ical.PropRecurrenceDates, event, event.RecurrenceDates))
+	}
+	if 0 < len(recurrence) && 0 < len(event.ExceptionDates) {
+		recurrence = append(recurrence, calendarGoogleRecurrenceLine(ical.PropExceptionDates, event, event.ExceptionDates))
+	}
+	body := map[string]any{
 		"summary":     event.Title,
 		"description": event.Description,
 		"location":    event.Location,
 		"start":       calendarGoogleTimeOf(event.Start, event.AllDay, event.Zone),
 		"end":         calendarGoogleTimeOf(event.End, event.AllDay, event.Zone),
 		"attendees":   attendees,
-		"recurrence":  recurrence,
 	}
+	if event.RecurrenceId.IsZero() {
+		// an instance has no rule of its own, and Google leaves the field out of one
+		body["recurrence"] = recurrence
+	}
+	if reminders, ok := calendarGoogleRemindersOf(event); ok {
+		body["reminders"] = reminders
+	}
+	return body
 }
 
 // The query a write to event sends: sendUpdates all where it has attendees, else none (see the file header).
@@ -649,13 +810,17 @@ func (self *CalendarGoogleClient) idOf(ctx context.Context, event *CalendarEvent
 		}
 	}
 	if !event.RecurrenceId.IsZero() {
-		layout := calendarGoogleInstanceLayout
-		if event.AllDay {
-			layout = "20060102"
+		// the instance of its series, by the series' id, which may hold an underscore of its own, and the occurrence's
+		// original start, a date for an all-day series. An id that ends so already is the instance's, whatever the
+		// write makes of its day.
+		at, day := "_"+event.RecurrenceId.UTC().Format(calendarGoogleInstanceLayout), "_"+event.RecurrenceId.Format(calendarGoogleInstanceDateLayout)
+		switch {
+		case strings.HasSuffix(id, at), strings.HasSuffix(id, day):
+		case event.AllDay:
+			id += day
+		default:
+			id += at
 		}
-		// the instance of its series, by the series' id and the occurrence's original start
-		series, _, _ := strings.Cut(id, "_")
-		id = series + "_" + event.RecurrenceId.UTC().Format(layout)
 	}
 	return id, nil
 }

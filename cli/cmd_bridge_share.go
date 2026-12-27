@@ -21,6 +21,7 @@
 //	ur bridge use <share_id>           asks that this device may use a share this network took
 //	ur bridge end <share_id>           ends a share from either side, at once and also while the other network is
 //	                                   offline, or withdraws an invite, whose code then stops working
+//	                                   (ur bridge close <share_id> does the same)
 //
 // The code reaches the terminal alone; the daemon's logs name opaque ids (I-13). activate needs a terminal before it
 // reads the share, and shows the share there rather than on stdout: what the person confirms reaches the person, and
@@ -313,7 +314,7 @@ func runUrBridgeActivate(ctx context.Context, cli *urCli, network string, shareI
 	if preview.AcceptingNetworkId == nil {
 		return errors.New("the daemon answered an active share with no accepting network")
 	}
-	question := fmt.Sprintf("Activate this share for %s? Network %s then reaches each target above through its alias, until then or until you end it. If the share key is not the one its admin reads to you, answer no.", lifetimeText, preview.AcceptingNetworkId)
+	question := fmt.Sprintf("Activate this share for %s? Network %s then reaches each target above through its alias, until then or until you end it. URnetwork's servers learn that the two networks share, which of your devices take part and until when, never what is shared. If the share key is not the one its admin reads to you, answer no.", lifetimeText, preview.AcceptingNetworkId)
 	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
@@ -428,8 +429,6 @@ func formatUrBridgeShareState(share *sidecar.BridgeShareStanding) string {
 		switch share.Reason {
 		case string(sidecar.BridgeSharePauseOwnPlan):
 			return "paused: this network's plan has no sharing with other networks"
-		case string(sidecar.BridgeSharePauseOwnStorage):
-			return "paused: it needs this network's storage with URnetwork for now"
 		case string(sidecar.BridgeSharePauseOwnStanding):
 			return "paused: this network may not share now"
 		case string(sidecar.BridgeSharePauseOtherNetwork):
@@ -449,6 +448,15 @@ func formatUrBridgeShareState(share *sidecar.BridgeShareStanding) string {
 			return "ended: its time is over"
 		case sidecar.BridgeShareReasonEndedThere:
 			return "ended by the other network"
+		case sidecar.BridgeShareReasonEndedHere:
+			storage := "the device that holds this network's storage"
+			if share.StorageDeviceName != "" {
+				storage = strconv.Quote(share.StorageDeviceName)
+			}
+			if share.NeedsPerson {
+				return "ended: ur bridge end " + share.ShareId.String() + " once more when " + storage + " is online takes it off this list"
+			}
+			return "ended: it leaves this list when " + storage + " is online"
 		case sidecar.BridgeShareReasonMakerLeft:
 			return "ended: who made it left the network"
 		case sidecar.BridgeShareReasonAddressesChanged:
@@ -500,9 +508,6 @@ func runUrBridgeShares(ctx context.Context, cli *urCli, network string, asJson b
 	if reply.List.Cut {
 		cli.printf("There are more shares than this list holds.\n")
 	}
-	if reply.List.Blocked == sidecar.BridgeSharesBlockedOwnStorage {
-		cli.printf("Sharing with another network needs your storage with URnetwork for now.\n")
-	}
 	return nil
 }
 
@@ -512,7 +517,7 @@ func runUrBridgeUse(ctx context.Context, cli *urCli, network string, shareIdText
 	if err != nil {
 		return err
 	}
-	confirmed, err := confirmOnTty(cli, "Let this device reach what the other network shares? The other network can't reach this device.")
+	confirmed, err := confirmOnTty(cli, "Let this device reach what the other network shares? The other network can't reach this device. URnetwork's servers learn that this device uses it and until when, never what is shared.")
 	if err != nil {
 		return err
 	}
@@ -537,7 +542,7 @@ func runUrBridgeEndShare(ctx context.Context, cli *urCli, network string, shareI
 	if err != nil {
 		return err
 	}
-	confirmed, err := confirmOnTty(cli, "End this share for both networks, at once? What was sent stays sent. An invite's code stops working.")
+	confirmed, err := confirmOnTty(cli, "End this share for both networks, at once? What runs through it stops, what was sent stays sent, and neither network can take it up again. An invite's code stops working.")
 	if err != nil {
 		return err
 	}
@@ -548,7 +553,17 @@ func runUrBridgeEndShare(ctx context.Context, cli *urCli, network string, shareI
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodBridgeEndShare, &sidecar.DaemonBridgeNetworkShareParams{Network: network, ShareId: shareId}, true, ended); err != nil {
 		return urBridgeShareRefusal(err, "the share has not ended everywhere: run this again")
 	}
-	cli.printf("ended      share %s\n", shareId)
+	switch {
+	case 0 < ended.AliasCount:
+		cli.printf("ended      share %s, releasing its aliases (%d)\n", shareId, ended.AliasCount)
+	case 0 < ended.GrantCount:
+		cli.printf("ended      share %s, revoking its grants (%d)\n", shareId, ended.GrantCount)
+	default:
+		cli.printf("ended      share %s, which carried nothing yet\n", shareId)
+	}
+	if ended.Waiting {
+		cli.printf("The device that holds this network's storage is offline. The share is over; it leaves the list when that device is online.\n")
+	}
 	return nil
 }
 

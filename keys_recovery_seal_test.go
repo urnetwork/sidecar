@@ -472,6 +472,56 @@ func TestVoidRecordsSealSpan(t *testing.T) {
 	}
 }
 
+// A compromise rebind names the span this device's keychain.wrap was sealed to the code it retires, on every device of
+// the member's, the one that signed it included, which is asked nothing; a routine one names none.
+func TestACompromiseRebindNamesWhatBackupsStillOpen(t *testing.T) {
+	for _, reason := range []bridge.RecoveryRebindReason{
+		bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_COMPROMISE, bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_ROUTINE,
+	} {
+		for _, own := range []bool{false, true} {
+			world := newRevokeTestWorld(t)
+			first, second := testRecoveryKeys(t, 0x10), testRecoveryKeys(t, 0x50)
+			for _, keys := range []*RecoveryKeys{first, second} {
+				if err := world.sidecar.keepRecoveryPublicKey(keys.KeySha256(), keys.XwingPublicKey()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			signerId := world.otherId
+			if own {
+				signerId = world.selfId
+			}
+			sealedAt := world.bind(first, nil)
+			world.apply(nil)
+			body, err := proto.Marshal(&protocol.RecoveryRebind{MemberId: world.memberId.Bytes(), PrevSha256: first.KeySha256(), SigningKeySha256: second.KeySha256(), Reason: reason})
+			if err != nil {
+				t.Fatal(err)
+			}
+			endedAt := world.bind(second, func(entry *SidecarAuthorityEntry) {
+				entry.Effects = []*SidecarAuthorityEffect{{Type: bridge.SignedType_SIGNED_RECOVERY_REBIND, Body: body, Signers: []ConfigSigner{alarmTestSigner(signerId)}}}
+			})
+			compromise := reason == bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_COMPROMISE
+			rebinds := world.events.of(SidecarEventRecoveryRebind)
+			if told := len(rebinds) == 1; len(rebinds) > 1 || told != (compromise || !own) {
+				t.Fatalf("%s, its own %t: %d alarms", reason, own, len(rebinds))
+			}
+			if items := testPendingOfKind(t, world.sidecar, SidecarApprovalRecoveryRebind); (len(items) == 1) == own {
+				t.Errorf("%s, its own %t: %d questions", reason, own, len(items))
+			}
+			if len(rebinds) == 0 {
+				continue
+			}
+			want := [2][]byte{}
+			if compromise {
+				want[0], _ = proto.Marshal(sealedAt.Pin)
+				want[1], _ = proto.Marshal(endedAt.Pin)
+			}
+			if !bytes.Equal(rebinds[0].Evidence[0], want[0]) || !bytes.Equal(rebinds[0].Evidence[1], want[1]) || *rebinds[0].SidecarId != signerId {
+				t.Errorf("%s, its own %t: %+v, want the span %x", reason, own, rebinds[0], want)
+			}
+		}
+	}
+}
+
 // A world whose device may sign its member's binding: an anchored genesis, a config key, and the gate on.
 func newRecoveryBindWorld(t *testing.T) (*revokeTestWorld, *testConfigKeys, []byte) {
 	t.Helper()

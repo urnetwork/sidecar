@@ -11,9 +11,10 @@
 //	          A blob the repository holds anyway, written from an entry still read, is no erased one and keeps its oid
 //	originals the replay goes on in the original oids, so its checks, its tree builder and its sources read every
 //	          original object by the oid its sealed commits name: an original the repository does not hold, a tree,
-//	          commit or tag that was rewritten, is kept in a store of its own, a directory beside the export made at
-//	          the first erased blob and removed when the export ends; an erased blob counts as held, so a commit
-//	          naming it passes the check a commit naming a blob neither held nor carried does not
+//	          commit or tag that was rewritten, is kept in a store of its own, a directory in the export's folder made
+//	          at the first erased blob and removed before the folder is a repository, or with what a stop left of the
+//	          export; an erased blob counts as held, so a commit naming it passes the check a commit naming a blob
+//	          neither held nor carried does not
 //	rewrite   a tree holding an erased blob, or a tree that was rewritten, is written to the repository with each such
 //	          entry's oid replaced and every other byte its own, a raw tree's included; a commit whose tree or a
 //	          parent was rewritten likewise, its tree and parent lines alone replaced, and a tag whose object was or is
@@ -23,7 +24,7 @@
 //	          wrote a stub names the stub's token path and entry hash (`erased <token path hex> <entry hash hex>`);
 //	          a rewritten commit a push carried before its tip gets a note of its own, with the push's provenance
 //	closed    a history blob a committed ERASE destroyed, which names no token path or entry hash for a stub, still
-//	          ends the export with ErrEvsErased, as before QD-1156
+//	          ends the export with ErrEvsErased, as before QD-1156, and so does one that is a diff of an erased blob
 //
 // Export's alone: the local tier's sync engine replays over its own store with none of this, unchanged, since a mount
 // must hold the tip's original oid to push on it (D-EVS-22's tip rule), and a git-mode rekey over an erased blob

@@ -249,6 +249,57 @@ func TestStreamOpenToAListenerRestartedUnderItsIdentity(t *testing.T) {
 	talk(fresh, freshAccepted)
 }
 
+// A listener restarted under its identity holds none of the streams it accepted before, while its answers to the
+// opener's other calls keep the pair's traffic coming, so no silence would ever end them at the opener. Connect's word
+// that it lost its session with this client ends the one opened to end with its session at once. Beside it a stream
+// opened without that, whose peer let the session go and kept the stream, and one with another peer go on.
+func TestStreamEndsWithThePeersLostSession(t *testing.T) {
+	pair := newTestRpcPair(t)
+	listenerId, listenerIdentity := connect.NewId(), newTestRpcIdentity()
+	listener, other := pair.addClient(listenerId, listenerIdentity, nil), pair.add(nil, nil)
+	opener := pair.add(nil, nil)
+	incomings := testStreamAccepting(t, listener, testStreamTarget)
+	ending := &StreamOpenRequest{Target: testStreamTarget, EndsWithSession: true}
+	ended, _ := testStreamOpen(t, opener, listener, incomings, ending)
+	keeper := pair.add(nil, nil)
+	plain, plainAccepted := testStreamOpen(t, opener, keeper, testStreamAccepting(t, keeper, testStreamTarget), nil)
+	kept, keptAccepted := testStreamOpen(t, opener, other, testStreamAccepting(t, other, testStreamTarget), ending)
+
+	reads := make(chan error, 1)
+	go func() {
+		_, err := ended.Read(make([]byte, 8))
+		reads <- err
+	}()
+	listener.subprotocol.Close()
+	listener.cancel()
+	restarted := pair.addClient(listenerId, listenerIdentity, nil)
+	incomings = testStreamAccepting(t, restarted, testStreamTarget)
+	opener.losePeerSession(listenerId)
+	opener.losePeerSession(keeper.clientId)
+	var resetErr *StreamResetError
+	if err := testAwait(t, reads, "the end of the stream the restarted peer lost"); !errors.As(err, &resetErr) ||
+		resetErr.Code != protocol.StreamResetCode_RST_PEER_TIMEOUT || !resetErr.Local {
+		t.Errorf("the stream the restarted peer lost reads %v", err)
+	}
+
+	if _, err := plain.Write([]byte("still")); err != nil {
+		t.Fatalf("a stream that does not end with its session: %v", err)
+	}
+	if got := string(testStreamReadFull(t, plainAccepted, 5)); got != "still" {
+		t.Errorf("the peer that kept its stream read %q", got)
+	}
+	if _, err := kept.Write([]byte("still")); err != nil {
+		t.Fatalf("a stream with another peer: %v", err)
+	}
+	if got := string(testStreamReadFull(t, keptAccepted, 5)); got != "still" {
+		t.Errorf("the other peer read %q", got)
+	}
+	fresh, freshAccepted := testStreamOpen(t, opener, restarted, incomings, ending)
+	for _, stream := range []*SubprotocolStream{plain, plainAccepted, kept, keptAccepted, fresh, freshAccepted} {
+		stream.Close()
+	}
+}
+
 // An expired range reservation cannot publish an open to the listener.
 func TestStreamOpenDeadlineCoversRangeReservation(t *testing.T) {
 	pair := newTestRpcPair(t)
@@ -773,6 +824,33 @@ func TestStreamEdgeOpenWithNoHello(t *testing.T) {
 	testStreamsSettled(t, edge)
 }
 
+// An edge's open to a listener that is gone, with which connect gets no session, ends as its caller's context does and
+// not at DefaultCallTimeout, on a clock that stands still: a dialer goes on to the backup ticket after its accept
+// timeout (D-SOCK-6), as SITE-6's letter does to the computer at home while the laptop is off.
+func TestStreamEdgeOpenToAnAbsentPeerEndsWithItsContext(t *testing.T) {
+	pair := newTestRpcPair(t)
+	a := pair.add(nil, nil)
+	edge := pair.addEdge(nil)
+	session := edge.holdSession(a.clientId)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	errs := make(chan error, 1)
+	go func() {
+		_, err := edge.subprotocol.OpenStream(ctx, Id(a.clientId), &StreamOpenRequest{Target: "examplenet:tls/443/blog", EarlyData: []byte("client hello")})
+		errs <- err
+	}()
+	if timeout := testAwait(t, session.sends, "the open's send"); timeout != edge.settings.DefaultCallTimeout {
+		t.Errorf("the send waits %s for a session, want %s", timeout, edge.settings.DefaultCallTimeout)
+	}
+	cancel()
+	err := testAwait(t, errs, "the end of the open")
+	var subprotocolErr *SubprotocolError
+	if !errors.As(err, &subprotocolErr) || subprotocolErr.Code != protocol.ErrorCode_ERR_CANCELLED {
+		t.Errorf("the open ended with %v", err)
+	}
+	testStreamsSettled(t, edge)
+}
+
 // A sidecar opening to an edge, as §14's stream to smtpedge, runs no Hello, and the edge's answers come as
 // a Service-mode source's.
 func TestStreamSidecarOpensToAnEdge(t *testing.T) {
@@ -849,6 +927,48 @@ func TestStreamEdgeCreditGrowsWithItsStreams(t *testing.T) {
 	for _, stream := range kept {
 		stream.Close()
 	}
+}
+
+// A writer whose peer's credit a sibling takes, between two of the reader's reads, goes on to its last byte: the reader's
+// end keeps giving the window the stream started on, with nothing but the reads to ask for it.
+func TestStreamWriterGoesOnWhileASiblingHoldsTheCredit(t *testing.T) {
+	const window = 32 * 1024
+	_, opener, acceptor := newTestStreamSides(t, func(settings *SidecarProtocolSettings) {
+		settings.StreamMinWindowByteCount = window
+		settings.StreamMaxWindowByteCount = 4 * window
+		settings.StreamPeerCreditByteCount = 8 * window
+	})
+	stream, accepted := testStreamOpen(t, opener, acceptor, testStreamAccepting(t, acceptor, testStreamTarget), nil)
+	data := testStreamBytes(6 * window)
+	written := make(chan error, 1)
+	go func() {
+		_, err := stream.Write(data)
+		written <- err
+	}()
+	// less than half of the first window, so the reader asked for no new one before the sibling came
+	got := testStreamReadFull(t, accepted, window/4)
+	const step = 1024
+	siblingByteCount := int64(0)
+	for accepted.peer.credit.commit(step) {
+		siblingByteCount += step
+	}
+	rests := make(chan []byte, 1)
+	go func() {
+		rest := make([]byte, len(data)-len(got))
+		n, _ := io.ReadFull(accepted, rest)
+		rests <- rest[:n]
+	}()
+	if err := testAwait(t, written, "end of the write beside a sibling that holds the credit"); err != nil {
+		t.Fatal(err)
+	}
+	if got = append(got, testAwait(t, rests, "end of the read")...); !bytes.Equal(got, data) {
+		t.Fatalf("read %d B of %d, or others than were written", len(got), len(data))
+	}
+	accepted.peer.credit.release(siblingByteCount)
+	stream.Close()
+	accepted.Close()
+	testStreamsSettled(t, opener)
+	testStreamsSettled(t, acceptor)
 }
 
 // Close joins with bytes held: a dispatcher whose stream holds bytes no one read closes, its waiting

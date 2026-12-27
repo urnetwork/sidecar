@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,12 +26,13 @@ func TestForwardingMethodsAnswerThePairedAppAlone(t *testing.T) {
 	world := newTestForwardingWorld(t)
 	ctx := context.Background()
 	paired := false
-	methods := daemonForwardingMethods(func(sidecar *Sidecar) bool { return paired })
-	if len(methods) != 2 || methods[0].Name != DaemonMethodForwardingSetup || methods[1].Name != DaemonMethodForwardingWitness ||
-		!methods[0].Network || !methods[1].Network || len(DaemonForwardingMethods()) != 2 {
+	methods := daemonForwardingMethods(func(sidecar *Sidecar) bool { return paired }, nil)
+	if len(methods) != 4 || methods[0].Name != DaemonMethodForwardingSetup || methods[1].Name != DaemonMethodForwardingWitness ||
+		methods[2].Name != DaemonMethodForwardingChanges || methods[3].Name != DaemonMethodForwardingCommunity ||
+		slices.ContainsFunc(methods, func(method *DaemonMethod) bool { return !method.Network }) || len(DaemonForwardingMethods()) != 4 {
 		t.Fatalf("the methods: %+v", methods)
 	}
-	setup, witness := methods[0], methods[1]
+	setup, witness, community := methods[0], methods[1], methods[3]
 	params := func(label string, confirm bool) []byte {
 		keys, err := proto.Marshal(testForwardingKeys(label))
 		if err != nil {
@@ -58,6 +60,10 @@ func TestForwardingMethodsAnswerThePairedAppAlone(t *testing.T) {
 		}
 		if _, err := witness.Handler(ctx, refused); !errors.Is(err, ErrDaemonForwardingCaller) {
 			t.Errorf("a witness from %s: %v", refused.Hello.Mode, err)
+		}
+		refused.Params = nil
+		if _, err := community.Handler(ctx, refused); !errors.Is(err, ErrDaemonForwardingCaller) {
+			t.Errorf("the Community pages for %s: %v", refused.Hello.Mode, err)
 		}
 	}
 	if world.api.postCount() != 0 {

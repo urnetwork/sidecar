@@ -46,13 +46,24 @@ type indexFileVersion struct {
 	version uint64
 	// The ref version its push committed at.
 	commitVersion uint64
+	// The ref version its push was planned on, which its statement signs: below commitVersion-1 where others landed in
+	// between. A listing alone gives it, 0 elsewhere.
+	baseVersion uint64
 	// The plaintext's SHA-256, from the entry version (§11.7's content_sha256).
 	contentSha256 [sha256.Size]byte
+	// The git blob the sealed fields name, zero for none.
+	gitOid EvsGitOid
 	// The plaintext's length, pad included.
 	byteCount int
+	// Its git mode, 0 for a file whose push named none.
+	mode uint32
 	// The push's signer and signed time_ms.
 	signerSidecarId Id
 	signedTimeMs    int64
+	// Whether that push was a CUT. evs's reader takes one only from a signer who administered the repo at the push's own
+	// auth pin (evs_verify_format2.go), whoever does now. One pinned before what this device retains it takes unjudged, as
+	// it does every right at such a pin (EvsVerifier.takeUnjudged). A listing alone gives it.
+	cut bool
 }
 
 // Every index file at one ref version, and the head as of that version.
@@ -102,6 +113,9 @@ type indexPush struct {
 	signedTimeMs int64
 	files        []*indexPushFile
 	removals     []*indexPushRemoval
+	// Commits right after baseVersion or is refused as a conflict: a file-mode ref's names, whose manifest says that they
+	// hold every push before it.
+	exact bool
 }
 
 // A committed push: the ref version it committed at, and each file's new version.

@@ -163,12 +163,56 @@ func TestTlsHttpNoticeAcceptOnlySameOrigin(t *testing.T) {
 			t.Errorf("a post from elsewhere: %d, %v", response.StatusCode, response.Cookies())
 		}
 	}
-	for _, to := range []string{"//evil.example/", "https://evil.example/", "/\\evil.example", "/.well-known/ur/callback"} {
+	for _, to := range []string{"//evil.example/", "https://evil.example/", "/\\evil.example", "/.well-known/ur/callback",
+		"/\t/evil.example/", "/\r\n/evil.example/", "/" + strings.Repeat("a", DefaultTlsFrontSettings().ReturnPathMaxByteCount)} {
 		if response := post(tlsFetchSiteSameOrigin, "", to); response.Header.Get("Location") != "/" {
 			t.Errorf("%q returned to %q", to, response.Header.Get("Location"))
 		}
 	}
 	if response := post("", "https://"+tlsFrontTestServerName, "/ok"); response.StatusCode != http.StatusSeeOther {
 		t.Errorf("its own Origin without metadata: %d", response.StatusCode)
+	}
+}
+
+// A visitor whose first navigation has a long url passes the notice there too: the page's own form, whose field a
+// browser writes with a %XX of three bytes for each / and =, is taken for every return path the page itself writes.
+func TestTlsHttpNoticeAcceptsALongReturnPath(t *testing.T) {
+	fixture := newTlsNoticeFixture(t, "free", nil)
+	client := fixture.httpClient(tlsAlpnHttp11)
+	maxByteCount := DefaultTlsFrontSettings().ReturnPathMaxByteCount
+	longPath := "/page?x="
+	longPath += strings.Repeat("/", maxByteCount-len(longPath))
+	response, body := tlsFrontTestDo(t, client, tlsFrontTestNavigation(t, http.MethodGet, longPath))
+	if !tlsNoticeTestShown(response, body) || !strings.Contains(body, `value="`+longPath+`"`) {
+		t.Fatalf("no notice holding the long path: %d", response.StatusCode)
+	}
+	form := url.Values{tlsNoticeReturnField: {longPath}}.Encode()
+	if len(form) <= maxByteCount {
+		t.Fatalf("the form is %d bytes, no longer than the path's bound", len(form))
+	}
+	accept, err := http.NewRequest(http.MethodPost, "https://"+tlsFrontTestServerName+tlsNoticePath, strings.NewReader(form))
+	if err != nil {
+		t.Fatal(err)
+	}
+	accept.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	accept.Header.Set(tlsHttpHeaderFetchSite, tlsFetchSiteSameOrigin)
+	response, _ = tlsFrontTestDo(t, client, accept)
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != longPath {
+		t.Fatalf("a long path's acceptance: %d to %d bytes", response.StatusCode, len(response.Header.Get("Location")))
+	}
+	if cookies := response.Cookies(); len(cookies) != 1 || cookies[0].Name != tlsNoticeCookieName {
+		t.Errorf("cookies %v", cookies)
+	}
+
+	// a form past what any return path can take is refused, its acceptance not kept
+	tooLong, err := http.NewRequest(http.MethodPost, "https://"+tlsFrontTestServerName+tlsNoticePath,
+		strings.NewReader(tlsNoticeReturnField+"="+strings.Repeat("%2F", maxByteCount+1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tooLong.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	tooLong.Header.Set(tlsHttpHeaderFetchSite, tlsFetchSiteSameOrigin)
+	if response, _ := tlsFrontTestDo(t, client, tooLong); response.StatusCode != http.StatusBadRequest || len(response.Cookies()) != 0 {
+		t.Errorf("a form past the bound: %d, %v", response.StatusCode, response.Cookies())
 	}
 }

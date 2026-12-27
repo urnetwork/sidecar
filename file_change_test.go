@@ -208,17 +208,16 @@ func TestFileCardsAtEachLetter(t *testing.T) {
 	allowed := map[string]bool{"": true, "plans/roof.md": true, "plans/rooms.md": true}
 	repo := &FileFindRepo{Remote: EvsRepoRemote{Url: "ur://acme/shared"}, Allow: func(name string) bool { return allowed[name] }}
 	gone := testFileMailCandidate("notes/roofs-gone.txt", 1)
-	gone.scope = fileScope{where: 3, deviceId: core.Identity().SidecarId}
-	candidates := []*fileCandidate{gone}
-	for _, name := range []string{"plans/roof.md", "plans/rooms.md"} {
-		candidate := testFileMailCandidate("ur://acme/shared/"+name, 1)
-		candidate.relative, candidate.repo = name, repo
-		candidates = append(candidates, candidate)
-	}
 	folder := testFileMailCandidate("roof", 1)
 	folder.file.Kind = "folder"
-	candidates = append(candidates, folder)
-	core.editors().typed = &fileTypedNames{deviceId: core.Identity().SidecarId, read: core.clock.Now(), candidates: candidates}
+	held := []*fileCandidate{}
+	for _, name := range []string{"plans/roof.md", "plans/rooms.md"} {
+		candidate := testFileMailCandidate(name, 1)
+		candidate.repo = repo
+		held = append(held, candidate)
+	}
+	sets := []*fileNameSet{newFileNameSet(fileScope{where: 3, deviceId: core.Identity().SidecarId}, "", gone, folder), newFileNameSet(fileScope{where: 1}, "ur://acme/shared/", held...)}
+	core.editors().typed = &fileTypedNames{deviceId: core.Identity().SidecarId, read: core.clock.Now(), sets: sets}
 	typed := func(words string) []string {
 		t.Helper()
 		found, err := core.FileCards(t.Context(), FileOpenArgs{Query: words, Typing: true})

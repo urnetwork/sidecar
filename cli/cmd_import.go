@@ -5,7 +5,9 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -23,7 +25,7 @@ func init() {
   ur import keep <import> [--network=<net>]
   ur import show <import> [--json] [--network=<net>]
 ` + urImportControlUsage + `
-  ur import <source> [--harness=<h>] [--model=<model>] [--ref=<ref>] [--name=<name>] [--size=<shape>] [--egress=<mode>] [--repo=<repo> | --no-repo] [--on=<item>]... [--off=<item>]... [--env=<pair>]... [--idle=<minutes>] [--budget=<usd>] [--dry-run] [--json] [--network=<net>]
+  ur import <source> [--harness=<h>] [--model=<model>] [--ref=<ref>] [--name=<name>] [--size=<shape>] [--egress=<mode>] [--repo=<repo> | --no-repo] [--on=<item>]... [--off=<item>]... [--env=<pair>]... [--idle=<minutes>] [--setup-minutes=<minutes>] [--budget=<usd>] [--dry-run] [--json] [--network=<net>]
   ur import [--network=<net>]`, run: runUrImport})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, func(target urDaemonTarget) []*sidecar.DaemonMethod {
 		if network, ok := target.(*urDaemonNetwork); ok {
@@ -51,12 +53,14 @@ func urImportRequest(options docopt.Opts) (*sidecar.ProgramPackRequest, error) {
 		values.Egress = "hosts"
 		values.RuntimeHosts = strings.Split(hosts, ",")
 	}
-	if raw := urOptionString(options, "--idle"); raw != "" {
-		minutes, err := strconv.ParseUint(raw, 10, 32)
-		if err != nil || minutes == 0 {
-			return nil, sidecar.ErrProgramImportTree
+	for flag, value := range map[string]*uint32{"--idle": &values.IdleStop, "--setup-minutes": &values.SetupMinutes} {
+		if raw := urOptionString(options, flag); raw != "" {
+			minutes, err := strconv.ParseUint(raw, 10, 32)
+			if err != nil || minutes == 0 {
+				return nil, sidecar.ErrProgramImportTree
+			}
+			*value = uint32(minutes)
 		}
-		values.IdleStop = uint32(minutes)
 	}
 	if raw := urOptionString(options, "--budget"); raw != "" {
 		nano, err := parseUrComputeUsd(raw)
@@ -90,19 +94,20 @@ func urImportText(review *sidecar.ProgramPackReview) string {
 	var text strings.Builder
 	fmt.Fprintf(&text, "%s  %s\n%s  %s\nCommit %s\nTree %x\n", ref.Name, strings.Join(fields.Formats, ", "), fields.Source, fields.Ref, fields.Commit, fields.TreeSha256)
 	if review.Offer != nil {
-		fmt.Fprintf(&text, "%s  %s  %s per running hour\n", review.Offer.Provider, review.Offer.Label, urProgramBudgetUsd(review.Offer.PricePerHour))
+		fmt.Fprintf(&text, "%s  %s  %s per running hour\n", review.Offer.Provider, review.Offer.Label, sidecar.EnclavePriceText(review.Offer.PricePerHour))
 		price := review.Offer.ModelPrice
 		if price.Model != "" && price.Model == fields.Model && price.InputNanoUsdPerMillion > 0 && price.OutputNanoUsdPerMillion > 0 && price.CachedInputNanoUsdPerMillion >= 0 {
-			fmt.Fprintf(&text, "Per million tokens %s input, %s cached input, %s output\n", urProgramBudgetUsd(uint64(price.InputNanoUsdPerMillion)), urProgramBudgetUsd(uint64(price.CachedInputNanoUsdPerMillion)), urProgramBudgetUsd(uint64(price.OutputNanoUsdPerMillion)))
+			fmt.Fprintf(&text, "Per million tokens %s\n", price.Text())
 		}
 	}
-	fmt.Fprintf(&text, "%s on %s  %s\nIdle stop %d minutes, %s a month, nothing while stopped\n", fields.Harness, fields.Model, fields.Size, fields.IdleStop, urProgramBudgetUsd(fields.BudgetMonth))
+	fmt.Fprintf(&text, "%s on %s  %s\nIdle stop %d minutes, %s a month, nothing while stopped\nSetup at most %d minutes\n", fields.Harness, fields.Model, fields.Size, fields.IdleStop, urProgramBudgetUsd(fields.BudgetMonth), ref.SetupMinutes())
 	for _, item := range review.Items {
 		state := "off"
 		if item.Enabled {
 			state = "on"
 		}
-		fmt.Fprintf(&text, "%s  %s  %s  %s  %s\n", state, item.Kind, item.Name, item.Path, item.Reason)
+		words := slices.DeleteFunc([]string{state, item.Kind, item.Name, item.Path, item.Reason}, func(word string) bool { return word == "" })
+		fmt.Fprintln(&text, strings.Join(words, "  "))
 	}
 	for _, host := range fields.SetupHosts {
 		fmt.Fprintf(&text, "Setup host %s  %s\n", host, review.Hosts[host])
@@ -122,6 +127,18 @@ func urImportText(review *sidecar.ProgramPackReview) string {
 		safe.WriteString(sidecar.HarnessSanitizeLine(strings.TrimSuffix(line, "\n")) + "\n")
 	}
 	return safe.String()
+}
+
+// An installed import's items as its approval has them: each by its path, on or off.
+func urImportChoices(ref *sidecar.ProgramImportReference) []sidecar.ProgramImportItem {
+	var items []sidecar.ProgramImportItem
+	for _, path := range ref.Fields.On {
+		items = append(items, sidecar.ProgramImportItem{Path: path, Enabled: true})
+	}
+	for _, path := range ref.Fields.Off {
+		items = append(items, sidecar.ProgramImportItem{Path: path})
+	}
+	return items
 }
 
 // Shows installed states or requests a read-only preview, then takes the person's answer from the tty.
@@ -147,19 +164,39 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 				return sidecar.ErrProgramImportTree
 			}
 			ref := row.Reference
-			if ref.Fields.Featured != nil {
+			if ref.Fields.Featured != nil && !ref.Removed {
 				var notice *sidecar.ProgramImportNotice
 				lookup := &sidecar.ProgramPackChange{Network: request.Network, Input: ref.Name}
 				if err := cli.callDaemon(ctx, sidecar.DaemonMethodPackWarning, lookup, false, &notice); err != nil {
 					return err
 				}
 				if notice != nil {
-					cli.printf("%s\n", sidecar.HarnessSanitizeLine("Warning for "+ref.Name+"  "+notice.Withdrawal.Reason+"  "+notice.Withdrawal.Advice))
+					text := notice.Withdrawal.Line() + "  " + notice.Withdrawal.Advice
+					if notice.Update != "" {
+						text += "  A later release features " + notice.Update + ", which ur import update " + ref.Name + " shows."
+					}
+					if notice.Waits != "" {
+						text += "  The warning waits for " + notice.Waits + "."
+					}
+					cli.printf("%s\n", sidecar.HarnessSanitizeLine(text))
 				}
 			}
+			if ref.Removed {
+				cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  removed  %s  %s  %s", ref.Name, ref.Fields.Harness, ref.Fields.Model, ref.Fields.Commit)))
+				cli.printf("%s", urImportBranchText(row))
+				continue
+			}
 			cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  %s  %s  %s  %s  %s this month", ref.Name, row.Phase, ref.Fields.Harness, ref.Fields.Model, ref.Fields.Commit, urProgramBudgetUsd(row.MonthSpentNanoUsd))))
+			if row.Live != nil && row.Live.Log != "" {
+				cli.printf("%s\n", sidecar.HarnessSanitizeLine(row.Live.SetupStep+": "+row.Live.Log))
+			}
 			if request.Input != "" {
-				cli.printf("%s%s", urImportText(&sidecar.ProgramPackReview{Reference: ref}), urImportLiveText(row))
+				cli.printf("%s%s", urImportText(&sidecar.ProgramPackReview{Reference: ref, Items: urImportChoices(ref)}), urImportLiveText(row))
+				// how its setup went, or how far one that runs or failed came (§43.9)
+				for _, line := range row.SetupLog {
+					cli.printf("%s\n", sidecar.HarnessSanitizeLine(line.Phase+": "+line.Text))
+				}
+				cli.printf("%s", urImportBranchText(row))
 			}
 		}
 		return nil
@@ -188,9 +225,44 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	return confirmUrImport(ctx, cli, request.Network, review, asJson)
 }
 
+// What the import pushed, a line each: its pull request, or that one waits for a yes to its card, and how the person gets
+// the branch.
+func urImportBranchText(row *sidecar.ProgramImportProgress) string {
+	waits := map[string]bool{}
+	if row.Live != nil {
+		for _, action := range row.Live.Actions {
+			if action.Pull != nil {
+				waits[action.Pull.Branch] = true
+			}
+		}
+	}
+	var text strings.Builder
+	for _, branch := range row.Branches {
+		line := branch.Branch + "  " + branch.State
+		if branch.PullRequest != "" {
+			line += "  pull request " + branch.PullRequest
+		} else if waits[branch.Branch] {
+			line += "  a pull request waits for your approval"
+		}
+		if branch.Fetch != "" {
+			line += "  " + branch.Fetch
+		}
+		text.WriteString(sidecar.HarnessSanitizeLine(line) + "\n")
+	}
+	if row.BranchesUnread {
+		text.WriteString("Your records can't be reached now, so its branches may not all be here.\n")
+	}
+	return text.String()
+}
+
 // Both a public link and a received reference use the same private
 // disclosures, displayed offer, terminal question and pinned Get.
 func confirmUrImport(ctx context.Context, cli *urCli, network string, review *sidecar.ProgramPackReview, asJson bool) error {
+	if review.Offer == nil {
+		// no provider, so nothing to ask: the review says why, and Get is closed
+		cli.printf("%s", urImportText(review))
+		return sidecar.ErrProgramImportUnavailable
+	}
 	if err := urImportNotices(ctx, cli, network, review.Offer); err != nil {
 		return err
 	}
@@ -209,7 +281,8 @@ func confirmUrImport(ctx context.Context, cli *urCli, network string, review *si
 	}
 	state := &sidecar.ProgramImportProgress{}
 	exact := &sidecar.ProgramPackRequest{Network: network, Reference: review.Reference, Offer: review.Offer}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodPackGet, exact, true, state); err != nil {
+	cli.importWaits(review.Reference.Name)
+	if err := cli.awaitDaemon(ctx, sidecar.DaemonMethodPackGet, exact, true, state); err != nil {
 		return err
 	}
 	if asJson {
@@ -217,6 +290,18 @@ func confirmUrImport(ctx context.Context, cli *urCli, network string, review *si
 	}
 	cli.printf("%s\n", sidecar.HarnessSanitizeLine(state.Phase))
 	return nil
+}
+
+// What follows the yes: the approval, which another device gives where this one can't, then the setup. On stderr, so
+// --json stays whole.
+func (self *urCli) importWaits(names ...string) {
+	fmt.Fprintf(self.stderr, "%s: waiting for your approval where a device asks for it, then setting up. Ctrl-C leaves it running.\n", sidecar.HarnessSanitizeLine(strings.Join(names, ", ")))
+}
+
+// Whether the person said no to the import, so nothing of it is left to look for.
+func urImportDeclined(err error) bool {
+	var rpcErr *sidecar.DaemonRpcError
+	return errors.As(err, &rpcErr) && rpcErr.Code == sidecar.DaemonRpcFailed && rpcErr.Message == sidecar.ErrProgramImportDeclined.Error()
 }
 
 // Only a verified current policy can supply either first-use notice. The

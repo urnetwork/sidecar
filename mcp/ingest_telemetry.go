@@ -2,7 +2,7 @@
 
 // The daemon's telemetry listener (§16.18's harness OpenTelemetry; I-17; QD-822): IngestTelemetry's handler
 // (ingest_model.go) on 127.0.0.1 at the port of the telemetry pair `ur install` sealed (harness_telemetry.go),
-// taking that pair's token, while Ingest.ModelCalls is on (M6's capture, off by default).
+// taking that pair's token, while Ingest.ModelCalls is on, the default.
 //
 //	start      at the daemon's start, from the pair as it stands. With no pair, one that does not read, capture off,
 //	           or a port the loopback interface will not give, it serves nothing and Status says why, the closed

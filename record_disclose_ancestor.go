@@ -2,7 +2,8 @@
 
 // Whether a control-mode caller runs under a harness, for the acts RECORD.md gives to a person alone: a disclosure,
 // an opening and an export that needs a confirmation (sections 9 and 11's who rows). A caller is under a harness
-// when a run file's harness process is among its ancestors, as Sidecar.TaintAncestorRuns reads it, and when a harness's
+// when a run file's harness process is among its ancestors, as Sidecar.TaintAncestorRuns reads it: a run's of any
+// network the daemon hosts, since a harness may run under another one than the call names. So it is too when a harness's
 // program or a harness's mark is (agent_mark.go), also of a harness that ur's hooks do not reach. A caller whose ancestry
 // cannot be read up to its top (toldProcessAncestors), or whose process has ended, is taken as under one: the closed
 // reading, since a refusal costs a person one more try from a terminal and a pass would let a prompt-injected agent's
@@ -56,20 +57,45 @@ func (self *DaemonCall) MayOpenKeychain(ctx context.Context) bool {
 }
 
 // Whether pid has a harness process of a run among its ancestors, itself included, of this network or of another that the
-// daemon hosts (record_run_beside.go). True too when its ancestry or the run files cannot be read.
+// daemon hosts (record_run_beside.go). True too when its ancestry or the run files cannot be read, but for those of another
+// network whose keychain does not open, which must not hold the person from every network that stands: there the names and
+// the marks above the caller decide.
 func (self *Sidecar) HarnessAncestor(ctx context.Context, pid int) bool {
 	if under, err := self.readHarnessAncestor(ctx, pid); under || err != nil {
 		return true
 	}
 	for _, other := range self.besideSidecars() {
-		if other.HarnessAncestorOrNamed(ctx, pid) {
+		if other.harnessAncestorBeside(ctx, pid) {
 			return true
 		}
 	}
 	return false
 }
 
-// HarnessAncestor of this network's own runs, with why nobody can say: this network's keys are lost, say, and its runs with them.
+// HarnessAncestor for a network beside the one a call names.
+func (self *Sidecar) harnessAncestorBeside(ctx context.Context, pid int) bool {
+	under, err := self.readHarnessAncestor(ctx, pid)
+	if self.lostKeys(err) || self.RunsUnreadable(err) {
+		return agentAboveOn(ctx, self.settings.Ingest.processTable(), self.settings.Ingest, pid)
+	}
+	return under || err != nil
+}
+
+// Whether err, from this network's run files, says that they cannot be told either way: its keychain is locked, lost or
+// does not open, or it has none yet. A run file that does not open in an open keychain is none of these.
+func (self *Sidecar) RunsUnreadable(err error) bool {
+	return errors.Is(err, ErrSidecarStoreLocked) || errors.Is(err, ErrSidecarKeystoreLost) ||
+		errors.Is(err, ErrSidecarStoreFailed) && self.Status().State == SidecarStateLocked
+}
+
+// readHarnessAncestor for a caller with another way to tell.
+func (self *Sidecar) HarnessAncestorKnown(ctx context.Context, pid int) (bool, error) {
+	return self.readHarnessAncestor(ctx, pid)
+}
+
+// HarnessAncestor of this network's own runs, with why nobody can say: this network's keys are lost, say, and its runs
+// with them. ErrSidecarStoreLocked while the keychain is locked and before enrollment, when the run files say nothing
+// either way.
 func (self *Sidecar) readHarnessAncestor(ctx context.Context, pid int) (bool, error) {
 	runs, err := self.Runs()
 	if err != nil {

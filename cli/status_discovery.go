@@ -8,7 +8,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"slices"
 
 	"github.com/urnetwork/sidecar"
@@ -81,7 +80,7 @@ func printUrStatusDiscovery(ctx context.Context, cli *urCli) {
 		return
 	}
 	for _, notice := range reply.Notices {
-		fmt.Fprintf(cli.stdout, "notice:     network %s: %s (ur bridge devices lists what it publishes, and marks this seen)\n",
+		cli.printf("notice:     network %s: %s (ur bridge devices lists what it publishes, and marks this seen)\n",
 			notice.NetworkId, notice.Notice)
 	}
 }

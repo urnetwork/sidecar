@@ -102,7 +102,7 @@ func (self *GkmGroupClient) OpenConfigByRecovery(ctx context.Context, args *GkmR
 		return err
 	}
 	manager := self.manager(args.ConfigRepoId)
-	if err := recordLockContext(ctx, &manager.flowLock); err != nil {
+	if err := manager.flowLock.LockWithin(ctx); err != nil {
 		return err
 	}
 	defer manager.flowLock.Unlock()

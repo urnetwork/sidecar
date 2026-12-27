@@ -165,13 +165,24 @@ func testBudgetRaiseAction(t testing.TB, agentId []byte, period uint32, amount u
 // signer's decision for action, approving or not, expiring at notAfter, requested by the laptop, as stored.
 func (self *testBudgetRaiseWorld) decision(t testing.TB, action *sidecar.StoredCanonicalAction, approvalId sidecar.Id, verdict protocol.ApprovalVerdict, notAfter time.Time, signer testBudgetRaiseDevice) []byte {
 	t.Helper()
+	return self.decisionOn(t, action, approvalId, verdict, notAfter, signer, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE)
+}
+
+// decision on channel.
+func (self *testBudgetRaiseWorld) decisionOn(t testing.TB, action *sidecar.StoredCanonicalAction, approvalId sidecar.Id, verdict protocol.ApprovalVerdict, notAfter time.Time,
+	signer testBudgetRaiseDevice, channel protocol.ApprovalChannel) []byte {
+	t.Helper()
 	payload := action.PayloadSha256()
 	request := sha256.Sum256(append([]byte("budget raise test request "), approvalId[:]...))
 	body := &protocol.ApprovalDecision{
 		ApprovalId: approvalId.Bytes(), RequestSha256: request[:], PayloadSha256: payload[:], Decision: uint32(verdict), Uses: 1,
 		NotAfterMillis: notAfter.UnixMilli(), ApproverMemberId: signer.memberId.Bytes(),
-		Channel:            uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE),
+		Channel:            uint32(channel),
 		RequesterSidecarId: self.laptop.sidecarId.Bytes(), AuthPin: self.state.pin, Version: 1,
+	}
+	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS {
+		// a hook event's leaf, which no gate reads
+		body.EvidenceSha256 = request[:]
 	}
 	bodyBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(body)
 	if err != nil {
@@ -269,10 +280,11 @@ func (self *testBudgetRaiseConfig) Member(memberId sidecar.Id) *bridge.MemberRow
 	return nil
 }
 
-// A raise lifts an agent's budgets, or the requesting device's own by its sidecar's id; another sidecar's or a member's
-// is refused approval_refused, subject; one naming no agent, a gateway grant's, raises nothing at the broker.
+// A raise lifts an agent's budgets, or the requesting device's own by its sidecar's id; another sidecar's, a member's or
+// the network's is refused approval_refused, subject; one naming no agent, a gateway grant's filed before QD-1436, raises
+// nothing at the broker.
 func TestBudgetRaiseSubjectIsTheAgentOrTheRequestingDevice(t *testing.T) {
-	caller := &ComputeCaller{SidecarId: sidecar.NewId(), MemberId: sidecar.NewId()}
+	caller := &ComputeCaller{NetworkId: sidecar.NewId(), SidecarId: sidecar.NewId(), MemberId: sidecar.NewId()}
 	other, member, agent := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	config := &testBudgetRaiseConfig{sidecarIds: []sidecar.Id{caller.SidecarId, other}, memberIds: []sidecar.Id{caller.MemberId, member}}
 	for _, c := range []struct {
@@ -283,10 +295,11 @@ func TestBudgetRaiseSubjectIsTheAgentOrTheRequestingDevice(t *testing.T) {
 	}{
 		{label: "an agent", agentId: agent.Bytes(), subject: &agent},
 		{label: "the device itself", agentId: caller.SidecarId.Bytes(), subject: &caller.SidecarId},
-		{label: "a gateway grant's", agentId: nil, subject: nil},
+		{label: "a gateway grant's with no agent", agentId: nil, subject: nil},
 		{label: "another sidecar", agentId: other.Bytes(), refused: true},
 		{label: "a member", agentId: member.Bytes(), refused: true},
 		{label: "the caller's own member", agentId: caller.MemberId.Bytes(), refused: true},
+		{label: "the whole network", agentId: caller.NetworkId.Bytes(), refused: true},
 	} {
 		subject, refusal := computeBudgetRaiseSubject(caller, config, &protocol.BudgetFields{AgentId: c.agentId})
 		switch {
@@ -356,11 +369,12 @@ func TestBudgetRaiseRefusedWithoutAValidDecision(t *testing.T) {
 	}
 }
 
-// The stored row's answer: its approval, use, subject, period, amount and expiry, and device_only for a run's raise
-// and a gateway grant's.
+// The stored row's answer: its approval, use, subject, period, amount, expiry and the time it was taken, and device_only
+// for a run's raise and a gateway grant's.
 func TestBudgetRaiseAnswerIsTheStoredRow(t *testing.T) {
 	subject := sidecar.NewId()
 	expire := time.Date(2026, time.November, 27, 0, 0, 0, 0, time.UTC)
+	created := expire.Add(-2 * time.Second)
 	for _, c := range []struct {
 		raise      *model.ComputeBudgetRaise
 		deviceOnly bool
@@ -369,8 +383,9 @@ func TestBudgetRaiseAnswerIsTheStoredRow(t *testing.T) {
 		{raise: &model.ComputeBudgetRaise{ApprovalId: sidecar.NewId(), SubjectId: subject, Period: model.ComputeBudgetPeriodRun, AmountNanoUsd: 10, ExpireTime: expire}, deviceOnly: true},
 		{raise: &model.ComputeBudgetRaise{ApprovalId: sidecar.NewId(), Period: model.ComputeBudgetPeriodMonth, AmountNanoUsd: 10, ExpireTime: expire}, deviceOnly: true},
 	} {
+		c.raise.CreateTime = created
 		answer := computeBudgetRaiseAnswerOf(c.raise)
-		if answer.GetDeviceOnly() != c.deviceOnly || answer.GetAmount() != 10 || answer.GetExpireMs() != expire.UnixMilli() ||
+		if answer.GetDeviceOnly() != c.deviceOnly || answer.GetAmount() != 10 || answer.GetExpireMs() != expire.UnixMilli() || answer.GetCreateMs() != created.UnixMilli() ||
 			answer.GetPeriod() != uint32(c.raise.Period) || sidecar.Id(answer.GetApprovalId()) != c.raise.ApprovalId {
 			t.Errorf("%+v answers %+v", c.raise, answer)
 		}

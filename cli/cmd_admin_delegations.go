@@ -34,14 +34,14 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urAdminDelegationMethods)
 }
 
-// What the delegations methods act on.
+// What the delegations methods act on, of the network a call names (namedSidecar).
 type urAdminDelegationsTarget interface {
-	delegationStates() ([]*sidecar.DelegationState, error)
-	revokeDelegation(ctx context.Context, delegationId []byte, leaked bool, sinceN uint64, since time.Time) error
+	delegationStates(network string) ([]*sidecar.DelegationState, error)
+	revokeDelegation(ctx context.Context, network string, delegationId []byte, leaked bool, sinceN uint64, since time.Time) error
 }
 
-func (self *urDaemonNetwork) delegationStates() ([]*sidecar.DelegationState, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) delegationStates(network string) ([]*sidecar.DelegationState, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -50,8 +50,8 @@ func (self *urDaemonNetwork) delegationStates() ([]*sidecar.DelegationState, err
 
 // A confirmed control call, the person having answered on /dev/tty. The log covers a leaked key's revocation from a
 // position, which runs the daemon's presence prompt (presenceCheck).
-func (self *urDaemonNetwork) revokeDelegation(ctx context.Context, delegationId []byte, leaked bool, sinceN uint64, since time.Time) error {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) revokeDelegation(ctx context.Context, network string, delegationId []byte, leaked bool, sinceN uint64, since time.Time) error {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return err
 	}
@@ -81,6 +81,9 @@ type urDelegationsReply struct {
 
 // admin.delegations.revoke's params.
 type urDelegationRevokeParams struct {
+	// The daemon's network, where it hosts several, or another one than the app's: an app names its own. Empty for the
+	// only one hosted.
+	Network      string `json:"network,omitempty"`
 	DelegationId string `json:"delegation_id"`
 	Leaked       bool   `json:"leaked,omitempty"`
 	SinceN       uint64 `json:"since_n,omitempty"`
@@ -97,7 +100,11 @@ func urAdminDelegationMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		{
 			Name: urMethodAdminDelegations,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				states, err := delegations.delegationStates()
+				params := &urNetworkParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				states, err := delegations.delegationStates(params.Network)
 				if err != nil {
 					return nil, err
 				}
@@ -144,7 +151,7 @@ func urAdminDelegationMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if params.SinceMs != 0 {
 					since = time.UnixMilli(params.SinceMs)
 				}
-				return nil, delegations.revokeDelegation(ctx, delegationId, params.Leaked, params.SinceN, since)
+				return nil, delegations.revokeDelegation(ctx, params.Network, delegationId, params.Leaked, params.SinceN, since)
 			},
 		},
 	}
@@ -178,8 +185,9 @@ func urDelegationLine(item *urDelegationItem) string {
 
 // ur admin delegations: the list, or a revoke confirmed on the terminal.
 func runUrAdminDelegations(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	network := urOptionString(options, "--network")
 	reply := &urDelegationsReply{}
-	if err := cli.callDaemon(ctx, urMethodAdminDelegations, nil, false, reply); err != nil {
+	if err := cli.callDaemon(ctx, urMethodAdminDelegations, &urNetworkParams{Network: network}, false, reply); err != nil {
 		return err
 	}
 	if !urOptionBool(options, "revoke") {
@@ -192,7 +200,7 @@ func runUrAdminDelegations(ctx context.Context, cli *urCli, options docopt.Opts)
 		return nil
 	}
 	delegationId, _ := options.String("<delegation_id>")
-	params := &urDelegationRevokeParams{DelegationId: strings.ToLower(delegationId), Leaked: urOptionBool(options, "--leaked")}
+	params := &urDelegationRevokeParams{Network: network, DelegationId: strings.ToLower(delegationId), Leaked: urOptionBool(options, "--leaked")}
 	since, _ := options.String("--since")
 	var item *urDelegationItem
 	for _, candidate := range reply.Items {

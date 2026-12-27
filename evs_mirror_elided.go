@@ -5,7 +5,8 @@
 //
 //	held     the record is kept as evs sent it, once an executed DROP later on the ref is proved to list the version,
 //	         its lists exactly the history held. It counts as dropped content the mirror lacks, so the ref is never
-//	         reported mirrored (evs_mirror_coverage.go), and a re-seed stops there
+//	         reported mirrored (evs_mirror_coverage.go). A re-seed sends it as zeros again, with the DROP
+//	         (evs_reseed_dropped.go)
 //	missing  a zeroed entry no such DROP lists is evs's loss or its lie: the head is read again once, as the drop may
 //	         stand past it, and then the record is named missing and not kept, the ref stays below its version, and the
 //	         next sync asks again. A record held whole from before is never replaced by a zeroed one
@@ -39,7 +40,7 @@ type evsMirrorElided struct {
 func evsMirrorElidedOf(refId Id, statement *EvsVerifiedStatement, checked *EvsCheckedPayload) []*evsMirrorElided {
 	elided := []*evsMirrorElided{}
 	for _, change := range checked.Changes {
-		if change.Elided() {
+		if change.Elided {
 			elided = append(elided, &evsMirrorElided{refId: refId, statement: statement, change: change})
 		}
 	}
@@ -48,7 +49,7 @@ func evsMirrorElidedOf(refId Id, statement *EvsVerifiedStatement, checked *EvsCh
 
 // Whether the DROP committed on the same ref at dropVersion lists it.
 func (self *evsMirrorElided) listedBy(lists *EvsDropLists, dropVersion uint64) bool {
-	return lists.listsElided(self.statement.Statement.Push, self.statement.Version, self.change, dropVersion)
+	return lists.listsElided(self.statement.Statement, self.statement.Version, self.change, dropVersion)
 }
 
 // Its push's record as the mirror names one, part 0's, which stands for all of a push in parts. Empty for a push id
@@ -74,22 +75,14 @@ func (self *evsMirrorRun) noteElided(refId Id, statement *EvsVerifiedStatement, 
 	self.elided[refId] = append(self.elided[refId], elided...)
 }
 
-// Names each new object of the kind the push introduced that no version it holds names as its withheld versions'.
-func nameElided(names map[string]*evsMirrorNamed, statement *EvsVerifiedStatement, checked *EvsCheckedPayload, kind protocol.EvsNewObjectKind) {
-	push := statement.Statement.Push
-	paths := []*evsMirrorNamedPath{}
-	for _, change := range checked.Changes {
-		if change.Elided() {
-			paths = append(paths, &evsMirrorNamedPath{
-				epoch: max(1, push.GetPathEpoch()), tokenPath: change.TokenPath, version: change.elidedVersion(push),
-			})
-		}
-	}
+// Names each slot the push introduced that no version it holds names as its withheld versions'.
+func nameElidedSlots(names map[string]*evsMirrorNamed, statement *EvsVerifiedStatement, checked *EvsCheckedPayload) {
+	paths := evsElidedPaths(statement.Statement, checked.Changes)
 	if len(paths) == 0 {
 		return
 	}
 	for _, object := range checked.NewObjects {
-		if object.Kind == kind && names[string(object.Id)] == nil {
+		if object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT && names[string(object.Id)] == nil {
 			names[string(object.Id)] = &evsMirrorNamed{paths: paths}
 		}
 	}
@@ -184,7 +177,7 @@ func (self *evsMirrorRun) missElided(item *evsMirrorElided) error {
 		if err != nil {
 			return err
 		}
-		if slices.ContainsFunc(checkedPart.Changes, (*EvsCheckedChange).Elided) {
+		if slices.ContainsFunc(checkedPart.Changes, func(change *EvsCheckedChange) bool { return change.Elided }) {
 			if err := self.mirror.store.Remove(key); err != nil {
 				return err
 			}

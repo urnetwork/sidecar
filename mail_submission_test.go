@@ -17,6 +17,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,9 +36,11 @@ type testMailSubmissionWorld struct {
 	send      *mailClientTestWorld
 	parts     *mailSendTestParts
 	mailboxId Id
-	secret    string
-	server    *MailSubmissionServer
-	fed       *testMailImapListener
+	// the network's credential and its secret's text
+	credential *MailLocalCredential
+	secret     string
+	server     *MailSubmissionServer
+	fed        *testMailImapListener
 }
 
 func newTestMailSubmissionWorld(t *testing.T, settings *MailSubmissionSettings) *testMailSubmissionWorld {
@@ -55,13 +58,14 @@ func newTestMailSubmissionWorld(t *testing.T, settings *MailSubmissionSettings) 
 		t.Fatal(err)
 	}
 	world := &testMailSubmissionWorld{
-		t:         t,
-		clock:     newTestMailCredentialClock(time.UnixMilli(testMailIngestPushMillis)),
-		send:      send,
-		parts:     parts,
-		mailboxId: mailboxId,
-		secret:    secret.Text,
-		fed:       newTestMailImapListener(),
+		t:          t,
+		clock:      newTestMailCredentialClock(time.UnixMilli(testMailIngestPushMillis)),
+		send:       send,
+		parts:      parts,
+		mailboxId:  mailboxId,
+		credential: credential,
+		secret:     secret.Text,
+		fed:        newTestMailImapListener(),
 	}
 	account := &MailSubmissionAccount{NetworkId: testNetworkId, Credential: credential, Submitter: send.client}
 	world.server, err = NewMailSubmissionServer(context.Background(), &MailSubmissionServerArgs{
@@ -215,6 +219,63 @@ func TestMailSubmissionAuthenticatesItsCallerAtABoundedRate(t *testing.T) {
 	world.signedIn()
 }
 
+// A credential made anew ends the sending of every session the one before opened: at MAIL, at RCPT, at DATA, and where it
+// was replaced while the message came in. Nothing is kept, deposited or queued, and the new one sends.
+func TestMailSubmissionReplacedCredentialSendsNothing(t *testing.T) {
+	world := newTestMailSubmissionWorld(t, nil)
+	message := testMailSubmissionMessage(testMailSendFrom, "Late")
+	atMail, atRcpt, atData, inData := world.signedIn(), world.signedIn(), world.signedIn(), world.signedIn()
+	for _, client := range []*smtp.Client{atRcpt, atData, inData} {
+		if err := client.Mail(testMailSendFrom, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, client := range []*smtp.Client{atData, inData} {
+		if err := client.Rcpt(testMailIngestRecipient, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writer, err := inData.Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write([]byte(message)); err != nil {
+		t.Fatal(err)
+	}
+
+	replacement, err := NewMailLocalCredentialSecret(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := world.credential.Install(replacement.Verifier); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); testMailSubmitCode(err) != 530 {
+		t.Errorf("a message that was coming in: %v", err)
+	}
+	if err := atMail.Mail(testMailSendFrom, nil); testMailSubmitCode(err) != 530 {
+		t.Errorf("MAIL: %v", err)
+	}
+	if err := atRcpt.Rcpt(testMailIngestRecipient, nil); testMailSubmitCode(err) != 530 {
+		t.Errorf("RCPT: %v", err)
+	}
+	writer, err = atData.Data()
+	if err == nil {
+		_, writeErr := writer.Write([]byte(message))
+		err = errors.Join(writeErr, writer.Close())
+	}
+	if testMailSubmitCode(err) != 530 {
+		t.Errorf("DATA: %v", err)
+	}
+	if len(world.parts.snapshot()) != 0 || len(testMailSendOutbox(t, world.send)) != 0 {
+		t.Fatal("a replaced credential sent")
+	}
+	world.secret = replacement.Text
+	if err := testMailSubmit(world.signedIn(), []string{testMailIngestRecipient}, message); err != nil {
+		t.Fatalf("the new credential: %v", err)
+	}
+}
+
 // A From this account may not send as is refused 553 at DATA, and nothing is kept, deposited or queued.
 func TestMailSubmissionRefusesAFromOutsideItsSendGrant(t *testing.T) {
 	world := newTestMailSubmissionWorld(t, nil)
@@ -289,6 +350,182 @@ func TestMailSubmissionHoldsAnUnapprovedRecipientUntilApproved(t *testing.T) {
 	}
 }
 
+// A gate that answers every action with err and runs none.
+type testMailSubmissionAnswerGate struct {
+	err error
+}
+
+// Answers the test's error, nil for an action that may go ahead.
+func (self *testMailSubmissionAnswerGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+	return self.err
+}
+
+// Takes no lookup.
+func (self *testMailSubmissionAnswerGate) RegisterEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup) func() {
+	return func() {}
+}
+
+// Only the gate's own refusal is a 5yz, at which a mail client drops the message for good. A read that failed, a time
+// that ran out and a grace that holds the outbox answer 451, so the client keeps the message and sends it again; a
+// grace beside a member the message did reach is refused, since each try would bring that member another copy.
+func TestMailSubmissionRefusesForGoodOnlyWhatIsRefused(t *testing.T) {
+	world := newTestMailSubmissionWorld(t, nil)
+	message := testMailSubmissionMessage(testMailSendFrom, "Plans")
+	outside := []string{"someone@outside.example"}
+	for _, test := range []struct {
+		err  error
+		code int
+	}{
+		{err: errors.New("the api is away"), code: 451},
+		{err: context.DeadlineExceeded, code: 451},
+		{err: ErrMailUnbound, code: 451},
+		{err: ErrMailOutboxStanding, code: 451},
+		{err: errors.Join(ErrSidecarEffectNotDone, errors.New("the store is away")), code: 451},
+		{err: ErrSidecarGateDenied, code: 554},
+		{err: ErrSidecarActionPolicy, code: 554},
+		{err: errors.Join(errors.New("asked"), ErrApprovalDenied), code: 554},
+		{err: ErrApprovalExpired, code: 554},
+	} {
+		testMailSubmitRebind(world.send, &testMailSubmissionAnswerGate{err: test.err})
+		if err := testMailSubmit(world.signedIn(), outside, message); testMailSubmitCode(err) != test.code {
+			t.Errorf("a gate that answers %q: %v, not %d", test.err, err, test.code)
+		}
+	}
+	if len(world.parts.snapshot()) != 0 || len(testMailSendOutbox(t, world.send)) != 0 {
+		t.Fatal("a refused or failed submission sent")
+	}
+
+	world.send.client.stateLock.Lock()
+	world.send.client.binding.Grace = func() *MailGrace {
+		return &MailGrace{Kind: StorageGraceKindChosen, End: time.UnixMilli(1796601600000).UTC(), Hosted: true}
+	}
+	world.send.client.stateLock.Unlock()
+	if err := testMailSubmit(world.signedIn(), outside, message); testMailSubmitCode(err) != 451 {
+		t.Fatalf("internet mail in a grace: %v", err)
+	}
+	if err := testMailSubmit(world.signedIn(), []string{testMailIngestRecipient, outside[0]}, message); testMailSubmitCode(err) != 554 || len(world.parts.snapshot()) != 1 {
+		t.Fatalf("a member's mail beside it: %v, %d deposits", err, len(world.parts.snapshot()))
+	}
+}
+
+// A mail client sends the same bytes again until they are taken, so an approved message that went to nobody is never
+// answered 250 for its spent approval: where nothing was tried the person is asked again and it goes, and where a part of
+// it went the client hears that some of its recipients were refused, also from a client opened anew.
+func TestMailSubmissionNeverTakesWhatNeverWent(t *testing.T) {
+	outside := []string{"someone@outside.example"}
+	message := testMailSubmissionMessage(testMailSendFrom, "Plans")
+
+	world := newTestMailSubmissionWorld(t, nil)
+	testMailSendBindOutbox(world.send, newTestMailOutboxSigner(world.send.device), func(ctx context.Context) (*AbuseStatus, error) {
+		return nil, errors.New("the api is away")
+	})
+	if err := testMailSubmit(world.signedIn(), outside, message); testMailSubmitCode(err) != 451 {
+		t.Fatalf("an approved message while the standing does not read: %v", err)
+	}
+	if outcome := world.send.gate.lastAction().Outcome; outcome == nil || outcome.State != ApprovalOutcomeNotDone {
+		t.Errorf("a use that tried nothing ended %+v", outcome)
+	}
+	testMailSendBindOutbox(world.send, newTestMailOutboxSigner(world.send.device), testMailOutboxStanding(AbuseStandingStandard, true))
+	if err := testMailSubmit(world.signedIn(), outside, message); err != nil {
+		t.Errorf("the same bytes once the standing reads: %v", err)
+	}
+	if queued := len(testMailSendOutbox(t, world.send)); queued != 1 {
+		t.Errorf("%d entries queued for a message answered as sent", queued)
+	}
+
+	for _, test := range []struct {
+		name     string
+		standing AbuseStanding
+		queued   int
+	}{
+		{name: "a member's deposit failed beside queued internet mail", standing: AbuseStandingStandard, queued: 1},
+		{name: "a member's deposit failed beside refused internet mail", standing: AbuseStandingProbation, queued: 0},
+	} {
+		world := newTestMailSubmissionWorld(t, nil)
+		testMailSendBindOutbox(world.send, newTestMailOutboxSigner(world.send.device), testMailOutboxStanding(test.standing, true))
+		world.parts.stateLock.Lock()
+		world.parts.failing[world.mailboxId] = true
+		world.parts.stateLock.Unlock()
+		recipients := []string{testMailIngestRecipient, outside[0]}
+		if err := testMailSubmit(world.signedIn(), recipients, message); testMailSubmitCode(err) != 451 {
+			t.Errorf("%s: %v", test.name, err)
+		}
+		if err := testMailSubmit(world.signedIn(), recipients, message); testMailSubmitCode(err) != 554 {
+			t.Errorf("%s, the same bytes again: %v", test.name, err)
+		}
+		if queued := len(testMailSendOutbox(t, world.send)); queued != test.queued || len(world.parts.snapshot()) != 0 {
+			t.Errorf("%s: %d entries and %d deposits", test.name, queued, len(world.parts.snapshot()))
+		}
+		binding, _, err := world.send.client.bound()
+		if err != nil {
+			t.Fatal(err)
+		}
+		reopened := reopenMailSendClient(t, world.send, world.parts, binding)
+		result, err := reopened.SubmitMessage(t.Context(), &MailSubmitArgs{Message: []byte(message), Recipients: recipients})
+		if err != nil || !result.missed {
+			t.Errorf("%s, from a client opened anew: %+v, %v", test.name, result, err)
+		}
+	}
+}
+
+// A gate that has no decision on anything: it asks a person, unless the action says that nobody is to be asked.
+type testMailSubmissionAskGate struct {
+	testMailSubmissionAnswerGate
+	stateLock sync.Mutex
+	asked     int
+}
+
+func (self *testMailSubmissionAskGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+	if err := action.mayAsk(ctx); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.asked += 1
+	return &ApprovalPendingError{ApprovalId: evsTestId("pending approval")}
+}
+
+// A device that holds no outbox of its member's, an agent's or an unconsented one, asks nobody to approve internet mail
+// that could not go from it: the message waits, whether a mail client's or a draft. Beside a member it asks as ever.
+func TestMailSubmissionAsksNobodyWhereNothingCanBeQueued(t *testing.T) {
+	world := newTestMailSubmissionWorld(t, nil)
+	gate := &testMailSubmissionAskGate{}
+	testMailSubmitRebind(world.send, gate)
+	world.parts.stateLock.Lock()
+	world.parts.unwritable = map[Id]bool{world.mailboxId: true}
+	world.parts.stateLock.Unlock()
+	message := testMailSubmissionMessage(testMailSendFrom, "Plans")
+	outside := []string{"someone@outside.example"}
+	asked := func() int {
+		gate.stateLock.Lock()
+		defer gate.stateLock.Unlock()
+		return gate.asked
+	}
+	var smtpErr *smtp.SMTPError
+	if err := testMailSubmit(world.signedIn(), outside, message); !errors.As(err, &smtpErr) || smtpErr.Code != 451 ||
+		smtpErr.EnhancedCode != (smtp.EnhancedCode{4, 3, 0}) || asked() != 0 {
+		t.Errorf("a mail client's message: %v, %d asked", err, asked())
+	}
+	draft := testMailSubmitDraft()
+	draft.To, draft.Cc, draft.Bcc = outside, nil, nil
+	result, err := world.send.client.SubmitSend(t.Context(), draft)
+	if err != nil || len(result.Recipients) != 1 || result.Recipients[0].Outcome != MailSendInternetWaits || asked() != 0 {
+		t.Errorf("a draft: %+v, %v, %d asked", result, err, asked())
+	}
+	pending := &ApprovalPendingError{}
+	draft.To = []string{testMailIngestRecipient, outside[0]}
+	if _, err := world.send.client.SubmitSend(t.Context(), draft); !errors.As(err, &pending) || asked() != 1 {
+		t.Errorf("a draft to a member too: %v, %d asked", err, asked())
+	}
+	world.parts.stateLock.Lock()
+	world.parts.unwritable = nil
+	world.parts.stateLock.Unlock()
+	if err := testMailSubmit(world.signedIn(), outside, message); !errors.As(err, &smtpErr) ||
+		smtpErr.EnhancedCode != (smtp.EnhancedCode{4, 7, 1}) || asked() != 2 {
+		t.Errorf("a device with an outbox: %v, %d asked", err, asked())
+	}
+}
+
 // A message to members alone goes at once with no approval, and a same-network address no record holds is refused
 // at RCPT, 550 5.1.1.
 func TestMailSubmissionDeliversToMembersAndRefusesAnUnknownOne(t *testing.T) {
@@ -307,6 +544,38 @@ func TestMailSubmissionDeliversToMembersAndRefusesAnUnknownOne(t *testing.T) {
 	}
 	if err := client.Rcpt("nobody@acme.root.example", nil); testMailSubmitCode(err) != 550 {
 		t.Fatalf("an unknown member address: %v", err)
+	}
+}
+
+// An outside recipient no RCPT of §14's carries is refused at its own RCPT, 501 5.1.3, so the mail app names it to the
+// person, and the transaction's other recipients still go.
+func TestMailSubmissionRefusesARecipientInternetMailCannotCarry(t *testing.T) {
+	world := newTestMailSubmissionWorld(t, nil)
+	client := world.signedIn()
+	if err := client.Mail(testMailSendFrom, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range []string{"a%b@outside.example", "bob@under_score.example", strings.Repeat("a", 65) + "@outside.example"} {
+		var smtpErr *smtp.SMTPError
+		if err := client.Rcpt(address, nil); !errors.As(err, &smtpErr) || smtpErr.Code != 501 {
+			t.Errorf("RCPT %q: %v", address, err)
+		}
+	}
+	if err := client.Rcpt("someone@outside.example", nil); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := client.Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write([]byte(testMailSubmissionMessage(testMailSendFrom, "Plans"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("the other recipient's message: %v", err)
+	}
+	if count := len(testMailSendOutbox(t, world.send)); count != 1 {
+		t.Fatalf("%d entries", count)
 	}
 }
 

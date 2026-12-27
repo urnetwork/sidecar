@@ -77,6 +77,9 @@ var webSearchHostPattern = &lazyRegexp{expression: `^([a-z0-9]([a-z0-9-]*[a-z0-9
 var (
 	// The policy's search line does not read: a member unknown, missing or twice, a value not of its format.
 	ErrWebSearchPolicyLine = errors.New("web search: the policy's search line does not read")
+	// The broker refused the search before its query left this device: beneath the refusal, which without it says no
+	// more than that nothing was paid.
+	ErrWebSearchNotSent = errors.New("web search: refused before the query left")
 )
 
 // The refusal codes a search answers (§21.5, §21.9, §21.6): the broker's, the device's own and the tool's.
@@ -98,6 +101,9 @@ const (
 	WebSearchCodeLimit              = "limit"
 	WebSearchCodeInvalid            = "invalid_arguments"
 )
+
+// Why the broker answered search_off, where the fix is the terms' (§21.9): their web search clause is not accepted.
+const WebSearchOffReasonClause = "clause"
 
 // A search that did not run, by its code, with what it can say: never a query, an objective, a payee or a result.
 type WebSearchError struct {

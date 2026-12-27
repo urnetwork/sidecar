@@ -18,7 +18,7 @@ func testEvaluation(t *testing.T, pass *Pass, cheaper bool) (Evaluation, *int) {
 	t.Helper()
 	pass.Prices.CapNanoUsd = 1_000_000_000_000
 	pass.Prices.RunNanoUsd = 5_000_000_000
-	eval := Evaluation{Provenance: harnessbench.Provenance{HarnessVersion: "r1", Model: "provider-model-off", ModelVersion: "r1", FixtureVersion: "f1", Milestone: harnessbench.MilestoneM13b, Billing: harnessbench.BillingMetered}}
+	eval := Evaluation{Provenance: harnessbench.Provenance{Serving: harnessbench.ServingPin{Provider: "synthetic"}, HarnessVersion: "r1", Model: "provider-model-off", ModelVersion: "r1", FixtureVersion: "f1", Milestone: harnessbench.MilestoneM13b, Billing: harnessbench.BillingMetered}}
 	var names []string
 	for i := range 20 {
 		name := fmt.Sprintf("unseen-%02d", i)

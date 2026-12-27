@@ -17,8 +17,12 @@ import (
 	"time"
 )
 
-// A directory that the scanner must not walk.
-var ErrThreadFolderRefused = errors.New("choose one folder below the disk root, other than the home folder")
+var (
+	// A directory that the scanner must not walk.
+	ErrThreadFolderRefused = errors.New("choose one folder below the disk root, other than the home folder")
+	// A Drop of work in a folder the person never added, which no removal reaches.
+	ErrThreadFolderUnwatched = errors.New("work is removed only from folders you added: add this folder, then drop it")
+)
 
 // An attached session's last activity from the trusted local hook. The last assistant message must
 // come from the recorded transcript. A harness without such a transcript supplies no message.
@@ -59,8 +63,11 @@ type ThreadMonitor struct {
 	folders    map[string]map[string]threadFolderFinding
 	sessions   map[string]*threadSessionPending
 	nextFolder time.Time
-	drops      *threadDrops
-	reminders  *threadReminders
+	// when the registered folders are read again, zero once they were
+	nextLoad  time.Time
+	loadError bool
+	drops     *threadDrops
+	reminders *threadReminders
 }
 
 // One request handed to the scanner with the caller's cancellation.
@@ -117,9 +124,7 @@ func (self *ThreadMonitor) run() {
 	if ok {
 		asks = owner.redactionChanges()
 	}
-	if err := self.loadFolders(); err != nil {
-		self.log.Warningf("[harness]registered work folders could not be read")
-	}
+	self.restoreFolders()
 	var digest time.Time
 	var scheduled <-chan struct{}
 	if self.reminders != nil {
@@ -172,7 +177,7 @@ func (self *ThreadMonitor) run() {
 			}
 			ctx, cancel := context.WithTimeout(self.ctx, self.store.Settings().EndCheckTimeout)
 			if err := self.observeSession(ctx, report); err != nil && self.ctx.Err() == nil {
-				self.log.Warningf("[harness]an attached session check could not finish")
+				self.log.Warningf("[harness]a connected harness check could not finish")
 			}
 			cancel()
 		case request := <-self.requests:
@@ -190,7 +195,12 @@ func (self *ThreadMonitor) run() {
 			request.result <- err
 		case <-wake:
 			ctx, cancel := context.WithTimeout(self.ctx, self.store.Settings().EndCheckTimeout)
-			if !cleanup.IsZero() && !self.clock.Now().Before(cleanup) {
+			if !self.nextLoad.IsZero() && !self.clock.Now().Before(self.nextLoad) {
+				self.restoreFolders()
+			}
+			// a drop made on another device waits in the vault, and nothing here fires for it
+			swept := !self.nextFolder.IsZero() && !self.clock.Now().Before(self.nextFolder)
+			if self.drops != nil && (swept || !cleanup.IsZero() && !self.clock.Now().Before(cleanup)) {
 				cleanup = self.drops.nextCleanup(ctx)
 			}
 			if !digest.IsZero() && !self.clock.Now().Before(digest) {
@@ -207,6 +217,9 @@ func (self *ThreadMonitor) run() {
 // When the monitor looks again at what is due, given the next weekly check and the next cleanup: zero for never.
 func (self *ThreadMonitor) nextLook(digest time.Time, cleanup time.Time) time.Time {
 	next := self.nextFolder
+	if !self.nextLoad.IsZero() && (next.IsZero() || self.nextLoad.Before(next)) {
+		next = self.nextLoad
+	}
 	if !digest.IsZero() {
 		if next.IsZero() || digest.Before(next) {
 			next = digest
@@ -429,7 +442,7 @@ func (self *ThreadMonitor) observeReply(ctx context.Context, harness string, ses
 		if thread.Source.Kind != ThreadSourceSession || thread.Source.Session != session || thread.Source.Harness != harness || thread.What != ThreadWhatProse || !thread.State.Counted() {
 			continue
 		}
-		evidence := &ThreadClose{By: ThreadCloserPerson, AtMillis: self.clock.Now().UnixMilli(), Evidence: ThreadEvidenceNextMessage, Text: threadTextCut(message, self.store.Settings().WhyMaxCharCount)}
+		evidence := &ThreadClose{By: ThreadCloserPerson, AtMillis: self.clock.Now().UnixMilli(), Evidence: ThreadEvidenceNextMessage, Text: self.store.Words(thread.Source.RunId, message, self.store.Settings().WhyMaxCharCount)}
 		if _, err := self.store.Close(ctx, thread.Id, ThreadStateFinished, evidence, RecordSourceObserved); err != nil {
 			return err
 		}
@@ -456,7 +469,7 @@ func (self *ThreadMonitor) poll(ctx context.Context) error {
 		}
 		err := self.scan(ctx, pending.source)
 		for _, question := range pending.questions {
-			thread := &Thread{Kind: ThreadKindQuestion, What: ThreadWhatProse, Source: pending.source, Title: threadTextCut(question, settings.TitleMaxCharCount), Next: "answer in the session", Found: true}
+			thread := &Thread{Kind: ThreadKindQuestion, What: ThreadWhatProse, Source: pending.source, Title: self.store.Words(pending.source.RunId, question, settings.TitleMaxCharCount), Next: "answer in the session", Found: true}
 			_, fileErr := self.store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved})
 			err = errors.Join(err, fileErr)
 		}
@@ -526,9 +539,12 @@ func (self *ThreadMonitor) scan(ctx context.Context, source ThreadSource) error 
 	}
 	counted := map[string]bool{}
 	tips := map[string][]EvsGitOid{}
+	before := map[Id]Id{}
+	device := threadDeviceOf(self.store)
 	for _, version := range versions {
 		thread := version.Thread
-		if !thread.State.Counted() {
+		before[thread.Id] = version.EntryId
+		if !thread.State.Counted() || threadElsewhere(version, device) {
 			continue
 		}
 		counted[thread.Key()] = true
@@ -537,14 +553,18 @@ func (self *ThreadMonitor) scan(ctx context.Context, source ThreadSource) error 
 		}
 	}
 	for _, directory := range repos {
-		result, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: directory, Settings: settings, Tips: tips[directory], Reader: threadRepositoryReader(self.store)})
+		result, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: directory, Settings: settings, Tips: tips[directory], Reader: threadRepositoryReader(self.store), Words: threadScanWords(self.store, nil)})
 		if err != nil {
 			return err
 		}
 		if historical != nil {
 			result.backlog(now, counted, historical)
 		}
-		args := &ThreadReconcileArgs{Store: self.store, Scan: result, Source: source}
+		args := &ThreadReconcileArgs{Store: self.store, Scan: result, Source: source, Before: before}
+		if source.Kind == ThreadSourceSession {
+			// a session's scan is its end check, and what its agent filed itself keeps the agent's word (§36.10)
+			args.Found = func(string) bool { return true }
+		}
 		if source.Kind == ThreadSourceFolder {
 			args.FileIf = func(thread *Thread) bool {
 				key := thread.Key()
@@ -556,8 +576,16 @@ func (self *ThreadMonitor) scan(ctx context.Context, source ThreadSource) error 
 				return counted[key] || now.Sub(previous.since) >= settings.FolderStable
 			}
 		}
-		if _, err := ThreadReconcile(ctx, args); err != nil {
+		changed, err := ThreadReconcile(ctx, args)
+		if err != nil {
 			return err
+		}
+		// what this scan itself wrote is no one else's change to the next of its repositories
+		for _, filing := range changed.Filed {
+			before[filing.Version.Thread.Id] = filing.Version.EntryId
+		}
+		for _, version := range append(changed.Closed, changed.Gone...) {
+			before[version.Thread.Id] = version.EntryId
 		}
 	}
 	if source.Kind == ThreadSourceFolder {

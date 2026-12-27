@@ -11,6 +11,8 @@
 //	          component has followed what the role holds when its pin arrives; never on hosted, where api serves the
 //	          component's pages (Pro and Team unchanged), and never once the component answers that api serves them
 //	standing  an empty page first: the component's tip, its heads, its newest generation and its page bound
+//	store     every page names the log of the store it was read from. A component still anchored in the log of the store
+//	          this device left refuses the first, so nothing goes before the hand-off that moves it (owner decision 816)
 //	log       the store's projection after the component's tip, a page at a time, each base with its rows, split to the
 //	          role's page bytes and the component's: a long log goes a page at a time and none is held past it
 //	gkm       the config repo's GroupForms, and the GenRotates past the component's newest generation in the active
@@ -22,8 +24,11 @@
 //	          with each request's key (ForwarderCommunityExchangeKey), a frame at a time, ended by a frame that counts
 //	          them; the component reads the same head through the same reader over them, so nothing the role read is
 //	          trusted. A head past HeadMaxByteCount is not handed, which withholds the component's compile
-//	paired    an empty set. A live socket authenticates a paired answer to the role alone; a component cannot
-//	          independently verify the forwarded answer, so this part reports incomplete when the island has peers.
+//	paired    every device the island is paired with, each asked its reach over the pairing route now, within
+//	          PairedReachTimeout, and handed with the answer it signed for this device (pairing_statement.go), whole and
+//	          in one page; the answer's sockets and token paths stay here. One that did not answer goes by its id
+//	          alone, which keeps its last answer, and the part reports incomplete. A network store retires the
+//	          pairings, so an empty set goes
 //
 // A part that fails leaves the others handed and is named in the result's Incomplete; each is handed again at the next
 // run. Storage and pairing acts are the person's confirmed acts elsewhere: a run reads and hands, and changes nothing
@@ -40,6 +45,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -55,6 +61,9 @@ var ErrForwardingCommunityIncomplete = errors.New("forwarding community: part of
 // The directory, under the forwarding setup's, a run's head read keeps its pins and spilled answers in, emptied before
 // and after each read.
 const forwardingCommunityScratchDirectory = "community"
+
+// The hand's part that carries the log, as ForwardingCommunityHandResult.Incomplete names it.
+const forwardingCommunityLogPart = "log"
 
 // What a frame's fields take beyond its data: a base, a key, an offset and a total, with their tags.
 const forwardingCommunityFrameOverhead = 128
@@ -114,6 +123,12 @@ type ForwardingCommunityHandResult struct {
 	PairedCount    int
 	// The parts that did not go. Peer and provider errors stay off the device channel and logs.
 	Incomplete []string
+}
+
+// Whether the component took what this role's store holds of the log, whatever other part did not go. A pin of that log
+// goes to the component only then: it would judge one past what it was handed as withheld from it.
+func (self *ForwardingCommunityHandResult) LogHanded() bool {
+	return self != nil && self.Standing != nil && self.Standing.Community && !slices.Contains(self.Incomplete, forwardingCommunityLogPart)
 }
 
 // One run's state.
@@ -179,11 +194,12 @@ func (self *Sidecar) HandForwardingCommunity(ctx context.Context, networkId Id, 
 		run.incomplete("tier")
 		return result, fmt.Errorf("%w: %w", ErrForwardingCommunityIncomplete, err)
 	}
+	causes := []string{}
 	for _, part := range []struct {
 		name string
 		hand func(ctx context.Context, handle *StorageStoreHandle) error
 	}{
-		{name: "log", hand: run.handLog},
+		{name: forwardingCommunityLogPart, hand: run.handLog},
 		{name: "gkm", hand: run.handGkm},
 		{name: "head", hand: run.handHead},
 		{name: "paired", hand: run.handPaired},
@@ -194,10 +210,11 @@ func (self *Sidecar) HandForwardingCommunity(ctx context.Context, networkId Id, 
 		}
 		if err := part.hand(ctx, handle); err != nil {
 			run.incomplete(part.name)
+			causes = append(causes, fmt.Sprintf("%s: %v", part.name, err))
 		}
 	}
 	if 0 < len(result.Incomplete) {
-		return result, fmt.Errorf("%w: %v", ErrForwardingCommunityIncomplete, result.Incomplete)
+		return result, fmt.Errorf("%w: %v: %s", ErrForwardingCommunityIncomplete, result.Incomplete, strings.Join(causes, "; "))
 	}
 	return result, nil
 }
@@ -208,7 +225,16 @@ func (self *forwardingCommunityRun) incomplete(part string) {
 	self.sidecar.log.Warningf("[bridge]the Community %s did not go to the VPN component", part)
 }
 
-// Hands one page and keeps the standing it answers.
+// The Genesis chain of the log the run reads: the store's, where it is known, since a device's config follows a store it
+// joined a moment after its clients do; the verified state's otherwise.
+func (self *forwardingCommunityRun) genesisSha256() []byte {
+	if genesisSha256 := self.handle.ref.GenesisSha256; len(genesisSha256) == sha256.Size {
+		return bytes.Clone(genesisSha256)
+	}
+	return self.state.GenesisSha256()
+}
+
+// Hands one page, naming the log it is of, and keeps the standing it answers.
 func (self *forwardingCommunityRun) send(ctx context.Context, page *ForwarderCommunityPage) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -227,7 +253,9 @@ func (self *forwardingCommunityRun) send(ctx context.Context, page *ForwarderCom
 			return fmt.Errorf("%w: a page exceeds the component's current bound", ErrForwardingCommunityIncomplete)
 		}
 	}
-	standing, err := self.hand(ctx, page)
+	named := *page
+	named.GenesisSha256 = self.genesisSha256()
+	standing, err := self.hand(ctx, &named)
 	if err != nil {
 		return err
 	}
@@ -353,7 +381,7 @@ func forwardingCommunityHandLog(ctx context.Context, reader ConfigProjectionRead
 // The forwarding Delegations whose wraps the component opens: the setup's, and the one in force for this sidecar.
 func (self *forwardingCommunityRun) delegationIds() ([][]byte, error) {
 	ids := [][]byte{}
-	record, err := self.sidecar.loadForwardingSetupRecord(self.setup)
+	record, err := self.sidecar.forwardingSetupRecordIn(self.setup, self.state)
 	if err != nil {
 		return nil, err
 	}
@@ -853,14 +881,83 @@ func forwardingCommunityEmpty(store SidecarStore) error {
 	return nil
 }
 
-// Clear any previous paired routing. A positive answer needs the paired device's
-// transferable attestation before the role can hand it across the process boundary.
+// The file's paired row: every device this island is paired with, in one page, each asked its reach now and handed with
+// the answer it signed. A device that does not answer, or whose answer is not signed, goes by its id alone, so the
+// component keeps its last answer and drops every device the page does not name.
 func (self *forwardingCommunityRun) handPaired(ctx context.Context, handle *StorageStoreHandle) error {
-	if err := self.send(ctx, &ForwarderCommunityPage{Paired: [][]byte{nil}}); err != nil {
+	var peers []PairedPeer
+	if handle.Ref().Mode == StorageModeIsland {
+		peers = self.sidecar.PairedPeers()
+	}
+	slices.SortFunc(peers, func(a PairedPeer, b PairedPeer) int { return a.SidecarId.Cmp(b.SidecarId) })
+	return forwardingCommunityHandPaired(ctx, peers, self.settings, self.componentByteCount(), self.sidecar.IslandPairReach,
+		func(ctx context.Context, page *ForwarderCommunityPage, answeredCount int) error {
+			if err := self.send(ctx, page); err != nil {
+				return err
+			}
+			self.result.PairedCount += answeredCount
+			return nil
+		})
+}
+
+// Hands peers' answers as one page, with how many of them answered: a set past the settings' count or the component's
+// bytes goes without its last devices, whose routes the component then drops. An error names what did not go whole,
+// after the page went.
+func forwardingCommunityHandPaired(ctx context.Context, peers []PairedPeer, settings *ForwardingCommunityHandSettings, maxByteCount int64,
+	reach func(ctx context.Context, peerId Id) (*PairReach, error), send func(ctx context.Context, page *ForwarderCommunityPage, answeredCount int) error,
+) error {
+	if len(peers) == 0 {
+		return send(ctx, &ForwarderCommunityPage{Paired: [][]byte{nil}}, 0)
+	}
+	leftCount := max(0, len(peers)-settings.PairedMaxCount)
+	peers = peers[:len(peers)-leftCount]
+	// asked at once, so one device that is off costs the run its own bound alone
+	signed, refusals := make([][]byte, len(peers)), make([]error, len(peers))
+	answers := sync.WaitGroup{}
+	for i, peer := range peers {
+		answers.Go(func() {
+			askCtx, cancel := context.WithTimeout(ctx, settings.PairedReachTimeout)
+			defer cancel()
+			answer, err := reach(askCtx, peer.SidecarId)
+			switch {
+			case err != nil:
+				refusals[i] = err
+			case answer == nil || len(answer.Signed) == 0:
+				refusals[i] = errors.New("its answer is not signed")
+			default:
+				signed[i] = answer.Signed
+			}
+		})
+	}
+	answers.Wait()
+	page := &ForwarderCommunityPage{}
+	answeredCount, silentCount, byteCount := 0, 0, int64(0)
+	for i, peer := range peers {
+		frame := (&ForwarderCommunityPairedFrame{SidecarId: peer.SidecarId, SignedReach: signed[i]}).Marshal()
+		if maxByteCount < byteCount+int64(len(frame)) {
+			leftCount += len(peers) - i
+			break
+		}
+		byteCount += int64(len(frame))
+		page.Paired = append(page.Paired, frame)
+		if len(signed[i]) == 0 {
+			silentCount += 1
+		} else {
+			answeredCount += 1
+		}
+	}
+	if len(page.Paired) == 0 {
+		page.Paired = [][]byte{nil}
+	}
+	if err := send(ctx, page, answeredCount); err != nil {
 		return err
 	}
-	if handle.Ref().Mode == StorageModeIsland && len(self.sidecar.PairedPeers()) != 0 {
-		return errors.New("paired reach has no transferable peer proof")
+	if silentCount != 0 {
+		first := slices.IndexFunc(refusals, func(err error) bool { return err != nil })
+		return fmt.Errorf("%d paired devices did not answer and %d did not fit, first %s: %w", silentCount, leftCount, peers[first].SidecarId, refusals[first])
+	}
+	if leftCount != 0 {
+		return fmt.Errorf("%d paired devices did not fit", leftCount)
 	}
 	return nil
 }

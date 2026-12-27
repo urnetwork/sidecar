@@ -9,8 +9,8 @@
 //     instance's engine and model directories (SetRuntime; SafetyEngineScorer, SafetyModelStore). With none set every
 //     decision asks, unavailable.
 //   - The files (SafetyModelStore) are checked against the release's pins at the first scoring, without the network,
-//     and fetched only by Fetch, which the person's mode and the bot tab's first local model call (§27.5's shipping;
-//     SAFE-M13-10), never at install and never on the component's own; until the store verifies them every scoring is
+//     and fetched by Fetch, which the component calls at the device's first tainted run in auto mode (§27.5's shipping,
+//     SAFE-M13-10; safety_component_fetch.go), never at install; until the store verifies them every scoring is
 //     unavailable.
 //   - The model is loaded into the runtime at the first scoring, once its file is this device's verified one, and again
 //     whenever the runtime or the verified file changes, the one before unloaded.
@@ -24,7 +24,8 @@
 //     verified config head, this sidecar's auto_capable through its verified state (CACL-M13-01's
 //     Sidecar.AutoCapable), the member's known destinations over its record's vault, and the person's approvals key
 //     and acknowledgment (SafetyModes, SAFE-M13-10) over the member's vault as this Sidecar reads it, its native
-//     replica or the daemon's follower; the calendar's facts (MAILCAL), not built yet, stay unset and ask.
+//     replica or the daemon's follower. A calendar write's facts reach the decision from the calendar component
+//     (calendar_safety.go).
 //
 // Safe for concurrent use. loadLock orders the check and the load of the model; stateLock is never held across one.
 
@@ -34,6 +35,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -76,6 +78,16 @@ type SafetyComponent struct {
 	// the model loaded on scorer, nil while none
 	loaded *safetyLoadedModel
 	closed bool
+	// a fetch the component started runs, and the next one starts no sooner than fetchAfter
+	fetching   bool
+	fetchAfter time.Time
+
+	// the fetches the component starts: their lifetime, their end, and whether the check may decide here at all, which
+	// a test sets
+	fetchCtx    context.Context
+	fetchCancel context.CancelFunc
+	fetches     sync.WaitGroup
+	wantsFetch  func(ctx context.Context) bool
 }
 
 // A model loaded on a runtime: which runtime, which file, and the handle.
@@ -97,9 +109,11 @@ func newSafetyComponent(sidecar *Sidecar) (*SafetyComponent, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	component.fetchCtx, component.fetchCancel = context.WithCancel(ctx)
+	component.wantsFetch = component.decidesAlone
 	inputs, err := NewSafetyInputs(&SafetyInputsArgs{
 		Runs:     sidecar.Runs,
-		Scoring:  component.Scoring,
+		Scoring:  component.scoringForRun,
 		Settings: settings,
 		Log:      component.log,
 		Ctx:      ctx,
@@ -230,6 +244,12 @@ func (self *SafetyComponent) AutoOk(ctx context.Context, args *SafetyAutoArgs) *
 	return SafetyAutoOk(ctx, args, self.AutoSources())
 }
 
+// Why auto may no longer decide action for memberId in runId, nil where it may: read as the decision is signed
+// (safetyAutoStands).
+func (self *SafetyComponent) AutoStands(ctx context.Context, memberId Id, runId Id, action *protocol.CanonicalAction) error {
+	return safetyAutoStands(ctx, memberId, runId, action, self.AutoSources())
+}
+
 // The network's approvals switch at the Sidecar's verified config head.
 type sidecarSafetyPolicy struct {
 	sidecar *Sidecar
@@ -285,6 +305,7 @@ func (self *SafetyComponent) SetRuntime(scorer SafetyScorer, store *SafetyModelS
 		}
 		if store != self.store {
 			self.checked = false
+			self.fetchAfter = time.Time{}
 		}
 		self.scorer = scorer
 		self.store = store
@@ -335,8 +356,8 @@ func (self *SafetyComponent) appModelStore() (*SafetyModelStore, error) {
 	})
 }
 
-// Fetches this device's files the release pins (§27.5's shipping), reporting progress to listener, which may be nil:
-// at the first tainted run in auto mode, or beside the bot tab's first local model. ErrSafetyUnavailable with no store.
+// Fetches this device's files the release pins (§27.5's shipping), reporting progress to listener, which may be nil.
+// ErrSafetyUnavailable with no store.
 func (self *SafetyComponent) Fetch(ctx context.Context, listener func(*SafetyFetchProgress)) error {
 	store := func() *SafetyModelStore {
 		self.stateLock.Lock()
@@ -433,9 +454,11 @@ func (self *SafetyComponent) ScoreText(ctx context.Context, text string) (*Safet
 	return SafetyScoreText(ctx, scoring, text)
 }
 
-// Ends the inputs' worker and lets the model go, at the Sidecar's end.
+// Ends the inputs' worker and a fetch under way, and lets the model go, at the Sidecar's end.
 func (self *SafetyComponent) Close() {
+	self.fetchCancel()
 	self.inputs.Close()
+	defer self.fetches.Wait()
 	loaded := func() *safetyLoadedModel {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

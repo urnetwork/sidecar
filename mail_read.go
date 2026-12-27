@@ -81,7 +81,8 @@ type MailReadAttachment struct {
 	Type      string
 	ByteCount uint64
 	// ur://mail/<repo>/<yyyymm>/<message>/<index>: the message's repo, month and id, which the bytes stay inside
-	// (§15.7: attachments are never extracted, since content addressing would leak equality).
+	// (§15.7: attachments are never extracted, since content addressing would leak equality). A person's app saves one by
+	// its Index (SaveAttachment).
 	Link string
 }
 
@@ -92,6 +93,8 @@ type MailReadResult struct {
 	Entry  *protocol.IndexEntry
 	Flags  *MailFlags
 	Spam   bool
+	// It waits in a read-only mailbox (MailViewEntry.Waiting).
+	Waiting bool
 	// The first text part's text, decoded, at most the parse's bound.
 	Text    string
 	Headers []*MailReadHeader
@@ -112,7 +115,21 @@ func (self *MailClient) view() (*MailView, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, parts, err := self.bound()
+	return self.viewOf(mailboxId)
+}
+
+// The view List and Read answer from: view's, and on an agents' enclave its sponsor's (readMailboxId).
+func (self *MailClient) readView() (*MailView, error) {
+	mailboxId, err := self.readMailboxId()
+	if err != nil {
+		return nil, err
+	}
+	return self.viewOf(mailboxId)
+}
+
+// The view of one mailbox over the bound repos.
+func (self *MailClient) viewOf(mailboxId Id) (*MailView, error) {
+	binding, parts, err := self.bound()
 	if err != nil {
 		return nil, err
 	}
@@ -123,13 +140,16 @@ func (self *MailClient) view() (*MailView, error) {
 	}
 	view := NewMailView(&MailViewArgs{
 		MailboxId: mailboxId,
-		Mailbox:   parts.store(mailboxId),
+		Mailbox:   mailListedStore(parts.store(mailboxId)),
 		Groups: func(ctx context.Context, repoId Id) (mailStore, error) {
-			return parts.store(repoId), nil
+			return mailListedStore(parts.store(repoId)), nil
 		},
+		PassAway: true,
 		Settings: self.settings.Store,
 	})
-	self.views[mailboxId] = view
+	if self.standsWithLock(binding) {
+		self.views[mailboxId] = view
+	}
 	return view, nil
 }
 
@@ -142,11 +162,11 @@ func (self *MailClient) List(ctx context.Context, args *MailListArgs) (*MailList
 		}
 		return remote.list(ctx, MailRemoteCallList, "", args)
 	}
-	view, err := self.view()
+	view, err := self.readView()
 	if err != nil {
 		return nil, err
 	}
-	return view.List(ctx, args)
+	return self.listPages(ctx, view).List(ctx, args)
 }
 
 // The entries of one address (ur://mail/{alias}): the folder's pages read through until a page's worth of address's
@@ -163,7 +183,7 @@ func (self *MailClient) ListAddress(ctx context.Context, address string, args *M
 		}
 		return remote.list(ctx, MailRemoteCallListAddress, address, args)
 	}
-	view, err := self.view()
+	view, err := self.readView()
 	if err != nil {
 		return nil, err
 	}
@@ -177,9 +197,10 @@ func (self *MailClient) ListAddress(ctx context.Context, address string, args *M
 		limit = self.settings.Store.PageEntryCount
 	}
 	result := &MailListPage{}
+	pages := self.listPages(ctx, view)
 	scanned := 0
 	for {
-		page, err := view.List(ctx, scan)
+		page, err := pages.List(ctx, scan)
 		if err != nil {
 			return nil, err
 		}
@@ -229,18 +250,53 @@ func (self *MailClient) Read(ctx context.Context, args *MailReadArgs) (*MailRead
 	return self.readResult(args, viewEntry, message)
 }
 
-// The message's entry as the mailbox has it now, the repo's erasures read afresh. What is kept of a message the mailbox
-// no longer holds is let go.
+// The message's entry as the mailbox has it now, the repo's erasures read afresh, or as it waits in a read-only one
+// (mail_grace_list.go). What is kept of a message the mailbox no longer holds is let go.
 func (self *MailClient) readEntry(ctx context.Context, args *MailReadArgs) (*MailViewEntry, error) {
-	view, err := self.view()
+	view, err := self.readView()
 	if err != nil {
 		return nil, err
 	}
 	viewEntry, err := view.Entry(ctx, args.Month, args.Id)
 	if errors.Is(err, ErrMailViewEntryAbsent) {
+		waiting, waitingErr := self.waitingEntry(ctx, args)
+		if !errors.Is(waitingErr, ErrMailViewEntryAbsent) {
+			return waiting, waitingErr
+		}
+		// err is the month's own word, which says whether all of it was read
 		self.messageReads().forget(args.Month, args.Id)
 	}
 	return viewEntry, err
+}
+
+// The repo one message stands in now, as List and Read would find it, for what asks only whether it still stands: nothing
+// of it is answered. seenIn is the repo it was last seen in, zero for none known. ErrMailViewEntryAbsent where it was
+// erased; errMailViewMonthPart, which is one too, where this device cannot tell; errMailReceiverAway where the receiver
+// this device is paired with, whose kept copies say nothing of an erasure since, does not answer.
+func (self *MailClient) messageRepo(ctx context.Context, month MailYearMonth, id Id, seenIn Id) (Id, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return Id{}, err
+		}
+		return remote.messageRepo(ctx, month, id)
+	}
+	view, err := self.readView()
+	if err != nil {
+		return Id{}, err
+	}
+	repoId, err := view.entryRepo(ctx, month, id, seenIn)
+	if !errors.Is(err, ErrMailViewEntryAbsent) {
+		return repoId, err
+	}
+	// one that waits in a read-only mailbox is in no month before it is filed
+	waiting, waitingErr := self.waitingEntry(ctx, &MailReadArgs{Month: month, Id: id})
+	switch {
+	case waitingErr == nil:
+		return waiting.RepoId, nil
+	case errors.Is(waitingErr, ErrMailViewEntryAbsent):
+		return Id{}, err
+	}
+	return Id{}, waitingErr
 }
 
 // The messages kept for agents' reads.
@@ -257,27 +313,44 @@ func (self *MailClient) readMessage(ctx context.Context, repoId Id, args *MailRe
 	if err != nil {
 		return nil, err
 	}
-	content, _, err := parts.store(repoId).ReadBlob(ctx, MailMessagePath(args.Month, args.Id), int64(self.settings.ReadMaxByteCount))
+	content, _, err := mailShownStore(parts.store(repoId)).ReadBlob(ctx, MailMessagePath(args.Month, args.Id), int64(self.settings.ReadMaxByteCount))
+	if errors.Is(err, ErrEvsPathAbsent) {
+		// one that waits in a read-only mailbox has no file yet, and is read from its deposit
+		var read *mailMessageRead
+		waitingErr := self.readWaiting(ctx, args, func(_ *MailWaiting, content BlobSource) (err error) {
+			read, err = self.readContent(func() io.ReadCloser { return NewBlobReader(content) }, more)
+			return err
+		})
+		if errors.Is(waitingErr, ErrMailViewEntryAbsent) {
+			return nil, err
+		}
+		return read, waitingErr
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer content.Close()
+	return self.readContent(func() io.ReadCloser { return content.Reader() }, more)
+}
+
+// readMessage of an m/ file's content, which open answers a new reader of each time.
+func (self *MailClient) readContent(open func() io.ReadCloser, more func(message *mailParseSource, read *mailMessageRead)) (read *mailMessageRead, err error) {
 	parseSettings := self.parseSettings()
-	read := &mailMessageRead{}
-	parseReader := content.Reader()
+	read = &mailMessageRead{}
+	parseReader := open()
 	read.parsed, err = MailParseMessage(parseReader, parseSettings)
 	parseReader.Close()
 	if err != nil {
 		return nil, err
 	}
-	headerReader := content.Reader()
+	headerReader := open()
 	read.headers, read.listMail, err = mailReadHeaders(headerReader, parseSettings.HeaderMaxByteCount, self.settings.ReadHeaderMaxCount, self.settings.ReadHeaderValueMaxByteCount)
 	headerReader.Close()
 	if err != nil {
 		return nil, err
 	}
 	if more != nil {
-		moreReader := content.Reader()
+		moreReader := open()
 		source := &mailParseSource{reader: moreReader}
 		more(source, read)
 		moreReader.Close()
@@ -309,6 +382,7 @@ func (self *MailClient) readResult(args *MailReadArgs, viewEntry *MailViewEntry,
 		Entry:           entry,
 		Flags:           viewEntry.Flags,
 		Spam:            viewEntry.Spam,
+		Waiting:         viewEntry.Waiting,
 		Text:            message.parsed.Text,
 		Headers:         slices.Clone(message.headers),
 		listMail:        message.listMail,

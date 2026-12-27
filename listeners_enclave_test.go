@@ -543,6 +543,39 @@ func newTestListenersSponsorWorld(t *testing.T) *testListenersSponsorWorld {
 	return world
 }
 
+// An own view is in no file, so a live answer's is held to an entry's checks as it is read: a hidden tls entry whose name
+// leads to another site, a hidden socket name past its grammar, and an entry that names no address show nowhere, a
+// container's own beside them as before.
+func TestListenersLiveOwnViewIsHeldToAnEntrysChecks(t *testing.T) {
+	world := newTestListenersSponsorWorld(t)
+	tcp := protocol.ListenersProtocol_LISTENERS_PROTOCOL_TCP
+	hidden := protocol.ListenersOwnView_LISTENERS_OWN_VIEW_HIDDEN
+	tls := func(name string) *protocol.ListenersEntry {
+		return &protocol.ListenersEntry{Kind: protocol.ListenersEntryKind_LISTENERS_ENTRY_KIND_TLS, Proto: tcp, Port: 443, Name: name,
+			Audience: protocol.AclAudience_ACL_AUDIENCE_MEMBERS, OwnView: hidden}
+	}
+	unnamed := testListenersContainerEntry(tcp, 9000, "node")
+	unnamed.Bind = "other.example"
+	world.asker.answers[world.enclave.SidecarId] = testListenersEnclaveAnswer(t, world.enclave.SidecarId, world.clock.Now(), world.settings,
+		testListenersContainerEntry(tcp, 8000, "python3"), tls("shop"), tls("other.example/shop#"), unnamed,
+		&protocol.ListenersEntry{Kind: protocol.ListenersEntryKind_LISTENERS_ENTRY_KIND_SOCK, Proto: tcp, Name: "read:this", OwnView: hidden})
+	if err := world.viewer.RefreshOwn(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	view, err := world.viewer.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := []string{}
+	for _, entryView := range testListenersDeviceIn(t, view, world.enclave).Entries {
+		shown = append(shown, entryView.Entry.GetName()+" "+entryView.Entry.GetBind())
+	}
+	slices.Sort(shown)
+	if !slices.Equal(shown, []string{" " + testListenersContainerAddress.String(), "shop "}) {
+		t.Errorf("the enclave's own view shows %q", shown)
+	}
+}
+
 // §18's case: opening the section asks the person's own devices and the agents' enclaves they sponsor, never another
 // member's enclave or a tagged server that is no enclave; the enclave's container sockets then show in its sponsor's
 // view, `<container address>:<port>` with map it, only where the own view is asked for.

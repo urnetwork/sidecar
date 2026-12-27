@@ -20,9 +20,13 @@
 //     proven, and w, past its own fetch timeout, verifies the proof d serves and stops at once; or the server drops
 //     d's request too, so d holds the tip UNVERIFIED with p its claimant and sends it as unverified, and w holds the
 //     relayed copy, each alarming, neither counting the other, and neither stopping before the witness bound;
-//   - Fs140Rollback: d restarts from its authlog/ at n+1 while H serves it a log ending at n: the start is refused as
-//     a rollback (ErrConfigBelowPin), so d stands at no state below its pin and witnesses no one, until H serves the
-//     whole log again and d and p witness each other at n+1;
+//   - Fs140Rollback: d, whose authlog/ holds its pin n+1 and nothing it can stand on, restarts while H serves it a log
+//     ending at n: the start is refused as a rollback (ErrConfigBelowPin), so d stands at no state below its pin and
+//     witnesses no one, and a minute on, H still naming n its newest entry, d raises one rollback head_alarm, until H
+//     serves the whole log again and d and p witness each other at n+1;
+//   - Fs140RollbackKeptLog: the same with the log and rows d kept (§7.9's retain row): d stands at n+1 on them, takes
+//     nothing of H's shorter log, raises the same one alarm a minute on, and d and p go on witnessing each other at
+//     n+1;
 //   - Fs140Island: island device x, its own holder, its log its own under the one network_id, paired with the store
 //     (capability bit 5) and holding a ref d and p hold: d and x exchange both ways and compare no log, their auth
 //     pins different at every position both keep, so no fork, no UNVERIFIED pin and no witness either way, while d
@@ -39,6 +43,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -75,6 +80,12 @@ type fs140World struct {
 	witnessedAt time.Time
 	// each device's A_{n+1}, once H sequenced n+1
 	pins map[string]*bridge.AuthPin
+	// the devices whose authlog/ has room for their pin alone
+	pinAlone map[string]bool
+
+	alarmsLock sync.Mutex
+	// by device name, the head_alarms its followers raised, restarts included
+	alarms map[string][]sidecar.SidecarEvent
 }
 
 func newFs140World() *fs140World {
@@ -84,7 +95,35 @@ func newFs140World() *fs140World {
 		stores:  map[string]*sidecartest.FakeStore{},
 		clients: map[string]*sidecar.ConfigClient{},
 		pins:    map[string]*bridge.AuthPin{},
+
+		pinAlone: map[string]bool{},
+		alarms:   map[string][]sidecar.SidecarEvent{},
 	}
+}
+
+// Checks that name's followers raised the rollback head_alarms of wants and no other alarm: each with name's pin and
+// the tip H named, the witnessed one.
+func (self *fs140World) expectRollbackAlarms(name string, want int) error {
+	self.alarmsLock.Lock()
+	defer self.alarmsLock.Unlock()
+	if len(self.alarms[name]) != want {
+		return fmt.Errorf("%s's follower raised %d alarms, want %d: %+v", name, len(self.alarms[name]), want, self.alarms[name])
+	}
+	for _, alarm := range self.alarms[name] {
+		if alarm.HeadAlarm != sidecar.SidecarHeadAlarmRollback {
+			return fmt.Errorf("%s's follower raised %q, not a rollback", name, alarm.HeadAlarm)
+		}
+		for i, pin := range []*bridge.AuthPin{self.pins[name], self.witnessed} {
+			held := &bridge.AuthPin{}
+			if err := proto.Unmarshal(alarm.Evidence[i], held); err != nil {
+				return err
+			}
+			if !proto.Equal(held, pin) {
+				return fmt.Errorf("%s's rollback alarm names %d, not %d, as its evidence %d", name, held.GetVersion(), pin.GetVersion(), i)
+			}
+		}
+	}
+	return nil
 }
 
 // One sidecar of the world by name.
@@ -202,7 +241,17 @@ func fs140Setup(world *fs140World, store []string, island bool) *Step {
 // Makes name's follower over what H shows it and its authlog/, the auth source its HeadCheck compares from now on,
 // and runs its first follow, answering that follow's error.
 func fs140Follow(ctx context.Context, world *fs140World, name string) error {
-	client, err := world.admission.StoreFollower(world.views[name], world.stores[name].Root())
+	retainedByteCount := sidecar.DefaultConfigClientSettings().RetainedEntryByteCount
+	if world.pinAlone[name] {
+		retainedByteCount = 1
+	}
+	client, err := world.admission.StoreFollower(world.views[name], world.stores[name].Root(), retainedByteCount, func(event sidecar.SidecarEvent) {
+		world.alarmsLock.Lock()
+		defer world.alarmsLock.Unlock()
+		if event.Kind == sidecar.SidecarEventHeadAlarm {
+			world.alarms[name] = append(world.alarms[name], event)
+		}
+	})
 	if err != nil {
 		return err
 	}
@@ -637,27 +686,68 @@ func Fs140RelayedUnverified(net *Net) *Schedule {
 	return fs140Schedule("FS-140 relayed unverified", world, steps...)
 }
 
-// d and p witness at n+1, then H rolls d back, serving it a log that ends at n. d's running follower keeps n+1, a log
-// never shrinking; d restarts from its authlog/, which holds n+1, and its first follow refuses H's log as a rollback
-// (ErrConfigBelowPin), standing at no state below its pin, so d and p count each other as no witness. H serves the
-// whole log again: d stands at n+1, and d and p witness each other there.
+// A minute on, d and p exchange both ways and witness each other at d's pin, the time then kept at at.
+func fs140WitnessAgain(world *fs140World, at *time.Time) *Step {
+	step := fs140Do("d", func(ctx context.Context, net *Net) error {
+		if err := fs140Exchanges(ctx, world, true, "d", "p"); err != nil {
+			return err
+		}
+		if err := fs140Settle(ctx, world, "d", "p"); err != nil {
+			return err
+		}
+		*at = net.Clock().Now()
+		return fs140ExpectWitnessed(world, world.pins["d"], *at, "d", "p")
+	})
+	step.Advance = time.Minute
+	return step
+}
+
+// H serves d a log that ends at n, below its pin, or the whole log again; d's running follower stands at n+1 either
+// way, a log never shrinking.
+func fs140ServeD(world *fs140World, whole bool) *Step {
+	return fs140Do("holder", func(ctx context.Context, net *Net) error {
+		if whole {
+			world.views["d"].ServeAll()
+		} else {
+			world.views["d"].ServeThrough(world.witnessed.GetVersion())
+		}
+		return fs140CatchUp(ctx, world, func(string) *bridge.AuthPin { return world.pins["d"] }, "d")
+	})
+}
+
+// d follows H, still serving a log that ends at n, as refused says of each follow: nothing is alarmed of a holder that
+// may be behind for a moment, then a minute on one rollback head_alarm with d's pin and H's tip, and no second one while
+// H stays there. d's follower restarted here, so what it saw before counts for nothing.
+func fs140AlarmOfTheRollback(world *fs140World, refused error) []*Step {
+	follow := func(want int) *Step {
+		return fs140Do("d", func(ctx context.Context, net *Net) error {
+			if err := world.clients["d"].CatchUp(ctx); !errors.Is(err, refused) {
+				return fmt.Errorf("d's follow of a log ending at %d: %v, want %v", world.witnessed.GetVersion(), err, refused)
+			}
+			return world.expectRollbackAlarms("d", want)
+		})
+	}
+	first, confirmed, later := follow(0), follow(1), follow(1)
+	confirmed.Advance = sidecar.DefaultConfigClientSettings().RollbackConfirmInterval
+	later.Advance = confirmed.Advance
+	return []*Step{first, confirmed, later}
+}
+
+// H's log reaches d's pin again: the one alarm stays the only one.
+func fs140NoMoreAlarms(world *fs140World) *Step {
+	return fs140Do("d", func(ctx context.Context, net *Net) error {
+		return world.expectRollbackAlarms("d", 1)
+	})
+}
+
+// d and p witness at n+1, then H rolls d back, serving it a log that ends at n. d restarts from its authlog/, which
+// holds the pin at n+1 and no rows to stand on, and its first follow refuses H's log as a rollback
+// (ErrConfigBelowPin), standing at no state below its pin, so d and p count each other as no witness, and d raises one
+// rollback head_alarm a minute on. H serves the whole log again: d stands at n+1, and d and p witness each other there.
 func Fs140Rollback(net *Net) *Schedule {
 	world := newFs140World()
+	world.pinAlone["d"] = true
 	var rolledBackAt time.Time
-	witnessAgain := func(at *time.Time) *Step {
-		step := fs140Do("d", func(ctx context.Context, net *Net) error {
-			if err := fs140Exchanges(ctx, world, true, "d", "p"); err != nil {
-				return err
-			}
-			if err := fs140Settle(ctx, world, "d", "p"); err != nil {
-				return err
-			}
-			*at = net.Clock().Now()
-			return fs140ExpectWitnessed(world, world.pins["d"], *at, "d", "p")
-		})
-		step.Advance = time.Minute
-		return step
-	}
 	var witnessedAt time.Time
 	noWitness := fs140Do("d", func(ctx context.Context, net *Net) error {
 		for _, pair := range [][2]string{{"d", "p"}, {"p", "d"}} {
@@ -668,15 +758,12 @@ func Fs140Rollback(net *Net) *Schedule {
 		return fs140ExpectWitnessed(world, world.pins["d"], rolledBackAt, "d", "p")
 	})
 	noWitness.Advance = time.Minute
-	schedule := fs140Schedule("FS-140 rollback", world,
+	steps := []*Step{
 		fs140Setup(world, []string{"h", "d", "p"}, false),
 		fs140WitnessTheTip(world, "h", "d", "p"),
 		fs140Sequence(world),
-		witnessAgain(&rolledBackAt),
-		fs140Do("holder", func(ctx context.Context, net *Net) error {
-			world.views["d"].ServeThrough(world.witnessed.GetVersion())
-			return fs140CatchUp(ctx, world, func(string) *bridge.AuthPin { return world.pins["d"] }, "d")
-		}),
+		fs140WitnessAgain(world, &rolledBackAt),
+		fs140ServeD(world, false),
 		fs140Do("d", func(ctx context.Context, net *Net) error {
 			world.clients["d"].Close()
 			err := fs140Follow(ctx, world, "d")
@@ -688,14 +775,41 @@ func Fs140Rollback(net *Net) *Schedule {
 			}
 			return nil
 		}),
-		noWitness,
-		fs140Do("holder", func(ctx context.Context, net *Net) error {
-			world.views["d"].ServeAll()
-			return fs140CatchUp(ctx, world, func(string) *bridge.AuthPin { return world.pins["d"] }, "d")
-		}),
-		witnessAgain(&witnessedAt),
-	)
+	}
+	steps = append(steps, fs140AlarmOfTheRollback(world, sidecar.ErrConfigBelowPin)...)
+	steps = append(steps, noWitness, fs140ServeD(world, true), fs140WitnessAgain(world, &witnessedAt), fs140NoMoreAlarms(world))
+	schedule := fs140Schedule("FS-140 rollback", world, steps...)
 	schedule.Refuses = "d's restart on a log H serves ending below d's pin, as a rollback (ErrConfigBelowPin)"
+	return schedule
+}
+
+// Fs140Rollback with what a device's authlog/ holds by default: d restarts on the log and rows it kept and stands at
+// its pin n+1 while H serves it a log that ends at n, of which it takes nothing, raising the same one alarm, so d and p
+// go on witnessing each other at n+1, as they do once H serves the whole log again.
+func Fs140RollbackKeptLog(net *Net) *Schedule {
+	world := newFs140World()
+	var witnessedAt time.Time
+	steps := []*Step{
+		fs140Setup(world, []string{"h", "d", "p"}, false),
+		fs140WitnessTheTip(world, "h", "d", "p"),
+		fs140Sequence(world),
+		fs140WitnessAgain(world, &witnessedAt),
+		fs140ServeD(world, false),
+		fs140Do("d", func(ctx context.Context, net *Net) error {
+			world.clients["d"].Close()
+			if err := fs140Follow(ctx, world, "d"); err != nil {
+				return fmt.Errorf("d's restart on the log it kept, H's ending at %d: %w", world.witnessed.GetVersion(), err)
+			}
+			if pin := world.clients["d"].Pin(); world.clients["d"].State() == nil || !proto.Equal(pin, world.pins["d"]) {
+				return fmt.Errorf("d's restart stands at %d, not on the log it kept at %d", pin.GetVersion(), world.pins["d"].GetVersion())
+			}
+			return nil
+		}),
+	}
+	steps = append(steps, fs140AlarmOfTheRollback(world, nil)...)
+	steps = append(steps, fs140WitnessAgain(world, &witnessedAt), fs140ServeD(world, true), fs140WitnessAgain(world, &witnessedAt), fs140NoMoreAlarms(world))
+	schedule := fs140Schedule("FS-140 rollback on a kept log", world, steps...)
+	schedule.Refuses = "a log H serves ending below the pin of d, which restarted on the log it kept and moves to no state of H's"
 	return schedule
 }
 

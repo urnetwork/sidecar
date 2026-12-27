@@ -23,7 +23,7 @@ import (
 
 const testSessionRenderersDirectory = "testdata/session/renderers/harness-1"
 
-// A golden: the request harness-1 sends, RFC 8785, and request_sha256.
+// A golden: the request sent, RFC 8785, and request_sha256. A request that shows no meter is still harness-1's.
 type testSessionRendererGolden struct {
 	Request       json.RawMessage `json:"request"`
 	RequestSha256 string          `json:"request_sha256"`
@@ -191,10 +191,10 @@ func testSessionRenderCases(t *testing.T) []*testSessionRenderCase {
 	return cases
 }
 
-// The input of a case's call: harness-1's context of the path, the goldens' params.
+// The input of a case's call: this release's context of the path, the goldens' params.
 func testSessionRenderInput(t *testing.T, c *testSessionRenderCase) *SessionRenderInput {
 	t.Helper()
-	renderer, err := SessionRendererOf(SessionRendererHarness2)
+	renderer, err := SessionRendererOf(SessionRendererHarness3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,10 +207,10 @@ func testSessionRenderInput(t *testing.T, c *testSessionRenderCase) *SessionRend
 	return input
 }
 
-// Meter-free contexts still render as harness-1 rendered them. Use the
+// Meter-free contexts render the bytes harness-1 rendered. Use the
 // existing goldens to check both the request bytes and the request hash.
 func TestSessionRendererGoldens(t *testing.T) {
-	renderer, err := SessionRendererOf(SessionRendererHarness2)
+	renderer, err := SessionRendererOf(SessionRendererHarness3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +258,7 @@ func TestSessionRendererGoldens(t *testing.T) {
 // The renderer's legacy behavior: the ordered sections, the tool, the reasoning sent back, the arguments in
 // RFC 8785 form, the untrusted result fenced with the marker inside it broken, and the model change rendering nothing.
 func TestSessionHarnessRendersLegacyTurn(t *testing.T) {
-	renderer, err := SessionRendererOf(SessionRendererHarness2)
+	renderer, err := SessionRendererOf(SessionRendererHarness3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +294,7 @@ func TestSessionHarnessRendersLegacyTurn(t *testing.T) {
 // A pruned part leaves the call checkable: request_sha256 needs no part's bytes, so the hash with the part dropped is
 // the hash with it held, while the request as sent cannot render, and the display form shows the pruned marker.
 func TestSessionRequestSha256SurvivesAPrunedPart(t *testing.T) {
-	renderer, err := SessionRendererOf(SessionRendererHarness2)
+	renderer, err := SessionRendererOf(SessionRendererHarness3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,13 +363,12 @@ func (self testSessionRenderer) Render(context *SessionRenderContext) (*InferReq
 	return &InferRequest{}, nil
 }
 
-// The registry: the current Harness renderer, harness-2, which replays calls recorded before the meter's cached share,
-// and harness-1, which replays calls recorded before the meter, are held;
+// The registry holds the current Harness renderer and neither of the two it took the place of (QD-1631);
 // a gateway renderer registers once, a second of its id and an id that is no renderer's panic; an id it does not hold
 // answers unknown.
 func TestSessionRendererRegistry(t *testing.T) {
-	if ids := SessionRendererIds(); !slices.Contains(ids, SessionRendererHarness3) || !slices.Contains(ids, SessionRendererHarness2) ||
-		!slices.Contains(ids, SessionRendererHarness1) {
+	if ids := SessionRendererIds(); !slices.Contains(ids, SessionRendererHarness3) || slices.Contains(ids, "harness-2") ||
+		slices.Contains(ids, "harness-1") {
 		t.Fatalf("renderers %v", ids)
 	}
 	const gatewayId = "gateway-test_api-1"
@@ -380,7 +379,7 @@ func TestSessionRendererRegistry(t *testing.T) {
 	if _, err := SessionRendererOf(gatewayId); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{gatewayId, SessionRendererHarness3, SessionRendererHarness2, SessionRendererHarness1, "harness-0", "gateway-Responses-1", "renderer-1", ""} {
+	for _, id := range []string{gatewayId, SessionRendererHarness3, "harness-0", "gateway-Responses-1", "renderer-1", ""} {
 		panicked := func() (panicked bool) {
 			defer func() { panicked = recover() != nil }()
 			RegisterSessionRenderer(testSessionRenderer{id: id})

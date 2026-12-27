@@ -17,7 +17,11 @@
 //	           raised; no renewal after
 //	withdraw   Withdraw: a newer entry at version + 1 holding only a withdrawal's fields (plan-RECORD-m6-carrier#1),
 //	           terminal, after which the run's claims read off; SetRuns' off withdraws every running item of its
-//	           project at once (§16.10's claims row: off still withdraws a running announcement)
+//	           project at once (§16.10's claims row: off still withdraws a running announcement). It holds for the run's
+//	           life: a run withdrawn before its start delay is never announced, and neither a title that comes later,
+//	           nor a run that idles, ends and moves again, nor a restart announces it. An open run whose session starts
+//	           again under off is withdrawn too, until a session of it starts under another value, which announces the
+//	           run afresh under another id, whether or not the run ended between them
 //	where      a run in an evs repo names the repo's id, and the project label and branch only while the repo holds a
 //	           live item that is no private marker (RepoItem); else private true with project and branch empty, and a
 //	           live item is rewritten so once a write, a renewal or Reconcile finds the repo's marker; a run in no evs
@@ -34,7 +38,9 @@
 //	           appended, so a restart never writes a version again; Resume, at a start, ends the runs that ended
 //	           meanwhile (§16.11's offline row) and keeps the rest, which renew once they move
 //	offline    an entry written offline journals in the record writer and pushes once the sidecar is back, a
-//	           renewal carrying its old renewed time, so readers let the item expire while it was away
+//	           renewal carrying its old renewed time, so readers let the item expire while it was away; an item of
+//	           format 2's card, which has no journal, is kept with its run as it was written and goes to the card at
+//	           the first sync that reaches the directory again, unless a later version of it went first
 //	close      Close stops the renewal timer and every write after it: the process's stop, after which an open
 //	           run's item expires unless the next process's Resume or a move renews it
 //	moderated  a run whose item an erasure took, which this sidecar's card leaves out from its return on
@@ -42,9 +48,10 @@
 //	           journal (DirectoryRunsArgs.Moderated), and a carried draft the card left out answers so too; the run
 //	           keeps that in its kept item, so a restart announces it no more either. A renewal, a move or a rewritten
 //	           where writes nothing, a claim or handoff is refused (ErrDirectoryRunModerated), a withdrawal has nothing
-//	           left to withdraw, and its end forgets it
+//	           left to withdraw, and its end forgets the item, though not that the run is announced no more
 //
-// Barriers: directory.run.before and .after around each append, keyed by the announcement's id. Safe for concurrent
+// Barriers: directory.run.before and .after around each append, keyed by the announcement's id, and
+// directory.run.forget.before between an end's entry and its run's forgetting, keyed by the run's id. Safe for concurrent
 // use. Locks: writeLock, then stateLock. writeLock is held across a write's whole build, its RepoItem call to the
 // directory client included, which calls nothing of these runs back; stateLock is never held across a call out, an
 // append or a store write.
@@ -55,10 +62,12 @@ import (
 	"context"
 	cryptorand "crypto/rand"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -74,6 +83,8 @@ import (
 const (
 	directoryRunsStorePrefix  = "runs/"
 	directoryRunsStoreVersion = 1
+	// one empty file a run that ended and is announced no more, by its run id
+	directoryRunsSilencedPrefix = "runs-silenced/"
 )
 
 var (
@@ -83,7 +94,7 @@ var (
 	ErrDirectoryRunsHeld = errors.New("directory runs are not announced yet")
 	// No run of this sidecar's is open under that id: a session no run binds, or a run that ended or was withdrawn.
 	ErrDirectoryRunUnknown = errors.New("directory run not open")
-	// The harness config, where SetRuns keeps a member's value (QD-577), cannot be written yet: the value is not kept.
+	// The harness config, where SetRuns keeps a member's value (QD-577), did not take it, and the error says why.
 	ErrDirectoryRunsConfigUnavailable = errors.New("directory runs value cannot be kept")
 	// The runs closed: nothing more is written in this process.
 	ErrDirectoryRunsClosed = errors.New("directory runs closed")
@@ -157,7 +168,7 @@ func DefaultDirectoryRunsSettings() *DirectoryRunsSettings {
 }
 
 // Where SetRuns keeps a member's claims value: the harness config in the author's vault, per project, "" its
-// default (plan-RECORD-small-readings #11; plan-MCP-harness-config-schema #1). Nil until its writer is built.
+// default (plan-RECORD-small-readings #11; plan-MCP-harness-config-schema #1): directory_runs_config.go's.
 type DirectoryRunsConfig interface {
 	SetMemberClaims(ctx context.Context, projectKey string, claims DirectoryRunClaims) error
 }
@@ -246,13 +257,25 @@ type directoryRun struct {
 	// An erasure took its item, which this sidecar's card leaves out: it is announced no more (the file's header's
 	// moderated row).
 	Moderated bool `json:"moderated,omitempty"`
+	// The person withdrew it: its claims read off for the run's life, whatever value its sessions start under.
+	Withdrawn bool `json:"withdrawn,omitempty"`
+	// A session's start under off withdrew it, not the person. A withdrawn item kept with neither, by a release before
+	// the two were told apart, is read as the person's.
+	Narrowed bool `json:"narrowed,omitempty"`
 	// Exact terminal item still owed to the directory after interruption.
 	PendingTerminal *protocol.Announcement `json:"pending_terminal,omitempty"`
 	// Its person shows it to the team (directory_run_shown.go), so Held doesn't hold it, and no hook changes what it says.
 	Shown bool `json:"shown,omitempty"`
+	// The last item, exactly, when an outage kept it from the directory (the file's header's offline row).
+	Owed *protocol.Announcement `json:"owed,omitempty"`
 	// Kept in memory only: when it last moved, and whether an entry waits for its start delay.
 	movedMillis int64
 	startDue    bool
+	// Kept in memory only: a start under prompt or auto made while the last item's end was still owed, which waits for it
+	// (startAgain).
+	again *DirectoryRunStart
+	// Kept in memory only: its session ended and none started since, so the run is to be forgotten (end).
+	ended bool
 }
 
 // The store's document of a run.
@@ -285,6 +308,8 @@ type DirectoryRuns struct {
 	stateLock sync.Mutex
 	loaded    bool
 	runIdRuns map[Id]*directoryRun
+	// runs that ended withdrawn or moderated: one that moves again starts withdrawn
+	silencedRunIds map[Id]bool
 	// the renewal's timer, set once a run is announced
 	renewStop func() bool
 	closed    bool
@@ -347,6 +372,7 @@ func NewDirectoryRuns(args *DirectoryRunsArgs) (*DirectoryRuns, error) {
 		random:            random,
 		log:               log,
 		runIdRuns:         map[Id]*directoryRun{},
+		silencedRunIds:    map[Id]bool{},
 	}, nil
 }
 
@@ -367,6 +393,7 @@ func (self *DirectoryClient) Runs() *DirectoryRuns {
 	if self.store != nil {
 		store = self.store.store
 	}
+	runsConfig, _ := self.runsConfig.(DirectoryRunsConfig)
 	runs, err := NewDirectoryRuns(&DirectoryRunsArgs{
 		SidecarId: self.sidecarId,
 		// announce entries at format 1, this sidecar's card from format 2 (directory_format2.go)
@@ -379,6 +406,7 @@ func (self *DirectoryClient) Runs() *DirectoryRuns {
 		// what this sidecar's card leaves out, an erasure having taken it (directory_cards_erasure.go)
 		Moderated:         self.cardItemModerated,
 		Held:              self.holdUnasked,
+		Config:            runsConfig,
 		Clock:             self.clock,
 		DirectorySettings: self.settings,
 		Log:               self.log,
@@ -396,7 +424,7 @@ func directoryRunStoreName(announcementId Id) string {
 	return directoryRunsStorePrefix + recordChainIdText(announcementId)
 }
 
-// Reads the kept items once, keeping each open run.
+// Reads the kept items once, keeping each open run, and the runs announced no more.
 func (self *DirectoryRuns) load() error {
 	self.stateLock.Lock()
 	loaded := self.loaded
@@ -431,12 +459,24 @@ func (self *DirectoryRuns) load() error {
 		}
 		runs = append(runs, document.Run)
 	}
+	silenced, err := self.store.List(directoryRunsSilencedPrefix)
+	if err != nil {
+		return err
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.loaded {
 		return nil
 	}
+	for _, entry := range silenced {
+		if runId, err := hex.DecodeString(strings.TrimPrefix(entry.Name, directoryRunsSilencedPrefix)); err == nil && len(runId) == len(Id{}) {
+			self.silencedRunIds[Id(runId)] = true
+		}
+	}
 	for _, run := range runs {
+		if DirectoryAnnouncementState(run.State) == DirectoryAnnouncementStateWithdrawn && !run.Narrowed {
+			run.Withdrawn = true
+		}
 		if self.held && !run.Shown && run.PendingTerminal == nil {
 			// announced before they were held: it is renewed no more, and lapses
 			continue
@@ -467,6 +507,12 @@ func (self *directoryRun) open() bool {
 	state := DirectoryAnnouncementState(self.State)
 	return 0 < self.Version && state != DirectoryAnnouncementStateEnded && state != DirectoryAnnouncementStateHandedOff &&
 		state != DirectoryAnnouncementStateWithdrawn
+}
+
+// Whether a run's item came to its end with nothing of it still owed to the directory, and nothing holds the run back: a
+// session that starts under prompt or auto announces it afresh.
+func (self *directoryRun) lapsed() bool {
+	return 0 < self.Version && !self.open() && self.PendingTerminal == nil && self.Owed == nil && !self.Withdrawn && !self.Moderated
 }
 
 // A run's claims, parsed.
@@ -518,8 +564,14 @@ func (self *DirectoryRuns) newId() (Id, error) {
 
 // A run starts (§16.11's start row): auto schedules its item StartDelay on; prompt holds it for its first claim; off
 // keeps it so a claim is refused naming the setting. A run already held, a restart's or a resumed session's, keeps
-// its item and takes the session's value.
+// its item and takes the session's value, off withdrawing the item; one whose item is over takes a new one, once the
+// directory has the end of the last. A run the person withdrew stays withdrawn.
 func (self *DirectoryRuns) Started(start *DirectoryRunStart) error {
+	return self.started(start, false)
+}
+
+// Started; waited is a start its run holds as again, made only while the run still holds it.
+func (self *DirectoryRuns) started(start *DirectoryRunStart, waited bool) error {
 	if start == nil {
 		return fmt.Errorf("%w: no run", ErrDirectoryFormatInvalid)
 	}
@@ -537,16 +589,47 @@ func (self *DirectoryRuns) Started(start *DirectoryRunStart) error {
 	nowMillis := self.clock.Now().UnixMilli()
 	// the title's first line alone: a prompt past it stays in the vault (I-20)
 	title, _, _ := strings.Cut(strings.ReplaceAll(start.Title, "\r", "\n"), "\n")
-	due, changed := func() (bool, bool) {
+	due, changed, narrowed, err := func() (bool, bool, bool, error) {
 		// with update's lock, which rewrites a run whole from a copy
 		self.writeLock.Lock()
 		defer self.writeLock.Unlock()
+		if waited {
+			if held, ok := self.runOf(start.RunId); !ok || held.again != start {
+				// it ended, was withdrawn or started otherwise meanwhile
+				return false, false, false, nil
+			}
+		}
+		if start.Claims.effective() != DirectoryRunClaimsOff {
+			if err := self.forgetLapsed(start.RunId); err != nil {
+				return false, false, false, err
+			}
+		}
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		run, held := self.runIdRuns[start.RunId]
 		if !held {
-			run = &directoryRun{RunId: start.RunId, AnnouncementId: announcementId, StartedMillis: nowMillis, State: uint32(DirectoryAnnouncementStateActive)}
+			run = &directoryRun{RunId: start.RunId, AnnouncementId: announcementId, StartedMillis: nowMillis, State: uint32(DirectoryAnnouncementStateActive),
+				Withdrawn: self.silencedRunIds[start.RunId]}
 			self.runIdRuns[start.RunId] = run
+		}
+		// this start is the newer one, and the run is not over with the session that ended before it
+		run.again, run.ended = nil, false
+		if run.Withdrawn {
+			run.Claims = DirectoryRunClaimsOff
+			run.movedMillis = nowMillis
+			return false, false, false, nil
+		}
+		if start.Claims.effective() == DirectoryRunClaimsOff && (run.open() || run.PendingTerminal != nil) {
+			// the session starts under off: what the run announced under another value goes
+			run.movedMillis = nowMillis
+			return false, false, true, nil
+		}
+		if run.PendingTerminal != nil && !run.Moderated {
+			// the last item's end has not reached the directory, and an item of this start's own goes after it
+			again := *start
+			run.again = &again
+			run.movedMillis = nowMillis
+			return false, false, false, nil
 		}
 		before := *run
 		run.Claims = start.Claims.effective()
@@ -569,14 +652,20 @@ func (self *DirectoryRuns) Started(start *DirectoryRunStart) error {
 		}
 		if run.Claims == DirectoryRunClaimsAuto && run.Version == 0 {
 			run.startDue = true
-			return true, false
+			return true, false, false, nil
 		}
 		// a session resuming an announced run with other who, what or where: a content change
 		changed := run.open() && (!directoryRunIdEqual(before.AgentId, run.AgentId) || before.AgentLabel != run.AgentLabel ||
 			before.Harness != run.Harness || before.Model != run.Model || before.Title != run.Title ||
 			!directoryRunIdEqual(before.RepoId, run.RepoId) || before.Project != run.Project || before.Branch != run.Branch)
-		return false, changed
+		return false, changed, false, nil
 	}()
+	if err != nil {
+		return err
+	}
+	if narrowed {
+		return self.withdraw(start.RunId, false)
+	}
 	if changed {
 		err := self.updateOnly(start.RunId, RecordSourceHook, func(run *directoryRun) (bool, error) {
 			if !run.open() {
@@ -605,6 +694,48 @@ func (self *DirectoryRuns) Started(start *DirectoryRunStart) error {
 	return nil
 }
 
+// Forgets a run whose item is over (lapsed), so that its next start takes an item of its own: state 4 and an end are
+// terminal, and another entry of theirs would announce nothing. One whose item an erasure took stays held, announced no
+// more. The caller holds writeLock.
+func (self *DirectoryRuns) forgetLapsed(runId Id) error {
+	run, ok := self.runOf(runId)
+	if !ok || !run.lapsed() {
+		return nil
+	}
+	if moderated, err := self.moderatedRun(run); moderated || err != nil {
+		return err
+	}
+	self.forget(runId)
+	return nil
+}
+
+// Makes the start that waits for the end of its run's last item (again), once that end is written.
+func (self *DirectoryRuns) startAgain(again *DirectoryRunStart) error {
+	// an update writes first what the run owes of its end, and this one changes nothing
+	err := self.updateOnly(again.RunId, RecordSourceHook, func(run *directoryRun) (bool, error) { return false, nil })
+	if errors.Is(err, ErrDirectoryRunModerated) {
+		// an erasure took the item: the run is announced no more
+		self.dropAgain(again.RunId)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return self.started(again, true)
+}
+
+// Forgets a start that waits: its session ended too, or its run is withdrawn.
+func (self *DirectoryRuns) dropAgain(runId Id) {
+	// with update's lock, which rewrites a run whole from a copy
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if run, ok := self.runIdRuns[runId]; ok {
+		run.again = nil
+	}
+}
+
 // Whether two optional ids are both nil or the same id.
 func directoryRunIdEqual(a *Id, b *Id) bool {
 	if a == nil || b == nil {
@@ -613,10 +744,10 @@ func directoryRunIdEqual(a *Id, b *Id) bool {
 	return *a == *b
 }
 
-// The start's entry, unless another write took the run first.
+// The start's entry, unless another write took the run first or the run was withdrawn meanwhile.
 func (self *DirectoryRuns) announceDue(runId Id) error {
 	return self.updateOnly(runId, RecordSourceHook, func(run *directoryRun) (bool, error) {
-		if !run.startDue || 0 < run.Version {
+		if !run.startDue || 0 < run.Version || run.Claims != DirectoryRunClaimsAuto {
 			run.startDue = false
 			return false, nil
 		}
@@ -625,8 +756,8 @@ func (self *DirectoryRuns) announceDue(runId Id) error {
 	})
 }
 
-// A run moved: a hook event or a tool call, which keeps it renewing (§16.11's renew row), and a where a repo's
-// marker changed since is rewritten.
+// A run moved: a hook event or a tool call, which keeps it renewing (§16.11's renew row), after a restart too, which
+// sets no renewal of its own, and a where a repo's marker changed since is rewritten.
 func (self *DirectoryRuns) Moved(runId Id) {
 	if self.load() != nil {
 		return
@@ -642,16 +773,25 @@ func (self *DirectoryRuns) Moved(runId Id) {
 	if err := self.reconcileRun(runId); err != nil {
 		self.log.Warningf("[directory]a run's where was not rewritten: %s", err)
 	}
+	self.scheduleRenew()
 }
 
 // The run ended, at SessionEnd or its Coverage entry (§16.11's end row): its item ended, or handed_off where its
 // handoff names a member or an agent, at a raised version; a run never announced, or one whose item an erasure took
-// (ErrDirectoryRunModerated, which is ErrDirectoryRunUnknown), is forgotten with nothing written.
+// (ErrDirectoryRunModerated, which is ErrDirectoryRunUnknown), is forgotten with nothing written. One the person
+// withdrew, or an erasure took, is announced no more should it move again.
 func (self *DirectoryRuns) Ended(runId Id) error {
 	if err := self.load(); err != nil {
 		return err
 	}
+	self.dropAgain(runId)
+	return self.end(runId)
+}
+
+// Ended, for a run whose end a sync writes too: one that started again since goes on.
+func (self *DirectoryRuns) end(runId Id) error {
 	_, err := self.update(runId, RecordSourceHook, func(run *directoryRun) (bool, error) {
+		run.ended = true
 		if !run.open() {
 			return false, nil
 		}
@@ -665,7 +805,54 @@ func (self *DirectoryRuns) Ended(runId Id) error {
 	if err != nil && !errors.Is(err, ErrDirectoryRunUnknown) {
 		return err
 	}
-	self.forget(runId)
+	testHookBarrier("directory.run.forget.before", recordChainIdText(runId))
+	again, err := func() (*DirectoryRunStart, error) {
+		// with started's lock: a session that started since the entry keeps its run
+		self.writeLock.Lock()
+		defer self.writeLock.Unlock()
+		run, ok := self.runOf(runId)
+		if ok && (run.Withdrawn || run.Moderated) {
+			if err := self.silence(runId); err != nil {
+				// the item stays held, which says the same
+				return nil, err
+			}
+		} else if ok && run.again != nil {
+			return run.again, nil
+		} else if !ok || !run.ended {
+			return nil, nil
+		}
+		self.forget(runId)
+		return nil, nil
+	}()
+	if err != nil || again == nil {
+		return err
+	}
+	return self.startAgain(again)
+}
+
+// Keeps that a run is announced no more, in the store first, once its item is forgotten.
+func (self *DirectoryRuns) silence(runId Id) error {
+	silenced := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.silencedRunIds[runId]
+	}()
+	if silenced {
+		return nil
+	}
+	if self.store != nil {
+		writer, err := self.store.Create(directoryRunsSilencedPrefix + recordChainIdText(runId))
+		if err != nil {
+			return err
+		}
+		defer writer.Close()
+		if err := writer.Commit(); err != nil {
+			return err
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.silencedRunIds[runId] = true
 	return nil
 }
 
@@ -675,10 +862,24 @@ func (self *DirectoryRuns) Withdraw(runId Id) error {
 	if err := self.load(); err != nil {
 		return err
 	}
+	self.dropAgain(runId)
+	return self.withdraw(runId, true)
+}
+
+// Withdraw, for the run's life where the person asked it (byPerson), else until a session of the run starts under
+// another value.
+func (self *DirectoryRuns) withdraw(runId Id, byPerson bool) error {
+	if err := self.load(); err != nil {
+		return err
+	}
 	_, err := self.update(runId, RecordSourceHook, func(run *directoryRun) (bool, error) {
 		run.Claims = DirectoryRunClaimsOff
+		run.startDue = false
+		run.Withdrawn = run.Withdrawn || byPerson
+		run.Narrowed = !run.Withdrawn
 		if !run.open() {
-			return false, nil
+			// no entry carries it, so a restart reads it here
+			return false, self.persist(run)
 		}
 		run.State = uint32(DirectoryAnnouncementStateWithdrawn)
 		run.Version += 1
@@ -705,7 +906,7 @@ func (self *DirectoryRuns) Reconcile() error {
 		defer self.stateLock.Unlock()
 		runIds := []Id{}
 		for runId, run := range self.runIdRuns {
-			if run.PendingTerminal != nil || (run.open() && run.RepoId != nil) {
+			if run.PendingTerminal != nil || run.again != nil || run.Owed != nil || (run.open() && run.RepoId != nil) {
 				runIds = append(runIds, runId)
 			}
 		}
@@ -718,16 +919,23 @@ func (self *DirectoryRuns) Reconcile() error {
 	return errors.Join(errs...)
 }
 
-// One run's where rewritten when it turned private since its last entry (§16.11's runs row).
+// One run's where rewritten when it turned private since its last entry (§16.11's runs row), else what an outage kept
+// from the directory.
 func (self *DirectoryRuns) reconcileRun(runId Id) error {
 	run, ok := self.runOf(runId)
+	if ok && run.again != nil {
+		return self.startAgain(run.again)
+	}
 	if ok && run.PendingTerminal != nil {
 		if DirectoryAnnouncementState(run.State) != DirectoryAnnouncementStateWithdrawn {
-			return self.Ended(runId)
+			return self.end(runId)
 		}
-		return self.Withdraw(runId)
+		return self.withdraw(runId, false)
 	}
 	if !ok || !run.open() || run.RepoId == nil || run.Private || !self.repoPrivate(*run.RepoId) {
+		if ok && run.Owed != nil {
+			return self.publishOwed(runId)
+		}
 		return nil
 	}
 	_, err := self.update(runId, RecordSourceHook, func(run *directoryRun) (bool, error) {
@@ -806,9 +1014,14 @@ func (self *DirectoryRuns) withdrawProject(projectKey string) error {
 // The member's claims value for a project, "" its default (§16.10's claims row; `ur directory runs`, the SDK's
 // SetRuns), the person's act on /dev/tty or in an app and never through MCP: off withdraws every running item of the
 // project at once, a narrower value applies from each run's next session, and the value is kept in the harness config
-// (QD-577), whose writer is not bound yet, so keeping it answers ErrDirectoryRunsConfigUnavailable after any
-// withdrawal.
+// (QD-577), which every device of the member's reads. A value the config did not take answers
+// ErrDirectoryRunsConfigUnavailable, after any withdrawal.
 func (self *DirectoryClient) SetRuns(ctx context.Context, projectKey string, claims DirectoryRunClaims) error {
+	if claims.effective() == DirectoryRunClaimsOff {
+		if err := self.WithdrawRuns(projectKey); err != nil {
+			return err
+		}
+	}
 	if self.readOnly {
 		return ErrDirectoryReadOnly
 	}
@@ -816,17 +1029,28 @@ func (self *DirectoryClient) SetRuns(ctx context.Context, projectKey string, cla
 	if runs == nil {
 		return ErrDirectoryNoWriter
 	}
-	if claims.effective() == DirectoryRunClaimsOff {
-		if err := runs.withdrawProject(projectKey); err != nil {
-			return err
-		}
-	} else if runs.held {
+	if runs.held && claims.effective() != DirectoryRunClaimsOff {
 		return ErrDirectoryRunsHeld
 	}
 	if runs.config == nil {
 		return ErrDirectoryRunsConfigUnavailable
 	}
-	return runs.config.SetMemberClaims(ctx, projectKey, claims.effective())
+	if err := runs.config.SetMemberClaims(ctx, projectKey, claims.effective()); err != nil {
+		return fmt.Errorf("%w: %w", ErrDirectoryRunsConfigUnavailable, err)
+	}
+	return nil
+}
+
+// Withdraws every running item of the project, "" every project's, as SetRuns does at off, and keeps no value.
+func (self *DirectoryClient) WithdrawRuns(projectKey string) error {
+	if self.readOnly {
+		return ErrDirectoryReadOnly
+	}
+	runs := self.Runs()
+	if runs == nil {
+		return ErrDirectoryNoWriter
+	}
+	return runs.withdrawProject(projectKey)
 }
 
 // `ur directory withdraw <id>` and the app's toggle: withdraws this sidecar's run item of announcementId.
@@ -919,6 +1143,10 @@ func (self *DirectoryRuns) update(runId Id, source RecordSource, change func(run
 	}
 	if !run.open() {
 		run.PendingTerminal = item
+		run.Owed = nil
+	} else if run.Owed != nil {
+		// this version goes in the owed one's place
+		run.Owed = item
 	}
 	if err := self.persist(run); err != nil {
 		return nil, err
@@ -935,12 +1163,61 @@ func (self *DirectoryRuns) update(runId Id, source RecordSource, change func(run
 		}
 		return nil, fmt.Errorf("%w: %s", ErrDirectoryRunModerated, runId)
 	}
+	if directoryAway(err) {
+		if err := self.owe(run, item); err != nil {
+			return nil, err
+		}
+		ref, err = &RecordEntryRef{Spooled: true}, nil
+	} else if err == nil && run.Owed != nil {
+		err = self.owe(run, nil)
+	}
 	if err != nil {
 		return nil, err
 	}
 	// the renewal timer runs while a run is open; setting it waits on nothing (scheduleRenew's timeout is positive)
 	self.scheduleRenew()
 	return ref, nil
+}
+
+// Whether err says that the directory could not be reached for now, which a journaled entry waits out.
+func directoryAway(err error) bool {
+	if code, ok := RecordStreamRefusalCode(err); ok {
+		return code == protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE
+	}
+	var networkErr net.Error
+	return errors.As(err, &networkErr)
+}
+
+// Keeps item as what the directory is still owed of run, nil once it has it. The caller holds writeLock.
+func (self *DirectoryRuns) owe(run *directoryRun, item *protocol.Announcement) error {
+	owing := *run
+	owing.Owed = item
+	if err := self.persist(&owing); err != nil {
+		return err
+	}
+	self.keep(&owing)
+	return nil
+}
+
+// Writes what an outage kept from the directory, as it was written then.
+func (self *DirectoryRuns) publishOwed(runId Id) error {
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
+	run, ok := self.runOf(runId)
+	if self.isClosed() || !ok || run.Owed == nil || run.PendingTerminal != nil {
+		return nil
+	}
+	if moderated, err := self.moderatedRun(run); moderated || err != nil {
+		return err
+	}
+	_, err := self.append(run, run.Owed, RecordSourceHook)
+	if errors.Is(err, ErrDirectoryItemModerated) {
+		return self.markModerated(run)
+	}
+	if err != nil {
+		return err
+	}
+	return self.owe(run, nil)
 }
 
 // Clears the intent only once the writer has committed or durably queued the exact version.

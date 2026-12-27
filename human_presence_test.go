@@ -9,11 +9,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -63,6 +65,12 @@ func TestHumanInputDeviceProof(t *testing.T) {
 	}
 	identity := world.sidecar.Identity()
 	digest := sha256.Sum256(transcript)
+	// the agent's name is shown and never signed: AgentId is what the authorization binds (QD-2000)
+	named := *request
+	named.AgentName = "build-helper"
+	if same, err := named.Approval(answer.Uses); err != nil || !bytes.Equal(same, transcript) {
+		t.Fatal("the shown name changed the signed request")
+	}
 	expected := bytes.Join([][]byte{{1}, identity.NetworkId.Bytes(), world.memberId.Bytes(), digest[:]}, nil)
 	keys := world.authority.LiveKeys(identity.SidecarId)
 	if !bytes.Equal(expected, signed.GetBody()) || len(keys) != 1 ||
@@ -182,6 +190,17 @@ func TestHumanInputDeviceUnsupported(t *testing.T) {
 	if _, err := device.Prompt(t.Context(), request); !errors.Is(err, ErrHumanInputField) || !bytes.Equal(held, make([]byte, len(held))) {
 		t.Fatal("accepted or retained reusable code")
 	}
+	// a run that read outside content takes a value once, whatever a dialog answers, and gives the same one back to a run
+	// that did not
+	request.Fields[0].Kind = "text"
+	for _, tainted := range []bool{true, false} {
+		request.Tainted, held = tainted, []byte("synthetic answer")
+		answer, err := device.Prompt(t.Context(), request)
+		if tainted && (!errors.Is(err, ErrHumanInputField) || !bytes.Equal(held, make([]byte, len(held)))) || !tainted && err != nil {
+			t.Errorf("a run that read outside content %v keeps a value for the run: %v", tainted, err)
+		}
+		answer.clear()
+	}
 	world.authority.stateLock.Lock()
 	world.authority.liveKeys = nil
 	world.authority.stateLock.Unlock()
@@ -282,6 +301,114 @@ func TestHumanInputDeviceCannotSignDirectly(t *testing.T) {
 	}
 }
 
+// A device says before anything is asked whether its person can answer, and
+// one that cannot refuses with the plain words where it knows no other.
+func TestHumanInputDeviceReady(t *testing.T) {
+	device, world, request := newTestHumanDevice(t)
+	broker := &HumanInput{settings: HumanInputSettings{Host: device}}
+	if !broker.ready() {
+		t.Fatal("a device with a registered presence key cannot ask")
+	}
+	if (*HumanInput)(nil).ready() {
+		t.Fatal("a device with no dialog can ask")
+	}
+	setCapabilities := func(capabilities uint32) {
+		world.authority.stateLock.Lock()
+		defer world.authority.stateLock.Unlock()
+		world.authority.sidecars[request.DeviceId].Row.Capabilities = capabilities
+	}
+	setCapabilities(uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
+	if broker.ready() {
+		t.Fatal("a read-only device can ask")
+	}
+	setCapabilities(0)
+	if !broker.ready() {
+		t.Fatal("the device's capability did not come back")
+	}
+	world.authority.stateLock.Lock()
+	world.authority.liveKeys = nil
+	world.authority.stateLock.Unlock()
+	if broker.ready() {
+		t.Fatal("a device with no presence key can ask")
+	}
+	if err := world.sidecar.humanInputRefusal(t.Context()); err != ErrHumanInputUnavailable {
+		t.Fatalf("a member with no other device was told %v", err)
+	}
+}
+
+// Over a verified log and the head its base names: the refusal offers the
+// member's other device once that one holds a presence key, and never the
+// device of another member (HUMAN-7, §37.15).
+func TestHumanInputRefusalNamesTheDevice(t *testing.T) {
+	net := newTestBridgeCompileNet(t)
+	net.namesFile = testConfigMarshal(t, &protocol.ConfigNameTable{Names: []*protocol.ConfigName{
+		{SidecarId: net.host.sidecarId.Bytes(), Name: "dana-laptop"},
+		{SidecarId: net.peer.sidecarId.Bytes(), Name: "dana-phone"},
+		{SidecarId: net.other.sidecarId.Bytes(), Name: "sam-phone"},
+	}})
+	keys := testPresenceKeys(t)
+	net.registerPresenceKey(net.other, keys[0])
+	client := &ConfigClient{}
+	client.configLog.Store(net.log)
+	device := &Sidecar{settings: &SidecarSettings{Clock: &testModelExitClock{now: time.UnixMilli(net.timeMs)}}}
+	device.identity = &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.host.sidecarId}
+	device.authorities.authority = &ConfigAuthority{client: client}
+	device.configFollower.Store(&SidecarConfigFollower{
+		sidecar: device, state: NewMonitorValue(SidecarConfigFollowerStanding), client: client,
+	})
+	hold := func() {
+		base := net.log.State().Base()
+		held := &configClientLocalHead{version: base.GetConfigVersion(), head: net.view().Head()}
+		if copy(held.chain[:], base.GetConfigHeadSha256()) != len(held.chain) {
+			t.Fatal("missing head digest")
+		}
+		client.localHead.Store(held)
+	}
+	hold()
+	if err := device.humanInputRefusal(t.Context()); err != ErrHumanInputUnavailable {
+		t.Fatalf("with no presence key of the member's own: %v", err)
+	}
+	net.registerPresenceKey(net.peer, keys[1])
+	hold()
+	// a private input's record names the device that asked by the same table
+	if name := device.humanInputOwnName(t.Context()); name != "dana-laptop" {
+		t.Fatalf("the device calls itself %q", name)
+	}
+	err := device.humanInputRefusal(t.Context())
+	if !errors.Is(err, ErrHumanInputUnavailable) || err.Error() != ErrHumanInputUnavailable.Error()+", such as dana-phone" {
+		t.Fatalf("with the phone's presence key registered: %v", err)
+	}
+}
+
+// The refusal offers the member's own named device whose presence key is
+// the newest, and none where no device qualifies (§37.15).
+func TestHumanInputDeviceName(t *testing.T) {
+	memberId, phone, tablet, desktop := NewId(), NewId(), NewId(), NewId()
+	key := func(owner Id, purpose bridge.KeyPurpose, at uint64, revokedAt uint64) *bridge.KeyRow {
+		return &bridge.KeyRow{MemberId: owner.Bytes(), Purpose: purpose, Alg: bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256, At: at, RevokedAt: revokedAt}
+	}
+	const presence = bridge.KeyPurpose_KEY_PURPOSE_PRESENCE
+	names := map[Id]string{phone: "dana-phone", tablet: "dana-tablet"}
+	for i, test := range []struct {
+		keys map[Id][]*bridge.KeyRow
+		want string
+	}{
+		{want: ""},
+		{keys: map[Id][]*bridge.KeyRow{phone: {key(memberId, presence, 7, 0)}}, want: "dana-phone"},
+		{keys: map[Id][]*bridge.KeyRow{phone: {key(memberId, presence, 7, 0)}, tablet: {key(memberId, presence, 9, 0)}}, want: "dana-tablet"},
+		{keys: map[Id][]*bridge.KeyRow{phone: {key(memberId, presence, 7, 0)}, tablet: {key(memberId, presence, 9, 11)}}, want: "dana-phone"},
+		{keys: map[Id][]*bridge.KeyRow{phone: {key(NewId(), presence, 7, 0)}}, want: ""},
+		{keys: map[Id][]*bridge.KeyRow{phone: {key(memberId, bridge.KeyPurpose_KEY_PURPOSE_SSHSIG, 7, 0)}}, want: ""},
+		// a device with no name in the config cannot be told apart by one
+		{keys: map[Id][]*bridge.KeyRow{desktop: {key(memberId, presence, 12, 0)}}, want: ""},
+	} {
+		keysOf := func(deviceId Id) []*bridge.KeyRow { return test.keys[deviceId] }
+		if got := humanInputDeviceName([]Id{phone, tablet, desktop}, names, keysOf, memberId); got != test.want {
+			t.Errorf("case %d names %q, want %q", i, got, test.want)
+		}
+	}
+}
+
 // Refuse a UI which changed a field or destination before returning the
 // user's choice. The original request is never shared with a dialog.
 func TestHumanInputDeviceDialogMutation(t *testing.T) {
@@ -339,5 +466,80 @@ func testHumanInputDeviceKeyBeforePrompt(t *testing.T, fault string) {
 	}
 	if _, err := device.Prompt(t.Context(), request); !errors.Is(err, ErrHumanInputUnavailable) || !bytes.Equal(held, make([]byte, len(held))) {
 		t.Fatal("accepted an unusable key or retained private input")
+	}
+}
+
+// A presence check that fails or is dismissed declines nothing in an app either (§37.15): the dialog asks again, says
+// that nothing was sent, and the answer that verifies is the one that goes. The first one's buffer is cleared.
+func TestHumanInputDeviceAsksAgain(t *testing.T) {
+	device, world, request := newTestHumanDevice(t)
+	verify := device.check
+	checkCount := 0
+	check := func(message []byte) (*bridge.WebAuthnEvidence, error) {
+		checkCount++
+		if checkCount <= 3 {
+			return nil, errors.New("the person dismissed the check")
+		}
+		return verify(message)
+	}
+	typed, unverified := [][]byte{}, []bool{}
+	dialog := func(_ context.Context, shown *HumanInputRequest) (*HumanInputAnswer, error) {
+		unverified = append(unverified, shown.Unverified)
+		value := []byte("synthetic-try-" + string(rune('1'+len(typed))))
+		typed = append(typed, value)
+		return &HumanInputAnswer{Uses: []string{""}, Values: [][]byte{value}}, nil
+	}
+	var host HumanInputHost = &humanInputAppDevice{humanInputDevice: &humanInputDevice{owner: world.sidecar, dialog: dialog, check: check}}
+	answer, err := host.Prompt(t.Context(), request)
+	if err != nil || string(answer.Values[0]) != "synthetic-try-4" || !slices.Equal(unverified, []bool{false, true, true, true}) || request.Unverified {
+		t.Fatalf("after three failed checks the dialogs were %v, the caller's request %t: %v", unverified, request.Unverified, err)
+	}
+	for i, value := range typed[:3] {
+		if !bytes.Equal(value, make([]byte, len(value))) {
+			t.Fatalf("try %d kept what was typed", i+1)
+		}
+	}
+	transcript, err := request.Approval(answer.Uses)
+	if err != nil || host.Verify(t.Context(), answer.DeviceId, transcript, answer.Proof) != nil {
+		t.Fatalf("the verified answer does not fill the call: %v", err)
+	}
+	if ready, ok := host.(HumanInputReadiness); !ok || !ready.HumanInputReady() {
+		t.Fatal("the app's host no longer says that it can ask")
+	}
+}
+
+// Only the person's Cancel, the call's end or its deadline ends the tries, and none of them waits for another answer.
+func TestHumanInputDeviceTriesEnd(t *testing.T) {
+	for _, ending := range []string{"cancel", "call", "deadline"} {
+		device, world, request := newTestHumanDevice(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		dialogCount := 0
+		device.dialog = func(context.Context, *HumanInputRequest) (*HumanInputAnswer, error) {
+			dialogCount++
+			if dialogCount == 2 && ending == "cancel" {
+				return nil, ErrHumanInputDeclined
+			}
+			return &HumanInputAnswer{Uses: []string{""}, Values: [][]byte{[]byte("synthetic-private-response")}}, nil
+		}
+		device.check = func([]byte) (*bridge.WebAuthnEvidence, error) {
+			if dialogCount == 2 {
+				switch ending {
+				case "call":
+					cancel()
+				case "deadline":
+					world.sidecar.clock.(*identityTestClock).advance(time.Minute)
+				}
+			}
+			return nil, errors.New("the person dismissed the check")
+		}
+		host := &humanInputAppDevice{humanInputDevice: device}
+		answer, err := host.Prompt(ctx, request)
+		cancel()
+		if answer != nil || !errors.Is(err, ErrHumanInputDeclined) || errors.Is(err, errHumanInputUnverified) || dialogCount != 2 {
+			t.Fatalf("%s: %d dialogs, then %v", ending, dialogCount, err)
+		}
+		if _, err := host.Prompt(t.Context(), nil); !errors.Is(err, ErrHumanInputUnavailable) {
+			t.Fatalf("%s: no request: %v", ending, err)
+		}
 	}
 }

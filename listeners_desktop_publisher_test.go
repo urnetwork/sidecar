@@ -183,6 +183,16 @@ func (self *listenersDesktopTestAuthority) ConfigWriter(sidecarId Id, memberId I
 	return ok && member == memberId && self.ApprovalCapable(sidecarId)
 }
 
+// No device of the fixture is ever removed.
+func (self *listenersDesktopTestAuthority) FormerConfigWriter(sidecarId Id, memberId Id, authPosition uint64) bool {
+	return false
+}
+
+// No device of the fixture is ever removed.
+func (self *listenersDesktopTestAuthority) Removed(sidecarId Id) bool {
+	return false
+}
+
 // Whether the fixture's admitted member can confirm an acknowledgment.
 func (self *listenersDesktopTestAuthority) ApprovalCapable(sidecarId Id) bool {
 	row := self.view.SidecarRow(sidecarId)
@@ -200,6 +210,11 @@ func (self *listenersDesktopTestAuthority) PresenceKey(keyId []byte, sidecarId I
 
 func (self *listenersDesktopTestAuthority) NetworkId() Id {
 	return self.networkId
+}
+
+// Every device of the fixture is its member's own.
+func (self *listenersDesktopTestAuthority) Unconsented(sidecarId Id, memberId Id) bool {
+	return false
 }
 
 // A network identifier on a separate synthetic member-config authority, for an otherwise valid foreign ACK.

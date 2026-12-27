@@ -1,8 +1,8 @@
 package sidecar
 
 // CACL-M12-04: §16.2's resources and actions (DESIGN-COMPUTE §16.2, §16.6): their parse, each destination taking its
-// own actions alone, their compile under their feature into rows golden-held, ssh's users and check and an enclave
-// rule's shapes kept on the device, the compute_policy feature's implicit rules only once a base turns it on, and the
+// own actions alone, their compile under their feature into rows golden-held with an enclave rule's shapes, ssh's users
+// and check kept on the device, the compute_policy feature's implicit rules only once a base turns it on, and the
 // frozen implicit document's golden unchanged. Pure, on every leg.
 
 import (
@@ -147,7 +147,7 @@ func TestAclComputeResourcesBeforeFeatureRefusedAlike(t *testing.T) {
 	} {
 		world := newTestAclComputeWorld(t, "before "+source, source)
 		input := world.input()
-		for _, features := range []AuthFeature{0, authFeaturesKnown &^ feature} {
+		for _, features := range []AuthFeature{0, authFeaturesKnown() &^ feature} {
 			input.AuthFeatures = features
 			if _, err := CompileAcl(input); !errors.Is(err, ErrAclCompile) || !strings.Contains(err.Error(), "feature is off") {
 				t.Errorf("%s under %s: %v", source, features, err)
@@ -164,8 +164,8 @@ func TestAclComputeResourcesBeforeFeatureRefusedAlike(t *testing.T) {
 }
 
 // The document's rows: model_glob, compute_resource and listener targets with their actions, held to a golden; ssh
-// rows name their subjects; and what rows drop stays on the device: ssh's users and check, the enclave rule's shapes,
-// the listener grant's ports.
+// rows name their subjects, the enclave rule its shapes; and what rows drop stays on the device: ssh's users and check
+// and the listener grant's ports.
 func TestAclComputeRowsGolden(t *testing.T) {
 	world := newTestAclComputeWorld(t, "compute rows", testAclComputeDocument)
 	input := world.input()
@@ -181,6 +181,13 @@ func TestAclComputeRowsGolden(t *testing.T) {
 			case target.GetModelGlob() != "":
 				found["model:"+target.GetModelGlob()] = slices.Equal(rule.GetActions(), []uint32{uint32(protocol.AclAction_ACL_ACTION_INFER)})
 			case target.GetComputeResource() != 0:
+				var shapes []string
+				if target.GetComputeResource() == protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_ENCLAVE && slices.Contains(rule.GetActions(), uint32(protocol.AclAction_ACL_ACTION_CREATE)) {
+					shapes = []string{"cpu-2", "cpu-4"}
+				}
+				if !slices.Equal(rule.GetEnclaveShapes(), shapes) {
+					t.Errorf("a compute rule's shapes: %v, want %v", rule.GetEnclaveShapes(), shapes)
+				}
 				found["compute:"+aclComputeResourceName(target.GetComputeResource())] = true
 			case len(target.GetListener()) != 0:
 				found["listener"] = bytes.Equal(target.GetListener(), world.tag("printer").Bytes())
@@ -200,8 +207,8 @@ func TestAclComputeRowsGolden(t *testing.T) {
 	}
 }
 
-// ssh's users and check period, an enclave rule's shapes and a listener grant's ports enter no row, which hold only
-// their subjects and actions; the device's local policy holds them, and a change to them alone makes a new rule.
+// ssh's users and check period and a listener grant's ports enter no row, which hold only their subjects and actions;
+// the device's local policy holds them, beside the enclave rule's shapes, and a change to them alone makes a new rule.
 func TestAclComputeSshUsersStayLocal(t *testing.T) {
 	compile := func(source string) (*protocol.AclRows, *AclLocalPolicy) {
 		world := newTestAclComputeWorld(t, "ssh local", source)
@@ -218,8 +225,8 @@ func TestAclComputeSshUsersStayLocal(t *testing.T) {
 		return rows, local
 	}
 	rows, local := compile(testAclComputeDocument)
-	if strings.Contains(rows.String(), "edit") || strings.Contains(rows.String(), "cpu-2") {
-		t.Error("an ssh user or a shape reached the rows")
+	if strings.Contains(rows.String(), "edit") || strings.Contains(rows.String(), "631") {
+		t.Error("an ssh user or a listener's port reached the rows")
 	}
 	var ssh *AclLocalSsh
 	var shapes []string

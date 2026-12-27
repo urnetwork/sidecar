@@ -104,8 +104,8 @@ func (self *enclaveNspawnRuntime) nspawnArgs(plan *EnclaveContainerPlan) []strin
 		// the root has the range's owners already: its layers are mapped, since an overlay takes no ID-mapped mount
 		// (enclave_container_root_linux.go)
 		"--private-users-ownership=off",
-		// its own network namespace, owned by its user namespace, joined to the host by a veth
-		"--network-veth",
+		// its own network namespace, owned by its user namespace, joined to the host by a veth, or for a setup by nothing
+		enclaveNspawnNetworkArg(plan),
 		"--resolv-conf=off",
 		"--link-journal=no",
 		"--console=passive",
@@ -127,6 +127,14 @@ func (self *enclaveNspawnRuntime) nspawnArgs(plan *EnclaveContainerPlan) []strin
 		args = append(args, "--bind="+device)
 	}
 	return args
+}
+
+// How nspawn makes the container's network namespace: with the plan's veth, or with a loopback alone.
+func enclaveNspawnNetworkArg(plan *EnclaveContainerPlan) string {
+	if plan.Network == nil {
+		return "--private-network"
+	}
+	return "--network-veth"
 }
 
 // systemd-run's scope around systemd-nspawn, whose first process is the shim and then the init.

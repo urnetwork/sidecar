@@ -7,7 +7,7 @@
 package sidecar
 
 import (
-	"crypto/rand"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -120,12 +120,9 @@ func TestMechanicalSummaryAfterTwoReminders(t *testing.T) {
 // A run keeps the files its calls changed and the commands that worked, each once and the newest last, and the person's
 // last request; a secret in one is covered before a summary can hold it.
 func TestARunKeepsItsFactsForASummary(t *testing.T) {
-	redactor, err := NewRedactor(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
 	secret, _, _ := expandRedactTestText(t, "deploy --token ghp_{alnum:36}", 7)
-	agent := &harnessAgent{personMessages: []harnessPersonMessage{{id: "a", text: "fix the limiter"}, {id: "b", text: "then " + secret}}}
+	agent := &harnessAgent{harness: &Harness{log: NewNoopLogger()}, summaryFacts: harnessSummaryFacts{count: DefaultSkillSettings().SummaryFactCount},
+		personMessages: []harnessPersonMessage{{id: "a", text: "fix the limiter"}, {id: "b", text: "then " + secret}}}
 	ran := func(command string, isError bool) {
 		t.Helper()
 		arguments, err := json.Marshal(map[string]string{"command": command})
@@ -145,7 +142,7 @@ func TestARunKeepsItsFactsForASummary(t *testing.T) {
 	ran("go test ./limiter", false)
 	ran(secret, false)
 
-	facts := agent.summaryFactsBy(redactor)
+	facts := agent.SummaryFacts()
 	if !slices.Equal(facts.FilesTouched, []string{"limiter_test.go", "limiter.go"}) || len(facts.CommandsRun) != 2 || facts.CommandsRun[0] != "go test ./limiter" {
 		t.Fatalf("the facts: %+v", facts)
 	}
@@ -159,7 +156,7 @@ func TestARunKeepsItsFactsForASummary(t *testing.T) {
 	for index := range 2 * DefaultSkillSettings().SummaryFactCount {
 		wrote(fmt.Sprintf("file-%d.go", index))
 	}
-	if kept := agent.summaryFactsBy(redactor).FilesTouched; len(kept) != DefaultSkillSettings().SummaryFactCount || slices.Contains(kept, "limiter.go") {
+	if kept := agent.SummaryFacts().FilesTouched; len(kept) != DefaultSkillSettings().SummaryFactCount || slices.Contains(kept, "limiter.go") {
 		t.Fatalf("the files kept: %v", kept)
 	}
 }
@@ -268,5 +265,76 @@ func TestTurnHookNotesStatusAndReminds(t *testing.T) {
 	}
 	if read, _ := env.phone.Status(world.ctx, "fix"); read.Status.State != AgentStateIdle {
 		t.Fatalf("after the turn's end: %s", read.Status.State)
+	}
+}
+
+// An agent that answers its reminder is not reminded again: its own summary resets the clock of the run whose agent has
+// the summary's card, though the run's agent id is another. A summary the Harness wrote for it resets nothing.
+func TestAgentsOwnSummaryEndsItsReminders(t *testing.T) {
+	env := newTestAgentStatusEnv(t)
+	world := env.world
+	card, err := env.laptop.Card(world.ctx, "fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := &harnessAgent{id: NewId(), name: "fix", statusCardId: card.Card.AgentId}
+	t.Cleanup(func() {
+		agentsHarnessTurnHook.stateLock.Lock()
+		defer agentsHarnessTurnHook.stateLock.Unlock()
+		delete(agentsHarnessTurnHook.agentIdClocks, agent.id)
+	})
+	clock := agentsHarnessTurnHook.summaryClock(agent, nil)
+	clock.Due()
+	if outcome := clock.TurnEnd(world.now()); !outcome.Remind {
+		t.Fatalf("a summary due asked for %+v", outcome)
+	}
+	write := func(source AgentSummarySource) {
+		t.Helper()
+		if err := env.laptop.WriteSummary(world.ctx, &AgentSummaryWrite{Name: "fix", Summary: &AgentSummary{Source: source, Text: "The limiter holds."}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(AgentSummarySourceHarness)
+	if _, reminders := clock.State(); reminders != 1 {
+		t.Fatalf("after the Harness's own summary the clock counts %d reminders, want 1", reminders)
+	}
+	write(AgentSummarySourceAgent)
+	if outcome := clock.TurnEnd(world.now()); outcome.Remind || outcome.Mechanical {
+		t.Fatalf("after the agent's own summary its next turn asked for %+v", outcome)
+	}
+}
+
+// A repo that tells of each write whether it insists.
+type testAgentsInsistingRepo struct {
+	AgentsRepoAccess
+	insisted func(path string, insists bool)
+}
+
+func (self *testAgentsInsistingRepo) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
+	for _, write := range args.Writes {
+		self.insisted(write.Path, args.insists)
+	}
+	return self.AgentsRepoAccess.WritePaths(ctx, args)
+}
+
+// PROG-3. An agent writes its summary once, as it ends or is told to, among the writes of every other agent of the member,
+// so the write starts over where they overtook it (evs_write_overtaken_test.go). The agent was left with none.
+func TestSummaryOutlastsTheReposOtherWriters(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	client := world.client(world.laptop)
+	insisted := map[string]bool{}
+	repoOf := client.args.Repo
+	client.args.Repo = func(repoId Id) AgentsRepoAccess {
+		return &testAgentsInsistingRepo{AgentsRepoAccess: repoOf(repoId), insisted: func(path string, insists bool) { insisted[path] = insists }}
+	}
+	if _, err := client.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	own := &AgentSummary{Source: AgentSummarySourceAgent, Text: AgentSummaryMarkdown([]string{"the limiter's tests"}, nil, nil, nil)}
+	if err := client.WriteSummary(world.ctx, &AgentSummaryWrite{Name: "fix", Summary: own}); err != nil {
+		t.Fatal(err)
+	}
+	if insists, written := insisted[AgentSummaryPath("fix")]; !written || !insists {
+		t.Fatalf("the summary's write, made %t, insists %t", written, insists)
 	}
 }

@@ -22,9 +22,9 @@
 //	          in the network's config up to its GrantActivate's receipt within its caller's bound (landedEffect and
 //	          awaitGrant, the one wait §13.10's publish, MCP's socket_listen and Sidecar.Listen's tls/ and smtp/
 //	          listens take, as a forward's confirmForwardGrant waits), so the caller acts on a grant the log holds
-//	          where the network's gates read it; one the engine does not hold by then leaves the use uncertain, never
-//	          not_done, since the grant may still land, its error naming the grant (AclGrantUnconfirmedError), and the
-//	          same call made again completes it
+//	          where the network's gates read it; one the engine does not hold by then, or whose post's answer was lost,
+//	          leaves the use uncertain, never not_done, since the grant may still land, its error naming the grant
+//	          (AclGrantUnconfirmedError), and the same call made again completes it
 //	named     that call made again once the engine holds the grant passes the gate as standing under it (§16.6's step
 //	          2), whose empty key the grant component answers with nothing; the kept action's effect answers there the
 //	          grant its own decision activated (priorGrant), so its caller names that grant as it names one its use
@@ -58,8 +58,8 @@ var ErrAclGrantUnconfirmed = errors.New("acl grant not confirmed in this device'
 var ErrAclGrantEnded = errors.New("acl grant ended")
 
 // The grant a use activated, which this device's engine does not hold in force yet (the file header's landed row), and
-// why its wait ended: awaitGrant's answer, so its caller can name the grant the same call made again completes on.
-// The grant_id is an opaque id (I-13). errors.Is matches ErrAclGrantUnconfirmed and the cause.
+// why its wait ended, awaitGrant's answer, or that its post is still pending, so its caller can name the grant the same
+// call made again completes on. The grant_id is an opaque id (I-13). errors.Is matches ErrAclGrantUnconfirmed and the cause.
 type AclGrantUnconfirmedError struct {
 	GrantId []byte
 	Err     error

@@ -51,7 +51,7 @@ func (self *NightlyPass) StoredRepoBytes(ctx context.Context, cluster sidecar.Bl
 	return count.StoredByteCount(), nil
 }
 
-// Adds one repo's stored bytes to its network's in result: what it listed, less the containers the pass deleted.
+// Adds one repo's stored bytes to its network's in result: what it listed, less the containers and orphans the pass deleted.
 func (self *NightlyPass) countRepo(ctx context.Context, cluster sidecar.BlobCluster, segmentCluster sidecar.BlobCluster, listing *nightlyListing, result *NightlyResult) error {
 	repoId := listing.repoId
 	read, err := self.repos.Read(ctx, cluster, repoId)
@@ -137,7 +137,7 @@ func (self *NightlyPass) billableSegmentBytes(ctx context.Context, cluster, segm
 	}
 	var byteCount int64
 	for _, segment := range listing.segments {
-		if !held[segment.Key] {
+		if !held[segment.Key] && !listing.deletedKeys[segment.Key] {
 			byteCount += segment.ByteCount
 		}
 	}

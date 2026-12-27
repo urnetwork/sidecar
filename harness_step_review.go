@@ -58,7 +58,7 @@ func (self *harnessStepReviews) completed(snapshot *agentWorkSnapshot) []agentWo
 // Schedule a consult beside the worker, leaving one slot for delivery.
 // Only this turn loop queues questions and consumes the replies.
 func (self *harnessStepReviews) consult(agent *harnessAgent, question string) {
-	if agent.spec.Mentor == "" || self.started+1 >= cap(self.findings) {
+	if agent.pairedMentor() == "" || self.started+1 >= cap(self.findings) {
 		return
 	}
 	self.started++
@@ -70,6 +70,9 @@ func (self *harnessStepReviews) consult(agent *harnessAgent, question string) {
 		}
 		select {
 		case self.findings <- advice:
+			if arrived := agent.harness.mentorFinding; arrived != nil {
+				arrived(agent.id, advice)
+			}
 		case <-self.ctx.Done():
 		}
 	})
@@ -78,7 +81,7 @@ func (self *harnessStepReviews) consult(agent *harnessAgent, question string) {
 // Automatic step reviews are enabled only for measured workers. Failed
 // checks and loops can ask for help even when step reviews are disabled.
 func (self *harnessStepReviews) observe(agent *harnessAgent) {
-	if agent.spec.Mentor == "" || !agent.controls.StepReviews.enabled(false) {
+	if agent.pairedMentor() == "" || !agent.controls.StepReviews.enabled(false) {
 		return
 	}
 	update := agent.run.workUpdate(agent.harness.clock.Now(), agent.harness.workSettings())

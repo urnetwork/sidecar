@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -44,6 +45,7 @@ func (self *testUrStorage) methods() []*sidecar.DaemonMethod {
 		method(sidecar.DaemonMethodStorageStatus, false),
 		method(sidecar.DaemonMethodStorageCache, false),
 		method(sidecar.DaemonMethodStorageCap, true),
+		method(sidecar.DaemonMethodStorageFormat2, true),
 	}
 }
 
@@ -77,6 +79,78 @@ func testUrStorageIsland() *sidecar.DaemonStorageReply {
 		Mode: "island", Holder: "desk", HolderId: &holderId, HolderThis: true, HolderReachable: true,
 		StoreBytes: 3 << 20, DiskBytes: 100 << 30, FreeBytes: 40 << 30,
 	}}
+}
+
+// ur storage left names the storage in use as what it is, hosted or at home: ur storage status sends a person on hosted
+// storage here too, whose device holds no store of its own that could refuse what is left.
+func TestUrStorageLeftSpeaksOfTheStorageInUse(t *testing.T) {
+	reply := &sidecar.DaemonStorageLeftReply{Items: []*sidecar.DaemonStorageLeftItem{{Kind: "message", Count: 1, MadeMs: 1767225600000}}}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodStorageLeft,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) { return reply, nil }}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "storage", "left"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	want := "2026-01-01 00:00  message\n" +
+		"this device made these for storage it used before, and the storage it uses now does not hold them. They go there should this device use that storage again; ur storage left <folder> writes them out.\n"
+	if stdout.String() != want {
+		t.Errorf("got %q, want %q", stdout.String(), want)
+	}
+}
+
+// ST3 (§48.11): a hosted store on credits says what it holds, what is set aside for it and why, and what an unfunded
+// reserve stops, under the status lines; a store with no reserve yet says nothing more.
+// While the network is suspended it names the day its files are deleted and the way out, to a person who may take it.
+func TestUrStorageStatusReadsTheHostedReserve(t *testing.T) {
+	const why = "Deleted data is kept up to 30 days before it's gone, so its storage is set aside ahead. It comes back as stored data goes.\n"
+	now := time.Date(2027, time.January, 16, 8, 30, 0, 0, time.UTC)
+	original := urComputeNow
+	urComputeNow = func() time.Time { return now }
+	t.Cleanup(func() { urComputeNow = original })
+	deadline := now.Add(7 * 24 * time.Hour)
+	for _, test := range []struct {
+		reserve *sidecar.ComputeStorageReserve
+		balance sidecar.ComputeBalance
+		want    string
+	}{
+		{balance: sidecar.ComputeBalance{State: sidecar.ComputeAccountStateSuspended, MayBuy: true, SalesOpen: true, StorageDeleteTime: &deadline},
+			want: "mode:       hosted\nHosted files are read-only and due for deletion on 2027-01-23T08:30:00Z.\n" +
+				"Add credits or move your files to local islands with ur storage migrate.\n"},
+		{balance: sidecar.ComputeBalance{State: sidecar.ComputeAccountStateSuspended, MayBuy: true, StorageDeleteTime: &deadline},
+			reserve: &sidecar.ComputeStorageReserve{AmountNanoUsd: 5_917_808_220, HeldBytes: 120_000_000_000, TargetNanoUsd: 5_917_808_220, Funded: true},
+			want: why + "Hosted files are read-only and due for deletion on 2027-01-23T08:30:00Z.\n" +
+				"Move your files to local islands with ur storage migrate.\n"},
+		{balance: sidecar.ComputeBalance{State: sidecar.ComputeAccountStateSuspended, StorageDeleteTime: &deadline}, want: "mode:       hosted\n"},
+		{balance: sidecar.ComputeBalance{State: sidecar.ComputeAccountStateActive, MayBuy: true, StorageDeleteTime: &deadline}, want: "mode:       hosted\n"},
+		{reserve: nil, want: "mode:       hosted\n"},
+		{reserve: &sidecar.ComputeStorageReserve{AmountNanoUsd: 5_917_808_220, HeldBytes: 120_000_000_000, TargetNanoUsd: 5_917_808_220, Funded: true},
+			want: "120 GB stored · 5.92 credits set aside for retention\n" + why},
+		{reserve: &sidecar.ComputeStorageReserve{AmountNanoUsd: 1_479_452_055, HeldBytes: 60_000_000_000, TargetNanoUsd: 2_958_904_110},
+			want: "60 GB stored · 1.48 credits set aside for retention\n" + why + "New uploads are paused until you add compute. Everything stored stays readable.\n"},
+	} {
+		stand := newTestUrComputeStand()
+		test.balance.StorageReserve = test.reserve
+		stand.replies[sidecar.DaemonMethodComputeBalance] = []any{&test.balance}
+		storage := &testUrStorage{reply: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{Mode: "hosted"}}}
+		daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+			for _, method := range append(storage.methods(), stand.methods()...) {
+				if err := daemon.RegisterMethod(method); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		if code := cli.main(t.Context(), []string{"ur", "storage", "status"}); code != urExitOk {
+			t.Fatalf("exit %d: %s", code, stderr.String())
+		}
+		if out := stdout.String(); !strings.HasSuffix(out, test.want) {
+			t.Errorf("the hosted status reads %q, want it to end %q", out, test.want)
+		}
+	}
 }
 
 func TestUrStorageParsesSizes(t *testing.T) {
@@ -158,6 +232,44 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 			t.Errorf("while the storage moves: %q", lines)
 		}
 	}
+	// what waits for a store this device used before is not the network's to take
+	left := strings.Join(urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "network", Holder: "nas", Queued: 1, Left: 2}), "\n")
+	if !strings.Contains(left, "queued:     1 change waiting for nas") ||
+		!strings.Contains(left, "left over:  2 changes made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them") {
+		t.Errorf("a network's store beside changes for another: %q", left)
+	}
+	// queued changes that ended refused: the newest by name, with nothing in it that a terminal would act on
+	for want, state := range map[string]*sidecar.DaemonStorageState{
+		"refused:    3 changes did not go through, the newest: a.txt in notes was not saved (REPO_DELETED), and this device does not try again: make the change again where it is still needed": {
+			Mode: "network", Holder: "nas", Refused: 3, RefusedRepo: "no\x1btes", RefusedPath: "a\x1b.txt", RefusedCode: "REPO_DELETED",
+		},
+		"refused:    a message for notes may have arrived or not, and this device does not send it again: ask there before you do": {
+			Mode: "hosted", Refused: 1, RefusedRepo: "notes", RefusedCode: sidecar.EvsQueueCodeUncertain,
+		},
+		"refused:    a message was not saved (EVS_QUEUE_CONTENT), and this device does not try again: send it again where it is still needed": {
+			Mode: "island", HolderThis: true, Refused: 1, RefusedCode: sidecar.EvsQueueCodeContent,
+		},
+	} {
+		if lines := urStorageStatusLines(state); !slices.Contains(lines, want) {
+			t.Errorf("got %q, want the line %q", lines, want)
+		}
+	}
+	// offline is said only of a holder that was asked, so not while the daemon starts
+	for want, state := range map[string]*sidecar.DaemonStorageState{
+		", offline":       {Mode: "network", Holder: "nas", HolderId: &indexerId},
+		", online":        {Mode: "network", Holder: "nas", HolderId: &indexerId, HolderReachable: true},
+		", not asked yet": {Mode: "network", Holder: "nas", HolderId: &indexerId, HolderUnasked: true},
+	} {
+		if lines := urStorageStatusLines(state); !slices.Contains(lines, "holder:     nas "+indexerId.String()+want) {
+			t.Errorf("got %q, want the holder%s", lines, want)
+		}
+	}
+	// a device that waits for its approval has no holder that could be away
+	for mode, want := range map[string]string{"island": "holder:     a device not known yet", "network": "holder:     a device not known yet"} {
+		if lines := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: mode}); !slices.Contains(lines, want) {
+			t.Errorf("%s with no holder known: %q", mode, lines)
+		}
+	}
 	// this device as the store indexer, its cache not shown
 	this := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "network", Holder: "nas", HolderThis: true, CacheBytes: 1})
 	if this[1] != "On this device (nas), your store indexer." || strings.Contains(strings.Join(this, "\n"), "cache:") {
@@ -190,6 +302,37 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 	}
 	if line := urStatusStorageLine(&sidecar.DaemonStorageState{}); line != "storage:    not known yet" {
 		t.Errorf("no plan known, in ur status: %q", line)
+	}
+	// what a device keeps for a store it used before a plan began is on it alone there too, and so is what it has yet to send
+	kept := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted", Queued: 1, Left: 5, ImportKept: 3, ImportExportMs: 1700000000000})
+	if len(kept) != 5 || kept[2] != "queued:     1 change waiting" || !strings.Contains(kept[3], "this device keeps 3 changes of it aside: ur storage left shows them") ||
+		kept[4] != "left over:  2 changes made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them" {
+		t.Errorf("hosted with changes kept on the device: %q", kept)
+	}
+	// a plan that began while a device still holds the store: the move that waits is told there too
+	upgraded := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted", Migrations: 1, Migration: "pending", MigrationBytes: 2 * 1024})
+	if len(upgraded) != 3 || upgraded[2] != "migrations: 1, the newest pending; 2 KiB of local content waits to move" {
+		t.Errorf("hosted with a store still to move: %q", upgraded)
+	}
+	// that store serves until it has moved, so the person learns that it is not open, on whichever plan
+	for _, mode := range []string{"island", "network"} {
+		lines := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: mode, Holder: "desk", HolderThis: true, NotOpen: sidecar.StorageNotOpenDiskFull})
+		if want := "store:      not open: this device's disk is full. Make room, and it opens by itself"; !slices.Contains(lines, want) {
+			t.Errorf("%s: a store in use that is not open: %q lacks %q", mode, lines, want)
+		}
+	}
+	closed := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted", NotOpen: sidecar.StorageNotOpenDiskFull})
+	if want := "store:      the one on this device, in use until it has moved, is not open: this device's disk is full. Make room, and it opens by itself"; !slices.Contains(closed, want) {
+		t.Errorf("hosted with its store closed: %q", closed)
+	}
+	// and what waits for a store used before, and what an import took, which no hosted store takes either
+	hosted = urStorageStatusLines(&sidecar.DaemonStorageState{
+		Mode: "hosted", Left: 3, ImportKept: 1, ImportExportMs: time.Date(2026, time.March, 2, 9, 0, 0, 0, time.UTC).UnixMilli(),
+	})
+	if len(hosted) != 4 ||
+		hosted[2] != "older:      this storage came back from the export of 2026-03-02, and what was made after it is not in it; this device keeps 1 change of it aside: ur storage left shows them" ||
+		hosted[3] != "left over:  2 changes made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them" {
+		t.Errorf("hosted with changes for a store used before: %q", hosted)
 	}
 }
 
@@ -259,6 +402,64 @@ func TestUrStorageCapNeedsATerminalAndShowsRefusals(t *testing.T) {
 	}
 }
 
+// ur storage format2 says what changes and what is deleted for good, sends nothing without a yes on a terminal, and
+// sends the whole choice confirmed.
+func TestUrStorageFormat2AsksBeforeItIsSent(t *testing.T) {
+	reply := testUrStorageIsland()
+	reply.Storage.Format2, reply.Storage.Format2Purge = true, true
+	storage := &testUrStorage{reply: reply}
+	daemon := startTestStorageDaemon(t, storage)
+
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	if code := cli.main(t.Context(), []string{"ur", "storage", "format2", "on"}); code == urExitOk || !strings.Contains(stderr.String(), "terminal") {
+		t.Fatalf("no terminal: exit %d, %q", code, stderr.String())
+	}
+	for _, c := range []struct {
+		arguments []string
+		asks      []string
+		silent    []string
+	}{
+		{arguments: []string{"on"}, asks: []string{"never changes back"}, silent: []string{"deleted for good"}},
+		{arguments: []string{"on", "--purge"}, asks: []string{"versioning is off is deleted for good"}, silent: []string{"History"}},
+		{arguments: []string{"on", "--drop"}, asks: []string{"History that is removed is deleted for good"}, silent: []string{"replaced"}},
+		{arguments: []string{"off"}, asks: []string{"Turn off storage format 2", "stays readable"}},
+	} {
+		cli, stdout, _ := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{"n"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(t.Context(), append([]string{"ur", "storage", "format2"}, c.arguments...)); code != urExitOk || !strings.Contains(stdout.String(), "nothing changed") {
+			t.Fatalf("%v, a no: exit %d, %q", c.arguments, code, stdout.String())
+		}
+		for _, text := range c.asks {
+			if !strings.Contains(tty.written.String(), text) {
+				t.Errorf("%v asks %q, without %q", c.arguments, tty.written.String(), text)
+			}
+		}
+		for _, text := range c.silent {
+			if strings.Contains(tty.written.String(), text) {
+				t.Errorf("%v asks %q, which it does not do", c.arguments, tty.written.String())
+			}
+		}
+	}
+	if calls := storage.callsOf(sidecar.DaemonMethodStorageFormat2); len(calls) != 0 {
+		t.Fatalf("sent without a yes: %+v", calls)
+	}
+	cli, stdout, _ := newTestUrCli(daemon.socketPath)
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+	if code := cli.main(t.Context(), []string{"ur", "storage", "format2", "on", "--purge"}); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	calls := storage.callsOf(sidecar.DaemonMethodStorageFormat2)
+	if len(calls) != 1 || !calls[0].confirmed || string(calls[0].params) != `{"format2":"on","purge":true}` ||
+		!strings.Contains(stdout.String(), "storage format 2, deleting replaced content") {
+		t.Fatalf("a yes: %+v, %q", calls, stdout.String())
+	}
+	cli, stdout, _ = newTestUrCli(daemon.socketPath)
+	if code := cli.main(t.Context(), []string{"ur", "storage", "status"}); code != urExitOk || !strings.Contains(stdout.String(), "format:     storage format 2") {
+		t.Fatalf("status: exit %d, %q", code, stdout.String())
+	}
+}
+
 // ur storage cache goes at once, unconfirmed and with no terminal.
 func TestUrStorageCacheGoesAtOnce(t *testing.T) {
 	storage := &testUrStorage{reply: testUrStorageIsland()}
@@ -281,19 +482,20 @@ func TestUrStorageCacheGoesAtOnce(t *testing.T) {
 }
 
 // FS-141's CLI part: the extension's native host relays storage.status, whose state its bar shows, and refuses
-// storage.cap, the person's act, before the daemon.
-func TestNativeHostRelaysStorageStatusAndRefusesCap(t *testing.T) {
+// storage.cap and storage.format2, the person's acts, before the daemon.
+func TestNativeHostRelaysStorageStatusAndRefusesThePersonsActs(t *testing.T) {
 	storage := &testUrStorage{reply: testUrStorageIsland()}
 	daemon := startTestStorageDaemon(t, storage)
 	stdout, _, code := runTestNativeHost(t, daemon.socketPath, nil, []string{"chrome-extension://" + testNativeHostChromeId + "/"},
 		`{"jsonrpc":"2.0","id":1,"method":"storage.status"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"storage.cap","params":{"cap":"none"}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"storage.format2","params":{"format2":"on","purge":true}}`,
 	)
 	if code != urExitOk {
 		t.Fatalf("exit %d", code)
 	}
 	replies := testNativeHostReplies(t, stdout)
-	if len(replies) != 2 {
+	if len(replies) != 3 {
 		t.Fatalf("%d replies", len(replies))
 	}
 	result, _ := replies[0]["result"].(map[string]any)
@@ -301,10 +503,42 @@ func TestNativeHostRelaysStorageStatusAndRefusesCap(t *testing.T) {
 	if state["mode"] != "island" || state["holder_this"] != true {
 		t.Errorf("status relayed %v", replies[0])
 	}
-	if code, message := testNativeHostError(replies[1]); code != -32601 || !strings.Contains(message, "does not relay") {
-		t.Errorf("storage.cap answered %d %q", code, message)
+	for i, method := range []string{sidecar.DaemonMethodStorageCap, sidecar.DaemonMethodStorageFormat2} {
+		if code, message := testNativeHostError(replies[i+1]); code != -32601 || !strings.Contains(message, "does not relay") {
+			t.Errorf("%s answered %d %q", method, code, message)
+		}
+		if len(storage.callsOf(method)) != 0 {
+			t.Errorf("%s reached the daemon", method)
+		}
 	}
-	if len(storage.callsOf(sidecar.DaemonMethodStorageCap)) != 0 {
-		t.Error("storage.cap reached the daemon")
+}
+
+// One waiting change reads as one, in ur storage status and in ur status (HOME-3).
+func TestStorageOneChangeWaitingReadsAsOne(t *testing.T) {
+	for count, want := range map[int]string{1: "1 change waiting", 2: "2 changes waiting", 12: "12 changes waiting"} {
+		if text := urStorageWaitingText(count); text != want {
+			t.Errorf("%d reads %q, want %q", count, text, want)
+		}
+	}
+}
+
+// ur storage status names the window of the hosted copies on every store a lapsed network writes to, and a failed payment
+// only where the daemon says one began it (ST14).
+func TestUrStorageStatusNamesAFailedPayment(t *testing.T) {
+	end := time.Date(2027, 4, 1, 0, 0, 0, 0, time.UTC)
+	for reason, want := range map[string]string{
+		sidecar.StorageGraceReasonPaymentFailed: "grace:      lapse, the payment didn't go through, the hosted copies deleted at 2027-04-01T00:00:00Z\n",
+		"":                                      "grace:      lapse, the hosted copies deleted at 2027-04-01T00:00:00Z\n",
+	} {
+		for _, mode := range []string{"hosted", "island", "network"} {
+			storage := &testUrStorage{reply: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{
+				Mode: mode, GraceKind: sidecar.StorageGraceKindLapse, GraceReason: reason, GraceEndMs: end.UnixMilli(),
+			}}}
+			daemon := startTestStorageDaemon(t, storage)
+			cli, stdout, _ := newTestUrCli(daemon.socketPath)
+			if code := cli.main(t.Context(), []string{"ur", "storage", "status"}); code != urExitOk || !strings.Contains(stdout.String(), want) {
+				t.Errorf("%s, the reason %q: exit %d, %q, want %q", mode, reason, code, stdout.String(), want)
+			}
+		}
 	}
 }

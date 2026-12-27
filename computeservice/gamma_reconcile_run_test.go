@@ -19,7 +19,8 @@ func (self testReconcileGauge) Set(value float64, labelValues ...string) {
 }
 
 // What the monitor's two pages read: the newest day's gap and the newest whole week's margin by provider, not a number
-// where there is no bill or no charge, and no provider keeps an old day's level. A read that fails changes neither.
+// where there is no bill or no charge. A read that fails changes neither, and a day without a bill leaves the gap of the
+// last one compared.
 func TestTheReconciliationsGauges(t *testing.T) {
 	const usd int64 = 1_000_000_000
 	// a Wednesday, so the week ended on the Sunday before
@@ -31,6 +32,7 @@ func TestTheReconciliationsGauges(t *testing.T) {
 		{Provider: chutes, Day: sunday, CostNanoUsd: 100 * usd},
 	}
 	var readErr error
+	unread := false
 	settings := DefaultGammaReconcileSettings()
 	reconciler, err := NewGammaReconciler(ComputeReconcileReader{
 		ChargeDays: func(ctx context.Context, start time.Time, end time.Time) ([]*model.ComputeProviderCostDay, error) {
@@ -49,7 +51,7 @@ func TestTheReconciliationsGauges(t *testing.T) {
 			return []model.ComputeProviderPaymentDay{{Provider: chutes, Day: sunday, PaidNanoUsd: 97 * usd}, {Provider: cathedral, Day: sunday, PaidNanoUsd: usd}}, nil
 		},
 		BalanceDay: func(ctx context.Context, provider int16, day time.Time) (*model.ComputeProviderBalanceDay, error) {
-			if provider != chutes {
+			if provider != chutes || unread {
 				return nil, nil
 			}
 			return &model.ComputeProviderBalanceDay{OpeningNanoUsd: 50 * usd, ClosingNanoUsd: 40 * usd}, nil
@@ -85,5 +87,32 @@ func TestTheReconciliationsGauges(t *testing.T) {
 	}
 	if !near(gap["chutes"], 1) || !math.IsNaN(gap["cathedral"]) {
 		t.Fatalf("a day later the gaps read %v", gap)
+	}
+
+	// the next day nobody read Chutes' balance, which clears no page
+	unread = true
+	clock.AdvanceTo(clock.Now().AddDate(0, 0, 1))
+	if err := run.Publish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !near(gap["chutes"], 1) || !math.IsNaN(gap["cathedral"]) {
+		t.Fatalf("after a day without a bill the gaps read %v", gap)
+	}
+	unread = false
+	clock.AdvanceTo(clock.Now().AddDate(0, 0, 1))
+	charges = append(charges, &model.ComputeProviderCostDay{Provider: chutes, Day: tuesday.AddDate(0, 0, 3), CostNanoUsd: 10 * usd})
+	if err := run.Publish(t.Context()); err != nil || !near(gap["chutes"], 0) {
+		t.Fatalf("a day that balances left the gaps %v, %v", gap, err)
+	}
+}
+
+// A review's amount is held at the largest there is rather than wrapping to the other sign.
+func TestComputeReconcileGapNanoUsd(t *testing.T) {
+	for _, c := range []struct{ billed, cost, want int64 }{
+		{12, 10, 2}, {10, 12, -2}, {math.MaxInt64, -1, math.MaxInt64}, {math.MinInt64, 1, math.MinInt64},
+	} {
+		if gap := computeReconcileGapNanoUsd(c.billed, c.cost); gap != c.want {
+			t.Errorf("billed %d against %d: %d, want %d", c.billed, c.cost, gap, c.want)
+		}
 	}
 }

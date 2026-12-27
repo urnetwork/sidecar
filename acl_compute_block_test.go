@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -164,6 +166,15 @@ func TestComputeBlockUnknownKeyRefused(t *testing.T) {
 		`{"compute": {"calendar": {"exit": "tag:exit"}}}`:                                                  "exits names its exit",
 		`{"compute": {"fetch": {"egress": "exits", "exit": "group:a"}}}`:                                   "an exit that is no tag: or sidecar:",
 		`{"compute": {"support": {"egress": "some"}}}`:                                                     "an unknown support egress",
+		`{"compute": {"support": {"indexer": true}}}`:                                                      "compute.support.indexer",
+		`{"compute": {"support": {"indexer": {}}}}`:                                                        "a grant with no beginning before its end",
+		`{"compute": {"support": {"indexer": {"granted": 10}}}}`:                                           "a grant with no beginning before its end",
+		`{"compute": {"support": {"indexer": {"expires": 10}}}}`:                                           "a grant with no beginning before its end",
+		`{"compute": {"support": {"indexer": {"granted": 10, "expires": 10}}}}`:                            "a grant with no beginning before its end",
+		`{"compute": {"support": {"indexer": {"granted": 0, "expires": 10}}}}`:                             "not a time in unix seconds",
+		`{"compute": {"support": {"indexer": {"granted": 1.5, "expires": 10}}}}`:                           "not a time in unix seconds",
+		`{"compute": {"support": {"indexer": {"granted": 10, "expires": 253402300800}}}}`:                  "not a time in unix seconds",
+		`{"compute": {"support": {"indexer": {"granted": 10, "expires": 20, "agents": true}}}}`:            "an unknown key",
 		`{"compute": {"approvals": {"auto": true, "kinds": []}}}`:                                          "an unknown key",
 		`{"compute": {"approvals": {"auto": false, "auto": true}}}`:                                        "a key given twice",
 		`{"compute": {"approvals": {}}}`:                                                                   "approvals with no auto",
@@ -288,6 +299,36 @@ func TestComputeBlockProgramsShareParse(t *testing.T) {
 		}
 		if err != nil && (strings.Contains(err.Error(), "everyone") || strings.Contains(err.Error(), "Team")) {
 			t.Errorf("%s: a refusal repeats its value: %v", source, err)
+		}
+	}
+}
+
+// harness.own_devices (§7.10, QD-2006): a boolean the key has to name, which reaches the rows only where it turns a
+// member's own devices off, in a document and in a block-alone record alike.
+func TestComputeBlockHarnessOwnDevices(t *testing.T) {
+	for source, off := range map[string]bool{
+		`{"compute": {}}`: false,
+		`{"compute": {"harness": {"own_devices": true}}}`:  false,
+		`{"compute": {"harness": {"own_devices": false}}}`: true,
+	} {
+		rows, err := CompileAcl(testComputeBlockInput(newTestComputeBlockWorld(t, source)))
+		if err != nil || !proto.Equal(rows.GetComputeRows(), &protocol.AclComputeRows{SearchEnabled: true, OwnDeviceAttachOff: off}) {
+			t.Errorf("%s compiles to %v, %v", source, rows.GetComputeRows(), err)
+		}
+	}
+	record, err := ParseAclComputeRecord([]byte(`{"compute": {"harness": {"own_devices": false}}}`))
+	if err != nil || record.Harness == nil || record.Harness.OwnDevices {
+		t.Errorf("a block-alone record reads %+v, %v", record, err)
+	}
+	for source, want := range map[string]string{
+		`{"compute": {"harness": {}}}`:                                      "compute.harness: invalid acl policy: harness with no own_devices",
+		`{"compute": {"harness": {"own_devices": "off"}}}`:                  "compute.harness.own_devices:",
+		`{"compute": {"harness": false}}`:                                   "compute.harness: invalid acl policy: not an object",
+		`{"compute": {"harness": {"own_devices": false, "shell": true}}}`:   "compute.harness: invalid acl policy: an unknown key",
+		`{"compute": {"harness": {"own_devices": true, "own_devices": 1}}}`: "a key given twice",
+	} {
+		if _, err := ParseAclPolicy([]byte(source)); !errors.Is(err, ErrAclPolicyInvalid) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", source, err, want)
 		}
 	}
 }

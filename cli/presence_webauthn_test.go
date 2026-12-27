@@ -18,7 +18,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -150,8 +149,7 @@ func testRefusedAs(err error) string {
 }
 
 // A key of either kind registers in its profile's form and countersigns a decision that VerifyPresenceSigned passes,
-// ES256 with a fmt none attestation that hides the authenticator's model and RS256 with none; it is held across a fresh
-// provider on the same directory, and a removal takes it out of the system's list too.
+// neither with an attestation nor with the authenticator's model; it is held across a fresh provider on the same directory, and a removal takes it out of the system's list too.
 func TestWebauthnKeysOfBothKindsVerify(t *testing.T) {
 	for coseAlg, alg := range map[int64]bridge.KeyAlg{
 		urFidoCoseEs256: bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, urWebauthnCoseRs256: bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256,
@@ -169,11 +167,9 @@ func TestWebauthnKeysOfBothKindsVerify(t *testing.T) {
 		if handle.Alg != alg || len(handle.KeyId) != 16 || !provider.Holds(handle.KeyId) {
 			t.Fatalf("the handle: %+v", handle)
 		}
-		if label, err := sidecar.VerifyPresenceAttestation(testFidoKeyRegister(handle), time.Now().UnixMilli()); err != nil || label != sidecar.PresenceLabelAsserted {
-			t.Errorf("the attestation: %s, %v", label, err)
-		}
-		if (len(handle.Attestation) == 0) != (alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256) || bytes.Contains(handle.Attestation, bytes.Repeat([]byte{0xa6}, 16)) {
-			t.Errorf("the attestation: %x", handle.Attestation)
+		// the authenticator's model, its aaguid, is in nothing that the client answers (owner decision 608)
+		if model := bytes.Repeat([]byte{0xa6}, 16); bytes.Contains(handle.KeyId, model) || bytes.Contains(handle.PublicKey, model) {
+			t.Errorf("the handle names the authenticator's model: %+v", handle)
 		}
 		row := &bridge.KeyRow{KeyId: handle.KeyId, Alg: handle.Alg, PublicKey: handle.PublicKey, Purpose: bridge.KeyPurpose_KEY_PURPOSE_PRESENCE}
 		identityKey := bridge.TestSigningKey("ur webauthn deciding device")

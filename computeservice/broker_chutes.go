@@ -18,7 +18,8 @@
 //	           instance writes them for every sealed stream, whatever the sealed body asks, and Chutes' API passes them on
 //	           only under X-E2EE-Usage-Passthrough: true, which every such call carries. The answer is then read to its
 //	           end even when the device has gone, and one that was cut off is settled by what was made of it (owner
-//	           decision 1283). Else by the id in InvocationIdHeader
+//	           decision 1283). Else by the id in InvocationIdHeader; any other
+//	           status answered as itself (computeTeeProviderStatus), its body unread
 //
 // What stays unconfirmed: each shape above is the provider's published source (research notes of 2026-11-23,
 // chutes-e2ee-transport 874061f0), and none has met the live API. Chutes documents no response header that names its
@@ -322,7 +323,7 @@ func (self *computeChutesTeeAdapter) invoke(ctx context.Context, dispatch comput
 		if computeTeeRefusedStatus(response.StatusCode) {
 			return nil, none, &computeTeeRefusal{status: response.StatusCode}
 		}
-		return nil, dispatch, fmt.Errorf("chutes invoke answered %d", response.StatusCode)
+		return nil, dispatch, &computeTeeProviderStatus{status: response.StatusCode}
 	}
 	id, named := self.invocationId(response.Header)
 	if !named && !metered {

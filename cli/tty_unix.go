@@ -6,6 +6,7 @@ package cli
 
 import (
 	"bufio"
+	"io"
 	"os"
 
 	"golang.org/x/sys/unix"
@@ -15,6 +16,8 @@ import (
 type osTty struct {
 	file   *os.File
 	reader *bufio.Reader
+	// a view draws the screen with sequences of its own (urFileSurface), so what it writes goes as it is
+	drawn bool
 }
 
 // Opens /dev/tty, which fails with no controlling terminal: never a fallback to stdin.
@@ -27,11 +30,11 @@ func openOsTty() (urTty, error) {
 }
 
 func (self *osTty) Write(p []byte) (int, error) {
-	return self.file.Write(p)
+	return writeUrTerminal(self.file, p, self.drawn)
 }
 
-// A line typed with ECHO off, the terminal's settings put back after.
-func (self *osTty) readSecretLine() ([]byte, error) {
+// Asked and typed with ECHO off, the terminal's settings put back after.
+func (self *osTty) readSecretLine(prompt string) ([]byte, error) {
 	fd := int(self.file.Fd())
 	termios, err := unix.IoctlGetTermios(fd, ttyGetTermios)
 	if err != nil {
@@ -45,11 +48,14 @@ func (self *osTty) readSecretLine() ([]byte, error) {
 		return nil, err
 	}
 	defer unix.IoctlSetTermios(fd, ttySetTermios, termios)
-	return readTtyLine(self.reader)
+	if _, err := io.WriteString(self, prompt); err != nil {
+		return nil, err
+	}
+	return awaitTtyLine(self.reader)
 }
 
 func (self *osTty) readLine() (string, error) {
-	line, err := readTtyLine(self.reader)
+	line, err := awaitTtyLine(self.reader)
 	return string(line), err
 }
 

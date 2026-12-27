@@ -4,6 +4,7 @@ package mcp
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -102,5 +103,9 @@ func TestSupportSendReadsFilesBeneathTheSessionsWorktree(t *testing.T) {
 	}
 	if _, err := sidecar.SupportReadFiles(mcpSupportFilesRoot(&McpCall{}, nil), []string{"build.log"}, settings); sidecar.SupportRefusalOf(err) != sidecar.SupportRefusalFileRefused {
 		t.Fatalf("a file with no root: %v", err)
+	}
+	// a scan that cannot run is told as what it is, so the agent can tell its person
+	if err := mcpSupportError(fmt.Errorf("%w: %w", sidecar.ErrSupportUnchecked, sidecar.ErrRedactionListUnavailable)); err != errMcpSupportUnchecked {
+		t.Fatalf("a message no list read: %v", err)
 	}
 }

@@ -1,7 +1,12 @@
 //go:build !ios_extension && !sidecar_http
 
-// The country part of the app's provider-locations response. A country choice requires
-// one location id with supply. A missing, stale or ambiguous answer opens no window.
+// How an egress window finds its exit: find-providers2 for the exits a link may leave by, and the country part of the
+// app's provider-locations response. A country choice requires one location id with supply. A missing, stale or
+// ambiguous answer opens no window.
+//
+// Both are asked without the sidecar's token. DESIGN §7.4 keeps every provider route off a strict_exp token's
+// allowlist, so api answers one that carries it 403; both routes are Public and answer a caller that names nobody.
+// The answer is then the one anyone gets, without what api tailors to a caller's plan.
 package sidecar
 
 import (
@@ -9,6 +14,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/urnetwork/connect"
 )
 
 // One country or subregion in the existing locations response.
@@ -19,7 +26,20 @@ type modelExitLocation struct {
 	ProviderCount int    `json:"provider_count"`
 }
 
-// Read through the authenticated operator API, outside the window being opened.
+// The exits api offers for args, asked as nobody (the file header).
+func (self *SidecarApi) findEgressProviders(ctx context.Context, args *connect.FindProviders2Args) (*connect.FindProviders2Result, error) {
+	result := &connect.FindProviders2Result{}
+	err := self.sendJson(ctx, &sidecarApiRequest{
+		route: "POST /network/find-providers2", operation: "find_providers2",
+		method: http.MethodPost, url: self.settings.ApiUrl + "/network/find-providers2",
+	}, args, result)
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// Read through the operator API, asked as nobody (the file header), outside the window being opened.
 func (self *SidecarApi) modelExitCountry(ctx context.Context, country string) (Id, error) {
 	if country == "" || !ModelEgress("auto:"+country).valid() {
 		return Id{}, ErrSidecarApiReply

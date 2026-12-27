@@ -47,6 +47,8 @@ func init() {
 
 // What ur evs index asks: the repo, the refs, and for settings the action and the window.
 type urEvsIndexParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network    string   `json:"network,omitempty"`
 	RepoId     string   `json:"repo_id"`
 	Action     string   `json:"action,omitempty"`
 	WindowDays uint32   `json:"window_days,omitempty"`
@@ -168,7 +170,7 @@ func urEvsIndexMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		if err := decodeUrParams(call, params); err != nil {
 			return nil, nil, err
 		}
-		_, repo, _, err := urEvsRepoOf(evs, &urEvsRepoParams{RepoId: params.RepoId})
+		_, repo, _, err := urEvsRepoOf(evs, &urEvsRepoParams{Network: params.Network, RepoId: params.RepoId})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -209,7 +211,7 @@ func urEvsIndexMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					}
 					return &urEvsRepoReply{}, err
 				}
-				status, err := repo.IndexStatus(ctx, &sidecar.EvsIndexStatusArgs{RefNames: params.refNames()})
+				status, err := repo.IndexStatus(ctx, &sidecar.EvsIndexStatusArgs{RefNames: params.refNames(), Coverage: true})
 				if err != nil {
 					return nil, err
 				}
@@ -239,7 +241,7 @@ func urEvsIndexMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 
 // Runs ur evs index: its params from the options; settings and rebuild confirmed on the terminal first.
 func runUrEvsIndex(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	params := &urEvsIndexParams{RepoId: urOptionString(options, "<repo_id>")}
+	params := &urEvsIndexParams{Network: urOptionString(options, "--network"), RepoId: urOptionString(options, "<repo_id>")}
 	if _, err := sidecar.EvsGitRepoOf("id:" + params.RepoId); err != nil {
 		return fmt.Errorf("%q is no repo id", params.RepoId)
 	}

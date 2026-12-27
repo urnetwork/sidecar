@@ -37,6 +37,9 @@
 // deltas and done, output_item.done carrying the whole item), and a terminal response.completed with the response's id
 // and integer usage, or response.failed with error.code; reasoning is a reasoning item's summary text, its
 // encrypted_content the gateway's own blob naming the session node that recorded it, where the request's include asks.
+// An answer cut at its output limit says so in its response, status incomplete and incomplete_details' reason
+// max_output_tokens, whole or streamed. A stream still ends with response.completed: Codex takes response.incomplete for
+// a broken stream and runs the turn again, each time at a charge, to be cut at the same limit.
 //
 // Safe for concurrent use: stateLock guards the recorder, the drain and the count of calls running.
 
@@ -75,6 +78,7 @@ const (
 	gatewayResponsesObject           = "response"
 	gatewayResponsesStatusInProgress = "in_progress"
 	gatewayResponsesStatusCompleted  = "completed"
+	gatewayResponsesStatusIncomplete = "incomplete"
 	gatewayResponsesStatusFailed     = "failed"
 )
 
@@ -114,8 +118,11 @@ type GatewayFronts struct {
 	stateLock sync.Mutex
 	recorder  GatewayRecorder
 	draining  bool
-	// calls whose producers run, which a planned restart waits on
+	// when a planned restart stops waiting for the calls running, which its first Drain sets
+	drainBy time.Time
+	// calls whose producers run, and calls a front has read and not yet run or refused: a planned restart waits on both
 	running        int
+	preparing      int
 	runningChanged chan struct{}
 }
 
@@ -211,34 +218,43 @@ func (self *GatewayFronts) HostedSearch() *GatewayHostedSearch {
 
 // A planned restart (§8.5's crash paragraph): new calls are refused 503 with BusyRetryAfter, and this waits for the
 // calls running, up to GatewaySettings.PlannedRestartWait or ctx's end, answering how many still ran. The fronts serve
-// nothing new after.
+// nothing new after. A restart has one wait: a later Drain waits out what is left of the first's, and none once ctx
+// ended it.
 func (self *GatewayFronts) Drain(ctx context.Context) int {
-	func() {
+	now := self.clock.Now()
+	left := func() time.Duration {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.draining = true
+		if !self.draining {
+			self.draining, self.drainBy = true, now.Add(self.settings.PlannedRestartWait)
+		}
+		return self.drainBy.Sub(now)
 	}()
-	var deadline <-chan time.Time
-	if 0 < self.settings.PlannedRestartWait {
-		deadline = self.clock.After(self.settings.PlannedRestartWait)
+	running := func() (int, <-chan struct{}) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.running + self.preparing, self.runningChanged
 	}
-	for {
-		running, changed := func() (int, chan struct{}) {
+	count, changed := running()
+	if count == 0 || left <= 0 {
+		return count
+	}
+	wait := &HarnessWait{Row: "K-43", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the calls in flight", Deadline: now.Add(left)}
+	wait.again = func() <-chan struct{} {
+		if count, changed := running(); count != 0 {
+			return changed
+		}
+		return nil
+	}
+	if err := WaitRegistered(ctx, self.clock, wait, changed, func() error { return nil }); err != nil {
+		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			return self.running, self.runningChanged
+			self.drainBy = now
 		}()
-		if running == 0 || deadline == nil {
-			return running
-		}
-		select {
-		case <-changed:
-		case <-deadline:
-			return running
-		case <-ctx.Done():
-			return running
-		}
 	}
+	count, _ = running()
+	return count
 }
 
 // Ends every call still running: the daemon's end, after Drain.
@@ -253,11 +269,34 @@ func (self *GatewayFronts) isDraining() bool {
 	return self.draining
 }
 
-// Counts a call's producer in, or out once it ends.
-func (self *GatewayFronts) countRunning(delta int) {
+// Takes a call a planned restart then waits for: false once one has begun. The caller ends it with endPreparing when the
+// call runs or is refused.
+func (self *GatewayFronts) beginPreparing() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.running += delta
+	if self.draining {
+		return false
+	}
+	self.preparing++
+	return true
+}
+
+// Ends beginPreparing's count of a call.
+func (self *GatewayFronts) endPreparing() {
+	self.count(0, -1)
+}
+
+// Counts a call's producer in, or out once it ends.
+func (self *GatewayFronts) countRunning(delta int) {
+	self.count(delta, 0)
+}
+
+// Moves both counts, and wakes who waits on them.
+func (self *GatewayFronts) count(running int, preparing int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.running += running
+	self.preparing += preparing
 	close(self.runningChanged)
 	self.runningChanged = make(chan struct{})
 }
@@ -365,6 +404,11 @@ type gatewayPreparedCall struct {
 	idempotencyKey string
 	// the network's reasoning key, nil where it gives none; cleared when the call ends
 	key []byte
+	// the most output the call may give: the request's maximum or, with none asked, the model's, 0 where neither is
+	// known. An answer that reaches it was cut (InferUsage.CutByLength)
+	maxOutput int64
+	// Whether the request repeats a call still in flight, which it joined.
+	joined bool
 	// the answer SRCH's filter gave in place of a model call, nil for a call; set alone, nothing else read
 	answered *GatewayHostedSearchAnswer
 }
@@ -372,10 +416,13 @@ type gatewayPreparedCall struct {
 // Serves one request of front for caller (see the file header's order).
 func (self *GatewayFronts) serve(writer http.ResponseWriter, request *http.Request, caller *GatewayCaller, front gatewayFront) {
 	api := front.api()
-	if self.isDraining() {
+	restarting := func() {
 		refusal := gatewayUnavailable(GatewayErrorCodeDraining, "the daemon is restarting: send the request again in a moment")
 		refusal.RetryAfter = max(time.Second, self.settings.BusyRetryAfter)
 		refusal.write(writer, api)
+	}
+	if self.isDraining() {
+		restarting()
 		return
 	}
 	body, err := io.ReadAll(request.Body)
@@ -383,7 +430,22 @@ func (self *GatewayFronts) serve(writer http.ResponseWriter, request *http.Reque
 		gatewayReadError(err, self.settings.RequestByteCount).write(writer, api)
 		return
 	}
-	prepared, refusal := self.prepare(request, caller, front, body)
+	if !self.beginPreparing() {
+		restarting()
+		return
+	}
+	prepared, answer, call, refusal := func() (*gatewayPreparedCall, *gatewayAnswer, *gatewayCallEntry, *gatewayError) {
+		defer self.endPreparing()
+		prepared, refusal := self.prepare(request, caller, front, body)
+		if refusal != nil || prepared.answered != nil {
+			return prepared, nil, nil, refusal
+		}
+		answer, call, refusal := self.answer(request.Context(), prepared)
+		if refusal != nil {
+			clear(prepared.key)
+		}
+		return prepared, answer, call, refusal
+	}()
 	if refusal != nil {
 		refusal.write(writer, api)
 		return
@@ -399,18 +461,22 @@ func (self *GatewayFronts) serve(writer http.ResponseWriter, request *http.Reque
 		writer.Write(prepared.answered.Bytes())
 		return
 	}
-	answer, call, refusal := self.answer(request.Context(), prepared)
-	if refusal != nil {
-		clear(prepared.key)
-		refusal.write(writer, api)
-		return
-	}
-	delivered := answer.follow(request.Context(), writer, &gatewayFollow{
+	follow := &gatewayFollow{
 		clock:          self.clock,
 		keepalive:      self.settings.KeepaliveInterval,
 		keepaliveFrame: front.keepaliveFrame(),
 		written:        self.followWritten,
-	})
+	}
+	delivered := false
+	if prepared.joined {
+		// a repeat's answer is another call's, which it waits for to that call's end
+		wait := &HarnessWait{Row: "K-42", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the same request, already in flight"}
+		delivered, _ = waitForWork(request.Context(), self.clock, wait, func(ctx context.Context) (bool, error) {
+			return answer.follow(ctx, writer, follow), nil
+		})
+	} else {
+		delivered = answer.follow(request.Context(), writer, follow)
+	}
 	if call != nil {
 		call.followed(delivered)
 	}
@@ -508,8 +574,26 @@ func (self *GatewayFronts) prepare(request *http.Request, caller *GatewayCaller,
 	if err := router.Check(ctx, inferRequest); err != nil {
 		return nil, self.callError(ctx, prepared, inferErrorOf(err))
 	}
+	prepared.maxOutput = gatewayMaxOutput(catalogCtx, router, inferRequest)
 	keep = true
 	return prepared, nil
+}
+
+// The most output request may give: the maximum it asks for, else its model's in the router's catalog, 0 where neither
+// says.
+func gatewayMaxOutput(ctx context.Context, router InferRouter, request *InferRequest) int64 {
+	if 0 < request.MaxOutput {
+		return int64(request.MaxOutput)
+	}
+	catalog, err := inferCatalogForModel(ctx, router, request.Model)
+	if err != nil {
+		return 0
+	}
+	resolution, err := catalog.Resolve(request.Model, request.Reasoning)
+	if err != nil {
+		return 0
+	}
+	return resolution.Entry.MaxOutput
 }
 
 // The router's error of a prepared call in the gateway's words (gatewayErrorOfInfer), the call's front's own where it
@@ -559,6 +643,7 @@ func (self *GatewayFronts) answer(ctx context.Context, prepared *gatewayPrepared
 	if joined {
 		// the same operation: nothing new is recorded or charged
 		clear(prepared.key)
+		prepared.joined = !entry.isEnded()
 		return entry.answer, entry, nil
 	}
 	answer, refusal := self.dispatch(ctx, prepared, entry)
@@ -968,11 +1053,16 @@ func (self *gatewayResponsesProducer) frame(eventType string, members ...gateway
 	return gatewaySseEvent(eventType, encoded)
 }
 
-// The response object with status, its output so far, its usage and its error.
+// The response object with status, its output so far, its usage and its error. An incomplete one is one that its output
+// limit cut.
 func (self *gatewayResponsesProducer) response(status string, output []any, usage any, failure any) gatewayJsonObject {
 	run := self.run
 	if output == nil {
 		output = []any{}
+	}
+	var incomplete any
+	if status == gatewayResponsesStatusIncomplete {
+		incomplete = gatewayJsonObject{{Key: "reason", Value: planCutByOutput}}
 	}
 	return gatewayJsonObject{
 		{Key: "id", Value: run.responseId},
@@ -980,7 +1070,7 @@ func (self *gatewayResponsesProducer) response(status string, output []any, usag
 		{Key: "created_at", Value: run.createdAt.Unix()},
 		{Key: "status", Value: status},
 		{Key: "error", Value: failure},
-		{Key: "incomplete_details", Value: nil},
+		{Key: "incomplete_details", Value: incomplete},
 		{Key: "model", Value: run.prepared.request.Model},
 		{Key: "output", Value: output},
 		{Key: "parallel_tool_calls", Value: true},
@@ -1316,7 +1406,7 @@ func (self *gatewayResponsesProducer) closeOpen(ctx context.Context) ([][]byte, 
 }
 
 // See gatewayProducer: every item still open completed, in the order they opened, then response.completed; or, for a
-// whole answer, the response object alone.
+// whole answer, the response object alone. Either says where the output limit cut the answer (see the file header).
 func (self *gatewayResponsesProducer) complete(ctx context.Context) ([][]byte, error) {
 	frames, err := self.closeOpen(ctx)
 	if err != nil {
@@ -1333,7 +1423,11 @@ func (self *gatewayResponsesProducer) complete(ctx context.Context) ([][]byte, e
 		}
 		frames = append(frames, done...)
 	}
-	response := self.response(gatewayResponsesStatusCompleted, self.output, self.usageObject(), nil)
+	status := gatewayResponsesStatusCompleted
+	if self.used.CutByLength(self.run.prepared.maxOutput) {
+		status = gatewayResponsesStatusIncomplete
+	}
+	response := self.response(status, self.output, self.usageObject(), nil)
 	if !self.streaming() {
 		encoded, err := response.MarshalJSON()
 		if err != nil {

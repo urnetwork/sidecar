@@ -98,6 +98,7 @@ const (
 	purposeKeyAdd             = "key_add"
 	purposeNetworkStart       = "network_start"
 	purposeStorageMove        = "storage_move"
+	purposeStorageHome        = "storage_home"
 	purposeStorageMoveWithout = "storage_move_without"
 	purposeStorageMoveLeave   = "storage_move_leave"
 	// The logins and the mail that a removed device had deleted, deleted for good.
@@ -142,6 +143,7 @@ var actions = map[string]string{
 	purposeNetworkStart: "network.ur.unlock.network-start",
 
 	purposeStorageMove:        "network.ur.unlock.storage-move",
+	purposeStorageHome:        "network.ur.unlock.storage-home",
 	purposeStorageMoveWithout: "network.ur.unlock.storage-move-without",
 	purposeStorageMoveLeave:   "network.ur.unlock.storage-move-leave",
 	purposeRemovedDelete:      "network.ur.unlock.removed-delete",
@@ -211,7 +213,7 @@ func (self *unlocker) Ask(purpose string, name string, detail string, caller dbu
 			return answerFailed, nil
 		}
 		details = map[string]string{}
-	case purposeRecoveryCode, purposeNetworkStart, purposeStorageMove, purposeKeyAdd:
+	case purposeRecoveryCode, purposeNetworkStart, purposeStorageMove, purposeStorageHome, purposeKeyAdd:
 		if !says(name) || detail != "" {
 			return answerFailed, nil
 		}

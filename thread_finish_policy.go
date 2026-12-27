@@ -58,6 +58,8 @@ type threadFinishPolicies struct {
 // A Sidecar.Authorize refusal cannot fall back to a hook.
 func (self *harnessThreads) installWorkHost() {
 	self.work.policy.local, _ = self.store.(threadFoldersLocal)
+	self.work.reader = threadRepositoryReader(self.store)
+	self.work.carries.log = self.harness.log
 	self.work.policy.clock = self.harness.clock
 	if host, ok := self.store.(*harnessSidecarThreads); ok {
 		self.work.member = func() ThreadFinishRunner {
@@ -69,10 +71,25 @@ func (self *harnessThreads) installWorkHost() {
 		self.work.policy.tell = host.sidecar.tellStandingFinishEnded
 		self.work.drops = &threadDrops{store: host.opened, resolve: host.archivePlace, local: host, clock: self.harness.clock, settings: host.settings,
 			files: &threadDropLocal{local: host, settings: host.settings, member: self.dropMemberAccess}, wake: make(chan struct{}, 1)}
+		self.work.drops.name, self.work.drops.asker, self.work.drops.admin = host.deviceName, host.dropAsker, host.joinArchiveAdmins
+		self.work.drops.waiting = self.work.carryDrops
+		self.work.container, self.work.drops.container = self.containerFiles, self.containerFiles
+		self.work.branch = func(files *threadContainerFiles) ThreadFinishRunner {
+			return newThreadContainerFinish(files, host.settings, self.containerAccess)
+		}
+		self.work.cancel = func(ctx context.Context, approvalId Id) error {
+			approver, err := host.sidecar.ApprovalApprover()
+			if err != nil {
+				return err
+			}
+			return approver.Cancel(ctx, approvalId, SidecarActConfirmed)
+		}
 		self.work.approve = func(ctx context.Context, action *SidecarAction) error {
 			return host.sidecar.Authorize(ctx, action, nil)
 		}
-		self.work.unregister = host.sidecar.registerEffectLookup(SidecarActionThreadsFinish, threadFinishLookup, true)
+		// the store holds the sidecar that spends the approval, so a restart settles a use with no caller alive
+		self.work.unregister = host.sidecar.registerEffectLookup(SidecarActionThreadsFinish, self.harness.threadFinishLookup, true)
+		self.work.approvals, self.work.clock = &harnessSidecarApprovals{sidecar: host.sidecar}, host.sidecar.settings.ClockOrReal()
 	}
 }
 

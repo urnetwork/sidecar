@@ -1,20 +1,14 @@
 //go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
-// The room host's side of an enclave's egress (DESIGN-COMPUTE §11.8; EnclaveEgressHost): this device's own filer, over
-// the config that it follows now, and what a review states of the running incarnation: the broker's view, the exit that a
-// person named, and the daemon's own word on whether it took untrusted input while it had no internet (§7.10). A room
-// that can't be asked leaves the last unknown: its egress can still be closed, and none can't be left.
+// The room host's side of an enclave's egress (DESIGN-COMPUTE §11.8; EnclaveDeviceEgress): this device's own filer, over
+// the config that it follows now, and the running incarnation's own word on what it took in while it had no internet
+// (§7.10), from a peer that the config admits alone.
 
 package sidecar
 
 import (
-	"bytes"
 	"context"
-	"strings"
-
-	"google.golang.org/protobuf/proto"
-
-	"github.com/urnetwork/sidecar/protocol"
+	"errors"
 )
 
 var _ EnclaveEgressHost = (*enclaveRoomHost)(nil)
@@ -64,110 +58,28 @@ func (self *enclaveRoomConfig) ReadConfigHead(ctx context.Context, configVersion
 	return follower.Heads().ReadConfigHead(ctx, configVersion, configHeadSha256)
 }
 
-// This device's acts on its member's enclaves, made with the host.
-func newEnclaveRoomEgress(device *Sidecar, store *EnclaveSettingsStore) (*EnclaveEgress, *BridgeFiler, error) {
-	config := &enclaveRoomConfig{device: device}
-	filer, err := NewBridgeFiler(&BridgeFilerArgs{Sidecar: device, Config: config, Heads: config, Log: device.log})
+// The device's host of its enclaves' egress choices for host, its incarnations asked as egressPeer finds them.
+func newEnclaveRoomEgress(host *enclaveRoomHost) (*EnclaveDeviceEgress, error) {
+	config := &enclaveRoomConfig{device: host.device}
+	filer, err := NewBridgeFiler(&BridgeFilerArgs{Sidecar: host.device, Config: config, Heads: config, Log: host.device.log})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	egress, err := NewEnclaveEgress(&EnclaveEgressArgs{Gate: device, Filer: filer, Settings: store})
-	if err != nil {
-		return nil, nil, err
-	}
-	return egress, filer, nil
+	return newEnclaveDeviceEgress(&EnclaveDeviceEgressArgs{Device: host.device, View: host.client.Get, Peer: host.egressPeer}, filer, host.store)
 }
 
-func (self *enclaveRoomHost) DeviceEgress() *EnclaveEgress { return self.egress }
-
-func (self *enclaveRoomHost) ObserveEnclaveEgress(ctx context.Context, target EnclaveLifecycleTarget, choice string) (*EnclaveEgressObservation, error) {
-	read, _, err := self.room(ctx, target.EnclaveId)
-	if err != nil {
-		return nil, err
-	}
-	identity := self.device.currentIdentity()
-	if identity == nil {
-		return nil, ErrSidecarNoIdentity
-	}
-	facts := &EnclaveEgressObservation{NetworkId: identity.NetworkId, Target: target, Choice: choice}
-	if err := self.egressExit(ctx, facts); err != nil {
-		return nil, err
-	}
-	if facts.View, err = self.client.Get(ctx, target.EnclaveId); err != nil {
-		return nil, err
-	}
-	if incarnation := read.File.Incarnation(target.Incarnation); incarnation != nil {
-		facts.InputKnown, facts.TookTainted = self.tookTainted(ctx, target, incarnation.Bootstrap)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return facts, nil
-}
-
-// The exit that a choice names: a tag by its id, or a device by its name or address in the network. The words for a mode
-// name none, and a review refuses a choice that is neither.
-func (self *enclaveRoomHost) egressExit(ctx context.Context, facts *EnclaveEgressObservation) error {
-	switch EnclaveEgressMode(facts.Choice) {
-	case EnclaveEgressAuto, EnclaveEgressNone, EnclaveEgressDirect, EnclaveEgressExits:
-		return nil
-	}
-	name, tag := strings.CutPrefix(facts.Choice, "tag:")
-	var err error
-	if tag {
-		facts.ExitTagId, err = ParseId(name)
-	} else {
-		facts.ExitSidecarId, err = self.filer.ResolvePeer(ctx, name)
-	}
-	if err != nil {
-		return ErrEnclaveEgressRefused
-	}
-	return nil
-}
-
-// Whether the incarnation's daemon says of itself, on this device's private connection to it, that it took untrusted
-// input while it had no internet. The first answer is false for anything but its own word.
-func (self *enclaveRoomHost) tookTainted(ctx context.Context, target EnclaveLifecycleTarget, bootstrap []byte) (bool, bool) {
-	ctx, cancel := context.WithTimeout(ctx, self.store.settings.ReadinessPollTimeout)
-	defer cancel()
+// See RoomPeer: only a peer that the verified state admits as target's incarnation now, by the key it holds for it, is
+// asked for a word of its input.
+func (self *enclaveRoomHost) egressPeer(ctx context.Context, target EnclaveLifecycleTarget) (*Subprotocol, Id, error) {
 	link, clientId, err := self.RoomPeer(ctx, target)
 	if err != nil {
-		return false, false
+		return nil, Id{}, err
 	}
-	verifier, err := self.device.EnclaveVerifier()
-	if err != nil {
-		return false, false
-	}
-	nonce, err := verifier.Nonce()
-	if err != nil {
-		return false, false
-	}
-	return enclaveInputReport(ctx, link, clientId, nonce, bootstrap, func(peer *SubprotocolPeerIdentity) bool {
-		state, err := self.device.verifiedConfigState()
-		return err == nil && state != nil && self.admits(target) && peer.SidecarId == target.SidecarId &&
-			state.IdentityKeyMatches(target.SidecarId, peer.IdentityPublicKey)
-	})
-}
-
-// Asks the peer behind clientId for its evidence on nonce, and answers what it says of its input where admits takes the
-// peer and the answer is of the incarnation that bootstrap started.
-func enclaveInputReport(ctx context.Context, link *Subprotocol, clientId Id, nonce []byte, bootstrap []byte, admits func(peer *SubprotocolPeerIdentity) bool) (bool, bool) {
 	peer, ok := link.PeerIdentity(clientId)
-	if !ok || peer == nil || !admits(peer) {
-		return false, false
+	state, err := self.device.verifiedConfigState()
+	if err != nil || state == nil || !ok || peer == nil || !self.admits(target) || peer.SidecarId != target.SidecarId ||
+		!state.IdentityKeyMatches(target.SidecarId, peer.IdentityPublicKey) {
+		return nil, Id{}, errors.Join(ErrEnclaveAdmitSigner, err)
 	}
-	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.EnclaveEvidenceRequest{Nonce: nonce})
-	if err != nil {
-		return false, false
-	}
-	raw, err := link.Call(ctx, clientId, protocol.MessageType_EVIDENCE, body, nil)
-	if err != nil {
-		return false, false
-	}
-	result := &protocol.EnclaveEvidenceResult{}
-	after, ok := link.PeerIdentity(clientId)
-	if !ok || !samePeerIdentity(peer, after) || !enclaveReadCanonical(raw, result) || !bytes.Equal(result.GetBootstrap(), bootstrap) {
-		return false, false
-	}
-	return result.GetInputKnown(), result.GetInputKnown() && result.GetTookTainted()
+	return link, clientId, nil
 }

@@ -489,7 +489,8 @@ func (self *keychain) resealFile(path string) (bool, error) {
 	buffered := bufio.NewReader(in)
 	prefix, peekErr := buffered.Peek(max(len(storeLogMagic), len(sealMagic)))
 	if isStoreLog(prefix) {
-		// an append-only log, which moves record by record (state_log.go)
+		// an append-only log, which moves record by record (state_log.go) and is swapped there, so not open here
+		in.Close()
 		return self.resealLog(path)
 	}
 	if isSpoolPlainFile(prefix) {
@@ -536,19 +537,24 @@ func (self *keychain) resealFile(path string) (bool, error) {
 	if err := writer.seal.finish(); err != nil {
 		return false, err
 	}
+	// read to its end, and closed before the swap below, since Windows replaces no file that is open
+	in.Close()
 
 	replaced, err := func() (bool, error) {
 		self.commitLock.Lock()
 		defer self.commitLock.Unlock()
-		currentIn, err := self.instance.backend.Open(backendPath)
+		// read and closed before the swap: commitLock, and no open file, keeps the one at the path until then
+		current, err := func() (*sealHeader, error) {
+			currentIn, err := self.instance.backend.Open(backendPath)
+			if err != nil {
+				return nil, err
+			}
+			defer currentIn.Close()
+			return readSealHeader(currentIn)
+		}()
 		if errors.Is(err, ErrSidecarStoreAbsent) {
 			return false, nil
 		}
-		if err != nil {
-			return false, err
-		}
-		defer currentIn.Close()
-		current, err := readSealHeader(currentIn)
 		if err != nil {
 			return false, err
 		}

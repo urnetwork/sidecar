@@ -9,11 +9,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A synthetic current policy. Nothing the HTTP peer sends changes it.
@@ -260,6 +263,136 @@ func TestEnclaveBrokerPersonalStartAndRelay(t *testing.T) {
 	}
 }
 
+// A start the ledger won't fund says why. The device offers a plan for the balance alone and waits for held; any other
+// failed hold stays unavailable, and none reaches the provider (TIER-1).
+func TestEnclaveBrokerAnswersUnfundedStart(t *testing.T) {
+	for _, c := range []struct {
+		holdErr error
+		status  int
+		code    ComputeRefusalCode
+		body    string
+	}{
+		{
+			holdErr: &enclaveHoldRefusedError{refusal: &controller.ComputeRefusal{Reason: controller.ComputeRefusalBalance}},
+			status:  http.StatusPaymentRequired, code: ComputeRefusalInsufficientQuota, body: `{"code":"insufficient_quota","reason":"balance"}`,
+		},
+		{
+			holdErr: &enclaveHoldRefusedError{refusal: &controller.ComputeRefusal{Reason: controller.ComputeRefusalHeld, RetryAfter: 4 * time.Second}},
+			status:  http.StatusTooManyRequests, code: ComputeRefusalHeld, body: `{"code":"held","retry_after_ms":4000}`,
+		},
+		{holdErr: ErrEnclaveConflict, status: http.StatusServiceUnavailable, code: ComputeRefusalUnavailable},
+	} {
+		answer, provider, holds := testEnclavePersonStart(t, c.holdErr, nil)
+		if body := strings.TrimSpace(answer.Body.String()); c.body != "" && body != c.body {
+			t.Errorf("%v answered %s, want %s", c.holdErr, body, c.body)
+		}
+		requireComputeRefusal(t, answer, c.status, c.code)
+		if holds.holds != 1 || provider.createCount != 0 {
+			t.Errorf("%v: %d holds, %d rooms", c.holdErr, holds.holds, provider.createCount)
+		}
+	}
+}
+
+// A start past one of §11.13's limits says which, and when a day's one ends, before anything is held or made (IMP-5).
+func TestEnclaveBrokerAnswersLimitedStart(t *testing.T) {
+	for _, c := range []struct {
+		acceptErr error
+		body      string
+	}{
+		{acceptErr: &enclaveLimitReachedError{reason: sidecar.EnclaveLimitReasonEnclaves}, body: `{"code":"rate_limited","reason":"enclaves"}`},
+		{
+			acceptErr: &enclaveLimitReachedError{reason: sidecar.EnclaveLimitReasonStarts, retryAfter: 90 * time.Minute},
+			body:      `{"code":"rate_limited","reason":"starts","retry_after_ms":5400000}`,
+		},
+	} {
+		answer, provider, holds := testEnclavePersonStart(t, nil, c.acceptErr)
+		if body := strings.TrimSpace(answer.Body.String()); body != c.body {
+			t.Errorf("%v answered %s, want %s", c.acceptErr, body, c.body)
+		}
+		requireComputeRefusal(t, answer, http.StatusTooManyRequests, ComputeRefusalRateLimited)
+		if holds.holds != 0 || provider.createCount != 0 {
+			t.Errorf("%v: %d holds, %d rooms", c.acceptErr, holds.holds, provider.createCount)
+		}
+	}
+}
+
+// A start whose room the newest policy does not pin hears that there is no machine for it, not that the person lacks a
+// right, and nothing is held or made (ATTACH-16, QD-1698).
+func TestEnclaveBrokerAnswersUnpinnedStart(t *testing.T) {
+	answer, provider, holds := testEnclavePersonStart(t, nil, nil, func(rooms *EnclaveOrchestrator) {
+		cathedral, _ := newTestCathedral(t, nil)
+		rooms.installation = &enclaveBrokerInstallation{provider: cathedral}
+	})
+	requireComputeRefusal(t, answer, http.StatusServiceUnavailable, ComputeRefusalCapacity)
+	if holds.holds != 0 || provider.createCount != 0 {
+		t.Errorf("%d holds, %d rooms", holds.holds, provider.createCount)
+	}
+}
+
+// Each limit is reached at its own count, a day's before the enclaves at once, and only a day's has a time.
+func TestEnclaveLimitReached(t *testing.T) {
+	tier := &sidecar.EnclaveTierLimit{EnclaveMaxCount: 2, IncarnationMaxCountPerDay: 10, FailedTryMaxCountPerDay: 5}
+	for _, c := range []struct {
+		active, starts, failed int64
+		reason                 string
+		retryAfter             time.Duration
+	}{
+		{active: 1, starts: 9, failed: 4},
+		{active: 2, starts: 9, failed: 4, reason: sidecar.EnclaveLimitReasonEnclaves},
+		{active: 1, starts: 10, failed: 4, reason: sidecar.EnclaveLimitReasonStarts, retryAfter: time.Hour},
+		{active: 1, starts: 9, failed: 5, reason: sidecar.EnclaveLimitReasonFailedStarts, retryAfter: time.Hour},
+		{active: 2, starts: 10, failed: 5, reason: sidecar.EnclaveLimitReasonStarts, retryAfter: time.Hour},
+	} {
+		err := enclaveLimitReached(tier, int64(tier.EnclaveMaxCount), c.active, c.starts, c.failed, time.Hour)
+		var limit *enclaveLimitReachedError
+		if c.reason == "" {
+			if err != nil {
+				t.Errorf("%+v: %v", c, err)
+			}
+			continue
+		}
+		if !errors.As(err, &limit) || !errors.Is(err, ErrEnclaveLimit) || limit.reason != c.reason || limit.retryAfter != c.retryAfter {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+}
+
+// Has a person start a stopped enclave of theirs again, with a hold or an admission that refuses it, and answers what
+// the route said, the provider and the holds. configure, where given, changes the rooms before anything is served.
+func testEnclavePersonStart(t *testing.T, holdErr error, acceptErr error, configure ...func(rooms *EnclaveOrchestrator)) (*httptest.ResponseRecorder, *testEnclaveLifecycleProvider, *testEnclaveFirstHold) {
+	t.Helper()
+	rooms, store, provider, holds, _, _ := newTestEnclaveLifecycle(t)
+	holds.holdErr, store.acceptErr = holdErr, acceptErr
+	for _, change := range configure {
+		change(rooms)
+	}
+	authority := &testEnclaveBrokerAuthority{permitted: true}
+	broker, err := NewEnclaveBroker(rooms, authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := testEnclaveBrokerFixture(t, broker)
+	authority.caller, authority.network = f.sidecarId, f.networkId
+	ref := EnclaveIncarnation{NetworkId: f.networkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 2}
+	prior := ref
+	prior.Incarnation = 1
+	role := protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS
+	store.record = &EnclaveRecord{Ref: prior, SponsorSidecarId: f.sidecarId, ShapeId: "cpu-2", Role: role, Provider: ComputeProviderIdCathedral, PricePerHourNanoUsd: 24_000_000, Egress: sidecar.EnclaveEgressAuto, State: enclaveStopped, VmGone: true}
+	store.records = map[EnclaveIncarnation]*EnclaveRecord{prior: store.record}
+	store.events = map[EnclaveIncarnation][]enclaveRunWindowState{}
+	store.appendEvent(store.record)
+	spec := testEnclaveLaunchSpec(t, ref, f.sidecarId, role, rooms.settings.Enclave.Formats)
+	key, err := sidecar.EnclaveStartEffectKey(sidecar.EnclaveStartPerson, spec.Bootstrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := f.serve(http.MethodPost, "/v1/enclaves/"+sidecar.EvsKeyId(ref.EnclaveId)+"/start", f.token(), testEnclaveRouteBytes(t, &protocol.EnclaveCreateRequest{
+		StartAuthority: sidecar.EnclaveStartPerson, Role: role, Shape: spec.ShapeId, ProviderPreference: []string{"cathedral"},
+		Bootstrap: spec.Bootstrap, BootstrapSha256: spec.BootstrapSha256,
+	}), map[string]string{ComputeIdempotencyKeyHeader: enclaveKey(key)})
+	return answer, provider, holds
+}
+
 // In-flight material must survive neither a stop nor the ten-minute
 // retention bound, even without a waiting device or VM.
 func TestEnclaveRelayExpiryClearsOpaqueMaterial(t *testing.T) {
@@ -334,6 +467,71 @@ func TestEnclaveBrokerRefusedStepSix(t *testing.T) {
 	if response.Code != http.StatusOK || provider.deleteCount != 1 || !store.record.VmGone || store.record.State != enclaveFailed ||
 		store.record.StateCause != EnclaveCauseProvisioningRefused || holds.releases != 1 {
 		t.Fatalf("unconfirmed evidence failure: %d %v", response.Code, store.record.State)
+	}
+}
+
+// A room that never boots ends as failed when its sponsor's wait runs out or
+// the relay's own time does, and the sponsor's stop after that keeps it so. A
+// room stopped while its sponsor waits stays stopped.
+func TestEnclaveBrokerUnansweredRoomFails(t *testing.T) {
+	for label, test := range map[string]struct {
+		wait    time.Duration
+		stopped bool
+		state   protocol.EnclaveState
+	}{
+		"the sponsor's wait": {wait: enclaveRelayLifetime / 2, state: enclaveFailed},
+		"the relay's time":   {wait: 2 * enclaveRelayLifetime, state: enclaveFailed},
+		"a stop meanwhile":   {wait: enclaveRelayLifetime / 2, stopped: true, state: enclaveStopped},
+	} {
+		rooms, store, provider, holds, clock, launch := newTestEnclaveLifecycle(t)
+		// one ask, held for all of it
+		rooms.settings.Enclave.AttestingTimeout, rooms.settings.Enclave.EvidencePollTimeout = test.wait, test.wait
+		authority := &testEnclaveBrokerAuthority{permitted: true}
+		broker, err := NewEnclaveBroker(rooms, authority)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := testEnclaveBrokerFixture(t, broker)
+		authority.caller, authority.network = f.sidecarId, f.networkId
+		ref := EnclaveIncarnation{NetworkId: f.networkId, EnclaveId: launch.Spec.EnclaveId, Incarnation: 1}
+		launch.Spec = testEnclaveLaunchSpec(t, ref, f.sidecarId, launch.Role, rooms.settings.Enclave.Formats)
+		launch.NetworkId, launch.SidecarId = f.networkId, f.sidecarId
+		testPrepareEnclaveApproval(t, launch)
+		if _, err = rooms.Create(t.Context(), launch); err != nil {
+			t.Fatal(err)
+		}
+		if !broker.relay.begin(clock, ref, []byte("synthetic VM token"), launch.Spec.Bootstrap) {
+			t.Fatalf("%s: no relay for the room", label)
+		}
+		path := "/v1/enclaves/" + sidecar.EvsKeyId(ref.EnclaveId)
+		nonce := hex.EncodeToString(bytes.Repeat([]byte{0x79}, rooms.settings.Enclave.Formats.NonceByteCount))
+		waited := make(chan *httptest.ResponseRecorder, 1)
+		timers := len(clock.PendingTimers())
+		go func() { waited <- f.serve(http.MethodGet, path+"/evidence?nonce="+nonce, f.token(), "", nil) }()
+		if err := clock.AwaitTimers(t.Context(), timers+1); err != nil {
+			t.Fatal(err)
+		}
+		stop := func() {
+			t.Helper()
+			if response := f.serve(http.MethodPost, path+"/stop?incarnation=1", f.token(), "", nil); response.Code != http.StatusOK {
+				t.Fatalf("%s: the sponsor's stop answered %d", label, response.Code)
+			}
+		}
+		if test.stopped {
+			stop()
+		} else {
+			clock.Advance(min(test.wait, enclaveRelayLifetime))
+		}
+		select {
+		case response := <-waited:
+			requireComputeRefusal(t, response, http.StatusServiceUnavailable, ComputeRefusalUnavailable)
+		case <-t.Context().Done():
+			t.Fatalf("%s: the sponsor still waits", label)
+		}
+		stop()
+		if store.record.State != test.state || !store.record.VmGone || provider.deleteCount != 1 || holds.releases == 0 {
+			t.Errorf("%s: the room is %v, gone %t after %d deletes, its hold released %d times", label, store.record.State, store.record.VmGone, provider.deleteCount, holds.releases)
+		}
 	}
 }
 
@@ -491,5 +689,82 @@ func TestEnclaveBrokerStartLimits(t *testing.T) {
 	rooms.deviceRoom = nil
 	if devices, _ := rooms.devices(t.Context(), f.networkId); devices != nil {
 		t.Fatalf("judged by no count: %+v", devices)
+	}
+}
+
+// Any member's own device reads that the network's indexer is one and who runs it, which it must know to check it and to
+// tell its person (DESIGN-COMPUTE 11.10), and not what it costs. It ends none.
+func TestEnclaveBrokerTellsMembersOfTheIndexer(t *testing.T) {
+	rooms, store, _, _, _, _ := newTestEnclaveLifecycle(t)
+	authority := &testEnclaveBrokerAuthority{permitted: true}
+	broker, err := NewEnclaveBroker(rooms, authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := testEnclaveBrokerFixture(t, broker)
+	authority.caller, authority.network = f.sidecarId, f.networkId
+	ref := EnclaveIncarnation{NetworkId: f.networkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
+	hash := [32]byte{7}
+	path := "/v1/enclaves/" + sidecar.EvsKeyId(ref.EnclaveId)
+	for _, step := range []struct {
+		name string
+		// what of the caller and the room differs from a member's own device reading the indexer
+		caller func(caller *ComputeCaller)
+		role   protocol.EnclaveRole
+		header map[string]string
+		// whether the caller reads it, and its price too
+		told    bool
+		managed bool
+	}{
+		{name: "a member", told: true},
+		{name: "an Owner", caller: func(caller *ComputeCaller) { caller.Role = bridge.MemberRole_MEMBER_ROLE_OWNER }, told: true, managed: true},
+		{name: "a member, of an agents' enclave", role: protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, told: true, managed: true},
+		{name: "a member who asks for an effect", header: map[string]string{ComputeIdempotencyKeyHeader: enclaveKey([32]byte{1})}},
+		{name: "a tagged device", caller: func(caller *ComputeCaller) { caller.MemberId = sidecar.Id{} }},
+		{name: "a device its member did not consent to", caller: func(caller *ComputeCaller) { caller.Consented = false }},
+		{name: "a device that only reads", caller: func(caller *ComputeCaller) { caller.ReadOnly = true }},
+	} {
+		role := step.role
+		if role == 0 {
+			role = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
+		}
+		store.record = &EnclaveRecord{Ref: ref, SponsorSidecarId: sidecar.NewId(), ShapeId: "cpu-2", Role: role, Provider: ComputeProviderIdCathedral,
+			PricePerHourNanoUsd: 24_000_000, State: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, BootstrapSha256: hash}
+		store.records = map[EnclaveIncarnation]*EnclaveRecord{ref: store.record}
+		caller := &ComputeCaller{NetworkId: f.networkId, ClientId: f.clientId, SidecarId: f.sidecarId, MemberId: sidecar.NewId(),
+			Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Consented: true}
+		if step.caller != nil {
+			step.caller(caller)
+		}
+		f.authState.admit(caller)
+		// a hosted installation lets nobody manage the room whom the network's policy does not
+		rooms.installation = nil
+		if !step.managed {
+			rooms.installation = &enclaveBrokerInstallation{}
+		}
+		answered := f.serve(http.MethodGet, path, f.token(), "", step.header)
+		if (answered.Code == http.StatusOK) != step.told {
+			t.Errorf("%s: %d %s", step.name, answered.Code, computeRefusalCodeOf(answered))
+			continue
+		}
+		if step.told {
+			view := &protocol.EnclaveView{}
+			if err := proto.Unmarshal(answered.Body.Bytes(), view); err != nil || view.GetRole() != role || view.GetProvider() != string(ComputeProviderIdCathedral) ||
+				view.GetIncarnation() != 1 || !bytes.Equal(view.GetBootstrapSha256(), hash[:]) || (view.GetPricePerHour() != 0) != step.managed || (view.GetShape() != "") != step.managed {
+				t.Errorf("%s reads %+v, %v", step.name, view, err)
+			}
+		}
+		if step.managed {
+			continue
+		}
+		for _, method := range []string{http.MethodDelete, http.MethodPost} {
+			target := path
+			if method == http.MethodPost {
+				target += "/stop"
+			}
+			if ended := f.serve(method, target+"?incarnation=1", f.token(), "", nil); ended.Code == http.StatusOK {
+				t.Errorf("%s ended the indexer by %s", step.name, method)
+			}
+		}
 	}
 }

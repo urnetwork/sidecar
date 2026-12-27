@@ -82,7 +82,10 @@ const (
 	// The move of this computer's storage to our servers for the network that the prompt names, and going on without the
 	// device that did the moving, which leaves the network: before anything is given up, and with the folders that can't be
 	// kept without it (daemon_storage_move.go).
-	PersonUnlockStorageMove        PersonUnlockPurpose = "storage_move"
+	PersonUnlockStorageMove PersonUnlockPurpose = "storage_move"
+	// The move of the storage of the network that the prompt names to one of the person's own devices, home from our
+	// servers or from another device (daemon_storage_home.go).
+	PersonUnlockStorageHome        PersonUnlockPurpose = "storage_home"
 	PersonUnlockStorageMoveWithout PersonUnlockPurpose = "storage_move_without"
 	PersonUnlockStorageMoveLeave   PersonUnlockPurpose = "storage_move_leave"
 	// A readable copy of all that the person has in the network that the prompt names, into the folder it names, and the
@@ -178,7 +181,7 @@ func (self *PersonUnlockPrompt) whole() bool {
 		return promptLine(self.Act) != "" && self.Code != ""
 	case self.Purpose == PersonUnlockDeviceAdmit:
 		return mailSecretLine(self.Network) != "" && (personUnlockNumber(self.DeviceNumber) || self.DeviceNumber == "" && personUnlockShortId(self.DeviceShortId))
-	case self.Purpose == PersonUnlockRecoveryCode, self.Purpose == PersonUnlockNetworkStart, self.Purpose == PersonUnlockStorageMove,
+	case self.Purpose == PersonUnlockRecoveryCode, self.Purpose == PersonUnlockNetworkStart, self.Purpose == PersonUnlockStorageMove, self.Purpose == PersonUnlockStorageHome,
 		self.Purpose == PersonUnlockKeyAdd:
 		return mailSecretLine(self.Network) != ""
 	case self.takeout():
@@ -343,6 +346,8 @@ func (self *PersonUnlockPrompt) Words() string {
 		return "set up Burner, Bot and Storage for the network " + self.network() + " on this computer, as its first device"
 	case PersonUnlockStorageMove:
 		return "move this computer's storage for the network " + self.network() + " to URnetwork, where the network's own devices can read it"
+	case PersonUnlockStorageHome:
+		return "move the storage of the network " + self.network() + " to a device of yours, which then has the only copy"
 	case PersonUnlockTakeout:
 		return "copy everything you have in the network " + self.network() + " into the folder " + self.FolderPath() + ", as files that any program on this computer can read"
 	case PersonUnlockTakeoutLogins:

@@ -2,7 +2,7 @@
 
 // The egress modes over the enclave's own kernel (enclave/image/room-test.sh, which sets UR_TUN_TEST_DEVICE=room): the
 // daemon's plan, its firewall, ur tun's device, routes and rules, and the kernel's forwarding are the real ones, changed
-// as FollowEnclaveEgress changes them, with a process beyond the container's veth and one of the host as callers. The
+// as the enclave's daemon changes them (sidecar.EnclaveEgressFollower), with a process beyond the container's veth and one of the host as callers. The
 // peers are doubles: a link that answers for the network, for auto's public exit and for the network's own exit, and a
 // namespace that stands for the provider's network. No server, no config and no container are here.
 
@@ -74,27 +74,6 @@ func (self *testUrRoomLink) SendPacket(source connect.TransferPath, provideMode 
 		receive(connect.TransferPath{}, protocol.ProvideMode_Network, nil, reply)
 	}
 	return true
-}
-
-// The bridge's mode as the daemon sets it, over the double.
-type testUrRoomBridge struct{ *testTunBridge }
-
-func (self *testUrRoomBridge) SetEnclaveEgress(mode bridge.BridgeEgressMode) error {
-	self.setEgressMode(mode)
-	return nil
-}
-
-type testUrRoomDestination struct {
-	*testTunDestination
-	link connect.UserNatClient
-}
-
-func (self *testUrRoomDestination) SetOn(on bool) {
-	if on {
-		self.set(self.link)
-	} else {
-		self.set(nil)
-	}
 }
 
 // Runs do on a thread of its own in the namespace of name, "" for the host's.
@@ -212,7 +191,7 @@ func TestUrEnclaveEgressInTheRoom(t *testing.T) {
 
 	links := &testTunLinks{}
 	network, exit := &testUrRoomLink{who: testUrRoomNetwork, links: links}, &testUrRoomLink{who: testUrRoomExit, links: links}
-	tunBridge := &testUrRoomBridge{testTunBridge: newTestTunBridge()}
+	tunBridge := newTestTunBridge()
 	tunBridge.route = func(packet []byte) connect.UserNatClient {
 		if packet[0]>>4 != 4 {
 			return nil
@@ -226,27 +205,32 @@ func TestUrEnclaveEgressInTheRoom(t *testing.T) {
 		return nil
 	}
 	tunBridge.setEgressMode(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE)
-	destination := &testUrRoomDestination{testTunDestination: newTestTunDestination(nil), link: &testUrRoomLink{who: testUrRoomPublic, links: links}}
+	destination := newUrEnclaveDestination(func() (connect.UserNatClient, error) {
+		return &testUrRoomLink{who: testUrRoomPublic, links: links}, nil
+	})
 	networkId := sidecar.NewId()
 	bridges := newUrBridgeDaemon(ctx, &urBridgeDaemonArgs{Instance: "test", System: newUrTunLinuxSystem(testUrTunSettings(), nil), Settings: testUrTunSettings()})
 	defer bridges.close()
 	if _, err := bridges.addNetwork(&urBridgeNetwork{
 		networkId: networkId, bridge: tunBridge, links: links, destination: destination,
 		paired: func() bool { return true }, componentSettings: sidecar.DefaultBridgeComponentSettings(),
+		enclave: &urEnclaveBridge{destination: destination, gate: func(mode bridge.BridgeEgressMode) bool {
+			tunBridge.setEgressMode(mode)
+			return true
+		}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	resolver := &testUrEnclaveEgressSwitch{parts: &testUrEnclaveEgressParts{}, name: "resolver"}
-	plan, err := sidecar.NewEnclaveEgressPlan(&sidecar.EnclaveEgressPlanArgs{Settings: settings, Firewall: firewall, Tun: &urEnclaveEgressTun{
-		destination: destination, resolver: resolver,
-		forward: func(tunInterface string, direct bool) error {
-			return sidecar.EnclaveEgressForward(settings, tunInterface, direct)
-		},
-		bridge: func() (urEnclaveEgressBridge, error) { return tunBridge, nil },
-		tunUp: func(change *urTunChoiceChange) (*urTunStatus, error) {
-			return bridges.tunUp(networkId, nil, change)
-		},
-	}})
+	// up with its default routes off, as the daemon's join leaves it
+	off := false
+	if _, err := bridges.tunUp(networkId, nil, &urTunChoiceChange{DefaultEgress: &off, RouteLocal: &off}); err != nil {
+		t.Fatal(err)
+	}
+	egressTun := &urEnclaveEgressTun{networkId: networkId, forward: func(tunInterface string, direct bool) error {
+		return sidecar.EnclaveEgressForward(settings, tunInterface, direct)
+	}}
+	egressTun.setBridges(bridges)
+	plan, err := sidecar.NewEnclaveEgressPlan(&sidecar.EnclaveEgressPlanArgs{Settings: settings, Firewall: firewall, Tun: egressTun})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +263,7 @@ func TestUrEnclaveEgressInTheRoom(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", at, err)
 		}
-		if !urEnclaveEgressStands(bridges.tunStatus(), step.mode) {
+		if !plan.Stands(state) {
 			t.Errorf("%s: the tun holds %+v", at, bridges.tunStatus())
 		}
 		for _, space := range []string{"agents", ""} {

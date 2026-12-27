@@ -96,6 +96,63 @@ func harnessPiCompact(raw []byte) (json.RawMessage, error) {
 		return nil, errors.New("not JSON")
 	}
 	trimmed := bytes.TrimSpace(raw)
+	if harnessPiCompacted(trimmed) {
+		// what the Harness wrote itself, as a session's entries are at each call, needs no reading level by level
+		return bytes.Clone(trimmed), nil
+	}
+	return harnessPiRewrite(trimmed)
+}
+
+// Whether valid, trimmed JSON is surely in Pi's form already. One pass over it: false wherever a rewrite might change a
+// byte, which is space between values, an escape JSON.stringify may write another way, text that is not UTF-8, and a
+// name written twice.
+func harnessPiCompacted(valid []byte) bool {
+	if !utf8.Valid(valid) {
+		return false
+	}
+	// the names of each open object, and nil for an open array
+	var open [][][]byte
+	naming := false
+	for i := 0; i < len(valid); i += 1 {
+		switch valid[i] {
+		case ' ', '\t', '\n', '\r':
+			return false
+		case '{':
+			open, naming = append(open, [][]byte{}), true
+		case '[':
+			open, naming = append(open, nil), false
+		case '}', ']':
+			open, naming = open[:len(open)-1], false
+		case ',':
+			naming = open[len(open)-1] != nil
+		case '"':
+			start := i
+			for i += 1; valid[i] != '"'; i += 1 {
+				if valid[i] != '\\' {
+					continue
+				}
+				i += 1
+				if !bytes.ContainsRune([]byte(`"\nrt`), rune(valid[i])) {
+					return false
+				}
+			}
+			if !naming {
+				continue
+			}
+			names, name := open[len(open)-1], valid[start:i]
+			for _, other := range names {
+				if bytes.Equal(other, name) {
+					return false
+				}
+			}
+			open[len(open)-1], naming = append(names, name), false
+		}
+	}
+	return true
+}
+
+// Valid, trimmed JSON written anew in Pi's form.
+func harnessPiRewrite(trimmed []byte) (json.RawMessage, error) {
 	switch {
 	case bytes.HasPrefix(trimmed, []byte("{")):
 		// an object keeps its members' order, which a map would lose

@@ -50,17 +50,18 @@ func (self *ProgramStanding) quoteDrafts(snapshot *ProgramTemplateRepository, te
 	return &quote, nil
 }
 
-// Even if the amount would wrap to a small integer, it cannot increase
-// the existing run or monthly limit. A higher limit takes its own approval.
+// Adds the drafts' price to what a run may cost, as far as the person's ceiling and the month allow: neither ever rises
+// for a quote. What a run costs beyond that is asked for once, before anything is spent (§41.19), as it is where drafts
+// are turned on later. A price that alone passes a limit is refused, since no approval could carry it.
 func (self *ProgramTemplatePreview) includeDrafts(quote *ProgramTemplateDraftQuote, ceiling uint64) error {
 	if quote == nil {
 		return nil
 	}
 	room := min(ceiling, self.MonthNanoUsd)
-	if self.RunNanoUsd > room || quote.ExtraNanoUsd > room-self.RunNanoUsd {
+	if self.RunNanoUsd > room || quote.ExtraNanoUsd > room {
 		return ErrProgramStandingNotCovered
 	}
-	self.RunNanoUsd += quote.ExtraNanoUsd
+	self.RunNanoUsd += min(quote.ExtraNanoUsd, room-self.RunNanoUsd)
 	self.Drafts = quote
 	return nil
 }
@@ -91,7 +92,7 @@ func (self *ProgramStanding) currentDrafts(ctx context.Context, program *Program
 		return nil, nil
 	}
 	selected := template.Selection
-	if self.program.TemplateHost == nil || !program.Trusted || program.Source != "" || !program.matchesTemplateRelease(releaseTemplate(template.Id)) {
+	if self.program.TemplateHost == nil || !program.Trusted || program.Source != "" || !program.matchesTemplateInstall() {
 		return nil, ErrProgramTemplateUnavailable
 	}
 	snapshot, err := self.program.TemplateHost.TemplateRepository(ctx, selected.Repository, template.Task)
