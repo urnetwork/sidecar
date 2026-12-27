@@ -4,7 +4,7 @@
 // (§17.9; owner decision 1593): whoever ends a share, from either side, takes its row away at api at once, and the log of
 // the network that gives it may be on a device that is offline then (bridge_share_ending.go).
 //
-// The watch asks for the list of the network's shares, which carries no table, and drops the rows of those the list no
+// The watch asks for the list of the network's shares, with no table and no statement in it, and drops the rows of those the list no
 // longer has: the compile that follows serves nothing of them. An answer that is missing or cut short drops nothing. It
 // starts with the first share a compile serves, so a device that serves none asks nobody.
 
@@ -33,7 +33,7 @@ func (self *bridgeComponentShareRows) ListBridgeShares(ctx context.Context) (*Br
 	if api == nil {
 		return nil, errors.New("bridge component: no api")
 	}
-	return api.ListBridgeShares(ctx)
+	return api.ListBridgeSharesStanding(ctx)
 }
 
 // Starts the watch once, as soon as compiled serves a share. On the binding fetcher's goroutine, which Close joins first.

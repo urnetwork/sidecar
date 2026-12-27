@@ -397,10 +397,19 @@ type bridgeShareStatementWire struct {
 
 // GET /network/bridge/shares (decision 1438): this network's shares, both sides, with no table.
 func (self *SidecarApi) ListBridgeShares(ctx context.Context) (*BridgeShareListing, error) {
+	return self.listBridgeShares(ctx, "")
+}
+
+// ListBridgeShares without what the networks signed of each share: all a host asks each minute (bridge_share_watch.go).
+func (self *SidecarApi) ListBridgeSharesStanding(ctx context.Context) (*BridgeShareListing, error) {
+	return self.listBridgeShares(ctx, "?statements=false")
+}
+
+func (self *SidecarApi) listBridgeShares(ctx context.Context, query string) (*BridgeShareListing, error) {
 	route := "GET /network/bridge/shares"
 	reply := &bridgeShareListWire{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
-		route: route, operation: "bridge_shares", method: "GET", url: self.settings.ApiUrl + "/network/bridge/shares", bearer: true,
+		route: route, operation: "bridge_shares", method: "GET", url: self.settings.ApiUrl + "/network/bridge/shares" + query, bearer: true,
 	}, nil, reply)
 	if err != nil {
 		return nil, err
