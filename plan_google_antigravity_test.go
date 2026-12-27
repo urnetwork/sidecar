@@ -521,6 +521,70 @@ func TestGooglePlanAntigravityQueues(t *testing.T) {
 	}
 }
 
+// GPLAN-7: under the person's TEE only, or a Team's floor, Antigravity is handed nothing more, and so Google reads nothing
+// (DESIGN-COMPUTE §47.5, D-GPLAN-11): not a new task, not one that waited for its turn since before the rule, and not a
+// word to the run that is under way. With both off again a task goes.
+func TestGooglePlanAntigravityUnderAFloor(t *testing.T) {
+	computer := newTestAntigravityComputer(t, func(settings *sidecar.GooglePlanSettings) { settings.Concurrent = 1 })
+	computer.signIn()
+	const before, waited, steered, asked, floored, after = "count the files", "count the words", "count the lines as well", "count the pages", "count the commas", "count the files again"
+	hold := computetest.NewFakeAntigravityHold()
+	computer.google.Script(&computetest.FakeAntigravityScript{Task: before, Answer: "Counted.", Steps: []*computetest.FakeAntigravityStep{
+		{Kind: computetest.FakeAntigravitySay, Text: "Counting.", Hold: hold}}})
+	running := computer.start(computer.task(before))
+	computer.await("its model call", hold.Reached(), running)
+	waiting := computer.start(computer.task(waited))
+	computer.hear("queued")
+
+	refused := func(what string, err error, rule sidecar.ComputeModelRule) {
+		t.Helper()
+		var refusal *sidecar.ComputeModelRefusedError
+		if !errors.As(err, &refusal) || refusal.Rule != rule {
+			t.Errorf("%s answered %v, want it refused by %s", what, err, rule)
+		}
+	}
+	computer.allow(func(grant *sidecar.GooglePlanGrant) {
+		grant.Models = &sidecar.HarnessModelsKeyRead{Key: &sidecar.HarnessModelsKey{TeeOnly: true}}
+	})
+	refused("a word to the run under TEE only", computer.machine.Steer(t.Context(), computer.phone, running.task.RunId, steered), sidecar.ComputeModelRuleTeeOnly)
+	hold.Release()
+	if result, err := computer.end(running); err != nil || result.Kind != "end_turn" {
+		t.Fatalf("the run from before the rule ended as %+v, %v", result, err)
+	}
+	_, err := computer.end(waiting)
+	refused("the task that waited", err, sidecar.ComputeModelRuleTeeOnly)
+	_, err = computer.end(computer.start(computer.task(asked)))
+	refused("a task under TEE only", err, sidecar.ComputeModelRuleTeeOnly)
+	computer.allow(func(grant *sidecar.GooglePlanGrant) {
+		grant.Models = nil
+		grant.Network = sidecar.DefaultComputeNetworkModels()
+		grant.Network.Floor = sidecar.ComputeLabelAp
+	})
+	_, err = computer.end(computer.start(computer.task(floored)))
+	refused("a task under a Team's floor", err, sidecar.ComputeModelRuleFloor)
+	computer.allow(func(grant *sidecar.GooglePlanGrant) { grant.Network = nil })
+	if result, err := computer.end(computer.start(computer.task(after))); err != nil || result.Kind != "end_turn" {
+		t.Fatalf("a task with both rules off ended as %+v, %v", result, err)
+	}
+
+	if prompts, err := computer.antigravity.Prompts(); err != nil || !slices.Equal(prompts, []string{testAntigravityOrigin + "\n" + before, testAntigravityOrigin + "\n" + after}) {
+		t.Errorf("Antigravity was sent %q, %v", prompts, err)
+	}
+	generated := ""
+	for _, request := range computer.google.Requests() {
+		generated += request.Body + "\n"
+	}
+	for _, words := range []string{waited, steered, asked, floored} {
+		if strings.Contains(generated, words) {
+			t.Errorf("Google read %q", words)
+		}
+	}
+	if !strings.Contains(generated, after) {
+		t.Error("Google's requests do not hold what a task says, so they show nothing of the refused ones")
+	}
+	computer.checkGoogle("laptop-browser/1")
+}
+
 // GPLAN-2: an agent's runs stop at the hour's wake limit and go on an hour later. Each prompt is the task's own words
 // after its origin line, a request for one bare completion too.
 func TestGooglePlanAntigravityWakes(t *testing.T) {

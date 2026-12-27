@@ -20699,7 +20699,7 @@ Its actions are Keep, Unsubscribe and block (or Block, where no unsubscribe is o
 - an address the person has written to or replied to, from their sent copies (`f/`'s label `sent`);
 - a contact, where the app may read the device's contacts and hands their addresses over (`GetMail.SetContactAddresses`), which stay in the device's memory;
 - the network's own members;
-- any sender with mail that holds a one-time code (`IndexEntry.one_time_code`), or that the detector reads as a receipt, an order, a bill, a statement, a delivery or a security alert, in the 60 days.
+- any sender with mail that holds a one-time code (`IndexEntry.one_time_code`), or that the detector reads as a receipt, an order, a bill, a statement, a delivery or a security alert, in the 60 days, where that mail passed the sender checks: DMARC, by 15.5's sealed evidence. The words of mail that failed them, or whose checks are unknown, protect nobody (the owner, 2026-12-26), since a forger writes the same words. A block refuses its key whoever writes under it, so such a sender's own address and List-Id make no card even for forged mail under them; forged mail that carries another List-Id makes that list's card.
 
 **A sender's key (D-BW-3).** A block names one of three keys, and only these:
 - **A list:** its List-Id, the identifier between the angle brackets, lowercased. A list's mail is grouped and blocked by it whatever address its From shows.
@@ -20938,7 +20938,7 @@ DSNs arrive at `b.<net>.<root>`, and receivers deposit them to the sending mailb
 
 **D-BW-11 (proposed).** Each device counts wrong blocks and misses apart, per mailbox and month, and shows fewer Spam cards as wrong blocks rise; the counts stay on the person's devices (15.9.2). *Why:* "Ham and spam misclassification proportions should be reported separately" (Cormack and Lynam 2007); a wrong block costs the person mail, a miss only a card.
 
-**D-BW-12 (proposed).** Protected mail never shows on a card: addresses the person wrote to, contacts, the network's members, and the senders of one-time codes, receipts, orders, bills, statements, deliveries and security alerts; cards come from the person's inboxes' mail of the last 60 days, never categories or group inboxes (15.9.2). *Why:* refusing these costs the most, and they are the mail a burner exists to keep.
+**D-BW-12 (proposed).** Protected mail never shows on a card: addresses the person wrote to, contacts, the network's members, and the senders of one-time codes, receipts, orders, bills, statements, deliveries and security alerts that passed the sender checks; cards come from the person's inboxes' mail of the last 60 days, never categories or group inboxes (15.9.2). *Why:* refusing these costs the most, and they are the mail a burner exists to keep.
 
 **D-BW-13 (decided; CO-111).** A block made with Block sender on a message (B12, B26), a person's included, is a block like the wizard's: a person's names their address, joins the block set and is refused in the session with the same neutral text, so their own server tells them their mail wasn't delivered; B26 says so before the person blocks (15.9.2). *Why:* the owner's answer to Q-BW-1, "Bounce everyone" (CO-111): CO-110's rule holds for every sender.
 
