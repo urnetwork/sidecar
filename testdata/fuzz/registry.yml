@@ -531,3 +531,17 @@ rows:
       - {name: FuzzGitHostAddress, package: "."}
       - {name: FuzzGitHostRefs, package: "."}
       - {name: FuzzGitIndexPack, package: "."}
+
+  - id: file-documents
+    spec: "DESIGN-COMPUTE.md 39.15 (owner decision 1593): the readers and writers of the files that the editor changes, each total and bounded on any bytes, refusing without a panic: FuzzFormula and FuzzNumberFormat, a workbook's formulas and number formats; FuzzMarkdown, FuzzTable, FuzzWorkbook, FuzzWord, FuzzPicture and FuzzPdf, a file read, changed and read back"
+    owner: CORE-M1-02
+    milestone: M16
+    targets:
+      - {name: FuzzFormula, package: filedoc}
+      - {name: FuzzNumberFormat, package: filedoc}
+      - {name: FuzzMarkdown, package: filedoc}
+      - {name: FuzzTable, package: filedoc}
+      - {name: FuzzWorkbook, package: filedoc}
+      - {name: FuzzWord, package: filedoc}
+      - {name: FuzzPicture, package: filedoc}
+      - {name: FuzzPdf, package: filedoc}

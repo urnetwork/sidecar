@@ -295,9 +295,10 @@ type SidecarProtocolSettings struct {
 	// ServiceSettings field nor a local setting.
 	SyncRefetchInterval             time.Duration // 1 h
 	UnhintedRefetchInterval         time.Duration // 15 s in a browser, 0 (none) elsewhere
-	EnablePeerP2p                   bool          // false: same-network P2P for a pair whose Hello verified,
-	                                              // built at M6 and off until a later owner call (owner
-	                                              // decision 296; D-PROTO-10)
+	EnablePeerP2p                   bool          // true, but in a page's Worker, which has no peer
+	                                              // connections: same-network P2P for a pair whose Hello
+	                                              // verified, while the network's direct_links is on
+	                                              // (owner decisions 296, 1593; D-PROTO-10)
 	// The protocol's limits are settings fields too (owner decision 297), their defaults the protocol's values:
 	// the 4,080 B envelope with its 4,016 B body, 3,980 B final chunk body and 4,000 B StreamData (§6.5), the
 	// 55 s call maximum and the 1 MiB reassembly maximum; another value is another protocol.
@@ -759,7 +760,7 @@ Hello.features   bit n set: the sender implements n, in Hello and HelloResult al
 
 **D-PROTO-9 (proposed).** Cross-network grants and edge relationships are never minted as ProvideMode Network, but for §6.10.1's accepted window while a sidecar.yml push is broken (owner decision 641). *Why:* Network grants LAN and loopback egress.
 
-**D-PROTO-10 (proposed).** Sidecar clients never request P2P streams, so pairs stay relay-only until C3 lands, P2P is tested and a network turns it on; a forcing peer can still move a pair (server/model/contract_stream_binding.go:78-93). Same-network P2P is built at M6 behind `SidecarProtocolSettings.EnablePeerP2p`, default off, and relay-only stays until a later owner call made on §22's P2P schedule and measurement (owner decision 296); before any network turns it on, §2.8's connect-2 and §2.10 say what a pair on P2P shows. *Why:* D-PROTO-8, not the carrier, is the control.
+**D-PROTO-10 (proposed).** Two sidecars of one network, their Hellos verified, may move from the relay to a direct connection of their own (`SidecarProtocolSettings.EnablePeerP2p`), unless the network's `direct_links` is off (owner decisions 296, 1593): off, a sidecar asks for no stream. A direct connection carries its own peer's frames and nobody else's (`P2pPeerSourceOnly`), and a client that also serves guests opens a stream only with its own network (`ProviderStreamNetworkOnly`). Paired devices, shares and compute exits stay on the relay. §2.8's connect-2 and §2.10 say what a pair on a direct connection shows. *Why:* D-PROTO-8, not the carrier, is the control.
 
 **D-PROTO-11 (proposed).** Package `urnetwork.sidecar`, protoc-gen-go v1.36.12, and `connect.ProtoCodec` until §22 justifies a pooled codec. *Why:* no registry or sdk-pin conflicts.
 
@@ -848,9 +849,8 @@ Hello.features   bit n set: the sender implements n, in Hello and HelloResult al
 - **v0 (M1, same network).** Hello with M1's identity check, RPC, chunking, typed `Signed`, the numbered codes, hint push, the long-poll fallback with `PollResponse` and §18.8's lease (MG1), `POST /sidecar/close`, and `connect.ProtoCodec`; C3, C12 and C15.
 - **M2.** Hello checks admissions; scheduled HeadCheck over auth pins, generations, ref heads and vetoes (§7, §10, §11), with the `proven` and `unverified` relays and owner decision 129's witness alarm and stop; the wire freezes. With §11.13.1's islands (owner decision 816's answer 17): Hello's store-scoped pin (D-PROTO-25) and HeadCheck's auth rows from an island's holder (D-PROTO-23); the cross-store listeners ask comes with DESIGN-COMPUTE.md's listeners at M13a.
 - **M4.** C13's seals (D-PROTO-19), with §17's bridge; control contracts (D-PROTO-18) with §8.10's contract gate, since from then a network's document can cut every other witness path.
-- **M5-M6.** Streams with §9's `tls/`, and the pooled codec if measured worthwhile; Service edges (C9, M5); FriendsAndFamily shares with C18 (M6); same-network P2P behind `EnablePeerP2p`, built at M6 and off by default (owner decision 296); with §11.13.1's network store at M5 (owner decision 816's answer 17), a holder's pre-admission session on `evs/store` (D-PROTO-25), its hints on its streams (D-PROTO-24) and its devices witnessing one another (D-PROTO-23); with island pairing at M5 (answer 19), paired devices' sessions under each island's admission and D-PROTO-26's HeadCheck rule.
+- **M5-M6.** Streams with §9's `tls/`, and the pooled codec if measured worthwhile; Service edges (C9, M5); FriendsAndFamily shares with C18 (M6); same-network P2P, on unless the network's `direct_links` is off (owner decisions 296, 1593); with §11.13.1's network store at M5 (owner decision 816's answer 17), a holder's pre-admission session on `evs/store` (D-PROTO-25), its hints on its streams (D-PROTO-24) and its devices witnessing one another (D-PROTO-23); with island pairing at M5 (answer 19), paired devices' sessions under each island's admission and D-PROTO-26's HeadCheck rule.
 - **M8.** `POST /sidecar/wake`, wakes through §19's push sender for unacked hints (§18.7), and `team` hints to `acl_enforcing` device clients, with §18's mobile hosts (owner decision 88); `POST /sidecar/hint`, by which a Community holder has api wake its sleeping phones (D-PROTO-24; owner decision 816).
 - **M10 (v1; owner decision 169).** The SEARCH pair, Hello's feature bits 0 and 1 and the control class's acceptance of SEARCH, app hosts asking from the later of M10's and M8's exits (§18), the pair's contracts accounted like any peer's (owner decision 609); their bytes freeze at M10's Gn-out, additive to M2's wire.
-- **v1.** P2P for same-network sidecar pairs once C3 is tested, able to end relay-only at [a later owner call](DESIGN-DEFER.md#proto-peer-p2p) (owner decision 296).
 - **Later.** [Logical lanes (C7)](DESIGN-DEFER.md#repo-c7-logical-lanes), and [stream resume](DESIGN-DEFER.md#proto-stream-resume).
 - **Deferred.** DESIGN-DEFER.md holds an entry for each Later item, linked above, and for [this section's v1 set](DESIGN-DEFER.md#proto-v1) (owner decision 587).

@@ -782,6 +782,9 @@ D.update({
                 'share.',
     'D-PHASE-4': "23.7's M0 items, and X-Wing's known answers, start in M0.",
 })
+# Direct connections are on (owner decisions 296, 1593).
+D['D-PROTO-10'] = "Two sidecars of one network may connect directly unless its direct_links is off; every other pair stays relayed."
+D['D-BRIDGE-5'] = "Links run Required to a fixed target with one window client, count-capped in the iOS tunnel alone, direct where allowed."
 _ONE = ' Closed by owner decision 1598: deliveries alone.'
 Q.update({
     'Q-CORE-5': ('Is the recovery code also a member of each group?', Q['Q-CORE-5'][1]),
