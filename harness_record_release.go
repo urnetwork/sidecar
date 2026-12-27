@@ -176,7 +176,6 @@ func (self *harnessSessionNode) with(entry *HarnessPiEntry, item []byte, textSha
 			node.archived = &archived
 		}
 	}
-	node.recordedWork = nil
 	if node.recorded != nil {
 		recorded := *node.recorded
 		recorded.workEntry = nil
