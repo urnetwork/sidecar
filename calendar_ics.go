@@ -5,12 +5,15 @@
 // record keeps only its scheme and host in the clear.
 //
 //	fetch   GET the address, at most IcsFileMaxByteCount, with If-None-Match and If-Modified-Since from the file kept;
-//	        a 304 keeps it another IcsCacheDuration, a 200 replaces it
-//	cache   the file kept in memory for IcsCacheDuration from its fetch or its last 304 (§23.7: "the file kept in
-//	        memory for 15 minutes"), by the link's repo id and the SHA-256 of its address, so a replaced address reads
-//	        afresh; at most IcsCacheMaxCount files a device, on the transport (CalendarTransport.icsCached)
-//	reads   the feed's events through the capped reader (CalendarParseIcs), its own zone or the link's for floating
-//	        times, recurring series expanded by CalendarExpand within the window, at most ReadEventMaxCount instances
+//	        a 304 keeps it another IcsCacheDuration, a 200 replaces it. Calls that need the same file at once wait for
+//	        one fetch of it, which goes on while any of them waits (WorkJoin; DESIGN-THIRD-PASS §53.4)
+//	cache   the file kept in memory as the capped reader read it (CalendarParseIcs), so it is parsed once, for
+//	        IcsCacheDuration from its fetch or its last 304 (§23.7: "the file kept in memory for 15 minutes"), by the
+//	        link's repo id and the SHA-256 of its address, so a replaced address reads afresh; at most IcsCacheMaxCount
+//	        files a device, on the transport (CalendarTransport.icsCached)
+//	reads   the feed's events, its own zone or the link's for floating times, recurring series expanded by
+//	        CalendarExpand within the window, at most ReadEventMaxCount instances; what is kept is every call's, so an
+//	        event is handed out as a copy
 //	writes  none: Add, Update and Delete answer read_only_link; its audience is unreported, a feed saying nothing of who
 //	        else reads it
 //
@@ -58,18 +61,42 @@ func NewCalendarIcsClient(http *CalendarHttp, opened *CalendarLinkOpened) (*Cale
 	}, nil
 }
 
-// The feed's file: the one kept while it is fresh, else a conditional GET, which a 304 answers by keeping it again.
-func (self *CalendarIcsClient) file(ctx context.Context) ([]byte, error) {
+// The feed's events: the kept ones while they are fresh, else a fetch's, one for every call that waits for it. Nobody
+// changes them.
+func (self *CalendarIcsClient) events(ctx context.Context) (*CalendarIcs, error) {
 	transport := self.http.transport
-	addressSha256 := sha256.Sum256(self.address)
-	now := transport.clock.Now()
-	kept := transport.icsCached(self.repoId, addressSha256)
-	if kept != nil && now.Before(kept.fetched.Add(self.settings.IcsCacheDuration)) {
-		return kept.body, nil
+	key := calendarIcsKey{repoId: self.repoId, addressSha256: sha256.Sum256(self.address), zone: self.zone.String()}
+	if kept := transport.icsCached(key); kept != nil && kept.fresh(transport) {
+		return kept.ics, kept.err
 	}
+	// read here: the address is borrowed for this call, which the fetch may outlast
 	target, err := url.Parse(string(self.address))
 	if err != nil {
 		return nil, calendarRefusal(CalendarCodeNoLink, nil)
+	}
+	release := self.http.hold()
+	ics, first, err := transport.icsReads.Do(ctx, key, func(ctx context.Context) (*CalendarIcs, error) {
+		defer release()
+		return self.fetch(ctx, key, target)
+	})
+	if !first {
+		release()
+		err = calendarErrorAgain(err)
+	}
+	if err != nil {
+		return nil, calendarErrorOf(err)
+	}
+	return ics, nil
+}
+
+// The feed at target read and kept: a GET, conditional where a file past its time is kept, which a 304 answers by
+// keeping it again.
+func (self *CalendarIcsClient) fetch(ctx context.Context, key calendarIcsKey, target *url.URL) (*CalendarIcs, error) {
+	transport := self.http.transport
+	kept := transport.icsCached(key)
+	if kept != nil && kept.fresh(transport) {
+		// a fetch that ended as this call came to it
+		return kept.ics, kept.err
 	}
 	header := http.Header{"Accept": {"text/calendar"}}
 	if kept != nil {
@@ -87,36 +114,22 @@ func (self *CalendarIcsClient) file(ctx context.Context) ([]byte, error) {
 	if response.StatusCode == http.StatusNotModified {
 		response.Body.Close()
 		kept.fetched = transport.clock.Now()
-		transport.icsKeep(self.repoId, kept)
-		return kept.body, nil
+		transport.icsKeep(kept)
+		return kept.ics, kept.err
 	}
 	etag, lastModified := response.Header.Get("ETag"), response.Header.Get("Last-Modified")
 	body, err := calendarHttpReadBody(response)
 	if err != nil {
 		return nil, err
 	}
-	transport.icsKeep(self.repoId, &calendarIcsCacheEntry{
-		addressSha256: addressSha256,
-		etag:          etag,
-		lastModified:  lastModified,
-		body:          body,
-		fetched:       transport.clock.Now(),
-	})
-	return body, nil
-}
-
-// The feed's events read by the capped reader.
-func (self *CalendarIcsClient) events(ctx context.Context) (*CalendarIcs, error) {
-	body, err := self.file(ctx)
-	if err != nil {
-		return nil, err
-	}
 	caps := NewCalendarIcsCaps(self.settings, self.settings.IcsFileMaxByteCount, self.settings.IcsComponentMaxCount)
 	ics, err := CalendarParseIcs(body, &CalendarParseArgs{Caps: caps, Zone: self.zone})
 	if err != nil {
-		return nil, calendarErrorOfIcs(err)
+		ics, err = nil, calendarErrorOfIcs(err)
 	}
-	return ics, nil
+	// a file that doesn't read is kept as one that does, so it isn't fetched for every call
+	transport.icsKeep(&calendarIcsCacheEntry{key: key, etag: etag, lastModified: lastModified, ics: ics, err: err, fetched: transport.clock.Now()})
+	return ics, err
 }
 
 // A read refusal of the iCalendar reader as §23.11's code.
@@ -152,7 +165,8 @@ func (self *CalendarIcsClient) List(ctx context.Context, args *CalendarListArgs)
 	}
 	listing := &CalendarListing{Skipped: ics.Skipped}
 	for _, event := range ics.Events {
-		instances, err := calendarListInstances(event, args, self.settings)
+		copied := *event
+		instances, err := calendarListInstances(&copied, args, self.settings)
 		if err != nil {
 			listing.Skipped += 1
 			continue
@@ -171,7 +185,8 @@ func (self *CalendarIcsClient) Get(ctx context.Context, uid string) (*CalendarEv
 	}
 	for _, event := range ics.Events {
 		if event.Uid == uid && event.RecurrenceId.IsZero() {
-			return event, nil
+			copied := *event
+			return &copied, nil
 		}
 	}
 	return nil, calendarRefusal(CalendarCodeNotFound, nil)

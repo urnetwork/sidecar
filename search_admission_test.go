@@ -208,7 +208,7 @@ func TestSearchMoreCountsNothingTheGuardRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stream.setAdmission(newSearchAdmission(false, func(repoId Id, path string) bool { return !strings.HasPrefix(path, "old/") }, nil))
+	stream.setAdmission(newSearchView(false, func(repoId Id, path string) bool { return !strings.HasPrefix(path, "old/") }, nil))
 	paths := []string{}
 	var progress SearchProgress
 	for done, pages := false, 0; !done; pages += 1 {

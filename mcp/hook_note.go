@@ -386,6 +386,9 @@ func (self *RunBinder) countHookNotes(ctx context.Context, network McpNetwork, n
 			// the process's own runs, as a payload no adapter could read is counted (gapProcess)
 			spooled.Ancestors = []sidecar.ProcessIdentity{note.Process}
 		}
+		if err := self.taintBesideSpooled(ctx, network, spooled); err != nil {
+			return err
+		}
 		members, err := self.applySpooledTaint(ctx, runs, index, sidecar.Id{}, spooled)
 		if err != nil {
 			return err

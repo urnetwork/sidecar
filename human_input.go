@@ -55,6 +55,12 @@ type HumanInputRequest struct {
 	Tainted     bool              `json:"tainted"`
 	Fields      []HumanInputField `json:"fields"`
 	NotAfterMs  int64             `json:"not_after_ms"`
+	// Said to the dialog alone, never signed: this device can't check the person. It shows the request, so they learn
+	// that their agent asked, with no field and with Cancel. Any value it returns is refused.
+	NoPresence bool `json:"-"`
+	// Said to the host alone: the person was shown this run's request for these fields often enough where they could not
+	// answer it. It opens no dialog where they still can't.
+	seen bool
 	// What the run calls the asking agent, for the dialog's own words alone (§37.15); empty where no agent asks. The
 	// authorization binds AgentId and never this, so the signed fields stay QD-2000's.
 	AgentName string `json:"-"`
@@ -72,6 +78,9 @@ type HumanInputRequest struct {
 	// The names this call asks for that the person has already saved, which a typed value cannot be saved over
 	// (CanSave). For the dialog's choices alone and unsigned, as AgentName is; the broker refuses that Save itself.
 	SavedNames []string `json:"-"`
+	// The address that the person's saved value goes to, by its name, where that is not this destination: the dialog asks
+	// for a new value and says so. The destination's warning says it too, which the person's proof covers.
+	SavedFor map[string]string `json:"-"`
 	// The person's presence did not verify on their last try: nothing was sent, and the dialog says so as it asks again.
 	// For the dialog alone and unsigned, as AgentName is.
 	Unverified bool `json:"-"`
@@ -207,9 +216,11 @@ type humanInputRun struct {
 	key      []byte
 	held     map[humanInputKey]*humanInputHeld
 	declines map[HumanInputField]int
-	echoes   *RedactionList
-	ctx      context.Context
-	cancel   context.CancelFunc
+	// how often a field was asked for where the person could not answer
+	notHere map[HumanInputField]int
+	echoes  *RedactionList
+	ctx     context.Context
+	cancel  context.CancelFunc
 }
 
 // A host-owned input broker. Calls never hold its lock across the dialog,
@@ -289,7 +300,7 @@ func (self *HumanInput) runWithLock(id Id) (*humanInputRun, error) {
 		return nil, ErrHumanInputUnavailable
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	run := &humanInputRun{key: make([]byte, humanInputKeySize), held: map[humanInputKey]*humanInputHeld{}, declines: map[HumanInputField]int{}, echoes: echoes, ctx: ctx, cancel: cancel}
+	run := &humanInputRun{key: make([]byte, humanInputKeySize), held: map[humanInputKey]*humanInputHeld{}, declines: map[HumanInputField]int{}, notHere: map[HumanInputField]int{}, echoes: echoes, ctx: ctx, cancel: cancel}
 	rand.Read(run.key)
 	self.runs[id] = run
 	return run, nil
@@ -392,7 +403,11 @@ func (self *HumanInput) askAfresh(ctx context.Context, request *HumanInputReques
 			return nil, ErrHumanInputField
 		}
 		afresh[field] = asked
+		if request.SavedFor == nil {
+			request.SavedFor = map[string]string{}
+		}
 		where := saved.Destination.Origin
+		request.SavedFor[field.Label] = where
 		if where == destination.Origin {
 			where = "another connection to " + where
 		}
@@ -467,11 +482,14 @@ func (self *HumanInput) prepare(request *HumanInputRequest, bound HumanDestinati
 // One prompt for every missing field. The host receives a detached copy.
 // The caller's context, not_after and the run's lifetime each bound it.
 func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, fields []HumanInputField) (*humanValues, error) {
-	if self == nil || request.RunId == (Id{}) || len(fields) == 0 {
+	if self == nil {
+		return nil, ErrHumanInputNotHere
+	}
+	if request.RunId == (Id{}) || len(fields) == 0 {
 		return nil, ErrHumanInputUnavailable
 	}
 	request.Fields = nil
-	request.SavedNames = nil
+	request.SavedNames, request.SavedFor = nil, nil
 	request.DeviceId, request.MemberId = self.settings.DeviceId, self.settings.MemberId
 	request.DeviceName = ""
 	if self.settings.DeviceName != nil {
@@ -556,13 +574,11 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	if pending != nil {
 		answer, err = pending.take(wait, self, run, &request)
 	} else {
-		prompt := request
-		prompt.Fields = slices.Clone(request.Fields)
-		self.count(ctx, &prompt, func(tally *RunPrivateTally, callId string) { tally.hold(callId, uint64(len(prompt.Fields))) })
+		self.count(ctx, &request, func(tally *RunPrivateTally, callId string) { tally.hold(callId, uint64(len(request.Fields))) })
 		cancelled := false
 		defer func() {
 			// last, since a run that ended has its coverage written again, over every entry of its own
-			defer self.count(ctx, &prompt, func(tally *RunPrivateTally, callId string) { tally.settle(callId, ok) })
+			defer self.count(ctx, &request, func(tally *RunPrivateTally, callId string) { tally.settle(callId, ok) })
 			switch {
 			case ok:
 			case !self.settings.Clock.Now().Before(deadline):
@@ -574,11 +590,11 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 			case answer != nil:
 				self.recordUnfilled(ctx, &request, harnessHumanWhyChanged)
 			default:
-				// the device lost its standing or its key with the request open
+				// the person can't answer here, or the device lost its standing or its key with the request open
 				self.recordUnfilled(ctx, &request, harnessHumanWhyEnded)
 			}
 		}()
-		answer, err = self.settings.Host.Prompt(wait, &prompt)
+		answer, err = self.ask(wait, run, request)
 		cancelled = errors.Is(err, ErrHumanInputDeclined)
 	}
 	defer answer.clear()
@@ -588,6 +604,9 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	if errors.Is(err, ErrHumanInputDeclined) {
 		self.noteDecline(run, request.Fields)
 		return nil, ErrHumanInputDeclined
+	}
+	if errors.Is(err, ErrHumanInputNotHere) {
+		return nil, ErrHumanInputNotHere
 	}
 	if err != nil || answer == nil || answer.DeviceId != request.DeviceId || len(answer.Proof) == 0 || len(answer.Values) != len(request.Fields) || len(answer.Uses) != len(request.Fields) {
 		return nil, ErrHumanInputUnavailable
@@ -610,6 +629,26 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	}
 	ok = true
 	return values, nil
+}
+
+// One dialog, over a copy of request. Where the person can't answer, that is counted apart from their refusals.
+func (self *HumanInput) ask(ctx context.Context, run *humanInputRun, request HumanInputRequest) (*HumanInputAnswer, error) {
+	request.Fields = slices.Clone(request.Fields)
+	fields := slices.Clone(request.Fields)
+	self.stateLock.Lock()
+	request.seen = !slices.ContainsFunc(fields, func(field HumanInputField) bool {
+		return run.notHere[field] < self.settings.DeclineCount
+	})
+	self.stateLock.Unlock()
+	answer, err := self.settings.Host.Prompt(ctx, &request)
+	if errors.Is(err, ErrHumanInputNotHere) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for _, field := range fields {
+			run.notHere[field] += 1
+		}
+	}
+	return answer, err
 }
 
 // Counts something of a held call's one dialog, which its request names.

@@ -80,6 +80,11 @@ type EnclaveSettings struct {
 	// §11.10, Appendix D's §3.6 row: in a Team, an IndexerSet naming an enclave takes effect for reception this long
 	// after its signing, readers keeping the receivers before it until then. 24 hours.
 	IndexerTeamReceptionDelay time.Duration
+	// §11.10: whether an enclave may be given the network's mail (owner decisions 1491 and 1499): every member is told at
+	// once who can read it there, by each app and `ur` (EnclaveIndexerNotice). Without the device's own look at the
+	// reader (enclave_indexer_check.go) it stays closed whatever this says, as it does for a reader that a device can't
+	// look at. On.
+	IndexerMail bool
 	// §11.10: how far apart a member's devices look whether the indexer's new incarnation is due a seat in their mailbox,
 	// in the order of their ids, and how long one that could not seat it waits until it looks again, twice as long each
 	// time. 5 seconds, 15 seconds and 10 minutes.
@@ -124,7 +129,7 @@ type EnclaveSettings struct {
 	Tiers *EnclaveTierLimits
 	// The sponsor's settings file, enclaves/<id>.json (enclave_store.go): at most this many bytes. 256 KiB.
 	SettingsFileMaxByteCount int
-	// The versions of the file a read walks back past ones it takes nothing from before it reads as unreadable. 32.
+	// The most versions of the file one read passes over, each a round with evs; the next goes on from there. 256.
 	SettingsReadVersionMaxCount int
 	// How many times the file is read where the vault's other writers overtook the read, which refused nothing. 4, past
 	// evs's own reads again (EvsSettings.ReadStaleRetryCount). Positive.
@@ -217,6 +222,7 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		ProfileExpiryNotice:         7 * 24 * time.Hour,
 		IndexerReceiveTimeout:       30 * time.Minute,
 		IndexerTeamReceptionDelay:   24 * time.Hour,
+		IndexerMail:                 true,
 		IndexerReseatTurn:           5 * time.Second,
 		IndexerReseatMinWait:        15 * time.Second,
 		IndexerReseatMaxWait:        10 * time.Minute,
@@ -232,7 +238,7 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		AuthKeyDuration:             15 * time.Minute,
 		Tiers:                       DefaultEnclaveTierLimits(),
 		SettingsFileMaxByteCount:    256 * 1024,
-		SettingsReadVersionMaxCount: 32,
+		SettingsReadVersionMaxCount: 256,
 		SettingsReadAttemptCount:    4,
 		SettingsWalkMaxCount:        5,
 		SettingsRemovedNameMaxCount: 64,

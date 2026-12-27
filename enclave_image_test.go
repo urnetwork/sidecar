@@ -95,7 +95,12 @@ func TestEnclaveImageDefinitionLint(t *testing.T) {
 	requires("guest/mkosi.conf", read("guest/mkosi.conf"), "Bootloader=uki", "systemd.getty_auto=0", "rd.shell=0 rd.emergency=poweroff", "rd.neednet=1 ip=dhcp")
 	requires("guest/repart/10-root.conf", read("guest/repart/10-root.conf"), "Verity=data", "ReadOnly=yes")
 	requires("guest/repart/20-root-verity.conf", read("guest/repart/20-root-verity.conf"), "Verity=hash", "VerityMatchKey=root")
-	requires("dracut/ur-enclave.conf", read("dracut/ur-enclave.conf"), `compress="gzip"`, `early_microcode="no"`)
+	requires("dracut/ur-enclave.conf", read("dracut/ur-enclave.conf"), `compress="gzip"`, `early_microcode="no"`, " systemd-veritysetup ")
+	// mkosi has an initrd of its own, without the early firewall, unless finalize leaves it one
+	requires("mkosi.finalize", finalize, `mkosi-chroot dracut --force --no-hostonly --reproducible --kver "$kernel" "$ARTIFACTDIR/io.mkosi.initrd/ur-enclave.initrd"`)
+	for _, config := range []string{"guest/mkosi.conf", "ubuntu/guest/mkosi.conf"} {
+		requires(config, read(config), "KernelModulesInitrd=no")
+	}
 
 	kernel := read("kernel.config")
 	requires("kernel.config", kernel, "CONFIG_INTEL_TDX_GUEST=y", "CONFIG_SEV_GUEST=y", "CONFIG_TSM_REPORTS=y",
@@ -107,12 +112,23 @@ func TestEnclaveImageDefinitionLint(t *testing.T) {
 		t.Fatal("the guest enables io_uring")
 	}
 
+	// The container's jj is held to the recipe's own pin before it is unpacked (DESIGN-THIRD-PASS.md 52.3);
+	// TestEvsJjImagePin holds the pin to the newest release tested.
+	lock := read("jj.lock")
+	const releases = "https://github.com/jj-vcs/jj/releases/download/"
+	if !regexp.MustCompile(`^version=[0-9.]+\nurl=` + regexp.QuoteMeta(releases) + `v[0-9.]+/jj-v[0-9.]+-x86_64-unknown-linux-musl\.tar\.gz\nsha256=[0-9a-f]{64}\n$`).MatchString(lock) {
+		t.Errorf("the jj pin is not a release's archive and digest: %q", lock)
+	}
+	requires("build.sh", script, `"$(sed -n 's/^sha256=//p' "$recipe/jj.lock")"`, `sha256sum --check --strict "$work/jj.sha256"`,
+		`"$container/usr/local/bin/jj"`, `"$container/usr/share/doc/jj/LICENSE"`)
+	requires("build.sh", script, `'*-updates' '*-security' '*-debug'`)
+
 	// HIMP-12: the image carries no PiG (DESIGN-SECOND-PASS entry 22, D-HIMP-7, D-HIMP-20). Its staged inputs are ur, the
-	// Rust toolchain, the kernel package and the two package locks alone, no pin is left, and no file of the recipe or
-	// of the containers' definitions, the package lists among them, names it.
+	// Rust toolchain, jj's archive, the templates' check tools, the kernel package and the two package locks alone, no pin
+	// of PiG is left, and no file of the recipe or of the containers' definitions, the package lists among them, names it.
 	requires("build.sh", script,
-		"for artifact in ur rust-toolchain.tar linux-image-ur-enclave.deb guest.packages.lock container.packages.lock; do",
-		`test "$(wc -l < "$staged/artifacts.sha256")" -eq 5`)
+		"for artifact in ur rust-toolchain.tar jj.tar.gz template-tools.tar linux-image-ur-enclave.deb guest.packages.lock container.packages.lock; do",
+		`test "$(wc -l < "$staged/artifacts.sha256")" -eq 7`)
 	if _, err := os.Stat(filepath.Join("enclave/image", "pig.lock")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the image still pins PiG: %v", err)
 	}

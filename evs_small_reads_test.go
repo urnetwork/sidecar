@@ -97,7 +97,7 @@ func newEvsSmallReadsWriter(t *testing.T) *evsTestWriter {
 }
 
 // A 16 MiB index settings file, past an index file's 1 MiB: Read refuses it by the size its listing gave, asking evs
-// nothing, the heap growing under 1 MiB; a listing names it with no hash, reconstructing none of it, and History reads
+// nothing, the heap growing under 1 MiB; a listing names it with no hash, reconstructing none of it, and Settings reads
 // it no further than its cap, giving it with no hash and a size past the cap, both within the working set; and the
 // view drops it as malformed.
 func TestEvsIndexStoreReadsNoFilePastItsCap(t *testing.T) {
@@ -150,16 +150,19 @@ func TestEvsIndexStoreReadsNoFilePastItsCap(t *testing.T) {
 	if 1024*1024 <= growth {
 		t.Errorf("the read grew the heap %d bytes", growth)
 	}
-	var versions []*indexFileVersion
+	versions := []*indexFileVersion{}
 	growth = evsHeapGrowthWhile(t, func() {
-		versions, err = store.History(ctx, path, 0)
+		_, err = store.Settings(ctx, path, 0, func(*indexFileVersion) bool { return true }, func(file *indexFileVersion) (bool, error) {
+			versions = append(versions, file)
+			return false, nil
+		})
 	})
-	t.Logf("its History read no further than its cap, the heap growing %d bytes", growth)
+	t.Logf("the settings walk read it no further than its cap, the heap growing %d bytes", growth)
 	if err != nil || len(versions) != 1 || versions[0].byteCount != maxByteCount+1 || versions[0].contentSha256 != ([sha256.Size]byte{}) {
-		t.Fatalf("its history: %d versions, %v", len(versions), err)
+		t.Fatalf("its settings: %d versions, %v", len(versions), err)
 	}
 	if evsTestWorkingSetByteCount <= growth {
-		t.Errorf("the history grew the heap %d bytes", growth)
+		t.Errorf("the walk grew the heap %d bytes", growth)
 	}
 	view := &indexView{store: store, repoKind: protocol.RepoKind_REPO_KIND_GENERAL, settings: DefaultIndexFormatSettings()}
 	root := &indexViewRoot{number: indexRootNumber, paths: indexNewPaths(false, indexRootNumber)}

@@ -88,7 +88,7 @@ func harnessDeadlineDefaultsChange(vault Id, before, next HarnessDeadlineDefault
 		if *current != before {
 			return nil, ErrHarnessInstructionsChanged
 		}
-		if *current == next {
+		if *current == next && read.unconfirmed(harnessDeadlineDefaultsKey) == nil {
 			return nil, nil
 		}
 		return []*MemberHarnessConfigEdit{{Path: []string{harnessDeadlineDefaultsKey}, Value: data}}, nil

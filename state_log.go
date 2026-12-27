@@ -408,6 +408,9 @@ func (self *sealedStoreLog) Read(visit func(index uint64, record []byte) error) 
 	if err != nil {
 		return err
 	}
+	if err := opened.log.settle(networkLogScope{path: self.path}); err != nil {
+		return err
+	}
 	_, err = opened.readLog(self.class, self.path, true, visit)
 	return err
 }
@@ -460,6 +463,9 @@ func (self *keychain) readLog(class string, path string, absentIsError bool,
 // then commitLock, so a rotation's swap and the keychain's close wait out an append in flight, and an append after
 // either finds what they left.
 func (self *keychain) appendLog(class string, path string, record []byte) error {
+	if err := self.log.release(networkLogScope{path: path}); err != nil {
+		return err
+	}
 	pathState := self.logs.path(path)
 	pathState.appendLock.Lock()
 	defer pathState.appendLock.Unlock()
@@ -552,15 +558,8 @@ func (self *keychain) appendLog(class string, path string, record []byte) error 
 		encodedHeader: encodedHeader,
 		generation:    generation,
 	})
-	stale := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return generation != self.currentGeneration
-	}
-	if stale() {
-		// a log still on an old root, which the rotation's next pass must move
-		self.staleCommitCount.Add(1)
-	}
+	// a log still on an old root is one the rotation's next pass must move
+	self.noteStaleCommit(generation)
 	return nil
 }
 

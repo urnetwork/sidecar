@@ -4,8 +4,8 @@
 // no tip and no recent commit requires removed, a required one and a young one kept; a device missing a ref's tip
 // refusing; a touch racing the prune winning at path-level CAS and the rerun keeping the object; two devices pruning
 // at once, the second losing harmlessly; and the settings file: absent, 0, under 7 and as written, its write held to
-// 7 to 365, a version no admin signed passed over, and a window that cannot be told removing nothing; the device's own
-// refusals before each removal; and the window's pushes.
+// 7 to 365, versions no admin signed passed over, and a window that cannot be told, as where versions stand and none is
+// an admin's, removing nothing; the device's own refusals before each removal; and the window's pushes.
 
 package sidecar
 
@@ -169,7 +169,7 @@ func TestEvsLfsPruneTwoDevicesAtOnce(t *testing.T) {
 
 // The settings file's window: absent 30 days, under 7 read as 7, as written from 7; its write held to 7 to 365; a
 // version no admin signed passed over with an alarm, the newest version an admin signed standing; and with none an
-// admin signed, the default, each version alarming.
+// admin signed, no window, each version alarming.
 func TestEvsLfsWindowFromItsSettingsFile(t *testing.T) {
 	settings := DefaultEvsSettings()
 	for _, c := range []struct {
@@ -209,7 +209,7 @@ func TestEvsLfsWindowFromItsSettingsFile(t *testing.T) {
 	}
 	alarms := 0
 	window, err := store.Window(ctx, evsTestLfsAdmin(false), func(error) { alarms += 1 })
-	if err != nil || window != 30*24*time.Hour || alarms != 1 {
+	if !errors.Is(err, ErrEvsLfsWindowUnsure) || window != 0 || alarms != 1 {
 		t.Fatalf("a version no admin signed: %s, %d alarms, %v", window, alarms, err)
 	}
 	// the signer loses admin, then writes 20 days: that version is passed over and the 10 days it wrote as an admin
@@ -228,7 +228,7 @@ func TestEvsLfsWindowFromItsSettingsFile(t *testing.T) {
 	}
 	alarms = 0
 	window, err = store.Window(ctx, evsTestLfsAdmin(false), func(error) { alarms += 1 })
-	if err != nil || window != 30*24*time.Hour || alarms != 2 {
+	if !errors.Is(err, ErrEvsLfsWindowUnsure) || window != 0 || alarms != 2 {
 		t.Fatalf("two versions no admin signed: %s, %d alarms, %v", window, alarms, err)
 	}
 	// a removal no admin signed is passed over too, and an admin's own is the default again
@@ -275,13 +275,13 @@ func TestEvsLfsWindowUnsureRemovesNothing(t *testing.T) {
 		}
 	}
 	refused("a signer whose rows are gone", func(Id, uint64) (bool, error) { return false, ErrGkmAuthNotRetained })
-	versionCount := store.settings.HistoryVersionCount
-	store.settings.HistoryVersionCount = 1
+	versionCount, readCount := store.settings.HistoryVersionCount, store.settings.LfsSettingsVersionMaxCount
+	store.settings.HistoryVersionCount, store.settings.LfsSettingsVersionMaxCount = 1, 1
 	if _, err := store.SetWindow(ctx, 20); err != nil {
 		t.Fatal(err)
 	}
 	refused("a history cut short before an admin's version", evsTestLfsAdmin(false))
-	store.settings.HistoryVersionCount = versionCount
+	store.settings.HistoryVersionCount, store.settings.LfsSettingsVersionMaxCount = versionCount, readCount
 	write := &EvsPathWrite{
 		Path: EvsLfsSettingsPath, Content: bytes.NewReader([]byte("no settings")),
 		Options: &EvsWriteOptions{Reserved: EvsReservedLfs, Versioning: EvsVersioningOn},
@@ -383,5 +383,80 @@ func TestEvsLfsPruneKeepsWhatThePushesOfTheWindowNeed(t *testing.T) {
 	result, err := EvsLfsPrune(ctx, prune.args())
 	if err != nil || len(result.Removed) != 1 || result.Removed[0] != old || result.RequiredCount != 1 || !prune.present(t, pushed) {
 		t.Fatalf("the window's push: %+v, %v", result, err)
+	}
+}
+
+// An admin's window of 90 days under versions a writer without admin left, more than one history lists, its removal of
+// the file among them: the 90 days stand, and an object 40 days old stays. Past the versions a prune reads, and over an
+// admin's version that does not decode, it removes nothing; an admin's own removal sets 30 days again.
+func TestEvsLfsPruneKeepsWhatAnAdminsWindowKeeps(t *testing.T) {
+	prune := newEvsTestPrune(t)
+	ctx := context.Background()
+	store := prune.lfs.store
+	settings := *store.settings
+	settings.HistoryVersionCount, settings.LfsSettingsVersionMaxCount = 5, 40
+	store.settings, store.repo.client.settings = &settings, &settings
+	old := prune.put(t, []byte("an object nothing requires now"))
+	pointer, _ := evsTestLfsPointerOf([]byte("required object"))
+	prune.put(t, []byte("required object"))
+	tip := prune.repo.commit(map[string]string{".gitattributes": "*.bin filter=lfs\n", "required.bin": pointer})
+	prune.tip = &tip
+	prune.lfs.writer.server.know(EvsLfsSettingsPath)
+	if _, err := store.SetWindow(ctx, 90); err != nil {
+		t.Fatal(err)
+	}
+	config := prune.lfs.writer.world.config
+	demotedAt := config.Pin().GetVersion() + 5
+	config.setPin(demotedAt)
+	prune.clock().advance(40 * 24 * time.Hour)
+	heldAdmin := func(signerId Id, authPosition uint64) (bool, error) { return authPosition < demotedAt, nil }
+	alarms := 0
+	args := prune.args()
+	args.IsAdmin, args.Alarm = heldAdmin, func(error) { alarms += 1 }
+	write := func(content []byte) {
+		t.Helper()
+		write := &EvsPathWrite{Path: EvsLfsSettingsPath, Remove: content == nil, Options: &EvsWriteOptions{Reserved: EvsReservedLfs, Versioning: EvsVersioningOn}}
+		if content != nil {
+			write.Content = bytes.NewReader(content)
+		}
+		if _, err := store.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: EvsLfsRefName, Writes: []*EvsPathWrite{write}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(label string, window time.Duration, isUnknown bool) {
+		t.Helper()
+		result, err := EvsLfsPrune(ctx, args)
+		if isUnknown != errors.Is(err, ErrEvsLfsWindowUnsure) || (!isUnknown && err != nil) || result.Window != window {
+			t.Fatalf("%s: a window of %s, %v", label, result.Window, err)
+		}
+		if !prune.present(t, old) {
+			t.Fatalf("%s: the prune removed the object", label)
+		}
+	}
+	for range 11 {
+		write(EncodeEvsLfsSettings(7))
+	}
+	check("under eleven versions no admin signed", 90*24*time.Hour, false)
+	if alarms != 11 {
+		t.Errorf("%d alarms", alarms)
+	}
+	write(nil)
+	check("under a removal no admin signed", 90*24*time.Hour, false)
+	for range 30 {
+		write(EncodeEvsLfsSettings(7))
+	}
+	alarms = 0
+	check("under more versions than a prune reads", 0, true)
+	if alarms != evsLfsAlarmMaxCount {
+		t.Errorf("%d alarms for them", alarms)
+	}
+	// an admin's version that does not decode
+	args.IsAdmin = evsTestLfsAdmin(true)
+	write([]byte{0xff})
+	check("over an admin's version that does not decode", 0, true)
+	write(nil)
+	result, err := EvsLfsPrune(ctx, args)
+	if err != nil || result.Window != 30*24*time.Hour || prune.present(t, old) {
+		t.Fatalf("after an admin removed the file: %+v, %v", result, err)
 	}
 }

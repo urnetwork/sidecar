@@ -2,7 +2,7 @@
 // refusal printed, and refuses a window under 7 days or past 365 before anything is sent. What SetWindow writes, and
 // how the prune reads it, is the root's (evs_lfs_prune_test.go).
 
-package main
+package cli
 
 import (
 	"context"

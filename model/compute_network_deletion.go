@@ -5,7 +5,9 @@
 //
 //	compute_terms            the compute terms' clauses the network accepted, for its life (compute-2)
 //	compute_auto_renew       its two modes, turned off by the closure, kept while set (compute-6)
+//	compute_other_plan       its subscriptions beside its plan, which the closure stopped (compute-6)
 //	compute_abuse_hold       an operator's suspension of its compute, for its life (compute-3)
+//	compute_credit_closed    the times in which nothing could spend its credit (compute-3)
 //	compute_overrun_question provider choices and their overrun counters (compute-6)
 //	compute_direct_mismatch  its direct calls' mismatches, with one a late settlement recorded after the closure
 //	                         (ComputeDirectMismatchDeleteNetworkInTx; compute-1)
@@ -39,9 +41,9 @@ var ErrComputeNetworkDeleteArgs = errors.New("compute delete: arguments refused"
 var ErrComputeNetworkOpen = errors.New("compute delete: the network's account is not closed")
 
 // A table whose rows of a network ComputeDeleteNetworkInTx deletes, by their network_id, with the columns a
-// preservation hold copies of them first: every column but compute_auto_renew's store_ref, a store plan's reference,
-// which for Play is the purchase token that acts on the subscription under URnetwork's service account, as compute_lot
-// keeps none. The plan's lots keep their store references (compute-2).
+// preservation hold copies of them first: every column but compute_auto_renew's store_ref and compute_other_plan's
+// market_ref, a store plan's reference, which for Play is the purchase token that acts on the subscription under
+// URnetwork's service account, as compute_lot keeps none. The plan's lots keep their store references (compute-2).
 type ComputeNetworkTable struct {
 	Table       string
 	HoldColumns []string
@@ -64,11 +66,19 @@ func ComputeDeleteNetworkTables() []*ComputeNetworkTable {
 			},
 		},
 		{
+			Table: "compute_other_plan",
+			HoldColumns: []string{
+				"network_id", "market", "tier", "period_start", "period_end", "refunded", "passed_end", "renews", "stop", "move_from",
+				"move_to", "try_count", "next_try_time", "create_time", "update_time",
+			},
+		},
+		{
 			Table: "compute_abuse_hold",
 			HoldColumns: []string{
 				"network_id", "reason", "hold_staff_id", "hold_time", "resume_staff_id", "resume_time", "version",
 			},
 		},
+		{Table: "compute_credit_closed", HoldColumns: []string{"network_id", "start_time", "seen_time", "end_time", "extended_days"}},
 		{
 			Table: computeDirectMismatchTable,
 			HoldColumns: []string{

@@ -221,7 +221,7 @@ func NewCloudWorld(t AdmissionT, net *Net, settings *CloudWorldSettings) *CloudW
 	}
 	self.credentials = sidecar.NewCloudCredentialStore(self.secrets)
 	self.Host = world.AddHost("device", owner.MemberId, owner, 0)
-	enclaveFiles, err := newCloudWorldEnclaveFiles(owner.SidecarId, owner.MemberId)
+	enclaveFiles, err := newCloudWorldEnclaveFiles(world.Admission().NetworkId(), owner.SidecarId, owner.MemberId)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -926,6 +926,11 @@ func (self *CloudWorldAdapter) Cloud() string {
 	return self.cloud
 }
 
+// What the fake lacks.
+func (self *CloudWorldAdapter) MissingToMake(kind string) string {
+	return self.inner.MissingToMake(kind)
+}
+
 // The fake's plan, on the offer's machine where the world's settings say so.
 func (self *CloudWorldAdapter) Plan(ctx context.Context, args *sidecar.CloudPlanArgs) (*sidecar.CloudPlan, error) {
 	var plan *sidecar.CloudPlan
@@ -938,6 +943,14 @@ func (self *CloudWorldAdapter) Plan(ctx context.Context, args *sidecar.CloudPlan
 		return err
 	})
 	return plan, err
+}
+
+// The fake's names for the stack. No call of the cloud's.
+func (self *CloudWorldAdapter) PlanStack(ctx context.Context, args *sidecar.CloudCreateArgs) (*sidecar.CloudStackResources, error) {
+	if err := self.bind(args.StackId); err != nil {
+		return nil, err
+	}
+	return self.inner.PlanStack(ctx, args)
 }
 
 // Makes the stack under the kept credential the person's sign-in binds to it, and boots its VM where AutoBoot holds.
@@ -1187,6 +1200,32 @@ func (self *cloudWorldMover) MoveDataDisk(ctx context.Context, from *sidecar.Clo
 		self.world.endEnclaveVm(from)
 	}
 	return err
+}
+
+// What the fake says of the stack's data disk.
+func (self *CloudWorldAdapter) DataDisk(ctx context.Context, stack *sidecar.CloudStackResources) (*sidecar.CloudDataDisk, error) {
+	disks, ok := self.inner.(sidecar.CloudMadeDiskDeleter)
+	if !ok {
+		return nil, errors.New("the fake tells of no disk")
+	}
+	var disk *sidecar.CloudDataDisk
+	err := self.do("disk", stack.StackId, func() error {
+		var err error
+		disk, err = disks.DataDisk(ctx, stack)
+		return err
+	})
+	return disk, err
+}
+
+// Deletes the data disk alone, by its own id.
+func (self *CloudWorldAdapter) DeleteDataDisk(ctx context.Context, stack *sidecar.CloudStackResources, diskId string) error {
+	disks, ok := self.inner.(sidecar.CloudMadeDiskDeleter)
+	if !ok {
+		return errors.New("the fake deletes no disk alone")
+	}
+	return self.do("delete_disk", stack.StackId, func() error {
+		return disks.DeleteDataDisk(ctx, stack, diskId)
+	})
 }
 
 // The device's cloud keychain namespace (the file's comment).

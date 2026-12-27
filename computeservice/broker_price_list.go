@@ -183,17 +183,19 @@ func (self *ComputePriceListSource) PriceList(ctx context.Context) (*model.Compu
 	if err != nil {
 		return nil, fmt.Errorf("compute price list: the shapes did not read: %w", err)
 	}
-	search, err := computeSearchCatalogPrice(answer)
+	// none where the version lists no search
+	searches, err := computeSearchCatalogPrices(answer)
 	if err != nil {
-		search = 0
+		searches = nil
 	}
 	return model.ComputePriceListOf(&model.ComputePriceListArgs{
 		Catalog:        answer,
-		SearchNanoUsd:  search,
+		SearchNanoUsd:  searches,
 		Shapes:         offers,
 		CacheUse:       cacheUse,
 		CommunityBuild: communityBuild,
 		Local:          self.args.Local,
+		Policy:         view.verified,
 		Ledger:         self.settings.ledger(),
 		Settings:       self.sourceSettings.List,
 	})

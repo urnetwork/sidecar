@@ -198,7 +198,7 @@ func (self *Sidecar) programExportRead(ctx context.Context, id Id) (*programExpo
 	// a keychain write or another check that holds what the capture reads is no answer about the person
 	settled, _, end := serviceCallContext(ctx, self.settings.Program.ReviewCheckTimeout, self.settings.ClockOrReal())
 	defer end()
-	scope, err := self.captureSettledMemberTeamScope(settled, vault.memberId)
+	scope, err := self.settleMemberTeamScope(settled, self.memberTeamScopeCaptureOf(ctx), vault.memberId)
 	if err != nil {
 		return nil, ErrProgramVaultUnavailable
 	}

@@ -1,8 +1,10 @@
 // §8.5's implicit document, versioned in this repo: what a writer compiles whenever a network has no document
 // (has_document false), through the same path as any document, so gates and clients evaluate one function (D-ACL-20).
 // It carries the team directory's reach-request rule from M2, autogroup:dst-owner and all (D-PHASE-9), and it is
-// frozen: readers of every version must compile equal rows from it, so a change must fail acl_compile_test.go's
-// golden, and none may land without a design change.
+// frozen: every reader compiles each base's rows again and stops at a base whose rows it compiles otherwise
+// (ErrConfigHeadMismatch, a fork), so a changed byte here that changes a row would stop every network whose last base an
+// earlier release wrote. A new default is an authorization feature's fragment (acl_compute_features.go), as mail's rules
+// are (acl_mail_rules.go). TestAclImplicitDocumentNeverChanges holds its hash.
 //
 // Its first rule's * reaches every application socket and share/, since a bare * dst compiles to a token prefix of no
 // segment, which every blinded name has (SOCK-M5-15's share/<token>; acl-policy-small-readings #2).

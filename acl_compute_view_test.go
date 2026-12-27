@@ -37,7 +37,7 @@ func TestComputePolicyViewDefaults(t *testing.T) {
 		if search := view.Search(); !search.Enabled || search.Modes != nil || search.DayMax != 0 || !view.AllowsSearchMode("advanced") {
 			t.Errorf("%s: search %+v", name, search)
 		}
-		for _, route := range []*ComputeRoutePolicy{view.Fetch(), view.Calendar(), &view.Connect().ComputeRoutePolicy} {
+		for _, route := range []*ComputeRoutePolicy{view.Fetch(), view.Calendar(), view.Git(), &view.Connect().ComputeRoutePolicy} {
 			if !route.Enabled || route.Egress != AclComputeEgressAuto || route.Exit != "" {
 				t.Errorf("%s: a route %+v", name, route)
 			}
@@ -75,6 +75,9 @@ func TestComputePolicyViewReadsTheBlock(t *testing.T) {
 	if fetch := view.Fetch(); fetch.Egress != AclComputeEgressExits || fetch.Exit != "tag:exit" {
 		t.Errorf("fetch %+v", fetch)
 	}
+	if git := view.Git(); git.Enabled || git.Egress != AclComputeEgressDirect {
+		t.Errorf("git: %+v", git)
+	}
 	if calendar := view.Calendar(); calendar.Enabled || calendar.Egress != AclComputeEgressDirect {
 		t.Errorf("calendar %+v", calendar)
 	}
@@ -95,6 +98,18 @@ func TestComputePolicyViewReadsTheBlock(t *testing.T) {
 	}
 	if !view.FeatureOn() || len(view.Budgets()) != 2 {
 		t.Error("the feature or budgets")
+	}
+}
+
+// The engines a network leaves on, nil for every one (decision 1498), beside its modes; the view gives a copy.
+func TestComputePolicyViewSearchEngines(t *testing.T) {
+	if engines := NewComputePolicyView(testComputeBlockParsed(t, testComputeBlockFull), true).Search().Engines; engines != nil {
+		t.Errorf("a block that names none: %v", engines)
+	}
+	view := NewComputePolicyView(testComputeBlockParsed(t, `{"compute": {"search": {"engines": ["parallel"]}}}`), true)
+	view.Search().Engines[0] = "brave"
+	if search := view.Search(); !search.Enabled || !slices.Equal(search.Engines, []string{"parallel"}) || search.Modes != nil {
+		t.Errorf("search %+v", search)
 	}
 }
 

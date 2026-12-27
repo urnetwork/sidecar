@@ -121,6 +121,35 @@ func TestSupportSendAnswerCarriesEachRefusalsFields(t *testing.T) {
 	}
 }
 
+// While the signed list holds no line and no text for support, a message from a person or an agent is told that support
+// isn't open and where to write instead, never to read a text that isn't there. Nothing is kept or posted.
+func TestSupportSendAnswerSaysWhereToWriteWhileSupportIsNotOpen(t *testing.T) {
+	world := newTestSupportWorld(t)
+	world.sources.host, world.sources.current, world.sources.acknowledged = "", 0, 0
+	want := `{"refusal":"no_host","detail":"no_host: support's conversation isn't open yet: reach support through the app's form",` +
+		`"refused":{"code":"no_host"}}`
+	for _, args := range []*SupportSendArgs{
+		{Surface: SupportSurfacePerson, Text: "hello"},
+		{Surface: SupportSurfaceMcp, Sender: &SupportSender{AgentName: "release-bot"}, Text: "hello"},
+		world.harnessArgs("hello", testSupportCleanRun("call-1")),
+	} {
+		result, err := world.send(args)
+		answer, err := world.client.SendAnswer(args.Surface, result, err)
+		if err != nil || testSupportAnswerJson(t, answer) != want {
+			t.Errorf("%s: %s, %v", args.Surface, testSupportAnswerJson(t, answer), err)
+		}
+	}
+	world.log.Event(SupportLogCodeSupportTokenFailed, SupportLogFieldPostResult(SupportLogPostResultUnauthorized))
+	report, err := world.client.Report(t.Context(), &SupportReportArgs{Surface: SupportSurfacePerson, Code: "support.token_failed"})
+	if answer, err := world.client.SendAnswer(SupportSurfacePerson, report, err); err != nil || testSupportAnswerJson(t, answer) != want {
+		t.Errorf("a report: %s, %v", testSupportAnswerJson(t, answer), err)
+	}
+	world.pass()
+	if items, err := world.client.outboxItems(); err != nil || len(items) != 0 || len(world.service.snapshot()) != 0 {
+		t.Fatalf("kept %d messages, posted %d, %v", len(items), len(world.service.snapshot()), err)
+	}
+}
+
 // Past the person's limit the answer says how long until the next message may go, rounded up to the millisecond.
 func TestSupportSendAnswerSaysWhenTheNextMessageMayGo(t *testing.T) {
 	world := newTestSupportWorld(t)

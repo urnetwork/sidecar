@@ -118,7 +118,7 @@ func newTestContainerGatewayWorld(t *testing.T) *testContainerGatewayWorld {
 			Allow:   []string{"engy-*"},
 		}},
 		listing: &InferModelsListing{Entries: []*InferModelsEntry{{Name: model, Names: []string{model},
-			Signed: true, Tools: true, ContextWindow: 18000, MaxOutput: 9000,
+			Signed: true, Tier: ModelTierNotPrivate, Tools: true, ContextWindow: 18000, MaxOutput: 9000,
 			DisclosureId: "inference:engy", DisclosureLine: "private description"}}},
 	}
 	harness := ProcessIdentity{Pid: 402, StartMillis: 15}
@@ -443,7 +443,7 @@ func TestContainerCallsTainted(t *testing.T) {
 // The sponsor's current acknowledgments govern the router. No attached
 // person or network fallback can answer a disclosure for this grant.
 func TestUnacknowledgedDisclosureInEnclave(t *testing.T) {
-	owner := &Sidecar{settings: DefaultSidecarSettings()}
+	owner := &Sidecar{settings: testDefaultSettings()}
 	role := &enclaveHarnessRole{}
 	owner.settings.Harness.container = role
 	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing}

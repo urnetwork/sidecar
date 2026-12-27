@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -37,7 +37,7 @@ func TestLoginSaysWhetherTheDeviceWaits(t *testing.T) {
 
 // An island's daemon that hosts the networks a test lists.
 type testUrIslandNetworksTarget struct {
-	*testUrIslandRecoveryTarget
+	*testUrRecoveryTarget
 	networks []urNetworkStatus
 }
 
@@ -64,7 +64,7 @@ func TestLoginSaysTheWaitWhenAnOfferFails(t *testing.T) {
 		{name: "a cancelled key prompt", lines: []string{"n"}, presence: errors.New("the prompt was cancelled"), want: "the prompt was cancelled. To try again, run ur keys add-presence"},
 		{name: "a cancelled key prompt beside another network", lines: []string{"n"}, presence: errors.New("the prompt was cancelled"), several: true, want: "the prompt was cancelled. To try again, run ur keys add-presence"},
 	} {
-		target := &testUrIslandNetworksTarget{testUrIslandRecoveryTarget: newTestIslandRecoveryTarget(true)}
+		target := &testUrIslandNetworksTarget{testUrRecoveryTarget: newTestIslandRecoveryTarget(true)}
 		target.networks = []urNetworkStatus{{NetworkId: target.networkId}}
 		option := ""
 		if row.several {
@@ -83,7 +83,7 @@ func TestLoginSaysTheWaitWhenAnOfferFails(t *testing.T) {
 			}
 		})
 		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
-		cli.login = func(context.Context, *urCli, string) (string, func(), error) {
+		cli.login = func(context.Context, *urCli, *urLoginInvite) (string, func(), error) {
 			return "ur-authkey-synthetic", func() {}, nil
 		}
 		cli.offerPresenceKey = func(context.Context, *urCli, string) error { return row.presence }

@@ -46,13 +46,13 @@ package evsservice
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -101,7 +101,7 @@ func (self *EvsEngine) servePutRepo(request *EvsRequest) {
 		return
 	}
 	migration, ok := placeMigration(request)
-	if !ok {
+	if !ok || len(migration.sourceGenesis) != 0 && !self.placeMergeArrival(request, migration) {
 		return
 	}
 	if migration.id != (sidecar.Id{}) && !request.RequireRights(sidecar.AclEvsAdmin) {
@@ -327,43 +327,33 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		switch {
 		case !same:
 			return false, true, nil
-		case migration.whole && held.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED && !bytes.Equal(held.GetMigrationId(), object.GetMigrationId()):
-			// a store that moved away comes back whole into its own tombstone (QD-1559), once nothing of the earlier
-			// copy is left for its frees to take
-			freed, err := movedRepoFreed(request.Ctx, self.blobs, cluster, repoId)
-			if err != nil {
-				return false, true, err
-			}
-			if !freed {
-				return false, true, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "the moved repo's objects are still being freed")
-			}
-			arrived, err := transitionRepo(request.Ctx, cluster, self.repos, repoId, self.settings.RepoTransitionRetryCount,
-				self.p0Class(cluster, sidecar.WriteP0KindLifecycle), decideWholeArriveAgain(migration.id, request.Now()))
-			if err != nil {
-				return false, true, err
-			}
-			return sidecar.EvsRepoWholeArrival(arrived.Object.GetState()), true, nil
-		case migration.whole:
-			// Protected whole moves start in a new repo. A retry may find its own arrival already sealed.
-			return sidecar.EvsRepoWholeArrival(held.GetState()) && bytes.Equal(held.GetMigrationId(), object.GetMigrationId()), true, nil
 		case len(migration.sourceGenesis) != 0:
-			same = sidecar.EvsRepoMergeArrival(held.GetState()) && bytes.Equal(held.GetMigrationId(), object.GetMigrationId()) &&
-				bytes.Equal(held.GetMigrationSourceGenesis(), migration.sourceGenesis)
-			return same, true, nil
-		case sidecar.EvsRepoWholeArrival(held.GetState()):
+			same, err = self.mergeArrives(request, cluster, held, migration)
+			return same, true, err
+		case !migration.whole && sidecar.EvsRepoWholeArrival(held.GetState()):
 			return false, true, nil
 		}
-		isArrival := held.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING
+		// a retry of a whole one may find its own arrival already sealed
+		isArrival := evsRepoArrives(held.GetState(), migration.whole)
+		returned := false
 		if isMigration && (!isArrival || !bytes.Equal(held.GetMigrationId(), object.GetMigrationId())) {
 			// the same repo, but not this migration's arrival: a moved tombstone a move back up turns arriving
 			// again (QD-1559), and any other state a repo the destination already holds, which the same-id rule
 			// leaves to the migration engine (§11.12's same-id row), never this place row
 			arrived, err := transitionRepo(request.Ctx, cluster, self.repos, repoId, self.settings.RepoTransitionRetryCount,
-				self.p0Class(cluster, sidecar.WriteP0KindLifecycle), decideArriveAgain(migration.id, request.Now()))
+				self.p0Class(cluster, sidecar.WriteP0KindLifecycle), decideArriveAgain(migration.id, migration.whole, request.Now()))
 			if err != nil {
 				return false, true, err
 			}
-			same = arrived.Object.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING
+			// a removal's first delete comes evsShredSettleWait after the move away at the earliest
+			returned = evsRemovalDeleteWait <= request.Now().Sub(time.UnixMilli(held.GetStateMs()))
+			held = arrived.Object
+			same = evsRepoArrives(held.GetState(), migration.whole)
+		}
+		if isMigration && same {
+			if err := self.awaitRemovedCopy(request, cluster, held, returned); err != nil {
+				return false, true, err
+			}
 		}
 		return same, true, nil
 	}
@@ -419,29 +409,32 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 	}
 }
 
-// Whether nothing of a moved repo but its tombstone is left, by one listing of each family its frees delete.
-func movedRepoFreed(ctx context.Context, blobs sidecar.BlobStore, cluster sidecar.BlobCluster, repoId sidecar.Id) (bool, error) {
-	segmentCluster, err := blobs.SegmentCluster()
-	if err != nil {
-		return false, err
+// Whether an arrival may take what stands of the repo as its own: nil, or BUSY with the wait. While a removal takes the
+// history apart the repo does not turn arriving at all (decideArriveAgain), so what stands here is all of it, its keys
+// gone or not, or nothing. A removal of the copy that moved away reads repo/ before each delete, so once repo/ is
+// arriving it sends none, but one it sent before may land until evsRemovalDeleteWait after its read (shred.go). So
+// until evsShredSettleWait after the arrival's start, the call that turned the tombstone arriving, which returned says,
+// answers 429, and the driver, which rides out a 429, copies nothing before that; and so does a later call that still
+// finds an object older than the arrival. A repo that is new here holds none and waits for nothing.
+func (self *EvsEngine) awaitRemovedCopy(request *EvsRequest, cluster sidecar.BlobCluster, object *protocol.EvsRepoObject, returned bool) error {
+	arrivedAt := time.UnixMilli(object.GetStateMs())
+	wait := arrivedAt.Add(evsShredSettleWait).Sub(request.Now())
+	if wait <= 0 {
+		return nil
 	}
-	repoKey := sidecar.EvsKeyId(repoId) + "/"
-	families := map[sidecar.BlobCluster][]string{
-		cluster:        slices.Concat([]string{slotKeyPrefix}, evsShredMetadataFamilies),
-		segmentCluster: evsShredSegmentFamilies,
-	}
-	for at, prefixes := range families {
-		for _, prefix := range prefixes {
-			infos, _, err := at.List(ctx, prefix+repoKey, "", 1)
-			if err != nil {
-				return false, err
-			}
-			if len(infos) != 0 {
-				return false, nil
-			}
+	if !returned {
+		// the store dates its objects by its own clock, and in whole seconds in some answers
+		older := arrivedAt.Add(-evsShredSettleWait / 4)
+		left, err := evsRepoLeft(request.Ctx, self.blobs, cluster, request.RepoId, func(info *sidecar.BlobInfo) bool {
+			return info.LastModified.Before(older)
+		})
+		if err != nil || !left {
+			return err
 		}
 	}
-	return true, nil
+	refusal := newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "the copy that moved away is still being removed")
+	refusal.RetryAfter = wait
+	return refusal
 }
 
 // The P1 admission for one small create on clusterId, for the token's network. false once it has answered the
@@ -479,6 +472,111 @@ type evsMigrationPlacement struct {
 	id            sidecar.Id
 	sourceGenesis []byte
 	whole         bool
+}
+
+// What a network's newest state says of the devices whose storage is on its way to this store (sidecar.ConfigState).
+type evsHostedStorageView interface {
+	HostedStorageSources() []sidecar.ConfigIndexer
+}
+
+// Whether sidecarId may bring a repo of the log sourceGenesis begins here, by this network's state: only a device whose
+// hosted designation stands, which an Owner signs once the person agreed to move that device's storage (owner decisions
+// 1347 and 1348). A repo's admin alone may not: what arrives was judged by a log that nobody here knows.
+func mergeArrivalDesignated(view sidecar.GkmAuthView, sidecarId sidecar.Id, sourceGenesis []byte, migrationId sidecar.Id) bool {
+	hosted, ok := view.(evsHostedStorageView)
+	return ok && len(sourceGenesis) == sha256.Size && migrationId != (sidecar.Id{}) &&
+		slices.ContainsFunc(hosted.HostedStorageSources(), func(source sidecar.ConfigIndexer) bool { return source.SidecarId == sidecarId })
+}
+
+// What a network's newest state says of the stores that were given over to this one (sidecar.ConfigState).
+type evsHostedMergeView interface {
+	HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool)
+}
+
+// Whether what came to repoId under migrationId from the log sourceGenesis begins may open here as expected, by this
+// network's state: only while the entry stands that gives that very store over in this very move (owner decision 1347), and
+// only what the entry names (decision 1439), since readers go by it later. Until then the store at home takes writes, and
+// two would. Once the entry's designation ended, what was left there is never merged. given tells the two apart: without a
+// standing entry the asker waits for one, while an entry never changes what it names, so waiting for that never ends.
+func mergeArrivalGivenOver(view sidecar.GkmAuthView, repoId sidecar.Id, sourceGenesis []byte, migrationId sidecar.Id, expected []byte) (given bool, named bool) {
+	merged, ok := view.(evsHostedMergeView)
+	if !ok || len(sourceGenesis) != sha256.Size || migrationId == (sidecar.Id{}) {
+		return false, false
+	}
+	entry, stands := merged.HostedStoreMergeOf([sha256.Size]byte(sourceGenesis))
+	if !stands || entry.EndedAt != 0 || !entry.Brings(migrationId) {
+		return false, false
+	}
+	brought, named := entry.Repo(repoId)
+	digest := sidecar.EvsMergeActivationDigest(repoId, migrationId, entry.SourceGenesisSha256, brought.RefsSha256, brought.GroupFormSha256)
+	return true, named && bytes.Equal(digest[:], expected)
+}
+
+// Whether what stands of a repo is this merge's hidden copy, or turned into it: the tombstone of the copy before it, once
+// nothing of that one is left.
+func (self *EvsEngine) mergeArrives(request *EvsRequest, cluster sidecar.BlobCluster, held *protocol.EvsRepoObject, migration evsMigrationPlacement) (bool, error) {
+	returned := false
+	if held.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED {
+		arrived, err := transitionRepo(request.Ctx, cluster, self.repos, request.RepoId, self.settings.RepoTransitionRetryCount,
+			self.p0Class(cluster, sidecar.WriteP0KindLifecycle), decideMergeArriveAgain(migration, request.Now()))
+		if err != nil {
+			return false, err
+		}
+		returned = evsRemovalDeleteWait <= request.Now().Sub(time.UnixMilli(held.GetStateMs()))
+		held = arrived.Object
+	}
+	if !evsMergeArrivesUnder(held, migration) {
+		return false, nil
+	}
+	if held.GetState() != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+		return true, nil
+	}
+	return true, self.awaitRemovedCopy(request, cluster, held, returned)
+}
+
+// Holds a merge arrival's placement to mergeArrivalDesignated; false once it has answered the refusal.
+func (self *EvsEngine) placeMergeArrival(request *EvsRequest, migration evsMigrationPlacement) bool {
+	return self.mergeArrivalStated(request, func(view sidecar.GkmAuthView) bool {
+		return mergeArrivalDesignated(view, request.SidecarId, migration.sourceGenesis, migration.id)
+	})
+}
+
+// Whether the request comes from the device whose store the hidden copy is of: the one that placed it, while its hosted
+// designation stands. known is false once it has answered that the placement can't be read.
+func (self *EvsEngine) mergeArrivalOwn(request *EvsRequest, view sidecar.GkmAuthView, arrival *protocol.EvsRepoObject) (own bool, known bool) {
+	migrationId, valid := arrivalMigrationId(arrival)
+	if !valid || !mergeArrivalDesignated(view, request.SidecarId, arrival.GetMigrationSourceGenesis(), migrationId) {
+		return false, true
+	}
+	place, err := self.places.ResolveCurrent(request.Ctx, request.RepoId)
+	if err != nil {
+		request.Unavailable(nil)
+		return false, false
+	}
+	return place.CreatorSidecarId == request.SidecarId, true
+}
+
+// What a network's newest state says of its Owners' devices (sidecar.ConfigState).
+type evsOwnersDeviceView interface {
+	OwnersOwnDevice(sidecarId sidecar.Id, at time.Time) bool
+}
+
+// Whether the network's newest state says of a merge arrival what stated asks; false once it has answered the refusal.
+func (self *EvsEngine) mergeArrivalStated(request *EvsRequest, stated func(view sidecar.GkmAuthView) bool) bool {
+	if self.deps.GateViews == nil {
+		request.Unavailable(nil)
+		return false
+	}
+	view, answer := self.deps.GateViews.View(networkIdOf(request.Principal))
+	if answer != EvsAuthAllowed || view == nil {
+		request.Unavailable(nil)
+		return false
+	}
+	if !stated(view) {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
+		return false
+	}
+	return true
 }
 
 // Ordinary placement takes a hex id. Hidden arrivals use merge-<id> or whole-<id>, which earlier servers refuse

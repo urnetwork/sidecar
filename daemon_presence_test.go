@@ -80,7 +80,7 @@ func (self *testPresenceProvider) Assert(ctx context.Context, keyId []byte, mess
 	if !ok {
 		return nil, errors.New("no such key")
 	}
-	if key.alg == bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256 {
+	if key.webAuthn() {
 		evidence, signature := key.assert(self.t, testGoodPresenceAssertion(), message)
 		evidence.KeyId = bytes.Clone(keyId)
 		evidence.Signature = signature
@@ -191,7 +191,11 @@ func (self *testPresenceWorld) liveKey(sidecarId Id) []byte {
 // A first key registers on a confirmation alone: its KeyRegister names the member, carries the key's own proof over
 // the bytes the identity key signed, and no countersignature, since no live key covered the act.
 func TestFirstKeyOnTtyOnly(t *testing.T) {
-	for _, alg := range []bridge.KeyAlg{bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256} {
+	for _, alg := range []bridge.KeyAlg{
+		bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256,
+		bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256,
+		bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256,
+	} {
 		world := newTestPresenceWorld(t, alg)
 		key, err := world.sidecar.RegisterPresenceKey(t.Context(), world.provider, SidecarActConfirmed, nil)
 		if err != nil {
@@ -310,6 +314,93 @@ func TestRemoveNeedsOwnLiveKey(t *testing.T) {
 	}
 }
 
+// A registration signed, its answer lost, waits by its key_id until it lands or its bytes run out, the new key staying
+// on the authenticator; and the key a check asks for is one the state holds live, never one that waits.
+func TestRegisteredKeyWaitsUntilItLands(t *testing.T) {
+	world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
+	waiting := func(want [][]byte) {
+		t.Helper()
+		keyIds, revoked, err := world.sidecar.PendingPresenceKeyIds()
+		if err != nil || len(revoked) != 0 || !slices.EqualFunc(keyIds, want, bytes.Equal) {
+			t.Fatalf("waiting: %x and %x revoked, %v; want %x", keyIds, revoked, err, want)
+		}
+	}
+	noKey := func() {
+		t.Helper()
+		if keyId, err := world.sidecar.HeldPresenceKeyId(world.provider); keyId != nil || !errors.Is(err, ErrPresenceNoKey) {
+			t.Fatalf("a key to ask for: %x, %v", keyId, err)
+		}
+	}
+	waiting([][]byte{})
+	noKey()
+	deltaApi := world.sidecar.sidecarApi.Transport().(*absoluteUrlTransport).transport.(*testDeltaApi)
+	deltaApi.answers = []string{"lost"}
+	key, err := world.sidecar.RegisterPresenceKey(t.Context(), world.provider, SidecarActConfirmed, nil)
+	if key == nil || !errors.Is(err, ErrSidecarActPending) {
+		t.Fatalf("a lost answer: %+v, %v", key, err)
+	}
+	if !world.provider.Holds(key.KeyId) {
+		t.Error("the authenticator lost a key whose registration may land")
+	}
+	waiting([][]byte{key.KeyId})
+	noKey()
+	world.sidecar.clock.(*identityTestClock).advance(8 * 24 * time.Hour)
+	waiting([][]byte{})
+	world.sidecar.clock.(*identityTestClock).advance(-8 * 24 * time.Hour)
+	if err := world.sidecar.PostPendingStatements(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waiting([][]byte{})
+	world.authority.give(world.sidecarId, world.provider.row(key.KeyId, world.memberId, world.sidecarId))
+	if held, err := world.sidecar.HeldPresenceKeyId(world.provider); err != nil || !bytes.Equal(held, key.KeyId) {
+		t.Errorf("the landed key: %x, %v", held, err)
+	}
+	if _, err := world.sidecar.HeldPresenceKeyId(nil); !errors.Is(err, ErrPresenceUnavailable) {
+		t.Errorf("no authenticator: %v", err)
+	}
+}
+
+// A phone removes its own key under that key's countersignature, and the key leaves the authenticator only once the
+// revocation is signed.
+func TestRemovePresenceKeyOfThisDevice(t *testing.T) {
+	world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
+	keyId := world.liveKey(world.sidecarId)
+	refused := func(countersignedBytes []byte) (*bridge.WebAuthnEvidence, error) {
+		return nil, errors.New("the person cancelled")
+	}
+	for _, c := range []struct {
+		name   string
+		origin SidecarActOrigin
+		check  SidecarPresenceCheck
+		want   error
+	}{
+		{name: "a hook", origin: SidecarActHook, check: refused, want: ErrSidecarActMode},
+		{name: "a refused check", origin: SidecarActConfirmed, check: refused, want: ErrSidecarActPresence},
+		{name: "no check", origin: SidecarActConfirmed, want: ErrSidecarActPresence},
+	} {
+		if err := world.sidecar.RemovePresenceKey(t.Context(), keyId, world.provider, c.origin, c.check); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if len(postedStatements(t, world.sidecar)) != 0 || !world.provider.Holds(keyId) {
+			t.Fatalf("%s signed a revocation or took the key", c.name)
+		}
+	}
+	deltaApi := world.sidecar.sidecarApi.Transport().(*absoluteUrlTransport).transport.(*testDeltaApi)
+	deltaApi.answers = []string{"lost"}
+	err := world.sidecar.RemovePresenceKey(t.Context(), keyId, world.provider, SidecarActConfirmed, NewPresencePrompt(world.sidecar, world.provider))
+	if !errors.Is(err, ErrSidecarActPending) {
+		t.Fatalf("a lost answer: %v", err)
+	}
+	posted := postedStatements(t, world.sidecar)
+	if len(posted) != 1 || !bytes.Equal(posted[0].GetWebauthn().GetKeyId(), keyId) || world.provider.Holds(keyId) {
+		t.Fatalf("the removal: %+v", posted)
+	}
+	registered, revoked, err := world.sidecar.PendingPresenceKeyIds()
+	if err != nil || len(registered) != 0 || len(revoked) != 1 || !bytes.Equal(revoked[0], keyId) {
+		t.Errorf("a revocation on its way: %x and %x, %v", registered, revoked, err)
+	}
+}
+
 // FS-28's presence case: on a host holding the member's key, the daemon's prompt has this sidecar's own request signed
 // as a presence decision, the identity key's double signature with the key's countersignature over the act beside it
 // (D-MCP-43), never needing harness_ok.
@@ -325,7 +416,7 @@ func TestPromptYieldsChannelPresence(t *testing.T) {
 		t.Error("a prompt with no authenticator set")
 	}
 	daemon.SetPresenceProvider(world.provider)
-	err := approverWorld.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, daemon.PresencePrompt(world.sidecar))
+	err := approverWorld.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, daemon.PresencePrompt(world.sidecar))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,6 +437,55 @@ func TestPromptYieldsChannelPresence(t *testing.T) {
 	)
 	if err != nil {
 		t.Errorf("the decision does not verify: %v", err)
+	}
+}
+
+// An authenticator that runs asked before it answers, as a person who takes their time.
+type testAskedPresenceProvider struct {
+	*testPresenceProvider
+	asked func(ctx context.Context) error
+}
+
+func (self *testAskedPresenceProvider) Assert(ctx context.Context, keyId []byte, message []byte) (*bridge.WebAuthnEvidence, error) {
+	if err := self.asked(ctx); err != nil {
+		return nil, err
+	}
+	return self.testPresenceProvider.Assert(ctx, keyId, message)
+}
+
+// A control request's prompt: a person who takes longer than the request may is answered, and a request that ended takes
+// its prompt down.
+func TestPromptWithinARequestIsOutsideItsBound(t *testing.T) {
+	world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
+	world.liveKey(world.sidecarId)
+	daemon := newDispatchTestDaemon(t)
+	clock := newPresenceActTestClock()
+	daemon.clock = clock
+	if daemon.PresencePromptWithin(t.Context(), world.sidecar) != nil {
+		t.Error("a prompt with no authenticator set")
+	}
+	daemon.SetPresenceProvider(&testAskedPresenceProvider{testPresenceProvider: world.provider, asked: func(ctx context.Context) error {
+		clock.advance(2 * daemon.settings.Local.RequestTimeout)
+		return ctx.Err()
+	}})
+	_, err, timedOut := daemon.runBounded(func(ctx context.Context) (any, error) {
+		if _, err := daemon.PresencePromptWithin(ctx, world.sidecar)([]byte("an act")); err != nil {
+			return nil, err
+		}
+		return nil, ctx.Err()
+	})
+	if err != nil || timedOut {
+		t.Errorf("a person who took twice the request's bound: timed out %t, %v", timedOut, err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	daemon.SetPresenceProvider(&testAskedPresenceProvider{testPresenceProvider: world.provider, asked: func(ctx context.Context) error {
+		cancel()
+		<-ctx.Done()
+		return ctx.Err()
+	}})
+	if _, err := daemon.PresencePromptWithin(ctx, world.sidecar)([]byte("an act")); !errors.Is(err, context.Canceled) {
+		t.Errorf("a prompt whose request ended: %v", err)
 	}
 }
 

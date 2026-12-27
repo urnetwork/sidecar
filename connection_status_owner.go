@@ -30,6 +30,19 @@ func (self connectionStatusOwner) matches(other connectionStatusOwner) bool {
 		connectionStatusIdentityMatches(self.identity, other.identity)
 }
 
+// Closes when the owner's member replica retires, never for an owner with none.
+func (self connectionStatusOwner) done() <-chan struct{} {
+	if self.replica == nil {
+		return nil
+	}
+	return self.replica.ctx.Done()
+}
+
+// Whether the owner's member replica retired.
+func (self connectionStatusOwner) ended() bool {
+	return self.replica != nil && self.replica.ctx.Err() != nil
+}
+
 // Compares the actual committed binding, including both public keys.
 func connectionStatusIdentityMatches(a, b *SidecarIdentity) bool {
 	return a != nil && b != nil && a.NetworkId == b.NetworkId && a.SidecarId == b.SidecarId &&
@@ -59,7 +72,10 @@ func (self *Sidecar) connectionStatusOwner() (connectionStatusOwner, error) {
 		return connectionStatusOwner{}, ErrConnectionRefused
 	}
 
-	replica, _ := self.memberReplica.(*MemberReplica)
+	replica, known := self.registeredMemberReplicaWithLock()
+	if !known {
+		return connectionStatusOwner{}, ErrConnectionRefused
+	}
 	owner := connectionStatusOwner{identity: identity, replica: replica}
 	if replica != nil {
 		if replica.ctx.Err() != nil {
@@ -73,6 +89,16 @@ func (self *Sidecar) connectionStatusOwner() (connectionStatusOwner, error) {
 		owner.generation = generation
 	}
 	return owner, nil
+}
+
+// The registered member replica, nil where there is none. A registered value that is no replica is not known, so a
+// caller never takes it for none. The caller holds memberReplicaLock.
+func (self *Sidecar) registeredMemberReplicaWithLock() (*MemberReplica, bool) {
+	if self.memberReplica == nil {
+		return nil, true
+	}
+	replica, _ := self.memberReplica.(*MemberReplica)
+	return replica, replica != nil
 }
 
 // The follower behind owner's verified reads: the member replica's own, or, for a network ur daemon hosts, which opens

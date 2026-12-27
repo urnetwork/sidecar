@@ -4,7 +4,7 @@
 // form and its refusals; and ur keys add-presence, rm and ls, each signing only on a yes on the
 // terminal through a Confirm method, with ur login's offer.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -44,7 +44,9 @@ type testFidoDevice struct {
 	credentialId []byte
 	flags        byte
 	// a CTAP2 status each CBOR answer carries instead of ok, 0 for none
-	status     byte
+	status byte
+	// another program's reports come between its own, as the HID system hands every reader all of them
+	isShared   bool
 	keepalives int
 	channelId  uint32
 	signCount  uint32
@@ -280,6 +282,18 @@ func (self *testFidoDevice) ctapWithLock(command byte, encoded []byte) []byte {
 
 // Splits an answer into an init packet and continuations.
 func (self *testFidoDevice) queueWithLock(channel uint32, command byte, answer []byte) {
+	if self.isShared {
+		first := len(self.responses)
+		defer func() {
+			shared := []([]byte){}
+			for _, report := range self.responses[first:] {
+				other := bytes.Clone(report)
+				binary.BigEndian.PutUint32(other, channel^0x01000000)
+				shared = append(shared, other, report)
+			}
+			self.responses = append(self.responses[:first], shared...)
+		}()
+	}
 	report := make([]byte, self.settings.ReportByteCount)
 	binary.BigEndian.PutUint32(report, channel)
 	report[4] = command
@@ -322,7 +336,18 @@ func newTestFidoProvider(t *testing.T, device *testFidoDevice) *urFidoProvider {
 // (D-MCP-43), its counter rising and never compared, over CTAPHID continuations and keepalives; and the provider holds
 // the key by its id across a fresh provider on the same directory.
 func TestFidoRegisterAndAssertVerify(t *testing.T) {
+	testFidoRegisterAndAssertVerify(t, newTestFidoDevice(t))
+}
+
+// Another program uses the key at the same time: its reports stand between this channel's, in an answer's middle too.
+func TestFidoPassesOverAnotherChannelsReports(t *testing.T) {
 	device := newTestFidoDevice(t)
+	device.isShared = true
+	testFidoRegisterAndAssertVerify(t, device)
+}
+
+func testFidoRegisterAndAssertVerify(t *testing.T, device *testFidoDevice) {
+	t.Helper()
 	provider := newTestFidoProvider(t, device)
 	handle, err := provider.Register(t.Context())
 	if err != nil {
@@ -366,7 +391,7 @@ func TestFidoRegisterAndAssertVerify(t *testing.T) {
 			t.Errorf("the assertion alone: %v", err)
 		}
 	}
-	reopened := newUrFidoProvider(provider.directory, provider.devices, defaultUrFidoSettings(), sidecar.NewNoopLogger())
+	reopened := newUrFidoProvider(filepath.Dir(provider.credentials.path), provider.devices, defaultUrFidoSettings(), sidecar.NewNoopLogger())
 	if !reopened.Holds(handle.KeyId) || reopened.Holds([]byte("another key")) {
 		t.Error("the credentials file does not hold its key, or holds another")
 	}
@@ -401,6 +426,49 @@ func TestFidoRegistrationKeepsTheKeysModelToItself(t *testing.T) {
 		if 1 < len(device.createdStatement) && strings.Contains(answered, hex.EncodeToString(device.createdStatement)) {
 			t.Errorf("statement %q: the registration carries the authenticator's statement", statement)
 		}
+	}
+}
+
+// A page says why a security key made or signed nothing: the provider names what a person can act on, and leaves any other
+// error as it is.
+func TestFidoNamesWhatRefused(t *testing.T) {
+	refusedAs := func(err error) string {
+		var refusal *urPresenceRefusal
+		if errors.As(err, &refusal) {
+			return refusal.id
+		}
+		return ""
+	}
+	device := newTestFidoDevice(t)
+	provider := newTestFidoProvider(t, device)
+	handle, err := provider.Register(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for status, id := range map[byte]string{
+		urFidoStatusOperationDenied: "refused", urFidoStatusUserActionTimeout: "refused", urFidoStatusUvInvalid: "refused",
+		urFidoStatusUvBlocked: "locked_out", urFidoStatusPinRequired: "unsupported", urFidoStatusUnsupportedOption: "unsupported",
+		0x01: "",
+	} {
+		func() {
+			device.stateLock.Lock()
+			defer device.stateLock.Unlock()
+			device.status = status
+		}()
+		if _, err := provider.Register(t.Context()); !errors.Is(err, errUrFido) || refusedAs(err) != id {
+			t.Errorf("status %#x at registration: %q, want %q: %v", status, refusedAs(err), id, err)
+		}
+		if _, err := provider.Assert(t.Context(), handle.KeyId, []byte("m")); !errors.Is(err, errUrFido) || refusedAs(err) != id {
+			t.Errorf("status %#x at assertion: %q, want %q: %v", status, refusedAs(err), id, err)
+		}
+	}
+	// none is plugged in
+	provider.devices = func() ([]urFidoDevice, error) { return nil, nil }
+	if _, err := provider.Register(t.Context()); !errors.Is(err, sidecar.ErrPresenceUnavailable) || refusedAs(err) != "unsupported" {
+		t.Errorf("no key at registration: %v", err)
+	}
+	if _, err := provider.Assert(t.Context(), handle.KeyId, []byte("m")); !errors.Is(err, sidecar.ErrPresenceUnavailable) || refusedAs(err) != "unsupported" {
+		t.Errorf("no key at assertion: %v", err)
 	}
 }
 
@@ -524,6 +592,13 @@ type testUrPresenceKeysTarget struct {
 	removed       [][]byte
 	// what addPresenceKey answers, nil to add
 	addErr error
+	// what removeKey answers, nil to remove
+	removeErr error
+	reason    string
+	adding    [][]byte
+	removing  [][]byte
+	// how long the person takes at the authenticator
+	promptTime time.Duration
 }
 
 func (self *testUrPresenceKeysTarget) presenceKeys(network string) ([]*sidecar.SidecarPresenceKey, bool, error) {
@@ -532,7 +607,16 @@ func (self *testUrPresenceKeysTarget) presenceKeys(network string) ([]*sidecar.S
 	return self.keys, self.authenticator, nil
 }
 
-func (self *testUrPresenceKeysTarget) addPresenceKey(ctx context.Context, network string) (*sidecar.SidecarPresenceKey, error) {
+func (self *testUrPresenceKeysTarget) presenceReason() string {
+	return self.reason
+}
+
+func (self *testUrPresenceKeysTarget) pendingPresenceKeyIds(network string) ([][]byte, [][]byte, error) {
+	return self.adding, self.removing, nil
+}
+
+func (self *testUrPresenceKeysTarget) addPresenceKey(ctx context.Context, network string, call *sidecar.DaemonCall) (*sidecar.SidecarPresenceKey, error) {
+	time.Sleep(self.promptTime)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.addErr != nil {
@@ -544,9 +628,13 @@ func (self *testUrPresenceKeysTarget) addPresenceKey(ctx context.Context, networ
 	return key, nil
 }
 
-func (self *testUrPresenceKeysTarget) removeKey(ctx context.Context, network string, keyId []byte) error {
+func (self *testUrPresenceKeysTarget) removeKey(ctx context.Context, network string, call *sidecar.DaemonCall, keyId []byte) error {
+	time.Sleep(self.promptTime)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.removeErr != nil {
+		return self.removeErr
+	}
 	self.removed = append(self.removed, keyId)
 	return nil
 }
@@ -591,6 +679,115 @@ func TestKeysAddPresenceAndRemoveOnTheTerminal(t *testing.T) {
 	}
 }
 
+// What an app's page reads of the keys methods: why no key can be made, what waits for the network's log, and why a change
+// was refused, each as an id and never as an error; an error that is no refusal stays one. ur keys says the same on the
+// terminal, a refusal exiting failed.
+func TestKeysPresenceSaysWhatWaitsAndWhatWasRefused(t *testing.T) {
+	target := &testUrPresenceKeysTarget{authenticator: true, reason: urPresenceNoPasscodeId, adding: [][]byte{{0xad}}, removing: [][]byte{{0x0e}}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	reply := &urPresenceKeysReply{}
+	if err := cli.callDaemon(t.Context(), urMethodKeysList, nil, false, reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Reason != "no_passcode" || !slices.Equal(reply.Adding, []string{"ad"}) || !slices.Equal(reply.Removing, []string{"0e"}) {
+		t.Errorf("the list: %+v", reply)
+	}
+	if code := cli.main(t.Context(), []string{"ur", "keys", "ls"}); code != urExitOk || !strings.Contains(stdout.String(), "ad  waits") || !strings.Contains(stdout.String(), "0e  waits") {
+		t.Errorf("ur keys ls: exit %d: %s", code, stdout.String())
+	}
+
+	for _, test := range []struct {
+		err     error
+		refused string
+		pending bool
+	}{
+		{fmt.Errorf("%w: %w", sidecar.ErrSidecarActPresence, &urPresenceRefusal{id: urPresenceLockedOutId, err: errUrFido}), "locked_out", false},
+		{sidecar.ErrPresenceUnavailable, "unsupported", false},
+		{fmt.Errorf("%w: %w", sidecar.ErrSidecarActPresence, sidecar.ErrPresenceNoKey), "lost", false},
+		{fmt.Errorf("the post: %w", sidecar.ErrSidecarActPending), "", true},
+	} {
+		target.addErr, target.removeErr = test.err, test.err
+		for method, params := range map[string]any{urMethodKeysAddPresence: nil, urMethodKeysRemove: &urKeysRemoveParams{KeyId: "aa01"}} {
+			change := &urPresenceKeyChange{}
+			if err := cli.callDaemon(t.Context(), method, params, true, change); err != nil || change.Refused != test.refused || change.Pending != test.pending {
+				t.Errorf("%s, %v: %+v, %v", method, test.err, change, err)
+			}
+		}
+		exit := urExitFailed
+		if test.pending {
+			exit = urExitOk
+		}
+		for _, args := range [][]string{{"ur", "keys", "add-presence"}, {"ur", "keys", "rm", "aa01"}} {
+			stderr.Reset()
+			if code := cli.main(t.Context(), args); code != exit || !strings.Contains(stderr.String(), test.refused) {
+				t.Errorf("%v, %v: exit %d, %q", args, test.err, code, stderr.String())
+			}
+		}
+	}
+	target.addErr = errors.New("the store failed")
+	if err := cli.callDaemon(t.Context(), urMethodKeysAddPresence, nil, true, &urPresenceKeyChange{}); err == nil {
+		t.Error("a failure that is no refusal was answered as a change")
+	}
+}
+
+// The person may take longer at the authenticator than a call takes, and the key is still told as registered and removed.
+func TestKeysPresenceWaitsForThePersonAtThePrompt(t *testing.T) {
+	target := &testUrPresenceKeysTarget{authenticator: true, promptTime: 2 * time.Second}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	cli.settings.CallTimeout = time.Second
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	for args, said := range map[string]string{"add-presence": "presence key aa01 registered", "rm aa01": "key aa01 removed"} {
+		if code := cli.main(t.Context(), append([]string{"ur", "keys"}, strings.Fields(args)...)); code != urExitOk || !strings.Contains(stdout.String(), said) {
+			t.Errorf("ur keys %s: exit %d, %q, %q", args, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
+// An authenticator that keeps the context of each prompt and answers nothing.
+type testUrPresenceContexts struct {
+	sidecar.PresenceProvider
+	contexts []context.Context
+}
+
+func (self *testUrPresenceContexts) Register(ctx context.Context) (*sidecar.PresenceKeyHandle, error) {
+	self.contexts = append(self.contexts, ctx)
+	return nil, sidecar.ErrPresenceUnavailable
+}
+
+func (self *testUrPresenceContexts) Assert(ctx context.Context, keyId []byte, message []byte) (*bridge.WebAuthnEvidence, error) {
+	self.contexts = append(self.contexts, ctx)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// Each prompt of a call has an end of its own, and one that nobody waits for any more is taken back.
+func TestAPresencePromptEndsWithItsCaller(t *testing.T) {
+	authenticator := &testUrPresenceContexts{}
+	session := make(chan struct{})
+	provider := &urPresenceOfCall{PresenceProvider: authenticator, call: &sidecar.DaemonCall{SessionDone: session}}
+	if _, err := provider.Register(t.Context()); !errors.Is(err, sidecar.ErrPresenceUnavailable) {
+		t.Fatal(err)
+	}
+	close(session)
+	if _, err := provider.Assert(t.Context(), []byte{1}, []byte{2}); !errors.Is(err, context.Canceled) {
+		t.Errorf("a prompt whose caller is gone: %v", err)
+	}
+	if len(authenticator.contexts) != 2 {
+		t.Fatalf("%d prompts", len(authenticator.contexts))
+	}
+	for _, ctx := range authenticator.contexts {
+		if deadline, ok := ctx.Deadline(); !ok || urPresencePromptTimeout < time.Until(deadline) {
+			t.Errorf("a prompt may stand until %v, %v", deadline, ok)
+		}
+	}
+	if urPresenceCheckOfCall(t.Context(), provider.call, nil) != nil {
+		t.Error("a check where the computer has none")
+	}
+}
+
 // keys.add_presence and keys.remove are Confirm methods, so no mcp or hook session, nor an unconfirmed call, reaches
 // them; keys.list is not.
 func TestKeysPresenceMethodsAreConfirmOnly(t *testing.T) {
@@ -623,8 +820,18 @@ func TestLoginOffersAPresenceKey(t *testing.T) {
 	if err := urOfferPresenceKey(context.Background(), cli, ""); err != nil || target.added != 1 || tty.written.Len() != 0 {
 		t.Errorf("offered again with a key held: %d added, %q", target.added, tty.written.String())
 	}
-	target.authenticator = false
 	target.keys = nil
+	for name, set := range map[string]func(){
+		"no PIN set up":    func() { target.reason = urPresenceNoPasscodeId },
+		"a key that waits": func() { target.reason, target.adding = "", [][]byte{{0xad}} },
+	} {
+		set()
+		if err := urOfferPresenceKey(context.Background(), cli, ""); err != nil || target.added != 1 {
+			t.Errorf("offered with %s: %v, %d added", name, err, target.added)
+		}
+	}
+	target.reason, target.adding = "", nil
+	target.authenticator = false
 	if err := urOfferPresenceKey(context.Background(), cli, ""); err != nil || target.added != 1 {
 		t.Errorf("offered with no authenticator: %v, %d added", err, target.added)
 	}

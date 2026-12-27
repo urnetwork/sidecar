@@ -3,7 +3,7 @@
 // The end-to-end tests' stand-in for a desktop's Secret Service (sidecartest/computer's KeyStore) with the D-Bus client
 // ur uses: every call of keychain_linux.go's, with its signatures, over a socket.
 
-package main
+package cli
 
 import (
 	"maps"

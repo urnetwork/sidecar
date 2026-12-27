@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 )
@@ -54,8 +55,9 @@ func (self *ProgramStore) healthWrite(ctx context.Context, id, entry Id) (*templ
 		}
 		return nil, ErrProgramStandingHistoryUnproved
 	}
-	previous := programVersionLineage(history)[entry]
-	if !history.currentHealthVersion(previous) || previous.version.Program.Id != id ||
+	lineage := programVersionLineage(history)
+	previous := lineage[entry]
+	if !history.currentHealthVersion(previous) || history.uncheckedPrograms(lineage)[id] != nil || previous.version.Program.Id != id ||
 		previous.version.Program.Kind != ProgramKindTemplate || previous.version.Program.Template == nil {
 		return nil, ErrProgramVersionConflict
 	}
@@ -112,34 +114,63 @@ func (self *ProgramStore) replaceTemplateHealth(ctx context.Context, request *Pr
 	if self == nil || self.record == nil || request == nil || self.scheduleReader != (Id{}) || len(reviewed) == 0 {
 		return ErrProgramConfirmationRequired
 	}
-	return programScheduleSettle(ctx, func() error { return self.replaceTemplateHealthOnce(ctx, request, resume, reviewed) })
+	// ProgramStore.put's order: what allows the write, then the person, then the write
+	saving := &harnessSaving{save: HarnessSaveProgram, content: slices.Concat(request.ProgramId.Bytes(), request.EntryId.Bytes(), reviewed)}
+	gate, err := self.saver.openHarnessSave(saving)
+	if err != nil {
+		return err
+	}
+	if gate.waits(nil) {
+		var vaultId Id
+		var name string
+		if err := programScheduleSettle(ctx, func() error {
+			var err error
+			vaultId, name, err = self.writeTemplateHealth(ctx, request, resume, reviewed, false)
+			return err
+		}); err != nil {
+			return err
+		}
+		saving.facts = harnessSaveFact(func(facts *harnessSaveFacts) {
+			facts.name(ApprovalLineProgram, name).whole(HarnessSaveFactVersion, string(reviewed))
+		})
+		if err := gate.confirm(ctx, vaultId); err != nil {
+			return err
+		}
+	}
+	return programScheduleSettle(ctx, func() error {
+		_, _, err := self.writeTemplateHealth(ctx, request, resume, reviewed, true)
+		return err
+	})
 }
 
-// One read and one write, errProgramScheduleMoved and nothing written where another entry came between.
-func (self *ProgramStore) replaceTemplateHealthOnce(ctx context.Context, request *ProgramTemplateCheckRequest, resume bool, reviewed []byte) error {
+// One read of the replacement's checks and, with writes set, one write of its record, errProgramScheduleMoved and
+// nothing written where another entry came between. Answers the vault it belongs to and the program's name.
+func (self *ProgramStore) writeTemplateHealth(ctx context.Context, request *ProgramTemplateCheckRequest, resume bool, reviewed []byte, writes bool) (Id, string, error) {
 	self.record.programWriteLock.Lock()
 	defer self.record.programWriteLock.Unlock()
 	write, err := self.healthWrite(ctx, request.ProgramId, request.EntryId)
 	if err != nil {
-		return err
+		return Id{}, "", err
 	}
 	version := write.previous.version
 	limit := self.settings.TemplateMaxByteCount
 	next, err := request.change(version, version.health, resume, true, limit)
 	if err != nil {
-		return err
+		return Id{}, "", err
 	}
 	if err := version.health.checkReplacement(version.Program.Template, next, reviewed, limit); err != nil {
-		return err
+		return Id{}, "", err
 	}
 	if err := version.health.checkPersonalReplay(version, reviewed, limit); err != nil {
-		return err
+		return Id{}, "", err
 	}
 	if !self.templatePersonalWrite(write.scope) {
-		return ErrProgramPersonAct
+		return Id{}, "", ErrProgramPersonAct
 	}
-	_, err = self.appendHealth(ctx, write, reviewed, RecordSourceApprover, false)
-	return err
+	if writes {
+		_, err = self.appendHealth(ctx, write, reviewed, RecordSourceApprover, false)
+	}
+	return write.scope.vaultId, version.Program.Name, err
 }
 
 // Bind the single run and its activation to the committed schedule claim.

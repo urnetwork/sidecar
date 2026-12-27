@@ -48,8 +48,8 @@ func (self *Sidecar) planPageMember(me *deviceSealSelf) bool {
 		return false
 	}
 	identity := self.currentIdentity()
-	own := PageDeviceAdmission(state, identity, false)
-	if own == nil || identity.SidecarId != me.SidecarId || own.MemberId != *me.MemberId || own.Row.GetCapabilities() != 0 {
+	own := pageMemberAdmission(state, identity)
+	if own == nil || identity.SidecarId != me.SidecarId || own.MemberId != *me.MemberId {
 		return false
 	}
 	now := max(state.TimeMs(), self.clock.Now().UnixMilli())
@@ -126,6 +126,7 @@ func (self *Sidecar) planPageSignIn(ctx context.Context) (*PlanSigninDeviceCode,
 	if !signin.settings.SignInOn {
 		return nil, ErrPlanSigninDark
 	}
+	// the login saves the person's own choice; the calls of this sign-in leave by this leg's
 	choice, err := self.modelPlanChoice(ctx, PlanIdGrok)
 	if err != nil || choice.onLeg(self.modelEgressPage()) == ModelEgressDevice {
 		return nil, ErrServiceEgressUnavailable

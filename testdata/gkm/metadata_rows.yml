@@ -120,6 +120,9 @@ GkmGenerationsReply.generations: {number: 1, type: repeated Signed, row: gkm-7, 
 
 GkmFormsReply.forms: {number: 1, type: repeated Signed, row: gkm-1, sees: "GroupForm chain"}
 
+GkmHolderReply.holder: {number: 1, type: GkmHolder, row: gkm-7, sees: "staged and late wraps"}
+GkmHolderReply.sidecar_id: {number: 2, type: bytes, row: gkm-7, sees: "staged and late wraps"}
+
 GkmLadderRequest.generations: {number: 1, type: repeated Signed, row: gkm-7, sees: "GenRotates"}
 
 GkmReaderKeysRequest.sidecar_ids: {number: 1, type: repeated bytes, row: gkm-4, sees: "ReaderKeys"}

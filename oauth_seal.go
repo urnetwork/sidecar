@@ -398,6 +398,8 @@ type deviceSealHost interface {
 	repo(repoId Id) (*deviceSealRepo, error)
 	// Whether device is consented for memberId now (deviceSealHolder).
 	consented(device Id, memberId Id) (bool, error)
+	// Whether device is an enclave's incarnation now; false for one the state does not hold.
+	enclave(device Id) (bool, error)
 	// The sidecars the state admits for memberId but its page Workers, in id order: the ones a new value may be sealed
 	// for unasked, each still held to consented.
 	devices(memberId Id) ([]Id, error)
@@ -853,6 +855,15 @@ func (self *deviceSealSidecarHost) devices(memberId Id) ([]Id, error) {
 		devices = append(devices, sidecarId)
 	}
 	return devices, nil
+}
+
+// See deviceSealHost.
+func (self *deviceSealSidecarHost) enclave(device Id) (bool, error) {
+	state, err := self.state()
+	if err != nil {
+		return false, err
+	}
+	return configRowEnclave(state.SidecarRow(device)), nil
 }
 
 // See deviceSealHost.

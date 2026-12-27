@@ -38,8 +38,8 @@ func (self *fuzzRecordAuth) AtPosition(version uint64) (RecordAuthView, error) {
 }
 
 // The fixture has no revocation events.
-func (self *fuzzRecordAuth) RightEnded(repoId Id, sidecarId Id, after uint64) (int64, bool) {
-	return 0, false
+func (self *fuzzRecordAuth) RightEnded(repoId Id, sidecarId Id, after uint64) (int64, bool, error) {
+	return 0, false, nil
 }
 
 // Only the admitted writer has a verification key.

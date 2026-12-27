@@ -12,9 +12,9 @@
 // PostModelRequest is §16.18's model call, Codex's one source of them (QD-835): ur install hooks it
 // (harness_install_codex.go), and Ingest records each as one model_call entry with its request id, tokens and
 // duration while Ingest.ModelCalls is on (ingest_model.go). Its own fields, provider, request_id, duration_ms and
-// usage, with model among the common ones, are the plan's names (MCP-M6-03), not a pinned build's: MCP-M3-28's
-// recorded session carries them (testdata/harness/codex/), and the live conformance run in review pins them against a
-// Codex build, until which a field Codex adds is drift, a hook_failure gap that taints the run like any other event's.
+// usage, with model among the common ones, are the plan's names (MCP-M6-03): MCP-M3-28's recorded session carries them
+// (testdata/harness/codex/). Codex 0.172.0 names the call by response_id, counts it in token_usage and gives no provider
+// and no duration. A field it adds beyond both is drift, a hook_failure gap that taints the run like any other event's.
 
 package mcp
 
@@ -63,18 +63,23 @@ func (self *codexHookAdapter) ReportsSessionStart() bool {
 // The schema this version was written to (§16.7's sources, read 2026-11-03 and 2026-11-05; MCP-M3-28's recorded
 // payloads, testdata/harness/codex/): the fields every event carries, then each event's own, by the event's name. An
 // event this version does not name reads other, Unknown, and a field outside its event's lists is drift.
+//
+// Codex 0.172.0 sends the turn's id with every event of a turn, a subagent's agent_id and agent_type, and at a turn's end
+// last_assistant_message: seen from the release itself on 2026-12-27 (sidecartest/conformance/ATTACHED.md) and in its
+// published schemas (codex-rs/hooks/schema/generated). None changes what the fields beside it mean.
 var codexHookCommonFields = []string{"session_id", "transcript_path", "cwd", "hook_event_name", "permission_mode", "model"}
 
 var codexHookEventFields = map[string][]string{
 	"SessionStart":      {"source"},
 	"SessionEnd":        {"reason"},
-	"UserPromptSubmit":  {"prompt"},
-	"PreToolUse":        {"tool_name", "tool_input", "tool_use_id"},
-	"PostToolUse":       {"tool_name", "tool_input", "tool_response", "tool_use_id"},
-	"PermissionRequest": {"tool_name", "tool_input", "tool_use_id"},
-	"Stop":              {"stop_hook_active"},
-	// §16.18's model calls (MCP-M6-03; QD-835): the plan's names until the live conformance run pins them
-	"PostModelRequest": {"provider", "request_id", "duration_ms", "usage"},
+	"UserPromptSubmit":  {"prompt", "turn_id", "agent_id", "agent_type"},
+	"PreToolUse":        {"tool_name", "tool_input", "tool_use_id", "turn_id", "agent_id", "agent_type"},
+	"PostToolUse":       {"tool_name", "tool_input", "tool_response", "tool_use_id", "turn_id", "agent_id", "agent_type"},
+	"PermissionRequest": {"tool_name", "tool_input", "tool_use_id", "turn_id", "agent_id", "agent_type"},
+	"Stop":              {"stop_hook_active", "turn_id", "last_assistant_message"},
+	// §16.18's model calls (MCP-M6-03; QD-835): the plan's names, then the release's own (ingest_model.go reads both)
+	"PostModelRequest": {"provider", "request_id", "duration_ms", "usage",
+		"kind", "attempt_number", "thread_id", "turn_id", "agent_id", "agent_type", "status", "error", "token_usage", "response_id"},
 }
 
 // Codex's events by its names.

@@ -113,6 +113,12 @@ type StorageMergeArgs struct {
 	// A same-id replay's: whether a path both sides changed keeps both (a diverged repo's merge) or stops the replay
 	// as ErrStorageMergeConflict (a repo that extended the destination at its detection).
 	KeepBoth bool
+	// Write nothing: read both sides, and answer in the result's Missing and Behind what the destination lacks. A
+	// source may be freed only after a call that answered 0 for both.
+	Compare bool
+	// What this merge cannot carry is left out, counted in Behind and named, and the rest is carried. Without it such
+	// a thing refuses the merge before it writes, for a caller that frees the source whatever the result says.
+	LeaveBehind bool
 	// When an earlier run of this merge began to write, in unix ms, 0 for its first run: a file that run wrote is not
 	// written again, whatever the destination's people did with it since (storageMergeLanded).
 	BeganMillis int64
@@ -131,6 +137,36 @@ type StorageMergeResult struct {
 	Beside  int
 	Kept    int
 	Refs    int
+	// Compare's: what of the source the destination lacks, or holds with other content where the source's should
+	// stand. What an erasure or a removal on either side names is not missing.
+	Missing int
+	// What the merge cannot carry (StorageMergeArgs.LeaveBehind), and the names of the first
+	// StorageMergeBehindNameMaxCount of them, for the person.
+	Behind      int
+	BehindNames []string
+}
+
+// The most names a result carries of what stays behind; Behind counts them all.
+const StorageMergeBehindNameMaxCount = 100
+
+// Counts one thing that stays behind, by the name the person knows it by.
+func (self *StorageMergeResult) leaveBehind(name string) {
+	self.Behind += 1
+	if len(self.BehindNames) < StorageMergeBehindNameMaxCount {
+		self.BehindNames = append(self.BehindNames, name)
+	}
+}
+
+// Whether a read found nothing to carry: content that an erasure destroyed, or a path where nothing stands.
+func storageMergeGone(err error) bool {
+	return errors.Is(err, ErrEvsErased) || errors.Is(err, ErrEvsPathAbsent)
+}
+
+// Whether a read failed for content that is damaged, lost or withheld with no erasure naming it. It isn't gone: a merge
+// that may leave things behind names it, so its store is not freed, and never counts it as carried.
+func storageMergeUnreadable(err error) bool {
+	return !storageMergeGone(err) &&
+		(errors.Is(err, ErrEvsObjectMissing) || errors.Is(err, ErrEvsSealInvalid) || errors.Is(err, ErrEvsEntryRefused))
 }
 
 // A merge of one kind: see the file header's contract.
@@ -279,7 +315,7 @@ func storageMigrateRequireListenerRights(client *EvsClient, repoId Id, required 
 	}
 	access := acl.EvsAccess(AclSidecarSubject(identity.SidecarId), repoId, AclTokenAudienceEvs, client.clock.Now())
 	if !access.Rights.Has(required) {
-		return fmt.Errorf("%w: insufficient rights on listeners repo %s", ErrSidecarActNoAuthority, repoId)
+		return fmt.Errorf("%w: %w on listeners repo %s", ErrSidecarActNoAuthority, errInsufficientRights, repoId)
 	}
 	return nil
 }

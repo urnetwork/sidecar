@@ -98,7 +98,9 @@ type HarnessShowPathRow struct {
 
 // What ur harness show answers.
 type HarnessShowReply struct {
-	Settings  *HarnessModelSettings `json:"harness_settings,omitempty"`
+	Settings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// Of those, what the person tuned themself.
+	Personal  *HarnessTunedSettings `json:"harness_personal,omitempty"`
 	Strength  HarnessStrength       `json:"harness,omitempty"`
 	RunId     string                `json:"run_id"`
 	CallCount int                   `json:"call_count"`
@@ -215,6 +217,7 @@ func HarnessShowReplyOf(view *SessionRunView, params *HarnessShowParams, rebuilt
 		}
 		var change struct {
 			Settings *HarnessModelSettings `json:"harnessSettings"`
+			Personal *HarnessTunedSettings `json:"harnessPersonal"`
 			Strength HarnessStrength       `json:"harnessStrength"`
 			Legacy   string                `json:"harnessMode"`
 		}
@@ -226,7 +229,7 @@ func HarnessShowReplyOf(view *SessionRunView, params *HarnessShowParams, rebuilt
 				continue
 			}
 			if reply.Settings == nil {
-				reply.Settings = change.Settings
+				reply.Settings, reply.Personal = change.Settings, change.Personal
 			}
 			reply.Strength = change.Strength
 		} else {

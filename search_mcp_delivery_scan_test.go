@@ -137,7 +137,7 @@ func (self *testScanDelivery) delivers(t *testing.T, view *SearchHit, matcher *S
 		edit(result)
 	}
 	env := &SearchToolEnv{Session: session, Admit: func(repo Id, path string) bool { return repo == self.repo && path == view.Path }}
-	result.delivery = self.tools.mcpDelivery(env, stream, result, views)
+	result.delivery = self.tools.mcpDelivery(env, stream, result, result.mcpHits(), result.Coverage, views)
 	data, err := json.Marshal(result)
 	if err != nil {
 		t.Fatal(err)

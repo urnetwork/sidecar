@@ -579,6 +579,7 @@ func (self *pushAttempt) takeOver(key string, origin EvsSlotOrigin, stored []byt
 		return false, slotForeign
 	}
 
+	// a slot is taken by its age, so this asks what the deleting jobs ask
 	clockCheck := self.engine.host.ClockCheck
 	if clockCheck == nil {
 		return false, slotUnwritten

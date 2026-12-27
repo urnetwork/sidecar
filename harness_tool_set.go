@@ -101,6 +101,7 @@ func selectHarnessTools(ctx context.Context, settings *HarnessSettings, registry
 	seen := map[string]bool{}
 	skills := map[string]bool{}
 	for _, name := range names {
+		name = registry.frontEnd(name, profile, selection.ceiling)
 		if seen[name] {
 			continue
 		}

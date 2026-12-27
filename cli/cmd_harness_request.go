@@ -13,7 +13,7 @@
 // member's devices. Like every command that waits for an approval, it exits 1 until the request is granted. The
 // daemon takes it from a person's own terminal alone, never from a harness or a pipe.
 
-package main
+package cli
 
 import (
 	"context"

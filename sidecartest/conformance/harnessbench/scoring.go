@@ -1,5 +1,5 @@
 // Package harnessbench scores the paired Harness runs in DESIGN-COMPUTE §18.1. Its inputs come from the pinned
-// private fixture runner and its checkers. The caller supplies the expected provenance independently of the runs.
+// fixture runner and its checkers. The caller supplies the expected provenance independently of the runs.
 package harnessbench
 
 import (
@@ -7,6 +7,8 @@ import (
 	"math/bits"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // The shipped capabilities that determine which named tasks must run.
@@ -101,6 +103,9 @@ type TaskRun struct {
 	ChargeNanoUsd *uint64
 	Turns         *int
 	Elapsed       *time.Duration
+	// Whether the run opened each skill it could have, by the skill's name (§54.3): the release's area skills and those of
+	// a teacher pack. Nil where nobody read the run's record for it, which counts as nothing known.
+	Skills map[string]sidecar.SkillOpening
 }
 
 // Profile capabilities must match for a task across strengths and rounds.

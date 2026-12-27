@@ -60,7 +60,7 @@ func TestWebSearchChargeRecordsReadToolCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	searches, err := sidecar.WebSearchChargeRecordsForTest(t.Context(), projection, record.SessionReader(), now.Add(-time.Hour), now.Add(time.Hour))
+	searches, err := sidecar.WebSearchChargeRecordsForTest(t.Context(), projection, record, now.Add(-time.Hour), now.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}

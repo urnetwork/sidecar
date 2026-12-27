@@ -22,6 +22,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"sync/atomic"
+	"time"
 )
 
 // A leg's start that failed on a sealed file of the network's subprotocol store, which the leg wraps the store's
@@ -44,6 +45,8 @@ type sidecarLeg interface {
 	restorers() []SidecarRestorer
 	// The running generation's dispatcher's counters, zero with none.
 	subprotocolStats() SidecarSubprotocolStats
+	// SidecarStatus.DeviceLimitRetryAt and DeviceLimit of the running generation, zero with none.
+	deviceLimitHold() (retryTime time.Time, refusal *QuotaRefusal)
 	// Closes each component, once the last generation has ended.
 	close()
 }
@@ -59,6 +62,9 @@ type sidecarLegGeneration interface {
 	reconcileComponents()
 	// The generation's dispatcher's counters.
 	subprotocolStats() SidecarSubprotocolStats
+	// When its client next tries, held off because the network was at its plan's number of devices, and the limit with
+	// its numbers once they are known; zero for not so.
+	deviceLimitHold() (retryTime time.Time, refusal *QuotaRefusal)
 	// Ends the client and everything on it and joins them. The generation's ctx has already ended.
 	closeAndWait()
 }
@@ -107,6 +113,8 @@ type sidecarGeneration struct {
 	leg               sidecarLegGeneration
 	// closed once the start's post of pending statements has returned (identity_pending.go)
 	pendingDone chan struct{}
+	// closed once the generation sends this device's join no more (identity_member_invite.go)
+	memberAskDone chan struct{}
 	// closed once nothing is left of a bundle's admission to post, or the generation ends (repostBundleAdmission)
 	admissionDone chan struct{}
 	// closed once the start's post of the replaced clients' removals has returned (identity_remove_api.go)
@@ -187,9 +195,9 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 	defer clear(args.connectIdentitySeed)
 	generationNumber := args.identity.Generation
 	// what a kill or a lost answer left pending as the generation starts, read before its token is installed: the
-	// repost below posts these alone, so a statement an act keeps once the generation runs stays its caller's to post
-	// again (ErrSidecarActPending), and a repost that runs late never posts it beside that caller, past a re-check the
-	// caller has since made (D-TEAM-29's re-check before each post or retry)
+	// repost below posts these alone, so a statement an act keeps once the generation runs stays its act's to post, and
+	// the retry loop's after it (ErrSidecarActPending), and a repost that runs late never posts it beside them, past a
+	// re-check made since (D-TEAM-29's re-check before each post or retry)
 	startPendings, startPendingsErr := self.pendingStatements()
 	// The generation's proof signer and token are installed before the status names the generation, so a host
 	// or component that acts on that status finds them. A refused move takes them back out.
@@ -268,7 +276,13 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 	}
 	secrets := args.secrets
 	persist := func(byJwt string) error {
-		return persistSidecarByJwt(secrets, byJwt)
+		if err := persistSidecarByJwt(secrets, byJwt); err != nil {
+			return err
+		}
+		if record, ok := self.networkRecordOf(args.identity.NetworkId); ok {
+			self.noteNetworkName(record, byJwt)
+		}
+		return nil
 	}
 	// an sdk host's token source refreshes once it holds this generation's signer, and only then does the core's
 	// refresher stand down (CORE-M8-01)
@@ -293,6 +307,7 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 				self.checkRemoval(refusedGeneration, refusedByJwt)
 			}
 		},
+		Deleted: self.expiredQuestion(generationNumber),
 		Restore: func(ctx context.Context) error {
 			var restorers []SidecarRestorer
 			if self.leg != nil {
@@ -309,6 +324,7 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 	generation.passCredentialRefusal()
 	// made before the generation is published, so whoever reads the generation can wait on its repost below
 	generation.pendingDone = make(chan struct{})
+	generation.memberAskDone = make(chan struct{})
 	generation.admissionDone = make(chan struct{})
 	generation.replacedDone = make(chan struct{})
 	func() {
@@ -326,9 +342,9 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 		// and Online names a generation Status and the components already see
 		generation.leg.start()
 	}
-	// what was pending at the start goes again, the same bytes, on the new generation's token (§5.6's sign row); one
-	// api leaves unanswered goes again until it lands (retryPendingStatements), and the device's own admission by a
-	// pre-approved key until the log answers it (repostBundleAdmission)
+	// what was pending at the start goes again, the same bytes, on the new generation's token (§5.6's sign row); what
+	// an act signed and is still pending goes round in the retry loop (retryPendingStatements), and the device's own
+	// admission by a pre-approved key until the log answers it (repostBundleAdmission)
 	repostKey := args.identity.SidecarId.String()
 	go func() {
 		// beside the rest of the start, none of which waits for api's answer to it
@@ -354,9 +370,13 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 		}
 		if err != nil && generationCtx.Err() == nil {
 			self.log.Infof("[identity]pending statements stay pending: %s", err)
-			self.retryPendingStatements(err)
+			self.retryPendingStatements()
 		}
 		testHookBarrier("sidecar.generation.repost.after", repostKey)
+	}()
+	go func() {
+		defer close(generation.memberAskDone)
+		self.followMemberAsk(generationCtx)
 	}()
 	if self.log.V(1).Enabled() {
 		self.log.Infof("[sidecar]generation %d started", generationNumber)
@@ -425,6 +445,9 @@ func (self *Sidecar) stopGeneration() {
 	}
 	if generation.pendingDone != nil {
 		<-generation.pendingDone
+	}
+	if generation.memberAskDone != nil {
+		<-generation.memberAskDone
 	}
 	if generation.admissionDone != nil {
 		<-generation.admissionDone

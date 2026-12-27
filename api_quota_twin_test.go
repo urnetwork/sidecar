@@ -9,16 +9,19 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
 
-// A struct's fields as declared: name, type and tag, in order.
+// A struct's fields as declared: name, type and tag, in order. One of these types stands without its package, which is
+// operator on every leg but sidecar_http and sidecar there.
 func quotaTwinFields(structType reflect.Type) []string {
 	fields := []string{}
 	for index := 0; index < structType.NumField(); index += 1 {
 		field := structType.Field(index)
-		fields = append(fields, field.Name+" "+field.Type.String()+" "+string(field.Tag))
+		name := strings.NewReplacer("*operator.", "*", "*sidecar.", "*").Replace(field.Type.String())
+		fields = append(fields, field.Name+" "+name+" "+string(field.Tag))
 	}
 	return fields
 }
@@ -31,6 +34,7 @@ func TestQuotaTwinEncodesAsOperatorCoresDoes(t *testing.T) {
 		`RetryAfterMs uint32 json:"retry_after_ms"`,
 		`Upgrade bool json:"upgrade"`,
 		`CaseId string json:"case_id,omitempty"`,
+		`UntilMs int64 json:"until_ms,omitempty"`,
 	}
 	if fields := quotaTwinFields(reflect.TypeFor[QuotaRefusal]()); !slices.Equal(fields, refusalFields) {
 		t.Errorf("QuotaRefusal's fields are %q, want %q", fields, refusalFields)
@@ -42,9 +46,38 @@ func TestQuotaTwinEncodesAsOperatorCoresDoes(t *testing.T) {
 		`GraceKind string json:"grace_kind,omitempty"`,
 		`GraceEndTime *time.Time json:"grace_end_time,omitempty"`,
 		`StoredByteCount int64 json:"stored_byte_count,omitempty"`,
+		`StorageIncluded int64 json:"storage_included,omitempty"`,
+		`StorageHosted *bool json:"storage_hosted,omitempty"`,
+		`StorageRule string json:"storage_rule,omitempty"`,
+		`Move *QuotaStorageMove json:"move,omitempty"`,
+		`BilledOutsideEeaUk bool json:"billed_outside_eea_uk,omitempty"`,
+		`StorageMoveOpen bool json:"storage_move_open,omitempty"`,
+		`StorageHomeOpen bool json:"storage_home_open,omitempty"`,
+		`PlanEnd *QuotaPlanEnd json:"plan_end,omitempty"`,
+		`DevicesConnected *int64 json:"devices_connected,omitempty"`,
+		`FirstDaysEndTime *time.Time json:"first_days_end_time,omitempty"`,
 	}
 	if fields := quotaTwinFields(reflect.TypeFor[QuotaLimits]()); !slices.Equal(fields, limitsFields) {
 		t.Errorf("QuotaLimits's fields are %q, want %q", fields, limitsFields)
+	}
+	moveFields := []string{
+		`Files bool json:"files"`,
+		`Wait string json:"wait"`,
+		`MissingNanoUsd int64 json:"missing_nano_usd,omitempty"`,
+		`RoomByteCount int64 json:"room_byte_count,omitempty"`,
+	}
+	if fields := quotaTwinFields(reflect.TypeFor[QuotaStorageMove]()); !slices.Equal(fields, moveFields) {
+		t.Errorf("QuotaStorageMove's fields are %q, want %q", fields, moveFields)
+	}
+	planEndFields := []string{
+		`State string json:"state"`,
+		`EndTime time.Time json:"end_time"`,
+		`DeleteTime *time.Time json:"delete_time,omitempty"`,
+		`Chosen bool json:"chosen"`,
+		`ByteCount int64 json:"byte_count,omitempty"`,
+	}
+	if fields := quotaTwinFields(reflect.TypeFor[QuotaPlanEnd]()); !slices.Equal(fields, planEndFields) {
+		t.Errorf("QuotaPlanEnd's fields are %q, want %q", fields, planEndFields)
 	}
 
 	refusal := QuotaRefusal{LimitKey: "evs_stored_bytes", Limit: 1 << 40, Used: 1<<40 + 1, RetryAfterMs: 60000, Upgrade: true}

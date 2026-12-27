@@ -1,0 +1,157 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: rename-2
+kind: rename
+date: 2026-12-23
+license: MPL-2.0
+
+The setting `max_conn` is now called `max_connections`. Change the name wherever it is used: in the configuration files, the code that reads them and the documentation. Every other setting keeps its name.
+-- before/config/default.toml --
+[pool]
+max_conn = 20
+max_conn_idle = 5
+max_conn_lifetime = "30m"
+
+[pool.read_only]
+max_conn = 40
+max_conn_idle = 10
+-- before/config/production.toml --
+# production overrides
+[pool]
+max_conn = 200       # was 150 until the September move
+max_conn_lifetime = "2h"
+
+[log]
+level = "warn"
+-- before/config/test.toml --
+[pool]
+max_conn_idle = 0
+-- before/docs/configuration.md --
+# Configuration
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `max_conn` | the most connections at once | 20 |
+| `max_conn_idle` | how many stay open unused; never more than `max_conn` | 5 |
+| `max_conn_lifetime` | how long one is kept | 30m |
+
+Set `pool.max_conn` in `config/production.toml` for production.
+-- before/internal/pool/config.go --
+package pool
+
+// Config is the [pool] table.
+type Config struct {
+	MaxConn         int    `toml:"max_conn"`
+	MaxConnIdle     int    `toml:"max_conn_idle"`
+	MaxConnLifetime string `toml:"max_conn_lifetime"`
+}
+
+// Check refuses a max_conn below max_conn_idle.
+func (self *Config) Check() error {
+	if self.MaxConn < self.MaxConnIdle {
+		return errorf("max_conn (%d) is below max_conn_idle (%d)", self.MaxConn, self.MaxConnIdle)
+	}
+	return nil
+}
+-- before/scripts/print-pool.sh --
+#!/bin/sh
+# prints the pool size of a config file
+grep -E '^(max_conn|max_conn_idle) ' "$1"
+-- after/config/default.toml --
+[pool]
+max_connections = 20
+max_conn_idle = 5
+max_conn_lifetime = "30m"
+
+[pool.read_only]
+max_connections = 40
+max_conn_idle = 10
+-- after/config/production.toml --
+# production overrides
+[pool]
+max_connections = 200       # was 150 until the September move
+max_conn_lifetime = "2h"
+
+[log]
+level = "warn"
+-- after/docs/configuration.md --
+# Configuration
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `max_connections` | the most connections at once | 20 |
+| `max_conn_idle` | how many stay open unused; never more than `max_connections` | 5 |
+| `max_conn_lifetime` | how long one is kept | 30m |
+
+Set `pool.max_connections` in `config/production.toml` for production.
+-- after/internal/pool/config.go --
+package pool
+
+// Config is the [pool] table.
+type Config struct {
+	MaxConn         int    `toml:"max_connections"`
+	MaxConnIdle     int    `toml:"max_conn_idle"`
+	MaxConnLifetime string `toml:"max_conn_lifetime"`
+}
+
+// Check refuses a max_connections below max_conn_idle.
+func (self *Config) Check() error {
+	if self.MaxConn < self.MaxConnIdle {
+		return errorf("max_connections (%d) is below max_conn_idle (%d)", self.MaxConn, self.MaxConnIdle)
+	}
+	return nil
+}
+-- after/scripts/print-pool.sh --
+#!/bin/sh
+# prints the pool size of a config file
+grep -E '^(max_connections|max_conn_idle) ' "$1"
+-- wrong/config/default.toml --
+[pool]
+max_connections = 20
+max_connections_idle = 5
+max_connections_lifetime = "30m"
+
+[pool.read_only]
+max_connections = 40
+max_connections_idle = 10
+-- wrong/config/production.toml --
+# production overrides
+[pool]
+max_connections = 200       # was 150 until the September move
+max_connections_lifetime = "2h"
+
+[log]
+level = "warn"
+-- wrong/config/test.toml --
+[pool]
+max_connections_idle = 0
+-- wrong/docs/configuration.md --
+# Configuration
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `max_connections` | the most connections at once | 20 |
+| `max_connections_idle` | how many stay open unused; never more than `max_connections` | 5 |
+| `max_connections_lifetime` | how long one is kept | 30m |
+
+Set `pool.max_connections` in `config/production.toml` for production.
+-- wrong/internal/pool/config.go --
+package pool
+
+// Config is the [pool] table.
+type Config struct {
+	MaxConn         int    `toml:"max_connections"`
+	MaxConnIdle     int    `toml:"max_connections_idle"`
+	MaxConnLifetime string `toml:"max_connections_lifetime"`
+}
+
+// Check refuses a max_connections below max_connections_idle.
+func (self *Config) Check() error {
+	if self.MaxConn < self.MaxConnIdle {
+		return errorf("max_connections (%d) is below max_connections_idle (%d)", self.MaxConn, self.MaxConnIdle)
+	}
+	return nil
+}
+-- wrong/scripts/print-pool.sh --
+#!/bin/sh
+# prints the pool size of a config file
+grep -E '^(max_connections|max_connections_idle) ' "$1"

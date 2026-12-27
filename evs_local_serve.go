@@ -177,6 +177,21 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 	if err != nil {
 		return refuseDaemonGit(session.Stream, "ur: "+err.Error())
 	}
+	// asked of a mount that stands too: one of a mailbox made before the refusal holds no file, and must take none
+	if err := self.Repo(repoId).checkMailboxGit(); errors.Is(err, ErrEvsMailboxGit) {
+		return refuseDaemonGit(session.Stream, "ur: "+err.Error())
+	}
+	// a harness run's session is judged as its evs tools are, before anything is mounted for it; what a replay opens
+	// fills the disk, for every session, and is judged for none
+	sessionCtx := ctx
+	use := evsContentWhole
+	if session.Service == daemonGitReceivePack {
+		use = evsContentWrite
+	}
+	if err := self.Repo(repoId).admitContent(sessionCtx, use, ""); err != nil {
+		return refuseDaemonGit(session.Stream, "ur: "+err.Error())
+	}
+	ctx = withoutEvsContentGuard(ctx)
 	mount, ok := mounts.Get(repoId)
 	if !ok {
 		// the first use: an implicit mount with no directory and no listener, replayed before it serves
@@ -206,6 +221,17 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 	switch session.Service {
 	case daemonGitUploadPack:
 		verb = "upload-pack"
+		if err := mount.taintCaller(sessionCtx); err != nil {
+			return refuseDaemonGit(session.Stream, "ur: this repo holds what an untrusted push brought, and the caller's run could not be marked before it is read")
+		}
+		// a replay beside the session may have brought an untrusted push between that and git's reading of the refs. The
+		// client has often ended by then, and what it was given stays with its run: the guard taints by the ancestors it
+		// read at the session's start
+		defer func() {
+			if err := mount.taintCaller(sessionCtx); err != nil {
+				self.log.Warningf("[evs]the run behind a git session of repo %s was not tainted at the session's end: %v", repoId, err)
+			}
+		}()
 		// upload-pack starts git pack-objects. Search the configured git directory first,
 		// without inheriting the daemon's PATH or using the host's system attributes.
 		path := mount.git.Path()
@@ -215,7 +241,7 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 		}
 	case daemonGitReceivePack:
 		verb = "receive-pack"
-		receiveSession, closeSession := mounts.OpenReceiveSession(mount, agent)
+		receiveSession, closeSession := mounts.openReceiveSession(mount, agent, func() (bool, bool) { return evsRunsProvenance(sessionCtx) })
 		defer closeSession()
 		env = mounts.ReceiveEnvironment(receiveSession)
 	default:
@@ -223,6 +249,37 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 	}
 	if code := evsRunGitService(ctx, mount.git, verb, mount.BareDir, env, session.Stream, session.Stream, nil, endStream); code != 0 {
 		return fmt.Errorf("evs: git %s exited %d", verb, code)
+	}
+	return nil
+}
+
+// Asks the guard of ctx's call for the whole of a mounted repo, before a session, a mount or a credential gives a caller
+// its files, and taints the call's runs where a ref the mount follows holds what an untrusted push brought. Nil for a
+// call with no guard.
+func (self *EvsLocalRepo) AdmitCaller(ctx context.Context) error {
+	if evsContentGuardOf(ctx) == nil {
+		return nil
+	}
+	if err := self.sync.client.Repo(self.RepoId).admitContent(ctx, evsContentWhole, ""); err != nil {
+		return err
+	}
+	return self.taintCaller(ctx)
+}
+
+// AdmitCaller's taint alone: what a session asks again at its end, a replay having run beside it.
+func (self *EvsLocalRepo) taintCaller(ctx context.Context) error {
+	guard := evsContentGuardOf(ctx)
+	if guard == nil || guard.contentTainted() {
+		return nil
+	}
+	refs, err := self.sync.GitRefs()
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if ref.Mode == protocol.EvsRefMode_EVS_REF_GIT && ref.Version != 0 && !ref.Trusted {
+			return guard.taintContent(ctx)
+		}
 	}
 	return nil
 }
@@ -251,9 +308,10 @@ func (self *EvsGitSyncEngine) filesAlone(ctx context.Context) bool {
 // Whether a git session goes on where the replay before it ended in err: the store's holder is away (§11.11's queue and
 // offline rows). A push is taken then, its update queued for the holder, and a clone or a fetch gets what the mount's
 // repository holds, as this device last read it. Where this device has read nothing of the repo there is nothing to
-// fetch, and git would call it an empty repository.
+// fetch, and git would call it an empty repository. Nor is a repository served that was made again and lacks its history
+// yet (ready): a fetch would prune what the client holds.
 func (self *EvsGitSyncEngine) servesAway(service string, err error) bool {
-	if !errors.Is(err, ErrEvsHolderOffline) {
+	if !errors.Is(err, ErrEvsHolderOffline) || self.awaitsHistory() {
 		return false
 	}
 	if service == daemonGitReceivePack {
@@ -292,6 +350,8 @@ func evsGitReadRefusal(err error) string {
 // session and ur mount add do before git reads the bare repository. A branch or tag another device pushed has no
 // record here, and no hint need have come, so the store's listing names it.
 func (self *EvsGitSyncEngine) ReplayFollowed(ctx context.Context) error {
+	// what it opens fills the disk; whoever gives a caller that asks the guard (EvsLocalRepo.AdmitCaller)
+	ctx = withoutEvsContentGuard(ctx)
 	waits, err := self.client.awaitFirstKey(ctx, self.mount.RepoId, self.clock, self.settings.FirstKeyTimeout)
 	if err != nil {
 		return err
@@ -308,6 +368,11 @@ func (self *EvsGitSyncEngine) ReplayFollowed(ctx context.Context) error {
 			return err
 		}
 	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.unfilled = false
+	}()
 	return self.replayListed(ctx, refIds)
 }
 

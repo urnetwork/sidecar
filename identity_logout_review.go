@@ -50,15 +50,6 @@ type SidecarLogoutReview struct {
 	ReviewSha256 string `json:"review_sha256"`
 }
 
-// The person's confirmation of one review.
-type SidecarLogoutArgs struct {
-	ReviewSha256 string
-	// A person confirmed it on /dev/tty or in an app's UI (D-CORE-13).
-	Origin SidecarActOrigin
-	// The caller has a harness process among its ancestors: refused.
-	HarnessAncestor bool
-}
-
 // What signing this device out of its network would lose now. It changes nothing but the keys it hands on. ErrSidecarDevicesPrecondition while
 // the Sidecar is locked or not enrolled, and ErrSidecarActNoAuthority before it has verified its network, since the
 // repos it holds are not known then.
@@ -97,20 +88,30 @@ func (self *Sidecar) ReviewLogout() (*SidecarLogoutReview, error) {
 	return review, nil
 }
 
-// Signs this device out as Logout does, once the person has confirmed the review args names. ErrSidecarActMode for any
-// other caller, ErrSidecarLogoutReviewStale where the device would lose something else now; Logout's own errors.
+// Signs this device out as LogoutWith does, once the person has confirmed the review args names. ErrSidecarActMode for any
+// other caller, ErrSidecarLogoutReviewStale where the device would lose something else now; LogoutWith's own errors: a
+// store on this device goes by its own yes alone (SidecarLogoutArgs.DeleteStorage), which the review doesn't stand for.
 func (self *Sidecar) LogoutReviewed(ctx context.Context, args *SidecarLogoutArgs) error {
-	if args == nil || args.Origin != SidecarActConfirmed || args.HarnessAncestor {
-		return ErrSidecarActMode
-	}
-	review, err := self.ReviewLogout()
+	networkId, err := self.BeginLogoutReviewed(ctx, args)
 	if err != nil {
 		return err
 	}
-	if args.ReviewSha256 != review.ReviewSha256 {
-		return ErrSidecarLogoutReviewStale
+	return self.instance.FinishNetworkErase(networkId)
+}
+
+// LogoutReviewed up to the network's end in this Sidecar, for a host that runs more of the network (BeginLogout).
+func (self *Sidecar) BeginLogoutReviewed(ctx context.Context, args *SidecarLogoutArgs) (Id, error) {
+	if args == nil || args.Origin != SidecarActConfirmed || args.HarnessAncestor {
+		return Id{}, ErrSidecarActMode
 	}
-	return self.Logout(ctx)
+	review, err := self.ReviewLogout()
+	if err != nil {
+		return Id{}, err
+	}
+	if args.ReviewSha256 != review.ReviewSha256 {
+		return Id{}, ErrSidecarLogoutReviewStale
+	}
+	return self.BeginLogout(ctx, args)
 }
 
 // The shared inboxes, and the Team's record, that sidecarId, this device, reads and whose keys may go with it, once it

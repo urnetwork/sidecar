@@ -54,6 +54,8 @@ type harnessChildCompletion struct {
 	// Set while a call of the child has waited for its device past the hold.
 	// It says neither what the call waits for nor who is at the device.
 	Held bool `json:"held,omitempty"`
+	// whether it leaves an outward act whose outcome isn't known, which the parent's session goes on asking about
+	Open bool `json:"open,omitempty"`
 }
 
 // The exact card, run and assigned name must all be present.

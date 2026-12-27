@@ -50,7 +50,7 @@ const (
 )
 
 // The person's acts, refused to a caller with a harness process among its ancestors (§28.6).
-var ErrDaemonSupportPersonOnly = errors.New("this is the person's own act, at a terminal with no harness process among its ancestors (§28.6)")
+var ErrDaemonSupportPersonOnly = errors.New("only you can do this, at your own terminal, not a program that an agent started")
 
 // The call's params, strictly: a member no method names is refused.
 func decodeDaemonSupportParams(call *DaemonCall, params any) error {
@@ -262,17 +262,18 @@ func DaemonSupportConversationMethods() []*DaemonMethod {
 			return reply, nil
 		}
 	}
-	// The agent a harness's process sends as, and the run its ancestry binds, nil for none.
-	agentOf := func(ctx context.Context, call *DaemonCall, where string) (*SupportSender, *RunFile) {
+	// The agent a harness's process sends as, and the run its ancestry binds, whose taint goes on the message: nil for
+	// none, and an error where it can't be told, which sends nothing.
+	agentOf := func(ctx context.Context, call *DaemonCall, where string) (*SupportSender, *RunFile, error) {
 		sender := &SupportSender{AgentName: agentName(call), Where: where}
 		if call.Agent != nil {
 			sender.AgentId = call.Agent.Id
 		}
-		var run *RunFile
-		if call.Hello != nil && 0 < call.Hello.PeerPid {
-			run, _ = call.Sidecar.SupportCallerRun(ctx, int(call.Hello.PeerPid))
+		if call.Hello == nil || call.Hello.PeerPid <= 0 {
+			return sender, nil, nil
 		}
-		return sender, run
+		run, err := call.Sidecar.SupportCallerRun(ctx, int(call.Hello.PeerPid))
+		return sender, run, err
 	}
 	send := func(ctx context.Context, call *DaemonCall, surface SupportSurface) (any, error) {
 		params, client, err := decode(call)
@@ -303,7 +304,10 @@ func DaemonSupportConversationMethods() []*DaemonMethod {
 		if 0 < len(params.Files) {
 			return answer(nil, &SupportRefusalError{Refusal: SupportRefusalFileRefused})
 		}
-		sender, run := agentOf(ctx, call, "ur support send")
+		sender, run, err := agentOf(ctx, call, "ur support send")
+		if err != nil {
+			return answer(nil, err)
+		}
 		args.Sender = sender
 		if run != nil {
 			args.Run = SupportRunOfFile(run.RunId, run)
@@ -331,7 +335,9 @@ func DaemonSupportConversationMethods() []*DaemonMethod {
 		}
 		args := &SupportReportArgs{Surface: surface, Code: params.Code, Host: daemonSupportLogHost()}
 		if surface != SupportSurfacePerson {
-			args.Sender, args.Run = agentOf(ctx, call, "ur support report")
+			if args.Sender, args.Run, err = agentOf(ctx, call, "ur support report"); err != nil {
+				return answerOf(client, surface)(nil, err)
+			}
 		}
 		return answerOf(client, surface)(client.Report(ctx, args))
 	}

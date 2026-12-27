@@ -357,6 +357,33 @@ func (self *harnessSidecarApprovals) Render(approvalId Id) (*ApprovalRender, err
 	return approvals.Render(approvalId)
 }
 
+// The installed gate's withdrawal; without a gate nothing was asked.
+func (self *harnessSidecarApprovals) WithdrawRun(runId Id, agentId Id, person bool) error {
+	approvals, err := self.approvals()
+	if err != nil {
+		return nil
+	}
+	return approvals.WithdrawRun(runId, agentId, person)
+}
+
+// See WithdrawRun.
+func (self *harnessSidecarApprovals) Withdraw(runId Id, agentId Id, approvalId Id, person bool) error {
+	approvals, err := self.approvals()
+	if err != nil {
+		return nil
+	}
+	return approvals.Withdraw(runId, agentId, approvalId, person)
+}
+
+// By this device's approver, which needs no gate: the request is another device's.
+func (self *harnessSidecarApprovals) CancelAsked(ctx context.Context, asked *ApprovalAsked, origin SidecarActOrigin) (func(ctx context.Context) error, error) {
+	approver, err := self.sidecar.ApprovalApprover()
+	if err != nil {
+		return nil, err
+	}
+	return approver.CancelAsked(ctx, asked, origin)
+}
+
 // The Harness's compute component on a Sidecar.
 type sidecarHarness struct {
 	sidecar   *Sidecar
@@ -372,7 +399,6 @@ type sidecarHarness struct {
 	unwatchFinishes        func()
 	unregisterContinuation func()
 	removeDeliveryLookup   func()
-	removeFinishLookup     func()
 }
 
 // Set only by the native kind 24 continuation host.
@@ -427,18 +453,24 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		RunBudgets:   sources.RunBudgets,
 		Foreground:   sources.Foreground,
 		Support:      support,
+		Tune:         sidecar.harnessTuneHandler,
+		Names:        sidecar.harnessNamesHandler,
 		Network:      &harnessSidecarNetwork{sidecar: sidecar},
 		Observer:     observer,
 		OpenRuns: &harnessStoreOpenRuns{store: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(harnessComponentName, harnessComponentName)
 		}},
-		FirstPassWake: notice.send,
-		RunReader:     &harnessSidecarRunReader{sidecar: sidecar},
-		Untaken:       sources.Untaken,
-		SkillSettings: sidecar.settings.Skill,
-		Programs:      sources.Programs,
-		Threads:       newHarnessSidecarThreads(sidecar, settings.Threads, clock),
-		ThreadRunner:  sources.ThreadRunner,
+		FirstPassWake:   notice.send,
+		RunReader:       &harnessSidecarRunReader{sidecar: sidecar},
+		Left:            sidecar.leftNetwork,
+		WorkspaceOwners: sidecar.workspaceOwners,
+		WorkspaceState:  sidecar.instance.workspaceDirectory(),
+		WorkspaceParent: sidecar.instance.temporaryDirectory(),
+		Untaken:         sources.Untaken,
+		SkillSettings:   sidecar.settings.Skill,
+		Programs:        sources.Programs,
+		Threads:         newHarnessSidecarThreads(sidecar, settings.Threads, clock),
+		ThreadRunner:    sources.ThreadRunner,
 
 		QuestionSafetyInputs: sidecar.SafetyInputs,
 		// the person's list, where it applies, for the live check before every model call (scrub_sidecar.go)
@@ -449,9 +481,16 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	}
 	harness.openHosts = sidecar.harnessHostsOpener(harness)
 	harness.sessionClaims = &harnessSessionClaims{open: sidecar.sessionClaimVault, makeVault: sidecar.makeSessionVault, clock: harness.clock,
-		settings: settings, owner: sidecar.ctx}
+		settings: settings, owner: sidecar.ctx, isRevoked: sidecar.isDeviceRevoked}
+	if models, err := sidecar.models(); err == nil {
+		harness.sessionClaims.silence = models.silence
+	}
 	if hasObserver {
 		observed.bind(harness)
+	}
+	if owners := sidecar.workspaceOwners(); harness.workspacesPlaced() && owners != nil && 0 < len(owners.erased) {
+		// a sign-out that a kill cut short is finished here, since no session of that network ever opens again
+		go harness.sweepWorkspacesOf(sidecar.ctx, true)
 	}
 	// Resume the desktop's registered folders even if the person never opens the review.
 	if settings.container == nil {
@@ -462,7 +501,6 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	component := &sidecarHarness{sidecar: sidecar, harness: harness, component: &HarnessComponent{harness: harness, notice: notice},
 		unwatchFinishes: func() {}}
 	component.removeDeliveryLookup = sidecar.registerEffectLookup(SidecarActionDeliveryReview, harnessReviewLookup, true)
-	component.removeFinishLookup = sidecar.registerEffectLookup(SidecarActionThreadsFinish, harness.threadFinishLookup, true)
 	if finishes, err := newSidecarProgramFinishNotifier(sidecar); err != nil {
 		sidecar.log.Warningf("[harness]program finish notices are off: %v", err)
 	} else {
@@ -472,6 +510,47 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		component.unregisterContinuation = registerHarnessContinuationLookup(sidecar)
 	}
 	return component, nil
+}
+
+// Whether this device signed out of its network or was removed from it, which a device that is only offline or locked
+// was not. A sign-out that a kill cut short counts as one.
+func (self *Sidecar) leftNetwork() bool {
+	networkId := self.enrolledNetworkId()
+	return networkId == nil || self.lifecycleState() == SidecarStateRevoked || self.instance != nil && self.instance.workspacesErased(*networkId)
+}
+
+// This installation and its networks as a workspace folder's lock file names them, nil while the installation isn't read.
+func (self *Sidecar) workspaceOwners() *harnessWorkspaceOwners {
+	if self.instance == nil {
+		return nil
+	}
+	document := self.instance.currentDocument()
+	if document == nil || document.InstanceId == (Id{}) {
+		return nil
+	}
+	name := func(id Id) string { return workspaceOwnerName(document.InstanceId, id) }
+	owners := &harnessWorkspaceOwners{owner: harnessWorkspaceOwner{Instance: name(Id{})}, networks: map[string]bool{}, kept: map[string]bool{}, erased: map[string]bool{}}
+	for _, record := range document.NetworkRecords {
+		owners.networks[name(record.NetworkId)] = true
+	}
+	for _, retained := range document.RetainedNetworks {
+		// its sessions come back with it where the person takes the start over back, after the new device's login too
+		owners.networks[name(retained.NetworkId)] = true
+		owners.kept[name(retained.OldSidecarId)] = true
+	}
+	if networkId := self.enrolledNetworkId(); networkId != nil {
+		owners.owner.Network, owners.owner.Device = name(*networkId), document.workspaceDevice(*networkId)
+		owners.networks[owners.owner.Network] = true
+	}
+	// a file that doesn't read takes no folder away: fewer go, none more
+	workspaces, err := self.instance.workspacesDocument()
+	if err != nil {
+		self.log.Warningf("[harness]what was signed out of here doesn't read: %v", err)
+	}
+	for _, erased := range workspaces.Erased {
+		owners.erased[erased] = true
+	}
+	return owners
 }
 
 // Look up only the constructed component. Calling Harness would register
@@ -529,9 +608,6 @@ func (self *sidecarHarness) close() {
 	if self.removeDeliveryLookup != nil {
 		self.removeDeliveryLookup()
 	}
-	if self.removeFinishLookup != nil {
-		self.removeFinishLookup()
-	}
 }
 
 // This Sidecar's Harness, its component added to the Sidecar at first use so an open run keeps the daemon up; an
@@ -550,7 +626,7 @@ func (self *Sidecar) Harness() (*Harness, error) {
 			self.watchFileSaves()
 			// the runs a daemon held open when it stopped are taken up again (harness_reopen.go)
 			go func() {
-				if err := component.harness.reopenAsClaimsLapse(self.ctx); err != nil && self.ctx.Err() == nil {
+				if _, err := component.harness.reopenHosted(self.ctx, harnessLegHosted()); err != nil && self.ctx.Err() == nil {
 					self.log.Warningf("[harness]runs were not reopened")
 				}
 			}()
@@ -572,6 +648,7 @@ type HarnessComponent struct {
 
 var _ SidecarComponent = (*HarnessComponent)(nil)
 var _ SidecarActiveComponent = (*HarnessComponent)(nil)
+var _ SidecarWorkingComponent = (*HarnessComponent)(nil)
 
 // harness.
 func (self *HarnessComponent) Name() string {
@@ -595,6 +672,11 @@ func (self *HarnessComponent) Active() bool {
 	return self.harness.Active()
 }
 
+// See SidecarWorkingComponent.
+func (self *HarnessComponent) Working() bool {
+	return self.harness.Working()
+}
+
 // The person's thread store as the Harness reaches it on a Sidecar (DESIGN-COMPUTE §36.5): one store over the record,
 // made at first use, so its own versions and listeners stay one; until the record opens, each call fails closed.
 type harnessSidecarThreads struct {
@@ -608,6 +690,9 @@ type harnessSidecarThreads struct {
 	// the repositories read through the person's connections (thread_host.go)
 	hosts     *threadHosts
 	listeners []func(*ThreadVersion)
+
+	// holds a value once the store opened, and again when a Drop of another device's was read
+	heardDrops chan struct{}
 	// The vault and its revision whose schedules the templates' threads were last brought up to.
 	templatesRead     bool
 	templatesVault    Id
@@ -618,7 +703,8 @@ var _ threadArrivals = (*harnessSidecarThreads)(nil)
 
 // The Sidecar's threads under settings, nil taking the defaults, by the Harness's clock.
 func newHarnessSidecarThreads(sidecar *Sidecar, settings *ThreadSettings, clock Clock) *harnessSidecarThreads {
-	return &harnessSidecarThreads{sidecar: sidecar, settings: threadSettingsOr(settings), clock: clock, hosts: newThreadHosts(sidecar)}
+	return &harnessSidecarThreads{sidecar: sidecar, settings: threadSettingsOr(settings), clock: clock, hosts: newThreadHosts(sidecar),
+		heardDrops: make(chan struct{}, 1)}
 }
 
 // The store, made once the record opens.
@@ -639,8 +725,30 @@ func (self *harnessSidecarThreads) opened() (*ThreadStore, error) {
 	for _, listener := range self.listeners {
 		store.AddListener(listener)
 	}
+	heard := func() {
+		select {
+		case self.heardDrops <- struct{}{}:
+		default:
+		}
+	}
+	store.WatchDrops(heard)
 	self.store = store
+	heard()
 	return store, nil
+}
+
+// Told when the store opens, and after each sync that brought a Drop of another device's.
+func (self *harnessSidecarThreads) dropsHeard() <-chan struct{} {
+	return self.heardDrops
+}
+
+// This device, the zero id while its record isn't open.
+func (self *harnessSidecarThreads) Writer() Id {
+	store, err := self.opened()
+	if err != nil {
+		return Id{}
+	}
+	return store.Writer()
 }
 
 // Cuts text for a thread of runId as the store does. With no store to open, none is filed either.

@@ -21,18 +21,18 @@ var testSkillReachAreas = []struct {
 	name          string
 	inventoryLine string
 }{
-	{name: SkillApprovalsName, inventoryLine: "- Read `sidecar-approvals` for outward actions and pending approvals.\n"},
+	{name: SkillApprovalsName, inventoryLine: "- Read `sidecar-approvals` when something needs or awaits the person's yes.\n"},
 	{
 		name:          SkillNetworkName,
-		inventoryLine: "- Read `sidecar-network` for private names and addresses, port forwards, subnet routes, and the listeners list.\n",
+		inventoryLine: "- Read `sidecar-network` to reach another machine's services, or learn why you can't.\n",
 	},
 	{
 		name:          SkillSharingName,
-		inventoryLine: "- Read `sidecar-sharing` for listening on a socket name and sharing files by link.\n",
+		inventoryLine: "- Read `sidecar-sharing` to give people files or access, or take it back.\n",
 	},
 	{
 		name:          SkillPublishName,
-		inventoryLine: "- Read `sidecar-publish` for publishing a local web service on the TLS edge and its sign-in.\n",
+		inventoryLine: "- Read `sidecar-publish` to put a local page or app on the web.\n",
 	},
 }
 

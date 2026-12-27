@@ -26,7 +26,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
-	"regexp"
 	"slices"
 	"unicode/utf8"
 
@@ -56,7 +55,10 @@ const (
 // The only signed reader sets for a kind 27 floor action (QD-2129).
 const (
 	supportReaderPerson = 1
+	// a person, and an AI agent whose model a company on the support line's list runs
 	supportReaderTriage = 2
+	// a person, and an AI agent on models URnetwork runs itself: the list is empty
+	supportReaderOwn = 3
 )
 
 // Lead both the request summary and the approver's local rendering with the same signed reader set.
@@ -66,9 +68,10 @@ func supportReaderNotice(readers uint32) string {
 		return "A person on URnetwork's support team will read this message."
 	case supportReaderTriage:
 		return "A person on URnetwork's support team, the AI agent and its model's provider will read this message."
-	default:
-		return ""
+	case supportReaderOwn:
+		return "A person on URnetwork's support team and an AI agent on our own machines will read this message."
 	}
+	return ""
 }
 
 // The protobuf reader coalesces duplicate message fields and accepts an explicit zero. A floor proof must occupy
@@ -157,7 +160,7 @@ const SupportProductUrnetwork = "urnetwork"
 const supportProductSidecar = "sidecar"
 
 // FB section 3's entry id on the wire: six digits from 100001, room left for the counter to grow.
-var supportEntryPattern = regexp.MustCompile(`^[1-9][0-9]{5,11}$`)
+var supportEntryPattern = &lazyRegexp{expression: `^[1-9][0-9]{5,11}$`}
 
 // SupportMessageBody's numbered values (§28.12), on every leg for the record's checks (record_body.go).
 const (

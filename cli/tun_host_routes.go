@@ -27,7 +27,7 @@
 //
 // No address reaches an error or a log (I-13).
 
-package main
+package cli
 
 import (
 	"errors"

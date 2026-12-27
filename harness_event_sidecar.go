@@ -38,7 +38,10 @@ const (
 	HarnessEventJobUpdate        HarnessEventType = "job_update"
 	HarnessEventJobEnd           HarnessEventType = "job_end"
 	HarnessEventLoop             HarnessEventType = "loop"
+	HarnessEventSessionLeft      HarnessEventType = "session_left"
 	HarnessEventRedaction        HarnessEventType = "redaction"
+	// a provider chosen for always that is used this once: the person didn't confirm the change of their settings
+	HarnessEventProviderOnce HarnessEventType = "provider_once"
 )
 
 // The work update's agent is in the event envelope. A nil Work clears the goal.
@@ -99,7 +102,7 @@ func (self *HarnessEvent) WithholdWork() *HarnessEvent {
 		}
 		event.fields.set("withheld", true)
 		return event
-	case HarnessEventHosts, HarnessEventDeadline, HarnessEventFirstPass, HarnessEventLaterStep, HarnessEventPlanCut, HarnessEventHumanInput:
+	case HarnessEventHosts, HarnessEventDeadline, HarnessEventFirstPass, HarnessEventLaterStep, HarnessEventPlanCut, HarnessEventProviderOnce, HarnessEventHumanInput:
 		event := newHarnessEventOf(self.Type, "withheld", true)
 		event.Agent = self.Agent
 		event.Seq = self.Seq
@@ -202,10 +205,14 @@ type HarnessApprovalPending struct {
 	Kind string
 	// The canonical action's text, as an approver's device renders it (ApprovalRender.Text).
 	Text string
+	// The same as an app draws it (ApprovalRender.Page); nil where the request did not render.
+	Page *ApprovalPage
 	// The channels a decision may come by: device, presence, and harness where the run may take it.
 	Evidence []string
 	// Filed in a tainted run (TS1).
 	Tainted bool
+	// An act that may already have been done, which this one may repeat; nil for none.
+	Earlier *ApprovalEarlierAct
 }
 
 // approval_pending.
@@ -214,8 +221,15 @@ func NewHarnessApprovalPendingEvent(pending *HarnessApprovalPending) *HarnessEve
 	if evidence == nil {
 		evidence = []string{}
 	}
-	return newHarnessEventOf(HarnessEventApprovalPending, "approvalId", pending.ApprovalId.String(),
+	event := newHarnessEventOf(HarnessEventApprovalPending, "approvalId", pending.ApprovalId.String(),
 		"kind", pending.Kind, "text", pending.Text, "evidence", evidence, "tainted", pending.Tainted)
+	if pending.Page != nil {
+		event.fields.set("page", pending.Page)
+	}
+	if pending.Earlier != nil {
+		event.fields.set("earlier", pending.Earlier.view())
+	}
+	return event
 }
 
 // An automatic decision's verdict (§27.9): why the device's check let the action go ahead, and its score, each left
@@ -229,12 +243,23 @@ type HarnessAutoVerdict struct {
 // automatic decision its verdict and the note the run shows.
 type HarnessApprovalResolved struct {
 	ApprovalId Id
-	// ApprovalStatusState's word: approved, denied, cancelled, expired, spent or uncertain.
+	// ApprovalStatusState's word: approved, denied, cancelled, expired, spent or uncertain; or HarnessApprovalAlreadyDone or
+	// HarnessApprovalOutdated.
 	State    string
 	Channels []string
 	// Set where the decision was the device's automatic one alone.
 	Auto *HarnessAutoVerdict
+	// With HarnessApprovalAlreadyDone: which device did the act, and when.
+	Earlier *ApprovalEarlierAct
 }
+
+// What a request is that nobody has decided and that its call waits on no more.
+const (
+	// another device of the person did the act already
+	HarnessApprovalAlreadyDone = "already_done"
+	// the call went on without it, or waits on another request now
+	HarnessApprovalOutdated = "outdated"
+)
 
 // approval_resolved. An automatic decision carries auto and the note, never the person's approval.
 func NewHarnessApprovalResolvedEvent(resolved *HarnessApprovalResolved) *HarnessEvent {
@@ -247,6 +272,9 @@ func NewHarnessApprovalResolvedEvent(resolved *HarnessApprovalResolved) *Harness
 	if resolved.Auto != nil {
 		event.fields.set("auto", resolved.Auto)
 		event.fields.set("note", HarnessAutomaticDecisionNote)
+	}
+	if resolved.Earlier != nil {
+		event.fields.set("earlier", resolved.Earlier.view())
 	}
 	return event
 }
@@ -264,6 +292,17 @@ func NewHarnessAttestationEvent(model string, label ComputeLabel, result *protoc
 		}
 	}
 	return event
+}
+
+// The event with the pill the call had and who ran it (§59.4). holder is the machine's, by the call's own evidence,
+// empty for one that isn't named.
+func (self *HarnessEvent) withTier(tier ModelTier, provider string, holder string) *HarnessEvent {
+	self.fields.set("tier", string(tier))
+	self.fields.set("provider", provider)
+	if holder != "" {
+		self.fields.set("holder", holder)
+	}
+	return self
 }
 
 // What usage shows (§7.6's cost meter; entry 25 §50.5, §50.13): the call's tokens, all its input with the fresh part,
@@ -378,6 +417,12 @@ func NewHarnessAgentSpawnedEvent(link *HarnessAgentLink) *HarnessEvent {
 func NewHarnessAgentExitedEvent(link *HarnessAgentLink, stopReason string) *HarnessEvent {
 	return newHarnessEventOf(HarnessEventAgentExited, "child", link.ChildId.String(), "name", link.Name,
 		"model", link.Model, "where", link.Where, "run", link.RunId.String(), "stopReason", stopReason)
+}
+
+// session_left, an agent's last event where another device has its session now: moved where the session went on there for good, else
+// somebody takes it there just now, and it may still be open here again.
+func NewHarnessSessionLeftEvent(deviceId Id, moved bool) *HarnessEvent {
+	return newHarnessEventOf(HarnessEventSessionLeft, "device", deviceId.String(), "moved", moved)
 }
 
 // attach_status's states and modes (§7.10).

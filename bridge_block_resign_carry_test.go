@@ -147,8 +147,10 @@ func TestANetworkAdminsBaseInBetweenStrandsNoBridgeBlock(t *testing.T) {
 // After the first device's revocation its key, a stolen one, signs another block, which a Network admin's writer files
 // in a head: every reader judges it where that head first holds it and refuses it, holding the first block's record
 // still, so a reader holding none and the filer's view hold no block from that head. The desktop's next head leaves the
-// stolen record as it is, signing nothing: no admin chose that block, and signing it would put it in force.
+// stolen record as it is, signing nothing: no admin chose that block, and signing it would put it in force. That is a
+// network without the team_roles feature: with it no Network admin's writer files a block (config_base_changes.go).
 func TestAWritersNextHeadLeavesARecordTheRevokedDeviceSignedAfter(t *testing.T) {
+	sidecar.WithAuthFeaturesImplementedForTest(t, 0, nil)
 	net := newTestCarryNet(t)
 	world := net.world
 	other := &bridge.BridgeIpv4Prefix{Address: 100<<24 | 90<<16, Length: 16}
@@ -294,7 +296,11 @@ func TestAMemberRemovalInUrDaemonsShapeReSignsTheBlockAtOnce(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
 	defer cancel()
-	removal, err := running.SignMemberRevoke(ctx, adminMember, sidecar.SidecarActConfirmed, nil)
+	plan, err := running.PlanMemberRevoke(adminMember)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removal, err := running.SignMemberRevoke(ctx, adminMember, plan.PlanId(), sidecar.SidecarActConfirmed, nil)
 	if err != nil || removal.Entry == nil || removal.ProposalId != nil {
 		t.Fatalf("the removal: %+v, %v", removal, err)
 	}

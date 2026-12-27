@@ -384,6 +384,12 @@ func TestNewSidecarGenerationDrawsAFreshConnectIdentity(t *testing.T) {
 	net := newTestNet(t)
 	ctx, cancel := context.WithTimeout(t.Context(), settings.StepTimeout)
 	defer cancel()
+	// the re-enrollment is the same person's
+	api, err := net.Api()
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.SetPersonalOwner(net.DefaultNetworkId(), sidecar.NewId())
 	daemon := addCoreSidecar(t, net, "daemon")
 	first := restartIdentityOf(t, daemon)
 

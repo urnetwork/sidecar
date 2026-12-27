@@ -19,7 +19,6 @@ import (
 	"crypto/sha256"
 	"net"
 	"net/http"
-	"slices"
 	"sync/atomic"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -59,34 +58,9 @@ func storageOwnStoreHandle(sidecar *Sidecar, ref StorageStoreRef) *StorageStoreH
 	})
 }
 
-// Tells the store listeners that the store this device's clients use is its own and is served now. The move to it was
-// told before the service opened, by the limits that named it, with a handle that reached nothing, so a client built
-// before the limits had stayed at hosted's endpoints: an app's first use asked hosted's gkm for the island's group.
-func (self *Sidecar) ownStoreOpened() {
-	inUse := self.RefreshCurrentStore()
-	tracker := self.storeTracker()
-	tracker.notifyLock.Lock()
-	defer tracker.notifyLock.Unlock()
-	tracker.stateLock.Lock()
-	isInUse := tracker.initialized && tracker.inUse.Equal(inUse)
-	listeners := slices.Clone(tracker.listeners)
-	tracker.stateLock.Unlock()
-	identity := self.currentIdentity()
-	if !isInUse || inUse.Mode == StorageModeHosted || identity == nil || inUse.HolderId == nil || *inUse.HolderId != identity.SidecarId {
-		return
-	}
-	handle := self.activeStoreHandle(inUse)
-	if handle.Err() != nil {
-		return
-	}
-	for _, entry := range listeners {
-		entry.listener(handle)
-	}
-}
-
 // A handle whose every endpoint is service's, in process as peer: no token, peer-authenticated. The island's own
 // Sidecar's handle, and a test's.
-func NewStorageInProcessStoreHandle(ref StorageStoreRef, service *StorageService, peer *StoragePeer) *StorageStoreHandle {
+func NewStorageInProcessStoreHandle(ref StorageStoreRef, service StorageHeld, peer *StoragePeer) *StorageStoreHandle {
 	transport := &storageOwnTransport{transport: service.Transport(peer), service: service, peer: peer.clone()}
 	endpoint := StorageEndpoint{Url: StorageServiceUrl, Transport: transport, PeerAuthenticated: true}
 	return &StorageStoreHandle{
@@ -101,7 +75,7 @@ func NewStorageInProcessStoreHandle(ref StorageStoreRef, service *StorageService
 // The transport to a service in process as one peer, and that service's hints beside its routes.
 type storageOwnTransport struct {
 	transport http.RoundTripper
-	service   *StorageService
+	service   StorageHeld
 	peer      *StoragePeer
 	// the Genesis of the service's log once it was read: a service serves one log for as long as it is open
 	genesis atomic.Pointer[[sha256.Size]byte]
@@ -135,7 +109,7 @@ func (self *storageOwnTransport) StorageGenesisSha256() [sha256.Size]byte {
 	if genesis := self.genesis.Load(); genesis != nil {
 		return *genesis
 	}
-	state, err := self.service.ConfigSequencer().State(self.service.ctx, self.service.networkId)
+	state, err := self.service.LogState(self.service.Context())
 	if err != nil || state == nil {
 		return [sha256.Size]byte{}
 	}
@@ -155,8 +129,8 @@ func (self *storageOwnTransport) FeedHints(ctx context.Context, lane *PushHolder
 		},
 		Lane:     lane,
 		Opened:   opened,
-		Settings: self.service.settings,
-		Clock:    self.service.clock,
+		Settings: self.service.StorageSettings(),
+		Clock:    self.service.StorageClock(),
 	})
 	if err != nil {
 		return nil, err

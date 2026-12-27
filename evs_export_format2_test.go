@@ -4,7 +4,8 @@
 // format 2): a replaced versionless version exports as the git-lfs pointer to its content, byte-exact by git-lfs's
 // spec, and the path's newest version its content; each version an executed drop lists exports as its stub, byte-exact,
 // and the kept head its content; a pending drop's versions export their content; refs/notes/ur names each pointer and
-// stub; git fsck takes the export; and two exporters give equal oids.
+// stub; git fsck takes the export; and two exporters give equal oids. Under prefix rules a drop that lists a version
+// the rules pass over exports too.
 
 package sidecar
 
@@ -18,6 +19,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // One path's entry hash at each of its versions, as the stand-in committed them.
@@ -127,5 +133,115 @@ func TestEvsExportFormat2PointersAndStubs(t *testing.T) {
 	}
 	if tips[0] != tips[1] {
 		t.Fatalf("two exporters: %s, %s", tips[0], tips[1])
+	}
+}
+
+// Under prefix rules a reader passes over what a writer had no right to write, and a drop of that path lists the
+// version all the same, as evs holds it: the replay counts it with the others, and the export goes on.
+func TestEvsExportFormat2DropListsAVersionTheRulesPassOver(t *testing.T) {
+	test, server := newEvsPrefixDropTest(t)
+	writer := test.writer
+	ctx := context.Background()
+	writer.server.format2 = true
+	writer.test.client.SetFormat2Source(func() bool { return true })
+	writer.test.client.EnableFormat2Reader()
+	writer.world.config.repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: test.admin.sidecarId.Bytes()}}
+	if _, err := writer.write(t, "src/main.go", evsTestEdited("src/main.go", 2000, 0)); err != nil {
+		t.Fatal(err)
+	}
+	test.breach("src/main.go", evsTestContent("breached", 2000))
+	kept := evsTestEdited("src/main.go", 2000, 1)
+	if _, err := writer.write(t, "src/main.go", kept); err != nil {
+		t.Fatal(err)
+	}
+	if listed := server.expectPath(t, "src/main.go"); len(listed) != 3 {
+		t.Fatalf("the path has %d versions, not 3", len(listed))
+	}
+	preview, err := writer.repo.DropHistoryPreview(ctx, &EvsDropPreviewArgs{Paths: []string{"src/main.go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dropped, err := writer.repo.DropHistory(ctx, &EvsDropHistoryArgs{PreviewId: preview.PreviewId, ConfirmPath: "src/main.go", Now: true, ConfirmNow: EvsDropConfirmNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := test.ruledReader("exporter")
+	reader.client.EnableFormat2Reader()
+	dir := filepath.Join(t.TempDir(), "ruled.git")
+	result, err := reader.client.Repo(writer.world.repoId).Export(ctx, &EvsExportArgs{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Refs) != 1 || len(result.Refs[0].Ignored) != 1 || len(result.Refs[0].Refused) != 0 {
+		t.Fatalf("exported %+v", result.Refs)
+	}
+	evsTestGit(t, dir, "fsck", "--strict", "--no-dangling")
+	if content := evsTestGit(t, dir, "show", "main:src/main.go"); content != string(kept) {
+		t.Errorf("the kept head exported other content")
+	}
+	// the versions the drop took stand as its stubs, the one that was passed over as the version below it
+	stub := "ur-dropped " + hex.EncodeToString(dropped.Pushes[0].DropId.Bytes()) + " "
+	for _, rev := range []string{"main~3", "main~2", "main~1"} {
+		if content := evsTestGit(t, dir, "show", rev+":src/main.go"); !strings.HasPrefix(content, stub) {
+			t.Errorf("%s exported %q", rev, content)
+		}
+	}
+}
+
+// A cancel counts where its signer might drop, at the state it was signed at, and otherwise not: a member's device that
+// is no admin can't bring back what an admin dropped.
+func TestEvsExportFormat2CountsACancelOnlyOfOneWhoMayDrop(t *testing.T) {
+	for _, isAdmin := range []bool{true, false} {
+		writer, server, _ := newEvsTestDropPusher(t)
+		evsTestDropHistory(t, writer, server, "a.md", 2000, 3)
+		preview, err := writer.repo.DropHistoryPreview(t.Context(), &EvsDropPreviewArgs{Paths: []string{"a.md"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dropped, err := writer.repo.DropHistory(t.Context(), &EvsDropHistoryArgs{PreviewId: preview.PreviewId, ConfirmPath: "a.md"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pushed := dropped.Pushes[0]
+		server.stateLock.Lock()
+		server.drops = []*protocol.EvsDropStatus{{
+			DropId: pushed.DropId.Bytes(), RefId: writer.world.refId.Bytes(), PushId: pushed.PushId.Bytes(), Version: pushed.Version,
+			NotBeforeMs: pushed.NotBefore.UnixMilli(), State: protocol.EvsDropState_EVS_DROP_PENDING,
+		}}
+		server.stateLock.Unlock()
+		config := writer.world.config
+		config.setPin(2)
+		if _, err := writer.repo.CancelDrop(t.Context(), &EvsCancelDropArgs{DropId: pushed.DropId}); err != nil {
+			t.Fatal(err)
+		}
+		server.stateLock.Lock()
+		server.drops = nil
+		server.stateLock.Unlock()
+		if !isAdmin {
+			config.stateLock.Lock()
+			repo := proto.Clone(config.repo).(*protocol.AclRepo)
+			repo.Admins = nil
+			config.states = map[uint64]GkmAuthView{2: &evsTestConfig{
+				identityKeys: config.identityKeys, writers: slices.Clone(config.writers), readers: slices.Clone(config.readers), repo: repo, pinVersion: 2,
+			}}
+			config.stateLock.Unlock()
+			config.setPin(3)
+		}
+
+		reader := writer.world.reader(t, evsTestId("exporter"))
+		reader.client.args.Gkm = writer.gkm
+		reader.client.args.Transport = &evsTestTransport{handler: writer.server}
+		reader.client.http.transport = wrapSidecarApiTransport(reader.client.args.Transport)
+		reader.client.EnableFormat2Reader()
+		reader.clock.advance(pushed.NotBefore.Sub(reader.clock.Now()) + time.Hour)
+		dir := filepath.Join(t.TempDir(), "cancelled.git")
+		if _, err := reader.client.Repo(writer.world.repoId).Export(t.Context(), &EvsExportArgs{Dir: dir}); err != nil {
+			t.Fatal(err)
+		}
+		stub := "ur-dropped " + hex.EncodeToString(pushed.DropId.Bytes()) + " "
+		oldest := strings.TrimSpace(evsTestGit(t, dir, "rev-list", "--max-parents=0", "main"))
+		if content := evsTestGit(t, dir, "show", oldest+":a.md"); strings.HasPrefix(content, stub) == isAdmin {
+			t.Errorf("admin %t: the first version exported %.60q", isAdmin, content)
+		}
 	}
 }

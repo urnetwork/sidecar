@@ -255,6 +255,8 @@ type GkmApiArgs struct {
 	// The store handle's endpoint is peer-authenticated (sidecar_store_handle.go): no token is minted or sent, a 401
 	// re-mints nothing, and the token functions may be nil. False on Pro and Team.
 	PeerAuthenticated bool
+	// The repos of the store in use that are with the hosted store by now.
+	repoRoute storageRepoRoute
 	// nil takes the defaults.
 	Settings *GkmSettings
 	// nil is real time.
@@ -317,7 +319,7 @@ func NewGkmApi(args *GkmApiArgs) (*GkmApi, error) {
 		storeMoveCount:     NewMonitorValue(0),
 	}
 	if args.PeerAuthenticated {
-		api.endpoint.Store(&gkmApiEndpoint{baseUrl: args.GkmUrl, transport: args.Transport, peerAuthenticated: true})
+		api.endpoint.Store(&gkmApiEndpoint{baseUrl: args.GkmUrl, transport: args.Transport, peerAuthenticated: true, repoRoute: args.repoRoute})
 	}
 	return api, nil
 }
@@ -341,6 +343,8 @@ type gkmApiEndpoint struct {
 	forgetServiceToken GkmForgetServiceTokenFunction
 	// no token is minted or sent and a 401 re-mints nothing (sidecar_store_handle.go)
 	peerAuthenticated bool
+	// The repos of this store that are with the hosted store by now, nil for a store that none leaves.
+	repoRoute storageRepoRoute
 }
 
 // The endpoint an attempt takes now.
@@ -363,12 +367,19 @@ func (self *GkmApi) SetStoreEndpoint(endpoint StorageEndpoint) error {
 	if err := checkServiceUrl("GkmUrl", endpoint.Url, "http", "https"); err != nil {
 		return err
 	}
-	self.endpoint.Store(&gkmApiEndpoint{
-		baseUrl: endpoint.Url, transport: endpoint.Transport, serviceToken: serviceToken,
-		forgetServiceToken: GkmForgetServiceTokenFunction(endpoint.ForgetToken), peerAuthenticated: endpoint.PeerAuthenticated,
-	})
+	self.endpoint.Store(gkmApiEndpointOf(endpoint))
 	self.storeMoveCount.Update(func(count int) int { return count + 1 })
 	return nil
+}
+
+// A store's endpoint as the key service's client calls it.
+func gkmApiEndpointOf(endpoint StorageEndpoint) *gkmApiEndpoint {
+	return &gkmApiEndpoint{
+		baseUrl: endpoint.Url, transport: endpoint.Transport,
+		serviceToken:       gkmGrantedTokenOf(endpoint.GrantedToken, GkmServiceTokenFunction(endpoint.Token)),
+		forgetServiceToken: GkmForgetServiceTokenFunction(endpoint.ForgetToken), peerAuthenticated: endpoint.PeerAuthenticated,
+		repoRoute: endpoint.repoRoute,
+	}
 }
 
 // How many stores the client was pointed at since it was built (SetStoreEndpoint), and a channel closed at the next:
@@ -438,7 +449,7 @@ func (self *GkmApi) accessScopes() (held bool, changed <-chan struct{}) {
 // What one call presents: its token's scopes, and those of the one retry a refusal of them takes.
 type gkmCallScopes struct {
 	scopes []string
-	// The repo the call is on, nil for a call on none.
+	// The repo the call is about, nil for a call on no repo or on what a network has once.
 	repoId *Id
 	// The call's repo scope alone at the role the call needs, where scopes is a batch holding a scope on that repo
 	// whose role covers the call's: what a 403 to the batch goes again under where the batch carries a stronger role
@@ -699,10 +710,74 @@ func (self *GkmApi) do(ctx context.Context, call *gkmCall) (int, []byte, error) 
 	}
 }
 
-// One attempt, presenting a token of scopes. Answers the scopes the exchange granted the token beside gkm's answer,
-// nil where no token could be had, which comes back carrying errGkmNoServiceToken.
+// A call that goes to the hosted store while the network's storage moves there, though the store at home is in use: for
+// what a network has once and both stores hold meanwhile.
+type gkmHostedKey struct{}
+
+// Whether the hosted store holds a part of the network's repos beside the store in use, so that this device's own public
+// objects have to be at both (gkm_upkeep.go).
+func (self *GkmApi) hostedBeside() bool {
+	route := self.currentEndpoint().repoRoute
+	if route == nil || !route.follows() {
+		return false
+	}
+	route.wake()
+	return route.any()
+}
+
+// One attempt at the store that the call's repo is in, presenting a token of scopes. A call on no repo goes to the store
+// in use, and a read of one to the hosted store too where that one is silent. See doAt.
 func (self *GkmApi) doOnce(ctx context.Context, call *gkmCall, scopes []string) (int, []byte, []string, error) {
 	endpoint := self.currentEndpoint()
+	route := endpoint.repoRoute
+	if route == nil || !route.follows() {
+		return self.doAt(ctx, call, scopes, endpoint)
+	}
+	type answer struct {
+		status int
+		body   []byte
+		// kept beside an error too
+		granted []string
+	}
+	send := func(hosted bool) (answer, error) {
+		at := endpoint
+		if hosted {
+			beside, err := route.hostedGkm()
+			if err != nil {
+				return answer{}, err
+			}
+			at = gkmApiEndpointOf(beside)
+		}
+		status, body, granted, err := self.doAt(ctx, call, scopes, at)
+		if hosted && errors.Is(err, ErrGkmTokenRefused) {
+			if at.forgetServiceToken != nil {
+				at.forgetServiceToken(at.baseUrl, scopes)
+			}
+			status, body, granted, err = self.doAt(ctx, call, scopes, at)
+		}
+		return answer{status: status, body: body, granted: granted}, err
+	}
+	var got answer
+	var err error
+	switch {
+	case ctx.Value(gkmHostedKey{}) != nil:
+		got, err = send(true)
+	case call.scopes.repoId != nil:
+		got, err = sendByRepo(ctx, route, *call.scopes.repoId, send)
+	default:
+		got, err = send(false)
+		if call.retry && storeSilent(err) && ctx.Err() == nil {
+			if route.ask(ctx); route.any() {
+				got, err = send(true)
+			}
+		}
+	}
+	return got.status, got.body, got.granted, err
+}
+
+// One attempt at endpoint, presenting a token of scopes. Answers the scopes the exchange granted the token beside gkm's
+// answer, nil where no token could be had, which comes back carrying errGkmNoServiceToken.
+func (self *GkmApi) doAt(ctx context.Context, call *gkmCall, scopes []string, endpoint *gkmApiEndpoint) (int, []byte, []string, error) {
 	token, grantedScopes := "", scopes
 	if !endpoint.peerAuthenticated {
 		var err error
@@ -981,7 +1056,10 @@ func (self *GkmApi) UploadDelegationKey(ctx context.Context, delegationId []byte
 		return err
 	}
 	call := &gkmCall{route: "PUT /gkm/delegation-keys/{delegation_id}", method: http.MethodPut, path: path, scopes: scopes, body: bytes.Clone(readerKey)}
-	_, _, err = self.do(ctx, call)
+	if _, _, err = self.do(ctx, call); err != nil || !self.hostedBeside() {
+		return err
+	}
+	_, _, err = self.do(context.WithValue(ctx, gkmHostedKey{}, true), call)
 	return err
 }
 
@@ -997,6 +1075,8 @@ func (self *GkmApi) DelegationKey(ctx context.Context, configRepoId Id, delegati
 	if err != nil {
 		return nil, err
 	}
+	// the network has them once, whatever store its config repo is in
+	scopes.repoId = nil
 	call := &gkmCall{route: "GET /gkm/delegation-keys/{delegation_id}", method: http.MethodGet, path: path, scopes: scopes, retry: true}
 	_, body, err := self.do(ctx, call)
 	if IsGkmStatus(err, http.StatusNotFound) {
@@ -1027,6 +1107,8 @@ func (self *GkmApi) DelegationKeys(ctx context.Context, configRepoId Id, delegat
 	if err != nil {
 		return nil, err
 	}
+	// as DelegationKey's
+	scopes.repoId = nil
 	readerKeys := make([][]byte, 0, len(delegationIds))
 	batchCount := max(1, self.settings.DelegationKeysBatchCount)
 	for start := 0; start < len(delegationIds); start += batchCount {
@@ -1098,6 +1180,24 @@ func (self *GkmApi) Forms(ctx context.Context, repoId Id) (*protocol.GkmFormsRep
 	}
 	reply := &protocol.GkmFormsReply{}
 	call := &gkmCall{route: "GET /gkm/repos/{repo_id}/forms", method: http.MethodGet, path: "/gkm/repos/" + gkmUrlId(repoId) + "/forms", scopes: scopes, retry: true}
+	if err := self.callMessage(ctx, call, reply); err != nil {
+		return nil, err
+	}
+	return reply, nil
+}
+
+// GET /gkm/repos/<id>/holder: whether a device other than this one and without has the repo's keys. gkm answers an
+// Owner's own device alone.
+func (self *GkmApi) Holder(ctx context.Context, repoId Id, without Id) (*protocol.GkmHolderReply, error) {
+	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
+	if err != nil {
+		return nil, err
+	}
+	reply := &protocol.GkmHolderReply{}
+	call := &gkmCall{
+		route: "GET /gkm/repos/{repo_id}/holder", method: http.MethodGet,
+		path: "/gkm/repos/" + gkmUrlId(repoId) + "/holder?without=" + gkmUrlId(without), scopes: scopes, retry: true,
+	}
 	if err := self.callMessage(ctx, call, reply); err != nil {
 		return nil, err
 	}
@@ -1502,6 +1602,20 @@ func (self *GkmApi) Ack(ctx context.Context, repoId Id, groupId Id, epoch uint64
 // what names a Welcome: one last-resort KeyPackage serves Adds in several groups, and every one of them is joined
 // (DESIGN-DETAILS 6.2.2's pointer row).
 func (self *GkmApi) Welcomes(ctx context.Context) ([]*protocol.GkmWelcomeEntry, error) {
+	welcomes, err := self.welcomes(ctx)
+	if !self.hostedBeside() {
+		return welcomes, err
+	}
+	// a repo's Welcomes are where the repo is
+	hosted, hostedErr := self.welcomes(context.WithValue(ctx, gkmHostedKey{}, true))
+	if err != nil && hostedErr != nil {
+		return nil, err
+	}
+	return append(welcomes, hosted...), nil
+}
+
+// The Welcomes of one store.
+func (self *GkmApi) welcomes(ctx context.Context) ([]*protocol.GkmWelcomeEntry, error) {
 	batches, unconfirmed := self.accessBatches()
 	if len(batches) == 0 {
 		return nil, ErrGkmNoScope
@@ -1573,6 +1687,14 @@ func (self *GkmApi) RecoveryWraps(ctx context.Context, memberId Id, recoveryScop
 	call := &gkmCall{route: "GET /gkm/recovery/{member_id}/wraps", method: http.MethodGet, path: "/gkm/recovery/" + gkmUrlId(memberId) + "/wraps", scopes: scopes, retry: true}
 	if err := self.callMessage(ctx, call, reply); err != nil {
 		return nil, err
+	}
+	if self.hostedBeside() {
+		// a group's wraps are where its repo is
+		hosted := &protocol.GkmRecoveryWrapsReply{}
+		if err := self.callMessage(context.WithValue(ctx, gkmHostedKey{}, true), call, hosted); err != nil {
+			return nil, err
+		}
+		reply.Wraps = append(reply.Wraps, hosted.GetWraps()...)
 	}
 	return reply, nil
 }

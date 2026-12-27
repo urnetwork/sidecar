@@ -167,7 +167,7 @@ func newConfigHeadWorld(t *testing.T) *configHeadWorld {
 		Publisher:    &FakeApiConfigPublisher{Api: world.api, NetworkId: world.networkId},
 		Projection:   &FakeApiConfigReader{Api: world.api, NetworkId: world.networkId},
 		Files: map[string][]byte{
-			sidecar.ConfigHeadPolicyPath: []byte(`{"acls": []}`),
+			sidecar.ConfigHeadPolicyPath: []byte(`{"grants": []}`),
 			configHeadSharePath(0xa1):    bytes.Repeat([]byte("share a1; "), 300),
 		},
 		Clock: world.clock,
@@ -296,14 +296,14 @@ func TestEvsConfigHeadReaderReadsEachHeadAtItsVersion(t *testing.T) {
 	v := world.device("v", nil)
 	// head 2 changes the policy, removes the share, which empties its directory, and adds two files
 	world.saveWith(world.writer, map[string][]byte{
-		sidecar.ConfigHeadPolicyPath: []byte(`{"acls": [{"action": "accept"}]}`),
+		sidecar.ConfigHeadPolicyPath: []byte(`{"grants": [{"src": ["autogroup:member"], "dst": ["*"], "allow": ["dial"]}]}`),
 		configHeadSharePath(0xa1):    nil,
 		sidecar.ConfigHeadNamesPath:  []byte("names at 2"),
 		configHeadSharePath(0xb2):    []byte("share b2"),
 	})
 	// head 3 is another writer's, and puts the removed share back
 	world.saveWith(v, map[string][]byte{
-		sidecar.ConfigHeadPolicyPath: []byte(`{"acls": []}`),
+		sidecar.ConfigHeadPolicyPath: []byte(`{"grants": []}`),
 		configHeadSharePath(0xa1):    []byte("share a1 again"),
 		sidecar.ConfigHeadNamesPath:  nil,
 	})

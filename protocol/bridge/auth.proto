@@ -60,7 +60,20 @@ message ProjectionHeader {           // §6 Signed, purpose authority, by a conf
                                      //   t this entry's time_ms, which the writer computes from S(version-1) and
                                      //   S(version); each a 16-byte repo_id of the rows, in ascending byte order,
                                      //   none twice; empty for none
+  uint32 auth_features = 12;         // the rows' ProjectionSettings.auth_features from the base that turns
+                                     //   team_roles on, else 0; a base whose rows differ is refused. A replay of the
+                                     //   records, which has no base's rows, reads here which features were on
+  ConfigShareRenewal share_renewal = 13; // set by a base that changes nothing but one share's signer file, which its
+                                     //   holder's device renewed with nobody at it; every reader refuses one whose
+                                     //   fold or rows moved, and a reader that opens the head one whose head differs
+                                     //   in any other file
 }
+
+message ConfigShareRenewal {
+  bytes share_id = 1;                // 16 bytes: bridge/share/<share_id hex> alone differs from the previous base's head
+  bytes replaced_file_sha256 = 2;    // SHA-256 of the file that head held there, 32 bytes: it held one
+}
+
 
 message ProjectionRows {             // projrows/<network_id>/<rows_sha256>/_: a rows-only verifier's whole state
                                      // at folded_through (DESIGN-DETAILS 5.2.2); for the cascade a *_signer names
@@ -84,6 +97,54 @@ message ProjectionRows {             // projrows/<network_id>/<rows_sha256>/_: a
   repeated TagClaimRow tag_claims = 11;   // each tag:enclave-<id> an admission claimed (DESIGN-COMPUTE §11.4, D-ENC-11),
                                           //   by tag id, which no network holds before the enclaves feature
                                           //   (question enc-m14-01-enclave-tag-atoms)
+  repeated RoleRightsRow role_rights = 12; // each own role's management rights, by role id, the emptied ones too; none
+                                          //   before the team_roles feature
+  repeated HostedMergeRow hosted_merges = 13;   // each store given over to the hosted store (IndexerSet.merge), by its
+                                          //   Genesis, kept for the network's life; none before the first
+  repeated RoleFollowRow role_follows = 14;     // each role that RoleLeaves take people out of, by built-in role and role
+                                          //   id, the ended ones too; none before the team_roles feature
+}
+
+// A device's own store given over to the hosted store (config.proto's HostedMerge), kept for the network's life: a
+// device that finds such a store on a disk never uses it again.
+message HostedMergeRow {
+  bytes source_genesis_sha256 = 1;       // SHA-256 of that store's Signed Genesis
+  bytes sidecar_id = 2;                  // the device, which signed it
+  bytes migration_id = 3;                // 16 B
+  uint64 at = 4;                         // its entry
+  repeated HostedMergeWriterRow writers = 5;   // verbatim
+  uint64 ended_at = 6;                   // the entry that retired the device's designation; 0 while it stands
+  bytes ended_by = 7;                    // who signed that: the device itself once everything arrived, or an Owner's
+                                         //   device that went on without it; empty while it stands
+  repeated HostedMergeRepoRow repos = 8;   // verbatim: what a device believes of that store once it was removed, or once
+                                         //   the log no longer keeps the pins of the move
+}
+
+message HostedMergeRepoRow { bytes repo_id = 1; bytes refs_sha256 = 2; bytes group_form_sha256 = 3; }
+
+message HostedMergeWriterRow { bytes sidecar_id = 1; bytes identity_key_sha256 = 2; }
+
+// What one of the network's own roles lets its people manage, as the newest RoleRights that took effect set it. The
+// row stays when the rights are taken or its last person is removed, with neither rights nor people, so a statement
+// written against an older row is refused at its replaces_at.
+message RoleRightsRow {
+  bytes role_id = 1;                     // 16 B
+  uint32 rights = 2;                     // MemberRights' bits; 0 with nobody named
+  repeated bytes member_ids = 3;         // ascending, none twice
+  uint64 at = 4;                         // the entry that set it, or the compromise that emptied it
+  repeated bytes signers = 5;            // the counted signers' sidecar_ids; none where a compromise emptied it
+  uint64 left_at = 6;                    // the newest RoleLeave that took somebody out since; a RoleRights names the later
+                                         //   of the two
+}
+
+// Whether a RoleLeave may take people out of a role, as the newest RoleFollow that took effect set it. The row stays
+// once it ended, so that a statement written against an older one is refused.
+message RoleFollowRow {
+  bytes role_id = 1;                     // an own role's 16 B; empty for a built-in one
+  MemberRole built_in = 2;               // admin, billing_admin or auditor; unspecified for an own role
+  bytes group_sha256 = 3;                // SHA-256 of the group as the policy's roles block writes it; empty for none
+  uint64 at = 4;                         // the entry that set it, or the compromise that ended it
+  repeated bytes signers = 5;            // the counted signers' sidecar_ids; none where a compromise ended it
 }
 
 // The claim of one enclave's tag, tag:enclave-<id>, by the first admission under it (DESIGN-COMPUTE §11.4, D-ENC-11;
@@ -116,6 +177,8 @@ message ProposalRow {
   uint64 window_entry = 7;               // p: the entry of the newest recovery-key signature; 0 with none
   int64  window_time_ms = 8;             // T_p: that entry's time_ms
   uint32 kind = 9;                       // ProposalKind, fixed at the proposal's entry
+  bool   alone = 10;                     // an Owner's own recovery that goes in by their code alone: set by the entry
+                                         //   that begins its window or never, and once taken away it stays away
 }
 
 message ProposalSigner {
@@ -144,6 +207,7 @@ message ProjectionSettings {
   uint32 auth_features = 3;              // ServiceSettings.auth_features, the authorization features the head turns
                                          // on (DESIGN-COMPUTE §16.6; owner decision 775), which every reader holds
                                          // at its base: a bit its release lacks holds it there
+  uint32 go_apps = 4;                    // GoAppsMode's value: 0 unset (on), 1 on, 2 off (CO-201)
 }
 
 message RingRow {
@@ -182,6 +246,9 @@ message IndexerRow {
   // other row
   bytes  enclave_id = 8;
   int64  time_ms = 9;
+  bool   mail = 10;                      // the services came as IndexerSet.sealed_mail_services: the named enclave
+                                         // receives the network's mail (decision 1543); only beside enclave_id, and only
+                                         // under the enclave_mail feature
 }
 
 // Kept for the membership's life.
@@ -198,6 +265,11 @@ message RecoveryBindingRow {
   bytes  signer = 2;
   uint64 at = 3;
   RecoveryRebindReason reason = 4;      // unspecified: a RecoveryBind, which carries none
+  uint64 kept_at = 5;                   // the newest compromise cascade that would void an Owner's binding and that no
+                                        //   Owner signed, which left it in effect; 0 for none
+  int64  time_ms = 6;                   // the time of at's entry; 0 from before team_roles was on
+  uint64 contested_at = 7;              // the first such cascade that came while an Owner's binding was fresh: a
+                                        //   recovery by it takes its signatures from there, not alone; 0 for none
 }
 
 // The fields §7.9 lists, then the hash of the admission's identity key, member or keyed tag ids and ephemeral flag,
@@ -264,6 +336,7 @@ message DelegationRow {
   bytes  reader_key_sha256 = 16;         // SHA-256(the Delegation's reader_xwing_public_key): the key is
                                          //   gkm's object (§10.5), since 1,216 B a device would pass §8.8's
                                          //   4 MiB of rows at about 2,600 app devices
+  bytes  go_app = 17;                    // Delegation.go_app: a Go app's (DESIGN-COMPUTE.md §58.6; CO-200)
 }
 
 // config.proto's Delegation.forward (field 7): set, the Delegation is its signer's forwarding Delegation
@@ -321,6 +394,8 @@ enum SidecarCapability {
                                      // for reach alone, never storage, keys or the config (Local stores' pair row;
                                      // owner decision 816's answer 19); reserved at M2 with these records, filed
                                      // from M5
+  SIDECAR_CAPABILITY_BROWSER = 64;   // bit 6: a member's device that runs in a browser (owner decision 1436). It only
+                                     // takes away: no rule allows anything for it
 }
 
 enum KeyAlg {
@@ -331,6 +406,7 @@ enum KeyAlg {
   KEY_ALG_SSH_RSA = 4;               // ssh-rsa of 3,072 bits or more (owner decision 821): sshsig evidence alone
   KEY_ALG_SSH_MLDSA44_ED25519 = 5;   // OpenSSH's ML-DSA-44 with Ed25519 composite (owner decision 821): sshsig
                                      // evidence alone
+  KEY_ALG_WEBAUTHN_RS256 = 6;        // webauthn-rs256: the RSA modulus alone, 2,048 to 4,096 bits
 }
 
 enum KeyPurpose {
@@ -358,11 +434,44 @@ message Genesis {
   bytes owner_sidecar_id = 4;
   bytes owner_identity_public_key = 5;
   int64 time_ms = 6;
+  uint32 owner_capabilities = 7;       // the first device's SidecarCapability bits: 0, or browser alone
 }
 
 message MemberRevoke {
   StatementHeader header = 1;
   bytes member_id = 2;
+}
+
+// authority: one own role's management rights and everybody who holds them, whole. It replaces the role's row at
+// replaces_at, 0 for none; rights 0 with nobody named takes them all. A type of its own and no field of AdminSet: a
+// reader skips a field it does not know, and refuses a type it does not know.
+message RoleRights {
+  StatementHeader header = 1;
+  bytes role_id = 2;                     // 16 B
+  uint32 rights = 3;                     // MemberRights' bits, read written out beside any other
+  repeated bytes member_ids = 4;         // ascending, none twice
+  uint64 replaces_at = 5;                // the row's at when this was written, or its left_at where that is later
+}
+
+// authority: from here one signature alone may take people out of this role, as they leave the group at the company's
+// sign-in provider that it follows, or no longer may. It gives nobody anything.
+message RoleFollow {
+  StatementHeader header = 1;
+  bytes role_id = 2;                     // an own role's 16 B; empty for a built-in one
+  MemberRole built_in = 3;               // admin, billing_admin or auditor; unspecified for an own role
+  bytes group_sha256 = 4;                // SHA-256 of the group as the policy's roles block writes it, so that nobody who
+                                         //   edits the policy points the role at another; empty for none from here on
+  uint64 replaces_at = 5;                // the row's at when this was written, 0 for none
+}
+
+// One person out of one role that a RoleFollow names: by an Owner's or Admin's device other than theirs, or by the
+// scim_signer. A denial alone. It never makes an Owner less, and never lowers the signatures that the network asks.
+message RoleLeave {
+  StatementHeader header = 1;
+  bytes member_id = 2;
+  bytes role_id = 3;
+  MemberRole built_in = 4;
+  uint64 follow_at = 5;                  // the at of the RoleFollowRow it stands on
 }
 
 enum SidecarRevokeReason {
@@ -413,6 +522,8 @@ message SidecarIdentityBinding {
   bytes client_public_key = 5;         // the ClientKey, Ed25519, 32 B
   bytes identity_public_key = 6;       // the identity key, the double key, 1,984 B (§6.9)
   int64 issued_at_ms = 7;
+  bool browser = 8;                    // the device says that it runs in a browser: whoever admits it sets capability
+                                       // bit 6 for it (owner decision 1436)
 }
 
 // What Hello.binding and POST /sidecar/bind carry, and what §5.15's signatures column stores verbatim, since the

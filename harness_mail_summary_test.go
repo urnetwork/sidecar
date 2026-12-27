@@ -21,7 +21,7 @@ import (
 // A Harness whose Sidecar's mail tools are mail's, with the two mail tools registered.
 func newTestHarnessMailSummaryWorld(t *testing.T, mail *testHarnessMail) *harnessTestWorld {
 	t.Helper()
-	host := &Sidecar{log: NewNoopLogger(), settings: DefaultSidecarSettings()}
+	host := &Sidecar{log: NewNoopLogger(), settings: testDefaultSettings()}
 	// the local profile reads mail only on a host whose verified admission is a member device's (MAILCAL-M14-01)
 	net := newTestConfigNet(t)
 	installTestMailCalendarAuthority(host, net, net.owner)

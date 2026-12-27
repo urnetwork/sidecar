@@ -25,7 +25,9 @@ type attachedNotice struct {
 	Revision     uint32 `json:"revision"`
 	Text         string `json:"text"`
 	Acknowledged bool   `json:"acknowledged"`
-	shown        ComputeDisclosureShown
+	// It asks nothing itself: the send waits for the tiers' page, and Acknowledged says whether that is accepted.
+	OnPage bool `json:"on_page,omitempty"`
+	shown  ComputeDisclosureShown
 }
 
 // One selectable model and effort. The SDK id also binds the current principal
@@ -47,6 +49,7 @@ type AttachedModelChoice struct {
 	Closed     bool            `json:"closed"`
 	UpdatedMs  int64           `json:"updated_ms"`
 	Disclosure *attachedNotice `json:"disclosure,omitempty"`
+	DeviceId   string          `json:"device_id"`
 	offer      *attachedOffer
 	model      *attachedModel
 }
@@ -62,13 +65,13 @@ func attachedChoicesWithDefault(vault *attachedVault, networkId Id, generation i
 	noticeIds := map[string]*attachedNotice{}
 	if notices != nil && notices.Unavailable == "" {
 		for _, view := range notices.Disclosures {
-			if view == nil || !aclAttachedProvider(view.Id) || view.Label != ComputeLabelNone || !view.Asks || view.Version == 0 || view.Summary == "" {
+			if view == nil || !aclAttachedProvider(view.Id) || view.Label != ComputeLabelNone || !view.Asks && !view.OnPage || view.Version == 0 || view.Summary == "" {
 				continue
 			}
 			noticeIds[view.Id] = &attachedNotice{
 				Id: view.Id, Version: view.Version, Locale: view.Locale, Revision: view.Revision, Text: view.TerminalText(),
-				Acknowledged: view.Covered && view.Scope == ComputeDisclosureScopePerson,
-				shown:        ComputeDisclosureShown{Id: view.Id, Locale: view.Locale, Version: view.Version, Revision: view.Revision},
+				Acknowledged: view.Covered && view.Scope == ComputeDisclosureScopePerson, OnPage: view.OnPage,
+				shown: ComputeDisclosureShown{Id: view.Id, Locale: view.Locale, Version: view.Version, Revision: view.Revision},
 			}
 		}
 	}
@@ -86,7 +89,7 @@ func attachedChoicesWithDefault(vault *attachedVault, networkId Id, generation i
 					Model: model.Name, Name: "harness/" + session.Harness + "/" + model.Id, Binary: session.Harness, Harness: attachedDisplayName(session.Harness),
 					Device: offer.device, Session: session.Session, Project: session.Label, Permission: permission, Path: session.Path,
 					Effort: effort, WhenBusy: string(busy), Busy: !session.Idle || session.Queued > 0, Closed: offer.stale, UpdatedMs: offer.updated.UnixMilli(),
-					Disclosure: notice, offer: offer, model: model,
+					Disclosure: notice, DeviceId: agentCardIdText(offer.hostId), offer: offer, model: model,
 				}
 				var shown ComputeDisclosureShown
 				if notice != nil {

@@ -1,15 +1,10 @@
 //go:build !ios_extension && !sidecar_http
 
-// The release key's own signature (DESIGN §4.10, §2.6; REPO-M3-01): when both holders promote a release they sign its
-// SHA256SUMS offline with `ssh-keygen -Y sign -n ur-release`, one SSHSIG by the release key itself, a bare key and
-// never a certificate, which install.sh and ur-promote.zsh check with `ssh-keygen -Y verify`. This is that check in
-// Go, for the api's model mirror, which serves a released manifest's files only once the signed sums list the
-// manifest (DESIGN-COMPUTE §6.5, §14.5; CO-49; CSRV-M11-02).
-//
-// The keys it checks against are the ones this build pins, attest_policy_root.go's line, the compute policy's one
-// root: one pin for the key ceremony to write. A source build pins none until then, so every check refuses with
-// ErrComputeReleaseKeyAbsent, which is the fail-closed answer, not a fault. The framing is attest_sshsig.go's, and the
-// signature formats each key type may sign with are the policy verifier's (attest_policy_verify.go).
+// An operator's Ed25519, ECDSA or RSA signature over a statement of their own, as `ssh-keygen -Y sign -n ur-release`
+// makes it: one SSHSIG by the operator's key itself, a bare key and never a certificate. An operator's clearing of a
+// compute stop is signed so (computeservice/chain_stop.go), beside an ML-DSA-87 signature
+// (VerifyComputeOperatorSignature, cloud_release.go). No release and no compute policy is: the app releases' keys sign
+// those (owner decisions 1149 and 1199). The framing is attest_sshsig.go's.
 //
 // Everything here is a function of its arguments, so safe for concurrent use.
 
@@ -24,36 +19,38 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+// The namespace an operator signs under.
+const computeReleaseNamespace = "ur-release"
+
+// The signature formats each key type may sign with: no SHA-1 RSA, no DSA.
+var computeReleaseSignatureFormats = map[string][]string{
+	ssh.KeyAlgoED25519:    {ssh.KeyAlgoED25519},
+	ssh.KeyAlgoSKED25519:  {ssh.KeyAlgoSKED25519},
+	ssh.KeyAlgoECDSA256:   {ssh.KeyAlgoECDSA256},
+	ssh.KeyAlgoECDSA384:   {ssh.KeyAlgoECDSA384},
+	ssh.KeyAlgoECDSA521:   {ssh.KeyAlgoECDSA521},
+	ssh.KeyAlgoSKECDSA256: {ssh.KeyAlgoSKECDSA256},
+	ssh.KeyAlgoRSA:        {ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSASHA512},
+}
+
 var (
-	// A release signature refused; each reason below is wrapped beside it.
-	ErrComputeReleaseSignatureRefused = errors.New("release signature refused")
-	// No release key is pinned, so no release signature can be checked: a source build's state until the key
-	// ceremony writes RELEASE-KEY.pub's line into attest_policy_root.go.
-	ErrComputeReleaseKeyAbsent = errors.New("no release key exists to check it")
+	// A signature refused; each reason below is wrapped beside it.
+	ErrComputeReleaseSignatureRefused = errors.New("operator signature refused")
+	// No key was given to check it with.
+	ErrComputeReleaseKeyAbsent = errors.New("no operator key exists to check it")
 )
 
-// The reasons a release signature is refused, each wrapped beside ErrComputeReleaseSignatureRefused.
+// The reasons a signature is refused, each wrapped beside ErrComputeReleaseSignatureRefused.
 var (
-	// The SSHSIG was made under another namespace: a compute policy's, say, which never passes for the sums.
+	// The SSHSIG was made under another namespace: install.sh's, say.
 	errComputeReleaseNamespace = errors.New("signed under another namespace than ur-release")
-	// The SSHSIG's key is a certificate: the release key signs the sums itself, and a key it certified, such as the
-	// compute-policy key, never passes for it.
-	errComputeReleaseCertified = errors.New("signed by a certified key, not by the release key itself")
+	// The SSHSIG's key is a certificate: the operator's key signs itself, and no key it certified passes for it.
+	errComputeReleaseCertified = errors.New("signed by a certified key, not by the operator's key itself")
 	// The SSHSIG's key is not one the caller pins.
-	errComputeReleaseKey = errors.New("signed by a key that is not a pinned release key")
+	errComputeReleaseKey = errors.New("signed by a key that is not the operator's")
 	// The signature does not verify over the message, or its algorithm is one its key type may not sign with.
 	errComputeReleaseSignature = errors.New("the signature does not verify")
 )
-
-// The release keys this build pins, parsed from attest_policy_root.go's line: none in a source build, whose line is
-// empty until the key ceremony, and none where the line does not parse, so a check against them refuses.
-func ComputeReleaseKeys() []ssh.PublicKey {
-	roots, err := parseComputePolicyRoots([]byte(computePolicyReleaseKeys))
-	if err != nil {
-		return []ssh.PublicKey{}
-	}
-	return roots
-}
 
 // Nil when signature, an armored SSHSIG, signs message's exact bytes under ur-release by one of releaseKeys itself, a
 // bare key with a signature format its type may sign with; otherwise an error wrapping
@@ -84,7 +81,7 @@ func VerifyComputeReleaseSignature(message []byte, signature []byte, releaseKeys
 	if !pinned {
 		return refuse(errComputeReleaseKey)
 	}
-	if !slices.Contains(computePolicySignatureFormats[sshsig.publicKey.Type()], sshsig.signature.Format) {
+	if !slices.Contains(computeReleaseSignatureFormats[sshsig.publicKey.Type()], sshsig.signature.Format) {
 		return refuse(errComputeReleaseSignature)
 	}
 	signed, err := computeSshsigSignedData(sshsig.namespace, sshsig.hashAlgorithm, message)

@@ -8,6 +8,9 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
+	"net/url"
 	"runtime"
 	"strings"
 	"sync"
@@ -202,10 +205,21 @@ func newTestEnrolledInstance(t *testing.T) (*SidecarInstance, *testEnrollment) {
 func newTestEnrolledInstanceOn(t *testing.T, backend SidecarStoreBackend) (*SidecarInstance, *testEnrollment) {
 	t.Helper()
 	instance := newInstanceOn(t, backend, newFakeKeyStore())
+	return instance, enrollTestInstance(t, instance)
+}
+
+// Opens instance, which has a key store holding W from then on, and gives it an enrollment of generation 1.
+func enrollTestInstance(t *testing.T, instance *SidecarInstance) *testEnrollment {
+	t.Helper()
+	return enrollTestInstanceIn(t, instance, NewId())
+}
+
+func enrollTestInstanceIn(t *testing.T, instance *SidecarInstance, networkId Id) *testEnrollment {
+	t.Helper()
 	if err := instance.Unlock(testPass); err != nil {
 		t.Fatal(err)
 	}
-	enrollment := &testEnrollment{networkId: NewId(), sidecarId: NewId()}
+	enrollment := &testEnrollment{networkId: networkId, sidecarId: NewId()}
 	if _, err := instance.createKeychain(enrollment.networkId); err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +238,7 @@ func newTestEnrolledInstanceOn(t *testing.T, backend SidecarStoreBackend) (*Side
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return instance, enrollment
+	return enrollment
 }
 
 // Writes the new client's binding and token to the keychain, before enrollment commits sidecar.json.
@@ -265,7 +279,8 @@ func (self *testEnrollment) commitReplacement(t *testing.T, sidecar *Sidecar) {
 	sidecar.wake()
 }
 
-// A client token of networkId's clientId, issued now for 7 days, with its own jti.
+// A client token of networkId's clientId, issued now for 7 days, with its own jti: the owner's of a personal network,
+// whose user_id these tests make the network's own id.
 func testClientTokenOf(networkId Id, clientId Id) string {
 	return testMemberTokenOf(networkId, clientId, nil)
 }
@@ -273,19 +288,54 @@ func testClientTokenOf(networkId Id, clientId Id) string {
 // testClientTokenOf's token, a Team member's when memberId is given.
 func testMemberTokenOf(networkId Id, clientId Id, memberId *Id) string {
 	now := time.Now()
-	member := ""
+	// a Team member's names its member, any other's its own user
+	person := fmt.Sprintf(`"user_id":%q`, networkId)
 	if memberId != nil {
-		member = fmt.Sprintf(`,"member_id":%q`, *memberId)
+		person = fmt.Sprintf(`"member_id":%q`, *memberId)
 	}
-	return testClientJwt(fmt.Sprintf(`{"jti":%q,"iat":%d,"exp":%d,"network_id":%q,"client_id":%q,"device_id":%q%s}`,
-		NewId().String(), now.Unix(), now.Add(7*24*time.Hour).Unix(), networkId, clientId, NewId(), member))
+	return testClientJwt(fmt.Sprintf(`{"jti":%q,"iat":%d,"exp":%d,"network_id":%q,"client_id":%q,"device_id":%q,%s}`,
+		NewId().String(), now.Unix(), now.Add(7*24*time.Hour).Unix(), networkId, clientId, NewId(), person))
 }
 
 // Settings for a test Sidecar on platform.
 func testSidecarSettings(platform SidecarPlatform) *SidecarSettings {
 	settings := cheapKeychainSettings()
 	settings.Connect.Platform = platform
+	settings.Connect.ClientStrategySettings.DialContextSettings = &connect.DialContextSettings{DialContext: testDialNoName}
 	return settings
+}
+
+var errTestDialName = errors.New("a test's Sidecar reaches no named host")
+
+// Dials an address or this host as given, and refuses any other name with no lookup. The machine's resolver joins the
+// lookups of one name under way at the same time, so a test in a synctest bubble and one outside it that both asked for
+// api.example ended the whole process.
+func testDialNoName(ctx context.Context, network string, address string) (net.Conn, error) {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := netip.ParseAddr(host); err != nil && host != "localhost" {
+		return nil, fmt.Errorf("%w: %s", errTestDialName, address)
+	}
+	return (&net.Dialer{}).DialContext(ctx, network, address)
+}
+
+// Neither the api's address nor any other the settings name is ever looked up.
+func TestSidecarTestSettingsLookNoNameUp(t *testing.T) {
+	settings := testSidecarSettings(newTestSidecarPlatform())
+	for _, name := range []string{settings.ApiUrl, settings.PlatformUrl, settings.AuthUrl, settings.EvsUrl, settings.GkmUrl, settings.SocketsUrl, settings.DnsUrl} {
+		parsed, err := url.Parse(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if conn, err := settings.Connect.ClientStrategySettings.DialContext(t.Context(), "tcp", parsed.Host+":443"); !errors.Is(err, errTestDialName) {
+			if conn != nil {
+				conn.Close()
+			}
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }
 
 // A running Sidecar of the enrollment's network, closed at the test's end.
@@ -367,6 +417,45 @@ func TestNewSidecarRunsTheEnrolledGeneration(t *testing.T) {
 	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOnline, 1))
 	platform.connected.Set(false)
 	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1))
+}
+
+// A platform whose clients the network's number of devices holds off until a time, zero for not held off.
+type testDeviceLimitPlatform struct {
+	*testSidecarPlatform
+	retryTime *MonitorValue[time.Time]
+}
+
+func (self *testDeviceLimitPlatform) OpenClient(ctx context.Context, args *SidecarPlatformClientArgs) (*SidecarPlatformClient, error) {
+	platformClient, err := self.testSidecarPlatform.OpenClient(ctx, args)
+	if err == nil {
+		platformClient.DeviceLimitHold = func() (time.Time, bool, <-chan struct{}) {
+			retryTime, changed := self.retryTime.Get()
+			return retryTime, !retryTime.IsZero(), changed
+		}
+		platformClient.EndDeviceLimitHold = func() { self.retryTime.Set(time.Time{}) }
+	}
+	return platformClient, err
+}
+
+// A device that the network's number of devices holds off says so while it is offline, with the time of its next try,
+// and no more once it is connected or the hold has ended. A platform that knows of no hold says nothing.
+func TestStatusSaysThatTheNetworksDeviceLimitHoldsTheDeviceOff(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := &testDeviceLimitPlatform{testSidecarPlatform: newTestSidecarPlatform(), retryTime: NewMonitorValue(time.Time{})}
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
+	platform.awaitOpened(t, 1)
+	if status := awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1)); !status.DeviceLimitRetryAt.IsZero() {
+		t.Errorf("held off until %s with no hold", status.DeviceLimitRetryAt)
+	}
+	retryTime := time.Now().Add(15 * time.Minute)
+	platform.retryTime.Set(retryTime)
+	if status := sidecar.Status(); !status.DeviceLimitRetryAt.Equal(retryTime) {
+		t.Errorf("held off until %s, want %s", status.DeviceLimitRetryAt, retryTime)
+	}
+	platform.connected.Set(true)
+	if status := awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOnline, 1)); !status.DeviceLimitRetryAt.IsZero() {
+		t.Error("a connected device says that it is held off")
+	}
 }
 
 // The host hears of the strategy the Sidecar dials by once, before its first client opens on it.
@@ -651,7 +740,7 @@ func TestLockedStoreEntersLocked(t *testing.T) {
 	if sidecar.sidecarApi.currentByJwt() != "" {
 		t.Error("the token stayed in memory past the lock")
 	}
-	if _, err := sidecar.Sign(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_ADMIT, []byte("x"), nil); !errors.Is(err, ErrSidecarStoreLocked) {
+	if _, err := sidecar.Sign(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_REVOKE, []byte("x"), nil); !errors.Is(err, ErrSidecarStoreLocked) {
 		t.Errorf("sign while locked: %v", err)
 	}
 }
@@ -699,6 +788,34 @@ func TestLostKeychainIsUnenrolledKeystoreLost(t *testing.T) {
 	}
 	if len(platform.openedClients()) != 0 {
 		t.Error("a lost keychain opened a client")
+	}
+}
+
+// A pass that wrote the network's name down before it found the keys lost still takes the network out: the record it began
+// with is the same one. Another device's record isn't.
+func TestLostKeysAreTheSameNetworksWithItsNameWritten(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestSidecarPlatform()
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
+	platform.connected.Set(true)
+	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOnline, 1))
+	observed, ok := sidecar.networkRecordOf(enrollment.networkId)
+	if !ok {
+		t.Fatal("no record")
+	}
+	if err := instance.setNetworkName(enrollment.networkId, enrollment.sidecarId, observed.NetworkName+" harbor"); err != nil {
+		t.Fatal(err)
+	}
+	another := observed
+	another.ClientId = NewId()
+	leave := func(record *SidecarNetworkRecord) bool {
+		return sidecar.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: sidecar.lifecycleGeneration(), lostNetworkRecord: record})
+	}
+	if leave(&another) {
+		t.Error("another device's record took the network offline")
+	}
+	if !leave(&observed) {
+		t.Error("the network's own record, without its name, was taken for another's")
 	}
 }
 

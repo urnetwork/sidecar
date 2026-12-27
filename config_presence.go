@@ -5,13 +5,14 @@
 //	covers    a SidecarRevoke{reason: compromise}, and every other SidecarRevoke of another sidecar; a presence key's
 //	            KeyRegister or KeyRevoke; every Suspend of another sidecar and every RecoveryVeto; a DelegationRevoke
 //	            with since_n (owner decision 192); a SidecarAdmit, AdmissionConfirm or OwnerConfirm of an untagged
-//	            sidecar; an AdminSet, a MemberRevoke, a RecoveryBind and a RecoveryRebind; and an AuthorityProposal
+//	            sidecar; an AdminSet, a MemberRevoke, a RoleRights, a RoleFollow, a RecoveryBind and a RecoveryRebind; and an AuthorityProposal
 //	            carrying one of these, or a cosign of such a proposal, by its own signer's key
 //	required  of a signer with a live presence key (config_keys.go's livePresenceKeysAt at the carrying entry's time)
 //	verify    the countersignature names one of the signer's live keys and passes §16.6's countersign check from that
 //	            key's row (VerifyPresenceCountersignature): its leaf through its act's path to the root, the
 //	            countersigned bytes naming the signer, UV set, signCount not compared; the statement's nonce and the
-//	            replay row refuse a reuse
+//	            replay row refuse a reuse. One by a browser counts only where ur.io's key origin asked for it, beside its
+//	            own words of what is approved (VerifyBrowserPresenceCountersignature; owner decision 1441)
 //
 // A countersignature the row does not require is ignored; a device's own sign-out and a recovery key's statements need
 // none, and a Delegation's key registers none. What cannot be told apart counts as covered. The act itself, its root,
@@ -60,7 +61,7 @@ func configPresenceCheck(state *ConfigState, statement *configStatement) error {
 		if key == nil {
 			return fmt.Errorf("%w: %s needs a countersignature by a live presence key of its signer", ErrConfigPresence, statement.signedType)
 		}
-		if err := VerifyPresenceCountersignature(statement.signed, statement.purpose, key); err != nil {
+		if err := verifyPresenceCountersignatureOf(state.browser(signer.SidecarId), statement.signed, statement.purpose, key); err != nil {
 			return fmt.Errorf("%w: %w", ErrConfigPresence, err)
 		}
 	}
@@ -89,7 +90,7 @@ func configPresenceCovers(state *ConfigState, signedType bridge.SignedType, body
 		return key == nil || key.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_PRESENCE
 	case *bridge.Suspend:
 		return !bytes.Equal(message.GetSubject(), signerId.Bytes())
-	case *protocol.RecoveryVeto, *protocol.AdminSet, *bridge.MemberRevoke, *protocol.RecoveryBind, *protocol.RecoveryRebind:
+	case *protocol.RecoveryVeto, *protocol.AdminSet, *bridge.MemberRevoke, *bridge.RoleRights, *bridge.RoleFollow, *protocol.RecoveryBind, *protocol.RecoveryRebind:
 		return true
 	case *protocol.DelegationRevoke:
 		return message.GetSinceN() != 0

@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur install makes the member's vault through the daemon that runs, on the install's own yes (§11.12): without it a
 // harness's sessions wait in the spool of a network whose devices all run ur (HOME-1).

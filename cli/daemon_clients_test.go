@@ -6,7 +6,7 @@
 // and the composition's head reader reads at the start's own state, from the follower's first read. The world's config
 // repo is in memory and no evs serves it, so a head over evs, and a session served past its first read, are not here.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -511,6 +511,53 @@ func TestDaemonChoosesEachKeyClientFromItsRow(t *testing.T) {
 			t.Fatalf("network %d selected an epoch-based key client", i)
 		}
 
+	}
+}
+
+// A device removed past a hold (decision 1247) loses its standing with the daemon's key client too, which is given the state
+// without it at the position that it holds already. A second time the same state changes nothing.
+func TestDaemonKeyClientHearsOfARemovalPastAHold(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	network := world.networks[0]
+	_, device := network.ConsentedMember("leaver")
+	running := world.host(network, nil)
+	world.standing(running, network)
+	clients := testUrClientsOf(running)
+	if _, err := clients.groupClient(); err != nil {
+		t.Fatal(err)
+	}
+	client := running.ConfigFollower().Client()
+	follow := func() {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(world.ctx, urTestTimeout)
+		defer cancel()
+		if err := client.CatchUp(ctx); !errors.Is(err, sidecar.ErrConfigUpgradeRequired) {
+			t.Fatalf("a follow of a log whose policy has a later version's word: %v", err)
+		}
+	}
+	world.headPolicy.Store(&testUrHeadPolicy{after: client.State().Base().GetConfigVersion(),
+		source: []byte(`{"grants": [{"src": ["autogroup:member"], "dst": ["*"], "allow": ["a-later-action"]}]}`)})
+	network.SaveHead(func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
+		return head.WithFile(sidecar.ConfigHeadBridgeBlockPath, network.Sign(network.Owner(), bridge.SignedType_SIGNED_BRIDGE_BLOCK, &bridge.BridgeBlock{
+			Ipv4Prefix: &bridge.BridgeIpv4Prefix{Address: 100<<24 | 83<<16, Length: 16},
+		}))
+	})
+	follow()
+	held := clients.gkm.newestState()
+	if held.SidecarRow(device.SidecarId).GetRevokedAt() != 0 {
+		t.Fatal("the device is removed before anybody removed it")
+	}
+
+	network.MustLand(network.Sign(network.Owner(), bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+		network.Revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, 0)))
+	follow()
+	after := clients.gkm.newestState()
+	if after.Pin().GetVersion() != held.Pin().GetVersion() || after.SidecarRow(device.SidecarId).GetRevokedAt() == 0 {
+		t.Fatalf("the daemon's key client holds the state at %d, the device removed there: %t",
+			after.Pin().GetVersion(), after.SidecarRow(device.SidecarId).GetRevokedAt() != 0)
+	}
+	if sidecar.GkmAuthNewer(after, after) || sidecar.GkmAuthNewer(held, after) || !sidecar.GkmAuthNewer(after, held) || !sidecar.GkmAuthNewer(held, nil) {
+		t.Fatal("the state without the device is no newer one")
 	}
 }
 

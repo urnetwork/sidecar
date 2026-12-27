@@ -690,7 +690,8 @@ func (self *EnclaveGuest) Boot(ctx context.Context) error {
 	return nil
 }
 
-// Whether the image's unit chose to answer without a TEE's evidence (EnclaveGuestUnattested).
+// Whether this guest is a room whose provider gives it no TEE interface. The image's unit says so (EnclaveGuestArgs'
+// Quoter), never the broker, B or a peer.
 func (self *EnclaveGuest) unattested() bool {
 	switch self.args.Quoter.(type) {
 	case EnclaveGuestUnattested, *EnclaveGuestUnattested:
@@ -884,8 +885,9 @@ func (self *EnclaveGuest) challenge(ctx context.Context, nonce, exchange []byte,
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEnclaveGuestQuote, err)
 	}
-	if quote == nil || len(quote.Evidence) == 0 && (exchange != nil || !self.unattested()) {
-		// a room answers its keys alone, and binds no session to a TEE it does not have
+	// a room answers its keys alone, and to a nonce alone, since it binds no session to a TEE it does not have; every other
+	// guest answers with evidence or not at all
+	if quote == nil || (len(quote.Evidence) == 0) != (self.unattested() && exchange == nil) {
 		return nil, ErrEnclaveGuestQuote
 	}
 	if self.settings.Formats.EvidenceMaxByteCount < len(quote.Evidence) {

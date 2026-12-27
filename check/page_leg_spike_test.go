@@ -5,9 +5,9 @@
 // C17-shaped one, each measured unstripped and stripped and started in Node, and a tool-using turn of the root's
 // Harness on the same leg, its linear memory read once it ends. make page-leg-spike runs it, needing node and the
 // sibling sdk and connect; with SIDECAR_REGENERATE_PAGE_LEG_SPIKE=1, and the reason for a new baseline in
-// SIDECAR_PAGE_LEG_SPIKE_REASON, it writes check/testdata/page_leg_spike.json, whose
-// full build's stripped size plus the margin is the gate check's settings hold (size_page_test.go). Without it, it
-// measures, logs how far each figure moved from the record, and writes nothing.
+// SIDECAR_PAGE_LEG_SPIKE_REASON, it writes check/testdata/page_leg_spike.json, the baseline that says what the main
+// weighed and why it was measured. The main's limit is the owner's 200 MB (decision 1492; size_page_test.go), and no
+// record sets it. Without the variable the spike measures, logs how far each figure moved from the record, and writes nothing.
 //
 // C17, a js connect build without gVisor or the IP stack, does not exist (DESIGN-DEFER's C17 is the extension's
 // streaming Worker's, Later). Its overlay keeps tun.go's settings and address pools and refuses every Tun.
@@ -41,8 +41,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/urnetwork/sidecar/sidecartest/pagesize"
 )
 
 // What the page Worker's loader gives sidecar.wasm as go.env (owner decision 492), which Node gives each build here.
@@ -160,7 +158,6 @@ func TestPageLegSpike(t *testing.T) {
 		StrippedLinkerFlags: settings.sidecarPageLinkerFlags,
 		NodeGoEnv:           pageLegSpikeGoEnv,
 		Node:                strings.TrimSpace(string(nodeVersion)),
-		GateMarginPercent:   settings.sidecarPageGateMarginPercent,
 	}
 	for _, c := range []struct {
 		name    string
@@ -210,12 +207,11 @@ func TestPageLegSpike(t *testing.T) {
 		t.Fatalf("the full build links %d gVisor packages and the C17-shaped %d: the overlay did not take the stack out", full.GvisorPackageCount, c17.GvisorPackageCount)
 	}
 	spike.Turn = repository.pageLegSpikeTurn(t, node, runScript, wasmExecPath, string(goEnvJson))
-	spike.GateByteCount = pagesize.GateByteCount(spike.Build("full").StrippedByteCount, spike.GateMarginPercent)
 	spike.Choice = "full: ur.io's page Worker builds GOOS=js -tags sidecar_page with the full connect client " +
 		"(compute-plan-page-worker-leg, QD-1410; owner decision 794), since its tools' egress through URnetwork's network is " +
-		"the userspace TCP/IP stack C17 leaves out; the gate is the full build's stripped size plus the margin"
+		"the userspace TCP/IP stack C17 leaves out"
 	t.Logf("turn: %+v", spike.Turn)
-	t.Logf("gate: %d B, the full build's %d B stripped plus %d%%", spike.GateByteCount, spike.Build("full").StrippedByteCount, spike.GateMarginPercent)
+	t.Logf("the full build: %s stripped", megabytes(spike.Build("full").StrippedByteCount))
 
 	recordPath := filepath.Join(repository.moduleDirectory, filepath.FromSlash(settings.sidecarPageSpikePath))
 	if regenerate {
@@ -226,7 +222,7 @@ func TestPageLegSpike(t *testing.T) {
 		if err := os.WriteFile(recordPath, append(encoded, '\n'), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("wrote %s: set check's sidecarPageMaxByteCount to %d", settings.sidecarPageSpikePath, spike.GateByteCount)
+		t.Logf("wrote %s", settings.sidecarPageSpikePath)
 		return
 	}
 	recorded, err := repository.readPageLegSpike()

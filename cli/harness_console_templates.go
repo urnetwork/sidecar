@@ -1,6 +1,6 @@
 // An attended template browser for the controlling terminal. Its repository,
 // template choice and confirmation are isolated from the model and history.
-package main
+package cli
 
 import (
 	"context"
@@ -62,6 +62,13 @@ func urTemplateRepository(repository string) bool {
 // A release preview is tied to the same template and repository as the row.
 // An unavailable host can deny a request, but never replace the selection.
 func (self *urTemplateConsole) load(ctx context.Context, view *urHarnessView) {
+	provider := &sidecar.EnclaveProviderAnswer{}
+	err := view.cli.callDaemon(ctx, sidecar.DaemonMethodEnclaveProvider, &sidecar.EnclaveProviderParams{Network: view.network}, false, provider)
+	// a daemon from before the question installs none either. Any other failure is the preview's to say
+	if urDaemonLacksMethod(err) || err == nil && !provider.Templates {
+		self.message = urNotYet
+		return
+	}
 	row := self.rows[self.index]
 	if !urTemplateRepository(self.request.Repository) {
 		self.repositoryInput = true

@@ -415,6 +415,34 @@ func TestMimeSkipsABoundaryInsideContent(t *testing.T) {
 	}
 }
 
+// The hop's address in brackets, or in a comment of its own; a name's comment is none.
+func TestArfReceivedAddressInEachForm(t *testing.T) {
+	for _, row := range []struct {
+		value string
+		want  string
+	}{
+		{value: "from o1.out.report.example (o1.out.report.example [192.0.2.10]) by mx.example", want: "192.0.2.10"},
+		{value: "from o1.out.report.example ([IPv6:2001:db8::10]) by mx.example", want: "2001:db8::10"},
+		{value: "from o1.out.report.example (192.0.2.10) by mx.example (198.51.100.20) with Microsoft SMTP Server", want: "192.0.2.10"},
+		{value: "from o1.out.report.example (192.0.2.10)\tby mx.example (198.51.100.20) with Microsoft SMTP Server", want: "192.0.2.10"},
+		{value: "from 192.0.2.10 (EHLO o1.out.report.example) (192.0.2.10) by mx.example", want: "192.0.2.10"},
+		{value: "from 192.0.2.10 (EHLO o1.out.report.example) by mx.example"},
+		{value: "from o1.out.report.example (o1.out.report.example [192.0.2.10) by mx.example"},
+		{value: "from o1.out.report.example by mx.example (192.0.2.10)"},
+	} {
+		address, receivedTime, ok := smtpReceivedHop(" " + row.value + "; Tue, 03 Nov 2026 10:00:01 +0000")
+		if row.want == "" {
+			if ok {
+				t.Errorf("%q: %v", row.value, address)
+			}
+			continue
+		}
+		if !ok || address != netip.MustParseAddr(row.want) || receivedTime.IsZero() {
+			t.Errorf("%q: %v, %v, %v", row.value, address, receivedTime, ok)
+		}
+	}
+}
+
 func TestArfReceivedWithInvalidUtf8KeepsItsIndexes(t *testing.T) {
 	// FuzzSmtpArf's crasher: lowering invalid UTF-8 changes its length, which once moved " by "'s index
 	// past the end of the field

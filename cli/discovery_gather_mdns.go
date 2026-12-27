@@ -11,7 +11,7 @@
 //	         tun's link among them, so each datagram's interface and destination are read with it and judged; Windows
 //	         delivers a joined interface's alone and says neither, so its source's address is judged
 
-package main
+package cli
 
 import (
 	"net"

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -112,6 +113,40 @@ func TestDaemonPairMethodRefusesUnmarkedTokenBeforeAnyHost(t *testing.T) {
 	}
 	if reached := target.reached(); len(reached) != 1 || reached[0] != marked {
 		t.Fatalf("the host got %d tokens", len(reached))
+	}
+}
+
+// A host that can't pair.
+type testPairRefusedTarget struct {
+	err error
+}
+
+func (self *testPairRefusedTarget) PairChild(ctx context.Context, childJwt string) (*DaemonPairReply, error) {
+	return nil, fmt.Errorf("the pairing: %w", self.err)
+}
+
+// A pairing refused as another member's, or because the Team isn't paid for yet, answers so by id, not by an error's
+// words. Another refusal of the server's stays an error.
+func TestDaemonPairMethodNamesTheRefusal(t *testing.T) {
+	bindRefusal := func(code string) error {
+		return &SidecarEnrollLeftError{NetworkId: NewId(), ClientId: NewId(), Cause: &SidecarApiError{Route: "POST /sidecar/bind", Status: 409, Code: code}}
+	}
+	for want, cause := range map[string]error{
+		`{"refused":"other_member"}`: ErrSidecarOtherMember,
+		`{"refused":"team_unpaid"}`:  bindRefusal(SidecarApiCodeTeamUnpaid),
+		"":                           bindRefusal(SidecarApiCodeClientBound),
+	} {
+		result, err := testDaemonPair(t, DaemonPairMethod(&testPairRefusedTarget{err: cause}), testPairChildToken(NewId(), NewId(), true))
+		if want == "" {
+			if err == nil {
+				t.Fatalf("a refusal the app has no words for is no error: %+v", result)
+			}
+			continue
+		}
+		encoded, encodeErr := json.Marshal(result)
+		if err != nil || encodeErr != nil || string(encoded) != want {
+			t.Fatalf("%s, %v, %v, not %s", encoded, err, encodeErr, want)
+		}
 	}
 }
 

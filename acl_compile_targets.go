@@ -73,7 +73,7 @@ func (self *aclCompiler) targets(resource AclResource) ([]*protocol.AclTarget, e
 	case AclResourceDns:
 		return []*protocol.AclTarget{{PublicName: resource.Name}}, nil
 	case AclResourceMail:
-		return []*protocol.AclTarget{{MailSend: true}}, nil
+		return self.mailTargets(resource)
 	case AclResourceModel, AclResourceCompute, AclResourceListener:
 		// DESIGN-COMPUTE §16.2's, under their feature (acl_compute_resources.go)
 		return self.computeTargets(resource)
@@ -104,14 +104,14 @@ func (self *aclCompiler) socketTargets(name string) ([]*protocol.AclTarget, erro
 		if glob < 0 {
 			tokenPath, err := keys.TokenPath(name)
 			if err != nil {
-				return nil, aclCompileRefusal("a socket name §9.4 refuses")
+				return nil, aclCompileRefusal("a socket name of the wrong form")
 			}
 			targets = append(targets, &protocol.AclTarget{SocketTokens: [][]byte{tokenPath}})
 			continue
 		}
 		tokenPrefix, err := keys.TokenPrefix(strings.Join(segments[:glob], "/"))
 		if err != nil {
-			return nil, aclCompileRefusal("a socket prefix §9.4 refuses")
+			return nil, aclCompileRefusal("a socket prefix of the wrong form")
 		}
 		targets = append(targets, &protocol.AclTarget{SocketTokens: [][]byte{tokenPrefix}, SocketPrefix: true})
 	}

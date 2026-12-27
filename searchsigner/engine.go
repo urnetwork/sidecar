@@ -11,8 +11,8 @@
 //	          signer_key: the X-Wing private key as RFC 9180 serializes it, each lowercase hex). Neither is logged,
 //	          and nothing but Sign touches the payer key, whose bytes never leave this process
 //	policy    the newest verified compute policy (ATTEST's verifier on the host), read for the asset, its network and
-//	          EIP-712 domain, the ceiling and the payer address. A policy with no search line, before G-SRCH-parallel,
-//	          or one naming another payer or signer key, answers every sign stopped
+//	          EIP-712 domain, each search engine's ceiling and addresses, and the payer address. A policy with no search
+//	          line, or one naming another payer or signer key, answers every sign stopped
 //	redis     its own instance, persistence off and outside every backup: the signer does not start unless the host
 //	          reports CONFIG GET save empty and appendonly no, the check the broker's {cmpa} instance also takes
 //	db        MG-S1 in its own database (schema.go, store.go)
@@ -27,13 +27,13 @@
 //	api       SearchSigner.Handler, POST /v1/sign, /v1/reports, /v1/reports/answers and /v1/day (api.go), registered
 //	          below on the engine's routes (engine_routes.go)
 //
-// D-CPHASE-9 keeps signing off in production until G-SRCH-parallel passes (SearchSignerSettings.Enabled), every sign
+// D-CPHASE-9 keeps signing off in production until the block's config turns it on (SearchSignerSettings.Enabled), every sign
 // answering stopped; this is a draft against fakes, Base's documented JSON-RPC, OFAC's published SDN XML and Coinbase
 // Prime's documented withdrawal API, unverified against the live gateway, Base, OFAC and Coinbase
 // (compute-plan-adapters-before-commitment, QD-1233).
 //
 // Metrics, none naming a network, a nonce or a payee (§14.7): urnetwork_compute_signer_signs_total{outcome},
-// urnetwork_compute_signer_final_total{kind}, urnetwork_compute_signer_answers_total{answer},
+// urnetwork_compute_signer_final_total{kind, engine}, urnetwork_compute_signer_answers_total{answer},
 // urnetwork_compute_signer_unsettled_nano_usd and urnetwork_compute_signer_max_unsettled_nano_usd, and
 // urnetwork_compute_alarms_total{kind} with the kinds the monitor's compute-search pages read. No line is logged per
 // authorization (§14.2's Logs): counts only.
@@ -86,6 +86,10 @@ const (
 	SearchSignerAlarmPolicy = "search_signer_policy"
 	// An answer the broker gave that its authorization's outcome does not allow.
 	SearchSignerAlarmReport = "search_signer_report"
+	// A sanctions list names the address the policy pays a search engine at: that engine is closed.
+	SearchSignerAlarmEnginePayee = "search_engine_payee"
+	// A search engine's own daily cap reached: closed until the next UTC day.
+	SearchSignerAlarmEngineDayCap = "search_engine_day_cap"
 	// An out-of-band settlement whose ticket the signer lost, so no sanctions record can name its network: the broker's
 	// kind for one whose ticket it lost itself, since the signer cannot report such a settlement to it.
 	SearchSignerAlarmOutOfBandUnknown = "search_out_of_band_unknown"
@@ -319,7 +323,7 @@ func NewSearchSigner(ctx context.Context, host *SearchSignerHost, settings *Sear
 		payerAddress: sidecar.WebSearchAddressOfKey(payerKey.PubKey()),
 		signerKey:    signerKey,
 		signs:        metrics.Counter("urnetwork_compute_signer_signs_total", "the search signer's sign requests by outcome", "outcome"),
-		finals:       metrics.Counter("urnetwork_compute_signer_final_total", "search authorizations final at the signer's cursor, by kind", "kind"),
+		finals:       metrics.Counter("urnetwork_compute_signer_final_total", "search authorizations final at the signer's cursor, by kind and search engine", "kind", "engine"),
 		answers:      metrics.Counter("urnetwork_compute_signer_answers_total", "the broker's answers to the signer's reports, as counted", "answer"),
 		alarms:       metrics.Counter("urnetwork_compute_alarms_total", "compute faults that alarm, by kind", "kind"),
 		unsettled:    metrics.Gauge("urnetwork_compute_signer_unsettled_nano_usd", "the search signer's value issued and not yet final, in nano-USD"),

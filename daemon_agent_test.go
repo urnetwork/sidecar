@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -47,10 +48,13 @@ func TestAgentHoldsNoCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	line := []byte(`{"jsonrpc":"2.0","id":1,"method":"synthetic.whoami"}`)
-	daemon.dispatch(line, &daemonSession{hello: &DaemonHello{Mode: DaemonModeMcp, Agent: "from-hello", Cwd: home}}, runUnbounded)
-	daemon.dispatch(line, &daemonSession{hello: &DaemonHello{Mode: DaemonModeMcp, Cwd: home}}, runUnbounded)
-	daemon.dispatch(line, &daemonSession{hello: &DaemonHello{Mode: DaemonModeMcp}}, runUnbounded)
-	response := daemon.dispatch(line, &daemonSession{hello: &DaemonHello{Mode: DaemonModeMcp, Agent: "not a label"}}, runUnbounded)
+	whoami := func(agent string, cwd string) *daemonRpcResponse {
+		return daemon.dispatch(line, &daemonSession{hello: &DaemonHello{Mode: DaemonModeMcp, Agent: agent, Cwd: cwd, PeerPid: int64(os.Getpid())}}, runUnbounded)
+	}
+	whoami("from-hello", home)
+	whoami("", home)
+	whoami("", "")
+	response := whoami("not a label", "")
 	if len(seen) != 3 || seen[0].Label != "from-hello" || seen[1].Label != "from-dot-ur" || seen[2] != nil {
 		t.Fatalf("agents seen %+v", seen)
 	}
@@ -76,7 +80,7 @@ type agentIdTestDaemon struct {
 func newAgentIdTestDaemon(t *testing.T, networkId Id, hosted *Sidecar) *agentIdTestDaemon {
 	t.Helper()
 	self := &agentIdTestDaemon{t: t, daemon: newDispatchTestDaemon(t)}
-	if err := self.daemon.AddSidecar(networkId, hosted); err != nil {
+	if err := self.daemon.AddSidecar(networkId, withTestRuns(t, hosted, networkId)); err != nil {
 		t.Fatal(err)
 	}
 	handler := func(ctx context.Context, call *DaemonCall) (any, error) {
@@ -94,9 +98,10 @@ func newAgentIdTestDaemon(t *testing.T, networkId Id, hosted *Sidecar) *agentIdT
 	return self
 }
 
-// A session of agent's label, "" for none.
+// A session of agent's label, "" for none, that the test's own process opened: its synthetic methods have no row, which
+// a caller nobody can tell is refused (daemon_method_rules.go).
 func agentIdTestSession(agent string) *daemonSession {
-	return &daemonSession{hello: &DaemonHello{Mode: DaemonModeControl, Version: "synthetic-version", Agent: agent}}
+	return &daemonSession{hello: &DaemonHello{Mode: DaemonModeControl, Version: "synthetic-version", Agent: agent, PeerPid: int64(os.Getpid())}}
 }
 
 // The response to one call of method on session, and the agent the call carried when it ran.
@@ -189,9 +194,12 @@ func TestSessionAgentIdWhereNoneCanBeHeld(t *testing.T) {
 	session := agentIdTestSession("builder")
 	for name, hosted := range map[string]*Sidecar{
 		"locked":      newSidecarBase(nil, cheapKeychainSettings()),
-		"no identity": {},
+		"no identity": {settings: cheapKeychainSettings()},
 	} {
 		daemon := newAgentIdTestDaemon(t, networkId, hosted)
+		if name == "locked" && !hosted.applyTransition(sidecarTransition{to: SidecarStateLocked}) {
+			t.Fatal("no move to locked")
+		}
 		response, agent, ran := daemon.call(session, "synthetic.scoped")
 		if !ran || response.Error != nil || agent == nil || agent.Label != "builder" || agent.Id != nil {
 			t.Errorf("%s: ran %t, %+v, agent %+v", name, ran, response.Error, agent)

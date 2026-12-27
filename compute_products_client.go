@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The compute tiers as the device's ComputeClient offers them (compute_products.go; §48.5, §48.6), registered on the
 // legs the client builds on.

@@ -137,6 +137,23 @@ func gitTestStockGit(t *testing.T) string {
 	return gitPath
 }
 
+// Skips, naming both versions, where the stock git at gitPath is older than major.minor, the first that has what the
+// test asks of it.
+func gitTestNeedsGit(t *testing.T, gitPath string, major int, minor int, what string) {
+	t.Helper()
+	out, err := gitTestRunGit(t, gitPath, t.TempDir(), nil, "--version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostMajor, hostMinor := 0, 0
+	if _, err := fmt.Sscanf(out, "git version %d.%d", &hostMajor, &hostMinor); err != nil {
+		t.Fatalf("%q names no version: %v", out, err)
+	}
+	if hostMajor < major || hostMajor == major && hostMinor < minor {
+		t.Skipf("%s needs git %d.%d or later, and this host's is %d.%d", what, major, minor, hostMajor, hostMinor)
+	}
+}
+
 // Runs stock git in dir with no system or global config, answering its combined output.
 func gitTestRunGit(t *testing.T, gitPath string, dir string, stdin []byte, args ...string) (string, error) {
 	t.Helper()
@@ -219,7 +236,8 @@ func TestCaseFoldCollision(t *testing.T) {
 }
 
 // On a file system that keeps no executable bit, a checkout keeps 100755 from the index and reads it back unchanged; on
-// one that keeps the bit, the file system's bit is read (§13.4's modes row).
+// one that keeps the bit, the file system's bit is read, except on a leg that never reads one, which keeps the index's
+// there too (§13.4's modes row, gitLegHabits).
 func TestModeKeptWithoutExecBit(t *testing.T) {
 	files := []gitTestFile{
 		{path: "run.sh", mode: EvsGitModeExecutable, content: "#!/bin/sh\necho run\n"},
@@ -259,14 +277,19 @@ func TestModeKeptWithoutExecBit(t *testing.T) {
 
 	with := newGitFakeFileSystem(gitFakeHabits{execBit: true, symlinks: true})
 	keeping := gitTestInit(t, with)
-	if !keeping.Worktree().Habits().ExecBit {
-		t.Fatal("the probe missed an executable bit the file system keeps")
+	legExecBit, _ := gitLegHabits()
+	if execBit := keeping.Worktree().Habits().ExecBit; execBit != legExecBit {
+		t.Fatalf("on a file system that keeps an executable bit the probe says %t, want %t on this leg", execBit, legExecBit)
 	}
 	gitTestCheckout(t, keeping, &GitCheckoutArgs{Tree: gitTestTree(t, keeping.Objects(), files)})
 	if info, err := with.Lstat("run.sh"); err != nil || info.Mode().Perm()&0o100 == 0 {
 		t.Fatalf("run.sh was checked out without its bit: %v", err)
 	}
-	// the bit dropped where the file system keeps it reads as a mode change
+	// the bit dropped where the leg reads it is a mode change, and nothing where it does not
+	wantState := GitEntryUnchanged
+	if legExecBit {
+		wantState = GitEntryModified
+	}
 	if err := with.Chmod("run.sh", 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -274,8 +297,8 @@ func TestModeKeptWithoutExecBit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state, err := keeping.Worktree().EntryState(context.Background(), held.Entry("run.sh", 0), nil); err != nil || state != GitEntryModified {
-		t.Fatalf("a dropped bit reads %d, %v", state, err)
+	if state, err := keeping.Worktree().EntryState(context.Background(), held.Entry("run.sh", 0), nil); err != nil || state != wantState {
+		t.Fatalf("a dropped bit reads %d, %v, want %d", state, err, wantState)
 	}
 }
 
@@ -354,6 +377,119 @@ func TestSymlinkOutsideWorktreeAsText(t *testing.T) {
 	if string(noLinks.content("inside")) != "docs/a.txt" {
 		t.Fatalf("a link as text holds %q", noLinks.content("inside"))
 	}
+}
+
+// A file put where a link stood is staged as a file, as stock git stages it, also an empty one, and on a file system
+// that makes no links as the link's new target.
+func TestFileInALinksPlaceIsAFile(t *testing.T) {
+	files := []gitTestFile{
+		{path: "a.txt", mode: EvsGitModeFile, content: "a\n"},
+		{path: "empty", mode: EvsGitModeSymlink, content: "a.txt"},
+		{path: "filled", mode: EvsGitModeSymlink, content: "a.txt"},
+		{path: "kept", mode: EvsGitModeSymlink, content: "a.txt"},
+	}
+	for _, symlinks := range []bool{true, false} {
+		fileSystem := newGitFakeFileSystem(gitFakeHabits{execBit: true, symlinks: symlinks})
+		repository := gitTestInit(t, fileSystem)
+		symlinks := repository.Worktree().Habits().Symlinks
+		gitTestCheckout(t, repository, &GitCheckoutArgs{Tree: gitTestTree(t, repository.Objects(), files)})
+		for name, content := range map[string]string{"empty": "", "filled": "words\n"} {
+			if err := fileSystem.Remove(name); err != nil {
+				t.Fatal(err)
+			}
+			file, err := fileSystem.Create(name, 0o644, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := file.Write([]byte(content)); err != nil {
+				t.Fatal(err)
+			}
+			if err := file.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := repository.Add(t.Context(), &GitAddArgs{All: true}); err != nil {
+			t.Fatal(err)
+		}
+		index, err := repository.Worktree().ReadIndex()
+		if err != nil {
+			t.Fatal(err)
+		}
+		replacedMode := EvsGitModeSymlink
+		if symlinks {
+			replacedMode = EvsGitModeFile
+		}
+		wantModes := map[string]uint32{"a.txt": EvsGitModeFile, "empty": replacedMode, "filled": replacedMode, "kept": EvsGitModeSymlink}
+		if len(index.Entries) != len(wantModes) {
+			t.Fatalf("links %t: the index holds %d files", symlinks, len(index.Entries))
+		}
+		for _, entry := range index.Entries {
+			if entry.Mode != wantModes[entry.Path] {
+				t.Errorf("links %t: %q is staged with mode %o, want %o", symlinks, entry.Path, entry.Mode, wantModes[entry.Path])
+			}
+		}
+		if entry := index.Entry("filled", 0); entry.Oid != gitBlobOid([]byte("words\n")) {
+			t.Errorf("links %t: the filled file is staged as %s", symlinks, entry.Oid)
+		}
+	}
+}
+
+// A file put where a folder stood is staged in the place of what the folder held, and a folder in a file's place.
+func TestFileInAFoldersPlaceIsAFile(t *testing.T) {
+	repository, dir := gitTestInitDirectory(t)
+	gitTestCheckout(t, repository, &GitCheckoutArgs{Tree: gitTestTree(t, repository.Objects(), []gitTestFile{
+		{path: "folder/below/b.txt", mode: EvsGitModeFile, content: "b\n"},
+		{path: "folder/a.txt", mode: EvsGitModeFile, content: "a\n"},
+		{path: "word", mode: EvsGitModeFile, content: "word\n"},
+	})})
+	for _, name := range []string{"folder", "word"} {
+		if err := os.RemoveAll(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "folder"), []byte("a file now\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "word"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "word", "in.txt"), []byte("in\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	status, err := repository.Status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := []string{}
+	for _, file := range status.Files {
+		changed = append(changed, file.Worktree+" "+file.Path)
+	}
+	if want := []string{"D folder/a.txt", "D folder/below/b.txt", "D word"}; !slices.Equal(changed, want) || !slices.Equal(status.Untracked, []string{"folder", "word/"}) {
+		t.Fatalf("status names %q and the untracked %q", changed, status.Untracked)
+	}
+	requireIndex := func(want ...string) {
+		t.Helper()
+		index, err := repository.Worktree().ReadIndex()
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		for _, entry := range index.Entries {
+			names = append(names, entry.Path)
+		}
+		if !slices.Equal(names, want) {
+			t.Fatalf("the index holds %q, want %q", names, want)
+		}
+	}
+	// what the folder holds, named by itself, takes the file's place too
+	if err := repository.Add(t.Context(), &GitAddArgs{Paths: []string{"word/in.txt"}}); err != nil {
+		t.Fatal(err)
+	}
+	requireIndex("folder/a.txt", "folder/below/b.txt", "word/in.txt")
+	if err := repository.Add(t.Context(), &GitAddArgs{All: true}); err != nil {
+		t.Fatal(err)
+	}
+	requireIndex("folder", "word/in.txt")
 }
 
 // A tree holding a path git refuses is refused before anything is written.

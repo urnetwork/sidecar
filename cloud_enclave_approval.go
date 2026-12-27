@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The wizard's kind 19 request (QD-1535, QD-1964 and QD-2027).
 // The member-vault record carries the exact bytes to resume. Only the
@@ -77,6 +77,9 @@ func (self *cloudCreateRun) reviewEnclave(ctx context.Context, record *CloudStac
 		return nil, err
 	}
 	if verdict == nil || verdict.Id != id || !verdict.Asks || verdict.Scope != ComputeDisclosureScopePerson || verdict.Version == 0 || !verdict.Covered || verdict.Acknowledged < verdict.Version {
+		if verdict != nil && verdict.Id == id && !verdict.Covered {
+			return nil, verdict.Required("")
+		}
 		return nil, ErrDisclosureRequired
 	}
 	policy, err := provider.args.Policy()
@@ -182,7 +185,7 @@ func (self *cloudCreateRun) approveEnclave(ctx context.Context, read *CloudStack
 		return read, "", cloudRefusal(CloudCodeEvidence, "this device cannot verify a cloud enclave")
 	}
 	record := cloneCloudStackRecord(read.Record)
-	if err := self.makeEnclaveBootstrap(record); err != nil {
+	if err := self.makeEnclaveBootstrap(ctx, record); err != nil {
 		return read, "", err
 	}
 	stored, err := self.reviewEnclave(ctx, record)

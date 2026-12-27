@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -30,9 +30,9 @@ func (self *testKeyring) GetSecret(name string) ([]byte, sidecar.SidecarKeyStore
 	return self.SidecarKeyStore.GetSecret(name)
 }
 
-// A person who never set a pass, and whose keyring was locked as the daemon started: ur status names the keyring, ur
-// unlock with Enter alone says what to unlock and then opens the keychain by it. Once a pass is set, Enter opens nothing
-// that ur lock closed.
+// A person who never set a pass, and whose keyring was locked as the daemon started: ur status and ur unlock say that it
+// is closed, and ur unlock then opens the keychain by it and asks for no pass. Once a pass is set, the keyring still opens
+// what ur lock closed, and the pass is asked for where it doesn't.
 func TestUnlockWithNoPassReadsTheKeyStore(t *testing.T) {
 	settings := sidecar.DefaultSidecarSettings()
 	settings.Log = sidecar.NewNoopLogger()
@@ -71,8 +71,8 @@ func TestUnlockWithNoPassReadsTheKeyStore(t *testing.T) {
 		tty := &testTty{lines: lines}
 		cli.openTty = func() (urTty, error) { return tty, nil }
 		code := cli.main(context.Background(), []string{"ur", command})
-		if command == "unlock" && !strings.HasPrefix(tty.written.String(), "Press Enter alone if no pass is set.\npass: ") {
-			t.Errorf("ur unlock asks %q", tty.written.String())
+		if asked := strings.Contains(tty.written.String(), "pass: "); asked != (0 < len(lines)) {
+			t.Errorf("ur %s asks %q", command, tty.written.String())
 		}
 		return code, stdout.String(), stderr.String()
 	}
@@ -83,20 +83,20 @@ func TestUnlockWithNoPassReadsTheKeyStore(t *testing.T) {
 		}
 	}
 
-	const told = "it is locked: unlock it, and ur goes on by itself"
-	if _, stdout, _ := run("status"); !strings.Contains(stdout, "key store:  secret_service ("+told+")\n") {
+	const told = "ur's key is in your desktop's keyring, which is closed."
+	if _, stdout, _ := run("status"); !strings.Contains(stdout, "key store:  secret_service\n") || !strings.Contains(stdout, "locked:     "+told) {
 		t.Errorf("ur status with a locked keyring:\n%s", stdout)
 	}
-	if code, _, stderr := run("unlock", ""); code != urExitFailed || !strings.Contains(stderr, "the system's key store holds what opens it, and "+told) {
+	if code, _, stderr := run("unlock"); code != urExitFailed || !strings.Contains(stderr, told) {
 		t.Errorf("ur unlock with a locked keyring ends with %d: %s", code, stderr)
 	}
 	requireState("with a locked keyring", sidecar.SidecarInstanceLocked)
 	keyring.locked.Store(false)
-	if code, _, stderr := run("unlock", ""); code != urExitOk {
+	if code, _, stderr := run("unlock"); code != urExitOk {
 		t.Errorf("ur unlock with the keyring open ends with %d: %s", code, stderr)
 	}
 	requireState("with the keyring open", sidecar.SidecarInstanceOpen)
-	if _, stdout, _ := run("status"); !strings.Contains(stdout, "key store:  secret_service\n") {
+	if _, stdout, _ := run("status"); !strings.Contains(stdout, "key store:  secret_service\n") || strings.Contains(stdout, "locked:") {
 		t.Errorf("ur status with the keyring open:\n%s", stdout)
 	}
 
@@ -106,11 +106,15 @@ func TestUnlockWithNoPassReadsTheKeyStore(t *testing.T) {
 	if code, _, stderr := run("lock"); code != urExitOk {
 		t.Fatalf("ur lock ends with %d: %s", code, stderr)
 	}
-	if code, _, stderr := run("unlock", ""); code != urExitFailed || !strings.Contains(stderr, errUrPassNeeded.Error()) {
-		t.Errorf("ur unlock with no pass, where one is set, ends with %d: %s", code, stderr)
+	if code, _, stderr := run("unlock"); code != urExitOk {
+		t.Errorf("ur unlock with a pass set and the keyring open ends with %d: %s", code, stderr)
 	}
-	requireState("with no pass typed", sidecar.SidecarInstanceLocked)
-	if code, _, stderr := run("unlock", "a pass"); code != urExitOk {
+	requireState("with a pass set and the keyring open", sidecar.SidecarInstanceOpen)
+	keyring.locked.Store(true)
+	if code, _, stderr := run("lock"); code != urExitOk {
+		t.Fatalf("ur lock ends with %d: %s", code, stderr)
+	}
+	if code, _, stderr := run("unlock", "a pass"); code != urExitOk || !strings.Contains(stderr, told) {
 		t.Errorf("ur unlock with the pass ends with %d: %s", code, stderr)
 	}
 	requireState("with the pass", sidecar.SidecarInstanceOpen)
@@ -145,10 +149,11 @@ func TestUnlockByAPassWhileTheKeyStoreIsLocked(t *testing.T) {
 	keyring.locked.Store(true)
 	network := &urDaemonNetwork{instance: open()}
 	// the daemon's start
-	if err := network.instance.Unlock(nil); err == nil || network.keyStoreRefusal() != urKeyStoreLocked {
-		t.Fatalf("a locked keyring reads %q: %v", network.keyStoreRefusal(), err)
+	err := network.instance.Unlock(nil)
+	if _, wait, passOpens := network.keyStoreStanding(); err == nil || wait != osKeyStoreWaitClosed || !passOpens {
+		t.Fatalf("a locked keyring reads %q, a pass opens %t: %v", wait, passOpens, err)
 	}
-	if err := network.unlock([]byte("another pass")); !errors.Is(err, sidecar.ErrSidecarPassRefused) || strings.Contains(err.Error(), "key store") {
+	if err := network.unlock([]byte("another pass")); !errors.Is(err, sidecar.ErrSidecarPassRefused) || strings.Contains(err.Error(), "keyring") {
 		t.Errorf("a mistyped pass: %v", err)
 	}
 	if err := network.unlock([]byte("a pass")); err != nil {
@@ -165,17 +170,17 @@ func TestDoctorNamesALockedKeyStore(t *testing.T) {
 	doctor := &urDoctor{cli: cli}
 	locked := []urNetworkStatus{{NetworkId: sidecar.NewId(), State: "locked"}}
 	for _, c := range []struct {
-		refusal string
-		want    string
+		wait osKeyStoreWait
+		want string
 	}{
-		{refusal: urKeyStoreLocked, want: "it is locked: unlock it, and ur goes on by itself"},
-		{refusal: urKeyStoreFailed, want: "it does not answer: nothing was deleted, and ur goes on by itself once it does"},
+		{wait: osKeyStoreWaitClosed, want: "which is closed"},
+		{wait: osKeyStoreWaitFailed, want: "which didn't answer"},
 		{want: "unlock"},
 	} {
-		findings := doctor.identities(&urStatusReply{Networks: locked, KeyStoreRefusal: c.refusal})
+		findings := doctor.identities(&urStatusReply{Networks: locked, KeyStore: string(osKeyStoreSecretService), KeyStoreWait: string(c.wait)})
 		if len(findings) != 1 || !strings.Contains(findings[0].message, c.want) || !strings.Contains(findings[0].message, "ur unlock") ||
-			strings.Contains(findings[0].message, "key store") != (c.refusal != "") {
-			t.Errorf("%q: %+v", c.refusal, findings)
+			strings.Contains(findings[0].message, "keyring") != (c.wait != "") {
+			t.Errorf("%q: %+v", c.wait, findings)
 		}
 	}
 }

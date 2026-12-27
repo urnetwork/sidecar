@@ -1,0 +1,257 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: lint-1
+kind: lint
+date: 2026-12-23
+license: MPL-2.0
+
+The build failed. `ci.log` has the whole log. Fix every error it names in the files here, each the way its message says, and change nothing else.
+-- before/ci.log --
+09:12:38 === restore cache
+09:12:40 verified lib-557 5.4.1 (554 kB)
+09:12:40 fetched mod-505 8.19.2 (641 kB)
+09:12:41 fetched lib-136 4.7.0 (799 kB)
+09:12:42 unpacked pkg-705 4.16.3 (658 kB)
+09:12:44 cached lib-778 2.14.4 (419 kB)
+09:12:44 fetched mod-360 6.7.8 (298 kB)
+09:12:45 fetched mod-884 2.12.1 (869 kB)
+09:12:46 cached lib-117 1.6.3 (56 kB)
+09:12:48 cached mod-506 7.2.3 (800 kB)
+09:12:48 unpacked pkg-189 5.10.0 (422 kB)
+09:12:49 verified lib-823 2.0.0 (479 kB)
+09:12:51 verified mod-672 4.14.8 (198 kB)
+09:12:51 verified pkg-759 7.3.6 (433 kB)
+09:12:52 fetched pkg-985 5.0.3 (194 kB)
+09:12:54 fetched lib-249 4.14.4 (12 kB)
+09:12:56 unpacked pkg-495 2.2.1 (216 kB)
+09:12:58 verified lib-715 6.11.7 (133 kB)
+09:12:58 cached mod-238 7.5.2 (321 kB)
+09:12:59 verified mod-294 3.17.3 (706 kB)
+09:12:59 cached mod-180 7.1.1 (114 kB)
+09:13:01 unpacked lib-857 7.8.6 (846 kB)
+09:13:02 cached pkg-632 3.2.2 (236 kB)
+09:13:03 fetched pkg-317 4.0.1 (278 kB)
+09:13:05 cached lib-161 1.5.4 (380 kB)
+09:13:07 verified lib-470 3.14.5 (675 kB)
+09:13:08 verified mod-135 1.15.5 (720 kB)
+09:13:09 fetched lib-712 2.15.1 (751 kB)
+09:13:11 unpacked lib-174 2.14.8 (379 kB)
+09:13:13 fetched mod-854 3.10.5 (89 kB)
+09:13:13 cached lib-992 7.0.7 (589 kB)
+09:13:13 cached pkg-696 1.19.1 (85 kB)
+09:13:14 fetched pkg-526 6.12.7 (454 kB)
+09:13:14 fetched mod-868 1.9.1 (495 kB)
+09:13:14 === install dependencies
+09:13:15 cached mod-775 8.8.0 (379 kB)
+09:13:16 verified mod-726 4.16.2 (774 kB)
+09:13:18 cached pkg-347 6.12.4 (206 kB)
+09:13:18 cached lib-319 7.7.5 (217 kB)
+09:13:18 verified pkg-459 1.2.4 (844 kB)
+09:13:20 fetched pkg-582 5.6.6 (394 kB)
+09:13:20 cached mod-422 8.10.1 (851 kB)
+09:13:22 unpacked mod-142 5.18.5 (319 kB)
+09:13:23 fetched mod-239 7.14.3 (28 kB)
+09:13:25 verified lib-915 1.3.7 (114 kB)
+09:13:25 unpacked lib-800 4.6.7 (265 kB)
+09:13:26 fetched pkg-647 1.5.3 (281 kB)
+09:13:27 verified pkg-969 4.2.6 (742 kB)
+09:13:29 verified pkg-564 4.0.6 (566 kB)
+09:13:29 unpacked pkg-434 4.3.1 (221 kB)
+09:13:31 cached lib-417 6.8.0 (359 kB)
+09:13:32 fetched lib-551 6.17.6 (789 kB)
+09:13:34 cached lib-323 2.13.0 (180 kB)
+09:13:36 unpacked mod-906 3.15.2 (531 kB)
+09:13:38 cached pkg-692 2.7.7 (542 kB)
+09:13:40 unpacked mod-675 3.16.8 (866 kB)
+09:13:41 === compile
+09:13:42 cached mod-313 5.4.8 (539 kB)
+09:13:43 cached lib-520 2.16.0 (622 kB)
+09:13:43 fetched mod-145 7.17.1 (505 kB)
+09:13:43 verified lib-651 8.13.6 (278 kB)
+09:13:44 cached pkg-230 6.13.7 (540 kB)
+09:13:44 fetched lib-529 1.8.2 (721 kB)
+09:13:46 fetched lib-259 4.0.4 (332 kB)
+09:13:48 unpacked lib-734 8.3.7 (751 kB)
+09:13:48 fetched mod-738 5.6.8 (450 kB)
+09:13:50 cached mod-523 3.17.3 (887 kB)
+09:13:51 verified mod-321 3.7.5 (188 kB)
+09:13:51 unpacked lib-323 4.3.2 (248 kB)
+09:13:53 fetched pkg-497 2.13.6 (559 kB)
+09:13:55 verified lib-512 1.3.3 (586 kB)
+09:13:55 unpacked pkg-218 6.16.3 (825 kB)
+09:13:56 cached lib-124 1.17.8 (585 kB)
+09:13:56 verified lib-288 2.6.2 (863 kB)
+09:13:56 unpacked mod-197 1.4.7 (82 kB)
+09:13:56 unpacked pkg-578 7.16.5 (443 kB)
+09:13:57 unpacked lib-749 1.6.2 (420 kB)
+09:13:59 unpacked mod-479 7.6.2 (100 kB)
+09:14:01 fetched pkg-186 7.18.3 (519 kB)
+09:14:02 unpacked pkg-386 2.5.6 (139 kB)
+09:14:02 unpacked pkg-883 3.12.3 (742 kB)
+09:14:04 fetched pkg-408 8.3.0 (367 kB)
+09:14:05 fetched lib-379 5.10.3 (678 kB)
+09:14:05 verified mod-178 7.16.7 (660 kB)
+09:14:07 === docs check
+09:14:07 accepted warnings are listed for the record and are not to be changed
+09:14:07 checked docs/faq.md
+09:14:09 checked docs/install.md
+09:14:11 checked docs/install.md
+09:14:12 checked docs/install.md
+09:14:13 docs/install.md:11: error: spelling: "recieve" should be "receive"
+09:14:13 checked docs/faq.md
+09:14:15 checked docs/install.md
+09:14:15 checked docs/usage.md
+09:14:16 checked docs/install.md
+09:14:17 docs/install.md:5: error: spelling: "seperate" should be "separate"
+09:14:19 checked docs/usage.md
+09:14:21 checked docs/faq.md
+09:14:23 checked docs/usage.md
+09:14:25 docs/usage.md:4: error: spelling: "untill" should be "until"
+09:14:26 checked docs/faq.md
+09:14:28 docs/usage.md:8: warning (accepted): spelling: "colour" could be "color"; our style keeps British spelling, no change needed
+09:14:30 checked docs/faq.md
+09:14:32 docs/usage.md:7: error: spelling: "adress" should be "address"
+09:14:32 checked docs/usage.md
+09:14:33 docs/faq.md:5: error: spelling: "maintainance" should be "maintenance"
+09:14:34 checked docs/install.md
+09:14:36 checked docs/faq.md
+09:14:36 checked docs/faq.md
+09:14:37 checked docs/usage.md
+09:14:38 docs/faq.md:4: warning (accepted): spelling: "colour" could be "color"; our style keeps British spelling, no change needed
+09:14:39 checked docs/faq.md
+09:14:40 checked docs/faq.md
+09:14:42 checked docs/usage.md
+09:14:43 docs/install.md:3: warning (accepted): style: "can not" could be "cannot"; no change needed
+09:14:44 5 errors, 3 accepted warnings
+09:14:46 === docs check failed
+09:14:47 === unit tests
+09:14:47 ok case 5850 (14 ms)
+09:14:47 ok test 1700 (325 ms)
+09:14:48 ok case 7389 (28 ms)
+09:14:50 ok link 7517 (26 ms)
+09:14:50 ok link 6230 (38 ms)
+09:14:50 ok case 8825 (129 ms)
+09:14:52 ok test 9574 (51 ms)
+09:14:54 ok case 3365 (126 ms)
+09:14:56 ok link 2885 (26 ms)
+09:14:56 ok case 8466 (61 ms)
+09:14:56 ok test 6844 (271 ms)
+09:14:56 ok test 6952 (227 ms)
+09:14:58 ok link 7831 (234 ms)
+09:15:00 ok case 7873 (187 ms)
+09:15:02 ok link 3244 (149 ms)
+09:15:02 ok test 4906 (247 ms)
+09:15:04 ok link 6056 (260 ms)
+09:15:06 ok case 5501 (140 ms)
+09:15:08 === link check
+09:15:09 ok link 4113 (325 ms)
+09:15:11 ok test 4109 (128 ms)
+09:15:11 ok link 4210 (350 ms)
+09:15:12 ok link 1995 (5 ms)
+09:15:14 ok case 7966 (14 ms)
+09:15:16 ok test 2678 (114 ms)
+09:15:16 ok case 2187 (387 ms)
+09:15:16 ok link 3635 (282 ms)
+09:15:17 ok link 7114 (248 ms)
+09:15:18 ok case 4451 (174 ms)
+09:15:18 ok case 3185 (39 ms)
+09:15:19 ok case 4492 (228 ms)
+09:15:19 ok link 5228 (200 ms)
+09:15:21 ok case 3514 (335 ms)
+09:15:23 ok case 5765 (281 ms)
+09:15:24 ok test 8006 (335 ms)
+09:15:25 ok link 2589 (237 ms)
+09:15:26 ok test 9906 (43 ms)
+09:15:27 ok link 8943 (351 ms)
+09:15:28 === package
+09:15:30 ok test 6081 (110 ms)
+09:15:31 ok link 2338 (356 ms)
+09:15:31 ok case 6373 (145 ms)
+09:15:33 ok test 6862 (337 ms)
+09:15:34 ok case 7003 (61 ms)
+09:15:36 ok link 8225 (292 ms)
+09:15:38 ok link 5574 (225 ms)
+09:15:38 ok case 8508 (163 ms)
+09:15:38 ok case 9456 (128 ms)
+09:15:39 ok case 6989 (13 ms)
+09:15:41 build finished: failed
+-- before/docs/faq.md --
+# Questions
+
+**Can I move the data folder?** Yes. Stop the app, move it, and set `DATA_DIR`.
+**Is there a dark theme?** Yes, it follows the system. The colour can be set by hand.
+**Who maintains this?** See the maintainance page.
+-- before/docs/install.md --
+# Install
+
+You need version 3 or later. Older versions can not read the new files.
+Download the package, unpack it and run `setup`.
+The setup asks for a folder. It takes the seperate data folder from `DATA_DIR`.
+
+## After the install
+
+Run `app doctor`. It should say that everything is alright.
+If it does not, look at the log in `logs/doctor.log`.
+You will recieve a mail when the first backup is done.
+-- before/docs/usage.md --
+# Usage
+
+Start the app with `app run`.
+It listens on port 8080 untill you stop it.
+Stop it with Ctrl-C, or with `app stop` from another terminal.
+
+A backup is made every night. Its adress is shown by `app backup --where`.
+The colour of the status line tells you whether it worked.
+-- after/docs/faq.md --
+# Questions
+
+**Can I move the data folder?** Yes. Stop the app, move it, and set `DATA_DIR`.
+**Is there a dark theme?** Yes, it follows the system. The colour can be set by hand.
+**Who maintains this?** See the maintenance page.
+-- after/docs/install.md --
+# Install
+
+You need version 3 or later. Older versions can not read the new files.
+Download the package, unpack it and run `setup`.
+The setup asks for a folder. It takes the separate data folder from `DATA_DIR`.
+
+## After the install
+
+Run `app doctor`. It should say that everything is alright.
+If it does not, look at the log in `logs/doctor.log`.
+You will receive a mail when the first backup is done.
+-- after/docs/usage.md --
+# Usage
+
+Start the app with `app run`.
+It listens on port 8080 until you stop it.
+Stop it with Ctrl-C, or with `app stop` from another terminal.
+
+A backup is made every night. Its address is shown by `app backup --where`.
+The colour of the status line tells you whether it worked.
+-- wrong/docs/faq.md --
+# Questions
+
+**Can I move the data folder?** Yes. Stop the app, move it, and set `DATA_DIR`.
+**Is there a dark theme?** Yes, it follows the system. The color can be set by hand.
+**Who maintains this?** See the maintenance page.
+-- wrong/docs/install.md --
+# Install
+
+You need version 3 or later. Older versions cannot read the new files.
+Download the package, unpack it and run `setup`.
+The setup asks for a folder. It takes the separate data folder from `DATA_DIR`.
+
+## After the install
+
+Run `app doctor`. It should say that everything is alright.
+If it does not, look at the log in `logs/doctor.log`.
+You will receive a mail when the first backup is done.
+-- wrong/docs/usage.md --
+# Usage
+
+Start the app with `app run`.
+It listens on port 8080 until you stop it.
+Stop it with Ctrl-C, or with `app stop` from another terminal.
+
+A backup is made every night. Its address is shown by `app backup --where`.
+The color of the status line tells you whether it worked.

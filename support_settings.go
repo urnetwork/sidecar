@@ -67,9 +67,9 @@ type SupportSettings struct {
 	// most events.
 	BundleFitAttemptCount int
 
-	// The support client (§28.6, §28.14). The release's support switch, off until G-SUP-service passes (§28.21): while
-	// it is off every surface answers ErrSupportUnavailable, no MCP session lists the tools, and nothing is posted. A
-	// test turns it on.
+	// The support client (§28.6, §28.14). The release's support switch, on in this one: the signed list's support line
+	// then decides, and without it nothing is posted (§28.10). While the switch is off every surface answers
+	// ErrSupportUnavailable, no MCP session lists the tools, and nothing is posted.
 	ServiceEnabled bool
 	// A message's text, in bytes: the format's 16 KiB, whose one default is CanonicalActionSettings'
 	// SupportTextMaxByteCount, since field 80 carries the same text.

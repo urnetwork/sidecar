@@ -1,4 +1,4 @@
-package main
+package cli
 
 // The control methods of ur's daemon, each registered once in a daemon's life.
 

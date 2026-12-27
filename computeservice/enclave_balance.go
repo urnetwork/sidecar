@@ -11,6 +11,7 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar/model"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Shorten the current room's funded interval. A later
@@ -112,6 +113,21 @@ func readEnclaveBalanceStop(ctx context.Context, db operator.DbQuerier, ref Encl
 	return deadline.UTC(), restart, rows.Err()
 }
 
+// Whether the balance ended ref and it may resume (enclaveBalanceDirectory).
+func (self *EnclaveStore) balanceRestart(ctx context.Context, ref EnclaveIncarnation) (bool, error) {
+	db, err := self.env.Db()
+	if err != nil {
+		return false, err
+	}
+	restart := false
+	err = db.Db(ctx, func(conn operator.DbConn) error {
+		var err error
+		_, restart, err = readEnclaveBalanceStop(ctx, conn, ref)
+		return err
+	}, operator.DbRetryNone)
+	return restart, err
+}
+
 // A person or run can stop an already stopping or stopped room. Revoke
 // provisional eligibility in the same fenced transaction even when there is
 // no further state event. Keep the deadline for the final meter replay.
@@ -125,6 +141,15 @@ func (self *EnclaveOrchestrator) intentionalStop(ctx context.Context, lease *enc
 			return err
 		}
 		ref := record.Ref
+		if record.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
+			// also where the seller had lost the room already, which leaves no other trace of the person's word
+			if _, err := tx.Exec(ctx, `
+				UPDATE compute_enclave SET stop_asked = true
+				WHERE enclave_id = $1 AND incarnation = $2 AND network_id = $3 AND NOT stop_asked
+			`, ref.EnclaveId, int64(ref.Incarnation), ref.NetworkId); err != nil {
+				return err
+			}
+		}
 		_, err := tx.Exec(ctx, `
 			UPDATE compute_enclave SET balance_restart = false
 			WHERE enclave_id = $1 AND incarnation = $2 AND network_id = $3 AND balance_restart
@@ -320,15 +345,34 @@ func (self *enclaveBrokerInstallation) balanceStopAllowed(ctx context.Context) b
 		engine.deps.EnclaveRecoveryHeld != nil && !engine.deps.EnclaveRecoveryHeld(ctx)
 }
 
-// The installed broker can destroy a room while paid admission is closed.
-// No process without a live quarantine decision acquires that authority.
-func (self *ComputeEngine) startEnclaveLoops() {
+// The rooms of an installed broker, which can destroy one while paid admission is closed. Nil in a process without a
+// live quarantine decision, which acquires no such authority.
+func (self *ComputeEngine) enclaveRooms() *EnclaveOrchestrator {
 	broker := self.deps.enclaves
 	if broker == nil || broker.rooms == nil || broker.rooms.installation == nil || self.deps.EnclaveRecoveryHeld == nil {
+		return nil
+	}
+	return broker.rooms
+}
+
+// The balance's stops and an operator's hold's (enclave_hold.go) take turns
+// of their own, so neither waits for the other's provider calls.
+func (self *ComputeEngine) startEnclaveStops() {
+	rooms := self.enclaveRooms()
+	if rooms == nil {
 		return
 	}
-	rooms := broker.rooms
 	self.startEnclaveLoop(rooms, rooms.settings.BalanceStopInterval, rooms.ReconcileBalanceStops)
+	self.startEnclaveLoop(rooms, rooms.settings.BalanceStopInterval, rooms.ReconcileHoldStops)
+}
+
+// Every pass an installed broker runs beside its requests.
+func (self *ComputeEngine) startEnclaveLoops() {
+	rooms := self.enclaveRooms()
+	if rooms == nil {
+		return
+	}
+	self.startEnclaveStops()
 	self.startEnclaveLoop(rooms, rooms.settings.ReviewInterval, rooms.ReviewRooms)
 	self.startEnclaveLoop(rooms, rooms.settings.RoomListInterval, func(ctx context.Context) error {
 		_, err := rooms.ReconcileRoomList(ctx)
@@ -338,9 +382,9 @@ func (self *ComputeEngine) startEnclaveLoops() {
 		_, err := rooms.SweepRemoved(ctx)
 		return err
 	})
-	if broker.mcp != nil {
+	if mcp := self.deps.enclaves.mcp; mcp != nil {
 		self.startEnclaveLoop(rooms, rooms.settings.ReviewInterval, func(ctx context.Context) error {
-			_, err := broker.mcp.IdleSweep(ctx)
+			_, err := mcp.IdleSweep(ctx)
 			return err
 		})
 	}
@@ -352,7 +396,7 @@ func (self *ComputeEngine) startEnclaveLoop(rooms *EnclaveOrchestrator, interval
 		for self.ctx.Err() == nil && !self.isDraining() {
 			if rooms.installation.balanceStopAllowed(self.ctx) {
 				if err := pass(self.ctx); err != nil && self.ctx.Err() == nil {
-					self.log.V(1).Info("[compute] an enclave stop needs another review")
+					self.log.V(1).Info("[compute] an enclave needs another review")
 				}
 			}
 			select {

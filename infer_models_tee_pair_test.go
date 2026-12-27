@@ -43,8 +43,7 @@ func TestInferCatalogTeeDaemonForUr(t *testing.T) {
 	offer := func(version int, joined bool) {
 		t.Helper()
 		document := testInferModelsTeePolicyDocument(t, version, joined)
-		signer, namespace := world.signer()
-		if _, err := world.policyStore.Offer(document, testAttestSign(t, signer, namespace, document)); err != nil {
+		if _, err := world.policyStore.Offer(document, testAttestSign(t, world.keys.release, world.verifier.Namespace(), document)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -73,7 +72,7 @@ func TestInferCatalogTeeDaemonForUr(t *testing.T) {
 		world.engine = nil
 	})
 	routerWorld.router.remoteCatalog = remote
-	core := &Sidecar{log: NewNoopLogger(), settings: DefaultSidecarSettings()}
+	core := &Sidecar{log: NewNoopLogger(), settings: testDefaultSettings()}
 	// The complete JSON listing now reads the member's Chat choice. Use
 	// the synthetic member's in-memory store beside the synthetic policy.
 	member := newTestMemberConfigWorld(t)
@@ -94,7 +93,7 @@ func TestInferCatalogTeeDaemonForUr(t *testing.T) {
 	defer cancel()
 	daemon, err := NewDaemon(ctx, &DaemonSettings{
 		Instance: "test", StateDirectory: dir, SocketPath: socket, Home: dir,
-		Local: DefaultSidecarSettings().LocalSettings, Version: Version,
+		Local: DefaultSidecarSettings().LocalSettings, Ingest: testDefaultSettings().Ingest, Version: Version,
 	})
 	if err != nil {
 		t.Fatal(err)

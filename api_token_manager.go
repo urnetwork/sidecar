@@ -8,11 +8,11 @@
 //
 // A confirmed rejection, a 401 or a 200 whose error object holds a code other than restore_required, ends the
 // generation, never the sidecar: the owner moves to Unenrolled with identity, keys and admission kept, as §18.5 maps
-// it, session_revoked to session_ended, a child's to parent_lost (plan-CORE-parent-lost-signal), else refused, and a
-// token whose exp passed with no refresh to expired. Only a verified SidecarRevoke means Revoked, which is not this
-// file's to decide. restore_required, after a Postgres restore, is no rejection: the owner re-posts the newest
-// binding and each component's registrations, and the manager refreshes again (§19.10). Network errors and anything
-// else retry after the schedule's jitter.
+// it, session_revoked to session_ended, network_deleted to its own, a child's to parent_lost
+// (plan-CORE-parent-lost-signal), else refused, and a token whose exp passed with no refresh to expired. Only a
+// verified SidecarRevoke means Revoked, which is not this file's to decide. restore_required, after a Postgres
+// restore, is no rejection: the owner re-posts the newest binding and each component's registrations, and the manager
+// refreshes again (§19.10). Network errors and anything else retry after the schedule's jitter.
 //
 // A refresh request is level-triggered, a counter in a MonitorValue, so one made while a refresh is in flight is
 // honored when it returns rather than dropped with an edge nobody was waiting on. Every wait is on the sidecar's
@@ -56,6 +56,9 @@ type sidecarTokenManagerArgs struct {
 	Install func(byJwt string)
 	// The generation was refused: the owner moves to Unenrolled for reason.
 	Refused func(generation int64, reason SidecarStateReason)
+	// Asks the server, for byJwt whose exp has passed, whether its network was deleted meanwhile
+	// (identity_deleted_question.go): true for the server's own yes alone. It ends with ctx. Nil asks nothing.
+	Deleted func(ctx context.Context, byJwt string) bool
 	// restore_required: re-post the newest binding and each component's registrations (§19.10).
 	Restore func(ctx context.Context) error
 	// The retry wait after a failed refresh, a uniform draw below RefreshRetryTimeout. Nil draws one; a test fixes it.
@@ -309,7 +312,15 @@ func (self *sidecarTokenManager) run() {
 // One refresh of byJwt, the token this attempt presents.
 func (self *sidecarTokenManager) refresh(byJwt string) sidecarRefreshOutcome {
 	if expiration := sidecarJwtExpiration(byJwt); !expiration.IsZero() && !self.args.Clock.Now().Before(expiration) {
-		self.end(SidecarReasonExpired)
+		reason := SidecarReasonExpired
+		if self.args.Deleted != nil && self.args.Deleted(self.ctx, byJwt) {
+			reason = SidecarReasonNetworkDeleted
+		}
+		if self.ctx.Err() != nil {
+			// closed over the question: the next start asks it again
+			return sidecarRefreshFailed
+		}
+		self.end(reason)
 		return sidecarRefreshEnded
 	}
 	testHookBarrier("token.refresh.before", "")
@@ -343,6 +354,8 @@ func (self *sidecarTokenManager) refusedReason(apiErr *SidecarApiError) SidecarS
 	switch {
 	case apiErr.Code == SidecarApiCodeSessionRevoked:
 		return SidecarReasonSessionEnded
+	case apiErr.Code == SidecarApiCodeNetworkDeleted:
+		return SidecarReasonNetworkDeleted
 	case self.args.Child:
 		return SidecarReasonParentLost
 	}
@@ -470,6 +483,26 @@ func (self *Sidecar) restoreRegistrations(ctx context.Context, restorers []Sidec
 	return nil
 }
 
+// Why the newest generation that a refusal ended did.
+type sidecarEndedReason struct {
+	generation int64
+	reason     SidecarStateReason
+}
+
+// What generation, which ended and doesn't start again, says once its keychain is open: that its token expired, or that
+// its network was deleted, for which a host offers to erase what is left. "" for the rest, as before.
+func (self *Sidecar) expiredReason(generation int64) SidecarStateReason {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.endedReason.generation == generation {
+		switch reason := self.endedReason.reason; reason {
+		case SidecarReasonExpired, SidecarReasonNetworkDeleted:
+			return reason
+		}
+	}
+	return ""
+}
+
 // A refused generation's move: Online drops to Offline as its connection does, then Unenrolled with the reason, each
 // naming the generation and its sidecar, so an older generation's refusal is dropped (D-SDK-14), and one that comes after
 // a logout. The client is still up, so one that connects between the two moves drops to Offline again.
@@ -480,6 +513,14 @@ func (self *Sidecar) tokenRefusedOf(sidecarId *Id, generation int64, reason Side
 		return self.lifecycle.state == SidecarStateOnline && self.lifecycle.generation == generation &&
 			(sidecarId == nil || self.identity != nil && self.identity.SidecarId == *sidecarId)
 	}
+	// before the move, so whoever hears of it reads the reason; an older generation's refusal keeps the newer's
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.endedReason.generation <= generation {
+			self.endedReason = sidecarEndedReason{generation: generation, reason: reason}
+		}
+	}()
 	for {
 		if online() {
 			self.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: generation, sidecarId: sidecarId})

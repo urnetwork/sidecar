@@ -56,6 +56,8 @@ type RecordStreamRefusal struct {
 	Code protocol.EvsRefusalCode
 	// Whether evs recorded it against the push id.
 	Recorded bool
+	// Whether it says that the store's holder has no room (EvsError.storeFull).
+	holderFull bool
 }
 
 // Names the code and its status, nothing of the push.
@@ -158,13 +160,18 @@ type RecordStreamPush struct {
 	SlotRows []*RecordSlotRow
 	// In the push's order, each creating its path.
 	Entries []*RecordStreamEntry
-	// The body files the push creates, each at s/<n> (DESIGN-COMPUTE §24.5). A push holds at least one entry: a body
-	// rides beside its header or in a later push of the writer's that carries one.
+	// The body files the push creates, each at s/<n> (DESIGN-COMPUTE §24.5): beside its header, or in a later push of
+	// the writer's, which may carry bodies alone. That one has no slot, since each body's key is in its header's.
 	Bodies []*RecordStreamBody
 	// §7.9's pin the push declares at least, at which readers judge the writer's right (RECORD.md section 5.5's right
 	// step): a binding may declare a newer pin of the same chain, its own newest verified state's, and refuses while
 	// that state is below this one, so no entry's policy_version passes the pin it is judged at.
 	AuthPin *bridge.AuthPin
+}
+
+// Whether the push holds an entry, or bodies alone and then no slot.
+func (self *RecordStreamPush) Carries() bool {
+	return 0 < len(self.Entries) || 0 < len(self.Bodies) && len(self.SlotRows) == 0 && self.SlotId == (Id{})
 }
 
 // What a committed push answers: its ref's new version, and evs's time for it, the push time readers take, which evs
@@ -295,6 +302,9 @@ type RecordStreamErasure struct {
 	Complete        bool
 	// A completion names previously destroyed keys as evidence. It destroys no keys or entries itself.
 	Completion bool
+	// Nothing says that the eraser was the log's admin when it signed (evs_erase_judged.go): it hides what it names,
+	// and no device goes on from it (record_hidden.go).
+	Unchecked  bool
 	Keys       []*RecordSlotKey
 	SealedNote []byte
 }
@@ -337,8 +347,10 @@ type RecordStreams interface {
 	DepositRefs(ctx context.Context, repoId Id) ([]*RecordStreamHead, error)
 	// A deposit ref's unconsumed deposits, each given to visit in version order, its batch read for that visit alone:
 	// one batch at a time, never every standing batch at once (owner decision 815). An error visit answers ends the
-	// read with it.
-	ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, visit func(deposit *RecordStreamDepositVersion) error) error
+	// read with it. opens, nil for every deposit, is asked of each just before it opens, with what its push states and
+	// neither batch nor slot: one it leaves is passed over with nothing of it fetched, so a deposit that stands costs
+	// a pass no read.
+	ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, opens func(deposit *RecordStreamDepositVersion) bool, visit func(deposit *RecordStreamDepositVersion) error) error
 	// Commits a CONSUME. A deposit already gone is PATH_CONFLICT, which an ingester takes as consumed.
 	Consume(ctx context.Context, repoId Id, consume *RecordStreamConsume) (*RecordStreamCommit, error)
 	// Commits an ERASE, after which no slot holds its keys. NOTHING_TO_ERASE, recorded, when it names no key a slot
@@ -357,10 +369,13 @@ type RecordStreams interface {
 //	merge ref     a deposit ref used only for the merge, one a depositor and migration, ur/<sidecar_id>/merge/
 //	              <migration_id>: the merge's driver deposits every source entry there in time order, each
 //	              RecordDeposit keeping the source's log_id and, where the source erased the entry, its header alone
-//	              with no key or salt (record_merge.go)
+//	              with no key or salt (record_merge.go). A binding may keep it on the depositor's own device, and then
+//	              no other sidecar sees it
 //	merge stream  one an ingester and migration, holding what its ingest of the merge ref filed (record_ingest.go's
 //	              merge ingest) and nothing else, which the merge's EvsMoved closes: a Signed EvsMoved naming the
-//	              stream's head, v and C_v, by a repo admin of the log, after which it takes no push
+//	              stream's head, v and C_v, by a repo admin of the log, after which it takes no push. The close
+//	              carries the full keys of the writers that the log's merge entry vouches for (RecordMergeEntries),
+//	              since the log holds only their hashes
 //	vouch         one a repo admin, ingester and migration, ur/<sidecar_id>/merge-vouch/<migration_id>/<ingester>: an
 //	              EvsMoved of the same boundary, signed by another repo admin than the one who closed the stream, so
 //	              that readers go on taking it once that one administers the log no more
@@ -385,14 +400,16 @@ type RecordMergeStreams interface {
 	// stream is closed.
 	AppendMerged(ctx context.Context, repoId Id, migrationId Id, push *RecordStreamPush) (*RecordStreamCommit, error)
 	// Closes this sidecar's merge stream of migrationId with moved, a Signed EvsMoved (SignEvsMoved) naming the
-	// stream's head. The same bytes again answer as the first close did; an EvsMoved of another head, ref or
+	// stream's head, and the identity keys of the writers vouched for, each reader holding a key to its hash in the
+	// merge entry. The same bytes and keys again answer as the first close did; an EvsMoved of another head, ref or
 	// migration is INVALID, and a second one of the stream PATH_CONFLICT.
-	CloseMerged(ctx context.Context, repoId Id, migrationId Id, moved []byte) error
+	CloseMerged(ctx context.Context, repoId Id, migrationId Id, moved []byte, writerKeys [][]byte) error
 	// Files moved, this sidecar's own Signed EvsMoved of the boundary that closed the ingester's merge stream of
 	// migrationId: the same ref, head, migration and source Genesis. Once one of this sidecar's stands, another answers
 	// as the first did; one of another boundary, or of a stream that is not closed, is INVALID.
 	VouchMerged(ctx context.Context, repoId Id, ingesterSidecarId Id, migrationId Id, moved []byte) error
-	// The repo's merge streams, each with its EvsMoved once closed and those that vouch for it.
+	// The repo's merge streams, each with its EvsMoved once closed and those that vouch for it. An open one of another
+	// sidecar's, which nobody reads, may be missing.
 	MergedStreams(ctx context.Context, repoId Id) ([]*RecordMergeHead, error)
 	// A merge stream's verified committed pushes after afterVersion, oldest first, with no skipped versions. Each
 	// version gives its verified chain, and each entry is a blob the caller closes (CloseRecordStreamVersions).
@@ -444,6 +461,8 @@ type RecordMergeHead struct {
 	RefId Id
 	// A merge stream's Signed EvsMoved, byte for byte, once closed; nil while it is open, and for a merge ref.
 	Moved []byte
+	// The identity keys its close carried, in its order. None counts by itself (record_merge_vouched.go).
+	WriterKeys [][]byte
 	// The Signed EvsMoved of each sidecar that vouches for a closed merge stream (VouchMerged), byte for byte and in the
 	// order of their sidecars, each still to be verified; none for a merge ref.
 	Vouches [][]byte
@@ -503,7 +522,7 @@ func (self RecordStreamsUnavailable) DepositRefs(ctx context.Context, repoId Id)
 }
 
 // Refuses.
-func (self RecordStreamsUnavailable) ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, visit func(deposit *RecordStreamDepositVersion) error) error {
+func (self RecordStreamsUnavailable) ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, opens func(deposit *RecordStreamDepositVersion) bool, visit func(deposit *RecordStreamDepositVersion) error) error {
 	return ErrRecordStreamsUnavailable
 }
 
@@ -561,8 +580,9 @@ type RecordAuthView interface {
 	AtPosition(version uint64) (RecordAuthView, error)
 	// The time_ms of the first log entry after position after, up to this state, that ended the sidecar's right
 	// to write or deposit in repo; false when none did. An ingester holds a deposit declared at an earlier pin to
-	// it (RECORD.md section 5.4's right step).
-	RightEnded(repoId Id, sidecarId Id, after uint64) (int64, bool)
+	// it (RECORD.md section 5.4's right step). An error where this state no longer tells one of those positions: no
+	// answer, neither ended nor held.
+	RightEnded(repoId Id, sidecarId Id, after uint64) (int64, bool, error)
 	// The identity key the log admits for a sidecar, nil for none. A revoked sidecar keeps it, for what it signed
 	// while admitted.
 	IdentityKey(sidecarId Id) []byte
@@ -594,6 +614,77 @@ type RecordAuthView interface {
 	Vault(memberId Id) (Id, bool)
 }
 
+// One answer of a state's rows about a position it keeps no state for (record_auth_past.go).
+type recordPastAnswer int
+
+const (
+	recordPastUnknown recordPastAnswer = iota
+	recordPastNo
+	recordPastYes
+)
+
+// The answer as a word: no, yes or unknown.
+func (self recordPastAnswer) String() string {
+	switch self {
+	case recordPastNo:
+		return "no"
+	case recordPastYes:
+		return "yes"
+	}
+	return "unknown"
+}
+
+// What the rows say a sidecar held in a vault at a past position.
+type recordPastRight struct {
+	writes   recordPastAnswer
+	deposits recordPastAnswer
+	receipts recordPastAnswer
+}
+
+// Whether the rows say it held no right of any kind.
+func (self recordPastRight) none() bool {
+	return self.writes == recordPastNo && self.deposits == recordPastNo && self.receipts == recordPastNo
+}
+
+// It held no right of any kind.
+func recordPastNone() recordPastRight {
+	return recordPastRight{writes: recordPastNo, deposits: recordPastNo, receipts: recordPastNo}
+}
+
+// A state that can say what its rows hold of a position it keeps no state for. The config log's does; a stand-in that
+// does not leaves such a position unjudged, as before.
+type recordPastRights interface {
+	vaultRightAt(logId Id, sidecarId Id, position uint64) recordPastRight
+	// ownVault says whether logId is the vault of sidecarId's member now, which that member's devices alone write
+	// programs, keys and membership into (RECORD.md section 6.3). It is no question of a position.
+	ownVault(logId Id, sidecarId Id) recordPastAnswer
+}
+
+// A member's device whose revocation the state's rows hold.
+type recordRemovedDevice struct {
+	sidecarId Id
+	// its revocation's position, and its reason as the statement gives it
+	revokedAt uint64
+	reason    uint32
+}
+
+// A state that can list what a member's devices were. The config log's does; with a stand-in that does not, no device
+// says what it judged of a removed one (record_judged_word.go).
+type recordRemovedDevices interface {
+	// memberId's own removed devices, in the order of their revocations.
+	removedDevices(memberId Id) []*recordRemovedDevice
+	// where the device was admitted, and that entry's time in Unix milliseconds
+	deviceAdmitted(sidecarId Id) (uint64, int64)
+}
+
+// A state that holds the merge entries of §7.9's hosted designation (config_hosted_merge.go): which device gave a store
+// over, in which merge, and the writers of its sessions it vouches for. The config log's does. Over one that does not,
+// nobody vouches for a writer, and a merge stream's signer is judged as of now.
+type RecordMergeEntries interface {
+	// The merge entry of the store with this Genesis, by the SHA-256 of its Signed Genesis; false for none.
+	HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (ConfigHostedMerge, bool)
+}
+
 // The state a sidecar reads until TEAM's and ACL's states bind RecordAuthView: no pin, no key, no right and no log,
 // so every check that asks it refuses.
 type RecordAuthUnavailable struct{}
@@ -613,9 +704,9 @@ func (self RecordAuthUnavailable) AtPosition(version uint64) (RecordAuthView, er
 	return nil, ErrRecordAuthAhead
 }
 
-// Ended at the epoch, so no deposit declared at an earlier pin stands on this state.
-func (self RecordAuthUnavailable) RightEnded(repoId Id, sidecarId Id, after uint64) (int64, bool) {
-	return 0, true
+// Ahead of every position, so a deposit waits.
+func (self RecordAuthUnavailable) RightEnded(repoId Id, sidecarId Id, after uint64) (int64, bool, error) {
+	return 0, false, ErrRecordAuthAhead
 }
 
 // None.

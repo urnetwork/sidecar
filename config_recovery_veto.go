@@ -3,7 +3,11 @@
 //	valid veto  a RecoveryVeto whose entry lies between the proposal's entry o and its activation a, or one a device
 //	              holds (signed, or verified in HeadCheck) whose at.version is >= o and < a, either signed by an
 //	              AdminSet member's admitted device, never the proposed device or a read_only one, and countersigned
-//	              as the presence row asks
+//	              as the presence row asks. An Owner's own recovery takes an Owner's device, the person's own among
+//	              them, that its person agreed to (owner decision 1343; config_recovery_owner.go): an Admin is told of
+//	              it and can't stop it. By a device that a code of the person's let in it is valid and closes nothing: the
+//	              recovery then takes its signatures (owner decision 1376). It counts on the log alone, and no device
+//	              holds it
 //	precedence  a device that held a valid veto before it applied a refuses the activation: its log forks at a; one
 //	              that first verifies the veto after a only alarms
 //	late        a veto this device signed once it had the whole window to sign one, by its own clock, came too late:
@@ -71,11 +75,13 @@ func (self *ConfigState) vetoedProposal(veto *protocol.RecoveryVeto, timeMs int6
 	return proposal, nil, nil
 }
 
-// A RecoveryVeto: of an open proposal Recovery's window holds, by one standing member device of an AdminSet member,
-// not read_only, the subject's other devices included, never the device the proposal admits.
+// A RecoveryVeto: of an open proposal Recovery's window holds, by one standing member device of an AdminSet member, or of
+// the person whose recovery it is where a right by an own role holds it there (memberProtected), not read_only, the
+// subject's other devices included, never the device the proposal admits. An Owner's own recovery takes an Owner's
+// device (ownerVetoes); a veto that stands in a log from before that rule stays one.
 func configCheckRecoveryVeto(state *ConfigState, statement *configStatement) error {
 	veto := statement.body.(*protocol.RecoveryVeto)
-	_, proposedId, err := state.vetoedProposal(veto, statement.timeMs)
+	proposal, proposedId, err := state.vetoedProposal(veto, statement.timeMs)
 	if err != nil {
 		return err
 	}
@@ -83,18 +89,38 @@ func configCheckRecoveryVeto(state *ConfigState, statement *configStatement) err
 		return fmt.Errorf("%w: a veto takes one device's signature", ErrConfigSigner)
 	}
 	if _, ok := state.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return configRoleInAdminSet(role) && (proposedId == nil || signerId != *proposedId)
+		own := slices.ContainsFunc(proposal.statement.signers, func(signer ConfigSigner) bool {
+			return signer.Kind == ConfigSignerRecovery && signer.MemberId == memberId
+		})
+		return (configRoleInAdminSet(role) || own && state.GivenRights(memberId) != 0) && (proposedId == nil || signerId != *proposedId)
 	}); !ok {
 		return fmt.Errorf("%w: a veto needs an AdminSet member's admitted device", ErrConfigAuthority)
+	}
+	if state.recordedFeatureOn(AuthFeatureTeamRoles) && !state.ownerVetoes(proposal, statement.signers, statement.timeMs) {
+		return fmt.Errorf("%w: a veto of an Owner's recovery", ErrConfigNeedsOwner)
+	}
+	if state.recordedFeatureOn(AuthFeatureTeamRoles) {
+		if state.vetoesOwnRemoval(proposal, statement.signers, statement.timeMs) {
+			return fmt.Errorf("%w: a veto by the device to remove, which an Owner's other device signed", ErrConfigAuthority)
+		}
+		if state.contests(proposal, statement.signers) && !proposal.row.GetAlone() {
+			return fmt.Errorf("%w: the recovery takes its signatures already", ErrConfigRule)
+		}
 	}
 	return nil
 }
 
-// A RecoveryVeto's effect: the proposal closes, vetoed, here.
+// A RecoveryVeto's effect: the proposal closes, vetoed, here, or goes in by its signatures from here where the veto only
+// contests it.
 func configApplyRecoveryVeto(next *configStateBuilder, statement *configStatement) error {
 	proposalId := statement.body.(*protocol.RecoveryVeto).GetProposalId()
 	if len(proposalId) != sha256.Size || next.proposal([sha256.Size]byte(proposalId)) == nil {
 		return fmt.Errorf("%w: no such proposal", ErrConfigRule)
+	}
+	proposal := next.proposal([sha256.Size]byte(proposalId))
+	if next.state.recordedFeatureOn(AuthFeatureTeamRoles) && next.state.contests(proposal, statement.signers) {
+		next.setAlone(proposal, false)
+		return nil
 	}
 	next.closeProposal([sha256.Size]byte(proposalId), statement.n, ConfigProposalVetoed)
 	return nil
@@ -521,7 +547,10 @@ func (self *configHeldVeto) appliedAgainst(state *ConfigState) (uint64, bool) {
 }
 
 // Verifies a Signed RecoveryVeto at state: of an open proposal a window holds there, signed by whom its rule allows,
-// with any countersignature the presence row asks, and its at at or after the proposal's entry, on this chain.
+// with any countersignature the presence row asks, and its at at or after the proposal's entry, on this chain. One that
+// only contests an Owner's recovery is refused: whoever got a device in by a stolen code could otherwise pass it around,
+// never log it, and stop the logs of all who heard of it when the Owner comes back, until the Owner's new device is
+// revoked.
 func (self *ConfigState) verifyVeto(signedVeto []byte, signed *bridge.Signed, veto *protocol.RecoveryVeto) (*configHeldVeto, error) {
 	statement := &configStatement{
 		signedType: bridge.SignedType_SIGNED_RECOVERY_VETO,
@@ -549,6 +578,9 @@ func (self *ConfigState) verifyVeto(signedVeto []byte, signed *bridge.Signed, ve
 	at := veto.GetHeader().GetAt()
 	if at == nil || at.GetVersion() < proposal.row.GetProposedAt() || !self.OnChain(at) {
 		return nil, fmt.Errorf("%w: a held veto's at before its proposal or off this chain", ErrConfigReplay)
+	}
+	if self.recordedFeatureOn(AuthFeatureTeamRoles) && self.contests(proposal, statement.signers) {
+		return nil, fmt.Errorf("%w: a veto that only contests a recovery counts on the log alone", ErrConfigRule)
 	}
 	held := &configHeldVeto{
 		proposalId: proposal.id, signed: bytes.Clone(signedVeto), signerId: signer.SidecarId, at: at.GetVersion(), changes: self.activationChanges(proposal),

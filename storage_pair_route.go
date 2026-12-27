@@ -171,8 +171,8 @@ func (self *Sidecar) storagePairingIdentity(ctx context.Context, clientId Id) (*
 	return reply, nil
 }
 
-// Files this already authorized unpairing at the held island. A retry can return a previous, stronger revoke's
-// position, so read the durable entry and require the same Signed bytes before dispatching a hand-off.
+// Files this already authorized unpairing at the held island (StorageHeld.FilePairingRevoke), before a hand-off is
+// dispatched.
 func (self *Sidecar) applyIslandPairingRevoke(ctx context.Context, peerId Id, signed []byte) error {
 	if err := self.islandUnpairAllowed(); err != nil {
 		return err
@@ -185,31 +185,13 @@ func (self *Sidecar) applyIslandPairingRevoke(ctx context.Context, peerId Id, si
 	component.stateLock.Lock()
 	service, network := component.service, component.network
 	component.stateLock.Unlock()
-	if service == nil || network || service.networkId != identity.NetworkId {
+	if service == nil || network || service.NetworkId() != identity.NetworkId {
 		return ErrStorageStoreUnreachable
 	}
 	if err := verifyIslandPairingRevoke(signed, identity.IdentityPublicKey, identity.NetworkId, identity.SidecarId, peerId); err != nil {
 		return err
 	}
-	pin, err := service.logRoutes.PostConfigDelta(ctx, ConfigLogCaller{SidecarId: identity.SidecarId, InProcess: true}, signed)
-	if err != nil {
-		if !errors.Is(err, ErrConfigReplay) {
-			return err
-		}
-		pin, err = islandPairingRevokeAfterExpiry(ctx, service.sequencer, identity.NetworkId, peerId, signed, err)
-		if err != nil {
-			return err
-		}
-	}
-	entry, err := service.sequencer.entry(ctx, identity.NetworkId, pin.GetVersion())
-	if err != nil {
-		return err
-	}
-	if entry.value.GetKind() != bridge.AuthEntryKindStatement || !bytes.Equal(entry.pin.GetChain(), pin.GetChain()) ||
-		!bytes.Equal(entry.value.GetBody(), signed) {
-		return fmt.Errorf("%w: the island log has a different revocation at its reply's position", ErrSidecarActState)
-	}
-	return nil
+	return service.FilePairingRevoke(ctx, identity.SidecarId, peerId, signed)
 }
 
 // After an expired replay, locates the exact applied entry's pin or proves the original admission still stands.
@@ -420,7 +402,7 @@ func writeIslandPairingAnswer(w http.ResponseWriter, status int, answer *IslandP
 
 // Mounts the pairing route on service, the island this device holds. A network store mounts none: its designation
 // retired the pairings.
-func (self *Sidecar) mountIslandPairing(service *StorageService, network bool) error {
+func (self *Sidecar) mountIslandPairing(service StorageListenService, network bool) error {
 	if service == nil || network {
 		return nil
 	}

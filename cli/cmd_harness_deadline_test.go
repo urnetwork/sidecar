@@ -1,5 +1,5 @@
 // The deadline command only accepts a positive extension or a zoned time.
-package main
+package cli
 
 import (
 	"testing"

@@ -13,7 +13,9 @@
 //	-a         tracked files' changes and deletions staged first, as add -u stages them
 //	--amend    HEAD replaced by a commit of its parents, its author kept: refused once HEAD is in the history a
 //	           remote-tracking ref holds, which a fetch or a push put there, since evs never takes a rewrite, and
-//	           while a merge waits on its commit
+//	           while a merge waits on its commit. The headers another tool wrote (jj's change-id) are kept in their
+//	           bytes and order, except a signature, which the new commit breaks, and a legacy encoding, as git amends
+//	           it: the author and message re-encoded as UTF-8
 //	merge      a merge in progress (MERGE_HEAD, GIT-M13-06) is concluded: its commit's parents HEAD and MERGE_HEAD,
 //	           ours first, its message -m's or else MERGE_MSG's, as git's --no-edit takes it, made even where the tree
 //	           is HEAD's, and the merge's files removed after it
@@ -26,6 +28,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -54,10 +57,74 @@ var (
 type GitCommitter struct {
 	ClientId Id
 	Name     string
+	// The person whose agent it is, the author of what it commits, and on outside hosts its committer too; nil where
+	// their name isn't known.
+	Person *GitPerson
+	// Why their name isn't known, nil where they set none.
+	personErr error
+	// Hears that a commit was refused because they set none; nil for nobody.
+	wantPerson func()
+}
+
+// A commit in a worktree of an outside host's where the person's name isn't known.
+var ErrGitCommitNoPerson = errors.New("git: commits for outside git hosts carry your name and email, which aren't set")
+
+// The same where the person's name can't be read now, as while the device is offline.
+var ErrGitCommitPersonUnread = errors.New("git: your name and email for commits can't be read right now; try again once this device is online")
+
+// Whether a command writes commits or tags, which name who made them.
+func gitCommandCommits(command string) bool {
+	switch command {
+	case "commit", "merge", "pull", "stash", "tag":
+		return true
+	}
+	return false
+}
+
+// Who commits in this worktree: this sidecar's client (owner decision 81), or the person where the remote is on an
+// outside host, which knows no client (owner decision 1146). Such a commit names no agent: which one made it is in this
+// device's own history alone.
+func (self *GitRepository) committerOf(given *GitCommitter) (*GitCommitter, error) {
+	if gitHostRemote(self.state.Remote) {
+		if given != nil && given.personErr != nil {
+			return nil, ErrGitCommitPersonUnread
+		}
+		if given == nil || given.Person == nil {
+			if given != nil && given.wantPerson != nil {
+				given.wantPerson()
+			}
+			return nil, ErrGitCommitNoPerson
+		}
+		return &GitCommitter{Person: given.Person}, nil
+	}
+	if given == nil || given.ClientId == (Id{}) {
+		return nil, ErrGitCommitNoCommitter
+	}
+	return given, nil
+}
+
+// The person's ident at seconds since the epoch.
+func (self *GitPerson) ident(seconds int64) ([]byte, error) {
+	return (&EvsGitIdent{Name: []byte(self.Name), Email: []byte(self.Email), TimeSeconds: seconds, TimeZone: "+0000"}).Encode()
+}
+
+// Who wrote what committer, as committerOf answered it, commits at seconds: on an outside host the person, whatever the
+// worktree's config names; elsewhere the config's user, or the person, or the committer.
+func (self *GitRepository) authorIdent(committer *GitCommitter, committerIdent []byte, seconds int64) ([]byte, error) {
+	if !gitHostRemote(self.state.Remote) && self.userName != "" && self.userEmail != "" {
+		return (&GitPerson{Name: self.userName, Email: self.userEmail}).ident(seconds)
+	}
+	if committer.Person != nil {
+		return committer.Person.ident(seconds)
+	}
+	return committerIdent, nil
 }
 
 // The committer's ident at seconds since the epoch.
 func (self *GitCommitter) ident(seconds int64) ([]byte, error) {
+	if self.ClientId == (Id{}) && self.Person != nil {
+		return self.Person.ident(seconds)
+	}
 	return (&EvsGitIdent{Name: []byte(self.Name), Email: []byte(SidecarCommitterEmail(self.ClientId)), TimeSeconds: seconds, TimeZone: "+0000"}).Encode()
 }
 
@@ -179,23 +246,50 @@ func (self *GitRepository) pushed(ctx context.Context, commit EvsGitOid) (bool, 
 	if err != nil {
 		return false, err
 	}
-	walker := newGitPushSource(self.objects)
-	for _, ref := range tracked {
-		reached, err := walker.reachedBy(ctx, commit, []EvsGitOid{ref.Oid})
-		if err != nil {
-			return false, err
+	tips := make([]EvsGitOid, len(tracked))
+	for i, ref := range tracked {
+		tips[i] = ref.Oid
+	}
+	return newGitPushSource(self.objects).reachedBy(ctx, commit, tips)
+}
+
+// What an amend carries from the commit it replaces.
+type gitAmendCarried struct {
+	author       []byte
+	extraHeaders []byte
+	message      []byte
+}
+
+// The file header's --amend row over commit's headers, each with the continuation lines that follow it.
+func gitAmendCarries(commit *EvsGitCommit) *gitAmendCarried {
+	carried := &gitAmendCarried{author: commit.Author, message: commit.Message}
+	keep := false
+	for line := range bytes.Lines(commit.ExtraHeaders) {
+		if line[0] != ' ' {
+			name, value, _ := bytes.Cut(bytes.TrimSuffix(line, []byte("\n")), []byte(" "))
+			switch string(name) {
+			case "gpgsig", "gpgsig-sha256":
+				keep = false
+			case "encoding":
+				keep = false
+				carried.author = indexDecodeCharset(string(value), commit.Author)
+				carried.message = indexDecodeCharset(string(value), commit.Message)
+			default:
+				keep = true
+			}
 		}
-		if reached {
-			return true, nil
+		if keep {
+			carried.extraHeaders = append(carried.extraHeaders, line...)
 		}
 	}
-	return false, nil
+	return carried
 }
 
 // Commits the index: see the file header.
 func (self *GitRepository) Commit(ctx context.Context, args *GitCommitArgs) (*GitCommitResult, error) {
-	if args.Committer == nil || args.Committer.ClientId == (Id{}) {
-		return nil, ErrGitCommitNoCommitter
+	commits, err := self.committerOf(args.Committer)
+	if err != nil {
+		return nil, err
 	}
 	head, err := self.refs.Head()
 	if err != nil {
@@ -255,11 +349,15 @@ func (self *GitRepository) Commit(ctx context.Context, args *GitCommitArgs) (*Gi
 		}
 		message = gitCleanMessage([]string{held})
 	}
+	var carried *gitAmendCarried
+	if amended != nil && amended.Commit != nil {
+		carried = gitAmendCarries(amended.Commit)
+	}
 	if message == "" && amended != nil && len(args.Messages) == 0 {
-		if amended.Commit == nil {
+		if carried == nil {
 			return nil, fmt.Errorf("%w: the commit to amend does not read strictly", ErrGitCommitEmptyMessage)
 		}
-		message = string(amended.Commit.Message)
+		message = string(carried.message)
 	}
 	if message == "" {
 		return nil, ErrGitCommitEmptyMessage
@@ -286,20 +384,20 @@ func (self *GitRepository) Commit(ctx context.Context, args *GitCommitArgs) (*Gi
 		return nil, ErrGitCommitNothing
 	}
 	now := clockOrReal(self.settings.Clock).Now().Unix()
-	committer, err := args.Committer.ident(now)
+	committer, err := commits.ident(now)
 	if err != nil {
 		return nil, fmt.Errorf("%w: an agent name git takes as no committer name", ErrGitCommitNoCommitter)
 	}
-	author := committer
-	if self.userName != "" && self.userEmail != "" {
-		if author, err = (&EvsGitIdent{Name: []byte(self.userName), Email: []byte(self.userEmail), TimeSeconds: now, TimeZone: "+0000"}).Encode(); err != nil {
-			return nil, err
-		}
+	author, err := self.authorIdent(commits, committer, now)
+	if err != nil {
+		return nil, err
 	}
-	if amended != nil && amended.Commit != nil {
-		author = amended.Commit.Author
+	var extraHeaders []byte
+	if carried != nil {
+		author, extraHeaders = carried.author, carried.extraHeaders
 	}
-	oid, err := self.objects.WriteCommit(&EvsGitCommit{TreeOid: tree, ParentOids: parents, Author: author, Committer: committer, Message: []byte(message)})
+	oid, err := self.objects.WriteCommit(&EvsGitCommit{TreeOid: tree, ParentOids: parents, Author: author, Committer: committer,
+		ExtraHeaders: extraHeaders, Message: []byte(message)})
 	if err != nil {
 		return nil, err
 	}
@@ -402,7 +500,7 @@ func (self *GitRepository) stageTracked(ctx context.Context, index *GitIndex) (*
 		if entry.Stage != 0 || entry.Unwritten || entry.Mode == EvsGitModeGitlink {
 			continue
 		}
-		state, err := self.worktree.EntryState(ctx, entry, indexTime)
+		state, err := self.worktree.changeState(ctx, entry, indexTime)
 		if err != nil {
 			return nil, err
 		}

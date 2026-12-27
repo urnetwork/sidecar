@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // CO-53 orders the person's VM choices. It neither upgrades nor
 // downgrades a label. Only a verified report can establish that label.
@@ -53,4 +53,16 @@ func (self *CloudOffer) OrderEnclaveShapes() {
 		}
 	}
 	slices.SortStableFunc(self.Shapes, func(a string, b string) int { return rank(a) - rank(b) })
+}
+
+// The most the evidence of an enclave on machineType in cloud can cover (cloud_release.go): A1 on Intel's TDX, whose
+// registers measure all that boots, and AP on AMD's SEV-SNP, where the cloud vouches for a part.
+func cloudEnclaveLabel(cloud string, machineType string) ComputeLabel {
+	switch CloudEnclaveMachine(cloud, machineType) {
+	case "tdx":
+		return ComputeLabelA1
+	case "sev-snp":
+		return ComputeLabelAp
+	}
+	return ComputeLabelNone
 }

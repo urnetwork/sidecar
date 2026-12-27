@@ -1,7 +1,7 @@
 // ur uninstall removes the selected user or project installs in one approval. The gateway-only
 // form restores the default and revokes grants while leaving ordinary configuration in place.
 
-package main
+package cli
 
 import (
 	"context"
@@ -50,6 +50,20 @@ func runUrUninstallGateway(ctx context.Context, cli *urCli, options docopt.Opts)
 	stateDirectory, err := cli.stateDirectory(cli.instance)
 	if err != nil {
 		return err
+	}
+	unreadable, err := urUnreadableInstalls(cli, stateDirectory, "", []string{harness})
+	if err != nil {
+		return err
+	}
+	if err := unreadable[harness]; err != nil {
+		return err
+	}
+	unfinished, _, err := urUnfinishedInstalls(cli, stateDirectory, home, "", []string{harness})
+	if err != nil {
+		return err
+	}
+	if 0 < len(unfinished) {
+		return fmt.Errorf("nothing changed. %s stopped before its end: %s puts it back", unfinished[0].name(), unfinished[0].command(cli))
 	}
 	plan, err := mcp.PlanHarnessGatewayUninstall(&mcp.HarnessGatewayUninstallArgs{
 		Harness:        harness,

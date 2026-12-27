@@ -2,7 +2,7 @@
 // appointment (DESIGN-COMPUTE §11.7's "When a keeper stops being one"). The person is asked once, on /dev/tty, by a
 // question that names each enclave. With no network the uninstall goes on all the same: the appointment stays in
 // the enclave's settings and ends as soon as a device of theirs can write there, which the command says.
-package main
+package cli
 
 import (
 	"context"

@@ -614,26 +614,62 @@ func (self *SmtpHaltLadder) hint(ctx context.Context, networkId sidecar.Id, kind
 	self.hints.Add(1, smtpHaltHintOk)
 }
 
-// The complaints of the network that arrived in the halt's window, counted as §14.8 counts them.
-func (self *SmtpHaltLadder) countedBefore(ctx context.Context, halt *SmtpHalt) ([]*SmtpComplaint, error) {
-	since := halt.StartTime.Add(-self.settings.HaltWindow)
-	complaints, err := self.deps.Halts.FindComplaints(ctx, &SmtpComplaintKey{NetworkId: halt.NetworkId, Since: since})
+// Whether a complaint's halt still holds, by its rule over the window it was set in or over the one that ends now: a
+// complaint that came during the halt set none of its own, so it counts here. Each hash counts once from the first
+// window's start on, and a not-spam cancels what it names whenever it came.
+func (self *SmtpHaltLadder) complaintHaltHolds(ctx context.Context, halt *SmtpHalt, now time.Time) (bool, error) {
+	complaints, err := self.deps.Halts.FindComplaints(ctx, &SmtpComplaintKey{NetworkId: halt.NetworkId, Since: halt.StartTime.Add(-self.settings.HaltWindow)})
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	held := []*SmtpComplaint{}
-	for _, complaint := range complaints {
-		// a not-spam that came since still cancels what it names
-		if complaint.Type == SmtpComplaintTypeNotSpam || !complaint.ArrivalTime.After(halt.StartTime) {
-			held = append(held, complaint)
+	counted := smtpCountedComplaints(complaints)
+	for _, end := range []time.Time{halt.StartTime, now} {
+		since := end.Add(-self.settings.HaltWindow)
+		matching := 0
+		for _, complaint := range counted {
+			if complaint.ArrivalTime.Before(since) || complaint.ArrivalTime.After(end) {
+				continue
+			}
+			label := smtpReportLabel(self.settings, complaint.Domain)
+			switch halt.Trigger {
+			case SmtpHaltTriggerLabelComplaint:
+				if label == halt.Label {
+					matching += 1
+				}
+			case SmtpHaltTriggerCommunityComplaint:
+				if label == "" {
+					matching += 1
+				}
+			case SmtpHaltTriggerFraud:
+				if smtpHaltRuleFraud(complaint.Type) {
+					matching += 1
+				}
+			default:
+				matching += 1
+			}
+		}
+		holds := 0 < matching
+		if halt.Trigger == SmtpHaltTriggerProRate || halt.Trigger == SmtpHaltTriggerTeamRate {
+			recipientCount, err := self.deps.Lookups.RecipientCount(ctx, halt.NetworkId, since)
+			if err != nil {
+				return false, err
+			}
+			basisPoints, floor := self.settings.HaltProComplaintBasisPoints, self.settings.HaltProComplaintFloor
+			if halt.Trigger == SmtpHaltTriggerTeamRate {
+				basisPoints, floor = self.settings.HaltTeamComplaintBasisPoints, self.settings.HaltTeamComplaintFloor
+			}
+			holds = smtpHaltRuleRate(uint64(matching), recipientCount, basisPoints, floor)
+		}
+		if holds {
+			return true, nil
 		}
 	}
-	return smtpCountedComplaints(held), nil
+	return false, nil
 }
 
-// Rechecks a halt for POST /smtp/appeal: its complaints counted again, a duplicate once and one a not-spam
-// cancelled not at all, and lifts it when its rule no longer holds. lifted is false for a halt that still
-// holds, one not found or ended, and for record cuts and hard bounces, which §21 reviews.
+// Rechecks a halt for POST /smtp/appeal: its complaints counted again, those that came since with them, a duplicate
+// once and one a not-spam cancelled not at all, and lifts it when its rule no longer holds. lifted is false for a halt
+// that still holds, one not found or ended, and for record cuts and hard bounces, which §21 reviews.
 func (self *SmtpHaltLadder) Lift(ctx context.Context, networkId sidecar.Id, haltId sidecar.Id) (lifted bool, err error) {
 	self.applyLock.Lock()
 	defer self.applyLock.Unlock()
@@ -654,43 +690,8 @@ func (self *SmtpHaltLadder) Lift(ctx context.Context, networkId sidecar.Id, halt
 	holds := true
 	switch halt.Trigger {
 	case SmtpHaltTriggerLabelComplaint, SmtpHaltTriggerCommunityComplaint, SmtpHaltTriggerFraud, SmtpHaltTriggerProRate, SmtpHaltTriggerTeamRate:
-		counted, err := self.countedBefore(ctx, halt)
-		if err != nil {
+		if holds, err = self.complaintHaltHolds(ctx, halt, now); err != nil {
 			return false, err
-		}
-		matching := 0
-		for _, complaint := range counted {
-			label := smtpReportLabel(self.settings, complaint.Domain)
-			switch halt.Trigger {
-			case SmtpHaltTriggerLabelComplaint:
-				if label == halt.Label {
-					matching += 1
-				}
-			case SmtpHaltTriggerCommunityComplaint:
-				if label == "" {
-					matching += 1
-				}
-			case SmtpHaltTriggerFraud:
-				if smtpHaltRuleFraud(complaint.Type) {
-					matching += 1
-				}
-			default:
-				matching += 1
-			}
-		}
-		switch halt.Trigger {
-		case SmtpHaltTriggerProRate, SmtpHaltTriggerTeamRate:
-			recipientCount, err := self.deps.Lookups.RecipientCount(ctx, networkId, halt.StartTime.Add(-self.settings.HaltWindow))
-			if err != nil {
-				return false, err
-			}
-			basisPoints, floor := self.settings.HaltProComplaintBasisPoints, self.settings.HaltProComplaintFloor
-			if halt.Trigger == SmtpHaltTriggerTeamRate {
-				basisPoints, floor = self.settings.HaltTeamComplaintBasisPoints, self.settings.HaltTeamComplaintFloor
-			}
-			holds = smtpHaltRuleRate(uint64(matching), recipientCount, basisPoints, floor)
-		default:
-			holds = 0 < matching
 		}
 	case SmtpHaltTriggerSecondLabel:
 		labelHalts, err := self.deps.Halts.FindHalts(ctx, networkId, halt.StartTime.Add(-self.settings.HaltWindow))

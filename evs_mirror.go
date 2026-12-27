@@ -20,21 +20,28 @@
 //	       keeps no key of its own
 //
 // ERASE first (§11.12's after row, §11.13's erasure row): the repo's erasure ref is synced before any other ref, and
-// each ERASE the mirror takes removes the slot copies it covers before the next ref's objects are read, so no stale
-// slot copy is held past the sync that saw its ERASE. evs strips the erased keys from its own slot (QD-096), and a
-// removed copy is read again from evs at the end of the sync: the stripped slot replaces it, and a slot evs no longer
-// holds because every key in it was erased counts as erased, not missing. The device that signs an ERASE keeps it
-// (§19.10's 30-day window) by mirroring the erasure ref like any other. Where an import took the erasure ref's versions
-// held, the ERASEs the store in use took since are applied all the same, for the slots of the refs that go on there.
+// each ERASE the mirror takes drops the keys it names from the slot copies held, as evs does from its own (QD-096),
+// before the next ref's objects are read, so no erased key is held past the sync that saw its ERASE. A copy left with
+// no key is removed and counts as erased, not missing; so does a slot the mirror doesn't hold and evs, asked at the
+// sync's end, holds no longer. The device that signs an ERASE keeps it (§19.10's 30-day window) by mirroring the
+// erasure ref like any other. Where an import took the erasure ref's versions held, the ERASEs the store in use took
+// since are applied all the same, for the slots of the refs that go on there.
+//
+// An ERASE that nothing says a standing admin signed (evs_erase_judged.go) takes no key from a copy held: evs dropped
+// it, so the mirror may hold the last one. Its version waits in the state and is judged again at each sync, until its
+// signer counts, an admin's ERASE names the same keys, or a person says so on this device (EraseWaiting): evs takes no
+// second ERASE of a key it dropped, so no other device's answer comes here by itself. Whoever connects Sync shows
+// WaitingErasures to the person, or a mail that was deleted in good faith stays readable from this copy.
 //
 // The mirror moves only forward: a head below the version it holds, or the same version on another chain, is evs's
 // lie, alarmed and kept out (I-16). Where an import took the versions held (evs_imported.go) no head is a lie, and each
 // is kept out: the mirror goes on holding what the store in use does not. A head past what is held tells which history
 // it is by the statement the store has at the version held, since the clock may have been set between the two; one below
 // it, which cannot, by the imports settled since the sync that left the mirror there, and by the clock where that sync was
-// cut short. A ref is raised to the last version whose every named object is held; an object evs answers missing stays
-// named in the mirror's state, which coverage reports (evs_mirror_coverage.go). A hash check (Check) rereads everything
-// held, so a mirror that rotted on disk is reported partial.
+// cut short. A ref is raised to the last version whose every introduced object is held; an object evs answers missing
+// stays named in the mirror's state, which coverage reports (evs_mirror_coverage.go), and so does a segment a version
+// names that another push introduced (evs_mirror_cited.go). A hash check (Check) rereads everything held, so a mirror that
+// rotted on disk is reported partial, and the next sync reads back what it found absent.
 //
 // This device's own pins hold each listed head too, as the listing asked at them, taken before it (askRepo), never as
 // another call of the client raised them since: a head below its ref's is a fork, alarmed. A ref the mirror holds
@@ -70,11 +77,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"slices"
 	"sort"
 	"sync"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -100,6 +109,9 @@ type EvsMirror struct {
 	store    *EvsMirrorStore
 	settings *EvsMirrorSettings
 
+	// told of each object newly held, by its bytes; nil for nobody (storage_home_engine.go)
+	copied func(byteCount int64) error
+
 	// one sync or check at a time, so two never race a ref's raise or the state file
 	runLock sync.Mutex
 }
@@ -107,12 +119,23 @@ type EvsMirror struct {
 // The full mirror of repoId on this client's store. settings nil takes the defaults. Nothing is read or written until
 // a sync.
 func NewEvsMirror(client *EvsClient, repoId Id, settings *EvsMirrorSettings) (*EvsMirror, error) {
+	mirror, err := openEvsMirror(client, repoId, settings)
+	if err != nil {
+		return nil, err
+	}
+	mirror.store.keepFull()
+	return mirror, nil
+}
+
+// A mirror over what this client's store happens to hold of repoId, to read held statements and records through. The
+// store stays the kind it is: a cache goes on evicting, and loses what a proved drop lists.
+func openEvsMirror(client *EvsClient, repoId Id, settings *EvsMirrorSettings) (*EvsMirror, error) {
 	if settings == nil {
 		settings = DefaultEvsMirrorSettings()
 	}
 	switch {
-	case settings.HeadLag <= 0 || settings.CheckMaxAge <= 0:
-		return nil, fmt.Errorf("%w: a mirror's lag and check age are positive", errInvalidSettings)
+	case settings.HeadLag <= 0 || settings.CheckMaxAge <= 0 || settings.DropUnlistedAge <= 0 || settings.CitedAskInterval <= 0:
+		return nil, fmt.Errorf("%w: a mirror's lag and ages are positive", errInvalidSettings)
 	case settings.ReadObjectCount <= 0 || settings.ReadRangeCount <= 0 || settings.ReadRangeByteCount <= 0 || settings.MissingNameCount <= 0:
 		return nil, fmt.Errorf("%w: a mirror's read bounds are positive", errInvalidSettings)
 	}
@@ -120,7 +143,6 @@ func NewEvsMirror(client *EvsClient, repoId Id, settings *EvsMirrorSettings) (*E
 	if err != nil {
 		return nil, err
 	}
-	store.protectContents()
 	return &EvsMirror{client: client, repoId: repoId, store: store, settings: settings}, nil
 }
 
@@ -174,14 +196,27 @@ type evsMirrorState struct {
 	ErasedThrough uint64 `json:"erased_through,omitempty"`
 	// The ERASEs applied of the store an import left in use, where it took the versions of the erasure ref held.
 	ErasedSince *evsMirrorErasedSince `json:"erased_since,omitempty"`
-	// Slot copies an ERASE removed that a sync has not read again from evs.
+	// Slots an ERASE named that the mirror didn't hold and no sync has read from evs since.
 	StaleSlotIds []string `json:"stale_slot_ids,omitempty"`
+	// The ERASEs nothing says an admin signed, whose keys the copies keep, at most evsErasureUncheckedCount of them:
+	// one past it is not judged again.
+	WaitingErasures []uint64 `json:"waiting_erasures,omitempty"`
 	// What the last hash check found wrong, by object name.
 	CheckFailures []string `json:"check_failures,omitempty"`
 	// Generations a push names whose key gkm did not give.
 	KeyGenerationsMissing []uint64 `json:"key_generations_missing,omitempty"`
-	// The DROPs held whose window has not passed or whose apply has not run (evs_mirror_format2.go).
+	// The DROPs held that no held cancel names, those executed among them (evs_mirror_format2.go).
 	PendingDrops []*EvsMirrorDrop `json:"pending_drops,omitempty"`
+	// The segments held versions name that the mirror lacks (evs_mirror_cited.go), at most MissingNameCount of them, how
+	// many in all, and when the held records were last gone through for the rest.
+	Cited         []*EvsMirrorCited `json:"cited,omitempty"`
+	CitedCount    int               `json:"cited_count,omitempty"`
+	CitedLookedMs int64             `json:"cited_looked_ms,omitempty"`
+	// Per ref, the lowest version whose dropped content the mirror never held, by one segment it names.
+	DroppedLacking []*EvsMirrorMissing `json:"dropped_lacking,omitempty"`
+	// The refs this device knows, evs leaves out of a whole list and the mirror lacks versions of, as the last sync that
+	// asked evs of its drops found them, ascending: no drop is proved beside one.
+	UnlistedRefIds []Id `json:"unlisted_ref_ids,omitempty"`
 }
 
 // How far a mirror applied the ERASEs of the store the import of MigrationId left in use: its own numbers, which are not
@@ -235,19 +270,24 @@ type EvsMirrorSyncResult struct {
 	VersionCount int
 	// Objects newly held: records, segments, slots and map parts.
 	ObjectCount int
-	// ERASEs applied, and the slot copies they removed.
+	// What those objects hold, in a migration's copy alone.
+	ByteCount int64
+	// ERASEs applied, and the slot copies they took keys from.
 	ErasureCount     int
 	RemovedSlotCount int
+	// ERASEs that wait, as nothing says that an admin signed them: they took no key.
+	WaitingErasureCount int
 	// Objects a push names that evs did not serve.
 	MissingCount int
 	// Refs whose head evs answered below the mirror, or on the history an import brought in its place, kept out.
 	LowerRefIds []Id
-	// Format 2: replaced versionless versions' kind-5 segment copies the newest-version rule took out, and executed
-	// drops applied (evs_mirror_format2.go).
+	// Format 2: replaced versionless versions' kind-5 segment copies the newest-version rule took out, and drops found
+	// executed, whose copies elsewhere on this device went (evs_mirror_format2.go).
 	CollectedCount int
 	DropCount      int
 	// Format 2: segments evs no longer serves that the mirror holds complete with no content, of a replaced
-	// versionless version and of a version an executed drop lists (evs_mirror_format2.go).
+	// versionless version and of a version an executed drop lists, and with the latter its slots and the entry versions
+	// evs withholds for one (evs_mirror_format2.go).
 	ReplacedMissingCount int
 	DroppedMissingCount  int
 }
@@ -294,9 +334,18 @@ func (self *EvsMirror) Sync(ctx context.Context) (*EvsMirrorSyncResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	heads, endpoint, err := self.listHeadsFrom(ctx)
+	// evs's word on the drops held, before the heads it speaks of are listed, both by one store (applyDrops)
+	_, asked := self.client.http.selection(ctx)
+	dropTable, err := self.askDrops(ctx, state.PendingDrops)
 	if err != nil {
 		return nil, err
+	}
+	heads, whole, endpoint, err := self.listHeadsFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, listed := self.client.http.selection(ctx); listed != asked || !whole {
+		dropTable = nil
 	}
 	// each ref's read in flight until its raise, so another raise meanwhile keeps the chains that place its head
 	for _, head := range heads {
@@ -306,14 +355,8 @@ func (self *EvsMirror) Sync(ctx context.Context) (*EvsMirrorSyncResult, error) {
 	}
 	result := &EvsMirrorSyncResult{}
 	missing := &evsMirrorMissingSet{limit: self.settings.MissingNameCount, nameSet: map[string]bool{}, erasedOk: map[string]bool{}}
-	erasedSlotIds := map[string]bool{}
-	for _, slotId := range state.ErasedSlotIds {
-		erasedSlotIds[slotId] = true
-	}
-	staleSlotIds := map[string]bool{}
-	for _, slotId := range state.StaleSlotIds {
-		staleSlotIds[slotId] = true
-	}
+	erasedSlotIds := evsMirrorSet(state.ErasedSlotIds)
+	staleSlotIds := evsMirrorSet(state.StaleSlotIds)
 	keyGenerations := map[uint64]bool{}
 	run := &evsMirrorRun{
 		mirror:         self,
@@ -323,13 +366,23 @@ func (self *EvsMirror) Sync(ctx context.Context) (*EvsMirrorSyncResult, error) {
 		staleSlotIds:   staleSlotIds,
 		keyGenerations: keyGenerations,
 		erasedThrough:  state.ErasedThrough,
+		asks:           asks,
+		dropTable:      dropTable,
+		waiting:        state.WaitingErasures,
 		erasedSince:    state.ErasedSince,
 		drops:          state.PendingDrops,
+		unlistedRefIds: state.UnlistedRefIds,
 		listedImportId: listedImportId,
 		refIdStates:    map[Id]*EvsMirrorRefState{},
 	}
 	for _, refState := range state.Refs {
 		run.refIdStates[refState.RefId] = refState
+	}
+	for _, lacking := range state.DroppedLacking {
+		run.noteDroppedLacking(lacking)
+	}
+	if err := run.applyWaitingErasures(ctx); err != nil {
+		return nil, err
 	}
 	// a generation gkm gave no key for at an earlier sync is asked again, so a key still missing stays named
 	for _, generation := range state.KeyGenerationsMissing {
@@ -347,15 +400,22 @@ func (self *EvsMirror) Sync(ctx context.Context) (*EvsMirrorSyncResult, error) {
 	if err := run.rereadStaleSlots(ctx); err != nil {
 		return nil, err
 	}
+	if err := run.readCited(ctx, state); err != nil {
+		return nil, err
+	}
 	if err := run.applyDrops(ctx, refStates); err != nil {
 		return nil, err
 	}
 	state.PendingDrops = run.drops
+	state.DroppedLacking = run.droppedLackings()
+	state.UnlistedRefIds = run.unlistedRefIds
 	state.SyncedMs = self.client.clock.Now().UnixMilli()
 	state.Refs = refStates
 	state.Missing = missing.named
 	state.MissingCount = missing.count
 	state.ErasedThrough = run.erasedThrough
+	state.WaitingErasures = run.waiting
+	result.WaitingErasureCount = len(run.waiting)
 	state.ErasedSince = run.erasedSince
 	state.ErasedSlotIds = evsMirrorSortedKeys(erasedSlotIds)
 	state.StaleSlotIds = evsMirrorSortedKeys(staleSlotIds)
@@ -373,6 +433,15 @@ func (self *EvsMirror) Sync(ctx context.Context) (*EvsMirrorSyncResult, error) {
 	return result, nil
 }
 
+// The names as a set.
+func evsMirrorSet(names []string) map[string]bool {
+	set := map[string]bool{}
+	for _, name := range names {
+		set[name] = true
+	}
+	return set
+}
+
 // The members of set, sorted.
 func evsMirrorSortedKeys(set map[string]bool) []string {
 	keys := make([]string, 0, len(set))
@@ -388,12 +457,13 @@ func evsMirrorSortedKeys(set map[string]bool) []string {
 // Every ref evs lists for the repo, the erasure ref first, then by ref id, so ERASEs apply before any other ref's
 // slots are read.
 func (self *EvsMirror) listHeads(ctx context.Context) ([]*protocol.EvsHeadSummary, error) {
-	heads, _, err := self.listHeadsFrom(ctx)
+	heads, _, _, err := self.listHeadsFrom(ctx)
 	return heads, err
 }
 
-// Returns the listed heads and the endpoint that answered, so DROP evidence stays with its source.
-func (self *EvsMirror) listHeadsFrom(ctx context.Context) ([]*protocol.EvsHeadSummary, *evsHttpEndpoint, error) {
+// Returns the listed heads, whether evs says they are every ref of the repo, and the endpoint that answered, so DROP
+// evidence stays with its source. `all` is the reply's last field, so an answer cut short that still parses lacks it.
+func (self *EvsMirror) listHeadsFrom(ctx context.Context) ([]*protocol.EvsHeadSummary, bool, *evsHttpEndpoint, error) {
 	reply := &protocol.EvsRefsReply{}
 	endpoint, err := self.client.http.callMessageFrom(ctx, &evsCall{
 		route:  "GET /evs/v1/repos/{repo_id}/refs",
@@ -404,17 +474,17 @@ func (self *EvsMirror) listHeadsFrom(ctx context.Context) ([]*protocol.EvsHeadSu
 		retry:  true,
 	}, reply)
 	if err != nil {
-		return nil, nil, err
+		return nil, false, nil, err
 	}
 	if reply.GetFormat() == 2 && self.client.format2Reader() == nil {
 		// a format-2 repo is mirrored by a format-2 reader alone (evs_mirror_format2.go)
-		return nil, nil, fmt.Errorf("%w: a format-2 repo's mirror needs the format-2 reader", ErrEvsFormatUnsupported)
+		return nil, false, nil, fmt.Errorf("%w: a format-2 repo's mirror needs the format-2 reader", ErrEvsFormatUnsupported)
 	}
 	erasureRefId := EvsErasureRefId(self.repoId)
 	heads := []*protocol.EvsHeadSummary{}
 	for _, head := range reply.GetRefs() {
 		if _, err := IdFromBytes(head.GetRefId()); err != nil {
-			return nil, nil, fmt.Errorf("%w: a listed ref's id", ErrEvsReplyInvalid)
+			return nil, false, nil, fmt.Errorf("%w: a listed ref's id", ErrEvsReplyInvalid)
 		}
 		heads = append(heads, head)
 	}
@@ -430,7 +500,7 @@ func (self *EvsMirror) listHeadsFrom(ctx context.Context) ([]*protocol.EvsHeadSu
 		}
 		return bytes.Compare(heads[i].GetRefId(), heads[j].GetRefId()) < 0
 	})
-	return heads, endpoint, nil
+	return heads, reply.GetAll(), endpoint, nil
 }
 
 // One sync's work across refs.
@@ -438,27 +508,42 @@ type evsMirrorRun struct {
 	mirror  *EvsMirror
 	result  *EvsMirrorSyncResult
 	missing *evsMirrorMissingSet
-	// the DROPs of the head walked last, for the versions evs sends as zeros
-	heldDrops *evsRefDrops
 	// a move's copy: the DROPs of the log it copies (evs_reseed_dropped.go)
 	replayDrops *evsReplayDrops
-	// slot ids, hex, an applied ERASE emptied, and those whose copy it removed to be read again
+	// slot ids, hex, an ERASE emptied, and those it named that are to be read from evs
 	erasedSlotIds  map[string]bool
 	staleSlotIds   map[string]bool
 	keyGenerations map[uint64]bool
 	erasedThrough  uint64
 	erasedSince    *evsMirrorErasedSince
+	// this device's pins as the listing asked at them
+	asks *evsPinRepoAsk
 	// the newest import settled before the listing was asked for, the zero id for none, and each ref as the last whole
 	// sync left it
 	listedImportId Id
 	refIdStates    map[Id]*EvsMirrorRefState
-	// the DROPs held whose apply has not run (evs_mirror_format2.go)
-	drops []*EvsMirrorDrop
+	// by segment id, what a held version names that the mirror lacks, and per ref the lowest version whose dropped content
+	// it lacks (evs_mirror_cited.go)
+	cited          map[string]evsMirrorRefVersion
+	droppedLacking map[Id]*EvsMirrorMissing
+	// the DROPs held whose apply has not run, and what evs said of them before the sync listed the heads, nil where it
+	// was not asked or gave no answer (evs_mirror_format2.go)
+	drops     []*EvsMirrorDrop
+	dropTable *evsDropTable
+	// the refs known here and left out of the list that the mirror lacks versions of
+	unlistedRefIds []Id
+	// the ERASEs that wait, and the erasure ref as this run judged it, nil before it had to
+	waiting  []uint64
+	erasures *evsMirrorErasures
+	// a storage move's judge of the source's ERASEs (evs_migration_objects.go), nil before its first
+	erasureRule *evsErasureRule
 	// format 2, per ref: the segments evs did not serve whose versions the walk's end judges, the newest version the
 	// walk held the records of that changes each token path, and whether the ref's head was read again
 	pending map[Id][]*evsMirrorPending
 	changes map[Id]map[string]uint64
 	reread  map[Id]bool
+	// per ref, the changes whose entry versions evs withheld, which the walk's end judges too (evs_mirror_elided.go)
+	elided map[Id][]*evsMirrorElided
 }
 
 // syncRef, again from a fresh listing's head where this device's pin of the ref moved in a way nothing places while
@@ -480,7 +565,7 @@ func (self *evsMirrorRun) syncRefAgain(
 		if listedImportId, _, _, err = mirror.client.pins.importedErasures(mirror.repoId); err != nil {
 			return nil, err
 		}
-		heads, source, err := mirror.listHeadsFrom(ctx)
+		heads, _, source, err := mirror.listHeadsFrom(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -664,26 +749,27 @@ func (self *evsMirrorRun) syncRef(
 		return nil, fmt.Errorf("%w: the log does not chain to the head", ErrEvsChainBroken)
 	}
 	head.Statements = walked
-	wholes := make([]bool, len(walked))
-	recordsThrough := fromVersion
+	wholes, records := make([]bool, len(walked)), make([]bool, len(walked))
 	for i, statement := range walked {
-		whole, records, err := self.mirrorVersion(ctx, head, statement)
-		if err != nil {
+		if wholes[i], records[i], err = self.mirrorVersion(ctx, head, statement); err != nil {
 			return nil, err
-		}
-		wholes[i] = whole
-		if records && recordsThrough+1 == statement.Version {
-			recordsThrough = statement.Version
 		}
 	}
 	// format 2: what evs no longer serves of a replaced or dropped version, judged once the walk holds what follows it,
 	// the head read again once when a replacement may have landed past it (evs_mirror_format2.go)
-	reread, source, err := self.resolvePending(ctx, head, walked, wholes)
+	reread, source, err := self.resolvePending(ctx, head, walked, wholes, records)
 	if err != nil {
 		return nil, err
 	}
 	if reread != nil {
 		return self.syncRef(ctx, reread, ask, source, importId)
+	}
+	recordsThrough := fromVersion
+	for i, statement := range walked {
+		if !records[i] {
+			break
+		}
+		recordsThrough = statement.Version
 	}
 	complete := len(walked)
 	if missing := slices.Index(wholes, false); missing >= 0 {
@@ -698,7 +784,7 @@ func (self *evsMirrorRun) syncRef(
 	}
 	if 0 < complete && refId == EvsErasureRefId(mirror.repoId) {
 		// no later sync applies these ERASEs once the ref is raised
-		if err := self.keepStaleSlots(); err != nil {
+		if err := self.keepErasures(); err != nil {
 			return nil, err
 		}
 	}
@@ -802,7 +888,7 @@ func (self *evsMirrorRun) judgeRef(ctx context.Context, summary *protocol.EvsHea
 		}
 		// a record at a time (owner decision 815)
 		check := newEvsMirrorRecordCheck(statement, int(statement.Push.GetPartCount())+1, false)
-		// held to its DROP when the record was taken; the rules judge such a change as the file's it was
+		// held to its DROP as the walk ended (evs_mirror_elided.go); the rules judge such a change as the file's it was
 		check.elided = true
 		whole := true
 		for part := uint32(0); part <= statement.Push.GetPartCount(); part += 1 {
@@ -869,8 +955,8 @@ func (self *evsMirrorRun) mirrorVersion(
 	if err != nil || !records {
 		return false, records, err
 	}
-	if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE) != 0 && refId == EvsErasureRefId(mirror.repoId) {
-		if err := self.applyErasure(statement, checked); err != nil {
+	if evsIsErase(statement) && refId == EvsErasureRefId(mirror.repoId) {
+		if err := self.applyErasure(ctx, statement, checked); err != nil {
 			return false, records, err
 		}
 	}
@@ -889,14 +975,19 @@ func (self *evsMirrorRun) mirrorVersion(
 			return false, records, fmt.Errorf("%w: new object kind %d", ErrEvsFormatUnsupported, object.Kind)
 		}
 	}
-	// format 2: what judges a segment evs does not serve at the walk's end (evs_mirror_format2.go)
+	// format 2: what judges a segment evs does not serve at the walk's end (evs_mirror_format2.go), and an entry version
+	// it withheld
 	self.noteChanges(head.RefId, statement.Version, checked)
+	self.noteElided(head.RefId, statement, checked)
 	names := self.segmentNames(statement, checked)
+	if err := self.noteCited(head.RefId, statement, checked); err != nil {
+		return false, records, err
+	}
 	segmentsWhole, err := self.mirrorSegments(ctx, head, statement, checked.segmentsApart(), names)
 	if err != nil {
 		return false, records, err
 	}
-	slotsWhole, err := self.mirrorSlots(ctx, head, statement, slotIds)
+	slotsWhole, err := self.mirrorSlots(ctx, head, statement, slotIds, self.slotNames(statement, checked))
 	if err != nil {
 		return false, records, err
 	}
@@ -961,16 +1052,12 @@ func (self *evsMirrorRun) noteGeneration(ctx context.Context, generation uint64)
 // whole, so no more than a round's reply and one record is held (owner decision 815). A record evs serves that holds
 // another statement fails the sync; one it does not serve is named missing, and its push checked no further.
 func (self *evsMirrorRun) mirrorRecords(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*EvsCheckedPayload, bool, error) {
-	return self.mirrorRecordsWithin(ctx, head, statement, nil, self.mirror.client.newBlobBudget(), func(walk evsChangeWalk) (bool, error) {
-		drops := self.refDrops(head)
-		err := drops.hold(ctx, statement, walk)
-		return !drops.past, err
-	})
+	return self.mirrorRecordsWithin(ctx, head, statement, nil, self.mirror.client.newBlobBudget(), nil)
 }
 
-// Checks one version's records with the caller's shared budget and optional multipart spool. hold holds each entry
-// version evs sent as zeros to a DROP before anything is kept: false leaves the version missing, as where the ref's head
-// does not reach the DROP yet, until the next sync walks to it.
+// Checks one version's records with the caller's shared budget and optional multipart spool. An entry version evs sent
+// as zeros is taken as Elided: hold holds each to a DROP before anything is kept, false leaving the version missing,
+// and nil leaves them to the walk's end (resolvePending).
 func (self *evsMirrorRun) mirrorRecordsWithin(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, spool *evsChangeSpool, budget *BlobBudget, hold func(walk evsChangeWalk) (bool, error)) (*EvsCheckedPayload, bool, error) {
 	mirror := self.mirror
 	push := statement.Statement.Push
@@ -1056,9 +1143,11 @@ func (self *evsMirrorRun) mirrorRecordsWithin(ctx context.Context, head *EvsVeri
 	if err != nil {
 		return nil, false, err
 	}
-	proven, err := hold((&evsPushContent{Payload: checked, spool: spool}).EachChange)
-	if err != nil {
-		return nil, false, err
+	proven := true
+	if hold != nil {
+		if proven, err = hold((&evsPushContent{Payload: checked, spool: spool}).EachChange); err != nil {
+			return nil, false, err
+		}
 	}
 	if !proven {
 		name, _ := EvsMirrorRecordKey(pushId, 0).Name()
@@ -1089,14 +1178,6 @@ func (self *evsMirrorRun) mirrorRecordsWithin(ctx context.Context, head *EvsVeri
 		self.result.ObjectCount += 1
 	}
 	return checked, true, nil
-}
-
-// The DROPs of head's ref, for the versions evs sends as zeros: one for each head the run walks.
-func (self *evsMirrorRun) refDrops(head *EvsVerifiedHead) *evsRefDrops {
-	if self.heldDrops == nil || self.heldDrops.head != head {
-		self.heldDrops = newEvsRefDrops(self.mirror.client.Repo(self.mirror.repoId), head)
-	}
-	return self.heldDrops
 }
 
 // The blob of the record of pushId's part a reply carried, nil for none: the one evs sent from its start, else any.
@@ -1376,8 +1457,9 @@ func (self *evsMirrorRun) mirrorSegments(ctx context.Context, head *EvsVerifiedH
 }
 
 // The slots a push introduced that the mirror lacks, read in rounds and put as evs holds them. A slot an applied
-// ERASE emptied that evs no longer holds is erased, not missing.
-func (self *evsMirrorRun) mirrorSlots(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, slotIds [][]byte) (bool, error) {
+// ERASE emptied that evs no longer holds is erased, not missing, and one evs does not serve that a version names is
+// judged at the walk's end, as a drop's job deletes its versions' slots.
+func (self *evsMirrorRun) mirrorSlots(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, slotIds [][]byte, names map[string]*evsMirrorNamed) (bool, error) {
 	mirror := self.mirror
 	needed := [][]byte{}
 	for _, slotId := range slotIds {
@@ -1401,7 +1483,11 @@ func (self *evsMirrorRun) mirrorSlots(ctx context.Context, head *EvsVerifiedHead
 	for _, slotId := range needed {
 		if !served[hex.EncodeToString(slotId)] {
 			name, _ := EvsMirrorSlotKey(slotId).Name()
-			self.missing.add(&EvsMirrorMissing{Family: EvsMirrorSlots, Name: name, RefId: head.RefId, Version: statement.Version})
+			missing := &EvsMirrorMissing{Family: EvsMirrorSlots, Name: name, RefId: head.RefId, Version: statement.Version}
+			if self.deferMissing(head.RefId, statement.Version, slotId, names, missing) {
+				continue
+			}
+			self.missing.add(missing)
 			whole = false
 		}
 	}
@@ -1587,14 +1673,133 @@ func evsMirrorServedMapPart(objects *evsReadObjects, mapSha256 []byte, part uint
 	return nil
 }
 
-// An ERASE taken from the erasure ref (§11.12's after row): the slot copies of its erased keys removed, each to be
-// read again from evs, which stripped them, by the end of this sync.
-func (self *evsMirrorRun) applyErasure(statement *EvsVerifiedStatement, checked *EvsCheckedPayload) error {
+// The statement the mirror holds at version of the erasure ref.
+func (self *EvsMirror) erasureStatement(version uint64) (*EvsStatement, error) {
+	reader, err := self.store.Open(EvsMirrorStatementKey(EvsErasureRefId(self.repoId), version))
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	statement, err := ParseEvsStatement(data)
+	if errors.Is(err, ErrEvsFormatUnsupported) {
+		statement, err = ParseEvsStatementFormat2(data)
+	}
+	return statement, err
+}
+
+// An ERASE that waits in a mirror: nothing says that an admin signed it.
+type EvsMirrorWaitingErasure struct {
+	Version         uint64
+	EraserSidecarId Id
+	Time            time.Time
+}
+
+// The ERASEs that wait, oldest first, for a person to answer. Those of one device are one question.
+func (self *EvsMirror) WaitingErasures() ([]*EvsMirrorWaitingErasure, error) {
+	self.runLock.Lock()
+	defer self.runLock.Unlock()
+	state, err := self.loadState()
+	if err != nil {
+		return nil, err
+	}
+	erasures := []*EvsMirrorWaitingErasure{}
+	for _, version := range state.WaitingErasures {
+		statement, err := self.erasureStatement(version)
+		if err != nil {
+			return nil, err
+		}
+		signerId, err := IdFromBytes(statement.Push.GetSignerSidecarId())
+		if err != nil {
+			return nil, err
+		}
+		erasures = append(erasures, &EvsMirrorWaitingErasure{Version: version, EraserSidecarId: signerId, Time: evsTime(statement.Push.GetTimeMs())})
+	}
+	return erasures, nil
+}
+
+// A person's answer that what the waiting ERASEs at versions name is to be erased: the copies drop it, without evs. A
+// version that doesn't wait changes nothing. One cut off goes on when it is called again.
+func (self *EvsMirror) EraseWaiting(ctx context.Context, versions []uint64) error {
+	self.runLock.Lock()
+	defer self.runLock.Unlock()
+	state, err := self.loadState()
+	if err != nil {
+		return err
+	}
+	run := &evsMirrorRun{
+		mirror: self, result: &EvsMirrorSyncResult{}, missing: &evsMirrorMissingSet{nameSet: map[string]bool{}},
+		erasedSlotIds: evsMirrorSet(state.ErasedSlotIds), staleSlotIds: evsMirrorSet(state.StaleSlotIds),
+	}
+	waiting := []uint64{}
+	for _, version := range state.WaitingErasures {
+		if !slices.Contains(versions, version) {
+			waiting = append(waiting, version)
+		} else if err := run.takeWaitingErasure(ctx, version); err != nil {
+			return err
+		}
+	}
+	state.WaitingErasures = waiting
+	state.ErasedSlotIds = evsMirrorSortedKeys(run.erasedSlotIds)
+	state.StaleSlotIds = evsMirrorSortedKeys(run.staleSlotIds)
+	return self.saveState(state)
+}
+
+// The erasure ref as one run judged it: its statements from the first, and the ERASEs that don't count in full.
+type evsMirrorErasures struct {
+	head      *EvsVerifiedHead
+	walked    []*EvsVerifiedStatement
+	unchecked map[uint64]bool
+}
+
+// The statement at version of the erasure ref, judged with the rest of it.
+func (self *evsMirrorRun) judgedErasure(ctx context.Context, version uint64) (statement *EvsVerifiedStatement, judged bool, err error) {
+	if self.erasures == nil || self.erasures.head.Version < version {
+		head, walked, unchecked, err := self.mirror.client.Repo(self.mirror.repoId).walkErasures(ctx, version-1)
+		if err != nil {
+			return nil, false, err
+		}
+		if walked == nil {
+			return nil, false, ErrEvsReadStale
+		}
+		self.erasures = &evsMirrorErasures{head: head, walked: walked, unchecked: unchecked}
+	}
+	index := slices.IndexFunc(self.erasures.walked, func(statement *EvsVerifiedStatement) bool { return statement.Version == version })
+	if index < 0 {
+		return nil, false, fmt.Errorf("%w: no version %d of the erasure ref", ErrEvsChainBroken, version)
+	}
+	return self.erasures.walked[index], !self.erasures.unchecked[version], nil
+}
+
+// An ERASE taken from the erasure ref (§11.12's after row; the file header's ERASE paragraphs).
+func (self *evsMirrorRun) applyErasure(ctx context.Context, statement *EvsVerifiedStatement, checked *EvsCheckedPayload) error {
 	if statement.Version <= self.erasedThrough {
 		return nil
 	}
-	if err := self.removeErased(checked); err != nil {
+	of, judged, err := self.judgedErasure(ctx, statement.Version)
+	if err != nil {
 		return err
+	}
+	if of.Chain != statement.Chain {
+		return fmt.Errorf("%w: another chain at version %d of the erasure ref", ErrEvsChainBroken, statement.Version)
+	}
+	if err := self.eraseSlots(checked.Erased, judged); err != nil {
+		return err
+	}
+	// a version walked again may wait already
+	self.waiting = slices.DeleteFunc(self.waiting, func(version uint64) bool { return version == statement.Version })
+	switch {
+	case judged:
+		self.result.ErasureCount += 1
+	case statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_COMPLETION) != 0:
+		// it destroyed nothing: the ERASE it ends waits by itself
+	case len(self.waiting) < evsErasureUncheckedCount:
+		self.waiting = append(self.waiting, statement.Version)
+	default:
+		self.mirror.client.log.Warningf("[evs]the ERASE at version %d of %s is not judged again: too many wait", statement.Version, self.mirror.repoId)
 	}
 	self.erasedThrough = statement.Version
 	return nil
@@ -1602,7 +1807,9 @@ func (self *evsMirrorRun) applyErasure(statement *EvsVerifiedStatement, checked 
 
 // The ERASEs of the store in use, where an import took the versions of the erasure ref the mirror holds: that history is
 // kept as it is, and each ERASE past the last version both have, through head, is applied, oldest first. The next sync
-// goes on from the first one whose records were missing, which holds back none after it, else from the last one applied.
+// goes on from the first one whose records were missing, or that nothing says an admin signed, neither of which holds
+// back one after it, else from the last one applied. One that nothing says an admin signed takes no key from a copy held:
+// it is judged again at each sync, and is not in WaitingErasures, which reads the mirror's own statements.
 func (self *evsMirrorRun) applyErasuresSince(ctx context.Context, head uint64) error {
 	mirror := self.mirror
 	client := mirror.client
@@ -1618,11 +1825,12 @@ func (self *evsMirrorRun) applyErasuresSince(ctx context.Context, head uint64) e
 	if head <= since.Version {
 		return nil
 	}
-	read, err := client.Repo(mirror.repoId).readHeadAlone(ctx, EvsErasureRefId(mirror.repoId), true)
+	repo := client.Repo(mirror.repoId)
+	read, err := repo.readHeadAlone(ctx, EvsErasureRefId(mirror.repoId), true)
 	if err != nil {
 		return err
 	}
-	walked, err := client.verifier.walkToHead(ctx, read)
+	walked, unchecked, err := repo.walkErasuresTo(ctx, read)
 	if err != nil {
 		return err
 	}
@@ -1631,7 +1839,8 @@ func (self *evsMirrorRun) applyErasuresSince(ctx context.Context, head uint64) e
 		if statement.Version <= since.Version {
 			continue
 		}
-		if statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE) != 0 {
+		flags := statement.Statement.Push.GetFlags()
+		if flags&uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE) != 0 {
 			checked, records, err := self.mirrorRecords(ctx, read, statement)
 			if err != nil {
 				return err
@@ -1641,8 +1850,16 @@ func (self *evsMirrorRun) applyErasuresSince(ctx context.Context, head uint64) e
 				found = false
 				continue
 			}
-			if err := self.removeErased(checked); err != nil {
+			judged := !unchecked[statement.Version]
+			if err := self.eraseSlots(checked.Erased, judged); err != nil {
 				return err
+			}
+			if judged {
+				self.result.ErasureCount += 1
+			} else if flags&uint32(protocol.EvsPushFlag_EVS_PUSH_COMPLETION) == 0 {
+				client.log.Warningf("[evs]the ERASE at version %d of %s in the store in use waits: nothing says an admin signed it", statement.Version, mirror.repoId)
+				found = false
+				continue
 			}
 		}
 		if found {
@@ -1652,40 +1869,146 @@ func (self *evsMirrorRun) applyErasuresSince(ctx context.Context, head uint64) e
 	return nil
 }
 
-// Removes the slot copies an ERASE's payload names, each to be read again.
-func (self *evsMirrorRun) removeErased(checked *EvsCheckedPayload) error {
-	for _, erased := range checked.Erased {
-		slotId := erased.SlotId.Bytes()
-		held, err := self.mirror.store.Has(EvsMirrorSlotKey(slotId))
+// Takes the ERASEs that waited and count now.
+func (self *evsMirrorRun) applyWaitingErasures(ctx context.Context) error {
+	waiting := []uint64{}
+	for _, version := range self.waiting {
+		judged, err := self.waitingErasureJudged(ctx, version)
 		if err != nil {
 			return err
 		}
+		if !judged {
+			waiting = append(waiting, version)
+		} else if err := self.takeWaitingErasure(ctx, version); err != nil {
+			return err
+		}
+	}
+	self.waiting = waiting
+	return nil
+}
+
+// Whether the ERASE that waits at version counts now. Where an import took the versions held of the erasure ref, the store
+// in use may have another there or none: the mirror's then waits for a person's answer alone (EraseWaiting).
+func (self *evsMirrorRun) waitingErasureJudged(ctx context.Context, version uint64) (bool, error) {
+	_, shared, imported, err := self.mirror.client.pins.importedErasures(self.mirror.repoId)
+	if err != nil {
+		return false, err
+	}
+	of, judged, err := self.judgedErasure(ctx, version)
+	if imported && shared < version && (errors.Is(err, ErrEvsChainBroken) || errors.Is(err, ErrEvsReadStale)) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	held, err := self.mirror.erasureStatement(version)
+	if err != nil {
+		return false, err
+	}
+	return judged && bytes.Equal(held.Bytes, of.Statement.Bytes), nil
+}
+
+// Drops what the ERASE at version names, from the statement and the record the mirror holds of it.
+func (self *evsMirrorRun) takeWaitingErasure(ctx context.Context, version uint64) error {
+	statement, err := self.mirror.erasureStatement(version)
+	if err != nil {
+		return err
+	}
+	head := &EvsVerifiedHead{RepoId: self.mirror.repoId, RefId: EvsErasureRefId(self.mirror.repoId), Version: version}
+	checked, whole, err := self.mirrorRecords(ctx, head, &EvsVerifiedStatement{Statement: statement, Version: version})
+	if err != nil {
+		return err
+	}
+	if !whole {
+		return fmt.Errorf("%w: the record of the ERASE at version %d", ErrEvsReseedMirrorPartial, version)
+	}
+	self.result.ErasureCount += 1
+	return self.eraseSlots(checked.Erased, true)
+}
+
+// The key indexes erased names by slot, and the slots in the order it names them.
+func evsErasedSlots(erased []*EvsErasedKey) ([]Id, map[Id][]uint32) {
+	slotIds := []Id{}
+	keyIndexes := map[Id][]uint32{}
+	for _, key := range erased {
+		if _, ok := keyIndexes[key.SlotId]; !ok {
+			slotIds = append(slotIds, key.SlotId)
+		}
+		keyIndexes[key.SlotId] = append(keyIndexes[key.SlotId], uint32(key.KeyIndex))
+	}
+	return slotIds, keyIndexes
+}
+
+// Drops the keys of erased from the slot copies held where the ERASE is judged. A slot the mirror doesn't hold is read
+// from evs at the end of the sync, after evs took its keys.
+func (self *evsMirrorRun) eraseSlots(erased []*EvsErasedKey, judged bool) error {
+	slotIds, keyIndexes := evsErasedSlots(erased)
+	for _, slotId := range slotIds {
+		slotIdHex := hex.EncodeToString(slotId.Bytes())
+		held, err := self.mirror.store.Has(EvsMirrorSlotKey(slotId.Bytes()))
+		if err != nil {
+			return err
+		}
+		if held && !judged {
+			continue
+		}
+		keyCount := 0
 		if held {
-			if err := self.mirror.store.Remove(EvsMirrorSlotKey(slotId)); err != nil {
+			if keyCount, held, err = self.stripSlot(slotId.Bytes(), keyIndexes[slotId]); err != nil {
 				return err
 			}
 			self.result.RemovedSlotCount += 1
 		}
-		self.staleSlotIds[hex.EncodeToString(slotId)] = true
+		if !held {
+			self.staleSlotIds[slotIdHex] = true
+		} else if keyCount == 0 {
+			self.erasedSlotIds[slotIdHex] = true
+		}
 	}
-	self.result.ErasureCount += 1
 	return nil
 }
 
-// Keeps the slots to be read again in the state of the last whole sync, durably, so that they are read again though this
-// sync fails or stops before its end: their copies are gone, and one that evs holds no more would else count as missing for
-// good.
-func (self *evsMirrorRun) keepStaleSlots() error {
+// Drops the keys at keyIndexes from the slot copy held, as evs does from its own (EvsSlotWithoutKeys), and answers the
+// keys left in it. A copy left with none is removed, and so is one that doesn't open, which is not readable: evs's is
+// to be read in its place. Dropping the same keys again changes nothing.
+func (self *evsMirrorRun) stripSlot(slotId []byte, keyIndexes []uint32) (keyCount int, readable bool, err error) {
+	store := self.mirror.store
+	key := EvsMirrorSlotKey(slotId)
+	var stripped []byte
+	removedCount := 0
+	slotBytes, err := self.heldBytes(key)
+	if err == nil {
+		stripped, removedCount, err = EvsSlotWithoutKeys(slotBytes, keyIndexes)
+	}
+	var slot *protocol.EvsSlotObject
+	if err == nil {
+		slot, err = EvsDecodeSlotObject(stripped)
+	}
+	if err != nil || len(slot.GetKeys()) == 0 {
+		return 0, err == nil, store.Remove(key)
+	}
+	if removedCount == 0 {
+		return len(slot.GetKeys()), true, nil
+	}
+	return len(slot.GetKeys()), true, store.Put(key, bytes.NewReader(stripped))
+}
+
+// Keeps what the ERASEs walked so far left in the state of the last whole sync, durably, for no later sync walks them
+// once the ref is raised, though this one fails or stops before its end: the slots emptied and the slots to be read from
+// evs, which would else count as missing for good, and the ERASEs that wait.
+func (self *evsMirrorRun) keepErasures() error {
 	state, err := self.mirror.loadState()
 	if err != nil {
 		return err
 	}
+	state.ErasedSlotIds = evsMirrorSortedKeys(self.erasedSlotIds)
 	state.StaleSlotIds = evsMirrorSortedKeys(self.staleSlotIds)
+	state.WaitingErasures = self.waiting
 	return self.mirror.saveState(state)
 }
 
-// The slots an ERASE emptied, read again from evs on the erasure ref's read: a stripped slot replaces the copy; one
-// evs no longer holds, every key in it erased, is erased.
+// The slots an ERASE named and the mirror didn't hold, read from evs on the erasure ref's read: one evs holds has the
+// keys left in it; one it no longer holds, every key in it erased, is erased.
 func (self *evsMirrorRun) rereadStaleSlots(ctx context.Context) error {
 	if len(self.staleSlotIds) == 0 {
 		return nil
@@ -1791,14 +2114,14 @@ func (self *EvsMirror) Check(ctx context.Context) (*EvsMirrorCheckResult, error)
 			fail(refName, "the statements held do not chain to the version held")
 			continue
 		}
-		// format 2: a segment the mirror rightly lacks, of a replaced or dropped version (evs_mirror_format2.go)
+		// a segment the mirror lacks, rightly in format 2 of a replaced or dropped version (evs_mirror_format2.go)
 		lack := self.newCheckLack()
 		for _, statement := range walked {
 			push := statement.Statement.Push
 			pushId, _ := IdFromBytes(push.GetPushId())
 			// a record at a time (owner decision 815)
-			check := newEvsMirrorRecordCheck(statement.Statement, int(push.GetPartCount())+1, lack != nil)
-			check.elided = lack != nil
+			check := newEvsMirrorRecordCheck(statement.Statement, int(push.GetPartCount())+1, self.client.format2Reader() != nil)
+			check.elided = true
 			readable := true
 			for part := uint32(0); part <= push.GetPartCount(); part += 1 {
 				key := EvsMirrorRecordKey(pushId, part)
@@ -1821,9 +2144,8 @@ func (self *EvsMirror) Check(ctx context.Context) (*EvsMirrorCheckResult, error)
 				fail(name, err.Error())
 				continue
 			}
-			if err := lack.note(self.client.verifier, self.repoId, statement, checked); err != nil {
-				return nil, err
-			}
+			lack.note(ref.RefId, statement, checked)
+			names := evsMirrorHeldNames(statement, checked)
 			for _, object := range checked.segmentsApart() {
 				if checkedSegments[hex.EncodeToString(object.Id)] {
 					continue
@@ -1833,14 +2155,28 @@ func (self *EvsMirror) Check(ctx context.Context) (*EvsMirrorCheckResult, error)
 				name, _ := key.Name()
 				sum, err := self.heldSha256(key)
 				result.ObjectCount += 1
+				if errors.Is(err, ErrSidecarStoreAbsent) && names[string(object.Id)] != nil {
+					// judged with what the version names
+					continue
+				}
 				if err != nil {
-					if !lack.hold(name, err.Error(), statement, checked, object.Id) {
-						fail(name, err.Error())
-					}
+					fail(name, err.Error())
 					continue
 				}
 				if !bytes.Equal(sum, object.Id) {
 					fail(name, "its bytes are not its id")
+				}
+			}
+			for _, segmentId := range slices.Sorted(maps.Keys(names)) {
+				held, err := self.store.Has(EvsMirrorSegmentKey([]byte(segmentId)))
+				if err != nil {
+					return nil, err
+				}
+				if held {
+					continue
+				}
+				if err := lack.hold(ref.RefId, statement, segmentId, names[segmentId]); err != nil {
+					return nil, err
 				}
 			}
 			if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0 && 0 < len(push.GetPathMapSha256()) {
@@ -1868,7 +2204,7 @@ func (self *EvsMirror) Check(ctx context.Context) (*EvsMirrorCheckResult, error)
 				}
 			}
 		}
-		lack.failures(fail)
+		state.keepCited(lack.failures(fail), self.settings.MissingNameCount)
 	}
 	slots, err := self.store.List(EvsMirrorSlots, nil)
 	if err != nil {

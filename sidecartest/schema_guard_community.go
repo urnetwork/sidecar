@@ -4,7 +4,7 @@
 //   - api has no network_store table, no mail_network.receiver_sidecar_id column and no /network/store or
 //     /mail/receiver route (FS-149's clause; owner decision 816's answer 23): devices find a Community store's holder
 //     and its mail receiver through sockets' listeners list, from live registrations alone. Check refuses a live row
-//     of metadata_list.yml whose store names the table or the column, and a path of connect's api/bringyour.yml, which
+//     of metadata_list.yml whose store names the table or the column, and a path of connect's api/bringyour.yml or of api/sidecar.yml, which
 //     server's spec conformance holds api's route table to, at or under either route. CheckCommunityApiNames refuses
 //     them in what a caller read of api's own schema and route table, server's half at T3, and
 //     CheckCommunityApiHandler in what an api handler answers, T2's FakeApi or server's router. mail_host_key's
@@ -189,26 +189,34 @@ func CheckCommunityApiHandler(ctx context.Context, handler http.Handler) ([]stri
 	return findings, nil
 }
 
-// The paths connect's api/bringyour.yml serves, which server's spec conformance holds api's route table to. A spec
-// that cannot be read, or names no path, is an error, since then no route was held to anything.
-func (self *SchemaGuard) apiRoutes() ([]string, error) {
-	if self.sources.OpenApiPath == "" {
+// The paths each spec serves, by the spec's file: connect's api/bringyour.yml and this repository's api/sidecar.yml, whose
+// paths together server's spec conformance holds api's route table to. A spec that cannot be read, or names no path, is an
+// error, since then no route of it was held to anything.
+func (self *SchemaGuard) apiRoutes() (map[string][]string, error) {
+	if len(self.sources.OpenApiPaths) == 0 {
 		return nil, errors.New("no OpenAPI spec is named, so api's routes were not read")
 	}
-	data, err := os.ReadFile(self.sources.OpenApiPath)
-	if err != nil {
-		return nil, fmt.Errorf("api's routes: %w", err)
+	routes := map[string][]string{}
+	for _, path := range self.sources.OpenApiPaths {
+		if path == "" {
+			return nil, errors.New("an OpenAPI spec has no name, so api's routes were not read")
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("api's routes: %w", err)
+		}
+		spec := struct {
+			Paths map[string]yaml.Node `yaml:"paths"`
+		}{}
+		if err := yaml.Unmarshal(data, &spec); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		if len(spec.Paths) == 0 {
+			return nil, fmt.Errorf("%s names no path, so api's routes were not read", path)
+		}
+		routes[path] = slices.Sorted(maps.Keys(spec.Paths))
 	}
-	spec := struct {
-		Paths map[string]yaml.Node `yaml:"paths"`
-	}{}
-	if err := yaml.Unmarshal(data, &spec); err != nil {
-		return nil, fmt.Errorf("%s: %w", self.sources.OpenApiPath, err)
-	}
-	if len(spec.Paths) == 0 {
-		return nil, fmt.Errorf("%s names no path, so api's routes were not read", self.sources.OpenApiPath)
-	}
-	return slices.Sorted(maps.Keys(spec.Paths)), nil
+	return routes, nil
 }
 
 // Owner decision 816's answer 23 over the tree: a live row of the list whose store names the store row's table or the
@@ -231,8 +239,10 @@ func (self *SchemaGuard) communityFindings() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, finding := range checkCommunityApiNames(&SchemaGuardApiNames{Routes: routes}) {
-		findings = append(findings, fmt.Sprintf("%s serves %s", self.sources.OpenApiPath, finding))
+	for _, path := range slices.Sorted(maps.Keys(routes)) {
+		for _, finding := range checkCommunityApiNames(&SchemaGuardApiNames{Routes: routes[path]}) {
+			findings = append(findings, fmt.Sprintf("%s serves %s", path, finding))
+		}
 	}
 	return findings, nil
 }
@@ -280,7 +290,7 @@ func schemaGuardCommunityObjectFamilies() []*schemaGuardCommunityFamily {
 		{prefix: "projrows/", what: schemaGuardCommunityLog},
 		{prefix: "gkm/", what: schemaGuardCommunityKeys},
 	}
-	for _, prefix := range []string{"repo/", "place/", "head/", "log/", "slot/", "seg/", "idx/", "pmap/", "pack/", "pidx/", "spidx/", "hp/", "pb/", "drops/", "dropscan/", "reseed/", "reseed-update/", "reseed-import/", "migrate-pmap/"} {
+	for _, prefix := range []string{"repo/", "place/", "head/", "log/", "slot/", "seg/", "idx/", "pmap/", "pack/", "pidx/", "spidx/", "hp/", "pb/", "drops/", "dropscan/", "reseed/", "reseed-update/", "reseed-import/", "migrate-pmap/", "held/"} {
 		families = append(families, &schemaGuardCommunityFamily{prefix: prefix, what: schemaGuardCommunityRepos})
 	}
 	return families

@@ -1,20 +1,22 @@
 //go:build !windows
 
-// The store that wraps U is chosen once (§5.9, D-CORE-15): a Linux host whose session bus comes and goes never asks its
-// other store for the wrap, whose Absent would read as the loss of a device that is not lost.
+// The store that wraps U is chosen once (§5.9, D-CORE-15; keychain_noted.go): a Linux host whose session bus comes and
+// goes never takes its other store's Absent for the loss of a device that is not lost. Over the state's real files and a
+// daemon's own key store.
 
-package main
+package cli
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"maps"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -25,39 +27,72 @@ type testSessionBus struct {
 	away bool
 	// no collection stands there to keep an item in
 	bare bool
+	// the collection is locked and names nothing it holds
+	locked bool
 	// the connections made
 	connections int
 }
 
 // One connection, which ends as the bus goes away.
 type testSessionBusConnection struct {
-	*testSessionBus
+	bus *testSessionBus
 }
 
-func (self *testSessionBus) connect() (secretServiceConnection, error) {
+func (self *testSessionBus) connect(ctx context.Context) (secretServiceConnection, error) {
 	if self.away {
-		return nil, errors.New("no session bus")
+		return nil, errNoSecretService
 	}
 	self.connections += 1
-	return &testSessionBusConnection{testSessionBus: self}, nil
+	return &testSessionBusConnection{bus: self}, nil
 }
 
-func (self *testSessionBusConnection) connected() bool { return !self.away }
+func (self *testSessionBusConnection) get(name string) ([]byte, bool, bool, error) {
+	if self.bus.locked {
+		return nil, false, false, nil
+	}
+	return self.bus.memorySecretService.get(name)
+}
+
+func (self *testSessionBusConnection) closed() (bool, error) {
+	if self.bus.bare {
+		return false, errNoCollection
+	}
+	return self.bus.locked, nil
+}
+
+func (self *testSessionBusConnection) put(name string, value []byte) (bool, error) {
+	if self.bus.bare || self.bus.locked {
+		return true, nil
+	}
+	return self.bus.memorySecretService.put(name, value)
+}
+
+func (self *testSessionBusConnection) remove(name string) (bool, error) {
+	if _, found := self.bus.items[name]; !found || self.bus.locked {
+		return self.closed()
+	}
+	return self.bus.memorySecretService.remove(name)
+}
+
+func (self *testSessionBusConnection) bare() (bool, error) { return self.bus.bare, nil }
+
+func (self *testSessionBusConnection) open(ctx context.Context, mayMake bool) error {
+	return errors.New("the synthetic desktop shows no dialog")
+}
 
 func (self *testSessionBusConnection) close() {}
-
-func (self *testSessionBusConnection) usable() error {
-	if self.bare {
-		return errors.New("no default collection")
-	}
-	return nil
-}
 
 // A Linux instance's state, opened as its daemon opens it.
 type testLinuxState struct {
 	directory string
 	backend   sidecar.SidecarStoreBackend
 	bus       *testSessionBus
+	// the network that enrolledTestLinuxState enrolls it in
+	networkId sidecar.Id
+	// the desktop can show the person a dialog
+	showsDialogs bool
+	// the last start's store
+	store *notedKeyStore
 }
 
 func newTestLinuxState(t *testing.T) *testLinuxState {
@@ -67,20 +102,32 @@ func newTestLinuxState(t *testing.T) *testLinuxState {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &testLinuxState{directory: directory, backend: backend, bus: &testSessionBus{memorySecretService: newMemorySecretService()}}
+	return &testLinuxState{directory: directory, backend: backend, networkId: sidecar.NewId(), bus: &testSessionBus{memorySecretService: newMemorySecretService()}}
 }
 
-func (self *testLinuxState) choice() *osKeyStoreChoice {
-	return &osKeyStoreChoice{
-		Directory: filepath.Join(self.directory, urKeyStoreDirectoryName), KeyFileFallback: true, Backend: self.backend, Connect: self.bus.connect,
-	}
+// A key store over the state's files and its desktop, as Linux's newOsKeyStore has it.
+func (self *testLinuxState) keyStore() *notedKeyStore {
+	files := &osKeyStoreDirectory{directory: filepath.Join(self.directory, urKeyStoreDirectoryName)}
+	store := newNotedKeyStore(sidecar.NewNoopLogger(), files, 10*time.Second, self.bus.connect)
+	store.showsDialogs = func() bool { return self.showsDialogs }
+	return store
+}
+
+// The store that the state notes for U's wrap.
+func (self *testLinuxState) noted() string {
+	content, _ := os.ReadFile(filepath.Join(self.directory, urKeyStoreDirectoryName, osKeyStoreNoteFile))
+	return string(content)
 }
 
 // The instance as a daemon that starts while the bus is away, or not, has it, and what its first unlock answered.
 func (self *testLinuxState) start(t *testing.T, away bool) (*sidecar.SidecarInstance, osKeyStoreKind, error) {
 	t.Helper()
 	self.bus.away = away
-	store, kind := daemonKeyStore(self.backend, sidecar.NewNoopLogger(), self.choice().open)
+	store, _ := daemonKeyStore(self.backend, sidecar.NewNoopLogger(), func() (sidecar.SidecarKeyStore, osKeyStoreKind, error) {
+		self.store = self.keyStore()
+		kind, _ := self.store.standing()
+		return self.store, kind, nil
+	})
 	settings := sidecar.DefaultSidecarSettings()
 	settings.Log = sidecar.NewNoopLogger()
 	settings.KeychainSettings.AutoLockTimeout = 0
@@ -89,10 +136,12 @@ func (self *testLinuxState) start(t *testing.T, away bool) (*sidecar.SidecarInst
 		t.Fatal(err)
 	}
 	t.Cleanup(instance.Close)
-	return instance, kind, instance.Unlock(nil)
+	err = instance.Unlock(nil)
+	kind, _ := self.store.standing()
+	return instance, kind, err
 }
 
-// The files of the state and what they hold, the choice's record and the key files among them.
+// The files of the state and what they hold, the note and the key files among them.
 func (self *testLinuxState) files(t *testing.T) map[string]string {
 	t.Helper()
 	files := map[string]string{}
@@ -119,7 +168,7 @@ func enrolledTestLinuxState(t *testing.T, away bool) *testLinuxState {
 		t.Fatal(err)
 	}
 	if err := instance.RecordNetwork(sidecar.SidecarNetworkRecord{
-		NetworkId: sidecar.NewId(), ClientId: sidecar.NewId(), SidecarId: sidecar.NewId(), ConnectInstanceId: sidecar.NewId(),
+		NetworkId: state.networkId, ClientId: sidecar.NewId(), SidecarId: sidecar.NewId(), ConnectInstanceId: sidecar.NewId(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +187,7 @@ func (self *testLinuxState) requireSameDevice(t *testing.T, when string, away bo
 }
 
 // A device whose U the desktop's Secret Service wraps, and whose daemon starts where none answers, as over ssh: it reads
-// failed, never lost, takes no other store and changes nothing, and it opens as the same device, with the daemon still
+// locked, never lost, takes no other store and changes nothing, and it opens as the same device, with the daemon still
 // running, once the desktop is back.
 func TestADaemonWithoutItsDesktopLosesNoDevice(t *testing.T) {
 	state := enrolledTestLinuxState(t, false)
@@ -147,13 +196,16 @@ func TestADaemonWithoutItsDesktopLosesNoDevice(t *testing.T) {
 	}
 	before := state.files(t)
 	instance, kind, err := state.start(t, true)
-	if reads, _ := instance.State(); !errors.Is(err, sidecar.ErrSidecarStoreFailed) || reads != sidecar.SidecarInstanceFailed || kind != osKeyStoreSecretService {
+	if reads, _ := instance.State(); !errors.Is(err, sidecar.ErrSidecarStoreLocked) || reads != sidecar.SidecarInstanceLocked || kind != osKeyStoreSecretService {
 		t.Fatalf("with no session bus the instance is %s on %s: %v", reads, kind, err)
 	}
-	if refusal, _ := instance.StoreRefusal(); refusal != sidecar.SidecarKeyStoreFailed {
+	if _, wait := state.store.standing(); wait != osKeyStoreWaitUnreached {
+		t.Errorf("the key store stands at %q", wait)
+	}
+	if refusal, _ := instance.StoreRefusal(); refusal != sidecar.SidecarKeyStoreLocked {
 		t.Errorf("the key store's refusal reads %v", refusal)
 	}
-	if err := instance.ConfirmNewDevice(); err == nil {
+	if err := instance.ConfirmNewNetworkDevice(state.networkId, sidecar.SidecarSignIn{MemberId: sidecar.NewId(), ClientId: sidecar.NewId()}); err == nil {
 		t.Error("a person may start over as a new device")
 	}
 	if after := state.files(t); !maps.Equal(after, before) {
@@ -178,8 +230,8 @@ func TestADaemonOnADesktopKeepsItsKeyFile(t *testing.T) {
 	}
 }
 
-// A state of a release that recorded no choice: the store that holds U's wrap is found and recorded, and while the only
-// one that can hold it is away, that is no loss either.
+// A state whose note is gone: the store that holds U's wrap is found and noted, and while the only one that can hold it is
+// away, that is no loss either.
 func TestAStateWithNoRecordedKeyStoreIsFound(t *testing.T) {
 	for _, away := range []bool{false, true} {
 		want := osKeyStoreSecretService
@@ -187,27 +239,24 @@ func TestAStateWithNoRecordedKeyStoreIsFound(t *testing.T) {
 			want = osKeyStoreKeyFile
 		}
 		state := enrolledTestLinuxState(t, away)
-		record := filepath.Join(state.directory, urKeyStoreDirectoryName, osKeyStoreChoiceName)
-		recorded := func() string {
-			content, _ := os.ReadFile(record)
-			return string(content)
+		if state.noted() != string(want) {
+			t.Errorf("the choice of %s is noted as %q", want, state.noted())
 		}
-		if recorded() != string(want) {
-			t.Errorf("the choice of %s is recorded as %q", want, recorded())
-		}
-		if err := os.Remove(record); err != nil {
+		if err := os.Remove(filepath.Join(state.directory, urKeyStoreDirectoryName, osKeyStoreNoteFile)); err != nil {
 			t.Fatal(err)
 		}
 		if want == osKeyStoreSecretService {
-			instance, kind, err := state.start(t, true)
-			if reads, _ := instance.State(); !errors.Is(err, sidecar.ErrSidecarStoreFailed) || reads != sidecar.SidecarInstanceFailed || kind != want || recorded() != "" {
-				t.Errorf("with neither store holding the wrap the instance is %s on %s, recorded as %q: %v", reads, kind, recorded(), err)
+			instance, _, err := state.start(t, true)
+			reads, _ := instance.State()
+			_, wait := state.store.standing()
+			if !errors.Is(err, sidecar.ErrSidecarStoreLocked) || reads != sidecar.SidecarInstanceLocked || wait != osKeyStoreWaitUnknown || state.noted() != "" {
+				t.Errorf("with neither store holding the wrap the instance is %s, the store at %q, noted as %q: %v", reads, wait, state.noted(), err)
 			}
 			instance.Close()
 		}
-		state.requireSameDevice(t, "with no record", false, want)
-		if recorded() != string(want) {
-			t.Errorf("the store found, %s, is recorded as %q", want, recorded())
+		state.requireSameDevice(t, "with no note", false, want)
+		if state.noted() != string(want) {
+			t.Errorf("the store found, %s, is noted as %q", want, state.noted())
 		}
 	}
 }
@@ -216,14 +265,14 @@ func TestAStateWithNoRecordedKeyStoreIsFound(t *testing.T) {
 // the next, with no desktop, makes its key file.
 func TestAnUnusedChoiceIsMadeAgain(t *testing.T) {
 	state := newTestLinuxState(t)
-	locked := &osKeyStoreChoice{Directory: state.choice().Directory, KeyFileFallback: true, Backend: state.backend, Connect: func() (secretServiceConnection, error) {
-		return &testLockedSessionBusConnection{}, nil
-	}}
-	store, kind := daemonKeyStore(state.backend, sidecar.NewNoopLogger(), locked.open)
-	if _, status := store.GetSecret("synthetic-item"); kind != osKeyStoreSecretService || status != sidecar.SidecarKeyStoreLocked {
-		t.Fatalf("a desktop with a locked keyring has %s, which answers %v", kind, status)
+	state.bus.locked = true
+	instance, kind, err := state.start(t, false)
+	if _, status := state.store.GetSecret("synthetic-item"); !errors.Is(err, sidecar.ErrSidecarStoreLocked) || kind != osKeyStoreSecretService || status != sidecar.SidecarKeyStoreLocked || state.noted() != "" {
+		t.Fatalf("a desktop with a locked keyring has %s, which answers %v, noted as %q: %v", kind, status, state.noted(), err)
 	}
-	instance, kind, err := state.start(t, true)
+	instance.Close()
+	state.bus.locked = false
+	instance, kind, err = state.start(t, true)
 	if err != nil || kind != osKeyStoreKeyFile {
 		t.Fatalf("the next start has %s: %v", kind, err)
 	}
@@ -237,7 +286,8 @@ func TestAnUnusedChoiceIsMadeAgain(t *testing.T) {
 
 // A host reached over ssh whose user bus offers a Secret Service with nowhere to keep an item: the first start takes the
 // key file, on which the device enrolls and stays, rather than a store that would take the choice and never the wrap. A
-// Secret Service that holds the wrap already is not left for that.
+// Secret Service that holds the wrap already is not left for that, and a desktop that can show its dialog waits for the
+// person, who makes the first keyring by it (owner decision 1134).
 func TestAServiceThatKeepsNothingIsNotChosen(t *testing.T) {
 	state := newTestLinuxState(t)
 	state.bus.bare = true
@@ -259,66 +309,89 @@ func TestAServiceThatKeepsNothingIsNotChosen(t *testing.T) {
 	wrapped := enrolledTestLinuxState(t, false)
 	wrapped.bus.bare = true
 	wrapped.requireSameDevice(t, "on the service that holds the wrap", false, osKeyStoreSecretService)
+
+	desktop := newTestLinuxState(t)
+	desktop.bus.bare, desktop.showsDialogs = true, true
+	instance, kind, err = desktop.start(t, false)
+	if _, wait := desktop.store.standing(); !errors.Is(err, sidecar.ErrSidecarStoreLocked) || kind != osKeyStoreSecretService || wait != osKeyStoreWaitClosed || desktop.noted() != "" {
+		t.Errorf("a desktop with no keyring yet has %s at %q, noted as %q: %v", kind, wait, desktop.noted(), err)
+	}
+	instance.Close()
 }
 
-// A Secret Service whose collection is locked.
-type testLockedSessionBusConnection struct {
-	fakeSecretService
-}
-
-func (self *testLockedSessionBusConnection) get(name string) ([]byte, bool, bool, error) {
-	return nil, false, true, nil
-}
-
-func (self *testLockedSessionBusConnection) connected() bool { return true }
-
-func (self *testLockedSessionBusConnection) close() {}
-
-func (self *testLockedSessionBusConnection) usable() error { return nil }
-
-// A record that does not read, damaged or open to other users, is no licence to guess: nothing opens, is created or is
-// deleted, and what it said counts again once it reads.
+// A note that does not read, damaged or open to other users, is no licence to guess: while the store with the wrap is away
+// nothing opens, is created or is deleted. What it said counts again once it reads, and with the store back the one that
+// has the wrap is noted anew.
 func TestAnUnreadableKeyStoreChoiceRefuses(t *testing.T) {
 	for _, damage := range []func(path string) error{
 		func(path string) error { return os.WriteFile(path, []byte("synthetic"), 0o600) },
 		func(path string) error { return os.Chmod(path, 0o644) },
 	} {
 		state := enrolledTestLinuxState(t, false)
-		record := filepath.Join(state.directory, urKeyStoreDirectoryName, osKeyStoreChoiceName)
-		if err := damage(record); err != nil {
+		note := filepath.Join(state.directory, urKeyStoreDirectoryName, osKeyStoreNoteFile)
+		if err := damage(note); err != nil {
 			t.Fatal(err)
 		}
 		before := state.files(t)
-		instance, kind, err := state.start(t, true)
-		if reads, _ := instance.State(); !errors.Is(err, sidecar.ErrSidecarStoreFailed) || reads != sidecar.SidecarInstanceFailed || kind != osKeyStoreUnavailable {
-			t.Errorf("the instance is %s on %s: %v", reads, kind, err)
+		instance, _, err := state.start(t, true)
+		reads, _ := instance.State()
+		if _, wait := state.store.standing(); !errors.Is(err, sidecar.ErrSidecarStoreLocked) || reads != sidecar.SidecarInstanceLocked || wait != osKeyStoreWaitUnknown {
+			t.Errorf("the instance is %s, the store at %q: %v", reads, wait, err)
 		}
 		instance.Close()
 		if after := state.files(t); !maps.Equal(after, before) {
 			t.Errorf("the state changed: %v", after)
 		}
-		if err := errors.Join(os.WriteFile(record, []byte(osKeyStoreSecretService), 0o600), os.Chmod(record, 0o600)); err != nil {
+		if err := errors.Join(os.WriteFile(note, []byte(osKeyStoreSecretService), 0o600), os.Chmod(note, 0o600)); err != nil {
 			t.Fatal(err)
 		}
-		state.requireSameDevice(t, "with its record back", false, osKeyStoreSecretService)
+		state.requireSameDevice(t, "with its note back", false, osKeyStoreSecretService)
+		if err := damage(note); err != nil {
+			t.Fatal(err)
+		}
+		state.requireSameDevice(t, "with a damaged note and the store back", false, osKeyStoreSecretService)
+		if state.noted() != string(osKeyStoreSecretService) {
+			t.Errorf("noted as %q", state.noted())
+		}
 	}
 }
 
-// A caller with items of its own, a purge or the agent's wallet, is given the Secret Service while it answers and none
-// otherwise, and leaves nothing on the disk.
+// An agent's wallet key goes to the Secret Service while it answers and can keep it, and else to a key file, and says
+// nothing of U: a daemon that starts later still chooses.
 func TestACallerWithItsOwnItemsChoosesNothing(t *testing.T) {
-	bus := &testSessionBus{memorySecretService: newMemorySecretService()}
-	directory := filepath.Join(t.TempDir(), "keystore")
-	choice := &osKeyStoreChoice{Directory: directory, Connect: bus.connect}
-	if store, kind, err := choice.open(); store == nil || kind != osKeyStoreSecretService || err != nil {
-		t.Errorf("on a desktop: %v, %s, %v", store, kind, err)
-	}
-	bus.away = true
-	if store, kind, err := choice.open(); store != nil || kind != osKeyStorePass || err != nil {
-		t.Errorf("with no desktop: %v, %s, %v", store, kind, err)
-	}
-	if _, err := os.Lstat(directory); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the key store's directory: %v", err)
+	wallet := urAgentWalletItemPrefix + "synthetic"
+	for _, c := range []struct {
+		name       string
+		away, bare bool
+		inKeyFile  bool
+	}{
+		{name: "on a desktop"},
+		{name: "with no desktop", away: true, inKeyFile: true},
+		// nobody is waited for, on a desktop either
+		{name: "with nowhere to keep it", bare: true, inKeyFile: true},
+	} {
+		state := newTestLinuxState(t)
+		state.bus.away, state.bus.bare, state.showsDialogs = c.away, c.bare, true
+		store := state.keyStore()
+		if status := store.PutSecret(wallet, []byte("synthetic key")); status != sidecar.SidecarKeyStoreOk {
+			t.Errorf("%s: %v", c.name, status)
+		}
+		if value, status := store.GetSecret(wallet); string(value) != "synthetic key" || status != sidecar.SidecarKeyStorePresent {
+			t.Errorf("%s it reads %q, %v", c.name, value, status)
+		}
+		if state.noted() != "" {
+			t.Errorf("%s: noted as %q", c.name, state.noted())
+		}
+		_, onDisk := state.files(t)[urKeyStoreDirectoryName+"/"+osKeyStoreItemFile(wallet)]
+		if onDisk != c.inKeyFile || (len(state.bus.items) == 0) != c.inKeyFile {
+			t.Errorf("%s: on the disk %t, %d items in the Secret Service", c.name, onDisk, len(state.bus.items))
+		}
+		state.bus.bare = false
+		instance, kind, err := state.start(t, false)
+		if err != nil || kind != osKeyStoreSecretService {
+			t.Errorf("%s, then a first start on a desktop: %s, %v", c.name, kind, err)
+		}
+		instance.Close()
 	}
 }
 
@@ -340,40 +413,6 @@ func TestAPlatformStoreThatDoesNotOpenIsNoLoss(t *testing.T) {
 		}
 		if store, kind := daemonKeyStore(newTestLinuxState(t).backend, sidecar.NewNoopLogger(), unopened); store != nil || kind != osKeyStorePass {
 			t.Errorf("a first start is given %v, %s", store, kind)
-		}
-	}
-}
-
-// A shell that names no session bus finds the user's own where systemd has one, and nothing where none stands.
-func TestSessionBusAddress(t *testing.T) {
-	directory := shortTestDirectory(t)
-	withBus, without := filepath.Join(directory, "1"), filepath.Join(directory, "2")
-	for _, made := range []string{withBus, without} {
-		if err := os.Mkdir(made, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	listener, err := net.Listen("unix", filepath.Join(withBus, "bus"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	if err := os.WriteFile(filepath.Join(without, "bus"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct {
-		environment map[string]string
-		runtime     string
-		want        string
-	}{
-		{environment: map[string]string{"DBUS_SESSION_BUS_ADDRESS": "unix:path=/synthetic"}, runtime: withBus, want: "unix:path=/synthetic"},
-		{runtime: withBus, want: "unix:path=" + withBus + "/bus"},
-		{environment: map[string]string{"XDG_RUNTIME_DIR": withBus}, runtime: without, want: "unix:path=" + withBus + "/bus"},
-		{runtime: without},
-		{runtime: filepath.Join(directory, "3")},
-	} {
-		if address := sessionBusAddress(func(name string) string { return c.environment[name] }, c.runtime); address != c.want {
-			t.Errorf("%v in %s: %q, not %q", c.environment, c.runtime, address, c.want)
 		}
 	}
 }

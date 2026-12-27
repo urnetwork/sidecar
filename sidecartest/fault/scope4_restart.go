@@ -217,6 +217,8 @@ func Scope4OwnCloudRestart(net *Net, dropAt int) *Schedule {
 			return checkpoint == dropAt
 		}
 	}
+	// another image's registers on Google Cloud, where Google vouches for the firmware's own; its launch measurement on AWS
+	wrongOnGoogle := fs145Fault{vector: computetest.FakeTeeFaultRtmr, check: sidecar.AttestTeeCheckMeasurement}
 	wrong := fs145Fault{vector: computetest.FakeTeeFaultMeasurement, check: sidecar.AttestTeeCheckMeasurement}
 	return &Schedule{Id: "SCOPE-4", Steps: []*Step{
 		fs145Setup(world),
@@ -229,7 +231,7 @@ func Scope4OwnCloudRestart(net *Net, dropAt int) *Schedule {
 		scope4Restarted(world, sidecar.CloudAws, sidecar.CloudKindAgentsEnclave, "agents", drop(1)),
 		scope4Stopped(world, sidecar.CloudAws, "agents"),
 		scope4Restarted(world, sidecar.CloudAws, sidecar.CloudKindAgentsEnclave, "agents", drop(2)),
-		scope4RestartRefused(world, sidecar.CloudGcp, "spare on Google Cloud", wrong),
+		scope4RestartRefused(world, sidecar.CloudGcp, "spare on Google Cloud", wrongOnGoogle),
 		scope4RestartRefused(world, sidecar.CloudAws, "spare on AWS", wrong),
 		policy.refused(world, sidecar.ComputeRemoteLapseTicketUnavailable),
 		policy.expire(world),

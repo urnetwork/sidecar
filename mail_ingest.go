@@ -69,9 +69,6 @@
 //	          labels, the row marked merged, its m/ written as carried, and no receipt, use or forward follows; from any
 //	          other the row is dropped with the merged alarm and the deposit ingested as any other, so no depositor
 //	          gains a label it could not write itself. An erasure naming the row's id consumes it with no message
-//	trash     a pass ends by erasing what has stood in trash for its 30 days (mail_erase_trash.go), at most once a
-//	          TrashInterval and only on a device that administers the repo; a failure is logged and never fails the
-//	          pass, whose mail is in already
 //	alarm     an alarm of a deposit that is left standing is raised once, not at each pass that meets it again
 //	waits     while the repo is read-only, the hosted store in a downgrade's grace (MailIngestArgs.Waits; D-MAIL-20,
 //	          D-MAIL-21; mail_grace.go), a pass reads, writes, consumes and alarms nothing, and tries again after
@@ -144,7 +141,8 @@ type MailIngestAuthority interface {
 	DepositorClass(repoId Id, depositorId Id, pin *bridge.AuthPin) MailDepositorClass
 	// Whether signerSidecarId may send as fromAddress, an address of this network (mail:<alias>#send, §15.10): a
 	// same-network deposit's label rests on it (D-MAIL-8).
-	MaySendAs(signerSidecarId Id, fromAddress string) bool
+	// An error leaves the deposit for a later pass, as no word on it.
+	MaySendAs(ctx context.Context, signerSidecarId Id, fromAddress string) (bool, error)
 }
 
 // What a merge's deposit is judged by (§11.12's mail row): an authority that does not implement it takes no merged
@@ -168,6 +166,9 @@ type MailIngestAclAuthority struct {
 	OwnZone func(zone MailZone) bool
 	// A verified custom From maps to its own network's policy alias. An unavailable answer grants no identity.
 	CustomFrom func(address string) (MailRecipient, bool)
+	// The mailbox an address of this network leads to now, zero for none (MailClient.addressMailbox), for a grant of a
+	// member's own addresses (mail:autogroup:self). Nil: such a grant takes no address.
+	Mailbox func(ctx context.Context, address MailRecipient) (Id, error)
 	// Nil is real time.
 	Clock Clock
 }
@@ -268,27 +269,41 @@ func (self *MailIngestAclAuthority) MergeWriter(repoId Id, depositorId Id, pin *
 	return rights.Has(AclEvsRead | AclEvsWrite)
 }
 
-// AclEngine.AllowAlias for the signer's send on the address's local part.
-func (self *MailIngestAclAuthority) MaySendAs(signerSidecarId Id, fromAddress string) bool {
+// AclEngine.AllowAlias for the signer's send on the address's local part. Where the address leads is asked only once no
+// grant takes it by its name.
+func (self *MailIngestAclAuthority) MaySendAs(ctx context.Context, signerSidecarId Id, fromAddress string) (bool, error) {
 	if self == nil || self.Engine == nil || self.OwnZone == nil {
-		return false
+		return false, nil
 	}
 	recipient, err := ParseMailRecipient(self.Root, fromAddress)
 	if err != nil {
 		if self.CustomFrom == nil {
-			return false
+			return false, nil
 		}
 		var ok bool
 		recipient, ok = self.CustomFrom(fromAddress)
 		if !ok {
-			return false
+			return false, nil
 		}
 	}
 	if recipient.Kind == MailAddressKindBurner || recipient.Kind == MailAddressKindReverseAlias || !self.OwnZone(recipient.Zone) {
-		return false
+		return false, nil
 	}
-	now := clockOrReal(self.Clock).Now()
-	return self.Engine.AllowAlias(AclSidecarSubject(signerSidecarId), protocol.AclAction_ACL_ACTION_SEND, recipient.LocalPart, now).Allowed
+	may := func(mailboxRepoId Id) bool {
+		return self.Engine.AllowAlias(AclSidecarSubject(signerSidecarId), protocol.AclAction_ACL_ACTION_SEND,
+			AclMailAddress{Alias: recipient.LocalPart, MailboxRepoId: mailboxRepoId, InScope: recipient.Zone.Scope != ""}, clockOrReal(self.Clock).Now()).Allowed
+	}
+	if may(Id{}) {
+		return true, nil
+	}
+	if self.Mailbox == nil {
+		return false, nil
+	}
+	mailboxRepoId, err := self.Mailbox(ctx, recipient)
+	if err != nil || mailboxRepoId == (Id{}) {
+		return false, err
+	}
+	return may(mailboxRepoId), nil
 }
 
 // What MailIngestor is tuned by (MAIL-M7-15).
@@ -317,11 +332,7 @@ type MailIngestSettings struct {
 	Spam *MailSpamSettings
 	// The i/ writer's; nil takes DefaultMailStoreSettings.
 	Store *MailStoreSettings
-	// How often a device that administers the repo erases what has stood in trash for its retention
-	// (mail_erase_trash.go; §15.7's 30 days): at the first pass, then at the first pass this long after the last, so a
-	// message leaves at most this and one ResyncInterval late: a day. Non-positive erases no trash.
-	TrashInterval time.Duration
-	// The eraser's, its trash retention among them; nil takes DefaultMailEraseSettings.
+	// The eraser's; nil takes DefaultMailEraseSettings.
 	Erase *MailEraseSettings
 	// The most waiting deposits one read shows while the repo is read-only (MailIngestor.Waiting): each is a row of at
 	// most 16 KiB held in memory, so 1,024 hold at most 16 MiB and a lapse's grace of more says only that more stand.
@@ -339,7 +350,6 @@ func DefaultMailIngestSettings() *MailIngestSettings {
 		ResyncInterval:      time.Hour,
 		RetryInterval:       30 * time.Second,
 		MinPassInterval:     time.Second,
-		TrashInterval:       24 * time.Hour,
 		WaitingMaxCount:     1024,
 	}
 }
@@ -466,6 +476,8 @@ type MailIngestArgs struct {
 	ReachGrant func(address string, depositorId Id) *MailIngestGrant
 	// MailVault.NoteUsedAt on a consented device of the mailbox's owner, nil elsewhere.
 	UsedAt func(ctx context.Context, address string, domain string, at time.Time) error
+	// Goes on with the owner's vault deletions left open, at the start of each pass that writes. Nil for a group's inbox.
+	ResumeDeletions func(ctx context.Context) error
 	// Called with each message this device's push wrote, on the pass's goroutine.
 	Message func(message *MailMessage)
 	// Called with each new message before the push that writes it, on the pass's goroutine: what must be known of it even
@@ -478,13 +490,12 @@ type MailIngestArgs struct {
 	// moves them (D-MAIL-20, D-MAIL-21; mail_grace.go): a pass then neither writes nor consumes nor alarms, its
 	// deposits waiting for the network to pay or the repos to move, which MailIngestor.Waiting shows. Nil is never.
 	Waits func() bool
-	// The erasures' (MailEraserArgs' own): this device's decrypted copies, nil for none, and the directory of the mail
-	// component's sealed store its erasures are journaled in, each repo's in a directory of its own, nil journaling
-	// none.
-	Purge   MailLocalPurge
-	Journal SidecarStore
+	// This device's decrypted copies of what an erasure a pass finishes takes (MailEraserArgs), nil for none.
+	Purge MailLocalPurge
 	// Nil is real time.
 	Clock Clock
+	// What dates the flags a pass writes, a blocked sender's trash (MailClient.flagClock); nil is Clock.
+	FlagClock Clock
 	// Nil logs nothing.
 	Log Logger
 	// Nil takes DefaultMailIngestSettings.
@@ -514,9 +525,6 @@ type MailIngestor struct {
 	// A finished sweep covers only these two signed ref versions. A restart starts at zero.
 	reconciledMain    uint64
 	reconciledErasure uint64
-	// When this device last looked for trash to erase, on the eraser's trash clock; zero before the first time. Under
-	// passLock.
-	lastTrashTime time.Time
 	// The alarms raised of what still stands as the last whole pass left it, and those the pass that runs has met. Under
 	// passLock.
 	raisedAlarms map[MailIngestAlarm]bool
@@ -544,17 +552,8 @@ func NewMailIngestor(args *MailIngestArgs) (*MailIngestor, error) {
 	if !ok {
 		authority = &mailIngestEvsRepo{repo: args.Repo}
 	}
-	journal := args.Journal
-	if journal != nil {
-		// a resume runs every erasure its journal holds, so each repo has its own
-		repoJournal, err := journal.Directory(args.Repo.RepoId().String(), "")
-		if err != nil {
-			return nil, err
-		}
-		journal = repoJournal
-	}
 	eraser, err := NewMailEraser(&MailEraserArgs{
-		Repo: args.Repo, SidecarId: args.SidecarId, Authority: authority, Purge: args.Purge, Journal: journal,
+		Repo: args.Repo, SidecarId: args.SidecarId, Authority: authority, Purge: args.Purge, Progress: args.Repo.client.erasureProgress(args.Repo.RepoId()),
 		Clock: args.Clock, Log: args.Log, Settings: settings.Erase,
 	})
 	if err != nil {
@@ -582,8 +581,12 @@ func newMailIngestor(repoId Id, repo mailIngestRepo, store mailStore, args *Mail
 	if log == nil {
 		log = NewNoopLogger()
 	}
+	flagClock := args.FlagClock
+	if flagClock == nil {
+		flagClock = args.Clock
+	}
 	return &MailIngestor{
-		blockFlags: NewMailFlagWriter(store, NewMailHlc(args.Clock), args.SidecarId, storeSettings),
+		blockFlags: NewMailFlagWriter(store, NewMailHlc(flagClock), args.SidecarId, storeSettings),
 		repoId:     repoId,
 		sidecarId:  args.SidecarId,
 		root:       args.Root,
@@ -613,9 +616,9 @@ func (self *MailIngestor) Wake() {
 }
 
 // Ingests until ctx ends: a pass at the start, at each change of the repo's refs and every ResyncInterval, a failed
-// pass tried again after RetryInterval. A watch the repo refuses, as evs does for a device that holds no key of the repo
-// yet, is asked for again at the next pass, RetryInterval on, since no change can announce itself until one stands. Its
-// owner calls it once and tears the ingestor down when it returns.
+// pass tried again after RetryInterval. A repo that can't be watched yet, as a new mailbox before this device holds its
+// key, is asked again at each pass, which come at RetryInterval until the watch stands, since no change can announce
+// itself until one does. Its owner calls it once and tears the ingestor down when it returns.
 func (self *MailIngestor) Run(ctx context.Context) {
 	var stop func()
 	defer func() {
@@ -623,17 +626,19 @@ func (self *MailIngestor) Run(ctx context.Context) {
 			stop()
 		}
 	}()
-	refused := false
+	told := false
 	mailRunPasses(ctx, self.clock, self.settings.MinPassInterval, self.wake, func() time.Duration {
 		if stop == nil {
-			// before the pass, so a deposit after its listing wakes the next one
-			var err error
-			if stop, err = self.repo.Watch(ctx, self.Wake); err != nil {
-				stop = nil
-				if ctx.Err() == nil && !refused {
-					refused = true
-					self.log.Warningf("[mail]ingest %s: no watch yet, asking again at each pass: %v", self.repoId, err)
-				}
+			// before the pass reads, so a change that it misses brings the next one
+			watch, err := self.repo.Watch(ctx, self.Wake)
+			switch {
+			case err == nil:
+				stop = watch
+			case ctx.Err() != nil:
+				return 0
+			case !told:
+				told = true
+				self.log.Warningf("[mail]ingest %s: no watch yet, ingesting on the timer until one stands: %v", self.repoId, err)
 			}
 		}
 		pass, err := self.Ingest(ctx)
@@ -643,9 +648,9 @@ func (self *MailIngestor) Run(ctx context.Context) {
 		if err != nil && !errors.Is(err, ErrMailNotIngester) {
 			self.log.Warningf("[mail]ingest %s: %v", self.repoId, err)
 		}
-		if err != nil || 0 < pass.Pending || pass.Waiting || stop == nil {
-			// a failed pass, a deposit whose pin this device's state has yet to reach, a read-only repo or a refused
-			// watch, none of which a hint announces the end of
+		if stop == nil || err != nil || 0 < pass.Pending || pass.Waiting {
+			// no watch, a failed pass, a deposit whose pin this device's state has yet to reach, or a read-only repo:
+			// no hint announces the end of any of them
 			return self.settings.retryWait()
 		}
 		return self.settings.ResyncInterval
@@ -726,13 +731,18 @@ func (self *MailIngestor) Ingest(ctx context.Context) (*MailIngestPass, error) {
 	// the read above names what it erased, so none of that is written again. Its error is answered once the mail is in,
 	// and the next pass takes it up again after RetryInterval.
 	erasedErr := self.reconcileErased(ctx)
+	if self.args.ResumeDeletions != nil {
+		if err := self.args.ResumeDeletions(ctx); err != nil && ctx.Err() == nil {
+			// mail goes on coming in: the next pass tries again
+			self.log.Warningf("[mail]ingest %s: a deletion stays open: %v", self.repoId, err)
+		}
+	}
 	clear(self.metAlarms)
 	if err := self.ingestRefs(ctx, pass); err != nil {
 		return pass, errors.Join(err, erasedErr)
 	}
 	// the pass read every ref, so an alarm it did not meet is of a deposit that no longer stands
 	self.raisedAlarms = maps.Clone(self.metAlarms)
-	self.eraseTrash(ctx)
 	return pass, erasedErr
 }
 
@@ -757,23 +767,6 @@ func (self *MailIngestor) ingestRefs(ctx context.Context, pass *MailIngestPass) 
 		}
 	}
 	return nil
-}
-
-// Erases what has stood in trash for its retention, at most once a TrashInterval: see the file header's trash row. An
-// erasure that waits on its allowance is finished by the passes after it (reconcileErased); a failure waits for the
-// next interval, since a repo whose mail no erasure can take would otherwise be asked again at every pass.
-func (self *MailIngestor) eraseTrash(ctx context.Context) {
-	if self.eraser == nil || self.settings.TrashInterval <= 0 || !self.eraser.allowed() {
-		return
-	}
-	now := self.eraser.trashClock.Now()
-	if !self.lastTrashTime.IsZero() && now.Before(self.lastTrashTime.Add(self.settings.TrashInterval)) {
-		return
-	}
-	self.lastTrashTime = now
-	if _, err := self.eraser.ShredTrash(ctx); err != nil && ctx.Err() == nil {
-		self.log.Warningf("[mail]ingest %s: the trash was not erased: %v", self.repoId, err)
-	}
 }
 
 // One depositor's ref: each standing deposit ingested, then one CONSUME of those that settled.
@@ -841,8 +834,9 @@ func (self *MailIngestor) ingestRef(ctx context.Context, depositorId Id, pass *M
 }
 
 // A deposit that did not open. One an erasure names is consumed with no message (FS-13): settled. One whose slot or
-// key is gone with no erasure naming it stands, with an alarm, and the read goes on past it. Any other failure, a
-// transport's among them, is not passable: the read stops there.
+// key is gone with no erasure naming it stands, with an alarm, and the read goes on past it; without one where an
+// ERASE names it that nobody here can vouch for. Any other failure, a transport's among them, is not passable: the
+// read stops there.
 func (self *MailIngestor) unopened(depositorId Id, openError *EvsDepositOpenError, pass *MailIngestPass) (settled bool, passable bool) {
 	messageId := Id(openError.Deposit.EntryId)
 	if _, erased := self.erased.erased(messageId); erased {
@@ -850,7 +844,9 @@ func (self *MailIngestor) unopened(depositorId Id, openError *EvsDepositOpenErro
 		return true, true
 	}
 	if mailDepositGone(openError) {
-		self.alarm(MailIngestAlarmUnopened, depositorId, messageId)
+		if _, named := self.erased.uncheckedMessage(messageId); !named {
+			self.alarm(MailIngestAlarmUnopened, depositorId, messageId)
+		}
 		return false, true
 	}
 	return false, false
@@ -962,6 +958,20 @@ type mailPreparedDeposit struct {
 	merged bool
 }
 
+// What the deposit's signer is to the repo at the deposit's pin. One that a merge brought in is classed at the installed
+// state, since no state of this log judges its pin. Where that state gives its signer no right it stands, as one pinned
+// before what this device retains does, rather than being refused for a right that its signer had in the log it left.
+func (self *MailIngestor) depositorClass(depositorId Id, deposit *EvsDeposit) MailDepositorClass {
+	if !deposit.movedUnjudged {
+		return self.authority.DepositorClass(self.repoId, depositorId, deposit.AuthPin)
+	}
+	class := self.authority.DepositorClass(self.repoId, depositorId, nil)
+	if class == MailDepositorNone {
+		return MailDepositorUnjudged
+	}
+	return class
+}
+
 // Whether the deposit's signer reads and writes the repo at its pin, from whom alone a merged row is taken
 // (MailMergeAuthority): an authority that does not answer takes none, the closed direction.
 func (self *MailIngestor) mergeWriter(depositorId Id, pin *bridge.AuthPin) bool {
@@ -985,7 +995,7 @@ func (self *MailIngestor) prepareDeposit(ctx context.Context, depositorId Id, de
 		pass.Refused += 1
 		return nil, mailDepositSettled, nil
 	}
-	class := self.authority.DepositorClass(self.repoId, depositorId, deposit.AuthPin)
+	class := self.depositorClass(depositorId, deposit)
 	switch class {
 	case MailDepositorMail, MailDepositorMailAndReceipts:
 	case MailDepositorNone:
@@ -1023,7 +1033,11 @@ func (self *MailIngestor) prepareDeposit(ctx context.Context, depositorId Id, de
 	// the message where the deposit holds it, each pass over it a reader of its own
 	message := BlobSection(body, 0, messageByteCount)
 	if sealed.GetMerged() != nil {
-		if self.mergeWriter(depositorId, deposit.AuthPin) {
+		pin := deposit.AuthPin
+		if deposit.movedUnjudged {
+			pin = nil
+		}
+		if self.mergeWriter(depositorId, pin) {
 			// a merged row names its own message, whatever recipients the trailer lists
 			return self.prepareMerged(depositorId, deposit, sealed.GetMerged(), message, pass, alarm)
 		}
@@ -1068,7 +1082,10 @@ func (self *MailIngestor) prepareDeposit(ctx context.Context, depositorId Id, de
 	signerMaySendAsFrom := false
 	if sameNetwork {
 		if fromAddress := mailFromAddress(parsed.From); fromAddress != "" {
-			signerMaySendAsFrom = self.authority.MaySendAs(deposit.SignerSidecarId, fromAddress)
+			signerMaySendAsFrom, err = self.authority.MaySendAs(ctx, deposit.SignerSidecarId, fromAddress)
+			if err != nil {
+				return nil, mailDepositStands, err
+			}
 		}
 	}
 	label := MailLabelDecide(&MailLabelInput{

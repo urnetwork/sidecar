@@ -6,9 +6,12 @@
 //	                landing below the pin. Beside them the rows of its newest bases, within the same bytes: where they
 //	                fit and the entries reach back to the newest base, a restart with its store away, as a phone's
 //	                whose holder sleeps, stands as the full tail's does, and reads what it cached (D-EVS-76)
-//	full tail       a member device on §18.4's desktop and CLI hosts (ConfigClientSettings.RetainFullTail): every
-//	                entry from the retention point and the rows of the current and previous bases, from which a restart
-//	                stands again with no read, its newest base's head taken as verified before
+//	full tail       a member device on §18.4's desktop and CLI hosts, and any device of a store it joined
+//	                (ConfigClientSettings.RetainFullTail): every entry from the retention point and the rows of the
+//	                current and previous bases, from which a restart stands again with no read, its newest base's head
+//	                taken as verified before; and any device while it is stopped at a base it refused, with that refusal
+//	                (config_client_refused.go), or held at one that it cannot read, with the people and devices removed
+//	                since (config_held.go)
 //
 // The file is the device's own, sealed by its store; a restart refuses a lower n wherever it reads one, the persisted
 // pin included. A file that does not decode keeps nothing, and the first follow reads from api with no floor but what
@@ -23,10 +26,10 @@
 // every kept entry after it judged again under this release's rules, and nothing acts on it until the network's next
 // base confirms it (ConfigLog's re-derivation's wait). A file from before the field names none.
 //
-// It names the hold the log stood at too, the base and the features that release lacked (§16.6's hold). The kept log
-// ends below that base, so without it a restart, as an unlocked keychain's, would stand and seal on the old state until
-// its first follow read the base again. A restart of a release that lacks one of them still answers the hold from the
-// start (keptHold); one that implements them all, the update, has none.
+// It names the hold the log stood at too, the base and what that release could not read of it (§16.6's hold). The kept
+// log ends below that base, so without it a restart, as an unlocked keychain's, would stand and seal on the old state
+// until its first follow read the base again. A restart answers the hold from the start, one of the update that reads the
+// base too, until its log stood where the held one had read to (ConfigLog.keptHold).
 //
 // A joining device (QD-817) keeps its rows-only log here until a base is confirmed, so its pin holds across a restart
 // as any pin it held does. A restart that still holds no generation of the config repo restores it rows-only, as the
@@ -76,9 +79,15 @@ type configClientDocument struct {
 	VerifiedHeads []*configClientHeadRecord `json:"verified_heads,omitempty"`
 	// the authorization features the release that wrote the file implemented (§16.6's update row)
 	AuthFeatures uint32 `json:"auth_features,omitempty"`
-	// the base the log is held at and the features it turns on that the release lacked, 0 where no hold stands
-	HoldAt    uint64 `json:"hold_at,omitempty"`
-	HoldLacks uint32 `json:"hold_lacks,omitempty"`
+	// the records this device's writer left out of its heads (config_records_in_force.go)
+	LeftOut []*ConfigLeftOutRecord `json:"left_out,omitempty"`
+	// what this device's starts took from a base's rows (config_records_evidence.go)
+	Decided []*ConfigBaseDecided `json:"decided,omitempty"`
+
+	// the base this device refused and stopped at (config_client_refused.go)
+	RefusedBase *configRefusedBase `json:"refused_base,omitempty"`
+	// the base this release could not read, and who was removed past it (config_held.go)
+	Held *configHeldRecord `json:"held,omitempty"`
 
 	// A save borrows the log's entry slice under followLock.
 	kept []*configKeptEntry
@@ -99,9 +108,16 @@ type configClientHeadRecord struct {
 	// the two hashes were kept, as every head this build verifies keeps them: a record without stands for no anchor,
 	// whose head is read again, since a state it anchored would judge again a record its next base carries
 	RecordsKnown bool `json:"records_known,omitempty"`
+	// the digest of the base the head was checked at: a record without stands for no anchor either
+	BaseChain []byte `json:"base_chain,omitempty"`
 	// SHA-256 of the BridgeBlock record this device held from that base on, empty for none (QD-1205): a record without
 	// it anchors a state holding no block record, as a reader starting there holds where it refuses the head's
 	BridgeBlockRecordSha256 []byte `json:"bridge_block_record_sha256,omitempty"`
+	// SHA-256 over the head's policy files (ConfigHead.policySha256) and over the bridge's that an admin alone changes
+	// (bridgeAdminSha256), which the next base's head is compared with: a record without them stands for no anchor, and
+	// its head is read again
+	PolicySha256      []byte `json:"policy_sha256,omitempty"`
+	BridgeAdminSha256 []byte `json:"bridge_admin_sha256,omitempty"`
 
 	// The borrowed immutable bindings of a verified head on save.
 	recoveryBodies map[Id]*configRecoveryBody
@@ -116,7 +132,7 @@ type configClientRecoveryRecord struct {
 }
 
 // The rows of the current base and then of the previous one, as many of the two as fit in maxByteCount, oldest first.
-func (self *ConfigLog) newestBaseRows(maxByteCount int) [][]byte {
+func (self *ConfigLog) newestBaseRowBytes(maxByteCount int) [][]byte {
 	state := self.State()
 	kept := [][]byte{}
 	for _, base := range []*configBase{state.base, state.previousBase} {
@@ -150,7 +166,11 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 			return err
 		}
 	}
-	if store == nil || log == nil {
+	if log == nil {
+		return nil
+	}
+	self.noteRefusedBase(log)
+	if store == nil {
 		return nil
 	}
 	state := log.State()
@@ -160,22 +180,11 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 		SignedGenesis: log.signedGenesis,
 		Pin:           &sidecarConfigPinReply{N: state.n, Chain: bytes.Clone(state.chain[:])},
 		AuthFeatures:  uint32(log.authFeatures),
-	}
-	hold, kept := self.Fork(), self.keptHold.Load()
-	if !hold.lacksFeatures() {
-		// another stop answers first, as a re-derivation's wait does, while the hold a restart kept still stands
-		hold = kept
-	}
-	if hold != nil && hold == kept && self.passedHold(kept) {
-		// the follow that applied this ends it (endKeptHold) and writes nothing more: a restart that cannot follow, as
-		// one with no network, would stand held for good at a base the log no longer has
-		hold = nil
-	}
-	if hold.lacksFeatures() {
-		document.HoldAt, document.HoldLacks = hold.N, uint32(hold.UpgradeRequired)
+		RefusedBase:   self.refusedBase.Load(),
+		Held:          log.heldRecord(),
 	}
 	first := 0
-	if self.settings.RetainFullTail {
+	if self.settings.RetainFullTail || document.RefusedBase != nil || document.Held != nil {
 		for _, rows := range log.baseRows {
 			document.Rows = append(document.Rows, rows)
 		}
@@ -186,7 +195,7 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 			first -= 1
 			byteCount += len(log.kept[first].entryBytes)
 		}
-		document.Rows = log.newestBaseRows(self.settings.RetainedEntryByteCount)
+		document.Rows = log.newestBaseRowBytes(self.settings.RetainedEntryByteCount)
 	}
 	// The applying goroutine holds followLock through the save. It can
 	// borrow the immutable retained bytes while writing each value.
@@ -222,11 +231,14 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 			record.SettingsRecordSha256 = bytes.Clone(verified.settingsRecordSha256)
 			record.VersioningRulesRecordSha256 = bytes.Clone(verified.versioningRulesRecordSha256)
 			record.BridgeBlockRecordSha256 = bytes.Clone(verified.bridgeBlockRecordSha256)
+			record.PolicySha256, record.BridgeAdminSha256 = bytes.Clone(verified.policySha256), bytes.Clone(verified.bridgeAdminSha256)
 			record.RecordsKnown = true
+			record.BaseChain = bytes.Clone(verified.baseChain[:])
 			record.RecoveryKnown = verified.recoveryKnown
 			record.recoveryBodies = verified.recoveryBodies
 			document.VerifiedHeads = append(document.VerifiedHeads, record)
 		}
+		document.LeftOut, document.Decided = self.leftOut, self.decided
 	}()
 	writer, err := store.Create(configClientFileName)
 	if err != nil {
@@ -345,6 +357,10 @@ func (self *ConfigClient) restoreFromStore() error {
 	if !bytes.Equal(genesisDigest, self.args.GenesisChain[:]) {
 		return errConfigClientDocument
 	}
+	if 0 < len(document.LeftOut) {
+		self.keepLeftOut(slices.DeleteFunc(document.LeftOut, func(record *ConfigLeftOutRecord) bool { return record == nil }))
+	}
+	self.keepDecided(document.Decided)
 	if document.Pin != nil {
 		if len(document.Pin.Chain) != sha256.Size {
 			return fmt.Errorf("%w: a pin of %d bytes", errConfigClientDocument, len(document.Pin.Chain))
@@ -355,21 +371,24 @@ func (self *ConfigClient) restoreFromStore() error {
 			self.raiseFloorWithLock(&bridge.AuthPin{Version: document.Pin.N, Chain: bytes.Clone(document.Pin.Chain)})
 		}()
 	}
-	if lacking := AuthFeature(document.HoldLacks) &^ AuthFeaturesImplemented(); lacking != 0 {
-		// this release still lacks what the held base turns on: nothing acts on the log below it meanwhile
-		self.keptHold.Store(newConfigHold(document.HoldAt, lacking))
-		self.stopped.Set(self.Fork())
+	if refused := document.RefusedBase; refused != nil {
+		if len(refused.Chain) != sha256.Size {
+			return fmt.Errorf("%w: a refused base's digest of %d bytes", errConfigClientDocument, len(refused.Chain))
+		}
+		self.refusedBase.Store(refused)
 	}
 	for _, record := range document.VerifiedHeads {
 		if record == nil || len(record.ConfigHeadSha256) != sha256.Size {
 			continue
 		}
 		// a head verified before its records' hashes were kept, or whose hashes are not SHA-256s, is read again
-		// rather than anchoring a state that would judge again a record its next base carries (QD-1207)
+		// rather than anchoring a state that would judge again a record its next base carries (QD-1207), or could not
+		// tell what that base changes (config_base_changes.go)
 		recordSha256Known := func(recordSha256 []byte) bool {
 			return len(recordSha256) == 0 || len(recordSha256) == sha256.Size
 		}
-		if !record.RecordsKnown || !recordSha256Known(record.SettingsRecordSha256) || !recordSha256Known(record.VersioningRulesRecordSha256) {
+		if !record.RecordsKnown || len(record.BaseChain) != sha256.Size || !recordSha256Known(record.SettingsRecordSha256) || !recordSha256Known(record.VersioningRulesRecordSha256) ||
+			len(record.PolicySha256) != sha256.Size || len(record.BridgeAdminSha256) != sha256.Size {
 			continue
 		}
 		// a record of no field set encodes as no bytes, which the document omits: its hash says the head held it
@@ -397,12 +416,13 @@ func (self *ConfigClient) restoreFromStore() error {
 		if len(record.BridgeBlockRecordSha256) == sha256.Size {
 			facts.bridgeBlockRecordSha256 = bytes.Clone(record.BridgeBlockRecordSha256)
 		}
+		facts.policySha256, facts.bridgeAdminSha256 = bytes.Clone(record.PolicySha256), bytes.Clone(record.BridgeAdminSha256)
 		for _, binding := range record.Recovery {
 			if binding != nil {
 				facts.recoveryBodies[binding.MemberId] = &configRecoveryBody{at: binding.At, kind: binding.Type, body: binding.Body}
 			}
 		}
-		self.rememberHead(record.ConfigHeadSha256, record.ConfigVersion, facts, record.RecoveryKnown)
+		self.rememberHead(record.ConfigHeadSha256, record.ConfigVersion, [sha256.Size]byte(record.BaseChain), facts, record.RecoveryKnown)
 	}
 	for i := range int(source.signingKeys.size / configProjectionSpanByteCount) {
 		span, err := source.span(source.signingKeys, i)
@@ -493,6 +513,13 @@ func (self *ConfigClient) restoreFromStore() error {
 	// release's rules, and waits for the network's next base before anything acts on it (§16.6's update row)
 	if faulty := log.State().AuthFeatures() &^ AuthFeature(document.AuthFeatures); faulty != 0 {
 		log.startRederive(faulty)
+	}
+	if document.Held != nil {
+		held, err := document.Held.held()
+		if err != nil {
+			return fmt.Errorf("%w: %w", errConfigClientDocument, err)
+		}
+		log.adoptHeld(held)
 	}
 	self.configLog.Store(log)
 	self.keptState.Store(log.State())

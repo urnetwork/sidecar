@@ -18,7 +18,7 @@
 //	profile    the installed profile, which manages no Harness, and for a harness installed in an enclave the
 //	           installed-enclave one, with the being-managed lines (HarnessInstallArgs.Enclave)
 //	support    support's SKILL.md only where the release's support switch is on (HarnessInstallArgs.SupportSkill,
-//	           SupportSettings.ServiceEnabled, off until G-SUP-service passes, §28.21), a template input too
+//	           SupportSettings.ServiceEnabled, §28.21), a template input too
 //	selection  SkillSet applies release, tier and Support service switches to the same inventory the core lists
 //	whole      the install writes the rendering's bytes as a plain file. Edits to the file do not affect the harness's
 //	           config hash or taint (QD-1643)
@@ -379,10 +379,15 @@ func (self *HarnessInstallPlan) removeSkillFile(path string) error {
 	if err != nil {
 		return err
 	}
+	remove := os.Remove
 	if parent != nil {
-		return parent.Remove(name)
+		remove = parent.Remove
 	}
-	return os.Remove(name)
+	if err := remove(name); err != nil {
+		return err
+	}
+	harnessInstallStep(path)
+	return nil
 }
 
 // A private record must be one exact writer output. Reject repeated or unknown keys and malformed checksums.
@@ -668,19 +673,12 @@ func (self *HarnessInstallPlan) checkSkillPreview() error {
 // Serialize the final ownership check, confirmed file edits and record publication per instance. The platform
 // releases this advisory lock when the writer exits, including on an abrupt stop. Planning creates no state.
 func (self *HarnessInstallPlan) lockSkillInstall() (io.Closer, error) {
-	if err := harnessCheckSkillPath(self.skillRecord.path); err != nil {
-		return nil, err
+	if self.skillRecord != nil {
+		if err := harnessCheckSkillPath(self.skillRecord.path); err != nil {
+			return nil, err
+		}
 	}
-	store, err := sidecar.NewStorageOsFs(filepath.Join(self.args.StateDirectory, harnessSealDirectoryName))
-	if err != nil {
-		return nil, err
-	}
-	root, err := store.OpenStorageRoot("skills")
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	return root.Lock("install.lock")
+	return lockHarnessInstalls(self.args.StateDirectory)
 }
 
 // Preserve previous claims until each confirmed replacement has reached its destination.

@@ -422,6 +422,15 @@ rows:
     targets:
       - {name: FuzzMailSubmission, package: "."}
 
+  - id: mail-files
+    spec: "DESIGN §15.4 and §15.9: FuzzMailFile, a file's name and type as a stranger wrote them, always a name that can be saved under and a type that a draft takes; FuzzMailSentHtml and FuzzMailSentPicture, a sent copy's HTML and its pictures, total and bounded on any bytes"
+    owner: MAIL-M7-02
+    milestone: M7
+    targets:
+      - {name: FuzzMailFile, package: "."}
+      - {name: FuzzMailSentHtml, package: "."}
+      - {name: FuzzMailSentPicture, package: "."}
+
   - id: mta-sts
     spec: "SMTP-M9-06's Tests line: the MTA-STS policy and TXT grammars"
     owner: SMTP-M9-06
@@ -440,6 +449,7 @@ rows:
       - {name: FuzzParseCertificate, package: smtpproof}
       - {name: FuzzParseServerKeyExchange, package: smtpproof}
       - {name: FuzzCheckHeaderBlock, package: smtpproof}
+      - {name: FuzzDecodePartStatement, package: smtpproof}
       - {name: FuzzEdgeHandshake, package: smtpproof, owner: SMTP-M0-02, seeds: [testdata/fuzz/FuzzEdgeHandshake]}
       - {name: FuzzEdgeRecordOrder, package: smtpproof, owner: SMTP-M9-21, milestone: M9}
       - {name: FuzzSmtpTranscript, package: smtpproof, owner: SMTP-M9-30, milestone: M9, seeds: [testdata/fuzz/FuzzSmtpTranscript]}
@@ -522,3 +532,26 @@ rows:
     milestone: M6
     targets:
       - {name: FuzzTlsRouteTable, package: ".", reference: testTlsRouteReference}
+
+  - id: jj-state
+    spec: "DESIGN-THIRD-PASS.md 52.5: FuzzThreadJjState, the readers of jj's own files total on anything a hostile repository holds, refusing without a panic, only commit ids, git ref names and change ids of the right shape coming out"
+    owner: GIT-M13-02
+    milestone: M16
+    targets:
+      - {name: FuzzThreadJjState, package: "."}
+
+  - id: network-log
+    spec: "DESIGN-COMPUTE §53.2 (DESIGN-THIRD-PASS.md; D-MANY-1): FuzzNetworkLogSegment, the reader of a network log's segments total on any bytes, refusing without a panic, and giving back no batch that was not appended"
+    owner: CORE-M1-02
+    milestone: M16
+    targets:
+      - {name: FuzzNetworkLogSegment, package: "."}
+
+  - id: git-host
+    spec: "DESIGN-THIRD-PASS.md entry 6, §57 (CO-191): FuzzGitHostAddress, FuzzGitHostRefs and FuzzGitIndexPack, the address of a repository on an outside git host, that host's own list of refs and the pack it sends, each reader total and bounded on any bytes, refusing without a panic, and no address read as another repository than the one it names"
+    owner: GIT-M13-02
+    milestone: M16
+    targets:
+      - {name: FuzzGitHostAddress, package: "."}
+      - {name: FuzzGitHostRefs, package: "."}
+      - {name: FuzzGitIndexPack, package: "."}

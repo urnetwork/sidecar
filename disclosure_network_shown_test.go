@@ -69,6 +69,8 @@ func newTestNetworkDisclosureReview(t *testing.T, document bool) *testNetworkDis
 			Head: head, Version: base.GetConfigVersion(), Chain: [sha256.Size]byte(base.GetConfigHeadSha256()), SupportsExactHead: true,
 		},
 	}
+	ref.versionHeads = map[uint64]*ConfigHead{ref.tip.Version: head}
+	client.args.Heads = ref
 	transport := &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
 		publish := &sidecarConfigProjectionPublishWire{}
 		if err := json.Unmarshal(body, publish); err != nil {
@@ -119,7 +121,12 @@ func newTestNetworkDisclosureReview(t *testing.T, document bool) *testNetworkDis
 	network := newComputeNetworkDisclosures(&computeNetworkDisclosuresArgs{
 		registry: core.ComputeDisclosureRegistry, settings: registry.Settings(), now: core.clock.Now,
 		read: func() (computeNetworkDisclosureState, []AclComputeDisclosure, error) {
-			return &computeNetworkDisclosureConfig{state: client.State()}, nil, nil
+			state := &computeNetworkDisclosureConfig{state: client.State()}
+			block, err := testNetworkDisclosureBlock(ref.tip.Head, document)
+			if err != nil || block == nil {
+				return state, nil, err
+			}
+			return state, block.Disclosures, nil
 		},
 	})
 	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
@@ -165,7 +172,7 @@ func (self *testNetworkDisclosureReview) showVersionFour() {
 	if bytes.Equal(document, changed) {
 		self.t.Fatal("the fixture did not find the disclosure to advance")
 	}
-	signed := testAttestSign(self.t, self.attest.keys.policy, ComputePolicyNamespace, changed)
+	signed := testAttestSign(self.t, self.attest.keys.release, ComputePolicyNamespace, changed)
 	if _, err := self.policies.Offer(changed, signed); err != nil {
 		self.t.Fatal(err)
 	}
@@ -208,21 +215,26 @@ func (self *testNetworkDisclosureReview) headWithAcknowledgment(shown ComputeDis
 	return next
 }
 
+// The compute block that head holds in either head layout, nil for none.
+func testNetworkDisclosureBlock(head *ConfigHead, document bool) (*AclComputeBlock, error) {
+	if document {
+		policy, err := ParseAclPolicy(head.File(ConfigHeadPolicyPath))
+		if err != nil {
+			return nil, err
+		}
+		return policy.Compute, nil
+	}
+	source := head.File(ConfigHeadComputePath)
+	if len(source) == 0 {
+		return nil, nil
+	}
+	return ParseAclComputeRecord(source)
+}
+
 // Verifies the recorded acknowledgment against the same reader used for ordinary disclosure entries.
 func (self *testNetworkDisclosureReview) assertRecorded(shown ComputeDisclosureShown, document bool) {
 	self.t.Helper()
-	head := self.ref.tip.Head
-	var block *AclComputeBlock
-	var err error
-	if document {
-		var policy *AclPolicy
-		policy, err = ParseAclPolicy(head.File(ConfigHeadPolicyPath))
-		if policy != nil {
-			block = policy.Compute
-		}
-	} else {
-		block, err = ParseAclComputeRecord(head.File(ConfigHeadComputePath))
-	}
+	block, err := testNetworkDisclosureBlock(self.ref.tip.Head, document)
 	if err != nil || block == nil || len(block.Disclosures) != 1 {
 		self.t.Fatalf("the expected config block did not hold the acknowledgment: %v", err)
 	}
@@ -235,12 +247,14 @@ func (self *testNetworkDisclosureReview) assertRecorded(shown ComputeDisclosureS
 
 // A config ref that emulates preparing and admitting the exact native guarded push in process.
 type testNetworkDisclosureReviewRef struct {
-	t          *testing.T
-	core       *Sidecar
-	client     *ConfigClient
-	tip        ConfigHeadTip
-	beforeSend func()
-	committed  *ConfigHeadPush
+	t      *testing.T
+	core   *Sidecar
+	client *ConfigClient
+	tip    ConfigHeadTip
+	// the heads this ref has held, by version
+	versionHeads map[uint64]*ConfigHead
+	beforeSend   func()
+	committed    *ConfigHeadPush
 	// each committed push, oldest first
 	pushes   [][]byte
 	prepared int
@@ -310,7 +324,17 @@ func (self *testNetworkDisclosureReviewRef) CommitConfigHead(ctx context.Context
 	}
 	self.committed, self.pushes = push, append(self.pushes, push.SignedPush)
 	self.tip.Head, self.tip.Version, self.tip.Chain = push.Head, push.Version, push.Chain
+	self.versionHeads[push.Version] = push.Head
 	return nil
+}
+
+// The head of a version that this ref has held.
+func (self *testNetworkDisclosureReviewRef) ReadConfigHead(_ context.Context, version uint64, _ []byte) (*ConfigHead, error) {
+	head := self.versionHeads[version]
+	if head == nil {
+		return nil, ErrConfigHeadUnavailable
+	}
+	return head, nil
 }
 
 // Returns the pushes no base has carried yet: one, or more where a base before did not land.
@@ -587,5 +611,60 @@ func TestNetworkDisclosureReviewRefusesUnrelatedBaseReceipt(t *testing.T) {
 	}
 	if world.ref.committed == nil || world.transport.requestCount() != 1 {
 		t.Fatal("the test did not reach base publication with a committed ref")
+	}
+}
+
+// The read-only list holds the texts that the review opens, and says what was acknowledged since.
+func TestNetworkDisclosureListShowsWhatTheReviewShows(t *testing.T) {
+	world := newTestNetworkDisclosureReview(t, false)
+	review, shown := world.open("inference:local", "de-AT")
+	read := func() *ComputeDisclosureView {
+		t.Helper()
+		list, err := world.core.NetworkDisclosureList(t.Context(), "de-AT")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, view := range list.Disclosures {
+			if view.Id == shown.Id {
+				return view
+			}
+		}
+		t.Fatalf("the list does not hold %s", shown.Id)
+		return nil
+	}
+	if view := read(); view.Version != shown.Version || view.Revision != shown.Revision || view.Locale != shown.Locale || view.Summary == "" || view.Network != nil {
+		t.Fatalf("before the acknowledgment the list holds %+v", view)
+	}
+	if _, err := review.AckShown(t.Context(), shown, SidecarActConfirmed, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if view := read(); view.Network == nil || !view.Network.Taken || view.Network.MemberId != world.net.ownerMemberId {
+		t.Fatalf("after the acknowledgment the list holds %+v", view)
+	}
+}
+
+// The network's disclosures are an Owner's and an Admin's to read: another member's device and a revoked one get none.
+func TestNetworkDisclosureListIsForOwnersAndAdmins(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, laptop := net.consentedMember("m")
+	phone := net.admitAdmin("the list's")
+	tablet := net.device("admin tablet", phone.memberId)
+	net.admitDevice(net.owner, tablet, 0)
+	net.mustPost(phone, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(tablet, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	state := net.log.State()
+	for _, test := range []struct {
+		name      string
+		sidecarId Id
+		reads     bool
+	}{
+		{name: "the owner's device", sidecarId: net.owner.sidecarId, reads: true},
+		{name: "an admin's device", sidecarId: phone.sidecarId, reads: true},
+		{name: "an admin's revoked device", sidecarId: tablet.sidecarId},
+		{name: "another member's device", sidecarId: laptop.sidecarId},
+		{name: "a device that is not admitted", sidecarId: testConfigId("nobody")},
+	} {
+		if err := networkDisclosureReader(state, test.sidecarId); (err == nil) != test.reads || (err != nil && !errors.Is(err, ErrNetworkDisclosureRefused)) {
+			t.Errorf("%s: %v", test.name, err)
+		}
 	}
 }

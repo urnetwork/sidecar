@@ -33,7 +33,7 @@ var (
 	// (DESIGN §8.5): waiting changes nothing, their approval does.
 	errMcpFloorUnconsented = NewMcpError(McpCodeRefused, "model_refused: "+sidecar.ErrDeviceUnconsented.Error()+". ur status shows the safety number to compare.", false)
 	errMcpFloorTeam        = NewMcpError(McpCodeRefused, "model_refused: Your team allows models in a TEE or on your device. Start it with ur claude, codex --profile ur or ur gateway run.", false)
-	errMcpFloorPerson      = NewMcpError(McpCodeRefused, "model_refused: TEE only is on. Start it with ur claude, codex --profile ur or ur gateway run, or turn TEE only off.", false)
+	errMcpFloorPerson      = NewMcpError(McpCodeRefused, "model_refused: Not private is off. Start it with ur claude, codex --profile ur or ur gateway run, or turn Not private on.", false)
 )
 
 // A command that ran while the floor or the session's gateway handle changed: what it printed is not returned, and the
@@ -115,6 +115,9 @@ func mcpReadFloor(ctx context.Context, call *McpCall) (mcpReadBinding, error) {
 		refusal = errMcpFloorPerson
 	default:
 		return mcpReadBinding{}, errMcpFloorUnknown
+	}
+	if mcpOutsideOf(call) != nil {
+		return mcpReadBinding{}, mcpOutsideFloor(rule)
 	}
 	process, found := call.Session.readProcess()
 	if !found {

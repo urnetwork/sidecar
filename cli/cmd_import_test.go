@@ -1,7 +1,7 @@
 // The local command is independent of program import's .agentx CLI. A dry run
 // never opens a terminal, and only the tty answer authorizes a Get.
 
-package main
+package cli
 
 import (
 	"context"

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Only native callers with a current run can enter this device's
 // tools. The network, member and vault all come from local authority.
@@ -121,6 +121,9 @@ func (self *EnclaveTools) disclosure(ctx context.Context, provider string) (uint
 	v, err := check.Check(ctx, id)
 	if err != nil && !errors.Is(err, ErrDisclosureRequired) {
 		return 0, err
+	}
+	if err == nil && v != nil && v.Page != nil && !v.Covered {
+		return 0, v.Required("")
 	}
 	if err != nil || v == nil || v.Id != id || v.Scope != ComputeDisclosureScopePerson || !v.Asks || v.Version == 0 ||
 		provider == EnclaveProviderCathedral && v.Version < 2 || !v.Covered || v.Acknowledged < v.Version {

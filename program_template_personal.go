@@ -91,7 +91,7 @@ func (self *programScheduleView) personalRun(ctx context.Context, program Id, no
 	if !settings.scheduleWindows(head.body) {
 		return nil, ErrProgramScheduleRefused
 	}
-	outcome, err := self.history.permitted(program, now, settings.ScheduleRunDayMaxCount)
+	outcome, err := self.history.permitted(program, now, settings.ScheduleRunDayMaxCount, nil)
 	switch {
 	case err != nil:
 		return nil, err

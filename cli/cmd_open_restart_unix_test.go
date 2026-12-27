@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // Text typed in ur's own editor outlives the daemon that kept its drafts (DESIGN-COMPUTE 39.16).
-package main
+package cli
 
 import (
 	"bufio"

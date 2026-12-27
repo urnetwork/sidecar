@@ -39,8 +39,13 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// What ParseAclPolicy refuses wraps this, so a caller can tell a bad document from anything else.
-var ErrAclPolicyInvalid = errors.New("invalid acl policy")
+var (
+	// What ParseAclPolicy refuses wraps this, so a caller can tell a bad document from anything else.
+	ErrAclPolicyInvalid = errors.New("invalid acl policy")
+	// A refusal for a key or a value that the format of this release does not name, which a newer one may: a reader of the
+	// log waits for an update there rather than take the document for a forged one (ConfigLog.holdAtWord).
+	ErrAclPolicyUnknownWord = errors.New("the acl policy holds a word this release does not know")
+)
 
 // The document format's limit and the defaults every reader applies alike (§8.5, §8.6, §8.8; QD-702): the format's
 // values, so changing one is a format change no reader makes alone, since every reader must refuse the same heads and
@@ -69,13 +74,15 @@ func DefaultAclPolicySettings() *AclPolicySettings {
 const aclSpkiSha256ByteCount = 32
 
 // A channel an approval may arrive on (§16.6), as a document writes it. Rows carry
-// ApprovalDecision.channel's numbers instead, for the three channels a person decides on alone.
+// ApprovalDecision.channel's numbers instead, for the channels a person decides on alone.
 type AclEvidence string
 
 const (
 	AclEvidenceDevice   AclEvidence = "device"
 	AclEvidencePresence AclEvidence = "presence"
 	AclEvidenceHarness  AclEvidence = "harness"
+	// The unlock of the computer that asks (approval_unlock.go). A document that names no list takes it too.
+	AclEvidenceUnlock AclEvidence = "unlock"
 )
 
 // One parsed document, in the order it was written, with §8.5's and §8.6's defaults applied. Lists and
@@ -91,11 +98,16 @@ type AclPolicy struct {
 	Tests []AclPolicyTest
 	// How long a requested grant lasts when it names no expires: 1 h unless the document says.
 	ExpiresDefault time.Duration
-	// The channels a requests rule accepts when it names none: all three unless the document says.
+	// The channels a requests rule accepts when it names none: device, presence and harness unless the document says,
+	// and unlock beside them, which this list leaves out so that such a document's rows stay what they were
+	// (approval_unlock.go).
 	EvidenceDefault []AclEvidence
 	// Whether the document wrote evidenceDefault. An older document could use its presence to force ask.
 	// Rows and rule ids read EvidenceDefault alone.
 	EvidenceDefaultWritten bool
+	// Whether the document's evidenceUnlock is false: no unlock counts, whatever a list names (acl_unlock_switch.go;
+	// owner decision 1209). True where it is left out. No row carries it: the computer that asks reads the document.
+	EvidenceUnlockOff bool
 	// The DNS-SD service types the network's hosts gather and publish beyond or short of §17.7.1's default list (owner
 	// decision 778). Nil without a discovery block. It stays on devices and enters no row, since no gate reads it.
 	Discovery *AclDiscoveryBlock
@@ -110,6 +122,9 @@ type AclPolicy struct {
 	// §13.7's tls block (acl_tls_block.go; owner decision 811), nil without one: each tls/ endpoint's route table and
 	// invite list. It stays on devices and enters no row, since no server reads it.
 	Tls *AclTlsBlock
+	// The network's own roles and the ranges their devices draw addresses from (acl_policy_roles.go), nil without the
+	// block. It compiles under the team_roles feature alone, stays on devices and enters no row.
+	Roles []*AclOwnRole
 }
 
 // The discovery block (§8.5; owner decision 778): {"allow": [...], "deny": [...]}, each a service type, `_<name>._tcp`
@@ -194,7 +209,7 @@ type AclRequest struct {
 	Approver []AclSelector
 	// How many of them must: 1 unless the rule says. Never 0.
 	Approvers uint32
-	// The longest a grant under this rule lasts: 30 days unless the rule says.
+	// The longest a grant under this rule lasts: 30 days unless the rule says. AclMaxExpiryNone where it says "none".
 	MaxExpiry time.Duration
 	// As the rule wrote it, nil if it did not, since a harness decision in a tainted run counts only
 	// where the rule itself names harness (owner decision 142). AclPolicy.EvidenceDefault fills in for
@@ -238,6 +253,26 @@ func aclPolicyRefusal(reason string) error {
 	return fmt.Errorf("%w: %s", ErrAclPolicyInvalid, reason)
 }
 
+// A refusal of a word this release does not know. It reads as any other refusal does.
+type aclPolicyUnknownWord struct {
+	reason string
+}
+
+// See error.
+func (self *aclPolicyUnknownWord) Error() string {
+	return ErrAclPolicyInvalid.Error() + ": " + self.reason
+}
+
+// The refusal beneath, where one is.
+func (self *aclPolicyUnknownWord) Unwrap() []error {
+	return []error{ErrAclPolicyInvalid, ErrAclPolicyUnknownWord}
+}
+
+// aclPolicyRefusal for a word the format may have gained since this release.
+func aclPolicyUnknown(reason string) error {
+	return &aclPolicyUnknownWord{reason: reason}
+}
+
 // Turns one document into its typed form. nil and an error wrapping ErrAclPolicyInvalid for anything
 // it refuses. source stays as it was.
 func ParseAclPolicy(source []byte) (*AclPolicy, error) {
@@ -267,6 +302,9 @@ func ParseAclPolicy(source []byte) (*AclPolicy, error) {
 		return nil, err
 	}
 	if err := policy.resolveHosts(); err != nil {
+		return nil, err
+	}
+	if err := policy.checkRoles(); err != nil {
 		return nil, err
 	}
 	if policy.ExpiresDefault == 0 {
@@ -415,7 +453,7 @@ func (self *aclPolicyReader) readFields(fields func(key string) func() error) er
 	return self.readObject(func(key string) error {
 		read := fields(key)
 		if read == nil {
-			return self.refuse(aclPolicyRefusal("an unknown key"))
+			return self.refuse(aclPolicyUnknown("an unknown key"))
 		}
 		self.frames = append(self.frames, aclPolicyFrame{field: key})
 		err := read()
@@ -574,6 +612,12 @@ func (self *aclPolicyReader) readPolicy(policy *AclPolicy) error {
 				policy.EvidenceDefaultWritten = err == nil
 				return err
 			}
+		case "evidenceUnlock":
+			return func() error {
+				counts, err := self.readBool()
+				policy.EvidenceUnlockOff = err == nil && !*counts
+				return err
+			}
 		case "discovery":
 			return func() (err error) {
 				policy.Discovery, err = self.readDiscovery()
@@ -592,6 +636,11 @@ func (self *aclPolicyReader) readPolicy(policy *AclPolicy) error {
 		case "tls":
 			return func() (err error) {
 				policy.Tls, err = self.readTlsBlock()
+				return err
+			}
+		case "roles":
+			return func() (err error) {
+				policy.Roles, err = self.readRoles()
 				return err
 			}
 		}
@@ -813,10 +862,13 @@ func (self *aclPolicyReader) readGrant() (AclGrant, error) {
 	grant := AclGrant{}
 	rule := aclPolicyRule{}
 	computeKeys := aclComputeRuleKeys{}
+	// whether the grant writes a key beyond those every rule has
+	hasOwnKey := false
 	err := self.readFields(func(key string) func() error {
 		if read := self.readRuleField(key, &rule); read != nil {
 			return read
 		}
+		hasOwnKey = true
 		if read := self.readComputeRuleField(key, &computeKeys); read != nil {
 			return read
 		}
@@ -877,7 +929,7 @@ func (self *aclPolicyReader) readGrant() (AclGrant, error) {
 					case "invited":
 						return protocol.AclAudience_ACL_AUDIENCE_INVITED, nil
 					}
-					return 0, aclPolicyRefusal("an unknown audience")
+					return 0, aclPolicyUnknown("an unknown audience")
 				})
 				return err
 			}
@@ -906,7 +958,7 @@ func (self *aclPolicyReader) readGrant() (AclGrant, error) {
 					case "raw":
 						return protocol.AclAppMode_ACL_APP_MODE_RAW, nil
 					}
-					return 0, aclPolicyRefusal("an unknown app_mode")
+					return 0, aclPolicyUnknown("an unknown app_mode")
 				})
 				return err
 			}
@@ -936,6 +988,9 @@ func (self *aclPolicyReader) readGrant() (AclGrant, error) {
 	}
 	if err := self.checkComputeDestinations(&rule, &computeKeys, false); err != nil {
 		return AclGrant{}, err
+	}
+	if hasOwnKey && slices.Contains(rule.allow, protocol.AclAction_ACL_ACTION_ATTACH) {
+		return AclGrant{}, self.refuse(aclPolicyRefusal("an attach grant names only id, note, src, dst and allow"))
 	}
 	grant.Id, grant.Src, grant.Dst, grant.Allow, grant.Note = rule.id, rule.src, rule.dst, rule.allow, rule.note
 	if computeKeys.hasUsers {
@@ -980,7 +1035,7 @@ func (self *aclPolicyReader) readRequest() (AclRequest, error) {
 			}
 		case "maxExpiry":
 			return func() (err error) {
-				request.MaxExpiry, err = aclPolicyRead(self, parseAclDuration)
+				request.MaxExpiry, err = aclPolicyRead(self, parseAclMaxExpiry)
 				return err
 			}
 		case "evidence":
@@ -1044,7 +1099,7 @@ func (self *aclPolicyReader) readAudit() (*AclAuditBlock, error) {
 					if name, isKind := strings.CutPrefix(text, "kind:"); isKind {
 						kind, known := aclNameRepoKinds[name]
 						if !known {
-							return self.refuse(aclPolicyRefusal("an unknown repo kind"))
+							return self.refuse(aclPolicyUnknown("an unknown repo kind"))
 						}
 						audit.RepoKinds = append(audit.RepoKinds, kind)
 						return nil
@@ -1141,8 +1196,7 @@ var aclNameRepoKinds = map[string]protocol.RepoKind{
 	"secret":      protocol.RepoKind_REPO_KIND_SECRET,
 }
 
-// One action's name, which §8.5's allow and a check's #action both write: §8.4's, or DESIGN-COMPUTE §16.2's, which `*`
-// does not take.
+// One action's name in §8.5's allow: §8.4's, or DESIGN-COMPUTE §16.2's, which `*` does not take.
 func parseAclAction(text string) (protocol.AclAction, error) {
 	if action, known := aclNameActions[text]; known {
 		return action, nil
@@ -1150,16 +1204,32 @@ func parseAclAction(text string) (protocol.AclAction, error) {
 	if action, known := aclComputeNameActions[text]; known {
 		return action, nil
 	}
-	return 0, aclPolicyRefusal("an unknown action")
+	return 0, aclPolicyUnknown("an unknown action")
+}
+
+// Whether the asking computer's unlock counts where no rule's own list governs: evidenceUnlock isn't false, and
+// evidenceDefault names it or is left out.
+func (self *AclPolicy) unlockDefault() bool {
+	return !self.EvidenceUnlockOff && (!self.EvidenceDefaultWritten || slices.Contains(self.EvidenceDefault, AclEvidenceUnlock))
+}
+
+// One action's name in a check's #action: allow's, but for attach, which no check answers, so a test naming it would
+// pass whatever the rules say.
+func parseAclCheckAction(text string) (protocol.AclAction, error) {
+	action, err := parseAclAction(text)
+	if err == nil && action == protocol.AclAction_ACL_ACTION_ATTACH {
+		return 0, aclPolicyRefusal("attach has no check")
+	}
+	return action, err
 }
 
 // One channel's name.
 func parseAclEvidence(text string) (AclEvidence, error) {
 	switch evidence := AclEvidence(text); evidence {
-	case AclEvidenceDevice, AclEvidencePresence, AclEvidenceHarness:
+	case AclEvidenceDevice, AclEvidencePresence, AclEvidenceHarness, AclEvidenceUnlock:
 		return evidence, nil
 	}
-	return "", aclPolicyRefusal("an unknown evidence channel")
+	return "", aclPolicyUnknown("an unknown evidence channel")
 }
 
 // A grant's visitor_pays as a document writes it (§13.7; owner decisions 812, 813): off, the default, reads as zero,
@@ -1173,7 +1243,7 @@ func parseAclVisitorPays(text string) (protocol.AclVisitorPays, error) {
 	case "required":
 		return protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED, nil
 	}
-	return 0, aclPolicyRefusal("an unknown visitor_pays")
+	return 0, aclPolicyUnknown("an unknown visitor_pays")
 }
 
 // The word a document writes a visitors-pay mode as: off for unspecified and off, "" for a mode this build does not
@@ -1276,6 +1346,14 @@ func parseAclDuration(text string) (time.Duration, error) {
 	return time.Duration(count) * unit, nil
 }
 
+// maxExpiry's: a duration, or none, under which a grant may be asked with no end (AclGrantNoEnd).
+func parseAclMaxExpiry(text string) (time.Duration, error) {
+	if text == "none" {
+		return AclMaxExpiryNone, nil
+	}
+	return parseAclDuration(text)
+}
+
 // One test check: <resource>#<action>, then :<ports> for a subject or ip resource. A check names one
 // action, so * is no action here.
 func parseAclPolicyCheck(text string) (AclPolicyCheck, error) {
@@ -1288,7 +1366,7 @@ func parseAclPolicyCheck(text string) (AclPolicyCheck, error) {
 		return AclPolicyCheck{}, err
 	}
 	actionText, portsText, hasPorts := strings.Cut(text[separator+1:], ":")
-	action, err := parseAclAction(actionText)
+	action, err := parseAclCheckAction(actionText)
 	if err != nil {
 		return AclPolicyCheck{}, err
 	}

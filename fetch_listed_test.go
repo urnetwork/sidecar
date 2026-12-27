@@ -169,38 +169,71 @@ func TestWebFetchTurnCount(t *testing.T) {
 	runUrls.AddPageLinks(view.runId, links)
 	view.taint(RunTaintUntrustedData)
 	for i := range settings.TaintedTurnFetchMaxCount / 2 {
-		if listing := runUrls.Take(view, links[i]); listing != FetchListingCounted {
+		if listing, _ := runUrls.Take(view, links[i]); listing != FetchListingCounted {
 			t.Fatalf("counted fetch %d: %d", i, listing)
 		}
 		// the person's own URL, between them, is never counted
-		if listing := runUrls.Take(view, "https://person.example/a"); listing != FetchListingPerson {
+		if listing, _ := runUrls.Take(view, "https://person.example/a"); listing != FetchListingPerson {
 			t.Fatalf("the person's URL: %d", listing)
 		}
 	}
 	// a turn the inbox woke counts on: no new input from the person
 	for i := settings.TaintedTurnFetchMaxCount / 2; i < settings.TaintedTurnFetchMaxCount; i += 1 {
-		if listing := runUrls.Take(view, links[i]); listing != FetchListingCounted {
+		if listing, _ := runUrls.Take(view, links[i]); listing != FetchListingCounted {
 			t.Fatalf("counted fetch %d: %d", i, listing)
 		}
 	}
-	if listing := runUrls.Take(view, links[0]); listing != FetchListingOutward {
+	if listing, _ := runUrls.Take(view, links[0]); listing != FetchListingOutward {
 		t.Fatalf("the eleventh: %d", listing)
 	}
-	if listing := runUrls.Take(view, "https://person.example/a"); listing != FetchListingPerson {
+	if listing, _ := runUrls.Take(view, "https://person.example/a"); listing != FetchListingPerson {
 		t.Fatalf("the person's URL past the count: %d", listing)
 	}
 	// the person's next input starts a new count
 	view.personSays("keep going")
-	if listing := runUrls.Take(view, links[0]); listing != FetchListingCounted {
+	if listing, _ := runUrls.Take(view, links[0]); listing != FetchListingCounted {
 		t.Fatalf("after the person's input: %d", listing)
 	}
 	// Decide counts nothing
 	for range settings.TaintedTurnFetchMaxCount * 2 {
 		runUrls.Decide(view, links[1])
 	}
-	if listing := runUrls.Take(view, links[1]); listing != FetchListingCounted {
+	if listing, _ := runUrls.Take(view, links[1]); listing != FetchListingCounted {
 		t.Fatalf("Decide counted: %d", listing)
 	}
+}
+
+// A counted fetch given back leaves its place in the turn, once however often it is given back. One given back after the
+// person's next input takes nothing off that turn's count.
+func TestWebFetchTurnCountGivenBack(t *testing.T) {
+	settings := DefaultFetchSettings()
+	settings.TaintedTurnFetchMaxCount = 2
+	runUrls := NewFetchRunUrls(settings)
+	view := newTestFetchRunView()
+	view.personSays("read them")
+	runUrls.Sync(view)
+	runUrls.AddPageLinks(view.runId, []string{"https://links.example/0"})
+	view.taint(RunTaintUntrustedData)
+	take := func(want FetchListing) func() {
+		t.Helper()
+		listing, giveBack := runUrls.Take(view, "https://links.example/0")
+		if listing != want {
+			t.Fatalf("the fetch is listed %d, not %d", listing, want)
+		}
+		return giveBack
+	}
+	giveBack := take(FetchListingCounted)
+	take(FetchListingCounted)
+	take(FetchListingOutward)
+	giveBack()
+	giveBack()
+	late := take(FetchListingCounted)
+	take(FetchListingOutward)
+	view.personSays("and the rest")
+	take(FetchListingCounted)
+	late()
+	take(FetchListingCounted)
+	take(FetchListingOutward)
 }
 
 // A list made while its run is already tainted, as a run that read mail before its first fetch has, counts from
@@ -216,13 +249,13 @@ func TestWebFetchListMadeMidTurn(t *testing.T) {
 	view.personSays("summarize my mail and the pages it links, like https://person.example/b")
 	view.taint(RunTaintUntrustedData)
 	runUrls.AddPageLinks(view.runId, []string{"https://links.example/0", "https://links.example/1"})
-	if listing := runUrls.Take(view, "https://links.example/0"); listing != FetchListingCounted {
+	if listing, _ := runUrls.Take(view, "https://links.example/0"); listing != FetchListingCounted {
 		t.Fatalf("the turn's first counted fetch: %d", listing)
 	}
-	if listing := runUrls.Take(view, "https://links.example/1"); listing != FetchListingOutward {
+	if listing, _ := runUrls.Take(view, "https://links.example/1"); listing != FetchListingOutward {
 		t.Fatalf("past the count: %d", listing)
 	}
-	if listing := runUrls.Take(view, "https://person.example/b"); listing != FetchListingPerson {
+	if listing, _ := runUrls.Take(view, "https://person.example/b"); listing != FetchListingPerson {
 		t.Fatalf("the person's URL: %d", listing)
 	}
 
@@ -230,11 +263,11 @@ func TestWebFetchListMadeMidTurn(t *testing.T) {
 	other := newTestFetchRunView()
 	runUrls.Sync(other)
 	runUrls.AddPageLinks(view.runId, []string{"https://links.example/2"})
-	if listing := runUrls.Take(view, "https://links.example/2"); listing != FetchListingOutward {
+	if listing, _ := runUrls.Take(view, "https://links.example/2"); listing != FetchListingOutward {
 		t.Fatalf("a dropped run's listed link: %d", listing)
 	}
 	view.personSays("go on")
-	if listing := runUrls.Take(view, "https://links.example/2"); listing != FetchListingCounted {
+	if listing, _ := runUrls.Take(view, "https://links.example/2"); listing != FetchListingCounted {
 		t.Fatalf("after the person's input: %d", listing)
 	}
 
@@ -243,7 +276,7 @@ func TestWebFetchListMadeMidTurn(t *testing.T) {
 	unknown.inputsKnown = false
 	unknown.inputs = []string{"https://person.example/c"}
 	unknown.taint(RunTaintUntrustedData)
-	if listing := runUrls.Take(unknown, "https://person.example/c"); listing != FetchListingOutward {
+	if listing, _ := runUrls.Take(unknown, "https://person.example/c"); listing != FetchListingOutward {
 		t.Fatalf("an unknown input's URL: %d", listing)
 	}
 }

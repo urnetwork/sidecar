@@ -56,7 +56,5 @@
     "heap_in_use_byte_count": 7397376,
     "heap_sys_byte_count": 9601024
   },
-  "choice": "full: ur.io's page Worker builds GOOS=js -tags sidecar_page with the full connect client (compute-plan-page-worker-leg, QD-1410; owner decision 794), since its tools' egress through URnetwork's network is the userspace TCP/IP stack C17 leaves out; the gate is the full build's stripped size plus the margin",
-  "gate_margin_percent": 10,
-  "gate_byte_count": 151136471
+  "choice": "full: ur.io's page Worker builds GOOS=js -tags sidecar_page with the full connect client (compute-plan-page-worker-leg, QD-1410; owner decision 794), since its tools' egress through URnetwork's network is the userspace TCP/IP stack C17 leaves out"
 }

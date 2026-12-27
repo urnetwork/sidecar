@@ -6,9 +6,9 @@
 //
 // SlotKeysOf's rule (QD-1109; EVS2-M10-12) on the evs stand-in, whose general repo names no slot, so a list is empty
 // and only whether it is a list shows: a path first created at version N past its ref's first push walks whole, as
-// does one created again whose first life began past 1; a walk cut at HistoryVersionCount, one ending where evs
-// answers nothing below a removal, and one ending where evs answers nothing for the version a listed one replaced are
-// refused. The lists' slots on the real engine are sidecartest/evs_erase_seam_test.go's.
+// does one created again whose first life began past 1; so does one of more versions than HistoryVersionCount, a page
+// after a page; one ending where evs answers nothing below a removal, and one ending where evs answers nothing for the
+// version a listed one replaced are refused. The lists' slots on the real engine are sidecartest/evs_erase_seam_test.go's.
 
 package sidecar
 
@@ -21,6 +21,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A CLOSURE across a cut-over: one upload for its checkpoint, the retoken keeping it, its statement carrying CLOSURE
@@ -77,6 +78,43 @@ func TestEvsClosureAcrossACutOverUploadsOnce(t *testing.T) {
 	if err != nil || len(metadata.GetErasureNote()) != 0 {
 		t.Fatalf("a plain write's erasure note: %x %v", metadata.GetErasureNote(), err)
 	}
+}
+
+// A CLOSURE counts by the state at its pin, and past what this device retains by its signer's right today: a removed
+// admin's, or a compromised device's at any pin, replaces no chain another device then destroys the keys of.
+func TestEvsClosureOfARemovedAdminIsUnchecked(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	if _, err := writer.write(t, "index.bin", []byte("index")); err != nil {
+		t.Fatal(err)
+	}
+	erased := []*EvsErasedKey{{SlotId: evsTestId("old chain's slot")}}
+	if _, err := writer.repo.Closure(t.Context(), &EvsClosureArgs{
+		ErasureId: evsTestId("the erasure"), Writes: []*EvsPathWrite{{Path: "index.bin", Content: bytes.NewReader([]byte("index again"))}}, Erased: erased,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	config, signerId := writer.world.config, writer.world.signer.sidecarId
+	want := func(name string, unchecked bool) {
+		t.Helper()
+		closures, err := writer.repo.ReadClosures(t.Context(), nil, 0)
+		if err != nil || len(closures) != 1 || closures[0].Unchecked != unchecked {
+			t.Errorf("%s: %+v, %v", name, closures, err)
+		}
+	}
+	config.repo.Admins = append(config.repo.Admins, &protocol.AclRepoAdminRow{SidecarId: signerId.Bytes()})
+	set := func(atErr error, row *bridge.SidecarRow) {
+		config.stateLock.Lock()
+		defer config.stateLock.Unlock()
+		config.atErr, config.rows = atErr, map[Id]*bridge.SidecarRow{signerId: row}
+	}
+	set(nil, &bridge.SidecarRow{RevokedAt: 9})
+	want("at a pin still retained", false)
+	set(ErrGkmAuthNotRetained, &bridge.SidecarRow{})
+	want("past it, by an admin of today", false)
+	set(ErrGkmAuthNotRetained, &bridge.SidecarRow{RevokedAt: 9})
+	want("past it, by a removed admin", true)
+	set(nil, &bridge.SidecarRow{RevokedAt: 9, Cascades: []*bridge.CascadeSpanRow{{From: 5, Until: 9}}})
+	want("at a retained pin, by a compromised device", true)
 }
 
 // A CLOSURE replaces committed file versions alone: one that would create a path is refused, nothing sent.
@@ -190,10 +228,9 @@ func TestEvsSlotKeysOfAPathBornPastVersionOneIsWhole(t *testing.T) {
 	}
 }
 
-// A walk cut at HistoryVersionCount read nothing below its last version, even where that is the path's creation, so
-// SlotKeysOf refuses it (QD-1109's "the walk not cut at HistoryVersionCount"); one version more and the walk reads
-// below the creation and is whole.
-func TestEvsSlotKeysOfRefusesAWalkCutAtItsBound(t *testing.T) {
+// One History cut at HistoryVersionCount read nothing below its last version, even where that is the path's creation, so
+// it isn't whole; SlotKeysOf goes on below it, so whoever writes a path often holds up no erasure of it.
+func TestEvsSlotKeysOfWalksOnPastItsBound(t *testing.T) {
 	world := newEvsTestWorld(t)
 	world.push(&evsTestChange{path: "a.txt", content: []byte("a")})
 	for _, content := range []string{"c one", "c two", "c three"} {
@@ -206,12 +243,11 @@ func TestEvsSlotKeysOfRefusesAWalkCutAtItsBound(t *testing.T) {
 	if err != nil || evsTestHistoryVersions(history) != "[4 3 2/created]" || history.Whole {
 		t.Fatalf("cut at 3: %s %v, whole %v", evsTestHistoryVersions(history), err, history != nil && history.Whole)
 	}
-	if keys, err := repo.SlotKeysOf(context.Background(), nil, []string{"c.txt"}); !errors.Is(err, ErrEvsSlotKeysIncomplete) || keys != nil {
-		t.Fatalf("slot keys of a walk cut at its bound: %v %v", keys, err)
-	}
-	reader.client.settings.HistoryVersionCount = 4
-	if keys, err := repo.SlotKeysOf(context.Background(), nil, []string{"c.txt"}); err != nil || len(keys) != 0 {
-		t.Fatalf("slot keys of the walk one version longer: %v %v", keys, err)
+	for _, versionCount := range []int{1, 2, 3, 4} {
+		reader.client.settings.HistoryVersionCount = versionCount
+		if keys, err := repo.SlotKeysOf(context.Background(), nil, []string{"c.txt"}); err != nil || keys == nil || len(keys) != 0 {
+			t.Fatalf("slot keys by pages of %d: %v %v", versionCount, keys, err)
+		}
 	}
 }
 

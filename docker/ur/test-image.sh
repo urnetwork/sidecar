@@ -18,6 +18,9 @@ help=$(docker run --rm "$image" --help 2>&1) || fail "--help exited non-zero: $h
 [[ $help == *mcp* ]] || fail "--help names no mcp command"
 pass "--help answers"
 
+jj=$(docker run --rm --network none --entrypoint jj "$image" --version) || fail "no jj on PATH"
+pass "$jj on PATH, beside $(docker run --rm --network none --entrypoint git "$image" --version)"
+
 initialize='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ur-image-test","version":"0"}}}'
 initialized='{"jsonrpc":"2.0","method":"notifications/initialized"}'
 list='{"jsonrpc":"2.0","id":2,"method":"tools/list"}'

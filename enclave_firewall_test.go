@@ -46,6 +46,10 @@ type testEnclaveFirewallSystem struct {
 func (self *testEnclaveFirewallSystem) Apply(ctx context.Context, script string) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if err := ctx.Err(); err != nil {
+		// nft is ended with its caller
+		return err
+	}
 	self.scripts = append(self.scripts, script)
 	if self.applyErr != nil {
 		return self.applyErr
@@ -284,6 +288,27 @@ func TestEnclaveFirewallFailsClosed(t *testing.T) {
 	}
 	if err := firewall.AdmitContainer(ctx, containers[1]); !errors.Is(err, ErrEnclaveFirewallFailed) {
 		t.Errorf("a container admitted after a failed rewrite: %v", err)
+	}
+}
+
+// A caller that ends in a rewrite leaves the closed table in the kernel, never the one before, whatever that let out.
+func TestEnclaveFirewallClosesAfterItsCaller(t *testing.T) {
+	system := &testEnclaveFirewallSystem{}
+	firewall := NewEnclaveHostFirewall(&EnclaveHostFirewallArgs{System: system})
+	if err := firewall.Install(t.Context(), &EnclaveFirewallPlan{TunInterface: "ur-ur", Mode: EnclaveEgressDirect}); err != nil {
+		t.Fatal(err)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := firewall.SetMode(ended, EnclaveEgressNone); !errors.Is(err, ErrEnclaveFirewallFailed) || !errors.Is(err, context.Canceled) {
+		t.Errorf("a switch whose caller ended: %v", err)
+	}
+	closed, err := EnclaveFirewallRuleset(&EnclaveFirewallPlan{TunInterface: "ur-ur", Mode: EnclaveEgressNone}, DefaultEnclaveFirewallSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := system.scripts[len(system.scripts)-1]; !strings.HasSuffix(last, closed) {
+		t.Errorf("the table left in force is not the closed one:\n%s", last)
 	}
 }
 

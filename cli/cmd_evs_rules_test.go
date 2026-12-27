@@ -4,7 +4,7 @@
 // (evs_prefix_repair_test.go, evs_local_pin_test.go). At launch (QD-1032) the daemon's composition keeps the rules dark,
 // and every form refuses through its method, naming the deferral, before anything is asked.
 
-package main
+package cli
 
 import (
 	"context"
@@ -85,7 +85,7 @@ func TestDaemonRunsThePrefixRulesDarkAtLaunch(t *testing.T) {
 		{"ur", "evs", "repair", repoId.String(), "src/main.go"},
 	} {
 		cli, _, stderr := newTestUrCli(daemon.socketPath)
-		if code := cli.main(context.Background(), args); code == urExitOk || !strings.Contains(stderr.String(), "deferred past launch (QD-1032)") {
+		if code := cli.main(context.Background(), args); code == urExitOk || !strings.Contains(stderr.String(), "deferred past launch:") {
 			t.Errorf("%v: exit %d: %s", args, code, stderr.String())
 		}
 	}

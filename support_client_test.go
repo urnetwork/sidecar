@@ -264,6 +264,8 @@ func (self *testSupportSources) all() *SupportSources {
 	return &SupportSources{Policy: self, Disclosures: self, Tokens: self, Network: self}
 }
 
+type testSupportOutcome struct{ outcome *SidecarOutcome }
+
 // The parts of a Sidecar the client uses: a matcher of one canary credential, a gate that asks until a test approves,
 // and the vault's entries as written.
 type testSupportHost struct {
@@ -280,8 +282,12 @@ type testSupportHost struct {
 	spendDecisions [][]byte
 	// the action the spend's decisions hash, nil for the one filed
 	spendAction []byte
+	// what an approved use came to, the effect not run, as the gate answers it beside nil
+	came *testSupportOutcome
 	// the requests withdrawn, in order (support_outbox_acts.go's Discard)
 	withdrawn []Id
+	// the requests a stop took back
+	takenBack []Id
 	// no vault takes an entry
 	noRecords bool
 	// what the person's list and patterns find, nil for nothing
@@ -336,13 +342,16 @@ func (self *testSupportHost) supportAgentReaders(ctx context.Context, scope stri
 func (self *testSupportHost) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	self.stateLock.Lock()
 	self.requests = append(self.requests, action)
-	approved, declined, decisions, spendAction := self.approved, self.declined, self.spendDecisions, self.spendAction
+	approved, declined, decisions, spendAction, came := self.approved, self.declined, self.spendDecisions, self.spendAction, self.came
 	self.stateLock.Unlock()
 	switch {
 	case declined != nil:
 		return declined
 	case !approved:
 		return &ApprovalPendingError{ApprovalId: Id{0x27}}
+	case came != nil:
+		action.Outcome = came.outcome
+		return nil
 	}
 	if decisions != nil {
 		if spendAction == nil {
@@ -368,11 +377,21 @@ func (self *testSupportHost) RegisterEffectLookup(kind SidecarActionKind, lookup
 	return func() {}
 }
 
+func (self *testSupportHost) holdOpen(ctx context.Context) (context.Context, func()) {
+	return ctx, func() {}
+}
+
 func (self *testSupportHost) supportWithdraw(ctx context.Context, approvalId Id) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.withdrawn = append(self.withdrawn, approvalId)
 	return nil
+}
+
+func (self *testSupportHost) supportWithdrawn(approvalId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Contains(self.takenBack, approvalId)
 }
 
 func (self *testSupportHost) Runs() (*RunStore, error) {
@@ -1209,14 +1228,17 @@ func TestSupportPostsOnlyToThePolicysHostOverTls(t *testing.T) {
 }
 
 func TestSupportPolicyLineParsesStrictly(t *testing.T) {
-	line, err := ParseSupportPolicyLine([]byte(`{"host":"support.example.com","subprocessors":[{"name":"Anthropic","purpose":"triage","retention":"30 days"}]}`))
+	line, err := ParseSupportPolicyLine([]byte(`{"host":"support.example.com","subprocessors":[{"name":"Fixture company","purpose":"triage","retention":"30 days","hosts":["model.example.com"]}]}`))
 	if err != nil || line.Host != "support.example.com" || len(line.Subprocessors) != 1 {
 		t.Fatalf("%+v, %v", line, err)
 	}
 	for _, refused := range []string{
 		`{"host":"support.example.com","extra":1}`,
 		`{"host":"support.example.com:443"}`,
-		`{"host":"support.example.com","subprocessors":[{"name":"Anthropic"}]}`,
+		`{"host":"support.example.com","subprocessors":[{"name":"Fixture company"}]}`,
+		`{"host":"support.example.com","subprocessors":[{"name":"Fixture company","purpose":"triage","retention":"30 days"}]}`,
+		`{"host":"support.example.com","subprocessors":[{"name":"Fixture company","purpose":"triage","retention":"a while","hosts":["model.example.com"]}]}`,
+		`{"host":"support.example.com","subprocessors":[{"name":"Fixture company","purpose":"triage","retention":"30 days","hosts":["10.0.0.1"]}]}`,
 		`{"host":"support.example.com"} {}`,
 	} {
 		if _, err := ParseSupportPolicyLine([]byte(refused)); err == nil {

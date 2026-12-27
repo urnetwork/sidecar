@@ -71,9 +71,15 @@ func TestEnclaveContainerSocketTakesTheEventOfAHookThatLeft(t *testing.T) {
 	hook, socket := net.Pipe()
 	test.setPeer(socket, enclaveSocketTestPeer(enclaveSocketTestHook))
 	done := make(chan error, 1)
+	// admitted as Serve admits it
+	test.socket.stateLock.Lock()
+	test.socket.sessionCount += 1
+	test.socket.stateLock.Unlock()
+	place := &enclaveContainerSessionPlace{socket: test.socket}
 	go func() {
 		defer socket.Close()
-		done <- test.socket.serveConn(context.Background(), socket)
+		defer place.leave()
+		done <- test.socket.serveConn(context.Background(), socket, place)
 	}()
 	hello, err := json.Marshal(map[string]any{"ur_local": daemonLocalProtocol, "mode": DaemonModeHook, "version": "v-test", "harness": "claude"})
 	if err != nil {

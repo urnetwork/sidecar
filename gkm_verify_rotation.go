@@ -45,6 +45,9 @@ type GkmRotationCheckArgs struct {
 	ParentPoisoned bool
 	// The verified moved GroupForm that carried the parent into this rotation's authorization log.
 	movedParent *gkmVerifiedForm
+	// The parent isn't known to be of this log and no form says so: its number, repo and commitment hold the rotation,
+	// and nothing else it states poisons one. The caller judges the floors and the cause (gkm_dropkey.go).
+	parentChainOnly bool
 	// Whether the parent came with a merge and the checker reads no GroupForm, as a depositor (gkm_dropkey.go): its pin
 	// lies in the source's log, so neither the pin's floor nor a REMOVE is judged by it. The rotation's own pin, time,
 	// holders and signer are judged as any other's, and what it covers is the gate's to say.
@@ -121,6 +124,9 @@ func CheckRotation(view GkmAuthView, args *GkmRotationCheckArgs) (GkmVerdict, er
 		if args.movedParent != nil {
 			floor = args.movedParent.auth
 		}
+		if args.parentChainOnly {
+			break
+		}
 		if !args.ParentCarried && rotate.GetAuth().GetVersion() < floor.GetVersion() {
 			return poison(GkmRefusalPinFloor, "pin %d below the parent's floor %d", rotate.GetAuth().GetVersion(), floor.GetVersion())
 		}
@@ -155,7 +161,7 @@ func CheckRotation(view GkmAuthView, args *GkmRotationCheckArgs) (GkmVerdict, er
 	}
 
 	// cause
-	if 1 < generation {
+	if 1 < generation && !args.parentChainOnly {
 		parent := args.Parent.Rotate
 		var required bool
 		var err error

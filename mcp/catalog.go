@@ -133,6 +133,7 @@ func (self *McpCatalog) Install(server *McpServer) {
 		}
 	}
 	server.setReleaseTools(releaseNames)
+	server.setToolTiers(tools)
 	server.Install(func(server *gomcp.Server) {
 		for _, tool := range tools {
 			server.AddTool(tool.tool, tool.handler)
@@ -253,6 +254,9 @@ var mcpCatalogDesign = []mcpCatalogDesignTool{
 	{name: "enclave_exec", tier: McpTierWrite, mayAct: true, owner: "ENC-M14-29", compute: true},
 	// §20.10's tiers; skill_read reads only the release's text and resolves no network (tools_skill.go)
 	{name: "skill_read", tier: McpTierRead, owner: "harness-skill-read", compute: true},
+	// §15.2's run tools (DESIGN-SECOND-PASS.md entry 29 items 6 and 7; DESIGN-MCP.md §51.11's subagent and hand-off),
+	// registered by tools_harness_run.go: harness_run and harness_run_steer W, O by kind 24 in a tainted session or off
+	// this device, so they may act; harness_models and harness_run_wait R; harness_run_stop W
 	{name: "harness_models", tier: McpTierRead, owner: "HARN-M11-19", compute: true},
 	{name: "harness_run", tier: McpTierWrite, mayAct: true, owner: "HARN-M11-19", compute: true},
 	{name: "harness_run_wait", tier: McpTierRead, owner: "HARN-M11-19", compute: true},
@@ -294,7 +298,7 @@ var mcpCatalogUnbuilt = []string{
 	"connections_list", "service_call",
 	// registered by harness-skill-read-defaults (QD-1869), unreviewed until the review phase prunes the list
 	"skill_read",
-	// registered only once the release's support switch is on, at G-SUP-service (DESIGN-COMPUTE §28.21)
+	// registered only while the release's support switch is on (DESIGN-COMPUTE §28.21)
 	"support_send", "support_list", "support_read",
 }
 

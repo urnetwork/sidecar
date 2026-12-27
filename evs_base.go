@@ -18,7 +18,9 @@
 //	         PushRebuildCount times; any other refusal, 409 with the paths among them, goes back
 //	readers  a removal on a creates-only stream stands only from a BASE a repo admin signed at its auth pin
 //	         (evs_verify.go's ref rules), and §16.8's readers take the gap it leaves in its writer's seq chain as
-//	         expired, not withheld
+//	         expired, not withheld. One signed at a pin no longer retained, by a device that is no admin today, removes
+//	         nothing for them (record_evs.go's read row): that needs evs to go on holding the files, so a GC must not
+//	         free one whose keys stand for a BASE's sake
 //
 // A stream whose head lists source epochs is refused (ErrEvsWriteNotBuilt): its removals would name their source token
 // paths (DESIGN-DETAILS 9.2.5), which this draft does not build. On every leg but the ios_extension legs. Safe for

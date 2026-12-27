@@ -116,7 +116,7 @@ type TagTrial struct {
 	ChargeNanoUsd int64
 }
 
-// Execute one private fixture on the pinned combination with an enforced limit.
+// Execute one fixture on the pinned combination with an enforced limit.
 type TagRunner func(context.Context, TagFixture, sidecar.PickerMeasurement, int64, int64) (TagTrial, error)
 
 // Own one serial release run. A reserve remains spent when a provider fails to

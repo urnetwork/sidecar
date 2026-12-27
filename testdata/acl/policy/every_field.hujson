@@ -86,4 +86,5 @@
   ],
   "expiresDefault": "2h",
   "evidenceDefault": ["device", "presence"],
+  "evidenceUnlock": false,
 }

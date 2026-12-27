@@ -41,7 +41,7 @@ type sidecarSession struct {
 	cancelTick context.CancelFunc
 	// the checks in a row that history still waited for once they ended
 	unreadCount int
-	// ends the store's listener; nil before the first build
+	// ends the store's listeners; nil before the first build
 	removeStore func()
 	closed      bool
 }
@@ -221,10 +221,28 @@ func (self *sidecarSession) buildWithLock() error {
 		return err
 	}
 	record.Retention().SetHold(storage.LiveHold)
+	// what this device writes and shows of its runs stays on it, so a thread opens and pages back from here
+	// (session_local_copy.go)
+	record.KeepSessionText(store, settings)
 	self.journal, self.caps, self.storage = journal, caps, storage
-	self.removeStore = sidecar.AddStoreListener(func(*StorageStoreHandle) { self.storeChanged(args.Clock, settings) })
+	// before the check is armed, so a store that changes or becomes known now is either read here or heard of
+	removeStore := sidecar.AddStoreListener(func(*StorageStoreHandle) { self.storeChanged(args.Clock, settings) })
+	sidecar.storeTracker().setKnownListener(func() { self.storeKnown(args.Clock, settings, record) })
+	self.removeStore = func() {
+		sidecar.storeTracker().setKnownListener(nil)
+		removeStore()
+	}
 	self.armTickWithLock(args.Clock, settings)
 	return nil
+}
+
+// Session text waits on this device while the store in use is not known (SessionCaps.holds). Now it is, or it is another
+// one. On a hosted store that no check asked about yet the text goes at once. Elsewhere it goes once the check that is due
+// soon found room: on Community, and on a hosted store after a check that ran before the store was known, whose answer
+// holds until the next one.
+func (self *sidecarSession) storeKnown(clock Clock, settings *SessionSettings, record *SidecarRecord) {
+	self.storeChanged(clock, settings)
+	record.writer.signal()
 }
 
 // The storage limit's key in QuotaLimits (§20.4's storage).

@@ -363,6 +363,18 @@ func (self *AclGkmAuthState) HoldersDropped(principal *sidecar.Principal, repoId
 	return gkmAclAnswer(dropped)
 }
 
+// See GkmOwnersDeviceState.
+func (self *AclGkmAuthState) OwnersOwnDevice(principal *sidecar.Principal, now time.Time) GkmAuthAnswer {
+	snapshot, answer := self.snapshot(principal)
+	if answer != GkmAuthAllowed {
+		return answer
+	}
+	if principal.SidecarId == nil {
+		return GkmAuthDenied
+	}
+	return gkmAclAnswer(snapshot.Config.OwnersOwnDevice(sidecar.Id(*principal.SidecarId), now))
+}
+
 // RecoveryCoverage reads the binding history and every repo where any of this member's devices makes the recovery
 // identity a holder. Repo scopes of the requesting device cannot limit a member-wide delete.
 func (self *AclGkmAuthState) RecoveryCoverage(principal *sidecar.Principal, memberId sidecar.Id, now time.Time) (*RecoveryWrapCoverage, GkmAuthAnswer) {

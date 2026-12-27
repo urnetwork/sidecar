@@ -14,7 +14,9 @@ import (
 type fileHoldWait struct {
 	editors  *fileEditors
 	released <-chan struct{}
-	reason   string
+	// workspace-relative
+	path   string
+	reason string
 }
 
 // Reject a consequential call while it would cross a person's edit.
@@ -89,7 +91,7 @@ func (self *HarnessCall) waitForFileEdit(ctx context.Context, tool HarnessTool, 
 	if self.parkable == nil || !harness.parked.reserve(self) {
 		return errFileInUse
 	}
-	return &harnessParkedError{File: &fileHoldWait{editors: current, released: released, reason: "the person is editing " + key.path}, NotAfter: harness.clock.Now().Add(DefaultFileEditorSettings().ParkTimeout)}
+	return &harnessParkedError{File: &fileHoldWait{editors: current, released: released, path: key.path, reason: "the person is editing " + key.path}, NotAfter: harness.clock.Now().Add(DefaultFileEditorSettings().ParkTimeout)}
 }
 
 // A save or leave triggers a full replay. Another edit or a new gate
@@ -124,6 +126,7 @@ func (self *harnessParkedCalls) parkFileAgain(entry *harnessParkedCall, parked *
 	entry.view.ApprovalId = Id{}
 	entry.view.Row = "K-102"
 	entry.view.WaitingOn = parked.File.reason
+	entry.view.Need, entry.view.NeedOf = parked.need()
 	if parked.NotAfter.Before(entry.view.Expires) {
 		entry.view.Expires = parked.NotAfter
 	}

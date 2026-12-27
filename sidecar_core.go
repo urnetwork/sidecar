@@ -77,6 +77,37 @@ func (self *Sidecar) awaitWorkItem(ctx context.Context) (func(), error) {
 	return func() {}, ctx.Err()
 }
 
+// ctx, ended too once the app no longer admits work: for an admitted item that can stop anywhere and go on in a later
+// one, which then never keeps a paused app's generation. stop ends it and what follows the app for it, and is called in
+// every case. A host with no app policy gives ctx its own cancel alone.
+func (self *Sidecar) untilWorkPauses(ctx context.Context) (context.Context, context.CancelFunc) {
+	itemCtx, cancel := context.WithCancel(ctx)
+	boundary := self.workBoundaryOf()
+	if boundary == nil {
+		return itemCtx, cancel
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			_, wake := self.wakes.Get()
+			if !boundary.allowsItem() {
+				cancel()
+				return
+			}
+			select {
+			case <-itemCtx.Done():
+				return
+			case <-wake:
+			}
+		}
+	}()
+	return itemCtx, func() {
+		cancel()
+		<-done
+	}
+}
+
 // Starts the run loop on what the leg's NewSidecar built, until ctx ends or cancel. networkId is the host store's, nil
 // before enrollment. The compute components construct first, after the host's components and before the loop, so the
 // loop's end cannot race them (compute_sidecar.go; none on the legs without compute).
@@ -91,7 +122,40 @@ func (self *Sidecar) start(ctx context.Context, cancel context.CancelFunc, insta
 		self.networkId = &id
 	}
 	self.startComputeComponents()
-	go self.run()
+	removeBusyCheck := instance.addBusyCheck(self.Busy)
+	go func() {
+		defer removeBusyCheck()
+		self.run()
+	}()
+}
+
+// The indexer half of Busy, installed only on the legs a network can stand as an indexer (daemon_idle.go).
+var sidecarIndexerBusy func(*Sidecar) bool
+
+// Whether something here is at work: a component that serves, mail, sockets, the bridge or a harness with an open run,
+// or this device standing as an indexer. It keeps the keychain open and a daemon up (§5.8, §5.9).
+func (self *Sidecar) Busy() bool {
+	return self.busyWith() != ""
+}
+
+// What keeps this Sidecar's daemon up, a component's name or the indexer's standing, "" for nothing.
+func (self *Sidecar) busyWith() string {
+	if leg, ok := self.leg.(interface{ activeComponentName() string }); ok {
+		if name := leg.activeComponentName(); name != "" {
+			return name
+		}
+	}
+	if sidecarIndexerBusy != nil && sidecarIndexerBusy(self) {
+		return "indexer"
+	}
+	return ""
+}
+
+// Whether something here is at work that the end of the process would cut short, an agent's turn: what an app asks before
+// it quits. Mail that serves, and a session that only stands open, are none.
+func (self *Sidecar) Working() bool {
+	leg, ok := self.leg.(interface{ componentsWorking() bool })
+	return ok && leg.componentsWorking()
 }
 
 // Asks the run loop to look again. Never blocks.
@@ -130,13 +194,14 @@ func (self *Sidecar) run() {
 	// D-TRUST-3's alarm runs at the start and each SyncRefetchInterval after
 	hostStoreScan := self.clock.After(0)
 	for {
-		_, wakeChanged := self.wakes.Get()
+		wakeCount, wakeChanged := self.wakes.Get()
 		instanceState, instanceChanged := self.instance.State()
 		if self.ctx.Err() != nil {
 			return
 		}
 		self.reconciledInstanceState.Set("")
 		self.reconcile(instanceState)
+		self.passes.Set(sidecarPass{wakeCount: wakeCount, instanceState: instanceState})
 		if instanceState == SidecarInstanceOpen {
 			self.resumeHarnessStores()
 		}
@@ -155,12 +220,59 @@ func (self *Sidecar) run() {
 	}
 }
 
+// One pass of the run loop: the wakes and the instance's state it acted on.
+type sidecarPass struct {
+	wakeCount     uint64
+	instanceState SidecarInstanceState
+}
+
+// Waits until the run loop has acted on everything it was told and on the instance as it is now. A Sidecar starts
+// Locked, and an enrolled one of an opened instance passes through Unenrolled on its way to Offline, so a host that
+// answers for it before this shows states that were never the person's.
+func (self *Sidecar) WaitSettled(ctx context.Context) error {
+	for {
+		pass, passed := self.passes.Get()
+		instanceState, instanceChanged := self.instance.State()
+		if pass == (sidecarPass{wakeCount: self.wakes.Value(), instanceState: instanceState}) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-self.done:
+			return ErrSidecarClosed
+		case <-passed:
+		case <-instanceChanged:
+		}
+	}
+}
+
+// Waits until this Sidecar holds its identity and answers it: at once where it does, at the unlock where its keychain
+// was locked as it started, and once an enrollment or a pairing has landed. A part of a host that needs the identity
+// waits here, whichever of these comes first. ErrSidecarClosed once the Sidecar has closed.
+func (self *Sidecar) AwaitIdentity(ctx context.Context) (*SidecarIdentity, error) {
+	for {
+		// before the identity is read, so the pass that brings it is not missed
+		_, passed := self.passes.Get()
+		if identity := self.Identity(); identity != nil {
+			return identity, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-self.done:
+			return nil, ErrSidecarClosed
+		case <-passed:
+		}
+	}
+}
+
 // The stores on this host holding a readable network credential (D-TRUST-3).
-func (self *Sidecar) hostCredentialStores() []SidecarHostCredentialStore {
+func (self *Sidecar) hostCredentialStores(mayAsk bool) []SidecarHostCredentialStore {
 	if self.hostStores == nil {
 		return nil
 	}
-	return self.hostStores()
+	return self.hostStores(mayAsk)
 }
 
 // An enrolled sidecar's alarm while a store on this host holds a readable network credential: one credential_store
@@ -170,7 +282,7 @@ func (self *Sidecar) alarmHostCredentialStores() {
 	if self.currentIdentity() == nil {
 		return
 	}
-	if stores := self.hostCredentialStores(); 0 < len(stores) {
+	if stores := self.hostCredentialStores(false); 0 < len(stores) {
 		self.log.Warningf("[sidecar]a URnetwork app or extension on this host holds a network credential")
 		self.emitEvent(SidecarEvent{Kind: SidecarEventCredentialStore})
 	}
@@ -203,7 +315,7 @@ func (self *Sidecar) reconcile(instanceState SidecarInstanceState) {
 		}
 	default:
 		self.stopGeneration()
-		self.enterLocked()
+		self.enterLockedWithInstance()
 	}
 	if instanceState != SidecarInstanceOpen {
 		self.reconcileStoreLocked()
@@ -348,10 +460,21 @@ func (self *Sidecar) lifecycleGeneration() int64 {
 
 // Locked, at the current generation: a lock or a store's failure, never a client's. Revoked stays.
 func (self *Sidecar) enterLocked() {
+	self.enterLockedBy(false)
+}
+
+// See enterLocked, for an instance that locked: the person did it, or the idle time. What reads the keychain can meet the
+// lock before the run loop hears of it, and says the same.
+func (self *Sidecar) enterLockedWithInstance() {
+	self.enterLockedBy(!self.instance.personLocked.Load())
+}
+
+// See enterLocked. idle is whether the idle time locked it.
+func (self *Sidecar) enterLockedBy(idle bool) {
 	if state := self.lifecycleState(); state == SidecarStateLocked || state == SidecarStateRevoked {
 		return
 	}
-	self.applyTransition(sidecarTransition{to: SidecarStateLocked, generation: self.lifecycleGeneration()})
+	self.applyTransition(sidecarTransition{to: SidecarStateLocked, generation: self.lifecycleGeneration(), idle: idle})
 }
 
 // Unenrolled for reason at the current generation, Online dropping to Offline first, as its connection does.
@@ -389,6 +512,105 @@ func (self *Sidecar) Unlock(passphrase []byte) error {
 	return err
 }
 
+// For what a person or a local request asks: counts as a use of the keychain, and opens one that the idle time closed, by
+// the key store alone (§5.9's auto-lock). Answers once the Sidecar has left Locked, or as ctx ends, with the instance's
+// error while it stays shut. Nothing that runs by itself calls this.
+func (self *Sidecar) Use(ctx context.Context) error {
+	if self.instance == nil || self.isClosed() {
+		return ErrSidecarClosed
+	}
+	if err := self.instance.Use(); err != nil {
+		return err
+	}
+	if self.lifecycleState() != SidecarStateLocked {
+		return nil
+	}
+	self.wake()
+	return self.awaitState(ctx, func(state SidecarState) bool { return state != SidecarStateLocked })
+}
+
+// Keeps the keychain open over something the person started and watches, until release: an export, a restore, a move of
+// storage, a file sent or saved. The idle time runs from its end. It needs progress: the work runs under the answered
+// context and tells it each time it gets on (workProgressed), as every answer of a store does by itself, and one that
+// doesn't for HoldProgressTimeout lets go. Not for what retries or resumes by itself, or no lock would last.
+func (self *Sidecar) holdOpen(ctx context.Context) (held context.Context, release func()) {
+	if self.instance == nil {
+		return ctx, func() {}
+	}
+	return self.instance.HoldProgress(ctx)
+}
+
+// Counts as a use of an open keychain, and says whether it is one.
+func (self *Sidecar) touchOpen() bool {
+	if self.instance == nil {
+		return true
+	}
+	self.instance.touchAsked()
+	state, _ := self.instance.State()
+	return state == SidecarInstanceOpen && self.lifecycleState() != SidecarStateLocked
+}
+
+// Waits for the client that the idle time ended and a use started again, so that what a person sends right after isn't
+// refused as offline: at once when there is none to wait for, and one time only, since after ctx the network itself is
+// what keeps it away.
+func (self *Sidecar) AwaitResumed(ctx context.Context) {
+	if !self.isResuming() {
+		return
+	}
+	err := self.awaitState(ctx, func(state SidecarState) bool {
+		return state != SidecarStateLocked && state != SidecarStateOffline
+	})
+	if err != nil {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.resumes = false
+	}
+}
+
+// Whether the client that the idle time ended is yet to come back.
+func (self *Sidecar) isResuming() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.resumes
+}
+
+// Waits until the sidecar's state satisfies done, the context ends or the sidecar closes.
+func (self *Sidecar) awaitState(ctx context.Context, done func(state SidecarState) bool) error {
+	for {
+		state, changed := self.state.Get()
+		if done(state) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-self.ctx.Done():
+			return ErrSidecarClosed
+		case <-changed:
+		}
+	}
+}
+
+// Waits while the idle time has it locked, for what an app reads by itself: that is no use, and there is nothing to
+// read. At once where it isn't, or where the person locked it.
+func (self *Sidecar) AwaitUse(ctx context.Context) {
+	self.awaitState(ctx, func(state SidecarState) bool {
+		return state != SidecarStateLocked || !self.isIdleLocked()
+	})
+}
+
+// Whether the sidecar stands locked for being idle.
+func (self *Sidecar) isIdleLocked() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.idleLockedWithLock()
+}
+
+// The same, for a caller that holds the state lock.
+func (self *Sidecar) idleLockedWithLock() bool {
+	return self.idleLocked && self.lifecycle.state == SidecarStateLocked && !self.instance.personLocked.Load()
+}
+
 // The state, its reason, the bound client generation, and §6.4's witnessed_at and open UNVERIFIED pins, for `ur
 // status` and §18.5's GetState.
 //
@@ -405,6 +627,7 @@ func (self *Sidecar) Status() SidecarStatus {
 		status := SidecarStatus{
 			State:      self.lifecycle.state,
 			Reason:     self.lifecycle.reason,
+			IdleLocked: self.idleLockedWithLock(),
 			Generation: self.lifecycle.generation,
 		}
 		switch status.State {
@@ -422,6 +645,9 @@ func (self *Sidecar) Status() SidecarStatus {
 	status.ZoneWatchDegraded = self.dns.zoneWatchDegraded()
 	status.CtWatchDegraded = self.tlsCt.degraded()
 	status.IndexShare = self.indexShares.get()
+	if status.State == SidecarStateOffline && self.leg != nil {
+		status.DeviceLimitRetryAt, status.DeviceLimit = self.leg.deviceLimitHold()
+	}
 	if holds := self.recordHolds.Load(); holds != nil {
 		status.RecordHolds = holds.list(self.settings.ClockOrReal().Now(), self.settings.Record)
 	}
@@ -489,6 +715,11 @@ func (self *Sidecar) Close() {
 	if self.cancel != nil {
 		self.cancel()
 	}
+}
+
+// Whether Close was called: the Sidecar runs nothing any more, and its host opens another one for the network.
+func (self *Sidecar) Closed() bool {
+	return self.isClosed()
 }
 
 // Gives open runs a chance to release their claims while still enrolled, and

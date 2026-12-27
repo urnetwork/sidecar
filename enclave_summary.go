@@ -23,7 +23,8 @@ import (
 
 // The host's independently verified current status. Address and PrivateName
 // belong to the admission for this exact incarnation. A stop cause comes from
-// the member's record. Do not substitute a setup endpoint or a provider error.
+// the member's record, or from the broker for the balance and an operator's hold. Do not substitute a setup endpoint or
+// a provider error.
 type EnclaveInspection struct {
 	View        *protocol.EnclaveView
 	Address     netip.Addr
@@ -47,6 +48,8 @@ type EnclaveSummary struct {
 	Unreachable bool   `json:"unreachable,omitempty"`
 	StopCause   string `json:"stop_cause,omitempty"`
 	Role        string `json:"role"`
+	// The admitted device of this incarnation, nil before its admission: its row in the network's own list.
+	SidecarId   *Id    `json:"sidecar_id,omitempty"`
 	Address     string `json:"address,omitempty"`
 	PrivateName string `json:"private_name,omitempty"`
 	Shape       string `json:"shape"`
@@ -60,21 +63,32 @@ type EnclaveSummary struct {
 	// and the apps say it.
 	KeeperHint string `json:"keeper_hint,omitempty"`
 	Disclosure string `json:"disclosure,omitempty"`
+	// Its pill, empty where no policy is current, and that its switch is off: it then takes no new task.
+	Tier    ModelTier `json:"tier,omitempty"`
+	TierOff bool      `json:"tier_off,omitempty"`
 	// What a lost incarnation leaves waiting, each in the wait's own words (K-45, K-47).
 	Waits []string `json:"waits,omitempty"`
+	// The settings don't say yet that this incarnation runs (FinishEnclaveStarts).
+	unsaved bool
+	// When its start was saved, where it was never admitted and the broker holds nothing of it; 0 otherwise.
+	unplacedMs int64
 }
 
-// Who holds the enclave's machine, as its card says beside the label (§4.3.1): Cathedral, the cloud a person's own
-// machine runs in, or an anonymous holder; empty without a label.
+// Who holds the enclave's machine, as its card says beside the label (§4.3.1).
 func enclaveHolderBadge(file *EnclaveSettingsFile) string {
+	return enclaveHolderWord(file.Provider, file.Label)
+}
+
+// Cathedral, the cloud a person's own machine runs in, or an anonymous holder; empty without a label.
+func enclaveHolderWord(provider string, label string) string {
 	switch {
-	case file.Provider == EnclaveProviderCathedral:
+	case provider == EnclaveProviderCathedral:
 		return EnclaveCathedralBadge
-	case file.Label == "":
+	case label == "":
 		return ""
-	case file.Provider == EnclaveProviderGcp:
+	case provider == EnclaveProviderGcp:
 		return "Google Cloud"
-	case file.Provider == EnclaveProviderAws:
+	case provider == EnclaveProviderAws:
 		return "AWS"
 	}
 	return "anonymous holder"
@@ -88,7 +102,8 @@ func (self *Sidecar) EnclaveSummaries(ctx context.Context, name string, locale s
 		return nil, err
 	}
 	var inspector EnclaveInspector
-	if launch, err := self.EnclaveLauncher(); err == nil {
+	launch, err := self.EnclaveLauncher()
+	if err == nil {
 		inspector, _ = launch.host.(EnclaveInspector)
 	}
 	var line func(string, string) (string, error)
@@ -96,15 +111,64 @@ func (self *Sidecar) EnclaveSummaries(ctx context.Context, name string, locale s
 		line = registry.Line
 	}
 	cards, err := store.summaries(ctx, name, locale, inspector, line, self.enclaveCardAcl())
-	if err != nil {
-		return nil, err
-	}
-	if lifecycle, err := self.EnclaveLifecycle(); err == nil {
-		for _, card := range cards {
-			card.holdLost(ctx, lifecycle.Keeper)
+	if err == nil {
+		if lifecycle, err := self.EnclaveLifecycle(); err == nil {
+			for _, card := range cards {
+				card.holdLost(ctx, lifecycle.Keeper)
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 	}
-	return cards, ctx.Err()
+	for _, card := range cards {
+		card.giveUp(self.clock.Now().UnixMilli(), store.settings)
+	}
+	var starts []*EnclaveSummary
+	if launch != nil && (err == nil || errors.Is(err, ErrEnclaveNameMissing)) {
+		starts = launch.startCards(cards, name)
+	}
+	if err == nil || 0 < len(starts) {
+		tiers := self.enclaveTiers(ctx)
+		for _, card := range slices.Concat(cards, starts) {
+			card.Tier, card.TierOff = tiers.of(card.Provider, ComputeLabel(card.Label))
+		}
+	}
+	if len(starts) == 0 {
+		return cards, err
+	}
+	for _, card := range starts {
+		card.disclose(line, locale)
+	}
+	cards = append(cards, starts...)
+	slices.SortFunc(cards, enclaveSummaryOrder)
+	return cards, nil
+}
+
+// By name, and by id between two of one name.
+func enclaveSummaryOrder(a *EnclaveSummary, b *EnclaveSummary) int {
+	if order := cmp.Compare(a.Name, b.Name); order != 0 {
+		return order
+	}
+	return bytes.Compare(a.EnclaveId[:], b.EnclaveId[:])
+}
+
+// Who holds the machine, in a word. An as-offered room never carries a trust label.
+func (self *EnclaveSummary) badge() {
+	if self.Provider == EnclaveProviderCathedral {
+		self.Label = ""
+	}
+	self.Badge = enclaveHolderWord(self.Provider, self.Label)
+}
+
+// The seller's own line, where the policy holds one.
+func (self *EnclaveSummary) disclose(line func(string, string) (string, error), locale string) {
+	if line == nil {
+		return
+	}
+	if summary, err := line("enclave:"+self.Provider, locale); err == nil {
+		self.Disclosure = summary
+	}
 }
 
 // Fills Waits from the keeper's card of the same incarnation. Only a failed enclave can have lost it, so no other is
@@ -160,6 +224,8 @@ func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, lo
 	line func(string, string) (string, error), acl *AclState) ([]*EnclaveSummary, error) {
 	var cards []*EnclaveSummary
 	hashes := map[Id][]byte{}
+	// when an incarnation that was never admitted was saved
+	saved := map[Id]int64{}
 	err := self.walk(ctx, func(file *EnclaveSettingsFile) error {
 		if name != "" && file.Name != name {
 			return nil
@@ -177,15 +243,16 @@ func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, lo
 		case acl != nil && acl.held(*file.Keeper):
 			card.KeeperHint = fmt.Sprintf("The device that keeps it is suspended, so until that is restored it waits for you after a loss. To appoint another, run `ur enclave keeper %s <device>`, or choose Keeper on its card.", file.Name)
 		}
-		if file.Provider == EnclaveProviderCathedral {
-			card.Label = ""
-		}
-		card.Badge = enclaveHolderBadge(file)
+		card.badge()
 		if len(file.Incarnations) > 0 {
 			last := file.Incarnations[len(file.Incarnations)-1]
-			card.Incarnation = last.Incarnation
+			card.Incarnation, card.SidecarId = last.Incarnation, last.SidecarId
+			card.unsaved = last.Step != EnclaveStepRunning
 			hash := EnclaveBootstrapSha256(last.Bootstrap)
 			hashes[file.EnclaveId] = hash[:]
+			if enclaveUnadmitted(last) {
+				saved[file.EnclaveId] = last.StepMs
+			}
 		}
 		cards = append(cards, card)
 		return nil
@@ -196,26 +263,20 @@ func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, lo
 	if name != "" && len(cards) == 0 {
 		return nil, ErrEnclaveNameMissing
 	}
-	slices.SortFunc(cards, func(a *EnclaveSummary, b *EnclaveSummary) int {
-		if order := cmp.Compare(a.Name, b.Name); order != 0 {
-			return order
-		}
-		return bytes.Compare(a.EnclaveId[:], b.EnclaveId[:])
-	})
+	slices.SortFunc(cards, enclaveSummaryOrder)
 	for _, card := range cards {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if line != nil {
-			if summary, err := line("enclave:"+card.Provider, locale); err == nil {
-				card.Disclosure = summary
-			}
-		}
+		card.disclose(line, locale)
 		if inspector == nil || card.Incarnation == 0 {
 			continue
 		}
 		observation, err := enclaveInspect(ctx, inspector, card.EnclaveId, card.Incarnation)
 		if errors.Is(err, ErrEnclaveSettingsUnavailable) {
+			if errors.Is(err, errEnclaveUnplaced) {
+				card.unplacedMs = saved[card.EnclaveId]
+			}
 			continue
 		}
 		if err != nil {
@@ -253,7 +314,7 @@ func (self *EnclaveSummary) apply(observation *EnclaveInspection, hash []byte) e
 		self.PrivateName = observation.PrivateName
 	case protocol.EnclaveState_ENCLAVE_STATE_STOPPED, protocol.EnclaveState_ENCLAVE_STATE_FAILED, protocol.EnclaveState_ENCLAVE_STATE_STOPPING:
 		switch observation.StopCause {
-		case "person", "run", "balance", "loss":
+		case "person", "run", "balance", "loss", string(EnclaveStopHold):
 			self.StopCause = observation.StopCause
 		}
 	}

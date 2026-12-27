@@ -428,7 +428,11 @@ type ForwarderSink interface {
 	ApplyDeltas(log *BridgeStateLog) error
 	// The app's sidecar role, a full reader, found a base that does not compile from its head, or cleared it.
 	SetFork(fork bool) error
+	// The app's sidecar role refused the base at from: a state compiled at or past it is dropped, and the role stays
+	// pending until SetState brings another.
+	DropState(from uint64) error
 	Decision() BridgeSinkDecision
+	// A sink that also is a BridgeShareResigner signs a share's links again when a compile brings its new signer.
 }
 
 // One network's forwarding records, sealed, in the VPN component's own container (DESIGN-DETAILS 4.2.2's store):
@@ -548,10 +552,10 @@ type ForwarderArgs struct {
 	Store        ForwarderStore
 	Keys         ForwarderKeys
 	Sink         ForwarderSink
-	// The zones the names answer under (§12.9) from the start, which SetNameZones replaces, and the labels the zone
-	// publishes, which no client name shadows.
-	NameZones      []string
-	PublishedNames func() []string
+	// The zones the private names answer under and the labels the network's zone publishes (§12.9), as the component kept
+	// them from the app's last hand-over, until SetNameZones gives others. Nil answers no name: a forwarding token may not
+	// read the network's label, so only the app can tell.
+	NameZones *BridgeNameZones
 	// The process's heap in use, for the admission rule. Nil reads the runtime's.
 	HeapInUse func() int64
 	// Raises bridge_alarm and head_alarm. Nil drops them.
@@ -621,7 +625,9 @@ type Forwarder struct {
 	// are one
 	clockCheck chan struct{}
 	hint       *MonitorValue[forwarderHint]
-	records    *forwarderRecords
+	// has the loop compile again for the zones SetNameZones gave, holding one wake
+	nameZonesChanged chan struct{}
+	records          *forwarderRecords
 	// the head the newest compile read, as the Forwarder records it, its keys/<hex hash> files in signingKeys' records
 	// rather than in it (compileHead), so a look-up the rows-only log makes by hash (§6.9's keys row; D-TEAM-44) finds
 	// in it only a key file a head held past that; run stores it, and a state's look-up reads it from any goroutine
@@ -637,22 +643,24 @@ type Forwarder struct {
 	keyFetcher *forwarderKeyFetcher
 	bindings   *BridgeBindingCache
 	lateAsks   *GkmLateAsks
+	// the signers of the shares the state in force links over (bridge_forward_share.go)
+	shares bridgeComponentShares
 
 	stateLock sync.Mutex
 	// what run owns, read by Status, LinkTargets and RepoKeyAt under stateLock
-	decision       BridgeSinkDecision
-	tip            *bridge.AuthPin
-	compiled       *forwarderCompiled
-	waits          []BridgeCompileWait
-	alarms         []BridgeAlarm
-	admission      ForwarderCompileAdmission
-	generations    int
+	decision    BridgeSinkDecision
+	tip         *bridge.AuthPin
+	compiled    *forwarderCompiled
+	waits       []BridgeCompileWait
+	alarms      []BridgeAlarm
+	admission   ForwarderCompileAdmission
+	generations int
+	// the private names' zones the next compile takes, args' until SetNameZones gives others; replaced, never changed
+	nameZones      *BridgeNameZones
 	followCount    uint64
 	compileCount   uint64
 	compileErrors  uint64
 	compileRefused uint64
-	// the zones the next compile's names answer under (SetNameZones)
-	nameZones []string
 	// the peers ReadBindingAgain named that run has not taken yet, oldest first
 	refusedPeers []Id
 
@@ -739,13 +747,14 @@ func NewForwarder(ctx context.Context, args *ForwarderArgs) (*Forwarder, error) 
 		requests:   make(chan func()),
 		clockCheck: make(chan struct{}, 1),
 		hint:       NewMonitorValue(forwarderHint{}),
+		nameZones:  args.NameZones,
 		records:    &forwarderRecords{store: args.Store},
 		bindings:   NewBridgeBindingCache(settings.BindingRetainTimeout, settings.BindingMaxCount),
 		lateAsks:   NewGkmLateAsks(settings.Gkm),
 		keyWaits:   map[uint64]*forwarderKeyWait{},
-		nameZones:  slices.Clone(args.NameZones),
 
-		headConditions: map[string]SidecarHeadAlarm{},
+		nameZonesChanged: make(chan struct{}, 1),
+		headConditions:   map[string]SidecarHeadAlarm{},
 	}
 	var api SigningKeyFetcher
 	if fetcher, ok := args.Projection.(SigningKeyFetcher); ok {
@@ -764,6 +773,7 @@ func NewForwarder(ctx context.Context, args *ForwarderArgs) (*Forwarder, error) 
 		return nil, err
 	}
 	self.signingKeys = signingKeys
+	self.openShares()
 	go self.run()
 	return self, nil
 }
@@ -828,6 +838,43 @@ func (self *Forwarder) CheckClock() {
 	}
 }
 
+// Takes the zones the private names answer under and the labels the network's zone publishes, which the app learned
+// (§12.9), in place of the ones held, and wants a compile where they differ, whose state answers the new ones and no
+// longer those gone. Nil is ignored: what is unknown takes away nothing. So are zones CheckForwarderNameZones refuses,
+// which a caller that has to tell checks first. Never blocks, and the caller must not change names after.
+func (self *Forwarder) SetNameZones(names *BridgeNameZones) {
+	if names == nil {
+		return
+	}
+	if err := CheckForwarderNameZones(names.Zones, self.settings); err != nil {
+		self.log.Warningf("[forward]%s the name zones handed over were not taken: %v", self.args.NetworkId, err)
+		return
+	}
+	changed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if names.equal(self.nameZones) {
+			return false
+		}
+		self.nameZones = names
+		return true
+	}()
+	if !changed {
+		return
+	}
+	select {
+	case self.nameZonesChanged <- struct{}{}:
+	default:
+	}
+}
+
+// The private names' zones the next compile takes, nil for none known. Not to be changed.
+func (self *Forwarder) NameZones() *BridgeNameZones {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.nameZones
+}
+
 // Has the binding of a peer read again at once (DESIGN-DETAILS 12.2.4): the device role met what a client the peer has
 // replaced would explain, a contract sealed to a client the state binds to no device under a delegation of the peer's, or
 // a link of its own to the peer that was refused or got no session. A peer that pairs again takes a new client, and no
@@ -857,30 +904,16 @@ func (self *Forwarder) Witness(pin *bridge.AuthPin, fork bool) error {
 	})
 }
 
-// The zones the names answer under from now on, in place of the ones held: the network's label landed, or its alias was
-// chosen, changed or released (§12.9). Zones that differ want a compile, whose state answers the new ones and no longer
-// those gone; the same ones change nothing. Refuses what CheckForwarderNameZones refuses. Returns once the loop has
-// taken them, which waits behind a compile in flight.
-func (self *Forwarder) SetNameZones(zones []string) error {
-	if err := CheckForwarderNameZones(zones, self.settings); err != nil {
+// The app's sidecar role refused the base refused names, which its full reading found false. What this device compiled at
+// or past that base is dropped, so the end of the fork brings none of it back: the sink is pending until a compile after
+// it. A state compiled before the base stays, held by the fork. The stored log stays too, since each compile judges it
+// again. The app tells it again until this answers without an error.
+func (self *Forwarder) WitnessRefused(refused *bridge.AuthPin) error {
+	var dropErr error
+	if err := self.onRun(func() { dropErr = self.dropRefused(refused) }); err != nil {
 		return err
 	}
-	zones = slices.Clone(zones)
-	at := self.clock.Now()
-	return self.onRun(func() {
-		moved := func() bool {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			if slices.Equal(self.nameZones, zones) {
-				return false
-			}
-			self.nameZones = zones
-			return true
-		}()
-		if moved {
-			self.wantCompileAt(at)
-		}
-	})
+	return dropErr
 }
 
 // Refuses zones a forwarding role's names cannot answer under: more than NameZoneMaxCount of them, one named twice, or
@@ -920,7 +953,9 @@ func (self *Forwarder) Status() ForwarderStatus {
 		CompileCount:        self.compileCount,
 		CompileErrorCount:   self.compileErrors,
 		CompileRefusedCount: self.compileRefused,
-		NameZones:           slices.Clone(self.nameZones),
+	}
+	if self.nameZones != nil {
+		status.NameZones = slices.Clone(self.nameZones.Zones)
 	}
 	if self.compiled != nil {
 		status.CompiledPin = &bridge.AuthPin{Version: self.compiled.PinVersion, Chain: slices.Clone(self.compiled.PinChain)}
@@ -1031,6 +1066,10 @@ func (self *Forwarder) run() {
 		case work := <-self.requests:
 			work()
 		case <-hintChanged:
+		case <-self.nameZonesChanged:
+			if self.nameZonesUncompiled() {
+				self.wantCompileAt(self.clock.Now())
+			}
 		case <-self.clockCheck:
 			// the next turn reads the clock again and arms the wait anew from it
 		case <-ClockAfterAt(self.clock, wake):
@@ -1120,14 +1159,24 @@ func (self *Forwarder) start() {
 		// process, and the next follow hands the sink nothing it holds, so an opening among them would wait for the
 		// next entry that wants one (BRIDGE-M8-07's schedules found a grant waiting so)
 		self.wantCompileAt(startedAt)
-	case decision.State == BridgeSinkEnforcing && !slices.Equal(compiled.NameZones, self.nameZones):
+	case decision.State == BridgeSinkEnforcing && self.nameZonesUncompiled():
 		// zones handed while no Forwarder ran, or taken just before a kill: the state in force answers the old ones
 		self.wantCompileAt(startedAt)
 	case decision.State == BridgeSinkEnforcing && self.args.Binding != nil && compiled.BindingsUnanswered:
 		// a binding the state in force lacks, which api had not answered for before the restart: which peers' went with
 		// the process, so one compile asks for it, and waits for the next read as any compile does
 		self.wantCompileAt(startedAt)
+	case decision.State == BridgeSinkEnforcing && self.shareSignersUnread():
+		// the shares' signers went with the process
+		self.wantCompileAt(startedAt)
 	}
+}
+
+// Whether the newest compile the sink took had other private names' zones than the ones held, or none was taken.
+func (self *Forwarder) nameZonesUncompiled() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.compiled == nil || !slices.Equal(self.compiled.NameZonesDigest, self.nameZones.digest())
 }
 
 // compiledInForceWithLock, taking the lock.

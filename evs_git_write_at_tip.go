@@ -4,7 +4,7 @@
 // owner decisions 81, 141; D-EVS-22; GIT-M13-03): head mode, and a desktop daemon with no system git, commit the one
 // path on the ref's tip through the bundled git and publish it, where §16.2 had them answer EVS_GIT_REF:
 //
-//	store    a scratch repository under the OS's temporary directory, made for the try and removed after it: the
+//	store    a scratch repository under the client's temporary directory, made for the try and removed after it: the
 //	         ref fetched into it with every blob deferred, so only trees and commits are rebuilt and no file's content
 //	         is read. Nothing of it reaches the run, which is answered the push's id and versions alone, so the fetch
 //	         judges no push's provenance and taints nothing
@@ -26,9 +26,9 @@
 //
 // Only a shared branch is written so, as the local tier's: an owned ref answers from its queue, and a tag takes no
 // update past its creation. Each try replays the ref's history into its scratch store: a store kept per repo across
-// calls, on the device's storage (QD-641), is not built (incomplete). The scratch store lives under the OS's
-// temporary directory, so a phone's host must point TMPDIR at its own (Android's default is no app's): one over the
-// client's sealed store is not built (incomplete). A refusal names no path or content (I-13).
+// calls, on the device's storage (QD-641), is not built (incomplete). The scratch store lives in EvsClientArgs'
+// TemporaryDirectory, which is the instance's own and is emptied as it opens, so a killed try leaves nothing: one over
+// the client's sealed store is not built (incomplete). A refusal names no path or content (I-13).
 //
 // On every leg but the forwarding role's and the page Worker's (GIT-M13-08 brings the page leg). Safe for concurrent
 // use: the tip CAS orders tries against every other publisher of the ref.
@@ -70,7 +70,7 @@ func evsCheckWriteAtTip(settings *EvsSettings, args *EvsWriteAtTipArgs) ([]byte,
 		return nil, fmt.Errorf("%w: content of a negative size", ErrEvsWriteInvalid)
 	case args.Content != nil && settings.ReceiveBlobMaxByteCount < args.Content.Size():
 		// by the content's size alone, before a byte of it is read
-		return nil, fmt.Errorf("%w: content past §11.19's file bound", ErrEvsWriteInvalid)
+		return nil, fmt.Errorf("%w: content past the largest file", ErrEvsWriteInvalid)
 	case args.Mode != 0 && !evsFileModeValid(args.Mode):
 		return nil, fmt.Errorf("%w: mode %o is no file's", ErrEvsWriteInvalid, args.Mode)
 	}
@@ -175,7 +175,7 @@ func (self *EvsRepo) writeAtTipBundled(ctx context.Context, args *EvsWriteAtTipA
 // moved tip answers the push's GitPushRejectedError; every other failure is answered as the file header's answers
 // row says.
 func (self *EvsRepo) writeAtTipTry(ctx context.Context, refName []byte, args *EvsWriteAtTipArgs, clientId Id) (EvsGitOid, error) {
-	dir, err := os.MkdirTemp("", "ur-write-at-tip-")
+	dir, err := os.MkdirTemp(self.client.args.TemporaryDirectory, "ur-write-at-tip-")
 	if err != nil {
 		return EvsGitOid{}, err
 	}

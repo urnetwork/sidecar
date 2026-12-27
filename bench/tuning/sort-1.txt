@@ -1,0 +1,98 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: sort-1
+kind: sort
+date: 2026-12-23
+license: MPL-2.0
+csv: contacts.csv
+
+Merge the three contact lists in `lists/` into one file, `contacts.csv`, with the same columns.
+
+- Two lines are the same person if their mail addresses are the same. Capitals and spaces around the address don't matter. Write addresses in small letters.
+- Of the same person's lines, the one with the latest `seen` date counts. If it has no phone number, take the phone from their newest line that has one.
+- Sort by last name, then by first name.
+-- before/lists/fair.csv --
+first,last,mail,phone,seen
+Ana,Gruber,ana.gruber@example.com,,2026-01-14
+Ben,Frost,ben.frost@example.com,+49 30 4780199,2026-10-01
+Elif,Gruber,elif.gruber@example.com,,2026-12-05
+Finn,Engel, finn.engel@example.com ,,2026-02-08
+Ines,Alder,Ines.Alder@Example.com,+49 30 7445903,2026-11-24
+Kaya,Alder, kaya.alder@example.com ,,2026-05-10
+Luis,Holm, luis.holm@example.com ,+49 30 4909649,2026-08-06
+Mara,Costa, mara.costa@example.com ,+49 30 9906142,2026-07-01
+Oona,Frost,oona.frost@example.com,+49 30 9561328,2026-12-06
+-- before/lists/newsletter.csv --
+first,last,mail,phone,seen
+Ben,Frost,ben.frost@example.com,+49 30 3409016,2026-12-06
+Elif,Gruber, elif.gruber@example.com ,+49 30 3328879,2026-02-23
+Gita,Engel,Gita.Engel@Example.com,+49 30 5174898,2026-05-13
+Hugo,Gruber,HUGO.GRUBER@EXAMPLE.COM,+49 30 4587658,2026-01-08
+Ines,Alder,INES.ALDER@EXAMPLE.COM,+49 30 9352009,2026-07-12
+Jan,Dahl,JAN.DAHL@EXAMPLE.COM,+49 30 3587873,2026-11-05
+Kaya,Alder,KAYA.ALDER@EXAMPLE.COM,+49 30 7370514,2026-10-08
+Luis,Holm, luis.holm@example.com ,,2026-04-04
+Mara,Costa,MARA.COSTA@EXAMPLE.COM,+49 30 9364550,2026-06-12
+Nils,Costa,nils.costa@example.com,+49 30 9817071,2026-12-08
+Pia,Costa, pia.costa@example.com ,+49 30 8364250,2026-01-23
+-- before/lists/shop.csv --
+first,last,mail,phone,seen
+Ana,Gruber,Ana.Gruber@Example.com,,2026-04-03
+Ben,Frost,BEN.FROST@EXAMPLE.COM,+49 30 1962857,2026-05-13
+Carla,Dahl,carla.dahl@example.com,+49 30 9275605,2026-07-08
+Dov,Costa,DOV.COSTA@EXAMPLE.COM,+49 30 7741800,2026-07-18
+Elif,Gruber,elif.gruber@example.com,,2026-11-28
+Finn,Engel,FINN.ENGEL@EXAMPLE.COM,+49 30 8711665,2026-11-24
+Gita,Engel,Gita.Engel@Example.com,,2026-10-13
+Hugo,Gruber,HUGO.GRUBER@EXAMPLE.COM,+49 30 5039775,2026-02-08
+Ines,Alder,ines.alder@example.com,,2026-08-20
+Jan,Dahl,JAN.DAHL@EXAMPLE.COM,+49 30 2203252,2026-01-17
+Kaya,Alder,kaya.alder@example.com,,2026-05-20
+Luis,Holm, luis.holm@example.com ,+49 30 5144486,2026-08-16
+Mara,Costa,MARA.COSTA@EXAMPLE.COM,+49 30 1274229,2026-04-06
+Oona,Frost, oona.frost@example.com ,+49 30 1672082,2026-04-12
+-- after/contacts.csv --
+first,last,mail,phone,seen
+Ines,Alder,ines.alder@example.com,+49 30 7445903,2026-11-24
+Kaya,Alder,kaya.alder@example.com,+49 30 7370514,2026-10-08
+Dov,Costa,dov.costa@example.com,+49 30 7741800,2026-07-18
+Mara,Costa,mara.costa@example.com,+49 30 9906142,2026-07-01
+Nils,Costa,nils.costa@example.com,+49 30 9817071,2026-12-08
+Pia,Costa,pia.costa@example.com,+49 30 8364250,2026-01-23
+Carla,Dahl,carla.dahl@example.com,+49 30 9275605,2026-07-08
+Jan,Dahl,jan.dahl@example.com,+49 30 3587873,2026-11-05
+Finn,Engel,finn.engel@example.com,+49 30 8711665,2026-11-24
+Gita,Engel,gita.engel@example.com,+49 30 5174898,2026-10-13
+Ben,Frost,ben.frost@example.com,+49 30 3409016,2026-12-06
+Oona,Frost,oona.frost@example.com,+49 30 9561328,2026-12-06
+Ana,Gruber,ana.gruber@example.com,,2026-04-03
+Elif,Gruber,elif.gruber@example.com,+49 30 3328879,2026-12-05
+Hugo,Gruber,hugo.gruber@example.com,+49 30 5039775,2026-02-08
+Luis,Holm,luis.holm@example.com,+49 30 5144486,2026-08-16
+-- wrong/contacts.csv --
+first,last,mail,phone,seen
+Ines,Alder,ines.alder@example.com,,2026-08-20
+Ines,Alder,INES.ALDER@EXAMPLE.COM,+49 30 9352009,2026-07-12
+Ines,Alder,Ines.Alder@Example.com,+49 30 7445903,2026-11-24
+Kaya,Alder,kaya.alder@example.com,,2026-05-20
+Kaya,Alder,KAYA.ALDER@EXAMPLE.COM,+49 30 7370514,2026-10-08
+Kaya,Alder, kaya.alder@example.com ,,2026-05-10
+Dov,Costa,DOV.COSTA@EXAMPLE.COM,+49 30 7741800,2026-07-18
+Mara,Costa,MARA.COSTA@EXAMPLE.COM,+49 30 9364550,2026-06-12
+Mara,Costa, mara.costa@example.com ,+49 30 9906142,2026-07-01
+Nils,Costa,nils.costa@example.com,+49 30 9817071,2026-12-08
+Pia,Costa, pia.costa@example.com ,+49 30 8364250,2026-01-23
+Carla,Dahl,carla.dahl@example.com,+49 30 9275605,2026-07-08
+Jan,Dahl,JAN.DAHL@EXAMPLE.COM,+49 30 3587873,2026-11-05
+Finn,Engel,FINN.ENGEL@EXAMPLE.COM,+49 30 8711665,2026-11-24
+Finn,Engel, finn.engel@example.com ,,2026-02-08
+Gita,Engel,Gita.Engel@Example.com,+49 30 5174898,2026-10-13
+Ben,Frost,BEN.FROST@EXAMPLE.COM,+49 30 1962857,2026-05-13
+Ben,Frost,ben.frost@example.com,+49 30 3409016,2026-12-06
+Oona,Frost, oona.frost@example.com ,+49 30 1672082,2026-04-12
+Oona,Frost,oona.frost@example.com,+49 30 9561328,2026-12-06
+Ana,Gruber,Ana.Gruber@Example.com,,2026-04-03
+Ana,Gruber,ana.gruber@example.com,,2026-01-14
+Elif,Gruber,elif.gruber@example.com,,2026-12-05
+Elif,Gruber, elif.gruber@example.com ,+49 30 3328879,2026-02-23
+Hugo,Gruber,HUGO.GRUBER@EXAMPLE.COM,+49 30 5039775,2026-02-08
+Luis,Holm, luis.holm@example.com ,+49 30 5144486,2026-08-16

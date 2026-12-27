@@ -67,6 +67,8 @@ const (
 	forwarderPoisonedPrefix   = "poisoned/"
 	forwarderCompiledName     = "compiled"
 	forwarderBindingsName     = "bindings"
+	// the newest generation of each share's signer it signed with (bridge_forward_share.go)
+	forwarderShareFloorsName = "share-floors"
 	// the signing keys its compiles have used, one a key named by its hash in hex (Forwarder.signingKeys)
 	forwarderSigningKeyPrefix = "keys/"
 	// the digits a position, a version or a generation is written in, so names sort in number order
@@ -666,6 +668,37 @@ func (self *Forwarder) handDeltas(from uint64, through uint64, at time.Time) {
 	if decision := self.readDecision(); decision.CompileWanted || (decision.State == BridgeSinkEnforcing && forwarderEntriesRemove(entries)) {
 		self.wantCompileAt(at)
 	}
+}
+
+// WitnessRefused on run's goroutine. A stored log that holds another digest at the base's position is another chain, which
+// witness's own alarm tells.
+func (self *Forwarder) dropRefused(refused *bridge.AuthPin) error {
+	from := refused.GetVersion()
+	if from == 0 {
+		return nil
+	}
+	if held, err := self.records.pinAt(from); err == nil && !bytes.Equal(held.GetChain(), refused.GetChain()) {
+		return nil
+	}
+	if err := self.args.Sink.DropState(from); err != nil {
+		self.log.Warningf("[forward]%s the device role kept a state past the refused base at %d: %v", self.args.NetworkId, from, err)
+		return err
+	}
+	self.readDecision()
+	self.stateLock.Lock()
+	compiled := self.compiled
+	self.stateLock.Unlock()
+	if compiled == nil || compiled.PinVersion < from {
+		return nil
+	}
+	// its block is one the next compile would keep without judging it
+	if err := self.records.store.Remove(forwarderCompiledName); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+		return err
+	}
+	self.stateLock.Lock()
+	self.compiled = nil
+	self.stateLock.Unlock()
+	return nil
 }
 
 // Whether a statement takes its subject out of the network for good, with the names and the addresses the state gives it. The

@@ -104,7 +104,7 @@ func TestSealedGrantRenderedOpenedAndApproved(t *testing.T) {
 		strings.Contains(text, "did not open") {
 		t.Errorf("the text:\n%s", text)
 	}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	if decision := world.lastDecision(); !decision.Binds(request) ||
@@ -144,7 +144,7 @@ func TestSealedGrantOpensWithTheDevicesInstalledKeys(t *testing.T) {
 	if value, ok := testRenderField(item.Render, "sealed_detail.grant_dst"); !ok || value != testActionTargetDst+":tcp:8443" {
 		t.Errorf("sealed_detail.grant_dst renders %q (%t)", value, ok)
 	}
-	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil); err != nil {
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	if decision := world.lastDecision(); !decision.Binds(request) ||
@@ -198,11 +198,11 @@ func TestSealedGrantNotOpenedTakesNoApproval(t *testing.T) {
 				t.Errorf("%s: rendered %s", name, field.Name)
 			}
 		}
-		err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove}, SidecarActConfirmed, nil)
+		err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil)
 		if !errors.Is(err, ErrApprovalDetailSealed) || world.decisionCount() != 0 {
 			t.Errorf("%s: an approval answered %v, %d filed", name, err, world.decisionCount())
 		}
-		if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); err != nil {
+		if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: request.Sha256Hex()}, SidecarActConfirmed, nil); err != nil {
 			t.Errorf("%s: a denial: %v", name, err)
 		} else if denial := world.lastDecision(); denial.Decision.GetDecision() != uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY) {
 			t.Errorf("%s: the denial: %+v", name, denial.Decision)

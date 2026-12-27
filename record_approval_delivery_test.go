@@ -44,6 +44,12 @@ func TestHarnessReviewBindingFormat(t *testing.T) {
 // action and run. The identity clock is independent from the gate's.
 func testDeliveryCard(t *testing.T, world *testApproverWorld, requester Id) Id {
 	t.Helper()
+	return testDeliveryCardOf(t, world, requester, "")
+}
+
+// As testDeliveryCard, with the action's preview, or the fixture's words where empty.
+func testDeliveryCardOf(t *testing.T, world *testApproverWorld, requester Id, preview string) Id {
+	t.Helper()
 	stored, _ := testDeliveryReview(t, newTestApprovalWorld(t))
 	review, err := parseDeliveryReviewAction(stored.Action.GetDeviceAction())
 	if err != nil {
@@ -52,6 +58,9 @@ func testDeliveryCard(t *testing.T, world *testApproverWorld, requester Id) Id {
 	now := world.sidecar.clock.Now()
 	review.CreatedMillis = now.UnixMilli()
 	review.ExpiresMillis = now.Add(7 * 24 * time.Hour).UnixMilli()
+	if preview != "" {
+		review.Preview = preview
+	}
 	action, err := NewDeliveryReviewAction(review)
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +94,7 @@ func TestHarnessReviewAppDecision(t *testing.T) {
 			t.Fatal("complete app review unavailable")
 		}
 		decide := func(value string) error {
-			return world.approver.Decide(t.Context(), id, &SidecarRequestDecision{Decision: SidecarDecisionApprove, ReviewBinding: value}, SidecarActConfirmed, nil)
+			return world.approver.Decide(t.Context(), id, &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: card.RequestSha256, ReviewBinding: value}, SidecarActConfirmed, nil)
 		}
 		if !errors.Is(decide(""), ErrSidecarApprovalDecision) {
 			t.Fatal("bare decision")
@@ -111,7 +120,7 @@ func TestHarnessReviewAppDecision(t *testing.T) {
 		if host == ApprovalHostAppLocal {
 			other = ApprovalHostAppRemote
 		}
-		if err := world.approver.ForHost(other).Decide(t.Context(), id, &SidecarRequestDecision{Decision: SidecarDecisionDeny, ReviewBinding: card.ReviewBinding}, SidecarActConfirmed, nil); err == nil || world.decisionCount() != 0 {
+		if err := world.approver.ForHost(other).Decide(t.Context(), id, &SidecarRequestDecision{Decision: SidecarDecisionDeny, RequestSha256: card.RequestSha256, ReviewBinding: card.ReviewBinding}, SidecarActConfirmed, nil); err == nil || world.decisionCount() != 0 {
 			t.Fatal("cross-host decision")
 		}
 		if err := decide(card.ReviewBinding); err != nil || world.decisionCount() != 1 {
@@ -120,27 +129,29 @@ func TestHarnessReviewAppDecision(t *testing.T) {
 	}
 }
 
-// Local presence stays mandatory. A paired host never presents the same
-// device's request as actionable. The original deadline survives both.
-func TestHarnessReviewAppOwnRequest(t *testing.T) {
+// The fields come with the binding alone, from the payload it proves, and only
+// where they show the action whole.
+func TestHarnessReviewAppCard(t *testing.T) {
 	world := newTestApproverWorld(t)
-	world.approver = world.approver.ForHost(ApprovalHostAppLocal)
-	id := testDeliveryCard(t, world, world.sidecar.currentIdentity().SidecarId)
-	card := world.item(id)
-	if card.ReviewBinding == "" || card.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE {
-		t.Fatal("no local presence row")
-	}
-	decision := &SidecarRequestDecision{Decision: SidecarDecisionApprove, ReviewBinding: card.ReviewBinding}
-	if err := world.approver.Decide(t.Context(), id, decision, SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalOwnRequest) {
-		t.Fatal("presence bypass")
-	}
 	world.approver = world.approver.ForHost(ApprovalHostAppRemote)
-	if remote := world.item(id); remote.ReviewBinding != "" || len(remote.Decisions) != 0 {
-		t.Fatal("paired presence")
+	id := testDeliveryCardOf(t, world, world.requesterId, testReviewMailPreview)
+	item := world.item(id)
+	now := world.sidecar.clock.Now()
+	card := item.Delivery
+	if item.ReviewBinding == "" || card == nil || card.Severity != "major" || len(card.Reasons) != 1 || len(card.Actions) != 1 ||
+		card.Actions[0].Kind != "mail_send" || card.Result[0] != "Version one" ||
+		card.CreatedMillis != now.UnixMilli() || card.ExpiresMillis != now.Add(7*24*time.Hour).UnixMilli() {
+		t.Fatalf("card: %+v", card)
 	}
-	world.approver = world.approver.ForHost(ApprovalHostAppLocal)
-	world.sidecar.clock.(*identityTestClock).advance(7 * 24 * time.Hour)
-	if world.item(id).ReviewBinding != "" || world.decisionCount() != 0 {
-		t.Fatal("expired review")
+	duplicate := world.log.pending[0]
+	world.log.pending = append(world.log.pending, duplicate)
+	if item := world.item(id); item.ReviewBinding != "" || item.Delivery != nil {
+		t.Fatal("a card without its binding")
+	}
+
+	words := newTestApproverWorld(t)
+	words.approver = words.approver.ForHost(ApprovalHostAppRemote)
+	if item := words.item(testDeliveryCard(t, words, words.requesterId)); item.ReviewBinding == "" || item.Delivery != nil || item.Render.Text() == "" {
+		t.Fatal("words read as fields")
 	}
 }

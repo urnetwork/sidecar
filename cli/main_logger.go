@@ -1,6 +1,6 @@
-// The daemon's stderr logger, which every build of the package links (main.go's and main_ur_engine.go's).
+// The daemon's stderr logger.
 
-package main
+package cli
 
 import (
 	"fmt"

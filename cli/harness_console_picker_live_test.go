@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // Drive the foreground model chooser over the normal console connection.
-package main
+package cli
 
 import (
 	"context"
@@ -226,7 +226,8 @@ func testUrHarnessPickerMissingDefault(t *testing.T, remembered, explicit sideca
 		t.Fatal(err)
 	}
 	calls, confirmed, _ := stand.recorded()
-	if !slices.Equal(calls, []string{sidecar.DaemonMethodModelsList, sidecar.DaemonMethodModelsSet}) || !confirmed[1] ||
+	// the first list says that there is a model to pick, the second is the picker's
+	if !slices.Equal(calls, []string{sidecar.DaemonMethodModelsList, sidecar.DaemonMethodModelsList, sidecar.DaemonMethodModelsSet}) || !confirmed[2] ||
 		!strings.Contains(display.String(), sidecar.ErrInferPickRequired.Error()) || strings.Contains(display.String(), "discarded follow-on") {
 		t.Fatalf("missing or bypassed initial pick %v %v %q", calls, confirmed, display.String())
 	}

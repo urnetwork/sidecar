@@ -67,7 +67,7 @@ func (self *McpServer) enableEvsReadExtension(name string, profile *mcpEvsReadRe
 	// The static definition and the data schema are shared by all sessions.
 	// Only the compatible definition gets a new envelope.
 	tool := *reg.tool
-	tool.OutputSchema = mcpEnvelopeSchema(schema.Properties["data"], true)
+	tool.OutputSchema = mcpEnvelopeSchema(schema.Properties["data"], true, false)
 	snapshot := *profile
 	self.evsRead.extension = &mcpEvsReadExtension{
 		server: self, name: name, legacy: reg.tool, compatible: &tool, profile: &snapshot,

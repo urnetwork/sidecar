@@ -92,7 +92,7 @@ func (self *memberRecordSearchScan) past(ctx context.Context, version uint64, vi
 		if self.log.searchRevision != self.revision {
 			return true
 		}
-		for position, entry := range self.log.ordered[:self.length] {
+		for position, entry := range self.log.shownWithLock()[:self.length] {
 			if entry.copiedIn(self.writer, version, ^uint64(0)) {
 				gained[position] = true
 			}
@@ -201,7 +201,7 @@ func (self *memberRecordText) holdWithLock(stream *memberRecordSearchScan) error
 	if stream.log.searchRevision != stream.revision {
 		return ErrSearchCursorExpired
 	}
-	for position, entry := range stream.log.ordered[:stream.length] {
+	for position, entry := range stream.log.shownWithLock()[:stream.length] {
 		if entry == nil {
 			continue
 		}

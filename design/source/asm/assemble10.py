@@ -19,9 +19,10 @@ design = pathlib.Path(sys.argv[1])
 asm = pathlib.Path(sys.argv[2])
 out_path = pathlib.Path(sys.argv[3])
 research_rel = sys.argv[4].rstrip('/')
-MAXD = 1095
+MAXD = 1562
 # The build's folds start at 901. The owner's release-key amendment occupies 822.
-RESERVED = set(range(823, 901))
+# 1407 to 1410 and 1412 to 1419 have no row yet
+RESERVED = set(range(823, 901)) | set(range(1103, 1120)) | {1457} | set(range(1459, 1461)) | set(range(1462, 1464)) | {1465} | set(range(1467, 1469)) | {1471} | {1474} | set(range(1476, 1480)) | set(range(1481, 1487)) | {1488} | set(range(1490, 1492)) | set(range(1494, 1496)) | set(range(1497, 1504)) | set(range(1505, 1509)) | set(range(1510, 1515)) | set(range(1516, 1530)) | set(range(1531, 1539)) | set(range(1540, 1543)) | {1544} | set(range(1546, 1562))
 VDIR = asm / 'v7'
 
 
@@ -445,7 +446,7 @@ _INTRO6 = {
           "Services 0x11 (§8), 0x18 (§16) and 0x19 (§17) define no messages. Each statement carried in `Signed` has a "
           "`SignedType` in §6.11's registry, service << 8 \\| n, which the signature covers."),
     'E': ("Compiled from the sections' Interfaces subsections, §4.6, §19.4, §19.5 and §19.7. Routes are documented in "
-          "connect/api/bringyour.yml and classified in server/api/route_authz.go (§7); migrations continue from 926, each "
+          "sidecar/api/sidecar.yml and classified in server/api/route_authz.go (§7); migrations continue from 926, each "
           "group pending under `sidecar_pending` until its own milestone's Gn-out registers it (§19.7). evs and gkm keep no "
           "Postgres rows: their durable state is objects in the file cluster (owner decision 2), placed per repo on one "
           "metadata cluster (owner decision 145), and Redis holds only their soft state (owner decision 136)."),

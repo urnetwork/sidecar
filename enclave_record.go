@@ -98,7 +98,8 @@ func (self *EnclaveRecorder) write(ctx context.Context, body *protocol.EnclaveEn
 // A loss and a balance suspension remain distinguishable from a person or
 // a run asking to stop. A run can never stop the network's mail indexer.
 func (self *EnclaveRecorder) Stop(ctx context.Context, target EnclaveLifecycleTarget, reason EnclaveStopRecord) error {
-	file, body, err := self.current(ctx, target)
+	// an incarnation that was admitted and never said that it runs may run all the same, and be stopped or lost
+	file, body, err := self.saved(ctx, target, enclaveAdmittedTarget)
 	if err != nil {
 		return err
 	}

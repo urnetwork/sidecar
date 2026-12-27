@@ -67,6 +67,19 @@ func (self *threadCarryApprovals) Render(Id) (*ApprovalRender, error) {
 	return nil, ErrApprovalUnknown
 }
 
+// Refused: nothing is taken back here.
+func (self *threadCarryApprovals) WithdrawRun(Id, Id, bool) error {
+	return ErrApprovalUnknown
+}
+
+func (self *threadCarryApprovals) Withdraw(Id, Id, Id, bool) error {
+	return ErrApprovalUnknown
+}
+
+func (self *threadCarryApprovals) CancelAsked(context.Context, *ApprovalAsked, SidecarActOrigin) (func(ctx context.Context) error, error) {
+	return nil, ErrApprovalUnknown
+}
+
 // The decision reaches this device.
 func (self *threadCarryApprovals) decide(state ApprovalStatusState) {
 	self.stateLock.Lock()

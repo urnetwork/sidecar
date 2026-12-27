@@ -66,6 +66,23 @@ func gatewayCreditCount(ctx context.Context, host gatewayCreditHost, agentId, to
 	return nil
 }
 
+// Why the server sells no credit, for the agent to read: its code and its words where the answer has both, and nothing
+// else of it.
+func gatewayCreditRefusal(body []byte) []byte {
+	refusal := struct {
+		Error  string `json:"error"`
+		Reason string `json:"reason"`
+	}{}
+	if json.Unmarshal(body, &refusal) != nil || refusal.Reason == "" || refusal.Error == "" {
+		return nil
+	}
+	passed, err := json.Marshal(map[string]string{"code": refusal.Reason, "message": refusal.Error})
+	if err != nil {
+		return nil
+	}
+	return passed
+}
+
 // Relays only the x402 v2 headers on a bounded answer, through the device's
 // normal API transport. A quote takes no budget. Once a payment has been
 // presented, only the payee knows whether the debit can safely be undone.
@@ -133,6 +150,8 @@ func (self *GatewayServer) credits(writer http.ResponseWriter, request *http.Req
 				terms = header.Get("Payment-Required")
 				receipt = header.Get("Payment-Response")
 				refusal = body
+			} else if status == http.StatusForbidden {
+				refusal = gatewayCreditRefusal(body)
 			}
 		},
 	})

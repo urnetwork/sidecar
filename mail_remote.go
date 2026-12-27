@@ -12,9 +12,10 @@
 //	          paired), so the calls go to it. on_receiver: neither, so every call answers *MailOnReceiverError naming
 //	          the receiver where the list shows it (the app resolves its name by client id, the CLI showing a short
 //	          sidecar id; STORAGE-814.md section 7's reading)
-//	calls     the reads (list, list_address, list_selected, read, read_message, unread, aliases, status, coverage,
-//	          changes, lookup), a search of the receiver's mailbox (search) and the acts (flags, alias_create,
-//	          alias_delete, send): one route each under MailRemoteRoutePrefix (mail_remote_wire.go). The apps' calls beside them (D-SDK-41; STORAGE-814.md
+//	calls     the reads (list, list_address, list_selected, read, read_message, read_sent, read_sent_picture, open_file,
+//	          erased, unread, aliases, status, coverage, changes, kept, lookup), the searches of the receiver's mailbox
+//	          (find, search) and the acts (flags, alias_create, alias_delete, send): one route each under
+//	          MailRemoteRoutePrefix (mail_remote_wire.go). The apps' calls beside them (D-SDK-41; STORAGE-814.md
 //	          T63): the burners, the vault, the one-time codes, the groups and the people, read and changed through
 //	          the receiver alike (mail_remote_wire.go's app calls; their paired halves beside each call's own code)
 //	acts      an act's approval stays with the device it starts on: this device's own gate passes the act before
@@ -54,19 +55,32 @@ const MailRemoteRoutePrefix = "/mail/v1/remote/"
 const (
 	MailRemoteCallList        = "list"
 	MailRemoteCallListAddress = "list_address"
-	// The apps' page of a selection (MailClient.ListSelected)
+	// The apps' lists: MailClient.ListSelected's page (mail_inbox.go)
 	MailRemoteCallListSelected = "list_selected"
 	MailRemoteCallRead         = "read"
 	MailRemoteCallReadMessage  = "read_message"
-	MailRemoteCallUnread       = "unread"
-	MailRemoteCallFlags        = "flags"
-	MailRemoteCallAliases      = "aliases"
-	MailRemoteCallAliasCreate  = "alias_create"
-	MailRemoteCallAliasDelete  = "alias_delete"
-	MailRemoteCallSend         = "send"
-	MailRemoteCallStatus       = "status"
-	MailRemoteCallCoverage     = "coverage"
-	MailRemoteCallChanges      = "changes"
+	// A message as it was sent, and one picture that came inside it (mail_sent.go): blocks and a copy the receiver makes
+	MailRemoteCallReadSent        = "read_sent"
+	MailRemoteCallReadSentPicture = "read_sent_picture"
+	// Its pictures from the web once the person asks (mail_sent_web.go), which are never cached: a load the receiver
+	// begins, and one picture of it
+	MailRemoteCallLoadPictures      = "load_pictures"
+	MailRemoteCallReadLoadedPicture = "read_loaded_picture"
+	// One of its files, its bytes the reply's body (mail_file.go)
+	MailRemoteCallOpenFile = "open_file"
+	// Which of some messages an erasure names (mail_draft.go)
+	MailRemoteCallErased = "erased"
+	// A search of the receiver's mail (mail_find.go), whose answer is never cached
+	MailRemoteCallFind        = "find"
+	MailRemoteCallUnread      = "unread"
+	MailRemoteCallFlags       = "flags"
+	MailRemoteCallAliases     = "aliases"
+	MailRemoteCallAliasCreate = "alias_create"
+	MailRemoteCallAliasDelete = "alias_delete"
+	MailRemoteCallSend        = "send"
+	MailRemoteCallStatus      = "status"
+	MailRemoteCallCoverage    = "coverage"
+	MailRemoteCallChanges     = "changes"
 	// Which of the message reads this device keeps no longer stand as it read them (mailRemoteCall.settleMessages)
 	MailRemoteCallKept   = "kept"
 	MailRemoteCallLookup = "lookup"
@@ -85,6 +99,8 @@ const (
 func mailRemoteCallIsRead(call string) bool {
 	switch call {
 	case MailRemoteCallList, MailRemoteCallListAddress, MailRemoteCallListSelected, MailRemoteCallRead, MailRemoteCallReadMessage,
+		MailRemoteCallReadSent, MailRemoteCallReadSentPicture, MailRemoteCallLoadPictures, MailRemoteCallReadLoadedPicture, MailRemoteCallOpenFile,
+		MailRemoteCallErased, MailRemoteCallFind,
 		MailRemoteCallUnread, MailRemoteCallAliases, MailRemoteCallStatus, MailRemoteCallCoverage:
 		return true
 	}
@@ -173,9 +189,8 @@ func MailOnReceiverOf(err error) (*MailOnReceiverError, bool) {
 	return nil, false
 }
 
-// An internet send from a paired device that neither it nor the receiver proves (mailRemoteSendModeFor): a phone
-// receiver sends internet mail through a paired desktop alone, and the queued wait for a prover host is not built
-// (QD-1683). Nothing was sent.
+// An internet send from a paired device that neither it nor the receiver proves (mailRemoteSendModeFor): the queued wait
+// for a prover host is not built (QD-1683). Nothing was sent.
 var ErrMailRemoteSendInternet = errors.New("mail: neither this device nor the receiver it is paired with proves internet mail")
 
 // A remote call the receiver refused, or answered in a shape this device does not read. Nothing names the call's input.
@@ -191,6 +206,9 @@ type MailRemoteSettings struct {
 	// The longest one remote call waits for the receiver's answer, its body too, but for an attachment's, which may take
 	// longer: there it is the longest wait for the answer and then for each further part of it.
 	CallTimeout time.Duration
+	// The longest open_file takes, its bytes included: 10 minutes, a 50 MiB file at under 1 Mbit/s. The person can close
+	// its page before.
+	FileTimeout time.Duration
 	// The most bytes of a call's JSON body: a send's text and its envelope (MailSendSettings.TextMaxByteCount plus
 	// room for the rest).
 	RequestMaxByteCount int
@@ -225,6 +243,7 @@ func DefaultMailRemoteSettings() *MailRemoteSettings {
 		PollInterval:          30 * time.Second,
 		ListingInterval:       30 * time.Second,
 		CallTimeout:           30 * time.Second,
+		FileTimeout:           10 * time.Minute,
 		RequestMaxByteCount:   8*1024*1024 + 64*1024,
 		ReplyJsonMaxByteCount: 1024 * 1024,
 		ReplyBodyMaxByteCount: 64 * 1024 * 1024,
@@ -242,7 +261,7 @@ func DefaultMailRemoteSettings() *MailRemoteSettings {
 
 // Whether every value is in range.
 func (self *MailRemoteSettings) valid() bool {
-	return self != nil && 0 < self.PollInterval && 0 < self.ListingInterval && 0 < self.CallTimeout &&
+	return self != nil && 0 < self.PollInterval && 0 < self.ListingInterval && 0 < self.CallTimeout && 0 < self.FileTimeout &&
 		0 < self.RequestMaxByteCount && 0 < self.ReplyJsonMaxByteCount && 0 < self.ReplyBodyMaxByteCount &&
 		0 < self.CacheByteCount && 0 < self.CacheEntryMaxCount && 0 < self.CacheIndexMaxByteCount &&
 		0 < self.KeptCheckMessageCount && self.KeptCheckMessageCount <= self.CacheEntryMaxCount &&

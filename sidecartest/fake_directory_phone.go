@@ -110,10 +110,7 @@ type FakeDirectoryPhone struct {
 	counts        FakeDirectoryPhoneCounts
 }
 
-var (
-	_ sidecar.DirectoryCards      = (*FakeDirectoryPhone)(nil)
-	_ sidecar.DirectoryHeadReader = (*FakeDirectoryPhone)(nil)
-)
+var _ sidecar.DirectoryCards = (*FakeDirectoryPhone)(nil)
 
 // sidecarId's phone over cards' world; settings may be nil, for the defaults.
 func NewFakeDirectoryPhone(cards *FakeDirectoryCards, sidecarId sidecar.Id, settings *FakeDirectoryPhoneSettings) *FakeDirectoryPhone {

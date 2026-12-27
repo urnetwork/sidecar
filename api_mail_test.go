@@ -38,32 +38,6 @@ func TestSidecarApiMailEnableSendsNoBodyAndReadsItsTime(t *testing.T) {
 	}
 }
 
-// MailDisable posts no body and takes one answer alone, that mail is off. Any other 200 is malformed, and a refusal
-// keeps api's own words.
-func TestSidecarApiMailDisableSendsNoBodyAndTakesOnlyOff(t *testing.T) {
-	transport := answerWith(http.StatusOK, `{"enabled":false}`)
-	api := newTestSidecarApi(t, transport)
-	if err := api.MailDisable(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	request, body := transport.onlyRequest(t)
-	if request.Method != "POST" || request.URL.String() != validSidecarSettings().ApiUrl+"/mail/disable" || len(body) != 0 {
-		t.Errorf("request %s %s with %d bytes", request.Method, request.URL, len(body))
-	}
-	if request.Header.Get("Authorization") != "Bearer "+testByJwt {
-		t.Errorf("authorization %q", request.Header.Get("Authorization"))
-	}
-	for _, answer := range []string{`{}`, `{"enabled":true}`, `{"enabled":"no"}`, `[]`} {
-		if err := newTestSidecarApi(t, answerWith(http.StatusOK, answer)).MailDisable(context.Background()); !errors.Is(err, ErrSidecarApiReply) {
-			t.Errorf("disable %s: %v, want a malformed reply", answer, err)
-		}
-	}
-	err := newTestSidecarApi(t, answerWith(http.StatusForbidden, `{"error":"Only an Owner or Admin can turn mail off."}`)).MailDisable(context.Background())
-	if apiErr := asSidecarApiError(t, err); apiErr.Route != sidecarMailDisableRoute || apiErr.Status != http.StatusForbidden {
-		t.Errorf("%+v", apiErr)
-	}
-}
-
 func TestSidecarApiMailStatusReadsItsBody(t *testing.T) {
 	transport := answerWith(http.StatusOK, `{"enabled":true,"storage_full":false,"spent":true,"direct_mx":false,"strict_domains":[]}`)
 	api := newTestSidecarApi(t, transport)
@@ -80,6 +54,28 @@ func TestSidecarApiMailStatusReadsItsBody(t *testing.T) {
 	}
 	if request.Header.Get("Authorization") != "Bearer "+testByJwt {
 		t.Errorf("authorization %q", request.Header.Get("Authorization"))
+	}
+}
+
+// Mail that an Owner or Admin turned off for the whole network (owner decision 1257): the status says since when, and the
+// enable's refusal is ErrMailTurnedOff by its code, never by its status alone.
+func TestSidecarApiMailTurnedOffForTheNetwork(t *testing.T) {
+	api := newTestSidecarApi(t, answerWith(http.StatusOK, `{"enabled":false,"turned_off_time":1793923200000,"storage_full":false,"spent":false,"direct_mx":false,"strict_domains":[]}`))
+	status, err := api.MailStatus(context.Background())
+	if err != nil || status.Enabled || !status.TurnedOffTime.Equal(time.UnixMilli(1793923200000)) {
+		t.Fatalf("status %+v, %v", status, err)
+	}
+	api = newTestSidecarApi(t, answerWith(http.StatusForbidden, `{"error":"An Owner or Admin turned mail off for this network.","code":"mail_turned_off"}`))
+	_, err = api.MailEnable(context.Background())
+	if !errors.Is(err, ErrMailTurnedOff) {
+		t.Errorf("the enable: %v", err)
+	}
+	if apiErr := asSidecarApiError(t, err); apiErr.Route != sidecarMailEnableRoute || apiErr.Status != http.StatusForbidden {
+		t.Errorf("%+v", apiErr)
+	}
+	api = newTestSidecarApi(t, answerWith(http.StatusForbidden, `{"error":"Not authorized.","code":"zone_suspended"}`))
+	if _, err := api.MailEnable(context.Background()); err == nil || errors.Is(err, ErrMailTurnedOff) {
+		t.Errorf("another refusal: %v", err)
 	}
 }
 
@@ -105,6 +101,8 @@ func TestSidecarApiMailRoutesRefuseAnAnswerThatIsNotTheirShape(t *testing.T) {
 		`{"enabled":true,"storage_full":false,"spent":false,"direct_mx":true,"strict_domains":[],"direct_mx_addresses":["10.2.3.4"]}`,
 		`{"enabled":true,"storage_full":false,"spent":false,"direct_mx":false,"strict_domains":[],"direct_mx_addresses":["192.0.2.25"]}`,
 		`{"enabled":true,"storage_full":false,"spent":false,"direct_mx":false,"strict_domains":[],"verified_domains":["Customer.Example"]}`,
+		`{"enabled":true,"turned_off_time":1793923200000,"storage_full":false,"spent":false,"direct_mx":false,"strict_domains":[]}`,
+		`{"enabled":false,"turned_off_time":-1,"storage_full":false,"spent":false,"direct_mx":false,"strict_domains":[]}`,
 		`[]`,
 	} {
 		api := newTestSidecarApi(t, answerWith(http.StatusOK, body))

@@ -74,6 +74,34 @@ func TestWaitingDeviceIsAskedAboutOnce(t *testing.T) {
 	}
 }
 
+// A later device of the person's own may name the invite that the person came by, having signed in by the same link. Only
+// they can let it in, so their own device asks about it; another member's asks only by a join's proof.
+func TestALaterDeviceNamingAnInviteIsItsMembersToLetIn(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		world, memberId, inviteId := newTestDeviceAdmission(t), NewId(), NewId()
+		if own {
+			memberId = world.memberId
+		}
+		world.consentSelf()
+		for range 2 {
+			world.sidecar.waitingDevices.set([]SidecarSyncCoreDevice{{SidecarId: world.api.target, MemberId: memberId, InviteId: &inviteId}})
+			if err := world.sidecar.openWaitingDevicesPass(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		items := world.pending(t)
+		if !own {
+			if len(items) != 0 {
+				t.Errorf("another member's device asks about %+v", items[0])
+			}
+			continue
+		}
+		if len(items) != 1 || items[0].Kind != SidecarApprovalAdmission || items[0].Invite != nil || *items[0].SidecarId != world.api.target || *items[0].MemberId != memberId {
+			t.Errorf("%d items: %+v", len(items), items)
+		}
+	}
+}
+
 // A device paired for reach alone is asked about once the network's log names it to take the store over, so a phone, which
 // has no terminal, can let in the server it named. One the log does not name is asked about nowhere.
 func TestThePairedDeviceNamedToTakeTheStoreIsAskedAbout(t *testing.T) {
@@ -404,5 +432,16 @@ func TestSyncCoreReadsTheNamedDevices(t *testing.T) {
 	want := []SidecarSyncCoreDevice{{SidecarId: sidecarId, MemberId: memberId}}
 	if devices := read(`,"member_devices":[null,{"sidecar_id":"none","member_id":"none"},` + named + `]`); !slices.Equal(devices, want) {
 		t.Errorf("read %+v", devices)
+	}
+	// the invite a device came by is read with it, and one that names nothing leaves the device its own
+	inviteId := NewId()
+	invited := func(invite string) string {
+		return `,"member_devices":[{"sidecar_id":"` + sidecarId.String() + `","member_id":"` + memberId.String() + `","invite_id":"` + invite + `"}]`
+	}
+	if devices := read(invited(inviteId.String())); len(devices) != 1 || devices[0].InviteId == nil || *devices[0].InviteId != inviteId {
+		t.Errorf("an invited device: %+v", devices)
+	}
+	if devices := read(invited("none")); !slices.Equal(devices, want) {
+		t.Errorf("an invite that names nothing: %+v", devices)
 	}
 }

@@ -22,11 +22,12 @@ func (self *MailClient) outboxSettings() *MailOutboxSettings {
 	return DefaultMailOutboxSettings()
 }
 
-// Registers kind mail's Lookup on gate, once a gate, in place of one on an earlier gate. §16.6's gate refuses a kind
-// with no registered Lookup before its Reserve, so a caller must never find gate marked before its Lookup stands there:
-// the mark is set only once the registration has returned, and outboxLookupLock is held from the read of the mark to
-// its setting, so a send racing a Bind's first registration on a gate waits for it rather than going to the gate
-// before it. A closed client registers nothing, and a registration the client closed under takes back what it added.
+// Registers kind mail's Lookup on gate, and mail_tls_unauthenticated's with it, once a gate, in place of those on an
+// earlier gate. §16.6's gate refuses a kind with no registered Lookup before its Reserve, so a caller must never find
+// gate marked before its Lookup stands there: the mark is set only once the registration has returned, and
+// outboxLookupLock is held from the read of the mark to its setting, so a send racing a Bind's first registration on a
+// gate waits for it rather than going to the gate before it. A closed client registers nothing, and a registration the
+// client closed under takes back what it added.
 func (self *MailClient) registerOutboxLookup(gate MailConfigGate) {
 	if gate == nil {
 		return
@@ -53,7 +54,12 @@ func (self *MailClient) registerOutboxLookup(gate MailConfigGate) {
 	if previous != nil {
 		previous()
 	}
-	remove := gate.RegisterEffectLookup(SidecarActionMail, self.outboxLookup)
+	removeTlsAllow := gate.RegisterEffectLookup(SidecarActionMailTlsUnauthenticated, self.tlsAllowanceLookup)
+	removeMail := gate.RegisterEffectLookup(SidecarActionMail, self.outboxLookup)
+	remove := func() {
+		removeMail()
+		removeTlsAllow()
+	}
 	kept := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -154,36 +160,36 @@ func (self *MailClient) holdsOutbox(plan *mailSendPlan) bool {
 }
 
 // The member's outbox, its standing read once, as one send's queue: nil and the outcome its internet recipients
-// answer where this device may queue none (mail_send.go's queue row).
-func (self *MailClient) prepareQueue(ctx context.Context, plan *mailSendPlan) (mailSendQueue, MailSendOutcome) {
+// answer where this device may queue none (mail_send.go's queue row), with what keeps it inside where that is known.
+func (self *MailClient) prepareQueue(ctx context.Context, plan *mailSendPlan) (mailSendQueue, MailSendOutcome, *QuotaRefusal) {
 	if !self.holdsOutbox(plan) {
-		return nil, MailSendInternetWaits
+		return nil, MailSendInternetWaits, nil
 	}
 	if plan.binding.Sign == nil {
-		return nil, MailSendFailed
+		return nil, MailSendFailed, nil
 	}
 	if plan.binding.Standing == nil {
-		return nil, MailSendInternetRefused
+		return nil, MailSendInternetRefused, nil
 	}
 	status, err := plan.binding.Standing(ctx)
 	if err != nil {
 		// a standing not read queues nothing, and a send again may find it
-		return nil, MailSendFailed
+		return nil, MailSendFailed, nil
 	}
 	if !mailOutboxStandingAllows(status) {
-		return nil, MailSendInternetRefused
+		return nil, MailSendInternetRefused, mailInternetLimitOf(status)
 	}
 	outbox, err := self.memberOutbox(func(ctx context.Context) (*AbuseStatus, error) { return status, nil })
 	if err != nil {
-		return nil, MailSendFailed
+		return nil, MailSendFailed, nil
 	}
 	// the envelope the edge derives for the From as the network's strict domains stand now (QD-1129); the sender asks
 	// again at each connection, which a later mapping or unmapping of a strict-mode MX host moves
 	sender, err := self.BounceSender(ctx, plan.fromDomain)
 	if err != nil {
-		return nil, MailSendFailed
+		return nil, MailSendFailed, nil
 	}
-	return &mailSendOutboxQueue{outbox: outbox, sender: sender}, ""
+	return &mailSendOutboxQueue{outbox: outbox, sender: sender}, "", nil
 }
 
 // One send's queue: the outbox and the envelope sender.
@@ -216,11 +222,16 @@ func (self *mailSendOutboxQueue) queue(ctx context.Context, args *mailSendQueueA
 		Recipients:       args.recipients,
 		Source:           args.message,
 		Flags:            args.flags,
+		Tl4Domains:       self.outbox.client.allowedTlsDomains(args.recipients),
 		ApprovalNotAfter: args.notAfter,
 		SendBefore:       args.sendBefore,
 	}, true, self.sent)
 	switch {
 	case err == nil:
+		if runner := self.outbox.client.outboxRunner(); runner != nil && queued.Created {
+			// it counts from now on, not from the runner's next look (Sidecar.EndingStopsMail)
+			runner.setSending(args.effectKey, true)
+		}
 		return queued, MailSendQueued, nil
 	case errors.Is(err, ErrMailSendUncertain), errors.Is(err, ErrMailSendCopyFailed):
 		return nil, "", err
@@ -292,6 +303,12 @@ func (self *MailClient) passOutcomes(run *mailComponentRun) {
 	}
 	if err := self.sweepSendCheckpoints(run.ctx, now); err != nil {
 		self.log.Warningf("[mail]expired send checkpoints were not all removed")
+	}
+	// a draft that answers an erased message goes, whether or not an app opens (mail_draft.go)
+	if drafts, err := self.Drafts(run.ctx); err != nil {
+		self.log.Warningf("[mail]the drafts were not looked through: %v", err)
+	} else if err := self.sweepDraftFiles(drafts); err != nil {
+		self.log.Warningf("[mail]files of drafts that are gone were not all removed: %v", err)
 	}
 	if _, err := self.RemoveExpiredOutcomes(run.ctx); err != nil {
 		self.log.Warningf("[mail]expired send outcomes were not all removed: %v", err)

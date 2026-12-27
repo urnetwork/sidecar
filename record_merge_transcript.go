@@ -170,8 +170,8 @@ func (self *recordMergeTranscript) read(offset int64) (mergeOrderRow, *recordMer
 }
 
 // Verify the captured entries in discovery order. The first sort consumes this entire pass before exposing rows.
-func (self *recordVaultMerge) checkDestination(ctx context.Context, destinationAuth RecordAuthView, emit mergeOrderVisit) error {
-	position := destinationAuth.Pin().GetVersion()
+func (self *recordVaultMerge) checkDestination(ctx context.Context, emit mergeOrderVisit) error {
+	position := self.destinationAuth.Pin().GetVersion()
 	offset := int64(0)
 	for range self.data.count {
 		if err := ctx.Err(); err != nil {
@@ -186,7 +186,7 @@ func (self *recordVaultMerge) checkDestination(ctx context.Context, destinationA
 		if err != nil {
 			return err
 		}
-		verified, _, err := verifyRecordMergedEntry(destinationAuth, self.args.DestinationLogId, signed, &self.args.SourceLogId, position)
+		verified, _, err := verifyRecordMergedEntry(self.destinationAuth, self.args.DestinationLogId, signed, &self.args.SourceLogId, position, self.vouched)
 		if err != nil {
 			return self.refuse("an entry of writer %s the destination's state does not verify: %v", row.Writer, err)
 		}

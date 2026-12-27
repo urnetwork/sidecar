@@ -1,0 +1,65 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: facts-4
+kind: facts
+date: 2026-12-23
+license: MPL-2.0
+json: answers.json
+
+We had an outage, and `incident.md` tells the story. Answer in `answers.json`:
+
+- `start`: when the first payment of a customer failed, as `HH:MM` in UTC
+- `end`: when the last payment failed, as `HH:MM` in UTC
+- `minutes`: the time between the two, as a number
+- `cause`: what caused it, one of `deploy`, `certificate`, `disk`, `traffic`
+- `orders_lost`: how many orders were lost for good, as a number
+-- before/incident.md --
+# Checkout outage, 17 November 2026
+
+*Times are as people wrote them down. The office is in Berlin, one hour ahead of UTC. The logs are in UTC.*
+
+## Summary
+
+Customers could not pay for a part of the afternoon. The first report put the start at 15:20, from the first ticket. See the timeline for the corrected times.
+
+## Timeline
+
+| Time | Source | What happened |
+|---|---|---|
+| 13:40 UTC | deploy log | Version 812 of the shop goes live |
+| 13:55 UTC | gateway log | First failed payment: "certificate has expired" |
+| 15:20 Berlin | support | First ticket from a customer |
+| 15:31 Berlin | chat | Lena suspects version 812 and rolls it back |
+| 14:33 UTC | deploy log | Version 811 is live again |
+| 14:41 UTC | gateway log | Payments still fail with the same message |
+| 15:58 Berlin | chat | Omar finds that the certificate for the payment provider ran out |
+| 15:06 UTC | gateway log | New certificate on the first of two gateways, half the payments work |
+| 15:12 UTC | gateway log | New certificate on the second gateway. Last failed payment at 15:12 |
+
+## What it cost
+
+412 payments failed, each for a different order. Most people tried again: 367 of these orders were paid later on the same day. Another 19 were paid after our mail on the 18th. The rest never came back.
+
+## Why
+
+The certificate ran out at 13:55 UTC. The reminder went to a mailbox that nobody reads since the move in summer. That version 812 went live a few minutes earlier was a coincidence, and rolling it back changed nothing.
+
+## What we change
+
+1. Certificates are renewed by a job, 30 days before they run out.
+2. The monitoring pays one cent every five minutes.
+-- after/answers.json --
+{
+  "start": "13:55",
+  "end": "15:12",
+  "minutes": 77,
+  "cause": "certificate",
+  "orders_lost": 26
+}
+-- wrong/answers.json --
+{
+  "start": "14:20",
+  "end": "15:12",
+  "minutes": 77,
+  "cause": "deploy",
+  "orders_lost": 45
+}

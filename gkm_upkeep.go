@@ -74,7 +74,14 @@ import (
 const (
 	gkmUpkeepReaderKeyPrefix   = "readerkey/"
 	gkmUpkeepKeyPackagesRecord = "keypackages"
+	// The KeyPackages at the hosted store while the store at home is still in use. No KeyPackage is ever at both.
+	gkmUpkeepHostedKeyPackagesRecord = "keypackages-hosted"
 )
+
+// An api whose network's repos are at two stores while its storage moves (GkmApi).
+type gkmUpkeepHosted interface {
+	hostedBeside() bool
+}
 
 // A ReaderKey record's format: version | signed_at_ms | not_after_ms | uploaded | seed | signed, integers big
 // endian, the signed bytes after their u32 length, which GkmSettings.ReaderKeySignedMaxByteCount bounds.
@@ -287,8 +294,10 @@ type GkmUpkeep struct {
 	// a refill asked for by key-packages-low
 	refillAsked bool
 	// when the self-check last read gkm's copy, and each group's last ack
-	selfCheckedAt  time.Time
-	groupIdAckedAt map[Id]time.Time
+	selfCheckedAt time.Time
+	// when the hosted store's copy of the ReaderKey was read, while it holds a part of the repos
+	hostedCheckedAt time.Time
+	groupIdAckedAt  map[Id]time.Time
 	// the api's storeMoves when the self-check last read gkm's copy, or when the upkeep began
 	checkedStoreMoves int
 	// whether the store the upkeep began at has said what it holds of this device, or took its key (readerKeyUnread)
@@ -668,8 +677,23 @@ func (self *GkmUpkeep) pass(ctx context.Context) {
 	}
 	self.noteReaderKeyUpload(ctx, err)
 	self.releaseAsks()
-	if err := self.keepKeyPackages(ctx, now); err != nil && self.log.V(1).Enabled() {
+	refill := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		asked := self.refillAsked
+		self.refillAsked = false
+		return asked
+	}()
+	if err := self.keepKeyPackages(ctx, now, gkmUpkeepKeyPackagesRecord, refill); err != nil && self.log.V(1).Enabled() {
 		self.log.Infof("[gkm] KeyPackage upkeep: %v", err)
+	}
+	if hosted, ok := self.args.Api.(gkmUpkeepHosted); ok && hosted.hostedBeside() {
+		hostedCtx := context.WithValue(ctx, gkmHostedKey{}, true)
+		err := errors.Join(self.keepHostedReaderKey(hostedCtx, now),
+			self.keepKeyPackages(hostedCtx, now, gkmUpkeepHostedKeyPackagesRecord, refill))
+		if err != nil && self.log.V(1).Enabled() {
+			self.log.Infof("[gkm] upkeep at the hosted store: %v", err)
+		}
 	}
 	self.ack(ctx, now)
 }
@@ -998,6 +1022,43 @@ func (self *GkmUpkeep) selfCheck(ctx context.Context, now time.Time) (uploadDue 
 	return self.markNotUploaded(current)
 }
 
+// Once a SelfCheckInterval: sends the current ReaderKey to the hosted store, where that has another or none.
+func (self *GkmUpkeep) keepHostedReaderKey(ctx context.Context, now time.Time) error {
+	due := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return gkmDueAgain(self.hostedCheckedAt, self.settings.ReaderKeySelfCheckInterval, now)
+	}()
+	if !due {
+		return nil
+	}
+	records, err := self.readerKeyRecords()
+	if err != nil {
+		return err
+	}
+	defer clearGkmReaderKeySeeds(records)
+	if len(records) == 0 || !records[len(records)-1].uploaded {
+		return nil
+	}
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(records[len(records)-1].signed, signed); err != nil {
+		return err
+	}
+	served, err := self.args.Api.ReaderKey(ctx, self.args.SidecarId)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(served.GetBody(), signed.GetBody()) {
+		if err := self.args.Api.UploadReaderKey(ctx, signed); err != nil {
+			return err
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.hostedCheckedAt = now
+	return nil
+}
+
 // Has keepReaderKey upload a record again, at once where due says so and with the next pass wherever it fails. A record
 // that never went up has its own retry (noteReaderKeyUpload).
 func (self *GkmUpkeep) markNotUploaded(record *gkmReaderKeyRecord) (due bool, returnErr error) {
@@ -1013,15 +1074,9 @@ func (self *GkmUpkeep) markNotUploaded(record *gkmReaderKeyRecord) (due bool, re
 // key-packages-low hints come only with claims; at a hint's ask, what brings gkm back to the full count. A new
 // last-resort goes up KeyPackageLastResortRenewAge after the last, well inside its 90 days, so one is always valid.
 // gkm refuses one-time KeyPackages past its count with 429: a hint's refill then waits for the next hint, a
-// renewal is tried again KeyPackageRetryInterval later, and a last-resort due with it goes up alone.
-func (self *GkmUpkeep) keepKeyPackages(ctx context.Context, now time.Time) error {
-	refill := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		asked := self.refillAsked
-		self.refillAsked = false
-		return asked
-	}()
+// renewal is tried again KeyPackageRetryInterval later, and a last-resort due with it goes up alone. recordName is
+// where the times of ctx's store are kept.
+func (self *GkmUpkeep) keepKeyPackages(ctx context.Context, now time.Time, recordName string, refill bool) error {
 	if self.args.CreateKeyPackage == nil || self.args.Role == nil {
 		return nil
 	}
@@ -1030,7 +1085,7 @@ func (self *GkmUpkeep) keepKeyPackages(ctx context.Context, now time.Time) error
 		return nil
 	}
 	times := &gkmKeyPackageTimes{}
-	encoded, err := self.args.Secrets.Get(gkmUpkeepKeyPackagesRecord)
+	encoded, err := self.args.Secrets.Get(recordName)
 	switch {
 	case errors.Is(err, ErrSidecarStoreAbsent):
 	case err != nil:
@@ -1096,7 +1151,7 @@ func (self *GkmUpkeep) keepKeyPackages(ctx context.Context, now time.Time) error
 	if lastResort {
 		times.lastResortAt = now
 	}
-	return self.args.Secrets.Put(gkmUpkeepKeyPackagesRecord, times.encode())
+	return self.args.Secrets.Put(recordName, times.encode())
 }
 
 // Acks each group at most once an AckInterval with its newest applied epoch (§10.6's ack row). A failed ack is

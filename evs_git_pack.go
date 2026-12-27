@@ -66,6 +66,9 @@ type EvsGitPackWriter struct {
 	spool     EvsGitPackSpool
 	count     uint32
 	byteCount int64
+	// The last entry's compressor, some 1 MB, which the next entry uses again; nil before a pack's first entry and
+	// after one that failed.
+	compressor *zlib.Writer
 }
 
 // An empty pack over spool, which it writes from offset 0.
@@ -123,11 +126,12 @@ func (self *evsGitCompressorPool) writer(out io.Writer) (compressor *zlib.Writer
 	return compressor, func() { self.pool.Put(compressor) }
 }
 
-// The compressors of a pack's entries and of an export's loose objects.
+// The compressors of an export's loose objects. A pack's writer keeps one of its own.
 var evsGitCompressors = newEvsGitCompressorPool(zlib.DefaultCompression)
 
 // Adds an object of kind and size from content, compressed into the spool, and answers its oid, hashed as it is read.
-// An entry that fails part way is cut from the spool, so the pack holds only whole entries.
+// An entry that fails part way is cut from the spool, so the pack holds only whole entries, and its compressor is not
+// used again.
 func (self *EvsGitPackWriter) Add(kind string, content io.Reader, size int64) (EvsGitOid, error) {
 	packType, err := evsGitPackType(kind)
 	if err != nil {
@@ -137,6 +141,9 @@ func (self *EvsGitPackWriter) Add(kind string, content io.Reader, size int64) (E
 		return EvsGitOid{}, fmt.Errorf("%w: an object of %d bytes", ErrEvsGitObjectInvalid, size)
 	}
 	start := self.byteCount
+	// given back once the entry is whole
+	compressor := self.compressor
+	self.compressor = nil
 	oid, entryByteCount, err := func() (EvsGitOid, int64, error) {
 		entry := &evsOffsetWriter{spool: self.spool, offset: start}
 		if _, err := entry.Write(evsGitPackEntryHeader(packType, size)); err != nil {
@@ -144,8 +151,11 @@ func (self *EvsGitPackWriter) Add(kind string, content io.Reader, size int64) (E
 		}
 		digest := sha1.New()
 		digest.Write(fmt.Appendf(nil, "%s %d\x00", kind, size))
-		compressor, release := evsGitCompressors.writer(entry)
-		defer release()
+		if compressor == nil {
+			compressor = zlib.NewWriter(entry)
+		} else {
+			compressor.Reset(entry)
+		}
 		copied, err := io.Copy(io.MultiWriter(compressor, digest), content)
 		if err != nil {
 			return EvsGitOid{}, 0, err
@@ -161,6 +171,7 @@ func (self *EvsGitPackWriter) Add(kind string, content io.Reader, size int64) (E
 	if err != nil {
 		return EvsGitOid{}, errors.Join(err, self.spool.Truncate(start))
 	}
+	self.compressor = compressor
 	self.count += 1
 	self.byteCount += entryByteCount
 	return oid, nil
@@ -191,8 +202,9 @@ func (self *EvsGitPackWriter) WriteTo(out io.Writer) (int64, error) {
 	return written.count + sha1.Size, nil
 }
 
-// Starts the pack again, empty.
+// Starts the pack again, empty, and lets its compressor go.
 func (self *EvsGitPackWriter) Reset() error {
+	self.compressor = nil
 	self.count = 0
 	self.byteCount = 0
 	return self.spool.Truncate(0)

@@ -1,5 +1,5 @@
 // The local fixture has a sealed review identity, no real host or side effect.
-package main
+package cli
 
 import (
 	"context"

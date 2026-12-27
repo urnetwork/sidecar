@@ -10,7 +10,7 @@
 // harness may run on among them, as they do for ur update with no daemon answering (cmd_update_caller.go). Anything else
 // that cannot be read refuses, the closed reading.
 
-package main
+package cli
 
 import (
 	"context"

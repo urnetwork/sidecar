@@ -19,8 +19,8 @@
 //     change item 53): both stay in the feedback system, read by URnetwork's team, and nothing here asks for either.
 //
 // The tools are listed in §16.5's table and registered only while the release's support switch is on
-// (SupportSettings.ServiceEnabled): until G-SUP-service passes, no session lists them (§28.21), and mcpCatalogUnbuilt
-// names them. Errors name a refusal's code, never a message's text.
+// (SupportSettings.ServiceEnabled), and mcpCatalogUnbuilt names them (§28.21). Without the signed list's support line
+// support_send answers no_host. Errors name a refusal's code, never a message's text.
 
 package mcp
 

@@ -20,7 +20,7 @@
 // Every wait is on a monitor, a channel or a follow the test asks for, bounded by a real-time guard only a broken
 // wiring reaches.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -134,17 +134,21 @@ func newTestUrGit(t *testing.T, ctx context.Context) *testUrGit {
 	return self
 }
 
-// A control daemon in the reserved directory hosting running under the label, serving git's modes as ur daemon does.
-func (self *testUrGit) daemon(networkId sidecar.Id, running *sidecar.Sidecar) {
+// A control daemon in the reserved directory hosting running under the label, serving git's modes as ur daemon does, and
+// more's methods.
+func (self *testUrGit) daemon(networkId sidecar.Id, running *sidecar.Sidecar, more ...func(target urDaemonTarget) []*sidecar.DaemonMethod) {
 	self.t.Helper()
 	daemon, err := sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
 		Instance:       "test",
 		StateDirectory: self.directory,
 		SocketPath:     filepath.Join(self.directory, "s"),
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
+		Ingest:         sidecartest.IngestFrom(os.Getpid()),
 		Version:        sidecar.Version,
 		Labels:         &testUrGitLabels{networkId: networkId},
 		LabelRoot:      "sidecartest.example",
+		// evs.mount.add opens git's http listener, which may take no port past this computer
+		Listen: []string{"127.0.0.1"},
 	})
 	if err != nil {
 		self.t.Fatal(err)
@@ -157,6 +161,17 @@ func (self *testUrGit) daemon(networkId sidecar.Id, running *sidecar.Sidecar) {
 	}
 	if err := daemon.RegisterMode(sidecar.DaemonModeGitHook, urDaemonGitHookMode(daemon)); err != nil {
 		self.t.Fatal(err)
+	}
+	// whom a clone commits as
+	target := &urDaemonNetwork{daemon: daemon}
+	methods := urJjMethods(target)
+	for _, further := range more {
+		methods = append(methods, further(target)...)
+	}
+	for _, method := range methods {
+		if err := daemon.RegisterMethod(method); err != nil {
+			self.t.Fatal(err)
+		}
 	}
 	done := make(chan struct{})
 	go func() {
@@ -174,7 +189,8 @@ func (self *testUrGit) run(dir string, args ...string) (string, bool) {
 	self.t.Helper()
 	command := exec.CommandContext(self.ctx, "git", args...)
 	command.Dir = dir
-	command.Env = append(os.Environ(), self.environment...)
+	// a person's own git, whoever started the tests
+	command.Env = append(sidecar.EnvironmentWithoutAgentMarks(os.Environ()), self.environment...)
 	output, err := command.CombinedOutput()
 	return string(output), err == nil
 }
@@ -207,6 +223,7 @@ func TestDaemonServesAGitSessionOverEvs(t *testing.T) {
 	if err := engines.Sync(world.ctx, networkId); err != nil {
 		t.Fatal(err)
 	}
+	awaitTestUrOwnVault(t, world.ctx, world.net, engines, running)
 	gkm, err := urDaemonGkmClient(running)
 	if err != nil {
 		t.Fatal(err)
@@ -463,6 +480,7 @@ func TestDaemonRecoveryRotationSurvivesRestart(t *testing.T) {
 		return client
 	}
 	client := follow(running)
+	awaitTestUrOwnVault(t, ctx, net, engines, running)
 	rotate := func() *sidecar.RecoveryRotation {
 		t.Helper()
 		rotation, err := running.RotateRecovery(ctx, false, sidecar.SidecarActConfirmed, nil)
@@ -491,14 +509,22 @@ func TestDaemonRecoveryRotationSurvivesRestart(t *testing.T) {
 	client = follow(running)
 	clients := testUrClientsOf(running)
 	wraps, err := clients.api.RecoveryWraps(ctx, memberId, false)
-	if err != nil || len(wraps.GetWraps()) != 1 {
-		t.Fatalf("replacement wraps after restart: %v", err)
-	}
-	wrap := wraps.GetWraps()[0]
-	if !bytes.Equal(wrap.GetBindingPrefix(), replacement.KeySha256[:8]) {
-		t.Fatal("the surviving wrap names the retired code")
+	if err != nil || len(wraps.GetWraps()) != 2 {
+		t.Fatalf("replacement wraps of the config and of the owner's vault after restart: %v, %v", wraps.GetWraps(), err)
 	}
 	groupId := result.DraftedKey.GroupId()
+	var wrap *protocol.GkmRecoveryWrap
+	for _, standing := range wraps.GetWraps() {
+		if !bytes.Equal(standing.GetBindingPrefix(), replacement.KeySha256[:8]) {
+			t.Fatal("a surviving wrap names the retired code")
+		}
+		if bytes.Equal(standing.GetGroupId(), groupId.Bytes()) {
+			wrap = standing
+		}
+	}
+	if wrap == nil {
+		t.Fatal("the config's group has no wrap for the replacement")
+	}
 	page, err := clients.api.Generations(ctx, result.ConfigRepoId, groupId, wrap.GetGeneration()-1)
 	if err != nil || len(page.GetGenerations()) != 1 {
 		t.Fatalf("the winning generation: %v", err)
@@ -816,6 +842,60 @@ func TestDaemonsFirstNetworkRetriesUnderItsDraft(t *testing.T) {
 	if err != nil || key.GroupId() != cut.DraftedKey.GroupId() || !bytes.Equal(statement.Push.GetGenerationCommitment(), cut.DraftedKey.Commitment()) ||
 		!bytes.Equal(key.Commitment(), cut.DraftedKey.Commitment()) {
 		t.Fatalf("generation 1 after the retry: %v", err)
+	}
+}
+
+// A publisher after whose base the device is held up: its next step comes half an hour later.
+type testUrHeldUpPublisher struct {
+	sidecar.ConfigBasePublisher
+	clock *sidecartest.FakeClock
+}
+
+func (self *testUrHeldUpPublisher) PublishConfigBase(ctx context.Context, base *sidecar.ConfigBasePublish) (*bridge.AuthPin, error) {
+	pin, err := self.ConfigBasePublisher.PublishConfigBase(ctx, base)
+	self.clock.Advance(30 * time.Minute)
+	return pin, err
+}
+
+// A first device held up between its base 1 and its first head finishes: evs takes the head that the log's first entry
+// names though it was signed long ago, since the device can sign no other in its place.
+func TestDaemonsFirstNetworkFinishesAfterAHoldUp(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
+	defer cancel()
+	net := sidecartest.NewNet(ctx, nil)
+	t.Cleanup(net.Close)
+	engines := enginenet.NewEngines(t, net, nil)
+	instance, err := net.StartInstance("daemon", &sidecartest.TestInstanceArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(instance.Close)
+	networkId := sidecar.NewId()
+	running, err := instance.AddSidecarIn(networkId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gkm, err := urDaemonGkmClient(running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := engines.Bootstrap(ctx, &enginenet.BootstrapArgs{
+		Sidecar: running, Gkm: gkm, OwnerMemberId: sidecar.NewId(),
+		Publisher: &testUrHeldUpPublisher{ConfigBasePublisher: &sidecartest.FakeApiConfigPublisher{Api: engines.Api(), NetworkId: networkId}, clock: net.Clock()},
+	}, nil)
+	if err != nil {
+		t.Fatalf("a set-up held up after its base: %v", err)
+	}
+	statement, err := sidecar.ParseEvsStatement(result.Bootstrap.Push.SignedPush)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held := net.Clock().Now().Sub(time.UnixMilli(statement.Push.GetTimeMs())); held < 30*time.Minute {
+		t.Fatalf("the head went out after %s", held)
+	}
+	heads, err := engines.RefHeads(ctx, result.ConfigRepoId)
+	if err != nil || len(heads) != 1 || heads[0].GetVersion() != 1 || !bytes.Equal(heads[0].GetChain(), result.Chain[:]) {
+		t.Fatalf("the config repo's heads: %v %v", heads, err)
 	}
 }
 

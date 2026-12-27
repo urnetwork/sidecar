@@ -109,6 +109,8 @@ type ProgramItemsArgs struct {
 	Search string
 	// The previous page's cursor, "" for the first page.
 	Cursor string
+	// The most cells the page may show the whole list as, 0 for none.
+	Cells int
 }
 
 // One page of a step's items, with the run they are of.
@@ -503,7 +505,7 @@ func (self *ProgramList) Items(ctx context.Context, id Id, args *ProgramItemsArg
 	if run.entry == nil || run.entry.local == nil || run.entry.local.Items == nil {
 		return nil, ErrProgramItemsElsewhere
 	}
-	page, err := run.entry.local.Items(HarnessWorkItemQuery{Step: args.Step, State: args.State, Search: args.Search, Cursor: args.Cursor})
+	page, err := run.entry.local.Items(HarnessWorkItemQuery{Step: args.Step, State: args.State, Search: args.Search, Cursor: args.Cursor, Cells: args.Cells})
 	if err != nil {
 		return nil, err
 	}
@@ -522,7 +524,7 @@ func programLocalAgentsOf(harness *Harness, sidecarId Id) []*ProgramLocalAgent {
 		program, _ := harnessAgentProgramOf(agent)
 		local := &ProgramLocalAgent{
 			AgentId: agent.Id(), Name: agent.Name(), Program: program, Model: HarnessAgentModel(agent),
-			Running: agent.Running(), Abort: agent.Abort,
+			Running: agent.Running(), Abort: func() { agent.AbortAs(HarnessPersonOrigin()) },
 		}
 		if inner, ok := agent.(*harnessAgent); ok && !inner.isClosed() {
 			agentId, runId := inner.id, inner.run.Id()

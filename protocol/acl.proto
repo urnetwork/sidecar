@@ -7,7 +7,7 @@
 // statement's StatementHeader being field 1, and are open to review until these formats freeze at M2.
 //
 // DESIGN-COMPUTE.md's additions, this file's one change for them (CACL-M11-05; CONTRACTS C-27), each number appended
-// after the existing ones: §16.2's actions infer, create, buy, query and ssh; AclTarget's model_glob, compute_resource
+// after the existing ones: §16.2's actions infer, create, buy, query, ssh and attach; AclTarget's model_glob, compute_resource
 // and listener; AclRows' compute_rows, §16.4's compute block as the broker enforces it (compute-6, and api-7's compute
 // words); and the repo kinds agents and agent (§20.4) and listeners (§26.6) and the inbox marker team (§20.4). Each is
 // declared alone here: their parse, compile and readers are their areas' (CACL-M12-03, CACL-M12-04, SKILL, LSTN), and
@@ -83,6 +83,9 @@ message AclComputeRows {
   // The block's harness.own_devices written as false (DESIGN-COMPUTE §7.10, QD-2006): a member's own devices open no
   // agents on one another by default. Absent leaves the default on, with a document or without
   bool own_device_attach_off = 11;
+  // The privacy tiers the network's members may use (DESIGN-COMPUTE §59.5): enterprise, light, not_private, in this
+  // order; absent for all three. A value a reader doesn't name allows nothing
+  repeated string tiers = 12;
 }
 
 // One subject's budget: per 1 subject, 2 agent, 3 member, 4 network; each amount a cap on what its subjects are
@@ -175,6 +178,7 @@ enum AclAction {
   ACL_ACTION_BUY = 12;                    // on compute:buy, which §16.2 names no word for
   ACL_ACTION_QUERY = 13;                  // on compute:search
   ACL_ACTION_SSH = 14;                    // on a subject, an enclave
+  ACL_ACTION_ATTACH = 15;                 // on autogroup:self: a person's own Harness (owner decision 1144)
 }
 
 enum AclAudience {
@@ -237,6 +241,19 @@ message AclRule {
   AclVisitorPays visitor_pays = 14;       // a publish's (§13.7)
   repeated string enclave_shapes = 15;    // a compute:enclave rule's shapes, sorted, which its create reaches alone;
                                           // none for every shape (DESIGN-COMPUTE.md §16.2, §16.6)
+  // An activated version-10 access_request's, and no other rule's: the action's fields 126 to 128, for the device that
+  // holds the agent to enforce once the statement is compacted. Only under the agent_requests feature
+  bytes agent_id = 16;                    // the one agent, 16 B
+  AclAgentLevel agent_level = 17;
+  uint64 spend_limit_nano_usd = 18;
+  bytes maker_sidecar_id = 19;            // a share grant's (§8.11): the sidecar that asked for it. Its member's
+                                          // leaving ends the grant, which waits while that member is no admin
+}
+
+enum AclAgentLevel {
+  ACL_AGENT_LEVEL_UNSPECIFIED = 0;
+  ACL_AGENT_LEVEL_LOOK = 1;               // its id and whether it works
+  ACL_AGENT_LEVEL_PROMPT = 2;             // also prompt, steer and stop it
 }
 
 message AclRequestRule {

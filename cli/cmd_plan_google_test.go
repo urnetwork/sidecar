@@ -1,6 +1,6 @@
 // The terminal sends only a confirmed machine selection. A Google plan
 // cannot be turned into another program's gateway.
-package main
+package cli
 
 import (
 	"encoding/json"

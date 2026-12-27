@@ -4,7 +4,7 @@
 // joined another network is browsed anew with nothing kept of the old one, and one whose socket failed is opened again;
 // and an answer that came over another interface, ur tun's among them, or from off the link is no device of this LAN.
 
-package main
+package cli
 
 import (
 	"context"

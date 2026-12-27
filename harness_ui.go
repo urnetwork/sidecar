@@ -64,6 +64,10 @@ type HarnessUiRequest struct {
 	waitHolds    HarnessWaitHolds
 	waitCall     string
 	waitDeadline time.Time
+	// The question waits for a person to open the run where nobody watches it, until waitDeadline (Pending has it).
+	unwatched bool
+	// The run's time limit stands still while the question does (HarnessWait.pausesRun).
+	pausesRun bool
 	// A continuation can only be confirmed by this device's native view.
 	// The digest is local. It is never serialized or supplied by a model.
 	continuationReview string
@@ -78,14 +82,23 @@ type HarnessUiRequest struct {
 	Placeholder string
 	// A dialog's timeout in milliseconds, past which it reads cancelled, as Pi's auto-resolve; 0 for none.
 	TimeoutMs int64
+	// What a question of the Harness's own is about, and its facts (harness_ui_purpose.go); none for a tool's.
+	Purpose HarnessUiPurpose
+	Facts   *HarnessUiFacts
 	// A disclosure's id and version, the only text its request carries.
 	DisclosureId      string
 	DisclosureVersion uint32
 	// A connect's request body, CONN's (§25.7).
 	Connect json.RawMessage
+	// What a delivery review's question asks about, as fields (T70). Nil for any other request, and where the title
+	// alone holds it whole.
+	Review *DeliveryReviewCard
+	// Nobody watches the run, and the question waits for whoever opens it. The broker alone says so.
+	Unattended bool
 }
 
-// The request in Pi's member order. A disclosure's carries its id, method, disclosure id and version alone.
+// The request in Pi's member order. A disclosure's carries its id, method, disclosure id and version, and that nobody
+// watches the run, alone.
 func (self *HarnessUiRequest) object() harnessPiObject {
 	object := harnessPiObject{}
 	object.set("id", self.Id)
@@ -93,6 +106,9 @@ func (self *HarnessUiRequest) object() harnessPiObject {
 	if self.Method == HarnessUiDisclosure {
 		object.set("disclosureId", self.DisclosureId)
 		object.set("disclosureVersion", self.DisclosureVersion)
+		if self.Unattended {
+			object.set("unattended", true)
+		}
 		return object
 	}
 	if self.Title != "" {
@@ -110,10 +126,22 @@ func (self *HarnessUiRequest) object() harnessPiObject {
 	if 0 < self.TimeoutMs {
 		object.set("timeout", self.TimeoutMs)
 	}
+	if self.Purpose != "" {
+		object.set("purpose", self.Purpose)
+	}
+	if self.Facts != nil {
+		object.set("facts", self.Facts)
+	}
 	if self.Connect != nil {
 		if compacted, err := harnessPiCompact(self.Connect); err == nil {
 			object.setRaw("connect", compacted)
 		}
+	}
+	if self.Review != nil {
+		object.set("review", self.Review)
+	}
+	if self.Unattended {
+		object.set("unattended", true)
 	}
 	return object
 }
@@ -135,12 +163,22 @@ func (self *HarnessUiRequest) UnmarshalJSON(data []byte) error {
 		Title:        object.str("title"),
 		Message:      object.str("message"),
 		Placeholder:  object.str("placeholder"),
+		Purpose:      HarnessUiPurpose(object.str("purpose")),
 		DisclosureId: object.str("disclosureId"),
 		Connect:      object.get("connect"),
 	}
 	object.decode("options", &request.Options)
 	object.decode("timeout", &request.TimeoutMs)
+	if !object.decode("facts", &request.Facts) {
+		// none, or not of a kind this build reads: the title and the message have the words
+		request.Facts = nil
+	}
 	object.decode("disclosureVersion", &request.DisclosureVersion)
+	object.decode("unattended", &request.Unattended)
+	if !object.decode("review", &request.Review) {
+		// none, or not one this build reads: the title has the words
+		request.Review = nil
+	}
 	*self = request
 	return nil
 }
@@ -150,11 +188,13 @@ func (self *HarnessUiRequest) UnmarshalJSON(data []byte) error {
 type HarnessUiResponse struct {
 	// Set only by the native broker on the approved pending request.
 	continuationReview string
-	Id                 string
-	Value              *string
-	Confirmed          *bool
-	Cancelled          bool
-	Acknowledged       bool
+	// Set only for an answer that the person gave at this computer (person_start.go).
+	started      bool
+	Id           string
+	Value        *string
+	Confirmed    *bool
+	Cancelled    bool
+	Acknowledged bool
 }
 
 // The answer in Pi's member order.
@@ -386,7 +426,12 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 	if asked.Id == "" {
 		asked.Id = NewId().String()
 	}
-	if !self.Attached(runId) {
+	if asked.Method == HarnessUiDisclosure && asked.DisclosureId == ComputeDisclosureIdModelTiers && !self.Attached(runId) {
+		// the one permission for every model off this device: the run waits for it, and the person gives it anywhere
+		asked.unwatched = true
+	}
+	asked.Unattended = asked.unwatched
+	if !asked.unwatched && !self.Attached(runId) {
 		if asked.Method == HarnessUiDisclosure {
 			return nil, harnessDisclosureRequired(&asked, InferDisclosureReasonUnacknowledged,
 				"no person is attached to the run to acknowledge the disclosure")
@@ -448,9 +493,13 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 	} else if 0 < asked.TimeoutMs {
 		wait.Deadline = self.clock.Now().Add(time.Duration(asked.TimeoutMs) * time.Millisecond)
 	}
+	if asked.unwatched {
+		wait.Deadline = request.waitDeadline
+	}
 	if request.waitRow != "" {
 		wait.Row = request.waitRow
 	}
+	wait.pausesRun = request.pausesRun
 	if request.waitHolds != "" {
 		wait.Holds = request.waitHolds
 	}
@@ -535,12 +584,15 @@ func (self *HarnessUiBroker) Respond(response *HarnessUiResponse) error {
 	return self.respond("", response, Id{})
 }
 
-// An exact native choice also records the confirmed origin for a continuation.
-func (self *HarnessUiBroker) RespondConfirmed(agent Id, response *HarnessUiResponse, origin SidecarActOrigin) error {
-	if origin != SidecarActConfirmed || agent == (Id{}) {
+// An exact native choice also records the confirmed origin for a continuation, and by ctx's mark whether the person starts
+// what it leads to: a higher spending limit.
+func (self *HarnessUiBroker) RespondConfirmed(ctx context.Context, agent Id, response *HarnessUiResponse, origin SidecarActOrigin) error {
+	if origin != SidecarActConfirmed || agent == (Id{}) || response == nil {
 		return ErrHarnessUiAnswerRefused
 	}
-	return self.respond(agent.String(), response, agent)
+	marked := *response
+	marked.started = personStartsKind(ctx, SidecarActionComputeBudgetRaise)
+	return self.respond(agent.String(), &marked, agent)
 }
 
 // The device can answer a stop for its selected agent. A continuation
@@ -578,7 +630,7 @@ func (self *HarnessUiBroker) respond(agent string, response *HarnessUiResponse, 
 	if response.Acknowledged {
 		return fmt.Errorf("%w: only the person's acknowledgment answers a disclosure", ErrHarnessUiAnswerRefused)
 	}
-	answer := &HarnessUiResponse{Id: response.Id}
+	answer := &HarnessUiResponse{Id: response.Id, started: response.started && local != (Id{})}
 	if pending.request.continuationReview != "" {
 		if local == (Id{}) || local != pending.agentId || pending.request.Method != HarnessUiConfirm {
 			return ErrHarnessUiAnswerRefused

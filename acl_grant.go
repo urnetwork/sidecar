@@ -85,6 +85,7 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -105,7 +106,7 @@ const aclDecisionSkewMs = int64(60 * 1000)
 const aclGrantIdDomain = "urnetwork-sidecar-v1/grant"
 
 // The spend check is not installed, so no decision spends (MCP-M3-03).
-var ErrAclSpendCheckUnbuilt = fmt.Errorf("%w: §16.6's spend check is not installed", ErrConfigRuleMissing)
+var ErrAclSpendCheckUnbuilt = fmt.Errorf("%w: the check of a spent approval is not installed", ErrConfigRuleMissing)
 
 // grant_id = SHA-256("urnetwork-sidecar-v1/grant" || approval_id || payload_sha256), which an approval fixes, so one
 // approval activates at most one grant (§8.8, D-MCP-12's AD2).
@@ -136,6 +137,24 @@ type AclSpendCheckUnbuilt struct{}
 // ErrAclSpendCheckUnbuilt.
 func (self AclSpendCheckUnbuilt) Spendable(state *AclState, decision *StoredApprovalDecision, action *StoredCanonicalAction, spender Id, pin *bridge.AuthPin, now time.Time) error {
 	return ErrAclSpendCheckUnbuilt
+}
+
+// A check asked by a reader that may have none. An unbuilt check's decisions count as spent here, so that whatever else
+// refuses the statement still refuses it, and unbuilt is its answer once nothing did: only then does what the approval
+// came to rest on the next base (ConfigLog.applyEntry).
+type aclSpendAsk struct {
+	check   AclSpendCheck
+	unbuilt error
+}
+
+// Asks the wrapped check, and lets an unbuilt check through while keeping its error for the caller to read.
+func (self *aclSpendAsk) Spendable(state *AclState, decision *StoredApprovalDecision, action *StoredCanonicalAction, spender Id, pin *bridge.AuthPin, now time.Time) error {
+	err := self.check.Spendable(state, decision, action, spender, pin, now)
+	if errors.Is(err, ErrAclSpendCheckUnbuilt) {
+		self.unbuilt = err
+		return nil
+	}
+	return err
 }
 
 // What a GrantActivate folds to.
@@ -233,7 +252,8 @@ func (self *AclState) CheckGrantActivate(statement *AclStatement, spendCheck Acl
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrConfigAuthority, err)
 	}
-	if err := self.grantQuorum(statement, match.Rule, body.ask, body.action, body.decisions, spendCheck); err != nil {
+	spends := &aclSpendAsk{check: spendCheck}
+	if err := self.grantQuorum(statement, match.Rule, body.ask, body.action, body.decisions, spends); err != nil {
 		return nil, err
 	}
 
@@ -248,6 +268,9 @@ func (self *AclState) CheckGrantActivate(statement *AclStatement, spendCheck Acl
 	}
 	if !aclRowsTakeAtom(self.rows, fold.atom) {
 		return nil, fmt.Errorf("%w: the rows hold %d atoms already", ErrConfigRule, aclRowsMaxAtomCount)
+	}
+	if spends.unbuilt != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConfigAuthority, spends.unbuilt)
 	}
 	return &AclStatementVerdict{Signer: signer.id, grant: fold}, nil
 }
@@ -289,6 +312,8 @@ func aclGrantFoldOf(body *aclGrantBody, endMs int64) (*aclGrantFold, error) {
 	// the rule's src: the subject, or for a share's inbound half the other network (QD-820)
 	atomId := AclDerivedAtom(AclDerivedAtomSidecar, ask.Subject.Bytes())
 	atom := &protocol.AclAtom{Atom: atomId.Bytes(), SidecarIds: [][]byte{ask.Subject.Bytes()}}
+	// an inbound half's asker, who answers for the other network's way in while the grant stands (judgeShareMakers)
+	var maker []byte
 	if ask.share() {
 		outbound, err := ask.shareHalf()
 		if err != nil {
@@ -297,6 +322,7 @@ func aclGrantFoldOf(body *aclGrantBody, endMs int64) (*aclGrantFold, error) {
 		if !outbound {
 			atomId = AclDerivedAtom(AclDerivedAtomNetwork, ask.ShareNetworkId.Bytes())
 			atom = &protocol.AclAtom{Atom: atomId.Bytes(), NetworkIds: [][]byte{ask.ShareNetworkId.Bytes()}}
+			maker = ask.Subject.Bytes()
 		}
 	}
 	fold := &aclGrantFold{
@@ -308,7 +334,8 @@ func aclGrantFoldOf(body *aclGrantBody, endMs int64) (*aclGrantFold, error) {
 			PortsLimited: 0 < len(ask.Ports) || 0 < len(action.Action.GetSealedDetail()),
 			Expires:      endMs,
 			// the requests rule the action names, the only one MatchAclRequest asks
-			SourceRuleId: bytes.Clone(ask.RuleId),
+			SourceRuleId:   bytes.Clone(ask.RuleId),
+			MakerSidecarId: maker,
 		},
 		atom:          atom,
 		retainUntilMs: aclGrantRetainUntilMs(body.decisions),
@@ -332,6 +359,11 @@ func aclGrantFoldOf(body *aclGrantBody, endMs int64) (*aclGrantFold, error) {
 		// a version-6 publish's sign-in fields (owner decisions 811, 812), unset reading as false and off as before
 		fold.rule.OpenRoutes = action.Action.GetOpenRoutes()
 		fold.rule.VisitorPays = protocol.AclVisitorPays(action.Action.GetVisitorPays())
+	}
+	if ask.agent != nil {
+		// without these the rule would be version 8's, for every agent there
+		fold.rule.AgentId, fold.rule.AgentLevel = ask.agent.agentId.Bytes(), ask.agent.level
+		fold.rule.SpendLimitNanoUsd = ask.agent.spendLimitNanoUsd
 	}
 	fold.retire = aclGrantRetireOf(body)
 	return fold, nil
@@ -468,7 +500,7 @@ func (self *AclState) grantTouches(ask *AclGrantAsk, action *protocol.CanonicalA
 			socket := aclSocketTarget{tokenPaths: target.GetSocketTokens()}
 			for i := range self.sidecars {
 				listener := &self.sidecars[i]
-				if listener.hardDeny(nowMs) == 0 && self.sidecarListensOnTarget(listener, &socket, nowMs) {
+				if self.logDeny(listener, nowMs) == 0 && self.sidecarListensOnTarget(listener, &socket, nowMs) {
 					touch(listener)
 				}
 			}
@@ -488,11 +520,13 @@ func (self *AclState) grantQuorum(statement *AclStatement, rule *protocol.AclReq
 	approvers := self.grantApprovers(rule, ask, now)
 	owner := self.harnessRequestOwner(rule, ask, now)
 	required := max(1, int(rule.GetApprovers()))
-	evidence := rule.GetEvidence()
-	if len(evidence) == 0 {
-		// the format's default, all three channels (§8.8's AclRequestRule)
-		evidence = []uint32{uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE), uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE),
-			uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS)}
+	evidence := spendRowsEvidence(rule.GetEvidence())
+	takes := func(channel protocol.ApprovalChannel) bool {
+		if channel == ApprovalChannelUnlock {
+			// one computer's word stands alone, as spendUnlockAlone has it
+			return required == 1 && len(decisions) == 1 && approvalUnlockListed(evidence)
+		}
+		return slices.Contains(evidence, channel)
 	}
 	adminOnly, touchedMemberIds := self.grantTouches(ask, action.Action, statement.TimeMs)
 	adminNeeded := adminOnly || 0 < len(touchedMemberIds)
@@ -505,7 +539,7 @@ func (self *AclState) grantQuorum(statement *AclStatement, rule *protocol.AclReq
 	for _, decision := range decisions {
 		body := decision.Decision
 		memberId := Id(body.GetApproverMemberId())
-		if !slices.Contains(evidence, body.GetChannel()) || body.GetNotAfterMillis()+aclDecisionSkewMs < statement.TimeMs ||
+		if !takes(protocol.ApprovalChannel(body.GetChannel())) || body.GetNotAfterMillis()+aclDecisionSkewMs < statement.TimeMs ||
 			slices.Contains(taken, memberId) {
 			continue
 		}

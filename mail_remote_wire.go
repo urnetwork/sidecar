@@ -5,7 +5,8 @@
 // call's JSON, at most MailRemoteSettings.RequestMaxByteCount.
 //
 //	reply   200: a u32be length, the reply's JSON of that many bytes, at most ReplyJsonMaxByteCount, then the body
-//	        to the stream's end, at most ReplyBodyMaxByteCount: a read's message text, empty for every other call.
+//	        to the stream's end, at most ReplyBodyMaxByteCount: a read's message text, read_sent's message and
+//	        read_sent_picture's copy, empty for every other call.
 //	        The body streams on the wire: the paired device reads it into its cache's file or the result's text,
 //	        never more than the bound. The receiver writes it from the text its own read parsed, which that read
 //	        holds whole within MailSettings.ReadMaxByteCount; writing it from the message's blob through the Blobs
@@ -30,6 +31,7 @@
 // the message as it leaves, which the paired desktop proves itself, filing each outcome by file_outcomes and each DSN
 // by file_dsn (paired_proves). A record crosses as MailOutcomeRecord's proto bytes, so each domain's recipient progress
 // crosses with it. check_send and send_result are the receiver's CheckSend and SendResult, their answers as JSON.
+// taken_back asks of a send's draft whether the person took that very mail back (mail_send_taken_back.go).
 
 package sidecar
 
@@ -67,6 +69,12 @@ const (
 	mailRemoteCodeAbsent = "absent"
 	// The message is past what a read holds.
 	mailRemoteCodeTooLarge = "too_large"
+	// The receiver does not show that picture of a message (ErrMailSentPicture).
+	mailRemoteCodePicture = "picture"
+	// The receiver loads no pictures from the web (ErrMailSentPicturesOff).
+	mailRemoteCodeNoPictures = "no_pictures"
+	// The receiver has no search engine
+	mailRemoteCodeNoSearch = "no_search"
 	// A send names a recipient outside the network, and neither the receiver nor the paired device proves.
 	mailRemoteCodeInternetSend = "internet_send"
 	// The receiver's send mode is not the one the call assumed (mailRemoteSendModeFor): the paired device asks again.
@@ -77,6 +85,8 @@ const (
 	mailRemoteCodeGated = "gated"
 	// No send of the member's has the send_id named.
 	mailRemoteCodeUnknownSend = "unknown_send"
+	// The send named does not wait, so it is not taken back.
+	mailRemoteCodeNotWaiting = "not_waiting"
 	// An address is taken, or absent, or this device may not change it.
 	mailRemoteCodeTaken     = "taken"
 	mailRemoteCodeNoAddress = "no_address"
@@ -115,6 +125,8 @@ const (
 	MailRemoteCallVaultUpdate       = "vault_update"
 	MailRemoteCallVaultDelete       = "vault_delete"
 	MailRemoteCallUsedAt            = "used_at"
+	MailRemoteCallLoginEnd          = "login_end"
+	MailRemoteCallUnchecked         = "unchecked"
 	MailRemoteCallOneTimeCodes      = "one_time_codes"
 	MailRemoteCallGroups            = "groups"
 	MailRemoteCallGroupMemberAdd    = "group_member_add"
@@ -128,7 +140,9 @@ const (
 	MailRemoteCallSendMode     = "send_mode"
 	MailRemoteCallCheckSend    = "check_send"
 	MailRemoteCallSendResult   = "send_result"
+	MailRemoteCallCancelSend   = "cancel_send"
 	MailRemoteCallSends        = "sends"
+	MailRemoteCallTakenBack    = "taken_back"
 	MailRemoteCallFileSent     = "file_sent"
 	MailRemoteCallOutcomes     = "outcomes"
 	MailRemoteCallFileOutcomes = "file_outcomes"
@@ -138,8 +152,8 @@ const (
 // Whether call is one of the send calls.
 func mailRemoteSendCallKnown(call string) bool {
 	switch call {
-	case MailRemoteCallSendMode, MailRemoteCallCheckSend, MailRemoteCallSendResult, MailRemoteCallSends, MailRemoteCallFileSent, MailRemoteCallOutcomes,
-		MailRemoteCallFileOutcomes, MailRemoteCallFileDsn:
+	case MailRemoteCallSendMode, MailRemoteCallCheckSend, MailRemoteCallSendResult, MailRemoteCallSends, MailRemoteCallCancelSend,
+		MailRemoteCallTakenBack, MailRemoteCallFileSent, MailRemoteCallOutcomes, MailRemoteCallFileOutcomes, MailRemoteCallFileDsn:
 		return true
 	}
 	return false
@@ -150,21 +164,22 @@ type MailRemoteSendMode string
 
 const (
 	// The receiver queues the send in its own outbox, an o/ entry it signs itself, which a prover host of its
-	// member, the receiver among them, sends (§14.4, §15.10's step 4).
+	// member, the receiver among them, sends (§14.4, §15.10's step 4): a phone while its app is open.
 	MailRemoteSendReceiverOutbox MailRemoteSendMode = "receiver_outbox"
 	// The paired desktop proves the send itself (§14.5) and the receiver files its sent copy and or/ outcomes, so a
 	// network whose receiver is a phone sends through a paired desktop.
 	MailRemoteSendPairedProves MailRemoteSendMode = "paired_proves"
 )
 
-// The one choice of a paired device's internet send's route (D-MAIL-22's phone clause, adopted by QD-1683): a
-// receiver that proves queues it in its outbox; one that does not, a phone, has the paired device prove it, where it
-// proves, a desktop. Where neither proves, ErrMailRemoteSendInternet: the queued wait for a prover host is not built,
-// so the send fails closed, nothing kept or queued. Both ends ask it with the same answers, the receiver of its own
-// proving and the paired device of its own, so neither takes a route the other would not.
-func mailRemoteSendModeFor(receiverProves bool, pairedProves bool) (MailRemoteSendMode, error) {
+// The one choice of a paired device's internet send's route (D-MAIL-22's phone clause, adopted by QD-1683; owner
+// decision 1090): a paired device that proves, a desktop, proves its own send where the receiver is a phone or a page,
+// which would send only while it is open (receiverAlwaysOn false). Any other send waits in the outbox of a receiver that
+// proves. Where neither proves, ErrMailRemoteSendInternet: the queued wait for a prover host is not built, so the send
+// fails closed, nothing kept or queued. Both ends ask it with the same answers, the receiver of its own proving and the
+// paired device of its own, so neither takes a route the other would not.
+func mailRemoteSendModeFor(receiverProves bool, receiverAlwaysOn bool, pairedProves bool) (MailRemoteSendMode, error) {
 	switch {
-	case receiverProves:
+	case receiverProves && (receiverAlwaysOn || !pairedProves):
 		return MailRemoteSendReceiverOutbox, nil
 	case pairedProves:
 		return MailRemoteSendPairedProves, nil
@@ -195,7 +210,7 @@ func mailRemoteAppCallIsRead(call string) bool {
 func mailRemoteAppCallKnown(call string) bool {
 	switch call {
 	case MailRemoteCallBurnerCreate, MailRemoteCallBurn, MailRemoteCallBurnerPause, MailRemoteCallVaultPut, MailRemoteCallVaultUpdate,
-		MailRemoteCallVaultDelete, MailRemoteCallOneTimeCodes, MailRemoteCallFillLogins, MailRemoteCallFillCredential, MailRemoteCallStoreCandidate, MailRemoteCallGroupMemberAdd, MailRemoteCallGroupMemberRemove:
+		MailRemoteCallVaultDelete, MailRemoteCallLoginEnd, MailRemoteCallUnchecked, MailRemoteCallOneTimeCodes, MailRemoteCallFillLogins, MailRemoteCallFillCredential, MailRemoteCallStoreCandidate, MailRemoteCallGroupMemberAdd, MailRemoteCallGroupMemberRemove:
 		return true
 	}
 	return mailRemoteAppCallIsRead(call)
@@ -319,6 +334,12 @@ func mailRemoteCodeError(code string) error {
 		return fmt.Errorf("%w: %w", ErrMailViewEntryAbsent, ErrMailRemoteRefused)
 	case mailRemoteCodeTooLarge:
 		return fmt.Errorf("%w: %w", ErrMailStoreTooLarge, ErrMailRemoteRefused)
+	case mailRemoteCodePicture:
+		return fmt.Errorf("%w: %w", ErrMailSentPicture, ErrMailRemoteRefused)
+	case mailRemoteCodeNoPictures:
+		return fmt.Errorf("%w: %w", ErrMailSentPicturesOff, ErrMailRemoteRefused)
+	case mailRemoteCodeNoSearch:
+		return fmt.Errorf("%w: %w", ErrMailSearchUnavailable, ErrMailRemoteRefused)
 	case mailRemoteCodeInternetSend:
 		return ErrMailRemoteSendInternet
 	case mailRemoteCodeSendMode:
@@ -329,6 +350,8 @@ func mailRemoteCodeError(code string) error {
 		return ErrMailRemoteSendGated
 	case mailRemoteCodeUnknownSend:
 		return fmt.Errorf("%w: %w", ErrMailSendUnknown, ErrMailRemoteRefused)
+	case mailRemoteCodeNotWaiting:
+		return fmt.Errorf("%w: %w", ErrMailSendNotWaiting, ErrMailRemoteRefused)
 	case mailRemoteCodeTaken:
 		return fmt.Errorf("%w: %w", ErrMailConfigAddressTaken, ErrMailRemoteRefused)
 	case mailRemoteCodeNoAddress:
@@ -376,6 +399,12 @@ func mailRemoteErrorCode(err error) (int, string) {
 		return http.StatusNotFound, mailRemoteCodeAbsent
 	case errors.Is(err, ErrMailStoreTooLarge):
 		return http.StatusRequestEntityTooLarge, mailRemoteCodeTooLarge
+	case errors.Is(err, ErrMailSentPicture):
+		return http.StatusUnprocessableEntity, mailRemoteCodePicture
+	case errors.Is(err, ErrMailSentPicturesOff):
+		return http.StatusServiceUnavailable, mailRemoteCodeNoPictures
+	case errors.Is(err, ErrMailSearchUnavailable):
+		return http.StatusServiceUnavailable, mailRemoteCodeNoSearch
 	case errors.Is(err, ErrMailRemoteSendInternet):
 		return http.StatusForbidden, mailRemoteCodeInternetSend
 	case errors.Is(err, ErrMailRemoteSendModeChanged):
@@ -386,6 +415,8 @@ func mailRemoteErrorCode(err error) (int, string) {
 		return http.StatusForbidden, mailRemoteCodeGated
 	case errors.Is(err, ErrMailSendUnknown):
 		return http.StatusNotFound, mailRemoteCodeUnknownSend
+	case errors.Is(err, ErrMailSendNotWaiting):
+		return http.StatusConflict, mailRemoteCodeNotWaiting
 	case errors.Is(err, ErrMailConfigAddressTaken):
 		return http.StatusConflict, mailRemoteCodeTaken
 	case errors.Is(err, ErrMailConfigAddressAbsent):
@@ -494,10 +525,43 @@ func (self *mailRemoteListPage) page() (*MailListPage, error) {
 	return page, nil
 }
 
-// read's and read_message's request.
+// read's, read_message's and read_sent's request.
 type mailRemoteMessageRequest struct {
 	Month MailYearMonth `json:"month"`
 	Id    Id            `json:"id"`
+}
+
+// read_sent_picture's request: a picture by its number in the message (MailSentBlock.Picture).
+type mailRemoteSentPictureRequest struct {
+	mailRemoteMessageRequest
+	Picture int `json:"picture"`
+}
+
+// load_pictures' answer, whose request is a message's, and read_loaded_picture's request.
+type mailRemoteLoadReply struct {
+	Load Id `json:"load"`
+}
+
+// read_loaded_picture's request: a picture of a message under the load that fetched it.
+type mailRemoteLoadedPictureRequest struct {
+	mailRemoteSentPictureRequest
+	Load Id `json:"load"`
+}
+
+// erased's request and its answer, one for each message in order.
+type mailRemoteErasedRequest struct {
+	Refs []*mailRemoteMessageRequest `json:"refs"`
+}
+
+// erased's answer, one for each message asked about.
+type mailRemoteErasedReply struct {
+	Erased []bool `json:"erased"`
+}
+
+// open_file's request: a file by its number in the message (MailSentFile.Number).
+type mailRemoteFileRequest struct {
+	mailRemoteMessageRequest
+	File int `json:"file"`
 }
 
 // attachment's request; its reply is a MailAttachmentPart, its body the part's bytes.
@@ -556,7 +620,7 @@ func (self *mailRemoteReadResult) result(text string) (*MailReadResult, error) {
 		Headers:         self.Headers,
 		Attachments:     self.Attachments,
 		AttachmentCount: self.AttachmentCount,
-		Trust:           self.Trust,
+		Trust:           self.Trust.received(),
 		Label:           self.Label,
 		LabelStatement:  self.LabelStatement,
 	}, nil
@@ -648,6 +712,10 @@ type mailRemoteSendRequest struct {
 	Subject   string   `json:"subject"`
 	Text      string   `json:"text"`
 	InReplyTo string   `json:"in_reply_to,omitempty"`
+	// The thread before it (MailSendArgs.References).
+	References []string `json:"references,omitempty"`
+	// What the approver was shown of it (MailSendArgs.ReplySubject).
+	ReplySubject string `json:"reply_subject,omitempty"`
 	// A burner's reply (MailClient.Reply), its From a burner of the member's mailbox.
 	Reply bool `json:"reply,omitempty"`
 	// The mail_send use's key the paired device's gate reserved; none for a send to members alone in a run that is not
@@ -667,7 +735,7 @@ func mailRemoteSendRequestOf(args *MailSendArgs) *mailRemoteSendRequest {
 		Bcc:       args.Bcc,
 		Subject:   args.Subject,
 		Text:      args.Text,
-		InReplyTo: args.InReplyTo,
+		InReplyTo: args.InReplyTo, References: args.References, ReplySubject: args.ReplySubject,
 	}
 }
 
@@ -680,7 +748,7 @@ func (self *mailRemoteSendRequest) args() *MailSendArgs {
 		Bcc:       self.Bcc,
 		Subject:   self.Subject,
 		Text:      self.Text,
-		InReplyTo: self.InReplyTo,
+		InReplyTo: self.InReplyTo, References: self.References, ReplySubject: self.ReplySubject,
 	}
 }
 
@@ -705,7 +773,7 @@ func (self *mailRemoteSendResult) result() *MailSendResult {
 	return &MailSendResult{SendId: self.SendId, Recipients: self.Recipients, SentCopy: self.SentCopy, EffectKey: self.EffectKey}
 }
 
-// send_mode's request: whether the paired device proves its own sends, a desktop with a prover.
+// send_mode's request: whether the paired device proves its own sends, a desktop with a prover (remoteProves).
 type mailRemoteSendModeRequest struct {
 	Proves bool `json:"proves"`
 }
@@ -713,6 +781,13 @@ type mailRemoteSendModeRequest struct {
 // send_mode's reply: the route mailRemoteSendModeFor answered at the receiver.
 type mailRemoteSendModeResult struct {
 	Mode MailRemoteSendMode `json:"mode"`
+}
+
+// taken_back's reply: whether the person took the draft's very mail back, or nobody can tell, and when, 0 where that isn't
+// known.
+type mailRemoteTakenBackResult struct {
+	TakenBack bool  `json:"taken_back,omitempty"`
+	Millis    int64 `json:"taken_back_ms,omitempty"`
 }
 
 // send_result's request.
@@ -772,9 +847,16 @@ func mailRemoteKeptState(flags *MailFlags, spam bool) string {
 	return hex.EncodeToString(hash.Sum(nil)[:8])
 }
 
+// The state of a reply that shows no flags, a message as it was sent, its pictures and files: it stands as long as the
+// message does.
+const mailRemoteStateNone = "none"
+
 // The state of the message in the reply to a read or a read_message; "" for a reply that does not read, which matches
 // none.
 func mailRemoteReplyState(call string, payload []byte) string {
+	if call == MailRemoteCallReadSent || call == MailRemoteCallReadSentPicture || call == MailRemoteCallOpenFile {
+		return mailRemoteStateNone
+	}
 	if call == MailRemoteCallRead {
 		read := &mailRemoteReadResult{}
 		if mailRemoteUnjsonReply(payload, read) != nil {
@@ -1020,6 +1102,8 @@ func (self *mailRemoteUsedAt) usedAt() ([]*protocol.VaultUsedAt, error) {
 // one_time_codes' request: the codes from since on, in ms since the epoch.
 type mailRemoteCodesRequest struct {
 	SinceMillis int64 `json:"since_ms"`
+	// Only the codes that arrived by mail: the receiver leaves the vault closed.
+	MailedOnly bool `json:"mailed_only,omitempty"`
 }
 
 // group_member_add's and group_member_remove's request: the group, the member, and the group's repo where the caller

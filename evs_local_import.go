@@ -268,6 +268,12 @@ func (self *evsImporter) importRepo(ctx context.Context, args *EvsImportArgs) (*
 	if !filepath.IsAbs(args.Dir) {
 		return nil, fmt.Errorf("%w: a repository by a relative path", ErrEvsImportRefused)
 	}
+	if self.mount.sync != nil {
+		// the refs are read as the mount's records hold them, so a bare repository made again is filled first
+		if err := self.mount.sync.ready(ctx); err != nil {
+			return nil, err
+		}
+	}
 	release, err := self.mount.locks.LockImport(ctx)
 	if err != nil {
 		return nil, err
@@ -289,11 +295,18 @@ func (self *evsImporter) importRepo(ctx context.Context, args *EvsImportArgs) (*
 	if err := self.checkAdmin(); err != nil {
 		return nil, err
 	}
+	// what an import brings reads as from outside the network, whoever ran it, and its commits carry no limited_use mark
+	if _, limitedUse := evsRunsProvenance(ctx); limitedUse {
+		return nil, fmt.Errorf("%w: this session read data whose use is limited, and an import can't say so. Ask the person to run it in their own terminal", ErrEvsImportRefused)
+	}
 	fresh := self.record == nil
 	if fresh {
-		if err := self.begin(ctx, args, sourceRef, target); err != nil {
-			return nil, err
-		}
+		err = self.begin(ctx, args, sourceRef, target)
+	} else {
+		err = self.resume(ctx)
+	}
+	if err != nil {
+		return nil, err
 	}
 	if err := self.open(ctx); err != nil {
 		return nil, err
@@ -520,6 +533,23 @@ func (self *evsImporter) dropUnrecorded(ctx context.Context) error {
 		if _, err := self.mount.Git(ctx, "update-ref", "-d", gitRef); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// Fetches a resumed import's commits again where they went with the mount's bare repository: the commit it began at,
+// wherever the source ref is by now.
+func (self *evsImporter) resume(ctx context.Context) error {
+	sourceTipRef := evsLocalImportRefPrefix + self.record.ImportId
+	held, err := self.mount.localRef(ctx, sourceTipRef)
+	if err != nil || held != nil {
+		return err
+	}
+	if err := self.mount.fetchPack(ctx, self.record.Dir, "+"+self.record.SourceTip+":"+sourceTipRef); err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		return fmt.Errorf("%w: the source repository no longer gives the commit this import began at. Abandon the import, then import again: %w", ErrEvsImportRefused, err)
 	}
 	return nil
 }

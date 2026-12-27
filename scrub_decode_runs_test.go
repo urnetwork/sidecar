@@ -5,13 +5,12 @@ package sidecar
 import (
 	"bytes"
 	"math/rand/v2"
-	"reflect"
 	"regexp"
 	"slices"
 	"testing"
 )
 
-// The runs the decoders try, as patterns: what scrubRuns finds without listing a text's every word.
+// The runs the decoders try, as patterns: what scrubLongRuns finds without listing a text's every word.
 var (
 	testScrubBase64RunPattern = regexp.MustCompile(`[A-Za-z0-9+/_-]+={0,2}`)
 	testScrubHexRunPattern    = regexp.MustCompile(`[0-9A-Fa-f]+`)
@@ -49,7 +48,7 @@ func TestScrubRunsAreThePatterns(t *testing.T) {
 						wanted = append(wanted, [2]int{span[0], span[1]})
 					}
 				}
-				if got := scrubRuns(text, testCase.member, testCase.padCount, minRun); !slices.Equal(got, wanted) {
+				if got := scrubLongRuns(text, testCase.member, testCase.padCount, minRun); !slices.Equal(got, wanted) {
 					t.Fatalf("%q in runs of %d by %s: %v, want %v", text, minRun, testCase.pattern, got, wanted)
 				}
 			}
@@ -62,13 +61,32 @@ func TestScrubDecodeReadsTheTextsOwnPlaces(t *testing.T) {
 	settings := DefaultScrubSettings()
 	settings.DecodeMinRunByteCount = 4
 	for _, text := range testScrubDecodeTexts() {
-		listed := &scrubDecoded{data: text, starts: make([]int32, len(text)), ends: make([]int32, len(text))}
-		for i := range text {
-			listed.starts[i], listed.ends[i] = int32(i), int32(i+1)
+		if len(text) == 0 {
+			if got := scrubDecodeOnce(&scrubDecoded{data: text}, settings, &scrubDecodeBudget{}); len(got) != 0 {
+				t.Fatalf("nothing decodes to %d forms", len(got))
+			}
+			continue
 		}
+		runs := make([][2]int, len(text))
+		for i := range text {
+			runs[i] = [2]int{i, i + 1}
+		}
+		listed := (&scrubDecoded{data: text}).unwrap(runs)
 		budget := settings.DecodeByteMultiple * len(text)
 		wanted := scrubDecodeOnce(listed, settings, &scrubDecodeBudget{remaining: budget})
-		if got := scrubDecodeOnce(scrubIdentity(text), settings, &scrubDecodeBudget{remaining: budget}); !reflect.DeepEqual(got, wanted) {
+		got := scrubDecodeOnce(&scrubDecoded{data: text}, settings, &scrubDecodeBudget{remaining: budget})
+		if !slices.EqualFunc(got, wanted, func(a *scrubDecoded, b *scrubDecoded) bool {
+			if !bytes.Equal(a.data, b.data) || !slices.Equal(a.forms, b.forms) {
+				return false
+			}
+			for i := range a.data {
+				start, end := a.sourceSpan(i, i+1)
+				if wantStart, wantEnd := b.sourceSpan(i, i+1); start != wantStart || end != wantEnd {
+					return false
+				}
+			}
+			return true
+		}) {
 			t.Fatalf("%q decodes to %d forms, not the %d of the listed places", text, len(got), len(wanted))
 		}
 	}

@@ -80,12 +80,18 @@ func harnessReviewPrivacy(selection *InferCatalogResolution) int {
 	case InferCatalogKindLocal:
 		return 1
 	case InferCatalogKindTee:
-		return 2
-	case InferCatalogKindDirect, "plan":
+		if entry.modelTier() == ModelTierEnterprise {
+			return 2
+		}
 		return 3
+	case InferCatalogKindDirect, "plan":
+		return harnessReviewNotPrivate
 	}
 	return 0
 }
+
+// The least private route, whose provider reads the work.
+const harnessReviewNotPrivate = 4
 
 // A named model takes precedence, but cannot override allow, privacy or
 // acknowledgment. An unknown family cannot establish independence.
@@ -126,12 +132,12 @@ func harnessPickReviewer(model string, workers []*InferCatalogResolution, mentor
 			if model != candidate.Name {
 				continue
 			}
-			if (level > privacy || level == 3 && !offer.disclosed) && !offer.acknowledged {
+			if (level > privacy || level == harnessReviewNotPrivate && !offer.disclosed) && !offer.acknowledged {
 				return nil, ErrHarnessReviewAcknowledgment
 			}
 			return &harnessReviewPick{selection: candidate, sameFamily: overlap}, nil
 		}
-		if level > privacy || level == 3 && !offer.disclosed {
+		if level > privacy || level == harnessReviewNotPrivate && !offer.disclosed {
 			continue
 		}
 		if best != nil && (overlap && !best.sameFamily || overlap == best.sameFamily && (offer.success < score || offer.success == score && candidate.Name >= best.selection.Name)) {

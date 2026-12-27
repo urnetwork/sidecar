@@ -15,9 +15,9 @@
 //	         records, with no head_alarm raised and no fork reported; its writer publishes the next base
 //	genesis  a new device while api still serves the log from 1 judges each record at the base whose head first holds
 //	         it, as every device did there, and takes every base after it
-//	cold     a new device that starts at the base, once api's retention point has passed the entries before it, checks
-//	         the base's anchor, which judges no record's signer: it takes the base holding both records, and takes the
-//	         next base, which carries them
+//	cold     a new device that starts at the base, once api's retention point has passed the entries before it, asks
+//	         whether each record's signer could sign it at some base so far (config_records_replay.go), as this one could
+//	         before its revocation: it takes the base holding both records, and takes the next base, which carries them
 //	gate     api's sequencer and every rows-only gate (api's ACL gate, evs, gkm) open no head and take every base
 //
 // A record a head first holds is still judged where it lands, and forks every reader that judges it there as before:
@@ -25,7 +25,9 @@
 // revoked device's record put back after a head removed it. Every wait is on the client's log or a call's return; api's
 // clock never moves, so no fold loop publishes on its own. A writer whose base forks its own follower holds that
 // follower's read of the head the base names back until the publish returns (testRevokedSignerWriter.withheld), since
-// such a publish meets two faults in ConfigClient's wait for the base (config-client-waitapplied-fork's).
+// such a publish meets two faults in ConfigClient's wait for the base (config-client-waitapplied-fork's). This build's
+// writer pushes no head holding such a record (config_records_in_force.go), so these heads come from a writer that
+// asks no record's signer, as another build's might (AskNoRecordSignerForTest).
 
 package sidecar_test
 
@@ -586,8 +588,8 @@ func TestEveryReaderTakesTheBasesAfterTheRecordsSignerIsRevoked(t *testing.T) {
 	net.gate.standsOn("the re-signed records", resigned.GetVersion())
 }
 
-// Once api's retention point has passed the entries before the base, a new device starts at it: the base's anchor
-// judges no record's signer, so it takes the base holding both records the revoked device signed. The next base, a fold
+// Once api's retention point has passed the entries before the base, a new device starts at it: the revoked device could
+// sign both records at an earlier base, so it takes the base holding them. The next base, a fold
 // by a writer standing on that device's follower, it takes as well, as do api and a gate; a device that starts at that
 // base takes it in turn, and both take the base after it.
 func TestAReaderThatStartsAtTheBaseTakesItAndTheNext(t *testing.T) {
@@ -679,6 +681,7 @@ func TestARecordTheRevokedDeviceFilesAfterItsRevocationForks(t *testing.T) {
 		world := net.world
 		net.warm.takes(world, c.name+": a device that followed the revocation", net.settings, net.rules)
 		writer := net.desktopWriter
+		writer.writer.AskNoRecordSignerForTest()
 		filed, err := writer.withheld(func(ctx context.Context) (*bridge.AuthPin, error) {
 			return writer.writer.SaveHead(ctx, testRevokedSignerRecords(world, world.owner, c.settings, c.rules))
 		})
@@ -737,6 +740,7 @@ func TestARecordPutBackAfterAHeadRemovedItForksOnceItsSignerIsRevoked(t *testing
 	testRevokedSignerRevoke(world, desktop, world.owner)
 	world.caughtUp(warm.client)
 	world.caughtUp(desktopFollower.client)
+	desktopWriter.writer.AskNoRecordSignerForTest()
 	restored, err := desktopWriter.withheld(func(ctx context.Context) (*bridge.AuthPin, error) {
 		return desktopWriter.writer.SaveHead(ctx, putBack)
 	})
@@ -820,6 +824,7 @@ func TestTheBaseAfterTheRecordsSignerLosesItsRoleIsTaken(t *testing.T) {
 		t.Fatalf("the owner's fold carries the settings %s signed", signer)
 	}
 
+	ownerWriter.writer.AskNoRecordSignerForTest()
 	filed, err := ownerWriter.withheld(func(ctx context.Context) (*bridge.AuthPin, error) {
 		return ownerWriter.writer.SaveHead(ctx, testRevokedSignerRecords(world, laptop, &protocol.ServiceSettings{MailStrict: true}, nil))
 	})

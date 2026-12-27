@@ -12,7 +12,7 @@
 //	         none takes the process's newest run, else a new run of the process, which starts with the taint of every run
 //	         above it, fsynced (D-MCP-16), and is indexed by its process, though it holds no session
 //	union    the taint and marks of every run of each handle's process and of the processes above it, as members reads
-//	         them for a hook, ended runs included; a run whose marks do not read fails it
+//	         them for a hook, in whichever hosted network, ended runs included; a run whose marks do not read fails it
 //
 // A taint spooled while the network was Locked is applied before a call binds, as an MCP call's is. Safe for concurrent
 // use, under RunBinder's locks.
@@ -58,7 +58,7 @@ func (self *gatewayRunBinder) index(ctx context.Context, network sidecar.Gateway
 func (self *gatewayRunBinder) HarnessProcess(ctx context.Context, network sidecar.GatewayRunNetwork, pid int) (*sidecar.GatewayHarnessProcess, error) {
 	ingest := self.binder.server.settings.Ingest
 	ancestors, err := sidecar.ProcessAncestors(self.binder.server.processes, pid, ingest.AncestorDepthCount)
-	if err != nil {
+	if err != nil || !sidecar.DaemonPeerStands(ctx, ancestors[0].Identity) {
 		return nil, nil
 	}
 	harness := sidecar.HarnessProcessOf(ancestors, ingest.ShellNames)
@@ -97,7 +97,7 @@ func (self *gatewayRunBinder) BindRun(ctx context.Context, network sidecar.Gatew
 	caller := gatewayCallerOf(handle)
 	if adapter, ok := HookAdapterFor(harness); ok && sessionId != "" {
 		event := &HookEvent{Harness: harness, AdapterVersion: adapter.Version(), Kind: HookEventModelCall, SessionId: sessionId}
-		return self.binder.bindEvent(ctx, runs, index, adapter, caller, event)
+		return self.binder.bindEvent(ctx, network, runs, index, adapter, caller, event)
 	}
 	index.bindLock.Lock()
 	defer index.bindLock.Unlock()
@@ -111,7 +111,7 @@ func (self *gatewayRunBinder) BindRun(ctx context.Context, network sidecar.Gatew
 		ProcessId:          handle.Process.Pid,
 		ProcessStartMillis: handle.Process.StartMillis,
 	}
-	if slices.ContainsFunc(self.binder.members(index, sidecar.Id{}, caller), runs.Tainted) {
+	if slices.ContainsFunc(self.binder.members(index, sidecar.Id{}, caller), runs.Tainted) || besideTainted(ctx, network, caller) {
 		run.Tainted = true
 		run.TaintReasons = []sidecar.RunTaintReason{sidecar.RunTaintInherited}
 	}
@@ -130,24 +130,39 @@ func (self *gatewayRunBinder) Union(ctx context.Context, network sidecar.Gateway
 	if err != nil {
 		return nil, err
 	}
-	members := []sidecar.Id{}
-	for _, handle := range handles {
-		for _, member := range self.binder.members(index, sidecar.Id{}, gatewayCallerOf(handle)) {
-			if !slices.Contains(members, member) {
-				members = append(members, member)
-			}
-		}
-	}
 	union := &sidecar.GatewayRunUnion{Marks: []string{}}
-	for _, member := range members {
-		union.Tainted = union.Tainted || runs.Tainted(member)
-		marks, err := runs.Marks(member)
+	counted := map[sidecar.Id]bool{}
+	count := func(runs *sidecar.RunStore, runId sidecar.Id) error {
+		if counted[runId] {
+			return nil
+		}
+		counted[runId] = true
+		union.Tainted = union.Tainted || runs.Tainted(runId)
+		marks, err := runs.Marks(runId)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, mark := range marks {
 			if !slices.Contains(union.Marks, mark) {
 				union.Marks = append(union.Marks, mark)
+			}
+		}
+		return nil
+	}
+	for _, handle := range handles {
+		caller := gatewayCallerOf(handle)
+		for _, member := range self.binder.members(index, sidecar.Id{}, caller) {
+			if err := count(runs, member); err != nil {
+				return nil, err
+			}
+		}
+		beside, err := runsBeside(ctx, network, caller)
+		if err != nil {
+			return nil, err
+		}
+		for _, run := range beside {
+			if err := count(run.Runs, run.RunId); err != nil {
+				return nil, err
 			}
 		}
 	}

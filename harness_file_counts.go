@@ -63,8 +63,8 @@ func (self *HarnessRun) countFind(ctx context.Context, found *FileFindResult) {
 }
 
 // Counts a file's card, and writes the run's coverage again where the run is idle: the person opens most files once an
-// agent has answered, and no later idle may come.
-func (self *harnessRecorder) countFileWithLock(ctx context.Context, runId Id, run *harnessRecordRun, action string) {
+// agent has answered, and no later idle may come. One of the run's queued writes.
+func (self *harnessRecorder) countFile(ctx context.Context, runId Id, run *harnessRecordRun, action string) {
 	counter, ok := self.args.Runs.(harnessFileCounter)
 	if !ok {
 		return
@@ -74,6 +74,6 @@ func (self *harnessRecorder) countFileWithLock(ctx context.Context, runId Id, ru
 		return
 	}
 	if !run.running && action != HarnessFileWaiting {
-		self.writeCoverageWithLock(ctx, runId, run)
+		self.writeCoverage(ctx, runId, run)
 	}
 }

@@ -14,9 +14,9 @@
 //	         batches, whole (I-EVS-7). Per slot, after the repo recheck: a HEAD; a 404 is absent; an origin that is
 //	         not the record's own statement keeps it, as another statement's, a re-seed's or no one's; a
 //	         LastModified the settle age has not passed by this process's checked clock keeps it, unsettled; else
-//	         a DELETE naming that LastModified, whose 412 keeps it as changed since the HEAD. While
-//	         EvacuatorSettings.DeleteDeadSlots is off, as it is in the release that brings slot origins, no slot is
-//	         queued and every one a dead record lists stays, counted (14.2.8's interim, 14.7)
+//	         a DELETE naming that LastModified, whose 412 keeps it as changed since the HEAD. With
+//	         EvacuatorSettings.DeleteDeadSlots off, the brake, no slot is queued and every one a dead record lists
+//	         stays, counted
 //
 // At format 2 (EvsSettings.InstanceFormat) a run reads batches of either format, and a kept format-2 record's tail is
 // settled before its batch goes: each staged segment written to seg/ or dropped (evacuate_staged.go), then its purge
@@ -38,6 +38,7 @@
 package evsservice
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -73,6 +74,7 @@ const (
 	evacuateOutcomeDuplicate = "duplicate"
 	evacuateOutcomeDead      = "dead"
 	evacuateOutcomeShredded  = "shredded"
+	evacuateOutcomeSetAside  = "set_aside"
 	evacuateOutcomeWaiting   = "waiting"
 )
 
@@ -107,7 +109,8 @@ type EvacuatorSettings struct {
 	// it grew. Must be positive.
 	RunMinuteCount int
 	// Minute directories one run reads and leaves waiting at most, before it stops looking further: a day's
-	// worth. Past it the run alarms, since evacuation is then stuck behind what it cannot settle.
+	// worth. Past it the run alarms, since evacuation is then stuck behind what it cannot settle. One that waits
+	// only for a hold does not count.
 	RunWaitingMinuteCount int
 	// The most kept records' bytes one run spools before it stops taking minutes: 1 GiB of local disk, or 32 MiB of a
 	// browser's.
@@ -118,13 +121,16 @@ type EvacuatorSettings struct {
 	// The most pidx/ entries of one ref scanned for records a container already holds: 64. The log-page reader
 	// checks packed replacements independently of this record scan.
 	ResumeEntryCount int
-	// Where the spool file is made. Empty: the system's temporary directory.
+	// Where the spool file is made. Empty: the host's TemporaryDirectory. Nothing in a browser, whose
+	// spool is on its store's own disk (spool_file.go).
 	SpoolDirectory string
-	// Whether a dead record's own slots are deleted, each by its origin (DESIGN-DETAILS 14.2.5). Off by default in the
-	// release that brings slot origins and on in the next (14.2.8, 14.7): an evs process of the release before
-	// writes no origin and takes another statement's object as its own, so a delete by origin is safe only once
-	// none runs. Off keeps every slot a dead record lists, as the interim did.
+	// Whether a dead record's own slots are deleted, each by its origin (DESIGN-DETAILS 14.2.5): on, since every evs
+	// there has ever been writes the origin. Off, the brake, keeps every slot a dead record lists, counted.
 	DeleteDeadSlots bool
+	// Whether the records a hold keeps of a repo deleted for good go to the hold's folder, as a moved repo's do
+	// (held.go; owner decision 1284). Off until counsel has said that such a copy is as good as the original in its
+	// place (owner decision 1293): the records stay in their batches as long as the hold stands.
+	SetAsideDeletedRepos bool
 }
 
 // §11.13's figures.
@@ -143,6 +149,7 @@ func DefaultEvacuatorSettings() *EvacuatorSettings {
 		SpoolByteCount:        defaultSpoolByteCount(),
 		RepoMoveByteCount:     64 * 1024 * 1024,
 		ResumeEntryCount:      64,
+		DeleteDeadSlots:       true,
 	}
 }
 
@@ -207,6 +214,7 @@ type EvacuationResult struct {
 	DuplicateCount int
 	DeadCount      int
 	ShreddedCount  int
+	SetAsideCount  int
 	WaitingCount   int
 	// Fences raised for pending records.
 	FenceCount int
@@ -224,8 +232,8 @@ type EvacuationResult struct {
 	SlotUnsettledCount int
 	SlotHeldCount      int
 	SlotChangedCount   int
-	// The slots dead records list, each left where it is unjudged while EvacuatorSettings.DeleteDeadSlots is off
-	// (14.2.8's interim, QD-766), or because the record's statement does not parse.
+	// The slots dead records list, each left where it is unjudged because the record's statement does not parse, or
+	// while the brake EvacuatorSettings.DeleteDeadSlots is off.
 	SlotKeptCount int
 	// Format 2: staged segments written to seg/ and dropped, and what the sweep of kept records' lists did.
 	StagedWrittenCount int
@@ -392,6 +400,8 @@ type evacuateMinute struct {
 	batches []*evacuateBatch
 	// why its batches stay this run, empty when nothing holds them
 	waiting string
+	// something other than a hold keeps them
+	stuck bool
 	// the repos whose kept records must be in a container before its batches go
 	moveRepoIds map[sidecar.Id]bool
 	// the repos whose records were dropped as an unheld shred's, reread before its batches go
@@ -448,7 +458,7 @@ func (self *Evacuator) Run(ctx context.Context, clusterId string) (*EvacuationRe
 	if err != nil {
 		return nil, err
 	}
-	spool, err := newEvacuateSpool(spoolPlace{directory: self.settings.SpoolDirectory, blobs: self.host.Blobs})
+	spool, err := newEvacuateSpool(spoolPlace{directory: cmp.Or(self.settings.SpoolDirectory, self.host.TemporaryDirectory), blobs: self.host.Blobs})
 	if err != nil {
 		return nil, err
 	}
@@ -482,7 +492,7 @@ func (self *Evacuator) Run(ctx context.Context, clusterId string) (*EvacuationRe
 		for outcome, count := range map[string]int{
 			evacuateOutcomeKept: run.result.KeptCount, evacuateOutcomeDuplicate: run.result.DuplicateCount,
 			evacuateOutcomeDead: run.result.DeadCount, evacuateOutcomeShredded: run.result.ShreddedCount,
-			evacuateOutcomeWaiting: run.result.WaitingCount,
+			evacuateOutcomeSetAside: run.result.SetAsideCount, evacuateOutcomeWaiting: run.result.WaitingCount,
 		} {
 			self.recordsCounter.Add(float64(count), clusterId, outcome)
 		}
@@ -587,11 +597,15 @@ func (self *evacuateRun) takeMinutes() error {
 		}
 		self.minutes = append(self.minutes, current)
 		self.result.MinuteCount += 1
+		spooledByteCount := self.spool.byteCount
 		self.resolveMinute(current)
-		if current.waiting == "" {
+		switch {
+		case current.waiting == "":
 			settledCount += 1
-		} else {
+		case current.stuck:
 			waitingCount += 1
+		default:
+			self.leaveSpooled(spooledByteCount)
 		}
 		current = nil
 		switch {
@@ -649,9 +663,28 @@ func (self *evacuateRun) takeMinutes() error {
 
 // Leaves the minute's batches where they are this run, for why.
 func (self *evacuateMinute) wait(why string) {
+	self.waitUnderHold(why)
+	self.stuck = true
+}
+
+// wait for a hold's sake: the minute counts toward no bound of what evacuation cannot settle, since a hold is meant to
+// keep it, and the minutes after it must still be looked at.
+func (self *evacuateMinute) waitUnderHold(why string) {
 	if self.waiting == "" {
 		self.waiting = why
 	}
+}
+
+// Takes back what the run spooled past spooledByteCount, a minute's that a hold keeps: its records stay readable in
+// their batches as long as it stands, and moved again by each run they would fill the spool before the minutes after it.
+func (self *evacuateRun) leaveSpooled(spooledByteCount int64) {
+	for _, repo := range self.repos {
+		for 0 < len(repo.kept) && spooledByteCount <= repo.kept[len(repo.kept)-1].spoolOffset {
+			repo.keptByteCount -= int64(repo.kept[len(repo.kept)-1].spoolByteCount)
+			repo.kept = repo.kept[:len(repo.kept)-1]
+		}
+	}
+	self.spool.byteCount = spooledByteCount
 }
 
 // Reads each batch of the minute whole and resolves its records. Anything it cannot settle leaves the minute
@@ -1021,12 +1054,17 @@ func RunEvacuation(ctx context.Context, host *sidecar.ServiceHost, deps *Evacuat
 	return result, err
 }
 
-// Whether a repo/ object's state lets a move's write issue: active or deleted, or shredding or moved under a hold.
+// Whether a repo/ object's state lets a move's write issue: active or deleted, or shredding or moved under a hold. A repo that
+// is moving, arriving or sealed counts as active: its records are read through pidx/ as any repo's, a fence raised on
+// it ends only attempts as old as the record, and a move that nobody finishes keeps no minute of other repos waiting.
+// repoState decides a moved repo.
 func evacuateStateMoves(state protocol.EvsRepoState, held bool) bool {
 	switch state {
-	case protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsRepoState_EVS_REPO_DELETED:
+	case protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsRepoState_EVS_REPO_DELETED, protocol.EvsRepoState_EVS_REPO_MOVING,
+		protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_SEALED,
+		protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_SEALED:
 		return true
-	case protocol.EvsRepoState_EVS_REPO_SHREDDING, protocol.EvsRepoState_EVS_REPO_MOVED:
+	case protocol.EvsRepoState_EVS_REPO_SHREDDING:
 		return held
 	}
 	return false

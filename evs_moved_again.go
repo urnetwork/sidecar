@@ -11,8 +11,10 @@
 //	                     state it does retain: a device that starts at a base from before the removal
 //	           read      this device's own pin of the ref, which it raised over a history it verified, lies on the chain
 //	                     that goes on from the moved head: a device that read the repo before the removal
-//	sign     the held boundary's ref, head, migration and source Genesis, with this device's newest pin, sent alone
-//	         through POST .../migrate, which evs takes from that repo admin alone (evsservice's migrate_moved_again.go)
+//	sign     the held boundary's ref, head, migration, source Genesis and refs_proof, with this device's newest pin, sent
+//	         alone through POST .../migrate, which evs takes from that repo admin alone (evsservice's
+//	         migrate_moved_again.go). Without the proof the log's merge entry would answer for it no more once a base folds
+//	         that pin (evs_moved_statement.go's again row)
 //	admin    a device that is no repo admin yet and that §8.8 lets add itself files its own RepoAdmin{add} first
 //	vault    a vault merged into another of its member's has no ref of its own to sign for: its entries stand in a merge
 //	         stream, which the record looks at and vouches for beside these (evsMovedRecords)
@@ -254,7 +256,7 @@ func (self *EvsRepo) proveMoved(ctx context.Context, state GkmAuthView, boundary
 	if retained, ok := state.(interface{ OldestRetained() *ConfigState }); ok {
 		_, err := VerifyEvsMoved(state, boundary.Signed, self.repoId, boundary.RefId)
 		if oldest := retained.OldestRetained(); errors.Is(err, ErrGkmAuthNotRetained) && oldest != nil {
-			if _, err := verifyEvsMovedPruned(oldest, boundary.Signed, boundary.RefId); err == nil {
+			if _, err := VerifyEvsMoved(oldest, boundary.Signed, self.repoId, boundary.RefId); err == nil {
 				return nil
 			}
 		}
@@ -377,7 +379,7 @@ func (self *EvsRepo) SignMovedAgain(ctx context.Context, owed []*EvsMovedOwed) e
 func (self *EvsRepo) signMovedAgain(ctx context.Context, auth *bridge.AuthPin, boundary *EvsMovedBoundary) error {
 	signed, err := SignEvsMoved(EvsMovedSign(self.client.args.Sign), &EvsMovedArgs{
 		RepoId: self.repoId, RefId: boundary.RefId, Version: boundary.Version, Chain: boundary.Chain,
-		MigrationId: boundary.MigrationId, SourceGenesisSha256: boundary.SourceGenesisSha256, Auth: auth,
+		MigrationId: boundary.MigrationId, SourceGenesisSha256: boundary.SourceGenesisSha256, Auth: auth, RefsProof: boundary.RefsProof,
 	})
 	if err != nil {
 		return err

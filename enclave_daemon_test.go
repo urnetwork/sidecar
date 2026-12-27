@@ -496,7 +496,7 @@ func TestEnclaveIncarnationLifecycleRefusals(t *testing.T) {
 		return nil, errors.New("synthetic unreachable broker")
 	})}
 	credentials := &testComputeCredentials{tokens: []string{"synthetic-compute-token"}}
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	broken := []*protocol.EnclaveBootstrap{nil}
 	for _, change := range []func(*protocol.EnclaveBootstrap){
 		func(changed *protocol.EnclaveBootstrap) { changed.Incarnation = 0 },
@@ -769,7 +769,7 @@ func TestEnclaveContainerSocketDrainsIdleSessionAfterAcceptFailure(t *testing.T)
 		first: &testEnclaveIdleSocketConn{Conn: server, reading: reading}, reading: reading,
 		err: errors.New("test listener ended"),
 	}
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	scope := testEnclaveIdleSocketScope{}
 	socket := &EnclaveContainerSocket{
 		settings: DefaultEnclaveContainerSocketSettings(), local: settings.LocalSettings, ingest: settings.Ingest,
@@ -939,12 +939,13 @@ func TestEnclaveDaemonIndexerRole(t *testing.T) {
 	args.StartIndexer = func(context.Context, netip.Addr) (*EnclaveDaemonIndexer, error) {
 		return &EnclaveDaemonIndexer{
 			Service: &EnclaveDaemonService{Done: done, Close: func() { close(done) }},
-			Health: func() (bool, bool) {
+			Health: func() EnclaveReadiness {
 				select {
 				case liveness <- time.Time{}:
 				default:
 				}
-				return true, false
+				// what an agents' enclave says is nothing of its
+				return EnclaveReadiness{MailReceiverUp: true, HarnessServing: true, CardsTakenOver: true}
 			},
 		}, nil
 	}
@@ -1369,6 +1370,11 @@ func (self *testEnclaveReadOnlyVault) RepoWriters(repoId Id) []Id {
 		return writers
 	}
 	return slices.DeleteFunc(slices.Clone(writers), func(id Id) bool { return id == self.incarnationId })
+}
+
+// The time of the state it stands for, before which no read is judged.
+func (self *testEnclaveReadOnlyVault) TimeMs() int64 {
+	return self.GkmAuthView.(interface{ TimeMs() int64 }).TimeMs()
 }
 
 // EnclaveDaemonSponsorReader, what ur enclave boot hands the agents' role, on a real Sidecar whose identity is the

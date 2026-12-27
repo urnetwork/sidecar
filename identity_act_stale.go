@@ -80,9 +80,9 @@ type SidecarStaleGroupView interface {
 	CommitStaleRemove(ctx context.Context, groupId Id, workerId Id) error
 }
 
-// An authority that also answers §7.9's several row for a statement this device would sign: TEAM's adapter, once
-// ConfigState's counted rule is behind the seam. Optional: without it, a stale revocation goes as a plain statement,
-// which verifiers refuse where k > 1 asks for a proposal, so nothing is revoked.
+// An authority that also answers §7.9's several row for a statement this device would sign, as ConfigAuthority does.
+// Optional: without it, a stale revocation goes as a plain statement, which verifiers refuse where k > 1 asks for a
+// proposal, so nothing is revoked.
 type SidecarProposalAuthority interface {
 	// Whether the statement, signed by its signer at the newest state, needs more than one counted signer, so it goes
 	// as an AuthorityProposal (§7.9's several, proposal and counted rows).

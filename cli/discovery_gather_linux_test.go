@@ -10,7 +10,7 @@
 // announces is gathered whether or not another device asks; and what another interface's responder sends, which the
 // kernel may hand every socket in the group, is not the link's.
 
-package main
+package cli
 
 import (
 	"encoding/binary"

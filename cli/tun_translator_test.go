@@ -4,7 +4,7 @@
 // translate is dropped; the status shows it; the close turns it off before the device goes; and a platform that refuses
 // leaves it off, saying why.
 
-package main
+package cli
 
 import (
 	"bytes"

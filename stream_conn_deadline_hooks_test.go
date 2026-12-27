@@ -4,15 +4,22 @@
 // stream.write_wait hold a Read or a Write once it has read its deadline against the clock and subscribed to
 // the stream's changes, and before it waits, so the deadline's wait fires, or the clock passes the deadline,
 // in the order the test chooses rather than the scheduler's. stream_conn_deadline_test.go moves the clock
-// while the deadline's own wait is set, which needs no tag.
+// while the deadline's own wait is set, which needs no tag. The last test here holds an acceptor's StreamAccept instead,
+// and sees its first write wait for it.
 
 package sidecar
 
 import (
 	"errors"
+	"io"
 	"os"
+	"slices"
 	"sync"
 	"testing"
+
+	"github.com/urnetwork/connect"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Holds every goroutine that reaches name with key until the test lets it go: each arrival comes on the
@@ -127,6 +134,86 @@ func TestStreamReadDeadlinePassedWhileItsWaitIsSetWakesAWaitingRead(t *testing.T
 	releaseSecond()
 	if err := testAwait(t, readErr, "the read past its deadline"); !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("the read past its deadline: %v", err)
+	}
+}
+
+// An acceptor's server may write as soon as its accept function has answered, while the StreamAccept is still on its
+// way out: its bytes and its StreamClose wait for the accept to have gone. Sent ahead of it they reset the opener's
+// stream with PROTOCOL, which a store's holder, the first to write on a hints stream, met now and then.
+func TestStreamAcceptorsFirstBytesFollowItsAccept(t *testing.T) {
+	_, a, b := newTestStreamSides(t, nil)
+	sending := make(chan struct{}, 1)
+	released := make(chan struct{})
+	release := sync.OnceFunc(func() {
+		close(released)
+	})
+	t.Cleanup(release)
+	a.onSend = func(envelope *protocol.Envelope, destinationId connect.Id) {
+		if protocol.MessageType(envelope.Type) == protocol.MessageType_STREAM_ACCEPT {
+			sending <- struct{}{}
+			<-released
+		}
+	}
+	// what the write comes to first: its wait, or its end
+	reached := make(chan string, 16)
+	SetTestHooks(&TestHooks{
+		Barrier: func(barrierName string, barrierKey string) {
+			if barrierName == "stream.write_wait.before" {
+				select {
+				case reached <- "its wait":
+				default:
+				}
+			}
+		},
+	})
+	t.Cleanup(func() {
+		SetTestHooks(nil)
+	})
+	incomings := testStreamAccepting(t, a, testStreamTarget)
+	opens := make(chan *SubprotocolStream, 1)
+	go func() {
+		stream, err := b.subprotocol.OpenStream(t.Context(), Id(a.clientId), &StreamOpenRequest{Target: testStreamTarget})
+		if err != nil {
+			t.Error(err)
+		}
+		opens <- stream
+	}()
+	accepted := testAwait(t, incomings, "the open").Stream
+	testAwait(t, sending, "the accept on its way")
+
+	const first = "the acceptor's first bytes"
+	closed := make(chan error, 1)
+	go func() {
+		_, err := accepted.Write([]byte(first))
+		reached <- "its end"
+		if err == nil {
+			err = accepted.CloseWrite()
+		}
+		closed <- err
+	}()
+	if got := testAwait(t, reached, "the acceptor's write"); got != "its wait" {
+		t.Errorf("the write came to %s with the accept not yet sent", got)
+	}
+	release()
+	if err := testAwait(t, closed, "the write and the half-close"); err != nil {
+		t.Fatal(err)
+	}
+	opened := testAwait(t, opens, "the opener's stream")
+	if opened == nil {
+		t.FailNow()
+	}
+	if got := string(testStreamReadFull(t, opened, len(first))); got != first {
+		t.Errorf("read %q", got)
+	}
+	if n, err := opened.Read(make([]byte, 8)); n != 0 || err != io.EOF {
+		t.Errorf("past the acceptor's close: %d B, %v", n, err)
+	}
+	sent := testSentTypes(a)
+	acceptIndex := slices.Index(sent, protocol.MessageType_STREAM_ACCEPT)
+	dataIndex := slices.Index(sent, protocol.MessageType_STREAM_DATA)
+	closeIndex := slices.Index(sent, protocol.MessageType_STREAM_CLOSE)
+	if acceptIndex < 0 || dataIndex < acceptIndex || closeIndex < dataIndex {
+		t.Errorf("the acceptor sent %v", sent)
 	}
 }
 

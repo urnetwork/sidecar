@@ -71,6 +71,43 @@ rows:
         unpinned: "EVS1-M2-43 pins the OpenSSH release its ssh transport runs against"
         runs: []
 
+  - row: jj
+    design: "the current release and the two before it, 0.48.0, 0.47.1 and 0.46.0 on 2026-12-23; Linux, macOS, Windows; git 2.42 and newer beside it"
+    owners: [EVS1-M2-43]
+    milestone: M2
+    tests: [TestEvsJjRoundTrip, TestEvsJjPushBeforeAndAfterSetup, TestEvsJjAmendedPushToMain, TestEvsJjOpenWork]
+    peers:
+      - peer: jj, the current release
+        pin: "0.48.0"
+        source: "§22.9's jj row; sidecartest/jj_matrix.go's JjReleases"
+        runs:
+          - {at: 2026-12-23, host: builder-linux, pin: "0.48.0", result: pass, test: TestEvsJjRoundTrip, commit: c1ce70053}
+          - {at: 2026-12-23, host: builder-linux, pin: "0.48.0", result: pass, test: TestEvsJjPushBeforeAndAfterSetup, commit: c1ce70053}
+          - {at: 2026-12-23, host: builder-linux, pin: "0.48.0", result: pass, test: TestEvsJjAmendedPushToMain, commit: c1ce70053}
+          - {at: 2026-12-23, host: builder-linux, pin: "0.48.0", result: pass, test: TestEvsJjOpenWork, commit: c1ce70053}
+      - peer: jj, the release before
+        pin: "0.47.1"
+        source: "§22.9's jj row; sidecartest/jj_matrix.go's JjReleases"
+        runs:
+          - {at: 2026-12-23, host: builder-linux, pin: "0.47.1", result: pass, test: TestEvsJjRoundTrip, commit: c1ce70053}
+          - {at: 2026-12-23, host: builder-linux, pin: "0.47.1", result: pass, test: TestEvsJjPushBeforeAndAfterSetup, commit: c1ce70053}
+          - {at: 2026-12-23, host: builder-linux, pin: "0.47.1", result: pass, test: TestEvsJjAmendedPushToMain, commit: c1ce70053}
+          - {at: 2026-12-23, host: builder-linux, pin: "0.47.1", result: pass, test: TestEvsJjOpenWork, commit: c1ce70053}
+      - peer: jj, two releases before
+        pin: "0.46.0"
+        source: "§22.9's jj row; sidecartest/jj_matrix.go's JjReleases"
+        runs:
+          - {at: 2026-12-23, host: builder-linux, pin: "0.46.0", result: pass, test: TestEvsJjRoundTrip, commit: c1ce70053}
+          - {at: 2026-12-23, host: builder-linux, pin: "0.46.0", result: pass, test: TestEvsJjPushBeforeAndAfterSetup, commit: c1ce70053}
+          - {at: 2026-12-23, host: builder-linux, pin: "0.46.0", result: pass, test: TestEvsJjAmendedPushToMain, commit: c1ce70053}
+          - {at: 2026-12-23, host: builder-linux, pin: "0.46.0", result: pass, test: TestEvsJjOpenWork, commit: c1ce70053}
+      - peer: jj on macOS
+        unpinned: "no jj has run on macOS; the task runs it on each release pinned above and records which"
+        runs: []
+      - peer: jj on Windows
+        unpinned: "no jj has run on Windows; the task runs it on each release pinned above and records which"
+        runs: []
+
   - row: git-lfs
     design: "3.x as Ubuntu 22.04 and 24.04 ship it, and the latest; `lfs.standalonetransferagent`; `GIT_LFS_SKIP_SMUDGE`"
     owners: [EVS2-M10-29]

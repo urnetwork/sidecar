@@ -2,7 +2,7 @@
 // enclave and account work install its parts it answers not_available_yet; with them, it runs the bridge on ur's
 // stdio, --require-ech reaching it.
 
-package main
+package cli
 
 import (
 	"context"

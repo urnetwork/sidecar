@@ -41,7 +41,7 @@ func newTestBridgeMoveWorld(t *testing.T, admin bool) *testBridgeMoveWorld {
 	// what a person exposes stands by the policy's own dial rule, with nobody asked
 	world.gate.standing = true
 	net, base := world.net, world.net.log.State().Base()
-	head, err := testConfigHead(t, net).WithFile(ConfigHeadServiceSettingsPath, net.sign(net.owner, bridge.SignedType_SIGNED_SERVICE_SETTINGS, &protocol.ServiceSettings{WitnessBoundHours: 48}))
+	head, err := testConfigHead(t, net).WithFile(ConfigHeadServiceSettingsPath, net.sign(net.owner, bridge.SignedType_SIGNED_SERVICE_SETTINGS, &protocol.ServiceSettings{WitnessBoundHours: 48, AuthFeatures: uint32(AuthFeatureTeamRoles)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,13 +97,13 @@ func (self *testBridgeMoveWorld) land(plan *AclSavePlan) {
 	if err := proto.Unmarshal(compiled, rows); err != nil {
 		self.t.Fatal(err)
 	}
-	// readers take the head's settings as it holds them, the team's roles among them, and what the test turned on
+	// readers take the head's settings as it holds them, and what the test turned on
 	held, _, err := head.ServiceSettings()
 	if err != nil {
 		self.t.Fatal(err)
 	}
 	settings := proto.Clone(held).(*protocol.ServiceSettings)
-	settings.AuthFeatures = uint32(self.features)
+	settings.AuthFeatures |= uint32(self.features)
 	self.net.source.settings[[sha256.Size]byte(testConfigHeadSha256(version+1))] = settings
 	verdict, err := self.folds.pushThrough(self.net.makeBase(self.net.owner, rows, reached, version+1, folded.threshold))
 	if err != nil || !verdict.Accepted() {
@@ -126,17 +126,17 @@ func (self *testBridgeMoveWorld) view() *bridgeFileView {
 }
 
 // The Owner changes a role.
-func (self *testBridgeMoveWorld) change(change *TeamRoleChange) {
+func (self *testBridgeMoveWorld) change(change *testRoleChange) {
 	self.t.Helper()
 	view, state := self.view(), self.net.log.State()
 	view.self = self.net.owner.sidecarId
 	version := state.Base().GetConfigVersion()
 	tip := &ConfigHeadTip{Head: view.head, Version: version, Chain: sha256.Sum256(binary.BigEndian.AppendUint64(nil, version)), SupportsExactHead: true}
-	plan, err := planTeamRole(change, state, tip, view, &TeamAddressMoves{}, self.planSave(view.head))
+	plan, err := change.plan(self.t, tip, view, &TeamAddressMoves{}, self.planSave(view.head))
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	self.land(plan.Save)
+	self.land(plan)
 }
 
 // The address sidecarId holds, invalid for none.
@@ -155,6 +155,9 @@ func (self *testBridgeMoveWorld) claim() netip.Addr {
 	return filing.Address
 }
 
+// The range that these tests give a role, as the policy writes it and as it lies in the network's block.
+const testBridgeMoveHosts = "32.0/24"
+
 var testBridgeMoveRange = netip.MustParsePrefix("100.80.32.0/24")
 
 // A device whose person is given a role moves into its range by a statement of its own, once moves are on and not
@@ -168,7 +171,7 @@ func TestADeviceMovesItsOwnAddressWithItsFirstRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	world.change(&TeamRoleChange{Name: "contractors", New: true, Range: testBridgeMoveRange.String(), AddPeople: []string{"m@acme.example"}})
+	world.change(&testRoleChange{name: "contractors", new: true, addresses: testBridgeMoveHosts, addPeople: []string{"m@acme.example"}})
 	posted := world.api.postCount()
 	if retry := world.filer.keepAddress(ctx); retry != 0 || world.api.postCount() != posted || world.held(world.hostId) != old {
 		t.Fatalf("with moves off it retries in %s, posted %d and holds %s", retry, world.api.postCount()-posted, world.held(world.hostId))
@@ -178,7 +181,7 @@ func TestADeviceMovesItsOwnAddressWithItsFirstRole(t *testing.T) {
 	}
 
 	world.features = AuthFeatureAddressMoves
-	world.change(&TeamRoleChange{Name: "builders", New: true, Range: "100.80.48.0/24"})
+	world.change(&testRoleChange{name: "builders", new: true, addresses: "48.0/24"})
 	if retry := world.filer.keepAddress(ctx); retry != 0 {
 		t.Fatalf("the move retries in %s", retry)
 	}
@@ -218,7 +221,7 @@ func TestADeviceMovesItsOwnAddressWithItsFirstRole(t *testing.T) {
 
 	// taken out of the role, it waits the interval out from its last move, the base that folded that move or not
 	world.clock.current = time.UnixMilli(world.net.timeMs)
-	world.change(&TeamRoleChange{Name: "contractors", RemovePeople: []string{"m@acme.example"}})
+	world.change(&testRoleChange{name: "contractors", removePeople: []string{"m@acme.example"}})
 	posted = world.api.postCount()
 	if retry := world.filer.keepAddress(ctx); retry <= 9*time.Minute || 10*time.Minute < retry || world.api.postCount() != posted || world.held(world.hostId) != moved {
 		t.Fatalf("a device that moved a moment before moves again in %s, holding %s", retry, world.held(world.hostId))
@@ -227,13 +230,13 @@ func TestADeviceMovesItsOwnAddressWithItsFirstRole(t *testing.T) {
 	if retry := world.filer.keepAddress(ctx); retry != 0 || world.held(world.hostId) != old {
 		t.Fatalf("out of the role it retries in %s and holds %s, not %s", retry, world.held(world.hostId), old)
 	}
-	world.change(&TeamRoleChange{Name: "contractors", AddPeople: []string{"m@acme.example"}})
+	world.change(&testRoleChange{name: "contractors", addPeople: []string{"m@acme.example"}})
 	world.advance(11 * time.Minute)
 	if world.filer.keepAddress(ctx); world.held(world.hostId) != moved {
 		t.Fatalf("back in the role it holds %s, not %s", world.held(world.hostId), moved)
 	}
 	// the role itself taken away leaves the device where it stands: no range holds it then
-	world.change(&TeamRoleChange{Name: "contractors", Remove: true})
+	world.change(&testRoleChange{name: "contractors", remove: true})
 	world.advance(time.Hour)
 	posted = world.api.postCount()
 	if retry := world.filer.keepAddress(ctx); retry != 0 || world.held(world.hostId) != moved || world.api.postCount() != posted {
@@ -271,13 +274,13 @@ func TestAnAdminMovesADeviceThatIsOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	world.change(&TeamRoleChange{Name: "contractors", New: true, Range: testBridgeMoveRange.String(), AddPeople: []string{"m@acme.example"}})
+	world.change(&testRoleChange{name: "contractors", new: true, addresses: testBridgeMoveHosts, addPeople: []string{"m@acme.example"}})
 	posted := world.api.postCount()
 	if _, err := world.filer.AssignAddress(ctx, world.confirmed(), laptop, netip.Addr{}); !errors.Is(err, ErrAuthFeatureOff) {
 		t.Errorf("with moves off: %v", err)
 	}
 	world.features = AuthFeatureAddressMoves
-	world.change(&TeamRoleChange{Name: "builders", New: true, Range: "100.80.48.0/24"})
+	world.change(&testRoleChange{name: "builders", new: true, addresses: "48.0/24"})
 	for _, origin := range []*BridgeFileOrigin{world.mcp(), {Act: SidecarActHook}, {Act: SidecarActUnconfirmed}} {
 		if _, err := world.filer.AssignAddress(ctx, origin, laptop, netip.Addr{}); !errors.Is(err, ErrSidecarActMode) {
 			t.Errorf("origin %d: %v", origin.Act, err)
@@ -308,7 +311,7 @@ func TestADeviceKeepsItsAddressWhileItsRolesRangeIsFull(t *testing.T) {
 	ctx := context.Background()
 	old := world.claim()
 	world.features = AuthFeatureAddressMoves
-	world.change(&TeamRoleChange{Name: "contractors", New: true, Range: testBridgeMoveRange.String()})
+	world.change(&testRoleChange{name: "contractors", new: true, addresses: testBridgeMoveHosts})
 	holders := []testConfigDevice{}
 	for last := range uint32(254) {
 		holder := world.net.device("a holder "+string(rune('a'+last/26))+string(rune('a'+last%26)), world.member)
@@ -316,7 +319,7 @@ func TestADeviceKeepsItsAddressWhileItsRolesRangeIsFull(t *testing.T) {
 		world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_BRIDGE_ADDRESS, world.net.bridgeAddress(holder, testBridgeIpv4(100, 80, 32, 0)|(last+1)))
 		holders = append(holders, holder)
 	}
-	world.change(&TeamRoleChange{Name: "contractors", AddPeople: []string{"m@acme.example"}})
+	world.change(&testRoleChange{name: "contractors", addPeople: []string{"m@acme.example"}})
 	posted := world.api.postCount()
 	if _, err := world.filer.MoveAddress(ctx); !errors.Is(err, ErrTeamRoleRangeFull) {
 		t.Fatalf("a move into a full range: %v", err)
@@ -329,7 +332,7 @@ func TestADeviceKeepsItsAddressWhileItsRolesRangeIsFull(t *testing.T) {
 	if _, err := world.filer.MoveAddress(ctx); !errors.Is(err, ErrTeamRoleRangeFull) {
 		t.Fatalf("a move onto a tombstone: %v", err)
 	}
-	world.change(&TeamRoleChange{Name: "contractors", Range: "/23"})
+	world.change(&testRoleChange{name: "contractors", addresses: "/23"})
 	if world.filer.keepAddress(ctx); !netip.MustParsePrefix("100.80.33.0/24").Contains(world.held(world.hostId)) {
 		t.Fatalf("in the grown range it holds %s", world.held(world.hostId))
 	}
@@ -341,8 +344,8 @@ func TestADeviceKeepsItsAddressWhileItsRolesRangeIsFull(t *testing.T) {
 		t.Fatal(err)
 	}
 	policy := &teamBridgeAddressPolicy{
-		roles:     []*TeamRole{{Name: "everything", Range: TeamRoleRange{Length: 17}}},
-		firstRole: func(sidecarId Id) *TeamRole { return nil },
+		ranges: []aclRoleRange{{last: aclRoleHostEnd - 1}},
+		roleOf: func(sidecarId Id) *AclLocalRole { return nil },
 	}
 	view.policy = policy
 	if ipv4, err := policy.claim(plan, world.hostId, nil); err != nil || policy.holds(nil, ipv4&0xffff) {
@@ -362,7 +365,7 @@ func TestAVoidMoveIsNotFiledAgainAtOnce(t *testing.T) {
 	other := world.net.device("another device in the role's range", world.member)
 	world.net.admitDevice(world.laptop, other, 0)
 	world.features = AuthFeatureAddressMoves
-	world.change(&TeamRoleChange{Name: "contractors", New: true, Range: testBridgeMoveRange.String(), AddPeople: []string{"m@acme.example"}})
+	world.change(&testRoleChange{name: "contractors", new: true, addresses: testBridgeMoveHosts, addPeople: []string{"m@acme.example"}})
 	view := world.view()
 	plan, err := NewBridgeAddressPlan(view.block, view.ledger)
 	if err != nil {
@@ -396,9 +399,9 @@ func TestAnUpperAddressIsNoWayBackWhileTheLowerHalfHasRoom(t *testing.T) {
 	world := newTestBridgeMoveWorld(t, false)
 	world.claim()
 	world.features = AuthFeatureAddressMoves
-	world.change(&TeamRoleChange{Name: "contractors", New: true, Range: testBridgeMoveRange.String(), AddPeople: []string{"m@acme.example"}})
+	world.change(&testRoleChange{name: "contractors", new: true, addresses: testBridgeMoveHosts, addPeople: []string{"m@acme.example"}})
 	world.filer.keepAddress(context.Background())
-	world.change(&TeamRoleChange{Name: "contractors", RemovePeople: []string{"m@acme.example"}})
+	world.change(&testRoleChange{name: "contractors", removePeople: []string{"m@acme.example"}})
 	view := world.view()
 	if !view.moveDue(world.hostId) {
 		t.Fatal("no move is due out of the role's range")
@@ -444,14 +447,14 @@ func TestADeviceFollowsItsRolesRange(t *testing.T) {
 	world := newTestBridgeMoveWorld(t, false)
 	old := world.claim()
 	world.features = AuthFeatureAddressMoves
-	world.change(&TeamRoleChange{Name: "contractors", New: true, Range: testBridgeMoveRange.String(), AddPeople: []string{"m@acme.example"}})
+	world.change(&testRoleChange{name: "contractors", new: true, addresses: testBridgeMoveHosts, addPeople: []string{"m@acme.example"}})
 	config, seen := &testBridgeMoveConfig{testBridgeFileConfig: testBridgeFileConfig{net: world.net}}, []netip.Addr{}
 	look := func() { seen = append(seen, world.held(world.hostId)) }
 	config.steps = []func(){
 		look,
 		func() {
 			look()
-			world.change(&TeamRoleChange{Name: "contractors", RemovePeople: []string{"m@acme.example"}})
+			world.change(&testRoleChange{name: "contractors", removePeople: []string{"m@acme.example"}})
 			world.advance(time.Hour)
 			world.api.answers = []string{"refused"}
 		},
@@ -479,8 +482,8 @@ func TestNoAddressMovesWithoutARoleOfTheTeams(t *testing.T) {
 	world := newTestBridgeMoveWorld(t, true)
 	ctx, laptop := context.Background(), world.laptop.sidecarId
 	world.features = AuthFeatureAddressMoves
-	world.change(&TeamRoleChange{Name: "contractors", New: true})
-	world.change(&TeamRoleChange{Name: "contractors", Remove: true})
+	world.change(&testRoleChange{name: "contractors", new: true, addresses: "/24"})
+	world.change(&testRoleChange{name: "contractors", remove: true})
 	if !world.net.log.State().AuthFeatureOn(AuthFeatureAddressMoves) {
 		t.Fatal("moves are not on")
 	}
@@ -526,12 +529,12 @@ func TestASharedAddressFollowsItsHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	lan, wide := testBridgePrefix(192, 168, 9, 9, 32), testBridgePrefix(100, 80, 0, 0, 24)
-	world.change(&TeamRoleChange{Name: "contractors", New: true, Range: testBridgeMoveRange.String(), AddPeople: []string{"m@acme.example"}})
+	world.change(&testRoleChange{name: "contractors", new: true, addresses: testBridgeMoveHosts, addPeople: []string{"m@acme.example"}})
 	if got := compiler().shareTarget(shared); !proto.Equal(got, shared) {
 		t.Errorf("with moves off it reaches %v", got)
 	}
 	world.features = AuthFeatureAddressMoves
-	world.change(&TeamRoleChange{Name: "builders", New: true, Range: "100.80.48.0/24"})
+	world.change(&testRoleChange{name: "builders", new: true, addresses: "48.0/24"})
 	world.filer.keepAddress(context.Background())
 	if got := compiler().shareTarget(shared); bridgeAddressOf(got.GetAddress()) != world.held(world.hostId) || world.held(world.hostId) == old || got.GetLength() != 32 {
 		t.Errorf("after the move it reaches %v, the host at %s", got, world.held(world.hostId))

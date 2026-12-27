@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -74,7 +73,7 @@ func (self *HarnessPiEntry) ContextEditTail() (string, bool) {
 var errHarnessContextEditRefused = errors.New("context edit refused")
 
 // A protocol tool name written into a drop stub never carries free-form text.
-var harnessContextEditResultNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+var harnessContextEditResultNamePattern = &lazyRegexp{expression: `^[A-Za-z0-9_-]+$`}
 
 // Arguments carry no protection metadata. Only the native execution evidence
 // can attest that a result does not record an approval.

@@ -61,7 +61,11 @@ func (self *testConfigNet) pushSigned(signed *bridge.Signed) ConfigVerdict {
 // FS-124: the laptop's covered revocation of the phone is refused without its countersignature and with every wrong
 // one, and lands with its own key's; the device's own sign-out needs none, and a countersignature on it is ignored.
 func TestACoveredStatementNeedsItsSignersPresenceCountersignature(t *testing.T) {
-	for _, alg := range []bridge.KeyAlg{bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256} {
+	for _, alg := range []bridge.KeyAlg{
+		bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256,
+		bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256,
+		bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256,
+	} {
 		net := newTestConfigPresenceNet(t, alg)
 		revoke := func() []byte {
 			return net.sign(net.laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.phone, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
@@ -128,7 +132,11 @@ func TestARevokedOrExpiredKeyCountersignsNothing(t *testing.T) {
 
 // §7.9's act: five statements countersigned once verify each alone, landing in any order, and an act of one too.
 func TestAFiveStatementActVerifiesInAnyOrder(t *testing.T) {
-	for _, alg := range []bridge.KeyAlg{bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256} {
+	for _, alg := range []bridge.KeyAlg{
+		bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256,
+		bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256,
+		bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256,
+	} {
 		net := newTestConfigPresenceNet(t, alg)
 		devices := []testConfigDevice{}
 		for _, label := range []string{"a", "b", "c", "d", "e"} {

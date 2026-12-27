@@ -3,7 +3,7 @@
 // What the daemon's builder gives the bridge of a standing network, each part asked of the bridge it built: a part the
 // builder leaves out refuses nothing and logs nothing, and the bridge runs on without it.
 
-package main
+package cli
 
 import (
 	"context"
@@ -117,20 +117,12 @@ func TestBuiltBridgeRenewsTheSignerOfAnAcceptedShare(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(running.InstallConfigKeys(testUrForwardKeys{key}))
-	store, err := running.LocalStore().Directory(urBridgeShareKeysDirectory, urBridgeShareKeysClass)
-	if err != nil {
-		t.Fatal(err)
-	}
-	shareKeys, err := sidecar.NewBridgeShareKeyLocalStore(store)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyring, err := sidecar.NewBridgeShareKeyring(&sidecar.BridgeShareKeyringArgs{Store: shareKeys})
+	shareArgs, err := running.BridgeShareFilerArgs()
 	if err != nil {
 		t.Fatal(err)
 	}
 	shareId := network.Id("accepted share")
-	if _, err := keyring.Create(ctx, shareId); err != nil {
+	if _, err := shareArgs.Keys.Create(ctx, shareId); err != nil {
 		t.Fatal(err)
 	}
 

@@ -16,9 +16,10 @@
 //	run        a Harness's or a gateway grant's budget for its run, which its holder passes
 //	own        a Harness agent's budget for a day or a month: smaller than the agent's, so the Harness holds each of its
 //	           calls in it in the device's ledger (harness_run_budget.go)
-//	grant      a gateway grant's by UTC day and month (§8.6): its own amount, and never more than its agent's budget of
-//	           that period, which is the grant's where it names no amount. A raise asked for the grant lifts its own
-//	           amount with its agent's budget, and as long. The device's alone; the broker holds the agent's
+//	grant      a gateway grant's by UTC day and month (§8.6), which the gateway holds beside these (gateway_budget.go):
+//	           its own amount, and never more than its agent's budget of that period, which is the grant's where it
+//	           names no amount. A raise asked for the grant lifts its own amount with its agent's budget, and as long.
+//	           The device's alone; the broker holds the agent's
 //	raises     an approved kind-21 raise lifts the one budget it names, for its period, until its expiry (§7.4, §8.6)
 //
 // ClampGrant holds a gateway grant's or a Harness agent's budget to the default for its agent unless an approved
@@ -88,8 +89,11 @@ const (
 	// A Harness agent's own day or month (HarnessBudget), apart from the agent budget of the same period, in which the
 	// router's check counts every charge of the agent already.
 	ComputeBudgetNameOwn = "own"
-	// A gateway grant's, over the calls made under it.
+	// A gateway grant's own for a day or a month, over the calls made under it and below its agent's (§8.6): the
+	// device's alone.
 	ComputeBudgetNameGrant = "grant"
+	// What a member may spend through one agent of another's that they were given: their grant's limit, under its id.
+	ComputeBudgetNameGuest = "guest"
 )
 
 // One budget that caps a call.
@@ -105,6 +109,8 @@ type ComputeBudget struct {
 	DeviceCounts bool
 	// Where a kind-21 raise lifted it, the raise's expiry; zero otherwise.
 	RaisedUntil time.Time
+	// When a guest's limit ends with its grant, so that the ledger keeps its tally that long; zero for any other's.
+	Ends time.Time
 }
 
 // The budget's key in a ledger: its name, its subject and its period.

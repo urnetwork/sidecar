@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur admin directory's show (admin_directory_cmd.go) and the ServiceSettings record holding its settings (QD-1207): the
 // show prints the settings and, under them, the record where its signer no longer stands, with that signer, its member,

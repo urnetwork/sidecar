@@ -400,7 +400,7 @@ func (self *Sidecar) ChangeMemberRole(ctx context.Context, args *MemberRoleArgs)
 	} else if covered && args.Check == nil {
 		return nil, ErrSidecarActPresence
 	}
-	act.recheck = func() error {
+	act.ready = func() error {
 		if plan.AdminSet {
 			if _, err := self.newestMemberState(ctx); err != nil {
 				return err

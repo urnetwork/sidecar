@@ -12,11 +12,6 @@ import (
 	"testing"
 )
 
-// A registry entry that constructed component under name.
-func testAreasEntry(name string, component any) *sidecarComputeEntry {
-	return &sidecarComputeEntry{registration: &sidecarComputeRegistration{name: name}, component: component}
-}
-
 // Gives sidecar components beside those it constructed.
 func testAddComputeEntries(sidecar *Sidecar, entries ...*sidecarComputeEntry) {
 	standing := sidecar.compute.Load().(*sidecarComputeComponents)

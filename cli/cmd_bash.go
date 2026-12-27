@@ -1,6 +1,6 @@
 // ur bash (§37.16) forwards a single command to an attested enclave.
 // The invoking terminal can neither answer a prompt nor supply a value.
-package main
+package cli
 
 import (
 	"context"

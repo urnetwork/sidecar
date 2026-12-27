@@ -802,7 +802,7 @@ func sshKeyConfigStanding(client *ConfigClient) (*ConfigState, string) {
 	if state == nil || state.NetworkId() != client.NetworkId() || client.Log() != log || unready() {
 		return nil, starting
 	}
-	if client.startFork.Load() != nil || log.fork != nil || log.rederive != nil {
+	if client.stoppedAtStart() || log.fork != nil || log.rederive != nil {
 		return nil, "this device's configuration is in doubt"
 	}
 	if !client.withheldSince.IsZero() {

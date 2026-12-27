@@ -29,6 +29,7 @@ import (
 	"github.com/urnetwork/connect"
 	connectprotocol "github.com/urnetwork/connect/protocol"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -1244,5 +1245,42 @@ func TestPageWitnessReadsTheState(t *testing.T) {
 	// a repo nobody else reads is this member's own
 	if pageWitnessShared(state, net.owner.sidecarId, NewId(), true) {
 		t.Error("a repo no one reads is shared")
+	}
+}
+
+// Which device a wake is asked for: this member's own standing ones, and never this device, another member's, a revoked
+// one, one the state doesn't hold, or an indexer, which is an always-on daemon.
+func TestPageWitnessNamesAPhoneThatMaySleep(t *testing.T) {
+	net := newTestConfigNet(t)
+	phone := net.device("phone", net.ownerMemberId)
+	net.admitDevice(net.owner, phone, 0)
+	daemon := net.device("always-on daemon", net.ownerMemberId)
+	net.admitDevice(net.owner, daemon, 0)
+	otherDevice := net.admitMemberDevice("another")
+	revoked := net.device("revoked device", net.ownerMemberId)
+	net.admitDevice(net.owner, revoked, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(revoked, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	if !pageWitnessMaySleep(net.log.State(), net.owner.sidecarId, daemon.sidecarId) {
+		t.Error("a device that is no indexer yet is left asleep")
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(daemon, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false))
+	state := net.log.State()
+	for _, c := range []struct {
+		name      string
+		state     *ConfigState
+		sidecarId Id
+		want      bool
+	}{
+		{name: "the member's phone", state: state, sidecarId: phone.sidecarId, want: true},
+		{name: "this device", state: state, sidecarId: net.owner.sidecarId},
+		{name: "the indexer", state: state, sidecarId: daemon.sidecarId},
+		{name: "another member's device", state: state, sidecarId: otherDevice.sidecarId},
+		{name: "a revoked device", state: state, sidecarId: revoked.sidecarId},
+		{name: "a device never admitted", state: state, sidecarId: NewId()},
+		{name: "no state", state: nil, sidecarId: phone.sidecarId},
+	} {
+		if got := pageWitnessMaySleep(c.state, net.owner.sidecarId, c.sidecarId); got != c.want {
+			t.Errorf("%s: a wake asked for %v", c.name, got)
+		}
 	}
 }

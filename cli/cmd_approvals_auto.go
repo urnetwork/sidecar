@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur approvals (DESIGN-COMPUTE §27.10, §27.11; SAFE-M13-10): the person's one switch for automatic approvals and their
 // acknowledgment of approvals:auto, as the daemon reads them from the member's vault (approvals.settings), and the
@@ -7,7 +7,7 @@ package main
 // running ur cannot set it; without a terminal nothing is asked and nothing changes. `ur approvals --auto` prints the
 // plain history of automatic decisions (approvals.history; SAFE-M13-11, QD-1676): each as "approved automatically by
 // this device's check", naming the device and the model, never the person, with what the record holds of what the
-// check read.
+// check read. What was approved for longer than one time is ur approvals lasting (cmd_approvals_lasting.go).
 
 import (
 	"context"
@@ -23,13 +23,15 @@ import (
 
 const urApprovalsUsage = "  ur approvals [--json] [--network=<net>]\n" +
 	"  ur approvals --auto [--since=<time>] [--json] [--network=<net>]\n" +
-	"  ur approvals mode (auto | ask) [--network=<net>]"
+	"  ur approvals mode (auto | ask) [--network=<net>]\n" +
+	"  ur approvals lasting [--json] [--network=<net>]\n" +
+	"  ur approvals take-back <id> [--network=<net>]"
 
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "approvals",
 		usage:   urApprovalsUsage,
-		summary: "show or set your automatic approvals switch and its disclosure acknowledgment",
+		summary: "show or set your automatic approvals switch, and list or take back what you approved for longer than one time",
 		run:     runUrApprovals,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urApprovalsSettingsMethods)
@@ -50,6 +52,12 @@ func runUrApprovals(ctx context.Context, cli *urCli, options docopt.Opts) error 
 	network := urOptionString(options, "--network")
 	if urOptionBool(options, "mode") {
 		return runUrApprovalsMode(ctx, cli, network, options)
+	}
+	if urOptionBool(options, "lasting") {
+		return runUrApprovalsLasting(ctx, cli, network, options)
+	}
+	if urOptionBool(options, "take-back") {
+		return runUrApprovalsTakeBack(ctx, cli, network, options)
 	}
 	if urOptionBool(options, "--auto") {
 		return runUrApprovalsHistory(ctx, cli, network, options)
@@ -225,6 +233,10 @@ func runUrApprovalsHistory(ctx context.Context, cli *urCli, network string, opti
 	}
 	if !history.Complete {
 		cli.printf("this device has not read the whole vault yet, so the history may lack decisions\n")
+	}
+	if 0 < history.UncheckedCount {
+		cli.printf("%d more automatic decisions could not be checked: the device that wrote them was removed before this one read them\n",
+			history.UncheckedCount)
 	}
 	return nil
 }

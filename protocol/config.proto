@@ -68,6 +68,9 @@ enum IndexerScope {
   INDEXER_SCOPE_UNSPECIFIED = 0;
   INDEXER_SCOPE_NETWORK = 1;
   INDEXER_SCOPE_MEMBER = 2;
+  // no indexer: the network's storage belongs to the hosted store, and what hasn't arrived there is with the subject,
+  // whose store it was (§7.9's upgrade row). store and services empty
+  INDEXER_SCOPE_HOSTED = 3;
 }
 
 // Readers ignore a value they do not know; embed comes later.
@@ -91,6 +94,35 @@ message IndexerSet {                   // network: an Owner or Admin; member: a 
   // enclaves feature, an enclave's 16-byte id in place of sidecar_id, which is then empty: network scope only, by an
   // Owner's or Admin's device, readers resolving it to the enclave's running incarnation
   bytes enclave_id = 7;
+  // under INDEXER_SCOPE_HOSTED alone (decision 1347): the subject's own word that its store is given over; a retirement
+  // of a designation that has one names it by migration_id alone
+  HostedMerge merge = 8;
+  // DESIGN-COMPUTE §11.10 (decision 1543): beside enclave_id, its services, sealed as sealed_services are and in their
+  // place, and with that the signer's yes that the one enclave it names receives the network's mail. The place says it in
+  // the clear, since every reader has to judge it alike and the gates open no services. Only under the enclave_mail
+  // feature. To a reader from before the field such a statement designates no service, which it refuses, so none takes it
+  // for a designation without the mail. In every other form the field counts for nothing, as to that reader
+  bytes sealed_mail_services = 9;
+}
+
+// A device's own store given over to the hosted store, whose log this is (§7.9's merge row). From its entry on the
+// hosted store alone takes that store's writes.
+message HostedMerge {
+  bytes source_genesis_sha256 = 1;     // SHA-256 of that store's Signed Genesis
+  bytes migration_id = 2;              // the move's identity, 16 random bytes
+  repeated HostedMergeWriter writers = 3;   // ascending by sidecar_id, at most 256
+  repeated HostedMergeRepo repos = 4;  // ascending by repo_id, at most 2,048: what the move brings, and nothing else is
+}
+
+message HostedMergeRepo {              // a repo as its hidden copy was compared and filed before this entry
+  bytes repo_id = 1;
+  bytes refs_sha256 = 2;               // the RFC 9162 root over its refs' moved heads by ref_id (EvsMoved.refs_proof)
+  bytes group_form_sha256 = 3;         // SHA-256 of the Signed GroupForm that carries its keys
+}
+
+message HostedMergeWriter {            // a sidecar that wrote sessions in that store and that this log never admitted
+  bytes sidecar_id = 1;
+  bytes identity_key_sha256 = 2;       // its identity key's hash (§6.9), as that store's log held it
 }
 
 message IndexerServices {
@@ -131,8 +163,8 @@ message KeyRegister {                  // the member's consented, approval-capab
   int64 not_after = 8;                 // ms since the epoch
   // protos-bridge-presence-gaps #3 (QD-086): purpose presence only, written last, 9 then 10. The new key
   // signs the received body before field 9's first byte, as §6.9's signed bytes with purpose key-proof
-  // and type SIGNED_KEY_REGISTER, which a verifier slices and never re-marshals: a DER signature here for
-  // both §16.6 profiles, and for webauthn-es256 its authenticator_data and client_data_json in field 10,
+  // and type SIGNED_KEY_REGISTER, which a verifier slices and never re-marshals: its signature here, as its
+  // §16.6 profile has it, and for a WebAuthn key its authenticator_data and client_data_json in field 10,
   // the challenge being those bytes' SHA-256. Nothing may follow them.
   bytes key_signature = 9;
   WebAuthnEvidence key_webauthn = 10;
@@ -154,6 +186,9 @@ message Delegation {                   // owner, admin, or tag-owning network ad
   ForwardScope forward = 7;            // set means a forwarding Delegation (D-TEAM-33, owner decision 197):
                                        //   no tag_ids, max_admits 0 and not_after 0, so a reader that does
                                        //   not know this field refuses the statement for its missing not_after
+  bytes go_app = 8;                    // 16 random bytes: a Go app's Delegation (DESIGN-COMPUTE.md §58.6; CO-200,
+                                       //   CO-201), signed by any member's own device, never with forward; its
+                                       //   one tag is derived from the signer's member and these bytes
 }
 
 message DelegationRevoke {
@@ -191,6 +226,12 @@ enum SelfAdmitMode {                   // owner decision 112; device-signed self
   SELF_ADMIT_MODE_UNSPECIFIED = 0;     // on
   SELF_ADMIT_MODE_ON = 1;
   SELF_ADMIT_MODE_OFF = 2;
+}
+
+enum GoAppsMode {                      // whether the members' Go apps join the network (CO-201)
+  GO_APPS_MODE_UNSPECIFIED = 0;        // on
+  GO_APPS_MODE_ON = 1;
+  GO_APPS_MODE_OFF = 2;
 }
 
 enum DirectoryRunsMode {
@@ -249,32 +290,18 @@ message ServiceSettings {
   repeated TeamScopeRow team_scopes = 10;  // Team scopes' first bindings, in label order (QD-1163)
   uint32 auth_features = 11;           // the authorization features the network turned on (DESIGN-COMPUTE §16.6;
                                        // owner decision 775): agent_repos 1, compute_policy 2, listeners 4,
-                                       // enclaves 8, implicit_tag_owners 16, address_moves 32; bits only accumulate, each on from the first base whose head
-                                       // sets it, and compiled into ProjectionSettings.auth_features
+                                       // enclaves 8, implicit_tag_owners 16, address_moves 32, publish_until_ended 512
+                                       // (the default policies' rule for a public name with no end), mail_rules 1024
+                                       // (their mail rules); bits only accumulate, each on from the first base whose
+                                       // head sets it, and compiled into ProjectionSettings.auth_features
 
   // QD-1587's reviewed inventory (QD-1754, QD-1801): the 32-byte commitment to the head's tags file an Owner's or
   // Admin's activation of implicit_tag_owners reviewed, which a head with no document must still hold for its compile
   // to project the direct-admission list (AclRows.implicit_admission_tag_ids); empty for none
   bytes implicit_tag_inventory_sha256 = 12;
-  repeated TeamRole team_roles = 13;   // the Team's own roles (§7.5, §17.4; owner decisions 909, 911), in the order an
-                                       // admin gave them, which is the order a device's first role is read in; a reader
-                                       // from before the field skips it and an older writer's save keeps it
-}
-
-// One of a Team's own roles, signed as every setting is, by an Owner's or Admin's device: what the policy document cannot
-// hold beside the group:, tag: and rules the role compiles to (§8.5). No server reads it, and no reader refuses a head
-// for a row: one that breaks a rule against the rows before it gives no range (TeamRolesOf).
-message TeamRole {
-  bytes  role_id = 1;                  // 16 B, of the head the role was made on, kept for its life
-  string name = 2;                     // a tag's alphabet, 1 to 50 bytes
-  string group = 3;                    // group:<group>, its people: its name, or an identity provider's <name>@<domain>
-  string tag = 4;                      // tag:<tag>, its devices
-  uint32 range_host_bits = 5;          // the range's first address by its host half, the low 16 bits, which stay the
-                                       // same when an admin cycles the block; in the lower /17, past <block>.0.0/24
-  uint32 range_length = 6;             // the range's prefix length, 24 to 20
-  MemberRole management_role = 7;      // the built-in role whose management rights the role's people are given, each by
-                                       // that built-in role's own signed change (§7.5); 0 for network access alone. It
-                                       // grants nothing by itself
+  reserved 13;                         // the first draft's rows of a Team's own roles; a role's one place is the access
+                                       //   policy's `roles` (§8.5) with RoleRights (§7.5)
+  GoAppsMode go_apps = 14;             // on (CO-201)
 }
 
 enum VersioningMode {

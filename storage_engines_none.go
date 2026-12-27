@@ -13,6 +13,11 @@ type StorageFs interface {
 	storageFsNone()
 }
 
+// Nothing keeps a store on this leg: the only value a host can give is nil.
+type StorageKeeper interface {
+	storageKeeperNone()
+}
+
 // Stands where the ServiceHost would: this leg has none, and nothing here makes one.
 type storageEnginesNoHost struct{}
 

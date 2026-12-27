@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -48,7 +49,11 @@ var testCloudEnvironmentReaders = []string{
 	// ur gateway run's runner, which passes its whole environment on to the harness it starts, less the names it sets
 	// to its own base URL and session key, reading no variable (DESIGN-COMPUTE §8.8, Q-GW-6; GW-M12-08)
 	"cli/cmd_gateway_run.go",
+	// asks an installed harness for its version, with the environment that the person's programs have
+	"cli/cmd_gateway_status.go",
 	"cli/commands.go",
+	// APPIMAGE alone, the file that the Linux app was started from
+	"cli/in_app.go",
 	"cli/keychain_linux.go",
 	"cli/unit_linux.go",
 	// The Linux file editor uses only XDG_RUNTIME_DIR for its temporary directory.
@@ -56,6 +61,9 @@ var testCloudEnvironmentReaders = []string{
 	"daemon_socket_unix.go",
 	// the enclave's seccomp shim, which passes its whole environment on to the program it execs, reading no variable
 	"enclave_container_linux.go",
+	// ur jj setup, which passes its whole environment on to the person's jj and compares its PATH, reading no other
+	// variable. testCloudJjInheritors holds who may leave it to do so.
+	"evs_local_jj.go",
 	// the same shim of a private command (HUMAN-5; DESIGN-COMPUTE 37.16), whose values come on descriptors instead
 	"enclave_container_private_linux.go",
 	// a test binary's stand-in for the agents' container, which reads PATH alone for the commands it starts
@@ -63,14 +71,21 @@ var testCloudEnvironmentReaders = []string{
 	"identity_host_stores.go",
 	// the ur-engine helper's main, which reads what to confine itself to, three directories, and passes its whole
 	// environment on to its exec into the confined image (INFER-M11-05)
-	"infer_engine_litert.go",
+	"infer_engine_helper_main.go",
 	// a test binary serving as ur-engine, which confines itself by the same three directories and exec
 	"infer_engine_testhooks.go",
 	"mcp/restore_point.go",
 	// The Antigravity desktop passes only the fixed session names checked below.
 	"plan_google_process_unix.go",
+	// ProgramEnvironment, the environment for git and the person's other programs less what an AppImage put there. Who
+	// calls it is in this list too.
+	"program_environment.go",
 	"state_dir.go",
 }
+
+// The files that may open the person's jj without giving it an environment, so that it inherits this process's: the ur
+// command alone. The daemon and the harnesses it starts name the environment, or a key in theirs would reach jj.
+var testCloudJjInheritors = []string{"cli/cmd_jj.go"}
 
 // A directory the release puts a tagged module in, such as v2026 (§4.9).
 var testCloudVersionDirectoryPattern = regexp.MustCompile(`^v[0-9]+$`)
@@ -202,6 +217,81 @@ func testCloudReviewedRead(file string, parsed *ast.File) bool {
 	return len(reads) == 1 && reads[0] == allowed
 }
 
+// Whether a file opens jj without giving it an environment. Only a call with its arguments written out in place, an
+// Environment among them that is not nil, gives one; any other use of OpenEvsJj counts as none.
+func testCloudJjInherits(parsed *ast.File) bool {
+	const open = "OpenEvsJj"
+	given := map[*ast.Ident]bool{}
+	inherits := false
+	ast.Inspect(parsed, func(node ast.Node) bool {
+		switch item := node.(type) {
+		case *ast.FuncDecl:
+			given[item.Name] = true
+		case *ast.CallExpr:
+			var name *ast.Ident
+			switch fun := item.Fun.(type) {
+			case *ast.Ident:
+				name = fun
+			case *ast.SelectorExpr:
+				name = fun.Sel
+			}
+			if name == nil || name.Name != open || len(item.Args) != 2 {
+				return true
+			}
+			address, ok := item.Args[1].(*ast.UnaryExpr)
+			if !ok || address.Op != token.AND {
+				return true
+			}
+			args, ok := address.X.(*ast.CompositeLit)
+			if !ok {
+				return true
+			}
+			for _, element := range args.Elts {
+				field, ok := element.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				key, isIdent := field.Key.(*ast.Ident)
+				value, isValueIdent := field.Value.(*ast.Ident)
+				if isIdent && key.Name == "Environment" && !(isValueIdent && value.Name == "nil") {
+					given[name] = true
+				}
+			}
+		case *ast.Ident:
+			// a call is seen before its name
+			if item.Name == open && !given[item] {
+				inherits = true
+			}
+		}
+		return true
+	})
+	return inherits
+}
+
+// A call that leaves the environment out, gives nil, or hides its arguments counts as inheriting.
+func TestCloudJjInheritsUnlessGivenAnEnvironment(t *testing.T) {
+	for _, test := range []struct {
+		name, body string
+		inherits   bool
+	}{
+		{name: "none given", body: "sidecar.OpenEvsJj(ctx, &sidecar.EvsJjArgs{Path: path})", inherits: true},
+		{name: "nil given", body: "sidecar.OpenEvsJj(ctx, &sidecar.EvsJjArgs{Path: path, Environment: nil})", inherits: true},
+		{name: "arguments made elsewhere", body: "args := &EvsJjArgs{Environment: environment}; OpenEvsJj(ctx, args)", inherits: true},
+		{name: "no direct call", body: "open := sidecar.OpenEvsJj; open(ctx, args)", inherits: true},
+		{name: "one of two", body: "OpenEvsJj(ctx, &EvsJjArgs{Environment: environment}); OpenEvsJj(ctx, &EvsJjArgs{})", inherits: true},
+		{name: "given", body: "sidecar.OpenEvsJj(ctx, &sidecar.EvsJjArgs{Path: path, Environment: environment})", inherits: false},
+		{name: "not used", body: "sidecar.OpenOther(ctx, &sidecar.EvsJjArgs{Path: path})", inherits: false},
+	} {
+		parsed, err := parser.ParseFile(token.NewFileSet(), "fixture.go", "package fixture\nfunc OpenEvsJjFixture() { "+test.body+" }", parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("%s did not parse: %v", test.name, err)
+		}
+		if testCloudJjInherits(parsed) != test.inherits {
+			t.Errorf("%s: inherits %t", test.name, !test.inherits)
+		}
+	}
+}
+
 // Recognize only the reviewed environment reads in their designated files.
 func TestCloudReviewedEnvironmentNames(t *testing.T) {
 	const editor = "daemon_file_editor_copy_unix.go"
@@ -262,6 +352,7 @@ func TestNoKeyInAgentEnv(t *testing.T) {
 	// the source: every read of the environment in ur's own packages
 	sourceFilePaths := testCloudSourceFiles(t, "..")
 	readers := map[string]bool{}
+	jjInheritors := []string{}
 	fileSet := token.NewFileSet()
 	for _, file := range slices.Sorted(maps.Keys(sourceFilePaths)) {
 		parsed, err := parser.ParseFile(fileSet, sourceFilePaths[file], nil, parser.SkipObjectResolution)
@@ -270,6 +361,9 @@ func TestNoKeyInAgentEnv(t *testing.T) {
 		}
 		if (file == "daemon_file_editor_copy_unix.go" || file == "plan_google_process_unix.go") && !testCloudReviewedRead(file, parsed) {
 			t.Errorf("%s reads outside its reviewed environment names", file)
+		}
+		if testCloudJjInherits(parsed) {
+			jjInheritors = append(jjInheritors, file)
 		}
 		ast.Inspect(parsed, func(node ast.Node) bool {
 			switch node := node.(type) {
@@ -285,6 +379,9 @@ func TestNoKeyInAgentEnv(t *testing.T) {
 					name = fun.Name
 				case *ast.SelectorExpr:
 					name = fun.Sel.Name
+				}
+				if name == "ProgramEnvironment" {
+					readers[file] = true
 				}
 				if lowered := strings.ToLower(name); lowered != "getenv" && lowered != "lookupenv" {
 					return true
@@ -312,6 +409,9 @@ func TestNoKeyInAgentEnv(t *testing.T) {
 	slices.Sort(found)
 	if !slices.Equal(found, testCloudEnvironmentReaders) {
 		t.Errorf("the files reading the environment:\n%s\nlisted:\n%s", strings.Join(found, "\n"), strings.Join(testCloudEnvironmentReaders, "\n"))
+	}
+	if !slices.Equal(jjInheritors, testCloudJjInheritors) {
+		t.Errorf("the files whose jj inherits the environment: %v, listed: %v", jjInheritors, testCloudJjInheritors)
 	}
 }
 
@@ -454,6 +554,50 @@ func TestCloudConnectCommand(t *testing.T) {
 	}
 	if strings.Contains(got, harnessCloudKeyPrefix) {
 		t.Error("the committed command holds a key's prefix")
+	}
+}
+
+// The hook's line at a session's start names the machine's network, for the person: by name and id, by the id alone where
+// the name holds an address, and which device was left behind where a sign-in was given up. It is a JSON object with the
+// one field Claude Code shows the user, and no other harness, event or half-read event gets one.
+func TestHookNamesTheEphemeralMachinesNetwork(t *testing.T) {
+	networkId, clientId := sidecar.NewId(), sidecar.NewId()
+	event := &HookEvent{Harness: claudeHookHarness, Kind: HookEventSessionStart}
+	message := func(network *sidecar.DaemonEphemeralNetwork) string {
+		t.Helper()
+		answer := map[string]string{}
+		if err := json.Unmarshal(HookEphemeralNetworkNotice(event, network), &answer); err != nil || len(answer) != 1 {
+			t.Fatalf("the notice of %+v: %v, %v", network, answer, err)
+		}
+		return answer["systemMessage"]
+	}
+	named := message(&sidecar.DaemonEphemeralNetwork{NetworkId: networkId, Name: `a "synthetic" net`})
+	if !strings.Contains(named, `"a \"synthetic\" net" (`+networkId.String()+`)`) || !strings.Contains(named, "end this session") {
+		t.Errorf("a named network: %q", named)
+	}
+	for _, name := range []string{"", "dana@example.com"} {
+		if text := message(&sidecar.DaemonEphemeralNetwork{NetworkId: networkId, Name: name}); !strings.Contains(text, "the network "+networkId.String()+".") || strings.Contains(text, "@") {
+			t.Errorf("the name %q: %q", name, text)
+		}
+	}
+	left := message(&sidecar.DaemonEphemeralNetwork{NetworkId: networkId, LeftClientId: &clientId})
+	if !strings.Contains(left, "not signed in") || !strings.Contains(left, clientId.String()) || !strings.Contains(left, networkId.String()) {
+		t.Errorf("a device left behind: %q", left)
+	}
+	network := &sidecar.DaemonEphemeralNetwork{NetworkId: networkId}
+	for _, other := range []*HookEvent{
+		nil,
+		{Harness: "codex", Kind: HookEventSessionStart},
+		{Harness: claudeHookHarness, Kind: HookEventStop},
+		{Harness: claudeHookHarness, Kind: HookEventSessionStart, Drifted: true},
+		{Harness: claudeHookHarness, Kind: HookEventSessionStart, Unknown: true},
+	} {
+		if notice := HookEphemeralNetworkNotice(other, network); notice != nil {
+			t.Errorf("%+v is answered %q", other, notice)
+		}
+	}
+	if notice := HookEphemeralNetworkNotice(event, nil); notice != nil {
+		t.Errorf("no network is answered %q", notice)
 	}
 }
 

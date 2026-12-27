@@ -838,13 +838,18 @@ func (self *EvsPinStore) Imports(repoId Id) ([]*EvsImportTaken, error) {
 	if err := self.load(); err != nil {
 		return nil, err
 	}
+	return self.loadedImports(repoId), nil
+}
+
+// Imports of a store that is loaded, for a caller that holds writeLock.
+func (self *EvsPinStore) loadedImports(repoId Id) []*EvsImportTaken {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	imports := []*EvsImportTaken{}
 	for _, taken := range self.repoIdImports[repoId] {
 		imports = append(imports, taken.clone())
 	}
-	return imports, nil
+	return imports
 }
 
 // The repos whose import took versions this device had read, each with what it lost, for the person.
@@ -915,30 +920,30 @@ func (self *EvsPinStore) countKeptTip(repoId Id, migrationId Id, refId Id) error
 
 // Keeps what change makes of the repo's imports, durably, one change at a time; nothing where it answers false.
 func (self *EvsPinStore) changeImports(repoId Id, change func(imports []*EvsImportTaken) ([]*EvsImportTaken, bool)) error {
-	if err := self.load(); err != nil {
-		return err
-	}
-	self.writeLock.Lock()
-	defer self.writeLock.Unlock()
-	imports, err := self.Imports(repoId)
-	if err != nil {
-		return err
-	}
-	imports, changed := change(imports)
-	if !changed {
+	return retryStaleSidecarStore(context.Background(), self.store, func() error {
+		batch := NewSidecarStoreBatch(self.store)
+		if err := self.load(); err != nil {
+			return err
+		}
+		self.writeLock.Lock()
+		defer self.writeLock.Unlock()
+		imports, changed := change(self.loadedImports(repoId))
+		if !changed {
+			return nil
+		}
+		data, err := json.Marshal(imports)
+		if err != nil {
+			return err
+		}
+		batch.Put(self.store, evsImportDirectory+repoId.String(), data)
+		if err := batch.Commit(); err != nil {
+			return err
+		}
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.repoIdImports[repoId] = imports
 		return nil
-	}
-	data, err := json.Marshal(imports)
-	if err != nil {
-		return err
-	}
-	if err := self.writeFile(evsImportDirectory+repoId.String(), data); err != nil {
-		return err
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.repoIdImports[repoId] = imports
-	return nil
+	})
 }
 
 // Every repo's kept imports, for load.

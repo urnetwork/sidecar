@@ -74,14 +74,8 @@ type EvsSettings struct {
 	// Non-positive bounds nothing.
 	HeadForkAlarmCount int
 	// The per-path read records a head reader keeps for one network, least recently used out
-	// (g0-recheck-0-head-reader-read-paths#1): 16,384.
+	// (g0-recheck-0-head-reader-read-paths#1): 65,536 (DESIGN-COMPUTE §53.7).
 	HeadReadRecordCount int
-	// How many records past the excess an eviction takes, at most a sixteenth of HeadReadRecordCount, so a reader of
-	// more paths than that count evicts once in as many reads: 1,024. Non-positive takes the excess alone.
-	HeadReadEvictCount int
-	// How many of a repo's read records raised since its whole file was written are kept in the file beside it
-	// before all are written again: 256. Non-positive writes all at every read.
-	HeadReadChangeCount int
 	// The in-memory bytes the blobs of one operation share, a read's, a plan's, a push's or an export's (BlobBudget;
 	// owner decision 814), a delta base's among them: 1 MiB (§11.7). Past it a blob goes to the sealed local store, so
 	// a whole path streams within R-EVS-14's 4 MiB on phones.
@@ -91,6 +85,9 @@ type EvsSettings struct {
 	PushPartReadCount int
 	// The most versions one History walks: 1,000, a page of the log's.
 	HistoryVersionCount int
+	// The most keys one ERASE names of a path whose versions' keys go in portions (evs_erase_versions.go): 256. evs reads
+	// and rewrites each slot it names before it answers, within its attempt's 25 s. Non-positive takes one.
+	ErasePortionKeyCount int
 	// Versions requested per page of a merged history's proof (§11.13.1): 128, keeping a page of double-signed
 	// statements inside MovedFoldReplyByteCount.
 	MovedFoldPageCount int
@@ -206,6 +203,11 @@ type EvsSettings struct {
 	// What git gc prunes: unreachable objects older than this, 14 days, so a push refused or a replay stopped can
 	// still be fetched again or resumed within it (DESIGN-DETAILS 8.2.11).
 	GcPruneAge time.Duration
+	// What one trim pass of a mount reads back from the store's holder before replays go first: 64 MiB, one segment at
+	// the least (evs_local_trim.go).
+	TrimPassByteCount int64
+	// A cached segment the holder did not show is asked for again after this: 24 h.
+	TrimRetryInterval time.Duration
 	// The largest file, and the largest base, a write diffs: 8 MiB, past which a file is chunks anyway (§11.7); 1 MiB on
 	// a phone, which never diffs a file over 1 MiB (§11.7's traps; ApplyMobileEvsSettings).
 	DiffMaxByteCount int64
@@ -259,13 +261,20 @@ type EvsSettings struct {
 	// The verified listings a client keeps in memory for lookups and searches, by ref, directory and head version, a
 	// search visiting every directory of a repo: 2,048.
 	ListingCacheCount int
+	// The verified files and push records a client's reads keep in memory for one another, in all: 16 MiB, and 2 MiB on
+	// a phone, 4 MiB in a Worker, whose memory is far less. Zero shares nothing, and each read works alone.
+	ReadShareByteCount int64 `settings:"zero"`
+	// The largest file kept or read once for many callers: 1 MiB, four times what evs_read gives an agent at once, and
+	// 256 KiB on a phone. A larger one is read alone, so its bytes stay in the read's own budget.
+	ReadShareValueByteCount int64 `settings:"zero"`
+	// How long a caller waits for a read another caller has in flight while evs sends nothing of its answer, before it
+	// joins a newer one or asks for itself: 2 s, longer than evs ordinarily takes to begin an answer, and little beside
+	// RequestTimeout, which a request with no answer takes, and which it waits for others' reads in all.
+	ReadJoinTimeout time.Duration
 	// The files and directories this device's own pushes changed that a client remembers for each ref, the newest ones,
 	// so that a listing cached before a push shows what the push wrote and removed while the store's holder is away
 	// (evs_list_offline.go). A listing cached before one it no longer remembers is the holder's to give: 1,024.
 	OwnChangeCount int
-	// The checked provenances of pushes a client keeps in memory, by ref and statement, so that opening many files of
-	// one push reads its record once: 1,024.
-	ProvenanceCacheCount int
 	// The checked file versions a client keeps in memory, each ref's at its newest head searched, so that the searches
 	// of one run ask evs once which files an index still speaks for: 65,536.
 	FileVersionCacheCount int
@@ -417,6 +426,14 @@ type EvsSettings struct {
 	// Whether this host is a background daemon, which waits out SubscribeResetMaxWait after an incomplete reset: the
 	// desktop daemon is; an app in the foreground, a phone's (ApplyMobileEvsSettings), is not.
 	SubscribeBackground bool
+	// Whether only the subscriptions that wake the app (EvsSubscribeArgs.Wakes) keep their leases once this client
+	// closes, or was killed: a phone's (ApplyMobileEvsSettings), since every lease left standing wakes the closed app
+	// (§18.7), and a vault leased whole would at each model call (owner decision 573).
+	SubscribeWakesOnly bool
+	// With SubscribeWakesOnly, how long Close takes at most to delete the other leases: 3 s, of the few that an OS
+	// leaves an app that is ending. One that evs hasn't let go by then stays stored as ended, and the next start deletes
+	// it. Non-positive leaves them all to that.
+	SubscribeCloseTimeout time.Duration
 	// The paths one Subscribe takes, each a lease's token prefix: the format's bound on a lease request
 	// (EvsFormatSettings.SubscriptionMaxPrefixCount), 16.
 	SubscribeMaxPrefixCount int
@@ -510,6 +527,9 @@ type EvsSettings struct {
 	LfsPruneRerunCount       int
 	LfsPruneRemoveCount      int
 	LfsPruneWalkVersionCount int
+	// The most versions of a store's settings file a prune reads for the newest one an admin signed: 10,000, past which
+	// it prunes nothing. Positive.
+	LfsSettingsVersionMaxCount int
 
 	// The drop engine (evs_drop_lineage.go, evs_drop_preview.go). A head-mode device walks at most this much history
 	// for one drop, 4 MiB, counted at a statement's bound a version, past which a device that mirrors the repo drops
@@ -570,11 +590,15 @@ type EvsSettings struct {
 	// `ur status` names at most StatusPathCount versioned paths whose history holds most of a ref's storage, 5
 	// (evs_storage_status.go).
 	StatusPathCount int
+	// The page of old versions walks a ref of at most OldVersionsPushCount versions, 4,000, reading the records of
+	// OldVersionsReadCount pushes at once, 8 (evs_old_versions.go).
+	OldVersionsPushCount int
+	OldVersionsReadCount int
 
 	// The cache of a store another device holds (evs_mirror_cache.go; §11.11's cache, evict and offline rows,
-	// D-EVS-76). CacheByteCount is the cap a client's cache starts at, D-CORE-24's: SidecarStorageSettings'
-	// CacheByteCount on the leg, 2 GiB on phones and browsers and 0, none, on desktops, until the composition sets the
-	// person's choice (EvsClient.SetCacheCap).
+	// D-EVS-76). CacheByteCount is the cap of a client whose composition names none, D-CORE-24's:
+	// SidecarStorageSettings' CacheByteCount on the leg, 2 GiB on phones and browsers and 0, none, on desktops. A
+	// Sidecar's own clients take the person's choice over its Storage settings (EvsClientArgs.CacheCap).
 	CacheByteCount int64 `settings:"zero"`
 	// The cache index's pages, 256, fixed when a store's cache is first made: each a sealed file of the entries whose
 	// key hashes to it, so a change rewrites one page and memory holds one at a time.
@@ -592,10 +616,16 @@ type EvsSettings struct {
 	// beside the holder link's change of state and an endpoint swap, which wake it at once. An ended change's outcome
 	// stays QueueOutcomeKeep, 7 days, for QueueLookup and a change based on it. A SENT attempt's resolve reads
 	// QueueResolveWalkCount versions of the history a page, 64. A queued content goes to the cache in chunks of
-	// QueueChunkByteCount, 4 MiB, each within a segment's 8 MiB. A change that fails with no final answer, neither the
-	// holder away nor an answer evs gave for good, is sent again at most QueueFailureCount times, 8, then ends refused
-	// with that failure; one that other writers overtook is planned again without a count.
+	// QueueChunkByteCount, 4 MiB, each within a segment's 8 MiB. A change the holder doesn't take is sent again after
+	// QueueRetryInterval, then after twice as long each time up to QueueRetryMaxInterval, 5 min. What can pass (no room,
+	// too busy, a key or a token that is missing for the moment) never ends it. A failure of which nothing says that it
+	// passes ends it after QueueFailureCount tries, 8, with its content kept for the person (evs_queue_conflict.go). A
+	// change that other writers overtook is planned again without a count. QueueByteCount bounds what the changes that
+	// wait and those kept for the person hold here, 8 GiB, a phone's 4 GiB and a browser's 1 GiB: past it a new write is
+	// refused where it is made (ErrEvsQueueFull). A queue that holds nothing takes any one write.
 	QueueRetryInterval    time.Duration
+	QueueRetryMaxInterval time.Duration
+	QueueByteCount        int64
 	QueueOutcomeKeep      time.Duration
 	QueueResolveWalkCount int
 	QueueChunkByteCount   int64
@@ -625,12 +655,11 @@ func DefaultEvsSettings() *EvsSettings {
 		LogRequestStatementCount: 128,
 		CatchUpByteCount:         4 * 1024 * 1024,
 		HeadForkAlarmCount:       16,
-		HeadReadRecordCount:      16384,
-		HeadReadEvictCount:       1024,
-		HeadReadChangeCount:      256,
+		HeadReadRecordCount:      65536,
 		DeltaBaseMemoryByteCount: 1024 * 1024,
 		PushPartReadCount:        64,
 		HistoryVersionCount:      1000,
+		ErasePortionKeyCount:     256,
 		MovedFoldPageCount:       128,
 		MovedFoldReplyByteCount:  evsMovedFoldReplyDefaultByteCount,
 		MovedVouchChainCount:     1024,
@@ -675,6 +704,8 @@ func DefaultEvsSettings() *EvsSettings {
 		GcLooseObjectCount:       2000,
 		GcPackCount:              50,
 		GcPruneAge:               14 * 24 * time.Hour,
+		TrimPassByteCount:        64 * 1024 * 1024,
+		TrimRetryInterval:        24 * time.Hour,
 		DiffMaxByteCount:         8 * 1024 * 1024,
 		UploadConcurrency:        4,
 		PartConcurrency:          4,
@@ -689,8 +720,10 @@ func DefaultEvsSettings() *EvsSettings {
 		EpochFreshFor:            5 * time.Second,
 		ReadEpochCount:           8,
 		ListingCacheCount:        2048,
+		ReadShareByteCount:       16 * 1024 * 1024,
+		ReadShareValueByteCount:  1024 * 1024,
+		ReadJoinTimeout:          2 * time.Second,
 		OwnChangeCount:           1024,
-		ProvenanceCacheCount:     1024,
 		FileVersionCacheCount:    65536,
 		LookHeldByteCount:        8 * 1024 * 1024,
 		NamePushCount:            256,
@@ -752,6 +785,7 @@ func DefaultEvsSettings() *EvsSettings {
 		SubscribeRetryMinWait:          time.Second,
 		SubscribeRetryMaxWait:          5 * time.Minute,
 		SubscribeRetryCount:            8,
+		SubscribeCloseTimeout:          3 * time.Second,
 		SubscribeBackground:            true,
 		SubscribeMaxPrefixCount:        DefaultEvsFormatSettings().SubscriptionMaxPrefixCount,
 		WriteAtTipTryCount:             3,
@@ -782,6 +816,7 @@ func DefaultEvsSettings() *EvsSettings {
 		LfsPruneWindowFloor:            7 * 24 * time.Hour,
 		LfsWindowMaxDays:               365,
 		LfsPruneRerunCount:             3,
+		LfsSettingsVersionMaxCount:     10000,
 		LfsPruneRemoveCount:            256,
 		LfsPruneWalkVersionCount:       1024,
 		HeadDropFetchByteCount:         4 * 1024 * 1024,
@@ -806,11 +841,15 @@ func DefaultEvsSettings() *EvsSettings {
 		DropBodyKeepByteCount:          4 * 1024 * 1024,
 		DropBodyReadCount:              4,
 		StatusPathCount:                5,
+		OldVersionsPushCount:           4000,
+		OldVersionsReadCount:           8,
 		CacheByteCount:                 DefaultSidecarStorageSettings().CacheByteCount,
 		CachePageCount:                 256,
 		CacheAccessGranularity:         time.Hour,
 		OfflineReadRetryInterval:       30 * time.Second,
 		QueueRetryInterval:             30 * time.Second,
+		QueueRetryMaxInterval:          5 * time.Minute,
+		QueueByteCount:                 8 * 1024 * 1024 * 1024,
 		QueueOutcomeKeep:               7 * 24 * time.Hour,
 		QueueResolveWalkCount:          64,
 		QueueChunkByteCount:            4 * 1024 * 1024,
@@ -830,12 +869,14 @@ func DefaultEvsSettings() *EvsSettings {
 // What a browser Worker takes over the desktop daemon's (owner decision 815): segments, parts and the mapper's parts
 // uploaded one at a time, since Go's fetch transport on js/wasm reads a request's whole body into memory before it
 // sends it (net/http's roundtrip_js.go), so each upload holds its body, at most a segment's 8 MiB, within §18.4's 64
-// MiB heap. The js legs' DefaultEvsSettings applies it.
+// MiB heap; and the smaller queue a browser's storage holds. The js legs' DefaultEvsSettings applies it.
 func ApplyWorkerEvsSettings(settings *EvsSettings) {
 	settings.UploadConcurrency = 1
 	settings.PartConcurrency = 1
 	settings.MapUploadCount = 1
 	settings.HolderStatementCount = 128
+	settings.ReadShareByteCount = 4 * 1024 * 1024
+	settings.QueueByteCount = 1024 * 1024 * 1024
 	ApplyNamesCacheEvsSettings(settings, "in this browser")
 }
 
@@ -843,8 +884,8 @@ func ApplyWorkerEvsSettings(settings *EvsSettings) {
 // segments and parts 2 at a time, as a phone runs at most 2 transfers (§11.11's mobile row); the mapper's parts closed
 // at 1 MiB, as signing one holds it about twice, within R-EVS-14's 4 MiB, and uploaded 2 at a time (DESIGN-DETAILS
 // 9.2.2), and held to §11.6's 100,000 names; and no wait after an incomplete reset, which only a background daemon
-// takes (§11.10's gap row). The phone legs' DefaultEvsSettings applies it; exported so a host keeps no second copy of a
-// number.
+// takes (§11.10's gap row); and a smaller queue. The phone legs' DefaultEvsSettings applies it; exported so a host keeps
+// no second copy of a number.
 func ApplyMobileEvsSettings(settings *EvsSettings) {
 	settings.DiffMaxByteCount = 1024 * 1024
 	settings.UploadConcurrency = 2
@@ -854,6 +895,10 @@ func ApplyMobileEvsSettings(settings *EvsSettings) {
 	settings.MapperMobile = true
 	settings.HolderStatementCount = 128
 	settings.SubscribeBackground = false
+	settings.SubscribeWakesOnly = true
+	settings.ReadShareByteCount = 2 * 1024 * 1024
+	settings.ReadShareValueByteCount = 256 * 1024
+	settings.QueueByteCount = 4 * 1024 * 1024 * 1024
 	ApplyNamesCacheEvsSettings(settings, "on this phone")
 }
 

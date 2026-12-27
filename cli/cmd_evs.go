@@ -7,7 +7,7 @@
 // (cmd_evs_index.go), erase and erasures §11.12's file and holders rows' (cmd_evs_erase.go), name §11.12's display
 // names' (cmd_evs_name.go), and EVS2's add the rest.
 
-package main
+package cli
 
 import (
 	"context"

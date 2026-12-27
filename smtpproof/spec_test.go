@@ -1,10 +1,10 @@
-// SPEC.md held to the code it specifies (SMTP-M9-33). Each of E1 to E3 and Z1 to Z9 has its section,
-// tests of its own and a mutated witness, and the argument's steps S1 to S7 and K1 to K4 have theirs; and
-// the bytes M9's exit review would freeze reproduce from fixed connections in testdata/vectors: each part's
-// statement as field elements (SPEC.md 5.1), its counts, C and its carries as on the wire, the templates the
-// edge computes, and one key-part proof beside a test setup's verifying key. The connections prove under
-// every production shape between them. SMTPPROOF_WRITE_VECTORS rewrites the expected values. A connection
-// file that is missing is captured anew, so deleting one renews it, and every expected value with it.
+// SPEC.md held to the code it specifies (SMTP-M9-33). Each of E1 to E3 and Z1 to Z9 has its section, tests of its own
+// and a mutated witness, and the argument's steps S1 to S7 and K1 to K4 have theirs; and the bytes that would freeze
+// reproduce from fixed connections in testdata/vectors: each part's statement in octets (SPEC.md 5.1), its circuit's name
+// and size, its counts, C and its carries as on the wire, and the templates the edge computes. The connections prove
+// under every circuit between them. The proof's own bytes are zk/vole's vectors. SMTPPROOF_WRITE_VECTORS rewrites the
+// expected values. A connection file that is missing is captured anew, so deleting one renews it, and every expected
+// value with it.
 
 package smtpproof
 
@@ -19,16 +19,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/consensys/gnark-crypto/ecc"
-	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
-	"github.com/consensys/gnark/backend/groth16"
-	"github.com/consensys/gnark/frontend"
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/zk/f2"
 )
 
-// Every check §22.10 reviews, in SPEC.md's order.
+// Every check of §22.10, in SPEC.md's order.
 var testSpecChecks = []string{"E1", "E2", "E3", "Z1", "Z2", "Z3", "Z4", "Z5", "Z6", "Z7", "Z8", "Z9"}
 
 // The steps of SPEC.md's argument (DESIGN-DETAILS 3.3): soundness in section 9, zero knowledge in 10.2.
@@ -80,7 +79,7 @@ func TestSpecNamesEveryCheck(t *testing.T) {
 			t.Errorf("%s: SPEC.md makes the step %d times", step, count)
 		}
 	}
-	for _, named := range []string{"testdata/mutations/table.md", "testdata/vectors/statements.json", "testdata/vectors/commit.json", "TestSpecVectorsReproduce", "TestSpecVectorsCoverEveryShape", "TestSpecPi1ProofVectorVerifies", "TestSpecHeaderRecordsOutlastEveryLiteral"} {
+	for _, named := range []string{"testdata/mutations/table.md", "testdata/vectors/statements.json", "TestSpecVectorsReproduce", "TestSpecVectorsCoverEveryCircuit", "TestSpecHeaderRecordsOutlastEveryLiteral"} {
 		if !bytes.Contains(spec, []byte(named)) {
 			t.Errorf("SPEC.md does not name %s", named)
 		}
@@ -108,8 +107,7 @@ type testVectorConnection struct {
 	leg  int
 	data bool
 	// The envelope a command a group and a header block of two records, so that env parts follow one
-	// another and a hdr part opens the msg part's carry: with these, every production shape proves in some
-	// vector.
+	// another and a hdr part opens the msg part's carry: with these, every circuit proves in some vector.
 	groups bool
 }
 
@@ -127,10 +125,6 @@ func testVectorConnections() []*testVectorConnection {
 	return connections
 }
 
-// The filler lines that bring testHeaderBlock past what any family's msg shape holds in its head, so that the
-// header block takes two records in every family.
-const testVectorHeaderFillerLines = 24
-
 // A BDAT send whose envelope goes a command a group (DESIGN-DETAILS 3.2.4) and whose header block takes two
 // records: part 2 opens MAIL over the EHLO reply, each env part after it covers the command before's reply
 // and opens the next RCPT, the msg part covers the last RCPT's reply and opens BDAT's command and header
@@ -138,11 +132,17 @@ const testVectorHeaderFillerLines = 24
 func testCaptureGroups(t *testing.T, legIndex int) *ExportedCapture {
 	t.Helper()
 	leg := testTlsLegs()[legIndex%len(testTlsLegs())]
-	job := testMessageJob(testOrderedHeaderBlock(testVectorHeaderFillerLines)+testExportBody, false)
+	job := testJob("", "bob", "carol")
+	job.Message = []byte(testOrderedHeaderBlock(24) + "one line\r\n")
+	job.Preamble.MessageByteCount = uint64(len(job.Message))
 	job.EnvelopeGroupMaxCount = 1
-	send := testRunSend(t, leg, testMxDefaults(), DefaultProverSettings(), job)
+	settings := DefaultProverSettings()
+	settings.testHeaderRecordByteCount = testSplitHeaderByteCount
+	send := testRunSend(t, leg, testMxDefaults(), settings, job)
 	testExpectOneTransaction(t, leg, send, job)
-	testExpectHeaderRecords(t, leg.name, send.edge.parts, 2)
+	if parts := send.edge.parts; !slices.ContainsFunc(parts, func(part *sidecar.SmtpProofPart) bool { return part.HeaderRecordCount == 2 }) {
+		t.Fatalf("%s: no part of a header block of two records", leg.name)
+	}
 	fixture := &testGateFixture{leg: leg, preamble: newSessionPreamble(job.Preamble, DefaultProofSettings()), trace: send.edge.trace, parts: send.edge.parts}
 	return exportCapture(t, fixture, job, send.backend)
 }
@@ -225,17 +225,18 @@ func testReplayStatements(t *testing.T, capture *ExportedCapture) ([]*partStatem
 type testStatementVector struct {
 	Index uint32 `json:"index"`
 	Mode  uint32 `json:"mode"`
-	// The production shape it proves under, by its KeySet name.
-	Shape        string `json:"shape"`
-	PublicInputs int    `json:"public_inputs"`
-	// SHA-256 over the public inputs in order, each as 32 octets big-endian.
-	Sha256 string `json:"sha256"`
+	// The circuit that proves it, and what it takes: a proof is about two octets a witness bit.
+	Circuit     string `json:"circuit"`
+	WitnessBits int    `json:"witness_bits"`
+	Constraints int    `json:"constraints"`
+	// The statement's octets, which the edge writes to the checking process and the first challenge binds.
+	StatementByteCount int    `json:"statement_byte_count"`
+	Sha256             string `json:"sha256"`
 	// The replies its server records hold, and k as the statement holds it: 0 before the part that opens
 	// header record 1 names it.
 	ReplyCount        uint32 `json:"reply_count"`
 	HeaderRecordCount uint32 `json:"header_record_count"`
-	// C, the carry the part opens and the carry it publishes, each in hex as on the wire: x then y, 32
-	// octets each, big-endian.
+	// C, the carry the part opens and the carry it publishes, each the 32 octets on the wire in hex.
 	KeyCommitment string `json:"key_commitment"`
 	CarryIn       string `json:"carry_in,omitempty"`
 	CarryOut      string `json:"carry_out,omitempty"`
@@ -267,43 +268,30 @@ func testRenderTemplate(template []templateOctet) string {
 	return rendered.String()
 }
 
-// A statement's public inputs, as SPEC.md 5.1 orders them.
-func testPublicInputs(t *testing.T, statement *partStatement) (*partShape, fr.Vector) {
-	t.Helper()
-	shape, err := partShapeFor(DefaultProofSettings(), statement)
-	if err != nil {
-		t.Fatal(err)
-	}
-	circuit, err := partAssignment(shape, statement)
-	if err != nil {
-		t.Fatal(err)
-	}
-	public, err := frontend.NewWitness(circuit, ecc.BN254.ScalarField(), frontend.PublicOnly())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return shape, public.Vector().(fr.Vector)
-}
-
 func testStatementVectorOf(t *testing.T, statement *partStatement) *testStatementVector {
 	t.Helper()
-	shape, inputs := testPublicInputs(t, statement)
-	hash := sha256.New()
-	for _, element := range inputs {
-		octets := element.Bytes()
-		hash.Write(octets[:])
+	encoded, err := encodePartStatement(statement)
+	if err != nil {
+		t.Fatal(err)
 	}
+	hash := sha256.Sum256(encoded)
+	// the gates are the statement's alone, so the verifier's run, with no witness, counts them
+	circuit := newF2PartCircuit(statement)
+	counter := f2.NewEvaluator()
+	circuit.define(counter, nil)
 	vector := &testStatementVector{
-		Index:             statement.index,
-		Mode:              statement.mode,
-		Shape:             partShapeName(shape),
-		PublicInputs:      len(inputs),
-		Sha256:            hex.EncodeToString(hash.Sum(nil)),
-		ReplyCount:        statement.replyCount,
-		HeaderRecordCount: statement.headerRecordCount,
-		KeyCommitment:     hex.EncodeToString(statement.keyCommitment),
-		CarryIn:           hex.EncodeToString(statement.carryIn),
-		CarryOut:          hex.EncodeToString(statement.carryOut),
+		Index:              statement.index,
+		Mode:               statement.mode,
+		Circuit:            circuit.name,
+		WitnessBits:        counter.InputCount,
+		Constraints:        counter.ConstraintCount(),
+		StatementByteCount: len(encoded),
+		Sha256:             hex.EncodeToString(hash[:]),
+		ReplyCount:         statement.replyCount,
+		HeaderRecordCount:  statement.headerRecordCount,
+		KeyCommitment:      hex.EncodeToString(statement.keyCommitment),
+		CarryIn:            hex.EncodeToString(statement.carryIn),
+		CarryOut:           hex.EncodeToString(statement.carryOut),
 	}
 	roles, err := partRoles(statement)
 	if err != nil {
@@ -313,7 +301,11 @@ func testStatementVectorOf(t *testing.T, statement *partStatement) *testStatemen
 		if role == recordRoleHeaderBlock || role == recordRoleBody {
 			continue
 		}
-		template, err := clientRecordTemplate(statement.session, role, statement.clientRecords[i])
+		contentBytes := len(circuit.clientCiphertexts[i])
+		if statement.session.version == tlsVersion13 {
+			contentBytes -= tlsInnerTypeBytes
+		}
+		template, err := commandTemplate(role, statement.session.preamble, contentBytes)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -323,11 +315,11 @@ func testStatementVectorOf(t *testing.T, statement *partStatement) *testStatemen
 }
 
 // Fails unless the gate gave a connection's parts the commitments SPEC.md section 5 says it supplies: every
-// part the key part's C, and each scan part's carry in the carry the scan part before it published, or the
-// start constant wherever a scan starts, before the body's first record and after the header block's last.
+// part the key part's C, and each scan part's carry in the carry the scan part before it published, or the body's
+// start carry after the header block's last record.
 func testExpectSuppliedCommitments(t *testing.T, name string, statements []*partStatement) {
 	t.Helper()
-	carry := scanStartCarry()
+	var carry []byte
 	for _, statement := range statements {
 		if !bytes.Equal(statement.keyCommitment, statements[0].keyCommitment) {
 			t.Errorf("%s: part %d is verified against another C than the key part's", name, statement.index)
@@ -344,7 +336,7 @@ func testExpectSuppliedCommitments(t *testing.T, name string, statements []*part
 		}
 		for i, role := range roles {
 			if role == recordRoleHeaderBlock && headerOrdinal(statement, statement.clientRecords[i].seq) == int(statement.headerRecordCount) {
-				carry = scanStartCarry()
+				carry = scanStartCarryHash(commitHashDomainBody)
 			}
 		}
 	}
@@ -360,6 +352,7 @@ func TestSpecVectorsReproduce(t *testing.T) {
 			if failures := relationCheckPart(statement, witnesses[i]); len(failures) != 0 {
 				t.Errorf("%s: part %d: %v", connection.name, statement.index, failures)
 			}
+			testF2CircuitAgrees(t, fmt.Sprintf("%s: part %d", connection.name, statement.index), statement, witnesses[i])
 			computed[connection.name] = append(computed[connection.name], testStatementVectorOf(t, statement))
 		}
 		testExpectSuppliedCommitments(t, connection.name, statements)
@@ -387,112 +380,33 @@ func TestSpecVectorsReproduce(t *testing.T) {
 	}
 }
 
-// The fixed connections prove under every production shape between them, and set every flag a shape reads
-// (SPEC.md 5.1), so the bytes the exit review freezes reach each circuit and each rule's public switch.
-func TestSpecVectorsCoverEveryShape(t *testing.T) {
-	proof := DefaultProofSettings()
+// The fixed connections prove under every circuit between them, and set every public value a circuit's gates turn on, so
+// the bytes that would freeze reach each circuit and each rule's public switch.
+func TestSpecVectorsCoverEveryCircuit(t *testing.T) {
 	proved := map[string]bool{}
 	flags := map[string]bool{}
 	for _, connection := range testVectorConnections() {
 		statements, _ := testReplayStatements(t, connection.capture(t))
 		for _, statement := range statements {
-			shape, err := partShapeFor(proof, statement)
-			if err != nil {
-				t.Fatalf("%s: part %d: %v", connection.name, statement.index, err)
-			}
-			proved[partShapeName(shape)] = true
-			if 0 < shape.serverBlocks {
-				flags["EhloRule"] = flags["EhloRule"] || statement.ehloRule()
-				flags["RequireChunking"] = flags["RequireChunking"] || statement.requireChunking()
-				flags["Last354"] = flags["Last354"] || statement.last354()
-				flags["Tls13"] = flags["Tls13"] || statement.session.version == tlsVersion13
-				flags["Tls13 at 0"] = flags["Tls13 at 0"] || statement.session.version == tlsVersion12
-				flags["ReplyCount past 1"] = flags["ReplyCount past 1"] || 1 < statement.replyCount
+			proved[newF2PartCircuit(statement).name] = true
+			if len(statement.serverRecords) != 0 {
+				flags["the EHLO rule"] = flags["the EHLO rule"] || statement.ehloRule()
+				flags["CHUNKING required"] = flags["CHUNKING required"] || statement.requireChunking()
+				flags["the 354"] = flags["the 354"] || statement.last354()
+				flags["TLS 1.3"] = flags["TLS 1.3"] || statement.session.version == tlsVersion13
+				flags["TLS 1.2"] = flags["TLS 1.2"] || statement.session.version == tlsVersion12
+				flags["several replies"] = flags["several replies"] || 1 < statement.replyCount
 			}
 		}
 	}
-	for _, shape := range partShapes(proof) {
-		if !proved[partShapeName(shape)] {
-			t.Errorf("no vector proves under %s", partShapeName(shape))
+	for _, name := range partCircuitNames() {
+		if !proved[name] {
+			t.Errorf("no vector proves under %s", name)
 		}
 	}
-	for _, flag := range []string{"EhloRule", "RequireChunking", "Last354", "Tls13", "Tls13 at 0", "ReplyCount past 1"} {
+	for _, flag := range []string{"the EHLO rule", "CHUNKING required", "the 354", "TLS 1.3", "TLS 1.2", "several replies"} {
 		if !flags[flag] {
 			t.Errorf("no vector sets %s", flag)
 		}
-	}
-}
-
-func TestSpecPi1ProofVectorVerifies(t *testing.T) {
-	// a proof is randomized, so the vector is one proof kept, beside the verifying key it verifies under
-	// and the statement it was made for
-	connection := testVectorConnections()[2]
-	statements, witnesses := testReplayStatements(t, connection.capture(t))
-	statement, witness := statements[0], witnesses[0]
-	keyPath := filepath.Join("testdata", "vectors", "pi1-"+strings.TrimSuffix(connection.name, "-bdat")+".vk")
-	proofPath := strings.TrimSuffix(keyPath, ".vk") + ".proof"
-	if os.Getenv("SMTPPROOF_WRITE_VECTORS") != "" {
-		testNeedCircuits(t)
-		keys := testRealEhloKeys(t)
-		backend := newGroth16Backend(DefaultProofSettings())
-		backend.addKeys(keys)
-		proof, err := backend.provePart(context.Background(), statement, witness)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var key bytes.Buffer
-		if _, err := keys.verifyingKey.WriteTo(&key); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(keyPath, key.Bytes(), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(proofPath, proof, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	encodedKey, err := os.ReadFile(keyPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifyingKey := groth16.NewVerifyingKey(ecc.BN254)
-	if _, err := verifyingKey.ReadFrom(bytes.NewReader(encodedKey)); err != nil {
-		t.Fatal(err)
-	}
-	encodedProof, err := os.ReadFile(proofPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	proof, err := decodeProof(encodedProof)
-	if err != nil {
-		t.Fatal(err)
-	}
-	shape, inputs := testPublicInputs(t, statement)
-	if *shape != *partShapes(DefaultProofSettings())[1] {
-		t.Fatalf("pi1 proves under %s", partShapeName(shape))
-	}
-	circuit, err := partAssignment(shape, statement)
-	if err != nil {
-		t.Fatal(err)
-	}
-	public, err := frontend.NewWitness(circuit, ecc.BN254.ScalarField(), frontend.PublicOnly())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := groth16.Verify(proof, verifyingKey, public); err != nil {
-		t.Fatalf("the kept proof does not verify: %v", err)
-	}
-	// and nothing but its statement: C's x, the first ciphertext octet, then the last public input. In
-	// order: the three hashes, C, then the first pool block's counter and octets
-	vector := public.Vector().(fr.Vector)
-	for _, position := range []int{3 * 8 * tlsSecretBytes, 3*8*tlsSecretBytes + 3, len(inputs) - 1} {
-		original := vector[position]
-		var one fr.Element
-		one.SetOne()
-		vector[position].Add(&vector[position], &one)
-		if err := groth16.Verify(proof, verifyingKey, public); err == nil {
-			t.Errorf("public input %d moved: verified", position)
-		}
-		vector[position] = original
 	}
 }

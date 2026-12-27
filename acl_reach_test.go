@@ -675,3 +675,54 @@ func TestAclImplicitLocalPolicyCompiles(t *testing.T) {
 		t.Errorf("the implicit rules differ from a network's:\n%+v\n%+v", implicit.Rules, compiled.Rules)
 	}
 }
+
+// An enclave's egress row in both readings, the gate's and its bridge's: its own, else the network's policy for
+// tag:enclave, which its sponsor's row for tag:enclave-<id> doesn't open again wherever that sorts, else that one.
+func TestAclEnclaveEgressPrecedence(t *testing.T) {
+	fixture := newAclTestFixture()
+	owner := fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	all := EnclaveTagAtom()
+	fixture.rows.Atoms = append(fixture.rows.Atoms, &protocol.AclAtom{Atom: all.Bytes()})
+	// one tag before tag:enclave in the rows' order and one after it
+	before, after := Id{}, Id{}
+	for i := range before {
+		before[i], after[i] = 1, 0xfe
+	}
+	for _, own := range []Id{before, after} {
+		fixture.rows.Atoms = append(fixture.rows.Atoms, &protocol.AclAtom{Atom: own.Bytes()})
+	}
+	slices.SortFunc(fixture.rows.Atoms, func(a *protocol.AclAtom, b *protocol.AclAtom) int { return bytes.Compare(a.Atom, b.Atom) })
+	exits, none, auto := bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO
+	for _, own := range []Id{before, after} {
+		enclave := fixture.agent(owner, all, own)
+		for i, c := range []struct {
+			rows map[Id]bridge.BridgeEgressMode
+			want bridge.BridgeEgressMode
+			from Id
+		}{
+			{rows: nil, want: auto},
+			{rows: map[Id]bridge.BridgeEgressMode{own: exits}, want: exits, from: own},
+			{rows: map[Id]bridge.BridgeEgressMode{all: none, own: exits}, want: none, from: all},
+			{rows: map[Id]bridge.BridgeEgressMode{all: exits, own: none}, want: exits, from: all},
+			{rows: map[Id]bridge.BridgeEgressMode{all: none, own: none, enclave: exits}, want: exits, from: enclave},
+		} {
+			data, ledger := []byte(nil), &BridgeLedger{egress: map[Id]*BridgeLedgerEgress{}}
+			for subject, mode := range c.rows {
+				var err error
+				if data, err = bridgeRowsWithEgress(data, subject, mode); err != nil {
+					t.Fatal(err)
+				}
+				ledger.egress[subject] = &BridgeLedgerEgress{Subject: subject, Mode: mode}
+			}
+			fixture.rows.Bridge = data
+			state := fixture.state(t)
+			if mode := state.EgressMode(AclSidecarSubject(enclave)); mode != c.want {
+				t.Errorf("case %d under %s: %s, want %s", i, own, mode, c.want)
+			}
+			spec := (&bridgeCompiler{self: enclave, acl: state, ledger: ledger}).egressSpec()
+			if c.rows == nil && spec != nil || c.rows != nil && (spec == nil || spec.Subject != c.from) {
+				t.Errorf("case %d under %s: the bridge reads %+v", i, own, spec)
+			}
+		}
+	}
+}

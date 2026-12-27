@@ -29,7 +29,8 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/harnesswaits"
 )
 
-// Appendix K's rows from DESIGN-COMPUTE.md, in its order.
+// Appendix K's rows from DESIGN-COMPUTE.md, in its order. DESIGN-SECOND-PASS.md's amendments are applied where they are not
+// folded in; one of DESIGN-THIRD-PASS.md must stand in the appendix itself.
 func testHarnessWaitDesignRows(t *testing.T) []*harnesswaits.Row {
 	t.Helper()
 	design, err := os.ReadFile("DESIGN-COMPUTE.md")
@@ -43,6 +44,15 @@ func testHarnessWaitDesignRows(t *testing.T) []*harnesswaits.Row {
 	rows, err := harnesswaits.Rows(design, amendments)
 	if err != nil {
 		t.Fatal(err)
+	}
+	later, err := os.ReadFile("DESIGN-THIRD-PASS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(later)) {
+		if strings.HasPrefix(line, "| K-") && !bytes.Contains(design, []byte("\n"+line)) {
+			t.Fatalf("DESIGN-THIRD-PASS.md amends a row that Appendix K does not hold yet: %s", line)
+		}
 	}
 	return rows
 }

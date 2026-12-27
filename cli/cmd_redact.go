@@ -23,7 +23,7 @@
 // Only the person redacts: the daemon refuses every one of these from a process with a harness among its ancestors,
 // and no agent tool, MCP tool or classifier reaches them.
 
-package main
+package cli
 
 import (
 	"context"
@@ -202,7 +202,9 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 	if decided.HistoryRewritePending {
 		cli.printf("Earlier history has not been rewritten. %s\n", urRedactionRewrites)
 	}
-	return urRedactionStores(ctx, cli, network, decided.EntryIds, decided.Stores)
+	err = urRedactionStores(ctx, cli, network, decided.EntryIds, decided.Stores)
+	cli.printf("%s\n", urRedactionCommits)
+	return err
 }
 
 // What follows an answer that turned a value to redact (DESIGN-COMPUTE §37.9): the rewrite runs behind it.
@@ -282,7 +284,11 @@ func runUrRedactions(ctx context.Context, cli *urCli, options docopt.Opts) error
 		if decided.HistoryRewritePending {
 			cli.printf("Redacted from now on. Earlier history has not been rewritten. %s\n%s\n", urRedactionRewrites, sidecar.RedactionUnreached)
 		}
-		return urRedactionStores(ctx, cli, network, decided.EntryIds, decided.Stores)
+		err = urRedactionStores(ctx, cli, network, decided.EntryIds, decided.Stores)
+		if answer == sidecar.RedactionAnswerRedact {
+			cli.printf("%s\n", urRedactionCommits)
+		}
+		return err
 	}
 	view := &sidecar.RedactionListView{}
 	if err := cli.callDaemon(ctx, sidecar.RedactionsDaemonMethodList, &sidecar.RedactionsListParams{Network: network}, false, view); err != nil {

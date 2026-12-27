@@ -141,7 +141,7 @@ func sidecarEndorsementOf(outcome *SidecarOutcome) (protocol.ApprovalChannel, []
 }
 
 // access_request's Lookup: a version-3 endorsement is what the ledger's own decision says, so it is always done, and a
-// Harness grant's is grants', nil for a device that files none.
+// Harness grant's or an agent request's is grants', nil for a device that files none.
 func sidecarAccessRequestLookup(grants *AclGrantFiler) SidecarEffectLookup {
 	return func(ctx context.Context, canonical []byte, effectKey []byte) (*SidecarOutcome, error) {
 		action, err := ParseStoredCanonicalAction(canonical)
@@ -151,7 +151,7 @@ func sidecarAccessRequestLookup(grants *AclGrantFiler) SidecarEffectLookup {
 			if reference, err := sidecarEndorsementRef(ctx); err == nil {
 				return &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: reference}, nil
 			}
-		case action.Action.GetVersion() == canonicalActionVersionHarnessGrant && grants != nil:
+		case canonicalActionAsksForAgents(action.Action.GetVersion()) && grants != nil:
 			return grants.Lookup(ctx, canonical, effectKey)
 		}
 		return &SidecarOutcome{State: ApprovalOutcomeUncertain}, nil

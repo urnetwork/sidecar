@@ -77,6 +77,9 @@ func TestPlanLimitStopsAndAsks(t *testing.T) {
 	if want := []string{PlanLimitWait, PlanLimitPaid}; plan != PlanIdGrok || reset <= 0 || !slices.Equal(question.Options, want) || !slices.Equal(options, want) {
 		t.Fatalf("limit options: %+v, and %q in the event", question, options)
 	}
+	if question.Purpose != HarnessUiPurposePlanLimit || question.Facts == nil || question.Facts.Plan != plan || question.Facts.ResetAtMs != reset {
+		t.Fatalf("the question's facts: %+v", question)
+	}
 	run.choose(question, PlanLimitWait)
 	run.wait()
 }
@@ -142,6 +145,13 @@ func TestPlanLimitPaidShowsPriceAndChecksBudget(t *testing.T) {
 	priced := run.ask()
 	if len(priced.Options) != 1 || !strings.Contains(priced.Options[0], "$1.00") || !strings.Contains(priced.Options[0], "<$0.01 cached") || !strings.Contains(priced.Options[0], "$3.00") || len(run.router.made()) != 1 {
 		t.Fatalf("paid choices: %+v", priced)
+	}
+	if priced.Purpose != HarnessUiPurposePaidModel || priced.Facts == nil || len(priced.Facts.Prices) != 1 {
+		t.Fatalf("the paid question's facts: %+v", priced)
+	}
+	if price := priced.Facts.Prices[0]; price.Option != priced.Options[0] || price.Model == "" ||
+		price.InputNanoUsdPerMillion != 1_000_000_000 || price.OutputNanoUsdPerMillion != 3_000_000_000 || price.CachedInputNanoUsdPerMillion <= 0 {
+		t.Fatalf("the paid model's price: %+v", price)
 	}
 	run.router.check = func(request *InferRequest) error {
 		return newInferError(InferErrorModelRefused, "refused by the budget gate")

@@ -1,10 +1,12 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension && !sidecar_http
 
-// A desktop daemon owns one local schedule monitor for each enrolled
-// network. The verified host supplies current model eligibility and
-// personal notices. A page, tool or remote control request cannot start it.
-// The one run a control can ask for is a person's Run of a template that its
-// own signed history already approves for this runner (QD-2149).
+// A computer owns one local schedule monitor for each enrolled network:
+// its daemon's (program_schedule_host_daemon.go), or that of a Mac app that
+// runs its Sidecar itself. The verified host supplies current model
+// eligibility and personal notices. A page, tool or remote control request
+// cannot start it. The one run a control can ask for is a person's Run of a
+// template that its own signed history already approves for this runner
+// (QD-2149).
 package sidecar
 
 import (
@@ -33,23 +35,15 @@ type ProgramScheduleHost struct {
 	Report     func(ProgramScheduleNotice)
 }
 
-// The registration shares the daemon lifetime. An absent policy
-// or unhosted network arms nothing.
-func (self *Daemon) HostProgramSchedules(networkId Id, host *ProgramScheduleHost) (func(), error) {
-	if self == nil || self.ctx == nil || self.ctx.Err() != nil || networkId == (Id{}) ||
-		host == nil || host.CheckModel == nil || host.Report == nil {
+// Hosts the schedules that name this device for as long as lifetime
+// lasts and hosted holds. An absent policy arms nothing.
+func (self *Sidecar) hostProgramSchedules(lifetime context.Context, networkId Id, host *ProgramScheduleHost, hosted func() bool) (func(), error) {
+	if self == nil || lifetime == nil || lifetime.Err() != nil || networkId == (Id{}) ||
+		host == nil || host.CheckModel == nil || host.Report == nil || self.ConfigFollower() == nil {
 		return nil, ErrProgramScheduleRefused
 	}
-	local, ok := self.SidecarForNetwork(networkId)
-	if !ok || local == nil || local.ConfigFollower() == nil {
-		return nil, ErrProgramScheduleRefused
-	}
-	return local.AddComponent(&programScheduleComponent{
-		lifetime: self.ctx, network: networkId, local: local, host: *host,
-		hosted: func() bool {
-			current, ok := self.SidecarForNetwork(networkId)
-			return ok && current == local
-		},
+	return self.AddComponent(&programScheduleComponent{
+		lifetime: lifetime, network: networkId, local: self, host: *host, hosted: hosted,
 	})
 }
 
@@ -78,7 +72,7 @@ type programScheduleGeneration struct {
 
 // This component stores no independent schedule history.
 func (self *programScheduleComponent) Name() string {
-	return "program-schedules"
+	return programScheduleComponentName
 }
 
 // An empty monitor cannot keep an otherwise idle daemon running.
@@ -289,4 +283,46 @@ func (self *ProgramScheduleHost) preflight(ctx context.Context, start *ProgramSc
 		return ErrProgramScheduleRefused
 	}
 	return origin.checkWindow(ctx)
+}
+
+// Bind a local Harness host to this verified device and generation.
+// A control request cannot start a watch or choose its runner.
+func (local *Sidecar) programScheduler(run func(context.Context, *ProgramScheduledStart) error, currentGeneration func() bool, activity func(int64)) (*ProgramScheduler, error) {
+	if local == nil || run == nil || currentGeneration == nil || !currentGeneration() {
+		return nil, ErrProgramScheduleRefused
+	}
+	standing, err := local.ProgramStanding()
+	if err != nil {
+		return nil, err
+	}
+	identity := local.Identity()
+	if identity == nil {
+		return nil, ErrProgramScheduleRefused
+	}
+	device := identity.SidecarId
+	return &ProgramScheduler{activity: activity,
+		Standing: standing, Clock: local.settings.programScheduleClock(), review: local.programStandingReview, runner: local, RunnerId: device, Run: run, Decision: local.programScheduleDecision,
+		Eligible: func(ctx context.Context, id Id) error {
+			if id != device || !currentGeneration() {
+				return ErrProgramScheduleRefused
+			}
+			devices, err := local.programDevicesForRunner(device)
+			if err != nil {
+				return err
+			}
+			if devices == nil || devices.Devices == nil || devices.SidecarId != device {
+				return ErrProgramScheduleRefused
+			}
+			readers := *devices.Devices
+			readers.Daemon = func(candidate Id) bool { return candidate == device }
+			if err := ProgramCommunityMayRun(&readers, device); err != nil {
+				return err
+			}
+			return ctx.Err()
+		},
+		removed: func(id Id) bool {
+			state, _, ok := listenersSidecarState(local)
+			return ok && state.SidecarRow(id).GetRevokedAt() != 0
+		},
+	}, nil
 }

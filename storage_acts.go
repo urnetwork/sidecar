@@ -6,10 +6,13 @@
 // links no daemon file, runs the same act and answers the same refusals:
 //
 //	SetStorageCache      the cache cap of a store another device holds: bytes, none or default, at once, since a
-//	                     cache only evicts clean content; kept in storage.state over Storage.CacheByteCount
+//	                     cache only evicts clean content; kept in storage.state over Storage.CacheByteCount, and the
+//	                     running evs client's cache is held to it before the act answers (applyStorageCache)
 //	SetStorageKeepOffline
-//	                     a repo this device's cache of that store never evicts, or no longer keeps (DESIGN-UI.md's Keep
-//	                     offline), at once; StorageKeepsOffline answers it
+//	                     a repository whose cached files no cap takes, on a device whose store another device holds
+//	                     (DESIGN-UI.md's Keep offline): at once, kept in the cache itself (EvsClient.SetCacheKeepOffline).
+//	                     It fetches nothing: what this device read of the repository, and reads from then on, stays.
+//	                     StorageKeepsOffline answers for one, StorageKeptOffline lists them
 //	SetStorageCap        the held store's cap: bytes or none, the person's confirmed act on the store's holder alone
 //	DesignateStoreHolder the network's store indexer, an Owner's act (§7.9's store indexer): a daemon its store admits
 //	                     or the network's indexer enclave, by an IndexerSet with store (storage.designate's act)
@@ -48,6 +51,9 @@ const (
 	StorageRefusalFolder        = "STORAGE_FOLDER"
 	StorageRefusalPairOffline   = "STORAGE_PAIR_OFFLINE"
 	StorageRefusalPairMismatch  = "STORAGE_PAIR_MISMATCH"
+	// Nothing was done: the act asks for the person's unlock, which this computer can't ask for, or which they didn't give.
+	StorageRefusalNoUnlock    = "no_unlock"
+	StorageRefusalNotUnlocked = "not_unlocked"
 )
 
 // The choices storage.cache and storage.cap take.
@@ -61,8 +67,9 @@ const (
 const (
 	daemonStorageRefusedHosted    = "a hosted network's storage is URnetwork's: there is no cap to set here"
 	daemonStorageRefusedNotHolder = "only the device that holds the store sets its cap"
-	storageRefusedNoCache         = "this device keeps no cache of another device's store: what it holds stays here"
-	storageRefusedCacheRepo       = "no such repo on this network"
+	storageRefusedOfflineHosted   = "a hosted network's storage is URnetwork's: a device keeps no repository offline there"
+	storageRefusedOfflineHolder   = "this device holds the store, so everything in it is here already"
+	storageRefusedOfflineRepo     = "this network has no such repository"
 	storageRefusedCacheClosed     = "this device's files are not open yet"
 	storageRefusedBackupHost      = "only a phone's island goes into its OS backup"
 	storageRefusedBackupIsland    = "only the island this phone holds goes into its OS backup"
@@ -119,7 +126,8 @@ func checkDaemonStorageChoice(choice string, byteCount int64, allowDefault bool,
 	return nil
 }
 
-// Sets this device's cache cap: choice bytes, none or default (storage.cache), kept in storage.state, at once.
+// Sets this device's cache cap: choice bytes, none or default (storage.cache), kept in storage.state, at once. An error
+// after the choice is kept says that the cache didn't make all the room yet; the same act again goes on with it.
 func (self *Sidecar) SetStorageCache(choice string, byteCount int64) error {
 	if err := checkDaemonStorageChoice(choice, byteCount, true, self.storageChoiceMaxByteCount()); err != nil {
 		return err
@@ -133,24 +141,19 @@ func (self *Sidecar) SetStorageCache(choice string, byteCount int64) error {
 	}); err != nil {
 		return err
 	}
-	if client := self.EvsClient(); client != nil {
-		record, err := self.storageStateRecord()
-		if err != nil {
-			return err
-		}
-		if err := client.SetCacheCap(record.cacheByteCount(self.storageSettings())); err != nil {
-			return err
-		}
-	}
+	err := self.applyStorageCache()
 	self.StorageChanged()
-	return nil
+	return err
 }
 
-// The client whose cache keeps repos offline: refused, as a *StorageRefusalError, where this device caches no other
-// device's store (§11.11) or its files are not open.
+// The client whose cache keeps repositories offline: refused, as a *StorageRefusalError, where this device caches no other
+// device's store (§11.11), on a hosted network and on the store's holder, or where its files are not open.
 func (self *Sidecar) storageCacheClient() (*EvsClient, error) {
-	if state := self.StorageStatus(); state.Mode != string(StorageModeNetwork) || state.HolderThis {
-		return nil, &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedNoCache}
+	switch state := self.StorageStatus(); {
+	case state.Mode == string(StorageModeHosted):
+		return nil, &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedOfflineHosted}
+	case state.HolderThis || state.Mode != string(StorageModeNetwork):
+		return nil, &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedOfflineHolder}
 	}
 	client := self.EvsClient()
 	if client == nil {
@@ -159,21 +162,23 @@ func (self *Sidecar) storageCacheClient() (*EvsClient, error) {
 	return client, nil
 }
 
-// Keeps a repo offline on this device, or stops (DESIGN-UI.md's Keep offline; §11.11's evict row): at once, since it
-// changes only what this device's cache may evict. Refused, as a *StorageRefusalError, where this device caches no
-// other device's store, and for a repo its verified state does not hold.
+// Keeps a repository offline on this device, or stops (storage.keep_offline; DESIGN-UI.md's Keep offline, D-UI-7;
+// §11.11's evict row): the files of it that this device has read, and those it reads from then on, stay in its cache
+// whatever the cap, so they open while the store's holder is away. Nothing is fetched for it. Stopping lets the cap take
+// them at once. Refused, as a *StorageRefusalError, where storageCacheClient refuses, and for a repository that this
+// device's verified state does not name.
 func (self *Sidecar) SetStorageKeepOffline(repoId Id, keep bool) error {
 	client, err := self.storageCacheClient()
 	if err != nil {
 		return err
 	}
 	if keep {
-		state, err := self.configState()
+		config, err := self.configState()
 		if err != nil {
 			return err
 		}
-		if state.Repo(repoId) == nil {
-			return &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedCacheRepo}
+		if config.Repo(repoId) == nil {
+			return &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedOfflineRepo}
 		}
 	}
 	if err := client.SetCacheKeepOffline(repoId, keep); err != nil {
@@ -183,14 +188,22 @@ func (self *Sidecar) SetStorageKeepOffline(repoId Id, keep bool) error {
 	return nil
 }
 
-// Whether this device keeps a repo offline (SetStorageKeepOffline), refused where this device caches no other device's
-// store.
+// Whether this device keeps a repository offline, refused as SetStorageKeepOffline is.
 func (self *Sidecar) StorageKeepsOffline(repoId Id) (bool, error) {
 	client, err := self.storageCacheClient()
 	if err != nil {
 		return false, err
 	}
 	return client.CacheKeptOffline(repoId)
+}
+
+// The repositories this device keeps offline, in id order: none where storageCacheClient refuses.
+func (self *Sidecar) StorageKeptOffline() ([]Id, error) {
+	client, err := self.storageCacheClient()
+	if err != nil {
+		return []Id{}, nil
+	}
+	return client.CacheKeptOfflineRepos()
 }
 
 // Sets the held store's cap: choice bytes or none (storage.cap), kept in storage.state and applied at once. A person's
@@ -264,7 +277,10 @@ func (self *Sidecar) setStorageBackup(enabled bool, origin SidecarActOrigin, pho
 // ErrIndexerStoreRefused), and, an ErrSidecarActRefused too, where the store's log does, as it refuses every naming while
 // its holder takes the store back (holdStoreNamings), or where that holder does not answer, which keeps no naming waiting
 // (identity_pending.go); both ids set is ErrStorageChoice. One the store's log has not taken yet is signed and goes there
-// by itself, so it is no error, which would have the person name the device once more. Nothing here moves content.
+// by itself, so it is no error, which would have the person name the device once more. Nothing here moves content, so while
+// this device's migrations can't bring one device's store into another's (bringsIslands) any holder but this device is
+// refused too: a pair would end by it, and each device that holds something would stay with its own store (owner decision
+// 1473).
 func (self *Sidecar) DesignateStoreHolder(ctx context.Context, subjectId *Id, enclaveId *Id, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActRefused
@@ -272,7 +288,8 @@ func (self *Sidecar) DesignateStoreHolder(ctx context.Context, subjectId *Id, en
 	if subjectId != nil && enclaveId != nil {
 		return ErrStorageChoice
 	}
-	designation := &IndexerDesignation{}
+	// scope and store are designateStoreHolder's
+	designation := &IndexerDesignation{thisDeviceAlone: !self.StorageMigrations().bringsIslands()}
 	if subjectId != nil {
 		designation.SidecarId = *subjectId
 	}
@@ -350,6 +367,10 @@ func storageDesignateRefusal(err error) *StorageRefusalError {
 	if !errors.Is(err, ErrIndexerStoreRefused) {
 		return nil
 	}
+	if elsewhere := (*IndexerStoreElsewhereError)(nil); errors.As(err, &elsewhere) && !elsewhere.paired() {
+		// nobody was shown those devices here, so the answer says where the person is
+		return &StorageRefusalError{Code: StorageRefusalRefused, Message: indexerStoreRefusedUnasked}
+	}
 	message := err.Error()
 	if prefix := ErrIndexerStoreRefused.Error() + ": "; len(prefix) < len(message) && strings.HasPrefix(message, prefix) {
 		message = message[len(prefix):]
@@ -363,6 +384,17 @@ func StorageActRefusal(err error) *StorageRefusalError {
 	var refusal *StorageRefusalError
 	if errors.As(err, &refusal) {
 		return &StorageRefusalError{Code: refusal.Code, Message: refusal.Message}
+	}
+	var unlock *PersonUnlockRefusal
+	if errors.As(err, &unlock) {
+		switch unlock.Reason {
+		case PersonUnlockDeclined, PersonUnlockTimedOut, PersonUnlockEnded:
+			return &StorageRefusalError{Code: StorageRefusalNotUnlocked, Message: "the person didn't unlock this computer for it"}
+		}
+		if unlock.Reason.Unavailable() {
+			return &StorageRefusalError{Code: StorageRefusalNoUnlock, Message: "this computer can't ask for its unlock"}
+		}
+		return &StorageRefusalError{Code: StorageRefusalRefused, Message: "this computer asks for its unlock no more now: try again in a few minutes"}
 	}
 	code, message := "", err.Error()
 	switch {

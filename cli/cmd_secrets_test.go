@@ -1,5 +1,5 @@
 // Synthetic command fixture. No OS terminal, saved account or keychain.
-package main
+package cli
 
 import (
 	"bytes"

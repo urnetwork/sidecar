@@ -1,18 +1,19 @@
 // When the signer signs nothing (DESIGN-COMPUTE §21.5's payer key, Base read twice and Screening the payee, §14.5,
 // D-CPHASE-9; SRCH-M13-03): every sign answers stopped while any of these holds, before anything is opened.
 //
-//	off        SearchSignerSettings.Enabled false: D-CPHASE-9 keeps signing off in production until G-SRCH-parallel
-//	           passes, whatever else holds
-//	policy     the newest verified compute policy carries no search line (before G-SRCH-parallel), or one whose payer
+//	off        SearchSignerSettings.Enabled false: D-CPHASE-9 keeps signing off in production until the block's config
+//	           turns it on, whatever else holds
+//	policy     the newest verified compute policy carries no search line, or one whose payer
 //	           is not this key's address or whose signer key is not this signer's: nothing it signs could pay
 //	stop       compute_search_watch or compute_search_settle found a USDC transfer from the payer that settles no
 //	           authorization the signer issued to its payee and value, or a used nonce it did not issue: the payer key
 //	           is treated as leaked, signing and refills stop, and the stop is written to search_signer_cursor, so a
-//	           restart keeps it until an operator clears it (Restart) once the rota has rotated the key (§14.10)
+//	           restart keeps it until an operator clears it, with a new key or every payment explained (§14.10)
 //	pause      Base's sources disagree on a finalized block's hash, or a block's logs, or a settlement's sender:
 //	           signing and settlement pause and page, and resume on their own once a pass finds them agreeing
 //
-// A stale screen (lists unfetched for 72 hours, SRCH-M13-05) answers lists_stale rather than stopped, through the
+// One search engine closed alone is no stop: its signs answer engine_closed while the others are signed (sign.go). A
+// stale screen (lists unfetched for 72 hours, SRCH-M13-05) answers lists_stale rather than stopped, through the
 // screen hook (sign.go). Safe for concurrent use.
 
 package searchsigner
@@ -127,8 +128,9 @@ func (self *SearchSigner) Paused() bool {
 }
 
 // The operator's restart of a stopped signer (§21.5: "until an operator restarts it"), once the rota has rotated the
-// payer key and the policy names the new payer (§14.10): the durable stop is deleted, then the one in memory. A
-// signer whose policy still names a payer other than its key's signs nothing whatever this clears.
+// payer key and the policy names the new payer, or has explained every payment out of the payer (§14.10): the durable
+// stop is deleted, then the one in memory. ClearWatcherStop (operator.go) does it from outside the process. A signer
+// whose policy still names a payer other than its key's signs nothing whatever this clears.
 func (self *SearchSigner) Restart(ctx context.Context) error {
 	if err := self.store.clearStop(ctx); err != nil {
 		return err

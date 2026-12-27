@@ -16,7 +16,9 @@
 //
 // Two ways to use it. EnablePaygo serves every customer's setup from then on, the way a world runs: the account is
 // found by its customer (Paygo) once the product asked for it. OpenPaygo, CompletePaygo, InvoicePaygo and PaygoUsage are
-// the older calls over the last account OpenPaygo opened, which bills nothing by itself: the test names each invoice.
+// the older calls over the last account OpenPaygo opened, which bills nothing by itself: the test names each invoice. Such
+// an account may have several subscriptions standing at once, as Stripe allows (PaygoBilled); one that bills by itself
+// takes a new one only once the last has ended.
 //
 // Not served until a test opens or enables it: a setup session and a subscription made outside Checkout then answer 501
 // computetest_not_built, as every request the fake does not build.
@@ -116,6 +118,15 @@ type FakeStripePaygo struct {
 	team          bool
 	seats         int64
 	threshold     int64
+	created       time.Time
+	// every setup it was asked for, the newest setup's among them
+	setups []string
+	// the subscriptions made before the current one, as they were then
+	others []*FakeStripePaygo
+	// called once, when the next subscription is made and before Stripe answers
+	subscribed func()
+	// how many cancels fail before one works
+	cancelFailures int
 	// whether it bills by itself: threshold and period invoices
 	invoicing bool
 	// whether a new invoice stays a draft until Finalize
@@ -226,7 +237,7 @@ func (self *FakeStripe) openPaygoWithLock(args *FakeStripePaygoArgs, invoicing b
 	if card == nil {
 		card = &FakeStripeCard{Label: "meter payer", Behavior: FakeStripeCardSucceeds}
 	}
-	account := &FakeStripePaygo{stripe: self, customer: args.CustomerId, status: "active", anchor: now, periodStart: now,
+	account := &FakeStripePaygo{stripe: self, customer: args.CustomerId, status: "active", created: now, anchor: now, periodStart: now,
 		seats: args.Seats, invoicing: invoicing}
 	account.setCardWithLock(card)
 	if args.TeamNetworkId != "" {
@@ -595,7 +606,7 @@ func (self *FakeStripePaygo) renderSubscriptionWithLock() map[string]any {
 		items = append(items, map[string]any{"id": self.item, "object": "subscription_item", "price": map[string]string{"id": self.price},
 			"billing_thresholds": map[string]any{"usage_gte": self.threshold}})
 	}
-	return map[string]any{"id": self.sub, "object": "subscription", "customer": self.customer, "status": self.status, "metadata": self.metadata,
+	return map[string]any{"id": self.sub, "object": "subscription", "created": self.created.Unix(), "customer": self.customer, "status": self.status, "metadata": self.metadata,
 		"billing_cycle_anchor": self.anchor.Unix(), "default_payment_method": self.method, "livemode": false,
 		"items": fakeStripeList(items, "/v1/subscription_items")}
 }
@@ -619,8 +630,8 @@ func (self *FakeStripe) servePaygo(request *http.Request, form url.Values) (int,
 		return self.servePaygoSetupWithLock(form)
 	case "GET /v1/setup_intents/{id}":
 		for _, account := range self.paygos {
-			if account.setup == request.PathValue("id") {
-				return http.StatusOK, map[string]any{"id": account.setup, "customer": account.customer, "status": "succeeded", "payment_method": account.method}
+			if id := request.PathValue("id"); slices.Contains(account.setups, id) {
+				return http.StatusOK, map[string]any{"id": id, "customer": account.customer, "status": "succeeded", "payment_method": account.method}
 			}
 		}
 		return fakeStripeMissing("setup_intent", request.PathValue("id"))
@@ -629,6 +640,18 @@ func (self *FakeStripe) servePaygo(request *http.Request, form url.Values) (int,
 			return http.StatusOK, map[string]any{"id": id, "active": true, "billing_scheme": "per_unit", "unit_amount": settings.BlockUnitAmount, "currency": "usd",
 				"recurring": map[string]any{"interval": "month", "interval_count": 1, "usage_type": "metered", "meter": settings.MeterId}}
 		}
+	case "GET /v1/subscriptions":
+		account := self.paygoOfWithLock(form.Get("customer"))
+		if account == nil {
+			return fakeStripeInvalid("wrong customer")
+		}
+		standing := []any{}
+		for _, one := range account.subscriptionsWithLock() {
+			if one.status != "canceled" {
+				standing = append(standing, one.renderSubscriptionWithLock())
+			}
+		}
+		return http.StatusOK, fakeStripeList(standing, "/v1/subscriptions")
 	case "GET /v1/subscriptions/{id}":
 		if account := self.paygoSubscriptionWithLock(request.PathValue("id")); account != nil {
 			return http.StatusOK, account.renderSubscriptionWithLock()
@@ -637,6 +660,10 @@ func (self *FakeStripe) servePaygo(request *http.Request, form url.Values) (int,
 		if account := self.paygoSubscriptionWithLock(request.PathValue("id")); account != nil {
 			if account.status == "canceled" {
 				return fakeStripeInvalid("The subscription is canceled already.")
+			}
+			if owner := self.paygoOfWithLock(account.customer); 0 < owner.cancelFailures {
+				owner.cancelFailures -= 1
+				return http.StatusBadRequest, &fakeStripeErrorAnswer{body: fakeStripeErrorBody("api_error", "", "", "Try again.", nil)}
 			}
 			if form.Get("invoice_now") == "true" && account.invoicing && account.invoicedCount < len(account.usage) {
 				// the usage no invoice has yet, billed as the subscription ends
@@ -649,19 +676,19 @@ func (self *FakeStripe) servePaygo(request *http.Request, form url.Values) (int,
 		}
 	case "POST /v1/subscriptions":
 		account := self.paygoOfWithLock(form.Get("customer"))
-		if account == nil || account.sub != "" && account.status != "canceled" {
+		if account == nil || account.invoicing && account.sub != "" && account.status != "canceled" {
 			return fakeStripeInvalid("no metered setup for this customer")
 		}
 		if form.Get("default_payment_method") != account.method {
 			return fakeStripeInvalid("wrong customer")
 		}
-		return account.setItemWithLock(request, form)
+		return account.setItemWithLock(request, form, true)
 	case "POST /v1/subscriptions/{id}":
 		if account := self.paygoSubscriptionWithLock(request.PathValue("id")); account != nil {
-			if form.Get("items[0][id]") != account.item || account.team && form.Has("default_payment_method") {
+			if account.isPastWithLock() || form.Get("items[0][id]") != account.item || account.team && form.Has("default_payment_method") {
 				return fakeStripeInvalid("existing subscription changed")
 			}
-			return account.setItemWithLock(request, form)
+			return account.setItemWithLock(request, form, false)
 		}
 	case "POST /v1/billing/meter_events":
 		return self.servePaygoUsageWithLock(request, form)
@@ -669,13 +696,29 @@ func (self *FakeStripe) servePaygo(request *http.Request, form url.Values) (int,
 	return 0, nil
 }
 
+// The account whose subscription it is, or the account as it was with one it had before.
 func (self *FakeStripe) paygoSubscriptionWithLock(subscriptionId string) *FakeStripePaygo {
 	for _, account := range slices.Backward(self.paygos) {
-		if account.sub != "" && account.sub == subscriptionId {
-			return account
+		for _, one := range account.subscriptionsWithLock() {
+			if one.sub == subscriptionId {
+				return one
+			}
 		}
 	}
 	return nil
+}
+
+// The current subscription and those made before it.
+func (self *FakeStripePaygo) subscriptionsWithLock() []*FakeStripePaygo {
+	if self.sub == "" {
+		return self.others
+	}
+	return append([]*FakeStripePaygo{self}, self.others...)
+}
+
+// Whether this is an account as it was with a subscription before its current one.
+func (self *FakeStripePaygo) isPastWithLock() bool {
+	return !slices.Contains(self.stripe.paygos, self)
 }
 
 // A setup session: the customer and a card alone, never a line.
@@ -688,13 +731,15 @@ func (self *FakeStripe) servePaygoSetupWithLock(form url.Values) (int, any) {
 		return fakeStripeInvalid("not setup-only")
 	}
 	account.setup = self.newIdWithLock("seti")
+	account.setups = append(account.setups, account.setup)
 	account.session = self.newIdWithLock("cs")
 	account.setupMetadata = fakeStripeMetadata(form, "metadata")
-	return http.StatusOK, map[string]any{"id": account.session, "url": "https://checkout.example/" + account.session}
+	return http.StatusOK, map[string]any{"id": account.session, "url": self.stripe.CheckoutUrlBase + account.session}
 }
 
-// Makes the subscription, or sets its one compute item: the price, and a threshold in blocks.
-func (self *FakeStripePaygo) setItemWithLock(request *http.Request, form url.Values) (int, any) {
+// Makes the subscription, or sets its one compute item: the price, and a threshold in blocks. With another, a new one is
+// made beside one that stands.
+func (self *FakeStripePaygo) setItemWithLock(request *http.Request, form url.Values, another bool) (int, any) {
 	if request.Header.Get("Idempotency-Key") == "" || form.Has("items[1][id]") || form.Has("items[1][price]") {
 		return fakeStripeInvalid("meter must be a single idempotent item")
 	}
@@ -703,7 +748,13 @@ func (self *FakeStripePaygo) setItemWithLock(request *http.Request, form url.Val
 		return fakeStripeInvalid("no threshold")
 	}
 	now := self.stripe.clock.Now()
-	if self.sub == "" || self.status == "canceled" {
+	if another || self.sub == "" || self.status == "canceled" {
+		if self.sub != "" {
+			before := *self
+			before.others = nil
+			self.others = append([]*FakeStripePaygo{&before}, self.others...)
+		}
+		self.created = now
 		self.sub, self.status = self.stripe.newIdWithLock("sub"), "active"
 		self.item = ""
 		self.metadata = fakeStripeMetadata(form, "metadata")
@@ -765,6 +816,89 @@ func (self *FakeStripe) PaygoUsage() (string, int64, int64, int) {
 	return account.sub, account.seats, account.threshold, len(account.usage)
 }
 
+// The payer ends the subscription on Stripe's own page. The next setup may start another one.
+func (self *FakeStripe) EndPaygo() error {
+	account := func() *FakeStripePaygo {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.paygo
+	}()
+	if account == nil {
+		return errors.New("no metered subscription")
+	}
+	return account.Cancel()
+}
+
+// Calls subscribed once, when Stripe has made the next subscription and before it answers.
+func (self *FakeStripe) OnPaygoSubscribed(subscribed func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.paygo.subscribed = subscribed
+}
+
+func (self *FakeStripe) paygoSubscribed() {
+	self.stateLock.Lock()
+	var subscribed func()
+	if self.paygo != nil {
+		subscribed, self.paygo.subscribed = self.paygo.subscribed, nil
+	}
+	self.stateLock.Unlock()
+	if subscribed != nil {
+		subscribed()
+	}
+}
+
+// Stripe refuses the next count cancels of a metered subscription.
+func (self *FakeStripe) FailPaygoCancels(count int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.paygo.cancelFailures = count
+}
+
+// Stripe forgets every idempotency key, as it does after a day.
+func (self *FakeStripe) ForgetIdempotencyKeys() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.keyIdempotents = map[string]*fakeStripeIdempotent{}
+}
+
+// The metered subscriptions that Stripe bills: each counts every unit reported for the customer.
+func (self *FakeStripe) PaygoBilled() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ids := []string{}
+	for _, one := range self.paygo.subscriptionsWithLock() {
+		if one.status != "canceled" {
+			ids = append(ids, one.sub)
+		}
+	}
+	return ids
+}
+
+// Whether Stripe names no fingerprint of the current payer's card.
+func (self *FakeStripe) LosePaygoFingerprint(lost bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, method := range self.paymentMethods {
+		if method.id == self.paygo.method {
+			method.fingerprint = ""
+			if !lost {
+				method.fingerprint = self.fingerprint(method.card)
+			}
+		}
+	}
+}
+
+// The current setup's session, "" for none: the last part of its page's address.
+func (self *FakeStripe) PaygoSession() string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.paygo == nil {
+		return ""
+	}
+	return self.paygo.session
+}
+
 // Complete the current setup through the same signed notification queue.
 func (self *FakeStripe) CompletePaygo() error {
 	account := func() *FakeStripePaygo {
@@ -799,6 +933,10 @@ func (self *FakeStripe) InvoicePaygo(invoiceId string, kind string, blocks int64
 		account.named = map[string]any{"id": invoiceId, "object": "invoice", "customer": account.customer, "currency": "usd",
 			"parent": map[string]any{"subscription_details": map[string]any{"metadata": account.metadata, "subscription": account.sub}},
 			"lines":  fakeStripeList(lines, "/v1/invoices/"+invoiceId+"/lines")}
+	}
+	account.named["amount_paid"] = int64(0)
+	if kind == "invoice.paid" {
+		account.named["amount_paid"] = blocks * self.stripe.Paygo.BlockUnitAmount
 	}
 	self.emitWithLock(kind, account.named)
 	return nil

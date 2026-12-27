@@ -31,6 +31,12 @@ type harnessThreadTestWorld struct {
 // Give one agent a thread store and a scripted model in the requested strength, with every tool where none is named.
 func newHarnessThreadTestWorld(t *testing.T, weak bool, agentTools ...string) *harnessThreadTestWorld {
 	t.Helper()
+	return newHarnessThreadTestWorldOn(t, weak, &HarnessArgs{}, agentTools...)
+}
+
+// As newHarnessThreadTestWorld, over args for what the threads don't set.
+func newHarnessThreadTestWorldOn(t *testing.T, weak bool, args *HarnessArgs, agentTools ...string) *harnessThreadTestWorld {
+	t.Helper()
 	// the catalog's entry names the mode, as the verified record would
 	manifest := testInferManifest()
 	manifest.Models[0].Measured = true
@@ -46,7 +52,8 @@ func newHarnessThreadTestWorld(t *testing.T, weak bool, agentTools ...string) *h
 		HarnessToolThreadFile: harnessToolSpecs[HarnessToolThreadFile], HarnessToolThreadsList: harnessToolSpecs[HarnessToolThreadsList],
 	}
 	// the router admits each call as a binding router does, so the agent runs in its entry's mode
-	world := newHarnessTestWorld(t, router, tools, &HarnessArgs{Router: &harnessAskModeRouter{harnessScriptedRouter: router}, Threads: store})
+	args.Router, args.Threads = &harnessAskModeRouter{harnessScriptedRouter: router}, store
+	world := newHarnessTestWorld(t, router, tools, args)
 	agent := world.agent(t, &HarnessAgentSpec{Model: "local-gemma-4-e2b-off", Tools: agentTools})
 	native := agent.(*harnessAgent)
 	if native.weakHarness() != weak {

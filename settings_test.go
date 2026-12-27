@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -54,7 +55,15 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				PassAttemptCount:      5,
 				PassAttemptInterval:   10 * time.Minute,
 				AutoLockTimeout:       settings.KeychainSettings.AutoLockTimeout,
-				StoreRetryInterval:    settings.KeychainSettings.StoreRetryInterval,
+				AutoLockIgnoresReads:  sidecarPhoneLeg,
+				// how long an export or a move without progress keeps the keys: a reading too
+				HoldProgressTimeout: 10 * time.Minute,
+				// §53.2 names the log and no size, so this is a reading
+				LogCheckpointByteCount:  16 * 1024 * 1024,
+				LogAppendRounds:         8,
+				DocumentChangeByteCount: 64 * 1024,
+				DocumentChangeCount:     256,
+				StoreRetryInterval:      settings.KeychainSettings.StoreRetryInterval,
 			},
 		},
 		// §16.4; the burst is a reading
@@ -78,8 +87,14 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				// MCP.md's reading 3, §16.6's expiry row, and MCP-M3-05's poll, a reading
 				ApprovalRequestTimeout:  24 * time.Hour,
 				ApprovalCompleteTimeout: 10 * time.Minute,
-				ApprovalPollInterval:    30 * time.Second,
-				ApprovalHintInterval:    1 * time.Second,
+				// owner decision 1461: a use that did nothing answers late waiters, then its action asks afresh
+				ApprovalNotDoneAnswerTimeout: 1 * time.Minute,
+				ApprovalPollInterval:         30 * time.Second,
+				// at 1, 2, 4, 8 and 16 s after the inbox starts
+				ApprovalStartPollInterval: 1 * time.Second,
+				ApprovalStartPollCount:    5,
+				ApprovalSendTimeout:       10 * time.Second,
+				ApprovalHintInterval:      1 * time.Second,
 				// §11.10's renew row, for a phone's approval leases (MCP-M8-01)
 				ApprovalPhoneLeaseRenewAge: 24 * time.Hour,
 				ApprovalPhoneLeaseExpiry:   7 * 24 * time.Hour,
@@ -172,6 +187,10 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				SpoolCursorRecordCount: 64,
 				TranscriptTailInterval: 30 * time.Second,
 				HookExitTimeout:        300 * time.Millisecond,
+				// §53.10's Q-MANY-5: its recommended answer, and a reading of its bound
+				HookAnswersFirst:       true,
+				HookFollowCount:        256,
+				HookFollowByteCount:    64 * 1024 * 1024,
 				AttachedObserveTimeout: 30 * time.Second,
 				// plan-MCP-presence-hook-timing: the presence prompt's bound
 				PresencePromptTimeout: 60 * time.Second,
@@ -265,10 +284,13 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				HarnessPromptingModes:       []string{"default", "acceptEdits", "plan"},
 				// the release's harnesses (QD-1589): gemini joins with its live conformance run
 				InstallHarnesses: []string{"claude", "codex", "grok"},
-				// §16.18's v1 capture (MCP-M6-03), off by default
-				FileEvents:              false,
+				// §16.18's v1 capture (MCP-M6-03)
+				FileEvents:              true,
 				FileEventDirectoryCount: 4096,
-				ModelCalls:              false,
+				FileEventQuiet:          300 * time.Millisecond,
+				FileEventInterval:       5 * time.Second,
+				FileEventEntryCount:     16,
+				ModelCalls:              true,
 				TelemetryByteCount:      4 * 1024 * 1024,
 				ModelCallFieldByteCount: 128,
 				// the telemetry listener and its token (QD-822): the token's 32 bytes are the owner's, the rest are
@@ -298,12 +320,17 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				HoldNoticeInterval:         1 * time.Hour,
 				HoldReasonByteCount:        240,
 				DepositByteCount:           1024 * 1024,
+				RefusedEntryCount:          1024,
+				RefusedByteCount:           64 * 1024 * 1024,
+				RefusedAge:                 30 * 24 * time.Hour,
 				ReadBodyByteCount:          1024 * 1024,
 				ReadBodyWholeByteCount:     2 * 1024 * 1024,
 				ReadAgentVersion2ByteCount: 8*1024*1024 + 64*1024,
 				ReadAgentFieldByteCount:    64 * 1024,
+				SignatureCheckCount:        max(1, runtime.NumCPU()/2),
 				TimeSkewTimeout:            10 * time.Minute,
 				ChainGapTimeout:            1 * time.Hour,
+				JudgedWordAge:              14 * 24 * time.Hour,
 				CardInterval:               5 * time.Minute,
 				ExpiryInterval:             24 * time.Hour,
 				ExpiryDelay:                10 * time.Minute,
@@ -420,6 +447,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				RenewJitter:           5 * time.Minute,
 				PhoneLeaseRenewAge:    24 * time.Hour,
 				PhoneLeaseExpiry:      7 * 24 * time.Hour,
+				AccessRequests:        true,
 			},
 		},
 	}
@@ -534,7 +562,9 @@ func TestDefaultSettingsTheDesignLeavesOpen(t *testing.T) {
 		t.Errorf("AutoLockTimeout %v", settings.KeychainSettings.AutoLockTimeout)
 	}
 	wantLocal := SidecarLocalSettings{
+		AppGroupLookInterval:   time.Minute,
 		IdleExitTimeout:        10 * time.Minute,
+		UnfinishedEnclaveHold:  24 * time.Hour,
 		RequestByteCount:       4 * 1024 * 1024,
 		RequestTimeout:         30 * time.Second,
 		FirstPort:              17000,

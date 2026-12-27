@@ -391,7 +391,10 @@ func (self *Sidecar) fileRemovedMention(ctx context.Context, repo *EvsRepo, targ
 	if last == nil {
 		return card, nil
 	}
-	card.Version, card.ChangedSeconds, card.Writer = last.Version, last.Time.Unix(), last.SignerSidecarId.String()
+	card.Version, card.ChangedSeconds = last.Version, last.Time.Unix()
+	if key, ok := fileLinkIdentity(link); ok {
+		card.setChange(self.fileChanges(ctx, last.Time, true).repo(key.scope.repoId, key.scope.refId, key.id, link.GetPath(), last.SignerSidecarId, last.Version, last.Time.Unix()))
+	}
 	out := &fileBoundedContent{limit: settings.ReadByteCount}
 	info, err := repo.ReadVersion(ctx, &EvsReadArgs{RefName: target.refName(), Path: link.GetPath(), Version: last.Version, MaxByteCount: int64(settings.ReadByteCount), NoWait: true}, out)
 	if err != nil {

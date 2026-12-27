@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -58,6 +59,24 @@ func TestMemberTeamScopeRefusesAnAdvancedHead(t *testing.T) {
 	}
 	if _, ok := current.MemberRole(memberId); !ok {
 		t.Fatal("the new scope did not reflect the signed new member")
+	}
+}
+
+// A device names its own member from its admission, and none before it and once it is revoked.
+func TestOwnMemberId(t *testing.T) {
+	core, _, net, _ := newTestMemberTeamScope(t)
+	if memberId, ok := core.OwnMemberId(); !ok || memberId != net.ownerMemberId {
+		t.Fatalf("the enrolled device names %s, %t", memberId, ok)
+	}
+	other := newTestSidecar(t)
+	if memberId, ok := other.OwnMemberId(); ok || memberId != (Id{}) {
+		t.Fatalf("a device that was never admitted names %s", memberId)
+	}
+	tablet := net.device("owner's tablet", net.ownerMemberId)
+	net.admitDevice(net.owner, tablet, 0)
+	net.mustPost(tablet, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.owner, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	if memberId, ok := core.OwnMemberId(); ok {
+		t.Fatalf("the revoked device names %s", memberId)
 	}
 }
 
@@ -143,29 +162,29 @@ func newTestDaemonMemberTeamScope(t *testing.T) (*Sidecar, *MemberReplica, *test
 	if former.Current() {
 		t.Fatal("a scope of the replica stands without it")
 	}
-	scope, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId)
+	scope, err := core.captureDaemonMemberTeamScope(t.Context(), net.ownerMemberId)
 	if err != nil || !scope.Current() {
 		t.Fatalf("the hosted network's enrolled member has no scope: %v", err)
 	}
 	return core, replica, net, scope
 }
 
-// ur daemon opens no member replica, and its network's member still has a scope: the program exports and shares, and the
-// Team read, that a control session asks a daemon for pin it. Another member has none, and the scope ends with the
-// generation, and where an app's replica takes its place.
+// ur daemon opens no member replica, and its network's member still has a scope in the daemon's own form, which the Team
+// read and a program's export and share that a person's control session asks for pin. Another member has none, and the
+// scope ends with the generation, and where an app's replica takes its place.
 func TestMemberTeamScopeStandsOnADaemonsGeneration(t *testing.T) {
 	core, _, net, scope := newTestDaemonMemberTeamScope(t)
 	if role, ok := scope.MemberRole(net.ownerMemberId); !ok || role != bridge.MemberRole_MEMBER_ROLE_OWNER {
 		t.Fatalf("the signed owner role was %v, %t", role, ok)
 	}
-	if result, err := core.CaptureMemberTeamScope(t.Context(), testConfigId("unlisted team member")); result != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+	if result, err := core.captureDaemonMemberTeamScope(t.Context(), testConfigId("unlisted team member")); result != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
 		t.Fatalf("another member's admission was %v, %v", result, err)
 	}
 	core.generationRefused(core.Identity().Generation)
 	if scope.Current() {
 		t.Fatal("the scope outlived its generation")
 	}
-	if result, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId); result != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
+	if result, err := core.captureDaemonMemberTeamScope(t.Context(), net.ownerMemberId); result != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
 		t.Fatalf("an ended generation acquired a scope: %v, %v", result, err)
 	}
 
@@ -194,6 +213,58 @@ func TestMemberTeamScopePinsTheCommittedKeychainRecord(t *testing.T) {
 	if result, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId); result != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
 		t.Fatalf("the identity-less owner acquired a scope: %v, %v", result, err)
 	}
+}
+
+// A held lock is no answer about the member: the capture says busy, and answers once the lock is free.
+func TestMemberTeamScopeSaysBusyForAHeldLock(t *testing.T) {
+	core, replica, net, scope := newTestMemberTeamScope(t)
+	for _, held := range []struct {
+		name string
+		lock sync.Locker
+	}{
+		{name: "enrollment", lock: &core.enrollLock},
+		{name: "member replica", lock: &core.memberReplicaLock},
+		{name: "sidecar", lock: &core.stateLock},
+		{name: "authorities", lock: &core.authorities.stateLock},
+		{name: "instance", lock: &core.instance.stateLock},
+		{name: "instance operation", lock: &core.instance.operationLock},
+		{name: "keychain writer", lock: &scope.keychain.persistLock},
+		{name: "follower", lock: &replica.follower.stateLock},
+		{name: "follower state", lock: &replica.follower.state.stateLock},
+	} {
+		held.lock.Lock()
+		result, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId)
+		held.lock.Unlock()
+		if result != nil || !errors.Is(err, ErrMemberTeamScopeBusy) || !errors.Is(err, ErrMemberTeamScopeRefused) {
+			t.Errorf("a capture under the held %s lock answered %v, %v", held.name, result, err)
+		}
+		if result, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId); err != nil || !result.Current() {
+			t.Fatalf("the capture after the %s lock was let go: %v", held.name, err)
+		}
+	}
+}
+
+// What lasts is a refusal and never busy, so a caller that captures again on busy ends at once.
+func TestMemberTeamScopeRefusalsThatLastAreNotBusy(t *testing.T) {
+	core, replica, net, scope := newTestMemberTeamScope(t)
+	refused := func(name string, memberId Id) {
+		t.Helper()
+		if result, err := core.CaptureMemberTeamScope(t.Context(), memberId); result != nil ||
+			!errors.Is(err, ErrMemberTeamScopeRefused) || errors.Is(err, ErrMemberTeamScopeBusy) {
+			t.Errorf("%s: %v, %v", name, result, err)
+		}
+	}
+	refused("another member", testConfigId("unlisted team member"))
+	refused("no member", Id{})
+	replica.follower.stateLock.Lock()
+	replica.follower.genesisRefused = true
+	replica.follower.stateLock.Unlock()
+	refused("a refused genesis", net.ownerMemberId)
+	replica.follower.stateLock.Lock()
+	replica.follower.genesisRefused = false
+	replica.follower.stateLock.Unlock()
+	core.generationRefused(scope.owner.identity.Generation)
+	refused("an ended generation", net.ownerMemberId)
 }
 
 const testMemberTeamCaptureTimeout = 10 * time.Second
@@ -418,6 +489,24 @@ func TestMemberTeamScopeRequiresTheMatchingSignedBinding(t *testing.T) {
 				t.Fatalf("%s authorized a new scope: %v, %v", kind, current, err)
 			}
 		}()
+	}
+}
+
+// A device names the session that its sign-in names, and none for a token without one.
+func TestOwnSessionId(t *testing.T) {
+	core := newTestSidecar(t)
+	if own, ok := core.OwnSessionId(); ok {
+		t.Errorf("a device without an api names %s", own)
+	}
+	core.sidecarApi = newTestSidecarApi(t, answerWith(200, `{}`))
+	sessionId := Id{0x53, 1}
+	core.sidecarApi.SetByJwt(testClientJwt(fmt.Sprintf(`{"session_id":%q}`, sessionId)))
+	if own, ok := core.OwnSessionId(); !ok || own != sessionId {
+		t.Errorf("the device names %s, %t", own, ok)
+	}
+	core.sidecarApi.SetByJwt(testClientJwt(`{}`))
+	if own, ok := core.OwnSessionId(); ok {
+		t.Errorf("a token without a session names %s", own)
 	}
 }
 

@@ -6,9 +6,8 @@ No release file here is URnetwork's. `cloud_release_test.go` builds each release
 and `cloud_images_release_test.go` reads the one file kept here:
 
 - **SHA256SUMS.** Written in ursums' form: lowercase digest, two spaces, plain name, names in order.
-- **Both signatures.** `SHA256SUMS.sig` is an SSHSIG under `ur-release`, made by an SSH test key that stands in for
-  the RSA-4096 release key. `SHA256SUMS.mldsa` is the line `ml-dsa-87 ur-release <base64>`, made by an ML-DSA-87 key
-  generated per test under FIPS 204 context `ur-release`, as cmd/ur-sign writes it.
+- **Both signatures.** `SHA256SUMS.sig` is an Ed25519 signature in base64 and `SHA256SUMS.sigs` holds an Ed25519 and
+  an ML-DSA-87 one with their keys' ids, in the form of connect's releasesig. Both keys are made per test.
 - **ur-cloud-images.json.** Written in the canonical form of cloud-images' manifest tool (`build/cloud/manifest`,
   format 1): two-space indented JSON with one final newline, the four images in role-then-cloud order, AWS's enclave
   image listing SEV-SNP measurements for m6a.large (2 vCPUs) and m6a.xlarge (4).

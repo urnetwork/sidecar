@@ -132,6 +132,8 @@ func Scope4OwnCloudPolicy(net *Net, restartAt int) *Schedule {
 			return nil
 		})
 	}
+	// another image's registers on Google Cloud, where Google vouches for the firmware's own; its launch measurement on AWS
+	wrongOnGoogle := fs145Fault{vector: computetest.FakeTeeFaultRtmr, check: sidecar.AttestTeeCheckMeasurement}
 	wrong := fs145Fault{vector: computetest.FakeTeeFaultMeasurement, check: sidecar.AttestTeeCheckMeasurement}
 	return &Schedule{Id: "SCOPE-4", Steps: []*Step{
 		fs145Setup(world),
@@ -139,7 +141,7 @@ func Scope4OwnCloudPolicy(net *Net, restartAt int) *Schedule {
 		fs145Admitted(world, sidecar.CloudGcp, sidecar.CloudKindIndexerEnclave, "indexer"),
 		restart(0),
 		fs145Admitted(world, sidecar.CloudAws, sidecar.CloudKindAgentsEnclave, "agents"),
-		fs145Refused(world, sidecar.CloudGcp, "wrong image on Google Cloud", wrong),
+		fs145Refused(world, sidecar.CloudGcp, "wrong image on Google Cloud", wrongOnGoogle),
 		restart(1),
 		fs145Refused(world, sidecar.CloudAws, "wrong image on AWS", wrong),
 		policy.refused(world, sidecar.ComputeRemoteLapseTicketUnavailable),

@@ -8,7 +8,9 @@
 //     before it are read. An acceptor's Read waits for its accept, so no byte, early data included, reaches
 //     the application before the accept function says yes (FI-11).
 //   - Write sends within the peer's window as StreamData of at most 4,000 B, waiting for StreamWindow when
-//     the window is spent; an opener writes before the accept within the acceptor's initial window.
+//     the window is spent; an opener writes before the accept within the acceptor's initial window, and an
+//     acceptor's bytes and its StreamClose wait until its StreamAccept has gone, since an opener resets a
+//     stream whose data comes first.
 //   - CloseWrite sends StreamClose, a half-close, and reads on.
 //   - Close sends StreamClose and stops reading: the peer reads io.EOF, what it still sends is dropped with
 //     its credit returned, so it is never held waiting, and this end's Read and Write then return
@@ -144,6 +146,9 @@ type SubprotocolStream struct {
 	windowQueued  bool
 	// ends an acceptor's accept function early, when the stream ends before it answers
 	acceptCancel func()
+	// an acceptor's yes is decided and its StreamAccept has not gone yet: this side's data and its close wait for it,
+	// since the opener resets a stream whose data comes before the accept
+	acceptSending bool
 }
 
 var _ net.Conn = (*SubprotocolStream)(nil)
@@ -343,7 +348,7 @@ func (self *SubprotocolStream) Write(b []byte) (int, error) {
 				return
 			case written == len(b):
 				return
-			case state.role == streamRoleAcceptor && state.phase == streamPhaseOpening:
+			case self.acceptSending || state.role == streamRoleAcceptor && state.phase == streamPhaseOpening:
 				wait = true
 			default:
 				frames, n, err = state.write(b[written:])
@@ -377,10 +382,35 @@ func (self *SubprotocolStream) Write(b []byte) (int, error) {
 	}
 }
 
+// Waits while an acceptor's StreamAccept is decided and not yet sent, so this end's StreamClose goes after it. The send
+// ends within PeerSilenceTimeout, sent or its stream reset. Under writeLock.
+func (self *SubprotocolStream) awaitAcceptSent() {
+	for {
+		sending, changed := func() (bool, chan struct{}) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.acceptSending && self.state.phase != streamPhaseDone, self.changed
+		}()
+		if !sending {
+			return
+		}
+		self.wait(changed)
+	}
+}
+
+// An acceptor's StreamAccept has gone, or ended its stream: what waited behind it goes on.
+func (self *SubprotocolStream) acceptSent() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.acceptSending = false
+	self.notifyWithLock()
+}
+
 // Half-closes this end: StreamClose with the final size, every byte written. Reads go on.
 func (self *SubprotocolStream) CloseWrite() error {
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
+	self.awaitAcceptSent()
 	var frames streamFrames
 	var err error
 	func() {
@@ -431,6 +461,7 @@ func (self *SubprotocolStream) Close() error {
 	// after a Write that waits has seen closed and let go
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
+	self.awaitAcceptSent()
 	var frames streamFrames
 	func() {
 		self.stateLock.Lock()

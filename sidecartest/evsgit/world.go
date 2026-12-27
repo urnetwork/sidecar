@@ -81,6 +81,8 @@ type WorldSettings struct {
 	TokenLifetime time.Duration
 	// How long before the world's start its receipt key took effect, so every receipt it signs is current: 48 h.
 	ReceiptKeyAge time.Duration
+	// Each device's git settings, its stores' upkeep among them; nil takes the defaults.
+	Git *sidecar.GitSettings
 	// The clock every device, T2's engine and every commit's dates read, kept at real time plus what Jump moved it
 	// (FollowRealTime); nil runs on real time, which nothing moves.
 	Clock *FollowingClock
@@ -555,6 +557,8 @@ type DeviceSettings struct {
 	Admin bool
 	// The client's evs settings beside the world's, nil for those.
 	Client *sidecar.EvsSettings
+	// The client's clock, nil for the world's: one that keeps the world's time and tells a test what its device waits for.
+	Clock sidecar.Clock
 	// A device of another member of the network, which the world makes for it, not of the world's own member.
 	OtherMember bool
 	// A tagged sidecar, a cloud agent's or an enclave's, which no member's row names.
@@ -628,10 +632,18 @@ func (self *World) MemberDevice(label string, settings *DeviceSettings, clientId
 	if evsUrl == "" {
 		evsUrl = "https://evs.example"
 	}
+	clock := settings.Clock
+	if clock == nil {
+		clock = self.clock
+	}
+	directory := shortDirectory(t)
 	client, err := sidecar.NewEvsClient(&sidecar.EvsClientArgs{
 		NetworkId: self.networkId,
-		EvsUrl:    evsUrl,
-		Transport: self,
+		// as ur daemon's composition gives it: the device's plaintext repositories, its mounts' and the bundled git's
+		GitDirectory: sidecar.EvsGitDirectory(filepath.Join(directory, "state"), self.networkId),
+		Git:          self.settings.Git,
+		EvsUrl:       evsUrl,
+		Transport:    self,
 		ServiceToken: func(ctx context.Context, resource string, scopes []string) (string, error) {
 			connectSidecarId := connect.Id(sidecarId)
 			return self.issue(&sidecar.Principal{
@@ -644,7 +656,7 @@ func (self *World) MemberDevice(label string, settings *DeviceSettings, clientId
 		Gkm:      gkmClient,
 		Store:    sidecartest.NewFakeStore().Root(),
 		Config:   self.View,
-		Clock:    self.clock,
+		Clock:    clock,
 		Log:      sidecar.NewNoopLogger(),
 		Settings: clientSettings,
 	})
@@ -667,7 +679,6 @@ func (self *World) MemberDevice(label string, settings *DeviceSettings, clientId
 		self.stateLock.Unlock()
 		return device
 	}
-	directory := shortDirectory(t)
 	device.directory = directory
 	home := filepath.Join(directory, "home")
 	if err := os.MkdirAll(home, 0o700); err != nil {
@@ -692,6 +703,8 @@ func (self *World) MemberDevice(label string, settings *DeviceSettings, clientId
 	daemon, err := sidecar.NewDaemon(self.ctx, &sidecar.DaemonSettings{
 		Instance: "default", StateDirectory: filepath.Join(directory, "daemon"), SocketPath: device.socket,
 		Local: sidecar.DefaultSidecarSettings().LocalSettings, Version: daemonVersion, Log: sidecar.NewNoopLogger(),
+		// the device's person runs its git and git-lfs, whoever runs the test
+		Ingest: sidecartest.IngestFrom(os.Getpid()),
 	})
 	if err != nil {
 		t.Fatal(err)

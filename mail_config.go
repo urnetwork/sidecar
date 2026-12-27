@@ -75,9 +75,16 @@ var (
 	ErrMailConfigNoGate = errors.New("mail config: no gate")
 	// An outward action whose effect may or may not have happened: the same call again completes it.
 	ErrMailConfigUncertain = errors.New("mail config: the effect's outcome is uncertain")
-	// A path with more versions than a reader replays, or one whose versions below a creation or a removal evs could
-	// not read (History's BelowUnknown; QD-1006): its record is unknown.
+	// The gate answered the recorded outcome of an earlier use, and what that use made no longer stands or is another
+	// thing than what was asked for: this call made nothing.
+	ErrMailConfigNotMade = fmt.Errorf("mail config: the address was not made: %w", ErrSidecarEffectNotDone)
+	// A path on which a writer that may change its record wrote more versions than a reader replays, or one whose
+	// versions below a creation or a removal evs could not read (History's BelowUnknown; QD-1006): its record is
+	// unknown.
 	ErrMailConfigReplayBound = errors.New("mail config: a record past the replay bound")
+	// A path with more versions than one read walks: its record is unknown until later reads have walked the rest,
+	// each going on where the last one stopped.
+	ErrMailConfigReplayUnfinished = errors.New("mail config: a record with versions left to read; try again")
 	// A version evs serves whose bytes do not open here. Its path alone answers so, where the table held nothing of it.
 	ErrMailConfigUnopened = errors.New("mail config: a record that does not open")
 )
@@ -87,8 +94,9 @@ type MailConfigSettings struct {
 	// The most one record's bytes take, encoded: a version past it counts for nothing. A group of 100 members is
 	// under 2 KiB; 16 KiB leaves room for a tier that raises mail_group_members. Non-positive takes 1.
 	RecordMaxByteCount int
-	// The most versions of one path a reader replays, past which the record is unknown: a burner paused and
-	// resumed daily for ten years is under 8,192. Non-positive takes 1.
+	// The most versions of one writer on one path a reader replays, past which the record is unknown where that writer
+	// may change it: a burner paused and resumed daily for ten years is under 8,192. And the most versions of a path
+	// one read walks. Non-positive takes 1.
 	ReplayVersionMaxCount int
 	// A group's members, §20.4's mail_group_members, whose default is 100: a writer refuses past it. The mail
 	// component sets it from GET /sidecar/limits. Non-positive takes none.
@@ -137,11 +145,17 @@ func DefaultMailConfigSettings() *MailConfigSettings {
 // What MailConfig asks of §8's policy and the access log. Implementations are safe for concurrent use.
 type MailConfigAuthority interface {
 	// Whether policy grants the creator mail:<alias>#listen now (D-ACL-12): for the creator's subject, an untagged
-	// sidecar's member or a tagged one's tags, which outlives the device (reading 15).
-	HonorsRecord(creatorSidecarId Id, alias string, now time.Time) bool
+	// sidecar's member or a tagged one's tags, which outlives the device (reading 15). address.MailboxRepoId is the
+	// mailbox the record names, which a grant of a member's own addresses is held to (mail:autogroup:self).
+	HonorsRecord(creatorSidecarId Id, address AclMailAddress, now time.Time) bool
+	// Whether sidecarId may make that record now: the same grant, held by a device that still stands.
+	MayCreateRecord(sidecarId Id, address AclMailAddress, now time.Time) bool
 	// Whether a version signerSidecarId signed may change a record whose mailbox is mailboxRepoId: a consented
 	// device (§8.5) of the member who owns that mailbox, or for a group one of the group repo's admins (reading 15).
 	MayChangeRecord(signerSidecarId Id, mailboxRepoId Id) bool
+	// Whether signerSidecarId may end the network's admin@ that creatorSidecarId made, wherever it leads (§15.8): an
+	// Owner's consented device always, an Admin's where the maker is neither an Owner nor an Admin now.
+	MayEndAdminRecord(signerSidecarId Id, creatorSidecarId Id) bool
 	// Whether a version whose push signerSidecarId signed at the log entry authPosition counts: MayChangeRecord now, or
 	// for a mailbox's a device since removed or lost that was its owner's consented device at that entry
 	// (AclState.ConsentedForBeforeRemoval). So a label a lost phone burned stays burned once the phone is out.
@@ -158,12 +172,20 @@ type MailConfigAclAuthority struct {
 	Engine *AclEngine
 }
 
-// AclEngine.AllowCreatorAlias for the creator's listen.
-func (self *MailConfigAclAuthority) HonorsRecord(creatorSidecarId Id, alias string, now time.Time) bool {
+// AclEngine.AllowAlias for the maker's listen.
+func (self *MailConfigAclAuthority) MayCreateRecord(sidecarId Id, address AclMailAddress, now time.Time) bool {
 	if self == nil || self.Engine == nil {
 		return false
 	}
-	return self.Engine.AllowCreatorAlias(creatorSidecarId, alias, now).Allowed
+	return self.Engine.AllowAlias(AclSidecarSubject(sidecarId), protocol.AclAction_ACL_ACTION_LISTEN, address, now).Allowed
+}
+
+// AclEngine.HonorsMailcfgRecord.
+func (self *MailConfigAclAuthority) HonorsRecord(creatorSidecarId Id, address AclMailAddress, now time.Time) bool {
+	if self == nil || self.Engine == nil {
+		return false
+	}
+	return self.Engine.HonorsMailcfgRecord(creatorSidecarId, address, now)
 }
 
 // See MailConfigAuthority.
@@ -209,6 +231,24 @@ func (self *MailConfigAclAuthority) MayChangeRecord(signerSidecarId Id, mailboxR
 		return state.RepoAdminCounts(mailboxRepoId, signerSidecarId)
 	}
 	return false
+}
+
+// By the roles the installed state gives the two devices' members. The maker's outlives its device, as the record does
+// (HonorsRecord); one whose member left, or that is its tags' and no member's, is neither Owner nor Admin.
+func (self *MailConfigAclAuthority) MayEndAdminRecord(signerSidecarId Id, creatorSidecarId Id) bool {
+	if self == nil || self.Engine == nil {
+		return false
+	}
+	state := self.Engine.State()
+	if state == nil || !state.Consented(signerSidecarId) {
+		return false
+	}
+	holds := func(sidecarId Id, autogroup protocol.AclAutogroup) bool {
+		sidecar := state.sidecarState(sidecarId)
+		return sidecar != nil && !sidecar.tagged && !sidecar.memberGone && sidecar.autogroups&aclAutogroupBit(autogroup) != 0
+	}
+	return holds(signerSidecarId, protocol.AclAutogroup_ACL_AUTOGROUP_OWNER) ||
+		holds(signerSidecarId, protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) && !holds(creatorSidecarId, protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN)
 }
 
 // §5.4's gate as MailConfig uses it, which *Sidecar is: Authorize runs an outward action's effect once its use is
@@ -337,9 +377,24 @@ type mailConfigEntry struct {
 	// A replay that failed for good, such as one past ReplayVersionMaxCount: the record is unknown until the path
 	// moves.
 	unreadable bool
+	// A replay with versions left to walk: unreadable until a later Sync has read them, whether or not the path moves.
+	unfinished bool
+	// The record a reader honored before an unfinished replay, nil for none.
+	recordBefore *mailConfigRecord
 	// The last Sync met a version of the path that does not open: record is what the table held before, nil for
 	// nothing, and each Sync reads the path again.
 	unopened bool
+}
+
+// The record a reader last honored there, which the next replay starts from, nil for none.
+func (self *mailConfigEntry) honored() *mailConfigRecord {
+	switch {
+	case self == nil:
+		return nil
+	case self.unfinished:
+		return self.recordBefore
+	}
+	return self.record
 }
 
 // A record a reader honors.
@@ -424,7 +479,7 @@ func NewMailConfig(args *MailConfigArgs) (*MailConfig, error) {
 	if args == nil || args.Repo == nil {
 		return nil, fmt.Errorf("%w: no repo", ErrMailConfigInvalid)
 	}
-	store := &mailConfigEvsStore{mailEvsStore: newMailEvsStore(args.Repo, nil, nil)}
+	store := newMailConfigEvsStore(args.Repo)
 	config := newMailConfig(store, args)
 	config.startFollower()
 	return config, nil
@@ -641,6 +696,16 @@ func (self *MailConfig) zone() (MailZone, NetworkLabelRow, error) {
 		return MailZone{}, NetworkLabelRow{}, ErrMailConfigNoZone
 	}
 	return MailZone{Root: row.Root, Net: row.Label, Scope: self.scope}, row, nil
+}
+
+// Whether a reader honors a record of this mailcfg that creatorSidecarId made now: alias leading to mailboxRepoId.
+func (self *MailConfig) honors(creatorSidecarId Id, alias string, mailboxRepoId Id, now time.Time) bool {
+	return self.authority != nil && self.authority.HonorsRecord(creatorSidecarId, AclMailAddress{Alias: alias, MailboxRepoId: mailboxRepoId, InScope: self.scope != ""}, now)
+}
+
+// Whether this device may make such a record now.
+func (self *MailConfig) mayCreate(alias string, mailboxRepoId Id) bool {
+	return self.authority != nil && self.authority.MayCreateRecord(self.sidecarId, AclMailAddress{Alias: alias, MailboxRepoId: mailboxRepoId, InScope: self.scope != ""}, self.clock.Now())
 }
 
 // Raises alarm once for its path, version and reason: to the handler, else to the log as a count of one, with ids

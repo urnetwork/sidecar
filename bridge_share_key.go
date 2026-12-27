@@ -56,6 +56,8 @@ type BridgeShareKeyStore interface {
 	ReadShareKey(ctx context.Context, name string) ([]byte, error)
 	// The names kept under prefix, sorted.
 	ListShareKeys(ctx context.Context, prefix string) ([]string, error)
+	// Drops the seed kept under name: nil for none.
+	DeleteShareKey(ctx context.Context, name string) error
 }
 
 // A key store over a device's own sealed store (the file's comment).
@@ -114,6 +116,14 @@ func (self *bridgeShareKeyLocalStore) ListShareKeys(ctx context.Context, prefix 
 		names = append(names, entry.Name)
 	}
 	return names, nil
+}
+
+// Drops the seed kept under name.
+func (self *bridgeShareKeyLocalStore) DeleteShareKey(ctx context.Context, name string) error {
+	if err := self.store.Remove(name); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+		return err
+	}
+	return nil
 }
 
 // Tunables of a keyring.
@@ -222,6 +232,11 @@ func (self *BridgeShareKeyring) PublicKey(ctx context.Context, shareId Id) ([]by
 	return bridgeShareSigningPublicKey(seed)
 }
 
+// Drops the share's ShareKey, once the share has ended: nothing certifies a signer for it again.
+func (self *BridgeShareKeyring) Delete(ctx context.Context, shareId Id) error {
+	return self.store.DeleteShareKey(ctx, bridgeShareKeyName(shareId))
+}
+
 // The shares whose ShareKey this device holds, in id order.
 func (self *BridgeShareKeyring) Shares(ctx context.Context) ([]Id, error) {
 	names, err := self.store.ListShareKeys(ctx, bridgeShareKeyPrefix)
@@ -248,6 +263,11 @@ func (self *BridgeShareKeyring) Shares(ctx context.Context) ([]Id, error) {
 // Certifies a new ShareSigner of generation g for the share (the file's Certify row): the BridgeShareSigner file,
 // its seed new, never one a cert rode before.
 func (self *BridgeShareKeyring) Certify(ctx context.Context, shareId Id, generation uint64) (*bridge.BridgeShareSigner, error) {
+	return self.CertifyUntil(ctx, shareId, generation, 0)
+}
+
+// Certify with a cert that runs no longer than endsMs, when the share itself ends; 0 for one with no end known.
+func (self *BridgeShareKeyring) CertifyUntil(ctx context.Context, shareId Id, generation uint64, endsMs int64) (*bridge.BridgeShareSigner, error) {
 	if generation == 0 {
 		return nil, fmt.Errorf("%w: no generation to certify", ErrBridgeFileRefused)
 	}
@@ -264,25 +284,19 @@ func (self *BridgeShareKeyring) Certify(ctx context.Context, shareId Id, generat
 	if err != nil {
 		return nil, err
 	}
+	notAfterMs := self.clock.Now().Add(self.settings.CertLifetime).UnixMilli()
+	if endsMs != 0 {
+		notAfterMs = min(notAfterMs, endsMs)
+	}
 	cert := &bridge.ShareCert{
 		ShareId:          shareId.Bytes(),
 		ConfigGeneration: generation,
 		SignerPublicKey:  signerPublicKey,
-		NotAfterMs:       self.clock.Now().Add(self.settings.CertLifetime).UnixMilli(),
+		NotAfterMs:       notAfterMs,
 	}
 	signedCert, err := bridge.ShareCertSigned(cert, shareSeed, self.settings.Cert)
 	if err != nil {
 		return nil, err
 	}
 	return &bridge.BridgeShareSigner{ShareId: shareId.Bytes(), ConfigGeneration: generation, SignerSeed: signerSeed, ShareCert: signedCert}, nil
-}
-
-// The public key of the double signing key a ShareKey's or ShareSigner's seed holds, 1,984 bytes (protocol/bridge's
-// SigningKey).
-func bridgeShareSigningPublicKey(seed []byte) ([]byte, error) {
-	key, err := bridge.NewSigningKey(seed)
-	if err != nil {
-		return nil, err
-	}
-	return key.PublicKey(), nil
 }

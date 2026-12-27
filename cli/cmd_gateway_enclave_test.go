@@ -1,5 +1,5 @@
 // No socket, host credentials or listening process participates.
-package main
+package cli
 
 import (
 	"context"

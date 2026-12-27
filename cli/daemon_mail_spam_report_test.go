@@ -2,7 +2,7 @@
 // take only a person's confirmed call, hand the core the message's ref confirmed, and answer its states and notice; a
 // refused caller, an unconfirmed call, a malformed id or an unknown field reaches no core.
 
-package main
+package cli
 
 import (
 	"context"

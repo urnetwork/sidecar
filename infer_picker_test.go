@@ -632,7 +632,7 @@ func TestInferPickerRefusals(t *testing.T) {
 		"local-gemma-4-26b-a4b-off":     "Needs 48 GiB of memory; this phone has 8",
 		"engy-glm-5.2-high":             "Your team doesn't allow engy",
 		"chatgpt-gpt-6-luna-high":       "Your team allows models in a TEE or on your device",
-		"chatgpt-gpt-6.2-sol-high":      "TEE only is on",
+		"chatgpt-gpt-6.2-sol-high":      "Not private is off",
 		"grok-grok-4.7-high":            "Your team doesn't allow Grok",
 		"chutes-qwen3.8-27b-tee-high":   "no glob of allow matches it",
 	} {

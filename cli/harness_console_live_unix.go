@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // Binds one foreground terminal to one attended Harness event session.
-package main
+package cli
 
 import (
 	"context"
@@ -130,6 +130,7 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 	for {
 		view := &urHarnessView{planFirst: args.planFirst, cli: self, network: args.network, person: true, settled: make(chan struct{}, 1), agent: &sidecar.HarnessAgentReply{}}
 		client, err := view.openEventSession(ctx, params, view.agent)
+		err = self.orNoModel(ctx, params, err)
 		if err != nil && urHarnessConsoleNeedsPick(params, err) {
 			task, err := self.pickBeforeRun(ctx, terminal, &size, input, args.network, sidecar.PickerTask(params.Task), defaultUrHarnessConsoleSettings().escapeTimeout)
 			if task == "" || err != nil {
@@ -262,12 +263,12 @@ func (self *urHarnessLiveScreen) attach(ctx context.Context, client *sidecar.Dae
 				return err
 			}
 			*size = next
-		case review, ok := <-threadFeed:
+		case left, ok := <-threadFeed:
 			if !ok {
 				threadFeed = nil
 				continue
 			}
-			self.threadSnapshot(review)
+			self.threadSnapshot(left)
 		case overruns, ok := <-overrunFeed:
 			if !ok {
 				overrunFeed = nil

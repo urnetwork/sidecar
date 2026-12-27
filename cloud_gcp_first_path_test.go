@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -58,17 +59,38 @@ func testCloudGcpRpcCode(err error) string {
 // opens the admission card; once the network admits the VM, create designates it. Then the kept credential stops,
 // resizes, starts and reads the VM, and delete is refused before Google is asked while the VM's sidecar is admitted.
 // No call after the setup carries the setup's token, and no reply holds a token or the invite.
+//
+// ur.io's page goes the same way with the adapters in another program (cloud_program.go): that program has the setup's
+// token and ends the TLS, the page the key and the connections.
 func TestCloudGcpDaemonCreateToAdmission(t *testing.T) {
+	t.Log("app")
+	testCloudGcpCreateToAdmission(t, false)
+	t.Log("page")
+	testCloudGcpCreateToAdmission(t, true)
+}
+
+func testCloudGcpCreateToAdmission(t *testing.T, page bool) {
 	clock := &testCloudGcpLateClock{}
 	fake := sidecartest.NewFakeGcp(&sidecartest.FakeGcpArgs{
 		Project: testCloudGcpProject, ProjectNumber: testCloudGcpProjectNumber, OauthClientId: testCloudGcpClientId, Clock: clock,
+		OauthBrowserClientId: testCloudGcpBrowserClientId, BrowserRedirectUri: sidecar.DefaultCloudSettings().BrowserReturnUrl,
 	})
 	gcp := sidecar.DefaultCloudGcpSettings()
-	gcp.OauthClientId = testCloudGcpClientId
+	if page {
+		gcp.OauthBrowserClientId = testCloudGcpBrowserClientId
+	} else {
+		gcp.OauthClientId = testCloudGcpClientId
+	}
 	gcp.OauthIssuer = sidecartest.FakeGcpOauthIssuer
 	gcp.KindImages = map[string]string{sidecar.CloudKindIndexer: "projects/ur-images-test/global/images/family/ur-indexer"}
 	gcp.OperationPollInterval = 0
-	world := sidecar.NewCloudGcpDaemonWorldForTest(t, gcp, fake.EndpointUrls(), fake.Transport(), fake.MtlsTransport, testCloudGcpRedirectUri)
+	var world *sidecar.CloudGcpDaemonWorldForTest
+	var programs *sidecar.CloudProgramForTest
+	if page {
+		world, programs = sidecar.NewCloudGcpPageWorldForTest(t, gcp, fake.EndpointUrls(), fake)
+	} else {
+		world = sidecar.NewCloudGcpDaemonWorldForTest(t, gcp, fake.EndpointUrls(), fake.Transport(), fake.MtlsTransport, testCloudGcpRedirectUri)
+	}
 	clock.clock = world.Clock()
 
 	offers := []*sidecar.CloudOffer{}
@@ -130,6 +152,12 @@ func TestCloudGcpDaemonCreateToAdmission(t *testing.T) {
 		record.Resources == nil || record.Resources.Account != testCloudGcpProject || record.MachineType != "n2d-standard-2" ||
 		world.MintCount() != 2 {
 		t.Fatalf("the create: %+v, %+v, %d minted", pending, record, world.MintCount())
+	}
+	if page {
+		// the browser's history has the sign-in's token, so it is ended at Google once the stack is made
+		testCloudGcpAwaitRevocations(t, fake, 1)
+	} else if fake.Revocations() != 0 {
+		t.Error("an app's sign-in was ended at Google")
 	}
 	instance := record.Resources.Names["instance"]
 	if metadata := fake.InstanceMetadata(instance); len(metadata) != 1 || !strings.HasPrefix(metadata["ur-invite"], "ur-authkey-") {
@@ -233,7 +261,7 @@ func TestCloudGcpDaemonCreateToAdmission(t *testing.T) {
 		}
 		return kept, len(fake.Calls()) - before, nil
 	}
-	if _, calls, err := signHere("another-project"); testCloudGcpRpcCode(err) != sidecar.CloudCodeSignIn || calls != 0 {
+	if _, calls, err := signHere("another-project"); testCloudGcpRpcCode(err) != sidecar.CloudCodeOtherAccount || calls != 0 {
 		t.Fatalf("another project reached Google: %d calls, %v", calls, err)
 	}
 	kept, _, err := signHere("")
@@ -243,17 +271,162 @@ func TestCloudGcpDaemonCreateToAdmission(t *testing.T) {
 	if err := world.Call(t, sidecar.DaemonMethodCloudStatus, stackParams, false, status); err != nil || status.Vm.State != "running" {
 		t.Fatalf("the new Google credential did not read the VM: %v", err)
 	}
-
-	// The VM is gone, as after a delete by the kept key alone, which asks for this sign-in to remove the rest. The device
-	// that keeps a credential for the stack signs in for that; one that keeps none has no resource to sign in to.
-	fake.DeleteInstance(status.Record.Resources.Names["instance"])
-	if again, _, err := signHere(""); err != nil || !maps.Equal(again.Identifiers, kept.Identifiers) || again.StackId != record.StackId {
-		t.Fatalf("the sign-in that finishes a delete: %+v, %v", again, err)
+	if !page {
+		// The VM is gone, as after a delete by the kept key alone, which asks for this sign-in to remove the rest. The device
+		// that keeps a credential for the stack signs in for that; one that keeps none has no resource to sign in to.
+		fake.DeleteInstance(status.Record.Resources.Names["instance"])
+		if again, _, err := signHere(""); err != nil || !maps.Equal(again.Identifiers, kept.Identifiers) || again.StackId != record.StackId {
+			t.Fatalf("the sign-in that finishes a delete: %+v, %v", again, err)
+		}
+		if err := world.ForgetCredential(record.StackId); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := signHere(""); testCloudGcpRpcCode(err) != sidecar.CloudCodeSignIn {
+			t.Fatalf("a device with no credential signed in to a deleted VM: %v", err)
+		}
+		return
 	}
-	if err := world.ForgetCredential(record.StackId); err != nil {
+
+	// nothing but the cloud's endpoints was reached, and nothing else is
+	for _, address := range programs.Dialed() {
+		if !strings.HasSuffix(address, ".gcp.example:443") {
+			t.Errorf("the page connected to %s", address)
+		}
+	}
+	for _, address := range []string{"ur.example:443", "compute.gcp.example:80", "compute.gcp.example.ur.example:443", "127.0.0.1:443", "compute.gcp.example"} {
+		if programs.Reaches(t, address) {
+			t.Errorf("the page connects to %s", address)
+		}
+	}
+	if !programs.Reaches(t, "compute.gcp.example:443") {
+		t.Error("the page doesn't connect to the cloud")
+	}
+	// a program that the browser ended starts again, and the kept credential goes on without a sign-in
+	programs.End()
+	if err := world.Call(t, sidecar.DaemonMethodCloudStatus, stackParams, false, status); err != nil || status.Vm.State != "running" || programs.StartCount() != 2 {
+		t.Fatalf("the VM after the program's end: %v, %d starts", err, programs.StartCount())
+	}
+	// a sign-in's token goes with the Sidecar, not with its lapse
+	opened := &sidecar.CloudSignInStart{}
+	if err := world.Call(t, sidecar.DaemonMethodCloudSignInBegin, begin, false, opened); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := signHere(""); testCloudGcpRpcCode(err) != sidecar.CloudCodeSignIn {
-		t.Fatalf("a device with no credential signed in to a deleted VM: %v", err)
+	callback, err := fake.Approve(opened.Url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := &sidecar.DaemonCloudSignInEndParams{SignInId: opened.SignInId, Answer: `{"project":"` + testCloudGcpProject + `","redirect_url":"` + callback + `"}`}
+	if err := world.Call(t, sidecar.DaemonMethodCloudSignInEnd, answer, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if hosts, setups, signIns := programs.Held(); hosts != 1 || setups != 1 || signIns != 0 {
+		t.Fatalf("held after a sign-in: %d, %d, %d", hosts, setups, signIns)
+	}
+	programs.EndSidecar(world)
+	deadline := time.After(sidecar.ScaledForTest(10 * time.Second))
+	for hosts, _, _ := programs.Held(); hosts != 0; hosts, _, _ = programs.Held() {
+		select {
+		case <-deadline:
+			t.Fatal("the program still has the Sidecar's sign-in")
+		default:
+			runtime.Gosched()
+		}
+	}
+}
+
+// A server whose record a removed device wrote, naming another project and VM: the person signs in with their own account
+// and picks the project, and Google names the VM. This device's identity goes nowhere and nothing is kept in its keychain.
+// Without sidecar's label the VM is shown and not deleted. With it the delete takes the stack away, and nothing else.
+func TestCloudGcpServerOfARemovedDevice(t *testing.T) {
+	clock := &testCloudGcpLateClock{}
+	fake := sidecartest.NewFakeGcp(&sidecartest.FakeGcpArgs{
+		Project: testCloudGcpProject, ProjectNumber: testCloudGcpProjectNumber, OauthClientId: testCloudGcpClientId, Clock: clock,
+	})
+	gcp := sidecar.DefaultCloudGcpSettings()
+	gcp.OauthClientId = testCloudGcpClientId
+	gcp.OauthIssuer = sidecartest.FakeGcpOauthIssuer
+	gcp.KindImages = map[string]string{sidecar.CloudKindIndexer: "projects/ur-images-test/global/images/family/ur-indexer"}
+	gcp.OperationPollInterval = 0
+	world := sidecar.NewCloudGcpDaemonWorldForTest(t, gcp, fake.EndpointUrls(), fake.Transport(), fake.MtlsTransport, testCloudGcpRedirectUri)
+	clock.clock = world.Clock()
+	signIn := func(stackId sidecar.Id) {
+		t.Helper()
+		start := &sidecar.CloudSignInStart{}
+		begin := &sidecar.DaemonCloudSignInBeginParams{CloudSignInBeginArgs: sidecar.CloudSignInBeginArgs{Cloud: sidecar.CloudGcp, StackId: stackId}}
+		if err := world.Call(t, sidecar.DaemonMethodCloudSignInBegin, begin, false, start); err != nil {
+			t.Fatal(err)
+		}
+		redirect, err := fake.Approve(start.Url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		projects := []*sidecar.CloudProject{}
+		if err := world.Call(t, sidecar.DaemonMethodCloudProjects, &sidecar.DaemonCloudProjectsParams{SignInId: start.SignInId, RedirectUrl: redirect}, false, &projects); err != nil || len(projects) != 1 {
+			t.Fatalf("the projects: %+v, %v", projects, err)
+		}
+		end := &sidecar.DaemonCloudSignInEndParams{SignInId: start.SignInId, Answer: `{"project":"` + projects[0].Id + `"}`}
+		if err := world.Call(t, sidecar.DaemonMethodCloudSignInEnd, end, false, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signIn(sidecar.Id{})
+	vmId, safety := world.Vm()
+	fake.SetBootSerial(fmt.Sprintf("ur-cloud-v1 boot sidecar_id=%x safety=%s\n", vmId[:], safety))
+	created := &sidecar.CloudCreateResult{}
+	plan := sidecar.CloudPlanArgs{Cloud: sidecar.CloudGcp, Kind: sidecar.CloudKindIndexer, Shape: "cpu-2", Region: testCloudGcpRegion}
+	if err := world.Call(t, sidecar.DaemonMethodCloudCreate, &sidecar.DaemonCloudCreateParams{CloudCreateParams: sidecar.CloudCreateParams{Plan: plan}}, true, created); err != nil {
+		t.Fatal(err)
+	}
+	stackId, instance, madeAt := created.Record.StackId, created.Record.Resources.Names["instance"], clock.Now()
+	removed := world.RemoveRecordWriter(t, stackId, func(record *sidecar.CloudStackRecord) {
+		record.Resources.Account, record.Resources.Names["instance"] = "a-thiefs-project", "someone-elses-vm"
+	})
+	before := fake.Resources()
+
+	rows := []*sidecar.CloudStackStatus{}
+	if err := world.Call(t, sidecar.DaemonMethodCloudStacks, &sidecar.DaemonCloudStackParams{}, false, &rows); err != nil || len(rows) != 1 ||
+		rows[0].Code != sidecar.CloudCodeUnchecked || rows[0].Claim == nil || rows[0].Claim.SidecarId != removed || rows[0].Claim.ConsoleUrl != "" {
+		t.Fatalf("%+v, %v", rows, err)
+	}
+	ask := &sidecar.DaemonCloudFactsParams{CloudFactsArgs: sidecar.CloudFactsArgs{StackId: stackId}}
+	if err := world.Call(t, sidecar.DaemonMethodCloudFacts, ask, false, nil); testCloudGcpRpcCode(err) != sidecar.CloudCodeSignIn {
+		t.Fatalf("facts before the sign-in: %v", err)
+	}
+	signIn(stackId)
+	facts := &sidecar.CloudStackFacts{}
+	if err := world.Call(t, sidecar.DaemonMethodCloudFacts, ask, false, facts); err != nil {
+		t.Fatal(err)
+	}
+	if facts.Name != instance || facts.Account != testCloudGcpProject || facts.Zone != testCloudGcpZone || !strings.HasPrefix(facts.Label, "ur-stack=") ||
+		facts.CreatedMillis != madeAt.Truncate(time.Second).UnixMilli() || facts.State != "running" || facts.MachineType != "n2d-standard-2" {
+		t.Fatalf("%+v", facts)
+	}
+	if after := fake.Resources(); !slices.Equal(before, after) {
+		t.Fatalf("looking changed the cloud\nbefore %q\n after %q", before, after)
+	}
+
+	fake.SetInstanceLabels(instance, map[string]string{"ur-stack": "another"})
+	unlabelled := &sidecar.CloudStackFacts{}
+	if err := world.Call(t, sidecar.DaemonMethodCloudFacts, ask, false, unlabelled); err != nil || unlabelled.Name != instance || unlabelled.Label != "" {
+		t.Fatalf("without the label: %+v, %v", unlabelled, err)
+	}
+	for _, sha256 := range []string{facts.Sha256, unlabelled.Sha256} {
+		err := world.Call(t, sidecar.DaemonMethodCloudDelete, &sidecar.DaemonCloudDeleteParams{StackId: stackId, FactsSha256: sha256}, true, nil)
+		if code := testCloudGcpRpcCode(err); code != sidecar.CloudCodeFactsChanged && code != sidecar.CloudCodeNotLabelled {
+			t.Fatalf("a delete without the label: %v", err)
+		}
+	}
+	if after := fake.Resources(); !slices.Equal(before, after) {
+		t.Fatalf("a refused delete took something: %q", after)
+	}
+	fake.SetInstanceLabels(instance, map[string]string{"ur-stack": strings.TrimPrefix(facts.Label, "ur-stack=")})
+	if err := world.Call(t, sidecar.DaemonMethodCloudDelete, &sidecar.DaemonCloudDeleteParams{StackId: stackId, FactsSha256: facts.Sha256}, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if after := fake.Resources(); len(after) != 0 {
+		t.Fatalf("left: %q", after)
+	}
+	if err := world.Call(t, sidecar.DaemonMethodCloudStacks, &sidecar.DaemonCloudStackParams{}, false, &rows); err != nil || len(rows) != 0 {
+		t.Fatalf("%+v, %v", rows, err)
 	}
 }

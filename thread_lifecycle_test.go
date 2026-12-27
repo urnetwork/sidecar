@@ -103,11 +103,15 @@ func TestThreadWorkspaceRefusalKeepsTheOnlyCopy(t *testing.T) {
 	}
 }
 
+// The device's saves of the folders this world's runs left (harness_kept_folder.go).
+func (self *harnessThreadTestWorld) keptSaves(t *testing.T) *testHarnessKept {
+	return &testHarnessKept{testHarnessGitDevice: &testHarnessGitDevice{t: t, world: self.world}}
+}
+
 // A workspace that could not be saved at its run's end, as while the store is out of reach, is tried again until it can
 // be, then removed.
 func TestThreadWorkspaceSavedOnceTheStoreAnswers(t *testing.T) {
-	world := newHarnessThreadTestWorld(t, true)
-	threads := world.world.harness.threads
+	world := newHarnessThreadTestWorldOn(t, true, newTestHarnessStarts(t).args())
 	folder := world.agent.(*harnessAgent).workspace.HostPath()
 	world.agent.Close()
 	if _, err := os.Stat(world.clone); err != nil {
@@ -117,8 +121,7 @@ func TestThreadWorkspaceSavedOnceTheStoreAnswers(t *testing.T) {
 	threadTestGit(t, world.clone, "checkout", "-q", "main")
 	threadTestGit(t, world.clone, "merge", "-q", "--ff-only", "fix-cache")
 	threadTestGit(t, world.clone, "push", "-q", "origin", "main", "fix-cache")
-	world.world.clock.Advance(threads.store.Settings().WorkspaceRetry)
-	threads.kept.Wait()
+	world.keptSaves(t).await(nil)
 	if _, err := os.Stat(folder); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the saved workspace still stands: %v", err)
 	}
@@ -146,7 +149,7 @@ func TestThreadWorkspaceStaysForARunTakenUpAgain(t *testing.T) {
 		if each.stands && (err != nil || string(got) != "fixed\n") || !each.stands && !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("saved %v, recorded %v: the file after its host stopped: %q, %v", each.saved, each.recorded, got, err)
 		}
-		if world.world.harness.threads.keptCtx != nil {
+		if kept := &world.world.harness.kept; kept.cancel != nil || !kept.closed {
 			t.Fatal("a stopped Harness tries to save the work again")
 		}
 	}
@@ -154,14 +157,16 @@ func TestThreadWorkspaceStaysForARunTakenUpAgain(t *testing.T) {
 
 // Work that no attempt can save, a stash, stays where it is and is not tried again.
 func TestThreadWorkspaceWithAStashIsNotTriedAgain(t *testing.T) {
-	world := newHarnessThreadTestWorld(t, true)
+	world := newHarnessThreadTestWorldOn(t, true, newTestHarnessStarts(t).args())
+	folder := filepath.Base(world.agent.(*harnessAgent).workspace.HostPath())
 	threadTestWrite(t, world.clone, "cache.txt", "stashed\n")
 	threadTestGit(t, world.clone, "stash", "-q")
 	world.agent.Close()
+	world.keptSaves(t).await(nil)
 	if _, err := os.Stat(world.clone); err != nil {
 		t.Fatalf("the workspace that holds a stash: %v", err)
 	}
-	if world.world.harness.threads.keptCtx != nil {
+	if !world.world.harness.kept.stuck(folder) {
 		t.Fatal("the Harness tries to save the stash again")
 	}
 }

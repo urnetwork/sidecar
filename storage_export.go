@@ -24,7 +24,7 @@
 //	          to the tip the manifest names: a log caught half written (an adoption's objects landing) has no export,
 //	          and the export run again takes a new snapshot
 //	inside    the folder is never an export's own directory, which an import reads as that export and nothing else
-//	          (storageImportFolder): refused before anything is written there
+//	          (openStorageImportFolder): refused before anything is written there
 //	limits    StorageExportSettings, which a holder's service carries in its tuning (StorageServiceTuning.Export), and
 //	          the hold's bound in the backend's settings (StorageBackendSettings.ExportHoldMaxCount)
 //
@@ -300,6 +300,7 @@ type storageExportRun struct {
 
 // Tells the caller where the export stands.
 func (self *storageExportRun) report() {
+	workProgressed(self.ctx)()
 	if self.args.Progress != nil {
 		self.args.Progress(self.progress)
 	}
@@ -389,6 +390,21 @@ func (self *storageExportRun) folderHas(name string, object *StorageObject) (boo
 	return bytes.Equal(hash.Sum(nil), object.Sha256), nil
 }
 
+// A file's writer, each of its writes told as progress.
+type storageExportWriter struct {
+	io.Writer
+	progressed func()
+}
+
+// Writes through and reports progress when bytes went out.
+func (self *storageExportWriter) Write(data []byte) (int, error) {
+	count, err := self.Writer.Write(data)
+	if 0 < count {
+		self.progressed()
+	}
+	return count, err
+}
+
 // Copies object from the snapshot to name, whole or not at all.
 func (self *storageExportRun) write(name string, object *StorageObject) error {
 	body, err := self.args.Source.Open(self.ctx, object)
@@ -401,7 +417,7 @@ func (self *storageExportRun) write(name string, object *StorageObject) error {
 		return err
 	}
 	defer file.Abort()
-	count, err := io.CopyBuffer(struct{ io.Writer }{Writer: file}, struct{ io.Reader }{Reader: body}, self.chunk)
+	count, err := io.CopyBuffer(&storageExportWriter{Writer: file, progressed: workProgressed(self.ctx)}, struct{ io.Reader }{Reader: body}, self.chunk)
 	if err != nil {
 		return err
 	}
@@ -867,35 +883,28 @@ func (self *Sidecar) StorageExport(ctx context.Context, folder StorageFolder, pr
 	if folder == nil {
 		return nil, errors.New("storage export: a folder is required")
 	}
-	var service *StorageService
-	if storage := self.storageComponent(); storage != nil {
-		service = storage.Service()
-	}
-	var snapshot *StorageExportSnapshot
-	var settings *StorageExportSettings
-	var err error
-	if service == nil {
-		snapshot, err = self.remoteExportSnapshot(ctx)
-	} else {
-		settings = service.ExportSettings()
-		snapshot, err = service.ExportSnapshot(ctx)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer snapshot.Release()
 	identity := self.currentIdentity()
 	if identity == nil {
 		return nil, ErrSidecarNoIdentity
 	}
+	sign := func(body []byte) (*bridge.Signed, error) {
+		return self.Sign(StorageExportManifestPurpose, bridge.SignedType_SIGNED_EVS_STORE_MANIFEST, body, nil)
+	}
+	ctx, release := self.holdOpen(ctx)
+	defer release()
+	if storage := self.storageComponent(); storage != nil {
+		if service := storage.held(); service != nil {
+			return service.Export(ctx, &StorageHeldExportArgs{
+				Folder: folder, ExporterId: identity.SidecarId, Sign: sign, Progress: progress,
+			})
+		}
+	}
+	snapshot, err := self.remoteExportSnapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer snapshot.Release()
 	return ExportStorage(ctx, &StorageExportArgs{
-		Source:     snapshot,
-		Folder:     folder,
-		ExporterId: identity.SidecarId,
-		Sign: func(body []byte) (*bridge.Signed, error) {
-			return self.Sign(StorageExportManifestPurpose, bridge.SignedType_SIGNED_EVS_STORE_MANIFEST, body, nil)
-		},
-		Progress: progress,
-		Settings: settings,
+		Source: snapshot, Folder: folder, ExporterId: identity.SidecarId, Sign: sign, Progress: progress,
 	})
 }

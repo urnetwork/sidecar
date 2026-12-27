@@ -141,6 +141,13 @@ type InferBudgetRef struct {
 type InferRequest struct {
 	// Set only by the authenticated local gateway, never from caller JSON.
 	gatewayPlan func(string) bool
+	// The same for a person's own key, by the key as it stands.
+	gatewayKey func(entry *ProviderKeyEntry) bool
+	// Set only by a tuning's gate (harness_trial.go): its run reads nothing of the person's and is in none of their stores.
+	trial bool
+	// Told where the call waits for its model to load on this device, before the stream's start and maybe twice; nil for
+	// nobody. Never blocks.
+	loading func()
 	// An approved route for this exact request, private to native dispatch.
 	alternate  *inferAlternate
 	turnCharge *inferTurnCharge
@@ -188,6 +195,9 @@ type InferRequest struct {
 	cacheEfforts []inferCacheEffort
 	// The caller knows this call ends the conversation (classifier, reviewer or title).
 	cacheOneShot bool
+	// A question of a feature's own to this device's model, which runs only while no other call wants the engine and
+	// ends as soon as one does (infer_question_line.go).
+	yields bool
 	// The bench's own probe, which alone still reaches a pair that failed one (harness_probe.go).
 	harnessProbe bool
 	// A person's single call through the daemon, which belongs to no run of the Harness.
@@ -286,6 +296,11 @@ const (
 func inferApiFormOf(entry *InferCatalogEntry) InferApiForm {
 	if entry != nil && entry.Kind == InferCatalogKindPlan {
 		return InferApiResponses
+	}
+	if entry != nil && entry.Kind == InferCatalogKindKey && entry.Key != nil {
+		if definition := ProviderKeyDefinitionOf(entry.Key.Provider); definition != nil {
+			return definition.Form
+		}
 	}
 	return InferApiChatCompletions
 }

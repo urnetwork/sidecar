@@ -204,6 +204,8 @@ type AgentsToolCaller struct {
 	// The card's harness and model, where a call registers the agent.
 	Harness string
 	Model   string
+	// Which session of another harness calls, nil for none.
+	Session *SharedSession
 	// A Harness run's id and the call's id, a message id's key (§20.7); zero over MCP, whose ids are random.
 	RunId      Id
 	ToolCallId string
@@ -421,7 +423,18 @@ func (self *AgentsTools) agent(ctx context.Context, client *AgentsClient, caller
 		// a session with no agent acts as this one from now on
 		caller.Registered(resolved)
 	}
+	if caller.Session != nil && self.args.attached != nil {
+		self.args.attached.noteSharedSession(client, resolved, caller.Session)
+	}
 	return resolved, nil
+}
+
+// Notes which run the session of another harness has that acts as the agent of name, as a call of its tools does.
+func (self *AgentsTools) NoteSession(name string, session *SharedSession) {
+	client, err := self.client()
+	if err == nil && self.args.attached != nil {
+		self.args.attached.noteSharedSession(client, AgentName(name), session)
+	}
 }
 
 // Whether name's card stands, unretired, for the agent this sidecar keeps for the name.
@@ -674,11 +687,15 @@ type AgentSendToolResult struct {
 	To string `json:"to"`
 	// The recipient's state from its status (§20.7), offline among them; empty for a message to every agent.
 	RecipientState string `json:"recipient_state,omitempty"`
+	// The recipient was stopped, and reads the message at its next prompt.
+	RecipientStopped bool `json:"recipient_stopped,omitempty"`
 	// What the message waits for, in words, where the recipient's harness reads it only at a turn of its own: for the
 	// result's text alone.
 	Waits string `json:"-"`
 	// A retry found the message already written.
 	Duplicate bool `json:"duplicate,omitempty"`
+	// When a duplicate was sent, RFC 3339, where the approval it was sent under says it.
+	SentTime string `json:"sent_time,omitempty"`
 }
 
 // The result of a send.
@@ -687,9 +704,13 @@ func agentSendToolResultOf(sent *AgentSendResult) *AgentSendToolResult {
 	result := &AgentSendToolResult{
 		Id: message.Id.String(), Thread: message.Thread.String(), Repo: agentCardIdText(sent.RepoId), Seq: message.Seq,
 		Kind: string(message.Kind), To: agentMessageToAll, RecipientState: string(sent.RecipientState), Waits: sent.Waits, Duplicate: sent.Duplicate,
+		RecipientStopped: sent.RecipientStopped,
 	}
 	if message.To != nil {
 		result.To = string(message.To.Name)
+	}
+	if !sent.SentTime.IsZero() {
+		result.SentTime = approvalRecordedTimeText(sent.SentTime)
 	}
 	return result
 }
@@ -697,7 +718,17 @@ func agentSendToolResultOf(sent *AgentSendResult) *AgentSendToolResult {
 // The text a model reads of a send.
 func (self *AgentSendToolResult) text() string {
 	text := fmt.Sprintf("Sent, %s %d of thread %s, to %s.", self.Kind, self.Seq, self.Thread, self.To)
-	if self.RecipientState != "" {
+	if self.Duplicate {
+		at := ""
+		if self.SentTime != "" {
+			at = " at " + self.SentTime
+		}
+		text = fmt.Sprintf("Not sent again: this same message to %s was already sent%s, in thread %s.", self.To, at, self.Thread)
+	}
+	switch {
+	case self.RecipientStopped:
+		text += fmt.Sprintf(" %s was stopped, and reads it at its next prompt.", self.To)
+	case self.RecipientState != "":
 		text += fmt.Sprintf(" %s is %s.", self.To, self.RecipientState)
 	}
 	if self.Waits != "" {
@@ -1731,8 +1762,7 @@ func init() {
 		sources.Skill = NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{
 			Client: sidecar.AgentsClient, StatusWriter: sidecar.AgentStatus, Tools: tools, Harness: agentsHarnessName(sidecar.settings.AppVersion),
 		})
-		// the messages in its agents' inboxes (agents_harness_inbox.go)
-		sources.Untaken = newAgentsHarnessInboxes(sidecar.AgentsClient, sidecar.log)
+		sources.Untaken = newAgentsHarnessInbox(sidecar.AgentsClient, sidecar.builtHarness, sidecar.settings.Skill)
 		return nil
 	})
 }

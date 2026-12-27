@@ -1,6 +1,6 @@
 ---
 name: sidecar-programs
-description: Read for the person's program list, a program's page, schedule approvals, and program actions reserved for the person.
+description: Read before you start when the person asks what their agents are working on, have finished or are waiting for, or which agent jobs are scheduled, or wants an agent to do a job regularly by itself, which only they can set up. Not for timers in code, or for messages between agents.
 ---
 
 A program defines its agents, their instructions, models and tools, which agent starts, and how the agents

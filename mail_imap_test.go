@@ -754,6 +754,7 @@ func TestDaemonMailImapBindsWhereListenSays(t *testing.T) {
 		StateDirectory: filepath.Join(directory, "state"),
 		SocketPath:     filepath.Join(directory, "run", "default.sock"),
 		Local:          local,
+		Ingest:         testDefaultSettings().Ingest,
 		Version:        testDaemonVersion,
 		Listen:         []string{"127.0.0.1"},
 		Log:            NewNoopLogger(),

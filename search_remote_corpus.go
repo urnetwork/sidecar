@@ -370,13 +370,16 @@ func (self *searchEngineRemoteView) openRef(ctx context.Context, ask searchRemot
 	switch {
 	case ref == nil:
 		return refuse(protocol.SearchServed_REFUSED_INDEX_OFF)
-	case ref.IndexOff:
+	case ref.IndexOff || ref.SettingsUnread:
 		return refuse(protocol.SearchServed_REFUSED_INDEX_OFF)
 	case ref.Unbuilt || (repo.valid != nil && !repo.valid()) || (ref.valid != nil && !ref.valid()):
 		return refuse(protocol.SearchServed_REFUSED_ALL_ABSENT)
 	}
 	snapshot, err := engine.args.Sync.Snapshot(repo.RepoId, ref.indexId())
 	if err != nil {
+		if errors.Is(err, ErrEvsIndexSettingsUnread) {
+			return refuse(protocol.SearchServed_REFUSED_INDEX_OFF)
+		}
 		if errors.Is(err, errSearchSyncReceipt) || errors.Is(err, ErrSidecarStoreAbsent) || errors.Is(err, ErrSearchSyncUnfollowed) || errors.Is(err, ErrSearchSyncClosed) {
 			return refuse(protocol.SearchServed_REFUSED_ALL_ABSENT)
 		}

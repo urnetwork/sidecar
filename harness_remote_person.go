@@ -65,11 +65,14 @@ func (self *HarnessRemoteSession) personAct(ctx context.Context, id Id, operatio
 // Reads or changes one open run's deadline or card, reads its questions, or decides a thread of it, as this device's
 // person.
 func (self *HarnessManagement) PersonAct(ctx context.Context, agent Id, operation string, params json.RawMessage) (json.RawMessage, error) {
-	self.host.lock.Lock()
-	defer self.host.lock.Unlock()
-	link, err := self.currentWithLock(ctx)
+	var reading json.RawMessage
+	turn := &harnessLinkTurn{agent: agent, limit: self.answerTimeout()}
+	err := self.askInTurn(ctx, turn, self.answerTimeout(), func(ctx context.Context, link *HarnessRemoteSession) (err error) {
+		reading, err = link.personAct(ctx, agent, operation, params)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	return link.personAct(ctx, agent, operation, params)
+	return reading, nil
 }

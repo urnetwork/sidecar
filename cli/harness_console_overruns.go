@@ -2,7 +2,7 @@
 // provider charged and past which budget, as text, with Keep using and Stop using under the arrows and neither
 // recommended. The daemon shows and answers it by the rules `ur compute providers` has, so the pill holds one only for a
 // person who may answer, and it closes when anyone answers it anywhere.
-package main
+package cli
 
 import (
 	"context"

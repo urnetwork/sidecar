@@ -10,7 +10,8 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
-// compute_reconcile (DESIGN-COMPUTE §10.7, §14.5): daily at 04:00 UTC, the day before. The host installs the provider
+// compute_reconcile (DESIGN-COMPUTE §10.7, §14.5): daily at 04:00 UTC, the day before; one started earlier in the day
+// takes the day before that, whose bill is due. The host installs the provider
 // report and any step beside it, since the registry cannot import the compute engine (§4.4). A run that fails continues
 // with its day in its args, so a retry past midnight reports the same day and leaves the next to the next run.
 func init() {
@@ -24,7 +25,7 @@ func init() {
 			return nil, err
 		}
 		now := clock.Now()
-		day := model.ComputeUtcDay(now).AddDate(0, 0, -1)
+		day := model.ComputeReconcileDayDue(now, computeJobSettings().ReconcileTimeOfDay)
 		if len(args) != 0 {
 			day, err = time.Parse(time.DateOnly, string(args))
 			if err != nil || !model.ComputeReconcileDayClosed(day, now) {

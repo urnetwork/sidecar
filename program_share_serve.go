@@ -1,28 +1,31 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !sidecar_page && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension && !sidecar_http
 
 // Serving program shares (DESIGN-COMPUTE §29.11, §29.12; R-PROG-6, R-PROG-7, R-PROG-10, D-PROG-8; PROG-M13-16):
-// ProgramShareServer, a component of each of the member's devices running `ur daemon`, serves the member's active
-// shares from the vault on each share host they name, as §13.9's second system publish.
+// ProgramShareServer, a component of each of the member's devices that runs `ur daemon`, or a Mac's app with its Sidecar
+// in it, serves the member's active shares from the vault on each share host they name, as §13.9's second system
+// publish.
 //
 //	hosts     each pass, every ProgramSettings.ShareServeRefreshInterval and at Refresh, reads the vault's active
 //	          shares (ProgramStore.CommunityShares) and programs.share at this device's pin; each host an active share
 //	          names registers tls/443/<host> (serveProgramSharePublish, ListenProgramSharePublish), and a host left with
 //	          none is withdrawn, as is every host under off, an unread policy or a vault that does not read. One whose
 //	          registration the sockets service ended registers again at the next pass
-//	grant     a host's front reads its grant from the host's own policy (programShareHostPolicy): http, the host's
-//	          audience, open routes, no visitor pays and no expiry, and none once the host serves nothing; the device's
-//	          config policy answers membership, identity keys and consent
-//	audience  each share serves under ProgramShareAudience(programs.share, its audience), the audience kind 60 keeps
-//	          from the approval (QD-1876); a share that names none reads as one that asked the team, members. A host
-//	          takes accounts only where each of its shares serves accounts, else members, and the page refuses a visitor
-//	          signed in under another
+//	grant     a host's front reads its grant from the host's own policy (programShareHostPolicy): http, members, open
+//	          routes, no visitor pays and no expiry, and none once the host serves nothing; the device's config policy
+//	          answers membership, identity keys and consent
+//	audience  each share serves under ProgramShareAudience(programs.share, its audience), its audience the one its signed
+//	          line in the vault gives (programCommunityShareLine), never the link's or the request's word. The policy
+//	          answers it for the share's own paths (tlsFrontPathPolicy), members for every other, so one host holds
+//	          shares of both. The page reads the record again at each request, and again at each piece of a download, and
+//	          admits by whom the session names: a member's for members, any signed-in account's for accounts
 //	routes    the host's built-in table (programShareRoutes): "/" public, and each served share's /<id>/graph and
 //	          /<id>/program.agentx required. The policy answers it (TlsFrontRulesPolicy) rather than the front's static
 //	          TlsFrontTarget.Routes, since shares come and go while the front runs
 //	page      each request reads the vault's active shares and programs.share again, so a revoked share, and every
 //	          share under off, answers 404 at its next request: /<id> public, the name, description, agent count, when
-//	          it was shared, the network's name and Sign in; /<id>/graph, the graph and the declared steps
-//	          (program_share_page.go's renderer); /<id>/program.agentx, the frozen bytes, inline for Import or with
+//	          it was shared, the network's name, whether members alone may sign in, and Sign in; /<id>/graph, the graph
+//	          and the declared steps (program_share_page.go's renderer), or a shared import's source and commit; both
+//	          say what URnetwork sees; /<id>/program.agentx, the frozen bytes, inline for Import or with
 //	          ?download=1 as an attachment; /<id>/<asset>, the page's own style and script, which its CSP's 'self'
 //	          needs; "/" and every other path 404, as an unknown share does, so the host lists nothing
 //	frozen    a share's .agentx is read from the vault's session_blob pieces its body names (QD-1516), each checked
@@ -101,9 +104,7 @@ type programShareServed struct {
 
 // One host as the server holds it after a pass: what its policy answers and its page serves.
 type programShareHostView struct {
-	// accounts where each share serves accounts, else members.
-	audience protocol.AclAudience
-	routes   []AclTlsRoute
+	routes []AclTlsRoute
 	// By id.
 	shares map[string]*programShareServed
 	// The ids of the active shares past ProgramSettings.ShareServeMaxCount, which answer 404.
@@ -238,7 +239,7 @@ func (self *ProgramShareServer) Refresh() {
 
 // See SidecarComponent: the component's keychain namespace and directory.
 func (self *ProgramShareServer) Name() string {
-	return "program-shares"
+	return programShareServerComponentName
 }
 
 // See SidecarComponent: the server runs on its own context, across generations.
@@ -371,7 +372,7 @@ func (self *ProgramShareServer) read(ctx context.Context) map[string]*programSha
 	}
 	byHost := map[string][]*programShareServed{}
 	for _, share := range shares.Shares {
-		served, err := programShareServedOf(mode, share.Body)
+		served, err := programShareServedOf(mode, share)
 		if err != nil {
 			continue
 		}
@@ -386,27 +387,20 @@ func (self *ProgramShareServer) read(ctx context.Context) map[string]*programSha
 
 // share as it serves under mode, or why it serves not: off, a host that is no share host's, or an id that is no
 // share id's.
-func programShareServedOf(mode protocol.ProgramsShareMode, share *protocol.ProgramShareBody) (*programShareServed, error) {
-	if share == nil || len(share.GetShareId()) == 0 || share.GetRevokedMillis() != 0 ||
-		!socketProgramShareName("tls/443/"+share.GetHost()) {
+func programShareServedOf(mode protocol.ProgramsShareMode, share *ProgramCommunityShare) (*programShareServed, error) {
+	if share == nil || len(share.Body.GetShareId()) == 0 || share.Body.GetRevokedMillis() != 0 ||
+		!socketProgramShareName("tls/443/"+share.Body.GetHost()) {
 		return nil, ErrProgramActionInvalid
 	}
-	audience, err := programShareServedAudience(mode, share)
+	if share.Body.GetAudience() > ProgramShareAudienceTeam {
+		// an audience this build does not know may be narrower than the team's, so the share is not served
+		return nil, ErrProgramShareAudienceUnknown
+	}
+	audience, err := ProgramShareAudience(mode, share.Audience)
 	if err != nil {
 		return nil, err
 	}
-	return &programShareServed{id: programShareIdText(share.GetShareId()), body: share, audience: audience}, nil
-}
-
-// The audience share's graph and file serve under mode (program_team.go's ProgramShareAudience): the audience its
-// approval named, and the team's for a share that names none, which is never wider than the person approved. An audience
-// this build does not know is not served.
-func programShareServedAudience(mode protocol.ProgramsShareMode, share *protocol.ProgramShareBody) (protocol.AclAudience, error) {
-	audience := share.GetAudience()
-	if audience == 0 {
-		audience = ProgramShareAudienceTeam
-	}
-	return ProgramShareAudience(mode, audience)
+	return &programShareServed{id: programShareIdText(share.Body.GetShareId()), body: share.Body, audience: audience}, nil
 }
 
 // One host's view of served, the newest ProgramSettings.ShareServeMaxCount by creation, ties by id.
@@ -417,9 +411,7 @@ func programShareHostViewOf(served []*programShareServed, settings *ProgramSetti
 		}
 		return strings.Compare(a.id, b.id)
 	})
-	view := &programShareHostView{
-		audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, shares: map[string]*programShareServed{}, excluded: map[string]bool{},
-	}
+	view := &programShareHostView{shares: map[string]*programShareServed{}, excluded: map[string]bool{}}
 	if settings.ShareServeMaxCount < len(served) {
 		kept := max(settings.ShareServeMaxCount, 0)
 		for _, share := range served[kept:] {
@@ -428,9 +420,6 @@ func programShareHostViewOf(served []*programShareServed, settings *ProgramSetti
 		served = served[:kept]
 	}
 	for _, share := range served {
-		if share.audience != protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS {
-			view.audience = protocol.AclAudience_ACL_AUDIENCE_MEMBERS
-		}
 		view.shares[share.id] = share
 	}
 	view.routes = programShareRoutes(view.shares)
@@ -471,13 +460,14 @@ func (self *ProgramShareServer) view(host string) *programShareHostView {
 
 // One request's share on host, read again from the vault (the file header's page row): the share as it serves now, and
 // whether the last pass gave it routes, nil for none, a revoked one, one under off, one past the host's bound and one
-// the host does not serve. A share made since the last pass serves its public page, its routes coming at the next.
+// the host does not serve. A share made since the last pass serves its public page, its routes coming at the next, and
+// one whose audience changed since asks for that pass now, so the front's sign-in follows it.
 func (self *ProgramShareServer) current(ctx context.Context, host string, id string) (*programShareServed, bool) {
 	view := self.view(host)
 	if view == nil || view.excluded[id] {
 		return nil, false
 	}
-	_, routed := view.shares[id]
+	held, routed := view.shares[id]
 	mode, err := self.source.Mode()
 	if err != nil {
 		return nil, false
@@ -490,9 +480,12 @@ func (self *ProgramShareServer) current(ctx context.Context, host string, id str
 		if share.Body.GetHost() != host || programShareIdText(share.Body.GetShareId()) != id {
 			continue
 		}
-		served, err := programShareServedOf(mode, share.Body)
+		served, err := programShareServedOf(mode, share)
 		if err != nil {
 			return nil, false
+		}
+		if routed && held.audience != served.audience {
+			self.Refresh()
 		}
 		return served, routed
 	}
@@ -508,22 +501,35 @@ type programShareHostPolicy struct {
 
 var _ TlsFrontPolicy = (*programShareHostPolicy)(nil)
 var _ TlsFrontRulesPolicy = (*programShareHostPolicy)(nil)
+var _ tlsFrontPathPolicy = (*programShareHostPolicy)(nil)
 
-// The share host's grant while it serves a share, nil for any other name or once it serves none.
+// The share host's grant while it serves a share, nil for any other name or once it serves none: members, which
+// PathAudience widens for the paths of a share that says so.
 func (self *programShareHostPolicy) PublishGrant(name string, host string, now time.Time) *TlsPublishGrant {
 	if host != self.host || name != "tls/443/"+self.host {
 		return nil
 	}
-	view := self.server.view(self.host)
-	if view == nil {
+	if self.server.view(self.host) == nil {
 		return nil
 	}
 	return &TlsPublishGrant{
-		Audience:    view.audience,
+		Audience:    protocol.AclAudience_ACL_AUDIENCE_MEMBERS,
 		AppMode:     protocol.AclAppMode_ACL_APP_MODE_HTTP,
 		OpenRoutes:  true,
 		VisitorPays: protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF,
 	}
+}
+
+// See tlsFrontPathPolicy: the audience of the share path is below, as the last pass read it. The page reads the record
+// again and holds the visitor to what it says then.
+func (self *programShareHostPolicy) PathAudience(path string) protocol.AclAudience {
+	id, _, _ := programShareRequestPath(path)
+	if view := self.server.view(self.host); view != nil {
+		if share := view.shares[id]; share != nil {
+			return share.audience
+		}
+	}
+	return protocol.AclAudience_ACL_AUDIENCE_MEMBERS
 }
 
 // None: a share host takes no link token.
@@ -576,7 +582,12 @@ func (self *ProgramShareFrozen) Size() int64 {
 
 // The file's bytes, read a piece at a time; one whose bytes are not the share's errs at its end rather than ending.
 func (self *ProgramShareFrozen) Open() io.Reader {
-	return &programShareFrozenReader{frozen: self, hash: sha256.New()}
+	return self.openWhile(nil)
+}
+
+// Open, ending before the first piece that held refuses: nil holds every piece.
+func (self *ProgramShareFrozen) openWhile(held func() error) io.Reader {
+	return &programShareFrozenReader{frozen: self, hash: sha256.New(), held: held}
 }
 
 // A frozen file over bytes held in memory: a test's.
@@ -590,7 +601,9 @@ func newProgramShareFrozenOf(content []byte) *ProgramShareFrozen {
 
 // Open's reader.
 type programShareFrozenReader struct {
-	frozen  *ProgramShareFrozen
+	frozen *ProgramShareFrozen
+	// asked before each piece; nil for none
+	held    func() error
 	hash    hash.Hash
 	index   int
 	current []byte
@@ -608,6 +621,11 @@ func (self *programShareFrozenReader) Read(p []byte) (int, error) {
 				self.err = io.EOF
 			}
 			break
+		}
+		if self.held != nil {
+			if self.err = self.held(); self.err != nil {
+				break
+			}
 		}
 		content, err := self.frozen.pieces[self.index]()
 		self.index += 1
@@ -715,8 +733,8 @@ func (self *programShareHandler) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		programShareNotFound(w)
 		return
 	}
-	id, rest, below := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
-	if id == "" || below && rest == "" || strings.Contains(rest, "/") {
+	id, rest, ok := programShareRequestPath(r.URL.Path)
+	if !ok {
 		programShareNotFound(w)
 		return
 	}
@@ -755,17 +773,29 @@ func (self *programShareHandler) ServeHTTP(w http.ResponseWriter, r *http.Reques
 	}
 }
 
-// Whether visitor, whom the front passed on a required route, was signed in under an audience audience admits: members
-// only a members session, accounts a members or an account session.
+// A share page's path as its share id and what is below it, "" for the share itself; false for a path the host serves
+// nothing at.
+func programShareRequestPath(path string) (id string, rest string, ok bool) {
+	id, rest, below := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	if id == "" || below && rest == "" || strings.Contains(rest, "/") {
+		return "", "", false
+	}
+	return id, rest, true
+}
+
+// Whether the graph and the file open for visitor, whom the front signed in on a required route, under audience as the
+// record says it now: members for a session that names a member, whom the front held to this network's config at this
+// request, accounts for any signed-in visitor. The audience the front passed the visitor under is the last pass's and
+// is not asked.
 func programShareVisitorAdmitted(visitor *TlsVisitor, audience protocol.AclAudience) bool {
 	if visitor == nil || visitor.Route != AclTlsRouteModeRequired {
 		return false
 	}
 	switch audience {
 	case protocol.AclAudience_ACL_AUDIENCE_MEMBERS:
-		return visitor.Audience == protocol.AclAudience_ACL_AUDIENCE_MEMBERS
+		return visitor.MemberId != (Id{})
 	case protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS:
-		return visitor.Audience == protocol.AclAudience_ACL_AUDIENCE_MEMBERS || visitor.Audience == protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS
+		return true
 	}
 	return false
 }
@@ -801,7 +831,7 @@ func (self *programShareHandler) servePublic(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var page bytes.Buffer
-	view := programSharePublicViewOf(share, preview, self.server.publisher.NetworkName(r.Context()))
+	view := programSharePublicViewOf(share, share.audience, preview, self.server.publisher.NetworkName(r.Context()))
 	if err := programSharePageTemplate.ExecuteTemplate(&page, "public", view); err != nil {
 		programShareNotFound(w)
 		return
@@ -821,7 +851,7 @@ func (self *programShareHandler) serveGraph(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var page bytes.Buffer
-	view, err := programShareGraphViewOf(share, preview, self.server.publisher.NetworkName(r.Context()), self.server.settings)
+	view, err := programShareGraphViewOf(share, share.audience, preview, self.server.publisher.NetworkName(r.Context()), self.server.settings)
 	if err == nil {
 		err = programSharePageTemplate.ExecuteTemplate(&page, "graph", view)
 	}
@@ -860,15 +890,28 @@ func (self *programShareHandler) serveAgentx(w http.ResponseWriter, r *http.Requ
 	if r.Method != http.MethodGet {
 		return
 	}
-	// pieces that changed under the check end the answer short of its length, never another file whole
-	io.Copy(w, frozen.Open())
+	// pieces that changed under the check end the answer short of its length, never another file whole, and so does a
+	// share revoked, turned off or narrowed past this visitor while they are sent
+	visitor := TlsVisitorOf(r.Context())
+	io.Copy(w, frozen.openWhile(func() error {
+		current, _ := self.server.current(r.Context(), self.host, share.id)
+		if current == nil || !programShareVisitorAdmitted(visitor, current.audience) {
+			return ErrProgramShareFrozenUnavailable
+		}
+		return nil
+	}))
+}
+
+// The vault of the admitted agents' daemon's one incarnation (programEnclaveBinding), checked at each lookup.
+type programShareIncarnation interface {
+	store() (*ProgramStore, error)
 }
 
 // What a ProgramShareServer over this Sidecar reads.
 type programShareSidecarSource struct {
 	// Set only by the admitted agents' daemon. Its ordinary ProgramStore
 	// remains unable to pose as a member or modify a share.
-	incarnation *programEnclaveBinding
+	incarnation programShareIncarnation
 	sidecar     *Sidecar
 	settings    *ProgramSettings
 }
@@ -951,15 +994,15 @@ func (self *programShareSidecarPublisher) NetworkName(ctx context.Context) strin
 }
 
 // Starts this device's share server (the file header) as a component of the Sidecar, which ends it at its close:
-// what `ur daemon` composes on its desktop and server legs (cli's daemon_program_shares.go), never a phone or ur.io's
-// page, which serve no share (§29.10, §29.11).
+// what `ur daemon` composes on its desktop and server legs (cli's daemon_program_shares.go) and a Mac's app while it runs,
+// never a phone or ur.io's page, which serve no share (§29.10, §29.11).
 func (self *Sidecar) ServeProgramShares(ctx context.Context) (*ProgramShareServer, error) {
 	return self.serveProgramShares(ctx, nil)
 }
 
 // The daemon determines the role. There is no member or runner selector
 // in a share request.
-func (self *Sidecar) serveProgramShares(ctx context.Context, incarnation *programEnclaveBinding) (*ProgramShareServer, error) {
+func (self *Sidecar) serveProgramShares(ctx context.Context, incarnation programShareIncarnation) (*ProgramShareServer, error) {
 	server, err := newProgramShareServer(ctx, &programShareServerArgs{
 		Source:    &programShareSidecarSource{sidecar: self, settings: self.settings.Program, incarnation: incarnation},
 		Publisher: &programShareSidecarPublisher{sidecar: self},

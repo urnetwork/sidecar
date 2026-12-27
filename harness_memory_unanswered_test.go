@@ -21,7 +21,7 @@ func newTestUnansweredMemory(t *testing.T, redactor *Redactor) (*harnessMemorySt
 	place.vault = &harnessMemoryVault{data: world.vault}
 	store := &harnessMemoryStore{store: world.store, place: place, redactor: redactor,
 		write: func(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
-			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, change, nil)
+			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, nil, change, nil)
 		},
 	}
 	return store, func() string {

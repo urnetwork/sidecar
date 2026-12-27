@@ -31,6 +31,8 @@ type storageLimitsCache struct {
 	// guarded by sidecarStorageDevice.stateLock
 	limits    *QuotaLimits
 	networkId *Id
+	// when limits came
+	limitsTime time.Time
 	// the reason api gave with that answer's grace, "" for none (SidecarStorageState.GraceReason)
 	graceReason string
 	// who holds the network store while the network has a store indexer: its sidecar_id and config device name, and
@@ -52,14 +54,25 @@ const (
 // The limit key of the hosted store's storage, whose answer on Pro says where the store is (storageLimitsStoreLocal).
 const storageLimitsHostedKey = "storage"
 
+// Whether a network with these limits of api's keeps its own storage, its current store and its log on its own devices,
+// and whether they say: what every rule owner decision 816 wrote for Community's storage asks. A gate host with no
+// Postgres asks it here, so it judges a network as the network's own devices do.
+func QuotaLimitsKeepOwnStorage(limits *QuotaLimits) (own bool, known bool) {
+	return storageLimitsStoreLocal(limits)
+}
+
 // Whether limits put the network's current store on its own devices, local islands or a store indexer's network
-// store, and whether they say (see the file header): Community's store is local and a Team's hosted. api names a compute
-// plan's network pro as it names Pro's, and tells them apart by `storage`: 0, no hosted quota, where the store is local,
-// and none or a limit where the hosted store is the network's. A pro answer that leaves `storage` out, an api before
-// entry 23's, reads hosted as Pro did.
+// store, and whether they say (see the file header): api says it outright (QuotaLimits.StorageHosted). An answer that
+// does not say it is an api's before that field, and is read as it always was: Community's store is local and a Team's
+// hosted, and a compute plan's network, which api names pro as it names Pro's, is told apart by `storage`: 0, no hosted
+// quota, where the store is local, and none or a limit where the hosted store is the network's. A pro answer that leaves
+// `storage` out, an api before entry 23's, reads hosted as Pro did.
 func storageLimitsStoreLocal(limits *QuotaLimits) (local bool, known bool) {
 	if limits == nil {
 		return false, false
+	}
+	if limits.StorageHosted != nil {
+		return !*limits.StorageHosted, true
 	}
 	switch limits.Tier {
 	case storageTierCommunity:
@@ -74,14 +87,59 @@ func storageLimitsStoreLocal(limits *QuotaLimits) (local bool, known bool) {
 	}
 }
 
+// Where limits put the network's current store, for an app that asks with no Sidecar (the page that deletes an account):
+// hosted, or island for one on the network's own devices, whichever of them holds it. "" while limits don't say.
+func StorageModeOfLimits(limits *QuotaLimits) StorageMode {
+	switch local, known := storageLimitsStoreLocal(limits); {
+	case !known:
+		return ""
+	case local:
+		return StorageModeIsland
+	default:
+		return StorageModeHosted
+	}
+}
+
+// Whether this build offers the move of a network's own storage to our servers (storage_move_run.go). One that holds no
+// storage itself, such as ur.io's page, then names the device that has it (StorageMoves.Look).
+var storageMovesToHosted bool
+
+// What limits say of the network's storage with our servers, for a page. A network that pays nothing has room there for
+// its settings alone, which nobody is shown.
+func (self *SidecarStorageState) readHosted(limits *QuotaLimits) {
+	if limits != nil {
+		self.CanMoveHome, self.PlanEnd = limits.StorageHomeOpen, limits.PlanEnd
+	}
+	local, known := storageLimitsStoreLocal(limits)
+	switch {
+	case !known, limits.Tier == storageTierCommunity:
+	case local:
+		self.CanMoveToHosted = limits.StorageMoveOpen && storageMovesToHosted
+	default:
+		self.HostedBytes, self.IncludedBytes = limits.StoredByteCount, max(0, limits.StorageIncluded)
+	}
+}
+
+// Whether something of the network is with our servers and neither a plan nor credit pays for it, so they take no new
+// file or mail of it (server's networkStorageUnpaidSql): api then answers that nothing is included.
+func storageLimitsUnpaid(limits *QuotaLimits) bool {
+	return limits != nil && limits.Tier == storageTierCommunity && limits.StorageHosted != nil && *limits.StorageHosted &&
+		limits.StorageIncluded == 0 && 0 < limits.StoredByteCount
+}
+
 // The tier as the store's rules read it: Community's for any network whose store is local (storageLimitsStoreLocal),
-// so each rule owner decision 816 gave Community binds a local Pro network too; else the tier api named. "" for nil.
+// so each rule owner decision 816 gave Community binds a local Pro network too; else the tier api named, and Pro's for a
+// hosted network api names free, a compute plan's whose payment is retried past Pro's grace. "" for nil.
 func storageLimitsStoreTier(limits *QuotaLimits) string {
 	if limits == nil {
 		return ""
 	}
-	if local, known := storageLimitsStoreLocal(limits); known && local {
+	local, known := storageLimitsStoreLocal(limits)
+	switch {
+	case known && local:
 		return storageTierCommunity
+	case known && limits.Tier == storageTierCommunity:
+		return storageTierPro
 	}
 	return limits.Tier
 }
@@ -92,6 +150,25 @@ func (self *Sidecar) StorageLimits() (*QuotaLimits, bool) {
 	self.storage.stateLock.Lock()
 	defer self.storage.stateLock.Unlock()
 	return self.storage.limits.limits, self.storage.limits.limits != nil
+}
+
+// Whether api says that the network's payments came from outside the EEA and the UK (QuotaLimits.BilledOutsideEeaUk;
+// DESIGN-COMPUTE.md §59.6). False while nothing says so: before the first answer, on an answer for another network or
+// one older than Storage.Device.LimitsBilledMaxAge, and from an api that does not know the field.
+func (self *Sidecar) billedOutsideEuAndUk() bool {
+	maxAge := DefaultSidecarStorageSettings().Device.LimitsBilledMaxAge
+	if storage := self.settings.Storage; storage != nil && storage.Device != nil && 0 < storage.Device.LimitsBilledMaxAge {
+		maxAge = storage.Device.LimitsBilledMaxAge
+	}
+	networkId := self.enrolledNetworkId()
+	now := self.clock.Now()
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	cache := &self.storage.limits
+	if networkId == nil || cache.networkId == nil || *cache.networkId != *networkId {
+		return false
+	}
+	return cache.limits != nil && cache.limits.BilledOutsideEeaUk && now.Sub(cache.limitsTime) < maxAge
 }
 
 // Keeps limits as api's newest answer, the mode it gives in storage.state, and announces the change.
@@ -119,6 +196,7 @@ func (self *Sidecar) setNetworkStorageLimitsWithReason(networkId *Id, limits *Qu
 	self.storage.stateLock.Lock()
 	self.storage.limits.limits = limits
 	self.storage.limits.networkId = networkId
+	self.storage.limits.limitsTime = self.clock.Now()
 	self.storage.limits.graceReason = graceReason
 	if self.storage.limits.answered != nil {
 		close(self.storage.limits.answered)

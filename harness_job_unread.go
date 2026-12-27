@@ -112,6 +112,7 @@ func (self *harnessJobs) takeReadThreads() []Id {
 // A completed job's own notice, private until journaled for this run.
 type harnessUnreadJob struct {
 	id        string
+	call      string
 	text      string
 	untrusted bool
 }
@@ -134,7 +135,7 @@ func (self *harnessJobs) unread(limit int) []harnessUnreadJob {
 		view.SoFar = self.idJobs[id].excerpt(view.SoFar, limit)
 		data, err := json.Marshal(view)
 		if err == nil {
-			notices = append(notices, harnessUnreadJob{id: id, text: harnessJobNoticePrefix + string(data), untrusted: untrusted})
+			notices = append(notices, harnessUnreadJob{id: id, call: view.Call, text: harnessJobNoticePrefix + string(data), untrusted: untrusted})
 		}
 	}
 	return notices
@@ -156,6 +157,7 @@ func (self *harnessAgent) retainUnreadJobs() {
 			}
 		}
 		message := NewHarnessPiUserMessage(notice.text, nil, self.harness.clock.Now().UnixMilli())
+		harnessStampResultOf(message, []string{notice.call})
 		if _, err := self.journalMessage(ctx, message, notice.untrusted, "job "+notice.id); err != nil {
 			self.harness.log.Warningf("[harness]job notice could not be journaled: %v", err)
 		}

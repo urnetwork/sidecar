@@ -32,8 +32,8 @@ import (
 // The fixture line's file.
 var testDisclosureFixturePath = filepath.Join("testdata", "disclosure", "disclosures.json")
 
-// What the fixture fills support:urnetwork's <retention> with: a test value, not any agreement's words (§28.13).
-const testDisclosureRetention = "30 days"
+// A support line whose list of companies is empty, which the fixture's support:urnetwork is the form of (§28.13).
+const testDisclosureSupportOwnLine = `{"host":"feedback.test.example","subprocessors":[]}`
 
 // Carries the last Private line, since attached runs (harness_attached_gate.go) and MCP results (mcp/read_floor.go)
 // both obey the floor (D-FL-7).
@@ -71,6 +71,7 @@ func testDisclosurePolicy(t testing.TB) *ComputePolicy {
 			{Slug: "engy", Models: []*ComputePolicyDirectModel{{Model: "glm-5.2"}}},
 			{Slug: "saygm", Models: []*ComputePolicyDirectModel{{Model: "kimi-k2-tee"}}},
 		}},
+		Support:     json.RawMessage(testDisclosureSupportOwnLine),
 		Disclosures: testDisclosureFixture(t),
 	}
 }
@@ -241,8 +242,8 @@ var testDisclosureCloudIds = map[string]string{"Google Cloud": "gcp", "AWS": "aw
 // The current version of each id the fixture carries, from DESIGN-COMPUTE.md: §2.8's four inference texts, the enclave form
 // filled for each provider, the cloud form for each customer cloud and the harness form for each binary; §21.6's search,
 // §25.12's connect form for Google and Microsoft, and for connect:custom with <service> worded generically (QD-1440, question
-// ctrust-m11-01-connect-custom-text), §26.6's listeners, §27.11's automatic approvals, §28.13's support with the
-// fixture's retention, and §30.13's two plans.
+// ctrust-m11-01-connect-custom-text), §26.6's listeners, §27.11's automatic approvals, §28.13's support in its
+// own form, and §30.13's two plans.
 func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesignText {
 	t.Helper()
 	data, err := os.ReadFile("DESIGN-COMPUTE.md")
@@ -289,18 +290,13 @@ func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesign
 
 	fences = testDisclosureDesignFences(t, design, "### 21.6 ")
 	texts, _ = testDisclosureDesignParse(t, fences[0])
-	search := texts[""]
-	if search == nil || search.summary != "" {
-		t.Fatalf("§21.6's text %v", search)
+	for _, engine := range WebSearchEngines {
+		id := WebSearchDisclosureId(engine)
+		if texts[id] == nil || texts[id].summary == "" {
+			t.Fatalf("§21.6 holds no %s with its summary", id)
+		}
+		version1[id] = texts[id]
 	}
-	// §21.6's text has no Summary line; its To the UI row gives "the disclosure's one-line summary", which DESIGN-UI.md's
-	// T12 repeats
-	toTheUi := regexp.MustCompile(`the disclosure's one-line summary, "([^"]+)"`).FindStringSubmatch(design)
-	if toTheUi == nil {
-		t.Fatal("§21.6 names no one-line summary")
-	}
-	search.summary = toTheUi[1]
-	version1["search:parallel"] = search
 
 	fences = testDisclosureDesignFences(t, design, "### 25.12 ")
 	texts, fills = testDisclosureDesignParse(t, fences[0])
@@ -349,8 +345,9 @@ func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesign
 				continue
 			}
 			texts, _ = testDisclosureDesignParse(t, fence)
-			if text := texts[id]; text != nil {
-				version1[id] = testDisclosureFilled(text, map[string]string{"<retention>": testDisclosureRetention})
+			// §28.13's companies' form stands beside its own form, under the same id
+			if text := texts[id]; text != nil && !strings.Contains(fence, supportFormCompany) {
+				version1[id] = text
 				found = true
 			}
 		}
@@ -553,7 +550,7 @@ func testDisclosureRegenerateFixture(t *testing.T, version1 map[string]*testDisc
 		"inference:local", "inference:chutes", "inference:engy", "inference:saygm",
 		"harness:claude", "harness:codex", "harness:grok", "harness:agy", "harness:gemini", "harness:copilot",
 		"enclave:hippius", "enclave:lium", "enclave:cathedral", "enclave:gcp", "enclave:aws",
-		"search:parallel", "connect:google", "connect:microsoft", "connect:custom",
+		"search:brave", "search:parallel", "connect:google", "connect:microsoft", "connect:custom",
 		"listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok", "plan:google", "import:enclave",
 	}
 	regenerated := []*ComputePolicyDisclosure{}
@@ -679,6 +676,7 @@ func TestComputeDisclosureAsks(t *testing.T) {
 		"enclave:hippius":   {asks: true, label: ComputeLabelAp},
 		"enclave:lium":      {asks: true, label: ComputeLabelAp},
 		"enclave:cathedral": {asks: true, label: ComputeLabelAp},
+		"search:brave":      {asks: true},
 		"search:parallel":   {asks: true},
 		"connect:google":    {asks: true},
 		"connect:microsoft": {asks: true},
@@ -871,7 +869,7 @@ func TestComputeDisclosureRefusesMissingSummary(t *testing.T) {
 	}
 }
 
-// The fixture line is a disclosures line the real format takes: in a policy signed by the test compute-policy key and
+// The fixture line is a disclosures line the real format takes: in a policy signed by the tests' release keys and
 // verified by a production build's verifier, every entry renders, each locale's text equal to the fixture's byte for
 // byte.
 func TestComputeDisclosureFixtureVerifies(t *testing.T) {

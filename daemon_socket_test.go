@@ -328,7 +328,7 @@ func newTestDaemonSockets(t *testing.T) *testDaemonSockets {
 	})
 	network := newTestSocketNet()
 	backend := newTestSocketBackend(network)
-	if err := started.daemon.AddSidecar(testRegistrarNetworkId, &Sidecar{}); err != nil {
+	if err := started.daemon.AddSidecar(testRegistrarNetworkId, withTestRuns(t, &Sidecar{}, testRegistrarNetworkId)); err != nil {
 		t.Fatal(err)
 	}
 	sockets := started.daemon.Sockets()
@@ -349,7 +349,8 @@ func newTestDaemonSockets(t *testing.T) *testDaemonSockets {
 // A control call, failing the test on its error.
 func (self *testDaemonSockets) call(t *testing.T, method string, params any, result any) {
 	t.Helper()
-	if err := self.control.Call(context.Background(), method, params, false, result); err != nil {
+	// a person's call: listen, dial and a share need their yes, and the others take one
+	if err := self.control.Call(context.Background(), method, params, true, result); err != nil {
 		t.Fatalf("%s: %v", method, err)
 	}
 }
@@ -465,7 +466,7 @@ func TestSocketListenForwardsToTarget(t *testing.T) {
 	}
 	fixture.backend.offlineValue.Store(false)
 	second := &DaemonSocketListenReply{}
-	err = fixture.control.Call(context.Background(), DaemonMethodSocketListen, &DaemonSocketListenParams{Address: "db/primary", Target: strconv.Itoa(port)}, false, second)
+	err = fixture.control.Call(context.Background(), DaemonMethodSocketListen, &DaemonSocketListenParams{Address: "db/primary", Target: strconv.Itoa(port)}, true, second)
 	if err == nil || !strings.Contains(err.Error(), ErrDaemonSocketListening.Error()) {
 		t.Errorf("a second listen on the name: %v", err)
 	}

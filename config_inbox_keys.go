@@ -148,6 +148,27 @@ func (self *InboxKeys) movedNotice() string {
 	return name + ": another device that administers it signs for what was moved into it, by itself once it is online: keep one on until then, or " + lost
 }
 
+// One such row as the daemon's methods and the apps read it: of a member's removal, and of a change of their role.
+type InboxKeysAnswer struct {
+	RepoId Id `json:"repo_id"`
+	// InboxKeys.Kind: group or admin, record for the Team's record, or moved for a repo
+	Inbox string `json:"inbox"`
+	// waiting, nobody or others, and of a moved repo unread
+	Keys   string `json:"keys"`
+	Notice string `json:"notice"`
+	// The act is held for it.
+	Holds bool `json:"holds,omitempty"`
+}
+
+// The rows of a plan as its method answers them.
+func InboxKeysAnswersOf(inboxes []*InboxKeys) []*InboxKeysAnswer {
+	answers := []*InboxKeysAnswer{}
+	for _, inbox := range inboxes {
+		answers = append(answers, &InboxKeysAnswer{RepoId: inbox.RepoId, Inbox: inbox.Kind(), Keys: inbox.Keys, Notice: inbox.Notice(), Holds: inbox.Holds()})
+	}
+	return answers
+}
+
 // The inboxes that hold a removal.
 type InboxKeysError struct {
 	Inboxes []*InboxKeys

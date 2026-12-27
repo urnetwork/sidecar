@@ -1,0 +1,69 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: callers-2
+kind: callers
+date: 2026-12-23
+license: MPL-2.0
+lines: callers.txt
+
+I want to delete the shell function `notify_old` in `lib/tools.sh`. Which scripts in `jobs/` would break, because they run it themselves or through another function of `lib/tools.sh`? List their file names, such as `nightly.sh`, in `callers.txt`, one on each line.
+-- before/jobs/cleanup.sh --
+#!/bin/sh
+set -eu
+. ./lib/tools.sh
+find tmp -mtime +7 -delete || fail "cleanup"
+-- before/jobs/import.sh --
+#!/bin/sh
+set -eu
+. ./lib/tools.sh
+load_csv "$1"
+send=notify_old
+"$send" "import of $1 done"
+-- before/jobs/nightly.sh --
+#!/bin/sh
+set -eu
+. ./lib/tools.sh
+backup_db main
+notify "nightly done"
+-- before/jobs/report.sh --
+#!/bin/sh
+set -eu
+. ./lib/tools.sh
+make_report > report.txt
+notify_old "report ready"
+-- before/jobs/rotate.sh --
+#!/bin/sh
+set -eu
+. ./lib/tools.sh
+if rotate_keys; then notify_old "keys rotated"; else fail "rotate"; fi
+-- before/jobs/sync.sh --
+#!/bin/sh
+set -eu
+rsync -a data/ backup/data/
+echo "sync done, notify_old is not used here any more" >> sync.log
+-- before/jobs/weekly.sh --
+#!/bin/sh
+set -eu
+. ./lib/tools.sh
+# notify_old "weekly started"
+backup_db archive
+notify "weekly done"
+-- before/lib/tools.sh --
+# helpers for jobs
+backup_db() { pg_dump "$1" > "backup/$1.sql"; }
+load_csv() { psql -c "\\copy t from '$1'"; }
+make_report() { psql -f report.sql; }
+rotate_keys() { ./keys rotate; }
+notify() { curl -s -d "$1" https://notify.internal.example/v2; }
+notify_old() { mail -s "$1" ops@example.com < /dev/null; }
+fail() { notify_old "failed: $1"; exit 1; }
+-- after/callers.txt --
+cleanup.sh
+import.sh
+report.sh
+rotate.sh
+-- wrong/callers.txt --
+import.sh
+report.sh
+rotate.sh
+weekly.sh
+sync.sh

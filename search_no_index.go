@@ -10,7 +10,8 @@
 //
 // The scan reads only this host's own store, through SearchScanSource, never a fetch. A call reads at most
 // ScanDocumentCount documents and returns where it stopped, so a page of a large ref costs a bounded walk and the next
-// page goes on from there; the source's order is fixed by the source, never by the query.
+// page goes on from there; the source's order is fixed by the source, never by the query. A scan of mail also says what
+// it left out: the text past a message's start, and what is older than it got (SearchLeftOut).
 
 package sidecar
 
@@ -19,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // One document a scan visits: its newest version, and what this host holds of it.
@@ -50,6 +52,8 @@ type SearchScanDisplay struct {
 	// The i/ entry's address and snippet (§15.7).
 	Address string
 	Snippet string
+	// The code that the entry found in the message, which nothing here matches; "" for none.
+	OneTimeCode string
 }
 
 // What a host holds of a ref with no index, in a fixed order. Implementations are safe for concurrent use.
@@ -67,6 +71,8 @@ type SearchScanView struct {
 	valid  func() bool
 	Source SearchScanSource
 	RefKey *EvsRefKey
+	// What the source holds nothing of, for mail; nil for a source that says nothing of it.
+	leftOut *SearchLeftOut
 }
 
 // The local view, retention cutoff and resume position for one ref searched without an index.
@@ -76,6 +82,24 @@ type searchEngineScan struct {
 	reason   string
 	since    uint64
 	position uint64
+	// How far back the pages got, in a source whose newest document is first, and whether they got to its end.
+	reachedMs int64
+	done      bool
+}
+
+// What the scan left out of a repo of mail by now, for a search of what came since; nil for any other repo.
+func (self *searchEngineScan) leftOut(since time.Time) *SearchLeftOut {
+	if self.view.leftOut == nil {
+		return nil
+	}
+	leftOut := *self.view.leftOut
+	if !self.done {
+		leftOut.BeforeMillis = max(leftOut.BeforeMillis, self.reachedMs)
+	}
+	if !since.IsZero() && leftOut.BeforeMillis <= since.UnixMilli() {
+		leftOut.BeforeMillis = 0
+	}
+	return &leftOut
 }
 
 // Matches the next local documents within the ref's retention window and checks each hit against cached erasures.
@@ -129,6 +153,8 @@ type searchScanResult struct {
 	position uint64
 	done     bool
 	scanned  int
+	// The last document's time, 0 where the page visited none.
+	reachedMs int64
 	// Always true: the result says "index off" (§11.14's off row).
 	indexOff bool
 }
@@ -164,6 +190,7 @@ func searchNoIndexScan(ctx context.Context, args *searchScanArgs) (*searchScanRe
 		result.position = position
 		documents := []*SearchScanDocument{}
 		if document != nil {
+			result.reachedMs = document.TimeMs
 			documents = append(append(documents, document), document.Folded...)
 		}
 		for _, document := range documents {
@@ -211,6 +238,11 @@ func searchScanOne(ctx context.Context, confirmer *searchConfirmer, document *Se
 	if !confirmer.filters.timeHolds(timeSeconds) {
 		return nil, nil
 	}
+	var mailEntry *SearchScanDisplay
+	if document.Kind == IndexDocMail {
+		// its code may stand past what a hit shows
+		mailEntry = document.Display
+	}
 	hit := func(row *indexRow, confirmation *searchConfirmation) *searchRankedHit {
 		if document.Tainted {
 			row.flags |= indexRowTainted
@@ -230,6 +262,7 @@ func searchScanOne(ctx context.Context, confirmer *searchConfirmer, document *Se
 			inHeader:    confirmation.inHeader,
 			density:     confirmation.density,
 			scanned:     true,
+			mailEntry:   mailEntry,
 		}
 	}
 	hits := []*searchRankedHit{}
@@ -262,11 +295,11 @@ func searchScanOne(ctx context.Context, confirmer *searchConfirmer, document *Se
 	row := &indexRow{docKind: document.Kind, locator: string(document.Name)}
 	display := &SearchDisplay{Address: document.Display.Address, Snippet: document.Display.Snippet}
 	if document.Kind == IndexDocMail {
-		mask := searchRetainedMailMask(document.Display.Subject, "", document.Display.Snippet)
+		mask := searchRetainedMailMask(document.Display.Subject, document.Display.OneTimeCode, document.Display.Snippet)
 		row.fields[indexFieldSubject] = string(mask.header([]byte(document.Display.Subject)))
 		row.fields[indexFieldFrom] = string(mask.header([]byte(document.Display.From)))
 		row.fields[indexFieldTo] = string(mask.header([]byte(document.Display.To)))
-		display = searchMailDisplay(document.Display.Subject, "", document.Display.Address, document.Display.Snippet)
+		display = searchMailDisplay(document.Display.Subject, document.Display.OneTimeCode, document.Display.Address, document.Display.Snippet)
 	}
 	row.fit()
 	texts := &searchRowTexts{normalizer: confirmer.normalizer, row: row, padded: map[int]string{}}

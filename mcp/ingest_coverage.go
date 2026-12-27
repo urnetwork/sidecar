@@ -72,8 +72,13 @@ func (self *Ingest) idleTick(run *ingestRun) {
 }
 
 // Seals the run's coverage entry and ends the run, answering whether it did: a run whose entry did not seal has not
-// ended. The run's lock is held.
+// ended, and idling tries again. While a capture of the run is still to come after its hook's answer there is none: an
+// entry that reads complete would hide that event's loss. From here to the run's next open state its hooks wait for
+// their entries (hook_follow.go). The run's lock is held.
 func (self *Ingest) coverWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor) bool {
+	if !self.server.hooks.followers.noteCovered(restorePointKey{networkId: run.networkId, runId: run.runId}, run.isFollowing) {
+		return false
+	}
 	state := run.state
 	file, err := self.coverageFileWithLock(run)
 	if err != nil {
@@ -156,6 +161,7 @@ func (self *Ingest) coverageFileWithLock(run *ingestRun) (*sidecar.RunFile, erro
 // Seals a coverage entry of the run as it stands, answering whether it sealed. The run's lock is held.
 func (self *Ingest) sealCoverageWithLock(ctx context.Context, run *ingestRun) bool {
 	state := run.state
+	held := self.takeHeldGapsWithLock(ctx, run)
 	file, err := self.coverageFileWithLock(run)
 	if err != nil {
 		return false
@@ -168,6 +174,8 @@ func (self *Ingest) sealCoverageWithLock(ctx context.Context, run *ingestRun) bo
 		}
 	}
 	gaps = slices.DeleteFunc(gaps, func(gap string) bool { return gap == "" })
+	// those the file does not take, which the entry names all the same
+	gaps = sidecar.RecordCoverageGapsAdd(gaps, held)
 	sources := slices.Clone(state.Sources)
 	if gateway, ok := run.network.(ingestGatewayNetwork); ok && gateway.SessionGatewayRecorded(run.runId) &&
 		!slices.Contains(sources, sidecar.RecordCoverageSourceGateway) {
@@ -178,6 +186,7 @@ func (self *Ingest) sealCoverageWithLock(ctx context.Context, run *ingestRun) bo
 	runId := run.runId
 	now := self.clock.Now().UnixMilli()
 	run.dirty = true
+	self.unwatchRunRoot(run)
 	// the range the entry names, before the entry itself extends it
 	firstSeq, lastSeq := state.FirstSeq, state.LastSeq
 	covered := self.appendWithLock(ctx, run, &ingestEntry{
@@ -242,6 +251,12 @@ func (self *Ingest) Close(ctx context.Context) {
 	self.closed.Store(true)
 	self.answers.close()
 	self.stopFileWatches()
+	// the captures that follow their hooks' answers come before the coverage that counts them. A run with one that did
+	// not end in time is left open, for its next start to count the downtime
+	followers := &self.server.hooks.followers
+	if err := followers.waitAll(ctx); err != nil {
+		self.log.Warningf("[ingest]a hook's capture had not ended at the close: %s", err)
+	}
 	runs := func() []*ingestRun {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -252,6 +267,9 @@ func (self *Ingest) Close(ctx context.Context) {
 		return runs
 	}()
 	for _, run := range runs {
+		if followers.isFollowing(restorePointKey{networkId: run.networkId, runId: run.runId}) {
+			continue
+		}
 		func() {
 			run.runLock.Lock()
 			defer run.runLock.Unlock()

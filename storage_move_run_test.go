@@ -1,0 +1,614 @@
+//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+
+// The runner of a move to our servers (storage_move_run.go) over a mover that stands in: whose yes starts what, that the
+// second device waits for its own, when a page may say "unpaid", and that another device's move is shown without waiting
+// for our servers. Times are a bubble's own.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+type testStorageMover struct {
+	// what can't be kept when going on without a device, nil for nothing
+	left *StorageMoveLeftError
+	// what it waits for before it names that
+	holders *StorageMoveHoldersError
+	engine  *StorageMigrationEngine
+
+	stateLock sync.Mutex
+	// what a look finds, under a new id each time, as the engine makes one
+	look    *StorageTeamLook
+	lookErr error
+	// this device's part of a move that was agreed to elsewhere
+	next   *SidecarMigration
+	others []StorageTeamDevice
+	agreed []*StorageTeamLook
+	// the acts, and whether each came with the person's check
+	acts    []string
+	checked int
+	// goes on from a record, nil for nothing to do
+	goOn func(ctx context.Context, migrationId Id) error
+}
+
+func (self *testStorageMover) set(change func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	change()
+}
+
+// Notes an act, and asks the check of its ctx as a statement of it does.
+func (self *testStorageMover) act(ctx context.Context, name string) {
+	self.set(func() { self.acts = append(self.acts, name) })
+	if hold, ok := ctx.Value(sidecarActHoldKey{}).(sidecarActHold); ok {
+		hold([]byte("statement"), true)
+	}
+}
+
+func (self *testStorageMover) actsTaken() (acts []string) {
+	self.set(func() { acts = slices.Clone(self.acts) })
+	return
+}
+
+func (self *testStorageMover) Look(ctx context.Context) (look *StorageTeamLook, err error) {
+	self.set(func() {
+		if self.look != nil {
+			copied := *self.look
+			copied.MigrationId = NewId()
+			look = &copied
+		}
+		err = self.lookErr
+	})
+	return
+}
+
+func (self *testStorageMover) Agree(ctx context.Context, look *StorageTeamLook, origin SidecarActOrigin) (*SidecarMigration, error) {
+	self.act(ctx, "agree")
+	self.set(func() { self.agreed = append(self.agreed, look) })
+	migration := testStorageMove(StorageMoveStageLog)
+	migration.MigrationId = look.MigrationId
+	return migration, self.engine.save(migration)
+}
+
+func (self *testStorageMover) GoOn(ctx context.Context, migrationId Id) error {
+	var goOn func(ctx context.Context, migrationId Id) error
+	self.set(func() { goOn = self.goOn })
+	if goOn == nil {
+		return nil
+	}
+	return goOn(ctx, migrationId)
+}
+
+func (self *testStorageMover) Next(ctx context.Context) (next *SidecarMigration, err error) {
+	self.set(func() { next, self.next = self.next, nil })
+	if next != nil {
+		err = self.engine.save(next)
+	}
+	return
+}
+
+func (self *testStorageMover) ApproveSecondStorage(ctx context.Context, migrationId Id, names StorageSecondNames) error {
+	self.act(ctx, "approve_second")
+	return self.step(migrationId, StorageMoveStageWait)
+}
+
+func (self *testStorageMover) AnswerRemovedDevice(ctx context.Context, migrationId Id, remove bool) error {
+	self.act(ctx, "answer_removed_device")
+	return nil
+}
+
+func (self *testStorageMover) PauseSession(ctx context.Context, migrationId Id) error {
+	self.act(ctx, "pause_session")
+	return nil
+}
+
+func (self *testStorageMover) Others(ctx context.Context) (others []StorageTeamDevice, err error) {
+	self.set(func() { others = self.others })
+	return
+}
+
+func (self *testStorageMover) goOnWithout(ctx context.Context, migrationId Id, leave []Id) error {
+	self.act(ctx, "go_on_without")
+	if self.holders != nil {
+		return self.holders
+	}
+	if self.left != nil && !new(storageWithoutRecord).takesIn(self.left, leave) {
+		return self.left
+	}
+	return nil
+}
+
+// Moves the record on to stage, as the engine does.
+func (self *testStorageMover) step(migrationId Id, stage StorageMoveStage) error {
+	migration, err := self.engine.Get(migrationId)
+	if err != nil {
+		return err
+	}
+	migration.Stage = stage
+	return self.engine.save(migration)
+}
+
+// The person's presence key, which counts how often it was asked.
+func (self *testStorageMover) check(countersignedBytes []byte) (*bridge.WebAuthnEvidence, error) {
+	self.set(func() { self.checked += 1 })
+	return &bridge.WebAuthnEvidence{}, nil
+}
+
+// A move that runs at stage, with one repo.
+func testStorageMove(stage StorageMoveStage) *SidecarMigration {
+	return &SidecarMigration{
+		MigrationId: NewId(), Reason: SidecarMigrationUpgrade, State: SidecarMigrationRunning, Stage: stage, Whole: true,
+		Source: StorageStoreRef{Mode: StorageModeIsland}, Destination: &StorageStoreRef{Mode: StorageModeHosted},
+		Repos: []*SidecarMigrationRepo{{RepoId: NewId(), Admin: true, ByteCount: 100}}, ByteCount: 100, RoomByteCount: -1,
+	}
+}
+
+// Our servers' half: what they answer, and what they were told.
+type testStorageMoveServers struct {
+	stateLock sync.Mutex
+	answer    *StorageServedMoves
+	err       error
+	// a read waits for it, nil for none
+	hold    chan struct{}
+	asked   int
+	reports []string
+}
+
+func (self *testStorageMoveServers) set(change func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	change()
+}
+
+func (self *testStorageMoveServers) read(ctx context.Context) (*StorageServedMoves, error) {
+	var hold chan struct{}
+	self.set(func() {
+		self.asked += 1
+		hold = self.hold
+	})
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.answer, self.err
+}
+
+func (self *testStorageMoveServers) report(ctx context.Context, report *StorageMoveReport) error {
+	self.set(func() {
+		if count := len(self.reports); count == 0 || self.reports[count-1] != report.State {
+			self.reports = append(self.reports, report.State)
+		}
+	})
+	return nil
+}
+
+func (self *testStorageMoveServers) askedCount() (asked int) {
+	self.set(func() { asked = self.asked })
+	return
+}
+
+// A device whose moves are run by a mover that stands in. Its runs end with ctx, and none begins while that is nil.
+func newTestStorageMoves(t *testing.T, ctx context.Context) (*StorageMoves, *testStorageMover, *testStorageMoveServers) {
+	t.Helper()
+	instance, _, _ := enrolledInstance(t)
+	running := newTestStorageSidecar(t, instance, NewId())
+	running.ctx = ctx
+	engine := running.StorageMigrations()
+	if engine == nil {
+		t.Fatal("the migration engine did not open")
+	}
+	if _, err := engine.List(); err != nil {
+		t.Fatal(err)
+	}
+	served := &testStorageMoveServers{answer: &StorageServedMoves{Log: StorageServedLogHosted, Files: StorageServedFilesGo}}
+	mover := &testStorageMover{engine: engine}
+	moves := running.StorageMoves()
+	moves.mover, moves.goOnWithout = mover, mover.goOnWithout
+	moves.served, moves.report = served.read, served.report
+	moves.inFront = func() bool { return true }
+	moves.metered = func() bool { return false }
+	return moves, mover, served
+}
+
+func requireStorageMoveStage(t *testing.T, moves *StorageMoves, migrationId Id, state SidecarMigrationState, stage StorageMoveStage) {
+	t.Helper()
+	migration, err := moves.sidecar.StorageMigrations().Get(migrationId)
+	if err != nil || migration.State != state || migration.Stage != stage {
+		t.Fatalf("want %s at %s, got %+v, %v", state, stage, migration, err)
+	}
+}
+
+// While our servers take no move, no page offers one, on the device that holds the storage as on another, and a later
+// device isn't asked for its part.
+func TestAClosedMoveIsOfferedNowhere(t *testing.T) {
+	moves, mover, served := newTestStorageMoves(t, t.Context())
+	asks := testStorageMove(StorageMoveStageAsk)
+	mover.set(func() { mover.look, mover.next = &StorageTeamLook{}, asks })
+	served.set(func() { served.answer = &StorageServedMoves{Log: StorageServedLogDevices} })
+	hosted := false
+	for _, open := range []bool{false, true} {
+		limits := &QuotaLimits{Tier: storageTierPro, StorageHosted: &hosted, StorageMoveOpen: open}
+		moves.sidecar.setStorageLimits(limits)
+		if look, err := moves.Look(t.Context()); err != nil || (look != nil) != open {
+			t.Fatalf("open %t: the look %+v, %v", open, look, err)
+		}
+		if moves.Asks(asks.MigrationId) != open {
+			t.Fatalf("open %t: this device was asked for its part: %t", open, !open)
+		}
+		state := &SidecarStorageState{}
+		if state.readHosted(limits); state.CanMoveToHosted != open {
+			t.Fatalf("open %t: the storage's page offers it: %t", open, state.CanMoveToHosted)
+		}
+	}
+	// closed since the limits were read
+	mover.set(func() { mover.lookErr = errStorageMoveClosed })
+	if look, err := moves.Look(t.Context()); err != nil || look != nil {
+		t.Fatalf("the look %+v, %v", look, err)
+	}
+}
+
+// A person who comes back from the payment is offered the move at once, though this device's last answer is from before it.
+// While it stays closed the page asks our servers once a minute at most.
+func TestAPaidMoveIsOfferedAsThePageOpens(t *testing.T) {
+	moves, mover, served := newTestStorageMoves(t, t.Context())
+	mover.set(func() { mover.look = &StorageTeamLook{} })
+	served.set(func() { served.answer = &StorageServedMoves{Log: StorageServedLogDevices} })
+	limits := "{\"tier\":\"free\",\"limits\":{},\"storage_hosted\":false}"
+	askedCount := 0
+	moves.sidecar.sidecarApi = newTestSidecarApi(t, &scriptedApiTransport{answer: func(request *http.Request, requestBody []byte) (*http.Response, error) {
+		askedCount += 1
+		return syntheticResponse(request, http.StatusOK, limits, nil), nil
+	}})
+	if err := moves.sidecar.refreshStorageLimits(t.Context(), moves.sidecar.sidecarApi); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if look, err := moves.Look(t.Context()); err != nil || look != nil {
+			t.Fatalf("before the payment: %+v, %v", look, err)
+		}
+	}
+	if askedCount != 2 {
+		t.Fatalf("the open page asked our servers %d times", askedCount-1)
+	}
+	limits = "{\"tier\":\"pro\",\"limits\":{},\"storage_hosted\":false,\"storage_move_open\":true}"
+	moves.stateLock.Lock()
+	moves.closedAskedAt = moves.closedAskedAt.Add(-storageMoveElsewhereQuietInterval)
+	moves.stateLock.Unlock()
+	if look, err := moves.Look(t.Context()); err != nil || look == nil {
+		t.Fatalf("after the payment: %+v, %v", look, err)
+	}
+}
+
+// The yes gives exactly the devices that the page named full access: an offer with another device is another offer, and the
+// yes to the first one starts nothing. The same devices keep the id while the person reads.
+func TestAYesIsToTheDevicesThatWereShown(t *testing.T) {
+	moves, mover, _ := newTestStorageMoves(t, nil)
+	tablet := StorageTeamDevice{ClientId: NewId(), Name: "sam-tablet", PairedMillis: 1_800_000_000_000}
+	look := func(letIn ...StorageTeamDevice) *StorageTeamLook {
+		t.Helper()
+		mover.set(func() { mover.look = &StorageTeamLook{LetIn: letIn} })
+		found, err := moves.Look(t.Context())
+		if err != nil || found == nil {
+			t.Fatalf("%+v, %v", found, err)
+		}
+		return found
+	}
+	alone := look()
+	if again := look(); again.MigrationId != alone.MigrationId || moves.LetsIn(alone.MigrationId) || !moves.Holds(alone.MigrationId) {
+		t.Fatalf("the same offer: %s then %s", alone.MigrationId, again.MigrationId)
+	}
+	withTablet := look(tablet)
+	if withTablet.MigrationId == alone.MigrationId || !moves.LetsIn(withTablet.MigrationId) || moves.LetsIn(alone.MigrationId) || moves.Holds(alone.MigrationId) {
+		t.Fatal("an offer that lets one more device in is the one before it")
+	}
+	pairedAnew := tablet
+	pairedAnew.PairedMillis += 1
+	if anew := look(pairedAnew); anew.MigrationId == withTablet.MigrationId {
+		t.Fatal("the same name, paired anew, is the same device")
+	}
+	withTablet = look(tablet)
+	for _, migrationId := range []Id{alone.MigrationId, NewId()} {
+		if _, err := moves.Start(t.Context(), migrationId, SidecarActConfirmed, nil); !errors.Is(err, ErrStorageMigrationUnknown) {
+			t.Fatalf("a yes to another offer: %v", err)
+		}
+	}
+	if _, err := moves.Start(t.Context(), withTablet.MigrationId, SidecarActUnconfirmed, nil); err == nil || len(mover.actsTaken()) != 0 {
+		t.Fatalf("without the person's confirmation: %v, acts %v", err, mover.actsTaken())
+	}
+	migration, err := moves.Start(t.Context(), withTablet.MigrationId, SidecarActConfirmed, mover.check)
+	if err != nil || migration.MigrationId != withTablet.MigrationId || len(mover.agreed) != 1 || !slices.Equal(mover.agreed[0].LetIn, []StorageTeamDevice{tablet}) || mover.checked != 1 {
+		t.Fatalf("%+v, %v, agreed %v, checked %d", migration, err, mover.agreed, mover.checked)
+	}
+	// a second yes is one to the same move
+	if again, err := moves.Start(t.Context(), withTablet.MigrationId, SidecarActConfirmed, nil); err != nil || again.MigrationId != migration.MigrationId || len(mover.agreed) != 1 {
+		t.Fatalf("%+v, %v", again, err)
+	}
+}
+
+// Whether the files wait for the payment is our servers' to say: before their answer the page goes on saying that the
+// settings move, and for a plan that is paid already it never says "unpaid". Once said, an answer that stays away
+// doesn't take it back.
+func TestAMoveIsUnpaidOnlyOnceOurServersSaidSo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, mover, served := newTestStorageMoves(t, ctx)
+		mover.set(func() {
+			mover.look = &StorageTeamLook{}
+			mover.goOn = func(ctx context.Context, migrationId Id) error {
+				migration, err := mover.engine.Get(migrationId)
+				if err != nil {
+					return err
+				}
+				if migration.Stage == StorageMoveStageLog {
+					return mover.step(migrationId, StorageMoveStagePay)
+				}
+				migration.State, migration.Stage = SidecarMigrationDone, ""
+				return mover.engine.save(migration)
+			}
+		})
+		look, err := moves.Look(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		served.set(func() { served.err = ErrStorageMoveAway })
+		if _, err := moves.Start(t.Context(), look.MigrationId, SidecarActConfirmed, nil); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		requireStorageMoveStage(t, moves, look.MigrationId, SidecarMigrationRunning, StorageMoveStagePay)
+		if view := moves.View(look.MigrationId); view.Unpaid || view.LogStep(StorageMoveStagePay) != StorageMoveAccount || view.WaitsFor != StorageMoveWaitServer {
+			t.Fatalf("before our servers answered: %+v", view)
+		}
+		served.set(func() {
+			served.answer, served.err = &StorageServedMoves{Log: StorageServedLogHosted, Files: StorageServedFilesUnpaid}, nil
+		})
+		time.Sleep(storageMoveRetryInterval + time.Second)
+		synctest.Wait()
+		unpaid := func() {
+			t.Helper()
+			if view := moves.View(look.MigrationId); view.LogStep(StorageMoveStagePay) != StorageMoveUnpaid || view.WaitsFor != StorageMoveWaitNone {
+				t.Fatalf("not paid: %+v", view)
+			}
+		}
+		unpaid()
+		served.set(func() { served.err = ErrStorageMoveAway })
+		time.Sleep(storageMoveSlowInterval + time.Second)
+		synctest.Wait()
+		unpaid()
+		// paid: a page that opens has it asked at once
+		served.set(func() {
+			served.answer, served.err = &StorageServedMoves{Log: StorageServedLogHosted, Files: StorageServedFilesGo}, nil
+		})
+		moves.goOn()
+		synctest.Wait()
+		requireStorageMoveStage(t, moves, look.MigrationId, SidecarMigrationDone, "")
+		served.set(func() {
+			if !slices.Equal(served.reports, []string{StorageMoveAccount, StorageMoveUnpaid, "done"}) {
+				t.Errorf("our servers heard %v", served.reports)
+			}
+		})
+	})
+}
+
+// The person's second device brings nothing in before their own yes on it: no step runs and our servers hear nothing of it.
+// The yes is a confirmed one with their presence key where they have one, and a second yes does nothing more. One to other
+// names than the record has is none: it signs nothing, and the move still asks.
+func TestTheSecondDeviceWaitsForItsOwnYes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, mover, served := newTestStorageMoves(t, ctx)
+		ran := 0
+		part := testStorageMove(StorageMoveStageAsk)
+		names := StorageSecondNames{ReaderNames: []string{"backup agent"}, DepositingNames: []string{"scanner"}}
+		part.ReaderNames, part.DepositingNames = names.ReaderNames, names.DepositingNames
+		mover.set(func() {
+			mover.next = part.clone()
+			mover.goOn = func(ctx context.Context, migrationId Id) error {
+				mover.set(func() { ran += 1 })
+				return nil
+			}
+		})
+		version := moves.sidecar.StorageStatus().MoveVersion
+		moves.goOn()
+		time.Sleep(2 * storageMoveSlowInterval)
+		synctest.Wait()
+		requireStorageMoveStage(t, moves, part.MigrationId, SidecarMigrationRunning, StorageMoveStageAsk)
+		served.set(func() {
+			if ran != 0 || len(served.reports) != 0 {
+				t.Errorf("before the yes: %d steps, told %v", ran, served.reports)
+			}
+		})
+		if !moves.Asks(part.MigrationId) || moves.View(part.MigrationId).Active || moves.Open() || moves.sidecar.StorageStatus().MoveVersion == version {
+			t.Error("the page isn't told that it asks")
+		}
+		if _, err := moves.ApproveSecond(t.Context(), part.MigrationId, names, SidecarActUnconfirmed, mover.check); err == nil || len(mover.actsTaken()) != 0 {
+			t.Fatalf("without the person's confirmation: %v", err)
+		}
+		if _, err := moves.ApproveSecond(t.Context(), NewId(), names, SidecarActConfirmed, mover.check); !errors.Is(err, ErrStorageMigrationUnknown) {
+			t.Fatalf("of another move: %v", err)
+		}
+		// the person read a page without a name that it has by now
+		for _, read := range []StorageSecondNames{{}, {ReaderNames: names.ReaderNames}, {DepositingNames: names.DepositingNames}} {
+			migration, err := moves.ApproveSecond(t.Context(), part.MigrationId, read, SidecarActConfirmed, mover.check)
+			if err != nil || migration.Stage != StorageMoveStageAsk || !names.in(migration) || len(mover.actsTaken()) != 0 || mover.checked != 0 || moves.AsksWith(part.MigrationId, read) {
+				t.Fatalf("a yes to %+v: %+v, %v", read, migration, err)
+			}
+		}
+		if !moves.AsksWith(part.MigrationId, names) {
+			t.Error("it doesn't ask with its own names")
+		}
+		for range 2 {
+			migration, err := moves.ApproveSecond(t.Context(), part.MigrationId, names, SidecarActConfirmed, mover.check)
+			if err != nil || migration.Stage != StorageMoveStageWait {
+				t.Fatalf("%+v, %v", migration, err)
+			}
+		}
+		synctest.Wait()
+		if acts := mover.actsTaken(); !slices.Equal(acts, []string{"approve_second"}) || mover.checked != 1 || moves.Asks(part.MigrationId) {
+			t.Errorf("acts %v, checked %d times", acts, mover.checked)
+		}
+		mover.set(func() {
+			if ran == 0 || !moves.View(part.MigrationId).Active {
+				t.Error("the move doesn't go on after the yes")
+			}
+		})
+	})
+}
+
+// Another device's move is shown as our servers said it last, at once and also while they don't answer. An older answer is
+// asked for again beside it, and the pages are told of another one. This device's own move is none of them.
+func TestAnotherDevicesMoveIsShownWithoutWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, mover, served := newTestStorageMoves(t, ctx)
+		now := time.Now().UnixMilli()
+		phone := &StorageServedMove{StorageMoveReport: StorageMoveReport{MigrationId: NewId(), State: "moving", RepoCount: 2, ByteCount: 100}, ClientId: NewId(), DeviceName: "sam-phone", Phone: true, HeardAtMs: now}
+		nas := &StorageServedMove{StorageMoveReport: StorageMoveReport{MigrationId: NewId(), State: "moving"}, ClientId: NewId(), DeviceName: "nas", HeardAtMs: now, Lost: true}
+		hold := make(chan struct{})
+		served.set(func() {
+			served.hold = hold
+			served.answer = &StorageServedMoves{Log: StorageServedLogHosted, Files: StorageServedFilesGo, Moves: []*StorageServedMove{phone, nas}}
+		})
+		if shown := moves.ElsewhereShown(); shown != nil {
+			t.Fatalf("before an answer: %+v", shown)
+		}
+		moves.Elsewhere()
+		synctest.Wait()
+		if asked := served.askedCount(); asked != 1 {
+			t.Fatalf("asked %d times at once", asked)
+		}
+		version := moves.sidecar.StorageStatus().MoveVersion
+		close(hold)
+		synctest.Wait()
+		if moves.sidecar.StorageStatus().MoveVersion == version {
+			t.Error("no page was told of the answer")
+		}
+		if shown := moves.ElsewhereShown(); shown == nil || shown.ClientId != nas.ClientId {
+			t.Fatalf("the part that needs the person isn't the one shown: %+v", shown)
+		}
+		other := StorageTeamDevice{ClientId: NewId(), Name: "old-laptop"}
+		mover.set(func() { mover.others = []StorageTeamDevice{{ClientId: phone.ClientId, Name: phone.DeviceName}, other} })
+		rows := moves.Devices(t.Context(), nil)
+		if len(rows) != 3 || rows[0].State != StorageMoveDeviceMoving || rows[2].ClientId != other.ClientId || rows[2].State != StorageMoveDeviceWaiting || rows[2].WaitsFor != StorageMoveWaitDevice {
+			t.Fatalf("the devices: %+v", rows)
+		}
+		// a fresh answer is taken for a while, an older one is asked for again, and stays when none comes
+		if asked := served.askedCount(); asked != 1 {
+			t.Fatalf("asked %d times for a fresh answer", asked)
+		}
+		served.set(func() { served.err = ErrStorageMoveAway })
+		time.Sleep(storageMoveElsewhereInterval + time.Second)
+		moves.Elsewhere()
+		synctest.Wait()
+		if known := moves.Elsewhere().Moves; served.askedCount() != 2 || len(known) != 2 {
+			t.Fatalf("asked %d times, %d moves", served.askedCount(), len(known))
+		}
+
+		own := testStorageMove(StorageMoveStageFiles)
+		own.MigrationId, own.State = phone.MigrationId, SidecarMigrationPaused
+		if err := mover.engine.save(own); err != nil {
+			t.Fatal(err)
+		}
+		served.set(func() { served.err = nil })
+		time.Sleep(storageMoveElsewhereInterval + time.Second)
+		moves.Elsewhere()
+		synctest.Wait()
+		if known := moves.Elsewhere().Moves; len(known) != 1 || known[0].ClientId != nas.ClientId || moves.ElsewhereShown() != nil {
+			t.Fatalf("this device's own move is another's: %+v", known)
+		}
+	})
+}
+
+// Going on without a device is a confirmed act with the person's presence key, and our servers are asked again at once.
+func TestGoingOnWithoutADeviceIsThePersonsAct(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, mover, served := newTestStorageMoves(t, ctx)
+		moves.Elsewhere()
+		synctest.Wait()
+		if err := moves.GoOnWithout(t.Context(), NewId(), SidecarActUnconfirmed, mover.check); err == nil || len(mover.actsTaken()) != 0 {
+			t.Fatalf("without the person's confirmation: %v", err)
+		}
+		if err := moves.GoOnWithout(t.Context(), NewId(), SidecarActConfirmed, mover.check); err != nil || mover.checked != 1 {
+			t.Fatalf("%v, checked %d times", err, mover.checked)
+		}
+		moves.Elsewhere()
+		synctest.Wait()
+		if asked := served.askedCount(); asked != 2 {
+			t.Errorf("asked %d times", asked)
+		}
+	})
+}
+
+// A program without a mover, as ur.io's page, goes on without a device too. It starts no move.
+func TestWithoutAMoverADeviceIsStillGoneOnWithout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, mover, served := newTestStorageMoves(t, ctx)
+		moves.mover = nil
+		served.set(func() { served.answer = &StorageServedMoves{Log: StorageServedLogDevices, LogDeviceName: "NAS"} })
+		look, err := moves.Look(t.Context())
+		if err != nil || look == nil || look.Blocked != StorageMoveBlockedDevice || look.BlockedName != "NAS" {
+			t.Fatalf("%+v, %v", look, err)
+		}
+		if _, err := moves.Start(t.Context(), look.MigrationId, SidecarActConfirmed, mover.check); err == nil {
+			t.Error("a move started")
+		}
+		if err := moves.GoOnWithout(t.Context(), NewId(), SidecarActConfirmed, mover.check); err != nil || mover.checked != 1 {
+			t.Errorf("%v, checked %d times", err, mover.checked)
+		}
+	})
+}
+
+// What a change-over closed on the second device opens again before anything else, also where the record went back to a stage
+// that waits for the person.
+func TestTheSecondDeviceOpensAgainBeforeItAsks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		moves, mover, _ := newTestStorageMoves(t, ctx)
+		ran := 0
+		part := testStorageMove(StorageMoveStageAsk)
+		part.Second = &SidecarMigrationSecond{Closed: true}
+		mover.set(func() {
+			mover.next = part.clone()
+			mover.goOn = func(ctx context.Context, migrationId Id) error {
+				mover.set(func() { ran += 1 })
+				_, err := mover.engine.updateRecord(migrationId, func(migration *SidecarMigration) { migration.Second.Closed = false })
+				return err
+			}
+		})
+		moves.goOn()
+		time.Sleep(2 * storageMoveSlowInterval)
+		synctest.Wait()
+		requireStorageMoveStage(t, moves, part.MigrationId, SidecarMigrationRunning, StorageMoveStageAsk)
+		mover.set(func() {
+			if ran != 1 {
+				t.Errorf("%d steps ran before the yes", ran)
+			}
+		})
+	})
+	if (&SidecarMigrationSecond{Closed: true, Given: true}).closedHere() {
+		t.Error("a store that was given over would open here again")
+	}
+}

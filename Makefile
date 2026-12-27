@@ -2,6 +2,10 @@
 
 GO ?= go
 
+# An agent that runs the tests marks the programs it starts, and ur takes what carries a mark for that agent's
+# (agent_mark.go), so the tests get none of them.
+unexport UR_AGENT CLAUDE_CODE_CHILD_SESSION CODEX_THREAD_ID GEMINI_CLI COPILOT_CLI OPENCODE_SESSION_ID QWEN_CODE CURSOR_AGENT
+
 # How long one package's tests may run. go test's own 10 minutes is too little: smtpproof's circuit
 # tests take minutes on an idle machine and pass that limit on a loaded one, which fails make check
 # on the clock and says nothing about the code.
@@ -15,7 +19,7 @@ else
 modules := . ../cli $(patsubst %/go.mod,%,$(wildcard ../smtpproof/v*/go.mod)) ../mlsinterop
 endif
 
-.PHONY: check leaktest enclave-files size page-leg-spike ios-extension-leg index-vectors proto metadata release-audit stack-test rooms-test
+.PHONY: check leaktest enclave-files size page-leg-spike ios-extension-leg index-vectors go-apps-toolchain go-apps-test proto metadata release-audit stack-test rooms-test
 
 # Every module's tests, then again under sidecar_testhooks, then §4.7's rules in check/. -count=1
 # throughout: go test caches on what a test opens, and not on what a go list it runs reads, so a
@@ -54,11 +58,11 @@ endif
 
 # §4.9's size gates, which build and link, so they are not part of make check. check/size_test.go
 # says what is measured: the ios_extension leg stripped, as sdk ships it, and the sidecar_http leg
-# unstripped; check/size_page_test.go the sidecar_page leg, ur.io's page Worker's main from the sibling
-# sdk, stripped, against the size spike's figure plus its margin (§18.10). The ios_extension leg needs
-# Xcode.
+# stripped and packed; check/size_page_test.go the sidecar_page leg, ur.io's page Worker's main from the sibling
+# sdk, stripped and packed, and the program that runs in its place, against the owner's limit (§18.10), and the
+# programs that ur.io loads beside it, each against its own. The ios_extension leg needs Xcode.
 size:
-	$(GO) test -count=1 -v -timeout $(TEST_TIMEOUT) -tags sidecar_check,sidecar_size -run '^(TestSizeGate|TestPageLegSizeGate)' ./check
+	$(GO) test -count=1 -v -timeout $(TEST_TIMEOUT) -tags sidecar_check,sidecar_size -run '^(TestSizeGate|TestPageLegSizeGate|TestPageProgramSizeGate)' ./check
 
 # §18.10's size spike for the sidecar_page leg (check/page_leg_spike_test.go): ur.io's page Worker's main
 # with the full connect client and with a C17-shaped one, unstripped and stripped, each started in Node,
@@ -83,6 +87,27 @@ ios-extension-leg:
 # x/text one among them, are check/'s, and go test runs the vectors under every runtime on this host.
 index-vectors:
 	$(GO) test -count=1 -v -timeout $(TEST_TIMEOUT) -tags sidecar_legs -run '^(TestIndexVectorLegsCoverEveryTarget|TestIndexVectorsOnEveryLeg)$$' ./sidecartest/legs
+
+# What apps build Go apps with (DESIGN-COMPUTE §58.3, §58.10): Go's compiler and linker as one program, natively for
+# GO_APPS_NATIVE's desktops and as wasm, with the standard library, in the new folder GO_APPS_TOOLCHAIN. gotoolchain
+# holds what it made to cmd/gotoolchain/toolchain.sum. The library has ur/, the package that Go apps call sidecar with.
+# It has ur.io's driver too, go-build.wasm, which the sdk's TestGoAppEnginePage builds with.
+GO_APPS_TOOLCHAIN ?= $(CURDIR)/build/go-apps
+GO_APPS_NATIVE ?= $(shell $(GO) env GOHOSTOS)/$(shell $(GO) env GOHOSTARCH)
+
+# Beside it, in GO_APPS_TOOLCHAIN-ur, this host's ur with the same compiler inside it (cli/gotool).
+GO_APPS_UR ?= $(GO_APPS_TOOLCHAIN)-ur/ur$(shell $(GO) env GOEXE)
+
+go-apps-toolchain:
+	$(GO) run ./cmd/gotoolchain build -native "$(GO_APPS_NATIVE)" -bridge ur -driver cmd/goappbuild -out "$(GO_APPS_TOOLCHAIN)"
+	$(GO) run ./cmd/gotoolchain embed -toolchain "$(GO_APPS_TOOLCHAIN)" -into cli/gotool -out "$(GO_APPS_TOOLCHAIN)-ur/overlay"
+	cd cli && $(GO) build -trimpath -overlay "$(abspath $(GO_APPS_TOOLCHAIN))-ur/overlay/overlay.json" -o "$(abspath $(GO_APPS_UR))" ./ur
+
+# goapp's tests with that toolchain: the native and the wasm compiler and ur give the same file (WASM-3), and Go apps run,
+# wait and end as in Go (WASM-10). They need node 22, whose wasi module stands in for a web view's host, and minutes of
+# compiling, so make check leaves them out.
+go-apps-test: go-apps-toolchain
+	GO_APPS_TOOLCHAIN="$(GO_APPS_TOOLCHAIN)" GO_APPS_UR="$(abspath $(GO_APPS_UR))" $(GO) test -count=1 -timeout $(TEST_TIMEOUT) -tags sidecar_go_toolchain ./goapp ./goappbuilder
 
 proto:
 	$(MAKE) -C protocol GO="$(GO)"

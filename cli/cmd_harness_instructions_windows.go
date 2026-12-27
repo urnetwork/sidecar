@@ -2,7 +2,7 @@
 
 // Editing standing instructions with the Windows controlling console.
 
-package main
+package cli
 
 import (
 	"context"

@@ -199,6 +199,10 @@ type EvsGitRef struct {
 	PathEpoch *protocol.EvsPathEpoch
 	// ConflictBranchCount conflict branches stand: settle leaves the local ref alone.
 	SettleStopped bool
+	// Every version replay applied was pushed by one an agent's run may read untainted (GitFetchTrustOf, as it judged
+	// then), so a session serves the ref to a run and taints nothing (evs_content_guard.go). False from the first
+	// other version on, for good, and for a ref replayed before this was kept.
+	Trusted bool
 	// The import whose older history the record stands on or started after, nil for none (evs_local_imported.go).
 	ImportId *Id
 	// When the device took the newest site loss of the ref the record goes on past, 0 for none, and the head a record
@@ -245,6 +249,7 @@ type evsGitRefRecord struct {
 	AppliedOrder   uint64           `json:"applied_order,omitempty"`
 	PathEpoch      []byte           `json:"path_epoch,omitempty"`
 	SettleStopped  bool             `json:"settle_stopped,omitempty"`
+	Trusted        bool             `json:"trusted,omitempty"`
 	ImportId       string           `json:"import_id,omitempty"`
 	PastLossMs     int64            `json:"past_loss_ms,omitempty"`
 	SettleFrom     uint64           `json:"settle_from,omitempty"`
@@ -252,7 +257,7 @@ type evsGitRefRecord struct {
 
 // A new ref, never applied: version 0 at C_0.
 func newEvsGitRef(repoId Id, refId Id) *EvsGitRef {
-	return &EvsGitRef{RefId: refId, Chain: EvsChainStart(repoId, refId), Mode: protocol.EvsRefMode_EVS_REF_GIT}
+	return &EvsGitRef{RefId: refId, Chain: EvsChainStart(repoId, refId), Mode: protocol.EvsRefMode_EVS_REF_GIT, Trusted: true}
 }
 
 // A copy that shares nothing mutable.
@@ -284,7 +289,7 @@ func (self *EvsGitRef) record() *evsGitRefRecord {
 		Deleted: self.Deleted, LastTip: evsOidText(self.LastTip), StuckAt: self.StuckAt, Stopped: self.Stopped,
 		Tainted: self.Tainted, WaitingVersion: self.WaitingVersion, AppliedOrder: self.AppliedOrder,
 		SettleStopped: self.SettleStopped, StuckReason: string(self.StuckReason), WaitingRules: string(self.WaitingRules),
-		PastLossMs: self.PastLossMs, SettleFrom: self.SettleFrom,
+		Trusted: self.Trusted, PastLossMs: self.PastLossMs, SettleFrom: self.SettleFrom,
 	}
 	if self.OwnerSidecarId != nil {
 		record.OwnerSidecarId = hex.EncodeToString(self.OwnerSidecarId[:])
@@ -335,7 +340,7 @@ func (self *evsGitRefRecord) ref() (*EvsGitRef, error) {
 		Version: self.Version, Chain: [32]byte(chain), TipVersion: self.TipVersion, Deleted: self.Deleted,
 		StuckAt: self.StuckAt, Stopped: self.Stopped, Tainted: self.Tainted, WaitingVersion: self.WaitingVersion,
 		AppliedOrder: self.AppliedOrder, SettleStopped: self.SettleStopped, StuckReason: SidecarEvsAlarm(self.StuckReason),
-		WaitingRules: EvsGitRuleWait(self.WaitingRules), PastLossMs: self.PastLossMs, SettleFrom: self.SettleFrom,
+		WaitingRules: EvsGitRuleWait(self.WaitingRules), Trusted: self.Trusted, PastLossMs: self.PastLossMs, SettleFrom: self.SettleFrom,
 	}
 	for _, field := range []struct {
 		text string
@@ -886,6 +891,8 @@ type evsGitSettled struct {
 	conflictRef    []byte
 	conflictCommit *EvsGitOid
 	conflictFrom   *Id
+	// a tainted run made one of the updates the branch took
+	conflictTainted bool
 }
 
 // The test hook at each of settle's kill points, nil outside tests: an error stops settle there, as a kill would,
@@ -948,7 +955,8 @@ func (self *EvsGitSyncEngine) settleWithLock(ctx context.Context, ref *EvsGitRef
 		}
 	}
 	queued := journal.queued(local)
-	linked := queued && len(journal.Updates) > 0 && journal.Updates[len(journal.Updates)-1].Queue != nil
+	// a journal whose bare repository was made again names commits that may be gone: mend looks at it, not settle
+	linked := queued && len(journal.Updates) > 0 && journal.Updates[len(journal.Updates)-1].Queue != nil && !journal.Remade
 	settled := &evsGitSettled{}
 	follow := func() error {
 		if evsOidEqual(local, evsTip) {
@@ -965,7 +973,7 @@ func (self *EvsGitSyncEngine) settleWithLock(ctx context.Context, ref *EvsGitRef
 			// the bound: the local ref is left alone and applied_tip does not move
 			return errEvsSettleStopped
 		}
-		settled.conflictRef, settled.conflictCommit, settled.conflictFrom = made.name, made.commit, made.from
+		settled.conflictRef, settled.conflictCommit, settled.conflictFrom, settled.conflictTainted = made.name, made.commit, made.from, made.tainted
 		return nil
 	}
 	err = func() error {
@@ -1071,6 +1079,9 @@ var errEvsSettleStopped = errors.New("evs: settle stopped at the conflict bound"
 
 // Deletes the journal's updates evs's tip now covers (see the file header) and writes the journal.
 func (self *EvsGitSyncEngine) dropCoveredWithLock(ctx context.Context, ref *EvsGitRef, journal *EvsJournalRef) error {
+	if journal.Remade {
+		return nil
+	}
 	changed := false
 	for _, update := range slices.Clone(journal.Updates) {
 		if update.Queue != nil {
@@ -1106,7 +1117,9 @@ func (self *EvsGitSyncEngine) dropCoveredWithLock(ctx context.Context, ref *EvsG
 	return self.state.writeJournal(ref.RefId, journal)
 }
 
-// Whether a ref other than gitRef reaches commit oid: a local tag's commit is then safe to replace.
+// Whether a ref other than gitRef reaches commit oid: a local tag's commit is then safe to replace. What `ur git`
+// worktrees registered in the repository as the device's store (git_store.go) names no commit for a person, so it does
+// not count.
 func (self *EvsLocalRepo) reachedElsewhere(ctx context.Context, oid *EvsGitOid, gitRef string) (bool, error) {
 	if oid == nil {
 		return true, nil
@@ -1115,7 +1128,8 @@ func (self *EvsLocalRepo) reachedElsewhere(ctx context.Context, oid *EvsGitOid, 
 	if err != nil {
 		return false, err
 	}
-	out, err := self.Git(ctx, "rev-list", "-n", "1", hex.EncodeToString(peeled[:]), "--not", "--exclude="+gitRef, "--exclude="+evsLocalDaemonRefPrefix+"/queue/*", "--all")
+	out, err := self.Git(ctx, "rev-list", "-n", "1", hex.EncodeToString(peeled[:]), "--not", "--exclude="+gitRef, "--exclude="+evsLocalDaemonRefPrefix+"/queue/*",
+		"--exclude="+evsLocalDaemonRefPrefix+"/worktrees/*", "--all")
 	if err != nil {
 		return false, err
 	}

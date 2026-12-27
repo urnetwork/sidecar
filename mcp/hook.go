@@ -15,7 +15,8 @@
 // echoes a payload's text in an error or a log (I-7, I-13): an error names a field, never a value.
 //
 // The ack waits for what the event needs first: a web tool's taint, fsynced (§16.6's write-ahead row), and, for a
-// PreToolUse naming paths, the restore point's holds of their bytes (MCP-M3-20's, through SetHookHolds). While the
+// PreToolUse naming paths, the restore point's holds of their bytes (MCP-M3-20's, through SetHookHolds). The event's
+// entry follows the ack unless something needs it first, a Team's record_required among them (hook_follow.go). While the
 // network is Locked a taint goes to the spool, fsynced, as the ack's precondition, and the binder applies it at unlock
 // before any session's next call. A forged event is the disclosed residual for harness evidence, never for taint: an
 // event can only add taint, bind a session to the taint its harness process already holds, or open a run that
@@ -97,7 +98,11 @@ type HookEvent struct {
 	fileCaller sidecar.ProcessIdentity
 	fileReply  *HookFileReply
 	// Only the local ingest can produce this binding, after a verified hook.
-	attached       *attachedRecordTarget
+	attached *attachedRecordTarget
+	// The hook's own reply takes something of the capture's, so it waits for it (hook_follow.go).
+	answerNeedsCapture bool
+	// Notes the event for the harness's attached session, once it is captured.
+	noteAttached   func(ctx context.Context)
 	Harness        string
 	AdapterVersion int
 	// The harness's own name for the event.
@@ -324,7 +329,8 @@ func hookObjectRaw(object json.RawMessage, name string) []byte {
 	return fields[name]
 }
 
-// What a PreToolUse's paths are held by before its tool runs: MCP-M3-20's restore point. Nil holds nothing, so a
+// What a PreToolUse's paths are held by before its tool runs, and what notes the call under way: MCP-M3-20's restore
+// point, called for every PreToolUse. Nil holds nothing, so a
 // path's before stays unknown, the closed direction for restore.
 type HookHolds func(ctx context.Context, network McpNetwork, networkId sidecar.Id, runId sidecar.Id, event *HookEvent) error
 
@@ -345,11 +351,18 @@ type HookEventParams struct {
 // preconditions, and its error is its own: the hook is acked whatever it answers.
 type HookCapture func(ctx context.Context, captured *HookCaptured) error
 
+// What hears that a run's tool may have begun while captures of the run before it were still to come, the last of them
+// over when done closes: Ingest, which counts the gap.
+type HookOvertaken func(ctx context.Context, network McpNetwork, networkId sidecar.Id, runId sidecar.Id, done <-chan struct{})
+
 // The daemon's hook state: the holds and capture seams, and where status notes go, under its own lock.
 type mcpHooks struct {
 	stateLock sync.Mutex
 	holds     HookHolds
 	capture   HookCapture
+	overtaken HookOvertaken
+	// the captures that follow their hooks' answers (hook_follow.go)
+	followers hookFollowers
 	// the network's status writer, nil for hookStatusWriterOf
 	statusWriterOf func(network McpNetwork) (HookStatusWriter, bool)
 	// whether Grok Build's TUI has its own entries under a GROK_HOME, nil for never
@@ -370,6 +383,25 @@ func (self *McpServer) SetHookCapture(capture HookCapture) {
 	self.hooks.stateLock.Lock()
 	defer self.hooks.stateLock.Unlock()
 	self.hooks.capture = capture
+}
+
+// Sets what hears of a tool that did not wait for the captures before it. Nil hears nothing.
+func (self *McpServer) SetHookOvertaken(overtaken HookOvertaken) {
+	self.hooks.stateLock.Lock()
+	defer self.hooks.stateLock.Unlock()
+	self.hooks.overtaken = overtaken
+}
+
+// Tells the seam of one.
+func (self *McpServer) hookOvertaken(ctx context.Context, network McpNetwork, networkId sidecar.Id, runId sidecar.Id, done <-chan struct{}) {
+	overtaken := func() HookOvertaken {
+		self.hooks.stateLock.Lock()
+		defer self.hooks.stateLock.Unlock()
+		return self.hooks.overtaken
+	}()
+	if overtaken != nil {
+		overtaken(ctx, network, networkId, runId, done)
+	}
 }
 
 // The capture seam as set.
@@ -470,38 +502,47 @@ func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHell
 	if HookAcceptsFileSaves(event) {
 		event.fileReply = reply
 	}
+	takesTask := params.Attached != nil && params.validTask() && !params.Attached.Wait && !params.Attached.Sidecar
+	event.answerNeedsCapture = takesTask
+	event.noteAttached = func(ctx context.Context) {
+		if reply != nil && 0 < len(reply.Saves) {
+			// the hook leaves after HookExitTimeout with whatever it was answered by then, so a wait that long would lose
+			// the person's saves: they go out at once, and the observation goes on without the hook
+			self.noteAttached(ctx, networkId, hello, caller, event, params.Payload, 0)
+			return
+		}
+		// a hook that takes the session's task stays for it; any other has HookExitTimeout, and the daemon goes on without it
+		attachedWait := self.settings.Ingest.HookExitTimeout
+		if params.Attached != nil && HookTakesTask(event) {
+			// the task goes to the session as this event left it
+			attachedWait = self.settings.Ingest.HookTaskTimeout
+		}
+		var ended sidecar.AgentThreadId
+		if params.Attached == nil && HookTakesTask(event) {
+			// read before the session is noted idle, when its next task may start
+			ended = self.runningTask(hello, networkId, caller, event.SessionId)
+		}
+		self.noteAttached(ctx, networkId, hello, caller, event, params.Payload, attachedWait)
+		self.resumedAtHook(ctx, hello, networkId, caller, event)
+		if ended != (sidecar.AgentThreadId{}) {
+			self.endedAtHook(ctx, hello, networkId, caller, event, ended)
+		}
+	}
 	// the caller's hello rides with the event: the directory lifecycle reads the session's claims from it
 	if err := self.binder.ingestEvent(withHookHello(ctx, hello), network, networkId, adapter, caller, event, params.Payload); err != nil {
 		return err
 	}
 	self.noteHookStatus(network, hello, adapter, event)
-	// a hook that takes the session's task stays for it; any other has HookExitTimeout, and the daemon goes on without it
-	attachedWait := self.settings.Ingest.HookExitTimeout
-	if params.Attached != nil && HookTakesTask(event) {
-		// the task goes to the session as this event left it
-		attachedWait = self.settings.Ingest.HookTaskTimeout
-	}
-	if reply != nil && len(reply.Saves) > 0 {
-		// the hook leaves after HookExitTimeout with whatever it was answered by then, so a wait that long would lose
-		// the person's saves: they go out at once, and the observation goes on without the hook
-		self.noteAttached(ctx, networkId, hello, caller, event, params.Payload, 0)
+	if reply != nil && 0 < len(reply.Saves) {
+		// the person's saves go out at once, and no task with them
 		return nil
 	}
-	var ended sidecar.AgentThreadId
-	if params.Attached == nil && HookTakesTask(event) {
-		// read before the session is noted idle, when its next task may start
-		ended = self.runningTask(hello, networkId, caller, event.SessionId)
-	}
-	self.noteAttached(ctx, networkId, hello, caller, event, params.Payload, attachedWait)
-	self.resumedAtHook(ctx, hello, networkId, caller, event)
-	if params.Attached != nil && params.validTask() && !params.Attached.Wait && !params.Attached.Sidecar {
+	if takesTask {
 		if HookTakesContext(event) {
 			params.reply = self.contextAtHook(ctx, hello, network, networkId, caller, event)
 		} else {
 			params.reply = self.taskAtHook(ctx, hello, networkId, caller, event, params.Payload)
 		}
-	} else if ended != (sidecar.AgentThreadId{}) {
-		self.endedAtHook(ctx, hello, networkId, caller, event, ended)
 	}
 	return nil
 }
@@ -616,6 +657,10 @@ func (self *McpServer) noteHookStatus(network McpNetwork, hello *sidecar.DaemonH
 		if runId != (sidecar.Id{}) {
 			tainted = runs.Tainted(runId)
 		}
+	}
+	if event.Kind != HookEventPreToolUse {
+		// a tool's call says nothing new of the session, and waits for its hook
+		noteHookSession(network, hello, string(name), runId)
 	}
 	settings := writer.Settings()
 	writer.Note(&sidecar.AgentStatusNote{

@@ -11,13 +11,17 @@
 //	answer    {"url", "expire_time_ms"}: Stripe Checkout's hosted url, which the person opens in their browser; or
 //	          {"changed": true} where the network's tier on Stripe moved to the one asked for in place, prorated, or
 //	          was set to end and renews again (§48.6)
-//	refusal   409 sales_closed, balance_cap, daily_limit, monthly_on (the tier is on already and renews, or another
-//	          member pays for the network's and changes it), store_tier (the tier renews in a store, where it is changed),
-//	          card_declined (the plan's card did not pay a move to another tier, which left the plan as it was); 400
-//	          bad_request for credits off the steps, a tier not sold, or the monthly
-//	          mode, which is the tiers now; 501 not_built for what auto-renew (BAL-M12-11) builds; 403
-//	          credential_refused for a caller whose mount names no paying member; 503 unavailable where the host holds
-//	          no Stripe checkout or no payer key
+//	refusal   409 sales_closed (credits), plans_closed (a tier), balance_cap, daily_limit, monthly_on (the tier is on
+//	          already and renews, or another member pays for the network's and changes it), card_declined (the plan's card
+//	          did not pay a move to another tier, which left the plan as it was), plan_paid (a plan was just paid for on
+//	          another page of the network's, so none is sold); balance_cap and daily_limit say the most
+//	          they let through now, {"max_nano_usd"}, or the wait until they let any, "retry_after_ms"; 400 bad_request for credits
+//	          off the steps, a tier not sold, or the monthly mode, which is the tiers now; 501 not_built for what
+//	          auto-renew (BAL-M12-11) builds; 403 credential_refused for a caller whose mount names no paying member, and
+//	          guest_sign_in_required for a person with no sign-in; 503 unavailable where the host holds no Stripe checkout
+//	          or no payer key
+//
+// A tier that a store bills is sold here as any other is (§48.6): the payment is taken where the person is.
 //
 // The session's url is answered once and logged nowhere; the card is Stripe's alone.
 
@@ -29,6 +33,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	operator "github.com/urnetwork/operator-core"
 
@@ -77,6 +82,9 @@ func NewComputeCheckoutHandler(settings *model.ComputeLedgerSettings, secrets fu
 		default:
 			return nil, computeApiRefusal(http.StatusBadRequest, ComputeApiRefusalBadRequest)
 		}
+		if caller.Guest {
+			return nil, computeApiRefusal(http.StatusForbidden, ComputeApiRefusalGuestSignInRequired)
+		}
 		if caller.MemberId == nil {
 			// the customer, card and mandate are a member's: a mount naming none has no payer to name
 			return nil, computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
@@ -104,7 +112,15 @@ func NewComputeCheckoutHandler(settings *model.ComputeLedgerSettings, secrets fu
 		case controller.ComputeCheckoutRefusalNotBuilt:
 			return nil, computeApiRefusal(http.StatusNotImplemented, ComputeApiRefusalNotBuilt)
 		default:
-			return nil, computeApiRefusal(http.StatusConflict, string(answer.Refusal))
+			now := time.Time{}
+			if answer.RetryTime != nil {
+				clock, err := env.Clock()
+				if err != nil {
+					return nil, err
+				}
+				now = clock.Now()
+			}
+			return nil, ComputeApiLimitRefusal(string(answer.Refusal), answer.MaxNanoUsd, answer.RetryTime, now)
 		}
 		if answer.Changed {
 			return &struct {

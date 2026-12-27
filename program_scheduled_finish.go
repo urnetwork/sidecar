@@ -33,7 +33,9 @@ func (self *programScheduleHistory) finishedBranchRun(head *programScheduleVersi
 	}
 	for current := head; current != nil && current.body != nil; current = self.entries[recordIdOf(current.body.GetReplaces())] {
 		body := current.body
-		if body.GetState() != programScheduleStateActive || !bytes.Equal(body.GetApprovalId(), head.body.GetApprovalId()) ||
+		// it may have been paused in between, and set going again under the same approval
+		going := body.GetState() == programScheduleStateActive || current != head && body.GetState() == programScheduleStatePaused
+		if !going || !bytes.Equal(body.GetApprovalId(), head.body.GetApprovalId()) ||
 			!bytes.Equal(body.GetScheduleId(), head.body.GetScheduleId()) || !bytes.Equal(body.GetProgramId(), head.body.GetProgramId()) ||
 			!bytes.Equal(body.GetRunnerSidecarId(), runner[:]) || !bytes.Equal(body.GetManifestSha256(), head.body.GetManifestSha256()) {
 			return false

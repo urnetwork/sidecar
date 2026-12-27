@@ -23,6 +23,7 @@ package sidecar
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -51,7 +52,16 @@ const (
 	DaemonRpcTimeout = -32003
 	// §5.8's FAILED_PRECONDITION: a network-scoped call with no network to act on, whose message names the networks.
 	DaemonRpcFailedPrecondition = -32004
+	// A handler's refusals that an app tells apart, by the code and never by the message's words: the caller or this
+	// device may not have it, this device has no such thing, and it waits for another of the person's devices. The
+	// numbers between are mcp's.
+	DaemonRpcNotAllowed   = -32020
+	DaemonRpcNotAvailable = -32021
+	DaemonRpcWaiting      = -32022
 )
+
+// The socket or pipe is another user's, so nothing was sent to it.
+var ErrDaemonSocketOwner = errors.New("the daemon's socket belongs to another user")
 
 // The default instance's socket name in an app-group container, and the prefix of every other's.
 const (
@@ -69,13 +79,17 @@ func DaemonAppGroupSocketName(instance string) string {
 	return daemonAppGroupSocketNamePrefix + hex.EncodeToString(sum[:])[:7]
 }
 
-// A JSON-RPC 2.0 request line. ur_confirmed sits beside params, where only a ur sets it.
+// A JSON-RPC 2.0 request line. ur_confirmed, ur_quiet (WithDaemonQuiet) and ur_waits (WithPersonWaits) sit beside params,
+// where only a ur or an app sets them.
 type daemonRpcRequest struct {
 	JsonRpc     string          `json:"jsonrpc"`
 	Id          json.RawMessage `json:"id,omitempty"`
 	Method      string          `json:"method"`
 	Params      json.RawMessage `json:"params,omitempty"`
 	UrConfirmed bool            `json:"ur_confirmed,omitempty"`
+	UrQuiet     bool            `json:"ur_quiet,omitempty"`
+	// nil where the caller doesn't say, which an empty list does
+	UrWaits *[]Id `json:"ur_waits,omitempty"`
 	// Nobody waits for the answer: an open view's refresh by its own clock (storage_holder_wait.go). Every other request
 	// is taken for a person's.
 	UrUnwaited bool `json:"ur_unwaited,omitempty"`
@@ -96,23 +110,188 @@ type daemonRpcResponse struct {
 	Id      json.RawMessage `json:"id"`
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   *DaemonRpcError `json:"error,omitempty"`
+
+	// The whole line with its end, in the daemon alone, where it holds a secret a person unlocked
+	// (daemonUnlockedReply): written as it is and then cleared.
+	unlocked []byte
 }
 
 // A JSON-RPC 2.0 error object, which DaemonClient.Call returns as its error.
 type DaemonRpcError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	// What an app words for the person in place of the message, nil for none.
+	Data *DaemonRpcErrorData `json:"data,omitempty"`
+	// The variable, or the program above the caller, by which the daemon took it for an agent's while it judged the call
+	// (agent_mark.go).
+	AgentMark    string `json:"agent_mark,omitempty"`
+	AgentProgram string `json:"agent_program,omitempty"`
 }
 
-// The code and message, as the daemon wrote them.
+// A failure's reason by its fixed id.
+type DaemonRpcErrorData struct {
+	// RecordVaultWaitingReason's: vault_not_ready, vault_other_device, vault_key_waiting, vault_key_no_device,
+	// storage_switching or storage_switching_waits; SidecarDeletionRefusalReason's: account_stands, deletion_unheard or
+	// deletion_no_sign_in; SidecarTakeBackRefusalReason's; or SidecarHostCredentialStoreRefused.
+	Reason string `json:"reason"`
+	// The network's Sidecar here was still starting as the call began (sidecar_starting.go): DaemonStartRuns, so the same
+	// read answers in a moment, or DaemonStartWaits, empty for neither. An act may have been done for all it says.
+	Start string `json:"start,omitempty"`
+	// The device that storage_switching_waits waits for, nil where there is none to name.
+	HolderId *Id `json:"holder_id,omitempty"`
+	// disclosure_required's: the disclosure to accept and its version, models:tiers for the page on who reads a
+	// person's work, and whose acceptance it is.
+	Disclosure string                 `json:"disclosure,omitempty"`
+	Version    uint32                 `json:"version,omitempty"`
+	Scope      ComputeDisclosureScope `json:"scope,omitempty"`
+	// device_limit's: how many devices the plan lets connect at once, and how many are in use.
+	Limit int64 `json:"limit,omitempty"`
+	Used  int64 `json:"used,omitempty"`
+}
+
+// DaemonRpcErrorData.Start's values.
+const (
+	DaemonStartRuns = "runs"
+	// The start doesn't get on, or takes longer than one does.
+	DaemonStartWaits = "waits"
+)
+
+// The reasons of a use refused for want of an acceptance, and for a privacy tier that is off.
+const (
+	DaemonReasonDisclosureRequired = ComputeDisclosureCodeRequired
+	DaemonReasonTierOff            = "tier_off"
+)
+
+// The failure of an act on a share with another network. Its answer says why it was refused (BridgeShareRefusalReason),
+// which the other refusals of Bridge's filings don't: they are no share's.
+type daemonShareActError struct {
+	err error
+}
+
+// The failure's own text.
+func (self *daemonShareActError) Error() string {
+	return self.err.Error()
+}
+
+// The failure itself, for errors.Is and errors.As.
+func (self *daemonShareActError) Unwrap() error {
+	return self.err
+}
+
+// What the daemon's answer to a call that failed with err tells beside its message, nil for nothing.
+func newDaemonRpcErrorData(err error) *DaemonRpcErrorData {
+	data := daemonRpcReasonOf(err)
+	if starting := (*SidecarStartingError)(nil); errors.As(err, &starting) {
+		if data == nil {
+			data = &DaemonRpcErrorData{}
+		}
+		if data.Start = DaemonStartRuns; starting.Waits {
+			data.Start = DaemonStartWaits
+		}
+	}
+	return data
+}
+
+// The reason of err by its fixed id, with what goes with it, nil for none.
+func daemonRpcReasonOf(err error) *DaemonRpcErrorData {
+	reason := cmp.Or(RecordVaultWaitingReason(err), SidecarDeletionRefusalReason(err), SidecarTakeBackRefusalReason(err))
+	if required := (*DisclosureRequiredError)(nil); reason == "" && errors.As(err, &required) && required.cause == nil {
+		return &DaemonRpcErrorData{Reason: DaemonReasonDisclosureRequired, Disclosure: required.Id, Version: required.Version, Scope: required.Scope}
+	}
+	if refused := (*ComputeModelRefusedError)(nil); reason == "" && errors.As(err, &refused) && refused.Rule == ComputeModelRuleTier {
+		return &DaemonRpcErrorData{Reason: DaemonReasonTierOff}
+	}
+	if reason == "" && errors.Is(err, ErrEnclaveOwnStorage) {
+		reason = DaemonReasonOwnStorage
+	}
+	if reason == "" && errors.Is(err, ErrComputeHold) {
+		reason = DaemonReasonComputeHold
+	}
+	if full := (*EnclaveDeviceLimitError)(nil); reason == "" && errors.As(err, &full) {
+		return &DaemonRpcErrorData{Reason: DaemonReasonDeviceLimit, Limit: full.Limit, Used: full.Used}
+	}
+	if reason == "" && errors.Is(err, ErrEnclaveCreditFirst) {
+		reason = DaemonReasonCreditFirst
+	}
+	if reason == "" && errors.Is(err, ErrSidecarHostCredentialStore) {
+		reason = SidecarHostCredentialStoreRefused
+	}
+	if refused := (*daemonShareActError)(nil); reason == "" && errors.As(err, &refused) {
+		reason = BridgeShareRefusalReason(err)
+	}
+	if reason == "" {
+		return nil
+	}
+	data := &DaemonRpcErrorData{Reason: reason}
+	if switching := (*StorageSwitchingError)(nil); errors.As(err, &switching) {
+		data.HolderId = switching.HolderId
+	}
+	return data
+}
+
+// The daemon's own error as this process knows it, for a reason that names one.
+func (self *DaemonRpcError) Unwrap() error {
+	if self.Data == nil {
+		return nil
+	}
+	switch self.Data.Reason {
+	case RecordVaultWaitingNotReady:
+		return ErrRecordVaultNotReady
+	case RecordVaultWaitingOtherDevice:
+		return ErrRecordVaultOtherDevice
+	case RecordVaultWaitingKey:
+		return ErrRecordVaultKeyWaiting
+	case RecordVaultWaitingKeyNoDevice:
+		return ErrRecordVaultKeyNoDevice
+	case StorageSwitching, StorageSwitchingWaits:
+		return &StorageSwitchingError{Waits: self.Data.Reason == StorageSwitchingWaits, HolderId: self.Data.HolderId}
+	case DaemonReasonDisclosureRequired:
+		return &DisclosureRequiredError{Id: self.Data.Disclosure, Version: self.Data.Version, Scope: self.Data.Scope}
+	case DaemonReasonOwnStorage:
+		return ErrEnclaveOwnStorage
+	case DaemonReasonComputeHold:
+		return ErrComputeHold
+	case DaemonReasonCreditFirst:
+		return ErrEnclaveCreditFirst
+	case DaemonReasonDeviceLimit:
+		return &EnclaveDeviceLimitError{Limit: self.Data.Limit, Used: self.Data.Used}
+	case DaemonReasonTierOff:
+		return &ComputeModelRefusedError{Rule: ComputeModelRuleTier, Reason: self.Message}
+	case SidecarAccountStands:
+		return ErrSidecarAccountStands
+	case SidecarDeletionUnheard:
+		return ErrSidecarDeletionUnheard
+	case SidecarDeletionWithoutSignIn:
+		return ErrSidecarDeletionNoSignIn
+	case SidecarHostCredentialStoreRefused:
+		return ErrSidecarHostCredentialStore
+	}
+	for _, refusal := range sidecarTakeBackRefusals {
+		if refusal.reason == self.Data.Reason {
+			return refusal.err
+		}
+	}
+	return nil
+}
+
+// The code and message, as the daemon wrote them, and what a person can do who was taken for an agent.
 func (self *DaemonRpcError) Error() string {
-	return fmt.Sprintf("daemon rpc %d: %s", self.Code, self.Message)
+	text := fmt.Sprintf("daemon rpc %d: %s", self.Code, self.Message)
+	switch {
+	case self.AgentProgram != "":
+		text += fmt.Sprintf(" (%s started what this command runs in; if you typed it yourself, run it in a terminal you opened yourself)", self.AgentProgram)
+	case self.AgentMark != "":
+		text += fmt.Sprintf(" (%s is set, so an agent started what this command runs in; if you typed it yourself, run it in a terminal you opened yourself)", self.AgentMark)
+	}
+	return text
 }
 
 // The daemon refused the hello: Code is version_skew, malformed or mode, and Version the daemon's.
 type DaemonHelloRefusal struct {
 	Code    string
 	Version string
+	// It runs in the URnetwork app, which is what to update or quit.
+	InApp bool
 }
 
 // The refusal's code, which holds nothing of the hello.
@@ -132,6 +311,9 @@ type DaemonClientSettings struct {
 	// The longest answer line it reads: 64 MiB, far past any result a control method answers, which the daemon bounds
 	// no tighter, so a broken daemon cannot make a client hold more.
 	AnswerByteCount int64
+	// The socket is the one an enclave's daemon binds into its agents' container, whose owner the container does not
+	// map (EnclaveContainerSocket.Listen). Any other socket must be the caller's own user's.
+	ContainerSocket bool
 }
 
 // The defaults, a fresh value each call, the hello's bound read from the daemon's own settings so it has one default.
@@ -140,6 +322,13 @@ func DefaultDaemonClientSettings() *DaemonClientSettings {
 		HelloByteCount:  DefaultSidecarSettings().LocalSettings.HelloByteCount,
 		AnswerByteCount: 64 * 1024 * 1024,
 	}
+}
+
+// The defaults for ur in an enclave's agents' container, whose socket the enclave's daemon binds there.
+func DefaultContainerDaemonClientSettings() *DaemonClientSettings {
+	settings := DefaultDaemonClientSettings()
+	settings.ContainerSocket = true
+	return settings
 }
 
 // A session with the local daemon.
@@ -161,7 +350,7 @@ func DialDaemon(ctx context.Context, socketPath string, hello *DaemonHello) (*Da
 
 // DialDaemon on settings.
 func DialDaemonWithSettings(ctx context.Context, socketPath string, hello *DaemonHello, settings *DaemonClientSettings) (*DaemonClient, error) {
-	conn, err := dialDaemon(ctx, socketPath)
+	conn, err := dialDaemon(ctx, socketPath, settings.ContainerSocket)
 	if err != nil {
 		return nil, err
 	}
@@ -198,6 +387,8 @@ func startDaemonClient(conn net.Conn, hello *DaemonHello, settings *DaemonClient
 		client.firstId = id
 		// one write, so no daemon reads the hello of a call that is not there yet
 		encoded = append(encoded, line...)
+		clear(line)
+		defer clear(encoded)
 		if room, ok := conn.(interface{ SetWriteBuffer(byteCount int) error }); ok {
 			// all of it is the daemon's at once, read or not: macOS gives a local socket room for 8 KiB, and a longer write
 			// would wait on the daemon. Where the system gives less, it does
@@ -217,12 +408,15 @@ func startDaemonClient(conn net.Conn, hello *DaemonHello, settings *DaemonClient
 		return nil, sent, errors.New("daemon hello: not an answer")
 	}
 	if answer.Error != "" {
-		return nil, sent, &DaemonHelloRefusal{Code: answer.Error, Version: answer.Version}
+		return nil, sent, &DaemonHelloRefusal{Code: answer.Error, Version: answer.Version, InApp: answer.InApp}
 	}
 	return client, sent, nil
 }
 
-// The line of the session's next call, request with its id and params set, and the id.
+// The line of the session's next call, request with its id and params set, and the id. The caller clears the line once it
+// is sent. Any request may hold what a person typed, a recovery code's words or a new secret. Two copies stay that no code
+// here reaches: the JSON encoder's own buffer, which it keeps for later calls, and the text that a typed recovery code is
+// parsed from, which is a string.
 func (self *DaemonClient) encodeCall(request *daemonRpcRequest, params any) ([]byte, json.RawMessage, error) {
 	self.nextId += 1
 	request.JsonRpc, request.Id = "2.0", json.RawMessage(strconv.FormatInt(self.nextId, 10))
@@ -234,17 +428,32 @@ func (self *DaemonClient) encodeCall(request *daemonRpcRequest, params any) ([]b
 		request.Params = encoded
 	}
 	encoded, err := json.Marshal(request)
+	clear(request.Params)
 	if err != nil {
 		return nil, nil, err
 	}
-	return append(encoded, '\n'), request.Id, nil
+	line := append(encoded, '\n')
+	if &line[0] != &encoded[0] {
+		clear(encoded)
+	}
+	return line, request.Id, nil
+}
+
+// The context key that marks calls nobody asked for.
+type daemonQuietKey struct{}
+
+// The ctx of calls that nobody asked for, such as an app's look at the status by itself: they are no use of the keychain
+// and open none, so an open app doesn't hold off auto-lock (§5.9).
+func WithDaemonQuiet(ctx context.Context) context.Context {
+	return context.WithValue(ctx, daemonQuietKey{}, true)
 }
 
 // Calls method with params, JSON-encoded, and decodes the result into result when it is not nil. confirmed says the
 // person confirmed this call on /dev/tty or in an app's UI (D-CORE-13), which only a control session carries. A
 // refusal is a *DaemonRpcError. ctx's end closes the session, since an answer still on its way cannot be framed. A ctx
 // of WithoutHolderWait tells the daemon that nobody waits for the answer. One of WithRequestTimeout stands still while
-// the daemon says that the call waits.
+// the daemon says that the call waits. The bytes that carried the call are cleared once they are sent; params stays the
+// caller's.
 func (self *DaemonClient) Call(ctx context.Context, method string, params any, confirmed bool, result any) error {
 	return self.CallNotified(ctx, method, params, confirmed, result, nil)
 }
@@ -253,7 +462,12 @@ func (self *DaemonClient) Call(ctx context.Context, method string, params any, c
 // method and its params as sent (DaemonCall.Notify). Nil notified drops them. That the call waits is no notification of
 // the method's: ctx takes it (DaemonNotifyRequestWaits).
 func (self *DaemonClient) CallNotified(ctx context.Context, method string, params any, confirmed bool, result any, notified func(method string, params json.RawMessage)) error {
-	line, id, err := self.encodeCall(&daemonRpcRequest{Method: method, UrConfirmed: confirmed, UrUnwaited: holderUnwaited(ctx)}, params)
+	request := &daemonRpcRequest{Method: method, UrConfirmed: confirmed, UrUnwaited: holderUnwaited(ctx)}
+	request.UrQuiet, _ = ctx.Value(daemonQuietKey{}).(bool)
+	if waits := personWaits(ctx); waits != nil {
+		request.UrWaits = &waits
+	}
+	line, id, err := self.encodeCall(request, params)
 	if err != nil {
 		return err
 	}
@@ -261,7 +475,9 @@ func (self *DaemonClient) CallNotified(ctx context.Context, method string, param
 		self.conn.Close()
 	})
 	defer stop()
-	if _, err := self.conn.Write(line); err != nil {
+	_, err = self.conn.Write(line)
+	clear(line)
+	if err != nil {
 		return err
 	}
 	return self.readAnswer(ctx, id, result, notified)
@@ -331,6 +547,9 @@ func (self *DaemonClient) readAnswer(ctx context.Context, id json.RawMessage, re
 		if string(response.Id) != string(id) {
 			return errors.New("daemon rpc: not this call's answer")
 		}
+		// it may hold a secret the person unlocked (mail_secret_wire.go), and what the caller keeps is a copy
+		clear(line)
+		defer clear(response.Result)
 		break
 	}
 	if response.Error != nil {
@@ -414,7 +633,14 @@ func readDaemonLine(reader *bufio.Reader, maxByteCount int64) ([]byte, error) {
 		if int64(len(line)+len(chunk)) > maxByteCount+1 {
 			return nil, errDaemonLineTooLong
 		}
-		line = append(line, chunk...)
+		grown := append(line, chunk...)
+		if cap(grown) != cap(line) {
+			// moved to a larger array: what it left goes too
+			clear(line)
+		}
+		line = grown
+		// the reader's buffer keeps what it handed out until later bytes take its place
+		clear(chunk)
 		if err == nil {
 			return line[:len(line)-1], nil
 		}

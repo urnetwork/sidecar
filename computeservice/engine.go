@@ -83,6 +83,9 @@ type ComputeEngineDeps struct {
 	EnclaveInstallation *ComputeEnclaveInstallation
 	// The host checks the compute quarantine before every background stop.
 	EnclaveRecoveryHeld func(context.Context) bool
+	// How many devices the network may connect and has connected (owner decision 1515), read before each enclave start.
+	// nil checks none.
+	DeviceRoom ComputeDeviceRoomRead
 	// The newest verified authorization state (auth_state.go's over the process's AclGateCache). nil answers every
 	// sidecar route 503: nothing is honored without it.
 	AuthState ComputeAuthState
@@ -162,6 +165,9 @@ type ComputeEngineDeps struct {
 	testAbuseHoldStore computeAbuseHoldStore
 	// A test's web search seams (search_admit.go).
 	testSearch *computeSearchTestDeps
+	// Whether a test's engine starts without answering the sellers' questions (sales_answer.go), which writes to the
+	// test's Redis and reads its worlds.
+	testNoSales bool
 	// A test's direct authorization seams (broker_authorize.go).
 	testDirect *computeDirectTestDeps
 	// A test's direct settlement seams (broker_direct_settle.go).
@@ -179,6 +185,9 @@ type ComputeEngine struct {
 	endCtx    context.Context
 	endCancel context.CancelFunc
 
+	// the networks whose calls on a TEE provider cost nothing lately
+	teeUnpaid computeTeeUnpaid
+
 	host            *sidecar.ServiceHost
 	settings        *ComputeEngineSettings
 	deps            *ComputeEngineDeps
@@ -187,9 +196,11 @@ type ComputeEngine struct {
 	serviceLog      ComputeServiceLog
 	approvalGate    ComputeApprovalGate
 	admissionChecks []ComputeAdmissionCheck
-	metrics         *computeMetrics
-	routes          []*ComputeRoute
-	handler         http.Handler
+	// the admission checks a network alone answers: all but those of a request's address
+	networkChecks []ComputeAdmissionCheck
+	metrics       *computeMetrics
+	routes        []*ComputeRoute
+	handler       http.Handler
 	// the provider adapters this deployment enables, and their gating (provider_registry.go)
 	providers     *ComputeProviderRegistry
 	chutesBalance *ComputeProviderBalanceJob
@@ -204,6 +215,8 @@ type ComputeEngine struct {
 	// the evidence tunnel (tunnel.go) and the collateral cache (collateral.go)
 	tunnel     *computeTunnel
 	collateral *computeCollateralCache
+	// whether a network's credit can be spent, for the programs that sell it (sales_answer.go)
+	sales *computeSalesAnswering
 
 	// requests in flight, hijacked tunnels and streams among them
 	inFlightCount *sidecar.MonitorValue[int]
@@ -239,10 +252,15 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 		approvalGate = computeApprovalGate
 	}
 	admissionChecks := []ComputeAdmissionCheck{}
+	networkChecks := []ComputeAdmissionCheck{}
 	for _, registered := range computeAdmissionChecks {
 		admissionChecks = append(admissionChecks, registered.check)
+		if !registered.address {
+			networkChecks = append(networkChecks, registered.check)
+		}
 	}
 	admissionChecks = append(admissionChecks, deps.testAdmissionChecks...)
+	networkChecks = append(networkChecks, deps.testAdmissionChecks...)
 	handlers := registeredComputeRouteHandlers()
 	if deps.testHandlers != nil {
 		handlers = deps.testHandlers
@@ -262,10 +280,17 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 		serviceLog:      serviceLog,
 		approvalGate:    approvalGate,
 		admissionChecks: admissionChecks,
+		networkChecks:   networkChecks,
 		metrics:         newComputeMetrics(host.Metrics),
 		routes:          computeRoutes(handlers),
 		inFlightCount:   sidecar.NewMonitorValue(0),
 		draining:        make(chan struct{}),
+	}
+	if deps.EnclaveInstallation != nil {
+		completed := *deps
+		completed.EnclaveInstallation = self.completedEnclaveInstallation(deps.EnclaveInstallation)
+		deps = &completed
+		self.deps = deps
 	}
 	providers, err := newComputeEngineProviderRegistry(self)
 	if err != nil {
@@ -307,6 +332,9 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 	self.handler = mux
 	self.startChutesBalance()
 	self.startEnclaveLoops()
+	if !deps.testNoSales {
+		self.startSales()
+	}
 	return self, nil
 }
 
@@ -612,22 +640,27 @@ func (self *ComputeEngine) takesEnclaveCall(route *ComputeRoute, caller *Compute
 
 // Step 3: §19.11's compute gate. false once it has answered the refusal.
 func (self *ComputeEngine) checkGate(request *ComputeRequest) bool {
-	gates := self.host.GatesOrClosed()
-	gate := gates.Service(sidecar.ServiceGateCompute)
-	open := gate.Enabled()
-	if request.Caller != nil {
-		open = gate.Admits(request.Caller.Principal.NetworkId)
-	}
-	if open && request.route.Write() {
-		open = gate.Writes()
-	}
-	if open {
+	if self.gateOpen(request.route, request.Caller) {
 		return true
 	}
+	gates := self.host.GatesOrClosed()
 	self.metrics.gateClosed.Add(1, request.route.Name)
 	// a closed gate is asked again at the interval the host rereads it (§19.11)
 	request.Refuse(&ComputeRefusal{Code: ComputeRefusalUnavailable, RetryAfter: gates.RetryAfter()})
 	return false
+}
+
+// Whether §19.11's compute gate lets caller, nil for a route that takes none, through to route now.
+func (self *ComputeEngine) gateOpen(route *ComputeRoute, caller *ComputeCaller) bool {
+	gate := self.host.GatesOrClosed().Service(sidecar.ServiceGateCompute)
+	open := gate.Enabled()
+	if caller != nil {
+		open = gate.Admits(caller.Principal.NetworkId)
+	}
+	if open && route.Write() {
+		open = gate.Writes()
+	}
+	return open
 }
 
 // Notes a fault the design says alarms.
@@ -783,6 +816,9 @@ func (self *ComputeRequest) Refuse(refusal *ComputeRefusal) {
 		self.engine.alarm("refusal_code", "route %s refused with a code the table does not have", self.route.Name)
 		refusal = &ComputeRefusal{Code: ComputeRefusalUnavailable}
 		status = http.StatusServiceUnavailable
+	}
+	if refusal.Code == ComputeRefusalDeviceLimit && refusal.Devices != nil && refusal.Devices.Upgrade {
+		status = http.StatusPaymentRequired
 	}
 	if status == http.StatusServiceUnavailable && refusal.RetryAfter <= 0 && refusal.Code == ComputeRefusalUnavailable {
 		// a store or state that did not answer is asked again soon

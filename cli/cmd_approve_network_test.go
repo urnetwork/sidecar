@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"encoding/json"
@@ -98,14 +98,14 @@ func TestApproveActsOnTheNetworkNamed(t *testing.T) {
 	}
 	var refusal *sidecar.DaemonNetworkError
 	for _, networkId := range []sidecar.Id{firstId, secondId} {
-		if _, err := network.pendingApprovals(networkId.String()); !errors.Is(err, sidecar.ErrSidecarActNoAuthority) {
+		if _, err := network.pendingApprovals(t.Context(), networkId.String()); !errors.Is(err, sidecar.ErrSidecarActNoAuthority) {
 			t.Errorf("a hosted network's approvals: %v", err)
 		}
 	}
-	if _, err := network.pendingApprovals(""); !errors.As(err, &refusal) || refusal.Reason != "ambiguous" {
+	if _, err := network.pendingApprovals(t.Context(), ""); !errors.As(err, &refusal) || refusal.Reason != "ambiguous" {
 		t.Errorf("the approvals of no network among several: %v", err)
 	}
-	if _, err := network.pendingApprovals(sidecar.NewId().String()); !errors.As(err, &refusal) || refusal.Reason != "unknown" {
+	if _, err := network.pendingApprovals(t.Context(), sidecar.NewId().String()); !errors.As(err, &refusal) || refusal.Reason != "unknown" {
 		t.Errorf("the approvals of a network the daemon does not host: %v", err)
 	}
 }

@@ -21,6 +21,8 @@ const (
 	EnclaveStopRun     EnclaveStopCause = "run"
 	EnclaveStopBalance EnclaveStopCause = "balance"
 	EnclaveStopLoss    EnclaveStopCause = "loss"
+	// The operator's hold, which only the broker says and no record entry holds.
+	EnclaveStopHold EnclaveStopCause = "hold"
 )
 
 // A stop requested by a run stays attributable to that run even when
@@ -76,16 +78,19 @@ type EnclaveKeeperCard struct {
 	Waits           []*HarnessWaitRecord
 	MakeBeforeBreak bool
 	replacement     EnclaveProfileReplacement
-	view            *protocol.EnclaveView
+	// When the broker's view entered its state, 0 where it doesn't say.
+	stateMs int64
+	view    *protocol.EnclaveView
 }
 
 // A pass uses the verified store's authority and settings. A failed read
 // defers every effect. Each callback must compare its target at commitment.
 // StartNext takes the normal provisioning path and admits a new incarnation.
 type EnclaveKeeper struct {
-	Store      *EnclaveSettingsStore
-	Clock      Clock
-	Observe    func(context.Context, EnclaveLifecycleTarget) (*EnclaveKeeperObservation, error)
+	Store   *EnclaveSettingsStore
+	Clock   Clock
+	Observe func(context.Context, EnclaveLifecycleTarget) (*EnclaveKeeperObservation, error)
+	// Revokes an incarnation whose machine is gone, lost or stopped (EnclaveKeeperCard.RevokeLost).
 	RevokeLost func(context.Context, EnclaveLifecycleTarget) error
 	// Only the installed provisioning host supplies the sponsor's recorder.
 	recordLoss func(context.Context, EnclaveLifecycleTarget, EnclaveStopRecord) error
@@ -117,6 +122,9 @@ func enclaveKeeperTarget(file *EnclaveSettingsFile, settings *EnclaveSettings) (
 
 // Reads the current card. A stale provider view is not a loss, and a
 // provider leaving the catalog alone never changes a running incarnation.
+// The device that admitted an incarnation may stop before it saves that the
+// room runs. A person can still stop and remove that room, which costs money
+// all the same, and nothing starts it again by itself.
 func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeeperCard, error) {
 	if self == nil || self.Store == nil || self.Clock == nil || self.Observe == nil {
 		return nil, ErrEnclaveSettingsUnavailable
@@ -134,7 +142,7 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 		return nil, err
 	}
 	file := read.File
-	target, bootstrap, err := enclaveKeeperTarget(file, settings)
+	target, bootstrap, err := enclaveAdmittedTarget(file, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -152,10 +160,11 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 		view.Role != bootstrap.Role || view.Provider != file.Provider || !bytes.Equal(view.BootstrapSha256, hash[:]) {
 		return nil, ErrEnclaveSettingsConflict
 	}
-	card := &EnclaveKeeperCard{Target: target, Stop: facts.Stop, CatalogOut: facts.CatalogOut, Expires: facts.Expires, view: view}
+	card := &EnclaveKeeperCard{Target: target, Stop: facts.Stop, CatalogOut: facts.CatalogOut, Expires: facts.Expires, stateMs: view.StateMs, view: view}
 	indexer := view.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
 	authority := place.authority.ApprovalCapable(place.sidecarId) && (!indexer || facts.Administrator)
-	canStart := authority && file.Keeper != nil && *file.Keeper == place.sidecarId
+	finished := current.Step == EnclaveStepRunning
+	canStart := authority && finished && file.Keeper != nil && *file.Keeper == place.sidecarId
 	placed := view.Shape == file.Shape && view.Label == file.Label &&
 		((file.Provider == EnclaveProviderCathedral && file.Label == "" && facts.PinnedHost && bootstrap.GetCloud() == "") ||
 			(EnclaveCloudKnown(file.Provider) && file.Label != "" && bootstrap.GetCloud() == file.Provider && facts.OwnAccount))
@@ -167,7 +176,8 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 		card.CanRemove = authority
 	}
 	card.Indexer = indexer
-	card.CanStart = authority && placed && !facts.CatalogOut && facts.Revoked &&
+	// while the network's compute is paused the broker refuses every start, a person's too
+	card.CanStart = authority && finished && placed && !facts.CatalogOut && facts.Revoked && facts.Stop.Cause != EnclaveStopHold &&
 		(view.State == protocol.EnclaveState_ENCLAVE_STATE_STOPPED ||
 			(view.State == protocol.EnclaveState_ENCLAVE_STATE_FAILED && facts.ProviderLost))
 	now := self.Clock.Now()
@@ -201,14 +211,18 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 		card.RevokeLost = authority && !facts.Revoked
 		card.ReleaseMonth = !indexer && file.Keeper == nil && !EnclaveCloudKnown(file.Provider)
 	case protocol.EnclaveState_ENCLAVE_STATE_STOPPED:
+		// the machine is gone, whoever stopped it, and seldom signed its own revocation first
+		card.RevokeLost = authority && !facts.Revoked
 		if facts.Stop.Cause != EnclaveStopBalance || !facts.BalanceReady {
 			return card, nil
 		}
 	default:
 		return card, nil
 	}
-	card.Restart = canStart && placed && !facts.CatalogOut && facts.Revoked
-	card.AskPerson = (!canStart || !placed || facts.CatalogOut) && !card.RevokeLost
+	// the server counts them too, and has the last word
+	spent := indexer && settings.KeeperNewMachineMaxPerWeek <= enclaveKeeperStarts(file, now.Add(-7*24*time.Hour))
+	card.Restart = canStart && placed && !spent && !facts.CatalogOut && facts.Revoked
+	card.AskPerson = (!canStart || !placed || spent || facts.CatalogOut) && !card.RevokeLost
 	return card, card.holdLost(facts)
 }
 
@@ -234,9 +248,67 @@ func (self *EnclaveKeeperCard) holdLost(facts *EnclaveKeeperObservation) error {
 	return nil
 }
 
+// How many of the enclave's incarnations a keeper started by itself since then, by the key each start ran under.
+func enclaveKeeperStarts(file *EnclaveSettingsFile, since time.Time) int {
+	count := 0
+	for _, state := range file.Incarnations {
+		key, err := EnclaveStartEffectKey(EnclaveStartKeeper, state.Bootstrap)
+		if err == nil && state.EffectKey == enclaveWireKey(key[:]) && since.UnixMilli() < state.StepMs {
+			count += 1
+		}
+	}
+	return count
+}
+
+// Saves that an admitted incarnation runs, where the device that started it stopped after the broker's word and before
+// its own: until then no list, session or keeper takes the room, though it runs and is charged. It starts nothing and
+// writes no running entry in the record, since this device didn't see the room's answer itself: who opens a session
+// there still checks the room's keys and its admission. The broker's view must be of this same incarnation and bootstrap
+// (Card), and the starting device has had its time to save it. False where nothing was to do.
+func (self *EnclaveKeeper) finishStart(ctx context.Context, enclaveId Id) (bool, error) {
+	if self == nil || self.Store == nil || self.Clock == nil {
+		return false, ErrEnclaveSettingsUnavailable
+	}
+	read, err := self.Store.Read(ctx, enclaveId)
+	if err != nil {
+		return false, err
+	}
+	target, _, err := enclaveAdmittedTarget(read.File, self.Store.settings)
+	if err != nil {
+		return false, err
+	}
+	current := read.File.Incarnation(target.Incarnation)
+	// as with the other unattended acts, a newer version that doesn't count is left for the person to look at
+	if current.Step == EnclaveStepRunning || len(read.PassedOver) != 0 {
+		return false, nil
+	}
+	card, err := self.Card(ctx, enclaveId)
+	if err != nil || !card.Running || !card.CanStop {
+		return false, err
+	}
+	if target != card.Target {
+		return false, ErrEnclaveSettingsConflict
+	}
+	now := self.Clock.Now()
+	if now.Before(time.UnixMilli(max(current.StepMs, card.stateMs)).Add(self.Store.settings.UnreachableAfter)) {
+		return false, nil
+	}
+	if !enclaveHousekeepCurrent(ctx) {
+		return false, ErrSidecarGateDenied
+	}
+	current.Step, current.StepMs = EnclaveStepRunning, now.UnixMilli()
+	if _, err := self.Store.Write(ctx, read, read.File); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // A sponsor's next device handles a confirmed loss even if another device
 // keeps the enclave. A later pass may take over once revocation is visible.
 func (self *EnclaveKeeper) Housekeep(ctx context.Context, enclaveId Id) (*EnclaveKeeperCard, error) {
+	if _, err := self.finishStart(ctx, enclaveId); err != nil {
+		return nil, err
+	}
 	card, err := self.Card(ctx, enclaveId)
 	if err != nil {
 		return nil, err

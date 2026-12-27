@@ -79,7 +79,6 @@ func (self *testRgSparseHost) fetch(ctx context.Context, worktree *rgSparseWorkt
 		if _, err := worktree.repository.objects.WriteGitObject(evsGitBlobKind, self.blobs[oids[name]]); err != nil {
 			return err
 		}
-		worktree.repository.promisorTable().remove(oids[name])
 	}
 	return nil
 }
@@ -109,7 +108,7 @@ func newTestRgSparseWorktree(t *testing.T, dir string, files map[string]string) 
 		entry := &GitIndexEntry{Path: name, Mode: EvsGitModeFile, Oid: oid, Unwritten: !strings.HasPrefix(name, "docs/")}
 		if entry.Unwritten {
 			host.blobs[oid] = content
-			err = repository.promisorTable().record(&EvsGitBlobLocator{Oid: oid, Size: uint64(len(content)), RefId: NewId(), Version: 1})
+			err = repository.promises.record(&EvsGitBlobLocator{Oid: oid, Size: uint64(len(content)), RefId: NewId(), Version: 1})
 		} else {
 			_, err = repository.objects.WriteGitObject(evsGitBlobKind, content)
 			writeTestRgSparseFile(t, dir, name, files[name])

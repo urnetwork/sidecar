@@ -6,7 +6,7 @@
 // nothing; and the OS's interface addresses read as the component takes them. cmd_fetch_egress_hooks_test.go opens one
 // to its exit.
 
-package main
+package cli
 
 import (
 	"bytes"

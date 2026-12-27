@@ -23,6 +23,38 @@ type harnessTestApprovals struct {
 	idStatuses map[Id]*ApprovalStatus
 	callbacks  map[int]ApprovalUpdateFunction
 	nextId     int
+	// what was taken back, in order
+	withdrawn []harnessTestWithdrawal
+}
+
+// One withdrawal: a request's, or a run's agent's.
+type harnessTestWithdrawal struct {
+	approvalId, runId, agentId Id
+	person                     bool
+}
+
+func (self *harnessTestApprovals) WithdrawRun(runId Id, agentId Id, person bool) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.withdrawn = append(self.withdrawn, harnessTestWithdrawal{runId: runId, agentId: agentId, person: person})
+	return nil
+}
+
+func (self *harnessTestApprovals) Withdraw(runId Id, agentId Id, approvalId Id, person bool) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.withdrawn = append(self.withdrawn, harnessTestWithdrawal{approvalId: approvalId, runId: runId, agentId: agentId, person: person})
+	return nil
+}
+
+func (self *harnessTestApprovals) CancelAsked(ctx context.Context, asked *ApprovalAsked, origin SidecarActOrigin) (func(ctx context.Context) error, error) {
+	return nil, ErrSidecarApprovalNotEligible
+}
+
+func (self *harnessTestApprovals) withdrawals() []harnessTestWithdrawal {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.withdrawn)
 }
 
 func newHarnessTestApprovals() *harnessTestApprovals {
@@ -56,7 +88,9 @@ func (self *harnessTestApprovals) Status(approvalId Id) (*ApprovalStatus, error)
 
 func (self *harnessTestApprovals) Render(approvalId Id) (*ApprovalRender, error) {
 	return &ApprovalRender{ApprovalId: approvalId, Kind: SidecarActionAliasCreate, KindName: "alias_create",
-		Fields: []*ApprovalRenderField{{Name: "alias", Value: "ada"}}}, nil
+		Fields: []*ApprovalRenderField{{Name: "alias", Value: "ada"}},
+		Lines: []*ApprovalLine{{Id: ApprovalFieldAddress, Name: "alias", Values: []*ApprovalNoteValue{
+			{Id: ApprovalFieldAddress, Kind: ApprovalValueContent, Text: "ada"}}}}}, nil
 }
 
 // Files the request a gate waits on.
@@ -100,6 +134,8 @@ type harnessTestGate struct {
 	approvalId    Id
 	presentations int
 	reserves      int
+	// what the use's record answers in place of running its effect; nil runs it
+	recorded *SidecarOutcome
 	// signaled after each presentation, as the gate answers: the Harness has not acted on the answer yet, so a test
 	// that needs the Harness's wait recorded waits for that (testStatusSlowHook) rather than for this
 	presented chan struct{}
@@ -132,8 +168,16 @@ func (self *harnessTestGate) Authorize(ctx context.Context, action *SidecarActio
 	}
 	// the use is reserved before the effect runs
 	self.stateLock.Lock()
-	self.reserves += 1
+	recorded := self.recorded
+	if recorded == nil {
+		self.reserves += 1
+	}
 	self.stateLock.Unlock()
+	if recorded != nil {
+		answer := *recorded
+		action.Outcome = &answer
+		return nil
+	}
 	effectRef, err := action.Effect.Run(ctx, []byte("effect-key"))
 	if err != nil {
 		return err
@@ -245,6 +289,10 @@ func TestHarnessAuthorizeWaitsForDecisionThenReserves(t *testing.T) {
 	if !strings.Contains(text, "alias_create") || !strings.Contains(text, "alias: ada") {
 		t.Fatalf("approval_pending's text: %q", text)
 	}
+	page := &ApprovalPage{}
+	if !pending.Decode("page", page) || !page.Worded(nil) || page.Subject != "ada" || len(page.Lines) == 0 {
+		t.Fatalf("approval_pending's page: %+v", page)
+	}
 	evidence := []string{}
 	pending.Decode("evidence", &evidence)
 	if !slices.Equal(evidence, []string{"device", "presence", "harness"}) {
@@ -285,6 +333,40 @@ func TestHarnessAuthorizeWaitsForDecisionThenReserves(t *testing.T) {
 	if err := <-deniedDone; !errors.Is(err, ErrHarnessApprovalRefused) || denied.effect.count() != 0 {
 		t.Fatalf("a denial: %v, %d effects", err, denied.effect.count())
 	}
+}
+
+// The gate refuses an approved action for a reason of its own: the approval was decided, so its card closes, once.
+func TestHarnessRefusalAfterADecisionClosesTheCard(t *testing.T) {
+	world := newHarnessApprovalWorld(t, nil)
+	request := world.request(t)
+	request.Effect = harnessTestRefusedEffect{}
+	done := make(chan error, 1)
+	go func() {
+		_, err := world.run.Authorize(t.Context(), request)
+		done <- err
+	}()
+	if pending := world.emitter.next(t); pending.Type != HarnessEventApprovalPending {
+		t.Fatalf("the first event is %s", pending.Type)
+	}
+	world.approvals.decide(world.gate.approvalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	if err := <-done; !errors.Is(err, ErrApprovalRefused) {
+		t.Fatalf("the refused action answered %v", err)
+	}
+	resolved, state := world.emitter.next(t), ""
+	if resolved.Decode("state", &state); resolved.Type != HarnessEventApprovalResolved || state != string(ApprovalStatusApproved) {
+		t.Fatalf("the last event is %s, %q", resolved.Type, state)
+	}
+	world.run.emitLeft([]Id{world.gate.approvalId})
+	if len(world.emitter.emitted) != 0 {
+		t.Fatal("a closed card was closed again")
+	}
+}
+
+// An action that the gate refuses once its approval was decided.
+type harnessTestRefusedEffect struct{}
+
+func (self harnessTestRefusedEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
+	return nil, ErrApprovalRefused
 }
 
 // The safety classifier's automatic decision, channel auto, shows as the note with its verdict, never as the person's

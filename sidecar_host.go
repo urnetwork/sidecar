@@ -58,6 +58,9 @@ const (
 	// The store cannot answer until it unlocks, after which the host calls Unlock(nil). Nothing is
 	// created, overwritten or deleted on this answer.
 	SidecarKeyStoreLocked SidecarKeyStoreStatus = 4
+	// A read found no such item in a store that can't say whether it ever held one: this key may be in another
+	// (owner decision 1133). A first run creates on it, as on Absent; with anything recorded it is Locked, never a loss.
+	SidecarKeyStoreUnsure SidecarKeyStoreStatus = 5
 )
 
 // A SidecarHost that reports its own machine's credential stores for D-TRUST-3's check (plan-CORE-host-store-refusal),

@@ -445,7 +445,7 @@ func TestAnImportOpenedWithTheDevicesKeysIsHeldToTheWords(t *testing.T) {
 	handle := phone.sidecar.StoreHandle(*source)
 	awaitPin := func(ctx context.Context, n uint64) error { return nil }
 	gkm, err := phone.sidecar.storageMigrationGroupClient(
-		handle.Gkm(), clients.driver, [32]byte(source.GenesisSha256), configRepoId, storageMigrationScopeDigest(*source), awaitPin, recovery,
+		handle.Gkm(), clients.driver, [32]byte(source.GenesisSha256), configRepoId, storageMigrationScopeDigest(*source), nil, awaitPin, recovery,
 	)
 	if err != nil {
 		t.Fatal(err)

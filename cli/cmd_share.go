@@ -24,17 +24,15 @@
 // refusal repeats it (I-13). The line read is zeroed once it parses and the secret once the get ends; the parse's
 // copy of the text is a string, which nothing can zero.
 
-package main
+package cli
 
 import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -139,34 +137,6 @@ func parseUrShareExpires(text string) (time.Duration, error) {
 	return expires, nil
 }
 
-// The file's size, modification time and SHA-256, refused when it changed while it was read.
-func hashUrShareFile(path string, chunkByteCount int) (int64, int64, []byte, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return 0, 0, nil, err
-	}
-	defer file.Close()
-	before, err := file.Stat()
-	if err != nil {
-		return 0, 0, nil, err
-	}
-	if !before.Mode().IsRegular() {
-		return 0, 0, nil, errors.New("ur share shares a regular file")
-	}
-	hash := sha256.New()
-	if _, err := io.CopyBuffer(hash, file, make([]byte, chunkByteCount)); err != nil {
-		return 0, 0, nil, err
-	}
-	after, err := os.Stat(path)
-	if err != nil {
-		return 0, 0, nil, err
-	}
-	if after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
-		return 0, 0, nil, errors.New("the file changed while it was hashed: run ur share add again")
-	}
-	return before.Size(), before.ModTime().UnixNano(), hash.Sum(nil), nil
-}
-
 func runUrShareAdd(ctx context.Context, cli *urCli, path string, countText string, expiresText string, network string) error {
 	uses, err := parseUrShareCount(countText)
 	if err != nil {
@@ -181,8 +151,10 @@ func runUrShareAdd(ctx context.Context, cli *urCli, path string, countText strin
 		return err
 	}
 	settings := sidecar.DefaultSidecarSettings().Sockets.Share
-	size, mtimeNanos, sum, err := hashUrShareFile(absolute, settings.ChunkByteCount)
-	if err != nil {
+	size, mtimeNanos, sum, err := sidecar.HashShareFile(ctx, absolute, settings.ChunkByteCount)
+	if errors.Is(err, sidecar.ErrShareFileChanged) {
+		return errors.New("the file changed while it was hashed: run ur share add again")
+	} else if err != nil {
 		return err
 	}
 	token, secret := sidecar.NewShareCredentials()
@@ -199,7 +171,7 @@ func runUrShareAdd(ctx context.Context, cli *urCli, path string, countText strin
 		Secret:        secret,
 	}
 	reply := &sidecar.DaemonShareAddReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodShareAdd, params, false, reply); err != nil {
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodShareAdd, params, true, reply); err != nil {
 		// its link is not printed, so a share that stands all the same is one nobody can get
 		return cli.unansweredError(ctx, err, fmt.Sprintf("ur share ls shows whether it is served, and ur share rm %s takes it away, since its link was not printed", token))
 	}

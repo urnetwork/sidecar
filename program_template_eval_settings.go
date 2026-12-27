@@ -27,6 +27,8 @@ type ProgramTemplateEvalSettings struct {
 	// The longest one agent works, and its turns.
 	RunTimeout      time.Duration
 	RunTurnMaxCount int
+	// The longest one command of a draft works, which is run once before the draft is measured.
+	DraftCommandTimeout time.Duration
 	// How often one agent is started where the store that keeps its run is behind, or where the batch's other agents wrote
 	// over what its start was reading. Each start waits as long as a claim on the run may take, and nothing of a model or a
 	// room is used before it.
@@ -65,6 +67,7 @@ func DefaultProgramTemplateEvalSettings() *ProgramTemplateEvalSettings {
 		ProofMaxAge:                10 * time.Second,
 		RunTimeout:                 20 * time.Minute,
 		RunTurnMaxCount:            60,
+		DraftCommandTimeout:        5 * time.Minute,
 		RunStartMaxCount:           6,
 		RunInputTokenCount:         300_000,
 		RunOutputTokenCount:        10_000,

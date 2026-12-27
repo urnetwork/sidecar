@@ -6,7 +6,7 @@
 // set. A caller the daemon cannot name is refused too, the closed reading. ur native-host relays none of these
 // (QD-1253): its allow-list holds no compute method.
 
-package main
+package cli
 
 import (
 	"context"
@@ -16,7 +16,7 @@ import (
 )
 
 // What compute.redeem answers a caller under a harness.
-var errUrComputeRedeemUnderHarness = errors.New("a promotion code is redeemed by a person, never under a harness process (§9.11)")
+var errUrComputeRedeemUnderHarness = errors.New("only a person redeems a promotion code, not a program that an agent started")
 
 // What compute.refund answers a caller under a harness.
 var errUrComputeRefundUnderHarness = errors.New("a purchase is refunded by a person, never under a harness process (§9.12)")

@@ -2,7 +2,7 @@
 // onto the agents' container's port asks the network's approvers however the call says it was confirmed, and nothing
 // else is taken; and ur in the enclave's image dials that route only where its socket stands.
 
-package main
+package cli
 
 import (
 	"context"

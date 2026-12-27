@@ -74,8 +74,8 @@ func testRecordWalkRead(t *testing.T, world *evsTestWorld, streams *RecordEvsStr
 }
 
 // A device that follows a stream reads each push's statement and none before it, however long the stream has grown: a look
-// at an unchanged stream reads no log, and a push costs the look and the read one page each. The world serves 16
-// statements a page, so a walk of this stream from its start takes six.
+// at an unchanged stream reads no log, a push costs the look one page and the read after it none, and a read with no look
+// before it one. The world serves 16 statements a page, so a walk of this stream from its start takes six.
 func TestRecordStreamReadsOnFromTheVersionHeld(t *testing.T) {
 	world, _, streams := testRecordWalkStream(t, 90)
 	world.logPageCount = 0
@@ -89,12 +89,17 @@ func TestRecordStreamReadsOnFromTheVersionHeld(t *testing.T) {
 			t.Fatalf("a look after push %d answers %d after %d pages", n, version, world.logPageCount)
 		}
 		read := testRecordWalkRead(t, world, streams, uint64(n-1))
-		if want := []string{fmt.Sprintf("%d:entry %d", n, n)}; !slices.Equal(read, want) || world.logPageCount != 2 {
+		if want := []string{fmt.Sprintf("%d:entry %d", n, n)}; !slices.Equal(read, want) || world.logPageCount != 1 {
 			t.Fatalf("push %d reads %v after %d pages", n, read, world.logPageCount)
 		}
 	}
+	testRecordWalkPush(world, 95)
+	world.logPageCount = 0
+	if read := testRecordWalkRead(t, world, streams, 94); !slices.Equal(read, []string{"95:entry 95"}) || world.logPageCount != 1 {
+		t.Fatalf("a read with no look before it gives %v after %d pages", read, world.logPageCount)
+	}
 	// a read from before the version held still answers the whole stream
-	if read := testRecordWalkRead(t, world, streams, 0); len(read) != 94 || read[0] != "1:entry 1" || read[93] != "94:entry 94" {
+	if read := testRecordWalkRead(t, world, streams, 0); len(read) != 95 || read[0] != "1:entry 1" || read[94] != "95:entry 95" {
 		t.Fatalf("the whole stream reads %d entries", len(read))
 	}
 }
@@ -244,20 +249,35 @@ func TestRecordStreamWalkLeadsOnlyWhereItWasHeld(t *testing.T) {
 	}
 }
 
-// The files a BASE removed stay gone for a read that goes on past it, which reads the BASE's payload no more.
+// The files a BASE removed stay gone for a read that goes on past it, which reads the BASE's payload no more; those of one
+// that no longer counts, its signer's standing gone since, are read again.
 func TestRecordStreamReplayKeepsWhatABaseRemoved(t *testing.T) {
 	path := func(name string) EvsTokenPath {
 		return EvsTokenPath{EvsToken([]byte(strings.Repeat(name, EvsTokenByteCount)))}
 	}
+	statement := func(version uint64) *EvsVerifiedStatement { return &EvsVerifiedStatement{Version: version} }
+	removed := func(replay *recordStreamReplay, counts ...uint64) map[string]bool {
+		t.Helper()
+		paths, err := replay.removed(func(statement *EvsVerifiedStatement) (bool, error) {
+			return slices.Contains(counts, statement.Version), nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return paths
+	}
 	replay := newRecordStreamReplay(NewId(), NewId())
-	replay.removePaths([]*EvsCheckedChange{{TokenPath: path("a"), Change: &protocol.EvsChange{}}, {TokenPath: path("b"), Change: &protocol.EvsChange{EntrySha256: []byte("written")}}})
-	if !replay.removed[string(path("a").Bytes())] || replay.removed[string(path("b").Bytes())] {
-		t.Fatalf("the replay notes %v", replay.removed)
+	replay.removePaths(statement(3), []*EvsCheckedChange{{TokenPath: path("a"), Change: &protocol.EvsChange{}}, {TokenPath: path("b"), Change: &protocol.EvsChange{EntrySha256: []byte("written")}}})
+	if paths := removed(replay, 3); !paths[string(path("a").Bytes())] || paths[string(path("b").Bytes())] {
+		t.Fatalf("the replay notes %v", paths)
 	}
 	next := replay.clone()
-	next.removePaths([]*EvsCheckedChange{{TokenPath: path("c"), Change: &protocol.EvsChange{}}})
-	if len(next.removed) != 2 || len(replay.removed) != 1 {
-		t.Fatalf("a clone holds %d and its source %d", len(next.removed), len(replay.removed))
+	next.removePaths(statement(5), []*EvsCheckedChange{{TokenPath: path("c"), Change: &protocol.EvsChange{}}})
+	if len(removed(next, 3, 5)) != 2 || len(removed(replay, 3, 5)) != 1 {
+		t.Fatalf("a clone holds %d and its source %d", len(removed(next, 3, 5)), len(removed(replay, 3, 5)))
+	}
+	if paths := removed(next, 5); len(paths) != 1 || !paths[string(path("c").Bytes())] {
+		t.Fatalf("with a BASE that counts no more the replay notes %v", paths)
 	}
 }
 

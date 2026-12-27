@@ -15,6 +15,8 @@
 //	writes          evs_write and evs_delete on repos of kind config, mailcfg, secret and directory
 //	harness config  evs_write and evs_delete on a vault's harness/ path (QD-104)
 //	session leases  vault claims, including the attached session directory, are private to the daemon (QD-2094, QD-2166)
+//	go apps         every evs tool, search tool and ur://evs resource on what the person allowed their Go apps and how
+//	                those run, in their vault (DESIGN-COMPUTE §58.6): an agent that wrote there would allow its own
 //	mailbox vault   every evs tool, search tool and ur://evs resource on a mailbox's vault/ family, its directory and
 //	                shards as well as its entries, on any ref, so a listing names none of it and an agent holding an
 //	                EvsShare of the mailbox, whose keys open the entries, reaches them by no path (QD-673; §15.7,
@@ -40,6 +42,7 @@
 //	                private, changing the claims setting, a worker's announcement or ServiceSettings.directory, and
 //	                erasing directory items (16.11)
 //	drop            DROP pushes and their cancels (§11.7; D-MCP-32)
+//	outside         every repo but an ordinary one, for an assistant outside URnetwork (§51.9)
 //
 // Each refusal is an McpError of McpCodeRefused whose text names the row, never the target. Package-level functions
 // are safe for concurrent use: the table never changes.
@@ -134,6 +137,8 @@ type McpTarget struct {
 	// This general repo is the network's Team inbox, or the network could not say it is not (mcpTeamInbox): its
 	// inbox/ takes messages only (DESIGN-COMPUTE §20.4).
 	TeamInbox bool
+	// The call is an outside assistant's, which reaches ordinary repos only (outside_session.go).
+	Outside bool
 
 	// McpTargetStatement's: its type, and for an acl or bridge statement, whether the tool checked it is one of this
 	// sidecar's own-resource filings, or for an ApprovalDecision, whether it is the daemon's own harness decision.
@@ -240,6 +245,7 @@ func (self *McpCall) bindRecipientGuard(ctx context.Context) {
 
 // §16.6's table, in its order.
 var mcpGuardRows = []mcpGuardRow{
+	{refusal: errMcpOutsideRepo, refuses: (*McpTarget).outsideRepo},
 	{
 		refusal: NewMcpError(McpCodeRefused, "MCP never reaches a secret repo", false),
 		refuses: func(target *McpTarget) bool {
@@ -316,6 +322,12 @@ var mcpGuardRows = []mcpGuardRow{
 			clean := path.Clean("/" + target.Path)
 			return target.Path == "session-claims" || strings.HasPrefix(target.Path, "session-claims/") ||
 				clean == "/session-claims" || strings.HasPrefix(clean, "/session-claims/")
+		},
+	},
+	{
+		refusal: NewMcpError(McpCodeRefused, "what a Go app may do is the person's alone: they say so in the app", false),
+		refuses: func(target *McpTarget) bool {
+			return target.Kind == McpTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT && sidecar.GoAppProtectedPath(target.Path)
 		},
 	},
 	{

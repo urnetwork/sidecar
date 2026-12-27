@@ -323,7 +323,7 @@ func TestSearchSignerMigrationsAreMgS1(t *testing.T) {
 			tables = append(tables, match[1])
 		}
 	}
-	want := []string{"search_signer_nonce", "search_signer_day", "search_signer_cursor", "search_signer_facilitator", "search_signer_screen", "search_signer_operator_stop"}
+	want := []string{"search_signer_nonce", "search_signer_day", "search_signer_engine_day", "search_signer_cursor", "search_signer_facilitator", "search_signer_screen", "search_signer_operator_stop", "search_signer_float"}
 	if strings.Join(tables, ",") != strings.Join(want, ",") {
 		t.Fatalf("MG-S1 creates %v, want %v", tables, want)
 	}

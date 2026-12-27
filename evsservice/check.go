@@ -4,7 +4,8 @@
 // writes anything; each answer is nil to pass or an *EvsCheckRefusal whose code and fate come from refusal_codes.go.
 //
 //	b  here: the statement's repo, its signature by the token's sidecar and client under the identity
-//	   key the newest state admits, time_ms within 10 min (parts and seals 30), further ahead 429 TIME_AHEAD
+//	   key the newest state admits, time_ms within 10 min (parts and seals 30), further ahead 429 TIME_AHEAD; the
+//	   network's first config head at any time once the log names it (check_first_head.go)
 //	c  check_refs.go: repo/ active, the refs table (scope, ref kind, mode, owner, IMMUTABLE, creates-only refs, the
 //	   flags each ref kind takes), and the storage limit through QuotaGate, a downgrade's grace with it (a push to a
 //	   DEPOSIT ref in a repo the newest state projects as a mail repo is a mail deposit, D-MAIL-21)
@@ -162,7 +163,8 @@ type PushView struct {
 	// EVS2-M10-05's format (§11.6's format row): the storage format the instance runs as, 1 or 2
 	// (EvsSettings.InstanceFormat); 0, a view built without one, refuses 503. Whether the push carries a format-2
 	// value (sidecar.EvsPushNeedsFormat2), and whether §19.11's format2 gate admits the repo's network, which 5c
-	// answers 409 VERSIONING, recorded, when it does not.
+	// answers 409 VERSIONING, recorded, when it does not. The gate is read for such a push and for a listeners repo's
+	// (check_listeners_repo.go), and is false in any other's view.
 	InstanceFormat  uint32
 	NeedsFormat2    bool
 	Format2Admitted bool
@@ -228,8 +230,8 @@ func CheckPush(view *PushView) *EvsCheckRefusal {
 
 // 5b: the statement names the route's repo; its signer and client are the token's; its signature verifies under the
 // identity key the newest state admits for that sidecar (§5's binding); and time_ms lies within its bound of evs's
-// clock, a later one getting 429 TIME_AHEAD with the wait until it would pass. The statement's size and the payload's
-// hashes were held when the view was built.
+// clock, a later one getting 429 TIME_AHEAD with the wait until it would pass, but for the head the network's log names
+// (firstHeadNamed). The statement's size and the payload's hashes were held when the view was built.
 func CheckSignature(view *PushView) *EvsCheckRefusal {
 	push := view.Statement.Push
 	if !bytes.Equal(push.GetRepoId(), view.RepoId.Bytes()) {
@@ -247,6 +249,9 @@ func CheckSignature(view *PushView) *EvsCheckRefusal {
 	}
 	if err := view.Statement.Verify(identityKey); err != nil {
 		return newEvsCheckRefusal(EvsCheckReasonSignature, "a signature that does not verify")
+	}
+	if firstHeadNamed(view) {
+		return nil
 	}
 	bound := view.TimeBound
 	if bound <= 0 {

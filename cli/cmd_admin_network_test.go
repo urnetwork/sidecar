@@ -1,13 +1,11 @@
-package main
+package cli
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -18,8 +16,6 @@ import (
 func TestAdminMemberMethodsActOnTheNetworkNamed(t *testing.T) {
 	memberId := sidecar.NewId()
 	members := &testUrAdminMembersTarget{plan: &sidecar.MemberRevokePlan{MemberId: memberId, Signatures: 1}}
-	proposal := &sidecar.MemberProposal{ProposalId: make([]byte, 32), Effect: "an effect", NotAfter: time.UnixMilli(1_900_000_000_000)}
-	roles := &testUrMemberRolesTarget{signatures: 1, proposals: []*sidecar.MemberProposal{proposal}}
 	delegations := &testUrAdminTarget{}
 	named := sidecar.NewId().String()
 	delegationId := strings.Repeat("0d", 32)
@@ -39,18 +35,7 @@ func TestAdminMemberMethodsActOnTheNetworkNamed(t *testing.T) {
 			params    map[string]any
 		}{
 			{urMethodAdminMemberPlan, false, map[string]any{"member_id": memberId}},
-			{urMethodAdminMemberAct, true, map[string]any{"member_id": memberId}},
-			{urMethodAdminMemberInviteLink, false, map[string]any{"invite_bearer": "synthetic-bearer", "role": "member", "expire_ms": 1_900_000_000_000}},
-		}},
-		{target: roles, networks: &roles.networks, calls: []struct {
-			method    string
-			confirmed bool
-			params    map[string]any
-		}{
-			{urMethodAdminMemberRolePlan, false, map[string]any{"member_id": memberId, "role": "admin"}},
-			{urMethodAdminMemberRole, true, map[string]any{"member_id": memberId, "role": "admin"}},
-			{urMethodAdminMemberProposals, false, map[string]any{}},
-			{urMethodAdminMemberCosign, true, map[string]any{"proposal_id": hex.EncodeToString(proposal.ProposalId), "effect": proposal.Effect}},
+			{urMethodAdminMemberAct, true, map[string]any{"member_id": memberId, "plan_id": members.planOf(memberId).PlanId()}},
 		}},
 		{target: delegations, networks: &delegations.networks, calls: []struct {
 			method    string

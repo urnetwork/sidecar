@@ -278,7 +278,7 @@ func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]b
 		}
 		fullArgs = append([]string{"-C", args.Dir}, args.Args...)
 	}
-	command := exec.CommandContext(runCtx, self.gitPath, fullArgs...)
+	command := CommandWithoutWindow(exec.CommandContext(runCtx, self.gitPath, fullArgs...))
 	command.Env = append(self.environment(), args.Env...)
 	command.Dir = self.home
 	command.Stdin = args.Input
@@ -308,6 +308,16 @@ func (self *EvsGitRunner) RunWith(ctx context.Context, args *EvsGitRunArgs) ([]b
 		}
 	}
 	return stdout.Bytes(), nil
+}
+
+// Packs the objects list names, each with a name that orders its deltas, as objects/pack/<prefix>-<hash>.pack and .idx
+// of the bare repository at directory, answering the hash (GitStorePacker).
+func (self *EvsGitRunner) packStore(ctx context.Context, directory string, prefix string, list io.Reader) (string, error) {
+	out, err := self.RunWith(ctx, &EvsGitRunArgs{Dir: directory, Input: list, Args: []string{"pack-objects", "-q", "objects/pack/" + prefix}})
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // A git command that failed: its subcommand and exit code, never git's own text, which may name paths.
@@ -402,7 +412,7 @@ func (self *EvsGitRunner) StartWith(ctx context.Context, dir string, env []strin
 		return nil, fmt.Errorf("%w: a git directory by a relative path", errInvalidSettings)
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	command := exec.CommandContext(runCtx, self.gitPath, append([]string{"-C", dir}, args...)...)
+	command := CommandWithoutWindow(exec.CommandContext(runCtx, self.gitPath, append([]string{"-C", dir}, args...)...))
 	command.Env = append(self.environment(), env...)
 	command.Dir = self.home
 	command.Stderr = io.Discard

@@ -6,13 +6,14 @@ import (
 	"testing"
 )
 
-// No new policy may be published until all readers can interpret its
-// signed cap. A synthetic upgraded reader exercises the new wire format.
+// The pipeline signs the cap and its priors, and refuses them while the
+// switch that keeps them from older releases is off.
 func TestInferCachePolicy(t *testing.T) {
 	builder, keys, _ := newTestAttestBuilder(t, false, testAttestNow)
 	changes := testAttestFirstChanges()
 	changes.Cache = &ComputePolicyCache{BurstSeconds: 1800, Priors: []ComputePolicyCachePrior{{TaskType: "chat", Observations: 5, LongUses: 8, WaitReturns: 4}}}
 	args := &ComputePolicyBuildArgs{Changes: changes}
+	builder.settings.CacheSignable = false
 	if _, err := builder.Build(args); err == nil {
 		t.Fatal("published before reader gate")
 	}
@@ -21,7 +22,7 @@ func TestInferCachePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature := testAttestSign(t, keys.policy, ComputePolicyNamespace, build.Document)
+	signature := testAttestSign(t, keys.release, ComputePolicyNamespace, build.Document)
 	policy, err := keys.verifier(false).Verify(build.Document, signature, testAttestNow)
 	if err != nil {
 		t.Fatal(err)

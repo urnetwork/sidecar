@@ -4,7 +4,7 @@
 // half their TTL left; a browse answer with its additionals left out asks for SRV, TXT and A in turn, at doubling
 // intervals; an address its host no longer names leaves at once; and the record bound holds, counting only what stands.
 
-package main
+package cli
 
 import (
 	"net/netip"

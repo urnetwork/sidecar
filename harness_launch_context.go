@@ -104,7 +104,7 @@ func (self *harnessAgent) startChildPrompt(ctx context.Context, spec *HarnessLau
 	for _, sibling := range siblings {
 		info.Siblings = append(info.Siblings, sibling.name)
 	}
-	origin := HarnessRunOrigin(self.run.Id(), self.id, tainted)
+	origin := HarnessRunOrigin(self.run.Id(), self.id, tainted).workOf(self)
 	if spec.Instructions != "" {
 		text := spec.Instructions
 		if info.Intent != nil || 0 < len(info.Paths) {

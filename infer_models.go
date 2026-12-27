@@ -15,6 +15,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -41,6 +42,8 @@ type InferModelsFilter struct {
 	Tee bool `json:"tee,omitempty"`
 	// One provider's models, and local ones; empty for every provider.
 	Provider string `json:"provider,omitempty"`
+	// With the person's own tuned settings beside the release's, which takes a read of their vault.
+	Tuned bool `json:"tuned,omitempty"`
 }
 
 // A local model's file on this device, for the list.
@@ -49,6 +52,8 @@ type InferModelsLocal struct {
 	File      string             `json:"file"`
 	ByteCount int64              `json:"byte_count"`
 	State     InferPullFileState `json:"state"`
+	// The volume lacks the room for what is left of the file, so a pull would stop before it began.
+	NoSpace bool `json:"no_space,omitempty"`
 	// The least memory it runs in, in bytes.
 	MinMemoryByteCount int64 `json:"min_memory_byte_count"`
 	// Decode rates measured on reference devices.
@@ -70,6 +75,8 @@ type InferModelsEntry struct {
 	HolderLine string `json:"holder_line,omitempty"`
 	// Offer the switch only for several sellers pinned to the same weights.
 	SellerEligible bool `json:"seller_eligible,omitempty"`
+	// The sellers a run could start at and what they ask, where there are at least two.
+	Sellers *InferModelsSellers `json:"sellers,omitempty"`
 	// The router's check that refused this model or task (§6.4). No member globs or host errors enter the listing.
 	RefusedBy ComputeModelRule `json:"refused_by,omitempty"`
 	// The projected price in nano-USD per solved task when a caller supplied totals.
@@ -77,6 +84,9 @@ type InferModelsEntry struct {
 	// A subscription has no price. The timestamp lets the picker show the age of a kept list.
 	PlanName   string `json:"plan_name,omitempty"`
 	ModelsAtMs int64  `json:"models_at_ms,omitempty"`
+	// What a person's own provider key adds (DESIGN-THIRD-PASS §56.5): whose it is, who reads, and its price, null for
+	// "price unknown".
+	Key *InferKeyModel `json:"key,omitempty"`
 	// The canonical name at the model's default effort, which a picker shows, and every canonical name it answers.
 	Name  string   `json:"name"`
 	Names []string `json:"names"`
@@ -85,7 +95,9 @@ type InferModelsEntry struct {
 	Provider string           `json:"provider"`
 	Kind     InferCatalogKind `json:"kind"`
 	Label    ComputeLabel     `json:"label"`
-	Efforts  []InferEffort    `json:"efforts"`
+	// Its pill: who can read what it is sent (§59.2).
+	Tier    ModelTier     `json:"tier"`
+	Efforts []InferEffort `json:"efforts"`
 	// The effort an alias runs at where the request names none.
 	DefaultEffort   InferEffort     `json:"default_effort"`
 	ContextWindow   int64           `json:"context_window"`
@@ -94,6 +106,8 @@ type InferModelsEntry struct {
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// The person's own settings over them (§55.6), and why they don't count where they don't. Only where the filter asks.
+	Tuned *HarnessTunedView `json:"tuned,omitempty"`
 	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
 	Measured   bool   `json:"measured"`
 	MeasuredOn string `json:"measured_on,omitempty"`
@@ -111,6 +125,8 @@ type InferModelsEntry struct {
 	Probe *HarnessProbe `json:"probe,omitempty"`
 	// Why this device may not use it; empty when it may (§6.3).
 	Unavailable string `json:"unavailable,omitempty"`
+	// Unavailable only for want of a connection, which the app says in its own words.
+	NeedsConnection bool `json:"needs_connection,omitempty"`
 	// Its provider's disclosure (§2.8), and that disclosure's one line from the newest verified policy, empty where the
 	// policy has none.
 	DisclosureId   string `json:"disclosure_id"`
@@ -119,6 +135,8 @@ type InferModelsEntry struct {
 	Local *InferModelsLocal `json:"local,omitempty"`
 	// A remote model's prices and its TEE's caveat.
 	Remote *InferRemoteModel `json:"remote,omitempty"`
+	// Its use waits for the tiers' page alone, never for a question of its own.
+	onPage bool
 	// Whether a signed source vouches for its name and label: the release manifest for a local model, the newest
 	// verified policy for a remote one, and for a plan's in the picker the release's own table. Any other's shows only
 	// between the untrusted-data markers.
@@ -132,6 +150,8 @@ type InferModelsSearchEntry struct {
 	Name     string       `json:"name"`
 	Provider string       `json:"provider"`
 	Label    ComputeLabel `json:"label"`
+	// Its engine's pill (ComputePolicy.SearchTier): every engine reads the questions it answers.
+	Tier ModelTier `json:"tier"`
 	// The catalog price, in USD as an exact decimal number.
 	UsdPerSearch json.Number `json:"usd_per_search"`
 	// The English summary of search:<provider> from the verified policy.
@@ -149,8 +169,14 @@ type InferModelsListing struct {
 	// The local model §6.5's defaults recommend for this device, empty for none, which the Bot tab offers to pull.
 	Recommended string `json:"recommended,omitempty"`
 	// Why the list holds no local model, or no remote one, where it says.
-	LocalUnavailable  string `json:"local_unavailable,omitempty"`
-	RemoteUnavailable string `json:"remote_unavailable,omitempty"`
+	LocalUnavailable string `json:"local_unavailable,omitempty"`
+	// Which reason LocalUnavailable is, for an app to say in the person's language.
+	LocalNone         InferLocalNone `json:"local_none,omitempty"`
+	RemoteUnavailable string         `json:"remote_unavailable,omitempty"`
+	// The tiers that are off, by the person's switch or their network's. Rows of one are refused by tier.
+	TiersOff []ModelTier `json:"tiers_off,omitempty"`
+	// Set where the person has no model at all: why, and what gives them one (infer_no_model.go).
+	NoModel *InferNoModel `json:"no_model,omitempty"`
 	// Endpoints with a price and a matching disclosure under the current search policy.
 	Search []InferModelsSearchEntry `json:"search,omitempty"`
 	// The device the local entries were judged for, nil for none known.
@@ -159,12 +185,10 @@ type InferModelsListing struct {
 	planOffers []*InferModelsEntry
 }
 
-// The summary line of the disclosure id in policy, its first locale's, English: empty where there is none.
+// The summary line of the disclosure id in policy, its first locale's, English: empty where there is none. A key's is this
+// build's or the policy's newer one, and needs no policy.
 func inferDisclosureLine(policy *ComputePolicy, id string) string {
-	if policy == nil {
-		return ""
-	}
-	disclosure := policy.Disclosure(id)
+	disclosure := computeDisclosureEntryOf(policy, id)
 	if disclosure == nil || len(disclosure.Locales) == 0 {
 		return ""
 	}
@@ -199,7 +223,9 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 		Entries:           []*InferModelsEntry{},
 		Recommended:       recommended,
 		LocalUnavailable:  filtered.LocalUnavailable(),
+		LocalNone:         filtered.LocalNone(),
 		RemoteUnavailable: filtered.RemoteUnavailable(),
+		TiersOff:          slices.Clone(catalog.tiersOff),
 	}
 	placement, _ := filtered.PlaceForTask(filter.TaskEstimate)
 	for _, entry := range filtered.Entries() {
@@ -209,13 +235,16 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 		listed := &InferModelsEntry{
 			HolderLine: InferCatalogHolderLine(entry.Label, entry.Remote),
 			Family:     entry.Family,
-			PlanName:   entry.PlanName, ModelsAtMs: entry.ModelsAtMs,
+			PlanName:   entry.PlanName, ModelsAtMs: entry.ModelsAtMs, Key: entry.Key.clone(),
 			Name:            entry.Name(entry.DefaultEffort),
 			Names:           entry.Names(),
 			Alias:           entry.Alias(),
 			Provider:        entry.Provider,
 			Kind:            entry.Kind,
 			Label:           entry.Label,
+			Tier:            modelTierOf(policy, entry),
+			onPage:          policy.tiersPage() != nil,
+			RefusedBy:       entry.refusedBy,
 			Efforts:         slices.Clone(entry.Efforts),
 			DefaultEffort:   entry.DefaultEffort,
 			ContextWindow:   entry.ContextWindow,
@@ -227,7 +256,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			Modalities:       slices.Clone(entry.Modalities),
 			License:          entry.License,
 			Unavailable:      entry.Unavailable,
-			RefusedBy:        entry.refusedBy,
+			NeedsConnection:  entry.NeedsConnection,
 			DisclosureId:     entry.DisclosureId(),
 			DisclosureLine:   inferDisclosureLine(policy, entry.DisclosureId()),
 			Remote:           entry.Remote,
@@ -262,6 +291,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 					local.ByteCount = file.ByteCount
 					if pull != nil {
 						local.State = pull.FileState(file)
+						local.NoSpace = local.State != InferPullFileWhole && !pull.download.HasRoom(file)
 					}
 				}
 			}
@@ -303,6 +333,7 @@ func inferModelsSearchEntries(catalog *InferCatalog, policy *ComputePolicy, sett
 			Name:         entry.SearchId(),
 			Provider:     entry.Provider,
 			Label:        entry.Label,
+			Tier:         policy.SearchTier(entry.Provider),
 			UsdPerSearch: inferModelsSearchPrice(entry.Search.NanoUsdPerSearch),
 			Disclosure:   disclosure,
 		})
@@ -335,7 +366,8 @@ func (self *Sidecar) inferCurrentPolicy() *ComputePolicy {
 
 // This Sidecar's list of models (§6.3, §15.1, §15.3): its router's catalog, as the checks list it, filtered, with the
 // newest verified policy's disclosure lines and, where pull is not nil, each local model's file state. TEE rows
-// must still have their signed selection and a current profile after projection. A list for a task type is a person's
+// must still have their signed selection and a current profile after projection. A list with a pull offers this device's
+// models for download, so the local engine is tried first (inferTriedEngine). A list for a task type is a person's
 // look at the picker, which no service learns of (§40.17): it reads their repos as this device holds them (evs_look.go).
 func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter, pull *InferPull) (*InferModelsListing, error) {
 	if filter != nil && filter.Task != "" {
@@ -362,6 +394,9 @@ func (self *Sidecar) inferModels(ctx context.Context, filter *InferModelsFilter,
 	if err != nil {
 		return nil, err
 	}
+	if local, ok := router.(*inferRouter); ok && pull != nil {
+		local.tryLocalEngine(ctx)
+	}
 	catalog, err := router.Catalog(ctx)
 	if err != nil {
 		return nil, err
@@ -370,6 +405,10 @@ func (self *Sidecar) inferModels(ctx context.Context, filter *InferModelsFilter,
 	self.publishInferModelsTEE(catalog, filter, listing)
 	self.appendGooglePlanModels(ctx, filter, listing)
 	self.appendAttachedModels(ctx, filter, listing)
+	self.addInferNoModel(ctx, catalog, filter, listing, pull)
+	if filter != nil && filter.Tuned {
+		self.addHarnessTuned(ctx, catalog, listing)
+	}
 	if filter != nil && filter.Task != "" {
 		table, err := self.pickerTable()
 		if err != nil {
@@ -430,12 +469,15 @@ func (self *Sidecar) publishInferModelsTEE(catalog *InferCatalog, filter *InferM
 		}
 		return false
 	})
+	if infer, err := sidecarComputeComponent[sidecarInfer](self, computeInferComponentName); err == nil {
+		infer.addSellers(listing, catalog, policy, self.settings.Infer, now)
+	}
 	if !withheld || (filter != nil && filter.Local) {
 		return
 	}
 	listing.RemoteUnavailable = "no remote model is currently available"
 	for _, row := range listing.Entries {
-		if (row.Kind == InferCatalogKindTee || row.Kind == InferCatalogKindDirect || row.Kind == InferCatalogKindPlan) && row.Unavailable == "" {
+		if (row.Kind == InferCatalogKindTee || row.Kind == InferCatalogKindDirect || row.Kind.personal()) && row.Unavailable == "" {
 			listing.RemoteUnavailable = ""
 			return
 		}
@@ -500,14 +542,26 @@ type InferModelsSettings struct {
 	Default    string              `json:"default,omitempty"`
 	Alternates map[string][]string `json:"alternates,omitempty"`
 	// The globs every model must match one of; null for every model, [] for none.
-	Allow   []string `json:"allow"`
-	TeeOnly bool     `json:"tee_only"`
+	Allow []string `json:"allow"`
+	// The privacy tiers that are on, never none (§59.5).
+	Tiers []ModelTier `json:"tiers"`
+	// The tiers the network leaves on, nil where it sets none off.
+	NetworkTiers []ModelTier `json:"network_tiers,omitempty"`
+	// Not private is off: for a reader from before Tiers.
+	TeeOnly bool `json:"tee_only"`
 	// The current reason a non-gateway harness cannot read through MCP. A display hint only, never a grant.
 	McpReadRule ComputeModelRule `json:"mcp_read_rule,omitempty"`
 	SignInMail  string           `json:"sign_in_mail"`
 	// mcp_mail as the daemon acts on it: false where the person turned it off and where the key does not read
 	// (QD-1658).
 	McpMail bool `json:"mcp_mail"`
+	// The one engine web searches may ask, brave or parallel, or auto (decision 1498).
+	SearchEngine string `json:"search_engine"`
+	// The engines the network leaves on, nil where it names none.
+	NetworkSearchEngines []string `json:"network_search_engines,omitempty"`
+	// The engines that no search asks whatever SearchEngine says, each with its privacy tier, which is off for the person
+	// or the network; only as this device read it.
+	SearchEnginesOff map[string]ModelTier `json:"search_engines_off,omitempty"`
 	// The explicit model egress choices, keyed by provider or default (§30.8).
 	Egress map[string]ModelEgress `json:"egress,omitempty"`
 	// Each harness's tiers, harness to tier to canonical name.
@@ -518,6 +572,13 @@ type InferModelsSettings struct {
 	Unreadable bool     `json:"unreadable,omitempty"`
 	Reason     string   `json:"reason,omitempty"`
 	Warnings   []string `json:"warnings,omitempty"`
+	// Every model waits until the person confirms these settings, shown at the strictest of what was read
+	// (HarnessModelsKeyRead.ToConfirm).
+	ToConfirm bool `json:"to_confirm,omitempty"`
+	// The devices whose settings aren't used since they count no longer, and the settings of this page that the person
+	// hasn't confirmed since (models_member_unconfirmed.go).
+	PassedOver  []*MemberHarnessConfigPassedOver  `json:"passed_over,omitempty"`
+	Unconfirmed []*MemberHarnessConfigUnconfirmed `json:"unconfirmed,omitempty"`
 }
 
 // The settings key holds, with read's verdict where it was read.
@@ -530,15 +591,25 @@ func InferModelsSettingsOf(key *HarnessModelsKey, read *HarnessModelsKeyRead) *I
 		Default:    key.Default,
 		Alternates: key.Alternates,
 		Allow:      key.Allow,
-		TeeOnly:    key.TeeOnly,
+		Tiers:      key.TiersOn(),
+		TeeOnly:    !slices.Contains(key.TiersOn(), ModelTierNotPrivate),
 		SignInMail: string(key.SignInMailMode()),
 		McpMail:    key.McpMailOn() && (read == nil || !read.Unreadable),
 		Egress:     key.Egress,
 		Harness:    key.Harness,
+
+		SearchEngine: cmp.Or(key.SearchEngine, WebSearchEngineAuto),
 	}
 	if read != nil && read.Config != nil {
 		settings.CacheLonger = harnessCacheLongerMode(read.Config)
 		settings.CacheLongerLine = HarnessCacheLongerLine
+		settings.PassedOver = read.Config.PassedOverDevices
+		for _, entry := range read.Config.Unconfirmed {
+			path := strings.Split(entry.Name, ".")
+			if path[0] == harnessModelsKeyName || path[0] == "harness" {
+				settings.Unconfirmed = append(settings.Unconfirmed, entry)
+			}
+		}
 	}
 	if 0 < len(key.Agents) {
 		settings.Agents = map[string]string{}
@@ -547,7 +618,7 @@ func InferModelsSettingsOf(key *HarnessModelsKey, read *HarnessModelsKeyRead) *I
 		}
 	}
 	if read != nil {
-		settings.Unreadable = read.Unreadable
+		settings.Unreadable, settings.ToConfirm = read.Unreadable, read.ToConfirm
 		settings.Reason = read.Reason
 		settings.Warnings = read.Warnings
 	}
@@ -584,11 +655,16 @@ type InferModelsChange struct {
 	Default *string `json:"default,omitempty"`
 	// Replace a model's list of approved providers. An empty list removes that model's alternates.
 	Alternates map[string][]string `json:"alternates,omitempty"`
-	TeeOnly    *bool               `json:"tee_only,omitempty"`
+	// The privacy tiers on from now, all of them; at least one.
+	Tiers *[]ModelTier `json:"tiers,omitempty"`
+	// Turns Not private off or on: from before Tiers.
+	TeeOnly *bool `json:"tee_only,omitempty"`
 	// withhold or allow.
 	SignInMail *string `json:"sign_in_mail,omitempty"`
 	// Whether MCP sessions may read mail and calendars (QD-1658).
 	McpMail *bool `json:"mcp_mail,omitempty"`
+	// auto, or the one engine web searches may ask, brave or parallel.
+	SearchEngine *string `json:"search_engine,omitempty"`
 	// The globs allowed; [] allows none.
 	Allow *[]string `json:"allow,omitempty"`
 	// A choice for one provider or the default, merged with other choices.
@@ -602,7 +678,8 @@ type InferModelsChange struct {
 // Whether the change changes nothing.
 func (self *InferModelsChange) Empty() bool {
 	return self.CacheLonger == nil && self.AnySeller == nil && self.RemoveSeller == "" && self.AddSeller == "" && self.Residency == nil &&
-		len(self.Picks) == 0 && self.Default == nil && len(self.Alternates) == 0 && self.TeeOnly == nil && self.SignInMail == nil && self.McpMail == nil && self.Allow == nil &&
+		len(self.Picks) == 0 && self.Default == nil && len(self.Alternates) == 0 && self.Tiers == nil && self.TeeOnly == nil && self.SignInMail == nil && self.McpMail == nil && self.Allow == nil &&
+		self.SearchEngine == nil &&
 		self.Egress == nil && self.Harness == "" && self.Tier == "" && self.Model == ""
 }
 
@@ -675,6 +752,16 @@ func (self *InferModelsChange) Apply(key *HarnessModelsKey) error {
 	}
 	if self.TeeOnly != nil {
 		key.TeeOnly = *self.TeeOnly
+		if !key.TeeOnly && key.Tiers != nil {
+			key.Tiers = modelTiersSetting(append(key.Tiers, ModelTierNotPrivate))
+		}
+	}
+	if self.Tiers != nil {
+		if len(*self.Tiers) == 0 || slices.ContainsFunc(*self.Tiers, func(tier ModelTier) bool { return !tier.Valid() }) {
+			return fmt.Errorf("%w: at least one tier stays on, of enterprise, light and not_private", ErrModelsKeyInvalid)
+		}
+		// the switch replaces the older setting
+		key.Tiers, key.TeeOnly = modelTiersSetting(*self.Tiers), false
 	}
 	if self.SignInMail != nil {
 		key.SignInMail = HarnessSignInMail(*self.SignInMail)
@@ -682,6 +769,16 @@ func (self *InferModelsChange) Apply(key *HarnessModelsKey) error {
 	if self.McpMail != nil {
 		on := *self.McpMail
 		key.McpMail = &on
+	}
+	if self.SearchEngine != nil {
+		switch engine := *self.SearchEngine; {
+		case engine == WebSearchEngineAuto:
+			key.SearchEngine = ""
+		case slices.Contains(WebSearchEngines, engine):
+			key.SearchEngine = engine
+		default:
+			return fmt.Errorf("%w: search_engine is auto, %s", ErrModelsKeyInvalid, strings.Join(WebSearchEngines, " or "))
+		}
 	}
 	if self.Allow != nil {
 		key.Allow = append([]string{}, *self.Allow...)
@@ -734,10 +831,56 @@ func (self *Sidecar) InferModelsSettings(ctx context.Context) (*InferModelsSetti
 	}
 	settings := InferModelsSettingsOf(read.Key, read)
 	if view, err := self.ComputePolicy(); err == nil {
-		settings.NetworkResidency = json.RawMessage(view.NetworkModels().Residency)
+		network := view.NetworkModels()
+		settings.NetworkResidency, settings.NetworkTiers = json.RawMessage(network.Residency), network.Tiers
+		settings.NetworkSearchEngines = view.Search().Engines
 	}
+	settings.SearchEnginesOff = self.searchEnginesOff(ctx)
 	settings.McpReadRule, _ = self.currentMcpReadRule(identity, read)
 	return settings, nil
+}
+
+// The engines that no search asks for their privacy tier, off for the person or the network (§59.5), nil where the
+// policy or the settings don't read, which no search passes either.
+func (self *Sidecar) searchEnginesOff(ctx context.Context) map[string]ModelTier {
+	policy := self.inferCurrentPolicy()
+	if policy == nil || len(policy.Search) == 0 {
+		return nil
+	}
+	gate, err := self.modelTierGate(ctx)
+	if err != nil {
+		return nil
+	}
+	off := map[string]ModelTier{}
+	for _, engine := range WebSearchEngines {
+		if tier := policy.SearchTier(engine); gate.AllowsSearch(tier) != nil {
+			off[engine] = tier
+		}
+	}
+	return off
+}
+
+// The settings the change says a value for, which are answered by it though the value is the one that counts already.
+func (self *InferModelsChange) answers() []string {
+	names := []string{}
+	for _, field := range []struct {
+		name  string
+		isSet bool
+	}{
+		{name: harnessModelsFieldAnySeller, isSet: self.AnySeller != nil},
+		{name: harnessModelsFieldResidency, isSet: self.Residency != nil},
+		{name: harnessModelsFieldTiers, isSet: self.Tiers != nil || self.TeeOnly != nil},
+		{name: harnessModelsFieldTeeOnly, isSet: self.Tiers != nil || self.TeeOnly != nil},
+		{name: harnessModelsFieldSignInMail, isSet: self.SignInMail != nil},
+		{name: harnessModelsFieldMcpMail, isSet: self.McpMail != nil},
+		{name: harnessModelsFieldSearch, isSet: self.SearchEngine != nil},
+		{name: harnessModelsFieldAllow, isSet: self.Allow != nil},
+	} {
+		if field.isSet {
+			names = append(names, harnessModelsKeyName+"."+field.name)
+		}
+	}
+	return names
 }
 
 // Changes the person's models key by change: their own act, confirmed on /dev/tty or in an app's UI, which the
@@ -769,7 +912,12 @@ func (self *Sidecar) InferSetModels(ctx context.Context, change *InferModelsChan
 		}
 		apply = checked
 	}
-	written, err := self.SetModelsKey(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, apply)
+	content, err := json.Marshal(change)
+	if err != nil {
+		return nil, err
+	}
+	saving := &harnessSaving{save: HarnessSaveModels, content: content, facts: inferModelsFacts(change)}
+	written, err := self.SetModelsKey(ctx, (&MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed, Answers: change.answers()}).of(saving), apply)
 	if err != nil {
 		return nil, err
 	}

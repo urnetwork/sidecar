@@ -72,6 +72,8 @@ type AclPublishedName struct {
 	VisitorPays protocol.AclVisitorPays
 	// Every rule any publisher's reading took, in rule order.
 	GrantIds [][]byte
+	// Every sidecar whose reading takes it, in the state's order. The system publish's are left out.
+	Publishers []Id
 	// When the last of those rules ends, ms since the epoch; 0 for none.
 	ExpiresMs int64
 }
@@ -108,6 +110,62 @@ func (self *AclState) PublishedNames(now time.Time) []*AclPublishedName {
 		return cmp.Or(cmp.Compare(a.Host, b.Host), cmp.Compare(a.Port, b.Port))
 	})
 	return names
+}
+
+// Whether another sidecar than sidecarId holds a rule that names this very host, no pattern, so that the name is its
+// own, and sidecarId is under no such rule.
+func (self *AclState) publishHeldElsewhere(sidecarId Id, socketName string, host string, now time.Time) bool {
+	if self == nil {
+		return false
+	}
+	nowMs := now.UnixMilli()
+	elsewhere := false
+	for i := range self.sidecars {
+		subject := AclSidecarSubject(self.sidecars[i].id)
+		resolved := self.resolve(&subject, nowMs)
+		if resolved.deny != 0 {
+			continue
+		}
+		named := false
+		rules := self.publishRules(&resolved, socketName, host, nowMs, false)
+		self.publishClassRules(&resolved, socketName, host, nowMs, rules.class, false, func(rule *aclRule) {
+			named = named || slices.Contains(rule.publicNames, host) || slices.Contains(rule.publicNames, socketName)
+		})
+		if named && self.sidecars[i].id == sidecarId {
+			return false
+		}
+		elsewhere = elsewhere || named
+	}
+	return elsewhere
+}
+
+// Whether another sidecar than sidecarId holds a grant that a person gave it for this very host, whatever sidecarId
+// holds itself. A rule of the policy that names the host for several devices is none.
+func (self *AclState) publishGrantedElsewhere(sidecarId Id, socketName string, host string, now time.Time) bool {
+	if self == nil {
+		return false
+	}
+	nowMs := now.UnixMilli()
+	for i := range self.sidecars {
+		if self.sidecars[i].id == sidecarId {
+			continue
+		}
+		subject := AclSidecarSubject(self.sidecars[i].id)
+		resolved := self.resolve(&subject, nowMs)
+		if resolved.deny != 0 {
+			continue
+		}
+		granted := false
+		rules := self.publishRules(&resolved, socketName, host, nowMs, false)
+		self.publishClassRules(&resolved, socketName, host, nowMs, rules.class, false, func(rule *aclRule) {
+			granted = granted || len(rule.row.GetSourceRuleId()) != 0 &&
+				(slices.Contains(rule.publicNames, host) || slices.Contains(rule.publicNames, socketName))
+		})
+		if granted {
+			return true
+		}
+	}
+	return false
 }
 
 // The hosts and ports a pass reads, each sorted and once: the file header's names.
@@ -169,6 +227,7 @@ func (self *AclState) publishedName(publishers []aclResolved, socketName string,
 		if ruleBits == nil {
 			ruleBits = make(aclBits, self.ruleWordCount)
 		}
+		name.Publishers = append(name.Publishers, resolved.subject.Id)
 		self.publishClassRules(resolved, socketName, host, nowMs, rules.class, true, func(rule *aclRule) {
 			ruleBits.set(rule.index)
 		})

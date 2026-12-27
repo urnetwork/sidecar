@@ -16,8 +16,10 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -117,6 +119,7 @@ func (self *testSenderWorld) addHostOver(member *testOutboxMember, dataProofByte
 		Dialer: self.stub, Prover: prover, Policy: policy, Pins: pins,
 		Dkim:         sidecar.NewSmtpDkimKeys(newTestMemorySecrets(), testEchoDkimPublisher{}, self.settings, self.tls.clock, nil),
 		Mailbox:      mailbox,
+		SidecarId:    device.sidecarId,
 		MemberDevice: func(sidecarId sidecar.Id) bool { return member.key(sidecarId) != nil },
 		Measure:      host.Measure, ReadyKeySets: host.ReadyKeySets, SendHold: host.HoldForSend,
 		Settings: self.settings, Clock: self.tls.clock,
@@ -494,6 +497,132 @@ func TestSmtpOutboxHaltedQueueHoldsAndResumes(t *testing.T) {
 	}
 }
 
+// A mail whose connection was lost goes again at its own time, though the queue's next look is a minute off, and once it
+// went the queue looks a minute later again.
+func TestSmtpOutboxGoesOnWhenALostMailIsDue(t *testing.T) {
+	var away atomic.Bool
+	away.Store(true)
+	world := newTestSenderWorld(t, &testSenderOptions{dialer: func(stub *sidecartest.StubSmtpEdgeDialer) sidecar.SmtpEdgeDialer {
+		return &testAwayDialer{SmtpEdgeDialer: stub, away: &away}
+	}})
+	clock := world.tls.clock
+	device := newTestOutboxDevice()
+	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
+	member.admit(device)
+	runner, err := sidecar.NewSmtpOutboxRunner(&sidecar.SmtpOutboxRunnerArgs{
+		Sender: world.sender, Mailbox: world.mailbox, SidecarId: device.sidecarId, MemberDeviceKey: member.key,
+		Consented: func() bool { return true }, Settings: world.settings, Clock: clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.queue(device, world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n"))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		runner.Run(ctx, nil)
+	}()
+	defer func() {
+		cancel()
+		<-ended
+	}()
+	waitsUntil := func(at time.Time) {
+		t.Helper()
+		guard := time.After(sidecartest.Scaled(30 * time.Second))
+		for {
+			pending, added := clock.WatchTimers()
+			if slices.ContainsFunc(pending, at.Equal) {
+				return
+			}
+			select {
+			case <-added:
+			case <-guard:
+				t.Fatalf("the queue doesn't wait until %s, only %v", at, pending)
+			}
+		}
+	}
+
+	lost := clock.Now()
+	waitsUntil(lost.Add(world.settings.LostRetryTimeout))
+	if count := len(world.mx.Transactions()); count != 0 {
+		t.Fatalf("%d transactions with no network", count)
+	}
+	away.Store(false)
+	clock.Advance(world.settings.LostRetryTimeout)
+	waitsUntil(lost.Add(world.settings.LostRetryTimeout + world.settings.OutboxPollInterval))
+	if count := len(world.mx.Transactions()); count != 1 {
+		t.Fatalf("%d transactions once the mail was due", count)
+	}
+}
+
+// The device that composed a message sends it, whichever host the hash names (owner decision 1214); another takes it
+// over once the composer has shown nothing for the takeover time.
+func TestSmtpOutboxComposerSendsItsOwn(t *testing.T) {
+	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
+	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
+	phone := world.addHost(member, 1024*1024, nil)
+	computer := world.addHost(member, 1024*1024, nil)
+	// a message the hash gives the computer
+	compose := func() *sidecar.SmtpOutboundMessage {
+		for {
+			message := world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")
+			if testRendezvousPick(message.EffectKey, phone.device.sidecarId, computer.device.sidecarId) == computer.device.sidecarId {
+				world.queue(phone.device, message)
+				return message
+			}
+		}
+	}
+	compose()
+	if pass := world.runOnce(computer); pass.Sent != 0 || pass.Left != 1 {
+		t.Fatalf("the computer took the phone's mail: %+v", pass)
+	}
+	if pass := world.runOnce(phone); pass.Sent != 1 || len(world.mx.Transactions()) != 1 {
+		t.Fatalf("the phone left its own mail: %+v", pass)
+	}
+	world.runOnce(phone)
+	compose()
+	world.tls.clock.Advance(world.settings.OutboxTakeoverTimeout)
+	if pass := world.runOnce(computer); pass.Sent != 1 || len(world.mx.Transactions()) != 2 {
+		t.Fatalf("the computer did not take over: %+v", pass)
+	}
+}
+
+// What an app says as it is quit (Sidecar.EndingStopsMail): the host that sends an entry says so while a domain is put
+// off, and no longer once the entry is gone or its last domain has an end. The other host never does.
+func TestSmtpOutboxSaysThatItsHostIsSending(t *testing.T) {
+	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
+	script := sidecartest.DefaultMxScript()
+	script.RcptReplies["dave"] = "450 mailbox temporarily unavailable"
+	world.addDomain(testDataDomain, testDataHost, testDataAddress, script)
+	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
+	composer := world.addHost(member, 1024*1024, nil)
+	other := world.addHost(member, 1024*1024, nil)
+	pass := func(sending bool) {
+		t.Helper()
+		world.runOnce(composer)
+		world.runOnce(other)
+		if composer.runner.Sending() != sending || other.runner.Sending() {
+			t.Errorf("sending: the composer %t, the other host %t", composer.runner.Sending(), other.runner.Sending())
+		}
+	}
+	pass(false)
+	putOff := world.message([]string{"dave@" + testDataDomain}, nil, "body\r\n")
+	world.queue(composer.device, putOff)
+	pass(true)
+	pass(true)
+	if err := world.mailbox.RemoveOutbox(context.Background(), putOff.EffectKey); err != nil {
+		t.Fatal(err)
+	}
+	pass(false)
+	world.queue(composer.device, world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n"))
+	pass(false)
+	if len(world.mx.Transactions()) != 1 {
+		t.Errorf("%d transactions", len(world.mx.Transactions()))
+	}
+}
+
 // A halt that outlasts a message's 5 days never holds it past them: the held queue ends that entry with a DSN that says
 // so, dials nothing for it, and leaves a younger one waiting, which goes once the halt is over.
 func TestSmtpOutboxHeldQueueEndsWhatIsPastItsDays(t *testing.T) {
@@ -543,8 +672,9 @@ func TestSmtpOutboxHeldQueueEndsWhatIsPastItsDays(t *testing.T) {
 	}
 }
 
-// Two hosts racing on one entry, neither yet in p/ so each takes it: at most two sends, and or/ keeps one outcome.
-func TestSmtpOutboxTwoHostsRacingSendAtMostTwice(t *testing.T) {
+// Two hosts racing on one entry, neither yet in p/ so each takes it: both may prove, and one alone gives the message to
+// the server.
+func TestSmtpOutboxTwoHostsRacingSendOnce(t *testing.T) {
 	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
 	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
 	first := world.addHost(member, 1024*1024, nil)
@@ -568,12 +698,11 @@ func TestSmtpOutboxTwoHostsRacingSendAtMostTwice(t *testing.T) {
 		}()
 	}
 	group.Wait()
-	transactionCount := len(world.mx.Transactions())
-	if transactionCount < 1 || 2 < transactionCount {
+	if transactionCount := len(world.mx.Transactions()); transactionCount != 1 {
 		t.Errorf("%d transactions", transactionCount)
 	}
 	outcomes, err := world.mailbox.ReadOutcomes(context.Background(), message.EffectKey)
-	if err != nil || len(outcomes) != 1 || (outcomes[0].Outcome != sidecar.SmtpOutcomeSent && outcomes[0].Outcome != sidecar.SmtpOutcomeQueued) {
+	if err != nil || len(outcomes) != 1 || outcomes[0].Outcome != sidecar.SmtpOutcomeSent {
 		t.Errorf("or/ %+v, %v", outcomes, err)
 	}
 }

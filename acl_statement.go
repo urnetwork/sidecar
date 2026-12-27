@@ -455,7 +455,7 @@ func (self *AclState) statementSigner(statement *AclStatement) (*aclSidecarState
 	if sidecar.readOnly {
 		return nil, fmt.Errorf("%w: %s from a read_only device", ErrConfigReadOnly, statement.Type)
 	}
-	if reason := sidecar.hardDeny(statement.TimeMs); reason != 0 {
+	if reason := self.logDeny(sidecar, statement.TimeMs); reason != 0 {
 		return nil, fmt.Errorf("%w: the signer is %s", ErrConfigAuthority, reason)
 	}
 	return sidecar, nil
@@ -468,11 +468,20 @@ func aclSignerAdmin(sidecar *aclSidecarState) bool {
 		sidecar.autogroups&aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) != 0
 }
 
-// Whether a sidecar is a member device of an AdminSet member: an Owner's, Admin's, network admin's or IT admin's
-// (§7.5), which only its owner or k of n suspends (§8.8).
+// A view that says whose removal takes an AdminSet member's signatures (ConfigState.memberManages). Apart from
+// AclAuthView, which views outside this package implement too: under one without it the AdminSet alone does.
+type aclManagesView interface {
+	memberManages(memberId Id) bool
+}
+
+// Whether a sidecar is a member device of an AdminSet member, an Owner's, Admin's, network admin's or IT admin's (§7.5),
+// or of one whom an own role gives a right that changes the network, which only its owner or k of n suspends (§8.8).
 func (self *AclState) adminSetDevice(sidecar *aclSidecarState) bool {
 	if sidecar == nil || sidecar.class != AclSubjectClassMemberDevice {
 		return false
+	}
+	if view, ok := self.view.(aclManagesView); ok {
+		return view.memberManages(sidecar.memberId)
 	}
 	member := self.view.Member(sidecar.memberId)
 	return member != nil && configRoleInAdminSet(member.GetRole())
@@ -481,7 +490,7 @@ func (self *AclState) adminSetDevice(sidecar *aclSidecarState) bool {
 // Whether the signer counts as a consented device of the member at position: consented for it before the position,
 // not read_only, standing now, and what it signs there outside every cascade (§8.5).
 func (self *AclState) consentedSignerAt(signer *aclSidecarState, memberId Id, position uint64) bool {
-	return self.sidecarConsented(signer) && !signer.suspended &&
+	return self.sidecarConsented(signer) && !self.logSuspended(signer) &&
 		self.consentSignerCounts(signer.id.Bytes(), memberId, position)
 }
 
@@ -537,7 +546,7 @@ func (self configAclStatementRules) check(state *ConfigState, statement *configS
 	if err := configAclListenersFeature(state, statement); err != nil {
 		return err
 	}
-	acl, err := state.Acl()
+	acl, err := state.aclOfStatement(statement)
 	if err != nil {
 		return fmt.Errorf("%w: the state's acl rows do not build", ErrConfigRule)
 	}
@@ -621,7 +630,8 @@ func (self configAclStatementRules) targets(state *ConfigState, statement *confi
 // An acl statement's effect on TEAM's rows at position n: an OwnerConfirm's signer and position on its sidecar's
 // row, in its confirmation history, lifting a park (TEAM's configConfirmSidecar); live_since for a member device an
 // Unsuspend left standing with no Suspend in force (§7.9's leaves row); key_dropped_at for the live Delegation that
-// admitted a suspended agent (§10.5); and a suspended subject's own forwarding Delegation's key, dropped and returned.
+// admitted a suspended agent (§10.5); a suspended subject's own forwarding Delegation's key, dropped and returned; and that a
+// suspended Owner's recovery goes in by their code alone.
 func configApplyAclEffect(next *configStateBuilder, n uint64, effect AclStatementEffect) {
 	if confirmed := effect.OwnerConfirmed; confirmed != nil {
 		configConfirmSidecar(next, n, configConfirmOwner, confirmed.Signer.Bytes(), confirmed.SidecarId)
@@ -646,6 +656,8 @@ func configApplyAclEffect(next *configStateBuilder, n uint64, effect AclStatemen
 	}
 	for _, subjectId := range effect.SuspendedSubjectIds {
 		configDropForwardingKey(next, subjectId, n)
+		// an Owner as a person, whose code signs nothing meanwhile (config_recovery_owner.go)
+		configEndAlone(next, subjectId)
 	}
 	for _, subjectId := range effect.SuspendedSubjectIds {
 		row := next.sidecar(subjectId)

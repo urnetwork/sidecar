@@ -31,6 +31,8 @@
 //	                    (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-29), which a person's switch shows before it
 //	                    applies; with confirm the model is taken at the next call, as harness.agent's model is, the
 //	                    person's alone
+//	harness.agents, harness.compact, harness.work.state, harness.work.items  the bot tab's list of agents, a compaction
+//	                    and a run's work, the person's alone (harness_daemon_work.go)
 //
 // Nothing here carries a secret, so every reply passes the reply walk. Safe for concurrent use.
 
@@ -57,7 +59,6 @@ const (
 	HarnessDaemonMethodClose           = "harness.close"
 	HarnessDaemonMethodDeadline        = "harness.deadline"
 	HarnessDaemonMethodModelSwitch     = "harness.model_switch"
-	HarnessDaemonMethodCompact         = "harness.compact"
 )
 
 // harness.prompt's modes.
@@ -79,7 +80,7 @@ var (
 	// No model was named, and the catalog recommends none for this device.
 	ErrHarnessModelUnnamed = errors.New("name a model: this device's catalog recommends none (ur models lists them)")
 	// A run budget that is not a positive amount of whole cents, or one an open agent does not have.
-	ErrHarnessRunBudgetInvalid = errors.New("a run budget is a positive amount of USD in whole cents, and an open agent keeps its own")
+	ErrHarnessRunBudgetInvalid = errors.New("a run budget is a positive amount of USD in whole cents, and an open session keeps its own")
 )
 
 // harness.agent's params.
@@ -107,6 +108,9 @@ type HarnessAgentParams struct {
 	// only narrows what the agent may spend (harness_run_budget.go). An open agent keeps its own: one named with
 	// another is refused, its budget raised only by kind 21.
 	RunBudgetUsd string `json:"run_budget_usd,omitempty"`
+	// The outside git repositories the person chooses for a new session, by name (harness_git_host.go). From the person
+	// alone, as the mentor is.
+	GitRepositories []string `json:"git_repositories,omitempty"`
 	// A new agent's tools, which narrow its profile's, the person's to set as the fields above.
 	Tools []string `json:"tools,omitempty"`
 }
@@ -115,6 +119,8 @@ type HarnessAgentParams struct {
 type HarnessAgentReply struct {
 	Task            string                `json:"task,omitempty"`
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
+	// Which of them are the person's own (§55.6).
+	HarnessPersonal *HarnessTunedSettings `json:"harness_personal,omitempty"`
 	Agent           string                `json:"agent"`
 	Name            string                `json:"name"`
 	Run             string                `json:"run"`
@@ -154,6 +160,9 @@ type HarnessEventsParams struct {
 	// How long to wait for an event past After where none is there yet, in milliseconds, at most DaemonViewWait.
 	// Zero or less answers at once.
 	WaitMs int64 `json:"wait_ms,omitempty"`
+	// Opens a thread: the reply's thread says where it starts, with no events yet. A daemon older than this refuses the
+	// member, as it does any it does not know, and still answers an ordinary read.
+	Thread bool `json:"thread,omitempty"`
 }
 
 // harness.events' reply.
@@ -177,6 +186,8 @@ type HarnessEventsReply struct {
 	Activity *AgentWorkActivity `json:"activity,omitempty"`
 	// A paced time-only refresh for the person's caught-up view.
 	WorkEstimate *HarnessWorkEstimateSample `json:"work_estimate,omitempty"`
+	// Where a thread starts, for the call that opens one.
+	Thread *HarnessViewStart `json:"thread,omitempty"`
 }
 
 // The estimate and the exact run, report and progress cursor sampled with it.
@@ -217,14 +228,6 @@ type HarnessCloseParams struct {
 	Agent   string `json:"agent"`
 }
 
-// harness.compact's params.
-type HarnessCompactParams struct {
-	Network string `json:"network,omitempty"`
-	Agent   string `json:"agent"`
-	// What the summary is to keep in view; empty for the Harness's own choice.
-	Instructions string `json:"instructions,omitempty"`
-}
-
 // harness.model_switch's params.
 type HarnessModelSwitchParams struct {
 	Network string `json:"network,omitempty"`
@@ -250,6 +253,9 @@ type HarnessCloseReply struct {
 type harnessDaemonSource struct {
 	hosted       func() []DaemonNetwork
 	presence     func(*Sidecar) SidecarPresenceCheck
+	askLink      func() harnessLinkAsk
+	linkRecord   func(*Sidecar) (RecordWriter, error)
+	lostNetwork  func(context.Context, *DaemonCall) *Id
 	harness      func(call *DaemonCall) (*Harness, error)
 	underHarness func(ctx context.Context, call *DaemonCall) bool
 	// What files the statements of an act the call's person confirmed (Sidecar.ConfirmedStatements).
@@ -258,24 +264,34 @@ type harnessDaemonSource struct {
 
 // The methods over each network's Sidecar: its Harness, and its run files' ancestry rule.
 func HarnessDaemonMethods(hosted ...func() []DaemonNetwork) []*DaemonMethod {
-	return harnessDaemonMethodsWithPresence(nil, hosted...)
+	return harnessDaemonMethods(harnessDaemonSourceOver(hosted...))
 }
 
 // Use this daemon's own presence provider after the person's explicit
 // device-key confirmation. No provider means no presence evidence.
+// Its own unlock stands before a link to another device.
 func (self *Daemon) HarnessMethods() []*DaemonMethod {
-	return harnessDaemonMethodsWithPresence(self.PresencePrompt, self.Sidecars)
+	return harnessDaemonMethods(self.harnessSource())
+}
+
+// What the harness daemon methods are served from, with this daemon's prompts and device links.
+func (self *Daemon) harnessSource() *harnessDaemonSource {
+	source := harnessDaemonSourceOver(self.Sidecars)
+	source.presence = self.PresencePrompt
+	source.askLink = self.deviceLinkAsk
+	source.lostNetwork = programDaemonLostNetwork(self)
+	return source
 }
 
 // Hosted networks remain the source of the independent ancestor check.
-func harnessDaemonMethodsWithPresence(presence func(*Sidecar) SidecarPresenceCheck, hosted ...func() []DaemonNetwork) []*DaemonMethod {
+// It has no presence provider and no unlock of its own.
+func harnessDaemonSourceOver(hosted ...func() []DaemonNetwork) *harnessDaemonSource {
 	var networks func() []DaemonNetwork
 	if len(hosted) == 1 {
 		networks = hosted[0]
 	}
-	return harnessDaemonMethods(&harnessDaemonSource{
-		hosted:   networks,
-		presence: presence,
+	source := &harnessDaemonSource{
+		hosted: networks,
 		harness: func(call *DaemonCall) (*Harness, error) {
 			if call.Sidecar == nil {
 				return nil, fmt.Errorf("%w: no sidecar runs for this network", ErrComputeComponentUnavailable)
@@ -285,14 +301,15 @@ func harnessDaemonMethodsWithPresence(presence func(*Sidecar) SidecarPresenceChe
 		underHarness: func(ctx context.Context, call *DaemonCall) bool {
 			return harnessDaemonHostedAncestor(ctx, call, networks, (*Sidecar).HarnessAncestor)
 		},
-		statements: func(call *DaemonCall) EvsFileStatementFunction {
-			var check SidecarPresenceCheck
-			if presence != nil {
-				check = presence(call.Sidecar)
-			}
-			return call.Sidecar.ConfirmedStatements(check)
-		},
-	})
+	}
+	source.statements = func(call *DaemonCall) EvsFileStatementFunction {
+		var check SidecarPresenceCheck
+		if source.presence != nil {
+			check = source.presence(call.Sidecar)
+		}
+		return call.Sidecar.ConfirmedStatements(check)
+	}
+	return source
 }
 
 // Reports a Harness ancestor on any hosted network, failing closed if the peer's network binding cannot be verified.
@@ -386,6 +403,7 @@ func harnessAgentReplyOf(agent HarnessAgent, created bool) *HarnessAgentReply {
 		Model:            model,
 		Strength:         HarnessAgentStrength(agent),
 		HarnessSettings:  HarnessAgentSettings(agent),
+		HarnessPersonal:  HarnessAgentPersonalSettings(agent),
 		Created:          created,
 		Running:          agent.Running(),
 		RunBudgetNanoUsd: harnessAgentRunBudget(agent),
@@ -459,13 +477,44 @@ func harnessDaemonClosedWork(agent *harnessAgent) *HarnessCloseReply {
 	return &HarnessCloseReply{WorkRunId: agent.Run().Id(), Work: update}
 }
 
+// Why the memory page has nothing to show, by the code the app reads. Any other error is a failed call.
+func harnessMemoryRefusal(err error) error {
+	switch {
+	case errors.Is(err, ErrHarnessPersonOnly), errors.Is(err, ErrHarnessConfigRefused):
+		return &daemonRefusal{code: DaemonRpcNotAllowed, err: err}
+	case errors.Is(err, ErrHarnessConfigNoVault):
+		return &daemonRefusal{code: DaemonRpcNotAvailable, err: err}
+	case errors.Is(err, ErrHarnessMemoryWaiting):
+		return &daemonRefusal{code: DaemonRpcWaiting, err: err}
+	}
+	return err
+}
+
 // The methods over source.
 func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 	// the person's own act: confirmed, and no harness process among the caller's ancestors
 	person := func(ctx context.Context, call *DaemonCall) bool {
 		return call.Confirmed && !source.underHarness(ctx, call)
 	}
+	// what a teammate's work started here opens and prompts nothing (harness_guest_tools.go)
+	outside := func(ctx context.Context, call *DaemonCall, harness *Harness) error {
+		if person(ctx, call) {
+			return nil
+		}
+		runs := []Id{}
+		if call.Sidecar != nil && call.Hello != nil && 0 < call.Hello.PeerPid {
+			if bound, err := call.Sidecar.AgentsAncestorRun(ctx, int(call.Hello.PeerPid)); err == nil {
+				runs = bound.Runs
+			}
+		}
+		return harness.outsideRefusal(runs...)
+	}
 	remote := newHarnessDaemonRemote(person, source.presence, source.hosted)
+	remote.askLink = source.askLink
+	remote.lostNetwork = source.lostNetwork
+	if source.linkRecord != nil {
+		remote.linkRecord = source.linkRecord
+	}
 	methods := []*DaemonMethod{
 		remote.method(),
 		remote.deviceReadMethod(source),
@@ -473,16 +522,28 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 			Name: HarnessDaemonMethodMemory, Network: true, Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				if !person(ctx, call) || call.Sidecar == nil {
-					return nil, ErrHarnessPersonOnly
+					return nil, harnessMemoryRefusal(ErrHarnessPersonOnly)
 				}
 				params := &HarnessMemoryParams{}
 				if err := harnessDaemonParams(call, params); err != nil {
 					return nil, err
 				}
-				if params.Edit == nil {
-					return call.Sidecar.HarnessMemory(ctx)
+				if params.Below != 0 && params.Edit != nil {
+					return nil, ErrHarnessSpecInvalid
 				}
-				return call.Sidecar.EditHarnessMemory(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, params.Edit)
+				var memory *HarnessMemory
+				var err error
+				if params.Below != 0 {
+					memory, err = call.Sidecar.HarnessMemoryBelow(ctx, params.Below)
+				} else if params.Edit == nil {
+					memory, err = call.Sidecar.HarnessMemory(ctx)
+				} else {
+					memory, err = call.Sidecar.EditHarnessMemory(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, params.Edit)
+				}
+				if err != nil {
+					return nil, harnessMemoryRefusal(err)
+				}
+				return memory, nil
 			},
 		}, {
 			Name: HarnessDaemonMethodMentor, Network: true, Confirm: true,
@@ -543,6 +604,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				if err := outside(ctx, call, harness); err != nil {
+					return nil, err
+				}
 				view := harness.viewLog()
 				opened := func(agent HarnessAgent, created bool) *HarnessAgentReply {
 					view.open(agent.Id(), harness.stamper.seqOf(agent.Id()))
@@ -561,7 +625,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					agent = harness.agentNamed(params.Name)
 				}
 				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst || params.SingleAttempt || params.Hedge != "" ||
-					0 < len(params.Tools) || params.Instructions != "" {
+					0 < len(params.GitRepositories) || 0 < len(params.Tools) || params.Instructions != "" {
 					if !person(ctx, call) {
 						return nil, ErrHarnessPersonOnly
 					}
@@ -576,7 +640,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				if agent != nil {
 					if runBudget != nil && harnessAgentRunBudget(agent) != runBudget.RunNanoUsd {
 						// an open agent's budget changes only through kind 21
-						return nil, fmt.Errorf("%w: the open agent's run budget is another", ErrHarnessRunBudgetInvalid)
+						return nil, fmt.Errorf("%w: the open session's run budget is another", ErrHarnessRunBudgetInvalid)
 					}
 					if params.Model != "" {
 						if !person(ctx, call) {
@@ -600,7 +664,8 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					}
 				}
 				spec := &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
-					Tools: params.Tools, Instructions: params.Instructions, SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback}
+					Tools: params.Tools, Instructions: params.Instructions, SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback,
+					GitHostRepositories: params.GitRepositories}
 				if params.Folder != "" && person(ctx, call) {
 					spec.Folder = threadSessionFolder(ctx, params.Folder)
 				}
@@ -625,6 +690,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				}
 				harness, err := source.harness(call)
 				if err != nil {
+					return nil, err
+				}
+				if err := outside(ctx, call, harness); err != nil {
 					return nil, err
 				}
 				agent, err := harnessDaemonAgent(harness, params.Agent)
@@ -664,7 +732,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					if !origin.Trusted() {
 						return nil, ErrHarnessPersonOnly
 					}
-					agent.Abort()
+					if err := harnessAbortUntilStopped(ctx, agent, origin); err != nil {
+						return nil, err
+					}
 					reply.Disposition = HarnessPromptAborted
 				default:
 					return nil, fmt.Errorf("%w: no mode %q", ErrHarnessSpecInvalid, params.Mode)
@@ -696,6 +766,17 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						// the person's view watches the run for the life of its session, so the run may ask them
 						defer view.attachSession(harness.UiBroker(), call.SessionDone, agent.Run().Id())()
 					}
+				}
+				if params.Thread {
+					agent, ok := harness.openAgent(agentId)
+					if !ok {
+						return nil, fmt.Errorf("%w: %s", ErrHarnessAgentUnknown, agentId)
+					}
+					start := harnessViewStartOf(agent, view.threadStart(agentId, harness.stamper.seqOf(agentId)))
+					if !personView {
+						start.Standing = harnessDaemonWithholdWork(start.Standing)
+					}
+					return &HarnessEventsReply{Events: []json.RawMessage{}, Next: start.After, Thread: start}, nil
 				}
 				settings := harness.settings
 				wait := time.Duration(params.WaitMs) * time.Millisecond
@@ -819,7 +900,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					return nil, ErrHarnessUiAnswerInvalid
 				}
 				// Respond refuses an acknowledgment, which only CTRUST's store records
-				return nil, harness.UiBroker().RespondConfirmed(agent.Id(), params.Response, SidecarActConfirmed)
+				return nil, harness.UiBroker().RespondConfirmed(ctx, agent.Id(), params.Response, SidecarActConfirmed)
 			},
 		},
 		{
@@ -916,30 +997,6 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 			},
 		},
 		{
-			// the summary's model call is the person's to spend, and the context it replaces is theirs (Q-UI-37)
-			Name:    HarnessDaemonMethodCompact,
-			Network: true,
-			Confirm: true,
-			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				if !person(ctx, call) {
-					return nil, ErrHarnessPersonOnly
-				}
-				params := &HarnessCompactParams{}
-				if err := harnessDaemonParams(call, params); err != nil {
-					return nil, err
-				}
-				harness, err := source.harness(call)
-				if err != nil {
-					return nil, err
-				}
-				agent, err := harnessDaemonAgent(harness, params.Agent)
-				if err != nil {
-					return nil, err
-				}
-				return nil, agent.Compact(ctx, params.Instructions)
-			},
-		},
-		{
 			Name:    HarnessDaemonMethodClose,
 			Network: true,
 			Confirm: true,
@@ -969,8 +1026,34 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				return nil, nil
 			},
 		},
+		{
+			// the person's "stop asking in this session" (harness_act_mark.go)
+			Name:    HarnessDaemonMethodStopAskingAway,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !person(ctx, call) {
+					return nil, ErrHarnessPersonOnly
+				}
+				params := &HarnessStopAskingAwayParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				harness, err := source.harness(call)
+				if err != nil {
+					return nil, err
+				}
+				agent, err := harnessDaemonAgent(harness, params.Agent)
+				if err != nil {
+					return nil, err
+				}
+				return nil, harness.StopAskingAwayActs(ctx, agent.Id())
+			},
+		},
 	}
-	return append(append(methods, harnessConsoleSessionMethod(source)), threadDaemonMethods(source)...)
+	methods = append(methods, harnessConsoleSessionMethod(source))
+	methods = append(methods, HarnessWorkDaemonMethods(&HarnessWorkDaemonArgs{Harness: source.harness, Person: person})...)
+	return slices.Concat(methods, threadDaemonMethods(source), keptDaemonMethods(source), standingApprovalDaemonMethods(source), assistantDaemonMethods(source))
 }
 
 // Preserves the log's envelopes and sequences while withholding private reports.

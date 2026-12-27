@@ -237,35 +237,17 @@ func (self *GitRepository) statusUpstream(ctx context.Context, status *GitStatus
 
 // The commits a reaches that b does not, and b's that a does not.
 func (self *GitRepository) aheadBehind(ctx context.Context, a EvsGitOid, b EvsGitOid) (int, int, error) {
-	walker := newGitPushSource(self.objects)
-	fromA, err := walker.closure(ctx, a)
-	if err != nil {
-		return 0, 0, err
-	}
-	fromB, err := walker.closure(ctx, b)
-	if err != nil {
-		return 0, 0, err
-	}
-	ahead, behind := 0, 0
-	for oid := range fromA {
-		if !fromB[oid] {
-			ahead += 1
-		}
-	}
-	for oid := range fromB {
-		if !fromA[oid] {
-			behind += 1
-		}
-	}
-	return ahead, behind, nil
+	ahead, behind, err := gitHistoryApart(ctx, newGitPushSource(self.objects), []EvsGitOid{a}, []EvsGitOid{b}, true, self.settings.HistorySlopCount)
+	return len(ahead), len(behind), err
 }
 
 // The untracked files, in path order: a directory holding no tracked path shown once, `dir/`, where it holds any
 // file the ignore rules leave in.
 func (self *GitRepository) untracked(index *GitIndex) ([]string, error) {
+	// each tracked path, true where a directory there is no change: a gitlink's, or one that isn't written here
 	tracked, trackedDirectories := map[string]bool{}, map[string]bool{}
 	for _, entry := range index.Entries {
-		tracked[entry.Path] = true
+		tracked[entry.Path] = entry.Mode == EvsGitModeGitlink || entry.Unwritten
 		for directory := entry.Path; ; {
 			slash := strings.LastIndexByte(directory, '/')
 			if slash < 0 {
@@ -329,7 +311,8 @@ func (self *GitRepository) untracked(index *GitIndex) ([]string, error) {
 			if directory != "" {
 				child = directory + "/" + entry.Name()
 			}
-			if tracked[child] {
+			if keeps, ok := tracked[child]; ok && (keeps || !entry.IsDir()) {
+				// a directory in a tracked file's place is untracked (changeState)
 				continue
 			}
 			info, err := self.fileSystem.Lstat(child)

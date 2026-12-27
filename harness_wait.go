@@ -113,6 +113,9 @@ type HarnessWait struct {
 	// When an external session has no local readiness channel, the
 	// next observation still belongs to this one wait and deadline.
 	sessionPoll *harnessSessionPoll
+	// The run's own time limit doesn't end it: whoever sets this moves the limit once the wait is over
+	// (resumeDeadline).
+	pausesRun bool
 	// Asked each time ready closes, before the wait begins too, on the waiting goroutine. The channel it
 	// answers goes on with this same wait, and nil ends it. A queue that
 	// wakes every waiter thus shows each of them one wait, not one per wake.

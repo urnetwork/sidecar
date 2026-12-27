@@ -1,6 +1,6 @@
 //go:build !sidecar_http && !ios_extension
 
-// §9's JSON routes, which server/cli/sockets serves at /socket/* and connect/api/bringyour.yml documents
+// §9's JSON routes, which server/cli/sockets serves at /socket/* and api/sidecar.yml documents
 // (§9.15). They name connect.Id, so they stay off the sidecar_http leg with the listeners and dialers
 // that use them: a page Worker does neither (§18). socket_ticket.go holds what rides inside them.
 //
@@ -18,7 +18,7 @@ import (
 // What one call or page carries at most, whatever the set's size (§9.5, D-SOCK-3).
 const SocketRegistrationPageMaxEntryCount = 1024
 
-// POST /socket/registrations (JSON, connect/api/bringyour.yml): the client's full set, so listen,
+// POST /socket/registrations (JSON, api/sidecar.yml): the client's full set, so listen,
 // heartbeat, drain and unlisten are one idempotent call; a set over 1,024 entries goes as pages (§9.5).
 type SocketRegistrationsArgs struct {
 	// Per client, increasing. A set's pages share it, and older sets are refused.
@@ -81,12 +81,12 @@ type SocketRegistration struct {
 	// Other names: empty, and absent from the wire.
 	StoreGenesis []byte `json:"store_genesis,omitempty"`
 	// tls/: the expiry the registration states, in Unix milliseconds, which Community's time box reads in place of a
-	// publish grant's (D-TLS-16; QD-1576, storage-plan-tls-grant-expiry's answer): on a Community network
-	// ValidateListen refuses one past, one more than 7 days ahead, 24 h on probation, and a registration that states
-	// none. A listener states the end of its own publish grant as its device's config reads it (socket_listen.go), and
+	// publish grant's (D-TLS-16; QD-1576, storage-plan-tls-grant-expiry's answer): in a network that keeps its own log
+	// ValidateListen refuses one past, one beyond what its plan allows, 7 days on Free, 24 h on probation and no bound on
+	// Pro and Team, and a registration that states none. A listener states the end of its own publish grant as its device's config reads it (socket_listen.go), and
 	// each call states it again, so the heartbeat that reaches it revokes the lease; the service keeps the newest with
-	// the lease, and a Community ticket carries it as its grant_expire_time_millis. Pro and Team read their grant's
-	// expiry and ignore it. 0 states none, and is absent from the wire; the service refuses one on any other namespace.
+	// the lease, and a Community ticket carries it as its grant_expire_time_millis. A network whose log is hosted reads
+	// its grant's expiry and ignores it. SocketPublishNoEndMillis states a publish that never ends. 0 states none, and is absent from the wire; the service refuses one on any other namespace.
 	// Outside the signed claim, since the service only caps it.
 	GrantExpireMillis int64 `json:"grant_expire_millis,omitempty"`
 }
@@ -173,6 +173,9 @@ type SocketRegistrationsResult struct {
 	// one; empty for every other status. A ticket's MAC under it is what admits (§9.6's step 1; owner decision 821,
 	// D-SOCK-23), so the answer goes only over TLS with no X25519 fallback (§6.9).
 	LeaseTicketKeys [][]byte `json:"lease_ticket_keys"`
+	// The plan's limit that denied an entry, so its person reads which one: one per entry, in the page's order, as
+	// Statuses, nil for an entry that no limit denied, and none at all where no entry was denied by one.
+	QuotaRefusals []*QuotaRefusal `json:"quota_refusals,omitempty"`
 	// The urnetwork-edge network's id, which admission steps 3 and 6 compare a ticket's to.
 	UrnetworkEdge *connect.Id `json:"urnetwork_edge"`
 	// §20 has stopped new streams, so a listener answers quota (§9.6's step 5).
@@ -205,10 +208,8 @@ type SocketFailedTicket struct {
 
 // POST /socket/find (§9.6). Exactly one of Name and NameToken names the group, as in a registration.
 //
-// Protocol, MinVersion and Alpn are §9.7's filter, and §2.8's sock-2 does not list them, so they stay off
-// the wire until it does (I-18, question plan-SOCK-metadata-rows). A dialer still fills them from its
-// settings, and Find answers for every protocol, version and ALPN meanwhile, so a mismatch is the
-// dialer's to catch: a claim carries the listener's protocol.
+// Protocol, MinVersion and Alpn are §9.7's filter, which §2.8's sock-2 lists (§9.6). A dialer fills them from its
+// settings and still checks the listener's claim, which carries its protocol.
 type SocketFindArgs struct {
 	// tls/, smtp/ and ur/ names, and evs/store (§9.4).
 	Name string `json:"name,omitempty"`

@@ -1,10 +1,11 @@
 // Choose whole installs from the instance's seals. Nothing here removes the daemon or its data.
-package main
+package cli
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -61,10 +62,8 @@ func urUninstallSelect(ctx context.Context, cli *urCli, options docopt.Opts, hom
 			if dir == "" {
 				continue
 			}
-			if project != "" {
-				_, err := os.Lstat(dir)
-				missing = errors.Is(err, os.ErrNotExist)
-			}
+			_, err := os.Lstat(dir)
+			missing = errors.Is(err, os.ErrNotExist)
 			if !missing {
 				if list.notes == "" {
 					list.notes = "In projects, left as they are (committed files your team may share):\n"
@@ -168,6 +167,34 @@ func runUrUninstallWhole(ctx context.Context, cli *urCli, options docopt.Opts) e
 			return err
 		}
 	}
+	// what a stopped install left goes back first; what stood before it can then be removed as any other install
+	unfinished, elsewhere, err := urUnfinishedInstalls(cli, state, home, project, urInstallNames(options))
+	if err != nil {
+		return err
+	}
+	cli.printf("%s", elsewhere)
+	if ready, err := urPutBackUnfinished(ctx, cli, unfinished, "Put this back?", yes, true, dry); err != nil || !ready {
+		return err
+	}
+	// a record that does not read keeps its own harness as it is, and no other
+	unreadable, err := urUnreadableInstalls(cli, state, project, urInstallNames(options))
+	if err != nil {
+		return err
+	}
+	putBack := map[string]bool{}
+	for _, install := range unfinished {
+		putBack[install.Harness] = true
+	}
+	if 0 < len(putBack) && len(urInstallNames(options)) == 0 {
+		// the list below would say that there is nothing to uninstall
+		seals, _, err := mcp.ReadHarnessSeals(state, cli.ingest.HarnessConfigByteCount)
+		if err != nil {
+			return err
+		}
+		if len(unreadable) == 0 && !slices.ContainsFunc(seals, func(seal *mcp.HarnessSeal) bool { return seal.ProjectDirectory == project }) {
+			return nil
+		}
+	}
 	rows, err := urUninstallSelect(ctx, cli, options, home, state, project)
 	if err != nil {
 		return err
@@ -183,6 +210,10 @@ func runUrUninstallWhole(ctx context.Context, cli *urCli, options docopt.Opts) e
 	})
 	var plans []*urRemovalRow
 	var failures, unowned []error
+	for _, harness := range slices.Sorted(maps.Keys(unreadable)) {
+		failures = append(failures, fmt.Errorf("%s failed: %w", harness, unreadable[harness]))
+	}
+	rows = slices.DeleteFunc(rows, func(row *urRemovalRow) bool { return row.project == project && unreadable[row.harness] != nil })
 	earlier := map[string][]string{}
 	for _, row := range rows {
 		if ctx.Err() != nil {
@@ -195,6 +226,9 @@ func runUrUninstallWhole(ctx context.Context, cli *urCli, options docopt.Opts) e
 		}
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s failed: %w", row.harness, err))
+			continue
+		}
+		if plan == nil && putBack[row.harness] {
 			continue
 		}
 		if plan == nil {

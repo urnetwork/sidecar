@@ -44,10 +44,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
 	"sync"
+	"time"
 
 	operator "github.com/urnetwork/operator-core"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -59,6 +61,9 @@ const (
 	ComputeApiRefusalNotBuilt = "not_built"
 	// The caller may not buy (§9.10).
 	ComputeApiRefusalMayNotBuy = "may_not_buy"
+	// The buyer has no sign-in, so nothing could sign them back in to what they buy (support 7334; UI-88): the app adds
+	// one and buys again. The host's other purchase routes answer the same word.
+	ComputeApiRefusalGuestSignInRequired = "guest_sign_in_required"
 	// The caller sees no charges or spend view (§9.10).
 	ComputeApiRefusalMayNotSee = "may_not_see"
 	// The spend view asks for the person's consented device (§14.3; Q-BAL-11).
@@ -80,6 +85,9 @@ type ComputeApiRefusal struct {
 	Status       int
 	Code         string
 	RetryAfterMs uint32
+	// Beside balance_cap and daily_limit, what the limits still let through, zero for nothing: the device fills it in.
+	// Named only where it is one.
+	MaxNanoUsd int64
 }
 
 // The status and code, nothing else.
@@ -146,6 +154,17 @@ func computeApiRefusal(status int, code string) *ComputeApiRefusal {
 	return &ComputeApiRefusal{Status: status, Code: code}
 }
 
+// A conflict's refusal, 409: for a purchase past a limit, with the most the limits let through now, or the wait until
+// openTime, when they let any through, nil for none. The wait is at most what the field holds, some 49 days.
+func ComputeApiLimitRefusal(code string, maxNanoUsd int64, openTime *time.Time, now time.Time) *ComputeApiRefusal {
+	refusal := computeApiRefusal(http.StatusConflict, code)
+	refusal.MaxNanoUsd = max(maxNanoUsd, 0)
+	if openTime != nil && now.Before(*openTime) {
+		refusal.RetryAfterMs = uint32(min(openTime.Sub(now).Milliseconds(), math.MaxUint32))
+	}
+	return refusal
+}
+
 // The checks §14.3's Auth column names, by the caller's rights.
 var (
 	computeApiSidecarOrNetwork = func(caller *ComputeApiCaller) *ComputeApiRefusal {
@@ -172,23 +191,23 @@ var (
 		return nil
 	}
 	computeApiMaySee = func(caller *ComputeApiCaller) *ComputeApiRefusal {
-		if _, member := caller.SeesMember(); !caller.SeesNetwork() && !member {
+		if _, member := caller.SeesMember(); !caller.SeesNetwork() && !member && !caller.readsAsOwner() {
 			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalMayNotSee)
 		}
 		return nil
 	}
 	computeApiMaySeeFromConsentedDevice = func(caller *ComputeApiCaller) *ComputeApiRefusal {
-		if (caller.Community || caller.LocalLog) && caller.Credential == ComputeApiCredentialNetwork && caller.CommunityOwnerSignedIn &&
+		if caller.Community && caller.Credential == ComputeApiCredentialNetwork && caller.CommunityOwnerSignedIn &&
 			caller.MemberId != nil && caller.Role == bridge.MemberRole_MEMBER_ROLE_OWNER {
 			return computeApiMaySee(caller)
 		}
-		if !caller.ConsentedDevice() {
+		if !caller.ConsentedDevice() && !caller.readsAsOwner() {
 			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalConsentedDeviceRequired)
 		}
 		return computeApiMaySee(caller)
 	}
 	computeApiMayRefund = func(caller *ComputeApiCaller) *ComputeApiRefusal {
-		if !caller.hasRole(bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN) {
+		if !caller.managesBilling() {
 			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalRoleRequired)
 		}
 		return nil
@@ -202,12 +221,30 @@ var (
 		}
 		return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
 	}
+	// Read the terms: a member's device or the network's credential, and a device of a network that keeps its own storage,
+	// for which api knows no member; never one that api knows as tagged, an enclave or admitted by a Delegation.
+	computeApiTermsRead = func(caller *ComputeApiCaller) *ComputeApiRefusal {
+		if caller.Tagged || caller.Enclave || caller.DelegationAdmitted {
+			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
+		}
+		if caller.Community && caller.Credential == ComputeApiCredentialSidecar && caller.SidecarId != nil {
+			return nil
+		}
+		return computeApiMemberDeviceOrNetwork(caller)
+	}
 	computeApiUntaggedMemberDevice = func(caller *ComputeApiCaller) *ComputeApiRefusal {
 		if caller.Credential == ComputeApiCredentialSidecar && caller.SidecarId != nil && caller.MemberId != nil &&
 			!caller.Tagged && !caller.Enclave && !caller.DelegationAdmitted {
 			return nil
 		}
 		return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
+	}
+	// Send request: a member's own device, or the member signed in on ur.io
+	computeApiMayRequest = func(caller *ComputeApiCaller) *ComputeApiRefusal {
+		if caller.Credential == ComputeApiCredentialNetwork && caller.WebSignedIn && caller.MemberId != nil {
+			return nil
+		}
+		return computeApiUntaggedMemberDevice(caller)
 	}
 	computeApiTiersMember = func(caller *ComputeApiCaller) *ComputeApiRefusal {
 		if caller.Credential == ComputeApiCredentialNetwork && !caller.CommunityOwnerSignedIn && !caller.WebSignedIn {
@@ -216,7 +253,7 @@ var (
 		return computeApiPaygoRead(caller)
 	}
 	computeApiPaygoRead = func(caller *ComputeApiCaller) *ComputeApiRefusal {
-		if caller.personSurface() || (caller.Community || caller.LocalLog) && caller.Credential == ComputeApiCredentialSidecar && caller.SidecarId != nil && !caller.Tagged && !caller.Enclave && !caller.DelegationAdmitted {
+		if caller.personSurface() || caller.Community && caller.Credential == ComputeApiCredentialSidecar && caller.SidecarId != nil && !caller.Tagged && !caller.Enclave && !caller.DelegationAdmitted {
 			return nil
 		}
 		return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
@@ -241,21 +278,21 @@ func computeApiRouteTable(settings *ComputeApiSettings) []*ComputeApiRoute {
 		return &ComputeApiRoute{Method: method, Path: path, queryKeys: queryKeys, authorize: authorize, settings: settings}
 	}
 	return []*ComputeApiRoute{
-		route(http.MethodGet, "/compute/balance", computeApiMayReadBalance),
+		route(http.MethodGet, "/compute/balance", computeApiMayReadBalance, "with"),
 		route(http.MethodPost, "/compute/checkout", computeApiMayBuy),
 		route(http.MethodPost, "/compute/credits/crypto", computeApiInvoiceDevice),
 		route(http.MethodGet, "/compute/tiers", computeApiTiersMember),
-		route(http.MethodPost, "/compute/request", computeApiUntaggedMemberDevice),
+		route(http.MethodPost, "/compute/request", computeApiMayRequest),
 		route(http.MethodGet, "/compute/paygo", computeApiPaygoRead),
 		route(http.MethodPost, "/compute/paygo", computeApiPaygoSetup),
 		route(http.MethodGet, "/compute/charges", computeApiMaySee, "cursor", "limit"),
 		route(http.MethodGet, "/compute/overruns", computeApiOverrunRead, "cursor"),
 		route(http.MethodPost, "/compute/overruns", computeApiOverrunWrite),
-		route(http.MethodGet, "/compute/statement", computeApiMaySee, "month"),
+		route(http.MethodGet, "/compute/statement", computeApiMaySee, "month", "part"),
 		route(http.MethodGet, "/compute/spend", computeApiMaySeeFromConsentedDevice, "by", "days"),
 		route(http.MethodPost, "/compute/refund", computeApiMayRefund),
 		route(http.MethodPost, "/compute/promo/redeem", computeApiMayBuy),
-		route(http.MethodGet, "/compute/terms", computeApiMemberDeviceOrNetwork),
+		route(http.MethodGet, "/compute/terms", computeApiTermsRead),
 		route(http.MethodPost, "/compute/terms", computeApiMayAcceptTerms),
 		route(http.MethodGet, "/compute/reserve", computeApiMemberDeviceOrNetwork, "enclave_id"),
 		route(http.MethodPost, "/compute/reserve", computeApiUntaggedMemberDevice),
@@ -310,7 +347,11 @@ func ComputeApiRoutes(settings *ComputeApiSettings) []*ComputeApiRoute {
 
 // A refusal as the client reads one.
 func computeApiRefusalAnswer(refusal *ComputeApiRefusal) *ComputeApiAnswer {
-	body, _ := json.Marshal(map[string]any{"code": refusal.Code, "retry_after_ms": refusal.RetryAfterMs})
+	fields := map[string]any{"code": refusal.Code, "retry_after_ms": refusal.RetryAfterMs}
+	if 0 < refusal.MaxNanoUsd {
+		fields["max_nano_usd"] = refusal.MaxNanoUsd
+	}
+	body, _ := json.Marshal(fields)
 	return &ComputeApiAnswer{Status: refusal.Status, Body: body}
 }
 

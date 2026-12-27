@@ -7,6 +7,8 @@
 //	always 0   a git-mode ref, a creates-only ref (a record-class stream, a deposit or the erasure ref), a config or
 //	           mailcfg repo, and any write while the network is outside §19.11's format2 gate (Format2Admitted), so
 //	           a format-1 network never writes a format-2 value
+//	listeners  the listeners repo's files are versionless whatever a caller or a rule says, and outside the gate 0,
+//	           as every write is there (DESIGN-COMPUTE §26.6; EvsListenersVersioning)
 //	explicit   the caller's "on" (0) or "off" (1), as §18.5 spells it: ur evs versioning, MCP's and the SDK's argument
 //	newest     else the path's newest version's: a path keeps its setting, and an edit of the rules moves no
 //	           existing path (owner decision 167)
@@ -112,14 +114,11 @@ func EvsVersioningFor(args *EvsVersioningArgs) (uint32, error) {
 		return 0, err
 	}
 	if args.RepoKind == protocol.RepoKind_REPO_KIND_LISTENERS {
-		switch {
-		case !args.Format2Admitted:
-			return 0, fmt.Errorf("%w: the listeners repo requires versionless storage", ErrEvsFormatUnsupported)
-		case args.RefMode != protocol.EvsRefMode_EVS_REF_FILE || args.CreatesOnly || args.Locked ||
-			options.Reserved != EvsReservedNone || options.Versioning == EvsVersioningOn:
+		if args.RefMode != protocol.EvsRefMode_EVS_REF_FILE || args.CreatesOnly || args.Locked ||
+			options.Reserved != EvsReservedNone || options.Versioning == EvsVersioningOn {
 			return 0, fmt.Errorf("%w: the listeners repo only takes versionless file writes", ErrEvsVersioningSetting)
 		}
-		return uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS), nil
+		return EvsListenersVersioning(args.Format2Admitted), nil
 	}
 	kept := uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT)
 	// always 0

@@ -86,7 +86,10 @@ func newConfigFollowWorld(t *testing.T, networkCount int, settings func() *sidec
 		network := sidecartest.NewAdmissionNet(t, tier)
 		t.Cleanup(network.Close)
 		// Each log lives at api. Set its hosted tier before any follower chooses a store (QD-1895).
-		net.Fakes().Quota.SetLimits(connect.Id(network.NetworkId()), &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{}})
+		// a limit that isn't named is not included, so a policy's save needs Pro's own (§20.4)
+		net.Fakes().Quota.SetLimits(connect.Id(network.NetworkId()), &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{
+			"acl_rules": 500, "acl_groups": 1, "acl_requests": 1, "acl_network_shares": 1,
+		}})
 		world.networks = append(world.networks, network)
 	}
 	world.instance, err = net.StartInstance("daemon", &sidecartest.TestInstanceArgs{Start: world.follow})

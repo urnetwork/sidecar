@@ -1343,8 +1343,12 @@ func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id
 		}
 		if sidecar.EvsSignedIsMoved(stored) {
 			held, offered, same := movedWitnessesOfOneRef(stored, signed)
+			arriving := merge != nil && merge.ownDevice && merge.arrival.GetState() == protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING
+			sameHead := same && held.GetVersion() == offered.GetVersion() && bytes.Equal(held.GetChain(), offered.GetChain())
 			switch {
-			case same && held.GetVersion() == offered.GetVersion() && bytes.Equal(held.GetChain(), offered.GetChain()):
+			case sameHead && arriving && !proto.Equal(held.GetRefsProof(), offered.GetRefsProof()):
+				// another ref came or went on since, so this one proves itself among other refs now
+			case sameHead:
 				if merge == nil {
 					request.Reply(&protocol.EvsPushReply{Version: version})
 					return
@@ -1362,8 +1366,8 @@ func (self *EvsEngine) fileReseedStatement(request *EvsRequest, refId sidecar.Id
 					request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 					return
 				}
-			case !same || merge == nil || merge.arrival.GetState() != protocol.EvsRepoState_EVS_REPO_MERGE_SEALED ||
-				head.Head.GetAuth() != nil || held.GetVersion() >= offered.GetVersion():
+			case !same || merge == nil || held.GetVersion() >= offered.GetVersion() ||
+				!arriving && (merge.arrival.GetState() != protocol.EvsRepoState_EVS_REPO_MERGE_SEALED || head.Head.GetAuth() != nil):
 				request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 				return
 			}

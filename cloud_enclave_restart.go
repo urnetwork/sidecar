@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The restart of an enclave in the person's own cloud (DESIGN-COMPUTE §11.7's fresh boot, §11.10, §11.11's own-cloud
 // row; QD-1542, QD-1840): every start of the VM is a new incarnation, with a B, a nonce and an invite of its own, so
@@ -120,6 +120,9 @@ func (self *CloudWizard) prepareRestart(ctx context.Context, read *CloudStackRea
 	})
 	if err != nil {
 		return nil, cloudBootstrapRefusal(err)
+	}
+	if err := self.checkEnclaveRelease(ctx, record, bootstrap); err != nil {
+		return nil, err
 	}
 	return self.writeNext(ctx, read, nextCloudIncarnation(record, bootstrap, nonce))
 }

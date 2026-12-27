@@ -39,7 +39,7 @@ func TestEnclaveKeeperDaemonStaysAwake(t *testing.T) {
 	}
 	started.daemon.ServeKeychain(instance, "")
 	pass := func() error {
-		return lifecycle.Housekeep(keeper.housekeeping(t.Context(), func() bool { return true }))
+		return lifecycle.Housekeep(keeper.housekeeping(t.Context(), func() bool { return true }, nil))
 	}
 	nameKeeper := func(id *Id) {
 		t.Helper()

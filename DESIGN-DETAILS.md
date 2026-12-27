@@ -1909,7 +1909,7 @@ Section 14 answers `evsb-m2-11-dead-record-shared-slot` (14.9), with none of its
 
 ## 3. Zero-knowledge proofs of TLS delivery for outbound mail (smtpproof; §14.5)
 
-Status: complete (2026-11-11)
+Status: complete (2026-11-11). **Replaced (DESIGN.md [owner decision 1214](DESIGN.md#od-1214), 2026-12-25):** the proof is VOLE-in-the-head, on phones, in browsers and on computers. The problem (3.1), the parts, the gate over them and their order stand. The Groth16 circuits, the Pedersen commitments, the shapes, the key sets, the ceremony and every measured time and size here are the first design's, and nothing in the code has them any more. DESIGN.md §14.5 and `smtpproof/SPEC.md` say what took their place.
 
 Tasks held until complete: SMTP-M9-07, SMTP-M9-08, SMTP-M9-09, SMTP-M9-13, SMTP-M9-32.
 
@@ -2693,7 +2693,7 @@ What stays a constant, as identifiers and cryptographic facts: the proof's 164 o
 - **SMTP-M9-38, the gate over bound parts** (M). 3.2.5, fence by fence, and the twins' tests.
 - **SMTP-M9-39, the prover over step parts** (M). The planner, groups, `split`, the suite order, the loader with its dumps and its accounting, `Measure`.
 - **SMTP-M9-40, key set 2** (M). `keyset.json` 2, one phase 1, `EnsureKeys`, the cache, the fetch, `-extend`, pins, several sets at the verifier; smtp-7's row before the fetch is enabled.
-- **OPS-M9-02, the key set's public path and the edge's key sets** (S). The static path under ur.io, `SmtpProofKeysUrl` in §18.9's table, `smtpedge.yml`'s `proof_key_sets` and the directory that holds each set's `keyset.json` and verifying keys. Running a production ceremony is outside this run.
+- **OPS-M9-02, the key set's public path and the edge's key sets** (S). The static path under ur.io, `SmtpProofKeysUrl` in §18.9's table, `smtpedge.yml`'s `proof_key_sets` and the directory that holds each set's `keyset.json` and verifying keys. Running a production ceremony is outside this run. It has not been run (2026-12-23), so no key set exists and nobody can send mail to an address outside URnetwork yet (DESIGN.md §14.5).
 
 **The drafted tasks that change.** SMTP-M9-04: `SmtpWireMessage.render` writes X-UR-Ref, Feedback-ID, From, Message-ID and, on a BULK message, List-Unsubscribe-Post first, then the fixed signature, then the full signature, then the message's other fields in their order; assembly refuses when those fields and the fixed signature's first line pass `HeaderHeadMaxByteCount`; the block bound becomes a setting. Every length stays fixed before the preamble, so `ByteCount` is unchanged. SMTP-M9-28: the checker takes 3.2.3 and 3.2.4, still importing nothing from the prover tree. SMTP-M9-29 and SMTP-M9-30: 3.6's new cells and rows. SMTP-M9-33: SPEC.md draft 3. SMTP-M9-27's remaining work is SMTP-M9-40's.
 
@@ -3948,6 +3948,9 @@ ApplyBase(V, base e at n)                        -- a verifier already standing 
       if e_k is a BASE: require bits[k] = 0                                                       else FORK
       else if V holds V[k]: require bits[k] = V[k]                                                else FORK
       require bits[k] = 2 only on an AuthorityProposal or AuthorityCosign                         else FORK
+  require the log part of rows = LogPart(ft) as V holds it, and the threshold that counts after e = the log's
+          (every V, api included; section 7.9's What a base must hold)
+                                                                                                  else FORK
   if V is a full reader:
       L := LogPart(ft = prev.folded_through ? prev.rows : StateAt(ft))
       require CheckHead(head(h.config_head_sha256), prev, L, rows): genesis, descent, records (BASEs included),
@@ -3970,6 +3973,10 @@ StartAtBase(V, b)                                -- a new device, a cold gate, o
               recompute A_1..A_{r(b)-1} from the genesis through the head's records, BASEs included, and require
               the result to equal entry r(b)'s prev_chain                                         else head_alarm
       settings in rows equal the head's ServiceSettings
+      unless V has checked b before: replay the head's records from the genesis, then the held entries to b-1;
+              every base's signer a config writer at the position before it, and rows(b), the threshold and
+              tail_verdicts the replay's, but where an older base's settings or policy decided (section 7.9's
+              A base with no log before it; owner decision 1174; not in the code yet)             else FORK
   S := Load(rows(b)); S.base := h; bits := decode(h.tail_verdicts)
   for k in ft+1..b-1: S := Reapply(S, e_k, bits[k]); V[k] := bits[k]
   ring := rows.ring + {applied tail ids}; retentionPoint := r(b); held := r(b)
@@ -4100,6 +4107,10 @@ a lying or diverged writer     a base whose bits, rows or fold disagree with a p
                                split; recovery is the revocation of the writer for compromise from the base's
                                position, whose cascade parks what it admitted, and a base from another writer, which
                                forked verifiers apply once the log reverses the lie (7.9's precedence row)
+a refused base, after a        the refusal is stored, never the base: authlog/ keeps
+restart                        {n, chain, signer_id, reason} and the rows of the base before, so the start stands there,
+                               judges the refused base again and stops again; one that could only begin past it stops
+                               too (section 7.9's What a base must hold)
 a tail over the cap            api refuses the base; a writer folds through the tip and publishes again; a base
                                appended past the cap forks every reader, as a bad base does
 a writer with no state at ft   a writer that started at the previous base holds its rows and StateAt from there;
@@ -4653,6 +4664,10 @@ EnsureWritable(repo)  1 require writer at S (ErrGkmNotWriter); 2 Run(c) the pend
                       generation still does not cover at S, even with evs's gate off (the writers' own rule,
                       §8.12), and while a non-holder leaf stands in a tree that wrapped it (R3's poisoned
                       case); 5 return CurrentRepoKey; the witness stop never holds 2 or 3 (owner decision 129)
+EnsureSealable(config) EnsureWritable for a statement's sealed body: 1 require a device that isn't read_only, though it
+                      writes no config head, since every member's device files statements and may rotate this group. A tagged
+                      device or an agents' enclave commits and rotates nothing here: it seals to the newest
+                      generation that covers, and waits (ErrGkmWait) for a member's device where none does
 DropKey(repo)         §10.5's depositor rule: the newest GenRotate gkm serves (GET repos/<id>/drop-key?since=),
                       verified; covers(g, n, now) at my state; now < drop_not_after_ms ≤ time_ms +
                       DropKeyLifetime + 10 min; g not below my pin, which then rises; else ErrGkmWait, and a
@@ -6179,7 +6194,7 @@ ImportStepUploadTime       18 h     and one whose content would take longer to u
 ImportHelperCount          64       helper refs one import may make
 ImportHelperDepth          8        helper refs nested one inside another
 ConflictBranchCount        64       conflict branches a ref may have before its sync stops
-GcMinInterval              24 h     between two git gc runs of one mount
+GcMinInterval              24 h     between two upkeep runs of one mount's store (8.2.11)
 ```
 
 #### 8.2.3 What a push carries
@@ -6839,7 +6854,7 @@ P_r   the publish lock of ref r (per mount, in memory): held by whoever builds a
       device's pushes to one ref take turns, so the second of two sibling pushes answers from the local ref
 L_r   the apply lock of ref r (EvsRefLocks, as landed): held for local state only: EvsGitRef, the journal file,
       the tips log and `git update-ref`; never across a request to evs or a wait
-M     the mount's upkeep lock: shared by every receive session, replay flush and publish; exclusive for git gc
+M     the mount's upkeep lock: shared by every receive session, replay flush and publish; exclusive for the store's upkeep (8.2.11)
 order M (shared), then P_r, then L_r; L_r is never held while taking P_r or waiting on evs;
       two refs' locks are never held together: a transaction touches one ref
 sync  takes L_r only, so it never waits on a push, and a push never waits on sync but for one local write
@@ -6935,7 +6950,7 @@ stopped   went on: until then a writer may re-create it at a pin below the set a
 
 #### 8.2.11 The bare repository's upkeep
 
-`EvsMounts.Add` sets, beside what it sets today: `transfer.hideRefs refs/ur`, `gc.auto 0`, `receive.autogc false`, `transfer.fsckObjects false`, `receive.denyNonFastForwards false`, `receive.denyDeletes false`, `core.logAllRefUpdates false`, `core.fsync objects,reference`, `core.fsyncMethod` `batch` on macOS and Windows and `fsync` elsewhere; a start sets the last two in a mount that lacks them. Force and delete are evs's to judge, by §11.8's table. The daemon runs `git gc --quiet --prune=2.weeks.ago` itself, holding M exclusively, at most once per `GcMinInterval`, when `git count-objects -v` shows over 2,000 loose objects or 50 packs. What must outlive a prune is reachable: evs's tips through `refs/ur/evs/`, queued commits through their local refs, conflict branches, an import's source through `refs/ur/import/`. What is not, the objects of a push that was refused or of a replay that stopped, is younger than two weeks or is fetched again. At a start, with no git child alive, the daemon deletes every `*.lock` under the bare repository's `refs/` and its `packed-refs.lock`, `HEAD.lock` and `config.lock`, and `EvsMounts.Add` does first where the repo is not mounted yet, for a stop during an earlier Add leaves no mount to start; while running, a lock older than `GitCommandTimeout` plus a minute is deleted before a retry.
+`EvsMounts.Add` sets, beside what it sets today: `transfer.hideRefs refs/ur`, `gc.auto 0`, `receive.autogc false`, `transfer.fsckObjects false`, `receive.denyNonFastForwards false`, `receive.denyDeletes false`, `core.logAllRefUpdates false`, `core.fsync objects,reference`, `core.fsyncMethod` `batch` on macOS and Windows and `fsync` elsewhere; a start sets the last two in a mount that lacks them. Force and delete are evs's to judge, by §11.8's table. The bare repository is the device's store of its repo, which `ur git` worktrees borrow (DESIGN-COMPUTE §52.2), so the daemon never runs `git gc` on it: git's own prune knows nothing of those worktrees. The daemon runs the store's upkeep instead, holding M exclusively, at most once per `GcMinInterval`, when `git count-objects -v` shows over 2,000 loose objects or 50 packs, or when two or more packs are of 4 MiB or more, as a large clone leaves them. For large packs alone it joins them and drops nothing. The upkeep packs with the system git's `pack-objects`, and drops an object older than two weeks only when no ref here and no root of a registered worktree reaches it. If it can't read one of those roots, it drops nothing. It ends with `git pack-refs --all --prune`. A store another process holds is left for the next turn. What must outlive a prune is reachable: evs's tips through `refs/ur/evs/`, queued commits through their local refs, conflict branches, an import's source through `refs/ur/import/`. What is not, the objects of a push that was refused or of a replay that stopped, is younger than two weeks or is fetched again. At a start, with no git child alive, the daemon deletes every `*.lock` under the bare repository's `refs/` and its `packed-refs.lock`, `HEAD.lock` and `config.lock`, and `EvsMounts.Add` does first where the repo is not mounted yet, for a stop during an earlier Add leaves no mount to start; while running, a lock older than `GitCommandTimeout` plus a minute is deleted before a retry.
 
 ### 8.3 Invariants and why they hold
 
@@ -7067,7 +7082,7 @@ evs                   entry folds for about 100,000 to 300,000 paths in all (eac
 
 The same history in git's own pack is about a tenth of that: evs seals records uncompressed (§11.6), so its bytes are the diffs' and the first versions' plaintext. That ratio is format 1's and not this section's to change.
 
-On the reading side a device's first sync of that ref fetches the same 8.2 GiB, rebuilds about ten trees a commit, and writes undeltified packs: by estimate 13 GiB in the bare repository before its first `git gc` and 2 GiB after. Its memory is 8.2.7's: the tree cache, the pending chunk and one commit's changes.
+On the reading side a device's first sync of that ref fetches the same 8.2 GiB, rebuilds about ten trees a commit, and writes undeltified packs: by estimate 13 GiB in the bare repository before its first upkeep (8.2.11) and 2 GiB after. Its memory is 8.2.7's: the tree cache, the pending chunk and one commit's changes.
 
 A push's hard limits, checked before anything is sent: 1,024 parts; 1,048,576 entry writes; 16 sources; §11.19's directory bounds on the tip's tree. A history with one first-parent step past a push's bounds, about a million commits merged at once, is imported through a helper ref the import makes for the merged side (8.2.6; QD-604).
 
@@ -7146,6 +7161,10 @@ evs's ref was re-seeded below the version     not a version applied in order: on
                                               still holds is kept, and can be pushed again
 an owned ref diverged (restored state)        a conflict branch, published; evs_conflict; the local ref follows evs
 the queue's push is refused for good          a hold with the code; `ur status`; the commits stay on the local ref
+the bare repository was deleted, or `ur git`  the next replay, push or git session makes it again and replays every ref
+  made one with no hooks in its place         from its first version; no alarm. A waiting push whose commits evs doesn't
+                                              hold is over: `ur status` says so, or its queued change ends refused,
+                                              and what waited behind it goes on. No ref is deleted by it
 a source ref cannot be replayed               the dependent ref waits (`waiting_source` in `ur status`), no alarm on it
 an import step is oversized                   the import makes a helper ref for the largest merged side and repeats
                                               until the step fits (8.2.6); nothing of the step is sent before it does
@@ -7363,7 +7382,7 @@ locks     a publish lock per ref serializes one device's pushes to it and is hel
           lock, so receive-pack and sync never race on a ref and neither waits on evs for the other
 ```
 
-**§11.11, after "Refs".** Add: "The bare repository hides `refs/ur/` (`transfer.hideRefs`), where the daemon keeps each ref's tip as evs holds it, and runs no automatic gc: the daemon runs `git gc` itself, at most daily."
+**§11.11, after "Refs".** Add: "The bare repository hides `refs/ur/` (`transfer.hideRefs`), where the daemon keeps each ref's tip as evs holds it, and runs no automatic gc." The daemon's own upkeep is 8.2.11's (DESIGN-COMPUTE §52.2).
 
 **§11.12, Export.** After "git-mode refs with their original oids" add: "rebuilt from each push's sealed commits, raw trees, tags and history blobs, replaying a push's sources first; a version a replaying reader refuses is reported and skipped to the ref's next DELETE".
 
@@ -7543,6 +7562,10 @@ Settings, in the client's `EvsSettings` unless marked evs:
 EpochFreshFor            5 s     a new name is tokenized only on a head verified this recently
 ReadEpochCount           8       token paths per path in one read request
 ListingCacheCount        2,048
+ReadShareByteCount       16 MiB  verified files and push records kept in memory for a client's later reads, in all, 0
+                                 for none (2 MiB on mobile, as iOS and Android builds set, 4 MiB on a browser Worker;
+                                 DESIGN-COMPUTE §53.4)
+ReadShareValueByteCount  1 MiB   the largest file kept, or read once for many callers (256 KiB on mobile)
 MapperSpread             10 min  the random delay of a mapper that did not rotate
 MapperBatchedLead        2 h     a batched epoch is mapped this long before due_by_ms
 MapPartFillByteCount     7 MiB   a part is closed at this size (1 MiB on mobile, as iOS and Android builds set,
@@ -15157,6 +15180,8 @@ Step 4 is why a row with an order recorded never simply fails. A holder that sta
 a crash after 2: the next run finds a file with no URI and asks acme.NewAccount(key, onlyReturnExisting),
 which returns the account the key already made
 ```
+
+A public name with an own address (DESIGN.md §13.10) makes the account by the same steps on the computer that serves it, an Owner's or Admin's: the person agreed to the terms as they published it, and the page shows the CAA record in the command's place. In the strong mode steps 1 to 3 (`PrepareAccount`) run before the host is mapped, because the record needs the URI and the mapping needs the record, and step 4 once the host is active.
 
 A key file that stands in the repo already is gone on from while the CA takes one of its keys, since it may hold the only keys of the domain's account. Step 1 writes a new one only where the repo was read and holds none, or the CA refused both keys of the one it holds. A repo that does not read, its store's holder away say, a local copy that does not, the keychain locked say, a CA that does not answer and a file of a format this build does not know end the run with nothing written. Where the repo holds none of use, or one with no URI, whose account no CAA record can name, the desktop's local copy (17.2.3) is gone on from in the same way and put in the repo first. The holders of the repo it stood in before know its key, a removed owner among them, and nothing shrinks in the new repo to say so: it is put there with a `next`, so its key change is due from the start.
 

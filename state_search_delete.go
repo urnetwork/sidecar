@@ -45,11 +45,9 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -635,27 +633,6 @@ func (self *SearchCache) ApplyLostRead(ctx context.Context, repoId Id, refId *Id
 	return errors.Join(errs...)
 }
 
-// Every repo the cache holds a file of, in order.
-func (self *SearchCache) RepoIds() ([]Id, error) {
-	entries, err := self.store.List("")
-	if err != nil {
-		return nil, err
-	}
-	repoIds := []Id{}
-	for _, entry := range entries {
-		name, _, _ := strings.Cut(entry.Name, "/")
-		idBytes, err := hex.DecodeString(name)
-		if err != nil {
-			continue
-		}
-		if repoId, err := IdFromBytes(idBytes); err == nil && !slices.Contains(repoIds, repoId) {
-			repoIds = append(repoIds, repoId)
-		}
-	}
-	slices.SortFunc(repoIds, Id.Cmp)
-	return repoIds, nil
-}
-
 // Ends every open read of a kept record of the repo, or with refId of one ref of it, clearing the object key each
 // holds: what a lost read leaves no reader holding.
 func (self *SearchCache) endReadsOf(repoId Id, refId *Id) {
@@ -865,12 +842,38 @@ func (self *Sidecar) raiseErasure(repoId Id, erasure *SidecarErasure) error {
 	return nil
 }
 
-// Raises the erasure event through the client's sink, for evs's erasers, which hold the client and not its Sidecar.
+// Raises the erasure event through the client's sink, for evs's erasers, which hold the client and not its Sidecar, and
+// keeps it while the erasure isn't done.
 func (self *EvsClient) raiseErasure(repoId Id, erasure *SidecarErasure) error {
 	event, err := newSidecarErasureEvent(repoId, erasure)
 	if err != nil {
 		return err
 	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if erasure.State == SidecarErasureDone {
+			delete(self.standingErasures[repoId], erasure.ErasureId)
+			return
+		}
+		if self.standingErasures == nil {
+			self.standingErasures = map[Id]map[Id]*SidecarErasure{}
+		}
+		if self.standingErasures[repoId] == nil {
+			self.standingErasures[repoId] = map[Id]*SidecarErasure{}
+		}
+		copied := *erasure
+		self.standingErasures[repoId][erasure.ErasureId] = &copied
+	}()
 	self.emit(event)
 	return nil
+}
+
+// raiseErasure of repoId's erasures, as an eraser's Progress. One of no state §5.4 names is logged.
+func (self *EvsClient) erasureProgress(repoId Id) func(erasure *SidecarErasure) {
+	return func(erasure *SidecarErasure) {
+		if err := self.raiseErasure(repoId, erasure); err != nil {
+			self.log.Warningf("[evs]an erasure in repo %s raised no event: %v", repoId, err)
+		}
+	}
 }

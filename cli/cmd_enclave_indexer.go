@@ -1,7 +1,7 @@
 // ur mail indexer grant and revoke (§11.10). The person controls their own
 // mailbox. Preview and confirmation both refuse callers under a harness.
 
-package main
+package cli
 
 import (
 	"context"
@@ -96,7 +96,8 @@ func urMailIndexerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 }
 
-// Tell the person which access can follow a verified replacement. Withdrawal
+// Tell the person which other computer the access can follow. At Cathedral
+// nothing verifies the one that replaces it, so no text says so. Withdrawal
 // cannot promise to erase existing copies or to stop delivery of new mail.
 func urMailIndexerQuestion(plan *sidecar.EnclaveMailboxPlan) string {
 	if plan.Revoke && plan.Consent.Provider == "" {
@@ -107,11 +108,13 @@ func urMailIndexerQuestion(plan *sidecar.EnclaveMailboxPlan) string {
 		return fmt.Sprintf("Withdraw your saved grant for %s on network %s? New grants stop immediately. Existing access may remain until the mailbox changes generation. Existing copies may remain.", reader, plan.NetworkId)
 	}
 	protection := "Trust label " + sidecar.HarnessSanitizeLine(plan.Consent.Label) + " · " + sidecar.EnclaveHolderNotice(plan.Consent.Provider, "", "indexer")
+	replacement := "A verified replacement on the same provider with the same label"
 	if plan.Consent.Provider == sidecar.EnclaveProviderCathedral {
 		protection = sidecar.EnclaveCathedralBadge + ". URnetwork and Cathedral can read stored mail, including password reset messages."
+		replacement = "A computer that replaces it there"
 	}
-	return fmt.Sprintf("Network %s, member %s, mailbox %s\n%s, device %s\n%s\nA verified replacement on the same provider with the same label may also read this mailbox.\nAllow this indexer to read and search your stored mail?",
-		plan.NetworkId, plan.MemberId, plan.MailboxId, reader, plan.SidecarId, protection)
+	return fmt.Sprintf("Network %s, member %s, mailbox %s\n%s, device %s\n%s\n%s may also read this mailbox.\nAllow this indexer to read and search your stored mail?",
+		plan.NetworkId, plan.MemberId, plan.MailboxId, reader, plan.SidecarId, protection, replacement)
 }
 
 // An acknowledgment for one version cannot authorize a different version.

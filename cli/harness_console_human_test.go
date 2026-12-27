@@ -1,6 +1,6 @@
 // The live console over a daemon's private inputs: one counts in Needs you and takes no key, its takeover sends the
 // value to the daemon alone, Escape leaves it waiting, and over SSH the console names the device to answer at.
-package main
+package cli
 
 import (
 	"bytes"

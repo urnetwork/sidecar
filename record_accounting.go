@@ -13,6 +13,9 @@
 // hash, position or type, so events taken from AddEventCallback mirror with those empty and are not deduplicated by
 // statement; the follower that applies the statement (TEAM-M2-10, CORE-M2-03) fills RecordAccountingEvent whole.
 //
+// A member's device that was removed is written by RecordAccounting.giveWords instead, from the state's rows, with what
+// this device judged of it (record_judged_word.go): no event of §5.4's says it yet.
+//
 // Events arrive on whatever goroutine raised them and must not block (SidecarEventFunction), so Queue only queues, and
 // the record's loop mirrors what waits (SidecarRecord.Run). Safe for concurrent use.
 
@@ -85,6 +88,9 @@ type RecordAccounting struct {
 
 	stateLock sync.Mutex
 	queued    []*RecordAccountingEvent
+	// the removed devices this run has nothing more to say of, and the writers it gave a word on (record_judged_word.go)
+	wordsGiven  map[Id]bool
+	wordWriters map[Id]bool
 }
 
 // A RecordAccountingEvent from a SidecarEvent, with what the event carries; false for another kind.

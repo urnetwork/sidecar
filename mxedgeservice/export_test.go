@@ -322,14 +322,14 @@ func NewWakeHolds(ctx context.Context, push sidecar.Push, settings *MxEdgeSettin
 	return newMxWakeHolds(ctx, push, settings, clock, newMxMetrics(metrics))
 }
 
-// Takes one hold for networkId, false past a bound.
-func (self *mxWakeHolds) Acquire(networkId sidecar.Id) bool {
-	return self.acquire(networkId)
+// Takes one hold for networkId's session from sender, false past a bound.
+func (self *mxWakeHolds) Acquire(networkId sidecar.Id, sender netip.Addr) bool {
+	return self.acquire(networkId, sender)
 }
 
 // Gives back one hold.
-func (self *mxWakeHolds) Release(networkId sidecar.Id) {
-	self.release(networkId)
+func (self *mxWakeHolds) Release(networkId sidecar.Id, sender netip.Addr) {
+	self.release(networkId, sender)
 }
 
 // Hints route's receivers, as a network's first hold to find no listener does.

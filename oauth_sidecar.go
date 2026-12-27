@@ -156,6 +156,14 @@ func (self *serviceEgressOverlayHolder) installed() ServiceEgressOverlay {
 	return self.overlay
 }
 
+// Whether this device has a way to its network's private names now: an overlay, installed by a host where it is held.
+func (self *ServiceEgress) hasOverlay() bool {
+	if holder, ok := self.overlay.(*serviceEgressOverlayHolder); ok {
+		return holder.installed() != nil
+	}
+	return self.overlay != nil
+}
+
 // See ServiceEgressOverlay.
 func (self *serviceEgressOverlayHolder) PrivateName(host string) bool {
 	overlay := self.installed()

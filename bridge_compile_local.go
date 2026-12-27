@@ -20,6 +20,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,6 +37,37 @@ const bridgeBindingCacheName = "bindings.json"
 
 // The binding cache file's format: a reader refuses a higher one rather than misread it.
 const bridgeBindingCacheFormat = 1
+
+// The zones a network's private names answer under (§12.9), the label's own first, and the labels its zone publishes: what
+// a running member follows (bridge_name_zones.go) and an app hands to its VPN component's Forwarder.
+type BridgeNameZones struct {
+	Zones []string
+	// Nil while the zone was not read yet, so nobody takes it for a zone that publishes nothing.
+	PublishedNames []string
+}
+
+// Whether the two hold the same zones and names in the same order. Nil holds none.
+func (self *BridgeNameZones) equal(other *BridgeNameZones) bool {
+	if self == nil || other == nil {
+		return self == other
+	}
+	return slices.Equal(self.Zones, other.Zones) && slices.Equal(self.PublishedNames, other.PublishedNames)
+}
+
+// A digest of what the two lists hold, which a stored compile is compared by; empty where both are empty, and for nil.
+func (self *BridgeNameZones) digest() []byte {
+	if self == nil || len(self.Zones) == 0 && len(self.PublishedNames) == 0 {
+		return nil
+	}
+	hash := sha256.New()
+	for _, names := range [][]string{self.Zones, self.PublishedNames} {
+		fmt.Fprintf(hash, "%d\n", len(names))
+		for _, name := range names {
+			fmt.Fprintf(hash, "%d %s\n", len(name), name)
+		}
+	}
+	return hash.Sum(nil)
+}
 
 // What the host knows of itself, the compile's inputs beside the config: equal inputs give equal bytes
 // (DESIGN-DETAILS 12.2.4's local row).
@@ -126,6 +158,8 @@ func DefaultBridgeCompileSettings() *BridgeCompileSettings {
 // One sidecar's binding as a verifier accepted it: its signatures over the body api stored, the network and sidecar
 // the caller asked about, and an identity key the caller compares with the config's.
 type BridgeBinding struct {
+	// The network it was verified for: this device's own, or the sharing network of a share's host.
+	NetworkId         Id
 	SidecarId         Id
 	ClientId          Id
 	ClientPublicKey   []byte
@@ -167,6 +201,7 @@ func verifyBridgeBinding(signedBinding []byte, networkId Id, sidecarId Id, admit
 		return nil, fmt.Errorf("%w: a binding under another identity key than the config admits", ErrSidecarBindingInvalid)
 	}
 	return &BridgeBinding{
+		NetworkId:         networkId,
 		SidecarId:         sidecarId,
 		ClientId:          binding.ClientId,
 		ClientPublicKey:   bytes.Clone(binding.ClientPublicKey),

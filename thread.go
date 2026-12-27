@@ -74,6 +74,9 @@ const (
 	ThreadWhatPullRequest ThreadWhat = 15
 	// a repository the check could not read, filed unverified (§36.10)
 	ThreadWhatUnreadable ThreadWhat = 16
+	// work a jj repository keeps in no git ref (DESIGN-THIRD-PASS.md 52.5): a change that no remote ref holds, or a
+	// workspace's files that jj has not recorded in one
+	ThreadWhatChange ThreadWhat = 17
 
 	// the Harness's own leftovers (§36.7's harness row)
 	ThreadWhatLaterList   ThreadWhat = 20
@@ -162,6 +165,10 @@ const (
 	ThreadEvidenceCleared ThreadEvidence = 12
 	// the person dropped it as never open, a false filing of the check that found it (§36.17)
 	ThreadEvidenceNotOpen ThreadEvidence = 13
+	// of a waiting action that was dropped on another device: the one that asked for it says that nothing runs it any
+	// more, or that it had started before
+	ThreadEvidenceTakenBack ThreadEvidence = 14
+	ThreadEvidenceStarted   ThreadEvidence = 15
 )
 
 var (
@@ -191,7 +198,7 @@ type ThreadWhere struct {
 	Branch      string
 	Paths       []string
 	PullRequest string
-	// a question's call or message id
+	// a question's call or message id, a stash's message, or a jj change's id
 	Message string
 	// the tip, stash or HEAD the thread names
 	Oid *EvsGitOid
@@ -205,6 +212,8 @@ type ThreadWhere struct {
 	RefsReadMillis int64
 	// SHA-256 of uncommitted state for §36.9's again, or a problem's tool call identity (QD-1997).
 	Fingerprint []byte
+	// the requests a parked call waited on, the newest last: the person's Drop takes them back, after a restart too
+	ApprovalIds []Id
 }
 
 // A thread's close: who, when and the evidence.
@@ -267,6 +276,7 @@ func (self *Thread) Clone() *Thread {
 		copied.Where.Oid = &oid
 	}
 	copied.Where.Fingerprint = bytes.Clone(self.Where.Fingerprint)
+	copied.Where.ApprovalIds = slices.Clone(self.Where.ApprovalIds)
 	if self.Close != nil {
 		close := *self.Close
 		copied.Close = &close
@@ -320,6 +330,8 @@ func (self *Thread) Key() string {
 			if where.Oid != nil {
 				return fmt.Sprintf("work|%s|stash|%s", repository, where.Oid)
 			}
+		case ThreadWhatChange:
+			return fmt.Sprintf("work|%s|change|%s|%s", repository, where.Message, threadChangeFolder(where))
 		case ThreadWhatPullRequest:
 			// a pull request and its branch are one thing, whichever a scan met first
 			if where.Branch != "" {
@@ -346,6 +358,14 @@ func (self *Thread) Key() string {
 // A repository's name as threads match it: a folder without its trailing separator, an ur:// path as written.
 func threadRepositoryKey(repository string) string {
 	return strings.TrimRight(repository, "/")
+}
+
+// The workspace a jj finding is of, "" for a change's, which a workspace may hold today and another tomorrow.
+func threadChangeFolder(where *ThreadWhere) string {
+	if where.Message != "" {
+		return ""
+	}
+	return where.Worktree
 }
 
 // Whether the thing a dropped thread named stands as it was when it was dropped (§36.9's again): the same tip, stash
@@ -429,6 +449,9 @@ type ThreadSettings struct {
 	AmberAfter time.Duration
 	// How long a new thread waits before its first weekly digest entry, one day (§36.15).
 	DigestAfter time.Duration
+	// How soon a weekly check that failed is tried again: an app's storage may only just be opening, and a browser's page
+	// is not open for long. Each further failure doubles it, up to FolderInterval.
+	DigestRetryDelay time.Duration
 	// How deep an added folder's repositories are found: 4 levels (§36.8's adding).
 	FolderDepth int
 	// How often an added folder is scanned while the device is in use: 15 minutes (§36.8's when).
@@ -452,8 +475,6 @@ type ThreadSettings struct {
 	ProseParagraphCharCount int
 	// The longest the end check takes at a run's end before it files what it read and lets the run end: 2 minutes.
 	EndCheckTimeout time.Duration
-	// How long after a closed run's work could not be saved its workspace is tried again: 1 minute. None tries once.
-	WorkspaceRetry time.Duration
 	// How long the reads of the threads a run waits on, at its end or before the answer to the person's next message,
 	// wait together for the vault before they go by the threads this device holds (D-PAR-10): 2 s.
 	RunSyncTimeout time.Duration
@@ -502,6 +523,7 @@ func DefaultThreadSettings() *ThreadSettings {
 		DroppedKept:         30 * 24 * time.Hour,
 		AmberAfter:          7 * 24 * time.Hour,
 		DigestAfter:         24 * time.Hour,
+		DigestRetryDelay:    5 * time.Second,
 		FolderDepth:         4,
 		FolderInterval:      15 * time.Minute,
 		FolderStable:        time.Hour,
@@ -516,7 +538,6 @@ func DefaultThreadSettings() *ThreadSettings {
 		},
 		ProseParagraphCharCount: 4096,
 		EndCheckTimeout:         2 * time.Minute,
-		WorkspaceRetry:          time.Minute,
 		RunSyncTimeout:          2 * time.Second,
 		FinishParallel:          4,
 		ArchiveByteCount:        128 * 1024 * 1024,
@@ -534,6 +555,20 @@ func threadSettingsOr(settings *ThreadSettings) *ThreadSettings {
 		return DefaultThreadSettings()
 	}
 	return settings
+}
+
+// The most requests a parked call's thread names, the newest kept: a call whose effect changes asks anew each time.
+const threadApprovalMaxCount = 32
+
+// The requests in held and then in more, each once, the oldest dropped past the bound.
+func threadApprovalIds(held []Id, more []Id) []Id {
+	approvalIds := slices.Clone(held)
+	for _, approvalId := range more {
+		if approvalId != (Id{}) && !slices.Contains(approvalIds, approvalId) {
+			approvalIds = append(approvalIds, approvalId)
+		}
+	}
+	return approvalIds[max(0, len(approvalIds)-threadApprovalMaxCount):]
 }
 
 // Holds text to its bound in characters and to printable text: no control character but a tab, and valid UTF-8.
@@ -628,6 +663,9 @@ func (self *Thread) validate(settings *ThreadSettings) error {
 	if len(where.Fingerprint) != 0 && len(where.Fingerprint) != sha256.Size {
 		return refused("a fingerprint that is no SHA-256")
 	}
+	if len(where.ApprovalIds) != 0 && self.What != ThreadWhatParkedCall || threadApprovalMaxCount < len(where.ApprovalIds) {
+		return refused("requests that are no parked call's, or too many")
+	}
 	switch {
 	case (self.State == ThreadStateFinished || self.State == ThreadStateDropped) && self.Close == nil:
 		return refused("a closed state without its close")
@@ -700,6 +738,9 @@ func threadBodyOf(thread *Thread, replaces *Id, joins ...Id) *protocol.ThreadBod
 	}
 	if thread.Where.Oid != nil {
 		body.Where.Oid = bytes.Clone(thread.Where.Oid[:])
+	}
+	for _, approvalId := range thread.Where.ApprovalIds {
+		body.Where.ApprovalIds = append(body.Where.ApprovalIds, bytes.Clone(approvalId[:]))
 	}
 	if thread.Close != nil {
 		body.Close = &protocol.ThreadClose{
@@ -796,6 +837,13 @@ func threadFromBody(body *protocol.ThreadBody, settings *ThreadSettings) (*Threa
 		}
 		value := EvsGitOid(oid)
 		thread.Where.Oid = &value
+	}
+	for _, value := range where.GetApprovalIds() {
+		approvalId, ok := optionalId(value)
+		if !ok || approvalId == nil {
+			return nil, nil, refused("a request's id that is no id")
+		}
+		thread.Where.ApprovalIds = append(thread.Where.ApprovalIds, *approvalId)
 	}
 	if close := body.GetClose(); close != nil {
 		thread.Close = &ThreadClose{

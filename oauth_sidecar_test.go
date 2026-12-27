@@ -63,9 +63,6 @@ func TestSidecarServiceDefinitionsListNoneWithoutPolicy(t *testing.T) {
 		t.Errorf("with no attestation component: %v, %v", definitions, err)
 	}
 
-	if computePolicyReleaseKeys != "" {
-		t.Skip("this build pins a release key, whose copy may carry services")
-	}
 	withAttest := testComputeSidecar()
 	withAttest.compute.Store(newSidecarComputeComponents(withAttest, []*sidecarComputeRegistration{
 		newSidecarComputeRegistration(oauthComponentName, newOauthComponent, nil),

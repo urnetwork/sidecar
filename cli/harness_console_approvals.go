@@ -3,7 +3,7 @@
 // terminal. Where the network's rules count no approval from this device, it offers Deny alone and names the devices to
 // approve on. One that comes in while the person types counts in the pill and takes over
 // nothing, so no key meant for the prompt can answer it.
-package main
+package cli
 
 import (
 	"context"
@@ -22,6 +22,8 @@ type urHarnessWaitingApproval struct {
 	id   sidecar.Id
 	kind string
 	text string
+	// the request that the rows last showed with its answers, which the decision names
+	requestSha256 string
 }
 
 // Keeps the run's waiting approvals, oldest first, from their events.
@@ -63,8 +65,9 @@ func (self *urHarnessView) approvalHere(ctx context.Context, approval *urHarness
 	if index < 0 {
 		return nil, false, nil
 	}
-	// a template's count of uses and a calendar write's events are chosen with ur approve's options
-	if found := reply.Items[index]; !found.Template && found.Kind != urApproveEventsKind && len(found.Decisions) != 0 {
+	// a template's count of uses and a calendar write's events are chosen with ur approve's options, and it shows a
+	// message's files whole first
+	if found := reply.Items[index]; !found.Template && found.Kind != urApproveEventsKind && found.Files == nil && len(found.Decisions) != 0 {
 		item = found
 	}
 	return item, true, nil
@@ -98,11 +101,12 @@ func (self *urHarnessLiveScreen) approvalRows(ctx context.Context, approval *urH
 		note("device", "Decide it on another of your devices, with a presence key, or with ur approve "+approval.id.String())
 		return
 	}
+	approval.requestSha256 = item.RequestSha256
 	if item.Channel == "presence" {
 		note("presence", "This device made the request, so your presence key signs the answer.")
 	}
 	if item.Uncounted {
-		note("elsewhere", urApproveElsewhere(item))
+		note("elsewhere", urApproveCountedOn(item))
 	} else if 0 < len(item.Elsewhere) {
 		note("elsewhere", "Also waiting on "+strings.Join(item.Elsewhere, ", ")+".")
 	}
@@ -119,5 +123,5 @@ func (self *urHarnessLiveScreen) decideApproval(ctx context.Context, target urHa
 	if approval == nil {
 		return nil
 	}
-	return self.view.call(ctx, urMethodApprovalsRequest, &urRequestDecideParams{Network: self.view.network, ApprovalId: approval.id, Decision: target.choice}, nil)
+	return self.view.call(ctx, urMethodApprovalsRequest, &urRequestDecideParams{Network: self.view.network, ApprovalId: approval.id, RequestSha256: approval.requestSha256, Decision: target.choice}, nil)
 }

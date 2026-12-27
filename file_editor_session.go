@@ -36,16 +36,39 @@ type fileEditorVersion struct {
 	link           *protocol.FileLink
 	size           uint64
 	changedSeconds int64
-	writer         string
-	location       string
-	viewOnly       string
-	path           string
-	token          string
-	data           []byte
+	// The device that signed it, in a repo.
+	signerId Id
+	// Who made a repo's version by the word of the version itself (fileWriter), and whether its sealed provenance names
+	// an agent.
+	writer  string
+	byAgent bool
+	// Who changed it, once named (file_change.go).
+	change   fileChange
+	named    bool
+	location string
+	viewOnly string
+	path     string
+	token    string
+	data     []byte
 	// The push that made an EVS file's version, zero for any other file's, and for one a draft or a lease was kept on.
 	pushId Id
 	// The agents told of the save that made this version, by name.
 	told []string
+}
+
+// Who changed the version, as the person is told: what the config and their record say, else the agent that the version's
+// own provenance names. Of a version with neither only its writer is known, and an id is never said.
+func (self *fileEditorVersion) changedBy() fileChange {
+	if self.change.by != "" || self.writer == "" || self.writer == fileWriterPerson {
+		return self.change
+	}
+	if self.byAgent {
+		return fileChange{by: FileChangedByAgent, writer: self.writer}
+	}
+	if _, err := ParseId(self.writer); err == nil {
+		return self.change
+	}
+	return fileChange{writer: self.writer}
 }
 
 // A session-scoped store verifies the person's authority on every call.
@@ -71,14 +94,17 @@ type FileEditorResult struct {
 	DraftId             string `json:"draft_id,omitempty"`
 	EditByteCount       int    `json:"edit_byte_count"`
 	DraftIntervalMillis int64  `json:"draft_interval_millis"`
-	Writer              string `json:"writer,omitempty"`
-	ChangedSeconds      int64  `json:"changed_seconds,omitempty"`
-	Waiter              string `json:"waiter,omitempty"`
-	State               string `json:"state"`
-	Path                string `json:"path"`
-	Version             string `json:"version"`
-	Text                string `json:"text"`
-	ReadOnly            string `json:"read_only,omitempty"`
+	// Who changed it, as a FileCard says it.
+	ChangedBy      string `json:"changed_by,omitempty"`
+	Writer         string `json:"writer,omitempty"`
+	WriterDevice   string `json:"writer_device,omitempty"`
+	ChangedSeconds int64  `json:"changed_seconds,omitempty"`
+	Waiter         string `json:"waiter,omitempty"`
+	State          string `json:"state"`
+	Path           string `json:"path"`
+	Version        string `json:"version"`
+	Text           string `json:"text"`
+	ReadOnly       string `json:"read_only,omitempty"`
 	// What a save tells the person: the file's name in its own place, the version an EVS file has now, and the lines
 	// the save added to and removed from the version it replaced.
 	Name          string `json:"name,omitempty"`
@@ -104,6 +130,23 @@ func (self *FileEditorResult) countLines(before, after []byte) {
 		self.RemovedCount += change.Count1
 		self.AddedCount += change.Count2
 	}
+}
+
+// Says on the answer who changed version.
+func (self *FileEditorResult) setChange(version *fileEditorVersion) {
+	change := version.changedBy()
+	self.ChangedBy, self.Writer, self.WriterDevice, self.ChangedSeconds = change.by, change.writer, change.device, version.changedSeconds
+}
+
+// Who changed it in the one name a transcript's line has for them: the person, or their other device by its name.
+func (self *FileEditorResult) writerName() string {
+	switch {
+	case self.ChangedBy != FileChangedByYou:
+		return self.Writer
+	case self.WriterDevice != "":
+		return self.WriterDevice
+	}
+	return fileWriterPerson
 }
 
 // State belongs to one editor. Only one operation can use its current
@@ -207,6 +250,13 @@ func (self *fileEditorSession) retry(ctx context.Context) (*FileEditorResult, er
 	return self.commit(ctx, self.mine, "")
 }
 
+// Says who changed the version that the person is shown next.
+func (self *fileEditorSession) nameChange(ctx context.Context, version *fileEditorVersion) {
+	if store, ok := self.store.(*fileOpenStore); ok && store.sidecar != nil {
+		store.sidecar.nameFileChange(ctx, version)
+	}
+}
+
 // Saves the draft as it stands, with the checks of a Save in the editor.
 func (self *fileEditorSession) finish(ctx context.Context) (*FileEditorResult, error) {
 	if err := self.begin(); err != nil {
@@ -245,7 +295,8 @@ func (self *fileEditorSession) settle(ctx context.Context, current *fileEditorVe
 // Return the bytes and conflict state the session will show next.
 func (self *fileEditorSession) result(state string, version *fileEditorVersion, data []byte) *FileEditorResult {
 	text := fileEditorDecode(data, self.settings)
-	result := &FileEditorResult{State: state, DraftIntervalMillis: self.settings.DraftInterval.Milliseconds(), Writer: version.writer, ChangedSeconds: version.changedSeconds, Path: version.path, Version: version.token, Text: text.text, ReadOnly: text.reason}
+	result := &FileEditorResult{State: state, DraftIntervalMillis: self.settings.DraftInterval.Milliseconds(), Path: version.path, Version: version.token, Text: text.text, ReadOnly: text.reason}
+	result.setChange(version)
 	result.describe(version)
 	return result
 }
@@ -360,6 +411,7 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 		}
 		merged := fileEditorMerge(self.base.data, mine, current.data)
 		if passed || len(merged.Regions) > 0 {
+			self.nameChange(ctx, current)
 			self.conflict, self.waiting = current, false
 			return self.result("conflict", current, merged.Content), nil
 		}
@@ -372,6 +424,7 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 		if self.setHold != nil {
 			self.setHold(false)
 		}
+		self.nameChange(ctx, current)
 		return self.result("draft_kept", current, current.data), nil
 	case "copy":
 		over, state = &fileEditorVersion{path: fileEditorCopyPath(current.path)}, "copied"
@@ -407,11 +460,14 @@ func (self *fileEditorSession) saved(ctx context.Context, state string, over, cu
 	if self.setHold != nil {
 		self.setHold(false)
 	}
+	named := current
+	if state == "merged" {
+		named = over
+	}
+	self.nameChange(ctx, named)
 	result := self.result(state, current, current.data)
 	result.countLines(over.data, current.data)
-	if state == "merged" {
-		result.Writer, result.ChangedSeconds = over.writer, over.changedSeconds
-	}
+	result.setChange(named)
 	if err := self.store.finish(ctx, false); err != nil {
 		return result, err
 	}

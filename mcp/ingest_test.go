@@ -1141,13 +1141,12 @@ func (self *ingestTestRunView) RunTainted(runId sidecar.Id) bool {
 	return self.network.runs.Tainted(runId)
 }
 
-// What RECORD's own writer runs on in a test, over sidecartest.FakeRecordStreams, and its member's vault. It has no
-// spool: a record opened ready for direct writes on an unlocked device spools nothing.
-func (self *ingestTestEnv) recordArgs(t *testing.T) (*sidecar.SidecarRecordArgs, sidecar.Id) {
+// What RECORD's own writer runs on in a test, over sidecartest.FakeRecordStreams, its journal in store, and the
+// member's vault it writes. A nil spool is a device's that stays unlocked, so no draft spools.
+func newIngestTestRecordArgs(t *testing.T, clock sidecar.Clock, store sidecar.SidecarStore, spool sidecar.RecordSpool, runs sidecar.RecordRunView) (*sidecar.SidecarRecordArgs, sidecar.Id) {
 	t.Helper()
-	env, ctx := self, t.Context()
-	streams := sidecartest.NewFakeRecordStreams(env.clock, nil, nil)
-	vaultId, err := streams.NewRepo(ctx)
+	streams := sidecartest.NewFakeRecordStreams(clock, nil, nil)
+	vaultId, err := streams.NewRepo(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1164,7 +1163,7 @@ func (self *ingestTestEnv) recordArgs(t *testing.T) (*sidecar.SidecarRecordArgs,
 	}
 	auth := sidecartest.NewFakeRecordAuth()
 	auth.Append(&sidecartest.FakeRecordAuthFixture{
-		TimeMillis:   env.clock.Now().UnixMilli(),
+		TimeMillis:   clock.Now().UnixMilli(),
 		IdentityKeys: map[sidecar.Id][]byte{sidecarId: publicKey},
 		Members:      map[sidecar.Id]sidecar.Id{sidecarId: memberId},
 		Sponsors:     map[sidecar.Id]sidecar.Id{},
@@ -1175,10 +1174,6 @@ func (self *ingestTestEnv) recordArgs(t *testing.T) (*sidecar.SidecarRecordArgs,
 		}},
 		Vaults: map[sidecar.Id]sidecar.Id{memberId: vaultId},
 	})
-	store, err := env.network.LocalStore().Directory("record", "record")
-	if err != nil {
-		t.Fatal(err)
-	}
 	return &sidecar.SidecarRecordArgs{
 		SidecarId:         sidecarId,
 		IdentityPublicKey: publicKey,
@@ -1191,12 +1186,35 @@ func (self *ingestTestEnv) recordArgs(t *testing.T) (*sidecar.SidecarRecordArgs,
 				Type:      uint32(signedType),
 			}, nil
 		},
-		Runs:     &ingestTestRunView{network: env.network},
+		Spool:    spool,
+		Runs:     runs,
 		Streams:  streams.For(sidecarId),
 		Auth:     func() sidecar.RecordAuthView { return auth.Tip() },
-		Clock:    env.clock,
+		Clock:    clock,
 		Settings: sidecar.DefaultSidecarSettings().Record,
 	}, vaultId
+}
+
+// RECORD's own writer on newIngestTestRecordArgs.
+func newIngestTestRecord(t *testing.T, clock sidecar.Clock, store sidecar.SidecarStore, spool sidecar.RecordSpool, runs sidecar.RecordRunView) (*sidecar.SidecarRecord, sidecar.Id) {
+	t.Helper()
+	args, vaultId := newIngestTestRecordArgs(t, clock, store, spool, runs)
+	record, err := sidecar.OpenSidecarRecord(t.Context(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record, vaultId
+}
+
+// newIngestTestRecordArgs of env's network, with no spool: a record opened ready for direct writes on an unlocked device
+// spools nothing.
+func (self *ingestTestEnv) recordArgs(t *testing.T) (*sidecar.SidecarRecordArgs, sidecar.Id) {
+	t.Helper()
+	store, err := self.network.LocalStore().Directory("record", "record")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newIngestTestRecordArgs(t, self.clock, store, nil, &ingestTestRunView{network: self.network})
 }
 
 // A scripted run through RECORD's own writer onto sidecartest.FakeRecordStreams: every draft Ingest makes passes

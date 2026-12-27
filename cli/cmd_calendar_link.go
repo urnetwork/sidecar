@@ -2,7 +2,7 @@
 // calendar.link methods; cmd_calendar.go's header says what each does. The secret a set reads stays in this process for
 // the call alone: read with echo off from /dev/tty, sent to the daemon over its peer-uid socket, and zeroed after.
 
-package main
+package cli
 
 import (
 	"context"

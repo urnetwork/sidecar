@@ -337,7 +337,7 @@ func TestAdmissionConfirmBySomeoneAllowedToAdmit(t *testing.T) {
 	net.mustRefuse(first, bridge.SignedType_SIGNED_ADMISSION_CONFIRM, confirm(second), ErrConfigRule)
 }
 
-// INST-9, owner decision 110: AdmitsAlone answers as the log judges the same one signature. An admin's device admits a
+// INST-9, owner decision 110: AdmissionSigning answers as the log judges the same one signature. An admin's device admits a
 // member's, whatever the threshold; a plain member's admits none of another's; and at k = 2 no one signature admits an
 // AdminSet member's.
 func TestAdmitsAloneAsTheLogJudgesIt(t *testing.T) {
@@ -359,7 +359,8 @@ func TestAdmitsAloneAsTheLogJudgesIt(t *testing.T) {
 		{name: "a stranger", signer: team.device("nobody", other), memberId: other},
 	} {
 		device := team.device(row.name, row.memberId)
-		if admits := team.log.State().AdmitsAlone(row.signer.sidecarId, device.sidecarId, row.memberId); admits != row.admits {
+		signing := team.log.State().AdmissionSigning(row.signer.sidecarId, device.sidecarId, row.memberId)
+		if admits := signing.Counts && signing.SignaturesNeeded == 1; admits != row.admits {
 			t.Errorf("%s: %t", row.name, admits)
 		}
 		if verdict := team.post(row.signer, bridge.SignedType_SIGNED_SIDECAR_ADMIT, team.admission(device, nil, false, 0, 0)); verdict.Accepted() != row.admits {

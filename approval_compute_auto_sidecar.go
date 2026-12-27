@@ -65,6 +65,15 @@ func (self *SidecarConfigFollower) ApprovalStates(client *ConfigClient) (Approva
 	return states, nil
 }
 
+// The states of this Sidecar's own standing client.
+func (self *Sidecar) approvalUnlockStates() (ApprovalStates, error) {
+	follower := self.ConfigFollower()
+	if follower == nil {
+		return nil, ErrApprovalNoState
+	}
+	return follower.ApprovalStates(follower.Client())
+}
+
 // This sidecar's auto_capable for memberId (AclState.AutoCapable) at its verified state and that state's time: whether
 // it may sign a channel-4 decision on its own runs' requests under memberId's settings.
 func (self *Sidecar) AutoCapable(memberId Id) (bool, error) {

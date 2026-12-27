@@ -157,6 +157,9 @@ func TestRecordApprovalsRoundTripInAPersonalNetwork(t *testing.T) {
 	if len(pending) != 1 || pending[0].Refused != nil || pending[0].Request == nil {
 		t.Fatalf("pending: %d", len(pending))
 	}
+	if !pending[0].RaisedAt.Equal(time.UnixMilli(world.clock.Now().UnixMilli())) {
+		t.Errorf("filed at %s, not %s", pending[0].RaisedAt, world.clock.Now())
+	}
 	shown := pending[0].Request
 	if shown.Action.Action.GetDnsValue() != "198.51.100.7" || shown.Request.GetSummary() != "set app.example A 192.0.2.10" {
 		t.Errorf("the approver is shown %q, with summary %q", shown.Action.Action.GetDnsValue(), shown.Request.GetSummary())
@@ -620,12 +623,22 @@ func TestRecordApprovalsRefusesATamperedAction(t *testing.T) {
 
 // An action of a version this build's approvers do not know is refused, never rendered (§22.5's §16 row).
 func TestRecordApprovalsRefusesAnUnknownActionVersion(t *testing.T) {
-	testRecordApprovalsRefusesDnsVersion(t, 9, sidecar.ErrCanonicalActionVersionUnknown, sidecar.ErrCanonicalActionInvalid)
+	testRecordApprovalsRefusesDnsVersion(t, 11, sidecar.ErrCanonicalActionVersionUnknown, sidecar.ErrCanonicalActionInvalid)
 }
 
 // Version 8 belongs to the requested Harness grant (QD-2084). The approver recognizes it and refuses a DNS action.
 func TestRecordApprovalsRefusesDnsAtVersionEight(t *testing.T) {
 	testRecordApprovalsRefusesDnsVersion(t, 8, sidecar.ErrCanonicalActionInvalid, sidecar.ErrCanonicalActionVersionUnknown)
+}
+
+// Version 9 belongs to a mail category's address (§15.9). The approver recognizes it and refuses a DNS action.
+func TestRecordApprovalsRefusesDnsAtVersionNine(t *testing.T) {
+	testRecordApprovalsRefusesDnsVersion(t, 9, sidecar.ErrCanonicalActionInvalid, sidecar.ErrCanonicalActionVersionUnknown)
+}
+
+// Version 10 is the same for one agent, and no DNS action's either.
+func TestRecordApprovalsRefusesDnsAtVersionTen(t *testing.T) {
+	testRecordApprovalsRefusesDnsVersion(t, 10, sidecar.ErrCanonicalActionInvalid, sidecar.ErrCanonicalActionVersionUnknown)
 }
 
 func testRecordApprovalsRefusesDnsVersion(t *testing.T, version uint32, want, other error) {
@@ -731,7 +744,7 @@ func TestRecordApprovalsTaggedRequestersNonGrantActionStaysPending(t *testing.T)
 }
 
 // RECORD-M3-07's cancel reader, for the requester's inbox: a cancel the approver filed after its decision is found by
-// Cancel, its Signed as stored, while Decision still answers the decision before it.
+// Cancels, its Signed as stored, while Decision still answers the decision before it.
 func TestRecordApprovalsCancelAfterDecision(t *testing.T) {
 	world := newTestRecordWorld(t)
 	requester := world.device(true)
@@ -745,7 +758,7 @@ func TestRecordApprovalsCancelAfterDecision(t *testing.T) {
 	if err := requesterRecord.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := requesterRecord.Approvals().Cancel(t.Context(), request.ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalPending) {
+	if _, err := requesterRecord.Approvals().Cancels(t.Context(), request.ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalPending) {
 		t.Errorf("no cancel yet: %v", err)
 	}
 	if _, err := approverRecord.Approvals().FileDecision(t.Context(), world.vaultId, approver.decide(request), nil); err != nil {
@@ -761,9 +774,167 @@ func TestRecordApprovalsCancelAfterDecision(t *testing.T) {
 	if _, err := requesterRecord.Approvals().Decision(t.Context(), request.ApprovalId()); err != nil {
 		t.Errorf("the decision before the cancel: %v", err)
 	}
-	found, err := requesterRecord.Approvals().Cancel(t.Context(), request.ApprovalId())
-	if err != nil || !bytes.Equal(found, cancel) {
-		t.Errorf("the cancel: %v", err)
+	found, err := requesterRecord.Approvals().Cancels(t.Context(), request.ApprovalId())
+	if err != nil || len(found) != 1 || !bytes.Equal(found[0], cancel) {
+		t.Errorf("the cancel: %d, %v", len(found), err)
+	}
+}
+
+// A requester takes its own request back: it leaves the approver's list, also where the requester only deposits into
+// its sponsor's vault and reads none, and a decision the approver files all the same doesn't hide it.
+func TestRecordApprovalsWithdrawalLeavesTheApproversList(t *testing.T) {
+	for _, tagged := range []bool{false, true} {
+		world := newTestRecordWorld(t)
+		approver := world.device(true)
+		requester := world.device(!tagged)
+		if tagged {
+			delete(world.fixture.Members, requester.sidecarId)
+			world.fixture.Sponsors[requester.sidecarId] = world.memberId
+			world.publish()
+		}
+		requesterRecord, approverRecord := requester.open(), approver.open()
+		listed := func() []*sidecar.RecordPendingApproval {
+			if err := requesterRecord.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if tagged {
+				testRecordIngest(t, approverRecord, world)
+				if err := approverRecord.Flush(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pending, err := approverRecord.Approvals().Pending(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return pending
+		}
+		requests := []*sidecar.StoredApprovalRequest{}
+		for _, value := range []string{"198.51.100.7", "198.51.100.8"} {
+			request := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, value).Bytes, "", nil))
+			if _, err := requesterRecord.Approvals().FileRequest(request); err != nil {
+				t.Fatal(err)
+			}
+			requests = append(requests, request)
+		}
+		if pending := listed(); len(pending) != 2 {
+			t.Fatalf("tagged %t: %d listed", tagged, len(pending))
+		}
+		if _, err := requesterRecord.Approvals().FileWithdrawal(requests[0], requester.cancel(requests[0])); err != nil {
+			t.Fatalf("tagged %t: %v", tagged, err)
+		}
+		pending := listed()
+		if len(pending) != 1 || pending[0].Request == nil || pending[0].Request.ApprovalId() != requests[1].ApprovalId() {
+			t.Fatalf("tagged %t: %d listed after the withdrawal", tagged, len(pending))
+		}
+		if tagged {
+			continue
+		}
+		world.clock.Advance(time.Second)
+		if _, err := approverRecord.Approvals().FileDecision(t.Context(), world.vaultId, approver.decide(requests[0]), nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := approverRecord.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		// which of the two a reader meets first is up to its streams, so the withdrawal is there to be asked for by itself
+		if _, err := requesterRecord.Approvals().Decision(t.Context(), requests[0].ApprovalId()); err != nil && !errors.Is(err, sidecar.ErrRecordApprovalCancelled) {
+			t.Fatal(err)
+		}
+		if _, err := requesterRecord.Approvals().Cancels(t.Context(), requests[0].ApprovalId()); err != nil {
+			t.Fatalf("the withdrawal beside a decision that came after it: %v", err)
+		}
+	}
+}
+
+// The device that asked says that it no longer waits for a request: the approver's list keeps it, marked, with its notice
+// as it was, and it is no use and no cancel. The same said by another device of the member's marks nothing. A request that
+// was approved before stands approved.
+func TestRecordApprovalsRetiredStaysListed(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester, approver := world.device(true), world.device(true)
+	requesterRecord, approverRecord := requester.open(), approver.open()
+	requests := []*sidecar.StoredApprovalRequest{}
+	for _, value := range []string{"198.51.100.7", "198.51.100.8", "198.51.100.9"} {
+		request := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, value).Bytes, "", nil))
+		if _, err := requesterRecord.Approvals().FileRequest(request); err != nil {
+			t.Fatal(err)
+		}
+		requests = append(requests, request)
+	}
+	if err := requesterRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := approverRecord.Approvals().FileDecision(t.Context(), world.vaultId, approver.decide(requests[2]), nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, request := range []*sidecar.StoredApprovalRequest{requests[0], requests[2]} {
+		if _, err := requesterRecord.Approvals().FileRetired(request); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := approverRecord.Approvals().FileRetired(requests[1]); err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range []*sidecar.SidecarRecord{requesterRecord, approverRecord} {
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending, err := approverRecord.Approvals().Pending(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	retired := map[sidecar.Id]bool{}
+	for _, waiting := range pending {
+		retired[waiting.Request.ApprovalId()] = waiting.Retired
+	}
+	if len(retired) != 2 || !retired[requests[0].ApprovalId()] || retired[requests[1].ApprovalId()] {
+		t.Errorf("listed %v, want %s retired and %s not", retired, requests[0].ApprovalId(), requests[1].ApprovalId())
+	}
+	if _, err := requesterRecord.Approvals().Decision(t.Context(), requests[2].ApprovalId()); err != nil {
+		t.Errorf("the approval given before: %v", err)
+	}
+	if _, err := requesterRecord.Approvals().Decision(t.Context(), requests[0].ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalPending) {
+		t.Errorf("the retired request: %v", err)
+	}
+}
+
+// A device of the member's finds the request another of their devices filed in the member's vault, answered or not, so
+// that it can take it back there. A device that only deposits into the vault finds none.
+func TestRecordApprovalsVaultRequest(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester, phone, tagged := world.device(true), world.device(true), world.device(false)
+	delete(world.fixture.Members, tagged.sidecarId)
+	world.fixture.Sponsors[tagged.sidecarId] = world.memberId
+	world.publish()
+	requesterRecord, phoneRecord := requester.open(), phone.open()
+	request := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.7").Bytes, "", nil))
+	if _, _, err := phoneRecord.Approvals().VaultRequest(t.Context(), request.ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalUnknown) {
+		t.Fatalf("a request nobody filed: %v", err)
+	}
+	if _, err := requesterRecord.Approvals().FileRequest(request); err != nil {
+		t.Fatal(err)
+	}
+	if err := requesterRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, answered := range []bool{false, true} {
+		if answered {
+			if _, err := phoneRecord.Approvals().FileDecision(t.Context(), world.vaultId, phone.decide(request), nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := phoneRecord.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		logId, found, err := phoneRecord.Approvals().VaultRequest(t.Context(), request.ApprovalId())
+		if err != nil || logId != world.vaultId || !bytes.Equal(found.Bytes, request.Bytes) {
+			t.Fatalf("answered %t: the request in %s is %v, %v", answered, logId, found, err)
+		}
+	}
+	if _, _, err := tagged.open().Approvals().VaultRequest(t.Context(), request.ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalUnknown) {
+		t.Fatalf("a device that only deposits found it: %v", err)
 	}
 }
 

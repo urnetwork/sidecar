@@ -1,4 +1,4 @@
-// §13.15's bodies on the wire: the names bringyour.yml documents, round trips, unset values left out, and the one kill
+// §13.15's bodies on the wire: the names api/sidecar.yml documents, round trips, unset values left out, and the one kill
 // rule tlsedge and Find share. sidecartest/tls_api_rows_test.go holds their stored fields to §2.8's rows.
 
 package sidecar
@@ -131,7 +131,7 @@ func TestTlsBodiesRoundTrip(t *testing.T) {
 	}
 }
 
-// The JSON names, which bringyour.yml's schemas repeat, so a renamed field shows here first.
+// The JSON names, which api/sidecar.yml's schemas repeat, so a renamed field shows here first.
 func TestTlsBodiesKeepTheirWireNames(t *testing.T) {
 	want := map[string][]string{
 		"TlsCertOrderArgs":    {"attestation", "csr", "replaces"},

@@ -10,8 +10,6 @@ import (
 	"bytes"
 	"strings"
 	"testing"
-
-	"github.com/consensys/gnark/constraint"
 )
 
 // A header block as SMTP-M9-04 orders it: the single fields and the fixed signature first.
@@ -217,6 +215,10 @@ func TestBodyRecordScanCarriesTheDotRuleAcrossABoundary(t *testing.T) {
 	}
 }
 
+// What a header record holds at most where a test wants a block in two: a prover of this release puts any block in one,
+// and the edge takes up to 16.
+const testSplitHeaderByteCount = 1024
+
 // A BDAT send whose header block takes two records: its msg part (BDAT, header record 1) and its hdr
 // part (header record 2, QUIT).
 func testTwoRecordHeaderCapture(t *testing.T, leg *testTlsLeg) *testCapturedParts {
@@ -224,7 +226,9 @@ func testTwoRecordHeaderCapture(t *testing.T, leg *testTlsLeg) *testCapturedPart
 	job := testJob("", "bob")
 	job.Message = []byte(testOrderedHeaderBlock(24) + "one line\r\n")
 	job.Preamble.MessageByteCount = uint64(len(job.Message))
-	capture := testCapture(t, leg, testMxDefaults(), DefaultProverSettings(), job)
+	settings := DefaultProverSettings()
+	settings.testHeaderRecordByteCount = testSplitHeaderByteCount
+	capture := testCapture(t, leg, testMxDefaults(), settings, job)
 	if statement, _ := capture.part(t, 3); statement.headerRecordCount != 2 {
 		t.Fatalf("%s: the header block takes %d records", leg.name, statement.headerRecordCount)
 	}
@@ -241,7 +245,7 @@ func testAuthorHeaderRecords(t *testing.T, capture *testCapturedParts, first str
 	testAuthorClientRecord(t, header, headerWitness, 0, []byte(second))
 	preamble := message.session.preamble
 	carry := func(state scanState) *proverCarry {
-		carry, err := newProverCarry(state)
+		carry, err := (&proverRun{}).newCarry(commitHashDomainHeader, state)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -252,14 +256,14 @@ func testAuthorHeaderRecords(t *testing.T, capture *testCapturedParts, first str
 		outFirst = 0
 	}
 	carryFirst := carry(outFirst)
-	message.carryOut, messageWitness.carryOutBlind = carryFirst.commitment, carryFirst.blind
-	header.carryIn, headerWitness.carryInState, headerWitness.carryInBlind = carryFirst.commitment, carryFirst.state, carryFirst.blind
+	message.carryOut, messageWitness.carryOutHashBlind = carryFirst.commitment, carryFirst.hashBlind
+	header.carryIn, headerWitness.carryInState, headerWitness.carryInHashBlind = carryFirst.commitment, carryFirst.state, carryFirst.hashBlind
 	outSecond, err := scanHeaderRecord(preamble, []byte(second), outFirst, false, true)
 	if err != nil {
 		outSecond = 0
 	}
 	carrySecond := carry(outSecond)
-	header.carryOut, headerWitness.carryOutBlind = carrySecond.commitment, carrySecond.blind
+	header.carryOut, headerWitness.carryOutHashBlind = carrySecond.commitment, carrySecond.hashBlind
 	return []*partStatement{message, header}, []*partWitness{messageWitness, headerWitness}
 }
 
@@ -267,9 +271,7 @@ func TestHeaderRecordCircuitsAgreeWithTheRelationAcrossABoundary(t *testing.T) {
 	t.Parallel()
 	for _, leg := range testTlsLegs() {
 		capture := testTwoRecordHeaderCapture(t, leg)
-		honestFirst, _ := capture.part(t, 3)
-		honestSecond, _ := capture.part(t, 4)
-		_, firstWitness := capture.part(t, 3)
+		honestFirst, firstWitness := capture.part(t, 3)
 		_, secondWitness := capture.part(t, 4)
 		version := honestFirst.session.version
 		first := string(clientContent(version, firstWitness.clientPlaintexts[1]))
@@ -277,14 +279,6 @@ func TestHeaderRecordCircuitsAgreeWithTheRelationAcrossABoundary(t *testing.T) {
 		block := first + second
 		cut := len(first)
 		crlf := strings.LastIndex(block[:cut], "\r\n")
-		shapes := []*partShape{testFitShape(t, honestFirst, 8), testFitShape(t, honestSecond, 8)}
-		for i, shape := range shapes {
-			// room for a record a few blocks longer than the honest one
-			shape.headBlocks += map[bool]int{true: 8}[0 < shape.headBlocks]
-			shape.restBlocks += map[bool]int{true: 8}[0 < shape.restBlocks]
-			shapes[i] = shape
-		}
-		compiled := []constraint.ConstraintSystem{testCompileShape(t, shapes[0]), testCompileShape(t, shapes[1])}
 		cases := []struct {
 			name   string
 			first  string
@@ -313,12 +307,7 @@ func TestHeaderRecordCircuitsAgreeWithTheRelationAcrossABoundary(t *testing.T) {
 			}
 			solved := true
 			for i := range statements {
-				circuit, err := partAssignment(shapes[i], statements[i])
-				if err != nil {
-					t.Fatalf("%s: %s: part %d: %v", leg.name, c.name, statements[i].index, err)
-				}
-				assignWitness(circuit, statements[i], witnesses[i])
-				if err := testSolved(t, compiled[i], circuit); err != nil {
+				if testPartSolved(statements[i], witnesses[i]) != nil {
 					solved = false
 				}
 			}
@@ -332,12 +321,7 @@ func TestHeaderRecordCircuitsAgreeWithTheRelationAcrossABoundary(t *testing.T) {
 		if failures := relationCheckPart(statements[1], witnesses[1]); len(failures) != 1 || failures[0].check != checkZ5 {
 			t.Errorf("%s: a forged carry in: the relation says %v", leg.name, failures)
 		}
-		circuit, err := partAssignment(shapes[1], statements[1])
-		if err != nil {
-			t.Fatal(err)
-		}
-		assignWitness(circuit, statements[1], witnesses[1])
-		if err := testSolved(t, compiled[1], circuit); err == nil {
+		if testPartSolved(statements[1], witnesses[1]) == nil {
 			t.Errorf("%s: a forged carry in: the circuit accepted", leg.name)
 		}
 	}

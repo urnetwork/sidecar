@@ -118,7 +118,7 @@ func (self *enclaveIndexerReseatWait) again(now time.Time) time.Duration {
 
 // Runs the looks until ctx ends, for the mail component's run.
 func (self *Sidecar) runEnclaveIndexerReseat(ctx context.Context) {
-	waits := &enclaveIndexerReseatWait{settings: self.enclaveNoticeSettings()}
+	waits := &enclaveIndexerReseatWait{settings: self.enclaveSettings()}
 	for ctx.Err() == nil {
 		authority, authorityChanged := self.watchAuthority()
 		var positionChanged <-chan struct{}
@@ -155,7 +155,7 @@ func (self *Sidecar) reseatEnclaveIndexer(ctx context.Context, waits *enclaveInd
 	defer release()
 	grant, err := self.EnclaveIndexerGrant()
 	if err != nil {
-		return self.enclaveNoticeSettings().IndexerReseatMinWait
+		return self.enclaveSettings().IndexerReseatMinWait
 	}
 	return grant.look(ctx, waits, self.log)
 }

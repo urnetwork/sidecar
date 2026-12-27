@@ -1,6 +1,6 @@
 // Selecting a device for unattended restarts (§11.7). A missing device
 // argument is a usage error. Only the explicit word off removes a keeper.
-package main
+package cli
 
 import (
 	"context"

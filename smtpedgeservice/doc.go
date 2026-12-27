@@ -24,8 +24,9 @@
 //     pre-TLS dialog; sending_set.go, the sending addresses and their FCrDNS; mx_dial_linux.go, the
 //     fwmark dial; lan_splice.go, the LAN splice to mxedge's router.
 //   - splice.go, the ur/smtpedge listener and its streams; connection.go, one connection's splice through
-//     its proof session; record_split.go, whole TLS records; proof_rpc.go, the SMTP_PROOF and SMTP_HANDSHAKE
-//     handlers; lease.go, the lease on meter smtp; send_log.go, the batched send records; outcome.go,
+//     its proof session; record_split.go, whole TLS records; proof_stream.go, a send's parts and SHTS off its
+//     stream; proof_turns.go, the memory and turns their checks share; handlers.go, what the dispatcher
+//     takes; lease.go, the lease on meter smtp; send_log.go, the batched send records; outcome.go,
 //     SmtpOutcome.
 //   - attribution.go, which network a report names and how surely; halt.go and halt_reload.go, §14.8's
 //     ladder and the edges' reload of halts; reconcile.go, §14.8's RUA check, which taskworker runs.

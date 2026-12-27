@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/chacha20poly1305"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -277,6 +278,92 @@ func TestRecordReaderKeepsAGapAndAFork(t *testing.T) {
 	}
 	if reasons := reader.reasons(); !slices.Contains(reasons, sidecar.SidecarRecordAlarmChainFork) {
 		t.Errorf("a fork raised %v", reasons)
+	}
+}
+
+// What a writer had written by some time is known from its newest entry, not from its newest push: a device that was off
+// sends what waited in several pushes, and the first says nothing of what the next one holds. A clock set ahead counts
+// no further than the time the entry came.
+func TestRecordReaderNewestEntryTimeIsTheEntrysOwn(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	hand := device.handChain()
+	first := hand.seal("first")
+	firstAt := world.clock.Now()
+	world.clock.Advance(time.Hour)
+	second := hand.seal("second")
+	secondAt := world.clock.Now()
+	world.clock.Advance(time.Hour)
+	reader := world.newReader(nil, nil)
+	newest := func(want time.Time, what string) {
+		t.Helper()
+		reader.sync(t, world)
+		if times := reader.reader.NewestEntryTimes(world.vaultId); len(times) != 1 || times[device.sidecarId].UnixMilli() != want.UnixMilli() {
+			t.Fatalf("%s: %v, not %s", what, times, want)
+		}
+	}
+	device.pushHand([]uint64{1}, []*sidecar.RecordSealedEntry{first}, nil)
+	newest(firstAt, "the first of two waiting pushes")
+	device.pushHand([]uint64{2}, []*sidecar.RecordSealedEntry{second}, nil)
+	newest(secondAt, "the second")
+
+	ahead, err := sidecar.RecordSeal(hand.env, &sidecar.RecordSealArgs{
+		LogId: world.vaultId, Kind: sidecar.RecordKindNote, Source: sidecar.RecordSourceAgent, Tainted: true,
+		TimeMillis: world.clock.Now().Add(100 * time.Hour).UnixMilli(), PolicyVersion: world.auth.Tip().Pin().GetVersion(),
+		Body: &protocol.CoordinationBody{Text: "ahead"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	device.pushHand([]uint64{3}, []*sidecar.RecordSealedEntry{ahead}, nil)
+	newest(world.clock.Now(), "an entry of a clock set ahead")
+	if times := reader.reader.NewestEntryTimes(sidecar.NewId()); len(times) != 0 {
+		t.Fatalf("a log that was not read: %v", times)
+	}
+}
+
+// Two ingesters can split a writer's entries, so a reader can have a later one before the one it extends. What arrives
+// below it then is held to the prev the later one signed, as it would have been had it come first: a rewrite is the
+// fork, and the entry the writer did sign over closes the gap.
+func TestRecordReaderHoldsALateEntryToTheOneThatFollowsIt(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	hand := device.handChain()
+	first := hand.seal("first")
+	second := hand.seal("second")
+	third := hand.seal("third")
+	restored := device.handChain()
+	if _, err := restored.env.Chain.Adopt(world.vaultId, sidecar.RecordChainHead{Seq: first.Seq, Leaf: first.Leaf}); err != nil {
+		t.Fatal(err)
+	}
+	rewritten := restored.seal("second, rewritten")
+	device.pushHand([]uint64{1, 2}, []*sidecar.RecordSealedEntry{first, third}, nil)
+	reader := world.newReader(nil, nil)
+	reader.sync(t, world)
+	states := func() map[sidecar.Id]sidecar.RecordEntryState {
+		states := map[sidecar.Id]sidecar.RecordEntryState{}
+		for _, entry := range reader.sync(t, world) {
+			states[entry.EntryId] = entry.State
+		}
+		return states
+	}
+	device.pushHand([]uint64{3}, []*sidecar.RecordSealedEntry{rewritten}, nil)
+	if held := states(); len(held) != 3 || held[rewritten.EntryId] != sidecar.RecordEntryForked || held[third.EntryId] != sidecar.RecordEntryLive {
+		t.Errorf("after the rewrite the states are %v", held)
+	}
+	if reasons := reader.reasons(); !slices.Contains(reasons, sidecar.SidecarRecordAlarmChainFork) {
+		t.Errorf("a rewrite read after the entry that follows it raised %v", reasons)
+	}
+	fourth := hand.seal("fourth")
+	device.pushHand([]uint64{4, 5}, []*sidecar.RecordSealedEntry{second, fourth}, nil)
+	held := states()
+	for _, sealed := range []*sidecar.RecordSealedEntry{first, second, third, fourth} {
+		if held[sealed.EntryId] != sidecar.RecordEntryLive {
+			t.Errorf("the writer's own entry %d is %v", sealed.Seq, held[sealed.EntryId])
+		}
+	}
+	if len(held) != 5 || held[rewritten.EntryId] != sidecar.RecordEntryForked {
+		t.Errorf("after the writer's own the states are %v", held)
 	}
 }
 

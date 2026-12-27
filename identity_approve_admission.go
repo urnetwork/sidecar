@@ -1,22 +1,33 @@
 //go:build !ios_extension
 
-// The app and daemon open admission requests and act on the member's confirmed decision.
+// The app and daemon open admission requests and act on the person's confirmed decision.
 
 package sidecar
 
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// approve: the member's consented device admits its member's new device alone, the scoped case (§7.9's signers row), and
-// an Owner's, Admin's or IT admin's device admits another member's (owner decision 110). An AdminSet member's new device
-// at k > 1 needs a proposal and its cosigns, which this does not file.
+// Whether the signature under a device's admission takes the person's key though the log may ask none: in ur.io's page Worker,
+// inPage, for a device that a recovery code brings. A page that holds no key signs none, so no script of ur.io's lets one in.
+func (self *sidecarApprovalRecord) recoveryKeyed(inPage bool) bool {
+	return inPage && self.windowTimeMs != 0
+}
+
+// approve signs the new device's SidecarAdmit where one signature admits it, and for an AdminSet member's device files
+// the AuthorityProposal of it, or cosigns the one that is open already (identity_admission_signing.go).
 func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority SidecarAuthority, item *sidecarApprovalRecord, decision string, origin SidecarActOrigin, check SidecarPresenceCheck) error {
+	if item.Join != nil {
+		return self.decideMemberJoin(ctx, item, decision, origin, check)
+	}
 	if decision != SidecarDecisionApprove {
 		return nil
 	}
@@ -33,12 +44,25 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 		return fmt.Errorf("%w: the network ended this device's sign-in, so it takes no approval of its own: approve on another of the network's devices",
 			ErrSidecarDevicesPrecondition)
 	}
-	if !self.admitsFor(authority, request.SidecarId, request.MemberId, request.browser) &&
-		(request.inviteId == nil || !self.admitsInvitee(authority, request.MemberId)) {
-		return self.admissionRefusal(authority, request.MemberId)
+	if err := self.admissionRefusal(authority, item); err != nil {
+		return err
 	}
-	if request.inviteId != nil {
-		return self.admitInvitedDevice(ctx, request, origin, check)
+	signing := self.admissionSigning(authority, item)
+	if item.ProposalId != "" {
+		proposalId, err := hex.DecodeString(item.ProposalId)
+		if err != nil || len(proposalId) != sha256.Size {
+			return ErrSidecarApprovalUnknown
+		}
+		act, err := self.newAct(origin)
+		if err != nil {
+			return err
+		}
+		act.keyed = item.recoveryKeyed(sidecarEnrolledPageLeg)
+		if err := act.Add(bridge.SignedType_SIGNED_AUTHORITY_COSIGN, &protocol.AuthorityCosign{ProposalId: proposalId}); err != nil {
+			return err
+		}
+		_, err = act.Run(ctx, check)
+		return err
 	}
 	if request.browser != nil {
 		confirmed, _ := ctx.Value(browserAdmissionConfirmation{}).(*BrowserAdmissionTerms)
@@ -59,22 +83,122 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 		// A pre-existing personal vault's consent list grows on OwnerConfirm.
 		confirm = &protocol.OwnerConfirm{SidecarId: request.SidecarId.Bytes()}
 	}
-	// after an admission the signer commits the device's Add or first wrap in the config group (§5.6's reads row),
-	// which GkmClient's config-group commit does once KEYS lands it: any writer leaf commits it meanwhile
-	return self.runAdmissionAct(ctx, origin, check, request.MemberId, workerId, bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{
+	admit := &protocol.SidecarAdmit{
 		NetworkId:         identity.NetworkId.Bytes(),
 		SidecarId:         request.SidecarId.Bytes(),
 		IdentityPublicKey: request.IdentityPublicKey,
 		IdentityAlg:       configIdentityAlgDouble,
 		MemberId:          request.MemberId.Bytes(),
 		Capabilities:      request.Capabilities,
-	}, confirm)
+	}
+	if 1 < signing.SignaturesNeeded {
+		act, err := self.newAct(origin)
+		if err != nil {
+			return err
+		}
+		if err := act.addProposal(bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit, nil); err != nil {
+			return err
+		}
+		return self.runWorkerAct(ctx, act, check, request.MemberId, workerId, nil)
+	}
+	// after an admission the signer commits the device's Add or first wrap in the config group (§5.6's reads row),
+	// which GkmClient's config-group commit does once KEYS lands it: any writer leaf commits it meanwhile
+	return self.runAdmissionAct(ctx, origin, check, request.MemberId, workerId, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit, confirm)
 }
 
-// Opens an admission item for a new device of this device's member, or of another member's for an admin's device, which
-// PendingApprovals lists with its safety number, over the request's identity key's hash, until a person decides it. A
-// request's key must have a signing key's length, so the number is never missing from an item a person may approve.
-// Answers its id, the newer one of an item asked again.
+var (
+	// The device is in the log already, admitted or revoked: there is nothing to approve.
+	ErrSidecarAdmissionSettled = errors.New("the device is admitted or revoked already")
+	// What api answers about the device does not prove it a device of this network waiting to be admitted.
+	ErrSidecarAdmissionIdentity = errors.New("the device's identity could not be verified")
+)
+
+// Opens the admission item of a device that enrolled in this network and that no SidecarAdmit names, under the member
+// it is said to be a device of: how a member's or an admin's device takes up one api lists. api's word for the member
+// and for the device is not trusted: the item carries the key the device's own binding signed, whose safety number the
+// person compares with the one the device shows, and the member it names is theirs to know. Refused before it is read
+// where this device's signature would not count, and where no one could consent the device for its member, saying which
+// (identity_first_device.go). A browser of this device's own member is refused where api doesn't name it as one that
+// stays. Answers the item's id, or the open proposal's of the same device.
+func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memberId Id) (Id, error) {
+	ready := func() (*SidecarIdentity, SidecarAuthority, error) {
+		identity, authority := self.currentIdentity(), self.authority()
+		if identity == nil || authority == nil || authority.Pin() == nil {
+			return nil, nil, ErrSidecarActNoAuthority
+		}
+		item := &sidecarApprovalRecord{Kind: SidecarApprovalAdmission, SidecarId: &sidecarId, MemberId: &memberId}
+		if sidecarAdmissionSettled(authority, item) {
+			return nil, nil, ErrSidecarAdmissionSettled
+		}
+		if !self.admissionWorth(authority, item).Counts {
+			return nil, nil, ErrSidecarApprovalNotEligible
+		}
+		if err := self.firstDeviceRefusal(authority, item); err != nil {
+			return nil, nil, err
+		}
+		return identity, authority, nil
+	}
+	identity, _, err := ready()
+	if err != nil {
+		return Id{}, err
+	}
+	binding, err := self.waitingDeviceBinding(ctx, identity, sidecarId)
+	if err != nil {
+		return Id{}, err
+	}
+	if own, ok := self.OwnMemberId(); binding.Browser && (!ok || own == memberId) {
+		// a quick burner is a browser too, and asks for one mailbox for a while: only ur approve burner gives it that, and
+		// a yes here is for a browser that stays. api answers this of the caller's own devices alone
+		page, err := self.sidecarApi.browserAdmissionBinding(ctx, identity.NetworkId, sidecarId, BrowserAdmissionPage)
+		if err != nil {
+			return Id{}, err
+		}
+		if !bytes.Equal(page.IdentityPublicKey, binding.IdentityPublicKey) {
+			return Id{}, ErrSidecarAdmissionIdentity
+		}
+	}
+	// the state may have moved while api answered
+	current, authority, err := ready()
+	if err != nil {
+		return Id{}, err
+	}
+	if current.SidecarId != identity.SidecarId || current.NetworkId != identity.NetworkId {
+		return Id{}, ErrSidecarActNoAuthority
+	}
+	request := &SidecarAdmissionRequest{SidecarId: sidecarId, MemberId: memberId, IdentityPublicKey: binding.IdentityPublicKey,
+		Capabilities: binding.browserCapability()}
+	if admissions, ok := authority.(SidecarAdmissionAuthority); ok {
+		for _, proposal := range admissions.AdmissionProposals() {
+			if proposal.SidecarId == sidecarId && proposal.MemberId == memberId && proposal.Capabilities == request.Capabilities &&
+				bytes.Equal(proposal.IdentityPublicKey, request.IdentityPublicKey) {
+				return sidecarApprovalItemId(SidecarApprovalAdmission, proposal.ProposalId, 0), nil
+			}
+		}
+	}
+	return self.OpenAdmission(request)
+}
+
+// The binding of a device that enrolled in identity's network, with the identity key that signed it and whether the
+// device runs in a browser: api names the binding, and nothing api says of the device counts without it.
+func (self *Sidecar) waitingDeviceBinding(ctx context.Context, identity *SidecarIdentity, sidecarId Id) (*SidecarIdentityBinding, error) {
+	record, err := self.sidecarApi.GetIdentity(ctx, sidecarId, 0)
+	if err != nil {
+		return nil, err
+	}
+	if record.Status != "active" || record.IdentityAlg != configIdentityAlgDouble {
+		return nil, ErrSidecarAdmissionIdentity
+	}
+	binding, err := VerifySidecarIdentityBinding(record.Binding)
+	if err != nil || binding.NetworkId != identity.NetworkId || binding.SidecarId != sidecarId ||
+		!bytes.Equal(record.IdentityPublicKey, binding.IdentityPublicKey) {
+		return nil, ErrSidecarAdmissionIdentity
+	}
+	return binding, nil
+}
+
+// Opens an admission item for a member's new device, which PendingApprovals lists with its safety number, over the
+// request's identity key's hash, until a person decides it. A request's key must have a signing key's length, so the
+// number is never missing from an item a person may approve. Answers its id, the newer one of an item asked again.
 func (self *Sidecar) OpenAdmission(request *SidecarAdmissionRequest) (Id, error) {
 	if request == nil || !isSigningKeyLength(request.IdentityPublicKey) {
 		return Id{}, ErrSidecarApprovalUnknown
@@ -102,8 +226,6 @@ func (self *Sidecar) OpenAdmission(request *SidecarAdmissionRequest) (Id, error)
 		IdentityPublicKey: bytes.Clone(request.IdentityPublicKey),
 		Capabilities:      request.Capabilities,
 		Browser:           request.browser,
-		InviteId:          request.inviteId,
-		JoinsAs:           request.joinsAs,
 		RaisedAtMs:        self.clock.Now().UnixMilli(),
 	})
 	return itemId, self.persistAlarmRecord(record)

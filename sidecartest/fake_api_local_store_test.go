@@ -10,6 +10,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/connect"
@@ -70,6 +72,58 @@ func TestFakeApiLocalStoreExchangeTakesTheCommunityRule(t *testing.T) {
 	// api's log again, as an upgrade's adoption makes it: no source is installed, so evs is issued with no scope
 	fixture.api.SetLocalStore(fixture.networkId, false)
 	fixture.exchange(fixture.api.ServiceOrigin("evs"))
+}
+
+// Support's token on a local store's network (number 1552 of the release's record), as server's
+// exchangeCommunityFeedback issues it: a member's device every scope in its member's thread, a tagged client send and
+// its own items in the owner's, no scope but support's, and none for an ephemeral device, a forwarding client or one
+// bound to no sidecar.
+func TestFakeApiLocalStoreIssuesSupportsToken(t *testing.T) {
+	base := newFakeApiExchangeFixture(t)
+	base.api.SetLocalStore(base.networkId, true)
+	ownerId := configLogSuiteId()
+	base.api.SetPersonalOwner(base.networkId, ownerId)
+	all := []string{"feedback:send", "feedback:auto", "feedback:read:own", "feedback:read:member"}
+	origin := base.api.ServiceOrigin("feedback")
+	client := func(edit func(client *fakeApiClient)) *fakeApiExchangeFixture {
+		fixture := newFakeApiExchangeFixtureOn(t, base.ctx, base.clock, base.api)
+		client := &fakeApiClient{
+			networkId: base.networkId, clientId: fixture.clientId, sidecarId: fixture.sidecarId, deviceId: sidecar.NewId(),
+			sessionId: sidecar.NewId(), strictExp: true, createTime: base.clock.Now(),
+		}
+		edit(client)
+		fixture.networkId, fixture.token = base.networkId, base.api.mintClientToken(client)
+		return fixture
+	}
+	for _, c := range []struct {
+		name   string
+		edit   func(client *fakeApiClient)
+		scopes []string
+	}{
+		{name: "a member's device", edit: func(client *fakeApiClient) {}, scopes: all},
+		{name: "a tagged client", edit: func(client *fakeApiClient) { client.tagged, client.ephemeral = true, true }, scopes: []string{"feedback:send", "feedback:read:own"}},
+	} {
+		fixture := client(c.edit)
+		result := fixture.exchange(origin, all...)
+		principal, err := base.api.Authenticator().Authenticate(base.ctx, "feedback", result.AccessToken)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if result.Scope != strings.Join(c.scopes, " ") || !slices.Equal(principal.Scopes, c.scopes) || principal.ProjVersion != 0 ||
+			principal.MemberId == nil || *principal.MemberId != connect.Id(ownerId) {
+			t.Errorf("%s: %+v, %+v", c.name, result, principal)
+		}
+		fixture.refused(c.name+" with no scope", fixture.form(origin), []string{fixture.proof()}, "invalid_scope")
+		fixture.refused(c.name+" with a repo's", fixture.form(origin, "repo:"+configLogSuiteId().String()+":r"), []string{fixture.proof()}, "invalid_scope")
+	}
+	for name, edit := range map[string]func(client *fakeApiClient){
+		"an ephemeral device":          func(client *fakeApiClient) { client.ephemeral = true },
+		"a forwarding client":          func(client *fakeApiClient) { client.forwardOnly = true },
+		"a client bound to no sidecar": func(client *fakeApiClient) { client.sidecarId = sidecar.Id{} },
+	} {
+		fixture := client(edit)
+		fixture.refused(name, fixture.form(origin, all...), []string{fixture.proof()}, "invalid_grant")
+	}
 }
 
 // The log's routes answer a local store's network 409 local_store, the marker AclGateApiSource reads, before anything

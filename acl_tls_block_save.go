@@ -17,16 +17,19 @@
 //	sign      on the person's confirmation alone: never from MCP, a hook or an unconfirmed call (Sidecar.SaveTlsBlock);
 //	          and only while the writer's head still holds the document and record the plan stood on, and the verified
 //	          state its pin
+//	asked     in a browser the person's presence key confirms the block's document or record over the exact head it takes
+//	          the place of, as every change of the access policy there (aclSaveAsked)
 //
-// A device that is no config writer saves nothing (ErrConfigWriterNotWriter): in a Team a member asks an admin, and the
-// front serves every route required until then. Not on the page Worker's leg, which writes no config head, nor the
-// forwarding leg.
+// A device that is no config writer, or an IT admin's, saves nothing (ErrConfigWriterNotWriter; CheckAclPolicyWriter):
+// in a Team they ask an Owner, an Admin or a Network admin, and the front serves every route required until then. Not on
+// the forwarding leg.
 
 package sidecar
 
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"reflect"
@@ -119,6 +122,9 @@ func AclTlsRecordSave(ctx context.Context, writer *ConfigWriter, base *ConfigHea
 		if current == nil || !proto.Equal(state.Pin(), current.Pin()) {
 			return nil, fmt.Errorf("%w: the signed network state changed", ErrAclSaveStale)
 		}
+		if err := CheckAclPolicyWriter(current, writer.args.SidecarId); err != nil {
+			return nil, err
+		}
 		for _, path := range []string{ConfigHeadPolicyPath, ConfigHeadTlsPath} {
 			if !head.sameFile(base, path) {
 				return nil, fmt.Errorf("%w: its %s file changed", ErrAclSaveStale, path)
@@ -156,6 +162,8 @@ type TlsBlockSavePlan struct {
 	Unchanged bool
 	// the document's save plan, nil for a network with no document
 	document *AclSavePlan
+	// the document's text as it is saved
+	source []byte
 	// the record the head it makes holds, for a network with no document
 	record []byte
 	state  *ConfigState
@@ -257,7 +265,7 @@ func PlanTlsBlockSave(ctx context.Context, input *TlsBlockSaveInput) (*TlsBlockS
 	if !proto.Equal(before.Rows, after.Rows) || !reflect.DeepEqual(outsideBlock(before.Policy), outsideBlock(after.Policy)) {
 		return nil, ErrAclTlsSaveOutsideBlock
 	}
-	return &TlsBlockSavePlan{BaseHead: head, Head: after.Head, Block: after.Policy.Tls, document: after, state: input.State}, nil
+	return &TlsBlockSavePlan{BaseHead: head, Head: after.Head, Block: after.Policy.Tls, document: after, source: edited, state: input.State}, nil
 }
 
 // Saves plan through writer at expected, the tip the person's confirmation stood on: a document's through the
@@ -279,7 +287,7 @@ func TlsBlockSave(ctx context.Context, writer *ConfigWriter, plan *TlsBlockSaveP
 
 // Saves edit's change to this network's tls block on this device's config writer, on the person's confirmation alone
 // (D-CORE-13): never from MCP, a hook or an unconfirmed call. Answers the base's pin, nil where the edit changes
-// nothing; ErrConfigWriterNotWriter on a device that is no config writer.
+// nothing; ErrConfigWriterNotWriter on a device that may not save the policy (CheckAclPolicyWriter).
 func (self *Sidecar) SaveTlsBlock(ctx context.Context, edit func(source []byte) ([]byte, error), origin SidecarActOrigin) (*bridge.AuthPin, error) {
 	return self.saveTlsBlockIn(ctx, nil, edit, origin)
 }
@@ -300,21 +308,63 @@ func (self *Sidecar) saveTlsBlockIn(ctx context.Context, networkId *Id, edit fun
 	if !enrolled() {
 		return nil, ErrTlsSignInWrongNetwork
 	}
-	writer, state, tip, err := self.aclSaveContext(ctx, false)
+	return self.tlsBlockSaveAsked(ctx, func() (*ConfigWriter, *TlsBlockSavePlan, *ConfigHeadTip, error) {
+		writer, state, tip, err := self.aclSaveContext(ctx, false)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		plan, err := PlanTlsBlockSave(ctx, &TlsBlockSaveInput{Head: tip.Head, State: state, Edit: edit, Now: self.clock.Now(), RepoKeyAt: self.aclRepoKeyAt()})
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if networkId != nil {
+			// the state, the writer and the repo's keys the plan took were all read before here, so an enrollment in
+			// another network while it planned is refused before the save
+			testHookBarrier(aclTlsBlockSaveBarrierNetwork, networkId.String())
+			if state.NetworkId() != *networkId || !enrolled() {
+				return nil, nil, nil, ErrTlsSignInWrongNetwork
+			}
+		}
+		return writer, plan, tip, nil
+	})
+}
+
+// Saves what planned answers once the person confirmed it where a browser runs this (the file header's asked).
+func (self *Sidecar) tlsBlockSaveAsked(ctx context.Context, planned func() (*ConfigWriter, *TlsBlockSavePlan, *ConfigHeadTip, error)) (*bridge.AuthPin, error) {
+	writer, plan, tip, err := planned()
+	if err != nil || plan.Unchanged {
+		return nil, err
+	}
+	confirmed, digest := plan.saved()
+	asked, err := self.confirmAclDocument(ctx, HarnessSaveAccessRules, confirmed, tip, digest, plan.facts)
 	if err != nil {
 		return nil, err
 	}
-	plan, err := PlanTlsBlockSave(ctx, &TlsBlockSaveInput{Head: tip.Head, State: state, Edit: edit, Now: self.clock.Now(), RepoKeyAt: self.aclRepoKeyAt()})
-	if err != nil {
-		return nil, err
-	}
-	if networkId != nil {
-		// the state, the writer and the repo's keys the plan took were all read before here, so an enrollment in
-		// another network while it planned is refused before the save
-		testHookBarrier(aclTlsBlockSaveBarrierNetwork, networkId.String())
-		if state.NetworkId() != *networkId || !enrolled() {
-			return nil, ErrTlsSignInWrongNetwork
+	if asked {
+		// the network can have gone on while the person was asked: what is saved is what they confirmed, or nothing
+		if writer, plan, tip, err = planned(); err != nil {
+			return nil, err
+		}
+		if again, againDigest := plan.saved(); againDigest != digest || !bytes.Equal(again, confirmed) {
+			return nil, ErrAclSaveUnconfirmed
 		}
 	}
 	return TlsBlockSave(ctx, writer, plan, tip)
+}
+
+// What the save changes, in the document or in the record.
+func (self *TlsBlockSavePlan) facts() []*ApprovalLine {
+	if self.document == nil {
+		return aclPolicyFacts(self.BaseHead.File(ConfigHeadTlsPath), self.record, nil)
+	}
+	return aclPolicyFacts(self.BaseHead.File(ConfigHeadPolicyPath), self.source, self.document.Preview.changedResolutions())
+}
+
+// What plan writes, the document or the record, and the digest of whom its names stand for: a record names nobody but
+// by an email, so its own.
+func (self *TlsBlockSavePlan) saved() ([]byte, [sha256.Size]byte) {
+	if self.document == nil {
+		return self.record, sha256.Sum256(self.record)
+	}
+	return self.source, self.document.Digest
 }

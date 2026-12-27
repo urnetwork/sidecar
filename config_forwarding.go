@@ -241,8 +241,9 @@ func configForwardingIds(state *ConfigState, sidecarId Id, set configForwardingS
 }
 
 // Ends every forwarding Delegation of a sidecar at n, its revocation for any reason: superseded ones too, which
-// changes nothing live.
+// changes nothing live. The Go apps that it runs end with it too (config_go_app.go).
 func configEndForwarding(next *configStateBuilder, sidecarId Id, n uint64) {
+	configEndGoApps(next, sidecarId, n)
 	for _, delegationId := range configForwardingIds(next.state, sidecarId, configForwardingUnended) {
 		configEndDelegation(next.delegationForWrite(delegationId), n)
 	}

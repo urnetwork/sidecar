@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/netip"
 	"slices"
 	"testing"
@@ -67,6 +68,58 @@ func TestEgressConnectLinkTakesNoLocalRoute(t *testing.T) {
 	pinned := NewId()
 	if specs := sidecarEgressProviderSpecs(&SidecarEgressLinkArgs{ClientId: &pinned}); len(specs) != 1 || specs[0].BestAvailable || specs[0].ClientId == nil || Id(*specs[0].ClientId) != pinned {
 		t.Errorf("a pinned link's specs: %+v", specs[0])
+	}
+}
+
+// A search leaves out the sidecar's own client, whatever else it is told to; a pinned exit is searched for by nobody.
+func TestEgressLinkSearchLeavesOutItsOwnClient(t *testing.T) {
+	own, other, pinned := connect.NewId(), NewId(), NewId()
+	for name, test := range map[string]struct {
+		args *SidecarEgressLinkArgs
+		want []connect.Id
+	}{
+		"no args":            {nil, []connect.Id{own}},
+		"the best exit":      {&SidecarEgressLinkArgs{}, []connect.Id{own}},
+		"another exit":       {&SidecarEgressLinkArgs{Exclude: []Id{other}}, []connect.Id{own, connect.Id(other)}},
+		"a country's":        {&SidecarEgressLinkArgs{Country: "de", Exclude: []Id{other}}, []connect.Id{own, connect.Id(other)}},
+		"a pinned exit":      {&SidecarEgressLinkArgs{ClientId: &pinned}, []connect.Id{}},
+		"pinned and another": {&SidecarEgressLinkArgs{ClientId: &pinned, Exclude: []Id{other}}, []connect.Id{}},
+	} {
+		if excludes := sidecarEgressExcludes(test.args, own); !slices.Equal(excludes, test.want) {
+			t.Errorf("%s: the search leaves out %v, not %v", name, excludes, test.want)
+		}
+	}
+}
+
+// A link searches for its exit without the sidecar's token, which api refuses on every provider route. Api's refusal of a
+// search is its answer.
+func TestEgressLinkSearchCarriesNoToken(t *testing.T) {
+	exit := connect.NewId()
+	status := http.StatusOK
+	transport := &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
+		args := &connect.FindProviders2Args{}
+		if err := json.Unmarshal(body, args); err != nil || request.Method != http.MethodPost || request.URL.Path != "/network/find-providers2" || args.Count != 3 {
+			t.Errorf("the search sends %s %s %s: %v", request.Method, request.URL, body, err)
+		}
+		if authorization := request.Header.Values("Authorization"); len(authorization) != 0 {
+			t.Errorf("the search carries %d tokens", len(authorization))
+		}
+		return syntheticResponse(request, status, `{"providers":[{"client_id":"`+exit.String()+`"}]}`, nil), nil
+	}}
+	settings := sidecarEgressGeneratorSettings(newTestSidecarApi(t, transport), DefaultServiceKeyExchangeSettings())
+	if _, ok := settings.ClientCredentials.(*sidecarEgressCredentials); !ok {
+		t.Errorf("a link mints through %T", settings.ClientCredentials)
+	}
+	search := func() (*connect.FindProviders2Result, error) {
+		return settings.ProviderDiscovery.FindProviders2(t.Context(), testByJwt, &connect.FindProviders2Args{Count: 3})
+	}
+	if found, err := search(); err != nil || len(found.Providers) != 1 || found.Providers[0].ClientId != exit {
+		t.Fatalf("the search finds %+v: %v", found, err)
+	}
+	status = http.StatusBadRequest
+	refusal := (*SidecarApiError)(nil)
+	if _, err := search(); !errors.As(err, &refusal) || refusal.Status != status || transport.requestCount() != 2 {
+		t.Fatalf("a refused search answers %v after %d requests", err, transport.requestCount())
 	}
 }
 

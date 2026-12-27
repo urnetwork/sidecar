@@ -117,8 +117,13 @@ func mailStoreOwner(state *ConfigState, signer Id, nowMs int64) bool {
 	return ok
 }
 
-// The Owner-only setup entry is available before pairing too. Nothing is sent to a peer.
+// The Owner-only setup entry is available before pairing too. Nothing is sent to a peer. It's closed while nothing brings
+// what this network's devices hold into the receiver's store: the pair would end, and each device keep its own files
+// (owner decision 1473).
 func (self *Sidecar) CanSetUpMailStore() bool {
+	if !self.StorageMigrations().bringsIslands() {
+		return false
+	}
 	identity := self.currentIdentity()
 	limits, ok := self.StorageLimits()
 	if identity == nil || !ok || storageLimitsStoreTier(limits) != storageTierCommunity || !mailStoreIsland(self.StorageStatus()) {
@@ -208,10 +213,15 @@ func (self *Sidecar) MailStoreReceiver(ctx context.Context, expected Id) (*MailS
 
 // Confirm only the previously shown target, after a new probe. Migration is a separate act.
 func (self *Sidecar) DesignateMailStoreReceiver(ctx context.Context, expected Id, origin SidecarActOrigin, check SidecarPresenceCheck) error {
+	return self.designateMailStoreReceiver(ctx, ctx, expected, origin, check)
+}
+
+// DesignateMailStoreReceiver, its probe of the receiver bounded by probeCtx alone.
+func (self *Sidecar) designateMailStoreReceiver(probeCtx context.Context, ctx context.Context, expected Id, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if origin != SidecarActConfirmed || expected == (Id{}) {
 		return ErrSidecarActRefused
 	}
-	if _, err := self.MailStoreReceiver(ctx, expected); err != nil {
+	if _, err := self.MailStoreReceiver(probeCtx, expected); err != nil {
 		return err
 	}
 	return self.DesignateStoreHolder(ctx, &expected, nil, origin, check)

@@ -11,9 +11,7 @@
 package sidecar
 
 import (
-	"regexp"
 	"strings"
-	"sync"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
@@ -22,19 +20,11 @@ import (
 // Readability's class and id patterns: magic strings of the scorer, not tunables. Compiled at the first page read, since
 // every process links this file and few read a page.
 var (
-	fetchUnlikelyPattern = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?i)-ad-|ai2html|banner|breadcrumbs|combx|comment|community|cover-wrap|disqus|extra|footer|gdpr|header|legends|menu|related|remark|replies|rss|shoutbox|sidebar|skyscraper|social|sponsor|supplemental|ad-break|agegate|pagination|pager|popup|yom-remote|cookie|consent|newsletter|subscribe|modal|share`)
-	})
-	fetchMaybePattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)and|article|body|column|content|main|shadow`) })
-	fetchAdPattern    = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?i)(^|[\s_-])(ad|ads|advert|advertisement|adsbygoogle)([\s_-]|$)`)
-	})
-	fetchPositivePattern = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?i)article|body|content|entry|hentry|h-entry|main|page|post|text|blog|story`)
-	})
-	fetchNegativePattern = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?i)-ad-|hidden|^hid$| hid$| hid |^hid |banner|combx|comment|com-|contact|footer|gdpr|masthead|media|meta|outbrain|promo|related|scroll|share|shoutbox|sidebar|skyscraper|sponsor|shopping|tags|widget|cookie|consent|newsletter|subscribe|popup|modal|nav|menu|breadcrumb|pagination|social|advert`)
-	})
+	fetchUnlikelyPattern = &lazyRegexp{expression: `(?i)-ad-|ai2html|banner|breadcrumbs|combx|comment|community|cover-wrap|disqus|extra|footer|gdpr|header|legends|menu|related|remark|replies|rss|shoutbox|sidebar|skyscraper|social|sponsor|supplemental|ad-break|agegate|pagination|pager|popup|yom-remote|cookie|consent|newsletter|subscribe|modal|share`}
+	fetchMaybePattern    = &lazyRegexp{expression: `(?i)and|article|body|column|content|main|shadow`}
+	fetchAdPattern       = &lazyRegexp{expression: `(?i)(^|[\s_-])(ad|ads|advert|advertisement|adsbygoogle)([\s_-]|$)`}
+	fetchPositivePattern = &lazyRegexp{expression: `(?i)article|body|content|entry|hentry|h-entry|main|page|post|text|blog|story`}
+	fetchNegativePattern = &lazyRegexp{expression: `(?i)-ad-|hidden|^hid$| hid$| hid |^hid |banner|combx|comment|com-|contact|footer|gdpr|masthead|media|meta|outbrain|promo|related|scroll|share|shoutbox|sidebar|skyscraper|sponsor|shopping|tags|widget|cookie|consent|newsletter|subscribe|popup|modal|nav|menu|breadcrumb|pagination|social|advert`}
 )
 
 // The roles an element is dropped for, wherever it sits: identifiers of ARIA.
@@ -59,10 +49,10 @@ func (self *fetchHtmlDoc) unlikely(node *html.Node) bool {
 		}
 	}
 	classId := self.attr(node, "class") + " " + self.attr(node, "id")
-	if fetchAdPattern().MatchString(self.attr(node, "class")) || fetchAdPattern().MatchString(self.attr(node, "id")) {
+	if fetchAdPattern.MatchString(self.attr(node, "class")) || fetchAdPattern.MatchString(self.attr(node, "id")) {
 		return true
 	}
-	return fetchUnlikelyPattern().MatchString(classId) && !fetchMaybePattern().MatchString(classId)
+	return fetchUnlikelyPattern.MatchString(classId) && !fetchMaybePattern.MatchString(classId)
 }
 
 // The class and id weight Readability gives an element: ClassWeight for a content-like one, less ClassWeight for a
@@ -73,10 +63,10 @@ func (self *fetchHtmlDoc) classWeight(node *html.Node) float64 {
 		if value == "" {
 			continue
 		}
-		if fetchNegativePattern().MatchString(value) {
+		if fetchNegativePattern.MatchString(value) {
 			weight -= self.settings.ClassWeight
 		}
-		if fetchPositivePattern().MatchString(value) {
+		if fetchPositivePattern.MatchString(value) {
 			weight += self.settings.ClassWeight
 		}
 	}

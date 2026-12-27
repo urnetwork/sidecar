@@ -5,7 +5,7 @@
 // the answer itself and --device one device; ur status names the wait; and the wiring adapts the device role's listed
 // set and reach.
 
-package main
+package cli
 
 import (
 	"bytes"

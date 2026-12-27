@@ -16,12 +16,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -41,6 +43,10 @@ type evsTestDropServer struct {
 	linked    *bool
 	requests  []*protocol.EvsDropPreviewRequest
 	drops     []*protocol.EvsDropStatus
+	// the bytes of listed content held inline, as the dry run answers them
+	inlineByteCount uint64
+	// evs's clock as its drop list's Date gives it; none while zero
+	dropsAt time.Time
 	// a store that ends each dry run without an answer
 	failed bool
 }
@@ -62,8 +68,9 @@ func (self *evsTestDropServer) ServeHTTP(writer http.ResponseWriter, request *ht
 		}
 		self.stateLock.Lock()
 		self.requests = append(self.requests, preview)
+		previewId := self.previewIdWithLock()
 		self.stateLock.Unlock()
-		answer(http.StatusAccepted, &protocol.EvsDropPreviewReply{PreviewId: evsTestBytes("preview", 16), State: protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_QUEUED})
+		answer(http.StatusAccepted, &protocol.EvsDropPreviewReply{PreviewId: previewId, State: protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_QUEUED})
 	case request.Method == http.MethodGet && strings.Contains(path, "/drops/preview/"):
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -72,7 +79,7 @@ func (self *evsTestDropServer) ServeHTTP(writer http.ResponseWriter, request *ht
 			return
 		}
 		last := self.requests[len(self.requests)-1]
-		reply := &protocol.EvsDropPreviewReply{PreviewId: evsTestBytes("preview", 16), State: protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_DONE, FreedBytes: 4096}
+		reply := &protocol.EvsDropPreviewReply{PreviewId: self.previewIdWithLock(), State: protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_DONE, FreedBytes: 4096, InlineBytes: self.inlineByteCount}
 		for _, asked := range last.GetPaths() {
 			key := string(bytes.Join(asked.GetLineage()[0].GetTokenPath(), nil))
 			expected := self.expect[key]
@@ -94,11 +101,19 @@ func (self *evsTestDropServer) ServeHTTP(writer http.ResponseWriter, request *ht
 	case request.Method == http.MethodGet && strings.HasSuffix(path, "/drops"):
 		self.stateLock.Lock()
 		reply := &protocol.EvsDropsReply{Drops: self.drops}
+		if !self.dropsAt.IsZero() {
+			writer.Header().Set("Date", self.dropsAt.UTC().Format(http.TimeFormat))
+		}
 		self.stateLock.Unlock()
 		answer(http.StatusOK, reply)
 	default:
 		self.writer.server.ServeHTTP(writer, request)
 	}
+}
+
+// The id of the dry run last asked for, its own as evs gives one, so that a client holding two tells them apart.
+func (self *evsTestDropServer) previewIdWithLock() []byte {
+	return evsTestBytes(fmt.Sprintf("preview %d", len(self.requests)), 16)
 }
 
 // A writer whose client reaches the drop routes too.
@@ -172,6 +187,98 @@ func TestEvsDropLineageListsEveryVersion(t *testing.T) {
 	}
 	if len(preview.Lineages) != 1 || preview.VersionCount != 5 || preview.FreedBytes != 4096 || len(preview.PreviewId) != 16 {
 		t.Fatalf("the preview %+v", preview)
+	}
+	// this client's view holds no designations to read
+	if preview.FullCopies != EvsDropFullCopiesUnread {
+		t.Errorf("the preview says %q of full copies", preview.FullCopies)
+	}
+}
+
+// Before anyone agrees to a drop, the dry run says that a device away from the store still opens what it holds, and,
+// where the drop lists content held inline, that this stays in storage. The size it names is the one up to which a
+// file's content is held inline, and the drop's answer counts what stayed.
+func TestEvsDropPreviewSaysThatSmallFilesStay(t *testing.T) {
+	writer, server := newEvsTestDropWriter(t)
+	limit := EvsInlineMaxByteCount - EvsWrappedKeyByteCount - int(EvsRecordByteCount(0))
+	for _, c := range []struct {
+		path      string
+		byteCount int
+		kind      protocol.EvsLocatorKind
+	}{
+		{path: "notes/small.md", byteCount: limit, kind: protocol.EvsLocatorKind_EVS_LOCATOR_INLINE},
+		{path: "notes/larger.md", byteCount: limit + 1, kind: protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT},
+	} {
+		if _, err := writer.write(t, c.path, evsTestContent(c.path, c.byteCount)); err != nil {
+			t.Fatal(err)
+		}
+		writer.world.stateLock.Lock()
+		state := writer.world.paths[c.path]
+		entryBytes := state.versions[state.newest].entryBytes
+		writer.world.stateLock.Unlock()
+		entry := &protocol.EvsEntryVersion{}
+		if err := proto.Unmarshal(entryBytes, entry); err != nil {
+			t.Fatal(err)
+		}
+		if chain := entry.GetChain(); len(chain) != 1 || protocol.EvsLocatorKind(chain[0].GetKind()) != c.kind {
+			t.Fatalf("a file of %d bytes is held in %v, want one of kind %v", c.byteCount, chain, c.kind)
+		}
+	}
+	if size := fmt.Sprintf("up to about %d KB", (limit+500)/1000); !strings.Contains(EvsDropSmallFiles, size) {
+		t.Errorf("%q does not say %q, for %d bytes", EvsDropSmallFiles, size, limit)
+	}
+	server.expectPath(t, "notes/small.md")
+	for _, c := range []struct {
+		inlineByteCount uint64
+		want            []string
+	}{
+		{inlineByteCount: 0, want: []string{EvsDropFullCopiesUnread, EvsDropOfflineDevices, EvsDropRestorePoints}},
+		{inlineByteCount: 64, want: []string{EvsDropSmallFiles, EvsDropFullCopiesUnread, EvsDropOfflineDevices, EvsDropRestorePoints}},
+	} {
+		server.stateLock.Lock()
+		server.inlineByteCount = c.inlineByteCount
+		server.stateLock.Unlock()
+		preview, err := writer.repo.DropHistoryPreview(context.Background(), &EvsDropPreviewArgs{Paths: []string{"notes/small.md"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if preview.InlineBytes != c.inlineByteCount || !slices.Equal(preview.Stays(), c.want) {
+			t.Errorf("a drop of %d bytes held inline: %d, %q, want %q", c.inlineByteCount, preview.InlineBytes, preview.Stays(), c.want)
+		}
+	}
+}
+
+// Before anyone agrees to a drop, the dry run says that a full copy keeps the content where a designation names one for
+// the repo, says it in general words where the designations cannot be read, and nothing where none names the repo.
+func TestEvsDropPreviewSaysWhatFullCopiesKeep(t *testing.T) {
+	test := newEvsMirrorTestNet(t)
+	state := test.net.log.State()
+	unopened := func(indexer ConfigIndexer) ([]protocol.IndexerService, bool) { return nil, false }
+	for _, c := range []struct {
+		what     string
+		view     GkmAuthView
+		repoId   Id
+		services EvsMirrorServicesFunction
+		want     string
+	}{
+		{what: "a team record the owner's device mirrors", view: state, repoId: test.teamRecord, services: test.services, want: EvsDropFullCopies},
+		{what: "a vault its member's device mirrors", view: state, repoId: test.vault, services: test.services, want: EvsDropFullCopies},
+		{what: "a general repo, which no mirror keeps", view: state, repoId: test.general, services: test.services, want: ""},
+		{what: "a ledger no indexer keeps", view: state, repoId: test.unwatched, services: test.services, want: ""},
+		{what: "designations that do not open", view: state, repoId: test.teamRecord, services: unopened, want: EvsDropFullCopiesUnread},
+		{what: "no key to open them with", view: state, repoId: test.teamRecord, services: nil, want: EvsDropFullCopiesUnread},
+		{what: "designations that do not open, for a repo no mirror keeps", view: state, repoId: test.general, services: unopened, want: ""},
+		{what: "no verified state", view: nil, repoId: test.teamRecord, services: test.services, want: EvsDropFullCopiesUnread},
+	} {
+		if got := evsDropFullCopiesOf(c.view, c.repoId, c.services); got != c.want {
+			t.Errorf("%s: %q, want %q", c.what, got, c.want)
+		}
+	}
+	// an indexer for search alone keeps no copy
+	for _, sidecarId := range []Id{test.net.owner.sidecarId, test.laptopA.sidecarId} {
+		test.designation[sidecarId] = []protocol.IndexerService{protocol.IndexerService_INDEXER_SERVICE_SEARCH}
+	}
+	if got := evsDropFullCopiesOf(state, test.teamRecord, test.services); got != "" {
+		t.Errorf("a network with search indexers alone: %q", got)
 	}
 }
 
@@ -285,6 +392,30 @@ func TestEvsDropsListsTheTable(t *testing.T) {
 	drops, err := writer.repo.Drops(context.Background(), &EvsDropsArgs{KnownPaths: []string{"a.txt"}})
 	if err != nil || len(drops) != 1 || drops[0].Status.GetVersion() != 7 || len(drops[0].Paths) != 0 {
 		t.Fatalf("drops %+v %v", drops, err)
+	}
+}
+
+// A path dropped twice is named by both its drops: evs withholds the kept head in the first DROP's own record once the
+// second ran, and the body beside it says what the drop took.
+func TestEvsDropsNamesThePathOfAnEarlierDrop(t *testing.T) {
+	writer, server, _ := newEvsTestDropPusher(t)
+	statuses := []*protocol.EvsDropStatus{}
+	for _, version := range []string{"1", "2"} {
+		writer.writeBeside(t, 0, map[string]string{"notes.md": "notes " + version})
+		statuses = append(statuses, writer.dropStatus(writer.drop(t, server, "notes.md", true), protocol.EvsDropState_EVS_DROP_DONE))
+	}
+	writer.world.elides(t, "notes.md", writer.newest("notes.md"))
+	server.stateLock.Lock()
+	server.drops = statuses
+	server.stateLock.Unlock()
+	drops, err := writer.repo.Drops(t.Context(), &EvsDropsArgs{KnownPaths: []string{"notes.md"}})
+	if err != nil || len(drops) != 2 {
+		t.Fatalf("drops %+v %v", drops, err)
+	}
+	for i, drop := range drops {
+		if len(drop.Paths) != 1 || drop.Paths[0] != "notes.md" {
+			t.Errorf("drop %d names %q", i+1, drop.Paths)
+		}
 	}
 }
 

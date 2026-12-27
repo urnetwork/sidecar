@@ -1,5 +1,5 @@
 // The live console's own bounds, and what it asks the daemon to keep between its windows.
-package main
+package cli
 
 import (
 	"time"

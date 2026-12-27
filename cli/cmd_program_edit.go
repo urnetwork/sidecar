@@ -1,7 +1,7 @@
 // ur program edit (DESIGN-COMPUTE §15.1, §29.13): the person rewrites what a program tells one of its agents. The text
 // opens in their own editor on /dev/tty, the edit is shown there, and one question saves it as a new version. Nothing
 // of either text reaches standard output, and nothing here can start, schedule or trust the program.
-package main
+package cli
 
 import (
 	"context"

@@ -174,7 +174,7 @@ func TestHarnessCollectedResponseKeepsCheckedAttemptsSeparate(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(requestJson, snapshot.requestBytes()) || !bytes.Equal(requestHash[:], recorded.GetRequestSha256()) ||
-			!proto.Equal(world.journal.callContext(world.renderArgs.RunId, ""), recorded) {
+			!proto.Equal(world.journal.callContext(world.renderArgs.RunId), recorded) {
 			t.Fatalf("attempt %s changed the live request or recorded context", attempt.name)
 		}
 		world.infer.direct.script = func(_ context.Context, _ *InferCall, emit InferEmit) error {

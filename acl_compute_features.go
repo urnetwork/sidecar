@@ -7,9 +7,10 @@
 //	          compute_policy 2, listeners 4, enclaves 8, implicit_tag_owners 16 (AuthFeature; QD-1754, QD-1801, whose
 //	          activation is a reviewed act of its own, never a first head's default nor TurnOnAuthFeature's: see
 //	          acl_compile_implicit_tags.go), address_moves 32 (owner decisions 909, 911; bridge_statement_rules.go),
-//	          no first head's default either; SIDECAR_CAPABILITY_ENCLAVE (8), capability
-//	          bit 3, beside them, which admissions refuse as an unknown bit before the base that turns enclaves on
-//	          (config_enclave.go, which registers it)
+//	          no first head's default either, enclave_mail 256 (config_enclave_mail.go), publish_until_ended 512
+//	          (acl_publish_rules.go), mail_rules 1024 (acl_mail_rules.go); SIDECAR_CAPABILITY_ENCLAVE
+//	          (8), capability bit 3, beside them, which admissions refuse as an unknown bit before the base that
+//	          turns enclaves on (config_enclave.go, which registers it)
 //	compile   each base's rows carry ProjectionSettings.auth_features from its head's ServiceSettings
 //	          (ConfigProjectionSettings), and a network's first head sets every feature its creating release
 //	          implements (BootstrapNetwork); bits only accumulate: a base whose rows clear a bit the base before set is
@@ -27,14 +28,16 @@
 //	          from, applies nothing from there: its log stops there through the fork stop, a ConfigForkError whose
 //	          UpgradeRequired names the features it lacks, so every path the fork stop stops stops, but with no fork
 //	          alarm: the client raises upgrade_required instead (SidecarEventUpgradeRequired), and what it holds stays
-//	          readable
+//	          readable. A base whose policy holds a word its release does not know holds it the same way (owner decision
+//	          1247). Past the hold it reads on for the people and devices the network removed (config_held.go)
 //	older     a build from before the reservation compiles rows without field 3, so it fails the compile check of the
 //	          base that turns a feature on and goes no further, before any entry uses the feature
-//	restart   authlog/ names the hold beside the log it ends below, so a held device that restarts, or whose keychain
-//	          is locked and opened, still seals nothing before its first follow meets the base again (ConfigClient)
-//	update    a build that implements the features takes no kept hold, so it resumes where its kept log stopped, below
-//	          the base, and applies that base as any reader does, its rows checked against its head's compile, before it
-//	          judges on; a build whose kept log holds a base it did not implement, a faulty one, re-derives from the newest
+//	restart   authlog/ names the hold beside the log it ends below, with what was removed since, so a held device that
+//	          restarts, or whose keychain is locked and opened, still seals nothing before its log stands past what it
+//	          read (ConfigLog.keptHold)
+//	update    a build that reads the base resumes where its kept log stopped, below it, and applies that base as any
+//	          reader does, its rows checked against its head's compile, before it judges on; a build whose kept log holds
+//	          a base it did not implement, a faulty one, re-derives from the newest
 //	          base it keeps and writes nothing until its next base's rows and tail verdicts agree (ConfigClient)
 //
 // AuthFeaturesImplemented is this build's identifier set, never a tunable: a feature's owner registers it from its own
@@ -88,6 +91,22 @@ const (
 	// replaces, so a device moves with its first role (bridge_statement_rules.go). No first head sets it: a Team's admin
 	// turns it on with a change of its own roles once every device can read a move, or by ur admin settings.
 	AuthFeatureAddressMoves AuthFeature = 32
+	// A network's own roles and the rights they give (RoleRights, config_rights.go), the policy document's roles block,
+	// and the rules that come with them: what a base's signer may change (config_base_changes.go), an Owner's signature to
+	// give or take Billing admin, and an Owner's to make or remove an Owner.
+	AuthFeatureTeamRoles AuthFeature = 64
+	// A grant of one agent on another person's device (version 10 of access_request, acl_agent_request.go), with its
+	// level and its spending limit in the rule.
+	AuthFeatureAgentRequests AuthFeature = 128
+	// IndexerSet.sealed_mail_services: the Owner's or Admin's yes by which the one enclave that a designation names
+	// listens for the network's mail, reads its mailcfg and deposits into its mailboxes and vaults
+	// (config_enclave_mail.go).
+	AuthFeatureEnclaveMail AuthFeature = 256
+	// The default policy's rule for a public name with no end (acl_publish_rules.go).
+	AuthFeaturePublishUntilEnded AuthFeature = 512
+	// The default policies' mail rules (acl_mail_rules.go): each member's own addresses, an Owner's or Admin's groups and
+	// admin's, a receiver's ask with no end, and the forms mail:autogroup:self and mail:autogroup:groups.
+	AuthFeatureMailRules AuthFeature = 1024
 )
 
 // Every feature the format names, in bit order, with its name (§16.6's table).
@@ -101,6 +120,11 @@ var authFeatureNames = []struct {
 	{feature: AuthFeatureEnclaves, name: "enclaves"},
 	{feature: AuthFeatureImplicitTagOwners, name: "implicit_tag_owners"},
 	{feature: AuthFeatureAddressMoves, name: "address_moves"},
+	{feature: AuthFeatureTeamRoles, name: "team_roles"},
+	{feature: AuthFeatureAgentRequests, name: "agent_requests"},
+	{feature: AuthFeatureEnclaveMail, name: "enclave_mail"},
+	{feature: AuthFeaturePublishUntilEnded, name: "publish_until_ended"},
+	{feature: AuthFeatureMailRules, name: "mail_rules"},
 }
 
 // Every bit the format names.
@@ -123,9 +147,10 @@ var (
 	ErrAuthFeatureUnsupported = fmt.Errorf("%w: an authorization feature this release does not implement", ErrConfigRefused)
 	// A base whose rows clear a feature the base before set: every reader withholds it, the log staying where it is.
 	ErrAuthFeatureCleared = fmt.Errorf("%w: the base clears an authorization feature", ErrConfigHeadUnavailable)
-	// The log holds at a base turning on a feature this release does not implement (§16.6's hold): it applies
-	// nothing from there until an update. A held ConfigForkError unwraps to it, never to ErrConfigFork.
-	ErrConfigUpgradeRequired = errors.New("config log held: this release lacks an authorization feature the network turned on")
+	// The log holds at a base this release cannot read, one turning on a feature it does not implement or whose policy
+	// holds a word it does not know (§16.6's hold): it admits and grants nothing from there until an update. A held
+	// ConfigForkError unwraps to it, never to ErrConfigFork.
+	ErrConfigUpgradeRequired = errors.New("config log held: this release cannot read what the network turned on")
 	// A name that is no feature's.
 	ErrAuthFeatureUnknown = errors.New("not an authorization feature")
 	// The log re-derives its state after a faulty build applied a base turning on a feature it did not implement
@@ -135,8 +160,8 @@ var (
 )
 
 // A reader that lacks a feature the network turned on holds, applying nothing from that base until it is updated
-// (§16.6's hold): AuthFeatures names what it lacks. A kind beside head_alarm, which `ur status` and the apps show with
-// the update that ends it.
+// (§16.6's hold): AuthFeatures names what it lacks, and nothing where the policy holds a word it does not know. A kind
+// beside head_alarm, which `ur status` and the apps show with the update that ends it.
 const SidecarEventUpgradeRequired SidecarEventKind = "upgrade_required"
 
 // The feature's names, in bit order; a bit the format does not name reads as bit<n>.
@@ -273,7 +298,7 @@ func (self *ConfigState) RequireAuthFeature(feature AuthFeature, position uint64
 	switch {
 	case feature == 0 || feature&^authFeaturesKnown() != 0:
 		return fmt.Errorf("%w: %d names no feature", ErrAuthFeatureOff, feature)
-	case !self.AuthFeatureOn(feature):
+	case !self.recordedFeatureOn(feature):
 		return fmt.Errorf("%w: %s is not on at position %d", ErrAuthFeatureOff, feature, position)
 	case position <= self.base.n:
 		return fmt.Errorf("%w: position %d is not past the base at %d", ErrAuthFeatureOff, position, self.base.n)
@@ -324,18 +349,70 @@ func configRowsAuthFeatures(rows []byte) (AuthFeature, error) {
 // §16.6's base rows for a base at kept whose rows are rowsBytes, landing on state: a bit this log's release does not
 // implement holds the log there (the hold row), with nothing applied; a bit the base before set and these rows clear
 // withholds the base (bits only accumulate). Nil where the base goes on to its checks.
-func (self *ConfigLog) checkBaseAuthFeatures(state *ConfigState, kept *configKeptEntry, rowsBytes []byte) error {
+func (self *ConfigLog) checkBaseAuthFeatures(state *ConfigState, kept *configKeptEntry, header *bridge.ProjectionHeader, rowsBytes []byte) error {
 	features, err := configRowsAuthFeatures(rowsBytes)
 	if err != nil {
 		return self.baseFork(kept, "rows: %v", err)
 	}
-	return self.checkBaseFeatures(state, kept, features)
+	return self.checkBaseFeatures(state, kept, header, features)
 }
 
-// Holds the log on unsupported features and withholds a base that clears an earlier feature.
-func (self *ConfigLog) checkBaseFeatures(state *ConfigState, kept *configKeptEntry, features AuthFeature) error {
+// What a base's header says of its rows' features: all of them from the one that turns team_roles on, and nothing before.
+func configHeaderAuthFeatures(features AuthFeature) uint32 {
+	if features&AuthFeatureTeamRoles == 0 {
+		return 0
+	}
+	return uint32(features)
+}
+
+// Whether a base with these features, landing on this state, turns team_roles on. Such a base has no tail
+// (ConfigLog.CheckBase, ConfigWriter.plan): what some entries do depends on the feature (config_recovery_owner.go,
+// configApplyAdminSet), readers apply a base's tail again with it on, and a device that starts at a later base replays
+// the records and applies each entry once, where it stands.
+func (self *ConfigState) turnsTeamRolesOn(features AuthFeature) bool {
+	return features&AuthFeatureTeamRoles != 0 && !self.AuthFeatureOn(AuthFeatureTeamRoles)
+}
+
+// turnsTeamRolesOn of the base that names head.
+func (self *ConfigState) headTurnsTeamRolesOn(head *ConfigHead) (bool, error) {
+	settings, _, err := head.ServiceSettings()
+	return err == nil && self.turnsTeamRolesOn(AuthFeature(settings.GetAuthFeatures())), err
+}
+
+// ProjectionHeader.auth_features for a base of these rows, for a signer of one outside this package.
+func ProjectionHeaderAuthFeatures(rows []byte) (uint32, error) {
+	features, err := configRowsAuthFeatures(rows)
+	return configHeaderAuthFeatures(features), err
+}
+
+// Refuses a header that says other features than its base's rows, or fewer than the header before.
+func configCheckHeaderAuthFeatures(previous *bridge.ProjectionHeader, header *bridge.ProjectionHeader, features AuthFeature) error {
+	if header.GetAuthFeatures() != configHeaderAuthFeatures(features) {
+		return fmt.Errorf("%w: the header says features %d, its rows %d", ErrConfigRule, header.GetAuthFeatures(), uint32(features))
+	}
+	return configCheckHeaderFeaturesKept(previous, header)
+}
+
+// Refuses a header that clears a feature of the network which the base before it set.
+func configCheckHeaderFeaturesKept(previous *bridge.ProjectionHeader, header *bridge.ProjectionHeader) error {
+	if cleared := previous.GetAuthFeatures() &^ header.GetAuthFeatures(); cleared != 0 {
+		return fmt.Errorf("%w: the header clears %s, which the base before set", ErrConfigRule, AuthFeature(cleared))
+	}
+	return nil
+}
+
+// Holds the log on unsupported features and withholds a base that clears an earlier feature. A header that says others
+// than the rows is a fork.
+func (self *ConfigLog) checkBaseFeatures(state *ConfigState, kept *configKeptEntry, header *bridge.ProjectionHeader, features AuthFeature) error {
 	if lacking := features &^ self.authFeatures; lacking != 0 {
 		return self.holdAtBase(kept, lacking)
+	}
+	var previous *bridge.ProjectionHeader
+	if state.base != nil {
+		previous = state.base.header
+	}
+	if err := configCheckHeaderAuthFeatures(previous, header, features); err != nil {
+		return self.baseFork(kept, "%v", err)
 	}
 	if cleared := state.AuthFeatures() &^ features; state.base != nil && cleared != 0 {
 		self.log.Errorf("[config]%s base %d clears %s, which the base before set: withheld", self.networkId, kept.n, cleared)
@@ -348,7 +425,7 @@ func (self *ConfigLog) checkBaseFeatures(state *ConfigState, kept *configKeptEnt
 // implemented outside implemented, api's own release's, and ErrConfigRule for rows clearing a bit the base before set,
 // so neither base reaches the log. Whether every gate serving the network implements a feature is api's to check
 // beside this (CACL-M11-03's feature_unsupported).
-func configCheckBaseAuthFeatures(state *ConfigState, rowsBytes []byte, implemented AuthFeature) error {
+func configCheckBaseAuthFeatures(state *ConfigState, header *bridge.ProjectionHeader, rowsBytes []byte, implemented AuthFeature) error {
 	features, err := configRowsAuthFeatures(rowsBytes)
 	if err != nil {
 		return fmt.Errorf("%w: rows: %w", ErrConfigRule, err)
@@ -359,7 +436,11 @@ func configCheckBaseAuthFeatures(state *ConfigState, rowsBytes []byte, implement
 	if cleared := state.AuthFeatures() &^ features; state.base != nil && cleared != 0 {
 		return fmt.Errorf("%w: the base clears %s, which the base before set", ErrConfigRule, cleared)
 	}
-	return nil
+	var previous *bridge.ProjectionHeader
+	if state.base != nil {
+		previous = state.base.header
+	}
+	return configCheckHeaderAuthFeatures(previous, header, features)
 }
 
 // The hold at base n, which turns on lacking, features this release does not implement.
@@ -375,21 +456,36 @@ func newConfigHold(n uint64, lacking AuthFeature) *ConfigForkError {
 // the fork stop with UpgradeRequired set, so every later entry is refused as at a fork and every path the stop stops
 // stops, logged as a warning, never a fork's error, and alarmed by the client as upgrade_required, never head_alarm.
 func (self *ConfigLog) holdAtBase(kept *configKeptEntry, lacking AuthFeature) error {
-	hold := newConfigHold(kept.n, lacking)
-	hold.RemoteChain, hold.Entry = kept.chain, append([]byte{}, kept.entryBytes...)
+	return self.hold(kept, newConfigHold(kept.n, lacking))
+}
+
+// Holds the log at the base kept, whose policy holds a word this release does not know, as at a feature it lacks (owner
+// decision 1247). A writer saves only what its own release reads, so such a word is a newer release's and no fault of the
+// base. The reason names neither the word nor its place (I-13).
+func (self *ConfigLog) holdAtWord(kept *configKeptEntry) error {
+	return self.hold(kept, &ConfigForkError{
+		Reason:      "the base's policy holds a word this release does not know",
+		UnknownWord: true,
+	})
+}
+
+// Stops the log at the base kept with hold, which it completes.
+func (self *ConfigLog) hold(kept *configKeptEntry, hold *ConfigForkError) error {
+	hold.N, hold.RemoteChain, hold.Entry = kept.n, kept.chain, append([]byte{}, kept.entryBytes...)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.fork = hold
 	}()
-	self.log.Warningf("[config]%s held at base %d: this release lacks %s", self.networkId, kept.n, lacking)
+	self.log.Warningf("[config]%s held at base %d: %s", self.networkId, kept.n, hold.Reason)
 	return hold
 }
 
 // The statements a held reader still signs (§16.6's hold): those that only take rights away, revocations, a grant's or
-// a repo's revoke and a suspension, which a device stopped at a fork signs too, since removes and revocations never stop
-// (§6.4). An admission, a confirmation, a grant, a share or any other act waits for the update, and so does every
-// approval (ApprovalApprover), so a held reader admits and approves nothing on a state the network has moved past.
+// a repo's revoke and a suspension, which a device stopped at a fork signs too (identity_act_stop.go), since removes
+// and revocations never stop (§6.4). An admission, a confirmation, a grant, a share or any other act waits for the
+// update, and so does every approval (ApprovalApprover), so a held reader admits and approves nothing on a state the
+// network has moved past.
 var authFeatureHoldSignedTypes = map[bridge.SignedType]bool{
 	bridge.SignedType_SIGNED_GRANT_REVOKE:      true,
 	bridge.SignedType_SIGNED_SUSPEND:           true,
@@ -398,19 +494,6 @@ var authFeatureHoldSignedTypes = map[bridge.SignedType]bool{
 	bridge.SignedType_SIGNED_SIDECAR_REVOKE:    true,
 	bridge.SignedType_SIGNED_KEY_REVOKE:        true,
 	bridge.SignedType_SIGNED_DELEGATION_REVOKE: true,
-}
-
-// The hold, or a re-derivation's wait, the authority's log stands at (the client's stop, Fork), nil for none and for
-// an authority that follows no log of this build's, as a test's fake does.
-func sidecarAuthorityHold(authority SidecarAuthority) *ConfigForkError {
-	configAuthority, ok := authority.(*ConfigAuthority)
-	if !ok || configAuthority == nil || configAuthority.client == nil {
-		return nil
-	}
-	if fork := configAuthority.client.Fork(); fork.Held() {
-		return fork
-	}
-	return nil
 }
 
 // The upgrade_required event of a hold.

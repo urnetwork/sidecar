@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 // The sender part of client's status, as Status answers it.
@@ -115,25 +116,24 @@ func TestMailSenderStatusNamesTheGateNotPassed(t *testing.T) {
 	if status := testMailSenderStatus(t, client); run.smtp == nil || !status.Running {
 		t.Fatalf("enabled here, a sender %t and the status %+v", run.smtp != nil, status)
 	}
-	// mail off for the network, as GET /mail/status reads it, and this device's enable gone
+	// mail off for the network, as GET /mail/status reads it, over this device's own enable
 	func() {
 		sender.world.api.stateLock.Lock()
 		defer sender.world.api.stateLock.Unlock()
 		sender.world.api.status = &MailNetworkStatus{}
 	}()
-	client.setNetworkEnabled(false)
-	client.enabledLocally = false
+	setTestMailNetworkEnabled(client, false)
 	client.passSmtp(run, sender.binding)
-	if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running || status.Problem != "mail is off" {
+	if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running || status.NoProver || status.Problem != "mail is off" {
 		t.Fatalf("with mail off, a sender %t and the status %+v", run.smtp != nil, status)
 	}
 	if built, releases := resolvers.snapshot(); len(built) != 1 || releases[0] != 1 {
 		t.Errorf("the stopped sender built %d resolvers, released %v", len(built), releases)
 	}
-	client.enabledLocally = true
+	setTestMailNetworkEnabled(client, true)
 	client.sidecar.settings.Connect.SmtpProver = nil
 	client.passSmtp(run, sender.binding)
-	if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running ||
+	if status := testMailSenderStatus(t, client); run.smtp != nil || status.Running || !status.NoProver ||
 		status.Problem != "this device is no prover host: its internet mail waits in the member's outbox for one" {
 		t.Fatalf("with no prover, a sender %t and the status %+v", run.smtp != nil, status)
 	}
@@ -258,7 +258,52 @@ func TestMailSenderStatusOfAnUnboundPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	unbound := "mail has nothing to work on yet"
-	if status.Sender != (MailClientSenderStatus{Problem: unbound}) || status.Receiver.Running || status.Receiver.Problem != unbound {
+	if status.Sender != (MailClientSenderStatus{Problem: unbound}) || status.Receiver.Running || !status.Receiver.Starting || status.Receiver.Problem != unbound {
 		t.Fatalf("after an unbound pass, the sender %+v and the receiver %+v", status.Sender, status.Receiver)
+	}
+}
+
+// A phone's app that a wake alone lets run sends no mail, a sender that ran before among it; once the person has the app
+// in front it does (§18.7, owner decision 88).
+func TestAWokenPhoneSendsNoMail(t *testing.T) {
+	prover := &mailComponentIdleProver{entered: make(chan struct{}, 1)}
+	resolvers := &testMailSenderResolvers{}
+	sender := newTestMailSenderRun(t, prover, resolvers.factory)
+	client, run := sender.client, sender.run
+	client.enabledLocally = true
+	client.passSmtp(run, sender.binding)
+	if run.smtp == nil {
+		t.Fatalf("no sender in front: %v", sender.world.log.snapshot())
+	}
+	core := client.sidecar
+	core.ctx, core.clock = t.Context(), newTestConfigClock()
+	core.host = &foregroundTestHost{testSidecarHost: &testSidecarHost{}, policy: SidecarForegroundSettings{ForegroundOnly: true}}
+	foreground := core.foregroundOf()
+	report := func(front bool, kinds ...string) {
+		foreground.stateLock.Lock()
+		defer foreground.stateLock.Unlock()
+		foreground.foreground, foreground.windows = front, map[*sidecarForegroundWindow]struct{}{}
+		for _, kind := range kinds {
+			foreground.windows[&sidecarForegroundWindow{kind: kind, until: core.clock.Now().Add(time.Minute)}] = struct{}{}
+		}
+	}
+	for _, test := range []struct {
+		front bool
+		kinds []string
+		sends bool
+	}{
+		{kinds: []string{SidecarWindowWake}},
+		// the wake's time is over as a pass it began still runs
+		{},
+		{front: true, kinds: []string{SidecarWindowWake}, sends: true},
+		// the person left with a mail on its way, and the OS gave it time
+		{kinds: []string{SidecarWindowWake, SidecarWindowSend}, sends: true},
+		{kinds: []string{SidecarWindowWake}},
+	} {
+		report(test.front, test.kinds...)
+		client.passSmtp(run, sender.binding)
+		if status := testMailSenderStatus(t, client); (run.smtp != nil) != test.sends || status.Running != test.sends {
+			t.Fatalf("in front %t with the windows %q, a sender %t and the status %+v", test.front, test.kinds, run.smtp != nil, status)
+		}
 	}
 }

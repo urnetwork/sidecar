@@ -20,15 +20,31 @@ package sidecar
 import (
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
+)
+
+// Why the write queue's changes (§11.11) wait although the holder is there: one cause for all of them, since they go in the order made.
+type EvsQueueWaits string
+
+const (
+	// Nothing waits, the holder is away (HolderReachable says so), or the cause has no name of its own.
+	EvsQueueWaitsNone EvsQueueWaits = ""
+	// The network's storage or the holder's disk is full.
+	EvsQueueWaitsFull EvsQueueWaits = "storage_full"
+	// This device is locked.
+	EvsQueueWaitsLocked EvsQueueWaits = "locked"
 )
 
 // Where a network's content lives, as this device sees it (owner decision 816), which §18.5's Storage().Status() also
 // answers. Exactly §5.4's.
 type SidecarStorageState struct {
-	// hosted (Pro, Team); network: a store indexer holds the network store; island: Community with no store indexer,
-	// this device holding its own.
+	// hosted (a compute plan, Team); network: a store indexer holds the network store; island: Community or Pro with no
+	// store indexer, this device holding its own.
 	Mode string
+	// The plan isn't known yet: api has answered nothing here and no earlier mode is kept. Mode is hosted then, as the
+	// device's rules read it, and nobody is shown that (ShownMode).
+	ModeUnknown bool
 	// network: the store indexer's config device name; island: this device's; hosted: "".
 	Holder string
 	// The holder's sidecar_id; nil when hosted.
@@ -71,7 +87,8 @@ type SidecarStorageState struct {
 	DiskBytes int64
 	// Its free space then.
 	FreeBytes int64
-	// The holder is at its cap, refusing pushes that add payload (§20.7's list).
+	// The holder is at its cap, refusing pushes that add payload (§20.7's list): on the holder by its own count, on
+	// another device while the holder refuses its waiting changes so (evs_queue_deliver.go).
 	Full bool
 	// A held store takes storage format 2, as its holder turned it on, and deletes a versionless path's replaced content
 	// (Format2Purge) and dropped history (Format2Drop); false on a hosted one, whose operator is URnetwork
@@ -86,6 +103,11 @@ type SidecarStorageState struct {
 	// Pushes in the write queue, not yet delivered to the holder (§11.11): the quiet sync status, never the migration
 	// bar.
 	Queued int
+	// Why they wait although the holder is there: the storage is full, or this device is locked.
+	QueueWaits EvsQueueWaits
+	// Changes made here while the holder was away that didn't land, because the file changed there too or the store refused
+	// them for good, and that the person hasn't decided on yet (storage_conflicts.go).
+	Conflicts int
 	// Changes this device made for a store that left it, which the store in use, an island or the network's, does not
 	// hold, and those an import set aside: they stay on it, to read and to export (storage_left.go).
 	Left int
@@ -109,6 +131,9 @@ type SidecarStorageState struct {
 	NotOpen string
 	// The holder answered within Storage.HolderRetryInterval.
 	HolderReachable bool
+	// This device's store was restored from an export and is still locked (storage_recover_alone.go), which nobody
+	// starts a network in.
+	HolderRestored bool
 	// The holder neither answered nor failed a dial since this device started, so that it does not read reachable says
 	// nothing of it yet.
 	HolderUnasked bool
@@ -124,6 +149,29 @@ type SidecarStorageState struct {
 	Paired int
 	// A pairing waits for the person to compare its safety number on both devices.
 	PairingPending bool
+	// This device is changing over from the store it used to its network's and reaches neither until that ends, so its
+	// reads and saves fail meanwhile (StorageFailure). A page words that as the storage moving, never as a lost connection.
+	Switching bool
+	// Within Switching: it has gone on for Storage.Device.SwitchingWaitsAfter and the holder doesn't answer, so it goes on
+	// once Holder is online.
+	SwitchingWaits bool
+	// Within Switching: the store this device leaves still has to answer the last upload.
+	FinishingWrites bool
+	// What the network stores with our servers, and what its plan includes of it without credit; 0 where nothing of it lies
+	// there and for not known.
+	HostedBytes   int64
+	IncludedBytes int64
+	// The plan includes storage with our servers, and this network's is still on its own devices.
+	CanMoveToHosted bool
+	// Our servers hold the network's storage, and its plan lets the person bring it home (storage_home.go).
+	CanMoveHome bool
+	// What becomes of the files that our servers hold of a plan that ended, nil for none.
+	PlanEnd *QuotaPlanEnd
+	// Counts on with each change of a move to our servers that no other field shows, so that a page that shows the move
+	// reads it again.
+	MoveVersion int64
+	// Why this device goes on with a storage of its own beside its network's, one of StorageApart's, "" where it doesn't.
+	Apart string
 	// The store an export brought back beside the one in use, one of the StorageRestored values below, and when its
 	// export was taken; "" and the zero time for none, and once it is the store in use (storage_restore.go).
 	Restored       string
@@ -135,6 +183,16 @@ type SidecarStorageState struct {
 	ImportKept   int
 	ImportUnkept int
 }
+
+// The values of SidecarStorageState.Apart, on every leg. The person is told each, for the network's files aren't here and
+// what is saved here isn't there. Nothing is lost by either, and the device works as before.
+const (
+	// What this device holds can't move to the network's storage yet.
+	StorageApartKeeps = "keeps_own"
+	// It holds nothing, or that isn't known, and can't join the network's storage yet: a person would have to compare a
+	// number first, which no page offers (Sidecar.ConfirmStoreJoin).
+	StorageApartOutside = "outside"
+)
 
 // What the store an export brought back waits for, on every leg.
 const (
@@ -215,6 +273,15 @@ func storageStatesEqualButQueued(a *SidecarStorageState, b *SidecarStorageState)
 	return left == right
 }
 
+// The mode as a page or a command shows it: "" while the plan isn't known, or a free network would read that it has a hosted
+// copy.
+func (self *SidecarStorageState) ShownMode() string {
+	if self.ModeUnknown {
+		return ""
+	}
+	return self.Mode
+}
+
 // Whether two states read the same.
 func storageStatesEqual(a *SidecarStorageState, b *SidecarStorageState) bool {
 	return a != nil && b != nil && a.Queued == b.Queued && a.Left == b.Left && a.Refused == b.Refused && a.RefusedRepo == b.RefusedRepo &&
@@ -259,6 +326,12 @@ type sidecarStorageDevice struct {
 	pairingJournal    sync.Mutex
 	pairingStatusOnce sync.Once
 	pairing           any
+	// The runner of a move to a Team's storage, typed in storage_move_run.go on the legs that have it, and whether the
+	// host said that its connection costs by the byte.
+	movesLock   sync.Mutex
+	moves       any
+	moveVersion atomic.Int64
+	metered     *bool
 }
 
 // Adds source under name, a track's own ("service", "cache", "queue", ...), after the ones already there; the answer
@@ -286,14 +359,30 @@ func (self *Sidecar) RegisterStorageStatusSource(name string, source StorageStat
 	}
 }
 
-// The network's storage as this device sees it now (§5.4): the mode and holder, then each source's fields.
+// The change of stores the Sidecar is in, into a state that every source has filled, since it reads whether the holder
+// answers: storage_join_transition.go's, nil on the legs that join no store.
+var fillStorageSwitching func(self *Sidecar, state *SidecarStorageState)
+
+// The network's storage as this device sees it now (§5.4): the mode and holder, then each source's fields, then the
+// change of stores under way.
 func (self *Sidecar) StorageStatus() *SidecarStorageState {
 	state := self.storageBaseState()
+	state.MoveVersion = self.storage.moveVersion.Load()
+	if limits, known := self.StorageLimits(); known {
+		state.readHosted(limits)
+	}
 	self.storage.stateLock.Lock()
 	sources := slices.Clone(self.storage.sources)
 	self.storage.stateLock.Unlock()
 	for _, entry := range sources {
 		entry.source(state)
+	}
+	if state.Full && state.HolderThis && state.Holder == "" && state.HolderId != nil {
+		// the mode of a device's own store has no name for it, and "Storage full on" says one
+		state.Holder = self.deviceNames()[*state.HolderId]
+	}
+	if fillStorageSwitching != nil {
+		fillStorageSwitching(self, state)
 	}
 	if state.HolderId != nil && !state.HolderThis && !state.HolderReachable && storageStatusHolderAsked != nil {
 		state.HolderUnasked = !storageStatusHolderAsked(self, *state.HolderId)
@@ -313,7 +402,10 @@ var storageStatusHolderAsked func(sidecar *Sidecar, holderId Id) bool
 // The mode and holder this device derives (StorageMode), and the backup switch storage.state keeps. A device the store's
 // log names next holds the store once a person moved it there: until then the holder told is the one in use.
 func (self *Sidecar) storageBaseState() *SidecarStorageState {
-	mode, holderId, holderName := self.storageModeAndHolder()
+	mode, holderId, holderName := self.knownStorageModeAndHolder()
+	if mode == "" {
+		return &SidecarStorageState{Mode: string(StorageModeHosted), ModeUnknown: true}
+	}
 	if mode == StorageModeNetwork && holderId != nil && storageStatusHolderInUse != nil {
 		if inUseId := storageStatusHolderInUse(self); inUseId != nil && *inUseId != *holderId {
 			holderId, holderName = inUseId, ""
@@ -429,6 +521,18 @@ func (self *Sidecar) StorageChanged() {
 	if raise {
 		self.emitEvent(SidecarEvent{Kind: SidecarEventStorage, Storage: state.clone()})
 	}
+}
+
+// Raises a storage event though the state may be the one raised last: a restored store's lock-down is none of its fields,
+// and a page that shows the restore, the app's host and `ur daemon`'s listeners read it again at the event.
+func (self *Sidecar) tellStorageAloneEnded() {
+	state := self.StorageStatus()
+	func() {
+		self.storage.stateLock.Lock()
+		defer self.storage.stateLock.Unlock()
+		self.storageRaisedWithLock(state, self.clock.Now())
+	}()
+	self.emitEvent(SidecarEvent{Kind: SidecarEventStorage, Storage: state.clone()})
 }
 
 // A storage job ended: raises the state whatever was raised before it. The record says how a job ended a moment before the

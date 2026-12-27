@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"testing"
 	"time"
 )
@@ -45,7 +46,7 @@ func TestCloudDaemonOwnsCreate(t *testing.T) {
 	defer cancel()
 	answered := make(chan *daemonRpcResponse, 1)
 	go func() {
-		session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version"}}
+		session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version", PeerPid: int64(os.Getpid())}}
 		answered <- world.daemon.dispatch(line, session, func(handler func(context.Context) (any, error)) (any, error, bool) {
 			result, err := handler(ctx)
 			cancel()

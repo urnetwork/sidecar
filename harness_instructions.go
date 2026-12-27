@@ -34,11 +34,14 @@ var (
 type HarnessInstructions struct {
 	ChangedAt    time.Time `json:"changed_at,omitzero"`
 	mentors      *harnessMentorSettings
+	tuned        map[string]*HarnessTunedRow
 	Parallel     *HarnessParallelDefaults `json:"parallel,omitempty"`
 	Deadline     *HarnessDeadlineDefaults `json:"deadline,omitempty"`
 	Text         string                   `json:"text"`
 	VaultId      Id                       `json:"vault"`
 	MaxByteCount int                      `json:"max_byte_count"`
+	// The other text a device that counts no longer wrote, which no run is given, until the person says which they want.
+	Unconfirmed *MemberHarnessConfigUnconfirmed `json:"unconfirmed,omitempty"`
 }
 
 // The byte limit settings sets (§33.7's 8 KiB by default). An unset limit takes the default.
@@ -69,6 +72,17 @@ type harnessInstructionsReadBinding struct {
 // models key does: without it no agent there had the person's instructions,
 // deadline defaults or mentor.
 func (self *Sidecar) HarnessInstructions(ctx context.Context) (*HarnessInstructions, error) {
+	return self.harnessInstructions(ctx, false)
+}
+
+// The instructions for an agent that starts on this device: the ones that HarnessInstructions reads, or where the store doesn't answer
+// the ones that this device last read (models_member_held.go).
+func (self *Sidecar) harnessStartInstructions(ctx context.Context) (*HarnessInstructions, error) {
+	return self.harnessInstructions(ctx, true)
+}
+
+// Reads the member's instructions, from a held copy when orHeld allows it and the store doesn't answer.
+func (self *Sidecar) harnessInstructions(ctx context.Context, orHeld bool) (*HarnessInstructions, error) {
 	if source := self.enclaveInferenceSponsor(); source != nil {
 		config, err := source.sponsorConfig(ctx)
 		if err != nil {
@@ -89,7 +103,15 @@ func (self *Sidecar) HarnessInstructions(ctx context.Context) (*HarnessInstructi
 		if defaults != nil {
 			return harnessInstructionsFromConfig(defaults, maxByteCount)
 		}
-		config, err := self.readHarnessMemberFile(ctx, store, place, MemberHarnessConfigPath, false)
+		read := func(ctx context.Context) (*MemberHarnessConfigRead, error) {
+			return self.readHarnessMemberFile(ctx, store, place, MemberHarnessConfigPath, false)
+		}
+		var config *MemberHarnessConfigRead
+		if orHeld {
+			config, err = store.readOrHeld(ctx, place, read)
+		} else {
+			config, err = read(ctx)
+		}
 		if err == nil {
 			return harnessInstructionsFromConfig(config, maxByteCount)
 		}
@@ -103,6 +125,21 @@ func (self *Sidecar) HarnessInstructions(ctx context.Context) (*HarnessInstructi
 // active sidecar and member vault before and after the EVS read. An optional file is one a run goes on without where
 // the store has not answered in time (MemberHarnessConfig.readKeptFileAt).
 func (self *Sidecar) readHarnessMemberFile(ctx context.Context, store *MemberHarnessConfig, place *memberHarnessConfigPlace, path string, optional bool) (*MemberHarnessConfigRead, error) {
+	return self.readBoundHarnessMemberFile(ctx, place, func(ctx context.Context) (*MemberHarnessConfigRead, error) {
+		return store.readKeptFileAt(ctx, place, path, optional)
+	})
+}
+
+// The same for the file as it stands in the vault below a version, 0 for the newest, and never as it was last read: see
+// MemberHarnessConfig.readFileBelow.
+func (self *Sidecar) readHarnessMemberFileBelow(ctx context.Context, store *MemberHarnessConfig, place *memberHarnessConfigPlace, path string, below uint64) (*MemberHarnessConfigRead, error) {
+	return self.readBoundHarnessMemberFile(ctx, place, func(ctx context.Context) (*MemberHarnessConfigRead, error) {
+		return store.readFileBelow(ctx, place, path, below)
+	})
+}
+
+// One read of a file in the member's vault, under the binding that readHarnessMemberFile names.
+func (self *Sidecar) readBoundHarnessMemberFile(ctx context.Context, place *memberHarnessConfigPlace, read func(ctx context.Context) (*MemberHarnessConfigRead, error)) (*MemberHarnessConfigRead, error) {
 	binding, err := self.harnessInstructionsReadBinding(ctx)
 	if err != nil {
 		return nil, err
@@ -121,7 +158,7 @@ func (self *Sidecar) readHarnessMemberFile(ctx context.Context, store *MemberHar
 	if err := binding.check(checkRights); err != nil {
 		return nil, err
 	}
-	config, readErr := store.readKeptFileAt(binding.ctx, place, path, optional)
+	config, readErr := read(binding.ctx)
 	if err := binding.check(checkRights); err != nil {
 		return nil, err
 	}
@@ -187,7 +224,8 @@ func harnessInstructionsFromConfig(config *MemberHarnessConfigRead, maxByteCount
 	if err != nil {
 		return nil, err
 	}
-	return &HarnessInstructions{ChangedAt: changed, Parallel: parallel, Deadline: defaults, mentors: harnessMentorFromConfig(config), Text: text, VaultId: config.VaultId, MaxByteCount: maxByteCount}, nil
+	return &HarnessInstructions{ChangedAt: changed, Parallel: parallel, Deadline: defaults, mentors: harnessMentorFromConfig(config), tuned: harnessTunedFromConfig(config), Text: text, VaultId: config.VaultId, MaxByteCount: maxByteCount,
+		Unconfirmed: config.unconfirmed(harnessInstructionsKey)}, nil
 }
 
 // Reads exactly one UTF-8 string. Strict decoding refuses lone surrogate escapes
@@ -233,7 +271,7 @@ func (self *harnessSidecarNetwork) HarnessInstructions(ctx context.Context) (*Ha
 	if err != nil {
 		return nil, err
 	}
-	instructions, err := self.sidecar.HarnessInstructions(ctx)
+	instructions, err := self.sidecar.harnessStartInstructions(ctx)
 	if err != nil && waits && gkmKeyOnItsWay(err) {
 		return nil, fmt.Errorf("%w: %w", ErrEvsFirstKeyWaits, err)
 	}

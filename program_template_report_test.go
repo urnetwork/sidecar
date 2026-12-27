@@ -78,7 +78,7 @@ func TestProgramTemplateReportDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	cell := templateEvalCell{Family: "checks", Model: "model", CliVersion: "1.0", Settings: ProgramSha256{1}, Runs: 3}
-	plan, err := newProgramEvalDraftPlan(original.tasks, original.arms[1], "draft-model", nil, cell, &templateEvalPilot{cell: cell, verified: true, taskDeviation: .19})
+	plan, err := newProgramEvalDraftPlan(original.tasks, testEvalRule(original.arms[1]), "draft-model", nil, cell, &templateEvalPilot{cell: cell, verified: true, taskDeviation: .19})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,8 +90,8 @@ func TestProgramTemplateReportDraft(t *testing.T) {
 			}}, nil
 		},
 		Cross: func(context.Context, Id, string) error { return nil },
-		Draft: func(ctx context.Context, model, scope, original, evidence string) (string, error) {
-			return "draft " + scope, nil
+		Draft: func(ctx context.Context, ask *ProgramEvalDraftAsk) (*ProgramEvalDraftAnswer, error) {
+			return &ProgramEvalDraftAnswer{Text: "draft " + ask.Scope}, nil
 		},
 	})
 	if err != nil || len(drafts) != 2 {

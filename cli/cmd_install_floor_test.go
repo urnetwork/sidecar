@@ -1,5 +1,5 @@
 // The reader, the active restriction and the existing mail switch all precede the one install approval.
-package main
+package cli
 
 import (
 	"strings"
@@ -64,7 +64,7 @@ func testInstallReaderRestriction(t *testing.T, group bool, rule sidecar.Compute
 			}
 			continue
 		}
-		prefix := "With TEE only on, "
+		prefix := "With Not private off, "
 		if rule == sidecar.ComputeModelRuleFloor {
 			prefix = "Where your team requires a model in a TEE or on your device, "
 		}

@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur directory and ur admin directory (directory_cmd.go, admin_directory_cmd.go; RECORD-M6-23): ls withholds prose on a
 // non-terminal whatever it is asked, and on a terminal asks the daemon for it, which taints the caller's ancestor runs
@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -41,6 +42,18 @@ type testUrDirectoryStand struct {
 	taintErr error
 	// whether the directory is at format 2, as admin.directory.show says it
 	windowReady bool
+	// the request directory.requests answers, nil for one of the asked id
+	request *urDirectoryRequestItem
+}
+
+// A teammate's request for reader access to a repo, by names of theirs, while writer access stands for them.
+func testUrDirectoryRequestItem(requestId sidecar.Id) *urDirectoryRequestItem {
+	repoId, member := sidecar.NewId(), testUrDirectoryMember
+	return &urDirectoryRequestItem{RequestId: requestId, RequesterSidecarId: sidecar.NewId(), State: "pending", Target: "repo:" + repoId.String(),
+		Role: 2, Subject: member, SubjectIsMember: true, Decidable: true, Reason: "for the \x1b[2Jrelease",
+		Stub: &sidecar.DirectoryRequestStub{TargetKind: "repo", Target: repoId.String(), Access: "reader", SubjectIsMember: true},
+		Names: &sidecar.DirectoryRequestNames{MemberId: member, MemberName: "Kim", DeviceName: "laptop", ProjectName: "app",
+			Stands: &sidecar.RepoAccessRow{Subject: member, SubjectIsMember: true, MemberId: member, Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER}}}
 }
 
 func (self *testUrDirectoryStand) record(call *sidecar.DaemonCall, name string) {
@@ -123,6 +136,17 @@ func (self *testUrDirectoryStand) methods(t *testing.T) []*sidecar.DaemonMethod 
 			defer self.stateLock.Unlock()
 			return self.revocation, nil
 		}),
+		answer(urMethodDirectoryRequests, false, func(call *sidecar.DaemonCall) (any, error) {
+			params := &urDirectoryRequestsParams{}
+			json.Unmarshal(call.Params, params)
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			item := self.request
+			if item == nil {
+				item = testUrDirectoryRequestItem(*params.RequestId)
+			}
+			return &urDirectoryRequestsReply{Requests: []*urDirectoryRequestItem{item}, Untrusted: params.Untrusted == sidecar.DaemonDirectoryUntrustedInclude}, nil
+		}),
 		answer(sidecar.DaemonMethodDirectoryApprove, true, func(call *sidecar.DaemonCall) (any, error) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
@@ -130,6 +154,14 @@ func (self *testUrDirectoryStand) methods(t *testing.T) []*sidecar.DaemonMethod 
 		}),
 		answer(sidecar.DaemonMethodDirectoryDeny, true, ok),
 		answer(sidecar.DaemonMethodDirectoryErase, true, ok),
+		answer(urMethodDirectoryEnd, true, ok),
+		answer(urMethodDirectoryAccess, false, func(call *sidecar.DaemonCall) (any, error) {
+			params := &urDirectoryAccessParams{}
+			json.Unmarshal(call.Params, params)
+			return &sidecar.RepoAccess{RepoId: params.RepoId, Admin: true, Rows: []*sidecar.RepoAccessRow{
+				{Subject: testUrDirectoryMember, SubjectIsMember: true, MemberId: testUrDirectoryMember, Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER, ExpiresMillis: 1893456000000},
+			}}, nil
+		}),
 		answer(urMethodDirectoryRequest, true, func(call *sidecar.DaemonCall) (any, error) {
 			return &sidecar.DirectoryRequestFiled{RequestId: sidecar.NewId(), NoticeWritten: true}, nil
 		}),
@@ -213,6 +245,7 @@ func TestUrDirectorySigningCommandsNeedTheTerminal(t *testing.T) {
 		sidecar.DaemonMethodDirectoryApprove:  {"directory", "approve", requestId, "--for=30d"},
 		sidecar.DaemonMethodDirectoryDeny:     {"directory", "deny", requestId, "--note=not this quarter"},
 		sidecar.DaemonMethodDirectoryErase:    {"directory", "erase", entryId},
+		urMethodDirectoryEnd:                  {"directory", "access", repoId, "--end=" + testUrDirectoryMember.String()},
 		urMethodDirectoryRequest:              {"directory", "request", "repo:" + repoId, "--role=writer"},
 		urMethodAdminDirectory:                {"admin", "directory", "--runs=prompt", "--keep=400"},
 	}
@@ -226,7 +259,12 @@ func TestUrDirectorySigningCommandsNeedTheTerminal(t *testing.T) {
 		if code := cli.main(context.Background(), append([]string{"ur"}, args...)); code != urExitFailed {
 			t.Fatalf("%s on a no exited %d", method, code)
 		}
-		if calls, _, _ := stand.recorded(); len(calls) != 0 {
+		// the question on a request reads it first, on a terminal alone, and nothing else is sent before the yes
+		reads := []string{}
+		if method == sidecar.DaemonMethodDirectoryApprove || method == sidecar.DaemonMethodDirectoryDeny {
+			reads = []string{urMethodDirectoryRequests}
+		}
+		if calls, confirmed, _ := stand.recorded(); !slices.Equal(calls, reads) || slices.Contains(confirmed, true) {
 			t.Fatalf("%s sent %v unconfirmed", method, calls)
 		}
 		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
@@ -234,9 +272,133 @@ func TestUrDirectorySigningCommandsNeedTheTerminal(t *testing.T) {
 			t.Fatalf("%s on a yes exited %d", method, code)
 		}
 		calls, confirmed, _ := stand.recorded()
-		if len(calls) != 1 || calls[0] != method || !confirmed[0] {
+		// the no's reading, then the yes's and the act
+		calls, confirmed = calls[len(reads):], confirmed[len(reads):]
+		if !slices.Equal(calls, append(reads, method)) || !confirmed[len(confirmed)-1] || slices.Contains(confirmed[:len(confirmed)-1], true) {
 			t.Fatalf("%s on a yes sent %v %v", method, calls, confirmed)
 		}
+	}
+}
+
+// ur directory approve and deny say on the terminal who asks for what; an approval also for whom, until when, and which
+// access it takes the place of. The end it names is the one it sends. Other people's words can't steer the terminal.
+func TestUrDirectoryDecideSaysWhatItGives(t *testing.T) {
+	const day = 24 * time.Hour
+	now := time.Now()
+	asked := now.Add(2 * day).UnixMilli()
+	for _, each := range []struct {
+		name   string
+		args   []string
+		change func(item *urDirectoryRequestItem)
+		// from now, for an approval's end; 0 for none
+		end time.Duration
+		// the end asked for is the grant's
+		asked bool
+		says  []string
+		not   []string
+	}{
+		{name: "for a time", args: []string{"approve", "--for=7d"}, end: 7 * day, says: []string{`member "Kim"`, `sidecar "laptop"`, "reader access", `("app")`,
+			"all their devices", "takes the place of the access they have now: writer, until it is taken back", "Approve it?"}},
+		{name: "without an end", args: []string{"approve"}, says: []string{"all their devices, until it is taken back"}},
+		{name: "never longer than asked", args: []string{"approve", "--for=7d"}, change: func(item *urDirectoryRequestItem) { item.Stub.GrantExpiresMillis = asked },
+			asked: true, says: []string{"all their devices, until "}},
+		{name: "one sidecar", args: []string{"approve", "--subject=sidecar"}, end: 30 * day, says: []string{"that sidecar alone"}, not: []string{"takes the place", "all their devices"}},
+		{name: "nothing stands", args: []string{"approve", "--for=1d"}, change: func(item *urDirectoryRequestItem) { item.Names.Stands = nil },
+			end: day, not: []string{"takes the place"}},
+		{name: "no names", args: []string{"approve", "--for=1d"}, change: func(item *urDirectoryRequestItem) { item.Names = nil }, end: day, says: []string{"Request ", "asks for reader access"}},
+		{name: "a no", args: []string{"deny"}, says: []string{`member "Kim"`, "Deny it?"}, not: []string{"A yes", "takes the place"}},
+	} {
+		requestId := sidecar.NewId()
+		stand := &testUrDirectoryStand{request: testUrDirectoryRequestItem(requestId)}
+		if each.change != nil {
+			each.change(stand.request)
+		}
+		cli, _ := testUrDirectoryCli(t, stand, false)
+		ttys := []*testTty{}
+		cli.openTty = func() (urTty, error) {
+			ttys = append(ttys, &testTty{lines: []string{"yes"}})
+			return ttys[len(ttys)-1], nil
+		}
+		if code := cli.main(context.Background(), append([]string{"ur", "directory", each.args[0], requestId.String()}, each.args[1:]...)); code != urExitOk {
+			t.Fatalf("%s: exited %d", each.name, code)
+		}
+		question := ttys[len(ttys)-1].written.String()
+		for _, text := range each.says {
+			if !strings.Contains(question, text) {
+				t.Errorf("%s: %q says nothing of %q", each.name, question, text)
+			}
+		}
+		for _, text := range append(each.not, "\x1b") {
+			if strings.Contains(question, text) {
+				t.Errorf("%s: %q says %q", each.name, question, text)
+			}
+		}
+		_, _, params := stand.recorded()
+		sent := &sidecar.DaemonDirectoryDecideParams{}
+		if err := json.Unmarshal(params[len(params)-1], sent); err != nil {
+			t.Fatal(err)
+		}
+		if each.asked && sent.GrantExpiresMillis != asked || !each.asked && each.end == 0 && sent.GrantExpiresMillis != 0 {
+			t.Errorf("%s: the end sent is %d", each.name, sent.GrantExpiresMillis)
+		}
+		if each.end != 0 {
+			if late := time.UnixMilli(sent.GrantExpiresMillis).Sub(now.Add(each.end)); late < -time.Second || time.Minute < late {
+				t.Errorf("%s: the end sent is %s off", each.name, late)
+			}
+		}
+		if sent.GrantExpiresMillis != 0 && !strings.Contains(question, time.UnixMilli(sent.GrantExpiresMillis).UTC().Format(time.RFC3339)) {
+			t.Errorf("%s: %q names another end than it sends", each.name, question)
+		}
+	}
+	// an id that shows no request here asks nothing
+	stand := &testUrDirectoryStand{request: testUrDirectoryRequestItem(sidecar.NewId())}
+	cli, _ := testUrDirectoryCli(t, stand, false)
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	if code := cli.main(context.Background(), []string{"ur", "directory", "approve", sidecar.NewId().String()}); code != urExitFailed {
+		t.Errorf("an unknown request exited %d", code)
+	}
+	if calls, _, _ := stand.recorded(); !slices.Equal(calls, []string{urMethodDirectoryRequests}) {
+		t.Errorf("an unknown request sent %v", calls)
+	}
+}
+
+// The member whom the stand's repo gives access.
+var testUrDirectoryMember = sidecar.NewId()
+
+// ur directory access lists each one with access by name, what they may do and until when, and asks nobody anything.
+func TestUrDirectoryAccessLists(t *testing.T) {
+	stand := &testUrDirectoryStand{}
+	cli, stdout := testUrDirectoryCli(t, stand, false)
+	if code := cli.main(context.Background(), []string{"ur", "directory", "access", sidecar.NewId().String()}); code != urExitOk {
+		t.Fatalf("exited %d", code)
+	}
+	if want := "member " + testUrDirectoryMember.String() + ", reader, until 2030-01-01T00:00:00Z\n"; stdout.String() != want {
+		t.Fatalf("printed %q, want %q", stdout, want)
+	}
+}
+
+// ur daemon takes a request only as a person's confirmed act, and refuses one from a caller it cannot tell from a
+// harness's process, before it reads what is asked for.
+func TestUrDirectoryRequestIsThePersonsOwn(t *testing.T) {
+	served := []*sidecar.DaemonMethod{}
+	for _, method := range urDirectoryCommandMethods(&urDaemonNetwork{daemon: &sidecar.Daemon{}}) {
+		if method.Name == urMethodDirectoryRequest {
+			served = append(served, method)
+		}
+	}
+	if len(served) != 1 || !served[0].Confirm || !served[0].Network {
+		t.Fatalf("ur daemon serves %d request methods", len(served))
+	}
+	params, err := json.Marshal(&urDirectoryRequestParams{Target: "repo:" + sidecar.NewId().String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a Sidecar whose run store does not answer attests no caller
+	value, err := served[0].Handler(t.Context(), &sidecar.DaemonCall{
+		Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, Params: params, Sidecar: &sidecar.Sidecar{}, Confirmed: true,
+	})
+	if value != nil || err == nil || !strings.Contains(err.Error(), "under a harness process") {
+		t.Fatalf("a caller nobody attests: %v, %v", value, err)
 	}
 }
 
@@ -413,18 +575,39 @@ func TestUrDirectoryFlagsParse(t *testing.T) {
 		t.Fatalf("admin directory: %+v %v", admin, err)
 	}
 	// a socket's request refuses, filing nothing; the explicit kinds resolve with no listing
-	if _, err := urDirectoryRequestAsk(nil, &urDirectoryRequestParams{Target: "sock:build/cache"}, now); !errors.Is(err, sidecar.ErrDaemonDirectoryUnbuilt) {
+	if _, err := (&urDirectoryRequestParams{Target: "sock:build/cache"}).Ask(nil, now); !errors.Is(err, sidecar.ErrDaemonDirectoryUnbuilt) {
 		t.Fatalf("a socket request: %v", err)
 	}
-	ask, err := urDirectoryRequestAsk(nil, &urDirectoryRequestParams{Target: "worker:" + repoId.String(), Ports: []uint32{8080}, Subject: "member"}, now)
+	ask, err := (&urDirectoryRequestParams{Target: "worker:" + repoId.String(), Ports: []uint32{8080}, Subject: "member"}).Ask(nil, now)
 	if err != nil || sidecar.Id(ask.Target.GetSidecarId()) != repoId || ask.ForMember || ask.Role != uint32(protocol.AclAction_ACL_ACTION_DIAL) ||
 		ask.FiledBy != sidecar.DirectoryFiledByPerson {
 		t.Fatalf("a worker request: %+v %v", ask, err)
 	}
-	ask, err = urDirectoryRequestAsk(nil, &urDirectoryRequestParams{Target: "repo:" + repoId.String(), Role: "deposit", ForMillis: 1000}, now)
+	ask, err = (&urDirectoryRequestParams{Target: "repo:" + repoId.String(), Role: "deposit", ForMillis: 1000}).Ask(nil, now)
 	if err != nil || sidecar.Id(ask.Target.GetRepoId()) != repoId || !ask.ForMember || ask.Role != uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_DEPOSIT) ||
 		ask.GrantExpiresMillis != now.UnixMilli()+1000 {
 		t.Fatalf("a repo request: %+v %v", ask, err)
+	}
+	// what an app names beside the command's options, and what no request is
+	announcementId := sidecar.NewId()
+	ask, err = (&urDirectoryRequestParams{SocketToken: []byte{1, 2, 3}, GrantExpiresMillis: 4000, LifetimeMillis: 5000, AnnouncementId: &announcementId}).Ask(nil, now)
+	if err != nil || !bytes.Equal(ask.Target.GetSocketToken(), []byte{1, 2, 3}) || ask.ForMember || ask.Role != uint32(protocol.AclAction_ACL_ACTION_DIAL) ||
+		ask.GrantExpiresMillis != 4000 || ask.NotAfter != 5*time.Second || *ask.AnnouncementId != announcementId {
+		t.Fatalf("a socket request: %+v %v", ask, err)
+	}
+	for name, params := range map[string]*urDirectoryRequestParams{
+		"a socket beside a repo": {Target: "repo:" + repoId.String(), SocketToken: []byte{1}},
+		"a socket's ports":       {SocketToken: []byte{1}, Ports: []uint32{22}},
+		"a socket's writer":      {SocketToken: []byte{1}, Role: "writer"},
+		"a life and an expiry":   {Target: "repo:" + repoId.String(), ForMillis: 1, GrantExpiresMillis: 1},
+		"a negative expiry":      {Target: "repo:" + repoId.String(), GrantExpiresMillis: -1},
+		"a negative life":        {Target: "repo:" + repoId.String(), LifetimeMillis: -1},
+		"a life that would wrap": {Target: "repo:" + repoId.String(), LifetimeMillis: math.MaxInt64},
+		"no target of any kind":  {},
+	} {
+		if ask, err := params.Ask(nil, now); err == nil {
+			t.Errorf("%s asked for %+v", name, ask)
+		}
 	}
 }
 

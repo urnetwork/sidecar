@@ -1,5 +1,5 @@
 // Local, synthetic catalogue and approvals for the attended import console.
-package main
+package cli
 
 import (
 	"bytes"
@@ -59,11 +59,11 @@ func TestUrImportSkillsConsole(t *testing.T) {
 					if empty.Load() {
 						return []sidecar.ProgramImportCard{}, nil
 					}
-					if unpriced.Load() {
-						return []sidecar.ProgramImportCard{{Skill: skill}}, nil
-					}
 					other := skill
 					other.Name = "spec-kit"
+					if unpriced.Load() {
+						return []sidecar.ProgramImportCard{{Skill: skill}, {Skill: other}}, nil
+					}
 					return []sidecar.ProgramImportCard{{Skill: skill, PricePerHour: price}, {Skill: other, PricePerHour: price}}, nil
 				case sidecar.DaemonMethodComputeDisclosureList:
 					if call.Confirmed {
@@ -225,8 +225,8 @@ func TestUrImportSkillsConsole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(draw(), "› superpowers · Engineering · no enclave provider on this device · Review a change") {
-		t.Fatal(draw())
+	if text := draw(); !strings.Contains(text, "› superpowers · Engineering · no enclave provider on this device · Review a change") || strings.Contains(text, "/hour") {
+		t.Fatal("a price without a provider", text)
 	}
 	key(urHarnessKeyEnter, "")
 	size.columns = 80

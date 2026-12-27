@@ -10,7 +10,9 @@
 //  2. the operator's hold (model's compute_abuse_hold), placed by `sidecarctl compute suspend` through api's staff
 //     route and ended by `sidecarctl compute resume`: the projection {cmp_<network_id>}:a on the host's Redis, which
 //     every broker instance shares, or on a miss the row in Postgres, which it then projects; reason hold. A held
-//     network keeps its balance and its records; this only refuses;
+//     network keeps its balance and its records. This refuses, and enclave_hold.go stops the network's computers. One
+//     start is let through: that of the network's own search and mail computer, its indexer enclave, which the hold
+//     leaves running, so that a restart loses nobody's mail (owner decision 1456);
 //  3. the flags other areas keep on a network for some of its admissions, read into the one hold through
 //     registerComputeAbuseFlag: INFER's and BAL's second direct-call mismatch in 30 days, refusing the network's
 //     direct calls (§6.6, §9.11); SRCH's suspension of a network's search (§21.5, §21.10); ENC's failed starts
@@ -36,6 +38,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/model"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Every admission's abuse hold, registered before the region check.
@@ -58,7 +61,9 @@ func computeAbuseHold(request *ComputeRequest) *ComputeRefusal {
 		// an admission route takes a sidecar, so one with no caller is a fault, which refuses
 		return NewComputeRefusal(ComputeRefusalUnavailable)
 	}
-	if refusal := request.engine.networkAbuseRefusal(request.Ctx, caller.NetworkId); refusal != nil {
+	if refusal := request.engine.networkAbuseRefusalUnless(request.Ctx, caller.NetworkId, func() (bool, error) {
+		return computeHoldSpares(request)
+	}); refusal != nil {
 		return refusal
 	}
 	for _, flag := range computeAbuseFlags {
@@ -72,9 +77,39 @@ func computeAbuseHold(request *ComputeRequest) *ComputeRefusal {
 	return nil
 }
 
+// Whether request starts the network's indexer enclave again, which a hold doesn't refuse. The role is the stored row's
+// own, never the request's, whose launch is refused where it names another (EnclaveBroker.launch); a first create, which
+// has no row, is refused as every other new compute is.
+func computeHoldSpares(request *ComputeRequest) (bool, error) {
+	broker := request.engine.deps.enclaves
+	if request.route.Name != ComputeRouteEnclaveStart || broker == nil || broker.records == nil {
+		return false, nil
+	}
+	id, valid := enclavePathId(request)
+	if !valid {
+		return false, nil
+	}
+	networkId := request.Caller.NetworkId
+	row, err := broker.records.latestEnclave(request.Ctx, networkId, id)
+	if errors.Is(err, ErrEnclaveNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return row != nil && row.Ref.NetworkId == networkId && row.Ref.EnclaveId == id && row.RemovedTime.IsZero() &&
+		row.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, nil
+}
+
 // The standing and the operator's hold, which refuse networkId every admission, an agent-only network's own enclave
 // launch among them (enclaveBrokerInstallation.admitsAgentLaunch). nil admits.
 func (self *ComputeEngine) networkAbuseRefusal(ctx context.Context, networkId sidecar.Id) *ComputeRefusal {
+	return self.networkAbuseRefusalUnless(ctx, networkId, nil)
+}
+
+// networkAbuseRefusal, where spares says of one admission that the operator's hold lets it through. The standing spares
+// none. nil spares nothing.
+func (self *ComputeEngine) networkAbuseRefusalUnless(ctx context.Context, networkId sidecar.Id, spares func() (bool, error)) *ComputeRefusal {
 	standing, loaded := self.networkStanding(ctx, networkId)
 	if !loaded {
 		return NewComputeRefusal(ComputeRefusalUnavailable)
@@ -87,7 +122,15 @@ func (self *ComputeEngine) networkAbuseRefusal(ctx context.Context, networkId si
 		return NewComputeRefusal(ComputeRefusalUnavailable)
 	}
 	if state.Held() {
-		return &ComputeRefusal{Code: ComputeRefusalSuspended, Reason: ComputeSuspendedReasonHold}
+		spared := false
+		if spares != nil {
+			if spared, err = spares(); err != nil {
+				return NewComputeRefusal(ComputeRefusalUnavailable)
+			}
+		}
+		if !spared {
+			return &ComputeRefusal{Code: ComputeRefusalSuspended, Reason: ComputeSuspendedReasonHold}
+		}
 	}
 	return nil
 }

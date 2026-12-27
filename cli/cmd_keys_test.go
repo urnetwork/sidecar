@@ -2,7 +2,7 @@
 // client's, a request unless a remove is due; it prints the generation and the cause, never a key; a repo id that
 // does not parse reaches no daemon; and a refusal is shown as the client gave it.
 
-package main
+package cli
 
 import (
 	"context"
@@ -151,15 +151,15 @@ func TestKeysRotateCallsRotateRepoAlone(t *testing.T) {
 	}
 }
 
-// keys.rotate is served only over a target with a key client, needs no confirmation, as a writer's own rotations do
-// not, and refuses a call with no repo; and no host builds a key client yet, so the daemon's own target refuses.
+// keys.rotate is served only over a target with a key client, needs the person's yes (owner decision 1171), and
+// refuses a call with no repo; and no host builds a key client yet, so the daemon's own target refuses.
 func TestKeysRotateMethod(t *testing.T) {
 	if methods := urKeysMethods(&testUrDaemonTarget{}); len(methods) != 0 {
 		t.Error("a target with no key client serves keys.rotate")
 	}
 	target := &testUrKeysTarget{generation: 2, cause: sidecar.GkmCauseRequest}
 	methods := urKeysMethods(target)
-	if len(methods) != 1 || methods[0].Name != urMethodKeysRotate || methods[0].Confirm {
+	if len(methods) != 1 || methods[0].Name != urMethodKeysRotate || !methods[0].Confirm {
 		t.Fatalf("the keys methods: %v", methods)
 	}
 	if _, err := methods[0].Handler(context.Background(), &sidecar.DaemonCall{}); err == nil || len(target.rotated) != 0 {

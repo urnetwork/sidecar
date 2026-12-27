@@ -30,13 +30,18 @@ type ComputePaygoBody struct {
 	CapNanoUsd          int64  `json:"cap_nano_usd"`
 	PeriodBlocksNanoUsd int64  `json:"period_blocks_nano_usd"`
 	FirstPaid           bool   `json:"first_paid"`
-	CheckoutUrl         string `json:"checkout_url,omitempty"`
+	// why the last setup that a person finished isn't used (model.ComputePaygoRefusal)
+	SetupRefused string `json:"setup_refused,omitempty"`
+	CheckoutUrl  string `json:"checkout_url,omitempty"`
+	// ComputeApiCaller.BuysSignedIn, in the state's own route alone; absent for every other caller.
+	BuysSignedIn bool `json:"buys_signed_in,omitempty"`
 }
 
 // The public state shared with the tier listing.
 func ComputePaygoBodyOf(settings *model.ComputeLedgerSettings, row *model.ComputePaygo) *ComputePaygoBody {
 	return &ComputePaygoBody{State: row.State.String(), ThresholdNanoUsd: row.ThresholdNanoUsd, BlockNanoUsd: settings.PaygoBlockNanoUsd,
-		BillAtNanoUsd: row.BillAtNanoUsd, CapNanoUsd: row.CapNanoUsd, PeriodBlocksNanoUsd: row.PeriodBlocksNanoUsd, FirstPaid: row.FirstPaid}
+		BillAtNanoUsd: row.BillAtNanoUsd, CapNanoUsd: row.CapNanoUsd, PeriodBlocksNanoUsd: row.PeriodBlocksNanoUsd, FirstPaid: row.FirstPaid,
+		SetupRefused: string(row.SetupRefused)}
 }
 
 // The web form receives only the applicable limits and payer rights.
@@ -61,11 +66,12 @@ func computePaygoHandler(env operator.Env, ctx context.Context, caller *ComputeA
 		return &computePaygoWebBody{
 			ComputePaygoBody:      answer,
 			MayManage:             computeApiMayRefund(caller) == nil,
-			SalesOpen:             controller.ComputeRegisteredPaygoStripe() != nil && controller.ComputeSalesOpen(env, ctx, caller.NetworkId),
+			SalesOpen:             controller.ComputeRegisteredPaygoStripe() != nil && controller.ComputeSalesShown(env, ctx, caller.NetworkId),
 			FirstBillAtMaxNanoUsd: settings.PaygoFirstBillAtMaxNanoUsd,
 			ThresholdMaxNanoUsd:   settings.BalanceCapNanoUsd,
 		}, nil
 	}
+	answer.BuysSignedIn = caller.BuysSignedIn()
 	return answer, nil
 }
 
@@ -121,6 +127,9 @@ func computePaygoSetupHandler(env operator.Env, ctx context.Context, caller *Com
 	change, ok := computePaygoArgs(request.Body)
 	if !ok || caller.MemberId == nil {
 		return nil, computeApiRefusal(http.StatusBadRequest, ComputeApiRefusalBadRequest)
+	}
+	if change.On && caller.Guest {
+		return nil, computeApiRefusal(http.StatusForbidden, ComputeApiRefusalGuestSignInRequired)
 	}
 	change.NetworkId = caller.NetworkId
 	change.MemberId = *caller.MemberId

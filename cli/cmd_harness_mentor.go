@@ -1,7 +1,7 @@
 // ur harness mentor pairs an agent, a program's entry or cheaper workers
 // by default. A confirmed terminal and the daemon's ancestry check are both
 // required because a consult sends the run's transcript to another model.
-package main
+package cli
 
 import (
 	"context"

@@ -34,6 +34,13 @@ func TestHarnessRemoteWatchProjection(t *testing.T) {
 			t.Fatalf("forwarded %s", event.Type)
 		}
 	}
+	secret, yes := "a secret", true
+	for _, response := range []*HarnessUiResponse{{Id: "e", Value: &secret}, {Id: "e", Confirmed: &yes}, {Id: "e", Cancelled: true}, {Id: "e", Acknowledged: true}} {
+		event := project(NewHarnessUiResponseEvent(response), false)
+		if event == nil || !slices.Equal(event.FieldNames(), []string{"id"}) || project(NewHarnessUiResponseEvent(response), true) != nil {
+			t.Fatalf("of an answer %+v is told", event)
+		}
+	}
 	for _, request := range []*HarnessUiRequest{
 		{Id: "d", Method: HarnessUiDisclosure, DisclosureId: "policy", DisclosureVersion: 2},
 		{Id: "s", Method: HarnessUiSelect, Title: "untrusted", Message: "untrusted", Options: []string{"pay", HarnessFailureRetry}},
@@ -92,13 +99,13 @@ func TestHarnessRemoteWatchOverSsh(t *testing.T) {
 		deliver := func(event *HarnessEvent) { events <- event }
 		if management {
 			unknown := &HarnessWatchOptions{Agents: []string{NewId().String()}}
-			if err := session.Watch(ctx, unknown, deliver); !errors.Is(err, ErrHarnessRpcRefused) {
+			if _, err := session.Watch(ctx, unknown, deliver); !errors.Is(err, ErrHarnessRpcRefused) {
 				t.Fatalf("unknown agent: %v", err)
 			}
-			err = session.Watch(ctx, &HarnessWatchOptions{Agents: []string{agent.String()}, From: map[string]uint64{agent.String(): 1}, Level: "status"}, deliver)
+			_, err = session.Watch(ctx, &HarnessWatchOptions{Agents: []string{agent.String()}, From: map[string]uint64{agent.String(): 1}, Level: "status"}, deliver)
 		} else {
 			after := uint64(2)
-			err = session.WatchSession(ctx, &after, deliver)
+			_, err = session.WatchSession(ctx, &after, deliver)
 		}
 		if err != nil {
 			session.Close()
@@ -459,7 +466,7 @@ func TestHarnessWatchStart(t *testing.T) {
 		{lost: []string{other}, options: HarnessWatchOptions{From: map[string]uint64{agent: 3}, resume: harnessWatchResumeNamed}, valid: false},
 		{lost: []string{other}, options: HarnessWatchOptions{From: map[string]uint64{agent: 3}, resume: harnessWatchResumeAll}, valid: true},
 	} {
-		if got := (&harnessWatchStart{From: c.from, Lost: c.lost}).valid(&c.options); got != c.valid {
+		if got := (&harnessWatchStarted{Starts: c.from, Lost: c.lost}).valid(&c.options); got != c.valid {
 			t.Errorf("a start at %v without all of %v for %+v is valid: %t", c.from, c.lost, c.options, got)
 		}
 	}
@@ -471,7 +478,7 @@ func TestHarnessWatchRefusesAStartNobodyAskedFor(t *testing.T) {
 	agent := NewId().String()
 	begin := func(seq uint64) (*harnessRemoteEventStream, error) {
 		watch := &harnessRemoteEventStream{options: &HarnessWatchOptions{From: map[string]uint64{agent: 3}}, cursor: map[string]uint64{agent: 3}}
-		data, err := json.Marshal(&harnessWatchStart{From: map[string]uint64{agent: seq}})
+		data, err := json.Marshal(&harnessWatchStarted{Starts: map[string]uint64{agent: seq}})
 		if err != nil {
 			t.Fatal(err)
 		}

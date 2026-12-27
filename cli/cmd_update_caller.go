@@ -2,17 +2,18 @@
 // rollback and --yes are refused to a caller with a harness process among its ancestors, as `ur install --yes` and
 // `ur redact` are (§38.9), so an agent's shell can neither answer the question nor stand in for it.
 //
-// Two things name a harness process, and either refuses. The daemon's run store knows each one its hooks reported, whatever
-// its program is called, and the daemon reads the caller's ancestry from the pid the socket gives it, which the caller
-// cannot set; ur update asks the instance's daemon through update.caller, without starting one. And an ancestor named as a
-// harness program in HarnessProcessNames is one: the daemon asked may know nothing of it, since a harness ur is not set up
-// in reports no run, a hook may have found the daemon busy, and the caller picks which instance and network answers. With
-// no daemon answering (none runs, it runs another release, it hosts no network yet, or its keychain is damaged, lost or
-// locked, as after ten idle minutes, so its run store is shut) the names decide alone, and then a runtime a harness may run
-// on counts too (HarnessRuntimeNames). An ancestry that cannot be read refuses, the closed reading. --check and --dry-run
-// change nothing and are never refused.
+// Three things name a harness process, and any refuses. The daemon's run store knows each one its hooks reported, whatever
+// its program is called, the daemon knows the harnesses' programs and marks (§16.6), and it reads the caller's ancestry
+// from the pid the socket gives it, which the caller cannot set; ur update asks the instance's daemon through
+// update.caller, without starting one. A harness's mark in this process's own environment is one too, and so is an
+// ancestor named as a harness program in HarnessProcessNames: the daemon asked may know nothing of it, since a harness ur
+// is not set up in reports no run, a hook may have found the daemon busy, and the caller picks which instance and network
+// answers. With no daemon answering (none runs, it runs another release, it hosts no network yet, or its keychain is
+// damaged, lost or locked, as after ten idle minutes, so its run store is shut) the mark and the names decide alone, and
+// then a runtime a harness may run on counts too (HarnessRuntimeNames). An ancestry that cannot be read refuses, the
+// closed reading. --check and --dry-run change nothing and are never refused.
 
-package main
+package cli
 
 import (
 	"context"
@@ -57,10 +58,14 @@ func urUpdateCallerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}}
 }
 
-// Whether a harness process is among this process's ancestors: a run the daemon knows, else the process names.
+// Whether a harness process is among this process's ancestors: a run the daemon knows, else a harness's mark in this
+// process's environment (sidecar.AgentMarkOf) or the process names.
 func urUpdateUnderHarness(ctx context.Context, cli *urCli, settings *urUpdateSettings) (bool, error) {
 	under, answered := urUpdateDaemonSays(ctx, cli, settings)
 	if under {
+		return true, nil
+	}
+	if sidecar.AgentMarkOf(cli.getenv) != "" {
 		return true, nil
 	}
 	ancestors, err := sidecar.ProcessAncestors(sidecar.SystemProcessTable(), cli.pid, settings.CallerAncestorDepthCount)

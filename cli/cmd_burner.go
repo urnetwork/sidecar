@@ -3,21 +3,21 @@
 //	ur burner create <site> [--network=<net>]    a burner for site, <name>@<blabel>.<net>.<root>, with a vault entry
 //	ur burner ls [--network=<net>]               this member's burners, burned and paused ones included
 //	ur burner burn <burner> [--network=<net>]    burns a burner, by its address or label, confirmed on the terminal:
-//	                                             receivers refuse its mail from then on and the label is never reused
+//	                                             its mail bounces from then on and the label is never reused
 //	ur burner pause <burner> [--network=<net>]   receivers refuse its mail until resume
 //	ur burner resume <burner> [--network=<net>]
-//	ur burner rotate <address> [--now] [--network=<net>]
-//	                                             a new address for the burner, the name before the @ kept; the old one
-//	                                             receives for 30 more days, or stops now, and is then burned
+//	ur burner password <login> [--code | --notes] [--network=<net>]   one login's password, code or notes on the
+//	                                             terminal, after the computer's unlock (burner_password_cmd.go)
+//	ur burner rotate, logins, password --new, done, trash, put-back   burner_login_cmd.go
 //
 // Creating or rotating a burner is an outward action (I-8): it goes through §5.4's gate, and while a person's decision is awaited
-// the command prints ur approve <id> for another approval-capable device and exits 1, as ur id does. Before this
+// the command asks for it on its terminal, or prints ur approve <id> and exits 1, as ur id does. Before this
 // member's first burner it prints §15.9's foreground-only copy while coverage is foreground-only or none, and never
 // refuses for coverage (owner decision 12). Burn and pause are local and need no approval (owner decision 32); burn is
 // for good, so it asks first. These spellings are proposals until cli/UI.md exists (plan-CORE-cli-ui-missing). An
 // address is printed to the person's own terminal and logged nowhere (I-13).
 
-package main
+package cli
 
 import (
 	"context"
@@ -48,8 +48,9 @@ func init() {
 			"  ur burner burn <burner> [--network=<net>]\n" +
 			"  ur burner pause <burner> [--network=<net>]\n" +
 			"  ur burner resume <burner> [--network=<net>]\n" +
-			"  ur burner rotate <address> [--now] [--network=<net>]",
-		summary: "create, list, burn, pause and rotate the network's burner addresses",
+			"  ur burner password <login> [--code | --notes] [--network=<net>]\n" +
+			urBurnerLoginUsage,
+		summary: "create, list, rotate, burn and pause the network's burner addresses, and show, renew and end their logins",
 		run:     runUrBurner,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urBurnerMethods)
@@ -132,7 +133,7 @@ func urBurnerState(state protocol.MailBurnerState) string {
 
 // The burner methods over target, when it hosts Sidecars that run mail. burn is a Confirm method: only a control call
 // a person confirmed on the terminal runs it. rotate, ur's and a remote-mode app's Burner's (B13), is an outward action as
-// create is, held by the daemon's gate (I-8).
+// create is, held by the daemon's gate (I-8), and a Confirm method too, since it ends an address (owner decision 1171).
 func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	mail, ok := target.(urMailTarget)
 	if !ok {
@@ -217,8 +218,9 @@ func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			},
 		},
 		{
-			// an outward action as create is, so plain: the daemon's gate holds it for I-8
-			Name: urMethodBurnerRotate,
+			// an outward action as create is, which the daemon's gate holds for I-8, and the person's yes, as burn
+			Name:    urMethodBurnerRotate,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				burners, params, err := client(call)
 				if err != nil {
@@ -244,7 +246,8 @@ func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			},
 		},
 		{
-			Name: urMethodBurnerPause,
+			Name:    urMethodBurnerPause,
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				burners, params, err := client(call)
 				if err != nil {
@@ -260,16 +263,29 @@ func urBurnerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 }
 
 func runUrBurner(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	cli.waitsForMail = true
+	defer func() { cli.waitsForMail = false }()
+	if ran, err := runUrBurnerLogins(ctx, cli, options); ran {
+		return err
+	}
+	if options["password"] == true {
+		return runUrBurnerPassword(ctx, cli, options)
+	}
 	params := &urBurnerParams{Network: urOptionString(options, "--network")}
 	switch {
 	case options["create"] == true:
 		params.Site = urOptionString(options, "<site>")
-		reply := &urBurnerReply{}
-		if err := cli.callDaemon(ctx, urMethodBurnerCreate, params, false, reply); err != nil {
+		var reply *urBurnerReply
+		where, err := callUrApproved(ctx, cli, func() (*sidecar.Id, error) {
+			reply = &urBurnerReply{}
+			err := cli.callDaemon(ctx, urMethodBurnerCreate, params, false, reply)
+			return reply.ApprovalId, err
+		})
+		if err != nil {
 			return err
 		}
-		if reply.ApprovalId != nil {
-			cli.printf("approval pending: run ur approve %s on another approval-capable device, then run this command again\n", reply.ApprovalId)
+		if where != "" {
+			cli.printf("approval pending: run %s, then run this command again\n", where)
 			return &urExitError{code: urExitFailed, err: errors.New("the burner waits on that approval")}
 		}
 		cli.printf("%s\n", reply.Address)
@@ -296,7 +312,7 @@ func runUrBurner(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return nil
 	case options["burn"] == true:
 		params.Burner = urOptionString(options, "<burner>")
-		confirmed, err := confirmOnTty(cli, fmt.Sprintf("burn %s for good? its mail is refused from now on and its label is never reused", params.Burner))
+		confirmed, err := confirmOnTty(cli, fmt.Sprintf("burn %s? mail to this address will bounce from now on, and you can't undo this", params.Burner))
 		if err != nil {
 			return err
 		}
@@ -312,7 +328,7 @@ func runUrBurner(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case options["pause"] == true, options["resume"] == true:
 		params.Burner = urOptionString(options, "<burner>")
 		params.Paused = options["pause"] == true
-		if err := cli.callDaemon(ctx, urMethodBurnerPause, params, false, &urBurnerReply{}); err != nil {
+		if err := cli.callDaemon(ctx, urMethodBurnerPause, params, true, &urBurnerReply{}); err != nil {
 			return err
 		}
 		if params.Paused {
@@ -321,24 +337,6 @@ func runUrBurner(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			cli.printf("resumed\n")
 		}
 		return nil
-	case options["rotate"] == true:
-		params.Burner = urOptionString(options, "<address>")
-		params.StopNow = urOptionBool(options, "--now")
-		reply := &urBurnerReply{}
-		if err := cli.callDaemon(ctx, urMethodBurnerRotate, params, false, reply); err != nil {
-			return err
-		}
-		if reply.ApprovalId != nil {
-			cli.printf("approval pending: run ur approve %s on another approval-capable device, then run this command again\n", reply.ApprovalId)
-			return &urExitError{code: urExitFailed, err: errors.New("the new address waits on that approval")}
-		}
-		cli.printf("%s\n", reply.Address)
-		if params.StopNow {
-			cli.printf("%s is burned: its mail is refused from now on\n", reply.PreviousAddress)
-		} else {
-			cli.printf("%s receives until %s, then is burned\n", reply.PreviousAddress, time.UnixMilli(reply.EndsMs).UTC().Format(time.DateOnly))
-		}
-		return nil
 	}
-	return errors.New("ur burner takes create, ls, burn, pause, resume or rotate")
+	return errors.New("ur burner takes create, ls, rotate, burn, pause, resume, password, logins, done, trash or put-back")
 }

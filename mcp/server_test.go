@@ -43,7 +43,10 @@ func startTestMcpDaemon(t *testing.T, server *McpServer) string {
 		StateDirectory: directory,
 		SocketPath:     socketPath,
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
+		Ingest:         sidecartest.IngestFrom(os.Getpid()),
 		Version:        sidecar.Version,
+		// a handler that keeps its params fails in every test here
+		EndedParamsFill: 0xff,
 	})
 	if err != nil {
 		t.Fatal(err)

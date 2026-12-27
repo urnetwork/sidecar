@@ -21,7 +21,9 @@ type tlsDesktopChallenge struct {
 
 // Serves custom-host challenges on the owner's listener and retains each active claim for its public probe.
 type sidecarTlsCustomAlpn struct {
-	sidecar   *Sidecar
+	sidecar *Sidecar
+	// public DNS, nil for none, with which no challenge waits for its host's records
+	records   tlsOwnLookup
 	stateLock sync.Mutex
 	claims    map[string]*tlsDesktopChallenge
 }
@@ -46,26 +48,29 @@ func (self *sidecarTlsCustomAlpn) front(host, owner string) *TlsFront {
 	return endpoint.front
 }
 
-// Reports whether this desktop is ready to answer the host's challenge for the owner.
+// Reports whether this desktop is ready to answer the host's challenge for the owner, and the CA finds it there: the
+// host leads to the owner's addresses.
 func (self *sidecarTlsCustomAlpn) CanServe(ctx context.Context, host, owner string) bool {
-	return self.readyFront(ctx, host, owner) != nil
+	front, ownerHost := self.readyFront(ctx, host, owner)
+	return front != nil && (self.records == nil || self.records.leads(ctx, host, ownerHost))
 }
 
-// Returns the owner's port 443 listener when the device's zone marks the custom host active and ready.
-func (self *sidecarTlsCustomAlpn) readyFront(ctx context.Context, host, owner string) *TlsFront {
+// Returns the owner's port 443 listener, and the owner's whole name, when the device's zone marks the custom host active
+// and ready.
+func (self *sidecarTlsCustomAlpn) readyFront(ctx context.Context, host, owner string) (*TlsFront, string) {
 	front := self.front(host, owner)
 	if front == nil {
-		return nil
+		return nil, ""
 	}
 	client, err := self.sidecar.Dns()
 	if err != nil {
-		return nil
+		return nil, ""
 	}
 	zone, err := client.fetchZone(ctx)
 	if err != nil || !tlsCustomHostReady(zone, host, owner) {
-		return nil
+		return nil, ""
 	}
-	return front
+	return front, owner + "." + zone.Apex()
 }
 
 // A ready mapping from the device's own zone view. A pending load-balancer map cannot validate ALPN.
@@ -81,7 +86,7 @@ func tlsCustomHostReady(zone *DnsZone, host, owner string) bool {
 
 // The desktop challenges on its own published 443 endpoint for this owner.
 func (self *sidecarTlsCustomAlpn) Serve(ctx context.Context, host, owner, keyAuthorization string, expireTime time.Time, claimSeq uint64) error {
-	front := self.readyFront(ctx, host, owner)
+	front, _ := self.readyFront(ctx, host, owner)
 	if front == nil {
 		return ErrTlsPublishAbsent
 	}

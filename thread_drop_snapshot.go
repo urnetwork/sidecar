@@ -111,16 +111,11 @@ func threadDropChildren(obj threadDropObject) ([]EvsGitOid, error) {
 // Iterative walk with a shared set across all refs, down to what visit answers the repository holds. A short or changed
 // object prevents removal.
 func (self *threadDropSnapshot) walkObjects(visit func(oid EvsGitOid) (threadDropObject, error)) error {
-	pending := slices.Collect(maps.Values(self.Refs))
 	seen := map[EvsGitOid]bool{}
 	held := 0
-	for len(pending) > 0 {
-		last := len(pending) - 1
-		oid := pending[last]
-		pending = pending[:last]
-		if seen[oid] {
-			continue
-		}
+	pending := newEvsGitObjectQueue(func(oid EvsGitOid) bool { return seen[oid] }, slices.Collect(maps.Values(self.Refs))...)
+	for 0 < pending.count() {
+		oid := pending.takeLast()
 		seen[oid] = true
 		obj, err := visit(oid)
 		if errors.Is(err, errThreadDropHeld) {
@@ -137,7 +132,7 @@ func (self *threadDropSnapshot) walkObjects(visit func(oid EvsGitOid) (threadDro
 		if err != nil {
 			return err
 		}
-		pending = append(pending, next...)
+		pending.push(next...)
 	}
 	if len(seen)-held != len(self.Objects) {
 		return ErrThreadInvalid
@@ -635,7 +630,7 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 				}
 				copy(stat.Digest[:], hash.Sum(nil))
 				if t.What == ThreadWhatWorktree {
-					self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, Size: info.Size(), State: threadDropIgnoredState})
+					self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, Size: info.Size(), State: threadDropIgnoredState, Change: "ignored"})
 				}
 			} else {
 				body, err := gitReadFile(view, name, info.Size())
@@ -665,7 +660,7 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 					state = "Untracked"
 				}
 				if state != "" {
-					self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, Size: info.Size(), State: state})
+					self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, Size: info.Size(), State: state, Change: threadDropChange(state)})
 				}
 				delete(changes, name)
 			}
@@ -677,7 +672,7 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(changes)) {
-		self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, State: changes[name] + " deletion"})
+		self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, State: changes[name] + " deletion", Change: threadDropChange(changes[name]), Deleted: true})
 	}
 	slices.SortFunc(working.Entries, gitIndexEntryCompare)
 	return self.indexRef(repo, "working", working, *status.Head)

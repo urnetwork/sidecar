@@ -1,7 +1,7 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
 // ur daemon's agents methods (DESIGN-COMPUTE §15.1's ur agents rows, §15.3's Agents() in remote mode, §20.7's person in
-// a thread, §20.8; SKILL-M11-08): what ur agents ls, send, broadcast, inbox and reply call, and a remote-mode app's
+// a thread, §20.8; SKILL-M11-08): what ur agents ls, send, broadcast, inbox, reply and revoke call, and a remote-mode app's
 // Agents(), each over the network's agents client. The cli registers them with urDaemonMethodExtensions, giving them
 // the caller's ancestry (Sidecar.HarnessAncestor) and its runs' taint (Sidecar.TaintAncestorRuns), read from the peer's
 // pid, which the caller cannot set.
@@ -18,13 +18,17 @@
 //	              bound to that run (DaemonAgentsBackends.Authorize, SKILL-M13-01), the call answering the gate's pending
 //	              approval until a person decides. A call neither confirmed nor under a harness is refused, never
 //	              written down as an unknown run's: the person's input path is refused when no terminal answers
+//	agents.revoke ends one agent of this device's for good, its key, its runs and its card (agents_end.go): the person's
+//	              alone, confirmed on /dev/tty or in an app's UI, and refused to a caller with a harness process among
+//	              its ancestors whatever answered it, so no agent ends another's registration, or its own to shed what
+//	              readers know of it
 //	agents.inbox  the person's threads, or one, with untrusted as agents.list's
 //	agents.graph  the agent graph (agents_graph.go), with untrusted as agents.list's
 //	agents.watch  a long poll of the person's view (agents_person.go): the messages after the caller's cursor, and
 //	              whether the cards, statuses or summaries changed, waiting up to SkillSettings.DaemonWatchWait; one
 //	              person's watch a network runs while any caller polls, closed once none has for twice that wait. A
 //	              cursor of an earlier watch, as of the daemon before a restart, answers a gap at once
-//	agents.revoke ends an agent's registration on this device (agents_daemon_revoke.go)
+//	agents.working  whether an agent is at work on any of the member's devices (agents_working_daemon.go)
 //
 // A caller the daemon cannot read the ancestry of is under a harness, the closed reading. ur native-host relays none of
 // these.
@@ -50,6 +54,8 @@ const (
 	DaemonMethodAgentsInbox = "agents.inbox"
 	DaemonMethodAgentsGraph = "agents.graph"
 	DaemonMethodAgentsWatch = "agents.watch"
+
+	DaemonMethodAgentsRevoke = "agents.revoke"
 )
 
 var (
@@ -58,6 +64,8 @@ var (
 	// The person's message was not confirmed on /dev/tty or in an app, and no harness is the caller's ancestor.
 	ErrDaemonAgentsUnconfirmed = errors.New("agents: the person's message is confirmed on the terminal (/dev/tty) or in an app, " +
 		"and none answered: nothing was sent")
+	// A caller under a harness, or one whose ancestry the daemon cannot read, ends no agent.
+	ErrDaemonAgentsRevokeHarness = errors.New("agents: only a person ends an agent's registration, from a terminal or an app of their own")
 	// From under a harness, a message is its run's agent's, and the session names no agent.
 	ErrDaemonAgentsNoAgent = errors.New("agents: under a harness, a message is its agent's: name the agent with --agent or " +
 		"the project's .ur")
@@ -93,6 +101,12 @@ type DaemonAgentsSendReply struct {
 	*AgentSendToolResult
 	// Written as the person's (§20.7's kind (a)); false for a harness run's message, which reads untrusted.
 	Person bool `json:"person"`
+}
+
+// agents.revoke's params: an agent of this device by its name.
+type DaemonAgentsRevokeParams struct {
+	Network string `json:"network,omitempty"`
+	Name    string `json:"name"`
 }
 
 // agents.inbox's params.
@@ -204,7 +218,7 @@ func DaemonAgentsMethods(backends *DaemonAgentsBackends) []*DaemonMethod {
 	}
 	hub := newDaemonAgentsHub()
 	return []*DaemonMethod{
-		daemonAgentsRevokeMethod(underHarness),
+		newDaemonAgentsWorkingHub().method(),
 		{
 			Name:    DaemonMethodAgentsList,
 			Network: true,
@@ -273,6 +287,24 @@ func DaemonAgentsMethods(backends *DaemonAgentsBackends) []*DaemonMethod {
 					return &DaemonAgentsSendReply{AgentSendToolResult: result, Person: true}, nil
 				}
 				return nil, ErrDaemonAgentsUnconfirmed
+			},
+		},
+		{
+			Name:    DaemonMethodAgentsRevoke,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonAgentsRevokeParams{}
+				if err := decodeDaemonAgentsParams(call, params); err != nil {
+					return nil, err
+				}
+				if call.Sidecar == nil {
+					return nil, fmt.Errorf("%w: no network's sidecar", ErrDaemonAgentsParams)
+				}
+				if !call.Confirmed || underHarness(ctx, call) {
+					return nil, ErrDaemonAgentsRevokeHarness
+				}
+				return call.Sidecar.EndAgent(ctx, params.Name)
 			},
 		},
 		{

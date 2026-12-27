@@ -106,3 +106,42 @@ func TestEvsErasuresAreKeptWhole(t *testing.T) {
 		t.Fatalf("another holder's absence: %v", err)
 	}
 }
+
+// An ERASE that nothing shows was an admin's is answered as one, away from the holder and after a restart too, and what
+// this device judged anew of the same erasures replaces what it kept.
+func TestEvsErasuresKeepWhetherTheyCount(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	refId := EvsErasureRefId(writer.repo.repoId)
+	offline := &EvsHolderOfflineError{HolderId: writer.holder.holderId}
+	if err := writer.test.client.pins.Raise(&EvsPin{RepoId: writer.repo.repoId, RefId: refId, Version: 2, Chain: [32]byte{2}}); err != nil {
+		t.Fatal(err)
+	}
+	keep := func(unchecked ...bool) {
+		head := &EvsVerifiedHead{RepoId: writer.repo.repoId, RefId: refId, Version: 2, Chain: [32]byte{2}}
+		erasures := []*EvsErasure{}
+		for index, is := range unchecked {
+			erasures = append(erasures, &EvsErasure{Version: uint64(index) + 1, ErasureId: evsTestId("an erasure"), Unchecked: is})
+		}
+		evsErasuresCache(writer.repo)(head, 0, erasures)
+	}
+	kept := func(when string, unchecked ...bool) {
+		t.Helper()
+		erasures, err := writer.repo.cachedErasures(offline)
+		if err != nil || len(erasures) != len(unchecked) {
+			t.Fatalf("%s: %d erasures, %v", when, len(erasures), err)
+		}
+		for index, is := range unchecked {
+			if erasures[index].Unchecked != is {
+				t.Errorf("%s: erasure %d reads unchecked %t", when, index+1, erasures[index].Unchecked)
+			}
+		}
+	}
+	keep(true, false)
+	kept("as read", true, false)
+	writer.restart(t)
+	kept("started again", true, false)
+	keep(true, true)
+	kept("once the second one's signer counts no more", true, true)
+	keep(false, false)
+	kept("once both are judged an admin's", false, false)
+}

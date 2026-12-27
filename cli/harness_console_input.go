@@ -1,6 +1,6 @@
 // Decodes fixture terminal input and applies each gesture to its own draft and view.
 
-package main
+package cli
 
 import (
 	"slices"

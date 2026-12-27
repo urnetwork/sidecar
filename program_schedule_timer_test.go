@@ -90,9 +90,10 @@ func TestSchedulerLongRunSkipsOverlappedWakes(t *testing.T) {
 }
 
 // A device watcher discovers the active schedule on its own and follows
-// the journal even before a publication reaches the holder. A refused
-// occurrence runs once whatever else changes, the trigger's next one still
-// comes due (§29.10, §41.12), and none does once the schedule is off.
+// the journal even before a publication reaches the holder. The gate is
+// called once for each time: a refusal ends that time alone (owner decision
+// 1256). Whatever else changes doesn't try it again, the trigger's next one
+// still comes due (§29.10, §41.12), and none does once the schedule is off.
 func TestSchedulerWatchTerminalAndOff(t *testing.T) {
 	runner := newTestProgramRunner(t, time.Hour)
 	w := runner.world
@@ -122,24 +123,86 @@ func TestSchedulerWatchTerminalAndOff(t *testing.T) {
 		}
 		return eligible(ctx, id)
 	}
+	watch := watchTestSchedules(t, runner.scheduler)
+	ended := func(due time.Time) {
+		t.Helper()
+		event := watch.ended()
+		if event.ScheduleId != runner.schedule || !errors.Is(event.Err, refused) || event.Result.Outcome != sidecar.ProgramScheduleStopped ||
+			!event.Result.Due.Equal(due) || event.Result.Paused {
+			t.Fatalf("terminal notice = %+v", event)
+		}
+	}
+	ended(first)
+	close(observe)
+	w.edit(func(p *sidecar.Program) { p.Name = "Renamed" })
+	select {
+	case <-rescanned:
+	case <-watch.over:
+		t.Fatal(watch.err)
+	}
+	watch.waitsFor(first.Add(time.Hour))
+	if calls := runner.calls.Load(); calls != 1 || len(watch.outcomes) != 0 {
+		t.Fatal("tried a failed time again", calls, len(watch.outcomes))
+	}
+	clock.AdvanceTo(first.Add(time.Hour))
+	ended(first.Add(time.Hour))
+	watch.waitsFor(first.Add(2 * time.Hour))
+	sheet := sidecar.NewProgramSchedules(w.standing, clock, nil, nil)
+	if _, err := sheet.Unschedule(t.Context(), w.program.Id); err != nil {
+		t.Fatal(err)
+	}
+	clock.AdvanceTo(first.Add(3 * time.Hour))
+	watch.close()
+	if calls := runner.calls.Load(); calls != 2 || len(watch.outcomes) != 0 {
+		t.Fatal("one run each of two times, and none once it was off", calls, len(watch.outcomes))
+	}
+}
+
+// A timer fires a moment after its time, and what a claim reads first takes a
+// moment more. Neither makes a run late, even without a catch-up window. The
+// timer of a device that slept through the time does.
+func TestSchedulerWakeIsOnTimeWithoutACatchUpWindow(t *testing.T) {
+	r := newTestProgramRunner(t, 0)
+	clock := r.world.records.clock
+	eligible := r.scheduler.Eligible
+	r.scheduler.Eligible = func(ctx context.Context, id sidecar.Id) error {
+		clock.Advance(40 * time.Millisecond)
+		return eligible(ctx, id)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	notices := make(chan sidecar.ProgramScheduleNotice, 2)
 	done := make(chan error, 1)
+	outcomes := make(chan sidecar.ProgramScheduleResult, 1)
 	go func() {
-		done <- runner.scheduler.Watch(ctx, func(event sidecar.ProgramScheduleNotice) {
-			select {
-			case notices <- event:
-			case <-ctx.Done():
-			}
-		})
+		done <- r.scheduler.WatchSchedule(ctx, r.schedule, make(chan struct{}), func(result sidecar.ProgramScheduleResult) { outcomes <- result })
 	}()
-	refusal := func(due time.Time) {
-		t.Helper()
+	for i, test := range []struct {
+		late    time.Duration
+		outcome string
+	}{
+		{late: 3 * time.Millisecond, outcome: sidecar.ProgramScheduleCompleted},
+		{late: 30 * time.Minute, outcome: sidecar.ProgramScheduleSkippedLate},
+		{late: 0, outcome: sidecar.ProgramScheduleCompleted},
+	} {
+		due := r.activated.Add(time.Duration(i+1) * time.Hour)
+		for {
+			pending, added := clock.WatchTimers()
+			if slices.ContainsFunc(pending, due.Equal) {
+				break
+			}
+			select {
+			case err := <-done:
+				t.Fatal(err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-added:
+			}
+		}
+		clock.AdvanceTo(due.Add(test.late))
 		select {
-		case event := <-notices:
-			if event.ScheduleId != runner.schedule || !errors.Is(event.Err, refused) || event.Result.Outcome != sidecar.ProgramScheduleStopped || !event.Result.Due.Equal(due) {
-				t.Fatalf("terminal notice = %+v", event)
+		case result := <-outcomes:
+			if result.Outcome != test.outcome || !result.Due.Equal(due) {
+				t.Fatalf("%s late: %+v", test.late, result)
 			}
 		case err := <-done:
 			t.Fatal(err)
@@ -147,46 +210,8 @@ func TestSchedulerWatchTerminalAndOff(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 	}
-	refusal(first)
-	close(observe)
-	w.edit(func(p *sidecar.Program) { p.Name = "Renamed" })
-	select {
-	case <-rescanned:
-	case err := <-done:
-		t.Fatal(err)
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	if len(notices) != 0 || runner.calls.Load() != 1 {
-		t.Fatal("terminal refusal was retried")
-	}
-	clock.Advance(time.Hour)
-	refusal(first.Add(time.Hour))
-	sheet := sidecar.NewProgramSchedules(w.standing, clock, nil, nil)
-	if _, err := sheet.Unschedule(ctx, w.program.Id); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-rescanned:
-	case err := <-done:
-		t.Fatal(err)
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	cancel()
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
-	}
-	clock.Advance(time.Hour)
-	// The worker may read the withdrawal before the watch closes it, a
-	// notice that names no occurrence.
-	for len(notices) != 0 {
-		if event := <-notices; event.Result.Outcome != "" {
-			t.Fatalf("notice after the schedule was off = %+v", event)
-		}
-	}
-	if runner.calls.Load() != 2 {
-		t.Fatal("a refusal was retried or a withdrawn schedule ran")
+	if r.calls.Load() != 2 {
+		t.Fatal(r.calls.Load())
 	}
 }
 

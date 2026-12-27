@@ -15,7 +15,7 @@ import (
 // shown, however many frames that takes. Once a look fails, nothing more is done or shown.
 func TestImportTalkLooksBeforeEachAct(t *testing.T) {
 	core, devices, name, _, _ := testHarnessRemoteControl(t)
-	list, targets, source, err := core.remoteHarnessListFor(t.Context(), name, Id{})
+	list, targets, source, err := core.remoteHarnessListFor(t.Context(), core.CaptureMemberTeamScope, name, Id{})
 	if err != nil || len(list.Harnesses) != 1 {
 		t.Fatal(list, err)
 	}

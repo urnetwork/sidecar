@@ -216,6 +216,9 @@ func (self *StorageService) serveHints(ctx context.Context, conn net.Conn, peer 
 		if err != nil {
 			return err
 		}
+		if !self.hostedLogServes(peer) {
+			return errStorageHostedLogStale
+		}
 		var message proto.Message = frame.Hint
 		if frame.Reset != nil {
 			message = frame.Reset
@@ -332,14 +335,19 @@ func (self *StorageService) DialStream(ctx context.Context, peer *StoragePeer, k
 // An http.RoundTripper over kind 1 streams as peer, at most StreamCount at once, each closing after StreamIdleTimeout
 // idle. Requests take StorageServiceUrl as their base.
 func (self *StorageService) Transport(peer *StoragePeer) http.RoundTripper {
+	return storageStreamTransport(self.DialStream, peer, self.settings)
+}
+
+// Transport over dial.
+func storageStreamTransport(dial func(ctx context.Context, peer *StoragePeer, kind protocol.StoreOpenKind) (net.Conn, error), peer *StoragePeer, settings *SidecarStorageSettings) http.RoundTripper {
 	peer = peer.clone()
 	return &http.Transport{
 		DialContext: func(ctx context.Context, network string, address string) (net.Conn, error) {
-			return self.DialStream(ctx, peer, protocol.StoreOpenKind_STORE_OPEN_HTTP)
+			return dial(ctx, peer, protocol.StoreOpenKind_STORE_OPEN_HTTP)
 		},
-		MaxConnsPerHost:     self.settings.StreamCount,
-		MaxIdleConnsPerHost: self.settings.StreamCount,
-		IdleConnTimeout:     self.settings.StreamIdleTimeout,
+		MaxConnsPerHost:     settings.StreamCount,
+		MaxIdleConnsPerHost: settings.StreamCount,
+		IdleConnTimeout:     settings.StreamIdleTimeout,
 		DisableCompression:  true,
 	}
 }

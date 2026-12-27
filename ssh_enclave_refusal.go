@@ -52,7 +52,7 @@ func sshEnclaveRefusal(name string, err error) error {
 		refused.proof = "it gave no valid evidence for this session"
 	case errors.Is(err, ErrDeviceUnconsented):
 		refused.proof = ErrDeviceUnconsented.Error()
-	case errors.Is(err, errAclEnclaveNoRule), errors.Is(err, errAclEnclaveCheckDue), errors.Is(err, errAclEnclaveUnread):
+	case errors.Is(err, errAclEnclaveNoRule), errors.Is(err, errAclEnclaveNoAttach), errors.Is(err, errAclEnclaveCheckDue), errors.Is(err, errAclEnclaveUnread):
 		refused.proof = sshEnclavePolicyWord(err)
 	default:
 		return err
@@ -68,12 +68,17 @@ func sshEnclavePolicyWord(err error) string {
 		return errAclEnclaveCheckDue.Error()
 	case errors.Is(err, errAclEnclaveUnread):
 		return errAclEnclaveUnread.Error()
+	case errors.Is(err, errAclEnclaveNoAttach):
+		return errAclEnclaveNoAttach.Error() + "; an Owner or Admin adds the rule " + sshEnclaveAttachRule
 	}
 	return errAclEnclaveNoRule.Error() + "; an Owner or Admin adds one such as " + sshEnclaveSponsorRule
 }
 
+// The one rule that opens a person's own sessions, on their other devices and in their own enclaves (owner decision 1144).
+const sshEnclaveAttachRule = `{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["attach"]}`
+
 // §16.5's ssh row for a document: each member's own devices to their own
-// enclaves.
+// enclaves, for commands.
 const sshEnclaveSponsorRule = `{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["ssh"], "users": ["agent", "root"]}`
 
 // What a caller outside this package may read of err: the named refusal, that

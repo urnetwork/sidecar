@@ -1,6 +1,6 @@
 // Owns terminal modes while a Harness console view is attached.
 
-package main
+package cli
 
 import (
 	"context"
@@ -63,6 +63,7 @@ func (self *urCli) tryHarnessConsole(ctx context.Context, args urHarnessConsoleA
 			return console.run(ctx, terminal, size, args)
 		})
 	}
+	self.harnessConsoleRan = handled
 	if !handled && err == nil {
 		// Admission or cleanup can cancel the caller while declining the console.
 		err = ctx.Err()

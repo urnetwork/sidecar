@@ -225,7 +225,7 @@ func TestEvsLocalSyncGoesOnPastTwoImports(t *testing.T) {
 		t.Errorf("the commits past the first export are kept at %v", kept)
 	}
 	records, _, err := device.test.client.writeQueue().aside()
-	if err != nil || len(records) != 1 || records[0].Git.New != lost.String() || records[0].Kept.MigrationId != first.MigrationId {
+	if err != nil || len(records) != 1 || records[0].Git.New != lost.String() || records[0].Aside.MigrationId != first.MigrationId {
 		t.Errorf("the git pushes set aside: %+v %v", records, err)
 	}
 	if imports, err := pins.Imports(world.repoId); err != nil || len(imports) != 2 || imports[0].MigrationId != first.MigrationId || imports[0].KeptCount != 1 || imports[1].KeptCount != 0 {

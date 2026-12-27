@@ -32,6 +32,9 @@ func TestProgramTemplateArchiveAndBody(t *testing.T) {
 		t.Fatalf("gallery has %d entries", len(rows))
 	}
 	for _, row := range rows {
+		if row.Drafts {
+			t.Errorf("%s offers a model that drafts, and nothing runs the drafts (ProgramSettings.EvalDrafts)", row.Id)
+		}
 		program := releaseTemplate(row.Id)
 		data, err := templateRelease.ReadFile("programtemplates/" + row.Id + ".agentx")
 		if err != nil {

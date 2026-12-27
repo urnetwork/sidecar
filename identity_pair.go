@@ -5,14 +5,15 @@
 // device client D, POST /network/auth-client {source_client_id: D, admin_refused: true}, and hands the daemon C's jwt
 // alone, so the daemon never holds the device's token:
 //
-//	pair     C's token must name this sidecar's network, or, unenrolled, the one it then enrolls in, and carry both
-//	         marks D-CORE-7 asks of a token the daemon did not mint (owner decision 291; QD-907): strict_exp, which
-//	         confines it to §7.4's allowlist with no admin route, and admin_refused, which api sets from C's owner row
-//	         at mint; one without either is refused before anything is sent. Then, in Enroll's order and failing closed
-//	         (D-CORE-7): a new ClientKey, the identity key and sidecar_id kept or, unenrolled, new; POST /sidecar/bind
-//	         at generation n+1 on C; the keychain, and last sidecar.json's record marked a child; then the previous
-//	         client goes with its own token, a top-level one or an earlier child alike. The SidecarAdmit stands, since
-//	         it names the sidecar_id, and so does every grant (D-CORE-5)
+//	pair     C's token must name this sidecar's network and its member (identity_member.go) or, unenrolled, the
+//	         network it then enrolls in, and carry both marks D-CORE-7 asks of a token the daemon did not mint (owner
+//	         decision 291; QD-907): strict_exp, which confines it to §7.4's allowlist with no admin route, and
+//	         admin_refused, which api sets from C's owner row at mint; one without either is refused before anything
+//	         is sent. Then, in Enroll's order and failing closed (D-CORE-7): a new ClientKey, the identity key and
+//	         sidecar_id kept or, unenrolled, new; POST /sidecar/bind at generation n+1 on C; the keychain, and last
+//	         sidecar.json's record marked a child; then the previous client goes with its own token, a top-level one or
+//	         an earlier child alike. The SidecarAdmit stands, since it names the sidecar_id, and so does every grant
+//	         (D-CORE-5)
 //	lost     D removed or reaped ends C: a confirmed rejection of the paired generation reads parent_lost by the child
 //	         mark (plan-CORE-parent-lost-signal; sidecarTokenManager.refusedReason), and Unenrolled keeps identity and
 //	         admission until ur login or a re-pair binds the next generation
@@ -96,16 +97,12 @@ func (self *Sidecar) checkPairable() error {
 // before; unenrolled, it enrolls in the child's network as generation 1. The token stays in the keychain and the
 // generation's holders; nothing returns it.
 func (self *Sidecar) Pair(ctx context.Context, childJwt string) error {
-	return self.PairJoining(ctx, childJwt, "")
-}
-
-// Pair by a Team member whose app accepted the invite link invite, empty for none (§7.5's invite block): a sidecar that
-// enrolls by this pairing takes its anchor from the link's client-only part and posts the join's MAC with its first
-// binding, so the inviting device is asked about it (member_invite_join.go). One that holds the network already keeps
-// its own admission, and the invite is not used.
-func (self *Sidecar) PairJoining(ctx context.Context, childJwt string, invite string) error {
-	_, err := self.pair(ctx, childJwt, invite)
-	return err
+	if _, err := self.pair(ctx, childJwt); err != nil {
+		return err
+	}
+	// a device that went to a client of the account's to start its network (StartNetwork) is its app's child again
+	self.endNetworkStart()
+	return nil
 }
 
 // The generation the keychain's identity record names now, which a pairing or an enrollment just bound and the run
@@ -132,26 +129,16 @@ func (self *Sidecar) boundIdentity() *SidecarIdentity {
 }
 
 // Pair's work, answering the generation bound.
-func (self *Sidecar) pair(ctx context.Context, childJwt string, inviteLink string) (int64, error) {
+func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 	if childJwt == "" {
 		return 0, fmt.Errorf("%w: no token", ErrSidecarPairToken)
 	}
 	testHookSecret("by_client_jwt", []byte(childJwt))
-	joining := &SidecarEnrollCredential{Invite: inviteLink}
-	defer joining.Erase()
-	invite, err := joining.takeInvite()
-	if err != nil {
-		return 0, err
-	}
-	if invite != nil {
-		defer invite.Erase()
-	}
-	anchor, err := sidecarAnchorOfCredential(joining, nil)
-	if err != nil {
-		return 0, err
-	}
 	if self.instance == nil || self.sidecarApi == nil {
 		return 0, ErrSidecarClosed
+	}
+	if self.isStartingOver(self.enrolledNetworkId()) {
+		return self.pairNewDevice(ctx, childJwt)
 	}
 	if err := self.awaitUnlockReconciled(ctx); err != nil {
 		return 0, err
@@ -172,8 +159,13 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string, inviteLink strin
 	if knownNetworkId != nil && *knownNetworkId != networkId {
 		return 0, fmt.Errorf("%w: the device is another network's than this sidecar's", ErrSidecarPairToken)
 	}
-	// Bind verifies the child token. The token carries no authenticated immediate parent.
 	source := sidecarBindingSource{operation: bindingPair}
+	if knownNetworkId != nil {
+		if err := self.checkSameMember(networkId, childJwt, source.operation); err != nil {
+			return 0, err
+		}
+	}
+	// Bind verifies the child token. The token carries no authenticated immediate parent.
 	if bound, err := self.resumeBinding(ctx, knownNetworkId, false, source, &clientId); err != nil {
 		return 0, err
 	} else if bound != nil && bound.ClientId == clientId {
@@ -207,6 +199,7 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string, inviteLink strin
 	var keys *sidecarIdentityKeys
 	var sidecarId Id
 	generation := int64(1)
+	var err error
 	if previous != nil {
 		keys, err = previous.keys.withNewClientKey(rand.Reader)
 		sidecarId = previous.identity.SidecarId
@@ -244,6 +237,7 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string, inviteLink strin
 		ClientId:   clientId,
 		Generation: generation,
 		IssuedAt:   self.clock.Now(),
+		Browser:    previous != nil && previous.identity.Browser,
 	}, keys.identitySeed, keys.clientKeySeed)
 	if err != nil {
 		return abandon(err)
@@ -251,15 +245,8 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string, inviteLink strin
 	if previous != nil {
 		return self.changeBinding(ctx, previous, keys, signedBinding, childJwt, previousByJwt, source, false, nil)
 	}
-	var join *SidecarInviteJoin
-	if invite != nil {
-		join, err = invite.joinOf(childJwt, networkId, sidecarId, keys.identityPublicKey())
-		if err != nil {
-			return abandon(err)
-		}
-	}
 	testHookBarrier("identity.pair.bind.before", sidecarId.String())
-	boundGeneration, err := childApi.BindJoining(ctx, signedBinding, join)
+	boundGeneration, err := childApi.Bind(ctx, signedBinding)
 	testHookBarrier("identity.pair.bind.after", sidecarId.String())
 	if err != nil {
 		return abandon(err)
@@ -268,13 +255,13 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string, inviteLink strin
 		return abandon(fmt.Errorf("%w: api bound generation %d, not %d", ErrSidecarApiReply, boundGeneration, generation))
 	}
 
-	// the binding recorded: the keychain first, sidecar.json last of all, over what an enrollment that was cut off left
 	testHookBarrier("identity.pair.record.before", sidecarId.String())
+	// the binding recorded: the keychain first, sidecar.json last of all, over what an enrollment that was cut off left
 	err = self.persistFirstEnrollment(ctx, &sidecarFirstEnrollment{
 		record: SidecarNetworkRecord{
 			NetworkId: networkId, ClientId: clientId, SidecarId: sidecarId, Generation: generation, Child: true,
 		},
-		keys: keys, binding: signedBinding, byJwt: childJwt, readerKeySeed: readerKeySeed, anchor: anchor,
+		keys: keys, binding: signedBinding, byJwt: childJwt, readerKeySeed: readerKeySeed,
 		knownNetwork: knownNetworkId != nil,
 	})
 	testHookBarrier("identity.pair.record.after", sidecarId.String())
@@ -290,4 +277,22 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string, inviteLink strin
 	self.log.Infof("[identity]paired generation %d", generation)
 	self.wake()
 	return generation, nil
+}
+
+// The pairing that finishes a start over (StartOverAsNewDevice): the child is a new device's, with an identity of its own,
+// and goes the way of a phone's new device, which holds it to the member who started over and removes the old device's
+// files once it is recorded.
+func (self *Sidecar) pairNewDevice(ctx context.Context, childJwt string) (int64, error) {
+	_, clientId, ok := sidecarJwtClient(childJwt)
+	if !ok || !sidecarJwtPairMarks(childJwt) {
+		return 0, ErrSidecarPairToken
+	}
+	credential := &SidecarEnrollCredential{paired: true, MintChild: func(context.Context, []byte) (*SidecarAuthClientResult, error) {
+		// the marks are the token's own, read above
+		return &SidecarAuthClientResult{ByClientJwt: childJwt, ClientId: clientId, AdminRefused: true, StrictExp: true}, nil
+	}}
+	if err := self.enrollChild(ctx, credential); err != nil {
+		return 0, err
+	}
+	return self.BoundGeneration(), nil
 }

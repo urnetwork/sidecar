@@ -352,6 +352,44 @@ func TestDnsZoneRouteShowsOnlyTheCallersHosts(t *testing.T) {
 	}
 }
 
+// The records' gate with the verified view's answer on who may delete a Burner address.
+type fakeBurnerRecordGate struct {
+	fakeRecordGate
+	mayBurn bool
+}
+
+func (self *fakeBurnerRecordGate) MayBurnMailAddress(networkId sidecar.Id, sidecarId sidecar.Id, now time.Time) bool {
+	return self.mayBurn
+}
+
+// A device that may delete a Burner address sees the deleted ones' null MX, which it checks, and nothing else that it
+// holds no grant on; one that may not sees none.
+func TestDnsZoneRouteShowsDeletedBurnersToTheDevicesThatCheckThem(t *testing.T) {
+	apex := "label0001." + edgeTestRoot
+	zone := &sidecar.DnsZone{Root: edgeTestRoot, Label: "label0001", RecordSets: []sidecar.DnsZoneRecordSet{
+		{Name: "otter-4821." + apex, Type: "MX", Ttl: 300, Kind: "system", Values: []string{"0 ."}},
+		{Name: "maple-1234." + apex, Type: "MX", Ttl: 300, Kind: "copy", Values: []string{"10 mx." + apex}},
+		{Name: "s1._domainkey.otter-4821." + apex, Type: "TXT", Ttl: 300, Kind: "system", Values: []string{`"v=DKIM1"`}},
+		{Name: "otter-4821." + apex, Type: "TXT", Ttl: 300, Kind: "copy", Values: []string{`"v=spf1 -all"`}},
+		{Name: apex, Type: "MX", Ttl: 300, Kind: "system", Values: []string{"0 ."}},
+		{Name: "www." + apex, Type: "MX", Ttl: 300, Kind: "user", Values: []string{"0 ."}},
+	}}
+	for _, mayBurn := range []bool{true, false} {
+		api := newTestRecordsApi(t, &fakeRecordStore{zone: zone}, &fakeBurnerRecordGate{mayBurn: mayBurn})
+		recorder := api.serve(api.recordsRequest(http.MethodGet, sidecar.DnsZonePath, api.token, ""))
+		answer := &sidecar.DnsZone{}
+		if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), answer) != nil {
+			t.Fatalf("%d %s", recorder.Code, recorder.Body.String())
+		}
+		switch {
+		case !mayBurn && len(answer.RecordSets) != 0:
+			t.Errorf("shown to a device that may not: %+v", answer.RecordSets)
+		case mayBurn && (len(answer.RecordSets) != 1 || answer.RecordSets[0].Name != "otter-4821."+apex || answer.RecordSets[0].Type != "MX"):
+			t.Errorf("shown %+v", answer.RecordSets)
+		}
+	}
+}
+
 // A request that names an owner and a type learns that one RRset of the user's whatever the caller's grants, with no value
 // where there is none or the row is the system's, and the rest of the view stays the caller's own.
 func TestDnsZoneRouteTellsTheNamedRecordSet(t *testing.T) {

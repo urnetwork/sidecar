@@ -334,8 +334,13 @@ type testAdmitsAloneAuthority struct {
 }
 
 // The test's answer.
-func (self *testAdmitsAloneAuthority) AdmitsAlone(signerId Id, sidecarId Id, memberId Id) bool {
-	return self.admits(signerId, sidecarId, memberId)
+func (self *testAdmitsAloneAuthority) AdmissionSigning(signerId Id, sidecarId Id, memberId Id) SidecarAdmissionSigning {
+	return SidecarAdmissionSigning{Counts: self.admits(signerId, sidecarId, memberId), SignaturesNeeded: 1}
+}
+
+// None waits.
+func (self *testAdmitsAloneAuthority) AdmissionProposals() []*SidecarAdmissionProposal {
+	return nil
 }
 
 // INST-9, owner decision 110: an admin's device admits another member's new device with the one signature the log
@@ -358,6 +363,11 @@ func TestAnAdminsDeviceAdmitsAnotherMembersDevice(t *testing.T) {
 		signerId, newDevice, memberId := world.sidecar.currentIdentity().SidecarId, NewId(), NewId()
 		if row.own {
 			memberId = world.memberId
+		} else {
+			// a device of theirs that can confirm the new one: a member's first takes an invite
+			standing := NewId()
+			world.admit(standing, memberId)
+			world.authority.consents[[2]Id{standing, memberId}] = true
 		}
 		if row.readOnly {
 			world.authority.sidecars[signerId].Row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)

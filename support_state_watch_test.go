@@ -53,7 +53,7 @@ func TestSupportStateChangeMovesWithTheViewAndTheSettingsAlone(t *testing.T) {
 	world.client.publishState()
 	first, _ := world.client.StateChange()
 	wantSettings := SupportSettingsView{SupportPersonKey: SupportPersonKey{Agents: true, AgentLogs: true}, NetworkAgents: true, NetworkLogs: true}
-	if first.Revision == 0 || *first.State != (SupportStateView{Version: 1, Open: true}) || *first.Settings != wantSettings {
+	if first.Revision == 0 || *first.State != (SupportStateView{Version: 1, Open: true, Unasked: true}) || *first.Settings != wantSettings {
 		t.Fatalf("the first change: %d %+v %+v", first.Revision, first.State, first.Settings)
 	}
 

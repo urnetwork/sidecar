@@ -3,16 +3,20 @@ package evsservice
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/gkmservice"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
@@ -36,6 +40,7 @@ func (self *evsFixture) moveOut(repoId sidecar.Id, admin sidecar.Id, migrationId
 		movedTo := protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED
 		if to == protocol.EvsRepoState_EVS_REPO_MOVED {
 			movedTo = mode
+			self.proveMove(repoId, admin, migrationId)
 		}
 		body := mustMarshal(self.t, &protocol.EvsMoveRequest{MigrationId: migrationId.Bytes(), To: to, MovedTo: movedTo})
 		if recorder := self.serve(http.MethodPost, path, token, body); recorder.Code != http.StatusOK {
@@ -96,6 +101,7 @@ func TestMoveCutOverMovingThenMovedRefusesAStaleClientsPush(t *testing.T) {
 	if recorder := fixture.move(fixture.migrationId, protocol.EvsRepoState_EVS_REPO_MOVING, 0); recorder.Code != http.StatusOK {
 		t.Fatalf("cut-over again: %d", recorder.Code)
 	}
+	fixture.proveMove()
 	for i := 0; i < 2; i += 1 {
 		if recorder := fixture.move(fixture.migrationId, protocol.EvsRepoState_EVS_REPO_MOVED, protocol.EvsStoreMode_EVS_STORE_NETWORK); recorder.Code != http.StatusOK {
 			t.Fatalf("completion %d: %d", i, recorder.Code)
@@ -171,7 +177,7 @@ func TestMoveGivesBackTheRepoItsWholeMoveLeftBehind(t *testing.T) {
 	token := fixture.token(admin, repoScope(repoId, "admin"))
 	path := "/evs/v1/repos/" + sidecar.EvsKeyId(repoId)
 	place := func(migrationId sidecar.Id) *httptest.ResponseRecorder {
-		return fixture.serve(http.MethodPut, path+"?migration=whole-"+sidecar.EvsKeyId(migrationId), token, nil)
+		return fixture.serve(http.MethodPut, path+"?migration=whole-"+sidecar.EvsKeyId(migrationId), fixture.token(admin, repoScope(repoId, "admin")), nil)
 	}
 	giveBack := func(migrationId sidecar.Id) *httptest.ResponseRecorder {
 		return fixture.serve(http.MethodPost, path+"/move", token, mustMarshal(t, &protocol.EvsMoveRequest{
@@ -208,8 +214,19 @@ func TestMoveGivesBackTheRepoItsWholeMoveLeftBehind(t *testing.T) {
 		t.Fatalf("%d frees queued, want 1", frees)
 	}
 	requireRefusal(t, place(later), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
-	if err := cluster.Delete(t.Context(), copied); err != nil {
-		t.Fatal(err)
+	// the later move waits for the end of the frees, which its first call then asks a short wait more for
+	host := fixture.host.ServiceHost()
+	for _, final := range []bool{false, true} {
+		fixture.clock.Advance(evsShredStragglerWait)
+		if _, err := RunShred(t.Context(), host, removalDeps(host), EvsShredArgs(repoId, migrationId, final)); err != nil {
+			t.Fatalf("the frees, final %t: %v", final, err)
+		}
+	}
+	if _, err := cluster.Head(t.Context(), copied); !errors.Is(err, sidecar.ErrBlobNotFound) {
+		t.Fatalf("the copied head after the frees: %v", err)
+	}
+	if result := place(later); result.Code == http.StatusTooManyRequests {
+		fixture.clock.Advance(evsShredSettleWait)
 	}
 	if result := place(later); result.Code != http.StatusOK {
 		t.Fatalf("a later move's place: %d %s", result.Code, refusalOf(t, result).GetCode())
@@ -319,8 +336,7 @@ func TestMoveProtectsASecondCutOfTheSameMigrationFromAStaleRelease(t *testing.T)
 }
 
 // The moved tombstone freed by the shred's phases 1 to 6 under the migration's id, keys first, never phase 7: repo/
-// stays moved naming its mode, place/ kept. A hold stops the frees at step 4 as it stops a shred, the keys gone and
-// the ciphertext kept.
+// stays moved naming its mode, place/ kept.
 func TestMoveFreesTheMovedSourceByTheShredsPhases(t *testing.T) {
 	fixture := newEvsFixture(t)
 	repoId, admin := testId("repo"), testId("sidecar-a")
@@ -444,38 +460,634 @@ func TestReconcilerQueuesAMovedSourcesFreesWithNoProjection(t *testing.T) {
 	}
 }
 
-// A hold stops a moved source's frees at step 4 as it stops a shred: its keys gone, its ciphertext kept, queued again
-// at the hold's end, when the frees run on.
-func TestMoveFreesStopUnderAHold(t *testing.T) {
+// A task queue that refuses its first refuseCount requests.
+type refusingTasks struct {
+	sidecar.Tasks
+	refuseCount int
+}
+
+func (self *refusingTasks) Schedule(ctx context.Context, request *sidecar.TaskRequest) error {
+	if 0 < self.refuseCount {
+		self.refuseCount -= 1
+		return errors.New("the queue does not answer")
+	}
+	return self.Tasks.Schedule(ctx, request)
+}
+
+// A completion whose frees the queue did not take answers 200 and is never asked again: the reconciler's walk queues
+// them, after a kill between the two passes too, until nothing of the repo is left, and then queues nothing more.
+func TestMoveFreesTheQueueDidNotTakeAreQueuedByTheReconciler(t *testing.T) {
 	fixture := newEvsFixture(t)
 	repoId, admin := testId("repo"), testId("sidecar-a")
 	fixture.activeRepo(repoId, admin)
 	fixture.plantRepoObjects(repoId)
-	expires := fixture.clock.Now().Add(12 * time.Hour)
-	if err := sidecartest.PlaceHold(fixture.ctx, fixture.host.Blobs, &sidecar.HoldRecord{
-		NetworkId: sidecar.Id(fixture.networkId), CaseId: testId("case"), Kind: sidecar.HoldKindPreserve2703f,
-		Scope: sidecar.HoldScopeRepos(repoId), PlaceTime: fixture.clock.Now().Add(-time.Hour), ExpireTime: expires,
-	}); err != nil {
-		t.Fatal(err)
-	}
 	migrationId := testId("migration")
-	fixture.moveOut(repoId, admin, migrationId, protocol.EvsStoreMode_EVS_STORE_HOSTED)
-	fixture.clock.Advance(evsShredSettleWait)
-	probe := &shredProbe{}
+	queue := fixture.engine.host.Tasks
+	fixture.engine.host.Tasks = &refusingTasks{Tasks: queue, refuseCount: 1}
+	fixture.moveOut(repoId, admin, migrationId, protocol.EvsStoreMode_EVS_STORE_ISLAND)
+	fixture.engine.host.Tasks = queue
+	if requests := fixture.shredRequests(repoId); len(requests) != 0 {
+		t.Fatalf("the refused queue holds %v", requests)
+	}
+
 	host := fixture.host.ServiceHost()
-	args := EvsShredArgs(repoId, migrationId, false)
-	if outcome, err := RunShred(fixture.ctx, host, probe.deps(nil), args); err != nil || outcome != EvsShredHeld {
-		t.Fatalf("held: %v %v", outcome, err)
+	probe := &shredProbe{}
+	deps := probe.deps(nil)
+	recordGroup := deps.ShredGroup
+	deps.ShredGroup = func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
+		if final {
+			// gkm's forms go in the final pass alone
+			if err := fixture.rawCluster("meta-1").Delete(ctx, gkmservice.GkmFormKey(repoId, 1)); err != nil {
+				return err
+			}
+		}
+		return recordGroup(ctx, cluster, repoId, final)
 	}
-	families := fixture.repoFamilies(repoId)
-	if slices.Contains(families, "slot") || !slices.Contains(families, "idx") || !slices.Contains(families, "seg") {
-		t.Fatalf("under the hold: %v", families)
+	reconcile := func(queued int) {
+		t.Helper()
+		if counts, err := RunReconcile(fixture.ctx, host, nil); err != nil || counts.Failed != 0 || counts.Queued != queued {
+			t.Fatalf("reconcile: %+v %v, want %d queued", counts, err, queued)
+		}
 	}
-	fixture.clock.AdvanceTo(expires)
-	if outcome, err := RunShred(fixture.ctx, host, probe.deps(nil), args); err != nil || outcome != EvsShredFirstPassDone || len(fixture.repoFamilies(repoId)) != 0 {
-		t.Fatalf("after the hold: %v %v %v", outcome, err, fixture.repoFamilies(repoId))
+	shred := func(final bool, want EvsShredOutcome) {
+		t.Helper()
+		if outcome, err := RunShred(fixture.ctx, host, deps, EvsShredArgs(repoId, migrationId, final)); err != nil || outcome != want {
+			t.Fatalf("final %t: %v %v, want %v", final, outcome, err, want)
+		}
 	}
+	reconcile(1)
+	requests := fixture.shredRequests(repoId)
+	if len(requests) != 1 || !bytes.Equal(requests[0].Args, EvsShredArgs(repoId, migrationId, false)) {
+		t.Fatalf("the walk queued %v", requests)
+	}
+	fixture.clock.Advance(evsShredSettleWait)
+	shred(false, EvsShredFirstPassDone)
+	// only gkm's form is left, which a final pass lost here would leave for good
+	if families := fixture.repoFamilies(repoId); len(families) != 0 {
+		t.Fatalf("after the first pass: %v", families)
+	}
+	reconcile(1)
+	fixture.clock.Advance(evsShredStragglerWait)
+	shred(true, EvsShredFreed)
+	reconcile(0)
 	if object := fixture.repoObject(repoId); object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED {
 		t.Fatalf("repo/ %s", object.GetState())
 	}
+}
+
+// Each family the frees delete keeps a moved repo queued by itself, so a family added to the deletes alone shows here.
+func TestMoveFreesAreQueuedWhileAnyFamilyIsLeft(t *testing.T) {
+	fixture := newEvsFixture(t)
+	repoId := testId("repo")
+	cluster := fixture.rawCluster("meta-1")
+	segmentCluster, err := fixture.host.Blobs.SegmentCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := func() bool {
+		t.Helper()
+		left, err := EvsMovedRepoLeft(fixture.ctx, fixture.host.Blobs, cluster, repoId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return left
+	}
+	if left() {
+		t.Fatal("an empty repo has something left")
+	}
+	fixture.plantRepoObjects(testId("another repo"))
+	if left() {
+		t.Fatal("another repo's objects count")
+	}
+	fixture.plantRepoObjects(repoId)
+	for _, prefix := range evsShredMetadataFamilies {
+		// the families plantRepoObjects leaves out as well
+		if _, err := cluster.PutIfNoneMatch(fixture.ctx, prefix+sidecar.EvsKeyId(repoId)+"/left.e", []byte("ciphertext"), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, cluster := range []sidecar.BlobCluster{cluster, segmentCluster} {
+		for key := range fixture.host.Blobs.Dump() {
+			clusterId, objectKey, _ := strings.Cut(key, "/")
+			if clusterId == cluster.ClusterId() && strings.Contains(objectKey, sidecar.EvsKeyId(repoId)) {
+				if err := cluster.Delete(fixture.ctx, objectKey); err != nil {
+					t.Fatal(err)
+				}
+				if left() == (len(fixture.repoFamilies(repoId)) == 0) {
+					t.Fatalf("after %s: left %t with %v", objectKey, left(), fixture.repoFamilies(repoId))
+				}
+			}
+		}
+	}
+	if left() {
+		t.Fatal("something is left after the last delete")
+	}
+}
+
+// A store that runs before ahead of each delete.
+type deleteHookBlobs struct {
+	sidecar.BlobStore
+	before func(key string)
+}
+
+func (self *deleteHookBlobs) hooked(cluster sidecar.BlobCluster, err error) (sidecar.BlobCluster, error) {
+	if err != nil {
+		return nil, err
+	}
+	return &deleteHookCluster{BlobCluster: cluster, before: self.before}, nil
+}
+
+func (self *deleteHookBlobs) Cluster(clusterId string) (sidecar.BlobCluster, error) {
+	return self.hooked(self.BlobStore.Cluster(clusterId))
+}
+
+func (self *deleteHookBlobs) FirstCluster() (sidecar.BlobCluster, error) {
+	return self.hooked(self.BlobStore.FirstCluster())
+}
+
+func (self *deleteHookBlobs) SegmentCluster() (sidecar.BlobCluster, error) {
+	return self.hooked(self.BlobStore.SegmentCluster())
+}
+
+type deleteHookCluster struct {
+	sidecar.BlobCluster
+	before func(key string)
+}
+
+func (self *deleteHookCluster) Delete(ctx context.Context, key string) error {
+	self.before(key)
+	return self.BlobCluster.Delete(ctx, key)
+}
+
+// A removal's deps with gkm's part as gkm does it, on the context evs calls it with: the group's objects, and the forms
+// in the final pass alone.
+func removalDeps(host *sidecar.ServiceHost) *EvsShredDeps {
+	deps := (&shredProbe{}).deps(nil)
+	deps.ShredGroup = func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
+		keys := []string{sidecar.GkmGenerationPath(testId("group "+string(repoId[:10])), 1)}
+		if final {
+			keys = append(keys, gkmservice.GkmFormKey(repoId, 1))
+		}
+		for _, key := range keys {
+			deleteCtx, err := sidecar.EvsRemovalDeleteContext(ctx)
+			if err != nil {
+				return err
+			}
+			if err := cluster.Delete(host.Budget.IssueP0(deleteCtx, cluster.ClusterId(), sidecar.WriteP0KindShred, 1), key); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return deps
+}
+
+// A person moves the repo back up at each delete of its keys in turn, gkm's among them. The one delete already sent
+// lands, or comes too late and is refused; none follows it; the arrival is told to wait until none can land; and what
+// stands when it takes the repo stands from then on. At the first delete of the history the return is told to wait, and
+// the removal goes to its end.
+func TestMoveFreesStopAtTheDeleteTheRepoComesBackAt(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		at := 1
+		for moveBackAtDelete(t, at, late) {
+			at += 1
+		}
+		// the slot's and the group's
+		if at != 3 {
+			t.Fatalf("the repo came back at %d deletes", at-1)
+		}
+	}
+}
+
+// false where the removal ended without letting the repo back at its delete number at.
+func moveBackAtDelete(t *testing.T, at int, late bool) bool {
+	t.Helper()
+	fixture := newEvsFixture(t)
+	repoId, admin := testId("repo"), testId("sidecar-a")
+	fixture.activeRepo(repoId, admin)
+	fixture.plantRepoObjects(repoId)
+	migrationId := testId("migration")
+	fixture.moveOut(repoId, admin, migrationId, protocol.EvsStoreMode_EVS_STORE_ISLAND)
+	fixture.clock.Advance(evsShredSettleWait)
+	place := func() *httptest.ResponseRecorder {
+		return fixture.serve(http.MethodPut, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"?migration="+sidecar.EvsKeyId(testId("back up")),
+			fixture.token(admin, repoScope(repoId, "admin")), nil)
+	}
+
+	deleteCount := 0
+	var atDelete map[string][]byte
+	host := fixture.host.ServiceHost()
+	host.Blobs = &deleteHookBlobs{BlobStore: host.Blobs, before: func(key string) {
+		deleteCount += 1
+		if deleteCount != at {
+			return
+		}
+		recorder := place()
+		requireRefusal(t, recorder, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+		wait := time.Duration(refusalOf(t, recorder).GetRetryAfterMs()) * time.Millisecond
+		if fixture.repoObject(repoId).GetState() == protocol.EvsRepoState_EVS_REPO_MOVED {
+			if wait != evsReturnRetryAfter {
+				t.Fatalf("delete %d: the return waits %s for the removal", at, wait)
+			}
+			return
+		}
+		if wait != evsShredSettleWait {
+			t.Fatalf("delete %d: the arrival waits %s", at, wait)
+		}
+		if late {
+			fixture.clock.Advance(evsShredSettleWait)
+		}
+		atDelete = fixture.host.Blobs.Dump()
+	}}
+	deps := removalDeps(host)
+	run := func(final bool) EvsShredOutcome {
+		t.Helper()
+		running := atDelete == nil
+		outcome, err := RunShred(fixture.ctx, host, deps, EvsShredArgs(repoId, migrationId, final))
+		// the store refuses the late delete, and the job ends with that error
+		if refused := late && running && atDelete != nil; (err != nil) != refused {
+			t.Fatalf("delete %d, final %t: %v %v", at, final, outcome, err)
+		}
+		return outcome
+	}
+	run(false)
+	if atDelete == nil {
+		fixture.clock.Advance(evsShredStragglerWait)
+		if outcome := run(true); atDelete == nil {
+			if outcome != EvsShredFreed {
+				t.Fatalf("a removal nobody stopped: %v", outcome)
+			}
+			return false
+		}
+	}
+	if deleteCount != at {
+		t.Fatalf("%d deletes after the repo came back at number %d", deleteCount-at, at)
+	}
+	stands := fixture.host.Blobs.Dump()
+	if late && len(stands) != len(atDelete) {
+		t.Fatalf("delete %d came past its time and took something", at)
+	}
+
+	if !late {
+		fixture.clock.Advance(evsShredSettleWait)
+	}
+	if recorder := place(); recorder.Code != http.StatusOK {
+		t.Fatalf("delete %d: the arrival after its wait: %d (%s)", at, recorder.Code, refusalOf(t, recorder).GetCode())
+	}
+	for _, final := range []bool{false, true} {
+		if outcome := run(final); outcome != EvsShredStale {
+			t.Fatalf("delete %d: a removal after the repo came back: %v", at, outcome)
+		}
+	}
+	after := fixture.host.Blobs.Dump()
+	for key := range stands {
+		if _, ok := after[key]; !ok {
+			t.Fatalf("delete %d: %s went after the arrival took the repo", at, key)
+		}
+	}
+	if deleteCount != at || fixture.repoObject(repoId).GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING {
+		t.Fatalf("delete %d: %d deletes, repo/ %s", at, deleteCount, fixture.repoObject(repoId).GetState())
+	}
+	return true
+}
+
+// A removal that dies at any of its deletes: a repo that comes back finds all of its history, or waits until a later run
+// has deleted all of it and finds nothing. Never a part, on which the copy would go on where the head stands and the
+// index or a log page is gone.
+func TestMoveBackUpFindsAllOfTheHistoryOrNone(t *testing.T) {
+	for at := 1; ; at += 1 {
+		fixture := newEvsFixture(t)
+		repoId, admin := testId("repo"), testId("sidecar-a")
+		fixture.activeRepo(repoId, admin)
+		fixture.plantRepoObjects(repoId)
+		history := fixture.repoFamilies(repoId)
+		history = slices.DeleteFunc(history, func(family string) bool { return family == "slot" })
+		migrationId := testId("migration")
+		fixture.moveOut(repoId, admin, migrationId, protocol.EvsStoreMode_EVS_STORE_ISLAND)
+		fixture.clock.Advance(evsShredSettleWait)
+		place := func() *httptest.ResponseRecorder {
+			return fixture.serve(http.MethodPut, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"?migration="+sidecar.EvsKeyId(testId("back up")),
+				fixture.token(admin, repoScope(repoId, "admin")), nil)
+		}
+		// back after the wait the call that turned the tombstone arriving names
+		arrive := func() {
+			t.Helper()
+			requireRefusal(t, place(), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+			fixture.clock.Advance(evsShredSettleWait)
+			if recorder := place(); recorder.Code != http.StatusOK || fixture.repoObject(repoId).GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING {
+				t.Fatalf("delete %d: the return: %d, repo/ %s", at, recorder.Code, fixture.repoObject(repoId).GetState())
+			}
+		}
+
+		deleteCount := 0
+		dying, die := context.WithCancel(fixture.ctx)
+		host := fixture.host.ServiceHost()
+		blobs := host.Blobs
+		host.Blobs = &deleteHookBlobs{BlobStore: blobs, before: func(key string) {
+			deleteCount += 1
+			if deleteCount == at {
+				die()
+			}
+		}}
+		_, err := RunShred(dying, host, removalDeps(host), EvsShredArgs(repoId, migrationId, false))
+		if err == nil {
+			fixture.clock.Advance(evsShredStragglerWait)
+			_, err = RunShred(dying, host, removalDeps(host), EvsShredArgs(repoId, migrationId, true))
+		}
+		died := dying.Err() != nil
+		die()
+		if died != (err != nil) {
+			t.Fatalf("delete %d: %v", at, err)
+		}
+		if !died {
+			// 13 objects and gkm's two, and the final pass's own
+			if at < 14 {
+				t.Fatalf("a whole removal made %d deletes", at-1)
+			}
+			return
+		}
+
+		if fixture.repoObject(repoId).GetMovedFrees() == protocol.EvsMovedFrees_EVS_MOVED_FREES_UNSPECIFIED {
+			arrive()
+			if families := slices.DeleteFunc(fixture.repoFamilies(repoId), func(family string) bool { return family == "slot" }); !slices.Equal(families, history) {
+				t.Fatalf("delete %d: the repo came back to %v of %v", at, families, history)
+			}
+			continue
+		}
+		for range 2 {
+			recorder := place()
+			requireRefusal(t, recorder, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+			if fixture.repoObject(repoId).GetState() != protocol.EvsRepoState_EVS_REPO_MOVED {
+				t.Fatalf("delete %d: the repo came back to a part of its history", at)
+			}
+			fixture.clock.Advance(time.Hour)
+		}
+		// the reconciler's walk queues what the dead run left, and the runs go to the end
+		if counts, err := RunReconcile(fixture.ctx, fixture.host.ServiceHost(), nil); err != nil || counts.Failed != 0 || counts.Queued != 1 {
+			t.Fatalf("delete %d: reconcile: %+v %v", at, counts, err)
+		}
+		host.Blobs = blobs
+		for _, final := range []bool{false, true} {
+			if _, err := RunShred(fixture.ctx, host, removalDeps(host), EvsShredArgs(repoId, migrationId, final)); err != nil {
+				t.Fatalf("delete %d, final %t: %v", at, final, err)
+			}
+			if !final {
+				requireRefusal(t, place(), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+				fixture.clock.Advance(evsShredStragglerWait)
+			}
+		}
+		if left, err := EvsMovedRepoLeft(fixture.ctx, blobs, fixture.rawCluster("meta-1"), repoId); err != nil || left {
+			t.Fatalf("delete %d: %t left, %v", at, left, err)
+		}
+		arrive()
+	}
+}
+
+// A hidden copy that never opened is given up under its own migration alone, and as often as it is asked. Its place takes
+// the repo again, as either kind, once nothing of it is left. One whose repo the log deletes is given up by the reconciler.
+func TestMoveGivesUpAHiddenCopy(t *testing.T) {
+	for _, whole := range []bool{false, true} {
+		fixture := newEvsFixture(t)
+		repoId, admin := testId("repo"), testId("sidecar-a")
+		fixture.activeRepo(repoId, admin)
+		first := testId("first")
+		// the store holds the repo's tombstone, with nothing left of it
+		fixture.moveOut(repoId, admin, first, protocol.EvsStoreMode_EVS_STORE_ISLAND)
+		host := fixture.host.ServiceHost()
+		free := func(migrationId sidecar.Id) {
+			t.Helper()
+			fixture.clock.Advance(evsShredSettleWait)
+			for _, final := range []bool{false, true} {
+				if _, err := RunShred(fixture.ctx, host, removalDeps(host), EvsShredArgs(repoId, migrationId, final)); err != nil {
+					t.Fatalf("whole %t: final %t: %v", whole, final, err)
+				}
+				fixture.clock.Advance(evsShredStragglerWait)
+			}
+		}
+		free(first)
+		place := func(migrationId sidecar.Id) *httptest.ResponseRecorder {
+			kind := ""
+			if whole {
+				kind = "whole-"
+			}
+			return fixture.serve(http.MethodPut, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"?migration="+kind+sidecar.EvsKeyId(migrationId),
+				fixture.token(admin, repoScope(repoId, "admin")), nil)
+		}
+		// the first call after a removal names a wait, which the next one is past
+		arrive := func(migrationId sidecar.Id) {
+			t.Helper()
+			recorder := place(migrationId)
+			if recorder.Code == http.StatusTooManyRequests {
+				fixture.clock.Advance(evsShredSettleWait)
+				recorder = place(migrationId)
+			}
+			if state := fixture.repoObject(repoId).GetState(); recorder.Code != http.StatusOK || !evsRepoArrives(state, whole) {
+				t.Fatalf("whole %t: %d, repo/ %s", whole, recorder.Code, state)
+			}
+		}
+		giveUp := func(migrationId sidecar.Id) *httptest.ResponseRecorder {
+			return fixture.serve(http.MethodPost, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"/move", fixture.token(admin, repoScope(repoId, "admin")),
+				mustMarshal(t, &protocol.EvsMoveRequest{MigrationId: migrationId.Bytes(), To: protocol.EvsRepoState_EVS_REPO_MOVED, MovedTo: protocol.EvsStoreMode_EVS_STORE_ISLAND}))
+		}
+
+		second := testId("second")
+		arrive(second)
+		if recorder := giveUp(first); recorder.Code == http.StatusOK || !evsRepoArrives(fixture.repoObject(repoId).GetState(), whole) {
+			t.Fatalf("whole %t: another migration gave the copy up: %d", whole, recorder.Code)
+		}
+		for range 2 {
+			if recorder := giveUp(second); recorder.Code != http.StatusOK {
+				t.Fatalf("whole %t: %d", whole, recorder.Code)
+			}
+			if object := fixture.repoObject(repoId); object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED || object.GetMovedFrees() != protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN {
+				t.Fatalf("whole %t: repo/ %v", whole, object)
+			}
+		}
+		third := testId("third")
+		requireRefusal(t, place(third), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+		free(second)
+		arrive(third)
+
+		deletion := &EvsRepoDeletionFacts{DeletionId: testId("deletion"), SignerSidecarId: admin, Time: fixture.clock.Now()}
+		fixture.projectDeletion(repoId, deletion)
+		if counts, err := RunReconcile(fixture.ctx, host, &EvsReconcileDeps{Deletions: &fixtureDeletions{auth: fixture.auth}}); err != nil || counts.Failed != 0 || counts.Applied != 1 {
+			t.Fatalf("whole %t: reconcile: %+v %v", whole, counts, err)
+		}
+		if state := fixture.repoObject(repoId).GetState(); state != protocol.EvsRepoState_EVS_REPO_MOVED {
+			t.Fatalf("whole %t: a deleted repo's hidden copy is %s", whole, state)
+		}
+	}
+}
+
+// A copy whose removal has not begun on its history keeps no repo from coming back: the arrival waits the same time and
+// no longer.
+// And a repo that is new here waits for nothing, whatever its own arrival has copied.
+func TestMoveBackUpWaitsNoLongerForAnUnfinishedRemoval(t *testing.T) {
+	fixture := newEvsFixture(t)
+	repoId, admin := testId("repo"), testId("sidecar-a")
+	fixture.activeRepo(repoId, admin)
+	fixture.plantRepoObjects(repoId)
+	fixture.moveOut(repoId, admin, testId("migration"), protocol.EvsStoreMode_EVS_STORE_ISLAND)
+	fixture.clock.Advance(time.Hour)
+	place := func(repoId sidecar.Id) *httptest.ResponseRecorder {
+		return fixture.serve(http.MethodPut, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"?migration="+sidecar.EvsKeyId(testId("back up")),
+			fixture.token(admin, repoScope(repoId, "admin")), nil)
+	}
+	for _, passed := range []time.Duration{0, evsShredSettleWait / 2} {
+		fixture.clock.Advance(passed)
+		recorder := place(repoId)
+		requireRefusal(t, recorder, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+		if wait := refusalOf(t, recorder).GetRetryAfterMs(); int64(wait) != (evsShredSettleWait - passed).Milliseconds() {
+			t.Fatalf("after %s the arrival waits %d ms more", passed, wait)
+		}
+	}
+	fixture.clock.Advance(evsShredSettleWait / 2)
+	if recorder := place(repoId); recorder.Code != http.StatusOK || len(fixture.repoFamilies(repoId)) == 0 {
+		t.Fatalf("after the wait: %d, %v left", recorder.Code, fixture.repoFamilies(repoId))
+	}
+
+	newId := testId("new here")
+	fixture.projectRepo(newId, admin)
+	for range 2 {
+		if recorder := place(newId); recorder.Code != http.StatusOK {
+			t.Fatalf("a repo that is new here: %d (%s)", recorder.Code, refusalOf(t, recorder).GetCode())
+		}
+		fixture.clock.Advance(time.Second)
+		if len(fixture.repoFamilies(newId)) == 0 {
+			fixture.plantRepoObjects(newId)
+		}
+	}
+}
+
+// A gate view of the network's log, whose designated device gives its store over by entry, nil until it does.
+type mergeCopyTestGateViews struct {
+	hostedStorageTestGateViews
+	entry *sidecar.ConfigHostedMerge
+}
+
+type mergeCopyTestView struct {
+	hostedStorageTestView
+	entry *sidecar.ConfigHostedMerge
+}
+
+func (self *mergeCopyTestGateViews) View(networkId sidecar.Id) (sidecar.GkmAuthView, EvsAuthAnswer) {
+	if networkId != self.networkId {
+		return nil, EvsAuthUnknown
+	}
+	return &mergeCopyTestView{hostedStorageTestView: hostedStorageTestView{sidecarIds: self.sidecarIds}, entry: self.entry}, EvsAuthAllowed
+}
+
+func (self *mergeCopyTestView) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
+	if self.entry == nil || self.entry.SourceGenesisSha256 != sourceGenesisSha256 {
+		return sidecar.ConfigHostedMerge{}, false
+	}
+	return *self.entry, true
+}
+
+// A merge's hidden copy is given up by its own move until the log says that its store was given over, and by nobody once it
+// does or while the log can't be read. The next copy arrives once the last one is gone, under the id that follows, and
+// never where a repo of this network's own moved away.
+func TestMoveGivesUpAMergedCopyUntilItsStoreIsGivenOver(t *testing.T) {
+	fixture := newEvsFixture(t)
+	repoId, admin, moveId := testId("merged repo"), testId("sidecar-a"), testId("the move")
+	fixture.projectRepo(repoId, admin)
+	views := &mergeCopyTestGateViews{hostedStorageTestGateViews: hostedStorageTestGateViews{networkId: testId("network-a"), sidecarIds: []sidecar.Id{admin}}}
+	fixture.engine.deps.GateViews = views
+	host := fixture.host.ServiceHost()
+	genesis := sha256.Sum256([]byte("the store that is merged"))
+	placeAt := func(repoId sidecar.Id, arrivalId sidecar.Id) *httptest.ResponseRecorder {
+		return fixture.serve(http.MethodPut, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"?migration=merge-"+sidecar.EvsKeyId(arrivalId)+
+			"&source_genesis="+hex.EncodeToString(genesis[:]), fixture.token(admin, repoScope(repoId, "admin")), nil)
+	}
+	place := func(arrivalId sidecar.Id) *httptest.ResponseRecorder { return placeAt(repoId, arrivalId) }
+	giveUp := func(arrivalId sidecar.Id) *httptest.ResponseRecorder {
+		return fixture.serve(http.MethodPost, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"/move", fixture.token(admin, repoScope(repoId, "admin")),
+			mustMarshal(t, &protocol.EvsMoveRequest{MigrationId: arrivalId.Bytes(), To: protocol.EvsRepoState_EVS_REPO_MOVED, MovedTo: protocol.EvsStoreMode_EVS_STORE_ISLAND}))
+	}
+	requireArriving := func(recorder *httptest.ResponseRecorder, arrivalId sidecar.Id) {
+		t.Helper()
+		object := fixture.repoObject(repoId)
+		if recorder.Code != http.StatusOK || object.GetState() != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING ||
+			!bytes.Equal(object.GetMigrationId(), arrivalId.Bytes()) || !bytes.Equal(object.GetMigrationSourceGenesis(), genesis[:]) {
+			t.Fatalf("%d, repo/ %v", recorder.Code, object)
+		}
+	}
+	requireArriving(place(moveId), moveId)
+	nextId := sidecar.NextHostedMergeArrivalId(moveId)
+	if recorder := giveUp(nextId); recorder.Code == http.StatusOK {
+		t.Fatal("another copy's id gave the copy up")
+	}
+	requireArriving(place(moveId), moveId)
+
+	fixture.engine.deps.GateViews = nil
+	requireRefusal(t, giveUp(moveId), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+	fixture.engine.deps.GateViews = views
+	for range 2 {
+		if recorder := giveUp(moveId); recorder.Code != http.StatusOK {
+			t.Fatalf("the copy was not given up: %d", recorder.Code)
+		}
+		if object := fixture.repoObject(repoId); object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED ||
+			object.GetMovedFrees() != protocol.EvsMovedFrees_EVS_MOVED_FREES_BEGUN || len(object.GetMigrationSourceGenesis()) != 0 {
+			t.Fatalf("a copy given up is %v", object)
+		}
+	}
+	requireRefusal(t, place(nextId), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+	fixture.clock.Advance(evsShredSettleWait)
+	for _, final := range []bool{false, true} {
+		if _, err := RunShred(fixture.ctx, host, removalDeps(host), EvsShredArgs(repoId, moveId, final)); err != nil {
+			t.Fatalf("final %t: %v", final, err)
+		}
+		fixture.clock.Advance(evsShredStragglerWait)
+	}
+	for _, foreignId := range []sidecar.Id{moveId, testId("another move"), sidecar.NextHostedMergeArrivalId(nextId)} {
+		requireRefusal(t, place(foreignId), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+	}
+	// the first call after a removal names a wait, which the next one is past
+	recorder := place(nextId)
+	if recorder.Code == http.StatusTooManyRequests {
+		fixture.clock.Advance(evsShredSettleWait)
+		recorder = place(nextId)
+	}
+	requireArriving(recorder, nextId)
+
+	// from the entry on the copy is the only one that opens again, ended or not
+	entry := sidecar.ConfigHostedMerge{SourceGenesisSha256: genesis, SidecarId: admin, MigrationId: moveId, At: 1}
+	ended := entry
+	ended.EndedAt = 2
+	for _, given := range []sidecar.ConfigHostedMerge{entry, ended} {
+		views.entry = &given
+		requireRefusal(t, giveUp(nextId), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
+		requireArriving(place(nextId), nextId)
+	}
+	// deleting the repo doesn't take it away either for as long as that can be undone
+	deletion := EvsRepoDeletionFacts{DeletionId: testId("deletion"), SignerSidecarId: admin, Time: fixture.clock.Now()}
+	for _, c := range []struct {
+		passed   time.Duration
+		restored bool
+		state    protocol.EvsRepoState
+	}{
+		{passed: 0, state: protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING},
+		{passed: evsShredStartAfter - time.Minute, state: protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING},
+		{passed: time.Minute, restored: true, state: protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING},
+		{passed: 0, state: protocol.EvsRepoState_EVS_REPO_MOVED},
+	} {
+		fixture.clock.Advance(c.passed)
+		projected := deletion
+		projected.Restored = c.restored
+		fixture.projectDeletion(repoId, &projected)
+		counts, err := RunReconcile(fixture.ctx, host, &EvsReconcileDeps{Deletions: &fixtureDeletions{auth: fixture.auth}})
+		if err != nil || counts.Failed != 0 {
+			t.Fatalf("reconcile: %+v %v", counts, err)
+		}
+		if state := fixture.repoObject(repoId).GetState(); state != c.state {
+			t.Fatalf("%s after the deletion, undone %t: the copy is %s", fixture.clock.Now().Sub(deletion.Time), c.restored, state)
+		}
+	}
+
+	// a repo of this network's own that moved away takes nothing of another log
+	views.entry = nil
+	ownId, awayId := testId("own repo"), testId("moved away")
+	fixture.activeRepo(ownId, admin)
+	fixture.moveOut(ownId, admin, awayId, protocol.EvsStoreMode_EVS_STORE_ISLAND)
+	requireRefusal(t, placeAt(ownId, moveId), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
 }

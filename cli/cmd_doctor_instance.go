@@ -1,5 +1,5 @@
 // Per-instance checks use control reads only. A failed dial never starts a daemon.
-package main
+package cli
 
 import (
 	"bytes"
@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/urnetwork/sidecar"
@@ -145,11 +146,23 @@ func (self *urDoctor) daemon(ctx context.Context) []urDoctorFinding {
 	reason := ""
 	var skew *sidecar.DaemonHelloRefusal
 	if errors.As(statusErr, &skew) && skew.Code == sidecar.DaemonHelloErrorVersionSkew {
-		reason = fmt.Sprintf("The daemon runs %s, this ur is %s.", urUpdateReleaseName(skew.Version), self.updater.host.version)
+		if skew.InApp {
+			return []urDoctorFinding{urDoctorFailure(urAppOtherReleaseText(skew.Version, self.updater.host.version))}
+		}
+		reason = fmt.Sprintf("The daemon runs %s, this ur is %s.", urReleaseName(skew.Version), self.updater.host.version)
 	} else if statusErr != nil {
 		reason = "The daemon socket did not answer."
-	} else if version := urUpdateReleaseName(status.Version); version != "" && version != self.updater.host.version {
-		reason = fmt.Sprintf("The daemon runs %s, this ur is %s.", version, self.updater.host.version)
+	} else if status.Version != "" && urReleaseName(status.Version) != self.updater.host.version {
+		reason = fmt.Sprintf("The daemon runs %s, this ur is %s.", urReleaseName(status.Version), self.updater.host.version)
+	}
+	if signIn, err := newUrAppSignIn(cli); err == nil {
+		if entry, err := signIn.read(); err == nil && entry.program != "" && entry.program != self.executable {
+			// not this ur's to replace: the person turned it on in the app
+			if reason != "" {
+				return []urDoctorFinding{urDoctorFailure(reason + " The URnetwork app runs the daemon. Open the app, and update both.")}
+			}
+			return []urDoctorFinding{urDoctorNote("The URnetwork app runs the daemon in the background.")}
+		}
 	}
 	gateway, err := sidecar.ReadGatewayState(self.state, sidecar.DefaultGatewaySettings().StateFileByteCount)
 	if err != nil {
@@ -214,6 +227,9 @@ func (self *urDoctor) daemon(ctx context.Context) []urDoctorFinding {
 		preview += fmt.Sprintf(" (%d sockets, %d live shares)", status.Sockets, status.LiveShares)
 	}
 	preview += "."
+	if status.EndingLosesEnclave {
+		preview += " An enclave that waits for your yes in your own cloud would be lost."
+	}
 	return []urDoctorFinding{{message: strings.TrimSpace(reason) + " Restart the unit.", failure: true, preview: preview, apply: func(ctx context.Context) error {
 		if err := self.unchanged(files); err != nil {
 			return err
@@ -321,6 +337,12 @@ func (self *urDoctor) identity(ctx context.Context) []urDoctorFinding {
 		return []urDoctorFinding{urDoctorFailure("Sign-in unknown. Check ur status after the daemon starts.")}
 	}
 	problems, data := self.identities(status), self.data(ctx, status)
+	if line := self.cli.newerVersionLine(status); line != "" {
+		problems = append(problems, urDoctorFailure(strings.ToUpper(line[:1])+line[1:]+"."))
+	}
+	if osKeyStoreKind(status.KeyStore) == osKeyStoreKeyFile && osKeyStoreWait(status.KeyStoreWait) == osKeyStoreWaitFailed {
+		problems = append(problems, urDoctorKeyFile(filepath.Join(self.state, urKeyStoreDirectoryName)))
+	}
 	if len(problems) == 0 && 0 < len(data) {
 		// data that waits says nothing against the sign-in, whose own line stays
 		problems = append(problems, urDoctorFinding{message: "Sign-in and keys"})
@@ -354,6 +376,10 @@ func (self *urDoctor) data(ctx context.Context, status *urStatusReply) []urDocto
 			problems = append(problems, urDoctorNote(fmt.Sprintf("A store of network %s must move. Data, not doctor's: %s", network.NetworkId, self.command("storage migrate --network="+network.NetworkId.String()))))
 		}
 	}
+	log := &urAclLogReply{}
+	if self.query(ctx, urMethodAclLog, log) == nil && slices.ContainsFunc(log.Entries, func(entry *urAclLogEntry) bool { return len(entry.Decided) > 0 }) {
+		problems = append(problems, urDoctorNote("The network's saved settings and its log disagree. See ur acl log."))
+	}
 	coverage := &urStatusCoverageReply{}
 	if self.query(ctx, urMethodStatusCoverage, coverage) == nil {
 		for _, network := range coverage.Networks {
@@ -373,6 +399,20 @@ func (self *urDoctor) data(ctx context.Context, status *urStatusReply) []urDocto
 	return problems
 }
 
+// The key file that ur couldn't read, or its directory, by its path, with what is wrong with it.
+func urDoctorKeyFile(directory string) urDoctorFinding {
+	path, err := (&osKeyStoreDirectory{directory: directory}).fault()
+	if err == nil {
+		return urDoctorNote("ur's key file reads now. Run ur unlock.")
+	}
+	// a system error repeats the path
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		err = pathErr.Err
+	}
+	return urDoctorFailure("Can't read ur's key file. " + path + ": " + err.Error() + ".")
+}
+
 // Include a locked or unenrolled network even when another network is healthy.
 func (self *urDoctor) identities(status *urStatusReply) []urDoctorFinding {
 	findings := []urDoctorFinding{}
@@ -381,20 +421,38 @@ func (self *urDoctor) identities(status *urStatusReply) []urDoctorFinding {
 	}
 	for _, network := range status.Networks {
 		switch {
-		case network.Reason == "keystore_lost" || network.Reason == "parent_lost" || network.State == "unenrolled":
+		case network.Reason == string(sidecar.SidecarReasonNetworkDeleted):
+			findings = append(findings, urDoctorFailure("This network's account was deleted. Run "+self.command("erase")+" to erase what this computer keeps of it."))
+		case network.LostPassOpens:
+			findings = append(findings, urDoctorFailure("This computer lost its keys to a network. Run "+self.command("unlock")+": the pass you had then opens it."))
+		case network.Reason == string(sidecar.SidecarReasonKeystoreLost):
+			findings = append(findings, urDoctorFailure("This computer lost its keys to a network. Run "+self.command("keychain recover")+" with your recovery code, or "+
+				self.command("keychain start-over")+" without it."))
+		case network.State == "unenrolled" && 0 < len(network.KeptDevices):
+			findings = append(findings, urDoctorFailure("This computer started over in network "+network.NetworkId.String()+" and isn't in it yet. Run "+
+				self.command("login --network="+network.NetworkId.String())+", or "+self.command("keychain start-over --undo")+" to bring the old device back."))
+		case network.Reason == "parent_lost" || network.State == "unenrolled":
 			findings = append(findings, urDoctorFailure("This device is no longer enrolled in network "+network.NetworkId.String()+" ("+network.Reason+"). Run "+self.command("setup")+"."))
-		case (network.State == "locked" || status.State == "locked") && status.KeyStoreRefusal != "":
-			// a pass opens it beside the key store only where the person set one, which they know
-			findings = append(findings, urDoctorFailure("This instance is locked. The system's key store holds what opens it, and "+urKeyStoreRefusalText(status.KeyStoreRefusal)+
-				". If you set a pass, "+self.command("unlock")+" opens it with that now."))
 		case network.State == "locked" || network.Reason == "locked" || status.State == "locked":
-			findings = append(findings, urDoctorFailure("This instance is locked. Run "+self.command("unlock")+"."))
+			line := osKeyStoreWaitLine(osKeyStoreKind(status.KeyStore), osKeyStoreWait(status.KeyStoreWait), status.PassOpens)
+			if line == "" {
+				line = "Run " + self.command("unlock") + "."
+			}
+			findings = append(findings, urDoctorFailure("This instance is locked. "+line))
 		case network.SidecarId == nil:
 			findings = append(findings, urDoctorFailure("Not signed in to network "+network.NetworkId.String()+". Run "+self.command("login")+"."))
 		}
 	}
-	for _, store := range status.CredentialStores {
-		findings = append(findings, urDoctorFailure("Update the "+store+" holding a readable network credential."))
+	policyIgnored := []string{}
+	for _, network := range status.Networks {
+		policyIgnored = append(policyIgnored, network.PolicyIgnored...)
+	}
+	if slices.Sort(policyIgnored); 0 < len(policyIgnored) {
+		findings = append(findings, urDoctorNote("This ur ignores parts of the list of trusted compute providers that it can't read: "+
+			strings.Join(slices.Compact(policyIgnored), ", ")+". What they offer isn't available here. Run ur update."))
+	}
+	for _, advice := range status.CredentialStoreAdvice {
+		findings = append(findings, urDoctorFailure(advice))
 	}
 	return findings
 }

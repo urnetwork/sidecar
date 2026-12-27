@@ -3,9 +3,10 @@
 // ur's Secret Service client over a real socket, against the end-to-end tests' stand-in for a desktop's
 // (sidecartest/computer's KeyStore): a bus that ends, one that comes back and one that hangs.
 
-package main
+package cli
 
 import (
+	"context"
 	"io"
 	"net"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/godbus/dbus/v5"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest/computer"
@@ -40,15 +43,71 @@ func testKeyStoreLabels(desktop *computer.KeyStore) []string {
 	return labels
 }
 
-// ur's store over the bus at path, as Linux's newOsKeyStore has it.
-func testDbusKeyStore(path string, operationTimeout time.Duration) *secretServiceStore {
-	return &secretServiceStore{calls: &reconnectingSecretService{connect: func() (secretServiceConnection, error) {
-		service, err := connectSecretService("unix:path="+path, operationTimeout)
-		if err != nil {
-			return nil, err
-		}
-		return service, nil
-	}}}
+// The Secret Service calls over the bus at path, each over a connection of its own and within timeout, as notedKeyStore
+// makes them.
+type testDbusCalls struct {
+	path    string
+	timeout time.Duration
+}
+
+func (self *testDbusCalls) call(call func(service secretServiceConnection) error) error {
+	ctx, cancel := context.WithTimeout(context.Background(), self.timeout)
+	defer cancel()
+	conn, err := dbus.Connect("unix:path="+self.path, dbus.WithContext(ctx))
+	if err != nil {
+		return err
+	}
+	service, err := newDbusSecretService(conn)
+	if err != nil {
+		return err
+	}
+	defer service.close()
+	return call(service)
+}
+
+func (self *testDbusCalls) get(name string) (value []byte, found bool, locked bool, err error) {
+	err = self.call(func(service secretServiceConnection) (err error) {
+		value, found, locked, err = service.get(name)
+		return err
+	})
+	return value, found, locked, err
+}
+
+func (self *testDbusCalls) closed() (closed bool, err error) {
+	err = self.call(func(service secretServiceConnection) (err error) {
+		closed, err = service.closed()
+		return err
+	})
+	return closed, err
+}
+
+func (self *testDbusCalls) bare() (bare bool, err error) {
+	err = self.call(func(service secretServiceConnection) (err error) {
+		bare, err = service.bare()
+		return err
+	})
+	return bare, err
+}
+
+func (self *testDbusCalls) put(name string, value []byte) (locked bool, err error) {
+	err = self.call(func(service secretServiceConnection) (err error) {
+		locked, err = service.put(name, value)
+		return err
+	})
+	return locked, err
+}
+
+func (self *testDbusCalls) remove(name string) (locked bool, err error) {
+	err = self.call(func(service secretServiceConnection) (err error) {
+		locked, err = service.remove(name)
+		return err
+	})
+	return locked, err
+}
+
+// ur's store over the bus at path.
+func testDbusKeyStore(path string, timeout time.Duration) *secretServiceStore {
+	return &secretServiceStore{calls: &testDbusCalls{path: path, timeout: timeout}}
 }
 
 // Each call of ur's client is answered; a session bus that ended reads failed, never absent; and one that is back at the
@@ -142,22 +201,16 @@ func TestSecretServiceClientDoesNotReadAHiddenItemAsAbsent(t *testing.T) {
 func TestSecretServiceClientTellsAServiceThatKeepsNothing(t *testing.T) {
 	path := filepath.Join(shortTestDirectory(t), "bus")
 	desktop := serveTestKeyStore(t, path)
-	service := &reconnectingSecretService{connect: func() (secretServiceConnection, error) {
-		service, err := connectSecretService("unix:path="+path, time.Minute)
-		if err != nil {
-			return nil, err
-		}
-		return service, nil
-	}}
-	for collection, usable := range map[computer.KeyStoreCollection]bool{computer.KeyStoreOpen: true, computer.KeyStoreLocked: true, computer.KeyStoreNone: false} {
+	service := &testDbusCalls{path: path, timeout: time.Minute}
+	for collection, want := range map[computer.KeyStoreCollection]bool{computer.KeyStoreOpen: false, computer.KeyStoreLocked: false, computer.KeyStoreNone: true} {
 		desktop.SetCollection(collection)
-		if err := service.usable(); (err == nil) != usable {
-			t.Errorf("with the collection %d: %v", collection, err)
+		if bare, err := service.bare(); err != nil || bare != want {
+			t.Errorf("with the collection %d: bare %t, %v: %v", collection, bare, err, desktop.Err())
 		}
 	}
 	desktop.Close()
-	if err := service.usable(); err == nil {
-		t.Error("a bus that ended keeps an item")
+	if _, err := service.bare(); err == nil {
+		t.Error("a bus that ended says what it keeps")
 	}
 }
 

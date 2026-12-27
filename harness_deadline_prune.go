@@ -38,7 +38,7 @@ type harnessHunk struct {
 	lines    []string
 }
 
-var harnessHunkPlace = regexp.MustCompile(`^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@`)
+var harnessHunkPlace = &lazyRegexp{expression: `^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@`}
 
 // Split a change into its hunks. A binary, renamed or mode-only change has none
 // and a path a command can't name literally is left out, so neither is touched.

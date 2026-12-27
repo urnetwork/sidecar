@@ -6,7 +6,6 @@ package sidecar
 
 import (
 	"errors"
-	"regexp"
 	"strings"
 	"unicode"
 )
@@ -39,13 +38,14 @@ func harnessTeacherLetters(text string) string {
 }
 
 // Names must be single path components that the command grammar can address without quoting.
-var harnessTeacherSkillName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+var harnessTeacherSkillName = &lazyRegexp{expression: `^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`}
 
-// Reserve all integration names, including every skill hidden by the current tier.
+// Reserve all integration names, including every skill hidden by the current tier. They come from the word counts, which
+// name every skill (TestSkillSetIsTheDesigns): sidecarSkills would link the skills' texts into each program with settings.
 func (self *HarnessTeacherContent) validateSkills() error {
 	seen := map[string]bool{}
-	for _, skill := range sidecarSkills {
-		seen[skill.Name] = true
+	for name := range DefaultSkillSettings().WordCounts {
+		seen[name] = true
 	}
 	for _, skill := range self.Skills {
 		if !harnessTeacherSkillName.MatchString(skill.Name) || seen[skill.Name] || strings.TrimSpace(skill.Body) == "" || !skill.NamesSituation() {

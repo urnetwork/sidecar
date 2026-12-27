@@ -120,7 +120,7 @@ func TestHarnessSelectedWorkRelayPreservesRenderedCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	initialContext := journal.callContext(runId, "")
+	initialContext := journal.callContext(runId)
 	if initialContext == nil || !initialContext.GetExact() || !bytes.Equal(initialContext.GetInputNodeId(), inputNodeId.Bytes()) ||
 		!bytes.Equal(initialContext.GetSystemNodeId(), systemNodeId.Bytes()) || !bytes.Equal(initialContext.GetRequestSha256(), initialHash[:]) {
 		t.Fatal("the initial render lost its exact journal context")
@@ -150,7 +150,7 @@ func TestHarnessSelectedWorkRelayPreservesRenderedCall(t *testing.T) {
 	const freshPrompt = "Name a shape."
 	freshInputNodeId := journalInput(freshPrompt)
 	fresh := prepare()
-	callContext := journal.callContext(runId, "")
+	callContext := journal.callContext(runId)
 	if callContext == nil || !callContext.GetExact() || callContext.GetRenderer() != SessionRendererHarness3 {
 		t.Fatal("the plain-text render has no exact call context")
 	}

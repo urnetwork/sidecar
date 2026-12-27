@@ -40,9 +40,17 @@ func writeConfigClientDocument(writer io.Writer, document *configClientDocument)
 		if document.AuthFeatures != 0 {
 			fields.scalar("auth_features", document.AuthFeatures)
 		}
-		if document.HoldLacks != 0 {
-			fields.scalar("hold_at", document.HoldAt)
-			fields.scalar("hold_lacks", document.HoldLacks)
+		if len(document.LeftOut) != 0 {
+			fields.scalar("left_out", document.LeftOut)
+		}
+		if len(document.Decided) != 0 {
+			fields.scalar("decided", document.Decided)
+		}
+		if document.RefusedBase != nil {
+			fields.scalar("refused_base", document.RefusedBase)
+		}
+		if document.Held != nil {
+			fields.scalar("held", document.Held)
 		}
 	})
 	return stream.err
@@ -152,7 +160,10 @@ func (self *configClientJSONWriter) head(head *configClientHeadRecord) {
 		if head.RecordsKnown {
 			fields.scalar("records_known", true)
 		}
+		fields.optionalBytes("base_chain", head.BaseChain)
 		fields.optionalBytes("bridge_block_record_sha256", head.BridgeBlockRecordSha256)
+		fields.optionalBytes("policy_sha256", head.PolicySha256)
+		fields.optionalBytes("bridge_admin_sha256", head.BridgeAdminSha256)
 	})
 }
 

@@ -24,6 +24,7 @@ var (
 	ErrEnclaveNotFound    = errors.New("enclave incarnation not found")
 	ErrEnclaveConflict    = errors.New("enclave authorization or state conflict")
 	ErrEnclaveLimit       = errors.New("enclave limit reached")
+	ErrEnclaveKeeperLimit = errors.New("the indexer enclave's keeper starts are used up")
 	ErrEnclaveLease       = errors.New("enclave lease unavailable or superseded")
 	ErrEnclaveProvider    = errors.New("enclave provider operation failed")
 	ErrEnclaveFirstHold   = errors.New("enclave first interval hold failed")
@@ -137,8 +138,10 @@ type EnclaveOrchestratorArgs struct {
 	ChainStop EnclaveChainStop
 	// Optional override for the month ledger. By default it shares the broker’s granted Env.
 	MonthReserve EnclaveMonthReserve
-	Clock        sidecar.Clock
-	Settings     *EnclaveOrchestratorSettings
+	// Whether the network has a place for one more device. nil checks none.
+	DeviceRoom ComputeDeviceRoomRead
+	Clock      sidecar.Clock
+	Settings   *EnclaveOrchestratorSettings
 }
 
 // The store checks its lease on each mutation. change never retries its callback.
@@ -166,6 +169,7 @@ type EnclaveOrchestrator struct {
 	retention     *EnclaveStore
 	sweepCursor   *atomic.Pointer[enclaveSweepCandidate]
 	balanceCursor *atomic.Pointer[EnclaveIncarnation]
+	holdCursor    *atomic.Pointer[EnclaveIncarnation]
 	reviewCursor  *atomic.Pointer[EnclaveIncarnation]
 	unknownRooms  *enclaveUnknownRooms
 	redis         sidecar.Redis
@@ -173,6 +177,7 @@ type EnclaveOrchestrator struct {
 	firstHold     EnclaveFirstHold
 	chainStop     EnclaveChainStop
 	monthly       EnclaveMonthReserve
+	deviceRoom    ComputeDeviceRoomRead
 	clock         sidecar.Clock
 	settings      *EnclaveOrchestratorSettings
 }
@@ -221,11 +226,11 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 	}
 	return &EnclaveOrchestrator{
 		store: store, retention: store, sweepCursor: new(atomic.Pointer[enclaveSweepCandidate]),
-		balanceCursor: new(atomic.Pointer[EnclaveIncarnation]),
-		reviewCursor:  new(atomic.Pointer[EnclaveIncarnation]),
-		unknownRooms:  &enclaveUnknownRooms{},
-		redis:         args.Redis, provider: args.Provider,
-		firstHold: args.FirstHold, chainStop: chainStop, monthly: monthly, clock: clock, settings: settings,
+		balanceCursor: new(atomic.Pointer[EnclaveIncarnation]), holdCursor: new(atomic.Pointer[EnclaveIncarnation]),
+		reviewCursor: new(atomic.Pointer[EnclaveIncarnation]),
+		unknownRooms: &enclaveUnknownRooms{},
+		redis:        args.Redis, provider: args.Provider,
+		firstHold: args.FirstHold, chainStop: chainStop, monthly: monthly, deviceRoom: args.DeviceRoom, clock: clock, settings: settings,
 	}, nil
 }
 
@@ -328,6 +333,7 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 		charge := *request.Charge
 		requested.charge = &charge
 	}
+	requested.ChipId = self.installation.chipId()
 	if self.paused(ctx) {
 		// A transport replay can recover a committed answer. A request
 		// awaiting dispatch cannot claim a hold or a new room.
@@ -340,9 +346,12 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 	if err := self.installation.unaccepted(ctx, request); err != nil {
 		return nil, errors.Join(ErrEnclaveProvider, err)
 	}
+	devices, devicesTime := self.devices(ctx, ref.NetworkId)
 	limits := enclaveLaunchLimits{
 		tier: self.settings.Enclave.Tiers.For(request.Tier), accountMax: request.AccountCpuMaxCount,
 		tryMaxCount: self.settings.Enclave.TryMaxCount, keeperRestart: request.keeperRestart,
+		indexerKeeperStartMaxCount: self.settings.IndexerKeeperStartMaxCount, indexerKeeperStartWindow: self.settings.IndexerKeeperStartWindow,
+		devices: devices, devicesTime: devicesTime,
 	}
 	if authorization != nil {
 		limits.monthOff = new(!reserveMonth)

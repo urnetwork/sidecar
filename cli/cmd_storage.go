@@ -2,9 +2,10 @@
 //
 //	ur storage status          where the network's content lives, as this device sees it: the owner's sentence and
 //	                           which device holds it, then the mode, its holder, the holder's disk figures, this
-//	                           device's cache, the queue and the migrations waiting (storage.status); then, for a
-//	                           hosted store on credits, what it holds, what is set aside for it and why, and while
-//	                           the network is suspended the day its files are deleted (DESIGN-COMPUTE.md §48.11)
+//	                           device's cache, the queue and the migrations waiting (storage.status), and how a move to
+//	                           URnetwork stands; then, for a hosted store on credits, what it holds, what is set aside
+//	                           for it and why, and while the network is suspended the day its files are deleted
+//	                           (DESIGN-COMPUTE.md §48.11)
 //	ur storage join [<device>] joins the network's store another device holds (cmd_storage_join.go)
 //	ur storage cap <size>|none the held store's cap, which refuses the network's writes that add payload once
 //	                           reached: asked y/N on /dev/tty, then sent confirmed (storage.cap, a Confirm method)
@@ -16,14 +17,18 @@
 //	                           (storage.format2, a Confirm method)
 //	ur storage cache <size>|none|default
 //	                           this device's cache of a store another device holds, at once (storage.cache)
+//	ur storage conflicts       what was written here while the store's device was away and didn't get there
+//	                           (cmd_storage_conflicts.go)
 //	ur storage export|import|migrate
 //	                           the store's export, an export's check and the migration wizard (cmd_storage_migrate.go)
+//	ur storage restore         an export brought back with the 12 words where no other device is left
+//	                           (cmd_storage_restore.go)
 //	ur storage left            what stays here for a store that left this device, and its export (cmd_storage_left.go)
 //
 // A size is a whole number of bytes with an optional unit: B, KiB, MiB, GiB, TiB (powers of 1,024) or KB, MB, GB, TB
 // (powers of 1,000), case aside, with or without a space before the unit.
 
-package main
+package cli
 
 import (
 	"context"
@@ -50,13 +55,21 @@ func init() {
 			"  ur storage format2 on [--purge] [--drop] [--network=<name>]",
 			"  ur storage format2 off [--network=<name>]",
 			"  ur storage cache <size> [--network=<name>]",
+			"  ur storage offline <repo> (on | off) [--network=<name>]",
+			"  ur storage conflicts [--network=<name>]",
+			"  ur storage conflicts save <id> <dir> [--network=<name>]",
+			"  ur storage conflicts take <id> (mine | theirs | both) [--network=<name>]",
+			"  ur storage conflicts (again | delete) <id> [--network=<name>]",
 			"  ur storage export <dir> [--network=<name>]",
 			"  ur storage import <dir> [--network=<name>]\n" +
 				"  ur storage import --give-up [--network=<name>]",
+			"  ur storage restore [<dir>] [--device] [--network=<name>]",
+			"  ur storage restore (--cancel | --give-up | --start-new) [--network=<name>]",
 			"  ur storage migrate [--resolve=<clash>] [<choice>] [--network=<name>]",
+			"  ur storage kept [delete <id>]",
 			"  ur storage left [<dir>] [--network=<name>]",
 		}, "\n"),
-		summary: "show where the network's content lives, join its store, cap or export the store this device holds or turn its format 2 on, set this device's cache, or move the store",
+		summary: "show where the network's content lives, join its store, cap, export or restore the store this device holds or turn its format 2 on, set this device's cache, or move the store",
 		run:     runUrStorage,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urStorageMethods)
@@ -69,8 +82,10 @@ func urStorageMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		return nil
 	}
 	daemon := devices.devicesDaemon()
-	// the migration, export and import methods beside them (storage-daemon-migrate)
-	return slices.Concat(sidecar.DaemonStorageMethods(daemon), sidecar.DaemonStorageMigrateMethods(daemon), sidecar.DaemonStorageLeftMethods(daemon))
+	// the migration, export and import methods beside them (storage-daemon-migrate), the restore's, those of what a store
+	// left here, and ur takeout's
+	return slices.Concat(sidecar.DaemonStorageMethods(daemon), sidecar.DaemonStorageMigrateMethods(daemon), sidecar.DaemonStorageRestoreMethods(daemon),
+		sidecar.DaemonStorageLeftMethods(daemon), sidecar.DaemonTakeoutMethods(daemon))
 }
 
 // Runs the part of ur storage its first word names.
@@ -85,7 +100,7 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if reply.Refusal != nil {
 			return urStorageRefusalError(reply.Refusal)
 		}
-		for _, line := range urStorageStatusLines(reply.Storage) {
+		for _, line := range slices.Concat(urStorageStatusLines(reply.Storage), urStorageNotOpenReplyLines(reply), urStorageKeptOfflineLines(reply.KeptOffline), urStorageStatusMoveLines(ctx, cli, network)) {
 			cli.printf("%s\n", line)
 		}
 		if reply.Storage != nil && reply.Storage.Mode == "hosted" {
@@ -103,13 +118,21 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		})
 	case urOptionBool(options, "cache"):
 		return runUrStorageCache(ctx, cli, network, urOptionString(options, "<size>"))
+	case urOptionBool(options, "offline"):
+		return runUrStorageOffline(ctx, cli, network, urOptionString(options, "<repo>"), urOptionBool(options, "on"))
+	case urOptionBool(options, "conflicts"):
+		return runUrStorageConflicts(ctx, cli, network, options)
 	case urOptionBool(options, "export"):
 		return runUrStorageExport(ctx, cli, network, urOptionString(options, "<dir>"))
+	case urOptionBool(options, "restore"):
+		return runUrStorageRestore(ctx, cli, options)
 	case urOptionBool(options, "import"):
 		if urOptionBool(options, "--give-up") {
 			return runUrStorageGiveUp(ctx, cli, network)
 		}
 		return runUrStorageImport(ctx, cli, network, urOptionString(options, "<dir>"))
+	case urOptionBool(options, "kept"):
+		return runUrStorageKept(ctx, cli, urOptionString(options, "<id>"))
 	case urOptionBool(options, "left"):
 		return runUrStorageLeft(ctx, cli, network, urOptionString(options, "<dir>"))
 	default:
@@ -267,6 +290,36 @@ func runUrStorageCache(ctx context.Context, cli *urCli, network string, size str
 	return nil
 }
 
+// ur storage offline: at once, since it fetches nothing and only holds back what the cache's cap would take.
+func runUrStorageOffline(ctx context.Context, cli *urCli, network string, repo string, keep bool) error {
+	repoId, err := sidecar.EvsGitRepoOf("id:" + strings.TrimPrefix(repo, "id:"))
+	if err != nil {
+		return err
+	}
+	reply := &sidecar.DaemonStorageReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageKeepOffline, &sidecar.DaemonStorageKeepOfflineParams{Network: network, RepoId: repoId, Keep: &keep}, false, reply); err != nil {
+		return err
+	}
+	if reply.Refusal != nil {
+		return urStorageRefusalError(reply.Refusal)
+	}
+	if keep {
+		cli.printf("%s stays on this device: the files of it that you have opened here, and those you open from now on, open offline too\n", repoId)
+	} else {
+		cli.printf("%s is no longer kept offline: the cache lets its files go as it needs the room\n", repoId)
+	}
+	return nil
+}
+
+// The repositories kept offline, a line each.
+func urStorageKeptOfflineLines(repoIds []sidecar.Id) []string {
+	lines := []string{}
+	for _, repoId := range repoIds {
+		lines = append(lines, "offline:    keeps what was opened of "+repoId.String())
+	}
+	return lines
+}
+
 // A refusal as ur's error.
 func urStorageRefusalError(refusal *sidecar.DaemonStorageRefusal) error {
 	if refusal.Message == "" {
@@ -313,6 +366,11 @@ func urParseStorageSize(size string) (int64, error) {
 	return count * unit, nil
 }
 
+// The storage that a plan includes, in the decimal GB it is sold in.
+func urStorageGbText(byteCount int64) string {
+	return strconv.FormatFloat(math.Round(float64(byteCount)/1e8)/10, 'f', -1, 64) + " GB"
+}
+
 // A byte count as a person reads it, in the largest binary unit it reaches.
 func urStorageSizeText(byteCount int64) string {
 	units := []struct {
@@ -356,17 +414,17 @@ func urStorageHeldElsewhere(state *sidecar.DaemonStorageState) bool {
 }
 
 // Whether that device was asked and does not answer. Of one nobody asked yet, as while the daemon starts, nobody can say
-// that it is offline.
+// that it is offline, nor of one this device is changing over to, unless the change waits for it.
 func urStorageHolderAway(state *sidecar.DaemonStorageState) bool {
-	return urStorageHeldElsewhere(state) && !state.HolderReachable && !state.HolderUnasked
+	return urStorageHeldElsewhere(state) && !state.HolderReachable && !state.HolderUnasked && (!state.Switching || state.SwitchingWaits)
 }
 
 // The owner's words for where a Community network's data lives (§18.5's fixed "where"; DESIGN-UI.md's ST3; owner
-// decision 816's answer 16), and the one line of a hosted store, which names no plan: a compute plan or a Team keeps one,
-// and so does a network for a while after either ended (ST3, ST14).
+// decision 816's answer 16), and the one line of a compute plan and of Team (ST3). No app puts a phone's storage into its
+// backup yet, so nothing is said of one (owner decision 1122).
 const (
-	urStorageWhereCommunity = "Your data lives on your devices, and in your phone's encrypted backup with Apple or Google if backup is on."
-	urStorageWhereHosted    = "Your network's storage is hosted by URnetwork, encrypted so only your devices can read it."
+	urStorageWhereCommunity = "Your data lives on your devices."
+	urStorageWhereHosted    = "Compute plans and Team keep a hosted copy of your storage, encrypted so only your devices can read it."
 )
 
 // Where the data lives: the owner's sentence for the mode, then, on Community, which device holds the store, as the
@@ -383,6 +441,88 @@ func urStorageWhereLines(state *sidecar.DaemonStorageState) []string {
 	default:
 		return []string{"Where your data lives is not known yet."}
 	}
+}
+
+// What a person reads while this device changes over to the network's store and its reads and saves fail, "" else.
+func urStorageSwitchingText(state *sidecar.DaemonStorageState) string {
+	switch {
+	case !state.Switching:
+		return ""
+	case state.SwitchingWaits:
+		return "Your storage is still moving. It continues when " + urStorageHolderText(state) + " is online."
+	case state.FinishingWrites:
+		return "Your storage is moving. The last upload is being finished."
+	}
+	return "Your storage is moving. Try again in a moment."
+}
+
+// Why this computer's own store isn't open (DaemonStorageReply.NotOpen), one line, none while it is.
+func urStorageNotOpenLines(code string) []string {
+	why := ""
+	switch code {
+	case "":
+		return nil
+	case sidecar.DaemonStorageNotOpenUnsupported:
+		why = "this system can't keep one"
+	case sidecar.DaemonStorageNotOpenHeld:
+		why = "another program on this computer has it open. Close that program, and it opens by itself"
+	case sidecar.DaemonStorageNotOpenDiskFull:
+		why = "the disk is full. Make room, and it opens by itself"
+	case sidecar.DaemonStorageNotOpenUnreachable:
+		why = "the program that holds it stopped. Start that program again, or restart ur"
+	default:
+		why = "opening it failed. ur doctor checks this computer, and the daemon's log has the reason"
+	}
+	return []string{"not open:   the storage on this computer: " + why}
+}
+
+// The line of reply.NotOpen, but where the storage's own line says as much (urStorageNotOpenText): the disk is full, or
+// opening it failed.
+func urStorageNotOpenReplyLines(reply *sidecar.DaemonStorageReply) []string {
+	switch reply.NotOpen {
+	case sidecar.DaemonStorageNotOpenDiskFull, sidecar.DaemonStorageNotOpenFailed:
+		if reply.Storage != nil && reply.Storage.NotOpen != "" {
+			return nil
+		}
+	}
+	return urStorageNotOpenLines(reply.NotOpen)
+}
+
+// What a person reads while this device goes on with a storage of its own beside its network's, "" else. An export is the
+// copy that they can take of it.
+func urStorageApartText(state *sidecar.DaemonStorageState) string {
+	switch state.Apart {
+	case sidecar.StorageApartKeeps:
+		return "This device keeps its own storage. Its files can't move to your network's storage yet, so your other devices don't show them."
+	case sidecar.StorageApartOutside:
+		return "This device keeps its own storage. It can't join your network's storage yet, so your other devices don't show what you save here."
+	}
+	return ""
+}
+
+// The mode, or that it isn't known: api hasn't told the plan yet.
+func urStorageModeText(state *sidecar.DaemonStorageState) string {
+	if state.Mode == "" {
+		return "not known yet"
+	}
+	return state.Mode
+}
+
+// What this device still has to send, to whom, and what holds it up where that is no lost connection; "" for nothing.
+func urStorageQueuedText(state *sidecar.DaemonStorageState, to string) string {
+	if state.Queued <= 0 {
+		return ""
+	}
+	queued := "queued:     " + urStorageWaitingText(state.Queued) + to
+	switch sidecar.EvsQueueWaits(state.QueueWaits) {
+	case sidecar.EvsQueueWaitsFull:
+		if to != "" {
+			queued += ", whose storage is full: they go on by themselves once there is room"
+		}
+	case sidecar.EvsQueueWaitsLocked:
+		queued += ": they go on once this device is unlocked"
+	}
+	return queued
 }
 
 // The window after which a network's hosted copies are deleted, whatever store it writes to meanwhile (§20.7); none
@@ -420,9 +560,15 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if state == nil {
 		return []string{"the daemon answered no storage state"}
 	}
-	lines := append(urStorageWhereLines(state), "mode:       "+state.Mode)
+	lines := append(urStorageWhereLines(state), "mode:       "+urStorageModeText(state))
+	if apart := urStorageApartText(state); apart != "" {
+		lines = append(lines, "apart:      "+apart)
+	}
 	// what became of this device's own changes, whatever holds the network's store
 	changes := []string{}
+	if 0 < state.Conflicts {
+		changes = append(changes, fmt.Sprintf("conflicts:  %d written here and not in the storage: ur storage conflicts shows each, why, and what you can do", state.Conflicts))
+	}
 	if text := urStorageRefusedText(state); text != "" {
 		changes = append(changes, "refused:    "+text)
 	}
@@ -432,10 +578,13 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if left := state.Left - state.ImportKept; 0 < left {
 		changes = append(changes, fmt.Sprintf("left over:  %s made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them", urStorageChangesText(left)))
 	}
+	if state.Mode == "" {
+		return append(lines, changes...)
+	}
 	if state.Mode == "hosted" {
 		// no holder of the person's to wait for, but what this device still has to send is as much on it alone
-		if 0 < state.Queued {
-			lines = append(lines, "queued:     "+urStorageWaitingText(state.Queued))
+		if text := urStorageQueuedText(state, ""); text != "" {
+			lines = append(lines, text)
 		}
 		if text := urStorageNotOpenText(state); text != "" {
 			// a store of before the plan serves until it has moved (D-EVS-80)
@@ -451,6 +600,8 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		switch {
 		case state.HolderReachable:
 			holder += ", online"
+		case state.Switching && !state.SwitchingWaits:
+			// this device changes over to it, which is no lost connection
 		case urStorageHolderAway(state):
 			holder += ", offline"
 		default:
@@ -458,6 +609,9 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		}
 	}
 	lines = append(lines, "holder:     "+holder)
+	if moving := urStorageSwitchingText(state); moving != "" {
+		lines = append(lines, "moving:     "+moving)
+	}
 	store := fmt.Sprintf("store:      %s", urStorageSizeText(state.StoreBytes))
 	if 0 < state.CapBytes {
 		store += " of a " + urStorageSizeText(state.CapBytes) + " cap"
@@ -490,7 +644,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		lines = append(lines, cache)
 	}
 	if 0 < state.Queued {
-		lines = append(lines, fmt.Sprintf("queued:     %s for %s", urStorageWaitingText(state.Queued), urStorageHolderText(state)))
+		lines = append(lines, urStorageQueuedText(state, " for "+urStorageHolderText(state)))
 	}
 	lines = append(lines, changes...)
 	if text := urStorageMovingText(state); text != "" {

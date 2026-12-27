@@ -25,7 +25,7 @@
 // untrusted writer's text withheld off a terminal unless --untrusted include, which taints first each run this ur's
 // ancestry binds, as ur agents ls does. Every text is printed safe: controls and bidi controls dropped.
 
-package main
+package cli
 
 import (
 	"context"
@@ -167,7 +167,11 @@ func urAgentsSendConfirmed(ctx context.Context, cli *urCli, options docopt.Opts,
 		as = "as your harness run's agent, which its readers take as untrusted"
 	}
 	line := fmt.Sprintf("sent %s %d of thread %s to %s, %s", reply.Kind, reply.Seq, reply.Thread, reply.To, as)
-	if reply.RecipientState != "" {
+	switch {
+	case reply.RecipientStopped:
+		// no message starts a turn of it, the person's own neither (owner decision 1477)
+		line += fmt.Sprintf("; %s was stopped, and reads it at its next prompt", reply.To)
+	case reply.RecipientState != "":
 		line += fmt.Sprintf("; %s is %s", reply.To, reply.RecipientState)
 	}
 	cli.printf("%s\n", urSearchSafe(line))
@@ -218,6 +222,9 @@ func runUrAgentsInbox(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	}
 	if 0 < inbox.Withheld {
 		cli.printf("%s\n", urSearchSafe(fmt.Sprintf("-- %d messages' text withheld: untrusted writers wrote it; --untrusted include shows it", inbox.Withheld)))
+	}
+	if 0 < inbox.NotRead {
+		cli.printf("%s\n", urSearchSafe(fmt.Sprintf("-- %d messages not shown yet: they were written over many times, and the next call reads on", inbox.NotRead)))
 	}
 	if 0 < inbox.More {
 		cli.printf("%s\n", urSearchSafe(fmt.Sprintf("-- %d more messages: --thread shows one thread whole", inbox.More)))

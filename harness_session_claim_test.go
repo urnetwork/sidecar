@@ -155,6 +155,9 @@ func TestSessionClaimRenewalAndTakeover(t *testing.T) {
 		t.Fatal("a lease restored a run without a local registry")
 	}
 	successor.release()
+	if free, isAway, err := first.available(ctx, runId, successor.claim.Holder); err != nil || !free || isAway {
+		t.Fatalf("an orderly close did not release its own version: %t, %t, %v", free, isAway, err)
+	}
 	if holder, err := first.holder(ctx, runId); err != nil || holder != (Id{}) {
 		t.Fatal("an orderly close did not release its own version")
 	}
@@ -169,9 +172,10 @@ func TestSessionContinueNamesTheHolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lease.release()
-	continues := &SessionContinue{harness: &Harness{sessionClaims: second}}
+	harness := &Harness{sessionClaims: second}
+	continues := &SessionContinue{harness: harness, available: harness.sessionAvailable()}
 	holder := writer.world.signer.sidecarId
-	state, holding, err := continues.liveness(ctx, NewId(), runId)
+	state, holding, _, err := continues.liveness(ctx, &SessionContinuePlan{AgentId: NewId(), RunId: runId})
 	if err != nil || state != AgentStateWorking || holding != holder {
 		t.Fatalf("the held run reads %q of %s: %v", state, holding, err)
 	}
@@ -186,7 +190,7 @@ func TestSessionContinueNamesTheHolder(t *testing.T) {
 		t.Fatalf("a fork was refused for the holder: %v", err)
 	}
 	second.clock.(*harnessTestClock).Advance(second.settings.SessionClaimDuration)
-	if _, holding, _ := continues.liveness(ctx, Id{}, runId); holding != (Id{}) {
+	if _, holding, _, _ := continues.liveness(ctx, &SessionContinuePlan{RunId: runId}); holding != (Id{}) {
 		t.Fatalf("an expired claim still names %s", holding)
 	}
 }
@@ -236,7 +240,8 @@ func TestSessionClaimRegisteredReopenAndWake(t *testing.T) {
 	if opened, err := restart.Reopen(ctx); len(opened) != 0 || !errors.Is(err, ErrSessionClaimHeld) {
 		t.Fatal("reopened under a different holder", err)
 	}
-	other.release()
+	// it is given back: a claim that is only released says that the session went on over there, and the run ends here (owner decision 1142)
+	other.passOn(false)
 	opened, err := restart.Reopen(ctx)
 	if err != nil || len(opened) != 1 {
 		t.Fatal("failed to reopen after release", err)
@@ -287,6 +292,32 @@ func TestSessionClaimRegisteredReopenAndWake(t *testing.T) {
 	}
 }
 
+// What a claim that is free says of the device that wrote the run.
+func TestSessionWriterAway(t *testing.T) {
+	writerId, deviceId, otherId := NewId(), NewId(), NewId()
+	for _, c := range []struct {
+		name     string
+		claim    *sessionClaim
+		deviceId Id
+		want     bool
+	}{
+		{name: "never claimed", claim: nil, deviceId: deviceId, want: false},
+		{name: "given up by its writer", claim: &sessionClaim{Holder: writerId, Released: true}, deviceId: deviceId, want: false},
+		{name: "lapsed in its writer's name", claim: &sessionClaim{Holder: writerId}, deviceId: deviceId, want: true},
+		{name: "went on with elsewhere", claim: &sessionClaim{Holder: otherId, Released: true}, deviceId: deviceId, want: true},
+		{name: "taken elsewhere, and lapsed there", claim: &sessionClaim{Holder: otherId}, deviceId: deviceId, want: true},
+		{name: "taken here before, and lapsed", claim: &sessionClaim{Holder: deviceId}, deviceId: deviceId, want: true},
+		{name: "this device wrote it", claim: &sessionClaim{Holder: writerId}, deviceId: writerId, want: false},
+	} {
+		if got := sessionWriterAway(c.claim, writerId, c.deviceId); got != c.want {
+			t.Errorf("%s: %t", c.name, got)
+		}
+	}
+	if sessionWriterAway(&sessionClaim{Holder: otherId}, Id{}, deviceId) {
+		t.Error("a run that names no writer")
+	}
+}
+
 // Neither an out-of-date renewal nor a delayed release may write over a
 // new version. A loss of proof resets the observer's elapsed interval.
 func TestSessionClaimStaleWritesAndInterruptedObservation(t *testing.T) {
@@ -300,13 +331,19 @@ func TestSessionClaimStaleWritesAndInterruptedObservation(t *testing.T) {
 	defer old.release()
 	old.cancel()
 	<-old.done
-	if holder, err := second.holder(ctx, runId); err != nil || holder == (Id{}) {
+	if free, isAway, err := second.available(ctx, runId, old.claim.Holder); err != nil || free || !isAway {
+		t.Fatalf("a session that another device holds: %t, %t, %v", free, isAway, err)
+	}
+	if holder, err := second.holder(ctx, runId); err != nil || holder != old.claim.Holder {
 		t.Fatal("did not observe first claim")
 	}
 	clock := second.clock.(*harnessTestClock)
 	clock.Advance(89 * time.Second)
 	vault, _ := second.open()
 	vault.admitted = func(bool) bool { return false }
+	if _, _, err := second.available(ctx, runId, old.claim.Holder); !errors.Is(err, ErrSessionClaimUnavailable) {
+		t.Fatal("read across loss of authority")
+	}
 	if _, err := second.holder(ctx, runId); !errors.Is(err, ErrSessionClaimUnavailable) {
 		t.Fatal("read across loss of authority")
 	}
@@ -316,6 +353,10 @@ func TestSessionClaimStaleWritesAndInterruptedObservation(t *testing.T) {
 		t.Fatal("an interruption did not reset the wait", err)
 	}
 	clock.Advance(90 * time.Second)
+	// free by its term alone: nobody knows what its last holder did
+	if free, isAway, err := second.available(ctx, runId, old.claim.Holder); err != nil || !free || !isAway {
+		t.Fatalf("a holder that went silent: %t, %t, %v", free, isAway, err)
+	}
 	current, err := second.acquire(ctx, runId)
 	if err != nil {
 		t.Fatal(err)
@@ -1180,9 +1221,9 @@ func testSessionClaimSidecar(t *testing.T) (*Sidecar, *harnessAgent, *harnessSes
 	return owner, opened[0].(*harnessAgent), second
 }
 
-// A daemon that crashed finds its own claim standing. Its restart waits out
-// the term, also past a claim it cannot read, and takes the run up. A run
-// another device holds is refused at once.
+// A daemon that crashed finds its own claim standing, on which nobody relies any more, and takes its run up without a wait
+// for that claim's term (owner decision 1275), once it can read the claim. A run that another device holds opens only after
+// that device's claim has lapsed.
 func TestSessionClaimReopensOnceItsOwnClaimLapses(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -1218,60 +1259,40 @@ func TestSessionClaimReopensOnceItsOwnClaimLapses(t *testing.T) {
 
 		// the first pass comes before the device can read a claim, as a page's does while it opens
 		vaultOf := own.open
-		reads := make(chan struct{}, 1)
-		unreadable := func() (*sessionClaimVault, error) {
-			reads <- struct{}{}
-			return nil, ErrSessionClaimUnavailable
+		own.open = func() (*sessionClaimVault, error) { return nil, ErrSessionClaimUnavailable }
+		if opened, err := restart.Reopen(ctx); len(opened) != 0 || !errors.Is(err, ErrSessionClaimUnavailable) {
+			t.Fatalf("%s: a run whose claim can't be read was taken up: %d, %v", holder, len(opened), err)
 		}
-		own.open = unreadable
-		done := make(chan error, 1)
-		go func() { done <- restart.reopenAsClaimsLapse(ctx) }()
-		// where it still can't, each wait is twice the last
-		for _, wait := range []time.Duration{own.settings.SessionClaimTimeout, 2 * own.settings.SessionClaimTimeout} {
-			<-reads
-			awaitSessionExpiryTimer(t, ctx, waits, waits.Now().Add(wait))
-			if wait != own.settings.SessionClaimTimeout {
-				own.open = vaultOf
+		isOpen := func() bool {
+			_, open := restart.agentOf(before.Id())
+			return open
+		}
+		ask := restart.settings.SessionClaimAskAgainAfter
+		due := ask
+		// each later pass, until the next one, which is due after next
+		pass := func(next time.Duration) {
+			t.Helper()
+			waits.Advance(due)
+			due = next
+			awaitSessionExpiryTimer(t, ctx, waits, waits.Now().Add(due))
+			if isOpen() {
+				t.Fatalf("%s: the run was taken up while its claim could not be had", holder)
 			}
-			waits.Advance(wait)
 		}
-		if holder == "another device" {
-			if err := <-done; !errors.Is(err, ErrSessionClaimHeld) {
-				t.Fatalf("a run another device holds was waited for: %v", err)
-			}
-			if _, open := restart.agentOf(before.Id()); open {
-				t.Fatal("a run another device holds was taken up")
-			}
-			continue
-		}
-		// a pass refused before the term has passed, one whose claim cannot be read, and the one that takes the run up
-		if err := waits.AwaitTimers(ctx, 1); err != nil {
-			t.Fatalf("the restart did not wait for its own claim: %v", err)
-		}
-		if _, open := restart.agentOf(before.Id()); open {
-			t.Fatal("the run was taken up while its claim stood")
-		}
-		own.open = unreadable
-		clock.Advance(own.settings.SessionClaimDuration)
-		waits.Advance(own.settings.SessionClaimDuration)
-		<-reads
-		if err := waits.AwaitTimers(ctx, 1); err != nil {
-			t.Fatalf("a claim it could not read ended the wait: %v", err)
-		}
+		awaitSessionExpiryTimer(t, ctx, waits, waits.Now().Add(due))
+		pass(ask)
 		own.open = vaultOf
-		// an unreadable claim starts the observation again, so one more pass sees it and the next finds it lapsed
-		for range 2 {
-			if err := waits.AwaitTimers(ctx, 1); err != nil {
-				t.Fatal(err)
-			}
-			clock.Advance(own.settings.SessionClaimDuration)
-			waits.Advance(own.settings.SessionClaimDuration)
+		if holder == "another device" {
+			pass(ask)
+			clock.Advance(own.settings.SessionClaimDuration - time.Millisecond)
+			// asked again as the claim lapses, not a whole pass later
+			pass(time.Millisecond)
+			clock.Advance(time.Millisecond)
 		}
-		if err := <-done; err != nil {
-			t.Fatalf("the run was not taken up once its claim lapsed: %v", err)
-		}
-		if agent, open := restart.agentOf(before.Id()); !open || agent.Run().Id() != runId {
-			t.Fatal("the restart did not take up the crashed daemon's run")
+		waits.Advance(due)
+		awaitTestState(t, "the run is open", isOpen)
+		if agent, _ := restart.agentOf(before.Id()); agent.Run().Id() != runId {
+			t.Fatalf("%s: the restart took up another run", holder)
 		}
 	}
 }
@@ -1460,4 +1481,16 @@ func TestSessionClaimSidecarPendingAdmission(t *testing.T) {
 		t.Fatal("shutdown did not wait for the unpublished start's release", err)
 	}
 	successor.release()
+}
+
+// Whether the device that wrote a run may do more isn't known while the vault can't be opened, and then it counts as one that may.
+func TestHarnessSessionMayActWhereItCantBeChecked(t *testing.T) {
+	claims := &harnessSessionClaims{open: func() (*sessionClaimVault, error) { return nil, errors.New("the vault is locked") }}
+	available := (&Harness{sessionClaims: claims}).sessionAvailable()
+	if !available.mayAct(t.Context(), NewId(), NewId()) {
+		t.Fatal("the vault is locked, and the other device counts as one that gave the session up")
+	}
+	if available.mayAct(t.Context(), NewId(), Id{}) || (&Harness{}).sessionAvailable().mayAct(t.Context(), NewId(), NewId()) {
+		t.Fatal("a run of this device, and one without claims, count as another device's")
+	}
 }

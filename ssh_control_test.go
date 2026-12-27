@@ -42,7 +42,7 @@ func (self *testSshControlRoute) invoke(ctx context.Context, client *sshCommandC
 // A fresh synthetic root review bound to one control.
 func newTestSshControl(t *testing.T) (*HarnessRemoteControl, *testSshControlRoute, *HarnessRemoteParams) {
 	route := &testSshControlRoute{test: newTestSshCommand(t), t: t}
-	core := &Sidecar{settings: DefaultSidecarSettings()}
+	core := &Sidecar{settings: testDefaultSettings()}
 	control := core.NewHarnessRemoteControl(t.Context())
 	t.Cleanup(control.Close)
 	client := route.test.client("shell")

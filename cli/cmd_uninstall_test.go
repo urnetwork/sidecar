@@ -1,6 +1,6 @@
 // Uninstall tests through the CLI parser, the sealed removal plan and local daemon control.
 
-package main
+package cli
 
 import (
 	"bufio"

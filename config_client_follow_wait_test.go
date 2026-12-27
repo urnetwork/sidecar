@@ -57,7 +57,7 @@ func TestConfigFollowsEndWithTheirCallsWhileAnotherHasTheLog(t *testing.T) {
 				return err
 			}, want: ErrDeviceAdmissionTarget},
 			{what: "a member's removal", run: func() error {
-				_, err := owner.PlanMemberRemoval(ended, testConfigId("nobody"))
+				_, err := owner.PlanMemberRevokeWithKeys(ended, testConfigId("nobody"))
 				return err
 			}, want: ErrMemberPlanBehind},
 			{what: "a follow", run: func() error { return client.CatchUp(ended) }, want: context.Canceled},

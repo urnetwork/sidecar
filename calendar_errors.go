@@ -42,6 +42,7 @@ const (
 	CalendarCodeUncertain          CalendarErrorCode = "uncertain"
 	CalendarCodeReconcileRequired  CalendarErrorCode = "reconcile_required"
 	CalendarCodeAddressRefused     CalendarErrorCode = "address_refused"
+	CalendarCodePrivateName        CalendarErrorCode = "private_name"
 	CalendarCodeUnreachable        CalendarErrorCode = "unreachable"
 	CalendarCodeTimeout            CalendarErrorCode = "timeout"
 	CalendarCodeRateLimited        CalendarErrorCode = "rate_limited"
@@ -73,6 +74,7 @@ var calendarErrorTexts = map[CalendarErrorCode]string{
 	CalendarCodeUncertain:          "the provider cannot tell whether the write applied: the person must check the event's card first",
 	CalendarCodeReconcileRequired:  "an earlier write to this event is uncertain: the person must check the event's card first",
 	CalendarCodeAddressRefused:     "the calendar's address is one URnetwork's network does not reach",
+	CalendarCodePrivateName:        "the calendar's address is a private name of the person's own network, which this device has no way to now",
 	CalendarCodeUnreachable:        "the calendar's provider did not answer",
 	CalendarCodeTimeout:            "the calendar's provider did not answer in time",
 	CalendarCodeRateLimited:        "too many calendar calls: wait and try again",
@@ -160,8 +162,18 @@ func calendarServiceCode(code ServiceErrorCode) CalendarErrorCode {
 	return ""
 }
 
-// err as a *CalendarError: itself where it is one, the egress's refusal mapped, a context's end a timeout, and anything
-// else unreachable, its cause kept and never printed.
+// err as another call that waited for the same read is told it: a device limit's refusal with a time of its own to try
+// again.
+func calendarErrorAgain(err error) error {
+	limitErr, limited := deviceLimitErrorOf(err)
+	if !limited || limitErr.Err != nil {
+		return err
+	}
+	return calendarErrorOf(limitErr.again())
+}
+
+// err as a *CalendarError: itself where it is one, a limit of the device's rate_limited, the egress's refusal mapped, a
+// context's end a timeout, and anything else unreachable, its cause kept and never printed.
 func calendarErrorOf(err error) *CalendarError {
 	if err == nil {
 		return nil
@@ -169,6 +181,10 @@ func calendarErrorOf(err error) *CalendarError {
 	var refusal *CalendarError
 	if errors.As(err, &refusal) {
 		return refusal
+	}
+	if deviceLimitRefuses(err) {
+		limitErr, _ := deviceLimitErrorOf(err)
+		return &CalendarError{Code: CalendarCodeRateLimited, RetryAfter: limitErr.RetryAfter, cause: err}
 	}
 	if code := calendarServiceCode(ServiceErrorCodeOf(err)); code != "" {
 		return calendarRefusal(code, err)

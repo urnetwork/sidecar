@@ -192,13 +192,13 @@ func TestSshEnclaveRuleAdmitsOnlyTheSponsor(t *testing.T) {
 }
 
 // The handshake under a document: the sponsor's device manages the agents by
-// the rule, goes on while a new head's policy is still being read, runs a
-// command by the same rule, and stops once the rule is gone, told why.
+// the attach rule, goes on while a new head's policy is still being read, runs
+// a command by the ssh rule, and stops once its rule is gone, told why.
 func TestSshEnclaveAttachFollowsTheDocument(t *testing.T) {
 	test := newTestSshCommand(t)
 	caller := test.caller
 	state, _ := caller.local.registry.current()
-	ruled, local := testSshEnclaveDocument(t, state, testSshEnclaveGrants(nil, sshEnclaveSponsorRule))
+	ruled, local := testSshEnclaveDocument(t, state, testSshEnclaveGrants(nil, sshEnclaveSponsorRule, sshEnclaveAttachRule))
 	caller.saveDocument(t, ruled, local)
 	ctx, conn, done := caller.connect(t)
 	args, err := caller.local.openAttachChannel(ctx, conn, test.host.device, Id{}, caller.sign, HarnessPersonOrigin(), false, test.host, test.world.verifier)
@@ -228,6 +228,15 @@ func TestSshEnclaveAttachFollowsTheDocument(t *testing.T) {
 	<-done
 	grant := &sshDeviceGrant{local: caller.local, enclave: test.host, source: AclSidecarSubject(caller.local.device), target: test.host.device,
 		sourceKey: caller.local.signer.PublicKey(), targetKey: caller.server.local.signer.PublicKey()}
+	unattached := grant.verifyFollowed(ctx)
+	if !errors.Is(unattached, ErrHarnessRpcRefused) || !errors.Is(unattached, errAclEnclaveNoAttach) {
+		t.Fatalf("a session without a rule: %v", unattached)
+	}
+	if said := sshEnclaveRefusalOf(sshEnclaveRefusal("enclave:harbor-bench", unattached), ErrHarnessRpcRefused).Error(); said !=
+		"enclave SSH command refused: enclave harbor-bench: "+errAclEnclaveNoAttach.Error()+"; an Owner or Admin adds the rule "+sshEnclaveAttachRule {
+		t.Errorf("the person reads %q of a session", said)
+	}
+	grant.login = "agent"
 	refused := grant.verifyFollowed(ctx)
 	if !errors.Is(refused, ErrHarnessRpcRefused) || !errors.Is(refused, errAclEnclaveNoRule) {
 		t.Fatalf("without a rule: %v", refused)
@@ -246,8 +255,7 @@ func TestSshEnclaveAttachFollowsTheDocument(t *testing.T) {
 	}
 }
 
-// A first attach waits for the policy a new document came with, and is judged
-// by it.
+// A command waits for the policy a new document came with, and is judged by it.
 func TestSshEnclaveAttachWaitsForThePolicy(t *testing.T) {
 	// its provider's server stays outside the bubble, whose time it would hold
 	caller, _, host := testSshIncarnation(t)
@@ -257,7 +265,7 @@ func TestSshEnclaveAttachWaitsForThePolicy(t *testing.T) {
 		caller.saveDocument(t, ruled, nil)
 		follower := caller.local.core.ConfigFollower()
 		follower.aclFollower = &AclFollower{installed: NewMonitorValue(aclAckPosition{}), localInstalled: NewMonitorValue[*AclLocalPolicy](nil)}
-		grant := &sshDeviceGrant{local: caller.local, enclave: host, source: AclSidecarSubject(caller.local.device), target: host.device,
+		grant := &sshDeviceGrant{local: caller.local, enclave: host, login: "agent", source: AclSidecarSubject(caller.local.device), target: host.device,
 			sourceKey: caller.local.signer.PublicKey(), targetKey: caller.server.local.signer.PublicKey()}
 		done := make(chan error, 1)
 		go func() { done <- grant.verifyFollowed(t.Context()) }()

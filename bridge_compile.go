@@ -146,8 +146,8 @@ type BridgeCompiled struct {
 
 // A share link of a compiled state: the share and its host in the sharing network.
 type BridgeCompiledShareLink struct {
-	ShareId         Id
-	TargetSidecarId Id
+	ShareId         Id `json:"share_id"`
+	TargetSidecarId Id `json:"target_sidecar_id"`
 }
 
 // SHA-256 of a state's deterministic marshal, which `ur bridge` shows and two compiles of one input share.
@@ -528,7 +528,7 @@ func (self *bridgeCompiler) openLedger(settings *BridgeLedgerSettings) error {
 		if removed, gone := BridgeShareHolderRemoved(self.state, alias.Signer); gone {
 			alarmed[shareId] = true
 			self.alarm(SidecarBridgeAlarmShareHolderRemoved, 0, removed,
-				"share "+shareId+": the device that accepted it is revoked or its member is no longer an admin, and can still certify its signers; the sharing network revokes the share and invites again")
+				"share "+shareId+": the device that accepted it is revoked or its member is no longer an admin, so no device here uses it; it can still certify its signers until the sharing network ends the share and invites again")
 		}
 	}
 	return nil

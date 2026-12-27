@@ -6,10 +6,11 @@
 // message out of the mail it lists (mail_view.go). Without it the app knows of the erasures it read only while it runs,
 // and must withhold the list.
 //
-//	keep     ReadErasures keeps what it verified, one file a repo (cache/erased) replaced as the ref moves: each ERASE's
-//	         version, erasure and note, none of the keys it destroyed, the head read, and the store whose holder served
-//	         it. An erasure ref with no version is kept as read, with none. A read on from a version is kept only over
-//	         the kept read of just that head, so what is kept is always the ref from its first version
+//	keep     ReadErasures keeps what it verified, one file a repo (cache/erasures) replaced as the ref moves: each ERASE's
+//	         version, erasure and note, and whether it counts in full (evs_erase_judged.go), none of the keys it
+//	         destroyed, the head read, and the store whose holder served it. An erasure ref with no version is kept as
+//	         read, with none. A read on from a version is kept only over the kept read of just that head, so what is
+//	         kept is always the ref from its first version
 //	answer   cachedErasures gives them only where they are all this device knows of: the same store and holder, and the
 //	         erasure ref's pin exactly the head they were read at. An ERASE the device has since learned of, a pin a
 //	         reseed lowered, or another store's answers EVS_HOLDER_OFFLINE. ReadErasures itself never answers from here:
@@ -26,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 )
 
 // A repo's verified ERASEs as the cache keeps them.
@@ -44,7 +46,9 @@ type evsCachedErasure struct {
 	ErasureId  Id     `json:"erasure_id"`
 	Complete   bool   `json:"complete,omitempty"`
 	Completion bool   `json:"completion,omitempty"`
-	Note       []byte `json:"note"`
+	// nothing said, as it was read, that an admin signed it (EvsErasure.Unchecked)
+	Unchecked bool   `json:"unchecked,omitempty"`
+	Note      []byte `json:"note"`
 }
 
 // Registers the cache's seams for ReadErasures and the mail view (evs_erase.go).
@@ -90,7 +94,8 @@ func (self *EvsClient) cacheErasures(
 	if err != nil {
 		return err
 	}
-	if held != nil && held.Store == store && held.HeadVersion == head.Version && held.HeadChain == head.Chain {
+	if held != nil && held.Store == store && held.HeadVersion == head.Version && held.HeadChain == head.Chain &&
+		(0 < afterVersion || held.judgedAs(erasures)) {
 		return nil
 	}
 	kept := &evsCachedErasures{HeadVersion: head.Version, HeadChain: head.Chain, Store: store}
@@ -107,7 +112,7 @@ func (self *EvsClient) cacheErasures(
 	for _, erasure := range erasures {
 		kept.Erasures = append(kept.Erasures, &evsCachedErasure{
 			Version: erasure.Version, ErasureId: erasure.ErasureId, Complete: erasure.Complete, Completion: erasure.Completion,
-			Note: erasure.Note,
+			Unchecked: erasure.Unchecked, Note: erasure.Note,
 		})
 	}
 	data, err := json.Marshal(kept)
@@ -124,6 +129,13 @@ func (self *EvsClient) cacheErasures(
 	}
 	_, err = cache.evictWithLock()
 	return err
+}
+
+// Whether the kept ERASEs count as those of a whole read at the same head do. A signer's removal changes that later on.
+func (self *evsCachedErasures) judgedAs(erasures []*EvsErasure) bool {
+	return slices.EqualFunc(self.Erasures, erasures, func(held *evsCachedErasure, read *EvsErasure) bool {
+		return held.Version == read.Version && held.Unchecked == read.Unchecked
+	})
 }
 
 // The repo's kept ERASEs, nil where the cache holds none. An entry whose file is gone, a kill's or a Forget's, is
@@ -201,7 +213,7 @@ func evsErasuresOfflineCached(repo *EvsRepo, offline *EvsHolderOfflineError) ([]
 	for _, erasure := range kept.Erasures {
 		erasures = append(erasures, &EvsErasure{
 			Version: erasure.Version, ErasureId: erasure.ErasureId, Complete: erasure.Complete, Completion: erasure.Completion,
-			Note: erasure.Note,
+			Unchecked: erasure.Unchecked, Note: erasure.Note,
 		})
 	}
 	return erasures, nil

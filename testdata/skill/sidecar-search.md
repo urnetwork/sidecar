@@ -1,8 +1,9 @@
 ---
 name: sidecar-search
 description: >-
-  Read to search the encrypted indexes of the repositories, mail and agents this device reads, to search the web, or
-  to fetch a web page.
+  Read before you start when the person wants something found outside the open project and you don't know where it is,
+  such as a saved file, a note, or what came out of past work with an agent. Searches their repositories, agents and
+  mail. Also read it before sidecar's web_search or web_fetch.
 ---
 
 Use `search` to find files, messages and records in the repositories this device reads. It is free and never

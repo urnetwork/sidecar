@@ -40,9 +40,9 @@ type planPath struct {
 // The bound on one request to a company, as its context's cause.
 var errPlanCallBound = errors.New("plans: the request reached its bound")
 
-// How the person's choice for planId leaves from this device.
-func (self *planPath) egress(models *HarnessModelsKey, planId string) ModelEgress {
-	return models.modelEgressOnLeg(planId, true, modelEgressInPage || (self.page != nil && self.page()))
+// Whether the person's choice leaves this device as it leaves a page.
+func (self *planPath) onPage() bool {
+	return modelEgressInPage || (self.page != nil && self.page())
 }
 
 // Register the path alongside the other routes. The shared checks are bound
@@ -56,25 +56,10 @@ func init() {
 	})
 }
 
-// The person's allow list and the network's rules on a plan's model named call.Name, with what they were read from.
-// Needs both sources wired.
-func (self *inferSourceChecker) planGate(ctx context.Context, call *InferCall) (*ComputeNetworkModels, *HarnessModelsKeyRead, *InferError) {
-	key, err := self.sources.ModelsKey.ModelsKey(ctx)
-	if err != nil {
-		return nil, nil, inferRefused(call, string(ComputeModelRuleAllow), "the models key does not read")
-	}
-	// Evaluate allow before any network rule, including tee_only.
-	personal := NewComputeModelGate(nil, key, self.settings)
-	personal.teeOnly = false
-	if refused := inferModelGateRefusal(call, personal.Allows(call.Name, ComputeLabelNone)); refused != nil {
-		return nil, nil, refused
-	}
-	network, err := self.sources.ComputeBlock.ComputeNetworkModels(ctx)
-	if err != nil {
-		return nil, nil, inferRefused(call, InferRefusedRuleSource, "the network's compute block does not read")
-	}
-	gate := NewComputeModelGate(network, key, self.settings)
-	return network, key, inferModelGateRefusal(call, gate.Allows(call.Name, ComputeLabelNone))
+// The person's allow list and the network's rules on a plan's model named call.Name, by the checks a call is held to
+// (checkPersonal). Needs both sources wired.
+func (self *inferSourceChecker) planGate(ctx context.Context, call *InferCall) (*ComputeModelGate, *inferPersonalReads, *InferError) {
+	return self.personalGate(ctx, call)
 }
 
 // Check the current signed line, personal allow, network and marks in order.
@@ -102,17 +87,9 @@ func (self *inferSourceChecker) checkPlan(ctx context.Context, call *InferCall) 
 	if err != nil || version != selection.version {
 		return inferRefused(call, InferRefusedRulePolicy, "the plan is off in the current policy")
 	}
-	network, key, refused := self.planGate(ctx, call)
-	if refused != nil {
-		return refused
-	}
-	var models *HarnessModelsKey
-	if key != nil {
-		models = key.Key
-	}
-	choice := path.egress(models, id)
-	if (network != nil && network.Egress != "" && !network.Egress.allows(choice)) || (call.Egress != "" && call.Egress != choice) {
-		return inferRefused(call, inferRefusedRuleModelEgress, "the selected exit is no longer allowed")
+	gate, choice, err := self.checkPersonalOnLeg(ctx, call, path.onPage())
+	if err != nil {
+		return err
 	}
 	if err := self.checkMarks(ctx, call, policy); err != nil {
 		return err
@@ -144,7 +121,7 @@ func (self *inferSourceChecker) checkPlan(ctx context.Context, call *InferCall) 
 		return err
 	}
 	call.Policy = policy
-	call.Floor = NewComputeModelGate(network, key, self.settings).Assurance().EffectiveFloor()
+	call.Floor = gate.Assurance().EffectiveFloor()
 	call.Egress = choice
 	return nil
 }

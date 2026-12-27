@@ -179,6 +179,12 @@ type programTemplateRun struct {
 	retained  bool
 }
 
+// See templateFixer.
+func (self *programTemplateRun) Fixes() bool {
+	fixer, ok := self.private.(templateFixer)
+	return !ok || fixer.Fixes()
+}
+
 // Capture an immutable snapshot and require the exact model, task cell,
 // base identity, release hash and file paths from the enrolled reader.
 func (self *programTemplateRun) Base(ctx context.Context) (*ProgramTemplateRunBase, error) {

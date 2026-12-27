@@ -23,19 +23,22 @@ type MemberReplica struct {
 	identity         SidecarIdentity
 	trustFirstUse    bool
 	pageConfigWrites bool
-	presenceLock     sync.Mutex
-	presence         SidecarPresenceCheck
-	headsLock        sync.Mutex
-	heads            *EvsConfigHeadReader
-	configRepoId     Id
-	evs              *EvsClient
-	removeEvs        func()
-	group            *GkmGroupClient
-	hints            *GkmHints
-	upkeep           *GkmUpkeep
-	removeRecovery   func()
-	follower         *SidecarConfigFollower
-	closeOnce        sync.Once
+	// a page that only reads files no request and spends none
+	hostApprovals  bool
+	presenceLock   sync.Mutex
+	presence       SidecarPresenceCheck
+	headsLock      sync.Mutex
+	heads          *EvsConfigHeadReader
+	configRepoId   Id
+	evs            *EvsClient
+	removeEvs      func()
+	group          *GkmGroupClient
+	hints          *GkmHints
+	upkeep         *GkmUpkeep
+	removeRecovery func()
+	removeRevoke   func()
+	follower       *SidecarConfigFollower
+	closeOnce      sync.Once
 
 	removeSearchRequester func()
 
@@ -120,7 +123,8 @@ func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bo
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	replica := &MemberReplica{ctx: runCtx, hostCtx: ctx, cancel: cancel, running: self, identity: *identity,
-		trustFirstUse: browserSignIn || self.Paired(), pageConfigWrites: pageConfigWrites}
+		trustFirstUse: browserSignIn || self.Paired() || self.networkStartAsk() != 0, pageConfigWrites: pageConfigWrites,
+		hostApprovals: memberReplicaHostsApprovals(browserSignIn, pageConfigWrites)}
 	if join != nil {
 		replica.presence = join.presence
 	}
@@ -128,8 +132,15 @@ func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bo
 		replica.Close()
 		return nil, err
 	}
+	// an app's composition adds the replica's evs component itself; a page that is a full device has none to do it
+	var attach func(*MemberReplica) error
 	if join != nil && join.attach != nil {
-		if err := join.attach(replica); err != nil {
+		attach = join.attach
+	} else if pageConfigWrites {
+		attach = (*MemberReplica).attachEvs
+	}
+	if attach != nil {
+		if err := attach(replica); err != nil {
 			replica.Close()
 			return nil, err
 		}
@@ -145,6 +156,11 @@ func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bo
 		replica.Close()
 	}()
 	return replica, nil
+}
+
+// Whether a replica's core hosts its network's approval gate: a native app's and a full page's, which act for their person.
+func memberReplicaHostsApprovals(browserSignIn bool, pageConfigWrites bool) bool {
+	return !browserSignIn || pageConfigWrites
 }
 
 // Waits while this device goes over to another store, whose clients are being made: for a second or two the store in use
@@ -290,6 +306,9 @@ func (self *MemberReplica) Close() {
 		if self.evs != nil {
 			self.evs.Close()
 		}
+		if self.removeRevoke != nil {
+			self.removeRevoke()
+		}
 		if self.removeRecovery != nil {
 			self.removeRecovery()
 		}
@@ -399,6 +418,8 @@ func (self *MemberReplica) open() error {
 	keys.GkmGroupClient = group
 	self.group = group
 	self.installRecovery(group)
+	// a device or person removed here loses the keys at once (identity_revoke_group.go)
+	self.removeRevoke = running.InstallGroupRevokeEffects(group)
 	group.AttachHints(self.ctx, self.hints)
 	args, err := running.EvsClientArgs(keys, self.verifiedConfig, nil)
 	if err != nil {
@@ -414,6 +435,8 @@ func (self *MemberReplica) open() error {
 	// a move while the clients took their endpoints: each takes the newest store the listener heard
 	self.keepStoreClients(moves, nil, self.evs)
 	running.BindEvsFormat2(self.evs)
+	// a new file is versioned as the repo's, the network's or the platform's rules say
+	running.BindEvsVersioningRules(self.evs)
 	self.evs.EnablePrefixRules(running.EvsPrefixRulesArgs())
 	running.BindMemberSearch(self.ctx, func() (*EvsClient, error) {
 		evs := self.Evs()
@@ -434,9 +457,12 @@ func (self *MemberReplica) open() error {
 		HeadCheckClients: func() (*GkmGroupClient, *EvsClient) {
 			return self.group, self.evs
 		},
+		HostApprovals: self.hostApprovals,
 		// an app's device may be its network's first, which signs the Genesis at its first use, or its own island's
 		// (§7.9); a store join anchors the replica it opens to the joined store, whose Genesis is its holder's
 		BootstrapFirstOwner: self.running.Paired(),
+		// but an app's starts one only as its person asked, who may restore an export in its place
+		PairedWaits: true,
 		// a full member page signs no network's Genesis but its own browser island's
 		BootstrapOwnIsland: self.pageConfigWrites,
 	})
@@ -446,7 +472,6 @@ func (self *MemberReplica) open() error {
 	if err := self.follower.followIdentity(&self.identity); err != nil {
 		return err
 	}
-	self.hostDirectory()
 	return self.bindSearchRequester()
 }
 

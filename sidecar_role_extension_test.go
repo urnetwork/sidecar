@@ -42,7 +42,7 @@ func TestForwardingLegKeepsTheSidecarUnenrolled(t *testing.T) {
 		state:    NewMonitorValue(SidecarInstanceOpen),
 		document: &sidecarStateDocument{RetainedNetworks: []sidecarRetainedNetwork{retained}},
 	}
-	if err := instance.ConfirmNewNetworkDevice(networkId); !errors.Is(err, ErrSidecarStartOverStore) {
+	if err := instance.ConfirmNewNetworkDevice(networkId, SidecarSignIn{}); !errors.Is(err, ErrSidecarStartOverStore) {
 		t.Errorf("confirming a lost device returned %v", err)
 	}
 	record := SidecarNetworkRecord{NetworkId: networkId, ClientId: Id{3}, SidecarId: Id{4}, ConnectInstanceId: Id{5}, Generation: 1}

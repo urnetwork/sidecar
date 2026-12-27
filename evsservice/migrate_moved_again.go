@@ -7,6 +7,8 @@
 //	         boundary and vouches for nothing new; the ref's head may have gone on since
 //	signer   its signer is the caller, a repo admin at the pin it names, which evs retains, and in its newest state: who
 //	         could not sign a new move here now signs none again
+//	proof    it carries the held one's refs_proof unchanged. The log's merge entry judges by that proof once no reader
+//	         retains the pin (evs_moved_statement.go's again row), so one without it would lose the history for good
 //	other    a signer signs its own again never (404, as before): a reader takes that one while its signer stands
 //	order    by If-Match, so two admins at once leave one of the two; one at a pin below the held one's is answered as
 //	         taken and changes nothing while the held one's signer still stands
@@ -19,6 +21,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -101,6 +105,10 @@ func (self *EvsEngine) serveMovedAgain(request *EvsRequest, signed []byte) bool 
 		if bytes.Equal(stored, signed) {
 			request.Reply(&protocol.EvsPushReply{Version: boundary.Version})
 			return true
+		}
+		if held.GetRefsProof() != nil && !proto.Equal(held.GetRefsProof(), offered.GetRefsProof()) {
+			request.NoteRefIds(boundary.RefId)
+			return refuse(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		}
 		signerId, err := sidecar.EvsMovedSignerId(stored)
 		if err != nil {

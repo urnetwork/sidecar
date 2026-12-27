@@ -18,9 +18,9 @@ type evsGitQueueSlot struct {
 	Seq uint64 `json:"seq"`
 }
 
-// Whether a verified head covered this edit or a tip conflict ended it.
+// Whether a verified head covered this edit, or a tip conflict or the loss of its commits ended it.
 func (self *evsQueueGit) retired() bool {
-	return self.Covered || self.TipConflict
+	return self.Covered || self.TipConflict || self.Lost
 }
 
 // Reserve before moving the local ref. A restart can discard an unlinked reservation under the apply lock.
@@ -48,7 +48,7 @@ func (self *EvsGitReceiver) reserveGit(ctx context.Context, refId Id, journal *E
 		if err := queue.loadWithLock(); err != nil {
 			return err
 		}
-		if online != nil && queue.pendingBySource[source.GenesisSha256] != 0 {
+		if online != nil && queue.behindWithLock(*source, self.mount.RepoId) {
 			return errEvsQueueEnqueued
 		}
 		store, err := queue.store()
@@ -151,6 +151,10 @@ func (self *EvsGitReceiver) recoverGit(ctx context.Context, refId Id, journal *E
 		journal.deleteUpdate(update.Seq)
 		return self.engine.state.writeJournal(refId, journal)
 	}
+	if journal.Remade {
+		// mend's to judge
+		return nil
+	}
 	if record.Git.Accepted {
 		if update.State == EvsJournalReceived {
 			return ErrEvsJournalInvalid
@@ -232,8 +236,8 @@ func (self *EvsGitSyncEngine) coverGit(ref *EvsGitRef, journal *EvsJournalRef, u
 	return queue.killed("git.covered")
 }
 
-// The longest leading run of the ref at the front of this source's queue. A different ref, producer,
-// provenance or foreground owner ends the run even if the next local update is already the mount's tip.
+// The longest leading run of the ref at the front of its repo's changes for this source. A different ref or repo,
+// producer, provenance or foreground owner ends the run even if the next local update is already the mount's tip.
 func (self *evsQueue) gitPrefix(first *evsQueueRecord, journal *EvsJournalRef) (*EvsJournalUpdate, error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -251,8 +255,9 @@ func (self *evsQueue) gitPrefix(first *evsQueueRecord, journal *EvsJournalRef) (
 		if err != nil {
 			return nil, err
 		}
-		if r.setAside() || r.Source == nil || !r.Source.sameStore(*first.Source) {
-			// what an import set aside is delivered nowhere, so nothing waits behind it
+		if r.setAside() || r.Source == nil || !r.Source.sameStore(*first.Source) || r.Seq < first.Seq {
+			// another store's, or an older change of a repo that is held; what an import set aside is delivered nowhere,
+			// so nothing waits behind it
 			continue
 		}
 		if r.Kind != EvsQueueKindGit || r.Git == nil || r.Git.RefId != first.Git.RefId ||
@@ -290,6 +295,19 @@ func (self *EvsGitReceiver) publishQueued(ctx context.Context, refId Id) error {
 	if err != nil {
 		return err
 	}
+	if err := self.engine.stand(ctx); err != nil {
+		return err
+	}
+	if err := self.mend(ctx, refId); err != nil {
+		if errors.Is(err, ErrSidecarServiceTokenNoClient) {
+			return self.holdOfflineAtLocal(ctx, refId)
+		}
+		if _, offline := EvsHolderOfflineOf(err); offline {
+			self.queue(refId, self.settings.QueueRetryInterval)
+			return nil
+		}
+		return err
+	}
 	if source == nil {
 		if self.repoDeleted() {
 			// evs takes no push until the repo is restored, and each try builds and seals the whole of it
@@ -315,7 +333,7 @@ func (self *EvsGitReceiver) publishQueued(ctx context.Context, refId Id) error {
 	if err != nil {
 		return err
 	}
-	first, err := queue.oldest(source)
+	first, err := queue.oldestBefore(*source, self.mount.RepoId)
 	if err != nil && !errors.Is(err, errEvsQueueStoreChanged) {
 		return err
 	}
@@ -342,7 +360,7 @@ func (self *EvsGitReceiver) publishQueued(ctx context.Context, refId Id) error {
 	return err
 }
 
-// An unbound mount leaves the record waiting and blocks only that authenticated source.
+// An unbound mount leaves the record waiting and holds only its repo's changes for that authenticated source.
 func (self *EvsMounts) deliverGit(ctx context.Context, first *evsQueueRecord) (bool, error) {
 	mount, ok := self.Get(first.RepoId)
 	if !ok || mount.receiver == nil {
@@ -366,10 +384,16 @@ func (self *EvsGitReceiver) deliverGit(ctx context.Context, first *evsQueueRecor
 	if source == nil || !first.Source.sameStore(*source) {
 		return false, errEvsQueueStoreChanged
 	}
+	if err := self.engine.stand(ctx); err != nil {
+		return false, err
+	}
 	if err := self.recoverGitTransfer(ctx, refId, source); err != nil {
 		return false, err
 	}
 	if err := self.engine.recoverConflictHandoff(ctx, refId, source); err != nil {
+		return false, err
+	}
+	if err := self.mend(ctx, refId); err != nil {
 		return false, err
 	}
 	var current *evsQueueRecord
@@ -380,7 +404,7 @@ func (self *EvsGitReceiver) deliverGit(ctx context.Context, first *evsQueueRecor
 			if err != nil {
 				return err
 			}
-			if current, err = queue.oldest(source); err != nil {
+			if current, err = queue.oldestOf(*source, first.RepoId); err != nil {
 				return err
 			}
 			if current == nil || current.QueueId != first.QueueId || current.Git == nil || current.Seq != first.Seq || current.RepoId != first.RepoId {
@@ -452,6 +476,10 @@ func (self *EvsGitReceiver) deliverGit(ctx context.Context, first *evsQueueRecor
 		self.client.emit(SidecarEvent{Kind: SidecarEventEvsConflict, RepoId: &current.RepoId, RefId: &refId, RequestId: &current.QueueId})
 		return true, nil
 	}
+	if current.Git.Lost {
+		current.State, current.Code = EvsQueueRefused, EvsQueueCodeContent
+		return true, queue.end(current)
+	}
 	current.State = EvsQueueCommitted
 	return true, queue.end(current)
 }
@@ -492,7 +520,7 @@ func (self *EvsGitReceiver) releaseGit(ctx context.Context, online *evsQueueOnli
 			return err
 		}
 		delete(queue.foreground, record.QueueId)
-		queue.pendingBySource[record.Source.GenesisSha256]--
+		queue.leaveLaneWithLock(record)
 		queue.countSourceWithLock(record, -1)
 		follow = !current.Git.retired()
 		return nil
@@ -645,7 +673,7 @@ func (self *EvsGitReceiver) resolveLinked(ctx context.Context, refId Id, source 
 // Adopt only proven LOCAL edits from a pre-slot journal. Their relative order is known on this ref.
 // Admission starts at the present tail of the source queue. No timestamp reconstructs historic cross-kind order.
 func (self *EvsGitReceiver) admitLegacy(ctx context.Context, refId Id, journal *EvsJournalRef) error {
-	if journal.Source == nil || journal.Conflict != nil || len(journal.Attempts) != 0 || journal.HoldCode != "" {
+	if journal.Source == nil || journal.Conflict != nil || len(journal.Attempts) != 0 || journal.HoldCode != "" || journal.Remade {
 		return nil
 	}
 	needed := false
@@ -672,7 +700,7 @@ func (self *EvsGitReceiver) admitLegacy(ctx context.Context, refId Id, journal *
 		if update.Queue != nil {
 			continue
 		}
-		if err := self.reserveGit(ctx, refId, journal, update, &evsGitReceiveCommand{}, nil); err != nil {
+		if err := self.reserveGit(ctx, refId, journal, update, &evsGitReceiveCommand{runTainted: update.Tainted}, nil); err != nil {
 			return err
 		}
 		if err := self.recoverGit(ctx, refId, journal, update); err != nil {
@@ -732,6 +760,7 @@ func (self *EvsGitSyncEngine) transferGit(from Id, original *EvsJournalRef, to I
 	updates[len(updates)-1].New = evsOidText(&intent.Commit)
 	if len(target.Updates) == 0 {
 		target.RefName, target.Source, target.TransferFrom = intent.RefName, original.Source, &from
+		target.Remade = original.Remade
 		target.Updates = updates
 		target.NextSeq = updates[len(updates)-1].Seq
 		if err := self.state.writeJournal(to, target); err != nil {
@@ -895,7 +924,7 @@ func (self *EvsGitReceiver) settleGitTip(ctx context.Context, first *evsQueueRec
 				ref.SettleStopped = true
 				return self.engine.state.writeGitRef(ref)
 			}
-			settled = &evsGitSettled{conflictRef: made.name, conflictCommit: made.commit, conflictFrom: made.from}
+			settled = &evsGitSettled{conflictRef: made.name, conflictCommit: made.commit, conflictFrom: made.from, conflictTainted: made.tainted}
 			return nil
 		}
 		record.Git.TipConflict = true

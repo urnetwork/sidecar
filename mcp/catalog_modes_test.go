@@ -139,7 +139,7 @@ func TestMcpCatalogDocumentRowsAndModes(t *testing.T) {
 	}
 	// the daemon requests an enclave itself (tools_enclave.go), and the hosted address serves its own
 	if enclaveCreate := byName["enclave_create"]; enclaveCreate == nil || enclaveCreate.Local != McpAvailabilityServed ||
-		enclaveCreate.Hosted != McpAvailabilityControlPlane || enclaveCreate.Milestone != "M14" {
+		enclaveCreate.Hosted != McpAvailabilityControlPlane || enclaveCreate.Milestone != "M14" || enclaveCreate.HostedMilestone != "M14" {
 		t.Errorf("enclave_create is %+v", enclaveCreate)
 	}
 	// both harnesses' run tools are served, from their one registration
@@ -252,7 +252,8 @@ func TestMcpCatalogPlaceholdersListAndAnswer(t *testing.T) {
 		data.NextTool != "enclave_create" || data.Install != McpCatalogInstallUrl {
 		t.Errorf("ur answers %+v", data)
 	}
-	if data := answerOf("thread_file", map[string]any{}); data.Answer != McpAvailabilityNotAvailableYet || data.Milestone != "M11" {
+	// a tool that has landed names no milestone where a daemon leaves it out
+	if data := answerOf("thread_file", map[string]any{}); data.Answer != McpAvailabilityNotAvailableYet || data.Milestone != "" {
 		t.Errorf("thread_file answers %+v", data)
 	}
 	if sunk := env.sink.sunk(); len(sunk) != 0 {

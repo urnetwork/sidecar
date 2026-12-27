@@ -282,7 +282,7 @@ func (self *Sidecar) CosignMemberProposal(ctx context.Context, args *MemberCosig
 		return nil, ErrSidecarActPresence
 	}
 	cosign := &MemberCosign{Proposal: proposal}
-	act.recheck = func() error {
+	act.ready = func() error {
 		// what it does now is told by the log's end, which this device may not have read yet
 		if _, err := self.newestMemberState(ctx); err != nil {
 			return err

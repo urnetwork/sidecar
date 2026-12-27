@@ -124,6 +124,7 @@ func TestQuotaRateKeysResolveToTheirRows(t *testing.T) {
 		{key: QuotaRateKeyClosureBytes(sidecarId), subjectId: sidecarId, window: QuotaRateWindowUtcDay, limitKey: "evs_closure_bytes_per_day", floorLimitKey: "evs_closure_bytes_floor", minLimit: QuotaClosureUploadMaxByteCount},
 		{key: QuotaRateKeyErasurePush, window: QuotaRateWindowMinute, limitKey: "evs_erasure_pushes_per_min", minLimit: 60, fixed: true, classOnly: true},
 		{key: QuotaRateKeyDrop, window: QuotaRateWindowUtcDay, limitKey: "evs_drops_per_day", tiered: true},
+		{key: QuotaRateKeyDropUploadBytes, window: QuotaRateWindowUtcDay, limitKey: "evs_drop_upload_bytes_per_day", minLimit: 8 * 1024 * 1024},
 		{key: QuotaRateKeyDropPreview(repoId), subjectId: repoId, window: QuotaRateWindowUtcDay, limitKey: "evs_drop_previews_per_day"},
 		{key: QuotaRateKeyReadReceipt(repoId), subjectId: repoId, window: QuotaRateWindowUtcDay, limitKey: "evs_read_receipts_per_repo_day"},
 	}
@@ -234,6 +235,10 @@ func TestQuotaRateLimitsReadTheFloor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dropUploads, err := ParseQuotaRateKey(QuotaRateKeyDropUploadBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
 	mib := int64(1024 * 1024)
 	cases := []struct {
 		rule   *QuotaRateRule
@@ -249,6 +254,10 @@ func TestQuotaRateLimitsReadTheFloor(t *testing.T) {
 		{rule: drops, limits: map[string]int64{"evs_drops_per_day": 7}, want: 7},
 		{rule: drops, limits: map[string]int64{"evs_drops_per_day": -1}, want: -1},
 		{rule: erasures, limits: map[string]int64{"evs_erasure_pushes_per_min": 1}, want: 60},
+		// a drop's own uploads: one whole segment at least, whatever pro.yml sets or lacks
+		{rule: dropUploads, limits: nil, want: 8 * mib},
+		{rule: dropUploads, limits: map[string]int64{"evs_drop_upload_bytes_per_day": 1}, want: 8 * mib},
+		{rule: dropUploads, limits: map[string]int64{"evs_drop_upload_bytes_per_day": 1024 * mib}, want: 1024 * mib},
 	}
 	for _, c := range cases {
 		limits := &QuotaLimits{Tier: "free", Limits: c.limits}
@@ -471,7 +480,8 @@ func TestQuotaClosurePacingPerSNeverReadsBelowFour(t *testing.T) {
 }
 
 // Owner decision 522's dark rules are the limits only pro.yml sets with no floor: drops, drop previews and read
-// receipts. The closure rates, allowance and pacing and the erasure push class never are.
+// receipts. The closure rates, allowance and pacing, the erasure push class and the allowance of a drop's own uploads
+// never are.
 func TestQuotaRateRulesDarkAreThePlansAlone(t *testing.T) {
 	sidecarId, repoId := connect.NewId(), connect.NewId()
 	for _, c := range []struct {
@@ -484,6 +494,7 @@ func TestQuotaRateRulesDarkAreThePlansAlone(t *testing.T) {
 		{key: QuotaRateKeyClosureUpload(sidecarId), dark: false},
 		{key: QuotaRateKeyClosureBytes(sidecarId), dark: false},
 		{key: QuotaRateKeyErasurePush, dark: false},
+		{key: QuotaRateKeyDropUploadBytes, dark: false},
 	} {
 		rule, err := ParseQuotaRateKey(c.key)
 		if err != nil {

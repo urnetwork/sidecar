@@ -31,6 +31,7 @@ type tlsSignInTestBackend struct {
 	namesErr    error
 	localPolicy *AclLocalPolicy
 	published   []*TlsPublishResult
+	ownOthers   []Id
 	writer      bool
 	// the source the saves edit, a document's or a block-alone record's; nil for none
 	source  []byte
@@ -64,10 +65,17 @@ func (self *tlsSignInTestBackend) publishes() []*TlsPublishResult {
 	return self.published
 }
 
-func (self *tlsSignInTestBackend) mayEditRules() bool {
+func (self *tlsSignInTestBackend) ownOther(deviceId Id) bool {
+	return slices.Contains(self.ownOthers, deviceId)
+}
+
+func (self *tlsSignInTestBackend) mayEditRules() error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.writer
+	if self.writer {
+		return nil
+	}
+	return ErrConfigWriterNotWriter
 }
 
 // As Sidecar.SaveTlsBlock: the edit applied to the source, a pin where it changed a byte and none where it did not.
@@ -176,6 +184,31 @@ func TestTlsPublishRulesStateJoinsGrantsPublishesAndTheBlock(t *testing.T) {
 		`"open_routes":false,"visitor_pays":"off","routes":[{"prefix":"/","mode":"required"}],"invites":[]}]}`
 	if string(encoded) != want {
 		t.Errorf("the state\n%s\nwant\n%s", encoded, want)
+	}
+	// the one other device of the person's own that may publish a name is named: nobody else's nor this one, nor one of
+	// several, nor where this device publishes it
+	other, second := NewId(), NewId()
+	backend.ownOthers = []Id{other, second}
+	for name, publishers := range map[string][]Id{"one other": {other}, "not theirs": {NewId()}, "several": {other, second}, "none": nil} {
+		backend.names[0].Publishers, backend.names[1].Publishers = publishers, publishers
+		state, err := tlsSignInStateOf(backend)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if publisher := state.Endpoints[1].Publisher; (publisher != nil) != (name == "one other") || publisher != nil && *publisher != other || state.Endpoints[0].Publisher != nil {
+			t.Errorf("%s: %v, %v", name, publisher, state.Endpoints[0].Publisher)
+		}
+	}
+	// paying turned off here says so until api ended what visitors agreed to, and only then
+	for _, pending := range []bool{true, false} {
+		backend.published[0].ChargesToEnd = pending
+		state, err := tlsSignInStateOf(backend)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state.Endpoints[0].ChargesPending != pending || state.Endpoints[1].ChargesPending {
+			t.Errorf("with charges to end %t: %+v, %+v", pending, state.Endpoints[0], state.Endpoints[1])
+		}
 	}
 	// no compiled head: every endpoint's default, no invite
 	backend.localPolicy = nil
@@ -375,8 +408,13 @@ func TestTlsPublishRulesOnANonWriter(t *testing.T) {
 		t.Errorf("routes: %+v, %v", result, err)
 	}
 	result, err = tlsSetSignInInvites(t.Context(), backend, "tls/443/blog", []string{"ada@example.com"}, SidecarActConfirmed)
-	if err != nil || result.Rules != TlsSignInRulesNotConfigWriter {
+	if err != nil || result.Rules != TlsSignInRulesNotConfigWriter || result.RoleRefused {
 		t.Errorf("invites: %+v, %v", result, err)
+	}
+	backend.saveErr = ErrAclPolicyRole
+	result, err = tlsSetSignInRoutes(t.Context(), backend, "tls/443/blog", testTlsSignInRoutes, SidecarActConfirmed)
+	if err != nil || result.Rules != TlsSignInRulesNotConfigWriter || !result.RoleRefused || result.GrantNeeded {
+		t.Errorf("routes under a role that sets none: %+v, %v", result, err)
 	}
 	backend.saveErr = ErrAclSaveStale
 	if _, err := tlsSetSignInRoutes(t.Context(), backend, "tls/443/blog", testTlsSignInRoutes, SidecarActConfirmed); !errors.Is(err, ErrAclSaveStale) {
@@ -570,7 +608,7 @@ func TestTlsPublishRulesOnASidecarWithNoConfig(t *testing.T) {
 	if _, err := sidecar.TlsSignInState(); !errors.Is(err, ErrTlsPublishUnavailable) {
 		t.Errorf("the state: %v", err)
 	}
-	if (&sidecarTlsSignInBackend{sidecar: sidecar}).mayEditRules() {
+	if err := (&sidecarTlsSignInBackend{sidecar: sidecar}).mayEditRules(); !errors.Is(err, ErrConfigWriterNotWriter) || errors.Is(err, ErrAclPolicyRole) {
 		t.Error("a Sidecar with no config writes rules")
 	}
 	// in the network it is enrolled in, so the network passes and the missing state answers

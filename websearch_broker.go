@@ -30,6 +30,10 @@ const (
 	webSearchOutcomesPath  = "/v1/search/outcomes"
 )
 
+// search_off's reason where one engine alone is closed, by an operator, by the engine's gate or since the signer pays it
+// no more: the next engine may take over (websearch_engine.go). An identifier of the broker's refusals.
+const WebSearchReasonEngine = "engine"
+
 // The broker's admission of search authorizations, and its intake of outcomes. Safe for concurrent use.
 type WebSearchBroker interface {
 	// GET compute/v1/search/admission: nil where the broker takes this device's searches, its web search clause accepted

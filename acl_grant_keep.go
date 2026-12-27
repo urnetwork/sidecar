@@ -22,9 +22,9 @@
 //	          in the network's config up to its GrantActivate's receipt within its caller's bound (landedEffect and
 //	          awaitGrant, the one wait §13.10's publish, MCP's socket_listen and Sidecar.Listen's tls/ and smtp/
 //	          listens take, as a forward's confirmForwardGrant waits), so the caller acts on a grant the log holds
-//	          where the network's gates read it; one the engine does not hold by then leaves the use uncertain, never
-//	          not_done, since the grant may still land, its error naming the grant (AclGrantUnconfirmedError), and the
-//	          same call made again completes it
+//	          where the network's gates read it; one the engine does not hold by then, or whose post's answer was lost,
+//	          leaves the use uncertain, never not_done, since the grant may still land, its error naming the grant
+//	          (AclGrantUnconfirmedError), and the same call made again completes it
 //	named     that call made again once the engine holds the grant passes the gate as standing under it (§16.6's step
 //	          2), whose empty key the grant component answers with nothing; the kept action's effect answers there the
 //	          grant its own decision activated (priorGrant), so its caller names that grant as it names one its use
@@ -53,9 +53,13 @@ import (
 // uncertain, never not_done, and the same call made again completes it.
 var ErrAclGrantUnconfirmed = errors.New("acl grant not confirmed in this device's engine")
 
+// The grant a decision on this very action activated ended before the action's own end, as a revoked one does: nobody
+// asks it again but by asking another end.
+var ErrAclGrantEnded = errors.New("acl grant ended")
+
 // The grant a use activated, which this device's engine does not hold in force yet (the file header's landed row), and
-// why its wait ended: awaitGrant's answer, so its caller can name the grant the same call made again completes on.
-// The grant_id is an opaque id (I-13). errors.Is matches ErrAclGrantUnconfirmed and the cause.
+// why its wait ended, awaitGrant's answer, or that its post is still pending, so its caller can name the grant the same
+// call made again completes on. The grant_id is an opaque id (I-13). errors.Is matches ErrAclGrantUnconfirmed and the cause.
 type AclGrantUnconfirmedError struct {
 	GrantId []byte
 	Err     error
@@ -196,14 +200,14 @@ func aclStandingGrantAction(base *protocol.CanonicalAction, request *AclGrantReq
 // the grant its own decision activated, which the gate takes as standing (§16.6's step 2) and so answers with an empty
 // reference, names that grant again by it.
 func (self *AclGrantFiler) priorGrant(action *StoredCanonicalAction, detail *SidecarActionDetail, runId *Id, agentId *Id, now time.Time) ([]byte, bool) {
-	if self == nil || self.sidecar == nil || self.engine == nil || action == nil {
+	if self == nil || self.sidecar == nil || self.aclEngine() == nil || action == nil {
 		return nil, false
 	}
 	gate, err := self.sidecar.ApprovalGate()
 	if err != nil || gate.inbox.ensureLoaded() != nil {
 		return nil, false
 	}
-	state := self.engine.State()
+	state := self.aclState()
 	if state == nil {
 		return nil, false
 	}
@@ -293,7 +297,7 @@ func (self *aclKeptGrantEffect) Run(ctx context.Context, effectKey []byte) ([]by
 
 // Whether this device's engine holds grantId in force at now.
 func (self *AclGrantFiler) grantStands(grantId []byte, now time.Time) bool {
-	state := self.engine.State()
+	state := self.aclState()
 	if state == nil {
 		return false
 	}
@@ -310,7 +314,7 @@ func (self *AclGrantFiler) awaitGrant(ctx context.Context, config AclGrantConfig
 	unconfirmed := func(err error) error {
 		return &AclGrantUnconfirmedError{GrantId: bytes.Clone(grantId), Err: err}
 	}
-	if self.sidecar == nil || self.engine == nil {
+	if self.sidecar == nil || self.aclEngine() == nil {
 		return unconfirmed(errors.New("no engine to hold the grant"))
 	}
 	clock := self.sidecar.clock

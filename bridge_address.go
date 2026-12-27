@@ -263,30 +263,13 @@ func (self *BridgeAddressPlan) lowerHostFree(hostBits uint32) bool {
 	return bridgeHostBitsValid(hostBits) && hostBits < bridgeUpperHostBits && !self.ledger.HostBitsTaken(hostBits)
 }
 
-// An address to propose for a host that holds none: a free /32 of the lower /17, drawn evenly with random
-// (crypto/rand's reader when nil); once the lower /17 is full, the highest free /32 of the upper /17 that no alias or
-// exposed prefix holds. ErrBridgeAddressesExhausted when the block has none. The log decides: the caller files it
-// and reads the ledger again.
+// An address to propose for a host that holds none: a free /32 of the lower /17, drawn evenly with random (crypto/rand's
+// reader when nil); once the lower /17 is full, the highest free /32 of the upper /17 that no alias or exposed prefix
+// holds. ErrBridgeAddressesExhausted when the block has none. The log decides: the caller files it and reads the ledger
+// again. Where a Team's roles have ranges, its address policy says which of them (teamBridgeAddressPolicy).
 func AllocateBridgeAddress(plan *BridgeAddressPlan, random io.Reader) (uint32, error) {
-	if random == nil {
-		random = rand.Reader
-	}
-	freeCount := bridgeLowerHostCount - plan.ledger.LowerTakenCount()
-	if 0 < freeCount {
-		// an even draw over the free hosts: the index-th free one in address order
-		index, err := bridgeRandomBelow(random, uint32(freeCount))
-		if err != nil {
-			return 0, err
-		}
-		for hostBits := uint32(0x100); hostBits < bridgeUpperHostBits; hostBits += 1 {
-			if !plan.lowerHostFree(hostBits) {
-				continue
-			}
-			if index == 0 {
-				return plan.block.address | hostBits, nil
-			}
-			index -= 1
-		}
+	if ipv4, free, err := allocateBridgeAddressWhere(plan, random, func(hostBits uint32) bool { return true }); err != nil || free {
+		return ipv4, err
 	}
 	for hostBits := uint32(0xffff); bridgeUpperHostBits <= hostBits; hostBits -= 1 {
 		if plan.upperHostFree(hostBits) {

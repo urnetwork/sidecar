@@ -51,6 +51,8 @@ type threadWorkHost struct {
 	// the merge of a branch such a container holds (thread_finish_container.go)
 	branch  func(files *threadContainerFiles) ThreadFinishRunner
 	approve func(ctx context.Context, action *SidecarAction) error
+	// takes Harness.threadFinishLookup from the gate again; nil where none was put there
+	unregister func()
 	// where a request for the person's approval stands, by the clock of those approvals; nil refuses to wait for one
 	approvals HarnessApprovals
 	clock     Clock
@@ -178,12 +180,13 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 	previous := map[string]ThreadFinishStep{}
 	// Why an item can't be finished now. Alone, it is what the sheet says. Among others it is left out with a line of
 	// its own and stays open, and nothing waits on it.
-	blocked := func(v *ThreadVersion, need string, why string) bool {
+	blocked := func(v *ThreadVersion, need string, by ThreadBlock, why string) bool {
 		if d.preview.Blocked == "" {
-			d.preview.Blocked, d.preview.Need = why, need
+			d.preview.Need = need
+			d.preview.block(by.Id, by.Text, why)
 		}
 		if choice.All {
-			d.preview.Lines = append(d.preview.Lines, threadLeftOutLine(v.Thread, why))
+			d.preview.note(ThreadNote{Id: ThreadNoteStaysOpen, Text: threadLeftOutName(v.Thread)}, threadLeftOutLine(v.Thread, why))
 		}
 		return choice.All
 	}
@@ -241,7 +244,7 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			runner = host.branch(held)
 		}
 		if runner == nil {
-			if blocked(v, "", host.noSession(v)) {
+			if blocked(v, "", ThreadBlock{Id: ThreadBlockedOpenHarness, Text: t.Where.Repository}, host.noSession(v)) {
 				continue
 			}
 			return nil
@@ -259,43 +262,44 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		}
 		if held != nil {
 			if why := held.finishBlocked(err); why != "" {
-				need := ""
+				need, by := "", ThreadBlock{Id: ThreadBlockedEnclave, Text: held.name}
 				if errors.Is(err, errThreadContainerPull) {
-					need = "practice"
+					need, by = "practice", ThreadBlock{Id: ThreadBlockedPractice}
 				}
-				if blocked(v, need, why) {
+				if blocked(v, need, by, why) {
 					continue
 				}
 				return nil
 			}
 		}
 		if errors.Is(err, ErrThreadNoSession) {
-			if blocked(v, "", host.noSession(v)) {
+			if blocked(v, "", ThreadBlock{Id: ThreadBlockedOpenHarness, Text: t.Where.Repository}, host.noSession(v)) {
 				continue
 			}
 			return nil
 		}
 		if errors.Is(err, ErrThreadSessionBusy) {
-			if blocked(v, "", host.sessionBusy(v)) {
+			if blocked(v, "", ThreadBlock{Id: ThreadBlockedRunBusy}, host.sessionBusy(v)) {
 				continue
 			}
 			return nil
 		}
 		if errors.Is(err, errThreadContainerBranch) {
 			// a linked worktree's changes, or files uncommitted on the default branch
-			if blocked(v, "", threadNeedsBranch(HarnessSanitizeLine(cmp.Or(t.Where.Worktree, t.Where.Repository)))) {
+			folder := HarnessSanitizeLine(cmp.Or(t.Where.Worktree, t.Where.Repository))
+			if blocked(v, "", ThreadBlock{Id: ThreadBlockedNeedsBranch, Text: folder}, threadNeedsBranch(folder)) {
 				continue
 			}
 			return nil
 		}
 		if choice.All && err != nil && ctx.Err() == nil {
 			// nothing takes it from here, as its repository can't be read: no one item keeps the others from being finished
-			why := "This work can't be finished from here now"
+			why, by := "This work can't be finished from here now", ThreadBlock{Id: ThreadBlockedUnreadable}
 			if errors.Is(err, ErrThreadReviewChanged) {
 				// its branch moved, or is merged already: its own sheet, or the next scan, says which
-				why = "This work changed since it was found. Review it by itself"
+				why, by = "This work changed since it was found. Review it by itself", ThreadBlock{Id: ThreadBlockedChanged}
 			}
-			blocked(v, "", why)
+			blocked(v, "", by, why)
 			continue
 		}
 		if err != nil {
@@ -308,13 +312,14 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			return ErrThreadReviewChanged
 		}
 		if step.Practice == "" {
-			ask := fmt.Sprintf("Merge into %s and push, or open a pull request?", step.Target)
+			ask, by := fmt.Sprintf("Merge into %s and push, or open a pull request?", step.Target), ThreadBlock{Id: ThreadBlockedPractice, Text: step.Target}
 			if choice.All && choice.Repository == "" {
 				// a practice is chosen for one repository, and the whole list has many
-				blocked(v, "", ask)
+				blocked(v, "", by, ask)
 				continue
 			}
-			d.preview.Need, d.preview.Blocked = "practice", ask
+			d.preview.Need = "practice"
+			d.preview.block(by.Id, by.Text, ask)
 			return nil
 		}
 		if err := GitCheckRefName(GitBranchPrefix + step.Target); err != nil {
@@ -325,13 +330,13 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		}
 		covered := false
 		if held == nil {
-			if covered, err = host.policy.standing(*step); err != nil {
+			if covered, err = host.policy.standing(ctx, *step); err != nil {
 				return err
 			}
 		}
 		if covered && !v.Flagged && !choice.Always {
 			d.work.standing[step.Thread] = true
-			d.preview.Lines = append(d.preview.Lines, step.Repository+" — Finish without asking")
+			d.preview.note(ThreadNote{Id: ThreadNoteStanding, Text: step.Repository}, step.Repository+" — Finish without asking")
 		}
 		prior, found := previous[step.lane()]
 		if session, ok := runner.(threadSessionExecution); found && ok && choice.All && step.Practice == ThreadFinishMerge {
@@ -341,7 +346,7 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			if step.Target == prior.Target && step.repeats(plan.Items) {
 				// a branch's commits and its uncommitted files are two threads of one checkout, whose session merges a
 				// branch once: the sheet says that the later one waits, and is not refused for it
-				blocked(v, "", fmt.Sprintf("Other work is merged into %s first. Finish this after it", HarnessSanitizeLine(step.Target)))
+				blocked(v, "", ThreadBlock{Id: ThreadBlockedOtherFirst, Text: HarnessSanitizeLine(step.Target)}, fmt.Sprintf("Other work is merged into %s first. Finish this after it", HarnessSanitizeLine(step.Target)))
 				continue
 			}
 			step.After = prior.Thread
@@ -373,7 +378,7 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		}
 		return ErrThreadNeedsOwner
 	}
-	d.preview.Blocked, d.preview.Need = "", ""
+	d.preview.Blocked, d.preview.BlockedBy, d.preview.Need = "", nil, ""
 	if !plan.valid() {
 		return ErrThreadInvalid
 	}
@@ -385,11 +390,16 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 
 // The line of a batch's sheet for work that stays open.
 func threadLeftOutLine(t *Thread, why string) string {
+	return fmt.Sprintf("Stays open: %s. %s", threadLeftOutName(t), why)
+}
+
+// Such work by its repository and branch.
+func threadLeftOutName(t *Thread) string {
 	what := t.Where.Repository
 	if t.Where.Branch != "" {
 		what += "  " + t.Where.Branch
 	}
-	return fmt.Sprintf("Stays open: %s. %s", HarnessSanitizeLine(what), why)
+	return HarnessSanitizeLine(what)
 }
 
 // Rebuild the exact ordered personal scope before any effect. A standing
@@ -524,7 +534,7 @@ func (self *Harness) threadFinishLookup(ctx context.Context, canonical []byte, e
 	case untouched:
 		if plan.Always {
 			// the standing approval itself is kept before the first claim
-			if kept, err := self.threads.work.policy.standing(plan.Items[0]); err != nil || kept {
+			if kept, err := self.threads.work.policy.standing(ctx, plan.Items[0]); err != nil || kept {
 				return uncertain, err
 			}
 		}
@@ -549,7 +559,7 @@ func (self *threadDecision) finishRepositories(ctx context.Context, host *thread
 	for _, step := range plan.Items {
 		groups[step.lane()] = append(groups[step.lane()], step)
 		if self.work.standing[step.Thread] {
-			if covered, err := host.policy.standing(step); err != nil || !covered {
+			if covered, err := host.policy.standing(ctx, step); err != nil || !covered {
 				return ErrThreadReviewChanged
 			}
 		}
@@ -733,7 +743,7 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 	}
 	_, attached := runner.(threadSessionExecution)
 	if self.work.standing[step.Thread] {
-		if covered, err := host.policy.standing(step); err != nil || !covered {
+		if covered, err := host.policy.standing(ctx, step); err != nil || !covered {
 			return ErrThreadReviewChanged
 		}
 	}
@@ -761,7 +771,7 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 	// The command hook must also recheck the exact claimed row before each effect.
 	currentClaim := func(ctx context.Context) error {
 		if self.work.standing[step.Thread] {
-			if covered, err := host.policy.standing(step); err != nil || !covered {
+			if covered, err := host.policy.standing(ctx, step); err != nil || !covered {
 				return ErrThreadReviewChanged
 			}
 		}

@@ -11,6 +11,8 @@ import (
 	"math"
 	"net/http"
 	"slices"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Inputs held by the writer's host. Members are email proposals from its own accepted
@@ -19,6 +21,10 @@ import (
 type AclWriterSubjects struct {
 	Members  map[string]Id
 	Networks []*Sidecar
+	// Keeps what the head's resolve file holds for each name that it holds, so only new ones are asked for: an edit in
+	// place of the document in force names nobody anew by leaving a rule as it is. An email stays its member's while
+	// that member is live. A whole document that a person pushes leaves this false and is looked up afresh.
+	Held bool
 }
 
 // The writer needs a member-directory proposal for these policy emails before it can preview.
@@ -44,10 +50,55 @@ type aclWriterSubjectResolver struct {
 	root         string
 	labels       *NetworkLabelTable
 	unreadLabels error
+	// what the head holds, nil for a save that asks for every name
+	held *aclWriterHeld
+}
+
+// The rows of a head's resolve file, by name.
+type aclWriterHeld struct {
+	// the live members' alone
+	members  map[string]Id
+	networks map[string]Id
+	// zero for a client that no binding names
+	clients map[Id]Id
+}
+
+// Reads whom the head's policy names now, by its own table, without those who left.
+func newAclWriterHeld(state *ConfigState, head *ConfigHead) (*aclWriterHeld, error) {
+	resolve := &protocol.ConfigResolution{}
+	if err := aclSaveDecode(head, ConfigHeadResolvePath, resolve); err != nil {
+		return nil, err
+	}
+	self := &aclWriterHeld{members: map[string]Id{}, networks: map[string]Id{}, clients: map[Id]Id{}}
+	for _, row := range resolve.GetMembers() {
+		if memberId, err := IdFromBytes(row.GetMemberId()); err == nil && state.Member(memberId) != nil {
+			self.members[row.GetEmail()] = memberId
+		}
+	}
+	for _, row := range resolve.GetNetworks() {
+		if networkId, err := IdFromBytes(row.GetNetworkId()); err == nil {
+			self.networks[row.GetText()] = networkId
+		}
+	}
+	for _, row := range resolve.GetClients() {
+		clientId, err := IdFromBytes(row.GetClientId())
+		if err != nil {
+			continue
+		}
+		if self.clients[clientId], err = IdFromBytes(row.GetSidecarId()); err != nil {
+			self.clients[clientId] = Id{}
+		}
+	}
+	return self, nil
 }
 
 // Accepts the proposed email mapping only while its member is live in the signed state.
 func (self *aclWriterSubjectResolver) ResolveMember(ctx context.Context, email string) (Id, bool, error) {
+	if self.held != nil {
+		if memberId, found := self.held.members[email]; found {
+			return memberId, true, nil
+		}
+	}
 	memberId, ok := self.subjects.Members[email]
 	if !ok || memberId == (Id{}) || self.state.Member(memberId) == nil {
 		return Id{}, false, fmt.Errorf("%w: %s has no live member in the signed network state", ErrAclPolicyInvalid, email)
@@ -58,6 +109,11 @@ func (self *aclWriterSubjectResolver) ResolveMember(ctx context.Context, email s
 // The same root and lookup mode as a policy or .ur: labels, live aliases and retiring aliases.
 // A legacy network name and a DNS answer for another enrollment never enter the table.
 func (self *aclWriterSubjectResolver) ResolveNetwork(ctx context.Context, text string) (Id, bool, error) {
+	if self.held != nil {
+		if networkId, found := self.held.networks[text]; found {
+			return networkId, true, nil
+		}
+	}
 	if self.labels == nil {
 		table := &NetworkLabelTable{}
 		networks := slices.Clone(self.subjects.Networks)
@@ -126,6 +182,11 @@ func aclWriterNetworkLabel(ctx context.Context, running *Sidecar) (NetworkLabelR
 
 // Verifies the client's signed binding against its sidecar's admission in the writer's network.
 func (self *aclWriterSubjectResolver) ResolveClient(ctx context.Context, clientId Id) (Id, bool, error) {
+	if self.held != nil {
+		if sidecarId, found := self.held.clients[clientId]; found {
+			return sidecarId, sidecarId != (Id{}), nil
+		}
+	}
 	if self.writer.sidecarApi == nil {
 		return Id{}, false, errors.New("no identity service for the client's binding")
 	}
@@ -158,6 +219,16 @@ func (self *Sidecar) aclWriterPlan(ctx context.Context, source []byte, subjects 
 	if subjects == nil {
 		subjects = &AclWriterSubjects{}
 	}
+	resolver := &aclWriterSubjectResolver{writer: self, subjects: subjects, state: state}
+	if subjects.Held {
+		if resolver.held, err = newAclWriterHeld(state, head); err != nil {
+			return nil, err
+		}
+		emails = slices.DeleteFunc(emails, func(email string) bool {
+			_, found := resolver.held.members[email]
+			return found
+		})
+	}
 	// A previous head pins that policy's email mapping. The new save takes the host's
 	// invitation record or a fresh directory proposal, including emails named only in tests.
 	if subjects.Members == nil && len(emails) > 0 {
@@ -170,7 +241,6 @@ func (self *Sidecar) aclWriterPlan(ctx context.Context, source []byte, subjects 
 	if err != nil {
 		return nil, err
 	}
-	resolver := &aclWriterSubjectResolver{writer: self, subjects: subjects, state: state}
 	return PlanAclSave(ctx, &AclSaveInput{
 		Policy: source, Head: head, State: state, Now: self.clock.Now(), Limits: aclWriterLimits(quota, self.aclWriterSettings()),
 		ResolveScope: state.TeamScope, Resolver: resolver,

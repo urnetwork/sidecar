@@ -13,7 +13,7 @@
 // filed with --rules (D-TEAM-26; owner decision 699; QD-1207): the record stands under that signer, as every reader
 // holds it, until one of them files another.
 
-package main
+package cli
 
 import (
 	"context"
@@ -41,7 +41,8 @@ func init() {
 // What the versioning methods act on, of the network a call names (namedSidecar).
 type urAdminVersioningTarget interface {
 	versioningRules(network string) (*protocol.VersioningRules, bool, error)
-	saveVersioningRules(ctx context.Context, network string, rules *protocol.VersioningRules) error
+	// Answers the records the save left out of the head.
+	saveVersioningRules(ctx context.Context, network string, rules *protocol.VersioningRules) ([]*sidecar.ConfigLeftOutRecord, error)
 	// The head's records whose signer no longer stands (sidecar.CarriedConfigRecords).
 	carriedConfigRecords(ctx context.Context, network string) ([]*sidecar.ConfigCarriedRecord, error)
 }
@@ -63,12 +64,14 @@ func (self *urDaemonNetwork) carriedConfigRecords(ctx context.Context, network s
 }
 
 // A confirmed control call.
-func (self *urDaemonNetwork) saveVersioningRules(ctx context.Context, network string, rules *protocol.VersioningRules) error {
+func (self *urDaemonNetwork) saveVersioningRules(ctx context.Context, network string, rules *protocol.VersioningRules) ([]*sidecar.ConfigLeftOutRecord, error) {
 	running, err := self.namedSidecar(network)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return running.SaveVersioningRules(ctx, rules, sidecar.SidecarActConfirmed)
+	return running.ConfigSaveLeftOut(func() error {
+		return running.SaveVersioningRules(ctx, rules, sidecar.SidecarActConfirmed)
+	})
 }
 
 // One rule as --rules writes it.
@@ -158,6 +161,8 @@ type urVersioningReply struct {
 	Carried *sidecar.ConfigCarriedRecord `json:"carried,omitempty"`
 	// The daemon could not read the head's records now, so Carried says nothing.
 	CarriedUnknown bool `json:"carried_unknown,omitempty"`
+	// The records a save left out of the head, signed by a device that may not sign them; empty for none.
+	LeftOut []*sidecar.ConfigLeftOutRecord `json:"left_out,omitempty"`
 }
 
 // admin.versioning.save's params.
@@ -217,7 +222,11 @@ func urAdminVersioningMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return nil, versioning.saveVersioningRules(ctx, params.Network, rules)
+				leftOut, err := versioning.saveVersioningRules(ctx, params.Network, rules)
+				if err != nil {
+					return nil, err
+				}
+				return &urVersioningReply{LeftOut: leftOut}, nil
 			},
 		},
 	}
@@ -258,9 +267,11 @@ func runUrAdminVersioning(ctx context.Context, cli *urCli, options docopt.Opts) 
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodAdminVersioningSave, &urVersioningParams{Network: network, Rules: text}, true, nil); err != nil {
+	reply := &urVersioningReply{}
+	if err := cli.callDaemon(ctx, urMethodAdminVersioningSave, &urVersioningParams{Network: network, Rules: text}, true, reply); err != nil {
 		return err
 	}
+	cli.printConfigLeftOut(reply.LeftOut)
 	cli.printf("the network's VersioningRules are saved\n")
 	return nil
 }

@@ -61,7 +61,8 @@ type DaemonCall struct {
 	daemon *Daemon
 	// The session's hello.
 	Hello *DaemonHello
-	// The request's params, as sent.
+	// The request's params, as sent. They are cleared as the handler ends, so what keeps them takes a copy
+	// (DaemonSettings.EndedParamsFill).
 	Params json.RawMessage
 	// The network argument as sent, for a Network method.
 	Network string
@@ -77,6 +78,11 @@ type DaemonCall struct {
 	// The ur that sent the call confirmed it on /dev/tty or in an app's UI (D-CORE-13). Only control mode sets it;
 	// any same-uid process can forge it (owner decision 47).
 	Confirmed bool
+	// The person's other device sent it over a management link (Sidecar.answerNames), so Confirmed says that they opened
+	// the link and not that they confirmed this call.
+	linked bool
+	// The requests that the person's press waited on, nil where its caller doesn't say (WithPersonWaits).
+	waits *[]Id
 	// Closed once the session's caller is gone: its connection ended or failed, or it sent a line past the request
 	// bound. The handler's context does not end with it, a Long method's aside, so a call a caller left still finishes
 	// as before; a long poll ends its wait on it (daemon_events.go). Nil, which never closes, for a call no session
@@ -127,6 +133,27 @@ func (self *SidecarApi) daemonSecret() {}
 
 // A secret no reply carries.
 func (self *keychain) daemonSecret() {}
+
+// A reply that hands one secret to the person's own app, once they unlocked for it (mail_secret_daemon.go; owner
+// decision 1102). It is no exception to the walk above, which goes over it too: the marker only has the daemon write
+// it past the buffers it keeps, and clear it.
+type daemonUnlockedReply interface {
+	// Adds the reply's JSON to line, which has room for unlockedByteCount more.
+	appendUnlocked(line []byte) []byte
+	unlockedByteCount() int
+	// Clears the secret in the reply itself.
+	clearUnlocked()
+}
+
+// The response line of an unlocked reply, in one buffer of its own.
+func daemonUnlockedLine(id json.RawMessage, reply daemonUnlockedReply) []byte {
+	const head, middle, tail = `{"jsonrpc":"2.0","id":`, `,"result":`, "}\n"
+	line := make([]byte, 0, len(head)+len(id)+len(middle)+reply.unlockedByteCount()+len(tail))
+	line = append(append(append(line, head...), id...), middle...)
+	line = append(reply.appendUnlocked(line), tail...)
+	reply.clearUnlocked()
+	return line
+}
 
 // Secret types the root does not own, so they cannot carry the method.
 var daemonSecretTypes = map[reflect.Type]bool{
@@ -221,6 +248,13 @@ func daemonCallNetwork(params json.RawMessage) string {
 	return withNetwork.Network
 }
 
+// Overwrites a call's params once they are done with.
+func (self *Daemon) endParams(params json.RawMessage) {
+	for i := range params {
+		params[i] = self.settings.EndedParamsFill
+	}
+}
+
 // The response to one request line of a session, or nil for a notification, which has no id and gets no answer. run
 // runs the method's handler under the request bound, which the session gives; a Long method's runs under its session,
 // and a Finishes method's under the daemon.
@@ -230,6 +264,13 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	if err := json.Unmarshal(line, request); err != nil {
 		return &daemonRpcResponse{JsonRpc: "2.0", Id: json.RawMessage("null"), Error: &DaemonRpcError{Code: daemonRpcParseError, Message: "parse error"}}
 	}
+	// the params are a copy of the line's, and go as the line does: with the handler's end, or here where none ran
+	handled := false
+	defer func() {
+		if !handled {
+			self.endParams(request.Params)
+		}
+	}()
 	id := request.Id
 	answer := func(code int, message string) *daemonRpcResponse {
 		if id == nil {
@@ -251,15 +292,17 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	if !ok {
 		return answer(daemonRpcMethodNotFound, "method not found")
 	}
-	defer self.answerRequest()()
-	if !method.KeepsLocks {
-		self.reopenKeychain(request.Method)
+	if !request.UrQuiet {
+		defer self.answerRequest()()
 	}
 	confirmed := hello.Mode == DaemonModeControl && request.UrConfirmed
 	if method.Confirm && !confirmed {
 		return answer(DaemonRpcConfirmationRequired, "this call needs a person's confirmation on /dev/tty or in an app")
 	}
-	call := &DaemonCall{daemon: self, Hello: hello, Params: request.Params, Confirmed: confirmed, SessionDone: session.done, Notify: session.notify}
+	if !request.UrQuiet && !method.KeepsLocks && !self.unlocksKeychain(request.Method) {
+		self.useKeychains(hello)
+	}
+	call := &DaemonCall{daemon: self, Hello: hello, Params: request.Params, Confirmed: confirmed, waits: request.UrWaits, SessionDone: session.done, Notify: session.notify}
 	if method.allNetworks != nil && method.allNetworks(request.Params) {
 		if hello.Mode != DaemonModeControl {
 			return answer(DaemonRpcFailedPrecondition, "host-wide search requires a control session")
@@ -283,6 +326,12 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		return answer(daemonRpcInvalidParams, err.Error())
 	}
 	call.Agent = agent
+	handled = true
+	var sign *agentSign
+	var start *SidecarStart
+	if call.Sidecar != nil {
+		start = call.Sidecar.StartOf()
+	}
 	if method.Long || method.Finishes {
 		run = func(handler func(ctx context.Context) (any, error)) (any, error, bool) {
 			ended := session.done
@@ -293,6 +342,14 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		}
 	}
 	result, err, timedOut := run(func(ctx context.Context) (any, error) {
+		defer self.endParams(call.Params)
+		peerCtx := withDaemonPeer(ctx, hello)
+		// also of a call that is refused before its handler
+		defer func() { sign = notedAgentSign(peerCtx) }()
+		ctx, err := self.ruledContext(peerCtx, method, call)
+		if err != nil {
+			return nil, err
+		}
 		if request.UrUnwaited {
 			ctx = WithoutHolderWait(ctx)
 		}
@@ -300,17 +357,41 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 			// a caller that is gone hears nothing, and its request goes on
 			bound.tellWaits(func(waiting bool) { call.Notify(DaemonNotifyRequestWaits, &DaemonRequestWaits{Waiting: waiting}) })
 		}
+		ctx, end := withStatementCall(self.personStartContext(ctx, method.Name, call), call.statementOrigin(ctx, method.Name))
+		defer end()
 		return method.Handler(withDaemonCall(ctx, call), call)
 	})
 	if timedOut {
 		return answer(DaemonRpcTimeout, "the call timed out")
 	}
 	if err != nil {
-		return answer(DaemonRpcFailed, err.Error())
+		response := answer(daemonFailureCode(err), err.Error())
+		if response != nil {
+			failure := err
+			if call.Sidecar != nil {
+				failure = call.Sidecar.StorageFailure(err)
+				// a handler that sets its device itself, as some tests' do, has no start from before its call
+				if start != nil {
+					failure = start.Failure(failure)
+				}
+			}
+			response.Error.Data = newDaemonRpcErrorData(failure)
+			if sign != nil {
+				response.Error.AgentMark, response.Error.AgentProgram = sign.mark, sign.program
+			}
+		}
+		return response
 	}
 	if err := checkDaemonReplyTo(result, self.settings.Local.ReplyMaxDepth); err != nil {
 		self.log.Errorf("[daemon]method %s answered a secret, which no reply carries", request.Method)
 		return answer(daemonRpcInternalError, "internal error")
+	}
+	if unlocked, ok := result.(daemonUnlockedReply); ok {
+		if id == nil {
+			unlocked.clearUnlocked()
+			return nil
+		}
+		return &daemonRpcResponse{JsonRpc: "2.0", Id: id, unlocked: daemonUnlockedLine(id, unlocked)}
 	}
 	encoded, err := json.Marshal(result)
 	if err != nil {
@@ -320,4 +401,29 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		return nil
 	}
 	return &daemonRpcResponse{JsonRpc: "2.0", Id: id, Result: encoded}
+}
+
+// A handler's refusal with the code an app tells it by.
+type daemonRefusal struct {
+	code int
+	err  error
+}
+
+// The wrapped error's text.
+func (self *daemonRefusal) Error() string {
+	return self.err.Error()
+}
+
+// Gives the wrapped error to errors.Is and errors.As.
+func (self *daemonRefusal) Unwrap() error {
+	return self.err
+}
+
+// The code a handler's error answers: its own, or DaemonRpcFailed.
+func daemonFailureCode(err error) int {
+	var refusal *daemonRefusal
+	if errors.As(err, &refusal) {
+		return refusal.code
+	}
+	return DaemonRpcFailed
 }

@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -382,21 +383,60 @@ func TestEnsureWritableCommitsThenRotatesThenRefuses(t *testing.T) {
 	}
 }
 
+// The config repo's heads are its writers' alone, and every member's device files statements, whose sealed bodies go
+// under its generation: EnsureSealable gives a device that writes no head the key, rotated past whoever was removed, and
+// gives none to a read_only or a removed device, nor in any other repo.
+func TestAMembersDeviceSealsItsStatementsInTheConfigAndWritesNoHead(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
+	// it reads the config and writes none of it
+	c := world.flows[world.c]
+	if _, err := c.client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Fatalf("a config head by a device that writes none: %v", err)
+	}
+	if key, err := c.client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
+		t.Fatalf("a statement of the same device: %v", err)
+	}
+	if key, err := world.flows[world.a].client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
+		t.Errorf("a statement of a config writer: %v", err)
+	}
+	if _, err := world.flows[world.p].client.EnsureSealable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Errorf("a statement of a read_only device: %v", err)
+	}
+
+	// what the removed device holds is never what the next statement goes under
+	world.revoke(world.x)
+	world.stateFor()
+	if key, err := c.client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 2 || key.Cause() != sidecar.GkmCauseRemove {
+		t.Fatalf("a statement after a removal: %v", err)
+	}
+	if _, err := world.flows[world.x].client.EnsureSealable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Errorf("a statement of the removed device: %v", err)
+	}
+
+	general := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	if _, err := general.flows[general.c].client.EnsureSealable(general.ctx, general.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Errorf("a reader of another repo: %v", err)
+	}
+}
+
 // An agents' enclave reads the config and writes none of its heads, and its own address still seals to the newest
 // generation (owner decision 737). It commits and rotates nothing, so past a shrink it waits for a writer's rotation.
-func TestEnsureWritableSealsAnEnclavesOwnConfigStatements(t *testing.T) {
+func TestEnsureSealableSealsAnEnclavesOwnConfigStatements(t *testing.T) {
 	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
 	enclave := world.admitEnclaveSigner()
 	world.grant(false, enclave)
 	world.stateFor()
 	client := world.hold(enclave, world.gen1).client
-	if key, err := client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
+	if key, err := client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
 		t.Fatalf("the enclave's key of the config: %v", err)
+	}
+	if _, err := client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Fatalf("a config head by the enclave: %v", err)
 	}
 
 	world.revoke(world.c)
 	world.stateFor()
-	if _, err := client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmWait) {
+	if _, err := client.EnsureSealable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmWait) {
 		t.Fatalf("a key a revoked device holds: %v", err)
 	}
 	if commits, claims := world.store.callCount("CommitEpoch"), world.store.callCount("ClaimGeneration"); commits != 0 || claims != 0 {
@@ -405,13 +445,13 @@ func TestEnsureWritableSealsAnEnclavesOwnConfigStatements(t *testing.T) {
 	if _, err := world.flows[world.a].client.EnsureWritable(world.ctx, world.repoId); err != nil {
 		t.Fatal(err)
 	}
-	if key, err := client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != 2 {
+	if key, err := client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 2 {
 		t.Fatalf("the enclave's key once a writer rotated: %v", err)
 	}
 
 	enclave.row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
 	world.stateFor()
-	if _, err := client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+	if _, err := client.EnsureSealable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
 		t.Fatalf("a read_only reader of the config: %v", err)
 	}
 }
@@ -521,6 +561,61 @@ func TestTheWitnessStopHoldsNoRemoveOrRotation(t *testing.T) {
 	}
 }
 
+// A device that was given no key of its person's vault yet says so while another of their devices that held it stands.
+// Where no such device is left it says that instead, once a look half a minute after the first still finds none: the key
+// may be lost, and opening another device wouldn't help. It says neither where gkm is out of reach.
+func TestAVaultsMissingKeyIsNamedWhileAnotherDeviceThatHeldItStands(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(world *gkmFlowWorld)
+		reason string
+	}{
+		{name: "another device that held it stands", change: func(world *gkmFlowWorld) {}, reason: sidecar.RecordVaultWaitingKey},
+		{name: "gkm is out of reach", change: func(world *gkmFlowWorld) { world.store.setDown(true) }},
+		{name: "that device was removed", change: func(world *gkmFlowWorld) { world.revoke(world.a) }, reason: sidecar.RecordVaultWaitingKeyNoDevice},
+		{name: "no other device is known to have held it", change: func(world *gkmFlowWorld) { world.repo.Admins = nil }, reason: sidecar.RecordVaultWaitingKeyNoDevice},
+		{name: "gkm is out of reach and that device was removed", change: func(world *gkmFlowWorld) {
+			world.revoke(world.a)
+			world.store.setDown(true)
+		}},
+		{name: "another person's vault", change: func(world *gkmFlowWorld) { world.repo.OwnerMemberId = sidecar.NewId().Bytes() }},
+	} {
+		world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_VAULT)
+		world.repo.OwnerMemberId = world.memberId.Bytes()
+		world.repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: world.a.id.Bytes(), Signer: world.a.id.Bytes(), At: world.a.row.GetAdmittedAt()}}
+		// no KeyPackage, so no other device can give it the key
+		phone := world.admitReader("phone", 0)
+		world.grant(true, phone)
+		for _, device := range world.devices {
+			world.repo.ConsentedSidecarIds = append(world.repo.ConsentedSidecarIds, device.id.Bytes())
+		}
+		c.change(world)
+		world.stateFor()
+		client := world.flows[phone].client
+		waited := time.Duration(0)
+		// the second answer comes with what the first kept of gkm's generations
+		for _, wait := range []time.Duration{0, 29 * time.Second, time.Second} {
+			world.clock.Advance(wait)
+			waited += wait
+			reason := c.reason
+			if reason == sidecar.RecordVaultWaitingKeyNoDevice && waited < 30*time.Second {
+				reason = sidecar.RecordVaultWaitingKey
+			}
+			_, current := client.CurrentRepoKey(world.ctx, world.repoId)
+			_, first := client.RepoKey(world.ctx, world.repoId, 1)
+			_, write := client.EnsureWritable(world.ctx, world.repoId)
+			for call, err := range map[string]error{"CurrentRepoKey": current, "RepoKey": first, "EnsureWritable": write} {
+				if err == nil || sidecar.RecordVaultWaitingReason(err) != reason {
+					t.Errorf("%s, %s after %s: %q for %v", c.name, call, waited, sidecar.RecordVaultWaitingReason(err), err)
+				}
+			}
+			if !errors.Is(current, sidecar.ErrGkmUnavailable) {
+				t.Errorf("%s: %v", c.name, current)
+			}
+		}
+	}
+}
+
 // §11.12's shred: ForgetRepo drops the repo's keys, GenRotates, pins and MLS state, and nothing of the repo answers
 // from the keychain after.
 func TestForgetRepoDropsEveryRecordAndTheGroupsState(t *testing.T) {
@@ -585,5 +680,49 @@ func TestAProcessWithoutTheStateRunsNoFlow(t *testing.T) {
 	b.stateless = false
 	if key, err := b.client.CurrentRepoKey(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
 		t.Errorf("the holder's CurrentRepoKey: %v", err)
+	}
+}
+
+// A repo that somebody deletes for good is forgotten by each device that held its keys, with nobody asking it to: as the
+// deletion reaches it, and at its next start where it was cut off before that.
+func TestADeviceForgetsARepoThatWasDeletedForGood(t *testing.T) {
+	for _, starts := range []bool{false, true} {
+		world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+		b := world.flows[world.b]
+		if _, err := b.client.RepoKey(world.ctx, world.repoId, 1); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(world.ctx)
+		defer cancel()
+		hints, err := sidecar.NewGkmHints(ctx, &sidecar.GkmHintsArgs{Clock: world.clock})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer hints.Close()
+		if !starts {
+			b.client.AttachHints(ctx, hints)
+		}
+		world.repo.Deletion = &protocol.AclRepoDeletionRow{
+			DeletionId: sidecar.NewId().Bytes(), Now: true, DeletedAt: world.nextPosition(), DeletedTimeMs: world.now.UnixMilli(), Signer: world.a.id.Bytes(),
+		}
+		world.stateFor()
+		if starts {
+			if names, err := b.secrets.List(""); err != nil || len(names) == 0 {
+				t.Fatalf("nothing held before the start: %v", err)
+			}
+			b.client.AttachHints(ctx, hints)
+		}
+		for deadline := time.Now().Add(30 * time.Second); ; runtime.Gosched() {
+			names, err := b.secrets.List("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(names) == 0 {
+				break
+			}
+			if deadline.Before(time.Now()) {
+				t.Fatalf("starts %t: still held: %v", starts, names)
+			}
+		}
 	}
 }

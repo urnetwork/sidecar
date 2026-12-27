@@ -16,7 +16,7 @@
 // the agent key, which other programs read, to a file under the instance's state directory, mode 0600. ur prints where
 // each is.
 
-package main
+package cli
 
 import (
 	"bytes"

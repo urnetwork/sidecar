@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -110,11 +111,14 @@ func TestEnclaveImageCloudRecipeSelectsTheDistribution(t *testing.T) {
 		`snapshot="$recipe/ubuntu/snapshot.conf"`, `configs="$recipe/ubuntu"`,
 		`SOURCE_DATE_EPOCH=$(sed -n 's/^Environment=SOURCE_DATE_EPOCH=//p' "$snapshot")`,
 		`cat "$configs/$role/mkosi.conf" "$snapshot" > "$profile/mkosi.conf"`,
-		`for package in $(cat "$recipe/$role/packages"); do`,
+		`for package in $(cat "$recipe/$role/packages"; cat "$recipe/$role/packages.$distribution" 2>/dev/null); do`,
 	} {
 		if !strings.Contains(script, field) {
 			t.Errorf("build.sh needs %q", field)
 		}
+	}
+	if runtime.GOOS == "js" {
+		t.Skip("a Worker starts no process: the native legs run the recipe for its refusals")
 	}
 	for _, arguments := range [][]string{
 		{"/nonexistent/input", "/nonexistent/output", "1", "fedora"},
@@ -149,6 +153,9 @@ func testMeasuredCloudUnit(t *testing.T, recipe, cloud string) []byte {
 
 // The default image still uses the original broker unit verbatim.
 func TestEnclaveImageBootUnit(t *testing.T) {
+	if runtime.GOOS == "js" {
+		t.Skip("a Worker starts no process: the native legs run the recipe's script")
+	}
 	recipe := filepath.Join("enclave", "image")
 	broker, err := os.ReadFile(filepath.Join(recipe, "ur-enclave-boot.service"))
 	if err != nil {

@@ -3,7 +3,7 @@
 // The person's update lock (DESIGN-COMPUTE §45.10) on a Unix system: an exclusive flock on update.lock beside their
 // update state, which the kernel drops when its holder dies.
 
-package main
+package cli
 
 import (
 	"errors"

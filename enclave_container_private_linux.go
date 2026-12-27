@@ -192,7 +192,7 @@ func (self *enclaveContainerLinuxSystem) RunPrivate(ctx context.Context, plan *E
 		Credential: &syscall.Credential{},
 	}
 	process.enclaveContainerLinuxProcess = &enclaveContainerLinuxProcess{cmd: cmd}
-	closeLeaf, err := self.execLeaf(command.CgroupPath, process.enclaveContainerLinuxProcess)
+	closeLeaf, err := self.execLeaf(command.CgroupPath, plan.ExecLimits, process.enclaveContainerLinuxProcess)
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,6 @@
 # Handoff to the implementation developer: "Post-AI Privacy" and the products slices
 
-*2026-12-24. For whoever builds ur.io in the mmm repo. The design is [DESIGN-THIRD-PASS.md, entry 5](DESIGN-THIRD-PASS.md#5-urio-post-ai-privacy-and-real-screens-on-the-products-stack-ui-112). No site code has changed. Line numbers are from mmm's `origin/main` at 2c9856434 and `origin/ui-parity/site-products` at c52e3d31c. Both move daily, so search for the names.*
+*2026-12-24. For whoever builds ur.io in the mmm repo. The design was entry 5 of the third pass, and is folded since 2026-12-25: into [DESIGN-UI.md, "ur.io"](DESIGN-UI.md#urio), and parts C to G into its "Five features of 2026-12-24". Its numbers changed there: UI-112 to UI-155 are UI-138 to UI-181, and Q-UI-112 to Q-UI-133 are Q-UI-139 to Q-UI-160. Entry 6 is [DESIGN-COMPUTE.md §59](DESIGN-COMPUTE.md#59-privacy-tiers-for-models-and-providers). Below, the note keeps the numbers it was written with. No site code has changed. Line numbers are from mmm's `origin/main` at 2c9856434 and `origin/ui-parity/site-products` at c52e3d31c. Both move daily, so search for the names.*
 
 ## In short
 
@@ -120,7 +120,7 @@ In `ExplodedConnect.jsx`, each deck is an `<svg>` from `ART[key]` (line 1389, an
 - **The "Audited" seal keeps its scope** round the edge, and the callout gets a link to /audit. Don't use it on another plate: Burner, Bot and storage weren't audited.
 - **One-tap enclaves and harnesses on Bridge's rows are new too:** part D. Keep the seller, its pill and the price beside the button.
 - **The calendar card names who approved it.** Keep that line: a run that has read mail can't write to a calendar unasked (COMPUTE §23.9).
-- **`bitprecipice` is the owner's network** since 2026-12-24 (Q-UI-117), so the addresses shown at it are safe to ship. Don't show an address at any other.
+- **`bitprecipice` is the owner's network** since 2026-12-24 (Q-UI-117, which is Q-UI-144 in the other documents), so the addresses shown at it are safe to ship. Don't show an address at any other.
 - **Storage promises a name the app can't show yet.** It says "by Codex on laptop", but `file_open_target.go:180` in this repo sends a raw device ID, and a file on a disk has no writer at all. That is a fix in the core.
 - **Screen readers** skip the screens (`aria-hidden`), as they skip the drawings today. The callout has to stand alone, on phones too, where only the larger words can be read.
 - **Don't test Safari from its own snapshots.** Playwright's WebKit and `WKWebView.takeSnapshot` flatten 3D, so the upper plates seem to lie on the open one. Safari itself draws the stack right: checked on an iPad simulator, 2026-12-24. Use `simctl io screenshot` or a real screen.

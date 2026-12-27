@@ -4,7 +4,8 @@
 //
 //	darwin   the ur bundle's Secure Enclave key, ecdsa-p256-sha256, created with kSecAccessControlUserPresence and used
 //	         through a fresh LAContext each time (presence_darwin.go)
-//	windows  Windows Hello through webauthn.dll, webauthn-es256 (presence_windows.go)
+//	windows  Windows Hello through webauthn.dll, webauthn-es256, or webauthn-rs256 on a computer that makes no other
+//	         (presence_webauthn.go, presence_windows.go)
 //	linux    a FIDO2 key on hidraw over CTAP2, webauthn-es256 (presence_linux.go, presence_fido.go)
 //
 // Every provider asks the person itself, for biometry, a passcode or a touch, at each assertion; none caches one. The
@@ -14,13 +15,14 @@
 // its public half alone: no attestation is asked for, and what an authenticator says of its model stays on this host
 // (owner decision 608).
 
-package main
+package cli
 
 import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
 // §16.6's webauthn-es256 identifiers, as the root's protocol/bridge/signed_presence.go holds them: the rp id whose
@@ -32,6 +34,9 @@ const (
 	urPresenceCreateType = "webauthn.create"
 	urPresenceGetType    = "webauthn.get"
 )
+
+// How long an authenticator's prompt waits for the person.
+const urPresencePromptTimeout = 2 * time.Minute
 
 // A webauthn-es256 ceremony's client data JSON, as §16.6's per-use and countersign rows check it: its type, the
 // challenge base64url(SHA-256(message)), and the origin, never cross-origin.

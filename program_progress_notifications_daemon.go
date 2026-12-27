@@ -10,8 +10,8 @@
 //	program.finishes  {acknowledge?}: settles the notices the caller has shown, then answers the member's notices still
 //	                  pending, identifiers and a reason alone (DaemonProgramFinishesReply)
 //
-// Turning the switch is refused to a caller under a harness unless ur confirmed it on /dev/tty, as program.favorite
-// is (ErrProgramPersonAct). Reading the switch and the notices is not a person's act, as program.list is not.
+// Turning the switch is refused to a caller under a harness, as program.favorite is (program_daemon.go;
+// ErrProgramPersonAct). Reading the switch and the notices is not a person's act, as program.list is not.
 // NewDaemonProgramFinishMethods builds the same methods over a notifier the caller holds.
 
 package sidecar

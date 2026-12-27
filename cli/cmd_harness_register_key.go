@@ -1,6 +1,6 @@
 // Registration is a distinct opt-in. Starting the daemon, listing peers
 // or asking for an attachment can never consent to a new SSH key.
-package main
+package cli
 
 import (
 	"context"

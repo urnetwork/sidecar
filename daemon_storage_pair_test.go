@@ -88,6 +88,12 @@ func newDaemonStoragePairTestSidecar(t *testing.T) (*Sidecar, *testActAuthority,
 func daemonStoragePairMethodsByName(daemon *Daemon) map[string]*DaemonMethod {
 	methods := map[string]*DaemonMethod{}
 	for _, method := range DaemonStoragePairMethods(daemon) {
+		handler := method.Handler
+		method.Handler = func(ctx context.Context, call *DaemonCall) (any, error) {
+			// the dispatch says whose call it is, and a match asks at that daemon's desk
+			call.daemon = daemon
+			return handler(ctx, call)
+		}
 		methods[method.Name] = method
 	}
 	return methods

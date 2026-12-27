@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -219,7 +220,7 @@ func TestStorageMigrateMergeMailcfgResumeLeavesARemovedAddress(t *testing.T) {
 	test.require(removed, record(evsTestId("destination mailbox")))
 	test.write(test.destination, removed, nil)
 	result, err := storageMergeMailcfg(t.Context(), test.args)
-	if err != nil || *result != (StorageMergeResult{Written: 1, Kept: 1}) {
+	if err != nil || !reflect.DeepEqual(*result, StorageMergeResult{Written: 1, Kept: 1}) {
 		t.Fatalf("the resume: %+v, %v", result, err)
 	}
 	if read, _, err := test.destination.read(t, removed); !errors.Is(err, ErrEvsPathAbsent) {
@@ -236,7 +237,7 @@ func TestStorageMigrateMergeFileBesideADirectory(t *testing.T) {
 	merge.write(merge.destination, "trip/day.txt", []byte("the store's"))
 	merge.destination.server.know("trip (Pixel)")
 	result, err := storageMergeGeneral(t.Context(), merge.args)
-	if err != nil || *result != (StorageMergeResult{Written: 1, Beside: 1}) {
+	if err != nil || !reflect.DeepEqual(*result, StorageMergeResult{Written: 1, Beside: 1}) {
 		t.Fatalf("the merge: %+v, %v", result, err)
 	}
 	storageResumeTestRequire(t, merge.destination, map[string]string{
@@ -318,7 +319,8 @@ func TestStorageMigrateReplayRetriedForRoomAsksNothing(t *testing.T) {
 }
 
 // Two saved passwords and the forwarding address that a paused mail merge had created, removed in the destination before
-// the resume, one of the passwords erased, stay removed, and one removed there before the merge began is created.
+// the resume, one of the passwords erased, stay removed, and so does one removed there before the merge began: nothing is
+// created where a file ever stood.
 func TestStorageMigrateMergeMailResumeLeavesRemovedFiles(t *testing.T) {
 	const saved, before, erased = "vault/aa/entry-one", "vault/bb/entry-two", "vault/cc/entry-three"
 	test := newStorageMergeTest(t, protocol.RepoKind_REPO_KIND_MAILBOX)
@@ -329,10 +331,10 @@ func TestStorageMigrateMergeMailResumeLeavesRemovedFiles(t *testing.T) {
 	test.destination.server.know(saved, erased, MailForwardPath)
 	test.args.BeganMillis = test.args.Destination.Client().clock.Now().UnixMilli()
 	destination := &mailMergeEvsDestination{
-		repo: test.destination.repo, store: newMailEvsStore(test.destination.repo, nil, nil), settings: DefaultMailStoreSettings(), merge: test.args,
+		repo: test.destination.repo, store: newMailEvsStore(test.destination.repo, nil, nil), settings: DefaultMailStoreSettings(),
 	}
 	for _, path := range []string{saved, erased, MailForwardPath} {
-		if created, err := destination.Create(t.Context(), path, []byte("the source's")); err != nil || !created {
+		if created, err := destination.Create(t.Context(), path, bytes.NewReader([]byte("the source's"))); err != nil || !created {
 			t.Fatalf("%s in the first run: %t, %v", path, created, err)
 		}
 		if path == erased {
@@ -345,8 +347,8 @@ func TestStorageMigrateMergeMailResumeLeavesRemovedFiles(t *testing.T) {
 		}
 		test.write(test.destination, path, nil)
 	}
-	for path, want := range map[string]bool{saved: false, erased: false, MailForwardPath: false, before: true} {
-		if created, err := destination.Create(t.Context(), path, []byte("the source's")); err != nil || created != want {
+	for path, want := range map[string]bool{saved: false, erased: false, MailForwardPath: false, before: false} {
+		if created, err := destination.Create(t.Context(), path, bytes.NewReader([]byte("the source's"))); err != nil || created != want {
 			t.Errorf("%s in the resume: %t, %v", path, created, err)
 		}
 		// by the mailbox's own device: any other's read needs a receipt first (§16.8)

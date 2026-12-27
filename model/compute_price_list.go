@@ -45,10 +45,12 @@ import (
 	"fmt"
 	"math"
 	"math/bits"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -106,6 +108,9 @@ func (self *ComputePriceListSettings) Validate() error {
 	return nil
 }
 
+// The web search engines a catalog version may price, the default first.
+var computePriceListSearchEngines = []string{"brave", "parallel"}
+
 // The whole of a share in basis points: a unit, not a limit.
 const computePriceListBasisPoints int64 = 10_000
 
@@ -130,8 +135,14 @@ type ComputePriceList struct {
 	EnclaveSellers []*ComputePriceListEnclave `json:"-"`
 	// The private models, by blended input, cheapest first.
 	Models []*ComputePriceListModel `json:"models"`
-	// A web search's price, in nano-USD; 0 where the catalog version lists no search.
+	// The most a web search costs whichever engine answers it, in nano-USD; 0 where the catalog version lists no search.
 	SearchNanoUsd int64 `json:"search_nano_usd"`
+	// Each engine's price of a search, the default engine first; empty with SearchNanoUsd 0.
+	Searches []*ComputePriceListSearch `json:"searches,omitempty"`
+	// The least private pill of the search engines (DESIGN-COMPUTE §59), each one's own in Searches; and the page's words and companies for the public answer beside
+	// the list; empty and nil where the signed policy has no page.
+	SearchTier   sidecar.ModelTier                `json:"search_tier,omitempty"`
+	PrivacyTiers *sidecar.ComputePublicModelTiers `json:"-"`
 	// The compute tiers, in §48.4's order: Compute Mini, Compute Pro, Compute Ultra.
 	Plans []*ComputePriceListPlan `json:"plans"`
 	// What a purchase of credits may be, by card and by crypto.
@@ -187,6 +198,8 @@ type ComputePriceListEnclave struct {
 	ShapeId string `json:"shape_id"`
 	// The verified seller whose offer is the cheapest.
 	Provider string `json:"provider"`
+	// The most the seller's pill may say; empty where the signed policy has no page of the tiers.
+	Tier sidecar.ModelTier `json:"tier,omitempty"`
 	// The network's price of an hour, of a day and of about a month (730 hours), in nano-USD.
 	HourNanoUsd  int64 `json:"hour_nano_usd"`
 	DayNanoUsd   int64 `json:"day_nano_usd"`
@@ -202,6 +215,10 @@ type ComputePriceListModel struct {
 	Provider        string `json:"provider"`
 	Model           string `json:"model"`
 	ProviderModelId string `json:"provider_model_id"`
+	// The model's name as the apps show it (sidecar.InferModelShownName): "Qwen4 35B A3B".
+	Name string `json:"name"`
+	// The most the seller's pill may say; empty where the signed policy has no page of the tiers.
+	Tier sidecar.ModelTier `json:"tier,omitempty"`
 	// A third party's build of another model, shown "community build" (UI-72).
 	CommunityBuild bool `json:"community_build"`
 	// The catalog's three prices, and the blend the list shows for input.
@@ -221,6 +238,16 @@ type ComputePriceListModel struct {
 	CachedBilledMonthMs int64 `json:"cached_billed_month_ms"`
 }
 
+// One engine's price of a web search.
+type ComputePriceListSearch struct {
+	// brave or parallel.
+	Engine string `json:"engine"`
+	// In nano-USD.
+	NanoUsd int64 `json:"nano_usd"`
+	// Its pill (DESIGN-COMPUTE §59), empty where the signed policy has no page of them.
+	Tier sidecar.ModelTier `json:"tier,omitempty"`
+}
+
 // One seller's offer of a shape, as the hour's read gave it.
 type ComputePriceListShapeOffer struct {
 	Provider string
@@ -235,8 +262,8 @@ type ComputePriceListShapeOffer struct {
 type ComputePriceListArgs struct {
 	// The catalog version, as the catalog route serves it.
 	Catalog *protocol.InferCatalogAnswer
-	// A web search's price in the same version, in nano-USD; 0 for none.
-	SearchNanoUsd int64
+	// Each engine's price of a web search in the same version, in nano-USD; empty for none.
+	SearchNanoUsd map[string]int64
 	// The verified sellers' offers of each shape, from the hour's reads.
 	Shapes []*ComputePriceListShapeOffer
 	// The bench's measured cache use of a model, in basis points, from the signed policy, with true; false where it
@@ -245,6 +272,8 @@ type ComputePriceListArgs struct {
 	CacheUse func(provider string, model string) (int64, bool)
 	// Whether a model is a community build. nil marks none.
 	CommunityBuild func(provider string, providerModelId string) bool
+	// The signed policy, whose tiers the rows show. nil shows none.
+	Policy *sidecar.ComputePolicy
 	// The frontier comparison card's data. nil: the release's data file (ComputeFrontierReleaseData).
 	Frontier *ComputeFrontierData
 	// The local model's package labels and contexts, as the release cut exports them. nil: this release's file.
@@ -309,12 +338,17 @@ func ComputePriceListOf(args *ComputePriceListArgs) (*ComputePriceList, error) {
 		Enclaves:          ComputePriceListEnclaves(args.Shapes, ledger, settings),
 		EnclaveSellers:    computePriceListSellers(args.Shapes, ledger, settings),
 		Models:            computePriceListModels(args, settings),
-		SearchNanoUsd:     max(0, args.SearchNanoUsd),
 
 		Plans:                 plans,
 		Credits:               credits,
 		Paygo:                 paygo,
 		StorageGbMonthNanoUsd: ledger.StorageGbMonthNanoUsd,
+	}
+	for _, engine := range computePriceListSearchEngines {
+		if price := args.SearchNanoUsd[engine]; 0 < price {
+			list.Searches = append(list.Searches, &ComputePriceListSearch{Engine: engine, NanoUsd: price})
+			list.SearchNanoUsd = max(list.SearchNanoUsd, price)
+		}
 	}
 	if 0 < args.Catalog.GetPublishedMs() {
 		// the labs' prices are taken as of the version's publishing, so a version without that time draws no card
@@ -328,6 +362,29 @@ func ComputePriceListOf(args *ComputePriceListArgs) (*ComputePriceList, error) {
 			return nil, fmt.Errorf("%w: %w", ErrComputePriceList, err)
 		}
 		list.FrontierComparison = frontier
+	}
+	if args.Policy != nil {
+		list.PrivacyTiers = args.Policy.PublicModelTiers()
+		if list.PrivacyTiers != nil {
+			for i, engine := range computePriceListSearchEngines {
+				if tier := args.Policy.SearchTier(engine); i == 0 {
+					list.SearchTier = tier
+				} else {
+					list.SearchTier = list.SearchTier.Lower(tier)
+				}
+			}
+			for _, search := range list.Searches {
+				search.Tier = args.Policy.SearchTier(search.Engine)
+			}
+		}
+		for _, row := range list.Models {
+			if list.PrivacyTiers != nil {
+				row.Tier = args.Policy.TeeModelTier(row.Provider, row.Model)
+			}
+		}
+		for _, row := range slices.Concat(list.Enclaves, list.EnclaveSellers) {
+			row.Tier = args.Policy.PublicModelTier("enclave:" + row.Provider)
+		}
 	}
 	return list, nil
 }
@@ -516,6 +573,7 @@ func computePriceListModels(args *ComputePriceListArgs, settings *ComputePriceLi
 			Provider:            catalogModel.GetProvider(),
 			Model:               catalogModel.GetModel(),
 			ProviderModelId:     catalogModel.GetProviderModelId(),
+			Name:                sidecar.InferModelShownName(catalogModel.GetProvider(), catalogModel.GetModel()),
 			CommunityBuild:      communityBuild,
 			InputNanoUsd:        input,
 			CachedNanoUsd:       cached,

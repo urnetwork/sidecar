@@ -25,8 +25,8 @@ func TestDaemonSearchProgressStreamsBeforeTheAnswer(t *testing.T) {
 	}
 	world := newTestEngineWorld(t, func(settings *SidecarSearchSettings) { settings.PageByteCount = 600 }, documents...)
 	fakes := &testSearchBackends{tools: testSearchTools(t, world)}
-	started := startTestDaemon(t, nil)
-	if err := started.daemon.AddSidecar(NewId(), newSidecarBase(nil, cheapKeychainSettings())); err != nil {
+	started, networkId := startTestDaemon(t, nil), NewId()
+	if err := started.daemon.AddSidecar(networkId, withTestRuns(t, newSidecarBase(nil, cheapKeychainSettings()), networkId)); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range DaemonSearchMethods(fakes.backends()) {
@@ -93,8 +93,8 @@ func TestDaemonSearchSessionEndEndsCursors(t *testing.T) {
 	backends.sessionEnded = func(session Id) {
 		ended <- session
 	}
-	started := startTestDaemon(t, nil)
-	if err := started.daemon.AddSidecar(NewId(), newSidecarBase(nil, cheapKeychainSettings())); err != nil {
+	started, networkId := startTestDaemon(t, nil), NewId()
+	if err := started.daemon.AddSidecar(networkId, withTestRuns(t, newSidecarBase(nil, cheapKeychainSettings()), networkId)); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range DaemonSearchMethods(backends) {

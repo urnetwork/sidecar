@@ -1671,9 +1671,11 @@ func AclNoDocumentRules(net *Net) *Schedule {
 				}
 				// the implicit document's four requests rules: publish and listen by an admin for 7 days, a tagged
 				// sidecar's own asks by its owner or sponsor for 30, shares by an admin for 30, the directory's reach by
-				// the destination's owner on a device or presence key for 30
+				// the destination's owner on a device or presence key for 30; and two of features that are on in a network
+				// from its start: mail_rules' (owner decisions 1152, 1224), a device receives mail, by an admin, until that
+				// is taken back, and publish_until_ended's, a public name, by an admin, until it's ended
 				requests := acl.Rows().GetRequests()
-				if len(requests) != 4 {
+				if len(requests) != 6 {
 					return fmt.Errorf("%d requests rules", len(requests))
 				}
 				want := []struct {
@@ -1684,6 +1686,7 @@ func AclNoDocumentRules(net *Net) *Schedule {
 					{approver: protocol.AclAutogroup_ACL_AUTOGROUP_SELF, maxExpiry: 30 * 24 * time.Hour},
 					{approver: protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN, maxExpiry: 30 * 24 * time.Hour},
 					{approver: protocol.AclAutogroup_ACL_AUTOGROUP_DST_OWNER, maxExpiry: 30 * 24 * time.Hour},
+					{approver: protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN, maxExpiry: sidecar.AclMaxExpiryNone},
 				}
 				for _, rule := range want {
 					if !slices.ContainsFunc(requests, func(request *protocol.AclRequestRule) bool {
@@ -1699,6 +1702,29 @@ func AclNoDocumentRules(net *Net) *Schedule {
 				evidence := requests[directory].GetEvidence()
 				if !slices.Equal(evidence, []uint32{uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE), uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE)}) {
 					return fmt.Errorf("the directory's reach requests take evidence %v", evidence)
+				}
+				// of the two that may be asked without an end one lets a device listen for mail, and nothing else, and the
+				// other publish a name and listen there, and nothing else
+				endless := slices.DeleteFunc(slices.Clone(requests), func(request *protocol.AclRequestRule) bool {
+					return request.GetMaxExpirySeconds() != int64(sidecar.AclMaxExpiryNone/time.Second)
+				})
+				publishes := func(request *protocol.AclRequestRule) bool {
+					return slices.Contains(request.GetActions(), uint32(protocol.AclAction_ACL_ACTION_PUBLISH))
+				}
+				mail := slices.DeleteFunc(slices.Clone(endless), publishes)
+				for _, request := range endless {
+					if publishes(request) && (len(request.GetActions()) != 2 || !slices.Contains(request.GetActions(), uint32(protocol.AclAction_ACL_ACTION_LISTEN)) ||
+						slices.ContainsFunc(request.GetTargets(), func(target *protocol.AclTarget) bool {
+							return target.GetPublicName() != "*" && target.GetPublicName() != "tls/*"
+						})) {
+						return fmt.Errorf("the names that may be asked without an end: %v", request)
+					}
+				}
+				if len(endless) != 2 || len(mail) != 1 || !slices.Equal(mail[0].GetActions(), []uint32{uint32(protocol.AclAction_ACL_ACTION_LISTEN)}) ||
+					len(mail[0].GetTargets()) != 1 || mail[0].GetTargets()[0].GetPublicName() != "smtp/*" ||
+					!slices.Equal(mail[0].GetEvidence(), []uint32{uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE),
+						uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE), uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_UNLOCK)}) {
+					return fmt.Errorf("the requests that may be asked without an end: %v", endless)
 				}
 				return nil
 			})

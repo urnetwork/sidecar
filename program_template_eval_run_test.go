@@ -36,6 +36,9 @@ type templateEvalTestRooms struct {
 	readsRule bool
 	// What the enclave answers a suite it can't start.
 	unstarted error
+	// The commands of drafts that ran, and the one that fails.
+	commands []string
+	failing  string
 }
 
 var _ templateEvalRooms = (*templateEvalTestRooms)(nil)
@@ -104,6 +107,20 @@ func (self *templateEvalTestRooms) EvalWrite(ctx context.Context, room *programT
 	return ctx.Err()
 }
 
+// Notes the command, which fails if the test said so.
+func (self *templateEvalTestRooms) EvalCommand(ctx context.Context, room *programTemplateRoom, command string) (string, int, bool, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if tree, ok := self.trees[room]; !ok || tree["AGENTS.md"] != "Run make.\n" {
+		self.t.Errorf("a draft's command runs in a room that isn't the base commit's")
+	}
+	self.commands = append(self.commands, command)
+	if command == self.failing {
+		return "no rule to make target", 2, false, ctx.Err()
+	}
+	return "", 0, false, ctx.Err()
+}
+
 // The room's tree, and ends the room.
 func (self *templateEvalTestRooms) EvalLeft(ctx context.Context, room *programTemplateRoom) (map[string]string, error) {
 	self.stateLock.Lock()
@@ -131,6 +148,8 @@ type templateEvalTestAgents struct {
 	solves func(rule string, module int) bool
 	tokens func(rule string) int64
 	drafts map[string]string
+	// The commands each scope's draft relies on.
+	commands map[string][]string
 	// The money, and what the person answers a raise with.
 	month, run, call uint64
 	bound            bool
@@ -155,9 +174,9 @@ func (self *templateEvalTestAgents) Reword(ctx context.Context, name, rule strin
 }
 
 // The scope's draft, the evidence it was asked with kept.
-func (self *templateEvalTestAgents) Draft(ctx context.Context, model, scope, rule, evidence string) (string, error) {
-	self.evidence = append(self.evidence, evidence)
-	return self.drafts[scope], self.draftFail
+func (self *templateEvalTestAgents) Draft(ctx context.Context, ask *ProgramEvalDraftAsk) (*ProgramEvalDraftAnswer, error) {
+	self.evidence = append(self.evidence, ask.Evidence)
+	return &ProgramEvalDraftAnswer{Text: self.drafts[ask.Scope], Commands: self.commands[ask.Scope]}, self.draftFail
 }
 
 // Solves the task or not by the table, and counts what that spends.
@@ -403,7 +422,10 @@ func TestProgramTemplateEvaluationHoldsNoUnreadWords(t *testing.T) {
 		for _, text := range []string{"", "Run make.\n", "Reworded.\n"} {
 			snapshot, err := work.Admit(t.Context(), tasks[0].task)
 			if err == nil {
-				err = work.Work(t.Context(), snapshot, tasks[0].task.Name, text)
+				_, err = work.Place(t.Context(), snapshot, &templateEvalPlacement{Path: "AGENTS.md", Rule: text})
+			}
+			if err == nil {
+				err = work.Work(t.Context(), snapshot, tasks[0].task.Name)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -561,7 +583,7 @@ func TestProgramTemplateEvaluationDrafts(t *testing.T) {
 		!strings.Contains(proposal.words, "Drafted from 9 tasks, measured on 27") || !strings.HasPrefix(proposal.words, "helps on what this repository needs: +") {
 		t.Fatalf("the proposal is %+v", proposal)
 	}
-	if evidence := agents.evidence[0]; strings.Count(evidence, "working on module") != 27 || strings.Contains(evidence, "_test") || strings.Contains(evidence, "want ") {
+	if evidence := agents.evidence[0]; strings.Count(evidence, "working on module") != 27 || strings.Count(evidence, ": passed\n")+strings.Count(evidence, ": failed\n") != 27 || strings.Contains(evidence, "_test") || strings.Contains(evidence, "want ") {
 		t.Fatalf("the drafting model reads %q", evidence)
 	}
 	if want := uint64(100*(36*3*3+1) + 5000); !slices.Equal(agents.raised, []uint64{want}) || !strings.HasSuffix(agents.summaries[0], "$0.00 of it is up to two drafts of each, by drafter.") {
@@ -582,6 +604,19 @@ func TestProgramTemplateEvaluationDrafts(t *testing.T) {
 	if err != nil || len(proposals) != 1 || proposals[0].text != proposal.text || !strings.Contains(whole, "Best: run make all.") ||
 		strings.Contains(proposals[0].report, "Best: run make all.") || !strings.Contains(proposals[0].report, `"verdict": "helps"`) {
 		t.Fatalf("a report of about %d bytes, twice the limit, came to %+v with %+v: %v", len(whole), outcome, proposals, err)
+	}
+
+	// a draft whose command fails goes back once, with what the command printed, and then isn't measured. The other's runs
+	evaluation, rooms, agents = drafting()
+	agents.commands = map[string][]string{"how the agents work": {"make first"}, "what this repository needs": {"make all", "make test"}}
+	rooms.failing = "make first"
+	outcome, proposals, err = evaluation.runForTest(t)
+	if err != nil || len(proposals) != 1 || proposals[0].text != "Best: run make all.\n" || agents.works != 324+27*3 || rooms.opened != agents.works+4 || len(rooms.trees) != 0 ||
+		!slices.Equal(rooms.commands, []string{"make first", "make first", "make all", "make test"}) {
+		t.Fatalf("%d agents worked in %d rooms after the commands %q: %+v, %v", agents.works, rooms.opened, rooms.commands, outcome, err)
+	}
+	if len(agents.evidence) != 3 || !strings.Contains(agents.evidence[1], "no rule to make target") || strings.Contains(agents.evidence[2], "no rule to make target") {
+		t.Fatalf("the drafting model was asked %d times: %q", len(agents.evidence), agents.evidence[len(agents.evidence)-1])
 	}
 
 	evaluation, _, agents = drafting()

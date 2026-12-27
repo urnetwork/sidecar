@@ -3,7 +3,7 @@
 // its body cannot answer a success before it has authorized that repo (GkmRequest.authorized).
 //
 // Each pattern is one string literal, method and path, as net/http's mux takes it and as connect's
-// api/check-routes.sh reads this file against bringyour.yml's /gkm/ operations (connect-m1-c11-route-scope). A route
+// api/check-routes.sh reads this file against api/sidecar.yml's /gkm/ operations (connect-m1-c11-route-scope). A route
 // whose handler has not landed has a nil Serve and answers 501 once the guard passes it.
 //
 // Beyond its row, a group a re-form closed takes nothing on the claim, wraps, recovery-wraps and epochs routes, and
@@ -20,7 +20,7 @@
 //	          forwarding Delegation's reader key, by the sidecar its row names (the handler, DESIGN-DETAILS 4.2.2)
 //	public    GET reader-key/<sidecar_id>, POST reader-keys: a public record, under an admitted sidecar's token
 //	read      GET a group, its epochs, gen/, wraps (the caller's own), group-info, Welcomes, and POST ack: r, rw or
-//	          admin; GET delegation-keys/<delegation_id> and POST delegation-keys: r, rw or admin on the network's
+//	          admin; GET repos/<id>/holder: the same, from an Owner's own device alone (holder.go); GET delegation-keys/<delegation_id> and POST delegation-keys: r, rw or admin on the network's
 //	          config repo, which the handler authorizes from the Delegations' rows
 //	leaf      POST epochs/<n>: r, rw or admin, from a member device; members refuse what gkm cannot see (§10.9)
 //	info      POST group-info: r, rw or admin, from a member device that is not read_only
@@ -169,6 +169,7 @@ var gkmRoutes = []*GkmRoute{
 	{Pattern: "POST /gkm/groups/{group_id}/wraps/{g}/{c8}", Scope: gkmScopeDeliver, Target: gkmTargetPathGroup, Write: true, RepoState: gkmRepoStateKeying, Serve: (*GkmEngine).serveWrapBatch},
 	{Pattern: "POST /gkm/groups/{group_id}/recovery-wraps/{g}/{c8}", Scope: gkmScopeStage, Target: gkmTargetPathGroup, Write: true, RepoState: gkmRepoStateKeying, Serve: (*GkmEngine).serveRecoveryWrapBatch},
 	{Pattern: "POST /gkm/groups/{group_id}/ladder", Scope: gkmScopeAdmin, Target: gkmTargetPathGroup, Write: true, RepoState: gkmRepoStateMigration, Serve: (*GkmEngine).serveLadder},
+	{Pattern: "GET /gkm/repos/{repo_id}/holder", Scope: gkmScopeRead, Target: gkmTargetPathRepo, Serve: (*GkmEngine).serveHolderRead},
 	{Pattern: "GET /gkm/repos/{repo_id}/drop-key", Scope: gkmScopeDeposit, Target: gkmTargetPathRepo, Serve: (*GkmEngine).serveDropKey},
 	{Pattern: "GET /gkm/recovery/{member_id}/wraps", Scope: gkmScopeRecoveryRead, Target: gkmTargetPathMember, Serve: (*GkmEngine).serveRecoveryWrapsRead},
 	{Pattern: "POST /gkm/recovery/{member_id}/wraps", Scope: gkmScopeRecoveryOwn, Target: gkmTargetBody, Write: true, RepoState: gkmRepoStateActiveOrArriving, Serve: (*GkmEngine).serveRecoveryWrapWrite},

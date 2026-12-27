@@ -2,7 +2,7 @@
 // rate and its not-useful share, and for the CI gate the fast loop against its budget. A mark on a finding and a paused
 // check's resume are the person's own acts, each asked on /dev/tty for the entry just read.
 
-package main
+package cli
 
 import (
 	"context"

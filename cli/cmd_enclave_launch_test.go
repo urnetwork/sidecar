@@ -1,7 +1,7 @@
 // Exercise real docopt parsing, local daemon calls and a synthetic terminal.
 // A no, a changed quote or an unavailable terminal must leave no effect.
 
-package main
+package cli
 
 import (
 	"context"
@@ -386,12 +386,30 @@ func TestUrEnclaveHolderMailboxWarning(t *testing.T) {
 		t.Fatal(notice)
 	}
 	plan.Consent.Provider, plan.Consent.Label = sidecar.EnclaveProviderCathedral, ""
-	if notice := urMailIndexerQuestion(plan); !strings.Contains(notice, sidecar.EnclaveCathedralBadge) || strings.Contains(notice, "anonymous holder") {
+	if notice := urMailIndexerQuestion(plan); !strings.Contains(notice, sidecar.EnclaveCathedralBadge) || !strings.Contains(notice, "A computer that replaces it there may") || strings.Contains(notice, "verified") || strings.Contains(notice, "anonymous holder") {
 		t.Fatal(notice)
 	}
 	plan.Revoke = true
 	if notice := urMailIndexerQuestion(plan); strings.Contains(notice, "Trust label") || strings.Contains(notice, "anonymous holder") {
 		t.Fatal(notice)
+	}
+}
+
+// A start names the enclave that was asked for, under any number: a first one that never reached the seller is made under
+// its own again.
+func TestUrEnclaveStartTerms(t *testing.T) {
+	id := sidecar.NewId()
+	for _, incarnation := range []uint64{0, 1, 2, 7} {
+		review := &sidecar.EnclaveLaunchReview{
+			NetworkId: sidecar.NewId(), EnclaveId: id, Incarnation: incarnation, Name: "studio", Role: "agents", Shape: "cpu-1", Egress: "auto",
+			Provider: sidecar.EnclaveProviderCathedral, HourNanoUsd: 6_000_000, DisclosureVersion: 2,
+		}
+		if err := urEnclaveLaunchTerms(sidecar.EnclaveLaunchSpec{Name: "studio", StartId: id}, review); (err == nil) != (incarnation != 0) {
+			t.Error(incarnation, err)
+		}
+		if err := urEnclaveLaunchTerms(sidecar.EnclaveLaunchSpec{Name: "studio", StartId: sidecar.NewId()}, review); err == nil {
+			t.Error("another enclave's start", incarnation)
+		}
 	}
 }
 

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // §48.11. Hosted storage checks cover only payload additions, never
 // maintenance, reads, deletions or a move to a local island.

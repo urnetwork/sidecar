@@ -7,7 +7,6 @@
 package sidecar
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -126,17 +125,30 @@ type EnclaveIndexerVerification struct {
 	Services MailIndexerServices
 	Receives func(Id) bool
 	Verify   func(ctx context.Context, enclaveId Id, sidecarId Id) (EnclaveIndexerConsent, error)
+	// Whether a reader at provider can be looked at: only such a one is given the network's mail. Nil is every provider.
+	Checks func(provider string) bool
 }
 
-// The device's current verifier. All calls run outside the lock.
+// The device's current verifier: the one installed, else the device's own (enclave_indexer_check.go), which every
+// Sidecar has. All calls run outside the lock.
 type enclaveMailboxComponent struct {
-	stateLock sync.Mutex
-	// The device's own check (enclave_indexer_verify.go), and the one its host installed in its place.
-	device       *EnclaveIndexerVerification
+	// The device's own check (enclave_indexer_check.go), and the one its host installed in its place.
+	check *enclaveIndexerCheck
+
+	stateLock    sync.Mutex
 	verification *EnclaveIndexerVerification
 	// Who runs the incarnation last seen, for the device's notice.
 	provider   string
 	providerOf Id
+}
+
+func (self *enclaveMailboxComponent) current() *EnclaveIndexerVerification {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.verification == nil && self.check != nil {
+		return self.check.verification()
+	}
+	return self.verification
 }
 
 // Keep per-device verification separate from the host's provider account.
@@ -145,12 +157,12 @@ const enclaveMailboxComponentName = "enclave-mailbox"
 // Install the device component, which checks the indexer itself.
 func init() {
 	registerComputeComponent(enclaveMailboxComponentName, func(sidecar *Sidecar) (*enclaveMailboxComponent, error) {
-		return &enclaveMailboxComponent{device: sidecar.deviceEnclaveIndexerVerification()}, nil
+		return &enclaveMailboxComponent{check: newEnclaveIndexerCheck(sidecar)}, nil
 	}, nil)
 }
 
 // Binds the host's own evidence verifier, signed services and receipt
-// judgment in place of the device's.
+// judgment in place of the device's, until the returned func.
 func (self *Sidecar) InstallEnclaveIndexerVerification(verification EnclaveIndexerVerification) (func(), error) {
 	if verification.Verify == nil || verification.Services == nil || verification.Receives == nil {
 		return nil, ErrEnclaveIndexerGrant
@@ -174,6 +186,25 @@ func (self *Sidecar) InstallEnclaveIndexerVerification(verification EnclaveIndex
 	}, nil
 }
 
+// Whether an enclave may be given the network's mail from this device: the setting is on, and this device can look at
+// such a reader itself.
+func (self *Sidecar) enclaveMailOpen() bool {
+	return self.enclaveMailOpenAt("")
+}
+
+// enclaveMailOpen, for an enclave at provider; "" asks for any.
+func (self *Sidecar) enclaveMailOpenAt(provider string) bool {
+	if self.settings == nil || self.settings.Enclave == nil || !self.settings.Enclave.IndexerMail {
+		return false
+	}
+	component, err := sidecarComputeComponent[enclaveMailboxComponent](self, enclaveMailboxComponentName)
+	if err != nil {
+		return false
+	}
+	verification := component.current()
+	return verification != nil && (provider == "" || verification.Checks == nil || verification.Checks(provider))
+}
+
 // An offline withdrawal still reads the member's own local decision. The
 // absence of a verifier or disclosure service never permits a new reader.
 func (self *Sidecar) EnclaveIndexerGrant() (*EnclaveIndexerGrant, error) {
@@ -186,10 +217,8 @@ func (self *Sidecar) EnclaveIndexerGrant() (*EnclaveIndexerGrant, error) {
 		return nil, err
 	}
 	grant := &EnclaveIndexerGrant{Seats: self.enclaveIndexerSeats(), Config: config, State: self.verifiedConfigState, Clock: self.clock,
-		Tries: self.enclaveNoticeSettings().IndexerReviewTryCount}
-	component.stateLock.Lock()
-	verification := cmp.Or(component.verification, component.device)
-	component.stateLock.Unlock()
+		Tries: self.enclaveSettings().IndexerReviewTryCount}
+	verification := component.current()
 	if verification == nil {
 		return grant, nil
 	}
@@ -198,5 +227,6 @@ func (self *Sidecar) EnclaveIndexerGrant() (*EnclaveIndexerGrant, error) {
 		return grant, nil
 	}
 	grant.Check, grant.Services, grant.Receives, grant.Verify = check.Check, verification.Services, verification.Receives, verification.Verify
+	grant.Tier = self.enclaveTierAllowed
 	return grant, nil
 }

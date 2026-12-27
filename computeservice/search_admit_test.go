@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -117,6 +118,9 @@ func TestSearchAdmitRefusals(t *testing.T) {
 		{name: "search off", code: ComputeRefusalSearchOff, reason: ComputeSearchOffReasonPolicy, prepare: func(fixture *computeSearchFixture, request *protocol.ComputeSearchAuthorizeRequest) {
 			fixture.setAcl(fixture.networkId, &fakeComputeSearchAcl{rows: &protocol.AclComputeRows{SearchEnabled: false}, allowed: true})
 		}},
+		{name: "not private off", code: ComputeRefusalSearchOff, reason: ComputeSearchOffReasonTier, prepare: func(fixture *computeSearchFixture, request *protocol.ComputeSearchAuthorizeRequest) {
+			fixture.setAcl(fixture.networkId, &fakeComputeSearchAcl{rows: &protocol.AclComputeRows{SearchEnabled: true, Tiers: []string{"enterprise", "light"}}, allowed: true})
+		}},
 		{name: "compute:search denied", code: ComputeRefusalSearchOff, reason: ComputeSearchOffReasonQuery, prepare: func(fixture *computeSearchFixture, request *protocol.ComputeSearchAuthorizeRequest) {
 			fixture.setAcl(fixture.networkId, &fakeComputeSearchAcl{allowed: false})
 		}},
@@ -161,6 +165,15 @@ func TestSearchAdmitRefusals(t *testing.T) {
 			settings.GlobalWindowCount = 1000
 		}},
 		{name: "the global limiter", before: 10, code: ComputeRefusalRateLimited, reason: ComputeSearchRateLimitedReasonGlobal},
+		{name: "no engine", code: ComputeRefusalInvalid, reason: ComputeSearchInvalidReasonRequest, prepare: func(fixture *computeSearchFixture, request *protocol.ComputeSearchAuthorizeRequest) {
+			request.Engine = ""
+		}},
+		{name: "past the engine's own ceiling", code: ComputeRefusalInvalid, reason: ComputeSearchInvalidReasonCeiling, prepare: func(fixture *computeSearchFixture, request *protocol.ComputeSearchAuthorizeRequest) {
+			request.Engine = sidecar.WebSearchEngineBrave
+		}},
+		{name: "past the engine's own price", code: ComputeRefusalInvalid, reason: ComputeSearchInvalidReasonPrice, prepare: func(fixture *computeSearchFixture, request *protocol.ComputeSearchAuthorizeRequest) {
+			request.Engine, request.Amount = sidecar.WebSearchEngineBrave, 5_100
+		}},
 		{name: "a fourth attempt", code: ComputeRefusalInvalid, reason: ComputeSearchInvalidReasonRequest, prepare: func(fixture *computeSearchFixture, request *protocol.ComputeSearchAuthorizeRequest) {
 			request.Attempt = 4
 		}},
@@ -197,6 +210,52 @@ func TestSearchAdmitRefusals(t *testing.T) {
 		}
 		if signs := len(fixture.signer.signList()); signs != admittedSigns {
 			t.Errorf("%s: %d sign requests, want %d", c.name, signs, admittedSigns)
+		}
+	}
+}
+
+// The broker holds each engine to the pill that the signed policy gives it (decision 1557), so a changed app gets no
+// further than an honest one: with Not private off Brave's search is admitted and Parallel's isn't, with Privacy light
+// off it's the other way round, a Team's floor counts as Not private off, and an engine without a line is Not private.
+func TestSearchAdmitFollowsEachEnginesTier(t *testing.T) {
+	brave, parallel := sidecar.WebSearchEngineBrave, sidecar.WebSearchEngineParallel
+	for i, c := range []struct {
+		tiers    []string
+		floor    protocol.ComputeAssurance
+		unlisted bool
+		admits   []string
+	}{
+		{tiers: nil, admits: []string{brave, parallel}},
+		{tiers: []string{"enterprise", "light"}, admits: []string{brave}},
+		{tiers: []string{"light"}, admits: []string{brave}},
+		{tiers: []string{"enterprise", "not_private"}, admits: []string{parallel}},
+		{tiers: []string{"enterprise"}},
+		{tiers: []string{"later"}},
+		{floor: protocol.ComputeAssurance_COMPUTE_ASSURANCE_AP, admits: []string{brave}},
+		{floor: protocol.ComputeAssurance_COMPUTE_ASSURANCE_A2, tiers: []string{"enterprise", "not_private"}},
+		{tiers: []string{"enterprise", "light"}, unlisted: true},
+	} {
+		fixture := newComputeSearchFixture(t, nil)
+		policy := testBrokerTiersPolicy()
+		policy.Search = fixture.policy.Search
+		if c.unlisted {
+			policy.Tiers = slices.DeleteFunc(policy.Tiers, func(line *sidecar.ComputePolicyTier) bool { return line.Id == "search:brave" })
+		}
+		fixture.setPolicy(policy)
+		fixture.setAcl(fixture.networkId, &fakeComputeSearchAcl{rows: &protocol.AclComputeRows{SearchEnabled: true, Tiers: c.tiers, AssuranceFloor: c.floor}, allowed: true})
+		for engine, request := range map[string]*protocol.ComputeSearchAuthorizeRequest{
+			brave:    fixture.braveRequest(testSearchRequestId(fmt.Sprintf("tier-%d-brave", i)), 1),
+			parallel: fixture.request(testSearchRequestId(fmt.Sprintf("tier-%d-parallel", i)), 1),
+		} {
+			recorder, _ := fixture.authorize(request)
+			if !slices.Contains(c.admits, engine) {
+				requireComputeSearchRefusal(t, recorder, ComputeRefusalSearchOff, ComputeSearchOffReasonTier)
+			} else if recorder.Code != http.StatusOK {
+				t.Errorf("%s under %v with a floor of %s answered %d %s", engine, c.tiers, c.floor, recorder.Code, recorder.Body.String())
+			}
+		}
+		if signs := len(fixture.signer.signList()); signs != len(c.admits) {
+			t.Errorf("under %v: %d sign requests, want %d", c.tiers, signs, len(c.admits))
 		}
 	}
 }
@@ -480,6 +539,7 @@ func TestSearchAdmitSignerRefusals(t *testing.T) {
 		{refusal: protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_NONCE_REUSED, code: ComputeRefusalInvalid, reason: "nonce_reused"},
 		{refusal: protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_CEILING, code: ComputeRefusalInvalid, reason: ComputeSearchInvalidReasonCeiling},
 		{refusal: protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_SEAL_INVALID, code: ComputeRefusalInvalid, reason: "seal"},
+		{refusal: protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_ENGINE_CLOSED, code: ComputeRefusalSearchOff, reason: sidecar.WebSearchReasonEngine},
 		{refusal: protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_LISTS_STALE, code: ComputeRefusalCapacity, reason: "lists_stale"},
 		{refusal: protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_STOPPED, code: ComputeRefusalCapacity, reason: "stopped"},
 		{failing: true, code: ComputeRefusalCapacity, reason: ComputeSearchCapacityReasonSigner},
@@ -603,7 +663,7 @@ func TestSearchAdmitNoPayeeNoNonce(t *testing.T) {
 		t.Fatal(err)
 	}
 	sealed, _, err := sidecar.WebSearchSealPayee(fixture.line.SignerKey, &protocol.SearchPayee{PayTo: payTo[:], Nonce: nonce},
-		&sidecar.WebSearchSealBinding{Amount: 10_000, Asset: fixture.line.Asset, Network: fixture.line.Network}, sidecar.DefaultWebSearchSettings())
+		&sidecar.WebSearchSealBinding{Engine: sidecar.WebSearchEngineParallel, Amount: 10_000, Asset: fixture.line.Asset, Network: fixture.line.Network}, sidecar.DefaultWebSearchSettings())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,45 @@
+// What a network says of one share it gives or takes, signed by a device of one of its admins (§8.10, §8.11, §17.9;
+// owner decision 1593). Our servers admit a share's connections by it where a network's own devices hold its log, which
+// they then can't read; and the accepting network's devices learn from it, not from the servers, whether the share stands.
+//
+// It is an extract of the signer's own verified log and grants nothing by itself: a grant a person approved puts a device
+// on it, and the grant's end or revocation takes it off. One stands at the servers for each side of a share, the newest.
+//
+// It names devices and networks by id alone, with the end of each and the hashes of the two sealed tables. What is shared,
+// its name, addresses and ports stay under the share's key.
+
+syntax = "proto3";
+
+package urnetwork.sidecar;
+
+import "protocol/bridge/bridge.proto";
+
+option go_package = "github.com/urnetwork/sidecar/protocol/bridge";
+
+enum BridgeShareSide {
+  BRIDGE_SHARE_SIDE_UNSPECIFIED = 0;
+  BRIDGE_SHARE_SIDE_GIVEN = 1;         // the signer's network shares, and devices are the hosts the other one reaches
+  BRIDGE_SHARE_SIDE_TAKEN = 2;         // the signer's network was invited, and devices are its own that use the share
+}
+
+message BridgeShareDevice {
+  bytes sidecar_id = 1;
+  int64 ends_ms = 2;                   // when its grant ends, never 0: at most 31 days after issued_ms
+}
+
+message BridgeShareStatement {         // §6.9 Signed, purpose bridge, SignedType 0x190A, by an admin's device
+  bytes share_id = 1;
+  BridgeShareSide side = 2;
+  bytes network_id = 3;                // the signer's
+  bytes other_network_id = 4;
+  repeated BridgeShareDevice devices = 5; // ascending by sidecar_id; none says that nothing stands now
+  bytes target_table_sha256 = 6;       // of the sealed tables as network_bridge_share stores them
+  bytes alias_table_sha256 = 7;
+  uint64 log_version = 8;              // the position of the signer's network's log it was read at
+  int64 issued_ms = 9;
+  // the side given alone: the devices of the network's admins now, ascending by sidecar_id
+  repeated BridgeShareVoucher vouchers = 10;
+  // the side given alone: where the target table names no key of the signer's, an earlier Signed BridgeShareStatement of
+  // this share whose vouchers do. It may carry one itself, 8 in all
+  bytes vouched_by = 11;
+}

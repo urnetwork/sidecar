@@ -14,10 +14,14 @@
 //	network    a remote's <net> resolved to the daemon's hosted network, through that network's evs client; a command
 //	           no remote names (a commit with no remote, the counts) takes §5.8's network: params' network, else the
 //	           working directory's .ur, else the only network hosted
+//	guard      a harness run's command reaches the remotes its evs tools may (evs_content_guard.go), and no other
 //	taint      a fetch that meets an untrusted push taints, fsynced, each run of the network whose harness process is
 //	           an ancestor of the caller (Sidecar.TaintAncestorRuns, by the peer pid the system reports, never one the
 //	           caller writes) before the worktree's first byte, and marks the worktree, so a later command on it taints
 //	           the caller's ancestors first; a caller whose process cannot be read gets no untrusted content
+//	init       a new repository is the person's to make: `init ur://<net>` in their own shell makes one named like the
+//	           folder (git_repositories.go), and is refused below a harness process, to an agent's call and to a caller
+//	           whose process can't be read. A folder that is a repository already makes none
 //	commits    this sidecar's client as committer (owner decision 81), the session's agent's label as its name, else
 //	           "ur"; a push's provenance tainted where a harness process is the caller's ancestor or the caller cannot
 //	           be read, its agent the session's
@@ -36,6 +40,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,6 +50,7 @@ import (
 const (
 	DaemonMethodGitRun    = "git.run"
 	DaemonMethodGitStatus = "git.status"
+	DaemonMethodGitFront  = "git.front"
 )
 
 // The committer name a call with no agent commits under.
@@ -72,6 +78,34 @@ type DaemonGitNetwork interface {
 }
 
 var _ DaemonGitNetwork = (*Sidecar)(nil)
+
+// A hosted network where a person makes a repository from their shell: *Sidecar, or a test's.
+type daemonGitRepositoryMaker interface {
+	makeGitRepository(ctx context.Context, name string) (*GitRepositoryView, error)
+}
+
+var _ daemonGitRepositoryMaker = (*Sidecar)(nil)
+
+// Makes the repository of init in worktree, named like its folder. What refuses it is a sentence for the terminal.
+func gitDaemonInitNew(ctx context.Context, maker daemonGitRepositoryMaker, worktree string, fileSystem GitFileSystem) (Id, error) {
+	if _, err := fileSystem.Lstat(".git"); err == nil {
+		return Id{}, errors.New("this folder is a git repository already. Make one with `ur repo create <name>`, and add its address here as the remote")
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return Id{}, err
+	}
+	made, err := maker.makeGitRepository(ctx, filepath.Base(worktree))
+	if err == nil {
+		return made.RepoId, nil
+	}
+	refusal := GitRepositoryRefusalOf(err)
+	if refusal == nil {
+		return Id{}, err
+	}
+	if made != nil && made.Address != "" && !made.Unfinished {
+		return Id{}, fmt.Errorf("%s Its address: %s", refusal.Message, made.Address)
+	}
+	return Id{}, errors.New(refusal.Message)
+}
 
 // What git.run and git.status act through. A nil Network takes the call's own network; a nil FileSystem takes
 // NewGitOsFileSystem; a nil Settings takes DefaultGitSettings.
@@ -123,14 +157,22 @@ func gitDaemonTaint(ctx context.Context, network DaemonGitNetwork, pid int) erro
 	return network.TaintAncestorRuns(ctx, pid)
 }
 
-// How a call's worktree reaches network: its evs client, the caller's runs tainted, then the worktree marked, before
-// what an untrusted push brought lands.
-func gitDaemonConnection(network DaemonGitNetwork, pid int, fileSystem GitFileSystem) (*GitEvsArgs, error) {
+// How a call's worktree reaches remote's repo on network: its evs client, once the guard admits a harness run's call to
+// the whole repo; the caller's runs tainted, then the worktree marked, before what an untrusted push brought lands.
+// directory is GitEvsArgs.Directory.
+func gitDaemonConnection(ctx context.Context, call *DaemonCall, network DaemonGitNetwork, remote *GitRemoteUrl, directory string, fileSystem GitFileSystem) (*GitEvsArgs, error) {
 	client := network.EvsClient()
 	if client == nil {
 		return nil, ErrGitNotConnected
 	}
-	return &GitEvsArgs{Evs: client, Taint: func(ctx context.Context) error {
+	if err := call.admitRepo(ctx, client.Repo(remote.RepoId)); err != nil {
+		return nil, err
+	}
+	pid := 0
+	if call.Hello != nil {
+		pid = int(call.Hello.PeerPid)
+	}
+	return &GitEvsArgs{Evs: client, Directory: directory, Taint: func(ctx context.Context) error {
 		if err := gitDaemonTaint(ctx, network, pid); err != nil {
 			return err
 		}
@@ -142,6 +184,8 @@ func gitDaemonConnection(network DaemonGitNetwork, pid int, fileSystem GitFileSy
 type DaemonGitRunParams struct {
 	// git's argv after git.
 	Args []string `json:"args"`
+	// Args are ur jj's, over the same repository.
+	Jj bool `json:"jj,omitempty"`
 	// The absolute directory the command runs in: the caller's working directory.
 	Dir string `json:"dir"`
 	// The network a command no remote names takes, "" for §5.8's rule.
@@ -164,6 +208,17 @@ type DaemonGitStatusParams struct {
 // git.status's answer: the unsupported commands' counts, the most counted first.
 type DaemonGitStatusResult struct {
 	Unsupported []*GitUnsupportedCount `json:"unsupported"`
+}
+
+// git.front's params: which front end the person's agents get next, jj or git, nil to ask alone (git_front.go).
+type DaemonGitFrontParams struct {
+	Network string `json:"network,omitempty"`
+	Jj      *bool  `json:"jj,omitempty"`
+}
+
+// git.front's answer: whether the agents get jj.
+type DaemonGitFrontResult struct {
+	Jj bool `json:"jj"`
 }
 
 // The worktree a command in dir runs in: dir or the nearest directory above it holding a .git, "" for none.
@@ -212,6 +267,30 @@ func gitDaemonRemoteNetwork(ctx context.Context, parsed *GitParsedArgs, fileSyst
 	return remote.Network
 }
 
+// Where worktree add, list and remove reach for a caller on this host: anywhere the daemon's user does, a path read
+// from the worktree the command runs in.
+func gitDaemonWorktrees(opened *gitOpenedWorktree, worktree string, fileSystemOf func(dir string) (GitFileSystem, func() error, error)) *GitWorktreeDirectories {
+	return &GitWorktreeDirectories{
+		Main: opened.mainDirectory, Own: worktree,
+		Resolve: func(name string) (string, error) {
+			if !filepath.IsAbs(name) {
+				name = filepath.Join(worktree, filepath.FromSlash(name))
+			}
+			return filepath.Clean(name), nil
+		},
+		Show: func(directory string) string { return directory },
+		Open: func(directory string, create bool) (GitFileSystem, func() error, error) {
+			if create {
+				if err := os.MkdirAll(directory, 0o755); err != nil {
+					return nil, nil, err
+				}
+			}
+			return fileSystemOf(directory)
+		},
+		Remove: os.Remove,
+	}
+}
+
 // Records one explicit transfer's final outcome. GitRun assigns exit 1 to a rejected push, including a rejected
 // tag push. Other failures share a class because the command's printed error is not a support-log field.
 func recordGitDaemonTransfer(network DaemonGitNetwork, fallback SupportLogWriter, command string, exitCode int) {
@@ -242,8 +321,8 @@ func recordGitDaemonTransfer(network DaemonGitNetwork, fallback SupportLogWriter
 	writer.Event(SupportLogCodeGitTransferFailed, SupportLogFieldGitOperation(operation), SupportLogFieldGitFailure(reason))
 }
 
-// The daemon's git methods over backends: git.run and git.status, neither a Confirm one (they sign nothing a person
-// alone may) and neither bound to one network, since a worktree's remote names its own. The daemon's composition
+// The daemon's git methods over backends: git.run, git.status and git.front, none a Confirm one (they sign nothing a person
+// alone may) and none bound to one network, since a worktree's remote names its own. The daemon's composition
 // registers them with RegisterMethod.
 func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 	if backends == nil {
@@ -274,10 +353,10 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 		if err := decode(call, params); err != nil || params.Args == nil || !filepath.IsAbs(params.Dir) {
 			return nil, errGitDaemonParams
 		}
-		parsed, err := gitParseArgs(params.Args)
+		parsed, err := gitParseFront(params.Jj, params.Args)
 		unsupported := (*GitUnsupportedError)(nil)
 		if errors.As(err, &unsupported) {
-			if unsupported.Flag == "" && unsupported.Command != "" {
+			if unsupported.Flag == "" && unsupported.Command != "" && !params.Jj {
 				if counts, err := countsOf(call, params.Network); err == nil {
 					// counted by name alone; a count that fails to keep fails nothing of the answer
 					counts.Count(unsupported.Command)
@@ -307,14 +386,15 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 			}
 			if worktree != filepath.Clean(dir) {
 				// git reads a path argument from where it runs, and the porcelain from the worktree's top: run there
-				return &DaemonGitRunResult{Stderr: "fatal: ur git runs at a worktree's top directory: run it in " + worktree + "\n", ExitCode: 128}, nil
+				return &DaemonGitRunResult{Stderr: "fatal: ur " + gitFrontName(params.Jj) + " runs at a worktree's top directory: run it in " + worktree + "\n", ExitCode: 128}, nil
 			}
 		}
-		fileSystem, closeFileSystem, err := backends.openDirectory(worktree)
+		opened, err := openGitWorktree(worktree, backends.openDirectory)
 		if err != nil {
 			return nil, err
 		}
-		defer closeFileSystem()
+		defer opened.close()
+		fileSystem := opened.GitFileSystem
 		pid := 0
 		if call.Hello != nil {
 			pid = int(call.Hello.PeerPid)
@@ -338,9 +418,12 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 				return nil, err
 			}
 			transferNetwork = held
-			return gitDaemonConnection(held, pid, fileSystem)
+			return gitDaemonConnection(ctx, call, held, remote, opened.mainDirectory, fileSystem)
 		}
-		runArgs := &GitRunArgs{FileSystem: fileSystem, Dir: worktree, Settings: settings, Args: parsed.Args, Connect: connect}
+		runArgs := &GitRunArgs{
+			FileSystem: fileSystem, Dir: worktree, Settings: settings, Args: parsed.Args, Jj: parsed.jj, Connect: connect,
+			Worktrees: gitDaemonWorktrees(opened, worktree, backends.openDirectory),
+		}
 		if network != nil {
 			if identity := network.Identity(); identity != nil {
 				name := gitDaemonCommitterName
@@ -351,12 +434,23 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 			}
 			// a push from under a harness, or from a caller the daemon cannot name, carries a tainted run's bit
 			runArgs.RunTainted = pid <= 0 || network.HarnessAncestor(ctx, pid)
+			if maker, ok := network.(daemonGitRepositoryMaker); ok && !runArgs.RunTainted && call.Agent == nil && call.Hello.Agent == "" && !call.Hello.fromContainer {
+				runArgs.CreateRepo = func(ctx context.Context, name string) (Id, error) {
+					if call.UnderHarness(ctx) {
+						return Id{}, ErrDaemonMethodPersonOnly
+					}
+					// the command in the person's own shell is their yes (§11.11, "A new repository")
+					ctx, end := withStatementCall(ctx, SidecarActConfirmed)
+					defer end()
+					return gitDaemonInitNew(ctx, maker, worktree, fileSystem)
+				}
+			}
 		}
 		if call.Agent != nil {
 			runArgs.AgentId = call.Agent.Id
 		}
 		result := GitRun(ctx, runArgs)
-		recordGitDaemonTransfer(transferNetwork, fallbackSupportLog, parsed.Command, result.ExitCode)
+		recordGitDaemonTransfer(transferNetwork, fallbackSupportLog, strings.TrimPrefix(parsed.Command, "git "), result.ExitCode)
 		stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, settings.OutputByteCount, nil)
 		return &DaemonGitRunResult{Stdout: stdout, Stderr: stderr, ExitCode: result.ExitCode, Details: gitToolDetailsOf(parsed.Command, result, cut)}, nil
 	}
@@ -375,9 +469,27 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 		}
 		return &DaemonGitStatusResult{Unsupported: held}, nil
 	}
+	front := func(ctx context.Context, call *DaemonCall) (any, error) {
+		params := &DaemonGitFrontParams{}
+		if err := decode(call, params); err != nil {
+			return nil, errors.New("git.front takes network and jj alone")
+		}
+		held, err := backends.networkFor(call, params.Network)
+		if err != nil {
+			return nil, err
+		}
+		if params.Jj != nil {
+			if err := setGitFrontJj(held.LocalStore(), *params.Jj); err != nil {
+				return nil, err
+			}
+		}
+		jj, err := gitFrontJj(held.LocalStore())
+		return &DaemonGitFrontResult{Jj: jj}, err
+	}
 	return []*DaemonMethod{
 		// a clone, a fetch and a push are as long as the history they move
 		{Name: DaemonMethodGitRun, Long: true, Handler: run},
 		{Name: DaemonMethodGitStatus, Handler: status},
+		{Name: DaemonMethodGitFront, Handler: front},
 	}
 }

@@ -54,6 +54,7 @@ import (
 )
 
 var _ EnclaveEgressHost = (*enclaveBrokerSource)(nil)
+var _ enclaveIncarnationHost = (*enclaveBrokerSource)(nil)
 
 // See the file header. Its seams are the reads and writes a test scripts; newEnclaveBrokerSource sets them to the
 // device's own.
@@ -560,6 +561,18 @@ func (self *enclaveBrokerSource) observe(ctx context.Context, target EnclaveLife
 		_, _, observation.Administrator = enclaveIndexerAdministrator(state, identity.SidecarId, self.clock.Now().UnixMilli())
 	}
 	return observation, ctx.Err()
+}
+
+// See enclaveIncarnationHost.
+func (self *enclaveBrokerSource) latestIncarnation(ctx context.Context, enclaveId Id) (uint64, error) {
+	view, err := self.view(ctx, enclaveId)
+	if enclaveBrokerHasNone(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return view.GetIncarnation(), nil
 }
 
 // Whether err is the broker's word that it holds no such enclave.

@@ -123,9 +123,9 @@ const removeTestRetryInterval = 17 * time.Second
 // hanging. No outcome depends on it.
 var removeTestAwaitTimeout = testScaled(30 * time.Second)
 
-// The Sidecar's clock as the retry tests move it: the identity test clock's time, each wait of the retry interval armed
-// where the test sees it and fired when the test says, and every other wait never firing, as the identity test
-// clock's.
+// The Sidecar's clock as the retry tests move it: the identity test clock's time, each wait of the retry interval, or
+// of it doubled, armed where the test sees it and fired when the test says, and every other wait never firing, as the
+// identity test clock's.
 type removeTestClock struct {
 	*identityTestClock
 	armed chan time.Duration
@@ -137,7 +137,7 @@ func newRemoveTestClock(clock *identityTestClock) *removeTestClock {
 }
 
 func (self *removeTestClock) After(timeout time.Duration) <-chan time.Time {
-	if timeout != removeTestRetryInterval {
+	if timeout <= 0 || timeout%removeTestRetryInterval != 0 {
 		return self.identityTestClock.After(timeout)
 	}
 	self.armed <- timeout
@@ -670,6 +670,83 @@ func TestQueuedRevocationsWaitForAnUnansweredApiRemoval(t *testing.T) {
 	if len(removeApi.removesSoFar()) != 2 {
 		t.Fatal("the pending removal was not resolved before delivery resumed")
 	}
+}
+
+// A lost phone's removal whose post's answer is lost goes again with nobody asking and the device staying up, each wait
+// twice the one before, until api answers: the same bytes, once more after they landed at most. The loop then ends, and
+// a statement kept alone, which its caller posts, is never taken along.
+func TestARevocationWhosePostWasLostGoesAgainOnItsOwn(t *testing.T) {
+	world, _ := newRemoveTestWorld(t, false)
+	clock := newRemoveTestClock(world.clock)
+	world.sidecar.clock = clock
+	world.sidecar.settings.PendingStatementRetryInterval = removeTestRetryInterval
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	world.sidecar.ctx, world.sidecar.cancel = ctx, cancel
+	alone := &sidecarPendingStatement{signed: removeTestAloneStatement(t, world), notAfterMs: clock.Now().Add(time.Hour).UnixMilli()}
+	if err := world.sidecar.keepPendingStatement(alone); err != nil {
+		t.Fatal(err)
+	}
+	world.deltaApi.answers = []string{"lost", "lost", "lost", "ok"}
+	plan, err := world.sidecar.PreviewDeviceRevoke(ctx, world.otherId, DeviceRevokeLost, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revocation, err := world.sidecar.RevokeDevicePlan(ctx, plan.PlanId, nil, SidecarActConfirmed, nil)
+	if !errors.Is(err, ErrSidecarActPending) || revocation == nil || !revocation.Pending {
+		t.Fatalf("the answer lost: %+v, %v", revocation, err)
+	}
+	loop := &world.sidecar.pendingStatementRetry
+	loop.stateLock.Lock()
+	running := loop.running
+	loop.stateLock.Unlock()
+	if running == nil {
+		t.Fatal("the removal stays pending and nothing sends it again")
+	}
+	for round, want := range []time.Duration{removeTestRetryInterval, 2 * removeTestRetryInterval, 4 * removeTestRetryInterval} {
+		select {
+		case wait := <-clock.armed:
+			if wait != want {
+				t.Fatalf("round %d waits %s, want %s", round, wait, want)
+			}
+		case <-time.After(removeTestAwaitTimeout):
+			t.Fatalf("round %d armed no wait", round)
+		}
+		if posts := world.deltaApi.postsSoFar(); len(posts) != round+1 {
+			t.Fatalf("%d posts before round %d", len(posts), round)
+		}
+		clock.fireArmed(t, fmt.Sprintf("round %d", round))
+	}
+	select {
+	case <-running:
+	case <-time.After(removeTestAwaitTimeout):
+		t.Fatal("the loop goes on with nothing left")
+	}
+	posts := world.deltaApi.postsSoFar()
+	if len(posts) != 4 {
+		t.Fatalf("%d posts, want the act's and three of the loop", len(posts))
+	}
+	for _, post := range posts {
+		if !bytes.Equal(post, posts[0]) || bytes.Equal(post, alone.signed) {
+			t.Fatal("a retry of other bytes")
+		}
+	}
+	left, err := world.sidecar.pendingStatements()
+	if err != nil || len(left) != 1 || !bytes.Equal(left[0].signed, alone.signed) {
+		t.Fatalf("%d statements pending once the removal landed: %v", len(left), err)
+	}
+}
+
+// A synthetic Signed no act made.
+func removeTestAloneStatement(t *testing.T, world *revokeTestWorld) []byte {
+	t.Helper()
+	signed, err := proto.Marshal(&bridge.Signed{
+		Body: []byte("a statement kept alone"), SignerId: world.selfId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_OWNER_CONFIRM),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed
 }
 
 // Settings that leave the removal's times out take the defaults' own, so the two never differ.

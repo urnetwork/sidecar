@@ -14,14 +14,16 @@
 // meanwhile, the Ping included, goes again on connect's own schedule.
 //
 // The same loop rereads, for each sidecar peer with streams, its admission in this side's state: a peer the
-// state has since revoked, parked or let expire has its streams reset REVOKED, at the next wake, at most
-// PingTimeout after the state moved while streams run (rpc_admission.go's standing). It rereads this side's
-// own admission too, since a sidecar not itself admitted gets no peer (§5.6): a side the state revokes
-// resets its sidecar streams REVOKED at its own next wake. So either end of a stream may reset it first,
-// each at its own wake on its own view of the state, and the other end reads that reset as its peer's
-// unless its own wake came first. Only the streams opened under an admission that ended are reset: a device the store
-// let go opens the store's stream again over a restricted session (rpc_restricted.go), often before this loop woke, and
-// that stream stands on its listener's word alone.
+// state has since revoked, suspended, parked or let expire has its streams reset REVOKED, at the next wake, at
+// most PingTimeout after the state moved while streams run (rpc_admission.go's standing). That one rule ends
+// them whatever they carry and whichever side opened them, beside what a target rechecks sooner of its own, as
+// a socket's listener does. It rereads this side's own admission too, since a sidecar not itself admitted gets
+// no peer (§5.6): a side the state revokes resets its sidecar streams REVOKED at its own next wake. So either
+// end of a stream may reset it first, each at its own wake on its own view of the state, and the other end
+// reads that reset as its peer's unless its own wake came first. A side the state suspends leaves that to its
+// peers. Only the streams opened under an admission that ended are reset: a device the store let go opens the
+// store's stream again over a restricted session (rpc_restricted.go), often before this loop woke, and that
+// stream stands on its listener's word alone.
 //
 // The same wake times the frames a sidecar stream holds for a Hello to prove a new epoch of its session, and has this
 // side prove its own session afresh under its streams (stream_session.go), and asks a peer that may have restarted which
@@ -249,17 +251,17 @@ func (self *SubprotocolStream) admitted() bool {
 }
 
 // Whether a sidecar peer's admission, as its stream's Hello verified it, still stands in this side's state:
-// neither revoked, parked nor expired, and this side itself admitted. Under M1's first-use pins there is no
-// admission to read, and it stands.
+// neither revoked, suspended, parked nor expired, and this side itself admitted. Under M1's first-use pins there
+// is no admission to read, and it stands.
 func (self *Subprotocol) streamPeerStands(identity *SubprotocolPeerIdentity) bool {
 	if self.admissions == nil {
 		return true
 	}
 	authority := self.admissions.Authority()
-	if authority == nil || !self.admissions.Admitted() {
+	if authority == nil || !self.admissions.Admitted() || self.peerSuspended(identity) {
 		return false
 	}
-	if authority.Pin().GetVersion() == identity.AdmissionVersion {
+	if authority.Pin().GetVersion() == identity.AdmissionVersion && authorityRemovedThrough(authority) == 0 {
 		// an agent's admission ends at its not_after whatever the state does (§7.9)
 		notAfter := identity.Admission.Row.GetNotAfter()
 		return notAfter == 0 || self.clock.Now().UnixMilli() < notAfter

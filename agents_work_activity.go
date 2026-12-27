@@ -22,6 +22,8 @@ const (
 	AgentWorkAttentionHarnessPrompt  AgentWorkAttentionKind = "harness_prompt"
 	AgentWorkAttentionPlanLimit      AgentWorkAttentionKind = "plan_limit"
 	AgentWorkAttentionPausedSchedule AgentWorkAttentionKind = "paused_schedule"
+	// The person's model settings, which every model call waits for (harness_settings_confirm.go).
+	AgentWorkAttentionSettings AgentWorkAttentionKind = "settings"
 )
 
 // A target the person's view can open. The contents of the request stay with
@@ -629,6 +631,16 @@ func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *In
 			return router.inferObserved(ctx, request, expected, observed)
 		}
 	}
+	if request != nil && expected != nil && expected.Entry != nil && expected.Entry.Kind == InferCatalogKindLocal {
+		var loaded func()
+		request, loaded = self.watchModelLoad(request)
+		defer loaded()
+		inner := receive
+		receive = func(event *InferEvent) {
+			loaded()
+			inner(event)
+		}
+	}
 	events, err := open(ctx, checked)
 	if err != nil {
 		return err
@@ -636,6 +648,50 @@ func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *In
 	observed.maskedFrom(request, checked)
 	self.relayInferenceWork(ctx, events, activity, waitRow, receive)
 	return nil
+}
+
+// What a run says while the model that it asks loads on this device, which can take half a minute.
+const agentWorkModelLoad = "loading the model"
+
+// request as its engine takes it, telling the person while its model loads, and what ends that.
+func (self *harnessAgent) watchModelLoad(request *InferRequest) (*InferRequest, func()) {
+	var stateLock sync.Mutex
+	var operation *agentWorkOperation
+	began, ended := false, false
+	watched := *request
+	watched.loading = func() {
+		first := func() bool {
+			stateLock.Lock()
+			defer stateLock.Unlock()
+			first := !began && !ended
+			began = true
+			return first
+		}()
+		if !first {
+			return
+		}
+		load := self.beginWorkOperation(agentWorkModelLoad, false)
+		overtaken := func() bool {
+			stateLock.Lock()
+			defer stateLock.Unlock()
+			operation = load
+			return ended
+		}()
+		if overtaken {
+			load.finish()
+		}
+	}
+	return &watched, func() {
+		load := func() *agentWorkOperation {
+			stateLock.Lock()
+			defer stateLock.Unlock()
+			ended = true
+			return operation
+		}()
+		if load != nil {
+			load.finish()
+		}
+	}
 }
 
 // Opens an already rendered request through the native router under its selected model.

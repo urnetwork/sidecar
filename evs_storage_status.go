@@ -62,6 +62,10 @@ func (self *EvsRepo) StorageStatus(ctx context.Context, refName []byte) (*EvsSto
 		return nil, err
 	}
 	status := &EvsStorageStatus{RefId: refId}
+	if head == nil {
+		// nothing was ever pushed to the ref
+		return status, nil
+	}
 	type pathBytes struct {
 		// the padded sizes of its versions, summed, and its newest version
 		history    uint64

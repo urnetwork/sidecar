@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -167,7 +168,7 @@ func (self *presenceActTestWorld) appSign(t *testing.T, message []byte) []byte {
 	return encoded
 }
 
-// One confirmed control call on done's session, its reply decoded into reply, or the rpc's error.
+// One confirmed control call of the test's own process, which stands for the app, on done's session, its reply decoded into reply, or the rpc's error.
 func (self *presenceActTestWorld) callOn(t *testing.T, done <-chan struct{}, method string, params any, reply any) *DaemonRpcError {
 	t.Helper()
 	encoded, err := json.Marshal(params)
@@ -178,7 +179,7 @@ func (self *presenceActTestWorld) callOn(t *testing.T, done <-chan struct{}, met
 	if err != nil {
 		t.Fatal(err)
 	}
-	session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version"}, done: done}
+	session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version", PeerPid: int64(os.Getpid())}, done: done}
 	response := self.daemon.dispatch(line, session, runUnbounded)
 	if response.Error != nil {
 		return response.Error
@@ -665,14 +666,23 @@ func TestCosignByTwoCalls(t *testing.T) {
 // KeyRegister carrying that proof. A second key, covered by the app's live one, carries its countersignature. A proof
 // that does not verify, and a call out of order, sign nothing.
 func TestAppKeyRegisterByThreeCalls(t *testing.T) {
+	for _, alg := range []bridge.KeyAlg{bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256, bridge.KeyAlg_KEY_ALG_WEBAUTHN_RS256} {
+		t.Log(testPresenceProfileName(alg))
+		testAppKeyRegisterByThreeCalls(t, alg)
+	}
+}
+
+// TestAppKeyRegisterByThreeCalls with keys of one algorithm.
+func testAppKeyRegisterByThreeCalls(t *testing.T, alg bridge.KeyAlg) {
+	algName := testPresenceProfileName(alg)
 	world := newPresenceActTestWorld(t)
 	world.authority.edit(func() { world.authority.covered[bridge.SignedType_SIGNED_KEY_REGISTER] = true })
-	app := newTestPresenceProvider(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
+	app := newTestPresenceProvider(t, alg)
 	register := func(handle *PresenceKeyHandle, prove func(message []byte) []byte, countersign func(message []byte) []byte) (*DaemonKeysPresenceReply, *DaemonPresenceBeginReply) {
 		t.Helper()
 		begin := &DaemonKeysPresenceBeginReply{}
 		if rpcErr := world.appCall(t, DaemonMethodKeysPresenceBegin, &DaemonKeysPresenceBeginParams{
-			KeyId: handle.KeyId, Alg: DaemonPresenceAlgWebAuthnEs256, PublicKey: handle.PublicKey,
+			KeyId: handle.KeyId, Alg: algName, PublicKey: handle.PublicKey,
 		}, begin); rpcErr != nil || begin.ActId == nil || len(begin.Proof) == 0 {
 			t.Fatalf("the first call: %+v, %v", begin, rpcErr)
 		}
@@ -749,7 +759,7 @@ func TestAppKeyRegisterByThreeCalls(t *testing.T) {
 	// the third call before the second spends the act
 	begin := &DaemonKeysPresenceBeginReply{}
 	if rpcErr := world.appCall(t, DaemonMethodKeysPresenceBegin, &DaemonKeysPresenceBeginParams{
-		KeyId: third.KeyId, Alg: DaemonPresenceAlgWebAuthnEs256, PublicKey: third.PublicKey,
+		KeyId: third.KeyId, Alg: algName, PublicKey: third.PublicKey,
 	}, begin); rpcErr != nil || begin.ActId == nil {
 		t.Fatalf("the first call: %+v, %v", begin, rpcErr)
 	}
@@ -891,7 +901,7 @@ func (self *presenceActTestWorld) boundedCall(t *testing.T, method string, param
 	if err != nil {
 		t.Fatal(err)
 	}
-	session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version"}, done: self.session}
+	session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version", PeerPid: int64(os.Getpid())}, done: self.session}
 	answered := make(chan *daemonRpcResponse, 1)
 	go func() {
 		answered <- self.daemon.dispatch(line, session, self.daemon.runBounded)

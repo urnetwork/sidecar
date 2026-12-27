@@ -90,6 +90,8 @@ type SearchScopeRef struct {
 	// The index is off, or not built yet (owner decision 156).
 	IndexOff bool
 	Unbuilt  bool
+	// An admin's settings were not reached yet, so the index counts as off.
+	SettingsUnread bool
 	// This host holds the ref's documents themselves, whole as of its last read (a record stream): a search of the repo
 	// itself scans them, and its index, at best as new, is a wider search's.
 	heldWhole bool
@@ -207,9 +209,12 @@ func searchResolveScope(repos []*SearchScopeRepo, request *SearchRequest) ([]*se
 				}
 			}
 			selected = true
-			if ref.IndexOff || ref.Unbuilt {
+			if ref.IndexOff || ref.Unbuilt || ref.SettingsUnread {
 				reason := SearchExcludedUnbuilt
-				if ref.IndexOff {
+				switch {
+				case ref.SettingsUnread:
+					reason = SearchExcludedSettingsUnread
+				case ref.IndexOff:
 					reason = SearchExcludedIndexOff
 				}
 				if breadth != SearchBreadthRepo && !repo.privateScan {
@@ -226,5 +231,15 @@ func searchResolveScope(repos []*SearchScopeRepo, request *SearchRequest) ([]*se
 			excluded = append(excluded, SearchExclusion{RepoId: repo.RepoId, Reason: SearchExcludedUnbuilt})
 		}
 	}
+	for index := range excluded {
+		excluded[index].Mail = slices.ContainsFunc(ordered, func(repo *SearchScopeRepo) bool {
+			return repo.RepoId == excluded[index].RepoId && repo.mail()
+		})
+	}
 	return scoped, excluded
+}
+
+// Whether the repo is a mailbox or a group inbox.
+func (self *SearchScopeRepo) mail() bool {
+	return self.GroupInbox || self.Kind == protocol.RepoKind_REPO_KIND_MAILBOX
 }

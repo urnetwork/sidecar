@@ -196,7 +196,7 @@ func TestMailSessionRefusesNoDomainOnAnOlderStatus(t *testing.T) {
 func TestMailSessionRefusesNoAddressOnAnOlderMailConfig(t *testing.T) {
 	world := newMailSessionUnknownTestWorld(t)
 	interval := DefaultMailConfigSettings().MissRefreshInterval
-	burner, err := world.phone.config.CreateBurnerRecord(context.Background(), &MailCreateBurnerArgs{Alias: "shop", MailboxRepoId: testMailConfigMailboxId})
+	burner, err := world.phone.config.CreateBurnerRecord(context.Background(), &MailCreateBurnerArgs{Alias: "shop", Site: "shop.example", MailboxRepoId: testMailConfigMailboxId})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,6 +19,8 @@ type WebSearchDeploymentTestArgs struct {
 	PolicyGate  *ComputePolicyGate
 	// Nil reads the device's own catalog.
 	Pricing WebSearchPolicy
+	// Nil asks the device's own compute client, as a release does.
+	Terms WebSearchTerms
 	// Nil is the device's own compute broker.
 	Broker   WebSearchBroker
 	Egress   WebSearchDialer
@@ -59,6 +61,10 @@ func (self *Sidecar) InstallWebSearchDeploymentForTest(args *WebSearchDeployment
 	if settings == nil {
 		settings = DefaultWebSearchSettings()
 	}
+	terms := args.Terms
+	if terms == nil {
+		terms = &webSearchSidecarTerms{sidecar: self}
+	}
 	device := &webSearchSidecarPolicy{sidecar: self, settings: settings}
 	policy, broker := WebSearchPolicy(device), args.Broker
 	if args.Pricing != nil {
@@ -68,7 +74,7 @@ func (self *Sidecar) InstallWebSearchDeploymentForTest(args *WebSearchDeployment
 		broker = &webSearchComputeBroker{sidecar: self}
 	}
 	client, err := NewWebSearchClient(&WebSearchClientArgs{
-		Settings: settings, Policy: policy, Broker: broker, Dialer: args.Egress, RootCAs: args.RootCAs, Outcomes: args.Outcomes, Clock: args.Clock,
+		Settings: settings, Policy: policy, Terms: terms, Broker: broker, Dialer: args.Egress, RootCAs: args.RootCAs, Outcomes: args.Outcomes, Clock: args.Clock,
 		Budget: &webSearchSidecarBudget{sidecar: self}, Log: self.log, Version: self.settings.AppVersion,
 		// as newWebSearchComponent's: a balance refusal raises compute_needed on the device
 		ComputeNeeded: sidecarComputeNeeded(self),

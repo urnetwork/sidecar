@@ -9,8 +9,9 @@
 //	                          smtpedge's own check (§14.5), wired with M9's SMTP tasks
 //	receivers, local server   mail:<alias> for send or listen through AclEngine.AllowAlias, which reads the aliases
 //	                          AclLocalPolicy keeps on the device (§15.10)
+//	/mail/burned              a member's own device that may write mailcfg's burner records: MayBurnMailAddress
 //	mailcfg records           a receiver honors a creator-signed record for an alias only while policy grants its
-//	                          creator mail:<alias>#listen (§15.10): HonorsMailcfgRecord
+//	                          creator mail:<alias>#listen (§15.10): AclEngine.HonorsMailcfgRecord
 //
 // Rows carry only mail_send, so no gate is ever handed an alias, and none of these takes one at a gate. A Find for
 // ur/smtpedge needs no §8 grant (§9.4): it is smtpedge's service name, which the service authorizes.
@@ -22,11 +23,8 @@ package sidecar
 import (
 	"time"
 
-	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
-
-// The receiver socket of a network's mail, and the prefix of a Team scope's (§9.4: smtp/25/mx.<scope>).
-const aclMailReceiverName = "smtp/25/mx"
 
 // Whether a receiver may take a network's mail: listen on smtp/25/mx, or for a Team scope smtp/25/mx.<scope>, which in
 // a member scope only that member's consented devices take, whatever the grants say. mxedge's routing gate and POST
@@ -118,6 +116,43 @@ func (self *AclGateView) MaySendMail(networkId Id, subject AclSubject, now time.
 	return state.MaySend(subject, now)
 }
 
+// Whether a sidecar may have DNS refuse a burned address's mail for good (POST /mail/burned; §15.9): one that writes the
+// burner records, which is a member's own device (§15.8's mailcfg row). A page's, a tagged or a read_only device may not,
+// nor an agents' enclave, though it is its sponsor's device: only a person burns an address. Where the network's log is
+// at home the server reads no rows, so any device of the network passes here, and api refuses the tagged and temporary
+// ones by its own rows (model.PublishMailBurned). Whose label it is stands in a sealed record, which no gate reads, so
+// the members' devices check it (MailClient.TakeBackUnburnedLabels). dns shows the burned labels to whoever passes.
+func (self *AclGateView) MayBurnMailAddress(networkId Id, sidecarId Id, now time.Time) AclDecision {
+	state, local, deny := self.state(networkId)
+	if deny != 0 {
+		return aclDeny(deny)
+	}
+	if local {
+		subject := AclSidecarSubject(sidecarId)
+		return aclGateLocalDecision(&subject)
+	}
+	return state.mayBurnMailAddress(sidecarId, now)
+}
+
+// Whether the device may have a burned address's mail refused for good: a member's own that writes, and no enclave. See
+// MayBurnMailAddress.
+func (self *AclState) mayBurnMailAddress(sidecarId Id, now time.Time) AclDecision {
+	sidecar := self.sidecarState(sidecarId)
+	if sidecar == nil {
+		return aclDeny(AclReasonUnadmitted)
+	}
+	if reason := sidecar.hardDeny(now.UnixMilli()); reason != 0 {
+		return aclDeny(reason)
+	}
+	if sidecar.class != AclSubjectClassMemberDevice || sidecar.facts.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE) {
+		return aclDeny(AclReasonNotMemberDevice)
+	}
+	if sidecar.readOnly {
+		return aclDeny(AclReasonNoGrant)
+	}
+	return AclDecision{Allowed: true, Reason: AclReasonKindDefault}
+}
+
 // The send grant and From-domain scope labels at the same verified position. An unavailable projection
 // holds the preamble. A loaded projection with no Team scope rows can authorize ordinary network mail.
 func (self *AclGateView) MaySendMailWithScopes(networkId Id, subject AclSubject, now time.Time) (AclDecision, []string) {
@@ -137,10 +172,4 @@ func (self *AclGateView) MaySendMailWithScopes(networkId Id, subject AclSubject,
 		return decision, nil
 	}
 	return decision, snapshot.Config.TeamScopeLabels()
-}
-
-// Whether a receiver honors a mailcfg record its creator signed for an alias (§15.10): only while policy grants the
-// creator mail:<alias>#listen, judged at each read on the installed state, so a record outlives no grant.
-func (self *AclEngine) HonorsMailcfgRecord(creatorSidecarId Id, alias string, now time.Time) bool {
-	return self.AllowAlias(AclSidecarSubject(creatorSidecarId), protocol.AclAction_ACL_ACTION_LISTEN, alias, now).Allowed
 }

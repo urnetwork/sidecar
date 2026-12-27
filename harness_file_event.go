@@ -141,7 +141,7 @@ func (self *FileEditorResult) File() *HarnessFile {
 		file.Name = self.Path
 	}
 	if action == HarnessFileMerged || action == HarnessFileConflict {
-		file.Writer, file.ChangedSeconds = self.Writer, self.ChangedSeconds
+		file.Writer, file.ChangedSeconds = self.writerName(), self.ChangedSeconds
 	}
 	return file
 }

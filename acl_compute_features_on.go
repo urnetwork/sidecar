@@ -221,11 +221,19 @@ func (self *Sidecar) authFeatureSidecarId() Id {
 	return Id{}
 }
 
-// Whether address_moves says anything to this network: on, or a Team with roles of its own, whose devices' addresses it
-// moves (§17.4's Role ranges). A Community or personal network, and a Team without them, is not offered it.
-func (self *ConfigState) addressMovesConcern() bool {
-	settings, known := self.HeadSettings()
-	return self.AuthFeatureOn(AuthFeatureAddressMoves) || known && 0 < len(settings.GetTeamRoles())
+// Whether address_moves says anything to this network: on, or a Team whose access policy gives a role a range, where it
+// moves the devices' addresses (§17.4's Role ranges). A Community or personal network, and a Team without one, is not
+// offered it.
+func (self *Sidecar) addressMovesConcern(state *ConfigState) bool {
+	if state.AuthFeatureOn(AuthFeatureAddressMoves) || !state.AuthFeatureOn(AuthFeatureTeamRoles) {
+		return state.AuthFeatureOn(AuthFeatureAddressMoves)
+	}
+	at, head, held := self.computeConfigHead()
+	if !held {
+		return false
+	}
+	roles, err := aclRolesOfHead(head, at)
+	return err == nil && len(aclRoleRangesOf(roles)) != 0
 }
 
 // Every feature as this device sees it, in bit order, but address_moves where it says nothing to the network:
@@ -238,7 +246,7 @@ func (self *Sidecar) AuthFeatureStatuses() ([]*AuthFeatureStatus, error) {
 	core, sidecarId, implemented := self.authFeatureCore(), self.authFeatureSidecarId(), AuthFeaturesImplemented()
 	statuses := make([]*AuthFeatureStatus, 0, len(authFeatureNames))
 	for _, entry := range authFeatureNames {
-		if entry.feature == AuthFeatureAddressMoves && !state.addressMovesConcern() {
+		if entry.feature == AuthFeatureAddressMoves && !self.addressMovesConcern(state) {
 			continue
 		}
 		statuses = append(statuses, authFeatureStatusAt(state, core, sidecarId, implemented, entry.feature))
@@ -328,6 +336,15 @@ func (self *authFeatureTurnOn) run(ctx context.Context, args *AuthFeatureTurnOnA
 // the newest verified state, on once the base lands; one already on files nothing. A refusal is an
 // *AuthFeatureRequiredError naming who can, or the act's own refusal, with nothing signed.
 func (self *Sidecar) TurnOnAuthFeature(ctx context.Context, args *AuthFeatureTurnOnArgs) (*AuthFeatureStatus, error) {
+	if args != nil && args.Feature == AuthFeatureTeamRoles && self.asksInBrowser() {
+		// a browser's key confirms the plan, which TurnTeamRolesOn alone asks for (team_roles_on.go)
+		return nil, ErrSidecarActPresence
+	}
+	return self.turnOnAuthFeature(ctx, args)
+}
+
+// TurnOnAuthFeature for a caller that had a browser's key confirm it.
+func (self *Sidecar) turnOnAuthFeature(ctx context.Context, args *AuthFeatureTurnOnArgs) (*AuthFeatureStatus, error) {
 	turnOn := &authFeatureTurnOn{
 		core:        self.authFeatureCore(),
 		sidecarId:   self.authFeatureSidecarId(),

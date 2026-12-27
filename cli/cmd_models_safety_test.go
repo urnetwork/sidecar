@@ -1,4 +1,4 @@
-package main
+package cli
 
 // The daemon's classifier (cmd_models.go; DESIGN-COMPUTE §27.5): a network the daemon hosts scores with the instance's
 // engine helper over the instance's files, so a tainted action is decided on the device wherever the release's

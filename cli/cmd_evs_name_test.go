@@ -2,7 +2,7 @@
 // person answers yes at the terminal, and only as a Confirm method. What a name is and who may give one is the root's
 // (config_repo_names_test.go).
 
-package main
+package cli
 
 import (
 	"context"

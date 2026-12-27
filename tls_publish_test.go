@@ -77,17 +77,34 @@ type tlsPublishTestBackend struct {
 	endpoints        []*tlsPublishTestEndpoint
 	revoked          [][]byte
 	revokeOrigins    []SidecarActOrigin
+	revokeErr        error
 	lastStoredAction *StoredCanonicalAction
 	// no requests rule takes the publish, and whether a standing grant covers it then
-	noRule        bool
-	standingCover bool
+	noRule          bool
+	standingCover   bool
+	refileExpiresMs int64
+	// what the network's plan holds a name for, 0 for no bound
+	plan time.Duration
+	// what serving answers in place of an endpoint
+	serveErr error
+	// what a test makes of each endpoint, nil for itself
+	wrap      func(endpoint tlsPublishEndpoint) tlsPublishEndpoint
+	withdrawn []Id
 	// what priorGrant answers
 	priorGrantId []byte
 	priorStands  bool
 	// where set, the outcome an approved gate gives in place of done
 	outcomeState ApprovalOutcomeState
-	// where set, why no guest link is signed
-	guestLinkErr error
+	outcomeErr   error
+	// what the log's reading comes to, and whether a revoked grant stays in the engine all the same
+	catchUpErr error
+	lingers    bool
+	// what supersededGrants answers
+	superseded [][]byte
+	// where set, what the approved gate's effect comes to
+	effectErr error
+	// where set, what the certificate's order comes to
+	onCertificate func() error
 }
 
 func newTlsPublishTestBackend(t *testing.T) *tlsPublishTestBackend {
@@ -168,6 +185,15 @@ func (self *tlsPublishTestBackend) priorGrant(action *StoredCanonicalAction, det
 	return slices.Clone(self.priorGrantId), self.priorStands
 }
 
+// The next request is another one, with no answer yet.
+func (self *tlsPublishTestBackend) withdraw(ctx context.Context, approvalId Id) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.withdrawn = append(self.withdrawn, approvalId)
+	self.approved, self.approvalId = false, NewId()
+	return nil
+}
+
 func (self *tlsPublishTestBackend) authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -179,8 +205,12 @@ func (self *tlsPublishTestBackend) authorize(ctx context.Context, action *Sideca
 	if !self.approved {
 		return &ApprovalPendingError{ApprovalId: self.approvalId}
 	}
+	if self.effectErr != nil {
+		action.Outcome = &SidecarOutcome{State: ApprovalOutcomeNotDone, Err: self.effectErr}
+		return nil
+	}
 	if self.outcomeState != "" {
-		action.Outcome = &SidecarOutcome{State: self.outcomeState}
+		action.Outcome = &SidecarOutcome{State: self.outcomeState, Err: self.outcomeErr}
 		return nil
 	}
 	action.Outcome = &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: slices.Clone(self.grantId)}
@@ -191,6 +221,9 @@ func (self *tlsPublishTestBackend) ensureCertificate(ctx context.Context) error 
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.certificates += 1
+	if self.onCertificate != nil {
+		return self.onCertificate()
+	}
 	return nil
 }
 
@@ -198,6 +231,12 @@ func (self *tlsPublishTestBackend) daemonPorts() []int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.ports)
+}
+
+func (self *tlsPublishTestBackend) planLongest(ctx context.Context) time.Duration {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.plan
 }
 
 func (self *tlsPublishTestBackend) recordProbeRefusal(refusal TlsProbeRefusal) {
@@ -212,22 +251,35 @@ func (self *tlsPublishTestBackend) serve(ctx context.Context, target *TlsFrontTa
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.serveErr != nil {
+		return nil, self.serveErr
+	}
 	endpoint := &tlsPublishTestEndpoint{target: target, settings: settings}
 	self.endpoints = append(self.endpoints, endpoint)
+	if self.wrap != nil {
+		return self.wrap(endpoint), nil
+	}
 	return endpoint, nil
 }
 
 func (self *tlsPublishTestBackend) revokeGrant(ctx context.Context, grantId []byte, origin SidecarActOrigin) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.revokeErr != nil {
+		return self.revokeErr
+	}
 	self.revoked = append(self.revoked, grantId)
 	self.revokeOrigins = append(self.revokeOrigins, origin)
 	return nil
 }
 
-// No engine here holds an earlier publish's grant.
+// No engine here holds an earlier publish's grant, but for those a test gives, until each is revoked.
 func (self *tlsPublishTestBackend) supersededGrants(action *protocol.CanonicalAction, now time.Time) [][]byte {
-	return nil
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.DeleteFunc(slices.Clone(self.superseded), func(grantId []byte) bool {
+		return slices.ContainsFunc(self.revoked, func(revoked []byte) bool { return bytes.Equal(revoked, grantId) })
+	})
 }
 
 // No engine here holds a publish's grant.
@@ -240,9 +292,25 @@ func (self *tlsPublishTestBackend) linkKeyGrants(name string, spkiSha256 []byte,
 	return nil
 }
 
-// No engine here holds a re-file's predecessor.
+// No engine here holds a re-file's predecessor, unless a test gives its end.
 func (self *tlsPublishTestBackend) refilePredecessor(name string, grantId []byte, now time.Time) (int64, protocol.AclVisitorPays, error) {
+	if self.refileExpiresMs != 0 {
+		return self.refileExpiresMs, protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF, nil
+	}
 	return 0, 0, ErrTlsRefileRefused
+}
+
+func (self *tlsPublishTestBackend) catchUp(ctx context.Context) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.catchUpErr
+}
+
+// Every grant stands until it is revoked.
+func (self *tlsPublishTestBackend) grantStands(grantId []byte, now time.Time) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.lingers || !slices.ContainsFunc(self.revoked, func(revoked []byte) bool { return bytes.Equal(revoked, grantId) })
 }
 
 func (self *tlsPublishTestBackend) refileCurrent(successor []byte, predecessor []byte, now time.Time) bool {
@@ -251,16 +319,6 @@ func (self *tlsPublishTestBackend) refileCurrent(successor []byte, predecessor [
 
 func (self *tlsPublishTestBackend) clientCertificateDirectory() (string, error) {
 	return self.directory, nil
-}
-
-// Stands for a signed link by naming what it was asked for.
-func (self *tlsPublishTestBackend) guestLink(name string, host string, serverName string, port int, lifetime time.Duration, now time.Time) (string, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.guestLinkErr != nil {
-		return "", self.guestLinkErr
-	}
-	return TlsLinkUrl(serverName, []byte(name)), nil
 }
 
 func (self *tlsPublishTestBackend) now() time.Time {
@@ -405,32 +463,40 @@ func TestTlsPublishEachFlag(t *testing.T) {
 }
 
 // An http link publish answers its guest link to its own caller alone: no list holds it, no other audience has one, and
-// a publish that cannot sign it does not stand.
+// a publish whose link can't be made opens to nobody until the person asks for one.
 func TestTlsPublishAnswersAGuestLinkOnce(t *testing.T) {
 	publisher, backend, target := newTlsPublishTest(t)
 	backend.approve()
+	var linkErr error
+	links := []*tlsPublishLinkTestEndpoint{}
+	backend.wrap = func(endpoint tlsPublishEndpoint) tlsPublishEndpoint {
+		link := &tlsPublishLinkTestEndpoint{tlsPublishEndpoint: endpoint, err: linkErr}
+		links = append(links, link)
+		return link
+	}
 	result, err := publisher.publish(t.Context(), &TlsPublishSettings{Host: "docs", Target: target, Audience: TlsPublishAudienceLink})
-	if err != nil || result.GuestLink != TlsLinkUrl(result.ServerNames[0], []byte("tls/443/docs")) {
+	if err != nil || publisher.linkOf("tls/443/docs") != result.Url+"/secret-1" {
 		t.Fatalf("the link publish answered %+v, %v", result, err)
 	}
-	if status := newDaemonTlsPublishStatus(result); status.GuestLink != result.GuestLink {
-		t.Errorf("the daemon's reply holds the link %q", status.GuestLink)
-	}
-	listed := publisher.list()
-	if len(listed) != 1 || listed[0].GuestLink != "" {
-		t.Errorf("the list holds a guest link: %+v", listed)
+	said, err := json.Marshal([]any{result, newDaemonTlsPublishStatus(result), publisher.list()})
+	if err != nil || strings.Contains(string(said), "secret") || len(publisher.list()) != 1 {
+		t.Errorf("the list holds a guest link: %s, %v", said, err)
 	}
 	open, err := publisher.publish(t.Context(), &TlsPublishSettings{Host: "blog", Target: target, Audience: TlsPublishAudiencePublic})
-	if err != nil || open.GuestLink != "" {
+	if err != nil || publisher.linkOf("tls/443/blog") != "" || links[1].made != 0 {
 		t.Errorf("a public publish answered %+v, %v", open, err)
 	}
 
-	backend.guestLinkErr = ErrTlsLinkToken
-	if result, err := publisher.publish(t.Context(), &TlsPublishSettings{Host: "wiki", Target: target, Audience: TlsPublishAudienceLink}); !errors.Is(err, ErrTlsLinkToken) || result != nil {
+	linkErr = ErrTlsPublishUnavailable
+	if result, err := publisher.publish(t.Context(), &TlsPublishSettings{Host: "wiki", Target: target, Audience: TlsPublishAudienceLink}); err != nil || publisher.linkOf("tls/443/wiki") != "" {
 		t.Errorf("a link publish with no link: %+v, %v", result, err)
 	}
-	if last := backend.endpoints[len(backend.endpoints)-1]; !last.closed || len(publisher.list()) != 2 {
-		t.Errorf("a link publish with no link still stands")
+	if _, err := publisher.newLink("tls/443/wiki"); !errors.Is(err, ErrTlsPublishUnavailable) || publisher.linkOf("tls/443/wiki") != "" {
+		t.Errorf("a link that can't be made: %v", err)
+	}
+	links[2].err = nil
+	if link, err := publisher.newLink("tls/443/wiki"); err != nil || link == "" || publisher.linkOf("tls/443/wiki") != link {
+		t.Errorf("the link asked for again: %q, %v", link, err)
 	}
 }
 
@@ -1115,5 +1181,81 @@ func TestTlsPublishSignInFieldsKeyTheKeptAction(t *testing.T) {
 	}
 	if !bytes.Equal(backend.authorized[3].Canonical, backend.authorized[0].Canonical) {
 		t.Error("the first publish asked again presented another action")
+	}
+}
+
+// A publish asked with no end files a grant that has none and says no time, and one asked for an hour ends after an hour,
+// also where the network lets a name stay. What the plan doesn't hold, and more than a month for an agent, is refused
+// before anybody is asked.
+func TestTlsPublishLastsAsAskedAndNoLongerThanThePlan(t *testing.T) {
+	day := 24 * time.Hour
+	runId, agentId := tlsCertTestId("a run"), tlsCertTestId("an agent")
+	for name, c := range map[string]struct {
+		plan    time.Duration
+		expires time.Duration
+		runId   *Id
+		agentId *Id
+		refused bool
+	}{
+		"no end":                             {expires: AclMaxExpiryNone},
+		"an hour":                            {expires: time.Hour},
+		"a month":                            {expires: 30 * day},
+		"no end on Community":                {plan: 7 * day, expires: AclMaxExpiryNone, refused: true},
+		"a month on Community":               {plan: 7 * day, expires: 30 * day, refused: true},
+		"a week on Community":                {plan: 7 * day, expires: 7 * day},
+		"two days in a network's first days": {plan: day, expires: 2 * day, refused: true},
+		"a day in a network's first days":    {plan: day, expires: day},
+		"no end for a run":                   {expires: AclMaxExpiryNone, runId: &runId, refused: true},
+		"no end for an agent":                {expires: AclMaxExpiryNone, agentId: &agentId, refused: true},
+		"a month for an agent":               {expires: 30 * day, runId: &runId, agentId: &agentId},
+		"a month for an agent on Community":  {plan: 7 * day, expires: 30 * day, runId: &runId, agentId: &agentId, refused: true},
+	} {
+		publisher, backend, target := newTlsPublishTest(t)
+		backend.approve()
+		backend.plan = c.plan
+		result, err := publisher.publish(t.Context(), &TlsPublishSettings{Host: "blog", Target: target, Expires: c.expires, RunId: c.runId, AgentId: c.agentId})
+		if c.refused {
+			if !errors.Is(err, ErrTlsPublishInvalid) || backend.grantCount != 0 || len(backend.authorized) != 0 {
+				t.Errorf("%s: %v, %d grants built, %d asked", name, err, backend.grantCount, len(backend.authorized))
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		asked := backend.lastStoredAction.Action.GetExpiresMillis()
+		if c.expires == AclMaxExpiryNone {
+			if asked != AclGrantNoEnd(backend.current).UnixMilli() || !result.Expires.IsZero() {
+				t.Errorf("%s: asks until %d and says %s", name, asked, result.Expires)
+			}
+		} else if end := backend.current.Add(c.expires); asked != end.UnixMilli() || !result.Expires.Equal(end) {
+			t.Errorf("%s: asks until %d and says %s, not %s", name, asked, result.Expires, end)
+		}
+	}
+}
+
+// The longest that a public name holds, as the sockets service holds its registration.
+func TestPublishPlanLongest(t *testing.T) {
+	now := time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
+	ahead, over := now.Add(time.Hour), now
+	day := 24 * time.Hour
+	for name, c := range map[string]struct {
+		limits *QuotaLimits
+		want   time.Duration
+	}{
+		"Community":                      {limits: &QuotaLimits{Tier: "free"}, want: 7 * day},
+		"Community in its first days":    {limits: &QuotaLimits{Tier: "free", FirstDaysEndTime: &ahead}, want: day},
+		"Community after its first days": {limits: &QuotaLimits{Tier: "free", FirstDaysEndTime: &over}, want: 7 * day},
+		"Pro":                            {limits: &QuotaLimits{Tier: "pro"}},
+		"Pro in its first days":          {limits: &QuotaLimits{Tier: "pro", FirstDaysEndTime: &ahead}, want: day},
+		"Team after its first days":      {limits: &QuotaLimits{Tier: "team", FirstDaysEndTime: &over}},
+		"a plan that can't be read":      {want: 7 * day},
+	} {
+		for kind, settings := range map[string]*SidecarAclWriterSettings{"defaults": DefaultSidecarSettings().AclWriter, "none set": {}} {
+			if got := settings.publishPlanLongest(c.limits, now); got != c.want {
+				t.Errorf("%s, %s: %s, not %s", name, kind, got, c.want)
+			}
+		}
 	}
 }

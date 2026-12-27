@@ -184,9 +184,11 @@ func (self *ComputePolicyView) NetworkModels() *ComputeNetworkModels {
 	models.Egress = self.block.ModelEgress
 	models.Residency = self.block.Residency
 	// An ordinary policy edit can be an Admin's, so the block alone never proves the Owner's approval, which
-	// sidecarComputeBlockSource reads from who signed it. No authenticated billing outcome exists on this version.
+	// sidecarComputeBlockSource reads from who signed it. Where the network is billed is not the policy's to say either
+	// (Sidecar.computeNetworkModels).
 	models.AnonymousEu = self.block.AnonymousEu != nil && *self.block.AnonymousEu
-	models.AnonymousPrivate = self.block.AnonymousPrivate != nil && *self.block.AnonymousPrivate
+	models.Tiers = slices.Clone(self.block.Tiers)
+	models.PrivateNamedOnly = self.block.Tiers == nil && self.block.AnonymousPrivate != nil && !*self.block.AnonymousPrivate
 	models.Floor = computePolicyLabel(self.block.AssuranceFloor, models.Floor)
 	models.DirectStopped = slices.Clone(self.block.DirectStopped)
 	if self.block.Providers != nil {
@@ -232,6 +234,25 @@ type ComputeSearchPolicy struct {
 	Modes []string
 	// 0 for the broker's own cap.
 	DayMax uint32
+	// Nil for every engine (decision 1498).
+	Engines []string
+	// The one engine the person's own settings hold their searches to, empty for the signed list's order. Set as refused
+	// is.
+	chosen string
+	// Why no search may go out now though the network has it on: the settings of the person and the network that say
+	// who may read their work don't read. Set for a device's own searches (webSearchSidecarNetworkPolicy).
+	refused error
+	// Nil where an engine of a pill may be asked, by the person and the network, else why not
+	// (ComputeModelGate.AllowsSearch); nil itself for every one. Set as refused is.
+	allowsTier func(tier ModelTier) error
+}
+
+// Why an engine of tier may not be asked, nil where it may.
+func (self *ComputeSearchPolicy) tierRefusal(tier ModelTier) error {
+	if self.allowsTier == nil {
+		return nil
+	}
+	return self.allowsTier(tier)
 }
 
 // Search: on, every mode, the broker's cap, unless the block says.
@@ -245,6 +266,7 @@ func (self *ComputePolicyView) Search() *ComputeSearchPolicy {
 	}
 	search.Modes = slices.Clone(self.block.Search.Modes)
 	search.DayMax = self.block.Search.DayMax
+	search.Engines = slices.Clone(self.block.Search.Engines)
 	return search
 }
 
@@ -294,6 +316,14 @@ func (self *ComputePolicyView) Calendar() *ComputeRoutePolicy {
 		return computeRoutePolicyOf(nil)
 	}
 	return computeRoutePolicyOf(self.block.Calendar)
+}
+
+// The route to git hosts outside URnetwork (DESIGN-THIRD-PASS.md §57): on, through auto egress, unless the block says.
+func (self *ComputePolicyView) Git() *ComputeRoutePolicy {
+	if self.block == nil {
+		return computeRoutePolicyOf(nil)
+	}
+	return computeRoutePolicyOf(self.block.Git)
 }
 
 // Connections as the network allows them (§25.8).
@@ -423,6 +453,14 @@ func (self *ComputePolicyView) ProgramsShare() protocol.ProgramsShareMode {
 	return ProgramsShareModeOf(self.block.Programs.Share)
 }
 
+// The policy's part of the gate with what api says of the network's payments: outside the EEA and the UK an anonymous
+// holder needs no exception (DESIGN-COMPUTE.md §4.3.1, §59.6).
+func (self *Sidecar) computeNetworkModels(view *ComputePolicyView) *ComputeNetworkModels {
+	models := view.NetworkModels()
+	models.outsideEuAndUk = self.billedOutsideEuAndUk()
+	return models
+}
+
 // Whether signerId is a device of the network's Owner that may write the config: a config writer's at this state, its
 // member an Owner here. What the Owner's anonymous_eu needs of the device whose push turned it on (QD-2143): one an
 // Admin turned on is nobody's approval, whoever saves the policy after, until an Owner turns it off and on again, and
@@ -448,7 +486,8 @@ func (self *sidecarComputeBlockSource) ComputeNetworkModels(ctx context.Context)
 	if err != nil {
 		return nil, err
 	}
-	models := NewComputePolicyView(installed.local.Compute, state.AuthFeatureOn(AuthFeatureComputePolicy)).NetworkModels()
+	view := NewComputePolicyView(installed.local.Compute, state.AuthFeatureOn(AuthFeatureComputePolicy))
+	models := self.sidecar.computeNetworkModels(view)
 	if models.AnonymousEu && self.sidecar.ConfigFollower().approvalPolicyCurrent(state, installed.local) {
 		models.ownerApprovedAnonymousEu = state.isOwnersConfigWriter(installed.local.anonymousEuSignerId)
 		models.unapprovedAnonymousEu = !models.ownerApprovedAnonymousEu

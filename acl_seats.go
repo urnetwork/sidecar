@@ -104,7 +104,7 @@ func AclDataSeats(state *AclState, repoId Id, leaves []Id, keyPackageSidecarIds 
 	case repo == nil:
 		return nil, fmt.Errorf("%w: the rows hold no repo %s", ErrAclNoDataSeats, repoId)
 	case aclRepoKindLeafRanked(repo.kind):
-		return nil, fmt.Errorf("%w: %s's group seats by §7.9's leaves rule", ErrAclNoDataSeats, repo.kind)
+		return nil, fmt.Errorf("%w: %s's group seats", ErrAclNoDataSeats, repo.kind)
 	case repo.deleted:
 		return nil, fmt.Errorf("%w: repo %s is deleted", ErrAclNoDataSeats, repoId)
 	}

@@ -41,7 +41,11 @@ func TestASidecarFilesItsMembersVaultForWhoAskedForIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	remove, err := follower.attachRecord(record)
+	attach, err := follower.attachRecord(record, follower.Client(), evs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remove, err := attach()
 	if err != nil {
 		t.Fatal(err)
 	}

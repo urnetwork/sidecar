@@ -29,11 +29,9 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -358,9 +356,7 @@ func RecordCoverageGapParse(gap string) (string, int, bool) {
 }
 
 // ContextBody.agent_label and §16.11's AnnounceWho.
-var recordAgentLabelPattern = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
-})
+var recordAgentLabelPattern = &lazyRegexp{expression: `^[a-z0-9-]{1,64}$`}
 
 // One rule check: a refusal naming the field, nil when it holds.
 func recordBodyRule(holds bool, format string, args ...any) error {
@@ -410,8 +406,12 @@ func RecordBodyValidate(kind RecordKind, body proto.Message) error {
 		return errors.Join(
 			recordBodyRule(recordBodyLength(typed.GetApprovalId(), recordIdByteCount, false), "approval_id of %d bytes", len(typed.GetApprovalId())),
 			recordBodyRule(recordBodyLength(typed.GetPayloadSha256(), recordHashByteCount, false), "payload_sha256 of %d bytes", len(typed.GetPayloadSha256())),
-			recordBodyRule(recordBodyLength(typed.GetEffectKey(), recordHashByteCount, false), "effect_key of %d bytes", len(typed.GetEffectKey())),
-			recordBodyRule(1 <= typed.GetState() && typed.GetState() <= 3, "use state %d", typed.GetState()),
+			// a retired request has no use, so no effect
+			recordBodyRule(typed.GetState() == approvalUseRetired && len(typed.GetEffectKey()) == 0 ||
+				recordBodyLength(typed.GetEffectKey(), recordHashByteCount, false), "effect_key of %d bytes", len(typed.GetEffectKey())),
+			recordBodyRule(typed.GetState() != approvalUseRetired || typed.GetUseIndex() == 0 && typed.GetReservedMillis() == 0 && len(typed.GetEffectKey()) == 0 && len(typed.GetEffectRef()) == 0,
+				"a use on a retired request"),
+			recordBodyRule(1 <= typed.GetState() && typed.GetState() <= approvalUseRetired, "use state %d", typed.GetState()),
 		)
 	case *protocol.RouteBody:
 		return recordRouteBodyValidate(typed)
@@ -806,10 +806,22 @@ const (
 	RecordModelCallRouteTee    = "tee"
 	RecordModelCallRouteDirect = "direct"
 	RecordModelCallRoutePlan   = "plan"
+	// The person's own provider key (DESIGN-THIRD-PASS §56).
+	RecordModelCallRouteKey = "key"
 )
 
+// What every slug of a person's own provider key ends in, and no other provider's or plan's may (DESIGN-THIRD-PASS
+// §56.5).
+const providerKeySlugSuffix = "key"
+
+// Whether slug is one only a person's own provider key may have. It stands here because every leg reads bodies, and not
+// every leg has the keys' own files.
+func ProviderKeySlug(slug string) bool {
+	return strings.HasSuffix(slug, providerKeySlugSuffix)
+}
+
 // model_call (RECORD.md section 12, DESIGN-COMPUTE §6.8, D-INFER-4): model, provider and request id within their bytes;
-// a route, where there is one, of local, tee, direct or plan; an attestation only on the TEE route; and the platform field at
+// a route, where there is one, of local, tee, direct, plan or key; an attestation only on the TEE route; and the platform field at
 // evidence 4, attested, only on the TEE route with the attestation set and naming the profile it verified, else at
 // declared or reported. No other field of the body carries evidence, so nothing claims more than what is behind it:
 // weaker evidence is never presented as attested (D-RECORD-11). A writer holds a body to it before it seals, and a
@@ -821,10 +833,12 @@ func recordModelCallValidate(body *protocol.ModelCallBody) error {
 		recordBodyRule(len(body.GetModel()) <= settings.ModelCallFieldByteCount, "model of %d bytes", len(body.GetModel())),
 		recordBodyRule(len(body.GetProvider()) <= settings.ModelCallFieldByteCount, "provider of %d bytes", len(body.GetProvider())),
 		recordBodyRule(len(body.GetRequestId()) <= settings.ModelCallFieldByteCount, "request_id of %d bytes", len(body.GetRequestId())),
-		recordBodyRule(route == "" || route == RecordModelCallRouteLocal || route == RecordModelCallRouteTee || route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan,
+		recordBodyRule(route == "" || route == RecordModelCallRouteLocal || route == RecordModelCallRouteTee || route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan || route == RecordModelCallRouteKey,
 			"unknown model route of %d bytes", len(route)),
 		recordBodyRule(route != RecordModelCallRoutePlan || ((body.GetProvider() == "chatgpt" || body.GetProvider() == "grok") && body.GetReportedMicroUsd() == 0 && body.GetCatalogVersion() == 0), "a plan call names a non-plan provider, broker catalog or charge"),
-		recordBodyRule(body.GetExit() == "" || ((route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan) && len(body.GetExit()) <= settings.ModelCallFieldByteCount && modelExitSyntax(body.GetExit())), "an invalid model exit or one on another route"),
+		recordBodyRule((route == RecordModelCallRouteKey) == ProviderKeySlug(body.GetProvider()) || route == "", "a key's call names another provider, or another call a key"),
+		recordBodyRule(route != RecordModelCallRouteKey || body.GetCatalogVersion() == 0, "a key's call names the broker's catalog"),
+		recordBodyRule(body.GetExit() == "" || ((route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan || route == RecordModelCallRouteKey) && len(body.GetExit()) <= settings.ModelCallFieldByteCount && modelExitSyntax(body.GetExit())), "an invalid model exit or one on another route"),
 		recordBodyRule(body.GetAttestation() == nil || route == RecordModelCallRouteTee, "an attestation off the tee route"),
 	}
 	if context := body.GetContext(); context != nil {
@@ -1105,7 +1119,7 @@ func recordContextValidate(body *protocol.ContextBody) error {
 	settings := DefaultRecordBodySettings()
 	checks := []error{
 		recordBodyRule(body.GetStage() == 1 || body.GetStage() == 2, "context stage %d", body.GetStage()),
-		recordBodyRule(body.GetAgentLabel() == "" || recordAgentLabelPattern().MatchString(body.GetAgentLabel()), "an agent label outside [a-z0-9-]{1,64}"),
+		recordBodyRule(body.GetAgentLabel() == "" || recordAgentLabelPattern.MatchString(body.GetAgentLabel()), "an agent label outside [a-z0-9-]{1,64}"),
 		recordBodyRule(len(body.GetSessionIds()) <= settings.SessionIdCount, "%d session ids", len(body.GetSessionIds())),
 		recordBodyRule(len(body.GetModel()) <= settings.ModelByteCount, "model of %d bytes", len(body.GetModel())),
 		recordBodyRule(len(body.GetPermissionMode()) <= settings.PermissionModeByteCount, "permission_mode of %d bytes", len(body.GetPermissionMode())),
@@ -1118,6 +1132,7 @@ func recordContextValidate(body *protocol.ContextBody) error {
 		recordBodyRule(recordBodyLength(body.GetConfigSha256(), recordHashByteCount, true), "config_sha256 of %d bytes", len(body.GetConfigSha256())),
 		recordBodyRule(recordBodyLength(body.GetContinuesRunId(), recordIdByteCount, true), "continues_run_id of %d bytes", len(body.GetContinuesRunId())),
 		recordBodyRule(recordBodyLength(body.GetContinuesEntryId(), recordIdByteCount, true), "continues_entry_id of %d bytes", len(body.GetContinuesEntryId())),
+		recordBodyRule(recordBodyLength(body.GetHelperOfRunId(), recordIdByteCount, true), "helper_of_run_id of %d bytes", len(body.GetHelperOfRunId())),
 	}
 	if unknown := body.ProtoReflect().GetUnknown(); 0 < len(unknown) {
 		checks = append(checks, recordContextRunWire(unknown, false))
@@ -1128,7 +1143,7 @@ func recordContextValidate(body *protocol.ContextBody) error {
 			recordBodyRule(len(run.GetThreadId()) == recordIdByteCount, "run thread_id of %d bytes", len(run.GetThreadId())),
 			recordBodyRule(len(run.GetSidecarId()) == recordIdByteCount, "run sidecar_id of %d bytes", len(run.GetSidecarId())),
 			recordBodyRule(len(run.GetMemberId()) == recordIdByteCount, "run member_id of %d bytes", len(run.GetMemberId())),
-			recordBodyRule(run.GetAgent() == "" || recordAgentLabelPattern().MatchString(run.GetAgent()), "invalid asking agent label"),
+			recordBodyRule(run.GetAgent() == "" || recordAgentLabelPattern.MatchString(run.GetAgent()), "invalid asking agent label"),
 		)
 	}
 	for _, sessionId := range body.GetSessionIds() {
@@ -1185,6 +1200,11 @@ func recordMembershipValidate(body *protocol.MembershipBody) error {
 		recordBodyRule(recordBodyLength(body.GetStatementSha256(), recordHashByteCount, true), "statement_sha256 of %d bytes", len(body.GetStatementSha256())),
 		recordBodyRule(body.GetEvidence() <= 2, "evidence %d", body.GetEvidence()),
 		recordBodyRule((body.GetEvidence() == 1) == (len(body.GetAssertion()) != 0), "an assertion with evidence %d", body.GetEvidence()),
+		recordBodyRule(len(body.GetJudgedHeads()) == 0 || body.GetEvent() == 2, "judged_heads at event %d", body.GetEvent()),
+		recordBodyRule(len(body.GetJudgedHeads()) <= recordJudgedHeadCount, "%d judged_heads", len(body.GetJudgedHeads())),
+		recordBodyRule(!slices.ContainsFunc(body.GetJudgedHeads(), func(head *protocol.RecordJudgedHead) bool {
+			return len(head.GetWriterSidecarId()) != recordIdByteCount || head.GetSeq() == 0 || len(head.GetLeaf()) != recordHashByteCount
+		}), "a judged head without its writer, seq and leaf"),
 	)
 }
 
@@ -1340,7 +1360,7 @@ var recordKindsProjected = []RecordKind{
 // record.proto's V: marks, by message and field name: what T's projection leaves empty. record_body_test.go holds this
 // table to record.proto's comments.
 var recordTeamStrippedFields = map[protoreflect.FullName][]protoreflect.Name{
-	"urnetwork.sidecar.ContextBody":        {"branch", "title", "truncations", "prompts", "run"},
+	"urnetwork.sidecar.ContextBody":        {"branch", "title", "truncations", "prompts", "run", "helper_of_run_id"},
 	"urnetwork.sidecar.InstructionFile":    {"name"},
 	"urnetwork.sidecar.ChangedPath":        {"path", "blob_entry_id"},
 	"urnetwork.sidecar.PermissionBody":     {"tool_name", "arguments_sha256"},

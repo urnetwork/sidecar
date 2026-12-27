@@ -68,6 +68,7 @@ package computetest
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/x509"
@@ -333,6 +334,9 @@ type FakeOauthClientArgs struct {
 	RedirectUris []string
 	// A secret its token requests must send (client_secret_post or client_secret_basic); empty for a public client.
 	Secret string
+	// The public keys of a client that signs its token requests in place of a secret, by their key ids
+	// (oauth_client_keys.go); empty for every other client.
+	Keys map[string]*rsa.PublicKey
 }
 
 // What the person does at the issuer's sign-in and consent pages (SignIn).
@@ -702,6 +706,8 @@ type FakeOauthIssuer struct {
 	madeStops      []*FakeOauthStop
 	failures       []*FakeOauthFailure
 	drawnCount     uint64
+	// the jti of each assertion taken (oauth_client_keys.go)
+	assertionIds map[string]bool
 }
 
 var fakeOauthNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
@@ -744,6 +750,7 @@ func NewFakeOauthIssuer(args *FakeOauthIssuerArgs) (*FakeOauthIssuer, error) {
 		refreshTokens:   map[string]*fakeOauthRefreshToken{},
 		accessTokens:    map[string]*fakeOauthAccessToken{},
 		androidGrants:   map[string]*fakeOauthGrant{},
+		assertionIds:    map[string]bool{},
 	}
 	switch args.Mode {
 	case FakeOauthIssuerGoogle:
@@ -1139,8 +1146,12 @@ func (self *FakeOauthIssuer) AddClient(args *FakeOauthClientArgs) error {
 			return fmt.Errorf("%w: redirect %q", ErrFakeOauthArgs, redirectUri)
 		}
 	}
+	if args.Secret != "" && 0 < len(args.Keys) {
+		return fmt.Errorf("%w: a client with a secret and keys", ErrFakeOauthArgs)
+	}
 	client := &fakeOauthClient{args: *args}
 	client.args.RedirectUris = slices.Clone(args.RedirectUris)
+	client.args.Keys = maps.Clone(args.Keys)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if _, ok := self.clients[args.Id]; ok {
@@ -1148,6 +1159,20 @@ func (self *FakeOauthIssuer) AddClient(args *FakeOauthClientArgs) error {
 	}
 	self.clients[args.Id] = client
 	self.clientIds = append(self.clientIds, args.Id)
+	return nil
+}
+
+// The company gives the client another secret, and the one before opens nothing any more.
+func (self *FakeOauthIssuer) ChangeSecret(clientId string, secret string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	client, ok := self.clients[clientId]
+	if !ok || client.args.Secret == "" || secret == "" {
+		return fmt.Errorf("%w: a client with a secret, and another one", ErrFakeOauthArgs)
+	}
+	changed := *client
+	changed.args.Secret = secret
+	self.clients[clientId] = &changed
 	return nil
 }
 
@@ -1877,21 +1902,22 @@ func (self *FakeOauthIssuer) discoveryDocument(tenant string) map[string]any {
 		document = self.microsoftDiscovery(tenant)
 	default:
 		document = map[string]any{
-			"issuer":                                         self.Issuer(),
-			"authorization_endpoint":                         self.endpointUrl(FakeOauthEndpointAuthorization, ""),
-			"token_endpoint":                                 self.endpointUrl(FakeOauthEndpointToken, ""),
-			"revocation_endpoint":                            self.endpointUrl(FakeOauthEndpointRevocation, ""),
-			"userinfo_endpoint":                              self.endpointUrl(FakeOauthEndpointUserinfo, ""),
-			"jwks_uri":                                       self.endpointUrl(FakeOauthEndpointJwks, ""),
-			"grant_types_supported":                          []string{FakeOauthGrantAuthorizationCode, FakeOauthGrantRefreshToken},
-			"response_types_supported":                       []string{"code"},
-			"response_modes_supported":                       []string{"query", "fragment"},
-			"subject_types_supported":                        []string{"public"},
-			"id_token_signing_alg_values_supported":          []string{"ES256"},
-			"scopes_supported":                               []string{"openid", "profile", "email", "offline_access"},
-			"code_challenge_methods_supported":               []string{"S256"},
-			"token_endpoint_auth_methods_supported":          []string{"client_secret_basic", "client_secret_post", "none"},
-			"authorization_response_iss_parameter_supported": true,
+			"issuer":                                           self.Issuer(),
+			"authorization_endpoint":                           self.endpointUrl(FakeOauthEndpointAuthorization, ""),
+			"token_endpoint":                                   self.endpointUrl(FakeOauthEndpointToken, ""),
+			"revocation_endpoint":                              self.endpointUrl(FakeOauthEndpointRevocation, ""),
+			"userinfo_endpoint":                                self.endpointUrl(FakeOauthEndpointUserinfo, ""),
+			"jwks_uri":                                         self.endpointUrl(FakeOauthEndpointJwks, ""),
+			"grant_types_supported":                            []string{FakeOauthGrantAuthorizationCode, FakeOauthGrantRefreshToken},
+			"response_types_supported":                         []string{"code"},
+			"response_modes_supported":                         []string{"query", "fragment"},
+			"subject_types_supported":                          []string{"public"},
+			"id_token_signing_alg_values_supported":            []string{"ES256"},
+			"scopes_supported":                                 []string{"openid", "profile", "email", "offline_access"},
+			"code_challenge_methods_supported":                 []string{"S256"},
+			"token_endpoint_auth_methods_supported":            []string{"client_secret_basic", "client_secret_post", "private_key_jwt", "none"},
+			"token_endpoint_auth_signing_alg_values_supported": []string{"RS256"},
+			"authorization_response_iss_parameter_supported":   true,
 		}
 		if self.oauthOnly {
 			// RFC 8414's members alone: no OpenID provider's
@@ -2183,6 +2209,11 @@ func (self *FakeOauthIssuer) authenticateClientWithLock(r *http.Request, form ur
 	}
 	if client.args.Secret != "" && subtle.ConstantTimeCompare([]byte(secret), []byte(client.args.Secret)) != 1 {
 		return nil, &fakeOauthError{status: http.StatusUnauthorized, code: FakeOauthInvalidClient, description: "computetest: the client's secret is missing or wrong", entraCode: 7000215}
+	}
+	if 0 < len(client.args.Keys) {
+		if err := self.takeAssertionWithLock(client, form); err != nil {
+			return nil, &fakeOauthError{status: http.StatusUnauthorized, code: FakeOauthInvalidClient, description: "computetest: " + err.Error(), entraCode: 700027}
+		}
 	}
 	return client, nil
 }

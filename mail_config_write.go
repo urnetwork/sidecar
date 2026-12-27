@@ -60,6 +60,9 @@ type MailConfigActionArgs struct {
 	Summary string
 	// A decision already in hand, nil for none.
 	Decision *bridge.Signed
+	// A send that may already have been done, and that this one may repeat, nil for none: only a person who is told of it lets
+	// this one go (approval_earlier_act.go). A Go app's run sets it (go_app_act.go).
+	earlier *ApprovalEarlierAct
 }
 
 // What CreateAddress creates.
@@ -91,9 +94,8 @@ var ErrMailConfigGroupChanged = errors.New("mail config: the selected group chan
 type MailCreateBurnerArgs struct {
 	// The action's alias, which an approver sees: the local part the burner is made for, which its record keeps.
 	Alias string
-	// The host of the site it is made for, which an approver sees too, empty for a site that names none: two sites
-	// that share a local part are two actions, each with its own label.
-	SiteHost string
+	// The site it is for, which an approver sees too, and which an approval of it holds to: required.
+	Site string
 	// The owner's mailbox.
 	MailboxRepoId Id
 	// Whether it has its own selector and records (§15.9).
@@ -113,6 +115,13 @@ func parseMailConfigEffectRef(effectRef []byte) (uint64, string, bool) {
 		return 0, "", false
 	}
 	return binary.BigEndian.Uint64(effectRef[:8]), string(effectRef[8:]), true
+}
+
+// Whether the record read is the one that the use of effectRef created: a recorded outcome says that the use made it
+// once, not that it still stands. label is a burner's, empty for an address.
+func (self *mailConfigReplay) madeBy(effectRef []byte, label string) bool {
+	version, made, ok := parseMailConfigEffectRef(effectRef)
+	return ok && made == label && self.record != nil && self.record.createdVersion == version
 }
 
 // Runs one outward action through the gate and answers what its effect came to: the outcome when done; the gate's
@@ -158,6 +167,32 @@ func (self *MailConfig) authorize(ctx context.Context, canonical *protocol.Canon
 // Whether this device may change a record whose mailbox is mailboxRepoId.
 func (self *MailConfig) mayChange(mailboxRepoId Id) bool {
 	return self.authority != nil && self.authority.MayChangeRecord(self.sidecarId, mailboxRepoId)
+}
+
+// Whether signerSidecarId's removal ends what makerSidecarId made at name's path though it leads to a mailbox that isn't
+// theirs: the network's admin@ alone (§15.8).
+func (self *MailConfig) mayEndAdmin(name *mailConfigName, signerSidecarId Id, makerSidecarId Id) bool {
+	return name.networkAdmin && self.authority != nil && self.authority.MayEndAdminRecord(signerSidecarId, makerSidecarId)
+}
+
+// Why this device may not remove what stands at name's path, nil where it may: ErrMailConfigAddressAbsent where no
+// record a reader honors stands there, and ErrMailConfigNotOwner where that is another member's. Whoever may end the
+// network's admin@ also removes a file no reader honors that stands in its place, or stood there before any admin@ did.
+func (self *MailConfig) removalRefusal(name *mailConfigName, replay *mailConfigReplay) error {
+	record := replay.record
+	switch {
+	case record == nil && replay.standing && self.mayEndAdmin(name, self.sidecarId, replay.lifeSignerId):
+		return nil
+	case record == nil:
+		return ErrMailConfigAddressAbsent
+	case replay.standing && self.mayEndAdmin(name, self.sidecarId, record.creatorSidecarId):
+		return nil
+	case !record.lifeHonored:
+		return ErrMailConfigAddressAbsent
+	case !self.mayChange(record.mailboxRepoId):
+		return ErrMailConfigNotOwner
+	}
+	return nil
 }
 
 // Creates name's record only if absent, under effectKey: the version that created it, this call's or an earlier
@@ -257,10 +292,46 @@ func (self *mailConfigCreateAddressEffect) Run(ctx context.Context, effectKey []
 	return mailConfigEffectRef(version, ""), nil
 }
 
+var (
+	_ SidecarEffectStanding = (*mailConfigCreateAddressEffect)(nil)
+	_ SidecarEffectStanding = (*mailConfigCreateBurnerEffect)(nil)
+	_ SidecarEffectStanding = (*mailConfigRotateBurnerEffect)(nil)
+)
+
+// See SidecarEffectStanding: the address the use created is still that record, not removed or created again since.
+func (self *mailConfigCreateAddressEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
+	replay, err := self.config.refresh(ctx, self.name)
+	if err != nil {
+		return false, err
+	}
+	return replay.madeBy(effectRef, ""), nil
+}
+
+// Whether the label a category's use made, which effectRef names, is still that burner and was not burned.
+func (self *MailConfig) burnerStands(ctx context.Context, effectRef []byte) (bool, error) {
+	_, label, ok := parseMailConfigEffectRef(effectRef)
+	name, nameOk := mailConfigBurnerName(label)
+	if !ok || !nameOk {
+		return false, nil
+	}
+	replay, err := self.refresh(ctx, name)
+	if err != nil {
+		return false, err
+	}
+	return replay.madeBy(effectRef, label) && replay.record.burner != nil && !replay.record.removedForever &&
+		replay.record.burner.GetState() != protocol.MailBurnerState_MAIL_BURNER_BURNED, nil
+}
+
+// See SidecarEffectStanding.
+func (self *mailConfigCreateBurnerEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
+	return self.config.burnerStands(ctx, effectRef)
+}
+
 // Creates an address (§15.8): an outward action, so the record is written only once Authorize passes, created only
 // if absent. *ApprovalPendingError while a person's decision is awaited; ErrMailConfigAddressTaken where another
 // record holds the address, the winner then in the table; ErrMailConfigUncertain where the write's answer was lost,
-// which the same call again completes under the same use.
+// which the same call again completes under the same use; ErrMailConfigNotMade where the gate answered an earlier use
+// whose record doesn't stand at the address.
 func (self *MailConfig) CreateAddress(ctx context.Context, args *MailCreateAddressArgs) (*MailAddressLookup, error) {
 	if args == nil {
 		return nil, fmt.Errorf("%w: no address", ErrMailConfigInvalid)
@@ -328,12 +399,13 @@ func (self *MailConfig) CreateAddress(ctx context.Context, args *MailCreateAddre
 	if err := self.store.Writable(ctx); err != nil {
 		return nil, err
 	}
-	if self.authority == nil || !self.authority.HonorsRecord(self.sidecarId, name.alias, self.clock.Now()) {
+	if !self.mayCreate(name.alias, mailboxRepoId) {
 		return nil, ErrMailConfigNoGrant
 	}
 	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: localPart, AliasGroup: args.Group}
 	effect := &mailConfigCreateAddressEffect{config: self, name: name, address: address}
-	if _, err := self.authorize(ctx, canonical, effect, &args.Action); err != nil {
+	outcome, err := self.authorize(ctx, canonical, effect, &args.Action)
+	if err != nil {
 		if errors.Is(err, ErrMailConfigAddressTaken) {
 			// the loser sees the winner
 			self.refresh(ctx, name)
@@ -343,6 +415,9 @@ func (self *MailConfig) CreateAddress(ctx context.Context, args *MailCreateAddre
 	replay, err := self.refresh(ctx, name)
 	if err != nil {
 		return nil, err
+	}
+	if !replay.madeBy(outcome.EffectRef, "") {
+		return nil, ErrMailConfigNotMade
 	}
 	return self.lookupOf(name, replay.record), nil
 }
@@ -367,6 +442,9 @@ func (self *MailConfig) removalLookup(ctx context.Context, name *mailConfigName,
 		}
 	}
 	switch {
+	case first != nil && first.run != nil && first.run.signerVersions[self.sidecarId] != nil:
+		// whether the version after baseVersion is this sidecar's removal isn't kept
+		return 0, 0, ErrMailConfigReplayBound
 	case first == nil:
 		if len(versions) == 0 || versions[0].Version != baseVersion {
 			return EvsLookupOther, 0, nil
@@ -423,7 +501,8 @@ func (self *mailConfigDeleteAddressEffect) Run(ctx context.Context, effectKey []
 }
 
 // Deletes an address (§16's mail_alias_delete, `ur id rm`): an outward action whose effect is the record's
-// removal, by a device that may change it. ErrMailConfigAddressAbsent where no record a reader honors stands there.
+// removal, by a device that may change it, or for the network's admin@ one that may end it (removalRefusal).
+// ErrMailConfigAddressAbsent where no record a reader honors stands there.
 func (self *MailConfig) DeleteAddress(ctx context.Context, args *MailDeleteAddressArgs) error {
 	return self.deleteAddress(ctx, args, nil)
 }
@@ -451,11 +530,8 @@ func (self *MailConfig) deleteAddress(ctx context.Context, args *MailDeleteAddre
 	if expectedGroupRepoId != nil && !replay.matchesGroup(*expectedGroupRepoId) {
 		return ErrMailConfigGroupChanged
 	}
-	if replay.record == nil || !replay.record.lifeHonored {
-		return ErrMailConfigAddressAbsent
-	}
-	if !self.mayChange(replay.record.mailboxRepoId) {
-		return ErrMailConfigNotOwner
+	if err := self.removalRefusal(name, replay); err != nil {
+		return err
 	}
 	if err := self.store.Writable(ctx); err != nil {
 		return err
@@ -502,6 +578,10 @@ func (self *mailConfigCreateBurnerEffect) Run(ctx context.Context, effectKey []b
 	}
 	burner := proto.Clone(self.burner).(*protocol.MailBurner)
 	burner.EffectKey = bytes.Clone(effectKey)
+	mailboxRepoId, err := IdFromBytes(burner.GetMailbox())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w: no mailbox", ErrSidecarEffectNotDone, ErrMailConfigInvalid)
+	}
 	content, err := proto.MarshalOptions{Deterministic: true}.Marshal(burner)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
@@ -527,7 +607,7 @@ func (self *mailConfigCreateBurnerEffect) Run(ctx context.Context, effectKey []b
 	}
 	refusal := fmt.Errorf("%w: no label", ErrMailConfigAddressTaken)
 	for _, name := range names {
-		if config.authority == nil || !config.authority.HonorsRecord(config.sidecarId, name.alias, config.clock.Now()) {
+		if !config.mayCreate(name.alias, mailboxRepoId) {
 			refusal = ErrMailConfigNoGrant
 			continue
 		}
@@ -554,6 +634,10 @@ func (self *MailConfig) CreateBurnerRecord(ctx context.Context, args *MailCreate
 	if !ValidMailLocalPart(args.Alias) {
 		return nil, ErrMailLocalPartInvalid
 	}
+	if args.Site == "" {
+		// never presented as the plain address alias names
+		return nil, fmt.Errorf("%w: a burner for no site", ErrMailConfigInvalid)
+	}
 	hasDrawer := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -572,7 +656,7 @@ func (self *MailConfig) CreateBurnerRecord(ctx context.Context, args *MailCreate
 		Created:  uint64(self.clock.Now().UnixMilli()),
 		Name:     args.Alias,
 	}
-	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: args.Alias, Host: args.SiteHost}
+	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: args.Alias, CategorySite: args.Site}
 	outcome, err := self.authorize(ctx, canonical, &mailConfigCreateBurnerEffect{config: self, burner: burner}, &args.Action)
 	if err != nil {
 		return nil, err
@@ -580,14 +664,15 @@ func (self *MailConfig) CreateBurnerRecord(ctx context.Context, args *MailCreate
 	_, label, ok := parseMailConfigEffectRef(outcome.EffectRef)
 	name, nameOk := mailConfigBurnerName(label)
 	if !ok || !nameOk {
-		return nil, fmt.Errorf("%w: an effect reference that names no label", ErrMailConfigInvalid)
+		// the gate answered a use that made no burner
+		return nil, ErrMailConfigNotMade
 	}
 	replay, err := self.refresh(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	if replay.record == nil || replay.record.burner == nil {
-		return nil, ErrMailConfigAddressAbsent
+	if !replay.madeBy(outcome.EffectRef, label) || replay.record.burner == nil {
+		return nil, ErrMailConfigNotMade
 	}
 	return self.burnerInfo(label, replay.record, self.clock.Now()), nil
 }

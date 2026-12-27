@@ -1,4 +1,4 @@
-package main
+package cli
 
 // The daemon's events method in ur (QD-821): ur daemon registers it over its daemon's ring, and ur native-host relays it
 // to the extension, a method off its list still refused; a stream that ends while a call runs ends that call's session,

@@ -10,8 +10,8 @@
 // later part's opening of the C the edge kept; roles by position alone; Z5 and Z6 over the header block's
 // and DATA's body records with the scan's state between them, which it reads from the state's definition
 // over the octets so far and holds each carry to; Z8 by each part's reply_count; and the gate's order
-// rules, part by part. The twisted Edwards curve under C and the carries is its own arithmetic in
-// math/big.
+// rules, part by part. C and the carries are the hash commitments of plan PROOF-V2.md section 8, computed
+// here from that text.
 //
 // Its worth is disagreement: a case where it and the circuits or relation.go differ is a bug in one of
 // them. It is a test oracle, slow and allocation-heavy, and is never linked into a prover or an edge.

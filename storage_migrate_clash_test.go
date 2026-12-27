@@ -203,6 +203,10 @@ func (self *storageClashTestConfig) SignConfig(ctx context.Context, destination 
 	next := &StorageConfigState{Policy: bytes.Clone(policy)}
 	if held := self.configs[destination.repoId]; held != nil {
 		next.Names = slices.Clone(held.Names)
+		if policy == nil {
+			// the policy left as it stands
+			next.Policy = bytes.Clone(held.Policy)
+		}
 	}
 	next.Names = append(next.Names, names...)
 	self.configs[destination.repoId] = next
@@ -2632,6 +2636,34 @@ func TestStorageMigrateClashSameIdResumePreservesRepeatedContent(t *testing.T) {
 	result, err = storageMigrateReplay(t.Context(), args)
 	if err != nil || result.Written != 0 {
 		t.Fatalf("resuming after all versions were written: %+v, %v", result, err)
+	}
+}
+
+// More versions of one path past the fork than one History lists all move, and a rerun after a kill goes on where the
+// last run stopped.
+func TestStorageMigrateReplaysMoreVersionsThanOneHistory(t *testing.T) {
+	const filePath = "notes.txt"
+	test := newStorageSameIdTest(t, map[string]string{filePath: "at the fork"})
+	fork, _ := test.destination.world.head()
+	for version := range 11 {
+		test.write(test.source, filePath, []byte(fmt.Sprintf("version %d", version)))
+	}
+	for version := range 5 {
+		test.write(test.destination, filePath, []byte(fmt.Sprintf("version %d", version)))
+	}
+	for _, writer := range []*evsTestWriter{test.source, test.destination} {
+		writer.test.client.settings.HistoryVersionCount = 4
+	}
+	args := &StorageMergeArgs{
+		Source: test.source.repo, Destination: test.destination.repo, Store: test.records,
+		Forks: []*StorageMigrateFork{{RefId: test.source.world.refId, Version: fork}},
+	}
+	for run, written := range []int{6, 0} {
+		result, err := storageMigrateReplay(t.Context(), args)
+		if err != nil || result.Written != written {
+			t.Fatalf("run %d: %+v, %v", run+1, result, err)
+		}
+		storageSameIdRequire(t, test.destination, filePath, "version 10")
 	}
 }
 

@@ -19,6 +19,7 @@
 //	order      newest first, at most SafetySettings.HistoryMaxCount, those before args.SinceMillis left out
 //	complete   false where this device's last sync of the vault did not reach every stream's head, so the history may
 //	           lack decisions
+//	unchecked  how many decisions the vault holds beside the items, whose writer's right this device could not judge
 //
 // SafetyAskReason reads the same vault for the reason this device's own check journaled for an ask, which the card of a
 // request it sent to the person shows on the device that runs the run alone (approval_auto_card.go).
@@ -107,6 +108,9 @@ type SafetyHistory struct {
 	Summary string `json:"summary,omitempty"`
 	// Whether this device's read of the vault reached every stream's head.
 	Complete bool `json:"complete"`
+	// How many more automatic decisions since the time asked for the vault holds that this device could not check, their
+	// writer's right having ended before it read them (record_unchecked.go): counted, and none of them an item.
+	UncheckedCount int `json:"unchecked_count,omitempty"`
 }
 
 // The verdict entry states.
@@ -119,6 +123,33 @@ const (
 // A vault reader that can sync first (*RecordReader is one).
 type safetyHistorySyncer interface {
 	Sync(ctx context.Context, logId Id) error
+}
+
+// A vault reader that keeps apart what it did not judge (*RecordReader is one).
+type safetyHistoryApart interface {
+	EntriesApart(logId Id) []*RecordReadEntry
+}
+
+// How many automatic decisions since sinceMillis are among the vault's entries whose writer's right was not judged.
+func safetyHistoryUncheckedCount(vault *SafetyVault, sinceMillis int64, summary string) int {
+	reader, ok := vault.Reader.(safetyHistoryApart)
+	if !ok {
+		return 0
+	}
+	count := 0
+	for _, entry := range reader.EntriesApart(vault.LogId) {
+		if entry.Kind() != RecordKindApprovalDecision || entry.Header.Header.GetTimeMillis() < sinceMillis {
+			continue
+		}
+		decision, err := ParseStoredApprovalDecision(entry.Body)
+		if err != nil {
+			continue
+		}
+		if _, auto := SafetyDecisionNoteOf(decision, summary); auto {
+			count += 1
+		}
+	}
+	return count
 }
 
 // The history of vault, summary its approvals:auto line (see the file comment).
@@ -171,7 +202,8 @@ func ReadSafetyHistory(ctx context.Context, vault *SafetyVault, args *SafetyHist
 			}
 		}
 	}
-	history := &SafetyHistory{Items: []*SafetyHistoryItem{}, Summary: ApprovalPrintable(summary), Complete: complete}
+	history := &SafetyHistory{Items: []*SafetyHistoryItem{}, Summary: ApprovalPrintable(summary), Complete: complete,
+		UncheckedCount: safetyHistoryUncheckedCount(vault, args.SinceMillis, summary)}
 	// newest first, before any is left out: the vault reads one device's stream after another's, so what it read last is
 	// not what was decided last. The vault's read order breaks a tie
 	slices.Reverse(decisions)

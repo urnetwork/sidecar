@@ -3,7 +3,7 @@
 // SITE-4 exercises the shipped native messaging relay on private streams and
 // the real daemon on a private socket. The local API fixture sequences the
 // phone's signed revocation. Synthetic IDs supply the host's extension list.
-package main
+package cli
 
 import (
 	"context"
@@ -117,6 +117,10 @@ func TestE2eUserSite4(t *testing.T) {
 	laptopIdentity := running.Identity()
 	if laptopIdentity == nil {
 		t.Fatal("the laptop enrolled without an identity")
+	}
+	// a device is in one daemon at a time: ur's takes the laptop from the one the world made for it
+	if laptop.Daemon.RemoveSidecar(admission.NetworkId()) != running {
+		t.Fatal("the world's daemon did not hold the laptop")
 	}
 	daemonDirectory := shortTestDirectory(t)
 	start := func() *testUrDaemon {

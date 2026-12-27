@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -129,6 +130,8 @@ type testInferRouterWorld struct {
 	engine   *testInferEngine
 	tee      *testInferPath
 	direct   *testInferPath
+	// the path of the person's own provider keys, nil for a router without one
+	ownKey InferRemotePath
 	// the remote catalog's entries
 	remote []*InferCatalogEntry
 	// the checks
@@ -160,6 +163,9 @@ func newTestInferRouterWorld(t *testing.T, change func(world *testInferRouterWor
 	}
 	if world.direct != nil {
 		paths.paths[InferCatalogKindDirect] = world.direct
+	}
+	if world.ownKey != nil {
+		paths.paths[InferCatalogKindKey] = world.ownKey
 	}
 	router, err := newInferRouter(&inferRouterArgs{
 		Settings:      world.settings,
@@ -803,6 +809,19 @@ func TestRouterLocalUnavailableSaysWhy(t *testing.T) {
 	_, err = world.router.Infer(context.Background(), testInferRequest("local-gemma-4-e4b-off", ""))
 	if refused := testInferErrorOf(t, err, InferErrorModelRefused); !strings.Contains(refused.Message, "sysctl refused") {
 		t.Errorf("with no capabilities: %+v", refused)
+	}
+	for _, c := range []struct {
+		engine *testInferEngine
+		none   InferLocalNone
+	}{
+		{engine: &testInferEngine{capabilitiesErr: errors.New("sysctl refused")}, none: InferLocalNoneUnread},
+		{engine: &testInferEngine{capabilitiesErr: fmt.Errorf("%w: no Landlock", ErrInferEngineUnconfined)}, none: InferLocalNoneSystem},
+		{engine: &testInferEngine{capabilitiesErr: fmt.Errorf("%w: gone", ErrInferEngineMissing)}, none: InferLocalNoneEngineMissing},
+	} {
+		world.router.setLocalEngine(c.engine)
+		if catalog, _ := world.router.Catalog(context.Background()); catalog.LocalNone() != c.none {
+			t.Errorf("%v is the reason %q", c.engine.capabilitiesErr, catalog.LocalNone())
+		}
 	}
 
 	small := &testInferEngine{

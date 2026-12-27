@@ -20,11 +20,12 @@
 //
 // `ur evs log` marks the boundary from EvsHistoryMovedBelow (evs_history.go).
 //
-// What is judged at a statement's own pin beside its signature, a version's repo lock, a DROP's signer, a new commit's
-// committer and an import's signer, is left unjudged at or below a boundary (evsStatementState).
+// marked       a statement taken so says it (EvsStatement.movedUnjudged), and every later check of its signer at the
+//	             statement's own pin reads the mark: a version's repo lock, format 2's rules, a DROP's signer, a git
+//	             commit's key and committer, and an import's signer (evsStatementState). A merged DROP proves no deletion
 //
-// Incomplete: a statement a path's reply carries alone, with no version (evs_proof.go's statement-alone row), is judged
-// as any statement is, so one at or below a boundary refuses there.
+// Incomplete: a statement that a path's reply carries alone, with no version (evs_proof.go's statement-alone row), is
+// judged as any statement is, so one at or below a boundary refuses there.
 
 package sidecar
 

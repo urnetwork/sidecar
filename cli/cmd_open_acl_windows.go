@@ -1,7 +1,7 @@
 //go:build windows
 
 // Check both objects from the terminal before it launches the editor.
-package main
+package cli
 
 import (
 	"path/filepath"

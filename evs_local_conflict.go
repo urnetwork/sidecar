@@ -38,6 +38,8 @@ type evsGitConflictMade struct {
 	name   []byte
 	commit *EvsGitOid
 	from   *Id
+	// a tainted run made one of the updates it took
+	tainted bool
 }
 
 // The durable handoff of an active Community journal. The Git ref transaction creates RefName at Commit and
@@ -97,6 +99,7 @@ func (self *EvsGitSyncEngine) gitConflictWithLock(
 	if err != nil {
 		return nil, err
 	}
+	tainted := journal.tainted()
 	var from *Id
 	if source != nil {
 		if journal.Conflict != nil {
@@ -134,7 +137,7 @@ func (self *EvsGitSyncEngine) gitConflictWithLock(
 	repoId, refId := self.repo.repoId, ref.RefId
 	self.client.emit(SidecarEvent{Kind: SidecarEventEvsConflict, RepoId: &repoId, RefId: &refId, Path: string(name)})
 	self.client.log.Warningf("[evs]ref %s of repo %s diverged: its local commits are on a conflict branch", refId, repoId)
-	return &evsGitConflictMade{name: name, commit: &commit, from: from}, nil
+	return &evsGitConflictMade{name: name, commit: &commit, from: from, tainted: tainted}, nil
 }
 
 // Creates the target journal before clearing the original Community handoff. Also called to finish an interrupted move.
@@ -190,7 +193,7 @@ func (self *EvsGitSyncEngine) queueConflict(ctx context.Context, settled *evsGit
 			if err != nil {
 				return err
 			}
-			if !evsOidEqual(local, settled.conflictCommit) {
+			if !evsOidEqual(local, settled.conflictCommit) && (transfer == nil || !transfer.Remade) {
 				return fmt.Errorf("%w: the conflict ref changed before its journal was kept", ErrEvsJournalInvalid)
 			}
 			if transfer != nil {
@@ -213,8 +216,10 @@ func (self *EvsGitSyncEngine) queueConflict(ctx context.Context, settled *evsGit
 			}
 		}
 		journal.Source = source
+		journal.Remade = journal.Remade || transfer != nil && transfer.Remade
 		journal.RefName = settled.conflictRef
-		journal.add(nil, settled.conflictCommit, EvsJournalLocal, EvsJournalKindConflict, self.clock.Now())
+		update := journal.add(nil, settled.conflictCommit, EvsJournalLocal, EvsJournalKindConflict, self.clock.Now())
+		update.Tainted = settled.conflictTainted || transfer != nil && transfer.tainted()
 		return self.state.writeJournal(refId, journal)
 	}()
 	if err != nil {
@@ -286,6 +291,11 @@ func (self *EvsGitSyncEngine) recoverConflictHandoff(ctx context.Context, from I
 			return err
 		}
 		intent := journal.Conflict
+		if journal.Remade {
+			// the refs went with the old bare repository: the work moves in the journals alone, and mend looks at it there
+			settled = &evsGitSettled{conflictRef: intent.RefName, conflictCommit: &intent.Commit, conflictFrom: &from}
+			return nil
+		}
 		local, err := self.mount.localRef(ctx, EvsGitRefOfName(intent.RefName))
 		if err != nil {
 			return err

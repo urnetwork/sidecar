@@ -99,6 +99,10 @@ func harnessJournalProjectionFixture(t *testing.T, world *harnessRecordTestWorld
 			t.Fatal(err)
 		}
 	}
+	// the tests read what the recorder wrote of these
+	if err := world.recorder.wait(t.Context(), run.Id()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Writes a sibling only in the two-path fixture, with execution observation

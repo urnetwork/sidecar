@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // D-TEE-11, CL5. Only the explicit regional read may time a connection.
 // It neither registers a plan nor contacts a broker or a daemon.

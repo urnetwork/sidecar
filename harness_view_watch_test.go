@@ -1,0 +1,208 @@
+//go:build !ios_extension && !sidecar_http
+
+// A thread opened at any moment shows the run whole (harness_view_watch.go, harness_view_log.go): opened in the middle of an
+// answer it has the text written so far; the place it starts from and the run's record cover everything once; what an
+// earlier turn left waiting is told again; and an agent nothing watches holds its current turn and no more. All data is
+// synthetic.
+
+package sidecar
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The event encoded holds.
+func harnessTestEventOf(t *testing.T, encoded json.RawMessage) *HarnessEvent {
+	t.Helper()
+	event := &HarnessEvent{}
+	if err := json.Unmarshal(encoded, event); err != nil {
+		t.Fatal(err)
+	}
+	return event
+}
+
+// A turn_start as the agent's loop makes one.
+func harnessTestTurnStart(leafId string) *HarnessEvent {
+	event := NewHarnessTurnStartEvent()
+	event.leafNodeId = leafId
+	return event
+}
+
+// An agent nothing watched is opened in the middle of its answer: the thread starts at the turn, with the text so far,
+// and goes on with the rest.
+func TestHarnessThreadOpensInTheMiddleOfAnAnswer(t *testing.T) {
+	harness := newHarnessEmitTestHarness(t, nil)
+	agentId := NewId()
+	mustEmit(t, harness, agentId, harnessTestTurnStart("node 1"))
+	mustEmit(t, harness, agentId, harnessTestDelta(0, "text of an earlier turn"))
+	// an emit harness makes its log at the first ask, so ask for it as NewHarness does
+	view := harness.threadLog()
+	mustEmit(t, harness, agentId, harnessTestTurnStart("node 7"))
+	for _, text := range []string{"The ", "answer ", "is "} {
+		mustEmit(t, harness, agentId, harnessTestDelta(0, text))
+	}
+	start := view.openThread(agentId, harness.stamper.seqOf(agentId))
+	if !start.started || !start.running || start.leafId != "node 7" || start.after != 2 {
+		t.Fatalf("the start: %+v", start)
+	}
+	mustEmit(t, harness, agentId, harnessTestDelta(0, "42."))
+	read := view.read(agentId, start.after, 64, 1<<20)
+	if read.gap || len(read.events) != 2 {
+		t.Fatalf("gap %t, %d events", read.gap, len(read.events))
+	}
+	if event := harnessTestEventOf(t, read.events[0]); event.Type != HarnessEventTurnStart {
+		t.Fatalf("the first event is %s", event.Type)
+	}
+	if nested := harnessTestEventOf(t, read.events[1]).AssistantMessageEvent(); nested == nil || nested.Delta != "The answer is 42." {
+		t.Fatalf("the text so far: %+v", nested)
+	}
+}
+
+// An agent nothing watches holds its current turn alone, however many it had; one a thread watches keeps every turn since
+// until the thread closes.
+func TestHarnessViewLogHoldsOneTurnOfAnUnwatchedAgent(t *testing.T) {
+	harness := newHarnessEmitTestHarness(t, nil)
+	view := harness.threadLog()
+	agentId := NewId()
+	turns := func(count int) {
+		for i := range count {
+			mustEmit(t, harness, agentId, harnessTestTurnStart(fmt.Sprintf("node %d", i)))
+			mustEmit(t, harness, agentId, harnessTestDelta(0, strings.Repeat("words ", 100)))
+		}
+	}
+	held := func() (int, int64) {
+		view.stateLock.Lock()
+		defer view.stateLock.Unlock()
+		journal := &view.agentRings[agentId].journal
+		return len(journal.events), journal.byteCount
+	}
+	turns(1)
+	oneEvents, oneBytes := held()
+	turns(100)
+	if events, bytes := held(); events != oneEvents || 2*oneBytes < bytes {
+		t.Fatalf("%d events of %d bytes held after 101 turns, %d of %d after one", events, bytes, oneEvents, oneBytes)
+	}
+	start := view.openThread(agentId, 0)
+	turns(10)
+	if read := view.read(agentId, start.after, 1000, 1<<20); read.gap || len(read.events) != 2*11 {
+		t.Fatalf("a watched agent: gap %t, %d events", read.gap, len(read.events))
+	}
+	view.closeThread(agentId)
+	turns(1)
+	if events, _ := held(); events != oneEvents {
+		t.Fatalf("%d events held after the thread closed", events)
+	}
+	// closed, an agent nothing watches is forgotten, and one a thread watches is not yet
+	view.openThread(agentId, 0)
+	view.close(agentId)
+	if read := view.read(agentId, 0, 1, 1024); !read.known {
+		t.Fatal("the closed agent's events went while a thread read them")
+	}
+	view.closeThread(agentId)
+	if read := view.read(agentId, 0, 1, 1024); read.known {
+		t.Fatal("the closed agent's events stay with no thread to read them")
+	}
+}
+
+// What an earlier turn said and still holds is told to a thread that opens later: an approval that waits, a dialog, a job
+// at work with its newest state, the run's cost. What ended is not, and what waits on the person is never dropped for the
+// bound.
+func TestHarnessThreadStartsWithWhatStillHolds(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	settings.ViewStandingEventCount = 4
+	harness := newHarnessEmitTestHarness(t, settings)
+	view := harness.threadLog()
+	agentId := NewId()
+	waiting, answered := NewId(), NewId()
+	mustEmit(t, harness, agentId, harnessTestTurnStart(""))
+	for _, approvalId := range []Id{waiting, answered} {
+		mustEmit(t, harness, agentId, NewHarnessApprovalPendingEvent(&HarnessApprovalPending{ApprovalId: approvalId, Kind: "send", Text: "send mail to sam", Tainted: true}))
+	}
+	mustEmit(t, harness, agentId, NewHarnessApprovalResolvedEvent(&HarnessApprovalResolved{ApprovalId: answered, State: "approved"}))
+	for i := range 20 {
+		mustEmit(t, harness, agentId, NewHarnessAttestationEvent(fmt.Sprintf("model-%d", i), ComputeLabelA1, nil))
+	}
+	mustEmit(t, harness, agentId, harnessTestTurnStart("node 9"))
+	inTurn := NewId()
+	mustEmit(t, harness, agentId, NewHarnessApprovalPendingEvent(&HarnessApprovalPending{ApprovalId: inTurn, Kind: "send", Text: "send mail to kim"}))
+	start := view.openThread(agentId, 0)
+	if len(start.standing) != 3 {
+		t.Fatalf("%d events stand", len(start.standing))
+	}
+	first := harnessTestEventOf(t, start.standing[0])
+	approvalId := ""
+	if first.Type != HarnessEventApprovalPending || !first.Decode("approvalId", &approvalId) || approvalId != waiting.String() {
+		t.Fatalf("the first that stands: %s", start.standing[0])
+	}
+	for _, encoded := range start.standing {
+		if strings.Contains(string(encoded), answered.String()) || strings.Contains(string(encoded), inTurn.String()) {
+			t.Fatalf("an approval that was answered, or is told by the turn itself, stands: %s", encoded)
+		}
+	}
+}
+
+// A call parked and a wait hold until they end, by the ids their records carry, and a parked call whose effect changed holds
+// as it is now.
+func TestHarnessThreadStartsWithParkedCallsAndWaits(t *testing.T) {
+	harness := newHarnessEmitTestHarness(t, nil)
+	view := harness.threadLog()
+	agentId := NewId()
+	mustEmit(t, harness, agentId, harnessTestTurnStart(""))
+	// the harness alone emits these
+	publish := func(event *HarnessEvent) {
+		if _, err := harness.publishEvent(agentId, event, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	parked := func(name string, eventType HarnessEventType, id Id, outcome HarnessParkedOutcome) {
+		publish(newHarnessParkedEvent(eventType, &HarnessParkedCall{Id: id, CallId: name, ToolName: "send_mail", ApprovalId: NewId(), Outcome: outcome}))
+	}
+	still, changed, ran := NewId(), NewId(), NewId()
+	parked("still", HarnessEventCallParked, still, "")
+	parked("before", HarnessEventCallParked, changed, "")
+	parked("changed", HarnessEventCallResumed, changed, HarnessParkedChanged)
+	parked("ran", HarnessEventCallParked, ran, "")
+	parked("ran", HarnessEventCallResumed, ran, HarnessParkedRan)
+	for id, phases := range map[uint64][]string{7: {HarnessWaitPhaseStart}, 8: {HarnessWaitPhaseStart, HarnessWaitPhaseEnd}} {
+		for _, phase := range phases {
+			publish(NewHarnessWaitEvent(&HarnessWaitRecord{Id: id, Phase: phase, Row: "K-1", On: "a model"}))
+		}
+	}
+	mustEmit(t, harness, agentId, harnessTestTurnStart("node 2"))
+	held := []string{}
+	for _, encoded := range view.openThread(agentId, 0).standing {
+		event := harnessTestEventOf(t, encoded)
+		if call := event.ParkedCall(); call != nil {
+			held = append(held, call.CallId)
+		} else if wait := event.Wait(); wait != nil {
+			held = append(held, fmt.Sprint(wait.Id))
+		}
+	}
+	if !slices.Equal(held, []string{"still", "changed", "7"}) {
+		t.Fatalf("what holds: %q", held)
+	}
+}
+
+// An event past the log's bound is told by its small members, so a card still ends and a run's end still says what it left.
+func TestHarnessViewLogStubKeepsSmallMembers(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	settings.ViewEventByteCount = 64 * 1024
+	harness := newHarnessEmitTestHarness(t, settings)
+	view := harness.threadLog()
+	agentId := NewId()
+	mustEmit(t, harness, agentId, newHarnessEventOf(HarnessEventAgentEnd, "messages", strings.Repeat("words ", 20000),
+		"leftOpen", []map[string]string{{"kind": "problem", "title": "Broken test"}}))
+	read := view.read(agentId, 0, 1, 1024)
+	if len(read.events) != 1 {
+		t.Fatalf("%d events", len(read.events))
+	}
+	event := harnessTestEventOf(t, read.events[0])
+	omitted := 0
+	if !event.Decode("omitted", &omitted) || omitted < 100000 || event.Field("messages") != nil || !strings.Contains(string(event.Field("leftOpen")), "Broken test") {
+		t.Fatalf("the stub: %.300s", read.events[0])
+	}
+}

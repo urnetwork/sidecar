@@ -5,7 +5,7 @@
 //
 //	names    HEAD or @; a branch, a tag or origin/<branch>, looked up as git's dwim_ref does (refs/<name>,
 //	         refs/tags/<name>, refs/heads/<name>, refs/remotes/<name>), or a full refs/ name
-//	oids     40 hex digits, or at least ShortOidLength of them naming one object the store holds
+//	oids     40 hex digits, or at least ShortOidLength of them naming one object the worktree or its store holds
 //	suffixes <rev>~<n> the n-th first parent, <rev>^<n> the n-th parent, ~ and ^ alone the first, chained
 //	peels    an annotated tag peeled to its commit; <rev>^{tree} and <rev>:<path> are show's (GIT-M13-05)
 //
@@ -31,7 +31,7 @@ func (self *GitRepository) ResolveRev(ctx context.Context, rev string) (EvsGitOi
 	if at := strings.IndexAny(rev, "~^"); 0 <= at {
 		base, suffix = rev[:at], rev[at:]
 	}
-	oid, err := self.resolveName(base)
+	oid, err := self.resolveName(ctx, base)
 	if err != nil {
 		return EvsGitOid{}, err
 	}
@@ -87,7 +87,7 @@ func (self *GitRepository) ResolveRev(ctx context.Context, rev string) (EvsGitOi
 }
 
 // The oid a name without suffixes names: HEAD, a ref by git's dwim order, or hex.
-func (self *GitRepository) resolveName(name string) (EvsGitOid, error) {
+func (self *GitRepository) resolveName(ctx context.Context, name string) (EvsGitOid, error) {
 	if name == GitHeadRef || name == "@" {
 		oid, err := self.refs.ResolveHead()
 		if err != nil {
@@ -117,49 +117,53 @@ func (self *GitRepository) resolveName(name string) (EvsGitOid, error) {
 			return *oid, nil
 		}
 	}
-	return self.resolveHex(name)
+	return self.resolveHex(ctx, name)
 }
 
-// An object named by hex: all 40 digits, or a prefix of at least ShortOidLength naming one loose object.
-func (self *GitRepository) resolveHex(name string) (EvsGitOid, error) {
+// An object named by hex: all 40 digits, or a prefix of at least ShortOidLength naming one object here. One the
+// worktree's refs do not reach taints the run before it is answered (git_admission.go); where a prefix names several,
+// the one they reach is meant.
+func (self *GitRepository) resolveHex(ctx context.Context, name string) (EvsGitOid, error) {
 	unknown := fmt.Errorf("%w: %s", ErrGitRevUnknown, name)
 	if len(name) < self.settings.Diff.ShortOidLength || 2*len(EvsGitOid{}) < len(name) {
 		return EvsGitOid{}, unknown
 	}
-	name = strings.ToLower(name)
-	if _, err := hex.DecodeString(name[:len(name)&^1]); err != nil || strings.Trim(name, "0123456789abcdef") != "" {
+	prefix := EvsGitOid{}
+	if _, err := hex.Decode(prefix[:], []byte(strings.ToLower(name)+strings.Repeat("0", 2*len(prefix)-len(name)))); err != nil {
 		return EvsGitOid{}, unknown
 	}
-	if len(name) == 2*len(EvsGitOid{}) {
-		oid, err := evsGitOidDecodeHex([]byte(name))
-		if err != nil || !self.objects.HasGitObject(oid) {
-			return EvsGitOid{}, unknown
+	oids := []EvsGitOid{prefix}
+	if len(name) < 2*len(prefix) {
+		var err error
+		if oids, err = self.objects.candidates(prefix, len(name), self.settings.Diff.ShortOidCandidateCount); err != nil {
+			return EvsGitOid{}, err
 		}
-		return oid, nil
 	}
-	entries, err := self.fileSystem.ReadDir(gitObjectsDirectory + "/" + name[:2])
-	if err != nil {
-		return EvsGitOid{}, unknown
-	}
-	var found *EvsGitOid
-	for _, entry := range entries {
-		full := name[:2] + entry.Name()
-		if len(full) != 2*len(EvsGitOid{}) || !strings.HasPrefix(full, name) {
-			continue
+	if 1 < len(oids) {
+		reached := []EvsGitOid{}
+		for _, oid := range oids {
+			held, err := self.objects.Reached(ctx, oid)
+			if err != nil {
+				return EvsGitOid{}, err
+			}
+			if held {
+				reached = append(reached, oid)
+			}
 		}
-		oid, err := evsGitOidDecodeHex([]byte(full))
-		if err != nil {
-			continue
-		}
-		if found != nil && *found != oid {
+		if len(reached) != 1 {
 			return EvsGitOid{}, fmt.Errorf("%w: short object id %s is ambiguous", ErrGitRevUnknown, name)
 		}
-		found = &oid
+		oids = reached
 	}
-	if found == nil {
+	if len(oids) == 0 {
 		return EvsGitOid{}, unknown
 	}
-	return *found, nil
+	if err := self.objects.Admit(ctx, oids[0]); errors.Is(err, ErrEvsGitObjectMissing) {
+		return EvsGitOid{}, unknown
+	} else if err != nil {
+		return EvsGitOid{}, err
+	}
+	return oids[0], nil
 }
 
 // The commit an oid names, an annotated tag peeled; a tree, a blob or a tag of one names none.

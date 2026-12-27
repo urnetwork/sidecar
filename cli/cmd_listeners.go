@@ -24,7 +24,7 @@
 // option cannot also take `--device=<name>`. --json prints List's answer as the apps read it: every description is the
 // listing device's words, its source in desc_by, and every address the config's, never a file's.
 
-package main
+package cli
 
 import (
 	"context"

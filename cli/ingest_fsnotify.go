@@ -4,7 +4,7 @@
 // report, which mcp counts as a gap. Each event's path is relative to the worktree's root, with / between segments;
 // a chmod changes no bytes and is passed over. Nothing here logs a path (I-13).
 
-package main
+package cli
 
 import (
 	"errors"

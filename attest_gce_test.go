@@ -2,9 +2,9 @@
 
 // Google Cloud's Confidential VM evidence (attest_gce.go; DESIGN-COMPUTE §11.3, FS-145; STORAGE-814 T70) on test
 // roots: this file stands in Google's endorsement CA and signer with RSA keys of its own, writes VMLaunchEndorsement
-// field by field with protowire as the plan reads gce-tcb-verifier's endorsement.proto (testdata/attest/gce/README.md),
+// field by field with protowire by the numbers of Google's own endorsement.proto (testdata/attest/gce/README.md),
 // and runs the TDX and SEV-SNP test worlds (attest_tdx_test.go, attest_snp_test.go) as a Google VM's quote and report.
-// Nothing here is a live endorsement; a format that differs from the reading fails closed.
+// Nothing here is a live endorsement; a format that differs from the file fails closed.
 
 package sidecar
 
@@ -32,6 +32,34 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The field numbers this file writes an endorsement with, copied from proto/endorsement.proto of
+// github.com/google/gce-tcb-verifier as read on 2026-12-26 (commit d0864f6603502d33983436707757e11c4d98b412), and never
+// from attest_gce.go: a number that is wrong there turns these tests red.
+const (
+	// message VMLaunchEndorsement
+	testGceProtoSerializedUefiGolden protowire.Number = 1
+	testGceProtoSignature            protowire.Number = 2
+	// message VMGoldenMeasurement
+	testGceProtoTimestamp protowire.Number = 1
+	testGceProtoClSpec    protowire.Number = 2
+	testGceProtoCommit    protowire.Number = 3
+	testGceProtoCert      protowire.Number = 4
+	testGceProtoDigest    protowire.Number = 5
+	testGceProtoCaBundle  protowire.Number = 6
+	testGceProtoSevSnp    protowire.Number = 7
+	testGceProtoTdx       protowire.Number = 8
+	// message google.protobuf.Timestamp
+	testGceProtoSeconds protowire.Number = 1
+	// message VMSevSnp, whose map<uint32, bytes> holds a key and a value in each entry
+	testGceProtoSnpMeasurements protowire.Number = 2
+	testGceProtoMapKey          protowire.Number = 1
+	testGceProtoMapValue        protowire.Number = 2
+	// message VMTdx and its message Measurement
+	testGceProtoTdxMeasurements protowire.Number = 2
+	testGceProtoRamGib          protowire.Number = 1
+	testGceProtoMrtd            protowire.Number = 3
 )
 
 // RSA keys for Google's stand-in CAs, signers and AKs, made once for the package's tests.
@@ -109,25 +137,27 @@ type testGceGolden struct {
 	extra []byte
 }
 
-// VMGoldenMeasurement's bytes, per the plan's reading of its fields.
+// VMGoldenMeasurement's bytes as Google's file writes its fields.
 func (self *testGceGolden) bytes() []byte {
 	message := []byte{}
 	appendBytes := func(message []byte, number protowire.Number, value []byte) []byte {
 		message = protowire.AppendTag(message, number, protowire.BytesType)
 		return protowire.AppendBytes(message, value)
 	}
-	timestamp := protowire.AppendVarint(protowire.AppendTag(nil, attestGceFieldSeconds, protowire.VarintType), self.seconds)
-	message = appendBytes(message, attestGceFieldTimestamp, timestamp)
-	message = appendBytes(message, attestGceFieldDigest, self.digest)
+	timestamp := protowire.AppendVarint(protowire.AppendTag(nil, testGceProtoSeconds, protowire.VarintType), self.seconds)
+	message = appendBytes(message, testGceProtoTimestamp, timestamp)
+	message = protowire.AppendVarint(protowire.AppendTag(message, testGceProtoClSpec, protowire.VarintType), 700000001)
+	message = appendBytes(message, testGceProtoCommit, []byte("test commit"))
 	if self.signer != nil {
-		message = appendBytes(message, attestGceFieldCert, self.signer.certificate.Raw)
+		message = appendBytes(message, testGceProtoCert, self.signer.certificate.Raw)
 	}
+	message = appendBytes(message, testGceProtoDigest, self.digest)
 	bundle := []byte{}
 	for _, certificate := range self.bundle {
 		bundle = append(bundle, certificate.certificate.Raw...)
 	}
 	if 0 < len(bundle) {
-		message = appendBytes(message, attestGceFieldCaBundle, bundle)
+		message = appendBytes(message, testGceProtoCaBundle, bundle)
 	}
 	if 0 < len(self.snp) {
 		snp := []byte{}
@@ -138,20 +168,20 @@ func (self *testGceGolden) bytes() []byte {
 				}
 			}
 		}) {
-			entry := protowire.AppendVarint(protowire.AppendTag(nil, attestGceFieldMapKey, protowire.VarintType), uint64(vcpus))
-			entry = appendBytes(entry, attestGceFieldMapValue, self.snp[vcpus])
-			snp = appendBytes(snp, attestGceFieldSnpMeasurements, entry)
+			entry := protowire.AppendVarint(protowire.AppendTag(nil, testGceProtoMapKey, protowire.VarintType), uint64(vcpus))
+			entry = appendBytes(entry, testGceProtoMapValue, self.snp[vcpus])
+			snp = appendBytes(snp, testGceProtoSnpMeasurements, entry)
 		}
-		message = appendBytes(message, attestGceFieldSevSnp, snp)
+		message = appendBytes(message, testGceProtoSevSnp, snp)
 	}
 	if 0 < len(self.tdxMrtds) {
 		tdx := []byte{}
 		for i, mrtd := range self.tdxMrtds {
-			measurement := protowire.AppendVarint(protowire.AppendTag(nil, attestGceFieldTdxRamGib, protowire.VarintType), uint64(16*(i+1)))
-			measurement = appendBytes(measurement, attestGceFieldTdxMrtd, mrtd)
-			tdx = appendBytes(tdx, attestGceFieldTdxMeasurements, measurement)
+			measurement := protowire.AppendVarint(protowire.AppendTag(nil, testGceProtoRamGib, protowire.VarintType), uint64(16*(i+1)))
+			measurement = appendBytes(measurement, testGceProtoMrtd, mrtd)
+			tdx = appendBytes(tdx, testGceProtoTdxMeasurements, measurement)
 		}
-		message = appendBytes(message, attestGceFieldTdx, tdx)
+		message = appendBytes(message, testGceProtoTdx, tdx)
 	}
 	return append(message, self.extra...)
 }
@@ -164,8 +194,8 @@ func testGceEndorsement(t *testing.T, golden []byte, key crypto.Signer) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	envelope := protowire.AppendBytes(protowire.AppendTag(nil, attestGceFieldGolden, protowire.BytesType), golden)
-	return protowire.AppendBytes(protowire.AppendTag(envelope, attestGceFieldSignature, protowire.BytesType), signature)
+	envelope := protowire.AppendBytes(protowire.AppendTag(nil, testGceProtoSerializedUefiGolden, protowire.BytesType), golden)
+	return protowire.AppendBytes(protowire.AppendTag(envelope, testGceProtoSignature, protowire.BytesType), signature)
 }
 
 // Google's stand-in endorsement PKI: a root, an intermediate and a signer under it.
@@ -308,17 +338,17 @@ func TestAttestGceEndorsementChain(t *testing.T) {
 	unsigned.tdxMrtds = [][]byte{mrtd}
 	twice := endorser.golden()
 	twice.tdxMrtds = [][]byte{mrtd}
-	twice.extra = protowire.AppendBytes(protowire.AppendTag(nil, attestGceFieldDigest, protowire.BytesType), golden.digest)
+	twice.extra = protowire.AppendBytes(protowire.AppendTag(nil, testGceProtoDigest, protowire.BytesType), golden.digest)
 	nothing := endorser.golden()
 	shortMrtd := endorser.golden()
 	shortMrtd.tdxMrtds = [][]byte{mrtd[:47]}
 	doubleVcpus := endorser.golden()
 	doubleVcpus.snp[2] = mrtd
 	doubleVcpus.extra = func() []byte {
-		entry := protowire.AppendVarint(protowire.AppendTag(nil, attestGceFieldMapKey, protowire.VarintType), 2)
-		entry = protowire.AppendBytes(protowire.AppendTag(entry, attestGceFieldMapValue, protowire.BytesType), mrtd)
-		snp := protowire.AppendBytes(protowire.AppendTag(nil, attestGceFieldSnpMeasurements, protowire.BytesType), entry)
-		return protowire.AppendBytes(protowire.AppendTag(nil, attestGceFieldSevSnp, protowire.BytesType), snp)
+		entry := protowire.AppendVarint(protowire.AppendTag(nil, testGceProtoMapKey, protowire.VarintType), 2)
+		entry = protowire.AppendBytes(protowire.AppendTag(entry, testGceProtoMapValue, protowire.BytesType), mrtd)
+		snp := protowire.AppendBytes(protowire.AppendTag(nil, testGceProtoSnpMeasurements, protowire.BytesType), entry)
+		return protowire.AppendBytes(protowire.AppendTag(nil, testGceProtoSevSnp, protowire.BytesType), snp)
 	}()
 	for label, endorsement := range map[string][]byte{
 		"no signing certificate":     endorser.endorse(t, unsigned),
@@ -667,15 +697,15 @@ func TestAttestGceEndorsementUrl(t *testing.T) {
 	}
 }
 
-// QD-1538's profile marker is signed readers first, as QD-1794 rules for a provider's transport: with the pipeline's
-// default settings Build and CheckSignable refuse a policy whose profile takes Google's endorsement, naming the profile
+// QD-1538's profile marker isn't signed until a real endorsement of Google's was read (lead's decision 1448): with the
+// pipeline's default settings Build and CheckSignable refuse a policy whose profile takes Google's endorsement, naming the profile
 // and its provider; with CloudEndorsementSignable set the same policy builds and checks as signable on the staging
 // pipeline; a policy without one builds either way.
 func TestPolicyBuilderRefusesCloudEndorsementUntilReadersShip(t *testing.T) {
 	if DefaultComputePolicyBuildSettings().CloudEndorsementSignable {
 		t.Fatal("the default settings sign a cloud endorsement")
 	}
-	register := hex.EncodeToString(bytes.Repeat([]byte{0x21}, attestRtmrByteCount))
+	register := testAttestMeasured("register", attestRtmrByteCount)
 	changes := func(endorsed bool) *ComputePolicyChangeSet {
 		profile := &ComputePolicyProfile{
 			Id: "gcp-tdx-1", GuestVersion: "1.0.0", Cpu: ComputePolicyCpuTdx,
@@ -685,9 +715,10 @@ func TestPolicyBuilderRefusesCloudEndorsementUntilReadersShip(t *testing.T) {
 		if endorsed {
 			profile.Mrtd, profile.Endorsement = "", ComputePolicyEndorsementGce
 		}
-		return &ComputePolicyChangeSet{Providers: []*ComputePolicyProvider{{
+		first := testAttestFirstChanges()
+		return &ComputePolicyChangeSet{Roots: first.Roots, Tcb: first.Tcb, Providers: []*ComputePolicyProvider{{
 			Id: "gcp", Cpus: []string{ComputePolicyCpuTdx}, Schemes: []string{ComputePolicySchemeEnclave}, Label: ComputeLabelA1,
-			Roots:    []*ComputePolicyProviderRoot{{Name: ComputePolicyRootGceEndorsement, Sha256: hex.EncodeToString(bytes.Repeat([]byte{0xa1}, 32))}},
+			Roots:    []*ComputePolicyProviderRoot{{Name: ComputePolicyRootGceEndorsement, Sha256: testAttestMeasured("google root", 32)}},
 			Profiles: []*ComputePolicyProfile{profile},
 		}}}
 	}
@@ -737,8 +768,15 @@ func TestEnclaveVerifyGcpSnpNeedsShieldedVmQuote(t *testing.T) {
 	tdx.provider.Id = EnclaveProviderGcp
 	tdx.provider.Cpus = []string{ComputePolicyCpuSnp, ComputePolicyCpuTdx}
 	tdx.provider.Profiles = []*ComputePolicyProfile{world.profile, tdx.profile}
+	release := newTestCloudEnclaveRelease(t, tdx)
 	quote := tdx.evidence(tdx.nonce, bootstrap, tdx.keys, nil)
-	verified, err = tdx.verifier.Verify(context.Background(), tdx.args(quote))
+	args := tdx.args(quote)
+	verified, err = tdx.verifier.Verify(context.Background(), args)
+	if verified != nil || !slices.Equal(AttestChecksOf(err), []string{AttestCheckRelease}) || tdx.attest.Passes().Len() != 0 {
+		t.Fatalf("Google TDX with no release beside it: admitted %t, err %v", verified != nil, err)
+	}
+	args.cloud = release.beside(t, args, "c3-standard-4")
+	verified, err = tdx.verifier.Verify(context.Background(), args)
 	if err != nil || verified == nil || verified.Result.GetCpu() != ComputePolicyCpuTdx {
 		t.Fatalf("Google TDX with SNP listed first: %v", err)
 	}

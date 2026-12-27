@@ -2,7 +2,7 @@
 // Sidecar, with the daemon's refusal printed; without a path it asks for one; and the lines both print. What
 // SetVersioning does against evs is sidecartest's (evs_write_versionless_test.go).
 
-package main
+package cli
 
 import (
 	"context"

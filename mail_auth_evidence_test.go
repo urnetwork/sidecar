@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js
+//go:build !sidecar_http
 
 // MAIL-M7-09's evidence builder (§15.5's evidence row, FS-121): a message's evidence names its hash, time and
 // receiver and carries every result; maximal identifiers stay within 8,192 bytes, dropping keys and records first, the

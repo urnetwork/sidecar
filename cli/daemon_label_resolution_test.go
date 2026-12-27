@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur daemon's label resolution through its composition (daemon_labels.go; sidecar's daemon_labels.go and
 // dns_label_refresh.go): a daemon hosting two networks of one instance, each composed as network.start composes one
@@ -38,7 +38,7 @@ type testUrLabelNetwork struct {
 
 // Enrolls a further network on instance, its label at the Net's api, bootstraps it, composes it and files label as its
 // own row in its own table.
-func newTestUrLabelNetwork(t *testing.T, ctx context.Context, instance *sidecartest.TestInstance, engines *enginenet.Engines, label string) *testUrLabelNetwork {
+func newTestUrLabelNetwork(t *testing.T, ctx context.Context, net *sidecartest.Net, instance *sidecartest.TestInstance, engines *enginenet.Engines, label string) *testUrLabelNetwork {
 	t.Helper()
 	networkId := sidecar.NewId()
 	// what the composed label refresh reads and files, named before it attaches, so no label is drawn in its place
@@ -74,6 +74,7 @@ func newTestUrLabelNetwork(t *testing.T, ctx context.Context, instance *sidecart
 	if err != nil {
 		t.Fatal(err)
 	}
+	awaitTestUrOwnVault(t, ctx, net, engines, running)
 	// the row the label refresh files from GET /sidecar/label's answer, filed here as well so the push does not wait on
 	// that read, which this leg cannot observe; both write the same label, in either order
 	// (TestDaemonLabelRefreshFilesEachNetworksNamesFromApi waits for the refresh's own write at its barrier)
@@ -116,8 +117,8 @@ func TestDaemonPushesToTheNetworkDotUrNamesByLabel(t *testing.T) {
 	}
 	t.Cleanup(instance.Close)
 	// each bootstrap opens evs and gkm to its network beside the other's, so both push from here on
-	alpha := newTestUrLabelNetwork(t, ctx, instance, engines, "a7q2m9x4k1")
-	bravo := newTestUrLabelNetwork(t, ctx, instance, engines, "b3k8p2r6t0")
+	alpha := newTestUrLabelNetwork(t, ctx, net, instance, engines, "a7q2m9x4k1")
+	bravo := newTestUrLabelNetwork(t, ctx, net, instance, engines, "b3k8p2r6t0")
 	// a team tier for each, as the single network's push has (daemon_dns_test.go)
 	quota := net.Fakes().Quota
 	quota.SetEnforced(true)
@@ -133,6 +134,7 @@ func TestDaemonPushesToTheNetworkDotUrNamesByLabel(t *testing.T) {
 		StateDirectory: directory,
 		SocketPath:     socketPath,
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
+		Ingest:         sidecartest.IngestFrom(os.Getpid()),
 		Version:        sidecar.Version,
 		LabelRoot:      testUrLabelRoot,
 		Home:           home,

@@ -1,7 +1,7 @@
 // `ur status` names a skewed clock (DESIGN-MCP.md §51.27; D-AG-36): the daemon's reply carries the measure only where it
 // has the clock wrong, and the line says the apps' approved words, the dual-boot fix after them on Linux and Windows.
 
-package main
+package cli
 
 import (
 	"bytes"

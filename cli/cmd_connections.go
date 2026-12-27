@@ -4,13 +4,20 @@
 //
 //	ur connections ls [--json]
 //	    label, service, account, features and scopes, state, route, when it was connected and its refresh token last
-//	    written: never a token, a subject or a client; then each connection a lost device could read, which the person
-//	    replaces with ur connect <label> --replace or keeps (connections.replace.ls, §25.7's A lost device)
+//	    written: never a token, a subject or a client; then how many a removed device could still sign in to
+//	    (connections.replace.ls, §25.7's A lost device)
 //	ur connections show <label> [--json]
 //	    the same for one connection
+//	ur connections replace [--json]
+//	    what a device removed from the network could still sign in to: connections and calendars, each with what to do
+//	ur connections replace <label>
+//	    the person's yes on /dev/tty, then the connection's old sign-ins ended at its provider and a new one, as ur
+//	    connect's; at a provider that ends no single sign-in, the page where the person removes the app first
+//	ur connections replace <label> --done
+//	    the person's word that it need not be replaced, or that they ended the old one themselves
 //	ur connections keep <label>
-//	    the person's answer that a connection a lost device could read need not be replaced, confirmed on /dev/tty: ur no
-//	    longer lists it to replace on this device (connections.replace.dismiss)
+//	    the same word for one that stays as it is, confirmed on /dev/tty: ur no longer lists it to replace on this device
+//	    (connections.replace.dismiss)
 //	ur disconnect <label>
 //	    what disconnecting does shown first (connections.disconnect.plan): the calendar links that name the connection,
 //	    which go with it, then how each of its tokens ends and the provider's pages where the person removes the app;
@@ -20,16 +27,17 @@
 //	    the person's own Leave (§25.7's Leave and removal row; cmd_connections_leave.go): every connected service and
 //	    every plan login of theirs, ended the same way
 //
-// The daemon refuses connections.disconnect and connections.leave to a caller with a harness process among its
-// ancestors, so an agent's shell cannot disconnect a service. Every string the daemon answers reaches the terminal
-// through HarnessSanitizeLine.
+// The daemon refuses connections.disconnect, connections.leave, connections.connect and connections.replace.dismiss to a
+// caller with a harness process among its ancestors, so an agent's shell cannot disconnect or replace a service. Every
+// string the daemon answers reaches the terminal through HarnessSanitizeLine.
 
-package main
+package cli
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,10 +49,16 @@ import (
 // ur connections's forms.
 const urConnectionsUsage = "  ur connections ls [--json] [--network=<net>]\n" +
 	"  ur connections show <label> [--json] [--network=<net>]\n" +
+	"  ur connections replace [--json] [--network=<net>]\n" +
+	"  ur connections replace <label> [--done] [--network=<net>]\n" +
 	"  ur connections keep <label> [--network=<net>]"
 
-// The person answered other than yes.
-var errUrDisconnectNotDone = errors.New("not disconnected: the connection stands")
+var (
+	// The person answered other than yes.
+	errUrDisconnectNotDone = errors.New("not disconnected: the connection stands")
+	errUrReplaceNotDone    = errors.New("not replaced: a removed device may still sign in to it")
+	errUrReplaceNotListed  = errors.New("nothing of that label to replace: ur connections replace lists what there is")
+)
 
 // Registers ur connections and ur disconnect.
 func init() {
@@ -67,6 +81,9 @@ func init() {
 func runUrConnections(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
 	jsonOut := urOptionBool(options, "--json")
+	if urOptionBool(options, "replace") {
+		return runUrConnectionsReplace(ctx, cli, network, urOptionString(options, "<label>"), urOptionBool(options, "--done"), jsonOut)
+	}
 	if urOptionBool(options, "keep") {
 		return runUrConnectionsKeep(ctx, cli, network, urOptionString(options, "<label>"))
 	}
@@ -103,51 +120,154 @@ func runUrConnections(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		cli.printf("%-12s %s  %s  %s  %s  egress %s\n", sidecar.HarnessSanitizeLine(view.Label), sidecar.HarnessSanitizeLine(view.Service),
 			sidecar.HarnessSanitizeLine(view.Account), urConnectionState(view), strings.Join(on, ","), view.Egress)
 	}
-	printUrConnectionsToReplace(ctx, cli, network)
+	replaces, err := readUrConnectionReplaces(ctx, cli, network)
+	// two removed devices could read one, and one replacement answers both
+	repoIds := map[sidecar.Id]bool{}
+	for _, replace := range replaces {
+		repoIds[replace.RepoId] = true
+	}
+	switch {
+	case err != nil && !urDaemonLacksMethod(err):
+		fmt.Fprintf(cli.stderr, "what a removed device could still sign in to was not read: %s\n", sidecar.HarnessSanitizeLine(err.Error()))
+	case 0 < len(repoIds):
+		cli.printf("a removed device may still sign in to %d of your services and calendars: ur connections replace lists them\n", len(repoIds))
+	}
 	return nil
 }
 
-// Each connection a lost device could read, after the list, which stands without them: what they are is told on stderr
-// where they do not read.
-func printUrConnectionsToReplace(ctx context.Context, cli *urCli, network string) {
-	offers := []*sidecar.ConnectionReplaceOffer{}
-	if err := callUrConnections(ctx, cli, sidecar.DaemonMethodConnectionsReplaceLs, &sidecar.DaemonConnectionsParams{Network: network}, false, &offers); err != nil {
-		fmt.Fprintf(cli.stderr, "ur connections: whether a lost device could read one is not known: %s\n", sidecar.HarnessSanitizeLine(err.Error()))
-		return
-	}
-	shown := map[sidecar.Id]bool{}
-	for _, offer := range offers {
-		if shown[offer.RepoId] {
-			// two lost devices could read it, and one replacement answers both
-			continue
-		}
-		shown[offer.RepoId] = true
-		label := sidecar.HarnessSanitizeLine(offer.Label)
-		again := ""
-		if offer.Renewed {
-			again = ", and it was signed in to again since"
-		}
-		cli.printf("%-12s a device you removed could read it%s: ur connect %s --replace, or ur connections keep %s\n", label, again, label, label)
-	}
+// Whether the daemon that answered is older than the method it was asked.
+func urDaemonLacksMethod(err error) bool {
+	var rpcErr *sidecar.DaemonRpcError
+	return errors.As(err, &rpcErr) && rpcErr.Code == urDaemonRpcMethodNotFound
 }
 
-// ur connections keep: the person's yes, then the offers of the connection ended on this device.
+// What the member's removed devices could still sign in to, one row a service or calendar and device.
+func readUrConnectionReplaces(ctx context.Context, cli *urCli, network string) ([]*sidecar.ConnectionReplaceView, error) {
+	views := []*sidecar.ConnectionReplaceView{}
+	err := callUrConnections(ctx, cli, sidecar.DaemonMethodConnectionsReplaceLs, &sidecar.DaemonConnectionsParams{Network: network}, false, &views)
+	return views, err
+}
+
+// ur connections replace: the list; or of one of it the sign-in that replaces it, or the person's word that it is done.
+func runUrConnectionsReplace(ctx context.Context, cli *urCli, network string, label string, done bool, jsonOut bool) error {
+	views, err := readUrConnectionReplaces(ctx, cli, network)
+	if err != nil {
+		return err
+	}
+	if label == "" {
+		if jsonOut {
+			return printUrComputeJson(cli, views)
+		}
+		if len(views) == 0 {
+			cli.printf("nothing to replace: no removed device is known to have held a sign-in of yours\n")
+			return nil
+		}
+		for _, view := range views {
+			printUrConnectionReplace(cli, view)
+		}
+		return nil
+	}
+	index := slices.IndexFunc(views, func(view *sidecar.ConnectionReplaceView) bool { return view.Label == label })
+	if index < 0 {
+		return errUrReplaceNotListed
+	}
+	view := views[index]
+	name := sidecar.HarnessSanitizeLine(view.Label)
+	if done {
+		yes, err := confirmOnTty(cli, fmt.Sprintf("Say no more of %s? ur can't check that a removed device's old sign-in has ended.", name))
+		if err != nil {
+			return err
+		}
+		if !yes {
+			return errUrReplaceNotDone
+		}
+		if err := callUrConnections(ctx, cli, sidecar.DaemonMethodConnectionsReplaceDismiss,
+			&sidecar.DaemonConnectionReplaceDismissParams{Network: network, RepoId: view.RepoId}, true, nil); err != nil {
+			return err
+		}
+		cli.printf("%s is not listed any more\n", name)
+		return nil
+	}
+	if view.Kind != sidecar.ReplaceKindConnection || !view.Here {
+		printUrConnectionReplace(cli, view)
+		return errUrReplaceNotDone
+	}
+	question := fmt.Sprintf("End every sign-in to %s at %s, on all your devices, and sign in again as %s? Your browser opens its page.", name,
+		sidecar.HarnessSanitizeLine(view.Service), sidecar.HarnessSanitizeLine(view.Account))
+	if view.KeepsOld {
+		cli.printf("%s ends no single sign-in. Remove the app in your account there first", sidecar.HarnessSanitizeLine(view.Service))
+		if view.Page != "" {
+			cli.printf(": %s", sidecar.HarnessSanitizeLine(view.Page))
+		}
+		cli.printf("\n")
+		question = fmt.Sprintf("Removed it there, and sign in to %s again as %s? Your browser opens its page.", name, sidecar.HarnessSanitizeLine(view.Account))
+	}
+	yes, err := confirmOnTty(cli, question)
+	if err != nil {
+		return err
+	}
+	if !yes {
+		return errUrReplaceNotDone
+	}
+	return urConnectSignIn(ctx, cli, &sidecar.DaemonConnectionConnectParams{Network: network, Purpose: sidecar.ConnectPurposeReplace, RepoId: &view.RepoId})
+}
+
+// ur connections keep: the person's yes that a connection or calendar stays as it is, then no longer listed on this device.
 func runUrConnectionsKeep(ctx context.Context, cli *urCli, network string, label string) error {
-	yes, err := confirmOnTty(cli, fmt.Sprintf("Keep the connection %s as it is? A device you removed may still use its sign-in until that lapses.",
-		sidecar.HarnessSanitizeLine(label)))
+	views, err := readUrConnectionReplaces(ctx, cli, network)
+	if err != nil {
+		return err
+	}
+	index := slices.IndexFunc(views, func(view *sidecar.ConnectionReplaceView) bool { return view.Label == label })
+	if index < 0 {
+		return errUrReplaceNotListed
+	}
+	name := sidecar.HarnessSanitizeLine(label)
+	yes, err := confirmOnTty(cli, fmt.Sprintf("Keep %s as it is? A device you removed may still use its sign-in until that lapses.", name))
 	if err != nil {
 		return err
 	}
 	if !yes {
 		return errUrConnectNotChanged
 	}
-	dismissed := &sidecar.DaemonConnectionDismissed{}
-	if err := callUrConnections(ctx, cli, sidecar.DaemonMethodConnectionsReplaceDismiss, &sidecar.DaemonConnectionLabelParams{Network: network,
-		Label: label}, true, dismissed); err != nil {
+	if err := callUrConnections(ctx, cli, sidecar.DaemonMethodConnectionsReplaceDismiss,
+		&sidecar.DaemonConnectionReplaceDismissParams{Network: network, RepoId: views[index].RepoId}, true, nil); err != nil {
 		return err
 	}
-	cli.printf("kept        %s\n", sidecar.HarnessSanitizeLine(dismissed.Label))
+	cli.printf("kept        %s\n", name)
 	return nil
+}
+
+// One thing a removed device could still sign in to, and what the person does about it.
+func printUrConnectionReplace(cli *urCli, view *sidecar.ConnectionReplaceView) {
+	label := sidecar.HarnessSanitizeLine(view.Label)
+	device := sidecar.HarnessSanitizeLine(view.Device)
+	if device == "" {
+		device = view.SidecarId.String()
+	}
+	switch {
+	case view.Kind == sidecar.ReplaceKindCalendar:
+		cli.printf("%-12s calendar  %s  removed device %s\n", label, sidecar.HarnessSanitizeLine(view.Host), device)
+		if view.Form == sidecar.CalendarLinkFormIcs {
+			cli.printf("  its address may still open: reset the address at your provider")
+		} else {
+			cli.printf("  its app password may still work: %s", sidecar.HarnessSanitizeLine(view.Revoke))
+		}
+		if !view.Gone {
+			cli.printf(", then save the calendar again with the new one")
+		}
+		cli.printf("; then ur connections replace %s --done\n", label)
+	default:
+		cli.printf("%-12s %s  %s  removed device %s\n", label, sidecar.HarnessSanitizeLine(view.Service), sidecar.HarnessSanitizeLine(view.Account), device)
+		if view.Renewed {
+			cli.printf("  you signed in again since, which may have left the old sign-in working\n")
+		}
+		if view.Here {
+			cli.printf("  ur connections replace %s\n", label)
+		} else {
+			cli.printf("  replace it on a device that is signed in to it\n")
+		}
+	}
 }
 
 // A connection's state, with its reason where it has one.

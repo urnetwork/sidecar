@@ -3,7 +3,7 @@
 // the default routes together and off again; what did not take is an error the closed state follows; and a fetch under
 // exits finds the enclave's own exits, for the exit its route names and no other.
 
-package main
+package cli
 
 import (
 	"context"
@@ -28,6 +28,12 @@ type testEnclaveWindow struct {
 
 func (self *testEnclaveWindow) Close() { close(self.closed) }
 
+// What the kernel was told to forward: for the tun's device, and for the host's own interfaces.
+type testEnclaveForward struct {
+	device string
+	direct bool
+}
+
 // An enclave daemon's tun over a fake bridge whose rules carry rulesMode, which the gate opens at that mode alone.
 type testEnclaveTunWorld struct {
 	tun       *urEnclaveEgressTun
@@ -37,7 +43,9 @@ type testEnclaveTunWorld struct {
 	rulesMode bridge.BridgeEgressMode
 	windows   []*testEnclaveWindow
 	windowErr error
-	forwarded []string
+	forwarded []testEnclaveForward
+	// the bridge answers no mode, as one that is no enclave's
+	refuses   bool
 	forwardIs error
 }
 
@@ -71,8 +79,8 @@ func newTestEnclaveTunWorld(t *testing.T, rulesMode bridge.BridgeEgressMode) *te
 	}); err != nil {
 		t.Fatal(err)
 	}
-	self.tun = &urEnclaveEgressTun{networkId: networkId, forward: func(device string) error {
-		self.forwarded = append(self.forwarded, device)
+	self.tun = &urEnclaveEgressTun{networkId: networkId, forward: func(tunInterface string, direct bool) error {
+		self.forwarded = append(self.forwarded, testEnclaveForward{device: tunInterface, direct: direct})
 		return self.forwardIs
 	}}
 	return self
@@ -90,7 +98,7 @@ func (self *testEnclaveTunWorld) gate(mode bridge.BridgeEgressMode) bool {
 			status.EgressExitCount, status.DefaultEgressRequired = 1, true
 		}
 	}
-	return true
+	return !self.refuses
 }
 
 // Brings the tun up as the daemon's join does and hands it to the adapter.
@@ -145,7 +153,7 @@ func TestEnclaveEgressTunOpensAndClosesEachMode(t *testing.T) {
 	if !status.DefaultRoute || !status.Destination || status.RouteLocal || !world.tun.EgressModeStands(sidecar.EnclaveEgressAuto) {
 		t.Fatalf("under auto the tun reads %+v", status)
 	}
-	if len(world.windows) != 1 || !slices.Equal(world.forwarded, []string{status.Device}) {
+	if len(world.windows) != 1 || !slices.Equal(world.forwarded, []testEnclaveForward{{device: status.Device}}) {
 		t.Fatalf("under auto %d windows opened, %v forwards", len(world.windows), world.forwarded)
 	}
 
@@ -176,6 +184,13 @@ func TestEnclaveEgressTunOpensAndClosesEachMode(t *testing.T) {
 		if mode != sidecar.EnclaveEgressExits {
 			world.checkClosed(t, "under "+string(mode))
 		}
+	}
+	// the host's own interfaces forward under direct alone: after it they are turned off before another mode opens
+	forwarded := []testEnclaveForward{
+		{device: status.Device}, {device: status.Device}, {device: status.Device, direct: true}, {device: status.Device}, {device: status.Device},
+	}
+	if !slices.Equal(world.forwarded, forwarded) {
+		t.Fatalf("the kernel forwards %+v, not %+v", world.forwarded, forwarded)
 	}
 }
 
@@ -230,6 +245,69 @@ func TestEnclaveEgressTunRefusesAModeThatDidNotTake(t *testing.T) {
 		t.Fatalf("an ended pass: %v", err)
 	}
 	world.checkClosed(t, "after an ended pass")
+}
+
+// A mode no daemon knows, a bridge that takes none and direct after the pass has ended open nothing; direct that the
+// kernel refused is taken back with the next mode.
+func TestUrEnclaveEgressTun(t *testing.T) {
+	world := newTestEnclaveTunWorld(t, testTunAuto)
+	world.up(t)
+	if err := world.tun.SetEgressMode(t.Context(), sidecar.EnclaveEgressAuto); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.tun.SetEgressMode(t.Context(), "open"); !errors.Is(err, sidecar.ErrEnclaveEgressNotApplied) {
+		t.Fatalf("a mode it doesn't know: %v", err)
+	}
+	world.checkClosed(t, "after a mode it doesn't know")
+
+	world.refuses = true
+	if err := world.tun.SetEgressMode(t.Context(), sidecar.EnclaveEgressAuto); !errors.Is(err, sidecar.ErrEnclaveEgressNotApplied) {
+		t.Fatalf("a bridge that refuses: %v", err)
+	}
+	world.checkClosed(t, "after a bridge that refused")
+	world.refuses = false
+
+	ended, end := context.WithCancel(t.Context())
+	end()
+	world.forwarded = nil
+	if err := world.tun.SetEgressMode(ended, sidecar.EnclaveEgressDirect); !errors.Is(err, context.Canceled) || len(world.forwarded) != 0 {
+		t.Fatalf("direct after its end: %v, forwards %+v", err, world.forwarded)
+	}
+
+	world.forwardIs = errors.New("refused by the test")
+	if err := world.tun.SetEgressMode(t.Context(), sidecar.EnclaveEgressDirect); err == nil {
+		t.Fatal("direct on a kernel that forwards nothing")
+	}
+	world.forwardIs = nil
+	if err := world.tun.SetDefaultEgress(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	device := world.bridges.tunStatus().Device
+	if forwarded := []testEnclaveForward{{device: device, direct: true}, {device: device}}; !slices.Equal(world.forwarded, forwarded) {
+		t.Fatalf("after a refused direct the kernel was told %+v, not %+v", world.forwarded, forwarded)
+	}
+}
+
+// Each way a tun differs from the mode it was given is told, so that none of them passes for it.
+func TestUrEnclaveTunThatHoldsAnotherModeDiffers(t *testing.T) {
+	for name, c := range map[string]struct {
+		mode    sidecar.EnclaveEgressMode
+		status  urTunStatus
+		differs bool
+	}{
+		"auto":                               {mode: sidecar.EnclaveEgressAuto, status: urTunStatus{EgressMode: "auto", DefaultEgress: true, DefaultRoute: true, Destination: true}},
+		"none":                               {mode: sidecar.EnclaveEgressNone, status: urTunStatus{EgressMode: "none"}},
+		"a state that names another mode":    {mode: sidecar.EnclaveEgressAuto, status: urTunStatus{EgressMode: "none", DefaultEgress: true, DefaultRoute: true, Destination: true}, differs: true},
+		"a default route that another holds": {mode: sidecar.EnclaveEgressAuto, status: urTunStatus{EgressMode: "auto", DefaultEgress: true, Destination: true}, differs: true},
+		"a default route that stays":         {mode: sidecar.EnclaveEgressNone, status: urTunStatus{EgressMode: "none", DefaultRoute: true}, differs: true},
+		"the host's route in its place":      {mode: sidecar.EnclaveEgressAuto, status: urTunStatus{EgressMode: "auto", DefaultEgress: true, DefaultRoute: true, Destination: true, RouteLocal: true}, differs: true},
+		"held exits":                         {mode: sidecar.EnclaveEgressExits, status: urTunStatus{EgressMode: "exits", DefaultEgress: true, DefaultRoute: true, ExitsHeld: true}, differs: true},
+		"a sync that failed":                 {mode: sidecar.EnclaveEgressNone, status: urTunStatus{EgressMode: "none", SyncError: "refused"}, differs: true},
+	} {
+		if reason := urEnclaveTunDiffers(&c.status, c.mode); (reason != "") != c.differs {
+			t.Errorf("%s: %q", name, reason)
+		}
+	}
 }
 
 // A bridge's enclave exits over the fetch links' own fake.

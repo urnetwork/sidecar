@@ -22,14 +22,19 @@ import (
 // A watch whose changes a test reports, by root.
 type testFileWatch struct {
 	stateLock sync.Mutex
-	rootSinks map[string]*IngestFileWatchSink
+	rootSinks map[string]*IngestWorktreeWatchArgs
 	stopped   int
+	// refuses each worktree, when set
+	err error
 }
 
-func (self *testFileWatch) watch(root string, directoryCount int, sink *IngestFileWatchSink) (func(), error) {
+func (self *testFileWatch) watch(args *IngestWorktreeWatchArgs) (func(), error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.rootSinks[root] = sink
+	if self.err != nil {
+		return nil, self.err
+	}
+	self.rootSinks[args.Root] = args
 	return func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -37,10 +42,10 @@ func (self *testFileWatch) watch(root string, directoryCount int, sink *IngestFi
 	}, nil
 }
 
-// Reports a change of path under root, as the OS would.
+// Reports a change of path under root, as the watch would.
 func (self *testFileWatch) change(t *testing.T, root string, path string, op IngestFileOp) {
 	t.Helper()
-	sink := func() *IngestFileWatchSink {
+	sink := func() *IngestWorktreeWatchArgs {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.rootSinks[root]
@@ -48,7 +53,7 @@ func (self *testFileWatch) change(t *testing.T, root string, path string, op Ing
 	if sink == nil {
 		t.Fatalf("%s is not watched", root)
 	}
-	sink.Change(&IngestFileChange{Path: path, Op: op})
+	sink.Changed([]*IngestFileChange{{Path: path, Op: op}})
 }
 
 // The composed env, file events on or off, the watch the test's.
@@ -56,15 +61,15 @@ func newFileEventEnv(t *testing.T, on bool) (*restoreSuiteEnv, *testFileWatch) {
 	t.Helper()
 	env := newRestoreSuiteEnv(t, nil)
 	env.server.settings.Ingest.FileEvents = on
-	watch := &testFileWatch{rootSinks: map[string]*IngestFileWatchSink{}}
+	watch := &testFileWatch{rootSinks: map[string]*IngestWorktreeWatchArgs{}}
 	env.ingest.detach()
 	env.ingest = NewIngest(&IngestArgs{
-		Server:    env.server,
-		Writers:   func(network McpNetwork) (sidecar.RecordWriter, error) { return env.writer, nil },
-		Redactors: func(network McpNetwork) (*sidecar.Redactor, error) { return env.redactor, nil },
-		Restore:   env.restore,
-		Record:    sidecar.DefaultSidecarSettings().Record,
-		FileWatch: watch.watch,
+		Server:        env.server,
+		Writers:       func(network McpNetwork) (sidecar.RecordWriter, error) { return env.writer, nil },
+		Redactors:     func(network McpNetwork) (*sidecar.Redactor, error) { return env.redactor, nil },
+		Restore:       env.restore,
+		Record:        sidecar.DefaultSidecarSettings().Record,
+		WorktreeWatch: watch.watch,
 	})
 	return env, watch
 }
@@ -151,6 +156,37 @@ func TestFileEventNeverAttributesEdit(t *testing.T) {
 	env.ingest.Close(context.Background())
 	if watch.stopped != 1 {
 		t.Errorf("the watch stopped %d times at the ingest's close", watch.stopped)
+	}
+}
+
+// A call is in flight from its holds, before its hook is answered: its capture, which notes it too, may come after the
+// tool has begun to write (hook_follow.go).
+func TestCallIsInFlightBeforeItsAnswer(t *testing.T) {
+	env, _ := newFileEventEnv(t, true)
+	a := env.start(sidecartest.FakeHarnessClaudeCode, "sA")
+	runId := env.runOf(sidecartest.FakeHarnessClaudeCode, "sA")
+	isInFlight := []bool{}
+	env.server.SetHookCapture(func(ctx context.Context, captured *HookCaptured) error {
+		isInFlight = append(isInFlight, env.restore.ToolInFlight(env.networkId, runId))
+		return nil
+	})
+	for i, tool := range []struct {
+		name  string
+		input map[string]any
+	}{
+		{name: "Bash", input: map[string]any{"command": "make"}},
+		{name: "Edit", input: map[string]any{"file_path": env.repo.dir + "/committed.txt", "old_string": "two", "new_string": "2"}},
+	} {
+		point, _ := env.restore.Point(env.networkId, runId)
+		if i != 0 {
+			point.clearInFlight("toolu_Bash")
+		}
+		if err := a.Hook(a.Payload("sA", "PreToolUse", map[string]any{"tool_name": tool.name, "tool_input": tool.input, "tool_use_id": "toolu_" + tool.name})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(isInFlight, []bool{true, true}) {
+		t.Errorf("in flight when the capture began: %v", isInFlight)
 	}
 }
 

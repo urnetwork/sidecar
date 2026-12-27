@@ -5,7 +5,7 @@
 // brings and which withdraws the instance once and counts it, and no apply under the same set registers it again.
 // Every event lands on one channel in the order the proxy's goroutine makes it.
 
-package main
+package cli
 
 import (
 	"context"
