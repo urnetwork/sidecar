@@ -169,7 +169,7 @@ func TestTakeoutMailNames(t *testing.T) {
 
 // A run that was cut covers what it came to, and the one before it stands behind that.
 func TestTakeoutJournalReadsTwoRunsAsOne(t *testing.T) {
-	journal, err := newTakeoutJournal(newTestPagePresenceStore(t))
+	journal, err := newTakeoutJournal(newTestTakeoutStore(t))
 	if err != nil {
 		t.Fatal(err)
 	}
