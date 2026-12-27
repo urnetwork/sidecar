@@ -13,14 +13,17 @@
 // for them, a browser too, which is asked for no passkey since nothing opens. Each mark carries the run and the place, so
 // a decision reads the record only where one of them fits it: to look for the person's own approval since.
 //
-// A version of the config that counts no longer, since the device that wrote it was removed, takes its marks with it.
-// Until the person answers for that device, their approvals are at ask, so nothing passes by its loss unseen.
+// Nothing said is lost. Where the config has no room for one more, the oldest marks become one that stands for them all
+// (All): then the check approves nothing more anywhere, until the person has approved such a request there themselves.
+// The marks of a device that was removed since stay in force beside the person's own, with nothing to answer
+// (models_member_unconfirmed.go), each as said no later than the person's next version, so that they can always end it.
 //
 // Safe for concurrent use.
 
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -51,6 +54,8 @@ type SafetyMark struct {
 	// The action's kind and the place it went to, as SafetyPlaceOf names it; empty for one that names none.
 	Kind  SidecarActionKind `json:"kind"`
 	Place string            `json:"place,omitempty"`
+	// It stands for marks that the config had no room for, so for every kind and place, and names no act.
+	All bool `json:"all,omitempty"`
 	// When the person said it, Unix milliseconds.
 	TimeMillis int64 `json:"time_ms"`
 }
@@ -76,7 +81,14 @@ func SafetyPlaceOf(action *protocol.CanonicalAction) string {
 
 // What a mark stands against, by kind and place.
 func (self *SafetyMark) fits(kind SidecarActionKind, place string) bool {
-	return self.Place != "" && self.Kind == kind && self.Place == place
+	return self.All || self.Place != "" && self.Kind == kind && self.Place == place
+}
+
+// Whether the mark, a newer one, says all that older does: of its place, and of its run.
+func (self *SafetyMark) covers(older *SafetyMark) bool {
+	return self != older && !older.All && older.TimeMillis <= self.TimeMillis &&
+		(older.Place == "" || self.fits(older.Kind, older.Place)) &&
+		(older.RunId == nil || self.RunId != nil && *self.RunId == *older.RunId)
 }
 
 // The marks of config, oldest first, none where it holds no key.
@@ -85,15 +97,106 @@ func readSafetyMarks(config *MemberHarnessConfigRead) ([]*SafetyMark, error) {
 	if !present {
 		return []*SafetyMark{}, nil
 	}
+	return parseSafetyMarks(raw)
+}
+
+// The marks of a value of auto_marks, none for nil.
+func parseSafetyMarks(raw json.RawMessage) ([]*SafetyMark, error) {
 	marks := []*SafetyMark{}
+	if raw == nil {
+		return marks, nil
+	}
 	if err := json.Unmarshal(raw, &marks); err != nil || slices.Contains(marks, nil) {
 		return nil, errSafetyMarksUnread
 	}
 	return marks, nil
 }
 
-// Adds mark, which stays as it is where that act has one, holding the config to maxCount: past it goes the oldest mark
-// whose place a newer one covers, else the oldest.
+// marks, oldest first, in at most maxCount. Past it go the ones that a newer one covers; and where that isn't enough the
+// oldest become one that stands for all of them, as new as the newest of them, which is stricter than they were.
+func boundSafetyMarks(marks []*SafetyMark, maxCount int) []*SafetyMark {
+	if len(marks) <= maxCount {
+		return marks
+	}
+	bound := slices.Clone(marks)
+	for i := 0; i < len(bound) && maxCount < len(bound); {
+		if slices.ContainsFunc(bound[i+1:], func(newer *SafetyMark) bool { return newer.covers(bound[i]) }) {
+			bound = slices.Delete(bound, i, i+1)
+		} else {
+			i += 1
+		}
+	}
+	if len(bound) <= maxCount {
+		return bound
+	}
+	// one that stands for all is among those it takes in, so there is one at most
+	all := &SafetyMark{All: true}
+	single := bound[:0:0]
+	for _, mark := range bound {
+		if mark.All {
+			all.TimeMillis = max(all.TimeMillis, mark.TimeMillis)
+		} else {
+			single = append(single, mark)
+		}
+	}
+	taken := min(max(len(single)+1-maxCount, 0), len(single))
+	for _, mark := range single[:taken] {
+		all.TimeMillis = max(all.TimeMillis, mark.TimeMillis)
+	}
+	return append([]*SafetyMark{all}, single[taken:]...)
+}
+
+// The marks of both of two values of auto_marks, nil for none: the stricter of the two, whichever device wrote which. One
+// that doesn't read is an error.
+func bothSafetyMarks(a json.RawMessage, b json.RawMessage) (json.RawMessage, bool, error) {
+	held, err := parseSafetyMarks(a)
+	if err != nil {
+		return a, true, err
+	}
+	wanted, err := parseSafetyMarks(b)
+	if err != nil {
+		return a, true, err
+	}
+	both := slices.Clone(held)
+	for _, mark := range wanted {
+		if !slices.ContainsFunc(held, func(own *SafetyMark) bool {
+			return own.ApprovalId == mark.ApprovalId && own.All == mark.All && mark.TimeMillis <= own.TimeMillis
+		}) {
+			both = append(both, mark)
+		}
+	}
+	if len(both) == len(held) {
+		return a, true, nil
+	}
+	slices.SortStableFunc(both, func(a *SafetyMark, b *SafetyMark) int {
+		return cmp.Or(cmp.Compare(a.TimeMillis, b.TimeMillis), a.ApprovalId.Cmp(b.ApprovalId))
+	})
+	return harnessModelsJson(boundSafetyMarks(both, DefaultSafetySettings().AutoMarkMaxCount)), true, nil
+}
+
+// marks, none said later than millis. A mark's time is the word of the device that wrote it, and only a later approval of
+// the person's ends it: one dated ahead, by a wrong clock or a thief, would stand against them until that day.
+func safetyMarksUntil(marks []*SafetyMark, millis int64) []*SafetyMark {
+	until := make([]*SafetyMark, len(marks))
+	for i, mark := range marks {
+		held := *mark
+		held.TimeMillis = min(held.TimeMillis, millis)
+		until[i] = &held
+	}
+	return until
+}
+
+// The marks of value as the person's own version takes them in at millis.
+func keepSafetyMarks(value json.RawMessage, millis int64) json.RawMessage {
+	marks, err := parseSafetyMarks(value)
+	if err != nil {
+		// one that doesn't read makes every decision ask
+		return value
+	}
+	return harnessModelsJson(safetyMarksUntil(marks, millis))
+}
+
+// Adds mark, said now, which stays as it is where that act has one, holding the config to maxCount (boundSafetyMarks).
 func safetyMarkChange(mark *SafetyMark, maxCount int) MemberHarnessConfigChange {
 	return func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		marks, err := readSafetyMarks(config)
@@ -103,16 +206,7 @@ func safetyMarkChange(mark *SafetyMark, maxCount int) MemberHarnessConfigChange 
 		if slices.ContainsFunc(marks, func(held *SafetyMark) bool { return held.ApprovalId == mark.ApprovalId }) {
 			return nil, nil
 		}
-		marks = append(marks, mark)
-		for maxCount < len(marks) {
-			covered := slices.IndexFunc(marks, func(older *SafetyMark) bool {
-				return older.Place == "" || slices.ContainsFunc(marks, func(newer *SafetyMark) bool {
-					return newer != older && older.TimeMillis <= newer.TimeMillis && newer.fits(older.Kind, older.Place)
-				})
-			})
-			marks = slices.Delete(marks, max(covered, 0), max(covered, 0)+1)
-		}
-		data, err := json.Marshal(marks)
+		data, err := json.Marshal(boundSafetyMarks(append(safetyMarksUntil(marks, mark.TimeMillis), mark), maxCount))
 		if err != nil {
 			return nil, err
 		}
@@ -165,8 +259,12 @@ func (self *SafetyMarks) Marked(ctx context.Context, memberId Id, runId Id, kind
 			sinceMillis = max(sinceMillis, mark.TimeMillis)
 		}
 	}
-	if sinceMillis < 0 {
+	switch {
+	case sinceMillis < 0:
 		return run, false, nil
+	case place == "":
+		// one for all stands, and nobody can have approved this place since
+		return run, true, nil
 	}
 	approved, err := self.approvedSince(memberId, kind, place, sinceMillis)
 	if err != nil {
@@ -310,7 +408,9 @@ func (self *Sidecar) safetyMarkMillis(ctx context.Context) map[Id]int64 {
 		return approvalIdMillis
 	}
 	for _, mark := range marks {
-		approvalIdMillis[mark.ApprovalId] = mark.TimeMillis
+		if !mark.All {
+			approvalIdMillis[mark.ApprovalId] = mark.TimeMillis
+		}
 	}
 	return approvalIdMillis
 }

@@ -324,6 +324,141 @@ func TestStorageUpgradeOldDiskAppendsNothing(t *testing.T) {
 	}
 }
 
+// The hosted store released the log to a store of the network's own: the one that holds that tip writes on, however far it
+// got since, and one that ends before it takes nothing more, also after a restart.
+func TestStorageHomeWritesOnWhereItsLogWentHome(t *testing.T) {
+	world := newLogHostedWorld(t)
+	answer, askCount := sidecar.ConfigHostedLog{State: sidecar.ConfigHostedLogReleased, Tip: world.tip(world.source)}, 0
+	ask := func() (sidecar.ConfigHostedLog, error) {
+		askCount += 1
+		return answer, nil
+	}
+	for range 2 {
+		world.source = world.reopenAsking(ask)
+		for range 2 {
+			if err := world.appendAt(world.source); err != nil {
+				t.Fatalf("where the log went home: %v", err)
+			}
+		}
+	}
+	if askCount != 2 {
+		t.Fatalf("asked %d times over two starts", askCount)
+	}
+	if moved, err := world.source.HandedOff(t.Context(), world.world.NetworkId()); err != nil || moved != nil {
+		t.Fatalf("the log here is marked as gone: %+v %v", moved, err)
+	}
+
+	tip := world.tip(world.source)
+	for name, released := range map[string]*bridge.AuthPin{
+		"a store from before": {Version: tip.GetVersion() + 3, Chain: bytes.Repeat([]byte{7}, 32)},
+		"another log's entry": {Version: tip.GetVersion(), Chain: bytes.Repeat([]byte{7}, 32)},
+	} {
+		control := world.sourceControl
+		world.sourceControl = &sidecartest.ConfigLogMemoryControl{}
+		answer.Tip = released
+		world.source = world.reopenAsking(ask)
+		if err := world.appendAt(world.source); world.refusalCode(err) != "local_store_moved" {
+			t.Fatalf("%s: %v", name, err)
+		}
+		world.source = world.open(world.sourceCluster, world.sourceControl, nil)
+		if world.appends(world.source) {
+			t.Fatalf("%s: the mark did not outlive a restart", name)
+		}
+		world.sourceControl = control
+	}
+}
+
+// A log that comes back to the hosted store stops at its own tip and keeps where the hosted store's copy ends. The stop
+// is the move's own, and goes when that move gives it up.
+func TestStorageAgainStopsTheLogPastTheHostedCopy(t *testing.T) {
+	world := newLogHostedWorld(t)
+	networkId, sourceId := world.world.NetworkId(), world.world.OwnerSidecarId()
+	from := world.tip(world.source)
+	if err := world.appendAt(world.source); err != nil {
+		t.Fatal(err)
+	}
+	tip := world.tip(world.source)
+	stop := func(moveId sidecar.Id, from *bridge.AuthPin) error {
+		return world.source.StopForHostedPast(t.Context(), networkId, sourceId, moveId, from)
+	}
+	stranger := &bridge.AuthPin{Version: from.GetVersion(), Chain: bytes.Repeat([]byte{7}, 32)}
+	if err := stop(world.moveId, stranger); !errors.Is(err, sidecar.ErrConfigAdoptDisagrees) {
+		t.Fatalf("a copy that is not this log's start: %v", err)
+	}
+	if err := world.source.StopForHostedPast(t.Context(), networkId, sidecar.NewId(), world.moveId, from); err == nil {
+		t.Fatal("a device that the log does not name stopped it")
+	}
+	if !world.appends(world.source) {
+		t.Fatal("a stop that was refused stands")
+	}
+	tip = world.tip(world.source)
+	for range 2 {
+		if err := stop(world.moveId, from); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := stop(sidecar.NewId(), from); world.refusalCode(err) != "local_store_moved" {
+		t.Fatalf("another move's stop: %v", err)
+	}
+	if world.appends(world.source) {
+		t.Fatal("the stopped log took an entry")
+	}
+	world.source = world.open(world.sourceCluster, world.sourceControl, nil)
+	moved, err := world.source.HandedOff(t.Context(), networkId)
+	if err != nil || moved == nil || moved.MigrationId != world.moveId || !proto.Equal(moved.Tip, tip) || !proto.Equal(moved.From, from) || moved.Hosted {
+		t.Fatalf("the stop after a restart: %+v %v", moved, err)
+	}
+	if err := world.source.TakeBackFromHosted(t.Context(), networkId, world.moveId); err != nil || !world.appends(world.source) {
+		t.Fatalf("the log did not go on: %v", err)
+	}
+}
+
+// A log that went up under a move's id, which the hosted store said it has, comes home with what was written there, goes on
+// here under no stop, and stops for its way back past the tip that it came home at.
+func TestStorageAgainAfterItsLogWentUpAndCameHome(t *testing.T) {
+	world := newLogHostedWorld(t)
+	networkId := world.world.NetworkId()
+	if err := world.stop(world.tip(world.source)); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.adopt(world.hosted); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.appendAt(world.hosted); err != nil {
+		t.Fatal(err)
+	}
+	released := world.tip(world.hosted)
+	log := world.log(world.hosted)
+	state, err := world.hosted.State(t.Context(), networkId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := sidecar.VerifyConfigHandoff(log.SignedGenesis, log.Entries, log.Rows, world.world.ConfigPushes(0, state.Base().GetConfigVersion()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if world.appends(world.source) {
+		t.Fatal("the log takes an entry here while it is at the hosted store")
+	}
+	if err := world.source.TakeRunBack(t.Context(), networkId, run, sidecar.Id{}); err != nil {
+		t.Fatalf("the log did not come home: %v", err)
+	}
+	world.source = world.reopenAsking(func() (sidecar.ConfigHostedLog, error) {
+		return sidecar.ConfigHostedLog{State: sidecar.ConfigHostedLogReleased, Tip: released}, nil
+	})
+	if err := world.appendAt(world.source); err != nil {
+		t.Fatalf("at home: %v", err)
+	}
+	tip, moveId := world.tip(world.source), sidecar.NewId()
+	if err := world.source.StopForHostedPast(t.Context(), networkId, world.world.OwnerSidecarId(), moveId, released); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := world.source.HandedOff(t.Context(), networkId)
+	if err != nil || moved == nil || moved.MigrationId != moveId || moved.Hosted || !proto.Equal(moved.Tip, tip) || !proto.Equal(moved.From, released) {
+		t.Fatalf("the way back: %+v %v", moved, err)
+	}
+}
+
 // The store that still holds repos reads on where its log went, entry by entry and whole where the hosted store no
 // longer keeps the next one, over a kill at every step, and appends nothing for it.
 func TestStorageUpgradeHomeFollowsTheHostedLog(t *testing.T) {

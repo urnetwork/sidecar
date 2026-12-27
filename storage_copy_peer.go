@@ -135,6 +135,14 @@ func (self *Sidecar) answerStorageCopy(ctx context.Context, peerId Id, ask *stor
 		return nil, denied
 	}
 	owner := state.OwnersConsentedDevice(peerId, now)
+	part := func() *storageCopyAnswer {
+		answer := self.takePartAnswer()
+		if !owner {
+			// which repos came short is for the one who signs it: another member may not know that they are there
+			answer.LowerRepoIds = nil
+		}
+		return answer
+	}
 	switch ask.Ask {
 	case storageCopyAskState:
 		if !owner {
@@ -160,7 +168,7 @@ func (self *Sidecar) answerStorageCopy(ctx context.Context, peerId Id, ask *stor
 		}
 		return self.takePartAnswer(), nil
 	case storageCopyAskPart:
-		return self.takePartAnswer(), nil
+		return part(), nil
 	case storageCopyAskBrought:
 		if ask.TakeOverId == nil || len(ask.LowerRepoIds)%len(Id{}) != 0 || storageCopyNamedRepoMaxCount*len(Id{}) < len(ask.LowerRepoIds) {
 			return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_INVALID_ARGUMENT}
@@ -168,7 +176,7 @@ func (self *Sidecar) answerStorageCopy(ctx context.Context, peerId Id, ask *stor
 		if err := self.noteStorageBrought(peerId, *ask.TakeOverId, ask.LowerRepoIds); err != nil {
 			return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE}
 		}
-		return self.takePartAnswer(), nil
+		return part(), nil
 	}
 	return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_INVALID_ARGUMENT}
 }

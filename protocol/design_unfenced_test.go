@@ -78,6 +78,16 @@ message SocketKeyFile { bytes current_key = 1; bytes previous_key = 2; int64 rot
 enum GoAppsMode { GO_APPS_MODE_UNSPECIFIED = 0; GO_APPS_MODE_ON = 1; GO_APPS_MODE_OFF = 2; }
 // Whether two devices of the network reach each other directly (owner decision 296; D-BRIDGE-5; §17.5).
 enum DirectLinksMode { DIRECT_LINKS_MODE_UNSPECIFIED = 0; DIRECT_LINKS_MODE_ON = 1; DIRECT_LINKS_MODE_OFF = 2; }
+// What a device of the person signs for api alone before it ends a member's access, gives it back or removes other
+// people's clients (§7.10; owner decision 1590). Never in the log, and not told in the design yet.
+message MemberAct {
+  bytes network_id = 1; bytes sidecar_id = 2; MemberActKind kind = 3; bytes member_id = 4; bytes clients_sha256 = 5;
+  uint32 client_count = 6; bytes nonce = 7; int64 not_after_ms = 8;
+}
+enum MemberActKind {
+  MEMBER_ACT_KIND_UNSPECIFIED = 0; MEMBER_ACT_KIND_REMOVE = 1; MEMBER_ACT_KIND_SUSPEND = 2; MEMBER_ACT_KIND_RESTORE = 3;
+  MEMBER_ACT_KIND_REMOVE_CLIENTS = 4;
+}
 // plan-TEAM-config-head-format #1's fold records, which the owner's answer gives with their numbers.
 message ConfigRecord { bytes id = 1; uint64 n = 2; int64 time_ms = 3; uint32 kind = 4; bytes body = 5; }
 message ConfigFold { uint64 after = 1; uint64 folded_through = 2; repeated ConfigRecord records = 3; }
@@ -86,7 +96,8 @@ message ConfigFold { uint64 after = 1; uint64 folded_through = 2; repeated Confi
 message ConfigNameTable { repeated ConfigName names = 1; repeated ConfigAuthKeyName auth_keys = 2; repeated ConfigRepoName repos = 3; }
 message ConfigName { bytes sidecar_id = 1; string name = 2; }
 // QD-1763's names, which §7.5 keeps under each auth key's id in the encrypted config and gives no fields.
-message ConfigAuthKeyName { bytes auth_key_id = 1; string name = 2; }
+// delegation_id names the Delegation that a pre-approved key's devices were let in by, empty for any other key.
+message ConfigAuthKeyName { bytes auth_key_id = 1; string name = 2; bytes delegation_id = 3; }
 // The repos' display names (§11.12), kept beside them and given no fields there.
 message ConfigRepoName { bytes repo_id = 1; string name = 2; }
 // plan-TEAM-config-head-format #1's tags, groups, rules, labels and resolve files, which the answers name as
@@ -159,6 +170,19 @@ message RoleRights {
 }
 message RoleRightsRow {
   bytes role_id = 1; uint32 rights = 2; repeated bytes member_ids = 3; uint64 at = 4; repeated bytes signers = 5;
+  uint64 left_at = 6;
+}
+// §7.5's role that follows a group at the company's sign-in provider: the two statements by which one signature alone
+// takes a person out of it, and the row a verifier holds them to. The design does not tell of them yet: numbered as
+// auth.proto writes them.
+message RoleFollow {
+  StatementHeader header = 1; bytes role_id = 2; MemberRole built_in = 3; bytes group_sha256 = 4; uint64 replaces_at = 5;
+}
+message RoleLeave {
+  StatementHeader header = 1; bytes member_id = 2; bytes role_id = 3; MemberRole built_in = 4; uint64 follow_at = 5;
+}
+message RoleFollowRow {
+  bytes role_id = 1; MemberRole built_in = 2; bytes group_sha256 = 3; uint64 at = 4; repeated bytes signers = 5;
 }
 // §5.5's identity binding, as plan-CORE-binding-wire #1 numbers it.
 message SidecarIdentityBinding {
@@ -184,6 +208,25 @@ message ForwardingHandOff {
   AuthPin delegation_at = 9;
   // §12.9's zones for the component's own names (owner decisions 85, 197)
   repeated string name_zones = 10;
+}
+
+// sidecar/protocol/bridge/bridge.proto
+// A device whose word on a share the other network takes (§17.9; owner decision 1593), in the fenced BridgeShareTargets
+// and BridgeShareSigner (testFenceAdditions).
+message BridgeShareVoucher { bytes sidecar_id = 1; bytes identity_key_sha256 = 2; }
+
+// sidecar/protocol/bridge/share_statement.proto
+// What a network says of one share it gives or takes, by which our servers admit the share's connections where a
+// network's own devices hold its log (§8.10, §8.11, §17.9; owner decision 1593). Ids, ends and hashes alone. The design
+// does not tell of it yet: numbered as share_statement.proto writes it.
+enum BridgeShareSide {
+  BRIDGE_SHARE_SIDE_UNSPECIFIED = 0; BRIDGE_SHARE_SIDE_GIVEN = 1; BRIDGE_SHARE_SIDE_TAKEN = 2;
+}
+message BridgeShareDevice { bytes sidecar_id = 1; int64 ends_ms = 2; }
+message BridgeShareStatement {
+  bytes share_id = 1; BridgeShareSide side = 2; bytes network_id = 3; bytes other_network_id = 4;
+  repeated BridgeShareDevice devices = 5; bytes target_table_sha256 = 6; bytes alias_table_sha256 = 7;
+  uint64 log_version = 8; int64 issued_ms = 9; repeated BridgeShareVoucher vouchers = 10; bytes vouched_by = 11;
 }
 
 // sidecar/protocol/bridge/bridge.proto
@@ -429,8 +472,16 @@ message EvsRepoObject {
   bytes migration_id = 11; EvsStoreMode moved_to = 12;
   bytes migration_source_genesis = 13; bytes migration_witness_update = 14; uint64 moved_gkm_floor = 15;
   uint64 migration_witness_revision = 16; bytes migration_group_forms = 17; bytes migration_activation_receipt = 18;
-  bytes migration_source_cut = 19; EvsMovedFrees moved_frees = 20;
+  bytes migration_source_cut = 19; EvsMovedFrees moved_frees = 20; EvsMoveProof move_proof = 22;
 }
+// §11.13.1's move to a store of the network's own: how far the mover proved, key by key, what the destination holds
+// before the source lets the repo go, and the route that takes each run of keys. Not told in the design yet.
+message EvsMoveProof { bytes migration_id = 1; string through = 2; bool whole = 3; }
+message EvsMoveProofRequest {
+  bytes migration_id = 1; string after = 2; string through = 3; uint64 object_count = 4; bytes sha256 = 5;
+  repeated string unnamed = 6;
+}
+message EvsMoveProofReply { string through = 1; bool whole = 2; bool differs = 3; }
 message EvsRepoPlacement { string cluster_id = 1; bytes creator_sidecar_id = 2; }
 // 11.13's index row, by EVSB-M2-10's plan line: pidx/ entries and the containers they name.
 message EvsPidxEntry {
@@ -1152,11 +1203,12 @@ message ApprovalNotice {
 }
 // DESIGN-COMPUTE.md §27.6's reasons and §27.7's rules, which its fences carry as uint32s and number only clean:
 // numbered in the order the design lists them, 0 unspecified, private_data and attachment after inputs_unknown
-// (compute-plan-safe-enum-numbers, QD-1371; CO-45), then harness_run, floor and untrusted_target (QD-2129, QD-2140).
+// (compute-plan-safe-enum-numbers, QD-1371; CO-45), then harness_run, floor and untrusted_target (QD-2129, QD-2140),
+// and marked, for an act like one the person said should have been asked.
 enum AutoReason {
   AUTO_REASON_UNSPECIFIED = 0; AUTO_REASON_CLEAN = 1; AUTO_REASON_INJECTION = 2; AUTO_REASON_HIDDEN_TEXT = 3;
   AUTO_REASON_RULE = 4; AUTO_REASON_LIMIT = 5; AUTO_REASON_RUN_FLAGGED = 6; AUTO_REASON_UNAVAILABLE = 7;
-  AUTO_REASON_INPUTS_UNKNOWN = 8; AUTO_REASON_NOT_ACKNOWLEDGED = 9;
+  AUTO_REASON_INPUTS_UNKNOWN = 8; AUTO_REASON_NOT_ACKNOWLEDGED = 9; AUTO_REASON_MARKED = 10;
 }
 enum AutoRule {
   AUTO_RULE_UNSPECIFIED = 0; AUTO_RULE_OTHER_MEMBER = 1; AUTO_RULE_REACHES_PEOPLE = 2; AUTO_RULE_UNCLASSIFIED = 3;
@@ -1218,6 +1270,23 @@ message ProgramShareBody {
   uint32 audience = 13;  // 1 any URnetwork account, 2 the network's members
 }
 
+// sidecar/protocol/git_host.proto
+// DESIGN-COMPUTE.md §57: the ask of an agents' enclave to a device of its sponsor, for git on an outside host by SSH
+// (owner decisions 1146, 1147, 1593). The section does not tell of the ask yet: numbered as git_host.proto writes it.
+message GitHostRequest { string address = 1; GitHostRead read = 2; GitHostSign sign = 3; GitHostAllow allow = 4; }
+message GitHostRead { bool person_wanted = 1; }
+message GitHostSign {
+  bytes key_id = 1; bytes data = 2; string algorithm = 3; bytes host_key = 4; bytes host_signature = 5;
+  string program = 6; GitHostApproval approval = 7;
+}
+message GitHostAllow { GitHostApproval approval = 1; }
+message GitHostApproval { bytes request = 1; repeated bytes decisions = 2; }
+message GitHostResult { string refusal = 1; GitHostSetUp set_up = 2; bytes signature = 3; }
+message GitHostSetUp {
+  bytes repository = 1; bytes host = 2; bytes public_key = 3; string not_ready = 4; string person_name = 5;
+  string person_email = 6;
+}
+
 // sidecar/protocol/acl.proto
 // How far a grant to use one agent of a teammate goes (decision 1490)
 enum AclAgentLevel { ACL_AGENT_LEVEL_UNSPECIFIED = 0; ACL_AGENT_LEVEL_LOOK = 1; ACL_AGENT_LEVEL_PROMPT = 2; }
@@ -1267,6 +1336,7 @@ var testFenceAdditions = []struct {
 	{message: "ProgramScheduleBody", field: testFenceField{name: "narrowed_scope_json", number: 16, typeName: "bytes"}, question: "prog-m13-12-narrowed-scope (QD-1790)"},
 	// a Team's own roles (§7.5, §7.9)
 	{message: "ProjectionRows", field: testFenceField{name: "role_rights", number: 12, typeName: "RoleRightsRow", repeated: true}, question: "owner decision 1286"},
+	{message: "ProjectionRows", field: testFenceField{name: "role_follows", number: 14, typeName: "RoleFollowRow", repeated: true}, question: "§7.5, a role that follows a group"},
 	// an Owner's recovery by their code alone, and how long a report keeps it from that
 	{message: "ProposalRow", field: testFenceField{name: "alone", number: 10, typeName: "bool"}, question: "owner decision 1392"},
 	{message: "RecoveryBindingRow", field: testFenceField{name: "kept_at", number: 5, typeName: "uint64"}, question: "owner decision 1381"},
@@ -1287,6 +1357,9 @@ var testFenceAdditions = []struct {
 	// sharing with another network: the block its targets were chosen in, and who asked for it
 	{message: "BridgeShareGrant", field: testFenceField{name: "block", number: 10, typeName: "BridgeIpv4Prefix"}, question: "§17.9; decision 1434"},
 	{message: "AclRule", field: testFenceField{name: "maker_sidecar_id", number: 19, typeName: "bytes"}, question: "§17.9; decision 1434"},
+	// whose statements of a share the other network takes
+	{message: "BridgeShareTargets", field: testFenceField{name: "vouchers", number: 2, typeName: "BridgeShareVoucher", repeated: true}, question: "§17.9; owner decision 1593"},
+	{message: "BridgeShareSigner", field: testFenceField{name: "vouchers", number: 5, typeName: "BridgeShareVoucher", repeated: true}, question: "§17.9; owner decision 1593"},
 	// what a template's last run came to, which its runner writes with the run's end
 	{message: "ProgramScheduleBody", field: testFenceField{name: "last_result_json", number: 17, typeName: "bytes"}, question: "DESIGN-COMPUTE.md §41.8 (TMPL-3, TMPL-4)"},
 	// a review's rating and a fix check's answer, which the card shows the person (DESIGN-MCP.md §51.24)

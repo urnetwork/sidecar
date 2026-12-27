@@ -149,8 +149,8 @@ details:
     exclude: []
     runs: []
 
-  # QD-1032 moved the client-checked prefix rules to Later and held TEST-M6-03: no gate's freeze needs this model,
-  # whose runs below stand at its sources and which its script still runs whenever they change
+  # The folder rules (owner decision 1593). A set's roles, and what it gives whom nothing names, come to the three kinds
+  # that the model has for each signer: every path, one path, nothing
   - model: details/PrefixRules
     run: details/run-prefixrules.sh
     owners: [TEST-M6-03]

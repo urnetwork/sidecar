@@ -290,6 +290,8 @@ type harnessAgent struct {
 	providerChoice *harnessProviderChoice
 	// whom it works for beside its person, whose limits its priced calls spend (harness_guest_budget.go)
 	guests []harnessGuest
+	// nobody started the work it does now (plan_work.go)
+	background bool
 	// why it does nothing more for them in this turn, a TeamAgentHeld* value (harness_guest_answer.go)
 	guestsHeld       string
 	pendingModel     string
@@ -845,6 +847,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		idle:             make(chan struct{}),
 		parent:           start.parent, step: start.step, place: start.place, paths: slices.Clone(start.paths),
 		guests:            start.parent.currentWork().guests,
+		background:        start.parent.currentWork().background,
 		restrictedProgram: start.restrictedProgram,
 		carries:           start.carries,
 		depth:             max(start.depth, 1),
@@ -2181,7 +2184,7 @@ func (self *harnessAgent) setModel(model string, changedBy string) error {
 		return ErrProgramScheduleRefused
 	}
 	request := &InferRequest{Model: resolution.Name}
-	self.run.bindInferRequest(request)
+	self.bindRun(request)
 	checkErr := self.harness.router.Check(ctx, request)
 	switch InferErrorCodeOf(checkErr) {
 	case InferErrorModelRefused, InferErrorHarnessModel, InferErrorServiceModel, InferErrorTeeUnverified:

@@ -125,7 +125,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"mail.sends", "program.instructions", "redactions.display", "redactions.stores", "storage.left", "support.auto",
 		"support.auto_preview",
 		"acl.push.plan", "acl.source", "approvals.standing", "assistants.status", "bridge.expose", "bridge.forward", "bridge.forwarding.setup", "bridge.shares", "burner.create", "cloud.facts",
-		"compute.budget.raise", "compute.budgets", "devices.keep", "directory.access", "directory.cancel", "git.front", "git_hosts.host.check", "goapps.keep", "goapps.kept",
+		"compute.budget.raise", "compute.budgets", "devices.keep", "directory.access", "directory.cancel", "evs.folders", "evs.folders.names", "git.front", "git_hosts.host.check", "goapps.keep", "goapps.kept",
 		"goapps.kept.remove", "goapps.places", "goapps.prepare", "goapps.review", "goapps.withdraw",
 		"id.create", "kept.count", "kept.list", "kept.push", "mail.attach_file",
 		"mail.browser.address", "mail.browser.fill", "mail.browser.logins", "mail.browser.pair", "mail.browser.passkey.create",

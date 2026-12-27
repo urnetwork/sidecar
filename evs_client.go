@@ -168,8 +168,7 @@ type EvsClientArgs struct {
 	PrivateCreate func(ctx context.Context, client *EvsClient, args *EvsCreateRepoArgs) error
 	// One follow of the authorization log now, answering once it ran (ConfigClient.CatchUp, within its FollowTimeout
 	// and ctx): what the push sender asks once after evs's gate refuses a push that creates or re-creates a shared
-	// ref, whose pin evs held at or above the repo's newest rule set (DESIGN-DETAILS 16.2.9, 8.2.5; QD-803) until
-	// QD-1032 reverted that clause, and which the gate's predicate still closes on. It runs
+	// ref, whose pin evs holds at or above the repo's newest rule set (DESIGN-DETAILS 16.2.9, 8.2.5; QD-803). It runs
 	// with the write's locks held and applies entries on the caller's goroutine, so no entry callback may wait on
 	// that write. Nil on a leg with no follower, which skips the follow.
 	ConfigFollow func(ctx context.Context) error
@@ -192,6 +191,9 @@ type EvsClientArgs struct {
 	// Whether this device's connection costs by the byte now (Sidecar.SetMetered), on which a mount's trim reads nothing
 	// back (evs_local_trim.go). Nil for one that does not.
 	Metered func() bool
+	// Called with each repo that the hosted evs answers 409 SHREDDING for, on the caller's goroutine, so it must not
+	// block (evs_repo_ended.go). Nil for none.
+	RepoEnded func(repoId Id)
 }
 
 // A repo CreateRepo made, as EvsClientArgs.RepoCreated takes it.
@@ -379,6 +381,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 			clock:              clock,
 			fetches:            runtime.GOOS == "js",
 			offline:            browserOffline,
+			repoEnded:          args.RepoEnded,
 		},
 		pins:           sharedEvsClientPinStore(args.Store, args.Settings),
 		hintedVersions: map[evsRefKey]uint64{},

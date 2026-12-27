@@ -238,6 +238,8 @@ type StorageTeamMover interface {
 	// Ends the answer of the session that a *StorageMoveSessionError names, as Stop does in the session. The person can go
 	// on in it after the change-over.
 	PauseSession(ctx context.Context, migrationId Id) error
+	// Calls off a move whose log has not stopped here (SidecarMigration.Cancels), and takes its record away.
+	Cancel(ctx context.Context, migrationId Id) error
 	// The devices whose storage has still to come, as the log says, this one not among them. It asks nobody.
 	Others(ctx context.Context) ([]StorageTeamDevice, error)
 }

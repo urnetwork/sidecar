@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -226,6 +227,13 @@ func TestSafetyMarksStandAgainstTheRunAndThePlace(t *testing.T) {
 	if _, _, err := marks.Marked(t.Context(), NewId(), other, SidecarActionFetchUnlistedUrl, place); err == nil {
 		t.Error("another member's marks answered")
 	}
+	// one that stands for all: every place, of every kind, until the person approved it themselves since
+	settings.marks = []*SafetyMark{{All: true, TimeMillis: 5000}}
+	expect("all", other, SidecarActionFetchUnlistedUrl, place, false, true)
+	expect("all, of an act that names no place", other, SidecarActionServiceWrite, "", false, true)
+	reader.add(RecordKindApprovalDecision, 6000, true, approved)
+	expect("all, where the person approved since", other, SidecarActionFetchUnlistedUrl, place, false, false)
+	expect("all, elsewhere", other, SidecarActionFetchUnlistedUrl, "elsewhere.example", false, true)
 	settings.marksErr = errSafetyMarksUnread
 	if _, _, err := marks.Marked(t.Context(), vault.MemberId, other, SidecarActionFetchUnlistedUrl, place); !errors.Is(err, errSafetyMarksUnread) {
 		t.Errorf("marks that don't read answered: %v", err)
@@ -314,7 +322,38 @@ func TestSafetyHistoryHoldsWhatTheCheckLeftToThePerson(t *testing.T) {
 	}
 }
 
-// Past the most a config holds, the marks go whose place a newer one covers, then the oldest; one act has one mark.
+// Past the most a config holds, nothing the person said is lost: a mark goes only where a newer one says all it does, of
+// its place and its run, and else the oldest become one that stands for all, as new as the newest of them.
+func TestSafetyMarksNeverGetLooser(t *testing.T) {
+	runs := []Id{NewId(), NewId()}
+	at := func(millis int64, runId *Id, place string) *SafetyMark {
+		return &SafetyMark{ApprovalId: NewId(), RunId: runId, Kind: SidecarActionFetchUnlistedUrl, Place: place, TimeMillis: millis}
+	}
+	covered := []*SafetyMark{at(1, &runs[0], "a.example"), at(2, nil, "b.example"), at(3, &runs[0], "a.example")}
+	if bound := boundSafetyMarks(covered, 2); !slices.Equal(bound, covered[1:]) {
+		t.Errorf("one covered by a newer one: %+v", bound)
+	}
+	// the same place in another run covers nothing, since the first run would be free again
+	marks := []*SafetyMark{at(1, &runs[0], "a.example"), at(2, &runs[1], "a.example"), at(3, nil, "c.example")}
+	bound := boundSafetyMarks(marks, 2)
+	if len(bound) != 2 || !bound[0].All || bound[0].TimeMillis != 2 || bound[1] != marks[2] {
+		t.Fatalf("with no room: %+v", bound)
+	}
+	last := at(4, &runs[1], "d.example")
+	bound = boundSafetyMarks(append(bound, last), 2)
+	if len(bound) != 2 || !bound[0].All || bound[0].TimeMillis != 3 || bound[1] != last {
+		t.Fatalf("with one for all already: %+v", bound)
+	}
+	for _, each := range append(marks, last) {
+		if !slices.ContainsFunc(bound, func(held *SafetyMark) bool {
+			return held.fits(each.Kind, each.Place) && each.TimeMillis <= held.TimeMillis
+		}) {
+			t.Errorf("nothing stands for %+v", each)
+		}
+	}
+}
+
+// Past the most a config holds, a mark goes that a newer one covers; one act has one mark.
 func TestSafetyMarkChangeKeepsWhatStands(t *testing.T) {
 	config := &MemberHarnessConfigRead{}
 	ids := []Id{NewId(), NewId(), NewId(), NewId()}

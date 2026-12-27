@@ -633,6 +633,8 @@ type evsHttp struct {
 	forgetServiceToken EvsForgetServiceTokenFunction
 	settings           *EvsSettings
 	clock              Clock
+	// EvsClientArgs.RepoEnded, nil for none
+	repoEnded func(repoId Id)
 	// the store handle's endpoint where one was set (SetStoreEndpoint), which replaces the four fields above whole;
 	// nil sends as the fields say, as every hosted client did before the handle
 	endpoint atomic.Pointer[evsHttpEndpoint]
@@ -1320,6 +1322,10 @@ func (self *evsHttp) sendTo(ctx context.Context, call *evsCall, endpoint *evsHtt
 		case endpoint.observeStoreStop != nil && refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_MOVING:
 			endpoint.observeStoreStop(call.repoId)
 		}
+	}
+	if readErr == nil && !more && self.repoEnded != nil && !endpoint.peerAuthenticated && call.repoId != (Id{}) &&
+		refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING {
+		self.repoEnded(call.repoId)
 	}
 	return nil, refusal
 }

@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // What Apple's AutoFill extension saved, written into the vault once the app runs (fill/saved.go has the format; §15.8,
 // §18.15). A site knows its half already: a password that is lost here locks the person out. So nothing is ever refused

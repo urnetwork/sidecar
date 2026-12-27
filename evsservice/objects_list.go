@@ -198,7 +198,7 @@ func (self *EvsEngine) listRepoObjects(ctx context.Context, cluster sidecar.Blob
 	return reply, nil
 }
 
-// family's stored objects of repoId after afterRest, appended to reply until it holds pageCount: true once it stopped
+// family's stored objects of repoId after afterRest, appended to reply until it holds pageCount or read its bytes: true once it stopped
 // full with the family's keys perhaps left, false once the family was done.
 func (self *EvsEngine) listStoredObjects(
 	ctx context.Context,
@@ -221,6 +221,10 @@ func (self *EvsEngine) listStoredObjects(
 	startAfter := ""
 	if afterRest != "" {
 		startAfter = family.stored(repoId, afterRest)
+	}
+	hashedByteCount := int64(0)
+	for _, object := range reply.Objects {
+		hashedByteCount += int64(object.GetByteCount())
 	}
 	for {
 		remaining := pageCount - len(reply.Objects)
@@ -246,6 +250,10 @@ func (self *EvsEngine) listStoredObjects(
 				return false, err
 			}
 			reply.Objects = append(reply.Objects, &protocol.EvsListedObject{Key: logical, ByteCount: uint64(byteCount), Sha256: digest})
+			hashedByteCount += byteCount
+			if self.settings.ObjectListHashByteCount <= hashedByteCount {
+				return true, nil
+			}
 		}
 		if !more || len(infos) == 0 {
 			return false, nil

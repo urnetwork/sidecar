@@ -229,6 +229,7 @@ func (self *HarnessRun) bindInferRequest(request *InferRequest) {
 	request.AgentId = &agentId
 	request.billingAgentId = self.billingAgentId
 	request.affinity = &InferAffinity{RunId: self.affinityRunId}
+	request.planWork = &planWork{background: self.schedule != nil || self.scheduleRestricted}
 }
 
 // Counts a prompt the agent starts on: one sent while it was idle, or a follow-up taken up once no work remained.

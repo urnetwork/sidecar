@@ -250,6 +250,13 @@ func (self *ConfigState) ScimSignerStanding(sidecarId Id, at time.Time) bool {
 	return configScimSignerSigns(self, []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}}, at.UnixMilli())
 }
 
+// Whether api tells this sidecar of the groups at the sign-in provider (GET /sidecar/directory-groups): a standing device
+// of an Owner or Admin, whose signature counts, or the scim_signer.
+func (self *ConfigState) DirectoryGroupsReader(sidecarId Id, at time.Time) bool {
+	return self.ScimSignerStanding(sidecarId, at) ||
+		len(self.countedAt([]ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}}, ConfigTargets{}, at.UnixMilli())) == 1
+}
+
 // The members this state holds outside the AdminSet and without a right that changes the network, in id order: those whose MemberRevoke the scim_signer may sign at
 // once (D-TEAM-25), and so the members whose queued SCIM removals GET /sidecar/scim-changes answers (QD-829). A member
 // the state no longer holds, removed already or never admitted, is none of them.

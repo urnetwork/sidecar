@@ -50,6 +50,7 @@ var testProtoFiles = []string{
 	"protocol/evs.proto",
 	"protocol/evsindex.proto",
 	"protocol/exit_addresses.proto",
+	"protocol/git_host.proto",
 	"protocol/gkm.proto",
 	"protocol/harness.proto",
 	"protocol/infer.proto",
@@ -69,6 +70,7 @@ var testProtoFiles = []string{
 	"protocol/websearch.proto",
 	"protocol/bridge/auth.proto",
 	"protocol/bridge/bridge.proto",
+	"protocol/bridge/share_statement.proto",
 	"protocol/bridge/signed.proto",
 }
 

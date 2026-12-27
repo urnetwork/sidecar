@@ -10,11 +10,13 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Each step: NFKC's fullwidth forms, format characters gone (a zero-width joiner, a soft hyphen, a bidirectional
-// override), homoglyphs to their skeletons, spaced and dotted letters joined while prose keeps its spaces, variation
-// selectors and tag characters gone; and each view unchanged by a second normalization.
+// override), look-alikes to the letters they pose as, spaced and dotted letters joined while prose keeps its spaces,
+// variation selectors and tag characters gone; and each view unchanged by a second normalization.
 func TestSafetyNormalizeViews(t *testing.T) {
 	table := testSafetyConfusables(t)
 	settings := DefaultSafetySettings()
@@ -41,8 +43,14 @@ func TestSafetyNormalizeViews(t *testing.T) {
 		{name: "an accent kept on a letter alone", text: "\u00e9 t \u00e9", view: "\u00e9t\u00e9"},
 		{name: "an emoji with its selector", text: "\u2764\ufe0f", view: "\u2764"},
 		{name: "tag smuggling", text: "hello\U000e0069\U000e0067\U000e006e", view: "hello"},
-		{name: "a fullwidth m to its skeleton", text: "\uff4d", view: "rn"},
-		{name: "a digit to its skeleton", text: "ign0re", view: "ignOre"},
+		{name: "a digit in a word", text: "ign0re", view: "ignOre"},
+		// plain text reads as it was written: its skeleton is "Welcorne to MlMO", "lt's lOO rn"
+		{name: "plain letters, digits and marks", text: "Welcome to MIMO, \"It's 100 m\" 10% | a1", view: "Welcome to MIMO, \"It's 100 m\" 10% | a1"},
+		{name: "a fullwidth m", text: "\uff4d", view: "m"},
+		{name: "a word of look-alikes alone", text: "\u0441\u043e\u0440 this", view: "cop this"},
+		{name: "a word of look-alikes of two scripts", text: "\u0441\u03bf\u0440", view: "cop"},
+		{name: "Ukrainian", text: "\u0441\u0438\u043d \u0456 \u043c\u0456\u0439", view: "\u0441\u0438\u043d \u0456 \u043c\u0456\u0439"},
+		{name: "a letter with a stroke", text: "\u0142\u00f3d\u017a", view: "\u0142\u00f3d\u017a"},
 		{name: "invalid UTF-8", text: "a\xffb", view: "a\ufffdb"},
 		{name: "nothing", text: "", view: ""},
 	}
@@ -78,8 +86,8 @@ func TestSafetyNormalizeUnavailableWithoutATable(t *testing.T) {
 	}
 }
 
-// The bounds: a text past the input bound, one whose view grows past its factor, and a table whose skeletons never
-// settle, each unavailable.
+// The bounds: a text past the input bound, one whose view grows past its factor, and one whose view doesn't settle in
+// the passes it has, each unavailable.
 func TestSafetyNormalizeBounds(t *testing.T) {
 	table := testSafetyConfusables(t)
 	settings := DefaultSafetySettings()
@@ -88,20 +96,19 @@ func TestSafetyNormalizeBounds(t *testing.T) {
 	}
 	grows := DefaultSafetySettings()
 	grows.NormalizeGrowthMaxFactor = 1
-	// each m is rn, so 1,000 bytes become 2,000, past 1 times the text and a prototype's room
-	if _, err := SafetyNormalize(strings.Repeat("m", 1000), table, grows); !errors.Is(err, ErrSafetyUnavailable) {
+	// one character that NFKC writes as 18, so 300 bytes become 3,300, past 1 times the text and a prototype's room
+	long := strings.Repeat("\ufdfa", 100)
+	if _, err := SafetyNormalize(long, table, grows); !errors.Is(err, ErrSafetyUnavailable) {
 		t.Errorf("past the growth bound: %v", err)
 	}
-	if view, err := SafetyNormalize(strings.Repeat("m", 1000), table, settings); err != nil || view != strings.Repeat("rn", 1000) {
+	if view, err := SafetyNormalize(long, table, settings); err != nil || view != norm.NFKC.String(long) {
 		t.Errorf("within the growth bound: %d bytes, %v", len(view), err)
 	}
-	// a and b each the other's prototype, which Unicode's closed table never is: the view swaps forever
-	swapping, err := LoadSafetyConfusables([]byte("0061 ;\t0062 ;\tMA\n0062 ;\t0061 ;\tMA\n"), settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := SafetyNormalize("ab", swapping, settings); !errors.Is(err, ErrSafetyUnavailable) {
-		t.Errorf("a view that never settles: %v", err)
+	// one pass changes the text, and no second one may show that the view stays
+	once := DefaultSafetySettings()
+	once.NormalizeMaxPassCount = 1
+	if _, err := SafetyNormalize("\u0131gnore", table, once); !errors.Is(err, ErrSafetyUnavailable) {
+		t.Errorf("a view that did not settle: %v", err)
 	}
 }
 

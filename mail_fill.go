@@ -8,10 +8,12 @@ package sidecar
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -383,4 +385,10 @@ func (self *MailClient) FillCredential(ctx context.Context, request *MailFillSel
 		return nil, err
 	}
 	return vault.fillCredential(ctx, request)
+}
+
+// The key of this process's marks, made at the first use.
+type mailFillMark struct {
+	once sync.Once
+	key  [sha256.Size]byte
 }

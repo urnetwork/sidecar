@@ -237,8 +237,13 @@ func (self *storageUpgradeRun) stepLog(ctx context.Context) (moved bool, err err
 		if !bytes.Equal(hosted.GenesisSha256, self.migration.Source.GenesisSha256) {
 			return false, ErrConfigHostedLog
 		}
+		if err := self.handedBack(ctx); err != nil {
+			return false, err
+		}
 		service.WakeHosted()
 		return true, nil
+	case hosted.State == ConfigLogMoveReleased:
+		return false, self.handBack(ctx)
 	case own && (hosted.State == ConfigLogMoveReserved || hosted.State == ConfigLogMoveWriting):
 		upload, _, err := self.mover.readLog(ctx, self.held)
 		if err != nil {
@@ -292,6 +297,14 @@ func (self *storageUpgradeRun) stopLog(ctx context.Context) error {
 		upgrade.LogMoveId = NewId()
 		return self.save()
 	case isConfigLogMoveCode(err, configLogAdoptedCode), isConfigLogMoveCode(err, configLogMoveWritingCode):
+		hosted, err := hostedLogStand(ctx, api)
+		if err != nil {
+			return err
+		}
+		if hosted.State == ConfigLogMoveReleased && bytes.Equal(hosted.GenesisSha256, self.migration.Source.GenesisSha256) {
+			// the log went home from there, and comes back
+			return self.stopLogAgain(ctx, hosted.Tip)
+		}
 		// this store is from before its log went, and learns it from api
 		return service.AskHostedLog(ctx)
 	case err != nil:
@@ -378,6 +391,14 @@ func (self *storageUpgradeRun) endBeforeStop(ctx context.Context, cause error, d
 	switch {
 	case isConfigLogMoveCode(err, configLogMoveUnknownCode), isConfigLogMoveCode(err, configLogMoveEndedCode):
 	case isConfigLogMoveCode(err, configLogMoveWritingCode), isConfigLogMoveCode(err, configLogAdoptedCode):
+		hosted, err := hostedLogStand(ctx, self.held.api)
+		if err != nil {
+			return err
+		}
+		if hosted.State == ConfigLogMoveReleased {
+			// it went home from there, so nothing was reserved, and it has not stopped here
+			break
+		}
 		if err := self.held.service.AskHostedLog(ctx); err != nil {
 			return err
 		}

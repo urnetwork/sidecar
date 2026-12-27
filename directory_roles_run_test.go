@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -323,6 +324,22 @@ func TestDirectoryRolesFollowNamesWhoLoses(t *testing.T) {
 	if plan, err = PlanDirectoryRoles(t.Context(), actor, &DirectoryRolesChange{Act: DirectoryRolesFollow, RoleKey: admin.Key, Group: testDirectoryIt}); err != nil ||
 		len(plan.Losing) != 1 || plan.Losing[0].Reason != DirectoryRoleSignatures || plan.BesideCount != 0 || plan.BySignIn {
 		t.Errorf("of the admins: %+v, %v", plan, err)
+	}
+	// an Admin's inbox has keys, so they may keep the role until a day after they left; nobody waits for an own role's
+	day := (24 * time.Hour).Milliseconds()
+	for _, c := range []struct {
+		role *DirectoryRole
+		at   int64
+		want int64
+	}{{role: admin, at: 5 + day - 1, want: 5 + day}, {role: admin, at: 5 + day}, {role: own, at: 5}} {
+		admin.KeptIds, actor.read.AtMillis = nil, c.at
+		group := testDirectoryIt
+		if c.role == own {
+			group = testDirectorySales
+		}
+		if losing := actor.read.Losing(c.role, group); len(losing) == 0 || losing[0].KeysUntilMillis != c.want {
+			t.Errorf("%s at %d: %+v", c.role.Key, c.at, losing)
+		}
 	}
 	if role := actor.read.RoleOf(own.RoleId, ""); role != own || actor.read.RoleOf(nil, "admin") != admin || actor.read.RoleOf(&Id{99}, "") != nil {
 		t.Errorf("the role of a waiting change is %+v", role)

@@ -67,7 +67,7 @@ func (self *Sidecar) SetPlanGateway(ctx context.Context, origin SidecarActOrigin
 	if err != nil {
 		return err
 	}
-	me, memberId, err := end.who(origin)
+	_, memberId, err := end.who(origin)
 	if err != nil {
 		return err
 	}
@@ -80,10 +80,7 @@ func (self *Sidecar) SetPlanGateway(ctx context.Context, origin SidecarActOrigin
 	if err != nil {
 		return err
 	}
-	if err := grants.setPlan(ctx, origin, args); err != nil {
-		return err
-	}
-	return self.reportPlanSwitches(ctx, end, me.SidecarId, memberId, args.Plan)
+	return grants.setPlan(ctx, origin, args)
 }
 
 // The CLI registers the guarded method after attaching its process check.
