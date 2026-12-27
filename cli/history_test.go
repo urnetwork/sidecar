@@ -114,7 +114,8 @@ func TestHistoryLines(t *testing.T) {
 	}
 	listed, listedLines := urHistoryDropsOf(drops)
 	text := strings.Join(listedLines, "\n")
-	if len(listed) != 2 || listed[1].State != string(sidecar.SidecarDropDone) || !strings.Contains(text, "pending, until 2026-11-25") || !strings.Contains(text, "  notes/plan.md") {
+	if len(listed) != 2 || listed[1].State != string(sidecar.SidecarDropExecuting) || !strings.Contains(text, "checked, not deleted yet") ||
+		!strings.Contains(text, "pending, until 2026-11-25") || !strings.Contains(text, "  notes/plan.md") {
 		t.Errorf("the listing:\n%s", text)
 	}
 	waiting := &sidecar.EvsDrop{Status: &protocol.EvsDropStatus{
