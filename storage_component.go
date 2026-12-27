@@ -420,6 +420,7 @@ func (self *storageComponent) limitsAnswered() {
 	}
 	// the Team may be paid since, and a move that the last process left goes on
 	self.sidecar.wakeStorageMoves()
+	self.sidecar.wakeEndedRepos()
 }
 
 // Starts the downgrade grace's source and warnings for the open instance, once an Open transition: on an Owner's
