@@ -45,7 +45,8 @@
 // request to evs, the journal's update deleted and nothing sent: `ng <r> prefix rule: <path>`, the first refused file
 // in the tree reader's order; `prefix rule: pending` or `update` for a set this device cannot read, at the check or
 // where a 409's replay waits on one; `prefix rule: tainted paths` for a tainted token path it holds no name for; and
-// for a new shared ref, `prefix rule: no shared base: <path>` and `prefix rule: not a shared branch's tip: <path>`.
+// for a new shared ref, `prefix rule: no shared base: <path>` and `prefix rule: not a shared branch's tip: <path>`; a merge
+// into a shared branch is told what to do instead.
 // The path is the client's own, printed to its own git client and written to no log (I-13). An owned ref asks nothing.
 // Of one git push the tag updates are published after every branch update has been answered, each group
 // ReceiveRefCount at once, so a tag finds its proof in the tip index the branch's applied version wrote; the order
@@ -742,6 +743,8 @@ func evsGitPrefixRuleReason(ruleErr *EvsPrefixRuleError) string {
 		return "prefix rule: no shared base: " + path
 	case EvsPrefixDetailTag:
 		return "prefix rule: not a shared branch's tip: " + path
+	case EvsPrefixDetailMerge:
+		return "prefix rule: a merge brings " + path + " into this branch: push it as a new branch or to a branch of your own, or merge this branch into main"
 	}
 	if path == "" {
 		return "prefix rule: tainted paths"

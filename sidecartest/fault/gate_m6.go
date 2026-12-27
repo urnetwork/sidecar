@@ -26,8 +26,8 @@
 //     (QD-1084), which run with their rows on both tiers by the convention, on T3 in server's api and root package.
 //
 // Every other case keeps the convention, the card, index and team-record cases among them, which sit at the later of
-// M6-out and M10-out and are TEST-M10-06's. DESIGN-DETAILS 16's prefix-rules rows are not here: the rules moved to
-// Later (QD-1032) and TEST-M6-03 is held.
+// M6-out and M10-out and are TEST-M10-06's. DESIGN-DETAILS 16's rules for folders (owner decisions 1593 and 1595)
+// are an item of their own, by the core's tests over its stand-in of evs.
 //
 // FS-126's T2 run is sidecartest/p2p_test.go's (PROTO-M6-02): plain tests of package sidecartest, which the
 // convention's TestFs126 in this package does not find, so the sweep names them where they run, as owner decision 548
@@ -314,6 +314,18 @@ func gateM6OutItems(catalog *Catalog) []*GateItem {
 			Tests: []*GateTest{
 				gateFaultTests("TestFs46TeamLeaseTakesTheGrantThePackAndThenTheLine", "TestFs46TeamBytesAtApplyDrawTheLineLast", "TestFs46TeamKilledEdgeOnTheLineLeavesTheLivingLease", "TestFs46TeamRenewalAndDowngradeKeepTheLinesLast"),
 				gatePendingTests("./quotahost", "TestTeamBillingFs46T3"),
+			},
+		},
+		&GateItem{
+			Item: "rules for folders of one repo (DESIGN-DETAILS 16; owner decisions 1593 and 1595): every reader comes to one verdict on a push, a file against the rules is passed over and written back, a git branch stops and is set back from a computer and from a phone, a role follows its people, and the page says who may change files where",
+			Tests: []*GateTest{
+				{Repo: "sidecar", Package: ".", Names: []string{
+					"TestPrefixVerdictLineByLine", "TestPrefixVerdictTakesTheSetInForceAtThePin", "TestPrefixVerdictForARoleAndForOthers", "TestAclPrefixRolesFollowTheState",
+					"TestAclPrefixRulesFilerFilesTheNextSetWithTheAdmins", "TestEvsPrefixWriteRefusedBeforeAnyRequest", "TestPrefixSeenWithoutAMirror",
+					"TestEvsLocalSyncPrefixRefusesFileChangesOutside", "TestEvsLocalSyncPrefixRefusesATaintedPathOutside", "TestResetStoppedBranch",
+					"TestResetStoppedBranchThatHadNothing", "TestResetStoppedBranchGoesOn", "TestPinPushWithoutAMount", "TestRepoFoldersSayWhatEachPersonMayDo",
+				}},
+				{Repo: "sidecar", Package: "./cli", Names: []string{"TestEvsRulesRequest", "TestEvsRulesLines"}},
 			},
 		},
 		&GateItem{
