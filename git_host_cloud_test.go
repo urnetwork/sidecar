@@ -512,6 +512,49 @@ func TestGitHostDeviceAllows(t *testing.T) {
 	}
 }
 
+// One yes changes the list once: what the person takes back afterwards stays taken back, until they say yes again.
+func TestGitHostDeviceAllowsOnce(t *testing.T) {
+	world := newTestGitHostCloudWorld(t)
+	address := testGitHostAppAddress()
+	said := func(reason GitHostAskReason) *ApprovalSpend {
+		t.Helper()
+		action, err := NewGitRepositoryUseAction(&GitRepositoryUse{Repository: address.Name(), Reason: reason})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return world.approve(action, nil)
+	}
+	allow := func(yes *ApprovalSpend, reason GitHostAskReason) error {
+		return world.cloud.Allow(withApprovalSpend(t.Context(), yes), address, reason)
+	}
+	remove := func() {
+		t.Helper()
+		if err := world.phone.setup.RemoveRepository(t.Context(), true, address.Name()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, cloud := said(GitHostAskFirst), said(GitHostAskCloud)
+	if err := allow(first, GitHostAskFirst); err != nil {
+		t.Fatal(err)
+	}
+	if err := allow(cloud, GitHostAskCloud); err != nil {
+		t.Fatal(err)
+	}
+	remove()
+	if err := allow(first, GitHostAskFirst); !errors.Is(err, ErrGitHostAsk) || world.phone.allows(t, address) != nil {
+		t.Errorf("a used yes put the repository on the list again: %v", err)
+	}
+	if err := allow(said(GitHostAskFirst), GitHostAskFirst); err != nil {
+		t.Fatal(err)
+	}
+	if err := allow(cloud, GitHostAskCloud); !errors.Is(err, ErrGitHostAsk) {
+		t.Errorf("a used yes opened the repository to cloud computers again: %v", err)
+	}
+	if held := world.phone.allows(t, address); held == nil || held.CloudComputers {
+		t.Errorf("after a new yes to the list alone: %+v", held)
+	}
+}
+
 // The host's word is read from what it sends, however it is cut up; anything else ends the reading with nothing.
 func TestGitHostProof(t *testing.T) {
 	packet := func(message []byte) []byte {

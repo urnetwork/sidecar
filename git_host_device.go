@@ -76,8 +76,8 @@ type gitHostDeviceAsks struct {
 	signCount int
 }
 
-// How often an approved push was signed for, and until when its approval can be used.
-type gitHostDevicePush struct {
+// How often a yes was used, and until when its approval can be.
+type gitHostDeviceUse struct {
 	until time.Time
 	count int
 }
@@ -90,12 +90,12 @@ type gitHostDeviceServer struct {
 	// by enclave, each forgotten with its window
 	asked map[Id]*gitHostDeviceAsks
 	// by approval, each forgotten once it can't be used
-	pushes map[Id]*gitHostDevicePush
+	uses map[Id]*gitHostDeviceUse
 }
 
 // A server over args.
 func newGitHostDeviceServer(args *gitHostDeviceServerArgs) *gitHostDeviceServer {
-	return &gitHostDeviceServer{args: args, asked: map[Id]*gitHostDeviceAsks{}, pushes: map[Id]*gitHostDevicePush{}}
+	return &gitHostDeviceServer{args: args, asked: map[Id]*gitHostDeviceAsks{}, uses: map[Id]*gitHostDeviceUse{}}
 }
 
 // The server of a Sidecar, attached to each of its client generations.
@@ -460,25 +460,33 @@ func (self *gitHostDeviceServer) approvedPush(approval *protocol.GitHostApproval
 	if err != nil || push.Repository != name {
 		return ErrGitHostPushNotApproved
 	}
+	if !self.use(budget, self.args.Settings.CloudPushSignCount) {
+		return ErrGitHostPushNotApproved
+	}
+	return nil
+}
+
+// Counts one more use of a yes, which has count of them. Answers whether it had one left.
+func (self *gitHostDeviceServer) use(budget *SpendBudget, count int) bool {
 	now := self.args.Clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	for id, used := range self.pushes {
+	for id, used := range self.uses {
 		if used.until.Before(now) {
-			delete(self.pushes, id)
+			delete(self.uses, id)
 		}
 	}
-	used := self.pushes[budget.ApprovalId]
+	used := self.uses[budget.ApprovalId]
 	if used == nil {
 		// it stays past the skew that a decision is still taken in
-		used = &gitHostDevicePush{until: time.UnixMilli(budget.NotAfterMillis).Add(2 * DefaultSpendSettings().DecisionSkew)}
-		self.pushes[budget.ApprovalId] = used
+		used = &gitHostDeviceUse{until: time.UnixMilli(budget.NotAfterMillis).Add(2 * DefaultSpendSettings().DecisionSkew)}
+		self.uses[budget.ApprovalId] = used
 	}
-	if self.args.Settings.CloudPushSignCount <= used.count {
-		return ErrGitHostPushNotApproved
+	if count <= used.count {
+		return false
 	}
 	used.count += 1
-	return nil
+	return true
 }
 
 // Holds a yes that an enclave brings as its own gate did: the request is that enclave's and of this kind, and each
@@ -507,9 +515,9 @@ func (self *gitHostDeviceServer) approved(approval *protocol.GitHostApproval, as
 	return request, budget, nil
 }
 
-// Does to the person's list what they said yes to.
+// Does to the person's list what they said yes to, once: a repository that they take off the list again stays off it.
 func (self *gitHostDeviceServer) allow(ctx context.Context, setup *GitHostSetup, address *GitHostAddress, ask *gitHostDeviceAsk) error {
-	request, _, err := self.approved(ask.GetAllow().GetApproval(), ask, SidecarActionGitRepositoryUse)
+	request, budget, err := self.approved(ask.GetAllow().GetApproval(), ask, SidecarActionGitRepositoryUse)
 	if err != nil {
 		return ErrGitHostAsk
 	}
@@ -534,6 +542,9 @@ func (self *gitHostDeviceServer) allow(ctx context.Context, setup *GitHostSetup,
 			return ErrGitHostAsk
 		}
 	default:
+		return ErrGitHostAsk
+	}
+	if !self.use(budget, 1) {
 		return ErrGitHostAsk
 	}
 	return setup.Allow(ctx, address, use.Reason)
