@@ -725,11 +725,8 @@ func (self *listenersSidecarFiles) WriteListenersFile(ctx context.Context, data 
 	if err != nil {
 		return err
 	}
-	repo := client.Repo(repoId)
-	if client.Format2Admitted() || !listenersFileStands(ctx, repo, sidecarId, data, self.settings) {
-		if err := writeListenersFile(ctx, repo, sidecarId, data); err != nil {
-			return err
-		}
+	if err := writeListenersFile(ctx, client.Repo(repoId), sidecarId, data, self.settings); err != nil {
+		return err
 	}
 	func() {
 		self.stateLock.Lock()
@@ -743,12 +740,16 @@ func (self *listenersSidecarFiles) WriteListenersFile(ctx context.Context, data 
 }
 
 // Writes data as sidecarId's file in the network's listeners repo, under the versioning its gate gives
-// (EvsListenersVersioning). A version that is kept is written whole: a file this small rides in its own version with its
-// chain, so a diff would add to each version and save nothing.
-func writeListenersFile(ctx context.Context, repo *EvsRepo, sidecarId Id, data []byte) error {
+// (EvsListenersVersioning). Where that keeps every version, nothing is written over a file that lists the same, and a
+// version is written whole: a file this small rides in its own version with its chain, so a diff would add to each
+// version and save nothing.
+func writeListenersFile(ctx context.Context, repo *EvsRepo, sidecarId Id, data []byte, settings *ListenersSettings) error {
 	kept := !repo.client.Format2Admitted()
 	versioning := EvsVersioningOff
 	if kept {
+		if listenersFileStands(ctx, repo, sidecarId, data, settings) {
+			return nil
+		}
 		versioning = EvsVersioningKeepSetting
 	}
 	_, err := repo.WritePaths(ctx, &EvsWritePathsArgs{

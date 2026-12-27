@@ -112,11 +112,20 @@ func TestListenersRepoOrdinaryWriterRefusesOutsideOwnSlot(t *testing.T) {
 			t.Errorf("%s: %v, %v", test.name, result, err)
 		}
 	}
-	writer.test.client.SetFormat2Source(func() bool { return false })
-	if result, err := writer.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{
-		{Path: own, Content: bytes.NewReader([]byte("versionless gate control"))},
-	}}); result != nil || !errors.Is(err, ErrEvsFormatUnsupported) {
-		t.Errorf("closed format gate: %v, %v", result, err)
+	// outside the format gate (owner decision 1551's kept lists) the slots are held alike, and a caller's versioning is
+	// refused on either side
+	for _, admitted := range []bool{true, false} {
+		writer.test.client.SetFormat2Source(func() bool { return admitted })
+		if result, err := writer.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{
+			{Path: other, Content: bytes.NewReader([]byte("another's slot"))},
+		}}); result != nil || !errors.Is(err, ErrEvsWriteInvalid) {
+			t.Errorf("another slot, format 2 admitted %t: %v, %v", admitted, result, err)
+		}
+		if result, err := writer.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{
+			{Path: own, Content: bytes.NewReader([]byte("kept")), Options: &EvsWriteOptions{Versioning: EvsVersioningOn}},
+		}}); result != nil || !errors.Is(err, ErrEvsWriteInvalid) {
+			t.Errorf("versioning on, format 2 admitted %t: %v, %v", admitted, result, err)
+		}
 	}
 	if posts, uploads := writer.server.sentCounts(); posts != 0 || uploads != 0 {
 		t.Fatalf("a refused write reached the service: %d posts, %d uploads", posts, uploads)
@@ -227,9 +236,18 @@ func TestListenersRepoReadChecksVerifiedSlotIdentity(t *testing.T) {
 	check := func(id Id) error {
 		return checkListenersRepoReadVersion(writer.world.config, writer.world.repoId, ListenersFilePath(id), verified, aclTestNow)
 	}
-	if err := check(publisherId); err != nil {
-		t.Fatalf("verified own-slot version: %v", err)
+	// either side of the format gate, and no other versioning
+	for versioning, taken := range map[protocol.EvsVersioning]bool{
+		protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS: true,
+		protocol.EvsVersioning_EVS_VERSIONING_KEPT:        true,
+		protocol.EvsVersioning_EVS_VERSIONING_INDEX:       false,
+	} {
+		verified.Entry.Versioning = uint32(versioning)
+		if err := check(publisherId); (err == nil) != taken || (err != nil && !errors.Is(err, ErrEvsVersionIgnored)) {
+			t.Fatalf("own-slot version of %s: %v", versioning, err)
+		}
 	}
+	verified.Entry.Versioning = uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT)
 	if err := check(readerId); !errors.Is(err, ErrEvsVersionIgnored) {
 		t.Fatalf("a version under a different sidecar's slot: %v", err)
 	}
