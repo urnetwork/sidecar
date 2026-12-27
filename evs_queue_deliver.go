@@ -766,7 +766,7 @@ func evsQueueHolderFullOf(err error) bool {
 var evsQueuePassingErrors = []error{
 	ErrHeadStop, errEvsQueueFirst, errEvsQueueStoreChanged, ErrSidecarStoreLocked, ErrEvsNoConfig, ErrSidecarNoIdentity,
 	ErrEvsUnauthorized, errEvsNoServiceToken, ErrGkmTokenRefused, ErrGkmNoScope, ErrGkmUnavailable, ErrGkmNoAnswer,
-	ErrGkmWait, ErrGkmKeyMissing, ErrGkmGateClosed, ErrGkmResyncNeeded, ErrGkmForked,
+	ErrGkmWait, ErrGkmKeyMissing, ErrGkmGateClosed, ErrGkmForked,
 	syscall.ENOSPC, io.ErrUnexpectedEOF,
 }
 

@@ -14,7 +14,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/gkmservice"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/gkmschedule"
@@ -95,39 +94,18 @@ func (self *fi4World) hold(holder string, generation uint64, commitment []byte) 
 	}
 }
 
-// A step's action writing epoch's object with a header naming generation, with or without a GenWrap.
-func (self *fi4World) epoch(epoch uint64, generation uint64, genWrap bool) func(ctx context.Context, net *Net) error {
-	return func(ctx context.Context, net *Net) error {
-		object := &protocol.GkmEpochObject{Header: &protocol.GkmCommitHeader{Generation: generation}}
-		if genWrap {
-			object.GenWrap = []byte("a GenWrap")
-		}
-		objectBytes, err := proto.Marshal(object)
-		if err != nil {
-			return err
-		}
-		_, err = self.cluster.PutIfNoneMatch(ctx, gkmservice.GkmEpochKey(self.groupId, epoch), objectBytes, nil)
-		return err
-	}
-}
-
 func fi4Checks() []Invariant {
 	return []Invariant{FI(4)}
 }
 
-// Three generations, two holders converging and rising, a recovery self-join's generation-0 header among the epochs:
-// clean at every step.
+// Three generations, two holders converging and rising: clean at every step.
 func TestFi4ReadsALadderClean(t *testing.T) {
 	world := newFi4World(t)
 	steps := []*Step{
-		{Actor: "a", Action: world.epoch(0, 1, true)},
 		{Actor: "a", Action: world.hold("a", 1, nil)},
 		{Actor: "a", Action: world.rotate},
-		{Actor: "a", Action: world.epoch(1, 2, true)},
 		{Actor: "b", Action: world.hold("b", 2, nil)},
-		{Actor: "recovery", Action: world.epoch(2, 0, false)},
 		{Actor: "a", Action: world.rotate},
-		{Actor: "a", Action: world.epoch(3, 3, true)},
 		{Actor: "a", Action: world.hold("a", 3, nil)},
 		{Actor: "b", Action: world.hold("b", 3, nil)},
 	}
@@ -230,19 +208,7 @@ func TestFi4CatchesAGenerationDeleted(t *testing.T) {
 	fiRequireViolation(t, result, 1, "FI-4", "gen/2, which an earlier check read, is gone: a generation regressed")
 }
 
-// An epoch whose header names generation 1 after one named 2, with a GenWrap, so no recovery self-join: caught.
-func TestFi4CatchesAHeaderRegressing(t *testing.T) {
-	world := newFi4World(t)
-	steps := []*Step{
-		{Actor: "a", Action: world.rotate},
-		{Actor: "a", Action: world.epoch(1, 2, true)},
-		{Actor: "a", Action: world.epoch(2, 1, true)},
-	}
-	result := Run(t.Context(), &Schedule{Id: "fi4-header", Steps: steps, Check: fi4Checks()}, world.net)
-	fiRequireViolation(t, result, 2, "FI-4", "names generation 1 below the 2 an earlier epoch named: a header regressed")
-}
-
-// gkm's own world: a leaf's rotation and its reader converging on gen/2, each reporting what its client holds, with
+// gkm's own world: a writer's rotation and its reader converging on gen/2, each reporting what its client holds, with
 // the world's authorization state named: clean at every step.
 func TestFi4ReadsAGkmWorldClean(t *testing.T) {
 	net := sidecartest.NewNet(t.Context(), nil)
@@ -273,7 +239,7 @@ func TestFi4ReadsAGkmWorldClean(t *testing.T) {
 	}
 }
 
-// gkm's world of one repo with two leaves, a and b, created by a with b added, the world's state named for FI-4.
+// gkm's world of one repo with two writers, a and b, created by a with a wrap to b, the world's state named for FI-4.
 type fi4GkmWorld struct {
 	inner *gkmschedule.FsKeysWorld
 	net   *Net
@@ -291,7 +257,6 @@ func newFi4GkmWorld(run *fsKeysRun, net *Net) *fi4GkmWorld {
 	inner.Advance()
 	inner.Publish()
 	inner.Create(world.a)
-	inner.AddPending(world.a)
 	SetAuthorizationView(net, sidecar.Id(inner.NetworkId), inner.Log.Tip())
 	return world
 }

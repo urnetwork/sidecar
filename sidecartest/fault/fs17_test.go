@@ -53,7 +53,7 @@ func TestFs17TimeoutWaitsForTheProofRequestDeadline(t *testing.T) {
 	}
 }
 
-// The registered case: one ref forked under an unchanged epoch, its twin, the explorer's seeds and the
+// The registered case: one ref forked under an unchanged generation, its twin, the explorer's seeds and the
 // committed traces.
 func TestFs17(t *testing.T) {
 	RunRow(t, "FS-17", "", nil)
@@ -142,7 +142,7 @@ func TestFs17FetchTimesOutWaitsForTheHalfwayTry(t *testing.T) {
 }
 
 // FI-10's conflict reading bites: two devices whose pins differ at one position, an auth digest, a
-// generation's commitment, an epoch's authenticator or a ref's chain, conflict, each beside its twin at one
+// generation's commitment or a ref's chain, conflict, each beside its twin at one
 // pin, and a device merely behind conflicts with no one.
 func TestFi10ReadsEachConflict(t *testing.T) {
 	networkId := sidecar.Id{0x4e}
@@ -172,9 +172,6 @@ func TestFi10ReadsEachConflict(t *testing.T) {
 	}{
 		{name: "generation", set: func(side *sidecartest.HeadCheckSidecar, label string) {
 			side.Device.Heads.SetGen(&protocol.GenHead{GroupId: fs17GroupId.Bytes(), Generation: 3, Commitment: fs17Digest(label)})
-		}},
-		{name: "epoch", set: func(side *sidecartest.HeadCheckSidecar, label string) {
-			side.Device.Heads.SetGroup(&protocol.GroupHead{GroupId: fs17GroupId.Bytes(), Epoch: 3, EpochAuthenticator: fs17Digest(label)})
 		}},
 		{name: "ref", set: func(side *sidecartest.HeadCheckSidecar, label string) {
 			side.Device.Heads.SetRef(&protocol.RefHead{RepoId: fs17RepoId.Bytes(), RefId: fs17RefId.Bytes(), Version: 7, Chain: fs17Digest(label)}, fs17GroupId)

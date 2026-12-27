@@ -16,7 +16,7 @@
 
 package sidecar
 
-// At every key creation, derivation and unwrap, from M0's mls_* on: reports the key to the privacy
+// At every key creation, derivation and unwrap: reports the key to the privacy
 // harness, which scans every capture for it. A key that never passes through here is a key the
 // harness cannot catch leaking (§22.7).
 //

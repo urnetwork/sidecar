@@ -1033,8 +1033,8 @@ type SidecarEvent struct {
 	ApprovalId *Id
 	// head_alarm.
 	HeadAlarm SidecarHeadAlarm
-	// head_alarm: this device's pin and the peer's or api's, as §6.5 encodes them (AuthPin, GroupHead,
-	// GenHead or RefHead), or for a push topic's rollback the TopicVersion held and the one offered, as protobuf bytes;
+	// head_alarm: this device's pin and the peer's or api's, as §6.5 encodes them (AuthPin, GenHead
+	// or RefHead), or for a push topic's rollback the TopicVersion held and the one offered, as protobuf bytes;
 	// recovery_rebind at a void and at a compromise rebind: the AuthPins at which keychain.wrap was sealed to the binding
 	// that went and re-sealed (§5.9), none where it never was; ct_alarm: [0], the leaf's SHA-256.
 	Evidence [2][]byte

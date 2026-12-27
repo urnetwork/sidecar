@@ -50,7 +50,7 @@ func (self *gkmGroupWorld) readRecoveryWraps(token string, memberId sidecar.Id) 
 // passes a lost claim's; recovery:<member_id> reaches no other member's; after a rebind the member's device re-wraps
 // to the new binding and deletes the old binding's.
 func TestGkmRecoveryWrapsStageReadRewrapAndDelete(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	oldBinding := bytes.Repeat([]byte{0xb1}, gkmPrefixByteCount)
 	newBinding := bytes.Repeat([]byte{0xb2}, gkmPrefixByteCount)
@@ -139,19 +139,12 @@ func TestGkmRecoveryWrapsStageReadRewrapAndDelete(t *testing.T) {
 	}
 }
 
-// A native claim cannot overtake a rebind with the retired wrap. Replaying the winning bytes after another
+// A claim cannot overtake a rebind with the retired wrap. Replaying the winning bytes after another
 // binding change still returns their original result.
 func TestGkmGenerationRequiresTheEffectiveRecoveryWrap(t *testing.T) {
 	world := newGkmGroupWorld(t)
 	fixture := world.fixture
-	fixture.settings.DraftMls = false
-	fixture.start()
-	create := world.createRequest(world.groupId)
-	create.CipherSuite, create.GenWrap, create.SealedGroupInfo = 0, nil, nil
-	if reply := world.postCreate(create); reply.Code != http.StatusOK {
-		t.Fatalf("formation: %d", reply.Code)
-	}
-	fixture.setRepoState(world.repoId, "meta-2", protocol.EvsRepoState_EVS_REPO_ACTIVE)
+	world.createAndActivate()
 	old := bytes.Repeat([]byte{1}, 32)
 	next := bytes.Repeat([]byte{2}, 32)
 	coverage := &RecoveryWrapCoverage{RepoIds: []sidecar.Id{world.repoId}, Current: old}

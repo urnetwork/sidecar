@@ -81,40 +81,32 @@
       "fields": [
         {"number":1,"name":"network_id","kind":"bytes"},
         {"number":2,"name":"auth","kind":"message urnetwork.sidecar.AuthPin"},
-        {"number":3,"name":"groups","kind":"repeated message urnetwork.sidecar.GroupHead"},
         {"number":4,"name":"gens","kind":"repeated message urnetwork.sidecar.GenHead"},
         {"number":5,"name":"refs","kind":"repeated message urnetwork.sidecar.RefHead"},
         {"number":6,"name":"vetoes","kind":"repeated bytes"},
         {"number":7,"name":"proven","kind":"message urnetwork.sidecar.AuthPin"},
         {"number":8,"name":"unverified","kind":"repeated message urnetwork.sidecar.UnverifiedPin"}
-      ]
+      ],
+      "reserved_numbers": [[3,3]]
     },
     {
       "name": "urnetwork.sidecar.HeadCheckResult",
       "fields": [
         {"number":1,"name":"network_id","kind":"bytes"},
         {"number":2,"name":"auth","kind":"message urnetwork.sidecar.AuthPin"},
-        {"number":3,"name":"groups","kind":"repeated message urnetwork.sidecar.GroupHead"},
         {"number":4,"name":"gens","kind":"repeated message urnetwork.sidecar.GenHead"},
         {"number":5,"name":"refs","kind":"repeated message urnetwork.sidecar.RefHead"},
         {"number":6,"name":"vetoes","kind":"repeated bytes"},
         {"number":7,"name":"proven","kind":"message urnetwork.sidecar.AuthPin"},
         {"number":8,"name":"unverified","kind":"repeated message urnetwork.sidecar.UnverifiedPin"}
-      ]
+      ],
+      "reserved_numbers": [[3,3]]
     },
     {
       "name": "urnetwork.sidecar.UnverifiedPin",
       "fields": [
         {"number":1,"name":"pin","kind":"message urnetwork.sidecar.AuthPin"},
         {"number":2,"name":"path","kind":"repeated bytes"}
-      ]
-    },
-    {
-      "name": "urnetwork.sidecar.GroupHead",
-      "fields": [
-        {"number":1,"name":"group_id","kind":"bytes"},
-        {"number":2,"name":"epoch","kind":"uint64"},
-        {"number":3,"name":"epoch_authenticator","kind":"bytes"}
       ]
     },
     {
@@ -460,7 +452,6 @@
         {"number":4867,"name":"SIGNED_READER_WRAP"},
         {"number":4868,"name":"SIGNED_DELEGATION_WRAP"},
         {"number":4869,"name":"SIGNED_GROUP_FORM"},
-        {"number":4870,"name":"SIGNED_UR_MLS_CREDENTIAL"},
         {"number":5121,"name":"SIGNED_EVS_PUSH"},
         {"number":5122,"name":"SIGNED_EVS_RESEED"},
         {"number":5123,"name":"SIGNED_EVS_PATH_MAP"},
@@ -495,7 +486,7 @@
         {"number":6657,"name":"SIGNED_SIDECAR_BINDING"},
         {"number":6659,"name":"SIGNED_SESSION_PROOF"}
       ],
-      "reserved_numbers": [[6658,6658]]
+      "reserved_numbers": [[4870,4870],[6658,6658]]
     }
   ]
 }

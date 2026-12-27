@@ -16,9 +16,9 @@ import (
 const testLabelRoot = "zone.example"
 
 // A table in a fresh store, with rows.
-func testNetworkLabelTable(t *testing.T, rows ...NetworkLabelRow) (*NetworkLabelTable, *mlsTestStore) {
+func testNetworkLabelTable(t *testing.T, rows ...NetworkLabelRow) (*NetworkLabelTable, *testPlainStore) {
 	t.Helper()
-	store := newMlsTestStore()
+	store := newTestPlainStore()
 	table, err := OpenNetworkLabelTable(store)
 	if err != nil {
 		t.Fatal(err)
@@ -158,13 +158,13 @@ func TestNetworkLabelTableSurvivesAReopenAndAFailedWrite(t *testing.T) {
 	requireNetworkLabel(t, reopened, "team-alias", false, networkId, NetworkLabelKindAlias)
 	requireNetworkLabel(t, reopened, "team-name", true, networkId, NetworkLabelKindLegacyName)
 
-	store.failWritesAfter(0)
+	store.failWrites(true)
 	if err := table.SetNetwork(NetworkLabelRow{Root: testLabelRoot, NetworkId: NewId(), Label: "n3wn3wn3w0"}); err == nil {
 		t.Fatal("a failed write reported success")
 	}
 	requireNetworkLabelUnknown(t, table, "n3wn3wn3w0", false)
 	requireNetworkLabel(t, table, "", false, networkId, NetworkLabelKindOnly)
-	store.failWritesAfter(-1)
+	store.failWrites(false)
 	again, err := OpenNetworkLabelTable(store)
 	if err != nil {
 		t.Fatal(err)
@@ -177,7 +177,7 @@ func TestNetworkLabelTableSurvivesAReopenAndAFailedWrite(t *testing.T) {
 // A file this release cannot read is refused rather than taken for an empty table.
 func TestNetworkLabelTableRefusesAnUnreadableFile(t *testing.T) {
 	for _, content := range []string{`{"format":2,"rows":[]}`, `not json`, `{"format":1,"rows":[{"root":"zone.example"}]}`} {
-		store := newMlsTestStore()
+		store := newTestPlainStore()
 		writer, err := store.Create(networkLabelTableName)
 		if err != nil {
 			t.Fatal(err)

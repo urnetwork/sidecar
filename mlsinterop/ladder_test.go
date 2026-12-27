@@ -1,22 +1,19 @@
-// §22.10's ladder row (D-KEYS-10): GenWrap_e, LeafWrap and GenLink_g from an MLS epoch's exported secret, and
-// KeyDelivery's wrap_aad, each written here from §10.5's text in code of this module's own and held byte-equal to
-// what mls_* writes. A seal's nonce is random, so each is checked by opening mls_*'s seal under the key and AAD
-// written here and sealing the plaintext again under the same nonce: equal bytes mean one key, one AAD, one cipher
-// and one layout. mls_* then opens a seal made here, so the agreement runs both ways. An HPKE delivery encapsulates
-// afresh, so wrap_aad is checked by opening mls_*'s ciphertext under the AAD written here, which an AEAD refuses for
-// any other AAD.
+// The key ladder (§10.5) and KeyDelivery's wrap_aad, each written here from §10.5's text in code of this module's own
+// and held byte-equal to what the core writes. A seal's nonce is random, so a GenLink is checked by opening the core's
+// under the key and AAD written here and sealing the plaintext again under the same nonce: equal bytes mean one key,
+// one AAD, one cipher and one layout. The core then opens a link sealed here, so the agreement runs both ways. An HPKE
+// delivery encapsulates afresh, so wrap_aad is checked by opening the core's ciphertext under the AAD written here,
+// which an AEAD refuses for any other AAD.
 //
-//	KEK_e        MLS-Exporter("UR evs 1.0 kek", repo_id, 32)
 //	C_g          SHA-256("UR evs 1.0 commit" || repo_id || u64be(g) || RK_g)
 //	K_link_g     HKDF-SHA256(RK_g, salt repo_id, info "UR evs 1.0 link" || u64be(g)), 32 bytes
 //	seal         nonce[24] || XChaCha20-Poly1305(key, nonce, plaintext, aad)
 //	GenLink_g    seal(K_link_g, RK_{g-1}; aad repo_id || u64be(g) || u8(cause_g))
-//	GenWrap_e    seal(KEK_e, RK_g; aad group_id || u64be(e) || u64be(g)), and LeafWrap alike at its epoch
 //	wrap_aad     u8(1 ReaderWrap | 2 DelegationWrap) || group_id || u64be(g) || C_g || SHA-256(recipient)
 //	             || recipient_key_sha256 || u8(delivery_kind), then, LATE only, u64be(auth.version) || auth.chain
 //	             || i64be(time_ms); sealed HPKE-XWing, HKDF-SHA256 and AES-128-GCM, info "UR evs 1.0 wrap"
 //
-// The widths are keys-ladder-aad-widths.md's: u64be for a generation or an epoch, one byte for an enum.
+// The widths are keys-ladder-aad-widths.md's: u64be for a generation, one byte for an enum.
 
 package mlsinterop
 
@@ -36,36 +33,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
-	"github.com/urnetwork/sidecar/sidecartest"
 )
-
-// One sidecar's real engine, with a fresh identity key and store, admitting whatever credential its checks pass.
-func ladderEngine(t *testing.T) sidecar.MlsEngine {
-	t.Helper()
-	sidecarId := sidecar.NewId()
-	privateKey := bridge.TestSigningKey("ladder identity " + sidecarId.String())
-	publicKey := privateKey.PublicKey()
-	admission := sha256.Sum256(append([]byte("ladder admission "), sidecarId.Bytes()...))
-	engine, err := sidecar.NewMlsEngine(&sidecar.MlsEngineArgs{
-		SidecarId:         sidecarId,
-		IdentityPublicKey: publicKey,
-		AdmissionSha256:   admission[:],
-		Sign: func(purpose string, signedType bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error) {
-			return &bridge.Signed{
-				Body:      bytes.Clone(body),
-				SignerId:  sidecarId.Bytes(),
-				Signature: privateKey.Sign(purpose, signedType, body),
-				Type:      uint32(signedType),
-			}, nil
-		},
-		Store:           sidecartest.NewFakeStore().Root(),
-		CheckCredential: func(credential *protocol.UrMlsCredential) error { return nil },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return engine
-}
 
 // seal, with its nonce given.
 func ladderSeal(t *testing.T, key []byte, nonce []byte, plaintext []byte, aad []byte) []byte {
@@ -95,7 +63,7 @@ func ladderOpen(t *testing.T, label string, key []byte, sealed []byte, aad []byt
 	return plaintext
 }
 
-// Opens mls_*'s seal under key and aad and seals it again under the seal's own nonce: the bytes must not differ.
+// Opens the core's seal under key and aad and seals it again under the seal's own nonce: the bytes must not differ.
 func ladderReproduce(t *testing.T, label string, key []byte, sealed []byte, aad []byte) []byte {
 	t.Helper()
 	plaintext := ladderOpen(t, label, key, sealed, aad)
@@ -114,30 +82,29 @@ func ladderCommitment(repoId sidecar.Id, generation uint64, repoKey []byte) []by
 	return hasher.Sum(nil)
 }
 
-func ladderKeyWrapAad(groupId sidecar.Id, epoch uint64, generation uint64) []byte {
-	return binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(groupId.Bytes(), epoch), generation)
-}
-
 func ladderGenLinkAad(repoId sidecar.Id, generation uint64, cause sidecar.GkmCause) []byte {
 	return append(binary.BigEndian.AppendUint64(repoId.Bytes(), generation), byte(cause))
 }
 
-// GenWrap_e, LeafWrap and GenLink from a real epoch's KEK, reproduced here byte for byte, and opened by mls_* when
-// sealed here.
-func TestLadderSealsMatchMls(t *testing.T) {
-	repoId, groupId, networkId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
-	group, err := ladderEngine(t).CreateGroup(groupId, &sidecar.MlsUrGroup{NetworkId: networkId, RepoId: repoId, Kind: protocol.RepoKind_REPO_KIND_GENERAL})
+// RK_g as the holder of privateKey reads it out of a delivery of key, opened here.
+func ladderDeliveredKey(t *testing.T, key *sidecar.EvsRepoKey, groupId sidecar.Id, privateKey hpke.PrivateKey) []byte {
+	t.Helper()
+	delivery, err := sidecar.SealGkmDelivery(key, &sidecar.GkmDeliveryArgs{
+		Type: sidecar.GkmWrapTypeReader, GroupId: groupId, Recipient: sidecar.NewId().Bytes(), RecipientPublicKey: privateKey.PublicKey().Bytes(), Kind: sidecar.GkmDeliveryStaged,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	kek, err := group.Exporter("UR evs 1.0 kek", repoId.Bytes(), 32)
+	repoKey, err := ladderOpenDelivery(delivery, privateKey, ladderWrapAad(sidecar.GkmWrapTypeReader, delivery))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rootKek, err := sidecar.MlsKek(group, repoId); err != nil || !bytes.Equal(rootKek, kek) {
-		t.Fatalf("MlsKek is not the exporter's output under the kek label: %v", err)
-	}
+	return repoKey
+}
 
+// GenLink_2 between two generations of a repo, reproduced here byte for byte, and walked by the core when sealed here.
+func TestLadderLinksMatchTheCore(t *testing.T) {
+	repoId, groupId := sidecar.NewId(), sidecar.NewId()
 	holders := sha256.Sum256([]byte("ladder holders"))
 	chain := sha256.Sum256([]byte("ladder chain"))
 	args := func(cause sidecar.GkmCause, version uint64) *sidecar.GkmGenerationArgs {
@@ -146,8 +113,6 @@ func TestLadderSealsMatchMls(t *testing.T) {
 			Auth:          &bridge.AuthPin{Version: version, Chain: chain[:]},
 			Time:          time.UnixMilli(1_800_000_000_000),
 			HoldersSha256: holders[:],
-			LeafWrapKek:   kek,
-			LeafWrapEpoch: group.Epoch(),
 		}
 	}
 	first, firstRotate, err := sidecar.NewGkmFirstGeneration(repoId, groupId, args(sidecar.GkmCauseRequest, 1))
@@ -158,30 +123,14 @@ func TestLadderSealsMatchMls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	// GenWrap_e of generation 2 at the group's epoch
-	genWrap, err := sidecar.SealGkmGenWrap(second, groupId, group.Epoch(), kek)
+	privateKey, err := hpke.MLKEM768X25519().GenerateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondKey := ladderReproduce(t, "GenWrap", kek, genWrap, ladderKeyWrapAad(groupId, group.Epoch(), 2))
-	if !bytes.Equal(ladderCommitment(repoId, 2, secondKey), secondRotate.GetCommitment()) {
-		t.Errorf("GenWrap's key is not C_2's")
-	}
-
-	// each generation's LeafWrap
-	firstKey := []byte(nil)
-	for _, rotate := range []*protocol.GenRotate{firstRotate, secondRotate} {
-		leafWrap := rotate.GetLeafWrap()
-		if leafWrap == nil {
-			t.Fatalf("gen/%d carries no LeafWrap", rotate.GetGeneration())
-		}
-		key := ladderReproduce(t, "LeafWrap", kek, leafWrap.GetCiphertext(), ladderKeyWrapAad(groupId, leafWrap.GetEpoch(), rotate.GetGeneration()))
-		if !bytes.Equal(ladderCommitment(repoId, rotate.GetGeneration(), key), rotate.GetCommitment()) {
-			t.Errorf("gen/%d's LeafWrap holds a key that is not its C_g's", rotate.GetGeneration())
-		}
-		if rotate.GetGeneration() == 1 {
-			firstKey = key
+	firstKey, secondKey := ladderDeliveredKey(t, first, groupId, privateKey), ladderDeliveredKey(t, second, groupId, privateKey)
+	for generation, key := range map[*protocol.GenRotate][]byte{firstRotate: firstKey, secondRotate: secondKey} {
+		if !bytes.Equal(ladderCommitment(repoId, generation.GetGeneration(), key), generation.GetCommitment()) {
+			t.Errorf("gen/%d's delivery holds a key that is not its C_g's", generation.GetGeneration())
 		}
 	}
 
@@ -191,7 +140,7 @@ func TestLadderSealsMatchMls(t *testing.T) {
 		t.Fatal(err)
 	}
 	linked := ladderReproduce(t, "GenLink", linkKey, secondRotate.GetGenlink(), ladderGenLinkAad(repoId, 2, sidecar.GkmCauseRemove))
-	if !bytes.Equal(linked, firstKey) || !bytes.Equal(ladderCommitment(repoId, 1, linked), firstRotate.GetCommitment()) {
+	if !bytes.Equal(linked, firstKey) {
 		t.Errorf("GenLink_2 does not open RK_1")
 	}
 	aead, _ := chacha20poly1305.NewX(linkKey)
@@ -200,27 +149,31 @@ func TestLadderSealsMatchMls(t *testing.T) {
 		t.Errorf("GenLink opens under another cause")
 	}
 
-	// mls_* opens a GenWrap and a GenLink sealed here
+	// the core walks its own link, and one sealed here
 	nonce := make([]byte, chacha20poly1305.NonceSizeX)
 	rand.Read(nonce)
-	ownGenWrap := ladderSeal(t, kek, nonce, secondKey, ladderKeyWrapAad(groupId, group.Epoch(), 2))
-	opened, err := sidecar.OpenGkmGenWrap(&sidecar.GkmGeneration{Rotate: secondRotate}, groupId, group.Epoch(), kek, ownGenWrap)
-	if err != nil || !bytes.Equal(opened.Commitment(), secondRotate.GetCommitment()) {
-		t.Fatalf("mls_* does not open a GenWrap sealed here: %v", err)
-	}
 	ownLinked := proto.Clone(secondRotate).(*protocol.GenRotate)
 	ownLinked.Genlink = ladderSeal(t, linkKey, nonce, firstKey, ladderGenLinkAad(repoId, 2, sidecar.GkmCauseRemove))
-	parent, err := opened.OpenParent(&sidecar.GkmGeneration{Rotate: firstRotate})
-	if err != nil || !bytes.Equal(parent.Commitment(), firstRotate.GetCommitment()) {
-		t.Errorf("mls_* does not walk its own link: %v", err)
+	for name, rotate := range map[string]*protocol.GenRotate{"its own link": secondRotate, "a link sealed here": ownLinked} {
+		opened, err := sidecar.OpenEvsRepoKey(&sidecar.GkmGeneration{Rotate: rotate}, bytes.Clone(secondKey))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if parent, err := opened.OpenParent(&sidecar.GkmGeneration{Rotate: firstRotate}); err != nil || !bytes.Equal(parent.Commitment(), firstRotate.GetCommitment()) {
+			t.Errorf("the core does not walk %s: %v", name, err)
+		}
 	}
-	ownOpened, err := sidecar.OpenGkmGenWrap(&sidecar.GkmGeneration{Rotate: ownLinked}, groupId, group.Epoch(), kek, ownGenWrap)
+}
+
+// A delivery's repo key under aad.
+func ladderOpenDelivery(delivery *protocol.KeyDelivery, privateKey hpke.PrivateKey, aad []byte) ([]byte, error) {
+	const encapsulationByteCount = 1120
+	sealed := delivery.GetCiphertext()
+	recipient, err := hpke.NewRecipient(sealed[:encapsulationByteCount], privateKey, hpke.HKDFSHA256(), hpke.AES128GCM(), []byte("UR evs 1.0 wrap"))
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
-	if parent, err := ownOpened.OpenParent(&sidecar.GkmGeneration{Rotate: firstRotate}); err != nil || !bytes.Equal(parent.Commitment(), firstRotate.GetCommitment()) {
-		t.Errorf("mls_* does not open a GenLink sealed here: %v", err)
-	}
+	return recipient.Open(aad, sealed[encapsulationByteCount:])
 }
 
 // wrap_aad as §10.5 spells it, from a KeyDelivery's fields.
@@ -241,8 +194,8 @@ func ladderWrapAad(wrapType sidecar.GkmWrapType, delivery *protocol.KeyDelivery)
 	return aad
 }
 
-// Each kind of delivery mls_* seals opens under the wrap_aad written here, and under no other.
-func TestLadderWrapAadMatchesMls(t *testing.T) {
+// Each kind of delivery the core seals opens under the wrap_aad written here, and under no other.
+func TestLadderWrapAadMatchesTheCore(t *testing.T) {
 	repoId, groupId := sidecar.NewId(), sidecar.NewId()
 	holders := sha256.Sum256([]byte("ladder holders"))
 	chain := sha256.Sum256([]byte("ladder chain"))
@@ -279,17 +232,8 @@ func TestLadderWrapAadMatchesMls(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		open := func(aad []byte) ([]byte, error) {
-			const encapsulationByteCount = 1120
-			sealed := delivery.GetCiphertext()
-			recipient, err := hpke.NewRecipient(sealed[:encapsulationByteCount], recipientKey, hpke.HKDFSHA256(), hpke.AES128GCM(), []byte("UR evs 1.0 wrap"))
-			if err != nil {
-				return nil, err
-			}
-			return recipient.Open(aad, sealed[encapsulationByteCount:])
-		}
 		aad := ladderWrapAad(c.args.Type, delivery)
-		repoKey, err := open(aad)
+		repoKey, err := ladderOpenDelivery(delivery, recipientKey, aad)
 		if err != nil {
 			t.Errorf("%s: does not open under the wrap_aad written here: %v", c.name, err)
 			continue
@@ -300,7 +244,7 @@ func TestLadderWrapAadMatchesMls(t *testing.T) {
 		for index := range aad {
 			changed := bytes.Clone(aad)
 			changed[index] ^= 1
-			if _, err := open(changed); err == nil {
+			if _, err := ladderOpenDelivery(delivery, recipientKey, changed); err == nil {
 				t.Errorf("%s: opens with byte %d of wrap_aad changed", c.name, index)
 				break
 			}

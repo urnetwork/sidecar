@@ -2,8 +2,9 @@
 
 // QD-817's join on the fake gkm: member devices of a config group that hold no generation of the config repo and only
 // an unconfirmed state, the one a joining device's config follower verified rows-only before it stands, take the config
-// group's Welcome or wrap on it and open the config repo's keys; on that state every other act refuses, a seal, a
-// commit, a rotation, an admission and any other repo's key, writing nothing at gkm, until a verified state is given.
+// group's first wrap on it and open the config repo's keys; on that state every other act refuses, a seal, the
+// pending work, a rotation, an admission and any other repo's key, writing nothing at gkm, until a verified state is
+// given.
 
 package sidecar_test
 
@@ -18,11 +19,11 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The calls a device sent gkm that write: a commit, a generation, a delivery, a Welcome, a group or a GroupInfo.
+// The calls a device sent gkm that write: a group, a generation or a delivery.
 func (self *gkmFakeStore) writeCallCount(label string) int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	writes := []string{"CommitEpoch", "ClaimGeneration", "UploadWraps", "UploadRecoveryWraps", "UploadWelcome", "CreateGroup", "UploadGroupInfo"}
+	writes := []string{"CreateGroup", "ClaimGeneration", "UploadWraps", "UploadRecoveryWraps"}
 	count := 0
 	for _, call := range self.calls {
 		device, route, found := strings.Cut(call, ":")
@@ -33,12 +34,11 @@ func (self *gkmFakeStore) writeCallCount(label string) int {
 	return count
 }
 
-// A config group KF1 formed at its creator's verified state, then a member device that holds no generation of the
-// config repo and only an unconfirmed state: it takes its Welcome through JoinWelcomes once the first Add commit adds
-// it, the keychain's wait closing, and opens the config repo's generation 1 by RepoKey and CurrentRepoKey; a wrapped
-// member device opens its first wrap through CurrentRepoKey alike. On that state its write, commit, rotation, first
-// wrap to another device, group creation and keys of another repo refuse with ErrGkmUnavailable, sending gkm no write;
-// once a verified state is given, the write goes on.
+// A config group KF1 formed at its creator's verified state, then member devices that hold no generation of the config
+// repo and only an unconfirmed state: each opens its first wrap, by RepoKey or by CurrentRepoKey, the keychain's wait
+// closing, and then answers from the keychain. On that state its write, pending work, rotation, first wrap to another
+// device, group creation and keys of another repo refuse with ErrGkmUnavailable, sending gkm no write; once a verified
+// state is given, the write goes on.
 func TestGkmClientJoinsTheConfigGroupOnAnUnconfirmedState(t *testing.T) {
 	world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
 	a := world.flows[world.a]
@@ -49,8 +49,8 @@ func TestGkmClientJoinsTheConfigGroupOnAnUnconfirmedState(t *testing.T) {
 	world.groupId = created.GroupId()
 	first := world.storedGeneration(world.log.Tip(), 1)
 
-	// b, a writer of the config repo, and c, a reader the config group's creation wrapped to, hold only the follower's
-	// rows-only state
+	// b, a writer of the config repo, and c, a reader of it, to both of which the group's creation wrapped, hold only
+	// the follower's rows-only state
 	b, c := world.flows[world.b], world.flows[world.c]
 	for _, flow := range []*gkmFlowDevice{b, c} {
 		flow.unconfirmed = true
@@ -65,18 +65,11 @@ func TestGkmClientJoinsTheConfigGroupOnAnUnconfirmedState(t *testing.T) {
 	if err != nil || !bytes.Equal(wrapped.Commitment(), first.Rotate.GetCommitment()) {
 		t.Fatalf("c's first wrap on an unconfirmed state: %v", err)
 	}
-
-	// b's Welcome, once the first Add commit adds it
-	for _, device := range []*gkmWorldDevice{world.b, world.p, world.x} {
-		world.store.publishKeyPackages(device, 1, true)
-	}
-	if err := a.client.RunPending(world.ctx, world.repoId); err != nil {
-		t.Fatal(err)
-	}
+	// b's, by the generation a config head names
 	_, changed := b.client.RepoKeyHeld(world.repoId)
-	joined, err := b.client.JoinWelcomes(world.ctx)
-	if err != nil || !slices.Equal(joined, []sidecar.Id{world.repoId}) {
-		t.Fatalf("b's join on an unconfirmed state: %v %v", joined, err)
+	key, err := b.client.RepoKey(world.ctx, world.repoId, 1)
+	if err != nil || !bytes.Equal(key.Commitment(), first.Rotate.GetCommitment()) {
+		t.Fatalf("b's generation 1 on an unconfirmed state: %v", err)
 	}
 	select {
 	case <-changed:
@@ -84,14 +77,10 @@ func TestGkmClientJoinsTheConfigGroupOnAnUnconfirmedState(t *testing.T) {
 		t.Error("the keychain took the config repo's generation and its wait did not close")
 	}
 	if held, _ := b.client.RepoKeyHeld(world.repoId); !held {
-		t.Fatal("b holds no generation of the config repo after its join")
-	}
-	key, err := b.client.RepoKey(world.ctx, world.repoId, 1)
-	if err != nil || !bytes.Equal(key.Commitment(), first.Rotate.GetCommitment()) {
-		t.Fatalf("b's generation 1 after its join: %v", err)
+		t.Fatal("b holds no generation of the config repo after its first wrap")
 	}
 	if current, err := b.client.CurrentRepoKey(world.ctx, world.repoId); err != nil || current.Generation() != 1 {
-		t.Fatalf("b's current key after its join: %v", err)
+		t.Fatalf("b's current key after its first wrap: %v", err)
 	}
 
 	// every other act refuses on the unconfirmed state, and none reaches gkm as a write
@@ -99,7 +88,7 @@ func TestGkmClientJoinsTheConfigGroupOnAnUnconfirmedState(t *testing.T) {
 	otherRepoId := sidecar.NewId()
 	refusals := map[string]error{}
 	_, refusals["a seal"] = b.client.EnsureWritable(world.ctx, world.repoId)
-	refusals["a commit"] = b.client.RunPending(world.ctx, world.repoId)
+	refusals["the pending work"] = b.client.RunPending(world.ctx, world.repoId)
 	_, refusals["a rotation"] = b.client.RotateRepo(world.ctx, world.repoId)
 	refusals["an admission's first wrap"] = b.client.DeliverFirstWrap(world.ctx, world.repoId, world.x.id)
 	_, refusals["a group's creation"] = b.client.CreateGroup(world.ctx, &sidecar.GkmCreateGroupArgs{RepoId: otherRepoId, Kind: protocol.RepoKind_REPO_KIND_GENERAL})

@@ -21,14 +21,13 @@
 //     device reaches it or a sidecar on its path is revoked or parked (rpc_headcheck_relay.go).
 //   - gens, refs: at the same position, the same commitment, else a fork; the lower side reads up,
 //     through its source, and the higher does nothing.
-//   - groups: at the same epoch, the same epoch_authenticator, else a fork.
 //   - vetoes: each goes to the auth source, which acts by §7.9's precedence rule.
 //
 // Positions compare wherever this device keeps a digest, not only at its own n: a conflict at any kept
 // position is the same fork (I-16), so a peer behind it on another chain forks too.
 //
 // On Community a peer of another current store (HeadCheckPeer.OtherStore; D-PROTO-26) reconciles the gens
-// and refs rows alone: its auth pin, proven and unverified pins, vetoes and epochs name or ride its own
+// and refs rows alone: its auth pin, proven and unverified pins and vetoes name or ride its own
 // store's log, which shares this one's network_id, so they are compared with nothing, and the validator
 // takes a message with no auth pin from such a peer alone. A relayed copy whose path holds such a peer
 // crossed stores, and is ignored. Such a peer is never a witness.
@@ -73,8 +72,6 @@ const (
 	HeadForkAuth HeadForkKind = 1
 	// A repo's generation chain (§10.5): stops its group.
 	HeadForkGen HeadForkKind = 2
-	// An MLS epoch (§10.4): stops the group.
-	HeadForkGroup HeadForkKind = 3
 	// A ref's chain (§11.8): stops the group of the ref's repo.
 	HeadForkRef HeadForkKind = 4
 )
@@ -82,10 +79,10 @@ const (
 // A fork, with the evidence §6.4's FORK row alarms with.
 type HeadFork struct {
 	Kind HeadForkKind
-	// The group a gen, group or ref fork stops. Zero for auth.
+	// The group a gen or ref fork stops. Zero for auth.
 	GroupId Id
-	// This device's pin and the conflicting one, each encoded as §6.5 does (an AuthPin, GenHead,
-	// GroupHead or RefHead), deterministically.
+	// This device's pin and the conflicting one, each encoded as §6.5 does (an AuthPin, GenHead
+	// or RefHead), deterministically.
 	Local  []byte
 	Remote []byte
 	// The peer whose pin forks, or the prover a proof's fork names. Nil for a fork no peer showed, as
@@ -100,7 +97,6 @@ type HeadFork struct {
 type headCheckMessage interface {
 	GetNetworkId() []byte
 	GetAuth() *bridge.AuthPin
-	GetGroups() []*protocol.GroupHead
 	GetGens() []*protocol.GenHead
 	GetRefs() []*protocol.RefHead
 	GetVetoes() [][]byte
@@ -395,22 +391,12 @@ func headCheckValidate(mine *headCheckMine, peer HeadCheckPeer, message headChec
 		return malformed("auth pin")
 	case message.GetProven() != nil && !headCheckPinValid(message.GetProven()):
 		return malformed("proven pin")
-	case HeadCheckMaxListCount < len(message.GetGroups()), HeadCheckMaxListCount < len(message.GetGens()),
-		HeadCheckMaxListCount < len(message.GetRefs()):
+	case HeadCheckMaxListCount < len(message.GetGens()), HeadCheckMaxListCount < len(message.GetRefs()):
 		return malformed("a list past %d", HeadCheckMaxListCount)
 	case HeadCheckMaxVetoCount < len(message.GetVetoes()):
 		return malformed("vetoes past %d", HeadCheckMaxVetoCount)
 	case HeadCheckMaxUnverifiedSendCount < len(message.GetUnverified()):
 		return malformed("unverified past %d", HeadCheckMaxUnverifiedSendCount)
-	}
-	groupIds := map[string]bool{}
-	for _, group := range message.GetGroups() {
-		authenticatorByteCount := len(group.GetEpochAuthenticator())
-		if !headCheckIdsValid(group.GetGroupId()) || authenticatorByteCount == 0 ||
-			headCheckMaxAuthenticatorByteCount < authenticatorByteCount || groupIds[string(group.GetGroupId())] {
-			return malformed("group head")
-		}
-		groupIds[string(group.GetGroupId())] = true
 	}
 	genIds := map[string]bool{}
 	for _, gen := range message.GetGens() {
@@ -451,7 +437,7 @@ func headCheckStanding(peer HeadCheckPeer) bool {
 }
 
 // Reconciles one HeadCheck or HeadCheckResult from peerId against state: §6.4's auth, proven, relay,
-// gens, groups, refs and vetoes rows, in that order; from a peer of another current store the gens and
+// gens, refs and vetoes rows, in that order; from a peer of another current store the gens and
 // refs rows alone (D-PROTO-26). A message this refuses changes nothing and counts for nothing.
 func headCheckReconcile(state headCheckState, mine *headCheckMine, peerId Id, message headCheckMessage) (headCheckState, headCheckStep, error) {
 	peer := headCheckPeerFor(mine, peerId, message)
@@ -469,7 +455,7 @@ func headCheckReconcile(state headCheckState, mine *headCheckMine, peerId Id, me
 	if peer.OtherStore {
 		// the gens and refs rows alone, which change no state here
 		step := headCheckStep{}
-		headCheckReconcileHeads(mine, peerId, message, false, &step)
+		headCheckReconcileHeads(mine, peerId, message, &step)
 		return state, step, nil
 	}
 	next := state.clone()
@@ -526,7 +512,7 @@ func headCheckReconcile(state headCheckState, mine *headCheckMine, peerId Id, me
 		})
 	}
 
-	headCheckReconcileHeads(mine, peerId, message, true, &step)
+	headCheckReconcileHeads(mine, peerId, message, &step)
 
 	// vetoes: each to the auth source, which acts by §7.9's precedence rule
 	for _, veto := range message.GetVetoes() {
@@ -535,9 +521,9 @@ func headCheckReconcile(state headCheckState, mine *headCheckMine, peerId Id, me
 	return next, step, nil
 }
 
-// §6.4's gens, groups and refs rows for one message from peerId: a fork at an equal position, else the
-// lower side's forward read. withGroups false leaves the groups row out, as between two stores.
-func headCheckReconcileHeads(mine *headCheckMine, peerId Id, message headCheckMessage, withGroups bool, step *headCheckStep) {
+// §6.4's gens and refs rows for one message from peerId: a fork at an equal position, else the
+// lower side's forward read.
+func headCheckReconcileHeads(mine *headCheckMine, peerId Id, message headCheckMessage, step *headCheckStep) {
 	// gens: same generation, same C_g; else the lower side reads up
 	for _, gen := range message.GetGens() {
 		groupId := Id(gen.GetGroupId())
@@ -553,27 +539,6 @@ func headCheckReconcileHeads(mine *headCheckMine, peerId Id, message headCheckMe
 			}
 		case myGen.GetGeneration() < gen.GetGeneration():
 			step.acts = append(step.acts, headCheckAct{kind: headCheckActCatchUpGen, peerId: peerId, gen: proto.CloneOf(gen)})
-		}
-	}
-
-	// groups: same epoch, same epoch_authenticator; between two stores no epoch is compared (D-PROTO-26)
-	if withGroups && len(message.GetGroups()) != 0 {
-		sharedGroups := mine.sources.Groups.GroupHeads(peerId)
-		for _, group := range message.GetGroups() {
-			groupId := Id(group.GetGroupId())
-			if !mine.sources.SharesGen(peerId, groupId) {
-				continue
-			}
-			shared := slices.IndexFunc(sharedGroups, func(local *protocol.GroupHead) bool {
-				return bytes.Equal(local.GetGroupId(), group.GetGroupId())
-			})
-			if shared < 0 {
-				continue
-			}
-			myGroup := sharedGroups[shared]
-			if myGroup.GetEpoch() == group.GetEpoch() && !bytes.Equal(myGroup.GetEpochAuthenticator(), group.GetEpochAuthenticator()) {
-				step.fork(HeadFork{Kind: HeadForkGroup, GroupId: groupId, Local: headCheckEvidence(myGroup), Remote: headCheckEvidence(group), PeerId: &peerId})
-			}
 		}
 	}
 

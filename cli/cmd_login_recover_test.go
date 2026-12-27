@@ -168,7 +168,7 @@ func TestLoginRecoverOffersANewCodeAndReportsAStop(t *testing.T) {
 		testUrDaemonTarget: testUrDaemonTarget{statusValue: sidecar.SidecarStatus{State: sidecar.SidecarStateOnline, Generation: 1}},
 		recovery: &sidecar.SidecarRecovery{
 			Phase: sidecar.SidecarRecoveryAnchored, OfferRotate: true,
-			Repos: []*sidecar.GkmRecoveryRepo{{RepoId: sidecar.NewId(), Waiting: errors.New("a GroupInfo above 16 leaves")}},
+			Repos: []*sidecar.GkmRecoveryRepo{{RepoId: sidecar.NewId(), Waiting: errors.New("the key of this repo is on its way")}},
 		},
 	}
 	daemon := startTestControlDaemon(t, target, nil)
@@ -178,7 +178,7 @@ func TestLoginRecoverOffersANewCodeAndReportsAStop(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "login", "--recover"}); code != urExitOk {
 		t.Fatalf("exit %d", code)
 	}
-	if !strings.Contains(stdout.String(), "recovered") || !strings.Contains(stdout.String(), "a GroupInfo above 16 leaves") ||
+	if !strings.Contains(stdout.String(), "recovered") || !strings.Contains(stdout.String(), "the key of this repo is on its way") ||
 		!strings.Contains(stdout.String(), "ur keychain recovery-rotate") || !strings.Contains(tty.written.String(), "set a new recovery code now?") {
 		t.Errorf("stdout %q, terminal %q", stdout.String(), tty.written.String())
 	}

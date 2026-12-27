@@ -123,9 +123,6 @@ func TestAGenerationReadOfAReplacedGroupIsShort(t *testing.T) {
 	world.members[0].Role = bridge.MemberRole_MEMBER_ROLE_MEMBER
 	world.repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: world.a.id.Bytes(), Signer: world.a.id.Bytes(), At: 1}}
 	world.stateFor()
-	for _, device := range []*gkmWorldDevice{world.b, world.c, world.p, world.x} {
-		world.store.publishKeyPackages(device, 1, false)
-	}
 	b := world.flows[world.b]
 	newGroupId, err := world.flows[world.a].client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId})
 	if err != nil {
@@ -144,9 +141,6 @@ func TestAGenerationReadOfAReplacedGroupIsShort(t *testing.T) {
 		t.Fatalf("the read while the new group's ladder goes up: %+v", read)
 	}
 	ladder(held)
-	if joined, err := b.client.JoinWelcomes(world.ctx); err != nil || len(joined) != 1 {
-		t.Fatalf("the join of the new group: %v %v", joined, err)
-	}
 	if read = b.client.ReadGenerations(world.ctx, world.repoId); read.Err != nil || !read.Whole || read.Newest != 2 {
 		t.Fatalf("the read in the new group: %+v", read)
 	}

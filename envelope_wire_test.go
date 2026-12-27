@@ -182,14 +182,10 @@ func testWireHeadCheckCases() []*testWireCase {
 		return &protocol.HeadCheck{
 			NetworkId: testWireBytes(0x01, 16),
 			Auth:      pin(42, 0x11),
-			Groups: []*protocol.GroupHead{
-				{GroupId: testWireBytes(0x21, 16), Epoch: 7, EpochAuthenticator: testWireBytes(0x31, 32)},
-				{GroupId: testWireBytes(0x41, 16), Epoch: 1 << 40, EpochAuthenticator: testWireBytes(0x51, 32)},
-			},
-			Gens:   []*protocol.GenHead{{GroupId: testWireBytes(0x21, 16), Generation: 3, Commitment: testWireBytes(0x61, 32)}},
-			Refs:   []*protocol.RefHead{{RepoId: testWireBytes(0x71, 16), RefId: testWireBytes(0x81, 16), Version: 1786000000000000123, Chain: testWireBytes(0x91, 32)}},
-			Vetoes: [][]byte{testWireBytes(0xa1, 40)},
-			Proven: pin(50, 0xb1),
+			Gens:      []*protocol.GenHead{{GroupId: testWireBytes(0x21, 16), Generation: 3, Commitment: testWireBytes(0x61, 32)}},
+			Refs:      []*protocol.RefHead{{RepoId: testWireBytes(0x71, 16), RefId: testWireBytes(0x81, 16), Version: 1786000000000000123, Chain: testWireBytes(0x91, 32)}},
+			Vetoes:    [][]byte{testWireBytes(0xa1, 40)},
+			Proven:    pin(50, 0xb1),
 			Unverified: []*protocol.UnverifiedPin{
 				{Pin: pin(60, 0xc1), Path: [][]byte{testWireBytes(0xd1, 16), testWireBytes(0xe1, 16)}},
 			},
@@ -209,7 +205,7 @@ func testWireHeadCheckCases() []*testWireCase {
 // A HeadCheckResult with a HeadCheck's fields, which carry the same numbers (I-16).
 func testWireHeadCheckResult(message *protocol.HeadCheck) *protocol.HeadCheckResult {
 	return &protocol.HeadCheckResult{
-		NetworkId: message.NetworkId, Auth: message.Auth, Groups: message.Groups, Gens: message.Gens, Refs: message.Refs,
+		NetworkId: message.NetworkId, Auth: message.Auth, Gens: message.Gens, Refs: message.Refs,
 		Vetoes: message.Vetoes, Proven: message.Proven, Unverified: message.Unverified,
 	}
 }

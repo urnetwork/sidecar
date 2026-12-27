@@ -15,7 +15,7 @@
 //
 // js/wasm runs one thread (§18.10's threads row): the poll's fetch is asynchronous, so the poll loop holds the thread
 // only while it applies a reply, and nothing here waits on the keychain under a lock the poll needs. Long keychain or
-// MLS work yields between steps (sidecar_yield.go), so a poll's reply and a page's requests interleave with it.
+// key work yields between steps (sidecar_yield.go), so a poll's reply and a page's requests interleave with it.
 //
 // The poll keeps its topic versions in the network's subprotocol store, as every leg does, and a sealed file there that
 // fails decoding is §5.9's Failed (owner decision 616). The generation's start reads the versions the poll client

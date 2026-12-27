@@ -248,7 +248,7 @@ func TestAWriteWhoseLogDoesNotComeSaysWhatItNeeds(t *testing.T) {
 			!strings.Contains(words, fmt.Sprintf("made at entry %d and this device has read to entry %d", needs, needs-1)) {
 			t.Errorf("%s: its words: %q", c.name, words)
 		}
-		if _, _, pinned, err := device.client.TestPins(world.repoId); err != nil || pinned != 2 {
+		if _, pinned, err := device.client.TestPins(world.repoId); err != nil || pinned != 2 {
 			t.Errorf("%s: pinned %d, %v", c.name, pinned, err)
 		}
 		if _, _, held, err := device.client.TestHeldGeneration(world.repoId, 3); err != nil || held {

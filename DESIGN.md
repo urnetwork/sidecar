@@ -167,7 +167,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-41"></a>41 | 2026-11-03 | X1; [Q-TLS-4](#1313-open-questions) | Abuse hooks plus a verified account for Community publishes, which last at most 7 days. Read with [owner decision 926](#od-926): Team's long-lived names are standing names. | §1, §2, §3, §13, §20, §21 |
 | <a id="od-42"></a>42 | 2026-11-03 | [Q-TLS-7](#1313-open-questions) | Published services default to network members via URnetwork login; the check runs in the sidecar's front. Extended by [owner decision 811](#od-811): Sign in with URnetwork for outside accounts, route modes and the bearer JWT. In the first release, open to outside accounts, by [owner decision 926](#od-926). | §1, §2, §3, §8, §13 |
 | <a id="od-43"></a>43 | 2026-11-03 | X12; [Q-KEYS-1](#1012-open-questions) | A narrow in-house MLS implementation in root `mls_*` files, tested against the mlswg vectors and two libraries. Its audit is deferred by [owner decision 99](#od-99). | §2, §3, §4, §10, §22, §23 |
-| <a id="od-44"></a>44 | 2026-11-03 | X12; [Q-KEYS-2](#1012-open-questions) | Ciphersuite 0x0010 (X-Wing hybrid KEM, Ed25519 signatures) from v0. | §2, §3, §10 |
+| <a id="od-44"></a>44 | 2026-11-03 | X12; [Q-KEYS-2](#1012-open-questions) | Ciphersuite 0x0010 (X-Wing hybrid KEM, Ed25519 signatures) from v0. | §3, §10 |
 | <a id="od-45"></a>45 | 2026-11-03 | [Q-TEAM-1](#715-open-questions) ([Q-TEAM-5](#715-open-questions) superseded) | A staged P0 auth fix: refuse sidecar tokens on admin routes, then move sensitive routes to network-token-only, then flip all 27 AppAdmin routes. | §2, §3, §5, §7, §18, §23 |
 | <a id="od-46"></a>46 | 2026-11-03 | [Q-TEAM-4](#715-open-questions) ([Q-TEAM-7](#715-open-questions)) | Team SSO is OIDC only; the server keeps users, emails and roles, and the rest lives in the config repo. | §2, §3, §7, §18 |
 | <a id="od-47"></a>47 | 2026-11-03 | [Q-TRUST-2](#215-open-questions) | The harness and its agents are inside the device trust boundary. | §2, §5, §7, §11, §13, §15, §16, §18 |
@@ -1531,7 +1531,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1595"></a>1595 | 2026-12-27 | What holds for rights to single folders where nobody said otherwise? | Everyone whom no rule names writes everywhere. A rule for a role is kept as its people with the role’s id, and a managing device files it again when the role changes. An agents’ cloud computer counts as its sponsor. A push of merged files outside one’s folders is refused with the ways that work. Taken by the lead. | §8, §11 |
 | <a id="od-1596"></a>1596 | 2026-12-27 | Who lets an outside assistant use the private tools? | The device or the enclave that serves them gives the assistant its token, only after the person’s approval; our servers never do. The public tools’ address stays as it is, and a private tool answers there with the person’s own address. Taken by the lead. | §13 |
 | <a id="od-1597"></a>1597 | 2026-12-27 | May a person’s own computer serve the private tools to an outside assistant? | “Yes, own computer too (Recommended)”: on every plan, off until the person turns it on, each assistant approved singly with its rights and an end, and removable in every app. Encryption ends on that computer. Phones approve and don’t serve. | §12, §13 |
-| <a id="od-1598"></a>1598 | 2026-12-27 | Does MLS come back for group keys? | “We decided against mls for a simpler approach. I want to just standardize the simpler approach”: key deliveries are the one way, and MLS leaves the design and the code. Settles what [owner decision 610](#od-610) left open. | — |
+| <a id="od-1598"></a>1598 | 2026-12-27 | Does MLS come back for group keys? | “We decided against mls for a simpler approach. I want to just standardize the simpler approach”: key deliveries are the one way, and MLS leaves the design and the code. Settles what [owner decision 610](#od-610) left open. | §2 |
 | <a id="od-1599"></a>1599 | 2026-12-27 | May somebody use their own Grok subscription in Sidecar? | “On at launch without asking”: with the same limits as a ChatGPT plan, and the page says plainly that xAI decides whether other apps may use it. | §2 |
 | <a id="od-1601"></a>1601 | 2026-12-27 | What if two devices open a first payment page at the same time? | A network has one open page for a first plan, a compute plan’s or a Team’s: the second device gets the same page, or ends the earlier one first. Where somebody pays twice all the same, the second payment doesn’t renew and goes to support’s list. Taken by the lead. | §2, §20 |
 | <a id="od-1603"></a>1603 | 2026-12-27 | What does a refund of a Team’s card payment end? | “Yes, end it at once (Recommended)”: a full refund or a bank’s chargeback ends what that payment paid for at once, as with Apple and Google. A partial refund changes nothing. Stored files are kept as after any end of a plan. | §20 |
@@ -2565,14 +2565,18 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # plans paid twice, api-3 a Team's sign-in keys and the groups that its provider sends, api-9 each side's signed statement of
 # a share, api-11 the one use of a signed act on a member, api-13 the end of what a network stores after its plan and the
 # mails about it, compute-6 another plan from the next renewal, and smtp-2 the address that URnetwork's own test mail asks
-# for. api-18 is new: claims, reports and cases about a network's name. Written, and in no release.
+# for. api-18 is new: claims, reports and cases about a network's name.
+# It also takes out what one method for a repo's keys, deliveries, leaves without use (owner decision 1598): gkm-2, gkm-5,
+# gkm-6 and gkm-10 are withdrawn, since there are no commits, Welcomes, external commits or acks; gkm-1 loses epoch 0, gkm-4
+# the KeyPackages and their claims, gkm-7 the GroupInfo and the leaf wraps. gkm-4 keeps a lapsed ReaderKey for 400 days,
+# whose age says when a browser was last open (owner decision 1593). Written, and in no release.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
 # decisions 117, 118; §4.11) as D-TRUST-4's versioned document.
 # File cluster: evs and gkm keep all durable state as objects in unversioned buckets, with no Postgres rows
 # (owner decision 2); Redis holds only rebuildable soft state and verified caches (owner decision 136: evs-8,
-# evs-24, gkm-10, api-7's {acl_}e); no backup of key slots or wraps (owner decision 90); no off-site copy
+# evs-24, api-7's {acl_}e); no backup of key slots or wraps (owner decision 90); no off-site copy
 # (owner decision 94); the metadata tier grows by whole clusters, never pools, each repo placed on one at
 # its creation (owner decision 145; evs-25).
 # Community (owner decision 816), and Pro without a compute plan (CO-125; the servers' gates don't treat it so
@@ -2599,7 +2603,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # drops or is overwritten on its own: rows of partitions that drop whole (tls-3, smtp-3, mx-2), connect-1's
 # contract rows naming a client of the network (owner decision 529), the rows a network's or client's deletion
 # removes, in its own transaction, the deletion reading as done (owner decision 526), and the in-scope Redis
-# soft state existing at placement (evs-8's lease fields, gkm-10's acks); evs-7's and ops-1's 7-day logs stay
+# soft state existing at placement (evs-8's lease fields); evs-7's and ops-1's 7-day logs stay
 # outside every hold. It collects nothing new, and users' shredding (--now, the 7-day timer, per-entry erasure)
 # always proceeds, a hold keeping only the ciphertext a shred leaves (§11.12); a drop is no user's shredding,
 # and its deletions wait with no sign of the hold (owner decision 184; evs-19).
@@ -2728,7 +2732,7 @@ api-13:
 api-14:
   service: api (abuse role), the taskworker abuse worker
   store: abuse_case, abuse_action, abuse_appeal, network_abuse_state, abuse_legal_hold (keyed by network, case and part), abuse_access_log, legal_request; the task tables pending_task and finished_task (existing), for each hold's end pass; the abuse and legal-request mailboxes' sealed copies, off site (§21.10); Redis {address_<hash>} attempt histories (existing; the ones every Public route's limit uses, under POST /abuse/report's own key prefix)
-  sees: "abuse cases (category, target host, label or network, join keys, reporter class, and a reported URL's path and query until the case's first review ends), actions (kills, halts, suspensions, cap tightening, and platform-wide breaker levels as rows with no network; a machine's host_kill keeps the machine flagger behind it, the trusted flagger's id abuse.yml lists, never a person, which the case and the action already attribute by kind and by_machine, so §21.8 counts that flagger's kills in its window; QD-1856) and appeals with reviewers' reasons, with a reviewer id, the staff member's opaque id and never a customer's, on each read, review and appeal decision, and the legal and engineering ids that sign a production off; each network's standing; holds (network, case, part, kind, scope, which is the network or 1 to 16 repo ids, and place, report, renew and expire times) and their copied_rows and copy_state, the in-scope records that drop or are overwritten on their own, namely rows of partitions that drop whole (tls-3, smtp-3, mx-2), connect-1's contract and close rows naming a client of the network, copied at placement (owner decision 529), the api-1, api-4, api-5 and network_acl_head rows a network's or client's deletion removes, copied in that deletion's own transaction (owner decision 526), and the Redis soft state existing at placement (evs-8's lease fields, gkm-10's acks), never evs-7's or ops-1's 7-day logs, in parts of at most 16 MiB of compressed rows, part 0 the hold itself; for each hold it ends, its sweep pass's network, scope's repo ids and placement and end times in the pass's task rows (owner decision 206); legal requests (instrument, country, accounts, productions, sealing orders); every abuse-role read; reporters' third-party data only until the join, never a reporter's address or free text, of which only an appeal's own reason is stored (§21.8; owner decision 207); Burner's spam reports (§21.8): the headers of a message URnetwork carried whose sending network's DKIM signature verifies (§14.8), sent by the person's device on the person's Report spam, never the body or attachments. They name the person's own receiving address, the sender's, the subject and the route. api reads them only to join the report to the sending network. The case then keeps what every report's case keeps: the sending network, the join keys with the Message-ID hash, and reporter class `burner`. It never keeps the headers, the person's address, or which network or account reported; report attempts per caller address hash, for the window (POST /abuse/report's per-address limit, 30 an hour, which counts POST /abuse/mail-report's reports with it, keyed by the address's peppered /29 or /56 hash; no address held; owner decision 536); each action and lift, and each hold's placement, renewal and end, as it commits, MACed under a vault key and sealed to an HPKE key whose private half is kept offline before it leaves api or taskworker, and mailed to the abuse or the legal-request mailbox at one provider outside URnetwork's Postgres and clusters, which, as SES, sees only each record's sender, time and size (§21.10; owner decisions 208, 535)"
+  sees: "abuse cases (category, target host, label or network, join keys, reporter class, and a reported URL's path and query until the case's first review ends), actions (kills, halts, suspensions, cap tightening, and platform-wide breaker levels as rows with no network; a machine's host_kill keeps the machine flagger behind it, the trusted flagger's id abuse.yml lists, never a person, which the case and the action already attribute by kind and by_machine, so §21.8 counts that flagger's kills in its window; QD-1856) and appeals with reviewers' reasons, with a reviewer id, the staff member's opaque id and never a customer's, on each read, review and appeal decision, and the legal and engineering ids that sign a production off; each network's standing; holds (network, case, part, kind, scope, which is the network or 1 to 16 repo ids, and place, report, renew and expire times) and their copied_rows and copy_state, the in-scope records that drop or are overwritten on their own, namely rows of partitions that drop whole (tls-3, smtp-3, mx-2), connect-1's contract and close rows naming a client of the network, copied at placement (owner decision 529), the api-1, api-4, api-5 and network_acl_head rows a network's or client's deletion removes, copied in that deletion's own transaction (owner decision 526), and the Redis soft state existing at placement (evs-8's lease fields), never evs-7's or ops-1's 7-day logs, in parts of at most 16 MiB of compressed rows, part 0 the hold itself; for each hold it ends, its sweep pass's network, scope's repo ids and placement and end times in the pass's task rows (owner decision 206); legal requests (instrument, country, accounts, productions, sealing orders); every abuse-role read; reporters' third-party data only until the join, never a reporter's address or free text, of which only an appeal's own reason is stored (§21.8; owner decision 207); Burner's spam reports (§21.8): the headers of a message URnetwork carried whose sending network's DKIM signature verifies (§14.8), sent by the person's device on the person's Report spam, never the body or attachments. They name the person's own receiving address, the sender's, the subject and the route. api reads them only to join the report to the sending network. The case then keeps what every report's case keeps: the sending network, the join keys with the Message-ID hash, and reporter class `burner`. It never keeps the headers, the person's address, or which network or account reported; report attempts per caller address hash, for the window (POST /abuse/report's per-address limit, 30 an hour, which counts POST /abuse/mail-report's reports with it, keyed by the address's peppered /29 or /56 hash; no address held; owner decision 536); each action and lift, and each hold's placement, renewal and end, as it commits, MACed under a vault key and sealed to an HPKE key whose private half is kept offline before it leaves api or taskworker, and mailed to the abuse or the legal-request mailbox at one provider outside URnetwork's Postgres and clusters, which, as SES, sees only each record's sender, time and size (§21.10; owner decisions 208, 535)"
   why: abuse handling, legal process and preservation (§21; owner decision 133); reviewers judge the page reported; a restore re-applies what the mailboxes hold (§19.10); the report limit bounds the cases a Public route opens
   ttl: "cases, actions and appeals 13 months after the case's last close (§21.10), a reported URL's path and query only until the case's first review ends, at most its review clock; a Burner report's headers only until its join, as every report's third-party data; legal requests, productions and the access log 3 years; holds, with their copied rows, until their kind's deadline: 90 d plus one 90 d renewal, or 1 year for a §2258A report (§21.9); a hold pass's task rows until the pass runs, then 24 h, or 7 d while its post retries, and in ops-2's main dumps about 4 months, as tables that exist today; the mailboxes' records, an action's kept as api-14's actions and a hold's until its expire_time; report attempt histories the window, 1 h, a family that exists today and so also sits in ops-3's bundles; standing only while current"
   owner: §21.10
@@ -2793,7 +2797,7 @@ evs-1:
   store: repo/<repo> (metadata cluster)
   sees: repo_id; kind (general, record, config, team_record, mailcfg, vault, mailbox, secret; directory, one per team network; agents, one a member, and agent, one an agent, DESIGN-COMPUTE §20.4; listeners, one a network, §26.6); owner member of an owner-bound kind; state (keying, active, deleted, shredding, shredded, each with time, signer and deletion id; arriving, moving and moved, a migration's, each with the migration's id, and moved with its destination's mode, hosted, network or island, which every route's 409 MOVED names; owner decision 816); whether the removal of a moved repo's history has begun and ended (§11.12); object format (1, or 2 from a repo's first push carrying a format-2 value, such as a versionless file or a DROP; §11.6); sealed display name; its network, from the projection, stored at creation and never changed, kept in the shredded tombstone (§11.12); a hidden cross-log arrival's source Genesis hash and pending witness replacement; a merged repo's carried generation floor (§10.5); the whole arrival witness registration revision and the frozen source's ordered GroupForm inventory; the activation identity, source Genesis, signed GroupForm and ref proof digests of an active cross-log arrival; the random identity of the protected source cut during moving and in its moved tombstone (§11.13.1)
   why: lifecycle, kind rules, the lifecycle check every push reads, deletion and restore (owner decision 82)
-  ttl: "the repo's life; a deleted repo, a repo of a network newer than both dumps at a Postgres restore included (§19.10), is shredded after 7 d, or at once with now, under a preservation hold too: slot/, then its gkm objects, {gka_} acks and recovery wraps, then every other object (a hold defers only this step, over unreadable ciphertext that evacuation still moves from shared batches into packs and parcels), none of which a fold, evacuation or gkm write that began earlier re-creates; then repo/<repo> becomes a shredded tombstone for the network's life (owner decision 133; §11.12); a repo a migration moves out is freed by the same phases once its destination verifies it, its repo/<repo> kept as a moved tombstone for the store's life (owner decision 816)"
+  ttl: "the repo's life; a deleted repo, a repo of a network newer than both dumps at a Postgres restore included (§19.10), is shredded after 7 d, or at once with now, under a preservation hold too: slot/, then its gkm objects and recovery wraps, then every other object (a hold defers only this step, over unreadable ciphertext that evacuation still moves from shared batches into packs and parcels), none of which a fold, evacuation or gkm write that began earlier re-creates; then repo/<repo> becomes a shredded tombstone for the network's life (owner decision 133; §11.12); a repo a migration moves out is freed by the same phases once its destination verifies it, its repo/<repo> kept as a moved tombstone for the store's life (owner decision 816)"
   owner: §11.8
 evs-2:
   service: evs
@@ -2995,47 +2999,32 @@ evs-30:
   owner: §19.6
 gkm-1:
   service: gkm
-  store: gkm/repo/<repo_id>/<seq>; gkm/<group_id>/owner, gkm/<group_id>/closed, gkm/<group_id>/closing/<h> and gkm/<group_id>/epoch/0 (metadata cluster); gkm/dkey/<network_id>/<delegation_id>
-  sees: GroupForm chain (repo_id, group_id, previous group, generation, signer, and the signer's auth pin when it signs (owner decision 368), plus a merge's id, source Genesis hash, signed ladder hash and first rotation cause); epoch 0 (network_id, cipher suite 0x0010 (owner decision 44), creator); each group's owner marker (repo_id, network_id), written first at a creation or re-form, through which alone gkm resolves the group (owner decision 201); each re-formed group's closing marker, the GroupForm that re-formed it byte for byte, and each closing's verdict, that form's bytes again or none (QD-1186); and each forwarding Delegation's reader public key, by delegation_id, which gkm and every rotator check against its row's digest (owner decision 202)
-  why: one accepted commit per epoch; re-forming; no claim, wrap or commit in a group a re-form closed (QD-1186); one repo to a group; sealing to forwarding Delegations (§10.5)
-  ttl: life of the repo, epoch 0 while epoch/0 exists; an owner marker until the repo's shred, a re-seed's form writing it again; a closing marker and its verdicts until the repo's shred; a forwarding Delegation's reader key until 24 h after the Delegation ends or is superseded
+  store: gkm/repo/<repo_id>/<seq>; gkm/<group_id>/owner, gkm/<group_id>/closed and gkm/<group_id>/closing/<h> (metadata cluster); gkm/dkey/<network_id>/<delegation_id>
+  sees: GroupForm chain (repo_id, group_id, previous group, generation, signer, and the signer's auth pin when it signs (owner decision 368), plus a merge's id, source Genesis hash, signed ladder hash and first rotation cause); each group's owner marker (repo_id, network_id), written first at a creation or re-form, through which alone gkm resolves the group (owner decision 201); each re-formed group's closing marker, the GroupForm that re-formed it byte for byte, and each closing's verdict, that form's bytes again or none (QD-1186); and each forwarding Delegation's reader public key, by delegation_id, which gkm and every rotator check against its row's digest (owner decision 202)
+  why: one chain of groups per repo; re-forming; no claim or wrap in a group a re-form closed (QD-1186); one repo to a group; sealing to forwarding Delegations (§10.5)
+  ttl: life of the repo; an owner marker until the repo's shred, a re-seed's form writing it again; a closing marker and its verdicts until the repo's shred; a forwarding Delegation's reader key until 24 h after the Delegation ends or is superseded
   owner: §10.6
 gkm-2:
-  service: gkm
-  store: gkm/<group_id>/epoch/<n> (metadata cluster)
-  sees: epoch objects; group_id, epoch, content type, generation, auth pin, size, time, uploader sidecar_id; the commit as PrivateMessage ciphertext; GenWrap; at most 16 leaves, the sealed GroupInfo and the generation that seals it
-  why: ordering; the write gate
-  ttl: 30 d, then until every leaf acking in the last 30 d has applied it; never the newest epoch
-  owner: §10.6
+  withdrawn: no commits and no epochs; a repo's keys go by deliveries alone (owner decision 1598), whose generations gkm-7 shows
 gkm-3:
-  withdrawn: no roster delta in the clear (owner decision 59); membership shows only as sidecar ids in gkm-4, gkm-5, gkm-7 and gkm-10, as in api-7
+  withdrawn: no roster delta in the clear (owner decision 59); membership shows only as sidecar ids in gkm-4 and gkm-7, as in api-7
 gkm-4:
   service: gkm
-  store: gkm/kp/<sidecar_id>/<ref>, gkm/kp/<sidecar_id>/<ref>.claim, gkm/rk/<sidecar_id> (the first metadata cluster)
-  sees: "KeyPackages (init and leaf HPKE keys, signature key, credential: sidecar_id, identity key and its algorithm, suite, not_after, admission hash, signature); claims (group, claimer, target); ReaderKeys (owner decision 114)"
-  why: asynchronous adds; wrapped readers
-  ttl: KeyPackages until claimed, or 90 d; claims 90 d; ReaderKeys until replaced or past their not_after, at most 7 d
+  store: gkm/rk/<sidecar_id> (the first metadata cluster)
+  sees: ReaderKeys (owner decision 114), each a sidecar_id, a public key, not_after and its signature
+  why: wrapped readers; when a browser was last open, by its newest key's age (owner decision 1593)
+  ttl: until replaced; a lapsed one until 400 d past its not_after, a revoked sidecar's until its not_after
   owner: §10.6
 gkm-5:
-  service: gkm
-  store: gkm/<group_id>/welcome/<n> (the repo's metadata cluster), gkm/welcome/<sidecar_id>/<group_id>/<n> (the first)
-  sees: Welcome objects and pointers, the pointers keyed by recipient, group and epoch and naming the KeyPackageRef the Add used (owner decision 363); recipient sidecar_ids and KeyPackageRefs in the clear; secrets and GroupInfo encrypted
-  why: deliver joins
-  ttl: until every recipient has acked, at most 90 d
-  owner: §10.6
+  withdrawn: no Welcomes; a device is let in by a delivery (owner decision 1598), which gkm-7 shows
 gkm-6:
-  service: gkm
-  store: gkm/<group_id>/epoch/<n> (external commits)
-  sees: external commits, for resync and recovery only (PublicMessage); the joiner's leaf and credential, its removed old leaf, their ExternalInit and Remove proposals and their UpdatePath's public keys and encrypted path secrets
-  why: offline catch-up and recovery
-  ttl: as gkm-2
-  owner: §10.6
+  withdrawn: no external commits; a device that comes back opens its deliveries (owner decision 1598)
 gkm-7:
   service: gkm
-  store: "gkm/<group_id>/gen/<g>, gkm/<group_id>/genpack/<k> (§10.16's gen packs, from §19.9's gen trigger: gen/<256k+1> to gen/<256k+256> verbatim, those gen/ objects then deleted), gkm/<group_id>/group-info, gkm/<group_id>/wrap/<g>/<c8>/<recipient>/<k8> (metadata cluster)"
-  sees: key ladder; GenRotates (group, generation, parent and own commitments, cause, auth pin, time, holders hash, the count of its staged and recovery wraps, signer; GenLink and leaf-wrap ciphertexts; the drop public key and its expiry where the kind takes deposits); GroupInfo pointers and, above 16 leaves, sealed GroupInfo and the generation it names; staged and late wraps (group, generation, commitment, recipient sidecar_id or delegation_id and the SHA-256 of the key sealed to, staged or late, a late one's auth pin and time, ciphertext, signer; owner decisions 114, 144, 182)
-  why: ladder, resync, deposits; wrapped readers
-  ttl: life of the repo, a gen pack's GenRotates as gen/'s; GroupInfo until superseded; wraps until the next generation's exist, staged wraps of a lost claim 24 h, a recipient's wrap to an older key 30 d after one to a newer key exists
+  store: "gkm/<group_id>/gen/<g>, gkm/<group_id>/genpack/<k> (§10.16's gen packs, from §19.9's gen trigger: gen/<256k+1> to gen/<256k+256> verbatim, those gen/ objects then deleted), gkm/<group_id>/wrap/<g>/<c8>/<recipient>/<k8> (metadata cluster)"
+  sees: key ladder; GenRotates (group, generation, parent and own commitments, cause, auth pin, time, holders hash, the count of its staged and recovery wraps, signer; the GenLink ciphertext; the drop public key and its expiry where the kind takes deposits); staged and late wraps (group, generation, commitment, recipient sidecar_id or delegation_id and the SHA-256 of the key sealed to, staged or late, a late one's auth pin and time, ciphertext, signer; owner decisions 114, 144, 182)
+  why: ladder, deposits; wrapped readers
+  ttl: life of the repo, a gen pack's GenRotates as gen/'s; wraps until the next generation's exist, staged wraps of a lost claim 24 h, a recipient's wrap to an older key 30 d after one to a newer key exists
   owner: §10.6
 gkm-8:
   service: gkm
@@ -3047,17 +3036,12 @@ gkm-8:
 gkm-9:
   service: gkm
   store: gkm's service log
-  sees: request log; client, route, group, time, bytes (GroupInfo requests included)
+  sees: request log; client, route, group, time, bytes
   why: rate limits, abuse
   ttl: 7 d
   owner: §10.6
 gkm-10:
-  service: gkm
-  store: Redis {gka_<group_id>}
-  sees: acks in Redis {gka_<group_id>}; group_id, sidecar_id, newest applied epoch, time; written at most daily
-  why: retention
-  ttl: overwritten by the leaf's next ack; 31 d after its last write; deleted with its group's gkm objects at a shred (§11.12); soft state outside the rdb bundles, lost with Redis, after which gkm deletes no epoch for 30 d; a hold's copy excepted (api-14)
-  owner: §10.6
+  withdrawn: no acks; nothing gkm keeps waits for a device to have read it (owner decision 1598)
 tls-1:
   service: lb (stream split, port 80 redirect), tlsedge
   store: memory, with a snapshot of the label and custom-host maps and the suspensions, read through tlsedge's restricted Postgres role at start and then every 5 s (owner decision 495); a 30 s negative cache; the lb's generated custom-host split map (active custom hostnames, public through SNI and CT; §13.4)
@@ -38288,7 +38272,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 
 ## Appendix G. Server-visible metadata list
 
-§2.8 holds `metadata_list.yml` (v124, updated 2026-12-27 for what the first launch adds), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 124 rows, 6 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17 and api-18, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, smtp-7, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
+§2.8 holds `metadata_list.yml` (v124, updated 2026-12-27 for what the first launch adds), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 124 rows, 10 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17 and api-18, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-2, gkm-3, gkm-5, gkm-6, gkm-10, smtp-7, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
 ## Appendix H. Research sources
 

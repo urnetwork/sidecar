@@ -16,7 +16,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The engine world as a member's vault at generation 2, whose key gkm keeps a copy of for the member's recovery code.
+// The flow world as a member's vault at generation 2, whose key gkm keeps a copy of for the member's recovery code.
 // The phone is a device of theirs that was let in and that nothing gave the key.
 type gkmVaultCodeWorld struct {
 	*gkmFlowWorld
@@ -49,10 +49,10 @@ func (self *gkmVaultCodeWorld) bind(label string) *sidecar.GkmRecoveryBinding {
 	return self.binding
 }
 
-// Another device of the member's, let in, with no KeyPackage, so no Add reaches it.
+// Another device of the member's, let in, that no delivery reaches.
 func (self *gkmVaultCodeWorld) letIn(label string) *gkmFlowDevice {
 	self.t.Helper()
-	device := self.admitReader(label, 0)
+	device := self.admitReader(label)
 	self.grant(true, device)
 	self.stateFor()
 	return self.flows[device]
@@ -86,7 +86,7 @@ func (self *gkmVaultCodeWorld) expectOpen(context string, device *gkmFlowDevice,
 }
 
 // Owner decision 1180: with every other device of the person gone, their recovery code opens the vault on one that was
-// let in and never got the key. The act files, commits and rotates nothing and keeps nothing of the code's or of
+// let in and never got the key. The act files and rotates nothing and keeps nothing of the code's or of
 // another repo's. Then the device writes, and gives the key to the person's next device as any holder does.
 func TestARecoveryCodeOpensTheVaultWhereNoOtherDeviceIsLeft(t *testing.T) {
 	world := newGkmVaultCodeWorld(t)
@@ -100,7 +100,7 @@ func TestARecoveryCodeOpensTheVaultWhereNoOtherDeviceIsLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, route := range world.store.callsOf("phone")[before:] {
-		for _, write := range []string{"Claim", "Commit", "Create", "Delete", "Reform", "Upload"} {
+		for _, write := range []string{"Claim", "Create", "Delete", "Reform", "Upload"} {
 			if strings.HasPrefix(route, write) {
 				t.Errorf("the act called %s", route)
 			}

@@ -417,7 +417,7 @@ func (self *Sidecar) storageMigrationGroupClient(
 	if err != nil {
 		return nil, err
 	}
-	groupArgs, err := self.GkmGroupClientArgs(api, nil)
+	groupArgs, err := self.GkmGroupClientArgs(api)
 	if err != nil {
 		return nil, err
 	}

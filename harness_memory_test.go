@@ -221,7 +221,7 @@ func TestHarnessMemoryOfAVaultThisDeviceHasNotYet(t *testing.T) {
 	if memory, err := world.memory(t); err != nil || memory.Vault != world.vaultId || len(memory.Entries) != 1 {
 		t.Errorf("a state older than the vault: %+v, %v", memory, err)
 	}
-	for _, keyErr := range []error{ErrGkmKeyMissing, ErrGkmWait, ErrGkmResyncNeeded, ErrEvsRepoKeying} {
+	for _, keyErr := range []error{ErrGkmKeyMissing, ErrGkmWait, ErrEvsRepoKeying} {
 		world.vault.historyErr = fmt.Errorf("the vault's head: %w", keyErr)
 		if memory, err := world.memory(t); !errors.Is(err, ErrHarnessMemoryWaiting) || !errors.Is(err, keyErr) {
 			t.Errorf("before its keys: %+v, %v", memory, err)

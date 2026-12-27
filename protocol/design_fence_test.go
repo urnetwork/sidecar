@@ -1429,13 +1429,13 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 			},
 		},
 		{
-			name: "fenced LeafWrap moved out of gkm.proto",
-			want: "LeafWrap is in protocol/evs.proto, and its fence puts it in protocol/gkm.proto",
+			name: "fenced KeyDelivery moved out of gkm.proto",
+			want: "KeyDelivery is in protocol/evs.proto, and its fence puts it in protocol/gkm.proto",
 			mutate: func(fileProtos testFileProtos) {
 				gkmFile, evsFile := fileProtos[gkm], fileProtos[evs]
-				evsFile.MessageType = append(evsFile.MessageType, testPlantedMessage(t, fileProtos, gkm, "LeafWrap"))
+				evsFile.MessageType = append(evsFile.MessageType, testPlantedMessage(t, fileProtos, gkm, "KeyDelivery"))
 				gkmFile.MessageType = slices.DeleteFunc(gkmFile.MessageType, func(message *descriptorpb.DescriptorProto) bool {
-					return message.GetName() == "LeafWrap"
+					return message.GetName() == "KeyDelivery"
 				})
 				gkmFile.Dependency = append(gkmFile.Dependency, evs)
 			},

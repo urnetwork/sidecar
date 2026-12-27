@@ -28,7 +28,7 @@
 // makes that safe. PUTs run WrapPutConcurrency at once. A malformed delivery is refused as one whose signature does
 // not verify, 403, since gkm cannot tell the two apart without trusting it.
 //
-// In KeyDelivery mode a ReaderWrap that stands (201, or 412 whatever its winner) and that its recipient can take now
+// A ReaderWrap that stands (201, or 412 whatever its winner) and that its recipient can take now
 // wakes the recipient with pending on its per-client topic: a LATE one, which comes with no new generation, and a
 // STAGED one of a generation already claimed, KF1's generation 1, whose recipient follows no topic of a group it has
 // not seen and synced the repo, if at all, at its RepoCreate, before the group was formed. A rotation's STAGED ones
@@ -269,7 +269,7 @@ func (self *GkmEngine) judgeDelivery(batch *gkmWrapBatchContext, deliveryBytes [
 	}
 	write = &gkmWrapWrite{key: key, body: raw, late: body.GetDeliveryKind() == gkmDeliveryKindLate}
 	// a LATE ReaderWrap, or a STAGED one of a generation gen/ already holds, KF1's (the file header)
-	if delivery.Type == sidecar.GkmWrapTypeReader && !self.settings.DraftMls && (write.late || batch.generationFacts != nil) {
+	if delivery.Type == sidecar.GkmWrapTypeReader && (write.late || batch.generationFacts != nil) {
 		if recipient, err := sidecar.IdFromBytes(body.GetRecipient()); err == nil {
 			write.wakeReader = &recipient
 		}
@@ -422,7 +422,7 @@ func (self *GkmEngine) serveWrapBatch(request *GkmRequest) {
 		}
 	}
 	if len(readers) != 0 {
-		self.hintWork(readers, protocol.GkmHintKind_GKM_HINT_PENDING, &batch.groupId, 0, nil)
+		self.hintWork(readers, protocol.GkmHintKind_GKM_HINT_PENDING, batch.groupId, nil)
 	}
 	request.Reply(reply)
 }
@@ -677,7 +677,7 @@ func (self *GkmEngine) hintLateAsk(request *GkmRequest, groupId sidecar.Id, gene
 	if answer != GkmAuthAllowed {
 		return
 	}
-	self.hintWork(writerIds, protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, &groupId, 0, []byte(recipient))
+	self.hintWork(writerIds, protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, groupId, []byte(recipient))
 	if now.Sub(since) < self.settings.LateAskWidenAge {
 		return
 	}
@@ -699,5 +699,5 @@ func (self *GkmEngine) hintLateAsk(request *GkmRequest, groupId sidecar.Id, gene
 			otherIds = append(otherIds, holderId)
 		}
 	}
-	self.hintWork(otherIds, protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, &groupId, 0, []byte(recipient))
+	self.hintWork(otherIds, protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, groupId, []byte(recipient))
 }
