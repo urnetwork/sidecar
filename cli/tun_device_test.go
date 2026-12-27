@@ -1132,8 +1132,8 @@ func TestTunCarriesOneNetworkAtATime(t *testing.T) {
 	}
 }
 
-// ur tun ip shows the block and the address, refuses auto before its check, refuses an address §17.4 does not allow,
-// and claims a good one only through the network's filer, refusing where there is none.
+// ur tun ip shows the block and the address, refuses an address §17.4 does not allow,
+// and claims a good one, or with auto the one that the filer draws, only through the network's filer, refusing where there is none.
 func TestTunIpShowsAndClaims(t *testing.T) {
 	system := newTestTunSystem()
 	networkId := sidecar.NewId()
@@ -1143,8 +1143,8 @@ func TestTunIpShowsAndClaims(t *testing.T) {
 	if err != nil || shown.Block != "100.70.0.0/16" || !slices.Equal(shown.Addresses, []string{"100.70.9.9"}) {
 		t.Fatalf("show: %+v %v", shown, err)
 	}
-	if _, err := urTunIp(ctx, bridges, networkId, nil, urTunIpAuto); !errors.Is(err, errUrTunIpAuto) {
-		t.Fatalf("auto: %v", err)
+	if _, err := urTunIp(ctx, bridges, networkId, nil, urTunIpAuto); !errors.Is(err, errUrTunIpUnfiled) {
+		t.Fatalf("auto with no filer: %v", err)
 	}
 	for _, refused := range []string{"100.71.1.9", "100.70.200.9", "100.70.0.9", "100.70.1.0", "100.70.1.255", "fd00::1", "nonsense"} {
 		if _, err := urTunIp(ctx, bridges, networkId, nil, refused); err == nil {
@@ -1168,6 +1168,11 @@ func TestTunIpShowsAndClaims(t *testing.T) {
 	if _, err := urTunIp(ctx, bridges, networkId, nil, "100.70.0.9"); err == nil || len(filer.claims) != 1 {
 		t.Fatal("a services address reached the filer")
 	}
+	// auto names none, and answers the one that the filer drew
+	claimed, err = urTunIp(ctx, bridges, networkId, nil, urTunIpAuto)
+	if err != nil || claimed.Claimed != "100.70.1.77" || len(filer.claims) != 2 || filer.claims[1].IsValid() {
+		t.Fatalf("auto: %+v %v", claimed, err)
+	}
 }
 
 // A filer that takes a person's confirmed claims and nothing else.
@@ -1181,6 +1186,9 @@ func (self *testTunClaimFiler) ClaimAddress(ctx context.Context, origin *sidecar
 		return nil, errors.New("a claim that no person confirmed")
 	}
 	self.claims = append(self.claims, address)
+	if !address.IsValid() {
+		address = netip.MustParseAddr("100.70.1.77")
+	}
 	return &sidecar.BridgeFiling{Address: address, AddressFiled: true}, nil
 }
 
@@ -1235,7 +1243,7 @@ func TestTunCommandsPrintWhatTheDaemonHolds(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "tun", "ip"}); code != urExitOk {
 		t.Fatalf("ur tun ip exited %d", code)
 	}
-	if !strings.Contains(stdout.String(), "address    none: ur tun ip <ip> claims one") {
+	if !strings.Contains(stdout.String(), "address    none: ur tun ip auto claims a free one") {
 		t.Fatalf("ur tun ip printed:\n%s", stdout.String())
 	}
 }

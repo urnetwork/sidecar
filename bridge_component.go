@@ -140,7 +140,8 @@ type BridgeComponentSettings struct {
 	ShareTableRefreshInterval time.Duration
 	// The table view's own settings; nil is its defaults.
 	ShareTables *BridgeShareTableViewSettings
-	// ur tun ip auto, refused until §22.9's Browsers check (plan-BRIDGE-small-readings #18): false.
+	// This host claims an address with nobody asking, as its listeners would use one: false, since §22.9's Browsers check
+	// fails (plan-BRIDGE-small-readings #18). ur tun ip auto, which the person types, doesn't read it.
 	AutoAddressEnabled bool
 	// The compile's ledger and own settings. Nil is each one's defaults.
 	Ledger  *BridgeLedgerSettings

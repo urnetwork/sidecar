@@ -185,7 +185,7 @@ type urBridgeWireArgs struct {
 	DaemonListeners func() []string
 	// The connect settings a link's generator dials with.
 	SidecarSettings *sidecar.SidecarSettings
-	// The component's settings, nil its defaults; ur tun ip reads AutoAddressEnabled from it.
+	// The component's settings, nil its defaults.
 	ComponentSettings *sidecar.BridgeComponentSettings
 	// A measured enclave daemon's bridge: its default traffic is closed until the daemon puts the enclave's own mode in
 	// force (urEnclaveEgressTun), which its resolver's other names and auto's destination below follow.
