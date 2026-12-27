@@ -15,6 +15,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -392,12 +393,15 @@ func runUrMailSearch(ctx context.Context, cli *urCli, options docopt.Opts) error
 		Latest: !older, More: older, Fuzzy: true, Untrusted: "include", Sort: "time", WaitMs: waitMs,
 		Limit: min(limit, sidecar.DefaultSearchToolSettings().HitMaxCount),
 	}}
+	reply := &urMailSearchReply{}
 	hits, last, err := searchUrMail(ctx, cli, params, limit)
-	if err != nil {
+	if err == nil {
+		reply.Messages, reply.LeftOut, reply.Partial = urMailFoundOf(hits), urMailLeftOut(last), urSearchPartialReasons(last)
+	} else if !strings.Contains(err.Error(), sidecar.MailOnReceiverCode) {
+		return err
+	} else if reply, err = findUrMail(ctx, cli, params, limit); err != nil {
 		return err
 	}
-	reply := &urMailSearchReply{Messages: urMailFoundOf(hits), LeftOut: urMailLeftOut(last)}
-	reply.Partial = urSearchPartialReasons(last)
 	if urOptionBool(options, "--json") {
 		return printUrMailJson(cli, reply)
 	}
@@ -429,6 +433,35 @@ func runUrMailSearch(ctx context.Context, cli *urCli, options docopt.Opts) error
 		fmt.Fprintf(cli.stderr, "recent mail alone was searched: --older searches all of it\n")
 	}
 	return nil
+}
+
+// The same search where the mail is another device's that this one is paired with: mail.find asks it, and searches what
+// this device kept while that one is away. The newest first, as here.
+func findUrMail(ctx context.Context, cli *urCli, search *urSearchParams, limit int) (*urMailSearchReply, error) {
+	found := &urMailFindReply{}
+	params := &urMailFindParams{Network: search.Network, MailFindArgs: sidecar.MailFindArgs{Text: search.Query, Older: search.More, Limit: limit}}
+	if err := cli.callDaemon(ctx, urMethodMailFind, params, false, found); err != nil {
+		return nil, err
+	}
+	reply := &urMailSearchReply{Messages: []*urMailFound{}, LeftOut: found.LeftOut}
+	slices.SortStableFunc(found.Hits, func(a *sidecar.MailFindHit, b *sidecar.MailFindHit) int {
+		return cmp.Compare(b.TimeMillis, a.TimeMillis)
+	})
+	for _, hit := range found.Hits {
+		message := &urMailFound{Id: hit.Id, From: hit.From, Subject: hit.Subject, Snippet: hit.Snippet}
+		if hit.TimeMillis != 0 {
+			message.Time = time.UnixMilli(hit.TimeMillis).UTC().Format(time.RFC3339)
+		}
+		reply.Messages = append(reply.Messages, message)
+	}
+	reply.Partial = urSearchLeftOutReasons(found.LeftOut)
+	switch {
+	case found.Kept:
+		reply.Partial = append(reply.Partial, "the computer that has your mail is away, so only what this device keeps of it was searched")
+	case found.Limited && found.LeftOut == nil:
+		reply.Partial = append(reply.Partial, "there may be more")
+	}
+	return reply, nil
 }
 
 // What the search left out of the person's mail, every repo's together; nil for nothing. A repo of mail that it couldn't

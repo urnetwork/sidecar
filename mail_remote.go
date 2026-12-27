@@ -25,7 +25,7 @@
 //	cache     reads are kept sealed in this device's mail directory within the cache cap, least recently used out
 //	          first (mail_remote_cache.go); while the receiver is away a read answers from it and Place says
 //	          offline, a read the cache lacks answers EVS_HOLDER_OFFLINE, and a search covers what the cache holds
-//	          (mail_search_messages.go). A kept message goes once the receiver erased it or its flags changed there, as
+//	          (mail_find.go). A kept message goes once the receiver erased it or its flags changed there, as
 //	          each ask for changes finds
 //	unpair    the place is looked at each call: once this island no longer lists the receiver among its paired peers,
 //	          the cache is purged and every call answers MAIL_ON_RECEIVER, so remote mail ends at once
@@ -87,8 +87,6 @@ const (
 	// The record an alias_delete names, read fresh before this device's gate holds the act (mailRemoteCall.deleteAlias):
 	// never cached, since an approval of a removal names the record's head as it stands
 	MailRemoteCallAliasRecord = "alias_record"
-	// A search of the receiver's mailbox (MailClient.SearchMessages): never cached, a query being no read of the mailbox
-	MailRemoteCallSearch = "search"
 	// One attachment's bytes, for the file a person saves (MailClient.SaveAttachment): never cached, the file being theirs
 	// to keep
 	MailRemoteCallAttachment = "attachment"
@@ -111,7 +109,7 @@ func mailRemoteCallIsRead(call string) bool {
 func mailRemoteCallKnown(call string) bool {
 	switch call {
 	case MailRemoteCallFlags, MailRemoteCallAliasCreate, MailRemoteCallAliasDelete, MailRemoteCallSend, MailRemoteCallChanges,
-		MailRemoteCallKept, MailRemoteCallLookup, MailRemoteCallAliasRecord, MailRemoteCallSearch,
+		MailRemoteCallKept, MailRemoteCallLookup, MailRemoteCallAliasRecord,
 		MailRemoteCallAttachment:
 		return true
 	}

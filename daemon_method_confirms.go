@@ -120,7 +120,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 	},
 	daemonNeedsNoYesPersonAlone: {
 		"acl.show", "admin.settings.tags", "approvals.file", "bridge.forwarding.community", "daemon.end",
-		"evs.erase.preview", "evs.erasures", "harness.runs_prune_plan", "human.pending", "logout.review", "mail.search",
+		"evs.erase.preview", "evs.erasures", "harness.runs_prune_plan", "human.pending", "logout.review",
 		"mail.sends", "program.instructions", "redactions.display", "redactions.stores", "storage.left", "support.auto",
 		"support.auto_preview",
 		"acl.push.plan", "acl.source", "approvals.standing", "bridge.expose", "bridge.forward", "bridge.forwarding.setup", "bridge.shares", "burner.create", "cloud.facts",

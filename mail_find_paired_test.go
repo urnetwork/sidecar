@@ -31,20 +31,22 @@ func testMailSearchBind(t *testing.T, client *MailClient, hits ...SearchHit) *ma
 	return engine
 }
 
-// SearchMessages answers each hit as the message's own row with how it matched, once a message, and passes over a hit an
-// indexer disproved, one the list holds no message for and one of another repo; a page cut at its size says so.
-func TestMailSearchMessagesNamesEachMessageOnce(t *testing.T) {
+// Find answers each hit once, in its latest state and as the list names its message, and passes over a hit an indexer
+// disproved, an erased message and one of another repo; an answer cut at its limit says so.
+func TestMailFindNamesEachMessageOnce(t *testing.T) {
 	ctx := context.Background()
 	world := newMailClientTestWorld(t)
 	mailboxId := world.enable()
+	erase := testMailErase(t, world, mailboxId)
 	if _, err := world.client.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "bo"}); err != nil {
 		t.Fatal(err)
 	}
-	world.ingest.depositMessage(testMailIngestMessage("Welcome", "Your code is 482913."))
-	world.ingest.depositMessage(testMailIngestMessage("Goodbye", "No code here."))
+	for _, subject := range []string{"Welcome", "Goodbye", "Third", "Fourth"} {
+		world.ingest.depositMessage(testMailIngestMessage(subject, "Your code is 482913."))
+	}
 	world.ingestAll(mailboxId)
 	listed, err := world.client.ListSelected(ctx, nil, &MailListArgs{})
-	if err != nil || len(listed.Messages) != 2 {
+	if err != nil || len(listed.Messages) != 4 {
 		t.Fatalf("the list: %+v, %v", listed, err)
 	}
 	hit := func(index int, state SearchHitState) SearchHit {
@@ -52,28 +54,35 @@ func TestMailSearchMessagesNamesEachMessageOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return SearchHit{Repo: mailboxId, Path: MailMessagePath(ref.Month, ref.Id), DocKind: int(IndexDocMail), State: state}
+		return SearchHit{
+			Repo: mailboxId, Path: MailMessagePath(ref.Month, ref.Id), DocKind: int(IndexDocMail), State: state,
+			Fields: []SearchField{{Field: indexFieldSubject, Text: listed.Messages[index].Subject}},
+		}
 	}
-	absent, elsewhere := hit(0, SearchVerified), hit(0, SearchVerified)
-	absent.Path = MailMessagePath(MailYearMonthOf(testMailIngestReceiveMillis), NewId())
+	elsewhere, erased := hit(0, SearchVerified), hit(3, SearchVerified)
 	elsewhere.Repo = testMailGroupId
-	testMailSearchBind(t, world.client, absent, elsewhere, hit(1, SearchUnmatched), hit(0, SearchNear), hit(0, SearchVerified), hit(1, SearchPossible))
-
-	page, err := world.client.SearchMessages(ctx, &MailSearchArgs{Text: "code"})
+	gone, err := ParseMailMessageRef(listed.Messages[3].Id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Messages) != 2 || !page.Complete || page.Kept ||
-		page.Messages[0].Id != listed.Messages[0].Id || page.Messages[0].Subject != listed.Messages[0].Subject || page.Messages[0].Match != MailSearchMatchNear ||
-		page.Messages[1].Id != listed.Messages[1].Id || page.Messages[1].Match != MailSearchMatchPossible {
-		t.Fatalf("the search found %+v", page)
+	erase(gone)
+	testMailSearchBind(t, world.client, erased, elsewhere, hit(0, SearchNear), hit(2, SearchUnmatched), hit(0, SearchVerified), hit(1, SearchPossible))
+
+	result, err := world.client.Find(ctx, &MailFindArgs{Text: "code"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	page, err = world.client.SearchMessages(ctx, &MailSearchArgs{Text: "code", PageSize: 1})
-	if err != nil || len(page.Messages) != 1 || page.Complete {
-		t.Fatalf("a page of one: %+v, %v", page, err)
+	if len(result.Hits) != 2 || result.Limited || result.Kept ||
+		result.Hits[0].Id != listed.Messages[0].Id || result.Hits[0].Subject != listed.Messages[0].Subject || result.Hits[0].State != SearchVerified ||
+		result.Hits[1].Id != listed.Messages[1].Id || result.Hits[1].State != SearchPossible {
+		t.Fatalf("the search found %+v", result)
 	}
-	for _, args := range []*MailSearchArgs{nil, {}, {Text: "  "}, {Text: "code", PageSize: -1}} {
-		if _, err := world.client.SearchMessages(ctx, args); !errors.Is(err, ErrMailClientInvalid) {
+	result, err = world.client.Find(ctx, &MailFindArgs{Text: "code", Limit: 1})
+	if err != nil || len(result.Hits) != 1 || !result.Limited {
+		t.Fatalf("an answer of one: %+v, %v", result, err)
+	}
+	for _, args := range []*MailFindArgs{nil, {}, {Text: "  "}, {Text: "code", Limit: -1}, {Text: "code", UntilMillis: -1}} {
+		if _, err := world.client.Find(ctx, args); !errors.Is(err, ErrMailClientInvalid) {
 			t.Errorf("a search of %+v: %v", args, err)
 		}
 	}
@@ -122,16 +131,17 @@ func TestMailRemoteSearchesAtTheReceiverAndWhatWasKept(t *testing.T) {
 	ctx := context.Background()
 	pair := newMailRemoteTestPair(t)
 	device := pair.paired.client
-	if _, err := device.SearchMessages(ctx, &MailSearchArgs{Text: "code"}); !errors.Is(err, ErrMailUnbound) {
+	if _, err := device.Find(ctx, &MailFindArgs{Text: "code"}); !errors.Is(err, ErrMailSearchUnavailable) {
 		t.Fatalf("a search at an R with no engine: %v", err)
 	}
 	engine := testMailSearchBind(t, pair.receiver.client, SearchHit{
 		Repo: pair.mailboxId, Path: MailMessagePath(pair.message.Month, pair.message.Id), DocKind: int(IndexDocMail), State: SearchVerified,
+		Fields: []SearchField{{Field: indexFieldSubject, Text: "Welcome"}},
 	})
 	since := time.UnixMilli(int64(testMailIngestReceiveMillis)).Add(-time.Hour)
-	page, err := device.SearchMessages(ctx, &MailSearchArgs{Text: "code", IncludeTrash: true, Since: since, PageSize: 9})
-	if err != nil || len(page.Messages) != 1 || page.Messages[0].Subject != "Welcome" || page.Messages[0].Match != MailSearchMatchConfirmed || !page.Complete || page.Kept {
-		t.Fatalf("E's search %+v: %v", page, err)
+	result, err := device.Find(ctx, &MailFindArgs{Text: "code", Trash: true, SinceMillis: since.UnixMilli(), Limit: 9})
+	if err != nil || len(result.Hits) != 1 || result.Hits[0].Subject != "Welcome" || result.Hits[0].State != SearchVerified || result.Limited || result.Kept {
+		t.Fatalf("E's search %+v: %v", result, err)
 	}
 	if request := engine.last(); request.Text != "code" || !request.IncludeTrash || request.IncludeSpam || !request.Since.Equal(since) || !request.Until.IsZero() || request.PageSize != 9 {
 		t.Fatalf("R's engine was asked %+v", request)
@@ -140,35 +150,40 @@ func TestMailRemoteSearchesAtTheReceiverAndWhatWasKept(t *testing.T) {
 		t.Fatalf("E kept %d replies of a search", count)
 	}
 
-	kept := func(args *MailSearchArgs) *MailSearchPage {
+	kept := func(args *MailFindArgs) *MailFindResult {
 		t.Helper()
 		pair.link.set(false, true)
 		defer pair.link.set(true, true)
-		page, err := device.SearchMessages(ctx, args)
-		if err != nil || !page.Kept || page.Complete {
-			t.Fatalf("E's search with R away %+v: %v", page, err)
+		result, err := device.Find(ctx, args)
+		if err != nil || !result.Kept || !result.Limited {
+			t.Fatalf("E's search with R away %+v: %v", result, err)
 		}
-		return page
+		return result
 	}
-	if page := kept(&MailSearchArgs{Text: "welcome"}); len(page.Messages) != 0 {
-		t.Fatalf("E read nothing yet and finds %+v", page.Messages)
+	if result := kept(&MailFindArgs{Text: "welcome"}); len(result.Hits) != 0 {
+		t.Fatalf("E read nothing yet and finds %+v", result.Hits)
 	}
 	if _, err := device.ListSelected(ctx, nil, &MailListArgs{}); err != nil {
 		t.Fatal(err)
 	}
-	if page := kept(&MailSearchArgs{Text: "WELCOME"}); len(page.Messages) != 1 || page.Messages[0].Subject != "Welcome" {
-		t.Fatalf("E finds %+v in the page it kept", page.Messages)
+	if result := kept(&MailFindArgs{Text: "WELCOME"}); len(result.Hits) != 1 || result.Hits[0].Subject != "Welcome" {
+		t.Fatalf("E finds %+v in the page it kept", result.Hits)
+	}
+	if result := kept(&MailFindArgs{Text: "welcome " + testMailIngestRecipient}); len(result.Hits) != 1 {
+		t.Fatalf("E finds %d messages by the address they came to", len(result.Hits))
 	}
 	if _, err := device.ReadMessage(ctx, MailMessageRef{Month: pair.message.Month, Id: pair.message.Id}); err != nil {
 		t.Fatal(err)
 	}
-	if page := kept(&MailSearchArgs{Text: "482913 welcome"}); len(page.Messages) != 1 {
-		t.Fatalf("E finds %d messages by a page's word and a text's", len(page.Messages))
+	if result := kept(&MailFindArgs{Text: "482913 welcome"}); len(result.Hits) != 1 {
+		t.Fatalf("E finds %d messages by a page's word and a text's", len(result.Hits))
 	}
 	received := time.UnixMilli(int64(testMailIngestReceiveMillis))
-	for _, args := range []*MailSearchArgs{{Text: "482913 goodbye"}, {Text: "482913", Since: received.Add(time.Hour)}, {Text: "482913", Until: received.Add(-time.Hour)}} {
-		if page := kept(args); len(page.Messages) != 0 {
-			t.Errorf("E's search of %+v finds %d messages", args, len(page.Messages))
+	for _, args := range []*MailFindArgs{
+		{Text: "482913 goodbye"}, {Text: "482913", SinceMillis: received.Add(time.Hour).UnixMilli()}, {Text: "482913", UntilMillis: received.Add(-time.Hour).UnixMilli()},
+	} {
+		if result := kept(args); len(result.Hits) != 0 {
+			t.Errorf("E's search of %+v finds %d messages", args, len(result.Hits))
 		}
 	}
 	trash := true
@@ -178,11 +193,11 @@ func TestMailRemoteSearchesAtTheReceiverAndWhatWasKept(t *testing.T) {
 	if _, err := device.ReadMessage(ctx, MailMessageRef{Month: pair.message.Month, Id: pair.message.Id}); err != nil {
 		t.Fatal(err)
 	}
-	if page := kept(&MailSearchArgs{Text: "482913"}); len(page.Messages) != 0 {
-		t.Fatalf("a message in Trash is found: %+v", page.Messages)
+	if result := kept(&MailFindArgs{Text: "482913"}); len(result.Hits) != 0 {
+		t.Fatalf("a message in Trash is found: %+v", result.Hits)
 	}
-	if page := kept(&MailSearchArgs{Text: "482913", IncludeTrash: true}); len(page.Messages) != 1 || !page.Messages[0].Trash {
-		t.Fatalf("a search of Trash too finds %+v", page.Messages)
+	if result := kept(&MailFindArgs{Text: "482913", Trash: true}); len(result.Hits) != 1 {
+		t.Fatalf("a search of Trash too finds %+v", result.Hits)
 	}
 }
 
@@ -207,20 +222,30 @@ func (self *mailRemoteErasingParts) store(repoId Id) mailStore {
 	return &mailRemoteErasingStore{mailTestStore: self.world.ingest.store, repo: self.world.ingest.repo}
 }
 
-// Has R read its erasures, and answers what erases the pair's message there, as an executed ERASE and its purge do.
-func testMailRemoteErase(t *testing.T, pair *mailRemoteTestPair) func() {
+// Has world read its mailbox's erasures, and answers what erases a message there, as an executed ERASE and its purge do.
+func testMailErase(t *testing.T, world *mailClientTestWorld, mailboxId Id) func(ref MailMessageRef) {
 	t.Helper()
-	client := pair.receiver.client
+	client := world.client
 	client.partsOverride = &mailRemoteErasingParts{mailClientTestParts: client.partsOverride.(*mailClientTestParts)}
 	client.stateLock.Lock()
 	client.views = map[Id]*MailView{}
 	client.stateLock.Unlock()
-	return func() {
+	return func(ref MailMessageRef) {
 		t.Helper()
-		pair.receiver.ingest.repo.erase(NewId(), mailErasureNote([]mailErasedMessage{{Month: pair.message.Month, MessageId: pair.message.Id}}, nil))
-		if err := (&mailClientPurge{client: client}).PurgeMail(context.Background(), pair.mailboxId, []Id{pair.message.Id}); err != nil {
+		world.ingest.repo.erase(NewId(), mailErasureNote([]mailErasedMessage{{Month: ref.Month, MessageId: ref.Id}}, nil))
+		if err := (&mailClientPurge{client: client}).PurgeMail(context.Background(), mailboxId, []Id{ref.Id}); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// What erases the pair's message at R.
+func testMailRemoteErase(t *testing.T, pair *mailRemoteTestPair) func() {
+	t.Helper()
+	erase := testMailErase(t, pair.receiver, pair.mailboxId)
+	return func() {
+		t.Helper()
+		erase(MailMessageRef{Month: pair.message.Month, Id: pair.message.Id})
 	}
 }
 
@@ -252,11 +277,11 @@ func TestMailRemoteForgetsAKeptMessageTheReceiverChanged(t *testing.T) {
 		t.Helper()
 		pair.link.set(false, true)
 		defer pair.link.set(true, true)
-		page, err := device.SearchMessages(ctx, &MailSearchArgs{Text: "482913", IncludeTrash: trash})
-		if err != nil || !page.Kept {
-			t.Fatalf("E's search with R away %+v: %v", page, err)
+		result, err := device.Find(ctx, &MailFindArgs{Text: "482913", Trash: trash})
+		if err != nil || !result.Kept {
+			t.Fatalf("E's search with R away %+v: %v", result, err)
 		}
-		return len(page.Messages)
+		return len(result.Hits)
 	}
 	gone := func(what string) {
 		t.Helper()
@@ -383,9 +408,9 @@ func TestMailRemoteForgetsAKeptMessageTheReceiverErased(t *testing.T) {
 		t.Fatalf("E keeps %d replies of a message R erased", count)
 	}
 	pair.link.set(false, true)
-	page, err := device.SearchMessages(ctx, &MailSearchArgs{Text: "482913", IncludeTrash: true})
-	if err != nil || len(page.Messages) != 0 {
-		t.Fatalf("E's search with R away finds %+v: %v", page, err)
+	result, err := device.Find(ctx, &MailFindArgs{Text: "482913", Trash: true})
+	if err != nil || len(result.Hits) != 0 {
+		t.Fatalf("E's search with R away finds %+v: %v", result, err)
 	}
 }
 
