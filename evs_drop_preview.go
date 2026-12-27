@@ -779,27 +779,39 @@ func (self *EvsRepo) dropStatement(ctx context.Context, head *EvsVerifiedHead, s
 // The DROP body a drop table's status names: the statement dropStatement finds at its version, then its push's
 // record, read by that statement's push id and version and checked against it, a push in parts read whole
 // (pushContentElided): the body has its own signed hash, so the kept head beside it, which evs withholds once a later drop
-// of the path lists it, is not needed. The body must be a drop's, action 1, of the status's drop id, else ErrEvsDropNotPending.
+// of the path lists it, is not needed. The body must be a drop's, action 1, of the status's drop id, else
+// ErrEvsDropNotPending.
 func (self *EvsRepo) dropBody(ctx context.Context, head *EvsVerifiedHead, status *protocol.EvsDropStatus) (*protocol.EvsDropHistory, error) {
-	statement, err := self.dropStatement(ctx, head, status)
-	if err != nil {
-		return nil, err
-	}
-	// a later drop may have taken what this push itself wrote
-	content, err := self.pushContentElided(ctx, head, statement)
+	_, content, err := self.dropContent(ctx, head, status)
 	if err != nil {
 		return nil, err
 	}
 	defer content.Close()
-	payload := content.Payload
-	if payload.Drop == nil || payload.Drop.History == nil {
-		return nil, fmt.Errorf("%w: a drop's push with no body", ErrEvsReplyInvalid)
+	return content.Payload.Drop.History, nil
+}
+
+// dropBody's statement and its push's checked record: the body, and the changes its push made, its kept heads and index
+// rewrites, whose entries may be withheld. The caller closes it.
+func (self *EvsRepo) dropContent(ctx context.Context, head *EvsVerifiedHead, status *protocol.EvsDropStatus) (*EvsVerifiedStatement, *evsPushContent, error) {
+	statement, err := self.dropStatement(ctx, head, status)
+	if err != nil {
+		return nil, nil, err
 	}
-	history := payload.Drop.History
+	// a later drop may have taken what this push itself wrote
+	content, err := self.pushContentElided(ctx, head, statement)
+	if err != nil {
+		return nil, nil, err
+	}
+	if content.Payload.Drop == nil || content.Payload.Drop.History == nil {
+		content.Close()
+		return nil, nil, fmt.Errorf("%w: a drop's push with no body", ErrEvsReplyInvalid)
+	}
+	history := content.Payload.Drop.History
 	if history.GetAction() != evsDropActionDrop || !bytes.Equal(history.GetDropId(), status.GetDropId()) {
-		return nil, fmt.Errorf("%w: the DROP at the drop's version is not the drop its entry names", ErrEvsDropNotPending)
+		content.Close()
+		return nil, nil, fmt.Errorf("%w: the DROP at the drop's version is not the drop its entry names", ErrEvsDropNotPending)
 	}
-	return history, nil
+	return statement, content, nil
 }
 
 // The known paths a DROP's lineages cover, at most DropNamesCount: a path whose token path in a lineage entry's epoch
