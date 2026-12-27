@@ -113,3 +113,44 @@ func TestCloudPartsNameWhatCostsMoney(t *testing.T) {
 		}
 	}
 }
+
+// While an image update runs, the person sees both machines that cost money, the one that runs and the next one, and the
+// data disk once. Nothing of either is listed as costing once a delete has proven it gone.
+func TestCloudStackPartsNameBothMachinesOfAnUpdate(t *testing.T) {
+	stackId := testConfigId("a stack in an update")
+	place := func(instance string) *CloudStackResources {
+		stack := newCloudGcpStack(stackId, "project-example", "123456789012", "us-central1", "us-central1-a")
+		stack.Instance = instance
+		return &CloudStackResources{StackId: stack.StackId, Cloud: CloudGcp, Account: stack.Project, Region: stack.Region, Names: stack.names()}
+	}
+	first := newCloudGcpStack(stackId, "project-example", "123456789012", "us-central1", "us-central1-a").Instance
+	record := &CloudStackRecord{StackId: stackId, Cloud: CloudGcp, Kind: CloudKindAgentsEnclave, Step: CloudStepInvite,
+		Resources: place(first + "-2"), Prior: &CloudStackPrior{Resources: place(first)}}
+	paid := func() map[string]string {
+		states := map[string]string{}
+		disks := 0
+		for _, part := range cloudStackParts(record) {
+			if part.Kind == CloudPartVm {
+				states[part.Name] = part.State
+			}
+			if part.Kind == CloudPartDisk {
+				disks++
+			}
+		}
+		if disks != 1 {
+			t.Errorf("%d data disks", disks)
+		}
+		return states
+	}
+	if states := paid(); len(states) != 2 || states[first] != CloudPartThere || states[first+"-2"] != CloudPartMaybe {
+		t.Errorf("before the next machine is made: %v", states)
+	}
+	record.Step = CloudStepCreate
+	if states := paid(); states[first] != CloudPartThere || states[first+"-2"] != CloudPartThere {
+		t.Errorf("while both run: %v", states)
+	}
+	record.Resources.Names[CloudNameErase] = CloudErasePaid
+	if states := paid(); len(states) != 1 || states[first+"-2"] != CloudPartGone {
+		t.Errorf("after the paid half: %v", states)
+	}
+}

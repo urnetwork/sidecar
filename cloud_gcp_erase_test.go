@@ -49,3 +49,43 @@ func TestCloudGcpEraseByHalves(t *testing.T) {
 		t.Errorf("left in the project: %q", after)
 	}
 }
+
+// An image update that was cut off leaves two VMs, and a device that knows only one of them ends both, before the disk.
+func TestCloudGcpEraseTakesBothVmsOfAnUpdate(t *testing.T) {
+	world := newTestCloudGcpWorld(t)
+	device := world.adapterDevice(t, nil)
+	mover := sidecar.CloudVmMover(device.adapter)
+	ctx := t.Context()
+	stack, resources := device.createEnclave(t, testCloudGcpBoot("first"))
+	next, err := mover.NextVm(resources, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	device.signIn(t, stack.StackId)
+	if err := mover.MakeNextVm(ctx, &sidecar.CloudNextVmArgs{Next: next, Kind: sidecar.CloudKindAgentsEnclave,
+		MachineType: device.plan(t, sidecar.CloudKindAgentsEnclave, "cpu-2").MachineType, Boot: testCloudGcpBoot("second")}); err != nil {
+		t.Fatal(err)
+	}
+	vms := func() int {
+		count := 0
+		for _, name := range world.fake.Resources() {
+			if strings.HasPrefix(name, "instance:") {
+				count++
+			}
+		}
+		return count
+	}
+	if vms() != 2 {
+		t.Fatalf("%d VMs while an update runs: %q", vms(), world.fake.Resources())
+	}
+	device.signIn(t, stack.StackId)
+	var eraser sidecar.CloudStackEraser = device.adapter
+	if err := eraser.ErasePaid(ctx, resources); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range world.fake.Resources() {
+		if strings.HasPrefix(name, "instance:") || strings.HasPrefix(name, "disk:") {
+			t.Errorf("still billed: %s", name)
+		}
+	}
+}

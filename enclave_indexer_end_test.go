@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"net/http"
@@ -227,5 +228,29 @@ func TestOnlyTheFirstMailComputerLetInIsNamed(t *testing.T) {
 				t.Fatalf("got %v, want %v", err, each.want)
 			}
 		})
+	}
+}
+
+// A provisioner starts the next machine with the revocation that leaves the designation, where the lifecycle has one.
+func TestAStartsRevocationIsNotTheRemovals(t *testing.T) {
+	called := ""
+	revocation := func(name string) func(context.Context, EnclaveLifecycleTarget, []byte) error {
+		return func(context.Context, EnclaveLifecycleTarget, []byte) error {
+			called = name
+			return nil
+		}
+	}
+	for _, test := range []struct {
+		sweep func(context.Context, EnclaveLifecycleTarget, []byte) error
+		want  string
+	}{
+		{sweep: revocation("the start's"), want: "the start's"},
+		{want: "the removal's"},
+	} {
+		provisioner := &EnclaveProvisioner{lifecycle: &EnclaveLifecycle{Keeper: &EnclaveKeeper{}, Revoke: revocation("the removal's"), sweep: test.sweep}}
+		provisioner.bindLifecycle()
+		if err := provisioner.revoke(t.Context(), EnclaveLifecycleTarget{}, nil); err != nil || called != test.want {
+			t.Errorf("a start revokes by %s, not by %s: %v", called, test.want, err)
+		}
 	}
 }
