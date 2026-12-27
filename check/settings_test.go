@@ -32,8 +32,8 @@ type rowSwitches struct {
 	iosExtensionSizeGate bool
 	// §18.10 and §4.18, from M2: make size holds the sidecar_http js leg to its goal and miss rule.
 	sidecarHttpSizeGate bool
-	// §18.10 and §4.7, from M13a: make size holds the sidecar_page js leg, ur.io's page Worker's main, to its gate, the
-	// size spike's measured stripped size plus its margin (owner decision 794). Held since HARN-M13-01 measured it.
+	// §18.10 and §4.7, from M13a: make size holds the sidecar_page js leg, ur.io's page Worker's main, to the owner's limit
+	// (decision 1492). Held since HARN-M13-01 measured it.
 	sidecarPageSizeGate bool
 	// §18.10 and §22.5's §18 row, from M10: the ios_extension legs compile no index or search file and neither
 	// evsindex.pb.go nor search.pb.go (SEARCH-M10-41). Held since QD-988's split (sdk-m10-01-ios-leg-links-index-code)
@@ -97,16 +97,15 @@ type checkSettings struct {
 	sidecarHttpMissByteCount int64
 	// set when a Gn-in has recorded the sidecar_http leg's slip past its goal (§18.10): decision 1309 does
 	sidecarHttpGoalSlipRecorded bool
-	// §18.10 (owner decision 794): the sidecar_page js leg's gate, in bytes, for its main as a release serves it, stripped
-	// and packed (sdk's js/cmd/packwasm). It is the size spike's measured stripped size (sidecarPageSpikePath) plus
-	// sidecarPageGateMarginPercent, rounded up; the spike's own record holds it (TestPageLegGateIsTheSpikePlusItsMargin).
-	// sidecarHttpMissByteCount stays the extension's Worker's.
+	// §18.10 (owner decision 1492): the most that the sidecar_page js leg's main may weigh as a release serves it, stripped
+	// and packed (sdk's js/cmd/packwasm) and not compressed, and the same for a program that runs in its place. Only the
+	// owner raises it. sidecarHttpMissByteCount stays the extension's Worker's.
 	sidecarPageMaxByteCount int64
 	// how many data segments a browser takes, the same in V8, SpiderMonkey and JavaScriptCore
 	sidecarPageMaxSegmentCount int
-	// §18.10: how far past the spike's measured stripped size the gate sits, in percent of it
+	// §18.10: how far past its measured size the gate of a program beside the main sits, in percent of it
 	sidecarPageGateMarginPercent int64
-	// the programs that ur.io loads beside that main once it needs them, each with a gate of its own
+	// the programs that ur.io loads beside that main, or in its place, once it needs them
 	sidecarPagePrograms []*sidecarPageProgram
 	// the linker flags the page leg's gate and its spike build its main with, stripped as §18.10 measures it
 	sidecarPageLinkerFlags string
@@ -265,8 +264,8 @@ func defaultCheckSettings() *checkSettings {
 		sidecarHttpGoalSlipRecorded:   true,
 		iosMinimumVersion:             "16.0",
 
-		// Full ur.io page Worker measured after integration (§18.10, owner decision 794, QD-2252).
-		sidecarPageMaxByteCount:      151136471,
+		// 200 MB (§18.10, owner decision 1492)
+		sidecarPageMaxByteCount:      200_000_000,
 		sidecarPageMaxSegmentCount:   100000,
 		sidecarPageGateMarginPercent: 10,
 		sidecarPagePrograms: []*sidecarPageProgram{
@@ -290,6 +289,11 @@ func defaultCheckSettings() *checkSettings {
 				sidecarBasePath + ".(*CloudProgram).",
 				sidecarBasePath + ".(*CloudGcpAdapter).",
 				sidecarBasePath + ".(*cloudAwsAdapter).",
+			}},
+			{name: "sidecar-whole.wasm", target: "build_sidecar_whole_wasm", measuredByteCount: 156366077, replacesMain: true, ownFunctions: []string{
+				"github.com/urnetwork/sidecar/storageengines.",
+				"github.com/urnetwork/sidecar/evsservice.",
+				"github.com/urnetwork/sidecar/gkmservice.",
 			}},
 		},
 		sidecarPageLinkerFlags:        "-s -w",
