@@ -529,3 +529,19 @@ func (self *GitUnsupportedCounts) Read() ([]*GitUnsupportedCount, error) {
 	})
 	return out, nil
 }
+
+// The git tool's arguments that do not read as argv.
+var errGitToolArgs = errors.New("the git tool takes args, an array of strings: git's argv after git")
+
+// The git tool's arguments as argv.
+func gitToolArgv(args []byte) ([]string, error) {
+	in := &struct {
+		Args []string `json:"args"`
+	}{}
+	decoder := json.NewDecoder(strings.NewReader(string(args)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(in); err != nil || in.Args == nil {
+		return nil, errGitToolArgs
+	}
+	return in.Args, nil
+}
