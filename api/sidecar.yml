@@ -2698,7 +2698,7 @@ paths:
         - $ref: "#/components/parameters/EvsRepoId"
         - name: migration
           in: query
-          description: >
+          description: |
             The exact arrival's id. Required for cross-log history replay,
             whole arrivals and streamed map parts. A standalone cross-log
             EvsMoved may supply the migration id in the signed witness alone.
@@ -2719,7 +2719,7 @@ paths:
             minimum: 0
         - name: source_group_forms
           in: query
-          description: >
+          description: |
             The frozen GroupForm inventory, an eight-byte big-endian form count
             followed by its 32-byte digest, all in hex. Required to open a
             protected whole arrival.
@@ -5118,7 +5118,7 @@ paths:
         "200":
           description: Stored, or held already with equal bytes.
         "400":
-          description: >
+          description: |
             The key names no object of the repo, the streamed length or digest
             disagrees, or a required marker or form does not parse.
         "403":
@@ -5127,7 +5127,7 @@ paths:
             the repo's by one of its forms and the group's owner marker, so the call
             goes again once those are copied.
         "409":
-          description: >
+          description: |
             Other bytes stand at the key. The buffered form returns the existing
             bytes. A streamed object conflict may leave the reply body empty.
           content:
@@ -5530,7 +5530,7 @@ paths:
             type: string
         - name: migration
           in: query
-          description: >
+          description: |
             The migration id when its GroupForm signer with admin delivers
             recovery wraps for the form's exact carried generation to current
             reading members of the active destination.
@@ -7559,7 +7559,9 @@ paths:
         - name: check
           in: query
           description: Request a new check when the latest result is over ten minutes old.
-          schema: {type: integer, enum: [1]}
+          schema:
+            type: integer
+            enum: [1]
       responses:
         "200":
           description: Read the current mail records and proposed changes.
@@ -11268,22 +11270,26 @@ paths:
           description: The network id is invalid or zero.
           content:
             text/plain:
-              schema: {type: string}
+              schema:
+                type: string
         "403":
           description: The sockets service credential could not be verified.
           content:
             text/plain:
-              schema: {type: string}
+              schema:
+                type: string
         "404":
           description: The network does not exist.
           content:
             text/plain:
-              schema: {type: string}
+              schema:
+                type: string
         "503":
           description: The facts could not be read.
           content:
             text/plain:
-              schema: {type: string}
+              schema:
+                type: string
 
   /internal/gate/edge-client:
     post:
@@ -11437,7 +11443,8 @@ paths:
           description: The network id is invalid or zero.
           content:
             text/plain:
-              schema: {type: string}
+              schema:
+                type: string
         "403":
           description: |
             Refused before anything was read: api holds no verify file, the
@@ -11445,12 +11452,14 @@ paths:
             The body is the plain text "Forbidden.".
           content:
             text/plain:
-              schema: {type: string}
+              schema:
+                type: string
         "503":
           description: The key cannot be told now; the reporter sends the report again.
           content:
             text/plain:
-              schema: {type: string}
+              schema:
+                type: string
 
   /internal/gate/mail-direct-mx-probe:
     post:
@@ -15067,48 +15076,71 @@ components:
           format: date-time
         hosted_sidecar_ids:
           type: array
-          items: {type: string, format: uuid}
+          items:
+            type: string
+            format: uuid
         verified_domains:
           type: array
-          items: {type: string}
+          items:
+            type: string
         scope_labels:
           type: array
-          items: {type: string}
+          items:
+            type: string
         screen_allowed_hosts:
           type: array
-          items: {type: string}
+          items:
+            type: string
         certs:
           type: array
           items:
             type: object
             required: [sidecar_id, not_after]
             properties:
-              sidecar_id: {type: string, format: uuid}
-              not_after: {type: string, format: date-time}
-              network_pair: {type: boolean}
+              sidecar_id:
+                type: string
+                format: uuid
+              not_after:
+                type: string
+                format: date-time
+              network_pair:
+                type: boolean
               scope_pairs:
                 type: array
-                items: {type: string}
+                items:
+                  type: string
         custom_certified:
           type: array
           items:
             type: object
             required: [sidecar_id, owner, name, not_after]
             properties:
-              sidecar_id: {type: string, format: uuid}
-              owner: {type: string}
-              name: {type: string}
-              not_after: {type: string, format: date-time}
+              sidecar_id:
+                type: string
+                format: uuid
+              owner:
+                type: string
+              name:
+                type: string
+              not_after:
+                type: string
+                format: date-time
         acme_claims:
           type: array
           items:
             type: object
             required: [sidecar_id, owner, name, claim_seq]
             properties:
-              sidecar_id: {type: string, format: uuid}
-              owner: {type: string}
-              name: {type: string}
-              claim_seq: {type: integer, minimum: 0}
+              sidecar_id:
+                type: string
+                format: uuid
+              owner:
+                type: string
+              name:
+                type: string
+              claim_seq:
+                type: integer
+                minimum: 0
 
     InternalGateEdgeClientArgs:
       type: object

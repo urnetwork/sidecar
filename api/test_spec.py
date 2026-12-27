@@ -206,6 +206,15 @@ class DocumentTest(unittest.TestCase):
             },
         )
 
+    def test_the_file_keeps_to_the_yaml_the_reference_reads(self):
+        # ur.io's /docs/api reads the file with a small YAML reader of its own: no folded text and no
+        # mapping written in braces but the empty one
+        text = Path(__file__).with_name("sidecar.yml").read_text()
+        for number, line in enumerate(text.split("\n"), 1):
+            with self.subTest(line=number):
+                self.assertNotRegex(line, r"^ *(?:- )?[\w$/\"{}.-]+: >[-+]?$")
+                self.assertNotRegex(line, r"^ *(?:- )?[\w$/\".-]+: \{[^}]+\}$")
+
 
 class RoutesTest(unittest.TestCase):
     """Each service's routes."""
