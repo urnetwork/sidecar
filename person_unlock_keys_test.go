@@ -139,6 +139,16 @@ func TestARecoveryCodesPromptNamesTheNetwork(t *testing.T) {
 	if want := `add an approval key on this computer for the network "acme? now". Whoever has the key can approve as you here, and let in other devices`; key.Words() != want || !key.whole() {
 		t.Errorf("%q, whole %t", key.Words(), key.whole())
 	}
+	authKey := &PersonUnlockPrompt{Purpose: PersonUnlockAuthKey, Network: "acme\" now", DeviceCount: 5}
+	if want := `make a key that lets 5 devices into the network "acme? now" without asking anybody. Whoever has the key can bring a device in`; authKey.Words() != want || !authKey.whole() {
+		t.Errorf("%q, whole %t", authKey.Words(), authKey.whole())
+	}
+	if authKey.DeviceCount = 1; !strings.HasPrefix(authKey.Words(), "make a key that lets 1 device into") {
+		t.Errorf("%q", authKey.Words())
+	}
+	if authKey.DeviceCount = 0; authKey.whole() {
+		t.Error("a key's prompt that names no count is one to answer")
+	}
 	start := &PersonUnlockPrompt{Purpose: PersonUnlockNetworkStart, Network: "acme\" now"}
 	if want := `set up Burner, Bot and Storage for the network "acme? now" on this computer, as its first device`; start.Words() != want || !start.whole() {
 		t.Errorf("%q, whole %t", start.Words(), start.whole())
@@ -192,8 +202,8 @@ func TestARecoveryCodesPromptNamesTheNetwork(t *testing.T) {
 	if takeout.whole() {
 		t.Error("a copy that names no folder is one to answer")
 	}
-	for _, purpose := range []PersonUnlockPurpose{PersonUnlockRecoveryCode, PersonUnlockKeyAdd, PersonUnlockNetworkStart, PersonUnlockStorageMove, PersonUnlockTakeout, PersonUnlockTakeoutLogins} {
-		if (&PersonUnlockPrompt{Purpose: purpose, Network: " \n", Folder: "/copy"}).whole() {
+	for _, purpose := range []PersonUnlockPurpose{PersonUnlockRecoveryCode, PersonUnlockKeyAdd, PersonUnlockAuthKey, PersonUnlockNetworkStart, PersonUnlockStorageMove, PersonUnlockTakeout, PersonUnlockTakeoutLogins} {
+		if (&PersonUnlockPrompt{Purpose: purpose, Network: " \n", Folder: "/copy", DeviceCount: 1}).whole() {
 			t.Errorf("a prompt for %s that names no network is one to answer", purpose)
 		}
 	}

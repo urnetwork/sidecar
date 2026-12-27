@@ -26,6 +26,7 @@ type testUrAuthKeyDaemon struct {
 	standing  []*urDelegationItem
 	check     *sidecar.DaemonAuthKeyApproveCheckReply
 	signErr   error
+	refusal   *sidecar.DaemonDeviceRefusal
 	// each call's method and params
 	calls []string
 }
@@ -47,6 +48,9 @@ func (self *testUrAuthKeyDaemon) methods(t *testing.T) []*sidecar.DaemonMethod {
 		method(sidecar.DaemonMethodAuthKeyApprove, true, func(json.RawMessage) (any, error) {
 			if self.signErr != nil {
 				return nil, self.signErr
+			}
+			if self.refusal != nil {
+				return &sidecar.DaemonAuthKeyApproveReply{Refusal: self.refusal}, nil
 			}
 			return &sidecar.DaemonAuthKeyApproveReply{DelegationId: testUrStatementId, GenesisSha256: strings.Repeat("2", 64), HeadVersion: 12, HeadChain: strings.Repeat("3", 64)}, nil
 		}),
@@ -140,6 +144,17 @@ func TestAdminAuthKeysThatLetDevicesIn(t *testing.T) {
 	exit, shown, output, api = run(daemon, "--tag=build", "--pre-approved")
 	if ends := api.sent(revoke); exit != urExitFailed || !strings.Contains(output, "no key was made") || strings.Contains(shown, bearer) || len(ends) != 1 || !strings.Contains(ends[0].body, keyId.String()) {
 		t.Errorf("without a signature: exit %d, ended %+v: %q", exit, ends, output)
+	}
+
+	// the person didn't unlock the computer, or it has nothing to ask with: where the key can be made is said then alone
+	for reason, elsewhere := range map[sidecar.PersonUnlockReason]bool{sidecar.PersonUnlockDeclined: false, sidecar.PersonUnlockNoDisplay: true} {
+		daemon := newTestUrAuthKeyDaemon()
+		daemon.refusal = &sidecar.DaemonDeviceRefusal{Code: sidecar.DaemonRecoveryUnlockPrefix + string(reason)}
+		exit, shown, output, api := run(daemon, "--tag=build", "--pre-approved")
+		if ends := api.sent(revoke); exit != urExitFailed || strings.Contains(shown, bearer) || len(ends) != 1 ||
+			!strings.Contains(output, "no key was made: "+urKeyUnlockRefusalWords(reason)) || strings.Contains(output, "leave out --pre-approved") != elsewhere {
+			t.Errorf("%s: exit %d, ended %+v: %q", reason, exit, ends, output)
+		}
 	}
 
 	for name, c := range map[string]struct {

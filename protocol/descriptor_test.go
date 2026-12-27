@@ -392,8 +392,9 @@ func TestServiceEnumNumbersStable(t *testing.T) {
 			name: "GkmHintKind",
 			got:  GkmHintKind_value,
 			want: map[string]int32{
-				"GKM_HINT_KIND_UNSPECIFIED": 0, "GKM_HINT_COMMIT": 1, "GKM_HINT_PENDING": 2, "GKM_HINT_WELCOME": 3,
-				"GKM_HINT_KEY_PACKAGES_LOW": 4, "GKM_HINT_WRAP_PENDING": 5,
+				"GKM_HINT_KIND_UNSPECIFIED": 0, "GKM_HINT_COMMIT": 1, "GKM_HINT_PENDING": 2,
+				// 3 and 4 were of MLS and stay reserved (owner decision 1598)
+				"GKM_HINT_WRAP_PENDING": 5,
 			},
 		},
 		{
@@ -822,8 +823,9 @@ func TestConfigReservationsEqualTheDecidedList(t *testing.T) {
 	decidedEnumReservations := map[protoreflect.Name][]int32{
 		// QD-1034: the restored kinds, gone with restored recovery bindings
 		"ProposalKind": {3, 4},
-		// owner decision 821: SIGNED_AGENT_CERT, withdrawn, an AgentCert carrying no signature of its own (§5.5)
-		"SignedType": {0x1A02},
+		// owner decision 1598: SIGNED_UR_MLS_CREDENTIAL, gone with MLS; owner decision 821: SIGNED_AGENT_CERT, withdrawn,
+		// an AgentCert carrying no signature of its own (§5.5)
+		"SignedType": {0x1306, 0x1A02},
 	}
 	// The fields a decision took out of a message, as pairs of the first number and the one past the last.
 	decidedMessageReservations := map[protoreflect.Name][][2]protoreflect.FieldNumber{

@@ -103,12 +103,19 @@ func aclActiveTlsEndpoints(state *AclState, timeMs int64) map[string]bool {
 			continue
 		}
 		for _, target := range rule.GetTargets() {
-			if name := target.GetPublicName(); strings.HasPrefix(name, aclTlsEndpointPrefix) {
+			if name := target.GetPublicName(); aclCountsTlsEndpoint(name) {
 				endpoints[name] = true
 			}
 		}
 	}
 	return endpoints
+}
+
+// Whether a public name is one of the plan's: every tls/ name but an address for assistants, which a person's own computer
+// has without one (acl_assistant_publish.go).
+func aclCountsTlsEndpoint(name string) bool {
+	host, tls := strings.CutPrefix(name, aclTlsEndpointPrefix+"443/")
+	return strings.HasPrefix(name, aclTlsEndpointPrefix) && !(tls && AssistantLabelReserved(host))
 }
 
 // A GrantActivate's ask, read from its canonical action as CheckGrantActivate reads it.
@@ -136,7 +143,7 @@ func AclCheckTlsEndpoints(state *AclState, ask *AclGrantAsk, timeMs int64, limit
 	active := aclActiveTlsEndpoints(state, timeMs)
 	added := map[string]bool{}
 	for _, target := range ask.Dst {
-		if name := target.GetPublicName(); strings.HasPrefix(name, aclTlsEndpointPrefix) && !active[name] {
+		if name := target.GetPublicName(); aclCountsTlsEndpoint(name) && !active[name] {
 			added[name] = true
 		}
 	}

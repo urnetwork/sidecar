@@ -293,6 +293,41 @@ func TestARoleThatFollowsAGroupIsSaid(t *testing.T) {
 	}
 }
 
+// A key that lets devices in is said with their role, how many and until when, and with what its act adds. One for a role that
+// the policy doesn't name isn't said, so a browser asks for none, and neither is a Delegation that lets no device in.
+func TestAKeyThatLetsDevicesInIsSaid(t *testing.T) {
+	ci := NewId()
+	view := &TeamAccessView{compiler: &aclCompiler{tagIds: map[string]Id{"ci": ci}}, source: &TeamAccessSource{State: &ConfigState{}}}
+	for _, c := range []struct {
+		name       string
+		delegation *protocol.Delegation
+		want       []string
+	}{
+		{name: "an auth key's", delegation: &protocol.Delegation{TagIds: [][]byte{ci.Bytes()}, MaxAdmits: 3, NotAfter: 1000},
+			want: []string{"act: auth_key_lets_in", "tag: tag:ci", "key_devices: 3", "until: 1000"}},
+		{name: "a role that nothing names", delegation: &protocol.Delegation{TagIds: [][]byte{ci.Bytes(), NewId().Bytes()}, MaxAdmits: 3, NotAfter: 1000}},
+		{name: "a forwarding one", delegation: &protocol.Delegation{Forward: &bridge.ForwardScope{}}},
+		{name: "a Go app's", delegation: &protocol.Delegation{TagIds: [][]byte{ci.Bytes()}, MaxAdmits: 3, NotAfter: 1000, GoApp: make([]byte, 16)}},
+	} {
+		facts := &harnessSaveFacts{}
+		if ok := facts.keyLetsIn(view, c.delegation); ok != (c.want != nil) || ok && !slices.Equal(testFactTexts(facts.made()), c.want) {
+			t.Errorf("%s says %t %q", c.name, ok, testFactTexts(facts.made()))
+		}
+	}
+
+	world := newTestBridgeFileWorld(t, true)
+	body := testMarshal(t, world.net.recoveryBind(testConfigRecovery(world.net.ownerMemberId, "said")))
+	act := &sidecarAct{sidecar: world.sidecar, adds: harnessSaveFact(func(facts *harnessSaveFacts) { facts.name(HarnessSaveFactKeyName, "CI runners") })}
+	act.statements = []*sidecarActStatement{{purpose: bridge.SignedPurposeAuthority, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: body}}
+	if got := testFactTexts(act.facts()); len(got) < 2 || got[0] != "act: recovery_code_set" || got[len(got)-1] != "key_name: CI runners" {
+		t.Errorf("an act says %q beside its own lines", got)
+	}
+	act.statements[0].body = []byte{0xff}
+	if got := act.facts(); got != nil {
+		t.Errorf("an act that nothing says has the lines %q", testFactTexts(got))
+	}
+}
+
 // Every statement that the log takes the person's key for says what it does, without the network's policy where it names its
 // own device, person or key: a browser asks for none that doesn't. A new type has to come here or among the access view's.
 func TestEveryStatementOfTheKeysIsSaid(t *testing.T) {
@@ -307,9 +342,9 @@ func TestEveryStatementOfTheKeysIsSaid(t *testing.T) {
 	}
 	device, person, none := "device: studio | "+deviceId.String(), "member: "+memberId.String(), "address: not_read"
 	said := map[bridge.SignedType]bool{
-		// by the access view (TestEveryTeamAccessChangeIsSaid), and the two that carry another
+		// by the access view (TestEveryTeamAccessChangeIsSaid, TestAKeyThatLetsDevicesInIsSaid), and the two that carry another
 		bridge.SignedType_SIGNED_ADMIN_SET: true, bridge.SignedType_SIGNED_MEMBER_REVOKE: true, bridge.SignedType_SIGNED_ROLE_RIGHTS: true, bridge.SignedType_SIGNED_ROLE_FOLLOW: true,
-		bridge.SignedType_SIGNED_SIDECAR_ADMIT: true, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL: true, bridge.SignedType_SIGNED_AUTHORITY_COSIGN: true,
+		bridge.SignedType_SIGNED_DELEGATION: true, bridge.SignedType_SIGNED_SIDECAR_ADMIT: true, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL: true, bridge.SignedType_SIGNED_AUTHORITY_COSIGN: true,
 	}
 	for _, statement := range []struct {
 		signedType bridge.SignedType

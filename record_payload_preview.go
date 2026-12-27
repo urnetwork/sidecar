@@ -60,7 +60,8 @@ func (query recordPayloadJournalQuery) previewWithLock(owner *recordPayloadGener
 			ordinal: point.ordinal,
 			item: RecordErasePlanItem{
 				EntryId: id, Kind: point.kind, TimeMillis: entry.Header.Header.GetTimeMillis(),
-				CopyCount: len(entry.Copies), Erased: entry.State.KeyGone(),
+				CopyCount: len(entry.Copies), Erased: recordEraseGone(entry.State),
+				WriterSidecarId: recordIdOf(entry.Header.Header.GetWriterSidecarId()),
 			},
 		}
 		if log.notes != nil && log.notes.header == entry.Header {

@@ -11,7 +11,7 @@ This section decides where code lives and how it is built, branched, versioned, 
 | R-REPO-1 | CLI and components in sidecar; services, team management and access control in server; sdk exposes the components | PLAN.md:5 |
 | R-REPO-2 | Of first-party modules sidecar imports only connect and operator-core, never server or sdk; server and sdk import sidecar | PLAN.md:7; owner decision 251 |
 | R-REPO-3 | go.mod, sidecar.go, protocol/, mcp/, cli/; service code in the root. PLAN.md's cli/main.go is cli/ur/main.go since the apps link cli as a library (owner decision 1227) | PLAN.md:9-21 |
-| R-REPO-4 | New pieces, MLS included, in sidecar; all work on `sidecar` branches | owner rules 1, 4 |
+| R-REPO-4 | New pieces in sidecar; all work on `sidecar` branches | owner rules 1, 4 |
 | R-REPO-5 | No parent package imports a child; commits carry no AI attribution | connect/CODESTYLE.md:24-47, 80-83 |
 | R-REPO-6 | Go 1.27.5, pinned siblings, rollout classes, no cgo in sidecar packages | server/README.md:5-14; sdk/js/Makefile:69; owner decision 272 |
 | R-REPO-7 | Open source, signed releases, one calendar version; reproducible builds a goal, not a gate | sidecar/design/pitch5.html:930; build/README.md:3-7; owner decision 77 |
@@ -47,7 +47,7 @@ sidecar/            github.com/urnetwork/sidecar, package sidecar
                                         reads a cloud VM's invite at its first boot (4.5)
   envelope_ rpc_ stream_ push_ codec_   subprotocol (type Subprotocol, §6)
   host_                                 engine host interfaces (ServiceHost), aliasing operator-core's (4.5)
-  acl_ socket_ mls_ gkm_ evs_ dns_ tls_ smtp_ mail_ bridge_ record_ directory_ search_   client and shared;
+  acl_ socket_ gkm_ evs_ dns_ tls_ smtp_ mail_ bridge_ record_ directory_ search_   client and shared;
                                         search_remote_*.go is remote search (§11.14), evs_drop_*.go the
                                         drop-history client (§11.7)
   pushservice/ socketsservice/ gkmservice/ evsservice/ dnsservice/
@@ -78,11 +78,9 @@ sidecar/            github.com/urnetwork/sidecar, package sidecar
                     requires the root and smtpproof
   sidecartest/      the in-process harness (§22.4); fakes and store conformance suites, until they move to
                     operator-core/coretest (4.18)
-  testdata/         MLS vectors, the mlswg's 16 vector files committed under mls/mlswg/ with their SOURCE and
-                    SHA256SUMS (§10.4; owner decision 263), transcripts, golden encodings
-  mlsinterop/       nested test module of differential peers: tmc/mls and thomas-vilte/mls-go v1.6.0
-                    (both MIT; §10.4), with no mlswg interop client, no code of the mlswg's module and no grpc
-                    dependency; go-git, the git codec oracle (§22.6)
+  testdata/         known answers, transcripts, golden encodings
+  mlsinterop/       nested test module of the peers tests compare with: go-git, the git codec oracle (§22.6),
+                    and the key ladder written a second time (§10.5)
   smtpproof/        nested module: the X7 BDAT and DATA provers and the verifier (§14; owner decision 125),
                     which cli/, the sdk and server inject through root interfaces; the root never requires it;
                     proofprocess/ runs the edge's check of a part in a process of its own (§14.7)
@@ -117,7 +115,7 @@ operator-core/      github.com/urnetwork/operator-core, package operator, its ow
 | Push (§6.8, §18.7; owner decisions 17, 88, 104) | `push_`; `pushservice`: publishers, long-poll, wake sender | connect residents, api, taskworker, respectively |
 | Access control (§8; owner decisions 3, 5, 6) | `acl_`: parser and compiler, run by each device for itself and by the writer of each config head for `AclRows`; gates use only the `AclRows` evaluator | the signed id-only projection: storage, routes, gates |
 | sockets (§9) | `socket_`, `socketsservice` | server/cli/sockets |
-| gkm (§10) | `mls_`, `gkm_`, `gkmservice` | server/cli/gkm from v0 (D-OPS-2); reconciler in taskworker |
+| gkm (§10) | `gkm_`, `gkmservice` | server/cli/gkm from v0 (D-OPS-2); reconciler in taskworker |
 | evs (§11) | `evs_`, `evsservice` | server/cli/evs; GC, packing, drop jobs and the metadata write budget's loop in taskworker (§19.4); on Community, every holder's storage service runs the same engine on its own device instead (owner decision 816) |
 | Storage service (§11.13.1; owner decision 816) | `storage_`: the local backend, the `evs/store` listener and dialer, a held store's log sequencer, caps, migration, export and import, and island pairing (`storage_pair.go`); the receiver's remote mail is `mail_`'s (`mail_remote*.go`), which the listener's http streams reach; `evsservice` and `gkmservice` reach it through `SidecarConnectSettings.StorageEngines`, which `cli/` sets for `ur daemon` (`cli/storage_engines.go`), sdk's app host for the apps' sidecar role and, from M13a, the page Worker's main; `daemon_storage.go`, §5.8's control methods; `cli/cmd_storage.go`, `ur storage` | none: no server code; api only wakes a phone for a holder through the push sender (§6.8, §18.7) |
 | File cluster (§19.6; owner decision 195) | `ServiceHost.Blobs`, an interface only | `urnetwork/minio`, a public fork, holds D-OPS-20's build and MinIO's AGPL source; no module here imports it, and server's Blobs client is minio-go, Apache-2.0 (server/blob.go) |
@@ -515,7 +513,7 @@ The checkout holds documents only, on `main` (§4.3): at the root, README.md (it
 
 **D-REPO-1 (proposed).** Use §4.7's go.mod, its two patched mail libraries as modules under `third_party/` behind replaces, §4.9's proto naming, an unversioned development path, and the release rewrite to `/v2026` that connect and sdk use (§4.9), which keeps `third_party/` beside the rewritten tree (owner decision 278). *Why:* §4.3's replace and lock rules, protobuf's init-time panic, and the release convention; Go accepts a v2026 tag only on a `/v2026` path, which only the release tree has.
 
-**D-REPO-2 (proposed).** Use §4.4's tree: MLS in root `mls_*` files (owner decision 43), server-only engines in `<svc>service` packages (owner decision 104), the forwarding role's packet side in the leaf `device/` over `protocol/bridge`, which alone declares the types it parses, linked in apps' VPN components with only the root's forwarding files (D-SDK-20; owner decision 197), connect-facing and engine-host root files under `!sidecar_http` (D-SDK-19), test peers only in `mlsinterop/`; `cli/` and `smtpproof/` are nested modules the root never requires; the core services' interfaces and the value types server and sidecar share in the operator-core repository's `operator` package, which imports connect, with their fakes and conformance suites in its test-only `coretest` module (owner decision 251). *Why:* CODESTYLE groups files by prefix (connect/CODESTYLE.md:49-62); owner rule 1; a message declared twice panics at init, and importing connect links gVisor; test peers must not raise consumers' versions, and a root requirement reaches every consumer's module graph; server imports sidecar, so what both need lives in a module below both.
+**D-REPO-2 (proposed).** Use §4.4's tree: server-only engines in `<svc>service` packages (owner decision 104), the forwarding role's packet side in the leaf `device/` over `protocol/bridge`, which alone declares the types it parses, linked in apps' VPN components with only the root's forwarding files (D-SDK-20; owner decision 197), connect-facing and engine-host root files under `!sidecar_http` (D-SDK-19), test peers only in `mlsinterop/`; `cli/` and `smtpproof/` are nested modules the root never requires; the core services' interfaces and the value types server and sidecar share in the operator-core repository's `operator` package, which imports connect, with their fakes and conformance suites in its test-only `coretest` module (owner decision 251). *Why:* CODESTYLE groups files by prefix (connect/CODESTYLE.md:49-62); owner rule 1; a message declared twice panics at init, and importing connect links gVisor; test peers must not raise consumers' versions, and a root requirement reaches every consumer's module graph; server imports sidecar, so what both need lives in a module below both.
 
 **D-REPO-3 (proposed).** Engines live in sidecar and take operator-core's `Env`, the root factory of every service they hold, which server/core implements over server's services; server hosts each one, and sidecar owns its SQL over the db an `Env` grants, registering its migrations through operator-core's `Extension`, and its other server-hosted code lives in its model, controller, work and handler packages, whose model and controller functions take the `Env` first and whose work and handler, which server calls with no `Env`, read the one each service process sets at startup (§4.5; Q-REPO-1; owner decisions 251, 593, 594). *Why:* logic and its persistence stay in sidecar, URnetwork-only infrastructure stays behind interfaces (owner decision 48), and service instances from one factory, never a shared namespace, let any host supply an extension's services.
 

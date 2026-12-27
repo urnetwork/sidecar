@@ -9,8 +9,9 @@
 //	admin.auth_keys.pre_approve.begin, .finish    the same by §5.8's two calls (daemon_approvals.go), after the yes in the
 //	                                              app
 //
-// The log takes a Delegation without a countersignature of presence (configPresenceCovers; D-TEAM-32 leaves out what
-// has a tag), so no unlock is asked here. Both go the way of the acts that need one, and would ask it if the log did.
+// After the yes the person's approval key signs too, or a computer without one is unlocked, before anything is signed
+// (SignPreApproval; owner decision 1611). An unlock that wasn't given is a refusal of the reply, DaemonRecoveryUnlockPrefix
+// and the reason.
 
 package sidecar
 
@@ -70,7 +71,7 @@ type DaemonAuthKeyApproveReply struct {
 	HeadVersion     uint64 `json:"head_version,omitempty"`
 	HeadChain       string `json:"head_chain,omitempty"`
 	HolderSidecarId *Id    `json:"holder_sidecar_id,omitempty"`
-	// The presence check failed: nothing was signed.
+	// The unlock wasn't given or the presence check failed: nothing was signed.
 	Refusal *DaemonDeviceRefusal `json:"refusal,omitempty"`
 }
 
@@ -174,7 +175,7 @@ func DaemonAuthKeyApproveMethods(daemon *Daemon) []*DaemonMethod {
 				}
 				// it waits until this device read the statement back from the log
 				defer pauseRequest(ctx)()
-				return newDaemonAuthKeyApproveReply(call.Sidecar.SignPreApproval(ctx, statement, SidecarActConfirmed, daemon.PresencePromptWithin(ctx, call.Sidecar)))
+				return newDaemonAuthKeyApproveReply(call.Sidecar.SignPreApproval(call.WithDeviceUnlock(ctx, ctx), statement, SidecarActConfirmed, daemon.PresencePromptWithin(ctx, call.Sidecar)))
 			},
 		},
 		{
@@ -186,12 +187,13 @@ func DaemonAuthKeyApproveMethods(daemon *Daemon) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				running := call.Sidecar
-				// a log that asks no presence has the whole act in this call
+				// the run's own context outlives the call, and the unlock's prompt must not
+				running, callCtx := call.Sidecar, ctx
+				// a device without an approval key has the whole act in this call
 				defer pauseRequest(ctx)()
 				act, step, err := daemon.heldActs().begin(ctx, call, daemonPresenceKindAuthKeyApprove, "auth_key/"+hex.EncodeToString(statement.SigningPublicKey),
 					func(ctx context.Context, act *daemonPresenceAct) (any, error) {
-						return running.SignPreApproval(ctx, statement, SidecarActConfirmed, act.check())
+						return running.SignPreApproval(call.WithDeviceUnlock(ctx, callCtx), statement, SidecarActConfirmed, act.check())
 					})
 				if err != nil {
 					return nil, err

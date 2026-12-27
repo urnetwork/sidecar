@@ -130,7 +130,7 @@ func (self *urAuthKeyAsked) lines() []string {
 		lines = append(lines, sidecar.HarnessSanitizeLine("They come in with "+self.shown+", and belong to no person."))
 	}
 	if self.preApproved {
-		return append(lines, "Nobody is asked: a device with this key is in at once. Keep the key as safe as a password.")
+		return append(lines, "Nobody is asked: a device with this key is in at once. Keep the key as safe as a password.", "This computer asks you to unlock it for that.")
 	}
 	return append(lines, "A device added with this key still waits for approval.")
 }
@@ -154,13 +154,16 @@ func (self *urAuthKeyAsked) sign(ctx context.Context, cli *urCli, network string
 	}
 	defer approval.Erase()
 	statement, reply := approval.Statement(), &sidecar.DaemonAuthKeyApproveReply{}
-	if err := cli.callDaemonPresence(ctx, sidecar.DaemonMethodAuthKeyApprove, &sidecar.DaemonAuthKeyApproveParams{
+	if err := cli.callDaemonUnlocking(ctx, sidecar.DaemonMethodAuthKeyApprove, &sidecar.DaemonAuthKeyApproveParams{
 		Network: network, SigningPublicKey: statement.SigningPublicKey, ReaderPublicKey: statement.ReaderPublicKey, TagIds: statement.TagIds,
 		MaxUses: statement.MaxUses, NotAfterMs: statement.NotAfter.UnixMilli(),
 	}, reply); err != nil {
 		return "", nil, err
 	}
 	if reply.Refusal != nil {
+		if reason, ok := strings.CutPrefix(reply.Refusal.Code, sidecar.DaemonRecoveryUnlockPrefix); ok {
+			return "", nil, urAuthKeyUnlockError(sidecar.PersonUnlockReason(reason))
+		}
 		return "", nil, urDeviceRefusalError(reply.Refusal)
 	}
 	signed, err := reply.Signed()
@@ -172,6 +175,16 @@ func (self *urAuthKeyAsked) sign(ctx context.Context, cli *urCli, network string
 		return "", nil, err
 	}
 	return made, signed.DelegationId, nil
+}
+
+// Why the statement wasn't signed: this computer wasn't unlocked for it. One that asked its person before and has nothing to
+// ask with now signs none (the root's person_unlock_device.go), so the words say where the person can make the key.
+func urAuthKeyUnlockError(reason sidecar.PersonUnlockReason) error {
+	text := urKeyUnlockRefusalWords(reason)
+	if reason.Unavailable() {
+		text += ". Make the key in the app on another device of yours, or leave out --pre-approved, and each device with the key waits for your approval"
+	}
+	return errors.New(text)
 }
 
 // The names of the network's keys by id, each with its statement's id in hex.

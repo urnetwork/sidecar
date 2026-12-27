@@ -3,8 +3,10 @@
 // The registration and the front of a computer's own address for outside assistants (assistant_server.go): §13.9's third
 // system publish, tls/443/assistant-<h>[.<scope>], beside the mail receiver's and the program shares'. It takes no tls/ grant
 // and asks no approval, since it lets nobody in: the person's switch opens it, held asks that again for the registration,
-// each stream and each connection, and each assistant needs a yes of its own. The sockets service holds the host to the
-// device that registers it (AssistantEvidence). Listen refuses every assistant- host, so nothing else reaches one.
+// each stream and each connection, and each assistant needs a yes of its own. On a cloud computer that switch is a grant in
+// the network's log (acl_assistant_publish.go), which the log's readers look for and this registration doesn't name. The sockets
+// service holds the host to the device that registers it (AssistantEvidence). Listen refuses every assistant- host, so
+// nothing else reaches one.
 
 package sidecar
 
