@@ -11,6 +11,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -141,6 +142,70 @@ func TestAKillAtEachCompileStepLeavesTheStoreLoadable(t *testing.T) {
 		restarted.Close()
 		cancel()
 	}
+}
+
+// The sink has a compile's state in force before any status shows that compile, so a host that looks at the status from
+// its sink finds the compile before it, and would find this one only at its next look. The host is told of each compile
+// once the status shows it, with the pin and the live forwarding Delegation a key set is promoted by (4.2.6's C8): once
+// for each the sink took, and once after a restart for the one in force. A compile the sink refused tells nothing.
+func TestTheHostHearsOfACompileOnceTheStatusShowsIt(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	world.rotate(world.recipient())
+	running, told := atomic.Pointer[Forwarder]{}, []ForwarderStatus{}
+	world.onCompiled = func(status ForwarderStatus) { told = append(told, status) }
+	// what a host sees that looks at the status as its sink takes a state
+	seen := []*bridge.AuthPin{}
+	look := func(state *bridge.BridgeState) error {
+		if forwarder := running.Load(); forwarder != nil {
+			seen = append(seen, forwarder.Status().CompiledPin)
+		}
+		return nil
+	}
+	states := 0
+	// every compile the sink took since the last check, and a restart's, was told by a status that shows it
+	check := func(what string, forwarder *Forwarder, restarts int) {
+		t.Helper()
+		pin, taken := world.net.log.State().Pin(), world.stateCount()-states
+		if taken+restarts == 0 || len(told) != taken+restarts {
+			t.Fatalf("%s: the host heard of %d compiles, and its sink took %d", what, len(told), taken)
+		}
+		for _, status := range append(told, forwarder.Status()) {
+			if !proto.Equal(status.CompiledPin, pin) || !proto.Equal(status.Decision.StatePin, pin) ||
+				status.Decision.State != BridgeSinkEnforcing || !bytes.Equal(status.ForwardDelegationId, world.delegationId) {
+				t.Fatalf("%s: the host heard %+v, and the log stands at %v", what, status, pin)
+			}
+		}
+		told, states = nil, states+taken
+	}
+
+	forwarder := world.forwarder()
+	running.Store(forwarder)
+	check("the first compile", forwarder, 0)
+	first := forwarder.Status().CompiledPin
+
+	world.sink.onState = look
+	world.net.mustPost(world.peer, bridge.SignedType_SIGNED_BRIDGE_ADDRESS, world.net.bridgeAddress(world.peer, testBridgeIpv4(100, 80, 3, 11)))
+	world.publish()
+	world.hint(forwarder)
+	if len(seen) != 1 || !proto.Equal(seen[0], first) {
+		t.Fatalf("CONTROL FAILED: as the sink took the state the status showed %v, not the compile before it, %v", seen, first)
+	}
+	check("the next compile", forwarder, 0)
+
+	refused := errors.New("the test refused the state")
+	world.sink.onState = func(state *bridge.BridgeState) error { return refused }
+	world.net.mustPost(world.peer, bridge.SignedType_SIGNED_BRIDGE_ADDRESS, world.net.bridgeAddress(world.peer, testBridgeIpv4(100, 80, 3, 12)))
+	world.publish()
+	world.hint(forwarder)
+	if len(told) != 0 {
+		t.Fatalf("the host heard of a state its sink refused: %+v", told)
+	}
+	world.sink.onState = nil
+	world.advance(forwarder, world.settings.CompileRetryMaxInterval)
+	check("the compile after a refusal", forwarder, 0)
+
+	forwarder.Close()
+	check("a restart", world.forwarder(), 1)
 }
 
 // Step 3: a head that is not the one the anchored network's base names is head_alarm and no state, and is not kept;

@@ -494,6 +494,9 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 	if self.settings.FreeMemoryAfterCompile {
 		debug.FreeOSMemory()
 	}
+	if taken && self.args.Compiled != nil {
+		self.args.Compiled(self.Status())
+	}
 	again := 0 < opened
 	bindingsAt := self.clock.Now()
 	// up to the first that does not reach api, as after a restart before the network is up: the rest, each of which would

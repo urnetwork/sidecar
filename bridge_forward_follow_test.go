@@ -310,6 +310,8 @@ type testForwarderWorld struct {
 	bindings map[Id][]byte
 	// run at each read of a binding before api answers it; an error fails the read
 	onBinding func(sidecarId Id) error
+	// what the Forwarder tells its host of each compile the sink took, nil for no one
+	onCompiled func(status ForwarderStatus)
 }
 
 // An X-Wing reader key from a label, the same on every run.
@@ -517,6 +519,7 @@ func (self *testForwarderWorld) forwarderIn(ctx context.Context) *Forwarder {
 			return nil, fmt.Errorf("%w: no binding", ErrSidecarBindingInvalid)
 		},
 		ClientLapsed: self.lapsed.Load,
+		Compiled:     self.onCompiled,
 		Store:        store,
 		Keys:         self.keys,
 		Sink:         sink,

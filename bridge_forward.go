@@ -545,9 +545,14 @@ type ForwarderArgs struct {
 	// forward_client_lapsed, so a host answers true only once its sink holds the lapse's pending, and no status reports
 	// a lapse while the posture still serves its state. Nil never.
 	ClientLapsed func() bool
-	Store        ForwarderStore
-	Keys         ForwarderKeys
-	Sink         ForwarderSink
+	// Hears the status that shows a compile the sink took, after each and once at the start for one in force since
+	// before a restart: on the loop's goroutine with no lock of the Forwarder's held, so it may call into the sink and
+	// the keys. The sink has its new state before any status shows its compile, so what a host does by a status, a key
+	// set's promotion (4.2.6's C8), it does from here and not from its sink. Nil tells no one.
+	Compiled func(status ForwarderStatus)
+	Store    ForwarderStore
+	Keys     ForwarderKeys
+	Sink     ForwarderSink
 	// The zones the names answer under (§12.9) from the start, which SetNameZones replaces, and the labels the zone
 	// publishes, which no client name shadows.
 	NameZones      []string
@@ -1127,6 +1132,9 @@ func (self *Forwarder) start() {
 		// a binding the state in force lacks, which api had not answered for before the restart: which peers' went with
 		// the process, so one compile asks for it, and waits for the next read as any compile does
 		self.wantCompileAt(startedAt)
+	}
+	if self.args.Compiled != nil && self.compiledInForce() {
+		self.args.Compiled(self.Status())
 	}
 }
 
