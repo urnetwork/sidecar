@@ -223,6 +223,8 @@ type SidecarMigrationRepo struct {
 	Error       string `json:"error,omitempty"`
 	// Whom the person let read the repo in the destination who can't read it in the source (storage_bring_readers.go).
 	ReaderIds []Id `json:"reader_ids,omitempty"`
+	// Why a merge left the repo in its source with no question asked, a StorageStays* value (storage_bring_rest.go).
+	Stayed string `json:"stayed,omitempty"`
 }
 
 // Whether this device moves the repo without a question: it is an admin of it, or joins the admins of its own member's.
@@ -544,6 +546,12 @@ type StorageMigrationMergeAccess struct {
 	Readmit func(ctx context.Context) ([]*StorageMigrateReadmit, error)
 	// The destination's repos from its own verified log, which a clash is found by; nil asks the engine's Repos.
 	Repos func(ctx context.Context) ([]*SidecarMigrationRepo, error)
+	// The source's repos from its own verified log as it is now, which a merge lists again before it counts them; nil keeps
+	// the list the merge was recorded with.
+	SourceRepos func(ctx context.Context) ([]*SidecarMigrationRepo, error)
+	// Judges who could read repoId in the destination's targetId who can't in the source: errStorageBringReaders for
+	// somebody the person hasn't let. Nil where the two stores have one log.
+	CheckReaders func(ctx context.Context, migrationId Id, repoId Id, targetId Id) error
 	// Files the repo's RepoCreate in the destination's log before it is placed there, idempotently under migrationId.
 	// Nil where the destination's log names the moved repos already.
 	CreateRepo func(ctx context.Context, migrationId Id, repoId Id) error
@@ -564,10 +572,11 @@ type StorageMigrationMergeAccess struct {
 	// merge. Nil where this device may not, which offers no keep both and leaves the source's names behind.
 	Rename func(ctx context.Context, names map[Id]string) error
 	// The two logs' config repos, and the seam their settings are read and signed through
-	// (storage_migrate_config_across.go). Nil where this device may not sign the destination's settings, which leaves
-	// the source's with it, unasked.
-	ConfigRepos func(ctx context.Context) (source Id, destination Id, err error)
-	Config      StorageConfigMergeSeam
+	// (storage_migrate_config_across.go). Config is nil where this device may not sign the destination's settings, which
+	// leaves the source's with it, unasked; ReadSettings then tells whether something stays.
+	ConfigRepos  func(ctx context.Context) (source Id, destination Id, err error)
+	Config       StorageConfigMergeSeam
+	ReadSettings StorageConfigMergeSeam
 	// The merge of a member's vault over these two stores (storage_migrate_merge_vault.go); nil offers none.
 	MergeVault StorageMergeFunc
 	// Releases the store clients if this access opened them for the migration.
@@ -2104,6 +2113,9 @@ func (self *storageMigrationRun) repoStep(ctx context.Context, repo *SidecarMigr
 			if storageMigrateSourceCut(repo.Step) || errors.Is(err, ErrStorageMergeRefused) {
 				return repo.Step, self.reopen(ctx, repo, SidecarMigrationMerge, err)
 			}
+			return repo.Step, err
+		}
+		if err := self.checkMergeReaders(ctx, repo, route); err != nil {
 			return repo.Step, err
 		}
 	}

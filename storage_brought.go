@@ -33,6 +33,8 @@ const (
 	StorageStaysAccess = "access"
 	// the person left it out
 	StorageStaysLeftOut = "left_out"
+	// another device never finished it here
+	StorageStaysUnfinished = "unfinished"
 )
 
 // What the bringing waits for (Waits). It goes on by itself.
@@ -71,17 +73,21 @@ type StorageBroughtName struct {
 
 // What didn't come along, still on this device.
 type StorageStayed struct {
-	Kind string `json:"kind"`
-	Name string `json:"name"`
+	// what StorageJoinActBring names, nil for a rule or a tag, which nothing brings
+	RepoId *Id    `json:"repo_id,omitempty"`
+	Kind   string `json:"kind"`
+	Name   string `json:"name"`
 	// a StorageStays* value
 	Reason string `json:"reason"`
 }
 
-// A repository that somebody could read in the network's storage who can't read it here. It isn't copied before the
-// person says yes to each.
+// A repository, or another part of what comes along, that somebody could read in the network's storage who can't read it
+// here. It isn't copied before the person says yes to each.
 type StorageBroughtReader struct {
 	RepoId Id     `json:"repo_id"`
-	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	// "" for what has no name, which Kind says
+	Name string `json:"name"`
 	// the people's names, and how many there are
 	People      []string `json:"people"`
 	PeopleCount int64    `json:"people_count"`

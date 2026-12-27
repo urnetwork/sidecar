@@ -64,8 +64,8 @@ type storageBringRecord struct {
 	Imports []Id `json:"imports,omitempty"`
 	// what stays here, by repo, and why (StorageStays*)
 	Stays map[string]string `json:"stays,omitempty"`
-	// rules and tags of this device's that were not signed into the network's
-	Settings []string                             `json:"settings,omitempty"`
+	// rules and tags of this device's that were not signed into the network's, by migration
+	Settings map[string][]string                  `json:"settings,omitempty"`
 	Readers  map[string]*storageBringReaderAnswer `json:"readers,omitempty"`
 	Tries    map[string]int                       `json:"tries,omitempty"`
 	// the merge whose end the person has read, and when each ended
@@ -190,7 +190,11 @@ func (self *Sidecar) updateStorageBringRecord(change func(record *storageBringRe
 func (self *storageBringRecord) clone() *storageBringRecord {
 	copied := *self
 	copied.Yes, copied.No, copied.Opened = bytes.Clone(self.Yes), bytes.Clone(self.No), bytes.Clone(self.Opened)
-	copied.Imports, copied.Seen, copied.Settings = slices.Clone(self.Imports), slices.Clone(self.Seen), slices.Clone(self.Settings)
+	copied.Imports, copied.Seen = slices.Clone(self.Imports), slices.Clone(self.Seen)
+	copied.Settings = map[string][]string{}
+	for key, value := range self.Settings {
+		copied.Settings[key] = slices.Clone(value)
+	}
 	copied.Stays, copied.Tries, copied.DoneMs = map[string]string{}, map[string]int{}, map[string]int64{}
 	for key, value := range self.Stays {
 		copied.Stays[key] = value
@@ -424,7 +428,7 @@ func (self *Sidecar) answerStorageBring(ctx context.Context, engine *StorageMigr
 		key := clash.RepoId.String()
 		if clash.ClashId != nil && clash.Review {
 			approved, left := storageBringSettings(clash.ReviewItems)
-			if err := self.updateStorageBringRecord(func(record *storageBringRecord) { record.Settings = left }); err != nil {
+			if err := self.updateStorageBringRecord(func(record *storageBringRecord) { record.Settings[migration.MigrationId.String()] = left }); err != nil {
 				return migration, StorageBringWaitsRetry, err
 			}
 			next, err := engine.ApproveConfigMerge(ctx, *clash.ClashId, approved, SidecarActConfirmed)
@@ -433,7 +437,12 @@ func (self *Sidecar) answerStorageBring(ctx context.Context, engine *StorageMigr
 		if clash.ClashId != nil {
 			choice := storageBringChoice(clash.Choices)
 			if choice == SidecarMigrationSkip {
-				if err := stay(clash.RepoId, StorageStaysDiffers); err != nil {
+				reason := StorageStaysDiffers
+				if clash.Kind == protocol.RepoKind_REPO_KIND_CONFIG && clash.Error == "" {
+					// no merge was offered, since this device may not sign the network's settings
+					reason = StorageStaysRules
+				}
+				if err := stay(clash.RepoId, reason); err != nil {
 					return migration, StorageBringWaitsRetry, err
 				}
 			}

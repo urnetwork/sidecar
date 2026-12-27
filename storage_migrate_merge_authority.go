@@ -66,6 +66,7 @@ func (self *Sidecar) storageMigrationAuthority() StorageMigrationMergeAuthority 
 			return storageMigrationFreezeSource(ctx, self, source)
 		},
 		CreateRepo:   self.storageBringCreateRepo,
+		CheckReaders: self.storageBringCheckReaders,
 		RefileGrants: storageMergeRefileGrants,
 	}
 }

@@ -49,14 +49,9 @@ func (self *Sidecar) storageJoinViewNow() *storageJoinView {
 	}
 	view := &storageJoinView{record: record}
 	if engine := self.StorageMigrations(); engine != nil {
-		for _, migration := range engine.migrationSnapshot() {
-			// ids grow with their time, so the last is the newest
-			if storageBringsIsland(migration, identity.SidecarId) {
-				view.merge = migration
-			}
-		}
+		view.merge = self.storageJoinPageMerge(record, engine.migrationSnapshot(), identity.SidecarId)
 	}
-	if view.merge != nil && !(view.merge.State == SidecarMigrationDone && slices.Contains(record.Seen, view.merge.MigrationId)) {
+	if view.merge != nil {
 		view.setHolder(view.merge.Destinations[0])
 		switch {
 		case view.merge.State == SidecarMigrationDone:
@@ -70,7 +65,6 @@ func (self *Sidecar) storageJoinViewNow() *storageJoinView {
 		}
 		return view
 	}
-	view.merge = nil
 	status := self.StoreJoinStatus()
 	if status.Joined != nil {
 		// this device uses its network's storage, and nothing of its own waits
@@ -99,6 +93,29 @@ func (self *Sidecar) storageJoinViewNow() *storageJoinView {
 		view.stage = StorageJoinPageLooking
 	}
 	return view
+}
+
+// The merge the page is about, of migrations, oldest first: the newest that hasn't ended, or whose end the person hasn't read,
+// or that left a repo here which can still come. nil for none.
+func (self *Sidecar) storageJoinPageMerge(record *storageBringRecord, migrations []*SidecarMigration, sidecarId Id) *SidecarMigration {
+	inUse, _ := self.storageJoinInUse()
+	var merge *SidecarMigration
+	// a later merge out of the same storage took over what an earlier one left
+	newer := map[string]bool{}
+	for _, migration := range slices.Backward(migrations) {
+		source := string(migration.Source.GenesisSha256)
+		if !storageBringsIsland(migration, sidecarId) || newer[source] {
+			continue
+		}
+		newer[source] = true
+		ended := migration.State == SidecarMigrationDone && slices.Contains(record.Seen, migration.MigrationId)
+		// a device that uses its own storage again has nothing in the network's to add to
+		stays := bytes.Equal(inUse.GenesisSha256, migration.Destinations[0].GenesisSha256) && slices.ContainsFunc(migration.Repos, storageBringStayed)
+		if merge == nil && (!ended || stays) {
+			merge = migration
+		}
+	}
+	return merge
 }
 
 func (self *storageJoinView) setHolder(ref StorageStoreRef) {
@@ -268,13 +285,13 @@ func storageBroughtReaders(migration *SidecarMigration) []*StorageBroughtReader 
 	for _, clash := range migration.Clashes {
 		if clash.ClashId == nil && clash.Reason == SidecarMigrationClashReaders {
 			readers = append(readers, &StorageBroughtReader{
-				RepoId: clash.RepoId, Name: clash.Name, People: slices.Clone(clash.ReaderNames), PeopleCount: int64(len(clash.ReaderNames)),
+				RepoId: clash.RepoId, Kind: cmp.Or(storageBroughtKind(clash.Kind), StorageBroughtSettings), Name: clash.Name, People: slices.Clone(clash.ReaderNames), PeopleCount: int64(len(clash.ReaderNames)),
 				Mark: storageBringReadersMark(clash.ReaderIds),
 			})
 		}
 	}
 	slices.SortFunc(readers, func(a, b *StorageBroughtReader) int {
-		return cmp.Or(cmp.Compare(a.Name, b.Name), a.RepoId.Cmp(b.RepoId))
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Name, b.Name), a.RepoId.Cmp(b.RepoId))
 	})
 	return readers
 }
@@ -298,12 +315,12 @@ func (self *storageBringRecord) stayed(migration *SidecarMigration) []*StorageSt
 			continue
 		}
 		stays = append(stays, &StorageStayed{
-			Kind: cmp.Or(storageBroughtKind(repo.Kind), StorageBroughtSettings), Name: repo.Name,
-			Reason: cmp.Or(self.Stays[repo.RepoId.String()], StorageStaysLeftOut),
+			RepoId: storageMigrateCloneId(&repo.RepoId), Kind: cmp.Or(storageBroughtKind(repo.Kind), StorageBroughtSettings), Name: repo.Name,
+			Reason: cmp.Or(self.Stays[repo.RepoId.String()], repo.Stayed, StorageStaysLeftOut),
 		})
 	}
 	slices.SortFunc(stays, func(a, b *StorageStayed) int { return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Name, b.Name)) })
-	for _, line := range self.Settings {
+	for _, line := range self.Settings[migration.MigrationId.String()] {
 		stays = append(stays, &StorageStayed{Kind: StorageBroughtSettings, Name: line, Reason: StorageStaysAccess})
 	}
 	return stays
@@ -387,10 +404,61 @@ func (self *Sidecar) ActOnStorageJoin(ctx context.Context, act *StorageJoinAct, 
 		}); err != nil {
 			return err
 		}
+	case StorageJoinActBring:
+		if err := self.bringStayed(ctx, view, act.RepoId, origin); err != nil {
+			return err
+		}
 	default:
 		return errInvalidSettings
 	}
 	self.StorageChanged()
+	return nil
+}
+
+// Has the ended merge try repoId again, or all that stayed where it is nil. What was said about their readers is forgotten
+// before the merge has them, so that no run answers by it.
+func (self *Sidecar) bringStayed(ctx context.Context, view *storageJoinView, repoId *Id, origin SidecarActOrigin) error {
+	engine := self.StorageMigrations()
+	if engine == nil || view.stage != StorageJoinPageDone {
+		return ErrStorageJoinUnknown
+	}
+	repoIds := []Id{}
+	for _, repo := range view.merge.Repos {
+		if storageBringStayed(repo) && (repoId == nil || repo.RepoId == *repoId) {
+			repoIds = append(repoIds, repo.RepoId)
+		}
+	}
+	if len(repoIds) == 0 {
+		return ErrStorageJoinUnknown
+	}
+	key := view.merge.MigrationId.String()
+	if err := self.updateStorageBringRecord(func(record *storageBringRecord) {
+		for _, repoId := range repoIds {
+			delete(record.Readers, repoId.String())
+			delete(record.Tries, repoId.String())
+			delete(record.Stays, repoId.String())
+		}
+		delete(record.DoneMs, key)
+		record.Seen = slices.DeleteFunc(record.Seen, func(migrationId Id) bool { return migrationId == view.merge.MigrationId })
+		record.Yes, record.No = bytes.Clone(view.genesisSha256), nil
+	}); err != nil {
+		return err
+	}
+	if _, err := engine.BringSkipped(ctx, view.merge.MigrationId, repoIds, origin); err != nil {
+		// the merge stands as it ended, and so does what was said of it
+		return errors.Join(err, self.updateStorageBringRecord(func(record *storageBringRecord) {
+			for _, repoId := range repoIds {
+				if reason, ok := view.record.Stays[repoId.String()]; ok {
+					record.Stays[repoId.String()] = reason
+				}
+			}
+			if doneMs, ok := view.record.DoneMs[key]; ok {
+				record.DoneMs[key] = doneMs
+			}
+			record.Seen, record.Yes, record.No = slices.Clone(view.record.Seen), bytes.Clone(view.record.Yes), bytes.Clone(view.record.No)
+		}))
+	}
+	self.startStorageBring()
 	return nil
 }
 

@@ -86,8 +86,10 @@ const (
 	StorageJoinActAskAgain = "ask_again"
 	// who could read RepoId there may, or it stays on this device
 	StorageJoinActReaders = "readers"
-	// the end was read
+	// the end was read. The page can be opened again while a repository stayed
 	StorageJoinActSeen = "seen"
+	// RepoId, which stayed, is tried again, or everything that stayed where it is nil. Who could read it there is asked anew
+	StorageJoinActBring = "bring"
 )
 
 // One act of the page (Sidecar.ActOnStorageJoin). It is the person's alone, confirmed.

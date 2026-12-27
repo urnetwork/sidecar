@@ -6,6 +6,9 @@
 //	judged   before the destination's log names the repo, and so before any key or byte of it goes: the destination's
 //	         newest verified state with the repo's row put in as the merge would file it, its grants among it, asked for
 //	         every standing device but those of this device's own person
+//	into     a repo that goes into one that is there already is judged the same way, before its source is cut and again before
+//	         the first write: whoever reads that one there, and can't read this one here. Settings are not asked about: the
+//	         page names them, and only names of devices are signed
 //	asked    where one of them could read it there and can't here, the repo waits as a clash of its own (readers), whole
 //	         in the source, and the other repos go on. The person's yes is kept with the repo and names those devices: a
 //	         later one, by a rule that changed since, asks again. A no leaves the repo in the source
@@ -14,6 +17,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -45,6 +49,27 @@ func (self *storageBringReadersError) Unwrap() error {
 
 // The merge authority's CreateRepo: the readers judged, then the RepoCreate.
 func (self *Sidecar) storageBringCreateRepo(ctx context.Context, source *StorageMigrationStoreClients, destination *StorageMigrationStoreClients, migrationId Id, repoId Id) error {
+	if err := self.judgeStorageBringReaders(ctx, source, destination, migrationId, repoId, func(from *ConfigState, to *ConfigState, sidecarId Id) ([]Id, error) {
+		return storageBringReaders(from, to, sidecarId, repoId, self.clock.Now())
+	}); err != nil {
+		return err
+	}
+	return storageMergeCreateRepo(ctx, source, destination, migrationId, repoId)
+}
+
+// The merge authority's CheckReaders: the readers of the destination's targetId judged, which repoId is merged into.
+func (self *Sidecar) storageBringCheckReaders(ctx context.Context, source *StorageMigrationStoreClients, destination *StorageMigrationStoreClients, migrationId Id, repoId Id, targetId Id) error {
+	return self.judgeStorageBringReaders(ctx, source, destination, migrationId, repoId, func(from *ConfigState, to *ConfigState, sidecarId Id) ([]Id, error) {
+		return storageBringReadersInto(from, to, sidecarId, repoId, targetId, self.clock.Now())
+	})
+}
+
+// Asks readers of both logs' newest states, and answers a storageBringReadersError unless the person let each of them read
+// repoId.
+func (self *Sidecar) judgeStorageBringReaders(
+	ctx context.Context, source *StorageMigrationStoreClients, destination *StorageMigrationStoreClients, migrationId Id, repoId Id,
+	readers func(from *ConfigState, to *ConfigState, sidecarId Id) ([]Id, error),
+) error {
 	from, err := source.Refresh(ctx)
 	if err != nil {
 		return err
@@ -57,24 +82,22 @@ func (self *Sidecar) storageBringCreateRepo(ctx context.Context, source *Storage
 	if identity == nil {
 		return ErrSidecarNoIdentity
 	}
-	readerIds, err := storageBringReaders(from, to, identity.SidecarId, repoId, self.clock.Now())
-	if err != nil {
+	readerIds, err := readers(from, to, identity.SidecarId)
+	if err != nil || len(readerIds) == 0 {
 		return err
 	}
-	if 0 < len(readerIds) {
-		allowed := []Id{}
-		if engine := self.StorageMigrations(); engine != nil {
-			if migration, err := engine.Get(migrationId); err == nil {
-				if repo := migration.repo(repoId); repo != nil {
-					allowed = repo.ReaderIds
-				}
+	allowed := []Id{}
+	if engine := self.StorageMigrations(); engine != nil {
+		if migration, err := engine.Get(migrationId); err == nil {
+			if repo := migration.repo(repoId); repo != nil {
+				allowed = repo.ReaderIds
 			}
 		}
-		if slices.ContainsFunc(readerIds, func(readerId Id) bool { return !slices.Contains(allowed, readerId) }) {
-			return &storageBringReadersError{ids: readerIds, names: storageBringReaderNames(ctx, destination, to, readerIds)}
-		}
 	}
-	return storageMergeCreateRepo(ctx, source, destination, migrationId, repoId)
+	if slices.ContainsFunc(readerIds, func(readerId Id) bool { return !slices.Contains(allowed, readerId) }) {
+		return &storageBringReadersError{ids: readerIds, names: storageBringReaderNames(ctx, destination, to, readerIds)}
+	}
+	return nil
 }
 
 // The devices that the destination's log lets read repoId once this device's merge filed it there, and the source's log
@@ -88,16 +111,40 @@ func storageBringReaders(from *ConfigState, to *ConfigState, sidecarId Id, repoI
 		// its owner's devices alone read it, in either log, and the merge files it for this device's own person only
 		return nil, nil
 	}
-	fromAcl, err := from.Acl()
-	if err != nil {
-		return nil, err
-	}
 	toAcl, err := storageBringAclWith(from, to, sidecarId, repoId, now)
 	if err != nil {
 		return nil, err
 	}
+	return storageBringReadersOf(from, to, toAcl, sidecarId, repoId, repoId, now)
+}
+
+// The devices that read the destination's targetId, which repoId is merged into, and that the source's log doesn't let read
+// repoId, as storageBringReaders.
+func storageBringReadersInto(from *ConfigState, to *ConfigState, sidecarId Id, repoId Id, targetId Id, now time.Time) ([]Id, error) {
+	row, target := from.Repo(repoId), to.Repo(targetId)
+	if row == nil || target == nil {
+		return nil, fmt.Errorf("%w: a log names no such repo", errStorageMergeRepoDiffers)
+	}
+	if aclRepoRowOwnerBound(row) && aclRepoRowOwnerBound(target) && bytes.Equal(row.GetOwnerMemberId(), target.GetOwnerMemberId()) {
+		// one person's, in either log
+		return nil, nil
+	}
+	toAcl, err := to.Acl()
+	if err != nil {
+		return nil, err
+	}
+	return storageBringReadersOf(from, to, toAcl, sidecarId, repoId, targetId, now)
+}
+
+// The standing devices, none of sidecarId's own person's, that toAcl lets read targetId and from doesn't let read repoId, in
+// id order.
+func storageBringReadersOf(from *ConfigState, to *ConfigState, toAcl *AclState, sidecarId Id, repoId Id, targetId Id, now time.Time) ([]Id, error) {
+	fromAcl, err := from.Acl()
+	if err != nil {
+		return nil, err
+	}
 	ownMemberId, ownMember := configRowMember(to.SidecarRow(sidecarId))
-	reads := func(acl *AclState, readerId Id) bool {
+	reads := func(acl *AclState, readerId Id, repoId Id) bool {
 		return acl.EvsAccess(AclSidecarSubject(readerId), repoId, AclTokenAudienceEvs, now).Rights.Has(AclEvsRead)
 	}
 	readerIds := []Id{}
@@ -106,7 +153,7 @@ func storageBringReaders(from *ConfigState, to *ConfigState, sidecarId Id, repoI
 		if memberId, member := configRowMember(device); !standing || readerId == sidecarId || ownMember && member && memberId == ownMemberId {
 			continue
 		}
-		if reads(toAcl, readerId) && !reads(fromAcl, readerId) {
+		if reads(toAcl, readerId, targetId) && !reads(fromAcl, readerId, repoId) {
 			readerIds = append(readerIds, readerId)
 		}
 	}
