@@ -19,9 +19,11 @@
 // of each of the signer's hosts, or url for one alone), certificate and key (the broker's client certificate and its
 // private key, PEM) and ca (the certificates the signer's own chains to, PEM), the connection TLS 1.3 alone. No hostname
 // is written here: the urls are the vault's.
-// The hosts share one database, so any of them answers for all: a call that doesn't reach one, or that one answers with
-// a server's error, goes to the next within the call's one bound, and the host that answered is asked first from then
-// on. A sign asked twice re-signs to the same bytes, so nothing is authorized twice by it.
+// The hosts must share one database, with the caps and stops, and one Redis, with the tickets; then any of them answers
+// for all. With a Redis each, one ticket could be signed twice for two payees (xops' COMPUTE-OPERATIONS.md, "The search
+// signer's hosts"). So a call that doesn't reach one, or that one answers with a server's error, goes to the next
+// within the call's one bound, and the host that answered is asked first from then on. A sign asked twice re-signs to
+// the same bytes, so nothing is authorized twice by it.
 // A block whose file does not read holds no client, and every search answers capacity. A test's fake stands in
 // (computeservice's search fixture).
 //
