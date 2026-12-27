@@ -193,24 +193,29 @@ func TestTheFirstCodeNeedsNoUnlockWhereNoneCanBeAskedFor(t *testing.T) {
 }
 
 // Only the process that anchored the network on its own device's draft started it. One that finds a network started, by
-// itself before a restart or by another device, did not.
+// itself before a restart or by another device, did not. A draft that an earlier process left is the next one's start.
 func TestAStartIsOfTheProcessThatMadeIt(t *testing.T) {
 	for _, test := range []struct {
 		name       string
 		own, draft bool
+		restart    bool
 		starts     bool
 	}{
 		{name: "its own draft", own: true, draft: true, starts: true},
+		{name: "its own draft, from before a restart", own: true, draft: true, restart: true, starts: true},
 		{name: "its own, started before", own: true},
 		{name: "another device was first", draft: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			world := newNetworkStartWorld(t)
-			owner := testNetworkStarter()
-			if test.own {
-				owner.sidecarId = world.sidecar.currentIdentity().SidecarId
+			running, owner := world.sidecar, testNetworkStarter()
+			if test.restart {
+				running = world.restart(running, 2)
 			}
-			source, err := world.sidecar.firstUseStore(world.api.networkId)
+			if test.own {
+				owner.sidecarId = running.currentIdentity().SidecarId
+			}
+			source, err := running.firstUseStore(world.api.networkId)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -218,10 +223,10 @@ func TestAStartIsOfTheProcessThatMadeIt(t *testing.T) {
 			if !test.draft {
 				clearDraft = nil
 			}
-			if err := world.follower(world.sidecar).trustFirstUseGenesis(source, world.genesis(owner), clearDraft); err != nil {
+			if err := world.follower(running).trustFirstUseGenesis(source, world.genesis(owner), clearDraft); err != nil {
 				t.Fatal(err)
 			}
-			if started := !world.sidecar.firstCode.startedAt.IsZero(); started != test.starts {
+			if started := !running.firstCode.startedAt.IsZero(); started != test.starts {
 				t.Errorf("started here: %t", started)
 			}
 		})

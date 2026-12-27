@@ -5,9 +5,10 @@
 // (daemon_recovery.go), and the person who has one such computer alone has no other device to make a code on. So the first
 // one passes without it, and what holds that to the first is judged here, from this process's own knowledge and the log's:
 //
-//	start   this process anchored the network on the genesis that this device itself drew and posted, no longer ago than
+//	start   this process anchored the network on the genesis that this device itself drew, no longer ago than
 //	        firstRecoveryCodeWait. It is kept in memory, so a restart ends it, and a device that finds a network started
-//	        has none
+//	        has none. Where a process stops after it posted the genesis and before it anchored it, the next one finishes the
+//	        kept draft: that is the start then, with a wait of its own
 //	device  the log's genesis names this device
 //	none    the log holds no code of the person's, and none that waits for others to sign
 //	once    one binding takes it. One that came to nothing gives it back
@@ -73,7 +74,7 @@ func (self *ConfigAuthority) EntryTimeAtOnce(n uint64) (time.Time, bool) {
 var _ SidecarAuthorityStarter = (*ConfigAuthority)(nil)
 var _ SidecarAuthorityTimes = (*ConfigAuthority)(nil)
 
-// Notes that this process started networkId just now: it anchored on the genesis of its own draft.
+// Notes that this process started networkId just now: it anchored on the genesis of this device's own draft.
 func (self *Sidecar) noteStartedHere(networkId Id) {
 	self.firstCode.stateLock.Lock()
 	defer self.firstCode.stateLock.Unlock()
