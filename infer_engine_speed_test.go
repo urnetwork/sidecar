@@ -78,7 +78,7 @@ func TestInferLocalCatalogSaysWhichModelIsTooSlowHere(t *testing.T) {
 	}
 }
 
-// The library for Linux ends its process on a processor without AVX, so no model is offered there; the others run without.
+// The library for Linux ends its process on a processor without AVX, so no model is offered there. The one for macOS runs without.
 func TestInferLocalCatalogNamesAProcessorWithoutAvx(t *testing.T) {
 	settings := DefaultInferSettings()
 	manifest, err := InferReleaseManifest(settings)

@@ -595,7 +595,8 @@ func TestModelDownloadFetchesWholeFile(t *testing.T) {
 		names = append(names, entry.Name())
 	}
 	sha := world.file.Sha256
-	if want := []string{sha, sha + ".index", sha + ".whole"}; !slices.Equal(names, want) {
+	// the engine opens no model whose name has another ending
+	if want := []string{sha + ".index", sha + ".litertlm", sha + ".whole"}; !slices.Equal(names, want) {
 		t.Fatalf("the directory holds %v", names)
 	}
 
