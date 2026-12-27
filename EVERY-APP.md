@@ -94,7 +94,7 @@ A journey drives the sdk, so each run also notes which pages and calls it made i
 | secret-saved | Keep a value saved by its name for one destination, and erase it | T41 |  | Privacy SidecarPrivacy |  | privacy | SavesAValueByNameAndErasesIt |
 | bot-review | See a result checked, and a review that didn't pass | T29 T69 T70 T71 | BOT-10 | Deliveries Reviewer AgentReviewer ProgramReviewer | 31 |  | HasADeliveryReviewed TriesAReviewedDeliveryAgain DecidesAHeldDelivery |
 | bot-memory | See, erase and switch off what the bot remembers | T30 | BOT-12 | Memory |  | memory | KeepsMemoryOff |
-| bot-attached | Run in a harness of one's own computer, answer what it asks | T2 T19 T20 T21 T22 | BOT-5 BOT-6 | Harnesses AttachedRuns |  |  | AnswersItsOwnHarness |
+| bot-attached | Run in a harness of one's own computer, answer what it asks (our code proved with a stand-in list; a released app offers it only after the live check) | T2 T19 T20 T21 T22 | BOT-5 BOT-6 | Harnesses AttachedRuns |  |  | AnswersItsOwnHarness |
 
 ## Models, limits and pay
 
