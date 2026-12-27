@@ -369,7 +369,7 @@ func (self *programImportCeilings) get(ctx context.Context) *ProgramRunCeilings 
 	return self.ceilings
 }
 
-// Caps spec's budget by the person's ceilings, a run's by the day's, as a run's check holds it (ProgramRun.check), and
+// Caps spec's budget by the person's ceilings, a run's by the day's, by a run's own rule (ProgramRunCeilings.hold), and
 // drops the file's budget id; where the ceilings do not read, the budget is dropped (see the file header).
 func (self *ProgramImport) capBudget(ctx context.Context, spec *HarnessAgentSpec, row *ProgramImportSheetAgent,
 	ceilings *programImportCeilings) error {
@@ -387,17 +387,8 @@ func (self *ProgramImport) capBudget(ctx context.Context, spec *HarnessAgentSpec
 		row.BudgetCapped = true
 		return nil
 	}
-	capTo := func(value uint64, ceiling uint64) uint64 {
-		if ceiling != 0 && ceiling < value {
-			return ceiling
-		}
-		return value
-	}
-	capped := &ProgramImportSheetBudget{
-		DayNanoUsd:   capTo(asked.DayNanoUsd, limit.DayNanoUsd),
-		MonthNanoUsd: capTo(asked.MonthNanoUsd, limit.MonthNanoUsd),
-		RunNanoUsd:   capTo(asked.RunNanoUsd, limit.DayNanoUsd),
-	}
+	held := limit.hold(asked)
+	capped := &ProgramImportSheetBudget{DayNanoUsd: held.DayNanoUsd, MonthNanoUsd: held.MonthNanoUsd, RunNanoUsd: held.RunNanoUsd}
 	row.Budget = capped
 	row.BudgetCapped = *capped != *row.FileBudget
 	// the importer's own id, never the file's

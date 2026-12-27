@@ -154,7 +154,9 @@ type EnclaveSettingsFile struct {
 	// "agents" or "indexer" (§11.10).
 	Role     string `json:"role"`
 	Provider string `json:"provider"`
-	Label    string `json:"label"`
+	// Whether this agents' enclave may use the person's own provider keys (provider_key_enclave.go), on their word alone.
+	ProviderKeys bool   `json:"provider_keys,omitempty"`
+	Label        string `json:"label"`
 	// §11.8's mode: auto, exits, none or direct.
 	Egress string `json:"egress"`
 	// The enclave's Harness settings, one JSON object, HARN's to read; empty for none.
@@ -212,6 +214,8 @@ func (self *EnclaveSettingsFile) check(enclaveId Id, settings *EnclaveSettings) 
 		return fmt.Errorf("%w: another enclave's", ErrEnclaveSettingsInvalid)
 	case !known:
 		return fmt.Errorf("%w: role", ErrEnclaveSettingsInvalid)
+	case self.ProviderKeys && self.Role != "agents":
+		return fmt.Errorf("%w: provider key copy", ErrEnclaveSettingsInvalid)
 	case settings.SettingsIncarnationMaxCount < len(self.Incarnations):
 		return fmt.Errorf("%w: %d incarnations", ErrEnclaveSettingsInvalid, len(self.Incarnations))
 	case settings.SettingsChipIdMaxCount < len(self.ChipIds):

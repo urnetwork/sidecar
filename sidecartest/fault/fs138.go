@@ -136,7 +136,7 @@ func (self *fs138World) setup(ctx context.Context, net *Net) error {
 		self.repoIds = append(self.repoIds, repoId)
 		self.heads[repoId] = uint64(2 + i)
 		repoObject, err := sidecar.MarshalEvsRepoObject(&protocol.EvsRepoObject{
-			RepoId: repoId.Bytes(), Kind: kind, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: sidecar.EvsRepoFormat1,
+			RepoId: repoId.Bytes(), Kind: kind, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: sidecar.EvsRepoFormat2,
 			NetworkId: self.world.NetworkId().Bytes(),
 		})
 		if err != nil {

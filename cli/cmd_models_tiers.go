@@ -159,7 +159,7 @@ func urModelTiersLines(page *sidecar.ModelTiersPage, isNumbered bool) []string {
 			companies = append(companies, urModelTierCompany(company))
 			if company.OffRule != "" {
 				outside = append(outside, "    "+sidecar.HarnessSanitizeLine(company.Name)+
-					" isn't available for your network yet, because we don't know who owns its machines. Your network's owner can allow it.")
+					" isn't available for your network, because we don't know who owns its machines. Your network's owner can allow it.")
 			}
 		}
 		if 0 < len(companies) {

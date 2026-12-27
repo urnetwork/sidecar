@@ -115,7 +115,6 @@ func newFiWorld(t *testing.T) *fiWorld {
 		t.Fatal(err)
 	}
 	settings := evsservice.DefaultEvsSettings()
-	settings.InstanceFormat = sidecar.EvsRepoFormat1
 	settings.BatchFlushDelay = 0
 	settings.PushUnknownRereadInterval = 0
 	// the clock stands still between steps, so a cached repo/ would never lapse
@@ -147,7 +146,7 @@ func newFiWorld(t *testing.T) *fiWorld {
 	}
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
 		RepoId: world.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
-		Format: sidecar.EvsRepoFormat1, NetworkId: world.networkId.Bytes(),
+		Format: sidecar.EvsRepoFormat2, NetworkId: world.networkId.Bytes(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -686,7 +685,7 @@ func newFiHandWorld(t *testing.T) *fiHandWorld {
 	put(sidecar.EvsPlaceKey(world.repoId), placeBytes)
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
 		RepoId: world.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
-		Format: sidecar.EvsRepoFormat1, NetworkId: world.networkId.Bytes(),
+		Format: sidecar.EvsRepoFormat2, NetworkId: world.networkId.Bytes(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1304,7 +1303,7 @@ func fiShredRun(t *testing.T, authorized bool) *Result {
 			}
 			repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
 				RepoId: world.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_SHREDDING,
-				Format: sidecar.EvsRepoFormat1, NetworkId: world.networkId.Bytes(), DeletionId: deletionId.Bytes(),
+				Format: sidecar.EvsRepoFormat2, NetworkId: world.networkId.Bytes(), DeletionId: deletionId.Bytes(),
 			})
 			if err != nil {
 				return err

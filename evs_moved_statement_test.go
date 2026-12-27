@@ -477,7 +477,6 @@ func TestEvsMovedSeamComparesNoAuthPins(t *testing.T) {
 func TestEvsMovedHistoryPinnedInTheSourceLogReads(t *testing.T) {
 	for _, admitted := range []bool{false, true} {
 		world := newEvsTestWorld(t)
-		world.format2Reader = true
 		world.authVersion = 9
 		world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
 		world.push(&evsTestChange{path: "b.txt", content: []byte("2")})

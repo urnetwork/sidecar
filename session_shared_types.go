@@ -50,7 +50,7 @@ type sharedSessionCopy struct {
 	// the copy's agent, in this device's Harness
 	Agent    Id    `json:"agent"`
 	AtMillis int64 `json:"at_millis"`
-	// the files it got, and those that were too large
+	// the files it got, and those left out: too large, too many or with a secret
 	FileCount    int `json:"file_count"`
 	LeftOutCount int `json:"left_out_count"`
 }

@@ -77,35 +77,25 @@ func TestStorageMigrateMergeGitBringsABranchTheDestinationLacks(t *testing.T) {
 }
 
 // A branch whose tip needs a git-lfs object comes over with it, though the store lists the branch first, and so does one
-// whose object the source lost: that is nothing the merge could lose. Outside the format2 gate the destination has no
-// store for the object, and the merge ends there, before the branch. The source's search index stays behind.
+// whose object the source lost: that is nothing the merge could lose. The source's search index stays behind.
 func TestStorageMigrateMergeGitBringsItsLfsObjects(t *testing.T) {
 	for _, row := range []struct {
-		name               string
-		held, admitted, on bool
-	}{{name: "held", held: true, admitted: true, on: true}, {name: "lost", held: false, admitted: true, on: true}, {name: "outside the gate", held: true, admitted: false, on: false}} {
+		name string
+		held bool
+	}{{name: "held", held: true}, {name: "lost", held: false}} {
 		func() {
 			defer nameTestCase(t, row.name)()
 			source, destination, args := storageMergeGitTest(t)
 			content := []byte("a large object")
 			oid := EvsLfsOid(sha256.Sum256(content))
 			pointer := fmt.Sprintf("version %s\noid sha256:%s\nsize %d\n", evsLfsPointerVersions[0], oid, len(content))
-			gate := func(publisher *evsTestPublisher, admitted bool) {
-				client := publisher.writer.test.client
-				client.stateLock.Lock()
-				defer client.stateLock.Unlock()
-				client.format2Source = func() (bool, bool) { return admitted, true }
-			}
 			for _, publisher := range []*evsTestPublisher{source, destination} {
 				for _, path := range []string{EvsLfsPath(oid), "big.bin", ".gitattributes"} {
 					publisher.writer.server.know(path)
 				}
-				publisher.writer.server.format2 = true
-				publisher.writer.test.client.EnableFormat2Reader()
 				objects := publisher.writer.world.otherRef(EvsLfsRefName)
 				objects.mode = protocol.EvsRefMode_EVS_REF_FILE
 				evsPrefixTestSealName(t, objects, string(EvsLfsRefName))
-				gate(publisher, true)
 			}
 			index := source.writer.world.otherRef(EvsIndexRefName)
 			index.mode = protocol.EvsRefMode_EVS_REF_FILE
@@ -124,15 +114,7 @@ func TestStorageMigrateMergeGitBringsItsLfsObjects(t *testing.T) {
 			if err != nil || len(listing.Refs) == 0 || listing.Refs[0].GetRefMode() != protocol.EvsRefMode_EVS_REF_GIT || (len(listing.Refs) == 3) != row.held {
 				t.Fatalf("the source lists %+v, %v", listing, err)
 			}
-			gate(destination, row.admitted)
 			result, err := storageMergeGeneral(t.Context(), args)
-			if !row.on {
-				posted := len(destination.writer.server.postedStatements)
-				if !errors.Is(err, ErrStorageMergeRefused) || !errors.Is(err, ErrEvsFormatUnsupported) || posted != 0 {
-					t.Fatalf("the merge: %+v, %v, with %d pushes", result, err, posted)
-				}
-				return
-			}
 			if err != nil || result.Refs != 1 || (result.Written == 1) != row.held {
 				t.Fatalf("the merge: %+v, %v", result, err)
 			}
@@ -176,12 +158,6 @@ func TestStorageMigrateReplayCarriesTheGitLfsStore(t *testing.T) {
 			}
 			forks := []*StorageMigrateFork{}
 			for _, writer := range []*evsTestWriter{test.source, test.destination} {
-				client := writer.test.client
-				client.EnableFormat2Reader()
-				client.stateLock.Lock()
-				client.format2Source = func() (bool, bool) { return true, true }
-				client.stateLock.Unlock()
-				writer.server.format2 = true
 				for _, path := range []string{EvsLfsPath(oid), EvsLfsSettingsPath, "settings (Pixel)"} {
 					writer.server.know(path)
 				}

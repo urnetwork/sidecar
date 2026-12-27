@@ -85,18 +85,7 @@ var newUrcliDeviceEnv = func(cli *urCli) (*urcliDeviceEnv, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &urcliDeviceEnv{
-		urcliEnv: env,
-		device:   defaultUrcliDeviceSettings(),
-		wait: func(ctx context.Context, timeout time.Duration) error {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(timeout):
-				return nil
-			}
-		},
-	}, nil
+	return newUrcliDeviceEnvOf(env), nil
 }
 
 // The issuer's metadata the device grant reads (RFC 8414, RFC 8628 §4).
@@ -252,7 +241,11 @@ func urcliDeviceToken(ctx context.Context, env *urcliDeviceEnv, command *sidecar
 	}
 
 	env.sayNetwork()
-	fmt.Fprintf(env.out, "On a device with a browser, open:\n\n  %s\n\nand enter the code:\n\n  %s\n\n", authorization.VerificationUri, authorization.UserCode)
+	page := authorization.VerificationUri
+	if env.newAccount && verificationUrl.RawQuery == "" {
+		page += "?prompt=create"
+	}
+	fmt.Fprintf(env.out, "On any device with a browser, open:\n\n  %s\n\nand enter the code:\n\n  %s\n\n", page, authorization.UserCode)
 	fmt.Fprintf(env.out, "Or on another terminal of yours, where ur runs: ur approve login %s\n\n", authorization.UserCode)
 	fmt.Fprintf(env.out, "Approve only if it shows this code:\n\n  %s\n\n", consentCode)
 

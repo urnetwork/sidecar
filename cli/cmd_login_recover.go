@@ -69,7 +69,7 @@ func runUrLoginRecover(ctx context.Context, cli *urCli, options docopt.Opts) err
 	if state == "" || state == string(sidecar.SidecarStateUnenrolled) {
 		// the device holds an unadmitted client of the member first (§7.9's before row)
 		if cli.login == nil {
-			return errors.New("ur login --recover needs ur-cli to log in, which is not built yet: enroll with ur connect --token, then run ur login --recover")
+			return fmt.Errorf("%w, then run ur login --recover", errUrNoLogin)
 		}
 		// a device whose keys are lost starts over as a new one, as with ur login: without it the daemon refuses the
 		// enrollment, and a person who holds only the code is left with no way in

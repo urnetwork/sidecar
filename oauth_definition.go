@@ -98,6 +98,8 @@ const (
 	ServicePlatformDesktop ServicePlatform = "desktop"
 	ServicePlatformIos     ServicePlatform = "ios"
 	ServicePlatformAndroid ServicePlatform = "android"
+	// ur.io's page Worker (oauth_page_sign_in.go).
+	ServicePlatformPage ServicePlatform = "page"
 )
 
 // How an issuer's endpoints are found: identifiers.
@@ -117,6 +119,8 @@ const (
 	ServiceRedirectIosCallback          ServiceRedirectKind = "ios_callback"
 	ServiceRedirectAndroidAuthorization ServiceRedirectKind = "android_authorization"
 	ServiceRedirectAndroidAppLink       ServiceRedirectKind = "android_app_link"
+	// The key origin's own page, which hands the answer to the one Worker that waits for it.
+	ServiceRedirectPageReturn ServiceRedirectKind = "page_return"
 )
 
 // A definition's binding: identifiers.
@@ -274,7 +278,7 @@ type ServiceRedirect struct {
 	Path string `json:"path,omitempty"`
 	// An ios_callback's private-use scheme, or an android_app_link's fallback one.
 	Scheme string `json:"scheme,omitempty"`
-	// An ios_callback's https host, or an android_app_link's.
+	// An ios_callback's https host, an android_app_link's, or a page_return's.
 	Host string `json:"host,omitempty"`
 }
 
@@ -765,6 +769,10 @@ func (self *ServiceDefinition) checkClients(settings *OauthSettings) error {
 				}
 			default:
 				return serviceDefinitionRefusal("an android client whose redirect is neither android_authorization nor android_app_link")
+			}
+		case ServicePlatformPage:
+			if err := self.checkPageClient(client, settings); err != nil {
+				return err
 			}
 		default:
 			return serviceDefinitionRefusal("clients[] names a platform this build does not know")

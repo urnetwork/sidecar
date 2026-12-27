@@ -18,6 +18,11 @@
 // sweep, so a bug in theirs cannot hide here (D-EVS-64's reason); the turn-on pass (EVSB-M10-02) deletes only what
 // observe kept, once an operator sets purge: on.
 //
+// Under purge: on the same reading runs before the sweep's DELETEs on a sample (Sample; owner decision 1586): the first
+// list with candidates of each repo a run sweeps, against the newest SampleVersionCount versions of the record's ref
+// and the windows of at most SampleRefCount other refs. A candidate that a retained version names keeps its whole list,
+// so nothing of it is deleted, and pages as above; what a sample finds counts in the same series.
+//
 // Safe for concurrent use: a check keeps its own state.
 
 package evsservice
@@ -28,6 +33,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -51,15 +57,19 @@ type PurgeObserveSettings struct {
 	VersionCount int
 	// LIST pages of head/<repo>/ ask for this many keys.
 	ListLimit int
+	// What a sample before the sweep's DELETEs reads of the record's ref after it, newest first: 64, one log page.
+	SampleVersionCount int
+	// Other refs whose windows a sample reads: 16.
+	SampleRefCount int
 }
 
 func DefaultPurgeObserveSettings() *PurgeObserveSettings {
-	return &PurgeObserveSettings{VersionCount: 4096, ListLimit: 1000}
+	return &PurgeObserveSettings{VersionCount: 4096, ListLimit: 1000, SampleVersionCount: 64, SampleRefCount: 16}
 }
 
 // ErrPurgeObserveSettings for a bound that is not positive.
 func (self *PurgeObserveSettings) Validate() error {
-	if self.VersionCount <= 0 || self.ListLimit <= 0 {
+	if self.VersionCount <= 0 || self.ListLimit <= 0 || self.SampleVersionCount <= 0 || self.SampleRefCount <= 0 {
 		return fmt.Errorf("%w: a bound that is not positive", ErrPurgeObserveSettings)
 	}
 	return nil
@@ -91,6 +101,10 @@ type PurgeObserveCheck struct {
 	logPages    *LogPageCache
 	locator     *RecordLocator
 	counter     sidecar.MetricsCounter
+
+	stateLock sync.Mutex
+	// the repos a sample was taken of: one a repo for each check, which evacuation makes anew each run
+	sampledRepoIds map[sidecar.Id]bool
 }
 
 // A check on host, which needs Blobs.
@@ -125,9 +139,11 @@ func NewPurgeObserveCheck(host *sidecar.ServiceHost, deps *PurgeObserveDeps) (*P
 		records:     NewRecordCache(evsSettings),
 		logPages:    NewLogPageCache(evsSettings),
 		locator:     NewRecordLocator(host.Blobs, nil),
+
+		sampledRepoIds: map[sidecar.Id]bool{},
 	}
 	if host.Metrics != nil {
-		self.counter = host.Metrics.Counter(purgeObserveMetricName, "Purge candidates observe mode checked against every retained version, by verdict (D-TEST-12).", "result")
+		self.counter = host.Metrics.Counter(purgeObserveMetricName, "Purge candidates checked against the versions that stay, by verdict: every one in observe mode, a sample before the sweep deletes.", "result")
 	}
 	return self, nil
 }
@@ -140,18 +156,54 @@ type purgeObserveId struct {
 
 // Checks target's list: see the file header.
 func (self *PurgeObserveCheck) Check(ctx context.Context, cluster sidecar.BlobCluster, target *SweepTarget) *PurgeObserveResult {
-	result := &PurgeObserveResult{}
 	list := target.List
 	if list == nil || list.GetReplaced() {
-		return result
+		return &PurgeObserveResult{}
 	}
 	if list.GetMarked() {
-		result.UncheckedCount += 1
 		self.count(purgeObserveUnchecked, 1)
-		return result
+		return &PurgeObserveResult{UncheckedCount: 1}
 	}
+	result, _ := self.check(ctx, cluster, target, list.GetCandidates(), self.settings.VersionCount, 0)
+	return result
+}
+
+// Whether the sweep may delete candidates, target's own or those a marked list recomputed to, once the first of
+// target's repo that this check is asked of passed the sample: see the file header. false keeps the list, and an error
+// is a store's, for a later run.
+func (self *PurgeObserveCheck) Sample(ctx context.Context, cluster sidecar.BlobCluster, target *SweepTarget, candidates []*protocol.EvsPurgeCandidate) (bool, error) {
+	if len(candidates) == 0 {
+		return true, nil
+	}
+	sampled := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.sampledRepoIds[target.RepoId]
+	}()
+	if sampled {
+		return true, nil
+	}
+	result, err := self.check(ctx, cluster, target, candidates, self.settings.SampleVersionCount, self.settings.SampleRefCount)
+	if err != nil && evacuateStoreError(err) {
+		return false, fmt.Errorf("%w: %v", ErrSweepRetry, err)
+	}
+	if err != nil || 0 < result.RetainedCount {
+		// the repo's next list is sampled as well
+		return false, nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.sampledRepoIds[target.RepoId] = true
+	return true, nil
+}
+
+// candidates' ids against the newest versionCount versions of target's ref after its record and the windows of its
+// repo's other refs, refCount of them, every one for zero. An unread version leaves every id unchecked.
+func (self *PurgeObserveCheck) check(ctx context.Context, cluster sidecar.BlobCluster, target *SweepTarget, candidates []*protocol.EvsPurgeCandidate,
+	versionCount int, refCount int) (*PurgeObserveResult, error) {
+	result := &PurgeObserveResult{}
 	ids := map[purgeObserveId]bool{}
-	for _, candidate := range list.GetCandidates() {
+	for _, candidate := range candidates {
 		for _, segmentId := range append(append([][]byte{}, candidate.GetSegmentIds()...), candidate.GetStagedSegmentIds()...) {
 			if len(segmentId) == sha256.Size {
 				ids[purgeObserveId{id: [sha256.Size]byte(segmentId)}] = false
@@ -164,14 +216,14 @@ func (self *PurgeObserveCheck) Check(ctx context.Context, cluster sidecar.BlobCl
 		}
 	}
 	if len(ids) == 0 {
-		return result
+		return result, nil
 	}
 	refKey := barrierRefKey(target.RepoId, target.RefId)
-	if err := self.scan(ctx, cluster, target, ids); err != nil {
+	if err := self.scan(ctx, cluster, target, ids, versionCount, refCount); err != nil {
 		self.log.Warningf("[evs] purge observe: %d candidates of %s unchecked: %v", len(ids), refKey, err)
 		result.UncheckedCount += len(ids)
 		self.count(purgeObserveUnchecked, len(ids))
-		return result
+		return result, err
 	}
 	for id, named := range ids {
 		if !named {
@@ -187,7 +239,7 @@ func (self *PurgeObserveCheck) Check(ctx context.Context, cluster sidecar.BlobCl
 	}
 	self.count(purgeObserveClean, result.CleanCount)
 	self.count(purgeObserveRetained, result.RetainedCount)
-	return result
+	return result, nil
 }
 
 // Adds count to the verdict's series.
@@ -197,16 +249,18 @@ func (self *PurgeObserveCheck) count(verdict string, count int) {
 	}
 }
 
-// Marks in ids each id a retained version names: the record's ref after it, then each other ref's window.
-func (self *PurgeObserveCheck) scan(ctx context.Context, cluster sidecar.BlobCluster, target *SweepTarget, ids map[purgeObserveId]bool) error {
+// Marks in ids each id a retained version names: the record's ref after it, then each other ref's window, as check
+// bounds them.
+func (self *PurgeObserveCheck) scan(ctx context.Context, cluster sidecar.BlobCluster, target *SweepTarget, ids map[purgeObserveId]bool,
+	versionCount int, refCount int) error {
 	head, err := self.heads.ReadCluster(ctx, cluster, target.RepoId, target.RefId)
 	if err != nil {
 		return err
 	}
 	if !head.Absent() {
 		first := target.CommitVersion + 1
-		if newest := head.Version(); self.settings.VersionCount < int(newest-min(newest, target.CommitVersion)) {
-			first = newest - uint64(self.settings.VersionCount) + 1
+		if newest := head.Version(); versionCount < int(newest-min(newest, target.CommitVersion)) {
+			first = newest - uint64(versionCount) + 1
 		}
 		if err := self.scanRef(ctx, cluster, target.RepoId, target.RefId, head.Head, first, ids); err != nil {
 			return err
@@ -214,6 +268,7 @@ func (self *PurgeObserveCheck) scan(ctx context.Context, cluster sidecar.BlobClu
 	}
 	prefix := HeadRepoPrefix(target.RepoId)
 	startAfter := ""
+	scannedCount := 0
 	for {
 		objects, more, err := cluster.List(ctx, prefix, startAfter, self.settings.ListLimit)
 		if err != nil {
@@ -224,6 +279,10 @@ func (self *PurgeObserveCheck) scan(ctx context.Context, cluster sidecar.BlobClu
 			if err != nil || refId == target.RefId {
 				continue
 			}
+			if 0 < refCount && refCount <= scannedCount {
+				return nil
+			}
+			scannedCount += 1
 			other, err := self.heads.ReadCluster(ctx, cluster, target.RepoId, refId)
 			if err != nil {
 				return err

@@ -253,6 +253,8 @@ func newTestUrCli(socketPath string) (*urCli, *bytes.Buffer, *bytes.Buffer) {
 	cli.settings.KeptCountRetryWait = 0
 	cli.settings.ApprovalSeenWait = 0
 	cli.settings.ApprovalSeenInterval = time.Millisecond
+	// a test of its own reads an invitation (cmd_login_invite_review_test.go)
+	cli.reviewInvite = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (bool, error) { return true, nil }
 	// no test reads the embedded host table or dials a host it names
 	cli.serviceUrls = func(settings *sidecar.SidecarSettings) error { return errors.New("no service urls in this test") }
 	cli.hostList = func() (*sidecar.SidecarHostList, error) { return nil, errors.New("no host table in this test") }

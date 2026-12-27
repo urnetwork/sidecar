@@ -24,6 +24,8 @@ type testPlanState struct {
 	beforeWrite func()
 	// what each write of a login's file answers in its place; nil for none
 	writeErr error
+	// what each list of the logins answers in its place; nil for none
+	listErr error
 	// how many times a login was written or deleted
 	changeCount int
 }
@@ -46,6 +48,17 @@ func (self *testPlanState) Create(name string) (SidecarStoreWriter, error) {
 		return nil, err
 	}
 	return self.searchMemoryStore.Create(name)
+}
+
+// See SidecarStore.
+func (self *testPlanState) List(prefix string) ([]SidecarStoreEntry, error) {
+	self.hookLock.Lock()
+	err := self.listErr
+	self.hookLock.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return self.searchMemoryStore.List(prefix)
 }
 
 // Counts a change.
@@ -181,6 +194,13 @@ func (self *PlanDeviceForTest) FailLoginWrites(err error) {
 	self.state.hookLock.Lock()
 	defer self.state.hookLock.Unlock()
 	self.state.writeErr = err
+}
+
+// This device's state lists no login, answering err, until err is nil.
+func (self *PlanDeviceForTest) FailLoginLists(err error) {
+	self.state.hookLock.Lock()
+	defer self.state.hookLock.Unlock()
+	self.state.listErr = err
 }
 
 // Every byte this device keeps of its plan logins, before its state seals them, and every file of the member's repos.

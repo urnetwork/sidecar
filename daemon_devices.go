@@ -170,6 +170,8 @@ type DaemonDeviceRevokePlan struct {
 	Signatures  int                       `json:"signatures"`
 	Presence    bool                      `json:"presence,omitempty"`
 	Loses       *DaemonDeviceRevokeLoses  `json:"loses,omitempty"`
+	// DeviceRevokePlan.SignOut.
+	SignOut string `json:"sign_out,omitempty"`
 }
 
 // What no device could open any more after a removal: see DeviceRevokeLoses.
@@ -236,6 +238,8 @@ type DaemonDevicesRevokeReply struct {
 	RevokedKeyIds []string `json:"revoked_key_ids,omitempty"`
 	// The statements are signed and kept, and a post's answer was lost: they go again with the same bytes.
 	Pending bool `json:"pending,omitempty"`
+	// See DeviceRevocation.StillSignedIn.
+	StillSignedIn bool `json:"still_signed_in,omitempty"`
 	// The vault was read to its end before the removal: see DeviceRevocation.VaultRead.
 	VaultRead bool `json:"vault_read,omitempty"`
 	// What was kept of the device's notes and settings where the call said Keep: see DeviceRevokeKept.
@@ -365,6 +369,7 @@ func NewDaemonDeviceRevokePlan(plan *DeviceRevokePlan) *DaemonDeviceRevokePlan {
 		Signatures:  plan.Signatures,
 		Presence:    plan.Presence,
 		Loses:       daemonDeviceRevokeLoses(plan.Loses),
+		SignOut:     plan.SignOut,
 	}
 }
 
@@ -417,7 +422,7 @@ func daemonDevicesTarget(running *Sidecar, device string) (Id, error) {
 // The plan that devices.preview's params ask for.
 func daemonDevicesPreview(ctx context.Context, running *Sidecar, params *DaemonDevicesPreviewParams) (*DeviceRevokePlan, error) {
 	if params.ApprovalId != nil {
-		return running.PreviewApprovalRevoke(*params.ApprovalId)
+		return running.PreviewApprovalRevoke(ctx, *params.ApprovalId)
 	}
 	sidecarId, err := daemonDevicesTarget(running, params.Device)
 	if err != nil {
@@ -465,7 +470,7 @@ func NewDaemonDevicesRevokeReply(revocation *DeviceRevocation, err error) (*Daem
 		for _, keyId := range revocation.RevokedKeyIds {
 			reply.RevokedKeyIds = append(reply.RevokedKeyIds, hex.EncodeToString(keyId))
 		}
-		reply.Pending = revocation.Pending
+		reply.Pending, reply.StillSignedIn = revocation.Pending, revocation.StillSignedIn
 		reply.VaultRead = revocation.VaultRead
 		if kept := revocation.Kept; kept != nil {
 			reply.Kept = &DaemonDeviceRevokeKept{Memory: kept.Memory, Config: kept.Config, Saving: kept.Saving, SetAgain: slices.Clone(kept.SetAgain)}

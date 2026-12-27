@@ -61,7 +61,7 @@ func (self *fiHandWorld) moveRepo(state protocol.EvsRepoState, deletionId sideca
 		}
 		object := &protocol.EvsRepoObject{
 			RepoId: self.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: state,
-			StateMs: net.Clock().Now().UnixMilli(), Format: sidecar.EvsRepoFormat1, NetworkId: self.networkId.Bytes(),
+			StateMs: net.Clock().Now().UnixMilli(), Format: sidecar.EvsRepoFormat2, NetworkId: self.networkId.Bytes(),
 		}
 		if deletionId != (sidecar.Id{}) {
 			object.DeletionId = deletionId.Bytes()
@@ -172,7 +172,7 @@ func (self *fiHandWorld) reseed(ctx context.Context, generationBytes []byte, pus
 	}
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
 		RepoId: self.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
-		Format: sidecar.EvsRepoFormat1, NetworkId: self.networkId.Bytes(),
+		Format: sidecar.EvsRepoFormat2, NetworkId: self.networkId.Bytes(),
 	})
 	if err != nil {
 		return err

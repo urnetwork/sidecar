@@ -38,9 +38,9 @@ func TestStorageMigrateBesideAGitLfsPrune(t *testing.T) {
 	} {
 		for _, held := range []bool{false, true} {
 			what := fmt.Sprintf("%s, held %t", point.name, held)
-			store := newVersionlessWorld(t)
+			store := newEpochWorld(t)
 			mirrorWorldAdmin(store, "w")
-			writer := store.format2Device("w")
+			writer := store.device("w", nil)
 			needed, unneeded := versionlessContent("an object the branch needs", 40*1024), versionlessContent("an object nothing needs", 40*1024)
 			for _, content := range [][]byte{needed, unneeded} {
 				if _, err := sidecar.NewEvsLfsStore(writer.repo).Put(store.ctx, sha256.Sum256(content), int64(len(content)), bytes.NewReader(content)); err != nil {
@@ -55,7 +55,7 @@ func TestStorageMigrateBesideAGitLfsPrune(t *testing.T) {
 				t.Fatal(err)
 			}
 			world := newMigrateWorldOf(t, store, writer)
-			world.admitFormat2(world.destination.host, "  reseed: true\n")
+			world.openReseed(world.destination.host)
 			purger := world.startPurger()
 
 			var result *sidecar.EvsLfsPruneResult
@@ -133,7 +133,7 @@ func TestStorageMigrateBesideAGitLfsPrune(t *testing.T) {
 			}
 
 			world.useStore(world.destination)
-			keeper := world.format2Device("w")
+			keeper := world.device("w", nil)
 			moved := sidecar.NewEvsLfsStore(keeper.repo)
 			whole := func(content []byte) bool {
 				out := &bytes.Buffer{}

@@ -11,6 +11,7 @@
 //	POST /network/member-invite-join        Client: the join proof of the bearer's own bound sidecar
 //	                                        (fake_api_invite_join.go)
 //	GET  /network/member-invite-joins       Client: the joins of the devices the test gave a member, a page at a time
+//	POST /sidecar/removal-preview           Client: what a removal signs out (fake_api_removal_preview.go)
 //	POST /sidecar/waiting-refuse            Client: ends the client of a device that waits (fake_api_waiting_refuse.go)
 //	GET  /auth/refresh                      Client, with the ClientKey's proof: a new token, same client and device
 //
@@ -292,6 +293,7 @@ func (self *FakeApi) addCoreRoutes() {
 	self.mux.HandleFunc("GET /sidecar/identity", self.counted("GET /sidecar/identity", self.handleIdentityByClient))
 	self.mux.HandleFunc(fakeApiInviteJoinRoute, self.counted(fakeApiInviteJoinRoute, self.handleInviteJoin))
 	self.mux.HandleFunc(FakeApiInviteJoinsRoute, self.counted(FakeApiInviteJoinsRoute, self.handleInviteJoins))
+	self.mux.HandleFunc(FakeApiRemovalPreviewRoute, self.counted(FakeApiRemovalPreviewRoute, self.handleRemovalPreview))
 	self.mux.HandleFunc(FakeApiWaitingRefuseRoute, self.counted(FakeApiWaitingRefuseRoute, self.handleWaitingRefuse))
 	self.mux.HandleFunc("GET /auth/refresh", self.counted("GET /auth/refresh", self.handleRefresh))
 }
@@ -987,8 +989,9 @@ func (self *FakeApi) handleRemoveClient(writer http.ResponseWriter, request *htt
 // naming the caller's network and its subject a sidecar of that network, and never reason unpaired, which leaves the
 // device a client (D-ACL-29). It turns the subject's identity revoked and removes every client bound to it, and their
 // children, at once. Server's rule that the subject is of the caller's member or the caller an Owner, Admin or IT admin
-// by api's rows is server's (question storage-plan-remove-client-signed); this api holds no member rows. Answers the
-// refusal's message, "" when it removed.
+// by api's rows is server's (question storage-plan-remove-client-signed); this api holds no member rows. So are its rule
+// on a caller that came by an auth key, and what else a removal ends of the subject's sign-in (owner decision 1592): this
+// api holds no sign-ins. Answers the refusal's message, "" when it removed.
 func (self *FakeApi) removeSigned(client *fakeApiClient, signedBytes []byte) string {
 	if !self.LocalStore(client.networkId) {
 		return "A signed removal is taken only for a network whose log is in a local store."

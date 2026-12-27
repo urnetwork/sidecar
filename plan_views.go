@@ -278,7 +278,7 @@ func planControlErrors() []error {
 	return []error{ErrPlanSigninRefused, ErrPlanNotConnected, ErrPlanNotRevoked, ErrPlanOff, ErrPlanCompanyRefused, ErrPlanNotEligible,
 		ErrPlanNoPermission, ErrPlanAnotherAtLimit, ErrConnectDeclined, ErrConnectReplaced, ErrSidecarOtherMember, ErrPlanSigninExpired,
 		ErrPlanSigninPlatform, ErrPlanSigninDenied, ErrPlanSigninLapsed, ErrPlanSigninFailed, ErrPlanAccountMismatch,
-		ErrPlanSigninUnanswered, ErrServiceEgressUnavailable, context.Canceled, context.DeadlineExceeded,
+		ErrPlanSigninUnanswered, ErrPlanDeviceStore, ErrServiceEgressUnavailable, context.Canceled, context.DeadlineExceeded,
 		ErrPlanLoginStands, ErrPlanSigninSpent, ErrPlanSigninRedirect, ErrPlanDiscovery, ErrPlanLoginChanged, ErrPlanVaultUnanswered}
 }
 

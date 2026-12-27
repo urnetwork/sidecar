@@ -107,7 +107,7 @@ func testSafetyDecision(t *testing.T, request *StoredApprovalRequest, channel pr
 		decision.Version = 3
 		decision.Auto = true
 		decision.AutoVerdict = &protocol.AutoVerdict{
-			Verdict: 1, Reason: 1, Score: 100, Threshold: 2000, Model: SafetyModelPromptGuard86M, ModelSha256: digest[:],
+			Verdict: 1, Reason: 1, Score: 100, Threshold: 2000, Model: SafetyModelGuardBase, ModelSha256: digest[:],
 			InputsSha256: digest[:], Windows: 1, RunCount: 1, DayCount: 1,
 		}
 	}

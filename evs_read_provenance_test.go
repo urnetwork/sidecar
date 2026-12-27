@@ -400,7 +400,6 @@ func TestEvsReadGivesTheTaintOfAPushWithADroppedEntry(t *testing.T) {
 	writer.world.elides(t, "notes.md", writer.newest("notes.md"))
 
 	reader := writer.provenanceReader(t, "a reader after the drop")
-	reader.client.EnableFormat2Reader()
 	repo := reader.client.Repo(writer.world.repoId)
 	for _, version := range []uint64{0, 1} {
 		out := &bytes.Buffer{}

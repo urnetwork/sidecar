@@ -224,7 +224,6 @@ func TestEvsHintReachesSearch(t *testing.T) {
 // at, and hands over nothing for a push left unindexed.
 func TestIndexWriterHandsACommittedPushToSearch(t *testing.T) {
 	writer := newEvsTestWriter(t)
-	writer.test.client.SetFormat2Source(func() bool { return true })
 	committed := []*searchLocalWrite{}
 	index := testIndexWriterOn(t, writer, testNewIndexRef())
 	index.args.committed = func(write *searchLocalWrite) { committed = append(committed, write) }
@@ -236,10 +235,11 @@ func TestIndexWriterHandsACommittedPushToSearch(t *testing.T) {
 	if len(committed) != 1 || committed[0].version != 9 || committed[0].refId != plan.RefId || committed[0].signedTimeMs != plan.SignedTimeMs || len(committed[0].pending) != 1 {
 		t.Fatalf("handed over %+v", committed)
 	}
-	writer.test.client.SetFormat2Source(func() bool { return false })
+	writer.test.client.settings.MaxFormat = EvsRepoFormat1
 	if plan := writer.plan(t, false, &EvsPathWrite{Path: "notes/ferry.txt", Content: bytes.NewReader([]byte("the ferry leaves at noon\n"))}); len(plan.committed) != 0 {
 		t.Fatal("a push left unindexed is handed to search")
 	}
+	writer.test.client.settings.MaxFormat = EvsRepoFormat2
 
 	// the sender's half: what a hook adds to a plan runs once, with the version the push took
 	versions := []uint64{}

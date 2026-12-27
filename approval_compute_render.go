@@ -574,6 +574,13 @@ func (self *approvalComputeRenderer) kindChecks(request *StoredApprovalRequest, 
 			return
 		}
 		self.deviceLines(use.pageLines(), "device_action.title", "device_action.target", "device_action.lines", "device_action.body")
+	case SidecarActionGivenFolderChange:
+		change, err := parseGivenFolderChange(action.GetDeviceAction())
+		if err != nil {
+			self.withhold(ApprovalNoteRequestMismatch, "the card doesn't say what its change does")
+			return
+		}
+		self.deviceLines(change.pageLines(), "device_action.title", "device_action.target", "device_action.lines", "device_action.body")
 	case SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish:
 		// the body read back under its tool, its lines and disclosures (approval_compute_device_action_render.go)
 		self.renderDeviceActionCard(disclosures)
@@ -745,6 +752,8 @@ func (self *approvalComputeRenderer) meaning(args *ApprovalComputeRenderArgs) st
 		return "Make this push to " + self.named("device_action.target", "")
 	case SidecarActionAssistantUse:
 		return "Let an assistant outside URnetwork use this computer's tools: " + self.named("device_action.target", "")
+	case SidecarActionGivenFolderChange:
+		return "Change a file in " + self.named("device_action.target", "")
 	case SidecarActionProgramSchedule:
 		if meaning, ok := self.deviceActionMeaning(); ok {
 			return meaning

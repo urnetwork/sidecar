@@ -713,7 +713,7 @@ func runUrAgentsShare(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if now, err := urAgentsTeamOwn(ctx, cli, network, name); err == nil && now.Copy != nil {
 		cli.printf("copied files: %d\n", now.Copy.FileCount)
 		if now.Copy.LeftOutCount != 0 {
-			cli.printf("files left out because of their size: %d\n", now.Copy.LeftOutCount)
+			cli.printf("files left out because of their size, their number, or a secret in them: %d\n", now.Copy.LeftOutCount)
 		}
 	}
 	return nil

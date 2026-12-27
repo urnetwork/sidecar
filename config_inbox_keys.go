@@ -190,6 +190,11 @@ func (self *InboxKeysError) Unwrap() error {
 	return ErrInboxKeysLost
 }
 
+// The rows that hold an act, for the question that has the person take their loss.
+func inboxKeysHeld(inboxes []*InboxKeys) []*InboxKeys {
+	return slices.DeleteFunc(slices.Clone(inboxes), func(inbox *InboxKeys) bool { return !inbox.Holds() })
+}
+
 // The error that holds a removal for inboxes; nil when none of them holds it.
 func inboxKeysHold(inboxes []*InboxKeys) error {
 	held := []*InboxKeys{}

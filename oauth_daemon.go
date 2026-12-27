@@ -345,7 +345,7 @@ func connectionListedServices(view *ComputePolicyView, platform DeviceSealPlatfo
 		return nil, err
 	}
 	for _, definition := range definitions.List() {
-		if !view.AllowsService(definition.Id) || !anywhere && connectionClientFor(definition, platform) == nil {
+		if !view.AllowsService(definition.Id) || !anywhere && !connectionStartsOn(definition, platform) {
 			continue
 		}
 		service := &ServiceListedService{

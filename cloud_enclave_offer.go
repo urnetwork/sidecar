@@ -8,7 +8,8 @@
 //	release  the release of the policy's newest image was read, verified, and lists that image for such a machine, with
 //	         the measurement the policy pins
 //
-// Today the proof is missing on AWS's machines, so no enclave opens there, whatever a release or the policy says.
+// Every machine offered can prove it: Google's TDX and SEV-SNP ones, and AWS's SEV-SNP ones, whose custodian is AWS in the
+// person's own account (cloud_enclave_release.go).
 
 package sidecar
 
@@ -17,7 +18,7 @@ import (
 	"slices"
 )
 
-// What no enclave on machineType in cloud can prove yet, whatever its release says, "" for nothing. Each is a refusal of
+// What no enclave on machineType in cloud can prove, whatever its release says, "" for nothing. Each is a refusal of
 // the check that every incarnation would meet after its VM was made and paid for.
 func cloudEnclaveProofMissing(cloud string, machineType string) string {
 	switch machine := CloudEnclaveMachine(cloud, machineType); {
@@ -25,15 +26,14 @@ func cloudEnclaveProofMissing(cloud string, machineType string) string {
 		// an AMD machine's boot is proved by its Shielded VM's quote, which the guest sends beside its report
 		return ""
 	case cloud == CloudAws && machine == "sev-snp":
-		// every AWS family with SEV-SNP is Milan, which passes only with a proof of custody (attest_verifier.go)
-		return "nothing proves yet who holds the AMD chip of an AWS computer"
+		return ""
 	}
 	return "no enclave runs on the computers offered there"
 }
 
 // What is still missing before the evidence of an enclave in cloud, on one of the offered shapes' machine types, is judged
 // against a signed release that lists its image and can pass, "" where nothing is (CloudEnclaveProviderArgs.
-// ReleaseMissing). It never waits: where the release of the machines' newest image wasn't read yet it says so and reads it
+// ReleaseMissing). It never waits: where the release of the machines' newest image wasn't read it says so and reads it
 // in the background, at most one at a time and one each FetchMinInterval, so a later answer knows it.
 func (self *CloudEnclaveProvider) releaseMissing(cloud string, shapeMachineTypes map[string]string) string {
 	if missing := self.releaseCheckMissing(cloud); missing != "" {
@@ -79,7 +79,7 @@ func (self *CloudEnclaveProvider) releaseMissing(cloud string, shapeMachineTypes
 	}
 	if unread != "" {
 		self.beginReadRelease(unread)
-		return "the signed release of the enclaves' image isn't read yet"
+		return "the signed release of the enclaves' image is being read: look again in a moment"
 	}
 	return missing
 }

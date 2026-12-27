@@ -158,7 +158,7 @@ func parseFakeGates(text string) (*fakeGatesRead, error) {
 		read.serviceNetworkIds[service] = fakeServiceGateNetworkIds(gate)
 	}
 	if format2 := y.Sidecar.Format2; format2 != nil {
-		read.format2 = sidecar.NewFormat2Gate(fakeServiceGate(format2), format2.Purge, format2.Drop)
+		read.format2 = sidecar.NewFormat2Gate(format2.Purge, format2.Drop)
 	}
 	for _, name := range y.Sidecar.Drained {
 		if name != "" {

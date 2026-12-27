@@ -7,6 +7,7 @@ package sidecar
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"path/filepath"
 	"slices"
@@ -33,43 +34,71 @@ func (self enclaveCloudDiskIdentity) valid() bool {
 	return self.number != 0 && self.sequence != 0 && filepath.Dir(self.path) == "/dev" && filepath.Clean(self.path) == self.path
 }
 
+// Whether this is a disk, and another one than other.
+func (self enclaveCloudDiskIdentity) distinct(other enclaveCloudDiskIdentity) bool {
+	return self.valid() && self.path != other.path && self.number != other.number && self.sequence != other.sequence
+}
+
 // The measured guest binds a single disk pair for its lifetime. The
 // scratch runner completes before enrollment can use the store.
 type enclaveCloudDevices struct {
-	scratch       enclaveCloudDiskIdentity
-	data          enclaveCloudDiskIdentity
-	mapping       string
+	scratch enclaveCloudDiskIdentity
+	data    enclaveCloudDiskIdentity
+	// The cloud's own names for the two.
+	scratchMapping string
+	mapping        string
+	// Whether the disk at path is empty or was scratch before. No other is ever wiped.
+	fresh         func(path string) bool
 	inspect       func(path string, unused bool) (enclaveCloudDiskIdentity, error)
 	scratchRunner EnclaveScratchRunner
 	dataRunner    EnclaveDataDiskRunner
 }
 
-// Both inputs must be independently proved unused whole disks before
-// the first destructive action. A label alone never proves either one.
+// The scratch disk must be proved an unused whole disk, distinct from the
+// data disk and empty of anything but scratch, before the first destructive
+// action. The data disk may come later: a machine that takes over from an
+// earlier one gets its disk only once it is admitted. It is bound at its mount.
 func (self *enclaveCloudDevices) prepare(ctx context.Context) error {
-	if self.inspect == nil || ctx.Err() != nil || self.scratch.valid() || self.data.valid() {
+	if self.inspect == nil || self.fresh == nil || ctx.Err() != nil || self.scratch.valid() || self.data.valid() {
 		return ErrEnclaveScratchFailed
 	}
-	scratch, err := self.inspect(DefaultEnclaveScratchSettings().DevicePath, true)
+	scratch, err := self.inspect(self.scratchMapping, true)
 	if err != nil || !scratch.valid() {
 		return ErrEnclaveScratchFailed
 	}
 	data, err := self.inspect(self.mapping, true)
-	if err != nil || !data.valid() || data.path == scratch.path || data.number == scratch.number || data.sequence == scratch.sequence {
+	if errors.Is(err, errEnclaveCloudDiskAbsent) {
+		data = enclaveCloudDiskIdentity{}
+	} else if err != nil || !data.distinct(scratch) {
+		return ErrEnclaveScratchFailed
+	}
+	if !self.fresh(scratch.path) {
 		return ErrEnclaveScratchFailed
 	}
 	self.scratch, self.data = scratch, data
 	return nil
 }
 
-// Re-read the selected attachment and its resolved node. Once scratch
-// is formatted its label need no longer be visible to udev.
-func (self *enclaveCloudDevices) current(ctx context.Context, unusedScratch, unusedData bool) bool {
-	if ctx.Err() != nil || self.inspect == nil || !self.scratch.valid() || !self.data.valid() {
-		return false
+// Binds a data disk that wasn't there when scratch was made. One that was
+// there stays the one it is.
+func (self *enclaveCloudDevices) bindData(ctx context.Context) error {
+	if self.inspect == nil || ctx.Err() != nil || !self.scratch.valid() {
+		return ErrEnclaveDataDiskFailed
 	}
-	scratch, err := self.inspect(self.scratch.path, unusedScratch)
-	if err != nil || scratch != self.scratch {
+	if self.data.valid() {
+		return nil
+	}
+	data, err := self.inspect(self.mapping, true)
+	if err != nil || !data.distinct(self.scratch) {
+		return ErrEnclaveDataDiskFailed
+	}
+	self.data = data
+	return nil
+}
+
+// Re-read the selected attachment and its resolved node.
+func (self *enclaveCloudDevices) current(ctx context.Context, unusedScratch, unusedData bool) bool {
+	if !self.scratchCurrent(ctx, unusedScratch) || !self.data.valid() {
 		return false
 	}
 	data, err := self.inspect(self.mapping, unusedData)
@@ -78,6 +107,15 @@ func (self *enclaveCloudDevices) current(ctx context.Context, unusedScratch, unu
 	}
 	actual, err := self.inspect(self.data.path, unusedData)
 	return err == nil && actual == self.data && ctx.Err() == nil
+}
+
+// The scratch disk is still the one that was proved.
+func (self *enclaveCloudDevices) scratchCurrent(ctx context.Context, unused bool) bool {
+	if ctx.Err() != nil || self.inspect == nil || !self.scratch.valid() {
+		return false
+	}
+	scratch, err := self.inspect(self.scratch.path, unused)
+	return err == nil && scratch == self.scratch
 }
 
 // Both integrity commands must name the fixed scratch device before
@@ -89,7 +127,7 @@ func (self *enclaveCloudDevices) Run(ctx context.Context, argv []string, stdinKe
 	settings := DefaultEnclaveScratchSettings()
 	integrity := argv[0] == settings.IntegritySetupPath
 	if integrity {
-		if len(argv) < 3 || argv[2] != settings.DevicePath {
+		if len(argv) < 3 || argv[2] != self.scratchMapping {
 			return ErrEnclaveScratchFailed
 		}
 		if argv[1] == "format" {
@@ -100,7 +138,7 @@ func (self *enclaveCloudDevices) Run(ctx context.Context, argv []string, stdinKe
 			return ErrEnclaveScratchFailed
 		}
 	}
-	if !self.current(ctx, integrity, true) {
+	if self.data.valid() && !self.current(ctx, integrity, true) || !self.scratchCurrent(ctx, integrity) {
 		return ErrEnclaveScratchFailed
 	}
 	if integrity {

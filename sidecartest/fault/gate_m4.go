@@ -72,9 +72,9 @@ var gateFs37T3Names = []string{
 
 // FS-97's personal-network clauses on T2, as TEAM-M4-01's fs97_test.go runs them.
 var gateFs97T2Names = []string{
-	"TestFs97WeeklyReEnrollmentForAYearStopsGrowingAfterThirteenWeeks", "TestFs97AWorkerBackByAResyncOrAReAddIsNeverRevoked",
-	"TestFs97AWorkerNoGroupOfTheDeviceSeatedIsNeverRevoked", "TestFs97AKillBetweenTheRevocationsAndTheAdmissionLandsEachOnce",
-	"TestFs97AWorkerThatResyncsBeforeThePostOrDuringARetryIsNotRevoked",
+	"TestFs97WeeklyReEnrollmentForAYearStopsGrowingAfterThirteenWeeks", "TestFs97AWorkerThatRunsAgainIsNeverRevoked",
+	"TestFs97AWorkerWithoutAKnownLastUseIsNeverRevoked", "TestFs97AKillBetweenTheRevocationsAndTheAdmissionLandsEachOnce",
+	"TestFs97AWorkerThatRunsBeforeThePostOrDuringARetryIsNotRevoked",
 }
 
 // The cases of M4 that pass on their owners' clause tests alone, with no registered builder: see the file header.

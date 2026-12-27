@@ -10,8 +10,9 @@
 //	           session, a hook or an unconfirmed control call, so never an agent; on their own approval-capable device
 //	           that is not read_only, never a tagged sidecar, another member's device or an agents' enclave (the plan
 //	           store's member)
-//	before     the plan on in the newest verified policy (ErrPlanOff otherwise), signing in its own way; for Grok, the
-//	           notice first (plan_signin_grok.go); then plan:<id> acknowledged at its current version (PlanDisclosureCheck);
+//	before     the plan on in the newest verified policy (ErrPlanOff otherwise), signing in its own way, on a device
+//	           whose own store answers now, since it keeps the login (ErrPlanDeviceStore); for Grok, the notice first
+//	           (plan_signin_grok.go); then plan:<id> acknowledged at its current version (PlanDisclosureCheck);
 //	           only then the network, by the exit the person chose for the plan (§30.8), device unless they chose another
 //	discovery  the issuer's OIDC metadata at its origin, the plans line's issuer: its issuer on that origin, and every
 //	           endpoint it names that the sign-in uses on one of the plan's two signed hosts, or the sign-in is refused
@@ -79,6 +80,8 @@ var (
 	ErrPlanNoPermission = errors.New("plans: the use of the plan was not allowed at the company")
 	// The company could not be reached, or its answer never came. Nothing was kept.
 	ErrPlanSigninUnanswered = errors.New("plans: the company did not answer the sign-in: try again")
+	// This device's own store, which alone keeps a login, does not answer or takes no write.
+	ErrPlanDeviceStore = errors.New("plans: this device cannot keep a login just now: check its free space and try again")
 	// The login kept moving under the act, or its renewal runs: nothing about who asked.
 	ErrPlanLoginChanged = errors.New("plans: the login is being renewed or was just changed: try again")
 	// The vault, or the key service it is read with, refused the act or gave no answer: nothing about who asked.
@@ -213,7 +216,7 @@ func (self *PlanSignin) start(ctx context.Context, args *PlanSigninArgs, kind st
 	if !capable {
 		return nil, ErrPlanSigninRefused
 	}
-	me, _, err := self.store.member(true)
+	me, memberId, err := self.store.member(true)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPlanSigninRefused, err)
 	}
@@ -224,6 +227,12 @@ func (self *PlanSignin) start(ctx context.Context, args *PlanSigninArgs, kind st
 	}
 	if definition.SignIn.Kind != kind {
 		return nil, fmt.Errorf("%w: the plan signs in another way", ErrPlanSigninPlatform)
+	}
+	// before the company is asked: a login this device cannot keep would be granted and thrown away
+	if _, err := self.store.list(ctx, memberId); ctx.Err() != nil {
+		return nil, ctx.Err()
+	} else if err != nil {
+		return nil, err
 	}
 	if kind == PlanSignInDeviceCode && !args.NoticeAccepted {
 		// before the disclosure and before anything leaves (§30.5's step 3)

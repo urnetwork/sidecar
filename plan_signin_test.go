@@ -261,6 +261,45 @@ func TestPlanConnectRefusedToAgentMcpEnclaveAndTagged(t *testing.T) {
 	}
 }
 
+// A sign-in on a device whose own store does not answer ends before the company is asked: a login it gave would be lost
+// with the save. The person is told why, and one they ended themselves says so.
+func TestPlanConnectAsksTheDevicesStoreBeforeTheCompany(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	device := fixture.deviceA
+	device.FailLoginLists(errors.New("test: the disk does not answer"))
+	for name, begin := range map[string]func(ctx context.Context) error{
+		"browser": func(ctx context.Context) error {
+			_, err := fixture.signin.BeginBrowser(ctx, testPlanBrowserArgs())
+			return err
+		},
+		"code": func(ctx context.Context) error {
+			_, err := fixture.signin.BeginDeviceCode(ctx, testPlanCodeArgs())
+			return err
+		},
+	} {
+		if err := begin(t.Context()); sidecar.PlanControlError(err) != sidecar.ErrPlanDeviceStore {
+			t.Errorf("a %s sign-in on a device whose store does not answer: %v", name, err)
+		}
+		ended, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := begin(ended); !errors.Is(err, context.Canceled) || errors.Is(err, sidecar.ErrPlanDeviceStore) {
+			t.Errorf("a %s sign-in the person ended: %v", name, err)
+		}
+	}
+	if len(fixture.issuer.Requests())+len(fixture.browser.Requests()) != 0 {
+		t.Error("the company was asked for a login this device may not keep")
+	}
+	device.FailLoginLists(nil)
+	fixture.begin(fixture.signin)
+	// a disk that takes no write names itself too
+	flow := fixture.code("approve")
+	device.FailLoginWrites(errors.New("test: the disk is full"))
+	if _, err := flow.Wait(t.Context()); sidecar.PlanControlError(err) != sidecar.ErrPlanDeviceStore {
+		t.Errorf("a login a full disk does not take: %v", err)
+	}
+	device.FailLoginWrites(nil)
+}
+
 // Disclosure acknowledgment precedes discovery and any code.
 func TestPlanConnectDisclosureFirst(t *testing.T) {
 	fixture := newTestSigninWorld(t)

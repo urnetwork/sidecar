@@ -25,6 +25,7 @@ type testSafetyScriptedScorer struct {
 	loads     []string
 	unloads   []int64
 	nextLoad  int64
+	loadErr   error
 	err       error
 	// where set, Classify signals entered and waits for release before it answers
 	entered chan struct{}
@@ -34,6 +35,9 @@ type testSafetyScriptedScorer struct {
 func (self *testSafetyScriptedScorer) Load(ctx context.Context, modelPath string) (int64, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.loadErr != nil {
+		return 0, self.loadErr
+	}
 	self.loads = append(self.loads, modelPath)
 	self.nextLoad += 1
 	return self.nextLoad, nil
@@ -104,8 +108,8 @@ func newTestSafetySet(t testing.TB, settings *SafetySettings) *SafetyModelSet {
 	}
 	return &SafetyModelSet{
 		Release:     "2026.11.27-test",
-		Model:       &SafetyManifestModel{Name: SafetyModelPromptGuard86M, ThresholdBasisPoints: 2000, Auto: true},
-		ModelPath:   "/models/safety/Llama-Prompt-Guard-2-86M-ur-int8.onnx",
+		Model:       &SafetyManifestModel{Name: SafetyModelGuardBase, ThresholdBasisPoints: 2000, Auto: true},
+		ModelPath:   "/models/safety/prompt-injection-guard-base.onnx",
 		ModelSha256: "86",
 		Tokenizer:   tokenizer,
 		Confusables: testSafetyConfusables(t),

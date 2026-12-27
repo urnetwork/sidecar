@@ -172,6 +172,38 @@ func TestMailBurnerReplyFromNoLiveBurnerSendsNothing(t *testing.T) {
 	}
 }
 
+// Send, CheckSend and an approval's copy take a category's address as a reply does, only where the caller says that it is
+// one: unsaid, the address is refused as before, and said of any other address too.
+func TestMailSendFromACategoryIsSaid(t *testing.T) {
+	world, _, _, label := newTestMailBurnerReplyWorld(t)
+	client, ctx := world.client, t.Context()
+	args := &MailSendArgs{From: "shop@" + label + ".acme.root.example", Category: true, To: []string{"orders@store.example"}, Subject: "Order", Text: "Thanks."}
+	if _, err := client.CheckSend(ctx, args); err != nil {
+		t.Fatal(err)
+	}
+	if burners, err := client.Burners(ctx); err != nil || burners[0].Replying {
+		t.Fatalf("a check marks the category %+v: %v", burners, err)
+	}
+	unsaid, plain := *args, *args
+	unsaid.Category = false
+	plain.From = testMailSendFrom
+	for _, refused := range []*MailSendArgs{&unsaid, &plain} {
+		if _, err := client.Send(ctx, refused); !errors.Is(err, ErrMailSendFromRefused) {
+			t.Errorf("%s with category %t: %v", refused.From, refused.Category, err)
+		}
+	}
+	if copied := mailSendCopyArgs(args); !copied.Category {
+		t.Error("a copy of the message is no category's")
+	}
+	sent, err := client.Send(ctx, args)
+	if err != nil || len(sent.EffectKey) == 0 {
+		t.Fatalf("%+v: %v", sent, err)
+	}
+	if burners, err := client.Burners(ctx); err != nil || !burners[0].Replying {
+		t.Errorf("the category after its mail %+v: %v", burners, err)
+	}
+}
+
 // A burn retires this device's selectors for a replying burner's label; a device reading a burn another made retires
 // its own, and one that never replied retires nothing.
 func TestMailBurnerBurnRetiresItsSelector(t *testing.T) {

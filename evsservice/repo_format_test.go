@@ -205,11 +205,11 @@ func TestRaiseNeverWritesARepoThatIsNotActive(t *testing.T) {
 	}
 }
 
-// The first format-2 push from a network in the gate raises its format-1 repo after step 6's record and before
+// The first format-2 push raises its format-1 repo after step 6's record and before
 // step 7, then commits; the next one finds format 2 and writes repo/ no more; GET .../refs' format follows.
-func TestPushInTheGateRaisesItsRepoThenCommits(t *testing.T) {
+func TestFormat2PushRaisesItsRepoThenCommits(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2()
+	fixture.passFormat2Rules()
 	token := fixture.token(fixture.check.signerId)
 	_, created := fixture.repo()
 	first := fixture.plan()
@@ -239,7 +239,7 @@ func TestPushInTheGateRaisesItsRepoThenCommits(t *testing.T) {
 func TestRaiseKilledBeforeAndAfterItsWriteResumes(t *testing.T) {
 	for _, result := range []sidecartest.FaultResult{sidecartest.FailBeforeApply, sidecartest.ApplyThenDrop} {
 		fixture := newPushFixture(t, nil)
-		fixture.openFormat2()
+		fixture.passFormat2Rules()
 		token := fixture.token(fixture.check.signerId)
 		plan := fixture.plan()
 		fixture.createVersionless(plan, "a")
@@ -291,7 +291,7 @@ func TestPushFailingAfterItsRaiseLeavesFormat2OverFormat1Data(t *testing.T) {
 	versioned := fixture.plan()
 	fixture.create(versioned, "kept")
 	fixture.requireCommitted(fixture.push(versioned), 1)
-	fixture.openFormat2()
+	fixture.passFormat2Rules()
 	plan := fixture.plan()
 	fixture.createVersionless(plan, "a")
 	body := fixture.bodyFormat2(plan)
@@ -324,7 +324,7 @@ func TestPushFailingAfterItsRaiseLeavesFormat2OverFormat1Data(t *testing.T) {
 // 409 REPO_DELETED, recorded; the deleted repo keeps format 1 and its deletion.
 func TestPushWhoseRaiseMeetsADeletedRepoIsRefusedBy5c(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2()
+	fixture.passFormat2Rules()
 	token := fixture.token(fixture.check.signerId)
 	warm := fixture.plan()
 	fixture.create(warm, "warm")

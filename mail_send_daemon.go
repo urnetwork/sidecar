@@ -123,6 +123,8 @@ type DaemonMailDraftParams struct {
 	Network string `json:"network,omitempty"`
 	// One of the network's addresses this device may send as.
 	From string `json:"from"`
+	// From is one of the member's categories' addresses (MailSendArgs.Category).
+	Category bool `json:"category,omitempty"`
 	// The recipients, each an RFC 5321 address; at least one among the three.
 	To  []string `json:"to,omitempty"`
 	Cc  []string `json:"cc,omitempty"`
@@ -142,7 +144,7 @@ type DaemonMailDraftParams struct {
 
 // Whether it has what only the person's own app may give (the file header).
 func (self *DaemonMailDraftParams) personOnly() bool {
-	return self.InReplyTo != "" || len(self.References) != 0 || self.ReplySubject != "" || self.DraftId != nil || len(self.Files) != 0
+	return self.Category || self.InReplyTo != "" || len(self.References) != 0 || self.ReplySubject != "" || self.DraftId != nil || len(self.Files) != 0
 }
 
 // The draft as MailSendArgs, ErrMailSendInvalid where it names no From or no recipient: the rest of its shape is the
@@ -156,7 +158,7 @@ func (self *DaemonMailDraftParams) sendArgs() (*MailSendArgs, error) {
 		draftId = *self.DraftId
 	}
 	return &MailSendArgs{
-		From: self.From, To: self.To, Cc: self.Cc, Bcc: self.Bcc, Subject: self.Subject, Text: self.Text,
+		From: self.From, Category: self.Category, To: self.To, Cc: self.Cc, Bcc: self.Bcc, Subject: self.Subject, Text: self.Text,
 		InReplyTo: self.InReplyTo, References: self.References, ReplySubject: self.ReplySubject, DraftId: draftId, Files: self.Files,
 	}, nil
 }

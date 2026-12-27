@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -32,6 +33,9 @@ type SafetyApprovalSettings struct {
 
 	// The member whose config this is, for auto_ok's check that it decides under that member's settings alone.
 	memberId Id
+	// What the person said should have been asked, or why that doesn't read (safety_marks.go).
+	marks    []*SafetyMark
+	marksErr error
 }
 
 // What the approvals settings show (DESIGN-COMPUTE §27.10, §27.11): the stored switch and the acknowledgment, beside
@@ -45,6 +49,8 @@ type SafetyApprovalOverview struct {
 	NetworkAllows *bool `json:"network_allows,omitempty"`
 	// This device's automatic approvals in the current UTC day, nil where its safety component does not read.
 	TodayCount *int `json:"today_count,omitempty"`
+	// How many requests its check left to the person in that day, nil where its record does not read.
+	TodayAskedCount *int `json:"today_asked_count,omitempty"`
 	// approvals:auto's summary line, empty where none renders.
 	Summary string `json:"summary,omitempty"`
 }
@@ -62,6 +68,12 @@ func (self *Sidecar) safetyApprovalOverview(settings *SafetyApprovalSettings) *S
 	if component, err := self.Safety(); err == nil {
 		if count, err := component.Limits().TodayCount(); err == nil {
 			overview.TodayCount = &count
+		}
+		if vault, err := component.vault(); err == nil {
+			if identity := self.Identity(); identity != nil {
+				count := safetyAskedCount(vault, identity.SidecarId, component.clock.Now().UTC().Truncate(24*time.Hour).UnixMilli())
+				overview.TodayAskedCount = &count
+			}
 		}
 	}
 	if registry, err := self.ComputeDisclosureRegistry(); err == nil {
@@ -662,7 +674,9 @@ func readSafetyApprovalSettings(config *MemberHarnessConfigRead, version uint32)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessConfigUnreadable, err)
 	}
+	marks, marksErr := readSafetyMarks(config)
 	return &SafetyApprovalSettings{
+		marks: marks, marksErr: marksErr,
 		Preference: preference, DisclosureVersion: version,
 		Acknowledged: safetyApprovalAcknowledged(config, version), PassedOver: config.PassedOverDevices, Unconfirmed: config.unconfirmed(harnessApprovalsKey),
 	}, nil

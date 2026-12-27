@@ -88,6 +88,9 @@ type McpSession struct {
 	networkIdAgentIds map[sidecar.Id]sidecar.Id
 	// Network and run pairs whose transient human inputs end with this relay.
 	humanRuns map[[2]sidecar.Id]bool
+	// What ends with the session (atEnd), and whether it has ended.
+	ends  map[*byte]func()
+	ended bool
 }
 
 // A copy of the hello the session opened with. PeerPid is the system's report of the relay's pid.

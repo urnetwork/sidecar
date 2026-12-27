@@ -278,7 +278,7 @@ func TestUrAdminSettingsFeatureRefusesBeforeAsking(t *testing.T) {
 		feature string
 		why     string
 	}{
-		{feature: "compute_policy", why: "the services serving this network do not implement it yet"},
+		{feature: "compute_policy", why: "the services serving this network do not implement it"},
 		{feature: "listeners", why: "this release does not implement it"},
 	} {
 		code := cli.main(context.Background(), []string{"ur", "admin", "settings", "--feature=" + c.feature})
@@ -317,7 +317,7 @@ func TestUrAdminSettingsShowsTheFeatures(t *testing.T) {
 	text := stdout.String()
 	for _, line := range []string{
 		"agent_repos:    off: ur admin settings --feature agent_repos turns it on; these sidecars would pause until they update: " + pausing[0].String(),
-		"compute_policy: off: not offered: the services serving this network do not implement it yet",
+		"compute_policy: off: not offered: the services serving this network do not implement it",
 		"listeners:      off: not offered: this release does not implement it",
 		"enclaves:       on\n",
 		"implicit_tag_owners: off: turns on only when an Owner or Admin activates the tag inventory they reviewed",

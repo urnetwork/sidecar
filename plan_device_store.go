@@ -92,6 +92,11 @@ type planDeviceRepos struct {
 	made map[Id]Id
 }
 
+// err of this device's own store, for the person as ErrPlanDeviceStore.
+func planDeviceStoreError(err error) error {
+	return fmt.Errorf("%w: %w", ErrPlanDeviceStore, err)
+}
+
 // The file of repoId, nil for none or for one of another member or device. Call it with stateLock held.
 func (self *planDeviceRepos) readWithLock(repoId Id) (*planDeviceFile, error) {
 	me, err := self.self()
@@ -100,19 +105,19 @@ func (self *planDeviceRepos) readWithLock(repoId Id) (*planDeviceFile, error) {
 	}
 	store, err := self.store()
 	if err != nil {
-		return nil, err
+		return nil, planDeviceStoreError(err)
 	}
 	reader, err := store.Open(repoId.String() + planDeviceFileSuffix)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, planDeviceStoreError(err)
 	}
 	defer reader.Close()
 	content, err := io.ReadAll(io.LimitReader(reader, int64(self.maxByteCount)+1))
 	if err != nil {
-		return nil, err
+		return nil, planDeviceStoreError(err)
 	}
 	file := &planDeviceFile{}
 	if self.maxByteCount < len(content) || json.Unmarshal(content, file) != nil || file.Format != planDeviceFormat || file.Version == 0 {
@@ -128,11 +133,11 @@ func (self *planDeviceRepos) readWithLock(repoId Id) (*planDeviceFile, error) {
 func (self *planDeviceRepos) secretRepos(memberId Id) ([]Id, error) {
 	store, err := self.store()
 	if err != nil {
-		return nil, err
+		return nil, planDeviceStoreError(err)
 	}
 	entries, err := store.List("")
 	if err != nil {
-		return nil, err
+		return nil, planDeviceStoreError(err)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -205,7 +210,7 @@ func (self *planDeviceRepos) write(ctx context.Context, repoId Id, writes []*dev
 	}
 	store, err := self.store()
 	if err != nil {
-		return err
+		return planDeviceStoreError(err)
 	}
 	// after stateLock is let go
 	defer func() {
@@ -236,14 +241,14 @@ func (self *planDeviceRepos) write(ctx context.Context, repoId Id, writes []*dev
 	}
 	writer, err := store.Create(repoId.String() + planDeviceFileSuffix)
 	if err != nil {
-		return err
+		return planDeviceStoreError(err)
 	}
 	defer writer.Close()
 	if _, err := writer.Write(content); err != nil {
-		return err
+		return planDeviceStoreError(err)
 	}
 	if err := writer.Commit(); err != nil {
-		return err
+		return planDeviceStoreError(err)
 	}
 	delete(self.made, repoId)
 	return nil
@@ -269,7 +274,7 @@ func (self *planDeviceRepos) createRepo(ctx context.Context, memberId Id, confir
 func (self *planDeviceRepos) deleteRepo(ctx context.Context, repoId Id) (err error) {
 	store, err := self.store()
 	if err != nil {
-		return err
+		return planDeviceStoreError(err)
 	}
 	// after stateLock is let go
 	defer func() {
@@ -281,16 +286,6 @@ func (self *planDeviceRepos) deleteRepo(ctx context.Context, repoId Id) (err err
 	defer self.stateLock.Unlock()
 	delete(self.made, repoId)
 	return store.Remove(repoId.String() + planDeviceFileSuffix)
-}
-
-// See connectionRepos.
-func (self *planDeviceRepos) versionlessAdmitted() bool {
-	return true
-}
-
-// See connectionRepos: a file on this device waits for no network.
-func (self *planDeviceRepos) awaitVersionlessAdmitted(ctx context.Context, timeout time.Duration) (bool, error) {
-	return true, nil
 }
 
 // repoId as the seal's host states it; nil for none.

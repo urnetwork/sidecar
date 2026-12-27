@@ -126,7 +126,7 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 		return nil, ErrHarnessPersonOnly
 	}
 	for _, told := range []error{ErrHarnessRemoteReconnecting, ErrHarnessRemoteOutdated, ErrHarnessRemoteMissed, ErrHarnessTuneOutdated,
-		ErrHarnessStopAskingOutdated, ErrHarnessNamesOutdated} {
+		ErrHarnessStopAskingOutdated, ErrHarnessNamesOutdated, ErrHarnessRunActOutdated} {
 		if errors.Is(err, told) {
 			return nil, told
 		}

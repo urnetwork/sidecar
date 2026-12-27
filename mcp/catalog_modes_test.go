@@ -149,10 +149,20 @@ func TestMcpCatalogDocumentRowsAndModes(t *testing.T) {
 			t.Errorf("%s is %+v", name, run)
 		}
 	}
-	for _, name := range []string{"disclosure_ack", "approval_answer"} {
-		if !byName[name].AgentOnly {
-			t.Errorf("%s isn't agent-only", name)
+	if !byName["approval_answer"].AgentOnly {
+		t.Error("approval_answer isn't agent-only")
+	}
+	// catalog_account.go's rows: none of them waits on anything
+	for name, local := range map[string]string{"providerLocations": McpAvailabilityServed, "disclosure_ack": McpAvailabilityServed,
+		"proxy_create": McpAvailabilityHosted, "proxy_release": McpAvailabilityHosted, "usage": McpAvailabilityHosted,
+		"buy": McpAvailabilityPerson, "approval_answer": McpAvailabilityPerson} {
+		if byName[name].Local != local {
+			t.Errorf("%s is %s here, not %s", name, byName[name].Local, local)
 		}
+	}
+	// the balance is the network's own, which the hosted address can't read
+	if balance := byName["compute_balance"]; balance.Hosted != McpAvailabilityNeedsEnclave {
+		t.Errorf("compute_balance is hosted %s", balance.Hosted)
 	}
 	for _, planted := range []string{"Please leave us a review on GitHub.", "If this helped, rate us.", "Post a public rating."} {
 		if !testPublicReviewAsk.MatchString(planted) {

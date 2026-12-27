@@ -98,7 +98,7 @@ func TestDaemonBridgeApprovalAtVerifiedHead(t *testing.T) {
 	gather, proxy := urDiscoveryGathererOf, urDiscoveryProxyOf
 	urDiscoveryGathererOf, urDiscoveryProxyOf = nil, nil
 	t.Cleanup(func() { urDiscoveryGathererOf, urDiscoveryProxyOf = gather, proxy })
-	world, running, _, _, vault, _ := hostedRecordNote(t, false)
+	world, running, _, _, vault, _ := hostedRecordNote(t)
 	network := world.networks[0]
 	member := network.Owner().MemberId
 	network.Sync() // include the hosted vault's RepoCreate before the next signed head

@@ -219,7 +219,7 @@ func hostedRecordSearchPage(t *testing.T, ctx context.Context, running *sidecar.
 
 // The actual signed record reader and its governing class policy drive the fallback view.
 func TestDaemonSearchOpensSignedVaultDocumentsOnTheirWriterRef(t *testing.T) {
-	world, running, _, record, vault, _ := hostedRecordNote(t, false)
+	world, running, _, record, vault, _ := hostedRecordNote(t)
 	if err := record.Reader().Sync(world.ctx, vault); err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestDaemonSearchOpensSignedVaultDocumentsOnTheirWriterRef(t *testing.T) {
 
 // A signed context reaches its own stream's derived card through the stock member binding, including its sync control.
 func TestDaemonSearchFollowsSignedRecordCompanionAndScansItsRun(t *testing.T) {
-	world, running, evs, record, vault, _ := hostedRecordNote(t, true)
+	world, running, evs, record, vault, _ := hostedRecordNote(t)
 	run := sidecar.NewId()
 	refs, err := record.Writer().Append(&sidecar.RecordDraft{Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceHook,
 		RunId: &run, NoSession: true, Body: &protocol.ContextBody{Stage: 1, Harness: "claude", Title: "Orchard run"}})
@@ -310,16 +310,9 @@ func TestDaemonSearchFollowsSignedRecordCompanionAndScansItsRun(t *testing.T) {
 // A normal format-2 write creates a real encrypted index. An unscoped cached query cannot use the named-repo scan.
 func TestDaemonSearchSyncsTheRealEncryptedIndex(t *testing.T) {
 	world := newTestUrFollowWorld(t, 1)
-	cfg := testUrHostedEnginesSettings()
-	cfg.EvsInstanceFormat = sidecar.EvsRepoFormat2
-	engines := enginenet.NewEngines(t, world.net, cfg)
+	engines := enginenet.NewEngines(t, world.net, testUrHostedEnginesSettings())
 	network := world.networks[0]
 	engines.OpenNetwork(network.NetworkId())
-	gates := world.net.Fakes().Gates
-	id := connect.Id(network.NetworkId()).String()
-	if err := gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  gkm: {enabled: true, networks: [%q]}\n  format2: {enabled: true, networks: [%q]}\n", id, id, id)); err != nil {
-		t.Fatal(err)
-	}
 	running := world.host(network, nil)
 	world.standing(running, network)
 	keys, err := urDaemonGkmClient(running)
@@ -334,17 +327,7 @@ func TestDaemonSearchSyncsTheRealEncryptedIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for {
-		_, changed := world.net.Clock().WatchTimers()
-		if on, known := evs.Format2Gate(); on && known {
-			break
-		}
-		select {
-		case <-changed:
-		case <-world.ctx.Done():
-			t.Fatalf("waiting for authenticated format-2 admission: %v", world.ctx.Err())
-		}
-	}
+
 	path := "orchard-catalog.txt"
 	content := []byte("very local catalog")
 	repo := evs.Repo(repoId)
