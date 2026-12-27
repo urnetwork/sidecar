@@ -67,6 +67,10 @@ type PlanStore struct {
 
 	// one Save at a time on this device, held across its I/O
 	saveLock sync.Mutex
+
+	limitLock sync.Mutex
+	// by login: closed as it leaves its limit (limitOver)
+	limitOvers map[Id]chan struct{}
 }
 
 // A store over args.
@@ -83,7 +87,7 @@ func newPlanStore(args *planStoreArgs) (*PlanStore, error) {
 		enclave = func() bool { return false }
 	}
 	return &PlanStore{supportLog: SupportLogOrNone(nil), connections: args.Connections, definitions: args.Definitions, settings: settings, enclave: enclave,
-		known: &planKnown{notes: args.Notes, settings: settings}}, nil
+		known: &planKnown{notes: args.Notes, settings: settings}, limitOvers: map[Id]chan struct{}{}}, nil
 }
 
 // This device as its person's: the connection store's member, and never an enclave.
@@ -443,12 +447,33 @@ func (self *PlanStore) Update(ctx context.Context, repoId Id, change func(connec
 	if _, _, err := self.member(true); err != nil {
 		return nil, err
 	}
-	return self.connections.Update(ctx, repoId, func(connection *Connection) (*Connection, error) {
+	entry, err := self.connections.Update(ctx, repoId, func(connection *Connection) (*Connection, error) {
 		if connection.Kind != ConnectionKindPlan {
 			return nil, ErrConnectionNotFound
 		}
 		return change(connection)
 	})
+	if err == nil && entry != nil && entry.Connection.State != ConnectionStateLimited {
+		self.limitLock.Lock()
+		defer self.limitLock.Unlock()
+		if over, ok := self.limitOvers[repoId]; ok {
+			close(over)
+			delete(self.limitOvers, repoId)
+		}
+	}
+	return entry, err
+}
+
+// Closed once repoId's login, at its limit now, leaves it: its time came, the person asked again or signed out.
+func (self *PlanStore) limitOver(repoId Id) <-chan struct{} {
+	self.limitLock.Lock()
+	defer self.limitLock.Unlock()
+	over, ok := self.limitOvers[repoId]
+	if !ok {
+		over = make(chan struct{})
+		self.limitOvers[repoId] = over
+	}
+	return over
 }
 
 // What a renewal writes (plan_renew.go): the next renewal token and its access token, in one write, under the

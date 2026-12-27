@@ -98,6 +98,8 @@ const (
 type inferPlanLimit struct {
 	resetAtMs int64
 	retry     func(context.Context) error
+	// closed once the login is no longer at its limit here, before its time too; nil for never
+	over <-chan struct{}
 }
 
 // One error of the router or of a call (§6.4).

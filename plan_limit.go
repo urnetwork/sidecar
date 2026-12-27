@@ -5,7 +5,8 @@
 // run to a priced path, where all normal budget and model checks still apply.
 //
 // Where the company names a reset, the plan waits until then. OpenAI names none and asks apps not to guess one, so the
-// person reads that the time is not known, and the plan is asked again after LimitRetryInterval or when they say so.
+// person reads that the time is not known, and the plan is asked again after LimitRetryInterval or when they say so, which
+// also wakes the runs that wait for it.
 package sidecar
 
 import (
@@ -53,7 +54,7 @@ func (self *PlanLimit) failure(store *PlanStore, repoId Id) *InferError {
 		message = fmt.Sprintf("Your %s plan reached its limit. It resets at %s.", planCompanyPlanName(self.Plan), time.UnixMilli(self.ResetAtMs).UTC().Format(time.RFC3339))
 	}
 	return &InferError{Code: InferErrorPlanLimit, Reason: self.Plan, RetryAtMs: self.RetryAtMs, planWait: self.Wait, Message: message,
-		planLimit: &inferPlanLimit{resetAtMs: self.ResetAtMs, retry: func(ctx context.Context) error {
+		planLimit: &inferPlanLimit{over: store.limitOver(repoId), resetAtMs: self.ResetAtMs, retry: func(ctx context.Context) error {
 			_, err := store.Update(ctx, repoId, func(connection *Connection) (*Connection, error) {
 				if connection.State != ConnectionStateLimited {
 					return nil, nil
@@ -233,10 +234,17 @@ func (self *harnessAgent) planLimitChoice(ctx context.Context, failure *InferErr
 		if limit.RetryAtMs <= 0 {
 			return false, stop
 		}
+		over := (<-chan struct{})(nil)
+		if failure.planLimit != nil {
+			over = failure.planLimit.over
+		}
 		wait := self.beginWorkOperation(failure.Message, true)
 		defer wait.finish()
 		select {
 		case <-ClockAfterAt(self.harness.clock, time.UnixMilli(limit.RetryAtMs)):
+			return true, nil
+		case <-over:
+			// the person had the plan asked again, in Plans or for another run
 			return true, nil
 		case <-ctx.Done():
 			return false, self.aborted()

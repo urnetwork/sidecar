@@ -280,7 +280,7 @@ func TestPlanGatewayLimitInApiWords(t *testing.T) {
 	testPlanSwitch(t, world.caller, true)
 	now := world.clock.Now()
 	reset := now.Add(time.Minute).UnixMilli()
-	world.router.checkRefusal = (&PlanLimit{Plan: PlanIdGrok, ResetAtMs: reset, RetryAtMs: reset}).failure(nil, Id{})
+	world.router.checkRefusal = (&PlanLimit{Plan: PlanIdGrok, ResetAtMs: reset, RetryAtMs: reset}).failure(&PlanStore{limitOvers: map[Id]chan struct{}{}}, Id{})
 	body := strings.ReplaceAll(testGatewayCodexBody(true), "chutes-kimi-k3-tee-high", "grok-plain-high")
 	result := world.serve(gatewayResponsesFront{}, body, nil)
 	if result.Code != http.StatusTooManyRequests || !strings.Contains(result.Body.String(), "rate_limit_error") || result.Header().Get("Retry-After") != "60" || len(world.router.inferred()) != 0 {

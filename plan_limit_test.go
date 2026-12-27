@@ -45,7 +45,7 @@ func newTestPlanLimitRunAt(t *testing.T, attached, wait, named bool) *testPlanLi
 	if named {
 		limit.ResetAtMs = limit.RetryAtMs
 	}
-	failure := limit.failure(nil, Id{})
+	failure := limit.failure(&PlanStore{limitOvers: map[Id]chan struct{}{}}, Id{})
 	failure.Model = "grok-plain-off"
 	router.script(&harnessScriptedCall{refuse: failure}, harnessTextCall("resumed"))
 	agent.Prompt(t.Context(), "go", nil)
@@ -182,5 +182,62 @@ func TestPlanLimitWithoutAResetTime(t *testing.T) {
 	events := run.log.until(t, HarnessEventAgentSettled)
 	if asked != 1 || len(run.router.made()) != 2 || run.router.made()[1].Model != run.router.made()[0].Model || harnessStopReason(events[len(events)-1]) != HarnessStopEnded {
 		t.Fatalf("asking again now: %d times, %d calls", asked, len(run.router.made()))
+	}
+}
+
+// A run that waits goes on as soon as the login leaves its limit on this device, and not at another login's change.
+func TestPlanLimitWaitEndsWithTheLimit(t *testing.T) {
+	_, _, _, desktop := newTestPlanWorld(t)
+	entry, err := desktop.plans.Save(t.Context(), testPlanChatGptSave("renewal", "access", testPlanHostIdDesktop))
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(state ConnectionState, untilMs int64) {
+		t.Helper()
+		if _, err := desktop.plans.Update(t.Context(), entry.RepoId, func(connection *Connection) (*Connection, error) {
+			connection.State, connection.Plan.LimitedUntilMs, connection.Plan.LimitUnknown = state, untilMs, untilMs != 0
+			return connection, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	isOver := func(over <-chan struct{}) bool {
+		select {
+		case <-over:
+			return true
+		default:
+			return false
+		}
+	}
+	set(ConnectionStateLimited, 1234)
+	limit := (&PlanLimit{Plan: PlanIdChatGpt, RetryAtMs: 1234}).failure(desktop.plans, entry.RepoId).planLimit
+	other := desktop.plans.limitOver(NewId())
+	set(ConnectionStateLimited, 2345)
+	if isOver(limit.over) {
+		t.Fatal("a later time ended the wait")
+	}
+	if err := limit.retry(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !isOver(limit.over) || isOver(other) {
+		t.Fatal("asking again woke another login's runs, or not this one's")
+	}
+	set(ConnectionStateLimited, 1234)
+	if isOver(desktop.plans.limitOver(entry.RepoId)) {
+		t.Fatal("the next limit is over at once")
+	}
+
+	run := newTestPlanLimitRunAt(t, true, false, false)
+	question := run.ask()
+	over := make(chan struct{})
+	run.failure.planLimit.over = over
+	run.choose(question, PlanLimitWait)
+	if err := run.world.clock.AwaitTimers(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	close(over)
+	events := run.log.until(t, HarnessEventAgentSettled)
+	if len(run.router.made()) != 2 || harnessStopReason(events[len(events)-1]) != HarnessStopEnded {
+		t.Fatalf("the run did not go on: %d calls", len(run.router.made()))
 	}
 }
