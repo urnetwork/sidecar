@@ -121,11 +121,11 @@ func TestBrowserKeyFromAnotherOriginRegistersNothing(t *testing.T) {
 		isBrowser bool
 		*testBrowserPresenceProvider
 	}{
-		{true, &testBrowserPresenceProvider{origin: testPresenceOrigin}},
-		{true, &testBrowserPresenceProvider{origin: testPresenceKeyOrigin, crossOrigin: true, topOrigin: "https://phish.example"}},
-		{true, &testBrowserPresenceProvider{origin: previewOrigin}},
-		{false, &testBrowserPresenceProvider{origin: testPresenceKeyOrigin, crossOrigin: true, topOrigin: testPresenceOrigin}},
-		{false, &testBrowserPresenceProvider{origin: previewOrigin}},
+		{isBrowser: true, testBrowserPresenceProvider: &testBrowserPresenceProvider{origin: testPresenceOrigin}},
+		{isBrowser: true, testBrowserPresenceProvider: &testBrowserPresenceProvider{origin: testPresenceKeyOrigin, crossOrigin: true, topOrigin: "https://phish.example"}},
+		{isBrowser: true, testBrowserPresenceProvider: &testBrowserPresenceProvider{origin: previewOrigin}},
+		{isBrowser: false, testBrowserPresenceProvider: &testBrowserPresenceProvider{origin: testPresenceKeyOrigin, crossOrigin: true, topOrigin: testPresenceOrigin}},
+		{isBrowser: false, testBrowserPresenceProvider: &testBrowserPresenceProvider{origin: previewOrigin}},
 	} {
 		world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
 		if c.isBrowser {

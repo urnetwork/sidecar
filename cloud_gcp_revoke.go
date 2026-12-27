@@ -47,6 +47,7 @@ func (self *CloudGcpAdapter) useToken(token *cloudGcpSetupToken) ([]byte, func()
 	}, nil
 }
 
+// One more act under way with a setup's token, or with -1 one fewer. While there is any, no idle setup ends.
 func (self *CloudGcpAdapter) countUse(count int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -163,6 +164,7 @@ func (self *cloudGcpSetupToken) endedValue() []byte {
 	return append([]byte(nil), self.token...)
 }
 
+// An act ended with the token at now, from which its idle time counts.
 func (self *cloudGcpSetupToken) used(now time.Time) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

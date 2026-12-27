@@ -65,7 +65,9 @@ func Allow(origins []string, writer http.ResponseWriter, request *http.Request) 
 // Answers a browser's question before it sends a page's token to a route: the route's one method and the headers it
 // takes, for a listed origin, and 403 for any other.
 func Preflight(origins []string, method string) http.HandlerFunc {
-	headers := "Authorization"
+	// a page's transport asks every GET past the browser's cache (sdk js/sidecarworker/tls_group.go), and a browser sends
+	// no header that this answer leaves out
+	headers := "Authorization, Cache-Control"
 	if method == http.MethodPost {
 		headers = "Authorization, Content-Type"
 	}

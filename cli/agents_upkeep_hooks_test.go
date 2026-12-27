@@ -8,6 +8,8 @@ package cli
 import (
 	"context"
 	"errors"
+	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -76,11 +78,10 @@ func (self *testPhoneIsland) await(what string, done func() (bool, string)) {
 		if ok {
 			return
 		}
-		select {
-		case <-self.ctx.Done():
+		if self.ctx.Err() != nil {
 			self.t.Fatalf("%s: %v; %s", what, self.ctx.Err(), sees)
-		case <-time.After(20 * time.Millisecond):
 		}
+		runtime.Gosched()
 	}
 }
 
@@ -263,22 +264,31 @@ func TestASilentAgentLeavesTheListAfterAMonth(t *testing.T) {
 		})
 		return isRetired
 	}
-	for phone.net.Clock().Now().Before(registered.Add(settings.RetireAfterIdle - 2*settings.RetirePassInterval)) {
-		phone.net.Clock().Advance(settings.RetirePassInterval)
-		time.Sleep(20 * time.Millisecond)
+	days := func(until time.Time) {
+		for phone.net.Clock().Now().Before(until) {
+			testPassStep(phone.ctx, phone.net.Clock(), settings.RetirePassInterval)
+		}
 	}
+	days(registered.Add(settings.RetireAfterIdle - 2*settings.RetirePassInterval))
+	// a look at the cards that is over rests until the next, and has only just begun to
+	phone.await("the daily look at the cards is over", func() (bool, string) {
+		rested := phone.net.Clock().Now().Add(settings.RetirePassInterval)
+		return slices.ContainsFunc(phone.net.Clock().PendingTimers(), func(at time.Time) bool {
+			return rested.Add(-settings.RetirePassInterval/24).Before(at) && !rested.Before(at)
+		}), "it goes on"
+	})
 	if retired() {
 		t.Fatal("the agent left the list before a month of silence")
 	}
-	for range 4 {
+	// a step ends the requests of the pass it meets, whose next one is a step later, so each leaves a pass its time
+	for !retired() {
 		phone.net.Clock().Advance(settings.RetirePassInterval)
-		time.Sleep(20 * time.Millisecond)
-	}
-	phone.await("the silent agent stays in the list", func() (bool, string) {
-		view, err := client.Card(phone.ctx, "fix")
-		if err != nil {
-			return false, err.Error()
+		stop := phone.passTime()
+		select {
+		case <-phone.ctx.Done():
+			t.Fatal("the silent agent stays in the list")
+		case <-time.After(time.Second):
 		}
-		return view.Card.IsRetired(), "its card stands"
-	})
+		stop()
+	}
 }

@@ -108,15 +108,16 @@ const (
 // was filed at once or shows none of it all along.
 func TestAnEgressChangeSetBackAndSetAgainIsFiledEachTime(t *testing.T) {
 	for _, shown := range []bool{true, false} {
-		t.Run(fmt.Sprintf("the log shows it %t", shown), func(t *testing.T) {
+		func() {
+			t.Log(fmt.Sprintf("the log shows it %t", shown))
 			world, lag := newTestBridgeStandsWorld(t)
 			none, auto, exits := world.egressTo(testEgressNone), world.egressTo(testEgressAuto), world.egressTo(testEgressExits, world.laptop.sidecarId)
 			for _, step := range []struct {
 				filing *testStandingFiling
 				mode   bridge.BridgeEgressMode
 			}{
-				{none, testEgressNone}, {auto, testEgressAuto}, {none, testEgressNone}, {exits, testEgressExits},
-				{auto, testEgressAuto}, {exits, testEgressExits}, {none, testEgressNone}, {auto, testEgressAuto},
+				{filing: none, mode: testEgressNone}, {filing: auto, mode: testEgressAuto}, {filing: none, mode: testEgressNone}, {filing: exits, mode: testEgressExits},
+				{filing: auto, mode: testEgressAuto}, {filing: exits, mode: testEgressExits}, {filing: none, mode: testEgressNone}, {filing: auto, mode: testEgressAuto},
 			} {
 				world.asksAndStands(step.filing)
 				if mode := world.egressMode(); mode != step.mode {
@@ -130,7 +131,7 @@ func TestAnEgressChangeSetBackAndSetAgainIsFiledEachTime(t *testing.T) {
 			if filings := len(world.egressFilings()); filings != 8 {
 				t.Fatalf("the log took %d egress changes", filings)
 			}
-		})
+		}()
 	}
 }
 
@@ -173,7 +174,8 @@ func TestAnEgressChangeAnotherDeviceTookBackAsks(t *testing.T) {
 // takes back asks, before the log shows anything and after.
 func TestAnEgressChangeWhoseWayBackGotNoAnswerAsks(t *testing.T) {
 	for _, answer := range []string{"lost", "dropped"} {
-		t.Run(answer, func(t *testing.T) {
+		func() {
+			t.Log(answer)
 			world, lag := newTestBridgeStandsWorld(t)
 			none, auto := world.egressTo(testEgressNone), world.egressTo(testEgressAuto)
 			world.asksAndStands(none)
@@ -191,7 +193,7 @@ func TestAnEgressChangeWhoseWayBackGotNoAnswerAsks(t *testing.T) {
 			if pending := (*ApprovalPendingError)(nil); !errors.As(err, &pending) || pending.ApprovalId != request.ApprovalId() {
 				t.Fatalf("asked again once the log was read: %v", err)
 			}
-		})
+		}()
 	}
 }
 
@@ -220,7 +222,8 @@ func TestAnEgressChangeAfterARestartReadsTheLogFirst(t *testing.T) {
 		world.open()
 		world.filer.args.Config = config
 	}
-	t.Run("it stands", func(t *testing.T) {
+	func() {
+		t.Log("it stands")
 		world, lag := newTestBridgeStandsWorld(t)
 		none := world.egressTo(testEgressNone)
 		world.asksAndStands(none)
@@ -230,8 +233,9 @@ func TestAnEgressChangeAfterARestartReadsTheLogFirst(t *testing.T) {
 		if followed.count == 0 {
 			t.Fatal("the kept state was taken for the whole log")
 		}
-	})
-	t.Run("it was taken back", func(t *testing.T) {
+	}()
+	func() {
+		t.Log("it was taken back")
 		world, lag := newTestBridgeStandsWorld(t)
 		none, auto := world.egressTo(testEgressNone), world.egressTo(testEgressAuto)
 		world.asksAndStands(none)
@@ -239,15 +243,16 @@ func TestAnEgressChangeAfterARestartReadsTheLogFirst(t *testing.T) {
 		world.asksAndStands(auto)
 		restart(world, &testFollowedLagConfig{testStandingLagConfig: lag})
 		world.asks(none)
-	})
-	t.Run("the log cannot be read", func(t *testing.T) {
+	}()
+	func() {
+		t.Log("the log cannot be read")
 		world, lag := newTestBridgeStandsWorld(t)
 		none := world.egressTo(testEgressNone)
 		world.asksAndStands(none)
 		lag.catchUp()
 		restart(world, &testFollowedLagConfig{testStandingLagConfig: lag, err: errors.New("no route to the log")})
 		world.asks(none)
-	})
+	}()
 }
 
 // A route, this device offered as an exit, and a port map: closed and exposed again, each asks and files a rule of its
@@ -259,7 +264,8 @@ func TestAnExposureClosedAndExposedAgainIsFiledEachTime(t *testing.T) {
 		"a port":  {Port: 8443, TargetPort: 443, Target: "192.168.9.20"},
 	} {
 		for _, shown := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s, the log shows its end %t", name, shown), func(t *testing.T) {
+			func() {
+				t.Log(fmt.Sprintf("%s, the log shows its end %t", name, shown))
 				world, lag := newTestBridgeStandsWorld(t)
 				ruleId := ""
 				exposure := &testStandingFiling{name: name, do: func() error {
@@ -306,7 +312,7 @@ func TestAnExposureClosedAndExposedAgainIsFiledEachTime(t *testing.T) {
 						lag.catchUp()
 					}
 				}
-			})
+			}()
 		}
 	}
 }

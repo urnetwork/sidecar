@@ -10,6 +10,7 @@ package sidecar_test
 import (
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -61,8 +62,10 @@ func testCloudGcpRpcCode(err error) string {
 // ur.io's page goes the same way with the adapters in another program (cloud_program.go): that program has the setup's
 // token and ends the TLS, the page the key and the connections.
 func TestCloudGcpDaemonCreateToAdmission(t *testing.T) {
-	t.Run("app", func(t *testing.T) { testCloudGcpCreateToAdmission(t, false) })
-	t.Run("page", func(t *testing.T) { testCloudGcpCreateToAdmission(t, true) })
+	t.Log("app")
+	testCloudGcpCreateToAdmission(t, false)
+	t.Log("page")
+	testCloudGcpCreateToAdmission(t, true)
 }
 
 func testCloudGcpCreateToAdmission(t *testing.T, page bool) {
@@ -253,8 +256,8 @@ func testCloudGcpCreateToAdmission(t *testing.T, page bool) {
 		kept := &sidecar.CloudCredential{}
 		err = world.Call(t, sidecar.DaemonMethodCloudSignInEnd, endHere, false, kept)
 		if project != "" {
-			if testCloudGcpRpcCode(err) != sidecar.CloudCodeSignIn || len(fake.Calls()) != before {
-				t.Fatal("another project reached Google")
+			if testCloudGcpRpcCode(err) != sidecar.CloudCodeOtherAccount || len(fake.Calls()) != before {
+				t.Fatalf("another project: %v, %d calls to Google", err, len(fake.Calls())-before)
 			}
 			continue
 		}
@@ -305,12 +308,13 @@ func testCloudGcpCreateToAdmission(t *testing.T, page bool) {
 		t.Fatalf("held after a sign-in: %d, %d, %d", hosts, setups, signIns)
 	}
 	programs.EndSidecar(world)
-	for deadline := time.Now().Add(sidecar.ScaledForTest(10 * time.Second)); ; time.Sleep(10 * time.Millisecond) {
-		if hosts, _, _ := programs.Held(); hosts == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
+	deadline := time.After(sidecar.ScaledForTest(10 * time.Second))
+	for hosts, _, _ := programs.Held(); hosts != 0; hosts, _, _ = programs.Held() {
+		select {
+		case <-deadline:
 			t.Fatal("the program still has the Sidecar's sign-in")
+		default:
+			runtime.Gosched()
 		}
 	}
 }

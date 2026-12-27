@@ -520,8 +520,8 @@ type TlsFrontArgs struct {
 	VisitorTokenInProcess bool
 	// Supplies verified grant changes for immediate retirement without waiting for the next request.
 	visitorConfig *ConfigClient
-	// The endpoint makes its own links, one at a time (tls_publish_link.go): a link token that this sidecar signed counts
-	// only while it is the newest.
+	// The endpoint makes its own links, one at a time (tls_publish_link.go), so no link token that this sidecar signed
+	// counts.
 	ownLinks bool
 	// The edge-login issuer, SidecarSettings.AuthUrl: absolute, no trailing slash. Empty refuses every sign-in, under
 	// members, members-device, accounts and invited alike.
@@ -597,8 +597,8 @@ type TlsFront struct {
 	// what the front last told the listener, true as the listener begins
 	serving   bool
 	liveConns map[*TlsFrontConn]bool
-	// under ownLinks, the nonce of the link that counts, nil for none
-	linkNonce []byte
+	// under ownLinks, the link that counts, nil for none
+	link *tlsFrontLink
 	// the claim each custom name's pending TLS-ALPN-01 challenge is answered under (SetCustomAlpnChallenge)
 	acmeNameClaimSeqs map[string]uint64
 }
@@ -1063,23 +1063,20 @@ func (self *TlsFront) untrack(conn *TlsFrontConn) {
 	delete(self.liveConns, conn)
 }
 
-// Whether a link of nonce that this sidecar signed counts here: any, but under ownLinks the newest alone.
-func (self *TlsFront) linkCounts(nonce []byte) bool {
-	if !self.ownLinks {
-		return true
-	}
+// The endpoint's own link, nil for none. It is never changed.
+func (self *TlsFront) currentLink() *tlsFrontLink {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.linkNonce != nil && bytes.Equal(self.linkNonce, nonce)
+	return self.link
 }
 
-// Makes the link of nonce the one that counts, nil for none, and ends every connection there is, a WebSocket with it:
+// Makes link the one that counts, nil for none, and ends every connection there is, a WebSocket with it:
 // whoever is on one came before this link. What comes after is held to it.
-func (self *TlsFront) setLink(nonce []byte) {
+func (self *TlsFront) setLink(link *tlsFrontLink) {
 	conns := func() []*TlsFrontConn {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.linkNonce = bytes.Clone(nonce)
+		self.link = link
 		return slices.Collect(maps.Keys(self.liveConns))
 	}()
 	for _, conn := range conns {

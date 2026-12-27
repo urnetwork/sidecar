@@ -12,8 +12,8 @@
 //	              presence through the app's SidecarPresenceSigner
 //	  app remote  a desktop app in remote mode, over its daemon's app methods (daemon_approvals_app.go): other sidecars'
 //	              requests by device, after the app's confirmation; the daemon's own by unlock, which ur daemon asks
-//	              the person at the computer for itself, one act at a time and never on the app's word (owner
-//	              decision 1151; record_approval_unlock.go). Two kinds take presence where a key is held here, which the
+//	              the person at the computer for itself, never on the app's word: one act, or what lasts and that
+//	              person started here (owner decisions 1151, 1472; record_approval_unlock.go). Two kinds take presence where a key is held here, which the
 //	              core asks for after the unlock (record_approval_key.go): one whose yes lasts, is listed on every
 //	              device and can be taken back (owner decisions 1272, 1277), and one act where the network's policy
 //	              takes no unlock (owner decision 1288). Any other it lists for the person to refuse, or to approve

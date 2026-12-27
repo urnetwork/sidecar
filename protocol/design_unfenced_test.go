@@ -160,6 +160,9 @@ message SidecarIdentityBinding {
   bool browser = 8; // owner decision 1436
 }
 message SignedSidecarIdentityBinding { bytes body = 1; bytes client_signature = 2; bytes identity_signature = 3; }
+// A renewal of a share's signer with nobody at the device, which ProjectionHeader's fence tells in a comment (§17.9;
+// decisions 1434, 1438).
+message ConfigShareRenewal { bytes share_id = 1; bytes replaced_file_sha256 = 2; }
 
 // sidecar/protocol/bridge/bridge.proto
 // Forwarding's setup messages between an app's VPN component and its sidecar role, DESIGN-DETAILS 4.2.2's proto
@@ -738,7 +741,7 @@ message EnclaveSetupStatement {
 message EnclaveEvidenceRequest { bytes nonce = 1; }
 message EnclaveEvidenceResult {
   EnclaveEvidenceAnswer answer = 1; bytes bootstrap = 2; bool mail_receiver_up = 3; bool search_up = 4;
-  bool harness_serving = 5; bool cards_taken_over = 6;
+  bool harness_serving = 5; bool cards_taken_over = 6; bool input_known = 7; bool took_tainted = 8;
 }
 // The settings sealed to P that the device that made B sends an admitted incarnation in the person's own cloud over the
 // overlay, ENCLAVE_SETTINGS (0x1408) and ENCLAVE_SETTINGS_RESULT (0x1409), storage-plan-cloud-settings-rpc's answer
@@ -1201,8 +1204,7 @@ var testFenceAdditions = []struct {
 	{message: "AclComputeRows", field: testFenceField{name: "direct_stopped", number: 9, typeName: "string", repeated: true}, question: "overrun-second-pass-provider-state"},
 	// a schedule's narrowing, written by the person's device with no approval, until dr29-fold writes RECORD.md's row
 	{message: "ProgramScheduleBody", field: testFenceField{name: "narrowed_scope_json", number: 16, typeName: "bytes"}, question: "prog-m13-12-narrowed-scope (QD-1790)"},
-	// a Team's own roles, and which features a base's rows turn on (§7.5, §7.9)
-	{message: "ProjectionHeader", field: testFenceField{name: "auth_features", number: 12, typeName: "uint32"}, question: "owner decision 1315"},
+	// a Team's own roles (§7.5, §7.9)
 	{message: "ProjectionRows", field: testFenceField{name: "role_rights", number: 12, typeName: "RoleRightsRow", repeated: true}, question: "owner decision 1286"},
 	// an Owner's recovery by their code alone, and how long a report keeps it from that
 	{message: "ProposalRow", field: testFenceField{name: "alone", number: 10, typeName: "bool"}, question: "owner decision 1392"},
@@ -1216,6 +1218,12 @@ var testFenceAdditions = []struct {
 	{message: "DelegationRow", field: testFenceField{name: "go_app", number: 17, typeName: "bytes"}, question: "CO-200"},
 	// the privacy tiers that a network's members may use (DESIGN-COMPUTE.md §59.5)
 	{message: "AclComputeRows", field: testFenceField{name: "tiers", number: 11, typeName: "string", repeated: true}, question: "DESIGN-COMPUTE.md §59.5"},
+	// sharing with another network: the block its targets were chosen in, and who asked for it
+	{message: "BridgeShareGrant", field: testFenceField{name: "block", number: 10, typeName: "BridgeIpv4Prefix"}, question: "§17.9; decision 1434"},
+	{message: "AclRule", field: testFenceField{name: "maker_sidecar_id", number: 15, typeName: "bytes"}, question: "§17.9; decision 1434"},
+	// what a mail category's approval is for: its site, or the label that a rotation replaces
+	{message: "CanonicalAction", field: testFenceField{name: "category_site", number: 124, typeName: "string"}, question: "§15.9"},
+	{message: "CanonicalAction", field: testFenceField{name: "follows_label", number: 125, typeName: "string"}, question: "§15.9"},
 }
 
 // Numbers an owner's answer reserves in a message the design fences, ahead of design-records' fold, each with the

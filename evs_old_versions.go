@@ -85,6 +85,7 @@ type evsOldVersionsWalk struct {
 	cancelled map[string]bool
 }
 
+// A walk of repo's history that has read nothing yet and knows the root's names alone.
 func newEvsOldVersionsWalk(repo *EvsRepo) *evsOldVersionsWalk {
 	return &evsOldVersionsWalk{
 		repo: repo, keys: newEvsReadKeys(repo), names: map[string][][]byte{"": {}}, paths: map[string]*evsOldVersionsPath{},

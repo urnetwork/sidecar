@@ -28,7 +28,7 @@
 //	          repeats after its queue committed (AU4) reads the receipt before keeping or depositing again. The outbox's
 //	          Lookup, which the client registers on its gate for kind mail, reconciles a reserved use at a restart
 //	answer    the delivery's MailSendResult; *ApprovalPendingError while a person's decision is awaited; a retry of a
-//	          send whose use is done answers its send_id alone, the effect not run again (AU4)
+//	          send whose use is done answers its send_id and when it was sent, the effect not run again (AU4)
 //	holder    on Community, where another device holds the member's store, the effect is a SidecarEffectHolder: a send
 //	          that spends an I-8 decision, to a recipient with no approval record, waits for the holder (D-SMTP-24,
 //	          §16.6's spend step 3), refused retryably with its *EvsHolderOfflineError before any use is reserved, so
@@ -105,18 +105,12 @@ func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, conte
 		if result := effect.answer(); result != nil {
 			return result, nil
 		}
-		// Earlier gate rows may hold a different id from the queue, or none after removal.
-		if replay, err := self.priorSend(ctx, plan, content, outcome.effectKey); err != nil || replay != nil {
-			return replay, err
-		}
-		if len(outcome.EffectRef) == 0 {
-			return content.replayedSend(Id{}, nil)
-		}
-		sendId, err := IdFromBytes(outcome.EffectRef)
+		replay, err := self.recordedSend(ctx, plan, content, outcome)
 		if err != nil {
-			return nil, fmt.Errorf("%w: the recorded outcome names no send", ErrMailSendUncertain)
+			return nil, err
 		}
-		return content.replayedSend(sendId, nil)
+		replay.SentBefore, _ = outcome.DoneBefore()
+		return replay, nil
 	case outcome.State == ApprovalOutcomeNotDone:
 		if outcome.Err != nil {
 			return nil, outcome.Err
@@ -126,6 +120,22 @@ func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, conte
 		return nil, fmt.Errorf("%w: %w", ErrMailSendUncertain, outcome.Err)
 	}
 	return nil, ErrMailSendUncertain
+}
+
+// The send a done use names whose effect did not run in this call.
+func (self *MailClient) recordedSend(ctx context.Context, plan *mailSendPlan, content *mailSendContent, outcome *SidecarOutcome) (*MailSendResult, error) {
+	// Earlier gate rows may hold a different id from the queue, or none after removal.
+	if replay, err := self.priorSend(ctx, plan, content, outcome.effectKey); err != nil || replay != nil {
+		return replay, err
+	}
+	if len(outcome.EffectRef) == 0 {
+		return content.replayedSend(Id{}, nil)
+	}
+	sendId, err := IdFromBytes(outcome.EffectRef)
+	if err != nil {
+		return nil, fmt.Errorf("%w: the recorded outcome names no send", ErrMailSendUncertain)
+	}
+	return content.replayedSend(sendId, nil)
 }
 
 // The mail_send action plan's send of args passes the gate as (the file header's action row), held to its kind's

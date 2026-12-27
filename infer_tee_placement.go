@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -180,7 +179,7 @@ func (self *inferSourceChecker) currentPlacement(ctx context.Context, call *Infe
 		return inferTeePlacement{}, ErrComputeResidency
 	}
 	placement := inferTeePlacementOf(network, key)
-	placement.private = call.placement.private || slices.Contains(marks, "private")
+	placement.private = call.placement.private || HarnessMarkOf(marks)&HarnessMarkPrivate != 0
 	return placement, nil
 }
 

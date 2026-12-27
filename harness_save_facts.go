@@ -20,6 +20,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -82,11 +83,21 @@ const (
 	HarnessSaveFactMinutesAsked = "minutes_asked"
 	// A Go app.
 	HarnessSaveFactGoApp = "go_app"
+	// Old versions of files that a person deletes, or such a deletion that they stop: the place the file or folder is in,
+	// how many versions, the files beside the one named, and until when it can be stopped.
+	HarnessSaveFactPlace       = "place"
+	HarnessSaveFactOldVersions = "old_versions"
+	HarnessSaveFactMoreFiles   = "more_files"
+	HarnessSaveFactStopUntil   = "stop_until"
+	// What this device alone has of the files, and never stored, that goes too.
+	HarnessSaveFactUnsent = "unsent"
 	// What a device's removal makes unreadable for good (identity_revoke_loses.go): that it does, and how many of each.
 	HarnessSaveFactFilesLost    = "files_lost"
 	HarnessSaveFactLostProjects = "lost_projects"
 	HarnessSaveFactLostVaults   = "lost_vaults"
 	HarnessSaveFactLostOthers   = "lost_others"
+	// What goes for good with an enclave that agents worked in.
+	HarnessSaveFactWorkLost = "work_lost"
 	// How many characters of the value before it aren't there.
 	HarnessSaveFactCut = "characters_cut"
 )
@@ -125,7 +136,11 @@ const (
 	HarnessSaveWordShareEnded        = "share_ended"
 	HarnessSaveWordMemoryOn          = "memory_on"
 	HarnessSaveWordApprovalsOn       = "automatic_approvals"
-	HarnessSaveWordAdminsNeeded      = "admins_needed_changed"
+	HarnessSaveWordVersionsDeleted   = "versions_deleted"
+	HarnessSaveWordDeletionStopped   = "deletion_stopped"
+	// A deletion that begins at once and can't be stopped.
+	HarnessSaveWordAtOnce       = "at_once"
+	HarnessSaveWordAdminsNeeded = "admins_needed_changed"
 	// What a person's enclave can do: all that their own devices can read and change.
 	HarnessSaveWordEnclaveReach      = "enclave_reach"
 	HarnessSaveWordKeyRevoked        = "key_revoked"
@@ -145,10 +160,14 @@ const (
 	HarnessSaveWordAccessEnds = "access_ends"
 	// Nobody can open these files any more, on any device.
 	HarnessSaveWordFilesLost = "files_lost"
+	// Everything on an enclave's machine, and what its agents haven't pushed.
+	HarnessSaveWordWorkLost = "work_lost"
 	// Another network that nobody can name yet: whoever has the invite's code.
 	HarnessSaveWordCodeHolder = "code_holder"
 	// Every agent of the person.
 	HarnessSaveWordAllAgents = "all_agents"
+	// A kind of request, before its name: kind_enclave_delete.
+	harnessSaveWordKind = "kind_"
 	// A built-in role, before its name in TeamAccess: role_admin.
 	harnessSaveWordRole = "role_"
 	// One right, before its name: right_policy.
@@ -705,25 +724,6 @@ func (self *harnessSaveFacts) ownRole(view *TeamAccessView, roleId Id) *harnessS
 	return self
 }
 
-// What the person's own key says yes to where it approves a request that this device filed: what the request is, and the lines
-// of its approval page (approval_page.go).
-func (self *ApprovalRender) keyedFacts() []*ApprovalLine {
-	facts := []*ApprovalLine{{Id: HarnessSaveFactAct, Name: HarnessSaveFactAct, Values: []*ApprovalNoteValue{approvalLineWord(self.KindName, self.KindName)}}}
-	for _, line := range self.pageLines() {
-		if len(line.Values) == 0 {
-			empty := *line
-			empty.Values = []*ApprovalNoteValue{approvalLineWord(ApprovalWordNone, "none")}
-			line = &empty
-		}
-		facts = append(facts, line)
-	}
-	if self.Kind == SidecarActionCalendarWrite {
-		// its events stand on cards beside the page
-		facts = append(facts, &ApprovalLine{Id: ApprovalLineDetails, Name: ApprovalLineDetails, Values: []*ApprovalNoteValue{approvalLineWord(HarnessSaveWordNotRead, "couldn't be read on this device")}})
-	}
-	return facts
-}
-
 // What a save of the network's policy changes: each rule that comes or goes, whom a name stands for from now on, and the
 // changed lines of the document, which hold everything else too.
 func aclPolicyFacts(before []byte, after []byte, resolutions []AclSaveResolution) []*ApprovalLine {
@@ -1088,6 +1088,46 @@ var harnessSaveAudienceWords = map[string]string{
 	TlsPublishAudienceMembers: ApprovalWordNetworkMembers, TlsPublishAudienceMembersDevice: ApprovalWordVerifiedMembers,
 	TlsPublishAudienceLink: ApprovalWordSignedLink, TlsPublishAudienceInvited: ApprovalWordInvited, TlsPublishAudienceAccounts: ApprovalWordAnyAccount,
 	TlsPublishAudiencePublic: ApprovalWordEveryone,
+}
+
+// Starts what a request of kind does.
+func (self *harnessSaveFacts) kind(kind SidecarActionKind) *harnessSaveFacts {
+	name := approvalKindName(kind)
+	return self.part(harnessSaveWordKind+name, strings.ReplaceAll(name, "_", " "))
+}
+
+// What a request of this browser's own does, which its person's key approves with no approval page before it: the lines
+// that the page would have, from the request's own bytes, without its ids and its deadline. nil where no browser asks.
+func (self *ApprovalApprover) ownRequestFacts(ctx context.Context, request *StoredApprovalRequest) []*ApprovalLine {
+	if !self.sidecar.asksInBrowser() {
+		return nil
+	}
+	kind := SidecarActionKind(request.Action.Action.GetKind())
+	facts := (&harnessSaveFacts{}).kind(kind)
+	if render, _, err := self.render(ctx, request); err != nil || render == nil {
+		facts.unread(ApprovalLineDetails)
+	} else {
+		for _, line := range render.pageLines() {
+			if line.Support || line.Id == ApprovalLineAnswerBy {
+				continue
+			}
+			if len(line.Values) == 0 {
+				empty := *line
+				empty.Values = []*ApprovalNoteValue{approvalLineWord(ApprovalWordNone, "none")}
+				line = &empty
+			}
+			facts.lines = append(facts.lines, line)
+		}
+		if render.Kind == SidecarActionCalendarWrite {
+			// its events stand on cards beside the page
+			facts.unread(ApprovalLineDetails)
+		}
+	}
+	if kind == SidecarActionEnclaveDelete {
+		// the request names an incarnation that was let in, so agents may have worked there, and the page isn't to be trusted to say it
+		facts.word(HarnessSaveFactWorkLost, HarnessSaveFactWorkLost, HarnessSaveWordWorkLost, "everything on its machine, and work that its agents haven't pushed to a repository")
+	}
+	return facts.made()
 }
 
 // What saves nothing without its lines.

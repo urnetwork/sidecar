@@ -42,6 +42,9 @@ type enclaveRoomHost struct {
 	client *EnclaveClient
 	store  *EnclaveSettingsStore
 	gate   *ComputePolicyGate
+	// the acts on an enclave's egress, and the filer that they file through (enclave_provision_broker_egress.go)
+	egress *EnclaveEgress
+	filer  *BridgeFiler
 }
 
 var _ EnclaveProvisionSource = (*enclaveRoomHost)(nil)
@@ -72,7 +75,11 @@ func newEnclaveRoomHost(device *Sidecar) (EnclaveProvisionSource, *EnclaveLifecy
 	if err != nil {
 		return nil, nil, err
 	}
-	host := &enclaveRoomHost{device: device, client: client, store: store, gate: gate}
+	egress, filer, err := newEnclaveRoomEgress(device, store)
+	if err != nil {
+		return nil, nil, err
+	}
+	host := &enclaveRoomHost{device: device, client: client, store: store, gate: gate, egress: egress, filer: filer}
 	keeper := &EnclaveKeeper{Store: store, Clock: device.clock, Observe: host.observe, RevokeLost: host.revokeEnded}
 	return host, &EnclaveLifecycle{
 		Sidecar: device, Store: store, Keeper: keeper, DecideRemoval: host.Decide,
@@ -633,6 +640,9 @@ func (self *enclaveRoomHost) inspect(ctx context.Context, enclaveId Id, incarnat
 		return nil, err
 	}
 	view, err := self.client.Get(ctx, enclaveId)
+	if enclaveRoomUnknown(err) || err == nil && view.GetIncarnation() < incarnation {
+		return nil, errors.Join(ErrEnclaveSettingsUnavailable, errEnclaveUnplaced)
+	}
 	if err != nil {
 		return nil, errors.Join(ErrEnclaveSettingsUnavailable, err)
 	}

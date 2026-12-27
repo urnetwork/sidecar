@@ -43,6 +43,7 @@ type MemberInviteAsk struct {
 	ExpireDays int
 }
 
+// A MemberInviteAsk as this device keeps it until its link is handed over.
 type sidecarMemberInviteAsk struct {
 	Version    int    `json:"version"`
 	NetworkId  Id     `json:"network_id"`
@@ -151,6 +152,7 @@ func (self *Sidecar) MakeMemberInvite(ctx context.Context, ask *MemberInviteAsk,
 	return link, nil
 }
 
+// Keeps ask in the place of the one before it, with inviteId once its join secret is sealed.
 func (self *Sidecar) putMemberInviteAsk(ask *MemberInviteAsk, inviteId *Id) error {
 	identity, secrets := self.currentIdentity(), self.currentCoreSecrets()
 	if identity == nil || secrets == nil {
@@ -166,6 +168,7 @@ func (self *Sidecar) putMemberInviteAsk(ask *MemberInviteAsk, inviteId *Id) erro
 	return secrets.Put(sidecarMemberInviteAskName, record)
 }
 
+// The kept ask, nil for none.
 func (self *Sidecar) memberInviteAsk() (*sidecarMemberInviteAsk, error) {
 	identity, secrets := self.currentIdentity(), self.currentCoreSecrets()
 	if identity == nil || secrets == nil {

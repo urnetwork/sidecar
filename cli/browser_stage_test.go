@@ -83,18 +83,12 @@ func TestStagedBrowserMemberServices(t *testing.T) {
 	}
 	// The owner's follower makes its person's vault by itself. Were one made here too, there would be two whenever the
 	// follower is first. evs tells it a look later that the vault takes writes, and what it writes before then waits in its spool.
-	for {
-		err := record.VaultReady()
-		if err == nil {
-			break
-		}
-		select {
-		case <-ctx.Done():
+	for err := record.VaultReady(); err != nil; err = record.VaultReady() {
+		if ctx.Err() != nil {
 			t.Fatalf("the vault takes no captures: %v", err)
-		case <-time.After(100 * time.Millisecond):
-			// that look is planned by the network's clock, which nobody else moves before a browser comes
-			world.Clock().AdvanceTo(time.Now())
 		}
+		// that look is planned by the network's clock, which nobody else moves before a browser comes
+		testPassStep(ctx, world.Clock(), max(0, time.Since(world.Clock().Now())))
 	}
 	if err := engines.Sync(ctx, network); err != nil {
 		t.Fatal(err)

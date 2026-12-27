@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && (!js || sidecar_page) && !ios_extension
 
 // FakeGcp's IAM (cloud_fake_gcp.go's comment; DESIGN-COMPUTE.md §11.3's kept credential and its scope, §22.4's fake
 // clouds): service accounts with their own policies, custom roles, the workload identity pool and its X.509

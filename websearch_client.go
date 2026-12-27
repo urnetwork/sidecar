@@ -7,8 +7,8 @@
 //  1. policy    the newest verified policy's search line under a current freshness ticket, and the catalog's
 //     search/parallel/<mode> at its price (WebSearchPolicy); else search_off, nothing sent
 //  2. terms     our service asked, by GET /compute/terms, whether the network accepted the web search clause published now
-//     and whether its searches are open (websearch_terms.go): terms_required with the terms, or search_off; an answer
-//     that can't be had is unavailable. Before this passes nothing goes to the gateway, not even to ask the price,
+//     and whether its searches are open (websearch_terms.go): terms_required with the terms, search_off, or
+//     device_refused where it shows this device none; an answer that can't be had is unavailable. Before this passes nothing goes to the gateway, not even to ask the price,
 //     since the request for the price carries the question
 //  3. budget    the device's own budget check holds the search's price first (WebSearchBudget, INFER's ledger), since a
 //     query the broker then refuses has reached the gateway unpaid: insufficient_quota

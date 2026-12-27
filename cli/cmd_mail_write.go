@@ -562,7 +562,10 @@ func printUrMailSent(ctx context.Context, cli *urCli, reply *sidecar.DaemonMailO
 		}
 		cli.printf("%s\n", sidecar.HarnessSanitizeLine(recipient.Address+": "+words))
 	}
-	if len(reply.Send.Recipients) == 0 {
+	switch {
+	case 0 < reply.Send.SentBeforeMillis:
+		cli.printf("not sent again: this same message was already sent on %s\n", urMailTime(uint64(reply.Send.SentBeforeMillis)))
+	case len(reply.Send.Recipients) == 0:
 		cli.printf("sent\n")
 	}
 	if 0 < failed {

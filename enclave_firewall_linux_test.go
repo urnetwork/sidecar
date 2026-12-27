@@ -10,11 +10,16 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -152,5 +157,140 @@ func TestEnclaveFirewallLive(t *testing.T) {
 	}()
 	if err := <-errs; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A network namespace of a thread's own, which runs what it is given until the test ends.
+type testEnclaveLiveSpace struct {
+	threadId int
+	calls    chan func()
+}
+
+func newTestEnclaveLiveSpace(t *testing.T) *testEnclaveLiveSpace {
+	t.Helper()
+	self := &testEnclaveLiveSpace{calls: make(chan func())}
+	made := make(chan error, 1)
+	go func() {
+		// the thread, and its namespace, end with the goroutine
+		runtime.LockOSThread()
+		err := unix.Unshare(unix.CLONE_NEWNET)
+		self.threadId = unix.Gettid()
+		made <- err
+		for err == nil {
+			call, ok := <-self.calls
+			if !ok {
+				return
+			}
+			call()
+		}
+	}()
+	if err := <-made; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { close(self.calls) })
+	return self
+}
+
+func (self *testEnclaveLiveSpace) do(t *testing.T, call func() error) {
+	t.Helper()
+	done := make(chan error, 1)
+	self.calls <- func() { done <- call() }
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (self *testEnclaveLiveSpace) ip(t *testing.T, commands ...string) {
+	t.Helper()
+	self.do(t, func() error {
+		for _, command := range commands {
+			if output, err := exec.Command("/usr/sbin/ip", strings.Fields(command)...).CombinedOutput(); err != nil {
+				return errors.New(command + ": " + string(output))
+			}
+		}
+		return nil
+	})
+}
+
+// A connection that direct let out of the host interface ends with direct: once the mode is narrowed nothing more of it
+// leaves, and under direct again it goes on, so it was the table that held it.
+func TestEnclaveFirewallEndsWhatDirectLetOut(t *testing.T) {
+	settings := DefaultEnclaveFirewallSettings()
+	testEnclaveLiveNeeds(t, settings.NftPath, "/usr/sbin/ip")
+	host, container, outside := newTestEnclaveLiveSpace(t), newTestEnclaveLiveSpace(t), newTestEnclaveLiveSpace(t)
+	network := &EnclaveContainerNetwork{
+		HostInterface: "ve-test", ContainerInterface: "host0", HostPrefix: netip.MustParsePrefix("10.88.0.1/30"),
+		ContainerAddress: netip.MustParseAddr("10.88.0.2"), DnsPort: 53,
+	}
+	host.ip(t,
+		"link add ve-test type veth peer name host0 netns "+strconv.Itoa(container.threadId),
+		"link add "+testEnclaveLiveInterface+" type veth peer name out0 netns "+strconv.Itoa(outside.threadId),
+		"addr add 10.88.0.1/30 dev ve-test", "link set ve-test up",
+		"addr add 192.0.2.10/24 dev "+testEnclaveLiveInterface, "link set "+testEnclaveLiveInterface+" up",
+		"route add default via 192.0.2.1")
+	container.ip(t, "addr add 10.88.0.2/30 dev host0", "link set host0 up", "route add default via 10.88.0.1")
+	outside.ip(t, "addr add 192.0.2.1/24 dev out0", "addr add 198.51.100.7/32 dev out0", "link set out0 up")
+	host.do(t, func() error { return os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1"), 0o644) })
+
+	var listener net.Listener
+	outside.do(t, func() (err error) {
+		listener, err = net.Listen("tcp4", "198.51.100.7:9000")
+		return err
+	})
+	defer listener.Close()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go io.Copy(conn, conn)
+		}
+	}()
+	firewall := NewEnclaveHostFirewall(&EnclaveHostFirewallArgs{Settings: settings})
+	host.do(t, func() error {
+		return errors.Join(firewall.Install(context.Background(), &EnclaveFirewallPlan{TunInterface: "ur-test", Mode: EnclaveEgressDirect}),
+			firewall.AdmitContainer(context.Background(), network))
+	})
+	var conn net.Conn
+	dial := func(timeout time.Duration) (err error) {
+		conn, err = net.DialTimeout("tcp4", "198.51.100.7:9000", timeout)
+		return err
+	}
+	container.do(t, func() error { return dial(10 * time.Second) })
+	defer conn.Close()
+	echoed := func(timeout time.Duration) error {
+		conn.SetDeadline(time.Now().Add(timeout))
+		if _, err := conn.Write([]byte("x")); err != nil {
+			return err
+		}
+		_, err := io.ReadFull(conn, make([]byte, 1))
+		return err
+	}
+	if err := echoed(10 * time.Second); err != nil {
+		t.Fatalf("under direct: %v", err)
+	}
+	for _, mode := range []EnclaveEgressMode{EnclaveEgressNone, EnclaveEgressAuto} {
+		host.do(t, func() error { return firewall.SetMode(context.Background(), mode) })
+		if err := echoed(time.Second); err == nil {
+			t.Fatalf("under %s the connection that direct let out goes on", mode)
+		}
+		var err error
+		container.do(t, func() error {
+			var other net.Conn
+			if other, err = net.DialTimeout("tcp4", "198.51.100.7:9000", time.Second); err == nil {
+				other.Close()
+			}
+			return nil
+		})
+		if err == nil {
+			t.Fatalf("under %s a new connection left by the host interface", mode)
+		}
+	}
+	host.do(t, func() error { return firewall.SetMode(context.Background(), EnclaveEgressDirect) })
+	// what waited is sent again by the kernel
+	conn.SetDeadline(time.Now().Add(20 * time.Second))
+	if _, err := io.ReadFull(conn, make([]byte, 1)); err != nil {
+		t.Fatalf("under direct again: %v", err)
 	}
 }

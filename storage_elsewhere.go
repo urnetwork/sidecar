@@ -23,6 +23,7 @@ import (
 // How long the list of live devices is waited for.
 const storesElsewhereListTimeout = 10 * time.Second
 
+// The refusal of a designation (config_indexer.go) is on legs that don't have this file, so it asks through a variable.
 func init() {
 	storesElsewhere = (*Sidecar).StoresElsewhere
 }

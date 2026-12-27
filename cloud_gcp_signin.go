@@ -16,7 +16,10 @@
 //	           for what Google documents for one without a server: response_type token, and the token comes in the
 //	           fragment of the redirect, which no server is sent. No code and no refresh token are made. State, issuer,
 //	           scope and the token's place are as below. The browser keeps that address in its history, so the token
-//	           is ended at Google once the setup needs it no more (cloud_gcp_revoke.go)
+//	           is ended at Google once the setup needs it no more (cloud_gcp_revoke.go). The page around it sees the
+//	           state, so a script there could send another account's token back: this sign-in asks for the account's
+//	           address too (openid, email), and the key origin's sheet names it before anything is made (cloud_confirm.go).
+//	           One that Google doesn't tell, or hasn't confirmed, ends the sign-in
 //	token      held in memory alone (cloudGcpSetupToken) until setup ends or it lapses, never saved, never in the
 //	           kept credential, a record, a log line, an event or an error; a refresh token Google sends anyway is
 //	           cleared unread; an answer that does not grant cloud-platform is refused
@@ -99,6 +102,7 @@ func newCloudGcpSignIn(api *cloudGcpApi, oauth *OauthSettings, redirectUri strin
 	query.Set("scope", cloudGcpScopeCloudPlatform)
 	query.Set("state", request.State())
 	if browser {
+		query.Set("scope", cloudGcpBrowserScopes)
 		query.Set("response_type", "token")
 	} else {
 		query.Set("response_type", "code")
@@ -248,6 +252,27 @@ func (self *cloudGcpSignIn) exchange(ctx context.Context, code string, read *clo
 		return fmt.Errorf("%w: google refused the code", errCloudGcpSignIn)
 	}
 	return err
+}
+
+// The longest address of an account that is taken (RFC 5321's path).
+const cloudGcpPersonMaxByteCount = 254
+
+// The address of the account that token is of, as Google confirmed it to be that person's.
+func (self *cloudGcpApi) person(ctx context.Context, token []byte) (string, error) {
+	read := &struct {
+		Email         string `json:"email"`
+		EmailVerified bool   `json:"email_verified"`
+	}{}
+	err := self.call(ctx, token, http.MethodGet, CloudGcpServiceOpenidConnect, "/v1/userinfo", nil, read)
+	if err != nil && !errors.Is(err, errCloudGcpDenied) {
+		return "", cloudGcpEngineError(err)
+	}
+	printable := func(letter rune) bool { return ' ' < letter && letter != 0x7f }
+	if err != nil || read.Email == "" || !read.EmailVerified || cloudGcpPersonMaxByteCount < len(read.Email) ||
+		strings.ContainsFunc(read.Email, func(letter rune) bool { return !printable(letter) }) {
+		return "", cloudRefusal(CloudCodeSignIn, "Google didn't say whose account this is: sign in again and let Google share its email address")
+	}
+	return read.Email, nil
 }
 
 // Whether code reads as an OAuth error code (RFC 6749 section 4.1.2.1's set), so nothing else is shown.

@@ -92,6 +92,10 @@ var (
 		"terms_required: this network hasn't accepted the current terms for web search; an Owner or an Admin reads and accepts "+
 			"them in the app's compute settings or with ur compute terms accept in their own terminal. Nothing was sent. "+
 			"Go on without web search", false)
+	errMcpWebSearchDevice = NewMcpError(McpCodeRefused,
+		"device_refused: web search doesn't work from this device: it works only from a person's own device in the network, not from "+
+			"one that signed in with a network key, such as a server. Nothing was sent. Don't try again here; go on without web "+
+			"search, or tell your person", false)
 	errMcpWebSearchMode = NewMcpError(McpCodeRefused,
 		"mode_refused: the network's compute policy does not allow that mode; use another, fast among them if allowed", false)
 	errMcpWebSearchSecret = NewMcpError(McpCodeRefused,
@@ -148,6 +152,8 @@ func mcpWebSearchError(err error) error {
 		return errMcpWebSearchOff
 	case sidecar.WebSearchCodeTermsRequired:
 		return errMcpWebSearchTerms
+	case sidecar.WebSearchCodeDeviceRefused:
+		return errMcpWebSearchDevice
 	case sidecar.WebSearchCodeModeRefused:
 		return errMcpWebSearchMode
 	case sidecar.WebSearchCodeQueryRefused:

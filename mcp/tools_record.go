@@ -903,12 +903,12 @@ func mcpRecordSubscribe(resources *McpResources, recordOf mcpRecordOfFunction, s
 	return err
 }
 
-// Sends each sync of a log the projection's record reads as its resources' update, under every name it goes by,
+// Sends each sync of a log that a network's projection reads as its resources' update, under every name it goes by,
 // until the returned function stops it. The directory's copy syncs apart, and sends nothing here.
-func (self *McpResources) WatchRecord(projection *sidecar.RecordProjection) func() {
+func (self *McpResources) WatchRecord(networkId sidecar.Id, projection *sidecar.RecordProjection) func() {
 	return projection.Record().WatchSyncs(func(logId sidecar.Id) {
 		for _, name := range projection.LogNames(logId) {
-			self.Notify(McpRecordUri(name))
+			self.notifyNetwork(networkId, McpRecordUri(name))
 		}
 	})
 }

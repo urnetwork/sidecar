@@ -231,6 +231,7 @@ func sidecarComputeComponent[T any](sidecar *Sidecar, name string) (*T, error) {
 	return typed, nil
 }
 
+// The component registered under name, ErrComputeComponentUnavailable before the start and for a name with none.
 func (self *Sidecar) computeComponent(name string) (any, error) {
 	components, ok := self.compute.Load().(*sidecarComputeComponents)
 	if !ok {
@@ -239,6 +240,7 @@ func (self *Sidecar) computeComponent(name string) (any, error) {
 	return components.component(name)
 }
 
+// What a component of another type than its accessor wants is answered with.
 func computeComponentTypeError(name string, component any, wanted any) error {
 	return fmt.Errorf("%w: %s is a %T, not a %T", ErrComputeComponentUnavailable, name, component, wanted)
 }

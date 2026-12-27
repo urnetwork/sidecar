@@ -18,9 +18,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The address github of a category: a new one for site, or a rotation's after label.
+// The address bakery of a category: a new one for site, or a rotation's after label.
 func testCategoryAction(site string, label string) *protocol.CanonicalAction {
-	return &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: "github", CategorySite: site, FollowsLabel: label}
+	return &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: "bakery", CategorySite: site, FollowsLabel: label}
 }
 
 // A category's action is version 9's whoever builds it, its bytes fixed; the plain address keeps the bytes it had. A
@@ -28,10 +28,10 @@ func testCategoryAction(site string, label string) *protocol.CanonicalAction {
 func TestCategoryActionBuildsAtVersion9(t *testing.T) {
 	before := testRecordVersionsKnown(1, canonicalActionVersionVersioning, canonicalActionVersionAccessRequest, canonicalActionVersionSealedGrant,
 		canonicalActionVersionCompute, canonicalActionVersionTlsSignIn, canonicalActionVersionTlsRefile, canonicalActionVersionHarnessGrant)
-	name := "b20106" + hex.EncodeToString([]byte("github"))
+	name := "b20106" + hex.EncodeToString([]byte("bakery"))
 	for want, action := range map[string]*protocol.CanonicalAction{
-		"08086009" + name + "e2070a" + hex.EncodeToString([]byte("github.com")): testCategoryAction("github.com", ""),
-		"08086009" + name + "ea070a" + hex.EncodeToString([]byte("otter-4821")): testCategoryAction("", "otter-4821"),
+		"08086009" + name + "e2070b" + hex.EncodeToString([]byte("bakery.test")): testCategoryAction("bakery.test", ""),
+		"08086009" + name + "ea070a" + hex.EncodeToString([]byte("otter-4821")):  testCategoryAction("", "otter-4821"),
 		"08086001" + name: testCategoryAction("", ""),
 	} {
 		stored := buildTestAction(t, action)
@@ -53,16 +53,16 @@ func TestCategoryActionBuildsAtVersion9(t *testing.T) {
 // another act, or a category's field at another version. The builder and every parser refuse it.
 func TestCategoryActionRefusesAnotherShape(t *testing.T) {
 	for name, action := range map[string]*protocol.CanonicalAction{
-		"no category":            {Kind: uint32(SidecarActionAliasCreate), Version: 9, Alias: "github"},
-		"a site and a label":     testCategoryAction("github.com", "otter-4821"),
-		"no name":                {Kind: uint32(SidecarActionAliasCreate), Version: 9, CategorySite: "github.com"},
-		"a group":                {Kind: uint32(SidecarActionAliasCreate), Version: 9, Alias: "github", AliasGroup: "ops", CategorySite: "github.com"},
-		"a template":             {Kind: uint32(SidecarActionAliasCreate), Version: 9, Alias: "github", CategorySite: "github.com", Scope: true},
-		"a removal":              {Kind: uint32(SidecarActionAliasDelete), Version: 9, Alias: "github", CategorySite: "github.com"},
-		"a version read":         {Kind: uint32(SidecarActionAliasCreate), Version: 9, Alias: "github", CategorySite: "github.com", BaseVersion: 3},
-		"a site at version 1":    {Kind: uint32(SidecarActionAliasCreate), Version: 1, Alias: "github", CategorySite: "github.com"},
-		"a label at version 1":   {Kind: uint32(SidecarActionAliasCreate), Version: 1, Alias: "github", FollowsLabel: "otter-4821"},
-		"a site on a DNS record": {Kind: uint32(SidecarActionDnsSet), Version: 1, DnsName: "www", DnsType: "A", DnsValue: "192.0.2.10", CategorySite: "github.com"},
+		"no category":            {Kind: uint32(SidecarActionAliasCreate), Version: 9, Alias: "bakery"},
+		"a site and a label":     testCategoryAction("bakery.test", "otter-4821"),
+		"no name":                {Kind: uint32(SidecarActionAliasCreate), Version: 9, CategorySite: "bakery.test"},
+		"a group":                {Kind: uint32(SidecarActionAliasCreate), Version: 9, Alias: "bakery", AliasGroup: "ops", CategorySite: "bakery.test"},
+		"a template":             {Kind: uint32(SidecarActionAliasCreate), Version: 9, Alias: "bakery", CategorySite: "bakery.test", Scope: true},
+		"a removal":              {Kind: uint32(SidecarActionAliasDelete), Version: 9, Alias: "bakery", CategorySite: "bakery.test"},
+		"a version read":         {Kind: uint32(SidecarActionAliasCreate), Version: 9, Alias: "bakery", CategorySite: "bakery.test", BaseVersion: 3},
+		"a site at version 1":    {Kind: uint32(SidecarActionAliasCreate), Version: 1, Alias: "bakery", CategorySite: "bakery.test"},
+		"a label at version 1":   {Kind: uint32(SidecarActionAliasCreate), Version: 1, Alias: "bakery", FollowsLabel: "otter-4821"},
+		"a site on a DNS record": {Kind: uint32(SidecarActionDnsSet), Version: 1, DnsName: "www", DnsType: "A", DnsValue: "192.0.2.10", CategorySite: "bakery.test"},
 	} {
 		if _, err := NewCanonicalAction(action); !errors.Is(err, ErrCanonicalActionInvalid) {
 			t.Errorf("%s: the builder answered %v", name, err)
@@ -81,7 +81,7 @@ func TestCategoryActionRefusesAnotherShape(t *testing.T) {
 // template for addresses covers no category.
 func TestCategoryActionIsNoOtherAct(t *testing.T) {
 	stored := []string{}
-	for _, action := range []*protocol.CanonicalAction{testCategoryAction("", ""), testCategoryAction("github.com", ""), testCategoryAction("github.io", ""),
+	for _, action := range []*protocol.CanonicalAction{testCategoryAction("", ""), testCategoryAction("bakery.test", ""), testCategoryAction("bakery.example", ""),
 		testCategoryAction("", "otter-4821"), testCategoryAction("", "heron-0007")} {
 		stored = append(stored, string(buildTestAction(t, action).Bytes))
 	}
@@ -89,12 +89,12 @@ func TestCategoryActionIsNoOtherAct(t *testing.T) {
 	if len(slices.Compact(stored)) != 5 {
 		t.Error("two different acts have one action")
 	}
-	for _, name := range []string{"", "github"} {
+	for _, name := range []string{"", "bakery"} {
 		template := buildTestAction(t, &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: name, Scope: true})
 		if !ActionMatchesTemplate(template, buildTestAction(t, testCategoryAction("", ""))) {
 			t.Errorf("a template for the address %q covers no address", name)
 		}
-		if ActionMatchesTemplate(template, buildTestAction(t, testCategoryAction("github.com", ""))) ||
+		if ActionMatchesTemplate(template, buildTestAction(t, testCategoryAction("bakery.test", ""))) ||
 			ActionMatchesTemplate(template, buildTestAction(t, testCategoryAction("", "otter-4821"))) {
 			t.Errorf("a template for the address %q covers a category", name)
 		}
@@ -105,7 +105,7 @@ func TestCategoryActionIsNoOtherAct(t *testing.T) {
 // for one plain address, takes no category.
 func TestCategoryActionOnItsCard(t *testing.T) {
 	for want, action := range map[string]*protocol.CanonicalAction{
-		"category_site: github.com": testCategoryAction("github.com", ""), "follows_label: otter-4821": testCategoryAction("", "otter-4821"),
+		"category_site: bakery.test": testCategoryAction("bakery.test", ""), "follows_label: otter-4821": testCategoryAction("", "otter-4821"),
 	} {
 		requested := testRecordRequest(t, buildTestAction(t, action).Bytes)
 		request, err := ParseStoredApprovalRequest(testRecordStored(t, requested))
@@ -113,7 +113,7 @@ func TestCategoryActionOnItsCard(t *testing.T) {
 			t.Fatal(err)
 		}
 		render := RenderApprovalRequest(request)
-		if text := render.Text(); !render.Whole() || !strings.Contains(text, want) || !strings.Contains(text, "alias: github") {
+		if text := render.Text(); !render.Whole() || !strings.Contains(text, want) || !strings.Contains(text, "alias: bakery") {
 			t.Errorf("the card lacks %q:\n%s", want, text)
 		}
 	}
@@ -126,7 +126,7 @@ func TestCategoryActionOnItsCard(t *testing.T) {
 	if err := completion(testCategoryAction("", "")); err != nil {
 		t.Errorf("a plain address finished by itself: %v", err)
 	}
-	for _, action := range []*protocol.CanonicalAction{testCategoryAction("github.com", ""), testCategoryAction("", "otter-4821")} {
+	for _, action := range []*protocol.CanonicalAction{testCategoryAction("bakery.test", ""), testCategoryAction("", "otter-4821")} {
 		if err := completion(action); !errors.Is(err, ErrRecordStoredInvalid) {
 			t.Errorf("a category finished by itself: %v", err)
 		}

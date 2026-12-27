@@ -79,46 +79,45 @@ func requireEvsQueueTestStatus(t *testing.T, what string, device *Sidecar, count
 // A saved file and one saved after it, through more refusals than QueueFailureCount and a restart.
 func TestEvsQueueKeepsAChangeWhileTheHolderIsFull(t *testing.T) {
 	for name, refusal := range evsQueueTestFullRefusals {
-		t.Run(name, func(t *testing.T) {
-			writer := newEvsQueueTestWriter(t)
-			writer.test.client.settings.QueueFailureCount = 2
-			writer.commit(t, "out/seed.txt", []byte("seed"))
-			writer.holder.goAway()
-			firstId := writer.queue(t, "out/a.txt", []byte("a"), 1, nil)
-			nextId := writer.queue(t, "out/b.txt", []byte("b"), 2, nil)
-			writer.holder.comeBack()
-			for round := range 5 {
-				writer.refuseFull(refusal, writer.test.client.settings.PushRetryCount+1)
-				if err := writer.test.client.DeliverQueue(t.Context()); err == nil {
-					t.Fatalf("round %d delivered to a full holder", round)
-				}
-				for _, id := range []Id{firstId, nextId} {
-					if entry := writer.entry(t, id); entry.State != EvsQueueWaiting {
-						t.Fatalf("round %d: %+v", round, entry)
-					}
-				}
-				if round == 2 {
-					writer.restart(t)
-					writer.test.client.settings.QueueFailureCount = 2
+		t.Log(name)
+		writer := newEvsQueueTestWriter(t)
+		writer.test.client.settings.QueueFailureCount = 2
+		writer.commit(t, "out/seed.txt", []byte("seed"))
+		writer.holder.goAway()
+		firstId := writer.queue(t, "out/a.txt", []byte("a"), 1, nil)
+		nextId := writer.queue(t, "out/b.txt", []byte("b"), 2, nil)
+		writer.holder.comeBack()
+		for round := range 5 {
+			writer.refuseFull(refusal, writer.test.client.settings.PushRetryCount+1)
+			if err := writer.test.client.DeliverQueue(t.Context()); err == nil {
+				t.Fatalf("round %d delivered to a full holder", round)
+			}
+			for _, id := range []Id{firstId, nextId} {
+				if entry := writer.entry(t, id); entry.State != EvsQueueWaiting {
+					t.Fatalf("round %d: %+v", round, entry)
 				}
 			}
-			// what the person sees on this device, which holds no store itself
-			status, err := writer.test.client.QueueStatus()
-			if err != nil || status.Count != 2 || status.Refused != 0 || status.Text != "2 changes waiting for desk" {
-				t.Fatalf("the status: %+v, %v", status, err)
+			if round == 2 {
+				writer.restart(t)
+				writer.test.client.settings.QueueFailureCount = 2
 			}
-			state := &SidecarStorageState{HolderId: &writer.holder.holderId}
-			if writer.test.client.fillQueueStatus(state); state.Queued != 2 || !state.Full {
-				t.Fatalf("the storage status: %+v", state)
-			}
-			writer.refuseFull(refusal, 0)
-			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			writer.requireCommittedOnceInOrder(t, firstId, nextId)
-			writer.requireRead(t, "out/a.txt", []byte("a"))
-			writer.requireRead(t, "out/b.txt", []byte("b"))
-		})
+		}
+		// what the person sees on this device, which holds no store itself
+		status, err := writer.test.client.QueueStatus()
+		if err != nil || status.Count != 2 || status.Refused != 0 || status.Text != "2 changes waiting for desk" {
+			t.Fatalf("the status: %+v, %v", status, err)
+		}
+		state := &SidecarStorageState{HolderId: &writer.holder.holderId}
+		if writer.test.client.fillQueueStatus(state); state.Queued != 2 || !state.Full {
+			t.Fatalf("the storage status: %+v", state)
+		}
+		writer.refuseFull(refusal, 0)
+		if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		writer.requireCommittedOnceInOrder(t, firstId, nextId)
+		writer.requireRead(t, "out/a.txt", []byte("a"))
+		writer.requireRead(t, "out/b.txt", []byte("b"))
 	}
 }
 
@@ -126,89 +125,88 @@ func TestEvsQueueKeepsAChangeWhileTheHolderIsFull(t *testing.T) {
 // lands once.
 func TestEvsQueueKeepsADepositWhileTheHolderIsFull(t *testing.T) {
 	for name, refusal := range evsQueueTestFullRefusals {
-		t.Run(name, func(t *testing.T) {
-			writer := newEvsQueueTestWriter(t)
-			writer.test.client.settings.QueueFailureCount = 2
-			repoId := writer.world.repoId
-			key, err := evsTestRepoKey(repoId, 1).DropKeyPair()
+		t.Log(name)
+		writer := newEvsQueueTestWriter(t)
+		writer.test.client.settings.QueueFailureCount = 2
+		repoId := writer.world.repoId
+		key, err := evsTestRepoKey(repoId, 1).DropKeyPair()
+		if err != nil {
+			t.Fatal(err)
+		}
+		writer.test.client.args.Gkm = &mailSendCheckpointGkm{GkmClient: writer.gkm, drop: &GkmDropKey{
+			RepoId: repoId, GroupId: evsTestId("full deposit group"), Generation: 1,
+			Commitment: evsTestBytes("full deposit commitment", 32), PublicKey: key.PublicKey().Bytes(),
+			NotAfter: writer.test.clock.Now().Add(24 * time.Hour),
+		}}
+		full, accepted := true, 0
+		refused := map[string]bool{}
+		writer.holder.next = &evsTestTransport{handler: http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+			if request.Method == http.MethodPut {
+				writer.server.serveSegment(response, request)
+				return
+			}
+			message := &protocol.EvsPushRequest{}
+			body, err := io.ReadAll(request.Body)
+			if err != nil || proto.Unmarshal(body, message) != nil {
+				t.Errorf("deposit request: %v", err)
+				return
+			}
+			statement, err := ParseEvsStatementFormat2(message.GetStatement())
 			if err != nil {
-				t.Fatal(err)
+				t.Error(err)
+				return
 			}
-			writer.test.client.args.Gkm = &mailSendCheckpointGkm{GkmClient: writer.gkm, drop: &GkmDropKey{
-				RepoId: repoId, GroupId: evsTestId("full deposit group"), Generation: 1,
-				Commitment: evsTestBytes("full deposit commitment", 32), PublicKey: key.PublicKey().Bytes(),
-				NotAfter: writer.test.clock.Now().Add(24 * time.Hour),
-			}}
-			full, accepted := true, 0
-			refused := map[string]bool{}
-			writer.holder.next = &evsTestTransport{handler: http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-				if request.Method == http.MethodPut {
-					writer.server.serveSegment(response, request)
-					return
+			pushId := statement.Push.GetPushId()
+			if full {
+				reply := proto.Clone(refusal.reply).(*protocol.EvsRefusalReply)
+				reply.PushId = pushId
+				if reply.GetRecorded() && refused[string(pushId)] {
+					t.Error("a push refused for good was sent again")
 				}
-				message := &protocol.EvsPushRequest{}
-				body, err := io.ReadAll(request.Body)
-				if err != nil || proto.Unmarshal(body, message) != nil {
-					t.Errorf("deposit request: %v", err)
-					return
-				}
-				statement, err := ParseEvsStatementFormat2(message.GetStatement())
-				if err != nil {
-					t.Error(err)
-					return
-				}
-				pushId := statement.Push.GetPushId()
-				if full {
-					reply := proto.Clone(refusal.reply).(*protocol.EvsRefusalReply)
-					reply.PushId = pushId
-					if reply.GetRecorded() && refused[string(pushId)] {
-						t.Error("a push refused for good was sent again")
-					}
-					refused[string(pushId)] = true
-					evsTestRefuse(response, &evsTestRefusal{status: refusal.status, reply: reply})
-					return
-				}
-				if refusal.reply.GetRecorded() == refused[string(pushId)] {
-					t.Errorf("the request that landed was refused before: %v", refused[string(pushId)])
-				}
-				accepted++
-				encoded, err := proto.Marshal(&protocol.EvsPushReply{Version: 1, DepositHead: &protocol.EvsDepositHead{
-					Version: 1, Chain: evsTestBytes("accepted deposit head", 32),
-				}})
-				if err != nil {
-					t.Error(err)
-					return
-				}
-				response.Write(encoded)
-			})}
-			writer.holder.goAway()
-			content := []byte("a deposit for a full holder")
-			result, err := writer.repo.Deposit(t.Context(), &EvsDepositArgs{Body: bytes.NewReader(content), Size: int64(len(content))})
-			if err != nil || result == nil || result.Queued == nil {
-				t.Fatalf("the deposit was not queued: %+v, %v", result, err)
+				refused[string(pushId)] = true
+				evsTestRefuse(response, &evsTestRefusal{status: refusal.status, reply: reply})
+				return
 			}
-			writer.holder.comeBack()
-			for round := range 5 {
-				if err := writer.test.client.DeliverQueue(t.Context()); err == nil {
-					t.Fatalf("round %d delivered to a full holder", round)
-				}
-				if entry := writer.entry(t, result.Queued.QueueId); entry.State != EvsQueueWaiting {
-					t.Fatalf("round %d: %+v", round, entry)
-				}
-				state := &SidecarStorageState{HolderId: &writer.holder.holderId}
-				if writer.test.client.fillQueueStatus(state); state.Queued != 1 || !state.Full {
-					t.Fatalf("round %d, the storage status: %+v", round, state)
-				}
+			if refusal.reply.GetRecorded() == refused[string(pushId)] {
+				t.Errorf("the request that landed was refused before: %v", refused[string(pushId)])
 			}
-			full = false
-			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
-				t.Fatal(err)
+			accepted++
+			encoded, err := proto.Marshal(&protocol.EvsPushReply{Version: 1, DepositHead: &protocol.EvsDepositHead{
+				Version: 1, Chain: evsTestBytes("accepted deposit head", 32),
+			}})
+			if err != nil {
+				t.Error(err)
+				return
 			}
-			writer.requireCommitted(t, result.Queued.QueueId)
-			if accepted != 1 {
-				t.Fatalf("%d deposits landed", accepted)
+			response.Write(encoded)
+		})}
+		writer.holder.goAway()
+		content := []byte("a deposit for a full holder")
+		result, err := writer.repo.Deposit(t.Context(), &EvsDepositArgs{Body: bytes.NewReader(content), Size: int64(len(content))})
+		if err != nil || result == nil || result.Queued == nil {
+			t.Fatalf("the deposit was not queued: %+v, %v", result, err)
+		}
+		writer.holder.comeBack()
+		for round := range 5 {
+			if err := writer.test.client.DeliverQueue(t.Context()); err == nil {
+				t.Fatalf("round %d delivered to a full holder", round)
 			}
-		})
+			if entry := writer.entry(t, result.Queued.QueueId); entry.State != EvsQueueWaiting {
+				t.Fatalf("round %d: %+v", round, entry)
+			}
+			state := &SidecarStorageState{HolderId: &writer.holder.holderId}
+			if writer.test.client.fillQueueStatus(state); state.Queued != 1 || !state.Full {
+				t.Fatalf("round %d, the storage status: %+v", round, state)
+			}
+		}
+		full = false
+		if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		writer.requireCommitted(t, result.Queued.QueueId)
+		if accepted != 1 {
+			t.Fatalf("%d deposits landed", accepted)
+		}
 	}
 }
 
@@ -286,16 +284,16 @@ func TestEvsQueueTakesOnlyTheHoldersWordForFull(t *testing.T) {
 		err  error
 		full bool
 	}{
-		{"the cap", refusalOf(QuotaLimitKeyStoreCap, false), true},
-		{"the disk", fmt.Errorf("a write: %w", refusalOf(QuotaLimitKeyStoreDisk, false)), true},
-		{"a record's", recordEvsRefusal(refusalOf(QuotaLimitKeyStoreCap, false)), true},
-		{"another limit", refusalOf("another_limit", false), false},
-		{"a record's, another limit", recordEvsRefusal(refusalOf("another_limit", false)), false},
-		{"no limit named", &EvsError{Status: http.StatusTooManyRequests, Code: protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED}, false},
-		{"its outcome unknown", refusalOf(QuotaLimitKeyStoreCap, true), false},
-		{"an earlier send unsettled", &evsUnsettledPushError{cause: refusalOf(QuotaLimitKeyStoreCap, false)}, false},
-		{"away", &EvsHolderOfflineError{HolderId: evsTestId("holder"), Holder: "desk", Err: ErrStorageHolderOffline}, false},
-		{"a timeout", context.DeadlineExceeded, false},
+		{name: "the cap", err: refusalOf(QuotaLimitKeyStoreCap, false), full: true},
+		{name: "the disk", err: fmt.Errorf("a write: %w", refusalOf(QuotaLimitKeyStoreDisk, false)), full: true},
+		{name: "a record's", err: recordEvsRefusal(refusalOf(QuotaLimitKeyStoreCap, false)), full: true},
+		{name: "another limit", err: refusalOf("another_limit", false), full: false},
+		{name: "a record's, another limit", err: recordEvsRefusal(refusalOf("another_limit", false)), full: false},
+		{name: "no limit named", err: &EvsError{Status: http.StatusTooManyRequests, Code: protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED}, full: false},
+		{name: "its outcome unknown", err: refusalOf(QuotaLimitKeyStoreCap, true), full: false},
+		{name: "an earlier send unsettled", err: &evsUnsettledPushError{cause: refusalOf(QuotaLimitKeyStoreCap, false)}, full: false},
+		{name: "away", err: &EvsHolderOfflineError{HolderId: evsTestId("holder"), Holder: "desk", Err: ErrStorageHolderOffline}, full: false},
+		{name: "a timeout", err: context.DeadlineExceeded, full: false},
 	} {
 		if full := evsQueueHolderFullOf(test.err); full != test.full {
 			t.Errorf("%s reads full %t", test.name, full)

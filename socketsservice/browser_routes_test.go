@@ -10,7 +10,7 @@ import (
 	"github.com/urnetwork/sidecar/socketsservice"
 )
 
-const testSocketsBrowserOrigin = "https://sidecar.ur.io"
+const testSocketsBrowserOrigin = "https://sidecar.page.example"
 
 // The five routes, and which of them a page may call.
 var testSocketsBrowserRoutes = []struct {
@@ -75,7 +75,7 @@ func TestSocketsAnswersAListedPageOnItsThreeRoutes(t *testing.T) {
 			preflight.Header().Get("Access-Control-Allow-Credentials") != "" {
 			t.Errorf("%s's preflight: %d %v", route.path, preflight.Code, preflight.Header())
 		}
-		for _, origin := range []string{"https://ur.io", "null", "http://sidecar.ur.io", "https://sidecar.ur.io.example", "https://sidecar.ur.io:443", "https://sidecar.ur.io:8443", "https://sidecar.ur.io."} {
+		for _, origin := range []string{"https://page.example", "null", "http://sidecar.page.example", "https://sidecar.page.example.test", "https://sidecar.page.example:443", "https://sidecar.page.example:8443", "https://sidecar.page.example."} {
 			if answer := ask(route.method, route.path, origin); testSocketsSaysCors(answer) || answer.Code != http.StatusUnauthorized {
 				t.Errorf("%s from %s: %d %v", route.path, origin, answer.Code, answer.Header())
 			}
@@ -100,7 +100,7 @@ func TestSocketsWithNoListOpensToNoPage(t *testing.T) {
 }
 
 func TestSocketsTakesExactOriginsAlone(t *testing.T) {
-	for origin, valid := range map[string]bool{testSocketsBrowserOrigin: true, "*": false, "https://*.ur.io": false, "https://sidecar.ur.io/": false} {
+	for origin, valid := range map[string]bool{testSocketsBrowserOrigin: true, "*": false, "https://*.page.example": false, "https://sidecar.page.example/": false} {
 		settings := socketsservice.DefaultSocketsSettings()
 		settings.BrowserOrigins = []string{origin}
 		if err := settings.Validate(); (err == nil) != valid {

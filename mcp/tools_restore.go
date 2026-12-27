@@ -14,6 +14,7 @@
 //     restore_preview_id: when the calling run or the restored run is tainted, or when the preview holds shell paths,
 //     which paths must name again (§16.7's shell paths row), a decision in any run. Pending answers approval_pending
 //     with the request's id.
+//     An apply that was over before the call says so, with when: applied_before and applied_time.
 //   - record: every apply appends one restore entry, source observed (RECORD.md section 6.3's row 26), through
 //     RecordWriter.Append, which spools while evs is down, so the tool needs no network: the apply reads the local
 //     point and the worktree alone.
@@ -39,6 +40,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -111,6 +113,10 @@ type mcpRunRestoreOut struct {
 	// The paths an apply restored.
 	Restored  []string                 `json:"restored"`
 	Conflicts []*mcpRestoreConflictOut `json:"conflicts"`
+	// This apply was over before the call, which changed nothing: restored and conflicts are what it did then.
+	AppliedBefore bool `json:"applied_before,omitempty"`
+	// When it was, RFC 3339; empty where its journal does not say.
+	AppliedTime string `json:"applied_time,omitempty"`
 }
 
 // What registers a kind's Lookup on a network's gate: *sidecar.Sidecar is one.
@@ -284,6 +290,7 @@ func (self *mcpRestoreTool) handle(ctx context.Context, call *McpCall, in *mcpRu
 	if action.Outcome == nil {
 		return nil, errMcpRestoreUncertain
 	}
+	call.noteUse(action.Outcome)
 	switch action.Outcome.State {
 	case sidecar.ApprovalOutcomeNotDone:
 		return nil, errMcpRestoreNotDone
@@ -360,6 +367,10 @@ func mcpRestorePlanOut(plan *RestorePlan) *mcpRunRestoreOut {
 func mcpRestoreApplyOut(plan *RestorePlan, applied *RestoreApplyResult) *mcpRunRestoreOut {
 	out := mcpRestorePlanOut(plan)
 	out.Status = "applied"
+	out.AppliedBefore = applied.Replayed
+	if applied.Replayed && 0 < applied.EndMillis {
+		out.AppliedTime = time.UnixMilli(applied.EndMillis).UTC().Format(time.RFC3339)
+	}
 	for _, path := range applied.Paths {
 		if path.Result == RestoreResultRestored {
 			out.Restored = append(out.Restored, path.Path)

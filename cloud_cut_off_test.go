@@ -205,11 +205,20 @@ func TestCloudUnfinishedStackStaysUntilItIsSurelyGone(t *testing.T) {
 // cloud or by the person's word. Without the record there is no page.
 func TestCloudConsoleMakingIsNotDroppedWithoutALook(t *testing.T) {
 	signIn := cloudRefusal(CloudCodeSignIn, "synthetic")
-	for _, restarted := range []bool{false, true} {
+	// ur's daemon has a runner for its creates, and its caller waits all the same where it gave no id
+	runner := func(run func(context.Context)) bool {
+		t.Error("a create without an id didn't wait for its result")
+		return false
+	}
+	for _, c := range []struct {
+		restarted bool
+		launch    func(run func(context.Context)) bool
+	}{{}, {restarted: true}, {launch: runner}} {
+		restarted := c.restarted
 		world := newTestCloudWizardWorld(t)
 		adapter := &testCloudConsoleAdapter{testCloudAdapter: world.adapter}
 		world.rebuild(t, adapter)
-		result, err := world.wizard.Create(t.Context(), testCloudCreateParams())
+		result, err := world.wizard.create(t.Context(), testCloudCreateParams(), c.launch)
 		if err != nil || result.Pending != CloudPendingSignIn || result.SignIn == nil || result.Record.Planned == nil {
 			t.Fatalf("%+v, %v", result, err)
 		}
@@ -243,6 +252,20 @@ func TestCloudConsoleMakingIsNotDroppedWithoutALook(t *testing.T) {
 	result, err := world.wizard.Create(t.Context(), testCloudCreateParams())
 	if !errors.Is(err, unwritten) || result != nil && (result.SignIn != nil || result.Pending != "") {
 		t.Fatalf("a page for a stack that is on no record: %+v, %v", result, err)
+	}
+}
+
+// What a failed create left is told of at once, also by a daemon whose caller waited for the result and goes away with it.
+func TestCloudFailedCreateIsToldOfAtOnce(t *testing.T) {
+	for _, launch := range []func(run func(context.Context)) bool{nil, func(func(context.Context)) bool { return false }} {
+		world := newTestCloudWizardWorld(t)
+		world.adapter.failOnce["create"] = errors.New("the answer was lost")
+		if _, err := world.wizard.create(t.Context(), testCloudCreateParams(), launch); err == nil {
+			t.Fatal("the failure was lost")
+		}
+		if status := world.listed(t); !status.Unfinished || status.Left == nil || !strings.Contains(status.Message, "charging") {
+			t.Fatalf("with a runner %t: %+v", launch != nil, status)
+		}
 	}
 }
 

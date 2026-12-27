@@ -189,7 +189,7 @@ func (self *testCloudPageKeys) CloudSigner(stackId Id, create bool) (crypto.Sign
 	if err != nil {
 		return nil, err
 	}
-	return &testCloudPageSigner{signer}, nil
+	return &testCloudPageSigner{Signer: signer}, nil
 }
 
 func (self *testCloudPageKeys) DeleteCloudSigner(stackId Id) error {

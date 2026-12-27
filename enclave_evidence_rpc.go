@@ -35,6 +35,8 @@ type EnclaveEvidenceServerArgs struct {
 	Authorize func(Id) bool
 	// Readiness may be nil while the daemon is joining.
 	Readiness func() EnclaveReadiness
+	// Whether an agents' incarnation took untrusted input while its egress was none (§7.10). Nil says nothing of it.
+	TookTainted func() bool
 }
 
 // Attaches the same incarnation's EVIDENCE handler to successive client generations.
@@ -46,6 +48,7 @@ type EnclaveEvidenceServer struct {
 	quote     func(context.Context, []byte) (*protocol.EnclaveEvidenceAnswer, error)
 	authorize func(Id) bool
 	readiness func() EnclaveReadiness
+	tainted   func() bool
 	closed    atomic.Bool
 }
 
@@ -65,7 +68,7 @@ func NewEnclaveEvidenceServer(args *EnclaveEvidenceServerArgs) (*EnclaveEvidence
 	return &EnclaveEvidenceServer{
 		room:      args.room && bootstrap.GetCloud() == "",
 		bootstrap: bytes.Clone(args.Bootstrap), role: bootstrap.GetRole(), formats: *formats,
-		quote: args.Quote, authorize: args.Authorize, readiness: args.Readiness,
+		quote: args.Quote, authorize: args.Authorize, readiness: args.Readiness, tainted: args.TookTainted,
 	}, nil
 }
 
@@ -137,6 +140,9 @@ func (self *EnclaveEvidenceServer) handle(ctx context.Context, request *Subproto
 			result.MailReceiverUp = health.MailReceiverUp
 			result.SearchUp = health.SearchUp
 		}
+	}
+	if self.tainted != nil && self.role == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS {
+		result.InputKnown, result.TookTainted = true, self.tainted()
 	}
 	if self.closed.Load() {
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE}

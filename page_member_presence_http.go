@@ -17,6 +17,6 @@ func (self *PageApprovalChannel) unlockBy(check SidecarPresenceCheck) error {
 }
 
 // Nor does it read what a device says of itself.
-func (self *PageApprovalChannel) recoveryClaims(ctx context.Context, pending []*SidecarApprovalItem) *pageRecoveryClaims {
-	return &pageRecoveryClaims{email: func(memberId Id) string { return "" }}
+func (self *PageApprovalChannel) deviceClaims(ctx context.Context, pending []*SidecarApprovalItem) *pageDeviceClaims {
+	return &pageDeviceClaims{email: func(memberId Id) string { return "" }}
 }

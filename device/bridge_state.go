@@ -395,7 +395,7 @@ func (self *Bridge) adoptWithLock(decision PostureDecision, force bool) ([]uint6
 	self.links.SetIdentity(decision.NetworkId, decision.SidecarId)
 	var routeRules *bridge.BridgeRules
 	if decision.State.Enforcing() {
-		routeRules = bridgeRouteRulesFor(rules, self.settings)
+		routeRules = bridgeRouteRulesFor(rules, self.settings, bridge.BridgeEgressMode(self.enclaveEgress.Load()))
 	}
 	routeState, routeFindings, routeNext := self.buildRouteWithLock(routeRules, routeOverlay, now)
 	var previousRoutes []netip.Prefix

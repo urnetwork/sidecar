@@ -185,6 +185,9 @@ func goAppTlsListenCall(ctx context.Context, run *goAppRun, request *goAppReques
 	settings.Port, _ = strconv.Atoi(port)
 	runId, agentId := run.harness.Id(), run.harness.AgentId()
 	settings.RunId, settings.AgentId = &runId, &agentId
+	if permission != nil && permission.Started && permission.DeviceId != nil && *permission.DeviceId == run.deviceId {
+		ctx = withPersonStartInRun(ctx, runId, SidecarActionPublish)
+	}
 
 	var listener goAppListener
 	var result *TlsPublishResult

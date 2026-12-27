@@ -33,6 +33,10 @@ func testWebSearchTermsRefusals() map[string]struct {
 		"an older one accepted":  {terms: testWebSearchTermsAt(1, true), code: sidecar.WebSearchCodeTermsRequired, says: "changed since this network accepted version 1"},
 		"accepted, not yet open": {terms: testWebSearchTermsAt(2, false), code: sidecar.WebSearchCodeSearchOff, says: "isn't open for this network now"},
 		"unread":                 {err: errors.New("no answer"), code: sidecar.WebSearchCodeUnavailable, says: "can't be read now"},
+		"our service failed": {err: &sidecar.SidecarApiError{Route: "GET /compute/terms", Status: http.StatusInternalServerError, Code: "internal"},
+			code: sidecar.WebSearchCodeUnavailable, says: "can't be read now"},
+		"a device signed in with a network key": {err: &sidecar.SidecarApiError{Route: "GET /compute/terms", Status: http.StatusForbidden, Code: "credential_refused"},
+			code: sidecar.WebSearchCodeDeviceRefused, says: "doesn't work from this device"},
 	}
 }
 

@@ -16,6 +16,7 @@ type testUrLasting struct {
 	readErr error
 	refused string
 	untold  bool
+	asksId  *sidecar.Id
 	// the params of each take-back
 	taken []string
 }
@@ -35,7 +36,7 @@ func startTestUrLasting(t *testing.T, lasting *testUrLasting) *testUrDaemon {
 				if lasting.refused != "" {
 					return &sidecar.DaemonStandingApprovalsReply{Refused: lasting.refused}, nil
 				}
-				return &sidecar.DaemonStandingApprovalsReply{TakenBack: &sidecar.StandingApprovalTakenBack{Approval: lasting.reading.Approvals[0], Untold: lasting.untold}}, nil
+				return &sidecar.DaemonStandingApprovalsReply{TakenBack: &sidecar.StandingApprovalTakenBack{Approval: lasting.reading.Approvals[0], Untold: lasting.untold, AsksId: lasting.asksId}}, nil
 			}},
 		} {
 			if err := daemon.RegisterMethod(method); err != nil {
@@ -68,6 +69,10 @@ func TestUrApprovalsLastingLists(t *testing.T) {
 			{Id: "route:three", Kind: sidecar.StandingApprovalRoute, SidecarId: phoneId, AdminEnds: true},
 			{Id: "forward:five", Kind: sidecar.StandingApprovalForward, SidecarId: deskId, ApproverEnds: true},
 			{Id: "later:four", Kind: "a_later_kind", SidecarId: deskId},
+			{Id: "expose:six", Kind: sidecar.StandingApprovalExpose, Name: "8080, 192.0.2.0/24", SidecarId: deskId, SidecarName: "desk", ApprovedOn: &deskId, ApprovedOnName: "desk", Channel: "unlock"},
+			{Id: "egress:seven", Kind: sidecar.StandingApprovalEgress, EgressMode: "none", SidecarId: deskId, SidecarName: "desk"},
+			{Id: "group_address:eight", Kind: sidecar.StandingApprovalGroupAddress, Name: "billing@acme.example", SidecarId: deskId, SidecarName: "desk"},
+			{Id: "spending_limit:nine", Kind: sidecar.StandingApprovalSpendingLimit, Name: "$10.00", Period: sidecar.StandingApprovalPeriodDay, ForAgentId: &phoneId, SidecarId: deskId, SidecarName: "desk"},
 		},
 		Ended: []*sidecar.StandingApprovalEnded{{Approval: &sidecar.StandingApproval{Kind: sidecar.StandingApprovalFinish, Name: "git.example/c"}, EndedOnName: "phone", EndedMs: 1_800_000_000_000}},
 	}}
@@ -89,6 +94,10 @@ func TestUrApprovalsLastingLists(t *testing.T) {
 		"  until it is taken back\n  an admin of the network can take this back\n",
 		"  until it is taken back\n  the person who approved this can take it back\n",
 		"Access request\n",
+		"Let your network in  8080, 192.0.2.0/24\n  for desk\n  approved on desk\n  until you take it back\n  ur approvals take-back expose:six\n",
+		"The way to the internet  none\n  for desk\n",
+		"A group's mail address  billing@acme.example\n",
+		"A higher spending limit  $10.00 a day\n  for desk\n  for the agent " + phoneId.String() + "\n",
 		"\nNo longer allowed\nFinish without asking  git.example/c\n  taken back on phone, 2027-01-15T08:00:00Z\n",
 	} {
 		if !strings.Contains(out, line) {
@@ -129,6 +138,7 @@ func TestUrApprovalsLastingLists(t *testing.T) {
 // A take-back shows what it ends and is sent on a yes alone, and says what came of it.
 func TestUrApprovalsTakeBackAsks(t *testing.T) {
 	const id = "program_share:ab12"
+	asksId := sidecar.NewId()
 	for _, test := range []struct {
 		name string
 		// what the person answers, "" for a command with no terminal
@@ -136,6 +146,7 @@ func TestUrApprovalsTakeBackAsks(t *testing.T) {
 		id      string
 		refused string
 		untold  bool
+		asksId  *sidecar.Id
 		unread  bool
 		blocked bool
 		code    int
@@ -145,6 +156,7 @@ func TestUrApprovalsTakeBackAsks(t *testing.T) {
 	}{
 		{name: "yes", answer: "yes", id: id, code: urExitOk, asks: true, sent: true, says: "taken back\n"},
 		{name: "untold", answer: "yes", id: id, untold: true, code: urExitOk, asks: true, sent: true, says: "your other devices don't show it yet"},
+		{name: "asks once more", answer: "yes", id: id, asksId: &asksId, code: urExitOk, asks: true, sent: true, says: "it stands until you approve this: ur approve " + asksId.String() + "\n"},
 		{name: "no", answer: "n", id: id, code: urExitOk, asks: true, says: "nothing changed"},
 		{name: "no terminal", id: id, code: urExitFailed, says: "terminal"},
 		{name: "ended meanwhile", answer: "yes", id: id, refused: sidecar.StandingApprovalRefusedGone, code: urExitOk, asks: true, sent: true, says: urApprovalsTakeBackGone},
@@ -159,7 +171,7 @@ func TestUrApprovalsTakeBackAsks(t *testing.T) {
 		if test.blocked {
 			approval.EndsOn, approval.EndsOnName = &phoneId, "phone"
 		}
-		lasting := &testUrLasting{refused: test.refused, untold: test.untold,
+		lasting := &testUrLasting{refused: test.refused, untold: test.untold, asksId: test.asksId,
 			reading: &sidecar.StandingApprovalsReading{CanTakeBack: true, Approvals: []*sidecar.StandingApproval{approval}}}
 		if test.unread {
 			lasting.reading.Unread = []sidecar.StandingApprovalKind{sidecar.StandingApprovalListen}

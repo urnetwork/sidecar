@@ -506,30 +506,16 @@ func daemonConnectionConnect(ctx context.Context, call *DaemonCall, sidecar *Sid
 	default:
 		return nil, fmt.Errorf("%w: a purpose ur connect does not ask", ErrConnectRefused)
 	}
-	flow, err := daemonConnectionBegin(ctx, sidecar, connector, args)
+	flow, oldEnded, err := daemonConnectionBegin(ctx, sidecar, connector, args)
 	if err != nil {
 		return nil, err
 	}
 	defer flow.Close()
-	if flow.Loopback() == nil {
-		return nil, errDaemonConnectionNoLoopback
-	}
-	replaced, leave := attempts.open(sidecar)
-	defer leave()
-	if err := call.Notify(DaemonNotifyConnectionsConnectBrowser, &DaemonConnectionBrowser{
-		Url:         flow.AuthorizationUrl(),
-		RedirectUri: flow.RedirectUri(),
-		ExpiresAtMs: flow.request.expiresAt.UnixMilli(),
-	}); err != nil {
-		return nil, errDaemonConnectionNoBrowser
-	}
-	redirect, err := daemonConnectionRedirect(ctx, call, connector, flow, replaced)
+	result, err := daemonConnectionSignIn(ctx, call, sidecar, connector, attempts, flow, oldEnded)
 	if err != nil {
-		return nil, err
-	}
-	leave()
-	result, err := flow.Complete(ctx, redirect.String())
-	if err != nil {
+		if oldEnded {
+			err = connectionReplaceEnded(err)
+		}
 		return nil, err
 	}
 	connected := &DaemonConnectionConnected{FeaturesOff: slices.Clone(result.FeaturesOff)}
@@ -550,24 +536,49 @@ func daemonConnectionConnect(ctx context.Context, call *DaemonCall, sidecar *Sid
 	return connected, nil
 }
 
+// The page of a begun flow sent to the caller, its redirect awaited, and the sign-in completed. oldEnded is what the page
+// says of a Replace.
+func daemonConnectionSignIn(ctx context.Context, call *DaemonCall, sidecar *Sidecar, connector *Connector, attempts *daemonConnectionAttempts, flow *ConnectFlow, oldEnded bool) (*ConnectResult, error) {
+	if flow.Loopback() == nil {
+		return nil, errDaemonConnectionNoLoopback
+	}
+	replaced, leave := attempts.open(sidecar)
+	defer leave()
+	if err := call.Notify(DaemonNotifyConnectionsConnectBrowser, &DaemonConnectionBrowser{
+		Url:         flow.AuthorizationUrl(),
+		RedirectUri: flow.RedirectUri(),
+		ExpiresAtMs: flow.request.expiresAt.UnixMilli(),
+		OldEnded:    oldEnded,
+	}); err != nil {
+		return nil, errDaemonConnectionNoBrowser
+	}
+	redirect, err := daemonConnectionRedirect(ctx, call, connector, flow, replaced)
+	if err != nil {
+		return nil, err
+	}
+	leave()
+	return flow.Complete(ctx, redirect.String())
+}
+
 // Begins args' sign-in. A Replace ends the connection's old sign-ins at the provider first, once the new one is begun, and
-// begins nothing where one could not be ended (ConnectionReplace.Begin).
-func daemonConnectionBegin(ctx context.Context, sidecar *Sidecar, connector *Connector, args *ConnectArgs) (*ConnectFlow, error) {
+// begins nothing where one could not be ended (ConnectionReplace.Begin): whether they have ended.
+func daemonConnectionBegin(ctx context.Context, sidecar *Sidecar, connector *Connector, args *ConnectArgs) (*ConnectFlow, bool, error) {
 	if args.Purpose != ConnectPurposeReplace {
-		return connector.Begin(ctx, args)
+		flow, err := connector.Begin(ctx, args)
+		return flow, false, err
 	}
 	replace, err := sidecar.ConnectionReplace()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	replacing, err := replace.Begin(ctx, &ConnectionReplaceArgs{Origin: args.Origin, RepoId: args.RepoId, MemberId: args.MemberId})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if replacing.Flow == nil {
-		return nil, errDaemonConnectionNoLoopback
+		return nil, false, errDaemonConnectionNoLoopback
 	}
-	return replacing.Flow, nil
+	return replacing.Flow, replacing.Ended, nil
 }
 
 // The loopback's one redirect, awaited as the person's time: refused once the request's FlowLifetime has passed, once

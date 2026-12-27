@@ -366,21 +366,37 @@ func (self *StorageService) programLog(ctx context.Context, n uint64, chain []by
 			crossing.Same = true
 			return nil
 		}
-		retained := log.Retained()
-		if retained == nil {
-			return errConfigLogRetainsNothing
-		}
-		crossing.HasBase = log.State().Base() != nil
-		crossing.SignedGenesis, crossing.Entries = retained.SignedGenesis, retained.Entries
-		for rowsSha256, rows := range retained.Rows {
-			crossing.Rows = append(crossing.Rows, &storageProgramLogRow{Sha256: rowsSha256[:], Body: rows})
-		}
-		return nil
+		return crossing.take(log)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return crossing, nil
+}
+
+// Holds what log retains, and the keys its state names.
+func (self *storageProgramLog) take(log *ConfigLog) error {
+	retained := log.Retained()
+	if retained == nil {
+		return errConfigLogRetainsNothing
+	}
+	state := log.State()
+	self.HasBase = state.Base() != nil
+	self.SignedGenesis, self.Entries = retained.SignedGenesis, retained.Entries
+	for rowsSha256, rows := range retained.Rows {
+		self.Rows = append(self.Rows, &storageProgramLogRow{Sha256: rowsSha256[:], Body: rows})
+	}
+	for sidecarId := range state.sidecars {
+		if publicKey := state.IdentityKey(sidecarId); publicKey != nil {
+			self.Keys = append(self.Keys, publicKey)
+		}
+	}
+	for delegationId := range state.delegations {
+		if publicKey := state.DelegationKey([]byte(delegationId)); publicKey != nil {
+			self.Keys = append(self.Keys, publicKey)
+		}
+	}
+	return nil
 }
 
 // A store that this program holds for the page's.

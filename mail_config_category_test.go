@@ -14,7 +14,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// github.com, the address github, github.io, then two rotations of the first, in one gate's life: all five are made.
+// bakery.test, the address bakery, bakery.example, then two rotations of the first, in one gate's life: all five are made.
 func TestMailCategoriesAndAnAddressOfOneNameAreAllMade(t *testing.T) {
 	world := newMailBurnerTestWorld(t)
 	ctx := context.Background()
@@ -22,18 +22,18 @@ func TestMailCategoriesAndAnAddressOfOneNameAreAllMade(t *testing.T) {
 	category := func(site string) *MailBurnerCreated {
 		t.Helper()
 		created, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: site})
-		if err != nil || created.Address != "github@"+created.Label+"."+testMailRotateZone || !world.resolve(created.Address).Known {
+		if err != nil || created.Address != "bakery@"+created.Label+"."+testMailRotateZone || !world.resolve(created.Address).Known {
 			t.Fatalf("the category for %s %+v: %v", site, created, err)
 		}
 		labels = append(labels, created.Label)
 		return created
 	}
-	first := category("https://github.com/login")
-	alias, err := world.client.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "github"})
-	if err != nil || alias.Address != "github@"+testMailRotateZone || !world.resolve(alias.Address).Known {
+	first := category("https://bakery.test/login")
+	alias, err := world.client.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "bakery"})
+	if err != nil || alias.Address != "bakery@"+testMailRotateZone || !world.resolve(alias.Address).Known {
 		t.Fatalf("the address after a category of its name %+v: %v", alias, err)
 	}
-	category("github.io")
+	category("bakery.example")
 	address := first.Address
 	for range 2 {
 		rotated := testMailRotate(t, world, address, false)
@@ -53,10 +53,10 @@ func TestMailCategoriesAndAnAddressOfOneNameAreAllMade(t *testing.T) {
 func TestMailACategoryAfterAnAddressOfItsNameIsMade(t *testing.T) {
 	world := newMailBurnerTestWorld(t)
 	ctx := context.Background()
-	if _, err := world.client.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "github"}); err != nil {
+	if _, err := world.client.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "bakery"}); err != nil {
 		t.Fatal(err)
 	}
-	created, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "github.com"})
+	created, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "bakery.test"})
 	if err != nil || !world.resolve(created.Address).Known {
 		t.Fatalf("the category after an address of its name %+v: %v", created, err)
 	}
@@ -67,15 +67,15 @@ func TestMailRemoteACategoryAndAnAddressOfOneNameAreBothMade(t *testing.T) {
 	ctx := context.Background()
 	pair, receiver := newMailRemoteAppsTestPair(t, true)
 	device := pair.paired.client
-	first, err := device.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "github.com"})
+	first, err := device.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "bakery.test"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	alias, err := device.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "github"})
+	alias, err := device.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "bakery"})
 	if err != nil || !receiver.resolve(alias.Address).Known {
 		t.Fatalf("the address after a category of its name %+v: %v", alias, err)
 	}
-	second, err := device.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "github.io"})
+	second, err := device.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "bakery.example"})
 	if err != nil || second.Label == first.Label {
 		t.Fatalf("the category of another site %+v: %v", second, err)
 	}
@@ -87,7 +87,7 @@ func TestMailRemoteACategoryAndAnAddressOfOneNameAreBothMade(t *testing.T) {
 		}
 		sites = append(sites, stored.Action.GetCategorySite())
 	}
-	if !slices.Equal(sites, []string{"github.com", "", "github.io"}) || pair.paired.gate.runCount != 3 {
+	if !slices.Equal(sites, []string{"bakery.test", "", "bakery.example"}) || pair.paired.gate.runCount != 3 {
 		t.Fatalf("this device approved %q in %d uses", sites, pair.paired.gate.runCount)
 	}
 }
@@ -127,7 +127,7 @@ func TestMailConfigACategoryNeedsItsSite(t *testing.T) {
 	phone := newMailConfigTestDevice(t, repo, authority, testMailConfigPhoneId, func(args *MailConfigArgs) {
 		args.BurnerLabels = func(effectKey []byte) []string { return []string{"otter-4821"} }
 	})
-	burner, err := phone.config.CreateBurnerRecord(context.Background(), &MailCreateBurnerArgs{Alias: "github", MailboxRepoId: testMailConfigMailboxId})
+	burner, err := phone.config.CreateBurnerRecord(context.Background(), &MailCreateBurnerArgs{Alias: "bakery", MailboxRepoId: testMailConfigMailboxId})
 	if err == nil || burner != nil || phone.gate.runCount != 0 || len(phone.gate.actions) != 0 {
 		t.Fatalf("a category for no site %+v: %v", burner, err)
 	}

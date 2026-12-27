@@ -7,9 +7,9 @@ import (
 )
 
 // What the devices of pending say of themselves, and the members' addresses of the network's own policy.
-func (self *PageApprovalChannel) recoveryClaims(ctx context.Context, pending []*SidecarApprovalItem) *pageRecoveryClaims {
+func (self *PageApprovalChannel) deviceClaims(ctx context.Context, pending []*SidecarApprovalItem) *pageDeviceClaims {
 	emails := self.sidecar.computeConfigMemberEmails()
-	claims := &pageRecoveryClaims{deviceNames: map[Id]string{}, email: func(memberId Id) string {
+	claims := &pageDeviceClaims{deviceNames: map[Id]string{}, email: func(memberId Id) string {
 		return sidecarClaimText(emails[memberId], sidecarAdmissionEmailCharacterCount)
 	}}
 	for approvalId, said := range self.sidecar.AdmissionClaims(ctx, pending) {

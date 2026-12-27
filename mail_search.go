@@ -49,19 +49,26 @@ type MailSearchSettings struct {
 	// The most messages the table holds, newest months first: 1,000,000, about 19 MiB. A message past it joins as
 	// unknown.
 	MessageMaxCount int
+	// The most messages of one repo that a search without its index looks through, newest first: 20,000, whose senders,
+	// subjects and first words take about 15 MiB while the table stands. The search says how far back it got.
+	ScanMessageMaxCount int
+	// The longest that reading them takes: 5 s, within a search's 15.
+	ScanTimeout time.Duration
 }
 
 // The defaults, a fresh value each call.
 func DefaultMailSearchSettings() *MailSearchSettings {
 	return &MailSearchSettings{
-		RefreshInterval: 30 * time.Second,
-		MessageMaxCount: 1000 * 1000,
+		RefreshInterval:     30 * time.Second,
+		MessageMaxCount:     1000 * 1000,
+		ScanMessageMaxCount: 20 * 1000,
+		ScanTimeout:         5 * time.Second,
 	}
 }
 
 // Whether every value is in range.
 func (self *MailSearchSettings) valid() bool {
-	return self != nil && 0 <= self.RefreshInterval && 0 < self.MessageMaxCount
+	return self != nil && 0 <= self.RefreshInterval && 0 < self.MessageMaxCount && 0 <= self.ScanMessageMaxCount && 0 <= self.ScanTimeout
 }
 
 // What a row keeps of a message's flags.
@@ -122,8 +129,13 @@ type MailSearchJoin struct {
 	syncedAt time.Time
 	// a write landed since the last sync
 	stale bool
-	// messages the last sync left out past MessageMaxCount
-	leftOut int
+	// messages the last sync left out past MessageMaxCount, and the newest month among them, 0 for none
+	leftOut      int
+	leftOutMonth MailYearMonth
+	// the group repos that the references name and the last sync couldn't read, sorted
+	unreadGroupIds []Id
+	// what a search without an index reads of each repo, of this table alone (search_member_mail_scan.go)
+	scans map[Id]*mailSearchScan
 	// whom the person wrote to, as mailSentToKey keeps an address
 	sentTo map[uint64]bool
 	// Changes with the local flag table so cursors cannot retain an earlier view.
@@ -156,6 +168,7 @@ func (self *MailSearchJoin) Invalidate() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.stale = true
+	self.scans = nil
 	self.revision++
 }
 
@@ -189,7 +202,8 @@ func (self *MailSearchJoin) Sync(ctx context.Context) error {
 		return err
 	}
 	months := map[MailYearMonth]*mailSearchJoinMonth{}
-	groupIds := []Id{}
+	groupIds, unreadGroupIds := []Id{}, []Id{}
+	leftOutMonth := MailYearMonth(0)
 	sentTo := map[uint64]bool{}
 	messageCount, leftOut := 0, 0
 	for _, month := range monthNames {
@@ -199,8 +213,10 @@ func (self *MailSearchJoin) Sync(ctx context.Context) error {
 			return err
 		}
 		maps.Copy(sentTo, built.sentTo)
+		unreadGroupIds = append(unreadGroupIds, built.unreadGroupIds...)
 		if self.settings.MessageMaxCount < messageCount+len(built.keys) {
 			leftOut += len(built.keys)
+			leftOutMonth = max(leftOutMonth, month)
 			continue
 		}
 		messageCount += len(built.keys)
@@ -237,6 +253,7 @@ func (self *MailSearchJoin) Sync(ctx context.Context) error {
 		}
 	}
 	slices.SortFunc(groupIds, mailIdCompare)
+	slices.SortFunc(unreadGroupIds, mailIdCompare)
 	if err := self.readErased(ctx, append([]Id{self.source.MailboxId}, groupIds...)); err != nil {
 		self.Invalidate()
 		return err
@@ -244,6 +261,7 @@ func (self *MailSearchJoin) Sync(ctx context.Context) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.months, self.groupIds, self.leftOut, self.sentTo = months, groupIds, leftOut, sentTo
+	self.leftOutMonth, self.unreadGroupIds, self.scans = leftOutMonth, slices.Compact(unreadGroupIds), nil
 	self.synced, self.syncedAt = true, self.clock.Now()
 	self.revision++
 	return nil
@@ -451,11 +469,14 @@ type MailSearchArgs struct {
 // Gives a search's mail hits alone: a group repo is a general repo, which may hold other documents.
 type mailSearchSource struct {
 	stream *SearchStream
+	// what the engine wasn't asked for, since this device couldn't read it
+	leftOut *SearchLeftOut
 }
 
 // The engine's next page with every hit that is not mail left out, its progress and its end as the engine gave them.
 func (self *mailSearchSource) Next() ([]SearchHit, SearchProgress, bool, error) {
 	page, progress, done, err := self.stream.Next()
+	progress.LeftOut = progress.LeftOut.With(self.leftOut)
 	if err != nil {
 		return nil, progress, done, err
 	}
@@ -492,6 +513,50 @@ func (self *MailClient) searchParts(ctx context.Context) (func(ctx context.Conte
 	return binding.Search, join, nil
 }
 
+// The member's own mail repos on this device, for a search that names them, the mail's table read first as Search reads
+// it. ErrMailOnReceiver where the mail is another device's.
+func (self *MailClient) SearchRepos(ctx context.Context) ([]Id, error) {
+	remote, err := self.remoteFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if remote != nil {
+		return nil, &MailOnReceiverError{Receiver: remote.place.Receiver}
+	}
+	_, join, err := self.searchParts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return join.Repos(), nil
+}
+
+// The groups of the person's whose messages their mailbox names and this device couldn't read at the join's last sync. A
+// group they may read no more is none of them.
+func (self *MailClient) searchUnreadGroups(join *MailSearchJoin) []Id {
+	join.stateLock.Lock()
+	groupIds := slices.Clone(join.unreadGroupIds)
+	join.stateLock.Unlock()
+	if len(groupIds) == 0 {
+		return nil
+	}
+	_, _, state, err := self.state()
+	if err != nil {
+		return groupIds
+	}
+	subject, now := AclSidecarSubject(self.sidecarId), self.clock.Now()
+	return slices.DeleteFunc(groupIds, func(groupId Id) bool {
+		return !state.EvsAccess(subject, groupId, AclTokenAudienceEvs, now).Rights.Has(AclEvsRead)
+	})
+}
+
+// What no search over the join's repos can find: the mail of a group that couldn't be read. nil for nothing.
+func (self *MailClient) searchLeftOut(join *MailSearchJoin) *SearchLeftOut {
+	if len(self.searchUnreadGroups(join)) == 0 {
+		return nil
+	}
+	return &SearchLeftOut{Unread: true}
+}
+
 // One search of the member's mail (§15.7): the mailbox and the group repos they read, spam and trash left out unless
 // asked, each hit verified, confirmed or possible as the engine labels it. The caller closes the stream.
 func (self *MailClient) Search(ctx context.Context, args *MailSearchArgs) (*SearchStream, error) {
@@ -514,7 +579,7 @@ func (self *MailClient) Search(ctx context.Context, args *MailSearchArgs) (*Sear
 	if err != nil {
 		return nil, err
 	}
-	return NewSearchStream(&mailSearchSource{stream: stream}), nil
+	return NewSearchStream(&mailSearchSource{stream: stream, leftOut: self.searchLeftOut(join)}), nil
 }
 
 // The engine for IMAP SEARCH's text terms (mail_imap_search.go): the bound search, the mailbox's join synced first so

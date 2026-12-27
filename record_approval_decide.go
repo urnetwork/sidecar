@@ -243,6 +243,9 @@ type ApprovalApprover struct {
 	// a mail receiver's socket
 	unlockStates approvalUnlockStates
 	unlockDomain approvalUnlockDomain
+	// whether this computer's person started what a request of its own asks (record_approval_start.go), nil where nobody
+	// can tell
+	startedHere func(request *StoredApprovalRequest) bool
 	// whether a presence key that this device registered for its member is held on it now, nil for a host that asks no key
 	// for its app (WithPresence, record_approval_key.go)
 	keyHeld func() bool
@@ -275,6 +278,7 @@ func NewApprovalApprover(sidecar *Sidecar, log ApproverLog) *ApprovalApprover {
 		}
 		approver.unlockStates = sidecar.approvalUnlockStates
 		approver.unlockDomain = sidecar.approvalUnlockDomain
+		approver.startedHere = sidecar.approvalStartedHere
 	}
 	return approver
 }
@@ -673,16 +677,12 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	}
 	verdict := protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE
 	uses := uint32(0)
-	// what the person's own key says yes to
-	facts := []*ApprovalLine{}
 	if decision.Decision == SidecarDecisionDeny {
 		verdict = protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY
 	} else if uses, err = approvalDecisionUses(request, decision.Uses); err != nil {
 		return err
-	} else if render, _, err := self.approvable(ctx, request); err != nil {
+	} else if _, _, err := self.approvable(ctx, request); err != nil {
 		return err
-	} else {
-		facts = render.keyedFacts()
 	}
 	pin := authority.Pin()
 	body, err := approvalDecisionBody(request, pin, own.MemberId, channel, verdict, uses, selected)
@@ -691,6 +691,11 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	}
 	var signed *bridge.Signed
 	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE {
+		facts := []*ApprovalLine(nil)
+		if decision.OwnRequest {
+			// any other was decided on a page that shows it
+			facts = self.ownRequestFacts(ctx, request)
+		}
 		signed, err = self.sidecar.signPresenceCountersigned(
 			ApprovalPurpose,
 			bridge.SignedType_SIGNED_APPROVAL_DECISION,

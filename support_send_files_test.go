@@ -946,12 +946,12 @@ func TestSupportCheckFileAnswersAsSend(t *testing.T) {
 		file  *SupportFile
 		index int
 	}{
-		{"none", nil, 0},
-		{"a name that is a place", &SupportFile{Name: "../steps.txt", Data: []byte("text")}, 1},
-		{"no name", &SupportFile{Data: []byte("text")}, 0},
-		{"another kind", &SupportFile{Name: "tool.exe", Data: []byte("MZ\x90\x00\x03\x00")}, 2},
-		{"past its bytes", &SupportFile{Name: "steps.txt", Data: []byte(strings.Repeat("a", int(settings.FileMaxByteCount)+1))}, 0},
-		{"past the count", &SupportFile{Name: "steps.txt", Data: []byte("text")}, settings.FileMaxCount},
+		{name: "none", file: nil, index: 0},
+		{name: "a name that is a place", file: &SupportFile{Name: "../steps.txt", Data: []byte("text")}, index: 1},
+		{name: "no name", file: &SupportFile{Data: []byte("text")}, index: 0},
+		{name: "another kind", file: &SupportFile{Name: "tool.exe", Data: []byte("MZ\x90\x00\x03\x00")}, index: 2},
+		{name: "past its bytes", file: &SupportFile{Name: "steps.txt", Data: []byte(strings.Repeat("a", int(settings.FileMaxByteCount)+1))}, index: 0},
+		{name: "past the count", file: &SupportFile{Name: "steps.txt", Data: []byte("text")}, index: settings.FileMaxCount},
 	} {
 		requireTestSupportSendFileRefusal(t, SupportCheckFile(test.file, test.index, settings), test.index, test.name)
 	}

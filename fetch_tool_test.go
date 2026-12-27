@@ -286,6 +286,30 @@ func TestWebFetchTaintedComposedIsKind23(t *testing.T) {
 	}
 }
 
+// An approved fetch that was made before, whose page the run no longer holds, answers that and when it was made, and no
+// second GET goes.
+func TestWebFetchDoneBeforeSaysWhen(t *testing.T) {
+	world := newTestWebFetchWorld(t, nil)
+	composed := "https://composed.example/a?d=1"
+	world.page(composed, "the approved page")
+	if err := world.run.Taint(context.Background(), RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	world.approvals.file(world.gate.approvalId)
+	world.approvals.decide(world.gate.approvalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	func() {
+		world.gate.stateLock.Lock()
+		defer world.gate.stateLock.Unlock()
+		world.gate.recorded = &SidecarOutcome{State: ApprovalOutcomeDone, RecordedTime: time.Date(2026, 12, 26, 15, 4, 5, 0, time.UTC)}
+	}()
+	if _, err := world.call(fmt.Sprintf(`{"url":%q}`, composed)); err == nil || !strings.Contains(err.Error(), "already made at 2026-12-26T15:04:05Z") {
+		t.Errorf("a page no longer held: %v", err)
+	}
+	if asked := world.fetcher.asked(); len(asked) != 0 {
+		t.Errorf("fetched %v", asked)
+	}
+}
+
 // TaintedTurnFetchMaxCount fetches of listed links a turn at R, the next one O, the person's own URL R throughout, and
 // the person's next input a new count.
 func TestWebFetchTurnCountThroughTheTool(t *testing.T) {

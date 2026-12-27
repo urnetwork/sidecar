@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // ur.io's sign-in at Google against FakeGcp: the token comes in the fragment of the page that Google goes back to, with no
 // code and no client's secret, and nothing in the redirect but this sign-in's own answer is taken.
@@ -37,7 +37,7 @@ func TestCloudGcpBrowserSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	query := authorization.Query()
-	if query.Get("response_type") != "token" || query.Get("redirect_uri") != returnUrl || query.Get("scope") != sidecar.CloudGcpScopeCloudPlatformForTest ||
+	if query.Get("response_type") != "token" || query.Get("redirect_uri") != returnUrl || query.Get("scope") != sidecar.CloudGcpBrowserScopesForTest ||
 		query.Get("client_id") != testCloudGcpBrowserClientId || query.Has("access_type") || query.Has("code_challenge") || query.Has("include_granted_scopes") {
 		t.Errorf("authorization %v", query)
 	}
@@ -90,6 +90,12 @@ func TestCloudGcpBrowserSignIn(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	home, err := url.Parse(returnUrl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := "https://" + home.Host + "/"
+	_, parentHost, _ := strings.Cut(home.Host, ".")
 	refused := map[string]func(redirect string) string{
 		"another state":       edit(func(values url.Values) { values.Set("state", "another") }),
 		"no state":            edit(func(values url.Values) { values.Del("state") }),
@@ -106,9 +112,9 @@ func TestCloudGcpBrowserSignIn(t *testing.T) {
 		},
 		"another page":       moved("/cloud-return#", "/other#"),
 		"a page below it":    moved("/cloud-return#", "/cloud-return/other#"),
-		"another origin":     moved("https://sidecar.ur.io/", "https://sidecar.ur.example/"),
-		"ur.io's own origin": moved("https://sidecar.ur.io/", "https://ur.io/"),
-		"without TLS":        moved("https://sidecar.ur.io/", "http://sidecar.ur.io/"),
+		"another origin":     moved(origin, "https://sidecar.ur.example/"),
+		"ur.io's own origin": moved(origin, "https://"+parentHost+"/"),
+		"without TLS":        moved(origin, "http://"+home.Host+"/"),
 	}
 	for name, change := range refused {
 		signIn := begin()

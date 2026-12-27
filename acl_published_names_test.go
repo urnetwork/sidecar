@@ -540,13 +540,13 @@ func TestAclPublishGrantedElsewhere(t *testing.T) {
 		now       time.Time
 		want      bool
 	}{
-		{app, "demo", aclTestNow, true},
-		{daemon, "demo", aclTestNow, true},
-		{app, "demo", ends, false},
-		{app, "both", aclTestNow, false},
-		{app, "other", aclTestNow, true},
-		{daemon, "other", aclTestNow, false},
-		{app, "none", aclTestNow, false},
+		{sidecarId: app, host: "demo", now: aclTestNow, want: true},
+		{sidecarId: daemon, host: "demo", now: aclTestNow, want: true},
+		{sidecarId: app, host: "demo", now: ends, want: false},
+		{sidecarId: app, host: "both", now: aclTestNow, want: false},
+		{sidecarId: app, host: "other", now: aclTestNow, want: true},
+		{sidecarId: daemon, host: "other", now: aclTestNow, want: false},
+		{sidecarId: app, host: "none", now: aclTestNow, want: false},
 	} {
 		if got := state.publishGrantedElsewhere(over.sidecarId, "tls/443/"+over.host, over.host, over.now); got != over.want {
 			t.Errorf("%s at %s: %v", over.host, over.now, got)

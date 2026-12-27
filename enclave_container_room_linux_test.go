@@ -9,10 +9,15 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -108,9 +113,9 @@ func (self *enclaveRoom) start() {
 	if err := self.container.Start(self.t.Context()); err != nil {
 		self.t.Fatalf("the agents' container doesn't start: %v", err)
 	}
-	// its systemd answers a moment after it runs
+	// its systemd answers a moment after it runs, and each question is a program of its own, which takes its time
 	shown := ""
-	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); {
 		if shown, _ = enclaveRoomRun(self.t, self.container, "cat /proc/1/comm; systemctl is-system-running --wait; systemctl --failed --no-legend --plain"); shown == "systemd\nrunning" {
 			return
 		}
@@ -187,16 +192,35 @@ func TestEnclaveContainerRunsInTheRoom(t *testing.T) {
 	}
 }
 
+// Waits until a thread of this program is gone: what ends with it has its signal by then. The program's first thread is
+// parked for good.
+func awaitEnclaveThreadGone(t *testing.T, threadId int) {
+	t.Helper()
+	deadline := time.After(10 * time.Second)
+	for threadId != os.Getpid() && !errors.Is(unix.Tgkill(os.Getpid(), threadId, 0), syscall.ESRCH) {
+		select {
+		case <-deadline:
+			t.Fatalf("the thread %d lives on", threadId)
+		default:
+			runtime.Gosched()
+		}
+	}
+}
+
 // A container outlives every thread of the daemon's that ends, and starts again after its runtime was killed.
 func TestEnclaveContainerOutlivesThreads(t *testing.T) {
 	room := startEnclaveRoom(t)
 	container := room.container
 	for range 64 {
-		if err := enclaveContainerAsRoot(container.plan.UidBase, container.plan.UidBase, func() error { return nil }); err != nil {
+		threadId := 0
+		if err := enclaveContainerAsRoot(container.plan.UidBase, container.plan.UidBase, func() error {
+			threadId = unix.Gettid()
+			return nil
+		}); err != nil {
 			t.Fatal(err)
 		}
+		awaitEnclaveThreadGone(t, threadId)
 	}
-	time.Sleep(200 * time.Millisecond)
 	if shown, code := enclaveRoomRun(t, container, "echo runs"); code != 0 || shown != "runs" {
 		t.Fatalf("it ended with a thread: %d %s", code, shown)
 	}
@@ -211,6 +235,80 @@ func TestEnclaveContainerOutlivesThreads(t *testing.T) {
 	}
 }
 
+// Another computer, which this one reaches and could forward to: a network namespace at the far end of a veth pair, where
+// something listens on port. It goes with its listener. Its address.
+func startEnclaveRoomOutside(t *testing.T, port uint16) netip.Addr {
+	t.Helper()
+	const nearName, farName = "ur-room-near", "ur-room-far"
+	near, far := netip.MustParsePrefix("192.0.2.1/30"), netip.MustParsePrefix("192.0.2.2/30")
+	setUp := func(name string, prefix netip.Prefix) (int, error) {
+		networkInterface, err := net.InterfaceByName(name)
+		if err != nil {
+			return 0, err
+		}
+		if err := enclaveNetlinkAddAddress(networkInterface.Index, prefix); err != nil {
+			return 0, err
+		}
+		return networkInterface.Index, enclaveNetlinkSetUp(networkInterface.Index)
+	}
+	var listener net.Listener
+	ends := make(chan error, 1)
+	go func() {
+		// never unlocked, so that nothing else runs on the thread
+		runtime.LockOSThread()
+		ends <- func() (err error) {
+			own, err := os.Open("/proc/thread-self/ns/net")
+			if err != nil {
+				return err
+			}
+			defer own.Close()
+			if err := unix.Unshare(unix.CLONE_NEWNET); err != nil {
+				return err
+			}
+			// the program's first thread doesn't end but is parked for good
+			defer func() { err = errors.Join(err, unix.Setns(int(own.Fd()), unix.CLONE_NEWNET)) }()
+			nested := func(attributeType uint16, value ...[]byte) []byte {
+				return enclaveNetlinkAttribute(attributeType|unix.NLA_F_NESTED, slices.Concat(value...))
+			}
+			// linux/veth.h's VETH_INFO_PEER
+			const vethInfoPeer = 1
+			peer := nested(vethInfoPeer, make([]byte, unix.SizeofIfInfomsg), enclaveNetlinkAttribute(unix.IFLA_IFNAME, []byte(nearName)),
+				enclaveNetlinkAttribute(unix.IFLA_NET_NS_FD, binary.NativeEndian.AppendUint32(nil, uint32(own.Fd()))))
+			if err := enclaveNetlinkRequest(unix.RTM_NEWLINK, unix.NLM_F_CREATE|unix.NLM_F_EXCL, slices.Concat(make([]byte, unix.SizeofIfInfomsg),
+				enclaveNetlinkAttribute(unix.IFLA_IFNAME, []byte(farName)),
+				nested(unix.IFLA_LINKINFO, enclaveNetlinkAttribute(unix.IFLA_INFO_KIND, []byte("veth")), nested(unix.IFLA_INFO_DATA, peer)))); err != nil {
+				return fmt.Errorf("the pair: %w", err)
+			}
+			index, err := setUp(farName, far)
+			if err != nil {
+				return err
+			}
+			listener, err = net.Listen("tcp4", netip.AddrPortFrom(far.Addr(), port).String())
+			if err != nil {
+				return err
+			}
+			return enclaveNetlinkAddDefaultRoute(index, near.Addr())
+		}()
+	}()
+	err := <-ends
+	if listener != nil {
+		t.Cleanup(func() { listener.Close() })
+	}
+	if err == nil {
+		_, err = setUp(nearName, near)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	// it answers this computer itself
+	conn, err := net.DialTimeout("tcp4", listener.Addr().String(), 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	return far.Addr()
+}
+
 // Nothing in the enclave's namespaces but the daemon's DNS port answers from the veth, and nothing outside it: under none
 // the room has no internet.
 func TestEnclaveContainerReachesOnlyDns(t *testing.T) {
@@ -223,7 +321,8 @@ func TestEnclaveContainerReachesOnlyDns(t *testing.T) {
 		}
 		defer listener.Close()
 	}
-	for address, reached := range map[string]bool{host + "/53": true, host + "/2222": false, "1.1.1.1/443": false} {
+	outside := startEnclaveRoomOutside(t, 443)
+	for address, reached := range map[string]bool{host + "/53": true, host + "/2222": false, outside.String() + "/443": false} {
 		if shown, code := enclaveRoomRun(t, room.container, "timeout 3 bash -c 'exec 3<>/dev/tcp/"+address+"'"); (code == 0) != reached {
 			t.Errorf("it reaches %s: %v %s", address, code == 0, shown)
 		}
@@ -305,15 +404,7 @@ func TestEnclaveContainerAsRootEndsWithItsThread(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		// the program's first thread is parked for good
-		for end := time.Now().Add(10 * time.Second); worked != os.Getpid(); time.Sleep(time.Millisecond) {
-			if err := unix.Tgkill(os.Getpid(), worked, 0); errors.Is(err, syscall.ESRCH) {
-				break
-			}
-			if end.Before(time.Now()) {
-				t.Fatalf("the thread %d lives on", worked)
-			}
-		}
+		awaitEnclaveThreadGone(t, worked)
 	}
 	if err := os.WriteFile(filepath.Join(directory, "own"), nil, 0o600); err != nil {
 		t.Fatal(err)

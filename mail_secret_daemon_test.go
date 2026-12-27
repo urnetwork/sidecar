@@ -63,6 +63,9 @@ type testMailSecretVault struct {
 	// what the end of the login does, and the ends asked for
 	loginEnd *MailLoginEndReview
 	ended    []MailLoginEndArgs
+	// what a removed device had deleted, and the person's answers
+	unchecked []*MailUncheckedReview
+	answered  []MailUncheckedAnswerArgs
 }
 
 func (self *testMailSecretVault) SecretLogin(ctx context.Context, entryId Id) (*MailSecretLogin, error) {
@@ -179,6 +182,19 @@ func (self *testMailSecretVault) TrashedVaultEntries(ctx context.Context) ([]*Ma
 
 func (self *testMailSecretVault) PutBackVaultEntry(ctx context.Context, entryId Id) error {
 	return nil
+}
+
+func (self *testMailSecretVault) UncheckedDeletions(ctx context.Context) ([]*MailUncheckedReview, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.unchecked), nil
+}
+
+func (self *testMailSecretVault) AnswerUncheckedDeletions(ctx context.Context, args *MailUncheckedAnswerArgs) (*MailUncheckedAnswered, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.answered = append(self.answered, *args)
+	return &MailUncheckedAnswered{LoginCount: 2, MessageCount: 3, MessageLeftCount: 1}, nil
 }
 
 func (self *testMailSecretVault) reads() (int, int) {
