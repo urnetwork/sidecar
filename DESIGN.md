@@ -10781,17 +10781,14 @@ type SocketRegistration struct {
     AcmeNames      []*SocketAcmeName `json:"acme_names"`      // tls/: the names it holds a pending TLS-ALPN-01
                                                  // challenge for, each {name, claim_seq}: the account lock's
                                                  // claim it answers under (§13.8)
-    GrantExpireMillis int64        `json:"grant_expire_millis"` // tls/: the expiry it states, Unix ms, which the
-                                                 // time box of a network that keeps its own log reads in
-                                                 // place of a publish grant's (D-TLS-16): its listener states
-                                                 // its own grant's end at each call, one long past where its
-                                                 // config holds no grant; refused past on every plan, and on
-                                                 // any other namespace; on Community refused more than 7 days
-                                                 // ahead or absent, as on probation past 24 h on every plan;
-                                                 // kept with the lease and carried as its tickets'
+    GrantExpireMillis int64        `json:"grant_expire_millis"` // tls/: the expiry it states, Unix ms, which a
+                                                 // Community network's time box reads in place of a publish
+                                                 // grant's (D-TLS-16): its listener states its own grant's end
+                                                 // at each call; refused past, more than 7 days ahead (24 h on
+                                                 // probation) or absent on Community, and on any other
+                                                 // namespace; kept with the lease and carried as its tickets'
                                                  // grant_expire_time_millis; a hosted network ignores it; outside
-                                                 // the signed claim; 0 states none, a publish that never ends
-                                                 // (QD-1576)
+                                                 // the signed claim; 0 states none (QD-1576)
 }
 ```
 
@@ -18746,11 +18743,8 @@ ValidateListen(tls/<port>/<host>) refuses
   community (owner decision 816) for a Community network, of which no server holds rows: grant reads
            nothing, any sidecar client of the network passing it, its device's own approval holding the
            listen to I-8 (§9.10), and its front the app mode, audience and pin (13.7); time box reads the
-           expiry the registration states (§9.9; grant_expire_millis, §9.5, QD-1576), under the cap of the
-           network's own standing and tier: at most 7 d ahead at Community, 24 h on probation or restricted,
-           none on a Pro network that keeps its own storage, whose registration may state no end; a
-           registration that states an end already past, as a listener with no grant does, is refused on
-           every plan; a registration past
+           expiry the registration states (§9.9; grant_expire_millis, §9.5, QD-1576), at most 7 d ahead,
+           24 h on probation; a registration past
            the tier's tls_endpoints by live registrations is refused (Endpoint); every other row stands
 system publish tls/443/mta-sts (§15.5): AppMode http, audience public, no tls/ grant of its own
   only     a receiver (an approved smtp/25/mx listen grant, §15.4; on Community any sidecar client of the
@@ -18855,7 +18849,7 @@ An enclave gives no port a public name: a public way in would change what an enc
 
 **D-TLS-15 (proposed).** Visitors pay by `visitor_pays` (`off`, `ask`, `required`): api's `accept_charge` consent issues a `TlsChargeGrant` bound to the endpoint and the visitor's /64 or /32, and the front binds each of the visitor's connections at tlsedge, which then spends the visitor's network's lease both ways, with no cap (13.6, 13.7; owner decisions [812](#od-812), [813](#od-813)). *Why:* the owner's statement and answers; the prefix stops a dishonest site binding connections the visitor never opened.
 
-**D-TLS-16 (proposed).** On Community, where no grant reaches tlsedge, sockets, certs or api ([owner decision 816](#od-816)): an endpoint is a live `tls/` registration's (host, port), counted against `tls_endpoints` at `ValidateListen`; `ValidateListen`'s grant row passes any sidecar client of the network and its time box reads the registration's stated expiry, `SocketRegistration.grant_expire_millis` (§9.5; QD-1576), at most 7 days ahead, which a Community ticket carries as its `grant_expire_time_millis`; these rows hold every network that keeps its own log, and what goes by plan goes by the facts' tier, so a Pro network with its own storage has Pro's count and no cap but probation's, and may state no end, while a listener whose config holds no grant states one long past; Find passes for any live registration of the host, the system publish's included, the one receiver serving it by §15.4's rule; certs takes an order from any sidecar client of a verified network for its identifier set; §21's published-names list takes the live registrations, every one open; and the edge-login issuer takes `visitor_pays` from the front's request; every check that is no policy stands, and the front holds the grant's terms, audience, app mode, pin and expiry, itself (13.5, 13.7, 13.9, 13.15; §9.10's D-SOCK-19). *Why:* [owner decision 816](#od-816)'s "gates check only that both ends are its clients", a registration being the one thing the servers see of a Community publish; tier limits must still bind, and §21's checks must still see every public name.
+**D-TLS-16 (proposed).** On Community, where no grant reaches tlsedge, sockets, certs or api ([owner decision 816](#od-816)): an endpoint is a live `tls/` registration's (host, port), counted against `tls_endpoints` at `ValidateListen`; `ValidateListen`'s grant row passes any sidecar client of the network and its time box reads the registration's stated expiry, `SocketRegistration.grant_expire_millis` (§9.5; QD-1576), at most 7 days ahead, which a Community ticket carries as its `grant_expire_time_millis`; Find passes for any live registration of the host, the system publish's included, the one receiver serving it by §15.4's rule; certs takes an order from any sidecar client of a verified network for its identifier set; §21's published-names list takes the live registrations, every one open; and the edge-login issuer takes `visitor_pays` from the front's request; every check that is no policy stands, and the front holds the grant's terms, audience, app mode, pin and expiry, itself (13.5, 13.7, 13.9, 13.15; §9.10's D-SOCK-19). *Why:* [owner decision 816](#od-816)'s "gates check only that both ends are its clients", a registration being the one thing the servers see of a Community publish; tier limits must still bind, and §21's checks must still see every public name.
 
 **D-TLS-17 (proposed).** Device certificates, the mail host's and ACME account keys are ECDSA P-384, until certificate authorities and browsers take ML-DSA; certs asks for a chain that is P-384 or RSA throughout where the authority offers one. *Why:* [owner decision 821](#od-821)'s answer 5; browsers accept no ML-DSA certificate yet, and the advisory takes P-384 for now.
 

@@ -58,16 +58,14 @@
 // On Community (D-TLS-16, D-SOCK-19; owner decision 816), whose page's view is the Community view (gate_community.go)
 // and holds no grant, the grant row passes any sidecar client of the network, the view's MayListen and MayPublish
 // having let the caller in as the network's own, and the rows that are no policy stand as above: client, port, host,
-// network, screen, cert and 17.2.10's narrowing. That view is of every network that keeps its own log, whatever its
-// plan, Pro without a compute plan among them, so the rows that go by plan read the facts' tier and never the view. The
-// time box reads the registration's stated expiry (SocketRegistration.GrantExpireMillis; QD-1576), which must be ahead
-// of now and within the cap the row above sets for the network's standing and tier, a tier this build does not read as
-// Community's; none stated is a publish that never ends, refused wherever a cap stands. Each call states it again and
-// is judged again, so the heartbeat that reaches a stated expiry revokes the lease. The store keeps what the last call
-// stated with the lease, and Find (find.go) carries it as the ticket's grant_expire_time_millis, so the listener and
-// the edge end the ticket's streams there, and refuses a lease whose stated expiry has come, as it refuses a run-out
-// grant elsewhere (QD-1576). A network whose log is at api, whose time box is the grant's, and the system publish,
-// which has no expiry of its own, never read what an entry states.
+// network, screen, cert and 17.2.10's narrowing. The time box reads the registration's stated expiry
+// (SocketRegistration.GrantExpireMillis; QD-1576), which must be ahead of now and at most CommunityPublishMaxLifetime
+// ahead, ProbationPublishMaxLifetime on probation or restricted; none is refused. Each call states it again and is
+// judged again, so the heartbeat that reaches a stated expiry revokes the lease. The store keeps what the last call
+// stated with the lease, and Find (find.go) carries it as the ticket's grant_expire_time_millis, so the listener and the
+// edge end the ticket's streams there, and refuses a lease whose stated expiry has come, as it refuses a run-out grant
+// elsewhere (QD-1576). Pro and Team, whose time box is the grant's, and the system publish, which has no expiry of its
+// own, never read what an entry states.
 // Last, tls_endpoints (SocketLiveNames, the engine's store): an entry whose name holds a live lease is a renewal and
 // always passes (STORAGE-814's section 7 reading); a new (host, port) is refused once the network's other live tls/
 // names in the listing, the system publish's never counted, are at or past the facts' TlsEndpoints. A page's entries
@@ -236,9 +234,9 @@ type TlsListenFacts struct {
 	StandingGrantsEndTime time.Time `json:"standing_grants_end_time,omitzero"`
 	// §20.7's tls_endpoints for the network, its tier's and rows' after its standing, as the grant activation check
 	// reads it (model.CheckGrantActivationLimits): what Community's live tls/ names are counted against (D-TLS-16).
-	// Negative for no limit, which api answers while the limits ship dark and for a network whose log it holds, which
-	// counts its own at grant activation and never reads it here; 0, as facts from a source that does not read it hold,
-	// takes no new endpoint.
+	// Negative for no limit, which api answers while the limits ship dark and for Pro and Team, which count theirs at
+	// grant activation and never read it here; 0, as facts from a source that does not read it hold, takes no new
+	// endpoint.
 	TlsEndpoints int64 `json:"tls_endpoints"`
 	// Whether the network has a mail_network row (§15.15), which §13.9's system publish needs.
 	MailNetwork bool `json:"mail_network"`
@@ -754,19 +752,6 @@ func (self *TlsNamespaceHooks) publishLifetimeCap(facts *TlsListenFacts, now tim
 	return 0, false, false
 }
 
-// publishLifetimeCap for a network that keeps its own log, over what its registrations state: a tier this build does
-// not read is held to Community's cap rather than refused.
-func (self *TlsNamespaceHooks) statedLifetimeCap(facts *TlsListenFacts, now time.Time) (lifetimeCap time.Duration, capped bool, ok bool) {
-	if lifetimeCap, capped, ok := self.publishLifetimeCap(facts, now); ok {
-		return lifetimeCap, capped, true
-	}
-	switch facts.Standing {
-	case sidecar.AbuseStandingStandard, sidecar.AbuseStandingTrusted:
-		return self.settings.CommunityPublishMaxLifetime, true, true
-	}
-	return 0, false, false
-}
-
 // See SocketNamespaceHooks: §13.9's table, as the file's header lists it.
 func (self *TlsNamespaceHooks) ValidateListen(ctx context.Context, check *SocketListenCheck) error {
 	if check == nil || check.Namespace != sidecar.SocketNamespaceTls || check.Registration == nil {
@@ -876,10 +861,10 @@ func (self *TlsNamespaceHooks) ValidateListen(ctx context.Context, check *Socket
 	return nil
 }
 
-// D-TLS-16's rows for an entry on the Community view, a network's that keeps its own log on any plan, past the client,
-// port and host rows ValidateListen ran: the grant row passes the network's own sidecar client, which the Community
-// view's MayListen let in and MayPublish allows; then network, the time box on the registration's stated expiry,
-// screen, cert, 17.2.10's narrowing, and last tls_endpoints, the one row that reads the store.
+// D-TLS-16's rows for a Community entry, past the client, port and host rows ValidateListen ran: the grant row passes
+// the network's own sidecar client, which the Community view's MayListen let in and MayPublish allows; then network,
+// the time box on the registration's stated expiry, screen, cert, 17.2.10's narrowing, and last tls_endpoints, the
+// one row that reads the store.
 func (self *TlsNamespaceHooks) validateCommunityListen(ctx context.Context, check *SocketListenCheck, sidecarId connect.Id, host string, screenHost string) error {
 	now := self.clock.Now()
 	request := &SocketGateRequest{
@@ -906,16 +891,18 @@ func (self *TlsNamespaceHooks) validateCommunityListen(ctx context.Context, chec
 	if !facts.Verified {
 		return tlsListenRefused("an unverified network")
 	}
-	// time box: the registration's stated expiry, under the cap of the network's own standing and tier
-	lifetimeCap, capped, known := self.statedLifetimeCap(facts, now)
-	if !known {
+	// time box: the registration's stated expiry, never none
+	var lifetimeCap time.Duration
+	switch facts.Standing {
+	case sidecar.AbuseStandingProbation, sidecar.AbuseStandingRestricted:
+		lifetimeCap = self.settings.ProbationPublishMaxLifetime
+	case sidecar.AbuseStandingStandard, sidecar.AbuseStandingTrusted:
+		lifetimeCap = self.settings.CommunityPublishMaxLifetime
+	default:
 		return tlsListenRefused("no publishing in the network's standing")
 	}
 	statedMillis := check.Registration.GrantExpireMillis
-	if statedMillis != 0 && statedMillis <= now.UnixMilli() {
-		return tlsListenRefused("a registration past its stated expiry")
-	}
-	if capped && (statedMillis == 0 || lifetimeCap < time.UnixMilli(statedMillis).Sub(now)) {
+	if statedMillis <= now.UnixMilli() || lifetimeCap < time.UnixMilli(statedMillis).Sub(now) {
 		return tlsListenRefused("a registration past its time box")
 	}
 	if host != tlsNamespaceApexHost && self.screen(check.NetworkId, facts, screenHost) != sidecar.ScreenVerdictAllow {
@@ -936,22 +923,18 @@ func (self *TlsNamespaceHooks) validateCommunityListen(ctx context.Context, chec
 	return nil
 }
 
-// Whether what a tls/ lease's registration stated on the Community view stands at now, the time box ValidateListen held
+// Whether a Community tls/ lease's registration stated an expiry still ahead of now, the time box ValidateListen held
 // it to at its last call (D-TLS-16): Find's step 7 refuses one whose expiry has come, as it refuses a run-out grant on
-// a projection, so no ticket is signed for a publish its listener said has ended. One that states none never ends, and
-// ValidateListen passes it at each call only where the network's plan caps no publish.
+// Pro and Team, so no ticket is signed for a publish its listener said has ended. A lease that states none, which no
+// Community registration passes with, is refused too.
 func tlsCommunityStatedLive(listener *SocketStoreListener, now time.Time) bool {
-	if listener.Registration == nil {
-		return false
-	}
-	statedMillis := listener.Registration.GrantExpireMillis
-	return statedMillis == 0 || now.UnixMilli() < statedMillis
+	return listener.Registration != nil && now.UnixMilli() < listener.Registration.GrantExpireMillis
 }
 
 // The grant a Community tls/ ticket rests on (D-TLS-16; QD-1576, storage-plan-tls-grant-expiry's answer): no grant id,
 // none reaching the service, and as its grant_expire_time_millis the expiry the listener's registration stated at its
 // last call, which the store keeps with the lease, so the listener and the edge end the ticket's streams there and an
-// edge's {svc_} pair lives no longer. 0, no end, where it stated none.
+// edge's {svc_} pair lives no longer.
 func tlsCommunityTicketGrant(listener *SocketStoreListener) *socketTicketGrant {
 	grant := &socketTicketGrant{}
 	if listener.Registration != nil && 0 < listener.Registration.GrantExpireMillis {

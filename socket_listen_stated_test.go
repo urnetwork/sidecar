@@ -7,9 +7,9 @@
 //   - the registrar carries a tls/ entry's stated expiry on every call, moves it at once under the same listen id and
 //     claim, and takes none on any other namespace;
 //   - a listener states the end of its own publish grant as this device's config reads it, the end of the listen grant
-//     it asked where that is sooner, none where neither ends, and an end long past where the config gives no publish
-//     grant in the mode it registers, so a service that takes a publish that never ends takes no revoked one;
-//   - a publish renewed, made endless, and then revoked, on this device reaches the service with the next call, at once.
+//     it asked where that is sooner, and none where the config gives no publish grant in the mode it registers or one
+//     that never ends;
+//   - a publish renewed, and then revoked, on this device reaches the service with the next call, at once.
 //
 // Synthetic values only.
 
@@ -158,15 +158,10 @@ func TestSocketListenStatesItsPublishGrantsEnd(t *testing.T) {
 	if stated := publish.awaitStated("tls/443/blog"); stated != renewedEnd {
 		t.Fatalf("the renewed publish stated %d, want %d", stated, renewedEnd)
 	}
-	// until it's ended, it states none
-	publish.change(func() { publish.rule.Expires = 0 })
-	if stated := publish.awaitStated("tls/443/blog"); stated != 0 {
-		t.Fatalf("the endless publish stated %d, want none", stated)
-	}
-	// revoked on this device, it states an end long past, never none: a service would keep an endless one up
+	// revoked on this device, it states none, which a Community service refuses
 	publish.change(func() { publish.rule.Actions = []uint32{uint32(protocol.AclAction_ACL_ACTION_LISTEN)} })
-	if stated := publish.awaitStated("tls/443/blog"); stated != socketListenEndedExpireMillis {
-		t.Fatalf("the revoked publish stated %d, want an end long past", stated)
+	if stated := publish.awaitStated("tls/443/blog"); stated != 0 {
+		t.Fatalf("the revoked publish stated %d, want none", stated)
 	}
 }
 
@@ -190,33 +185,26 @@ func TestSocketListenStatedExpiryReadsThisDevicesConfig(t *testing.T) {
 	if got := stated("tls/443/blog", socketListenDefaultTlsAppMode, now.Add(30*24*time.Hour)); got != publishEnd {
 		t.Errorf("a later listen grant: %d, want %d", got, publishEnd)
 	}
-	// ended: another mode than the grant's, a name it does not cover, another sidecar, no policy at all, and at the
-	// publish grant's own end, whatever the listen grant says
-	if got := stated("tls/443/blog", socketListenTlsAppModeRaw, time.Time{}); got != socketListenEndedExpireMillis {
+	// none: another mode than the grant's, a name it does not cover, another sidecar, and no policy at all
+	if got := stated("tls/443/blog", socketListenTlsAppModeRaw, time.Time{}); got != 0 {
 		t.Errorf("raw under an http grant stated %d", got)
 	}
-	if got := stated("tls/443/shop", socketListenDefaultTlsAppMode, sooner); got != socketListenEndedExpireMillis {
+	if got := stated("tls/443/shop", socketListenDefaultTlsAppMode, sooner); got != 0 {
 		t.Errorf("a name with no publish grant stated %d", got)
 	}
-	if got := socketListenStatedExpireMillis(policy, testSocketId("another sidecar"), "tls/443/blog", socketListenDefaultTlsAppMode, time.Time{}, now); got != socketListenEndedExpireMillis {
+	if got := socketListenStatedExpireMillis(policy, testSocketId("another sidecar"), "tls/443/blog", socketListenDefaultTlsAppMode, time.Time{}, now); got != 0 {
 		t.Errorf("another sidecar stated %d", got)
 	}
-	if got := socketListenStatedExpireMillis(nil, sidecarId, "tls/443/blog", socketListenDefaultTlsAppMode, sooner, now); got != socketListenEndedExpireMillis {
+	if got := socketListenStatedExpireMillis(nil, sidecarId, "tls/443/blog", socketListenDefaultTlsAppMode, sooner, now); got != 0 {
 		t.Errorf("no policy stated %d", got)
 	}
-	if got := socketListenStatedExpireMillis(policy, sidecarId, "tls/443/blog", socketListenDefaultTlsAppMode, now.Add(30*24*time.Hour), time.UnixMilli(publishEnd)); got != socketListenEndedExpireMillis {
-		t.Errorf("at the publish grant's end %d", got)
-	}
-	// a publish grant that never ends states none, or the listen grant's end where that has one
+	// a publish grant that never ends states none, even beside a listen grant that ends
 	publish.change(func() { publish.rule.Expires = 0 })
-	if got := stated("tls/443/blog", socketListenDefaultTlsAppMode, time.Time{}); got != 0 {
+	if got := stated("tls/443/blog", socketListenDefaultTlsAppMode, sooner); got != 0 {
 		t.Errorf("a standing publish stated %d", got)
 	}
-	if got := stated("tls/443/blog", socketListenDefaultTlsAppMode, sooner); got != sooner.UnixMilli() {
-		t.Errorf("a standing publish under a listen grant that ends stated %d, want %d", got, sooner.UnixMilli())
-	}
-	// a policy that is no engine's answers by the rule its MayPublish allowed on, and as ended without one
-	if got := socketListenStatedExpireMillis(publish.fixture.policy, sidecarId, "tls/443/blog", socketListenDefaultTlsAppMode, time.Time{}, now); got != socketListenEndedExpireMillis {
+	// a policy that is no engine's answers by the rule its MayPublish allowed on, and none without one
+	if got := socketListenStatedExpireMillis(publish.fixture.policy, sidecarId, "tls/443/blog", socketListenDefaultTlsAppMode, time.Time{}, now); got != 0 {
 		t.Errorf("a decision naming no rule stated %d", got)
 	}
 }

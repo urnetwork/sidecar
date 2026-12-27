@@ -1,12 +1,10 @@
 // tls/'s ValidateListen on Community at T2 (D-TLS-16's sockets part, D-SOCK-19; owner decision 816;
 // storage-community-tls): on the Community view, which holds no grant, the grant row passes the network's own sidecar
-// client; the time box reads the registration's stated expiry, 7 days on Community, 24 h on probation and no cap above
-// Community, whose networks keep their own log too; a name that holds a live
+// client; the time box reads the registration's stated expiry, 7 days or 24 h on probation; a name that holds a live
 // lease is a renewal and always passes, and a new one is counted with the network's other live tls/ names, the system
 // publish's never, and the names passed whose page is not written yet, against the facts' tls_endpoints; and the rows
-// that are no policy stand. A network whose log is at api reads its grant as before. At Find, a Community tls/ ticket
-// ends at the expiry its listener's newest call stated, or never where it stated none, and a lease past it is refused
-// (QD-1576); the ticket of a network whose log is at api keeps its grant's end.
+// that are no policy stand. Pro reads its grant as before. At Find, a Community tls/ ticket ends at the expiry its
+// listener's newest call stated, and a lease past it is refused (QD-1576); Pro's ticket keeps its grant's end.
 
 package socketsservice_test
 
@@ -326,93 +324,6 @@ func TestTlsCommunityHoldsTheStatedExpiry(t *testing.T) {
 	}
 }
 
-// A network that keeps its own log is held to its own plan's time box, by the facts' tier (owner decision 1510): above
-// Community a publish may last until it's ended, on probation or restricted 24 h on every plan, and a tier the build does
-// not read is held as Community. An end that has come, or one long past as a listener with no grant states, is refused
-// everywhere. A tier that fell keeps an endless one through §20.7's 14 days.
-func TestTlsCommunityViewHoldsTheTimeBoxOfThePlan(t *testing.T) {
-	day := 24 * time.Hour
-	cases := []struct {
-		name     string
-		tier     string
-		standing sidecar.AbuseStanding
-		// what is left of §20.7's 14 days
-		grace   time.Duration
-		expires time.Duration
-		none    bool
-		ended   bool
-		allow   bool
-	}{
-		{name: "Pro until it's ended", tier: "pro", none: true, allow: true},
-		{name: "Pro 8 days", tier: "pro", expires: 8 * day, allow: true},
-		{name: "Pro a year", tier: "pro", expires: 365 * day, allow: true},
-		{name: "Pro trusted until it's ended", tier: "pro", standing: sidecar.AbuseStandingTrusted, none: true, allow: true},
-		{name: "Team until it's ended", tier: "team", none: true, allow: true},
-		{name: "Pro at the stated end", tier: "pro", expires: 0},
-		{name: "Pro with no grant on the device", tier: "pro", ended: true},
-		{name: "Team with no grant on the device", tier: "team", ended: true},
-		{name: "Pro on probation until it's ended", tier: "pro", standing: sidecar.AbuseStandingProbation, none: true},
-		{name: "Pro on probation 25 h", tier: "pro", standing: sidecar.AbuseStandingProbation, expires: 25 * time.Hour},
-		{name: "Pro on probation 24 h", tier: "pro", standing: sidecar.AbuseStandingProbation, expires: day, allow: true},
-		{name: "Pro restricted until it's ended", tier: "pro", standing: sidecar.AbuseStandingRestricted, none: true},
-		{name: "Team restricted 25 h", tier: "team", standing: sidecar.AbuseStandingRestricted, expires: 25 * time.Hour},
-		{name: "Pro suspended", tier: "pro", standing: sidecar.AbuseStandingSuspended, expires: time.Hour},
-		{name: "an unknown standing at Pro", tier: "pro", standing: "elsewhere", expires: time.Hour},
-		{name: "Community until it's ended", tier: "free", none: true},
-		{name: "Community with no grant on the device", tier: "free", ended: true},
-		{name: "Community in the 14 days, until it's ended", tier: "free", grace: day, none: true, allow: true},
-		{name: "Community in the 14 days, on probation", tier: "free", grace: day, standing: sidecar.AbuseStandingProbation, none: true},
-		{name: "Community as the 14 days end", tier: "free", grace: -time.Millisecond, none: true},
-		{name: "an unknown tier until it's ended", tier: "plus", none: true},
-		{name: "an unknown tier 8 days", tier: "plus", expires: 8 * day},
-		{name: "an unknown tier 7 days", tier: "plus", expires: 7 * day, allow: true},
-		{name: "no tier 7 days", expires: 7 * day, allow: true},
-		{name: "no tier until it's ended", none: true},
-		{name: "an unknown tier on probation 25 h", tier: "plus", standing: sidecar.AbuseStandingProbation, expires: 25 * time.Hour},
-	}
-	for _, c := range cases {
-		scene := newTestTlsCommunityScene(t, &testTlsLiveNames{})
-		now := scene.clock.Now()
-		scene.facts.Tier = c.tier
-		if c.standing != "" {
-			scene.facts.Standing = c.standing
-		}
-		if c.grace != 0 {
-			scene.facts.StandingGrantsEndTime = now.Add(c.grace)
-		}
-		switch {
-		case c.none:
-			scene.check.Registration.GrantExpireMillis = 0
-		case c.ended:
-			scene.check.Registration.GrantExpireMillis = 1
-		default:
-			scene.check.Registration.GrantExpireMillis = now.Add(c.expires).UnixMilli()
-		}
-		err := scene.validate()
-		switch {
-		case c.allow && err != nil:
-			t.Errorf("%s: refused with %v", c.name, err)
-		case !c.allow && !errors.Is(err, socketsservice.ErrSocketListenRefused):
-			t.Errorf("%s: answered %v", c.name, err)
-		}
-	}
-}
-
-// Above Community the other rows still hold a network that keeps its own log: its plan's count of live names among them.
-func TestTlsCommunityViewCountsTheNamesOfPro(t *testing.T) {
-	scene := newTestTlsCommunityScene(t, &testTlsLiveNames{names: []string{"tls/443/shop", "tls/443/wiki"}})
-	scene.facts.Tier = "pro"
-	scene.check.Registration.GrantExpireMillis = 0
-	scene.facts.TlsEndpoints = 2
-	if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) {
-		t.Fatalf("a third name at a limit of 2 answered %v", err)
-	}
-	scene.facts.TlsEndpoints = 3
-	if err := scene.validate(); err != nil {
-		t.Fatalf("a third name at a limit of 3: %v", err)
-	}
-}
-
 // A registration is judged on what it states at each call: one that passed is refused once its stated expiry comes.
 func TestTlsCommunityRefusesARenewalPastItsStatedExpiry(t *testing.T) {
 	liveNames := &testTlsLiveNames{names: []string{"tls/443/blog"}}
@@ -536,8 +447,7 @@ func TestTlsCommunitySystemPublishTakesNoUnit(t *testing.T) {
 	}
 }
 
-// A Pro network whose log is at api reads its grant and no stated expiry, and counts nothing here: its endpoints are
-// counted at grant activation.
+// Pro reads its grant and no stated expiry, and counts nothing here: its endpoints are counted at grant activation.
 func TestTlsCommunityLeavesProUnchanged(t *testing.T) {
 	liveNames := &testTlsLiveNames{names: []string{"tls/443/shop"}}
 	scene := newTestTlsListenScene(t, nil)
@@ -614,26 +524,6 @@ func TestTlsCommunityTicketsCarryTheStatedExpiry(t *testing.T) {
 	}
 	if listeners, err := world.fakeStore.ListListeners(world.ctx, listener.networkId, []byte(name)); err != nil || len(listeners) != 0 {
 		t.Fatalf("past the stated expiry the group holds %d leases, %v", len(listeners), err)
-	}
-
-	// a publish that never ends: no end in the ticket, and one long past, as its device states once its grant is
-	// revoked, is refused with the listener's lease removed
-	endless := world.newSidecar(testSocketId())
-	process.gate.SetCommunity(endless.networkId, true)
-	endlessRegistration := endless.edgeRegistration(t, name, "tls", "http")
-	process.registerOk(endless, 1, endlessRegistration)
-	if result := find(endless.networkId); result.Error != nil || result.Primary == nil {
-		t.Fatalf("a Find on an endless publish answered %+v", result.Error)
-	} else if ticket := world.verifyTicket(result.Primary); ticket.GetGrantExpireTimeMillis() != 0 || len(ticket.GetGrantId()) != 0 {
-		t.Fatalf("an endless publish's ticket's grant %x ends at %d", ticket.GetGrantId(), ticket.GetGrantExpireTimeMillis())
-	}
-	endlessRegistration.GrantExpireMillis = 1
-	process.registerOk(endless, 2, endlessRegistration)
-	if result := find(endless.networkId); result.Error == nil || result.Error.Code != sidecar.SocketErrorCodeNoListener || result.Primary != nil {
-		t.Fatalf("a Find on a revoked publish answered %+v", result)
-	}
-	if listeners, err := world.fakeStore.ListListeners(world.ctx, endless.networkId, []byte(name)); err != nil || len(listeners) != 0 {
-		t.Fatalf("a revoked publish holds %d leases, %v", len(listeners), err)
 	}
 
 	proListener := world.newSidecar(testSocketId())

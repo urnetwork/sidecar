@@ -45,20 +45,18 @@
 // that no longer stands (AU4), and the sockets service would refuse the registration. The copy is in memory alone, so
 // a request filed before a restart is filed again after it.
 //
-// What a tls/ registration states (D-TLS-16, D-SOCK-19; QD-1576; owner decision 816). The publish grants of a network
-// that keeps its own log, Community's and Pro's without a compute plan, never reach the sockets service, so its time
-// box reads the expiry each registration states, SocketRegistration.GrantExpireMillis: when this device's own config
-// ends the publish, the end of its publish grant for the name in the mode it registers, by §8's agreement rule, as the
-// service reads a grant's from a projection it holds, or the end of the listen grant the listen asked where that is
-// sooner (socketListenStatedExpireMillis). None where neither ends, which the service takes only where the network's
-// plan caps no publish, and an end long past where the config holds no such grant, which it refuses on every plan: a
-// revoked publish is never read as an endless one. The listener states it at the listen and again at each
-// PolicyChanged, so a publish renewed, revoked or ended reaches the service with the next call, which the registrar
-// sends at once; for a network whose log is at api the service reads its projection and ignores it. The service keeps
-// what the newest call stated with the lease and signs it into a Community ticket as its grant_expire_time_millis
-// (QD-1576), so a stream this listener admits there ends at it, as a Pro stream ends at its grant's, and the first call
-// past it is answered revoked, which resets every stream of the entry. The system publish, which holds no tls/ grant of
-// its own, and every other namespace state none.
+// What a tls/ registration states (D-TLS-16, D-SOCK-19; QD-1576; owner decision 816). A Community network's publish
+// grants never reach the sockets service, so its time box reads the expiry each registration states,
+// SocketRegistration.GrantExpireMillis: when this device's own config ends the publish, the end of its publish grant
+// for the name in the mode it registers, by §8's agreement rule, as the service reads a grant's from a projection it
+// holds, or the end of the listen grant the listen asked where that is sooner (socketListenStatedExpireMillis). None
+// where the config holds no such grant, or one that never ends, both of which Community's service refuses. The
+// listener states it at the listen and again at each PolicyChanged, so a publish renewed, revoked or ended reaches the
+// service with the next call, which the registrar sends at once; Pro's and Team's service reads its own projection and
+// ignores it. The service keeps what the newest call stated with the lease and signs it into a Community ticket as its
+// grant_expire_time_millis (QD-1576), so a stream this listener admits there ends at it, as a Pro stream ends at its
+// grant's, and the first call past it is answered revoked, which resets every stream of the entry. The system publish,
+// which holds no tls/ grant of its own, and every other namespace state none.
 //
 // evs/store is a Community store holder's (§9.9, D-SOCK-17; owner decision 816), reached only from storage_listen.go
 // through listenStore: its registration carries the store's mark in app_mode and its Genesis digest in store_genesis,
@@ -635,27 +633,22 @@ func (self *SocketListener) resetStreams(code protocol.StreamResetCode) {
 	}
 }
 
-// What a registration states whose publish has no grant: an end long past, the same at every call, so stating it again
-// moves nothing.
-const socketListenEndedExpireMillis = int64(1)
-
 // What a tls/ registration states as its expiry (SocketRegistration.GrantExpireMillis; D-TLS-16, QD-1576), in Unix
 // milliseconds: when policy, this device's own evaluation of its config, ends sidecarId's publish of name in appMode
 // at now, the end of its publish grant by §8's agreement rule (AclState.PublishGrant), which is what §13.9's time box
 // reads on a service that holds the network's projection; or listenExpireTime, the end of the listen grant the listen
-// asked, where that is sooner. 0, none, where neither ends, which the service takes only where the network's plan caps
-// no publish. socketListenEndedExpireMillis where the config gives no such grant, revoked, run out or never given,
-// which it refuses on every plan. A service that holds the network's projection ignores what is stated. A policy that
-// is no engine's answers by the rule its MayPublish allowed on, and one that names no rule gives no grant.
+// asked, where that is sooner. 0, none, where the config gives no such grant, or one that never ends: Community's
+// service refuses both, and Pro's and Team's read their own projection and ignore what is stated. A policy that is no
+// engine's answers by the rule its MayPublish allowed on.
 func socketListenStatedExpireMillis(policy SocketPolicy, sidecarId Id, name string, appMode string, listenExpireTime time.Time, now time.Time) int64 {
 	subject := AclSidecarSubject(sidecarId)
 	publishExpireMillis := int64(0)
 	switch grants := socketGrantsAt(policy).(type) {
 	case nil:
-		return socketListenEndedExpireMillis
+		return 0
 	case socketInstalledGrants:
 		if grants.state == nil {
-			return socketListenEndedExpireMillis
+			return 0
 		}
 		mode := protocol.AclAppMode_ACL_APP_MODE_HTTP
 		if appMode == socketListenTlsAppModeRaw {
@@ -663,26 +656,28 @@ func socketListenStatedExpireMillis(policy SocketPolicy, sidecarId Id, name stri
 		}
 		grant, decision := grants.state.PublishGrant(subject, name, mode, now)
 		if grant == nil || !decision.Allowed {
-			return socketListenEndedExpireMillis
+			return 0
 		}
-		publishExpireMillis = max(0, grant.ExpiresMs)
+		publishExpireMillis = grant.ExpiresMs
 	default:
 		decision := grants.MayPublish(subject, socketTlsHost(name), now)
 		if !decision.Allowed || decision.Rule == nil {
-			return socketListenEndedExpireMillis
+			return 0
 		}
-		publishExpireMillis = max(0, decision.Rule.GetExpires())
+		publishExpireMillis = decision.Rule.GetExpires()
 	}
-	if !listenExpireTime.IsZero() && (publishExpireMillis == 0 || listenExpireTime.UnixMilli() < publishExpireMillis) {
-		return max(socketListenEndedExpireMillis, listenExpireTime.UnixMilli())
+	if publishExpireMillis <= 0 {
+		return 0
+	}
+	if !listenExpireTime.IsZero() && listenExpireTime.UnixMilli() < publishExpireMillis {
+		return listenExpireTime.UnixMilli()
 	}
 	return publishExpireMillis
 }
 
 // States the listen's expiry again as policy reads it now, which the registrar sends at once where it moved: a publish
-// grant renewed, revoked or ended moves what the next call states, and so what the service of a network that keeps its
-// own log holds the registration to (D-TLS-16). Nothing for a listen that states none, or before its registration is
-// made.
+// grant renewed, revoked or ended moves what the next call states, and so what Community's service holds the
+// registration to (D-TLS-16). Nothing for a listen that states none, or before its registration is made.
 func (self *SocketListener) restate(policy SocketPolicy) {
 	if !self.statesExpiry {
 		return
