@@ -21,6 +21,8 @@ func TestTheSameMailGoesAgainOnlyWhereNobodyHasTheFirst(t *testing.T) {
 	}{
 		{outcome: SmtpOutcomeTlsRefused, again: true},
 		{outcome: SmtpOutcomeTlsRefused, pressed: true, again: true},
+		// taken back: an agent's second send asks too, and goes only after a yes of its own
+		{outcome: SmtpOutcomeCancelled, again: true},
 		{outcome: SmtpOutcomeCancelled, pressed: true, again: true},
 		{outcome: SmtpOutcomeUnconfirmed, pressed: true, again: true},
 		{outcome: SmtpOutcomeUnconfirmed},
