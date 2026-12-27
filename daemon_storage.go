@@ -114,6 +114,7 @@ type DaemonStorageState struct {
 	JoinStays      bool          `json:"join_stays,omitempty"`
 	CopiesOffered  bool          `json:"copies_offered,omitempty"`
 	Copies         int           `json:"copies,omitempty"`
+	CopyStays      bool          `json:"copy_stays,omitempty"`
 }
 
 // A time in unix milliseconds, 0 for none.
@@ -193,6 +194,7 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		JoinStays:       state.JoinStays,
 		CopiesOffered:   state.CopiesOffered,
 		Copies:          state.Copies,
+		CopyStays:       state.CopyStays,
 	}
 	if state.HolderId != nil {
 		holderId := *state.HolderId

@@ -2,7 +2,7 @@
 // every repo's ladder. It holds real RK_g, drawn and linked by KEYS-M2-02's ladder, and writes each generation as gkm
 // would, a real Signed GenRotate at gkm/<group_id>/gen/<g> in fake Blobs, since evs reads those objects for its gate.
 // Clients read keys back through those objects: every gen/<g> verified under its signer's identity key from the
-// reader's own state, the newest key opened from a GenWrap under the group's KEK and checked against its C_g, and the
+// reader's own state, the newest key opened from a delivery sealed to one key of the fake's own and checked against its C_g, and the
 // rest walked down the ladder. A rewritten object therefore refuses, as it would on gkm.
 //
 // What it keeps of §10:
@@ -31,11 +31,10 @@
 // names a reader with none, EnsureWritable, RotateRepo and DropKey refuse with ErrGkmMalformed, as evs's gate would,
 // and holders_sha256 falls back to the hash of no identity.
 //
-// What it does not keep: MLS, whose fake is FakeMls, so no epoch object, Welcome or LeafWrap is written, and the
-// GenWrap a client opens is under a KEK of this fake's own; KeyHolders' wraps, so staged deliveries follow
-// RepoReaders, a covered agent getting its own rather than its Delegation's; ReaderKeys,
-// hint timing, and gkm's own late check that the recipient reads the repo in gkm's newest state, so any holder that
-// may deliver does so at once, and what a removed reader gets here is what the holders' rules alone give it, as the
+// What it does not keep: KeyHolders' wraps, so staged deliveries follow RepoReaders, a covered agent getting its own
+// rather than its Delegation's; ReaderKeys, one key of each repo's on this fake standing for every reader's; hint
+// timing, and gkm's own late check that the recipient reads the repo in gkm's newest state, so any holder that may
+// deliver does so at once, and what a removed reader gets here is what the holders' rules alone give it, as the
 // revocation suite needs; staged and late wraps as objects; and gkm's route and scope checks.
 //
 // Safe for concurrent use. Locks nest one way: rotateLock, then the fake's stateLock or one client's stateLock,
@@ -47,6 +46,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/hpke"
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
@@ -116,11 +116,11 @@ type fakeGkmRepo struct {
 	repoId  sidecar.Id
 	groupId sidecar.Id
 	kind    protocol.RepoKind
-	// the group's KEK on this fake, which seals each generation's GenWrap
-	kek []byte
+	// what each generation's delivery on this fake is sealed to, in place of every reader's own ReaderKey
+	readerKey hpke.PrivateKey
 	// by generation, from 1
-	keys     []*sidecar.EvsRepoKey
-	genWraps [][]byte
+	keys       []*sidecar.EvsRepoKey
+	deliveries []*sidecar.GkmDelivery
 	// who each generation was delivered to, and the pin each delivery is judged at: gen/<g>'s auth for a staged one,
 	// its deliverer's state for a late one. A pin is never changed once stored.
 	generationHolderIdPins []map[sidecar.Id]*bridge.AuthPin
@@ -234,7 +234,7 @@ func (self *FakeGkm) repo(repoId sidecar.Id) *fakeGkmRepo {
 	}
 	copied := *repo
 	copied.keys = slices.Clone(repo.keys)
-	copied.genWraps = slices.Clone(repo.genWraps)
+	copied.deliveries = slices.Clone(repo.deliveries)
 	copied.generationHolderIdPins = []map[sidecar.Id]*bridge.AuthPin{}
 	for _, holderIdPins := range repo.generationHolderIdPins {
 		// the pins themselves never change, so the copy shares them
@@ -243,7 +243,7 @@ func (self *FakeGkm) repo(repoId sidecar.Id) *fakeGkmRepo {
 	return &copied
 }
 
-// Writes gen/<g> signed by sign, then the generation's key, GenWrap and staged deliveries, under rotateLock.
+// Writes gen/<g> signed by sign, then the generation's key, sealed delivery and whom it reaches, under rotateLock.
 func (self *FakeGkm) claimWithLock(ctx context.Context, repo *fakeGkmRepo, key *sidecar.EvsRepoKey, rotate *protocol.GenRotate, sign sidecar.GkmSignFunction, holderIdPins map[sidecar.Id]*bridge.AuthPin) error {
 	signed, err := sidecar.SignGenRotate(rotate, sign)
 	if err != nil {
@@ -253,7 +253,13 @@ func (self *FakeGkm) claimWithLock(ctx context.Context, repo *fakeGkmRepo, key *
 	if err != nil {
 		return err
 	}
-	genWrap, err := sidecar.SealGkmGenWrap(key, repo.groupId, 0, repo.kek)
+	body, err := sidecar.SealGkmDelivery(key, &sidecar.GkmDeliveryArgs{
+		GroupId:            repo.groupId,
+		Type:               sidecar.GkmWrapTypeReader,
+		Recipient:          repo.groupId.Bytes(),
+		RecipientPublicKey: repo.readerKey.PublicKey().Bytes(),
+		Kind:               sidecar.GkmDeliveryStaged,
+	})
 	if err != nil {
 		return err
 	}
@@ -272,7 +278,7 @@ func (self *FakeGkm) claimWithLock(ctx context.Context, repo *fakeGkmRepo, key *
 		self.repoIdRepos[repo.repoId] = stored
 	}
 	stored.keys = append(stored.keys, key)
-	stored.genWraps = append(stored.genWraps, genWrap)
+	stored.deliveries = append(stored.deliveries, &sidecar.GkmDelivery{Type: sidecar.GkmWrapTypeReader, Body: body})
 	stored.generationHolderIdPins = append(stored.generationHolderIdPins, holderIdPins)
 	return nil
 }
@@ -432,9 +438,11 @@ func (self *fakeGkmClient) CreateGroup(ctx context.Context, args *sidecar.GkmCre
 	}
 	var groupId sidecar.Id
 	rand.Read(groupId[:])
-	kek := make([]byte, 32)
-	rand.Read(kek)
-	repo := &fakeGkmRepo{repoId: args.RepoId, groupId: groupId, kind: args.Kind, kek: kek}
+	readerKey, err := hpke.MLKEM768X25519().GenerateKey()
+	if err != nil {
+		return nil, err
+	}
+	repo := &fakeGkmRepo{repoId: args.RepoId, groupId: groupId, kind: args.Kind, readerKey: readerKey}
 	now := self.gkm.clock.Now()
 	generationArgs := &sidecar.GkmGenerationArgs{
 		Cause:         sidecar.GkmCauseRequest,
@@ -639,7 +647,7 @@ func (self *fakeGkmClient) held(repoId sidecar.Id, state sidecar.GkmAuthView, at
 }
 
 // Generation g, as a reader holding generation top opens it: every gen/<k> up to top read back and verified, top's
-// key opened from its GenWrap against its C_g, and the ladder walked down to RK_1.
+// key opened from its delivery against its C_g, and the ladder walked down to RK_1.
 func (self *fakeGkmClient) repoKey(ctx context.Context, repoId sidecar.Id, top uint64, generation uint64, state sidecar.GkmAuthView) (*sidecar.EvsRepoKey, error) {
 	repo := self.gkm.repo(repoId)
 	if repo == nil {
@@ -656,7 +664,7 @@ func (self *fakeGkmClient) repoKey(ctx context.Context, repoId sidecar.Id, top u
 		}
 		generations = append(generations, parsed)
 	}
-	topKey, err := sidecar.OpenGkmGenWrap(generations[top-1], repo.groupId, 0, repo.kek, repo.genWraps[top-1])
+	topKey, err := sidecar.OpenGkmDelivery(repo.deliveries[top-1], generations[top-1], repo.groupId.Bytes(), repo.readerKey)
 	if err != nil {
 		return nil, err
 	}

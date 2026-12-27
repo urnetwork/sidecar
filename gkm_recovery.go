@@ -9,8 +9,8 @@
 //	          keys-m2-24-recovery-wrap-opens-before-admission)
 //	anchor    once admitted, before any commit, wrap, sealed write or further statement: the config group's RK_g,
 //	          opened from its RecoveryWrap against gen/<g>'s C_g, goes to §7.9's anchor check, which is CORE-M2-06's
-//	          (CONTRACTS.md). Until it passes the device uploads its ReaderKey and no KeyPackage (upkeep's
-//	          AwaitingAnchor). A failed check raises head_alarm (fork), drops what was opened and stops recovery in
+//	          (CONTRACTS.md). Until it passes the device uploads its ReaderKey alone and signs nothing further
+//	          (Sign's gate). A failed check raises head_alarm (fork), drops what was opened and stops recovery in
 //	          this keychain for good; a check that could not run changes nothing. Nothing below runs before it passes.
 //	          A device that filed a recovery and that another device or an admin admitted meanwhile anchors the same
 //	          way, by its member's own wrap: the code's genesis_sig, and not who signed the admission, says which
@@ -18,16 +18,6 @@
 //	          delivers to, and RunRecovery has nothing to do for it
 //	open      every other group's RecoveryWrap is opened the same way, its generation judged by the rotation checks,
 //	          kept, and its ladder walked
-//	self-join by external commit, the config group if this device is leaf-entitled there and every group it writes,
-//	          from the newest epoch's sealed GroupInfo under the generation it names: with the newest generation and
-//	          its GenWrap when every other leaf is a key holder at this device's state (an ordinary resync's shape),
-//	          else at generation 0 with no GenWrap, the lost devices' leaves staying (R4's exception), its GroupInfo
-//	          sealed under the newest generation this device holds. Above 16 leaves it waits for a leaf to write the
-//	          GroupInfo, and asks (H2). The other groups it joins through KF2, once upkeep uploads its KeyPackages
-//	then      the pending engine: as a leaf this device's next commit removes every dropped leaf (R3), which no
-//	          commit of its own may skip, and a REMOVE rotation follows where the newest generation does not cover;
-//	          so no generation after the lost devices' revocation is wrapped into a tree that holds them. Revoking
-//	          them is §5.6's, in any order with the self-join
 //	rebind    after a RecoveryRebind: each group's newest generation is wrapped to the new binding at its own b8
 //	          path, the retired binding's wraps are deleted only once every new one stands, and then a REQUEST
 //	          rotation is run in the groups this device may rotate; a compromise rebind asks REMOVE, which Rotate
@@ -36,8 +26,7 @@
 //
 // The keychain holds, under gkm's namespace: recovery/wraps (the kept wraps), recovery/phase (anchored or stopped)
 // and recovery/rebind (a rebind under way). DESIGN-DETAILS 6.7 names <repo_id>/pending for the recovery phase; the
-// anchor is the network's and not a repo's, and a self-join's progress is the group's own state (the pins and the
-// engine's leaf), so no repo's record carries one.
+// anchor is the network's and not a repo's, so no repo's record carries one.
 //
 // Calls testHookSecret through OpenGkmRecoveryWrap and the ladder's own functions at every key opened.
 
@@ -98,7 +87,6 @@ type GkmRecoveryApi interface {
 	RecoveryWraps(ctx context.Context, memberId Id, recoveryScope bool) (*protocol.GkmRecoveryWrapsReply, error)
 	UploadRecoveryWrap(ctx context.Context, repoId Id, memberId Id, wrap *protocol.GkmRecoveryWrap) error
 	DeleteRecoveryWraps(ctx context.Context, memberId Id, bindingPrefix []byte) error
-	EpochsFromStart(ctx context.Context, repoId Id, groupId Id) (*protocol.GkmEpochsReply, error)
 }
 
 var _ GkmRecoveryApi = (*GkmApi)(nil)
@@ -128,12 +116,7 @@ type GkmRecoveryRepo struct {
 	RepoId Id
 	// The newest generation this device holds a key of, 0 for none yet.
 	Generation uint64
-	// Whether this device holds a leaf of the repo's group now.
-	Leaf bool
-	// Whether this pass self-joined, and whether at generation 0, the lost devices' leaves staying.
-	SelfJoined     bool
-	GenerationZero bool
-	// What this repo waits on, nil for nothing: a GroupInfo above 16 leaves, a KF2 Add, a key, a state.
+	// What this repo waits on, nil for nothing: a key, a state.
 	Waiting error
 }
 
@@ -239,6 +222,32 @@ func (self *GkmGroupClient) recoveryPhase() (int, error) {
 func (self *GkmGroupClient) RecoveryAnchored() (bool, error) {
 	phase, err := self.recoveryPhase()
 	return phase == gkmRecoveryPhaseAnchored, err
+}
+
+// Whether a row's admission was signed by one of its member's recovery bindings: §10.8's recovery-admitted device.
+func gkmRecoveryAdmitted(view GkmAuthView, row *bridge.SidecarRow) bool {
+	if !gkmRowMemberDevice(row) {
+		return false
+	}
+	memberId, err := IdFromBytes(row.GetMemberId())
+	if err != nil {
+		return false
+	}
+	member := view.Member(memberId)
+	if member == nil {
+		return false
+	}
+	for _, signer := range row.GetAdmissionSigners() {
+		if 0 < len(member.GetRecoveryKeySha256()) && bytes.Equal(signer, member.GetRecoveryKeySha256()) {
+			return true
+		}
+		for _, binding := range member.GetBindings() {
+			if bytes.Equal(signer, binding.GetKeySha256()) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // The state a recovery step runs at: this device admitted by a recovery key and standing. ErrGkmWait until then.
@@ -440,8 +449,7 @@ func gkmRecoveryWrapOf(wraps []*protocol.GkmRecoveryWrap, groupId Id) *protocol.
 	return nil
 }
 
-// Every record the keychain holds of a repo this device has no leaf of, dropped: what a failed anchor leaves
-// nothing of.
+// Every record the keychain holds of a repo, dropped: what a failed anchor leaves nothing of.
 func (self *GkmGroupClient) dropRepoRecords(repoId Id) error {
 	names, err := self.args.Secrets.List(gkmRepoRecordName(repoId, ""))
 	if err != nil {
@@ -559,11 +567,10 @@ func (self *GkmGroupClient) AnchorRecovery(ctx context.Context, args *GkmRecover
 	return nil
 }
 
-// The open, self-join and then rows, for the config repo and every repo this device reads, each pass doing what is
-// due: a repo's newer RecoveryWrap is opened, a group this device should hold a leaf of and does not is self-joined,
-// and the pending engine runs where it holds one. It is run again as the log moves, at each revocation of a lost
-// device among them, until no repo waits. ErrGkmRecoveryNotAnchored before the anchor passed and
-// ErrGkmRecoveryStopped after it failed.
+// The open and then rows, for the config repo and every repo this device reads, each pass doing what is due: a repo's
+// newer RecoveryWrap is opened, and what the repo waits for of this device is done (RunPending). It is run again as the
+// log moves, at each revocation of a lost device among them, until no repo waits. ErrGkmRecoveryNotAnchored before the
+// anchor passed and ErrGkmRecoveryStopped after it failed.
 func (self *GkmGroupClient) RunRecovery(ctx context.Context, args *GkmRecoverArgs) ([]*GkmRecoveryRepo, error) {
 	if args == nil || args.ConfigRepoId == (Id{}) {
 		return nil, fmt.Errorf("%w: recovery needs its binding and the config repo", ErrGkmMalformed)
@@ -587,8 +594,7 @@ func (self *GkmGroupClient) RunRecovery(ctx context.Context, args *GkmRecoverArg
 		return nil, err
 	}
 	if row := state.SidecarRow(self.args.SidecarId); gkmRowStanding(row) && !gkmRecoveryAdmitted(state, row) {
-		// admitted by another device or an admin, which adds it and delivers to it (the anchor row): the self-join is a
-		// recovery key's device's alone, and every verifier refuses it of any other (§10.8)
+		// admitted by another device or an admin, which delivers to it: this pass is a recovery key's device's alone
 		return []*GkmRecoveryRepo{}, nil
 	}
 	if _, err := self.recoveryState(); err != nil {
@@ -636,10 +642,10 @@ func (self *GkmGroupClient) RunRecovery(ctx context.Context, args *GkmRecoverArg
 }
 
 // Whether an error of one repo's recovery step leaves that repo waiting without failing the pass: a key, a state,
-// a GroupInfo, another leaf's commit, or gkm itself, or a token refused for good under the repo's scopes
+// or gkm itself, or a token refused for good under the repo's scopes
 // (gkmTokenRefused), which ends that repo's step and opens nothing from the keychain, so the pass goes on to the rest.
 func gkmRecoveryWaits(ctx context.Context, err error) bool {
-	return gkmLeafWaits(err) || errors.Is(err, ErrGkmAuthAhead) || errors.Is(err, ErrGkmNotWriter) || errors.Is(err, ErrGkmNoRepo) ||
+	return gkmRotationWaits(err) || errors.Is(err, ErrGkmAuthAhead) || errors.Is(err, ErrGkmNotWriter) || errors.Is(err, ErrGkmNoRepo) ||
 		gkmUnreachable(ctx, err) || gkmTokenRefused(err)
 }
 
@@ -659,15 +665,9 @@ func (self *gkmGroupManager) recoverInFlow(ctx context.Context, args *GkmRecover
 		if top, err := client.newestOpenedGeneration(self.repoId); err == nil {
 			progress.Generation = top.generation.Rotate.GetGeneration()
 		}
-		if pins, err := client.repoPins(self.repoId); err == nil {
-			if _, err := client.loadGroup(pins.groupId); err == nil {
-				progress.Leaf = true
-			}
-		}
 		return progress, nil
 	}
-	repo := state.Repo(self.repoId)
-	if repo == nil {
+	if state.Repo(self.repoId) == nil {
 		return finish(fmt.Errorf("%w: repo %s", ErrGkmNoRepo, self.repoId))
 	}
 
@@ -695,160 +695,7 @@ func (self *gkmGroupManager) recoverInFlow(ctx context.Context, args *GkmRecover
 		return finish(err)
 	}
 
-	// self-join: the config group if leaf-entitled, every group this device writes; the others by KF2
-	sidecarId := client.args.SidecarId
-	row := state.SidecarRow(sidecarId)
-	now := client.clock.Now()
-	wantsLeaf := client.args.Mls != nil && gkmRowMemberDevice(row) && gkmWrites(state, self.repoId, sidecarId)
-	if gkmGroupLeafRanked(repo) {
-		wantsLeaf = client.args.Mls != nil && gkmRowMemberDevice(row) && GkmLeafEntitled(state, self.repoId, sidecarId, now)
-	}
-	if !wantsLeaf {
-		return finish(nil)
-	}
-	if _, err := client.loadGroup(groupId); err != nil {
-		if !errors.Is(err, ErrMlsGroupUnknown) && !errors.Is(err, ErrMlsNotMember) {
-			return nil, err
-		}
-		joined, generationZero, err := self.selfJoinInFlow(ctx, state)
-		if err != nil {
-			return finish(err)
-		}
-		progress.SelfJoined, progress.GenerationZero = joined, generationZero
-		if !joined {
-			return finish(nil)
-		}
-	}
-
-	// then: this leaf's next commit removes every dropped leaf, and the rotation past them follows
-	if err := self.syncEpochsInFlow(ctx, state); err != nil {
-		return finish(err)
-	}
-	return finish(self.runPendingInFlow(ctx, false))
-}
-
-// §10.8's self-join of this repo's group by external commit. joined is false, with no error, for a device the
-// state does not seat. See the file header for the generation it carries.
-func (self *gkmGroupManager) selfJoinInFlow(ctx context.Context, state GkmAuthView) (joined bool, generationZero bool, err error) {
-	client := self.client
-	reader, ok := client.args.Mls.(MlsGroupInfoReader)
-	if !ok {
-		return false, false, fmt.Errorf("%w: this engine reads no GroupInfo to join from", ErrGkmUnavailable)
-	}
-	api, err := client.recoveryApi()
-	if err != nil {
-		return false, false, err
-	}
-	pins, err := client.repoPins(self.repoId)
-	if err != nil {
-		return false, false, err
-	}
-	now := client.clock.Now()
-	sidecarId := client.args.SidecarId
-	holders, err := KeyHolders(state, self.repoId, now)
-	if err != nil {
-		return false, false, err
-	}
-	if !holders.Contains(GkmHolderLeaf, sidecarId.Bytes()) {
-		return false, false, nil
-	}
-
-	// the newest epoch and its sealed GroupInfo; a group no commit has moved stands at epoch 0
-	newest, groupInfoObject, err := self.newestEpochInFlow(ctx, pins)
-	if err != nil {
-		return false, false, err
-	}
-	if newest == nil {
-		reply, err := api.EpochsFromStart(ctx, self.repoId, pins.groupId)
-		if err != nil {
-			return false, false, err
-		}
-		if entries := reply.GetEpochs(); 0 < len(entries) {
-			newest = entries[len(entries)-1]
-		}
-	}
-	if newest == nil || newest.GetObject() == nil {
-		return false, false, fmt.Errorf("%w: gkm holds no epoch to join from", ErrGkmWait)
-	}
-	epoch := newest.GetEpoch()
-	object := newest.GetObject()
-	sealedGroupInfo, groupInfoGeneration := object.GetSealedGroupInfo(), object.GetGroupInfoGeneration()
-	if len(sealedGroupInfo) == 0 {
-		// above 16 leaves a self-join waits for one leaf online to write the current GroupInfo
-		if groupInfoObject.GetEpoch() != epoch || len(groupInfoObject.GetSealedGroupInfo()) == 0 {
-			client.askWant(ctx, self.repoId, pins.groupId, epoch)
-			return false, false, fmt.Errorf("%w: no GroupInfo of epoch %d yet", ErrGkmWait, epoch)
-		}
-		sealedGroupInfo, groupInfoGeneration = groupInfoObject.GetSealedGroupInfo(), groupInfoObject.GetGeneration()
-	}
-	groupInfoHeld, err := client.heldGeneration(self.repoId, groupInfoGeneration)
-	if err != nil {
-		return false, false, err
-	}
-	if groupInfoHeld.key == nil {
-		return false, false, fmt.Errorf("%w: generation %d, which seals the GroupInfo", ErrGkmKeyMissing, groupInfoGeneration)
-	}
-	groupInfo, err := OpenGkmGroupInfo(groupInfoHeld.key, pins.groupId, epoch, sealedGroupInfo)
-	if err != nil {
-		return false, false, err
-	}
-	groupId, groupInfoEpoch, roster, err := reader.GroupInfoRoster(groupInfo)
-	if err != nil {
-		return false, false, err
-	}
-	if groupId != pins.groupId || groupInfoEpoch != epoch {
-		return false, false, fmt.Errorf("%w: a GroupInfo of another group or epoch", ErrGkmAuthentication)
-	}
-
-	// R1, R2: the newest generation, opened and judged, at a state at or past the epoch's pin and its own
-	previousHeader, err := gkmEpochObjectHeader(object)
-	if err != nil {
-		return false, false, err
-	}
-	top, headerBytes, err := self.commitHeader(state, previousHeader)
-	if err != nil {
-		return false, false, err
-	}
-
-	// R3 and R4's exception: with a leaf that is no key holder at this state standing, generation 0 and no GenWrap
-	base := &gkmExternalBase{groupId: groupId, epoch: epoch, roster: roster, self: MlsMember{SidecarId: sidecarId}}
-	args := &MlsCommitArgs{Path: true, AuthenticatedData: headerBytes}
-	keptLeafCount := 0
-	for _, member := range roster {
-		if member.SidecarId == sidecarId {
-			base.self = member
-			args.Removes = []uint32{member.LeafIndex}
-			continue
-		}
-		keptLeafCount += 1
-		if !holders.Contains(GkmHolderLeaf, member.SidecarId.Bytes()) {
-			generationZero = true
-		}
-	}
-	if min(max(client.settings.SeatCount, 0), GkmSeatCount) <= keptLeafCount {
-		// no free seat: it waits keyless, or reads by wraps (§8.12)
-		return false, false, nil
-	}
-	if generationZero {
-		args.AuthenticatedData, err = proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.GkmCommitHeader{Auth: state.Pin()})
-		if err != nil {
-			return false, false, err
-		}
-	}
-	staged, err := client.args.Mls.JoinExternal(groupInfo, args)
-	if err != nil {
-		return false, false, err
-	}
-	outcome, err := self.uploadCommitInFlow(ctx, state, base, staged, previousHeader, top, nil)
-	if err != nil {
-		return false, false, err
-	}
-	if outcome != gkmCommitAdopted {
-		// another's commit took the epoch: the next pass starts over from the newer one
-		return false, false, fmt.Errorf("%w: the self-join lost its epoch", ErrGkmWait)
-	}
-	// an external join is a fresh path
-	return true, generationZero, client.notePathCommitted(self.repoId)
+	return finish(nil)
 }
 
 // What a rebind's steps read.
@@ -1192,7 +1039,7 @@ func (self *GkmGroupClient) rebindRecovery(ctx context.Context, args *GkmRecover
 				// before asking the service to verify the member's complete set of winners.
 				// So it does past a repo still on its way to this store, whose rotation below waits.
 				offline, away := EvsHolderOfflineOf(err)
-				if self.args.RecoveryKeyAt != nil && (gkmLeafWaits(err) || IsGkmStatus(err, http.StatusNotFound) || away && offline.Moving) {
+				if self.args.RecoveryKeyAt != nil && (gkmRotationWaits(err) || IsGkmStatus(err, http.StatusNotFound) || away && offline.Moving) {
 					continue
 				}
 				return err
@@ -1247,7 +1094,7 @@ func (self *GkmGroupClient) rebindRecovery(ctx context.Context, args *GkmRecover
 		case err == nil:
 		case self.args.RecoveryKeyAt != nil && (errors.Is(err, errGkmGroupUnformed) || IsGkmStatus(err, http.StatusNotFound)):
 			// There is no winning generation to rotate. The member-wide check still covers every formed repo.
-		case gkmLeafWaits(err) || errors.Is(err, ErrGkmAuthAhead) || gkmUnreachable(ctx, err) || gkmTokenRefused(err):
+		case gkmRotationWaits(err) || errors.Is(err, ErrGkmAuthAhead) || gkmUnreachable(ctx, err) || gkmTokenRefused(err):
 			// this repo waits, the rest go on: a token refused for good under its scopes rotated nothing
 			waits = append(waits, err)
 		default:

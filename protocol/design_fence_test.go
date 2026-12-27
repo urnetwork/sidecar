@@ -67,6 +67,14 @@ type testComputeFencePlacement struct {
 var testComputeFencePlacements = map[string]testComputeFencePlacement{
 	// §5.8, ATTEST-M11-01
 	"AttestationResult": {path: "protocol/attest.proto"},
+	// §57.9, an agents' enclave's ask about git on an outside host
+	"GitHostRequest":  {path: "protocol/git_host.proto"},
+	"GitHostRead":     {path: "protocol/git_host.proto"},
+	"GitHostSign":     {path: "protocol/git_host.proto"},
+	"GitHostAllow":    {path: "protocol/git_host.proto"},
+	"GitHostApproval": {path: "protocol/git_host.proto"},
+	"GitHostResult":   {path: "protocol/git_host.proto"},
+	"GitHostSetUp":    {path: "protocol/git_host.proto"},
 	// §6.6's header, INFER's (C-36)
 	"ComputeInferHeader": {path: "protocol/infer.proto"},
 	// §6.6.1, the catalog and its published tiers (QD-2125).
@@ -1421,13 +1429,13 @@ func TestWireDifferencesCatchPlantedFaults(t *testing.T) {
 			},
 		},
 		{
-			name: "fenced LeafWrap moved out of gkm.proto",
-			want: "LeafWrap is in protocol/evs.proto, and its fence puts it in protocol/gkm.proto",
+			name: "fenced KeyDelivery moved out of gkm.proto",
+			want: "KeyDelivery is in protocol/evs.proto, and its fence puts it in protocol/gkm.proto",
 			mutate: func(fileProtos testFileProtos) {
 				gkmFile, evsFile := fileProtos[gkm], fileProtos[evs]
-				evsFile.MessageType = append(evsFile.MessageType, testPlantedMessage(t, fileProtos, gkm, "LeafWrap"))
+				evsFile.MessageType = append(evsFile.MessageType, testPlantedMessage(t, fileProtos, gkm, "KeyDelivery"))
 				gkmFile.MessageType = slices.DeleteFunc(gkmFile.MessageType, func(message *descriptorpb.DescriptorProto) bool {
-					return message.GetName() == "LeafWrap"
+					return message.GetName() == "KeyDelivery"
 				})
 				gkmFile.Dependency = append(gkmFile.Dependency, evs)
 			},

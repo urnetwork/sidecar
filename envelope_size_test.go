@@ -111,7 +111,7 @@ func testMaxAuthPin() *bridge.AuthPin {
 	return &bridge.AuthPin{Version: math.MaxUint64, Chain: testSizeBytes(testSizeHashByteCount)}
 }
 
-// A HeadCheck at every list cap §6.4 gives: 16 groups, generations and refs, 4 vetoes, a proven pin, and
+// A HeadCheck at every list cap §6.4 gives: 16 generations and refs, 4 vetoes, a proven pin, and
 // 4 unverified pins with 8-hop paths.
 func testMaxHeadCheck() *protocol.HeadCheck {
 	headCheck := &protocol.HeadCheck{
@@ -120,11 +120,6 @@ func testMaxHeadCheck() *protocol.HeadCheck {
 		Proven:    testMaxAuthPin(),
 	}
 	for range 16 {
-		headCheck.Groups = append(headCheck.Groups, &protocol.GroupHead{
-			GroupId:            testSizeBytes(testSizeIdByteCount),
-			Epoch:              math.MaxUint64,
-			EpochAuthenticator: testSizeBytes(testSizeHashByteCount),
-		})
 		headCheck.Gens = append(headCheck.Gens, &protocol.GenHead{
 			GroupId:    testSizeBytes(testSizeIdByteCount),
 			Generation: math.MaxUint64,

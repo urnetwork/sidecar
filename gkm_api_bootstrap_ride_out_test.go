@@ -117,8 +117,8 @@ func TestGkmApiStillAsksAgainForWhatTheClientsStateGives(t *testing.T) {
 // Scopes an unconfirmed state gives (SetUnconfirmedRepoScopes, QD-817's join before the follower stands) are presented
 // as a verified state's are, but no call of them waits on the exchange. A read of the repo under them, api's gate
 // lagging the grant, goes again under the repo's r alone at gkm's 403 to the batch, whose token left that scope out, and
-// ends at that scope's invalid_scope with no wait; api's 503 ends the read after one ask; and the routes on no repo,
-// a ReaderKey's upload and the Welcomes, end at their 503 the same way. Handed the same scopes as a verified state's,
+// ends at that scope's invalid_scope with no wait; api's 503 ends the read after one ask; and a route on no repo,
+// a ReaderKey's upload, ends at its 503 the same way. Handed the same scopes as a verified state's,
 // the read rides the lag out again and lands once api's gate holds the grant, at 3 s. The code before (sidecar
 // 7db6a152) read an unconfirmed state's scopes as a verified state's, riding the read's invalid_scope out 5 s and
 // asking each 503 again ExchangeRetryCount times.
@@ -152,13 +152,6 @@ func TestGkmApiWaitsOnNothingAnUnconfirmedStateGives(t *testing.T) {
 			name: "a ReaderKey's upload, on no repo",
 			call: func(ctx context.Context) error {
 				return world.api.UploadReaderKey(ctx, &bridge.Signed{Body: []byte("a ReaderKey")})
-			},
-		},
-		{
-			name: "the Welcomes, on no repo",
-			call: func(ctx context.Context) error {
-				_, err := world.api.Welcomes(ctx)
-				return err
 			},
 		},
 	}

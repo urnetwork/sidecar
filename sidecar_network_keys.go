@@ -1,29 +1,24 @@
 //go:build !ios_extension
 
 // What a host's composition of a network's key client takes from the Sidecar (QD-804): the args of KEYS-M2-22's
-// GkmGroupClient and of the network's MLS engine, beside GkmApiArgs, GkmUpkeepArgs and EvsClientArgs. They hold what only
-// the Sidecar has: its sidecar_id, identity key and signer, the network's keychain under gkm's namespace and its store,
-// its gkm settings, clock, log and events. What only the verified state knows, the admission an engine's credentials
-// name and the repos a device reads, is the composition's, from the network's config follower (ur daemon's is
-// cli/daemon_clients.go).
+// GkmGroupClient, beside GkmApiArgs, GkmUpkeepArgs and EvsClientArgs. They hold what only the Sidecar has: its
+// sidecar_id, identity key and signer, the network's keychain under gkm's namespace and its store, its gkm settings,
+// clock, log and events. What only the verified state knows, the repos a device reads, is the composition's, from the
+// network's config follower (ur daemon's is cli/daemon_clients.go).
 //
-// Every leg but the iOS extension's, which holds no MLS state and no repo key (owner decision 197).
+// Every leg but the iOS extension's, which holds no repo key (owner decision 197).
 
 package sidecar
 
 import (
-	"bytes"
-	"crypto/sha256"
 	"errors"
 	"fmt"
-
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Builds network group-client arguments from this sidecar's identity, signer, keychain, clock and settings.
 // It provides the authenticated recovery-key source, local recovery sealing and anchor status. The host supplies
-// ReaderKey upkeep and the repos the device can read. Passing nil for mls selects KeyDelivery.
-func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi, mls MlsEngine) (*GkmGroupClientArgs, error) {
+// ReaderKey upkeep and the repos the device can read.
+func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi) (*GkmGroupClientArgs, error) {
 	networkId := self.enrolledNetworkId()
 	identity := self.currentIdentity()
 	if networkId == nil || identity == nil || self.instance == nil {
@@ -37,7 +32,6 @@ func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi, mls MlsEngine) (*GkmGro
 		Sign:                   self.Sign,
 		Secrets:                self.instance.secrets(*networkId, gkmUpkeepSecretsNamespace),
 		Store:                  self.instance.Store(networkId),
-		Mls:                    mls,
 		DelegationPrivateKey:   self.delegationPrivateKey,
 		RecoveryKeyAt:          self.gkmRecoveryKeyAt,
 		OwnRecoveryKey:         self.sealOwnRecoveryBinding,
@@ -139,39 +133,13 @@ func (self *Sidecar) GkmRepoKeyHeld(repoId Id) bool {
 	return err == nil && held
 }
 
-// The args this sidecar's MLS engine takes (§10.4) for the network it is enrolled in: its sidecar_id and identity key,
-// admissionSha256, the hash of the admission the verified state gives it (SidecarRow.admission_sha256, the Genesis's
-// for a network's first device), which every credential it signs names, Sign, the network's store, under which the
-// engine keeps gkm/, check, which judges each leaf another sidecar brings, and the clock. Refuses before enrollment and
-// a hash of another length.
-func (self *Sidecar) MlsEngineArgs(admissionSha256 []byte, check MlsCredentialCheck) (*MlsEngineArgs, error) {
-	networkId := self.enrolledNetworkId()
-	identity := self.currentIdentity()
-	if networkId == nil || identity == nil || self.instance == nil {
-		return nil, fmt.Errorf("%w: mls needs an enrolled network", errInvalidSettings)
-	}
-	if len(admissionSha256) != sha256.Size || len(identity.IdentityPublicKey) != bridge.SigningPublicKeyByteCount {
-		return nil, fmt.Errorf("%w: mls needs the admission's hash and the identity key", errInvalidSettings)
-	}
-	return &MlsEngineArgs{
-		SidecarId:         identity.SidecarId,
-		IdentityPublicKey: bytes.Clone(identity.IdentityPublicKey),
-		AdmissionSha256:   bytes.Clone(admissionSha256),
-		Sign:              self.Sign,
-		Store:             self.instance.Store(networkId),
-		CheckCredential:   check,
-		Clock:             self.statementClock(),
-	}, nil
-}
-
-// A flow's alarm (§10.9) as this Sidecar's event: a refused commit, rotation, delivery or wrap is refused, a pin off
-// this device's chain or one that would fall is head_alarm (fork). An owner-bound repo's device waiting for consent
-// names no approval this Sidecar holds, so it is logged, as every alarm is, by ids and positions alone (I-13).
+// A flow's alarm (§10.9) as this Sidecar's event: a refused rotation, delivery or wrap is refused, a pin off this
+// device's chain or one that would fall is head_alarm (fork). Every alarm is logged, by ids and positions alone (I-13).
 func (self *Sidecar) raiseGkmAlarm(alarm *GkmAlarm) {
 	if alarm == nil {
 		return
 	}
-	self.log.Warningf("[gkm]alarm %s on group %s epoch %d generation %d: %s", alarm.Kind, alarm.GroupId, alarm.Epoch, alarm.Generation, alarm.Reason)
+	self.log.Warningf("[gkm]alarm %s on group %s generation %d: %s", alarm.Kind, alarm.GroupId, alarm.Generation, alarm.Reason)
 	repoId, groupId, sidecarId := alarm.RepoId, alarm.GroupId, alarm.SidecarId
 	switch alarm.Kind {
 	case GkmAlarmRefused, GkmAlarmWrapConflict:

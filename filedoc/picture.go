@@ -213,7 +213,8 @@ func (self *Picture) SavesAs(name string) string {
 	return strings.TrimSuffix(name, path.Ext(name)) + " (edited)" + ending
 }
 
-func (self *Picture) Do(step *Step) error {
+func (self *Picture) Do(step *Step) (err error) {
+	defer mend(&err)
 	if self.NeedsOpening() {
 		return refused(RefusedKept)
 	}
@@ -327,7 +328,8 @@ func readColor(text string) (color.NRGBA, bool) {
 	return color.NRGBA{R: uint8(value >> 16), G: uint8(value >> 8), B: uint8(value), A: 255}, true
 }
 
-func (self *Picture) Content() ([]byte, error) {
+func (self *Picture) Content() (content []byte, err error) {
+	defer mend(&err)
 	if !self.IsChanged() {
 		return self.original, nil
 	}

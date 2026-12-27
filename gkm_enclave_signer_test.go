@@ -58,7 +58,7 @@ func TestGkmFormSignerRefusesEnclaveAdmission(t *testing.T) {
 }
 
 func TestGkmEnclaveRotationAndDeliverySignaturesRefused(t *testing.T) {
-	world := newGkmCommitWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world := newGkmRepoWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	enclave := world.admitEnclaveSigner()
 	writer := world.admit("ordinary tagged writer", sidecar.NewId())
 	world.grant(true, enclave, writer)

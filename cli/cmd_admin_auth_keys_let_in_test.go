@@ -197,6 +197,14 @@ func TestAdminAuthKeysEndWhatTheyLetIn(t *testing.T) {
 		t.Errorf("exit %d: %q", exit, output)
 	}
 
+	// two that fit a key without a name could each be its own, so none is said to be, and both can be ended by their own id
+	twice := newTestUrAuthKeyDaemon()
+	twice.names, twice.standing = daemon.names, []*urDelegationItem{statement("a", 0), statement("b", 10*time.Minute), statement("f", 20*time.Minute)}
+	if exit, output, _ := run(twice); exit != urExitOk || strings.Count(output, "A key that isn't in this list ") != 2 ||
+		!strings.Contains(output, "revoke "+strings.Repeat("b", 64)) || !strings.Contains(output, "revoke "+strings.Repeat("f", 64)) {
+		t.Errorf("two for one key: exit %d: %q", exit, output)
+	}
+
 	exit, output, api := run(daemon, "revoke", matched.String())
 	if params := daemon.only(t, urMethodAdminDelegationRevoke); exit != urExitOk || !strings.Contains(params, strings.Repeat("b", 64)) || len(api.sent(revoke)) != 1 {
 		t.Errorf("exit %d, ended %s: %q", exit, params, output)

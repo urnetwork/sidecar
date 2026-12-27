@@ -27,6 +27,8 @@ type pageHarnessRemote struct {
 	lock    sync.Mutex
 	closed  bool
 	binding *pageHarnessBinding
+	// Takes back what lets the rest of the page's core bind this first (remoteHarnessComponent.binder).
+	unbind func()
 }
 
 // A single generation's ports, credentials and roster registrations.
@@ -49,7 +51,12 @@ type pageHarnessBinding struct {
 // One host on the Worker's original network. It cannot change its
 // enrollment by supplying a second device or by replacing a view id.
 func (self *Sidecar) NewPageHarnessRemote() HarnessPageRemote {
-	return &pageHarnessRemote{core: self}
+	remote := &pageHarnessRemote{core: self}
+	remote.unbind = self.installRemoteHarnessBinder(func() error {
+		_, err := remote.bind()
+		return err
+	})
+	return remote
 }
 
 // PageDeviceAdmission checks current verified consent and excludes
@@ -154,6 +161,9 @@ func (self *pageHarnessRemote) Close() {
 	self.closed = true
 	self.binding = nil
 	self.lock.Unlock()
+	if self.unbind != nil {
+		self.unbind()
+	}
 	if b != nil {
 		b.cancel()
 		b.stop()

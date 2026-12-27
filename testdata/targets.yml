@@ -23,10 +23,7 @@ targets:
   - {id: acl-clients-p99, section: "§8.9", path: "a projection change applied on connected clients, from POST /acl/ack", target: "p99 ≤ 5 s", metric: "p99 seconds", limit: 5, tier: T5, owners: [TEAM-M2-14], test: "", open: production}
 
   # §10.6's sizes (D-KEYS-14), which §22.8's groups row measures at M2
-  - {id: gkm-tree-sizes, section: "§10.6", path: "ratchet_tree at 10, 100 and 1,000 leaves", target: "16-27 KB, 158-282 KB, 1.58-2.83 MB", metric: "bytes", tier: T2, owners: [KEYS-M2-31], test: ""}
-  - {id: gkm-commit-sizes, section: "§10.6", path: "a commit with a path at 10, 100 and 1,000 leaves", target: "11-17 KB, 18-126 KB, 26 KB-1.18 MB", metric: "bytes", tier: T2, owners: [KEYS-M2-31], test: ""}
-  - {id: gkm-groupinfo-size, section: "§10.6", path: "a sealed GroupInfo at 16 leaves", target: "the tree plus 1.6 KB, under 50 KB", metric: "bytes", limit: 51200, tier: T2, owners: [KEYS-M2-31], test: ""}
-  - {id: gkm-object-sizes, section: "§10.6", path: "KeyPackage, leaf, parent, Add-only commit, Welcome, ReaderKey, the wraps and GenRotate", target: "§10.6's per object table", metric: "bytes", tier: T2, owners: [KEYS-M2-31], test: ""}
+  - {id: gkm-object-sizes, section: "§10.6", path: "ReaderKey, the wraps and GenRotate", target: "§10.6's per object table", metric: "bytes", tier: T2, owners: [KEYS-M2-31], test: ""}
   - {id: gkm-rotation-5000, section: "§10.6", path: "a config rotation re-wrapping to 5,000 wrapped holders", target: "§22.8's groups row", metric: "seconds and bytes", tier: T3, owners: [KEYS-M2-31], test: ""}
 
   # §11.13's budget, with D-TEST-11's nvme gate on the PM9A3 set

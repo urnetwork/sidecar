@@ -10,13 +10,13 @@
 // The classes, by §11.13's classes row and plan-EVSB-write-classes:
 //
 //   - P0, safety work: rev/, proj/, projrows/ and hold/ writes, repo/ lifecycle, shred steps, ERASE,
-//     CUT and CLOSURE pushes within their rate and every slot rewrite, gkm Removes and REMOVE
-//     rotations. IssueP0 never waits, queues, paces or refuses (owner decision 186). Its bytes drain
-//     the bucket as any class's do, past its floor as forgiven excess (owner decision 190).
-//   - P1, queued per network by the token's network: pushes, parts, gkm commits, Adds, Welcomes,
-//     KeyPackages, ReaderKeys, LATE deliveries, GroupInfo, path maps, place/, a repo's creation writes
-//     and activate's CAS. AdmitP1 pays at once for the write and the P2 work it causes, and the
-//     deferred part moves into the cluster's wallet, which only that work spends, so it is paid once.
+//     CUT and CLOSURE pushes within their rate and every slot rewrite, and gkm's REMOVE rotations. IssueP0 never waits,
+//     queues, paces or refuses (owner decision 186). Its bytes drain the bucket as any class's do, past its floor as
+//     forgiven excess (owner decision 190).
+//   - P1, queued per network by the token's network: pushes, parts, gkm's rotations, ReaderKeys,
+//     LATE deliveries, path maps, place/, a repo's creation writes and activate's CAS. AdmitP1 pays at once for the
+//     write and the P2 work it causes, and the deferred part moves into the cluster's wallet, which only that work
+//     spends, so it is paid once.
 //   - P2, deferred work in §11.13's order (WriteP2Rank). Funded work, which a P1 admission paid for,
 //     spends only the wallet. Unfunded work (copies, GC, nightly passes, dry runs, a lapsed credit)
 //     takes at most 40% of the allowance.

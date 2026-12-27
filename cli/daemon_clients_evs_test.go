@@ -399,12 +399,6 @@ func TestDaemonsFirstNetworkStandsOnItsBaseOne(t *testing.T) {
 	if auth := key.Auth(); auth.GetVersion() != 1 || !bytes.Equal(auth.GetChain(), bootstrap.Pin.GetChain()) {
 		t.Fatalf("GenRotate_1 signed at %v, not at S(1)", auth)
 	}
-	clients := testUrClientsOf(running)
-	if group := clients.builtGroup(); group == nil || !group.KeyDeliveryOnly() {
-		t.Fatal("the first config group was not formed by KeyDelivery")
-	} else if _, exists := group.GroupHead(key.GroupId()); exists {
-		t.Fatal("the first config group has an epoch head")
-	}
 	heads, err := engines.RefHeads(ctx, result.ConfigRepoId)
 	if err != nil {
 		t.Fatal(err)

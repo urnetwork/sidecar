@@ -5,8 +5,8 @@ package sidecar
 // rows: until admitted the device reads only the log and its member's wraps and signs nothing but its admission; §7.9's
 // table picks a plain admission or a proposal by the log's own judge; FS-16's forged genesis whose log admits the real
 // rotators raises head_alarm (fork) and stops, and so does a forged RecoveryWrap; a code a cascade voided, and the one
-// it replaced, recover nothing (QD-1034); an admitted device uploads its ReaderKey and no KeyPackage before the anchor;
-// a restart resumes the one admission it filed, with the same bytes.
+// it replaced, recover nothing (QD-1034); an admitted device uploads its ReaderKey, and signs no more, before the
+// anchor; a restart resumes the one admission it filed, with the same bytes.
 
 import (
 	"bytes"
@@ -741,9 +741,9 @@ func (self *recoverTestWorld) row() *bridge.SidecarRow {
 	return self.net.log.State().SidecarRow(self.selfId)
 }
 
-// What Sign answers for each type while the gate is up: a statement, an MLS credential, a rotation, a push, a ReaderKey,
-// this device's sign-out and another's revocation; and what AgentSubkey answers, whose certificate stands only under
-// the identity key's signature over the entries it rides in (owner decision 821). nil for one it signed.
+// What Sign answers for each type while the gate is up: a statement, a rotation, a push, a wrap, a ReaderKey, this
+// device's sign-out and another's revocation; and what AgentSubkey answers, whose certificate stands only under the
+// identity key's signature over the entries it rides in (owner decision 821). nil for one it signed.
 func (self *recoverTestWorld) signs() map[string]error {
 	sidecar := self.sidecar
 	identity := sidecar.currentIdentity()
@@ -756,7 +756,6 @@ func (self *recoverTestWorld) signs() map[string]error {
 		answers[name] = err
 	}
 	sign("owner confirm", bridge.SignedType_SIGNED_OWNER_CONFIRM, []byte("a statement"))
-	sign("mls credential", bridge.SignedType_SIGNED_UR_MLS_CREDENTIAL, []byte("a credential"))
 	sign("gen rotate", bridge.SignedType_SIGNED_GEN_ROTATE, []byte("a rotation"))
 	sign("evs push", bridge.SignedType_SIGNED_EVS_PUSH, []byte("a push"))
 	sign("reader wrap", bridge.SignedType_SIGNED_READER_WRAP, []byte("a wrap"))
@@ -828,7 +827,7 @@ func TestUntilAdmittedACodeOnlyDeviceReadsOnlyTheLogAndItsWraps(t *testing.T) {
 		t.Fatalf("the admin's cosign: %v", completed.Refusal)
 	}
 	world.expectSigns("admitted, before the anchor", "reader key", "own sign-out")
-	world.groups.repos = []*GkmRecoveryRepo{{RepoId: testConfigId("config repo"), Generation: 1, SelfJoined: true, Leaf: true}}
+	world.groups.repos = []*GkmRecoveryRepo{{RepoId: testConfigId("config repo"), Generation: 1}}
 	recovered := world.mustRecover(SidecarRecoveryAnchored)
 	if !recovered.OfferRotate || len(recovered.Repos) != 1 || !slices.Equal(world.groups.calls, []string{"fetch admitted=false", "anchor", "run"}) {
 		t.Fatalf("the recovery once admitted: %+v, calls %v", recovered, world.groups.calls)
@@ -836,7 +835,7 @@ func TestUntilAdmittedACodeOnlyDeviceReadsOnlyTheLogAndItsWraps(t *testing.T) {
 	if len(world.groups.anchorErrs) != 1 || world.groups.anchorErrs[0] != nil || !slices.Equal(world.heads.reads, []uint64{2}) {
 		t.Fatalf("the anchor: %v, heads read %v", world.groups.anchorErrs, world.heads.reads)
 	}
-	world.expectSigns("anchored", "owner confirm", "mls credential", "gen rotate", "evs push", "reader wrap", "reader key", "own sign-out", "another's revocation", "agent subkey")
+	world.expectSigns("anchored", "owner confirm", "gen rotate", "evs push", "reader wrap", "reader key", "own sign-out", "another's revocation", "agent subkey")
 	if world.sidecar.RecoveryAwaitingAnchor() {
 		t.Error("an anchored recovery still awaits its anchor")
 	}
@@ -1555,10 +1554,10 @@ func TestACodeACascadeVoidedRecoversNothing(t *testing.T) {
 	}
 }
 
-// §7.9's anchor: admitted and not yet anchored, the device uploads its ReaderKey and no KeyPackage, both by the
-// upkeep's role and by Sign's gate, so no Add precedes the anchor; once the config group's key reaches it the anchor
-// passes, and only then do KeyPackages go up.
-func TestAnAdmittedRecoveryUploadsNoKeyPackageBeforeItsAnchor(t *testing.T) {
+// §7.9's anchor: admitted and not yet anchored, the device's upkeep uploads its ReaderKey, for which a rotator seals to
+// it, and its identity key signs nothing else but its own sign-out; once the config group's key reaches it the anchor
+// passes, and only then does it sign the rest.
+func TestAnAdmittedRecoveryUploadsItsReaderKeyAloneBeforeItsAnchor(t *testing.T) {
 	world := newRecoverTestWorld(t, false)
 	// gkm serves no wrap of the config group yet
 	world.groups.key = nil
@@ -1568,53 +1567,28 @@ func TestAnAdmittedRecoveryUploadsNoKeyPackageBeforeItsAnchor(t *testing.T) {
 		t.Fatalf("admitted with no key: %+v, calls %v", waiting, world.groups.calls)
 	}
 
-	// upkeep, admitted and not anchored: its ReaderKey goes up, its KeyPackages wait; a host that read the role wrong
-	// still makes none, since no MLS credential is signed
 	upkeepApi := &gkmTestUpkeepApi{}
 	upkeepArgs, err := world.sidecar.GkmUpkeepArgs(upkeepApi, nil)
 	if err != nil {
 		t.Fatal(err)
-	}
-	upkeepArgs.Role = func() GkmUpkeepRole {
-		return GkmUpkeepRole{MemberDevice: true, AwaitingAnchor: world.sidecar.RecoveryAwaitingAnchor()}
-	}
-	created := 0
-	upkeepArgs.CreateKeyPackage = func(lastResort bool) (*MlsKeyPackage, error) {
-		if _, err := world.sidecar.Sign("mls-credential", bridge.SignedType_SIGNED_UR_MLS_CREDENTIAL, []byte("a credential"), nil); err != nil {
-			return nil, err
-		}
-		created += 1
-		return &MlsKeyPackage{Encoded: []byte{byte(created)}, LastResort: lastResort}, nil
 	}
 	upkeep, err := newGkmUpkeep(world.ctx, upkeepArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	upkeep.pass(world.ctx)
-	if len(upkeepApi.readerKeys) != 1 || len(upkeepApi.keyPackageUploads) != 0 || created != 0 {
-		t.Fatalf("before the anchor: %d ReaderKeys, %d KeyPackage uploads", len(upkeepApi.readerKeys), len(upkeepApi.keyPackageUploads))
+	if len(upkeepApi.readerKeys) != 1 {
+		t.Fatalf("before the anchor: %d ReaderKeys", len(upkeepApi.readerKeys))
 	}
-	lying := *upkeepArgs
-	lying.Role = func() GkmUpkeepRole { return GkmUpkeepRole{MemberDevice: true} }
-	lyingUpkeep, err := newGkmUpkeep(world.ctx, &lying)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lyingUpkeep.pass(world.ctx)
-	if len(upkeepApi.keyPackageUploads) != 0 || created != 0 {
-		t.Fatalf("a role that ignores the anchor uploaded %d KeyPackage sets", len(upkeepApi.keyPackageUploads))
-	}
+	world.expectSigns("admitted, before the anchor", "reader key", "own sign-out")
 
-	// the config group's key reaches the device: the anchor passes, then KeyPackages
+	// the config group's key reaches the device: the anchor passes, then the rest is signed
 	world.groups.key = world.configKey
 	world.mustRecover(SidecarRecoveryAnchored)
 	if !slices.Equal(world.groups.calls, []string{"fetch admitted=false", "anchor", "anchor", "run"}) {
 		t.Errorf("calls %v", world.groups.calls)
 	}
-	upkeep.pass(world.ctx)
-	if len(upkeepApi.keyPackageUploads) == 0 || created == 0 {
-		t.Error("no KeyPackage went up once anchored")
-	}
+	world.expectSigns("anchored", "owner confirm", "gen rotate", "evs push", "reader wrap", "reader key", "own sign-out", "another's revocation", "agent subkey")
 }
 
 // §7.9's restart row: the device keeps its identity, sidecar_id and the statement's id, and a restart resumes the

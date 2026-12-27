@@ -51,9 +51,6 @@ func clockSweepLaterGkmClient(t *testing.T, flow *gkmFlowDevice, clock sidecar.C
 		Settings:      world.settings,
 		Clock:         clock,
 	}
-	if len(flow.row.GetTagIds()) == 0 {
-		args.Mls = flow.mls
-	}
 	client, err := sidecar.NewGkmGroupClient(args)
 	if err != nil {
 		t.Fatal(err)

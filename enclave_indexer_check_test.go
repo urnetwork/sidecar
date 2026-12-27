@@ -258,7 +258,12 @@ func TestTheIndexersRoomIsAnOrdinaryOne(t *testing.T) {
 	if _, err := enclaveIndexerQuoteOf(shapes[:1], 6, true); !errors.Is(err, ErrEnclaveShapeUnoffered) {
 		t.Errorf("the size isn't on sale: %v", err)
 	}
-	if count, err := enclaveIndexerMailboxCount(net.log.State()); err != nil || count != 0 {
+	// a network without mail config is counted by its members, each of whose mail the indexer will receive
+	source := &enclaveBrokerSource{groupInboxes: func(context.Context) (map[Id]bool, error) {
+		t.Error("read the groups of a network that has no mail config")
+		return nil, nil
+	}}
+	if count, err := source.mailboxCount(t.Context(), net.log.State()); err != nil || count != len(net.log.State().MemberIds()) {
 		t.Errorf("a network without mail has %d mailboxes, %v", count, err)
 	}
 }
@@ -278,7 +283,7 @@ func TestTheIndexersKeyNamesItsEnclave(t *testing.T) {
 	api.SetByJwt(token)
 	publicKey := installTestDpopSigner(t, api)
 	world.sidecar.sidecarApi = api
-	host := &enclaveRoomHost{device: world.sidecar}
+	host := &cloudDeviceInviteMinter{sidecar: world.sidecar}
 	enclaveId := NewEnclaveId()
 	for _, bad := range []struct {
 		enclaveId   Id
@@ -308,7 +313,7 @@ func TestTheIndexersKeyNamesItsEnclave(t *testing.T) {
 	}
 	// the general command still takes no tag
 	command := &AdminCommand{Method: enclaveAuthKeyMethod, Path: enclaveAuthKeyPath, Body: []byte(`{"duration_seconds":900,"max_uses":1,"tags":["tag:enclave"]}`)}
-	if _, err := host.RunAdminCommand(t.Context(), command); !errors.Is(err, ErrSidecarGateDenied) {
+	if _, err := (&enclaveBrokerSource{device: world.sidecar}).RunAdminCommand(t.Context(), command); !errors.Is(err, ErrSidecarGateDenied) {
 		t.Errorf("a tagged key by the general command: %v", err)
 	}
 }

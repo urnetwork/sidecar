@@ -15,8 +15,8 @@ func TestFsKeysDeliveryByAClockFiftySecondsBehindTheClaimIsValid(t *testing.T) {
 	FsKeysScheduleDeliveryByATrailingClock(t, FsKeysT2(t))
 }
 
-func TestFsKeysDeliveryAnInjectedCommitIsRefusedByMembersAndTheOracle(t *testing.T) {
-	FsKeysScheduleInjectedCommitJudged(t, FsKeysT2(t))
+func TestFsKeysDeliveryHonestLateDeliveriesAreValidAndRotateNothing(t *testing.T) {
+	FsKeysScheduleHonestLateDeliveries(t, FsKeysT2(t))
 }
 
 func TestFsKeysDeliveryALateDeliveryKeepsItsIdentityAcrossKeyReplacement(t *testing.T) {

@@ -247,8 +247,8 @@ func storageFormGroupAgain(ctx context.Context, evs *EvsClient, repoId Id) error
 	return err
 }
 
-// Whether gkm's newest generation or epoch of the group this device is in ends before the one this device read there: gkm's store
-// is one from before. False for a repo this device is in no group of, and for a group that gkm no longer names, which a sync
+// Whether gkm's newest generation of the group this device is in is older than the one this device read there: gkm's store is
+// one from before. False for a repo this device is in no group of, and for a group that gkm no longer names, which a sync
 // follows.
 func (self *GkmGroupClient) StoreBehind(ctx context.Context, repoId Id) (bool, error) {
 	pins, err := self.repoPins(repoId)
@@ -266,13 +266,6 @@ func (self *GkmGroupClient) StoreBehind(ctx context.Context, repoId Id) (bool, e
 		if len(reply.GetGenerations()) == 0 {
 			return true, nil
 		}
-	}
-	if 0 < pins.epoch {
-		reply, err := self.args.Api.Epochs(ctx, repoId, pins.groupId, pins.epoch-1)
-		if err != nil {
-			return false, err
-		}
-		return len(reply.GetEpochs()) == 0, nil
 	}
 	return false, nil
 }

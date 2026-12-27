@@ -101,8 +101,8 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 		}
 		return self.runWorkerAct(ctx, act, check, request.MemberId, workerId, nil)
 	}
-	// after an admission the signer commits the device's Add or first wrap in the config group (§5.6's reads row),
-	// which GkmClient's config-group commit does once KEYS lands it: any writer leaf commits it meanwhile
+	// after an admission the signer delivers the device its first wrap of the config's key (§5.6's reads row): any
+	// other writer does it where this device can't
 	return self.runAdmissionAct(ctx, origin, check, request.MemberId, workerId, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit, confirm)
 }
 

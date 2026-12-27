@@ -644,9 +644,9 @@ func TestPlanAclSaveRefusesWhatValidationRefuses(t *testing.T) {
 	}
 }
 
-// The preview: a new resolve row with the member's role and devices, the readers a grant adds, and a data repo whose
-// 1,001st reading member device cannot take a seat (§8.12).
-func TestPlanAclSavePreviewNamesReadersResolutionsAndAnUnseatableRepo(t *testing.T) {
+// The preview: a new resolve row with the member's role and devices, and the readers a grant adds, 1,001 of them, since
+// every device that reads has deliveries of its own and none waits for a seat (§8.12).
+func TestPlanAclSavePreviewNamesReadersAndResolutions(t *testing.T) {
 	net := newTestConfigNet(t)
 	member := testConfigId("preview member")
 	repoId := testConfigId("preview data repo")
@@ -688,10 +688,6 @@ func TestPlanAclSavePreviewNamesReadersResolutionsAndAnUnseatableRepo(t *testing
 	preview := plan.Preview
 	if len(preview.Readers) != 1 || preview.Readers[0].RepoId != repoId || len(preview.Readers[0].Added) != aclRepoSeatCount+1 || len(preview.Readers[0].Removed) != 0 {
 		t.Errorf("readers %+v", len(preview.Readers))
-	}
-	if len(preview.Unseated) != 1 || preview.Unseated[0].RepoId != repoId || preview.Unseated[0].ReaderCount != aclRepoSeatCount+1 ||
-		!slices.Equal(preview.Unseated[0].SidecarIds, []Id{extra.sidecarId}) {
-		t.Errorf("unseated %+v", preview.Unseated)
 	}
 	if len(preview.Resolutions) != 1 || preview.Resolutions[0].Kind != "user" || preview.Resolutions[0].Id != member ||
 		preview.Resolutions[0].Role != bridge.MemberRole_MEMBER_ROLE_MEMBER || len(preview.Resolutions[0].SidecarIds) != aclRepoSeatCount {

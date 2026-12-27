@@ -1,10 +1,10 @@
 // QD-817's join on the test network: a device whose keychain holds no generation of the config repo, so it opens no
 // config head, follows the log past base 1 rows-only, handing each state it so reaches to its key client unconfirmed
-// and nothing else; once the key client takes its Welcome the full pass re-reads every base from the genesis, each head
-// judged, and only then does the client answer WaitFor; a forged head at a base the rows-only pass applied withholds
-// that pass's confirmation; and a device that holds the key, from the start or at a restart, keeps the full check from
-// base 1, never running the rows-only pass. The key client and the head reader over evs are fakes that share whether
-// the keychain holds the config key, since a head reader over evs opens a head only with it.
+// and nothing else; once the key client opens its delivery the full pass re-reads every base from the genesis, each
+// head judged, and only then does the client answer WaitFor; a forged head at a base the rows-only pass applied
+// withholds that pass's confirmation; and a device that holds the key, from the start or at a restart, keeps the full
+// check from base 1, never running the rows-only pass. The key client and the head reader over evs are fakes that share
+// whether the keychain holds the config key, since a head reader over evs opens a head only with it.
 
 package sidecar
 
@@ -60,7 +60,7 @@ func (self *testConfigJoiner) AuthUnconfirmed(state GkmAuthView, configRepoId Id
 	self.handed.Set(state.Pin().GetVersion())
 }
 
-// The keychain takes the config key, as a Welcome's join keeps it: every waiter looks again.
+// The keychain takes the config key, as a first delivery's sync keeps it: every waiter looks again.
 func (self *testConfigJoiner) hold() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -217,7 +217,7 @@ func testConfigWaitAnswers(client *ConfigClient, n uint64) bool {
 // A device with no config key follows the log past base 1 rows-only: the key client alone hears of it, unconfirmed and
 // naming the genesis's config repo, its pin is kept as the floor, the full pass's first head is withheld for want of the
 // key, and nothing answers State, VerifiedState or WaitFor, no AuthAdvanced and no entry callback. Once the key client
-// takes its Welcome the full pass re-reads every base from the genesis, each head judged, and the client stands on the
+// opens its delivery the full pass re-reads every base from the genesis, each head judged, and the client stands on the
 // network's state, the rows-only log gone, and follows on as any reader does.
 func TestConfigClientJoinsRowsOnlyThenStandsOnTheFullReread(t *testing.T) {
 	world := newTestConfigClientWorld(t)
@@ -268,7 +268,7 @@ func TestConfigClientJoinsRowsOnlyThenStandsOnTheFullReread(t *testing.T) {
 	}
 	handedBefore := len(states)
 
-	// the key client takes its Welcome: the follower wakes for the full pass
+	// the key client opens its delivery: the follower wakes for the full pass
 	joiner.hold()
 	state := world.caughtUp(client)
 	testConfigStatesEqual(t, state, net.log.State())

@@ -40,7 +40,7 @@ func TestMemberReplicaReformHasItsReaderKeyChecked(t *testing.T) {
 				t.Fatal(err)
 			}
 			form := &gkmVerifiedForm{signedBytes: []byte("a verified form"), groupId: NewId(), previousGroupId: pins.groupId, generation: 1}
-			if err := replica.group.movePinsToReform(repoId, form, nil, nil); err != nil {
+			if err := replica.group.movePinsToReform(repoId, form); err != nil {
 				t.Fatal(err)
 			}
 		}

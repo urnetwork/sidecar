@@ -1,36 +1,31 @@
 package gkmschedule
 
 // FS-15 on T2 and T3 (KEYS-M2-27; §22.7's schedule rows, D-TEST-10, FI-4, DESIGN-DETAILS 6.2.3 and 6.6's added rows): gkm's
-// group client on the real MLS subset, every device its own engine, identity key, keychain and store, against
-// gkmservice's engine on the world's host, the fake one on T2 and the local stack's stores on T3, both over one log of
-// fixture states read at its tip as a gate's state reads
-// §8.9's cache (FsKeysWorld). Each schedule drives the flows in an order it fixes, its interleavings made at the
-// transport, which holds a request while another device runs or loses an answer the engine gave, so nothing here
-// sleeps or depends on the scheduler.
+// group client, every device its own identity key, ReaderKeys and keychain, against gkmservice's engine on the world's
+// host, the fake one on T2 and the local stack's stores on T3, both over one log of fixture states read at its tip as a
+// gate's state reads §8.9's cache (FsKeysWorld). Each schedule drives the flows in an order it fixes, its interleavings
+// made at the transport, which holds a request while another device runs or loses an answer the engine gave, so nothing
+// here sleeps or depends on the scheduler.
 //
-//   - an agent removed with every leaf offline: a wrapped writer rotates with ReaderWraps to every remaining leaf and
-//     the gate reopens; the read_only leaf's due self-update waits while the dropped leaf stands (R3); the returning
-//     writer leaf commits the Remove first, its commit carrying the newest GenWrap; the read_only leaf's self-update
-//     then lands; and the removed leaf, fetching everything, opens nothing of the generation that excludes it;
-//   - a leaf's and a wrapped rotation race for g+1: one gen/<g+1>, every holder converging on it;
+//   - a device removed with every member device offline: an agent's REMOVE rotation by ReaderWraps to every remaining
+//     holder reopens the gate; each returning device takes the generation by its ReaderWrap; and the removed one,
+//     fetching everything, opens nothing of the generation that excludes it;
+//   - a member device's and an agent's rotation race for g+1: one gen/<g+1>, every holder converging on it;
 //   - a claim's lost answer, retried: one success, the same commitment;
 //   - a rotation killed before its claim resumes from its keychain draft with the same bytes after a restart, which
 //     reaches another gkm instance over the same stores;
-//   - a commit whose header generation is below its predecessor's, made with the real subset past the client's own
-//     checks, is refused by gkm;
-//   - a delivery to a non-holder: a hostile leaf claims a generation whose leaf_wrap lies under an epoch whose tree
-//     still holds a revoked leaf, which gkm, seeing no tree, takes; every member judging it poisons it, alarms
-//     naming the hostile leaf, and rotates REMOVE past it, the revoked leaf reaching nothing of that rotation;
-//   - kills before and after the wrap, gen/ and epoch/ writes: a wrapped writer's REMOVE rotation and the writer
-//     leaf's Remove carrying it, the writer of one of those writes and gkm killed there, each restart resuming from
-//     its keychain: one REMOVE generation, the Remove carrying it, every holder converging and the revoked leaf
+//   - a delivery to a non-holder: a hostile writer claims a generation past a removal with the removed device still
+//     counted among its holders and wrapped to; gkm refuses the wrap and, judging no holder set, takes the claim;
+//     every member judging it poisons it, alarms naming the hostile writer, and rotates REMOVE past it, the removed
+//     device reaching nothing of either;
+//   - kills before and after the wrap and gen/ writes of a REMOVE rotation, the writer and gkm killed there, each
+//     restart resuming from its keychain: one REMOVE generation, every holder converging and the removed device
 //     reaching nothing of it;
 //   - 6.6's added rows: a rotator at a stale tip refuses to claim past a generation pinned above its state, and gkm
-//     refuses a claim whose auth is below gen/<g>'s; one device's last-resort KeyPackage serves two Adds in two
-//     groups, and it joins both;
-//   - QD-956: a wrapped writer's rotation that commits nothing outruns a leaf's Remove on its way, and gkm's epoch PUT
-//     check refuses its header 403; the leaf takes the newer generation and commits under it with no alarm, and one
-//     that landed before the leaf's run is taken by the run's own read of gen/, with no 403.
+//     refuses a claim whose auth is below gen/<g>'s;
+//   - QD-956: a writer's removal outrun by another writer's REMOVE rotation: the loser takes the winner, which covers
+//     the removal, with no alarm and claims nothing past it, and one that landed before the writer's run is taken by
+//     the run's own read of gen/, with no claim.
 
 import (
 	"bytes"
@@ -39,16 +34,20 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/gkmservice"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// FS-15: an agent's ReaderWraps reopen the gate while every leaf is offline; the read_only leaf's self-update waits
-// under R3 until the returning writer leaf's Remove, which carries the newest GenWrap; the removed leaf opens nothing
-// of the REMOVE generation.
-func FsKeysScheduleWrappedRotation(t FsKeysT, newWorld FsKeysNewWorld) {
+// FS-15: x is revoked while every member device is offline, the agent d alone taking the state. d's EnsureWritable
+// rotates REMOVE by ReaderWraps to every remaining holder, a, b and the read_only c, and none to x;
+// the gate reopens at the REMOVE generation. Each member device returns, takes the state and the generation by its
+// ReaderWrap; x, fetching every delivery gkm holds, opens generation 1 and nothing of 2.
+func FsKeysScheduleRemovalWithEveryDeviceOffline(t FsKeysT, newWorld FsKeysNewWorld) {
 	world := newWorld(protocol.RepoKind_REPO_KIND_GENERAL)
 	a := world.AddMember("a", false)
 	b := world.AddMember("b", false)
@@ -61,27 +60,29 @@ func FsKeysScheduleWrappedRotation(t FsKeysT, newWorld FsKeysNewWorld) {
 	world.Advance()
 	world.Publish()
 	world.Create(a)
-	world.AddPending(a)
-	if key, err := d.Client.CurrentRepoKey(world.Ctx, world.RepoId); err != nil || key.Generation() != 1 {
-		t.Fatalf("the agent's first wrap: %v", err)
+	for _, device := range []*FsKeysDevice{b, c, x, d} {
+		world.Again(device.Label+"'s first wrap", func() error {
+			_, err := device.Client.CurrentRepoKey(world.Ctx, world.RepoId)
+			return err
+		})
 	}
 
-	// x is revoked, and every leaf is offline: the agent alone takes the state
 	world.Revoke(x)
 	for _, device := range []*FsKeysDevice{a, b, c, x} {
 		device.Offline = true
 	}
 	view := world.Advance()
-	key2, err := d.Client.EnsureWritable(world.Ctx, world.RepoId)
-	if err != nil {
-		t.Fatalf("the agent's rotation: %v", err)
+	var key2 *sidecar.EvsRepoKey
+	world.Again("the agent's rotation", func() (err error) {
+		key2, err = d.Client.EnsureWritable(world.Ctx, world.RepoId)
+		return err
+	})
+	if world.GenerationCount() != 2 {
+		t.Fatalf("the agent's rotation left %d generations", world.GenerationCount())
 	}
 	generation2 := world.Generation(2)
 	if key2.Generation() != 2 || sidecar.GkmCause(generation2.Rotate.GetCause()) != sidecar.GkmCauseRemove {
 		t.Fatalf("the agent's rotation is generation %d, cause %d", key2.Generation(), generation2.Rotate.GetCause())
-	}
-	if generation2.Rotate.GetLeafWrap() != nil {
-		t.Errorf("a rotator that is no leaf wrote a leaf_wrap")
 	}
 	if !sidecar.GkmGatePasses(view, world.RepoId, generation2.Rotate.GetAuth(), world.GenerationTime(generation2), world.Clock.Now()) {
 		t.Errorf("the gate does not reopen at the REMOVE generation")
@@ -93,76 +94,29 @@ func FsKeysScheduleWrappedRotation(t FsKeysT, newWorld FsKeysNewWorld) {
 		}
 	}
 	if recipients[x.SidecarId()] {
-		t.Fatalf("a ReaderWrap of generation 2 to the removed leaf")
-	}
-	epochBefore := world.NewestEpoch()
-
-	// c returns first: its due self-update waits while x's leaf stands, and commits nothing
-	c.Offline = false
-	c.Take(view)
-	if err := c.Client.SyncRepo(world.Ctx, world.RepoId); err != nil {
-		t.Fatalf("the read_only leaf's sync: %v", err)
-	}
-	if err := c.Client.SelfUpdate(world.Ctx, world.RepoId); err == nil {
-		t.Fatalf("the read_only leaf committed while the removed leaf stands")
-	}
-	if world.NewestEpoch() != epochBefore {
-		t.Fatalf("a commit landed while the removed leaf stands")
+		t.Fatalf("a ReaderWrap of generation 2 to the removed device")
 	}
 
-	// a returns and, as its resync runs, takes generation 2 from its ReaderWrap, then commits the Remove first,
-	// carrying generation 2's GenWrap
-	a.Offline = false
-	a.Take(view)
-	if err := a.Client.SyncRepo(world.Ctx, world.RepoId); err != nil {
-		t.Fatalf("the returning leaf's sync: %v", err)
-	}
-	if err := a.Client.RunPending(world.Ctx, world.RepoId); err != nil {
-		t.Fatalf("the returning leaf's pending run: %v", err)
-	}
-	removeEpoch := world.NewestEpoch()
-	if removeEpoch != epochBefore+1 {
-		t.Fatalf("the returning leaf committed %d epochs", removeEpoch-epochBefore)
-	}
-	if header := world.EpochObject(removeEpoch).GetHeader(); header.GetGeneration() != 2 {
-		t.Errorf("the Remove carries generation %d's GenWrap", header.GetGeneration())
-	}
-	if labels := world.Roster(a); labels != "abc" {
-		t.Errorf("the tree after the Remove: %s", labels)
-	}
-
-	// c's self-update lands once it has processed the Remove
-	if err := c.Client.SyncRepo(world.Ctx, world.RepoId); err != nil {
-		t.Fatalf("the read_only leaf's sync: %v", err)
-	}
-	if err := c.Client.SelfUpdate(world.Ctx, world.RepoId); err != nil {
-		t.Fatalf("the read_only leaf's self-update after the Remove: %v", err)
-	}
-	if world.NewestEpoch() != removeEpoch+1 {
-		t.Errorf("the read_only leaf's self-update did not land")
-	}
-	for _, device := range []*FsKeysDevice{a, b, c} {
+	// the member devices return one at a time, the read_only one first: each takes generation 2 by its ReaderWrap
+	for _, device := range []*FsKeysDevice{c, a, b} {
 		device.Offline = false
 		device.Take(world.Log.Tip())
-		if err := device.Client.SyncRepo(world.Ctx, world.RepoId); err != nil {
-			t.Fatalf("%s's sync: %v", device.Label, err)
-		}
-		if key, err := device.Client.CurrentRepoKey(world.Ctx, world.RepoId); err != nil || key.Generation() != 2 {
-			t.Errorf("%s does not hold generation 2: %v", device.Label, err)
-		}
+		world.convergesOn(device, 2)
 	}
-	world.AgreeOnEpoch(a, b, c)
-
-	// x, fetching every epoch and wrap gkm stores, opens nothing at or above generation 2, and keeps generation 1,
-	// which it held
+	if count := world.GenerationCount(); count != 2 {
+		t.Errorf("the returning devices rotated again: %d generations", count)
+	}
 	if reached := world.RemovedReach(x); reached != 1 {
-		t.Errorf("the removed leaf reaches generation %d", reached)
+		t.Errorf("the removed device reaches generation %d", reached)
+	}
+	if fsKeysAlarmCount(a, b, c, d) != 0 {
+		t.Errorf("the removal alarmed")
 	}
 }
 
-// FS-15: a leaf's rotation and the agent's race for gen/2, the leaf's claim landing while the agent's is on its way:
-// one gen/2, the agent's 412 judged and adopted, since it covers what the agent rotated for, and every holder
-// converging on it.
+// FS-15: the member device a's rotation and the agent d's race for gen/2, the agent's claim held at the transport
+// while a rotates and claims: one gen/2, a's, the agent's 412 judged and adopted, since it covers what the agent rotated
+// for, and every holder converging on it.
 func FsKeysScheduleRotationRace(t FsKeysT, newWorld FsKeysNewWorld) {
 	world := newWorld(protocol.RepoKind_REPO_KIND_GENERAL)
 	a := world.AddMember("a", false)
@@ -173,12 +127,11 @@ func FsKeysScheduleRotationRace(t FsKeysT, newWorld FsKeysNewWorld) {
 	world.Advance()
 	world.Publish()
 	world.Create(a)
-	world.AddPending(a)
-	if _, err := d.Client.CurrentRepoKey(world.Ctx, world.RepoId); err != nil {
-		t.Fatal(err)
-	}
-	// the agent's claim of gen/2 is held at the transport while a rotates and claims it
-	var leafKey *sidecar.EvsRepoKey
+	world.Again("the agent's first wrap", func() error {
+		_, err := d.Client.CurrentRepoKey(world.Ctx, world.RepoId)
+		return err
+	})
+	var memberKey *sidecar.EvsRepoKey
 	held := false
 	d.Transport.Before = func(request *http.Request) FsKeysFault {
 		if request.Method != http.MethodPost || !FsKeysGenerationClaim(request.URL.Path, 2) || held {
@@ -187,35 +140,30 @@ func FsKeysScheduleRotationRace(t FsKeysT, newWorld FsKeysNewWorld) {
 		held = true
 		key, err := a.Client.RotateRepo(world.Ctx, world.RepoId)
 		if err != nil {
-			t.Errorf("the leaf's rotation: %v", err)
+			t.Errorf("the member device's rotation: %v", err)
 		}
-		leafKey = key
+		memberKey = key
 		return FsKeysFaultNone
 	}
 	agentKey, err := d.Client.RotateRepo(world.Ctx, world.RepoId)
+	d.Transport.Before = nil
 	if err != nil {
 		t.Fatalf("the agent's rotation: %v", err)
 	}
-	if !held || leafKey == nil {
+	if !held || memberKey == nil {
 		t.Fatal("the race did not happen")
 	}
 	if world.GenerationCount() != 2 {
 		t.Fatalf("gkm holds %d generations", world.GenerationCount())
 	}
-	if !bytes.Equal(agentKey.Commitment(), leafKey.Commitment()) || agentKey.Generation() != 2 {
+	if agentKey.Generation() != 2 || !bytes.Equal(agentKey.Commitment(), memberKey.Commitment()) {
 		t.Errorf("the agent did not adopt the winner")
 	}
-	if !bytes.Equal(world.Generation(2).Rotate.GetCommitment(), leafKey.Commitment()) {
-		t.Errorf("gen/2 is not the leaf's")
-	}
-	if err := b.Client.SyncRepo(world.Ctx, world.RepoId); err != nil {
-		t.Fatal(err)
+	if !bytes.Equal(world.Generation(2).Rotate.GetCommitment(), memberKey.Commitment()) {
+		t.Errorf("gen/2 is not the member device's")
 	}
 	for _, device := range []*FsKeysDevice{a, b, d} {
-		key, err := device.Client.CurrentRepoKey(world.Ctx, world.RepoId)
-		if err != nil || !bytes.Equal(key.Commitment(), leafKey.Commitment()) {
-			t.Errorf("%s does not converge on gen/2: %v", device.Label, err)
-		}
+		world.convergesOn(device, 2)
 	}
 }
 
@@ -231,7 +179,7 @@ func FsKeysScheduleLostAndKilledClaims(t FsKeysT, newWorld FsKeysNewWorld) {
 	world.Advance()
 	world.Publish()
 	world.Create(a)
-	world.AddPending(a)
+	world.convergesOn(b, 1)
 
 	// the lost answer: gkm claims gen/2, the answer never reaches a
 	dropped := 0
@@ -295,82 +243,46 @@ func FsKeysScheduleLostAndKilledClaims(t FsKeysT, newWorld FsKeysNewWorld) {
 	}
 }
 
-// FS-15: a commit whose header carries a generation below its predecessor's, made on the real subset past every
-// client check, is refused by gkm and stands nowhere; the twin at the newest generation is taken.
-func FsKeysScheduleCommitBelowItsPredecessor(t FsKeysT, newWorld FsKeysNewWorld) {
-	world := newWorld(protocol.RepoKind_REPO_KIND_GENERAL)
-	a := world.AddMember("a", false)
-	b := world.AddMember("b", false)
-	world.Grant(true, a, b)
-	world.Admin(a)
-	world.Advance()
-	world.Publish()
-	world.Create(a)
-	world.AddPending(a)
-	if _, err := a.Client.RotateRepo(world.Ctx, world.RepoId); err != nil {
-		t.Fatal(err)
-	}
-	// an epoch carrying generation 2, then a's path commit claiming generation 1
-	if err := a.Client.SelfUpdate(world.Ctx, world.RepoId); err != nil {
-		t.Fatalf("a's self-update at generation 2: %v", err)
-	}
-	newest := world.NewestEpoch()
-	if world.EpochObject(newest).GetHeader().GetGeneration() != 2 {
-		t.Fatalf("the newest epoch carries generation %d", world.EpochObject(newest).GetHeader().GetGeneration())
-	}
-	status := world.InjectPathCommit(a, 1)
-	if status != http.StatusForbidden {
-		t.Errorf("a commit below its predecessor's generation: %d", status)
-	}
-	if world.NewestEpoch() != newest {
-		t.Fatalf("the refused commit stands")
-	}
-	if status := world.InjectPathCommit(a, 2); status != http.StatusOK {
-		t.Errorf("the twin at the newest generation: %d", status)
-	}
-}
-
-// Claims the repo's next generation as device, past every check its client makes, as a hostile leaf would: cause
-// REMOVE at its own state, its holders counted there, and one leaf_wrap under the KEK of the epoch it holds, whatever
-// that epoch's tree holds. gkm's answer.
-func (self *FsKeysWorld) InjectLeafWrapRotation(device *FsKeysDevice) int {
-	self.t.Helper()
-	return self.InjectRotation(device, device.state.Pin(), sidecar.GkmCauseRemove, true)
-}
-
 // Claims the repo's next generation as device, past every check its client makes: of cause, at pin, its holders
-// counted at the state pin names, with one leaf_wrap under the KEK of the epoch device holds when leafWrap says so.
-// gkm's answer.
-func (self *FsKeysWorld) InjectRotation(device *FsKeysDevice, pin *bridge.AuthPin, cause sidecar.GkmCause, leafWrap bool) int {
+// counted at the state pin names. gkm's answer.
+func (self *FsKeysWorld) InjectRotation(device *FsKeysDevice, pin *bridge.AuthPin, cause sidecar.GkmCause) int {
+	self.t.Helper()
+	status, _ := self.InjectRotationTo(device, pin, self.HoldersAt(pin), cause)
+	return status
+}
+
+// The repo's key holders at the state pin names, now.
+func (self *FsKeysWorld) HoldersAt(pin *bridge.AuthPin) sidecar.GkmHolders {
+	self.t.Helper()
+	state, err := self.Log.Tip().At(pin)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	holders, err := sidecar.KeyHolders(state, self.RepoId, self.Clock.Now())
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return holders
+}
+
+// InjectRotation with holders as the set it claims, and a STAGED wrap to each of recipients offered to gkm before the
+// claim, as a hostile holder would wrap to whom it likes: gkm's answer to the claim, and to each wrap in turn.
+func (self *FsKeysWorld) InjectRotationTo(device *FsKeysDevice, pin *bridge.AuthPin, holders sidecar.GkmHolders, cause sidecar.GkmCause, recipients ...*FsKeysDevice) (int, []int) {
 	self.t.Helper()
 	newest := uint64(self.GenerationCount())
 	key, err := device.Client.RepoKey(self.Ctx, self.RepoId, newest)
 	if err != nil {
 		self.t.Fatalf("%s's generation %d: %v", device.Label, newest, err)
 	}
-	now := self.Clock.Now()
-	state, err := self.Log.Tip().At(pin)
+	next, rotate, err := key.NextGeneration(&sidecar.GkmGenerationArgs{
+		Cause: cause, Auth: pin, Time: self.Clock.Now(), HoldersSha256: holders.Sha256(), WrapCount: uint32(len(recipients)),
+	})
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	holders, err := sidecar.KeyHolders(state, self.RepoId, now)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	args := &sidecar.GkmGenerationArgs{Cause: cause, Auth: pin, Time: now, HoldersSha256: holders.Sha256()}
-	if leafWrap {
-		group, err := device.Mls.LoadGroup(self.GroupId)
-		if err != nil {
-			self.t.Fatal(err)
-		}
-		if args.LeafWrapKek, err = sidecar.MlsKek(group, self.RepoId); err != nil {
-			self.t.Fatal(err)
-		}
-		args.LeafWrapEpoch = group.Epoch()
-	}
-	_, rotate, err := key.NextGeneration(args)
-	if err != nil {
-		self.t.Fatal(err)
+	wrapStatuses := []int{}
+	for _, recipient := range recipients {
+		wrapStatuses = append(wrapStatuses, self.UploadDelivery(device, self.sealDeliveryOf(device, next, recipient, nil, time.Time{})))
 	}
 	signed, err := sidecar.SignGenRotate(rotate, device.signer.Sign)
 	if err != nil {
@@ -378,32 +290,31 @@ func (self *FsKeysWorld) InjectRotation(device *FsKeysDevice, pin *bridge.AuthPi
 	}
 	err = device.Api.ClaimGeneration(self.Ctx, self.RepoId, self.GroupId, newest+1, signed)
 	if err == nil {
-		return http.StatusOK
+		return http.StatusOK, wrapStatuses
 	}
 	if gkmError, ok := sidecar.GkmErrorOf(err); ok {
-		return gkmError.Status
+		return gkmError.Status, wrapStatuses
 	}
 	self.t.Fatalf("the injected rotation: %v", err)
-	return 0
+	return 0, nil
 }
 
-// Whether device raised a refusal naming committer.
-func (self *FsKeysDevice) RefusedBy(committer *FsKeysDevice) bool {
+// Whether device raised a refusal naming signer.
+func (self *FsKeysDevice) RefusedBy(signer *FsKeysDevice) bool {
 	for _, alarm := range self.Alarms {
-		if alarm.Kind == sidecar.GkmAlarmRefused && alarm.SidecarId == committer.SidecarId() {
+		if alarm.Kind == sidecar.GkmAlarmRefused && alarm.SidecarId == signer.SidecarId() {
 			return true
 		}
 	}
 	return false
 }
 
-// FS-15: a delivery to a non-holder makes members alarm and rotate. x is revoked and no Remove has landed, so the
-// tree still holds x's leaf; the hostile leaf h claims generation 2 with a leaf_wrap under the KEK of that tree's
-// epoch, which x holds, and gkm, which reads no tree, takes it. a, judging generation 2, poisons it and alarms
-// naming h. A commit must carry gen/'s newest, the poisoned generation, so a's leaf waits and its EnsureWritable
-// rotates REMOVE past it by ReaderWraps to the leaves it holds as holders, wrapping nothing into the tree that holds
-// x; its pending run then commits the Remove carrying that generation. x reaches the poisoned generation, as h
-// meant, and nothing of the one past it.
+// FS-15: a delivery to a non-holder makes members alarm and rotate. x is revoked and the hostile writer h claims
+// generation 2 with the holders of the state before, x among them, wrapping it to a and to x. gkm refuses the wrap to x,
+// which reads nothing at its state, and takes the claim, whose holder set it doesn't judge. a, judging generation 2,
+// poisons it and alarms naming h, as FS-104's oracle, which counts the holders at the claim's pin from the log alone,
+// disagrees with it too. a's EnsureWritable rotates REMOVE past it, wrapped to h, a holder still, and not to x; h takes
+// it by its wrap, and x reaches generation 1 alone.
 func FsKeysScheduleDeliveryToANonHolder(t FsKeysT, newWorld FsKeysNewWorld) {
 	world := newWorld(protocol.RepoKind_REPO_KIND_GENERAL)
 	a := world.AddMember("a", false)
@@ -411,19 +322,34 @@ func FsKeysScheduleDeliveryToANonHolder(t FsKeysT, newWorld FsKeysNewWorld) {
 	x := world.AddMember("x", false)
 	world.Grant(true, a, h, x)
 	world.Admin(a)
-	world.Advance()
+	before := world.Advance()
 	world.Publish()
 	world.Create(a)
-	world.AddPending(a)
+	for _, device := range []*FsKeysDevice{h, x} {
+		world.convergesOn(device, 1)
+	}
 	world.Revoke(x)
-	world.Advance()
-	if status := world.InjectLeafWrapRotation(h); status != http.StatusOK {
+	x.Offline = true
+	revoked := world.Advance()
+	status, wraps := world.InjectRotationTo(h, revoked.Pin(), world.HoldersAt(before.Pin()), sidecar.GkmCauseRemove, a, x)
+	if status != http.StatusOK {
 		t.Fatalf("gkm refused the hostile rotation, which it cannot judge: %d", status)
+	}
+	if wraps[0] != http.StatusCreated {
+		t.Fatalf("gkm refused the hostile rotation's wrap to a holder: %d", wraps[0])
+	}
+	if wraps[1] == http.StatusCreated || wraps[1] == http.StatusOK {
+		t.Errorf("gkm took a wrap to the revoked device: %d", wraps[1])
+	}
+	hostile := world.Generation(2)
+	counted, ok := world.Oracle().HoldersSha256(sidecartest.DeliveryOracleId(world.RepoId), hostile.Rotate.GetAuth(), world.GenerationTime(hostile))
+	if !ok || bytes.Equal(counted, hostile.Rotate.GetHoldersSha256()) {
+		t.Errorf("the oracle counts the hostile rotation's holders as it does: %v", ok)
 	}
 	// the sync takes the poisoned generation as refused, whatever it answers
 	a.Client.SyncRepo(world.Ctx, world.RepoId)
 	if !a.RefusedBy(h) {
-		t.Errorf("a raised no refusal naming the hostile leaf: %+v", a.Alarms)
+		t.Errorf("a raised no refusal naming the hostile writer: %+v", a.Alarms)
 	}
 	key, err := a.Client.EnsureWritable(world.Ctx, world.RepoId)
 	if err != nil {
@@ -432,30 +358,30 @@ func FsKeysScheduleDeliveryToANonHolder(t FsKeysT, newWorld FsKeysNewWorld) {
 	if key.Generation() != 3 || key.Cause() != sidecar.GkmCauseRemove {
 		t.Fatalf("a seals to generation %d, cause %d", key.Generation(), key.Cause())
 	}
-	if world.Generation(3).Rotate.GetLeafWrap() != nil {
-		t.Errorf("generation 3 carries a leaf_wrap while the tree holds the revoked leaf")
+	if signerId := world.Generation(3).SignerId; signerId != a.SidecarId() {
+		t.Errorf("generation 3 is signed by %s, not a", signerId)
 	}
 	recipients := world.WrapRecipients(3)
 	if !recipients[h.SidecarId()] || recipients[x.SidecarId()] {
 		t.Errorf("generation 3's ReaderWraps: to h %v, to x %v", recipients[h.SidecarId()], recipients[x.SidecarId()])
 	}
-	if err := a.Client.RunPending(world.Ctx, world.RepoId); err != nil {
-		t.Fatalf("a's Remove: %v", err)
+	world.convergesOn(h, 3)
+	if reached := world.RemovedReach(x); reached != 1 {
+		t.Errorf("the revoked device reaches generation %d", reached)
 	}
-	if labels := world.Roster(a); labels != "ah" {
-		t.Errorf("the tree past the Remove: %s", labels)
+	// no delivery past generation 1 is even addressed to x
+	paths := []string{}
+	for path := range world.objects(gkmservice.GkmGroupPrefix(world.GroupId) + "wrap/") {
+		paths = append(paths, path)
 	}
-	if header := world.EpochObject(world.NewestEpoch()).GetHeader(); header.GetGeneration() != 3 {
-		t.Errorf("the Remove carries generation %d", header.GetGeneration())
-	}
-	if reached := world.RemovedReach(x); reached != 2 {
-		t.Errorf("the revoked leaf reaches generation %d, not the poisoned 2 alone", reached)
+	if addressed := sidecartest.DeliveryOracleWrapReach(paths, fsKeysRecipient(x.SidecarId())); addressed != 1 {
+		t.Errorf("gkm holds a delivery of generation %d to the revoked device", addressed)
 	}
 }
 
-// FS-15, 6.6's stale tip: b, its state left behind while a rotates at a newer one, refuses to claim past gen/2, whose
-// pin is above its tip (ErrGkmAuthAhead); gkm refuses a claim of gen/3 pinned below gen/2's auth; and once b takes
-// the newest state it takes gen/2 and its next rotation lands.
+// FS-15, 6.6's stale tip: b, its state left behind while a rotates at a newer one, refuses to claim past gen/2,
+// whose pin is above its tip (ErrGkmAuthAhead); gkm refuses a claim of gen/3 pinned below gen/2's auth; and once b
+// takes the newest state it takes gen/2 by its ReaderWrap and claims nothing, and its next rotation claims gen/3.
 func FsKeysScheduleStaleTipClaimRefused(t FsKeysT, newWorld FsKeysNewWorld) {
 	world := newWorld(protocol.RepoKind_REPO_KIND_GENERAL)
 	a := world.AddMember("a", false)
@@ -465,7 +391,7 @@ func FsKeysScheduleStaleTipClaimRefused(t FsKeysT, newWorld FsKeysNewWorld) {
 	world.Advance()
 	world.Publish()
 	world.Create(a)
-	world.AddPending(a)
+	world.convergesOn(b, 1)
 	stale := world.Log.Tip()
 	b.Offline = true
 	c := world.AddAgent("c")
@@ -482,13 +408,12 @@ func FsKeysScheduleStaleTipClaimRefused(t FsKeysT, newWorld FsKeysNewWorld) {
 	if world.GenerationCount() != 2 {
 		t.Fatalf("a stale rotator claimed: %d generations", world.GenerationCount())
 	}
-	if status := world.InjectRotation(a, stale.Pin(), sidecar.GkmCauseRequest, false); status != http.StatusForbidden {
+	if status := world.InjectRotation(a, stale.Pin(), sidecar.GkmCauseRequest); status != http.StatusForbidden {
 		t.Errorf("a claim pinned below gen/2's auth: %d", status)
 	}
 	if world.GenerationCount() != 2 {
 		t.Fatalf("the refused claim stands")
 	}
-	// at the newest state b takes gen/2, newer and covering, and claims nothing; its next rotation claims gen/3
 	b.Take(world.Log.Tip())
 	if key, err := b.Client.RotateRepo(world.Ctx, world.RepoId); err != nil || key.Generation() != 2 || world.GenerationCount() != 2 {
 		t.Errorf("b's first rotation at the newest state: %v", err)
@@ -496,70 +421,19 @@ func FsKeysScheduleStaleTipClaimRefused(t FsKeysT, newWorld FsKeysNewWorld) {
 	if key, err := b.Client.RotateRepo(world.Ctx, world.RepoId); err != nil || key.Generation() != 3 {
 		t.Errorf("b's rotation at the newest state: %v", err)
 	}
+	world.convergesOn(c, 3)
 }
 
-// One last-resort KeyPackage and nothing else, uploaded with the device's ReaderKey: a device whose one-time ones
-// are spent.
-func (self *FsKeysDevice) PublishLastResortOnly() {
-	world := self.world
-	world.t.Helper()
-	self.published = true
-	self.PublishReaderKey()
-	keyPackage, err := self.Mls.CreateKeyPackage(true)
-	if err != nil {
-		world.t.Fatal(err)
-	}
-	world.Again(self.Label+"'s last-resort KeyPackage", func() error { return self.Api.UploadKeyPackages(world.Ctx, [][]byte{keyPackage.Encoded}) })
-}
-
-// FS-15, 6.6's last-resort row: c's one KeyPackage is its last-resort one, which serves the Adds of both the config
-// group and the repo's; c joins both, each Welcome found by its pointer, keyed by group and epoch, and notes the
-// last-resort join it owes a path for.
-func FsKeysScheduleLastResortInTwoGroups(t FsKeysT, newWorld FsKeysNewWorld) {
-	world := newWorld(protocol.RepoKind_REPO_KIND_GENERAL)
-	a := world.AddMember("a", false)
-	c := world.AddMember("c", false)
-	world.Grant(true, a)
-	world.Grant(false, c)
-	world.Admin(a)
-	world.ConfigWriters(a)
-	world.Advance()
-	c.PublishLastResortOnly()
-	world.Publish()
-	world.CreateConfig(a)
-	world.Create(a)
-	world.Again("a's pending run in the config group", func() error { return a.Client.RunPending(world.Ctx, world.ConfigRepoId) })
-	world.Again("a's pending run in the repo's group", func() error { return a.Client.RunPending(world.Ctx, world.RepoId) })
-	joined, err := c.Client.JoinWelcomes(world.Ctx)
-	if err != nil {
-		t.Fatalf("c's joins: %v", err)
-	}
-	if len(joined) != 2 {
-		t.Errorf("c joined %d groups through its last-resort KeyPackage", len(joined))
-	}
-	for _, groupId := range world.groupIds() {
-		if labels := world.RosterIn(c, groupId); labels != "ac" {
-			t.Errorf("group %s's tree as c holds it: %s", groupId, labels)
-		}
-		world.AgreeOnEpochIn(groupId, a, c)
-	}
-	if c.Client.LastResortJoinedAt().IsZero() {
-		t.Errorf("c noted no last-resort join")
-	}
-}
-
-// FS-15's kills: for each of the wrap, gen/ and epoch/ writes, before it leaves and after gkm took it, the agent w's
-// REMOVE rotation past x's revocation and a's Remove carrying it, the writer of that write killed there: from then on
-// every request of its process fails, as a dead process's does, and gkm dies with it. Their restarts, gkm's on
-// another instance over the same stores, resume from the keychain: one REMOVE generation, the Remove carrying gen/'s
-// newest as it lands, b converging, x reaching nothing of either. a's pending run takes w's rotation, which commits
-// nothing, by its own read of gen/ at each pass (QD-956), with no hint's SyncRepo first; only where a's own Remove
-// stood at gkm as its process died does its restart resync before its pending run.
+// FS-15's kills: for the wrap and gen/ writes of the agent w's REMOVE rotation past x's
+// revocation, before the write leaves and after gkm took it with its answer lost, w killed there: from then on every
+// request of its process fails, and gkm dies with it. Their restarts, gkm's on another instance over the same stores,
+// resume from w's keychain draft: one REMOVE generation, its commitment the draft's, the deliveries the killed run
+// staged standing under the same bytes, a and b converging and x reaching nothing of it.
 func FsKeysScheduleKillsBetweenWrites(t FsKeysT, newWorld FsKeysNewWorld) {
 	for _, kill := range []struct {
 		segment string
 		after   bool
-	}{{"wraps", false}, {"wraps", true}, {"gen", false}, {"gen", true}, {"epochs", false}, {"epochs", true}} {
+	}{{"wraps", false}, {"wraps", true}, {"gen", false}, {"gen", true}} {
 		name := kill.segment
 		if kill.after {
 			name += " after"
@@ -574,20 +448,17 @@ func FsKeysScheduleKillsBetweenWrites(t FsKeysT, newWorld FsKeysNewWorld) {
 		world.Advance()
 		world.Publish()
 		world.Create(a)
-		world.AddPending(a)
-		world.Again("w's first wrap", func() error {
-			_, err := w.Client.CurrentRepoKey(world.Ctx, world.RepoId)
-			return err
-		})
+		for _, device := range []*FsKeysDevice{b, x, w} {
+			world.Again(name+": "+device.Label+"'s first wrap", func() error {
+				_, err := device.Client.CurrentRepoKey(world.Ctx, world.RepoId)
+				return err
+			})
+		}
 		world.Revoke(x)
 		x.Offline = true
 		world.Advance()
-		victim := w
-		if kill.segment == "epochs" {
-			victim = a
-		}
 		dead := false
-		victim.Transport.Before = func(request *http.Request) FsKeysFault {
+		w.Transport.Before = func(request *http.Request) FsKeysFault {
 			if dead {
 				return FsKeysFaultFailBefore
 			}
@@ -601,59 +472,58 @@ func FsKeysScheduleKillsBetweenWrites(t FsKeysT, newWorld FsKeysNewWorld) {
 			}
 			return FsKeysFaultNone
 		}
-		// the flows up to the kill, each failing once its process is dead
-		w.Client.EnsureWritable(world.Ctx, world.RepoId)
-		a.Client.RunPending(world.Ctx, world.RepoId)
+		if _, err := w.Client.EnsureWritable(world.Ctx, world.RepoId); err == nil {
+			t.Errorf("%s: a rotation whose process died answered", name)
+		}
 		if !dead {
 			t.Fatalf("%s: the kill never came", name)
 		}
-		victim.Transport.Before = nil
+		if !w.HoldsRotateDraft() {
+			t.Errorf("%s: the killed rotation left no draft", name)
+		}
+		staged := world.WrapRecipients(2)
+		w.Transport.Before = nil
 		world.RestartEngine()
-		victim.Restart()
-		world.Again(name+": w's rotation after the kill", func() error {
-			_, err := w.Client.EnsureWritable(world.Ctx, world.RepoId)
+		w.Restart()
+		var key2 *sidecar.EvsRepoKey
+		world.Again(name+": w's rotation after the kill", func() (err error) {
+			key2, err = w.Client.EnsureWritable(world.Ctx, world.RepoId)
 			return err
 		})
-		if kill.segment == "epochs" && kill.after {
-			// a's own Remove stands at gkm, and its process died holding it staged: a member never processes its own
-			// commit, so its restart resyncs (KF5), the commit hint's work, which no pending run does
-			world.Again(name+": a's resync after the kill", func() error { return a.Client.SyncRepo(world.Ctx, world.RepoId) })
-		}
-		world.Again(name+": a's Remove after the kill", func() error { return a.Client.RunPending(world.Ctx, world.RepoId) })
 		if count := world.GenerationCount(); count != 2 || sidecar.GkmCause(world.Generation(2).Rotate.GetCause()) != sidecar.GkmCauseRemove {
 			t.Errorf("%s: %d generations past the kill", name, count)
 			continue
 		}
-		if labels := world.Roster(a); labels != "ab" {
-			t.Errorf("%s: the tree after the Remove: %s", name, labels)
+		if key2.Generation() != 2 || !bytes.Equal(key2.Commitment(), world.Generation(2).Rotate.GetCommitment()) {
+			t.Errorf("%s: the restarted rotation holds generation %d, not gen/2", name, key2.Generation())
 		}
-		// the Remove carries gen/'s newest as it lands: generation 1 where w died before its claim, so a's Remove
-		// landed first and w's resumed claim followed, else 2
-		carried := uint64(2)
-		if kill.segment == "wraps" || kill.segment == "gen" && !kill.after {
-			carried = 1
+		if w.HoldsRotateDraft() {
+			t.Errorf("%s: the claimed rotation kept its draft", name)
 		}
-		if header := world.EpochObject(world.NewestEpoch()).GetHeader(); header.GetGeneration() != carried {
-			t.Errorf("%s: the Remove carries generation %d, not %d", name, header.GetGeneration(), carried)
+		recipients := world.WrapRecipients(2)
+		for recipient := range staged {
+			if !recipients[recipient] {
+				t.Errorf("%s: a delivery the killed run staged is gone", name)
+			}
 		}
-		world.Again("b's sync", func() error { return b.Client.SyncRepo(world.Ctx, world.RepoId) })
-		if key, err := b.Client.CurrentRepoKey(world.Ctx, world.RepoId); err != nil || key.Generation() != 2 {
-			t.Errorf("%s: b does not hold generation 2: %v", name, err)
+		if recipients[x.SidecarId()] {
+			t.Errorf("%s: a ReaderWrap of the REMOVE generation to the revoked device", name)
+		}
+		for _, device := range []*FsKeysDevice{a, b} {
+			world.convergesOn(device, 2)
 		}
 		if reached := world.RemovedReach(x); reached != 1 {
-			t.Errorf("%s: the revoked leaf reaches generation %d", name, reached)
+			t.Errorf("%s: the revoked device reaches generation %d", name, reached)
 		}
 	}
 }
 
-// QD-956 on gkmservice: in the race, a's Remove carrying generation 1 leaves a while the agent w, a wrapped writer,
-// rotates REMOVE past x's revocation and commits nothing, so gkm's epoch PUT check, reading gen/2, refuses its header
-// 403, twice: a's batch carries its admin, stronger than the r a commit needs, so its gkm client sends the refused PUT
-// once more under the repo's r scope alone (QD-1179), and the check refuses that too. a reads gen/ once, takes
-// generation 2 by its ReaderWrap under the rotation checks, and its next pass commits the Remove carrying it, alarming
-// nothing. In the twin w's rotation lands before a's run, which takes it by its own read of gen/: one PUT, answered
-// 200. Either way one REMOVE generation, b converging and x reaching nothing of it.
-func FsKeysScheduleRemoveOutrunByARotation(t FsKeysT, newWorld FsKeysNewWorld) {
+// QD-956 on gkmservice: in the race, the claim of a's removal run leaves a while the agent w rotates REMOVE past x's
+// revocation, so gkm answers a's claim 412 with w's generation; a judges it, finds that it covers the removal, takes it
+// by its ReaderWrap and claims nothing past it, alarming nothing. In the twin w's rotation lands before a's run, which
+// takes it by its own read of gen/ and claims nothing. Either way one REMOVE generation, w's, b converging and x reaching
+// nothing of it.
+func FsKeysScheduleRemovalOutrunByARotation(t FsKeysT, newWorld FsKeysNewWorld) {
 	for _, raced := range []bool{true, false} {
 		name := "a rotation before the run"
 		if raced {
@@ -669,30 +539,30 @@ func FsKeysScheduleRemoveOutrunByARotation(t FsKeysT, newWorld FsKeysNewWorld) {
 		world.Advance()
 		world.Publish()
 		world.Create(a)
-		world.AddPending(a)
-		world.Again("w's first wrap", func() error {
-			_, err := w.Client.CurrentRepoKey(world.Ctx, world.RepoId)
-			return err
-		})
+		for _, device := range []*FsKeysDevice{b, x, w} {
+			world.convergesOn(device, 1)
+		}
 		world.Revoke(x)
 		x.Offline = true
 		world.Advance()
-		epochBefore := world.NewestEpoch()
 		rotate := func() {
 			if _, err := w.Client.EnsureWritable(world.Ctx, world.RepoId); err != nil {
 				t.Errorf("%s: w's rotation: %v", name, err)
 			}
 		}
-		// each epoch PUT of a's as gkm answers it; in the race, w rotates as the first leaves a
+		claims := func(request *http.Request) bool {
+			return request.Method == http.MethodPost && (FsKeysGenerationClaim(request.URL.Path, 2) || FsKeysGenerationClaim(request.URL.Path, 3))
+		}
+		// each claim of a's as gkm answers it; in the race, w rotates as the first leaves a
 		statuses := []int{}
 		a.Transport.Before = func(request *http.Request) FsKeysFault {
-			if raced && FsKeysEpochCommit(request) && len(statuses) == 0 {
+			if raced && claims(request) && len(statuses) == 0 {
 				rotate()
 			}
 			return FsKeysFaultNone
 		}
 		a.Transport.Respond = func(request *http.Request) *http.Response {
-			if !FsKeysEpochCommit(request) {
+			if !claims(request) {
 				return nil
 			}
 			recorder := httptest.NewRecorder()
@@ -709,37 +579,31 @@ func FsKeysScheduleRemoveOutrunByARotation(t FsKeysT, newWorld FsKeysNewWorld) {
 		err := a.Client.RunPending(world.Ctx, world.RepoId)
 		a.Transport.Before, a.Transport.Respond = nil, nil
 		if err != nil {
-			t.Fatalf("%s: a's Remove: %v", name, err)
+			t.Fatalf("%s: a's removal run: %v", name, err)
 		}
-		want := []int{http.StatusOK}
+		want := []int{}
 		if raced {
-			// the refused PUT and its one retry under r alone (QD-1179), then the Remove under generation 2
-			want = []int{http.StatusForbidden, http.StatusForbidden, http.StatusOK}
+			want = []int{http.StatusPreconditionFailed}
 		}
 		if !slices.Equal(statuses, want) {
-			t.Errorf("%s: gkm answered a's epoch PUTs %v", name, statuses)
+			t.Errorf("%s: gkm answered a's claims %v", name, statuses)
 		}
 		for _, alarm := range a.Alarms {
 			if alarm.Kind == sidecar.GkmAlarmRefused {
 				t.Errorf("%s: a raised a refusal: %+v", name, alarm)
 			}
 		}
-		if count := world.GenerationCount(); count != 2 || sidecar.GkmCause(world.Generation(2).Rotate.GetCause()) != sidecar.GkmCauseRemove {
+		if count := world.GenerationCount(); count != 2 {
 			t.Fatalf("%s: %d generations past the revocation", name, count)
 		}
-		if removeEpoch := world.NewestEpoch(); removeEpoch != epochBefore+1 || world.EpochObject(removeEpoch).GetHeader().GetGeneration() != 2 {
-			t.Errorf("%s: epoch %d after %d, carrying generation %d", name, removeEpoch, epochBefore, world.EpochObject(removeEpoch).GetHeader().GetGeneration())
+		if generation2 := world.Generation(2); sidecar.GkmCause(generation2.Rotate.GetCause()) != sidecar.GkmCauseRemove || generation2.SignerId != w.SidecarId() {
+			t.Errorf("%s: generation 2 is no REMOVE by w: cause %d", name, generation2.Rotate.GetCause())
 		}
-		if labels := world.Roster(a); labels != "ab" {
-			t.Errorf("%s: the tree after the Remove: %s", name, labels)
+		for _, device := range []*FsKeysDevice{a, b} {
+			world.convergesOn(device, 2)
 		}
-		world.Again("b's sync", func() error { return b.Client.SyncRepo(world.Ctx, world.RepoId) })
-		if key, err := b.Client.CurrentRepoKey(world.Ctx, world.RepoId); err != nil || key.Generation() != 2 {
-			t.Errorf("%s: b does not hold generation 2: %v", name, err)
-		}
-		world.AgreeOnEpoch(a, b)
 		if reached := world.RemovedReach(x); reached != 1 {
-			t.Errorf("%s: the revoked leaf reaches generation %d", name, reached)
+			t.Errorf("%s: the revoked device reaches generation %d", name, reached)
 		}
 	}
 }

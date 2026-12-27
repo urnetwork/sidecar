@@ -11,7 +11,7 @@ import (
 )
 
 func TestGkmHookSeesEveryDerivation(t *testing.T) {
-	recorder := mlsRecordHooks(t)
+	recorder := recordSecretHooks(t)
 	keys, _ := gkmTestLadder(t, newGkmTestSigner("rotator"))
 	key := keys[1]
 	for _, purpose := range gkmTestPurposes {
@@ -21,11 +21,6 @@ func TestGkmHookSeesEveryDerivation(t *testing.T) {
 		}
 		recorder.require(t, gkmDerivedKeyKinds[purpose], derived)
 	}
-	groupInfoKey, err := key.DeriveKey(EvsKeyPurposeGroupInfo, GkmGroupInfoContext(key.GroupId(), 5))
-	if err != nil {
-		t.Fatal(err)
-	}
-	recorder.require(t, "K_groupinfo", groupInfoKey)
 	dropKey, err := key.DropKeyPair()
 	if err != nil {
 		t.Fatal(err)
@@ -39,11 +34,6 @@ func TestGkmHookSeesEveryDerivation(t *testing.T) {
 func TestGkmHookSeesEveryUnwrap(t *testing.T) {
 	signer := newGkmTestSigner("rotator")
 	keys, generations := gkmTestLadder(t, signer)
-	kek := gkmTestBytes("kek", gkmKekByteCount)
-	genWrap, err := SealGkmGenWrap(keys[2], keys[2].GroupId(), 7, kek)
-	if err != nil {
-		t.Fatal(err)
-	}
 	readerKey := gkmTestRecipientKey(t, "reader")
 	reader := gkmTestId("reader sidecar")
 	delivery := gkmTestDelivery(t, signer, keys[2], &GkmDeliveryArgs{
@@ -67,9 +57,6 @@ func TestGkmHookSeesEveryUnwrap(t *testing.T) {
 
 	// Each unwrap runs with nothing hooked before it, so what it hooks is its own.
 	unwraps := map[string]func() (*EvsRepoKey, error){
-		"GenWrap": func() (*EvsRepoKey, error) {
-			return OpenGkmGenWrap(generations[2], keys[2].GroupId(), 7, kek, genWrap)
-		},
 		"delivery": func() (*EvsRepoKey, error) {
 			return OpenGkmDelivery(delivery, generations[2], reader.Bytes(), readerKey)
 		},
@@ -85,7 +72,7 @@ func TestGkmHookSeesEveryUnwrap(t *testing.T) {
 		},
 	}
 	for name, unwrap := range unwraps {
-		recorder := mlsRecordHooks(t)
+		recorder := recordSecretHooks(t)
 		opened, err := unwrap()
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -95,17 +82,8 @@ func TestGkmHookSeesEveryUnwrap(t *testing.T) {
 	}
 }
 
-func TestGkmHookSeesTheKek(t *testing.T) {
-	recorder := mlsRecordHooks(t)
-	kek, err := MlsKek(mlsTestExporter{secret: gkmTestBytes("exporter secret", 32)}, gkmTestId("repo"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	recorder.require(t, "KEK_e", kek)
-}
-
 func TestGkmHookSeesEveryPrivateKey(t *testing.T) {
-	recorder := mlsRecordHooks(t)
+	recorder := recordSecretHooks(t)
 	signer := newGkmTestSigner("reader")
 	_, readerKey, err := NewGkmReaderKey(signer.sidecarId, gkmTestTime, gkmTestTime.Add(6*24*time.Hour), signer.sign)
 	if err != nil {
@@ -113,14 +91,14 @@ func TestGkmHookSeesEveryPrivateKey(t *testing.T) {
 	}
 	recorder.require(t, "reader_private_key", mustPrivateKeyBytes(t, readerKey))
 
-	recorder = mlsRecordHooks(t)
+	recorder = recordSecretHooks(t)
 	seed := gkmTestBytes("stored reader key", 32)
 	if _, err := LoadGkmReaderKey(seed); err != nil {
 		t.Fatal(err)
 	}
 	recorder.require(t, "reader_private_key", seed)
 
-	recorder = mlsRecordHooks(t)
+	recorder = recordSecretHooks(t)
 	seed = gkmTestBytes("delegation_reader_seed", 32)
 	if _, err := LoadGkmDelegationKey(seed); err != nil {
 		t.Fatal(err)

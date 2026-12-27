@@ -244,14 +244,8 @@ func newTestGkmBodylessIntake(t *testing.T) *testGkmBodylessIntake {
 	}
 	t.Cleanup(hints.Close)
 	self := &testGkmBodylessIntake{hints: hints, feed: feed}
-	record := func(ctx context.Context, wake *sidecar.GkmHintWake) {
-		wakeCopy := *wake
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.wakes = append(self.wakes, &wakeCopy)
-	}
-	for _, kind := range []protocol.GkmHintKind{protocol.GkmHintKind_GKM_HINT_COMMIT, protocol.GkmHintKind_GKM_HINT_PENDING, protocol.GkmHintKind_GKM_HINT_WELCOME, protocol.GkmHintKind_GKM_HINT_WRAP_PENDING} {
-		hints.SetHandler(kind, record)
+	for _, kind := range []protocol.GkmHintKind{protocol.GkmHintKind_GKM_HINT_COMMIT, protocol.GkmHintKind_GKM_HINT_WRAP_PENDING} {
+		hints.SetHandler(kind, self.record)
 	}
 	hints.AddResync(func(ctx context.Context) {
 		self.stateLock.Lock()
@@ -261,15 +255,23 @@ func newTestGkmBodylessIntake(t *testing.T) *testGkmBodylessIntake {
 	return self
 }
 
+// The handler of every kind: it keeps the wake.
+func (self *testGkmBodylessIntake) record(ctx context.Context, wake *sidecar.GkmHintWake) {
+	wakeCopy := *wake
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.wakes = append(self.wakes, &wakeCopy)
+}
+
 // Hands a batch's hints to the client's push feed, which tells the intake of each hint that raises its topic, while
-// the intake is held inside a key-packages-low wake, so it takes the batch in one pass as it would one the push
+// the intake is held inside a pending wake, so it takes the batch in one pass as it would one the push
 // delivers at once; fails if a hint sent the client to versions, as one whose seq did not follow would; then lets
 // the intake go, waits for that pass and answers what it woke and how often it resynced.
 func (self *testGkmBodylessIntake) take(t *testing.T, sent []*protocol.PushHint) (wakes []*sidecar.GkmHintWake, resyncCount int) {
 	t.Helper()
 	entered := make(chan int, 1)
 	release := make(chan struct{})
-	self.hints.SetHandler(protocol.GkmHintKind_GKM_HINT_KEY_PACKAGES_LOW, func(ctx context.Context, wake *sidecar.GkmHintWake) {
+	self.hints.SetHandler(protocol.GkmHintKind_GKM_HINT_PENDING, func(ctx context.Context, wake *sidecar.GkmHintWake) {
 		// the pass running this is not counted yet: once it ends, the next takes the batch
 		passCount, _ := self.hints.Passes()
 		entered <- passCount
@@ -278,7 +280,7 @@ func (self *testGkmBodylessIntake) take(t *testing.T, sent []*protocol.PushHint)
 		case <-ctx.Done():
 		}
 	})
-	body, err := proto.Marshal(&protocol.GkmHint{Kind: protocol.GkmHintKind_GKM_HINT_KEY_PACKAGES_LOW})
+	body, err := proto.Marshal(&protocol.GkmHint{Kind: protocol.GkmHintKind_GKM_HINT_PENDING})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,6 +291,8 @@ func (self *testGkmBodylessIntake) take(t *testing.T, sent []*protocol.PushHint)
 	case <-time.After(testGkmBodylessTimeout):
 		t.Fatal("the intake never took the holding wake")
 	}
+	// the batch's own pending hints are kept as every other wake
+	self.hints.SetHandler(protocol.GkmHintKind_GKM_HINT_PENDING, self.record)
 	for _, hint := range sent {
 		self.feed.ApplyHint(hint)
 	}
@@ -316,7 +320,7 @@ func (self *testGkmBodylessIntake) take(t *testing.T, sent []*protocol.PushHint)
 // Fails unless wake is kind's for groupId, a commit's at generation and a work hint's for recipient.
 func expectGkmBodylessWake(t *testing.T, wake *sidecar.GkmHintWake, kind protocol.GkmHintKind, groupId sidecar.Id, generation uint64, recipient string) {
 	t.Helper()
-	if wake.Kind != kind || wake.GroupId == nil || *wake.GroupId != groupId || wake.Epoch != 0 || wake.Generation != generation || wake.Recipient != recipient {
+	if wake.Kind != kind || wake.GroupId == nil || *wake.GroupId != groupId || wake.Generation != generation || wake.Recipient != recipient {
 		t.Errorf("the wake %+v, want %s for %s at %d for %q", wake, kind, groupId, generation, recipient)
 	}
 }

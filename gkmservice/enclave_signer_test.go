@@ -56,7 +56,7 @@ func TestGkmEnclaveGroupFormsRefused(t *testing.T) {
 }
 
 func TestGkmEnclaveRotateAndWrapSignaturesRefused(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	enclave := fixture.newSidecar("sc-enclave", &GkmSidecarFacts{Enclave: true})
 	now := fixture.clock.Now()

@@ -1,8 +1,7 @@
 // A fake of sidecar.SidecarStore: one network's files in memory, unsealed, for tests outside the root that need a
-// store to drive a component through, the real MLS engine's state among them. A Commit swaps a whole file in at
-// once, a writer closed without one changes nothing, and a directory is a prefix of one shared map, as the real
-// store's are of one network's directory. It seals nothing and checks no class: a test of the sealing itself uses
-// the root's SidecarInstance on a memory backend.
+// store to drive a component through. A Commit swaps a whole file in at once, a writer closed without one changes
+// nothing, and a directory is a prefix of one shared map, as the real store's are of one network's directory. It seals
+// nothing and checks no class: a test of the sealing itself uses the root's SidecarInstance on a memory backend.
 //
 // A test can make every write fail from some point on (FailWritesAfter) or read a file's bytes (Contents), which
 // is how a kill between two writes is staged without a real crash.

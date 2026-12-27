@@ -121,11 +121,7 @@ func (self *Sidecar) TemplatesProvided() bool {
 	if self == nil || self.settings == nil || self.settings.Enclave == nil || self.settings.Enclave.Client == nil {
 		return false
 	}
-	client := self.settings.Enclave.Client
-	if client.Provision == nil && (!client.Rooms || provisionEnclaveRooms == nil) {
-		return false
-	}
-	return len(releaseTemplateInventory().tools) != 0
+	return self.settings.Enclave.Client.Provision != nil && len(releaseTemplateInventory().tools) != 0
 }
 
 // The verified state behind one answer, and whose it is.
@@ -139,7 +135,7 @@ type templateAuthority struct {
 
 // The exact enrollment an owner names, held against the verified config: this device's own, and either the member's
 // device or their agents' enclave.
-func (self *enclaveRoomHost) templateAuthority(owner ProgramTemplateOwner) (*templateAuthority, error) {
+func (self *templateRoomProvider) templateAuthority(owner ProgramTemplateOwner) (*templateAuthority, error) {
 	identity := self.device.Identity()
 	enrollment := self.device.recordEnrollment()
 	if identity == nil || enrollment == nil || *enrollment != owner.NetworkId || identity.NetworkId != owner.NetworkId ||
@@ -171,7 +167,7 @@ func (self *enclaveRoomHost) templateAuthority(owner ProgramTemplateOwner) (*tem
 
 // Whether a sidecar may read an ordinary repository, and with write whether it may push to it. A vault, a mailbox and
 // the config are none.
-func (self *enclaveRoomHost) templateRepositoryRights(authority *templateAuthority, repoId Id, sidecarId Id, write bool) bool {
+func (self *templateRoomProvider) templateRepositoryRights(authority *templateAuthority, repoId Id, sidecarId Id, write bool) bool {
 	repo := authority.acl.repos[repoId]
 	if repo == nil || repo.deleted || repo.kind != protocol.RepoKind_REPO_KIND_GENERAL {
 		return false
@@ -189,7 +185,7 @@ type templateRunner struct {
 // The enclave as its file and the verified config have it now, nil where it can't take a template: it runs at Cathedral
 // for agents, reached the last step of its start, is admitted, its tier is on, the policy pins its host, and it may
 // write the repository.
-func (self *enclaveRoomHost) templateRunnerOf(ctx context.Context, authority *templateAuthority, file *EnclaveSettingsFile, memberId Id, repoId Id) (*templateRunner, error) {
+func (self *templateRoomProvider) templateRunnerOf(ctx context.Context, authority *templateAuthority, file *EnclaveSettingsFile, memberId Id, repoId Id) (*templateRunner, error) {
 	if role, known := enclaveSettingsRole(file.Role); !known || role != protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS || file.Provider != EnclaveProviderCathedral {
 		return nil, nil
 	}
@@ -210,7 +206,7 @@ func (self *enclaveRoomHost) templateRunnerOf(ctx context.Context, authority *te
 
 // The runner for a repository, nil where the person has none that fits yet. The first by name, so that it stays the same
 // one while nothing changed.
-func (self *enclaveRoomHost) templateRunner(ctx context.Context, authority *templateAuthority, owner ProgramTemplateOwner, repoId Id) (*templateRunner, error) {
+func (self *templateRoomProvider) templateRunner(ctx context.Context, authority *templateAuthority, owner ProgramTemplateOwner, repoId Id) (*templateRunner, error) {
 	if authority.isRoom {
 		// an enclave reads its own file alone
 		admission, _ := ConfigRowEnclaveAdmission(authority.state.SidecarRow(owner.DeviceId))
@@ -252,7 +248,7 @@ func (self *enclaveRoomHost) templateRunner(ctx context.Context, authority *temp
 
 // The settings file of the enclave that this daemon is. The enclave's id is the one its service was started with, and
 // its tag proves it.
-func (self *enclaveRoomHost) templateOwnFile(ctx context.Context, row *bridge.SidecarRow, admission *ConfigEnclaveAdmission, owner ProgramTemplateOwner) (*EnclaveSettingsFile, error) {
+func (self *templateRoomProvider) templateOwnFile(ctx context.Context, row *bridge.SidecarRow, admission *ConfigEnclaveAdmission, owner ProgramTemplateOwner) (*EnclaveSettingsFile, error) {
 	room, err := self.device.templateRoom()
 	if err != nil {
 		return nil, err
@@ -276,7 +272,7 @@ func (self *enclaveRoomHost) templateOwnFile(ctx context.Context, row *bridge.Si
 
 // The gateway's model for a task: the one the person picked for it, else their default, else the picker's first. With
 // model it is that one, which must still be allowed and on sale.
-func (self *enclaveRoomHost) templateModel(ctx context.Context, task string, model string) (string, error) {
+func (self *templateRoomProvider) templateModel(ctx context.Context, task string, model string) (string, error) {
 	settings, err := self.device.InferModelsSettings(ctx)
 	if err != nil || settings == nil {
 		return "", ErrProgramTemplateUnavailable
@@ -356,7 +352,7 @@ func templatePreviewText(name string) bool {
 }
 
 // The template's offer now, for model or with "" for the one the picker names.
-func (self *enclaveRoomHost) templateOffer(ctx context.Context, owner ProgramTemplateOwner, repository string, task string, model string) (*ProgramTemplateOffer, *templateRunner, error) {
+func (self *templateRoomProvider) templateOffer(ctx context.Context, owner ProgramTemplateOwner, repository string, task string, model string) (*ProgramTemplateOffer, *templateRunner, error) {
 	authority, err := self.templateAuthority(owner)
 	if err != nil {
 		return nil, nil, err
@@ -372,7 +368,11 @@ func (self *enclaveRoomHost) templateOffer(ctx context.Context, owner ProgramTem
 	if err != nil {
 		return nil, nil, err
 	}
-	pins, err := self.pins(ctx, EnclaveProviderCathedral, ComputeRemoteEnclaveCreate)
+	pins, err := self.pins(ctx, ComputeRemoteEnclaveCreate)
+	if err != nil {
+		return nil, nil, err
+	}
+	image, err := pins.RoomImage(self.device.clock.Now().UnixMilli())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -412,7 +412,7 @@ func (self *enclaveRoomHost) templateOffer(ctx context.Context, owner ProgramTem
 	} else if offer.CreatePriceNanoUsd, err = self.templateCreatePrice(ctx); err != nil {
 		return nil, nil, err
 	}
-	if offer.Revision, err = templateRevision(offer, runner, pins); err != nil {
+	if offer.Revision, err = templateRevision(offer, runner, pins.DedicatedHost, image); err != nil {
 		return nil, nil, err
 	}
 	// what was read must still be so
@@ -423,8 +423,8 @@ func (self *enclaveRoomHost) templateOffer(ctx context.Context, owner ProgramTem
 }
 
 // The least an hour of a new enclave costs. None on sale is no provider.
-func (self *enclaveRoomHost) templateCreatePrice(ctx context.Context) (uint64, error) {
-	shapes, err := self.EnclaveShapes(ctx)
+func (self *templateRoomProvider) templateCreatePrice(ctx context.Context) (uint64, error) {
+	shapes, err := self.shapes(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -442,20 +442,22 @@ func (self *enclaveRoomHost) templateCreatePrice(ctx context.Context) (uint64, e
 
 // What an offer rests on, in one id: the device and the enclave work it out alike, so either finds that the other saw
 // something else. Which device asked and its clock's zone aren't in it.
-func templateRevision(offer *ProgramTemplateOffer, runner *templateRunner, pins *EnclavePins) (Id, error) {
+func templateRevision(offer *ProgramTemplateOffer, runner *templateRunner, host string, image *EnclaveRoomImage) (Id, error) {
 	basis := struct {
 		NetworkId, MemberId, VaultId, RunnerId, EnclaveId Id
 		Incarnation                                       uint64
 		Repository, Task, Runner, Base, Model             string
 		CreatePriceNanoUsd                                uint64
 		ToolPins                                          map[string]ProgramSha256
-		Host                                              string
-		Image                                             EnclavePolicyImage
+		Host, Image                                       string
+		ImageRoot                                         ProgramSha256
+		ImageEndMs                                        int64
 		Releases                                          map[string]string
 	}{
 		NetworkId: offer.Owner.NetworkId, MemberId: offer.Owner.MemberId, VaultId: offer.Owner.VaultId, RunnerId: offer.RunnerId,
 		Repository: offer.Repository, Task: offer.Task, Runner: offer.Runner, Base: offer.Base, Model: offer.Model,
-		CreatePriceNanoUsd: offer.CreatePriceNanoUsd, ToolPins: offer.ToolPins, Host: pins.Host, Image: pins.Image, Releases: map[string]string{},
+		CreatePriceNanoUsd: offer.CreatePriceNanoUsd, ToolPins: offer.ToolPins, Host: host, Image: image.Version,
+		ImageRoot: image.PayloadRootSha256, ImageEndMs: image.ProfileExpiresMs, Releases: map[string]string{},
 	}
 	if runner != nil {
 		basis.EnclaveId, basis.Incarnation = runner.target.EnclaveId, runner.target.Incarnation
@@ -472,7 +474,7 @@ func templateRevision(offer *ProgramTemplateOffer, runner *templateRunner, pins 
 }
 
 // What the template would do in the repository, for the person to approve.
-func (self *enclaveRoomHost) TemplateOffer(ctx context.Context, owner ProgramTemplateOwner, repository string, task string) (*ProgramTemplateOffer, error) {
+func (self *templateRoomProvider) TemplateOffer(ctx context.Context, owner ProgramTemplateOwner, repository string, task string) (*ProgramTemplateOffer, error) {
 	offer, _, err := self.templateOffer(ctx, owner, repository, task, "")
 	if err != nil {
 		return nil, err
@@ -486,7 +488,7 @@ func (self *enclaveRoomHost) TemplateOffer(ctx context.Context, owner ProgramTem
 }
 
 // The offer a revision was given for, as it is now. One that this device didn't give is refused.
-func (self *enclaveRoomHost) templateRevisionCurrent(ctx context.Context, owner ProgramTemplateOwner, revision Id, task string) (*ProgramTemplateOffer, *templateRunner, error) {
+func (self *templateRoomProvider) templateRevisionCurrent(ctx context.Context, owner ProgramTemplateOwner, revision Id, task string) (*ProgramTemplateOffer, *templateRunner, error) {
 	rooms, err := self.device.templateRooms()
 	if err != nil {
 		return nil, nil, err
@@ -507,7 +509,7 @@ func (self *enclaveRoomHost) templateRevisionCurrent(ctx context.Context, owner 
 }
 
 // The offer again, held to the revision a caller was given.
-func (self *enclaveRoomHost) templateOfferAt(ctx context.Context, owner ProgramTemplateOwner, revision Id, repository string, task string, model string) (*ProgramTemplateOffer, *templateRunner, error) {
+func (self *templateRoomProvider) templateOfferAt(ctx context.Context, owner ProgramTemplateOwner, revision Id, repository string, task string, model string) (*ProgramTemplateOffer, *templateRunner, error) {
 	offer, runner, err := self.templateOffer(ctx, owner, repository, task, model)
 	if err != nil {
 		return nil, nil, err
@@ -519,7 +521,7 @@ func (self *enclaveRoomHost) templateOfferAt(ctx context.Context, owner ProgramT
 }
 
 // A checkout as the offer and the release have it now. The task is the template's own, never the caller's.
-func (self *enclaveRoomHost) templateCheckout(ctx context.Context, target ProgramTemplateCheckout) (*ProgramTemplateOffer, *templateRunner, error) {
+func (self *templateRoomProvider) templateCheckout(ctx context.Context, target ProgramTemplateCheckout) (*ProgramTemplateOffer, *templateRunner, error) {
 	program := releaseTemplate(target.Template)
 	if program == nil || program.Template.Sha256 != target.ReleaseSha256 {
 		return nil, nil, ErrProgramTemplateUnavailable
@@ -535,7 +537,7 @@ func (self *enclaveRoomHost) templateCheckout(ctx context.Context, target Progra
 }
 
 // The drafting model's quote: its price in this network, for the most one session of it can take.
-func (self *enclaveRoomHost) TemplateQuote(ctx context.Context, owner ProgramTemplateOwner, revision Id, task string, model string) (ProgramTemplateDraftQuote, error) {
+func (self *templateRoomProvider) TemplateQuote(ctx context.Context, owner ProgramTemplateOwner, revision Id, task string, model string) (ProgramTemplateDraftQuote, error) {
 	none := ProgramTemplateDraftQuote{}
 	if _, _, err := self.templateRevisionCurrent(ctx, owner, revision, task); err != nil {
 		return none, err

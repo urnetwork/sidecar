@@ -148,8 +148,8 @@ func storageTestFamilyKeys() []string {
 		"dropscan/" + storageTestRepo + "/" + storageTestRef + "/snap-0",
 		"proj/" + storageTestRepo + "/" + digits + "/_",
 		"projrows/" + storageTestRepo + "/" + hash + "/_",
-		"gkm/kp/" + storageTestRepo + "/" + storageTestRef,
-		"gkm/kp/" + storageTestRepo + "/" + storageTestRef + ".claim",
+		"gkm/rk/" + storageTestRepo + "/_",
+		"gkm/dkey/" + storageTestRepo + "/" + hash,
 		"gkm/" + storageTestRepo + "/wrap/" + digits + "/0123456789abcdef/s:" + storageTestRef + "/fedcba9876543210",
 		"gkm/" + storageTestRepo + "/wrap/" + digits + "/0123456789abcdef/d:" + hash + "/fedcba9876543210",
 	}

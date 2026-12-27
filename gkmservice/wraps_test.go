@@ -116,7 +116,7 @@ func (self *gkmGroupWorld) postWrap(token string, generation uint64, c8 string, 
 // §10.6's wrap checks for STAGED deliveries, each a refusal with a twin that passes: STAGED only while gen/<g> is
 // absent, the body agreeing with the path, a signer in standing, one object per (recipient, key).
 func TestGkmStagedWrapChecksRefuseAndTheirTwinsPass(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	reader := world.newReader("sc-reader")
 	readOnlyFacts := memberDeviceFacts(world.memberId)
@@ -205,7 +205,7 @@ func TestGkmKeyingRepoTakesOnlyItsCreatorsFirstDeliveries(t *testing.T) {
 // commitment, a pin at or past gen/<g>'s that gkm's state judges, a time within skew, a recipient that reads R, and a
 // ReaderWrap sealed to the ReaderKey gkm serves (FI-28).
 func TestGkmLateWrapChecksRefuseAndTheirTwinPasses(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	reader := world.newReader("sc-reader")
 	outsider := world.withReaderKey(fixture.newSidecar("sc-outsider", memberDeviceFacts(world.memberId)))
@@ -256,7 +256,7 @@ func TestGkmLateWrapChecksRefuseAndTheirTwinPasses(t *testing.T) {
 // A DelegationWrap's late recipient must be a live Delegation whose reach holds the repo, sealed to the key its row
 // names: a wrap to another key answers 409, as a ReaderWrap to a key gkm does not serve does.
 func TestGkmLateDelegationWrapNeedsALiveDelegationReachingTheRepo(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	key2, claim2 := world.nextGeneration(world.admin, world.key1, nil)
 	if recorder := world.postClaim(world.adminToken, 2, claim2); recorder.Code != http.StatusCreated {
@@ -307,7 +307,7 @@ func TestGkmLateDelegationWrapNeedsALiveDelegationReachingTheRepo(t *testing.T) 
 // §10.6's late wraps: two holders deliver late to one recipient's key at once; one gets 201, the other 412 carrying
 // the winner, which it judges (§10.9).
 func TestGkmTwoLateDeliverersOneWins(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	reader := world.newReader("sc-reader")
 	writer := fixture.newSidecar("sc-writer", memberDeviceFacts(world.memberId))
@@ -332,7 +332,7 @@ func TestGkmTwoLateDeliverersOneWins(t *testing.T) {
 // Reads return only the caller's own deliveries: the wanted key's first; a miss is a late delivery's ask, which hints
 // wrap-pending naming the recipient to the writers, and once since is 15 minutes old to other holders too.
 func TestGkmWrapsReadServesTheCallersOwnAndAMissHints(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	fixture.clientOf(world.admin.sidecarId)
 	reader := world.newReader("sc-reader")

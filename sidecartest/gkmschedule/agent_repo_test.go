@@ -1,9 +1,9 @@
 package gkmschedule
 
-// QD-638 on the real subset (KEYS-M2-32; §10.7's KF1 with its second device, D-KEYS-18, owner decision 8): a tagged
-// agent files the RepoCreate of a general repo, places it and stays its admin; it holds no leaf, so a member device
-// that gkm's pending hint reaches forms the group, KF1's steps 2 to 4 as the group's creator, epoch 0 its own leaf,
-// and wraps generation 1 to the agent, which then activates the repo. A repo an agent creates while no member device
+// QD-638 (KEYS-M2-32; §10.7's KF1 with its second device, D-KEYS-18, owner decision 8): a tagged
+// agent files the RepoCreate of a general repo, places it and stays its admin; an agent signs no GroupForm,
+// so a member device that gkm's pending hint reaches forms the group, KF1's steps 2 to 4 as the group's creator, and
+// wraps generation 1 to every other holder, the agent among them, which then activates the repo. A repo an agent creates while no member device
 // is online stays keying until one returns; two member devices that act at once leave one group, the loser
 // discarding its draft; and a repo whose RepoCreate a member device refuses at its state, its signer revoked since,
 // is left keying with an alarm naming the signer.
@@ -52,9 +52,9 @@ func gkmAgentRepoHint(hint *FsKeysHint) bool {
 }
 
 // QD-638: with a member device online, gkm's reconciler hints the config writers about the agent's keying repo; the
-// first that acts forms the group, its leaf epoch 0's only one and its form carrying its own state's pin; the agent's
-// ReaderWrap of generation 1 is staged; the agent then holds generation 1 and activates; and the other member device
-// joins by the pending engine's Add.
+// first that acts forms the group, its form carrying its own state's pin; the ReaderWraps of generation 1 to the agent
+// and to the other member device are staged; the agent then holds generation 1 and activates; and the other member
+// device reads by its wrap.
 func TestGkmAgentRepoAMemberDeviceFormsTheGroupOfAnAgentsRepo(t *testing.T) {
 	world, a, b, d := newGkmAgentRepoWorld(t)
 	reconciler := world.StartReconciler(nil)
@@ -79,21 +79,19 @@ func TestGkmAgentRepoAMemberDeviceFormsTheGroupOfAnAgentsRepo(t *testing.T) {
 	if world.RepoState() != protocol.EvsRepoState_EVS_REPO_ACTIVE {
 		t.Fatalf("the repo is %s", world.RepoState())
 	}
-	if labels := world.Roster(a); labels != "a" {
-		t.Errorf("epoch 0's tree: %s", labels)
+	if signerId := world.Generation(1).SignerId; signerId != a.SidecarId() {
+		t.Errorf("generation 1 is signed by %s, not a", signerId)
 	}
 	form := world.Form(1)
 	if form.GetAuth() == nil || form.GetAuth().GetVersion() != world.Log.Tip().Pin().GetVersion() {
 		t.Errorf("the creation's form does not carry its signer's state")
 	}
-	if !world.WrapRecipients(1)[d.SidecarId()] {
-		t.Errorf("generation 1 holds no ReaderWrap to the agent")
+	for _, device := range []*FsKeysDevice{b, d} {
+		if !world.WrapRecipients(1)[device.SidecarId()] {
+			t.Errorf("generation 1 holds no ReaderWrap to %s", device.Label)
+		}
 	}
-	// the pending engine adds b, as for any repo
-	world.AddPending(a)
-	if labels := world.Roster(b); labels != "ab" {
-		t.Errorf("the tree after the pending run: %s", labels)
-	}
+	world.convergesOn(b, 1)
 	// b's own step finds the group formed and forms nothing
 	if err := b.Client.FormAgentRepos(world.Ctx); err != nil || world.FormCount() != 1 {
 		t.Errorf("a second member device's step: %v, %d forms", err, world.FormCount())
@@ -143,14 +141,11 @@ func TestGkmAgentRepoTwoMemberDevicesRacingLeaveOneGroup(t *testing.T) {
 	if !world.agentActivates(d) {
 		t.Fatal("the agent does not activate")
 	}
-	if labels := world.Roster(a); labels != "a" {
-		t.Errorf("the group that stands is not a's: %s", labels)
+	if signerId := world.Generation(1).SignerId; signerId != a.SidecarId() {
+		t.Errorf("the group that stands is not a's: generation 1 is signed by %s", signerId)
 	}
-	// b holds no group of the repo: it joins the one that stands by the pending engine's Add
-	world.AddPending(a)
-	if labels := world.Roster(b); labels != "ab" {
-		t.Errorf("b did not join the group that stands: %s", labels)
-	}
+	// b holds nothing of its own draft: it reads the group that stands, by a's wrap
+	world.convergesOn(b, 1)
 }
 
 // QD-638's trap: the member device judges the RepoCreate first: its signer revoked since, the device forms nothing,

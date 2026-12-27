@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -303,5 +304,101 @@ func TestSupportOutboxHoldsAnApprovedFileToItsHash(t *testing.T) {
 		if _, err := source.ApprovalSupportFile(t.Context(), support.GetClientRef(), 0, support.GetFiles()[0]); err == nil {
 			t.Fatal("a file of a message that no longer waits was read")
 		}
+	}
+}
+
+// A computer's own unlock approves a message that its agent wrote with files, as the list offers it: once the person was
+// shown each file whole, by the review that every list gives, whether or not its card holds the files' lines. Without a
+// file named no prompt could appear, and a file that changed as the prompt stood is not approved.
+func TestSupportFilesAreApprovedByThisComputersUnlock(t *testing.T) {
+	world := newTestUnlockWorld(t)
+	files := &testApprovalFiles{files: [][]byte{[]byte("step 3 failed\n"), testApprovalPng}}
+	world.approver, world.remote = world.approver.WithSupportFiles(files), world.remote.WithSupportFiles(files)
+	own := world.put(world.hostId, testSupportFilesAction(t, files), "")
+	item := world.listed(world.remote, own.ApprovalId())
+	if item.Channel != ApprovalChannelUnlock || !slices.Equal(item.Decisions, []string{SidecarDecisionApprove, SidecarDecisionDeny}) || item.Review == "" ||
+		len(item.Code) != approvalCodeCount || item.UnlockRefused != "" || item.Files == nil || len(item.Files.Files) != 2 || item.Files.Withheld != "" {
+		t.Fatalf("listed as %+v with %+v", item, item.Files)
+	}
+	whole := world.listed(world.remote.WithFileText(), own.ApprovalId())
+	if !whole.Files.Files[0].InText || !strings.Contains(whole.Render.Text(), "step 3 failed") || whole.Review != item.Review {
+		t.Fatalf("a card with the files' lines: %+v, review %s beside %s", whole.Files.Files[0], whole.Review, item.Review)
+	}
+	if terminal := world.listed(world.approver, own.ApprovalId()); terminal.Channel != ApprovalChannelUnlock || terminal.Review != item.Review {
+		t.Errorf("the terminal lists %+v", terminal)
+	}
+
+	shown := testFilesShown(files)
+	for name, named := range map[string][]string{"none": nil, "one missing": shown[:1], "another order": {shown[1], shown[0]}} {
+		if asked, err := world.remote.UnlockAsk(t.Context(), own.ApprovalId(), named); asked != nil || !errors.Is(err, ErrApprovalFilesUnshown) {
+			t.Errorf("asked with %s named: %+v, %v", name, asked, err)
+		}
+	}
+	asked, err := world.remote.WithFileText().UnlockAsk(t.Context(), own.ApprovalId(), shown)
+	if err != nil || asked.Review != item.Review || asked.Code != item.Code || asked.Act != "send a message to URnetwork's support with 2 files" {
+		t.Fatalf("asked %+v, %v", asked, err)
+	}
+	held := files.files[0]
+	files.files[0] = []byte("step 3 passed\n")
+	if err := world.remote.ApproveUnlocked(t.Context(), asked, nil); !errors.Is(err, ErrApprovalUnlockChanged) || world.decisionCount() != 0 {
+		t.Errorf("a file that changed behind the prompt: %v", err)
+	}
+	changed := world.listed(world.remote, own.ApprovalId())
+	if changed.Channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED || !slices.Equal(changed.Decisions, []string{SidecarDecisionDeny}) || changed.Review != "" ||
+		changed.UnlockRefused != ApprovalsUnlockUnshown || !slices.Equal(changed.Instead, []string{"presence"}) {
+		t.Errorf("a changed file is listed as %+v", changed)
+	}
+	files.files[0] = held
+	if err := world.remote.ApproveUnlocked(t.Context(), asked, nil); err != nil || world.decisionCount() != 1 || !world.lastDecision().Binds(own) {
+		t.Fatalf("approved: %v, %d decisions", err, world.decisionCount())
+	}
+}
+
+// approvals.unlock asks the person only once the app named each file as shown, and its list names them without a line of
+// theirs, which approvals.file alone answers.
+func TestApprovalsUnlockTakesTheFilesShown(t *testing.T) {
+	world := newTestUnlockWorld(t)
+	files := &testApprovalFiles{files: [][]byte{[]byte("step 3 failed\n")}}
+	world.remote = world.remote.WithSupportFiles(files)
+	unlock := &testPersonUnlock{prompts: make(chan *testPersonPrompt, 1)}
+	core, instance, _ := newIdentityTestSidecar(t)
+	core.instance = instance
+	method := DaemonApprovalsUnlockMethods(&DaemonApprovalsUnlockArgs{
+		UnderHarness: func(context.Context, *DaemonCall) bool { return false },
+		Unlock:       func() PersonUnlock { return unlock },
+		Approver:     func(*Sidecar) (DaemonApprovalsUnlockClient, error) { return world.remote, nil },
+	})[0]
+	own := world.put(world.hostId, testSupportFilesAction(t, files), "")
+	item := world.listed(world.remote, own.ApprovalId())
+	if strings.Contains(item.Render.Text(), "step 3 failed") {
+		t.Errorf("the list holds the file: %s", item.Render.Text())
+	}
+	call := func(filesShown []string) chan testApprovalsUnlockAnswer {
+		params, err := json.Marshal(&DaemonApprovalsUnlockParams{ApprovalId: own.ApprovalId(), Review: item.Review, FilesShown: filesShown})
+		if err != nil {
+			t.Fatal(err)
+		}
+		answers := make(chan testApprovalsUnlockAnswer, 1)
+		go func() {
+			result, err := method.Handler(t.Context(), &DaemonCall{
+				Hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 100}, Params: params, NetworkId: testNetworkId, Sidecar: core,
+				Confirmed: true, SessionDone: make(chan struct{}),
+			})
+			reply, _ := result.(*DaemonApprovalsUnlockReply)
+			answers <- testApprovalsUnlockAnswer{reply: reply, err: err}
+		}()
+		return answers
+	}
+	if answer := <-call(nil); answer.err != nil || answer.reply.Refused != ApprovalsUnlockUnshown || len(unlock.prompts) != 0 {
+		t.Fatalf("no file named: %+v, %v", answer.reply, answer.err)
+	}
+	answers := call(testFilesShown(files))
+	shown := <-unlock.prompts
+	if shown.Act != "send a message to URnetwork's support with 1 file" || shown.Code != item.Code {
+		t.Errorf("the prompt: %+v", shown.PersonUnlockPrompt)
+	}
+	shown.answer <- nil
+	if answer := <-answers; answer.err != nil || !answer.reply.Approved || world.decisionCount() != 1 || !world.lastDecision().Binds(own) {
+		t.Fatalf("approved: %+v, %v", answer.reply, answer.err)
 	}
 }

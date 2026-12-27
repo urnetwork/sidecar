@@ -259,8 +259,8 @@ func TestGateM4ItemsSayWhatTheExitShows(t *testing.T) {
 	if row := find("§22.9's Browsers row on the page Worker"); !slices.Contains(names(row), "TestVaultRecordOpensOverHttpsAlone") || row.External == "" {
 		t.Errorf("the Browsers row: %+v", row)
 	}
-	if row := find("the MLS legs of FS-97 and of FS-106's page Worker case"); !nothingToRun(row) || !strings.HasPrefix(row.External, "people") {
-		t.Errorf("the MLS legs: %+v", row)
+	if row := find("the page Worker's last use"); !slices.Contains(names(row), "TestABrowserIsStaleOnceItSignedNoKeyFor90Days") || row.External != "" {
+		t.Errorf("the page Worker's last use: %+v", row)
 	}
 	if row := find("suspension within one epoch"); !slices.Contains(names(row), "TestAclContractGateHoldsASuspensionWithinItsHeadsInterval") {
 		t.Errorf("suspension: %+v", row)

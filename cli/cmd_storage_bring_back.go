@@ -6,6 +6,7 @@
 //	choose   what isn't here is listed with a number each, and the person types which
 //	bring    the daemon brings it, also after ur ended: the same command shows how far it is
 //
+// ur storage import --copy takes the full copy on this device in place of files, where that has what the storage doesn't.
 // ur storage import --give-up lets go of what was picked, or of the storage that an earlier import brought beside this one.
 
 package cli
@@ -47,6 +48,24 @@ func runUrStorageImport(ctx context.Context, cli *urCli, network string, dir str
 	if err != nil {
 		return err
 	}
+	return runUrStorageImportOf(ctx, cli, network, "the files in "+absolute, "these files are never changed or deleted",
+		sidecar.StorageBringBackAct{Act: sidecar.StorageBringBackActCheck, Dir: absolute})
+}
+
+// ur storage import --copy: see the file header.
+func runUrStorageImportCopy(ctx context.Context, cli *urCli, network string) error {
+	page, err := (&urStorageBringBack{cli: cli, network: network}).page(ctx)
+	if err != nil {
+		return err
+	}
+	if !page.CanPickCopy {
+		return errors.New("this device has no full copy with changes that your network's storage doesn't have")
+	}
+	return runUrStorageImportOf(ctx, cli, network, "the full copy on this device", "the copy stays as it is",
+		sidecar.StorageBringBackAct{Act: sidecar.StorageBringBackActCheckCopy})
+}
+
+func runUrStorageImportOf(ctx context.Context, cli *urCli, network string, what string, stays string, act sidecar.StorageBringBackAct) error {
 	back := &urStorageBringBack{cli: cli, network: network, teller: urStorageTeller{cli: cli}}
 	page, err := back.page(ctx)
 	if err != nil {
@@ -59,7 +78,7 @@ func runUrStorageImport(ctx context.Context, cli *urCli, network string, dir str
 		cli.printf("files are coming back already\n")
 		return back.follow(ctx)
 	}
-	question := fmt.Sprintf("Compare the files in %s with your network's storage? Nothing changes until you choose what comes back, and these files are never changed or deleted.", absolute)
+	question := fmt.Sprintf("Compare %s with your network's storage? Nothing changes until you choose what comes back, and %s.", what, stays)
 	if page.Stage != sidecar.StorageBringBackPick && page.Stage != sidecar.StorageBringBackDone {
 		question = "This lets go of the files that were picked before. " + question
 	}
@@ -71,7 +90,7 @@ func runUrStorageImport(ctx context.Context, cli *urCli, network string, dir str
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := back.act(ctx, sidecar.StorageBringBackAct{Act: sidecar.StorageBringBackActCheck, Dir: absolute}); err != nil {
+	if err := back.act(ctx, act); err != nil {
 		return err
 	}
 	return back.goOn(ctx)
