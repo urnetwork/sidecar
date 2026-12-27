@@ -310,6 +310,7 @@ gkm_verify_credential.go
 gkm_verify_delivery.go
 gkm_verify_rotation.go
 gkm_welcome_watch.go
+gkm_worker_use.go
 gkm_yield.go
 harness_mark.go
 id.go
@@ -351,6 +352,7 @@ identity_revoke_plan.go
 identity_revoke_read.go
 identity_revoke_self.go
 identity_sign.go
+identity_worker_use.go
 keys_instance.go
 keys_keychain.go
 keys_keychain_stream.go

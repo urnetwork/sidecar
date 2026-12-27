@@ -2,12 +2,11 @@ package fault
 
 // FS-97's M4 cases (§22.8; §7.10's stale row and §22.7's stale rows, D-TEAM-29; TEAM-M4-01) on T2, run on CORE-M4-02's
 // act: a personal network's owner re-enrolls a page Worker weekly for a year, and the owner's consented device, a
-// running sidecar.Sidecar, admits each in an act that also revokes, as removed, each of the owner's Workers that §10.9
-// removed as stale from every group the device is a leaf of that seated it, so the Workers it holds stop growing after
-// 13 weeks; a Worker back by KF5's resync or KF2's re-add is never revoked, nor one no group of the device seated; a
-// kill between an act's revocations and its admission lands each statement once after the restart; and a Worker that
-// resyncs after the act's decision, or while the act waits on a retry, is not revoked. The cleanup list is the same at
-// two devices at one pin.
+// running sidecar.Sidecar, admits each in an act that also revokes, as removed, each of the owner's Workers that has not
+// run for stale_leaf_days, so the Workers it holds stop growing after 13 weeks; a Worker that runs again is never
+// revoked, nor one whose last use nothing says; a kill between an act's revocations and its admission lands each
+// statement once after the restart; and a Worker that runs after the act's decision, or while the act waits on a retry,
+// is not revoked. The cleanup list is the same at two devices at one pin.
 //
 // The world: the admission suite's network (sidecartest.AdmissionNet), every verifier of it compared after each entry,
 // on the Net's FakeApi, where the owner's device enrolls and posts its acts as any sidecar does. That log is a hosted
@@ -15,9 +14,9 @@ package fault
 // Community the owner's device, which holds no storage engines, would find its log on an island it cannot open
 // ("storage store unreachable") and post none of its acts. The device's
 // authority is the suite's reference state, read through fs97Authority as TEAM-M2-10's ConfigAuthority reads a
-// follower's, since no host here runs a ConfigClient for the device. Its group view is sidecartest.FakeStaleGroupView
-// until a host installs KEYS-M4-01's; the groups' calendar is a fake clock of its own that moves a week each
-// re-enrollment and judges §10.9's 90 days plus the day a writer leaf waits past them. The Net's clock, which api and
+// follower's, since no host here runs a ConfigClient for the device. When its Workers last ran is
+// sidecartest.FakeWorkerUses', whose calendar is a fake clock of its own that moves a week each re-enrollment; the real
+// one, over ReaderKeys at gkm, is gkm_worker_use_test.go's. The Net's clock, which api and
 // the sidecar read, does not move by weeks: the sidecar would then run a year of token refreshes and key upkeep that
 // no part of this row is about, and nothing the log or the act decides here reads that clock beyond a statement's
 // not_after.
@@ -49,11 +48,10 @@ const (
 	// How long, in real time, one of these schedules may run before it fails: only a failure's bound, since every
 	// wait is a call's or a monitor's.
 	fs97Timeout = 5 * time.Minute
-	// A week of the groups' calendar.
+	// A week of the Workers' calendar.
 	fs97Week = 7 * 24 * time.Hour
-	// §10.9: a leaf is due for its stale Remove stale_leaf_days (90) after its last change, and a writer leaf commits
-	// one a day past that.
-	fs97StaleAfter = 91 * 24 * time.Hour
+	// stale_leaf_days (90) after its last use a Worker is stale.
+	fs97StaleAfter = sidecartest.FakeWorkerStaleAfter
 )
 
 // A page Worker's capability bits (§18.8).
@@ -151,22 +149,18 @@ type fs97Landed struct {
 }
 
 // The world: the suite's network on the Net's api, the owner's device enrolled there and admitted, its group view, and
-// the groups' calendar.
+// the Workers' calendar.
 type fs97World struct {
-	t      *testing.T
-	ctx    context.Context
-	net    *sidecartest.Net
-	api    *sidecartest.FakeApi
-	suite  *sidecartest.AdmissionNet
-	device *sidecartest.TestSidecar
-	view   *sidecartest.FakeStaleGroupView
-	groups *sidecartest.FakeClock
+	t        *testing.T
+	ctx      context.Context
+	net      *sidecartest.Net
+	api      *sidecartest.FakeApi
+	suite    *sidecartest.AdmissionNet
+	device   *sidecartest.TestSidecar
+	view     *sidecartest.FakeWorkerUses
+	calendar *sidecartest.FakeClock
 	// the owner, whose Workers these are
 	memberId sidecar.Id
-	// the groups the device is a leaf of, each seating every Worker this world seats: a records repo's and the
-	// config group
-	groupIds []sidecar.Id
-	epoch    uint64
 }
 
 func newFs97World(t *testing.T) *fs97World {
@@ -220,6 +214,7 @@ func newFs97WorldOn(t *testing.T, beforeDevice func(net *sidecartest.Net)) *fs97
 		IdentityAlg:       "mldsa65-ed25519",
 		MemberId:          owner.MemberId.Bytes(),
 	}))
+	calendar := sidecartest.NewFakeClock(net.Clock().Now())
 	world := &fs97World{
 		t:        t,
 		ctx:      ctx,
@@ -227,29 +222,20 @@ func newFs97WorldOn(t *testing.T, beforeDevice func(net *sidecartest.Net)) *fs97
 		api:      api,
 		suite:    suite,
 		device:   device,
-		view:     sidecartest.NewFakeStaleGroupView(),
-		groups:   sidecartest.NewFakeClock(net.Clock().Now()),
+		view:     sidecartest.NewFakeWorkerUses(calendar),
+		calendar: calendar,
 		memberId: owner.MemberId,
-		groupIds: []sidecar.Id{suite.Id("records group"), suite.Id("config group")},
 	}
 	world.install()
 	return world
 }
 
-// Installs the authority and the group view on the device's running Sidecar, as its host does at each start.
+// Installs the authority and the Workers' last uses on the device's running Sidecar, as its host does at each start.
 func (self *fs97World) install() {
 	self.t.Helper()
 	running := self.device.Sidecar()
 	self.t.Cleanup(running.InstallAuthority(fs97Authority{suite: self.suite}))
-	self.t.Cleanup(running.InstallStaleGroupView(self.view))
-}
-
-// Sets a Worker's leaf in every group the device is a leaf of.
-func (self *fs97World) setLeaves(workerId sidecar.Id, state sidecar.SidecarStaleLeafState, lastChange time.Time) {
-	self.epoch += 1
-	for _, groupId := range self.groupIds {
-		self.view.SetLeaf(groupId, workerId, self.epoch, state, true, lastChange)
-	}
+	self.t.Cleanup(running.InstallWorkerUseView(self.view))
 }
 
 // The owner's device admits worker, a page Worker of the owner, by ur approve's path: the act that carries its stale
@@ -271,14 +257,14 @@ func (self *fs97World) admit(worker *sidecartest.AdmissionDevice) error {
 	return err
 }
 
-// admit, failing the test unless the act lands, then the Worker seated live in each group from now.
+// admit, failing the test unless the act lands, then the Worker in use from now.
 func (self *fs97World) enroll(label string) *sidecartest.AdmissionDevice {
 	self.t.Helper()
 	worker := self.suite.Device(label, self.memberId)
 	if err := self.admit(worker); err != nil {
 		self.t.Fatalf("%s's admission: %v", label, err)
 	}
-	self.setLeaves(worker.SidecarId, sidecar.SidecarStaleLeafLive, self.groups.Now())
+	self.view.SetUse(worker.SidecarId, self.calendar.Now())
 	return worker
 }
 
@@ -413,7 +399,7 @@ func (self *fs97World) secondDevice() *sidecar.ConfigState {
 	}
 }
 
-// One of the year's Workers: its device, the week it enrolled, its leaf's last change and whether the log revoked it.
+// One of the year's Workers: its device, the week it enrolled, its last use and whether the log revoked it.
 type fs97Worker struct {
 	device     *sidecartest.AdmissionDevice
 	week       int
@@ -421,41 +407,34 @@ type fs97Worker struct {
 	revoked    bool
 }
 
-// FS-97's main case: a page Worker re-enrolled every week for a year. Each evicted Worker's leaf last changes at its
-// eviction, the next week's enrollment, and §10.9 removes it as stale 91 days on: another member's leaf committed that
-// Remove first for an odd week's Worker, while an even week's is due and the owner's device, a writer leaf, commits it
-// itself after the person's confirmation and before the revocation posts. Each admission's act revokes, before it
-// admits, exactly the Workers stale in every group that seated them, so the owner's admitted Workers stop growing at
-// 14 after 13 weeks and stay there through a base mid-year, the count every verifier agrees on. At the year's end the
-// cleanup list from 90% of the cap is each but the newest, oldest first, and the same at a second device at one pin.
+// FS-97's main case: a page Worker re-enrolled every week for a year. Each evicted Worker last runs at its eviction, the
+// next week's enrollment, and is stale 90 days on. Each admission's act revokes, before it admits, exactly the stale
+// Workers, so the owner's admitted Workers stop growing at 14 after 13 weeks and stay there through a base mid-year, the
+// count every verifier agrees on. At the year's end the cleanup list from 90% of the cap is each but the newest, oldest
+// first, and the same at a second device at one pin.
 func TestFs97WeeklyReEnrollmentForAYearStopsGrowingAfterThirteenWeeks(t *testing.T) {
 	world := newFs97World(t)
 	workers := []*fs97Worker{}
 	counts := []int{}
 	for week := range 52 {
 		if 0 < week {
-			world.groups.Advance(fs97Week)
-			// this week's enrollment evicts last week's Worker: its leaf's last change
+			world.calendar.Advance(fs97Week)
+			// this week's enrollment evicts last week's Worker: its last use
 			evicted := workers[week-1]
-			evicted.lastChange = world.groups.Now()
-			world.setLeaves(evicted.device.SidecarId, sidecar.SidecarStaleLeafLive, evicted.lastChange)
+			evicted.lastChange = world.calendar.Now()
+			world.view.SetUse(evicted.device.SidecarId, evicted.lastChange)
 		}
 		wantRevoked := []sidecar.Id{}
 		for _, worker := range workers {
-			if worker.revoked || world.groups.Now().Sub(worker.lastChange) < fs97StaleAfter {
+			if worker.revoked || world.calendar.Now().Sub(worker.lastChange) < fs97StaleAfter {
 				continue
 			}
-			state := sidecar.SidecarStaleLeafRemoved
-			if worker.week%2 == 0 {
-				state = sidecar.SidecarStaleLeafDue
-			}
-			world.setLeaves(worker.device.SidecarId, state, worker.lastChange)
 			wantRevoked = append(wantRevoked, worker.device.SidecarId)
 		}
 
 		tip := world.suite.Tip().GetVersion()
 		worker := &fs97Worker{device: world.enroll(fmt.Sprintf("owner page worker %d", week)), week: week}
-		worker.lastChange = world.groups.Now()
+		worker.lastChange = world.calendar.Now()
 		workers = append(workers, worker)
 		world.requireAct(fmt.Sprintf("week %d", week), world.landedAfter(tip), wantRevoked, worker.device.SidecarId)
 		for _, other := range workers {
@@ -475,18 +454,6 @@ func TestFs97WeeklyReEnrollmentForAYearStopsGrowingAfterThirteenWeeks(t *testing
 	}
 	if slices.Max(counts) != 14 || slices.Index(counts, 14) != 13 {
 		t.Errorf("the admitted Workers by week: %v", counts)
-	}
-
-	// every due Remove the device committed: in each group, for each even week's revoked Worker, before its revocation
-	commits := world.view.Commits()
-	wantCommits := 0
-	for _, worker := range workers {
-		if worker.revoked && worker.week%2 == 0 {
-			wantCommits += len(world.groupIds)
-		}
-	}
-	if len(commits) != wantCommits {
-		t.Errorf("%d stale Removes committed, want %d", len(commits), wantCommits)
 	}
 
 	state := world.suite.State()
@@ -518,48 +485,40 @@ func TestFs97WeeklyReEnrollmentForAYearStopsGrowingAfterThirteenWeeks(t *testing
 	world.suite.CheckAgreement()
 }
 
-// A Worker back in its groups is never revoked: one that resynced by an external commit (KF5) holds its leaf in each
-// again, and one a writer re-added by a late Add (KF2) holds one in a group again though another still shows it
-// removed, so neither is stale in every group that seated it. Once each goes 91 days unchanged again, the next
-// admission revokes both.
-func TestFs97AWorkerBackByAResyncOrAReAddIsNeverRevoked(t *testing.T) {
+// A Worker that runs again, however long it was closed, is never revoked; once it has been closed for 90 days again, the
+// next admission revokes it.
+func TestFs97AWorkerThatRunsAgainIsNeverRevoked(t *testing.T) {
 	world := newFs97World(t)
-	resynced := world.enroll("owner page worker resynced")
-	readded := world.enroll("owner page worker re-added")
-	world.groups.Advance(fs97StaleAfter)
-	world.setLeaves(resynced.SidecarId, sidecar.SidecarStaleLeafRemoved, world.groups.Now().Add(-fs97StaleAfter))
-	world.setLeaves(readded.SidecarId, sidecar.SidecarStaleLeafRemoved, world.groups.Now().Add(-fs97StaleAfter))
-
-	world.setLeaves(resynced.SidecarId, sidecar.SidecarStaleLeafLive, world.groups.Now())
-	world.view.SetLeaf(world.groupIds[0], readded.SidecarId, 99, sidecar.SidecarStaleLeafLive, true, world.groups.Now())
+	back := world.enroll("owner page worker back")
+	world.calendar.Advance(4 * fs97StaleAfter)
+	world.view.SetUse(back.SidecarId, world.calendar.Now())
 	tip := world.suite.Tip().GetVersion()
 	next := world.enroll("owner page worker next")
-	world.requireAct("after the resync and the re-add", world.landedAfter(tip), nil, next.SidecarId)
+	world.requireAct("after it ran again", world.landedAfter(tip), nil, next.SidecarId)
 
-	world.groups.Advance(fs97StaleAfter)
-	world.setLeaves(resynced.SidecarId, sidecar.SidecarStaleLeafRemoved, world.groups.Now().Add(-fs97StaleAfter))
-	world.setLeaves(readded.SidecarId, sidecar.SidecarStaleLeafRemoved, world.groups.Now().Add(-fs97StaleAfter))
+	world.calendar.Advance(fs97StaleAfter)
+	world.view.SetUse(next.SidecarId, world.calendar.Now())
 	tip = world.suite.Tip().GetVersion()
 	last := world.enroll("owner page worker last")
-	world.requireAct("91 days after", world.landedAfter(tip), []sidecar.Id{resynced.SidecarId, readded.SidecarId}, last.SidecarId)
+	world.requireAct("90 days after", world.landedAfter(tip), []sidecar.Id{back.SidecarId}, last.SidecarId)
 	if ids := world.pageWorkerIds(); !slices.Equal(ids, []sidecar.Id{next.SidecarId, last.SidecarId}) {
 		t.Errorf("page Workers %v", ids)
 	}
 }
 
-// D-TEAM-29's "at least one": a Worker no group of the admitting device seated, such as one reading by wraps alone, is
-// never revoked in an act, however old; the member's device offers it instead, which the log never sees.
-func TestFs97AWorkerNoGroupOfTheDeviceSeatedIsNeverRevoked(t *testing.T) {
+// D-TEAM-29: a Worker whose last use nothing says is never revoked in an act, however old; the member's device offers it
+// instead, which the log never sees.
+func TestFs97AWorkerWithoutAKnownLastUseIsNeverRevoked(t *testing.T) {
 	world := newFs97World(t)
-	unseated := world.suite.Device("owner page worker unseated", world.memberId)
-	if err := world.admit(unseated); err != nil {
+	unread := world.suite.Device("owner page worker unread", world.memberId)
+	if err := world.admit(unread); err != nil {
 		t.Fatal(err)
 	}
-	world.groups.Advance(400 * 24 * time.Hour)
+	world.calendar.Advance(400 * 24 * time.Hour)
 	tip := world.suite.Tip().GetVersion()
 	next := world.enroll("owner page worker next")
 	world.requireAct("400 days on", world.landedAfter(tip), nil, next.SidecarId)
-	if ids := world.pageWorkerIds(); !slices.Contains(ids, unseated.SidecarId) {
+	if ids := world.pageWorkerIds(); !slices.Contains(ids, unread.SidecarId) {
 		t.Errorf("page Workers %v", ids)
 	}
 }
@@ -571,9 +530,7 @@ func TestFs97AKillBetweenTheRevocationsAndTheAdmissionLandsEachOnce(t *testing.T
 	world := newFs97World(t)
 	first := world.enroll("owner page worker 1")
 	second := world.enroll("owner page worker 2")
-	world.groups.Advance(fs97StaleAfter)
-	world.setLeaves(first.SidecarId, sidecar.SidecarStaleLeafRemoved, world.groups.Now().Add(-fs97StaleAfter))
-	world.setLeaves(second.SidecarId, sidecar.SidecarStaleLeafRemoved, world.groups.Now().Add(-fs97StaleAfter))
+	world.calendar.Advance(fs97StaleAfter)
 
 	tip := world.suite.Tip().GetVersion()
 	if _, err := world.net.Faults().Add(&sidecartest.FaultPlan{
@@ -606,30 +563,28 @@ func TestFs97AKillBetweenTheRevocationsAndTheAdmissionLandsEachOnce(t *testing.T
 	}
 }
 
-// A Worker that resyncs after the act decided to revoke it is not revoked: once between the decision and the first
-// post, which re-checks at each group's current epoch, and once while the act waits on a retry after a post that never
-// reached api. Each time the revocation is dropped unposted and the admission goes.
-func TestFs97AWorkerThatResyncsBeforeThePostOrDuringARetryIsNotRevoked(t *testing.T) {
+// A Worker that runs again after the act decided to revoke it is not revoked: once between the decision and the first
+// post, which reads its last use again, and once while the act waits on a retry after a post that never reached api. Each
+// time the revocation is dropped unposted and the admission goes.
+func TestFs97AWorkerThatRunsBeforeThePostOrDuringARetryIsNotRevoked(t *testing.T) {
 	world := newFs97World(t)
 	early := world.enroll("owner page worker early")
-	world.groups.Advance(fs97StaleAfter)
-	world.setLeaves(early.SidecarId, sidecar.SidecarStaleLeafRemoved, world.groups.Now().Add(-fs97StaleAfter))
-	// the act's first answer decides; the post's re-check, its second, finds the Worker resynced (KF5)
+	world.calendar.Advance(fs97StaleAfter)
+	// the act's first answer decides; the post's re-check, its second, finds that the Worker ran
 	answers := 0
 	world.view.SetBeforeAnswer(func() {
 		answers += 1
 		if answers == 2 {
-			world.setLeaves(early.SidecarId, sidecar.SidecarStaleLeafLive, world.groups.Now())
+			world.view.SetUse(early.SidecarId, world.calendar.Now())
 		}
 	})
 	tip := world.suite.Tip().GetVersion()
 	second := world.enroll("owner page worker second")
 	world.view.SetBeforeAnswer(nil)
-	world.requireAct("resynced before the post", world.landedAfter(tip), nil, second.SidecarId)
+	world.requireAct("ran before the post", world.landedAfter(tip), nil, second.SidecarId)
 
-	world.groups.Advance(fs97StaleAfter)
-	world.setLeaves(early.SidecarId, sidecar.SidecarStaleLeafRemoved, world.groups.Now().Add(-fs97StaleAfter))
-	world.setLeaves(second.SidecarId, sidecar.SidecarStaleLeafLive, world.groups.Now())
+	world.calendar.Advance(fs97StaleAfter)
+	world.view.SetUse(second.SidecarId, world.calendar.Now())
 	tip = world.suite.Tip().GetVersion()
 	if _, err := world.net.Faults().Add(&sidecartest.FaultPlan{
 		Op: sidecartest.FaultOpHttp, KeyPrefix: "/network/config/delta", Result: sidecartest.FailBeforeApply,
@@ -643,12 +598,12 @@ func TestFs97AWorkerThatResyncsBeforeThePostOrDuringARetryIsNotRevoked(t *testin
 	if landed := world.landedAfter(tip); len(landed) != 0 {
 		t.Fatalf("landed %+v before the retry", landed)
 	}
-	world.setLeaves(early.SidecarId, sidecar.SidecarStaleLeafLive, world.groups.Now())
+	world.view.SetUse(early.SidecarId, world.calendar.Now())
 	if err := world.device.Sidecar().PostPendingStatements(world.ctx); err != nil {
 		t.Fatal(err)
 	}
 	world.suite.Sync()
-	world.requireAct("resynced during the retry", world.landedAfter(tip), nil, third.SidecarId)
+	world.requireAct("ran during the retry", world.landedAfter(tip), nil, third.SidecarId)
 	if ids := world.pageWorkerIds(); len(ids) != 3 {
 		t.Errorf("page Workers %v", ids)
 	}

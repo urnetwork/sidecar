@@ -1,29 +1,25 @@
 // §7.10's stale row on the device (CORE-M4-02, D-TEAM-29, D-CORE-20, FS-97): the act that admits a member's page Worker,
 // signed by the member's consented device or an admin's, also signs SidecarRevoke{reason: removed} for each of that
-// member's page Workers this device sees as stale, so evictions pile up only as the row bounds. A Worker is stale here
-// when at least one group this device is a leaf of seated it, and in every such group §10.9 removed its leaf as stale
-// with no later Add or resync (KF2, KF5), or it is due for that Remove (stale_leaf_days past its leaf's last change)
-// and this device, a writer leaf there, commits the Remove first. The revocations ride the act: they add no second
-// confirmation and no second presence check (D-CORE-20, owner decision 187), and the act posts them before the
-// admission, so the room they free counts at config_admissions' cap (§20.7).
+// member's page Workers that has not run for stale_leaf_days, so closed browsers leave the list and evictions pile up
+// only as the row bounds. The revocations ride the act: they add no second confirmation and no second presence check
+// (D-CORE-20, owner decision 187), and the act posts them before the admission, so the room they free counts at
+// config_admissions' cap (§20.7).
 //
-// The decision is made at each group's current epoch, fetched first, and again before each post or retry (§5.9): a
-// revocation whose Worker holds a leaf again is dropped unposted, and a due Remove is committed only then, after the
-// person confirmed and the presence check passed. The act's records keep, beside each pending statement, its act and
-// place in it and, for a stale revocation, its Worker, so PostPendingStatements reposts the same bytes in act order and
-// re-checks each (identity_pending.go).
+// When a Worker last ran is read from its newest ReaderKey, which every device that runs replaces within 7 days and signs
+// itself (gkm_worker_use.go's view, which the clients install, InstallWorkerUseView). It is read as the act is built, and
+// again before each post or retry (§5.9): a revocation whose Worker ran again is dropped unposted. The act's records keep,
+// beside each pending statement, its act and place in it and, for a stale revocation, its Worker, so
+// PostPendingStatements reposts the same bytes in act order and re-checks each (identity_pending.go).
 //
-// Who revokes what (owner decision 126): an admin's device revokes only the Workers it saw so removed and offers none,
-// leaving the member's live devices to the member; the member's consented device revokes the same way those its groups
-// show, and offers the member's other page Workers, each with its leaf's last change, to revoke through §5.6's calls.
-// A Worker no group of this device seated is never revoked here. For an AdminSet member's Worker at k > 1, each
-// revocation is its own AuthorityProposal beside the admission's, the admitting device counting as one (§7.9's counted
-// row).
+// Who revokes what (owner decision 126): an admin's device revokes only the Workers it reads as stale and offers none,
+// leaving the member's live devices to the member; the member's consented device revokes the same, and offers the
+// member's other page Workers, each with its last use, to revoke through §5.6's calls. A Worker that gkm has no ReaderKey
+// of is never revoked here. For an AdminSet member's Worker at k > 1, each revocation is its own AuthorityProposal
+// beside the admission's, the admitting device counting as one (§7.9's counted row).
 //
-// The group view is KEYS-M4-01's, which its gkm client installs (InstallStaleGroupView). With none installed this device
-// sees no group, so it revokes nothing and offers every Worker: no revocation is ever signed without the evidence. The
-// page Workers are the member's read_only member devices, which SidecarAuthority.MemberDevices lists (TEAM-M4-01's
-// ConfigState.PageWorkers). On every leg: root Id, no connect type.
+// With no view installed this device revokes nothing and offers every Worker: no revocation is ever signed without the
+// evidence. The page Workers are the member's devices that run in a browser, the full ones (owner decision 1436's bit)
+// and the read_only ones. On every leg: root Id, no connect type.
 
 package sidecar
 
@@ -33,8 +29,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
-	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -44,40 +38,19 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// What a page Worker's leaf is in one group this device is a leaf of, at the group's current epoch.
-type SidecarStaleLeafState int
-
-const (
-	// It holds a leaf: never removed, or back by an Add or a resync after a stale Remove (KF2, KF5), and not due.
-	SidecarStaleLeafLive SidecarStaleLeafState = iota + 1
-	// §10.9 removed its leaf as stale, with no later Add or resync.
-	SidecarStaleLeafRemoved
-	// stale_leaf_days past its leaf's last change: due for §10.9's stale Remove, which a writer leaf commits.
-	SidecarStaleLeafDue
-)
-
-// One page Worker's leaf in one group this device is a leaf of that seated it, at that group's current epoch.
-type SidecarStaleLeaf struct {
-	GroupId  Id
+// When one page Worker last ran, as this device reads it.
+type SidecarWorkerUse struct {
 	WorkerId Id
-	// The epoch it was judged at, which the view fetched first.
-	Epoch uint64
-	State SidecarStaleLeafState
-	// Whether this device is a writer leaf of the group, so it may commit a due Remove (§10.9's Remove row).
-	Writer bool
-	// The leaf's last change, by the epochs' times; zero where none is known.
+	// When its newest ReaderKey was made, or it was let in where that is later. A Worker that runs makes one within 7 days.
 	LastChange time.Time
+	// stale_leaf_days have passed since.
+	Stale bool
 }
 
-// What §7.10's stale row reads of this device's MLS groups: KEYS-M4-01's group view, over its gkm client. Safe for
-// concurrent use.
-type SidecarStaleGroupView interface {
-	// Fetches the current epoch of each group this device is a leaf of, then answers each of workerIds' leaves in the
-	// groups among them that seated it. A Worker no such group seated has no leaf in the answer.
-	StaleLeaves(ctx context.Context, workerIds []Id) ([]*SidecarStaleLeaf, error)
-	// Commits §10.9's stale Remove of workerId's leaf in groupId as a writer leaf there, at the group's current epoch,
-	// once its staleness still holds. An error leaves the leaf as it was.
-	CommitStaleRemove(ctx context.Context, groupId Id, workerId Id) error
+// What says when page Workers last ran: this device's gkm client (GkmGroupClient.WorkerUses). Safe for concurrent use.
+type SidecarWorkerUseView interface {
+	// Reads when each of workerIds last ran. A Worker that nothing says it of has none in the answer.
+	WorkerUses(ctx context.Context, workerIds []Id) ([]*SidecarWorkerUse, error)
 }
 
 // An authority that also answers §7.9's several row for a statement this device would sign, as ConfigAuthority does.
@@ -98,92 +71,24 @@ type SidecarStaleRevocations struct {
 	Offered []MemberDevice
 }
 
-// The view an act reads, under its own lock.
-type sidecarStaleGroupViews struct {
-	stateLock sync.Mutex
-	view      SidecarStaleGroupView
-}
-
-// Installs view as this device's group view, which stale revocations read, replacing any before; the answer removes
-// it, if it is still the installed one. KEYS-M4-01's gkm client installs it; a test installs a fake.
-func (self *Sidecar) InstallStaleGroupView(view SidecarStaleGroupView) func() {
-	func() {
-		self.staleGroupViews.stateLock.Lock()
-		defer self.staleGroupViews.stateLock.Unlock()
-		self.staleGroupViews.view = view
-	}()
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			self.staleGroupViews.stateLock.Lock()
-			defer self.staleGroupViews.stateLock.Unlock()
-			if self.staleGroupViews.view == view {
-				self.staleGroupViews.view = nil
-			}
-		})
-	}
-}
-
-// The installed group view, nil for none.
-func (self *Sidecar) staleGroupView() SidecarStaleGroupView {
-	self.staleGroupViews.stateLock.Lock()
-	defer self.staleGroupViews.stateLock.Unlock()
-	return self.staleGroupViews.view
-}
-
 // A stale revocation's Worker, kept beside its pending statement so each post and retry re-checks it.
 type sidecarStaleRevocation struct {
 	workerId Id
 	memberId Id
 }
 
-// One page Worker this device judged stale.
-type sidecarStaleWorker struct {
-	sidecarId Id
-	// the groups whose due Remove this device commits before the revocation posts
-	dueGroupIds []Id
+// Whether a device runs in a browser: a full device of its member there, or a page that only reads (§18.8).
+func sidecarRunsInPage(capabilities uint32) bool {
+	return capabilities&(uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)|configCapabilityBrowser) != 0
 }
 
-// The verdict on one Worker's leaves: stale when at least one group seated it and every such group removed it as stale
-// or has it due with this device a writer leaf; due names those groups.
-func sidecarStaleVerdict(leaves []*SidecarStaleLeaf) (stale bool, dueGroupIds []Id) {
-	if len(leaves) == 0 {
-		return false, nil
-	}
-	for _, leaf := range leaves {
-		switch leaf.State {
-		case SidecarStaleLeafRemoved:
-		case SidecarStaleLeafDue:
-			if !leaf.Writer {
-				return false, nil
-			}
-			dueGroupIds = append(dueGroupIds, leaf.GroupId)
-		default:
-			return false, nil
-		}
-	}
-	return true, dueGroupIds
-}
-
-// Each Worker's leaves in an answer, by Worker; an answer naming a Worker it was not asked about is the view's fault.
-func sidecarStaleLeavesByWorker(leaves []*SidecarStaleLeaf, workerIds []Id) (map[Id][]*SidecarStaleLeaf, error) {
-	byWorker := map[Id][]*SidecarStaleLeaf{}
-	for _, leaf := range leaves {
-		if leaf == nil || !slices.Contains(workerIds, leaf.WorkerId) {
-			return nil, errors.New("the group view answered a leaf it was not asked about")
-		}
-		byWorker[leaf.WorkerId] = append(byWorker[leaf.WorkerId], leaf)
-	}
-	return byWorker, nil
-}
-
-// The member's admitted page Workers: its read_only member devices, not revoked, the one being admitted left out.
+// The member's admitted page Workers: its devices that run in a browser, not revoked, the one being admitted left out.
 func sidecarPageWorkers(authority SidecarAuthority, memberId Id, admittedId *Id) []*AclSidecar {
 	workers := []*AclSidecar{}
 	for _, device := range authority.MemberDevices(memberId) {
 		row := device.Row
 		if row == nil || row.GetRevokedAt() != 0 || 0 < len(device.TagIds) ||
-			row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY) == 0 {
+			!sidecarRunsInPage(row.GetCapabilities()) {
 			continue
 		}
 		sidecarId, err := IdFromBytes(row.GetSidecarId())
@@ -195,11 +100,10 @@ func sidecarPageWorkers(authority SidecarAuthority, memberId Id, admittedId *Id)
 	return workers
 }
 
-// The member's page Workers this device sees as stale, judged at each group's current epoch, and, on the member's own
-// consented device, the others to offer. memberDevice says which this device is: the member's consented device, or an
-// admin's, which offers none.
+// The member's page Workers that this device reads as stale, and, on the member's own consented device, the others to
+// offer. memberDevice says which this device is: the member's consented device, or an admin's, which offers none.
 func (self *Sidecar) sidecarStaleWorkers(ctx context.Context, authority SidecarAuthority, memberId Id, admittedId *Id,
-	memberDevice bool) ([]*sidecarStaleWorker, []MemberDevice, error) {
+	memberDevice bool) ([]Id, []MemberDevice, error) {
 	workers := sidecarPageWorkers(authority, memberId, admittedId)
 	if len(workers) == 0 {
 		return nil, nil, nil
@@ -209,37 +113,27 @@ func (self *Sidecar) sidecarStaleWorkers(ctx context.Context, authority SidecarA
 		sidecarId, _ := IdFromBytes(worker.Row.GetSidecarId())
 		workerIds = append(workerIds, sidecarId)
 	}
-	byWorker := map[Id][]*SidecarStaleLeaf{}
-	if view := self.staleGroupView(); view != nil {
-		leaves, err := view.StaleLeaves(ctx, workerIds)
-		if err != nil {
-			return nil, nil, err
-		}
-		if byWorker, err = sidecarStaleLeavesByWorker(leaves, workerIds); err != nil {
-			return nil, nil, err
-		}
+	uses, err := self.readWorkerUses(ctx, workerIds)
+	if err != nil {
+		return nil, nil, err
 	}
-	stale := []*sidecarStaleWorker{}
+	staleIds := []Id{}
 	offered := []MemberDevice{}
-	for _, workerId := range workerIds {
-		leaves := byWorker[workerId]
-		if isStale, dueGroupIds := sidecarStaleVerdict(leaves); isStale {
-			stale = append(stale, &sidecarStaleWorker{sidecarId: workerId, dueGroupIds: dueGroupIds})
+	for index, workerId := range workerIds {
+		use := uses[workerId]
+		if use.Stale {
+			staleIds = append(staleIds, workerId)
 			continue
 		}
 		if !memberDevice {
 			// an admin's device offers none, leaving the member's live devices to the member (owner decision 126)
 			continue
 		}
-		offer := MemberDevice{SidecarId: workerId, ReadOnly: true, State: "live"}
-		for _, leaf := range leaves {
-			if offer.LastChange.Before(leaf.LastChange) {
-				offer.LastChange = leaf.LastChange
-			}
-		}
-		offered = append(offered, offer)
+		offered = append(offered, MemberDevice{
+			SidecarId: workerId, ReadOnly: sidecarIsPageWorker(workers[index].Row.GetCapabilities()), State: MemberDeviceLive, LastChange: use.LastChange,
+		})
 	}
-	return stale, offered, nil
+	return staleIds, offered, nil
 }
 
 // The statement header Add would set, for a statement a proposal carries: this network, the act's pin, a fresh nonce
@@ -266,10 +160,10 @@ func (self *sidecarAct) proposedStatementBytes(statement proto.Message) ([]byte,
 }
 
 // Adds, before every statement already in the act, SidecarRevoke{reason: removed} for each of memberId's page Workers
-// this device sees as stale (§7.10's stale row), admittedId being the Worker the act admits or confirms, which is never
+// this device reads as stale (§7.10's stale row), admittedId being the Worker the act admits or confirms, which is never
 // one of them. A Worker whose revocation needs k > 1 goes as its own AuthorityProposal. Answers what it revoked and,
 // on the member's own consented device, what it offers. The act must be a person's confirmation, as an admission's
-// is; with no group view installed nothing is revoked.
+// is; with no view installed nothing is revoked.
 func (self *sidecarAct) AddStaleRevocations(ctx context.Context, memberId Id, admittedId *Id) (*SidecarStaleRevocations, error) {
 	if self.ran {
 		return nil, ErrSidecarActState
@@ -291,9 +185,9 @@ func (self *sidecarAct) AddStaleRevocations(ctx context.Context, memberId Id, ad
 		self.statements = statements
 		return nil, err
 	}
-	for _, worker := range stale {
+	for _, workerId := range stale {
 		revoke := &bridge.SidecarRevoke{
-			SidecarId: worker.sidecarId.Bytes(),
+			SidecarId: workerId.Bytes(),
 			Reason:    bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
 		}
 		proposal := false
@@ -325,43 +219,31 @@ func (self *sidecarAct) AddStaleRevocations(ctx context.Context, memberId Id, ad
 		}
 		statement := self.statements[0]
 		self.statements = nil
-		statement.stale = &sidecarStaleRevocation{workerId: worker.sidecarId, memberId: memberId}
+		statement.stale = &sidecarStaleRevocation{workerId: workerId, memberId: memberId}
 		added = append(added, statement)
-		revocations.Revoked = append(revocations.Revoked, worker.sidecarId)
+		revocations.Revoked = append(revocations.Revoked, workerId)
 	}
 	self.statements = append(added, statements...)
 	return revocations, nil
 }
 
-// Re-checks a stale revocation before its post or retry: at each group's current epoch, fetched again, its Worker is
-// still stale in this device's view, and each due Remove is committed first. post false drops it unposted, its Worker
-// holding a leaf again; an error, a view that does not answer or a Remove that does not commit, leaves it pending.
+// Re-checks a stale revocation before its post or retry: its Worker, read again, has still not run for stale_leaf_days.
+// post false drops it unposted, its Worker having run again; an error, a view that does not answer, leaves it pending.
 func (self *Sidecar) recheckStaleRevocation(ctx context.Context, stale *sidecarStaleRevocation) (post bool, err error) {
-	view := self.staleGroupView()
-	if view == nil {
-		return false, errors.New("no group view to re-check a stale revocation against")
+	if self.workerUseView() == nil {
+		return false, errors.New("nothing here to re-check a stale revocation against")
 	}
 	testHookBarrier("identity.stale.recheck.before", stale.workerId.String())
-	leaves, err := view.StaleLeaves(ctx, []Id{stale.workerId})
+	uses, err := self.readWorkerUses(ctx, []Id{stale.workerId})
 	testHookBarrier("identity.stale.recheck.after", stale.workerId.String())
 	if err != nil {
 		return false, err
 	}
-	byWorker, err := sidecarStaleLeavesByWorker(leaves, []Id{stale.workerId})
-	if err != nil {
-		return false, err
-	}
-	isStale, dueGroupIds := sidecarStaleVerdict(byWorker[stale.workerId])
-	if !isStale {
+	if !uses[stale.workerId].Stale {
 		if self.log.V(1).Enabled() {
-			self.log.Infof("[identity]a stale revocation's Worker holds a leaf again: dropped unposted")
+			self.log.Infof("[identity]a stale revocation's Worker ran again: dropped unposted")
 		}
 		return false, nil
-	}
-	for _, groupId := range dueGroupIds {
-		if err := view.CommitStaleRemove(ctx, groupId, stale.workerId); err != nil {
-			return false, fmt.Errorf("a stale Remove did not commit: %w", err)
-		}
 	}
 	return true, nil
 }
