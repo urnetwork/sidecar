@@ -721,7 +721,7 @@ func (self *caseListedCluster) List(ctx context.Context, keyPrefix string, start
 // A case may leave tens of thousands of objects, so one listing of a store both counts them and says whose each is.
 func TestCaseCloseMetadataListsAStoreOnce(t *testing.T) {
 	fake := NewFakeBlobs(nil, nil, nil, nil)
-	putTestObject(t, fake, "meta-1", "gkm/kp/ab/cd.claim")
+	putTestObject(t, fake, "meta-1", "gkm/rk/ab/cd")
 	putTestObject(t, fake, "meta-1", "weather/today")
 	putTestObject(t, fake, "seg-1", "seg/ab/cd")
 	blobs := &caseListedBlobs{BlobStore: fake, listCounts: map[string]int{}}

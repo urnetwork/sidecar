@@ -2,9 +2,9 @@ package gkmschedule
 
 // FS-23's M2 case on T2 and T3 (KEYS-M2-28; I-15, D-KEYS-17, §10.5's depositor rule, DESIGN-DETAILS 6.2.5's DropKey): a
 // deposit-only principal, an agent that only deposits, into a kind that takes deposits, here the team record, which
-// §8.5 has autogroup:member and tagged subjects deposit into and its readers read, on the real subset. It fetches the
+// §8.5 has autogroup:member and tagged subjects deposit into and its readers read. It fetches the
 // drop key generation 1 publishes, follows a rotation to the next one, and is refused by every read route, its
-// group, epochs, generations, group-info, its own ReaderWraps and the recovery read. Then, with evs's gate off, a
+// group, forms, generations, its own ReaderWraps and the recovery read. Then, with evs's gate off, a
 // server that serves it an older, unexpired GenRotate after a removal is refused by the depositor itself: the older
 // drop key does not cover the shrink its own state shows, and its pin never falls; the honest answer is taken.
 //
@@ -35,7 +35,7 @@ func newFsKeysDepositWorld(t FsKeysT, newWorld FsKeysNewWorld) (*FsKeysWorld, *F
 	world.Advance()
 	world.Publish()
 	world.Create(a)
-	world.AddPending(a)
+	world.DeliverPending(a)
 	return world, a, b, depositor
 }
 
@@ -66,9 +66,7 @@ func FsKeysScheduleDepositor(t FsKeysT, newWorld FsKeysNewWorld) {
 		path   string
 	}{
 		{method: http.MethodGet, path: group},
-		{method: http.MethodGet, path: group + "/epochs?after=0"},
 		{method: http.MethodGet, path: group + "/gen?since=0"},
-		{method: http.MethodGet, path: group + "/group-info"},
 		{method: http.MethodGet, path: group + "/wraps/2?recipient=" + fsKeysRecipient(depositor.SidecarId())},
 		{method: http.MethodGet, path: "/gkm/repos/" + sidecar.EvsKeyId(world.RepoId) + "/forms"},
 		{method: http.MethodGet, path: "/gkm/recovery/" + sidecar.EvsKeyId(world.MemberId) + "/wraps"},

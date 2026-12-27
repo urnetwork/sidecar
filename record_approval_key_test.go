@@ -170,7 +170,7 @@ func TestAKeyHereApprovesWhatIsListedAndTakenBack(t *testing.T) {
 			item.Review == "" || item.Code == "" || item.UnlockRefused != ApprovalsUnlockNotSingle || item.Instead != nil {
 			t.Fatalf("%s: listed as %+v", test.act, item)
 		}
-		asked, err := world.remote.UnlockAsk(t.Context(), request.ApprovalId())
+		asked, err := world.remote.UnlockAsk(t.Context(), request.ApprovalId(), nil)
 		if err != nil || !asked.Key || !asked.Lasts || asked.Act != test.act || asked.Review != item.Review || asked.Code != item.Code {
 			t.Fatalf("the prompt says %+v, %v, want %q", asked, err, test.act)
 		}
@@ -275,7 +275,7 @@ func TestAKeyHereApprovesNothingElse(t *testing.T) {
 		if item.Channel != test.channel || item.UnlockRefused != test.reason || item.Channel == ApprovalChannelUnlock != slices.Contains(item.Decisions, SidecarDecisionApprove) {
 			t.Errorf("%s: listed as %+v", test.name, item)
 		}
-		asked, err := world.remote.UnlockAsk(t.Context(), request.ApprovalId())
+		asked, err := world.remote.UnlockAsk(t.Context(), request.ApprovalId(), nil)
 		if test.channel == ApprovalChannelUnlock {
 			if err != nil || asked.Key {
 				t.Errorf("%s: %+v, %v", test.name, asked, err)
@@ -392,7 +392,7 @@ func TestAKeyIsAskedRightAfterTheUnlockAndNeverWithoutIt(t *testing.T) {
 		self.key.refuse = test.err
 		shown.answer <- nil
 		end(t, self, test.reason, 1)
-		if _, err := self.remote.UnlockAsk(t.Context(), self.request.ApprovalId()); err != nil {
+		if _, err := self.remote.UnlockAsk(t.Context(), self.request.ApprovalId(), nil); err != nil {
 			t.Errorf("the request waits no more: %v", err)
 		}
 	}

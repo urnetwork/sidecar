@@ -437,9 +437,6 @@ func (self *urCli) printAclPlan(reply *sidecar.AclSavePreviewAnswer) {
 			self.printf("  - %s\n", removed)
 		}
 	}
-	for _, unseated := range reply.Unseated {
-		self.printf("%s cannot seat %d of its %d reading devices, which can't open it yet\n", unseated.RepoId, len(unseated.SidecarIds), unseated.ReaderCount)
-	}
 	for _, check := range reply.EnclaveChecks {
 		self.printf("the ssh rule to %s as %s with \"check\": \"%s\" lets nobody into an enclave yet, as this release cannot make that check; leave check out to let them in\n",
 			strings.Join(check.Dst, ", "), strings.Join(check.Users, ", "), check.Check)

@@ -7,20 +7,16 @@ import (
 	"testing"
 )
 
-func TestFsKeysClaimsAWrappedRotationLeavesTheRemovedLeafNothing(t *testing.T) {
-	FsKeysScheduleWrappedRotation(t, FsKeysT2(t))
+func TestFsKeysClaimsAnAgentRemovesWithEveryMemberDeviceOfflineAndEachReturnsByItsReaderWrap(t *testing.T) {
+	FsKeysScheduleRemovalWithEveryDeviceOffline(t, FsKeysT2(t))
 }
 
-func TestFsKeysClaimsALeafAndAWrappedRotationRaceForOneGeneration(t *testing.T) {
+func TestFsKeysClaimsTwoRotationsRaceForOneGeneration(t *testing.T) {
 	FsKeysScheduleRotationRace(t, FsKeysT2(t))
 }
 
 func TestFsKeysClaimsALostAnswerAndAKilledClaimEachEndInOneGeneration(t *testing.T) {
 	FsKeysScheduleLostAndKilledClaims(t, FsKeysT2(t))
-}
-
-func TestFsKeysClaimsACommitBelowItsPredecessorsGenerationIsRefused(t *testing.T) {
-	FsKeysScheduleCommitBelowItsPredecessor(t, FsKeysT2(t))
 }
 
 func TestFsKeysClaimsADeliveryToANonHolderMakesMembersAlarmAndRotate(t *testing.T) {
@@ -31,14 +27,10 @@ func TestFsKeysClaimsAClaimAtAStaleTipIsRefused(t *testing.T) {
 	FsKeysScheduleStaleTipClaimRefused(t, FsKeysT2(t))
 }
 
-func TestFsKeysClaimsALastResortKeyPackageServesTwoGroups(t *testing.T) {
-	FsKeysScheduleLastResortInTwoGroups(t, FsKeysT2(t))
-}
-
-func TestFsKeysClaimsAKillAroundTheWrapGenAndEpochWritesResumes(t *testing.T) {
+func TestFsKeysClaimsAKillAroundTheWrapAndGenWritesResumesFromTheDraft(t *testing.T) {
 	FsKeysScheduleKillsBetweenWrites(t, FsKeysT2(t))
 }
 
-func TestFsKeysClaimsARemoveOutrunByARotationIsCommittedUnderIt(t *testing.T) {
-	FsKeysScheduleRemoveOutrunByARotation(t, FsKeysT2(t))
+func TestFsKeysClaimsARemovalOutrunByARotationTakesIt(t *testing.T) {
+	FsKeysScheduleRemovalOutrunByARotation(t, FsKeysT2(t))
 }

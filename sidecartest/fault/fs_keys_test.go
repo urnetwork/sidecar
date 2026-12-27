@@ -1,5 +1,5 @@
 // FS-15, FS-18, FS-20, FS-22, FS-23 with its mailbox case, FS-24, FS-104 and FS-105 on T2 (KEYS-M2-27, KEYS-M2-28,
-// KEYS-M2-29, KEYS-M7-01; FS-15, FS-20, FS-24 and FS-104 on v0's deliveries, QD-1086): each registered case and
+// KEYS-M2-29, KEYS-M7-01): each registered case and
 // clause under every rule §22.8 gives its row (fs_keys.go). Without sidecar_testhooks the barriers are no-ops, so the
 // explorer's seeds repeat the fixed order; under it they choose who runs at each barrier.
 

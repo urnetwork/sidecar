@@ -15,7 +15,7 @@ import (
 )
 
 func TestEvsHookSeesEveryFormatDerivation(t *testing.T) {
-	recorder := mlsRecordHooks(t)
+	recorder := recordSecretHooks(t)
 	repoKey := evsTestRepoKey(evsTestId("repo"), 2)
 	pathKey, err := NewEvsPathKey(repoKey)
 	if err != nil {
@@ -43,7 +43,7 @@ func TestEvsHookSeesEveryFormatDerivation(t *testing.T) {
 // it again as it unwraps the block, and records keyed by it hook nothing more; a deposit's reader hooks the key it
 // opens from its slot and the K_dep it derives.
 func TestEvsHookCountsObjectKeysPerCreationAndUnwrap(t *testing.T) {
-	recorder := mlsRecordHooks(t)
+	recorder := recordSecretHooks(t)
 	repoId := evsTestId("repo")
 	keys := evsTestKeys(t, repoId, 2)
 	objectKeyCount := func() int {

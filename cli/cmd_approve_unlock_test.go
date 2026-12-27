@@ -132,3 +132,25 @@ func TestUrApproveSaysWhyTheUnlockApprovedNothing(t *testing.T) {
 		t.Errorf("exit %d, %d asked: %q %q", code, len(*asked), stdout.String(), stderr.String())
 	}
 }
+
+// A message with files on the unlock's channel: the terminal prints each file whole, and what it printed goes back with the
+// review.
+func TestUrApproveByUnlockNamesTheFilesItPrinted(t *testing.T) {
+	item := testUrDnsRequestItem(t, "")
+	item.Channel, item.Review, item.Code = sidecar.ApprovalChannelUnlock, "a synthetic review", "7F3KQM"
+	card := sidecar.SupportFileCard{Name: "notes.txt", Type: sidecar.ApprovalFileText, Bytes: 6, Sha256: strings.Repeat("1", 64)}
+	item.Files = &sidecar.SupportFileCards{Files: []*sidecar.SupportFileCard{&card}}
+	target := &testUrFilesTarget{testUrRequestsTarget: testUrRequestsTarget{requests: []*sidecar.SidecarRequestItem{item}},
+		files: []*sidecar.SupportFileShown{{SupportFileCard: card, Lines: []string{"step 3"}}}}
+	daemon, asked := startTestUrApproveUnlockDaemon(t, target, &sidecar.DaemonApprovalsUnlockReply{Approved: true})
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(t.Context(), []string{"ur", "approve", item.ApprovalId.String()}); code != urExitOk || len(*asked) != 1 ||
+		!slices.Equal((*asked)[0].FilesShown, []string{card.Sha256}) || (*asked)[0].Review != item.Review || len(target.shown) != 0 {
+		t.Fatalf("exit %d, asked %+v: %s", code, *asked, stderr.String())
+	}
+	if !strings.Contains(tty.written.String(), "  | step 3\n") {
+		t.Errorf("the terminal showed:\n%s", tty.written.String())
+	}
+}

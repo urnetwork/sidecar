@@ -37,8 +37,8 @@ func gkmMigrationSecretsNamespace(scope string) string {
 	return gkmUpkeepSecretsNamespace + "/" + gkmMigrationSecretsPrefix + scope
 }
 
-// A network's GKM client files under the same seal class as its MLS state. Clients composed with only a
-// SidecarSecrets keep using that interface. A Sidecar supplies the sealed files through GkmGroupClientArgs.
+// A network's GKM client files, sealed. Clients composed with only a SidecarSecrets keep using that interface. A
+// Sidecar supplies the sealed files through GkmGroupClientArgs.
 type gkmClientRecords struct {
 	files   SidecarStore
 	secrets SidecarSecrets

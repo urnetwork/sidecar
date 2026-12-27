@@ -11,7 +11,7 @@ import (
 )
 
 func TestEvsHookSeesEveryRecordSlotRowUnwrap(t *testing.T) {
-	recorder := mlsRecordHooks(t)
+	recorder := recordSecretHooks(t)
 	keys := evsTestKeys(t, evsTestId("repo"), 2)
 	rowCount := func() int {
 		return len(recorder.kindSecrets["record_slot_row"])

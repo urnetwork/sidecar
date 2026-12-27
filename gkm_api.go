@@ -1,6 +1,6 @@
 // The client's transport to gkm (§10.14's routes), on every leg: net/http over SidecarApi's transport, which dials by
 // the client strategy on a connect leg and is fetch in the page Worker, with no connect import, so the sidecar_http
-// leg links it too (§18.10 keeps mls_ and the key ladder in a leg with no components). It is not a SidecarComponent:
+// leg links it too (§18.10 keeps the key ladder in a leg with no components). It is not a SidecarComponent:
 // it lives for the network, and each call carries its own deadline.
 //
 // Each call presents a service token for gkm (aud gkm, 15 minutes, §7.8) from the caller's ServiceToken, which keeps
@@ -9,8 +9,8 @@
 // its state gives it: sorted by repo, 64 a token, so 300 repos cost 5 exchanges per 15 minutes and every call on a
 // repo presents the one token whose batch holds it. A call needing a stronger role than its repo's batch carries, as
 // a group's creation needs admin, asks for a token of that one scope. A route on no one repo (a sidecar's own
-// ReaderKey and KeyPackages, the Welcomes, a public ReaderKey) takes the first batch, since gkm needs an r, rw or
-// admin scope on some repo there (QD-177); GET /gkm/welcomes answers per token, so it asks with each.
+// ReaderKey, a public ReaderKey) takes the first batch, since gkm needs an r, rw or admin scope on some repo there
+// (QD-177).
 //
 // The token goes only into the request's Authorization header: never into a url, a reply, an error or a log (I-7).
 // URLs carry opaque ids only, 32 lowercase hex characters (QD-442), and an error never repeats a url or a body
@@ -110,7 +110,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The body type of every gkm request and answer: a protocol/gkm.proto message, a bare Signed, or MLS bytes.
+// The body type of every gkm request and answer: a protocol/gkm.proto message or a bare Signed.
 const gkmHttpContentType = "application/octet-stream"
 
 // The roles of a gkm repo scope (§7.8).
@@ -505,20 +505,6 @@ func (self *GkmApi) scopesFor(repoId *Id, role string) (gkmCallScopes, error) {
 		callScopes.stronger = batchRole != role
 	}
 	return callScopes, nil
-}
-
-// Every batch holding an r, rw or admin scope, for a route gkm answers per token, and whether an unconfirmed state gives
-// them.
-func (self *GkmApi) accessBatches() ([][]string, bool) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	batches := [][]string{}
-	for _, scopes := range self.batchScopes {
-		if slices.ContainsFunc(scopes, func(scope string) bool { return !strings.HasSuffix(scope, ":"+GkmScopeRoleDeposit) }) {
-			batches = append(batches, scopes)
-		}
-	}
-	return batches, self.scopesUnconfirmed
 }
 
 // An id as a path or query names it: 32 lowercase hex characters (QD-442).
@@ -931,37 +917,6 @@ func gkmGroupPath(groupId Id, rest string) string {
 	return "/gkm/groups/" + gkmUrlId(groupId) + rest
 }
 
-// POST /gkm/key-packages: this sidecar's KeyPackages, each its MLSMessage (§10.6's KeyPackages row).
-func (self *GkmApi) UploadKeyPackages(ctx context.Context, keyPackages [][]byte) error {
-	scopes, err := self.scopesFor(nil, GkmScopeRoleRead)
-	if err != nil {
-		return err
-	}
-	body, err := gkmBody(&protocol.GkmKeyPackagesRequest{KeyPackages: keyPackages})
-	if err != nil {
-		return err
-	}
-	return self.callMessage(ctx, &gkmCall{route: "POST /gkm/key-packages", method: http.MethodPost, path: "/gkm/key-packages", scopes: scopes, body: body}, nil)
-}
-
-// POST /gkm/key-packages/claim: a KeyPackage of target's for an Add to groupId, a group of repoId.
-func (self *GkmApi) ClaimKeyPackage(ctx context.Context, repoId Id, groupId Id, target Id) (*protocol.GkmKeyPackageClaimReply, error) {
-	scopes, err := self.scopesFor(&repoId, GkmScopeRoleWrite)
-	if err != nil {
-		return nil, err
-	}
-	body, err := gkmBody(&protocol.GkmKeyPackageClaimRequest{GroupId: groupId.Bytes(), Target: target.Bytes()})
-	if err != nil {
-		return nil, err
-	}
-	reply := &protocol.GkmKeyPackageClaimReply{}
-	call := &gkmCall{route: "POST /gkm/key-packages/claim", method: http.MethodPost, path: "/gkm/key-packages/claim", scopes: scopes, body: body}
-	if err := self.callMessage(ctx, call, reply); err != nil {
-		return nil, err
-	}
-	return reply, nil
-}
-
 // POST /gkm/reader-key: this sidecar's new ReaderKey.
 func (self *GkmApi) UploadReaderKey(ctx context.Context, readerKey *bridge.Signed) error {
 	scopes, err := self.scopesFor(nil, GkmScopeRoleRead)
@@ -1145,7 +1100,7 @@ func (self *GkmApi) DelegationKeys(ctx context.Context, configRepoId Id, delegat
 	return readerKeys, nil
 }
 
-// POST /gkm/groups (KF1): the GroupForm, epoch 0 and generation 1 of repoId's group.
+// POST /gkm/groups (KF1): the GroupForm and generation 1 of repoId's group.
 func (self *GkmApi) CreateGroup(ctx context.Context, repoId Id, request *protocol.GkmGroupCreateRequest) error {
 	scopes, err := self.scopesFor(&repoId, GkmScopeRoleAdmin)
 	if err != nil {
@@ -1247,7 +1202,7 @@ func (self *GkmApi) LatestMigrationForm(ctx context.Context, repoId Id) (*bridge
 	return reply, nil
 }
 
-// POST /gkm/repos/<id>/forms: a re-form's GroupForm and the new group's epoch 0 (§10.8).
+// POST /gkm/repos/<id>/forms: a re-form's GroupForm (§10.8).
 func (self *GkmApi) Reform(ctx context.Context, repoId Id, request *protocol.GkmGroupReformRequest) error {
 	scopes, err := self.scopesFor(&repoId, GkmScopeRoleAdmin)
 	if err != nil {
@@ -1259,56 +1214,6 @@ func (self *GkmApi) Reform(ctx context.Context, repoId Id, request *protocol.Gkm
 	}
 	call := &gkmCall{route: "POST /gkm/repos/{repo_id}/forms", method: http.MethodPost, path: "/gkm/repos/" + gkmUrlId(repoId) + "/forms", scopes: scopes, body: body}
 	return self.callMessage(ctx, call, nil)
-}
-
-// GET /gkm/groups/<id>/epochs?after=: the epoch objects after an epoch, in order, up to gkm's bound; ask again after
-// the last until none comes.
-func (self *GkmApi) Epochs(ctx context.Context, repoId Id, groupId Id, after uint64) (*protocol.GkmEpochsReply, error) {
-	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
-	if err != nil {
-		return nil, err
-	}
-	return self.epochs(ctx, scopes, gkmGroupPath(groupId, "/epochs?after="+strconv.FormatUint(after, 10)), true)
-}
-
-// One page of a group's epoch objects at path.
-func (self *GkmApi) epochs(ctx context.Context, scopes gkmCallScopes, path string, retry bool) (*protocol.GkmEpochsReply, error) {
-	reply := &protocol.GkmEpochsReply{}
-	call := &gkmCall{route: "GET /gkm/groups/{group_id}/epochs", method: http.MethodGet, path: path, scopes: scopes, retry: retry}
-	if err := self.callMessage(ctx, call, reply); err != nil {
-		return nil, err
-	}
-	return reply, nil
-}
-
-// GET /gkm/groups/<id>/epochs with no after: the epoch objects from epoch 0, which a group no commit has moved holds
-// alone, and which a recovery self-join reads its GroupInfo from (§10.8).
-func (self *GkmApi) EpochsFromStart(ctx context.Context, repoId Id, groupId Id) (*protocol.GkmEpochsReply, error) {
-	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
-	if err != nil {
-		return nil, err
-	}
-	reply := &protocol.GkmEpochsReply{}
-	call := &gkmCall{route: "GET /gkm/groups/{group_id}/epochs", method: http.MethodGet, path: gkmGroupPath(groupId, "/epochs"), scopes: scopes, retry: true}
-	if err := self.callMessage(ctx, call, reply); err != nil {
-		return nil, err
-	}
-	return reply, nil
-}
-
-// POST /gkm/groups/<id>/epochs/<n>: a commit that makes epoch n. A 409 is a *GkmError whose Winner is the
-// GkmEpochObject that won the epoch (KF6).
-func (self *GkmApi) CommitEpoch(ctx context.Context, repoId Id, groupId Id, epoch uint64, request *protocol.GkmEpochRequest) error {
-	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
-	if err != nil {
-		return err
-	}
-	body, err := gkmBody(request)
-	if err != nil {
-		return err
-	}
-	path := gkmGroupPath(groupId, "/epochs/"+strconv.FormatUint(epoch, 10))
-	return self.callMessage(ctx, &gkmCall{route: "POST /gkm/groups/{group_id}/epochs/{n}", method: http.MethodPost, path: path, scopes: scopes, body: body}, nil)
 }
 
 // GET /gkm/groups/<id>/gen?since=: the Signed GenRotates after a generation, in order, up to gkm's bound.
@@ -1516,130 +1421,6 @@ func (self *GkmApi) UploadLadder(ctx context.Context, repoId Id, groupId Id, req
 		return err
 	}
 	return self.callMessage(ctx, &gkmCall{route: "POST /gkm/groups/{group_id}/ladder", method: http.MethodPost, path: gkmGroupPath(groupId, "/ladder"), scopes: scopes, body: body}, nil)
-}
-
-// POST /gkm/groups/<id>/welcome/<n>: epoch n's Welcome and its recipients, after the epoch, by its uploader.
-func (self *GkmApi) UploadWelcome(ctx context.Context, repoId Id, groupId Id, epoch uint64, request *protocol.GkmWelcomeRequest) error {
-	scopes, err := self.scopesFor(&repoId, GkmScopeRoleWrite)
-	if err != nil {
-		return err
-	}
-	body, err := gkmBody(request)
-	if err != nil {
-		return err
-	}
-	path := gkmGroupPath(groupId, "/welcome/"+strconv.FormatUint(epoch, 10))
-	return self.callMessage(ctx, &gkmCall{route: "POST /gkm/groups/{group_id}/welcome/{n}", method: http.MethodPost, path: path, scopes: scopes, body: body}, nil)
-}
-
-// HEAD /gkm/groups/<id>/welcome/<n> (QD-747): whether epoch n's Welcome stands at gkm, its 200 or its 404, which
-// carry no body. Any other answer is an error and says nothing of the Welcome: a caller removes no joiner on one.
-func (self *GkmApi) WelcomeStands(ctx context.Context, repoId Id, groupId Id, epoch uint64) (bool, error) {
-	scopes, err := self.scopesFor(&repoId, GkmScopeRoleWrite)
-	if err != nil {
-		return false, err
-	}
-	path := gkmGroupPath(groupId, "/welcome/"+strconv.FormatUint(epoch, 10))
-	call := &gkmCall{route: "HEAD /gkm/groups/{group_id}/welcome/{n}", method: http.MethodHead, path: path, scopes: scopes, retry: true}
-	status, _, err := self.do(ctx, call)
-	switch {
-	case err == nil && status == http.StatusOK:
-		return true, nil
-	case err == nil:
-		return false, fmt.Errorf("%w: %s: a success that is not a 200", ErrGkmReplyInvalid, call.route)
-	case IsGkmStatus(err, http.StatusNotFound):
-		return false, nil
-	}
-	return false, err
-}
-
-// GET /gkm/groups/<id>/group-info?want=: the pointer at 16 leaves or fewer, else the sealed GroupInfo; nil want asks
-// for no newer one, and one older than want hints wrap-pending at gkm (KF5).
-func (self *GkmApi) GroupInfo(ctx context.Context, repoId Id, groupId Id, want *uint64) (*protocol.GkmGroupInfoObject, error) {
-	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
-	if err != nil {
-		return nil, err
-	}
-	path := gkmGroupPath(groupId, "/group-info")
-	if want != nil {
-		path += "?want=" + strconv.FormatUint(*want, 10)
-	}
-	reply := &protocol.GkmGroupInfoObject{}
-	call := &gkmCall{route: "GET /gkm/groups/{group_id}/group-info", method: http.MethodGet, path: path, scopes: scopes, retry: true}
-	if err := self.callMessage(ctx, call, reply); err != nil {
-		return nil, err
-	}
-	return reply, nil
-}
-
-// POST /gkm/groups/<id>/group-info: the pointer, or above 16 leaves the sealed GroupInfo.
-func (self *GkmApi) UploadGroupInfo(ctx context.Context, repoId Id, groupId Id, object *protocol.GkmGroupInfoObject) error {
-	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
-	if err != nil {
-		return err
-	}
-	body, err := gkmBody(object)
-	if err != nil {
-		return err
-	}
-	return self.callMessage(ctx, &gkmCall{route: "POST /gkm/groups/{group_id}/group-info", method: http.MethodPost, path: gkmGroupPath(groupId, "/group-info"), scopes: scopes, body: body}, nil)
-}
-
-// POST /gkm/groups/<id>/ack: this sidecar's leaf's newest applied epoch, which retention reads.
-func (self *GkmApi) Ack(ctx context.Context, repoId Id, groupId Id, epoch uint64) error {
-	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
-	if err != nil {
-		return err
-	}
-	body, err := gkmBody(&protocol.GkmAckRequest{Epoch: epoch})
-	if err != nil {
-		return err
-	}
-	return self.callMessage(ctx, &gkmCall{route: "POST /gkm/groups/{group_id}/ack", method: http.MethodPost, path: gkmGroupPath(groupId, "/ack"), scopes: scopes, body: body}, nil)
-}
-
-// GET /gkm/welcomes, with each token: this sidecar's Welcomes, each once, by its pointer's group and epoch, which is
-// what names a Welcome: one last-resort KeyPackage serves Adds in several groups, and every one of them is joined
-// (DESIGN-DETAILS 6.2.2's pointer row).
-func (self *GkmApi) Welcomes(ctx context.Context) ([]*protocol.GkmWelcomeEntry, error) {
-	welcomes, err := self.welcomes(ctx)
-	if !self.hostedBeside() {
-		return welcomes, err
-	}
-	// a repo's Welcomes are where the repo is
-	hosted, hostedErr := self.welcomes(context.WithValue(ctx, gkmHostedKey{}, true))
-	if err != nil && hostedErr != nil {
-		return nil, err
-	}
-	return append(welcomes, hosted...), nil
-}
-
-// The Welcomes of one store.
-func (self *GkmApi) welcomes(ctx context.Context) ([]*protocol.GkmWelcomeEntry, error) {
-	batches, unconfirmed := self.accessBatches()
-	if len(batches) == 0 {
-		return nil, ErrGkmNoScope
-	}
-	welcomes := []*protocol.GkmWelcomeEntry{}
-	seenPointers := map[string]bool{}
-	for _, scopes := range batches {
-		reply := &protocol.GkmWelcomesReply{}
-		// no narrowed retry: gkm leaves out a group whose repo's scope its state does not honor, refusing nothing
-		call := &gkmCall{route: "GET /gkm/welcomes", method: http.MethodGet, path: "/gkm/welcomes", scopes: gkmCallScopes{scopes: scopes, unverified: unconfirmed}, retry: true}
-		if err := self.callMessage(ctx, call, reply); err != nil {
-			return nil, err
-		}
-		for _, welcome := range reply.GetWelcomes() {
-			pointer := welcome.GetPointer()
-			pointerKey := string(pointer.GetGroupId()) + "/" + strconv.FormatUint(pointer.GetEpoch(), 10)
-			if seenPointers[pointerKey] {
-				continue
-			}
-			seenPointers[pointerKey] = true
-			welcomes = append(welcomes, welcome)
-		}
-	}
-	return welcomes, nil
 }
 
 // GET /gkm/repos/<id>/drop-key?since=: the newest GenRotate of the repo's newest group, up to 64 after since

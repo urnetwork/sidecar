@@ -1357,7 +1357,9 @@ func TestMailIngestPersonalGroupTakesTheMembersOtherDevicesDepositsAsMail(t *tes
 		depositorIds = append(depositorIds, message.DepositorId)
 	}
 	slices.SortFunc(depositorIds, Id.Cmp)
-	if !slices.Equal(depositorIds, aclTestSorted([]Id{receiver, sender})) {
+	wantIds := []Id{receiver, sender}
+	slices.SortFunc(wantIds, Id.Cmp)
+	if !slices.Equal(depositorIds, wantIds) {
 		t.Errorf("messages from %v", depositorIds)
 	}
 	if world.repo.standingCount(receiver) != 0 || world.repo.standingCount(sender) != 0 || len(world.alarms) != 0 {

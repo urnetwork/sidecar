@@ -1,8 +1,8 @@
 //go:build !sidecar_http
 
 // A device's key client before its config follower stands, as the daemon composes it, over GkmApi itself: a
-// KeyDelivery client with its hints attached, handed a state unconfirmed (AuthUnconfirmed), which starts its join of
-// the config group on the config repo's flow (QD-817's sync). A network's first device is handed the genesis
+// client with its hints attached, handed a state unconfirmed (AuthUnconfirmed), which starts its join of the config
+// group on the config repo's flow (QD-817's sync). A network's first device is handed the genesis
 // (sidecar_config_bootstrap.go's firstOwnerGenesis), then drafts the group (DraftGroup) and, once base 1 lands, forms
 // it (CreateGroup), the three on the one flow; until base 1 lands api's gate holds no state of the network, so the
 // exchange answers every ask 503 temporarily_unavailable, as server/oauth's does, and the genesis gives the device no
@@ -26,7 +26,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// A KeyDelivery client of device, as the daemon's is, over GkmApi on exchange and a gkm guarding on the world's log, its
+// A client of device, as the daemon's is, over GkmApi on exchange and a gkm guarding on the world's log, its
 // hints attached and no state handed yet, with the grant-lag world that drives it.
 func newGkmBootstrapRideOutClient(world *gkmFlowWorld, device *gkmFlowDevice, exchange *gkmGrantLagExchange) *gkmGrantLagWorld {
 	world.t.Helper()
@@ -172,7 +172,7 @@ func TestAFirstDevicesJoinBeforeBaseOneLeavesItsCreationNothingToWaitFor(t *test
 // TestDaemonReadsBaseOneAtTheStartsState's follower waited for good.
 func TestAJoiningDevicesJoinAtItsUnconfirmedStateLeavesItsHeadReadsNothingToWaitFor(t *testing.T) {
 	world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
-	// tagged, so KeyDelivery as the daemon's client is; its flows built by hand, so no client of it holds a verified
+	// tagged, as an agent's device is; its flows built by hand, so no client of it holds a verified
 	// state
 	joiner := world.admit("joiner", sidecar.NewId())
 	admitted := world.state()

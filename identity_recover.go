@@ -20,10 +20,10 @@
 //	          the log fixed at its entry. The device polls the log as before; the code is asked for again once the
 //	          admission has landed, since no device keeps a code or the keys it derives (§5.9), and RecoverWithCode
 //	          erases them before it answers
-//	anchor    once admitted, before any commit, wrap, sealed write or further statement: KEYS-M2-24's AnchorRecovery
+//	anchor    once admitted, before any wrap, sealed write or further statement: KEYS-M2-24's AnchorRecovery
 //	          opens the config group's RK_g, from M's RecoveryWrap against gen/<g>'s C_g, and hands it to this file's
-//	          check (checkRecoveryCodeAnchor). Until it passes the device's ReaderKey goes up and no KeyPackage
-//	          (RecoveryAwaitingAnchor, upkeep's AwaitingAnchor, and Sign's gate below), so no Add precedes the anchor.
+//	          check (checkRecoveryCodeAnchor). Until it passes the device's ReaderKey goes up and it signs
+//	          nothing further (RecoveryAwaitingAnchor and Sign's gate below).
 //	          The config head the newest verified base names, read under that key and the
 //	          ladder below it, must hold the genesis the verified log starts from and records chaining from it to the
 //	          entries the log holds (CheckConfigBase's anchor, DESIGN-DETAILS 5.2.4's StartAtBase), and M's binding of
@@ -32,9 +32,9 @@
 //	          and a forged log can admit any real rotator; genesis_sig is the one input only the code makes. A failed
 //	          check raises head_alarm (fork, with that base's AuthPin), keeps the record stopped, and the device acts
 //	          no further, now or after a restart; a check that could not run changes nothing
-//	after     KEYS-M2-24's RunRecovery: the other RecoveryWraps opened, the self-join where the device is entitled to a
-//	          leaf, reads by wraps where it is not; then the caller offers `ur keychain recovery-rotate`, since the
-//	          code was typed into this device
+//	after     KEYS-M2-24's RunRecovery: the other RecoveryWraps opened, and what later generations deliver to the
+//	          device's own ReaderKey; then the caller offers `ur keychain recovery-rotate`, since the code was typed
+//	          into this device
 //
 // The gate is Sign's (checkRecoveryAnchorSign): while a recovery's anchor has not passed, the identity key signs only
 // this device's ReaderKey and its own sign-out, so no component commits, wraps, seals or files ahead of the check
@@ -505,9 +505,8 @@ func (self *Sidecar) checkRecoveryAnchorSign(secrets SidecarSecrets, signedType 
 	return fmt.Errorf("%w: type %#x", ErrSidecarRecoveryUnanchored, int32(signedType))
 }
 
-// Whether this device recovers by code and its anchor has not passed: what upkeep's GkmUpkeepRole.AwaitingAnchor
-// reads, so its ReaderKey goes up and its KeyPackages wait (§7.9's anchor), and what a component asks before it
-// commits, wraps, seals or files. Sign refuses those meanwhile whatever a component asks. True for a record that does
+// Whether this device recovers by code and its anchor has not passed (§7.9's anchor): what a component asks before it
+// wraps, seals or files. Sign refuses those meanwhile whatever a component asks. True for a record that does
 // not read, false on a device that recovers by no code.
 func (self *Sidecar) RecoveryAwaitingAnchor() bool {
 	secrets := self.currentCoreSecrets()

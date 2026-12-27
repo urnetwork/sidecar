@@ -1,13 +1,12 @@
 // §10.6's group objects and KF1 (D-KEYS-5, D-KEYS-18): POST /gkm/groups, which creates a repo's group, GET
-// /gkm/groups/<id>, and GET and POST /gkm/repos/<id>/forms, over gkm/repo/<repo_id>/<seq> and a group's epoch/0 and
-// gen/1 on the repo's cluster.
+// /gkm/groups/<id>, and GET and POST /gkm/repos/<id>/forms, over gkm/repo/<repo_id>/<seq> and a group's gen/1 on the
+// repo's cluster.
 //
-//   - A creation writes the GroupForm, then epoch/0, then gen/1, each If-None-Match, equal bytes answering success,
-//     so KF1 resumes after a crash (QD-464). gkm writes epoch/0's uploader, time and network itself, from the token
-//     and its clock, so a retry's epoch/0 is judged by the fields the request sets: equal ones are the same creation.
-//     What stands is not judged again: a form or gen/1 that gkm holds with these bytes passed its time and pin rows as
-//     it landed, so a creator whose answer was lost resumes however long it was away and however far the log moved.
-//     A creation is a repo's first form; a repo that has one re-forms through the forms route.
+//   - A creation writes the GroupForm, then gen/1, each If-None-Match, equal bytes answering success, so KF1 resumes
+//     after a crash (QD-464). What stands is not judged again: a form or gen/1 that gkm holds with these bytes passed
+//     its time and pin rows as it landed, so a creator whose answer was lost resumes however long it was away and
+//     however far the log moved. A creation is a repo's first form; a repo that has one re-forms through the forms
+//     route.
 //   - A form is Signed by the sidecar that files it, whose admin scope on the repo the newest verified state honors:
 //     §10.6's signer rule as gkm can judge it, since AclState.EvsAccess gives admin only to a repo admin's device and,
 //     in owner-bound kinds, only to the owner's consented device. Its signature verifies under the identity key the
@@ -21,20 +20,16 @@
 //     so a form for one repo naming another's group reaches none of its routes, whichever form a process read first.
 //   - A re-form (§10.8; D-KEYS-12, D-KEYS-13) writes the marker, then closes the repo's newest group, which it
 //     re-forms, by that group's closing marker and the closing's verdict (QD-1186; reform_fence.go), then the repo's
-//     next form, which names that group as its previous one, then the new group's epoch/0, whose header holds the
-//     form's generation and no auth pin, as GkmGroupReformRequest's landed body has it; the group's generations follow
-//     by the ladder route (reform.go). A try that finds its form filed already closed the group before it. After a
-//     site loss gkm holds no form, so the re-form is the repo's first and closes nothing, no group of the repo
-//     standing at gkm. Epoch 1's pin floor in a re-formed group is gen/<form.generation>'s auth (DESIGN-DETAILS 6.2.2;
-//     reform.go's reformPinFloor), so a re-formed group takes no commit until its ladder has reached that generation.
+//     next form, which names that group as its previous one; the group's generations follow by the ladder route
+//     (reform.go). A try that finds its form filed already closed the group before it. After a site loss gkm holds no
+//     form, so the re-form is the repo's first and closes nothing, no group of the repo standing at gkm.
 //
-// No KeyHolders or proposal is read here: members check the form's signer, their cached C_g and gen/1 (§10.9).
+// No KeyHolders is read here: members check the form's signer, their cached C_g and gen/1 (§10.9).
 
 package gkmservice
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -46,13 +41,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
-
-// The cipher suite a group takes: MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519 (owner decision 44). A re-form after
-// an IANA renumbering takes the new value (D-KEYS-12), which no build knows yet, so none other is accepted.
-const gkmCipherSuiteXWing uint32 = 0x0010
-
-// A GenWrap, LeafWrap or GenLink: nonce, a 32-byte key and the tag (§10.6's sizes, 72 B).
-const gkmSealedKeyByteCount = 24 + 32 + 16
 
 // The purpose a GroupForm is signed under (QD-527).
 const gkmGroupFormPurpose = "group-form"
@@ -132,17 +120,6 @@ func (self *GkmEngine) checkFormSigner(request *GkmRequest, form *gkmFormUpload)
 	return self.checkPin(request, form.body.GetAuth())
 }
 
-// What epoch/0 holds besides what gkm writes, held to its shape: a 72-byte GenWrap_0, a sealed GroupInfo_0 within
-// EpochGroupInfoMaxByteCount, and the one cipher suite. false once it has answered 400.
-func (self *GkmEngine) checkEpochZeroUpload(request *GkmRequest, genWrap []byte, sealedGroupInfo []byte, cipherSuite uint32) bool {
-	if len(genWrap) != gkmSealedKeyByteCount || len(sealedGroupInfo) == 0 ||
-		self.settings.EpochGroupInfoMaxByteCount < int64(len(sealedGroupInfo)) || cipherSuite != gkmCipherSuiteXWing {
-		request.BadRequest()
-		return false
-	}
-	return true
-}
-
 // Resolves a statement signer's admitted identity key from gkm's newest state for sidecar.ParseGenRotate and
 // sidecar.ParseGkmDelivery, keeping the facts it read and the state's answer, so the caller answers 503 for a state
 // that could not tell and 403 for a signer it refuses.
@@ -200,15 +177,15 @@ func answerGkmAuth(request *GkmRequest, answer GkmAuthAnswer) {
 // identity key, names the form's group and repo, generation 1 with no parent, a signer in standing, a time within
 // gkm's clock skew and an auth pin gkm's state judges, the last two but for a gen/1 that stands with these bytes, a
 // retry's. false once it has answered.
-func (self *GkmEngine) checkFirstGeneration(request *GkmRequest, form *gkmFormUpload, signed *bridge.Signed) ([]byte, *sidecar.GkmGeneration, bool) {
+func (self *GkmEngine) checkFirstGeneration(request *GkmRequest, form *gkmFormUpload, signed *bridge.Signed) ([]byte, bool) {
 	if signed == nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_GEN_ROTATE) {
 		request.BadRequest()
-		return nil, nil, false
+		return nil, false
 	}
 	raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
 	if err != nil || self.settings.StatementMaxByteCount < int64(len(raw)) {
 		request.BadRequest()
-		return nil, nil, false
+		return nil, false
 	}
 	lookup := self.newSignerLookup(request.Principal)
 	generation, err := sidecar.ParseGenRotate(raw, form.groupId, 1, lookup.identityKey)
@@ -216,39 +193,39 @@ func (self *GkmEngine) checkFirstGeneration(request *GkmRequest, form *gkmFormUp
 	case err == nil:
 	case lookup.answer != GkmAuthAllowed:
 		answerGkmAuth(request, lookup.answer)
-		return nil, nil, false
+		return nil, false
 	case errors.Is(err, sidecar.ErrGkmAuthentication):
 		request.Forbidden()
-		return nil, nil, false
+		return nil, false
 	default:
 		request.BadRequest()
-		return nil, nil, false
+		return nil, false
 	}
 	if answer := lookup.signerStanding(); answer != GkmAuthAllowed {
 		answerGkmAuth(request, answer)
-		return nil, nil, false
+		return nil, false
 	}
 	if !bytes.Equal(generation.Rotate.GetRepoId(), form.repoId.Bytes()) {
 		request.BadRequest()
-		return nil, nil, false
+		return nil, false
 	}
 	if !gkmStatementTimely(request, generation.Rotate.GetTimeMs()) || self.pinRefused(request, generation.Rotate.GetAuth()) {
 		held, err := readGkmGeneration(request.Ctx, request.Cluster, form.groupId, 1, self.settings.StatementMaxByteCount)
 		if err != nil && !errors.Is(err, sidecar.ErrBlobNotFound) {
 			self.answerStoreError(request, err)
-			return nil, nil, false
+			return nil, false
 		}
 		if err == nil && bytes.Equal(held, raw) {
-			return raw, generation, true
+			return raw, true
 		}
 	}
 	if !self.checkStatementTime(request, generation.Rotate.GetTimeMs()) {
-		return nil, nil, false
+		return nil, false
 	}
 	if !self.checkPin(request, generation.Rotate.GetAuth()) {
-		return nil, nil, false
+		return nil, false
 	}
-	return raw, generation, true
+	return raw, true
 }
 
 // §10.6's time rows: a statement's time_ms within 10 minutes of gkm's clock. false once it has answered 403.
@@ -411,41 +388,7 @@ func (self *GkmEngine) fileFormAt(request *GkmRequest, form *gkmFormUpload, seq 
 	return true
 }
 
-// Creates a group's epoch/0, If-None-Match: an equal upload already there, this creation's earlier try, answers
-// success, and any other answers 409 with it. false once it has answered.
-func (self *GkmEngine) createEpochZero(request *GkmRequest, groupId sidecar.Id, object *protocol.GkmEpochObject) bool {
-	objectBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(object)
-	if err != nil {
-		request.Unavailable()
-		return false
-	}
-	if !request.CheckRepoWritable() {
-		return false
-	}
-	barrierKey := gkmBarrierGroupKey(groupId)
-	testHookBarrier(BarrierGroupCreateBefore, barrierKey)
-	winner, err := createGkmObject(request.Ctx, request.Cluster, GkmEpochKey(groupId, 0), objectBytes, self.settings.ObjectMaxByteCount)
-	testHookBarrier(BarrierGroupCreateAfter, barrierKey)
-	if err != nil {
-		self.answerStoreError(request, err)
-		return false
-	}
-	if winner != nil {
-		held, err := parseGkmEpochObject(winner)
-		if err != nil {
-			self.answerStoreError(request, err)
-			return false
-		}
-		if !sameGkmEpochUpload(held, object) {
-			request.Conflict(winner)
-			return false
-		}
-	}
-	self.rememberNewestEpoch(groupId, 0)
-	return true
-}
-
-// POST /gkm/groups: a GkmGroupCreateRequest, KF1's GroupForm, epoch/0 and gen/1 of a repo's first group.
+// POST /gkm/groups: a GkmGroupCreateRequest, KF1's GroupForm and gen/1 of a repo's first group.
 func (self *GkmEngine) serveGroupCreate(request *GkmRequest) {
 	createRequest := &protocol.GkmGroupCreateRequest{}
 	if !request.ReadMessage(createRequest, self.settings.RequestBodyMaxByteCount) {
@@ -463,28 +406,12 @@ func (self *GkmEngine) serveGroupCreate(request *GkmRequest) {
 	if !request.AuthorizeRepo(form.repoId) || !self.checkFormSigner(request, form) {
 		return
 	}
-	generationBytes, generation, ok := self.checkFirstGeneration(request, form, createRequest.GetGenRotate())
+	generationBytes, ok := self.checkFirstGeneration(request, form, createRequest.GetGenRotate())
 	if !ok {
 		return
 	}
 	prices := self.settings.Prices
 	byteCharge := prices.create(gkmGroupOwnerByteCount(form.repoId, request)) + prices.create(len(form.raw)) + prices.create(len(generationBytes))
-	var epochZero *protocol.GkmEpochObject
-	if self.settings.DraftMls && (len(createRequest.GetGenWrap()) != 0 || len(createRequest.GetSealedGroupInfo()) != 0 || createRequest.GetCipherSuite() != 0) {
-		if !self.checkEpochZeroUpload(request, createRequest.GetGenWrap(), createRequest.GetSealedGroupInfo(), createRequest.GetCipherSuite()) {
-			return
-		}
-		epochZero = &protocol.GkmEpochObject{
-			Header:   &protocol.GkmCommitHeader{Generation: 1, Auth: generation.Rotate.GetAuth()},
-			Uploader: request.SidecarId.Bytes(), TimeMs: request.Now().UnixMilli(), GenWrap: createRequest.GetGenWrap(),
-			SealedGroupInfo: createRequest.GetSealedGroupInfo(), GroupInfoGeneration: 1,
-			NetworkId: request.Principal.NetworkId.Bytes(), CipherSuite: createRequest.GetCipherSuite(),
-		}
-		byteCharge += prices.create(proto.Size(epochZero))
-	} else if len(createRequest.GetGenWrap()) != 0 || len(createRequest.GetSealedGroupInfo()) != 0 || createRequest.GetCipherSuite() != 0 || generation.Rotate.GetLeafWrap() != nil {
-		request.BadRequest()
-		return
-	}
 	writeCtx, ok := request.SpendWrites(request.Cluster, "", byteCharge)
 	if !ok {
 		return
@@ -492,9 +419,6 @@ func (self *GkmEngine) serveGroupCreate(request *GkmRequest) {
 	request.Ctx = writeCtx
 	seq, _, ok := self.formSeq(request, form, false)
 	if !ok || !self.fileForm(request, form, seq) {
-		return
-	}
-	if epochZero != nil && !self.createEpochZero(request, form.groupId, epochZero) {
 		return
 	}
 	if !request.CheckRepoWritable() {
@@ -515,7 +439,7 @@ func (self *GkmEngine) serveGroupCreate(request *GkmRequest) {
 	request.Reply(nil)
 }
 
-// POST /gkm/repos/<id>/forms: a GkmGroupReformRequest, a re-form's GroupForm and its new group's epoch/0 (§10.8).
+// POST /gkm/repos/<id>/forms: a GkmGroupReformRequest, a re-form's GroupForm (§10.8).
 func (self *GkmEngine) serveReform(request *GkmRequest) {
 	reformRequest := &protocol.GkmGroupReformRequest{}
 	if !request.ReadMessage(reformRequest, self.settings.RequestBodyMaxByteCount) {
@@ -537,23 +461,6 @@ func (self *GkmEngine) serveReform(request *GkmRequest) {
 	// the owner marker; the form; and the fence's closing marker and verdict, each of the form's bytes
 	formCharge := prices.create(len(form.raw))
 	charge := prices.create(gkmGroupOwnerByteCount(form.repoId, request)) + formCharge + formCharge + formCharge
-	var epochZero *protocol.GkmEpochObject
-	if len(reformRequest.GetGenWrap()) != 0 || len(reformRequest.GetSealedGroupInfo()) != 0 || reformRequest.GetCipherSuite() != 0 {
-		if !self.settings.DraftMls {
-			request.BadRequest()
-			return
-		}
-		if !self.checkEpochZeroUpload(request, reformRequest.GetGenWrap(), reformRequest.GetSealedGroupInfo(), reformRequest.GetCipherSuite()) {
-			return
-		}
-		epochZero = &protocol.GkmEpochObject{
-			Header:   &protocol.GkmCommitHeader{Generation: form.body.GetGeneration()},
-			Uploader: request.SidecarId.Bytes(), TimeMs: request.Now().UnixMilli(), GenWrap: reformRequest.GetGenWrap(),
-			SealedGroupInfo: reformRequest.GetSealedGroupInfo(), GroupInfoGeneration: form.body.GetGeneration(),
-			NetworkId: request.Principal.NetworkId.Bytes(), CipherSuite: reformRequest.GetCipherSuite(),
-		}
-		charge += prices.create(proto.Size(epochZero))
-	}
 	writeCtx, ok := request.SpendWrites(request.Cluster, "", charge)
 	if !ok {
 		return
@@ -576,9 +483,6 @@ func (self *GkmEngine) serveReform(request *GkmRequest) {
 		return
 	}
 	if !self.fileFormAt(request, form, seq) {
-		return
-	}
-	if epochZero != nil && !self.createEpochZero(request, form.groupId, epochZero) {
 		return
 	}
 	request.Reply(nil)
@@ -658,42 +562,4 @@ func (self *GkmEngine) serveLatestMigrationForm(request *GkmRequest) {
 		return
 	}
 	request.Reply(form.Signed)
-}
-
-// A stored epoch object, held to its shape: errGkmStoreFault for bytes that do not parse or carry no header.
-func parseGkmEpochObject(objectBytes []byte) (*protocol.GkmEpochObject, error) {
-	object := &protocol.GkmEpochObject{}
-	if err := proto.Unmarshal(objectBytes, object); err != nil {
-		return nil, fmt.Errorf("%w: an epoch object that does not parse", errGkmStoreFault)
-	}
-	if object.GetHeader() == nil {
-		return nil, fmt.Errorf("%w: an epoch object with no header", errGkmStoreFault)
-	}
-	return object, nil
-}
-
-// Epoch n of a group, parsed: sidecar.ErrBlobNotFound for none.
-func (self *GkmEngine) readEpoch(ctx context.Context, cluster sidecar.BlobCluster, groupId sidecar.Id, epoch uint64) (*protocol.GkmEpochObject, []byte, error) {
-	objectBytes, _, err := readGkmObject(ctx, cluster, GkmEpochKey(groupId, epoch), self.settings.ObjectMaxByteCount)
-	if err != nil {
-		return nil, nil, err
-	}
-	object, err := parseGkmEpochObject(objectBytes)
-	if err != nil {
-		return nil, nil, err
-	}
-	return object, objectBytes, nil
-}
-
-// Whether two epoch objects are one upload: every field a request sets, and gkm's uploader and network, alike. The
-// time gkm stamped differs between an upload and its retry, so it is left out.
-func sameGkmEpochUpload(a *protocol.GkmEpochObject, b *protocol.GkmEpochObject) bool {
-	return bytes.Equal(a.GetCommit(), b.GetCommit()) &&
-		proto.Equal(a.GetHeader(), b.GetHeader()) &&
-		bytes.Equal(a.GetUploader(), b.GetUploader()) &&
-		bytes.Equal(a.GetGenWrap(), b.GetGenWrap()) &&
-		bytes.Equal(a.GetSealedGroupInfo(), b.GetSealedGroupInfo()) &&
-		a.GetGroupInfoGeneration() == b.GetGroupInfoGeneration() &&
-		bytes.Equal(a.GetNetworkId(), b.GetNetworkId()) &&
-		a.GetCipherSuite() == b.GetCipherSuite()
 }

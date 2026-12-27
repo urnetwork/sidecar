@@ -1,6 +1,6 @@
 package gkmschedule
 
-// KeyDelivery's pending hint and late delivery (v0, owner decision 610) on T2's world, each device's hint intake
+// The pending hint and the late delivery on T2's world, each device's hint intake
 // attached and each hint relayed as the exchange's publisher would: the pending hint's granting device first (§10.6's
 // pending changes row, §10.7's KF2 and KF3, DESIGN-DETAILS 6.2.4's may(c)), every other holder after PendingCommitDelay
 // and in its place when it is offline; the deliver row's refetch and second try after a 409 (6.2.4); and the first
@@ -147,7 +147,6 @@ func TestLateDeliveryConflictJustAfterActivationIsRetriedOnceAndLands(t *testing
 	t.Cleanup(cancel)
 	world.Ctx = ctx
 	world.Reconfigure(func(settings *gkmservice.GkmServiceSettings) {
-		settings.DraftMls = false
 		settings.RepoCacheTtl = 5 * time.Second
 		settings.RepoKeyingCacheTtl = 5 * time.Second
 	})

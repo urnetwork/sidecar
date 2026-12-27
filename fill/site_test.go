@@ -66,6 +66,22 @@ func TestALoginIsForItsExactHostOnly(t *testing.T) {
 	}
 }
 
+// However ur.io is written, it is the site of approval keys, and a site that only looks like it isn't.
+func TestApprovalKeysAreNoPasskeysOfBurners(t *testing.T) {
+	for rpId, want := range map[string]bool{"ur.io": true, "sidecar.ur.io": true, "UR.io": true, "ur.io.": true, "a.b.ur.io": true,
+		"": false, "our.io": false, "ur.io.example": false, "ur-io.example": false, "io": false} {
+		if Approves(rpId) != want {
+			t.Errorf("Approves(%q) = %v", rpId, !want)
+		}
+		if want && CheckRpId(rpId) {
+			t.Errorf("CheckRpId(%q) takes the site of approval keys", rpId)
+		}
+	}
+	if !CheckRpId("our.io") {
+		t.Error("another site has no passkeys")
+	}
+}
+
 func TestARelyingPartyIsItsRegistrableDomains(t *testing.T) {
 	for rpId, want := range map[string]bool{"shop.example": true, "login.shop.example": true, "": false, "Shop.example": false,
 		"shop.example.": false, "com": false, "co.uk": false, "10.0.0.1": false} {

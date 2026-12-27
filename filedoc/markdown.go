@@ -62,7 +62,8 @@ type typingStyles struct {
 }
 
 // The page of a text. An error says that it is too long for one.
-func NewMarkdown(text string, limits *Limits) (*Markdown, error) {
+func NewMarkdown(text string, limits *Limits) (_ *Markdown, err error) {
+	defer mend(&err)
 	page := &Markdown{limits: limits}
 	if err := page.Read(text); err != nil {
 		return nil, err

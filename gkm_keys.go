@@ -1,4 +1,4 @@
-// §10.5's key hierarchy above MLS: a repo's key generations RK_g, the commitment C_g that gen/<g> signs
+// §10.5's key hierarchy: a repo's key generations RK_g, the commitment C_g that gen/<g> signs
 // for each, what one generation derives, the ladder by which each opens the one before it, and the
 // 72-byte seals of one key under another (§10.6's sizes). gkm holds each of these only as ciphertext or
 // a hash (I-1).
@@ -6,16 +6,13 @@
 // The bytes every reader must reproduce, as testdata/gkm/ladder.json pins them:
 //
 //	C_g          SHA-256("UR evs 1.0 commit" || repo_id || u64be(g) || RK_g)
-//	K_<purpose>  HKDF-SHA256(RK_g, salt repo_id, info "UR evs 1.0 " || purpose || u64be(g) [|| group_id || u64be(e)])
+//	K_<purpose>  HKDF-SHA256(RK_g, salt repo_id, info "UR evs 1.0 " || purpose || u64be(g))
 //	seal         nonce[24] || XChaCha20-Poly1305(key, nonce, plaintext, aad), the nonce random
 //	GenLink_g    seal(K_link_g, RK_{g-1}; aad repo_id || u64be(g) || u8(cause_g))
-//	GenWrap_e    seal(KEK_e, RK_g; aad group_id || u64be(e) || u64be(g)), and LeafWrap alike
-//	GroupInfo_e  seal(K_groupinfo, GroupInfo; aad group_id || u64be(e))
 //
-// §10.5 writes those AADs without widths. The ones here are its own elsewhere: u64be for a generation or
-// an epoch, as C_g, the HKDF info and wrap_aad spell them, and one byte for an enum, as wrap_aad encodes
-// its kinds (keys-ladder-aad-widths.md asks that §10.5 say so). Every id is 16 bytes, so each AAD has one
-// reading.
+// §10.5 writes that AAD without widths. The ones here are its own elsewhere: u64be for a generation, as C_g, the HKDF
+// info and wrap_aad spell them, and one byte for an enum, as wrap_aad encodes its kinds (keys-ladder-aad-widths.md asks
+// that §10.5 say so). Every id is 16 bytes, so the AAD has one reading.
 //
 // Trust runs one way. A key is accepted only against a gen/<g> statement the caller verified (GkmGeneration),
 // when its C_g matches; the newer verified generation authenticates each GenLink, whose AAD carries the cause
@@ -63,8 +60,6 @@ const (
 	EvsKeyPurposeRef = "ref"
 	// The seed of the generation's X-Wing drop key pair (D-KEYS-17; QD-466).
 	EvsKeyPurposeDrop = "drop"
-	// K_groupinfo, per (group_id, epoch): its context is GkmGroupInfoContext's.
-	EvsKeyPurposeGroupInfo = "groupinfo"
 	// The search index's keyed pad, per generation (§11.14).
 	EvsKeyPurposeIndex = "index"
 	// K_statement: the key a sealed field of a config record seals under (plan-TEAM-sealed-field-format,
@@ -84,19 +79,13 @@ const (
 	gkmAuthChainByteCount = sha256.Size
 	// holders_sha256 and a recipient's key digest.
 	gkmDigestByteCount = sha256.Size
-	// KEK_e, MLS-Exporter("UR evs 1.0 kek", repo_id, 32).
-	gkmKekByteCount = 32
 	// A 32-byte key under a seal: nonce, key and tag, §10.6's 72 B.
 	gkmSealedKeyByteCount = chacha20poly1305.NonceSizeX + gkmRepoKeyByteCount + chacha20poly1305.Overhead
-	// group_id || u64be(e).
-	gkmGroupInfoContextByteCount = gkmIdByteCount + 8
 	// An X-Wing public key (§10.6's inputs).
 	gkmXWingPublicKeyByteCount = 1216
 
 	gkmKeyInfoPrefix    = "UR evs 1.0 "
 	gkmCommitmentPrefix = "UR evs 1.0 commit"
-	// The exporter label of KEK_e (§10.5).
-	gkmKekLabel = "UR evs 1.0 kek"
 
 	gkmGenRotatePurpose = "gen-rotate"
 )
@@ -219,10 +208,10 @@ func (self *EvsRepoKey) checkHeld() error {
 	return nil
 }
 
-// The key of one purpose: HKDF-SHA256(RK_g, salt repo_id, info "UR evs 1.0 " || purpose || u64be(g) ||
-// context), 32 bytes (§10.5). Only groupinfo takes a context, exactly GkmGroupInfoContext's, and every
-// other purpose refuses one. ref derives from RK_1 with g = 1 at every generation, and is ErrGkmKeyMissing
-// until the ladder has given this key RK_1. An unknown purpose is refused, and so is a key that holds no RK_g.
+// The key of one purpose: HKDF-SHA256(RK_g, salt repo_id, info "UR evs 1.0 " || purpose || u64be(g)),
+// 32 bytes (§10.5). No purpose takes a context, and one given is refused. ref derives from RK_1 with g = 1 at every
+// generation, and is ErrGkmKeyMissing until the ladder has given this key RK_1. An unknown purpose is refused, and so
+// is a key that holds no RK_g.
 func (self *EvsRepoKey) DeriveKey(purpose string, context []byte) ([]byte, error) {
 	if err := self.checkHeld(); err != nil {
 		return nil, err
@@ -236,24 +225,15 @@ func (self *EvsRepoKey) DeriveKey(purpose string, context []byte) ([]byte, error
 		}
 		secret = self.firstRepoKey
 		generation = 1
-	case EvsKeyPurposeGroupInfo:
-		if len(context) != gkmGroupInfoContextByteCount {
-			return nil, fmt.Errorf("%w: a groupinfo context of %d bytes", ErrGkmMalformed, len(context))
-		}
 	case EvsKeyPurposeLink, EvsKeyPurposeFek, EvsKeyPurposeManifest, EvsKeyPurposePath, EvsKeyPurposeDrop,
 		EvsKeyPurposeIndex, EvsKeyPurposeStatement:
 	default:
 		return nil, fmt.Errorf("%w: no purpose %q", ErrGkmMalformed, purpose)
 	}
-	if purpose != EvsKeyPurposeGroupInfo && len(context) != 0 {
+	if len(context) != 0 {
 		return nil, fmt.Errorf("%w: purpose %q takes no context", ErrGkmMalformed, purpose)
 	}
-	return gkmDeriveKey(secret, self.repoId, purpose, generation, context)
-}
-
-// group_id || u64be(e), the groupinfo context of one group's epoch.
-func GkmGroupInfoContext(groupId Id, epoch uint64) []byte {
-	return binary.BigEndian.AppendUint64(groupId.Bytes(), epoch)
+	return gkmDeriveKey(secret, self.repoId, purpose, generation)
 }
 
 // The generation's X-Wing drop key pair, DeriveKeyPair(K_drop) (QD-466): what opens deposits sealed to its
@@ -293,12 +273,11 @@ func (self *EvsRepoKey) WithFirst(first *EvsRepoKey) (*EvsRepoKey, error) {
 }
 
 // HKDF-SHA256 as DeriveKey does it, from secret, which is RK_g of generation g.
-func gkmDeriveKey(secret []byte, repoId Id, purpose string, generation uint64, context []byte) ([]byte, error) {
-	info := make([]byte, 0, len(gkmKeyInfoPrefix)+len(purpose)+8+len(context))
+func gkmDeriveKey(secret []byte, repoId Id, purpose string, generation uint64) ([]byte, error) {
+	info := make([]byte, 0, len(gkmKeyInfoPrefix)+len(purpose)+8)
 	info = append(info, gkmKeyInfoPrefix...)
 	info = append(info, purpose...)
 	info = binary.BigEndian.AppendUint64(info, generation)
-	info = append(info, context...)
 	derived, err := hkdf.Key(sha256.New, secret, repoId.Bytes(), string(info), gkmRepoKeyByteCount)
 	if err != nil {
 		return nil, fmt.Errorf("gkm: derive %s: %w", purpose, err)
@@ -315,7 +294,6 @@ var gkmDerivedKeyKinds = map[string]string{
 	EvsKeyPurposePath:      "K_path",
 	EvsKeyPurposeRef:       "K_ref",
 	EvsKeyPurposeDrop:      "K_drop",
-	EvsKeyPurposeGroupInfo: "K_groupinfo",
 	EvsKeyPurposeIndex:     "K_index",
 	EvsKeyPurposeStatement: "K_statement",
 }
@@ -406,17 +384,6 @@ func gkmGenLinkAad(repoId Id, generation uint64, cause GkmCause) []byte {
 	return append(aad, byte(cause))
 }
 
-// GenWrap_e's and LeafWrap's AAD: group_id || u64be(e) || u64be(g).
-func gkmKeyWrapAad(groupId Id, epoch uint64, generation uint64) []byte {
-	aad := binary.BigEndian.AppendUint64(groupId.Bytes(), epoch)
-	return binary.BigEndian.AppendUint64(aad, generation)
-}
-
-// GroupInfo_e's AAD: group_id || u64be(e).
-func gkmGroupInfoAad(groupId Id, epoch uint64) []byte {
-	return GkmGroupInfoContext(groupId, epoch)
-}
-
 // What a new generation's GenRotate states besides its keys, which the rotator decides (§10.5's Rotate).
 type GkmGenerationArgs struct {
 	Cause GkmCause
@@ -431,11 +398,6 @@ type GkmGenerationArgs struct {
 	// For a kind that takes deposits (D-KEYS-17), when its drop key stops taking them. Zero: the GenRotate
 	// carries no drop key.
 	DropNotAfter time.Time
-	// For a leaf rotator whose epoch's tree holds no leaf outside the holders (§10.5's step 3): that epoch's
-	// KEK, so one LeafWrap serves every leaf. Nil: no LeafWrap.
-	LeafWrapKek []byte
-	// The epoch LeafWrapKek is of.
-	LeafWrapEpoch uint64
 }
 
 // Generation 1 of a new group: a fresh RK_1, its commitment, and gen/1's statement, unsigned, with no parent
@@ -487,9 +449,6 @@ func newGkmGeneration(repoId Id, groupId Id, parent *EvsRepoKey, drawn []byte, a
 	if args.Auth == nil || args.Auth.GetVersion() == 0 || len(args.Auth.GetChain()) != gkmAuthChainByteCount {
 		return nil, nil, fmt.Errorf("%w: a generation needs its auth pin", ErrGkmMalformed)
 	}
-	if args.LeafWrapKek != nil && len(args.LeafWrapKek) != gkmKekByteCount {
-		return nil, nil, fmt.Errorf("%w: a KEK of %d bytes", ErrGkmMalformed, len(args.LeafWrapKek))
-	}
 
 	generation := uint64(1)
 	if parent != nil {
@@ -527,7 +486,7 @@ func newGkmGeneration(repoId Id, groupId Id, parent *EvsRepoKey, drawn []byte, a
 	if parent == nil {
 		key.firstRepoKey = repoKey
 	} else {
-		linkKey, err := gkmDeriveKey(repoKey, repoId, EvsKeyPurposeLink, generation, nil)
+		linkKey, err := gkmDeriveKey(repoKey, repoId, EvsKeyPurposeLink, generation)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -541,14 +500,6 @@ func newGkmGeneration(repoId Id, groupId Id, parent *EvsRepoKey, drawn []byte, a
 		key.firstRepoKey = parent.firstRepoKey
 		rotate.ParentCommitment = bytes.Clone(parent.commitment)
 		rotate.Genlink = bytes.Clone(genLink)
-	}
-
-	if args.LeafWrapKek != nil {
-		leafWrap, err := gkmSeal(args.LeafWrapKek, repoKey, gkmKeyWrapAad(groupId, args.LeafWrapEpoch, generation))
-		if err != nil {
-			return nil, nil, err
-		}
-		rotate.LeafWrap = &protocol.LeafWrap{Epoch: args.LeafWrapEpoch, Ciphertext: leafWrap}
 	}
 
 	if !args.DropNotAfter.IsZero() {
@@ -675,9 +626,6 @@ func checkGkmGenRotate(rotate *protocol.GenRotate) error {
 	if len(rotate.GetHoldersSha256()) != gkmDigestByteCount {
 		return malformed("holders hash")
 	}
-	if leafWrap := rotate.GetLeafWrap(); leafWrap != nil && len(leafWrap.GetCiphertext()) != gkmSealedKeyByteCount {
-		return malformed("leaf wrap")
-	}
 	if len(rotate.GetDropPublicKey()) == 0 {
 		if rotate.GetDropNotAfterMs() != 0 {
 			return malformed("drop expiry without a drop key")
@@ -749,7 +697,7 @@ func (self *EvsRepoKey) OpenParent(parent *GkmGeneration) (*EvsRepoKey, error) {
 	if !bytes.Equal(rotate.GetCommitment(), self.parentCommitment) {
 		return nil, fmt.Errorf("%w: gen/%d's commitment is not this key's parent", ErrGkmAuthentication, rotate.GetGeneration())
 	}
-	linkKey, err := gkmDeriveKey(self.repoKey, self.repoId, EvsKeyPurposeLink, self.generation, nil)
+	linkKey, err := gkmDeriveKey(self.repoKey, self.repoId, EvsKeyPurposeLink, self.generation)
 	if err != nil {
 		return nil, err
 	}
@@ -801,66 +749,4 @@ func OpenGkmLadder(top *EvsRepoKey, generations []*GkmGeneration) ([]*EvsRepoKey
 		keys[index] = withFirst
 	}
 	return keys, nil
-}
-
-// GenWrap_e: this generation's key under KEK_e of groupId's epoch e, for epoch object e (§10.6).
-func SealGkmGenWrap(key *EvsRepoKey, groupId Id, epoch uint64, kek []byte) ([]byte, error) {
-	if err := key.checkHeld(); err != nil {
-		return nil, err
-	}
-	if len(kek) != gkmKekByteCount {
-		return nil, fmt.Errorf("%w: a KEK of %d bytes", ErrGkmMalformed, len(kek))
-	}
-	return gkmSeal(kek, key.repoKey, gkmKeyWrapAad(groupId, epoch, key.generation))
-}
-
-// RK_g from GenWrap_e of groupId's epoch e, accepted against generation, gen/<g>'s verified statement, whose
-// generation the wrap's AAD names: a joiner's first key, before it holds anything else (§10.6's Welcome).
-func OpenGkmGenWrap(generation *GkmGeneration, groupId Id, epoch uint64, kek []byte, genWrap []byte) (*EvsRepoKey, error) {
-	if generation == nil || generation.Rotate == nil {
-		return nil, fmt.Errorf("%w: no gen/<g> to check a key against", ErrGkmKeyMissing)
-	}
-	if len(kek) != gkmKekByteCount {
-		return nil, fmt.Errorf("%w: a KEK of %d bytes", ErrGkmMalformed, len(kek))
-	}
-	repoKey, err := gkmOpenRepoKey(kek, genWrap, gkmKeyWrapAad(groupId, epoch, generation.Rotate.GetGeneration()))
-	if err != nil {
-		return nil, err
-	}
-	defer clear(repoKey)
-	return OpenEvsRepoKey(generation, repoKey)
-}
-
-// RK_g from gen/<g>'s LeafWrap, for a leaf of its epoch: kek is that epoch's KEK in the GenRotate's group.
-func OpenGkmLeafWrap(generation *GkmGeneration, kek []byte) (*EvsRepoKey, error) {
-	if generation == nil || generation.Rotate == nil {
-		return nil, fmt.Errorf("%w: no gen/<g> to check a key against", ErrGkmKeyMissing)
-	}
-	leafWrap := generation.Rotate.GetLeafWrap()
-	if leafWrap == nil {
-		return nil, fmt.Errorf("%w: gen/%d carries no leaf wrap", ErrGkmKeyMissing, generation.Rotate.GetGeneration())
-	}
-	return OpenGkmGenWrap(generation, Id(generation.Rotate.GetGroupId()), leafWrap.GetEpoch(), kek, leafWrap.GetCiphertext())
-}
-
-// GroupInfo_e: groupInfo, ratchet_tree included, under K_groupinfo of this generation for groupId's epoch e
-// (§10.5), which epoch e's object, or above 16 leaves group-info, carries.
-func SealGkmGroupInfo(key *EvsRepoKey, groupId Id, epoch uint64, groupInfo []byte) ([]byte, error) {
-	groupInfoKey, err := key.DeriveKey(EvsKeyPurposeGroupInfo, GkmGroupInfoContext(groupId, epoch))
-	if err != nil {
-		return nil, err
-	}
-	defer clear(groupInfoKey)
-	return gkmSeal(groupInfoKey, groupInfo, gkmGroupInfoAad(groupId, epoch))
-}
-
-// The GroupInfo inside GroupInfo_e, which MLS must still verify, signature and tree (§10.6's Welcome): this
-// opens it and checks nothing in it.
-func OpenGkmGroupInfo(key *EvsRepoKey, groupId Id, epoch uint64, sealed []byte) ([]byte, error) {
-	groupInfoKey, err := key.DeriveKey(EvsKeyPurposeGroupInfo, GkmGroupInfoContext(groupId, epoch))
-	if err != nil {
-		return nil, err
-	}
-	defer clear(groupInfoKey)
-	return gkmOpen(groupInfoKey, sealed, gkmGroupInfoAad(groupId, epoch))
 }

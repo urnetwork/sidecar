@@ -125,21 +125,6 @@ func TestDeliveryOracleCountsLeavesAndAgentsAtAStateAndTime(t *testing.T) {
 	if _, ok := oracle.HoldersSha256(repoId, testDeliveryOraclePin(2), start); ok {
 		t.Errorf("the oracle counted holders above its tip")
 	}
-	// the roster row: a tree of the two leaves passes, one holding the agent's id is refused, at a forked pin a fork
-	if verdict := oracle.JudgeRoster(repoId, state.Pin, start, [][]byte{leaf[:], expiring[:]}, 0, 0); verdict.Kind != DeliveryOracleValid {
-		t.Errorf("a tree of holders: %s", verdict)
-	}
-	if verdict := oracle.JudgeRoster(repoId, state.Pin, start.Add(time.Hour), [][]byte{leaf[:], expiring[:]}, 0, 0); verdict.Kind != DeliveryOracleInvalid {
-		t.Errorf("a tree holding an expired reader: %s", verdict)
-	}
-	if verdict := oracle.JudgeRoster(repoId, state.Pin, start, [][]byte{leaf[:], tagged[:]}, 0, 0); verdict.Kind != DeliveryOracleInvalid {
-		t.Errorf("a tree holding an agent: %s", verdict)
-	}
-	forked := testDeliveryOraclePin(1)
-	forked.Chain[0] ^= 1
-	if verdict := oracle.JudgeRoster(repoId, forked, start, [][]byte{leaf[:]}, 0, 0); verdict.Kind != DeliveryOracleInvalid || !verdict.Fork {
-		t.Errorf("a tree at a forked pin: %s", verdict)
-	}
 }
 
 // A 16-byte id of the test as bytes.

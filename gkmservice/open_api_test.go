@@ -8,9 +8,7 @@ import (
 )
 
 func TestGkmRoutesMatchOpenApi(t *testing.T) {
-	fixture := newGkmFixtureWith(t, func(settings *GkmServiceSettings, _ *GkmEngineDeps) {
-		settings.DraftMls = DefaultGkmServiceSettings().DraftMls
-	})
+	fixture := newGkmFixture(t)
 	patterns := make([]string, 0, len(gkmRoutes))
 	for _, route := range gkmRoutes {
 		patterns = append(patterns, route.Pattern)

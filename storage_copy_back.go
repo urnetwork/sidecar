@@ -158,7 +158,7 @@ func (self *storageCopyFolder) ListFiles(prefix string, visit func(name string, 
 }
 
 // This device's copy as an export. close lets go of the copy, once nothing reads the folder any more.
-func (self *Sidecar) openStorageCopyFolder(ctx context.Context) (_ *storageCopyFolder, close func(), openErr error) {
+func (self *Sidecar) openStorageCopyFolder(ctx context.Context) (_ *storageCopyFolder, _ func(), openErr error) {
 	identity := self.currentIdentity()
 	if identity == nil {
 		return nil, nil, ErrSidecarNoIdentity
@@ -173,21 +173,21 @@ func (self *Sidecar) openStorageCopyFolder(ctx context.Context) (_ *storageCopyF
 	}
 	copies.directoryLock.Lock()
 	closes := []func(){copies.directoryLock.Unlock}
-	close = func() {
+	letGo := func() {
 		for i := range closes {
 			closes[len(closes)-1-i]()
 		}
 	}
 	defer func() {
 		if openErr != nil {
-			close()
+			letGo()
 		}
 	}()
 	record, err := self.storageCopiesRecord()
 	if err != nil {
 		return nil, nil, err
 	}
-	if !self.keepsStorageCopyAhead() {
+	if record.Own == nil || !self.keepsStorageCopyAhead() {
 		return nil, nil, errStorageCopyNone
 	}
 	copied, err := self.openOwnStorageCopy(ctx, record.Own)
@@ -223,7 +223,7 @@ func (self *Sidecar) openStorageCopyFolder(ctx context.Context) (_ *storageCopyF
 	}); err != nil {
 		return nil, nil, err
 	}
-	return folder, close, nil
+	return folder, letGo, nil
 }
 
 // Checks this device's copy as a picked export (StorageBringBackActCheckCopy).

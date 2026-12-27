@@ -8,7 +8,7 @@
 // device's FakeHeadCheckAuth keeps its own verbatim entries and digests, fetches from an api, serves a
 // HeadCheckProof from its newest entries within its retain bytes (ProtocolSettings.HeadCheckMaxProofByteCount, 1 MiB, on every
 // sidecar, phones included, as §7.9's retain row has it) and checks a peer's proof by its chain.
-// FakeHeadCheckHeads holds a device's generation, epoch and ref pins with what the store holds past
+// FakeHeadCheckHeads holds a device's generation and ref pins with what the store holds past
 // them, and FakeHeadCheckPeers its view of who is admitted, revoked, parked or suspended.
 //
 // What the fakes do not keep: signatures, since a fake log holds only ticks, which are unsigned, so a
@@ -408,13 +408,12 @@ func (self *FakeHeadCheckAuth) HoldVeto(ctx context.Context, signedVeto []byte) 
 	return nil
 }
 
-// One device's generation, epoch and ref pins, with what the store holds past them for its forward
-// reads: a sidecar.HeadCheckGenSource, HeadCheckGroupSource and HeadCheckRefSource. Every pin is shared
+// One device's generation and ref pins, with what the store holds past them for its forward
+// reads: a sidecar.HeadCheckGenSource and HeadCheckRefSource. Every pin is shared
 // with every peer.
 type FakeHeadCheckHeads struct {
 	stateLock sync.Mutex
 	gens      map[sidecar.Id]*protocol.GenHead
-	groups    map[sidecar.Id]*protocol.GroupHead
 	refs      map[[2]sidecar.Id]sidecar.HeadCheckRef
 	// what gen/ and the refs' statements hold, by group and generation, and by ref and version
 	storeGens map[sidecar.Id]map[uint64]*protocol.GenHead
@@ -425,7 +424,6 @@ type FakeHeadCheckHeads struct {
 func NewFakeHeadCheckHeads() *FakeHeadCheckHeads {
 	return &FakeHeadCheckHeads{
 		gens:      map[sidecar.Id]*protocol.GenHead{},
-		groups:    map[sidecar.Id]*protocol.GroupHead{},
 		refs:      map[[2]sidecar.Id]sidecar.HeadCheckRef{},
 		storeGens: map[sidecar.Id]map[uint64]*protocol.GenHead{},
 		storeRefs: map[[2]sidecar.Id]map[uint64]*protocol.RefHead{},
@@ -437,13 +435,6 @@ func (self *FakeHeadCheckHeads) SetGen(gen *protocol.GenHead) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.gens[sidecar.Id(gen.GetGroupId())] = proto.CloneOf(gen)
-}
-
-// Pins an epoch, replacing the group's pin.
-func (self *FakeHeadCheckHeads) SetGroup(group *protocol.GroupHead) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.groups[sidecar.Id(group.GetGroupId())] = proto.CloneOf(group)
 }
 
 // Pins a ref, whose repo seals under groupId, replacing the ref's pin.
@@ -516,31 +507,6 @@ func (self *FakeHeadCheckHeads) CatchUpGen(ctx context.Context, through *protoco
 	return sidecar.HeadCheckCaughtUp, nil
 }
 
-// Every epoch pin, by group id.
-func (self *FakeHeadCheckHeads) GroupHeads(peerSidecarId sidecar.Id) []*protocol.GroupHead {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	groups := []*protocol.GroupHead{}
-	for _, group := range self.groups {
-		groups = append(groups, proto.CloneOf(group))
-	}
-	slices.SortFunc(groups, func(a *protocol.GroupHead, b *protocol.GroupHead) int {
-		return bytes.Compare(a.GetGroupId(), b.GetGroupId())
-	})
-	return groups
-}
-
-// One epoch pin.
-func (self *FakeHeadCheckHeads) GroupHead(groupId sidecar.Id) (*protocol.GroupHead, bool) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	group, held := self.groups[groupId]
-	if !held {
-		return nil, false
-	}
-	return proto.CloneOf(group), true
-}
-
 // Every ref pin, by repo and ref id.
 func (self *FakeHeadCheckHeads) RefHeads(peerSidecarId sidecar.Id) []*protocol.RefHead {
 	self.stateLock.Lock()
@@ -570,7 +536,7 @@ func (self *FakeHeadCheckHeads) RefHead(repoId sidecar.Id, refId sidecar.Id) (si
 func (self *FakeHeadCheckHeads) sharesGen(peerSidecarId sidecar.Id, groupId sidecar.Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.gens[groupId] != nil || self.groups[groupId] != nil
+	return self.gens[groupId] != nil
 }
 
 // Each repo the fixture holds a ref for is shared by its participants.
@@ -656,17 +622,16 @@ func NewFakeHeadCheckDevice(sidecarId sidecar.Id, api *FakeHeadCheckApi) *FakeHe
 // The device's HeadCheck sources and shared read scope.
 func (self *FakeHeadCheckDevice) Sources() *sidecar.HeadCheckSources {
 	return &sidecar.HeadCheckSources{
-		Auth: self.Auth, Gens: self.Heads, Groups: self.Heads, Refs: self.Heads, Peers: self.Peers,
+		Auth: self.Auth, Gens: self.Heads, Refs: self.Heads, Peers: self.Peers,
 		SharesGen: self.Heads.sharesGen, SharesRepo: self.Heads.sharesRepo,
 	}
 }
 
 var (
-	_ sidecar.HeadCheckAuthSource  = (*FakeHeadCheckAuth)(nil)
-	_ sidecar.HeadCheckGenSource   = (*FakeHeadCheckHeads)(nil)
-	_ sidecar.HeadCheckGroupSource = (*FakeHeadCheckHeads)(nil)
-	_ sidecar.HeadCheckRefSource   = (*FakeHeadCheckHeads)(nil)
-	_ sidecar.HeadCheckPeerState   = (*FakeHeadCheckPeers)(nil)
+	_ sidecar.HeadCheckAuthSource = (*FakeHeadCheckAuth)(nil)
+	_ sidecar.HeadCheckGenSource  = (*FakeHeadCheckHeads)(nil)
+	_ sidecar.HeadCheckRefSource  = (*FakeHeadCheckHeads)(nil)
+	_ sidecar.HeadCheckPeerState  = (*FakeHeadCheckPeers)(nil)
 )
 
 // What a split holder answers an append that would land on both cores.
@@ -993,8 +958,8 @@ var (
 
 // Whether a and b are of two current stores as either's HeadCheck holds the other (D-PROTO-26): either's state
 // holds the other as of another store, or the authority Hello reads admits either with capability bit 5, a paired
-// device of another island, so the other's session shows it. Their auth pins name two logs and their epochs two
-// stores' groups, so FI-10's oracle compares only their generations and ref heads (sidecartest/fault/fi10.go).
+// device of another island, so the other's session shows it. Their auth pins name two logs,
+// so FI-10's oracle compares only their generations and ref heads (sidecartest/fault/fi10.go).
 func (self *HeadCheckNet) OtherStores(a *HeadCheckSidecar, b *HeadCheckSidecar) bool {
 	if a.peerState().HeadCheckPeer(b.SidecarId).OtherStore || b.peerState().HeadCheckPeer(a.SidecarId).OtherStore {
 		return true

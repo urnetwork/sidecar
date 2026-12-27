@@ -14,9 +14,8 @@
 //	compile   CompileAcl and CompileAclLocal over the head the save makes and the writer's state, and the rows'
 //	          limits (AclRowsCheckLimits, the 4 MiB of ProjectionRows)
 //	test      AclPolicyTestRun: a failing test blocks the head, and the head in force stays (D-ACL-9)
-//	preview   each repo's readers added and removed, each repo that cannot seat a reader (§8.12, AclUnseated), each
-//	          new or changed resolve row with the member's role and devices, each ssh rule whose check keeps everybody
-//	          out of an enclave, and the rules added and removed
+//	preview   each repo's readers added and removed, each new or changed resolve row with the member's role and
+//	          devices, each ssh rule whose check keeps everybody out of an enclave, and the rules added and removed
 //	sign      AclSave, only from a person's confirmation (D-CORE-13), and only while the writer's head still holds the
 //	          policy and tables the preview was made on. A native confirmation binds the exact ref version and chain.
 //	who       an Owner's, an Admin's or a Network admin's config writer (§7.5's roles table; CheckAclPolicyWriter), asked
@@ -99,8 +98,6 @@ type AclSaveInput struct {
 	ResolveNetworkLabel func(text string) (Id, bool)
 	// The network's verified Team scopes for validation. A nil lookup refuses every scoped host.
 	ResolveScope func(label string) (AclScope, bool)
-	// The leaves of the data repos the writer holds trees for, for the unseated preview; nil takes the seating rule.
-	LeavesByRepo map[Id][]Id
 	// Where new ids come from; nil is crypto/rand.
 	Random io.Reader
 	// The time the tests and the preview judge at.
@@ -149,8 +146,6 @@ type AclSavePlan struct {
 type AclSavePreview struct {
 	// Each repo whose readers change, by repo.
 	Readers []AclSaveReaderChange
-	// Each data repo that cannot seat a reader (§8.12).
-	Unseated []AclUnseatedRepo
 	// Each ssh rule that lets nobody into the enclaves it names (DESIGN-COMPUTE §12.5).
 	EnclaveChecks []AclEnclaveCheck
 	// Each new or changed resolve row and every signed scope binding the policy uses.
@@ -656,7 +651,6 @@ func aclSaveDigest(base *ConfigHead, planned *ConfigHead, preview *AclSavePrevie
 	// preview confirmable. Freshly drawn rule ids have no prior meaning and are shown as counts.
 	effects, err := json.Marshal(struct {
 		Readers     []AclSaveReaderChange
-		Unseated    []AclUnseatedRepo
 		Resolutions []AclSaveResolution
 		Added       int
 		Removed     int
@@ -665,7 +659,7 @@ func aclSaveDigest(base *ConfigHead, planned *ConfigHead, preview *AclSavePrevie
 		// absent with none, as in a preview of before
 		EnclaveChecks []AclEnclaveCheck `json:",omitempty"`
 	}{
-		Readers: preview.Readers, Unseated: preview.Unseated, Resolutions: preview.Resolutions,
+		Readers: preview.Readers, Resolutions: preview.Resolutions,
 		Added: len(preview.RulesAdded), Removed: len(preview.RulesRemoved), ProgramsShare: preview.ProgramsShare,
 		EnclaveChecks: preview.EnclaveChecks,
 	})
@@ -676,7 +670,7 @@ func aclSaveDigest(base *ConfigHead, planned *ConfigHead, preview *AclSavePrevie
 	return [sha256.Size]byte(hash.Sum(nil)), nil
 }
 
-// The preview: readers before and after each repo, unseatable repos, ssh rules that open no enclave, resolve rows new or
+// The preview: readers before and after each repo, ssh rules that open no enclave, resolve rows new or
 // changed, rules added and removed, and what a changed programs.share does.
 func aclSavePreview(input *AclSaveInput, policy *AclPolicy, rows *protocol.AclRows, previousResolve *protocol.ConfigResolution, resolve *protocol.ConfigResolution) (*AclSavePreview, error) {
 	preview := &AclSavePreview{}
@@ -714,7 +708,6 @@ func aclSavePreview(input *AclSaveInput, policy *AclPolicy, rows *protocol.AclRo
 			preview.Readers = append(preview.Readers, change)
 		}
 	}
-	preview.Unseated = AclUnseated(after, input.LeavesByRepo, input.Now)
 	preview.EnclaveChecks = after.enclaveChecks(policy)
 
 	previousMembers := map[string]Id{}

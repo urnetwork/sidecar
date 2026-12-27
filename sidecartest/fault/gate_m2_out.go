@@ -28,13 +28,8 @@
 // §22.7's admission suite, and what waits on hardware: the nvme run (D-TEST-11) and the twenty-agent hour. FS-55
 // and FS-54 ride along as every Gn-out's, which the tool adds.
 //
-// MLS is Later (owner decision 610; QD-1040, 2026-11-17): the MLS interop freeze, §22.10's 0x0010 artifact, with the
-// mlswg vectors under 0x0001 and owner decision 43's differential runs, left the gates, so this sweep names none of
-// them, and §22.10's table, §23.6's M2 row, §23.8's freezes and D-KEYS-10 freeze the delivery wire at M2's exit and
-// the MLS wire only when MLS returns (DESIGN-DEFER.md's keys-mls). FS-15, FS-20, FS-24 and FS-104 run on v0's
-// deliveries (QD-1086; owner decision 627), as §22.8's rows say, each case and clause under the convention like any
-// other (fs_keys.go). R2's resync half (the ledger's T2-23) is an epoch retention case, and v0 keeps no epochs or
-// acks, so it went with MLS and no test of it is here.
+// FS-15, FS-20, FS-24 and FS-104 run on the key deliveries (owner decision 627), as §22.8's rows say, each case and
+// clause under the convention like any other (fs_keys.go).
 
 package fault
 
@@ -435,14 +430,12 @@ func gateM2OutItems(catalog *Catalog) []*GateItem {
 			Item: "X-Wing KATs: the draft's Appendix C and the hpke-pq draft's vectors through crypto/hpke's MLKEM768X25519, DeriveKeyPair included, the KEM every ReaderKey and KeyDelivery wrap seals under (§22.10's M2 exit; §10.4's kem row)",
 			Tests: []*GateTest{
 				{Repo: "sidecar", Package: ".", Names: []string{"TestXWingKatKeyGeneration", "TestXWingKatDerandomizedEncapsulation", "TestXWingKatEncapsulationThroughHpke", "TestXWingKatDecapsulationThroughHpke", "TestXWingDeriveKeyPairMatchesHpkePq", "TestXWingHpkePqVectorBaseMode", "TestXWingRefusesBadCiphertexts", "TestXWingRefusesBadKeys"}},
-				{Repo: "sidecar", Dir: "mlsinterop", Package: ".", Names: []string{"TestXWingHpkePqVectorsThroughCryptoHpke"}},
 			},
 		},
 		&GateItem{
-			Item: "§10.6's sizes measured (D-KEYS-10): the size table's 10-leaf column and per-object rows on the real ladder at reduced scale, its MLS rows counting toward nothing while MLS is Later (owner decision 610)",
+			Item: "§10.6's sizes held (D-KEYS-10): a ReaderKey, a staged and a late ReaderWrap and DelegationWrap, a RecoveryWrap and a GenRotate, as a device makes and signs them, within the bounds gkm holds each to",
 			Tests: []*GateTest{
-				{Repo: "sidecar", Package: ".", Names: []string{"TestMlsSizesHoldSection106sTable"}},
-				{Repo: "sidecar", Package: "./gkmservice", Names: []string{"TestGkmDelegationKeyByteCountIsXWings"}},
+				{Repo: "sidecar", Package: "./gkmservice", Names: []string{"TestGkmBoundsHoldSection106sObjects", "TestGkmDelegationWrapFitsDeliveryBound", "TestGkmDelegationKeyByteCountIsXWings"}},
 			},
 		},
 		&GateItem{
@@ -453,7 +446,7 @@ func gateM2OutItems(catalog *Catalog) []*GateItem {
 					"TestEvsBatchVectors", "TestEvsWindowVectors", "TestEvsPushVectors", "TestEvsRecordVectors", "TestEvsSegmentVectors", "TestAuthChainVectors",
 				}},
 				{Repo: "sidecar", Package: "./protocol/bridge", Names: []string{"TestSignedVectorsAreByteEqual", "TestAuthEntryVectorsAreByteEqual"}},
-				{Repo: "sidecar", Dir: "mlsinterop", Package: ".", Names: []string{"TestLadderWrapAadMatchesMls"}},
+				{Repo: "sidecar", Dir: "mlsinterop", Package: ".", Names: []string{"TestLadderWrapAadMatchesTheCore"}},
 			},
 		},
 		&GateItem{

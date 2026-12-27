@@ -18,7 +18,7 @@
 //	rows-only  while the full pass stands nowhere and the keychain holds no generation of the config repo (or a
 //	           rows-only log is held already), pages after its own pin applied as a gate applies them, no config head
 //	           opened (config_rows_only.go's signature, prev_chain, rows_sha256 and versions): each newest state goes
-//	           to Joiner.AuthUnconfirmed, for the key client to join the config group by its Welcome or a wrap and
+//	           to Joiner.AuthUnconfirmed, for the key client to open the config's keys by its wrap and
 //	           open the config repo's keys, and its pin becomes the floor. Nothing else hears of it: no entry callback,
 //	           no AuthAdvanced, and State, VerifiedState, WaitFor and the log's proofs answer only the full pass's log
 //

@@ -133,9 +133,21 @@ func Holds(urls []string, origin string) bool {
 	return origin != "" && slices.ContainsFunc(urls, func(value string) bool { return StoredOrigin(value) == origin })
 }
 
-// Whether rpId can name a relying party: a lowercase host name with a registrable domain, and no root dot.
+// ur.io's own passkeys are approval keys: they prove that a person approved, apart from what asked. Burner's are on every
+// device of the member's, so it never makes, lists or uses one of these, on a phone as on a computer. The key stays with
+// the device's own unlock.
+const approvalRpId = "ur.io"
+
+// Whether rpId is the site of approval keys, or a name under it, however it is written.
+func Approves(rpId string) bool {
+	rpId = strings.TrimSuffix(asciiLower(rpId), ".")
+	return rpId == approvalRpId || strings.HasSuffix(rpId, "."+approvalRpId)
+}
+
+// Whether rpId can name a relying party that Burner has passkeys for: a lowercase host name with a registrable domain and no
+// root dot, and not the site of approval keys.
 func CheckRpId(rpId string) bool {
-	if rpId == "" || rpId != asciiLower(rpId) || strings.HasSuffix(rpId, ".") {
+	if Approves(rpId) || rpId == "" || rpId != asciiLower(rpId) || strings.HasSuffix(rpId, ".") {
 		return false
 	}
 	_, ok := Domain(rpId)
