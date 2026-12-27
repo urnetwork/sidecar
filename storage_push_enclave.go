@@ -282,7 +282,7 @@ func (self *Sidecar) takePushAct(ctx context.Context, engine *StorageMigrationEn
 				}
 				// proven, and lost before this device's log had gone there: nothing has moved
 			}
-			if call.Method == StorageMigrateDriverEnclaveLost && self.clock.Now().Before(enclave.opensUntil(false)) {
+			if call.Method == StorageMigrateDriverEnclaveLost && !enclave.isLost(call.EndedIds, self.clock.Now()) {
 				refused = ErrStorageEnclaveOpens
 				return
 			}

@@ -119,6 +119,8 @@ type StorageMigrateDriverRequest struct {
 	Move       *StorageMoveParams         `json:"move,omitempty"`
 	// enclave_restart's: what a yes is about to be signed for.
 	Opening *StorageEnclaveOpening `json:"opening,omitempty"`
+	// enclave_lost's: the starts whose sign-ins our servers have ended.
+	EndedIds []Id `json:"ended_ids,omitempty"`
 }
 
 // The route's answer.

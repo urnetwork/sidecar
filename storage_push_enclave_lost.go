@@ -10,7 +10,8 @@
 //	asked   until then the word is refused with that time, and the stack's record stays, so that it can be given again
 //	ended   every such start's client is removed at our servers, which have to have said so. A disk that did open serves
 //	        nobody then, and nobody follows its log
-//	over    the device that moves the storage judges the time again by its own clock, and its log goes on
+//	over    the device that moves the storage judges the time again by its own clock, and that each start it allowed was
+//	        ended, and its log goes on
 //	proven  an enclave that has proven its restart is told apart by the log: where that is still held here nothing has moved,
 //	        and it goes on once that start's client is removed too. Where it went over, the storage was in it
 //
@@ -77,6 +78,13 @@ func (self *SidecarMigrationEnclave) opensUntil(committed bool) time.Time {
 	return time.UnixMilli(self.OpenUntilMs)
 }
 
+// Whether nothing of the enclave can count any more, with the sign-ins of the starts endedIds ended.
+func (self *SidecarMigrationEnclave) isLost(endedIds []Id, now time.Time) bool {
+	stands := slices.ContainsFunc(self.OpenIds, func(startId Id) bool { return !slices.Contains(endedIds, startId) }) ||
+		self.ProvenId != nil && !slices.Contains(endedIds, *self.ProvenId)
+	return !stands && !now.Before(self.opensUntil(false))
+}
+
 // Ends the hold for the enclave of tagId by the person's word that it is gone (the file header). Nothing where no move into
 // it waits. ErrStorageEnclaveOpens while a signed yes may still open its disk.
 func (self *Sidecar) losePush(ctx context.Context, tagId Id) error {
@@ -84,7 +92,7 @@ func (self *Sidecar) losePush(ctx context.Context, tagId Id) error {
 	if err != nil || migration == nil {
 		return err
 	}
-	enclave := migration.pushedInto()
+	enclave, endedIds := migration.pushedInto(), []Id{}
 	if until := enclave.opensUntil(migration.Home.Committed); !until.IsZero() {
 		if self.clock.Now().Before(until) {
 			return ErrStorageEnclaveOpens
@@ -92,6 +100,7 @@ func (self *Sidecar) losePush(ctx context.Context, tagId Id) error {
 		if err := self.endEnclaveStarts(ctx, enclave.OpenIds); err != nil {
 			return err
 		}
+		endedIds = enclave.OpenIds
 	} else if enclave.ProvenId != nil {
 		sequencer, networkId, err := self.pushedLog()
 		if err != nil {
@@ -105,11 +114,17 @@ func (self *Sidecar) losePush(ctx context.Context, tagId Id) error {
 			// it has the storage: who goes on with it, and that start's end, are the yes of a page of their own
 			return nil
 		}
-		if err := self.endEnclaveStarts(ctx, append(slices.Clone(enclave.OpenIds), *enclave.ProvenId)); err != nil {
+		// the start that proved itself was given a yes before, as a rule
+		startIds := slices.Clone(enclave.OpenIds)
+		if !slices.Contains(startIds, *enclave.ProvenId) {
+			startIds = append(startIds, *enclave.ProvenId)
+		}
+		if err := self.endEnclaveStarts(ctx, startIds); err != nil {
 			return err
 		}
+		endedIds = startIds
 	}
-	return self.actOnPush(ctx, tagId, &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveLost})
+	return self.actOnPush(ctx, tagId, &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveLost, EndedIds: endedIds})
 }
 
 // Removes the clients of an enclave's starts at our servers, by a removal that this device signs and gives to them alone:
