@@ -7,6 +7,8 @@ package computeservice
 import (
 	"fmt"
 	"time"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // See the file header.
@@ -42,6 +44,9 @@ type ComputeSalesSettings struct {
 	AccountMaxAge time.Duration
 	// The log's one line for a service and a reason.
 	LogInterval time.Duration
+	// Whether an enclave may be given the network's mail: this build's EnclaveSettings.IndexerMail. Every Compute plan
+	// promises a mail enclave all month, so while it is off none is sold (owner decision 1559).
+	EnclaveMail bool
 }
 
 // The defaults.
@@ -64,6 +69,7 @@ func DefaultComputeSalesSettings() *ComputeSalesSettings {
 		TeeModelMaxCount:  5,
 		AccountMaxAge:     10 * time.Second,
 		LogInterval:       1 * time.Minute,
+		EnclaveMail:       sidecar.DefaultEnclaveSettings().IndexerMail,
 	}
 }
 

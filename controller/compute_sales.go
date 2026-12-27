@@ -11,9 +11,10 @@
 //
 // Two questions, and no other way to ask before a sale: ComputeSalesOpen before anything that starts a payment, and
 // ComputeSalesShown for a page that shows prices. The Compute plans have their own pair, ComputePlanSalesOpen and
-// ComputePlanSalesShown (owner decision 1533): a plan promises its network an enclave for its mail, so it is sold once
-// an enclave can run, and not while only a remote model or web search can spend credit. Pay as you go goes with credit. Closed stops what is new. What was paid, or was opened while sales
-// stood open, is credited whatever the answer is when its payment arrives, so nothing that books a payment asks here.
+// ComputePlanSalesShown (owner decisions 1533 and 1559): a plan promises its network an enclave for its mail, so it is
+// sold once an enclave can run and may be given that mail, and not while only a remote model or web search can spend
+// credit. Pay as you go goes with credit. Closed stops what is new. What was paid, or was opened while sales stood open,
+// is credited whatever the answer is when its payment arrives, so nothing that books a payment asks here.
 // A payment by x402 asks ComputeX402SalesRefusal instead, since no person may be there. ComputeSpendableNow sells
 // nothing: it keeps apart no from not known, for how long credit couldn't be spent (compute_credit_closed.go).
 
