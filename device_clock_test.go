@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -77,12 +78,15 @@ func TestDeviceClockSource(t *testing.T) {
 	}
 }
 
-// The store's en text of key, "" where the store isn't beside sidecar.
+// The store's en text of key, "" where the store beside sidecar has no such key.
 func testLocalizationsEn(t *testing.T, key string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "localizations", "keys", key+".yaml"))
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		return ""
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		if value, ok := strings.CutPrefix(line, "  en: "); ok {
@@ -97,16 +101,21 @@ func testLocalizationsEn(t *testing.T, key string) string {
 	return ""
 }
 
-// The texts are the store's approved ones, word for word: sidecar writes no wording of its own for a skewed clock.
+// The texts are the store's approved ones, word for word: sidecar writes no wording of its own for a skewed clock. No app
+// shows the dual-boot text, only ur on Linux and Windows, so the store may be without its key; where it has one, it holds.
 func TestDeviceClockTextsAreTheStores(t *testing.T) {
+	if _, err := os.Stat(filepath.Join("..", "localizations", "keys")); err != nil {
+		t.Skipf("urnetwork/localizations isn't checked out beside sidecar: %v", err)
+	}
 	for key, text := range map[string]string{
 		"device_clock_ahead":         DeviceClockAheadText,
 		"device_clock_behind":        DeviceClockBehindText,
 		"device_clock_fix_dual_boot": DeviceClockDualBootText,
 	} {
 		en := testLocalizationsEn(t, key)
-		if en == "" {
-			t.Skipf("urnetwork/localizations isn't checked out beside sidecar")
+		if en == "" && text == DeviceClockDualBootText {
+			t.Logf("the store has no %s yet", key)
+			continue
 		}
 		if en != text {
 			t.Errorf("%s: %q, the store says %q", key, text, en)
