@@ -119,7 +119,7 @@ func TestMailReceiverMoveTakesADepositRefusedForTheMove(t *testing.T) {
 }
 
 // The engine's records say whether the mail repos have left a store: a mail repo of a migration out of it at or past
-// its cut-over, the failed ones aside.
+// its cut-over, one that failed there among them.
 func TestMailReceiverMoveFindsTheCutInTheEngineRecords(t *testing.T) {
 	dId := testMailCommunityId(0x10)
 	source, other := testMailMoveIsland(dId, 0xdd), testMailMoveIsland(dId, 0xde)
@@ -137,7 +137,8 @@ func TestMailReceiverMoveFindsTheCutInTheEngineRecords(t *testing.T) {
 		{migration: migration(source, SidecarMigrationRunning, SidecarMigrationStepCut, true), moved: true},
 		{migration: migration(source, SidecarMigrationDone, SidecarMigrationStepFreed, true), moved: true},
 		{migration: migration(source, SidecarMigrationRunning, SidecarMigrationStepMerged, true), moved: true},
-		{migration: migration(source, SidecarMigrationFailed, SidecarMigrationStepCut, true), moved: false},
+		{migration: migration(source, SidecarMigrationFailed, SidecarMigrationStepCut, true), moved: true},
+		{migration: migration(source, SidecarMigrationFailed, SidecarMigrationStepCopied, true), moved: false},
 		{migration: migration(source, SidecarMigrationRunning, SidecarMigrationStepCut, false), moved: false},
 		{migration: migration(source, SidecarMigrationRunning, SidecarMigrationStepSkipped, true), moved: false},
 		{migration: migration(other, SidecarMigrationRunning, SidecarMigrationStepCut, true), moved: false},

@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -89,6 +90,9 @@ type ApprovalRequestRow struct {
 	// The person started the act themselves, by this computer's own knowledge at the filing (person_start.go). The
 	// request doesn't say it.
 	Person bool `json:"person,omitempty"`
+	// What a yes to it rests on beside its action, as the effect that asked read it then (SidecarRestingEffect), opaque
+	// here. Nil for an effect that names nothing.
+	Rests []byte `json:"rests,omitempty"`
 }
 
 // See ApprovalLedgerRowBody.
@@ -121,6 +125,9 @@ type ApprovalReserve struct {
 	// no caller alive: a template's use is not the request's own action. Empty in a row written before it was kept,
 	// whose use is the request's action.
 	Canonical []byte `json:"canonical,omitempty"`
+	// The SHA-256 of each kept approval, its Signed as stored, that this use did not spend on, its device revoked by
+	// then and another approval in its place, so what is looked up or shown of the use later names what it spent on.
+	SetAside [][]byte `json:"set_aside,omitempty"`
 }
 
 // See ApprovalLedgerRowBody.
@@ -202,8 +209,12 @@ type ApprovalLedgerState struct {
 	// The first request row's ApprovalRequest, nil for none, and whether the person started its act (ApprovalRequestRow).
 	Request []byte
 	Person  bool
+	// That row's Rests.
+	Rests []byte
 	// Each decision row's Signed, in order.
 	Decisions [][]byte
+	// Every Reserve's SetAside: the decisions among them that no use spends on.
+	SetAside [][]byte
 	// In use_index order, each action once.
 	Reserves []*ApprovalReserve
 	// Every outcome row, in order.
@@ -217,6 +228,9 @@ type ApprovalLedgerState struct {
 func (self *ApprovalLedgerState) checkReserve(reserve *ApprovalReserve) error {
 	if len(reserve.ActionId) != sha256.Size || len(reserve.PayloadSha256) != sha256.Size ||
 		len(reserve.EffectKey) != sha256.Size || reserve.UseIndex != uint32(len(self.Reserves)) {
+		return errApprovalLedgerRow
+	}
+	if slices.ContainsFunc(reserve.SetAside, func(decisionSha256 []byte) bool { return len(decisionSha256) != sha256.Size }) {
 		return errApprovalLedgerRow
 	}
 	if len(reserve.Canonical) != 0 {
@@ -244,7 +258,7 @@ func foldApprovalLedger(approvalId Id, encodedRows [][]byte) (*ApprovalLedgerSta
 		case ApprovalLedgerRequest:
 			body := &ApprovalRequestRow{}
 			if err = json.Unmarshal(row.Body, body); err == nil && state.Request == nil {
-				state.Request, state.Person = body.Request, body.Person
+				state.Request, state.Person, state.Rests = body.Request, body.Person, body.Rests
 			}
 		case ApprovalLedgerDecision:
 			body := &ApprovalDecisionRow{}
@@ -258,6 +272,7 @@ func foldApprovalLedger(approvalId Id, encodedRows [][]byte) (*ApprovalLedgerSta
 			}
 			if err == nil {
 				state.Reserves = append(state.Reserves, body)
+				state.SetAside = append(state.SetAside, body.SetAside...)
 			}
 		case ApprovalLedgerOutcome:
 			body := &ApprovalOutcome{}
@@ -528,6 +543,11 @@ func (self *ApprovalHold) Reserve(actionId []byte, payloadSha256 []byte, effectK
 // Reserve, keeping canonical, the use's CanonicalAction as stored, in the row (ApprovalReserve.Canonical), whose
 // SHA-256 must be payloadSha256. nil keeps none.
 func (self *ApprovalHold) ReserveUse(canonical []byte, actionId []byte, payloadSha256 []byte, effectKey []byte, uses uint32) (*ApprovalReserve, bool, error) {
+	return self.reserveUse(canonical, actionId, payloadSha256, effectKey, uses, nil)
+}
+
+// ReserveUse, keeping in the row the decisions the use sets aside (ApprovalReserve.SetAside).
+func (self *ApprovalHold) reserveUse(canonical []byte, actionId []byte, payloadSha256 []byte, effectKey []byte, uses uint32, setAside [][]byte) (*ApprovalReserve, bool, error) {
 	if len(actionId) != sha256.Size || len(payloadSha256) != sha256.Size || len(effectKey) != sha256.Size {
 		return nil, false, errors.New("a reserve needs three 32-byte hashes")
 	}
@@ -556,6 +576,7 @@ func (self *ApprovalHold) ReserveUse(canonical []byte, actionId []byte, payloadS
 		EffectKey:      bytes.Clone(effectKey),
 		ReservedMillis: self.ledger.clock.Now().UnixMilli(),
 		Canonical:      bytes.Clone(canonical),
+		SetAside:       setAside,
 	}
 	if err := self.ledger.appendRow(self.approvalId, reserve); err != nil {
 		return nil, false, err
@@ -694,6 +715,8 @@ type sidecarRecords struct {
 	directory *DirectoryClient
 	// the person's redaction list (DESIGN-COMPUTE §37.6), built by Sidecar.Redactions
 	redactions *RedactionList
+	// the attached harnesses' own files (DESIGN-COMPUTE §37.13), built by Sidecar.harnessStores
+	stores *redactionStores
 	// A wake only. It carries no list, network, run or thread data.
 	redactionWake chan struct{}
 	// each kind's Lookup, which its component registers (Sidecar.RegisterEffectLookup, record_effect.go); kept
@@ -762,5 +785,6 @@ func (self *sidecarRecords) forNetworkWithLock(networkId Id) {
 		self.record = nil
 		self.directory = nil
 		self.redactions = nil
+		self.stores = nil
 	}
 }

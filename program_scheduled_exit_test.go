@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -103,6 +104,43 @@ func TestScheduledApprovedDisclosureCoversItsRunsOnly(t *testing.T) {
 	testInferDisclosureRequired(t, world.router.Check(ctx, other), InferDisclosureReasonUnacknowledged)
 	if world.dispatched() != 1 || len(world.asker.asked()) != 0 {
 		t.Fatal("the authorization escaped its approved occurrence")
+	}
+}
+
+// A schedule's approval names its agent's model and that provider's disclosure. The alternate the person named for the
+// model serves their other runs, and a run of the schedule neither moves nor hedges to it (§29.10, D-PAR-8).
+func TestScheduledRunTakesNoAlternate(t *testing.T) {
+	world := newTestAlternateWorld(t)
+	run, request := testScheduledDisclosureAgent(t, world, 2)
+	const alternate = "saygm-glm-5.2-off"
+	world.acks.acknowledge("inference:saygm", 1)
+	world.key.read.Key.Alternates = map[string][]string{request.Model: {alternate}}
+	primary, err := world.router.brokerCatalog(t.Context()).Resolve(request.Model, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if route := world.router.nextAlternate(t.Context(), primary, nil); route == nil || route.Name != alternate {
+		t.Fatalf("a run of no schedule has the alternate %+v", route)
+	}
+	ctx := run.modelContext(t.Context(), request.Model)
+	if err := world.router.Check(ctx, request); err != nil {
+		t.Fatal("the scheduled model itself", err)
+	}
+	if route := world.router.nextAlternate(ctx, primary, nil); route != nil {
+		t.Fatalf("a scheduled run may move to %s", route.Name)
+	}
+	moved := *request
+	moved.alternate = &inferAlternate{name: alternate}
+	events, err := world.router.Infer(ctx, &moved)
+	if events != nil {
+		t.Fatal("a scheduled call reached the alternate")
+	}
+	if refused := testInferErrorOf(t, err, InferErrorDisclosureRequired); refused.DisclosureId != "inference:saygm" ||
+		refused.Reason != InferDisclosureReasonUnacknowledged {
+		t.Fatalf("the move was refused as %+v, want for the disclosure the schedule's approval does not name", refused)
+	}
+	if world.dispatched() != 0 || len(world.asker.asked()) != 0 {
+		t.Fatal("a refused move reached a provider or a person")
 	}
 }
 
@@ -319,6 +357,86 @@ func TestScheduledBudgetReachedStops(t *testing.T) {
 	}
 	if reason := programScheduleReasonOf(err); reason != ProgramScheduleReasonBudget {
 		t.Fatal("the schedule doesn't learn that the budget is used up", reason)
+	}
+}
+
+// A child whose own model's disclosure changed stops alone: its end starts the
+// entry and names the disclosure (34.8, D-PAR-6), the entry's agent_wait names
+// it too, and the entry finishes the occurrence. The entry's own refusal still
+// ends it.
+func TestScheduledChildDisclosureStopLeavesTheRunGoing(t *testing.T) {
+	refused := &harnessScriptedCall{refuse: &InferError{Code: InferErrorDisclosureRequired, Reason: InferDisclosureReasonUnacknowledged,
+		Model: harnessTestModel, DisclosureId: "inference:none", DisclosureVersion: 2, Message: "acknowledge first"}}
+	world := newHarnessLaunchTestWorld(t, newHarnessScriptedRouter(t), nil)
+	run, entry := testScheduledExitAgent(t, world, 10*harnessRunBudgetTestWorstCase, HarnessToolAgentWait)
+	// the approval names the entry's model and disclosure for the child as well: a run whose terms are not its
+	// approval's is refused whole
+	start, err := run.refresh(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper := start.Approval.Agents[1]
+	*helper = *start.Approval.Agents[0]
+	helper.Name = "helper"
+	run.models[helper.Name], run.reviewers[helper.Name], run.disclosures[helper.Name] = helper.Model, helper.Reviewer, *helper
+	// a child's events reach its parent's listeners too, and this waits for the entry's own end
+	log := &harnessEventLog{events: make(chan *HarnessEvent, 4096)}
+	t.Cleanup(entry.Subscribe(func(event *HarnessEvent) {
+		if event.Agent == entry.Id().String() {
+			log.events <- event
+		}
+	}))
+	t.Cleanup(func() {
+		if t.Failed() {
+			for i, request := range world.router.made() {
+				words := []string{}
+				for _, message := range request.Messages[max(0, len(request.Messages)-3):] {
+					words = append(words, message.Text())
+				}
+				t.Logf("request %d of %s ends with %q", i+1, request.Model, words)
+			}
+		}
+	})
+	world.router.script(refused, harnessTextCall("The helper stopped. I'll see what is left."),
+		harnessToolsCall([3]string{"wait", HarnessToolAgentWait, `{"agent":"helper"}`}),
+		harnessTextCall("The helper stopped. Its half is left undone."), refused)
+	child, err := world.harness.Launch(run.bind(t.Context()), entry.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel,
+		Instructions: "read the other half"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waitHarnessTurnStop(t, entry, log, HarnessStopEnded)
+	if err := entry.PromptAs(run.bind(t.Context()), &HarnessOrigin{Kind: HarnessOriginSchedule, schedule: run}, "report", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitHarnessTurnStop(t, entry, log, HarnessStopEnded)
+	if err := run.wait(t.Context()); err != nil {
+		t.Fatal("a child's disclosure ended the occurrence", err)
+	}
+	requests := world.router.made()
+	if len(requests) != 4 {
+		t.Fatalf("got %d requests", len(requests))
+	}
+	for by, told := range map[string]string{
+		"the child's end": harnessChildEndText(requests[1]),
+		"agent_wait":      requests[3].Messages[len(requests[3].Messages)-1].Text(),
+	} {
+		if !strings.Contains(told, HarnessStopDisclosureRequired) || !strings.Contains(told, "disclosure inference:none version 2") {
+			t.Fatalf("%s told the entry %q", by, told)
+		}
+	}
+	other, alone := testScheduledExitAgent(t, world, 10*harnessRunBudgetTestWorstCase)
+	log = harnessCollect(t, alone)
+	origin := &HarnessOrigin{Kind: HarnessOriginSchedule, schedule: other}
+	if err := alone.PromptAs(other.bind(t.Context()), origin, "report", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitHarnessTurnStop(t, alone, log, HarnessStopDisclosureRequired)
+	if err := other.wait(t.Context()); !errors.Is(err, ErrProgramScheduledStopped) {
+		t.Fatal("the entry's own disclosure did not stop the occurrence", err)
 	}
 }
 

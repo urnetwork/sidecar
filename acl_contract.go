@@ -11,7 +11,11 @@
 // Network or falls back to a Stream companion, since either rewrites it:
 //
 //	skip         an end is a platform client (urnetwork-edge) or the control id, or the network the rule reads has
-//	             no head row: today's path, untouched, class data (R-ACL-8)
+//	             no head row, or keeps its log in a local store while its head row still stands, as a downgrade does
+//	             until the grace pass reaches it (D-ACL-26): today's path, untouched, class data (R-ACL-8), but that a
+//	             hosted device gets no Network contract to a sidecar there either, a refusal that is no policy
+//	             (§8.10's Community paragraph, I-10); toward a client no sidecar acts through, a hosted proxy keeps
+//	             what it had before sidecars
 //	Network a→b  both ends in one network with a head row:
 //	  hosted     a is §18's hosted device: refused (I-10)
 //	  self       a and b act as one subject (D-ACL-3): data, a subject reaching itself
@@ -26,7 +30,9 @@
 //	share a→b    a's network and a sidecar b's both have head rows, and a non-companion's two halves hold, each in
 //	             its own network's state: a reaches network:b's and network:a's reaches b (§8.11, acl_share.go): data,
 //	             Reason share, which CreateContract settles as FriendsAndFamily; read before the Public rule, since a
-//	             share is no Public contract
+//	             share is no Public contract. Where the policy of either network is its own devices' (D-ACL-26), nothing
+//	             here holds that half: the verdict is the one without a share, and NeedsShareRow asks CreateContract
+//	             whether api's share row binds the two (ShareRow)
 //	Public a→b   a's network has a head row: a non-companion from a declared no-egress client (§20.8), from a sidecar
 //	             §8.6 hard-denies or a suspended client, or from a subject in exits or none (§17.8, D-BRIDGE-13) is
 //	             refused; anything else is data
@@ -246,6 +252,8 @@ type AclContractVerdict struct {
 	// a reply's verdict should no origin stand
 	noOrigin       AclContractOutcome
 	noOriginReason AclContractReason
+	// whether the pair is a share's should api's share row bind its two networks (NeedsShareRow)
+	shareRow bool
 }
 
 // Whether the contract may go on as the verdict stands: a skip or an allow. A reply first needs Origin.
@@ -452,15 +460,23 @@ func (self *AclContractGate) decide(request *AclContractRequest, now time.Time) 
 	}
 	// a Network contract is its network's to judge, and a Public one its source network's egress rules'
 	networkId := source.NetworkId
+	nowMs := now.UnixMilli()
 	if _, found := (*heads)[networkId]; !found {
-		return aclContractSkip(AclContractReasonNoHead)
+		return self.withShareRow(request, nil, *heads, nowMs, aclContractNoPolicy(request))
 	}
 	snapshot, status := self.states.State(networkId)
+	if status == AclGateLocalStore {
+		// a downgrade the grace pass has not reached yet: the tier fact has put the network's policy with its devices
+		// already, while its head row still stands. It is judged as the networks the heads leave out are, on membership
+		// alone (D-ACL-26), or its devices would reach nothing until the pass. The load asked here takes a network that
+		// has just come back to api's log
+		self.states.Changed(networkId)
+		return self.withShareRow(request, nil, *heads, nowMs, aclContractNoPolicy(request))
+	}
 	if status != AclGateLoaded || snapshot == nil || snapshot.Acl == nil {
 		self.states.Changed(networkId)
 		return aclContractRefuse(networkId, AclContractReasonNotLoaded, AclDecision{})
 	}
-	nowMs := now.UnixMilli()
 	if destination.NetworkId == networkId {
 		return snapshot.Acl.contractNetwork(networkId, request, nowMs)
 	}
@@ -468,7 +484,17 @@ func (self *AclContractGate) decide(request *AclContractRequest, now time.Time) 
 	if verdict, shared := self.decideShare(request, snapshot.Acl, *heads, nowMs); shared {
 		return verdict
 	}
-	return snapshot.Acl.contractPublic(networkId, request, nowMs)
+	return self.withShareRow(request, snapshot.Acl, *heads, nowMs, snapshot.Acl.contractPublic(networkId, request, nowMs))
+}
+
+// The verdict of a source network whose policy no gate holds (D-ACL-26): membership alone, so today's path, but for the
+// refusal of a hosted device's Network contract to a sidecar (I-10), which is no policy and holds in every network.
+func aclContractNoPolicy(request *AclContractRequest) AclContractVerdict {
+	source, destination := &request.Source, &request.Destination
+	if source.Hosted && destination.NetworkId == source.NetworkId && (destination.SidecarId != (Id{}) || destination.SidecarHeld) {
+		return aclContractRefuse(source.NetworkId, AclContractReasonHosted, AclDecision{})
+	}
+	return aclContractSkip(AclContractReasonNoHead)
 }
 
 // The rule for a Network contract, both ends in networkId.

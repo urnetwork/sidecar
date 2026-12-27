@@ -12,6 +12,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 )
@@ -57,14 +58,15 @@ func (self *tlsPublisher) publishListen(ctx context.Context, settings *TlsPublis
 	if err != nil {
 		return nil, nil, err
 	}
-	if !self.reserve(plan.name) {
+	over, reserved := self.reserve(plan.name)
+	if !reserved {
 		return nil, nil, ErrTlsPublishPublished
 	}
 	var publish *tlsPublish
 	defer func() {
-		self.settle(plan.name, publish)
+		self.settle(plan.name, cmp.Or(publish, over))
 	}()
-	result, err := self.grant(ctx, plan, serverNames, &copied)
+	result, err := self.grant(ctx, plan, serverNames, &copied, &over)
 	if err != nil {
 		return nil, nil, err
 	}

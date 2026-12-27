@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -131,16 +132,23 @@ func (self *testRecordSpool) waitingCount() int {
 	return len(self.waiting)
 }
 
-// evs as a device reaches it, which a test can take down, or have lose the outcome of a push it committed, and which
+// evs as a device reaches it, which a test can take down, or stop from answering a listing, or have lose the outcome of a push it committed, and which
 // keeps every push and deposit it was handed.
 type testRecordStreamsTap struct {
 	sidecar.RecordStreams
 
 	stateLock       sync.Mutex
 	down            bool
+	stalled         bool
 	loseNextOutcome bool
-	pushes          []*sidecar.RecordStreamPush
-	deposits        []*sidecar.RecordStreamDeposit
+	// repos that take no push while evs answers all else, each log's push being its own
+	refusedRepoIds map[sidecar.Id]bool
+	pushes         []*sidecar.RecordStreamPush
+	deposits       []*sidecar.RecordStreamDeposit
+	// what the device does while a push of it is under way, nil for nothing
+	pushing func(repoId sidecar.Id)
+	// what happens in the world just before a listing of a repo's streams answers, nil for nothing
+	listing func(repoId sidecar.Id)
 }
 
 var errTestRecordEvsDown = errors.New("evs unreachable")
@@ -157,6 +165,37 @@ func (self *testRecordStreamsTap) setDown(down bool) {
 	self.down = down
 }
 
+// Whether repoId's pushes are refused.
+func (self *testRecordStreamsTap) refusesRepo(repoId sidecar.Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.refusedRepoIds[repoId]
+}
+
+// Has repoId's pushes refused, or taken again.
+func (self *testRecordStreamsTap) setRepoRefused(repoId sidecar.Id, refused bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.refusedRepoIds == nil {
+		self.refusedRepoIds = map[sidecar.Id]bool{}
+	}
+	self.refusedRepoIds[repoId] = refused
+}
+
+// Whether a listing gets no answer now.
+func (self *testRecordStreamsTap) isStalled() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.stalled
+}
+
+// Has listings go unanswered, or answered again.
+func (self *testRecordStreamsTap) setStalled(stalled bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.stalled = stalled
+}
+
 func (self *testRecordStreamsTap) loseOutcome() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -171,8 +210,11 @@ func (self *testRecordStreamsTap) Append(ctx context.Context, repoId sidecar.Id,
 		defer self.stateLock.Unlock()
 		self.pushes = append(self.pushes, push)
 	}()
-	if self.isDown() {
+	if self.isDown() || self.refusesRepo(repoId) {
 		return nil, errTestRecordEvsDown
+	}
+	if self.pushing != nil {
+		self.pushing(repoId)
 	}
 	commit, err := self.RecordStreams.Append(ctx, repoId, push)
 	if err == nil && self.loseOutcome() {
@@ -204,7 +246,26 @@ func (self *testRecordStreamsTap) Deposit(ctx context.Context, repoId sidecar.Id
 	return commit, err
 }
 
+// Sets what runs with each listing of a repo's streams.
+func (self *testRecordStreamsTap) setListing(listing func(repoId sidecar.Id)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.listing = listing
+}
+
 func (self *testRecordStreamsTap) Streams(ctx context.Context, repoId sidecar.Id) ([]*sidecar.RecordStreamHead, error) {
+	listing := func() func(repoId sidecar.Id) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.listing
+	}()
+	if listing != nil {
+		listing(repoId)
+	}
+	if self.isStalled() {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	if self.isDown() {
 		return nil, errTestRecordEvsDown
 	}
@@ -294,11 +355,17 @@ type testRecordDevice struct {
 	random io.Reader
 	// the rights it judges by, nil for the world's (record_ingest_unjudged_test.go, record_unchecked_test.go)
 	auth func() sidecar.RecordAuthView
+	// this device's own clock, nil for the world's
+	clock sidecar.Clock
 
 	stateLock sync.Mutex
-	locked    bool
-	gaps      []string
-	alarms    []*sidecar.RecordAlarm
+	// called each time this device's record asks for the authorization, before it is answered, nil for never
+	asked  func()
+	locked bool
+	// whether the store locks for the one signature of body, nil for never
+	locks  func(body []byte) bool
+	gaps   []string
+	alarms []*sidecar.RecordAlarm
 }
 
 func (self *testRecordWorld) device(consented bool) *testRecordDevice {
@@ -322,6 +389,9 @@ func (self *testRecordWorld) device(consented bool) *testRecordDevice {
 		spool:     newTestRecordSpool(),
 		settings:  sidecar.DefaultSidecarSettings().Record,
 	}
+	// the notice of a pass that stands is a second timer on the world's clock while a pass runs, which a test that
+	// waits for the loop's own would take for it; record_hold_test.go tests the notice
+	device.settings.HoldNoticeAfter = 0
 	device.tap = &testRecordStreamsTap{RecordStreams: self.streams.For(device.sidecarId)}
 	self.fixture.IdentityKeys[device.sidecarId] = sidecartest.IdentityPublicKeyOf(key)
 	self.fixture.Members[device.sidecarId] = self.memberId
@@ -346,7 +416,7 @@ func (self *testRecordWorld) device(consented bool) *testRecordDevice {
 // Sidecar.Sign with this device's key, or ErrSidecarStoreLocked while it is locked.
 func (self *testRecordDevice) sign(purpose string, signedType bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error) {
 	self.stateLock.Lock()
-	locked := self.locked
+	locked := self.locked || self.locks != nil && self.locks(body)
 	self.stateLock.Unlock()
 	if locked {
 		return nil, fmt.Errorf("sign: %w", sidecar.ErrSidecarStoreLocked)
@@ -357,6 +427,28 @@ func (self *testRecordDevice) sign(purpose string, signedType bridge.SignedType,
 		Signature: sidecartest.SigningKeyOf(self.key).Sign(purpose, signedType, body),
 		Type:      uint32(signedType),
 	}, nil
+}
+
+// The world's authorization as this device's record asks for it.
+func (self *testRecordDevice) authorization() sidecar.RecordAuthView {
+	asked := func() func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.asked
+	}()
+	if asked != nil {
+		asked()
+	}
+	if self.auth != nil {
+		return self.auth()
+	}
+	return self.world.auth.Tip()
+}
+
+func (self *testRecordDevice) setAsked(asked func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.asked = asked
 }
 
 func (self *testRecordDevice) setLocked(locked bool) {
@@ -389,9 +481,9 @@ func (self *testRecordDevice) open() *sidecar.SidecarRecord {
 // A new life before the direct writer has reconciled its stream.
 func (self *testRecordDevice) cold() *sidecar.SidecarRecord {
 	self.t.Helper()
-	auth := self.auth
-	if auth == nil {
-		auth = func() sidecar.RecordAuthView { return self.world.auth.Tip() }
+	clock := self.clock
+	if clock == nil {
+		clock = self.world.clock
 	}
 	record, err := sidecar.NewSidecarRecord(&sidecar.SidecarRecordArgs{
 		SidecarId:         self.sidecarId,
@@ -406,13 +498,13 @@ func (self *testRecordDevice) cold() *sidecar.SidecarRecord {
 			self.gaps = append(self.gaps, runId.String()+" "+code)
 		},
 		Streams: self.tap,
-		Auth:    auth,
+		Auth:    self.authorization,
 		Alarm: func(alarm *sidecar.RecordAlarm) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			self.alarms = append(self.alarms, alarm)
 		},
-		Clock:          self.world.clock,
+		Clock:          clock,
 		Settings:       self.settings,
 		SignProvenance: self.signProvenance,
 		Random:         self.random,
@@ -495,7 +587,19 @@ func (self *testRecordWorld) storedEntries(writerId sidecar.Id) []*testRecordSto
 					if err != nil {
 						self.t.Fatal(err)
 					}
-					body, err := sidecar.RecordOpen(header, entry.GetSealedBody(), key, salt)
+					sealed := entry.GetSealedBody()
+					if entry.GetBodyApart() {
+						path := "s/" + strings.TrimPrefix(streamEntry.Path, "e/")
+						file, err := reader.ReadBody(self.t.Context(), self.vaultId, writerId, version.Version, path)
+						if err != nil {
+							self.t.Fatal(err)
+						}
+						sealed, err = io.ReadAll(file.Reader())
+						if err = errors.Join(err, file.Close()); err != nil {
+							self.t.Fatal(err)
+						}
+					}
+					body, err := sidecar.RecordOpen(header, sealed, key, salt)
 					if err != nil {
 						self.t.Fatal(err)
 					}

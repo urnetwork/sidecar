@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -381,6 +382,57 @@ func TestPageAttachDeviceKey(t *testing.T) {
 	} {
 		if _, err := remote.Call(t.Context(), []byte(raw)); err == nil {
 			t.Fatalf("accepted %q", raw)
+		}
+	}
+}
+
+// A refused review of the page's own key says why, in the words the apps and ur have for it (QD-2100). No other
+// operation's error reaches the page, which is of another origin, and none that came with a refusal does.
+func TestPageAttachDeviceKeySaysWhyItIsRefused(t *testing.T) {
+	devices := newTestSshDevices(t)
+	core, remote, _ := testPageHarnessClient(t, devices)
+	world := newHarnessTestWorld(t, newHarnessScriptedRouter(t), nil, nil)
+	host, err := NewHarnessPageHost(&HarnessPageHostArgs{Harness: world.harness, Port: newHarnessTestPagePort(), Remote: remote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+	ask := func(operation string) *harnessPageReply {
+		t.Helper()
+		return harnessTestPageCall(t, host, `{"op":"harness_remote","id":"key","remote":{"operation":"`+operation+`"}}`, nil)
+	}
+	if reply := ask("register_key_preview"); !reply.Ok || reply.Message != "" {
+		t.Fatalf("a review that stands: %+v", reply)
+	}
+	client := core.ConfigFollower().Client()
+	checked := client.State().n
+	func() {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		client.hinted = checked + 1
+	}()
+	want := fmt.Sprintf("SSH device key refused: this device knows of configuration %d and has checked %d", checked+1, checked)
+	if reply := ask("register_key_preview"); reply.Ok || reply.Code != harnessPageCodeFailed || reply.Message != want {
+		t.Errorf("a review the configuration refuses answers %+v, want the words %q", reply, want)
+	}
+	if reply := ask("manage"); reply.Ok || reply.Message != "" {
+		t.Errorf("another operation answers %+v", reply)
+	}
+
+	inner := errors.New("open /home/dana/keychain: refused")
+	for _, test := range []struct {
+		err  error
+		want string
+	}{
+		{err: fmt.Errorf("register: %w", sshKeyRefused("this device's admission does not stand")), want: "SSH device key refused: this device's admission does not stand"},
+		{err: fmt.Errorf("%w: %w", ErrSshDeviceKeyRefused, inner), want: ErrSshDeviceKeyRefused.Error()},
+		{err: fmt.Errorf("%w: %w", ErrSidecarActPresence, inner), want: ErrSidecarActPresence.Error()},
+		{err: fmt.Errorf("%w: %w", ErrSidecarActPending, inner), want: ErrSidecarActPending.Error()},
+		{err: ErrHarnessRpcRefused},
+		{err: inner},
+	} {
+		if got := pageHarnessKeyRefusal(test.err); got != test.want {
+			t.Errorf("%v tells the page %q, want %q", test.err, got, test.want)
 		}
 	}
 }

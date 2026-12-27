@@ -8,8 +8,8 @@
 //	          with the role: the group with nobody in it, the tag for the Team's admins to give. A person_add after the
 //	          role_add finds that group
 //	id        the caller draws it, so that the plan the person reads and its save are about the same document
-//	range     "16.0/22" as written, "/22" for the next free one of that size, "" for none. A role that has one of the size
-//	          asked for keeps it
+//	range     "16.0/22" as written, "" for none, "/22" for one of that size: the one that the role has, else one around it,
+//	          else a free one where the fewest devices stand (aclRoleRangeFree)
 //	rights    are not the policy's. A role that still gives some isn't removed (aclPolicyEditRoleRights, by the plan)
 //	taking    a role out leaves its group and tag, whose rules go on as they were
 
@@ -202,7 +202,7 @@ func (self *aclPolicyEditor) applyRole(i int, edit *AclPolicyEdit) error {
 	if place < 0 {
 		item := list.add(len(list.items), aclPolicyRoleText(wanted), true, self.indentation)
 		list.changed, list.writers[item] = true, i
-		self.change(AclPolicyEditChange{Act: edit.Act, Edit: i, Role: aclPolicyRoleShown(wanted), After: item.shown()})
+		self.change(AclPolicyEditChange{Act: edit.Act, Edit: i, Role: wanted.shown(), After: item.shown()})
 		return nil
 	}
 	item := list.items[place]
@@ -216,26 +216,18 @@ func (self *aclPolicyEditor) applyRole(i int, edit *AclPolicyEdit) error {
 	before := item.shown()
 	item.text = text
 	list.changed, list.writers[item] = true, i
-	self.change(AclPolicyEditChange{Act: edit.Act, Edit: i, Role: aclPolicyRoleShown(wanted), Before: before, After: item.shown()})
+	self.change(AclPolicyEditChange{Act: edit.Act, Edit: i, Role: wanted.shown(), Before: before, After: item.shown()})
 	return nil
-}
-
-// The name that a change names a role by: its own, or a built-in role's.
-func aclPolicyRoleShown(role *AclOwnRole) string {
-	if role.BuiltIn != "" {
-		return role.BuiltIn
-	}
-	return role.Name
 }
 
 // Takes the entry at place out.
 func (self *aclPolicyEditor) takeRole(i int, edit *AclPolicyEdit, list *aclPolicyEditList, place int, role *AclOwnRole) {
 	taken := list.take(place)
 	list.changed = true
-	self.change(AclPolicyEditChange{Act: edit.Act, Edit: i, Role: aclPolicyRoleShown(role), Before: taken.shown()})
+	self.change(AclPolicyEditChange{Act: edit.Act, Edit: i, Role: role.shown(), Before: taken.shown()})
 }
 
-// Gives wanted a range where it asks for a size alone: the one it has where that is of the size, else the next free one.
+// Gives wanted a range where it asks for a size alone: the one it has where that is of the size, else aclRoleRangeFree's.
 // False where there is none, which is noted.
 func (self *aclPolicyEditor) roleRange(i int, wanted *AclOwnRole, roles []*AclOwnRole, place int) bool {
 	size, asks := strings.CutPrefix(wanted.Range, "/")
@@ -255,7 +247,11 @@ func (self *aclPolicyEditor) roleRange(i int, wanted *AclOwnRole, roles []*AclOw
 	if 0 <= place {
 		others = slices.Delete(others, place, place+1)
 	}
-	free, err := AclRoleRangeFree(&AclPolicy{Roles: others}, bits)
+	own := ""
+	if 0 <= place {
+		own = roles[place].Range
+	}
+	free, err := aclRoleRangeFree(others, bits, own, self.held)
 	if err != nil {
 		self.refuse(i, "range", wanted.Range, AclPolicyRefusedLimit, err)
 		return false

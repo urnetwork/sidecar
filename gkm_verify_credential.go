@@ -131,7 +131,7 @@ func gkmJudgedView(view GkmAuthView, pin *bridge.AuthPin) (GkmAuthView, GkmVerdi
 	case err == nil:
 		return at, GkmVerdict{}, nil
 	case errors.Is(err, ErrGkmAuthAhead):
-		return nil, GkmVerdict{}, fmt.Errorf("%w: pin %d above the state's %d", ErrGkmAuthAhead, pin.GetVersion(), view.Pin().GetVersion())
+		return nil, GkmVerdict{}, gkmPinAhead(pin.GetVersion(), "pin %d above the state's %d", pin.GetVersion(), view.Pin().GetVersion())
 	case errors.Is(err, ErrGkmAuthNotRetained):
 		return nil, GkmVerdict{NotJudged: true, Detail: fmt.Sprintf("pin %d before what is retained", pin.GetVersion())}, nil
 	}
@@ -151,6 +151,11 @@ func gkmCheckNotAhead(timeMs int64, now time.Time) error {
 // Whether a row is a member device (§7.9's leaves row): untagged, naming a member, and not ephemeral.
 func gkmRowMemberDevice(row *bridge.SidecarRow) bool {
 	return row != nil && len(row.GetTagIds()) == 0 && len(row.GetMemberId()) == len(Id{}) && !row.GetEphemeral()
+}
+
+// Whether a row is a device of the member.
+func gkmRowDeviceOf(row *bridge.SidecarRow, memberId Id) bool {
+	return gkmRowMemberDevice(row) && bytes.Equal(row.GetMemberId(), memberId.Bytes())
 }
 
 // Whether a row is a read_only device's (D-TEAM-24): it signs no rotation, delivery, Add or Remove.

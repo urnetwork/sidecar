@@ -39,6 +39,8 @@ type tlsSignInTestBackend struct {
 	saves   int
 	origins []SidecarActOrigin
 	current time.Time
+	// what awaitLocal was asked to wait for, each answered at once
+	awaited []func(local *AclLocalPolicy) bool
 }
 
 func newTlsSignInTestBackend() *tlsSignInTestBackend {
@@ -94,6 +96,13 @@ func (self *tlsSignInTestBackend) saveTlsBlock(ctx context.Context, edit func(so
 	}
 	self.source = edited
 	return &bridge.AuthPin{Version: uint64(self.saves)}, nil
+}
+
+// Keeps what it is awaited for.
+func (self *tlsSignInTestBackend) awaitLocal(ctx context.Context, until func(local *AclLocalPolicy) bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.awaited = append(self.awaited, until)
 }
 
 func (self *tlsSignInTestBackend) now() time.Time {
@@ -315,6 +324,78 @@ func TestTlsPublishRulesConfirmedWriteSaves(t *testing.T) {
 	if !slices.Equal(endpoint.Invites, []string{"ada@example.com", "grace@example.org"}) || len(endpoint.Routes) != 1 {
 		t.Errorf("the saved endpoint: %+v", endpoint)
 	}
+}
+
+// A save answers once this device compiled what it saved, since the person's next publish or change of the switch reads
+// the rules from there: each save waits for a policy that holds its own routes or invites, one that changed nothing too.
+func TestTlsPublishRulesSaveWaitsForItsCompile(t *testing.T) {
+	backend := newTlsSignInTestBackend()
+	awaited := func() func(local *AclLocalPolicy) bool {
+		t.Helper()
+		if len(backend.awaited) != 1 {
+			t.Fatalf("the save waited %d times, want once", len(backend.awaited))
+		}
+		until := backend.awaited[0]
+		backend.awaited = nil
+		return until
+	}
+	routes := []TlsSignInRoute{{Prefix: "/health", Mode: "public"}, {Prefix: "/admin", Mode: "required"}}
+	if result, err := tlsSetSignInRoutes(t.Context(), backend, "tls/443/blog", routes, SidecarActConfirmed); err != nil || result.Rules != TlsSignInRulesSaved {
+		t.Fatalf("save the routes: %+v, %v", result, err)
+	}
+	compiled := func() *AclLocalPolicy { return &AclLocalPolicy{Tls: backend.savedBlock(t)} }
+	if until := awaited(); until(nil) || until(&AclLocalPolicy{}) || !until(compiled()) {
+		t.Error("the routes' save does not wait for the policy that holds them")
+	}
+	before := compiled()
+	if result, err := tlsSetSignInInvites(t.Context(), backend, "tls/443/blog", []string{"bo@example.com", "Ada@example.com"}, SidecarActConfirmed); err != nil || result.Rules != TlsSignInRulesSaved {
+		t.Fatalf("save the invites: %+v, %v", result, err)
+	}
+	if until := awaited(); until(before) || !until(compiled()) {
+		t.Error("the invites' save does not wait for the policy that holds them")
+	}
+	// what the head holds already may still be compiling here
+	if result, err := tlsSetSignInRoutes(t.Context(), backend, "tls/443/blog", routes, SidecarActConfirmed); err != nil || result.Rules != TlsSignInRulesUnchanged {
+		t.Fatalf("save the same routes: %+v, %v", result, err)
+	}
+	if until := awaited(); until(nil) || !until(compiled()) {
+		t.Error("an unchanged save does not wait for the policy that holds it")
+	}
+	backend.saveErr = ErrConfigWriterNotWriter
+	if _, err := tlsSetSignInRoutes(t.Context(), backend, "tls/443/blog", routes, SidecarActConfirmed); err != nil || len(backend.awaited) != 0 {
+		t.Errorf("a device that saves nothing waited %d times, %v", len(backend.awaited), err)
+	}
+}
+
+// That wait goes over the policies as this device installs them, one after another, and ends with its time where none
+// holds what was saved.
+func TestTlsPublishRulesWaitOverTheInstalledPolicies(t *testing.T) {
+	clock := newTestEnvelopeClock()
+	clock.firesWaits = true
+	policies := NewMonitorValue[*AclLocalPolicy](nil)
+	settings := DefaultSidecarSettings()
+	sidecar := &Sidecar{clock: clock, settings: settings}
+	sidecar.configFollower.Store(&SidecarConfigFollower{
+		state: NewMonitorValue(SidecarConfigFollowerStanding), aclFollower: &AclFollower{localInstalled: policies},
+	})
+	saved, seen := &AclLocalPolicy{}, []*AclLocalPolicy{}
+	(&sidecarTlsSignInBackend{sidecar: sidecar}).awaitLocal(t.Context(), func(local *AclLocalPolicy) bool {
+		seen = append(seen, local)
+		// the next is installed while this one is read
+		if len(seen) == 1 {
+			policies.Set(&AclLocalPolicy{})
+		} else if len(seen) == 2 {
+			policies.Set(saved)
+		}
+		return local == saved
+	})
+	if len(seen) != 3 || seen[2] != saved {
+		t.Fatalf("the save answered after %d policies", len(seen))
+	}
+	(&sidecarTlsSignInBackend{sidecar: sidecar}).awaitLocal(t.Context(), func(local *AclLocalPolicy) bool {
+		clock.Advance(settings.Tls.RulesCompileTimeout)
+		return false
+	})
 }
 
 // A device that is no config writer saves nothing and answers not_config_writer with no error; any other failure of

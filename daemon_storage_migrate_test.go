@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"sync"
 	"testing"
-	"weak"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -81,15 +80,9 @@ func listDaemonStorageMigration(t *testing.T, methods map[string]*DaemonMethod, 
 func installDaemonStorageMigrateEngine(t *testing.T, sidecar *Sidecar, engine *StorageMigrationEngine) {
 	t.Helper()
 	engine.enrollment = sidecar.migrationEnrollment()
-	key := weak.Make(sidecar)
-	storageMigrationEnginesLock.Lock()
-	storageMigrationEngines[key] = engine
-	storageMigrationEnginesLock.Unlock()
-	t.Cleanup(func() {
-		storageMigrationEnginesLock.Lock()
-		delete(storageMigrationEngines, key)
-		storageMigrationEnginesLock.Unlock()
-	})
+	sidecar.migrationEngine.lock.Lock()
+	sidecar.migrationEngine.value = engine
+	sidecar.migrationEngine.lock.Unlock()
 	if sidecar.StorageMigrations() != engine {
 		t.Fatal("the test engine was not installed")
 	}
@@ -116,7 +109,7 @@ func TestDaemonStorageMigrateMethodsAreRegisteredPlainAndConfirm(t *testing.T) {
 	}
 	for name, confirm := range want {
 		method := methods[name]
-		if method == nil || method.Confirm != confirm || !method.Network {
+		if method == nil || method.Confirm != confirm || !method.Network || method.Long != (name == DaemonMethodStorageImport) {
 			t.Errorf("%s: %+v", name, method)
 		}
 	}
@@ -261,17 +254,25 @@ func TestDaemonStorageMigrateExportAnswersAtOnceAndResumes(t *testing.T) {
 		t.Fatalf("%d runs into %v, active %v", export.runs, folders, jobs.active())
 	}
 
-	// only the holder exports, refused before any job
+	// the network's store another device holds is exported through its holder
 	otherId := NewId()
 	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &otherId, "indexer", true })
-	if reply := callDaemonStorageExport(t, exportMethod, sidecar, t.TempDir()); reply.Refusal == nil || reply.Refusal.Code != StorageRefusalNotDriver {
-		t.Fatalf("not the holder: %+v", reply)
+	if reply := callDaemonStorageExport(t, exportMethod, sidecar, dir); reply.Export == nil || reply.Export.State != DaemonStorageExportRunning {
+		t.Fatalf("a store another device holds: %+v", reply)
 	}
+	<-export.reported
+	export.end <- ErrStorageExportOwner
+	jobs.wait()
+	reply = callDaemonStorageExport(t, exportMethod, sidecar, dir)
+	if job := reply.Export; job == nil || job.State != DaemonStorageExportFailed || job.Refusal == nil || job.Refusal.Code != StorageRefusalNotDriver {
+		t.Fatalf("a device that may not export it: %+v", reply.Export)
+	}
+	// a hosted store's is refused before any job
 	sidecar.setStorageLimits(&QuotaLimits{Tier: "team"})
 	if reply := callDaemonStorageExport(t, exportMethod, sidecar, t.TempDir()); reply.Refusal == nil || reply.Refusal.Code != StorageRefusalRefused {
 		t.Fatalf("hosted: %+v", reply)
 	}
-	if export.runs != 2 {
+	if export.runs != 3 {
 		t.Fatalf("a refused export ran: %d runs", export.runs)
 	}
 }
@@ -381,6 +382,112 @@ func TestDaemonStorageMigrateClashAnswers(t *testing.T) {
 	}
 }
 
+// A move that does not fit through the daemon: its start refused by name, a repo named by its id left out and taken in
+// again with nothing run, and the start taken once what is left fits.
+func TestDaemonStorageMigrateLeavesOutARepo(t *testing.T) {
+	test := newStorageClashTest(t)
+	test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes", 10)
+	films := test.sourceRepo("films", protocol.RepoKind_REPO_KIND_GENERAL, "films", 100)
+	engine := test.engine()
+	engine.args.Room = func(ctx context.Context, ref StorageStoreRef) (int64, error) { return 50, nil }
+	test.propose(engine)
+	instance, _, _ := enrolledInstance(t)
+	sidecar := newTestStorageSidecar(t, instance, NewId())
+	installDaemonStorageMigrateEngine(t, sidecar, engine)
+	daemon := newDispatchTestDaemon(t)
+	jobs := daemonStorageJobsOf(daemon)
+	migrate := daemonStorageMigrateMethodsByName(daemon)[DaemonMethodStorageMigrate]
+	start := &DaemonStorageMigrateParams{Migration: test.migrationId.String()}
+	if reply := callDaemonStorageMigrateReply(t, migrate, sidecar, start); reply.Refusal != nil {
+		t.Fatalf("the start: %+v", reply)
+	}
+	jobs.wait()
+	refused := func() {
+		t.Helper()
+		if reply := callDaemonStorageMigrateReply(t, migrate, sidecar, start); reply.Refusal == nil || reply.Refusal.Code != StorageRefusalNoRoom {
+			t.Fatalf("the start of a move that does not fit: %+v", reply)
+		}
+	}
+	refused()
+	for _, pick := range []struct {
+		choice    SidecarMigrationResolution
+		byteCount int64
+	}{{choice: SidecarMigrationSkip, byteCount: 10}, {choice: SidecarMigrationRetry, byteCount: 110}, {choice: SidecarMigrationSkip, byteCount: 10}} {
+		reply := callDaemonStorageMigrateReply(t, migrate, sidecar, &DaemonStorageMigrateParams{
+			Migration: test.migrationId.String(), Clash: films.RepoId.String(), Choice: string(pick.choice),
+		})
+		if reply.Refusal != nil || reply.Migration.State != string(SidecarMigrationPaused) || reply.Migration.Running || reply.Migration.ByteCount != pick.byteCount {
+			t.Fatalf("%s of the films: %+v", pick.choice, reply)
+		}
+		if pick.choice == SidecarMigrationRetry {
+			refused()
+		}
+	}
+	if reply := callDaemonStorageMigrateReply(t, migrate, sidecar, start); reply.Refusal != nil || reply.Migration.State != string(SidecarMigrationRunning) {
+		t.Fatalf("the start of what fits: %+v", reply)
+	}
+	jobs.wait()
+	if calls := test.source.callsOf(films.RepoId); len(calls) != 0 {
+		t.Errorf("a repo left out was moved: %v", calls)
+	}
+}
+
+// ST9's review through the daemon: a merged config's items listed, an item not of the review and an approval with a
+// choice refused, none approved as good an answer as any, and the approval running the move on.
+func TestDaemonStorageMigrateApprovesSettings(t *testing.T) {
+	test := newStorageClashTest(t)
+	seam, sourceId, destinationId := storageConfigTestSeam()
+	test.config = seam
+	test.merges = StorageMerges()
+	test.repos = append(test.repos, &SidecarMigrationRepo{RepoId: sourceId, Kind: protocol.RepoKind_REPO_KIND_CONFIG, Admin: true})
+	test.held = append(test.held, &SidecarMigrationRepo{RepoId: destinationId, Kind: protocol.RepoKind_REPO_KIND_CONFIG})
+	engine := test.engine()
+	test.propose(engine)
+	instance, _, _ := enrolledInstance(t)
+	sidecar := newTestStorageSidecar(t, instance, NewId())
+	installDaemonStorageMigrateEngine(t, sidecar, engine)
+	daemon := newDispatchTestDaemon(t)
+	jobs, methods := daemonStorageJobsOf(daemon), daemonStorageMigrateMethodsByName(daemon)
+	migrate := methods[DaemonMethodStorageMigrate]
+	callDaemonStorageMigrateReply(t, migrate, sidecar, &DaemonStorageMigrateParams{Migration: test.migrationId.String()})
+	jobs.wait()
+	clash := listDaemonStorageMigration(t, methods, sidecar).Clashes[0]
+	if reply := callDaemonStorageMigrateReply(t, migrate, sidecar, &DaemonStorageMigrateParams{Clash: clash.Clash, Approve: true}); reply.Refusal == nil {
+		t.Fatalf("an approval before the merge was chosen: %+v", reply)
+	}
+	callDaemonStorageMigrateReply(t, migrate, sidecar, &DaemonStorageMigrateParams{Clash: clash.Clash, Choice: string(SidecarMigrationMerge)})
+	jobs.wait()
+	waiting := listDaemonStorageMigration(t, methods, sidecar)
+	clash = waiting.Clashes[0]
+	if waiting.State != string(SidecarMigrationClashed) || !clash.Review || !clash.Open || len(clash.ReviewItems) != 5 {
+		t.Fatalf("the review: %s %+v", waiting.State, clash)
+	}
+	for _, params := range []*DaemonStorageMigrateParams{
+		{Clash: clash.Clash, Approve: true, Choice: string(SidecarMigrationMerge)},
+		{Clash: clash.Clash, Approved: []string{clash.ReviewItems[0].Id}},
+		{Migration: test.migrationId.String(), Approve: true},
+	} {
+		if _, err := callDaemonStorageMigrate(t, migrate, sidecar, params, true); !errors.Is(err, errDaemonStorageParams) {
+			t.Fatalf("%+v: %v", params, err)
+		}
+	}
+	if reply := callDaemonStorageMigrateReply(t, migrate, sidecar, &DaemonStorageMigrateParams{Clash: clash.Clash, Approve: true, Approved: []string{"other"}}); reply.Refusal == nil || len(seam.signed) != 0 {
+		t.Fatalf("an item the review does not hold: %+v", reply)
+	}
+	approved := storageConfigTestItems(t, clash.ReviewItems)["name phone"]
+	if reply := callDaemonStorageMigrateReply(t, migrate, sidecar, &DaemonStorageMigrateParams{Clash: clash.Clash, Approve: true, Approved: []string{approved}}); reply.Refusal != nil || !reply.Migration.Running {
+		t.Fatalf("the approval: %+v", reply)
+	}
+	jobs.wait()
+	done := listDaemonStorageMigration(t, methods, sidecar)
+	if done.State != string(SidecarMigrationDone) || done.JobError != "" || !slices.Equal(done.Clashes[0].Approved, []string{approved}) {
+		t.Fatalf("the run after the approval: %+v", done)
+	}
+	if len(seam.signed) != 1 || len(seam.signed[0].Names) != 1 || seam.signed[0].Names[0].Name != "phone" {
+		t.Fatalf("signed %+v", seam.signed)
+	}
+}
+
 // An act authority that also answers the designations a test sets (daemon_idle_test.go's testIndexerAuthority, which
 // is off the windows leg).
 type testStoreIndexerAuthority struct {
@@ -431,5 +538,26 @@ func TestDaemonStorageMigrateRetireRefusesAStoreDesignation(t *testing.T) {
 	defer removeAuthority()
 	if _, err := unverified.HoldsStoreDesignation(); !errors.Is(err, ErrSidecarActNoAuthority) {
 		t.Errorf("no verified state: %v", err)
+	}
+}
+
+// A repo a whole move stopped at is offered what its run offers beside try again and leave it, and one the move joins the
+// admins of by itself is shown as this device's to move, and that its start joins them.
+func TestDaemonStorageMigrateOffersToJoinARepo(t *testing.T) {
+	general, record, vault, driverId := NewId(), NewId(), NewId(), NewId()
+	wire := newDaemonStorageMigration(&StorageMigrationJobState{Migration: &SidecarMigration{
+		MigrationId: NewId(), State: SidecarMigrationClashed, Whole: true,
+		Repos: []*SidecarMigrationRepo{{RepoId: general, Joins: true}, {RepoId: record}, {RepoId: vault, Joins: true, Own: true}},
+		Clashes: []*SidecarMigrationClash{
+			{RepoId: general, Reason: SidecarMigrationClashNoAdmin, Name: "Photos", Choices: []SidecarMigrationResolution{SidecarMigrationTake}},
+			{RepoId: record, Reason: SidecarMigrationClashNoAdmin},
+		},
+	}}, &driverId)
+	if len(wire.Clashes) != 2 || wire.Clashes[0].Name != "Photos" || wire.Clashes[0].Clash != general.String() || !wire.Clashes[0].Open ||
+		!slices.Equal(wire.Clashes[0].Choices, []string{"retry", "skip", "take"}) || !slices.Equal(wire.Clashes[1].Choices, []string{"retry", "skip"}) {
+		t.Fatalf("the clashes: %+v, %+v", wire.Clashes[0], wire.Clashes[1])
+	}
+	if wire.Repos[0].Admin || wire.Repos[1].Admin || !wire.Repos[2].Admin || wire.Repos[0].JoinsAdmins || wire.Repos[1].JoinsAdmins || !wire.Repos[2].JoinsAdmins {
+		t.Fatalf("which repos this device moves: %+v, %+v, %+v", wire.Repos[0], wire.Repos[1], wire.Repos[2])
 	}
 }

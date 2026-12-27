@@ -69,7 +69,9 @@ type evacuateRepoAction int
 const (
 	// Resolve each record, and move the kept ones.
 	evacuateRepoMove evacuateRepoAction = iota + 1
-	// An unheld repo in shredding or shredded, or moved with its frees begun: its records are dropped.
+	// An unheld repo in shredding or shredded, or moved with its frees begun: its records are dropped. moved is a
+	// source's tombstone for the store's life: every route answers for the destination, which holds each object, so
+	// its records keep no other repo's minute.
 	evacuateRepoDrop
 	// A held repo whose removal has taken its history: its records go to the hold's folder.
 	evacuateRepoSetAside
@@ -306,7 +308,11 @@ func (self *evacuateRun) resolveRecord(minute *evacuateMinute, place *protocol.E
 	}
 	repo, err := self.repoOf(record.RepoId, minute.minute)
 	if err != nil || repo == nil {
-		self.alarm("evacuate_repo_place", sidecar.EvsKeyId(record.RepoId), "a record of batch minute %d on cluster %s is of a repo place/ does not name here: it stays", minute.minute, self.clusterId)
+		// alarmed only on what place/ says: a read of it that the store did not answer says nothing of the repo, and
+		// fails the run as any unanswered read does
+		if err == nil || errors.Is(err, sidecar.ErrEvsRepoNotPlaced) || errors.Is(err, sidecar.ErrEvsRepoPlaceInvalid) {
+			self.alarm("evacuate_repo_place", sidecar.EvsKeyId(record.RepoId), "a record of batch minute %d on cluster %s is of a repo place/ does not name here: it stays", minute.minute, self.clusterId)
+		}
 		wait("place/", err)
 		return
 	}

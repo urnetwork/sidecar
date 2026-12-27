@@ -198,6 +198,7 @@ func TestUrModelsSettingsPrintsEgressChoices(t *testing.T) {
 				{Egress: sidecar.ModelEgressDevice, AddressKind: sidecar.ModelEgressAddressDevice},
 				{Egress: sidecar.ModelEgressAuto, AddressKind: sidecar.ModelEgressAddressNetworkExit,
 					RefusedBy: sidecar.ModelEgressRefusedEgressMode, Refusal: "the network's egress mode does not allow automatic exits"},
+				{Egress: "enclave:den", AddressKind: sidecar.ModelEgressAddressEnclave},
 			}},
 			errors.New("the network's compute policy has not been read on this device yet"),
 		},
@@ -208,10 +209,11 @@ func TestUrModelsSettingsPrintsEgressChoices(t *testing.T) {
 	}
 	shown := output.stdout.String()
 	key := strings.Index(shown, "egress default: auto\n")
-	device := strings.Index(shown, "egress choice device: the company sees this device's own address\n")
+	device := strings.Index(shown, "egress choice device: the company sees this device's address, through your VPN while it is on\n")
 	auto := strings.Index(shown, "egress choice auto: the company sees an exit's address, the network choosing it; "+
 		"refused here: the network's egress mode does not allow automatic exits\n")
-	if key < 0 || device < key || auto < device {
+	enclave := strings.Index(shown, "egress choice enclave:den: the company sees your enclave's address\n")
+	if key < 0 || device < key || auto < device || enclave < auto {
 		t.Fatalf("the settings and their choices: %q", shown)
 	}
 	calls, confirmed, params := stand.recorded()

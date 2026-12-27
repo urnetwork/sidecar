@@ -21,6 +21,7 @@
 //	ur bridge use <share_id>           asks that this device may use a share this network took
 //	ur bridge end <share_id>           ends a share from either side, at once and also while the other network is
 //	                                   offline, or withdraws an invite, whose code then stops working
+//	                                   (ur bridge close <share_id> does the same)
 //
 // The code reaches the terminal alone; the daemon's logs name opaque ids (I-13). activate needs a terminal before it
 // reads the share, and shows the share there rather than on stdout: what the person confirms reaches the person, and
@@ -537,7 +538,7 @@ func runUrBridgeEndShare(ctx context.Context, cli *urCli, network string, shareI
 	if err != nil {
 		return err
 	}
-	confirmed, err := confirmOnTty(cli, "End this share for both networks, at once? What was sent stays sent. An invite's code stops working.")
+	confirmed, err := confirmOnTty(cli, "End this share for both networks, at once? What runs through it stops, what was sent stays sent, and neither network can take it up again. An invite's code stops working.")
 	if err != nil {
 		return err
 	}
@@ -548,7 +549,14 @@ func runUrBridgeEndShare(ctx context.Context, cli *urCli, network string, shareI
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodBridgeEndShare, &sidecar.DaemonBridgeNetworkShareParams{Network: network, ShareId: shareId}, true, ended); err != nil {
 		return urBridgeShareRefusal(err, "the share has not ended everywhere: run this again")
 	}
-	cli.printf("ended      share %s\n", shareId)
+	switch {
+	case 0 < ended.AliasCount:
+		cli.printf("ended      share %s, releasing its aliases (%d)\n", shareId, ended.AliasCount)
+	case 0 < ended.GrantCount:
+		cli.printf("ended      share %s, revoking its grants (%d)\n", shareId, ended.GrantCount)
+	default:
+		cli.printf("ended      share %s, which carried nothing yet\n", shareId)
+	}
 	return nil
 }
 

@@ -1225,3 +1225,26 @@ func TestGkmApiNarrowsADropKeyReadToDeposit(t *testing.T) {
 		t.Errorf("a drop-key read presented %v", scopes)
 	}
 }
+
+// A drop-key read answers the newest page past since; the one that goes up from a pin, and the second look at a pin the
+// plain answer lacked, ask for the first, which holds that pin however much stands past it.
+func TestGkmApiAsksForTheFirstDropKeysPastAPin(t *testing.T) {
+	repoId := NewId()
+	api, transport, _, _ := newGkmTestGuardedApi(t, nil, repoId, GkmScopeRoleDeposit, GkmScopeRoleDeposit, nil)
+	for _, test := range []struct {
+		read  func(ctx context.Context, repoId Id, since uint64) (*protocol.GkmGenerationsReply, error)
+		query string
+	}{
+		{read: api.DropKeys, query: "since=7"},
+		{read: api.DropKeysFrom, query: "since=7&first=1"},
+		{read: api.PinnedDropKeys, query: "since=7&first=1&pinned=1"},
+	} {
+		if _, err := test.read(context.Background(), repoId, 7); err != nil {
+			t.Fatalf("%s: %v", test.query, err)
+		}
+		requests := transport.taken()
+		if last := requests[len(requests)-1]; last.path != "/gkm/repos/"+gkmUrlId(repoId)+"/drop-key" || last.query != test.query {
+			t.Errorf("asked %s?%s, want %s", last.path, last.query, test.query)
+		}
+	}
+}

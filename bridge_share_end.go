@@ -80,7 +80,11 @@ func (self *BridgeFiler) EndShare(ctx context.Context, origin *BridgeFileOrigin,
 		paths = append(paths, ConfigHeadBridgeSharePath(shareId))
 	}
 	step("the share's file was not taken out of the config", self.dropShareFiles(ctx, acts, paths))
-	step("the share was not ended at the server", ignoreShareGone(acts.api.DeleteBridgeShare(ctx, shareId)))
+	// the log's side went first: the hosts serve the share by its grant, which ends even where api cannot be asked
+	testHookBarrier("bridge_share.end.before", shareId.String())
+	rowErr := acts.api.DeleteBridgeShare(ctx, shareId)
+	testHookBarrier("bridge_share.end.after", shareId.String())
+	step("the share was not ended at the server", ignoreShareGone(rowErr))
 	if taken {
 		held := bridgeShareAliasesHeld(acts.view.ledger, shareId)
 		if 0 < len(held) {

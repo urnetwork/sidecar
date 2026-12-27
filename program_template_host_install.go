@@ -7,7 +7,6 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"maps"
 	"reflect"
 )
@@ -15,14 +14,15 @@ import (
 // The approved plan, detached from any mutable workspace supplied by the guest.
 type programTemplateInstall struct {
 	programTemplateGuest
-	private   ProgramTemplateInstaller
-	preview   *ProgramTemplatePreview
-	base      map[string]string
+	private ProgramTemplateInstaller
+	preview *ProgramTemplatePreview
+	base    map[string]string
+	// The checks a first run reads, in their order.
+	reads     []ProgramTemplateCheck
 	prepared  bool
 	checked   int
-	baseline  map[string][]string
+	baseline  templateBaseline
 	files     map[string]string
-	findings  int
 	delivered bool
 }
 
@@ -61,13 +61,14 @@ func (self *programTemplateHost) TemplateWorkspace(ctx context.Context, runner I
 	if err != nil || grant.Template == nil || preview.RunnerId != runner || preview.Repository != repository || preview.Base != base {
 		return nil, ErrProgramStandingNotCovered
 	}
-	offer, err := s.offer(ctx, repository, preview.Task)
+	approved := &programTemplateApproved{Base: base, Model: preview.Model, RunnerId: runner, Runner: preview.Runner}
+	offer, err := s.offer(approved.bind(ctx), repository, preview.Task)
 	if err != nil {
 		return nil, err
 	}
 	snap := offer.snapshot
 	if snap.RunnerId != runner || snap.Base != base || snap.Model != preview.Model || snap.Runner != preview.Runner ||
-		snap.Hosted != preview.Hosted || snap.Actions != preview.Actions {
+		snap.Hosted != preview.Hosted || snap.Actions != preview.Actions || snap.Connection != preview.Connection {
 		return nil, ErrProgramStandingNotCovered
 	}
 	target := ProgramTemplateCheckout{Owner: s.owner, Revision: snap.Revision, InstallEntryId: entry, Template: preview.Template, ReleaseSha256: preview.Sha256,
@@ -96,9 +97,9 @@ func (self *programTemplateHost) TemplateWorkspace(ctx context.Context, runner I
 		if private != nil {
 			_ = private.Close()
 		}
-		return nil, ErrProgramTemplateUnavailable
+		return nil, templateRefused(err)
 	}
-	work := &programTemplateInstall{private: private, preview: preview, base: snap.Files, programTemplateGuest: programTemplateGuest{
+	work := &programTemplateInstall{private: private, preview: preview, base: snap.Files, reads: templateReadChecks(preview.Checks), programTemplateGuest: programTemplateGuest{
 		target: target, guest: private, settings: &self.standing.program, checks: preview.Checks, pins: maps.Clone(preview.ToolPins), recheck: recheck}}
 	if err := work.current(ctx, Id{}); err != nil {
 		_ = work.Close()
@@ -165,13 +166,13 @@ func (self *programTemplateInstall) Prepare(ctx context.Context, files map[strin
 		return err
 	}
 	self.prepared = true
-	self.baseline = map[string][]string{}
+	self.baseline = templateBaseline{}
 	return self.current(ctx, Id{})
 }
 
 // Record every parsed result independently for the eventual baseline.
 func (self *programTemplateInstall) Check(ctx context.Context, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
-	if self.delivered || !self.prepared || self.checked >= len(self.checks) || !reflect.DeepEqual(self.checks[self.checked], check) {
+	if self.delivered || !self.prepared || self.checked >= len(self.reads) || !reflect.DeepEqual(self.reads[self.checked], check) {
 		return nil, 0, ErrProgramStandingNotCovered
 	}
 	if err := self.command(ctx, check, pin, env); err != nil {
@@ -189,8 +190,7 @@ func (self *programTemplateInstall) Check(ctx context.Context, check ProgramTemp
 	if self.preview.Template == "ci-gate" && len(found) != 0 {
 		return nil, 0, ErrProgramInvalid
 	}
-	self.baseline[check.Tool] = append(self.baseline[check.Tool], found...)
-	self.findings += len(found)
+	self.baseline.add(check, found)
 	self.checked++
 	return data, exit, nil
 }
@@ -198,14 +198,17 @@ func (self *programTemplateInstall) Check(ctx context.Context, check ProgramTemp
 // The checkout returns a complete changed path set, not a patch supplied
 // by a model or a list filtered to the approved locations.
 func (self *programTemplateInstall) Changes(ctx context.Context) (map[string]string, error) {
-	if self.delivered || !self.prepared || self.checked != len(self.checks) || self.files != nil {
+	if self.delivered || !self.prepared || self.checked != len(self.reads) || self.files != nil {
 		return nil, ErrProgramStandingNotCovered
 	}
 	if err := self.current(ctx, Id{}); err != nil {
 		return nil, err
 	}
 	files, err := self.private.Changes(ctx)
-	if err != nil || files == nil || !self.paths(files) {
+	if err != nil {
+		return nil, templateRefused(err)
+	}
+	if files == nil || !self.paths(files) {
 		return nil, ErrProgramTemplateUnavailable
 	}
 	if err := self.current(ctx, Id{}); err != nil {
@@ -218,7 +221,7 @@ func (self *programTemplateInstall) Changes(ctx context.Context) (map[string]str
 // A lockfile expansion must preserve every existing dependency. Extra
 // writes can only remain private. Compare the exact host-produced baseline.
 func (self *programTemplateInstall) validate(delivery *ProgramTemplateDelivery) error {
-	if delivery == nil || self.delivered || self.files == nil || self.checked != len(self.checks) {
+	if delivery == nil || self.delivered || self.files == nil || self.checked != len(self.reads) {
 		return ErrProgramStandingNotCovered
 	}
 	preview := self.preview
@@ -233,20 +236,20 @@ func (self *programTemplateInstall) validate(delivery *ProgramTemplateDelivery) 
 		}
 	}
 	parked := !maps.Equal(expected, self.files) || preview.Hosted && preview.Previous != ""
-	baseline, err := json.Marshal(self.baseline)
+	files := maps.Clone(self.files)
+	baseline, err := self.baseline.text()
 	if err != nil {
 		return err
 	}
-	files := maps.Clone(self.files)
-	files[preview.Baseline] = string(baseline) + "\n"
+	files[preview.Baseline] = baseline
 	result := ProgramTemplateResult{Program: self.target.Scope.ProgramId, Schedule: self.target.Scope.ScheduleId,
-		Branch: preview.branch(), Parked: parked, Draft: preview.Hosted && !parked, Findings: self.findings}
+		Branch: preview.branch(), Parked: parked, Draft: preview.Hosted && !parked, Findings: self.baseline.count}
 	title := "Install " + preview.Name + " " + preview.Version
 	if preview.Previous != "" {
 		title = "Changes checks: " + preview.Name + " " + preview.Version
 	}
 	if delivery.Result != result || delivery.Branch != result.Branch || delivery.Parked != result.Parked ||
-		delivery.Draft != result.Draft || delivery.Title != title || !maps.Equal(delivery.Files, files) {
+		delivery.Draft != result.Draft || delivery.Title != title || delivery.Body != preview.body(&self.baseline) || !maps.Equal(delivery.Files, files) {
 		return ErrProgramStandingNotCovered
 	}
 	return nil

@@ -21,6 +21,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -48,6 +49,9 @@ type StreamOpenRequest struct {
 	// The open means a pre-admission target, which a peer holding D-PROTO-25's restricted session may take:
 	// toward such a peer an open without it is refused PERMISSION_DENIED here (rpc_restricted.go).
 	Restricted bool
+	// The stream ends when connect reports that the peer lost its session with this client, as a peer that restarted
+	// did (rpc_peer_session.go): for a stream its caller opens again at no loss, and would wait on for good.
+	EndsWithSession bool
 }
 
 // Opens a stream to clientId and waits for its answer, until ctx ends and at most DefaultCallTimeout. An
@@ -161,6 +165,11 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 	// and its INVALID is the gate's: one fresh Hello and the open again (QD-1185). An INVALID under a Hello that still
 	// stands is the listener's own answer and is returned as it is, so no listener's admission runs twice. A Hello the
 	// peer ran meanwhile proves the peer's own session and leaves this one's standing.
+	//
+	// An open that means a pre-admission target is the exception: the peer's gate also closes once its state no longer
+	// admits this side, as a store's does on a device it lets go, and nothing tells this side so, whose own state still
+	// admits the peer. Its Hello ends and one fresh Hello takes the restricted session such a target serves; a listener
+	// that did answer refuses the ticket it has seen.
 	stream, helloSerial, err := openOnce()
 	var rejectErr *StreamRejectError
 	var subprotocolErr *SubprotocolError
@@ -170,6 +179,9 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 		// the proof of this side's own session ended between its Hello and the open, as a frame at a new epoch ends
 		// it (stream_session.go): the same once more under a fresh Hello
 		0 < helloSerial && errors.As(err, &subprotocolErr) && subprotocolErr.Code == protocol.ErrorCode_ERR_UNAUTHENTICATED:
+		if request.Restricted && rejectErr != nil && 0 < helloSerial {
+			self.forgetPeerHello(peerId, helloSerial)
+		}
 		if self.standingHelloSerial(peerId) != helloSerial {
 			stream, _, err = openOnce()
 		}
@@ -241,6 +253,7 @@ func (self *Subprotocol) startStreamOpen(ctx context.Context, peerId connect.Id,
 	stream.identity = identity
 	stream.clientPublicKey = clientPublicKey
 	stream.session = session
+	stream.endsWithSession = request.EndsWithSession
 	stream.target = request.Target
 	stream.delivery = newStorageHttpDelivery(stream, request.EarlyData)
 	stream.metadata = request.Metadata
@@ -265,7 +278,10 @@ func (self *Subprotocol) startStreamOpen(ctx context.Context, peerId connect.Id,
 
 	barrierKey := peerId.String()
 	testHookBarrier("stream.open.before", barrierKey)
-	sendErr := self.sendEnvelopeAcked(peerId, stream.envelope(protocol.MessageType_STREAM_OPEN, body), stream.ackFunction(time.Time{}), remaining, stream.opts...)
+	// connect holds the send until it has a session with the peer, so it ends with ctx: a dialer that gives a listener
+	// that is gone 5 s would otherwise wait out remaining, and have no time left for its next ticket (D-SOCK-6)
+	opts := append(slices.Clone(stream.opts), connect.Ctx(ctx))
+	sendErr := self.sendEnvelopeAcked(peerId, stream.envelope(protocol.MessageType_STREAM_OPEN, body), stream.ackFunction(time.Time{}), remaining, opts...)
 	testHookBarrier("stream.open.after", barrierKey)
 	if sendErr != nil {
 		stream.endLocal(protocol.StreamResetCode_RST_TRANSFER_FAILED)

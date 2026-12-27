@@ -18,6 +18,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -140,12 +141,19 @@ func testSupportLogCanaryFindings(where string, data []byte) []string {
 	return findings
 }
 
-func TestSupportLogCanaryCorpusLeavesNoByteInARingOrABundle(t *testing.T) {
+// Drives the corpus through the named components' drivers into a ring of their own, fails for every form of it that the
+// ring's files or a bundle hold, and answers what the bundle holds.
+func testSupportLogCanaryRing(t *testing.T, components []string) *SupportLogBundleDocument {
+	t.Helper()
 	directory := filepath.Join(t.TempDir(), "CANARY-state-directory")
 	clock := newSupportLogTestClock()
 	log := openTestSupportLog(t, directory, nil, clock)
-	for _, component := range slices.Sorted(maps.Keys(testSupportLogCanaryDrivers)) {
-		testSupportLogCanaryDrivers[component](t, log)
+	for _, component := range components {
+		drive := testSupportLogCanaryDrivers[component]
+		if drive == nil {
+			t.Fatalf("%s has no canary driver", component)
+		}
+		drive(t, log)
 		log.flush()
 		clock.advance(time.Minute)
 	}
@@ -161,9 +169,6 @@ func TestSupportLogCanaryCorpusLeavesNoByteInARingOrABundle(t *testing.T) {
 	}
 	if bundle.Document.Header.Channel != "other" || bundle.Document.Header.Version != "invalid" {
 		t.Fatalf("the header reads %+v", bundle.Document.Header)
-	}
-	if bundle.Document.Header.Events < 100 {
-		t.Fatalf("the corpus wrote only %d events", bundle.Document.Header.Events)
 	}
 	log.Close()
 
@@ -204,6 +209,37 @@ func TestSupportLogCanaryCorpusLeavesNoByteInARingOrABundle(t *testing.T) {
 	findings = append(findings, testSupportLogCanaryFindings("the bundle's document", rendered)...)
 	for _, finding := range findings {
 		t.Error(finding)
+	}
+	return opened
+}
+
+// Everything the canary corpus logs reaches the ring and the support bundle, and none of its secrets does.
+func TestSupportLogCanaryCorpusLeavesNoByteInARingOrABundle(t *testing.T) {
+	document := testSupportLogCanaryRing(t, slices.Sorted(maps.Keys(testSupportLogCanaryDrivers)))
+	if document.Header.Events < 100 {
+		t.Fatalf("the corpus wrote only %d events", document.Header.Events)
+	}
+}
+
+// Two components whose registry files belong to different people each write the codes of their own block and no other's,
+// and the canaries of both leave no byte (QD-1693). SCOPE-13 runs this.
+func TestSupportLogCanariesOfTwoComponentsLeaveNoByte(t *testing.T) {
+	written := map[string][]string{}
+	for _, event := range testSupportLogCanaryRing(t, []string{"calendar", "connections"}).Events {
+		if codes := written[event.Component]; !slices.Contains(codes, event.Code) {
+			written[event.Component] = append(codes, event.Code)
+		}
+	}
+	// what the ring writes of itself
+	delete(written, "support_log")
+	for _, codes := range written {
+		slices.Sort(codes)
+	}
+	if want := map[string][]string{
+		"calendar":    {"write_conflict", "write_done", "write_not_done", "write_uncertain"},
+		"connections": {"refresh_failed", "refresh_rejected", "refresh_suspended", "refreshed"},
+	}; !reflect.DeepEqual(written, want) {
+		t.Errorf("the two components wrote %v, want %v", written, want)
 	}
 }
 

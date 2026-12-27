@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -34,6 +35,9 @@ func (self *ComputeClient) checkHostedStorage(ctx context.Context, addedBytes in
 		return nil
 	}
 	self.host.emitEvent(SidecarEvent{Kind: SidecarEventStorageEstimate, Outcome: strconv.FormatInt(addedBytes, 10)})
+	if show, _ := ctx.Value(evsStorageShowKey{}).(func(text string)); show != nil {
+		show(self.settings.StoragePrice.EstimateText(estimate))
+	}
 	balance, err := self.Balance(ctx)
 	if err != nil {
 		return err
@@ -58,4 +62,17 @@ func (self *ComputeBalance) CheckStorage(estimate *ComputeStorageEstimate) error
 	}
 	return &EvsError{Status: http.StatusPaymentRequired, Code: protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT,
 		Quota: &protocol.EvsQuotaRefusal{LimitKey: "compute_balance", Limit: target, Used: held, Upgrade: true}}
+}
+
+// What a hosted store on credits holds and has set aside, and why, as the storage screen says it (ST3, §48.11). A
+// reserve the balance could not raise to its target says what that stops.
+func (self ComputeStoragePrice) ReserveText(reserve *ComputeStorageReserve) []string {
+	lines := []string{
+		fmt.Sprintf("%d GB stored · %s credits set aside for retention", self.gb(reserve.HeldBytes), ComputeCreditsText(reserve.AmountNanoUsd)),
+		"Deleted data is kept up to 30 days before it's gone, so its storage is set aside ahead. It comes back as stored data goes.",
+	}
+	if !reserve.Funded {
+		lines = append(lines, "New uploads are paused until you add compute. Everything stored stays readable.")
+	}
+	return lines
 }

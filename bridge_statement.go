@@ -89,6 +89,10 @@ type BridgeLogStatement struct {
 	// Whether the signer was an admin's device at the entry. A fold over statements whose positions' states are gone
 	// passes what it knows; true is the closing answer for a withdrawal, which then binds any filer.
 	SignerAdmin bool
+	// Whether the network had turned address_moves on where the entry landed (§7.9's Authorization features), so a
+	// BridgeAddress may name the address it replaces. Read as SignerAdmin is: on S(k-1) at the entry's own position, on
+	// the base's rows where a base re-applies it, which carry every feature an earlier base turned on.
+	AddressMoves bool
 	// What the sealed body is bound to: the statement's type and its header's network_id and nonce.
 	Seal *ConfigSealContext
 	// The sidecar the statement is about: a BridgeAddress's sidecar_id, a BridgeRoute's advertiser, a BridgeMap's
@@ -173,6 +177,13 @@ func (self *BridgeLog) Statements() []*BridgeLogStatement {
 // How many statements the log holds.
 func (self *BridgeLog) Len() int {
 	return len(self.Statements())
+}
+
+// Whether the judge could not open a filing's body where its entry landed, nor since.
+func (self *BridgeLog) unopened() bool {
+	return slices.ContainsFunc(self.Statements(), func(statement *BridgeLogStatement) bool {
+		return statement.filesRule() && statement.Approval != nil && statement.Approval.Kind == BridgeBodyUnopened
+	})
 }
 
 // Whether a withdrawal binds a rule its filer signs: an admin's binds any filer's, and anyone else's only its own
@@ -317,6 +328,7 @@ func configApplyBridgeStatement(next *configStateBuilder, statement *configState
 		return err
 	}
 	logStatement.SignerAdmin = bridgeSignerAdmin(next.state, statement)
+	logStatement.AddressMoves = next.state.AuthFeatureOn(AuthFeatureAddressMoves)
 	if judge := next.state.bridgeBodyJudge(); judge != nil && logStatement.filesRule() {
 		logStatement.Approval = judge.Judge(bridgeStateBefore(next.state, statement.n, statement.timeMs), logStatement)
 	}

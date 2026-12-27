@@ -36,8 +36,9 @@
 //	stream     message_start; then each content block's content_block_start, its deltas (text_delta, thinking_delta
 //	           and the signature_delta that carries the gateway's sealed blob, input_json_delta) and its
 //	           content_block_stop, one block at a time in the order the blocks began, a block that began while another
-//	           streams held whole until that one stops; then message_delta with stop_reason (tool_use where the model
-//	           called a tool, else end_turn, the router giving no other) and the whole usage, and message_stop. A
+//	           streams held whole until that one stops; then message_delta with stop_reason (max_tokens where the
+//	           output limit cut the answer, whatever tools it calls, else tool_use where the model called a tool, else
+//	           end_turn, the router giving no other) and the whole usage, and message_stop. A
 //	           block is recorded whole before its content_block_stop (IC-19), and a thinking block's signature names
 //	           the node that recorded it (§24.8). No block opens empty: a text or thinking block opens at its first
 //	           text. A ping event goes out after each KeepaliveInterval of silence; a failure after the stream began
@@ -123,6 +124,7 @@ const (
 
 	gatewayMessagesStopEndTurn = "end_turn"
 	gatewayMessagesStopToolUse = "tool_use"
+	gatewayMessagesStopLength  = "max_tokens"
 
 	// what Claude Code's attribution block begins with, its version and the conversation's fingerprint after it
 	gatewayMessagesAttributionPrefix = "x-anthropic-billing-header:"
@@ -332,6 +334,7 @@ type gatewayMessagesRequestBlock struct {
 	Type         string                 `json:"type"`
 	Text         string                 `json:"text"`
 	Thinking     string                 `json:"thinking"`
+	Signature    string                 `json:"signature"`
 	Id           string                 `json:"id"`
 	Name         string                 `json:"name"`
 	Input        json.RawMessage        `json:"input"`
@@ -1086,6 +1089,9 @@ func (self *gatewayMessagesProducer) complete(ctx context.Context) ([][]byte, er
 	stopReason := gatewayMessagesStopEndTurn
 	if self.toolUse {
 		stopReason = gatewayMessagesStopToolUse
+	}
+	if self.used.CutByLength(self.run.prepared.maxOutput) {
+		stopReason = gatewayMessagesStopLength
 	}
 	usage := gatewayMessagesUsage(self.used)
 	if !self.streaming() {

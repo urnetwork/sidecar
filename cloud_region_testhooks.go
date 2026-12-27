@@ -1,0 +1,38 @@
+//go:build sidecar_testhooks && !ios_extension && !sidecar_http && !sidecar_page && !js
+
+package sidecar
+
+import (
+	"context"
+	"crypto/tls"
+	"net/http"
+	"time"
+)
+
+// Stands connect in for the connection a region read times to a cloud's own endpoint, which is a public host: connect
+// answers how far the region named by host is from the device, 0 for one that does not answer. Set it before the Sidecar
+// is made.
+func (self *CloudSettings) SetRegionConnectForTest(connect func(ctx context.Context, host string) time.Duration) {
+	self.regionConnect = connect
+}
+
+// Stands the given transports in for the networks the adapters reach Google Cloud and AWS on, for the wizard and for
+// the access removal of a revoked device alike: gcp carries the REST calls, gcpMtls the token exchange under a device's
+// leaf, aws every AWS call; a nil one leaves the adapter its own. Set it before the Sidecar is made.
+func (self *CloudSettings) SetTransportsForTest(gcp http.RoundTripper,
+	gcpMtls func(certificate *tls.Certificate) http.RoundTripper, aws http.RoundTripper) {
+	self.gcpTransport, self.gcpMtlsTransport, self.awsTransport = gcp, gcpMtls, aws
+}
+
+// Stands clock in for the Sidecar's in the wizard's own waits and lapses, its invites', its console waits' and its
+// sign-ins', so a test passes an invite's fifteen minutes without living them. The adapters keep the Sidecar's clock.
+// Set it before the Sidecar is made.
+func (self *CloudSettings) SetWizardClockForTest(clock Clock) {
+	self.wizardClock = clock
+}
+
+// Sets what the wizard sets on a sign-in it holds (CloudWizard.SignInBegin), for a test that drives an adapter alone: the
+// stack the sign-in is for, the zero Id for a new stack, and when it lapses.
+func (self *CloudSignInStart) HoldForTest(stackId Id, expiresAt time.Time) {
+	self.stackId, self.ExpiresMs = stackId, expiresAt.UnixMilli()
+}

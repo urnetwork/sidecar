@@ -50,7 +50,7 @@ func (self *urPersonSignIn) computeSend(ctx context.Context, method string, path
 	if method == http.MethodGet {
 		return urApiGet(ctx, self.client, self.apiUrl, path, self.byJwt, nil)
 	}
-	return urApiPost(ctx, self.client, self.apiUrl, path, self.byJwt, json.RawMessage(body), nil)
+	return urApiPost(ctx, self.client, self.settings, self.apiUrl, path, self.byJwt, json.RawMessage(body), nil)
 }
 
 func (self *urComputePerson) checkout(ctx context.Context, cli *urCli, review *sidecar.ComputeTierReview) (*sidecar.ComputeCheckout, error) {

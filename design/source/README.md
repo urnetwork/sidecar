@@ -2,6 +2,8 @@
 
 **Since 2026-12-06 the design changes only in the second pass.** Every design change, fixes included, is an entry in [DESIGN-SECOND-PASS.md](../../DESIGN-SECOND-PASS.md) ([HANDOFF.md](../../HANDOFF.md) section 11). Nothing here changes until the second pass folds those entries in.
 
+**What the end-to-end tests settle is written here directly, since 2026-12-21.** A lane that changes DESIGN.md or DESIGN-DEFER.md edits these sources, runs `design/source/build.sh` and commits sources and documents together. An edit to a document alone is lost at the next build. `make check` builds in a temporary folder and refuses documents that differ from it (`check/design_build_test.go`); that rule alone runs with `cd check && go test -tags sidecar_check -run '^TestDesign'`.
+
 [DESIGN.md](../../DESIGN.md) is generated. This folder holds what it is built from: the 23 section files, the owner's decision record, the conventions the design was written under, and the scripts that assemble and validate it. They came from the design sessions' working folder on 2026-11-06. From then on this folder is the source of truth. Edit here and rebuild; never edit DESIGN.md by hand, since the next build overwrites it.
 
 ## Contents

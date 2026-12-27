@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 )
@@ -89,6 +90,7 @@ func (self *ProgramSettings) detectPack(ctx context.Context, request *ProgramPac
 // connections. A detached provider fixture has no enrolled runtime.
 type programImportReservation interface {
 	reserveImport(ctx context.Context, previous *ProgramImportReference) (context.Context, func(), error)
+	reserveNewImport(ctx context.Context) (context.Context, func(), error)
 }
 
 // A reservation is always acquired from the installed backend. No caller
@@ -99,6 +101,17 @@ func (self *ProgramSettings) reserveImport(ctx context.Context, previous *Progra
 	}
 	if host, ok := self.ImportHost.(programImportReservation); ok {
 		return host.reserveImport(ctx, previous)
+	}
+	return ctx, func() {}, nil
+}
+
+// reserveImport for a new import, which waits for the change under way.
+func (self *ProgramSettings) reserveNewImport(ctx context.Context) (context.Context, func(), error) {
+	if self == nil || self.ImportHost == nil {
+		return nil, nil, ErrProgramImportUnavailable
+	}
+	if host, ok := self.ImportHost.(programImportReservation); ok {
+		return host.reserveNewImport(ctx)
 	}
 	return ctx, func() {}, nil
 }
@@ -119,7 +132,7 @@ func (self *ProgramSettings) GetPack(ctx context.Context, reference *ProgramImpo
 	if reference == nil || reference.Fields == nil || reference.Enclave != "" || reference.Snapshot != "" || reference.Fields.UpdateOf != "" {
 		return nil, ErrProgramImportTree
 	}
-	ctx, release, err := self.reserveImport(ctx, nil)
+	ctx, release, err := self.reserveNewImport(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +161,20 @@ func (self *ProgramSettings) GetPack(ctx context.Context, reference *ProgramImpo
 	if offer.ModelPrice.Model != reference.Fields.Model || !proto.Equal(review.Reference.detail(), reference.detail()) {
 		return nil, ErrProgramImportChanged
 	}
-	state, err := self.GetProgramImport(ctx, &reviewedImportGate{ProgramImportGate: self.ImportHost, shown: offer}, self.ImportHost, review.Reference)
+	host, ok := self.ImportHost.(programImportSetupHost)
+	if !ok {
+		return self.getReviewedPack(ctx, review.Reference, offer)
+	}
+	track := &programImportSetupTrack{}
+	ended := host.followImportSetup(review.Reference, offer, track, false)
+	state, err := self.getReviewedPack(context.WithValue(ctx, programImportTrackKey{}, track), review.Reference, offer)
+	ended(ctx, state, err)
+	return state, err
+}
+
+// The approval, the four phases and the signed record of one reviewed Get.
+func (self *ProgramSettings) getReviewedPack(ctx context.Context, reference *ProgramImportReference, offer ProgramImportOffer) (*ProgramImportProgress, error) {
+	state, err := self.GetProgramImport(ctx, &reviewedImportGate{ProgramImportGate: self.ImportHost, shown: offer}, self.ImportHost, reference)
 	if err != nil {
 		return state, err
 	}
@@ -163,8 +189,57 @@ func (self *ProgramSettings) GetPack(ctx context.Context, reference *ProgramImpo
 	return state, nil
 }
 
-// The installed list, optionally narrowed to one name, never reads from another member's network.
+// The installed list, optionally narrowed to one name, never reads from another member's network. Where an import moved
+// under the read, all of it is read again: nothing was shown or done yet, and each read is whole, so what the person gets
+// is one moment's. An act never reads again (ControlPack).
 func (self *ProgramSettings) InstalledPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
+	var clock Clock
+	if self != nil {
+		if host, ok := self.ImportHost.(programImportLiveHost); ok {
+			clock = host.importClock()
+		}
+	}
+	var items []*ProgramImportProgress
+	err := self.readImport(ctx, clock, func() (err error) {
+		items, err = self.installedPacks(ctx, name)
+		return err
+	})
+	return items, err
+}
+
+// Calls read, and again where an import moved under it, as often and as long as the settings let it. read takes every
+// look of its own from the start and changes nothing an earlier call did not. A nil clock reads once. What a read takes
+// itself is not held against it: one that is longer than the window, as a busy phone's can be, is made again all the same
+// where it began within it.
+func (self *ProgramSettings) readImport(ctx context.Context, clock Clock, read func() error) error {
+	var first, began time.Time
+	for try := 1; ; try++ {
+		if clock != nil {
+			began = clock.Now()
+		}
+		if try == 1 {
+			first = began
+		}
+		err := read()
+		if err == nil || !errors.As(err, new(*programImportMovedError)) || ctx.Err() != nil || clock == nil || self == nil ||
+			self.ImportReadTryMaxCount <= try || self.ImportReadRetryWindow <= began.Sub(first) {
+			return err
+		}
+		if self.importReread != nil {
+			self.importReread(err)
+		}
+		if wait := self.ImportReadRetryWait << (try - 1); 0 < wait {
+			select {
+			case <-clock.After(wait):
+			case <-ctx.Done():
+				return err
+			}
+		}
+	}
+}
+
+// One read of the installed list, which InstalledPacks makes again where an import moved under it.
+func (self *ProgramSettings) installedPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
 	items, err := self.savedPacks(ctx, name)
 	if err != nil {
 		return nil, err
@@ -187,6 +262,77 @@ func (self *ProgramSettings) InstalledPacks(ctx context.Context, name string) ([
 		}
 	}
 	return items, nil
+}
+
+// The signed record of an import its person removed. Only the personal service holds one.
+type programImportRemovedHost interface {
+	removedImport(ctx context.Context, name string) (*ProgramImportReference, error)
+}
+
+// One branch an import pushed for its person, or the pull request opened from it (§43.17, T57).
+type ProgramImportBranchRow struct {
+	Repository string `json:"repository"`
+	Branch     string `json:"branch"`
+	// The host's name for the pull request, as "#12", empty for a branch that has none.
+	PullRequest string `json:"pull_request,omitempty"`
+	// As its row in Left open has it: open, finishing, finished or gone unmerged.
+	State string `json:"state"`
+	// Brings the branch to a clone of the person's own ("Get the branch"), empty once the work is over.
+	Fetch string `json:"fetch,omitempty"`
+}
+
+// What the import of that name pushed. Only the personal service holds it. Rows beside an error are what this device
+// holds of them.
+type programImportBranchHost interface {
+	importBranches(ctx context.Context, name string) ([]ProgramImportBranchRow, error)
+}
+
+// What the person reads: the installed imports, each with its setup's log, and the setups under way or failed (§43.9). By
+// name, its branches and pull requests too, and once an import is removed, the record that says so, whose branches stay
+// (§43.16). Every act on an installed import keeps reading InstalledPacks, so a removed row has no controls and a failed
+// setup its Retry alone.
+func (self *ProgramSettings) ShownPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
+	rows, err := self.shownPacks(ctx, name)
+	if err != nil || name == "" || len(rows) == 0 {
+		return rows, err
+	}
+	host, ok := self.ImportHost.(programImportBranchHost)
+	if !ok {
+		return rows, nil
+	}
+	// the page stands without them: a vault out of reach hides nothing else of the import
+	branches, err := host.importBranches(ctx, name)
+	for _, row := range rows {
+		row.Branches, row.BranchesUnread = branches, err != nil
+	}
+	return rows, ctx.Err()
+}
+
+// ShownPacks' rows without their branches and pull requests.
+func (self *ProgramSettings) shownPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
+	rows, err := self.InstalledPacks(ctx, name)
+	if err != nil && (name == "" || !errors.Is(err, ErrProgramNotFound)) {
+		return nil, err
+	}
+	rows, setupErr := self.withImportSetups(ctx, name, rows)
+	if setupErr != nil {
+		return nil, setupErr
+	}
+	if err == nil || 0 < len(rows) {
+		return rows, nil
+	}
+	host, ok := self.ImportHost.(programImportRemovedHost)
+	if !ok {
+		return nil, err
+	}
+	reference, lookupErr := host.removedImport(ctx, name)
+	if lookupErr != nil {
+		return nil, lookupErr
+	}
+	if reference == nil {
+		return nil, err
+	}
+	return []*ProgramImportProgress{{Phase: "removed", Reference: reference}}, nil
 }
 
 // Look up at most one installation when the person names a pack.

@@ -17,7 +17,9 @@
 //	manage     Pi's prompt, steer, follow_up, abort, get_state and get_messages, each naming its agent, Pi's other
 //	           commands staying in the session mode; and the Harness's ur_list_agents {}, ur_launch_agent {name, model,
 //	           instructions, tools?, budget?, parent, effectKey, program?}, ur_subscribe {from?, agents?, level?},
-//	           ui_response {agent, request_id, …} and ur_continue {run, at, act, agent?, model?} with confirmation in the command id
+//	           ui_response {agent, request_id, …}, the person's own ur_deadline and ur_questions {agent, params},
+//	           ur_models {task, all}, this host's own picker for one type of work (§40.16), and
+//	           ur_continue {run, at, act, agent?, model?} with confirmation in the command id
 //	refusals   a command with no id (a non-empty JSON string), one its mode does not take, a manage command naming no
 //	           agent, a ui_response naming no request: each answered with Pi's failed response, the command run never
 //	origin     carried: every command's origin is the session's one, from the verified header, and a line that carries
@@ -92,6 +94,12 @@ const (
 	HarnessRpcTune            = "ur_tune"
 	HarnessRpcStopAsking      = "ur_stop_asking"
 	HarnessRpcNames           = "ur_names"
+	HarnessRpcAnswerQuestion  = "ur_answer_question"
+	HarnessRpcDeadline        = "ur_deadline"
+	HarnessRpcQuestions       = "ur_questions"
+	HarnessRpcThread          = "ur_thread"
+	HarnessRpcModels          = "ur_models"
+	HarnessRpcThreadWork      = "ur_thread_work"
 )
 
 // A response line's type, and the command Pi's response names for a line that did not parse.
@@ -112,10 +120,11 @@ var (
 	}
 	harnessRpcManageAgentCommands = []string{
 		HarnessRpcPrompt, HarnessRpcSteer, HarnessRpcFollowUp, HarnessRpcAbort, HarnessRpcGetState, HarnessRpcGetMessages,
+		HarnessRpcDeadline, HarnessRpcQuestions, HarnessRpcThread,
 	}
 	harnessRpcManageCommands = append(slices.Clone(harnessRpcManageAgentCommands),
 		HarnessRpcListAgents, HarnessRpcHosts, HarnessRpcLaunchAgent, HarnessRpcManageSubscribe, HarnessRpcUiResponse, HarnessRpcContinue, HarnessRpcTune,
-		HarnessRpcStopAsking, HarnessRpcNames)
+		HarnessRpcStopAsking, HarnessRpcNames, HarnessRpcAnswerQuestion, HarnessRpcModels, HarnessRpcThreadWork)
 )
 
 var (
@@ -127,6 +136,9 @@ var (
 	ErrHarnessRpcHandshake = errors.New("the rpc handshake does not match, so the session ends")
 	// A command refused and answered with a failed response, the session going on.
 	ErrHarnessRpcRefused = errors.New("the rpc command was refused")
+	// A person's act on another device's Harness while the link to it is down: the view and its right stand, and the
+	// host is dialed again.
+	ErrHarnessRemoteReconnecting = errors.New("that device can't be reached now and is dialed again; nothing was sent")
 	// A line that is no command or response this build reads.
 	ErrHarnessRpcMalformed = errors.New("the rpc line is malformed")
 )
@@ -234,8 +246,9 @@ func ParseHarnessRpcCommand(line []byte) (*HarnessRpcCommand, json.RawMessage, e
 		return nil, nil, fmt.Errorf("%w: no type", ErrHarnessRpcMalformed)
 	}
 	switch command.Type {
-	case HarnessRpcLaunchAgent, HarnessRpcContinue, HarnessRpcTune, HarnessRpcStopAsking, HarnessRpcNames:
-		// A launch, a continuation, what a tuning is asked, a public name or a person's word cannot inherit Pi's last-value rule for repeated fields.
+	case HarnessRpcLaunchAgent, HarnessRpcContinue, HarnessRpcTune, HarnessRpcStopAsking, HarnessRpcNames, HarnessRpcDeadline, HarnessRpcQuestions, HarnessRpcThread,
+		HarnessRpcModels, HarnessRpcThreadWork:
+		// A launch, a continuation, what a tuning is asked, a public name or a person's own act or word cannot inherit Pi's last-value rule for repeated fields.
 		if _, err := CanonicalJson(line); err != nil {
 			return nil, nil, ErrHarnessRpcMalformed
 		}
@@ -633,6 +646,10 @@ func (self *HarnessRpcCodec) writeRecord(encoded []byte, event *HarnessEvent) er
 	if err == nil && count != len(data) {
 		err = io.ErrShortWrite
 	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe) {
+		// the other end closed the link, which is its orderly end whether a read or a write meets it first
+		return self.end(ErrHarnessRpcClosed)
+	}
 	if err != nil {
 		return self.end(fmt.Errorf("%w: %w", ErrHarnessRpcClosed, err))
 	}
@@ -835,7 +852,8 @@ func harnessRpcCommandFault(mode HarnessRpcMode, command *HarnessRpcCommand) str
 			}
 			return harnessRpcUnknownCommand + command.Type
 		}
-		if (slices.Contains(harnessRpcManageAgentCommands, command.Type) || command.Type == HarnessRpcUiResponse) &&
+		if (slices.Contains(harnessRpcManageAgentCommands, command.Type) || command.Type == HarnessRpcUiResponse ||
+			command.Type == HarnessRpcAnswerQuestion) &&
 			command.Agent() == "" {
 			return command.Type + " names its agent in the management mode"
 		}

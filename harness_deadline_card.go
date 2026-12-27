@@ -106,8 +106,13 @@ type HarnessRunCard struct {
 	Fit          HarnessDeadlineFit   `json:"fit"`
 	Results      []HarnessPassResult  `json:"results,omitempty"`
 	Steps        []HarnessCardStep    `json:"steps,omitempty"`
-	Hosts        []HarnessHostSample  `json:"hosts,omitempty"`
-	Reviewed     bool                 `json:"reviewed,omitempty"`
+	// What a stopped run leaves for the next plan: the later items not kept, in ranked order, then the calls its
+	// deadline withdrew before the person decided them.
+	Left     []string            `json:"left,omitempty"`
+	Hosts    []HarnessHostSample `json:"hosts,omitempty"`
+	Reviewed bool                `json:"reviewed,omitempty"`
+	// What the run met of the person's secrets and asked them for (§37.22), counted; nil for none.
+	Private *RunPrivateCounts `json:"private,omitempty"`
 }
 
 // A signed journal item is still bound to one prompt. Treat all strings
@@ -115,6 +120,9 @@ type HarnessRunCard struct {
 type harnessRecordedPass struct {
 	Requested time.Time         `json:"requested"`
 	Result    HarnessPassResult `json:"result"`
+	// Result.Missing, a line each, where the titles are past JournalNameByteCount: a plan can name a hundred steps, each
+	// too short for the journal to set apart.
+	Missing string `json:"missing,omitempty"`
 }
 
 // Record evidence before publishing the result or sending the wake.
@@ -128,6 +136,9 @@ func (self *harnessAgent) recordPass(ctx context.Context, result HarnessPassResu
 	state.lock.Lock()
 	record := harnessRecordedPass{Requested: state.current.Requested, Result: result}
 	state.lock.Unlock()
+	if missing := strings.Join(result.Missing, "\n"); self.harness.settings.Deadline.JournalNameByteCount < len(missing) {
+		record.Result.Missing, record.Missing = nil, missing
+	}
 	data, err := json.Marshal(record)
 	if err != nil {
 		return err
@@ -156,20 +167,38 @@ func (self *harnessAgent) restorePass(node *HarnessJournalNode) error {
 		return ErrHarnessReopenUnread
 	}
 	r := record.Result
+	if record.Missing != "" {
+		if len(r.Missing) != 0 {
+			return ErrHarnessReopenUnread
+		}
+		r.Missing = strings.Split(record.Missing, "\n")
+	}
 	clock := self.deadline.current
-	if !record.Requested.Equal(clock.Requested) || clock.FirstReady.IsZero() || r.At.Before(clock.FirstReady) {
+	partial := r.Stage == harnessPassPartial
+	if !record.Requested.Equal(clock.Requested) || clock.FirstReady.IsZero() != partial || r.At.Before(clock.FirstReady) {
 		return ErrHarnessReopenUnread
 	}
 	prior := self.delivery.results
+	open := len(prior) == 0 || prior[len(prior)-1].Stage == harnessPassPartial
+	if partial {
+		// It never stands for the first pass, so it leaves the run's one notice unused.
+		if !open || 0 < len(prior) && !r.At.After(prior[len(prior)-1].At) || r.Notice || r.Index != 0 || len(r.Missing) == 0 ||
+			(r.Checkpoint == "") != (r.Checks != "passed") {
+			return ErrHarnessReopenUnread
+		}
+		self.delivery.results = append(prior, r)
+		return nil
+	}
 	switch r.Stage {
 	case "delivered":
-		if len(prior) != 0 || !r.At.Equal(clock.FirstReady) || r.Index != 0 || r.Checks != "passed" {
+		if !open || !r.At.Equal(clock.FirstReady) || r.Index != 0 || r.Checks != "passed" {
 			return ErrHarnessReopenUnread
 		}
 	case "kept", "tried, not kept":
-		if len(prior) == 0 || r.Notice || r.Index <= prior[len(prior)-1].Index || r.Stage == "kept" && r.Checks != "passed" {
+		if open || r.Notice || r.Index <= prior[len(prior)-1].Index || r.Stage == "kept" && r.Checks != "passed" {
 			return ErrHarnessReopenUnread
 		}
+		self.deadline.laterTaken = r.Index
 	default:
 		return ErrHarnessReopenUnread
 	}
@@ -219,14 +248,20 @@ func (self *Harness) RunCard(ctx context.Context, agentId, runId Id) (*HarnessRu
 	card.Clock = state.current
 	card.Results = slices.Clone(agent.delivery.results)
 	card.Reviewed = state.reviewed
+	scope, withdrawn := state.scope, slices.Clone(state.withdrawn)
 	state.lock.Unlock()
 	if card.Clock.Revision == 0 {
 		return nil, ErrHarnessNotPrompted
 	}
 	card.Clock.phaseAt(card.At, self.settings.Deadline)
+	if card.Clock.Phase == "stop" {
+		card.Left = harnessLeftForLater(scope, card.Results, withdrawn)
+	}
 	card.Fit = agent.deadlineFit(card.At)
 	agent.run.work.fillCard(card)
-	card.Hosts = self.hosts.cardHosts(ctx)
+	card.addOffers(scope)
+	card.Hosts = self.hostPool().cardHosts(ctx)
+	card.Private = agent.run.privateCounts()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -240,6 +275,35 @@ func (self *Harness) RunCard(ctx context.Context, agentId, runId Id) (*HarnessRu
 		return nil, errors.New("the run changed while the card was loading")
 	}
 	return card, nil
+}
+
+// Ranks the extras the Harness noted for the person after the plan's own later items. The plan never held them, so a
+// card filled from the plan alone would drop what the agent was told was noted.
+func (self *HarnessRunCard) addOffers(scope *agentWorkIntent) {
+	if scope == nil {
+		return
+	}
+	for _, item := range scope.Later {
+		if item.Kind != agentWorkIntentOffer || slices.ContainsFunc(self.Later, func(later HarnessCardLater) bool { return later.Text == item.Text }) {
+			continue
+		}
+		self.Later = append(self.Later, HarnessCardLater{Text: item.Text, Why: item.Why, Kind: item.Kind})
+	}
+}
+
+// The later items that no step stands for, such as an extra the agent noted as an offer. A stopped run names those it
+// left once, among what it left.
+func (self *HarnessRunCard) unplanned() []HarnessCardLater {
+	items := []HarnessCardLater{}
+	for _, item := range self.Later {
+		planned := slices.ContainsFunc(self.Steps, func(step HarnessCardStep) bool {
+			return strings.EqualFold(step.Title, item.Text) || step.Id == item.Text
+		})
+		if !planned && !slices.Contains(self.Left, item.Text) {
+			items = append(items, item)
+		}
+	}
+	return items
 }
 
 // A read can be pinned to a known run. Only an explicit confirmation
@@ -281,7 +345,8 @@ func (self HarnessDeadline) CardLine(at time.Time) string {
 	first := fmt.Sprintf("first pass %d of %d", self.FirstChecked, self.FirstCount)
 	switch {
 	case self.Phase == "Overdue" && !self.Due.IsZero():
-		return fmt.Sprintf("Overdue %d min · %s · %s", harnessDueMinutes(at.Sub(self.Due)), first, due)
+		// whole minutes past it, as the agent's own meter line counts them
+		return fmt.Sprintf("Overdue %d min · %s · %s", int(max(0, at.Sub(self.Due))/time.Minute), first, due)
 	case !self.FirstReady.IsZero():
 		first = "First pass ready"
 		if self.LaterCount > 0 {
@@ -303,6 +368,42 @@ func (self HarnessDeadline) CardLine(at time.Time) string {
 		line += " · " + self.Phase
 	}
 	return line
+}
+
+// The agreed later items a run did not keep, in ranked order, then the calls its deadline withdrew.
+func harnessLeftForLater(scope *agentWorkIntent, results []HarnessPassResult, withdrawn []string) []string {
+	left := []string{}
+	if scope != nil {
+		for i, item := range scope.Later {
+			if !slices.ContainsFunc(results, func(result HarnessPassResult) bool { return result.Stage == "kept" && result.Index == i+1 }) {
+				left = append(left, item.Text)
+			}
+		}
+	}
+	for _, tool := range withdrawn {
+		left = append(left, tool+", not approved in time")
+	}
+	return left
+}
+
+// A stopped run's result in one line, timed by its stop: the first pass can have been ready long before.
+func (self HarnessDeadline) deliveredLine() string {
+	if self.Phase != "stop" {
+		return ""
+	}
+	at := self.StoppedAt
+	if at.IsZero() {
+		// A run that has not taken its last boundary yet, or one recorded before the stop had its own time.
+		at = self.Due
+	}
+	when := "Delivered"
+	if !at.IsZero() {
+		when += " at " + at.Local().Format("3:04 pm")
+	}
+	if self.FirstReady.IsZero() {
+		return fmt.Sprintf("%s · first pass %d of %d", when, self.FirstChecked, self.FirstCount)
+	}
+	return fmt.Sprintf("%s · first pass and %d of %d later items · %d left for later", when, self.LaterKept, self.LaterCount, max(0, self.LaterCount-self.LaterKept))
 }
 
 // Ordered display lines. Keep evidence off the status line until the
@@ -333,11 +434,31 @@ func (self *HarnessRunCard) Lines() []string {
 			if step.Skeleton {
 				title += " · skeleton"
 			}
+			if later && step.State == AgentWorkFailed {
+				title += " · tried, not kept"
+			}
+			lines = append(lines, title)
+		}
+		if !later {
+			continue
+		}
+		for _, item := range self.unplanned() {
+			if !shown {
+				lines = append(lines, "Later")
+				shown = true
+			}
+			title := HarnessSanitizeLine(item.Text)
+			if item.Kind == agentWorkIntentOffer {
+				title += " · offered"
+			}
+			if strings.TrimSpace(item.Why) != "" {
+				title += " · " + HarnessSanitizeLine(item.Why)
+			}
 			lines = append(lines, title)
 		}
 	}
 	for _, cut := range self.Fit.Cuts {
-		lines = append(lines, fmt.Sprintf("Cut %s → later · %s", HarnessSanitizeLine(cut.Step), HarnessSanitizeLine(cut.Why)))
+		lines = append(lines, cut.Line())
 	}
 	for _, result := range self.Results {
 		heading := "First pass"
@@ -349,13 +470,28 @@ func (self *HarnessRunCard) Lines() []string {
 			line += " · " + HarnessSanitizeLine(result.Detail)
 		}
 		lines = append(lines, line)
+		if len(result.Missing) > 0 {
+			missing := make([]string, len(result.Missing))
+			for i, title := range result.Missing {
+				missing[i] = HarnessSanitizeLine(title)
+			}
+			lines = append(lines, "Missing · "+strings.Join(missing, " · "))
+		}
 		if result.Review != "" {
 			lines = append(lines, "Review · "+HarnessSanitizeLine(result.Review))
 		}
 	}
-	if self.Clock.Phase == "stop" && !self.Clock.FirstReady.IsZero() {
-		lines = append(lines, fmt.Sprintf("Delivered at %s · first pass and %d of %d later items · %d left for later", self.Clock.FirstReady.Local().Format("3:04 pm"), self.Clock.LaterKept, self.Clock.LaterCount, max(0, self.Clock.LaterCount-self.Clock.LaterKept)))
+	if line := self.Clock.deliveredLine(); line != "" {
+		lines = append(lines, line)
 	}
+	if len(self.Left) > 0 {
+		left := make([]string, len(self.Left))
+		for i, text := range self.Left {
+			left[i] = HarnessSanitizeLine(text)
+		}
+		lines = append(lines, "Left for later · "+strings.Join(left, " · "))
+	}
+	lines = append(lines, self.Private.Lines()...)
 	if cpu := harnessHostsLine(self.Hosts, DefaultHarnessSettings().Hosts); cpu != "" {
 		lines = append(lines, cpu)
 	}

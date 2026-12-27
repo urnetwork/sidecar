@@ -96,7 +96,7 @@ func newGkmReformResumeTest(t *testing.T) *gkmReformResumeTest {
 	test := &gkmReformResumeTest{
 		t:          t,
 		world:      world,
-		evsClock:   &evsReseedReformClock{FakeClock: world.clock},
+		evsClock:   newEvsReseedReformClock(world.clock),
 		deletionId: sidecar.NewId().Bytes(),
 	}
 	// the owner's RepoDelete, inside its restore window, in every device's state; then the site is lost
@@ -513,6 +513,31 @@ func TestARepoTheReconcilerRestoresFinishesItsGroupAtTheReformersSyncsWithinThei
 		t.Errorf("a sent evs %d requests after its groups step", test.requestCount()-requestCount)
 	}
 	test.requireMembersBack(newGroupId, world.b, world.c, world.x)
+}
+
+// A device that was away is handed the state its log goes on to before that log is verified, for the config key alone
+// (GkmGroupClient.AuthUnconfirmed). The re-form's finishing phase signs, so a sync that reads the vault restored in such
+// a state leaves the phase untried, and the first sync at the verified state tries it.
+func TestAReformIsNotFinishedAtAnUnverifiedState(t *testing.T) {
+	test := newGkmReformResumeTest(t)
+	world := test.world
+	a := world.flows[world.a]
+	newGroupId := test.place()
+	world.repo.Deletion.RestoredAt = world.nextPosition()
+	ahead := world.stateFor(world.a)
+
+	mark := test.mark()
+	a.client.AuthUnconfirmed(ahead, world.repoId)
+	test.sync()
+	test.requireNoTry(mark)
+	test.requireRecord(newGroupId, time.Time{})
+
+	a.client.AuthAdvanced(ahead)
+	test.sync()
+	if tries := test.callsSince(mark, "UploadRecoveryWraps"); tries != 1 {
+		t.Errorf("the sync at the verified state tried %d times", tries)
+	}
+	test.requireRecord(newGroupId, world.clock.Now())
 }
 
 // A rotation of the old group a kill cut short before the site loss, on a tree that still seats revoked c's leaf, so

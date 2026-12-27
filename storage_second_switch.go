@@ -301,7 +301,7 @@ func (self *storageSecondRun) giveClosed(ctx context.Context) (goesOn bool, err 
 
 // Whether the hidden copy is the closed repo, its content and its keys. It changes nothing on either side.
 func (self *storageSecondRun) compareClosed(ctx context.Context, repo *SidecarMigrationRepo) error {
-	key, err := storageMigrateCompare(ctx, self.move.source, self.move.destination, repo.RepoId, true)
+	key, err := self.move.compare(ctx, repo.RepoId)
 	if err != nil {
 		return err
 	}
@@ -465,7 +465,7 @@ func (self *storageSecondRun) takeUp(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if !storageMigrateRetryableRepoError(err) && self.deletedThere(repo.RepoId) {
+			if !StoreUnanswered(err) && self.deletedThere(repo.RepoId) {
 				// it doesn't keep the others closed
 				if err := self.leaveHere(repo); err != nil {
 					return err
@@ -575,7 +575,7 @@ func (self *storageSecondRun) openHeld(ctx context.Context, repo *SidecarMigrati
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if storageMigrateRetryableRepoError(keysErr) {
+	if StoreUnanswered(keysErr) {
 		return keysErr
 	}
 	repo.SourceCutId = cutId

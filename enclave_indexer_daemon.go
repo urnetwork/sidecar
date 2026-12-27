@@ -130,29 +130,44 @@ func (self *Sidecar) StartEnclaveIndexer(ctx context.Context, joined *EnclaveGue
 	if err != nil {
 		return nil, err
 	}
+	removeGate, err := host.installGate()
+	if err != nil {
+		host.Close()
+		return nil, err
+	}
 	sockets, err := self.NewSocketComponent(host.ctx)
 	if err != nil {
 		host.Close()
+		removeGate()
 		return nil, err
 	}
 	removeSockets, err := self.AddComponent(sockets)
 	if err != nil {
 		host.Close()
 		sockets.Close()
+		removeGate()
 		return nil, err
 	}
 	remove, err := self.AddComponent(host)
 	if err != nil {
 		host.Close()
 		removeSockets()
+		removeGate()
 		return nil, err
 	}
 	service := &EnclaveDaemonService{Done: host.ctx.Done(), Close: func() {
 		host.cancel()
 		remove()
 		removeSockets()
+		removeGate()
 	}}
 	return &EnclaveDaemonIndexer{Service: service, Health: host.health}, nil
+}
+
+// Installs the approval gate the receiver's smtp listen goes through (I-8). Nothing here decides for a person. The caller
+// cancels the host before it calls the answered removal, which waits for the inbox's poll.
+func (self *enclaveIndexerHost) installGate() (func(), error) {
+	return self.running.installEnclaveGate(self.ctx, nil)
 }
 
 // Occupy the mail role so the general client cannot start beside us.

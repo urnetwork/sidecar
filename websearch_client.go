@@ -10,13 +10,18 @@
 //     search/<engine>/<kind> at its price (WebSearchPolicy); else search_off, nothing sent
 //  2. terms     our service asked, by GET /compute/terms, whether the network accepted the web search clause published now
 //     and whether its searches are open (websearch_terms.go): terms_required with the terms, search_off, or
-//     device_refused where it shows this device none; an answer that can't be had is unavailable. Before this passes nothing goes to the gateway, not even to ask the price,
-//     since the request for the price carries the question
-//  3. budget    the device's own budget check holds the search's price first (WebSearchBudget, INFER's ledger), since a
-//     query the broker then refuses has reached the gateway unpaid: insufficient_quota
+//     device_refused where it shows this device none; an answer that can't be had is unavailable. Then, once the budget
+//     holds the price, GET compute/v1/search/admission says whether the broker takes this device's searches: its
+//     search_off, naming the clause where that is missing, its pause, or capacity where it does not answer. Before both
+//     pass nothing goes to the gateway, not even to ask the price, since the request for the price carries the question,
+//     and what the broker can refuse without an offer it refuses before that. The broker's yes stands for
+//     AdmissionCheckRetention, or until an authorization is refused search_off, paused or payee_refused; what depends on
+//     the offer, the balance and the caps is step 8's, and a query refused there has reached the gateway unpaid
+//  3. budget    the device's own budget check holds the search's price first (WebSearchBudget, INFER's ledger):
+//     insufficient_quota
 //  4. pace      at most DevicePaceCount searches a DevicePaceWindow from this device, taken before the budget's hold: a
 //     search past it waits its turn, at most half of AnswerTimeout, and is then refused rate_limited (device_limit.go;
-//     DESIGN-THIRD-PASS §53.6). One refused here, at the budget or for want of a window takes no place
+//     DESIGN-THIRD-PASS §53.6). One refused here, at the budget, by the broker or for want of a window takes no place
 //  5. egress    a session on auto egress whatever the network's egress mode (R-SRCH-4), on an exit other than the last
 //     search's where the egress offers one (WebSearchDialer): DoH through it, the engine's host dialed pinned, TLS to
 //     that host alone, so a query goes nowhere but there; no egress answers unavailable
@@ -49,7 +54,8 @@
 // payment that may have settled is never offered against a new 402, and an answer lost after it is paid for (CO-30).
 // No query, objective or result reaches a log, a metric or an error.
 //
-// Safe for concurrent use: the last exit and the engines' rests sit under stateLock; each search keeps its own state.
+// Safe for concurrent use: the last exit, the engines' rests and the broker's last yes sit under stateLock; each search
+// keeps its own state.
 
 package sidecar
 
@@ -72,7 +78,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -105,6 +110,9 @@ type WebSearchQuery struct {
 	AllowsTier func(ctx context.Context, tier ModelTier) error
 	// The agent the search is charged to (§21.9), nil for none: a terminal search naming no agent.
 	AgentId *Id
+	// The budgets of the run that asks and of those it was launched from, which a search spends beside its agent's and
+	// its device's (R-SRCH-2, §21.9). None for a search no Harness run makes.
+	RunBudgets []*ComputeBudget
 	// Called once before each paid retry leaves, with the payment the search is about to make; an error stops the
 	// search unpaid. Nil calls nothing.
 	BeforePay func(payment *WebSearchPayment) error
@@ -177,8 +185,9 @@ type WebSearchSession interface {
 
 // The device's budgets as a search spends them (§16.4, §21.9; INFER C§6.4's check). Safe for concurrent use.
 type WebSearchBudget interface {
-	// Holds priceNanoUsd against the budgets a search by agentId spends; an error where one has no room.
-	Hold(ctx context.Context, holdId Id, agentId *Id, priceNanoUsd int64) error
+	// Holds priceNanoUsd against the budgets a search by agentId spends, runBudgets among them, all of them or none; an
+	// error where one has no room.
+	Hold(ctx context.Context, holdId Id, agentId *Id, runBudgets []*ComputeBudget, priceNanoUsd int64) error
 	// The hold's payment may have settled: it is spent at priceNanoUsd.
 	Settle(holdId Id, priceNanoUsd int64) error
 	// Nothing was paid.
@@ -233,6 +242,10 @@ type WebSearchClient struct {
 	lastExit  string
 	// by engine (websearch_engine.go)
 	rests map[string]*webSearchEngineRest
+	// when the broker last said that it takes this device's searches, zero for never or no longer
+	admittedAt time.Time
+	// how often that yes was dropped: one asked for before a drop and answered after it may be older than what dropped it
+	admissionDropCount uint64
 }
 
 // A client over args.
@@ -368,6 +381,61 @@ func (self *WebSearchClient) setLastExit(exit string) {
 	self.lastExit = exit
 }
 
+// Whether the broker's last yes still stands, a sleep of the computer's counted, and how often one was dropped so far.
+func (self *WebSearchClient) admission() (stands bool, dropCount uint64) {
+	now := self.clock.Now()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	stands = !self.admittedAt.IsZero() && clockBeforeEnd(now, self.admittedAt.Add(self.settings.AdmissionCheckRetention))
+	return stands, self.admissionDropCount
+}
+
+// Keeps the broker's yes as of askedAt, when dropCount was read, unless a yes was dropped since.
+func (self *WebSearchClient) keepAdmission(askedAt time.Time, dropCount uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.admissionDropCount == dropCount {
+		self.admittedAt = askedAt
+	}
+}
+
+// Drops the broker's yes, and any that is on its way.
+func (self *WebSearchClient) dropAdmission() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.admittedAt = time.Time{}
+	self.admissionDropCount += 1
+}
+
+// Whether the broker takes this device's searches, asked again as an authorization is where no answer comes. A refusal
+// has ErrWebSearchNotSent beneath it.
+func (self *WebSearchClient) checkAdmission(ctx context.Context) error {
+	for retry := 0; ; retry += 1 {
+		stands, dropCount := self.admission()
+		if stands {
+			// kept, or another search's asking brought it meanwhile
+			return nil
+		}
+		// kept from before the asking, so a yes never stands past its time
+		askedAt := self.clock.Now()
+		err := self.broker.CheckAdmission(ctx)
+		if err == nil {
+			self.keepAdmission(askedAt, dropCount)
+			return nil
+		}
+		if refusal, ok := webSearchBrokerRefusal(err); ok {
+			refusal.cause = errors.Join(ErrWebSearchNotSent, err)
+			return refusal
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if self.settings.BrokerRetryCount <= retry {
+			return webSearchRefusal(WebSearchCodeCapacity, errors.Join(ErrWebSearchNotSent, err), "the broker did not answer")
+		}
+	}
+}
+
 // n bytes from the client's source.
 func (self *WebSearchClient) draw(n int) ([]byte, error) {
 	out := make([]byte, n)
@@ -493,13 +561,19 @@ func (self *WebSearchClient) prepare(ctx context.Context, query *WebSearchQuery,
 	if err != nil {
 		return nil, webSearchRefusal(WebSearchCodeInvalid, nil, "the request does not encode")
 	}
-	// the device's own budget check comes before a byte leaves: a query the broker then refuses has reached the gateway
-	// unpaid. The first attempt spends this hold; the catalog's price bounds what its offer may cost.
+	// the device's own budget check comes before a byte leaves. The first attempt spends this hold; the catalog's price
+	// bounds what its offer may cost.
 	holdId := NewId()
-	if err := self.budget.Hold(ctx, holdId, query.AgentId, price.NanoUsdPerSearch); err != nil {
+	if err := self.budget.Hold(ctx, holdId, query.AgentId, query.RunBudgets, price.NanoUsdPerSearch); err != nil {
 		return nil, webSearchRefusal(WebSearchCodeInsufficientQuota, err, "%v", err)
 	}
-	return &webSearchRun{client: self, query: query, mode: mode, line: line, entry: entry, adapter: adapter, price: price, request: request, firstHold: &holdId}, nil
+	run := &webSearchRun{client: self, query: query, mode: mode, line: line, entry: entry, adapter: adapter, price: price, request: request, firstHold: &holdId}
+	// the unpaid request carries the query, so a clause nobody accepted stops it here
+	if err := self.checkAdmission(ctx); err != nil {
+		run.releaseFirstHold()
+		return nil, err
+	}
+	return run, nil
 }
 
 // One search's state on one engine.
@@ -603,15 +677,12 @@ func (self *webSearchRun) connect(ctx context.Context, timeout time.Duration) er
 		MinVersion: tls.VersionTLS12,
 		NextProtos: []string{"http/1.1"},
 	})
-	timedOut := atomic.Bool{}
-	stop := self.client.clock.AfterFunc(timeout, func() {
-		timedOut.Store(true)
-		conn.Close()
+	_, err = waitForWork(ctx, self.client.clock, self.answerWait(timeout), func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, conn.HandshakeContext(ctx)
 	})
-	defer stop()
-	if err := conn.HandshakeContext(ctx); err != nil {
+	if err != nil {
 		conn.Close()
-		if timedOut.Load() {
+		if errors.Is(err, ErrHarnessWaitDeadline) {
 			return errWebSearchExchangeTimeout
 		}
 		return err
@@ -620,15 +691,33 @@ func (self *webSearchRun) connect(ctx context.Context, timeout time.Duration) er
 	return nil
 }
 
+// The search's wait for its gateway, at most timeout for each connection and each answer.
+func (self *webSearchRun) answerWait(timeout time.Duration) *HarnessWait {
+	return &HarnessWait{Row: "K-66", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the web search's answer",
+		Deadline: self.client.clock.Now().Add(timeout)}
+}
+
 // One request on the search's connection, a new one through the same session where there is none, payment carried
 // where it is not empty; the answer read whole within the timeout and the cap.
 func (self *webSearchRun) exchange(ctx context.Context, payment string) (*webSearchReply, error) {
-	settings, timeout := self.client.settings, self.timeout(payment)
+	timeout := self.timeout(payment)
 	if self.conn == nil {
 		if err := self.connect(ctx, timeout); err != nil {
 			return nil, err
 		}
 	}
+	reply, err := waitForWork(ctx, self.client.clock, self.answerWait(timeout), func(answerCtx context.Context) (*webSearchReply, error) {
+		return self.exchangeOnce(answerCtx, payment)
+	})
+	if err != nil && errors.Is(err, ErrHarnessWaitDeadline) {
+		return nil, errWebSearchExchangeTimeout
+	}
+	return reply, err
+}
+
+// The request and its answer on the open connection, which ctx's end closes.
+func (self *webSearchRun) exchangeOnce(ctx context.Context, payment string) (*webSearchReply, error) {
+	settings := self.client.settings
 	target := &url.URL{Scheme: "https", Host: self.entry.Host, Path: self.request.path, RawQuery: self.request.params.Encode()}
 	request, err := http.NewRequestWithContext(ctx, self.request.method, target.String(), bytes.NewReader(self.request.body))
 	if err != nil {
@@ -645,21 +734,12 @@ func (self *webSearchRun) exchange(ctx context.Context, payment string) (*webSea
 		request.Header.Set(settings.PaymentHeader, payment)
 	}
 	conn := self.conn
-	timedOut := atomic.Bool{}
-	stop := self.client.clock.AfterFunc(timeout, func() {
-		timedOut.Store(true)
-		conn.Close()
-	})
-	defer stop()
 	stopCancel := context.AfterFunc(ctx, func() {
 		conn.Close()
 	})
 	defer stopCancel()
 	failed := func(err error) (*webSearchReply, error) {
 		self.closeConnection()
-		if timedOut.Load() {
-			return nil, errWebSearchExchangeTimeout
-		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -721,14 +801,11 @@ func (self *webSearchRun) retryAfter(reply *webSearchReply) time.Duration {
 	return min(wait, self.client.settings.RateLimitedWaitMax)
 }
 
-// Waits wait on the client's clock, or until ctx ends.
+// Waits out the gateway's Retry-After, or until ctx ends.
 func (self *webSearchRun) wait(ctx context.Context, wait time.Duration) error {
-	select {
-	case <-self.client.clock.After(wait):
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	paced := &HarnessWait{Row: "K-67", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the web search's rate limit",
+		Deadline: self.client.clock.Now().Add(wait)}
+	return WaitRegistered(ctx, self.client.clock, paced, nil, func() error { return nil })
 }
 
 // One request and the 429s it meets, each waited and asked again through the same exit, at most
@@ -829,7 +906,7 @@ func (self *webSearchRun) attempt(ctx context.Context, requestId []byte, attempt
 		holdId, self.firstHold = *self.firstHold, nil
 	} else {
 		holdId = NewId()
-		if err := client.budget.Hold(ctx, holdId, self.query.AgentId, retail); err != nil {
+		if err := client.budget.Hold(ctx, holdId, self.query.AgentId, self.query.RunBudgets, retail); err != nil {
 			// the paid retry before this attempt was refused, and this one cannot pay
 			client.outcome(self.entry.Engine, WebSearchOutcomeRefused)
 			return nil, nil, webSearchRefusal(WebSearchCodeInsufficientQuota, err, "%v", err)
@@ -950,8 +1027,10 @@ func (self *webSearchRun) authorize(ctx context.Context, requestId []byte, attem
 			break
 		}
 		if refusal, ok := webSearchBrokerRefusal(err); ok {
-			if refusal.Code == WebSearchCodePaused {
-				refusal.Message = "Paid search is paused. Continue without web search."
+			switch refusal.Code {
+			case WebSearchCodeSearchOff, WebSearchCodePayeeRefused, WebSearchCodePaused:
+				// the broker takes this device's searches no longer, so the next asks again before its query leaves
+				client.dropAdmission()
 				return nil, nil, 0, refusal
 			}
 			var serviceError *ComputeServiceError

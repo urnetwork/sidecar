@@ -166,6 +166,30 @@ func TestUpdateDaemonRestartsWithin24Hours(t *testing.T) {
 	}
 }
 
+// A unit stops the daemon as soon as it is asked, often while the command that asked is still ending, and the stop ends
+// that command: the daemon ends as any stopped one does, not with an error that its unit would count as a failure.
+func TestUpdateDaemonStoppedByItsUnitWhileItAsks(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	restarts := &testUpdateRestarts{quiet: true}
+	args := restarts.args(true, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	asked := 0
+	args.Run = func(runCtx context.Context, argv []string) ([]byte, error) {
+		asked += 1
+		cancel()
+		<-runCtx.Done()
+		return nil, errors.New("signal: killed")
+	}
+	job := newTestUpdateJob(t, world, sidecartest.NewFakeClock(world.clock), args)
+	world.installScript(testUpdateNew)
+	job.step(ctx)
+	if _, stops := restarts.counts(); asked != 1 || stops != 0 {
+		t.Fatalf("the unit was asked %d times, and the daemon ended itself %d times", asked, stops)
+	}
+}
+
 // `ur update --restart now` restarts each of the person's daemons that started before it at once, whatever is open:
 // an auto-spawned one ends, and one run by hand keeps its release, saying so; a daemon started after it does nothing.
 func TestUpdateRestartNowRestartsAtOnce(t *testing.T) {
@@ -207,6 +231,150 @@ func TestUpdateRestartNowRestartsAtOnce(t *testing.T) {
 	laterJob.step(ctx)
 	if _, stops := later.counts(); stops != 0 {
 		t.Fatal("a daemon started after --restart now restarted")
+	}
+}
+
+// A `--restart now` asked for while the computer's clock ran ahead is dated after every daemon started once the clock is
+// right. The daemon it was asked of has restarted; the ones after it stay, and still take a new ask.
+func TestUpdateRestartNowAskedUnderAClockThatRanAhead(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	world.release(testUpdateOld, 1, testUpdateStart.Add(-time.Hour), false)
+	clock := sidecartest.NewFakeClock(world.clock)
+	ctx := context.Background()
+	now := world.host.now
+	world.host.now = func() time.Time { return testUpdateStart.Add(30 * 24 * time.Hour) }
+	if code, _, stderr := world.update(nil, "--restart", "now"); code != urExitOk {
+		t.Fatalf("--restart now under the clock that ran ahead: %d %q", code, stderr)
+	}
+	world.host.now = now
+
+	restarts := &testUpdateRestarts{}
+	job := newTestUpdateJob(t, world, clock, restarts.args(false, true))
+	for range 3 {
+		clock.Advance(time.Minute)
+		job.step(ctx)
+	}
+	if _, stops := restarts.counts(); stops != 0 {
+		t.Fatalf("a daemon started after the ask ended %d times", stops)
+	}
+	if code, _, stderr := world.update(nil, "--restart", "now"); code != urExitOk {
+		t.Fatalf("--restart now: %d %q", code, stderr)
+	}
+	job.step(ctx)
+	if _, stops := restarts.counts(); stops != 1 {
+		t.Fatalf("after a new ask the daemon ended %d times", stops)
+	}
+}
+
+// A daemon that started while the computer's clock ran ahead takes `--restart now` asked for once it is right, though the
+// ask is dated before its start, and takes it once.
+func TestUpdateRestartNowReachesADaemonOfAClockThatRanAhead(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	world.release(testUpdateOld, 1, testUpdateStart.Add(-time.Hour), false)
+	clock := sidecartest.NewFakeClock(testUpdateStart.Add(30 * 24 * time.Hour))
+	restarts := &testUpdateRestarts{}
+	job := newTestUpdateJob(t, world, clock, restarts.args(false, true))
+	ctx := context.Background()
+	world.host.now = func() time.Time { return testUpdateStart }
+	clock.Advance(time.Minute)
+	job.step(ctx)
+	if _, stops := restarts.counts(); stops != 0 {
+		t.Fatalf("with nothing asked the daemon ended %d times", stops)
+	}
+	if code, _, stderr := world.update(nil, "--restart", "now"); code != urExitOk {
+		t.Fatalf("--restart now: %d %q", code, stderr)
+	}
+	job.step(ctx)
+	job.step(ctx)
+	if _, stops := restarts.counts(); stops != 1 {
+		t.Fatalf("the daemon ended %d times", stops)
+	}
+}
+
+// UPD-9: a daemon whose next check was drawn long before draws it again at its first look after `ur update --daily on`,
+// so the check comes within the day the command names, not once the time it had drawn has come.
+func TestUpdateDaemonChecksWithinTheDayAfterDailyOn(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	// the last minute of whatever is drawn from
+	world.host.random = func(n int64) int64 { return n - 1 }
+	clock := sidecartest.NewFakeClock(world.clock)
+	job := newTestUpdateJob(t, world, clock, (&testUpdateRestarts{}).args(true, false))
+	ctx := context.Background()
+	job.step(ctx)
+	clock.Advance(world.readState().NextCheckAt.Sub(clock.Now()))
+	job.step(ctx)
+	drawn := world.readState().NextCheckAt
+	if reads := testUpdateStatementReads(world.github.recorded()); reads != 1 || drawn.Sub(clock.Now()) <= world.settings.CheckPeriod {
+		t.Fatalf("after %d checks the next is drawn for %s, at %s", reads, drawn, clock.Now())
+	}
+
+	for _, setting := range []string{"off", "on"} {
+		if code, _, stderr := world.update(nil, "--daily", setting); code != urExitOk {
+			t.Fatalf("--daily %s: %d %q", setting, code, stderr)
+		}
+	}
+	on := clock.Now()
+	clock.Advance(world.settings.WatchInterval)
+	job.step(ctx)
+	again := world.readState().NextCheckAt
+	if again.IsZero() || again.After(on.Add(world.settings.CheckPeriod+world.settings.WatchInterval)) {
+		t.Fatalf("the checks were turned on at %s, and the next is drawn for %s", on, again)
+	}
+	clock.Advance(again.Sub(clock.Now()))
+	job.step(ctx)
+	if reads := testUpdateStatementReads(world.github.recorded()); reads != 2 {
+		t.Fatalf("the daemon read the latest statement %d times by %s, want a second time", reads, clock.Now())
+	}
+}
+
+// A daemon's clock on a busy computer: time passes after each reading of it, before the daemon does anything more.
+type testUpdateBusyClock struct {
+	*sidecartest.FakeClock
+	passes time.Duration
+}
+
+func (self *testUpdateBusyClock) Now() time.Time {
+	now := self.FakeClock.Now()
+	self.FakeClock.Advance(self.passes)
+	return now
+}
+
+// UPD-9: the person's two daemons on a computer so busy that time passes within each step. Neither the one that drew the
+// next check nor the one that read it checks before the drawn time, and the first to look after it does, once for both.
+func TestUpdateDaemonsOfABusyComputerCheckAtTheDrawnTime(t *testing.T) {
+	const passes = 400 * time.Millisecond
+	for first := range 2 {
+		world := newTestUpdateWorld(t, testUpdateOld)
+		world.installScript(testUpdateOld)
+		world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+		world.host.random = func(n int64) int64 { return n - 1 }
+		clock := sidecartest.NewFakeClock(world.clock)
+		ctx := context.Background()
+		jobs := []*urDaemonUpdate{}
+		for range 2 {
+			job := newTestUpdateJob(t, world, clock, (&testUpdateRestarts{}).args(true, false))
+			job.clock = &testUpdateBusyClock{FakeClock: clock, passes: passes}
+			jobs = append(jobs, job)
+		}
+		// the first draws, and the second reads what it drew
+		for _, job := range jobs {
+			job.step(ctx)
+		}
+		drawn := world.readState().NextCheckAt
+		clock.AdvanceTo(drawn.Add(-passes / 2))
+		jobs[first].step(ctx)
+		if reads := testUpdateStatementReads(world.github.recorded()); reads != 0 {
+			t.Fatalf("daemon %d read the latest statement %d times before %s, the time drawn", first, reads, drawn)
+		}
+		jobs[first].step(ctx)
+		jobs[1-first].step(ctx)
+		if reads := testUpdateStatementReads(world.github.recorded()); reads != 1 {
+			t.Fatalf("after %s, the time drawn, the daemons read the latest statement %d times, want once", drawn, reads)
+		}
 	}
 }
 
@@ -344,6 +512,10 @@ type testUpdateRunningDaemon struct {
 	job        *urDaemonUpdateRun
 	// what its Run answers
 	ran chan error
+	// a gateway call in flight, which the restart lets end before it closes the daemon: closed as the restart begins to
+	// wait, and by the test as the call ends
+	draining chan struct{}
+	drained  chan struct{}
 }
 
 func startTestUpdateDaemon(t *testing.T, world *testUpdateWorld) *testUpdateRunningDaemon {
@@ -370,15 +542,37 @@ func startTestUpdateDaemon(t *testing.T, world *testUpdateWorld) *testUpdateRunn
 	cli.instance = "test"
 	cli.settings.Update = world.settings
 	cli.updateHost = world.host
+	draining, drained := make(chan struct{}), make(chan struct{})
 	cli.getenv = func(name string) string { return world.environment[name] }
-	job := startUrDaemonUpdate(context.Background(), cli, daemon, nil, nil, nil, false, true, false, "", sidecar.NewNoopLogger())
+	job := startUrDaemonUpdate(context.Background(), cli, daemon, nil, nil, nil, func(ctx context.Context) {
+		close(draining)
+		select {
+		case <-drained:
+		case <-ctx.Done():
+		}
+	}, false, true, false, "", sidecar.NewNoopLogger())
 	t.Cleanup(job.stop)
-	return &testUpdateRunningDaemon{socketPath: filepath.Join(directory, "s"), daemon: daemon, updater: cli.updater(), job: job, ran: ran}
+	return &testUpdateRunningDaemon{
+		socketPath: filepath.Join(directory, "s"), daemon: daemon, updater: cli.updater(), job: job, ran: ran, draining: draining, drained: drained,
+	}
 }
 
-// Waits for the daemon's end, which is one without an error.
+// Waits for the daemon's end, which is one without an error and comes once the gateway's call in flight has ended.
 func (self *testUpdateRunningDaemon) wantEnd(t *testing.T, why string) {
 	t.Helper()
+	select {
+	case <-self.draining:
+	case <-time.After(10 * time.Second):
+		self.daemon.Close()
+		<-self.ran
+		t.Fatalf("%s, or the restart did not wait for the gateway's calls", why)
+	}
+	select {
+	case err := <-self.ran:
+		t.Fatalf("the daemon ended with a call in flight: %v", err)
+	default:
+	}
+	close(self.drained)
 	select {
 	case err := <-self.ran:
 		if err != nil || self.job.exitErr() != nil {

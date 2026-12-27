@@ -14,8 +14,9 @@ reads disclosure texts only from the newest compute policy it verified (§5.4), 
   list item, and `connect:custom` (below); `listeners:publish` (§26.6), `approvals:auto` (§27.11) and
   `support:urnetwork` (§28.13).
 - The `import:enclave` summary, exposed and private paragraphs come from §43.13. Each paragraph wraps onto one line.
-- The six `harness:<binary>` texts fill §2.8's attached harness form from the `<harness>`, `<vendor>` and `<readers>`
-  lists for each binary (§7.12, CO-52).
+- The six `harness:<binary>` texts fill §2.8's attached harness form from the `<harness>`, `<vendor>`, `<readers>` and
+  `<training>` lists for each binary (§7.12, CO-52, §47.8), with the line on what TEE only keeps from the harness, which
+  runs sent to it (D-FL-1) and its reads through MCP (D-FL-2) both hold.
 - `support:urnetwork` is §28.13's own form, for a support line whose list of companies is empty. `support_forms.json`
   holds both forms as a change set's `support_forms` takes them; the policy's builder fills the companies' form from
   the signed list (`support_disclosure.go`).

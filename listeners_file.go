@@ -20,7 +20,8 @@
 //
 // ParseListenersFile refuses, naming the field and never its value (I-13): bytes past FileMaxByteCount; another v; a
 // sidecar that is not its path's; an unknown kind, proto, desc_by, withheld or audience; more than EntryMaxCount
-// entries; a withheld file with entries; a port of 0 where the kind has one; a field past FieldMaxByteCount; and a
+// entries; a withheld file with entries; a port of 0 where the kind has one; a field past FieldMaxByteCount; a sock or
+// tls entry's name in another form than its kind's (listenersNameValid); and a
 // description past DescriptionMaxCharCount characters or one that cleaning would change: a control or format character,
 // a run of the untrusted-data markers' words in any case and spacing, or text not in NFKC (R-LSTN-8). The markers'
 // words are the root's own constants (harness_untrusted.go), since the root may not import mcp. A writer cleans every
@@ -45,6 +46,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -113,7 +115,8 @@ var (
 )
 
 // A run of either untrusted-data marker's words, in any case, with anything but a letter or a digit between them:
-// built from the root's constants, so the listeners' check and the Harness's fences name one marker.
+// built from the root's constants, so the listeners' check and the Harness's fences name one marker. Compiled at the
+// first check.
 var listenersMarkerPattern = sync.OnceValue(func() *regexp.Regexp {
 	alternatives := []string{}
 	for _, marker := range []string{HarnessUntrustedBegin, HarnessUntrustedEnd} {
@@ -273,6 +276,21 @@ func listenersFieldValid(text string, maxByteCount int) bool {
 	return true
 }
 
+// Whether name is one kind's entry holds, in the canonical form DESIGN §9.4 gives it, as every name a host listens on or
+// publishes is: a sock entry's an application's socket name, a tls entry's its label, "@" or <label>.<scope>. A viewer
+// makes an address of either, a model reads it, and a person's Open follows a tls entry's, so a name of any other form,
+// which could read as text or lead to another site, is none.
+func listenersNameValid(kind protocol.ListenersEntryKind, name string, maxByteCount int) bool {
+	if !listenersFieldValid(name, maxByteCount) {
+		return false
+	}
+	if kind == protocol.ListenersEntryKind_LISTENERS_ENTRY_KIND_TLS {
+		return validSocketHost(name, false)
+	}
+	canonical, namespace, err := ParseSocketName(name)
+	return err == nil && namespace == SocketNamespaceApplication && canonical == name
+}
+
 // Whether target is an ip:port with a port, IPv6 bracketed, written as netip writes it.
 func listenersTargetValid(target string, maxByteCount int) bool {
 	if maxByteCount < len(target) {
@@ -353,7 +371,7 @@ func listenersFileEntryCheck(index int, entry *protocol.ListenersEntry, settings
 	hasName := kind == protocol.ListenersEntryKind_LISTENERS_ENTRY_KIND_SOCK ||
 		kind == protocol.ListenersEntryKind_LISTENERS_ENTRY_KIND_TLS
 	switch {
-	case hasName && !listenersFieldValid(entry.GetName(), settings.FieldMaxByteCount):
+	case hasName && !listenersNameValid(kind, entry.GetName(), settings.FieldMaxByteCount):
 		return listenersFileRefusal("entry %d's name is not a name", index)
 	case !hasName && entry.GetName() != "":
 		return listenersFileRefusal("entry %d's kind has no name", index)
@@ -398,6 +416,26 @@ type listenersFileEntryKey struct {
 	name  string
 }
 
+// An entry's key.
+func listenersFileEntryKeyOf(entry *protocol.ListenersEntry) listenersFileEntryKey {
+	return listenersFileEntryKey{kind: entry.GetKind(), proto: entry.GetProto(), port: entry.GetPort(), name: entry.GetName()}
+}
+
+// Whether an own-view entry of a live answer reads: a hidden one as a file's entry does, any other as a socket at the
+// address it names, its description cleaned either way. A live answer's own view is no file, so nothing else holds it to
+// what an entry may say.
+func listenersOwnEntryValid(entry *protocol.ListenersEntry, settings *ListenersSettings) bool {
+	checked := proto.Clone(entry).(*protocol.ListenersEntry)
+	checked.OwnView = protocol.ListenersOwnView_LISTENERS_OWN_VIEW_UNSPECIFIED
+	if entry.GetOwnView() != protocol.ListenersOwnView_LISTENERS_OWN_VIEW_HIDDEN {
+		if _, err := netip.ParseAddr(entry.GetBind()); err != nil || entry.GetKind() != protocol.ListenersEntryKind_LISTENERS_ENTRY_KIND_SOCKET {
+			return false
+		}
+		checked.Bind = listenersBindAnyIpv4
+	}
+	return listenersFileEntryCheck(0, checked, settings) == nil
+}
+
 // A file's checks, which a writer's and a reader's share: the file's comment's refusals but the byte count and the
 // path, which only bytes and a reader have.
 func listenersFileCheck(file *protocol.ListenersFile, settings *ListenersSettings) error {
@@ -429,7 +467,7 @@ func listenersFileCheck(file *protocol.ListenersFile, settings *ListenersSetting
 		if err := listenersFileEntryCheck(index, entry, settings); err != nil {
 			return err
 		}
-		key := listenersFileEntryKey{kind: entry.GetKind(), proto: entry.GetProto(), port: entry.GetPort(), name: entry.GetName()}
+		key := listenersFileEntryKeyOf(entry)
 		if keys[key] {
 			return listenersFileRefusal("entry %d repeats an entry", index)
 		}

@@ -335,9 +335,12 @@ func (self *RestorePoints) Remove(networkId sidecar.Id, runId sidecar.Id) error 
 	return errors.Join(errs...)
 }
 
-// Runs git in dir with args, answering its stdout. The environment is the daemon's own, with no prompt.
+// Runs git in dir with args, answering its stdout. The environment is the daemon's own, with no prompt. The repository's
+// config names no program here: a session can write its core.fsmonitor or a hook, which git would run as the daemon,
+// past the person's answers to that session.
 func (self *RestorePoints) runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	command := sidecar.CommandWithoutWindow(exec.CommandContext(ctx, self.git, append([]string{"-C", dir}, args...)...))
+	fixed := []string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull, "-C", dir}
+	command := sidecar.CommandWithoutWindow(exec.CommandContext(ctx, self.git, append(fixed, args...)...))
 	command.Env = append(sidecar.ProgramEnvironment(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
 	stdout := &bytes.Buffer{}
 	command.Stdout = stdout

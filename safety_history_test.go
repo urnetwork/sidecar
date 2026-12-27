@@ -200,6 +200,40 @@ func TestSafetyHistoryCountsTheDecisionsItCouldNotCheck(t *testing.T) {
 	}
 }
 
+// A vault reads one device's stream after another's: with room for two, the history keeps the two newest decisions of
+// both devices, never the older ones of the device read last.
+func TestSafetyHistoryKeepsTheNewestOfEveryDevice(t *testing.T) {
+	reader := &testSafetyVaultReader{logId: NewId()}
+	vault := &SafetyVault{Reader: reader, LogId: reader.logId, MemberId: NewId()}
+	laptopId, phoneId := NewId(), NewId()
+	decide := func(deviceId Id, host string, millis int64) Id {
+		approvalId, stored, request := testSafetyFetchRequest(t, host)
+		reader.add(RecordKindApproval, millis, true, stored)
+		evidence := sha256.Sum256([]byte(host))
+		reader.add(RecordKindApprovalDecision, millis, true, testSafetyAutoDecision(t, request, deviceId, vault.MemberId, evidence[:]))
+		return approvalId
+	}
+	decide(laptopId, "one.example", 1000)
+	newestId := decide(laptopId, "five.example", 5000)
+	// the phone's stream reads after the laptop's
+	decide(phoneId, "two.example", 2000)
+	secondId := decide(phoneId, "four.example", 4000)
+	decide(phoneId, "three.example", 3000)
+	settings := DefaultSafetySettings()
+	settings.HistoryMaxCount = 2
+	history, err := ReadSafetyHistory(t.Context(), vault, nil, "", settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history.Items) != 2 || history.Items[0].ApprovalId != newestId || history.Items[1].ApprovalId != secondId {
+		times := []int64{}
+		for _, item := range history.Items {
+			times = append(times, item.TimeMillis)
+		}
+		t.Errorf("the two newest of five decisions read as those of %v", times)
+	}
+}
+
 // The ask reason a card shows on the running device is the one this device's own newest ask verdict names; another
 // device's, an allow and another approval's are none.
 func TestSafetyAskReasonIsTheRunningDevicesOwn(t *testing.T) {

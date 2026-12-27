@@ -92,23 +92,24 @@ func (self *EvsMirror) migrationRefsPage(ctx context.Context, after string, limi
 		retry:       true,
 		readRefusal: readEvsMigrationRefsRefusal,
 	}
-	response, err := self.client.http.send(ctx, call)
-	if err != nil {
-		return nil, "", err
-	}
-	defer response.Body.Close()
-	cursors := response.Header.Values(EvsMigrationRefsNextHeader)
-	if len(cursors) != 1 {
-		return nil, "", fmt.Errorf("%w: no unique migration ref page cursor", ErrEvsReplyInvalid)
-	}
-	next := cursors[0]
-	if next != EvsMigrationRefsEnd {
-		id, err := ParseId(next)
-		if err != nil || evsUrlId(id) != next || next <= after {
-			return nil, "", fmt.Errorf("%w: a migration ref page that does not move forward", ErrEvsReplyInvalid)
+	next := ""
+	var data []byte
+	err := self.client.http.sendRead(ctx, call, func(response *evsHttpResponse) error {
+		cursors := response.Header.Values(EvsMigrationRefsNextHeader)
+		if len(cursors) != 1 {
+			return fmt.Errorf("%w: no unique migration ref page cursor", ErrEvsReplyInvalid)
 		}
-	}
-	data, err := readEvsResponseBody(response.Body, call.route, min(evsMigrationRefsReplyMaxByteCount, self.client.settings.ReplyMaxByteCount))
+		next = cursors[0]
+		if next != EvsMigrationRefsEnd {
+			id, err := ParseId(next)
+			if err != nil || evsUrlId(id) != next || next <= after {
+				return fmt.Errorf("%w: a migration ref page that does not move forward", ErrEvsReplyInvalid)
+			}
+		}
+		var err error
+		data, err = readEvsResponseBody(response.Body, call.route, min(evsMigrationRefsReplyMaxByteCount, self.client.settings.ReplyMaxByteCount))
+		return err
+	})
 	if err != nil {
 		return nil, "", err
 	}

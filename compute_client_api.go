@@ -78,6 +78,8 @@ const (
 	ComputeRefusalMayNotBuy = "may_not_buy"
 	// A mode turned on names no card its person saved for it in that act: buy a pack with the mode turned on (§9.5).
 	ComputeRefusalCardRequired = "card_required"
+	// The card a compute plan renews with did not pay a move to another tier: the plan stays as it was (§48.6).
+	ComputeRefusalCardDeclined = "card_declined"
 	// A purchase that would pass the $10,000 cap (§9.11).
 	ComputeRefusalBalanceCap = "balance_cap"
 	// A purchase or code past a day's load (§9.11).
@@ -270,6 +272,8 @@ type ComputeUnits struct {
 	Seconds              int64 `json:"seconds"`
 	EgressBytes          int64 `json:"egress_bytes"`
 	Searches             int64 `json:"searches"`
+	// A storage hour's stored bytes, on its own charge alone: no rollup keeps them, and no other kind names them.
+	StoredBytes int64 `json:"stored_bytes,omitempty"`
 }
 
 // The sum of two units.
@@ -283,6 +287,7 @@ func (self ComputeUnits) add(other ComputeUnits) ComputeUnits {
 		Seconds:              self.Seconds + other.Seconds,
 		EgressBytes:          self.EgressBytes + other.EgressBytes,
 		Searches:             self.Searches + other.Searches,
+		StoredBytes:          self.StoredBytes + other.StoredBytes,
 	}
 }
 
@@ -311,10 +316,15 @@ type ComputeBalance struct {
 	BuysSignedIn bool `json:"buys_signed_in,omitempty"`
 	// Whether credits are on sale: something the network may use can spend them (Q-BAL-13).
 	SalesOpen bool `json:"sales_open"`
+	// The network's log is on its own devices, so MayBuy is false for its owner's device too, and api takes the owner's
+	// own sign-in for a purchase (D-CACL-9; ComputeTiers.OwnerSignIn).
+	OwnerSignIn bool `json:"owner_sign_in,omitempty"`
 	// From low on, the enclaves a suspension would stop (§9.9).
 	AtRiskEnclaveIds []Id `json:"at_risk_enclave_ids"`
 	// From low on, whole days the network's indexer enclave's reserve and grace leave; nil where it has none.
 	IndexerDaysLeft *int64 `json:"indexer_days_left"`
+	// The enclaves whose reserved month ends within 3 days and whose next month available can't cover (§48.13).
+	MonthsDue []*ComputeMonthDue `json:"months_due,omitempty"`
 	// The settlement time the figures are exact to.
 	UpdateTime time.Time `json:"update_time"`
 	// When the free balance expires, a year after the last credit added (DESIGN-SECOND-PASS.md §48.7, D-TIER-39): T7's
@@ -327,6 +337,9 @@ type ComputeBalance struct {
 	// The storage the plan includes, which is used before the balance, only on a person's own read; nil where the network
 	// has none to use, and from a server of before it.
 	Storage *ComputeIncludedStorage `json:"storage,omitempty"`
+	// When the account entered State, by the broker's clock; zero where the answer names none. Only this client's own
+	// reading of an enclave's stop takes it (§11.11), so no surface answers it.
+	stateTime time.Time
 }
 
 // The storage with URnetwork that a network's plan includes. What is held above it is charged each hour (§48.11).
@@ -346,6 +359,14 @@ type ComputeSpendPeriod struct {
 	Plan            bool  `json:"plan"`
 	UsedNanoUsd     int64 `json:"used_nano_usd"`
 	SetAsideNanoUsd int64 `json:"set_aside_nano_usd"`
+}
+
+// One enclave's next month that the balance can't reserve yet: "mail-indexer's next month needs $4.32".
+type ComputeMonthDue struct {
+	EnclaveId   Id    `json:"enclave_id"`
+	NeedNanoUsd int64 `json:"need_nano_usd"`
+	// When the month it has now ends.
+	PeriodEndMs int64 `json:"period_end_ms"`
 }
 
 // §9.8's two modes, as the balance and auto-renew routes answer them.
@@ -528,6 +549,8 @@ type ComputeStatement struct {
 	Lots  []*ComputeLotRow       `json:"lots"`
 	// Those that ended in the month, newest first; none from a service of before them.
 	Extensions []*ComputeCreditExtension `json:"extensions,omitempty"`
+	// The enclave months reserved, or ended, in the month; empty from a broker that lists none.
+	Reserves []*ComputeReserve `json:"reserves"`
 }
 
 // The dimension §9.13's breakdowns read.
@@ -599,6 +622,17 @@ type ComputeSpendRow struct {
 	AgentId *Id                    `json:"agent_id"`
 	Total   *ComputeSpendFigures   `json:"total"`
 	Days    []*ComputeSpendFigures `json:"days"`
+}
+
+// The row's units over the window's days together.
+func (self *ComputeSpendRow) WindowUnits() ComputeUnits {
+	units := ComputeUnits{}
+	for _, day := range self.Days {
+		if day != nil {
+			units = units.add(day.Units)
+		}
+	}
+	return units
 }
 
 // What GET /compute/spend answers (§9.13).
@@ -682,19 +716,23 @@ func computeChargeKindValid(kind ComputeChargeKind) bool {
 
 // GET /compute/balance's body, every required field a pointer, so an absent one is told from a zero.
 type computeBalanceAnswer struct {
-	StorageReserve   *ComputeStorageReserve  `json:"storage_reserve"`
-	AvailableNanoUsd *int64                  `json:"available_nano_usd"`
-	HeldNanoUsd      *int64                  `json:"held_nano_usd"`
-	BalanceNanoUsd   *int64                  `json:"balance_nano_usd"`
-	PromoNanoUsd     int64                   `json:"promo_nano_usd"`
-	State            *ComputeAccountState    `json:"state"`
-	Version          *uint64                 `json:"version"`
+	StorageReserve   *ComputeStorageReserve `json:"storage_reserve"`
+	AvailableNanoUsd *int64                 `json:"available_nano_usd"`
+	HeldNanoUsd      *int64                 `json:"held_nano_usd"`
+	BalanceNanoUsd   *int64                 `json:"balance_nano_usd"`
+	PromoNanoUsd     int64                  `json:"promo_nano_usd"`
+	State            *ComputeAccountState   `json:"state"`
+	Version          *uint64                `json:"version"`
+	// Absent where no change of a state set it.
+	StateTimeMs      *int64                  `json:"state_time_ms"`
 	AutoRenew        *computeAutoRenewAnswer `json:"auto_renew"`
 	MayBuy           *bool                   `json:"may_buy"`
 	BuysSignedIn     bool                    `json:"buys_signed_in"`
 	SalesOpen        *bool                   `json:"sales_open"`
+	OwnerSignIn      bool                    `json:"owner_sign_in"`
 	AtRiskEnclaveIds []Id                    `json:"at_risk_enclave_ids"`
 	IndexerDaysLeft  *int64                  `json:"indexer_days_left"`
+	MonthsDue        []*ComputeMonthDue      `json:"months_due"`
 	UpdateTimeMs     *int64                  `json:"update_time_ms"`
 	// Absent while the rule is not in force (§48.7).
 	CreditExpireTimeMs *int64 `json:"credit_expire_time_ms"`
@@ -885,6 +923,9 @@ func (self *SidecarApi) computeBalance(ctx context.Context, query url.Values) (*
 	if answer.IndexerDaysLeft != nil && *answer.IndexerDaysLeft < 0 {
 		return nil, computeReplyError(computeBalanceRoute, "a negative count of the indexer's days")
 	}
+	if answer.StateTimeMs != nil && *answer.StateTimeMs <= 0 {
+		return nil, computeReplyError(computeBalanceRoute, "a state's time that is no time")
+	}
 	if answer.CreditExpireTimeMs != nil && *answer.CreditExpireTimeMs <= 0 {
 		return nil, computeReplyError(computeBalanceRoute, "a credit expiry that is no time")
 	}
@@ -893,6 +934,14 @@ func (self *SidecarApi) computeBalance(ctx context.Context, query url.Values) (*
 	}
 	if self.computeSettings().AnswerMaxRowCount < len(answer.AtRiskEnclaveIds) {
 		return nil, computeReplyError(computeBalanceRoute, "past %d enclaves", self.computeSettings().AnswerMaxRowCount)
+	}
+	if self.computeSettings().AnswerMaxRowCount < len(answer.MonthsDue) {
+		return nil, computeReplyError(computeBalanceRoute, "past %d months due", self.computeSettings().AnswerMaxRowCount)
+	}
+	for _, month := range answer.MonthsDue {
+		if month == nil || month.EnclaveId == (Id{}) || month.NeedNanoUsd <= 0 || month.PeriodEndMs <= 0 {
+			return nil, computeReplyError(computeBalanceRoute, "a month due with no enclave, price or end")
+		}
 	}
 	if row := answer.StorageReserve; row != nil && (row.AmountNanoUsd < 0 || row.HeldBytes < 0 || row.TargetNanoUsd < 0) {
 		return nil, computeReplyError(computeBalanceRoute, "a negative storage reserve")
@@ -923,12 +972,17 @@ func (self *SidecarApi) computeBalance(ctx context.Context, query url.Values) (*
 		MayBuy:           *answer.MayBuy,
 		BuysSignedIn:     answer.BuysSignedIn && !*answer.MayBuy,
 		SalesOpen:        *answer.SalesOpen,
+		OwnerSignIn:      answer.OwnerSignIn,
 		AtRiskEnclaveIds: slices.Clone(answer.AtRiskEnclaveIds),
 		IndexerDaysLeft:  answer.IndexerDaysLeft,
+		MonthsDue:        answer.MonthsDue,
 		UpdateTime:       computeTimeOf(*answer.UpdateTimeMs),
 	}
 	if balance.AtRiskEnclaveIds == nil {
 		balance.AtRiskEnclaveIds = []Id{}
+	}
+	if answer.StateTimeMs != nil {
+		balance.stateTime = computeTimeOf(*answer.StateTimeMs)
 	}
 	if answer.CreditExpireTimeMs != nil {
 		expire := computeTimeOf(*answer.CreditExpireTimeMs)
@@ -1004,7 +1058,7 @@ func computeCheckoutArgsOf(settings *ComputeClientSettings, args *ComputeCheckou
 	return &purchase, nil
 }
 
-// Sends a checked checkout and reads its answer: a session's url and expiry, or a tier changed in place.
+// Sends a checked checkout and reads its answer.
 func (self *SidecarApi) computeCheckoutSend(ctx context.Context, settings *ComputeClientSettings, args *ComputeCheckoutArgs) (*ComputeCheckout, error) {
 	answer := &computeCheckoutAnswer{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
@@ -1017,19 +1071,19 @@ func (self *SidecarApi) computeCheckoutSend(ctx context.Context, settings *Compu
 	if err != nil {
 		return nil, err
 	}
-	return answer.read(settings, args)
+	return answer.checkout(settings, args.Tier)
 }
 
-// POST /compute/checkout's body.
+// What api answers a checkout, a field nil where the answer left it out.
 type computeCheckoutAnswer struct {
 	Url          *string `json:"url"`
 	ExpireTimeMs *int64  `json:"expire_time_ms"`
 	Changed      bool    `json:"changed"`
 }
 
-// What it answers args: a page to pay on, or a plan changed in place.
-func (self *computeCheckoutAnswer) read(settings *ComputeClientSettings, args *ComputeCheckoutArgs) (*ComputeCheckout, error) {
-	if self.Changed && args.Tier != 0 && self.Url == nil {
+// A session's url and expiry, or tier, 0 for credits, changed in place.
+func (self *computeCheckoutAnswer) checkout(settings *ComputeClientSettings, tier ComputeTier) (*ComputeCheckout, error) {
+	if self.Changed && tier != 0 && self.Url == nil {
 		return &ComputeCheckout{Changed: true}, nil
 	}
 	if self.Url == nil || self.ExpireTimeMs == nil || *self.ExpireTimeMs <= 0 {
@@ -1039,6 +1093,16 @@ func (self *computeCheckoutAnswer) read(settings *ComputeClientSettings, args *C
 		return nil, computeReplyError(computeCheckoutRoute, "a url that is not Checkout's")
 	}
 	return &ComputeCheckout{Url: *self.Url, ExpireTime: computeTimeOf(*self.ExpireTimeMs)}, nil
+}
+
+// What api answered a checkout the person's own sign-in ran (compute_act_command.go), held to the checks of one the
+// device sent; tier is 0 for credits.
+func ReadComputeCheckout(body []byte, tier ComputeTier) (*ComputeCheckout, error) {
+	answer := &computeCheckoutAnswer{}
+	if json.Unmarshal(body, answer) != nil {
+		return nil, computeReplyError(computeCheckoutRoute, "not an answer")
+	}
+	return answer.checkout(DefaultComputeClientSettings(), tier)
 }
 
 // Read the legacy renewal status through the balance route.
@@ -1106,13 +1170,13 @@ func (self *SidecarApi) ComputeCharges(ctx context.Context, cursor string) (*Com
 		Charges    []*computeChargeAnswer `json:"charges"`
 		NextCursor string                 `json:"next_cursor"`
 	}{}
-	err := self.sendJson(ctx, &sidecarApiRequest{
+	err := self.sendComputeView(ctx, &sidecarApiRequest{
 		route:     computeChargesRoute,
 		operation: "compute_charges",
 		method:    "GET",
 		url:       self.computeUrl("/compute/charges", query),
 		bearer:    true,
-	}, nil, &answer)
+	}, &answer)
 	if err != nil {
 		return nil, err
 	}
@@ -1220,27 +1284,35 @@ func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*Co
 		return nil, computeArgsError(computeStatementRoute, "a month is YYYY-MM")
 	}
 	answer := struct {
-		Month *string                      `json:"month"`
-		Rows  []*computeStatementRowAnswer `json:"rows"`
-		Lots  []*computeLotAnswer          `json:"lots"`
-
-		Extensions []*computeExtensionAnswer `json:"extensions"`
+		Month      *string                      `json:"month"`
+		Rows       []*computeStatementRowAnswer `json:"rows"`
+		Lots       []*computeLotAnswer          `json:"lots"`
+		Extensions []*computeExtensionAnswer    `json:"extensions"`
+		Reserves   []*ComputeReserve            `json:"reserves"`
 	}{}
-	err := self.sendJson(ctx, &sidecarApiRequest{
+	err := self.sendComputeView(ctx, &sidecarApiRequest{
 		route:     computeStatementRoute,
 		operation: "compute_statement",
 		method:    "GET",
 		url:       self.computeUrl("/compute/statement", url.Values{"month": []string{month}}),
 		bearer:    true,
-	}, nil, &answer)
+	}, &answer)
 	if err != nil {
 		return nil, err
 	}
 	if answer.Month == nil || *answer.Month != month || answer.Rows == nil || answer.Lots == nil ||
-		settings.AnswerMaxRowCount < len(answer.Rows)+len(answer.Lots) || settings.AnswerMaxRowCount < len(answer.Extensions) {
+		settings.AnswerMaxRowCount < len(answer.Rows)+len(answer.Lots)+len(answer.Reserves) ||
+		settings.AnswerMaxRowCount < len(answer.Extensions) {
 		return nil, computeReplyError(computeStatementRoute, "another month, no rows or lots, or too many")
 	}
-	statement := &ComputeStatement{Month: month, Rows: []*ComputeStatementRow{}, Lots: []*ComputeLotRow{}}
+	statement := &ComputeStatement{Month: month, Rows: []*ComputeStatementRow{}, Lots: []*ComputeLotRow{}, Reserves: []*ComputeReserve{}}
+	for index, reserve := range answer.Reserves {
+		if reserve == nil || reserve.ReserveId == (Id{}) || reserve.EnclaveId == (Id{}) || reserve.PeriodEndMs < reserve.PeriodStartMs ||
+			reserve.AmountNanoUsd < 0 || reserve.DrawnNanoUsd < 0 || reserve.ReturnedNanoUsd < 0 || reserve.LeftNanoUsd < 0 {
+			return nil, computeReplyError(computeStatementRoute, "reserved month %d's ids, period or amounts", index)
+		}
+		statement.Reserves = append(statement.Reserves, reserve)
+	}
 	for index, row := range answer.Rows {
 		if row == nil || !computeDayValid(row.Day) || !strings.HasPrefix(row.Day, month+"-") || row.Kind == nil ||
 			row.SidecarId == nil || row.Provider == nil || row.AmountNanoUsd == nil {
@@ -1532,7 +1604,7 @@ func (self *SidecarApi) computeSpend(ctx context.Context, by ComputeSpendBy, bea
 		UpdateTimeMs   computeSpendField[*int64]                    `json:"update_time_ms"`
 		Lines          computeSpendField[[]*computeSpendLineAnswer] `json:"lines"`
 	}{}
-	if err := self.sendJson(ctx, request, nil, &answer); err != nil {
+	if err := self.sendComputeView(ctx, request, &answer); err != nil {
 		var refusal *SidecarApiError
 		if !legacyRefusal || !errors.As(err, &refusal) || refusal.Route != computeSpendRoute ||
 			refusal.Status != http.StatusBadRequest || refusal.Code != "bad_request" || refusal.QuotaRefusal != nil || refusal.RetryAfterMs != 0 {
@@ -1634,24 +1706,41 @@ func (self *SidecarApi) ComputeRefund(ctx context.Context, lotId Id) (*ComputeRe
 	if lotId == (Id{}) {
 		return nil, computeArgsError(computeRefundRoute, "no lot")
 	}
-	answer := struct {
-		LotId           *Id    `json:"lot_id"`
-		RefundedNanoUsd *int64 `json:"refunded_nano_usd"`
-	}{}
+	answer := &computeRefundAnswer{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     computeRefundRoute,
 		operation: "compute_refund",
 		method:    "POST",
 		url:       self.computeUrl("/compute/refund", nil),
 		bearer:    true,
-	}, map[string]Id{"lot_id": lotId}, &answer)
+	}, map[string]Id{"lot_id": lotId}, answer)
 	if err != nil {
 		return nil, err
 	}
-	if answer.LotId == nil || *answer.LotId != lotId || answer.RefundedNanoUsd == nil || *answer.RefundedNanoUsd < 0 {
+	return answer.refund(lotId)
+}
+
+// What api answers a refund, a field nil where the answer left it out.
+type computeRefundAnswer struct {
+	LotId           *Id    `json:"lot_id"`
+	RefundedNanoUsd *int64 `json:"refunded_nano_usd"`
+}
+
+// The refund of lotId, an error for another lot's or one with no amount.
+func (self *computeRefundAnswer) refund(lotId Id) (*ComputeRefund, error) {
+	if self.LotId == nil || *self.LotId != lotId || self.RefundedNanoUsd == nil || *self.RefundedNanoUsd < 0 {
 		return nil, computeReplyError(computeRefundRoute, "another lot, or no refunded amount")
 	}
-	return &ComputeRefund{LotId: lotId, RefundedNanoUsd: *answer.RefundedNanoUsd}, nil
+	return &ComputeRefund{LotId: lotId, RefundedNanoUsd: *self.RefundedNanoUsd}, nil
+}
+
+// What api answered a refund of lotId the person's own sign-in ran (compute_act_command.go).
+func ReadComputeRefund(body []byte, lotId Id) (*ComputeRefund, error) {
+	answer := &computeRefundAnswer{}
+	if json.Unmarshal(body, answer) != nil {
+		return nil, computeReplyError(computeRefundRoute, "not an answer")
+	}
+	return answer.refund(lotId)
 }
 
 // Whether code is a promotion code's form (§9.11): letters and digits, within the settings' bounds.
@@ -1677,30 +1766,47 @@ func (self *SidecarApi) ComputePromoRedeem(ctx context.Context, code string) (*C
 		return nil, computeArgsError(computePromoRedeemRoute, "a code is %d to %d letters and digits",
 			self.computeSettings().PromoCodeMinCharacterCount, self.computeSettings().PromoCodeMaxCharacterCount)
 	}
-	answer := struct {
-		LotId         *Id    `json:"lot_id"`
-		CreditNanoUsd *int64 `json:"credit_nano_usd"`
-		ExpireTimeMs  *int64 `json:"expire_time_ms"`
-	}{}
+	answer := &computeRedemptionAnswer{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     computePromoRedeemRoute,
 		operation: "compute_promo_redeem",
 		method:    "POST",
 		url:       self.computeUrl("/compute/promo/redeem", nil),
 		bearer:    true,
-	}, map[string]string{"code": code}, &answer)
+	}, map[string]string{"code": code}, answer)
 	if err != nil {
 		return nil, err
 	}
-	if answer.LotId == nil || *answer.LotId == (Id{}) || answer.CreditNanoUsd == nil || *answer.CreditNanoUsd <= 0 ||
-		answer.ExpireTimeMs == nil || *answer.ExpireTimeMs <= 0 {
+	return answer.redemption()
+}
+
+// What api answers a redeemed code, a field nil where the answer left it out.
+type computeRedemptionAnswer struct {
+	LotId         *Id    `json:"lot_id"`
+	CreditNanoUsd *int64 `json:"credit_nano_usd"`
+	ExpireTimeMs  *int64 `json:"expire_time_ms"`
+}
+
+// The credit the code gave, an error for an answer without its lot, amount or expiry.
+func (self *computeRedemptionAnswer) redemption() (*ComputeRedemption, error) {
+	if self.LotId == nil || *self.LotId == (Id{}) || self.CreditNanoUsd == nil || *self.CreditNanoUsd <= 0 ||
+		self.ExpireTimeMs == nil || *self.ExpireTimeMs <= 0 {
 		return nil, computeReplyError(computePromoRedeemRoute, "no lot, credit or expiry")
 	}
 	return &ComputeRedemption{
-		LotId:         *answer.LotId,
-		CreditNanoUsd: *answer.CreditNanoUsd,
-		ExpireTime:    computeTimeOf(*answer.ExpireTimeMs),
+		LotId:         *self.LotId,
+		CreditNanoUsd: *self.CreditNanoUsd,
+		ExpireTime:    computeTimeOf(*self.ExpireTimeMs),
 	}, nil
+}
+
+// What api answered a redemption the person's own sign-in ran (compute_act_command.go).
+func ReadComputeRedemption(body []byte) (*ComputeRedemption, error) {
+	answer := &computeRedemptionAnswer{}
+	if json.Unmarshal(body, answer) != nil {
+		return nil, computeReplyError(computePromoRedeemRoute, "not an answer")
+	}
+	return answer.redemption()
 }
 
 // The API or paid broker refusal a device can act on. An operator pause carries no balance.

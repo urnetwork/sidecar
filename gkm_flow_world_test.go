@@ -29,11 +29,15 @@ type gkmFlowDevice struct {
 	client  *sidecar.GkmGroupClient
 	secrets *gkmFakeSecrets
 	api     *gkmFakeApi
+	// what the client calls in api's place from its next restart, nil for api itself
+	groupApi sidecar.GkmGroupApi
 	// its ReaderKeys' private keys, by the digest of the public key
 	readerPrivateKeys map[string]hpke.PrivateKey
 	readerKeySha256   []byte
-	recoveryKeyAt     func(state sidecar.GkmAuthView, memberId sidecar.Id) (*sidecar.GkmRecoveryKey, error)
-	alarms            []*sidecar.GkmAlarm
+	// the reader key of the Delegation that admitted it, as a pre-approved auth key's bundle leaves one, nil for none
+	delegationPrivateKey hpke.PrivateKey
+	recoveryKeyAt        func(state sidecar.GkmAuthView, memberId sidecar.Id) (*sidecar.GkmRecoveryKey, error)
+	alarms               []*sidecar.GkmAlarm
 	// what HeadStopState would answer and take: nil allows every seal
 	sealAllowed func(groupId sidecar.Id) error
 	forks       []sidecar.HeadFork
@@ -51,6 +55,10 @@ type gkmFlowDevice struct {
 	identityPublicKey []byte
 	// what it verified of the logs it followed before, nil for nothing
 	sourceAuth func(genesisSha256 []byte) sidecar.GkmAuthView
+	// checks of gkm's copy of the ReaderKey its client asked for
+	readerKeyCheckCount int
+	// what its client asks its log with for a key made at a later entry, from its next restart: nil waits for none
+	awaitPin func(ctx context.Context, n uint64) error
 }
 
 type gkmFlowWorld struct {
@@ -167,6 +175,13 @@ func (self *gkmFlowDevice) restart() {
 			return privateKey, nil
 		},
 		ReaderKeySha256: func() []byte { return self.readerKeySha256 },
+		CheckReaderKey:  func() { self.readerKeyCheckCount += 1 },
+		DelegationPrivateKey: func() (hpke.PrivateKey, error) {
+			if self.delegationPrivateKey == nil {
+				return nil, sidecar.ErrGkmKeyMissing
+			}
+			return self.delegationPrivateKey, nil
+		},
 		RecoveryKey: func(memberId sidecar.Id) (*sidecar.GkmRecoveryKey, error) {
 			return world.recoveryKeys[memberId], nil
 		},
@@ -181,6 +196,7 @@ func (self *gkmFlowDevice) restart() {
 		},
 		ReportFork:  func(fork sidecar.HeadFork) { self.forks = append(self.forks, fork) },
 		AuthFork:    func() error { return self.authFork },
+		AwaitPin:    self.awaitPin,
 		HoldsState:  func() bool { return !self.stateless },
 		EnrolledLog: func() ([]byte, error) { return self.enrolledLog, self.enrolledLogErr },
 		SourceAuth: func(genesisSha256 []byte) sidecar.GkmAuthView {
@@ -197,6 +213,9 @@ func (self *gkmFlowDevice) restart() {
 	}
 	if len(self.row.GetTagIds()) == 0 && self.mls != nil {
 		args.Mls = self.mls
+	}
+	if self.groupApi != nil {
+		args.Api = self.groupApi
 	}
 	client, err := sidecar.NewGkmGroupClient(args)
 	if err != nil {

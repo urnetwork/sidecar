@@ -982,7 +982,9 @@ func (self *ListenersViewer) Refresh(ctx context.Context, hostId Id) error {
 	case !config.Island || hostId == (Id{}):
 		return ErrListenersDeviceNotFound
 	}
-	moved, err := self.ask(ctx, listenersTarget(config, hostId, device), generation)
+	target := listenersTarget(config, hostId, device)
+	self.readBeforeAsk(ctx, config, target)
+	moved, err := self.ask(ctx, target, generation)
 	if moved {
 		self.changed()
 	}
@@ -1051,6 +1053,7 @@ func (self *ListenersViewer) refreshOwn(ctx context.Context, generation uint64) 
 			withdrawn = self.withdrawAbsent(previous, held, generation)
 		}
 	}
+	self.readBeforeAsk(ctx, config, asked...)
 	errs := make([]error, len(asked))
 	moved := make([]bool, len(asked))
 	var asks sync.WaitGroup
@@ -1103,6 +1106,7 @@ func (self *ListenersViewer) withdrawAbsent(previous map[Id]*listenersLive, held
 // may publish a replacement or mark it offline. No lock is held over the call or parsing.
 func (self *ListenersViewer) ask(ctx context.Context, target *listenersAskTarget, generation uint64) (bool, error) {
 	hostId := target.hostId
+	var storedVersion uint64
 	start := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1110,6 +1114,7 @@ func (self *ListenersViewer) ask(ctx context.Context, target *listenersAskTarget
 			return false
 		}
 		self.pending[hostId] = target
+		storedVersion = self.storedVersionWithLock(hostId)
 		if held := self.live[hostId]; held != nil && (held.askerView != nil || held.unanswered) {
 			delete(self.live, hostId)
 		}
@@ -1140,6 +1145,7 @@ func (self *ListenersViewer) ask(ctx context.Context, target *listenersAskTarget
 			unanswered: true, paired: target.paired, networkId: target.networkId, pairAdmission: target.pairAdmission,
 		}
 	}
+	live.storedVersion = storedVersion
 	self.live[hostId] = live
 	return true, err
 }

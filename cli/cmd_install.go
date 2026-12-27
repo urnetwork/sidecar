@@ -51,8 +51,8 @@
 //
 // --gateway adds the local gateway's settings (DESIGN-COMPUTE §8.8; GW-M12-07; cmd_gateway_install.go): the person's
 // models key rendered into the harness's own files beside ur's entries, the harness's grant made, the disclosures of
-// the models written asked on /dev/tty, and the daemon's unit installed where absent, all sealed with the rest; Codex
-// alone at this release, Cursor refused (Q-GW-2). --default makes the gateway the harness's own default, keeping what it
+// the models written asked on /dev/tty, and the daemon's unit installed where absent, all sealed with the rest; Claude
+// Code and Codex at this release, Grok Build refused (Q-GW-2). --default makes the gateway the harness's own default, keeping what it
 // replaced for ur uninstall <harness> --gateway to restore (cmd_uninstall.go). --network names the network the
 // grant and the models key are read on.
 
@@ -162,9 +162,10 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 	yes, dryRun := urOptionBool(options, "--yes"), urOptionBool(options, "--dry-run")
 	if cli.container {
 		// Files are private to the agents' image. No person, desktop
-		// credentials or unit participates in this installation.
+		// credentials or unit participates in this installation. --default changes the container's own files alone, and
+		// an import's Codex needs it: its app server applies no profile (DESIGN-COMPUTE 43.11).
 		if len(names) != 1 || !urOptionBool(options, "--gateway") || urOptionBool(options, "--project") ||
-			urOptionString(options, "--cloud-key-file") != "" || urOptionBool(options, "--default") {
+			urOptionString(options, "--cloud-key-file") != "" {
 			return sidecar.ErrEnclaveContainerNoGrant
 		}
 		yes = true
@@ -261,7 +262,7 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 			cli.printf("%s: nothing to change\n", harness)
 			return nil
 		}
-		cli.printf("ur's entries are installed in %s as they are: nothing to change\n", harness)
+		cli.printf("%s: ur's entries are installed as they are: nothing to change\n", harness)
 		cli.printf("%s", exporterNote)
 		urInstallHarnessGatewayDone(ctx, cli, harness, gatewayInstall, plan)
 		urInstallHarnessReload(ctx, cli, plan.Telemetry())
@@ -269,12 +270,12 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 	}
 	question := fmt.Sprintf("update the local install metadata for %s, including config seal %s?", harness, plan.Seal.ConfigSha256)
 	if diff := plan.Diff(); diff != "" {
-		fmt.Fprint(cli.stdout, diff)
+		cli.printf("%s", diff)
 		question = fmt.Sprintf("write these changes to %s's files and record its config seal?", harness)
 	}
 	// Show the readers in the same preview, including scripted installs (D-FL-4, QD-1919).
 	urInstallReaders(cli, plan.WhoReads, harness, readRule)
-	cli.printf("%s\n", urInstallHarnessMailSwitchLine)
+	cli.printf("%s\n%s\n", urInstallHarnessMailSwitchLine, urInstallRecordVaultLine)
 	if dryRun {
 		return nil
 	}
@@ -296,7 +297,9 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 		gatewayInstall.undo(ctx, cli)
 		return err
 	}
+	urInstallReplanned(cli, plan, home)
 	urInstallTrust(cli, harness, plan.Seal.ProjectDirectory != "")
+	urInstallRecordVault(ctx, cli, urOptionString(options, "--network"))
 	cli.printf("installed in %s; its config is sealed as %s\n", harness, plan.Seal.ConfigSha256)
 	cli.printf("%s", exporterNote)
 	urInstallHarnessGatewayDone(ctx, cli, harness, gatewayInstall, plan)
@@ -323,7 +326,7 @@ func urPlanInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare
 	makeDefault := urOptionBool(options, "--default")
 	network := urOptionString(options, "--network")
 	if gateway {
-		// a form the harness's gateway refuses (Claude Code's --default) stops before anything is read or asked
+		// a form the harness's gateway refuses (Grok's) stops before anything is read or asked
 		if err := mcp.CheckHarnessGatewayInstall(harness, makeDefault); err != nil {
 			return nil, err
 		}
@@ -389,6 +392,13 @@ func urPlanInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare
 		return nil, err
 	}
 	return &urPlannedInstall{plan: plan, gateway: gatewayInstall, exporterNote: exporterNote, changed: changed}, nil
+}
+
+// Names each file that changed between the preview and the write, since what was written is not what the preview showed.
+func urInstallReplanned(cli *urCli, plan *mcp.HarnessInstallPlan, home string) {
+	for _, path := range plan.Replanned() {
+		cli.printf("%s: %s changed after the preview: planned again from its new bytes\n", plan.Seal.Harness, sidecar.HarnessSanitizeLine(urInstallPath(home, path)))
+	}
 }
 
 // The gateway's unit and its lines, once an install stands: nothing for an install without the gateway.

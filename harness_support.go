@@ -84,9 +84,10 @@ var (
 		`"required":["entry"],"additionalProperties":false}`)
 )
 
-// Where a sender runs, as the message's body names it (§28.10): this device, or an enclave of the member's.
+// Where a sender runs, as the message's body names it (§28.10): this device, or an enclave of the member's. The client
+// names a tagged sidecar itself (supportWriteOwner.where).
 var harnessSupportWhere = map[HarnessProfile]string{
-	HarnessProfileLocal:   "this device",
+	HarnessProfileLocal:   supportWhereDevice,
 	HarnessProfileEnclave: "an enclave of the member's",
 }
 
@@ -97,6 +98,9 @@ var (
 		"no), logs, and files: at most 3 paths in your workspace, UTF-8 text, PNG or JPEG")
 	// The run's agent has no registered name, which every support message and read names.
 	errHarnessSupportNoAgent = errors.New("support needs the agent's registered name, which this run has none of")
+	// ErrSupportUnchecked, as the agent reads it.
+	errHarnessSupportUnchecked = errors.New("nothing was sent: the scan that keeps secrets and what your person hides out of a " +
+		"message cannot run now, so tell them")
 )
 
 // Registers the tools and the card.
@@ -207,8 +211,8 @@ type harnessSupportSendArgs struct {
 	Files  []string `json:"files,omitempty"`
 }
 
-// What support_send answers: queued, or approval_pending with the request's id, and the message's client_ref; the
-// bundle's manifest where it attached one, never the bundle.
+// What support_send answers: queued, approval_pending with the request's id, or declined, and the message's client_ref;
+// the bundle's manifest where it attached one, never the bundle.
 type harnessSupportSendAnswer struct {
 	Outcome    string              `json:"outcome"`
 	ClientRef  string              `json:"client_ref"`
@@ -345,8 +349,8 @@ func harnessSupportResult(answer any, trust string) (*HarnessToolResult, error) 
 }
 
 // A refusal as the tool answers it: its code and what the agent does next, never a message's text; the release's
-// switch off as unavailable; and any other error, the device's, as unavailable, logged, so nothing of a message rides
-// an error to the model.
+// switch off as unavailable; a scan that cannot run as that; and any other error, the device's, as unavailable, logged, so
+// nothing of a message rides an error to the model.
 func (self *harnessSupportTool) error(err error) error {
 	var refusal *SupportRefusalError
 	if errors.As(err, &refusal) {
@@ -354,6 +358,9 @@ func (self *harnessSupportTool) error(err error) error {
 	}
 	if !errors.Is(err, ErrSupportUnavailable) {
 		self.harness.log.Warningf("[harness]%s: %v", self.name, err)
+	}
+	if errors.Is(err, ErrSupportUnchecked) {
+		return errHarnessSupportUnchecked
 	}
 	return ErrSupportUnavailable
 }

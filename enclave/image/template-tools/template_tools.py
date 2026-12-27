@@ -196,7 +196,7 @@ def key(tool):
 
 
 def file_name(tool):
-    # program_template_tools.go templateTool.file
+    # program_template_tool_pins.go templateTool.file
     return key(tool).lower().replace(" ", "-") + ".tar"
 
 

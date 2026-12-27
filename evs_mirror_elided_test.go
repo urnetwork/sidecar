@@ -2,13 +2,12 @@
 
 // A full mirror first made after small files' histories were dropped (evs_mirror_elided.go), against the stand-in evs,
 // which zeroes the dropped entry versions in each record as evs does: the first sync finishes with everything evs still
-// holds, says that the dropped content was never held, and a re-seed stops there. An entry withheld for no drop is named
+// holds, says that the dropped content was never held, and a re-seed goes on past it. An entry withheld for no drop is named
 // missing and asked for again, and a drop applied beside another's withheld entries waits for no proof about them.
 
 package sidecar
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -88,7 +87,7 @@ func (self *evsTestWriter) runsDrop(t *testing.T, path string) map[string][]byte
 }
 
 // Holds the device's mirror to hold its ref to the head with nothing missing, to say from which version dropped content
-// was never held, never as a whole one, and to stop a re-seed before that version.
+// was never held, never as a whole one, and to send evs the whole history back past that version.
 func (self *evsTestDropDevice) lacksDropped(t *testing.T, what string, version uint64) {
 	t.Helper()
 	if check, err := self.mirror.Check(t.Context()); err != nil || 0 < len(check.Failures) {
@@ -99,7 +98,7 @@ func (self *evsTestDropDevice) lacksDropped(t *testing.T, what string, version u
 		ref.MirroredVersion != ref.HeadVersion || ref.DroppedLackingVersion != version {
 		t.Errorf("%s: coverage %+v, %+v, %q", what, coverage, ref, coverage.Reasons)
 	}
-	if result := self.reseeds(t); len(result.Refs) != 1 || result.Refs[0].Version != version-1 || !errors.Is(result.Refs[0].Stopped, ErrEvsReseedMirrorPartial) {
+	if result := self.reseeds(t); len(result.Refs) != 1 || result.Refs[0].Version != ref.HeadVersion || result.Refs[0].Stopped != nil {
 		t.Errorf("%s: re-seeded to %+v", what, result.Refs[0])
 	}
 }

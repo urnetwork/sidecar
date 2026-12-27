@@ -11,11 +11,16 @@
 //	          every entry above the newest it holds, read from the client's log, which keeps an entry before its
 //	          callbacks run, with ApplyDeltas, then each denial the judge decided at an entry to Revoke at that entry's
 //	          own position, never 0 (12.2.5's "a denial is held at its own position")
-//	compile   wanted by an entry that is not a pure denial, a base, a binding that arrived; coalesced for
+//	compile   wanted by an entry that is not a pure denial, by a device's or a member's revocation, whose names and
+//	          addresses leave the state with it, by a base, by a binding that arrived, and by a rule judged once its key
+//	          came, at a pin compiled before; coalesced for
 //	          CompileDelay, at most one each CompileMinInterval, retried at CompileRetryInterval doubling to
-//	          CompileRetryMaxInterval after an error, which changes nothing but an alarm; a result goes to SetState
+//	          CompileRetryMaxInterval after an error, which changes nothing but an alarm, and after a result the
+//	          device role's store did not keep, as on a full disk; a result goes to SetState
 //	          with the log run from its base through its pin, and a compile that captured a lower pin than the state
-//	          in force is dropped by the posture whole
+//	          in force is dropped by the posture whole. A save's new base stands before this device has read its rules'
+//	          ports and prefixes, so the compile waits for them, at most DetailTimeout, while the state in force keeps
+//	          its flows; and one that ran without them runs again once they are read (detailWaits)
 //	attach    per client generation (12.2.5's gate): the NAT with the hook in its settings, never installed after;
 //	          the catch-up, every entry above the sink's state pin replayed with its denials, waiting for the client's
 //	          follow where its store lagged the posture's and alarming catch_up_waiting after CatchUpAlarmTimeout; a
@@ -35,7 +40,12 @@
 // The bindings a compile waits for are fetched on a goroutine of their own (GET /sidecar/identity), verified under the
 // identity key the config admits (VerifyBridgeBinding), kept in the cache and the component's store, and only change
 // the compile's inputs. So are the exits the person chose for models, which a compile takes as last read, and a change
-// of which wants another. Community paired reach answers are fetched separately and refreshed on storage changes.
+// of which wants another, the binding of a client the device role refused, and the current one of the target of a
+// link that was refused or got no session (bridge_refused_client.go). A read of any of them that api does not answer, a
+// peer's first binding among them, is tried again after CompileRetryInterval, doubling to CompileRetryMaxInterval, with
+// no compile and no refusal; api's answer that it has none is asked for again by the next compile or refresh alone. A
+// refresh comes BindingRefreshInterval after api's last answer, whatever passes a compile or a refusal woke meanwhile.
+// Community paired reach answers are fetched separately and refreshed on storage changes.
 // Logs and alarms name opaque ids, never a prefix, an address or a name (I-13).
 //
 // Safe for concurrent use.
@@ -48,6 +58,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/netip"
 	"slices"
 	"sync"
@@ -63,8 +74,13 @@ import (
 // The bridge component is not serving, or was given nothing to feed.
 var ErrBridgeComponentClosed = errors.New("bridge component closed")
 
+// The device role's store did not keep what the role was handed, as on a full disk, so the role stands as it did. It
+// would have taken it otherwise, and is handed it again, where a state it refuses waits for another state.
+var ErrBridgeStateNotKept = errors.New("the bridge's device role kept nothing")
+
 // Section 4's ForwarderSink (bridge_forward.go) with Revoke and EgressHook (DESIGN-DETAILS 12.2.5): what device.Bridge
-// is to its producers. cli/ adapts device.Bridge to it for ur tun. The component calls it from one goroutine.
+// is to its producers. cli/ adapts device.Bridge to it for ur tun. The component calls it from one goroutine. SetPending
+// and SetState answer ErrBridgeStateNotKept where the role's store failed.
 type BridgeStateSink interface {
 	ForwarderSink
 	// n is the denial's own position, never 0.
@@ -75,15 +91,21 @@ type BridgeStateSink interface {
 // What the component reads of the network's config: TEAM-M2-10's ConfigClient is one. The log's State and Pin are read
 // from any goroutine; its kept entries only on the follower's, in an entry callback, or through BridgeEntries.
 type BridgeConfigSource interface {
-	// The client's log, nil before its first read or restore.
+	// The client's log, nil before its first read or restore. It runs ahead of KeptState while a run of entries applies.
 	Log() *ConfigLog
+	// The newest state whose entries the client kept, nil before one: the one the component compiles and catches up to,
+	// since the device role keeps its pin and a client that restarts comes back with no newer state (12.2.5's start).
+	KeptState() *ConfigState
 	// Runs callback on the follower's goroutine after each applied entry, the entry kept first; the returned function
 	// removes it.
 	AddEntryCallback(callback SidecarAuthorityEntryFunction) func()
+	// Runs callback once KeptState holds the verdicts of rules whose key came after their entries, at the pin it had; the
+	// returned function removes it.
+	AddBridgeJudgedCallback(callback func()) func()
 	// The state at or past n, once the client's follow reaches it.
 	WaitFor(ctx context.Context, n uint64) (*ConfigState, error)
 	// The entries the client keeps in [from, through], each with the denials it carried, from the first it keeps to
-	// the first gap; read so the follower applies nothing meanwhile.
+	// the first gap. It waits for no follow.
 	BridgeEntries(from uint64, through uint64) []*BridgeConfigEntry
 }
 
@@ -94,7 +116,7 @@ type BridgeConfigEntry struct {
 	EntryBytes []byte
 	// The denials it carried as the judge decided them, each held at N.
 	Denials []BridgeDenial
-	// Whether it carried denials and nothing else, so it wants no compile.
+	// Whether it carried denials and nothing else, so it wants no compile, unless one revokes a device or a member.
 	Pure bool
 	// Whether it was read past a hold (config_held.go), so the log may still bring what stands up to there.
 	PastHold bool
@@ -118,12 +140,15 @@ type BridgeComponentSettings struct {
 	// The first retry after a compile's error, doubling to CompileRetryMaxInterval: 5 s to 5 min.
 	CompileRetryInterval    time.Duration
 	CompileRetryMaxInterval time.Duration
+	// The longest a compile waits for the ports and prefixes of a new base's rules, from the first base that left it
+	// waiting, before it runs closed without them: 3 s, so a device still acts on a change within 5 s of it.
+	DetailTimeout time.Duration
 	// How long a start's catch-up waits for the client's follow to reach the posture's pin before it alarms
 	// catch_up_waiting: 30 s. It waits on after the alarm; the provider is never built before the catch-up.
 	CatchUpAlarmTimeout time.Duration
 	// The longest a WindowDelegation this sidecar signs lives: 168 h, the longest a window client does (§7.4).
 	WindowDelegationMaxLifetime time.Duration
-	// How often a current binding is fetched again: 6 h.
+	// How long after api last answered for a binding it is fetched again: 6 h.
 	BindingRefreshInterval time.Duration
 	// How long a client id stays among a subject's after it stopped being current: 7 days (QD-161).
 	BindingRetainTimeout time.Duration
@@ -131,6 +156,8 @@ type BridgeComponentSettings struct {
 	BindingMaxCount int
 	// The longest one binding fetch runs: 30 s.
 	BindingFetchTimeout time.Duration
+	// The most clients and link targets the device role refused that wait for their lookup (bridge_refused_client.go): 64.
+	RefusedClientMaxCount int
 	// The longest an island waits for a paired device's reach answer: 10 s.
 	PairedReachTimeout time.Duration
 	// The time between a reach pass and the next refresh while on an island: 30 s.
@@ -158,12 +185,14 @@ func DefaultBridgeComponentSettings() *BridgeComponentSettings {
 		CompileMinInterval:          1 * time.Second,
 		CompileRetryInterval:        5 * time.Second,
 		CompileRetryMaxInterval:     5 * time.Minute,
+		DetailTimeout:               3 * time.Second,
 		CatchUpAlarmTimeout:         30 * time.Second,
 		WindowDelegationMaxLifetime: 168 * time.Hour,
 		BindingRefreshInterval:      6 * time.Hour,
 		BindingRetainTimeout:        7 * 24 * time.Hour,
 		BindingMaxCount:             16,
 		BindingFetchTimeout:         30 * time.Second,
+		RefusedClientMaxCount:       64,
 		PairedReachTimeout:          10 * time.Second,
 		PairedReachRefreshInterval:  30 * time.Second,
 		ShareTableRefreshInterval:   time.Hour,
@@ -186,6 +215,8 @@ type BridgeComponentArgs struct {
 	RepoKeyAt func(generation uint64) *EvsRepoKey
 	// AclFollower's local policy, nil with no document or before it compiles.
 	AclLocal func() *AclLocalPolicy
+	// Closed once AclLocal answers another policy. With nil no compile waits for one, and the next compile reads it.
+	AclLocalChanged func() <-chan struct{}
 	// Devices selected by name in the person's model settings, nil for none.
 	ModelExitIds func(context.Context) []Id
 	// Takes every advertiser's subnet routes in force at each state the component compiles that the device role then
@@ -196,9 +227,11 @@ type BridgeComponentArgs struct {
 	ServedRoutes func(servedRoutes *AclServedRoutes)
 	// Rule 0's input, DaemonLocalListen's binds, host:port. Nil for none.
 	DaemonListeners func() []string
-	// The zones the names answer under (§12.9), and the labels the zone publishes, which no client name shadows, until
-	// SetNameZones gives others.
-	NameZones      []string
+	// The zones the names answer under (§12.9), the network's label's first, read at each compile and each listing
+	// (Sidecar.PrivateNameZones): the label may land after the bridge starts, and RefreshNameZones then asks for a
+	// compile. Nil and an empty answer give no private names. And the labels the zone publishes, which no client name
+	// shadows. Both until SetNameZones gives others.
+	NameZones      func() []string
 	PublishedNames func() []string
 	// The network's acknowledgment of listeners:publish, read at each compile (Sidecar.ListenersNetworkAck), which the
 	// implicit document's listeners rule admits tagged sources under alone (BridgeCompileLocal.ListenersNetworkAck). Nil
@@ -277,9 +310,12 @@ type BridgeComponent struct {
 	// the zones and published names SetNameZones gave, nil for args' own; read under stateLock, wanted by nameZonesChanged
 	nameZones        *BridgeNameZones
 	nameZonesChanged chan time.Time
+	// rules whose key came late are judged, at the pin the last compile had
+	rulesJudged chan time.Time
 	// moves when the entry callback adds to pending
 	tip          *MonitorValue[uint64]
 	removeEntry  func()
+	removeJudged func()
 	bindings     *BridgeBindingCache
 	bindingsWake chan struct{}
 	// closed when fetchBindings returns
@@ -288,13 +324,21 @@ type BridgeComponent struct {
 	shareTables *BridgeShareTableView
 	// The Community reach worker and cache, when the daemon provides island pairing.
 	paired *bridgeComponentPaired
+	// run's own: the local policy the last compile read and whether it held that state's detail; whether the wanted
+	// compile waits for the detail, and until when, zero before a base left one waiting
+	compiledLocal *AclLocalPolicy
+	compiledWhole bool
+	detailWaiting bool
+	detailUntil   time.Time
 
 	stateLock sync.Mutex
 	// the entries the callback read on the follower's goroutine, oldest first, which run takes
 	pending []*BridgeConfigEntry
 	// what run owns, read by Status and SignWindowDelegation under stateLock
-	sink          BridgeStateSink
-	compiled      *BridgeCompiled
+	sink     BridgeStateSink
+	compiled *BridgeCompiled
+	// whether the state in force has this device serve others (bridgeStateServes)
+	serves        bool
 	compileCount  uint64
 	compileErrors uint64
 	// generations whose provider serves, which overlap while one ends
@@ -326,6 +370,9 @@ type BridgeComponent struct {
 
 	// the device role's reach events, noted to the record (bridge_reach.go); its own lock
 	reach bridgeComponentReach
+	// the clients and the links' targets the device role refused, which the binding fetcher looks up
+	// (bridge_refused_client.go); its own lock
+	refusedClients bridgeComponentRefusedClients
 	// the share signers the newest compiled head carries, and the generations signed with (bridge_share_signer.go);
 	// its own lock
 	shares bridgeComponentShares
@@ -363,6 +410,7 @@ func NewBridgeComponent(ctx context.Context, args *BridgeComponentArgs) (*Bridge
 		modelExitsChanged: make(chan time.Time, 1),
 		modelExitsReads:   make(chan bridgeModelExitsRead, 1),
 		nameZonesChanged:  make(chan time.Time, 1),
+		rulesJudged:       make(chan time.Time, 1),
 		tip:               NewMonitorValue[uint64](0),
 		bindings:          NewBridgeBindingCache(settings.BindingRetainTimeout, settings.BindingMaxCount),
 		bindingsWake:      make(chan struct{}, 1),
@@ -399,8 +447,16 @@ func NewBridgeComponent(ctx context.Context, args *BridgeComponentArgs) (*Bridge
 		}()
 		self.tip.Update(func(n uint64) uint64 { return max(n, read.N) })
 	})
-	if log := args.Config.Log(); log != nil {
-		self.tip.Set(log.Pin().GetVersion())
+	// a compile that found such a rule waiting for its key left it out, and no entry tells of its verdict
+	self.removeJudged = args.Config.AddBridgeJudgedCallback(func() {
+		select {
+		case self.rulesJudged <- self.clock.Now():
+		default:
+		}
+	})
+	if state := args.Config.KeptState(); state != nil {
+		// never past what the callbacks have yet to tell of, whose entries would then wake nothing
+		self.tip.Update(func(n uint64) uint64 { return max(n, state.Pin().GetVersion()) })
 	}
 	if args.Pairing != nil {
 		self.paired = self.startPairedReach()
@@ -416,11 +472,24 @@ func (self *BridgeComponent) Name() string {
 	return "bridge"
 }
 
-// Whether the bridge serves, which keeps the daemon from idling out (§5.8).
+// Whether the bridge is on, which keeps the daemon from idling out and its keychain open (§5.8, §5.9): under the state in
+// force this device holds a map or serves a subnet, an exit or a share. A device role alone is not on, since a daemon gives
+// each network it follows one for the compile (QD-1478); what it carries over the role itself, ur tun or a forward, it
+// tells beside (DaemonSettings.Busy).
 func (self *BridgeComponent) Active() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.sink != nil
+	return self.sink != nil && self.serves
+}
+
+// Whether state has its device serve others: a map it holds, or a subnet, an exit or a share it serves. Rules that do not
+// parse serve nothing.
+func bridgeStateServes(state *bridge.BridgeState) bool {
+	rules := &bridge.BridgeRules{}
+	if err := proto.Unmarshal(state.GetRules(), rules); err != nil {
+		return false
+	}
+	return 0 < len(rules.GetMaps())+len(rules.GetServed())+len(rules.GetShares())
 }
 
 // Sets the device role the component feeds, cli/'s adapter of device.Bridge for ur tun, once. Before its first state the
@@ -457,8 +526,10 @@ func (self *BridgeComponent) SetDeviceRole(sink BridgeStateSink) error {
 		}
 		self.revokedThrough = sink.Decision().StatePin.GetVersion()
 		self.holdPairedReach(sink)
-		self.anchor(sink)
+		// the compile wanted below anchors a role that did not take it now
+		_ = self.anchor(sink)
 		self.followReach(sink)
+		self.followRefusedClients(sink)
 		self.wantCompileAt(setAt)
 		if generation != nil {
 			startErr = self.startGate(generation, sink)
@@ -470,19 +541,22 @@ func (self *BridgeComponent) SetDeviceRole(sink BridgeStateSink) error {
 	return startErr
 }
 
-// Anchors a legacy role as pending at the config's genesis.
-func (self *BridgeComponent) anchor(sink BridgeStateSink) {
+// Anchors a legacy role as pending at the config's genesis. A role that did not take the anchor refuses every state as
+// legacy until one does.
+func (self *BridgeComponent) anchor(sink BridgeStateSink) error {
 	if sink.Decision().State != BridgeSinkLegacy {
-		return
+		return nil
 	}
-	log := self.args.Config.Log()
+	state := self.args.Config.KeptState()
 	identity := self.identity()
-	if log == nil || identity == nil {
-		return
+	if state == nil || identity == nil {
+		return nil
 	}
-	if err := sink.SetPending(CompileBridgePending(log.State(), identity)); err != nil {
+	err := sink.SetPending(CompileBridgePending(state, identity))
+	if err != nil {
 		self.log.Warningf("[bridge]%s the device role refused its anchor: %v", self.args.NetworkId, err)
 	}
+	return err
 }
 
 // This sidecar's identity, nil before one.
@@ -595,13 +669,14 @@ func (self *BridgeComponent) addServing(delta int) {
 }
 
 // 12.2.5's step 3: replays every entry above the sink's state pin with its denials, waiting for the client's follow
-// where its store lagged the posture's pin, then compiles at the tip where one can run. Returns once caught up, or
-// with ctx's error. No catch_up_waiting is raised once ctx has ended, its timer taken as ctx ended included, and an
-// ended ctx asks the clock for nothing.
+// where its store lagged the posture's pin, then compiles at the tip the client kept where one can run. Returns once
+// caught up, or with ctx's error. A log that stopped, as one that refuses a recovery until it is reversed, answers each
+// wait at once: it is asked again at CompileRetryInterval. No catch_up_waiting is raised once ctx has ended, its timer
+// taken as ctx ended included, and an ended ctx asks the clock for nothing.
 func (self *BridgeComponent) catchUp(ctx context.Context) error {
 	alarmed := false
 	waitStart := self.clock.Now()
-	for {
+	for waits := 0; ; waits += 1 {
 		lagging := uint64(0)
 		err := self.onRun(func() {
 			sink := self.currentSink()
@@ -609,16 +684,16 @@ func (self *BridgeComponent) catchUp(ctx context.Context) error {
 				return
 			}
 			decision := sink.Decision()
-			log := self.args.Config.Log()
-			if log == nil || log.Pin().GetVersion() < decision.Pin.GetVersion() {
+			state := self.args.Config.KeptState()
+			if state == nil || state.Pin().GetVersion() < decision.Pin.GetVersion() {
 				lagging = decision.Pin.GetVersion()
 				return
 			}
 			// every entry above the state in force, its denials again: a judged denial held only in memory before a
 			// restart is held again before the provider
 			self.revokedThrough = min(self.revokedThrough, decision.StatePin.GetVersion())
-			tip := log.Pin().GetVersion()
-			self.handEntries(append(self.args.Config.BridgeEntries(self.revokedThrough+1, tip), bridgeHeldEntries(log, tip)...))
+			tip := state.Pin().GetVersion()
+			self.handEntries(append(self.args.Config.BridgeEntries(self.revokedThrough+1, tip), bridgeHeldEntries(self.args.Config.Log(), tip)...))
 			self.compileNow()
 		})
 		if err != nil {
@@ -631,8 +706,15 @@ func (self *BridgeComponent) catchUp(ctx context.Context) error {
 		self.setCatchUpWaiting(true)
 		waitCtx, cancel := context.WithCancel(ctx)
 		reached := make(chan error, 1)
+		waited := 0 < waits
 		go func() {
 			_, err := self.args.Config.WaitFor(waitCtx, lagging)
+			if (err != nil || waited) && waitCtx.Err() == nil {
+				select {
+				case <-self.clock.After(self.settings.CompileRetryInterval):
+				case <-waitCtx.Done():
+				}
+			}
 			reached <- err
 		}()
 		var alarmAfter <-chan time.Time
@@ -693,6 +775,9 @@ func (self *BridgeComponent) Close() {
 	if self.removeEntry != nil {
 		self.removeEntry()
 	}
+	if self.removeJudged != nil {
+		self.removeJudged()
+	}
 	<-self.done
 	self.modelExitsDone.Wait()
 	<-self.shareMode.done
@@ -703,6 +788,7 @@ func (self *BridgeComponent) Close() {
 		<-self.paired.fenceDone
 	}
 	self.stopReach()
+	self.stopRefusedClients()
 }
 
 // The component's state.
@@ -752,12 +838,27 @@ func (self *BridgeComponent) run() {
 	// select takes any of its ready cases at random: a case taken as the component closed reads as the end
 	for self.ctx.Err() == nil {
 		_, tipChanged := self.tip.Get()
+		// taken before a compile reads the policy, so an install meanwhile is not missed
+		var detailChanged <-chan struct{}
+		if self.args.AclLocal != nil && self.args.AclLocalChanged != nil {
+			detailChanged = self.args.AclLocalChanged()
+		}
 		var reads []*BridgeConfigEntry
+		keptThrough := uint64(0)
+		if state := self.args.Config.KeptState(); state != nil {
+			keptThrough = state.Pin().GetVersion()
+		}
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
+			// those between a recovery this device refused and its reversal, which no store keeps, wait for the reversal's,
+			// whose callback wakes this loop again
+			count := 0
+			for count < len(self.pending) && self.pending[count].N <= keptThrough {
+				count += 1
+			}
+			reads, self.pending = self.pending[:count:count], self.pending[count:]
 			// with no device role the catch-up at SetDeviceRole reads the log instead
-			reads, self.pending = self.pending, nil
 			if self.sink == nil {
 				reads = nil
 			}
@@ -773,7 +874,9 @@ func (self *BridgeComponent) run() {
 		if self.compileWanted {
 			due := self.compileDueAt()
 			if !due.After(self.clock.Now()) {
-				self.compileNow()
+				if !self.detailWaits() {
+					self.compileNow()
+				}
 				continue
 			}
 			compileAt = ClockAfterAt(self.clock, due)
@@ -783,12 +886,19 @@ func (self *BridgeComponent) run() {
 		case work := <-self.requests:
 			work()
 		case <-tipChanged:
+		case <-detailChanged:
+			if local := self.args.AclLocal(); local != nil && local != self.compiledLocal {
+				self.detailWaiting = false
+				self.wantCompileAt(self.clock.Now())
+			}
 		case at := <-self.modelExitsChanged:
 			self.readModelExits()
 			self.wantCompileAt(at)
 		case read := <-self.modelExitsReads:
 			self.takeModelExits(read)
 		case at := <-self.nameZonesChanged:
+			self.wantCompileAt(at)
+		case at := <-self.rulesJudged:
 			self.wantCompileAt(at)
 		case at := <-pairedChanged:
 			self.holdPairedReach(self.currentSink())
@@ -833,7 +943,10 @@ func (self *BridgeComponent) heldNameZones() *BridgeNameZones {
 	if held != nil {
 		return held
 	}
-	held = &BridgeNameZones{Zones: self.args.NameZones}
+	held = &BridgeNameZones{}
+	if self.args.NameZones != nil {
+		held.Zones = self.args.NameZones()
+	}
 	if self.args.PublishedNames != nil {
 		held.PublishedNames = self.args.PublishedNames()
 	}
@@ -890,6 +1003,18 @@ func (self *BridgeComponent) takeModelExits(read bridgeModelExitsRead) {
 	}
 }
 
+// Requests a compile that reads the name zones again: the network's label landed, or its alias changed, after the last
+// one read them. A nil component, and one its host hands no zones, wants none.
+func (self *BridgeComponent) RefreshNameZones() {
+	if self == nil || self.args.NameZones == nil {
+		return
+	}
+	select {
+	case self.nameZonesChanged <- self.clock.Now():
+	default:
+	}
+}
+
 // Marks a compile wanted from at, coalescing with one already wanted. at is a reading of the clock taken before
 // anything that caused the want could be seen (the file's comment): whoever saw it may move a test's clock next, and a
 // reading taken after that move would put the compile CompileDelay past the move rather than past the want. On run's
@@ -901,10 +1026,42 @@ func (self *BridgeComponent) wantCompileAt(at time.Time) {
 	}
 }
 
+// Whether the wanted compile waits for the detail of the newest state's rules: their ports and prefixes, which this
+// device reads after the base that carries the rules is in force. A compile without them drops every row that needs
+// one, and so ended the flows of each rule a save left alone. The state in force stays meanwhile, for DetailTimeout at
+// most, and a denial is still handed at once. A device whose last compile had no detail either, as one that holds no
+// config key, waits for none. On run's goroutine.
+func (self *BridgeComponent) detailWaits() bool {
+	state := self.args.Config.KeptState()
+	if state == nil || self.args.AclLocal == nil || self.args.AclLocalChanged == nil || !self.compiledWhole {
+		return false
+	}
+	if bridgeDetailHeld(state, self.args.AclLocal()) {
+		self.detailUntil = time.Time{}
+		return false
+	}
+	now := self.clock.Now()
+	if self.detailUntil.IsZero() {
+		self.detailUntil = now.Add(self.settings.DetailTimeout)
+	}
+	self.detailWaiting = now.Before(self.detailUntil)
+	return self.detailWaiting
+}
+
+// Whether local holds the ports and prefixes of every rule of state's base that a bridge compiles, true with no
+// document, whose rules every device holds. A state whose rows do not build waits for nothing.
+func bridgeDetailHeld(state *ConfigState, local *AclLocalPolicy) bool {
+	acl, err := state.Acl()
+	return err != nil || !acl.HasDocument() || acl.reachDetailHeld(local)
+}
+
 // When the wanted compile may start: CompileDelay after it was wanted, CompileMinInterval after the last one started,
-// and no sooner than a retry's wait. On run's goroutine.
+// and no sooner than a retry's wait or the wait for the rules' detail. On run's goroutine.
 func (self *BridgeComponent) compileDueAt() time.Time {
 	due := self.compileWantedAt.Add(self.settings.CompileDelay)
+	if self.detailWaiting {
+		due = laterTime(due, self.detailUntil)
+	}
 	due = laterTime(due, self.compileLastAt.Add(self.settings.CompileMinInterval))
 	return laterTime(due, self.compileRetryAt)
 }
@@ -946,6 +1103,8 @@ func (self *BridgeComponent) handEntries(reads []*BridgeConfigEntry) {
 			testHookBarrier("bridge_component.revoke.before", self.args.NetworkId.String())
 			if err := sink.Revoke(denial.Type, denial.Id, read.N); err != nil {
 				self.log.Warningf("[bridge]%s the device role refused the denial at %d: %v", self.args.NetworkId, read.N, err)
+				// one it cannot hold beside its state, as one past its bound, holds by the next state alone
+				self.wantCompileAt(at)
 			}
 			if denial.Type == bridge.SignedType_SIGNED_GRANT_REVOKE {
 				// a served share whose grant this revokes stands no more, before any compile drops it
@@ -955,10 +1114,14 @@ func (self *BridgeComponent) handEntries(reads []*BridgeConfigEntry) {
 		if read.PastHold {
 			continue
 		}
-		if !read.Pure {
+		if !read.Pure || slices.ContainsFunc(read.Denials, func(denial BridgeDenial) bool { return bridgeStatementRemoves(denial.Type) }) {
 			self.wantCompileAt(at)
 		}
 		self.revokedThrough = read.N
+	}
+	if decision.State == BridgeSinkEnforcing && sink.Decision().State == BridgeSinkPending {
+		// it verified a denial past what it holds between states, and so waits for a state at or past that one
+		self.wantCompileAt(at)
 	}
 }
 
@@ -971,7 +1134,12 @@ func bridgeConfigEntryOf(log *ConfigLog, n uint64) *BridgeConfigEntry {
 	if kept == nil {
 		return nil
 	}
-	read := &BridgeConfigEntry{N: n, EntryBytes: bytes.Clone(kept.entryBytes)}
+	return bridgeConfigEntryFrom(kept)
+}
+
+// The entry kept is, as bridgeConfigEntryOf reads it. An entry of a log its client stands on never changes.
+func bridgeConfigEntryFrom(kept *configKeptEntry) *BridgeConfigEntry {
+	read := &BridgeConfigEntry{N: kept.n, EntryBytes: bytes.Clone(kept.entryBytes)}
 	statements := []*configStatement{}
 	switch kept.entry.GetKind() {
 	case bridge.AuthEntryKindStatement:
@@ -1012,8 +1180,11 @@ func bridgeEffectDenials(effects []*SidecarAuthorityEffect) []BridgeDenial {
 }
 
 // The people and devices removed past a hold that log was kept with or stopped at (config_held.go), as entries past its
-// tip that bring their denials alone.
+// tip that bring their denials alone. None for a nil log.
 func bridgeHeldEntries(log *ConfigLog, tip uint64) []*BridgeConfigEntry {
+	if log == nil {
+		return nil
+	}
 	held := log.held.Load()
 	if held == nil {
 		return nil
@@ -1032,23 +1203,20 @@ func bridgeHeldEntries(log *ConfigLog, tip uint64) []*BridgeConfigEntry {
 	return entries
 }
 
-// The entries a ConfigClient keeps in [from, through], each with its denials, read under its follow lock so its
-// follower applies nothing meanwhile (BridgeConfigSource).
+// The entries a ConfigClient keeps in [from, through], each with its denials (BridgeConfigSource). It waits for no
+// follow: the bridges of a device that starts while the log's holder answers nothing hold what the log denied, and serve,
+// from what this device kept.
 func (self *ConfigClient) BridgeEntries(from uint64, through uint64) []*BridgeConfigEntry {
-	self.followLock.Lock()
-	defer self.followLock.Unlock()
 	log := self.configLog.Load()
 	reads := []*BridgeConfigEntry{}
 	if log == nil {
 		return reads
 	}
-	// from the first entry the log keeps, to the first gap above it
-	for n := max(from, log.keptFrom); n <= min(through, log.Pin().GetVersion()); n += 1 {
-		read := bridgeConfigEntryOf(log, n)
-		if read == nil {
-			break
+	through = min(through, log.Pin().GetVersion())
+	for _, kept := range log.keptEntries() {
+		if from <= kept.n && kept.n <= through {
+			reads = append(reads, bridgeConfigEntryFrom(kept))
 		}
-		reads = append(reads, read)
 	}
 	return reads
 }
@@ -1111,11 +1279,12 @@ func (self *BridgeComponent) openRows() func(rowsSha256 []byte) (io.ReadCloser, 
 	}
 }
 
-// Compiles at the client's verified tip and hands the sink the state (12.2.5's Compile). An error changes nothing but
+// Compiles at the newest state the client kept and hands the sink that (12.2.5's Compile). An error changes nothing but
 // an alarm, and retries at the next interval, from a reading taken before the error was first shown: its alarms raised
 // or its failure counted (wantCompileAt), so a retry waits from the failure. On run's goroutine.
 func (self *BridgeComponent) compileNow() {
 	self.compileWanted = false
+	self.detailWaiting = false
 	self.compileLastAt = self.clock.Now()
 	// what follows the compile is dated by a reading taken once, just before its outcome is first shown
 	var outcomeAt time.Time
@@ -1126,18 +1295,17 @@ func (self *BridgeComponent) compileNow() {
 	}
 	sink := self.currentSink()
 	pairedRevision, pairedFenceHeld := self.holdPairedReach(sink)
-	log := self.args.Config.Log()
+	state := self.args.Config.KeptState()
 	identity := self.identity()
-	if sink == nil || log == nil || identity == nil || self.args.Heads == nil {
+	if sink == nil || state == nil || identity == nil || self.args.Heads == nil {
 		return
 	}
-	state := log.State()
 	base := state.Base()
 	if base == nil {
 		return
 	}
-	self.anchor(sink)
 	self.readModelExits()
+	anchorErr := self.anchor(sink)
 	err := func() error {
 		ctx, cancel := context.WithTimeout(self.ctx, self.settings.BindingFetchTimeout)
 		defer cancel()
@@ -1199,6 +1367,8 @@ func (self *BridgeComponent) compileNow() {
 			// the posture drops a state below the one in force whole, and refuses one it cannot verify
 			self.log.Warningf("[bridge]%s the device role refused the state at %d: %v", self.args.NetworkId, state.Pin().GetVersion(), setErr)
 		}
+		// nothing else hands the role this state again while the network's log stands still
+		notKept := setErr != nil && (errors.Is(setErr, ErrBridgeStateNotKept) || errors.Is(anchorErr, ErrBridgeStateNotKept))
 		accepted := setErr == nil && proto.Equal(sink.Decision().StatePin, compiled.State.GetAuth())
 		if accepted && self.args.ServedRoutes != nil {
 			self.args.ServedRoutes(compiled.ServedRoutes)
@@ -1221,11 +1391,15 @@ func (self *BridgeComponent) compileNow() {
 			}
 		}
 		self.block, self.blockRecord = compiled.Block, compiled.BlockRecord
+		self.compiledLocal, self.compiledWhole, self.detailUntil = aclLocal, bridgeDetailHeld(state, aclLocal), time.Time{}
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			self.compiled = compiled
 			self.compileCount += 1
+			if accepted {
+				self.serves = bridgeStateServes(compiled.State)
+			}
 		}()
 		if accepted {
 			// FriendsAndFamily while a share the state in force serves stands (bridge_share.go): a state the role
@@ -1239,6 +1413,9 @@ func (self *BridgeComponent) compileNow() {
 		select {
 		case self.bindingsWake <- struct{}{}:
 		default:
+		}
+		if notKept {
+			return setErr
 		}
 		return nil
 	}()
@@ -1303,7 +1480,8 @@ func (self *BridgeComponent) emitAlarm(alarm BridgeAlarm) {
 
 // Reads the binding cache from the first generation's store that has one, once.
 func (self *BridgeComponent) loadBindings(env *SidecarEnv) {
-	if env.Store == nil || self.args.Config.Log() == nil {
+	state := self.args.Config.KeptState()
+	if env.Store == nil || state == nil {
 		return
 	}
 	first := func() bool {
@@ -1316,34 +1494,47 @@ func (self *BridgeComponent) loadBindings(env *SidecarEnv) {
 	if !first {
 		return
 	}
-	state := self.args.Config.Log().State()
-	if err := self.bindings.Load(env.Store, self.args.NetworkId, state.IdentityKey); err != nil {
+	if err := self.bindings.Load(env.Store, self.args.NetworkId, state.IdentityKeyMatches); err != nil {
 		self.log.Warningf("[bridge]%s the binding cache did not load: %v", self.args.NetworkId, err)
 	}
 }
 
-// The binding fetcher: after each compile, and each BindingRefreshInterval, every binding a compile waits for and
-// every current one past its refresh, verified and kept, a share link host's under the network and key its alias
-// pinned; and the rows of the shares a compile waits for, and each ShareTableRefreshInterval those it compiled. A
-// change wants a compile, from the pass's reading of the clock, taken before its first fetch (wantCompileAt). Off the
-// compile's path. No pass starts once the component has closed, a wake or a timer taken as it closed included, so no
-// binding expires and no cache is saved past the end, and a closed component asks the clock for nothing.
+// The binding fetcher: after each compile, and as the first refresh comes, every binding a compile waits for and every
+// current one past its refresh, one loaded from the store included, verified and kept, a share link host's under the
+// network and key its alias pinned; that of each client or link target the device role refused
+// (bridge_refused_client.go); and the rows of the shares a compile waits for, and each ShareTableRefreshInterval those it
+// compiled. A refresh is BindingRefreshInterval after api last answered for the binding, that it has none included, so
+// passes that come meanwhile do not put it off, and a pass nothing woke does not ask again for one api had none of within
+// it: a held binding costs one request a refresh, however many passes there are. A host that follows a share has a pass
+// each ShareTableRefreshInterval too, which reads no binding before its refresh: no entry of the log tells that the
+// accepting network ended the share. After a pass with a read api did not answer, the next comes at the retry
+// (bindingsTimer). A change wants a compile, from the pass's reading of the clock, taken before its first fetch
+// (wantCompileAt). Off the compile's path. No pass starts once the component has closed, a wake or a timer taken as it
+// closed included, so no binding expires and no cache is saved past the end, and a closed component asks the clock for
+// nothing.
 func (self *BridgeComponent) fetchBindings() {
-	fetchedAt := map[Id]time.Time{}
 	// a share link host's network and pinned key, by its sidecar_id, kept for its refreshes
 	shareHosts := map[Id]BridgeCompileWait{}
 	sharesRefreshedAt := time.Time{}
+	// when api last answered that it has none of a binding a compile waits for, ms since the epoch
+	noneMs := map[Id]int64{}
+	// when the first binding or the shares' rows are to be read again, zero while no pass has read any
+	refreshAt := time.Time{}
 	defer close(self.bindingsDone)
 	// select takes any of its ready cases at random: a wake or a timer taken as the component closed reads as the end
 	for self.ctx.Err() == nil {
+		woken := false
 		select {
 		case <-self.ctx.Done():
 		case <-self.bindingsWake:
-		case <-self.clock.After(self.settings.BindingRefreshInterval):
+			woken = true
+		case <-self.bindingsTimer(refreshAt):
 		}
 		if self.ctx.Err() != nil {
 			return
 		}
+		// a pass that can read nothing leaves the next to a whole interval, or to the compile that wakes it
+		refreshAt = time.Time{}
 		var api *SidecarApi
 		var store SidecarStore
 		var compiled *BridgeCompiled
@@ -1352,11 +1543,10 @@ func (self *BridgeComponent) fetchBindings() {
 			defer self.stateLock.Unlock()
 			api, store, compiled = self.api, self.store, self.compiled
 		}()
-		log := self.args.Config.Log()
-		if log == nil || compiled == nil {
+		state := self.args.Config.KeptState()
+		if state == nil || compiled == nil {
 			continue
 		}
-		state := log.State()
 		now := self.clock.Now()
 		wanted := []Id{}
 		for _, wait := range compiled.Waits {
@@ -1372,50 +1562,95 @@ func (self *BridgeComponent) fetchBindings() {
 				wanted = append(wanted, wait.SidecarId)
 			}
 		}
-		for sidecarId, at := range fetchedAt {
-			if api != nil && self.settings.BindingRefreshInterval <= now.Sub(at) && !slices.Contains(wanted, sidecarId) {
-				wanted = append(wanted, sidecarId)
+		if api != nil {
+			for _, sidecarId := range self.bindings.Due(now, self.settings.BindingRefreshInterval) {
+				if !slices.Contains(wanted, sidecarId) {
+					wanted = append(wanted, sidecarId)
+				}
 			}
 		}
+		maps.DeleteFunc(noneMs, func(sidecarId Id, _ int64) bool { return !slices.Contains(wanted, sidecarId) })
+		if !woken {
+			wanted = slices.DeleteFunc(wanted, func(sidecarId Id) bool {
+				answeredMs, none := noneMs[sidecarId]
+				elapsedMs := now.UnixMilli() - answeredMs
+				return none && 0 <= elapsedMs && elapsedMs < self.settings.BindingRefreshInterval.Milliseconds()
+			})
+		}
 		slices.SortFunc(wanted, Id.Cmp)
-		changed := false
+		// whether api answered for a sidecar, whose time the store keeps, whether a compile's input changed, and whether
+		// api left a read unanswered
+		read, changed, unanswered := false, false, false
 		for _, sidecarId := range wanted {
-			binding, err := func() (*BridgeBinding, error) {
-				ctx, cancel := context.WithTimeout(self.ctx, self.settings.BindingFetchTimeout)
-				defer cancel()
-				record, err := api.GetIdentity(ctx, sidecarId, 0)
-				if err != nil {
-					return nil, err
-				}
-				networkId, identityKey := self.args.NetworkId, state.IdentityKey(sidecarId)
-				if host, ok := shareHosts[sidecarId]; ok && len(identityKey) == 0 {
-					// a share link's host, a sidecar of the sharing network, under the key the alias pinned (QD-077)
-					networkId, identityKey = host.NetworkId, []byte(host.IdentityPublicKey)
-				}
-				return VerifyBridgeBinding(record.Binding, networkId, sidecarId, identityKey)
-			}()
+			binding, err := self.fetchBinding(api, state, shareHosts, sidecarId)
 			if err != nil {
+				if forwarderBindingRefused(err) {
+					if self.bindings.Current(sidecarId) != nil {
+						// the current one stands, and is due again from this answer
+						self.bindings.Answered(sidecarId, now)
+						read = true
+					}
+					noneMs[sidecarId] = now.UnixMilli()
+				} else {
+					unanswered = true
+				}
 				if self.log.V(1).Enabled() {
 					self.log.Infof("[bridge]%s no binding for %s: %v", self.args.NetworkId, sidecarId, err)
 				}
 				continue
 			}
-			fetchedAt[sidecarId] = now
+			read = true
+			delete(noneMs, sidecarId)
 			changed = self.bindings.Record(binding, now) || changed
+		}
+		if api != nil {
+			refusedRead, refusedChanged := self.fetchRefusedClients(api, state, shareHosts, unanswered, now)
+			read, changed = refusedRead || read, refusedChanged || changed
+			refreshAt = self.bindings.RefreshAt(self.settings.BindingRefreshInterval)
+			for _, answeredMs := range noneMs {
+				refreshAt = bridgeBindingEarlierRefresh(refreshAt, answeredMs, self.settings.BindingRefreshInterval)
+			}
 		}
 		changed = self.bindings.Expire(now) || changed
 		changed = self.refreshShareTables(compiled, now, &sharesRefreshedAt) || changed
-		if !changed {
-			continue
+		// not at a whole ms, as a binding's is: the pass at this time finds the interval past
+		sharesRefreshAt := sharesRefreshedAt.Add(self.settings.ShareTableRefreshInterval)
+		if bridgeFollowsShares(compiled) && (refreshAt.IsZero() || sharesRefreshAt.Before(refreshAt)) {
+			refreshAt = sharesRefreshAt
 		}
-		if store != nil {
+		if store != nil && (read || changed) {
 			if err := self.bindings.Save(store); err != nil {
 				self.log.Warningf("[bridge]%s the binding cache was not kept: %v", self.args.NetworkId, err)
 			}
 		}
+		if !changed {
+			continue
+		}
 		// from the pass's reading: api saw its fetches, and the store shows the cache saved, before this
 		self.onRun(func() { self.wantCompileAt(now) })
 	}
+}
+
+// A sidecar's current binding as api answers it now, verified under the identity key the config admits, or for a share
+// link's host, by shareHosts, under the network and key its alias pinned. On the binding fetcher's goroutine.
+func (self *BridgeComponent) fetchBinding(api *SidecarApi, state *ConfigState, shareHosts map[Id]BridgeCompileWait, sidecarId Id) (*BridgeBinding, error) {
+	ctx, cancel := context.WithTimeout(self.ctx, self.settings.BindingFetchTimeout)
+	defer cancel()
+	record, err := api.GetIdentity(ctx, sidecarId, 0)
+	if err != nil {
+		return nil, err
+	}
+	networkId := self.args.NetworkId
+	identityKey, err := state.findIdentityKey(sidecarId)
+	if err != nil {
+		// no source of the key answered, which says nothing of the binding: no answer, and never one that does not verify
+		return nil, err
+	}
+	if host, ok := shareHosts[sidecarId]; ok && len(identityKey) == 0 {
+		// a share link's host, a sidecar of the sharing network, under the key the alias pinned (QD-077)
+		networkId, identityKey = host.NetworkId, []byte(host.IdentityPublicKey)
+	}
+	return VerifyBridgeBinding(record.Binding, networkId, sidecarId, identityKey)
 }
 
 // The rows of the shares a compile waits for, and each ShareTableRefreshInterval those it compiled, fetched into the
@@ -1452,6 +1687,12 @@ func (self *BridgeComponent) refreshShareTables(compiled *BridgeCompiled, now ti
 		changed = changed || !bridgeShareRowEqual(before[shareId], self.shareTables.Row(shareId))
 	}
 	return changed
+}
+
+// Whether a compile compiled a share or waits for one's row: a host that serves none has no row to fetch again.
+func bridgeFollowsShares(compiled *BridgeCompiled) bool {
+	return len(compiled.State.GetShareKeys()) != 0 ||
+		slices.ContainsFunc(compiled.Waits, func(wait BridgeCompileWait) bool { return wait.Kind == BridgeCompileWaitShareTable })
 }
 
 // Whether two rows are one: both none, or the same share at the same tables, versions and status.

@@ -12,7 +12,8 @@
 //
 // The plan is control mode's alone, for the person at the app. The others are Confirm methods, which an agent's shell
 // has no confirmation for. The digest is what the person read: a change that would do something else by the time of the
-// signature signs nothing (ErrSidecarApprovalChanged).
+// signature signs nothing (ErrSidecarApprovalChanged). A role that would lose the admin inbox's or the Team record's keys,
+// or what was moved into a repo, signs nothing without lose_inboxes (InboxKeysError); the plan names each.
 
 package sidecar
 
@@ -48,6 +49,8 @@ type DaemonTeamRoleParams struct {
 	Address *string `json:"address,omitempty"`
 	// The change's alone: the plan the person confirmed.
 	Digest string `json:"digest,omitempty"`
+	// The change's alone: the person read what the plan's inboxes name, and changes the role all the same.
+	LoseInboxes bool `json:"lose_inboxes,omitempty"`
 }
 
 // The address that was shown for the person, by their member id, nil where the caller didn't say.
@@ -145,7 +148,7 @@ func DaemonTeamRoleMethods(daemon *Daemon) []*DaemonMethod {
 				if err := decodeDaemonPresenceParams(call, params); err != nil {
 					return nil, err
 				}
-				return call.Sidecar.planRoleChange(params.MemberId, TeamAccessRoleOf(params.Role), params.addresses())
+				return call.Sidecar.planRoleChangeWithKeys(ctx, params.MemberId, TeamAccessRoleOf(params.Role), params.addresses())
 			},
 		},
 		{
@@ -157,7 +160,7 @@ func DaemonTeamRoleMethods(daemon *Daemon) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return newDaemonTeamRoleReply(call.Sidecar.signRoleChange(ctx, params.MemberId, TeamAccessRoleOf(params.Role), params.addresses(), params.Digest,
+				return newDaemonTeamRoleReply(call.Sidecar.signRoleChange(ctx, params.MemberId, TeamAccessRoleOf(params.Role), params.addresses(), params.Digest, params.LoseInboxes,
 					SidecarActConfirmed, daemon.PresencePromptWithin(ctx, call.Sidecar)))
 			},
 		},
@@ -173,7 +176,7 @@ func DaemonTeamRoleMethods(daemon *Daemon) []*DaemonMethod {
 				running := call.Sidecar
 				act, step, err := daemon.heldActs().begin(ctx, call, daemonPresenceKindTeamRoles, "member/"+params.MemberId.String(),
 					func(ctx context.Context, act *daemonPresenceAct) (any, error) {
-						return running.signRoleChange(ctx, params.MemberId, TeamAccessRoleOf(params.Role), params.addresses(), params.Digest, SidecarActConfirmed, act.check())
+						return running.signRoleChange(ctx, params.MemberId, TeamAccessRoleOf(params.Role), params.addresses(), params.Digest, params.LoseInboxes, SidecarActConfirmed, act.check())
 					})
 				if err != nil {
 					return nil, err

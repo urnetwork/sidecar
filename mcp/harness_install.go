@@ -163,6 +163,8 @@ type harnessTemplate struct {
 	cloudKeyFile string
 	// The fail-closed form (HarnessInstallArgs.RecordRequired).
 	recordRequired bool
+	// The entries of Grok Build's TUI's own file (hook_grok_tui.go).
+	grokTui bool
 	// The telemetry pair the exporter's settings name, nil for none (HarnessInstallArgs.Telemetry).
 	telemetry *HarnessTelemetry
 	// The sidecar skill's installed-enclave rendering (HarnessInstallArgs.Enclave), and support's skill beside it
@@ -213,6 +215,9 @@ func (self *harnessTemplate) hookCommand() string {
 	if self.recordRequired {
 		command += " " + HarnessHookRequiredFlag
 	}
+	if self.grokTui {
+		command += " " + GrokHookTuiFlag
+	}
 	return command
 }
 
@@ -240,74 +245,10 @@ func harnessShellQuote(text string) string {
 	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
 }
 
-// A shell command's words, by POSIX quoting: single quotes literal, double quotes with \ escaping $ ` " \ and a
-// newline, a bare \ escaping the next byte. Enough to read ur's own commands and the first word of anyone's.
-func harnessShellWords(command string) []string {
-	words := []string{}
-	word := strings.Builder{}
-	inWord := false
-	for i := 0; i < len(command); i += 1 {
-		c := command[i]
-		switch {
-		case c == ' ' || c == '\t' || c == '\n':
-			if inWord {
-				words = append(words, word.String())
-				word.Reset()
-				inWord = false
-			}
-		case c == '\'':
-			inWord = true
-			end := strings.IndexByte(command[i+1:], '\'')
-			if end < 0 {
-				word.WriteString(command[i+1:])
-				i = len(command)
-				continue
-			}
-			word.WriteString(command[i+1 : i+1+end])
-			i += end + 1
-		case c == '"':
-			inWord = true
-			i += 1
-			for ; i < len(command) && command[i] != '"'; i += 1 {
-				if command[i] == '\\' && i+1 < len(command) && strings.ContainsRune("$`\"\\\n", rune(command[i+1])) {
-					i += 1
-				}
-				word.WriteByte(command[i])
-			}
-		case c == '\\' && i+1 < len(command):
-			inWord = true
-			i += 1
-			word.WriteByte(command[i])
-		default:
-			inWord = true
-			word.WriteByte(c)
-		}
-	}
-	if inWord {
-		words = append(words, word.String())
-	}
-	return words
-}
-
-// Whether words, a command's, are a step ur installs: ur hook, or the cloud profile's session-start step, which begins
-// ur connect --token-file.
-func harnessUrStepWords(words []string) bool {
-	if len(words) < 2 {
-		return false
-	}
-	return words[1] == "hook" || (words[1] == "connect" && 3 <= len(words) && words[2] == HarnessCloudKeyFileFlag)
-}
-
-// Whether a hook command is any ur's step: its first word's base name ur, then hook, or the cloud profile's connect.
-// The install replaces every one of these, an older ur's included.
-func harnessUrishCommand(command string) bool {
-	words := harnessShellWords(command)
-	if !harnessUrStepWords(words) {
-		return false
-	}
-	base := strings.ToLower(filepath.Base(strings.ReplaceAll(words[0], `\`, "/")))
-	return strings.TrimSuffix(base, ".exe") == urBinaryName
-}
+// See sidecar.HarnessShellWords, HarnessUrStepWords and HarnessUrCommand, which an import's room reads hooks by too.
+func harnessShellWords(command string) []string { return sidecar.HarnessShellWords(command) }
+func harnessUrStepWords(words []string) bool    { return sidecar.HarnessUrStepWords(words) }
+func harnessUrishCommand(command string) bool   { return sidecar.HarnessUrCommand(command) }
 
 // Whether a hook command is this ur's: its first word ur's absolute path exactly, then one of ur's steps.
 func (self *harnessTemplate) ownsCommand(command string) bool {
@@ -490,8 +431,9 @@ type HarnessInstallPlan struct {
 	scopedSeal   [sha256.Size]byte
 	scopedFiles  []*harnessFile
 	proofPreview *harnessProofPreview
-	// One shared file changed after preview. Capture the insertion the writer actually applied.
-	replanned bool
+	// The shared files that changed after the preview, planned again from their new bytes. Capture the insertion the
+	// writer actually applied.
+	replanned []string
 	args      *HarnessInstallArgs
 	template  *harnessTemplate
 	project   *harnessInstallProject
@@ -509,6 +451,8 @@ type HarnessInstallPlan struct {
 	replaced *harnessGatewayReplaced
 	// While Write writes: what puts it back if it stops (harness_install_record.go).
 	record *harnessInstallRecord
+	// The skills' folders this write made, for the edits record (harness_uninstall_skill_directory.go).
+	skillDirectories map[string]harnessFileIdentity
 }
 
 // The gateway's settings the plan writes, nil for none: the ones asked, or those an earlier install sealed, carried.
@@ -664,7 +608,7 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 		}
 		filePlan, err := planHarnessFileWithRead(file, template, args.Ingest, readFile)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", file.path, err)
+			return nil, harnessFileError(file.path, err)
 		}
 		_, skill := file.kind.(*harnessSkillFile)
 		if !skill && scope == nil && plan.project == nil {
@@ -760,6 +704,18 @@ func planHarnessProjectFile(args *HarnessInstallArgs, read func(string, *sidecar
 		return nil, err
 	}
 	return &HarnessFilePlan{Path: path, After: []byte(content), Mode: harnessFileMode(args.ProjectDirectory)}, nil
+}
+
+// The files the write planned again, since each changed between the preview and the write: what they hold now is their
+// newer bytes with ur's entries.
+func (self *HarnessInstallPlan) Replanned() []string {
+	return slices.Clone(self.replanned)
+}
+
+func (self *HarnessInstallPlan) noteReplanned(path string) {
+	if !slices.Contains(self.replanned, path) {
+		self.replanned = append(self.replanned, path)
+	}
 }
 
 // Whether the plan changes anything: a file, the seal, or the telemetry pair it names. An install that stopped before its
@@ -952,10 +908,10 @@ func (self *HarnessInstallPlan) writeInstall(owned bool) error {
 	}
 	for _, file := range self.Files {
 		if err := self.writeFile(file); err != nil {
-			return fmt.Errorf("%s: %w", file.Path, err)
+			return harnessFileError(file.Path, err)
 		}
 	}
-	if edits != nil && self.replanned {
+	if edits != nil && len(self.replanned) != 0 {
 		edits, err = self.prepareInstallEdits()
 		if err != nil {
 			return err
@@ -1027,6 +983,9 @@ func (self *HarnessInstallPlan) writeFile(file *HarnessFilePlan) error {
 			if file.Remove {
 				return self.removeSkillFile(file.Path)
 			}
+			if err := self.makeSkillDirectory(file.Path); err != nil {
+				return err
+			}
 			if self.skillRecord != nil && !skill.mirror {
 				return self.writeSkill(file)
 			}
@@ -1081,7 +1040,7 @@ func (self *HarnessInstallPlan) writeFile(file *HarnessFilePlan) error {
 		replanned.sealed = current.sealed
 		replanned.target = file.target
 		*file = *replanned
-		self.replanned = true
+		self.noteReplanned(file.Path)
 		current = file
 		if err := self.recordReplanned(file); err != nil {
 			return err

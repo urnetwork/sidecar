@@ -8,6 +8,10 @@ package sidecar_test
 
 import (
 	"bytes"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/mail"
 	"regexp"
 	"strings"
 	"testing"
@@ -90,6 +94,47 @@ func TestSmtpDsnRefusesWhatIsNoEnd(t *testing.T) {
 	dsn.Recipients = nil
 	if _, err := dsn.Encode(); err == nil {
 		t.Error("a DSN with no recipient")
+	}
+}
+
+// A recipient no RCPT carries may be named in letters outside ASCII. Its account says so in its charset, or the person
+// reads another address there than the one they wrote to; every other DSN stays us-ascii.
+func TestSmtpDsnNamesAnAddressOutsideAscii(t *testing.T) {
+	for _, row := range []struct {
+		address string
+		charset string
+	}{
+		{address: "carol@" + testTlsDomain, charset: "us-ascii"},
+		{address: "jos\u00e9@" + testTlsDomain, charset: "utf-8"},
+	} {
+		dsn := testSmtpDsn(sidecar.SmtpOutcomeFailed, "")
+		dsn.Recipients = []*sidecar.SmtpDsnRecipient{{Address: row.address, Status: "5.1.3"}}
+		encoded, err := dsn.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		message, err := mail.ReadMessage(bytes.NewReader(encoded))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, params, err := mime.ParseMediaType(message.Header.Get("Content-Type"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		part, err := multipart.NewReader(message.Body, params["boundary"]).NextRawPart()
+		if err != nil {
+			t.Fatal(err)
+		}
+		account, err := io.ReadAll(part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, partParams, err := mime.ParseMediaType(part.Header.Get("Content-Type")); err != nil || partParams["charset"] != row.charset {
+			t.Errorf("the account that names %s is in %q: %v", row.address, part.Header.Get("Content-Type"), err)
+		}
+		if !strings.Contains(string(account), "\r\nRecipients:\r\n  "+row.address+"\r\n") {
+			t.Errorf("the account does not name %s: %s", row.address, account)
+		}
 	}
 }
 

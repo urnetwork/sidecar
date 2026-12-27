@@ -77,7 +77,8 @@ func runUrAdminMemberInvite(ctx context.Context, cli *urCli, options docopt.Opts
 		InviteBearer string    `json:"invite_bearer"`
 		ExpireTime   time.Time `json:"expire_time"`
 	}{}
-	if err := urAdminRun(ctx, cli, options, command, result); err != nil {
+	// a sign-in to another network runs nothing (cmd_admin_same_network.go)
+	if err := urAdminRunOn(ctx, cli, options, command, &urAdminNetwork{networkId: inviter.NetworkId, name: network}, result); err != nil {
 		return err
 	}
 	if result.InviteBearer == "" {

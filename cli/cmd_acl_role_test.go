@@ -6,6 +6,7 @@ package cli
 import (
 	"errors"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -121,6 +122,92 @@ func TestUrAclRoleEdits(t *testing.T) {
 	}
 	if code := world.run([]string{"n"}, "role", "remove", other.String()); code != urExitOk || len(world.stand.planned) != 1 || *world.stand.planned[0].Editing.Edits[0].RoleId != other {
 		t.Errorf("by its id: exit %d, %s", code, world.errs)
+	}
+}
+
+// A role is made, changed and taken away only after a yes on a terminal, and what is saved is the very edit that was
+// shown, by its plan's digest. What stops a save stops it before the question, and a change that can't be read goes
+// nowhere.
+func TestUrAclRoleSavesOnlyWhatWasShownAfterAYes(t *testing.T) {
+	world, _ := newTestUrAclRoleWorld(t)
+	member := sidecar.NewId()
+	whole := world.stand.plans[0]
+	whole.People = []*sidecar.AclPolicyEditPerson{{Email: "cleo@team.example", MemberId: member, Role: "auditor", DeviceIds: []sidecar.Id{sidecar.NewId()}}}
+	add := []string{"role", "add", "Contractors", "--group=ops", "--range=24"}
+	for _, words := range [][]string{add, {"role", "range", "Design", "24"}, {"role", "rename", "Design", "Drawing"}, {"role", "remove", "Design"}} {
+		world.stand.planned, world.stand.saved = nil, nil
+		if code := world.run(nil, words...); code != urExitFailed || len(world.stand.planned)+len(world.stand.saved) != 0 || !strings.Contains(world.errs.String(), "terminal") {
+			t.Errorf("%v with no terminal: exit %d, %d plans, %d saves, %s", words, code, len(world.stand.planned), len(world.stand.saved), world.errs)
+		}
+		if code := world.run([]string{"no"}, words...); code != urExitOk || len(world.stand.planned) != 1 || len(world.stand.saved) != 0 || !strings.Contains(world.out.String(), "nothing changed") {
+			t.Errorf("%v on a no: exit %d, %d plans, %d saves, %s", words, code, len(world.stand.planned), len(world.stand.saved), world.out)
+		}
+		if code := world.run([]string{"yes"}, words...); code != urExitOk || len(world.stand.planned) != 2 || len(world.stand.saved) != 1 {
+			t.Fatalf("%v on a yes: exit %d, %d plans, %d saves, %s", words, code, len(world.stand.planned), len(world.stand.saved), world.errs)
+		}
+		planned, saved := world.stand.planned[1], world.stand.saved[0]
+		if planned.Digest != "" || saved.Digest != "d1" || !reflect.DeepEqual(planned.Editing, saved.Editing) || len(saved.Editing.Edits) != 1 {
+			t.Errorf("%v: it planned %+v and saved %+v", words, planned.Editing.Edits[0], saved.Editing.Edits[0])
+		}
+		// the member whom the server's list has behind a new address
+		if text := world.out.String(); !strings.Contains(text, "cleo@team.example is member "+member.String()+", Auditor") || !strings.Contains(text, "In force from the base at 42") {
+			t.Errorf("%v shows\n%s", words, text)
+		}
+	}
+
+	world.stand.planned, world.stand.saved = nil, nil
+	for want, plan := range map[string]*sidecar.AclPolicyEditPlan{
+		"a test of the policy fails": {Digest: "d1", Failed: []*sidecar.AclPolicyEditFailedCheck{{List: "accept", Src: "ana@team.example", Check: "tag:build#dial"}}},
+		"can't save it":              {Digest: "d1", PreviewOnly: true},
+		"no complete plan":           {},
+		"changed meanwhile":          {Digest: "d1", Conflicts: []int{0}},
+		"don't take this change":     {Refusals: []*sidecar.AclPolicyEditRefusal{{Field: "range", Value: "/24", Reason: sidecar.AclPolicyRefusedLimit}}},
+	} {
+		world.stand.plans = []*sidecar.AclPolicyEditPlan{plan}
+		if code := world.run([]string{"yes"}, add...); code != urExitFailed || world.asked != "" || len(world.stand.saved) != 0 || !strings.Contains(world.errs.String(), want) {
+			t.Errorf("%s: exit %d, asked %q, %d saves, %s", want, code, world.asked, len(world.stand.saved), world.errs)
+		}
+	}
+	world.stand.planned = nil
+	for _, words := range [][]string{{"role", "add", "Contractors", "--range=30"}, {"role", "range", "Design", "wide"}, {"role", "remove", "Nobody"}} {
+		if code := world.run([]string{"yes"}, words...); code != urExitFailed || len(world.stand.planned)+len(world.stand.saved) != 0 {
+			t.Errorf("%v: exit %d, %d plans, %d saves", words, code, len(world.stand.planned), len(world.stand.saved))
+		}
+	}
+}
+
+// Each role says how many people and devices hold it, its addresses and its rights, and one of them whom and what it
+// reaches; a Team without one is told how to make it, or that roles are off.
+func TestUrAclRoleListsWhoHoldsEach(t *testing.T) {
+	world, rights := newTestUrAclRoleWorld(t)
+	inside, outside := sidecar.NewId(), sidecar.NewId()
+	role := world.stand.access.Roles[0]
+	role.Tag, role.Range, role.DeviceIds, role.Reach = "tag:design", "80.0/24", []sidecar.Id{inside, outside}, []int{0}
+	role.People = append(role.People, &sidecar.TeamAccessPerson{Email: "gone@team.example"})
+	world.stand.access.RoleRights = []*sidecar.TeamAccessRoleRights{{RoleId: rights.role, Rights: []string{"read"}, MemberIds: []sidecar.Id{world.ana}}}
+	world.stand.access.Devices = append(world.stand.access.Devices, &sidecar.TeamAccessDevice{SidecarId: inside, Name: "studio", RangeRole: role.Key},
+		&sidecar.TeamAccessDevice{SidecarId: outside, Name: "attic", RangeRole: role.Key, OutsideRange: true})
+	if code := world.run(nil, "role", "list"); code != urExitOk || !strings.Contains(world.out.String(), "Design ("+rights.role.String()+")  2 people, 2 devices, addresses 80.0/24, rights: read\n") {
+		t.Errorf("the list: exit %d,\n%s%s", code, world.out, world.errs)
+	}
+	if code := world.run(nil, "role", "show", "Design"); code != urExitOk {
+		t.Fatalf("exit %d, %s", code, world.errs)
+	}
+	for _, want := range []string{"  group: group:design\n", "  tag: tag:design\n", "  addresses: 80.0/24", "see the team's settings", "gone@team.example  (not in the team)",
+		"studio", "attic", "its address is from before the role had its range", "group:ops may dial on ip:10.1.0.0/16"} {
+		if !strings.Contains(world.out.String(), want) {
+			t.Errorf("the role doesn't say %q:\n%s", want, world.out)
+		}
+	}
+	world.stand.access.Roles = world.stand.access.Roles[1:]
+	for on, want := range map[bool]string{true: "no role of its own yet: ur acl role add", false: "--feature=team_roles"} {
+		world.stand.access.OwnRolesOn = on
+		if code := world.run(nil, "role"); code != urExitOk || !strings.Contains(world.out.String(), want) {
+			t.Errorf("no role, on %t: exit %d, %s", on, code, world.out)
+		}
+	}
+	if len(world.stand.planned) != 0 {
+		t.Error("a read planned something")
 	}
 }
 

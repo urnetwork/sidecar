@@ -16,19 +16,21 @@
 //	   session (tls_charge_bind.go; owner decisions 812, 813): a request waits for its connection's bind; one of a
 //	   session other than the one that bound the connection, or may have, answers 421; under required a bind that did
 //	   not bind answers the top-up page, a sign-in again, 401 or 503 and reaches nothing; a protocol error resets the
-//	   stream
+//	   stream; a publish that changed during the wait has the request checked again from 3 on, once
 //	6  a signed-in visitor's TlsVisitorToken, minted or reused, for a session on a required or optional route, its
 //	   charge visitor on a connection its session bound; a token that cannot be minted answers 503 and reaches nothing
 //	7  the proxy, under the check's pass: on every route the front's own __Host-ur- cookies are stripped, as are
 //	   every client-sent Forwarded and X-Forwarded- header, and X-Forwarded-Proto: https and X-Forwarded-Host: <SNI>
 //	   are set; on a sign-in audience's required and optional routes the visitor's own Authorization and every Ur-
 //	   header, in any case, are stripped too, and a session's token goes as Authorization: Bearer, while a public
-//	   route's and a link or public endpoint's requests keep those as sent (owner decision 811); the visitor's address
-//	   goes only as the service asked, a Forwarded header or a PROXY v2 header on each target connection; the answer
-//	   loses its Alt-Svc h3 entries, since the edge carries no QUIC (D-TLS-10), and any Set-Cookie for the front's
-//	   cookies. On a system publish the target's component handler answers in place of the proxy, under the same
-//	   pass, the request stripped alike and carrying no visitor address and no token: the handler reads the visitor
-//	   from the request's context (TlsVisitorOf; TLS-M8-02)
+//	   route's and a link or public endpoint's requests keep those as sent (owner decision 811); a stripped prefix
+//	   goes with an underscore, a dot or another mark in place of its dashes as well, since a CGI, WSGI or PHP
+//	   service reads them as one name (HTTP_X_FORWARDED_HOST); the visitor's address goes only as the service asked,
+//	   a Forwarded header or a PROXY v2 header on each target connection; the answer loses its Alt-Svc h3 entries,
+//	   since the edge carries no QUIC (D-TLS-10), and any Set-Cookie for the front's cookies. On a system publish the
+//	   target's component handler answers in place of the proxy, under the same pass, the request stripped alike and
+//	   carrying no visitor address and no token: the handler reads the visitor from the request's context
+//	   (TlsVisitorOf; TLS-M8-02)
 //
 // A WebSocket upgrade is a request like any other, so it passes only after the check, and the hijacked stream
 // carries bytes only after the target answered it. A request that goes on, a WebSocket or a long answer, is checked
@@ -183,6 +185,12 @@ func (self *tlsHttpFront) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		self.serveFrontPath(w, r, conn, view)
 		return
 	}
+	self.serveChecked(w, r, conn, view, true)
+}
+
+// A request for the target, past the front's own paths. mayRecheck is whether a publish that changed while the request
+// waited on its connection's bind has the request checked once more.
+func (self *tlsHttpFront) serveChecked(w http.ResponseWriter, r *http.Request, conn *TlsFrontConn, view *tlsHttpSessionView, mayRecheck bool) {
 	verdict := self.front.audience.checkHttp(r, conn, view)
 	authority := tlsVisitorGrant(verdict.grant, self.front.clock.Now())
 	self.front.tokens.reconcile(authority, nil, false)
@@ -203,6 +211,12 @@ func (self *tlsHttpFront) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	charge := self.front.charges.decide(r.Context(), conn, verdict.pass, verdict.grant, view)
+	if mayRecheck && charge.outcome != tlsChargeProtocolError && r.Context().Err() == nil && self.refiled(verdict, authority) {
+		// its publisher changed who enters or who pays meanwhile, so it is answered as the publish stands now: once
+		// visitors pay nothing it passes with the site paying (tls_charge_bind.go's Off cutover, QD-1868)
+		self.serveChecked(w, r, conn, view, false)
+		return
+	}
 	switch charge.outcome {
 	case tlsChargePass:
 	case tlsChargeVisitor:
@@ -261,6 +275,17 @@ func (self *tlsHttpFront) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	self.proxy.ServeHTTP(w, passed)
 }
 
+// Whether the publish a signed-in visitor's request was checked under, authority, has another in its place. One that
+// ended has none, and the request is refused as it stands.
+func (self *tlsHttpFront) refiled(verdict *tlsAudienceVerdict, authority tlsVisitorAuthority) bool {
+	if verdict.pass == nil || verdict.pass.session == nil || authority == (tlsVisitorAuthority{}) {
+		return false
+	}
+	now := self.front.clock.Now()
+	current := tlsVisitorGrant(self.front.audience.grant(protocol.AclAppMode_ACL_APP_MODE_HTTP, now), now)
+	return current != (tlsVisitorAuthority{}) && current != authority
+}
+
 // What a request takes on its way to the target, the proxy's or a component handler's (the file header's step 7):
 // the front's cookies and every client-sent Forwarded and X-Forwarded- header go, the front's own X-Forwarded-Proto and
 // X-Forwarded-Host are set, and on a sign-in audience's required or optional route the visitor's Authorization and Ur-
@@ -285,9 +310,21 @@ func tlsHttpPrepareOutgoing(header http.Header, pass *tlsAudiencePass) {
 	}
 }
 
-// Whether a header's name starts with prefix, in any case, as net/http leaves a name it did not canonicalize.
+// Whether a header's name starts with prefix, in any case, as net/http leaves a name it did not canonicalize, and with
+// any character but a letter or a digit for a dash: a service behind CGI or WSGI reads X_Forwarded_Host and
+// X-Forwarded-Host as one variable, PHP reads X.Forwarded.Host as it too, and an older CGI server every such character,
+// so the visitor's would stand beside or in place of the front's.
 func tlsHttpHeaderPrefixed(name string, prefix string) bool {
-	return len(prefix) <= len(name) && strings.EqualFold(name[:len(prefix)], prefix)
+	if len(name) < len(prefix) {
+		return false
+	}
+	dashed := strings.Map(func(char rune) rune {
+		if 'a' <= char && char <= 'z' || 'A' <= char && char <= 'Z' || '0' <= char && char <= '9' {
+			return char
+		}
+		return '-'
+	}, name[:len(prefix)])
+	return strings.EqualFold(dashed, prefix)
 }
 
 // §13.9's system publish: the component answers the request the check passed, as the proxy would have forwarded it

@@ -553,9 +553,9 @@ func TestPlaceConfigRepoRefusesASidecarThatIsNotAConfigWriter(t *testing.T) {
 	fixture.requireConfigRepoObject("meta-1", repoId)
 }
 
-// QD-982 holds for the network's two singletons, whose ids no client can pick again: the config repo and the listeners
-// repo, which every config writer administers (DESIGN-COMPUTE §26.6) and may go on placing. For every other kind, a
-// repo another creator placed answers an admin's create 409 REPO_PLACED and writes nothing (QD-927), whether its repo/
+// QD-982 holds for the network's singletons, whose ids no client can pick again: the config repo, the listeners repo,
+// which every config writer administers (DESIGN-COMPUTE §26.6), and a Team's directory and team record (§8.8), each of
+// which any of its admins may go on placing. For every other kind, a repo another creator placed answers an admin's create 409 REPO_PLACED and writes nothing (QD-927), whether its repo/
 // stands or place/ stands alone with its creator gone, since its client can pick another id.
 func TestPlaceEveryOtherKindKeepsRepoPlacedForAnotherCreator(t *testing.T) {
 	fixture := newEvsFixture(t)
@@ -565,31 +565,53 @@ func TestPlaceEveryOtherKindKeepsRepoPlacedForAnotherCreator(t *testing.T) {
 	kinds := []protocol.RepoKind{}
 	for value := range protocol.RepoKind_name {
 		if kind := protocol.RepoKind(value); sidecar.EvsRepoKindKnown(kind) && kind != protocol.RepoKind_REPO_KIND_CONFIG &&
-			kind != protocol.RepoKind_REPO_KIND_LISTENERS {
+			kind != protocol.RepoKind_REPO_KIND_LISTENERS && !sidecar.EvsRepoKindTeams(kind) {
 			kinds = append(kinds, kind)
 		}
 	}
 	slices.Sort(kinds)
-	if len(kinds) != 10 {
-		t.Fatalf("%d kinds besides the two singletons, want §11.12's nine less one and agent_repos' two", len(kinds))
+	if len(kinds) != 8 {
+		t.Fatalf("%d kinds besides the four singletons, want §11.12's nine less three and agent_repos' two", len(kinds))
 	}
-	// the listeners repo placed by its creator: another config writer's create goes on at place/'s cluster and
-	// creator, rewriting neither
-	listenersRepoId := testId("listeners-placed")
-	fixture.auth.setRepo(listenersRepoId, &EvsRepoFacts{Kind: protocol.RepoKind_REPO_KIND_LISTENERS, NetworkId: sidecar.Id(fixture.networkId)})
-	fixture.auth.grant(creator, listenersRepoId, sidecar.AclEvsAdmin)
-	fixture.auth.grant(other, listenersRepoId, sidecar.AclEvsAdmin)
-	if status := fixture.putRepo(listenersRepoId, creator); status != http.StatusOK {
-		t.Fatalf("the creator's create of the listeners repo: %d", status)
-	}
-	listenersPlaceBytes := fixture.object("meta-1", sidecar.EvsPlaceKey(listenersRepoId))
-	listenersRepoBytes := fixture.object("meta-1", RepoKey(listenersRepoId))
-	if status := fixture.putRepo(listenersRepoId, other); status != http.StatusOK {
-		t.Errorf("another config writer's create of the listeners repo: %d", status)
-	}
-	if string(fixture.object("meta-1", sidecar.EvsPlaceKey(listenersRepoId))) != string(listenersPlaceBytes) ||
-		string(fixture.object("meta-1", RepoKey(listenersRepoId))) != string(listenersRepoBytes) {
-		t.Error("another config writer's create rewrote the listeners repo's place/ or repo/")
+	// a singleton placed by its creator: another admin's create goes on at place/'s cluster and creator, rewriting
+	// neither; and one whose creator was gone before repo/ gets its repo/ from another admin, never from a mere reader
+	for _, kind := range []protocol.RepoKind{
+		protocol.RepoKind_REPO_KIND_LISTENERS, protocol.RepoKind_REPO_KIND_DIRECTORY, protocol.RepoKind_REPO_KIND_TEAM_RECORD,
+	} {
+		facts := &EvsRepoFacts{Kind: kind, NetworkId: sidecar.Id(fixture.networkId)}
+		placedRepoId := testId(fmt.Sprintf("singleton-%d-placed", kind))
+		fixture.auth.setRepo(placedRepoId, facts)
+		fixture.auth.grant(creator, placedRepoId, sidecar.AclEvsAdmin)
+		fixture.auth.grant(other, placedRepoId, sidecar.AclEvsAdmin)
+		if status := fixture.putRepo(placedRepoId, creator); status != http.StatusOK {
+			t.Fatalf("%s: the creator's create: %d", kind, status)
+		}
+		placeBytes := fixture.object("meta-1", sidecar.EvsPlaceKey(placedRepoId))
+		repoBytes := fixture.object("meta-1", RepoKey(placedRepoId))
+		if status := fixture.putRepo(placedRepoId, other); status != http.StatusOK {
+			t.Errorf("%s: another admin's create: %d", kind, status)
+		}
+		if string(fixture.object("meta-1", sidecar.EvsPlaceKey(placedRepoId))) != string(placeBytes) ||
+			string(fixture.object("meta-1", RepoKey(placedRepoId))) != string(repoBytes) {
+			t.Errorf("%s: another admin's create rewrote place/ or repo/", kind)
+		}
+		aloneRepoId := testId(fmt.Sprintf("singleton-%d-alone", kind))
+		fixture.auth.setRepo(aloneRepoId, facts)
+		fixture.auth.grant(other, aloneRepoId, sidecar.AclEvsAdmin)
+		fixture.auth.grant(creator, aloneRepoId, sidecar.AclEvsRead)
+		alonePlaceBytes := fixture.standPlacement(aloneRepoId, "meta-1", gone)
+		requireRefusal(t, fixture.putRepoAnswer(aloneRepoId, creator), http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+		if fixture.object("meta-1", RepoKey(aloneRepoId)) != nil {
+			t.Errorf("%s: a reader's create wrote repo/", kind)
+		}
+		if status := fixture.putRepo(aloneRepoId, other); status != http.StatusOK {
+			t.Errorf("%s: another admin's create over a placement standing alone: %d", kind, status)
+		}
+		object, err := sidecar.ParseEvsRepoObject(aloneRepoId, fixture.object("meta-1", RepoKey(aloneRepoId)))
+		if err != nil || object.GetKind() != kind || object.GetState() != protocol.EvsRepoState_EVS_REPO_KEYING ||
+			string(fixture.object("meta-1", sidecar.EvsPlaceKey(aloneRepoId))) != string(alonePlaceBytes) {
+			t.Errorf("%s: the repo another admin went on with is %v, %v", kind, object, err)
+		}
 	}
 	refusedPlaced := func(kind protocol.RepoKind, label string, repoId sidecar.Id) {
 		t.Helper()

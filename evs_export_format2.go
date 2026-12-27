@@ -29,8 +29,9 @@
 //	          blobs and pass through unchanged
 //
 // The scan reads each push's record once more before the replay writes anything, so a pointer or a stub is decided
-// before the commit holding it is written. Not built, failing closed: a file-mode ref past a path epoch refuses, as
-// format 1's does.
+// before the commit holding it is written. A withheld entry's drop may have been pushed since the ref's head was read,
+// as where a drop's window is none: the export then begins again at the newer head (errEvsRoundStale). Not built, failing
+// closed: a file-mode ref past a path epoch refuses, as format 1's does.
 //
 // On every leg but ios_extension; only a desktop host runs it.
 
@@ -119,7 +120,7 @@ func (self *EvsRepo) exportFormat2Scan(ctx context.Context, head *EvsVerifiedHea
 			if change.WritesEntry() && 0 < len(change.TokenPath) && scan.firstWritten[change.TokenPath[0]] == 0 {
 				scan.firstWritten[change.TokenPath[0]] = statement.Version
 			}
-			if change.Elided() {
+			if change.Elided {
 				scan.elided = append(scan.elided, &evsExportElided{statement: statement, change: change})
 			}
 		}
@@ -165,6 +166,12 @@ func (self *EvsRepo) exportFormat2Scan(ctx context.Context, head *EvsVerifiedHea
 	}
 	for _, elided := range scan.elided {
 		if scan.dropOfElided(elided.statement, elided.change) == nil {
+			drops := newEvsRefDrops(self, head)
+			if _, err := drops.dropOf(ctx, elided.statement, elided.change); err == nil && drops.past {
+				return nil, errEvsRoundStale
+			} else if err != nil && !errors.Is(err, ErrEvsEntryRefused) {
+				return nil, err
+			}
 			return nil, fmt.Errorf("%w: version %d holds an entry version evs withheld and no executed drop lists", ErrEvsEntryRefused, elided.statement.Version)
 		}
 	}
@@ -207,7 +214,7 @@ func (self *evsExportFormat2) dropOf(epoch uint64, tokenPath EvsTokenPath, versi
 // The executed drop listing the version an elided change wrote, nil for none.
 func (self *evsExportFormat2) dropOfElided(statement *EvsVerifiedStatement, change *EvsCheckedChange) *evsExportDrop {
 	for _, drop := range self.drops {
-		if drop.lists.listsElided(statement.Statement.Push, statement.Version, change, drop.version) {
+		if drop.lists.listsElided(statement.Statement, statement.Version, change, drop.version) {
 			return drop
 		}
 	}
@@ -225,7 +232,7 @@ func (self *EvsRepo) exportFormat2File(ctx context.Context, writer *evsGitObject
 	epoch := max(1, statement.Statement.Push.GetPathEpoch())
 	entrySha256 := change.Change.GetEntrySha256()
 	drop := scan.dropOf(epoch, change.TokenPath, entry.GetVersion())
-	if change.Elided() {
+	if change.Elided {
 		drop = scan.dropOfElided(statement, change)
 	}
 	scan.pass(statement, change, entry)
@@ -239,14 +246,14 @@ func (self *EvsRepo) exportFormat2File(ctx context.Context, writer *evsGitObject
 		return true, fmt.Sprintf("dropped %s %s %x", tokenHex, hex.EncodeToString(drop.dropId.Bytes()), entrySha256), nil
 	}
 	switch {
-	case drop != nil && (change.Elided() || evsEntryHoldsInline(entry)):
+	case drop != nil && (change.Elided || evsEntryHoldsInline(entry)):
 		written, line, err := dropped(EvsGitModeFile)
 		if err != nil {
 			return false, "", err
 		}
 		scan.unknownModeCount += 1
 		return written, line + "\nmode-unknown " + tokenHex, nil
-	case change.Elided():
+	case change.Elided:
 		// a ref past a path epoch, whose scan ended before it judged this
 		return false, "", fmt.Errorf("%w: version %d holds an entry version evs withheld", ErrEvsEntryRefused, statement.Version)
 	}

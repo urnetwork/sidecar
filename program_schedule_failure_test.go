@@ -17,8 +17,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A device's watch of its schedules: what each time came to, and what the
-// person is told, apart.
+// A device's watch of its schedules: what each time came to, what the person
+// is told, and what couldn't be read for now or ended, apart.
 type testScheduleWatch struct {
 	t     *testing.T
 	clock interface {
@@ -29,6 +29,7 @@ type testScheduleWatch struct {
 	err      error
 	outcomes chan sidecar.ProgramScheduleNotice
 	told     chan sidecar.ProgramScheduleNotice
+	waits    chan sidecar.ProgramScheduleNotice
 }
 
 func watchTestSchedules(t *testing.T, scheduler *sidecar.ProgramScheduler) *testScheduleWatch {
@@ -37,13 +38,17 @@ func watchTestSchedules(t *testing.T, scheduler *sidecar.ProgramScheduler) *test
 	watch := &testScheduleWatch{t: t, clock: scheduler.Clock.(interface {
 		WatchTimers() ([]time.Time, chan struct{})
 	}), cancel: cancel,
-		over: make(chan struct{}), outcomes: make(chan sidecar.ProgramScheduleNotice, 16), told: make(chan sidecar.ProgramScheduleNotice, 16)}
+		over: make(chan struct{}), outcomes: make(chan sidecar.ProgramScheduleNotice, 16), told: make(chan sidecar.ProgramScheduleNotice, 16),
+		waits: make(chan sidecar.ProgramScheduleNotice, 16)}
 	go func() {
 		defer close(watch.over)
 		watch.err = scheduler.Watch(ctx, func(notice sidecar.ProgramScheduleNotice) {
-			if notice.Tell != "" {
+			switch {
+			case notice.Tell != "":
 				watch.told <- notice
-			} else {
+			case notice.Result.Outcome == "":
+				watch.waits <- notice
+			default:
 				watch.outcomes <- notice
 			}
 		})
@@ -74,6 +79,21 @@ func (self *testScheduleWatch) take(from chan sidecar.ProgramScheduleNotice, wha
 func (self *testScheduleWatch) ended() sidecar.ProgramScheduleNotice {
 	self.t.Helper()
 	return self.take(self.outcomes, "no time ended")
+}
+
+// The next outage that a schedule waits for, which is said by its own name.
+func (self *testScheduleWatch) outage() {
+	self.t.Helper()
+	for {
+		notice := self.take(self.waits, "no outage was said")
+		if notice.Err == nil {
+			self.t.Fatalf("an outage without its error: %+v", notice)
+		}
+		// the watch's own read of all schedules may have failed too
+		if notice.ScheduleId != (sidecar.Id{}) {
+			return
+		}
+	}
 }
 
 // What the person is told next.
@@ -350,7 +370,7 @@ func (self *testProgramRunner) offline(t *testing.T) *atomic.Bool {
 // after that, the catch-up time decides.
 func TestScheduleWaitsForADeviceThatIsOffline(t *testing.T) {
 	r := newTestProgramRunner(t, 0)
-	clock, retry := r.world.records.clock, sidecar.DefaultProgramSettings().ScheduleReadRetry
+	clock, retry := r.world.records.clock, sidecar.DefaultProgramSettings().ScheduleReadRetryInterval
 	away := r.offline(t)
 	watch := watchTestSchedules(t, r.scheduler)
 	first := r.activated.Add(time.Hour)
@@ -358,6 +378,7 @@ func TestScheduleWaitsForADeviceThatIsOffline(t *testing.T) {
 	away.Store(true)
 	clock.AdvanceTo(first)
 	watch.waitsFor(first.Add(retry))
+	watch.outage()
 	away.Store(false)
 	clock.AdvanceTo(first.Add(retry))
 	if event := watch.ended(); event.Result.Outcome != sidecar.ProgramScheduleCompleted || !event.Result.Due.Equal(first) {
@@ -368,6 +389,7 @@ func TestScheduleWaitsForADeviceThatIsOffline(t *testing.T) {
 	away.Store(true)
 	clock.AdvanceTo(second)
 	watch.waitsFor(second.Add(retry))
+	watch.outage()
 	later := second.Add(10 * time.Minute)
 	clock.AdvanceTo(later)
 	watch.waitsFor(later.Add(retry))
@@ -380,13 +402,19 @@ func TestScheduleWaitsForADeviceThatIsOffline(t *testing.T) {
 	if calls := r.calls.Load(); calls != 1 {
 		t.Fatal("runs", calls)
 	}
+	watch.close()
+	for len(watch.waits) != 0 {
+		if notice := <-watch.waits; notice.ScheduleId != (sidecar.Id{}) {
+			t.Fatal("one outage was said twice", notice)
+		}
+	}
 }
 
 // A run whose outcome can't be recorded when it ends is over all the same. The
 // device records how it ended once it can, and doesn't start it again.
 func TestScheduleRecordsAnOutcomeOnceItCan(t *testing.T) {
 	r := newTestProgramRunner(t, 30*time.Minute)
-	clock, retry := r.world.records.clock, sidecar.DefaultProgramSettings().ScheduleReadRetry
+	clock, retry := r.world.records.clock, sidecar.DefaultProgramSettings().ScheduleReadRetryInterval
 	away := r.offline(t)
 	first := r.activated.Add(time.Hour)
 	r.fails(func(due time.Time) error {

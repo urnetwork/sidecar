@@ -4,9 +4,12 @@
 //
 //	tool_call    a PostToolUse-family event, source hook, with the harness's tool_use_id as the action's id; the
 //	             daemon's own MCP calls, source observed, through RecordMcpCall, which MCP-M3-12's McpCallSink fills.
+//	             The hook of a call the daemon recorded so writes no second entry: one call is one tool_call (RECORD.md
+//	             section 6.3).
 //	             A harness event with no tool_use_id takes 32 random bytes for its action_id and counts no_tool_id.
 //	             input and output are the payload's tool_input and tool_response (Cursor: its own fields), redacted,
-//	             at most PayloadByteCount together, the rest cut with truncated set and a truncation gap
+//	             at most PayloadByteCount together, the rest cut with truncated set and a truncation gap. A call that
+//	             failed (HookEvent.Failed) has its error for output and exit_code 1, as one of the daemon's own does
 //	hook_event   every other event, the payload redacted whole, within PayloadByteCount
 //	permission   a PermissionRequest: asked, by nobody yet, under its mode, with the tool's class, name and the
 //	             arguments hash §16.6 checks
@@ -70,18 +73,18 @@ func (self *Ingest) toolActionIdWithLock(ctx context.Context, run *ingestRun, to
 	return actionId
 }
 
-// input and output cut to PayloadByteCount together, output first: a truncation gap where cut.
-func (self *Ingest) cutToolBodyWithLock(ctx context.Context, run *ingestRun, input []byte, output []byte) ([]byte, []byte, bool) {
+// input and output, redacted, cut to PayloadByteCount together, output first: a truncation gap where cut.
+func (self *Ingest) cutToolBodyWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, input []byte, output []byte) ([]byte, []byte, bool) {
 	cap := self.settings.PayloadByteCount
 	if int64(len(input)+len(output)) <= cap {
 		return input, output, false
 	}
 	truncated := false
 	if int64(len(input)) < cap {
-		output, _ = ingestCut(output, cap-int64(len(input)))
+		output, _ = ingestCutRedacted(redactor, output, cap-int64(len(input)))
 		truncated = true
 	} else {
-		input, _ = ingestCut(input, cap)
+		input, _ = ingestCutRedacted(redactor, input, cap)
 		output = nil
 		truncated = true
 	}
@@ -89,8 +92,41 @@ func (self *Ingest) cutToolBodyWithLock(ctx context.Context, run *ingestRun, inp
 	return input, output, truncated
 }
 
-// A PostToolUse-family event as a tool_call entry, source hook.
+// A call of ur's own that the run's record holds and no hook has reported yet.
+type ingestObservedCall struct {
+	toolName        string
+	argumentsSha256 []byte
+}
+
+// Keeps a call the daemon recorded until its harness's hook reports it, the newest ObservedCallCount of them.
+func (self *Ingest) noteObservedCallWithLock(run *ingestRun, toolName string, arguments []byte) {
+	run.observedCalls = append(run.observedCalls, &ingestObservedCall{toolName: toolName, argumentsSha256: hookToolInputSha256(arguments)})
+	if count := max(self.settings.ObservedCallCount, 0); count < len(run.observedCalls) {
+		run.observedCalls = slices.Clone(run.observedCalls[len(run.observedCalls)-count:])
+	}
+}
+
+// Whether event reports a call the daemon recorded itself, by its tool and its arguments' hash, or by the tool alone
+// where the harness gives no arguments. Each recorded call answers one report.
+func (self *Ingest) takeObservedCallWithLock(run *ingestRun, event *HookEvent) bool {
+	if event.ToolServer != urMcpServerName {
+		return false
+	}
+	at := slices.IndexFunc(run.observedCalls, func(call *ingestObservedCall) bool {
+		return call.toolName == event.ToolName && (len(event.ToolInputSha256) == 0 || slices.Equal(call.argumentsSha256, event.ToolInputSha256))
+	})
+	if at < 0 {
+		return false
+	}
+	run.observedCalls = slices.Delete(run.observedCalls, at, at+1)
+	return true
+}
+
+// A PostToolUse-family event as a tool_call entry, source hook, unless the daemon's own entry of the call is there.
 func (self *Ingest) captureToolCallWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, event *HookEvent, payload []byte) {
+	if self.takeObservedCallWithLock(run, event) {
+		return
+	}
 	state := run.state
 	name := event.ToolName
 	if event.ToolServer != "" {
@@ -119,7 +155,7 @@ func (self *Ingest) captureToolCallWithLock(ctx context.Context, run *ingestRun,
 	}
 	input = self.redact(ctx, run, redactor, input)
 	output = self.redact(ctx, run, redactor, output)
-	input, output, truncated := self.cutToolBodyWithLock(ctx, run, input, output)
+	input, output, truncated := self.cutToolBodyWithLock(ctx, run, redactor, input, output)
 	if pathCount := max(self.settings.ToolPathCount, 0); pathCount < len(paths) {
 		paths = paths[:pathCount]
 		if !truncated {
@@ -128,6 +164,10 @@ func (self *Ingest) captureToolCallWithLock(ctx context.Context, run *ingestRun,
 		truncated = true
 	}
 	now := self.clock.Now().UnixMilli()
+	exitCode := int32(0)
+	if event.Failed {
+		exitCode = 1
+	}
 	entry := &ingestEntry{
 		kind:     sidecar.RecordKindToolCall,
 		source:   sidecar.RecordSourceHook,
@@ -140,6 +180,7 @@ func (self *Ingest) captureToolCallWithLock(ctx context.Context, run *ingestRun,
 			Output:        output,
 			StartedMillis: now,
 			EndedMillis:   now,
+			ExitCode:      exitCode,
 			Paths:         paths,
 			Truncated:     truncated,
 		},
@@ -161,6 +202,9 @@ func ingestToolInputOutput(event *HookEvent, payload []byte) ([]byte, []byte) {
 		return read(payload)
 	}
 	raw := json.RawMessage(payload)
+	if event.Failed {
+		return hookObjectRaw(raw, "tool_input"), hookObjectRaw(raw, "error")
+	}
 	return hookObjectRaw(raw, "tool_input"), hookObjectRaw(raw, "tool_response")
 }
 
@@ -172,7 +216,7 @@ func (self *Ingest) captureHookEventWithLock(ctx context.Context, run *ingestRun
 		}
 	}
 	redacted := self.redact(ctx, run, redactor, payload)
-	redacted, cut := ingestCut(redacted, self.settings.PayloadByteCount)
+	redacted, cut := ingestCutRedacted(redactor, redacted, self.settings.PayloadByteCount)
 	if cut {
 		self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapTruncation)
 	}
@@ -219,7 +263,9 @@ func (self *Ingest) capturePermissionWithLock(ctx context.Context, run *ingestRu
 
 // One of the daemon's own MCP calls, source observed: what MCP-M3-12's tool wrapper reports for every W call through
 // McpCallSink. The arguments and result are redacted here, and the call's action_id links nothing a hook could name,
-// so it takes random bytes and no gap. Nothing while the call's run is unbound, since its placeholder is no run file.
+// so it takes random bytes and no gap. A session no hook has bound is recorded in its placeholder's run, tainted
+// before the call ran (hook_coverage.go): the relay's hello alone names its harness, and idling ends it, as no hook
+// will, so ur doctor finds the harness whose hooks nobody trusts (DESIGN-COMPUTE §38.16).
 func (self *Ingest) RecordMcpCall(ctx context.Context, call *McpCall, toolName string, arguments []byte, result []byte, startedMillis int64, endedMillis int64, callErr error) {
 	if call == nil || call.RunId == (sidecar.Id{}) {
 		return
@@ -229,7 +275,7 @@ func (self *Ingest) RecordMcpCall(ctx context.Context, call *McpCall, toolName s
 		return
 	}
 	if _, err := runs.Get(call.RunId); err != nil {
-		// an unbound session's placeholder: no run holds the call
+		// no run holds the call
 		return
 	}
 	run, err := self.runFor(ctx, call.Network, call.NetworkId, call.RunId)
@@ -251,14 +297,25 @@ func (self *Ingest) RecordMcpCall(ctx context.Context, call *McpCall, toolName s
 	run.state.ToolCounts[string(name)] += 1
 	run.state.LastActivityMillis = self.clock.Now().UnixMilli()
 	run.dirty = true
+	if !slices.Contains(run.state.Sources, sidecar.RecordCoverageSourceHooks) {
+		if run.state.Harness == "" && call.Session != nil {
+			// a name ur hooks alone: any other is the relay's own word
+			if adapter, known := HookAdapterFor(call.Session.hello.Harness); known {
+				run.state.Harness = adapter.Harness()
+			}
+		}
+		// a call after its idle coverage opens it again, and its next coverage supersedes
+		self.reopenWithLock(run)
+		defer self.armIdleWithLock(run)
+	}
 	input := self.redact(ctx, run, redactor, arguments)
 	output := self.redact(ctx, run, redactor, result)
-	input, output, truncated := self.cutToolBodyWithLock(ctx, run, input, output)
+	input, output, truncated := self.cutToolBodyWithLock(ctx, run, redactor, input, output)
 	exitCode := int32(0)
 	if callErr != nil {
 		exitCode = 1
 	}
-	self.appendWithLock(ctx, run, &ingestEntry{
+	recorded := self.appendWithLock(ctx, run, &ingestEntry{
 		kind:     sidecar.RecordKindToolCall,
 		source:   sidecar.RecordSourceObserved,
 		actionId: self.toolActionIdWithLock(ctx, run, "", false),
@@ -275,6 +332,9 @@ func (self *Ingest) RecordMcpCall(ctx context.Context, call *McpCall, toolName s
 		byteCount:      int64(len(input) + len(output)),
 		coverageSource: sidecar.RecordCoverageSourceMcp,
 	})
+	if recorded {
+		self.noteObservedCallWithLock(run, toolName, arguments)
+	}
 }
 
 // Notes a touched path for the run card, as cardPathWithLock gives it, up to RunCardPathCount.

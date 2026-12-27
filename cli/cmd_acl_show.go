@@ -1,6 +1,6 @@
 // ur acl show: who may do what in a Team, by the rules in force, with the ids by which ur acl rule names a rule
 // (DESIGN.md §8.4 to §8.8, DESIGN-UI TM6). With --file it's the policy file itself, byte for byte, for a person who edits
-// it and saves it by ur acl push. On a terminal the file is cleaned of what a terminal would act on, since its comments
+// it and saves it by ur acl push; where none is saved yet it's the document that says what holds without one. On a terminal the file is cleaned of what a terminal would act on, since its comments
 // are other people's text; a file or a pipe gets it exact.
 
 package cli
@@ -39,16 +39,14 @@ func runUrAclShow(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
 	if urOptionBool(options, "--file") {
 		reply := &urAclSourceReply{}
-		if err := cli.callDaemon(ctx, urMethodAclSource, &urAclSourceParams{Network: network}, false, reply); err != nil {
+		err := cli.callDaemon(ctx, urMethodAclSource, &urAclSourceParams{Network: network}, false, reply)
+		if err != nil && strings.Contains(err.Error(), sidecar.ErrAclPolicyEditNoDocument.Error()) {
+			return runUrAclShowDocument(ctx, cli, network)
+		}
+		if err != nil {
 			return urAclEditError(err)
 		}
-		if !cli.stdoutIsTerminal() {
-			cli.printf("%s", reply.Source)
-			return nil
-		}
-		for _, line := range strings.Split(strings.TrimRight(reply.Source, "\n"), "\n") {
-			cli.printf("%s\n", sidecar.ApprovalPrintable(strings.ReplaceAll(line, "\t", "  ")))
-		}
+		cli.printAclSource(reply.Source)
 		return nil
 	}
 	access, err := cli.teamAccess(ctx, network)

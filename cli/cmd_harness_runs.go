@@ -14,6 +14,10 @@
 // at (--cap names network or member), every node kept, so runs stay readable and continuable, their oldest large parts
 // reading as pruned. --auto-expire on or off is the switch that does so again at each cap. Each is the person's act,
 // asked on the terminal and refused under a harness process, as an erasure is.
+//
+// The daemon also serves the prune of a run's context history an app asks for, harness.runs_prune_plan and
+// harness.runs_prune, which here is `ur record erase --run`, and the app's search for its own member,
+// harness.runs_search_member (the root's session_search_member_daemon.go).
 
 package cli
 
@@ -46,11 +50,13 @@ type urHarnessRunsTarget interface {
 	harnessRunsUnderHarness(ctx context.Context, call *sidecar.DaemonCall) bool
 	harnessRunsExpire(ctx context.Context, params *sidecar.HarnessRunsExpireParams, pid int, confirmed bool) (*sidecar.SessionExpired, error)
 	harnessRunsAutoExpire(ctx context.Context, params *sidecar.HarnessRunsAutoExpireParams, pid int, confirmed bool) error
+	harnessRunsPrunePlan(ctx context.Context, running *sidecar.Sidecar, spec *sidecar.SessionPruneSpec) (*sidecar.SessionPrunePlan, error)
+	harnessRunsPrune(ctx context.Context, running *sidecar.Sidecar, spec *sidecar.SessionPruneSpec) (*sidecar.SessionPruned, error)
 }
 
-// The network's storage view.
-func (self *urDaemonNetwork) sessionStorage() (*sidecar.Sidecar, *sidecar.SessionStorage, error) {
-	running, err := self.onlySidecar()
+// The storage view of the network a call names, of the only one hosted where it names none.
+func (self *urDaemonNetwork) sessionStorage(network string) (*sidecar.Sidecar, *sidecar.SessionStorage, error) {
+	running, err := self.mailSidecar(network)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -61,8 +67,16 @@ func (self *urDaemonNetwork) sessionStorage() (*sidecar.Sidecar, *sidecar.Sessio
 	return running, storage, nil
 }
 
+// As sessionStorage, once the network's log stands: before that the vault whose runs are counted has no name.
+func (self *urDaemonNetwork) standingSessionStorage(ctx context.Context, network string) (*sidecar.Sidecar, *sidecar.SessionStorage, error) {
+	if _, _, err := self.standingRecordOf(ctx, network); err != nil {
+		return nil, nil, err
+	}
+	return self.sessionStorage(network)
+}
+
 func (self *urDaemonNetwork) harnessRuns(ctx context.Context, params *sidecar.HarnessRunsParams) (*sidecar.SessionSizes, error) {
-	_, storage, err := self.sessionStorage()
+	_, storage, err := self.standingSessionStorage(ctx, params.Network)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +89,7 @@ func (self *urDaemonNetwork) harnessRunsUnderHarness(ctx context.Context, call *
 }
 
 func (self *urDaemonNetwork) harnessRunsExpire(ctx context.Context, params *sidecar.HarnessRunsExpireParams, pid int, confirmed bool) (*sidecar.SessionExpired, error) {
-	running, storage, err := self.sessionStorage()
+	running, storage, err := self.standingSessionStorage(ctx, params.Network)
 	if err != nil {
 		return nil, err
 	}
@@ -83,11 +97,43 @@ func (self *urDaemonNetwork) harnessRunsExpire(ctx context.Context, params *side
 }
 
 func (self *urDaemonNetwork) harnessRunsAutoExpire(ctx context.Context, params *sidecar.HarnessRunsAutoExpireParams, pid int, confirmed bool) error {
-	running, storage, err := self.sessionStorage()
+	running, storage, err := self.sessionStorage(params.Network)
 	if err != nil {
 		return err
 	}
 	return storage.SetAutoExpire(params.On, confirmed, running.HarnessAncestor(ctx, pid))
+}
+
+// The record of a hosted network once its log stands, as standingRecordOf waits for a command's, and an error for a
+// caller that left meanwhile: a prune that its person stopped erases nothing.
+func urHarnessRunsRecord(ctx context.Context, running *sidecar.Sidecar) (*sidecar.SidecarRecord, error) {
+	if err := awaitUrStanding(ctx, running, defaultUrMountSettings().StandTimeout); err != nil {
+		return nil, err
+	}
+	return running.Record()
+}
+
+// What the prune would erase and cut, for a caller urHarnessRunsMethods found to be no harness.
+func (self *urDaemonNetwork) harnessRunsPrunePlan(ctx context.Context, running *sidecar.Sidecar, spec *sidecar.SessionPruneSpec) (*sidecar.SessionPrunePlan, error) {
+	record, err := urHarnessRunsRecord(ctx, running)
+	if err != nil {
+		return nil, err
+	}
+	return record.SessionPrunePlanWithStatements(ctx, spec, false, running.ConfirmedStatements(self.presenceCheck(ctx, running)))
+}
+
+// The person's confirmed prune. The first erasure this device makes in a log files its admin row there by the person's
+// yes, as `ur record erase` has it file one.
+func (self *urDaemonNetwork) harnessRunsPrune(ctx context.Context, running *sidecar.Sidecar, spec *sidecar.SessionPruneSpec) (*sidecar.SessionPruned, error) {
+	record, err := urHarnessRunsRecord(ctx, running)
+	if err != nil {
+		return nil, err
+	}
+	pruned, err := record.SessionPruneWithStatements(ctx, spec, true, false, running.ConfirmedStatements(self.presenceCheck(ctx, running)))
+	if err != nil {
+		return nil, err
+	}
+	return pruned, nil
 }
 
 // The runs methods over target, when it runs a Sidecar's record.
@@ -108,6 +154,40 @@ func urHarnessRunsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			},
 		},
 		sidecar.HarnessRunsSearchDaemonMethod(runs.harnessRunsUnderHarness),
+		sidecar.HarnessRunsSearchMemberDaemonMethod(runs.harnessRunsUnderHarness),
+		{
+			Name:    sidecar.HarnessDaemonMethodRunsPrunePlan,
+			Network: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				// the list names what a person may destroy, so it is theirs alone, before anything of the log is read
+				if runs.harnessRunsUnderHarness(ctx, call) {
+					return nil, sidecar.ErrHarnessPersonOnly
+				}
+				params := &sidecar.HarnessRunsPruneParams{}
+				if err := decodeUrParams(call, params); err != nil || params.RunId == nil && len(params.EntryIds) == 0 {
+					return nil, errors.New("a prune's plan takes a run, or entries")
+				}
+				return runs.harnessRunsPrunePlan(ctx, call.Sidecar, &params.SessionPruneSpec)
+			},
+		},
+		{
+			Name:    sidecar.HarnessDaemonMethodRunsPrune,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				if !call.Confirmed || runs.harnessRunsUnderHarness(ctx, call) {
+					return nil, sidecar.ErrHarnessPersonOnly
+				}
+				params := &sidecar.HarnessRunsPruneParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, errors.New("a prune's params do not decode")
+				}
+				if params.RunId != nil || len(params.EntryIds) == 0 {
+					return nil, sidecar.ErrHarnessPruneUnlisted
+				}
+				return runs.harnessRunsPrune(ctx, call.Sidecar, &params.SessionPruneSpec)
+			},
+		},
 		{
 			Name:    sidecar.HarnessDaemonMethodRunsExpire,
 			Confirm: true,
@@ -203,6 +283,11 @@ func printUrHarnessRuns(cli *urCli, sizes *sidecar.SessionSizes) {
 		cli.printf("warning: history is near the %s cap; the largest runs:\n", caps.Warning)
 		for _, run := range sizes.Largest {
 			cli.printf("  %s  %s\n", run.RunId, urHarnessRunsBytes(run.ByteCount()))
+		}
+		if caps.ExpiryNeed <= 0 {
+			// a hosted network's count keeps erased bytes until its store compacts, which nothing schedules
+			cli.printf("a network's storage still counts what is erased, so expiring blobs frees nothing: history waits on its device until the network has more storage\n")
+			return
 		}
 		cli.printf("ur harness runs --expire frees %s by expiring the oldest blobs; every node stays\n", urHarnessRunsBytes(caps.ExpiryNeed))
 	}

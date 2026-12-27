@@ -135,7 +135,8 @@ func mcpTlsError(err error) error {
 	case errors.Is(err, sidecar.ErrSidecarGateDenied), errors.Is(err, sidecar.ErrAclGrantFile):
 		return errMcpTlsHeld
 	}
-	return errMcpFailed
+	// one of no class here is told as any tool's is (mcpWireError)
+	return err
 }
 
 // Registers the two tls tools on catalog. now reads the time an expires is measured from.

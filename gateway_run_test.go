@@ -30,6 +30,8 @@ type testGatewayRunGateway struct {
 	tokens    []string
 	calls     []string
 	paths     []string
+	// drops the connection after the first event, as a daemon that ends mid-answer does
+	cut bool
 }
 
 func newTestGatewayRunGateway(t *testing.T) *testGatewayRunGateway {
@@ -53,6 +55,12 @@ func newTestGatewayRunGateway(t *testing.T) *testGatewayRunGateway {
 		writer.WriteHeader(http.StatusOK)
 		writer.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"))
 		writer.(http.Flusher).Flush()
+		gateway.stateLock.Lock()
+		cut := gateway.cut
+		gateway.stateLock.Unlock()
+		if cut {
+			panic(http.ErrAbortHandler)
+		}
 		writer.Write([]byte("data: [DONE]\n\n"))
 	}))
 	t.Cleanup(gateway.server.Close)
@@ -221,6 +229,64 @@ func TestRunnerKeepsWorkingPastTheHour(t *testing.T) {
 	world.gateway.stateLock.Unlock()
 	if last != minted[len(minted)-1] {
 		t.Errorf("the call past the hour went under %q, not the newest token", last)
+	}
+}
+
+// An answer the gateway broke off reaches the harness broken off too: what came of it, then an error, never a clean end,
+// which a harness that waits for no last event takes for the whole answer. The runner goes on serving after it.
+func TestRunnerPassesACutAnswerOnAsCut(t *testing.T) {
+	world := newTestGatewayRunWorld(t)
+	setCut := func(cut bool) {
+		world.gateway.stateLock.Lock()
+		defer world.gateway.stateLock.Unlock()
+		world.gateway.cut = cut
+	}
+	for _, cut := range []bool{true, false} {
+		setCut(cut)
+		request, err := http.NewRequest(http.MethodPost, world.runner.BaseUrl()+"/chat/completions", strings.NewReader(`{"stream":true}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer "+world.key())
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: testGatewayWait}
+		response, err := client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if !strings.Contains(string(body), `"hi"`) || (err != nil) != cut || strings.Contains(string(body), "[DONE]") == cut {
+			t.Fatalf("an answer cut %t reads %q and ends %v", cut, body, err)
+		}
+	}
+}
+
+// A computer sleeps through its token's hour: the renewal's timer slept with it, so the first call after it finds the
+// token expired and has the next minted at once, not answered 503 until the timer runs out.
+func TestRunnerRenewsAtOnceAfterASleep(t *testing.T) {
+	world := newTestGatewayRunWorld(t)
+	headers := map[string]string{"Authorization": "Bearer " + world.key()}
+	if status, body, _ := world.call("", headers); status != http.StatusOK {
+		t.Fatalf("the first call: %d %q", status, body)
+	}
+	world.clock.awaitArmed(t, time.Hour-world.settings.RunnerTokenRenewBefore)
+	const slept = 2 * time.Hour
+	func() {
+		world.clock.stateLock.Lock()
+		defer world.clock.stateLock.Unlock()
+		// the wall clock moves on and the timers do not
+		world.clock.now = world.clock.now.Add(slept)
+		for _, wait := range world.clock.waits {
+			wait.at = wait.at.Add(slept)
+		}
+	}()
+	for range 2 {
+		if status, body, _ := world.call("", headers); status != http.StatusOK || !strings.Contains(body, "[DONE]") {
+			t.Fatalf("a call after the sleep: %d %q", status, body)
+		}
+	}
+	if minted := world.gateway.minted(); len(minted) != 2 {
+		t.Errorf("%d tokens minted for one lapsed hour", len(minted))
 	}
 }
 

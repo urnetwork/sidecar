@@ -42,17 +42,17 @@ const (
 var (
 	_ = registerUrAdminPart(&urAdminPart{
 		word:  "agents",
-		usage: []string{"  ur admin agents (revoke|suspend|unsuspend) <agent> [--compromise] [--since=<since>]"},
+		usage: []string{"  ur admin agents (revoke|suspend|unsuspend) <agent> [--compromise] [--since=<since>] [--network=<network>]"},
 		run:   runUrAdminAgents,
 	})
 	_ = registerUrAdminPart(&urAdminPart{
 		word:  "delegations",
-		usage: []string{"  ur admin delegations [revoke <delegation_id>] [--leaked] [--since=<since>]"},
+		usage: []string{"  ur admin delegations [revoke <delegation_id>] [--leaked] [--since=<since>] [--network=<network>]"},
 		run:   runUrAdminDelegations,
 	})
 	_ = registerUrAdminPart(&urAdminPart{
 		word:  "versioning",
-		usage: []string{"  ur admin versioning [--rules=<rules_json>]"},
+		usage: []string{"  ur admin versioning [--rules=<rules_json>] [--network=<network>]"},
 		run:   runUrAdminVersioning,
 	})
 )
@@ -61,15 +61,15 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urAdminAgentMethods)
 }
 
-// What the agents methods act on: a target hosting a Sidecar.
+// What the agents methods act on: a target hosting a Sidecar, of the network a call names (namedSidecar).
 type urAdminAgentsTarget interface {
-	planAgentAct(agentId sidecar.Id, act sidecar.AgentAct, compromise bool, sinceN uint64) (*sidecar.AgentRevokePlan, error)
-	signAgentAct(ctx context.Context, agentId sidecar.Id, act sidecar.AgentAct, compromise bool, sinceN uint64) error
-	resolveAgent(nameOrId string) (sidecar.Id, error)
+	planAgentAct(network string, agentId sidecar.Id, act sidecar.AgentAct, compromise bool, sinceN uint64) (*sidecar.AgentRevokePlan, error)
+	signAgentAct(ctx context.Context, network string, agentId sidecar.Id, act sidecar.AgentAct, compromise bool, sinceN uint64) error
+	resolveAgent(network string, nameOrId string) (sidecar.Id, error)
 }
 
-func (self *urDaemonNetwork) planAgentAct(agentId sidecar.Id, act sidecar.AgentAct, compromise bool, sinceN uint64) (*sidecar.AgentRevokePlan, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) planAgentAct(network string, agentId sidecar.Id, act sidecar.AgentAct, compromise bool, sinceN uint64) (*sidecar.AgentRevokePlan, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -78,8 +78,8 @@ func (self *urDaemonNetwork) planAgentAct(agentId sidecar.Id, act sidecar.AgentA
 
 // A confirmed control call, the person having answered on /dev/tty. Where the log covers what the act signs, a
 // revocation or a suspension, it runs the daemon's presence prompt (presenceCheck).
-func (self *urDaemonNetwork) signAgentAct(ctx context.Context, agentId sidecar.Id, act sidecar.AgentAct, compromise bool, sinceN uint64) error {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) signAgentAct(ctx context.Context, network string, agentId sidecar.Id, act sidecar.AgentAct, compromise bool, sinceN uint64) error {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return err
 	}
@@ -87,8 +87,8 @@ func (self *urDaemonNetwork) signAgentAct(ctx context.Context, agentId sidecar.I
 	return err
 }
 
-func (self *urDaemonNetwork) resolveAgent(nameOrId string) (sidecar.Id, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) resolveAgent(network string, nameOrId string) (sidecar.Id, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return sidecar.Id{}, err
 	}
@@ -97,6 +97,8 @@ func (self *urDaemonNetwork) resolveAgent(nameOrId string) (sidecar.Id, error) {
 
 // admin.agents.plan's and admin.agents.act's params.
 type urAgentActParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network    string `json:"network,omitempty"`
 	Agent      string `json:"agent"`
 	Act        string `json:"act"`
 	Compromise bool   `json:"compromise,omitempty"`
@@ -172,7 +174,7 @@ func urAdminAgentMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		if err := decodeUrParams(call, params); err != nil {
 			return nil, sidecar.Id{}, "", err
 		}
-		agentId, err := agents.resolveAgent(params.Agent)
+		agentId, err := agents.resolveAgent(params.Network, params.Agent)
 		if err != nil {
 			return nil, sidecar.Id{}, "", err
 		}
@@ -186,7 +188,7 @@ func urAdminAgentMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				plan, err := agents.planAgentAct(agentId, act, params.Compromise, params.SinceN)
+				plan, err := agents.planAgentAct(params.Network, agentId, act, params.Compromise, params.SinceN)
 				if err != nil {
 					return nil, err
 				}
@@ -201,7 +203,7 @@ func urAdminAgentMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return nil, agents.signAgentAct(ctx, agentId, act, params.Compromise, params.SinceN)
+				return nil, agents.signAgentAct(ctx, params.Network, agentId, act, params.Compromise, params.SinceN)
 			},
 		},
 	}
@@ -290,7 +292,7 @@ func runUrAdminAgents(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if since != "" && !compromise {
 		return errors.New("--since goes with --compromise")
 	}
-	params := &urAgentActParams{Agent: agent, Act: string(act), Compromise: compromise}
+	params := &urAgentActParams{Network: urOptionString(options, "--network"), Agent: agent, Act: string(act), Compromise: compromise}
 	if since != "" {
 		position, err := strconv.ParseUint(since, 10, 64)
 		if err != nil {

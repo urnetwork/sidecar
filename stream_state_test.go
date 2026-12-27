@@ -606,6 +606,79 @@ func TestStreamEarlyDataBounds(t *testing.T) {
 	}
 }
 
+// A reset from a peer that no longer holds the stream names no final size. It ends a stream whose bytes from the peer are
+// not all here, whatever arrived before, with the code it carries. Where the peer had closed and every byte of it is here,
+// the reader keeps them and then io.EOF, read before the reset or not, and a write answers the code.
+func TestStreamResetByAPeerThatHoldsNoSuchStream(t *testing.T) {
+	forgotten := streamFrames{reset: &protocol.StreamReset{
+		Code:        uint32(protocol.StreamResetCode_RST_PEER_TIMEOUT),
+		FinalOffset: streamFinalOffsetUnknown,
+	}}
+	sent := testStreamBytes(3000)
+	isTimeout := func(err error) bool {
+		var resetErr *streamResetError
+		return errors.As(err, &resetErr) && resetErr.code == protocol.StreamResetCode_RST_PEER_TIMEOUT && !resetErr.local
+	}
+	for _, c := range []struct {
+		openerCloses   bool
+		acceptorCloses bool
+		// the acceptor took every byte before the reset, and had not come back for the end
+		readBefore bool
+	}{{}, {openerCloses: true}, {openerCloses: true, readBefore: true}, {acceptorCloses: true}, {openerCloses: true, acceptorCloses: true}} {
+		pair := newTestOpenStreamPair(t, testStreamSettings())
+		testStreamSend(t, pair.opener, pair.acceptor, sent)
+		if c.openerCloses {
+			frames, _ := pair.opener.closeWrite()
+			testStreamDeliver(t, pair.acceptor, frames)
+		}
+		if c.acceptorCloses {
+			frames, _ := pair.acceptor.closeWrite()
+			testStreamDeliver(t, pair.opener, frames)
+		}
+		finished := c.openerCloses && c.acceptorCloses
+		if probe := pair.acceptor.probe(); (probe == nil) != finished {
+			t.Errorf("%+v: asked with %v", c, probe)
+		}
+		got := []byte{}
+		if c.readBefore {
+			buffer := make([]byte, len(sent))
+			_, n, err := pair.acceptor.read(buffer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, buffer[:n]...)
+		}
+		_, err := testStreamDeliver(t, pair.acceptor, forgotten)
+		if !c.openerCloses {
+			if !isTimeout(err) {
+				t.Errorf("%+v: %v", c, err)
+			}
+		} else {
+			if err != nil {
+				t.Errorf("%+v: the reset took what had arrived: %v", c, err)
+			}
+			if probe := pair.acceptor.probe(); probe != nil {
+				t.Errorf("%+v: asked again with %v", c, probe)
+			}
+			_, _, writeErr := pair.acceptor.write([]byte("late"))
+			_, closeErr := pair.acceptor.closeWrite()
+			if !c.acceptorCloses && (!isTimeout(writeErr) || !isTimeout(closeErr)) {
+				t.Errorf("%+v: a write answers %v and a close %v", c, writeErr, closeErr)
+			}
+			got = append(got, testStreamDrain(t, pair.acceptor, pair.opener)...)
+			if !bytes.Equal(got, sent) {
+				t.Errorf("%+v: read %d B of the %d that had arrived", c, len(got), len(sent))
+			}
+			if _, _, err := pair.acceptor.read(make([]byte, 1)); err != io.EOF {
+				t.Errorf("%+v: past the last byte: %v", c, err)
+			}
+		}
+		if committed := pair.acceptor.credit.committed(); committed != 0 {
+			t.Errorf("%+v: %d B still committed", c, committed)
+		}
+	}
+}
+
 func TestStreamIdsNeverRepeat(t *testing.T) {
 	low, high := Id{0x01}, Id{0x02}
 	lowIds, err := newStreamIds(low, high)

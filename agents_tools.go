@@ -168,6 +168,10 @@ var (
 	// A tainted run's send that is outward (§7.8's kind 24), which this build does not file yet: nothing was written.
 	ErrAgentSendOutward = errors.New("agents: this send leaves your member's own agents from a run that read untrusted content, " +
 		"an outward action (kind 24) this build does not file yet; ask your person to send it")
+	// A message other people's agents would read holds a match of the redaction patterns their person has not kept, or a
+	// value on that person's redaction list, or the list cannot be asked: nothing was written.
+	ErrAgentMessageSecret = errors.New("agents: this message is for agents of other people, and it holds something your person's " +
+		"redaction rules keep from them, or those rules cannot be read now; take it out and send it again")
 	// A send continuing a thread with no to, whose last sender cannot be verified.
 	ErrAgentSendRecipient = errors.New("agents: name to: the thread's last sender cannot be verified")
 	// The tools need the network's agents client, which this host does not have.
@@ -187,6 +191,9 @@ type AgentsToolCaller struct {
 	LimitedUse func() bool
 	// The one session chosen from a daemon listing. Only a local control command sets this.
 	attachedOffer string
+	// The one harness whose sessions harness_run considers, by its binary (claude, codex); "" for every one. An MCP
+	// call's harness argument sets it; the Harness's own tool names a harness only in its model.
+	AttachedHarness string
 	// The session's agent: the Harness agent's registered name, an MCP session's label or the name it registered;
 	// "" for a session with none, which registers one first.
 	Agent string
@@ -216,6 +223,8 @@ type AgentsToolCaller struct {
 	TaintReasons func() []RunTaintReason
 	// The tool or ur command that sends, field 45's; "" names the tool itself.
 	Tool string
+	// A person started the run, so what an agent elsewhere reports of its prompt goes to them (agent_prompt).
+	forPerson bool
 }
 
 // Whether the caller's run reads tainted.
@@ -237,6 +246,8 @@ type AgentsToolAnswer struct {
 	Text      string
 	Data      any
 	Untrusted bool
+	// What the Harness's record keeps of the call in place of Data, nil for Data itself.
+	record any
 }
 
 // What the tools are built on.
@@ -253,6 +264,12 @@ type AgentsToolsArgs struct {
 	// (agents_enclave.go's reach row, SKILL-M14-01); nil, or an error, reads the enclave as reaching out, its field 42
 	// unknown.
 	EnclaveReach func(ctx context.Context, enclave *AgentsEnclave) (*AgentsEnclaveReach, error)
+	// The daemon's credentials, which a kind-24 send's secret rule reads (DESIGN-COMPUTE §27.7), built at each such send;
+	// nil, or an error, holds the rule, so the person decides.
+	Secrets func() (SafetySecretMatcher, error)
+	// Sidecar.ScanSharedWrite, which a message to another member's agent or into the Team inbox passes as any shared write
+	// does (DESIGN-COMPUTE §37.21's shared row); nil, where no Sidecar stands behind the client, scans none.
+	ScanSharedWrite func(text []byte) ([]RedactMatch, error)
 }
 
 // The tools over one network's agents client: see the file header.
@@ -270,7 +287,39 @@ func NewAgentsTools(args *AgentsToolsArgs) (*AgentsTools, error) {
 
 // The tools on this Sidecar: its agents client, and its search index for agent_find.
 func (self *Sidecar) AgentsTools() (*AgentsTools, error) {
-	return NewAgentsTools(&AgentsToolsArgs{attached: self, Client: self.AgentsClient, Index: agentsSidecarIndex(self), SearchTeam: self.agentsSearchTeam})
+	return NewAgentsTools(&AgentsToolsArgs{attached: self, Client: self.AgentsClient, Index: agentsSidecarIndex(self), SearchTeam: self.agentsSearchTeam,
+		EnclaveReach: self.agentsEnclaveReach, Secrets: self.safetySecrets, ScanSharedWrite: self.ScanSharedWrite})
+}
+
+// This Sidecar's credentials as §27.7's secret rule reads them. An error comes with no matcher, never with a typed nil.
+func (self *Sidecar) safetySecrets() (SafetySecretMatcher, error) {
+	matcher, err := self.SecretMatcher()
+	if err != nil {
+		return nil, err
+	}
+	return matcher, nil
+}
+
+// AgentsToolsArgs.EnclaveReach on this Sidecar: its member's settings of the enclave, with the admission and the ACL its
+// verified config holds. Without all three it errs, so the enclave reads as reaching out and the action names no enclave.
+func (self *Sidecar) agentsEnclaveReach(ctx context.Context, enclave *AgentsEnclave) (*AgentsEnclaveReach, error) {
+	store, err := self.EnclaveSettingsStore()
+	if err != nil {
+		return nil, err
+	}
+	read, err := store.readTagged(ctx, enclave)
+	if err != nil {
+		return nil, err
+	}
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return nil, err
+	}
+	view, err := sponsorCrossingView(self, read, enclave.SponsorId, state, clockOrReal(self.clock).Now())
+	if err != nil {
+		return nil, err
+	}
+	return view.agentsReach()
 }
 
 // agent_find's index on sidecar: its search over the agents repo alone, local, bounded by FindIndexWait, its hits'
@@ -433,6 +482,9 @@ func (self *AgentsTools) Register(ctx context.Context, caller *AgentsToolCaller,
 	if session.Agent != caller.Agent && caller.Registered != nil {
 		caller.Registered(name)
 	}
+	if err := client.resumeEnclaveRepo(ctx, name); err != nil {
+		return nil, err
+	}
 	view, err := client.Card(ctx, name)
 	if err != nil {
 		return nil, err
@@ -455,6 +507,19 @@ type AgentSummaryToolResult struct {
 	Name string `json:"name"`
 }
 
+// What the model reads of a written summary.
+const agentSummaryWrittenText = "Your summary is written."
+
+// Where an agent_summary landed, which its run's record keeps: a summary a tainted run wrote is held back from an enclave
+// that reaches out, and the person's release names the run that wrote it (harness_release_writer.go).
+type agentSummaryRecord struct {
+	Name    string `json:"name"`
+	RepoId  string `json:"repo_id"`
+	Version uint64 `json:"version"`
+	PushId  string `json:"push_id"`
+	CardId  string `json:"card_id"`
+}
+
 // agent_summary: the agent's own words as its newest summary, its push sealing the run's taint.
 func (self *AgentsTools) Summary(ctx context.Context, caller *AgentsToolCaller, args *AgentSummaryToolArgs) (*AgentsToolAnswer, error) {
 	if args == nil || strings.TrimSpace(args.Text) == "" {
@@ -468,7 +533,7 @@ func (self *AgentsTools) Summary(ctx context.Context, caller *AgentsToolCaller, 
 	if err != nil {
 		return nil, err
 	}
-	err = client.WriteSummary(ctx, &AgentSummaryWrite{Name: name, Summary: &AgentSummary{Source: AgentSummarySourceAgent, Text: args.Text},
+	written, err := client.writeSummary(ctx, &AgentSummaryWrite{Name: name, Summary: &AgentSummary{Source: AgentSummarySourceAgent, Text: args.Text},
 		Tainted: caller.tainted()})
 	if errors.Is(err, ErrAgentSummaryInvalid) {
 		return nil, fmt.Errorf("%w: a summary is UTF-8 markdown of at most %d bytes", ErrAgentToolArguments, client.settings.SummaryByteCount)
@@ -476,7 +541,7 @@ func (self *AgentsTools) Summary(ctx context.Context, caller *AgentsToolCaller, 
 	if err != nil {
 		return nil, err
 	}
-	return &AgentsToolAnswer{Text: "Your summary is written.", Data: &AgentSummaryToolResult{Name: string(name)}}, nil
+	return &AgentsToolAnswer{Text: agentSummaryWrittenText, Data: &AgentSummaryToolResult{Name: string(name)}, record: written}, nil
 }
 
 // untrusted's two words, withhold the default.
@@ -575,6 +640,10 @@ func (self *AgentsTools) Find(ctx context.Context, caller *AgentsToolCaller, arg
 	if err != nil {
 		return nil, err
 	}
+	if found.Confirm && len(found.Matches) != 0 {
+		// several could be meant, or one that a writer nobody trusts describes: a message to it waits for the person
+		noteHeldWaitOf(ctx, &HarnessWait{Row: "K-64", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "your pick of an agent"})
+	}
 	return &AgentsToolAnswer{Text: found.ModelText(fence), Data: found, Untrusted: found.Untrusted}, nil
 }
 
@@ -607,6 +676,9 @@ type AgentSendToolResult struct {
 	RecipientState string `json:"recipient_state,omitempty"`
 	// The recipient was stopped, and reads the message at its next prompt.
 	RecipientStopped bool `json:"recipient_stopped,omitempty"`
+	// What the message waits for, in words, where the recipient's harness reads it only at a turn of its own: for the
+	// result's text alone.
+	Waits string `json:"-"`
 	// A retry found the message already written.
 	Duplicate bool `json:"duplicate,omitempty"`
 	// When a duplicate was sent, RFC 3339, where the approval it was sent under says it.
@@ -618,7 +690,7 @@ func agentSendToolResultOf(sent *AgentSendResult) *AgentSendToolResult {
 	message := sent.Message
 	result := &AgentSendToolResult{
 		Id: message.Id.String(), Thread: message.Thread.String(), Repo: agentCardIdText(sent.RepoId), Seq: message.Seq,
-		Kind: string(message.Kind), To: agentMessageToAll, RecipientState: string(sent.RecipientState), Duplicate: sent.Duplicate,
+		Kind: string(message.Kind), To: agentMessageToAll, RecipientState: string(sent.RecipientState), Waits: sent.Waits, Duplicate: sent.Duplicate,
 		RecipientStopped: sent.RecipientStopped,
 	}
 	if message.To != nil {
@@ -646,6 +718,9 @@ func (self *AgentSendToolResult) text() string {
 	case self.RecipientState != "":
 		text += fmt.Sprintf(" %s is %s.", self.To, self.RecipientState)
 	}
+	if self.Waits != "" {
+		text += fmt.Sprintf(" The message waits for %s.", self.Waits)
+	}
 	return text
 }
 
@@ -667,7 +742,7 @@ func agentToolRefs(refs []*AgentToolRef) ([]*AgentMessageRef, error) {
 
 // The repo thread lives in, among the member's: the caller's inbox ("" for the person, who has none to look in first),
 // the agents repo, the network's Team inbox, and each card's agent repo, at most ThreadRepoSearchCount;
-// ErrAgentThreadAbsent where none holds it.
+// ErrAgentThreadAbsent where none holds it, and a card's own error where that card was not given.
 func agentsThreadRepo(ctx context.Context, client *AgentsClient, caller AgentName, thread AgentThreadId) (Id, *AgentThreadRead, error) {
 	place, err := client.placeWithRepo()
 	if err != nil {
@@ -686,7 +761,7 @@ func agentsThreadRepo(ctx context.Context, client *AgentsClient, caller AgentNam
 	}
 	add(place.agentsRepoId)
 	add(place.teamInboxId)
-	views, err := client.Cards(ctx, true)
+	views, left, err := client.cardsLeaving(ctx, true)
 	if err != nil {
 		return Id{}, nil, err
 	}
@@ -705,12 +780,16 @@ func agentsThreadRepo(ctx context.Context, client *AgentsClient, caller AgentNam
 			return repoId, read, nil
 		}
 	}
+	if err := left.unread(); err != nil {
+		// it may stand in the repo that card names
+		return Id{}, nil, err
+	}
 	return Id{}, nil, fmt.Errorf("%w: %s", ErrAgentThreadAbsent, thread)
 }
 
-// The person's me card's name in the member, "me" where none stands.
+// The person's me card's name in the member, however many cards it has, "me" where none stands.
 func agentsPersonName(ctx context.Context, client *AgentsClient) AgentName {
-	views, err := client.Cards(ctx, false)
+	views, _, err := client.cardsLeaving(ctx, false)
 	if err == nil {
 		for _, view := range views {
 			if view.Card.Person() {
@@ -754,20 +833,23 @@ type agentsReplyTarget struct {
 // the member's me; a message's reply_to where it names the sender's own member (the person's me, for work the person
 // asked for), so a report goes there; another member's person only by such a reply_to. The caller is the agent caller,
 // or with person the member's person, whose own words it never answers. ErrAgentSendRecipient where that sender cannot
-// be verified.
+// be verified, and the label key's own error where a reply_to waits for it.
 func agentsReplyRecipient(ctx context.Context, client *AgentsClient, caller AgentName, person bool, thread *AgentThreadRead, toAll bool) (*agentsReplyTarget, error) {
 	place, err := client.placeWithRepo()
 	if err != nil {
 		return nil, err
 	}
-	labeled := client.labeler(ctx, place)
-	replyTo := func(message *AgentMessageRead) *AgentAddress {
+	labeled := client.labelReader(ctx, place)
+	replyTo := func(message *AgentMessageRead) (*AgentAddress, error) {
 		to := message.Message.ReplyTo
-		if to == nil || to.MemberId != message.Trust.Sender.MemberId || to.RepoId == (Id{}) || !labeled(to.MemberId, to.Name, to.RepoId) {
-			return nil
+		if to == nil || to.MemberId != message.Trust.Sender.MemberId || to.RepoId == (Id{}) {
+			return nil, nil
+		}
+		if holds, err := labeled(to.MemberId, to.Name, to.RepoId); err != nil || !holds {
+			return nil, err
 		}
 		copied := *to
-		return &copied
+		return &copied, nil
 	}
 	senderOf := func(message *AgentMessageRead) (*agentsReplyTarget, bool, error) {
 		trust := message.Trust
@@ -787,7 +869,10 @@ func agentsReplyRecipient(ctx context.Context, client *AgentsClient, caller Agen
 		case !trust.FromVerified:
 			return nil, false, ErrAgentSendRecipient
 		}
-		if address := replyTo(message); address != nil {
+		// without the reply_to that could not be checked, the reply would go to the agent and not to who asked for the work
+		if address, err := replyTo(message); err != nil {
+			return nil, false, err
+		} else if address != nil {
 			return &agentsReplyTarget{Address: address}, true, nil
 		}
 		if trust.Sender.Name == "" {
@@ -838,8 +923,10 @@ func agentsSetRecipient(place *agentsPlace, send *AgentSendArgs, target *agentsR
 // enclave's reach where its card names an incarnation of the member's own enclave, and the receiving sidecar field 29
 // names, zero for the person's me.
 type agentsSendReach struct {
-	target   *HarnessSendTarget
-	enclave  *AgentsEnclaveReach
+	target  *HarnessSendTarget
+	enclave *AgentsEnclaveReach
+	// the member's own enclave by its card alone, which names a stopped one too, whose reach no settings give
+	own      *AgentsEnclave
 	receiver Id
 }
 
@@ -857,7 +944,7 @@ func (self *AgentsTools) sendReach(ctx context.Context, place *agentsPlace, card
 	case place.authority.UntaggedConsented(card.SidecarId, place.memberId):
 		reach.target = &HarnessSendTarget{Kind: HarnessSendLocalAgent}
 	case found && enclave.SponsorId == place.memberId:
-		reach.enclave = &AgentsEnclaveReach{}
+		reach.own, reach.enclave = enclave, &AgentsEnclaveReach{}
 		if self.args.EnclaveReach != nil {
 			if enclaveReach, err := self.args.EnclaveReach(ctx, enclave); err == nil && enclaveReach != nil {
 				reach.enclave = enclaveReach
@@ -885,7 +972,8 @@ func (self *AgentsTools) sendReachOf(ctx context.Context, client *AgentsClient, 
 	return self.sendReach(ctx, place, view.Card), nil
 }
 
-// Whether a tainted run's message to every agent is outward: any of the member's agents a target reaching out.
+// Whether a tainted run's message to every agent is outward: any of the member's agents a target reaching out, or one
+// whose card was withheld or not given, since nothing says where that one is.
 func (self *AgentsTools) broadcastOutward(ctx context.Context, client *AgentsClient, tainted bool) (bool, error) {
 	if !tainted {
 		return false, nil
@@ -894,9 +982,13 @@ func (self *AgentsTools) broadcastOutward(ctx context.Context, client *AgentsCli
 	if err != nil {
 		return false, err
 	}
-	views, err := client.Cards(ctx, false)
+	views, left, err := client.cardsLeaving(ctx, false)
 	if err != nil {
 		return false, err
+	}
+	if 0 < len(left) {
+		// the agent of a card this device could not read gets the message too, and may be one that reaches out
+		return true, nil
 	}
 	for _, view := range views {
 		if HarnessSendIsOutward(tainted, self.sendReach(ctx, place, view.Card).target) {
@@ -917,7 +1009,11 @@ type agentsToolSend struct {
 	receiver Id
 	// the enclave the recipient runs in, where it is one of the member's own
 	enclave *AgentsEnclaveReach
-	tool    string
+	// that enclave as its card names it, running or stopped
+	own  *AgentsEnclave
+	tool string
+	// AgentsToolsArgs.Secrets
+	secrets func() (SafetySecretMatcher, error)
 }
 
 // Takes reach as the send's: its target's outward rule from a tainted run, its receiver where none is known yet, and its
@@ -927,7 +1023,7 @@ func (self *agentsToolSend) reach(reach *agentsSendReach, tainted bool) {
 	if self.receiver == (Id{}) {
 		self.receiver = reach.receiver
 	}
-	self.enclave = reach.enclave
+	self.enclave, self.own = reach.enclave, reach.own
 }
 
 // agent_send's arguments resolved (see agent_send).
@@ -958,7 +1054,7 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 	send := &AgentSendArgs{From: from, Subject: args.Subject, Body: args.Body, Refs: refs, RunId: caller.RunId,
 		ToolCallId: caller.ToolCallId, Tainted: tainted}
 	checkDestination := tainted || caller.scheduled
-	resolved := &agentsToolSend{client: client, send: send, tool: caller.tool(AgentToolSend)}
+	resolved := &agentsToolSend{client: client, send: send, tool: caller.tool(AgentToolSend), secrets: self.args.Secrets}
 	toAll := args.To == agentMessageToAll
 	inTeamInbox := false
 	if args.Thread != "" {
@@ -1045,7 +1141,30 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 		}
 		resolved.reach(reach, checkDestination)
 	}
+	if inTeamInbox || send.ThreadRepoId != (Id{}) && send.ThreadRepoId != place.agentsRepoId ||
+		send.ToAddress != nil && send.ToAddress.MemberId != place.memberId {
+		if err := self.checkShared(send); err != nil {
+			return nil, err
+		}
+	}
 	return resolved, nil
+}
+
+// Refuses a message other people's agents read which a shared write would be refused for, before anyone is asked about it.
+func (self *AgentsTools) checkShared(send *AgentSendArgs) error {
+	if self.args.ScanSharedWrite == nil {
+		return nil
+	}
+	texts := []string{send.Subject, send.Body}
+	for _, ref := range send.Refs {
+		texts = append(texts, ref.Path)
+	}
+	for _, text := range texts {
+		if matches, err := self.args.ScanSharedWrite([]byte(text)); err != nil || len(matches) != 0 {
+			return ErrAgentMessageSecret
+		}
+	}
+	return nil
 }
 
 // Writes a resolved send: kind 24 through the caller's gate where it is outward (ErrAgentSendOutward where the caller
@@ -1072,6 +1191,11 @@ func (self *AgentsTools) deliverSend(ctx context.Context, caller *AgentsToolCall
 // The kind-24 use of a resolved send.
 func (self *agentsToolSend) taintedArgs(caller *AgentsToolCaller) *AgentTaintedSendArgs {
 	args := &AgentTaintedSendArgs{Send: self.send, All: self.all, Tool: self.tool, ReceiverSidecarId: self.receiver}
+	if self.secrets != nil {
+		if secrets, err := self.secrets(); err == nil {
+			args.Secrets = secrets
+		}
+	}
 	if enclave := self.enclave; enclave != nil && enclave.Fields != nil && len(enclave.Fields.GetEnclaveId()) == recordIdByteCount {
 		// into one of the member's enclaves: its fields and mode, as ENC's settings give them (field 42, field 39)
 		args.Enclave, args.EgressMode = enclave.Fields, enclave.EgressMode
@@ -1153,7 +1277,12 @@ func (self *AgentsTools) resolveBroadcast(ctx context.Context, caller *AgentsToo
 	}
 	send := &AgentSendArgs{From: from, Subject: args.Subject, Body: args.Body, RunId: caller.RunId, ToolCallId: caller.ToolCallId,
 		Tainted: tainted, teamInboxId: teamInboxId}
-	return &agentsToolSend{client: client, send: send, all: true, outward: outward, tool: caller.tool(AgentToolBroadcast)}, nil
+	if teamInboxId != (Id{}) {
+		if err := self.checkShared(send); err != nil {
+			return nil, err
+		}
+	}
+	return &agentsToolSend{client: client, send: send, all: true, outward: outward, tool: caller.tool(AgentToolBroadcast), secrets: self.args.Secrets}, nil
 }
 
 // agent_broadcast opens an all-agents thread in the member's or the Team's inbox; on a Community island the answer
@@ -1245,6 +1374,9 @@ type AgentInboxMessage struct {
 	Trust string `json:"trust"`
 	// Whether from held: its member, sidecar, agent and repo as the config and the cards give them.
 	FromVerified bool `json:"from_verified"`
+	// from does not hold because its store has not given the sender's card or key for a while: a later read may show it
+	// verified.
+	SenderUnread bool `json:"sender_unread,omitempty"`
 	// "*" for every agent, else the agent's name.
 	To      string               `json:"to"`
 	Subject string               `json:"subject,omitempty"`
@@ -1275,8 +1407,8 @@ func agentInboxMessageOf(read *AgentMessageRead) *AgentInboxMessage {
 	trust := read.Trust
 	out := &AgentInboxMessage{
 		Thread: message.Thread.String(), Repo: agentCardIdText(read.RepoId), Id: message.Id.String(), Seq: message.Seq,
-		Kind: string(message.Kind), Trust: string(trust.Class), FromVerified: trust.FromVerified, To: agentMessageToAll,
-		Subject: message.Subject, Body: message.Body, Created: agentCardTimeText(message.Created), Support: message.Support,
+		Kind: string(message.Kind), Trust: string(trust.Class), FromVerified: trust.FromVerified, SenderUnread: trust.SenderUnread,
+		To: agentMessageToAll, Subject: message.Subject, Body: message.Body, Created: agentCardTimeText(message.Created), Support: message.Support,
 		Taints: trust.Taints(),
 	}
 	switch {
@@ -1313,13 +1445,18 @@ func agentsAddressedTo(place *agentsPlace, card *AgentCard, repoId Id, message *
 }
 
 // The repos a member's threads live in: the agents repo, the network's Team inbox, then each card's agent repo, me's
-// among them, at most ThreadRepoSearchCount.
+// among them, however many cards a list shows, at most ThreadRepoSearchCount.
 func agentsMemberRepos(ctx context.Context, client *AgentsClient, place *agentsPlace) ([]Id, error) {
+	return agentsMemberReposRead(ctx, client, place, client.cardReader(ctx, place))
+}
+
+// agentsMemberRepos, each card as the pass's cardReader answers it.
+func agentsMemberReposRead(ctx context.Context, client *AgentsClient, place *agentsPlace, readCard func(name AgentName) (*AgentCardRead, error)) ([]Id, error) {
 	repoIds := []Id{place.agentsRepoId}
 	if place.teamInboxId != (Id{}) {
 		repoIds = append(repoIds, place.teamInboxId)
 	}
-	views, err := client.Cards(ctx, true)
+	views, _, err := client.everyCardRead(ctx, place, true, readCard)
 	if err != nil {
 		return nil, err
 	}
@@ -1337,9 +1474,8 @@ func agentsMemberRepos(ctx context.Context, client *AgentsClient, place *agentsP
 }
 
 // Every message addressed to name (agentsAddressedTo) in the member's repos, by repo, thread and (seq, id), each
-// thread stopping at its close; only those its record has not taken where unread. SKILL-M11-05's Untaken reads the
-// agent's own inbox and the agents repo alone, which misses a reply in a thread the agent opened in another agent's
-// repo, so the inbox reads every repo of the member.
+// thread stopping at its close; only those its record has not taken where unread. Every repo of the member is read, since
+// a reply stands in the repo its thread was opened in, which may be another agent's.
 func (self *AgentsTools) inboxMessages(ctx context.Context, client *AgentsClient, name AgentName, unread bool) ([]*AgentMessageRead, error) {
 	place, err := client.placeWithRepo()
 	if err != nil {
@@ -1555,6 +1691,12 @@ func (self *AgentsTools) Call(ctx context.Context, name string, caller *AgentsTo
 			return nil, err
 		}
 		return self.Send(ctx, caller, in)
+	case HarnessToolAgentPrompt:
+		in := &harnessAgentPromptIn{}
+		if err := decode(in); err != nil {
+			return nil, err
+		}
+		return self.promptElsewhere(ctx, caller, in)
 	case AgentToolBroadcast:
 		in := &AgentBroadcastToolArgs{}
 		if err := decode(in); err != nil {
@@ -1631,10 +1773,10 @@ type harnessAgentsTool struct {
 	tools   *AgentsTools
 	skill   *AgentsHarnessSkill
 	network harnessDesignNetwork
-
-	stateLock sync.Mutex
-	// each O call's kind-24 send, from its before-hook to its Execute
-	callSends map[*HarnessCall]*AgentTaintedSend
+	// starts the import a send of this Harness's would reach, where its enclave is stopped
+	wakes *harnessImportWakes
+	// whether a person started a call's run; nil where the tool has no use for it
+	forPerson func(call *HarnessCall) bool
 }
 
 var _ HarnessTool = (*harnessAgentsTool)(nil)
@@ -1650,7 +1792,7 @@ func newHarnessAgentsTool(harness *Harness, spec *AgentToolSpec) (HarnessTool, e
 	if !ok || skill == nil || skill.tools == nil {
 		return nil, ErrHarnessToolOff
 	}
-	return &harnessAgentsTool{spec: spec, tools: skill.tools, skill: skill, network: harness.network, callSends: map[*HarnessCall]*AgentTaintedSend{}}, nil
+	return &harnessAgentsTool{spec: spec, tools: skill.tools, skill: skill, network: harness.network, wakes: newHarnessImportWakes(harness)}, nil
 }
 
 // The tool's name (§20.10).
@@ -1688,8 +1830,8 @@ func (self *harnessAgentsTool) caller(call *HarnessCall, callId string) *AgentsT
 	caller := &AgentsToolCaller{
 		Agent: call.AgentName(), NameFixed: !run.terminalCommand() || run.Id() != (Id{}), Harness: self.skill.harness, Model: self.skill.model(call.AgentId()),
 		RunId: run.Id(), ToolCallId: callId, Tainted: run.Tainted, TaintReasons: run.scheduledRequestReasons, scheduled: run.scheduleRestricted, readerValues: run.readerValues,
-		LimitedUse: run.LimitedUse,
-		Taint:      func(ctx context.Context) error { return run.Taint(ctx, RunTaintUntrustedData) },
+		LimitedUse: run.LimitedUse, forPerson: self.forPerson != nil && self.forPerson(call),
+		Taint: func(ctx context.Context) error { return run.Taint(ctx, RunTaintUntrustedData) },
 	}
 	if self.enclaveRequest(call) {
 		caller.Tainted = func() bool { return true }
@@ -1734,6 +1876,12 @@ func (self *harnessAgentsTool) resolve(ctx context.Context, call *HarnessCall, a
 			return nil, err
 		}
 		return self.tools.resolveSend(ctx, caller, in)
+	case HarnessToolAgentPrompt:
+		in := &harnessAgentPromptIn{}
+		if err := decode(in); err != nil {
+			return nil, err
+		}
+		return self.tools.resolvePrompt(ctx, caller, in)
 	case AgentToolBroadcast:
 		in := &AgentBroadcastToolArgs{}
 		if err := decode(in); err != nil {
@@ -1753,6 +1901,9 @@ func (self *harnessAgentsTool) RunTier(call *HarnessCall, args []byte) string {
 	}
 	run := call.Run()
 	if run == nil || !run.scheduleRestricted && !run.Tainted() && !run.readerTargets.any() {
+		if self.stoppedImport(context.Background(), call, args) != "" {
+			return HarnessToolTierOutward
+		}
 		return self.spec.Tier
 	}
 	if self.spec.Name == "harness_run" || self.spec.Name == "harness_run_steer" {
@@ -1772,11 +1923,31 @@ func (self *harnessAgentsTool) RunTier(call *HarnessCall, args []byte) string {
 	return HarnessToolTierOutward
 }
 
+// The name of the stopped import that an untainted run's agent_send or agent_prompt goes to (§43.7), empty for every other call. A
+// tainted run's message asks for itself alone, kind 24, and then waits in its thread.
+func (self *harnessAgentsTool) stoppedImport(ctx context.Context, call *HarnessCall, args []byte) string {
+	run := call.Run()
+	if !agentSendsOne(self.spec.Name) || self.wakes == nil || run == nil || run.Id() == (Id{}) || run.scheduleRestricted || run.Tainted() || run.readerTargets.any() || !self.wakes.any() {
+		return ""
+	}
+	resolved, err := self.resolve(ctx, call, args)
+	if err != nil || resolved == nil || resolved.outward || resolved.all {
+		return ""
+	}
+	return self.wakes.importOf(ctx, resolved.own)
+}
+
 // Kind 24's use for an O call (HarnessOutwardTool): the send resolved again, its action built by the daemon, the send
-// itself the effect, kept for the call's Execute.
+// itself the effect, kept for the call's Execute. A message to a stopped import asks for the import's start instead, kind
+// 19, and is sent once that is approved.
 func (self *harnessAgentsTool) Outward(ctx context.Context, call *HarnessCall, args []byte) (*HarnessAuthorizeRequest, error) {
 	if self.spec.Name == "harness_run" || self.spec.Name == "harness_run_steer" {
 		action, choices, err := self.tools.attachedWrite(ctx, self.caller(call, call.ToolCallId()), self.spec.Name, args)
+		if err != nil {
+			if err = call.askDisclosure(ctx, err); err == nil {
+				action, choices, err = self.tools.attachedWrite(ctx, self.caller(call, call.ToolCallId()), self.spec.Name, args)
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -1787,10 +1958,11 @@ func (self *harnessAgentsTool) Outward(ctx context.Context, call *HarnessCall, a
 		if err != nil {
 			return nil, err
 		}
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.callSends[call] = gated
+		call.agentSend = gated
 		return gated.Request(), nil
+	}
+	if name := self.stoppedImport(ctx, call, args); name != "" {
+		return self.wakes.request(ctx, call, name)
 	}
 	resolved, err := self.resolve(ctx, call, args)
 	if err != nil {
@@ -1803,11 +1975,7 @@ func (self *harnessAgentsTool) Outward(ctx context.Context, call *HarnessCall, a
 	if err != nil {
 		return nil, agentToolSendError(err)
 	}
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.callSends[call] = tainted
-	}()
+	call.agentSend = tainted
 	return tainted.Request(), nil
 }
 
@@ -1817,15 +1985,17 @@ func (self *harnessAgentsTool) Execute(ctx context.Context, callId string, args 
 	if !ok || call.Run() == nil {
 		return nil, ErrHarnessRunInvalid
 	}
-	tainted := func() *AgentTaintedSend {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		tainted := self.callSends[call]
-		delete(self.callSends, call)
-		return tainted
-	}()
+	tainted := call.agentSend
+	call.agentSend = nil
 	var answer *AgentsToolAnswer
-	if call.Outcome() != nil {
+	if woken, err := self.wakes.woken(call); err != nil {
+		return nil, err
+	} else if woken {
+		if answer, err = self.tools.Call(ctx, self.spec.Name, self.caller(call, callId), args, HarnessUntrustedText); err != nil {
+			return nil, err
+		}
+		answer.Text += " Its import is starting and reads it once it is ready."
+	} else if call.Outcome() != nil {
 		if tainted == nil {
 			return nil, fmt.Errorf("%w: %s", ErrHarnessToolUngated, self.spec.Name)
 		}
@@ -1835,6 +2005,8 @@ func (self *harnessAgentsTool) Execute(ctx context.Context, callId string, args 
 		}
 		if self.spec.Name == "harness_run" || self.spec.Name == "harness_run_steer" {
 			answer = attachedSent(sent)
+		} else if self.spec.Name == HarnessToolAgentPrompt {
+			answer = agentPromptAnswer(sent)
 		} else {
 			result := agentSendToolResultOf(sent)
 			answer = &AgentsToolAnswer{Text: result.text(), Data: result}
@@ -1843,6 +2015,11 @@ func (self *harnessAgentsTool) Execute(ctx context.Context, callId string, args 
 		var err error
 		if attachedTaskName(self.spec.Name) {
 			answer, err = self.tools.AttachedTask(ctx, self.caller(call, callId), self.spec.Name, args, HarnessUntrustedText)
+			if err != nil {
+				if err = call.askDisclosure(ctx, err); err == nil {
+					answer, err = self.tools.AttachedTask(ctx, self.caller(call, callId), self.spec.Name, args, HarnessUntrustedText)
+				}
+			}
 		} else {
 			answer, err = self.tools.Call(ctx, self.spec.Name, self.caller(call, callId), args, HarnessUntrustedText)
 		}
@@ -1850,7 +2027,12 @@ func (self *harnessAgentsTool) Execute(ctx context.Context, callId string, args 
 			return nil, err
 		}
 	}
-	details, err := json.Marshal(answer.Data)
+	self.limitLaterRun(call, answer)
+	record := answer.Data
+	if answer.record != nil {
+		record = answer.record
+	}
+	details, err := json.Marshal(record)
 	if err != nil {
 		return nil, err
 	}
@@ -1884,7 +2066,9 @@ func newHarnessWorkTool(harness *Harness, name string) (HarnessTool, error) {
 	switch name {
 	case AgentToolWorkPlan:
 		tool.description = fmt.Sprintf("Replace your run's work plan with its goal and every step. Keep step ids stable. "+
-			"Set after to the ids a step needs, makes to its outputs and estimate to minutes. A step may request a child agent. "+
+			"Set after to the ids a step needs, makes to its outputs and estimate to minutes. "+
+			"Set width to the cores a build or test keeps busy at once, and shards to true where that many tests can run on different hosts. "+
+			"A step may request a child agent. "+
 			"Omit steps only for a goal with no steps. Use open_ended for ongoing work and a note for any blocked step. "+
 			"Describe ask, done, first_pass, deadline and estimate before writing. Rank later items by value per minute and say why each is a do or offer. "+
 			"A goal with intent is at most %d characters. Set goal to null and omit intent fields to clear the plan.", settings.IntentGoalCharCount)
@@ -2044,7 +2228,7 @@ func (self *AgentsHarnessSkill) Register(ctx context.Context, registration *Harn
 	}
 	got, err := client.Register(ctx, &AgentRegisterArgs{
 		Name: registration.Name, Harness: AgentCardFieldText(self.harness, client.settings), Model: model, Parent: parent,
-		ChildOfHarness: registration.Parent != nil, Program: program,
+		ChildOfHarness: registration.Parent != nil, Program: program, Scheduled: registration.scheduled, FileStatement: registration.fileStatement,
 	})
 	if err != nil {
 		return "", err

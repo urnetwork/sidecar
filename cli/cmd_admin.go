@@ -18,11 +18,15 @@
 //	                                            signs, which is the removal (§7.10): an AdminSet member's as a
 //	                                            proposal its cosigns complete. An Owner's or Admin's waits while the
 //	                                            Team needs their signature, and names suspend
-//	ur admin members suspend <member_id>        POST /network/member-suspend, confirmed on /dev/tty: their access
-//	                                            ends at once, and they stay a member
-//	ur admin members restore <member_id>        POST /network/member-restore: their access back
-//	ur admin auth-keys [list]|create|revoke     the person's own sign-in in the terminal, no admin token
-//	                                            (cmd_admin_auth_keys.go)
+//	                                            (cmd_admin_suspend.go). Held before the server is asked for
+//	                                            anything where a shared inbox or the Team's record would lose its keys
+//	                                            with the member's devices, or a repo what they moved into it, or this
+//	                                            device can't tell, unless --lose-inboxes says to lose it. It refuses a
+//	                                            sign-in for another network than the daemon's (cmd_admin_same_network.go)
+//	ur admin members role <member> <role>       a person's built-in role, signed by the daemon or proposed for the other
+//	                                            admins (cmd_admin_role.go); api is asked for the member list alone. Held as
+//	                                            a removal is where the admin inbox or the Team's record would lose its keys
+//	                                            with the role, or a repo what was moved into it
 //	ur admin oauth-clients [list]               GET /network/oauth-clients
 //	ur admin oauth-clients create --scopes=...  POST /network/oauth-clients, its secret printed once
 //	ur admin oauth-clients revoke <id>          POST /network/oauth-client-revoke
@@ -34,7 +38,11 @@
 //	                                            it alone; the secret follows once the person agreed
 //	                                            (sidecar.AdminCommandSecret)
 //	ur admin idp [list]|secret|remove|require   the Team's providers, a new client secret, a removal and whether the
-//	                                            Team takes its provider's sign-ins alone (cmd_admin_idp.go)
+//	                                            Team takes its provider's sign-ins alone (cmd_admin_idp.go); optional is
+//	                                            require off
+//	ur admin idp remove <idp_id> --dry-run      POST /network/idp-remove {idp_id, plan}: what a removal would do, and
+//	                                            removes none: whose access would no longer end by itself, who would lose
+//	                                            the Team at their deadline, and whether the directory's bearer goes with it
 //	ur admin idp readmit|repair                 somebody back in whom a removal left outside, and an Owner whom the
 //	                                            provider keeps out: the person's own sign-in in the terminal, no admin
 //	                                            token (cmd_admin_idp.go)
@@ -134,10 +142,10 @@ var (
 			"  ur admin members invite <email> [--role=<role>] [--expire-days=<days>] [--network=<name>] [--device]",
 			"  ur admin members invites [--after=<after>] [--device]",
 			"  ur admin members uninvite <invite_id> [--network=<name>] [--device]",
-			"  ur admin members remove <member_id> [--device]",
+			"  ur admin members remove <member_id> [--lose-inboxes] [--network=<name>] [--device]",
 			"  ur admin members suspend <member_id> [--device]",
 			"  ur admin members restore <member_id> [--device]",
-			"  ur admin members role <member> <role> [--network=<name>] [--device]",
+			"  ur admin members role <member> <role> [--lose-inboxes] [--network=<name>] [--device]",
 		},
 		run: runUrAdminMembers,
 	})
@@ -161,8 +169,9 @@ var (
 			"  ur admin idp [list] [--device]",
 			"  ur admin idp add --issuer=<issuer> --client-id=<client_id> [--client-auth=<client_auth>] [--device]",
 			"  ur admin idp secret <idp_id> [--device]",
-			"  ur admin idp remove <idp_id> [--device]",
+			"  ur admin idp remove <idp_id> [--dry-run] [--device]",
 			"  ur admin idp require (on|off) [--device]",
+			"  ur admin idp optional [--device]",
 			"  ur admin idp readmit <member> --network=<name>",
 			"  ur admin idp repair [--network=<name>]",
 			"  ur admin idp repair (secret|remove) [<idp_id>] [--network=<name>]",
@@ -196,7 +205,7 @@ var (
 	})
 )
 
-// The control methods ur admin members remove calls.
+// The control methods ur admin members calls.
 const (
 	urMethodAdminMemberPlan = "admin.members.plan"
 	urMethodAdminMemberAct  = "admin.members.act"
@@ -209,9 +218,11 @@ func init() {
 }
 
 // Runs one Team command with an admin token got for it alone, by PKCE or with device the device grant, and answers
-// the command's body. The token and its DPoP key are dropped before this returns. Tests replace it.
-var urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, device bool) ([]byte, error) {
-	return urAdminRunCommandWithHeader(ctx, cli, command, device, nil)
+// the command's body. network is the one the daemon does the command's other half on, nil for a command with none: a
+// sign-in for another runs nothing (cmd_admin_same_network.go). The token and its DPoP key are dropped before this
+// returns. Tests replace it.
+var urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, network *urAdminNetwork, device bool) ([]byte, error) {
+	return urAdminRunCommandOn(ctx, cli, command, nil, network, device)
 }
 
 // urAdminRunCommand for a command that commits to a secret, which goes beside the consented body in a header api logs
@@ -219,34 +230,43 @@ var urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.A
 var urAdminRunSecretCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, device bool, secret *sidecar.AdminCommandSecret) ([]byte, error) {
 	header := http.Header{}
 	header.Set(sidecar.AdminCommandSecretHeader, secret.Header())
-	return urAdminRunCommandWithHeader(ctx, cli, command, device, header)
+	return urAdminRunCommandBeside(ctx, cli, command, header, device)
 }
 
-// Gets the command's token and runs it, with header beside its body.
-func urAdminRunCommandWithHeader(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, device bool, header http.Header) ([]byte, error) {
+// urAdminRunCommand with beside as headers of the request that runs the command, which names its own network where it has
+// one. The person's consent and the token bind the command alone and show none of beside, so api must check it against
+// the command.
+func urAdminRunCommandBeside(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, beside http.Header, device bool) ([]byte, error) {
+	return urAdminRunCommandOn(ctx, cli, command, beside, nil, device)
+}
+
+// Gets the command's token and runs it, with beside as headers.
+func urAdminRunCommandOn(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, beside http.Header, network *urAdminNetwork, device bool) ([]byte, error) {
 	if device {
 		env, err := newUrcliDeviceEnv(cli)
 		if err != nil {
 			return nil, err
 		}
+		env.network = network
 		grant, err := urcliDeviceToken(ctx, env, command)
 		if err != nil {
 			return nil, err
 		}
 		defer grant.erase()
-		grant.header = header
+		grant.header = beside
 		return urcliRunCommand(ctx, env.urcliEnv, grant)
 	}
 	env, err := newUrcliEnv(cli)
 	if err != nil {
 		return nil, err
 	}
+	env.network = network
 	grant, err := urcliAdminToken(ctx, env, command)
 	if err != nil {
 		return nil, err
 	}
 	defer grant.erase()
-	grant.header = header
+	grant.header = beside
 	return urcliRunCommand(ctx, env, grant)
 }
 
@@ -301,7 +321,12 @@ const urAdminMemberRemoveBundleNote = "a revoked auth key was pre-approved: a co
 // Runs a Team command and decodes its answer into result; a route's model refusal, {error: {message}}, is a
 // *urAdminRefusal.
 func urAdminRun(ctx context.Context, cli *urCli, options docopt.Opts, command *sidecar.AdminCommand, result any) error {
-	body, err := urAdminRunCommand(ctx, cli, command, urOptionBool(options, "--device"))
+	return urAdminRunOn(ctx, cli, options, command, nil, result)
+}
+
+// urAdminRun for a command whose other half the daemon does on network (urAdminRunCommand).
+func urAdminRunOn(ctx context.Context, cli *urCli, options docopt.Opts, command *sidecar.AdminCommand, network *urAdminNetwork, result any) error {
+	body, err := urAdminRunCommand(ctx, cli, command, network, urOptionBool(options, "--device"))
 	if err != nil {
 		return err
 	}
@@ -373,8 +398,9 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 			// pending for want of a paid seat, so that no admin can let them in
 			WaitingForSeat bool `json:"waiting_for_seat"`
 			// pending since their access was ended, by the identity provider with removal_waits
-			Suspended    bool `json:"suspended"`
-			RemovalWaits bool `json:"removal_waits"`
+			Suspended      bool       `json:"suspended"`
+			RemovalWaits   bool       `json:"removal_waits"`
+			ReauthDeadline *time.Time `json:"reauth_deadline"`
 		} `json:"members"`
 		More bool `json:"more"`
 		// how the Team's admins stand, on the first page
@@ -402,6 +428,10 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 		case member.Pending:
 			line += " (pending)"
 		}
+		if member.ReauthDeadline != nil {
+			// whom a removed IdP leaves with an end is seen here
+			line += " signs in through the team's IdP by " + member.ReauthDeadline.UTC().Format(time.RFC3339)
+		}
 		cli.printf("%s\n", strings.TrimSpace(line))
 	}
 	if result.More && 0 < len(result.Members) {
@@ -414,49 +444,59 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 	return nil
 }
 
-// What ur admin members remove asks of a target hosting a Sidecar.
+// What ur admin members asks of a target hosting a Sidecar, of the network a call names (namedSidecar).
 type urAdminMembersTarget interface {
-	planMemberRevoke(memberId sidecar.Id) (*sidecar.MemberRevokePlan, error)
-	signMemberRevoke(ctx context.Context, memberId sidecar.Id, planId string) (*sidecar.MemberRevocation, error)
-	unsignedMemberRemovals(serverMemberIds []sidecar.Id) ([]sidecar.Id, error)
+	planMemberRevoke(ctx context.Context, network string, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error)
+	signMemberRevoke(ctx context.Context, network string, params *urMemberRevokeParams) (*sidecar.MemberRevocation, error)
+	unsignedMemberRemovals(network string, serverMemberIds []sidecar.Id) ([]sidecar.Id, error)
 }
 
-func (self *urDaemonNetwork) unsignedMemberRemovals(serverMemberIds []sidecar.Id) ([]sidecar.Id, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) unsignedMemberRemovals(network string, serverMemberIds []sidecar.Id) ([]sidecar.Id, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
 	return running.UnsignedMemberRemovals(serverMemberIds)
 }
 
-func (self *urDaemonNetwork) planMemberRevoke(memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) planMemberRevoke(ctx context.Context, network string, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
-	return running.PlanMemberRevoke(memberId)
+	return running.PlanMemberRevokeWithKeys(ctx, memberId)
 }
 
 // A confirmed control call, the person having answered on /dev/tty. The log covers a MemberRevoke, so the act runs the
-// daemon's presence prompt (presenceCheck).
-func (self *urDaemonNetwork) signMemberRevoke(ctx context.Context, memberId sidecar.Id, planId string) (*sidecar.MemberRevocation, error) {
-	running, err := self.onlySidecar()
+// daemon's presence prompt (presenceCheck): never signed without the check.
+func (self *urDaemonNetwork) signMemberRevoke(ctx context.Context, network string, params *urMemberRevokeParams) (*sidecar.MemberRevocation, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
-	return running.SignMemberRevoke(ctx, memberId, planId, sidecar.SidecarActConfirmed, self.presenceCheck(ctx, running))
+	return running.SignMemberRevokeWith(ctx, &sidecar.MemberRemoveArgs{
+		MemberId: params.MemberId, PlanId: params.PlanId, Origin: sidecar.SidecarActConfirmed, Check: self.presenceCheck(ctx, running), LoseInboxes: params.LoseInboxes,
+	})
 }
 
 // admin.members.plan's and admin.members.act's params.
 type urMemberRevokeParams struct {
+	// The daemon's network, where it hosts several, or another one than the app's: an app names its own. Empty for the
+	// only one hosted.
+	Network  string     `json:"network,omitempty"`
 	MemberId sidecar.Id `json:"member_id"`
-	// the act's alone: the plan that the person confirmed
+	// The act's alone: the plan that the person confirmed, empty where they were told that it couldn't be read.
 	PlanId string `json:"plan_id,omitempty"`
+	// The act's alone: the person read which shared inboxes lose their keys, and which repos what was moved into them, and
+	// removes the member all the same.
+	LoseInboxes bool `json:"lose_inboxes,omitempty"`
 }
 
 // admin.members.owed's params, the Team's whole list as the server answers it, and its reply, those of the signed config whom
 // that list lacks.
 type urMemberRemovalsOwed struct {
+	// The params' alone, as urMemberRevokeParams.Network.
+	Network   string       `json:"network,omitempty"`
 	MemberIds []sidecar.Id `json:"member_ids"`
 }
 
@@ -471,6 +511,20 @@ type urMemberRevokePlanReply struct {
 	DeviceIds     []sidecar.Id `json:"device_ids"`
 	AgentIds      []sidecar.Id `json:"agent_ids"`
 	ReposRotating []sidecar.Id `json:"repos_rotating"`
+	// The shared inboxes whose keys may go with the devices, and the repos that may lose what those moved into them, none
+	// in most removals.
+	Inboxes []*urMemberRevokeInbox `json:"inboxes,omitempty"`
+}
+
+// One shared inbox or the Team's record, which a removal may lose the keys of, or a repo what was moved into it.
+type urMemberRevokeInbox = sidecar.InboxKeysAnswer
+
+// Whether anything but a shared inbox is among what holds the act: the Team's record, or a repo that would lose what was
+// moved into it.
+func urHeldForMore(inboxes []*urMemberRevokeInbox) bool {
+	return slices.ContainsFunc(inboxes, func(inbox *urMemberRevokeInbox) bool {
+		return inbox.Holds && (inbox.Inbox == sidecar.DeviceRevokeKindMoved || inbox.Inbox == sidecar.InboxKindRecord)
+	})
 }
 
 // What admin.members.act answers.
@@ -494,11 +548,12 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
-				plan, err := members.planMemberRevoke(params.MemberId)
+				plan, err := members.planMemberRevoke(ctx, params.Network, params.MemberId)
 				if err != nil {
 					return nil, err
 				}
 				return &urMemberRevokePlanReply{
+					Inboxes:       sidecar.InboxKeysAnswersOf(plan.Inboxes),
 					MemberId:      plan.MemberId,
 					PlanId:        plan.PlanId(),
 					Role:          strings.ToLower(strings.TrimPrefix(plan.Role.String(), "MEMBER_ROLE_")),
@@ -518,7 +573,7 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
-				owed, err := members.unsignedMemberRemovals(params.MemberIds)
+				owed, err := members.unsignedMemberRemovals(params.Network, params.MemberIds)
 				if err != nil {
 					return nil, err
 				}
@@ -533,7 +588,7 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
-				revocation, err := members.signMemberRevoke(ctx, params.MemberId, params.PlanId)
+				revocation, err := members.signMemberRevoke(ctx, params.Network, params)
 				// signed and kept, its post going again, is no failure: the decision is made
 				if revocation == nil || err != nil && !errors.Is(err, sidecar.ErrSidecarActPending) {
 					return nil, err
@@ -549,6 +604,22 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			},
 		},
 	}
+}
+
+// A removal nothing was done for: the plan's lines name the inboxes and repos and what to do first.
+var errUrMemberInboxesHeld = errors.New("nothing changed: a shared inbox named above would lose its keys with the member's devices, or the Team's record would, or a repo what they moved into it; do what its line says and run this again, or remove the member all the same with --lose-inboxes")
+
+// A removal nothing was done for: this computer's device could not say what goes with the member.
+var errUrMemberUnread = errors.New("nothing changed: this device can't tell now whether a shared inbox or the Team's record would lose its keys for good with the member's devices, or a repo what they moved into it; run this again later, or remove the member all the same with --lose-inboxes")
+
+// A removal nothing was done for: the person said yes to one that takes no device along.
+var errUrMemberAdmittedSince = errors.New("nothing changed: the member was admitted meanwhile, so removing them now does more than you were shown; run this again to see what")
+
+// Whether err, a daemon call's, says that the verified log holds no such member: the daemon's refusal carries the core's
+// error as its words alone.
+func urMemberUnlogged(err error) bool {
+	refusal, ok := errors.AsType[*sidecar.DaemonRpcError](err)
+	return ok && refusal.Message == sidecar.ErrMemberPlanNoMember.Error()
 }
 
 // The plan's lines, as the terminal shows them before the person answers.
@@ -574,31 +645,74 @@ func urMemberRevokePlanLines(plan *urMemberRevokePlanReply) []string {
 	}
 	lines = append(lines, fmt.Sprintf("  %d repo(s) need a new generation before the next write: %s", len(plan.ReposRotating), ids(plan.ReposRotating)))
 	lines = append(lines, "  the invites it made and the open invites to it end too")
+	for _, inbox := range plan.Inboxes {
+		lines = append(lines, "  "+inbox.Notice)
+	}
+	lines = append(lines, "  "+sidecar.MemberRemovalNotice)
 	lines = append(lines, "  the server denies the member at once; the signed MemberRevoke is the removal")
 	return lines
 }
 
-// ur admin members remove: the plan on the terminal; on a yes, the server's denial, then the MemberRevoke.
+// ur admin members remove: the plan on the terminal; on a yes, the server's denial, then the MemberRevoke. A member the
+// verified log does not hold, as an invited one no admin device admitted yet, has no plan and no MemberRevoke: the denial
+// is the whole removal. A plan that can't be read, as while the team's store is away, holds the removal as an inbox's keys
+// do, and --lose-inboxes goes on past both: the server's denial needs no store.
 func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	text, _ := options.String("<member_id>")
 	memberId, err := sidecar.ParseId(text)
 	if err != nil {
 		return fmt.Errorf("a member is its member_id: %q", text)
 	}
-	params := &urMemberRevokeParams{MemberId: memberId}
+	// the server's denial and the MemberRevoke are one removal, so a daemon that can't say where it would sign the second
+	// has the server asked for nothing
+	acting, err := cli.adminNetwork(ctx, urOptionString(options, "--network"), false)
+	if err != nil {
+		return fmt.Errorf("nothing changed: %w", err)
+	}
+	network := acting.networkId.String()
+	params := &urMemberRevokeParams{Network: network, MemberId: memberId}
 	plan := &urMemberRevokePlanReply{}
-	if err := cli.callDaemon(ctx, urMethodAdminMemberPlan, params, false, plan); err != nil {
-		return err
+	err = cli.callDaemon(ctx, urMethodAdminMemberPlan, params, false, plan)
+	unlogged := urMemberUnlogged(err)
+	unread := err != nil && !unlogged
+	if unread && (ctx.Err() != nil || !urOptionBool(options, "--lose-inboxes")) {
+		return fmt.Errorf("%w: %w", errUrMemberUnread, err)
+	}
+	lines := urMemberRevokePlanLines(plan)
+	switch {
+	case unread:
+		lines = []string{
+			fmt.Sprintf("remove member %s: this device can't tell what goes with them, so a shared inbox may lose its keys for good with their devices, and a repo what they moved into it: %s", memberId, err),
+			"  " + sidecar.MemberRemovalNotice,
+			"  the server denies the member at once; the signed MemberRevoke, which revokes their devices, is the removal, and is owed until this device can read the team's log",
+		}
+	case unlogged:
+		lines = []string{fmt.Sprintf("remove member %s: the team's log holds nothing of them, so no device is revoked and nothing is signed; the server ends what it gave them", memberId)}
 	}
 	tty, err := cli.openTty()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
-	for _, line := range urMemberRevokePlanLines(plan) {
+	for _, line := range lines {
 		fmt.Fprintln(tty, line)
 	}
 	tty.Close()
-	confirmed, err := confirmOnTty(cli, "remove the member?")
+	question := "remove the member?"
+	switch {
+	case unread:
+		params.LoseInboxes = true
+		question = "remove the member and lose what may go with them?"
+	case slices.ContainsFunc(plan.Inboxes, func(inbox *urMemberRevokeInbox) bool { return inbox.Holds }):
+		if !urOptionBool(options, "--lose-inboxes") {
+			return errUrMemberInboxesHeld
+		}
+		params.LoseInboxes = true
+		question = "remove the member and lose what these inboxes hold?"
+		if urHeldForMore(plan.Inboxes) {
+			question = "remove the member and lose what the lines above name?"
+		}
+	}
+	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
 	}
@@ -606,13 +720,25 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	// the plan again before anything is denied: one that changed while they read it is shown first
-	current := &urMemberRevokePlanReply{}
-	if err := cli.callDaemon(ctx, urMethodAdminMemberPlan, params, false, current); err != nil {
-		return err
-	}
-	if current.PlanId != plan.PlanId {
-		return fmt.Errorf("nothing changed: %w; run this again to see it", sidecar.ErrMemberPlanChanged)
+	switch {
+	case unlogged:
+		// another admin's device may have admitted them while the person read, and the denial ends what could hand their
+		// keys on
+		switch err := cli.callDaemon(ctx, urMethodAdminMemberPlan, params, false, plan); {
+		case err == nil:
+			return errUrMemberAdmittedSince
+		case !urMemberUnlogged(err):
+			return fmt.Errorf("%w: %w", errUrMemberUnread, err)
+		}
+	case !unread:
+		// the plan again before anything is denied: one that changed while they read it is shown first
+		current := &urMemberRevokePlanReply{}
+		if err := cli.callDaemon(ctx, urMethodAdminMemberPlan, params, false, current); err != nil {
+			return err
+		}
+		if current.PlanId != plan.PlanId {
+			return fmt.Errorf("nothing changed: %w; run this again to see it", sidecar.ErrMemberPlanChanged)
+		}
 	}
 	command, err := urAdminCommand("POST", "/network/member-remove", map[string]any{"member_id": memberId.String()})
 	if err != nil {
@@ -627,12 +753,17 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 		// which ur says in its own words rather than printing the server's note
 		BundleStillAdmits bool `json:"bundle_still_admits"`
 	}{}
-	err = urAdminRun(ctx, cli, options, command, denied)
+	err = urAdminRunOn(ctx, cli, options, command, acting, denied)
 	refusal := &urAdminRefusal{}
+	// neither the log, which wasn't read, nor the server knows the member: one removed already, or an id that is wrong
+	var unknown error
 	switch {
 	case errors.As(err, &refusal) && refusal.canSuspend:
 		return urAdminMemberWaitsError(memberId, refusal)
-	case errors.As(err, &refusal) && refusal.message == urAdminNoSuchMember:
+	case errors.As(err, &refusal) && refusal.message == urAdminNoSuchMember && unread:
+		unknown = err
+		cli.printf("the server has no member %s: they were removed before, or the id is wrong; `ur admin members` lists the members\n", memberId)
+	case errors.As(err, &refusal) && refusal.message == urAdminNoSuchMember && !unlogged:
 		// denied already, by an earlier removal or SCIM's active=false: the signature is what is owed
 		cli.printf("the server had denied member %s already\n", memberId)
 	case err != nil:
@@ -651,12 +782,24 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	}
 	act := &urMemberRevokeActReply{}
 	params.PlanId = plan.PlanId
-	if err := cli.callDaemonPresence(ctx, urMethodAdminMemberAct, params, act); err != nil {
+	err = cli.callDaemonPresence(ctx, urMethodAdminMemberAct, params, act)
+	if urMemberUnlogged(err) {
+		// asked all the same, since an admission can land beside the denial: the log holds nothing of them, so none is owed
+		return unknown
+	}
+	if err != nil && unknown != nil {
+		return fmt.Errorf("nothing changed now, but if they were removed before, a MemberRevoke may be owed, and until it lands members still encrypt to any device of theirs; run this again: %w", err)
+	}
+	if err != nil && (unlogged || unread) {
+		return fmt.Errorf("the server's denial stands, but a MemberRevoke may be owed, and until it lands members still encrypt to any device of theirs; run this again: %w", err)
+	}
+	if err != nil {
 		return fmt.Errorf("the MemberRevoke is still owed, and members still encrypt to the member's devices: %w", err)
 	}
 	switch {
 	case act.ProposalId != "":
 		cli.printf("the MemberRevoke is proposed (%s): other admins cosign it\n", act.ProposalId)
+		urPrintProposalWaits(ctx, cli, network, act.ProposalId)
 	case act.Pending:
 		cli.printf("the MemberRevoke is signed; its post goes again\n")
 	default:
@@ -775,7 +918,7 @@ const (
 	urAdminIdpClientAuthClientSecret  = "client_secret"
 )
 
-// ur admin idp: add here, the rest in cmd_admin_idp.go.
+// ur admin idp: add here and what a removal would do, the rest in cmd_admin_idp.go.
 func runUrAdminIdp(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	switch {
 	case urOptionBool(options, "add"):
@@ -783,7 +926,9 @@ func runUrAdminIdp(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrAdminIdpRepair(ctx, cli, options)
 	case urOptionBool(options, "readmit"):
 		return runUrAdminIdpReadmit(ctx, cli, options)
-	case urOptionBool(options, "secret"), urOptionBool(options, "remove"), urOptionBool(options, "require"):
+	case urOptionBool(options, "remove") && urOptionBool(options, "--dry-run"):
+		return runUrAdminIdpRemovePlan(ctx, cli, options)
+	case urOptionBool(options, "secret"), urOptionBool(options, "remove"), urOptionBool(options, "require"), urOptionBool(options, "optional"):
 		return runUrAdminIdpChange(ctx, cli, options)
 	default:
 		return runUrAdminIdpList(ctx, cli, options)
@@ -842,8 +987,7 @@ func readUrAdminIdpSecret(cli *urCli) (*sidecar.AdminCommandSecret, error) {
 		return nil, fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	defer tty.Close()
-	fmt.Fprint(tty, "The provider's client secret (not shown): ")
-	typed, err := tty.readSecretLine()
+	typed, err := tty.readSecretLine("The provider's client secret (not shown): ")
 	fmt.Fprint(tty, "\n")
 	defer clear(typed)
 	if err != nil {
@@ -856,6 +1000,113 @@ func readUrAdminIdpSecret(cli *urCli) (*sidecar.AdminCommandSecret, error) {
 		return nil, errors.New("the client secret is too long")
 	}
 	return sidecar.NewAdminCommandSecret(rand.Reader, typed)
+}
+
+// What POST /network/idp-remove says a provider's removal did, or with plan would do, to the people whose sign-in through
+// it held their access: a zero one says nothing.
+type urAdminIdpRemoval struct {
+	ScimRemoved         bool `json:"scim_removed"`
+	FreedMemberCount    int  `json:"freed_member_count"`
+	UnlinkedMemberCount int  `json:"unlinked_member_count"`
+	LapsedMemberCount   int  `json:"lapsed_member_count"`
+	// the first of those counted, by what the removal leaves their access at
+	Members []struct {
+		MemberId       string    `json:"member_id"`
+		Email          *string   `json:"email"`
+		Role           string    `json:"role"`
+		Access         string    `json:"access"`
+		ReauthDeadline time.Time `json:"reauth_deadline"`
+	} `json:"members"`
+	MoreMembers bool `json:"more_members"`
+}
+
+// Says what went with the IdP, who has to act and whose access stays open; with dryRun what would.
+func printUrAdminIdpRemoval(cli *urCli, removal *urAdminIdpRemoval, dryRun bool) {
+	if removal.ScimRemoved {
+		gone := "went"
+		if dryRun {
+			gone = "goes"
+		}
+		cli.printf("the SCIM bearer %s with it: ur admin scim-token issue makes the next directory's\n", gone)
+	}
+	people := func(access string, count int, line string) {
+		if count == 0 {
+			return
+		}
+		cli.printf("%s\n", line)
+		for _, member := range removal.Members {
+			if member.Access != access {
+				continue
+			}
+			email := ""
+			if member.Email != nil {
+				email = " " + *member.Email
+			}
+			cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("  %s%s %s, whose sign-in there held to %s", member.MemberId, email, member.Role,
+				member.ReauthDeadline.UTC().Format(time.RFC3339))))
+		}
+	}
+	people("open", removal.FreedMemberCount,
+		fmt.Sprintf("people whose access no longer ends by itself: %d; ur admin members remove takes out whoever the IdP had ended", removal.FreedMemberCount))
+	people("bounded", removal.UnlinkedMemberCount,
+		fmt.Sprintf("people who lose the team at their deadline unless they sign in through the next IdP: %d", removal.UnlinkedMemberCount))
+	people("over", removal.LapsedMemberCount, fmt.Sprintf("people past their deadline, who stay out: %d", removal.LapsedMemberCount))
+	if !removal.MoreMembers {
+		return
+	}
+	freed, held := 0, 0
+	for _, member := range removal.Members {
+		if member.Access == "open" {
+			freed += 1
+		} else {
+			held += 1
+		}
+	}
+	rest := func(where string) {
+		cli.printf("more people than are named here: %s\n", where)
+	}
+	if dryRun {
+		rest("ur admin members reads everybody page by page, each with the day their sign-in there holds to, until it is removed")
+		return
+	}
+	if freed < removal.FreedMemberCount {
+		// their deadline is gone with the IdP, so the members' list says nothing of it; ur admin events reads the oldest
+		// page alone, which a log that names this many has left behind
+		rest("the team's admin events name each whose access no longer ends by itself, and the console reads them to the newest")
+	}
+	if held < removal.UnlinkedMemberCount+removal.LapsedMemberCount {
+		// they keep theirs, and no event names them
+		rest("ur admin members reads everybody page by page, with the deadline of each who still has one or is past it")
+	}
+}
+
+// ur admin idp remove <idp_id> --dry-run: what the removal would do. It changes nothing, so nothing is asked on the
+// terminal.
+func runUrAdminIdpRemovePlan(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	idpId, err := sidecar.ParseId(urOptionString(options, "<idp_id>"))
+	if err != nil {
+		return errors.New("a provider is named by its id, which ur admin idp lists")
+	}
+	command, err := urAdminCommand("POST", "/network/idp-remove", map[string]any{"idp_id": idpId.String(), "plan": true})
+	if err != nil {
+		return err
+	}
+	answer := &struct {
+		Idp *urAdminIdpState `json:"idp"`
+		// the answer's own word that nothing is removed
+		Plan bool `json:"plan"`
+		urAdminIdpRemoval
+	}{}
+	if err := urAdminRun(ctx, cli, options, command, answer); err != nil {
+		return err
+	}
+	holds := func(provider *urAdminIdpProvider) bool { return provider != nil && provider.IdpId == idpId.String() }
+	if !answer.Plan || answer.Idp == nil || !slices.ContainsFunc(answer.Idp.Providers, holds) {
+		return errors.New("the server didn't say that nothing was removed. Look at ur admin idp before you run this again")
+	}
+	cli.printf("nothing is removed yet. Without %s:\n", idpId)
+	printUrAdminIdpRemoval(cli, &answer.urAdminIdpRemoval, true)
+	return nil
 }
 
 // A domain as the domain routes answer it, with the TXT record that proves it.

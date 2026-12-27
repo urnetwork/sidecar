@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -134,6 +135,73 @@ func TestLogoutOfflineKeepsState(t *testing.T) {
 	}
 	if len(world.api.removed) != 1 || len(networkFiles(t, world.backend, identity.NetworkId)) != 0 {
 		t.Error("the retried logout did not remove and wipe")
+	}
+}
+
+// ur logout on Community: the sign-out is in the log before api removes the client on it, since nothing takes that
+// client's token afterwards, so a log that does not answer leaves the client; the logout then asks for no second removal
+// and wipes. A signed removal api refuses leaves the client, which the logout removes by its id.
+func TestLogoutOnCommunityRemovesTheClientOnce(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		lost    bool
+		refused bool
+		removed int
+	}{
+		{name: "the signed removal lands"},
+		{name: "the log does not answer the first logout", lost: true},
+		{name: "api refuses the signed removal", refused: true, removed: 1},
+	} {
+		world := newTestEnrollWorld(t)
+		if err := world.enroll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+		// the generation's own repost of what was pending at its start has run, so only the logouts post
+		for {
+			number, changed := world.sidecar.runningGenerationNumber.Get()
+			if number == 1 {
+				break
+			}
+			<-changed
+		}
+		<-world.sidecar.runningGeneration().pendingDone
+		identity := world.sidecar.currentIdentity()
+		world.installAuthority(t, testAdmissionRow(identity.SidecarId, 0))
+		islandPairTestIslandMode(t, world.sidecar)
+		world.api.signedRemovalRefused = c.refused
+		if c.lost {
+			world.api.deltaAnswers = []string{"lost"}
+			if err := world.sidecar.Logout(context.Background()); !errors.Is(err, ErrSidecarLogoutPending) || len(world.api.signedRemovals) != 0 ||
+				len(networkFiles(t, world.backend, identity.NetworkId)) == 0 {
+				t.Fatalf("%s: the first logout: %v, %d signed removals", c.name, err, len(world.api.signedRemovals))
+			}
+			// nor does the retry of kept removals, which runs without a logout, end the client the sign-out posts with
+			if left, err := world.sidecar.postPendingRemoves(context.Background()); left != 1 || !errors.Is(err, ErrSidecarActPending) || len(world.api.signedRemovals) != 0 {
+				t.Fatalf("%s: %d removals stay beside a sign-out not in the log: %v, %d signed removals", c.name, left, err, len(world.api.signedRemovals))
+			}
+		}
+		if err := world.sidecar.Logout(context.Background()); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if len(world.api.signedRemovals) != 1 || !bytes.Equal(removeTestRevoke(t, world.api.signedRemovals[0]).GetSidecarId(), identity.SidecarId.Bytes()) {
+			t.Errorf("%s: %d signed removals", c.name, len(world.api.signedRemovals))
+		}
+		if len(world.api.removed) != c.removed || c.removed == 1 && world.api.removed[0] != identity.ClientId {
+			t.Errorf("%s: removed by id %v", c.name, world.api.removed)
+		}
+		asked := 0
+		for _, path := range world.api.requestedPaths() {
+			if path == "/network/remove-client" {
+				asked += 1
+			}
+		}
+		if asked != 1+c.removed {
+			t.Errorf("%s: %d removals asked for", c.name, asked)
+		}
+		if files := networkFiles(t, world.backend, identity.NetworkId); len(files) != 0 || world.sidecar.currentIdentity() != nil {
+			t.Errorf("%s: the logout left %d network files", c.name, len(files))
+		}
 	}
 }
 

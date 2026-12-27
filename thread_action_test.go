@@ -207,7 +207,8 @@ func TestThreadFinishBatchChecksEveryBranchUnderOneApproval(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	clock := newHarnessTestClock()
-	store, _ := newThreadTestStore(clock)
+	store, log := newThreadTestStore(clock)
+	log.held = true
 	approvals := 0
 	runner := &threadRecordedRunner{calls: map[string][]string{}, started: make(chan string, 2), proceed: make(chan struct{}), fail: "second"}
 	h := &Harness{threads: &harnessThreads{store: store, work: threadWorkHost{runner: runner, approve: threadTestGate(&approvals)}}}
@@ -244,6 +245,101 @@ func TestThreadFinishBatchChecksEveryBranchUnderOneApproval(t *testing.T) {
 	held, err := store.Get(ctx, second.Thread.Id)
 	if err != nil || held.Thread.State != ThreadStateOpen || held.Thread.Next != "tests fail: 2" {
 		t.Fatalf("failed thread %+v %v", held, err)
+	}
+}
+
+// Finds some repositories' work not finishable now.
+type threadPartRunner struct {
+	*threadRecordedRunner
+	refuses map[string]error
+	// nothing says how work here is merged
+	unknown string
+}
+
+// Fails for a repo that refuses, and otherwise inspects as recorded.
+func (self *threadPartRunner) Inspect(ctx context.Context, v *ThreadVersion, practice string) (*ThreadFinishStep, error) {
+	if err := self.refuses[v.Thread.Where.Repository]; err != nil {
+		return nil, err
+	}
+	step, err := self.threadRecordedRunner.Inspect(ctx, v, practice)
+	if err == nil && practice == "" && v.Thread.Where.Repository == self.unknown {
+		step.Practice = ""
+	}
+	return step, err
+}
+
+// Finish all finishes what can be finished and says of each other thread why it stays open. One repository with no
+// session once kept the whole list from being finished.
+func TestThreadFinishAllLeavesOutWhatCannotBeFinished(t *testing.T) {
+	ctx := t.Context()
+	clock := newHarnessTestClock()
+	store, _ := newThreadTestStore(clock)
+	approvals := 0
+	runner := &threadPartRunner{threadRecordedRunner: &threadRecordedRunner{calls: map[string][]string{}}, unknown: "docs",
+		refuses: map[string]error{"api": ErrThreadNoSession, "web": ErrThreadSessionBusy, "old": ErrThreadReviewChanged}}
+	h := &Harness{threads: &harnessThreads{store: store, work: threadWorkHost{runner: runner, approve: threadTestGate(&approvals)}}}
+	filed := map[string]*ThreadVersion{}
+	for _, repository := range []string{"api", "web", "old", "docs", "app"} {
+		clock.Advance(time.Second)
+		filed[repository] = threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: repository, Where: ThreadWhere{Repository: repository, Branch: "first"}})
+	}
+	all := &ThreadChoice{Verb: ThreadFinish, All: true}
+	sheet, err := h.PreviewThread(ctx, all)
+	if err != nil || sheet.Blocked != "" || sheet.Need != "" || sheet.Digest == "" || sheet.Plan == nil || len(sheet.Plan.Items) != 1 || sheet.Plan.Items[0].Repository != "app" {
+		t.Fatalf("the sheet %+v, %v", sheet, err)
+	}
+	for _, want := range []string{
+		"Stays open: api  first. Open Claude Code or another harness with sidecar on the device holding api to finish this",
+		"Stays open: web  first. The harness on the device holding web is still finishing other work in this repository",
+		"Stays open: old  first. This work changed since it was found. Review it by itself",
+		"Stays open: docs  first. Merge into main and push, or open a pull request?",
+	} {
+		if !slices.Contains(sheet.Lines, want) {
+			t.Errorf("the sheet does not say %q:\n%s", want, strings.Join(sheet.Lines, "\n"))
+		}
+	}
+	if err := h.ApplyThread(ctx, all, sheet.Digest, SidecarActConfirmed); err != nil || approvals != 1 {
+		t.Fatalf("finish: %v after %d approvals", err, approvals)
+	}
+	for repository, version := range filed {
+		held, err := store.Get(ctx, version.Thread.Id)
+		if err != nil || (held.Thread.State == ThreadStateFinished) != (repository == "app") || repository != "app" && held.EntryId != version.EntryId {
+			t.Errorf("%s is left %+v, %v", repository, held, err)
+		}
+	}
+	// with none left that can be, the sheet says what stands in the way and offers no act
+	if sheet, err := h.PreviewThread(ctx, all); err != nil || sheet.Digest != "" || sheet.Need != "" || !strings.HasPrefix(sheet.Blocked, "Open Claude Code") {
+		t.Errorf("the sheet of nothing that can be finished %+v, %v", sheet, err)
+	}
+	// and one repository's own batch still asks how its work is merged
+	if sheet, err := h.PreviewThread(ctx, &ThreadChoice{Verb: ThreadFinish, All: true, Repository: "docs"}); err != nil || sheet.Need != "practice" || sheet.Digest != "" {
+		t.Errorf("the sheet of docs %+v, %v", sheet, err)
+	}
+}
+
+// With no session to take the work up, or none installed, the sheet names the device to open one on and offers no act.
+func TestThreadFinishNamesTheDeviceWithoutASession(t *testing.T) {
+	h, store, archive := threadDropFixture(t, t.TempDir())
+	work := &h.threads.work
+	version := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: "work", Where: ThreadWhere{Repository: "/src/app", Branch: "work"}})
+	choice := &ThreadChoice{Verb: ThreadFinish, Id: threadReviewId(version.Thread.Id)}
+	for _, runner := range []ThreadFinishRunner{nil, &threadRecordedRunner{missing: true}} {
+		work.runner = runner
+		for name, where := range map[string]string{"dana-laptop": "dana-laptop", "": "the device holding /src/app"} {
+			work.drops.name = func(device Id) string {
+				if device != archive.place.Holder {
+					t.Errorf("the sheet asked for the name of %s", device)
+				}
+				return name
+			}
+			sheet, err := h.PreviewThread(t.Context(), choice)
+			if err != nil || sheet.Digest != "" || sheet.Blocked != "Open Claude Code or another harness with sidecar on "+where+" to finish this" {
+				t.Errorf("runner %T on %q: the sheet %+v, %v", runner, name, sheet, err)
+			}
+		}
+	}
+	if held, err := store.Get(t.Context(), version.Thread.Id); err != nil || held.Thread.State != ThreadStateOpen || held.Thread.WaitsOn == ThreadWaitsOnReviewer {
+		t.Fatalf("the thread after the sheets: %+v, %v", held, err)
 	}
 }
 
@@ -439,13 +535,16 @@ func TestThreadReviewPutsAwayWhatIsKeptElsewhere(t *testing.T) {
 		{what: ThreadWhatChange, where: ThreadWhere{Repository: "app", Message: strings.Repeat("k", 32), Oid: &oid},
 			line: "Drop only this thread. The work stays in jj. Restore the thread within 30 days.", note: ThreadNoteChangeDropped},
 		{what: ThreadWhatJobResult, where: ThreadWhere{Message: "job 1"},
-			line: "Drop only this thread. Restore the thread within 30 days.", note: ThreadNotePullDropped},
+			line: "Discard this result. Restore within 30 days.", note: ThreadNotePullDropped},
 	} {
 		store, _ := newThreadTestStore(nil)
 		h := &Harness{threads: &harnessThreads{store: store}}
 		filed := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: left.what, Title: "left behind", Where: left.where})
-		if _, err := h.PreviewThread(t.Context(), &ThreadChoice{Verb: ThreadFinish, Id: threadReviewId(filed.Thread.Id)}); !errors.Is(err, ErrThreadNeedsOwner) {
-			t.Fatalf("the review finished work %d: %v", left.what, err)
+		// jj alone finishes a change, and a job's result goes on in its run, which isn't open here
+		finish, err := h.PreviewThread(t.Context(), &ThreadChoice{Verb: ThreadFinish, Id: threadReviewId(filed.Thread.Id)})
+		if left.what == ThreadWhatChange && !errors.Is(err, ErrThreadNeedsOwner) ||
+			left.what == ThreadWhatJobResult && (err != nil || finish.Digest != "" || finish.BlockedBy == nil || finish.BlockedBy.Id != ThreadBlockedNoSession) {
+			t.Fatalf("the review finished work %d: %+v, %v", left.what, finish, err)
 		}
 		for _, step := range []struct {
 			verb  string
@@ -481,13 +580,14 @@ func TestThreadReviewDropsAWaitingAction(t *testing.T) {
 	filed := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatParkedCall, Title: "Action waiting for your decision",
 		Where: ThreadWhere{Message: NewId().String(), ApprovalIds: []Id{NewId()}}})
 	id := threadReviewId(filed.Thread.Id)
-	if _, err := h.PreviewThread(t.Context(), &ThreadChoice{Verb: ThreadFinish, Id: id}); !errors.Is(err, ErrThreadNeedsOwner) {
+	h.parked = newHarnessParkedCalls(h)
+	if _, err := h.PreviewThread(t.Context(), &ThreadChoice{Verb: ThreadFinish, Id: id}); !errors.Is(err, ErrThreadReviewChanged) {
 		t.Fatalf("the review let the action go ahead: %v", err)
 	}
 	choice := &ThreadChoice{Verb: ThreadDrop, Id: id}
 	preview, err := h.PreviewThread(t.Context(), choice)
 	if err != nil || preview.Blocked != "" || !slices.Equal(preview.Notes, []ThreadNote{{Id: ThreadNoteActionDropped}}) ||
-		!slices.Contains(preview.Lines, "Drop this action. An approval given later does nothing. The agent has to ask again.") {
+		!slices.Contains(preview.Lines, "An approval given later does nothing. The agent has to ask again.") {
 		t.Fatalf("the preview is %+v, %v", preview, err)
 	}
 	if err := h.ApplyThread(t.Context(), choice, preview.Digest, SidecarActConfirmed); err != nil {
@@ -509,16 +609,58 @@ func TestThreadReviewDropsAWaitingAction(t *testing.T) {
 // use whose outcome was lost.
 func TestAFinishHasItsLookupWhileItsHarnessRuns(t *testing.T) {
 	core := testComputeSidecar()
-	threads := newHarnessThreads(&Harness{clock: RealClock{}}, newHarnessSidecarThreads(core, nil))
+	threads := newHarnessThreads(&Harness{clock: RealClock{}}, newHarnessSidecarThreads(core, nil, RealClock{}))
 	lookup := core.effectLookup(SidecarActionThreadsFinish)
 	if lookup == nil {
 		t.Fatal("an approved Finish is refused before it runs")
 	}
-	if outcome, err := lookup(t.Context(), nil, nil); err != nil || outcome.State != ApprovalOutcomeUncertain {
+	// an action that doesn't read is refused, and still claims nothing
+	if outcome, err := lookup(t.Context(), nil, nil); err == nil || outcome.State != ApprovalOutcomeUncertain {
 		t.Errorf("a lost outcome: %+v, %v", outcome, err)
 	}
 	threads.close()
 	if core.effectLookup(SidecarActionThreadsFinish) != nil {
 		t.Error("the lookup outlived its Harness")
+	}
+}
+
+// Work that is gone from its branch can still be dropped, though nothing is left to archive or remove: the sheet says that
+// only the thread closes, and the Restore of a thread closed so says that its work does not come back. The review shows
+// that nobody knows who took the work away.
+func TestThreadDropOfWorkAlreadyGone(t *testing.T) {
+	fixture := newThreadPullsWorld(t)
+	tip := fixture.branch("lost", fixture.clock.Now())
+	fixture.scan()
+	fixture.git("branch", "-q", "-D", "lost")
+	fixture.scan()
+	gone := fixture.thread("lost")
+	if view := harnessThreadViewOf(&ThreadVersion{Thread: gone}); view.State != "gone unmerged" || !strings.HasSuffix(view.Closed, ", by unknown") {
+		t.Fatalf("shown as %+v", view)
+	}
+	h := &Harness{clock: fixture.clock, threads: &harnessThreads{store: fixture.store}}
+	decide := func(verb string, want ...string) {
+		t.Helper()
+		choice := &ThreadChoice{Verb: verb, Id: threadReviewId(gone.Id)}
+		sheet, err := h.PreviewThread(t.Context(), choice)
+		if err != nil || sheet.Blocked != "" {
+			t.Fatalf("the sheet of %s: %+v, %v", verb, sheet, err)
+		}
+		for _, line := range want {
+			if !slices.Contains(sheet.Lines, line) {
+				t.Fatalf("the sheet of %s says %q, not %q", verb, sheet.Lines, line)
+			}
+		}
+		if err := h.ApplyThread(t.Context(), choice, sheet.Digest, SidecarActConfirmed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decide(ThreadDrop, "Drop only this thread. Its work is already gone from the branch, so nothing is removed. Restore the thread within 30 days.",
+		"Last commit "+tip)
+	if dropped := fixture.thread("lost"); dropped.State != ThreadStateDropped || dropped.Close == nil || dropped.Close.Text != "Dropped, its work already gone" {
+		t.Fatalf("dropped as %+v", dropped)
+	}
+	decide(ThreadRestore, "Reopen this thread. Its work is not brought back.")
+	if again := fixture.thread("lost"); again.State != ThreadStateOpen {
+		t.Fatalf("restored as %+v", again)
 	}
 }

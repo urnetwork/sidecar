@@ -132,10 +132,14 @@ type EnclaveIndexerVerification struct {
 // The device's current verifier: the one installed, else the device's own (enclave_indexer_check.go), which every
 // Sidecar has. All calls run outside the lock.
 type enclaveMailboxComponent struct {
+	// The device's own check (enclave_indexer_check.go), and the one its host installed in its place.
 	check *enclaveIndexerCheck
 
 	stateLock    sync.Mutex
 	verification *EnclaveIndexerVerification
+	// Who runs the incarnation last seen, for the device's notice.
+	provider   string
+	providerOf Id
 }
 
 func (self *enclaveMailboxComponent) current() *EnclaveIndexerVerification {
@@ -150,14 +154,15 @@ func (self *enclaveMailboxComponent) current() *EnclaveIndexerVerification {
 // Keep per-device verification separate from the host's provider account.
 const enclaveMailboxComponentName = "enclave-mailbox"
 
-// Install the device component with the device's own look at the indexer.
+// Install the device component, which checks the indexer itself.
 func init() {
 	registerComputeComponent(enclaveMailboxComponentName, func(sidecar *Sidecar) (*enclaveMailboxComponent, error) {
 		return &enclaveMailboxComponent{check: newEnclaveIndexerCheck(sidecar)}, nil
 	}, nil)
 }
 
-// Binds another evidence verifier, signed services and receipt judgment than the device's own, until the returned func.
+// Binds the host's own evidence verifier, signed services and receipt
+// judgment in place of the device's, until the returned func.
 func (self *Sidecar) InstallEnclaveIndexerVerification(verification EnclaveIndexerVerification) (func(), error) {
 	if verification.Verify == nil || verification.Services == nil || verification.Receives == nil {
 		return nil, ErrEnclaveIndexerGrant
@@ -211,7 +216,8 @@ func (self *Sidecar) EnclaveIndexerGrant() (*EnclaveIndexerGrant, error) {
 	if err != nil {
 		return nil, err
 	}
-	grant := &EnclaveIndexerGrant{Seats: self.enclaveIndexerSeats(), Config: config, State: self.verifiedConfigState, Clock: self.clock}
+	grant := &EnclaveIndexerGrant{Seats: self.enclaveIndexerSeats(), Config: config, State: self.verifiedConfigState, Clock: self.clock,
+		Tries: self.enclaveSettings().IndexerReviewTryCount}
 	verification := component.current()
 	if verification == nil {
 		return grant, nil

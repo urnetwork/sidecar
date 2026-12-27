@@ -118,14 +118,17 @@ var (
 	// urTunPrivilegeError, which is this error too.
 	errUrTunPrivilege = errors.New("ur tun needs CAP_NET_ADMIN or root in the daemon: grant ur the capability " +
 		"(sudo setcap cap_net_admin=ep \"$(command -v ur)\") and run ur again, or run the daemon as root; " +
+		"a container takes --cap-add NET_ADMIN --device /dev/net/tun; " +
 		"ur bridge works without it over the userspace stack")
 	// The host has no tun device to clone.
-	errUrTunNoDevice = errors.New("this host has no /dev/net/tun: load the tun module, or pass --device /dev/net/tun " +
-		"to a container")
+	errUrTunNoDevice = errors.New("this host has no /dev/net/tun: load the tun module, or give a container " +
+		"--cap-add NET_ADMIN --device /dev/net/tun")
 	// An app's bridge holds the block on this host (§17.11's yield).
 	errUrTunYield = errors.New("ur tun yields to the app's bridge")
 	// The tun is closed.
 	errUrTunClosed = errors.New("ur tun is down")
+	// A dial to an address of the network that ur tun has no route for on this host.
+	errUrTunCarriesNot = errors.New("ur tun has no route on this host for the address")
 	// A read dropped segments its batch had no room for; the read goes on.
 	errUrTunSegmentsDropped = errors.New("segments dropped")
 	// The default route stays off the tun where the plan takes it, for the reason it wraps; the sync tries again.
@@ -212,6 +215,10 @@ type urTunSettings struct {
 	// exits rather than mixing with it.
 	ExitsTable uint32
 	ExitsMark  uint32
+	// The mark the daemon's own connect sockets carry whether or not the tun takes the default route, which stays on
+	// them as the exits come off: 0, none, but in an enclave its firewall's transport mark, without which nothing of
+	// the daemon's own leaves (DESIGN-COMPUTE §11.8's host's interface row).
+	StandingMark uint32
 	// The priority of the first of the exits' two rules, `lookup main suppress_prefixlength 0`; the second, `not fwmark
 	// <mark> lookup <table>`, takes the one after: 32760, so both run before the main table's rule at 32766 and the
 	// first before the second, which is what keeps the host's own non-default routes ahead of the tun.
@@ -339,6 +346,15 @@ type urTunSystem interface {
 	LocalAddresses(name string, exclude []netip.Addr) ([]netip.Addr, error)
 	// Calls changed on each change of addresses or routes the platform reports, until ctx ends. changed never blocks.
 	WatchLocal(ctx context.Context, changed func()) error
+}
+
+// A platform whose resolver keeps the zones outside the tun's device, so that they outlive a tun whose daemon was killed
+// or lost its power: macOS's files and Windows' rule. Until they go, every name under the network's zone, a published
+// app's among them, asks an address nothing answers at. Linux's go with the device's link.
+type urTunPastEndSystem interface {
+	// Takes off what the resolver still holds of a tun of the device name; nothing held is no error. For a name whose
+	// tun is not open.
+	ClearPastEnd(name string)
 }
 
 // The platform's half where ur tun runs: tun_linux.go sets it at M4, tun_darwin.go and tun_windows.go at M6. Nil
@@ -548,10 +564,13 @@ type urTun struct {
 	localKnown bool
 }
 
+// What the device name of every instance begins with.
+const urTunDevicePrefix = "ur-"
+
 // The device name of an instance: ur-<instance> where it fits maxByteCount, else ur- and as many hex digits of SHA-256
 // over a domain and the instance's name as fit, as the app group's socket names a long instance (daemon_pair.go).
 func urTunDeviceName(instance string, maxByteCount int) string {
-	const prefix = "ur-"
+	const prefix = urTunDevicePrefix
 	if name := prefix + instance; len(name) <= maxByteCount {
 		return name
 	}
@@ -670,6 +689,15 @@ func (self *urTun) startTranslator(prefixOf func() (netip.Prefix, error)) {
 		return
 	}
 	self.translator = translatorBridge
+}
+
+// The status after a sync of its own, so it shows what the bridge, the choices and the destination give now.
+func (self *urTun) synced() *urTunStatus {
+	if err := self.sync(); err != nil {
+		// the loop tries it again, as it does a sync of its own that failed
+		self.wantSync()
+	}
+	return self.status()
 }
 
 // Wakes sync, coalescing with a wake already pending. Never blocks: the bridge's change callback.
@@ -909,8 +937,8 @@ func (self *urTun) writeDevice(packet []byte) error {
 	if self.writeClosed {
 		return errUrTunClosed
 	}
-	// room for a reply to the translator's address, which grows by IPv6's larger header, and a fragment's, on its way
-	// back
+	// room for a reply to the translator's address, which grows by IPv6's larger header, and a fragment's or that of the
+	// packet an error quotes, on its way back
 	byteCount := headroom + len(packet) + device.BridgeTranslateReplyGrowth
 	if cap(self.writeBuffer) < byteCount {
 		self.writeBuffer = make([]byte, byteCount)

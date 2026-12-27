@@ -5,9 +5,14 @@ package computeservice
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	operator "github.com/urnetwork/operator-core"
+
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 )
@@ -68,6 +73,99 @@ func TestEnclaveIntervalMeterGridAndDeadline(t *testing.T) {
 	recovered := slots(int(settings.OpReleaseAfter/step), now, time.Time{})
 	if recovered[0].first || !recovered[0].start.After(now.Add(-settings.OpReleaseAfter)) {
 		t.Fatal("the recovery pass reopened an expired reservation")
+	}
+}
+
+// A run that ends on the grid gives back the interval it reserved at that
+// instant, whether a stop or a funding cut ended it.
+func TestEnclaveIntervalMeterReleasesTheIntervalAtItsEnd(t *testing.T) {
+	settings := model.DefaultComputeLedgerSettings()
+	step := settings.EnclaveInterval
+	end := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
+	from := end.Add(-3 * step)
+	for _, test := range []struct {
+		until time.Time
+		cut   time.Time
+		now   time.Time
+		want  []time.Time
+	}{
+		{now: end},
+		{until: end, now: end, want: []time.Time{end}},
+		{until: end, now: end.Add(step), want: []time.Time{end}},
+		{cut: end, now: end, want: []time.Time{end}},
+		{until: end, cut: end, now: end, want: []time.Time{end}},
+		{until: end, cut: end.Add(-step), now: end, want: []time.Time{end.Add(-step), end}},
+		{until: end.Add(-time.Second), now: end},
+		{cut: end.Add(step), now: end},
+		{until: end, now: end.Add(settings.OpReleaseAfter)},
+	} {
+		window := &EnclaveRunWindow{RunningFrom: from, RunningUntil: test.until}
+		got := enclaveMeterExcluded(settings, window, test.now, test.cut)
+		if !slices.EqualFunc(got, test.want, time.Time.Equal) {
+			t.Fatalf("a run to %s cut at %s releases %v at %s, want %v", test.until, test.cut, got, test.now, test.want)
+		}
+	}
+}
+
+// A ledger that holds no operation: it notes the one each transaction voids, and answers no read.
+type testEnclaveReleaseDb struct {
+	operator.DbTx
+	voided []operator.Id
+}
+
+func (self *testEnclaveReleaseDb) Db(context.Context, func(operator.DbConn) error, ...operator.DbOption) error {
+	return errors.New("a release reads in its transaction")
+}
+
+// Runs the one transaction a release makes.
+func (self *testEnclaveReleaseDb) Tx(ctx context.Context, callback func(operator.DbTx) error, options ...operator.DbOption) error {
+	return callback(self)
+}
+
+// Notes the operation an update names, and finds none.
+func (self *testEnclaveReleaseDb) Query(ctx context.Context, sql string, args ...any) (operator.DbRows, error) {
+	if strings.Contains(sql, "UPDATE compute_op SET state") {
+		self.voided = append(self.voided, args[0].(operator.Id))
+	}
+	return &testEnclaveNoRows{}, nil
+}
+
+// The rows of a query that finds none.
+type testEnclaveNoRows struct {
+	operator.DbRows
+}
+
+func (self *testEnclaveNoRows) Next() bool { return false }
+
+func (self *testEnclaveNoRows) Err() error { return nil }
+
+func (self *testEnclaveNoRows) Close() {}
+
+// A pass gives back what the run reserved at its end before it bills the run, whether the end was a stop's or a cut's,
+// and gives nothing back of a run that goes on. The run here names no time it was asked for, so its bill ends there.
+func TestEnclaveIntervalMeterGivesBackTheIntervalAtItsEndAsItBills(t *testing.T) {
+	settings := model.DefaultComputeLedgerSettings()
+	step := settings.EnclaveInterval
+	end := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
+	source := controller.ComputeEnclaveChargeSource{NetworkId: sidecar.NewId(), EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
+	key, _, err := controller.ComputeOpKeyForInterval(settings, source.EnclaveId, source.Incarnation, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		until time.Time
+		cut   time.Time
+		want  []operator.Id
+	}{{until: end, want: []operator.Id{key}}, {cut: end, want: []operator.Id{key}}, {until: end.Add(-time.Second)}, {}} {
+		db := &testEnclaveReleaseDb{}
+		run := &enclaveMeterRun{
+			meter:  &EnclaveIntervalMeter{first: &EnclaveFirstIntervalAccounting{store: NewEnclaveStore(&testEnclaveWindowEnv{db: db}), settings: settings}},
+			window: &EnclaveRunWindow{Ref: EnclaveIncarnation{NetworkId: source.NetworkId, EnclaveId: source.EnclaveId, Incarnation: 1}, RunningFrom: end.Add(-step), RunningUntil: test.until},
+			source: source, check: func() error { return nil },
+		}
+		if err := run.bill(t.Context(), end, test.cut); !errors.Is(err, controller.ErrComputeLedgerArgs) || !slices.Equal(db.voided, test.want) {
+			t.Errorf("a run to %s cut at %s gives back %v, want %v: %v", test.until, test.cut, db.voided, test.want, err)
+		}
 	}
 }
 

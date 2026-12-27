@@ -28,6 +28,8 @@ import (
 	"fmt"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -96,5 +98,8 @@ func (self *EvsRepo) CancelDrop(ctx context.Context, args *EvsCancelDropArgs) (*
 	if err != nil {
 		return nil, err
 	}
+	cancelled := proto.CloneOf(status)
+	cancelled.State = protocol.EvsDropState_EVS_DROP_CANCELLED
+	self.keepDropWord(cancelled)
 	return &EvsCancelDropResult{PushId: pushId, Version: version, DropId: args.DropId, DropVersion: status.GetVersion()}, nil
 }

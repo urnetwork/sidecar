@@ -101,14 +101,16 @@ func (self *Sidecar) daemonSafetyApprovalScope() (safetyApprovalScope, error) {
 	identity := self.safetyApprovalIdentity()
 	follower := self.ConfigFollower()
 	if identity == nil || self.instance == nil || follower == nil || follower.sidecar != self {
-		return safetyApprovalScope{}, ErrHarnessConfigUnavailable
+		return safetyApprovalScope{}, fmt.Errorf("%w: this device follows no network's config", ErrHarnessConfigUnavailable)
 	}
 	instanceState, instanceChanged := self.instance.State()
 	client, followerChanged := follower.daemonApprovalClient(identity.NetworkId)
+	if instanceState != SidecarInstanceOpen || client == nil || client.NetworkId() != identity.NetworkId || client.Fork() != nil {
+		return safetyApprovalScope{}, fmt.Errorf("%w: the network's config does not stand verified here", ErrHarnessConfigUnavailable)
+	}
 	evs := self.installedDaemonApprovalEvs()
-	if instanceState != SidecarInstanceOpen || client == nil || evs == nil || evs.NetworkId() != identity.NetworkId ||
-		client.NetworkId() != identity.NetworkId || client.Fork() != nil {
-		return safetyApprovalScope{}, ErrHarnessConfigUnavailable
+	if evs == nil || evs.NetworkId() != identity.NetworkId {
+		return safetyApprovalScope{}, fmt.Errorf("%w: the vault's client is not attached", ErrHarnessConfigUnavailable)
 	}
 	state := client.State()
 	self.authorities.stateLock.Lock()
@@ -117,7 +119,7 @@ func (self *Sidecar) daemonSafetyApprovalScope() (safetyApprovalScope, error) {
 	self.authorities.stateLock.Unlock()
 	if authority == nil || authority.client != client || state == nil || state.NetworkId() != identity.NetworkId ||
 		!bytes.Equal(state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey) {
-		return safetyApprovalScope{}, ErrHarnessConfigUnavailable
+		return safetyApprovalScope{}, fmt.Errorf("%w: the network's config does not vouch for this device", ErrHarnessConfigUnavailable)
 	}
 	return safetyApprovalScope{
 		follower: follower, lifetime: follower.ctx, identity: identity, client: client, state: state, evs: evs,
@@ -143,7 +145,7 @@ func (self *SidecarConfigFollower) daemonApprovalClient(networkId Id) (*ConfigCl
 func (self *Sidecar) observeDaemonApprovalEvs(scope safetyApprovalScope) error {
 	evs := self.installedDaemonApprovalEvs()
 	if evs != scope.evs || evs.args.Config == nil || evs.args.Identity == nil {
-		return ErrHarnessConfigUnavailable
+		return fmt.Errorf("%w: the vault's client was replaced", ErrHarnessConfigUnavailable)
 	}
 	state, _ := evs.args.Config().(*ConfigState)
 	identity := evs.args.Identity()
@@ -151,7 +153,7 @@ func (self *Sidecar) observeDaemonApprovalEvs(scope safetyApprovalScope) error {
 		identity.SidecarId != scope.identity.SidecarId || identity.ClientId != scope.identity.ClientId ||
 		identity.Generation != scope.identity.Generation ||
 		!bytes.Equal(identity.IdentityPublicKey, scope.identity.IdentityPublicKey) {
-		return ErrHarnessConfigUnavailable
+		return fmt.Errorf("%w: the vault's client judges by another config or identity", ErrHarnessConfigUnavailable)
 	}
 	return nil
 }
@@ -162,22 +164,23 @@ func (self *Sidecar) checkDaemonSafetyApprovalScope(scope safetyApprovalScope) e
 		return err
 	}
 	if self.installedDaemonApprovalEvs() != scope.evs || self.ConfigFollower() != scope.follower {
-		return ErrHarnessConfigUnavailable
+		return fmt.Errorf("%w: the vault's client was replaced", ErrHarnessConfigUnavailable)
 	}
 	client, changed := scope.follower.daemonApprovalClient(scope.identity.NetworkId)
 	if client != scope.client || changed != scope.followerChanged {
-		return ErrHarnessConfigUnavailable
+		return errHarnessConfigStopped
 	}
 	return nil
 }
 
 // Reads the daemon's attached EVS client from the component registry without invoking a client callback.
+// None while a replica opens or closes, which can hold the lock for long.
 func (self *Sidecar) installedDaemonApprovalEvs() *EvsClient {
-	if !self.memberReplicaLock.TryLock() {
+	if !self.memberReplicaLock.TryRLock() {
 		return nil
 	}
 	hasReplica := self.memberReplica != nil
-	self.memberReplicaLock.Unlock()
+	self.memberReplicaLock.RUnlock()
 	leg, ok := self.leg.(*sidecarConnectLeg)
 	if !ok || hasReplica {
 		return nil

@@ -101,6 +101,9 @@ const (
 	ApprovalNoteImportOnline     = "import_online"
 	ApprovalNoteImportReadsAll   = "import_reads_all"
 	ApprovalNoteImportReadsRepos = "import_reads_repos"
+	// What its model costs by this device's own list, price, and that this device can't read it.
+	ApprovalNoteImportPrice       = "import_price"
+	ApprovalNoteImportPriceUnread = "import_price_unread"
 )
 
 // The ids of the notes that say why this device takes no approval of a request, each a warning of its own.
@@ -124,6 +127,8 @@ const (
 	ApprovalNoteLinkUnknown = "link_unknown"
 	// The files of a support message, which only the conversation's card shows.
 	ApprovalNoteSupportFiles = "support_files"
+	// A file of it is an image, whose hidden parts go too.
+	ApprovalNoteSupportImage = "support_image"
 	// The calendar link a write names: this device reads none, or could not read it; it is gone; it leads elsewhere now.
 	ApprovalNoteCalendarLinkUnread  = "calendar_link_unread"
 	ApprovalNoteCalendarLinkGone    = "calendar_link_gone"

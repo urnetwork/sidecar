@@ -55,6 +55,8 @@ type mailConfigTestRepo struct {
 	failReads    error
 	unreadBelow  map[string]bool
 	unwalked     map[string]bool
+	// paths whose newest version does not open
+	unopened map[string]bool
 }
 
 func newMailConfigTestRepo() *mailConfigTestRepo {
@@ -158,6 +160,9 @@ func (self *mailConfigTestStore) Read(ctx context.Context, path string, maxByteC
 	newest := self.repo.newestWithLock(path)
 	if newest == nil || newest.removed {
 		return nil, 0, ErrEvsPathAbsent
+	}
+	if self.repo.unopened[path] {
+		return nil, 0, fmt.Errorf("%w: a record", ErrEvsSealInvalid)
 	}
 	if maxByteCount < len(newest.content) {
 		return nil, 0, ErrMailStoreTooLarge
@@ -284,6 +289,9 @@ func (self *mailConfigTestStore) ReadVersion(ctx context.Context, path string, v
 	defer self.repo.stateLock.Unlock()
 	for _, held := range self.repo.pathVersions[path] {
 		if held.version == version && !held.removed {
+			if held == self.repo.newestWithLock(path) && self.repo.unopened[path] {
+				return nil, fmt.Errorf("%w: a record", ErrEvsSealInvalid)
+			}
 			if maxByteCount < len(held.content) {
 				return nil, ErrMailStoreTooLarge
 			}
@@ -389,6 +397,11 @@ func (self *mailConfigTestAuthority) roles(owners []Id, admins []Id) {
 	self.owners, self.admins = owners, admins
 }
 
+// The test's authority keeps no history: a version counts while its signer may change the record.
+func (self *mailConfigTestAuthority) ChangedRecord(signerSidecarId Id, mailboxRepoId Id, authPosition uint64) bool {
+	return self.MayChangeRecord(signerSidecarId, mailboxRepoId)
+}
+
 func (self *mailConfigTestAuthority) grant(sidecarId Id, aliases ...string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -411,8 +424,23 @@ type mailConfigTestGate struct {
 	actions   []*SidecarAction
 	runCount  int
 	pending   bool
-	refusal   error
-	standing  bool
+	// Whether the person has answered yes in the request's log, which the gate reads as its status is asked alone.
+	answered bool
+	refusal  error
+	standing bool
+}
+
+// Where a held action's request stands, its log asked first.
+func (self *mailConfigTestGate) ApprovalStatus(ctx context.Context, approvalId Id) (*ApprovalStatus, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.answered {
+		self.pending = false
+	}
+	if self.pending {
+		return &ApprovalStatus{ApprovalId: approvalId, State: ApprovalStatusPending}, nil
+	}
+	return &ApprovalStatus{ApprovalId: approvalId, State: ApprovalStatusApproved}, nil
 }
 
 func newMailConfigTestGate() *mailConfigTestGate {
@@ -438,7 +466,17 @@ func (self *mailConfigTestGate) Authorize(ctx context.Context, action *SidecarAc
 		case self.lookups[action.Kind] == nil:
 			return nil, errors.New("a kind with no registered lookup is refused before its reserve")
 		}
-		if outcome := self.outcomes[string(action.Canonical)]; outcome != nil && outcome.State != ApprovalOutcomeUncertain {
+		outcome := self.outcomes[string(action.Canonical)]
+		if ended, ok := action.Effect.(SidecarEndedEffect); ok && outcome != nil && outcome.State == ApprovalOutcomeDone &&
+			ended.Ended(ctx, bytes.Clone(outcome.EffectRef), time.UnixMilli(1793923200000)) {
+			// what the use did has ended since, so it speaks for no call made now (ApprovalGate.candidate)
+			outcome = nil
+		}
+		if again, ok := action.Effect.(SidecarReaskedEffect); ok && outcome != nil && outcome.State == ApprovalOutcomeNotDone && again.AsksAgain() {
+			// the use did nothing, and the person, asked again, says yes
+			outcome = nil
+		}
+		if outcome != nil && outcome.State != ApprovalOutcomeUncertain {
 			return &SidecarOutcome{State: outcome.State, EffectRef: bytes.Clone(outcome.EffectRef), RecordedTime: outcome.RecordedTime}, nil
 		}
 		self.runCount += 1
@@ -1886,7 +1924,8 @@ func TestMailConfigOverEvsKeepsAliasesFromTheServer(t *testing.T) {
 
 // MailConfigAclAuthority over the installed engine: a record is honored while policy grants its creator the alias's
 // listen, as the device's own alias detail says; a mailbox's records change only from a consented device of its
-// owner and a group repo's only from its admins; no engine, no state and any other repo allow nothing.
+// owner, a group repo's only from its admins, and the admin inbox's only from those whose member is an Owner or Admin; no
+// engine, no state and any other repo allow nothing.
 func TestMailConfigAclAuthorityReadsTheInstalledState(t *testing.T) {
 	world := newAclCompileWorld("mailcfg authority")
 	owner := world.member("owner@acme.example", bridge.MemberRole_MEMBER_ROLE_OWNER)
@@ -1925,6 +1964,15 @@ func TestMailConfigAclAuthorityReadsTheInstalledState(t *testing.T) {
 	vaultId, _ := fixture.repo(protocol.RepoKind_REPO_KIND_VAULT, ownerId)
 	groupId, group := fixture.repo(protocol.RepoKind_REPO_KIND_GENERAL, Id{})
 	group.Admins = []*protocol.AclRepoAdminRow{{SidecarId: otherLaptop.Bytes(), Signer: otherLaptop.Bytes(), At: fixture.next()}}
+	// the admin inbox, whose rows name a device of the Owner's, one of a member who is an admin no longer, and one of the
+	// Owner's that left since, whose records stand
+	adminInboxId, adminInbox := fixture.repo(protocol.RepoKind_REPO_KIND_GENERAL, Id{})
+	adminInbox.Inbox = protocol.RepoInbox_REPO_INBOX_ADMIN
+	leftLaptop := fixture.invitedDevice(ownerId)
+	fixture.admission(leftLaptop).Row.RevokedAt = fixture.next()
+	for _, adminId := range []Id{laptop, otherLaptop, leftLaptop} {
+		adminInbox.Admins = append(adminInbox.Admins, &protocol.AclRepoAdminRow{SidecarId: adminId.Bytes(), Signer: laptop.Bytes(), At: fixture.next()})
+	}
 	engine = NewAclEngine(laptop, nil, nil, nil)
 	if err := engine.Install(fixture.state(t), nil); err != nil {
 		t.Fatal(err)
@@ -1939,6 +1987,9 @@ func TestMailConfigAclAuthorityReadsTheInstalledState(t *testing.T) {
 		{signerId: otherLaptop, repoId: mailboxId, want: false},
 		{signerId: otherLaptop, repoId: groupId, want: true},
 		{signerId: laptop, repoId: groupId, want: false},
+		{signerId: laptop, repoId: adminInboxId, want: true},
+		{signerId: otherLaptop, repoId: adminInboxId, want: false},
+		{signerId: leftLaptop, repoId: adminInboxId, want: true},
 		{signerId: laptop, repoId: vaultId, want: false},
 		{signerId: laptop, repoId: evsTestId("a repo the state does not hold"), want: false},
 		{signerId: evsTestId("no sidecar"), repoId: mailboxId, want: false},
@@ -1955,6 +2006,77 @@ func TestMailConfigAclAuthorityReadsTheInstalledState(t *testing.T) {
 	for _, empty := range []*MailConfigAclAuthority{nil, {}, {Engine: NewAclEngine(laptop, nil, nil, nil)}} {
 		if empty.HonorsRecord(laptop, AclMailAddress{Alias: "ops-pager", MailboxRepoId: mailboxId}, aclTestNow) || empty.MayChangeRecord(laptop, mailboxId) {
 			t.Error("an authority with nothing installed allowed something")
+		}
+	}
+}
+
+// A removed device's addresses go on taking mail by its member's grant and end with the grant or the member (§15.8);
+// what it signed while it stood still counts, so a label a lost phone burned stays burned, and nothing it signs after
+// its removal does, nor may it change a record now.
+func TestMailConfigAclAuthorityKeepsARemovedDevicesRecords(t *testing.T) {
+	world := newAclCompileWorld("mailcfg removed device")
+	owner := world.member("owner@acme.example", bridge.MemberRole_MEMBER_ROLE_OWNER)
+	reader, lost := world.device("reader", owner), world.device("lost", owner)
+	world.setPolicy(t, `{
+  "grants": [
+    { "src": ["autogroup:member"], "dst": ["mail:ops-*"], "allow": ["listen"] },
+  ],
+}`)
+	for _, row := range world.sidecars {
+		if bytes.Equal(row.GetSidecarId(), lost.Bytes()) {
+			world.position += 1
+			row.RevokedAt = world.position
+		}
+	}
+	local, err := CompileAclLocal(world.input())
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := NewAclEngine(reader, nil, nil, nil)
+	if err := engine.Install(world.state(t), local); err != nil {
+		t.Fatal(err)
+	}
+	authority := &MailConfigAclAuthority{Engine: engine}
+	if !authority.HonorsRecord(lost, AclMailAddress{Alias: "ops-pager"}, aclTestNow) {
+		t.Error("a removed device's address no longer takes mail")
+	}
+	if authority.HonorsRecord(lost, AclMailAddress{Alias: "sales"}, aclTestNow) || authority.HonorsRecord(evsTestId("no sidecar"), AclMailAddress{Alias: "ops-pager"}, aclTestNow) {
+		t.Error("an address outside its creator's grant is honored")
+	}
+	if decision := engine.AllowAlias(AclSidecarSubject(lost), protocol.AclAction_ACL_ACTION_LISTEN, AclMailAddress{Alias: "ops-pager"}, aclTestNow); decision.Allowed {
+		t.Error("the removed device itself may still listen")
+	}
+
+	fixture := newAclTestFixture()
+	ownerId, otherId := fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER), fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	phone, laptop := fixture.invitedDevice(ownerId), fixture.invitedDevice(otherId)
+	mailboxId, _ := fixture.repo(protocol.RepoKind_REPO_KIND_MAILBOX, ownerId)
+	othersId, _ := fixture.repo(protocol.RepoKind_REPO_KIND_MAILBOX, otherId)
+	admittedAt, stood, removedAt := fixture.admission(phone).Row.GetAdmittedAt(), fixture.next(), fixture.next()
+	fixture.admission(phone).Row.RevokedAt = removedAt
+	fixture.admission(phone).Row.RevokeReason = bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST
+	engine = NewAclEngine(laptop, nil, nil, nil)
+	if err := engine.Install(fixture.state(t), nil); err != nil {
+		t.Fatal(err)
+	}
+	authority = &MailConfigAclAuthority{Engine: engine}
+	if authority.MayChangeRecord(phone, mailboxId) {
+		t.Error("a removed device may change a record now")
+	}
+	for _, c := range []struct {
+		what         string
+		repoId       Id
+		authPosition uint64
+		want         bool
+	}{
+		{what: "while it stood", repoId: mailboxId, authPosition: stood, want: true},
+		{what: "at its removal", repoId: mailboxId, authPosition: removedAt},
+		{what: "after its removal", repoId: mailboxId, authPosition: removedAt + 1},
+		{what: "before its admission", repoId: mailboxId, authPosition: admittedAt - 1},
+		{what: "another member's mailbox", repoId: othersId, authPosition: stood},
+	} {
+		if got := authority.ChangedRecord(phone, c.repoId, c.authPosition); got != c.want {
+			t.Errorf("a version the removed device signed %s: counts %t", c.what, got)
 		}
 	}
 }
@@ -2329,6 +2451,65 @@ func TestMailConfigAclAuthorityMayEndAdmin(t *testing.T) {
 		if empty.MayEndAdminRecord(owner, member) {
 			t.Error("an authority with nothing installed allowed something")
 		}
+	}
+}
+
+// One record whose bytes do not open stops no other address's mail: a Sync that ended at it left a restarted device
+// answering for no address at all, for as long as the file stood. A reader that held the record goes on with it, and a
+// fresh one answers an error for that address alone, never that the address is unknown, until the path opens again.
+func TestMailConfigARecordThatDoesNotOpenStopsNoOther(t *testing.T) {
+	ctx := t.Context()
+	repo, authority := newMailConfigTestWorld(t)
+	phone := newMailConfigTestDevice(t, repo, authority, testMailConfigPhoneId, nil)
+	desktop := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
+	phone.createId(t, "ada")
+	desktop.sync(t)
+	phone.createId(t, "grace")
+	path := testMailConfigAddressPath(t, "ada@acme.root.example")
+	repo.commit(path, testMailConfigPhoneId, []byte("no record"))
+	opens := func(yes bool) {
+		repo.stateLock.Lock()
+		defer repo.stateLock.Unlock()
+		repo.unopened = map[string]bool{path: !yes}
+	}
+	opens(false)
+
+	desktop.sync(t)
+	for _, address := range []string{"ada@acme.root.example", "grace@acme.root.example"} {
+		if lookup := desktop.resolve(t, address); !lookup.Known {
+			t.Fatalf("a reader that held the record, %s: %+v", address, lookup)
+		}
+	}
+	fresh := newMailConfigTestDevice(t, repo, authority, testMailConfigOtherId, nil)
+	fresh.sync(t)
+	if lookup := fresh.resolve(t, "grace@acme.root.example"); !lookup.Known {
+		t.Fatalf("another address: %+v", lookup)
+	}
+	if lookup := fresh.resolve(t, "nobody@acme.root.example"); lookup.Known {
+		t.Fatalf("an address no record holds: %+v", lookup)
+	}
+	ada := testMailConfigRecipient(t, "ada@acme.root.example")
+	for _, wait := range []time.Duration{0, fresh.config.settings.MissRefreshInterval} {
+		fresh.clock.now = fresh.clock.now.Add(wait)
+		if lookup, err := fresh.config.Resolve(ctx, ada); !errors.Is(err, ErrMailConfigUnopened) || lookup.Known {
+			t.Fatalf("the record that does not open, %s on: %+v, %v", wait, lookup, err)
+		}
+	}
+	if lookup, err := fresh.config.resolveSince(ctx, ada, 0); !errors.Is(err, ErrMailConfigUnopened) || lookup.Known {
+		t.Fatalf("a receiver's lasting answer: %+v, %v", lookup, err)
+	}
+	if _, err := fresh.config.groupInboxes(nil); !errors.Is(err, ErrMailConfigNotSynced) {
+		t.Fatalf("a table with a record it cannot open says which repos are inboxes: %v", err)
+	}
+	if reasons := fresh.alarmReasons(); !slices.Equal(reasons, []MailConfigAlarmReason{MailConfigAlarmInvalid}) || !fresh.config.holdsUnopened() {
+		t.Fatalf("alarms %v", reasons)
+	}
+
+	// the version opens now, and is no record: the one before it stands
+	opens(true)
+	fresh.sync(t)
+	if lookup := fresh.resolve(t, "ada@acme.root.example"); !lookup.Known || fresh.config.holdsUnopened() {
+		t.Fatalf("once the path opens: %+v", lookup)
 	}
 }
 

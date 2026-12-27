@@ -12,10 +12,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A device with no entry asks at its sync; a device that holds the value seals it one at its next and removes the
@@ -545,5 +550,47 @@ func TestDeviceSealAskRefusals(t *testing.T) {
 	}
 	if world.file(repoId, deviceSealAskDirectory+"/"+name) == nil {
 		t.Error("a file that is no ask was removed")
+	}
+}
+
+// evs refuses a repo the moment another of the member's devices deletes it. The reading device then follows the log and
+// takes the repo as gone, and takes no other refusal so.
+func TestDeviceSealRepoDeletedElsewhere(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	create := func(label string) Id {
+		repoId := testConfigId(label)
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+			Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_SECRET})
+		return repoId
+	}
+	deletedRepoId, standingRepoId := create("connection deleted elsewhere"), create("connection that stands")
+	world.publish()
+	client := world.client(nil)
+	world.caughtUp(client)
+	core := &Sidecar{}
+	core.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerStanding), client: client, cancel: func() {}})
+	store := &deviceSealSidecarStore{sidecar: core}
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{
+		Header: net.header(), RepoId: deletedRepoId.Bytes(), DeletionId: NewId().Bytes(), Now: true})
+	world.publish()
+	refusal := func(code protocol.EvsRefusalCode) error {
+		return fmt.Errorf("a read: %w", &EvsError{Status: http.StatusForbidden, Code: code})
+	}
+	scope := refusal(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	if store.refusedAsDeleted(t.Context(), deletedRepoId, refusal(protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)) {
+		t.Fatal("a refusal that names no scope read as a deletion")
+	}
+	if !store.refusedAsDeleted(t.Context(), deletedRepoId, scope) {
+		t.Fatal("the refusal of a repo deleted elsewhere stayed an error")
+	}
+	if repoIds, err := store.secretRepos(net.ownerMemberId); err != nil || !slices.Equal(repoIds, []Id{standingRepoId}) {
+		t.Fatalf("the repos left once the log was followed: %v, %v", repoIds, err)
+	}
+	for _, repoId := range []Id{standingRepoId, testConfigId("no repo of the log")} {
+		if store.refusedAsDeleted(t.Context(), repoId, scope) {
+			t.Fatalf("the refusal of %s, which the log deletes nowhere, was hidden", repoId)
+		}
 	}
 }

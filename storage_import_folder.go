@@ -27,8 +27,12 @@ import (
 // The end of a part's name.
 const storageImportPartSuffix = ".tar"
 
-// The folder that an import reads picked as: see the file header.
+// The folder that an import reads picked as, picked itself once opened so: see the file header.
 func openStorageImportFolder(ctx context.Context, picked StorageFolder, settings *StorageExportSettings) (StorageFolder, error) {
+	switch picked.(type) {
+	case *storageImportItself, *storageImportParts:
+		return picked, nil
+	}
 	isItself, partNames := false, []string{}
 	err := picked.ListFiles("", func(name string, byteCount int64) error {
 		switch {

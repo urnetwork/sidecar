@@ -79,6 +79,8 @@ func (self *urAdminIdpLateMember) line() string {
 
 // What the settings and each change answer.
 type urAdminIdpAnswer struct {
+	// a removal's alone: what went with the provider, and whose access it leaves how
+	urAdminIdpRemoval
 	Idp             *urAdminIdpState        `json:"idp"`
 	LateMembers     []*urAdminIdpLateMember `json:"late_members"`
 	MoreLateMembers bool                    `json:"more_late_members"`
@@ -158,7 +160,7 @@ func runUrAdminIdpChange(ctx context.Context, cli *urCli, options docopt.Opts) e
 	}
 	var body []byte
 	if secret == nil {
-		body, err = urAdminRunCommand(ctx, cli, command, device)
+		body, err = urAdminRunCommand(ctx, cli, command, nil, device)
 	} else {
 		body, err = urAdminRunSecretCommand(ctx, cli, command, device, secret)
 	}
@@ -183,6 +185,7 @@ func runUrAdminIdpChange(ctx context.Context, cli *urCli, options docopt.Opts) e
 	cli.printf("%s\n", done)
 	if isRemove {
 		printUrAdminIdp(cli, answer.Idp)
+		printUrAdminIdpRemoval(cli, &answer.urAdminIdpRemoval, false)
 		printUrAdminIdpLateMembers(cli, answer)
 	}
 	return nil

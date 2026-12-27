@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 )
@@ -72,9 +73,12 @@ func TestTheForwarderReadsTheHeadAtTheStateAtItsBase(t *testing.T) {
 }
 
 // A push of the head sealed under a generation no body named leaves the head unread: the compile fails, the state in
-// force stands, and its retry lists gkm past the generations held, opens that generation and compiles.
+// force stands, and the next lists gkm past the generations held, opens that generation and compiles. That one comes
+// CompileMinInterval after the first and not at the retry's interval: a phone's VPN component kept a removed device's
+// name for the 30 s of a retry that had nothing to wait for (TestE2eUserNet1Phone).
 func TestAHeadThatLacksAGenerationListsGkmAtTheNextCompile(t *testing.T) {
 	world := newTestForwarderWorld(t)
+	world.settings.CompileMinInterval = 10 * time.Second
 	world.rotate(world.recipient())
 	world.bind(world.peer)
 	armed := atomic.Bool{}
@@ -88,6 +92,7 @@ func TestAHeadThatLacksAGenerationListsGkmAtTheNextCompile(t *testing.T) {
 	if forwarder.RepoKeyAt(1) == nil || forwarder.RepoKeyAt(2) != nil {
 		t.Fatal("the first compile did not open generation 1 alone")
 	}
+	settleTestForwarderCompiles(world, forwarder)
 
 	world.rotate(world.recipient())
 	for _, name := range world.stored(forwarderHeadPrefix) {
@@ -111,13 +116,70 @@ func TestAHeadThatLacksAGenerationListsGkmAtTheNextCompile(t *testing.T) {
 		t.Fatalf("after the head's read failed, gkm listed %d times: status %+v", listedWhileFailing, status)
 	}
 
-	world.advance(forwarder, world.settings.CompileRetryInterval)
+	world.advance(forwarder, world.settings.CompileMinInterval)
 	status = forwarder.Status()
 	world.gkm.stateLock.Lock()
 	listed := world.gkm.generationsReadCount - reads
 	world.gkm.stateLock.Unlock()
 	if listed != 1 || forwarder.RepoKeyAt(2) == nil || status.CompileCount <= before.CompileCount || !proto.Equal(status.CompiledPin, world.net.log.State().Pin()) {
-		t.Errorf("the retry listed gkm %d times, opened generation 2: %t, status %+v", listed, forwarder.RepoKeyAt(2) != nil, status)
+		t.Errorf("the next compile listed gkm %d times, opened generation 2: %t, status %+v", listed, forwarder.RepoKeyAt(2) != nil, status)
+	}
+}
+
+// Has the compile that the first one's generation wants run, and lets CompileMinInterval pass after it, so the next
+// entry is compiled as it is hinted.
+func settleTestForwarderCompiles(world *testForwarderWorld, forwarder *Forwarder) {
+	world.t.Helper()
+	for range 2 {
+		world.advance(forwarder, world.settings.CompileMinInterval)
+	}
+}
+
+// A head whose generation gkm does not list yet is asked for by the next compile, and then waits as any failed compile
+// does.
+func TestAHeadWhoseGenerationGkmLacksWaitsForItsRetry(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	world.settings.CompileMinInterval = 10 * time.Second
+	world.rotate(world.recipient())
+	world.bind(world.peer)
+	lacks := atomic.Bool{}
+	world.forwardHeads.onRead = func(ctx context.Context) error {
+		if lacks.Load() {
+			return fmt.Errorf("%w: %w: a push sealed under generation 2", ErrConfigHeadUnavailable, ErrGkmKeyMissing)
+		}
+		return nil
+	}
+	forwarder := world.forwarder()
+	settleTestForwarderCompiles(world, forwarder)
+	for _, name := range world.stored(forwarderHeadPrefix) {
+		if err := world.forwardStore.Remove(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := forwarder.Status().CompileErrorCount
+	lacks.Store(true)
+	world.net.consentedMember("after the rotation")
+	world.hint(forwarder)
+	if failed := forwarder.Status().CompileErrorCount - before; failed != 1 {
+		t.Fatalf("%d compiles failed as the entry came, want 1", failed)
+	}
+	for i, step := range []struct {
+		by     time.Duration
+		failed uint64
+	}{
+		{by: world.settings.CompileMinInterval, failed: 2},
+		{by: world.settings.CompileRetryInterval - time.Second, failed: 2},
+		{by: time.Second, failed: 3},
+	} {
+		world.advance(forwarder, step.by)
+		if failed := forwarder.Status().CompileErrorCount - before; failed != step.failed {
+			t.Fatalf("%d compiles failed after step %d, want %d", failed, i, step.failed)
+		}
+	}
+	lacks.Store(false)
+	world.advance(forwarder, world.settings.CompileRetryTimeout(1))
+	if status := forwarder.Status(); !proto.Equal(status.CompiledPin, world.net.log.State().Pin()) {
+		t.Errorf("once the head reads the state is not compiled: %+v", status)
 	}
 }
 

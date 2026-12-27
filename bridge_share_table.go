@@ -70,7 +70,8 @@ type BridgeShareApi interface {
 	// A completion: the accepting side and its status, stored once.
 	CompleteBridgeShare(ctx context.Context, shareId Id, aliasTable []byte, version uint64, status BridgeShareAcceptStatus) (*BridgeShareRow, error)
 	GetBridgeShare(ctx context.Context, shareId Id) (*BridgeShareRow, error)
-	// Ends the share's row, from either side: an open invite, a share claimed, or one in use.
+	// Ends the share's row, from either side: an open invite, a share claimed, or one in use. A share this network has
+	// none of is a 404, a *SidecarApiError.
 	DeleteBridgeShare(ctx context.Context, shareId Id) error
 	// This network's shares, given and taken.
 	ListBridgeShares(ctx context.Context) (*BridgeShareListing, error)
@@ -367,9 +368,19 @@ func (self *SidecarApi) DeleteBridgeShare(ctx context.Context, shareId Id) error
 	if shareId == (Id{}) {
 		return fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
 	}
-	return self.sendJson(ctx, &sidecarApiRequest{
+	reply := &struct {
+		ShareId *Id `json:"share_id"`
+	}{}
+	err := self.sendJson(ctx, &sidecarApiRequest{
 		route: route, operation: "bridge_share_delete", method: "DELETE", url: self.settings.ApiUrl + "/network/bridge/share/" + shareId.String(), bearer: true,
-	}, nil, nil)
+	}, nil, reply)
+	if err != nil {
+		return err
+	}
+	if reply.ShareId == nil || *reply.ShareId != shareId {
+		return fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiReply)
+	}
+	return nil
 }
 
 // GET /network/bridge/shares (decision 1438): this network's shares, both sides, with no table.

@@ -15,6 +15,7 @@ import (
 func (self *workspaceNames) memoryGitRoot(root string, present bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.rules++
 	if !present {
 		delete(self.gitRoots, root)
 		return
@@ -48,6 +49,7 @@ func (self *gitMemoryWorkspace) moved(moved []string, from, to string, activity 
 		}
 		entry := workspace.entries[source]
 		prior := names.paths[source]
+		names.changedWithLock(source)
 		delete(names.paths, source)
 		delete(names.ignores, source)
 		if entry.directory {
@@ -67,7 +69,11 @@ func (self *gitMemoryWorkspace) moved(moved []string, from, to string, activity 
 		// A checked-out blob moves from a private temporary file.
 		// It becomes visible only at its checked worktree name.
 		if visible {
-			names.installFileWithLock(workspaceFileCandidate(target, entry.data, now, nil), entry.data, id)
+			candidate := workspaceFileCandidate(target, entry.data, now, nil)
+			if id != (Id{}) {
+				candidate.file.movedFrom(prior.file, DefaultFileFindSettings().FormerNameCount)
+			}
+			names.installFileWithLock(candidate, entry.data, id)
 		}
 	}
 }

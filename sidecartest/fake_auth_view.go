@@ -238,7 +238,21 @@ func (self *FakeGkmAuthView) At(pin *bridge.AuthPin) (sidecar.GkmAuthView, error
 	return view, nil
 }
 
+// The oldest view the log retains, this one where it retains none before it, as ConfigState answers.
+func (self *FakeGkmAuthView) OldestRetainedView() sidecar.GkmAuthView {
+	self.log.stateLock.Lock()
+	defer self.log.stateLock.Unlock()
+	if oldest := max(self.log.retainedFrom, 1); oldest < self.pin.GetVersion() {
+		return self.log.views[oldest-1]
+	}
+	return self
+}
+
+// Whether pin is on this log's chain, its Genesis at version 0 included, as a verified state answers.
 func (self *FakeGkmAuthView) OnChain(pin *bridge.AuthPin) bool {
+	if pin.GetVersion() == 0 && bytes.Equal(pin.GetChain(), fakeGkmAuthGenesisChain()) {
+		return true
+	}
 	_, err := self.At(pin)
 	return err == nil
 }

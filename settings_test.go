@@ -39,6 +39,8 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				RefreshRetryTimeout:        15 * time.Minute,
 				NoExpirationRefreshTimeout: 7 * 24 * time.Hour,
 				ServiceTokenCacheTimeout:   10 * time.Minute,
+				RemovalCheckTimeout:        2 * time.Minute,
+				RemovalCheckRetryInterval:  time.Second,
 			},
 		},
 		// §5.9's pass, at the leg's Argon2id cost (TestPassCostOnThisLeg); auto-lock is a reading
@@ -61,6 +63,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				LogAppendRounds:         8,
 				DocumentChangeByteCount: 64 * 1024,
 				DocumentChangeCount:     256,
+				StoreRetryInterval:      settings.KeychainSettings.StoreRetryInterval,
 			},
 		},
 		// §16.4; the burst is a reading
@@ -91,15 +94,27 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				ApprovalStartPollInterval: 1 * time.Second,
 				ApprovalStartPollCount:    5,
 				ApprovalSendTimeout:       10 * time.Second,
+				ApprovalHintInterval:      1 * time.Second,
 				// §11.10's renew row, for a phone's approval leases (MCP-M8-01)
 				ApprovalPhoneLeaseRenewAge: 24 * time.Hour,
 				ApprovalPhoneLeaseExpiry:   7 * 24 * time.Hour,
+				// record_approval_app.go's phone row, and a reading of how soon an app asks again
+				ApprovalPhoneResyncInterval: time.Hour,
+				ApprovalPhoneRetryWait:      5 * time.Second,
+				// acl_grant_deliver.go's again row, readings
+				ApprovalActivateRetryWait:  time.Minute,
+				ApprovalActivateRetryLimit: time.Hour,
+				// record_approval_deliver.go's inline row, a reading
+				ApprovalDeliverTimeout: 10 * time.Second,
 				// MCP-M3-09's reading: §7.9 requires a presence key's not_after and states none
 				PresenceKeyLifetime: 365 * 24 * time.Hour,
 				// sig-presence's reading: §7.9 requires an sshsig key's not_after and states none
 				SshSigningKeyLifetime: 365 * 24 * time.Hour,
 				// I-7's matcher (record_secret_match.go)
 				SecretMatch: &SecretMatchSettings{CredentialMinByteCount: 16},
+				// the run tools' readings (mcp/tools_harness_run.go): a wait stays inside CallTimeout
+				HarnessRun: &SidecarMcpHarnessRunSettings{WaitTimeout: 20 * time.Second, WaitTimeoutMax: 25 * time.Second,
+					WaitCallMargin: 5 * time.Second, RunMaxCount: 256},
 			},
 		},
 		// §16.7
@@ -123,12 +138,45 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 					PairLineCount:              5,
 					ExactMinByteCount:          8,
 					ExactVariableSuffixes:      []string{"_TOKEN", "_KEY", "_SECRET", "_PASSWORD"},
-					KeepNewValuesUntilAnswered: false,
+					KeepNewValuesUntilAnswered: true,
 					HistoryPageCount:           64,
-					ListEntryCount:             65536,
-					ListByteCount:              32 * 1024 * 1024,
-					SeenAgainCount:             16,
-					KindServiceHosts:           DefaultScrubSettings().KindServiceHosts,
+					HistorySyncTimeout:         10 * time.Second,
+					ShareVersionCount:          256,
+					ShareInterval:              10 * time.Minute,
+					ShareRetryTimeout:          30 * time.Second,
+					RewriteBatchCount:          64,
+					RewriteBodyCount:           8,
+					RewriteTakeoverTimeout:     10 * time.Minute,
+					RewriteScanOverlapTimeout:  1 * time.Hour,
+					RescanCutByteCount:         64 * 1024,
+					// what a Team's record says of redacted values
+					TeamFlagEntryCount:   256,
+					TeamFlagByteCount:    48 * 1024,
+					TeamFlagLifeTimeout:  30 * 24 * time.Hour,
+					TeamFlagRenewTimeout: 14 * 24 * time.Hour,
+					ListEntryCount:       65536,
+					ListByteCount:        32 * 1024 * 1024,
+					SeenAgainCount:       16,
+					KindServiceHosts:     DefaultScrubSettings().KindServiceHosts,
+					// an attached harness's own files (§37.13): a search inside the daemon's 30 s request bound
+					Stores: &ScrubStoreSettings{
+						DecideTimeout:    5 * time.Second,
+						SearchTimeout:    20 * time.Second,
+						RewriteTimeout:   10 * time.Minute,
+						LineByteCount:    16 * 1024 * 1024,
+						TextByteCount:    64 * 1024 * 1024,
+						WindowByteCount:  1024 * 1024,
+						OverlapByteCount: 64 * 1024,
+						FileCount:        65536,
+						HomeCount:        16,
+						SessionCount:     1024,
+						FinishedCount:    64,
+						QuestionCount:    12,
+						StateByteCount:   4 * 1024 * 1024,
+						SettleInterval:   10 * time.Second,
+						QuietInterval:    10 * time.Minute,
+						RetryInterval:    15 * time.Second,
+					},
 				},
 				PayloadByteCount:       1024 * 1024,
 				FileByteCount:          8 * 1024 * 1024,
@@ -140,13 +188,26 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				TranscriptTailInterval: 30 * time.Second,
 				HookExitTimeout:        300 * time.Millisecond,
 				// §53.10's Q-MANY-5: its recommended answer, and a reading of its bound
-				HookAnswersFirst:    true,
-				HookFollowCount:     256,
-				HookFollowByteCount: 64 * 1024 * 1024,
+				HookAnswersFirst:       true,
+				HookFollowCount:        256,
+				HookFollowByteCount:    64 * 1024 * 1024,
+				AttachedObserveTimeout: 30 * time.Second,
 				// plan-MCP-presence-hook-timing: the presence prompt's bound
 				PresencePromptTimeout: 60 * time.Second,
 				// MCP.md's MCP-M3-15 readings: a PreToolUse's wait for its paths, and the ancestry walk's bound
 				HookPathTimeout: 10 * time.Second,
+				// §7.12: the end-of-turn hook's wait for the task it hands over
+				HookTaskTimeout:    20 * time.Second,
+				HookTaskAskTimeout: 150 * time.Millisecond,
+				// §36.14: the wait for a session's open threads at its start, and the most of them
+				HookContextTimeout:   8 * time.Second,
+				HookContextByteCount: 10000,
+				// §16.7: the note a hook leaves of an event no daemon took, and how many wait for one
+				HookNoteTimeout:      100 * time.Millisecond,
+				HookNoteCount:        256,
+				HookNoteSessionCount: 16,
+				HookNoteByteCount:    4 * 1024,
+				HookNoteKeepTimeout:  30 * 24 * time.Hour,
 				// §16.6's taint row: 60 s either side of a call, and a config check every 5 min
 				HookLapseTimeout:    60 * time.Second,
 				ConfigCheckInterval: 5 * time.Minute,
@@ -180,6 +241,8 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				ToolNameByteCount:       64,
 				ToolPathCount:           256,
 				TranscriptSkipByteCount: 64 * 1024,
+				// §37.13: what of a transcript before the tail's place is compared, so a rewritten one is noticed
+				TranscriptPlaceByteCount: 4 * 1024,
 				// RECORD.md section 6.4's ContextBody caps, ingest_context.go's constants before QD-702's move, the
 				// harness version's 64 B a reading and a truncation's file name 100 B of its 128
 				ContextTitleByteCount:               120,
@@ -217,6 +280,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				HarnessInstallRetryCount:    3,
 				HarnessEvidenceTimeout:      10 * time.Minute,
 				HarnessEvidenceEventCount:   1024,
+				ObservedCallCount:           64,
 				HarnessPromptingModes:       []string{"default", "acceptEdits", "plan"},
 				// the release's harnesses (QD-1589): gemini joins with its live conformance run
 				InstallHarnesses: []string{"claude", "codex", "grok"},
@@ -248,6 +312,10 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				TeamRecordSearchableDays: 90,
 				// RECORD.md section 18
 				DepositInterval:            5 * time.Minute,
+				AnswerRetryInterval:        15 * time.Second,
+				HoldNoticeAfter:            15 * time.Second,
+				HoldNoticeInterval:         1 * time.Hour,
+				HoldReasonByteCount:        240,
 				DepositByteCount:           1024 * 1024,
 				RefusedEntryCount:          1024,
 				RefusedByteCount:           64 * 1024 * 1024,
@@ -332,10 +400,16 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				CompanionInterval:     5 * time.Minute,
 				JournalByteCount:      64 * 1024 * 1024,
 				CompanionAttemptCount: 8,
-				MeteredMoreByteCount:  25 * 1024 * 1024,
-				DirectoryBuckets:      true,
-				MoreFirstProgress:     500 * time.Millisecond,
-				MoreProgressInterval:  1 * time.Second,
+				// a git repo's companion: how far behind it goes, what one build carries, what a phone reads and makes up for
+				CompanionLogCount:       4096,
+				CompanionBuildByteCount: 8 * 1024 * 1024,
+				CompanionNamesByteCount: 32 * 1024 * 1024,
+				CompanionMissedCount:    64,
+				CompanionJournalWait:    30 * time.Second,
+				MeteredMoreByteCount:    25 * 1024 * 1024,
+				DirectoryBuckets:        true,
+				MoreFirstProgress:       500 * time.Millisecond,
+				MoreProgressInterval:    1 * time.Second,
 				// DESIGN-DETAILS 7.2.1's asker and merge settings (QD-707, QD-709); the ended ids' bound, the retry, reopen
 				// and seen-again counts and the pins that wait are readings of counts the design names
 				RemoteOwnAskCount:          2,
@@ -353,6 +427,8 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				RemoteSeenAgainCount:       1,
 				RemoteClaimCount:           20000,
 				RemotePinWaitCount:         64,
+				RemoteOpenedSearchCount:    4,
+				RemoteOpenedByteCount:      8 * 1024 * 1024,
 			}),
 		},
 		// §5.4's directory settings
@@ -422,6 +498,7 @@ func TestDefaultProtocolSettingsMatchDesign(t *testing.T) {
 		StreamMaxPeerCreditFraction:      0.125,
 		PingTimeout:                      15 * time.Second,
 		PeerSilenceTimeout:               45 * time.Second,
+		ContractRenewTimeout:             10 * time.Second,
 		HeadCheckInterval:                1 * time.Hour,
 		HeadCheckRoundPeerCount:          4,
 		HeadCheckRoundOtherMemberCount:   2,
@@ -429,6 +506,8 @@ func TestDefaultProtocolSettingsMatchDesign(t *testing.T) {
 		HeadCheckFetchTimeout:            10 * time.Minute,
 		HeadCheckMaxProofByteCount:       1024 * 1024,
 		HeadCheckUnwitnessedInterval:     10 * time.Minute,
+		HeadCheckWakeAge:                 12 * time.Hour,
+		HeadCheckWakeInterval:            4 * time.Hour,
 		WakeInterval:                     1 * time.Hour,
 		SyncRefetchInterval:              1 * time.Hour,
 		// §6.5's StreamOpen budget (QD-702: protocol limits are settings)
@@ -486,14 +565,19 @@ func TestDefaultSettingsTheDesignLeavesOpen(t *testing.T) {
 		RequestByteCount:       4 * 1024 * 1024,
 		RequestTimeout:         30 * time.Second,
 		FirstPort:              17000,
+		AcceptRetryDelay:       100 * time.Millisecond,
 		HelloByteCount:         16 * 1024,
 		SessionBufferByteCount: 4 * 1024,
 		ReplyMaxDepth:          32,
 		EventRingEventCount:    1024,
 		EventReplyEventCount:   256,
 		EventWaitTimeout:       25 * time.Second,
+		GitSshConnCount:        32,
+		GitSshSessionCount:     10,
+		GitSshRecheckInterval:  1 * time.Minute,
 		PresenceActTimeout:     2 * time.Minute,
 		PresenceActCount:       16,
+		ClockSkewThreshold:     5 * time.Minute,
 	}
 	if *settings.LocalSettings != wantLocal {
 		t.Errorf("local settings %+v, want %+v", *settings.LocalSettings, wantLocal)

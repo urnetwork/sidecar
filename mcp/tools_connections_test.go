@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -227,6 +228,19 @@ func TestMcpServiceCallWritesKind26(t *testing.T) {
 	marks, err := env.network.runs.Marks(env.runId)
 	if err != nil || !slices.Contains(marks, sidecar.HarnessMarkPrivate.Names()[0]) {
 		t.Fatalf("the run's marks %v, %v", marks, err)
+	}
+}
+
+// A stand-in on a device that cannot ask the person answers with the device that can, as no error a harness sends again:
+// it once read as a network with no connected services (HUMAN-7, DESIGN-COMPUTE 37.15).
+func TestMcpServiceCallNoPrivateDialog(t *testing.T) {
+	refusal := fmt.Errorf("%w, such as dana-phone", sidecar.ErrHumanInputUnavailable)
+	var told *McpError
+	if err := mcpServiceError(refusal); !errors.As(err, &told) {
+		t.Fatalf("the refusal is no tool error: %v", err)
+	}
+	if told.Code != McpCodeUnavailable || told.Retryable || told.Message != refusal.Error() {
+		t.Fatalf("the refusal answers %+v", told)
 	}
 }
 

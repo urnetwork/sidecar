@@ -2,7 +2,8 @@
 //
 //	ur record disclose --log=<log> (--entry=<id>... | --approval=<id> | --run=<id>) [--profile=<profile>]
 //	                   [--recipient=<recipient>] [--purpose=<purpose>] [--content=<file>]... [--dry-run] --out=<file>
-//	ur record open --entry=<id>... [--recipient=<recipient>] [--purpose=<purpose>] --out=<file>
+//	                   [--network=<network>]
+//	ur record open --entry=<id>... [--recipient=<recipient>] [--purpose=<purpose>] --out=<file> [--network=<network>]
 //	ur record verify <packet> --log-key=<vkey>... [--witness=<vkey>]... [--quorum=<n>] [--ssh-key=<allowed_signers>]
 //	                 [--format=<format>]
 //
@@ -45,13 +46,13 @@ func init() {
 	registerUrRecordPart(&urRecordPart{
 		word: "disclose",
 		usage: []string{
-			"  ur record disclose --log=<log> (--entry=<id>... | --approval=<id> | --run=<id>) [--profile=<profile>] [--recipient=<recipient>] [--purpose=<purpose>] [--content=<file>]... [--dry-run] --out=<file>",
+			"  ur record disclose --log=<log> (--entry=<id>... | --approval=<id> | --run=<id>) [--profile=<profile>] [--recipient=<recipient>] [--purpose=<purpose>] [--content=<file>]... [--dry-run] --out=<file> [--network=<network>]",
 		},
 		run: runUrRecordDisclose,
 	})
 	registerUrRecordPart(&urRecordPart{
 		word:  "open",
-		usage: []string{"  ur record open --entry=<id>... [--recipient=<recipient>] [--purpose=<purpose>] --out=<file>"},
+		usage: []string{"  ur record open --entry=<id>... [--recipient=<recipient>] [--purpose=<purpose>] --out=<file> [--network=<network>]"},
 		run:   runUrRecordOpen,
 	})
 	registerUrRecordPart(&urRecordPart{
@@ -66,6 +67,8 @@ func init() {
 
 // What a disclosure asks for, as the methods take it.
 type urRecordDiscloseParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network   string       `json:"network,omitempty"`
 	Log       string       `json:"log"`
 	Entries   []sidecar.Id `json:"entries,omitempty"`
 	Approval  *sidecar.Id  `json:"approval,omitempty"`
@@ -81,6 +84,8 @@ type urRecordDiscloseParams struct {
 
 // record.open's params.
 type urRecordOpenParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network   string       `json:"network,omitempty"`
 	Entries   []sidecar.Id `json:"entries"`
 	Recipient string       `json:"recipient,omitempty"`
 	Purpose   string       `json:"purpose,omitempty"`
@@ -130,11 +135,7 @@ func urRecordDisclosedReplyOf(plan *sidecar.RecordDisclosurePlan) *urRecordDiscl
 
 // The disclosure request for params on the hosted record, with whether pid runs under a harness.
 func (self *urDaemonNetwork) recordDiscloseArgs(ctx context.Context, params *urRecordDiscloseParams, pid int) (*sidecar.SidecarRecord, *sidecar.RecordDiscloseArgs, error) {
-	running, err := self.onlySidecar()
-	if err != nil {
-		return nil, nil, err
-	}
-	record, err := running.Record()
+	running, record, err := self.standingRecordOf(ctx, params.Network)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -177,11 +178,7 @@ func (self *urDaemonNetwork) recordDisclose(ctx context.Context, params *urRecor
 }
 
 func (self *urDaemonNetwork) recordOpen(ctx context.Context, params *urRecordOpenParams, pid int, confirmed bool) (*urRecordDisclosedReply, error) {
-	running, err := self.onlySidecar()
-	if err != nil {
-		return nil, err
-	}
-	record, err := running.Record()
+	running, record, err := self.standingRecordOf(ctx, params.Network)
 	if err != nil {
 		return nil, err
 	}
@@ -338,7 +335,7 @@ func writeUrRecordOut(file *os.File, packet []byte) error {
 // Shows the plan, asks, then has the daemon build the packet and writes it.
 func runUrRecordDisclose(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params := &urRecordDiscloseParams{
-		Log: urOptionString(options, "--log"), Profile: urOptionString(options, "--profile"),
+		Network: urOptionString(options, "--network"), Log: urOptionString(options, "--log"), Profile: urOptionString(options, "--profile"),
 		Recipient: urOptionString(options, "--recipient"), Purpose: urOptionString(options, "--purpose"),
 	}
 	var err error
@@ -371,7 +368,7 @@ func runUrRecordDisclose(ctx context.Context, cli *urCli, options docopt.Opts) e
 		return err
 	}
 	if urOptionBool(options, "--dry-run") {
-		printUrRecordDisclosePlan(cli.stdout, plan)
+		printUrRecordDisclosePlan(cli.printed(), plan)
 		return nil
 	}
 	tty, err := cli.openTty()
@@ -414,7 +411,9 @@ func runUrRecordDisclose(ctx context.Context, cli *urCli, options docopt.Opts) e
 
 // Asks, then has the daemon open the vault entries and writes the file.
 func runUrRecordOpen(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	params := &urRecordOpenParams{Recipient: urOptionString(options, "--recipient"), Purpose: urOptionString(options, "--purpose")}
+	params := &urRecordOpenParams{
+		Network: urOptionString(options, "--network"), Recipient: urOptionString(options, "--recipient"), Purpose: urOptionString(options, "--purpose"),
+	}
 	var err error
 	if params.Entries, err = parseUrRecordIds(urOptionStrings(options, "--entry")); err != nil {
 		return err
@@ -488,6 +487,15 @@ func runUrRecordVerify(ctx context.Context, cli *urCli, options docopt.Opts) err
 	return nil
 }
 
+// The relays a receipt names, each quoted, since a mail host's name is another party's text.
+func quotedUrRecordRelays(relays []string) string {
+	quoted := make([]string, 0, len(relays))
+	for _, relay := range relays {
+		quoted = append(quoted, strconv.Quote(relay))
+	}
+	return strings.Join(quoted, ", ")
+}
+
 // The report, a line a note, an entry and a key.
 func printUrRecordVerifyReport(cli *urCli, report *sidecar.RecordVerifyReport) {
 	cli.printf("log %s, origin %s\n", report.LogId, report.Origin)
@@ -531,6 +539,11 @@ func printUrRecordVerifyReport(cli *urCli, report *sidecar.RecordVerifyReport) {
 			if entry.Automatic {
 				cli.printf(", %s (sidecar %s, model %s), not a person's", sidecar.RecordAutoDecisionNote, entry.AutoDeviceId, strconv.Quote(entry.AutoModel))
 			}
+		}
+		if 0 < len(entry.Relays) {
+			cli.printf("; relays: %s", quotedUrRecordRelays(entry.Relays))
+		} else if entry.NoRelayKnown {
+			cli.printf("; %s", sidecar.RecordReachNoRelayNote)
 		}
 		cli.printf("\n")
 		for _, failure := range entry.Failures {

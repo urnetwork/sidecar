@@ -108,7 +108,7 @@ func TestUninstallChecklistSix(t *testing.T) {
 // and other projects and the user install keep all their files.
 func TestUninstallChecklistProjects(t *testing.T) {
 	cli, tty, home, state, _ := testInstallBatch(t, "", "yes")
-	current, peer, missing := t.TempDir(), t.TempDir(), t.TempDir()
+	current, peer, missing := syncedTestDirectory(t), syncedTestDirectory(t), syncedTestDirectory(t)
 	if exit := cli.main(t.Context(), []string{"ur", "install", "claude", "--yes"}); exit != 0 {
 		t.Fatalf("user install %d: %s", exit, cli.stderr)
 	}
@@ -193,5 +193,89 @@ func TestUninstallChecklistGateway(t *testing.T) {
 	checkTestCodexAbsent(t, fixture.profilePath, fixture.sealPath)
 	if !strings.Contains(fixture.stdout.String(), "gateway grants revoke <grant>") {
 		t.Fatal("missing manual revocation")
+	}
+}
+
+// QD-1810: one seal without its ownership record refuses the whole uninstall, before a preview or a question, naming
+// the seal's file. Every other harness's files and seal stay too.
+func TestUninstallChecklistRefusesAnUnownedSealWhole(t *testing.T) {
+	for _, row := range []struct {
+		unowned string
+		args    []string
+	}{
+		{unowned: "claude", args: []string{"--all", "--yes"}},
+		{unowned: "codex", args: []string{"--all", "--yes"}},
+		{unowned: "claude", args: []string{"codex", "claude", "--yes"}},
+		{unowned: "claude", args: []string{"--all", "--dry-run"}},
+	} {
+		cli, tty, home, state, _ := testInstallBatch(t)
+		if exit := cli.main(t.Context(), []string{"ur", "install", "claude", "codex", "--yes"}); exit != urExitOk {
+			t.Fatalf("install %d: %s", exit, cli.stderr)
+		}
+		removed := 0
+		for _, path := range []string{"harness/edits/" + row.unowned + ".json", "harness/" + row.unowned + ".install", "harness/" + row.unowned + ".install.proof"} {
+			if err := os.Remove(filepath.Join(state, path)); err == nil {
+				removed++
+			} else if !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		}
+		if removed == 0 {
+			t.Fatalf("%s kept no ownership record to lose", row.unowned)
+		}
+		before := testUninstallSnapshot(t, home, state)
+		tty.written.Reset()
+		cli.stderr.(*bytes.Buffer).Reset()
+		exit := cli.main(t.Context(), append([]string{"ur", "uninstall"}, row.args...))
+		said := cli.stderr.(*bytes.Buffer).String()
+		if exit != urExitFailed || !strings.Contains(said, filepath.Join(state, "harness", row.unowned+".json")) || !strings.Contains(said, "nothing changed") {
+			t.Fatalf("uninstall %v without %s's record: exit %d: %s", row.args, row.unowned, exit, said)
+		}
+		if strings.Contains(tty.written.String(), "remove install metadata") {
+			t.Fatalf("uninstall %v showed a preview it refuses: %s", row.args, tty.written.String())
+		}
+		if !reflect.DeepEqual(before, testUninstallSnapshot(t, home, state)) {
+			t.Fatalf("uninstall %v changed files", row.args)
+		}
+	}
+}
+
+// REC-6, QD-1810: ur replaced an entry the person had typed for it, which no uninstall can undo. The whole uninstall is
+// refused, naming that file, with every harness left as it is.
+func TestUninstallChecklistRefusesAReplacedEntryWhole(t *testing.T) {
+	cli, tty, home, state, _ := testInstallBatch(t)
+	typed := filepath.Join(home, ".claude.json")
+	if err := os.WriteFile(typed, []byte("{\"mcpServers\": {\"ur\": {\"command\": \"ur\", \"args\": [\"mcp\"]}}}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if exit := cli.main(t.Context(), []string{"ur", "install", "claude", "codex", "--yes"}); exit != urExitOk {
+		t.Fatalf("install %d: %s", exit, cli.stderr)
+	}
+	before := testUninstallSnapshot(t, home, state)
+	tty.written.Reset()
+	cli.stderr.(*bytes.Buffer).Reset()
+	exit := cli.main(t.Context(), []string{"ur", "uninstall", "--all", "--yes"})
+	if said := cli.stderr.(*bytes.Buffer).String(); exit != urExitFailed || !strings.Contains(said, typed) || !strings.Contains(said, "nothing changed") {
+		t.Fatalf("uninstall over a replaced entry: exit %d: %s", exit, said)
+	}
+	if strings.Contains(tty.written.String(), "remove install metadata") {
+		t.Fatalf("the refused uninstall showed a preview: %s", tty.written.String())
+	}
+	if !reflect.DeepEqual(before, testUninstallSnapshot(t, home, state)) {
+		t.Fatal("the refused uninstall changed files")
+	}
+}
+
+// A folder under the home reads as a person types it, and a folder a shell would misread is quoted whole.
+func TestUninstallProjectCommand(t *testing.T) {
+	for _, row := range []struct{ path, want string }{
+		{path: "/home/dana/src/billing-api", want: "cd ~/src/billing-api && ur uninstall --project"},
+		{path: "/srv/site", want: "cd /srv/site && ur uninstall --project"},
+		{path: "/home/dana/src/my site", want: "cd '/home/dana/src/my site' && ur uninstall --project"},
+		{path: "/home/dana/~old", want: "cd '/home/dana/~old' && ur uninstall --project"},
+	} {
+		if got := urProjectUninstallCommand("/home/dana", row.path); got != row.want {
+			t.Errorf("%s: %s, not %s", row.path, got, row.want)
+		}
 	}
 }

@@ -9,21 +9,25 @@
 //
 // One goroutine, run, owns every call into the sink and the store:
 //
-//	follow    at start, on a hint above the newest stored entry, each FollowInterval and at a witness
-//	          (bridge_forward_follow.go)
+//	follow    at start, on a hint above the newest stored entry, each FollowInterval, at a witness, and
+//	          FollowRetryInterval after one that left entries unread (bridge_forward_follow.go)
 //	compile   wanted by the follow, coalesced for CompileDelay, never within CompileMinInterval of the last, one at a
 //	          time; a hint during a compile is followed after it and wants at most one more (bridge_forward_compile.go)
 //	alarms    the sink's decision names the next time its posture raises an alarm, and the loop reads the decision
 //	          then
+//	bindings  each held binding again BindingRefreshInterval after api last answered for it, and a peer's at once when
+//	          the device role refused what a client it replaced would explain (ReadBindingAgain); a changed one wants a
+//	          compile (bridge_forward_compile.go)
 //
-// Those times are the wall clock's: the next follow FollowInterval after the last, a compile's due time, and the
-// posture's overdue-alarm points (DESIGN-DETAILS 4.2.5's narrowing_overdue, at 10 min of an entry's age and at the
-// repeats), and the loop waits for the earliest on a runtime timer, which stops while the device sleeps, so a phone that
-// slept past one would follow, compile or raise the alarm only when the timer's remaining awake time ran out (§17.8's
-// after sleep or a clock step, owner decision 789's seam; QD-1422). CheckClock has the loop read the clock again at
-// once: it does what has come due and arms its wait anew from now. The VPN component's DeviceLocal.CheckClock calls it
-// at each wake and clock change, and on a desktop at the bridges' ClockCheckInterval (the sdk's forwarding roles). A
-// revocation needs none: the posture applies what it can check as a denial as each page arrives.
+// Those times are the wall clock's: the next follow FollowInterval after the last, a compile's due time, a binding's
+// refresh, and the posture's overdue-alarm points (DESIGN-DETAILS 4.2.5's narrowing_overdue, at 10 min of an entry's
+// age and at the repeats), and the loop waits for the earliest on a runtime timer, which stops while the device sleeps,
+// so a phone that slept past one would follow, compile or raise the alarm only when the timer's remaining awake time
+// ran out (§17.8's after sleep or a clock step, owner decision 789's seam; QD-1422). CheckClock has the loop read the
+// clock again at once: it does what has come due and arms its wait anew from now. The VPN component's
+// DeviceLocal.CheckClock calls it at each wake and clock change, and on a desktop at the bridges' ClockCheckInterval
+// (the sdk's forwarding roles). A revocation needs none: the posture applies what it can check as a denial as each page
+// arrives.
 //
 // Each of those times is dated by a reading of the clock taken before what caused it could be seen, never after: a
 // compile a page wants before the sink takes the page, which shows its new pin before ApplyDeltas returns; one a
@@ -40,8 +44,8 @@
 // is held in memory, as the posture's raises are: a restart raises a standing condition once more at its first meeting.
 //
 // Between compiles nothing of the network stays in memory but the pin, the timers, the settings, the last compile's
-// link targets, the standing head_alarm conditions and the binding cache: rows, entries, heads and generation keys are
-// records in the store.
+// link targets, the standing head_alarm conditions, the binding cache and the ids of the peers whose binding is missing or
+// to be read again: rows, entries, heads and generation keys are records in the store.
 //
 // A compile runs only when CompileAdmission passes. The estimate of a compile's memory is CompileEstimateRowsFactor
 // times the rows' bytes, since a row decodes into a struct and a separate allocation for each id, key and hash it
@@ -81,6 +85,10 @@ import (
 
 // The Forwarder is closed, or was built over nothing to follow.
 var ErrForwarderClosed = errors.New("forwarder closed")
+
+// Zones a role's names cannot answer under (CheckForwarderNameZones): the zones held stand. Its text names none of them,
+// since the network's label is in each (I-13).
+var ErrForwarderNameZones = errors.New("name zones refused")
 
 // Where a forwarding role runs, which sets its memory bounds (DESIGN-DETAILS 4.2.5's settings).
 type ForwarderHostClass string
@@ -160,7 +168,8 @@ type ForwarderSettings struct {
 	CompileApplyRunCount int
 	// How often the role follows the log with no hint: 1 h.
 	FollowInterval time.Duration
-	// How many pages one follow reads before it yields: 64.
+	// How many pages one follow reads before it yields to the loop's other work, the rest read FollowRetryInterval on:
+	// 64.
 	FollowPageMaxCount int
 	// How often config_key_waiting is raised while a generation's key is missing: 10 min.
 	KeyWaitAlarmInterval time.Duration
@@ -168,7 +177,8 @@ type ForwarderSettings struct {
 	HeadCacheCount int
 	// Whether a compile returns its memory to the OS when it ends (debug.FreeOSMemory): the mobile classes.
 	FreeMemoryAfterCompile bool
-	// The longest one follow runs, and the wait after a failed one, doubling to FollowInterval: 60 s and 10 s.
+	// The longest one follow runs, and the wait after a failed one, doubling to FollowInterval, or after one that left
+	// entries unread: 60 s and 10 s.
 	FollowTimeout       time.Duration
 	FollowRetryInterval time.Duration
 	// The longest one read of gkm, of a head or of a binding runs inside a compile: 30 s.
@@ -177,10 +187,20 @@ type ForwarderSettings struct {
 	// GroupFormMaxCount. A list past it is not followed, and generations stay listed in the group held.
 	ConfigFormMaxCount int
 	// How long a client id stays among a subject's after it stopped being current, the most kept a subject, and the
-	// most bindings fetched after one compile: 7 days (QD-161), 16 and 64.
+	// most bindings fetched after one compile, and at one of the loop's turns between compiles: 7 days (QD-161), 16
+	// and 64. A compile that waits for more goes on from where the last one's fetch stopped.
 	BindingRetainTimeout time.Duration
 	BindingMaxCount      int
 	BindingFetchMaxCount int
+	// How long after api last answered for a held binding it is read again, and the most peers whose binding waits to be
+	// read again because the device role refused a client or a link of its own failed: 6 h and 64, as a daemon's component
+	// has them (BridgeComponentSettings). A read api did not answer is tried again as a failed compile is.
+	BindingRefreshInterval time.Duration
+	RefusedClientMaxCount  int
+	// The most zones a role's names answer under, and the most bytes of one: 4, the network's label and its alias with
+	// room for the set to grow, and 253, DNS's longest name.
+	NameZoneMaxCount     int
+	NameZoneMaxByteCount int
 	// The judge's, the ledger's, the compile's and gkm's own settings. Nil is each one's defaults. The judge's
 	// BridgeBodyJudge is the Forwarder's, over the generations its store holds, whatever this names.
 	ConfigLog *ConfigLogSettings
@@ -204,7 +224,7 @@ func DefaultForwarderSettings(hostClass ForwarderHostClass) *ForwarderSettings {
 		CompileDeferredAlarmTimeout:      10 * time.Minute,
 		CompileMemoryMaxByteCount:        10 * 1024 * 1024,
 		CompileHeapCeilingByteCount:      30 * 1024 * 1024,
-		CompileEstimateRowsFactor:        5,
+		CompileEstimateRowsFactor:        6,
 		CompileEstimateHeadFactor:        2,
 		CompileEstimateStateFactor:       2,
 		CompileEstimateOverheadByteCount: 1024 * 1024,
@@ -221,6 +241,10 @@ func DefaultForwarderSettings(hostClass ForwarderHostClass) *ForwarderSettings {
 		BindingRetainTimeout:             7 * 24 * time.Hour,
 		BindingMaxCount:                  16,
 		BindingFetchMaxCount:             64,
+		BindingRefreshInterval:           6 * time.Hour,
+		RefusedClientMaxCount:            64,
+		NameZoneMaxCount:                 4,
+		NameZoneMaxByteCount:             253,
 	}
 	settings.SigningKeys = DefaultSidecarSigningKeySettings()
 	settings.SigningKeys.MemoryKeyCount = 64
@@ -254,8 +278,11 @@ func (self *ForwarderSettings) Validate() error {
 		return fmt.Errorf("%w: a forwarder's follow or alarm interval", errInvalidSettings)
 	case self.FollowTimeout <= 0 || self.FollowRetryInterval <= 0 || self.FetchTimeout <= 0:
 		return fmt.Errorf("%w: a forwarder's follow or fetch timeout", errInvalidSettings)
-	case self.BindingRetainTimeout <= 0 || self.BindingMaxCount <= 0 || self.BindingFetchMaxCount < 0:
+	case self.BindingRetainTimeout <= 0 || self.BindingMaxCount <= 0 || self.BindingFetchMaxCount < 0 || self.BindingRefreshInterval <= 0 ||
+		self.RefusedClientMaxCount < 0:
 		return fmt.Errorf("%w: a forwarder's binding bounds", errInvalidSettings)
+	case self.NameZoneMaxCount <= 0 || self.NameZoneMaxByteCount <= 0:
+		return fmt.Errorf("%w: a forwarder's name zone bounds", errInvalidSettings)
 	case self.SigningKeys != nil && (self.SigningKeys.MemoryKeyCount <= 0 || self.SigningKeys.FetchTimeout <= 0):
 		return fmt.Errorf("%w: a forwarder's key store", errInvalidSettings)
 	}
@@ -409,7 +436,8 @@ type ForwarderSink interface {
 
 // One network's forwarding records, sealed, in the VPN component's own container (DESIGN-DETAILS 4.2.2's store):
 // SidecarStore's calls without its directories, so a SidecarStore is one. A name is a relative path with / between
-// segments, and the Forwarder owns the layout under it (bridge_forward_follow.go). Open answers ErrSidecarStoreAbsent,
+// segments of lowercase letters, digits and dashes, all that the app's store takes, and the Forwarder owns the layout
+// under it (bridge_forward_follow.go). Open answers ErrSidecarStoreAbsent,
 // bare or wrapped, only when nothing is stored under the name. Safe for concurrent use.
 type ForwarderStore interface {
 	Open(name string) (io.ReadCloser, error)
@@ -559,6 +587,8 @@ type ForwarderStatus struct {
 	CompileCount        uint64
 	CompileErrorCount   uint64
 	CompileRefusedCount uint64
+	// The zones its names answer under from the next compile on; they hold the network's label, so no log names them.
+	NameZones []string
 }
 
 // A hint as the loop reads it: each one moves seq, position is the highest named, and zeroSeq the seq of the last
@@ -628,12 +658,25 @@ type Forwarder struct {
 	compileCount   uint64
 	compileErrors  uint64
 	compileRefused uint64
+	// the peers ReadBindingAgain named that run has not taken yet, oldest first
+	refusedPeers []Id
 
 	// owned by run alone
-	hintSeen          uint64
-	followWanted      bool
-	followAt          time.Time
-	followRetryCount  int
+	hintSeen     uint64
+	followWanted bool
+	// the first of the entries up to the tip that api served while it had not shown its log to be the anchored one, 0
+	// for none (noteServedAnchor)
+	servedFrom       uint64
+	followAt         time.Time
+	followRetryCount int
+	// the last follow ended while its log's reader still had entries past it
+	followMore bool
+	// the last follow brought none of the entries its log's reader said it still had
+	followStalled bool
+	// the witnessed pin the follows have not come to while there is more to read or api is not reached, judged at the end
+	// of the next one, nil for none, and whether the follow it was last judged at stalled (judgeWitness)
+	witnessPin        *bridge.AuthPin
+	witnessStalled    bool
 	compileWanted     bool
 	compileWantedAt   time.Time
 	compileLastAt     time.Time
@@ -650,8 +693,22 @@ type Forwarder struct {
 	wantedGenerations []uint64
 	headKeysWanted    bool
 	// the sink's next alarm time not yet read at
-	sinkAlarmAt    time.Time
-	bindingsLoaded bool
+	sinkAlarmAt time.Time
+	// whether a compile has loaded the binding cache from the store, and whether one is wanted to load it, since a
+	// binding held there is to be read again (readBindingsAgain)
+	bindingsLoaded     bool
+	bindingsLoadWanted bool
+	// when the first held binding is to be read again, zero for none held
+	bindingsRefreshAt time.Time
+	// the refused peers whose binding waits to be read again, oldest first
+	bindingsWanted []Id
+	// when the bindings are read again after a read api did not answer, zero for none, and how many such in a row
+	bindingsRetryAt    time.Time
+	bindingsRetryCount int
+	// the peers whose binding the last compile waited for and no read has brought, by sidecar_id
+	bindingWaits []forwarderBindingWait
+	// the last of the peers a compile's fetch asked for, which the next one's goes on from
+	bindingsFetchedId Id
 	// the alarms the last compile's state raised, so a repeat is not raised again
 	raisedCompileAlarms []BridgeAlarm
 	// the head_alarm conditions standing, by their names (the file's comment), each with the kind it was raised as
@@ -778,10 +835,15 @@ func (self *Forwarder) CheckClock() {
 }
 
 // Takes the zones the private names answer under and the labels the network's zone publishes, which the app learned
-// (§12.9), in place of the ones held, and wants a compile where they differ. Nil is ignored: what is unknown takes away
-// nothing. Never blocks, and the caller must not change names after.
+// (§12.9), in place of the ones held, and wants a compile where they differ, whose state answers the new ones and no
+// longer those gone. Nil is ignored: what is unknown takes away nothing. So are zones CheckForwarderNameZones refuses,
+// which a caller that has to tell checks first. Never blocks, and the caller must not change names after.
 func (self *Forwarder) SetNameZones(names *BridgeNameZones) {
 	if names == nil {
+		return
+	}
+	if err := CheckForwarderNameZones(names.Zones, self.settings); err != nil {
+		self.log.Warningf("[forward]%s the name zones handed over were not taken: %v", self.args.NetworkId, err)
 		return
 	}
 	changed := func() bool {
@@ -809,6 +871,25 @@ func (self *Forwarder) NameZones() *BridgeNameZones {
 	return self.nameZones
 }
 
+// Has the binding of a peer read again at once (DESIGN-DETAILS 12.2.4): the device role met what a client the peer has
+// replaced would explain, a contract sealed to a client the state binds to no device under a delegation of the peer's, or
+// a link of its own to the peer that was refused or got no session. A peer that pairs again takes a new client, and no
+// entry of the log says so. The read is verified as every binding is: the same one again, or one that does not verify,
+// changes nothing, and nothing is raised, since the device role's status shows what it refused. At most
+// RefusedClientMaxCount peers wait: one past it is dropped, and its next refusal names it again. Hands the peer to the
+// loop and returns at once, so it never blocks and is safe from any goroutine, a contract's own included; after Close it
+// does nothing.
+func (self *Forwarder) ReadBindingAgain(sidecarId Id) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if len(self.refusedPeers) < self.settings.RefusedClientMaxCount && !slices.Contains(self.refusedPeers, sidecarId) {
+			self.refusedPeers = append(self.refusedPeers, sidecarId)
+		}
+	}()
+	self.CheckClock()
+}
+
 // The app's sidecar role, a full reader, witnessed pin, and found a fork or none (DESIGN-DETAILS 4.2.5's Witness): the
 // Forwarder follows up to it, raises head_alarm where the pin is off its chain or api serves less, and sets the
 // sink's fork, which holds it pending with no compile until a witness with fork false. Returns once the loop has
@@ -831,6 +912,28 @@ func (self *Forwarder) WitnessRefused(refused *bridge.AuthPin) error {
 	return dropErr
 }
 
+// Refuses zones a forwarding role's names cannot answer under: more than NameZoneMaxCount of them, one named twice, or
+// one that is not <label>.<root> as the network's label table writes it, lowercase with no trailing dot. None passes:
+// the network's label may not be known yet. Nil settings take the Apple extension's.
+func CheckForwarderNameZones(zones []string, settings *ForwarderSettings) error {
+	if settings == nil {
+		settings = DefaultForwarderSettings(ForwarderHostApple)
+	}
+	if settings.NameZoneMaxCount < len(zones) {
+		return fmt.Errorf("%w: %d of them, over the %d a role takes", ErrForwarderNameZones, len(zones), settings.NameZoneMaxCount)
+	}
+	for i, zone := range zones {
+		label, root, _ := strings.Cut(zone, ".")
+		if settings.NameZoneMaxByteCount < len(zone) || !isDnsLowerLdhLabel(label) || !isNetworkLabelRoot(root) {
+			return fmt.Errorf("%w: one is not a label under a root", ErrForwarderNameZones)
+		}
+		if slices.Contains(zones[:i], zone) {
+			return fmt.Errorf("%w: one is named twice", ErrForwarderNameZones)
+		}
+	}
+	return nil
+}
+
 // What the Forwarder holds, for a status.
 func (self *Forwarder) Status() ForwarderStatus {
 	self.stateLock.Lock()
@@ -846,6 +949,9 @@ func (self *Forwarder) Status() ForwarderStatus {
 		CompileCount:        self.compileCount,
 		CompileErrorCount:   self.compileErrors,
 		CompileRefusedCount: self.compileRefused,
+	}
+	if self.nameZones != nil {
+		status.NameZones = slices.Clone(self.nameZones.Zones)
 	}
 	if self.compiled != nil {
 		status.CompiledPin = &bridge.AuthPin{Version: self.compiled.PinVersion, Chain: slices.Clone(self.compiled.PinChain)}
@@ -910,6 +1016,7 @@ func (self *Forwarder) run() {
 			}
 			self.hintSeen = hint.seq
 		}
+		self.takeRefusedPeers()
 		if self.ctx.Err() != nil {
 			return
 		}
@@ -938,6 +1045,13 @@ func (self *Forwarder) run() {
 				continue
 			}
 			wake = earlierTime(wake, self.sinkAlarmAt)
+		}
+		if due := self.bindingsDueAt(now); !due.IsZero() {
+			if !due.After(now) {
+				self.readBindingsAgain(now)
+				continue
+			}
+			wake = earlierTime(wake, due)
 		}
 		// select takes any of its ready cases at random, and every case but the end's goes back to the loop's top,
 		// which reads the hint and checks the context before it steps; a request is handed only while the loop lives,
@@ -1001,11 +1115,12 @@ func (self *Forwarder) start() {
 	if err != nil {
 		self.log.Warningf("[forward]%s the last compile's record did not read: %v", self.args.NetworkId, err)
 	}
-	// A previous build could compile unsigned paired reach data. Its digest
-	// distinguishes that state from both hosted and the verified empty set.
-	if compiled != nil && len(compiled.CommunityPairedDigest) != 0 &&
-		!slices.Equal(compiled.CommunityPairedDigest, forwarderCommunityPairedDigest(true, nil)) {
-		compiled = nil
+	// A compile over other paired answers than the ones kept is no record of the state in force: a previous build
+	// could compile answers nothing had signed, and a kill can fall between a page and its compile.
+	if compiled != nil && len(compiled.CommunityPairedDigest) != 0 {
+		if digest, err := self.args.Community.pairedDigest(); err != nil || !slices.Equal(compiled.CommunityPairedDigest, digest) {
+			compiled = nil
+		}
 	}
 	tip, err := self.records.tip()
 	if err != nil {
@@ -1022,6 +1137,11 @@ func (self *Forwarder) start() {
 		self.tip = tip
 		self.generations = len(generations)
 	}()
+	if self.args.Binding != nil {
+		if self.bindingsRefreshAt, err = bridgeBindingStoredRefreshAt(forwarderBindingStore{ForwarderStore: self.args.Store}, self.settings.BindingRefreshInterval); err != nil {
+			self.log.Warningf("[forward]%s the binding cache did not read: %v", self.args.NetworkId, err)
+		}
+	}
 	self.followWanted = true
 	self.followAt = startedAt.Add(self.settings.FollowInterval)
 	decision := self.readDecision()
@@ -1036,7 +1156,11 @@ func (self *Forwarder) start() {
 		// next entry that wants one (BRIDGE-M8-07's schedules found a grant waiting so)
 		self.wantCompileAt(startedAt)
 	case decision.State == BridgeSinkEnforcing && self.nameZonesUncompiled():
-		// zones handed over after the state's compile, as where the process ended between the two
+		// zones handed while no Forwarder ran, or taken just before a kill: the state in force answers the old ones
+		self.wantCompileAt(startedAt)
+	case decision.State == BridgeSinkEnforcing && self.args.Binding != nil && compiled.BindingsUnanswered:
+		// a binding the state in force lacks, which api had not answered for before the restart: which peers' went with
+		// the process, so one compile asks for it, and waits for the next read as any compile does
 		self.wantCompileAt(startedAt)
 	}
 }

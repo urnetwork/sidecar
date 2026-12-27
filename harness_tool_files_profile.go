@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && (!linux || !ur_enclave || android || sdk_mobile_bind)
+//go:build !ios_extension && !sidecar_http && (!linux || (!ur_enclave && !sidecar_testhooks) || android || sdk_mobile_bind)
 
 package sidecar
 
@@ -14,5 +14,5 @@ func harnessProfileFileTool(_ *Harness, tool HarnessTool) HarnessTool { return t
 
 // A desktop, phone or page uses only its own workspace.
 func (self *Harness) agentWorkspace(context.Context) (*harnessWorkspace, error) {
-	return newHarnessWorkspace(self.workspaceArgs())
+	return self.watchedWorkspace(newHarnessWorkspace(self.workspaceArgs()))
 }

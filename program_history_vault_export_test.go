@@ -6,13 +6,14 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"io"
 	"testing"
 )
 
 // Attach the real reviewed source path to the synthetic member vault and sharing gate used by
 // program_share_test.go. The writer owns the agent and the source chain must prove all its entries.
-func ProgramHistoryShareForTest(t *testing.T, store *ProgramStore, shares *ProgramShares, agentId, runId, nodeId Id, seed func(*Program)) (*ProgramShareReview, func() int) {
+func ProgramHistoryShareForTest(t *testing.T, store *ProgramStore, shares *ProgramShares, runId, nodeId Id, seed func(*Program)) (*ProgramShareReview, func() int) {
 	t.Helper()
 	world := newTestProgramEditor(t)
 	fixture, controller := world.fixture, world.controller
@@ -23,10 +24,20 @@ func ProgramHistoryShareForTest(t *testing.T, store *ProgramStore, shares *Progr
 		t.Fatal(err)
 	}
 	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
-	if err := runs.Create(t.Context(), &RunFile{RunId: runId, Harness: "native", NativeHarness: true, Tainted: true}); err != nil {
+	if err := runs.Create(t.Context(), &RunFile{RunId: runId, Harness: "native", NativeHarness: true, Program: &source.Id, AgentName: "alpha", Tainted: true}); err != nil {
 		t.Fatal(err)
 	}
-	cards := []*ProgramListAgent{{Name: "alpha", Program: source.Id, SidecarId: store.record.writer.sidecarId, AgentId: agentId, Retired: true}}
+	// another program's export finds none of the run, and a run whose file and marks are gone refuses its program's
+	if found, err := store.historyRuns(t.Context(), vault.vaultId, runs, &Program{Id: NewId()}, 8); err != nil || len(found) != 0 {
+		t.Fatalf("another program's runs: %d %v", len(found), err)
+	}
+	_, swept, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	if _, err := store.historyRuns(t.Context(), vault.vaultId, swept, source, 8); !errors.Is(err, errProgramExportUnavailable) {
+		t.Fatalf("a run without its file: %v", err)
+	}
+	if found, err := store.historyRuns(t.Context(), vault.vaultId, swept, &Program{Id: NewId()}, 8); err != nil || len(found) != 0 {
+		t.Fatalf("another program's run without its file: %d %v", len(found), err)
+	}
 	controller.read = func(ctx context.Context, id Id) (*programExportSource, error) {
 		version, err := store.Get(ctx, id)
 		if err != nil {
@@ -36,7 +47,7 @@ func ProgramHistoryShareForTest(t *testing.T, store *ProgramStore, shares *Progr
 	}
 	receipts := 0
 	controller.history = func(ctx context.Context, review *programExportReview) (*programHistorySet, error) {
-		projection, err := store.projectHistory(ctx, review, vault, runs, cards, controller.project)
+		projection, err := store.projectHistory(ctx, review, vault, runs, controller.project)
 		if err != nil {
 			return nil, err
 		}

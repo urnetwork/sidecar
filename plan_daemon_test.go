@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -67,6 +68,44 @@ func TestPlanControlErrorSaysThatTheVaultIsOutOfReach(t *testing.T) {
 	}
 }
 
+// A person whose plan the company does not let in, or whose sign-in got no answer, is not told that only a person signs
+// in. The words cross the control socket as text and come back as the same error, and no other text does.
+func TestPlanControlErrorSaysWhatTheCompanyAnswered(t *testing.T) {
+	secret := errors.New("a provider text containing a credential")
+	for _, c := range []struct{ err, want error }{
+		{err: planRefusal(PlanCodeNotAllowed, PlanIdGrok, secret, "a tier"), want: ErrPlanTierRefused},
+		{err: planRefusal(PlanCodeUnreachable, PlanIdGrok, secret, "no answer"), want: ErrPlanSigninUnanswered},
+		{err: fmt.Errorf("%w: %w", ErrPlanSigninUnkept, errConnectionVersionless), want: ErrPlanSigninUnkept},
+		{err: fmt.Errorf("%w: %w", ErrPlanSigninUnheard, ErrEvsFormat2GateUnknown), want: ErrPlanSigninUnheard},
+		{err: fmt.Errorf("%w: another", ErrPlanAccountMismatch), want: ErrPlanAccountMismatch},
+		{err: planRefusal(PlanCodeOff, PlanIdGrok, secret, "off"), want: ErrPlanSigninRefused},
+		// what ends an act of the person's own on their own device, and has nothing to do with who asked
+		{err: ErrConnectionDisconnectChanged, want: ErrPlanLoginChanged},
+		{err: fmt.Errorf("%w: %w", errDeviceSealConflict, &EvsError{Status: http.StatusConflict}), want: ErrPlanLoginChanged},
+		{err: ErrPlanLoginStands, want: ErrPlanLoginStands},
+		{err: fmt.Errorf("%w: %w", ErrPlanDiscovery, secret), want: ErrPlanDiscovery},
+		{err: fmt.Errorf("%w: another state", ErrPlanSigninRedirect), want: ErrPlanSigninRedirect},
+		{err: ErrPlanSigninSpent, want: ErrPlanSigninSpent},
+		{err: fmt.Errorf("a write: %w", &EvsError{Status: http.StatusPreconditionFailed}), want: ErrPlanVaultUnanswered},
+		{err: &evsUnsettledPushError{cause: &EvsError{Status: http.StatusServiceUnavailable}}, want: ErrPlanVaultUnanswered},
+		{err: &EvsHolderOfflineError{Err: secret}, want: ErrPlanVaultUnanswered},
+		{err: &GkmError{Status: http.StatusServiceUnavailable}, want: ErrPlanVaultUnanswered},
+		// and what does
+		{err: fmt.Errorf("%w: %w", ErrPlanSigninRefused, ErrConnectionRefused), want: ErrPlanSigninRefused},
+	} {
+		answered := PlanControlError(c.err)
+		if answered != c.want || strings.Contains(answered.Error(), "credential") {
+			t.Fatalf("%v answers %v, want %v", c.err, answered, c.want)
+		}
+		if read := PlanControlErrorOf(answered.Error()); read != c.want {
+			t.Fatalf("the daemon's %q reads as %v", answered, read)
+		}
+	}
+	if read := PlanControlErrorOf(secret.Error()); read != nil {
+		t.Fatalf("another text reads as %v", read)
+	}
+}
+
 // Neither another plan nor a second attempt can consume this confirmation.
 func TestPlanSecondAccountDecisionIsBoundAndSingleUse(t *testing.T) {
 	plans := &sidecarPlans{}
@@ -92,6 +131,31 @@ func TestPlanSecondAccountDecisionIsBoundAndSingleUse(t *testing.T) {
 	}, func(context.Context, SidecarActOrigin) (*PlanSigninResult, error) { confirmed = true; return nil, nil })
 	if !errors.Is(err, ErrConnectDeclined) || confirmed {
 		t.Fatalf("unexpected replacement, %v", err)
+	}
+}
+
+// The person may take longer over the two accounts than any request to the daemon may work (DESIGN.md §5.8).
+func TestPlanSecondAccountWaitsForItsPersonPastTheRequestTimeout(t *testing.T) {
+	plans := &sidecarPlans{}
+	page := &PlanPresentation{Id: PlanIdGrok, Standing: "A", New: "B"}
+	clock := newPresenceActTestClock()
+	timeout := DefaultSidecarSettings().LocalSettings.RequestTimeout
+	ctx, cancel := WithRequestTimeout(t.Context(), clock, timeout)
+	defer cancel()
+	answer, err := plans.askPlanAccount(ctx, page, func(string, any) error {
+		clock.advance(2 * timeout)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return plans.answerPlanAccount(page.Id, page.Confirmation, true)
+	})
+	if err != nil || answer != "replace" {
+		t.Fatalf("a decision its person took %s over: %q, %v", 2*timeout, answer, err)
+	}
+	// what the request does after the person answered is its own work again
+	clock.advance(timeout)
+	if err := ctx.Err(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("the request goes on past its timeout after the wait: %v", err)
 	}
 }
 

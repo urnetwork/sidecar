@@ -38,13 +38,13 @@ type testUrSshKeysTarget struct {
 	sshPending bool
 }
 
-func (self *testUrSshKeysTarget) sshKeys() ([]*sidecar.SidecarSshKey, error) {
+func (self *testUrSshKeysTarget) sshKeys(network string) ([]*sidecar.SidecarSshKey, error) {
 	self.sshLock.Lock()
 	defer self.sshLock.Unlock()
 	return self.sshList, nil
 }
 
-func (self *testUrSshKeysTarget) addSshKey(ctx context.Context, call *sidecar.DaemonCall, publicKeyFile []byte) (*sidecar.SidecarSshKey, error) {
+func (self *testUrSshKeysTarget) addSshKey(ctx context.Context, network string, call *sidecar.DaemonCall, publicKeyFile []byte) (*sidecar.SidecarSshKey, error) {
 	time.Sleep(self.promptTime)
 	key, err := sidecar.ParseSshSigningKey(publicKeyFile)
 	if err != nil {

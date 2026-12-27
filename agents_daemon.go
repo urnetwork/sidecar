@@ -19,12 +19,15 @@
 //	              approval until a person decides. A call neither confirmed nor under a harness is refused, never
 //	              written down as an unknown run's: the person's input path is refused when no terminal answers
 //	agents.revoke ends one agent of this device's for good, its key, its runs and its card (agents_end.go): the person's
-//	              alone, confirmed on /dev/tty or in an app's UI, and refused to an agent's shell by the dispatch
+//	              alone, confirmed on /dev/tty or in an app's UI, and refused to a caller with a harness process among
+//	              its ancestors whatever answered it, so no agent ends another's registration, or its own to shed what
+//	              readers know of it
 //	agents.inbox  the person's threads, or one, with untrusted as agents.list's
 //	agents.graph  the agent graph (agents_graph.go), with untrusted as agents.list's
 //	agents.watch  a long poll of the person's view (agents_person.go): the messages after the caller's cursor, and
 //	              whether the cards, statuses or summaries changed, waiting up to SkillSettings.DaemonWatchWait; one
-//	              person's watch a network runs while any caller polls, closed once none has for twice that wait
+//	              person's watch a network runs while any caller polls, closed once none has for twice that wait. A
+//	              cursor of an earlier watch, as of the daemon before a restart, answers a gap at once
 //	agents.working  whether an agent is at work on any of the member's devices (agents_working_daemon.go)
 //
 // A caller the daemon cannot read the ancestry of is under a harness, the closed reading. ur native-host relays none of
@@ -61,6 +64,8 @@ var (
 	// The person's message was not confirmed on /dev/tty or in an app, and no harness is the caller's ancestor.
 	ErrDaemonAgentsUnconfirmed = errors.New("agents: the person's message is confirmed on the terminal (/dev/tty) or in an app, " +
 		"and none answered: nothing was sent")
+	// A caller under a harness, or one whose ancestry the daemon cannot read, ends no agent.
+	ErrDaemonAgentsRevokeHarness = errors.New("agents: only a person ends an agent's registration, from a terminal or an app of their own")
 	// From under a harness, a message is its run's agent's, and the session names no agent.
 	ErrDaemonAgentsNoAgent = errors.New("agents: under a harness, a message is its agent's: name the agent with --agent or " +
 		"the project's .ur")
@@ -139,7 +144,8 @@ type DaemonAgentsWatchReply struct {
 	Cursor string `json:"cursor"`
 	// The cards, statuses or summaries changed since the cursor: read the list and the graph again.
 	Changed bool `json:"changed,omitempty"`
-	// Messages past the cursor that the daemon no longer holds: read the inbox again.
+	// Messages past the cursor that the daemon no longer holds, or a cursor of an earlier watch, as of the daemon before
+	// a restart, past which nobody knows what came: read the inbox again. What the watch of now told follows whole.
 	Gap bool `json:"gap,omitempty"`
 	// Untrusted writers' messages whose text was withheld.
 	Withheld int `json:"withheld,omitempty"`
@@ -268,7 +274,7 @@ func DaemonAgentsMethods(backends *DaemonAgentsBackends) []*DaemonMethod {
 							return backends.Authorize(ctx, call, run, request)
 						}
 					}
-					result, err := daemonAgentsRunSend(ctx, client, call.Agent.Label, person, run, authorize)
+					result, err := daemonAgentsRunSend(ctx, client, call.Sidecar, call.Agent.Label, person, run, authorize)
 					if err != nil {
 						return nil, err
 					}
@@ -294,6 +300,9 @@ func DaemonAgentsMethods(backends *DaemonAgentsBackends) []*DaemonMethod {
 				}
 				if call.Sidecar == nil {
 					return nil, fmt.Errorf("%w: no network's sidecar", ErrDaemonAgentsParams)
+				}
+				if !call.Confirmed || underHarness(ctx, call) {
+					return nil, ErrDaemonAgentsRevokeHarness
 				}
 				return call.Sidecar.EndAgent(ctx, params.Name)
 			},
@@ -367,9 +376,13 @@ func DaemonAgentsMethods(backends *DaemonAgentsBackends) []*DaemonMethod {
 // another member's agents read) filed through authorize as ur agents send, broadcast or reply, with the ancestor run's
 // taint reasons (SKILL-M13-01), refused where authorize is nil. Since the push reads tainted whatever the run, so does
 // kind 24's rule: an untainted run's such send asks too, the closed reading.
-func daemonAgentsRunSend(ctx context.Context, client *AgentsClient, agent string, args *AgentPersonSendArgs, run *AgentsAncestorRun,
+func daemonAgentsRunSend(ctx context.Context, client *AgentsClient, sidecar *Sidecar, agent string, args *AgentPersonSendArgs, run *AgentsAncestorRun,
 	authorize func(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error)) (*AgentSendToolResult, error) {
-	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return client, nil }})
+	toolsArgs := &AgentsToolsArgs{Client: func() (*AgentsClient, error) { return client, nil }}
+	if sidecar != nil {
+		toolsArgs.EnclaveReach, toolsArgs.Secrets, toolsArgs.ScanSharedWrite = sidecar.agentsEnclaveReach, sidecar.safetySecrets, sidecar.ScanSharedWrite
+	}
+	tools, err := NewAgentsTools(toolsArgs)
 	if err != nil {
 		return nil, err
 	}
@@ -421,10 +434,15 @@ type daemonAgentsHubWatch struct {
 	startErr    error
 	startCancel context.CancelFunc
 
+	// the number this watch began at, past those of the network's earlier watches (daemonAgentsWatchStart)
+	start uint64
+
 	stateLock sync.Mutex
 	// the number of the newest message told, and the held ones, oldest first
 	seq      uint64
 	messages []*daemonAgentsHubMessage
+	// the number of the newest message held no longer, 0 for none
+	droppedSeq uint64
 	// the number the view last changed at
 	changedSeq uint64
 	updated    chan struct{}
@@ -460,6 +478,21 @@ type daemonAgentsHubMessage struct {
 	taints bool
 }
 
+// One client's watch that has told nothing yet and is not ready, begun now.
+func newDaemonAgentsHubWatch(client *AgentsClient) *daemonAgentsHubWatch {
+	now := client.clock.Now()
+	start := daemonAgentsWatchStart(now)
+	return &daemonAgentsHubWatch{client: client, ready: make(chan struct{}), start: start, seq: start, changedSeq: start,
+		updated: make(chan struct{}), waiting: map[*daemonAgentsWatchPoll]struct{}{}, lastUsed: now}
+}
+
+// The number a watch begun at now counts from: the time in microseconds, which no watch's messages outrun. A daemon that
+// restarts and a watch that closed because nobody polled count on from there, so the cursor a caller still holds is
+// known for an earlier watch's and does not hide as many of the new one's messages as the earlier one had told.
+func daemonAgentsWatchStart(now time.Time) uint64 {
+	return uint64(max(now.UnixMicro(), 0))
+}
+
 // Holds one startup or running watch per client. Registration only reserves the slot under the hub lock.
 func (self *daemonAgentsHub) watchOf(client *AgentsClient, poll *daemonAgentsWatchPoll) *daemonAgentsHubWatch {
 	self.stateLock.Lock()
@@ -471,8 +504,9 @@ func (self *daemonAgentsHub) watchOf(client *AgentsClient, poll *daemonAgentsWat
 		return watch
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	watch := &daemonAgentsHubWatch{client: client, ready: make(chan struct{}), startCancel: cancel,
-		updated: make(chan struct{}), waiting: map[*daemonAgentsWatchPoll]struct{}{poll: {}}, lastUsed: client.clock.Now()}
+	watch := newDaemonAgentsHubWatch(client)
+	watch.startCancel = cancel
+	watch.waiting[poll] = struct{}{}
 	self.watches[client] = watch
 	self.stateLock.Unlock()
 	go self.startWatch(ctx, cancel, watch)
@@ -527,8 +561,9 @@ func (self *daemonAgentsHubWatch) told(message *AgentThreadMessage, notification
 	self.messages = append(self.messages, &daemonAgentsHubMessage{seq: self.seq, taints: message.Trust != AgentMessageTrustPerson &&
 		message.Trust != AgentMessageTrustMemberRun && message.Trust != AgentMessageTrustSupport,
 		message: &DaemonAgentsWatchMessage{Message: message, Notification: notification}})
-	if limit := max(self.client.settings.DaemonWatchMessageCount, 1); limit < len(self.messages) {
-		self.messages = self.messages[len(self.messages)-limit:]
+	if overflow := len(self.messages) - max(self.client.settings.DaemonWatchMessageCount, 1); 0 < overflow {
+		self.droppedSeq = self.messages[overflow-1].seq
+		self.messages = self.messages[overflow:]
 	}
 	close(self.updated)
 	self.updated = make(chan struct{})
@@ -544,13 +579,27 @@ func (self *daemonAgentsHubWatch) changed() {
 	self.updated = make(chan struct{})
 }
 
+// A first call's answer: the cursor alone.
+func (self *daemonAgentsHubWatch) begin() *DaemonAgentsWatchReply {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return &DaemonAgentsWatchReply{Messages: []*DaemonAgentsWatchMessage{}, Cursor: strconv.FormatUint(self.seq, 10)}
+}
+
 // The answer for cursor now, and the channel the next change closes; empty where nothing is past the cursor.
 func (self *daemonAgentsHubWatch) answer(cursor uint64, include bool) (*DaemonAgentsWatchReply, <-chan struct{}) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	reply := &DaemonAgentsWatchReply{Messages: []*DaemonAgentsWatchMessage{}, Cursor: strconv.FormatUint(self.seq, 10)}
-	reply.Changed = cursor < self.changedSeq
-	if 0 < len(self.messages) && cursor+1 < self.messages[0].seq && cursor < self.seq {
+	if cursor < self.start || self.seq < cursor {
+		// an earlier watch's cursor: the view may have changed since, and all that this watch told is new to the caller
+		cursor = self.start
+		reply.Changed, reply.Gap = true, true
+	}
+	if cursor < self.changedSeq {
+		reply.Changed = true
+	}
+	if cursor < self.droppedSeq {
 		reply.Gap = true
 	}
 	for _, held := range self.messages {
@@ -608,9 +657,7 @@ func (self *daemonAgentsHub) wait(ctx context.Context, client *AgentsClient, ses
 		}
 	}
 	if cursorText == "" {
-		reply, _ := watch.answer(^uint64(0)>>1, include)
-		reply.Changed, reply.Gap = false, false
-		return reply, nil
+		return watch.begin(), nil
 	}
 	reply, updated := watch.answer(cursor, include)
 	if 0 < len(reply.Messages) || reply.Changed || reply.Gap || client.settings.DaemonWatchWait <= 0 {

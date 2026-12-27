@@ -11,7 +11,8 @@
 //     served cost no balance reflects yet, covers the call's reservation, which the store records under the broker's
 //     request id in the same transaction. Too little room is capacity, reason account ("A provider whose account cannot
 //     cover the hold is capacity, with a retry time", §6.6); a balance missing or too old is capacity, reason
-//     account_stale. Both carry CapacityRetryAfter.
+//     account_stale. An account whose row other calls keep past the lock's wait is capacity too, reason account_busy:
+//     nothing was reserved, and the call may come again. Each carries CapacityRetryAfter.
 //
 // The gate is asked before the store, so a provider that does not qualify reserves nothing. Settlement asks neither: a
 // call admitted settles whatever the gate says now, as the registry's Reachable lets work under way settle. The
@@ -101,6 +102,8 @@ const (
 	ComputeChutesUsdcCapacityAccountStale = "account_stale"
 	// held: the network's own open calls hold its share of the account, so another of them has to end first.
 	ComputeChutesUsdcHeldNetwork = sidecar.InferHeldNetworkCalls
+	// capacity: other calls kept the account's row past the wait a transaction has for a lock.
+	ComputeChutesUsdcCapacityAccountBusy = "account_busy"
 	// invalid: the call names no request id.
 	ComputeChutesUsdcInvalidRequest = "request"
 	// invalid: the request id was reserved before, whether or not it was settled or released since.
@@ -280,6 +283,9 @@ func (self *computeChutesUsdcAccount) admit(ctx context.Context, networkId opera
 			self.pageGamma()
 		}
 		return capacity(ComputeChutesUsdcCapacityAccountStale)
+	case errors.Is(err, operator.ErrDbLockTimeout):
+		// every call of the provider's locks this one row in turn; the transaction rolled back, so nothing is reserved
+		return capacity(ComputeChutesUsdcCapacityAccountBusy)
 	case errors.Is(err, errComputeUsdcRequestReserved):
 		return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeChutesUsdcInvalidRequestReused}
 	case errors.Is(err, errComputeUsdcNetworkShare):

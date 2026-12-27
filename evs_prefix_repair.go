@@ -318,7 +318,7 @@ func (self *evsPrefixJudge) repairPath(ctx context.Context, repo *EvsRepo, refId
 		}
 		write.Content, write.Mode = content, info.Mode
 	}
-	if _, err := repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: refName, Writes: []*EvsPathWrite{write}}); err != nil {
+	if _, err := repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: refName, Writes: []*EvsPathWrite{write}, insists: byHand}); err != nil {
 		return evsPrefixRepairWaiting, 0, err
 	}
 	return evsPrefixRepairPushed, byteCount, nil
@@ -948,7 +948,7 @@ func evsPrefixSubjectOf(state *ConfigState, local *AclLocalPolicy, text string) 
 			continue
 		}
 		for _, memberBytes := range atom.GetMemberIds() {
-			if memberId, err := IdFromBytes(memberBytes); err == nil {
+			if memberId, err := IdFromBytes(memberBytes); err == nil && state.Member(memberId) != nil {
 				groupErr.Members = append(groupErr.Members, evsPrefixMemberText(local, memberId))
 			}
 		}

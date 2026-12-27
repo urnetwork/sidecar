@@ -19,7 +19,10 @@
 //	           the head above every attempt's base and none in the history -> dead, TIP lets none commit, a shared
 //	           receive deleted and an owned or locally accepted Community update back to LOCAL. Otherwise pending,
 //	           checked at each hint and each JournalResolveInterval, and dead once the local clock is past each attempt's
-//	           time bound (10 min, 30 for parts) plus JournalResolveMargin and a head read after that shows none
+//	           time bound (10 min, 30 for parts) plus JournalResolveMargin and a head read after that shows none. An
+//	           attempt whose base a verified EvsReseed took (§11.13) is dead at once: no history holds it. So is one
+//	           made on another chain than evs's at its base, on a ref whose pin keeps such a loss: the pin keeps the
+//	           newest alone, dated by a clock that may have been set back
 //
 // A daemon never sends a statement again after a restart, and never needs to: an attempt in the history committed,
 // one the head has passed never will, and one that is neither can land only until its statement's time bound. A
@@ -181,13 +184,14 @@ func (self *evsLocalState) journalRefIds() ([]Id, error) {
 	return refIds, nil
 }
 
-// The bound operation's remote journal source. Hosted and local stores retain their existing journal behavior.
+// The bound operation's queued journal source: another device's store, and this device's own while changes made before it held
+// that store wait for it (EvsClient.queuesAt). Hosted and other local stores retain their existing journal behavior.
 func (self *EvsClient) gitJournalSource(ctx context.Context) (*evsCacheStoreRef, error) {
 	endpoint, err := self.http.endpointFor(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if _, remote := self.cacheHolderOf(endpoint); !remote {
+	if !self.queuesAt(endpoint) {
 		return nil, nil
 	}
 	source, err := self.queueSource(endpoint)
@@ -197,12 +201,12 @@ func (self *EvsClient) gitJournalSource(ctx context.Context) (*evsCacheStoreRef,
 	return &source, nil
 }
 
-// Requires the original store for any pending work, hold or conflict in the journal.
+// Requires the original store, whichever device holds it, for any pending work, hold or conflict in the journal.
 func (self *EvsJournalRef) checkSource(source *evsCacheStoreRef) error {
 	if len(self.Updates) == 0 && len(self.Attempts) == 0 && self.HoldCode == "" && self.Conflict == nil {
 		return nil
 	}
-	if self.Source == nil && source == nil || self.Source != nil && source != nil && *self.Source == *source {
+	if self.Source == nil && source == nil || self.Source != nil && source != nil && self.Source.sameStore(*source) {
 		return nil
 	}
 	return errEvsQueueStoreChanged
@@ -457,7 +461,22 @@ func (self *EvsGitReceiver) resolve(ctx context.Context, refId Id) error {
 
 // One attempt's outcome against the verified head.
 func (self *EvsGitReceiver) judgeAttempt(ctx context.Context, refId Id, head *EvsVerifiedHead, attempt *EvsJournalAttempt, now time.Time) (evsJournalOutcome, error) {
+	based := &evsQueueAttempt{RefId: refId, BaseVersion: attempt.BaseVersion, TimeMs: attempt.TimeMs}
+	if lost, err := self.client.writeQueue().lostBase(self.mount.RepoId, based, head.Version); err != nil {
+		return evsJournalPending, err
+	} else if lost {
+		// evs takes no statement whose base a site loss took from its history
+		return evsJournalDead, nil
+	}
+	pin, pinned, err := self.client.pins.Pin(self.mount.RepoId, refId)
+	if err != nil {
+		return evsJournalPending, err
+	}
+	reseeded := pinned && pin.Loss != nil
 	if head.Version <= attempt.BaseVersion {
+		if reseeded && head.Version == attempt.BaseVersion && evsStatementHashText(head.Chain) != attempt.BaseChain {
+			return evsJournalDead, nil
+		}
 		if attempt.Through != 0 && (head.Version < attempt.BaseVersion || evsStatementHashText(head.Chain) != attempt.BaseChain) {
 			return evsJournalPending, ErrEvsChainBroken
 		}
@@ -479,6 +498,13 @@ func (self *EvsGitReceiver) judgeAttempt(ctx context.Context, refId Id, head *Ev
 	statements, err := self.client.readLog(ctx, self.mount.RepoId, refId, version, version)
 	if err != nil {
 		return evsJournalPending, err
+	}
+	if reseeded && 0 < len(statements) && statements[0].GetVersion() == version {
+		if other, err := evsOtherGitBase(statements[0], [sha256.Size]byte(chainBytes)); err != nil {
+			return evsJournalPending, err
+		} else if other {
+			return evsJournalDead, nil
+		}
 	}
 	walked, err := self.client.verifier.walk(ctx, self.mount.RepoId, refId, attempt.BaseVersion, [32]byte(chainBytes), statements, version)
 	if err != nil {

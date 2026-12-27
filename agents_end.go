@@ -78,7 +78,9 @@ func (self *Sidecar) EndAgent(ctx context.Context, name string) (*AgentEnd, erro
 	end.Retired = err == nil
 	if err != nil {
 		self.log.Warningf("[agents]an ended agent's card is not retired yet: %v", err)
-		self.tellAgentsUpkeep(func(upkeep *agentsUpkeep) chan struct{} { return upkeep.ended })
+		if client != nil {
+			client.wakeRetire()
+		}
 	}
 	return end, nil
 }

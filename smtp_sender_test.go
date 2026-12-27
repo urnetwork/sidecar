@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
 // SmtpSender.Send (SMTP-M9-08) on testSenderWorld: a two-domain send whose domains come out apart, one sent and one
 // too_large; each outcome kind reaching SmtpDomainOutcome, or/ and a mail_send event; a replay after a crash between
@@ -19,6 +19,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -188,6 +190,77 @@ func TestSmtpSenderHoldsAMailWhosePolicyCannotBeFetched(t *testing.T) {
 	outcome := send(message)
 	if dsns := world.mailbox.Dsns(); outcome.Outcome != sidecar.SmtpOutcomeTlsRefused || outcome.TlsLevel != sidecar.SmtpTlsLevelUnreached || len(world.mx.Transactions()) != 2 || len(dsns) != 1 || !bytes.Contains(dsns[0].Dsn, []byte(sidecar.SmtpTlsRefusalStatus)) {
 		t.Fatalf("at the end: %+v, %d transactions, dsns %s", outcome, len(world.mx.Transactions()), testDsnText(dsns))
+	}
+}
+
+// A device whose own MX lookup has no usable answer, its resolver out for a while, cannot raise an MX with a valid
+// certificate to TL3. The message is not given back for it: it is deferred on the schedule with no DSN and no byte to
+// the MX, and goes once the lookup answers. Where no answer comes by the give-up time, it ends as tls_refused with its DSN.
+// An MX whose certificate does not hold for its name ends at once, whatever the lookup would have said.
+func TestSmtpSenderHoldsAMessageWhoseMxLookupHasNoAnswer(t *testing.T) {
+	world := newTestSenderWorld(t, nil)
+	world.tls.zone.Fail(testTlsDomain, dnsmessage.TypeMX, sidecartest.FakeMailZoneServFail)
+	message := world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")
+	outcome := testDomainOutcome(t, world.send(message), testTlsDomain)
+	if outcome.Outcome != sidecar.SmtpOutcomeDeferred || outcome.RetryAfter != world.settings.RetryFirstTimeout || len(world.mailbox.Dsns()) != 0 {
+		t.Fatalf("no answer to the device's lookup: %+v, dsns %s", outcome, testDsnText(world.mailbox.Dsns()))
+	}
+	if secure, transactions := testTlsMxSaw(world.mx); secure != 0 || transactions != 0 {
+		t.Errorf("an unauthenticated MX saw %d commands inside TLS", secure)
+	}
+	world.tls.zone.Fail(testTlsDomain, dnsmessage.TypeMX, "")
+	world.tls.clock.Advance(outcome.RetryAfter)
+	if outcome := testDomainOutcome(t, world.send(message), testTlsDomain); outcome.Outcome != sidecar.SmtpOutcomeSent || outcome.TlsLevel != sidecar.SmtpTlsLevelIndependentMx {
+		t.Errorf("once the lookup answers: %+v", outcome)
+	}
+
+	// the pin the send above set: a lookup that fails again is no downgrade of the MX's either
+	world.tls.zone.Fail(testTlsDomain, dnsmessage.TypeMX, sidecartest.FakeMailZoneUnusable)
+	pinned := world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")
+	if outcome := testDomainOutcome(t, world.send(pinned), testTlsDomain); outcome.Outcome != sidecar.SmtpOutcomeDeferred || len(world.mailbox.Dsns()) != 0 {
+		t.Errorf("under a TL3 pin: %+v, dsns %s", outcome, testDsnText(world.mailbox.Dsns()))
+	}
+	world.tls.clock.Advance(world.settings.RetryGiveUpTimeout)
+	if outcome := testDomainOutcome(t, world.send(pinned), testTlsDomain); outcome.Outcome != sidecar.SmtpOutcomeTlsRefused {
+		t.Errorf("at the give-up time: %+v", outcome)
+	}
+	if dsns := world.mailbox.Dsns(); len(dsns) != 1 || !bytes.Contains(dsns[0].Dsn, []byte(sidecar.SmtpTlsRefusalStatus)) {
+		t.Errorf("the give-up time's dsns %s", testDsnText(dsns))
+	}
+
+	// a self-signed MX: no answer could lift it
+	world = newTestSenderWorld(t, nil)
+	if err := world.tls.world.SetMx(testTlsOtherZone, &sidecar.SmtpMxHost{Preference: 10, Host: testTlsOtherHost}); err != nil {
+		t.Fatal(err)
+	}
+	world.tls.addMx(t, testTlsOtherHost, testTlsOtherAddress, nil)
+	world.tls.zone.Fail(testTlsOtherZone, dnsmessage.TypeMX, sidecartest.FakeMailZoneServFail)
+	result := world.send(world.message([]string{"bob@" + testTlsOtherZone}, nil, "body\r\n"))
+	if outcome := testDomainOutcome(t, result, testTlsOtherZone); outcome.Outcome != sidecar.SmtpOutcomeTlsRefused || len(world.mailbox.Dsns()) != 1 {
+		t.Errorf("a certificate that holds for no name: %+v, %d dsns", outcome, len(world.mailbox.Dsns()))
+	}
+}
+
+// A reply the edge refused is failed with an account in the sender's mailbox: from a burner whose word the edge screens it
+// names the way out, a new address, and from any other address it says who refused.
+func TestSmtpSenderSaysWhenABurnersWordIsRefused(t *testing.T) {
+	const remedy = "ur burner rotate"
+	for from, named := range map[string]bool{"shop@apple-4821.n1.root.example": true, "shop@otter-4821.n1.root.example": false, "alice@n1.root.example": false} {
+		edgeSettings := sidecartest.DefaultStubSmtpEdgeSettings()
+		edgeSettings.Code = protocol.SmtpPreambleCode_SMTP_PREAMBLE_DENIED
+		world := newTestSenderWorld(t, &testSenderOptions{edge: edgeSettings})
+		message := world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")
+		message.Message = bytes.Replace(message.Message, []byte("alice@n1.root.example"), []byte(from), 1)
+		if from != "alice@n1.root.example" {
+			message.Flags = sidecar.SmtpFlagBurner
+		}
+		if outcome := testDomainOutcome(t, world.send(message), testTlsDomain); outcome.Outcome != sidecar.SmtpOutcomeFailed {
+			t.Errorf("%s: %+v", from, outcome)
+		}
+		dsns := world.mailbox.Dsns()
+		if len(dsns) != 1 || bytes.Contains(dsns[0].Dsn, []byte(remedy)) != named || bytes.Contains(dsns[0].Dsn, []byte("edge refused this send")) == named {
+			t.Errorf("%s's account: %s", from, testDsnText(dsns))
+		}
 	}
 }
 

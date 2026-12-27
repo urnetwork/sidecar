@@ -112,8 +112,8 @@ type EvacuatorSettings struct {
 	// worth. Past it the run alarms, since evacuation is then stuck behind what it cannot settle. One that waits
 	// only for a hold does not count.
 	RunWaitingMinuteCount int
-	// The most kept records' bytes one run spools before it stops taking minutes: 1 GiB of local disk, and
-	// RepoMoveByteCount's 64 MiB where the spool is memory (evacuate_spool.go).
+	// The most kept records' bytes one run spools before it stops taking minutes: 1 GiB of local disk, or 32 MiB of a
+	// browser's.
 	SpoolByteCount int64
 	// The most kept records' bytes of one repo a run takes before it stops taking minutes, since a repo's
 	// container is built in memory: 64 MiB.
@@ -121,7 +121,8 @@ type EvacuatorSettings struct {
 	// The most pidx/ entries of one ref scanned for records a container already holds: 64. The log-page reader
 	// checks packed replacements independently of this record scan.
 	ResumeEntryCount int
-	// Where the spool file is made. Empty: the host's TemporaryDirectory. Nothing where the spool is memory.
+	// Where the spool file is made. Empty: the host's TemporaryDirectory. Nothing in a browser, whose
+	// spool is on its store's own disk (spool_file.go).
 	SpoolDirectory string
 	// Whether a dead record's own slots are deleted, each by its origin (DESIGN-DETAILS 14.2.5). Off by default in the
 	// release that brings slot origins and on in the next (14.2.8, 14.7): an evs process of the release before
@@ -147,7 +148,7 @@ func DefaultEvacuatorSettings() *EvacuatorSettings {
 		ListLimit:             1000,
 		RunMinuteCount:        180,
 		RunWaitingMinuteCount: 1440,
-		SpoolByteCount:        evacuateSpoolByteCount,
+		SpoolByteCount:        defaultSpoolByteCount(),
 		RepoMoveByteCount:     64 * 1024 * 1024,
 		ResumeEntryCount:      64,
 	}
@@ -458,7 +459,7 @@ func (self *Evacuator) Run(ctx context.Context, clusterId string) (*EvacuationRe
 	if err != nil {
 		return nil, err
 	}
-	spool, err := newEvacuateSpool(cmp.Or(self.settings.SpoolDirectory, self.host.TemporaryDirectory))
+	spool, err := newEvacuateSpool(spoolPlace{directory: cmp.Or(self.settings.SpoolDirectory, self.host.TemporaryDirectory), blobs: self.host.Blobs})
 	if err != nil {
 		return nil, err
 	}
@@ -1054,7 +1055,7 @@ func RunEvacuation(ctx context.Context, host *sidecar.ServiceHost, deps *Evacuat
 	return result, err
 }
 
-// Whether a repo/ object's state lets a move's write issue: active or deleted, or shredding under a hold. A repo that
+// Whether a repo/ object's state lets a move's write issue: active or deleted, or shredding or moved under a hold. A repo that
 // is moving, arriving or sealed counts as active: its records are read through pidx/ as any repo's, a fence raised on
 // it ends only attempts as old as the record, and a move that nobody finishes keeps no minute of other repos waiting.
 // repoState decides a moved repo.

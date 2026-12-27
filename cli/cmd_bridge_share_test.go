@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -394,5 +396,148 @@ func TestUrBridgeActivateShowsTheShareThenAsks(t *testing.T) {
 		if len(after) != len(before)+1 || strings.Contains(tty.written.String(), "Activate this share for") || len(tty.lines) != 1 {
 			t.Fatalf("status %q was asked about or activated", preview.Status)
 		}
+	}
+}
+
+// ur bridge close with a share's id asks on the terminal, then ends the share, confirmed, and says how it ended on this
+// side (NET-4); any other id still goes to bridge.close unasked.
+func TestUrBridgeCloseEndsAShareOnAYes(t *testing.T) {
+	setTestUrBridgeWait(t, defaultUrBridgeSettings())
+	ends, closes := &testUrBridgeDaemon{}, &testUrBridgeDaemon{}
+	shareId := sidecar.NewId()
+	replies := []*sidecar.BridgeShareEnded{{ShareId: shareId, Given: true, GrantCount: 1}, {ShareId: shareId, GrantCount: 1, AliasCount: 2}}
+	cli, out, errOut := startTestUrSocketCli(t,
+		ends.method(sidecar.DaemonMethodBridgeEndShare, true, func(callCount int) (any, error) {
+			if len(replies) < callCount {
+				return nil, errors.New("bridge filing refused: this network holds no alias of the share")
+			}
+			return replies[callCount-1], nil
+		}),
+		closes.method(sidecar.DaemonMethodBridgeClose, false, func(callCount int) (any, error) {
+			return &sidecar.DaemonBridgeFilingReply{RuleId: strings.Repeat("ab", 32)}, nil
+		}),
+	)
+	args := []string{"ur", "bridge", "close", shareId.String()}
+	tty := &testTty{lines: []string{"n"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if exit := cli.main(context.Background(), args); exit != urExitFailed || !strings.Contains(tty.written.String(), "End this share for both networks") {
+		t.Fatalf("declined: exit %d, asked %q", exit, tty.written.String())
+	}
+	if calls, _ := ends.calls(); len(calls) != 0 {
+		t.Fatalf("a declined end called the daemon %d times", len(calls))
+	}
+	for _, want := range []string{"ended      share " + shareId.String() + ", revoking its grants (1)", "ended      share " + shareId.String() + ", releasing its aliases (2)"} {
+		out.Reset()
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+		if exit := cli.main(context.Background(), args); exit != urExitOk || !strings.Contains(out.String(), want) {
+			t.Fatalf("exit %d: %s", exit, out.String())
+		}
+	}
+	errOut.Reset()
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	if exit := cli.main(context.Background(), args); exit != urExitFailed || !strings.Contains(errOut.String(), "the share has not ended everywhere: run this again") {
+		t.Fatalf("refused: exit %d: %s", exit, errOut.String())
+	}
+	calls, confirmed := ends.calls()
+	params := &sidecar.DaemonBridgeNetworkShareParams{}
+	if err := json.Unmarshal(calls[0], params); err != nil || params.ShareId != shareId || !confirmed[0] {
+		t.Fatalf("the end's params: %+v, confirmed %t, %v", params, confirmed[0], err)
+	}
+	cli.openTty = func() (urTty, error) { t.Fatal("asked"); return nil, nil }
+	if exit := cli.main(context.Background(), []string{"ur", "bridge", "close", strings.Repeat("ab", 32)}); exit != urExitOk {
+		t.Fatalf("a rule's close: exit %d", exit)
+	}
+	if calls, _ := closes.calls(); len(calls) != 1 {
+		t.Fatalf("a rule's close called bridge.close %d times", len(calls))
+	}
+}
+
+// A share whose end URnetwork could not be told is said to have not ended everywhere, and to need the command once more; one
+// that nobody had taken up is said to have carried nothing.
+func TestUrBridgeCloseSaysWhatOfAShareIsLeft(t *testing.T) {
+	setTestUrBridgeWait(t, defaultUrBridgeSettings())
+	ends := &testUrBridgeDaemon{}
+	shareId := sidecar.NewId()
+	cli, out, errOut := startTestUrSocketCli(t, ends.method(sidecar.DaemonMethodBridgeEndShare, true, func(callCount int) (any, error) {
+		if callCount == 1 {
+			return nil, fmt.Errorf("%w: the share was not ended at the server", sidecar.ErrBridgeFileUncertain)
+		}
+		return &sidecar.BridgeShareEnded{ShareId: shareId, Given: true}, nil
+	}))
+	args := []string{"ur", "bridge", "close", shareId.String()}
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	if exit := cli.main(context.Background(), args); exit != urExitFailed || strings.Contains(out.String(), "ended      share ") ||
+		!strings.Contains(errOut.String(), "the share has not ended everywhere: run this again") || !strings.Contains(errOut.String(), "not ended at the server") {
+		t.Fatalf("a row left: exit %d: %s%s", exit, out.String(), errOut.String())
+	}
+	out.Reset()
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	if exit := cli.main(context.Background(), args); exit != urExitOk || !strings.Contains(out.String(), "ended      share "+shareId.String()+", which carried nothing yet") {
+		t.Fatalf("an invite nobody took up: exit %d: %s%s", exit, out.String(), errOut.String())
+	}
+}
+
+// A key store whose first listings panic, and which tells of each one after them.
+type testPanickingShareKeyStore struct {
+	sidecar.BridgeShareKeyStore
+	// how many listings are still to panic
+	panics atomic.Int32
+	listed chan struct{}
+}
+
+func (self *testPanickingShareKeyStore) ListShareKeys(ctx context.Context, prefix string) ([]string, error) {
+	if 0 <= self.panics.Add(-1) {
+		panic("a key store that did not expect it")
+	}
+	select {
+	case self.listed <- struct{}{}:
+	default:
+	}
+	return nil, nil
+}
+
+// A network's config that nothing asks.
+type testStandingConfigKey struct {
+	sidecar.BridgeFilerConfig
+}
+
+// A renewal that panics leaves the daemon that runs it and its network's renewer, which tries again, so the shares renewed
+// here do not end with the signers they had. The renewer is joined at the end of its network.
+func TestBridgeShareRenewalThatPanicsLeavesTheDaemon(t *testing.T) {
+	store := &testPanickingShareKeyStore{listed: make(chan struct{}, 1)}
+	// the pass at the start and the first retry, so the next is one after a second failure
+	store.panics.Store(2)
+	keyring, err := sidecar.NewBridgeShareKeyring(&sidecar.BridgeShareKeyringArgs{Store: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := testStandingConfigKey{}
+	renewer, err := sidecar.NewBridgeShareSignerRenewer(&sidecar.BridgeShareSignerRenewerArgs{
+		Keyring: keyring, Config: config,
+		CatchUp:    func(ctx context.Context) error { return nil },
+		Renewable:  func(ctx context.Context, shareId sidecar.Id) (int64, error) { return 0, nil },
+		Generation: func(ctx context.Context) (uint64, error) { return 1, nil },
+		Settings:   &sidecar.BridgeShareSignerSettings{RenewRetryInterval: time.Millisecond},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
+	defer cancel()
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		renewer.Run(ctx, nil)
+	}()
+	select {
+	case <-store.listed:
+	case <-ended:
+		t.Fatalf("a renewal that panicked ended its network's renewer: %v", ctx.Err())
+	}
+	cancel()
+	select {
+	case <-ended:
+	case <-time.After(urTestTimeout):
+		t.Fatal("the renewer was not joined at the end of its network")
 	}
 }

@@ -9,8 +9,8 @@
 //	compute_abuse_hold       an operator's suspension of its compute, for its life (compute-3)
 //	compute_credit_closed    the times in which nothing could spend its credit (compute-3)
 //	compute_overrun_question provider choices and their overrun counters (compute-6)
-//	compute_direct_mismatch  its direct calls' mismatches, which the closure deleted already, so this takes one a late
-//	                         settlement recorded since (ComputeDirectMismatchDeleteNetworkInTx; compute-1)
+//	compute_direct_mismatch  its direct calls' mismatches, with one a late settlement recorded after the closure
+//	                         (ComputeDirectMismatchDeleteNetworkInTx; compute-1)
 //
 // The closed account, its lifetime totals and its pruned sums stay (compute_account, compute_charge_total and
 // compute_charge_pruned): the closed row is what refuses a credit that lands after the deletion, which server's webhook

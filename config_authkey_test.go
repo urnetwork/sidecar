@@ -164,6 +164,36 @@ func TestAuthKeyVectorsAreTheSyntheticParts(t *testing.T) {
 	}
 }
 
+// Owner decision 816: a Community key's bundle names the holder of its store, 16 bytes and no other width; a Pro or
+// Team key's names none, and its text is the one it had.
+func TestAuthKeyBundleNamesACommunityHolder(t *testing.T) {
+	holderId := countingBytes(0xe1, authKeyHolderIdByteCount)
+	bundle := testAuthKeyBundle()
+	hosted, err := formatAuthKey(testAuthKeyBearer(), bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle.HolderSidecarId = holderId
+	text, err := formatAuthKey(testAuthKeyBearer(), bundle)
+	if err != nil || text == hosted {
+		t.Fatalf("a holder's id is not in the bundle: %v", err)
+	}
+	authKey, err := ParseAuthKey(text, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed := authKey.Bundle(); !bytes.Equal(parsed.HolderSidecarId, holderId) || !bytes.Equal(parsed.clone().HolderSidecarId, holderId) {
+		t.Errorf("the holder's id reads back as %x", parsed.HolderSidecarId)
+	}
+	for _, width := range []int{1, authKeyHolderIdByteCount - 1, authKeyHolderIdByteCount + 1} {
+		message := testBundleMessage()
+		message.HolderSidecarId = countingBytes(0xe1, width)
+		if _, err := ParseAuthKey(testAuthKeyBearer()+authKeyBundleSeparator+encodeTestBundle(t, message), nil); !errors.Is(err, ErrAuthKeyMalformed) {
+			t.Errorf("a holder's id of %d bytes: %v", width, err)
+		}
+	}
+}
+
 // §6.9, owner decision 821: a bundle's 32-byte signing seed makes the Delegation's double key, the 1,984-byte key its
 // Delegation names, whose hash is the vector's; the bundle keeps its size, the seed alone riding in it, and the key it
 // makes signs a statement that passes only under both halves.

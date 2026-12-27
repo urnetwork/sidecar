@@ -288,6 +288,11 @@ readerkey  every reader, leaves included, keeps a current ReaderKey at gkm/rk/<s
            device GETs reader-key/<its own id> and compares the key's digest with those it signed: a key it
            never signed raises §5.4's key_changed with the foreign digest, whose remedy is an active
            clone's, SidecarRevoke{reason: compromise} and a new enrollment (owner decision 358)
+           where gkm serves it none though one went up, as after its log moved to a new store (§7.9), whose
+           gkm starts with none of its devices' records, the device sends its ReaderKey again in that same
+           upkeep, and a full set of KeyPackages (10.6). A device whose clients take another store checks at
+           once, trying again as for an upload until that store answers, and acks its groups there anew. So
+           does a device that follows a re-formed group (10.8), whose site loss took the ReaderKeys too
 covered    a covered agent reads R through its Delegation's wrap and holds no ReaderWrap there; it holds a key
            in its own right only where a grant names it
 dwraps     the device that signs a Delegation, an admin's or for a forwarding one its sidecar's (§18.6), writes
@@ -393,6 +398,24 @@ merge     a migration into a store with a log of its own (§7.9's merge) keeps e
           cause to the carried ladder's SHA-256: prefix "urnetwork/gkm-moved-ladder/v1" and one zero byte,
           then each original Signed GenRotate in order, preceded by its eight-byte big-endian length.
           A reader checks this digest and the commitment chain before taking the carried generations. The
+          source goes on taking writes until its cut, so its key may turn after that form, or a holder go. Each
+          copy round, between reading the source's history and sending it, and the last round after the cut,
+          holds the newest form to the source's ladder again. Where the ladder grew, or the cause became
+          REMOVE, the migrating device signs another GroupForm, which re-forms the group of the one before
+          over the whole ladder, and members follow the forms to the newest. The gkm takes a carried form over
+          one of the same migration and source Genesis that carries no more generations, and over no other.
+          The form's signer is judged at its pin, and by a reader that starts at a newer base in its newest
+          state, by the same rule (10.6). Once that signer may form the group no more, its device lost, the ladder counts for
+          such a reader where a generation after it, linked to C_g by the parent commitments between, was signed
+          by a device that may form the group in that state: C_g is of the key whose GenLinks open all the
+          ladder carried. So beside the EvsMoved it signs again (§11.13.1's vouch row) another repo admin's
+          device turns the key once, where none that may has since, in the same turns, taking the form first
+          where it has not: at the form's pin, or past it by the oldest state it retains, as it proves the
+          history. A turn that a device that may not form the group made before it counts for nothing,
+          and it turns the key again on top. No base waits for it, since no pin is asked. On the way from the
+          group a device holds to the newest, a form counts by the one that re-forms its group: whoever signed
+          that one took its ladder over. A store resolves statements by a form it took while its signer might
+          sign one. The
           migrating device then delivers RK_g to each destination holder lacking it, a LATE
           delivery judged at the destination's state, the late row comparing its auth with the form's for g
           at or below the form's generation, as the delivery row compares the group_id. Each reading member's
@@ -401,6 +424,12 @@ merge     a migration into a store with a log of its own (§7.9's merge) keeps e
           for a rebind's re-wrap. The first write waits for a rotation at the destination's pin, cause REMOVE where a source holder
           is no destination holder, else REQUEST, since a generation whose pin lies off the destination's
           chain covers nothing there (§7.9's coverage)
+          A device that has not followed the move yet still pins the source's group, for which the destination's
+          gkm answers 403: a read or a write that meets that refusal reads the repo's newest form and follows
+          it at once by 10.8's members row, as its next sync would, and with none to follow the refusal stands
+          (HOME-7). A write whose newest generation is pinned off the destination's log does so too where the ask
+          itself fails, since such a generation is nothing to write on, and the device that moved the repo
+          follows it by its own clients as the destination begins to serve it
 recovery  RecoveryWraps live in the store: a store lost with no export loses them, so a code opens nothing of
           it, and a member who loses every device of a network with no store indexer loses every repo only
           those devices' islands held (§2.18); an export carries them (§11.13.1), and so does a phone's
@@ -618,13 +647,17 @@ retention          (Q-KEYS-11) the reconciler deletes epoch/<n> once it is 30 da
                    sweep (§21.9; owner decision 133)
 pending changes    the reconciler hints pending on the per-client gkm topic of the group's writers, the revoking
                    device first, when an entry shrinks or grows the repo's key holders, and every 60 s while its
-                   gate is closed; in the directory group this hint, and a first KeyPackage upload's, goes only
+                   gate is closed; a store that does not answer for the gate delays both to the next 60 s it
+                   answers, and loses neither; in the directory group this hint, and a first KeyPackage upload's, goes only
                    to the signer of the statement it answers and to the config writers (10.9); for a keying
                    repo with no GroupForm, which an agent created, it hints the network's config writers, the
                    first that reads the repo and holds its admin at gkm forming its group (KF1; owner decision
-                   365)
+                   365), and for an agents' enclave's agent repo its sponsor's devices, which administer it
+                   (DESIGN-COMPUTE.md §16.6)
 late wraps         a recipient whose GET wraps/<g> finds no delivery of g, the newest generation, to a key it
-                   holds asks with ?want=<its current k8>&since=<its first ask>, at most once a minute; gkm then
+                   holds asks with ?want=<its current k8>&since=<its first ask>, at most once a minute; gkm then,
+                   at most every 30 s for one recipient and generation, half the asker's minute, so that an
+                   ask that arrives a moment early is not passed over for another minute,
                    hints wrap-pending naming it on the per-client gkm topic of R's writers (in the directory
                    group, the config writers) and, once since is 15 min old, of up to 64 other holders, the
                    recipient's member's (an agent's sponsor's) devices first, then by identity bytes; a hinted
@@ -835,9 +868,9 @@ gkm-10:
 
 In v0 each flow runs on deliveries (10.4; owner decision 610): a creation stages its first generation's wraps, an admitted device or a new member takes a LATE delivery of the current generation, a removal rotates with cause REMOVE to every remaining holder, and a resync fetches the deliveries its generations lack; the review phase rewrites KF1-KF7 so, and their epoch, Welcome, KeyPackage and GroupInfo steps below are MLS's, Later.
 
-**KF1. Create a repo.** A member's device C files §8.8's `RepoCreate`, creates the repo in evs as `keying` (§11.12), placing it (owner decision 145), and becomes its admin (owner decision 8); a config repo follows §7.9's bootstrap. `POST /gkm/groups` takes C's Signed GroupForm, epoch 0's GenWrap_0 and sealed GroupInfo (a random 16-byte group_id) and `gen/1`'s Signed GenRotate of a new RK_1, without a parent, and writes the group's owner marker (owner decision 201), the GroupForm, `epoch/0` and `gen/1` in that order, each If-None-Match, equal bytes answering success, so KF1 resumes after a crash. C writes generation 1's deliveries (10.5's step 3: ReaderWraps, DelegationWraps, RecoveryWraps) while the repo is still keying, resuming from its keychain after a crash, and only then has evs activate it (`POST /evs/v1/repos/<id>/activate`, which checks the GroupForm and `gen/1` and answers 409 GROUP_NOT_READY without them, §11.12), so no content predates its recovery wraps. C then adds the other leaves in one Add-only commit with its Welcome and GroupInfo. A tagged or ephemeral sidecar, which holds no leaf for an epoch 0, files the `RepoCreate`, places the repo and stays its admin, and a member device forms the group: gkm hints `pending` to the network's config writers for a keying repo with no GroupForm (10.6), and the first to act that is a key holder of the repo and holds admin on it at gkm, which §8.5's implicit document gives every member device, runs the steps above as the group's creator, epoch 0 holding its own leaf, and wraps generation 1 to the agent, which then has evs activate the repo; a repo an agent creates while no such device is online, or under an ACL document that gives no member device both, stays keying, which leaks nothing, a rule revisited at M6, when Team policies can narrow member devices' evs rights (owner decision 365). A network's first device splits KF1 for its config repo at bootstrap (§7.9): before base 1 it draws the config group's id and RK_1, keeping them as KF1's draft, seals and signs the first config head's push with them, auth {0, A_0} and generation pin {group_id, 1, C_1}, and publishes base 1; after it, it signs GenRotate_1 at S(1) over that RK_1, runs the rest of KF1 and sends the push, C_g holding no pin (owner decision 373).
+**KF1. Create a repo.** A member's device C files §8.8's `RepoCreate`, creates the repo in evs as `keying` (§11.12), placing it (owner decision 145), and becomes its admin (owner decision 8); a config repo follows §7.9's bootstrap. `POST /gkm/groups` takes C's Signed GroupForm, epoch 0's GenWrap_0 and sealed GroupInfo (a random 16-byte group_id) and `gen/1`'s Signed GenRotate of a new RK_1, without a parent, and writes the group's owner marker (owner decision 201), the GroupForm, `epoch/0` and `gen/1` in that order, each If-None-Match, equal bytes answering success, so KF1 resumes after a crash, however long C was away: gkm judges a form or `gen/1` that stands with the same bytes no second time, by its time or its pin, and C signs a form and `gen/1` that never landed again, over the group_id and RK_1 it drafted, once they are older than `RotateDraftMaxAge`, going on from an earlier try's where the 409 brings one. C writes generation 1's deliveries (10.5's step 3: ReaderWraps, DelegationWraps, RecoveryWraps) while the repo is still keying, resuming from its keychain after a crash, and only then has evs activate it (`POST /evs/v1/repos/<id>/activate`, which checks the GroupForm and `gen/1` and answers 409 GROUP_NOT_READY without them, §11.12), so no content predates its recovery wraps. A member's `secret` repo whose creation stopped after its `RepoCreate`, with evs or gkm out of reach, is finished by the device that filed it when it next reads the repo, with no second statement: at once after a create of its own that failed, else 10 s after it first found the repo half made (`DeviceSealSettings.RepoFinishWait`), and never while a create of its own of that repo still runs; until then no device of the member can list the member's connections or read its shared redaction key. Where the device that filed it was removed from the network before evs placed the repo, nobody places it any more and it holds nothing: the member's devices pass over it, and the mailbox's block set takes another repo, except where one of the devices has read the one it has: evs lost that one for a while, as with its site, and it keeps its id. An id that evs refuses as another creator's is asked for once and passed over the same way. A Team's directory or team record whose creator's device stopped in the same way is finished by any other device that administers it (§8.8), 1 min after that one first saw it unfinished (`EvsSettings.TeamRepoOtherWait`): it goes on from the placement, forms the group if gkm holds none, and where one is formed activates the repo only once it holds that group's key. A key that died with C is held by no device, so such a repo stays keying until a person deletes it; a directory's next one is filed by `ur admin directory new` and a team record's by `ur admin record new` (§7.5). C then adds the other leaves in one Add-only commit with its Welcome and GroupInfo. A tagged or ephemeral sidecar, which holds no leaf for an epoch 0, files the `RepoCreate`, places the repo and stays its admin, and a member device forms the group: gkm hints `pending` to the network's config writers for a keying repo with no GroupForm (10.6), and the first to act that is a key holder of the repo and holds admin on it at gkm, which §8.5's implicit document gives every member device, runs the steps above as the group's creator, epoch 0 holding its own leaf, and wraps generation 1 to the agent, which then has evs activate the repo; a repo an agent creates while no such device is online, or under an ACL document that gives no member device both, stays keying, which leaks nothing, a rule revisited at M6, when Team policies can narrow member devices' evs rights (owner decision 365). An agents' enclave's agent repo follows the same steps with other hands: the enclave is never its admin, a device of its sponsor that is forms the group, and finishes at its next sync one it stopped partway through, whose deliveries no other device can stage, and the hint goes to those devices (DESIGN-COMPUTE.md §16.6). A network's first device splits KF1 for its config repo at bootstrap (§7.9): before base 1 it draws the config group's id and RK_1, keeping them as KF1's draft, seals and signs the first config head's push with them, auth {0, A_0} and generation pin {group_id, 1, C_1}, and publishes base 1; after it, it signs GenRotate_1 at S(1) over that RK_1, runs the rest of KF1 and sends the push, C_g holding no pin (owner decision 373).
 
-**KF2. Add a device D.** D enrolls, its `SidecarAdmit` enters the authorization log (§5.6, §7.9), and it uploads a ReaderKey and, as a member device, KeyPackages. Once the state lists D where its subject reads, and again at D's first KeyPackage upload (10.6), GKM hints `pending` to the writers, and a committer per 10.9 claims a KeyPackage and commits the Add with other pending changes, the Welcome, the sealed GroupInfo and GenWrap; an agent, or in the config or directory group a member device that is wrapped or has no KeyPackage (10.4; owner decisions 144, 182), gets a late ReaderWrap of the current generation instead, signed at a state that lists D (10.9's late row), and a covered agent reads at once through its Delegation's wrap. D checks RK_g against `gen/<g>`'s C_g and walks the ladder (10.5). A newly admitted device holds no generation of the config repo, so until it does it joins on states its config follower applied rows-only, which serve only to take its config Welcome or wrap and open the config repo's generation keys; once it holds the key the follower re-reads those bases in full before it stands, and D signs, seals, commits and rotates nothing before that (§7.9's no key row; owner decision 319). Owner-bound repos park a D without its owner's consent (§8.5; owner decision 126), whose devices raise `approval_pending` until an `OwnerConfirm`.
+**KF2. Add a device D.** D enrolls, its `SidecarAdmit` enters the authorization log (§5.6, §7.9), and it uploads a ReaderKey and, as a member device, KeyPackages. At a store it joins it does so anew, trying until that store has said which of its keys it holds. Once the state lists D where its subject reads, and again at D's first KeyPackage upload (10.6), GKM hints `pending` to the writers, and a committer per 10.9 claims a KeyPackage and commits the Add with other pending changes, the Welcome, the sealed GroupInfo and GenWrap; an agent, or in the config or directory group a member device that is wrapped or has no KeyPackage (10.4; owner decisions 144, 182), gets a late ReaderWrap of the current generation instead, signed at a state that lists D (10.9's late row), and a covered agent reads at once through its Delegation's wrap. D checks RK_g against `gen/<g>`'s C_g and walks the ladder (10.5). A newly admitted device holds no generation of the config repo, so until it does it joins on states its config follower applied rows-only, which serve only to take its config Welcome or wrap and open the config repo's generation keys; once it holds the key the follower re-reads those bases in full before it stands, and D signs, seals, commits and rotates nothing before that (§7.9's no key row; owner decision 319). Owner-bound repos park a D without its owner's consent (§8.5; owner decision 126), whose devices raise `approval_pending` until an `OwnerConfirm`.
 
 **KF3. Add a member N.** A repo or network admin signs N's grant into the repo's access log (§8.8; owner decisions 7, 8), or in an owner-bound repo the owner's device an `EvsShare` (owner decision 126), and KF2 runs for N's devices: the granting device at once, other writer leaves after 15 s plus jitter; while none is online, N waits and nothing leaks.
 
@@ -878,7 +911,8 @@ form      a re-form draws a new 16-byte group_id, and its GroupForm names previo
           the newest g the re-former holds; it closes the old group first (10.6's fence), and a form refused
           409 with a newer generation of the old group, which a claim wrote first, is dropped, the re-former
           taking that generation and forming again at it, at most GkmSettings.ReformRedraftCount (3) times,
-          then waiting (ErrGkmWait); a closing its re-former left with no verdict is taken over once its
+          then waiting (ErrGkmWait); a form gkm refuses at an older state's pin than the re-former now holds, as
+          one before gkm's previous base, is dropped and drafted again at the newest state, once; a closing its re-former left with no verdict is taken over once its
           marker is ReformClosingStallAge old (owner decision 709)
 bytes     the new group's gen/<k>, k <= the form's generation, holds the old Signed GenRotate byte for byte,
           naming its old group_id, from the copy each client keeps beside RK_g (10.5); GenLink's AAD and C_g
@@ -1020,7 +1054,11 @@ late      LATE, a first delivery or a replacement to a newer key alike: auth (n_
 judged    at the delivery's auth, a STAGED one's being gen/<g>'s, only from my previous base to my tip, and
           invalid if a row above fails, an auth off my chain included; one above my tip waits until I reach
           it, one I cannot reach being withheld (§7.9's retain row); one before my previous base I do not
-          judge, and it counts against no one
+          judge, and it counts against no one. The call of a write, a read or a deposit that meets such a one asks
+          the log for its entry, waits GkmSettings.AuthPinWaitTimeout (60 s) for it and goes on, or ends saying
+          which entry it needs and how far this device read; a config follow's own calls never wait, nor
+          does a read of a config head, whose turn that follow needs, or the record's loop, which serves every
+          log: each asks again later
 history   a delivery valid at its own state stays valid after its recipient's or signer's revocation, a key
           replacement or a replay, and poisons nothing later
 use       the recipient opens only a delivery to itself and to a key it holds whose body verifies and whose
@@ -1181,6 +1219,12 @@ use       the recipient opens only a delivery to itself and to a key it holds wh
   POST /gkm/repos/<id>/migrate?key=<key>      admin: a whole move's gkm object byte for byte, one object a
                                                call, its body the object's bytes as stored, create-once while
                                                the repo is arriving (11.13.1's copy row; QD-1547)
+  GET  /gkm/repos/<id>/migrate?migration=<id>  admin: a moving repo's gkm objects, for the mover of a store it does
+                                               not hold: its state and floor; with prefix= and after=, a page of
+                                               one of the repo's own prefixes with each object's size and SHA-256;
+                                               with key=, one object as stored. Only while repo/ is moving under
+                                               that migration, read past the cache, 503 until the repo/ cache's
+                                               bound is past since the cut (11.13.1's copy row)
   GET  /gkm/groups/<id>/epochs?after=          epoch objects, in order, with their sizes, to gkm's bound, a
                                                client asking again after its last until none comes
   POST /gkm/groups/<id>/epochs/<n>             200, 409 (with the winner), 403, 429
@@ -1194,13 +1238,21 @@ use       the recipient opens only a delivery to itself and to a key it holds wh
                                                decision 372)
   POST /gkm/groups/<id>/group-info (409 when its epoch does not rise), /ack (Redis)
   GET  /gkm/groups/<id>/gen?since=             GenRotates, in order, to gkm's bound, as the epochs route
+       pinned=1 on the epochs, gen and drop-key reads: a device whose pin the plain answer lacked asks again before
+                                               it calls that a fork: answered only over a repo gkm holds whole,
+                                               read from repo/ before and after the listing (keying, active,
+                                               deleted or moving), and 503 while it arrives or once it moved or
+                                               is shredded, which the device takes as an outage: no alarm, its
+                                               sealing not stopped, its pin where it was (owner decision 816)
   GET  /gkm/welcomes                           each pointer with its Welcome, which no other route serves
   GET  /gkm/groups/<id>/wraps/<g>?recipient=&want=<k8>&since=   the caller's deliveries of g, the object at
                                                want first, the recipient's prefix on a miss, which hints
                                                wrap-pending (10.6's late wraps)
   GET  /gkm/repos/<id>/drop-key?since=<g>      deposit, r, rw, admin: the newest GenRotate of the repo's newest
-                                               GroupForm's group, up to 64 after since; api reads it for §14.8's
-                                               report intake under a deposit token it issues itself
+                                               GroupForm's group, up to 64 after since, with first=1 the first 64
+                                               instead, by which a depositor whose pin lies further back follows
+                                               the chain; api reads it for §14.8's report intake under a deposit
+                                               token it issues itself
   GET  /gkm/groups/<id>/group-info?want=<epoch>  sealed; an older one also hints wrap-pending (KF5)
   GET|POST|DELETE /gkm/recovery/<member_id>/wraps  GET also under an unadmitted client's recovery:<member_id>,
                                                    for that member's own wraps only (§7.8, §7.9); POST, a
@@ -1244,7 +1296,7 @@ use       the recipient opens only a delivery to itself and to a key it holds wh
 
 ### 10.16 Phasing
 
-- **v0 (M2):** all of 10.4-10.9 but v1's items and MLS, which is Later (owner decision 610), every group key going by `KeyDelivery` wraps, with `directory` among `ur_group`'s kinds (§11.12), D-KEYS-10's gates, D-KEYS-14's scaling and `ur evs rekey`, a client job that re-checkpoints every file of a repo under the current generation in multi-part pushes of at most 1,024 entry writes, at most 50 files/s per repo, resumable from its last committed push. On a git-mode ref a rekey is a REKEY push (§11.7): the same job, any writer's device (owner decision 540). Also at M2, with §11.13.1's islands (owner decision 816's answer 17): 10.5's Local stores, islands' own groups and a migration's key carry (D-KEYS-28, D-KEYS-29); at M5, gkm's routes on the network store holder's `evs/store`, and with island pairing (answer 19) bit 5's exclusion from every key holder set.
+- **v0 (M2):** all of 10.4-10.9 but v1's items and MLS, which is Later (owner decision 610), every group key going by `KeyDelivery` wraps, with `directory` among `ur_group`'s kinds (§11.12), D-KEYS-10's gates, D-KEYS-14's scaling and `ur evs rekey`, a client job that re-checkpoints every file of a repo under the current generation in multi-part pushes of at most 1,024 entry writes, at most 50 files/s per repo, resumable from its last committed push, but beginning its scope anew where the repo rotated since it stopped or while it ran, so that a job finished after a removal leaves no walked file under a key the removed reader holds. On a git-mode ref a rekey is a REKEY push (§11.7): the same job, any writer's device (owner decision 540). Also at M2, with §11.13.1's islands (owner decision 816's answer 17): 10.5's Local stores, islands' own groups and a migration's key carry (D-KEYS-28, D-KEYS-29); at M5, gkm's routes on the network store holder's `evs/store`, and with island pairing (answer 19) bit 5's exclusion from every key holder set.
 - **v1:** the Team audit reader (owner decision 63), and with Team at M6 the config group's wraps for member devices past the first 1,000 (owner decision 144) and the team directory's group under the same leaves rule (owner decision 182); at M10 (owner decision 169), the `index` purpose, with storage format 2's search index (owner decision 163; §11.14), and format 2's one slot key per versionless path (§11.7).
 - **Later:** [MLS](DESIGN-DEFER.md#keys-mls), its subset, groups, commits and the leaves rule, with its drafted code dark (owner decision 610), on [a suite whose signatures are ML-DSA](DESIGN-DEFER.md#keys-suite-0x0020-hybrid-signatures); [SafeExportSecret](DESIGN-DEFER.md#keys-safe-export-secret) (draft-ietf-mls-extensions-11); [key transparency](DESIGN-DEFER.md#trust-key-transparency); moving a group with its repo once [a move tool](DESIGN-DEFER.md#evs-repo-move-tool) exists (owner decision 145); [gen packs](DESIGN-DEFER.md#keys-gen-packs), once §19.9's projection from §22.8's M2 count needs them: taskworker writes `gkm/<group_id>/genpack/<k>`, holding gen/<256k+1>..<256k+256> verbatim, If-None-Match with repo/ rechecked as for every gkm write, once 64 newer generations exist, then deletes those objects, a retry that finds the pack verifying it and resuming the deletes; a read falls back from `gen/<g>`'s 404 to `genpack/<⌊(g-1)/256⌋>`, and a claim still needs `gen/<g-1>` as an object, so none lands at or below a pack; packs count as gen/ for every other rule (gkm-7's life of the repo, shreds and their 10-minute repeat, re-seeds) and hold no slot, so erasure is unchanged.
 - **Deferred:** DESIGN-DEFER.md holds an entry for each Later item, linked above, and for [this section's v1 set](DESIGN-DEFER.md#keys-v1) (owner decision 587).

@@ -66,6 +66,9 @@ type SidecarStorageState struct {
 	// "": none; chosen (30 days), change (90 days to move Pro stores) or lapse (90 days with mail), the hosted
 	// store read-only meanwhile; paying restores all (§20.7).
 	GraceKind string
+	// Why a lapse began, for the apps to name (DESIGN-UI.md's ST14): payment_failed, on the device of an Owner or of a
+	// Billing admin alone, as api gives it (§20.7); "" for every other reason, one not known and every other device.
+	GraceReason string
 	// When the hosted copies are deleted; else zero.
 	GraceEnd time.Time
 	// The next warning: 7 and 1 days before a chosen downgrade's end, 30, 7 and 1 for a lapse or plan change; else zero.
@@ -87,6 +90,12 @@ type SidecarStorageState struct {
 	// The holder is at its cap, refusing pushes that add payload (§20.7's list): on the holder by its own count, on
 	// another device while the holder refuses its waiting changes so (evs_queue_deliver.go).
 	Full bool
+	// A held store takes storage format 2, as its holder turned it on, and deletes a versionless path's replaced content
+	// (Format2Purge) and dropped history (Format2Drop); false on a hosted one, whose operator is URnetwork
+	// (storage_format2.go).
+	Format2      bool
+	Format2Purge bool
+	Format2Drop  bool
 	// This device's cache of a Community store another device holds (§11.11).
 	CacheBytes int64
 	// 0: unbounded.
@@ -99,11 +108,35 @@ type SidecarStorageState struct {
 	// Changes made here while the holder was away that didn't land, because the file changed there too or the store refused
 	// them for good, and that the person hasn't decided on yet (storage_conflicts.go).
 	Conflicts int
+	// Changes this device made for a store that left it, which the store in use, an island or the network's, does not
+	// hold, and those an import set aside: they stay on it, to read and to export (storage_left.go).
+	Left int
+	// The network's store is the island this device began once a store left it, named the network's in place, so what
+	// waited for that store is on its way here as on the island (storage_leave.go).
+	takesLeft bool
+	// Files and deposits this device queued that the holder refused for good, or that never got an answer, in the last
+	// QueueOutcomeKeep: nobody waited for them any more, and this device sends none of them again. A file that a later
+	// change on this device saved is none of them any more. Then the newest's repo by
+	// the name it has here, "" for none known, its path, "" for a deposit, and its code, an evs refusal's or EVS_QUEUE_*.
+	Refused     int
+	RefusedRepo string
+	RefusedPath string
+	RefusedCode string
+	// A repo whose branches come over from a store that left this device, which its other changes wait for, by the name
+	// it has here, and how that goes: one of the StorageMoving values below; "" for none.
+	MovingRepo string
+	MovingWait string
+	// Why the store this device holds did not open, one of the StorageNotOpen values below; "" while it is open and for a
+	// store another device holds.
+	NotOpen string
 	// The holder answered within Storage.HolderRetryInterval.
 	HolderReachable bool
 	// This device's store was restored from an export and is still locked (storage_recover_alone.go), which nobody
 	// starts a network in.
 	HolderRestored bool
+	// The holder neither answered nor failed a dial since this device started, so that it does not read reachable says
+	// nothing of it yet.
+	HolderUnasked bool
 	// Local content outside the current store, which the migration bar shows; 0: no bar.
 	MigrationBytes int64
 	// Migrations listed (5.8's storage.migrations), the bar's count.
@@ -135,6 +168,16 @@ type SidecarStorageState struct {
 	MoveVersion int64
 	// Why this device goes on with a storage of its own beside its network's, one of StorageApart's, "" where it doesn't.
 	Apart string
+	// The store an export brought back beside the one in use, one of the StorageRestored values below, and when its
+	// export was taken; "" and the zero time for none, and once it is the store in use (storage_restore.go).
+	Restored       string
+	RestoredExport time.Time
+	// When the newest export was taken that brought a repo of the store in use back to an older history than this device
+	// had read, the zero time for none; with it how many files' later versions and undelivered changes this device keeps
+	// aside, which Left counts too, and how many it knew of and does not hold (evs_imported_aside.go).
+	ImportExport time.Time
+	ImportKept   int
+	ImportUnkept int
 }
 
 // The values of SidecarStorageState.Apart, on every leg. The person is told each, for the network's files aren't here and
@@ -147,12 +190,45 @@ const (
 	StorageApartOutside = "outside"
 )
 
+// What the store an export brought back waits for, on every leg.
+const (
+	// Its restore stopped part way: importing the same export again goes on.
+	StorageRestoredUnfinished = "unfinished"
+	// The person's 12 words.
+	StorageRestoredWords = "words"
+	// Its log's admission of this device, which the words asked for: Recovery's window in a personal network.
+	StorageRestoredWindow = "window"
+)
+
+// How the branches of MovingRepo come over, on every leg. All but the first tell of the last try, and each is tried again.
+const (
+	// The first try goes on.
+	StorageMovingNow = "moving"
+	// git said nothing new for too long and was ended; the next try gives it twice as long.
+	StorageMovingSlow = "slow"
+	// This device's disk is full.
+	StorageMovingDiskFull = "disk_full"
+	// Another failure.
+	StorageMovingAgain = "again"
+)
+
+// Why a held store did not open, on every leg. It is tried again each Storage.Device.OpenRetryInterval.
+const (
+	// This device's disk is full.
+	StorageNotOpenDiskFull = "disk_full"
+	// Another failure.
+	StorageNotOpenAgain = "again"
+)
+
 // The kinds QuotaLimits.GraceKind holds, on every leg (§20.7).
 const (
 	StorageGraceKindLapse  = "lapse"
 	StorageGraceKindChosen = "chosen"
 	StorageGraceKindChange = "change"
 )
+
+// The one reason a grace names (GraceReason): the market said a payment failed.
+const StorageGraceReasonPaymentFailed = "payment_failed"
 
 // §5.4's modes.
 const (
@@ -177,13 +253,15 @@ func (self *SidecarStorageState) clone() *SidecarStorageState {
 	return &state
 }
 
-// Whether two states read the same, Queued aside.
+// Whether two states read the same, what the queue counts (Queued, Left, Refused) aside.
 func storageStatesEqualButQueued(a *SidecarStorageState, b *SidecarStorageState) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
 	left, right := *a, *b
-	left.Queued, right.Queued = 0, 0
+	left.Queued, right.Queued, left.Left, right.Left, left.Refused, right.Refused = 0, 0, 0, 0, 0, 0
+	left.RefusedRepo, right.RefusedRepo, left.RefusedPath, right.RefusedPath, left.RefusedCode, right.RefusedCode = "", "", "", "", "", ""
+	left.MovingRepo, right.MovingRepo, left.MovingWait, right.MovingWait = "", "", "", ""
 	if (left.HolderId == nil) != (right.HolderId == nil) || (left.HolderId != nil && *left.HolderId != *right.HolderId) {
 		return false
 	}
@@ -202,7 +280,8 @@ func (self *SidecarStorageState) ShownMode() string {
 
 // Whether two states read the same.
 func storageStatesEqual(a *SidecarStorageState, b *SidecarStorageState) bool {
-	return a != nil && b != nil && a.Queued == b.Queued && storageStatesEqualButQueued(a, b)
+	return a != nil && b != nil && a.Queued == b.Queued && a.Left == b.Left && a.Refused == b.Refused && a.RefusedRepo == b.RefusedRepo &&
+		a.RefusedPath == b.RefusedPath && a.RefusedCode == b.RefusedCode && a.MovingRepo == b.MovingRepo && a.MovingWait == b.MovingWait && storageStatesEqualButQueued(a, b)
 }
 
 // Fills the fields its track owns into state, which the mode and holder already hold. With no I/O and no Sidecar
@@ -232,8 +311,12 @@ type sidecarStorageDevice struct {
 	record storageStateCache
 	// serializes storage.state's writes, outside stateLock
 	recordLock sync.Mutex
-	// the network the store components were last told is open; the run loop's alone
-	openedFor *Id
+	// the network the store components were last told is open, and the sidecar_id they were told this device has since;
+	// the run loop's alone
+	openedFor    *Id
+	identifiedAs *Id
+	// a test's app stands in for a phone on a build that is none (storage_phone_testhooks.go)
+	phoneHost bool
 	// Island pairing's engine for the open network, typed in storage_pair.go on the legs that have it.
 	pairingLock       sync.Mutex
 	pairingJournal    sync.Mutex
@@ -297,14 +380,32 @@ func (self *Sidecar) StorageStatus() *SidecarStorageState {
 	if fillStorageSwitching != nil {
 		fillStorageSwitching(self, state)
 	}
+	if state.HolderId != nil && !state.HolderThis && !state.HolderReachable && storageStatusHolderAsked != nil {
+		state.HolderUnasked = !storageStatusHolderAsked(self, *state.HolderId)
+	}
 	return state
 }
 
-// The mode and holder this device derives (StorageMode), and the backup switch storage.state keeps.
+// The other device whose network store this device's clients use, nil where they use none or this device's own, whose
+// holding storageJoinHolder judges (storage_join.go). Nil in a build that joins no store.
+var storageStatusHolderInUse func(sidecar *Sidecar) *Id
+
+// Whether this device knows how holderId, which holds its network's store, stands: false from a start until the holder
+// answered, or a first dial of it failed, for which HolderReachable alone reads as a holder that is away
+// (storage_holder_asked.go). Nil in a build that dials no store.
+var storageStatusHolderAsked func(sidecar *Sidecar, holderId Id) bool
+
+// The mode and holder this device derives (StorageMode), and the backup switch storage.state keeps. A device the store's
+// log names next holds the store once a person moved it there: until then the holder told is the one in use.
 func (self *Sidecar) storageBaseState() *SidecarStorageState {
 	mode, holderId, holderName := self.knownStorageModeAndHolder()
 	if mode == "" {
 		return &SidecarStorageState{Mode: string(StorageModeHosted), ModeUnknown: true}
+	}
+	if mode == StorageModeNetwork && holderId != nil && storageStatusHolderInUse != nil {
+		if inUseId := storageStatusHolderInUse(self); inUseId != nil && *inUseId != *holderId {
+			holderId, holderName = inUseId, ""
+		}
 	}
 	state := &SidecarStorageState{Mode: string(mode)}
 	if mode == StorageModeHosted {
@@ -318,16 +419,67 @@ func (self *Sidecar) storageBaseState() *SidecarStorageState {
 		}
 	}
 	state.Holder = holderName
+	if holderId != nil {
+		if name := self.storageHolderName(*holderId); name != "" {
+			state.Holder = name
+		}
+	}
 	if record, err := self.storageStateRecord(); err == nil {
 		state.CacheCapBytes = record.cacheByteCount(self.storageSettings())
+		state.Restored, state.RestoredExport = record.restoredStatus()
+		kept := record.StoreInUse
+		state.takesLeft = state.HolderThis && mode == StorageModeNetwork && kept != nil && kept.Mode == mode && record.beganOwnStore(kept.GenesisSha256)
 	}
-	if mode == StorageModeIsland && sidecarPhoneLeg {
+	// a phone or a browser holds a network store only as its own island on the way to another device
+	ownIsland := mode == StorageModeIsland || mode == StorageModeNetwork && state.HolderThis
+	if ownIsland && self.storagePhone() {
 		state.Backup = self.storageBackupOn()
+		state.BackupRecovery = state.HolderThis && self.recoveryCodeBound()
 	}
-	if mode == StorageModeIsland && sidecarSettingsLeg == sidecarLegWorker {
+	if ownIsland && sidecarSettingsLeg == sidecarLegWorker {
 		state.Clearable = true
 	}
 	return state
+}
+
+// The device name the network's config gives the holder, "" while this device does not hold the config's head. The mode
+// names a holder by its id alone, since a route is chosen while the config is still read.
+func (self *Sidecar) storageHolderConfigName(holderId Id) string {
+	if authority, ok := self.authority().(SidecarClientNameAuthority); ok {
+		return authority.ClientNames()[holderId]
+	}
+	return ""
+}
+
+// The name of the store's holder as a person reads it. A config head is read through the holder, so a device that starts
+// while its holder is away holds none, and its person must still read which device to turn on (§11.11's offline row):
+// the name the config last gave is kept in storage.state and answered until a head is held. "" where neither has one.
+func (self *Sidecar) storageHolderName(holderId Id) string {
+	name := self.storageHolderConfigName(holderId)
+	record, err := self.storageStateRecord()
+	if err != nil {
+		return name
+	}
+	kept := record.NamedHolder
+	if name == "" {
+		if kept != nil && kept.SidecarId == holderId {
+			return kept.Name
+		}
+		return ""
+	}
+	if named := (storageStateHolderName{SidecarId: holderId, Name: name}); kept == nil || *kept != named {
+		if err := self.updateStorageStateRecord(func(record *StorageStateRecord) { record.NamedHolder = &named }); err != nil {
+			self.log.Warningf("[storage]the holder's name was not kept: %s", err)
+		}
+	}
+	return name
+}
+
+// Whether this host is a phone, whose island may go into its OS backup.
+func (self *Sidecar) storagePhone() bool {
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	return sidecarPhoneLeg || self.storage.phoneHost
 }
 
 // The interval a queue-only event waits out.
@@ -370,6 +522,19 @@ func (self *Sidecar) StorageChanged() {
 // Raises a storage event though the state may be the one raised last: a restored store's lock-down is none of its fields,
 // and a page that shows the restore, the app's host and `ur daemon`'s listeners read it again at the event.
 func (self *Sidecar) tellStorageAloneEnded() {
+	state := self.StorageStatus()
+	func() {
+		self.storage.stateLock.Lock()
+		defer self.storage.stateLock.Unlock()
+		self.storageRaisedWithLock(state, self.clock.Now())
+	}()
+	self.emitEvent(SidecarEvent{Kind: SidecarEventStorage, Storage: state.clone()})
+}
+
+// A storage job ended: raises the state whatever was raised before it. The record says how a job ended a moment before the
+// job is over, so whoever read the listing between the two waits for this, and no field of the state moves any more. The
+// moves of a job on the holder of a store that this device follows are raised so too (storage_follow.go).
+func (self *Sidecar) storageJobEnded() {
 	state := self.StorageStatus()
 	func() {
 		self.storage.stateLock.Lock()

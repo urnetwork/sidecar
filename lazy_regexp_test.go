@@ -31,7 +31,7 @@ var testRegexpsAtStart = map[string][]string{
 		"smtpMessageIdLeftPattern", "smtpReportTokenPattern", "smtpXUrRefPattern"},
 }
 
-// The package-level values that compile an expression the source does not spell out, each by its first use.
+// The package-level values that compile an expression the source does not spell out, or several, each by its first use.
 var testRegexpsComputed = map[string]func() error{
 	"harnessMeterLinePattern": func() error { harnessMeterLinePattern(); return nil },
 	"listenersMarkerPattern":  func() error { listenersMarkerPattern(); return nil },
@@ -40,7 +40,10 @@ var testRegexpsComputed = map[string]func() error{
 		_, err := rgDefaultTypeExpressions()
 		return err
 	},
-	"scrubNeverPatterns": func() error { scrubNeverPatterns(); return nil },
+	"scrubNeverPatterns":      func() error { scrubNeverPatterns(); return nil },
+	"templateAssertion":       func() error { templateAssertion(); return nil },
+	"templateRefCondition":    func() error { templateRefCondition(); return nil },
+	"templateTestDeclaration": func() error { templateTestDeclaration(); return nil },
 }
 
 // Every expression the package compiles at first use does compile, those of other platforms' files too: a broken one
@@ -106,7 +109,9 @@ var direct = regexp.MustCompile("a")
 var (
 	invoked = func() *regexp.Regexp { return regexp.MustCompile("b") }()
 	listed  = []*regexp.Regexp{regexp.MustCompile("c")}
-	once    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("d") })
+	once    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("d" + part) })
+	built   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(regexp.QuoteMeta("d")) })
+	both    = sync.OnceValue(func() []*regexp.Regexp { return []*regexp.Regexp{regexp.MustCompile("i"), regexp.MustCompile("j")} })
 	spelled = &lazyRegexp{expression: "^" + (part) + ` + "`+$`" + `}
 	broken  = &lazyRegexp{expression: "("}
 	hidden  = &lazyRegexp{expression: strings.Repeat("a", 2)}
@@ -128,11 +133,11 @@ var local = &unrelated{}
 	if found := source.atStart(); !slices.Equal(found, []string{"called", "direct", "init", "invoked", "listed"}) {
 		t.Errorf("at start %q", found)
 	}
-	if found := source.computed(); !slices.Equal(found, []string{"once"}) {
+	if found := source.computed(); !slices.Equal(found, []string{"both", "built"}) {
 		t.Errorf("computed %q", found)
 	}
 	expressions, unread := source.lazyExpressions()
-	if !maps.Equal(expressions, map[string]string{"spelled": "^[a-z]+$", "broken": "("}) {
+	if !maps.Equal(expressions, map[string]string{"once": "d[a-z]", "spelled": "^[a-z]+$", "broken": "("}) {
 		t.Errorf("expressions %q", expressions)
 	}
 	if !slices.Equal(unread, []string{"?", "hidden"}) {
@@ -305,11 +310,13 @@ func (self *testRegexpSource) atStart() []string {
 	return names
 }
 
-// The package-level names whose expressions a function compiles later.
+// The package-level names whose expressions a function compiles later, but for a sync.OnceValue of one expression that
+// the source spells out.
 func (self *testRegexpSource) computed() []string {
+	expressions, _ := self.lazyExpressions()
 	names := []string{}
 	self.values(func(name string, value ast.Expr) {
-		if !self.compiles(value, false) && self.compiles(value, true) {
+		if _, spelled := expressions[name]; !spelled && !self.compiles(value, false) && self.compiles(value, true) {
 			names = append(names, name)
 		}
 	})
@@ -317,8 +324,31 @@ func (self *testRegexpSource) computed() []string {
 	return names
 }
 
+// The argument of regexp.MustCompile in a sync.OnceValue whose function does nothing else, nil for any other value.
+func testRegexpOnceValue(value ast.Expr) ast.Expr {
+	call := func(node ast.Expr, packageName string, name string) ast.Expr {
+		if call, ok := node.(*ast.CallExpr); ok && len(call.Args) == 1 {
+			if function, ok := call.Fun.(*ast.SelectorExpr); ok && function.Sel.Name == name {
+				if from, ok := function.X.(*ast.Ident); ok && from.Name == packageName {
+					return call.Args[0]
+				}
+			}
+		}
+		return nil
+	}
+	function, ok := call(value, "sync", "OnceValue").(*ast.FuncLit)
+	if !ok || len(function.Body.List) != 1 {
+		return nil
+	}
+	if returned, ok := function.Body.List[0].(*ast.ReturnStmt); ok && len(returned.Results) == 1 {
+		return call(returned.Results[0], "regexp", "MustCompile")
+	}
+	return nil
+}
+
 // The expression of each package-level lazyRegexp, and the names of those the source does not spell out. A lazyRegexp
-// anywhere else, in a list or a function, is "?" among them.
+// anywhere else, in a list or a function, is "?" among them. A sync.OnceValue of one expression that is spelled out is
+// read as well.
 func (self *testRegexpSource) lazyExpressions() (map[string]string, []string) {
 	constants := map[string]ast.Expr{}
 	self.values(func(name string, value ast.Expr) { constants[name] = value })
@@ -351,6 +381,12 @@ func (self *testRegexpSource) lazyExpressions() (map[string]string, []string) {
 	unread := []string{}
 	read := map[*ast.CompositeLit]bool{}
 	self.values(func(name string, value ast.Expr) {
+		if once := testRegexpOnceValue(value); once != nil {
+			if expression, ok := spell(once); ok {
+				expressions[name] = expression
+			}
+			return
+		}
 		pointer, ok := value.(*ast.UnaryExpr)
 		if !ok || literal(pointer.X) == nil {
 			return

@@ -132,7 +132,8 @@ func TestHarnessMailSendRelease(t *testing.T) {
 	for _, name := range []string{"member", "approved", "new", "changed", "unknown", "missing", "moved", "tainted", "no scope", "revoked", "pending", "expired", "override", "second gate", "cancelled",
 		"seven days", "expired after release", "expired at effect", "pause at effect", "pause limit", "before limit", "due at effect", "before due",
 		"scheduled", "same network outside scope", "changed agent", "stale standing", "mixed", "mixed missing member",
-		"revoked schedule at effect", "revoked recipient at effect", "changed generation at effect", "parked after expiry", "sent before"} {
+		"revoked schedule at effect", "revoked recipient at effect", "changed generation at effect", "parked after expiry", "sent before",
+		"mail pass at effect", "changed store at effect"} {
 		testHarnessMailSendRelease(t, name)
 	}
 }
@@ -213,7 +214,7 @@ func testHarnessMailSendRelease(t *testing.T, name string) {
 	call := NewHarnessCall(&HarnessCallArgs{Run: run, Profile: HarnessProfileLocal, ToolCallId: "send", ToolName: harnessMailSendName})
 	call.agent = agent
 	call.reviewRequired = true
-	origin := harnessMailOrigin{client: world.client, binding: plan.binding, mailbox: mailbox, draft: sha256.Sum256(action.Bytes)}
+	origin := harnessMailOrigin{client: world.client, source: harnessMailSourceOf(plan.binding), mailbox: mailbox, draft: sha256.Sum256(action.Bytes)}
 	scope := &ProgramStandingApproval{Tools: []string{harnessMailSendName}, Scope: ProgramStandingScope{MailRecipients: slices.Clone(recipients)}}
 	slices.Sort(scope.Scope.MailRecipients)
 	if name == "same network outside scope" || name == "mixed missing member" {
@@ -260,12 +261,20 @@ func testHarnessMailSendRelease(t *testing.T, name string) {
 				}
 			case "changed generation at effect":
 				current.generation = &sidecarGeneration{}
+			case "mail pass at effect":
+				// a pass of the mail component binds the same store and state again
+				world.client.Bind(&copied)
+			case "changed store at effect":
+				moved := copied
+				moved.Evs = &EvsClient{}
+				world.client.Bind(&moved)
 			}
 		}
 		latest, err := world.client.planSend(ctx, draft)
 		if err != nil {
 			return harnessMailOrigin{}, nil, nil, err
 		}
+		current.source = harnessMailSourceOf(latest.binding)
 		stored, err := mailSendAction(draft, latest, world.client.sendSettings())
 		return current, latest, stored, err
 	})
@@ -351,7 +360,7 @@ func testHarnessMailSendRelease(t *testing.T, name string) {
 		t.Fatal("delivery approvals", gate.approvals)
 	}
 	blocked := slices.Contains([]string{"due at effect", "changed", "unknown", "missing", "moved", "expired", "cancelled", "seven days", "expired after release", "expired at effect", "pause at effect", "pause limit",
-		"revoked schedule at effect", "revoked recipient at effect", "changed generation at effect", "parked after expiry"}, name)
+		"revoked schedule at effect", "revoked recipient at effect", "changed generation at effect", "changed store at effect", "parked after expiry"}, name)
 	if blocked {
 		if err == nil || after != before || effects != uses || len(parts.snapshot()) != 0 || effect.answer() != nil {
 			t.Fatal("rejected draft took effect", err)
@@ -366,7 +375,7 @@ func testHarnessMailSendRelease(t *testing.T, name string) {
 		return
 	}
 	expectedGates := 1
-	if name == "member" || name == "before due" || name == "before limit" || name == "approved" || name == "override" || name == "scheduled" || name == "mixed" {
+	if name == "member" || name == "mail pass at effect" || name == "before due" || name == "before limit" || name == "approved" || name == "override" || name == "scheduled" || name == "mixed" {
 		expectedGates = 0
 	}
 	want := "Delivered."

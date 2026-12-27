@@ -29,6 +29,8 @@ type dnsComponent struct {
 	stateLock sync.Mutex
 	// the client whose hints the latest generation subscribed, which Close ends
 	client *DnsClient
+	// ends the latest generation's callback on the label table (followLabels), nil for none
+	unfollowLabels func()
 }
 
 // The network's dns component, which the host adds to this Sidecar (Sidecar.AddComponent) before or after enrollment:
@@ -62,8 +64,10 @@ func (self *dnsComponent) attach(ctx context.Context, subscribe DnsHintSubscribe
 		log.Warningf("[dns]the network's zone feeds no label table this generation: %s", err)
 		return
 	}
-	if _, err := self.sidecar.NetworkLabels(); err != nil {
+	if labels, err := self.sidecar.NetworkLabels(); err != nil {
 		log.Warningf("[dns]the network's label table did not open this generation: %s", err)
+	} else {
+		self.followLabels(labels)
 	}
 	if subscribe == nil {
 		return
@@ -82,15 +86,36 @@ func (self *dnsComponent) attach(ctx context.Context, subscribe DnsHintSubscribe
 	}()
 }
 
-// Ends the hint subscription and its refetch loop. The table stays the client's, and its file the network's.
-func (self *dnsComponent) Close() {
-	var client *DnsClient
+// Has each change of the table, a label that lands or an alias a zone changed, reach the names that answer under it
+// (§12.9), in place of the last generation's callback, and says so once now, since the table may have opened on a row
+// that no compile and no VPN component has seen.
+func (self *dnsComponent) followLabels(labels *NetworkLabelTable) {
+	unfollow := labels.AddChangeCallback(self.sidecar.nameZonesChanged)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		client = self.client
-		self.client = nil
+		self.unfollowLabels, unfollow = unfollow, self.unfollowLabels
 	}()
+	if unfollow != nil {
+		unfollow()
+	}
+	self.sidecar.nameZonesChanged()
+}
+
+// Ends the hint subscription and its refetch loop, and the callback on the table. The table stays the client's, and its
+// file the network's.
+func (self *dnsComponent) Close() {
+	var client *DnsClient
+	var unfollow func()
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		client, unfollow = self.client, self.unfollowLabels
+		self.client, self.unfollowLabels = nil, nil
+	}()
+	if unfollow != nil {
+		unfollow()
+	}
 	if client != nil {
 		client.Close()
 	}

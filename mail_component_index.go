@@ -9,7 +9,7 @@
 //	       is turned on again is built too, and a build that failed or was cut off is tried again. A repo built once
 //	       answers from its index's own files
 //	where  ur daemon at any time; an app while its device charges on an unmetered network, as it merges
-//	       (Sidecar.mayWorkOnIndex), since a build reads every message. So a phone alone builds its own
+//	       (Sidecar.mayMergeIndexes), since a build reads every message. So a phone alone builds its own
 //	many   the index's lock lets one device build at a time, and the others find it built at their next look
 //	apart  on a goroutine of its own, joined as the generation ends, each repo one work item that ends as the app pauses
 //
@@ -55,7 +55,7 @@ func (self *mailComponentRun) wakeIndexBuild() {
 func (self *MailClient) passIndexBuild(ctx context.Context, lookTimes map[Id]time.Time) {
 	binding, _, state, err := self.state()
 	if err != nil || binding.Evs == nil || !binding.Evs.Format2Admitted() || self.mailWaits() || self.onlyWoken() ||
-		(self.sidecar != nil && !self.sidecar.mayWorkOnIndex()) {
+		(self.sidecar != nil && !self.sidecar.mayMergeIndexes()) {
 		return
 	}
 	for _, repoId := range self.trashRepoIds(state, &MailEraseAclAuthority{Engine: binding.Engine, Clock: self.clock}) {

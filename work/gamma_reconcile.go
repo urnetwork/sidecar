@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/model"
@@ -40,29 +39,4 @@ func ComputeReconcileTask(ctx context.Context, day time.Time, asOf time.Time, pr
 		err = errors.Join(err, step(ctx, day))
 	}
 	return errors.Join(err, ctx.Err())
-}
-
-// What the newest install gave.
-var computeReconcileRun atomic.Pointer[ComputeReconcileStep]
-
-// Installs the provider report compute_reconcile runs in this process (computeservice's ComputeReconcileRun, which this
-// package may not import, an engine being no client package's to import, §4.4). Answers what removes it, which leaves a
-// later install in place.
-func InstallComputeReconcile(providers ComputeReconcileStep) func() {
-	installed := &providers
-	computeReconcileRun.Store(installed)
-	return func() {
-		computeReconcileRun.CompareAndSwap(installed, nil)
-	}
-}
-
-func init() {
-	RegisterJob(&Job{Name: ComputeJobReconcile, Run: func(ctx context.Context, args []byte) ([]byte, error) {
-		installed := computeReconcileRun.Load()
-		if installed == nil || *installed == nil {
-			return nil, fmt.Errorf("%w: no provider reconciliation run", ErrComputeJobDepsNotInstalled)
-		}
-		now := time.Now()
-		return nil, ComputeReconcileTask(ctx, model.ComputeReconcileDayDue(now, computeJobSettings().ReconcileTimeOfDay), now, *installed)
-	}})
 }

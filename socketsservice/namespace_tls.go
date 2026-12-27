@@ -53,7 +53,8 @@
 // FactsRefreshInterval old, read by FactsLoadWorkerCount workers of the hooks' own, and a failed read keeps the last
 // facts serving. A network whose facts this process has never loaded answers ErrSocketListenUnavailable, so the
 // client retries and keeps what it held, and an unknown fact refuses, never passes. A check answers from memory and
-// never waits on the source.
+// waits on the source in two cases alone, each at most once a FactsRereadInterval a sidecar: a claim above the facts'
+// (17.2.10), and a publish of a sidecar the facts show no certificate of, whose first may be younger than they are.
 //
 // On Community (D-TLS-16, D-SOCK-19; owner decision 816), whose page's view is the Community view (gate_community.go)
 // and holds no grant, the grant row passes any sidecar client of the network, the view's MayListen and MayPublish
@@ -147,8 +148,8 @@ type TlsNamespaceSettings struct {
 	// How long before a custom certificate's not_after the hook stops keeping its name certified (17.2.10): the
 	// front's CertifiedMargin, so listener and hook share one default. Not negative.
 	CertifiedMargin time.Duration
-	// The least time between two of one sidecar's synchronous reads for a claim above the facts' (17.2.10's "once a
-	// page a sidecar"). Positive.
+	// The least time between two of one sidecar's synchronous reads, for a claim above the facts' (17.2.10's "once a
+	// page a sidecar") or a certificate they do not hold. Positive.
 	FactsRereadInterval time.Duration
 	// The longest Community's tls_endpoints row waits on the store for an entry's two reads; past it the page
 	// answers unavailable. Positive.
@@ -452,7 +453,7 @@ type TlsNamespaceHooks struct {
 
 	stateLock      sync.Mutex
 	networkEntries map[connect.Id]*tlsListenFactsEntry
-	// When each (network, sidecar) last read its facts again for a claim above theirs.
+	// When each (network, sidecar) last read its facts again for a claim above theirs or a certificate they lack.
 	sidecarRereadTimes map[tlsListenRereadKey]time.Time
 	// Where a scope host's scope and consent are read (SetScopeConsent); nil refuses every scope host.
 	scopes SocketScopeConsent
@@ -834,6 +835,10 @@ func (self *TlsNamespaceHooks) ValidateListen(ctx context.Context, check *Socket
 	if !loaded {
 		return fmt.Errorf("%w: no listen facts yet", ErrSocketListenUnavailable)
 	}
+	acmeOnly := tlsAcmeOnlyRegistration(check.Registration)
+	if !acmeOnly {
+		facts = self.certifiedFacts(ctx, check.NetworkId, sidecarId, host, facts, now)
+	}
 	if facts.hosted(sidecarId) {
 		return tlsListenRefused("a URnetwork-run client")
 	}
@@ -859,7 +864,6 @@ func (self *TlsNamespaceHooks) ValidateListen(ctx context.Context, check *Socket
 		}
 	}
 	// cert
-	acmeOnly := tlsAcmeOnlyRegistration(check.Registration)
 	if !acmeOnly && !facts.Certified(sidecarId, host, now) {
 		return tlsListenRefused("no unexpired certificate")
 	}
@@ -896,6 +900,10 @@ func (self *TlsNamespaceHooks) validateCommunityListen(ctx context.Context, chec
 	if !loaded {
 		return fmt.Errorf("%w: no listen facts yet", ErrSocketListenUnavailable)
 	}
+	acmeOnly := tlsAcmeOnlyRegistration(check.Registration)
+	if !acmeOnly {
+		facts = self.certifiedFacts(ctx, check.NetworkId, sidecarId, host, facts, now)
+	}
 	if facts.hosted(sidecarId) {
 		return tlsListenRefused("a URnetwork-run client")
 	}
@@ -915,7 +923,6 @@ func (self *TlsNamespaceHooks) validateCommunityListen(ctx context.Context, chec
 	if host != tlsNamespaceApexHost && self.screen(check.NetworkId, facts, screenHost) != sidecar.ScreenVerdictAllow {
 		return tlsListenRefused("a host the screen does not allow")
 	}
-	acmeOnly := tlsAcmeOnlyRegistration(check.Registration)
 	if !acmeOnly && !facts.Certified(sidecarId, host, now) {
 		return tlsListenRefused("no unexpired certificate")
 	}
@@ -998,7 +1005,7 @@ func (self *TlsNamespaceHooks) countEndpoints(ctx context.Context, networkId con
 		}
 	}
 	// the held names are counted from memory, whether the listing holds them yet or not
-	exclude := append([]string{name, sidecar.SocketSystemPublishName}, heldNames...)
+	exclude := slices.Concat([]string{name, sidecar.SocketSystemPublishName}, heldNames)
 	others, err := liveNames.CountLiveNames(readCtx, networkId, tlsNamespaceNamePrefix, exclude)
 	if err != nil {
 		return unread(fmt.Errorf("%w: the endpoint count: %w", ErrSocketListenUnavailable, err))
@@ -1140,6 +1147,23 @@ func (self *TlsNamespaceHooks) narrow(ctx context.Context, check *SocketListenCh
 	return certifiedNames, acmeNames
 }
 
+// facts, read again first where they show sidecarId no certificate for host. A device registers as soon as certs has
+// issued its first, while its network's facts may be from before that, another listener's heartbeats keeping them, and
+// a refusal ends the publish its person has just approved. Read on the registration path and rationed as narrow's read
+// for a newer claim is; a read that fails, or one within the interval, answers facts.
+func (self *TlsNamespaceHooks) certifiedFacts(ctx context.Context, networkId connect.Id, sidecarId connect.Id, host string, facts *TlsListenFacts, now time.Time) *TlsListenFacts {
+	if facts.Certified(sidecarId, host, now) || !self.takeReread(networkId, sidecarId, now) {
+		return facts
+	}
+	if err := self.load(ctx, networkId); err != nil {
+		return facts
+	}
+	if fresh, loaded := self.loadedFacts(networkId); loaded {
+		return fresh
+	}
+	return facts
+}
+
 // Whether the sidecar may read its network's facts again now, noting it if so: once a FactsRereadInterval.
 func (self *TlsNamespaceHooks) takeReread(networkId connect.Id, sidecarId connect.Id, now time.Time) bool {
 	self.stateLock.Lock()
@@ -1193,13 +1217,21 @@ func (self *TlsNamespaceHooks) validateSystemPublish(check *SocketListenCheck, s
 		// @ rides the network's pair, which mta-sts.<net>.<root> does too
 		return tlsListenRefused("no unexpired certificate for the network's pair")
 	}
-	// QD-2239 permits an exact policy certificate on this receiver only. A wildcard alias, another
-	// publisher's leaf or a TLS-ALPN claim can never turn into a system host. The issuer shortens this
-	// deadline at departure. The receiver already subtracts CertifiedMargin from the physical leaf.
+	// QD-2239 permits an exact policy certificate on this receiver only. Another publisher's leaf or a
+	// TLS-ALPN claim can never turn into a system host. The issuer shortens this deadline at departure.
+	// The receiver already subtracts CertifiedMargin from the physical leaf. The network's own alias has
+	// one system host, mta-sts.<alias>.<root>, once this receiver's certificate names the alias's pair:
+	// its policy is served there as the label's is (§15.5), and tlsedge's Find asks for it by that name.
 	names := map[string]bool{}
 	for _, row := range facts.CustomCertified {
-		if row == nil || row.Owner != tlsNamespaceSystemHost || row.SidecarId != sidecarId ||
-			!now.Before(row.NotAfter) {
+		if row == nil || row.SidecarId != sidecarId || !now.Before(row.NotAfter) {
+			continue
+		}
+		if row.Owner == TlsListenCustomNameAnyOwner {
+			names[tlsNamespaceSystemHost+"."+row.Name] = true
+			continue
+		}
+		if row.Owner != tlsNamespaceSystemHost {
 			continue
 		}
 		domain, ok := strings.CutPrefix(row.Name, tlsNamespaceSystemHost+".")

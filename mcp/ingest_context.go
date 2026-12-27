@@ -5,8 +5,9 @@
 //	context   stage 1 at a run's SessionStart, with the harness, its version where the payload names one (Cursor's
 //	          cursor_version), model, permission_mode, the newest session ids, the project and branch (`.ur`'s
 //	          project, else the worktree's top-level name; git's branch), the title where known, and the
-//	          instruction files the harness loads by scope, name, hash and size, never their text; stage 2 at a
-//	          later event where the model or mode changed, and at Claude Code's InstructionsLoaded, with the file it
+//	          instruction files the harness loads by scope, name, hash and size, never their text, and the hash of
+//	          the entries `ur install` sealed for it (HarnessConfigHashes.ConfigSha256), none where it is not
+//	          installed; stage 2 at a later event where the model or mode changed, and at Claude Code's InstructionsLoaded, with the file it
 //	          names among them
 //	title     Claude Code's session_title at SessionStart or UserPromptSubmit when set, else the first user
 //	          prompt's first line, 120 B after redaction, for the run card and the context entry
@@ -32,6 +33,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -142,6 +144,10 @@ func (self *Ingest) appendContextWithLock(ctx context.Context, run *ingestRun, r
 	if runs, err := run.network.Runs(); err == nil {
 		if file, err := runs.Get(run.runId); err == nil {
 			sessionIds = slices.Clone(file.SessionIds)
+			if len(harnessVersion) != 0 && file.HarnessVersion != string(harnessVersion) {
+				// for an agent's report of a failure alone, which without it names the harness and no version
+				runs.SetHarnessVersion(ctx, run.runId, string(harnessVersion))
+			}
 		}
 	}
 	if len(sessionIds) == 0 && state.SessionId != "" {
@@ -155,6 +161,7 @@ func (self *Ingest) appendContextWithLock(ctx context.Context, run *ingestRun, r
 		cut, _ := ingestCut([]byte(sessionId), settings.ContextSessionIdByteCount)
 		sessionIds[i] = string(cut)
 	}
+	self.redactCaptureWithLock(run, redactor)
 	model, _ := ingestCut([]byte(state.Model), settings.ContextModelByteCount)
 	mode, _ := ingestCut([]byte(state.PermissionMode), settings.ContextPermissionModeByteCount)
 	project, _ := ingestCut([]byte(state.Project), settings.ProjectByteCount)
@@ -179,6 +186,7 @@ func (self *Ingest) appendContextWithLock(ctx context.Context, run *ingestRun, r
 			Branch:           string(branch),
 			Title:            state.Title,
 			InstructionFiles: files,
+			ConfigSha256:     self.server.Binder().contextConfigSha256(event.Harness, event.Cwd),
 			Truncations:      truncations,
 			Prompts:          prompts,
 		},
@@ -203,7 +211,7 @@ func (self *Ingest) setTitleWithLock(ctx context.Context, run *ingestRun, redact
 	}
 	line, _, _ := strings.Cut(strings.TrimSpace(title), "\n")
 	redacted := self.redact(ctx, run, redactor, []byte(line))
-	cut, _ := ingestCut(redacted, self.settings.ContextTitleByteCount)
+	cut, _ := ingestCutRedacted(redactor, redacted, self.settings.ContextTitleByteCount)
 	if len(cut) == 0 {
 		return
 	}
@@ -212,6 +220,21 @@ func (self *Ingest) setTitleWithLock(ctx context.Context, run *ingestRun, redact
 	if run.state.Started {
 		// the title arrived after the run's start: restated to the lifecycle
 		self.lifecycleStartWithLock(ctx, run)
+	}
+}
+
+// The run's title and prompts as the list stands now: each context entry of the run holds the title again, and the person
+// may have redacted a value of either since they were kept.
+func (self *Ingest) redactCaptureWithLock(run *ingestRun, redactor *sidecar.Redactor) {
+	where := &sidecar.RedactWhere{RunId: &run.runId, Place: ingestRedactPlace}
+	if redacted, _ := redactor.RedactAt(where, []byte(run.state.Title)); string(redacted) != run.state.Title {
+		cut, _ := ingestCutRedacted(redactor, redacted, self.settings.ContextTitleByteCount)
+		run.state.Title = string(cut)
+		run.dirty = true
+	}
+	if redacted, _ := redactor.RedactAt(where, []byte(run.state.Prompts)); string(redacted) != run.state.Prompts {
+		run.state.Prompts = string(redacted)
+		run.dirty = true
 	}
 }
 
@@ -236,7 +259,7 @@ func (self *Ingest) capturePromptWithLock(ctx context.Context, run *ingestRun, r
 		return
 	}
 	redacted := self.redact(ctx, run, redactor, []byte(prompt))
-	cut, _ := ingestCut(redacted, int64(room))
+	cut, _ := ingestCutRedacted(redactor, redacted, int64(room))
 	if len(cut) == 0 {
 		return
 	}
@@ -459,7 +482,7 @@ func (self *Ingest) captureScanResultWithLock(ctx context.Context, run *ingestRu
 	project, _ := ingestCut([]byte(run.state.Project), self.settings.ProjectByteCount)
 	body := &protocol.ChangeBody{
 		Project:    string(project),
-		BaseCommit: scan.HeadCommit,
+		BaseCommit: scan.BaseCommit,
 		Commits:    scan.Commits,
 		PathCount:  uint32(scan.PathCount),
 		Capture:    ingestChangeCaptureHooks | ingestChangeCaptureScan,
@@ -480,6 +503,8 @@ func (self *Ingest) captureScanResultWithLock(ctx context.Context, run *ingestRu
 		if change.BeforeKnown && change.Before != nil {
 			row.BeforeSha256 = self.sealedBefore(ctx, point, redactor, change)
 		}
+		// whatever was redacted: a listed value the person has not answered for, or keeps, is sealed as written
+		self.noteListedFileWithLock(run, redactor, change)
 		if point != nil && afterSha256 != nil {
 			point.noteSealedAfter(change.Path, scan.ToSeq, change.After, afterSha256)
 		}
@@ -518,6 +543,7 @@ func (self *Ingest) captureScanResultWithLock(ctx context.Context, run *ingestRu
 		body:           body,
 		coverageSource: sidecar.RecordCoverageSourceScan,
 	})
+	self.noteCommitsWithLock(ctx, run, redactor, point, scan.Commits)
 	return sealedAfters
 }
 
@@ -609,9 +635,17 @@ type attachedRecordTarget struct {
 	harness string
 	session string
 	taint   func(context.Context) error
+	private func(context.Context) error
 }
 
 var errAttachedRecord = errors.New("no current session record for the attached task")
+
+// The assistant's captured text of the turn, a task's result once it ended.
+func (self *attachedRecordTarget) finalAnswer() string {
+	self.run.runLock.Lock()
+	defer self.run.runLock.Unlock()
+	return self.run.threadAssistant
+}
 
 // At dispatch write one stage-2 identity entry to the ordinary record
 // writer. Do not retain task text even as a title, prompt or instruction.
@@ -630,12 +664,15 @@ func (self *attachedRecordTarget) start(ctx context.Context, origin sidecar.Atta
 		}
 	}
 	run := self.run
+	if err := settleRunRecord(ctx, run); err != nil {
+		return fmt.Errorf("%w: %w", errAttachedRecord, err)
+	}
 	run.runLock.Lock()
 	defer run.runLock.Unlock()
 	state := run.state
 	if state == nil || !state.Started || state.Covered || state.Bypass || state.Harness != self.harness ||
 		state.SessionId != self.session || run.attached[origin.ThreadId] {
-		return errAttachedRecord
+		return fmt.Errorf("%w: the session's run takes no entry now", errAttachedRecord)
 	}
 	body := &protocol.ContextBody{Stage: 2, Harness: state.Harness, Run: &protocol.AttachedRun{
 		ThreadId: slices.Clone(origin.ThreadId[:]), SidecarId: origin.SidecarId.Bytes(), MemberId: origin.MemberId.Bytes(),
@@ -653,7 +690,23 @@ func (self *attachedRecordTarget) start(ctx context.Context, origin sidecar.Atta
 		kind: sidecar.RecordKindContext, source: sidecar.RecordSourceHook, body: body, coverageSource: sidecar.RecordCoverageSourceHooks,
 	})
 	if !ok || ref == nil {
-		return errAttachedRecord
+		return fmt.Errorf("%w: the entry is not sealed yet", errAttachedRecord)
 	}
 	return nil
+}
+
+// A device's first entries wait in the spool until its record has read its own
+// stream's head, and a later one waits behind them. A task starts only on a
+// sealed entry, so the record gets ready first, and what waits seals ahead of
+// it. No run lock is held here: the record reads the network.
+func settleRunRecord(ctx context.Context, run *ingestRun) error {
+	network, ok := run.network.(McpRecordNetwork)
+	if !ok {
+		return nil
+	}
+	record, err := network.Record()
+	if err != nil {
+		return err
+	}
+	return record.DrainSpool(ctx)
 }

@@ -126,6 +126,8 @@ func TestAgyHookCommandIsSilentOnDaemonRefusal(t *testing.T) {
 	const payload = `{"transcriptPath":"` + path + `","conversationId":"fixture-conversation"}`
 	for _, required := range []bool{false, true} {
 		cli, stdout, stderr := newTestUrCli("fixture-unused")
+		stateDirectory := t.TempDir()
+		cli.stateDirectory = func(instance string) (string, error) { return stateDirectory, nil }
 		cli.stdin = strings.NewReader(payload)
 		cli.cwd = func() (string, error) { return "/fixture/agy", nil }
 		dialed := false
@@ -379,6 +381,10 @@ func TestHookAgyAdmitsTheRecordedEvents(t *testing.T) {
 		}
 		cli, stdout, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
 		finished := runTestHook(t.Context(), cli, string(payload), "agy")
+		if mcp.HookTakesTask(event) {
+			// a turn's end first asks whether a task waits
+			hookDaemon.answerTask(t, finished, event.SessionId, false)
+		}
 		call := hookDaemon.next(t, finished)
 		close(call.release)
 		if code := awaitTestHook(t, finished); code != urExitOk {

@@ -1,10 +1,11 @@
 // computetest.FakeStripe (CTEST-M12-02; DESIGN-COMPUTE §9.5, §9.8, §9.11, §9.12): Stripe's API as BAL's server code
 // calls it through stripe-go, on a loopback server at Url, its form-encoded requests answered in Stripe's JSON:
 //
-//	customers         POST /v1/customers, GET /v1/customers/{id}, GET /v1/customers/search on metadata clauses
+//	customers         POST /v1/customers, GET /v1/customers/{id}, GET /v1/customers/search on metadata clauses;
+//	                  their balance's own transactions (stores_stripe_balance.go)
 //	checkout          POST /v1/checkout/sessions (payment mode: one line's price_data, capture_method,
 //	                  setup_future_usage, 3-D Secure, metadata, expires_at), GET by id, GET listed by payment_intent,
-//	                  GET its line_items; CompleteCheckout is the person paying on the hosted page with a test card
+//	                  GET its line_items, POST its expire, which closes one still open; CompleteCheckout is the person paying on the hosted page with a test card
 //	payment intents   GET by id with payment_method and latest_charge expandable; POST create off session with
 //	                  confirm (a saved card's threshold top-up, §9.8); capture and cancel; a card's behavior decides
 //	                  succeeded, a decline (402 card_declined) or authentication_required (402) off session
@@ -21,8 +22,12 @@
 //
 // Subscriptions and invoices, a compute tier's Checkout in subscription mode among them, are stores_stripe_subscriptions.go's.
 //
-// Not built (the draft's gaps): Checkout in setup mode, metered prices and their usage, Stripe Tax's amounts (no tax is
-// added), and the Radar and 3-D Secure outcomes beyond a card's own behavior. A request for what it does not build answers 501 computetest_not_built, never a 404 BAL's code would read
+// Pay as you go's setup Checkout, its metered item, threshold and period invoices, and a Team's base and seats are
+// stores_stripe_paygo.go's, served once a test opens or enables them. What the market took and how it is made to fail
+// is stores_traffic.go's.
+//
+// Not built (the draft's gaps): Stripe Tax's amounts (no tax is added), and the Radar and 3-D Secure outcomes beyond a
+// card's own behavior. A request for what it does not build answers 501 computetest_not_built, never a 404 BAL's code would read
 // as the object gone, and is kept in NotBuiltRequests (FakeStoreNotBuiltCode).
 //
 // Safe for concurrent use: one lock guards the state; deliveries and the server's I/O run outside it.
@@ -59,6 +64,8 @@ type FakeStripeSettings struct {
 	SessionLife time.Duration
 	// Where a session's hosted page is: a synthetic host.
 	CheckoutUrlBase string
+	// Pay as you go's prices and meter and a Team's (stores_stripe_paygo.go); nil takes the defaults.
+	Paygo *FakeStripePaygoSettings
 }
 
 // The defaults, the only place one is set.
@@ -68,6 +75,7 @@ func DefaultFakeStripeSettings() *FakeStripeSettings {
 		ListMaxCount:    100,
 		SessionLife:     24 * time.Hour,
 		CheckoutUrlBase: "https://checkout.stripe.example/c/pay/",
+		Paygo:           DefaultFakeStripePaygoSettings(),
 	}
 }
 
@@ -96,6 +104,10 @@ type fakeStripeCustomer struct {
 	created  int64
 	metadata map[string]string
 	deleted  bool
+	// in cents, below nothing for what Stripe owes the customer (stores_stripe_yearly.go)
+	balance int64
+	// what the product wrote to that balance itself, oldest first (stores_stripe_balance.go)
+	credits []*fakeStripeBalanceCredit
 }
 
 // One line of a session.
@@ -214,6 +226,9 @@ type fakeStripeIdempotent struct {
 
 // See the file header.
 type FakeStripe struct {
+	// Every request it took, and the faults armed on them (stores_traffic.go).
+	*FakeStoreTraffic
+
 	settings       *FakeStoresSettings
 	stripe         *FakeStripeSettings
 	seed           string
@@ -225,24 +240,34 @@ type FakeStripe struct {
 	events         *FakeStoreNotifications
 	notBuilt       *fakeStoreNotBuilt
 
-	stateLock        sync.Mutex
-	idCount          uint64
-	customers        []*fakeStripeCustomer
-	sessions         []*fakeStripeSession
-	paymentIntents   []*fakeStripePaymentIntent
-	paymentMethods   []*fakeStripePaymentMethod
-	charges          []*fakeStripeCharge
-	refunds          []*fakeStripeRefund
-	disputes         []*fakeStripeDispute
-	subscriptions    []*fakeStripeSubscription
-	paygo            *fakeStripePaygo
+	stateLock      sync.Mutex
+	idCount        uint64
+	customers      []*fakeStripeCustomer
+	sessions       []*fakeStripeSession
+	paymentIntents []*fakeStripePaymentIntent
+	paymentMethods []*fakeStripePaymentMethod
+	charges        []*fakeStripeCharge
+	refunds        []*fakeStripeRefund
+	disputes       []*fakeStripeDispute
+	subscriptions  []*fakeStripeSubscription
+	// the metered accounts, the one the older one-account calls drive, and the card EnablePaygo opens accounts with
+	paygos           []*FakeStripePaygo
+	paygo            *FakeStripePaygo
+	paygoCard        *FakeStripeCard
 	invoices         []*fakeStripeInvoice
 	keyIdempotents   map[string]*fakeStripeIdempotent
 	requestPathCount map[string]int
 }
 
 func newFakeStripe(settings *FakeStoresSettings, seed string, clock sidecar.Clock, signatureClock sidecar.Clock) (*FakeStripe, error) {
+	if settings.Stripe.Paygo == nil {
+		copied, stripe := *settings, *settings.Stripe
+		stripe.Paygo = DefaultFakeStripePaygoSettings()
+		copied.Stripe = &stripe
+		settings = &copied
+	}
 	self := &FakeStripe{
+		FakeStoreTraffic: newFakeStoreTraffic(settings, clock),
 		settings:         settings,
 		stripe:           settings.Stripe,
 		seed:             seed,
@@ -257,32 +282,35 @@ func newFakeStripe(settings *FakeStoresSettings, seed string, clock sidecar.Cloc
 	}
 	mux := http.NewServeMux()
 	routes := map[string]func(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any){
-		"POST /v1/subscriptions":                    self.servePaygoOnly,
-		"GET /v1/subscriptions":                     self.servePaygoOnly,
-		"POST /v1/billing/meter_events":             self.servePaygoOnly,
-		"GET /v1/setup_intents/{id}":                self.servePaygoOnly,
-		"GET /v1/prices/{id}":                       self.servePaygoOnly,
-		"POST /v1/customers":                        self.serveCustomerCreate,
-		"GET /v1/customers/search":                  self.serveCustomerSearch,
-		"GET /v1/customers/{id}":                    self.serveCustomerGet,
-		"POST /v1/checkout/sessions":                self.serveSessionCreate,
-		"GET /v1/checkout/sessions":                 self.serveSessionList,
-		"GET /v1/checkout/sessions/{id}":            self.serveSessionGet,
-		"GET /v1/checkout/sessions/{id}/line_items": self.serveSessionLineItems,
-		"POST /v1/payment_intents":                  self.servePaymentIntentCreate,
-		"GET /v1/payment_intents/{id}":              self.servePaymentIntentGet,
-		"POST /v1/payment_intents/{id}/capture":     self.servePaymentIntentCapture,
-		"POST /v1/payment_intents/{id}/cancel":      self.servePaymentIntentCancel,
-		"GET /v1/payment_methods/{id}":              self.servePaymentMethodGet,
-		"POST /v1/payment_methods/{id}/detach":      self.servePaymentMethodDetach,
-		"POST /v1/refunds":                          self.serveRefundCreate,
-		"GET /v1/refunds":                           self.serveRefundList,
-		"GET /v1/subscriptions/search":              self.serveSubscriptionSearch,
-		"GET /v1/subscriptions/{id}":                self.serveSubscriptionGet,
-		"POST /v1/subscriptions/{id}":               self.serveSubscriptionUpdate,
-		"DELETE /v1/subscriptions/{id}":             self.serveSubscriptionCancel,
-		"GET /v1/invoices/{id}":                     self.serveInvoiceGet,
-		"GET /v1/invoice_payments":                  self.serveInvoicePayments,
+		"POST /v1/subscriptions":                       self.servePaygoOnly,
+		"GET /v1/subscriptions":                        self.servePaygoOnly,
+		"POST /v1/billing/meter_events":                self.servePaygoOnly,
+		"GET /v1/setup_intents/{id}":                   self.servePaygoOnly,
+		"GET /v1/prices/{id}":                          self.servePaygoOnly,
+		"POST /v1/customers":                           self.serveCustomerCreate,
+		"GET /v1/customers/search":                     self.serveCustomerSearch,
+		"GET /v1/customers/{id}":                       self.serveCustomerGet,
+		"POST /v1/customers/{id}/balance_transactions": self.serveBalanceCreditCreate,
+		"GET /v1/customers/{id}/balance_transactions":  self.serveBalanceCreditList,
+		"POST /v1/checkout/sessions":                   self.serveSessionCreate,
+		"GET /v1/checkout/sessions":                    self.serveSessionList,
+		"GET /v1/checkout/sessions/{id}":               self.serveSessionGet,
+		"POST /v1/checkout/sessions/{id}/expire":       self.serveSessionExpire,
+		"GET /v1/checkout/sessions/{id}/line_items":    self.serveSessionLineItems,
+		"POST /v1/payment_intents":                     self.servePaymentIntentCreate,
+		"GET /v1/payment_intents/{id}":                 self.servePaymentIntentGet,
+		"POST /v1/payment_intents/{id}/capture":        self.servePaymentIntentCapture,
+		"POST /v1/payment_intents/{id}/cancel":         self.servePaymentIntentCancel,
+		"GET /v1/payment_methods/{id}":                 self.servePaymentMethodGet,
+		"POST /v1/payment_methods/{id}/detach":         self.servePaymentMethodDetach,
+		"POST /v1/refunds":                             self.serveRefundCreate,
+		"GET /v1/refunds":                              self.serveRefundList,
+		"GET /v1/subscriptions/search":                 self.serveSubscriptionSearch,
+		"GET /v1/subscriptions/{id}":                   self.serveSubscriptionGet,
+		"POST /v1/subscriptions/{id}":                  self.serveSubscriptionUpdate,
+		"DELETE /v1/subscriptions/{id}":                self.serveSubscriptionCancel,
+		"GET /v1/invoices/{id}":                        self.serveInvoiceGet,
+		"GET /v1/invoice_payments":                     self.serveInvoicePayments,
 	}
 	for pattern, serve := range routes {
 		mux.HandleFunc(pattern, self.wrap(pattern, serve))
@@ -291,7 +319,7 @@ func newFakeStripe(settings *FakeStoresSettings, seed string, clock sidecar.Cloc
 		// never Stripe's 404 for an unknown url, which BAL's code reads as the object gone
 		self.writeNotBuilt(writer, request, "")
 	})
-	self.server = newFakeStoreServer(mux)
+	self.server = newFakeStoreServer(self.FakeStoreTraffic.wrap(mux))
 	return self, nil
 }
 
@@ -532,6 +560,11 @@ func (self *FakeStripe) limit(form url.Values) int {
 
 // Queues the event of type over object. Called with the lock.
 func (self *FakeStripe) emitWithLock(eventType string, object map[string]any) {
+	self.emitDataWithLock(eventType, map[string]any{"object": object})
+}
+
+// Queues an event whose data is data: its object, and an update's previous_attributes. Called with the lock.
+func (self *FakeStripe) emitDataWithLock(eventType string, data map[string]any) {
 	now := self.clock.Now()
 	id := self.newIdWithLock("evt")
 	body, _ := json.Marshal(map[string]any{
@@ -539,7 +572,7 @@ func (self *FakeStripe) emitWithLock(eventType string, object map[string]any) {
 		"object":           "event",
 		"api_version":      self.stripe.ApiVersion,
 		"created":          now.Unix(),
-		"data":             map[string]any{"object": object},
+		"data":             data,
 		"livemode":         false,
 		"pending_webhooks": 1,
 		"request":          map[string]any{"id": nil, "idempotency_key": nil},
@@ -568,6 +601,7 @@ func (self *FakeStripe) renderCustomer(customer *fakeStripeCustomer) map[string]
 		"object":   "customer",
 		"created":  customer.created,
 		"metadata": customer.metadata,
+		"balance":  customer.balance,
 		"deleted":  customer.deleted,
 		"livemode": false,
 	}
@@ -752,12 +786,35 @@ func (self *FakeStripe) serveSessionGet(writer http.ResponseWriter, request *htt
 	return http.StatusOK, self.renderSession(session)
 }
 
+// Closes an open session, as the seller asks: checkout.session.expired. One paid or over is refused.
+func (self *FakeStripe) serveSessionExpire(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	session := self.sessionWithLock(request.PathValue("id"))
+	if session == nil {
+		return fakeStripeMissing("checkout.session", request.PathValue("id"))
+	}
+	if session.status != "open" {
+		return fakeStripeInvalid("Only an open session can be expired: this one is " + session.status + ".")
+	}
+	session.status = "expired"
+	rendered := self.renderSession(session)
+	self.emitWithLock("checkout.session.expired", rendered)
+	return http.StatusOK, rendered
+}
+
 func (self *FakeStripe) serveSessionList(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	listed := []any{}
 	for _, session := range self.sessions {
 		if paymentIntent := form.Get("payment_intent"); paymentIntent != "" && session.paymentIntent != paymentIntent {
+			continue
+		}
+		if customer := form.Get("customer"); customer != "" && session.customer != customer {
+			continue
+		}
+		if since, _ := fakeStripeInt(form, "created[gte]"); session.created < since {
 			continue
 		}
 		if len(listed) < self.limit(form) {

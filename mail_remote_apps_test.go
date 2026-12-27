@@ -68,7 +68,7 @@ func newMailRemoteAppsTestPair(t *testing.T, consented bool) (*mailRemoteTestPai
 			return nil
 		}
 		return ErrMailRemoteRefused
-	})
+	}, nil)
 	binding, _, err := pair.paired.client.bound()
 	if err != nil {
 		t.Fatal(err)
@@ -206,6 +206,60 @@ func isTestMailOffline(err error, holder Id) bool {
 	return ok && held.HolderId == holder
 }
 
+// Forwarding is set on the device the mail is on: a paired one, which reads the mailbox's burners through it, mails no
+// code, since none could be confirmed there, and is told where the mail is.
+func TestMailRemoteForwardingIsTheReceivers(t *testing.T) {
+	ctx := t.Context()
+	pair, receiver := newMailRemoteAppsTestPair(t, true)
+	device := pair.paired.client
+	created, err := receiver.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "shop.example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if burners, err := device.Burners(ctx); err != nil || len(burners) != 1 {
+		t.Fatalf("%d burners at the paired device: %v", len(burners), err)
+	}
+	actions, _ := pair.paired.gate.counts()
+	_, setErr := device.SetForward(ctx, &MailSetForwardArgs{Address: testMailForwardAddress, Burners: []string{created.Label}})
+	_, confirmErr := device.ConfirmForward(ctx, "123456")
+	_, readErr := device.Forward(ctx)
+	for name, err := range map[string]error{"set": setErr, "confirm": confirmErr, "read": readErr} {
+		if on, ok := MailOnReceiverOf(err); !ok || on.Receiver == nil || on.Receiver.SidecarId != receiver.device {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if count, _ := pair.paired.gate.counts(); count != actions {
+		t.Errorf("a code nobody could confirm asked the gate %d times", count-actions)
+	}
+}
+
+// Acts a standing grant lets through on the paired device, which spend no use of its gate's and so come with no key:
+// the receiver makes the burner and the address, and removes the address again.
+func TestMailRemoteAppsActsUnderAStandingGrant(t *testing.T) {
+	ctx := context.Background()
+	pair, receiver := newMailRemoteAppsTestPair(t, true)
+	device := pair.paired.client
+	pair.paired.gate.standing = true
+
+	first, err := device.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "https://www.shop.test/login"})
+	if err != nil || first == nil || first.EntryId == (Id{}) || testMailRemoteAppsBurner(t, receiver, first.Label) == nil {
+		t.Fatalf("a burner under a standing grant %+v: %v", first, err)
+	}
+	second, err := device.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "https://kettles.test"})
+	if err != nil || second == nil || second.Label == first.Label {
+		t.Fatalf("a second burner under a standing grant %+v: %v", second, err)
+	}
+	if burners, err := receiver.client.Burners(ctx); err != nil || len(burners) != 2 {
+		t.Fatalf("R holds %d burners: %v", len(burners), err)
+	}
+	if created, err := device.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "cy"}); err != nil || created == nil {
+		t.Fatalf("an address under a standing grant %+v: %v", created, err)
+	}
+	if err := device.DeleteAlias(ctx, "cy", MailConfigActionArgs{}); err != nil {
+		t.Fatalf("the removal of an address under a standing grant: %v", err)
+	}
+}
+
 // E makes a burner through R: written into R's mailcfg and R's vault, under E's gate's use alone, a retry answering the
 // same burner with no second run; then E lists it, pauses it and burns it at R, the vault entry reading burned there.
 func TestMailRemoteAppsBurnerThroughThePairedReceiver(t *testing.T) {
@@ -301,6 +355,11 @@ func TestMailRemoteAppsVaultCodesGroupsAndPeople(t *testing.T) {
 	if atReceiver, err := receiver.client.VaultEntry(ctx, entryId); err != nil || atReceiver.GetPassword() != password || len(atReceiver.GetTotp().GetSecret()) == 0 {
 		t.Fatalf("R's entry after E's update %+v: %v", atReceiver, err)
 	}
+	rotated := "third"
+	if entry, err := device.UpdateVaultEntry(ctx, &MailVaultEntryUpdate{EntryId: entryId, Password: &rotated, Rotate: true}); err != nil ||
+		!strings.HasSuffix(entry.GetNotes(), " old password: second") {
+		t.Fatalf("E's rotated password's notes %+v: %v", entry, err)
+	}
 	if _, err := device.UsedAt(ctx, entryId); err != nil {
 		t.Fatalf("E's Used at: %v", err)
 	}
@@ -370,8 +429,14 @@ func TestMailRemoteAppsVaultCodesGroupsAndPeople(t *testing.T) {
 	if _, err := device.CreateGroup(ctx, &MailCreateGroupArgs{LocalPart: "team", Confirmed: true}); !errors.Is(err, ErrMailRemoteGroupAddress) {
 		t.Fatalf("E's group creation: %v", err)
 	}
+	if _, err := device.CreateAdminInbox(ctx, &MailCreateAdminInboxArgs{Confirmed: true}, nil); !errors.Is(err, ErrMailRemoteAdminInbox) {
+		t.Fatalf("E's admin inbox: %v", err)
+	}
 	if len(pair.link.calls) != calls || len(pair.paired.gate.actions) != actions {
-		t.Fatalf("E's refused group creation asked R %v or reserved %d uses", pair.link.calls[calls:], len(pair.paired.gate.actions)-actions)
+		t.Fatalf("E's refused group or admin inbox asked R %v or reserved %d uses", pair.link.calls[calls:], len(pair.paired.gate.actions)-actions)
+	}
+	if inbox, err := device.AdminInbox(ctx); err != nil || inbox.State != MailAdminInboxAbsent || inbox.MayCreate {
+		t.Fatalf("E's reading of the admin inbox: %+v, %v", inbox, err)
 	}
 }
 

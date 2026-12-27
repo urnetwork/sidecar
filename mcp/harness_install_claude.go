@@ -53,8 +53,10 @@ var claudeHookEvents = []harnessHookEvent{
 	{name: "PreToolUse", matcher: "*"},
 	{name: "PermissionRequest", matcher: "*", permission: true},
 	{name: "PostToolUse", matcher: "*"},
+	{name: claudeToolFailureEvent, matcher: "*"},
 	{name: "Notification"},
 	{name: "Stop"},
+	{name: claudeStopFailureEvent},
 	{name: "SubagentStop"},
 	{name: "PreCompact"},
 	{name: "SessionEnd"},
@@ -62,7 +64,7 @@ var claudeHookEvents = []harnessHookEvent{
 
 func (self *claudeInstallAdapter) files(home string, projectDirectory string) []*harnessFile {
 	mode := harnessFileMode(projectDirectory)
-	settings := &harnessHooksFile{askRules: true, exporterEnv: true, events: claudeHookEvents}
+	settings := &harnessHooksFile{askRules: true, exporterEnv: true, gatewayDefault: true, events: claudeHookEvents}
 	if projectDirectory != "" {
 		return []*harnessFile{
 			{path: filepath.Join(projectDirectory, ".mcp.json"), mode: mode, kind: &harnessMcpEntryFile{stdioType: true}},
@@ -71,8 +73,13 @@ func (self *claudeInstallAdapter) files(home string, projectDirectory string) []
 	}
 	return []*harnessFile{
 		{path: filepath.Join(home, ".claude.json"), mode: mode, kind: &harnessMcpEntryFile{stdioType: true}},
-		{path: filepath.Join(home, ".claude", "settings.json"), mode: mode, kind: settings},
+		{path: claudeSettingsPath(home), mode: mode, kind: settings},
 	}
+}
+
+// Claude Code's own settings, the person's.
+func claudeSettingsPath(home string) string {
+	return filepath.Join(home, ".claude", "settings.json")
 }
 
 // ~/.claude, or a project's .claude: Claude Code's skills are under its skills/.
@@ -217,11 +224,13 @@ func harnessJsonSame(content []byte, node *harnessJsonNode, value any) (bool, er
 
 // A hooks file of Claude Code's shape: hooks.<event> is a list of groups, each an optional matcher and a list of
 // hook entries; with askRules, permissions.ask too; with exporterEnv, the exporter's env variables wherever the
-// template has a telemetry pair.
+// template has a telemetry pair; with gatewayDefault, the gateway's settings wherever the template makes it the
+// harness's default (harness_install_gateway_claude_default.go).
 type harnessHooksFile struct {
-	askRules    bool
-	exporterEnv bool
-	events      []harnessHookEvent
+	askRules       bool
+	exporterEnv    bool
+	gatewayDefault bool
+	events         []harnessHookEvent
 }
 
 // Claude Code's exporter variables for a telemetry pair (see the file header).
@@ -340,8 +349,9 @@ func (self *harnessHooksFile) event(name string) (harnessHookEvent, bool) {
 	return harnessHookEvent{}, false
 }
 
-// The sealed shape: {"ask": [...], "hooks": {event: [{matcher, hook}, ...]}, "env": {name: value}}, ask only where
-// the file has rules and env only where the template writes the exporter's variables into it.
+// The sealed shape: {"ask": [...], "hooks": {event: [{matcher, hook}, ...]}, "env": {name: value},
+// "gateway_default": {...}}, ask only where the file has rules, env only where the template writes the exporter's
+// variables into it and gateway_default only where it makes the gateway the harness's default.
 func (self *harnessHooksFile) template(template *harnessTemplate) (any, error) {
 	sealed := map[string]any{}
 	if self.askRules {
@@ -349,6 +359,13 @@ func (self *harnessHooksFile) template(template *harnessTemplate) (any, error) {
 	}
 	if env := self.envOf(template); env != nil {
 		sealed["env"] = env
+	}
+	if self.gatewayDefaulted(template) {
+		entries, err := claudeGatewayEntriesOf(template)
+		if err != nil {
+			return nil, err
+		}
+		sealed["gateway_default"] = entries
 	}
 	hooks := map[string]any{}
 	for _, event := range self.events {
@@ -453,7 +470,14 @@ func (self *harnessHooksFile) nextEdit(content []byte, template *harnessTemplate
 			return harnessJsonRemoveElement(content, member.value, urGroups[1]), nil
 		}
 	}
-	return self.nextEnvEdit(content, root, template)
+	if edit, err := self.nextEnvEdit(content, root, template); edit != nil || err != nil {
+		return edit, err
+	}
+	if self.gatewayDefaulted(template) {
+		// last, so what it replaced is what an install without it leaves
+		return claudeGatewayDefaultEdit(content, root, template)
+	}
+	return nil, nil
 }
 
 // The next edit of env: the exporter's variables the template has, each added where missing and replaced where it
@@ -576,6 +600,11 @@ func (self *harnessHooksFile) extract(content []byte, template *harnessTemplate,
 			}
 		}
 		sealed["env"] = env
+	}
+	if self.gatewayDefaulted(template) {
+		if sealed["gateway_default"], err = claudeGatewayDefaultFound(content, root, template); err != nil {
+			return nil, err
+		}
 	}
 	hooks := map[string]any{}
 	if events := root.get("hooks"); events != nil && events.kind == harnessJsonObject {

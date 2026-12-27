@@ -11,6 +11,13 @@
 //	         NON_FAST_FORWARD; a file-mode head -> 409 REF_MODE, since only git-mode refs take leases
 //	first    a ref with no head takes its lease in a placeholder head created If-None-Match at version 0, as a
 //	         refusal record does (§11.8's first row), which reads treat as absent and the seal replaces by If-Match
+//	repo     a repo/ in any state but active, or of a format past this instance's, refuses the lease as 5c refuses the
+//	         push it is for, so nothing is written to the head of a repo that is keying, deleted, being shredded or
+//	         moving: from repo/ as step 4 reads it, cached at most 5 s, and a state that moves on to active (keying,
+//	         deleted) only from a repo/ read from the cluster. The CAS issues within PushStepSevenWindow of that read,
+//	         as step 7 does, which is what a shred waits out before it deletes the heads
+//	owner    an owned ref takes a lease from its owner alone -> 409 REF_MODE, as 5c answers any other sidecar's push:
+//	         a lease no push of its holder could use would only hold the owner's pushes back
 //
 // Then other pushes to the ref get 429 from 5f until the lease ends or the seal clears it; reads never wait, since
 // a lease sets no fence_ms and changes no version; an expired lease is ignored, and the seal still commits only by
@@ -117,8 +124,26 @@ func (self *leaseAttempt) run() *protocol.EvsRefusalReply {
 	if err != nil {
 		return self.unavailable()
 	}
+	freshRepo := false
 	for attempt := 0; attempt <= engine.settings.PushConflictRetryCount; attempt += 1 {
-		reply, write := self.decide(head)
+		reply, settled := self.settled(head)
+		write := false
+		var repo *EvsRepoRead
+		if reply == nil && !settled {
+			var refusal *protocol.EvsRefusalReply
+			if repo, refusal = self.checkRepo(freshRepo); refusal != nil {
+				if !head.Cached {
+					return refusal
+				}
+				// the push may have committed since the cached head: 5a rests on the cluster's before repo/ refuses
+				head, err = engine.heads.ReadCluster(ctx, cluster, self.repoId, self.refId)
+				if err != nil {
+					return self.unavailable()
+				}
+				continue
+			}
+			reply, write = self.decide(head)
+		}
 		if reply != nil || !write {
 			if reply != nil && head.Cached && reply.GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_WAIT {
 				// every refusal rests on a head read from the cluster
@@ -142,13 +167,17 @@ func (self *leaseAttempt) run() *protocol.EvsRefusalReply {
 		next.Lease = &protocol.EvsSealLease{PushId: self.pushId.Bytes(), UntilMs: untilMs}
 		barrierKey := barrierRefKey(self.repoId, self.refId)
 		testHookBarrier(BarrierLeaseCasBefore, barrierKey)
-		written, err := engine.heads.Commit(self.grant.Context(), cluster, self.repoId, self.refId, head, next)
+		issueBefore := repo.ReadAt.Add(engine.settings.PushStepSevenWindow)
+		_, err := engine.heads.commitBefore(self.grant.Context(), cluster, self.repoId, self.refId, head, next, issueBefore)
 		testHookBarrier(BarrierLeaseCasAfter, barrierKey)
 		var unknown *sidecar.BlobUnknownError
 		switch {
 		case err == nil:
-			_ = written
 			return nil
+		case errors.Is(err, errHeadIssueWindow):
+			// the budget's queue outlasted repo/'s read: nothing was sent, and the state is read again
+			freshRepo = true
+			continue
 		case errors.Is(err, sidecar.ErrBlobPrecondition):
 		case errors.As(err, &unknown):
 			reread, readErr := engine.heads.ReadCluster(ctx, cluster, self.repoId, self.refId)
@@ -175,37 +204,83 @@ func (self *leaseAttempt) run() *protocol.EvsRefusalReply {
 	}
 }
 
-// What head says to the lease: a refusal, or write true for the CAS, or neither for a 200 with no write.
+// The refusal of code.
+func (self *leaseAttempt) refuse(code protocol.EvsRefusalCode) *protocol.EvsRefusalReply {
+	return &protocol.EvsRefusalReply{PushId: self.pushId.Bytes(), Code: code}
+}
+
+// 5a for the lease's push, whatever repo/ says since: settled true once head shows P committed, whose lease is moot,
+// or the refusal head records for it. Neither goes on to repo/ and decide.
+func (self *leaseAttempt) settled(head *EvsStoredHead) (reply *protocol.EvsRefusalReply, settled bool) {
+	if head.Absent() {
+		return nil, false
+	}
+	window, err := EvsHeadWindow(head.Head)
+	if err != nil {
+		return self.unavailable(), true
+	}
+	for _, entry := range window {
+		if entry.PushId == self.pushId {
+			return nil, true
+		}
+	}
+	refusals, err := sidecar.DecodeEvsRefusals(head.Head.GetRefused())
+	if err != nil {
+		return self.unavailable(), true
+	}
+	now := self.engine.clock.Now()
+	for _, refusal := range refusals {
+		if refusal.RecordsPush(self.pushId) && !refusal.LapsedAt(now.UnixMilli()) {
+			reply := self.refuse(refusal.Code)
+			reply.Recorded = true
+			return reply, true
+		}
+	}
+	return nil, false
+}
+
+// repo/ as the lease may write under it, or the refusal (the file header's repo row). fresh reads it from the cluster.
+func (self *leaseAttempt) checkRepo(fresh bool) (*EvsRepoRead, *protocol.EvsRefusalReply) {
+	engine := self.engine
+	ctx := self.request.Ctx
+	cluster := self.request.Cluster
+	readRepo := engine.repos.Read
+	if fresh {
+		readRepo = engine.repos.ReadFresh
+	}
+	for {
+		read, err := readRepo(ctx, cluster, self.repoId)
+		switch {
+		case errors.Is(err, sidecar.ErrEvsRepoNotFound):
+			// a placed repo whose repo/ was never written: nothing to push to
+			return nil, self.refuse(protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
+		case err != nil:
+			return nil, self.unavailable()
+		}
+		refusal := checkRepoState(read.Object, engine.settings.InstanceFormat)
+		if refusal == nil {
+			return read, nil
+		}
+		if read.Cached && evsRepoStateMovesOn(refusal) {
+			// ReadFresh never answers Cached, so this reads again once
+			readRepo = engine.repos.ReadFresh
+			continue
+		}
+		return nil, refusal.Reply(self.pushId)
+	}
+}
+
+// What a head that settles nothing says to the lease: a refusal, or write true for the CAS, or neither for a 200
+// with no write.
 func (self *leaseAttempt) decide(head *EvsStoredHead) (*protocol.EvsRefusalReply, bool) {
 	now := self.engine.clock.Now()
-	refuse := func(code protocol.EvsRefusalCode) *protocol.EvsRefusalReply {
-		return &protocol.EvsRefusalReply{PushId: self.pushId.Bytes(), Code: code}
-	}
-	if !head.Absent() {
-		window, err := EvsHeadWindow(head.Head)
-		if err != nil {
-			return self.unavailable(), false
-		}
-		for _, entry := range window {
-			if entry.PushId == self.pushId {
-				// 5a: P committed, so its lease is moot
-				return nil, false
-			}
-		}
-		refusals, err := sidecar.DecodeEvsRefusals(head.Head.GetRefused())
-		if err != nil {
-			return self.unavailable(), false
-		}
-		for _, refusal := range refusals {
-			if refusal.RecordsPush(self.pushId) && !refusal.LapsedAt(now.UnixMilli()) {
-				reply := refuse(refusal.Code)
-				reply.Recorded = true
-				return reply, false
-			}
-		}
-	}
+	refuse := self.refuse
 	exists := !head.Absent() && (0 < head.Version() || head.Head.GetRefKind() != 0 || head.Head.GetRefMode() != 0)
 	if exists && protocol.EvsRefMode(head.Head.GetRefMode()) != protocol.EvsRefMode_EVS_REF_GIT {
+		return refuse(protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE), false
+	}
+	if exists && protocol.EvsRefKind(head.Head.GetRefKind()) == protocol.EvsRefKind_EVS_REF_OWNED &&
+		!bytes.Equal(head.Head.GetOwnerSidecarId(), self.request.SidecarId.Bytes()) {
 		return refuse(protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE), false
 	}
 	if head.Version() != self.base {

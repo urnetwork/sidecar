@@ -45,6 +45,10 @@ func DaemonMethodNeedsNoYes(method string) string {
 // The methods without a confirmation, by the reason. Never changes.
 var daemonMethodsWithoutConfirm = map[string][]string{
 	daemonNeedsNoYesReads: {
+		"admin.auth_keys.names", "admin.network", "bridge.forwarding.changes",
+		"compute.mismatches", "connections.leave.plan", "enclave.kept",
+		"enclave.kept_by_indexer", "evs.mount.find", "evs.names", "id.admin", "login.admission", "record.vault.wants",
+		"status.lfs_prune", "storage.join_status",
 		"acl.log", "acl.test", "admin.agents.plan", "admin.delegations.list",
 		"admin.directory.show", "admin.mail.disable_plan", "admin.members.owed", "admin.members.plan", "admin.scopes.show",
 		"admin.settings.show",
@@ -100,6 +104,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"tune.models", "tune.status", "update.caller",
 	},
 	daemonNeedsNoYesAgents: {
+		"files.rg_sparse",
 		"agents.send", "evs.export", "evs.git.credential", "evs.import", "evs.jj.identity", "evs.lfs.download",
 		"evs.lfs.upload", "evs.lfs.window", "evs.mount.add", "evs.versioning", "fetch", "files.find", "files.rg",
 		"gateway.key", "gateway.run_token", "gateway.token", "git.run", "goapps.build", "goapps.build.cancel",
@@ -114,10 +119,14 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"runs.stop", "ssh.run_command", "support.agent_report", "support.agent_send", "threads.ack", "web_search",
 	},
 	daemonNeedsNoYesPersonAlone: {
+		"acl.show", "admin.settings.tags", "approvals.file", "bridge.forwarding.community", "daemon.end",
+		"evs.erase.preview", "evs.erasures", "harness.runs_prune_plan", "human.pending", "logout.review", "mail.search",
+		"mail.sends", "program.instructions", "redactions.display", "redactions.stores", "storage.left", "support.auto",
+		"support.auto_preview",
 		"acl.push.plan", "acl.source", "approvals.standing", "bridge.expose", "bridge.forward", "bridge.forwarding.setup", "bridge.shares", "burner.create", "cloud.facts",
 		"compute.budget.raise", "compute.budgets", "devices.keep", "directory.access", "directory.cancel", "git.front", "git_hosts.host.check", "goapps.keep", "goapps.kept",
 		"goapps.kept.remove", "goapps.places", "goapps.prepare", "goapps.review", "goapps.withdraw",
-		"human.waiting", "id.create", "kept.count", "kept.list", "kept.push", "mail.attach_file",
+		"id.create", "kept.count", "kept.list", "kept.push", "mail.attach_file",
 		"mail.detach_file", "mail.drafts",
 		"mail.drop_draft", "mail.find", "mail.keep_draft", "mail.list", "mail.load_pictures", "mail.read",
 		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send", "mail.waiting_sends",

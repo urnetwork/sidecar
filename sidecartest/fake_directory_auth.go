@@ -72,7 +72,7 @@ type FakeDirectoryAuthFixture struct {
 	// Members whose role is Owner or Admin: autogroup:admin.
 	AdminMemberIds []sidecar.Id
 	Repos          map[sidecar.Id]*FakeDirectoryRepo
-	// The network's directory, nil for none; its creator is its first admin row.
+	// The network's directory, nil for none; its creator is its first admin row, which makes no admin of it.
 	DirectoryId *sidecar.Id
 	// What a reach target resolves to by its requests rule, keyed by sidecar.DirectoryNoticeTarget's text.
 	ReachApprovers map[string]*sidecar.DirectoryApprovers
@@ -336,17 +336,14 @@ func fakeDirectoryCreatedAt(repo *FakeDirectoryRepo) uint64 {
 	return createdAt
 }
 
-// The directory's admins at this position.
+// The directory's admins at this position: its config writers, whoever made it.
 func (self *fakeDirectoryAuthView) admins() []sidecar.Id {
-	directoryId, ok := self.Directory()
-	if !ok {
+	if _, ok := self.Directory(); !ok {
 		return []sidecar.Id{}
 	}
-	directory := self.fixture.Repos[directoryId]
 	admins := []sidecar.Id{}
 	for sidecarId, admission := range self.fixture.Sidecars {
-		creator := slices.ContainsFunc(directory.Admins, func(admin FakeDirectoryRepoAdmin) bool { return admin.SidecarId == sidecarId })
-		if !creator && !admission.ConfigWriter {
+		if !admission.ConfigWriter {
 			continue
 		}
 		if _, ok := self.memberDevice(sidecarId); !ok || self.standing(sidecarId) != sidecar.DirectoryStandingStanding {

@@ -217,14 +217,16 @@ type McpServer struct {
 	// the network whose sessions alone the update being sent goes to, nil for one that every subscribed session is told
 	updateNetworkId *sidecar.Id
 	// run_restore's points (tools_restore.go); nil answers unavailable
-	threadSource  func(networkId sidecar.Id, runId sidecar.Id) (sidecar.ThreadSource, bool)
+	threadSession func(networkId sidecar.Id, runId sidecar.Id) (sidecar.ThreadSource, int64, bool)
 	restorePoints *RestorePoints
 	// the bridge tools' filings and listing (tools_bridge.go); nil answers unavailable
 	bridges McpBridges
 	// where the run tools reach past this device's Harness (tools_harness_run.go); nil answers not_available_yet
 	subagentTargets *McpSubagentTargets
-	// the models the run tools list and refuse (tools_harness_run.go); nil lists none
+	// the models the run tools list and refuse (tools_harness_run.go); nil lists the connected harnesses' alone
 	harnessModelSources *McpHarnessModelSources
+	// the agents sessions with no agent registered (tools_agents.go), made at the first ask
+	sessionAgents *mcpAgentsSessions
 	// the search the installed search tools reach, which a hit argument resolves through (tools_hit.go); nil while no
 	// search tool is installed, which opens no hit
 	searchOf mcpSearchOfFunction

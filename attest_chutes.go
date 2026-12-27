@@ -50,10 +50,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -450,7 +452,20 @@ func attestTunnelGet(ctx context.Context, dialer attestTlsDialer, target string,
 	return attestTunnelDo(ctx, dialer, request, timeout, maxByteCount)
 }
 
-// Sends request through dialer within timeout, answering the body of a 200 of at most maxByteCount bytes.
+// An answer other than a 200 from a host inside the evidence tunnel, with the time it asks the device to wait, zero for
+// none.
+type attestHostRefusal struct {
+	status     int
+	retryAfter time.Duration
+}
+
+// The status alone, never the body, which the host writes.
+func (self *attestHostRefusal) Error() string {
+	return fmt.Sprintf("the host answered %d", self.status)
+}
+
+// Sends request through dialer within timeout, answering the body of a 200 of at most maxByteCount bytes and any
+// other answer as an *attestHostRefusal.
 func attestTunnelDo(ctx context.Context, dialer attestTlsDialer, request *http.Request, timeout time.Duration, maxByteCount int) ([]byte, error) {
 	if 0 < timeout {
 		var cancel context.CancelFunc
@@ -463,7 +478,13 @@ func attestTunnelDo(ctx context.Context, dialer attestTlsDialer, request *http.R
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the host answered %d", response.StatusCode)
+		refusal := &attestHostRefusal{status: response.StatusCode}
+		// a count no duration holds names no time
+		if seconds, err := strconv.ParseInt(response.Header.Get("Retry-After"), 10, 64); err == nil && 0 < seconds &&
+			seconds <= math.MaxInt64/int64(time.Second) {
+			refusal.retryAfter = time.Duration(seconds) * time.Second
+		}
+		return nil, refusal
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, int64(maxByteCount)+1))
 	if err != nil {

@@ -468,6 +468,9 @@ func printUrBridgePublicTls(cli *urCli, publish *sidecar.DaemonTlsPublishStatus)
 		}
 	}
 	cli.printf("%s\n", publish.Passthrough)
+	if 0 < publish.OlderTlsSessionCount {
+		cli.printf("older TLS  %d visitor sessions had no post-quantum protection, as the visitor's software lacks it\n", publish.OlderTlsSessionCount)
+	}
 	if !publish.Serving {
 		cli.printf("warning: nothing answers on the local port yet; visitors are refused until it does\n")
 	}

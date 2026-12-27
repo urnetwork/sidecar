@@ -29,12 +29,14 @@ type googlePlanTurn struct {
 	running    bool
 	folder     string
 
-	stateLock  sync.Mutex
-	process    *googleAcp
-	session    string
-	seen       map[uint64]bool
-	pending    bool
+	stateLock sync.Mutex
+	process   *googleAcp
+	session   string
+	seen      map[uint64]bool
+	pending   bool
+	// The message so far, and whether a tool call ended it. The next chunk after one begins another.
 	text       string
+	textEnded  bool
 	lastUpdate time.Time
 }
 
@@ -241,10 +243,35 @@ func (self *googlePlanTurn) record(event *GooglePlanEvent) error {
 	return nil
 }
 
+// One update of the session. False where a message chunk is no content block, which ends the process.
+func (self *googlePlanTurn) update(kind string, content json.RawMessage) bool {
+	switch kind {
+	case "agent_message_chunk":
+		var block struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(content, &block) != nil {
+			return false
+		}
+		if block.Type == "text" {
+			self.progress(block.Text)
+		}
+	case "tool_call":
+		self.stateLock.Lock()
+		self.textEnded = true
+		self.stateLock.Unlock()
+	}
+	return true
+}
+
 // The latest message is redacted as an aggregate to cover split values.
 func (self *googlePlanTurn) progress(chunk string) {
 	now := self.machine.clock.Now()
 	self.stateLock.Lock()
+	if self.textEnded {
+		self.text, self.textEnded = "", false
+	}
 	if len(self.text)+len(chunk) > self.machine.settings.FrameMaxByteCount {
 		self.stateLock.Unlock()
 		self.cancel()
@@ -279,7 +306,7 @@ func (self *googlePlanTurn) beginPermission(id uint64) bool {
 	return true
 }
 
-// Always relinquish the permission slot after a decision or cancellation.
+// Relinquish the permission slot once decided or cancelled, before the agent hears of it.
 func (self *googlePlanTurn) endPermission() {
 	self.stateLock.Lock()
 	self.pending = false
@@ -294,8 +321,17 @@ func (self *googlePlanTurn) permission(title string) (bool, error) {
 		return false, err
 	}
 	self.machine.args.Notify(self.device, event)
-	origin, allow, err := self.machine.args.Ask(self.ctx, self.device, event)
-	if err != nil || origin != SidecarActConfirmed || self.ctx.Err() != nil {
+	type reply struct {
+		origin SidecarActOrigin
+		allow  bool
+	}
+	wait := &HarnessWait{Row: "K-130", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsRun, On: "your answer to Antigravity's permission prompt"}
+	answered, err := waitForWork(self.ctx, self.machine.clock, wait, func(ctx context.Context) (reply, error) {
+		origin, allow, err := self.machine.args.Ask(ctx, self.device, event)
+		return reply{origin: origin, allow: allow}, err
+	})
+	allow := answered.allow
+	if err != nil || answered.origin != SidecarActConfirmed || self.ctx.Err() != nil {
 		return false, ErrGooglePlanPermission
 	}
 	if _, err := self.machine.checkTask(self.ctx, self.device, &self.task); err != nil {
@@ -353,10 +389,11 @@ func (self *GooglePlanMachine) Run(ctx context.Context, device Id, task *GoogleP
 	case <-turn.slot:
 	default:
 		self.args.Notify(device, turn.event("queued", self.args.Host))
-		select {
-		case <-run.Done():
+		wait := &HarnessWait{Row: "K-131", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: "a running run's end on this computer"}
+		if err := WaitRegistered(run, self.clock, wait, turn.slot, nil); run.Err() != nil {
 			return nil, run.Err()
-		case <-turn.slot:
+		} else if err != nil {
+			return nil, err
 		}
 	}
 	grant, err = self.checkTask(run, device, &turn.task)

@@ -28,7 +28,10 @@
 // before its reader refuses a whole policy carrying it (QD-1794). It is on: the first release that reads a policy at all
 // reads the descriptor (lead's decision 1248). A
 // profile taking its firmware measurement from a launch endorsement (QD-1538) is held the same way, until
-// CloudEndorsementSignable. Both refuse a value that is missing or made up, whatever the settings
+// CloudEndorsementSignable. A model row's community_build mark (QD-1882) and its probe (§31.4), the strengths of a
+// plan's models and the enclaves line have switches of their own, on for the same reason as the descriptor's
+// (CommunityBuildSignable, HarnessProbeSignable, PlanModelStrengthsSignable, EnclavesSignable). All refuse a value that
+// is missing or made up, whatever the settings
 // (attest_policy_build_values.go).
 //
 // The canonical form, the bytes a sitting signs: the policy as encoding/json writes ComputePolicy, its members in the
@@ -91,8 +94,19 @@ var (
 	// A profile takes its firmware measurement from a launch endorsement while CloudEndorsementSignable is off: a
 	// release from before the endorsement's reader refuses the whole policy (QD-1538, with QD-1794's rule).
 	errComputePolicyBuildCloudEndorsement = errors.New("cloud endorsement signing is disabled")
+	// A model row carries community_build while CommunityBuildSignable is off: a release from before the mark's reader
+	// refuses the whole policy (QD-1882, with QD-1794's rule).
+	errComputePolicyBuildCommunity = errors.New("community build signing is disabled")
+	// A model row carries a probe while HarnessProbeSignable is off, since a release from before its reader refuses the
+	// whole policy (QD-1794's rule), or a failed probe would leave by anything but a later one (§31.4).
+	errComputePolicyBuildProbe = errors.New("the model's probe does not sign")
+	// A plan carries model_strengths while PlanModelStrengthsSignable is off: a release from before the rows' reader refuses the
+	// whole plans line and lists no plan.
+	errComputePolicyBuildPlanStrengths = errors.New("plan model strength signing is disabled")
 	// Releases predating §43.14's policy line reject the entire document.
 	errComputePolicyBuildFeaturedDelistings = errors.New("featured withdrawals signing is disabled")
+	// Releases predating QD-1698's enclaves line reject the entire document.
+	errComputePolicyBuildEnclaves = errors.New("enclave pins signing is disabled")
 	// The same for DESIGN-THIRD-PASS §56.2's line.
 	errComputePolicyBuildProviderKeys = errors.New("provider_keys signing is disabled")
 	// An optional line this release has no reader for: only its reader's entry says that it takes nothing away.
@@ -145,11 +159,24 @@ type ComputePolicyBuildSettings struct {
 	// has the reader: no endorsement of Google's own was ever read with it (testdata/attest/gce/README.md), so nobody
 	// knows that it takes a real one (lead's decision 1448). It holds staging and production alike.
 	CloudEndorsementSignable bool
+	// Whether Build and CheckSignable take a model row marked community_build (§5.4, QD-1882). On, for the same reason as
+	// TeeTransportSignable: no release reads a policy without reading the mark. It holds staging and production alike.
+	CommunityBuildSignable bool
+	// Whether Build and CheckSignable take a model row that carries a Harness probe's result (§31.4). On, for the same
+	// reason as TeeTransportSignable. It holds staging and production alike.
+	HarnessProbeSignable bool
 	// Whether they take the featured_delistings line, an empty one included. On since no release reads a policy without
 	// the line's reader (lead's decision 1448).
 	FeaturedDelistingsSignable bool
 	// Whether they take the provider_keys line. On, for the same reason.
 	ProviderKeysSignable bool
+	// Whether Build and CheckSignable take a plan that carries model_strengths (§42.6). On since no release reads a plans
+	// line without the rows' reader. Off, both refuse one, naming the plan: a release from before the reader refuses the
+	// whole line, and a person on it loses their plans.
+	PlanModelStrengthsSignable bool
+	// Whether Build and CheckSignable take a policy with an enclaves line (QD-1698). On, for the same reason as
+	// TeeTransportSignable. It holds staging and production alike.
+	EnclavesSignable bool
 }
 
 // The pipeline's defaults, the only place one is set.
@@ -165,8 +192,12 @@ func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 		SellerPolicySignable:       true,
 		CacheSignable:              true,
 		CloudEndorsementSignable:   false,
+		CommunityBuildSignable:     true,
+		HarnessProbeSignable:       true,
 		FeaturedDelistingsSignable: true,
 		ProviderKeysSignable:       true,
+		PlanModelStrengthsSignable: true,
+		EnclavesSignable:           true,
 	}
 }
 
@@ -210,7 +241,7 @@ type ComputePolicyChangeSet struct {
 	Direct *ComputePolicyDirectLine `json:"direct,omitempty"`
 	// Whole signed cache policy.
 	Cache *ComputePolicyCache `json:"cache,omitempty"`
-	// The raw lines, each replaced whole by the JSON its owner decodes (§21.5, §25.4, §28.10, §30.4).
+	// The raw lines, each replaced whole by the JSON its owner decodes (§21.5, §25.4, §28.10, §30.4, QD-1698).
 	// A gated one, search and a services definition, enters the staging policy first (§4.7, §19.2).
 	Search             json.RawMessage `json:"search,omitempty"`
 	Services           json.RawMessage `json:"services,omitempty"`
@@ -221,6 +252,7 @@ type ComputePolicyChangeSet struct {
 	// support:urnetwork in its two forms, one of which the support line's list of companies chooses and fills
 	// (support_disclosure.go). Its version and revision are the build's to set, so it is no disclosure change of its own.
 	SupportForms *ComputePolicySupportForms `json:"support_forms,omitempty"`
+	Enclaves     json.RawMessage            `json:"enclaves,omitempty"`
 	// Disclosure texts, each put by its id at a new version or a new revision.
 	Disclosures []*ComputePolicyDisclosureChange `json:"disclosures,omitempty"`
 	// The highest tier of each provider, each put whole by its id. Its since_ms is the build's to set.
@@ -258,6 +290,8 @@ type ComputePolicyModelChange struct {
 	// The name its instances serve it under, where that is not provider_model_id. Omission keeps it on the same pin.
 	ServedModel     string          `json:"served_model,omitempty"`
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	// Whether the model is a community build (§5.4). Omission keeps the mark on the same pin, and marks no new one.
+	CommunityBuild *bool `json:"community_build,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
 	// Omission keeps the signed settings on the same pin. An empty object explicitly clears them.
@@ -268,6 +302,9 @@ type ComputePolicyModelChange struct {
 	// Replacing a model pin requires measurements for that pin. No count
 	// from its predecessor follows it onto a different model.
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
+	// The model's newest Harness probe there (§31.4). A failure drops what was measured, and stays until a probe of that
+	// day or later replaces it. Omission keeps a pass on the same pin and a failure on any.
+	Probe *HarnessProbe `json:"probe,omitempty"`
 }
 
 // A catalog model of a TEE provider, by its model part.
@@ -317,6 +354,7 @@ type ComputePolicyRemovals struct {
 	ProviderKeys       bool `json:"provider_keys,omitempty"`
 	// Optional lines by name.
 	Optional []string `json:"optional,omitempty"`
+	Enclaves bool     `json:"enclaves,omitempty"`
 	// Revocations withdrawn, which widens what passes: the holders' review says why.
 	Revoked *ComputePolicyRevoked `json:"revoked,omitempty"`
 }
@@ -537,6 +575,12 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 	if err := self.checkCloudEndorsement(parsed); err != nil {
 		return nil, err
 	}
+	if err := self.checkCommunityBuild(parsed); err != nil {
+		return nil, err
+	}
+	if err := self.checkHarnessProbes(parsed); err != nil {
+		return nil, err
+	}
 	if err := self.checkFeaturedReaders(parsed); err != nil {
 		return nil, err
 	}
@@ -544,6 +588,9 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 		return nil, err
 	}
 	if err := self.checkValues(parsed, signedAt); err != nil {
+		return nil, err
+	}
+	if err := self.checkEnclaves(parsed); err != nil {
 		return nil, err
 	}
 	return &ComputePolicyBuild{Policy: parsed, Document: document, SignedAt: signedAt, Changes: notes}, nil
@@ -591,6 +638,23 @@ func (self *ComputePolicyBuilder) checkCloudEndorsement(policy *ComputePolicy) e
 			if profile.Endorsement != "" {
 				return computePolicyBuildError(errComputePolicyBuildCloudEndorsement,
 					"profile %s of %s takes an endorsement before every release in use reads it (CloudEndorsementSignable)", profile.Id, provider.Id)
+			}
+		}
+	}
+	return nil
+}
+
+// Refuses policy while CommunityBuildSignable is off if any model row carries the community_build mark, naming the
+// first such model and its provider alone, as checkTeeTransport does.
+func (self *ComputePolicyBuilder) checkCommunityBuild(policy *ComputePolicy) error {
+	if self.settings.CommunityBuildSignable {
+		return nil
+	}
+	for _, provider := range policy.Providers {
+		for _, model := range provider.Models {
+			if model.CommunityBuild {
+				return computePolicyBuildError(errComputePolicyBuildCommunity,
+					"model %s of %s is marked community_build before every release in use reads the mark (CommunityBuildSignable)", model.Model, provider.Id)
 			}
 		}
 	}
@@ -650,6 +714,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		{name: "support", raw: changes.Support, field: &policy.Support},
 		{name: "featured_delistings", raw: changes.FeaturedDelistings, field: &policy.FeaturedDelistings},
 		{name: "provider_keys", raw: changes.ProviderKeys, field: &policy.ProviderKeys},
+		{name: "enclaves", raw: changes.Enclaves, field: &policy.Enclaves},
 	} {
 		if len(line.raw) == 0 {
 			continue
@@ -749,6 +814,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		{name: "support", remove: removals.Support, field: &policy.Support},
 		{name: "featured_delistings", remove: removals.FeaturedDelistings, field: &policy.FeaturedDelistings},
 		{name: "provider_keys", remove: removals.ProviderKeys, field: &policy.ProviderKeys},
+		{name: "enclaves", remove: removals.Enclaves, field: &policy.Enclaves},
 	} {
 		if !line.remove {
 			continue
@@ -853,6 +919,13 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		if change.Amplifiers != nil {
 			entry.Amplifiers = *change.Amplifiers
 		}
+		if change.CommunityBuild != nil {
+			entry.CommunityBuild = *change.CommunityBuild
+		}
+		entry.Probe = change.Probe.clone()
+		if entry.Probe.Refuses() && entry.benchMeasured() {
+			return nil, refuse("model %s of %s failed its probe, so nothing the bench measured of it can be signed beside it", change.Model, change.Provider)
+		}
 		if entry.HarnessSettings != nil {
 			note("model %s of %s: harness settings measured %s", entry.Model, provider.Id, entry.HarnessSettings.MeasuredOn)
 		}
@@ -862,41 +935,65 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		}
 		if index := slices.IndexFunc(provider.Models, func(held *ComputePolicyModel) bool { return held.Model == change.Model }); 0 <= index {
 			note("model %s of %s: its provider id %s, was %s", change.Model, provider.Id, change.ProviderModelId, provider.Models[index].ProviderModelId)
-			if provider.Models[index].ProviderModelId == change.ProviderModelId && (change.Weights == "" || change.Weights == provider.Models[index].Weights) {
+			held := provider.Models[index]
+			if change.Probe.Refuses() || change.Probe != nil && held.Probe != nil && change.Probe.Quantization != held.Probe.Quantization {
+				// a pair that fails is not measured, and one the provider serves another way is measured again (§31.4)
+				unmeasured := *held
+				unmeasured.clearBench()
+				held = &unmeasured
+			}
+			if entry.Probe == nil && held.Probe.Refuses() {
+				entry.Probe = held.Probe.clone()
+			}
+			if held.ProviderModelId == change.ProviderModelId && (change.Weights == "" || change.Weights == held.Weights) {
 				if change.BenchTasks == "" && change.BenchScore == nil {
-					entry.BenchTasks = provider.Models[index].BenchTasks
-					entry.BenchScore = provider.Models[index].BenchScore
+					entry.BenchTasks = held.BenchTasks
+					entry.BenchScore = held.BenchScore
 				}
 				// A cache-only update on the same provider pin preserves the signed strength.
 				if change.HarnessStrength == "" && !change.Measured && change.MeasuredOn == "" && !change.Frontier {
-					held := provider.Models[index]
 					entry.HarnessStrength = held.HarnessStrength
 					entry.LegacyHarness = held.LegacyHarness
 					entry.Measured, entry.MeasuredOn, entry.Frontier = held.Measured, held.MeasuredOn, held.Frontier
 				}
 				if change.HarnessSettings == nil {
-					entry.HarnessSettings = provider.Models[index].HarnessSettings.clone()
+					entry.HarnessSettings = held.HarnessSettings.clone()
 				}
 				if change.Amplifiers == nil {
-					entry.Amplifiers = provider.Models[index].Amplifiers
+					entry.Amplifiers = held.Amplifiers
 				}
 				if entry.Family == "" {
-					entry.Family = provider.Models[index].Family
+					entry.Family = held.Family
 				}
 				if entry.ServedModel == "" {
 					entry.ServedModel = provider.Models[index].ServedModel
 				}
 				if change.Weights == "" {
-					entry.Weights = provider.Models[index].Weights
+					entry.Weights = held.Weights
 				}
 				if change.BenchCache == nil {
-					entry.BenchCache = slices.Clone(provider.Models[index].BenchCache)
+					entry.BenchCache = slices.Clone(held.BenchCache)
 				}
+				if change.CommunityBuild == nil {
+					entry.CommunityBuild = held.CommunityBuild
+				}
+				if change.Probe == nil {
+					entry.Probe = held.Probe.clone()
+				}
+			}
+			if entry.CommunityBuild != provider.Models[index].CommunityBuild {
+				note("model %s of %s: community build %t", entry.Model, provider.Id, entry.CommunityBuild)
+			}
+			if entry.Probe.Refuses() {
+				note("model %s of %s: %s", entry.Model, provider.Id, entry.Probe.Refusal())
 			}
 			provider.Models[index] = entry
 		} else {
 			provider.Models = append(provider.Models, entry)
 			note("model %s added to %s: its provider id %s", change.Model, provider.Id, change.ProviderModelId)
+			if entry.CommunityBuild {
+				note("model %s of %s: community build %t", entry.Model, provider.Id, entry.CommunityBuild)
+			}
 		}
 		if entry.ServedModel != "" {
 			note("model %s of %s: served as %s", entry.Model, provider.Id, entry.ServedModel)
@@ -976,6 +1073,10 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 	if err := computePolicyCheckLabelMoves(policy, previous, changes); err != nil {
 		return nil, err
 	}
+	if err := computePolicyCheckProbeMoves(policy, previous); err != nil {
+		return nil, err
+	}
+	notes = append(notes, computePolicyFailedProbesDropped(policy, previous)...)
 	return notes, nil
 }
 
@@ -1285,6 +1386,7 @@ func computePolicyChangeKeysOnce(changes *ComputePolicyChangeSet, removals *Comp
 		{name: "support", put: 0 < len(changes.Support), remove: removals.Support},
 		{name: "featured_delistings", put: 0 < len(changes.FeaturedDelistings), remove: removals.FeaturedDelistings},
 		{name: "provider_keys", put: 0 < len(changes.ProviderKeys), remove: removals.ProviderKeys},
+		{name: "enclaves", put: 0 < len(changes.Enclaves), remove: removals.Enclaves},
 	} {
 		if line.put && line.remove {
 			checks = append(checks, computePolicyBuildError(errComputePolicyBuildChange, "the %s line is both put and removed", line.name))
@@ -1371,6 +1473,28 @@ func (self *ComputePolicyBuilder) checkPlans(policy *ComputePolicy) error {
 	if _, err := ParsePlanDefinitions(policy.Plans, policy.Version, self.settings.Plan); err != nil {
 		return fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
 	}
+	return self.checkPlanModelStrengths(policy.Plans)
+}
+
+// Refuses a plans line that parses while PlanModelStrengthsSignable is off if any plan of it, a disabled one included, carries
+// model_strengths, naming the first such plan.
+func (self *ComputePolicyBuilder) checkPlanModelStrengths(plans json.RawMessage) error {
+	if self.settings.PlanModelStrengthsSignable || len(plans) == 0 {
+		return nil
+	}
+	var definitions []struct {
+		Id             string          `json:"id"`
+		ModelStrengths json.RawMessage `json:"model_strengths"`
+	}
+	if err := json.Unmarshal(plans, &definitions); err != nil {
+		return fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
+	}
+	for _, definition := range definitions {
+		if definition.ModelStrengths != nil {
+			return computePolicyBuildError(errComputePolicyBuildPlanStrengths,
+				"plan %s carries model_strengths before every release in use reads them (PlanModelStrengthsSignable)", definition.Id)
+		}
+	}
 	return nil
 }
 
@@ -1401,10 +1525,19 @@ func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy
 	if err := policy.checkTiersWhole(); err != nil {
 		return nil, err
 	}
+	if err := self.checkCommunityBuild(policy); err != nil {
+		return nil, err
+	}
+	if err := self.checkHarnessProbes(policy); err != nil {
+		return nil, err
+	}
 	if err := self.checkFeaturedReaders(policy); err != nil {
 		return nil, err
 	}
 	if err := self.checkOptional(policy); err != nil {
+		return nil, err
+	}
+	if err := self.checkEnclaves(policy); err != nil {
 		return nil, err
 	}
 	now := self.clock.Now()
@@ -1729,6 +1862,21 @@ func ComputePolicyReleaseCopyNames(staging bool) (document string, signature str
 		return computePolicyStagingCopyName, computePolicyStagingCopyName + computePolicySignatureSuffix
 	}
 	return computePolicyProductionCopyName, computePolicyProductionCopyName + computePolicySignatureSuffix
+}
+
+// Refuses an enclaves line while EnclavesSignable is off, a line kept from the policy before it included, and one the
+// enclave component cannot read, so no broker waits on pins it refuses.
+func (self *ComputePolicyBuilder) checkEnclaves(policy *ComputePolicy) error {
+	if policy.Enclaves == nil {
+		return nil
+	}
+	if !self.settings.EnclavesSignable {
+		return computePolicyBuildError(errComputePolicyBuildEnclaves, "every supported release must read the enclaves line before signing (EnclavesSignable)")
+	}
+	if _, err := ParseEnclavePolicyLine(policy.Enclaves, self.settings.Attest); err != nil {
+		return fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
+	}
+	return nil
 }
 
 // Check the whole candidate at each entry to the signing pipeline. This

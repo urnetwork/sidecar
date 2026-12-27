@@ -25,6 +25,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"math"
 	"regexp"
 	"strings"
@@ -36,8 +37,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// plan-SMTP-small-readings#5: a selector is 26 lowercase base32 characters, one label.
-var smtpDkimSelectorPattern = regexp.MustCompile(`^[a-z2-7]{26}$`)
+// plan-SMTP-small-readings#5: a selector is 26 lowercase base32 characters, one label, and a custom domain that
+// delegates ur._domainkey signs it under <sel>.ur (§15.9.1).
+var smtpDkimSelectorPattern = regexp.MustCompile(`^[a-z2-7]{26}(\.ur)?$`)
 
 // A Message-ID's left side (RFC 5322 §3.6.4's dot-atom-text): atext and dots.
 var smtpMessageIdLeftPattern = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]+$")
@@ -207,12 +209,15 @@ func (self *smtpPreambleHandler) decide(ctx context.Context, stream *smtpPreambl
 		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_TRY_LATER, self.settings.GateRetryTimeout, smtpPreambleReasonDialer)
 	}
 	now := self.clock.Now()
-	gate := checkSmtpGate(self.gate, self.abuse, &SmtpGateRequest{
-		NetworkId:        stream.NetworkId,
-		SidecarId:        stream.SidecarId,
-		HeaderFromDomain: preamble.GetHeaderFromDomain(),
-		Flags:            preamble.GetFlags(),
-	}, now, self.settings)
+	checkGate := func() *SmtpGateDecision {
+		return checkSmtpGate(self.gate, self.abuse, &SmtpGateRequest{
+			NetworkId:        stream.NetworkId,
+			SidecarId:        stream.SidecarId,
+			HeaderFromDomain: preamble.GetHeaderFromDomain(),
+			Flags:            preamble.GetFlags(),
+		}, now, self.settings)
+	}
+	gate := checkGate()
 	if gate.Code != protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK {
 		return self.refuse(gate.Code, gate.RetryAfter, gate.Reason)
 	}
@@ -222,16 +227,32 @@ func (self *smtpPreambleHandler) decide(ctx context.Context, stream *smtpPreambl
 		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_KEYS, 0, smtpPreambleReasonKeys)
 	}
 
-	quota, err := self.quota.Reserve(ctx, &SmtpQuotaRequest{
-		NetworkId:        stream.NetworkId,
-		Label:            gate.Label,
-		RecipientCount:   preamble.GetRecipientCount(),
-		MessageByteCount: preamble.GetMessageByteCount(),
-		RecipientDomain:  preamble.GetRecipientDomain(),
-		Limits:           gate.Limits,
-		Community:        gate.Community,
-		Upgrade:          gate.Tier != smtpTierTeam && gate.Standing != sidecar.AbuseStandingRestricted,
-	})
+	reserve := func() (*SmtpQuotaDecision, error) {
+		return self.quota.Reserve(ctx, &SmtpQuotaRequest{
+			NetworkId:        stream.NetworkId,
+			Label:            gate.Label,
+			RecipientCount:   preamble.GetRecipientCount(),
+			MessageByteCount: preamble.GetMessageByteCount(),
+			RecipientDomain:  preamble.GetRecipientDomain(),
+			Limits:           gate.Limits,
+			Community:        gate.Community,
+			Upgrade:          gate.Tier != smtpTierTeam && gate.Standing != sidecar.AbuseStandingRestricted,
+		})
+	}
+	quota, err := reserve()
+	if err == nil && quota.Code == protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA && self.settings.GateRetryTimeout < quota.RetryAfter &&
+		self.gate.Reread(ctx, stream.NetworkId, self.settings.RefusalRereadInterval) {
+		// The sender would hold this message until the next UTC day. The person may have bought a plan since the
+		// gate last loaded, so the refusal stands only on the plan the network has now.
+		refused := gate
+		if gate = checkGate(); gate.Code != protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK {
+			return self.refuse(gate.Code, gate.RetryAfter, gate.Reason)
+		}
+		// a reservation takes a burst token even where it is refused, so the same plan is not asked twice
+		if gate.Community != refused.Community || !maps.Equal(gate.Limits.Limits, refused.Limits.Limits) {
+			quota, err = reserve()
+		}
+	}
 	if err != nil {
 		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_TRY_LATER, self.settings.QuotaRetryTimeout, smtpPreambleReasonQuota)
 	}

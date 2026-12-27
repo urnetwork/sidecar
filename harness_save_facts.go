@@ -72,6 +72,8 @@ const (
 	HarnessSaveFactMostMinutes = "most_minutes"
 	// The devices that pause until they are updated.
 	HarnessSaveFactPauses = "pauses"
+	// the devices whose address changes, which reconnect then
+	HarnessSaveFactReconnects = "reconnects"
 	// The texts that agents follow: the instructions, a remembered text, and a program's version.
 	HarnessSaveFactInstructions = "instructions"
 	HarnessSaveFactMemory       = "memory"
@@ -120,6 +122,7 @@ const (
 	HarnessSaveWordRoleChanged       = "role_changed"
 	HarnessSaveWordRightsChanged     = "rights_changed"
 	HarnessSaveWordOwnRolesOn        = "own_roles_on"
+	HarnessSaveWordAddressMovesOn    = "address_moves_on"
 	HarnessSaveWordTeamDeleted       = "team_deleted"
 	HarnessSaveWordDeviceAdmitted    = "device_admitted"
 	HarnessSaveWordEnclaveAdmitted   = "enclave_admitted"
@@ -748,8 +751,8 @@ func (self *harnessSaveFacts) ownRole(view *TeamAccessView, roleId Id) *harnessS
 }
 
 // What a save of the network's policy changes: each rule that comes or goes, whom a name stands for from now on, and the
-// changed lines of the document, which hold everything else too.
-func aclPolicyFacts(before []byte, after []byte, resolutions []AclSaveResolution) []*ApprovalLine {
+// changed lines of the document, which hold everything else too. further adds what the save does beside the document.
+func aclPolicyFacts(before []byte, after []byte, resolutions []AclSaveResolution, further ...func(facts *harnessSaveFacts)) []*ApprovalLine {
 	facts := &harnessSaveFacts{}
 	was, wasRead := aclPolicyRulesOf(before)
 	now, nowRead := aclPolicyRulesOf(after)
@@ -778,6 +781,9 @@ func aclPolicyFacts(before []byte, after []byte, resolutions []AclSaveResolution
 		facts.add(HarnessSaveFactStandsFor, HarnessSaveFactStandsFor, values...)
 	}
 	facts.whole(HarnessSaveFactPolicyLines, aclPolicyChangedLines(string(before), string(after)))
+	for _, add := range further {
+		add(facts)
+	}
 	return facts.made()
 }
 

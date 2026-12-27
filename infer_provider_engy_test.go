@@ -351,13 +351,20 @@ func TestEngyHalfReadsToolCallsAndReasoning(t *testing.T) {
 		name      string
 		arguments string
 	}
-	got := []seen{}
+	got, made := []seen{}, ""
 	for _, event := range events {
 		entry := seen{kind: event.Kind, text: event.Text}
 		if event.ToolCall != nil {
 			entry.id, entry.name, entry.arguments = event.ToolCall.Id, event.ToolCall.Name, event.ToolCall.Arguments
+			if entry.name == "web_search" {
+				// the provider names no id for this one
+				made = entry.id
+			}
 		}
 		got = append(got, entry)
+	}
+	if made == "" || made == "call_a" {
+		t.Fatalf("a call without an id is given %q", made)
 	}
 	want := []seen{
 		{kind: sidecar.InferEventReasoning, text: "Think"},
@@ -366,10 +373,10 @@ func TestEngyHalfReadsToolCallsAndReasoning(t *testing.T) {
 		{kind: sidecar.InferEventToolCallStart, id: "call_a", name: "web_fetch"},
 		{kind: sidecar.InferEventToolCallArgs, id: "call_a", arguments: `{"url":`},
 		{kind: sidecar.InferEventToolCallArgs, id: "call_a", arguments: `"a"}`},
-		{kind: sidecar.InferEventToolCallStart, id: "call_1", name: "web_search"},
-		{kind: sidecar.InferEventToolCallArgs, id: "call_1", arguments: `{"q":"b"}`},
+		{kind: sidecar.InferEventToolCallStart, id: made, name: "web_search"},
+		{kind: sidecar.InferEventToolCallArgs, id: made, arguments: `{"q":"b"}`},
 		{kind: sidecar.InferEventToolCallEnd, id: "call_a", name: "web_fetch", arguments: `{"url":"a"}`},
-		{kind: sidecar.InferEventToolCallEnd, id: "call_1", name: "web_search", arguments: `{"q":"b"}`},
+		{kind: sidecar.InferEventToolCallEnd, id: made, name: "web_search", arguments: `{"q":"b"}`},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("events %+v, want %+v", got, want)

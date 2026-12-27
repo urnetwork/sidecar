@@ -16,8 +16,12 @@
 //	repo     no projection's RepoDelete is read: the arrival is placed only for a repo the destination's projection
 //	         holds a RepoCreate of (in a merge, once the driver has filed it, §7.9's merge row), and a deleted repo's
 //	         migration is the migration engine's, which places it arriving and deletes it again by its own row
+//	import   field 10 carries, for a repo that arrives by an import, its driver's Signed EvsReseed over the whole repo and
+//	         the refs it covers, and for one a whole move brings on, the one it came by earlier (migrate_imported.go)
 //	moved    field 8 carries one repo admin's Signed EvsMoved (11.13.1's boundary row), filed over the arriving copy's
 //	         current head for that migration
+//	vouch    the one call an active repo takes: field 8 alone, another repo admin's Signed EvsMoved of the boundary
+//	         reseed/<repo>/<ref> holds already (migrate_moved_again.go)
 //
 // The re-seed mode's structural checks, record and slot rules still apply (reseed.go). An ordinary arrival
 // judges authorization in this log. A hidden cross-log arrival instead carries the source's statements
@@ -57,7 +61,7 @@ func (self *EvsEngine) migrateRoutes() []*EvsRoute {
 	}
 }
 
-// The re-seed request a migrate call's fields 1 to 7 make.
+// The re-seed request a migrate call's fields 1 to 7 and its proofs make.
 func migrateReseedRequest(body *protocol.EvsMigrateRequest) *protocol.EvsReseedRequest {
 	return &protocol.EvsReseedRequest{
 		Statement:  body.GetStatement(),
@@ -67,6 +71,7 @@ func migrateReseedRequest(body *protocol.EvsMigrateRequest) *protocol.EvsReseedR
 		Slot:       body.GetSlot(),
 		PartNumber: body.GetPartNumber(),
 		PartPlaces: body.GetPartPlaces(),
+		Drops:      body.GetDrops(),
 	}
 }
 
@@ -79,6 +84,10 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 	body := &protocol.EvsMigrateRequest{}
 	// every call carries at most one part, as a re-seed's does (QD-836)
 	if !request.ReadMessage(body, self.settings.ReseedBodyMaxByteCount) {
+		return
+	}
+	if len(body.GetMoved()) != 0 && len(request.Http.URL.RawQuery) == 0 && proto.Size(migrateReseedRequest(body)) == 0 &&
+		self.serveMovedAgain(request, body.GetMoved()) {
 		return
 	}
 	repo := self.migrateArriving(request)
@@ -118,6 +127,15 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 			return
 		}
 		self.servePriorMigrationWitness(request, repo, marker, priorWitness[0])
+		return
+	}
+	if body.GetImported() != nil {
+		reseed := migrateReseedRequest(body)
+		if !merge && !whole || len(body.GetMoved()) != 0 || proto.Size(reseed) != 0 {
+			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+			return
+		}
+		self.serveImported(request, repo, body.GetImported())
 		return
 	}
 	if len(body.GetMoved()) != 0 {
@@ -266,6 +284,11 @@ func (self *EvsEngine) serveMovedStatement(request *EvsRequest, repo *protocol.E
 		return
 	}
 	boundary, err := sidecar.VerifyEvsMovedInRepo(view, signed, request.RepoId)
+	if errors.Is(err, sidecar.ErrGkmAuthAhead) {
+		// evs's own log is behind the signer's: the same bytes again shortly
+		request.Unavailable(nil)
+		return
+	}
 	if err != nil || !bytes.Equal(boundary.MigrationId.Bytes(), repo.GetMigrationId()) ||
 		sidecar.EvsRepoMergeArrival(repo.GetState()) &&
 			(boundary.Auth == nil || !bytes.Equal(boundary.SourceGenesisSha256, repo.GetMigrationSourceGenesis())) {

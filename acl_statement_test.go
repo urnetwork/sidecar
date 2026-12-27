@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -495,6 +496,72 @@ func TestAclOwnerBoundStandingRevoke(t *testing.T) {
 	}
 }
 
+// A config writer's standing RepoRevoke of a sidecar ends its read of an owner-bound repo however the owner's share
+// names it, by a tag here, while the share's other subjects read on; an owner's share naming the sidecar lifts it.
+func TestAclOwnerBoundRevokeVoidsAShareByTag(t *testing.T) {
+	cast := newAclStatementCast()
+	fixture := cast.fixture
+	vaultId, _ := cast.vault()
+	tagId := fixture.tag(cast.strangerUser)
+	revoked, other := fixture.agent(cast.strangerUser, tagId), fixture.agent(cast.strangerUser, tagId)
+	state := fixture.state(t)
+	reads := func(sidecarId Id) bool {
+		return aclTestRights(state, sidecarId, vaultId, AclTokenAudienceEvs).Has(AclEvsRead)
+	}
+	state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{RepoId: vaultId.Bytes(), Subject: tagId.Bytes()}, cast.laptop))
+	if !reads(revoked) || !reads(other) {
+		t.Fatal("the share by tag opens nothing")
+	}
+	state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{RepoId: vaultId.Bytes(), Subject: revoked.Bytes()}, cast.adminDevice))
+	if reads(revoked) || slices.Contains(state.RepoReaders(vaultId, aclTestNow), revoked) {
+		t.Error("a share by tag outlived a config writer's revoke of the sidecar")
+	}
+	if !reads(other) {
+		t.Error("the revoke ended another sidecar's share")
+	}
+	state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{RepoId: vaultId.Bytes(), Subject: revoked.Bytes()}, cast.phone))
+	if !reads(revoked) {
+		t.Error("the owner's share naming the sidecar did not lift the revoke")
+	}
+}
+
+// One Team inbox stands at a time: a deleted one is restored only while no other stands, at its check and at a base's
+// re-application alike, so a network's rows always build.
+func TestAclTeamInboxRestoreWhileAnotherStands(t *testing.T) {
+	cast := newAclStatementCast()
+	fixture := cast.fixture
+	state := fixture.state(t)
+	create := func() Id {
+		t.Helper()
+		repoId := NewId()
+		state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_REPO_CREATE,
+			&protocol.RepoCreate{RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_TEAM}, cast.adminDevice))
+		return repoId
+	}
+	remove := func(repoId Id) *protocol.RepoRestore {
+		t.Helper()
+		deletionId := NewId()
+		state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_REPO_DELETE,
+			&protocol.RepoDelete{RepoId: repoId.Bytes(), DeletionId: deletionId.Bytes()}, cast.adminDevice))
+		return &protocol.RepoRestore{RepoId: repoId.Bytes(), DeletionId: deletionId.Bytes()}
+	}
+	first := create()
+	restoreFirst := remove(first)
+	second := create()
+	restore := fixture.statement(bridge.SignedType_SIGNED_REPO_RESTORE, restoreFirst, cast.adminDevice)
+	if _, err := state.CheckStatement(restore, nil); !errors.Is(err, ErrConfigRule) {
+		t.Fatalf("a restore beside a standing Team inbox: %v", err)
+	}
+	if rows, _, err := state.ReapplyStatement(restore, aclBodyVerdict(restore)); !errors.Is(err, ErrConfigRule) {
+		t.Fatalf("a restore re-applied beside a standing Team inbox: %v, %v", rows.GetRepos(), err)
+	}
+	remove(second)
+	state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_REPO_RESTORE, restoreFirst, cast.adminDevice))
+	if !aclTeamInboxStands(state.Rows().GetRepos()) || !aclTestRights(state, cast.laptop, first, AclTokenAudienceEvs).Has(AclEvsRead|AclEvsWrite) {
+		t.Error("the first Team inbox did not come back once the second was gone")
+	}
+}
+
 // A signed inbox role selects group key and file slot behavior. Only a config writer creates the unique admin inbox.
 func TestAclInboxCreationBindsItsRoleAndAuthority(t *testing.T) {
 	cast := newAclStatementCast()
@@ -609,8 +676,20 @@ func TestAclRepoCreateSigners(t *testing.T) {
 	}
 	directory := create(protocol.RepoKind_REPO_KIND_DIRECTORY)
 	state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_REPO_CREATE, directory, cast.ownerDevice))
-	if _, err := state.CheckStatement(fixture.statement(bridge.SignedType_SIGNED_REPO_CREATE, create(protocol.RepoKind_REPO_KIND_DIRECTORY), cast.adminDevice), nil); !errors.Is(err, ErrConfigRule) {
+	second := create(protocol.RepoKind_REPO_KIND_DIRECTORY)
+	if _, err := state.CheckStatement(fixture.statement(bridge.SignedType_SIGNED_REPO_CREATE, second, cast.adminDevice), nil); !errors.Is(err, ErrConfigRule) {
 		t.Errorf("a second directory: %v", err)
+	}
+	// a deleted one leaves room for the next, and comes back no more beside it
+	deletionId := NewId().Bytes()
+	state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{RepoId: directory.GetRepoId(), DeletionId: deletionId}, cast.adminDevice))
+	restore := &protocol.RepoRestore{RepoId: directory.GetRepoId(), DeletionId: deletionId}
+	if _, err := state.CheckStatement(fixture.statement(bridge.SignedType_SIGNED_REPO_RESTORE, restore, cast.adminDevice), nil); err != nil {
+		t.Errorf("a restore of the only directory: %v", err)
+	}
+	state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_REPO_CREATE, second, cast.adminDevice))
+	if _, err := state.CheckStatement(fixture.statement(bridge.SignedType_SIGNED_REPO_RESTORE, restore, cast.adminDevice), nil); !errors.Is(err, ErrConfigRule) {
+		t.Errorf("a restore beside the next directory: %v", err)
 	}
 }
 
@@ -933,6 +1012,7 @@ func TestAclReapplyFoldsAsApplyForEveryStatementType(t *testing.T) {
 		{name: "RepoRestore", statement: fixture.statement(bridge.SignedType_SIGNED_REPO_RESTORE, &protocol.RepoRestore{RepoId: deletedId.Bytes(), DeletionId: deletionId.Bytes()}, cast.laptop)},
 		{name: "RepoVersioning", statement: fixture.statement(bridge.SignedType_SIGNED_REPO_VERSIONING, &protocol.RepoVersioning{RepoId: repoId.Bytes(),
 			Lock: protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED}, cast.laptop)},
+		{name: "ApprovalDelivery", statement: fixture.statement(bridge.SignedType_SIGNED_APPROVAL_DELIVERY, aclTestDelivery(cast.agent, 1), cast.adminDevice)},
 		{name: "RepoPrefixRules", statement: fixture.statement(bridge.SignedType_SIGNED_REPO_PREFIX_RULES, aclTestPrefixRules(repoId), cast.laptop)},
 		{name: "AuditOptIn", statement: fixture.authorityStatement(bridge.SignedType_SIGNED_AUDIT_OPT_IN, &protocol.AuditOptIn{ReaderAtoms: [][]byte{auditReader.Bytes()},
 			NotAfter: aclTestNow.Add(2 * time.Hour).UnixMilli()}, cast.ownerDevice, cast.adminDevice)},
@@ -1207,7 +1287,7 @@ func TestAclStatementNeedsTeamTier(t *testing.T) {
 	}{
 		{name: "the directory", signed: create(protocol.RepoKind_REPO_KIND_DIRECTORY), team: true},
 		{name: "a general repo", signed: create(protocol.RepoKind_REPO_KIND_GENERAL)},
-		{name: "the team record", signed: create(protocol.RepoKind_REPO_KIND_TEAM_RECORD)},
+		{name: "the team record", signed: create(protocol.RepoKind_REPO_KIND_TEAM_RECORD), team: true},
 		{name: "another type", signed: net.sign(net.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT, net.memberAdmitStatement("tier"))},
 		{name: "no Signed", signed: []byte{0x0A, 0xFF}},
 	}

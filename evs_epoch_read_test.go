@@ -60,6 +60,13 @@ func TestEvsHeldMainRefModesFromSignedReads(t *testing.T) {
 		if modes := reader.client.HeldMainRefModes(repoIds); len(modes) != 1 || modes[world.repoId] != mode {
 			t.Fatalf("signed main mode %v, want %s", modes, mode)
 		}
+		version := head.Version
+		if held := reader.client.heldRefMode(world.repoId, world.refId, version); held != mode {
+			t.Fatalf("the mode at the head is %s, want %s", held, mode)
+		}
+		if held := reader.client.heldRefMode(world.repoId, world.refId, version+1); held != protocol.EvsRefMode_EVS_REF_MODE_UNSPECIFIED {
+			t.Fatalf("a head never read has the mode %s", held)
+		}
 	}
 }
 
@@ -479,6 +486,40 @@ func TestEvsStaleEpochAsksAgain(t *testing.T) {
 	}
 }
 
+// evs moves the ref's path epoch at a read's every round until its rounds are over, as removals of several devices one
+// after another do. It answered each round and refused none, so the read is made again as a stale one is, and gives the
+// content. It ended there. An epoch that goes on moving still ends the read, with no alarm.
+func TestEvsReadGoesOnPastItsRoundsAsTheEpochMoves(t *testing.T) {
+	for _, moves := range []uint64{5, 1000} {
+		world := newEvsTestWorld(t)
+		world.push(&evsTestChange{path: "", children: []string{"x"}}, &evsTestChange{path: "x", content: []byte("v1")})
+		reader := world.reader(t, evsTestId("reader"))
+		if _, _, err := evsTestRead(t, reader, world, "x"); err != nil {
+			t.Fatal(err)
+		}
+		reader.client.settings.ReadEpochRoundCount, reader.client.settings.ReadStaleRetryCount = 2, 4
+		epoch := uint64(1)
+		world.beforeRead = func(*protocol.EvsReadRequest) {
+			if moves < epoch {
+				return
+			}
+			epoch += 1
+			world.cutOverTo(epoch)
+			world.copyAll()
+		}
+		content, _, err := evsTestRead(t, reader, world, "x")
+		if moves == 5 && (err != nil || string(content) != "v1" || epoch != moves+1) {
+			t.Errorf("a read as the epoch moved %d times: %q %v", epoch-1, content, err)
+		}
+		if moves != 5 && (!evsReadOvertaken(err) || len(content) != 0) {
+			t.Errorf("a read as the epoch moves at each round: %q %v", content, err)
+		}
+		if alarms := reader.alarms(); len(alarms) != 0 {
+			t.Errorf("after %d moves the reader alarms %v", epoch-1, alarms)
+		}
+	}
+}
+
 // A rooted statement of an epoch the request named no token path in, whose covering prefixes reach the path, takes
 // one second round naming that epoch; evs silent there too is refused. Under the path's token path in another epoch the
 // statement's prefixes would not reach it at all, the hole 9.1 B names.
@@ -513,6 +554,44 @@ func TestEvsSecondRoundForAnUnnamedEpoch(t *testing.T) {
 	}
 	if world.reads-reads != 2 || !slicesContains(world.epochsNamed("d/keep"), 2) {
 		t.Errorf("%d rounds, named in %v", world.reads-reads, world.epochsNamed("d/keep"))
+	}
+}
+
+// The last names of a cut-over move to their new tokens with no new version, so evs's cache goes on serving the head that
+// lists the old epoch among its sources. A device that asks fresh takes the cluster's head with every request it sends, and
+// its state then says that the names stand in one place.
+func TestEvsFreshReadEndsOnTheHeadWhoseNamesHaveMoved(t *testing.T) {
+	writer, cache := newEvsTestWriterCached(t)
+	writer.seed(t)
+	if _, err := writer.write(t, "notes/a.txt", []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	sources := func(fresh bool) []uint64 {
+		t.Helper()
+		content := &bytes.Buffer{}
+		if _, err := writer.repo.ReadHead(ctx, &EvsReadArgs{Path: "notes/a.txt", Fresh: fresh}, content); err != nil || content.String() != "one" {
+			t.Fatalf("the note reads %q, %v", content, err)
+		}
+		status, err := writer.repo.PathEpochStatus(ctx, nil)
+		if err != nil || status.Current != 2 {
+			t.Fatalf("the names' places: %+v, %v", status, err)
+		}
+		return status.Sources
+	}
+	writer.world.cutOverTo(2)
+	if listed := sources(false); !slices.Equal(listed, []uint64{1}) {
+		t.Fatalf("the names stand in %v beside epoch 2 while they move", listed)
+	}
+	cache.cache(t, writer.world)
+	writer.world.copyAll()
+	start := cache.readCount()
+	if listed := sources(true); len(listed) != 0 {
+		t.Errorf("the names stand in %v beside epoch 2 once they have moved", listed)
+	}
+	reads := cache.readsSince(start)
+	if len(reads) != 2 || slices.ContainsFunc(reads, func(read evsTestCacheRead) bool { return !read.fresh || read.cached }) {
+		t.Errorf("the fresh read asked %+v", reads)
 	}
 }
 

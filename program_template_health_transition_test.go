@@ -96,7 +96,7 @@ func TestProgramTemplateVaultTransitions(t *testing.T) {
 	}
 	favorite := version.Program.clone()
 	favorite.Favorite = !favorite.Favorite
-	carried, err := version.carryHealth(favorite, settings.TemplateMaxByteCount)
+	carried, err := version.carryHealth(favorite, false, settings.TemplateMaxByteCount)
 	if err != nil || !bytes.Equal(raw, carried) {
 		t.Fatal("lost health in a favorite edit", err)
 	}
@@ -155,7 +155,7 @@ func TestProgramTemplateVaultTampering(t *testing.T) {
 	}
 	prior, next := testTemplateHealthEntries(t)
 	history := programHistory{entries: map[Id]*programHistoryEntry{prior.ref.EntryId: prior, next.ref.EntryId: next}}
-	history.verifyHealth(&recordReadLog{complete: true}, RecordAuthUnavailable{}, settings)
+	history.verifyHealth(&recordReadLog{complete: true}, nil, RecordAuthUnavailable{}, settings)
 	if !history.unavailable[prior.version.Program.Id] || history.currentHealthVersion(next) || history.currentHealthVersion(prior) {
 		t.Fatal("missing historical authority allowed a fallback or another edit")
 	}
@@ -180,8 +180,10 @@ func TestProgramTemplateVaultUpgrade(t *testing.T) {
 	if !edit.matchesTemplateOrigin() || !templateNewer(edit.Template.Version, version.Program.Template.Version) {
 		t.Fatal("invalid upgrade fixture")
 	}
-	if _, err := version.carryHealth(edit, DefaultProgramSettings().TemplateMaxByteCount); err == nil {
-		t.Fatal("accepted a self-authored replacement rule")
+	for _, replay := range []bool{false, true} {
+		if _, err := version.carryHealth(edit, replay, DefaultProgramSettings().TemplateMaxByteCount); err == nil {
+			t.Fatal("accepted a self-authored replacement rule")
+		}
 	}
 }
 

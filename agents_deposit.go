@@ -16,15 +16,18 @@
 //	          marked outside (EvsPathWrite.Outside), so no reader ever takes it as the member's person or an untainted
 //	          run of theirs; then one CONSUME a depositor of what settled. A message already at its path with its bytes
 //	          settles as landed; another's there gives the id up, alarmed id_reuse
-//	judge     a deposit is ingested only where (i) its depositor may deposit there at this device's state
-//	          (AgentsAuthority.DepositAllowed: the implicit document's rule in a personal network, a Team's rules, a tagged
+//	judge     a deposit is ingested only where (i) its depositor may deposit there at this device's state, the one that
+//	          reading the deposit reached and never an older one that the pass began at (followState;
+//	          AgentsAuthority.DepositAllowed: the implicit document's rule in a personal network, a Team's rules, a tagged
 //	          subject only where a rule names it, Q-HARN-9), else alarmed depositor_kind; (ii) it is one message whose
 //	          bytes read, never a support notice, so its path is inbox/<thread>/<id>.json, else alarmed path_rule: a
 //	          deposit is a message of a thread or nothing; (iii) its from is its depositor, an agent's sidecar_id the
 //	          deposit's signer, its member the one the config gives the signer and its repo that member's agent repo
 //	          labeled with its name, a person's member one the config consents the signer, an untagged device, for, else
 //	          alarmed bad_entry; (iv) its to names this repo's agent, its member, its name by the repo's label and this
-//	          repo, else alarmed path_rule. A refused deposit is consumed unrecorded, never written
+//	          repo, else alarmed path_rule. A refused deposit is consumed unrecorded, never written. One the pass could
+//	          not judge, since the label key was not read, stands for the next, as does one whose write evs refused over a
+//	          directory beside its path alone
 //	read      a message version an ingest wrote (its push tainted and bound to no agent, signed by a sidecar of the
 //	          repo's member that is not from's sidecar, in an agent repo of the member) is judged by its ingester's word
 //	          for its depositor (AgentMessageTrust.Deposited): untrusted, always, since every message across members
@@ -49,6 +52,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 )
 
@@ -100,29 +104,29 @@ func (self *AgentsClient) depositMessage(ctx context.Context, repoId Id, data []
 	return err
 }
 
-// The keyed label check of a pass: K_label read once, at the first check, and every check after it on the same key.
-// A pass that derives no key confirms no label.
-func (self *AgentsClient) labeler(ctx context.Context, place *agentsPlace) func(memberId Id, name AgentName, repoId Id) bool {
+// The keyed label check of a pass: K_label read once, at the first check, and every check after it on the same key, or
+// failing as that read did.
+func (self *AgentsClient) labelReader(ctx context.Context, place *agentsPlace) func(memberId Id, name AgentName, repoId Id) (bool, error) {
 	var key *AgentRepoLabelKey
-	read := false
-	return func(memberId Id, name AgentName, repoId Id) bool {
+	var keyErr error
+	read := self.args.LabelKey == nil
+	return func(memberId Id, name AgentName, repoId Id) (bool, error) {
+		if memberId == (Id{}) || repoId == (Id{}) {
+			return false, nil
+		}
 		if !read {
 			read = true
-			if self.args.LabelKey != nil {
-				if derived, err := self.args.LabelKey(ctx); err == nil {
-					key = derived
-				}
-			}
+			key, keyErr = self.args.LabelKey(ctx)
 		}
-		if key == nil || memberId == (Id{}) || repoId == (Id{}) {
-			return false
+		if keyErr != nil || key == nil {
+			return false, keyErr
 		}
-		return place.authority.MemberAgentRepoLabeled(memberId, repoId, key.Mac(name))
+		return place.authority.MemberAgentRepoLabeled(memberId, repoId, key.Mac(name)), nil
 	}
 }
 
 // Whether address names an agent repo of its member labeled with its name: what a send across members is held to
-// before anything is written (ErrAgentAddressUnverified otherwise).
+// before anything is written (ErrAgentAddressUnverified otherwise, and the label key's own error where it was not read).
 func (self *AgentsClient) checkAddress(ctx context.Context, place *agentsPlace, address *AgentAddress) error {
 	if address == nil || address.MemberId == (Id{}) || address.RepoId == (Id{}) {
 		return fmt.Errorf("%w: an address names its member and repo", ErrAgentAddressUnverified)
@@ -130,7 +134,11 @@ func (self *AgentsClient) checkAddress(ctx context.Context, place *agentsPlace, 
 	if _, err := ParseAgentName(string(address.Name), self.settings); err != nil {
 		return err
 	}
-	if !self.labeler(ctx, place)(address.MemberId, address.Name, address.RepoId) {
+	labeled, err := self.labelReader(ctx, place)(address.MemberId, address.Name, address.RepoId)
+	if err != nil {
+		return err
+	}
+	if !labeled {
 		return ErrAgentAddressUnverified
 	}
 	return nil
@@ -172,12 +180,18 @@ func (self *AgentsClient) IngestDeposits(ctx context.Context, args *AgentIngestA
 	if err != nil {
 		return nil, err
 	}
-	repoIds, err := self.ingestRepos(ctx, place, args)
-	if err != nil {
-		return nil, err
+	repoIds, readErr := self.ingestRepos(ctx, place, args, self.cardReader(ctx, place))
+	result, err := self.ingestAll(ctx, place, repoIds)
+	if err == nil {
+		err = readErr
 	}
+	return result, err
+}
+
+// IngestDeposits of repoIds.
+func (self *AgentsClient) ingestAll(ctx context.Context, place *agentsPlace, repoIds []Id) (*AgentIngestResult, error) {
 	result := &AgentIngestResult{}
-	labeled := self.labeler(ctx, place)
+	labeled := self.labelReader(ctx, place)
 	var firstErr error
 	for _, repoId := range repoIds {
 		if err := self.ingestRepo(ctx, place, repoId, labeled, result); err != nil && firstErr == nil {
@@ -187,8 +201,10 @@ func (self *AgentsClient) IngestDeposits(ctx context.Context, args *AgentIngestA
 	return result, firstErr
 }
 
-// The repos args names that this sidecar ingests: see IngestDeposits.
-func (self *AgentsClient) ingestRepos(ctx context.Context, place *agentsPlace, args *AgentIngestArgs) ([]Id, error) {
+// The repos args names that this sidecar ingests, each card as the pass's reader answers it: see IngestDeposits. With the
+// first failure, those whose cards could be read: one agent's unread card holds up no other agent's deposits.
+func (self *AgentsClient) ingestRepos(ctx context.Context, place *agentsPlace, args *AgentIngestArgs,
+	readCard func(name AgentName) (*AgentCardRead, error)) ([]Id, error) {
 	untagged := place.authority.UntaggedConsented(place.sidecarId, place.memberId)
 	repoIds := []Id{}
 	add := func(card *AgentCard) {
@@ -203,10 +219,14 @@ func (self *AgentsClient) ingestRepos(ctx context.Context, place *agentsPlace, a
 		}
 		repoIds = append(repoIds, repoId)
 	}
+	var firstErr error
 	for _, name := range args.Agents {
-		read, err := self.readCard(ctx, place, name)
+		read, err := readCard(name)
 		if err != nil {
-			return nil, err
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		if read.Card == nil || read.Card.Person() || (read.Card.SidecarId != place.sidecarId && !untagged) {
 			continue
@@ -214,17 +234,23 @@ func (self *AgentsClient) ingestRepos(ctx context.Context, place *agentsPlace, a
 		add(read.Card)
 	}
 	if args.Own || args.Me && untagged {
-		views, err := self.Cards(ctx, false)
-		if err != nil {
-			return nil, err
-		}
+		views, left, err := self.everyCardRead(ctx, place, false, readCard)
+		found := false
 		for _, view := range views {
 			if view.Card.Person() && args.Me && untagged || !view.Card.Person() && args.Own && view.Card.SidecarId == place.sidecarId {
+				found = true
 				add(view.Card)
 			}
 		}
+		if err == nil && !found {
+			// the list went on without a card that may be the person's
+			err = left.unread()
+		}
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
-	return repoIds, nil
+	return repoIds, firstErr
 }
 
 // Whether anybody could deposit into this member's agent repos: the member has agents, and the network a sidecar that is
@@ -256,7 +282,7 @@ func (self *agentsStateAuthority) anyDepositor(memberId Id) bool {
 
 // One repo's depositors, each one's standing deposits ingested and its settled ones consumed, at most
 // IngestDepositorMaxCount depositors a pass.
-func (self *AgentsClient) ingestRepo(ctx context.Context, place *agentsPlace, repoId Id, labeled func(Id, AgentName, Id) bool,
+func (self *AgentsClient) ingestRepo(ctx context.Context, place *agentsPlace, repoId Id, labeled func(Id, AgentName, Id) (bool, error),
 	result *AgentIngestResult) error {
 	repo := self.args.Repo(repoId)
 	if repo == nil {
@@ -293,7 +319,7 @@ func (self *AgentsClient) ingestRepo(ctx context.Context, place *agentsPlace, re
 // One depositor's ref in repoId: each standing deposit judged and settled, at most IngestDepositMaxCount a pass, then
 // one CONSUME of those that settled, with the highest version below which nothing is left.
 func (self *AgentsClient) ingestDepositor(ctx context.Context, place *agentsPlace, repoId Id, repo AgentsRepoAccess,
-	deposits agentsDepositRepo, depositorId Id, labeled func(Id, AgentName, Id) bool, result *AgentIngestResult) error {
+	deposits agentsDepositRepo, depositorId Id, labeled func(Id, AgentName, Id) (bool, error), result *AgentIngestResult) error {
 	settledIds := []EvsToken{}
 	consumedThrough := uint64(0)
 	anyLeft := false
@@ -369,7 +395,7 @@ func (self *AgentsClient) alarmSidecar(repoId Id, sidecarId Id, reason SidecarRe
 // One deposit judged and, where it is a message for repoId's agent, written (see the file header's ingest and judge
 // rows). Answers whether it settled, written, found written or refused for good; an error stops the depositor's read.
 func (self *AgentsClient) ingestDeposit(ctx context.Context, place *agentsPlace, repoId Id, repo AgentsRepoAccess, depositorId Id,
-	deposit *EvsDeposit, body io.Reader, labeled func(Id, AgentName, Id) bool, result *AgentIngestResult) (bool, error) {
+	deposit *EvsDeposit, body io.Reader, labeled func(Id, AgentName, Id) (bool, error), result *AgentIngestResult) (bool, error) {
 	refuse := func(reason SidecarRecordAlarm) (bool, error) {
 		self.alarmSidecar(repoId, depositorId, reason)
 		result.Refused += 1
@@ -383,6 +409,10 @@ func (self *AgentsClient) ingestDeposit(ctx context.Context, place *agentsPlace,
 		// a deposit ref takes only its depositor's own deposits
 		return refuse(SidecarRecordAlarmBadEntry)
 	}
+	// a refusal consumes the message for good, and what was read may be newer than the pass
+	if _, err := self.followState(place); err != nil {
+		return false, err
+	}
 	if !place.authority.DepositAllowed(repoId, depositorId, self.clock.Now()) {
 		return refuse(SidecarRecordAlarmDepositorKind)
 	}
@@ -394,11 +424,22 @@ func (self *AgentsClient) ingestDeposit(ctx context.Context, place *agentsPlace,
 		// no message of a thread: a deposit anywhere but inbox/<thread>/
 		return refuse(SidecarRecordAlarmPathRule)
 	}
-	if !agentsDepositFromHolds(place.authority, message, depositorId, labeled) {
+	fromHolds, err := agentsDepositFromHolds(place.authority, message, depositorId, labeled)
+	if err != nil {
+		// the label key was not read, which says nothing of the message: a refused one is consumed, and this one stands
+		return false, err
+	}
+	if !fromHolds {
 		return refuse(SidecarRecordAlarmBadEntry)
 	}
 	to := message.To
-	if to == nil || to.MemberId != place.memberId || to.RepoId != repoId || !labeled(place.memberId, to.Name, repoId) {
+	toHolds := to != nil && to.MemberId == place.memberId && to.RepoId == repoId
+	if toHolds {
+		if toHolds, err = labeled(place.memberId, to.Name, repoId); err != nil {
+			return false, err
+		}
+	}
+	if !toHolds {
 		return refuse(SidecarRecordAlarmPathRule)
 	}
 	path := message.Path()
@@ -427,6 +468,9 @@ func (self *AgentsClient) ingestDeposit(ctx context.Context, place *agentsPlace,
 			return true, nil
 		case readErr != nil && !errors.Is(readErr, errAgentMessageWithheld) && !errors.Is(readErr, ErrEvsPathAbsent):
 			return false, readErr
+		case errors.Is(readErr, ErrEvsPathAbsent) && agentsWriteConflictBeside(err, path):
+			// no message holds the id: this one stands for the next pass
+			return false, err
 		}
 		// another message holds its id: given up, nothing written over it
 		return refuse(SidecarRecordAlarmIdReuse)
@@ -437,13 +481,17 @@ func (self *AgentsClient) ingestDeposit(ctx context.Context, place *agentsPlace,
 }
 
 // Whether message's from is its depositor's (see the file header's judge row, (iii)).
-func agentsDepositFromHolds(authority AgentsAuthority, message *AgentMessage, depositorId Id, labeled func(Id, AgentName, Id) bool) bool {
+func agentsDepositFromHolds(authority AgentsAuthority, message *AgentMessage, depositorId Id,
+	labeled func(Id, AgentName, Id) (bool, error)) (bool, error) {
 	from := &message.From
 	if from.Person {
-		return authority.UntaggedConsented(depositorId, from.MemberId)
+		return authority.UntaggedConsented(depositorId, from.MemberId), nil
 	}
 	depositorMember, found := authority.MemberOf(depositorId)
-	return found && depositorMember == from.MemberId && from.SidecarId == depositorId && labeled(from.MemberId, from.Name, from.RepoId)
+	if !found || depositorMember != from.MemberId || from.SidecarId != depositorId {
+		return false, nil
+	}
+	return labeled(from.MemberId, from.Name, from.RepoId)
 }
 
 // Whether a message version is an ingest's (see the file header's read row): its push tainted and bound to no agent,
@@ -462,14 +510,14 @@ func agentMessageIngested(authority AgentsAuthority, memberId Id, repoId Id, mes
 
 // The verdict on a message an ingest wrote (see the file header's read row): untrusted, its sender its depositor as
 // the config and the cards or the label confirm it.
-func (self *agentMessageJudge) judgeDeposited(message *AgentMessage) *AgentMessageTrust {
+func (self *agentMessageJudge) judgeDeposited(message *AgentMessage) (*AgentMessageTrust, error) {
 	trust := &AgentMessageTrust{Class: AgentMessageTrustUntrusted, Deposited: true}
 	from := &message.From
 	if from.Person {
 		// the ingester held its depositor to an untagged device the config consents for from's member
 		trust.Sender.MemberId = from.MemberId
 		trust.FromVerified = from.MemberId != (Id{})
-		return trust
+		return trust, nil
 	}
 	trust.Sender.SidecarId = from.SidecarId
 	sidecarMember, found := self.authority.MemberOf(from.SidecarId)
@@ -477,23 +525,35 @@ func (self *agentMessageJudge) judgeDeposited(message *AgentMessage) *AgentMessa
 		trust.Sender.MemberId = sidecarMember
 	}
 	if !found || sidecarMember != from.MemberId {
-		return trust
+		return trust, nil
 	}
 	repoHolds := false
 	if from.MemberId == self.memberId {
 		if self.card != nil {
-			if card := self.card(from.Name); card != nil && !card.Person() && card.SidecarId == from.SidecarId && card.AgentId == from.AgentId {
+			card, err := self.card(from.Name)
+			if errors.Is(err, errAgentSenderUnread) {
+				trust.SenderUnread = true
+			} else if err != nil {
+				return nil, err
+			}
+			if card != nil && !card.Person() && card.SidecarId == from.SidecarId && card.AgentId == from.AgentId {
 				repoHolds = card.AgentRepo == from.RepoId
 			}
 		}
 	} else if self.labeled != nil {
-		repoHolds = self.labeled(from.MemberId, from.Name, from.RepoId)
+		labeled, err := self.labeled(from.MemberId, from.Name, from.RepoId)
+		if errors.Is(err, errAgentSenderUnread) {
+			trust.SenderUnread = true
+		} else if err != nil {
+			return nil, err
+		}
+		repoHolds = labeled
 	}
 	if repoHolds {
 		trust.Sender.Name, trust.Sender.RepoId = from.Name, from.RepoId
 		trust.FromVerified = true
 	}
-	return trust
+	return trust, nil
 }
 
 // The address a deposited or another member's verified message's sender is answered at: its member, name and repo.
@@ -508,6 +568,8 @@ func (self *AgentMessageTrust) senderAddress() *AgentAddress {
 type AgentDepositWatchArgs struct {
 	// The ingest's repos, read at each pass.
 	Ingest *AgentIngestArgs
+	// The agents open now beside Ingest's, read at each pass: a Harness's. Nil for none.
+	AgentsNow func() []AgentName
 	// Called after each pass with its error: a test's. Nil for none.
 	Passed func(result *AgentIngestResult, err error)
 }
@@ -523,6 +585,9 @@ type AgentDepositWatch struct {
 
 	stateLock     sync.Mutex
 	subscriptions map[Id]*EvsSubscription
+
+	// the pass's goroutine's alone
+	cards *agentCardsKept
 }
 
 // Starts a deposit watch over args, its first pass at once.
@@ -535,7 +600,7 @@ func (self *AgentsClient) WatchDeposits(ctx context.Context, args *AgentDepositW
 	}
 	watchCtx, cancel := context.WithCancel(context.Background())
 	watch := &AgentDepositWatch{client: self, args: args, ctx: watchCtx, cancel: cancel, wake: make(chan struct{}, 1),
-		done: make(chan struct{}), subscriptions: map[Id]*EvsSubscription{}}
+		done: make(chan struct{}), subscriptions: map[Id]*EvsSubscription{}, cards: newAgentCardsKept(self)}
 	watch.signal()
 	go watch.run()
 	return watch, nil
@@ -609,19 +674,24 @@ func (self *AgentDepositWatch) pass() (*AgentIngestResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	repoIds, err := self.client.ingestRepos(self.ctx, place, self.args.Ingest)
-	if err != nil {
-		return nil, err
+	ingest := *self.args.Ingest
+	if self.args.AgentsNow != nil {
+		ingest.Agents = slices.Concat(ingest.Agents, self.args.AgentsNow())
 	}
 	if self.args.Ingest.Own {
 		// an agent that starts while this watches has a card first
 		self.lease(place.agentsRepoId, agentCardDirectory)
 	}
+	repoIds, readErr := self.client.ingestRepos(self.ctx, place, &ingest, self.cards.cardReader(self.ctx, place))
 	for _, repoId := range repoIds {
 		self.lease(repoId)
 	}
 	testHookBarrier("agents_deposit.pass.before", place.sidecarId.String())
-	return self.client.IngestDeposits(self.ctx, self.args.Ingest)
+	result, err := self.client.ingestAll(self.ctx, place, repoIds)
+	if err == nil {
+		err = readErr
+	}
+	return result, err
 }
 
 // Leases repoId once, whole, every ref, where paths names none: a deposit ref's change signals the watch.

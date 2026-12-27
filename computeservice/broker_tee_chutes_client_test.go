@@ -236,3 +236,51 @@ func TestComputeTeeUnpaidCallsCountOneNetworkAWindow(t *testing.T) {
 		}
 	}
 }
+
+// Chutes' status for a dispatched call reaches the device, with no answer and no charge, for a buffered call and a
+// streamed one, and the broker sends the call once, to no other instance. A refusal after which nothing ran gives both
+// holds back (owner decision 1283). Any other status is no proof of that and leaves the operation, holds and all, for the
+// authenticated lookup.
+func TestComputeChutesProviderRelaysARefusalsStatus(t *testing.T) {
+	ctx := context.Background()
+	for _, stream := range []bool{false, true} {
+		for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError} {
+			routes := newTestTeeRoutes(t)
+			relay := routes.relay
+			api := testChutesTeeOnRelay(t, relay)
+			adapter, err := newTestChutesProvider(t, relay, api, testChutesProviderCredentials).teeAdapter(relay.pinned)
+			if err != nil {
+				t.Fatal(err)
+			}
+			relay.broker.adapter = &testChutesTeeRecorded{adapter: adapter, relay: relay}
+			relay.header.Stream = stream
+			api.setAnswer(func(writer http.ResponseWriter) {
+				writer.WriteHeader(status)
+				writer.Write([]byte("the provider's own words"))
+			})
+			client := newTestTeeDeviceClient(t, routes)
+			request := relay.terms.request
+			agentId := request.agentId
+			if _, err := client.Prepare(ctx, request.model, request.requestId, &agentId, relay.policy.Version); err != nil {
+				t.Fatal(err)
+			}
+			routes.awaitHandled()
+			answer, err := client.Invoke(ctx, testTeeDeviceInvoke(relay))
+			routes.awaitHandled()
+			refused, unproven := http.StatusTooManyRequests, 0
+			if status == http.StatusInternalServerError {
+				refused, unproven = 0, status
+			}
+			if err != nil || answer.Refused != refused || answer.StatusCode != unproven || answer.ReadError != nil || len(answer.Answer) != 0 || answer.ChargeId != nil {
+				t.Fatalf("stream %v: a refusal with %d read %v, %+v", stream, status, err, answer)
+			}
+			if received := api.requests(); len(received) != 2 || relay.operations.finished || relay.operations.reopened != (refused != 0) {
+				t.Fatalf("stream %v: after a refusal with %d the API received %d requests, the operation finished: %v, given back: %v",
+					stream, status, len(received), relay.operations.finished, relay.operations.reopened)
+			}
+			if _, held := relay.accountStore.exposure(); (held == 0) != (refused != 0) {
+				t.Fatalf("stream %v: after a refusal with %d the account holds %d calls", stream, status, held)
+			}
+		}
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	mathrand "math/rand/v2"
 	"slices"
 	"strings"
@@ -37,9 +38,10 @@ func testScrubToken(prefix string, class string, count int, seed uint64) string 
 
 // The test tokens' character classes.
 const (
-	testScrubAlnum = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-	testScrubUpper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	testScrubB64   = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	testScrubAlnum  = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	testScrubUpper  = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	testScrubB64    = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	testScrubInvite = "abcdefghijklmnopqrstuvwxyz234567"
 )
 
 // A list's store in memory, counting its writes.
@@ -137,6 +139,97 @@ func TestScrubDecodedFormsAreFound(t *testing.T) {
 	}
 }
 
+// SCRUB-1: values a text gave the list are the same values in the JSON a harness reports of that text, and in the JSON
+// of a transcript that quotes the report. What JSON writes after a value, a line break before the next word or an
+// escaped quote, is no part of it, so the list grows by nothing and asks nothing again.
+func TestScrubJsonGivesNoNewValue(t *testing.T) {
+	token := testScrubToken("ghp_", testScrubAlnum, 36, 21)
+	jwt := testScrubToken("eyJhbGciOiJIUzI1NiI", testScrubAlnum, 12, 22) + "." + testScrubToken("eyJzdWIiOi", testScrubAlnum, 40, 23) + "." +
+		testScrubToken("", testScrubAlnum, 43, 24)
+	values := map[string]string{
+		"github-pat":           token,
+		"jwt":                  jwt,
+		"cookie":               testScrubToken("", testScrubAlnum, 32, 25),
+		"query-secret":         testScrubToken("", testScrubAlnum, 32, 26),
+		"authorization-header": testScrubToken("", testScrubAlnum, 48, 27),
+		"high-entropy":         testScrubToken("", testScrubAlnum, 48, 28),
+	}
+	written := strings.Join([]string{
+		"token " + values["github-pat"],
+		"session " + values["jwt"],
+		"dsn follows",
+		"Cookie: orbit_session=" + values["cookie"],
+		"theme dark",
+		"report https://files.orbit.example/report?pwd=" + values["query-secret"],
+		"again https://files.orbit.example/report?pwd=" + values["query-secret"] + "&page=2",
+		"Authorization: Bearer " + values["authorization-header"],
+		`build_secret = "` + values["high-entropy"] + `"`,
+		"",
+	}, "\n")
+	reported, err := json.Marshal(map[string]string{"stdout": written})
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted, err := json.Marshal(map[string]string{"content": string(reported)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := newTestRedactionList(t, &testRedactionListStore{}, 29)
+	redactor := newTestRedactor(t)
+	redactor.SetList(list, func() bool { return true })
+	first := NewId()
+	redactor.RedactAt(&RedactWhere{RunId: &first, Place: "model_input"}, []byte(written))
+	view, err := list.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := []string{}
+	for _, entry := range view.Entries {
+		rules = append(rules, entry.Rule)
+	}
+	slices.Sort(rules)
+	if want := slices.Sorted(maps.Keys(values)); !slices.Equal(rules, want) {
+		t.Fatalf("the text gave the list %v, want %v", rules, want)
+	}
+	for _, form := range []struct {
+		name string
+		text []byte
+	}{{name: "a harness's report", text: reported}, {name: "a transcript of the report", text: quoted}} {
+		again := NewId()
+		sealed, _ := redactor.RedactAt(&RedactWhere{RunId: &again, Place: "attached_harness"}, form.text)
+		if !bytes.Equal(sealed, form.text) {
+			t.Errorf("before an answer %s is sealed as %s", form.name, sealed)
+		}
+		view, err = list.List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(view.Entries) != len(values) || len(view.Asks) != 1 {
+			t.Errorf("%s left %d values and %d questions, want %d and 1", form.name, len(view.Entries), len(view.Asks), len(values))
+		}
+		for _, entry := range view.Entries {
+			if !slices.Contains(entry.SeenAgainRunIds, again) {
+				t.Errorf("%s was not the %s seen again: %+v", form.name, entry.Rule, entry)
+			}
+		}
+	}
+	answers := []*RedactionDecision{}
+	for _, entry := range view.Entries {
+		answers = append(answers, &RedactionDecision{EntryId: entry.Id, Answer: RedactionAnswerRedact})
+	}
+	if _, err := list.Decide(answers); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string][]byte{"the text": []byte(written), "a harness's report": reported, "a transcript of the report": quoted} {
+		redacted, _ := redactor.Redact(text)
+		for rule, value := range values {
+			if bytes.Contains(redacted, []byte(value)) {
+				t.Errorf("%s keeps the %s that was redacted", name, rule)
+			}
+		}
+	}
+}
+
 // §37.5's never row: placeholders, templates, documented examples, markers, stand-ins and a UUID on a generic rule
 // alone stay as written; the same shapes with a real-looking value are found.
 func TestScrubNeverCandidatesStayAsWritten(t *testing.T) {
@@ -190,9 +283,9 @@ func TestScrubAwsPairIsFound(t *testing.T) {
 }
 
 // ur's formats are redacted at seal by rule with no question; a vendor token is asked in its run's one question, and
-// sealed as its marker until the person answers (KeepNewValuesUntilAnswered off); the run's card names them; keep
-// lets it through as written from then on, and the list reads back the same from its store (SCRUB-3, SCRUB-5 on one
-// device).
+// sealed as written until the person answers (CO-75's "kept until you answer"); the run's card names them; keep lets it
+// through as written from then on and redact makes it its marker, and the list reads back the same from its store
+// (SCRUB-3, SCRUB-5 on one device).
 func TestScrubListAsksOnceARunAndRemembers(t *testing.T) {
 	store := &testRedactionListStore{}
 	list := newTestRedactionList(t, store, 1)
@@ -204,10 +297,11 @@ func TestScrubListAsksOnceARunAndRemembers(t *testing.T) {
 	runId := NewId()
 	where := &RedactWhere{RunId: &runId, Place: "prompt"}
 	redacted, _ := redactor.RedactAt(where, []byte("deploy with "+urKey+" and "+pat+"\nthen notify with "+slack))
-	for _, value := range []string{urKey, pat, slack} {
-		if bytes.Contains(redacted, []byte(value)) {
-			t.Fatalf("sealed as written: %q", redacted)
-		}
+	if bytes.Contains(redacted, []byte(urKey)) || !bytes.HasPrefix(redacted, []byte("deploy with [REDACTED:urn-api-key:")) {
+		t.Fatalf("ur's key is sealed as written: %q", redacted)
+	}
+	if !bytes.HasSuffix(redacted, []byte("] and "+pat+"\nthen notify with "+slack)) {
+		t.Fatalf("a value nobody answered for is not sealed as written: %q", redacted)
 	}
 	view, err := list.List()
 	if err != nil {
@@ -252,7 +346,7 @@ func TestScrubListAsksOnceARunAndRemembers(t *testing.T) {
 		t.Fatalf("asks %d", len(view.Asks))
 	}
 	decided, err := list.Decide([]*RedactionDecision{{EntryId: patEntry.Id[:10], Answer: RedactionAnswerKeep}})
-	if err != nil || len(decided.EntryIds) != 1 || len(decided.ClosedAskIds) != 0 || decided.HistoryRewritePending {
+	if err != nil || len(decided.EntryIds) != 1 || len(decided.ClosedAskIds) != 0 || decided.HistoryRewritePending || decided.Unreached != "" {
 		t.Fatalf("decided %+v: %v", decided, err)
 	}
 	if redacted, _ := redactor.Redact([]byte("now " + pat)); !bytes.Contains(redacted, []byte(pat)) {
@@ -282,8 +376,12 @@ func TestScrubListAsksOnceARunAndRemembers(t *testing.T) {
 		}
 	}
 	decided, err = again.Decide([]*RedactionDecision{{EntryId: slackId, Answer: RedactionAnswerRedact}})
-	if err != nil || !slices.Equal(decided.ClosedAskIds, []string{ask.Id}) || !decided.HistoryRewritePending {
+	if err != nil || !slices.Equal(decided.ClosedAskIds, []string{ask.Id}) || !decided.HistoryRewritePending || decided.Unreached != RedactionUnreached {
 		t.Fatalf("decided %+v: %v", decided, err)
+	}
+	if out, _, err := again.redactText([]byte("notify with "+slack+" and "+pat), false, nil, false, nil, nil); err != nil ||
+		bytes.Contains(out, []byte(slack)) || !bytes.HasSuffix(out, []byte(" and "+pat)) {
+		t.Fatalf("after the answers, sealed as %q: %v", out, err)
 	}
 	if _, err := again.Decide([]*RedactionDecision{{EntryId: "abc", Answer: RedactionAnswerKeep}}); err == nil {
 		t.Fatal("a short prefix was taken")
@@ -324,6 +422,53 @@ func TestScrubDropKeepsAndReopens(t *testing.T) {
 	}
 }
 
+// A token at the end of a sentence is the token alone: the period, which the rules for an assignment, a header and a URL
+// would take with it, is no part of the value. So a value the person redacted asks nothing more where a sentence ends in
+// it, and one they are asked about there is the value met anywhere else.
+func TestScrubValueEndsBeforeSentencePeriod(t *testing.T) {
+	const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	token, other := testScrubToken("ghp_", alphabet, 36, 21), testScrubToken("", alphabet, 40, 22)
+	texts := func(value string) []string {
+		return []string{
+			"Put the staging desk's token into deploy.env: " + value + ". It is for the desk.",
+			"The desk's token: " + value + ".",
+			"It sends Authorization: Bearer " + value + ".\nThen it waits.",
+			"Open https://desk.example/run?token=" + value + ".",
+			"The desk's token: " + value + "...",
+			"The desk's token: " + value,
+		}
+	}
+	for _, value := range []string{token, other} {
+		asked := newTestRedactionList(t, &testRedactionListStore{}, 5)
+		for _, text := range texts(value) {
+			out, matches, err := asked.redactText([]byte(text), false, &RedactWhere{Masked: true}, false, nil, nil)
+			if err != nil || len(matches) != 1 || text[matches[0].Start:matches[0].End] != value || bytes.Contains(out, []byte(value)) {
+				t.Errorf("%q: %q %+v %v", text, out, matches, err)
+			}
+			if out, _, err := asked.redactText([]byte(text), false, nil, false, nil, nil); err != nil || string(out) != text {
+				t.Errorf("before an answer %q is sealed as %q: %v", text, out, err)
+			}
+		}
+		if view, err := asked.List(); err != nil || len(view.Entries) != 1 {
+			t.Errorf("the one value is listed as %+v: %v", view, err)
+		}
+
+		redacted := newTestRedactionList(t, &testRedactionListStore{}, 6)
+		if _, err := redacted.Redact([]byte(value)); err != nil {
+			t.Fatal(err)
+		}
+		for _, text := range texts(value) {
+			out, _, err := redacted.redactText([]byte(text), false, nil, true, nil, nil)
+			if err != nil || bytes.Contains(out, []byte(value)) {
+				t.Errorf("a model reads %q as %q: %v", text, out, err)
+			}
+		}
+		if view, err := redacted.List(); err != nil || len(view.Entries) != 1 || view.Entries[0].State != RedactionStateRedact {
+			t.Errorf("after a redaction the list holds %+v: %v", view, err)
+		}
+	}
+}
+
 // A string the person redacts is found by a window wherever it is met, in any text, decoded or not, matched by its
 // HMAC; a short one only where it stands alone; the preview keeps nothing and says what it can't count yet.
 func TestScrubRedactedValueFoundByWindow(t *testing.T) {
@@ -335,7 +480,7 @@ func TestScrubRedactedValueFoundByWindow(t *testing.T) {
 		t.Fatalf("preview %+v: %v", preview, err)
 	}
 	decided, err := list.Redact([]byte(value))
-	if err != nil || len(decided.EntryIds) != 1 || !decided.HistoryRewritePending {
+	if err != nil || len(decided.EntryIds) != 1 || !decided.HistoryRewritePending || decided.Unreached != RedactionUnreached {
 		t.Fatalf("redact %+v: %v", decided, err)
 	}
 	if bytes.Contains(store.data, []byte(value)) {
@@ -373,7 +518,18 @@ func TestScrubSecretVariablesMatchExactly(t *testing.T) {
 	if err := list.NoteVariables([]string{"DEPLOY_PASSWORD=" + value, "HOME_DIR=/home/someone/plain", "SHORT_TOKEN=abc"}); err != nil {
 		t.Fatal(err)
 	}
-	out, matches, err := list.redactText([]byte("echo plain words seven > out; ls /home/someone/plain"), false, nil, false, nil, nil)
+	text := []byte("echo plain words seven > out; ls /home/someone/plain")
+	if out, _, err := list.redactText(text, false, nil, false, nil, nil); err != nil || !bytes.Equal(out, text) {
+		t.Fatalf("before an answer sealed as %q: %v", out, err)
+	}
+	view, err := list.List()
+	if err != nil || len(view.Entries) != 1 || view.Entries[0].Rule != scrubRuleVariable || view.Entries[0].State != RedactionStateAsked {
+		t.Fatalf("the variable's value is listed as %+v: %v", view, err)
+	}
+	if _, err := list.Decide([]*RedactionDecision{{EntryId: view.Entries[0].Id, Answer: RedactionAnswerRedact}}); err != nil {
+		t.Fatal(err)
+	}
+	out, matches, err := list.redactText(text, false, nil, false, nil, nil)
 	if err != nil || bytes.Contains(out, []byte(value)) || !bytes.Contains(out, []byte("/home/someone/plain")) ||
 		len(matches) != 1 || matches[0].Rule != scrubRuleVariable {
 		t.Fatalf("%q %+v %v", out, matches, err)

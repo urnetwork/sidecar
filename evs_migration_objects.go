@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -119,7 +120,7 @@ func (self *evsMirrorRun) indexMigrationRecords(ctx context.Context, log *evsMig
 
 // Writes the newest version for each token path this checked statement changes.
 func (self *evsMirrorRun) indexMigrationRecord(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead, statement *EvsVerifiedStatement) error {
-	content, err := self.migrationRecords(ctx, head, statement)
+	content, err := self.migrationRecords(ctx, log, head, statement)
 	if err != nil {
 		return err
 	}
@@ -130,7 +131,7 @@ func (self *evsMirrorRun) indexMigrationRecord(ctx context.Context, log *evsMigr
 }
 
 // Verifies one version's records and spools multipart changes to sealed scratch.
-func (self *evsMirrorRun) migrationRecords(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*evsPushContent, error) {
+func (self *evsMirrorRun) migrationRecords(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*evsPushContent, error) {
 	// Each version has its own missing-report scope, with the first missing version stopping the copy.
 	self.missing = &evsMirrorMissingSet{limit: 1, nameSet: map[string]bool{}}
 	budget := NewBlobBudget(0)
@@ -138,7 +139,14 @@ func (self *evsMirrorRun) migrationRecords(ctx context.Context, head *EvsVerifie
 	if statement.Statement.Push.GetPartCount() != 0 {
 		spool = newEvsChangeSpool(self.mirror.store.store, budget)
 	}
-	checked, whole, err := self.mirrorRecordsWithin(ctx, head, statement, spool, budget, false)
+	checked, whole, err := self.mirrorRecordsWithin(ctx, head, statement, spool, budget, func(walk evsChangeWalk) (bool, error) {
+		_, err := self.migrationDrops(log, head).elided(ctx, statement.Version, statement.Statement, walk)
+		if errors.Is(err, ErrEvsEntryRefused) {
+			// a DROP past the listed head may have taken it
+			return false, self.migrationListAgain(ctx, head, err)
+		}
+		return true, err
+	})
 	if err != nil || !whole {
 		spool.close()
 		if err != nil {
@@ -160,12 +168,20 @@ func (self *evsMirrorRun) migrationMissing(version uint64) error {
 // Copies one verified version's objects and preserves the statement after they settle.
 func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead, statement *EvsVerifiedStatement) error {
 	store := self.mirror.store
-	content, err := self.migrationRecords(ctx, head, statement)
+	content, err := self.migrationRecords(ctx, log, head, statement)
 	if err != nil {
 		return err
 	}
 	defer content.Close()
 	checked := content.Payload
+	// a DROP's job takes what the versions it lists alone named (evs_reseed_dropped.go)
+	isDropped := func(names func(entry *protocol.EvsEntryVersion) bool) (bool, error) {
+		if self.mirror.client.format2Reader() == nil {
+			return false, nil
+		}
+		_, dropped, err := self.migrationDrops(log, head).absent(ctx, statement.Version, statement.Statement, content.EachChange, names)
+		return dropped, err
+	}
 	push := statement.Statement.Push
 	if log.refId == EvsErasureRefId(log.repoId) && evsIsErase(statement) {
 		judged, err := self.migrationErasureJudged(log, head, statement)
@@ -186,7 +202,12 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 	}
 	for _, object := range checked.NewObjects {
 		switch object.Kind {
-		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT:
+		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT, protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT:
+			if checked.stagedWithin(object.Id) != nil {
+				// the checked record holds its staged content
+				continue
+			}
+			// an upload, or a staged segment of a record evacuated, re-seeded or moved here before, or of a push in parts
 			key := EvsMirrorSegmentKey(object.Id)
 			found, err := self.migrationObject(ctx, head, key, uint32(object.PaddedSize))
 			if err != nil {
@@ -202,11 +223,19 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 			if err != nil {
 				return err
 			}
-			if !replaced {
-				name, _ := key.Name()
-				return fmt.Errorf("%w: version %d is missing %s", ErrEvsReseedMirrorPartial, statement.Version, name)
+			if replaced {
+				self.result.ReplacedMissingCount++
+				continue
 			}
-			self.result.ReplacedMissingCount++
+			dropped, err := isDropped(evsEntryNamesSegment(object.Id))
+			if err != nil {
+				return err
+			}
+			if !dropped {
+				name, _ := key.Name()
+				return self.migrationListAgain(ctx, head, fmt.Errorf("%w: version %d is missing %s", ErrEvsReseedMirrorPartial, statement.Version, name))
+			}
+			self.result.DroppedMissingCount++
 		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT:
 			key := EvsMirrorSlotKey(object.Id)
 			found, err := self.migrationObject(ctx, head, key, 0)
@@ -220,12 +249,30 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 					return err
 				}
 				if !knownErased || erased[0] != 1 {
+					consumed, err := self.migrationConsumed(ctx, log, head, content, statement.Version, object.Id)
+					if err != nil {
+						return err
+					}
+					dropped := false
+					if !consumed {
+						if dropped, err = isDropped(evsEntryNamesSlot(object.Id)); err != nil {
+							return err
+						}
+					}
+					if consumed || dropped {
+						// the arrival leaves the slot out as it does one an ERASE took
+						if err := aclPrefixWriteStoreFile(store.store, evsMigrationErasedName(object.Id), []byte{1}); err != nil {
+							return err
+						}
+						if dropped {
+							self.result.DroppedMissingCount++
+						}
+						continue
+					}
 					name, _ := key.Name()
-					return fmt.Errorf("%w: version %d is missing %s", ErrEvsReseedMirrorPartial, statement.Version, name)
+					return self.migrationListAgain(ctx, head, fmt.Errorf("%w: version %d is missing %s", ErrEvsReseedMirrorPartial, statement.Version, name))
 				}
 			}
-		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT:
-			// The checked record already holds its staged content.
 		default:
 			return fmt.Errorf("%w: new object kind %d", ErrEvsFormatUnsupported, object.Kind)
 		}
@@ -243,6 +290,7 @@ func (self *evsMirrorRun) copyMigrationVersion(ctx context.Context, log *evsMigr
 }
 
 var errEvsMigrationSegmentNeeded = errors.New("evs: a checked version still needs the segment")
+var errEvsMigrationSlotNeeded = errors.New("evs: a checked version still needs the slot")
 
 // A missing segment can be omitted only when every reference is a versionless locator and every path has a later
 // checked change. The changes and latest-version lookups stream from sealed state, including pushes in parts.
@@ -280,7 +328,59 @@ func evsMigrationReplaced(content *evsPushContent, version uint64, segmentId []b
 	return found && err == nil, err
 }
 
-// The sealed absence record for a slot the erasure ref removed.
+// Whether later CONSUMEs of the same ref, through the verified head, removed every entry this version made under a slot:
+// a deposit's reader took it, and evs deleted the slot with it (§11.12's deposits rows), as each letter a mailbox ever
+// received leaves behind. This proof needs the ref's records in either format.
+func (self *evsMirrorRun) migrationConsumed(ctx context.Context, log *evsMigrationLog, head *EvsVerifiedHead, content *evsPushContent, version uint64, slotId []byte) (bool, error) {
+	if err := self.indexMigrationRecords(ctx, log, head); err != nil {
+		return false, err
+	}
+	return evsMigrationConsumed(content, version, slotId, log.newest, func(version uint64) (bool, error) {
+		statement, err := log.checked(version)
+		if err != nil {
+			return false, err
+		}
+		return statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_CONSUME) != 0, nil
+	})
+}
+
+// migrationConsumed over one version's changes: newest gives a path's newest change, and consumes says whether a
+// version is a CONSUME. A slot no entry names, or one an entry still needs, is missing.
+func evsMigrationConsumed(content *evsPushContent, version uint64, slotId []byte, newest func(string) (uint64, error), consumes func(uint64) (bool, error)) (bool, error) {
+	found := false
+	err := content.EachChange(func(change *EvsCheckedChange) error {
+		if !change.WritesEntry() {
+			return nil
+		}
+		entry := &protocol.EvsEntryVersion{}
+		if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(entry.GetSlotIds(), func(id []byte) bool { return bytes.Equal(id, slotId) }) {
+			return nil
+		}
+		later, err := newest(change.TokenPath.KeyString())
+		if err != nil {
+			return err
+		}
+		if later <= version {
+			return errEvsMigrationSlotNeeded
+		}
+		if consumed, err := consumes(later); err != nil {
+			return err
+		} else if !consumed {
+			return errEvsMigrationSlotNeeded
+		}
+		found = true
+		return nil
+	})
+	if errors.Is(err, errEvsMigrationSlotNeeded) {
+		return false, nil
+	}
+	return found && err == nil, err
+}
+
+// The sealed absence record for a slot the erasure ref or a CONSUME removed.
 func evsMigrationErasedName(slotId []byte) string {
 	return "replay/erased/" + hex.EncodeToString(slotId)
 }

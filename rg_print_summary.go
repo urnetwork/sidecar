@@ -172,15 +172,25 @@ func rgPrintSummary(args *rgArgs, options rgSummaryPrintOptions, sources rgSumma
 			if args.OnlyMatching && !args.InvertMatch {
 				count = input.OccurrenceCount
 			}
-			if count == 0 {
+			if count == 0 && !args.IncludeZero {
 				continue
 			}
 			value = strconv.FormatUint(count, 10)
 			prefixPath = options.PrefixCountPath
 		}
 
-		result.ExitCode = 0
-		recordByteCount := uint64(len(value)) + 1
+		if args.Mode != rgArgsModeCount || count != 0 {
+			result.ExitCode = 0
+		}
+		if args.Quiet {
+			break
+		}
+		// a NUL stands for what follows a path, not for what follows a count
+		terminator := args.lineTerminator()
+		if args.Null && args.Mode != rgArgsModeCount {
+			terminator = "\x00"
+		}
+		recordByteCount := uint64(len(value) + len(terminator))
 		if prefixPath {
 			recordByteCount += uint64(len(input.Path)) + 1
 		}
@@ -189,10 +199,14 @@ func rgPrintSummary(args *rgArgs, options rgSummaryPrintOptions, sources rgSumma
 		}
 		if prefixPath {
 			stdout.WriteString(input.Path)
-			stdout.WriteByte(':')
+			if args.Null {
+				stdout.WriteByte(0)
+			} else {
+				stdout.WriteByte(':')
+			}
 		}
 		stdout.WriteString(value)
-		stdout.WriteByte('\n')
+		stdout.WriteString(terminator)
 		result.PrintedFileCount++
 		if math.MaxUint64-result.PrintedMatchCount < count {
 			result.PrintedMatchCount = math.MaxUint64

@@ -315,7 +315,8 @@ func (self *PurgeObserveCheck) entryVersionsAt(ctx context.Context, cluster side
 		return entries
 	}
 	switch record.Type {
-	case protocol.EvsBatchRecordType_EVS_BATCH_PUSH:
+	// a version re-seeded with its repo names its content as the pushed one did
+	case protocol.EvsBatchRecordType_EVS_BATCH_PUSH, protocol.EvsBatchRecordType_EVS_BATCH_RESEED:
 		_, payloadBytes, err := sidecar.ParseEvsPushRecordBody(record.Body)
 		if err != nil {
 			return nil, err

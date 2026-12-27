@@ -34,6 +34,21 @@ func inferTeePlaceRefusal(value string) string {
 // Why a host whose evidence is there but not valid is not paid.
 const inferTeeCustodyUnread = "the host's evidence doesn't read"
 
+// Whether a seller's region claim names a place no paid host may be in, for the broker's catalog: a row that loses such a
+// claim would be used as one that says nothing of where it is.
+func InferTeePlaceExcluded(claim string) bool {
+	return inferTeePlaceRefusal(claim) != ""
+}
+
+// The refusal of evidence whose verified custodian no paid host may be, in the rule's own words, which name no place and
+// may be shown to the person.
+type inferTeePlaceError string
+
+// The rule.
+func (self inferTeePlaceError) Error() string {
+	return string(self)
+}
+
 // A verified name never overrides a prohibited place. The independent
 // licence and entity checks come from the current gate, never the member's
 // location or anything a model or caller put into a prompt. The country is

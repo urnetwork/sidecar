@@ -6,6 +6,7 @@
 package sidecar_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -288,6 +289,55 @@ func TestRecordEraserResumesAfterACrash(t *testing.T) {
 	}
 	if bodies := testEraseBodies(t, testEraseStored(world, eraser.sidecarId)); len(bodies) != 1 {
 		t.Fatal("a second Resume wrote again")
+	}
+}
+
+// A vault's owner erases from any of their consented devices: one that did not create the vault lists the erasure, and
+// files its own admin row once the person confirms it, never for a listing, an unconfirmed act or a run (RECORD.md
+// sections 4 and 8).
+func TestRecordEraserMakesTheOwnersDeviceAnAdmin(t *testing.T) {
+	ctx := t.Context()
+	world := newTestRecordWorld(t)
+	desk, _ := world.eraserDevice()
+	laptop := world.device(true)
+	deskRecord, laptopRecord := desk.open(), laptop.open()
+	entry := testRecordAppend(t, deskRecord, testRecordNote(nil, "erased from the laptop"))
+	if err := deskRecord.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	filed := 0
+	args := &sidecar.RecordEraseArgs{LogId: world.vaultId, EntryIds: []sidecar.Id{entry.EntryId}, Reason: sidecar.RecordErasureReasonPerson,
+		Statements: func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
+			admin, ok := body.(*protocol.RepoAdmin)
+			if !ok || kind != bridge.SignedType_SIGNED_REPO_ADMIN || !bytes.Equal(admin.GetRepoId(), world.vaultId.Bytes()) ||
+				!bytes.Equal(admin.GetSidecarId(), laptop.sidecarId.Bytes()) || admin.GetChange() != protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD {
+				t.Errorf("the erasure filed %v, %v", kind, body)
+			}
+			filed++
+			repo := world.fixture.Repos[world.vaultId]
+			repo.Admins = append(repo.Admins, laptop.sidecarId)
+			if err := world.streams.Grant(world.vaultId, laptop.sidecarId, sidecartest.RecordStreamsScope{Read: true, Write: true, Deposit: true, Admin: true}); err != nil {
+				return err
+			}
+			world.publish()
+			return nil
+		}}
+	if plan, err := laptopRecord.Eraser().Plan(ctx, args); err != nil || len(plan.Items) != 1 || plan.Items[0].EntryId != entry.EntryId {
+		t.Fatalf("list the erasure on the laptop: %+v, %v", plan, err)
+	}
+	if _, err := laptopRecord.Eraser().Erase(ctx, args); !errors.Is(err, sidecar.ErrRecordEraseUnconfirmed) || filed != 0 {
+		t.Fatalf("an unconfirmed erasure filed %d admin rows: %v", filed, err)
+	}
+	confirmed := *args
+	confirmed.Confirmed = true
+	underHarness := confirmed
+	underHarness.HarnessAncestor = true
+	if _, err := laptopRecord.Eraser().Erase(ctx, &underHarness); !errors.Is(err, sidecar.ErrRecordEraseUnconfirmed) || filed != 0 {
+		t.Fatalf("an erasure under a harness filed %d admin rows: %v", filed, err)
+	}
+	result, err := laptopRecord.Eraser().Erase(ctx, &confirmed)
+	if err != nil || filed != 1 || len(result.Erased) != 1 || result.Erased[0] != entry.EntryId {
+		t.Fatalf("erase from the laptop after %d admin rows: %+v, %v", filed, result, err)
 	}
 }
 

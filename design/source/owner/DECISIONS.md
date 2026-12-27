@@ -2765,6 +2765,7 @@ The design-records track for §15 and §16 folded the answers below on 2026-11-1
     - Cost: one statement type, reserved in signed.proto before §7.9's records froze; api learns that a decision reached that sidecar; one log entry a decision, inside the daily statement limit.
     - Not taken: (2) a new entry kind in the approver's directory stream, team networks only, where every admitted sidecar, agents included, reads approver, requester and hashes; (3) grant-shaped decisions only, so cloud agents lose per-action approval and, once a run is tainted, send no mail and set no DNS at all.
     - Raised by the build (plan-RECORD; the build's ledger, QD-013).
+    - Followed 2026-12-24 by the build: the requester, which alone opens the delivery, files the answer as a copy in the member's own vault, where the member's other devices look, so an admin's refusal or cancel takes the card off all of them; the sealed answer pads to a multiple of 1,024 B (§16.8, §8.8).
 
 448. **Every run of a harness process takes the union of that process's runs' taint, and the residual is stated (option 1, the recommendation, accepted with the build's owner items in bulk on 2026-11-06).**
     - Question: run identity rests on hook events any same-uid process can forge (§16.6), so a tainted agent could open a fresh run by a forged SessionStart and then forge the PermissionRequest owner decision 142 exists to refuse, and no FS row tried it.
@@ -6037,6 +6038,23 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 - **The web search's command: "ur web-search"**, as recommended and as QD-1382 had it. `ur search` stays §16.10's. DESIGN-COMPUTE.md says so since 2026-12-02, and §1.4 and §16.6 with it. Not taken: `ur search --web`; `ur search` for the web.
 - **`ur proxy`: "Not until its spec is in"**, as recommended. It has no command and no test in version 0 unless the owner's command sketch is added (owner decision 265). Not taken: adding the sketch now; dropping it.
 - **Not asked:** the Team price the tests follow, which UI-16 had settled (2026-11-26), and where the tests live, which "end to end tests are in go only" settles: `server/sidecare2e`.
+
+## The owner's answers of 2026-12-22 and 2026-12-23 during the end-to-end build
+
+These answer questions that building and running the tests of INTEGRATION.md's section 10 raised. The owner answered the first ones one at a time, each by the option in quotation marks, and then gave a standing word for the rest. They apply decisions already in this document, so they carry no number. INTEGRATION.md's section 10.9 lists all 77 questions of the build, what holds for each, where it stands, and which still ask for the owner's own word.
+
+- **An auth key kept in `admin_token_use.result`: "Accept as designed".** The result of an admin command may keep a key only once it is used or expired (§7).
+- **A Community run while its store's holder is away: "Let the run go on".** The run goes on and queues its writes, and stops only if another device has taken the session once the holder is back (QD-2094).
+- **Unsubscribe on a phone: "Yes, cover Unsubscribe".** QD-2025's private gate for one call also covers the one unsubscribe the person tapped and confirmed. The signature and destination checks stay, and there is no general gate (QD-1753).
+- **Attaching between a person's own devices under a written policy: "Keep it, unless turned off".** One setting of the policy turns it off. It gives no other member, shell, general SSH, forwarding or approval authority (QD-2006).
+- **A Pro network that stores at home: "Same rules as Community".** Its devices enforce, and the server checks only that both ends are the network's clients and holds no membership log. Hosted Pro and Team keep the server's checks (D-TEAM-38).
+- **Agents' own repos in an agents' enclave: "Enclave, for its own agents only".** An enclave its sponsor approved may create repos for the agents it runs, always bound to the sponsor, and gains no other admin right (DESIGN-COMPUTE.md §16.6).
+- **Hook events during `ur update`: "Accept the new hooks".** The old daemon takes hook events of the other release and nothing else of it (DESIGN-COMPUTE.md §45, D-UPD-9).
+- **The standing word: "Accept default and recommended choices from here on out, until i say otherwise"** (2026-12-22), and again **"Accept the default/recommended answer to all questions until i say otherwise."** (2026-12-23). What the build took under it is marked *Taken* in INTEGRATION.md's section 10.9. It covers no push, no download, no live account and no release copy, which stay the owner's own act.
+
+## The owner's answer of 2026-12-25 on a store's move
+
+- **Who may finish a store's move when the device that does it is lost?** Another Owner's device, after a waiting time and on that Owner's own confirmation. Before, no other device could finish it. §11.13.1's rule of a lost mover and D-EVS-83 say how. The 72 h, the hourly sign of life, the old store freeing nothing before the end and going back to the old store by the same confirmation are proposed there and are not the owner's words. Building it is separate work before the release. It applies owner decision 816 and carries no number.
 
 ## Compute and second-pass decisions
 

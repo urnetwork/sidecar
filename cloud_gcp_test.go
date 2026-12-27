@@ -734,6 +734,117 @@ func TestCloudGcpAdapterNewStackFromSignInToDelete(t *testing.T) {
 	}
 }
 
+// A create whose answer to the VM's insert was lost, as a killed app leaves it, made the VM and kept no credential: the
+// next look finds the VM by its label, makes the roles on it and its disk that were missing, and keeps the credential,
+// so the console reads and the stack is the one a whole create makes, its VM inserted once.
+func TestCloudGcpAdapterFinishesAStoppedCreate(t *testing.T) {
+	world := newTestCloudGcpWorld(t)
+	device := world.adapterDevice(t, nil)
+	ctx := t.Context()
+	device.signIn(t, sidecar.Id{})
+	stackId := sidecar.NewId()
+	identity := device.identity(t, stackId)
+	inserts := func(call sidecartest.FakeGcpCall) bool {
+		return call.Method == http.MethodPost && strings.HasSuffix(call.Path, "/instances")
+	}
+	world.fake.LoseAnswers(inserts)
+	if _, err := device.adapter.CreateStack(ctx, &sidecar.CloudCreateArgs{
+		StackId: stackId, Plan: device.plan(t, sidecar.CloudKindIndexer, "cpu-2"), Invite: testCloudGcpInvite, Identity: identity,
+	}); err == nil {
+		t.Fatal("a create whose answer was lost succeeded")
+	}
+	world.fake.LoseAnswers(nil)
+	if kept, err := device.credentials.Get(stackId); err != nil || kept != nil {
+		t.Fatalf("the stopped create kept %+v, %v", kept, err)
+	}
+	found, err := device.adapter.FindStack(ctx, stackId)
+	if err != nil || found == nil {
+		t.Fatalf("found after the stopped create: %+v, %v", found, err)
+	}
+	stack := sidecar.NewCloudGcpStackForTest(stackId, testCloudGcpProject, testCloudGcpProjectNumber, testCloudGcpRegion, testCloudGcpZone)
+	if got, want := world.fake.Resources(), testCloudGcpExpectedResources(t, stack, identity.CertificateSha256); !slices.Equal(got, want) {
+		t.Fatalf("resources\n got %q\nwant %q", got, want)
+	}
+	if err := world.fake.WriteSerial(stack.Instance, "ur-cloud-v1 boot test line\n"); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := device.adapter.ReadConsole(ctx, found, 1024*1024); err != nil || string(output) != "ur-cloud-v1 boot test line\n" {
+		t.Fatalf("the console under the kept credential: %q, %v", output, err)
+	}
+	count := 0
+	for _, call := range world.fake.Calls() {
+		if inserts(call) {
+			count += 1
+		}
+	}
+	if count != 1 {
+		t.Fatalf("the VM was inserted %d times", count)
+	}
+}
+
+// A create the project's quota refused leaves a disk that bills, a network and identities, and no VM: the refusal is
+// CLOUD_REFUSED naming Google's code, and deleting it where it was planned, under the same sign-in, leaves nothing. A
+// second delete finds nothing left, and a device without a sign-in is asked for one.
+func TestCloudGcpAdapterDeletesAPartialStack(t *testing.T) {
+	world := newTestCloudGcpWorld(t)
+	device := world.adapterDevice(t, nil)
+	ctx := t.Context()
+	device.signIn(t, sidecar.Id{})
+	stackId := sidecar.NewId()
+	world.fake.SetQuotaSpent(true)
+	args := &sidecar.CloudCreateArgs{
+		StackId: stackId, Plan: device.plan(t, sidecar.CloudKindIndexer, "cpu-2"), Invite: testCloudGcpInvite, Identity: device.identity(t, stackId),
+	}
+	planned, err := device.adapter.PlanStack(ctx, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args.Planned = planned
+	_, err = device.adapter.CreateStack(ctx, args)
+	testCloudGcpRefusedWith(t, "a create past the quota", err, sidecar.CloudCodeRefused)
+	if !strings.Contains(err.Error(), "QUOTA_EXCEEDED") {
+		t.Fatalf("the refusal does not name Google's code: %v", err)
+	}
+	stack := sidecar.NewCloudGcpStackForTest(stackId, testCloudGcpProject, testCloudGcpProjectNumber, testCloudGcpRegion, testCloudGcpZone)
+	if left := world.fake.Resources(); !slices.Contains(left, "disk:"+stack.Disk) || slices.Contains(left, "instance:"+stack.Instance) {
+		t.Fatalf("after the refused create: %q", left)
+	}
+	if found, err := device.adapter.FindStack(ctx, stackId); err != nil || found != nil {
+		t.Fatalf("found with no VM: %+v, %v", found, err)
+	}
+	if err := device.adapter.Delete(ctx, planned); err != nil {
+		t.Fatal(err)
+	}
+	if left := world.fake.Resources(); len(left) != 0 {
+		t.Fatalf("left after the partial delete: %q", left)
+	}
+	if err := device.adapter.Delete(ctx, planned); err != nil {
+		t.Fatalf("a delete of what is gone: %v", err)
+	}
+	testCloudGcpRefusedWith(t, "a delete without a sign-in", world.adapterDevice(t, nil).adapter.Delete(ctx, planned), sidecar.CloudCodeSignIn)
+}
+
+// Billing off stops the VM in Google's words and refuses its start CLOUD_REFUSED, the device's credential kept: once
+// billing is back it starts the VM, whose status gives no reason.
+func TestCloudGcpAdapterBillingStop(t *testing.T) {
+	world := newTestCloudGcpWorld(t)
+	device := world.adapterDevice(t, nil)
+	ctx := t.Context()
+	_, resources := device.createStack(t)
+	world.fake.StopForBilling()
+	if status, err := device.adapter.Status(ctx, resources); err != nil || status.State != "stopped" || status.Reason != sidecartest.FakeGcpBillingStop {
+		t.Fatalf("the VM Google stopped: %+v, %v", status, err)
+	}
+	testCloudGcpRefusedWith(t, "a start with billing off", device.adapter.Start(ctx, resources), sidecar.CloudCodeRefused)
+	world.fake.SetBilling(true)
+	if err := device.adapter.Start(ctx, resources); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := device.adapter.Status(ctx, resources); err != nil || status.State != "running" || status.Reason != "" {
+		t.Fatalf("the VM started again: %+v, %v", status, err)
+	}
+}
+
 // Each device signs in itself (QD-1670): a second device's sign-in for the stack adds its own provider and keeps its
 // own credential, with which it acts; removing its identity closes its access, CLOUD_ACCESS_REMOVED, and leaves the
 // first device's.

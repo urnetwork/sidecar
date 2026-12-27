@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"sync/atomic"
 
@@ -18,37 +19,68 @@ import (
 // Build the one-use review from the same run and current tool that the
 // daemon will execute. Arguments remain stand-ins (QD-2066).
 func (self *HarnessRun) prepareCrossing(ctx context.Context, call *HarnessCall, view *harnessCrossingView, private bool) (*StoredCanonicalAction, error) {
+	refuse := func(why string) (*StoredCanonicalAction, error) {
+		return nil, fmt.Errorf("%w: %s", ErrConnectionPrivateContainer, why)
+	}
 	if !self.validCrossingCall(call) || !view.valid() || !view.reaches() {
-		return nil, ErrConnectionPrivateContainer
+		return refuse("no dispatched call, or no enclave that reaches out")
 	}
 	self.harness.stateLock.Lock()
 	current := self.harness.agents[self.agentId]
 	self.harness.stateLock.Unlock()
 	if current != call.agent || current.toolSet == nil {
-		return nil, ErrConnectionPrivateContainer
+		return refuse("its agent is not the one that runs")
 	}
 	if _, _, ok := current.toolSet.tool(call.ToolName()); !ok {
-		return nil, ErrConnectionPrivateContainer
+		return refuse("its agent has not that tool")
 	}
 	reader, err := view.owner.SessionContinue()
 	if err != nil || reader.harness != self.harness {
-		return nil, ErrConnectionPrivateContainer
+		return refuse("its record has no reader")
 	}
-	work, err := reader.plan(ctx, &SessionContinueSpec{RunId: self.runId})
+	record, err := view.owner.Record()
 	if err != nil {
-		return nil, ErrConnectionPrivateContainer
+		return refuse("its enclave keeps no record")
+	}
+	work, err := self.planCrossing(ctx, current, record, reader)
+	if err != nil {
+		return nil, err
 	}
 	fields, digest, err := harnessCrossingContext(work)
-	if err != nil || work.plan.WriterSidecarId != view.guest || work.plan.AgentId != self.agentId || work.plan.RunId != self.runId {
-		return nil, ErrConnectionPrivateContainer
+	if err != nil {
+		return nil, err
 	}
-	current.stateLock.Lock()
-	same := current.running && !current.closed && current.leafNodeId != "" && current.leafNodeId == work.tip.entry.Id()
-	current.stateLock.Unlock()
-	if !same {
-		return nil, ErrConnectionPrivateContainer
+	if work.plan.WriterSidecarId != view.guest || work.plan.AgentId != self.agentId || work.plan.RunId != self.runId {
+		return refuse("its plan is of another run")
 	}
 	return self.crossingCard(call, view, private, fields, digest)
+}
+
+// The run as its record holds it, up to the entry its agent stands at: what the record holds beside that path is state
+// the model reads nothing of. A turn's entries leave this device when it ends, and the plan reads what left, so they
+// are sent first.
+func (self *HarnessRun) planCrossing(ctx context.Context, agent *harnessAgent, record *SidecarRecord, reader *SessionContinue) (*sessionContinueWork, error) {
+	standing := func() string {
+		agent.stateLock.Lock()
+		defer agent.stateLock.Unlock()
+		if !agent.running || agent.closed {
+			return ""
+		}
+		return agent.leafNodeId
+	}
+	leaf := standing()
+	if leaf == "" {
+		return nil, fmt.Errorf("%w: its agent is not in a turn", ErrConnectionPrivateContainer)
+	}
+	sent := record.Flush(ctx)
+	work, err := reader.plan(ctx, &SessionContinueSpec{RunId: self.runId, leaf: leaf})
+	if err != nil {
+		return nil, fmt.Errorf("%w: its run could not be planned: %w", ErrConnectionPrivateContainer, errors.Join(err, sent))
+	}
+	if standing() != leaf || work.tip.entry.Id() != leaf {
+		return nil, fmt.Errorf("%w: its agent moved on from the entry", ErrConnectionPrivateContainer)
+	}
+	return work, nil
 }
 
 // Keep the typed recipient, tool, direction and call bound to the
@@ -121,7 +153,7 @@ func harnessPersonSpend(spend *ApprovalSpend, canonical []byte, requester, spons
 	return person
 }
 
-// Rebuild the ticket before spending it. The effect grants no durable
+// Rebuild the ticket before spending it, at the newest verified state. The effect grants no durable
 // scope, and never records any private body in the effect reference.
 func (self *harnessCrossingEffect) Run(ctx context.Context, key []byte) ([]byte, error) {
 	spend, ok := ApprovalSpendFromContext(ctx)
@@ -129,33 +161,79 @@ func (self *harnessCrossingEffect) Run(ctx context.Context, key []byte) ([]byte,
 		return nil, ErrSidecarEffectNotDone
 	}
 	current, action, err := self.fresh(ctx)
-	if err != nil || !current.valid() || current.owner != self.view.owner || current.sponsor != self.view.sponsor ||
-		current.guest != self.view.guest || current.mode != self.view.mode || current.dials != self.view.dials ||
-		!proto.Equal(current.pin, self.view.pin) || !proto.Equal(current.enclave, self.view.enclave) ||
-		action == nil || !bytes.Equal(action.Bytes, self.action.Bytes) || ctx.Err() != nil || !self.spent.CompareAndSwap(false, true) {
+	if err != nil || !current.valid() || current.owner != self.view.owner || action == nil || ctx.Err() != nil {
+		return nil, ErrSidecarEffectNotDone
+	}
+	changed := self.view.changedTo(current)
+	if len(changed) == 0 && !bytes.Equal(action.Bytes, self.action.Bytes) {
+		changed = []string{harnessYesHeld}
+	}
+	if 0 < len(changed) {
+		return nil, &harnessYesChangedError{what: changed}
+	}
+	if !self.spent.CompareAndSwap(false, true) {
 		return nil, ErrSidecarEffectNotDone
 	}
 	return spend.ApprovalId.Bytes(), nil
 }
 
+// The same crossing may be asked for again once its person's yes no longer held (SidecarReaskedEffect).
+func (self *harnessCrossingEffect) AsksAgain() bool { return true }
+
 // Present with one use and no template. The caller still owns the run
-// crossing lock while the person considers the current exact action.
-func (self *HarnessRun) askCrossing(ctx context.Context, call *HarnessCall, role harnessCrossingRole, view *harnessCrossingView, private bool) error {
-	action, err := self.prepareCrossing(ctx, call, view, private)
-	if err != nil {
-		return ErrConnectionPrivateContainer
-	}
-	effect := &harnessCrossingEffect{action: action, view: view, fresh: func(ctx context.Context) (*harnessCrossingView, *StoredCanonicalAction, error) {
-		current, err := role.crossingView(ctx)
-		if err != nil {
-			return nil, nil, err
+// crossing lock while the person considers the current exact action. told
+// is what changed since a yes that no longer holds, nil for a first ask.
+func (self *HarnessRun) askCrossing(ctx context.Context, call *HarnessCall, role harnessCrossingRole, view *harnessCrossingView, private bool, told []string) error {
+	var effect *harnessCrossingEffect
+	outcome, err := self.authorizeHolding(ctx, call.agent, told, func(ctx context.Context) (*HarnessAuthorizeRequest, error) {
+		if effect != nil {
+			// asked again, of the enclave as it is now
+			current, err := role.crossingView(ctx)
+			if err != nil {
+				return nil, err
+			}
+			view = current
 		}
-		rebuilt, err := self.prepareCrossing(ctx, call, current, private)
-		return current, rebuilt, err
-	}}
-	outcome, err := self.Authorize(ctx, &HarnessAuthorizeRequest{Kind: SidecarActionTaintedSend, Action: action, PolicyRisk: SidecarRiskNormal, AgentAskedRisk: SidecarRiskNormal, Uses: 1, Effect: effect})
-	if err != nil || outcome == nil || outcome.State != ApprovalOutcomeDone || outcome.Err != nil || !effect.spent.Load() {
-		return ErrConnectionPrivateContainer
+		action, err := self.prepareCrossing(ctx, call, view, private)
+		if err != nil {
+			return nil, err
+		}
+		effect = &harnessCrossingEffect{action: action, view: view, fresh: func(ctx context.Context) (*harnessCrossingView, *StoredCanonicalAction, error) {
+			current, err := role.crossingView(ctx)
+			if err != nil {
+				return nil, nil, err
+			}
+			rebuilt, err := self.prepareCrossing(ctx, call, current, private)
+			return current, rebuilt, err
+		}}
+		return &HarnessAuthorizeRequest{Kind: SidecarActionTaintedSend, Action: action, PolicyRisk: SidecarRiskNormal, AgentAskedRisk: SidecarRiskNormal, Uses: 1, Effect: effect}, nil
+	})
+	if errors.Is(err, ErrConnectionPrivateContainer) {
+		return err
 	}
+	if err != nil || outcome == nil || outcome.State != ApprovalOutcomeDone || outcome.Err != nil || !effect.spent.Load() {
+		refusal := fmt.Errorf("%w: its person's yes was not given or no longer held", ErrConnectionPrivateContainer)
+		if errors.Is(err, errHarnessWaitRunLimit) {
+			return fmt.Errorf("%w: %w", refusal, errHarnessWaitRunLimit)
+		}
+		var changed *harnessYesChangedError
+		if err == nil && outcome != nil && errors.As(outcome.Err, &changed) {
+			// for this device's log: the agent learns that it may not cross, and no more
+			return fmt.Errorf("%w: %v", refusal, changed)
+		}
+		return refusal
+	}
+	call.agreedTo(view, private)
 	return ctx.Err()
+}
+
+// Keeps the yes a crossing of the call just used. One into the container holds for an attempt the host makes again too.
+func (self *HarnessCall) agreedTo(view *harnessCrossingView, private bool) {
+	if private {
+		return
+	}
+	self.agreed = view
+	if self.crossingAhead {
+		self.crossed = view
+	}
 }

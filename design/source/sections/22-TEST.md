@@ -116,7 +116,8 @@ Parentheses hold T1 tests; the rest run in T2 and T3. Inline server paths (contr
       decision 815; keychain wraps, keychain.wrap re-sealed at every change to the member's current binding, a
       cascade's void included, with no HPKE copy while none is current; states) other uids refused; replies hold
       no secret; git,
-      IMAP and submission plaintext only on loopback, else TLS (git also ssh; owner decision 130); forwards labeled
+      IMAP and submission plaintext only on loopback, else TLS (git also ssh; owner decision 130), IMAP's and
+      submission's 1.3 alone, X25519 taken only from an app with no ML-KEM and told in ur mail status; forwards labeled
       LAN-exposed; macOS keychain from the signed bundle, else §5.11; fail closed without admin_refused; §5.8's
       pairing and parent loss; one membership's recovery code, with a copy of the whole state directory, opens no
       other network's keychain; a member's revocation of its own other devices (5.6's rules and codes): FS-98; from M8
@@ -3375,46 +3376,47 @@ FS-128 §7,11  islands (owner decision 816): a Community network with no store i
               as holder on each; a device enrolled later starts an island of its own; twin:
               the same devices on a hosted plan share one hosted store and one log
 FS-129 §9,11  the network store (owner decision 816): Owner device D designates indexer I with FI-1,2,3,   T2+T3  M5-out;
-              store (§7.9's IndexerSet{store: true}): D's island seeds the network store, its  31                 search at
-              config gaining the designation and the island moving to I as the store's first                      M10-out
-              migration (FS-132), after which the bar shows on every other device holding an                      wake at
-              island (FS-141); a store designation naming an ephemeral or read_only sidecar or                    M8-out
-              an agents' enclave is refused by the signer's daemon and by readers, as from M8
-              is one naming an indexer enclave whose incarnation carries no capability bit 4,
-              persistent_disk (FS-142), while one naming an app host or a browser Worker never
-              comes up, those builds refusing to serve a store (§7.9; D-TEAM-35); an island
-              device E finds the store through sockets' listeners list (FS-149; owner decision
-              816's answer 23; D-TEAM-37): it lists evs/store for the network mark, dials the
-              holder listed, holds the store's Signed Genesis to the store_genesis its
-              registration's signed claim covers and admits nothing until the person compares
-              the safety number on E and on a device of the store, after which a store device
-              admits it and its island moves, while a device paired with the designating
-              device joins with no second comparison, its pairing having verified its identity
-              key, its full admission replacing its bit-5 one, and a device paired only with
-              another island's device compares as any other; a listing whose store_genesis the
-              Signed Genesis does not match is refused by that check, a listener marked island
-              is never taken for the store, with no network listener live E joins nothing and
-              shows the store indexer offline, and a holder listed just before a store move
-              answers 409 local_store_moved, E's next list naming the new holder; api holds no
-              row and answers no route naming the holder, and a forged listing from a lying
-              sockets service gets no admission past the safety-number check (T2); of two
-              indexers only the first designated holds the store, and an Owner's choice of the
-              second starts a store move (FS-132); devices reach I's storage service only over
-              its evs/store socket, relayed and direct, sidecartest's exchange carrying it on
-              T2 and server's exchange, sockets service and relays on T3, with CC2 holding
-              only sealed frames; I judges each caller by the socket's peer sidecar identity
-              against the store's config: a sidecar the config does not admit, a revoked,
-              parked or suspended one and one without the repo's grant are refused as hosted
-              evs refuses them, and api mints, and is asked for, no evs or gkm token for the
-              network; S2's pushes, reads and subscriptions pass, and from M8 a sleeping phone
-              woken through api's push sender by the same content-free evs:<repo_id> hint, a
-              clause gated at M8-out, as §23.4, §23.6 and each section's phasing govern
-              (QD-1562); a forged
-              or stale head, a head below a reader's pin, a tampered segment and a forged
-              statement from I are each refused by the client's checks as hosted evs's would
-              be (T2); relayed bytes to and from I debit transfer once per contract, direct
-              ones nothing, and no read debits a hosted download; from M10 search and a
-              phone's search more answer as on the hosted store
+              store (§7.9's IndexerSet{store: true}): D's island is the network store in       31                 search at
+              place, its config gaining the designation, D holding it until I, which alone                        M10-out
+              joins it meanwhile, takes it over as the store's first migration (FS-132),                          wake at
+              after which the bar shows on every other device holding an island (FS-141); a                       M8-out
+              store designation naming an ephemeral or read_only sidecar or an agents'
+              enclave is refused by the signer's daemon and by readers, as from M8 is one
+              naming an indexer enclave whose incarnation carries no capability bit 4,
+              persistent_disk (FS-142), while one naming an app host or a browser Worker
+              never comes up, those builds refusing to serve a store (§7.9; D-TEAM-35); an
+              island device E finds the store through sockets' listeners list (FS-149; owner
+              decision 816's answer 23; D-TEAM-37): it lists evs/store for the network mark,
+              dials the holder listed, holds the store's Signed Genesis to the store_genesis
+              its registration's signed claim covers and admits nothing until the person
+              compares the safety number on E and on a device of the store, after which a
+              store device admits it and its island moves, while a device paired with the
+              designating device joins with no second comparison, its pairing having verified
+              its identity key, its full admission replacing its bit-5 one, and a device
+              paired only with another island's device compares as any other; a listing whose
+              store_genesis the Signed Genesis does not match is refused by that check, a
+              listener marked island is never taken for the store, with no network listener
+              live E joins nothing and shows the store indexer offline, and a holder listed
+              just before a store move answers 409 local_store_moved, E's next list naming
+              the new holder; api holds no row and answers no route naming the holder, and a
+              forged listing from a lying sockets service gets no admission past the
+              safety-number check (T2); of two indexers only the first designated holds the
+              store, and an Owner's choice of the second starts a store move (FS-132);
+              devices reach I's storage service only over its evs/store socket, relayed and
+              direct, sidecartest's exchange carrying it on T2 and server's exchange, sockets
+              service and relays on T3, with CC2 holding only sealed frames; I judges each
+              caller by the socket's peer sidecar identity against the store's config: a
+              sidecar the config does not admit, a revoked, parked or suspended one and one
+              without the repo's grant are refused as hosted evs refuses them, and api mints,
+              and is asked for, no evs or gkm token for the network; S2's pushes, reads and
+              subscriptions pass, and from M8 a sleeping phone woken through api's push
+              sender by the same content-free evs:<repo_id> hint, a clause gated at M8-out,
+              as §23.4, §23.6 and each section's phasing govern (QD-1562); a forged or stale
+              head, a head below a reader's pin, a tampered segment and a forged statement
+              from I are each refused by the client's checks as hosted evs's would be (T2);
+              relayed bytes to and from I debit transfer once per contract, direct ones
+              nothing, and no read debits a hosted download; from M10 search and a phone's
+              search more answer as on the hosted store
 FS-130 §11    working away from the holder (owner decision 816): store indexer I, a desktop D  FI-2,15,32  T2+T3  M5-out;
               with an unbounded cache and a phone P with 2 GiB, each having read and written;              +T4    app hosts
               I unreachable, its socket refused, then partitioned: D and P read what their                        at M8-out
@@ -3619,9 +3621,11 @@ FS-140 §6,7   HeadCheck with a holder that lies (owner decision 816; a modified
               device, both report FORK with both A_{n+1}, refresh no witnessed_at and raise
               head_alarm; H withholding D's entries past HeadCheckFetchTimeout: D's proof
               request to P verifies, PROOF OF WITHHOLDING, and D stops sealing at once; H
-              serving D a log below D's pin: refused as a rollback; FS-17's relay and proven
-              cases with H in api's place; twin: an honest H's devices witness each other at
-              one pin; an island's device, its own holder, compares no other device's log
+              serving D a log below D's pin: refused as a rollback, with one rollback
+              head_alarm once H still names that tip a minute on, whether D kept its log or
+              its pin alone; FS-17's relay and proven cases with H in api's place; twin: an
+              honest H's devices witness each other at one pin; an island's device, its own
+              holder, compares no other device's log
 FS-141 §18    the migration bar, the sync status and the wizard (owner decision 816), on a     R-TEST-13   T2+T3  M2-out;
               fake clock, through Storage() and kind storage events in the gomobile, C-ABI and             +T4    network
               js adapters and each app's view model: the bar appears on a device in each case                     store at
@@ -3664,7 +3668,9 @@ FS-142 §7,11  an indexer enclave as the store indexer (owner decision 816's ans
               profile's expiry or another provider, hands the store to the next incarnation as
               a store move (FS-132), on the customer's cloud by its data disk reattached or
               copied (FS-145), make before break, the running incarnation serving until the
-              move completes and no push lost; on a provider paid from the compute balance,
+              move completes and no push lost (as built, the customer's cloud refuses an image
+              update of the store's holder and has the person move the store first and back
+              after, DESIGN-COMPUTE.md §11.11); on a provider paid from the compute balance,
               the indexer enclave's reserve spent and its 72-hour grace running on a fake
               clock (DESIGN-COMPUTE.md §9.9): the storage screen counts down to the stop and
               says the store is lost unless moved or paid for, the adapter deleting the volume
@@ -3740,7 +3746,10 @@ FS-145 §7,11  cloud enclaves' evidence and lifecycle (owner decision 817): reco
               report are each refused with an alarm, nothing admitted, seated or designated;
               an enclave image update is a planned move: a VM from the new image takes over
               the persistent data disk, reattached or as a copy, make before break, every
-              device's pin verifying across it, no push lost and the store kept (FS-142);
+              device's pin verifying across it, no push lost and the store kept (FS-142); as
+              built, that is an enclave that holds no store, on Google Cloud: the store's
+              holder refuses with CLOUD_HOLDS_STORE and runs on as it was until the person
+              has moved the store, and AWS offers no update (DESIGN-COMPUTE.md §11.11);
               deleting a VM that holds the store is refused until the store has moved through
               the migration wizard (FS-132), or until the person, offered an export first
               (FS-138), confirms deleting the store too, a kill between that confirmation and
@@ -3838,11 +3847,11 @@ FS-149 §9     sockets' listeners list (owner decision 816's answer 23; D-SOCK-2
               listen id, protocol, version, ALPN, app_mode, store_genesis, serving, draining
               and Signed claim, at most 1,024 a page and every page by its cursor, and never
               load, weight, ejection state or certified and ACME names; for evs/store the mark
-              network or island and store_genesis, which the registration's claim covers, so
-              ListSocketListeners refuses an entry whose claim does not cover its
+              network, island or moved and store_genesis, which the registration's claim
+              covers, so ListSocketListeners refuses an entry whose claim does not cover its
               store_genesis; nothing of another network listening on the same plaintext name;
-              a client of another network sees none of N's listeners, a client of N removed at
-              api, its token refused, lists nothing, and a <net>: prefix or a ur/ name is
+              a client of another network sees none of N's listeners, a client of N removed
+              at api, its token refused, lists nothing, and a <net>: prefix or a ur/ name is
               refused; a blinded name is listed only by the name_token its caller sends, the
               one it would dial, sockets seeing no plaintext of it, and through a K_sock
               rotation's dual registration a listener is listed under either path while that

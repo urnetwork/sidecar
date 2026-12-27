@@ -4,11 +4,13 @@
 package sidecar
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Describe a modeled run and single-run success in parts per million.
@@ -159,6 +161,9 @@ type PickerTag struct {
 	High        float64       `json:"high,omitempty"`
 	Worker      PickerMetrics `json:"combination_metrics"`
 	Reference   PickerMetrics `json:"baseline_metrics"`
+	// What was measured, shown under the detail: its day, tasks and rounds, below the gate its multiple and success too,
+	// and what changed since. Empty while the tag is projected.
+	Evidence string `json:"evidence,omitempty"`
 }
 
 // Keep the device's own local model listed even at zero success.
@@ -166,11 +171,57 @@ func (self PickerTag) visible(localDefault bool, showAll bool) bool {
 	return !self.Disabled || localDefault || showAll
 }
 
-// Check both halves and the benchmark revision.
-func (self *PickerTable) stale(pair PickerCombination, cell PickerMeasurement) bool {
+// What changed since the cell was measured, as its mark says it (Q-PICK-17), or empty while the measurement stands. Both
+// members count, and the bench's own revision.
+func (self *PickerTable) stale(pair PickerCombination, cell PickerMeasurement) string {
 	worker := self.prices[pair.Worker]
 	mentor := self.prices[pair.Mentor]
-	return cell.Bench != self.bench || worker.changed(cell.Worker) || (cell.Mentor != nil && mentor.changed(*cell.Mentor))
+	switch {
+	case pair.Worker == self.release.Baseline && worker.changed(cell.Worker):
+		return self.release.BaselineName + " changed"
+	case worker.changed(cell.Worker):
+		return worker.changedBy() + " changed this model's serving"
+	case cell.Mentor != nil && mentor.changed(*cell.Mentor):
+		return mentor.changedBy() + " changed the mentor's serving"
+	case cell.Bench != self.bench:
+		return "our test tasks changed"
+	}
+	return ""
+}
+
+// Whether the combination finishes some of a type but less than half of what the baseline does, which leaves its row no
+// number (§40.9).
+func (self *PickerTag) belowGate() bool {
+	return self.Worker.Success > 0 && self.Worker.Success*2 < self.Reference.Success
+}
+
+// The words under a measured tag's detail. The one place a row below the gate still says its multiple is here.
+func (self *PickerTag) evidence(changed string) string {
+	settings := DefaultPickerSettings()
+	line := "Measured "
+	if self.belowGate() && self.Reference.Goodput > 0 {
+		line += fmt.Sprintf("%s · finishes %.0f%% against %.0f%% · ", PickerMultiple(self.Worker.Goodput/self.Reference.Goodput), self.Worker.Success*100, self.Reference.Success*100)
+	}
+	line += fmt.Sprintf("%s · %d tasks, %d rounds each", pickerDay(self.Measured, self.PriceDate), settings.TaskCount, settings.RoundCount)
+	if changed != "" {
+		line += " · measured before " + changed + "; measuring again"
+	}
+	return line
+}
+
+// The day of the prices the tag counts at, as a person writes it.
+func (self *PickerTag) PriceDay() string { return pickerDay(self.PriceDate, self.PriceDate) }
+
+// A bench's day as a person writes it, with its year only where the release's prices are of another.
+func pickerDay(date string, priceDate string) string {
+	day, err := time.Parse(time.DateOnly, date)
+	if err != nil {
+		return date
+	}
+	if strings.HasPrefix(priceDate, day.Format("2006-")) {
+		return day.Format("Jan 2")
+	}
+	return day.Format("Jan 2, 2006")
 }
 
 // A cumulative results file can carry old pairs. Only this release's
@@ -213,7 +264,9 @@ func (self *PickerTable) Lookup(task PickerTask, id string) PickerTag {
 		result.Reference = reference
 		result.Source = measured.Bench
 		result.Measured = measured.Date
-		result.Stale = self.stale(pair, measured) || self.stale(basePair, base)
+		changed := cmp.Or(self.stale(pair, measured), self.stale(basePair, base))
+		result.Stale = changed != ""
+		result.Evidence = result.evidence(changed)
 	} else if projection, ok := self.projected[key]; ok {
 		projectedBase := self.projected[baseline]
 		result.Worker, _ = self.project(pair, projection.Central)
@@ -239,7 +292,7 @@ func (self *PickerTable) Lookup(task PickerTask, id string) PickerTag {
 	}
 	result.Ratio = result.Worker.Goodput / result.Reference.Goodput
 	result.Detail = pickerDetail(result, self.prices[pair.Worker], self.prices[pair.Mentor])
-	if result.Worker.Success*2 < result.Reference.Success {
+	if result.belowGate() {
 		result.Status = "Not recommended for " + strings.ToLower(task.Label())
 		return result
 	}
@@ -252,23 +305,31 @@ func (self *PickerTable) Lookup(task PickerTask, id string) PickerTag {
 	return result
 }
 
-// Describe price, success and time using only the row's own numbers.
+// Describe price, success and time using only the row's own numbers, by the
+// fixed rules every surface shows alike (DESIGN-COMPUTE §40.15).
 func pickerDetail(tag PickerTag, worker PickerModel, mentor PickerModel) string {
 	current, base := tag.Worker, tag.Reference
 	price := base.NanoUsdPerPass / current.NanoUsdPerPass
 	behavior := current.Behavioral / base.Behavioral
+	// The price factor is a token's price alone. The cost of a finished task falls with waste too, and would call a
+	// multiple price that comes from spending fewer tokens.
+	factor := base.nanoUsdPerToken / current.nanoUsdPerToken
 	line := "More done for what it spends"
-	if price >= behavior {
+	if factor >= behavior {
 		line = "Mostly price"
 	}
 	if worker.Route == "local" && mentor.Id == "" {
 		line = "Free: no charge, electricity only"
 	} else {
-		if price >= 2 {
-			line += fmt.Sprintf(": about 1/%.0f the cost per finished task", math.Floor(price))
-		}
+		var parts []string
 		if worker.Route == "local" {
-			line += ", the worker local and free"
+			parts = append(parts, "the worker local and free")
+		}
+		if price >= 2 {
+			parts = append(parts, fmt.Sprintf("about 1/%.0f the cost per finished task", math.Floor(price)))
+		}
+		if len(parts) > 0 {
+			line += ": " + strings.Join(parts, ", ")
 		}
 	}
 	if math.Abs(current.Success-base.Success)+1e-12 < 0.05 {
@@ -278,7 +339,7 @@ func pickerDetail(tag PickerTag, worker PickerModel, mentor PickerModel) string 
 		if current.Success < base.Success {
 			direction = "fewer"
 		}
-		line += fmt.Sprintf(", finishes %s, %.0f%% against %.0f%%", direction, current.Success*100, base.Success*100)
+		line += fmt.Sprintf("; finishes %s, %.0f%% against %.0f%%", direction, current.Success*100, base.Success*100)
 	}
 	ratio := current.MinutesPerPass / base.MinutesPerPass
 	switch {

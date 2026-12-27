@@ -75,8 +75,8 @@ type HeadCheckAuthSource interface {
 	// A_version as the log keeps it (§7.9's retain row), and false for a position it does not keep:
 	// before its retention point, or past its pin.
 	ChainAt(version uint64) ([]byte, bool)
-	// The Signed RecoveryVetoes pending or recently activated in this device's view (§7.9), at most
-	// HeadCheckMaxVetoCount, which its HeadCheck carries.
+	// The Signed RecoveryVetoes pending or recently activated in this device's view (§7.9), in a stable
+	// order, so the transport rotates through them (§6.4).
 	Vetoes() [][]byte
 	// Fetches the entries after this device's pin from api, through.Version at least, and applies them
 	// as §7.9's apply row does. On Community api is the current store's holder: the entries come
@@ -98,6 +98,33 @@ type HeadCheckAuthSource interface {
 	// Verifies one Signed RecoveryVeto a peer sent and acts on it by §7.9's precedence rule
 	// (ConfigLog.HoldVeto). A veto that does not verify changes nothing and answers an error.
 	HoldVeto(ctx context.Context, signedVeto []byte) error
+}
+
+// Whether api served this device the log through pin, though its log refuses an activation before it and applies none of
+// what follows (§7.9's precedence row): such a tip is served, not withheld. Optional beside HeadCheckAuthSource.
+type headCheckReadPastSource interface {
+	ReadPast(pin *bridge.AuthPin) bool
+}
+
+// headCheckReadPastSource's answer, false of a source without it.
+func headCheckReadPast(auth HeadCheckAuthSource, pin *bridge.AuthPin) bool {
+	past, ok := auth.(headCheckReadPastSource)
+	return ok && past.ReadPast(pin)
+}
+
+// An auth source that tells the vetoes this device signed itself from those its peers sent it. Of a source that does not,
+// every veto is taken for a peer's.
+type HeadCheckVetoOrigins interface {
+	// The vetoes of HeadCheckAuthSource's Vetoes, each half in a stable order.
+	VetoOrigins() (own [][]byte, peers [][]byte)
+}
+
+// auth's vetoes as HeadCheckVetoOrigins tells them.
+func headCheckVetoOrigins(auth HeadCheckAuthSource) (own [][]byte, peers [][]byte) {
+	if origins, ok := auth.(HeadCheckVetoOrigins); ok {
+		return origins.VetoOrigins()
+	}
+	return nil, auth.Vetoes()
 }
 
 // What a source's forward read came to (§6.4's gens and refs rows).
@@ -154,6 +181,12 @@ type HeadCheckRefSource interface {
 	// recomputes C forward (§11.9), as EVS1-M2-23's walk does, and refuses and alarms on a chain that
 	// does not extend this device's pin or does not reach through.
 	CatchUpRef(ctx context.Context, through *protocol.RefHead) (HeadCheckCatchUp, error)
+}
+
+// A ref source that keeps the heads a peer named in an exchange this device took, for an erasure's list of who may still
+// hold a copy (evs_peer_refs.go). It may write to the store. A source without it keeps none.
+type headCheckPeerRefNoter interface {
+	NotePeerRefs(peerSidecarId Id, refs []*protocol.RefHead)
 }
 
 // How this device's newest verified state holds one sidecar, for §6.4's witness and relay rows. The

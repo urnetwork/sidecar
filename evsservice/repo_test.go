@@ -3,6 +3,7 @@ package evsservice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -262,7 +263,7 @@ func TestRepoDeleteNowShredsAtOnceAndRefusesRestore(t *testing.T) {
 	if status := fixture.lifecycle(http.MethodDelete, repoId, "", admin); status != http.StatusOK {
 		t.Fatalf("delete: %d", status)
 	}
-	// a newer RepoDelete without now while deleted is refused
+	// another RepoDelete without now, no later than the one repo/ shows, is refused while deleted
 	fixture.projectDeletion(repoId, &EvsRepoDeletionFacts{DeletionId: testId("deletion 2"), Time: fixture.clock.Now(), SignerSidecarId: admin})
 	recorder := fixture.serve(http.MethodDelete, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId), fixture.token(admin, repoScope(repoId, "admin")), nil)
 	requireRefusal(t, recorder, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED)
@@ -375,7 +376,7 @@ func (self *evsFixture) plantRepoObjects(repoId sidecar.Id) {
 			self.t.Fatal(err)
 		}
 	}
-	for _, key := range []string{PushSequenceKey(repoId), LeaseVersionKey(repoId), HeadCacheKey(repoId)} {
+	for _, key := range []string{PushSequenceKey(repoId), LeaseVersionKey(repoId), HeadCacheKey(repoId), DropHintKey(repoId)} {
 		if err := self.host.Redis.Set(self.ctx, key, []byte("1"), time.Hour); err != nil {
 			self.t.Fatal(err)
 		}
@@ -460,7 +461,7 @@ func TestRepoShredRunsItsPhasesAndLeavesATombstone(t *testing.T) {
 	if families := fixture.repoFamilies(repoId); len(families) != 0 || !slices.Equal(probe.groupCalls, []bool{false}) {
 		t.Fatalf("after the first pass: %v, gkm %v", families, probe.groupCalls)
 	}
-	for _, key := range []string{PushSequenceKey(repoId), LeaseVersionKey(repoId), HeadCacheKey(repoId)} {
+	for _, key := range []string{PushSequenceKey(repoId), LeaseVersionKey(repoId), HeadCacheKey(repoId), DropHintKey(repoId)} {
 		if _, found, _ := fixture.host.Redis.Get(fixture.ctx, key); found {
 			t.Errorf("%s stands", key)
 		}
@@ -722,6 +723,106 @@ func TestRepoReconcilerAppliesAStatementTheRouteNeverGot(t *testing.T) {
 	// with no projection, the walk applies nothing and only queues
 	if counts, err := RunReconcile(fixture.ctx, host, nil); err != nil || counts.Applied != 0 || counts.Repos != 1 {
 		t.Errorf("no projection: %+v %v", counts, err)
+	}
+}
+
+// A repo deleted, restored and deleted again, the restore's call having never reached evs: repo/ still shows the first
+// deletion as the second is filed. The route and the reconciler both take it to the second, whose own start then
+// shreds it, and either takes the second's restore back to active, though repo/ never showed that deletion.
+func TestRepoDeletedAgainOverARestoreEvsNeverGot(t *testing.T) {
+	for _, viaRoute := range []bool{true, false} {
+		for _, restore := range []bool{false, true} {
+			name := fmt.Sprintf("route %t, restored %t", viaRoute, restore)
+			fixture := newEvsFixture(t)
+			repoId, admin := testId("repo"), testId("sidecar-a")
+			fixture.activeRepo(repoId, admin)
+			first := &EvsRepoDeletionFacts{DeletionId: testId("deletion 1"), Time: fixture.clock.Now(), SignerSidecarId: admin}
+			fixture.projectDeletion(repoId, first)
+			if status := fixture.lifecycle(http.MethodDelete, repoId, "", admin); status != http.StatusOK {
+				t.Fatalf("%s: the first delete: %d", name, status)
+			}
+			fixture.clock.Advance(time.Hour)
+			second := &EvsRepoDeletionFacts{DeletionId: testId("deletion 2"), Time: fixture.clock.Now(), SignerSidecarId: testId("sidecar-b"), Restored: restore}
+			fixture.projectDeletion(repoId, second)
+			host := fixture.host.ServiceHost()
+			deletions := &fixtureDeletions{auth: fixture.auth}
+			switch {
+			case !viaRoute:
+				if counts, err := RunReconcile(fixture.ctx, host, &EvsReconcileDeps{Deletions: deletions}); err != nil || counts.Applied != 1 {
+					t.Errorf("%s: the reconciler: %+v %v", name, counts, err)
+				}
+			case restore:
+				if status := fixture.lifecycle(http.MethodPost, repoId, "/restore", admin); status != http.StatusOK {
+					t.Errorf("%s: the restore: %d", name, status)
+				}
+			default:
+				if status := fixture.lifecycle(http.MethodDelete, repoId, "", admin); status != http.StatusOK {
+					t.Errorf("%s: the second delete: %d", name, status)
+				}
+			}
+			object := fixture.repoObject(repoId)
+			if restore {
+				if object.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE || len(object.GetDeletionId()) != 0 {
+					t.Errorf("%s: repo/ %v", name, object)
+				}
+				continue
+			}
+			if object.GetState() != protocol.EvsRepoState_EVS_REPO_DELETED || !evsRepoNamesDeletion(object, second.DeletionId) ||
+				object.GetStateMs() != second.Time.UnixMilli() || sidecar.Id(object.GetStateSigner()) != second.SignerSidecarId {
+				t.Fatalf("%s: repo/ %v", name, object)
+			}
+			// the first deletion's start is stale, and the second's own runs out its own 7 days
+			probe := &shredProbe{}
+			fixture.clock.AdvanceTo(first.Time.Add(evsShredStartAfter))
+			if outcome, err := RunShred(fixture.ctx, host, probe.deps(deletions), EvsShredArgs(repoId, first.DeletionId, false)); err != nil || outcome != EvsShredStale {
+				t.Errorf("%s: the first deletion's start: %v %v", name, outcome, err)
+			}
+			if state := fixture.repoObject(repoId).GetState(); state != protocol.EvsRepoState_EVS_REPO_DELETED {
+				t.Errorf("%s: shredded an hour early: %s", name, state)
+			}
+			fixture.clock.AdvanceTo(second.Time.Add(evsShredStartAfter))
+			if outcome, err := RunShred(fixture.ctx, host, probe.deps(deletions), EvsShredArgs(repoId, second.DeletionId, false)); err != nil || outcome != EvsShredWaiting {
+				t.Errorf("%s: the second deletion's start: %v %v", name, outcome, err)
+			}
+			if state := fixture.repoObject(repoId).GetState(); state != protocol.EvsRepoState_EVS_REPO_SHREDDING {
+				t.Errorf("%s: after its 7 days: %s", name, state)
+			}
+		}
+	}
+}
+
+// A process whose projection trails repo/ still holds the deletion before the one repo/ shows, restored or not: it
+// neither restores the repo nor dates its deletion back.
+func TestRepoDeletionKeptFromAProjectionThatTrailsIt(t *testing.T) {
+	fixture := newEvsFixture(t)
+	repoId, admin := testId("repo"), testId("sidecar-a")
+	fixture.activeRepo(repoId, admin)
+	earlier := &EvsRepoDeletionFacts{DeletionId: testId("deletion 1"), Time: fixture.clock.Now(), SignerSidecarId: admin}
+	fixture.clock.Advance(time.Hour)
+	later := &EvsRepoDeletionFacts{DeletionId: testId("deletion 2"), Time: fixture.clock.Now(), SignerSidecarId: admin}
+	fixture.projectDeletion(repoId, later)
+	if status := fixture.lifecycle(http.MethodDelete, repoId, "", admin); status != http.StatusOK {
+		t.Fatalf("delete: %d", status)
+	}
+	host := fixture.host.ServiceHost()
+	deps := &EvsReconcileDeps{Deletions: &fixtureDeletions{auth: fixture.auth}}
+	for _, restored := range []bool{false, true} {
+		trailing := *earlier
+		trailing.Restored = restored
+		fixture.projectDeletion(repoId, &trailing)
+		if restored {
+			recorder := fixture.serve(http.MethodPost, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"/restore", fixture.token(admin, repoScope(repoId, "admin")), nil)
+			requireRefusal(t, recorder, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
+		} else {
+			recorder := fixture.serve(http.MethodDelete, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId), fixture.token(admin, repoScope(repoId, "admin")), nil)
+			requireRefusal(t, recorder, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED)
+		}
+		if counts, err := RunReconcile(fixture.ctx, host, deps); err != nil || counts.Applied != 0 {
+			t.Errorf("restored %t: %+v %v", restored, counts, err)
+		}
+		if object := fixture.repoObject(repoId); object.GetState() != protocol.EvsRepoState_EVS_REPO_DELETED || !evsRepoNamesDeletion(object, later.DeletionId) {
+			t.Errorf("restored %t: repo/ %v", restored, object)
+		}
 	}
 }
 

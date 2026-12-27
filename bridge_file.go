@@ -19,6 +19,8 @@
 //	              an agent gets one only with an approved map
 //	AssignAddress another admitted sidecar's BridgeAddress, an admin's assignment (§17.4), for a person's confirmed
 //	              command on an admin's device alone
+//	MoveAddress   this host's own BridgeAddress in its first role's range, in place of the one it holds outside it, with
+//	              nobody asked, since an admin signed the role; FollowAddress keeps to it (bridge_address_move.go)
 //	SetEgress     a subject's BridgeEgress, an outward act (§17.9) for a person's confirmation alone, under §5.4's gate
 //	              as kind egress_change, its subject, mode and exits (QD-799); once per effect key, by a marker that
 //	              keeps the statement's bytes, which the component's LookupEgress reads
@@ -49,7 +51,8 @@
 // AppendOwedRoutes appends the route entries a kill left owed, for filings that have since landed (below).
 //
 // An exposure's rule id is §17.8's: under a decision SHA-256("urnetwork-sidecar-v1/bridge-rule" || effect_key) of the
-// use the gate reserved, its body carrying that spend's BridgeApproval, so a retry or a restart files one id; under a
+// use the gate reserved, its body carrying that spend's BridgeApproval, so a retry or a restart files one id, and a
+// call after the rule's withdrawal asks anew (bridgeRuleEffect.Ended); under a
 // standing grant 32 random bytes and no approval. The gate takes the standing path where the rule the effect names
 // (bridgeRuleEffect.StandingRule) stands under a standing grant of the policy in force, as every reader then holds it
 // (record_gate_standing.go), and otherwise asks a person. The effect is idempotent per key: it files nothing when the
@@ -109,6 +112,7 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -126,6 +130,12 @@ var (
 	// No verified config state, no block, no config key, or a head the ledger's rows need that this device cannot
 	// read: nothing can be judged, so nothing is filed.
 	ErrBridgeFileNoState = errors.New("bridge filing has no verified state to file against")
+	// Beside ErrBridgeFileRefused, why a close found nothing to close: the rule is withdrawn already, or another
+	// sidecar's, so there is nothing of this host's left to do; or neither a rule of this host's nor a grant of its own is
+	// under the id in this host's view, where one filed a moment ago may still arrive.
+	errBridgeFileWithdrawn = errors.New("the rule is withdrawn already")
+	errBridgeFileNotOwn    = errors.New("a BridgeWithdraw of another sidecar's rule")
+	errBridgeFileNotHeld   = errors.New("no rule of this host's and no forward's grant of its own under the id")
 	// The filing may have landed: a post's answer was lost, so a retry or a restart finds it by its id.
 	ErrBridgeFileUncertain = errors.New("bridge filing uncertain")
 	// A meeting's move is not filed (SettleAddressMeeting): the ledger voids a second BridgeAddress for an addressed
@@ -157,9 +167,17 @@ const (
 
 // Tunables of a filer.
 type BridgeFilerSettings struct {
-	// How long to wait for a filed address or forward grant to reach the verified log.
+	// How long to wait for a filed address, forward grant or withdrawal to reach the verified log.
 	// Non-positive waits not at all, so a claim answers uncertain unless its entry applied.
 	AddressLandTimeout time.Duration
+	// How long after a move this host's address may move again on its own, by the log's time: 10 min, so a role an
+	// identity provider gives and takes back in turns leaves the log at most six statements an hour of a device.
+	// Non-positive waits not at all. An admin's move waits for nothing.
+	AddressMoveInterval time.Duration
+	// How long after a move that failed, by a closed keychain or an api out of reach, this host tries again: 1 min.
+	// Non-positive waits for the log's next entry. After a move that was filed and did not take, as where another claim
+	// came first, no other is filed sooner, whatever the log does, since that filing moved the log itself.
+	AddressMoveRetryInterval time.Duration
 	// How many addresses a first map proposes, drawing again after a claim another won in log order: 3, since two
 	// hosts racing for one free address of thousands is rare. Non-positive proposes one.
 	AddressClaimAttemptCount int
@@ -182,6 +200,14 @@ type BridgeFilerSettings struct {
 	// so nothing filed under a marker's id can land once it is dropped. Non-positive keeps a marker until the view
 	// holds its rule withdrawn or void.
 	StandingMarkerKeepTimeout time.Duration
+	// The shortest prefix a subnet route of this host's may have: 8, the widest private range. A wider one takes in
+	// public addresses by the million, so it is an exit in parts, which only 0.0.0.0/0 asks for by its name. Refused
+	// before anybody is asked; a reader holds no route to it. Non-positive takes any.
+	SubnetPrefixMinLength int
+	// The TCP port of this host's address that its daemon answers itself, device attach's (QD-2018): the bridge gives it
+	// to no map, so one over it is refused by its name instead of filed to answer nobody. 0 for a host without one, the
+	// default; ur's daemon sets it.
+	DeviceSshPort uint32
 	// The ledger the filer opens, nil its defaults.
 	Ledger *BridgeLedgerSettings
 	// The compile's settings PairedRoutes reads paired devices' answers by, as the bridge component's compile does;
@@ -193,12 +219,15 @@ type BridgeFilerSettings struct {
 func DefaultBridgeFilerSettings() *BridgeFilerSettings {
 	return &BridgeFilerSettings{
 		AddressLandTimeout:        30 * time.Second,
+		AddressMoveInterval:       10 * time.Minute,
+		AddressMoveRetryInterval:  time.Minute,
 		AddressClaimAttemptCount:  3,
 		BlockDrainTimeout:         600 * time.Second,
 		BlockDrawAttemptCount:     16,
 		RouteOwedKeepTimeout:      8 * 24 * time.Hour,
 		EgressMarkerKeepTimeout:   32 * 24 * time.Hour,
 		StandingMarkerKeepTimeout: 8 * 24 * time.Hour,
+		SubnetPrefixMinLength:     8,
 	}
 }
 
@@ -250,8 +279,9 @@ type BridgeFilerArgs struct {
 	// ConfirmedHeadWriter.
 	HeadWriter func() BridgeHeadWriter
 	// The writer a person's confirmed command saves a head through where no general one runs, a host's for confirmed
-	// saves alone, ur daemon's (ConfigClient.ConfirmedWriter), which SetBlock and a share's accept, activation and end
-	// take after HeadWriter: nil, or a nil answer, and with no HeadWriter either, those refuse.
+	// saves alone, ur daemon's (ConfigClient.ConfirmedWriter), which SetBlock and a share's accept, activation and end,
+	// each a person's confirmed command alone, take after HeadWriter: nil, or a nil answer, and with no HeadWriter
+	// either, those refuse.
 	ConfirmedHeadWriter func() BridgeHeadWriter
 	// Where route entries go; nil is the sidecar's record.
 	Records func() (RecordWriter, error)
@@ -283,6 +313,9 @@ type BridgeFileOrigin struct {
 	AgentRisk SidecarRisk
 	// The presence check an act runs where the log covers a statement; nil for none.
 	Check SidecarPresenceCheck
+	// Whether the filing waits for a person's decision even where the network's standing rules would let it pass, as an
+	// enclave's root route asks (DESIGN-COMPUTE §26.4).
+	AsksPerson bool
 }
 
 // What a filing filed, or found filed.
@@ -298,6 +331,9 @@ type BridgeFiling struct {
 	Address netip.Addr
 	// Whether this call filed the address: a host's first map, or a claim.
 	AddressFiled bool
+	// A remapped route's exposed prefix in the block in force, by which senders reach its subnet; invalid for none, and
+	// for a route filed before that this device's view does not show yet.
+	Exposed netip.Prefix
 }
 
 // The filer (the file's comment).
@@ -317,6 +353,10 @@ type BridgeFiler struct {
 	forwardLock sync.Mutex
 	// held across reading a standing filing's marker and writing it, so two filings of one effect take one id
 	standingLock sync.Mutex
+
+	moveLock sync.Mutex
+	// when this host last filed a move that did not take it where its role has it, zero for never (keepAddress)
+	moveMissedAt time.Time
 }
 
 // A filer over args, whose Sidecar and Config are required.
@@ -398,6 +438,12 @@ func (self *BridgeFiler) view(ctx context.Context) (*bridgeFileView, error) {
 		if block, err := readBridgeBlockInForce(view.head, state); err == nil {
 			view.block = block
 		}
+		if !view.policy.community() {
+			// the access policy's roles say where a device's address lies (§17.4's Role ranges)
+			if view.policy, err = hostedBridgeAddressPolicyFor(view.head, state); err != nil {
+				return nil, fmt.Errorf("%w: the team's roles: %w", ErrBridgeFileNoState, err)
+			}
+		}
 	}
 	return view, nil
 }
@@ -436,6 +482,20 @@ func (self *bridgeFileView) ownRule(ruleId []byte) (*BridgeLedgerRule, error) {
 		return nil, fmt.Errorf("%w: another sidecar's rule holds the id", ErrBridgeFileRefused)
 	}
 	return rule, nil
+}
+
+// D-BRIDGE-8 for a route of this host's against every other host's in force, before anybody is asked for a body each
+// reader would void. This host's own rule of the same body is the exposure asked again, which its use answers.
+func (self *bridgeFileView) routeOverlap(route *bridge.BridgeRouteBody) error {
+	for _, other := range self.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_ROUTE) {
+		if other.Owner == self.self || !other.Active() {
+			continue
+		}
+		if err := bridgeRouteOverlap(other.Route, route); err != nil {
+			return fmt.Errorf("%w: another host routes one of these ranges, so both name one site and stand in for each other, or one is remapped: %w", ErrBridgeFileRefused, err)
+		}
+	}
+	return nil
 }
 
 // Whether address, of block, lies in the exposed prefix of one of this host's subnet routes the ledger holds, read into
@@ -555,6 +615,7 @@ func (self *BridgeFiler) newAction(origin *BridgeFileOrigin, stored *StoredCanon
 	action.Effect = effect
 	action.Summary = origin.Summary
 	action.Detail = detail
+	action.asksPerson = origin.AsksPerson
 	return action, nil
 }
 
@@ -616,6 +677,10 @@ func (self *BridgeFiler) Expose(ctx context.Context, origin *BridgeFileOrigin, r
 		if err != nil {
 			return nil, err
 		}
+		// /0 keeps its own refusal below: it is an exit's
+		if 0 < prefix.Bits() && prefix.Bits() < self.settings.SubnetPrefixMinLength {
+			return nil, fmt.Errorf("%w: %s is too wide for a subnet, which is a /%d at most; 0.0.0.0/0 alone advertises this host as an exit", ErrBridgeFileRefused, prefix, self.settings.SubnetPrefixMinLength)
+		}
 		route.Prefixes = append(route.Prefixes, wirePrefix)
 	}
 	if request.Remap {
@@ -626,7 +691,7 @@ func (self *BridgeFiler) Expose(ctx context.Context, origin *BridgeFileOrigin, r
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrBridgeFileNoState, err)
 		}
-		exposed, err := AllocateBridgeUpperBlock(plan, route.GetPrefixes()[0].GetLength())
+		exposed, err := AllocateBridgeUpperBlockAt(plan, route.GetPrefixes()[0].GetLength(), self.clock.Now())
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
 		}
@@ -635,6 +700,9 @@ func (self *BridgeFiler) Expose(ctx context.Context, origin *BridgeFileOrigin, r
 	// the shape every reader holds a body to, so no approval is asked for a body they would void
 	if err := bridgeCheckRouteBody(route, self.settings.Ledger); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
+	}
+	if err := view.routeOverlap(route); err != nil {
+		return nil, err
 	}
 	stored, err := bridgeRouteAction(view.self, route)
 	if err != nil {
@@ -649,11 +717,14 @@ func (self *BridgeFiler) Expose(ctx context.Context, origin *BridgeFileOrigin, r
 		return nil, err
 	}
 	ruleId, err := self.authorize(ctx, origin, action)
+	if errors.Is(err, ErrAclRequestNoMatch) {
+		// no request was filed, so the refusal itself names the ranges
+		return nil, fmt.Errorf("nobody in the network may approve routing %s through this device: %w", strings.Join(stored.Action.GetCidrs(), ", "), err)
+	}
 	if err != nil {
 		return nil, err
 	}
-	filing := effect.result(ruleId)
-	return filing, nil
+	return self.exposed(ctx, effect, ruleId)
 }
 
 // The §8 route rules of the head that hold route for this advertiser, each one alone by the predicate every reader
@@ -759,6 +830,9 @@ func (self *BridgeFiler) mapPlan(view *bridgeFileView, request *BridgeMapRequest
 		if lastPort == 0 {
 			lastPort = request.FirstPort
 		}
+		if own := self.settings.DeviceSshPort; plan.protocol == bridgeProtocolTcp && 0 < own && request.FirstPort <= own && own <= lastPort {
+			return nil, fmt.Errorf("%w: port %d of this device's address is its daemon's own, which `ur ssh` reaches; expose another port, as in ur bridge expose :2222=127.0.0.1:%d", ErrBridgeFileRefused, own, own)
+		}
 		plan.ports = []*bridge.BridgePortRange{{First: request.FirstPort, Last: lastPort}}
 		// one port's target is written out, so the approval binds the port the map dials
 		if plan.targetPort == 0 && request.FirstPort == lastPort {
@@ -799,11 +873,13 @@ func (self *BridgeFiler) mapPlan(view *bridgeFileView, request *BridgeMapRequest
 	return plan, nil
 }
 
-// The CanonicalAction a map asks for: this host as the target, the port it dials and its expiry, which the readers hold
-// the body to (CheckBridgeApproval).
+// The CanonicalAction a map asks for: this host as the target, the machine, protocol and port it dials and its expiry,
+// which the readers hold the body to (CheckBridgeApproval). So the approver reads which machine a port opens, and a
+// yes for a port of this host spends on no other machine's.
 func bridgeMapAction(target Id, plan *bridgeMapPlan) (*StoredCanonicalAction, error) {
 	return NewCanonicalAction(&protocol.CanonicalAction{
-		Kind: uint32(SidecarActionExpose), TargetSidecarId: target.Bytes(), TargetPort: plan.targetPort, ExpiresMillis: plan.expiresMs,
+		Kind: uint32(SidecarActionExpose), TargetSidecarId: target.Bytes(), Host: bridgeMapDial(plan.body(0)), TargetPort: plan.targetPort,
+		ExpiresMillis: plan.expiresMs,
 	})
 }
 
@@ -849,7 +925,40 @@ func (self *BridgeFiler) ExposeMap(ctx context.Context, origin *BridgeFileOrigin
 	if err != nil {
 		return nil, err
 	}
-	return effect.result(ruleId), nil
+	return self.exposed(ctx, effect, ruleId)
+}
+
+// What an exposure answers, with a remapped route's exposed prefix. The gate knows a use by its action's bytes, which
+// name no remap, site, weight, drain or range of ports, so the exposure asked with another of those answers the rule
+// filed before: that is refused with the rule's id, since the person would read that what they asked for is served. A
+// rule the view does not show yet, or a state that does not read, answers the id as the gate gave it.
+func (self *BridgeFiler) exposed(ctx context.Context, effect *bridgeRuleEffect, ruleId []byte) (*BridgeFiling, error) {
+	filing := effect.result(ruleId)
+	view, err := self.view(ctx)
+	if err != nil {
+		return filing, nil
+	}
+	route := effect.filedRoute
+	if rule := view.ledger.Rule(ruleId); rule != nil && rule.Owner == effect.owner {
+		asked := effect.StandingRule()
+		// the route rules of the policy when each was asked
+		asked.RouteRuleIds = rule.RouteRuleIds
+		askedKey, askedOk := bridgeStandingEffectKey(asked)
+		if heldKey, ok := bridgeStandingEffectKey(rule); ok && askedOk && heldKey != askedKey {
+			id := hex.EncodeToString(ruleId)
+			return nil, fmt.Errorf("%w: this device exposes this already as rule %s, but not with the remap, site or other options asked now; ur bridge close %s ends it, and exposing it again files it as asked", ErrBridgeFileRefused, id, id)
+		}
+		if rule.Route != nil {
+			route = rule.Route
+		}
+	}
+	if exposed := route.GetExposedPrefix(); exposed != nil && view.block != nil {
+		if first, _, err := bridgeUpperRangeOf(exposed); err == nil {
+			block := bridgePrefix{address: view.block.GetIpv4Prefix().GetAddress(), length: view.block.GetIpv4Prefix().GetLength()}
+			filing.Exposed = netip.PrefixFrom(bridgeAddressOf(bridgeCompileInBlock(block, first)), int(exposed.GetLength()))
+		}
+	}
+	return filing, nil
 }
 
 // The bridge component's effect for one exposure (§16.6's bridge row): a route or a map under the rule id the spend
@@ -873,6 +982,8 @@ type bridgeRuleEffect struct {
 	approvalId   Id
 	address      netip.Addr
 	addressFiled bool
+	// the route's body this run filed, nil for a map and for a rule filed before
+	filedRoute *bridge.BridgeRouteBody
 }
 
 // What the call filed, with the rule id the gate answered.
@@ -881,6 +992,22 @@ func (self *bridgeRuleEffect) result(ruleId []byte) *BridgeFiling {
 }
 
 var _ SidecarStandingRuleEffect = (*bridgeRuleEffect)(nil)
+var _ SidecarEndedEffect = (*bridgeRuleEffect)(nil)
+
+// Whether the rule a use filed serves no more: withdrawn, or void, which no reader ever serves. Its id never returns
+// (AD2), so the exposure asked again is a new one. One the ledger does not hold may still be on its way, until
+// StandingMarkerKeepTimeout has passed, by when the rows have dropped a withdrawn id's.
+func (self *bridgeRuleEffect) Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool {
+	view, err := self.filer.view(ctx)
+	if err != nil {
+		return false
+	}
+	rule := view.ledger.Rule(effectRef)
+	if rule == nil {
+		return doneAt.Add(self.filer.settings.StandingMarkerKeepTimeout).UnixMilli() < view.state.TimeMs()
+	}
+	return rule.Owner == self.owner && (rule.Withdrawn != nil || rule.Void)
+}
 
 // The rule this exposure files under a standing grant (§17.8's approval row: none), as every reader judges it: this
 // host its owner, a route's body and the route rules it names, a map's body and expiry. A map's match prefix is this
@@ -1036,6 +1163,7 @@ func (self *bridgeRuleEffect) Run(ctx context.Context, effectKey []byte) ([]byte
 		return nil, err
 	}
 	filer.payRoute(owed)
+	self.filedRoute = self.route
 	return ruleId, nil
 }
 
@@ -1057,7 +1185,7 @@ func (self *bridgeRuleEffect) standingRule(view *bridgeFileView) *BridgeLedgerRu
 			continue
 		}
 		if rule.Map != nil {
-			match := rule.Map.GetMatchPrefix()
+			match := view.ledger.MapMatch(rule)
 			if held == nil || match.GetLength() != 32 || match.GetAddress()&0xffff != held.HostBits {
 				continue
 			}
@@ -1406,11 +1534,11 @@ func (self *bridgeRuleEffect) hostAddress(ctx context.Context, view *bridgeFileV
 		if err != nil {
 			return netip.Addr{}, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 		}
-		proposed, err := view.policy.claim(filer.drawFor(plan, view, view.self), view.self, filer.random)
+		proposed, err := view.policy.claim(plan, view.self, filer.random)
 		if err != nil {
 			return netip.Addr{}, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 		}
-		next, err := filer.claimAddress(ctx, self.origin, view, view.self, proposed)
+		next, err := filer.claimAddress(ctx, self.origin, view, view.self, proposed, 0)
 		if err != nil {
 			return netip.Addr{}, err
 		}
@@ -1424,33 +1552,26 @@ func (self *bridgeRuleEffect) hostAddress(ctx context.Context, view *bridgeFileV
 	return netip.Addr{}, fmt.Errorf("%w: every address this host proposed was another's first", ErrSidecarEffectNotDone)
 }
 
-// plan with its draws from sidecarId's role's range, by the head's compiled policy (BridgeAddressPlan.drawFor).
-func (self *BridgeFiler) drawFor(plan *BridgeAddressPlan, view *bridgeFileView, sidecarId Id) *BridgeAddressPlan {
-	if self.args.AclLocal == nil {
-		return plan
-	}
-	return plan.drawFor(view.state, self.args.AclLocal(), sidecarId)
-}
-
 // Files sidecarId's BridgeAddress at ipv4 and answers the view once its entry applied. This host's own address, or,
 // on a person's confirmed command from an admin's device, another admitted sidecar's (§17.8's BridgeAddress row, "the
 // sidecar or an admin"): one for another sidecar_id from any other origin or device, for a sidecar no longer admitted,
 // or a second for a host the ledger addresses, is refused before any act, as every verifier refuses it from a device
-// that may not sign it. ErrSidecarEffectNotDone wraps a refusal that proves nothing was filed.
-func (self *BridgeFiler) claimAddress(ctx context.Context, origin *BridgeFileOrigin, view *bridgeFileView, sidecarId Id, ipv4 uint32) (*bridgeFileView, error) {
-	row := view.state.SidecarRow(sidecarId)
+// that may not sign it. replaces is 0 for a first claim, or for a move the address the host holds, which the view names
+// (bridgeFileView.replaced). ErrSidecarEffectNotDone wraps a refusal that proves nothing was filed.
+func (self *BridgeFiler) claimAddress(ctx context.Context, origin *BridgeFileOrigin, view *bridgeFileView, sidecarId Id, ipv4 uint32, replaces uint32) (*bridgeFileView, error) {
+	row, held := view.state.SidecarRow(sidecarId), view.ledger.Address(sidecarId)
 	switch {
 	case sidecarId != view.self && (origin.Act != SidecarActConfirmed || !view.signerAdmin()):
 		return nil, fmt.Errorf("%w: %w: a BridgeAddress for another sidecar_id", ErrSidecarEffectNotDone, ErrBridgeFileRefused)
 	case sidecarId != view.self && (row == nil || row.GetRevokedAt() != 0):
 		return nil, fmt.Errorf("%w: %w: a BridgeAddress for no admitted sidecar", ErrSidecarEffectNotDone, ErrBridgeFileRefused)
-	case view.ledger.Address(sidecarId) != nil:
+	case (held != nil) != (replaces != 0) || held != nil && held.HostBits != replaces&0xffff:
 		return nil, fmt.Errorf("%w: %w: a second BridgeAddress for an addressed host", ErrSidecarEffectNotDone, ErrBridgeFileRefused)
 	}
 	barrierKey := sidecarId.String()
 	testHookBarrier("bridge_file.address.before", barrierKey)
 	pins, err := self.fileSealed(ctx, origin, bridge.SignedType_SIGNED_BRIDGE_ADDRESS,
-		&bridge.BridgeAddress{SidecarId: sidecarId.Bytes()}, &bridge.BridgeAddressBody{Ipv4: ipv4})
+		&bridge.BridgeAddress{SidecarId: sidecarId.Bytes()}, &bridge.BridgeAddressBody{Ipv4: ipv4, Replaces: replaces})
 	testHookBarrier("bridge_file.address.after", barrierKey)
 	if err != nil {
 		return nil, err
@@ -2039,11 +2160,11 @@ func (self *BridgeFiler) Close(ctx context.Context, origin *BridgeFileOrigin, id
 	self.appendOwedRoutes(view)
 	rule, err := view.ownRule(id)
 	if err != nil {
-		return nil, fmt.Errorf("%w: a BridgeWithdraw of another sidecar's rule", ErrBridgeFileRefused)
+		return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, errBridgeFileNotOwn)
 	}
 	if rule != nil {
 		if rule.Withdrawn != nil {
-			return nil, fmt.Errorf("%w: the rule is withdrawn already", ErrBridgeFileRefused)
+			return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, errBridgeFileWithdrawn)
 		}
 		mode := bridge.BridgeWithdrawMode_BRIDGE_WITHDRAW_MODE_DRAIN
 		if reset {
@@ -2062,7 +2183,7 @@ func (self *BridgeFiler) Close(ctx context.Context, origin *BridgeFileOrigin, id
 		if err := self.oweRoute(owed); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
 		}
-		_, err = self.runAct(ctx, act, origin)
+		pins, err := self.runAct(ctx, act, origin)
 		// the view that found the rule answers its effect asked again from here, in force or withdrawn
 		self.spendStandingMarkers(id)
 		if err != nil {
@@ -2070,6 +2191,7 @@ func (self *BridgeFiler) Close(ctx context.Context, origin *BridgeFileOrigin, id
 			return nil, err
 		}
 		self.payRoute(owed)
+		self.awaitWithdraw(ctx, pins)
 		return &BridgeFiling{RuleId: bytes.Clone(id)}, nil
 	}
 
@@ -2080,7 +2202,7 @@ func (self *BridgeFiler) Close(ctx context.Context, origin *BridgeFileOrigin, id
 	grant := acl.grantRule(id)
 	if grant == nil || !acl.grantSubjectIs(grant, view.self) ||
 		!(grant.allows(protocol.AclAction_ACL_ACTION_DIAL) || grant.allows(protocol.AclAction_ACL_ACTION_ROUTE)) {
-		return nil, fmt.Errorf("%w: no rule of this host's and no forward's grant of its own under the id", ErrBridgeFileRefused)
+		return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, errBridgeFileNotHeld)
 	}
 	if self.args.Grants == nil {
 		return nil, fmt.Errorf("%w: no grant filer", ErrBridgeFileRefused)
@@ -2099,6 +2221,19 @@ func (self *BridgeFiler) Close(ctx context.Context, origin *BridgeFileOrigin, id
 	}
 	self.payRoute(owed)
 	return &BridgeFiling{GrantId: bytes.Clone(id)}, nil
+}
+
+// Waits up to AddressLandTimeout for a posted withdrawal to reach this host's own view, so the exposure asked again
+// right after its close is judged by it (bridgeRuleEffect.Ended). The withdrawal stands either way.
+func (self *BridgeFiler) awaitWithdraw(ctx context.Context, pins []*bridge.AuthPin) {
+	if len(pins) == 0 || pins[0] == nil {
+		return
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, self.settings.AddressLandTimeout)
+	defer cancel()
+	if _, err := self.args.Config.WaitFor(waitCtx, pins[0].GetVersion()); err != nil && self.log.V(1).Enabled() {
+		self.log.Infof("[bridge]the withdrawal at %d is posted and has not reached this host's view: %v", pins[0].GetVersion(), err)
+	}
 }
 
 // Files this host's BridgeAddress (the file's ClaimAddress row): at address, which must lie in the block's lower /17 and
@@ -2121,8 +2256,9 @@ func (self *BridgeFiler) ClaimAddress(ctx context.Context, origin *BridgeFileOri
 // Files another admitted sidecar's BridgeAddress as an admin (§17.4's assignment by an admin; §17.8's BridgeAddress row,
 // "the sidecar or an admin"): at address, in the block's lower /17 and free, or, invalid, at the allocator's draw. A
 // person's confirmed command on an admin's device alone: from MCP, a hook or an unconfirmed call, from a device that is
-// no admin's, for a sidecar that is not admitted, or for one the ledger addresses already, it is refused before any act.
-// This host's own address is ClaimAddress's.
+// no admin's, for a sidecar that is not admitted, or for one the ledger addresses already, it is refused before any act,
+// but where that one's address lies outside its first role's range and addresses move in the network: then it is a move,
+// which an admin files for a device that is off (bridge_address_move.go). This host's own address is ClaimAddress's.
 func (self *BridgeFiler) AssignAddress(ctx context.Context, origin *BridgeFileOrigin, sidecarId Id, address netip.Addr) (*BridgeFiling, error) {
 	if err := bridgeFileCheckOrigin(origin); err != nil {
 		return nil, err
@@ -2140,8 +2276,8 @@ func (self *BridgeFiler) AssignAddress(ctx context.Context, origin *BridgeFileOr
 	return self.fileAddress(ctx, origin, sidecarId, address)
 }
 
-// Files sidecarId's BridgeAddress at address or the allocator's draw (ClaimAddress, AssignAddress), its rules
-// claimAddress's, and answers the address the ledger then holds for it.
+// Files sidecarId's BridgeAddress at address or the allocator's draw (ClaimAddress, AssignAddress, MoveAddress), its
+// rules claimAddress's, and answers the address the ledger then holds for it.
 func (self *BridgeFiler) fileAddress(ctx context.Context, origin *BridgeFileOrigin, sidecarId Id, address netip.Addr) (*BridgeFiling, error) {
 	view, err := self.view(ctx)
 	if err != nil {
@@ -2154,8 +2290,9 @@ func (self *BridgeFiler) fileAddress(ctx context.Context, origin *BridgeFileOrig
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBridgeFileNoState, err)
 	}
-	if view.ledger.Address(sidecarId) != nil {
-		return nil, fmt.Errorf("%w: the host holds an address already", ErrBridgeFileRefused)
+	replaces, err := view.replaced(sidecarId)
+	if err != nil {
+		return nil, err
 	}
 	var ipv4 uint32
 	if address.IsValid() {
@@ -2166,10 +2303,17 @@ func (self *BridgeFiler) fileAddress(ctx context.Context, origin *BridgeFileOrig
 		if err := view.policy.mayChooseAddress(plan, sidecarId, ipv4); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
 		}
-	} else if ipv4, err = view.policy.claim(self.drawFor(plan, view, sidecarId), sidecarId, self.random); err != nil {
+	} else if replaces != 0 {
+		if ipv4, err = view.drawMove(plan, sidecarId, self.random); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
+		}
+	} else if ipv4, err = view.policy.claim(plan, sidecarId, self.random); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
 	}
-	next, err := self.claimAddress(ctx, origin, view, sidecarId, ipv4)
+	if replaces != 0 && !view.mayLeave(sidecarId, ipv4) {
+		return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, ErrBridgeAddressMovesHeld)
+	}
+	next, err := self.claimAddress(ctx, origin, view, sidecarId, ipv4, replaces)
 	if err != nil {
 		return nil, err
 	}
@@ -2187,7 +2331,10 @@ func BridgePairedPeerOf(peerId Id, reach *PairReach) *BridgePairedPeer {
 	if reach == nil {
 		return nil
 	}
-	return &BridgePairedPeer{SidecarId: peerId, Address: reach.Address, Derivation: reach.Derivation, Routes: slices.Clone(reach.Routes)}
+	return &BridgePairedPeer{
+		SidecarId: peerId, Address: reach.Address, Derivation: reach.Derivation, Routes: slices.Clone(reach.Routes),
+		ForwardDelegationId: bytes.Clone(reach.ForwardDelegationId), ForwardKeySha256: bytes.Clone(reach.ForwardKeySha256),
+	}
 }
 
 // The compile's settings for paired devices' answers (BridgeFilerSettings.Compile).
@@ -2472,6 +2619,38 @@ type bridgeEgressEffect struct {
 
 	// the decision the run spent under, zero for none
 	approvalId Id
+}
+
+var _ SidecarEndedEffect = (*bridgeEgressEffect)(nil)
+
+// Whether another egress has taken the place of the one a use filed: none asked again after auto is a new change, which
+// takes a decision and files a statement of its own, where the first none's outcome would say done and change nothing.
+// A change this device's config does not show yet has not ended: its statement, effectRef's, may still be on its way to
+// the log here, until StandingMarkerKeepTimeout has passed, by when the ring may have dropped it too.
+func (self *bridgeEgressEffect) Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool {
+	view, err := self.filer.view(ctx)
+	if err != nil || self.request.stands(view.ledger.Egress()) {
+		return false
+	}
+	if len(effectRef) == sha256.Size && view.state.ringHolds(view.state.Pin().GetVersion()+1, [sha256.Size]byte(effectRef)) {
+		return true
+	}
+	return doneAt.Add(self.filer.settings.StandingMarkerKeepTimeout).UnixMilli() < view.state.TimeMs()
+}
+
+// Whether specs hold for the subject just what the request files; auto leaves its subject no spec.
+func (self *BridgeEgressRequest) stands(specs []*BridgeLedgerEgress) bool {
+	index := slices.IndexFunc(specs, func(spec *BridgeLedgerEgress) bool { return spec.Subject == self.Subject })
+	if index < 0 {
+		return self.Mode == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO
+	}
+	exitTagId := []byte{}
+	if self.ExitTagId != (Id{}) {
+		exitTagId = self.ExitTagId.Bytes()
+	}
+	spec := specs[index]
+	return spec.Mode == self.Mode && slices.Equal(spec.ExitSidecarIds, self.ExitSidecarIds) &&
+		bytes.Equal(spec.ExitTagId, exitTagId) && spec.RequireDefaultEgress == self.RequireDefaultEgress
 }
 
 // What an egress change's marker keeps (the store's egress/<effect key>), JSON, its bytes in base64.

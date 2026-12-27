@@ -147,16 +147,15 @@ func (self *urBridgeHost) sourcePath() connect.TransferPath {
 func (self *urBridgeHost) NewBridgeLink(ctx context.Context, target connect.Id, subject connect.Id, shareAliases []netip.Prefix,
 	sign func(windowClientId connect.Id, windowClientPublicKey []byte, notAfter time.Time) ([]byte, error),
 ) (connect.UserNatClient, error) {
-	return self.buildLink(ctx, target, shareAliases, sign, self.received, nil)
+	return self.buildLink(ctx, target, shareAliases, sign, self.receivePacket, nil)
 }
 
-// connect.ReceivePacketFunction for a link: hands packet to the tun's writer, and drops it while there is none.
-func (self *urBridgeHost) received(source connect.TransferPath, provideMode protocol.ProvideMode, ipPath *connect.IpPath, packet []byte) {
-	var receive func(connect.TransferPath, protocol.ProvideMode, *connect.IpPath, []byte)
-	func() {
+// connect.ReceivePacketFunction for a link's replies: the tun's writer as it stands, dropped while there is none.
+func (self *urBridgeHost) receivePacket(source connect.TransferPath, provideMode protocol.ProvideMode, ipPath *connect.IpPath, packet []byte) {
+	receive := func() func(connect.TransferPath, protocol.ProvideMode, *connect.IpPath, []byte) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		receive = self.receive
+		return self.receive
 	}()
 	if receive != nil {
 		receive(source, provideMode, ipPath, packet)

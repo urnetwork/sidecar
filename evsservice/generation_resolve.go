@@ -31,7 +31,8 @@
 //
 // The forms are read by one LIST of gkm/repo/<repo_id>/ (repo.go's evsGkmFormPrefix) and a GET of each form the
 // resolution needs, newest first, and a repo's forms are kept for GroupFormCacheTtl: they are append-only, so a list
-// read before a new form stands can only fail a resolution, which a retry within that time meets again.
+// read before a new form stands can only fail a resolution, which a retry within that time meets again. A merge's
+// arrival keeps none past a generation it resolved, since its mover may form the group again before its next push.
 
 package evsservice
 
@@ -185,6 +186,8 @@ func (self *GenerationRecords) verifyMovedGeneration(ctx context.Context, cluste
 			!bytes.Equal(repo.GetMigrationSourceGenesis(), form.Moved.SourceGenesis[:]) {
 			return nil, sidecar.ErrGkmAuthentication
 		}
+		// the mover forms the group again where the source turns its key, and sends what is sealed to it at once
+		self.forgetFormList(cluster, repoId)
 	default:
 		if repo.GetMovedGkmFloor() < form.Generation {
 			return nil, sidecar.ErrGkmAuthentication
@@ -283,6 +286,13 @@ func (self *GenerationRecords) formAt(ctx context.Context, cluster sidecar.BlobC
 	defer self.stateLock.Unlock()
 	list.keyFacts[key] = facts
 	return facts, nil
+}
+
+// Has the next resolution of a generation not kept yet read the repo's forms again.
+func (self *GenerationRecords) forgetFormList(cluster sidecar.BlobCluster, repoId sidecar.Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.formLists, generationFormListKey{clusterId: cluster.ClusterId(), repoId: repoId})
 }
 
 // The keys of the repo's GroupForms, oldest first: from this process's cache while under GroupFormCacheTtl old, else

@@ -49,7 +49,9 @@ type McpSession struct {
 	// Guarded by the server’s attached bindings lock.
 	attachedClosed bool
 	attachedEnd    context.CancelFunc
-	attachedWriter *mcpStreamWriter
+	// why the session's project resolved to no network at its handshake, nil when it did (AttachedRefusals)
+	attachedUnselected *sidecar.DaemonNetworkError
+	attachedWriter     *mcpStreamWriter
 	// the relay's hello, PeerPid the daemon's own reading
 	hello sidecar.DaemonHello
 	// nil for none
@@ -70,6 +72,8 @@ type McpSession struct {
 
 	stateLock     sync.Mutex
 	serverSession *gomcp.ServerSession
+	// The version the harness gave of itself at the handshake, where its name there is its command's; "" for none.
+	harnessVersion string
 	// The EVS response agreement belongs to this pipe, under stateLock.
 	evsRead mcpEvsReadAgreement
 	// Private review continuations never cross a relay connection.
@@ -87,6 +91,14 @@ type McpSession struct {
 // A copy of the hello the session opened with. PeerPid is the system's report of the relay's pid.
 func (self *McpSession) Hello() sidecar.DaemonHello {
 	return self.hello
+}
+
+// Keeps the version the harness gave of itself at the handshake, cut to byteCount.
+func (self *McpSession) setHarnessVersion(version string, byteCount int64) {
+	kept, _ := ingestCut([]byte(version), byteCount)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.harnessVersion = string(kept)
 }
 
 // The agent the session acts as, a copy, nil for none. Its source is always agent_asserted. It names no id: each

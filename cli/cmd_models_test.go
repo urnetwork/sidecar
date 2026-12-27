@@ -306,6 +306,51 @@ func TestUrModelsPullSaysAnAbsentModel(t *testing.T) {
 	}
 }
 
+// A watch that ends before its pull says what became of the pull and how to come back to it: an interrupt leaves it to
+// the daemon, and a daemon that stops keeps what passed.
+func TestUrModelsPullSaysWhyTheWatchEnded(t *testing.T) {
+	for name, want := range map[string]struct {
+		code int
+		says []string
+	}{
+		"interrupt": {code: urExitInterrupted, says: []string{"the daemon goes on with the pull", "ur models pull again shows it"}},
+		"stop":      {code: urExitFailed, says: []string{"the daemon stopped", "ur models pull again resumes at the first chunk missing"}},
+	} {
+		ctx, interrupt := context.WithCancel(context.Background())
+		returned := make(chan struct{})
+		daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodModelsPull,
+				Handler: func(_ context.Context, call *sidecar.DaemonCall) (any, error) {
+					if err := call.Notify(sidecar.DaemonNotifyModelsPullProgress, testUrModelsPullProgress(2, 5)); err != nil {
+						return nil, err
+					}
+					if name == "stop" {
+						daemon.Close()
+					} else {
+						interrupt()
+					}
+					// no answer: the command ends by what happened, not by what the call says of it
+					<-returned
+					return nil, nil
+				}}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		code := cli.main(ctx, []string{"ur", "models", "pull", "local-gemma-4-e2b-off"})
+		close(returned)
+		interrupt()
+		if code != want.code {
+			t.Errorf("%s: ur models pull exited %d, not %d", name, code, want.code)
+		}
+		for _, text := range want.says {
+			if !strings.Contains(stderr.String(), text) {
+				t.Errorf("%s: ur models pull says %q, without %q", name, stderr.String(), text)
+			}
+		}
+	}
+}
+
 // A chunk that fails its check every time stops the pull with download_corrupt naming the chunk.
 func TestUrModelsPullReportsCorruptChunk(t *testing.T) {
 	chunk := 37
@@ -576,6 +621,47 @@ func TestUrModelsShowsHarnessStrength(t *testing.T) {
 			!strings.Contains(output.stdout.String(), `"measured":`) {
 			t.Fatalf("model catalog %d: %s", code, output.stdout)
 		}
+	}
+}
+
+// A model that failed the Harness probe says so under its strength, with the day and what failed. One that passed, or that
+// nobody probed, says nothing of it.
+func TestUrModelsSaysWhyAModelGetsNoHarnessRun(t *testing.T) {
+	const line = "    no harness runs: it failed the Harness probe there on 2026-12-20: "
+	for _, test := range []struct {
+		probe *sidecar.HarnessProbe
+		want  bool
+	}{
+		{},
+		{probe: &sidecar.HarnessProbe{ProbedOn: "2026-12-20", Quantization: "fp8"}},
+		{probe: &sidecar.HarnessProbe{ProbedOn: "2026-12-20", Quantization: "fp8", Failed: []sidecar.HarnessProbeCheck{sidecar.HarnessProbeReasoning}}, want: true},
+	} {
+		catalog := testUrModelsListing()
+		entry := catalog.Entries[1]
+		entry.HarnessStrength, entry.Probe = sidecar.HarnessStrengthStrong, test.probe
+		stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {catalog}}}
+		cli, output, _ := testUrModelsCli(t, stand)
+		code := cli.main(t.Context(), []string{"ur", "models", "show", entry.Name})
+		if printed := output.stdout.String(); code != urExitOk || !strings.Contains(printed, urHarnessStrengthExplanation) || strings.Contains(printed, line) != test.want ||
+			strings.Contains(printed, "no harness runs") != test.want {
+			t.Errorf("ur models show answered %d for the probe %+v: %s %s", code, test.probe, printed, output.stderr)
+		}
+	}
+}
+
+// A plan's list is the company's own, so its rows are unsigned, and the terminal still names the strength of each: weak
+// for a model the signed policy marks, strong for any other (HSTR-2).
+func TestUrModelsShowsPlanStrength(t *testing.T) {
+	entry := &sidecar.InferModelsEntry{Name: "chatgpt-plain-off", Names: []string{"chatgpt-plain-off"}, Provider: sidecar.PlanIdChatGpt, Kind: sidecar.InferCatalogKindPlan,
+		Label: sidecar.ComputeLabelNone, PlanName: "your ChatGPT plan", HarnessStrength: sidecar.HarnessStrengthWeak, Frontier: true}
+	for _, want := range []string{"harness: weak (frontier-class, not yet measured)", "harness: strong (not yet measured)"} {
+		stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {&sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{entry}}}}}
+		cli, output, _ := testUrModelsCli(t, stand)
+		code := cli.main(t.Context(), []string{"ur", "models", "show", entry.Name})
+		if printed := output.stdout.String(); code != urExitOk || !strings.Contains(printed, entry.Name) || !strings.Contains(printed, want+"\n    "+urHarnessStrengthExplanation) {
+			t.Errorf("ur models show answered %d without %q: %s %s", code, want, printed, output.stderr)
+		}
+		entry.HarnessStrength, entry.Frontier = sidecar.HarnessStrengthStrong, false
 	}
 }
 

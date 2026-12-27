@@ -123,17 +123,27 @@ func (self *BridgeFiler) shareRenewer(client *ConfigClient) (*BridgeShareSignerR
 	})
 }
 
-// Renews the shares this device took while client follows the network's log: at the start, each hour, and at each entry of
-// the log, which a new generation or a share's end comes with. A pass costs a look into this device's own store where it
-// took none.
-func (self *Sidecar) runShareRenewals(client *ConfigClient) {
-	clock, interval := self.settings.ClockOrReal(), DefaultBridgeShareSignerSettings().RenewInterval
+// Renews the shares this device took while client follows the network's log: at the start, each hour, at each entry of
+// the log, which a new generation or a share's end comes with, and once taken's channel says that this device got a newer
+// key of the config repo, which it writes a signer's file under. A pass that left a due signer unwritten is followed by
+// another after RenewRetryInterval, each further one after twice as long up to RenewRetryMaxInterval: a removed device
+// holds the old signer until one lands. A pass costs a look into this device's own store where it took none.
+func (self *Sidecar) runShareRenewals(client *ConfigClient, taken func() <-chan struct{}) {
+	clock, settings := self.settings.ClockOrReal(), DefaultBridgeShareSignerSettings()
+	retryInterval := time.Duration(0)
 	landed := make(chan struct{}, 1)
 	remove := client.AddEntryCallback(func(entry *SidecarAuthorityEntry) { configSignal(landed) })
 	defer remove()
 	for client.ctx.Err() == nil {
-		if err := self.renewShares(client); err != nil && client.ctx.Err() == nil {
+		// before the pass, so a key taken while it runs is not missed
+		keyTaken := taken()
+		interval := settings.RenewInterval
+		if err := self.renewShares(client); err == nil {
+			retryInterval = 0
+		} else if client.ctx.Err() == nil {
 			self.log.Warningf("[bridge]a share was not renewed: %s", err)
+			retryInterval = min(max(2*retryInterval, settings.RenewRetryInterval), settings.RenewRetryMaxInterval)
+			interval = min(interval, retryInterval)
 		}
 		if client.ctx.Err() != nil {
 			return
@@ -152,6 +162,7 @@ func (self *Sidecar) runShareRenewals(client *ConfigClient) {
 			case <-landed:
 			default:
 			}
+		case <-keyTaken:
 		case <-clock.After(interval):
 		}
 	}

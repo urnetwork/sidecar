@@ -129,6 +129,9 @@ type WebSearchToolArgs struct {
 	Disclosures WebSearchDisclosures
 	// FETCH-M13-04's list; nil refuses every URL or host in a tainted run's query.
 	RunUrls WebSearchRunUrls
+	// The budgets that a surface's search spends for the one open run among these, as that run's own searches do; nil for
+	// none.
+	RunBudgets func(runIds []Id) []*ComputeBudget
 	// The locale the disclosure's line is read in; empty for the registry's default.
 	Locale string
 	// Nil reads real time.
@@ -151,6 +154,7 @@ type WebSearchTool struct {
 	network     WebSearchNetworkPolicy
 	disclosures WebSearchDisclosures
 	runUrls     WebSearchRunUrls
+	runBudgets  func(runIds []Id) []*ComputeBudget
 	locale      string
 	clock       Clock
 	log         Logger
@@ -186,6 +190,7 @@ func NewWebSearchTool(args *WebSearchToolArgs) (*WebSearchTool, error) {
 		network:       args.Network,
 		disclosures:   args.Disclosures,
 		runUrls:       args.RunUrls,
+		runBudgets:    args.RunBudgets,
 		locale:        args.Locale,
 		clock:         clock,
 		log:           log,
@@ -537,6 +542,10 @@ func (self *WebSearchTool) checkQuery(ctx context.Context, call *HarnessCall, ar
 // A tainted run's search names only URLs and hosts the run may fetch, the run as it reads now.
 func (self *WebSearchTool) checkListed(call *HarnessCall, check *WebSearchQueryCheck) error {
 	if run := call.Run(); run != nil && run.Tainted() {
+		if fetchRunUrls, ok := self.runUrls.(*FetchRunUrls); ok {
+			// a run that has fetched nothing has not yet read its person's own URLs into the list
+			fetchRunUrls.Sync(&fetchHarnessRunView{run: run})
+		}
 		if _, unlisted := check.unlisted(self.runUrls, run.Id()); unlisted {
 			return webSearchRefusal(WebSearchCodeUnlistedUrl, nil, "this run read untrusted content, and its search names a URL or host it may not fetch")
 		}
@@ -669,6 +678,7 @@ func (self *WebSearchTool) Execute(ctx context.Context, callId string, args []by
 		TierOff:    may.tierOff,
 		AllowsTier: self.allowsTier,
 		AgentId:    &billingAgentId,
+		RunBudgets: call.agent.searchBudgets(),
 		BeforePay: func(payment *WebSearchPayment) error {
 			payments = append(payments, payment)
 			details, err := json.Marshal(map[string]any{

@@ -26,9 +26,9 @@
 //	                                            Fs98World), serves storage.designate: a hook's and an MCP session and an
 //	                                            unconfirmed control call never reach it, and the confirmed act is refused
 //	                                            STORAGE_REFUSED on Pro, for a read_only subject, for one the log does not
-//	                                            admit, for another device while no files can move there (owner decision
-//	                                            1473), and for a second store indexer once the first stands, nothing
-//	                                            signed; the twin designates the desk itself, which every reader names
+//	                                            admit, and for a member's device once an Owner's stands, nothing signed;
+//	                                            an Owner's next device is named and the one before it is an indexer no
+//	                                            more; the twin designates the desk itself, which every reader names
 //	                                            the store indexer. The network was Pro when the desk first read its tier,
 //	                                            so its store in use is the hosted one where its acts post: a Community
 //	                                            device's own island log is seeded by no track yet
@@ -1392,15 +1392,15 @@ func Fs129OnlineWithANetworkListener(_ *Net) *Schedule {
 }
 
 // The designation clause's world: sidecartest's Fs98World, the owner's desk a real Sidecar in a real daemon serving
-// storage.designate beside the devices methods, and the owner's member's other devices, which a designation names: a
-// persistent daemon and a read_only one. The network was Pro when the desk first read its tier, so its store in use
+// storage.designate beside the devices methods, and the owner's member's other devices, which a designation names: two
+// persistent daemons and a read_only one, beside another member's daemon. The network was Pro when the desk first read its tier, so its store in use
 // is the hosted one, where it posts, as the network turns Community (an island's own log is seeded by no track yet).
 type fs129DesignateWorld struct {
 	world   *sidecartest.Fs98World
 	desk    *sidecartest.Fs98Host
 	devices map[string]*sidecartest.AdmissionDevice
-	// the desk's designation of itself landed
-	landed bool
+	// the device whose designation landed last, empty before any
+	holder string
 }
 
 func newFs129DesignateWorld() *fs129DesignateWorld {
@@ -1428,7 +1428,7 @@ func (self *fs129DesignateWorld) setup() *Step {
 					return err
 				}
 			}
-			for _, name := range []string{"server", "reader"} {
+			for _, name := range []string{"server", "spare server", "reader"} {
 				device := admission.Device(name, owner.MemberId)
 				capabilities := uint32(0)
 				if name == "reader" {
@@ -1437,6 +1437,7 @@ func (self *fs129DesignateWorld) setup() *Step {
 				admission.AdmitDevice(owner, device, capabilities)
 				self.devices[name] = device
 			}
+			_, self.devices["member's server"] = admission.ConsentedMember("colleague")
 			self.world.Settle()
 			self.setTier(net, "pro")
 			desk := self.desk.Sidecar.Sidecar()
@@ -1558,14 +1559,20 @@ func (self *fs129DesignateWorld) lands(subject string) func(ctx context.Context,
 			if indexerId, ok := self.desk.Sidecar.Sidecar().StoreIndexer(); !ok || indexerId != subjectId {
 				return fmt.Errorf("the desk names %v the store indexer, %t", indexerId, ok)
 			}
-			self.landed = true
+			// a move ends the designation of the holder before it in the same act (§11.13.1), so one device holds the store
+			for _, indexer := range self.world.Admission().State().Indexers() {
+				if indexer.SidecarId != subjectId {
+					return fmt.Errorf("the designation of %s left %v an indexer, its store %t", subject, indexer.SidecarId, indexer.Store)
+				}
+			}
+			self.holder = subject
 			return nil
 		})
 	}
 }
 
-// FS-129/store-indexer, after every step once the world stands: the readers name no store indexer before the desk's
-// designation of itself lands, and the desk after; a refused designation never lands.
+// FS-129/store-indexer, after every step once the world stands: the readers name no store indexer before the first
+// designation lands, and the device of the last one after; a refused designation never lands.
 func (self *fs129DesignateWorld) storeIndexerLanded() Invariant {
 	return NewInvariant("FS-129/store-indexer", func(ctx context.Context, oracle *Oracle) error {
 		if self.world == nil || self.devices["server"] == nil {
@@ -1573,10 +1580,10 @@ func (self *fs129DesignateWorld) storeIndexerLanded() Invariant {
 		}
 		indexer, ok := self.world.Admission().State().StoreIndexer()
 		switch {
-		case !self.landed && ok:
+		case self.holder == "" && ok:
 			return errors.New("the readers name a store indexer before any designation landed")
-		case self.landed && (!ok || indexer.SidecarId != self.devices["desk"].SidecarId):
-			return errors.New("the readers name another store indexer than the desk the designation named")
+		case self.holder != "" && (!ok || indexer.SidecarId != self.devices[self.holder].SidecarId):
+			return fmt.Errorf("the readers name another store indexer than the %s the designation named", self.holder)
 		}
 		return nil
 	})
@@ -1594,15 +1601,16 @@ func Fs129StoreDesignationsRefused(_ *Net) *Schedule {
 			{Actor: "owner", Action: world.community},
 			{Actor: "desk", Action: world.refused("reader", "holds no store")},
 			{Actor: "desk", Action: world.refused(sidecar.NewId().String(), "no admitted, standing sidecar")},
-			{Actor: "desk", Action: world.refused("server", "can't move into another device's storage yet")},
 			{Actor: "desk", Action: world.lands("desk")},
-			{Actor: "desk", Action: world.refused("server", "the store moves only by a migration")},
+			{Actor: "desk", Action: world.refused("member's server", "the store moves only to an Owner's own device")},
+			{Actor: "desk", Action: world.lands("server")},
+			{Actor: "desk", Action: world.lands("spare server")},
 			world.close(),
 		},
 		Check: []Invariant{world.storeIndexerLanded()},
 		// its Sidecars' connect clients run on the fake contract issuer, so it names T3, as its row does
 		Tiers:   []Tier{TierT2, TierT3},
-		Refuses: "a store designation from a hook's or an MCP session or unconfirmed, on Pro, of a read_only or unadmitted subject, of another device while the files can't move there, and of a second store indexer, each refused before anything is signed",
+		Refuses: "a store designation from a hook's or an MCP session or unconfirmed, on Pro, of a read_only or unadmitted subject, and of a member's device while an Owner's holds the store, each refused before anything is signed",
 	}
 }
 

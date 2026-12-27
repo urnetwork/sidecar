@@ -1138,6 +1138,8 @@ func testDohMx(owner string, host string) dnsmessage.Resource {
 func TestSmtpTlsIndependentMxReadsOnlyItsOwnAnswer(t *testing.T) {
 	world := newTestTlsWorld(t, nil)
 	chain := []*x509.Certificate{world.pki.leaf(t, testTlsHost).Leaf}
+	// what a later lookup may answer, so the refusal says that the MX lacked the lookup's half alone
+	unanswered := map[string]bool{"unusable": true, "servfail": true, "truncated": true, "malformed": true, "another question": true}
 	for name, forward := range map[string]testDohForwarder{
 		"unusable": func(qType dnsmessage.Type, domain string) ([]byte, bool) { return nil, false },
 		"servfail": func(qType dnsmessage.Type, domain string) ([]byte, bool) {
@@ -1165,8 +1167,8 @@ func TestSmtpTlsIndependentMxReadsOnlyItsOwnAnswer(t *testing.T) {
 	} {
 		authentication := newTestTlsCheck(t, world, forward, testTlsHost)
 		var refusal *sidecar.SmtpTlsRefusal
-		if err := authentication.VerifyPeer(chain); !errors.As(err, &refusal) || refusal.Kind != sidecar.SmtpTlsRefusalUnauthenticated {
-			t.Errorf("%s: %v", name, err)
+		if err := authentication.VerifyPeer(chain); !errors.As(err, &refusal) || refusal.Kind != sidecar.SmtpTlsRefusalUnauthenticated || refusal.MxUnanswered != unanswered[name] {
+			t.Errorf("%s: %v, %+v", name, err, refusal)
 		}
 	}
 

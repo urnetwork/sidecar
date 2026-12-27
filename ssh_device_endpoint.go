@@ -11,7 +11,6 @@ import (
 	"errors"
 	"net"
 	"sync"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
@@ -30,12 +29,16 @@ type SshDeviceEndpoint struct {
 	enclave  *sshEnclaveInstance
 	commands sshCommandHost
 	quote    func(context.Context, []byte, []byte) (*protocol.EnclaveEvidenceAnswer, error)
-	local    *sshDeviceIdentity
-	flow     SshDeviceFlow
-	target   *Harness
-	editor   remoteHarnessFileReceiver
-	writer   RecordWriter
-	clock    Clock
+	// Whether this enclave takes a session with no evidence asked of it:
+	// one in its person's own cloud, or a room that has no report to give.
+	// The device decides, and a nil or false answer requires the request.
+	unbound func() bool
+	local   *sshDeviceIdentity
+	flow    SshDeviceFlow
+	target  *Harness
+	editor  remoteHarnessFileReceiver
+	writer  RecordWriter
+	clock   Clock
 	// Pacing measures intervals independently of the registry and receipts.
 	pacing Clock
 
@@ -107,7 +110,11 @@ func (self *SshDeviceEndpoint) checkFlow(ctx context.Context, conn net.Conn, gra
 		subject.Id != grant.source.Id || subject.Deny != 0 {
 		return ErrSshDeviceKeyRefused
 	}
-	return grant.verify()
+	err = grant.verifyFollowed(ctx)
+	if err != nil && ctx.Err() == nil && self.target != nil && self.target.log != nil {
+		self.target.log.Infof("[ssh]device %s is refused here: %v", grant.source.Id, err)
+	}
+	return err
 }
 
 // Authenticate one client over one delivered flow. PublicKeyCallback
@@ -133,8 +140,18 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 			return nil, nil
 		},
 		VerifiedPublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey, _ *ssh.Permissions, algorithm string) (*ssh.Permissions, error) {
-			peer, live := self.local.registry.Sidecar(key)
-			if !live || algorithm != ssh.KeyAlgoED25519 || meta.User() != "agent" && (meta.User() != "root" || self.enclave == nil || self.commands == nil) {
+			var peer Id
+			if err := self.local.checkFollowed(ctx, func() error {
+				owner, live := self.local.registry.Sidecar(key)
+				if !live {
+					return ErrSshDeviceKeyRefused
+				}
+				peer = owner
+				return nil
+			}); err != nil {
+				return nil, err
+			}
+			if algorithm != ssh.KeyAlgoED25519 || meta.User() != "agent" && (meta.User() != "root" || self.enclave == nil || self.commands == nil) {
 				return nil, ErrSshDeviceKeyRefused
 			}
 			candidate := &sshDeviceGrant{
@@ -142,29 +159,16 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 				target: self.local.device, targetKey: self.local.signer.PublicKey(),
 				enclave: self.enclave,
 			}
+			// An agent's session is an attach until it signs a command's
+			// purpose, which then needs its own rule (command).
 			if meta.User() == "root" {
 				candidate.login = "root"
 			} else if self.enclave != nil && self.commands != nil {
 				// Select the signed policy class before checking the flow.
 				// Never retry a failed admission under another role.
-				state, at := self.local.registry.current()
-				if state == nil {
-					return nil, ErrSshDeviceKeyRefused
+				if err := self.local.checkFollowed(ctx, candidate.selectLogin); err != nil {
+					return nil, err
 				}
-				acl, err := state.Acl()
-				if err != nil {
-					return nil, ErrSshDeviceKeyRefused
-				}
-				now := time.UnixMilli(at)
-				if acl.HasDocument() && !self.enclave.permits(candidate, acl, now) &&
-					acl.requestedManagement(candidate.source, AclSidecarSubject(candidate.target), now, nil) == nil {
-					candidate.login = "agent"
-				}
-				if err := self.checkFlow(ctx, conn, candidate); err != nil || state != sshKeyConfigState(self.local.registry.client) {
-					return nil, ErrSshDeviceKeyRefused
-				}
-				grant = candidate
-				return &ssh.Permissions{}, nil
 			}
 			if err := self.checkFlow(ctx, conn, candidate); err != nil {
 				return nil, err
@@ -183,15 +187,19 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 		return ErrSshDeviceKeyRefused
 	}
 	defer self.release(grant.source.Id)
+	var next ssh.NewChannel
 	if self.enclave != nil {
-		if err := self.sessionEvidence(ctx, conn, server.SessionID(), requests, channels, grant); err != nil {
+		if next, err = self.sessionEvidence(ctx, conn, server.SessionID(), requests, channels, grant); err != nil {
 			return err
 		}
 	}
 	go ssh.DiscardRequests(requests)
-	next, ok := <-channels
-	if !ok {
-		return ErrHarnessRpcRefused
+	if next == nil {
+		offered, ok := <-channels
+		if !ok {
+			return ErrHarnessRpcRefused
+		}
+		next = offered
 	}
 	if next.ChannelType() != "session" || len(next.ExtraData()) != 0 {
 		next.Reject(ssh.Prohibited, "only a Harness session is available")
@@ -282,7 +290,7 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		}
 	} else if request.Type == sshHostsRequest || request.Type == sshLaunchRequest {
 		hosts := request.Type == sshHostsRequest
-		if len(grant.requested) != 0 || !request.WantReply || hosts && !sshVerifyHostsProof(request.Payload, grant.identity, expect, header) ||
+		if len(grant.requested) != 0 || grant.paired() || !request.WantReply || hosts && !sshVerifyHostsProof(request.Payload, grant.identity, expect, header) ||
 			!hosts && !sshVerifyLaunchProof(request.Payload, grant.identity, expect, header) ||
 			self.checkFlow(ctx, link.conn, grant) != nil {
 			request.Reply(false, nil)

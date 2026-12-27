@@ -101,7 +101,7 @@ func (self *ComputePersonClient) Checkout(ctx context.Context, args *ComputeChec
 	if err := self.call(ctx, http.MethodPost, "/compute/checkout", purchase, answer); err != nil {
 		return nil, true, err
 	}
-	checkout, err = answer.read(self.settings, purchase)
+	checkout, err = answer.checkout(self.settings, purchase.Tier)
 	return checkout, true, err
 }
 

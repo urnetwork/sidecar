@@ -10,6 +10,11 @@
 //	         moved as the store's tombstone in phase 7's place
 //	active   an abort back from moving, under the same migration
 //
+// At the destination of a whole move, moved gives back an arrival its migration will not finish: the repo stays at its
+// source, in the store of mode moved_to, and what was copied here is freed as a moved repo's is, after which another whole
+// move can bring the repo (place.go). Until then the arrival answers every other route 409 REPO_KEYING with arriving, which
+// says that the repo comes.
+//
 // A retry finds its own target state and answers 200 (transitionRepo's rule). moved_to is required for moved, the one
 // way a hosted source learns the destination's mode, and refused on the others. The repo/ CAS is P0 of kind
 // lifecycle, as DELETE's.

@@ -49,6 +49,14 @@ const (
 	evsBatchFormat1             byte = 1
 	evsBatchFormat2             byte = 2
 	evsBatchIndexEntryByteCount      = 8
+
+	// what the record of a push or a part holds beside its statement, its payload or part, its receipts and its staged
+	// bytes: the record's header, the lengths of its first two items, a part's checked version as an item, and a format-2
+	// tail's two lengths with the least purge list evs may add, a marked and replaced one of 4 bytes. A builder leaves
+	// it with the statement's bytes out of a record's 1 MiB (evs_statement.go)
+	evsBatchPushFramingByteCount = EvsBatchRecordHeaderByteCount + 2*4 + (4 + 8) + (2*4 + 4)
+	// an upload receipt's item length in a part's record
+	evsBatchItemLengthByteCount = 4
 )
 
 // A batch's header.
@@ -157,13 +165,15 @@ func (self *EvsBatchWriter) RecordCount() int {
 	return int(self.count)
 }
 
-// Whether a record of bodyByteCount fits: within 256 KiB with the rest, or alone within 1 MiB.
+// Whether a record of bodyByteCount fits: the batch within 256 KiB with the rest, or alone, the record itself within
+// 1 MiB, its batch's header, index and trailer beside it, as every reader takes one (parseEvsBatch, and each place's
+// length).
 func (self *EvsBatchWriter) Fits(bodyByteCount int) bool {
-	added := EvsBatchRecordHeaderByteCount + bodyByteCount + evsBatchIndexEntryByteCount
+	recordByteCount := EvsBatchRecordHeaderByteCount + bodyByteCount
 	if self.count == 0 {
-		return self.ByteCount()+added <= EvsBatchMaxRecordByteCount
+		return recordByteCount <= EvsBatchMaxRecordByteCount
 	}
-	return self.ByteCount()+added <= EvsBatchMaxByteCount
+	return self.ByteCount()+recordByteCount+evsBatchIndexEntryByteCount <= EvsBatchMaxByteCount
 }
 
 // Adds a record and gives its place in the batch, refusing one that does not fit.

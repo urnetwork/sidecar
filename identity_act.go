@@ -27,7 +27,9 @@
 //
 // Mode grants nothing (D-CORE-13): an act whose origin is not a person's confirmation, MCP's, a hook's or an
 // unconfirmed control call's, signs only §5.8's own-resource filings, a closed list of types (sidecarOwnResourceTypes),
-// and an outward one of those only after §5.4's gate (sidecar_gate.go) passed it.
+// and an outward one of those only after §5.4's gate (sidecar_gate.go) passed it; and the RepoCreate of an agents or an
+// agent repo, which registering an agent makes unasked (sidecarAgentRepoCreate), or of a Team's directory or team record,
+// in the act of the device that files them (sidecarTeamRepoCreate).
 //
 // On every leg: root Id, no connect type. An act is used by one goroutine; Run once.
 
@@ -69,6 +71,20 @@ const (
 // them (§16.6's countersign profile), or an error when the person refused or the key failed.
 type SidecarPresenceCheck func(countersignedBytes []byte) (*bridge.WebAuthnEvidence, error)
 
+// check as the request ctx carries asks it, nil for none: the person's time, which has an end of its own
+// (Ingest.PresencePromptTimeout), stands outside that request's bound (§5.8; QD-518). Counted within it, a person who
+// takes longer than the bound is told that the request timed out while the prompt stands, and answering it signs the act
+// all the same.
+func presenceCheckWithin(ctx context.Context, check SidecarPresenceCheck) SidecarPresenceCheck {
+	if check == nil {
+		return nil
+	}
+	return func(countersignedBytes []byte) (*bridge.WebAuthnEvidence, error) {
+		defer pauseRequest(ctx)()
+		return check(countersignedBytes)
+	}
+}
+
 // What a caller holds an act at, carried by the context Run takes (withSidecarActHold), for a remote-mode app's two
 // calls (§5.8; daemon_approvals.go, CORE-M8-03): once the act's statements are built and its countersigned bytes known,
 // and before any check or signature, Run hands the hold those bytes and whether the log covers them, then goes on with
@@ -103,16 +119,55 @@ var (
 )
 
 // §5.8's own-resource filings, signed from any mode: a GrantActivate of this sidecar's own approved request, a
-// GrantRevoke of a grant whose subject it is, its own BridgeAddress for its first map, and the BridgeRoute, BridgeMap
-// and BridgeWithdraw of its own rules. Closed: a type joins only with the design's change. Whether the resource is this
+// GrantRevoke of a grant whose subject it is, the ApprovalDelivery of an answer it signed on its person's word, its own
+// BridgeAddress for its first map, and the BridgeRoute, BridgeMap and BridgeWithdraw of its own rules. Closed: a type joins only with the design's change. Whether the resource is this
 // sidecar's own is the statement's verifier's rule (§8.8, §17), which refuses another's.
 var sidecarOwnResourceTypes = map[bridge.SignedType]bool{
-	bridge.SignedType_SIGNED_GRANT_ACTIVATE:  true,
-	bridge.SignedType_SIGNED_GRANT_REVOKE:    true,
-	bridge.SignedType_SIGNED_BRIDGE_ADDRESS:  true,
-	bridge.SignedType_SIGNED_BRIDGE_ROUTE:    true,
-	bridge.SignedType_SIGNED_BRIDGE_MAP:      true,
-	bridge.SignedType_SIGNED_BRIDGE_WITHDRAW: true,
+	bridge.SignedType_SIGNED_GRANT_ACTIVATE:    true,
+	bridge.SignedType_SIGNED_GRANT_REVOKE:      true,
+	bridge.SignedType_SIGNED_APPROVAL_DELIVERY: true,
+	bridge.SignedType_SIGNED_BRIDGE_ADDRESS:    true,
+	bridge.SignedType_SIGNED_BRIDGE_ROUTE:      true,
+	bridge.SignedType_SIGNED_BRIDGE_MAP:        true,
+	bridge.SignedType_SIGNED_BRIDGE_WITHDRAW:   true,
+}
+
+// Whether statement is the RepoCreate that registering an agent makes on any device, with nobody asked: the member's
+// agents repo, or an agent's own (DESIGN-COMPUTE §20.4, §20.5). The verifiers give either to the signer's own member, so
+// it hands nobody a right; every other kind of repo, and an inbox of any role, waits for the person.
+func sidecarAgentRepoCreate(signedType bridge.SignedType, statement proto.Message) bool {
+	create, ok := statement.(*protocol.RepoCreate)
+	return ok && signedType == bridge.SignedType_SIGNED_REPO_CREATE && create.GetInbox() == protocol.RepoInbox_REPO_INBOX_NONE &&
+		(create.GetKind() == protocol.RepoKind_REPO_KIND_AGENTS || create.GetKind() == protocol.RepoKind_REPO_KIND_AGENT)
+}
+
+// Whether statement is the RepoCreate of a Team's directory or team record, which a config writer's device files with
+// nobody asked (§7.5, §8.8; owner decision 303; team_repos.go). Only that device's own act may sign it so (teamRepo): one a
+// tool, a hook or an unconfirmed control call begins signs neither.
+func sidecarTeamRepoCreate(signedType bridge.SignedType, statement proto.Message) bool {
+	create, ok := statement.(*protocol.RepoCreate)
+	return ok && signedType == bridge.SignedType_SIGNED_REPO_CREATE && create.GetInbox() == protocol.RepoInbox_REPO_INBOX_NONE &&
+		(create.GetKind() == protocol.RepoKind_REPO_KIND_DIRECTORY || create.GetKind() == protocol.RepoKind_REPO_KIND_TEAM_RECORD)
+}
+
+// Whether statement makes the device sidecarId, itself, an admin of a repo: what a member's consented device files of its
+// member's mailbox once it holds the mailbox's key (§15.7, mail_component.go), and what a device files of a merged repo
+// that lost its last repo admin, to sign for what was moved in there (§11.13.1's vouch row, sidecar_moved_again.go), both
+// with nobody asked. Only that device's own act may sign it so (mailboxAdmin, movedAdmin). The verifiers take it for an
+// owner-bound repo from its owner's consented device alone, which reads the repo already, and elsewhere from a repo admin
+// or a config writer, so it hands nobody else a right.
+func sidecarMailboxAdminAdd(signedType bridge.SignedType, statement proto.Message, sidecarId Id) bool {
+	admin, ok := statement.(*protocol.RepoAdmin)
+	return ok && signedType == bridge.SignedType_SIGNED_REPO_ADMIN && admin.GetChange() == protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD &&
+		bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes())
+}
+
+// Whether statement is the RepoCreate of a general repo, which a device that a store left files on its own island for the
+// changes it held waiting (DESIGN 11.13.1's move row). Only that filing's own act may sign it so (leftRepo).
+func sidecarLeftRepoCreate(signedType bridge.SignedType, statement proto.Message) bool {
+	create, ok := statement.(*protocol.RepoCreate)
+	return ok && signedType == bridge.SignedType_SIGNED_REPO_CREATE && create.GetInbox() == protocol.RepoInbox_REPO_INBOX_NONE &&
+		create.GetKind() == protocol.RepoKind_REPO_KIND_GENERAL
 }
 
 // What an act runs on: its tunables.
@@ -145,6 +200,14 @@ type sidecarAct struct {
 	at         *bridge.AuthPin
 	random     io.Reader
 	statements []*sidecarActStatement
+	// The device's own filing of its Team's directory or team record, the one act that signs those unasked.
+	teamRepo bool
+	// The device's own filing of itself as an admin of its member's mailbox, the one act that signs that unasked.
+	mailboxAdmin bool
+	// The device's own filing of itself as an admin of a merged repo that has none left.
+	movedAdmin bool
+	// The device's own filing of a repo on its island for the changes a store that left it did not take.
+	leftRepo bool
 	// Set by a browser admission; its second statement depends on the first becoming verified config state.
 	browserTarget *Id
 	// set by CountersignedBytes and Countersign
@@ -153,8 +216,9 @@ type sidecarAct struct {
 	// the person's key confirms the act though the log asks none of it, which it then carries as it carries one the log
 	// asks for; never the other way round
 	keyed bool
-	// asked once the check passed and right before the first signature, nil for nothing to ask: what the person confirmed
-	// may no longer hold by then, and an error signs nothing
+	// Asked once the presence check or the hold has answered, right before anything is signed: a person may take minutes
+	// over either, the log moves on meanwhile, and what they confirmed may no longer hold. Its error signs nothing. Nil
+	// where the act means the same wherever the log stands.
 	ready func() error
 	// how long its statements last, 0 for StatementTimeout
 	lifetime time.Duration
@@ -191,7 +255,9 @@ func (self *Sidecar) newAct(origin SidecarActOrigin) (*sidecarAct, error) {
 
 // Adds statement, a §7.9 or §8.8 message whose field 1 is its StatementHeader, which Add sets: this network, the act's
 // pin, a fresh nonce and a not_after StatementTimeout from now. Refuses a type the identity key does not sign under a
-// statement purpose, and, unless the origin is a person's confirmation, any type but an own-resource filing.
+// statement purpose, and, unless the origin is a person's confirmation, any but an own-resource filing, the RepoCreate
+// of an agent's registration, or in the device's own filing that of its Team's directory or team record, of a repo its
+// island starts with, or its RepoAdmin of its member's mailbox.
 func (self *sidecarAct) Add(signedType bridge.SignedType, statement proto.Message) error {
 	return self.AddSealed(signedType, statement, nil)
 }
@@ -209,7 +275,9 @@ func (self *sidecarAct) AddSealed(signedType bridge.SignedType, statement proto.
 	if !ok || (purpose != bridge.SignedPurposeAuthority && purpose != bridge.SignedPurposeAcl && purpose != bridge.SignedPurposeBridge && !sidecarOwnResourceTypes[signedType]) {
 		return fmt.Errorf("%w: type %#x is no statement this act signs", ErrSidecarSignRefused, int32(signedType))
 	}
-	if self.origin != SidecarActConfirmed && !sidecarOwnResourceTypes[signedType] {
+	if self.origin != SidecarActConfirmed && !sidecarOwnResourceTypes[signedType] && !sidecarAgentRepoCreate(signedType, statement) &&
+		!(self.teamRepo && sidecarTeamRepoCreate(signedType, statement)) && !(self.leftRepo && sidecarLeftRepoCreate(signedType, statement)) &&
+		!((self.mailboxAdmin || self.movedAdmin) && sidecarMailboxAdminAdd(signedType, statement, self.identity.SidecarId)) {
 		return ErrSidecarActMode
 	}
 	atFork := self.signedAtFork(signedType, statement)
@@ -339,7 +407,7 @@ func (self *sidecarAct) statementId(index int) []byte {
 }
 
 // A statement's expiry uses the sequencer's clock. Its HTTP Date was reached by the time the response arrived,
-// so this bound keeps even the full seven-day default inside the verifier's window on a fast device.
+// so a device whose clock runs fast reads it no later than it is, until that clock is set again.
 func (self *Sidecar) statementTime() time.Time {
 	if self.sidecarApi != nil {
 		return self.sidecarApi.statementTime()
@@ -347,9 +415,54 @@ func (self *Sidecar) statementTime() time.Time {
 	return self.clock.Now()
 }
 
-// Adds the configured timeout to the statement clock, limiting the timeout to the verifier's maximum lifetime.
+// Whether statementTime is the sequencer's time by now: before api's first answer it is what this device's clock shows,
+// which may be ahead or behind by any time.
+func (self *Sidecar) statementClockRead() bool {
+	return self.sidecarApi == nil || self.sidecarApi.clockRead()
+}
+
+// The clock of a network's key client, its MLS engine and its reader key's upkeep: this device's waits, and the time
+// its statements are dated by. A key delivery dated by a clock ten minutes fast stands at gkm, which takes one delivery
+// for a recipient, and the recipient judges none before its time has come (§10.9): a device admitted beside that one
+// would wait those minutes for its first key.
+func (self *Sidecar) statementClock() Clock {
+	return &sidecarStatementClock{Clock: self.clock, sidecar: self}
+}
+
+// The device's clock, moved to the time its statements carry.
+type sidecarStatementClock struct {
+	Clock
+	sidecar *Sidecar
+}
+
+// The time a statement signed now carries.
+func (self *sidecarStatementClock) Now() time.Time {
+	return self.sidecar.statementTime()
+}
+
+// See ClockAt: a wait for a time of this clock is one on the device's, for what that shows then.
+func (self *sidecarStatementClock) AfterAt(at time.Time) <-chan time.Time {
+	return ClockAfterAt(self.Clock, self.deviceTime(at))
+}
+
+// Calls function when statements carry at, set on the device's clock at the time that stands for it.
+func (self *sidecarStatementClock) AfterFuncAt(at time.Time, function func()) (stop func() bool) {
+	return ClockAfterFuncAt(self.Clock, self.deviceTime(at), function)
+}
+
+// What the device's clock shows when this one shows at.
+func (self *sidecarStatementClock) deviceTime(at time.Time) time.Time {
+	if self.sidecar.sidecarApi == nil {
+		return at
+	}
+	return at.Add(-self.sidecar.sidecarApi.statementOffset())
+}
+
+// Adds the configured timeout to the statement clock, limiting the timeout to the verifier's maximum lifetime less
+// StatementClockMargin, which a clock set forward since the sequencer's last answer uses up.
 func (self *Sidecar) statementNotAfterMs() int64 {
-	timeout := min(self.settings.statementTimeout(), time.Duration(configStatementMaxLifetimeMs)*time.Millisecond)
+	maxTimeout := time.Duration(configStatementMaxLifetimeMs)*time.Millisecond - max(0, self.settings.StatementClockMargin)
+	timeout := min(self.settings.statementTimeout(), maxTimeout)
 	return self.statementTime().Add(timeout).UnixMilli()
 }
 
@@ -639,7 +752,7 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 				signs = append(signs, presenceActSignOf(statement.purpose, statement.signedType, statement.body))
 			}
 			defer self.sidecar.presenceSigns.note(self.countersigned, func() []*ApprovalLine { return self.sidecar.signedActFacts(self.statements) }, signs...)()
-			return check(bytes.Clone(self.countersigned))
+			return presenceCheckWithin(ctx, check)(bytes.Clone(self.countersigned))
 		}()
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
@@ -703,12 +816,16 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 	return signedStatements, nil
 }
 
-// Run's second half: keep the removals and statements, then post the removals at api before the log statements.
+// Run's second half: keep the removals and statements, then post the removals at api before the log statements, but this
+// device's own, which goes after them.
 func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPendingStatement) ([]*bridge.AuthPin, error) {
 	// on Community, each revocation's removal at api is kept first (identity_remove_api.go)
 	removes, err := self.keepRemovesAtApi(signedStatements)
 	if err != nil {
 		return nil, err
+	}
+	for _, pending := range signedStatements {
+		self.sidecar.holdSignedVeto(pending.signed)
 	}
 	// every statement is kept before any is posted, so a kill between two posts retries the rest's same bytes
 	for index, pending := range signedStatements {
@@ -719,7 +836,15 @@ func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPen
 		}
 	}
 	// the removals at api go at once, ahead of the write queue and whatever the holder's state
-	self.sidecar.postRemovesAtApi(ctx, removes)
+	others, own := []*sidecarPendingRemove{}, []*sidecarPendingRemove{}
+	for _, remove := range removes {
+		if self.sidecar.signsOutThisDevice(remove.signed) {
+			own = append(own, remove)
+		} else {
+			others = append(others, remove)
+		}
+	}
+	self.sidecar.postRemovesAtApi(ctx, others)
 	pins := make([]*bridge.AuthPin, 0, len(signedStatements))
 	for _, pending := range signedStatements {
 		pin, err := self.sidecar.postPendingInOrder(ctx, pending)
@@ -734,6 +859,7 @@ func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPen
 		// nil for a stale revocation dropped unposted, its Worker holding a leaf again
 		pins = append(pins, pin)
 	}
+	self.sidecar.postRemovesAtApi(ctx, own)
 	return pins, nil
 }
 

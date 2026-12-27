@@ -117,6 +117,8 @@ type ComputeProviderHistoryEntry struct {
 	By string `json:"by"`
 	// What the gate's evidence is filed under, such as its report's SHA-256; a gate entry's alone.
 	Evidence string `json:"evidence,omitempty"`
+	// What the provider's written commitment on its hosts' places is filed under, where a pass was given one.
+	PlacesCommitment string `json:"places_commitment,omitempty"`
 	// A suspension's reason, or a note.
 	Note string `json:"note,omitempty"`
 }
@@ -177,6 +179,9 @@ type ComputeProviderGateResult struct {
 	By string
 	// Where its evidence is filed, such as its report's SHA-256; may be empty.
 	Evidence string
+	// Where the provider's written commitment is filed, to keep its hosts out of the places sidecar never pays for and to
+	// screen them continuously (§4.3.1), renewed at each check. A pass needs one from PlacesCommitmentTime on.
+	PlacesCommitment string
 	// Anything else; may be empty.
 	Note string
 }
@@ -193,6 +198,9 @@ var (
 	// A status change the row's status does not allow: a suspension of a provider not gated, a resumption of one not
 	// suspended, or a gate that is not the provider's own or G-PROV-any.
 	ErrComputeProviderTransition = errors.New("compute provider status change refused")
+	// A pass of a provider with anonymous holders that names no written commitment on its hosts' places, once it is asked
+	// for. Its check has failed until it gives one.
+	ErrComputeProviderPlacesCommitment = errors.New("no written commitment on its hosts' places")
 	// A slug this build does not know, or a row that disagrees with this build's table.
 	ErrComputeProviderUnknown = errors.New("no such compute provider")
 )
@@ -409,17 +417,20 @@ func scanComputeProviderRow(rows operator.DbRows) (*ComputeProviderRow, error) {
 
 // Records gate's result for id at at, moving its status by the rules above, and answers the row as it stands after.
 // A row not yet written is written listed first. A gate that is not id's own or G-PROV-any, and text past the
-// settings' bounds, are refused with nothing written.
+// settings' bounds, are refused with nothing written, and so is a pass without the commitment its provider owes.
 func (self *ComputeProviderStore) RecordGate(ctx context.Context, id ComputeProviderId, result *ComputeProviderGateResult, at time.Time) (*ComputeProviderRow, error) {
 	if result == nil {
 		return nil, fmt.Errorf("%w: no gate result", ErrComputeProviderTransition)
 	}
-	if err := self.checkText(result.By, result.Evidence, result.Note); err != nil {
+	if err := self.checkText(result.By, result.Evidence, result.PlacesCommitment, result.Note); err != nil {
 		return nil, err
 	}
 	// a gate that is not id's own or G-PROV-any is refused whatever the row reads, so before anything is written
 	if _, err := computeProviderGateTransition(id, ComputeProviderStatusListed, nil, result.Gate, result.Passed); err != nil {
 		return nil, err
+	}
+	if result.Passed && result.PlacesCommitment == "" && self.settings.placesCommitmentAsked(id, at) {
+		return nil, fmt.Errorf("%w: %s's check fails without it (§4.7)", ErrComputeProviderPlacesCommitment, id)
 	}
 	gateResult := ComputeProviderGateFail
 	if result.Passed {
@@ -431,14 +442,15 @@ func (self *ComputeProviderStore) RecordGate(ctx context.Context, id ComputeProv
 			return nil, err
 		}
 		return &ComputeProviderHistoryEntry{
-			Kind:     ComputeProviderHistoryGate,
-			Gate:     result.Gate,
-			Result:   gateResult,
-			From:     row.Status,
-			To:       to,
-			By:       result.By,
-			Evidence: result.Evidence,
-			Note:     result.Note,
+			Kind:             ComputeProviderHistoryGate,
+			Gate:             result.Gate,
+			Result:           gateResult,
+			From:             row.Status,
+			To:               to,
+			By:               result.By,
+			Evidence:         result.Evidence,
+			PlacesCommitment: result.PlacesCommitment,
+			Note:             result.Note,
 		}, nil
 	})
 }

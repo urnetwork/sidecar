@@ -172,7 +172,8 @@ func runUrShareAdd(ctx context.Context, cli *urCli, path string, countText strin
 	}
 	reply := &sidecar.DaemonShareAddReply{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodShareAdd, params, true, reply); err != nil {
-		return err
+		// its link is not printed, so a share that stands all the same is one nobody can get
+		return cli.unansweredError(ctx, err, fmt.Sprintf("ur share ls shows whether it is served, and ur share rm %s takes it away, since its link was not printed", token))
 	}
 	cli.printf("%s\n", sidecar.FormatShareLink(reply.NetworkLabel, reply.Token, reply.SidecarId, secret))
 	usesText := strconv.FormatUint(uint64(reply.Uses), 10)
@@ -196,8 +197,7 @@ func readUrShareLink(cli *urCli) (*sidecar.ShareLink, error) {
 			return nil, fmt.Errorf("stdin is a terminal, and a link typed there is read only from /dev/tty with echo off, which did not open (%w): pipe the link in instead", err)
 		}
 		defer tty.Close()
-		fmt.Fprint(tty, "share link (not echoed): ")
-		line, err = tty.readSecretLine()
+		line, err = tty.readSecretLine("share link (not echoed): ")
 		fmt.Fprint(tty, "\n")
 		if err != nil {
 			return nil, fmt.Errorf("no link was read from the terminal: %w", err)
@@ -250,24 +250,43 @@ func runUrShareGet(ctx context.Context, cli *urCli, link *sidecar.ShareLink, out
 	stream, closeSession, err := cli.openSocketSession(ctx, hello)
 	if err != nil {
 		part.Close()
-		return err
+		return urShareGetError(err)
 	}
 	defer closeSession()
 	if err := part.Get(stream, link); err != nil {
-		if errors.Is(err, sidecar.ErrShareMismatch) || errors.Is(err, sidecar.ErrShareRefused) {
-			return fmt.Errorf("%w: ur share get again resumes it", err)
-		}
-		return err
+		return urShareGetError(err)
 	}
 	cli.printf("got %s\n", out)
 	return nil
+}
+
+// A get's failure with what the person does next.
+func urShareGetError(err error) error {
+	next := ""
+	switch {
+	case errors.Is(err, sidecar.ErrShareStopped) || errors.Is(err, sidecar.ErrShareMismatch) || errors.Is(err, sidecar.ErrShareRefused):
+		next = "ur share get again resumes it"
+	case errors.Is(err, sidecar.ErrShareOutput):
+		next = "make room for it, and ur share get again resumes it"
+	case errors.Is(err, sidecar.ErrSocketOffline):
+		return urSocketOfflineError(err)
+	case errors.Is(err, sidecar.ErrSocketNoListener):
+		next = "the link was used up, was removed or has expired, or the sharer's device is off or out of this one's reach: ask the sharer"
+	case errors.Is(err, sidecar.ErrShareSpent) || errors.Is(err, sidecar.ErrShareChanged):
+		next = "ask the sharer for a new link"
+	case errors.Is(err, sidecar.ErrDaemonSocketNoNetwork):
+		next = "a link works only on devices of the sharer's network"
+	default:
+		return err
+	}
+	return fmt.Errorf("%w: %s", err, next)
 }
 
 func runUrShareRemove(ctx context.Context, cli *urCli, token string, network string) error {
 	reply := &sidecar.DaemonShareRemoveReply{}
 	params := &sidecar.DaemonShareRemoveParams{Network: network, Token: token}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodShareRemove, params, false, reply); err != nil {
-		return err
+		return cli.unansweredError(ctx, err, "ur share ls shows whether its link still redeems")
 	}
 	cli.printf("removed: its streams reset and its link redeems nothing\n")
 	return nil

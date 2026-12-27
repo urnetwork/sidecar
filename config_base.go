@@ -185,7 +185,7 @@ func (self *ConfigLog) baseFork(kept *configKeptEntry, format string, a ...any) 
 }
 
 // A base entry at state, as §7.9's base row and DESIGN-DETAILS 5.2.4's ApplyBase say. Returns the next state, a fork,
-// or ErrConfigHeadUnavailable with nothing changed.
+// or, with nothing changed, ErrConfigHeadUnavailable or ErrConfigSignerKeyWaits.
 func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rowsSource ConfigRowsSource) (*ConfigState, error) {
 	if rowsSource == nil {
 		rowsSource = ConfigNoRowsSource{}
@@ -224,7 +224,11 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 	if state.base != nil {
 		previousHeader = state.base.header
 	}
-	if _, err := bridge.VerifyBaseKeylessDigest(kept.entry, state.IdentityKey(signerId), rowsDigest[:], rowsByteCount, previousHeader); err != nil {
+	signerKey, err := state.findIdentityKey(signerId)
+	if err != nil {
+		return nil, fmt.Errorf("base %d: %w: %w", kept.n, ErrConfigSignerKeyWaits, err)
+	}
+	if _, err := bridge.VerifyBaseKeylessDigest(kept.entry, signerKey, rowsDigest[:], rowsByteCount, previousHeader); err != nil {
 		return nil, self.baseFork(kept, "%v", err)
 	}
 	kept.baseSignerId = &signerId
@@ -941,6 +945,9 @@ func (self *ConfigLog) reapplyTail(next *configStateBuilder, foldedThrough uint6
 				return err
 			}
 			if taken {
+				// as an entry this reader judged keeps it, for what is read back from the entries: an answer delivered to
+				// a requester, an activation's approvals, a denial the bridges hold
+				kept.statement = statement
 				kept.verdict.SignedType, kept.verdict.StatementId = statement.signedType, statement.id
 				if verdict == configTailCompleted {
 					kept.verdict.CompletedProposalId = configCompletedProposalId(statement)

@@ -80,6 +80,8 @@ var (
 	errMcpRecordUnavailable = NewMcpError(McpCodeUnavailable, "this daemon holds no record for the network yet: run ur status in your own terminal", true)
 	errMcpRecordLog         = NewMcpError(McpCodeFailedPrecondition,
 		"this sidecar does not read that log: name vault, team, directory or the id of a log it reads", false)
+	errMcpRecordUnread = NewMcpError(McpCodeUnavailable,
+		"this daemon has not read the network's config yet, so it cannot say which logs there are: try again in a moment", true)
 	errMcpRecordCursor   = NewMcpError(McpCodeInvalidArguments, "the cursor is not one this tool gave for that log", false)
 	errMcpRecordArgument = NewMcpError(McpCodeInvalidArguments,
 		"an id is 32 lowercase hex (64 for an action), a time RFC 3339, kind a record kind's name and untrusted withhold or include", false)
@@ -105,6 +107,8 @@ func mcpRecordError(err error) error {
 		return err
 	case errors.Is(err, sidecar.ErrSidecarStoreLocked):
 		return errMcpLocked
+	case errors.Is(err, sidecar.ErrRecordLogUnread):
+		return errMcpRecordUnread
 	case errors.Is(err, sidecar.ErrRecordProjectionLog):
 		return errMcpRecordLog
 	case errors.Is(err, sidecar.ErrRecordProjectionCursor):
@@ -149,6 +153,15 @@ func mcpRecordId(text string) (*sidecar.Id, error) {
 		return nil, errMcpRecordArgument
 	}
 	return &id, nil
+}
+
+// An approval's id argument, nil for "": as the outward tools answer the one they wait on (Id.String), which is how an
+// agent has it, or as approval_status's own rows write it.
+func mcpApprovalId(text string) (*sidecar.Id, error) {
+	if id, err := sidecar.ParseId(text); err == nil && id.String() == text {
+		return &id, nil
+	}
+	return mcpRecordId(text)
 }
 
 // An action id argument in 64 lowercase hex, nil for "".
@@ -214,7 +227,8 @@ func mcpRecordFence(result *McpResult, value any) any {
 }
 
 // The names of the vault and the team record where each resolves for this sidecar and §8 allows read on it, at clock's
-// now; errMcpNotAllowed when none is, errMcpRecordLog when none resolves.
+// now; errMcpNotAllowed when none is, errMcpRecordLog when none resolves, or errMcpRecordUnread before the config is
+// read.
 func mcpRecordAllowedLogs(record McpRecord, clock sidecar.Clock, call *McpCall) ([]string, error) {
 	network, ok := mcpToolNetworkOf(call)
 	if !ok {
@@ -224,6 +238,9 @@ func mcpRecordAllowedLogs(record McpRecord, clock sidecar.Clock, call *McpCall) 
 	resolved := false
 	for _, name := range []string{sidecar.RecordProjectionLogVault, sidecar.RecordProjectionLogTeam} {
 		log, err := record.ResolveLog(name)
+		if errors.Is(err, sidecar.ErrRecordLogUnread) {
+			return nil, errMcpRecordUnread
+		}
 		if err != nil {
 			continue
 		}
@@ -421,19 +438,22 @@ type mcpRunCoverageIn struct {
 
 // One run's coverage row.
 type mcpRunCoverageRowOut struct {
-	RunId    string   `json:"run_id"`
-	Log      string   `json:"log"`
-	Harness  string   `json:"harness,omitempty"`
-	Version  string   `json:"version,omitempty"`
-	Sources  []string `json:"sources"`
-	Gaps     []string `json:"gaps"`
-	FirstSeq uint64   `json:"first_seq"`
-	LastSeq  uint64   `json:"last_seq"`
-	Ended    bool     `json:"ended"`
-	Open     bool     `json:"open,omitempty"`
-	Time     string   `json:"time"`
-	Trust    string   `json:"trust"`
-	Stub     bool     `json:"stub,omitempty"`
+	RunId   string   `json:"run_id"`
+	Log     string   `json:"log"`
+	Harness string   `json:"harness,omitempty"`
+	Version string   `json:"version,omitempty"`
+	Sources []string `json:"sources"`
+	Gaps    []string `json:"gaps"`
+	// How the run found files and what became of those opened from it, in counts alone. The row's private counts are the
+	// person's, and no agent is told them (DESIGN-COMPUTE §37.22).
+	Files    *sidecar.RunFileCounts `json:"files,omitempty"`
+	FirstSeq uint64                 `json:"first_seq"`
+	LastSeq  uint64                 `json:"last_seq"`
+	Ended    bool                   `json:"ended"`
+	Open     bool                   `json:"open,omitempty"`
+	Time     string                 `json:"time"`
+	Trust    string                 `json:"trust"`
+	Stub     bool                   `json:"stub,omitempty"`
 }
 
 // run_coverage's data.
@@ -652,6 +672,7 @@ func addRecordTools(catalog *McpCatalog, recordOf mcpRecordOfFunction) {
 				Version:  row.Version,
 				Sources:  append([]string{}, row.Sources...),
 				Gaps:     append([]string{}, row.Gaps...),
+				Files:    row.Files,
 				FirstSeq: row.FirstSeq,
 				LastSeq:  row.LastSeq,
 				Ended:    row.Ended,
@@ -695,7 +716,7 @@ func addRecordTools(catalog *McpCatalog, recordOf mcpRecordOfFunction) {
 			return nil, err
 		}
 		args := &sidecar.RecordApprovalArgs{Logs: logs, LedgerOnly: len(logs) == 0, Cursor: in.Cursor}
-		if args.ApprovalId, err = mcpRecordId(in.Approval); err != nil {
+		if args.ApprovalId, err = mcpApprovalId(in.Approval); err != nil {
 			return nil, err
 		}
 		if args.RunId, err = mcpRecordId(in.Run); err != nil {

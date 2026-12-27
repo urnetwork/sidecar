@@ -1,11 +1,14 @@
 package computeservice
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -21,6 +24,12 @@ type testEnclaveLifecycleStore struct {
 	fence         int64
 	afterAccept   func(*EnclaveRecord)
 	afterCreating func(*enclaveLease)
+	reviews       int
+	monthOff      *bool
+	// Refuses every new incarnation, as the limits do; nil for none.
+	acceptErr error
+	// The network behind every record is deleted, so its account is closed.
+	accountClosed bool
 }
 
 func (self *testEnclaveLifecycleStore) accept(ctx context.Context, requested *EnclaveRecord, start bool, limits enclaveLaunchLimits) (*EnclaveRecord, error) {
@@ -31,18 +40,28 @@ func (self *testEnclaveLifecycleStore) accept(ctx context.Context, requested *En
 		copy := *existing
 		return &copy, nil
 	}
-	if self.record != nil && self.record.Ref.EnclaveId == requested.Ref.EnclaveId {
+	last := self.record
+	for ref, record := range self.records {
+		if ref.EnclaveId == requested.Ref.EnclaveId && (last.Ref.EnclaveId != ref.EnclaveId || last.Ref.Incarnation < ref.Incarnation) {
+			last = record
+		}
+	}
+	if last != nil && last.Ref.EnclaveId == requested.Ref.EnclaveId {
 		if !start {
 			return nil, ErrEnclaveConflict
 		}
-		if err := enclaveCheckStart(requested, self.record, limits.tryMaxCount); err != nil {
+		if err := enclaveCheckStart(requested, last, limits.tryMaxCount); err != nil {
 			return nil, err
 		}
 	} else if start {
 		return nil, ErrEnclaveNotFound
 	}
+	if self.acceptErr != nil {
+		return nil, self.acceptErr
+	}
 	copy := *requested
 	self.record = &copy
+	self.monthOff = limits.monthOff
 	if self.records == nil {
 		self.records = map[EnclaveIncarnation]*EnclaveRecord{}
 		self.events = map[EnclaveIncarnation][]enclaveRunWindowState{}
@@ -114,6 +133,66 @@ func (self *testEnclaveLifecycleStore) Read(ctx context.Context, ref EnclaveInca
 	return &copy, nil
 }
 
+func (self *testEnclaveLifecycleStore) seen(ctx context.Context, ref EnclaveIncarnation, at time.Time) error {
+	if record := self.records[ref]; record != nil && record.State == enclaveRunning && record.LastSeenTime.Before(at) {
+		next := *record
+		next.LastSeenTime = at
+		self.records[ref] = &next
+		if self.record != nil && self.record.Ref == ref {
+			self.record = &next
+		}
+	}
+	return nil
+}
+
+// The rooms of one page, as the store's query selects them.
+func (self *testEnclaveLifecycleStore) reviewRooms(ctx context.Context, before enclaveReviewTimes, limit int, after *EnclaveIncarnation) ([]*EnclaveRecord, error) {
+	var from EnclaveIncarnation
+	if after != nil {
+		from = *after
+	}
+	self.reviews++
+	records := []*EnclaveRecord{}
+	for ref, record := range self.records {
+		expired, timed := before[record.State]
+		due := timed && !record.StateTime.After(expired) || record.State == enclaveRunning ||
+			record.State == enclaveDeleting && record.RemovedTime.IsZero() || record.State == enclaveFailed && !record.VmGone && record.VmId != "" ||
+			self.accountClosed && record.RemovedTime.IsZero()
+		if due && 0 < bytes.Compare(ref.EnclaveId[:], from.EnclaveId[:]) {
+			copy := *record
+			copy.accountClosed = self.accountClosed
+			records = append(records, &copy)
+		}
+	}
+	slices.SortFunc(records, func(a, b *EnclaveRecord) int { return bytes.Compare(a.Ref.EnclaveId[:], b.Ref.EnclaveId[:]) })
+	return records[:min(limit, len(records))], nil
+}
+
+// A list against the records, as the store's queries match it.
+func (self *testEnclaveLifecycleStore) matchRooms(ctx context.Context, roomIds []string, lostBefore time.Time, limit int) (*enclaveRoomListing, error) {
+	listing := &enclaveRoomListing{}
+	for _, roomId := range roomIds {
+		owned := false
+		for _, record := range self.records {
+			owned = owned || record.VmId == roomId
+		}
+		if !owned {
+			listing.unknown = append(listing.unknown, roomId)
+		}
+	}
+	for ref, record := range self.records {
+		switch record.State {
+		case enclaveRunning:
+			listing.incomplete = listing.incomplete || !record.VmGone && !slices.Contains(roomIds, record.VmId)
+		case enclaveFailed, enclaveStopping, enclaveDeleting:
+			if record.VmId == "" && !record.VmGone && !record.StateTime.After(lostBefore) && len(listing.lost) < limit {
+				listing.lost = append(listing.lost, ref)
+			}
+		}
+	}
+	return listing, nil
+}
+
 type testEnclaveLifecycleProvider struct {
 	ComputeProviderBase
 	state         ComputeVmState
@@ -123,6 +202,13 @@ type testEnclaveLifecycleProvider struct {
 	deleteCount   int
 	deletePending bool
 	onCreate      func()
+	// The account's rooms, or why they do not list.
+	listed  []*ComputeVm
+	listErr error
+}
+
+func (self *testEnclaveLifecycleProvider) ListVms(ctx context.Context) ([]*ComputeVm, error) {
+	return self.listed, self.listErr
 }
 
 func (self *testEnclaveLifecycleProvider) CreateVm(ctx context.Context, spec *ComputeVmSpec) (*ComputeVm, error) {
@@ -185,7 +271,7 @@ func newTestEnclaveLifecycle(t *testing.T) (*EnclaveOrchestrator, *testEnclaveLi
 	store := &testEnclaveLifecycleStore{}
 	orchestrator := &EnclaveOrchestrator{
 		store: store, provider: provider, redis: redis, firstHold: holds,
-		chainStop: &testEnclaveChainStop{}, clock: clock, settings: settings,
+		chainStop: &testEnclaveChainStop{}, clock: clock, settings: settings, unknownRooms: &enclaveUnknownRooms{},
 	}
 
 	networkId, enclaveId, sidecarId := sidecar.NewId(), sidecar.NewEnclaveId(), sidecar.NewId()

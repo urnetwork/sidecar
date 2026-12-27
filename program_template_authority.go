@@ -23,7 +23,7 @@ type programTemplateActivation struct {
 }
 
 // Reads the member's verified current history, including a local signed journal.
-// An activation must still be the head, never just an ancestor of the latest edit.
+// Nothing but the outcomes of its own runs may follow an activation, never another approval or a narrowed scope.
 func (self *ProgramStanding) templateActivation(ctx context.Context, scheduleId, entryId Id) (*programTemplateActivation, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -36,6 +36,8 @@ func (self *ProgramStanding) templateActivation(ctx context.Context, scheduleId,
 	if err != nil {
 		return nil, err
 	}
+	// the approved enclave proves the same activation from its own admission to the member's vault
+	store.scheduleReader = record.writer.sidecarId
 	vault, err := store.readableVault()
 	if err != nil {
 		return nil, err
@@ -44,18 +46,23 @@ func (self *ProgramStanding) templateActivation(ctx context.Context, scheduleId,
 	if err != nil {
 		return nil, err
 	}
-	if !catalog.complete {
-		return nil, ErrProgramStandingHistoryUnproved
-	}
-	heads, err := catalog.heads()
+	history, err := catalog.history()
 	if err != nil {
 		return nil, err
 	}
-	current := heads[scheduleId]
-	if current == nil || current.entryId != entryId || current.body.GetState() != programScheduleStateActive || len(current.body.GetNarrowedScopeJson()) != 0 {
+	head := history.heads[scheduleId]
+	if head == nil || head.body.GetState() != programScheduleStateActive || len(head.body.GetNarrowedScopeJson()) != 0 {
 		return nil, ErrProgramStandingNotCovered
 	}
-	body := current.body
+	// A run that comes due before the installation ends adds its outcome to the same approved schedule.
+	current, err := history.activation(head)
+	if err != nil {
+		return nil, err
+	}
+	if current.entryId != entryId {
+		return nil, ErrProgramStandingNotCovered
+	}
+	body := head.body
 	approvalId, err := IdFromBytes(body.GetApprovalId())
 	if err != nil || approvalId == (Id{}) {
 		return nil, ErrProgramStandingNotCovered
@@ -76,7 +83,10 @@ func (self *ProgramStanding) templateActivation(ctx context.Context, scheduleId,
 	if err != nil {
 		return nil, err
 	}
-	if start.Verdict != ProgramStandingProceed || start.Scope == nil || start.Version == nil || start.Scope.Template == nil ||
+	if start.Verdict != ProgramStandingProceed {
+		return nil, start.refused(ErrProgramStandingNotCovered)
+	}
+	if start.Scope == nil || start.Version == nil || start.Scope.Template == nil ||
 		start.Scope.Schedule.ProgramEntryId != start.Version.EntryId || start.Version.Program == nil || start.Version.Program.Template == nil {
 		return nil, ErrProgramStandingNotCovered
 	}
@@ -89,8 +99,11 @@ func (self *ProgramStanding) templateActivation(ctx context.Context, scheduleId,
 	if selected.DraftChange || grant.Template.DraftChange || selected.ScheduleId != scheduleId || selected.Schedule != grant.Schedule.Trigger || selected.Zone != grant.Schedule.Zone {
 		return nil, ErrProgramStandingNotCovered
 	}
-	request := &ProgramTemplateRequest{DraftModel: selected.DraftModel, Library: selected.Library, Template: grant.Template.Id, Repository: selected.Repository, Trigger: selected.Schedule, Zone: selected.Zone, Update: selected.Update, PreviewSha256: selected.PreviewSha256}
-	preview, _, _, err := self.planTemplate(ctx, request, start)
+	request := &ProgramTemplateRequest{DraftModel: selected.DraftModel, Library: selected.Library, Template: grant.Template.Id, Repository: selected.Repository, Trigger: selected.Schedule, Zone: selected.Zone, CodeOwner: selected.CodeOwner, Update: selected.Update, PreviewSha256: selected.PreviewSha256}
+	// The approval names one commit, model and enclave. A push to main, another recommendation or a new enclave since
+	// is none of its choices, so the preview is rebuilt from what the person read.
+	approved := &programTemplateApproved{Base: selected.Base, Model: selected.Model, RunnerId: runnerId, Runner: grant.Schedule.RunnerName}
+	preview, _, _, err := self.planTemplate(approved.bind(ctx), request, start)
 	if err != nil {
 		return nil, err
 	}

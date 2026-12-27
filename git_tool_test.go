@@ -148,7 +148,7 @@ func TestOutputCapSaysCut(t *testing.T) {
 		{stdout: "one\ntwo\nthree\n", limit: 9, wantOut: "one\ntwo\n[output cut: 8 of 14 bytes shown]\n", cut: true},
 		{stdout: "one\n", stderr: "warning: one\nwarning: two\n", limit: 18, wantOut: "one\n", wantErr: "warning: one\n[output cut: 17 of 30 bytes shown]\n", cut: true},
 	} {
-		stdout, stderr, cut := gitCapOutput(vector.stdout, vector.stderr, vector.limit)
+		stdout, stderr, cut := gitCapOutput(vector.stdout, vector.stderr, vector.limit, nil)
 		if stdout != vector.wantOut || stderr != vector.wantErr || cut != vector.cut {
 			t.Errorf("%q %q at %d: %q %q %v", vector.stdout, vector.stderr, vector.limit, stdout, stderr, cut)
 		}

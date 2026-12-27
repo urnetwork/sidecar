@@ -2,8 +2,9 @@
 // under deposit, and r, rw and admin also reach (QD-177). gkm resolves the repo's newest GroupForm, so a depositor
 // needs no group id, and answers the newest GenRotates after since, at most 64 (§10.14), each the stored Signed bytes,
 // which a depositor verifies under the depositor rule (§10.5): gkm proves nothing by serving them. With &until=<g> it
-// answers the newest 64 of those up to it, so a depositor whose pin, or the first generation it begins from, lies further
-// back reads the ladder in order, a page at a time, and never begins at what one answer happens to hold.
+// answers the newest 64 of those up to it, and with first=1 the first 64 after since instead, so a depositor whose pin,
+// or the first generation it begins from, lies further back than one answer reaches chains from it page by page, as a
+// reader does over GET gen, and never begins at what one answer happens to hold.
 //
 // The renewal duty (QD-065): a read whose newest GenRotate's drop key has under DropKeyRenewalWindow (7 days) left
 // before drop_not_after_ms hints pending to the repo's writers, at most once per DropKeyRenewalHintInterval (an hour)
@@ -41,8 +42,8 @@ func (self *GkmEngine) readGenerationBound(request *GkmRequest, name string) (ui
 	return generation, true
 }
 
-// GET /gkm/repos/<id>/drop-key?since=<g>[&until=<g>]: a GkmGenerationsReply of the repo's newest group's GenRotates
-// after since, and up to until where it is given, the newest 64 of them.
+// GET /gkm/repos/<id>/drop-key?since=<g>[&until=<g>][&first=1]: a GkmGenerationsReply of the repo's newest group's GenRotates
+// after since, and up to until where it is given, the newest 64 of them, or with first=1 the first 64.
 func (self *GkmEngine) serveDropKey(request *GkmRequest) {
 	since, ok := self.readSince(request)
 	if !ok {
@@ -52,7 +53,16 @@ func (self *GkmEngine) serveDropKey(request *GkmRequest) {
 	if !ok {
 		return
 	}
-	form, err := self.forms.latest(request.Ctx, request.Cluster, request.RepoId)
+	query := request.Http.URL.Query()
+	first, ok := request.readFlag(query, "first")
+	if !ok {
+		return
+	}
+	pinned, ok := request.pinnedRead(query)
+	if !ok || pinned && !request.checkRepoWhole() {
+		return
+	}
+	form, err := self.dropKeyForm(request, pinned)
 	if err != nil {
 		self.answerStoreError(request, err)
 		return
@@ -63,6 +73,10 @@ func (self *GkmEngine) serveDropKey(request *GkmRequest) {
 	}
 	groupId := form.GroupId
 	request.GroupId = &groupId
+	if arriving, err := self.wholeArriving(request); err != nil || arriving {
+		self.answerStoreError(request, err)
+		return
+	}
 	generations, err := self.generationNumbers(request.Ctx, request.Cluster, groupId, since)
 	if err != nil {
 		self.answerStoreError(request, err)
@@ -80,10 +94,15 @@ func (self *GkmEngine) serveDropKey(request *GkmRequest) {
 		}
 		generations = generations[:end]
 	}
-	if gkmDropKeyReplyMaxCount < len(generations) {
-		generations = generations[len(generations)-gkmDropKeyReplyMaxCount:]
+	served := generations
+	switch {
+	case len(generations) <= gkmDropKeyReplyMaxCount:
+	case first:
+		served = generations[:gkmDropKeyReplyMaxCount]
+	default:
+		served = generations[len(generations)-gkmDropKeyReplyMaxCount:]
 	}
-	signeds, err := self.readGenerations(request.Ctx, request.Cluster, groupId, generations)
+	signeds, err := self.readGenerations(request.Ctx, request.Cluster, groupId, served)
 	if err != nil {
 		self.answerStoreError(request, err)
 		return
@@ -92,6 +111,9 @@ func (self *GkmEngine) serveDropKey(request *GkmRequest) {
 		if facts, err := self.generationFacts(request.Ctx, request.Cluster, groupId, newest); err == nil {
 			self.hintDropKeyRenewal(request, groupId, facts)
 		}
+	}
+	if pinned && !request.checkRepoWhole() {
+		return
 	}
 	request.Reply(&protocol.GkmGenerationsReply{Generations: signeds})
 }

@@ -12,6 +12,9 @@
 //	         by it; an address's lease sends no update while it is off (resources_mail.go)
 //	enclave  the hosted incarnation uses the native Harness for mail and calendars (MAILCAL-M14-01). The MCP
 //	         socket mounted into the agents' container cannot reach the sponsor's data through these calls.
+//	         Nor do the evs tools and ur://evs read any other path of the mailbox there (mcpContainerMailbox)
+//	import   but a dedicated import's harness is an outside one and has no other way to them, so its reads are served,
+//	         each only once its person approved the crossing where its enclave reaches out (§43.8; tool.go)
 //	search   while it is off, the search tools leave out every hit in a mailbox's or a group inbox's mail families, as
 //	         their guard leaves out a hit it refuses (tools_search.go): the owner's answer to
 //	         mail-withheld-daemon-refusal-search-hits (QD-1696), the switch keeping mail from every MCP harness
@@ -31,6 +34,7 @@ import (
 	"errors"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -80,15 +84,44 @@ func mcpMailCalendarHostCheck(hosted *sidecar.Sidecar) error {
 	if state == nil {
 		return errMcpMailSwitchUnavailable
 	}
-	return mcpMailCalendarAdmissionCheck(state.SidecarRow(identity.SidecarId))
+	return mcpMailCalendarAdmissionCheck(state.SidecarRow(identity.SidecarId), hosted.ProgramImportWrites() != nil)
 }
 
-// Refuses an unknown admission or one whose daemon's MCP socket serves an enclave.
-func mcpMailCalendarAdmissionCheck(row *bridge.SidecarRow) error {
+// The refusal of a mailbox's repo on an enclave's MCP socket that is no import's, whatever path the call names; nil on
+// every other host, whose guard and grants decide.
+func (self *mcpSidecarNetwork) McpContainerMailbox() error {
+	if err := mcpMailCalendarHostCheck(self.Sidecar); errors.Is(err, errMcpMailCalendarEnclave) {
+		return err
+	}
+	return nil
+}
+
+// A network whose MCP socket may serve the agents' container of an enclave: the hosted Sidecar.
+type mcpContainerNetwork interface {
+	McpContainerMailbox() error
+}
+
+// Refuses a call that reaches a mailbox from an agents' container no import's review asks for, since a run there holds
+// the container and so none of its person's mail (DESIGN-COMPUTE §7.8, Q-HARN-11).
+func mcpContainerMailbox(network McpToolNetwork, accesses ...McpAccess) error {
+	container, ok := network.(mcpContainerNetwork)
+	if !ok {
+		return nil
+	}
+	for _, access := range accesses {
+		if access.Resource.Kind == sidecar.AclResourceRepo && network.RepoKind(access.Resource.RepoId) == protocol.RepoKind_REPO_KIND_MAILBOX {
+			return container.McpContainerMailbox()
+		}
+	}
+	return nil
+}
+
+// Refuses an unknown admission or one whose daemon's MCP socket serves an enclave that is no import's.
+func mcpMailCalendarAdmissionCheck(row *bridge.SidecarRow, imported bool) error {
 	if row == nil || row.GetRevokedAt() != 0 {
 		return errMcpMailSwitchUnavailable
 	}
-	if _, enclave := sidecar.ConfigRowEnclaveAdmission(row); enclave {
+	if admission, enclave := sidecar.ConfigRowEnclaveAdmission(row); enclave && !(imported && admission.Agents) {
 		return errMcpMailCalendarEnclave
 	}
 	return nil

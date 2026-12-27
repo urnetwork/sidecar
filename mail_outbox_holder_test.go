@@ -18,6 +18,8 @@
 //	         the holder's version while its change waits a conflict at once, and delivered whole
 //	list     away from the holder the outbox's store lists from the cache, a queued change over it, but o/ as
 //	         ListOutbox lists it and the sent copy's listings answer the holder's absence
+//	approved an approved recipient's record is read, written and removed with no wait for the holder: a send whose holder
+//	         leaves as it goes answers, its record in the queue beside its mail, and a removal goes behind the record
 //
 // Every wait of the test clock answers at once, so nothing sleeps.
 
@@ -31,6 +33,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The mailbox, its outbox for signer and the outbox's store over writer's repo, whose o/ and or/ paths of effectKey
@@ -168,6 +175,50 @@ func TestMailDesktopSendsWhileHolderAway(t *testing.T) {
 	}
 }
 
+// The store moves whole to another holder while an away-send waits: its record still joins the entry's change there, and
+// still goes in place of the record that joined it before, so both reach the next holder in one push.
+func TestMailRecordJoinsItsEntryAcrossAWholeMove(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	ctx := t.Context()
+	writer.commit(t, "notes/seed.txt", []byte("seed"))
+	effectKey := testMailOutboxEffectKey()
+	outbox, mailbox := newTestMailHolderOutbox(t, writer, newTestMailOutboxSigner(testMailId(0xd4)), effectKey)
+	writer.holder.goAway()
+	sendId := newMailOutboxSendId()
+	if queued, err := outbox.Queue(ctx, testMailOutboxQueueArgs(effectKey, testMailOutboxMessage(sendId))); err != nil || !queued.Created {
+		t.Fatalf("a queue away from the holder %+v: %v", queued, err)
+	}
+	updateTime := time.UnixMilli(testMailIngestPushMillis)
+	started := []*SmtpDomainOutcome{{Domain: "outside.example", Outcome: SmtpOutcomeQueued, UpdateTime: updateTime}}
+	sent := []*SmtpDomainOutcome{{Domain: "outside.example", Mode: SmtpModeBdat, Outcome: SmtpOutcomeSent, UpdateTime: updateTime, TlsLevel: SmtpTlsLevelDane}}
+	outboxPath, _ := MailOutboxPath(effectKey)
+	outcomePath, _ := MailOutcomePath(effectKey)
+
+	writer.holder.holderId = evsTestId("the next holder")
+	writer.hold(t)
+	for _, outcomes := range [][]*SmtpDomainOutcome{started, sent} {
+		if err := mailbox.WriteOutcomes(ctx, effectKey, outcomes); err != nil {
+			t.Fatalf("the record's write after the move: %v", err)
+		}
+		waiting, err := client.QueueWaiting(false)
+		if err != nil || len(waiting) != 1 || !slices.Equal(waiting[0].Paths, []string{outboxPath, outcomePath}) {
+			t.Fatalf("the waiting changes after the move %+v: %v", waiting, err)
+		}
+	}
+	writer.holder.comeBack()
+	pushes := writer.holder.pushCount()
+	if err := client.DeliverQueue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if delivered := writer.holder.pushCount() - pushes; delivered != 1 {
+		t.Fatalf("the away-send reached the next holder in %d pushes", delivered)
+	}
+	if named, read, err := mailbox.ReadSendOutcomes(ctx, effectKey); err != nil || named != sendId || len(read) != 1 || *read[0] != *sent[0] {
+		t.Fatalf("or/ at the next holder: %s %+v, %v", named, read, err)
+	}
+}
+
 // The round row (see the file header): the join waits out a delivery round's hold on the entry's change.
 func TestMailOutboxRecordWaitsOutARoundHoldingItsEntry(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
@@ -214,6 +265,46 @@ func TestMailOutboxRecordWaitsOutARoundHoldingItsEntry(t *testing.T) {
 	waiting, err := client.QueueWaiting(false)
 	if err != nil || len(waiting) != 1 || !slices.Equal(waiting[0].Paths, []string{outboxPath, outcomePath}) {
 		t.Fatalf("the waiting changes %+v: %v", waiting, err)
+	}
+}
+
+// The record approving a recipient stays with the device that wrote it while the holder is away, so its next message to
+// them asks nobody; one it never read is no record, answered without waiting for the holder (HOME-9).
+func TestMailApprovedRecipientStandsWhileTheHolderIsAway(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	ctx := context.Background()
+	writer.commit(t, "notes/seed.txt", []byte("seed"))
+	store := newMailEvsStore(writer.repo, nil, nil)
+	alias, approved, other := "sam@acme.root.example", "orders@outside.example", "other@outside.example"
+	settings := DefaultMailOutboxSettings()
+	for _, recipient := range []string{approved, other} {
+		writer.server.know(MailRecipientApprovalPath(alias, recipient))
+		record := &protocol.MailRecipientApproval{Alias: alias, Recipient: recipient}
+		content, err := proto.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if recipient == other {
+			// another device's: this one never read it
+			if _, err := store.Write(ctx, []*mailStoreWrite{{Path: MailRecipientApprovalPath(alias, recipient), Content: content}}); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := mailRecipientApprovalWrite(ctx, store, alias, recipient, content, 0, settings); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writer.holder.goAway()
+	away := mailOutboxStore(store)
+	if record, _, err := mailRecipientApprovalRead(ctx, away, alias, approved, settings); err != nil || record.GetRecipient() != approved {
+		t.Errorf("the record this device wrote, away from the holder: %+v, %v", record, err)
+	}
+	if _, _, err := mailRecipientApprovalRead(ctx, away, alias, other, settings); err == nil {
+		t.Error("a record this device never read stands away from the holder")
+	} else if _, away := EvsHolderOfflineOf(err); !away {
+		t.Errorf("a record this device never read, away from the holder: %v", err)
 	}
 }
 
@@ -338,5 +429,206 @@ func TestMailOutboxListsAtTheHolderWhileTheCacheLists(t *testing.T) {
 	}
 	if _, err := mailStoreHolderOf(store).listAtHolder(ctx, mailOutboxFamily); !SmtpMailboxHolderAway(err) {
 		t.Fatalf("o/ at the holder with a change queued: %v", err)
+	}
+}
+
+// The send's parts, with the member's mailbox in the store of a holder that can be away.
+type testMailHeldMailboxParts struct {
+	*mailSendTestParts
+	mailboxId Id
+	mailbox   mailStore
+}
+
+// The held store for the mailbox, and the world's own for any other repo.
+func (self *testMailHeldMailboxParts) store(repoId Id) mailStore {
+	if repoId == self.mailboxId {
+		return self.mailbox
+	}
+	return self.mailSendTestParts.store(repoId)
+}
+
+// A clock on which nobody waits for the holder: a read that would is given up, and whoever asked for it with it, as a
+// person who closes the window does.
+type testMailGivenUpClock struct {
+	Clock
+	holderWait time.Duration
+	giveUp     context.CancelFunc
+}
+
+// See Clock.
+func (self *testMailGivenUpClock) After(timeout time.Duration) <-chan time.Time {
+	if timeout == self.holderWait {
+		self.giveUp()
+	}
+	return self.Clock.After(timeout)
+}
+
+// Runs do over writer's client, and says whether it waited for the holder.
+func testMailWaitsForTheHolder(ctx context.Context, writer *evsQueueTestWriter, do func(ctx context.Context)) bool {
+	asked, giveUp := context.WithCancel(ctx)
+	defer giveUp()
+	client := writer.test.client
+	clock := client.clock
+	defer func() { client.clock = clock }()
+	client.clock = &testMailGivenUpClock{Clock: clock, holderWait: client.settings.OfflineReadRetryInterval, giveUp: giveUp}
+	do(asked)
+	return asked.Err() != nil
+}
+
+// The send world with the member's mailbox in writer's held store and a person's device decisions taken, the paths of
+// recipients' records known to the stand-in evs; and what approves a recipient as a done use does.
+func newTestMailHeldApprovals(t *testing.T, recipients ...string) (*evsQueueTestWriter, *MailApprovedRecipients, func(ctx context.Context, recipient string)) {
+	t.Helper()
+	world, parts, mailboxId := newMailSendTestWorld(t)
+	writer := newEvsQueueTestWriter(t)
+	writer.commit(t, "notes/seed.txt", []byte("seed"))
+	world.client.stateLock.Lock()
+	world.client.partsOverride = &testMailHeldMailboxParts{mailSendTestParts: parts, mailboxId: mailboxId, mailbox: newMailEvsStore(writer.repo, nil, nil)}
+	world.client.stateLock.Unlock()
+	accepting := &testMailApprovedState{}
+	binding, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := *binding
+	copied.SpendState = func() (SpendState, error) { return accepting, nil }
+	world.client.Bind(&copied)
+	for _, recipient := range recipients {
+		writer.server.know(MailRecipientApprovalPath(testMailSendFrom, recipient))
+	}
+	approved := world.client.ApprovedRecipients()
+	return writer, approved, func(ctx context.Context, recipient string) {
+		action := testMailApprovedAction(t, testMailSendFrom, recipient)
+		approved.Record(ctx, testMailSendFrom, []string{recipient}, [][]byte{accepting.decision(t, action)}, action.Bytes)
+	}
+}
+
+// A send asks for its recipients' standing approvals through the outbox's store. Away from the mailbox's holder the
+// recipient this device's person approved before needs no second question, and one that nobody approved here is asked
+// about at once: such a send waited for the holder to come back.
+func TestMailApprovedRecipientIsReadAwayFromTheHolderWithoutAWait(t *testing.T) {
+	const before, stranger = "before@outside.example", "stranger@outside.example"
+	writer, approved, approve := newTestMailHeldApprovals(t, before, stranger)
+	ctx := t.Context()
+	approve(ctx, before)
+	if !approved.ApprovedAll(ctx, testMailSendFrom, []string{before}) {
+		t.Fatal("beside its holder the record does not approve its pair")
+	}
+	writer.holder.goAway()
+	for _, row := range []struct {
+		recipient string
+		approved  bool
+	}{{recipient: before, approved: true}, {recipient: stranger}} {
+		if testMailWaitsForTheHolder(ctx, writer, func(ctx context.Context) {
+			if answer := approved.ApprovedAll(ctx, testMailSendFrom, []string{row.recipient}); answer != row.approved {
+				t.Errorf("away from the holder %s is approved %t", row.recipient, answer)
+			}
+		}) {
+			t.Errorf("a send to %s waits for the holder", row.recipient)
+		}
+	}
+}
+
+// A gate that passes a send on a person's decision, whose store's holder leaves as the effect starts: the spend found
+// the holder there (record_gate_spend.go), and nothing after it asks again.
+type testMailHolderLeavingGate struct {
+	testMailApprovedGate
+	leave func()
+}
+
+// See SidecarGate.
+func (self *testMailHolderLeavingGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+	self.leave()
+	return self.testMailApprovedGate.Authorize(ctx, action, decision)
+}
+
+// A person approves a send and the store's holder leaves as it goes. The mail waits in this device's queue and the
+// record of whom they approved beside it, so the send answers at once, the next one to that recipient asks nobody, and
+// the holder takes both when it is back. The record was read at the holder, and the send's answer waited for that.
+func TestMailApprovedSendAnswersThoughTheHolderLeavesAsItGoes(t *testing.T) {
+	const recipient = "friend@outside.example"
+	world := newMailSentHolderWorld(t)
+	ctx, writer := t.Context(), world.writer
+	path := MailRecipientApprovalPath(testMailSendFrom, recipient)
+	writer.server.know(path)
+	draft := &MailSendArgs{From: testMailSendFrom, To: []string{recipient}, Subject: "Dinner", Text: "Eight works."}
+	plan, err := world.client.planSend(ctx, draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	action, err := mailSendAction(draft, plan, world.client.sendSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepting := &testMailApprovedState{}
+	binding, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := *binding
+	copied.Gate = &testMailHolderLeavingGate{testMailApprovedGate: testMailApprovedGate{decision: accepting.decision(t, action)}, leave: writer.holder.goAway}
+	copied.SpendState = func() (SpendState, error) { return accepting, nil }
+	world.client.Bind(&copied)
+
+	var result *MailSendResult
+	if testMailWaitsForTheHolder(ctx, writer, func(ctx context.Context) {
+		result, err = world.client.Send(ctx, draft)
+	}) {
+		t.Error("the approved send waits for the holder before it answers")
+	}
+	if err != nil || len(result.Recipients) != 1 || result.Recipients[0].Outcome != MailSendQueued {
+		t.Fatalf("the approved send as the holder leaves: %+v, %v", result, err)
+	}
+	approved := world.client.ApprovedRecipients()
+	if testMailWaitsForTheHolder(ctx, writer, func(ctx context.Context) {
+		if !approved.ApprovedAll(ctx, testMailSendFrom, []string{recipient}) {
+			t.Error("the next send asks again about the recipient the person approved")
+		}
+	}) {
+		t.Error("the next send waits for the holder")
+	}
+	changes, err := writer.test.client.QueueWaiting(false)
+	if err != nil || len(changes) != 2 || !slices.Equal(changes[1].Paths, []string{path}) {
+		t.Fatalf("the mail and then the record do not wait: %+v, %v", changes, err)
+	}
+	writer.server.know(changes[0].Paths...)
+	writer.holder.comeBack()
+	writer.deliverAll(t, 1, false)
+	for _, change := range changes {
+		writer.requireCommitted(t, change.QueueId)
+	}
+	record, _, err := mailRecipientApprovalRead(ctx, world.holderParts.store(world.mailboxId), testMailSendFrom, recipient, approved.settings())
+	if err != nil || record.GetRecipient() != recipient {
+		t.Fatalf("the record at the holder: %+v, %v", record, err)
+	}
+}
+
+// A person takes back a recipient whose record still waits for the holder: the removal goes behind it, so the pair is
+// approved no more, here at once and at the holder once it is back.
+func TestMailApprovedRecipientTakenBackBeforeItsRecordReachesTheHolder(t *testing.T) {
+	const recipient = "meanwhile@outside.example"
+	writer, approved, approve := newTestMailHeldApprovals(t, recipient)
+	ctx := t.Context()
+	writer.holder.goAway()
+	if testMailWaitsForTheHolder(ctx, writer, func(ctx context.Context) { approve(ctx, recipient) }) {
+		t.Error("the record waits for the holder")
+	}
+	if !approved.ApprovedAll(ctx, testMailSendFrom, []string{recipient}) {
+		t.Fatal("the record that waits does not approve its pair")
+	}
+	if testMailWaitsForTheHolder(ctx, writer, func(ctx context.Context) {
+		if removed, err := approved.Remove(ctx, testMailSendFrom, recipient); err != nil || !removed {
+			t.Errorf("the person's removal: %t, %v", removed, err)
+		}
+	}) {
+		t.Error("the removal waits for the holder")
+	}
+	if approved.ApprovedAll(ctx, testMailSendFrom, []string{recipient}) {
+		t.Error("a removed record that waits approves")
+	}
+	writer.holder.comeBack()
+	writer.deliverAll(t, 1, false)
+	if approved.ApprovedAll(ctx, testMailSendFrom, []string{recipient}) {
+		t.Error("the record landed after its removal")
 	}
 }

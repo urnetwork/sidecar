@@ -50,6 +50,9 @@ const (
 	computeServiceJsonContentType = "application/json"
 	// The ClientKey's proof of one request (RFC 9449).
 	computeServiceDpopHeader = "DPoP"
+	// The capacity reason of an operation that had ended before the request came: computeservice's
+	// ComputeSearchCapacityReasonLedger and ComputeDirectCapacityLedger, which say nothing of what ended it.
+	computeServiceReasonLedger = "ledger"
 	// The component's name (compute_sidecar.go).
 	computeServiceComponentName = "compute-service"
 )
@@ -86,6 +89,9 @@ type ComputeServiceError struct {
 	Code string
 	// A word of the code's own set, such as insufficient_quota's balance or budget; empty for none.
 	Reason string
+	// insufficient_quota's budget and its period, day or month, where a budget refused; empty for none.
+	Budget string
+	Period string
 	// When to ask again; zero where the broker gave no time.
 	RetryAfter time.Duration
 	// device_limit's: how many devices the network's plan lets connect at once, and how many are in use.
@@ -123,6 +129,8 @@ func (self *ComputeServiceError) Is(target error) bool {
 type computeServiceRefusalBody struct {
 	Code         string `json:"code"`
 	Reason       string `json:"reason"`
+	Budget       string `json:"budget"`
+	Period       string `json:"period"`
 	RetryAfterMs int64  `json:"retry_after_ms"`
 }
 
@@ -241,20 +249,23 @@ type SidecarComputePlatform interface {
 }
 
 // The compute service client's http client on sidecar's platform: the platform's compute transport where it carries
-// one (SidecarComputePlatform), nil otherwise, so the client builds its own under §6.9's rule.
+// one (SidecarComputePlatform); api's where the host's dials go through a proxy, as ur's do under HTTPS_PROXY (DESIGN
+// §18.9's rung 2, which gives everything), its TLS under §6.9's rule too; nil otherwise, so the client builds its own
+// under that rule.
 func sidecarComputeServiceHttpClient(sidecar *Sidecar) *http.Client {
 	if sidecar.settings == nil || sidecar.settings.Connect == nil {
 		return nil
 	}
-	platform, ok := sidecar.settings.Connect.Platform.(SidecarComputePlatform)
-	if !ok {
-		return nil
+	connectSettings := sidecar.settings.Connect
+	if platform, ok := connectSettings.Platform.(SidecarComputePlatform); ok {
+		if transport := platform.ComputeTransport(); transport != nil {
+			return newComputeServiceHttpClient(transport)
+		}
 	}
-	transport := platform.ComputeTransport()
-	if transport == nil {
-		return nil
+	if strategySettings := connectSettings.ClientStrategySettings; strategySettings != nil && strategySettings.ProxySettings != nil && sidecar.sidecarApi != nil {
+		return newComputeServiceHttpClient(sidecar.sidecarApi.Transport())
 	}
-	return newComputeServiceHttpClient(transport)
+	return nil
 }
 
 // GET path, its answer decoded into answer, at most maxByteCount bytes (ComputeServiceAnswerMaxByteCount where
@@ -311,6 +322,8 @@ func (self *ComputeServiceClient) call(ctx context.Context, method string, path 
 	target := *self.base
 	target.Path = path
 	renewed := false
+	// The last refusal asked again that told more than that the operation had ended
+	var reasoned *ComputeServiceError
 	for attempt := 0; ; attempt += 1 {
 		status, answerBody, answerHeader, err := self.send(ctx, method, target.String(), header, body, maxByteCount)
 		if err != nil {
@@ -342,10 +355,20 @@ func (self *ComputeServiceClient) call(ctx context.Context, method string, path 
 		case refusal.Code == ComputeRefusalPaused:
 			return refusal
 		case status == http.StatusServiceUnavailable && attempt < self.settings.ComputeServiceRetryCount:
+			if refusal.Reason != "" && refusal.Reason != computeServiceReasonLedger {
+				reasoned = refusal
+			}
 			if err := self.wait(ctx, refusal.RetryAfter); err != nil {
 				return err
 			}
 			continue
+		}
+		if reasoned != nil && reasoned.Code == refusal.Code && refusal.Reason == computeServiceReasonLedger {
+			// The refusal before ended the operation at the broker, so the same request asked again reads only that it
+			// had ended (a search's hold released): what stopped it is the reason given then. Every other answer is the
+			// broker's newest word, and stands.
+			reasoned.RetryAfter = refusal.RetryAfter
+			return reasoned
 		}
 		return refusal
 	}
@@ -418,6 +441,9 @@ func (self *ComputeServiceClient) refusal(route string, status int, header http.
 		refusal.Code = parsed.Code
 		if computeServiceCodeWord(parsed.Reason, maxByteCount) {
 			refusal.Reason = parsed.Reason
+		}
+		if computeServiceCodeWord(parsed.Budget, maxByteCount) && computeServiceCodeWord(parsed.Period, maxByteCount) {
+			refusal.Budget, refusal.Period = parsed.Budget, parsed.Period
 		}
 		if 0 < parsed.RetryAfterMs {
 			refusal.RetryAfter = time.Duration(parsed.RetryAfterMs) * time.Millisecond

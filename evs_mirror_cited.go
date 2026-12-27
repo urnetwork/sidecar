@@ -17,7 +17,8 @@
 //	         (Coverage), also after a sync that had nothing to walk. The state names at most MissingNameCount: the rest
 //	         are found again in the held records, once an interval
 //	dropped  what a drop explains is not missing, and is still content this mirror cannot send evs back: a re-seed
-//	         stops at the first version naming it. So its ref does not count as mirrored either
+//	         sends the versions naming it without it (evs_reseed_dropped.go). So its ref does not count as mirrored
+//	         either
 
 package sidecar
 
@@ -29,8 +30,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A segment a held version names that the mirror lacks.
@@ -56,14 +55,12 @@ func (self *EvsMirrorSettings) isCitedDue(now time.Time, triedMs int64) bool {
 	return triedMs == 0 || age < 0 || self.CitedAskInterval <= age
 }
 
-// The segments a version names that the mirror holds in their own family, by id: not its push's staged ones, which ride
-// in its record and which no later version names (§11.7's staged row).
+// The segments a version names that the mirror holds in their own family, by id: not its push's staged ones that ride in
+// its record, which no later version names (§11.7's staged row).
 func evsMirrorHeldNames(statement *EvsVerifiedStatement, checked *EvsCheckedPayload) map[string]*evsMirrorNamed {
 	names := evsMirrorSegmentNames(statement, checked)
-	for _, object := range checked.NewObjects {
-		if object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT {
-			delete(names, string(object.Id))
-		}
+	for _, staged := range checked.Staged {
+		delete(names, string(staged.Id[:]))
 	}
 	return names
 }
@@ -351,8 +348,8 @@ func (self *evsMirrorRun) findNamed(ctx context.Context, due []string) (*evsMirr
 		isDue[segmentId] = true
 	}
 	return found, self.visitHeld(ctx, func(refId Id, statement *EvsVerifiedStatement, checked *EvsCheckedPayload) error {
-		for _, object := range checked.NewObjects {
-			if object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT && isDue[string(object.Id)] {
+		for _, object := range checked.segmentsApart() {
+			if isDue[string(object.Id)] {
 				found.objects[string(object.Id)] = object
 			}
 		}

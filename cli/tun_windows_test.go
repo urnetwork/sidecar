@@ -17,6 +17,7 @@
 package cli
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -1271,6 +1272,28 @@ func TestTunWindowsResolverRuleAndClose(t *testing.T) {
 	if !regexp.MustCompile(`^\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}$`).MatchString(rule) ||
 		rule != urTunWindowsRuleName("ur-test") || rule == urTunWindowsRuleName("ur-other") {
 		t.Fatalf("rule name %s", rule)
+	}
+}
+
+// A daemon that was killed leaves its tun's resolver rule. The instance's next daemon removes it as it starts, with no
+// tun asked for, so the network's names go back to the host's own resolvers; another instance's rule stays.
+func TestTunWindowsDaemonRemovesAPastTunsResolverRule(t *testing.T) {
+	world := newTestWindowsWorld(t)
+	resolver := netip.MustParseAddr("100.70.0.53")
+	past := urTunWindowsRuleName(urTunDeviceName("test", world.system.settings.DeviceNameByteCount))
+	other := urTunWindowsRuleName("ur-other")
+	for _, rule := range []string{past, other} {
+		if step, err := world.system.resolver.Set(rule, resolver, []string{"net.example"}); step != "" || err != nil {
+			t.Fatalf("the rule: %q %v", step, err)
+		}
+	}
+	bridges := newUrBridgeDaemon(context.Background(), &urBridgeDaemonArgs{Instance: "test", System: world.system, Settings: world.system.settings})
+	t.Cleanup(bridges.close)
+	if _, held := world.resolver.rules[past]; held {
+		t.Fatal("the past tun's rule stayed")
+	}
+	if _, held := world.resolver.rules[other]; !held {
+		t.Fatal("another instance's rule went")
 	}
 }
 

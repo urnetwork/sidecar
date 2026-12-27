@@ -135,10 +135,20 @@ var sidecarIndexerBusy func(*Sidecar) bool
 // Whether something here is at work: a component that serves, mail, sockets, the bridge or a harness with an open run,
 // or this device standing as an indexer. It keeps the keychain open and a daemon up (§5.8, §5.9).
 func (self *Sidecar) Busy() bool {
-	if leg, ok := self.leg.(interface{ componentsActive() bool }); ok && leg.componentsActive() {
-		return true
+	return self.busyWith() != ""
+}
+
+// What keeps this Sidecar's daemon up, a component's name or the indexer's standing, "" for nothing.
+func (self *Sidecar) busyWith() string {
+	if leg, ok := self.leg.(interface{ activeComponentName() string }); ok {
+		if name := leg.activeComponentName(); name != "" {
+			return name
+		}
 	}
-	return sidecarIndexerBusy != nil && sidecarIndexerBusy(self)
+	if sidecarIndexerBusy != nil && sidecarIndexerBusy(self) {
+		return "indexer"
+	}
+	return ""
 }
 
 // Whether something here is at work that the end of the process would cut short, an agent's turn: what an app asks before
@@ -189,8 +199,13 @@ func (self *Sidecar) run() {
 		if self.ctx.Err() != nil {
 			return
 		}
+		self.reconciledInstanceState.Set("")
 		self.reconcile(instanceState)
 		self.passes.Set(sidecarPass{wakeCount: wakeCount, instanceState: instanceState})
+		if instanceState == SidecarInstanceOpen {
+			self.resumeHarnessStores()
+		}
+		self.reconciledInstanceState.Set(instanceState)
 		select {
 		case <-self.ctx.Done():
 			return
@@ -310,6 +325,7 @@ func (self *Sidecar) reconcile(instanceState SidecarInstanceState) {
 // A leg whose components may serve from the instance's store with no generation (SidecarStoreComponent).
 type sidecarStoreLeg interface {
 	storeOpened(networkId Id)
+	storeIdentified()
 	storeLocked()
 }
 
@@ -332,13 +348,29 @@ func (self *Sidecar) reconcileStoreOpen() {
 	leg.storeOpened(*networkId)
 }
 
+// The device's identity, to the store components, once per Open transition and identity, and before a generation starts:
+// what a component opened before the keychain was read could not know that this device is the one that holds the
+// network's store, and only a limits answer looked again, which api never gives a device that is offline or whose
+// account is closed. Runs on the run loop only.
+func (self *Sidecar) reconcileStoreIdentity(sidecarId Id) {
+	leg, ok := self.leg.(sidecarStoreLeg)
+	if !ok || self.storage.openedFor == nil {
+		return
+	}
+	if identified := self.storage.identifiedAs; identified != nil && *identified == sidecarId {
+		return
+	}
+	self.storage.identifiedAs = &sidecarId
+	leg.storeIdentified()
+}
+
 // The instance left Open: the store components close what they serve, after the generation ended. Runs on the run loop
 // only.
 func (self *Sidecar) reconcileStoreLocked() {
 	if self.storage.openedFor == nil {
 		return
 	}
-	self.storage.openedFor = nil
+	self.storage.openedFor, self.storage.identifiedAs = nil, nil
 	self.forgetStorageStateRecord()
 	if leg, ok := self.leg.(sidecarStoreLeg); ok {
 		leg.storeLocked()
@@ -367,6 +399,23 @@ func (self *Sidecar) connectInstanceIdOf(networkId Id) (Id, bool) {
 func (self *Sidecar) setIdentity(secrets SidecarSecrets, identity *SidecarIdentity) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.setIdentityWithLock(secrets, identity)
+}
+
+// setIdentity for what a pass of the run loop read of networkId's keychain: false, with nothing set, where a logout has
+// taken the Sidecar off that network since the pass began, so a read that ends late brings no signed-out identity back.
+func (self *Sidecar) setIdentityOf(networkId Id, secrets SidecarSecrets, identity *SidecarIdentity) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.networkId == nil || *self.networkId != networkId {
+		return false
+	}
+	self.setIdentityWithLock(secrets, identity)
+	return true
+}
+
+// setIdentity's work, under stateLock.
+func (self *Sidecar) setIdentityWithLock(secrets SidecarSecrets, identity *SidecarIdentity) {
 	self.coreSecrets = secrets
 	if identity == nil {
 		self.identity = nil
@@ -383,6 +432,23 @@ func (self *Sidecar) lifecycleState() SidecarState {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.lifecycle.state
+}
+
+// Whether this device knows that it is out of its network: removed, or refused by the platform. One that is only away,
+// even past its sign-in's end (expired), is not, and works on from what it holds (owner decision 816).
+func (self *Sidecar) out() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	switch self.lifecycle.state {
+	case SidecarStateRevoked:
+		return true
+	case SidecarStateUnenrolled:
+		switch self.lifecycle.reason {
+		case SidecarReasonParentLost, SidecarReasonRefused, SidecarReasonSessionEnded:
+			return true
+		}
+	}
+	return false
 }
 
 // The machine's generation.
@@ -575,11 +641,15 @@ func (self *Sidecar) Status() SidecarStatus {
 		return status
 	}()
 	self.fillHeadCheckStatus(&status)
+	status.SecureUpdateDue = self.secureUpdateDue()
 	status.ZoneWatchDegraded = self.dns.zoneWatchDegraded()
 	status.CtWatchDegraded = self.tlsCt.degraded()
 	status.IndexShare = self.indexShares.get()
 	if status.State == SidecarStateOffline && self.leg != nil {
 		status.DeviceLimitRetryAt, status.DeviceLimit = self.leg.deviceLimitHold()
+	}
+	if holds := self.recordHolds.Load(); holds != nil {
+		status.RecordHolds = holds.list(self.settings.ClockOrReal().Now(), self.settings.Record)
 	}
 	return status
 }
@@ -652,8 +722,8 @@ func (self *Sidecar) Closed() bool {
 	return self.isClosed()
 }
 
-// Gives open runs a chance to release their claims while still enrolled,
-// then closes and joins the generation and components until ctx ends.
+// Gives open runs a chance to release their claims while still enrolled, and
+// the record's entries and index files one to be pushed (record_index_flush.go), then closes and joins the generation and components until ctx ends.
 // Never call this from a callback or component it would have to join.
 func (self *Sidecar) CloseAndWait(ctx context.Context) error {
 	first := func() bool {
@@ -670,6 +740,8 @@ func (self *Sidecar) CloseAndWait(ctx context.Context) error {
 	if first {
 		if self.ctx != nil && self.ctx.Err() == nil && ctx.Err() == nil {
 			self.drainHarnessClaims(ctx)
+			// after the runs, whose ends their logs and index files carry too, and while the generation still pushes
+			self.flushRecord(ctx)
 		}
 		self.Close()
 	}

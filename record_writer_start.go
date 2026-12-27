@@ -30,19 +30,7 @@ func OpenSidecarRecord(ctx context.Context, args *SidecarRecordArgs) (*SidecarRe
 // Replays pending direct writes and reconciles verified heads before fresh signatures. A depositor reads no log.
 func (self *SidecarRecord) PrepareDirectWrites(ctx context.Context) error {
 	writer := self.writer
-	auth := writer.auth()
-	logIds := []Id{}
-	if vault, err := recordVaultRoute(auth, writer.sidecarId); err == nil && !vault.deposit {
-		logIds = append(logIds, vault.logId)
-	}
-	if logs := auth.Logs(); logs != nil {
-		for _, id := range []*Id{logs.TeamRecordId, logs.DirectoryId} {
-			if id != nil {
-				logIds = append(logIds, *id)
-			}
-		}
-		logIds = append(logIds, logs.LedgerIds...)
-	}
+	logIds := recordDirectLogs(writer.auth(), writer.sidecarId)
 	func() {
 		writer.stateLock.Lock()
 		defer writer.stateLock.Unlock()
@@ -56,10 +44,33 @@ func (self *SidecarRecord) PrepareDirectWrites(ctx context.Context) error {
 	var errs []error
 	for _, logId := range slices.Compact(logIds) {
 		if err := writer.prepareLog(ctx, logId); err != nil {
+			writer.noteHold(ctx, RecordHoldPush, logId, err)
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// The logs a sidecar may write a stream of its own in: its vault, unless it deposits there, the vault of a program it
+// runs, and each log of its network. recordLogMode says which of them it writes.
+func recordDirectLogs(auth RecordAuthView, sidecarId Id) []Id {
+	logIds := []Id{}
+	if vault, err := recordVaultRoute(auth, sidecarId); err == nil && !vault.deposit {
+		logIds = append(logIds, vault.logId)
+	}
+	if _, vault, ok := recordProgramRunnerVault(auth, sidecarId); ok {
+		// the claim of its first due time is signed here, and must not wait for a stream nothing else reads
+		logIds = append(logIds, vault)
+	}
+	if logs := auth.Logs(); logs != nil {
+		for _, id := range []*Id{logs.TeamRecordId, logs.DirectoryId} {
+			if id != nil {
+				logIds = append(logIds, *id)
+			}
+		}
+		logIds = append(logIds, logs.LedgerIds...)
+	}
+	return logIds
 }
 
 // Prepares one log while serialized with its push loop. Only a sidecar with a direct write right may read the stream.
@@ -67,6 +78,8 @@ func (self *recordWriter) prepareLog(ctx context.Context, logId Id) error {
 	if deposit, ok := recordLogMode(self.auth(), self.sidecarId, logId); deposit || !ok {
 		return nil
 	}
+	// under the pump's lock no key is waited for, as in the pump
+	ctx = withoutGkmPinWait(ctx)
 	self.pumpLock.Lock()
 	defer self.pumpLock.Unlock()
 	if deposit, ok := recordLogMode(self.auth(), self.sidecarId, logId); deposit || !ok {
@@ -218,6 +231,8 @@ func newSidecarRecord(args *SidecarRecordArgs, newReader recordReaderFactory) (*
 		Settings:     args.Settings,
 		Log:          args.Log,
 		AgentSubkeys: args.AgentSubkeys,
+		// a restarted phone or a new device holds no state from before its log's base (HOME-10)
+		UnretainedAtHead: true,
 	})
 	if err != nil {
 		return nil, err
@@ -246,12 +261,37 @@ func newSidecarRecord(args *SidecarRecordArgs, newReader recordReaderFactory) (*
 // first call to SessionJournal, so the writer needs a gate from the moment it is created.
 var recordSidecarHistoryRoom func(*Sidecar, Id) int64
 
+// Has the session component check soon whether the bodies that an earlier process held back may leave; nil on a leg that
+// has none.
+var recordSidecarBodiesHeld func(*Sidecar)
+
+// Installed on compute legs by the pass that shares the person's redactions with their other devices (scrub_share.go):
+// what SidecarRecord.sharing holds.
+var recordSidecarSharing func(*Sidecar, *SidecarRecord) any
+
 // The network's record, one per Sidecar, built once its network and identity are known. Its streams stay unavailable
 // until RECORD-M3-12 binds evs, and its authorization state until TEAM's and ACL's states bind (SidecarRecord.Bind), so
 // until then every draft spools, as an unrouted one does. ErrSidecarStoreLocked before enrollment, and
 // ErrSidecarNoIdentity before an identity. The record component (record_component.go) runs its push loop.
 func (self *Sidecar) Record() (*SidecarRecord, error) {
 	return self.enrolledRecord(newResidentRecordReader)
+}
+
+// Installs what applies a taint the spool took while Locked (§16.7), for this Sidecar's record and for each one a later
+// enrollment opens. The host of its hooks and MCP server gives it, since they alone write such records and can read
+// them. Until then the record's drain stops at the first of them, and nothing captured is sealed.
+func (self *Sidecar) SetSpoolTaintHandler(handler func(id SpoolRecordId, record *SpoolRecord) error) {
+	self.spoolTaintHandler.Store(&handler)
+}
+
+// The record's taint handler: the one SetSpoolTaintHandler installed, read at each record, since a host may install it
+// after the record's first drain, which then goes on at its next try.
+func (self *Sidecar) applySpoolTaint(id SpoolRecordId, record *SpoolRecord) error {
+	handler := self.spoolTaintHandler.Load()
+	if handler == nil || *handler == nil {
+		return fmt.Errorf("%w: a taint record with no handler", errRecordSpoolUnhandled)
+	}
+	return (*handler)(id, record)
 }
 
 // The follower and public accessors share the enrollment cache. Only the
@@ -316,6 +356,7 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 		Clock:    self.settings.ClockOrReal(),
 		Settings: self.settings.Record,
 		Log:      self.log,
+		holds:    &recordHolds{},
 	}
 	args.AgentSubkeys = self.settings.AgentSubkeys
 	if recordSidecarAgentSigner != nil && self.settings.AgentSubkeys != nil && self.settings.AgentSubkeys.SignRecordEntries {
@@ -344,6 +385,7 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 	if err != nil {
 		return nil, err
 	}
+	record.SetSpoolHandlers(self.applySpoolTaint, nil)
 	if recordSidecarHistoryRoom != nil {
 		record.writer.historyRoom = func(logId Id) int64 { return recordSidecarHistoryRoom(self, logId) }
 	}
@@ -364,6 +406,9 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 	// Only this enrolled host scans its locally verified history. The
 	// writer's ordinary background passes process one held page at a time.
 	review := &scrubRuleReview{owner: self, record: record}
+	if recordSidecarFlags != nil {
+		review.route = recordSidecarFlags(self, record)
+	}
 	record.tendHooks = append(record.tendHooks, review.step, self.stepRevokeAnswers)
 	record.reader.addSyncHook(record.wakeHistory())
 	record.keepInventory(func() []byte {
@@ -373,7 +418,21 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 		}
 		return bytes.Clone(state.SidecarRow(identity.SidecarId).GetDelegationId())
 	})
+	if recordSidecarSharing != nil {
+		record.sharing = recordSidecarSharing(self, record)
+	}
 	self.records.recordPublished = true
 	self.records.record = record
+	self.recordHolds.Store(args.holds)
+	if recordSidecarBodiesHeld != nil {
+		held, err := record.writer.holdsBodies()
+		if err != nil {
+			self.log.Warningf("[record]the bodies held back did not list: %s", err)
+		}
+		if held {
+			// beside this call, which the session component makes in turn as it is built
+			go recordSidecarBodiesHeld(self)
+		}
+	}
 	return record, nil
 }

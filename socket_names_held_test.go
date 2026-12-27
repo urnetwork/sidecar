@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A page's names, as its build's settings give them (TestDefaultsAreTheLegs holds them to the same).
@@ -90,5 +92,41 @@ func TestAPageDialsItsMailAndItsStoreAlone(t *testing.T) {
 	fixture.dialer.settings.Names = nil
 	if _, err := fixture.dial(testDialName); err != nil {
 		t.Errorf("a device held to no names: %v", err)
+	}
+}
+
+// A page's component refuses every dial but its two names', and every listen but its mail's, before it looks at its
+// connection or asks another device where a socket is, where a device's own component goes on to look; and it leaves the
+// store's dial to that dial's own checks.
+func TestAPageIsRefusedBeforeAnythingIsLookedFor(t *testing.T) {
+	for _, page := range []bool{false, true} {
+		settings := DefaultSidecarSocketSettings()
+		if page {
+			settings.Names = testPageSocketNames()
+		}
+		component, err := NewSocketComponent(t.Context(), &SocketComponentArgs{
+			NetworkId: testRegistrarNetworkId, Settings: settings, Sign: newTestSocketSigner("a").sign, Clock: newTestSocketClock(), Log: NewNoopLogger(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer component.Close()
+		_, dialErr := component.dial(t.Context(), &SocketAddress{Name: "db/primary"}, nil, false)
+		_, pinnedErr := component.dialPinned(t.Context(), &SocketAddress{Name: "db/primary"}, NewId(), nil)
+		_, shareErr := component.dialShare(t.Context(), &SocketAddress{Name: "share/abcdefghijklmnopqrstuvwxyz"}, NewId())
+		for what, err := range map[string]error{"dial": dialErr, "pinned dial": pinnedErr, "a share's dial": shareErr} {
+			if err == nil || errors.Is(err, ErrSocketDenied) != page {
+				t.Errorf("page %t: %s: %v", page, what, err)
+			}
+		}
+		if _, err := component.listen(t.Context(), &SocketAddress{Name: SocketStoreName}, nil, false); !errors.Is(err, ErrSocketDenied) {
+			t.Errorf("page %t: a listen on the store's name: %v", page, err)
+		}
+		if _, err := component.listenSystemPublish(t.Context(), &SocketListenSettings{Weight: 1 << 30}); err == nil || page && !errors.Is(err, ErrSocketDenied) {
+			t.Errorf("page %t: a system publish: %v", page, err)
+		}
+		if _, err := component.dialStore(t.Context(), &StorageHolder{}, protocol.StoreOpenKind_STORE_OPEN_HTTP, nil); err == nil || errors.Is(err, ErrSocketDenied) {
+			t.Errorf("page %t: a store dial with no holder: %v", page, err)
+		}
 	}
 }

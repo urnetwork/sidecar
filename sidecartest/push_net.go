@@ -416,7 +416,8 @@ func (self *netExchange) resident(clientId connect.Id) *NetResident {
 // it holds no more. A resident's push needs no session and travels in the clear (§6.8's exposure), so
 // this is the rule that keeps it to hints: each message it carries in the clear is one PushReset or
 // PushHint in a NO_REPLY envelope of id 21842, every field a known one and a hint's bytes within 256.
-func controlFrameReason(frame []byte) string {
+// messageReason judges each message: pushFrameReason, or exchangeControlReason for server's own exchange.
+func controlFrameReason(frame []byte, messageReason func(frame *connectprotocol.Frame) string) string {
 	transferFrame := &connectprotocol.TransferFrame{}
 	if err := proto.Unmarshal(frame, transferFrame); err != nil {
 		return fmt.Sprintf("a ControlId frame that does not parse: %v", err)
@@ -435,7 +436,7 @@ func controlFrameReason(frame []byte) string {
 		}
 	}
 	for _, frame := range frames {
-		if reason := pushFrameReason(frame); reason != "" {
+		if reason := messageReason(frame); reason != "" {
 			return reason
 		}
 	}

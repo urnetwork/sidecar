@@ -3,7 +3,14 @@
 // Compute plans and the decision shared by every client (§48.15).
 package sidecar
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/urnetwork/connect"
+)
 
 // A network or compute plan, in the order the plan sheet displays it.
 type ComputePlan struct {
@@ -55,6 +62,38 @@ type ComputePeriod struct {
 	Market  string `json:"market"`
 	StartMs int64  `json:"start_ms"`
 	EndMs   int64  `json:"end_ms"`
+	// The sidecar whose app reported a store's purchase (§48.6), answered to a member who may buy alone; nil for
+	// Stripe's, and where no app has reported it.
+	StoreSidecarId *Id `json:"store_sidecar_id,omitempty"`
+	// That sidecar's name in the network's config as this device verified it, never the server's; empty where the
+	// config names it nowhere.
+	StoreDevice string `json:"store_device,omitempty"`
+}
+
+// Where a plan a store sold is changed, "Change Compute Pro in the App Store on Dana's iPhone" (§48.6), or without the
+// device where this one can't name it; empty for a plan no store sold.
+func (self *ComputePeriod) StoreChangeLine() string {
+	if self == nil {
+		return ""
+	}
+	store := ""
+	switch self.Market {
+	case "app_store":
+		store = "the App Store"
+	case "google_play":
+		store = "Google Play"
+	default:
+		return ""
+	}
+	plan := "your subscription"
+	if tier, ok := ParseComputeTier(self.Tier); ok {
+		plan = tier.Name()
+	}
+	line := "Change " + plan + " in " + store
+	if self.StoreDevice != "" {
+		line += " on " + self.StoreDevice
+	}
+	return line
 }
 
 // What becomes of another plan's renewal: it bills again unless its holder turns it off, URnetwork is turning it off, or
@@ -119,6 +158,10 @@ type ComputeTiers struct {
 	// As ComputeBalance.BuysSignedIn.
 	BuysSignedIn bool                  `json:"buys_signed_in,omitempty"`
 	Requests     []*ComputePlanRequest `json:"requests,omitempty"`
+	// The network's log is on its own devices, so api cannot tell the calling device for its owner's and takes the
+	// owner's own sign-in for the charges, the spend view, the terms, a purchase, a redemption, a refund and an acceptance
+	// (D-CACL-9).
+	OwnerSignIn bool `json:"owner_sign_in,omitempty"`
 }
 
 // The device's request actions, alongside the storage action named by EVS.
@@ -135,6 +178,39 @@ type ComputeAction struct {
 	Onboarding    bool   `json:"onboarding,omitempty"`
 	CanBuyCredits bool   `json:"can_buy_credits,omitempty"`
 	CanLink       bool   `json:"can_link,omitempty"`
+	// How the app's build reached the device (connect.ClientDistribution*), and for a store's build the storefront
+	// the store reports, as "USA". Where the distribution is given it decides both answers above, which are then not
+	// read, so that every app follows one list (§48.7).
+	Distribution string `json:"distribution,omitempty"`
+	Storefront   string `json:"storefront,omitempty"`
+}
+
+// Apple's names of the storefront where a link to web checkout is allowed, the United States since the 2025 ruling:
+// StoreKit's three letters, and the two of the other clients.
+var computeLinkStorefronts = []string{"USA", "US"}
+
+// Whether a build may sell credits, which only URnetwork's own checkout does, so also whether it may link to that
+// checkout (§48.7, D-TIER-13): the builds that take Stripe and crypto for Pro, and a store's build only where its
+// store allows the link. A build that says nothing known sells none.
+func ComputeBuildSellsCredits(distribution string, storefront string) bool {
+	switch distribution {
+	case connect.ClientDistributionWeb, connect.ClientDistributionMacDirect, connect.ClientDistributionWindows,
+		connect.ClientDistributionLinux, connect.ClientDistributionLinuxAppimage, connect.ClientDistributionLinuxFlatpak,
+		connect.ClientDistributionAndroidDirect, connect.ClientDistributionSolanaDapp, connect.ClientDistributionEthosDapp:
+		return true
+	case connect.ClientDistributionAppStore:
+		return slices.Contains(computeLinkStorefronts, storefront)
+	}
+	return false
+}
+
+// Whether the device can buy credits, and whether it may link to web checkout.
+func (self *ComputeAction) sells() (credits bool, link bool) {
+	if self.Distribution == "" {
+		return self.CanBuyCredits, self.CanLink
+	}
+	sold := ComputeBuildSellsCredits(self.Distribution, self.Storefront)
+	return sold, sold
 }
 
 // The chosen sheet and what to show there. Empty sheet means no prompt.
@@ -175,6 +251,11 @@ func (self *ComputeTiers) Upsell(action ComputeAction) *ComputeUpsell {
 	if self == nil || action.Onboarding || action.Reason != "balance" {
 		return answer
 	}
+	canBuyCredits, canLink := action.sells()
+	if action.Distribution != "" && !self.CreditOpen {
+		// the build says where credits may be sold, never that they are on sale
+		canBuyCredits = false
+	}
 	current := ""
 	if self.Period != nil && self.Period.State != "ended" {
 		current = self.Period.Tier
@@ -189,20 +270,20 @@ func (self *ComputeTiers) Upsell(action ComputeAction) *ComputeUpsell {
 		if 0 < row.BlockNanoUsd && row.BlockNanoUsd <= row.CapNanoUsd-row.PeriodBlocksNanoUsd {
 			return answer
 		}
-		answer.RaiseCap = mayBuy && action.CanLink
+		answer.RaiseCap = mayBuy && canLink
 	}
 	answer.Plan = plan
 	switch {
 	case !mayBuy:
 		answer.Sheet = "request"
-	case !self.SalesOpen && self.NotForSale == "" && self.CreditOpen && action.CanBuyCredits:
+	case !self.SalesOpen && self.NotForSale == "" && self.CreditOpen && canBuyCredits:
 		// no plan is sold yet, and credit pays for the work
 		answer.Sheet, answer.Plan = "credits", "credits"
 	case current == "":
 		answer.Sheet = "tiers"
 	case current != ComputeTierUltra.String():
 		answer.Sheet = "upgrade"
-	case action.CanBuyCredits:
+	case canBuyCredits:
 		answer.Sheet = "credits"
 	default:
 		answer.Sheet = "renewal"
@@ -217,6 +298,21 @@ func (self *ComputeTiers) Upsell(action ComputeAction) *ComputeUpsell {
 	return answer
 }
 
+// What the plan this refusal suggests adds, "Compute Pro adds 15 compute credits each month": the refusal's own line,
+// there also while Not now keeps the sheet away (§48.15). Empty where no plan is offered to this person.
+func (self *ComputeTiers) PlanLine(action ComputeAction) string {
+	upsell := self.Upsell(action)
+	if upsell.Sheet != "tiers" && upsell.Sheet != "upgrade" {
+		return ""
+	}
+	for _, plan := range self.Plans {
+		if plan != nil && plan.Tier == upsell.Plan && 0 < plan.ComputeCredits {
+			return fmt.Sprintf("%s adds %d compute credits each month", plan.Name, plan.ComputeCredits)
+		}
+	}
+	return ""
+}
+
 // A control session's reviewed subscription (QD-1983). A change in the
 // current period, market or network also invalidates the confirmation.
 type ComputeTierReview struct {
@@ -225,6 +321,43 @@ type ComputeTierReview struct {
 	Tier         ComputeTier   `json:"tier"`
 	MonthNanoUsd int64         `json:"month_nano_usd"`
 	Current      ComputePeriod `json:"current"`
+}
+
+// What the review of a smaller plan, or of the plan the running month was paid at, tells the person before they confirm:
+// the plan they paid for runs to its end, and only the next renewal is the smaller one's, at its price, or theirs again
+// where they had moved down before, so nothing is charged or given back today (D-BAL-8). A plan its payer cancelled
+// renews again as what they choose now (§48.6): itself, or a smaller one that starts when it ends. Empty for a larger
+// plan or a first one, which start at once.
+func (self *ComputeTierReview) RenewalLine() string {
+	current, ok := ParseComputeTier(self.Current.Tier)
+	if !ok || current < self.Tier || self.Current.EndMs <= 0 {
+		return ""
+	}
+	end := self.currentEndText()
+	switch {
+	case self.Current.State == "ending" && current == self.Tier:
+		return fmt.Sprintf("%s was cancelled and renews again on %s", current.Name(), end)
+	case self.Current.State == "ending":
+		return fmt.Sprintf("%s was cancelled and ends on %s, and %s starts then", current.Name(), end, self.Tier.Name())
+	case current == self.Tier:
+		return fmt.Sprintf("%s renews on %s", current.Name(), end)
+	}
+	return fmt.Sprintf("%s starts when %s renews on %s", self.Tier.Name(), current.Name(), end)
+}
+
+// What the review of a larger plan adds where the running one was cancelled: the larger one starts, and is paid for,
+// today, and renews at the running month's end, which the cancellation no longer stops. Empty for any other.
+func (self *ComputeTierReview) RenewsAgainLine() string {
+	current, ok := ParseComputeTier(self.Current.Tier)
+	if !ok || self.Tier <= current || self.Current.State != "ending" || self.Current.EndMs <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s was cancelled, and %s renews on %s", current.Name(), self.Tier.Name(), self.currentEndText())
+}
+
+// The day the running month ends, in UTC as every plan's day is shown.
+func (self *ComputeTierReview) currentEndText() string {
+	return time.UnixMilli(self.Current.EndMs).UTC().Format("Jan 2, 2006")
 }
 
 // The exact change the control app or CLI presents to the person.

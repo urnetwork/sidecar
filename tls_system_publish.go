@@ -30,6 +30,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 )
@@ -54,6 +55,19 @@ type TlsSystemPublish struct {
 // Ends the publish: the front, its connections and the registration, which unlistens.
 func (self *TlsSystemPublish) Close() error {
 	return self.front.Close()
+}
+
+// Whether the publish is over though its component did not end it: the sockets service ended the registration, and the
+// front closed with it.
+func (self *TlsSystemPublish) isClosed() bool {
+	return self.front.isClosed()
+}
+
+// Whether publish, one a component of this device holds, is over though the component did not end it
+// (TlsSystemPublish.isClosed), so that the component serves it anew. False for one that cannot tell.
+func systemPublishOver(publish io.Closer) bool {
+	over, ok := publish.(interface{ isClosed() bool })
+	return ok && over.isClosed()
 }
 
 // Serves the network's MTA-STS policy through handler as this receiver's system publish (§13.9): see the file header.
@@ -210,9 +224,10 @@ func (self *TlsComponent) serveSystemPublishAs(ctx context.Context, host string,
 	if policy, ok := handler.(*MailMtaStsHandler); ok && name == tlsSystemPublishName && policy.custom != nil &&
 		policy.custom.manager == self.manager && policy.custom.dns.networkId == parts.NetworkId {
 		custom = policy.custom
-		if socket, ok := registration.(*SocketListener); ok {
-			update = socket.updateTls
-		}
+	}
+	// what lists the policy's name under each alias too
+	if socket, ok := registration.(*SocketListener); ok && name == tlsSystemPublishName {
+		update = socket.updateTls
 	}
 	front, err := NewTlsFront(self.ctx, &TlsFrontArgs{
 		Settings:  frontSettings,

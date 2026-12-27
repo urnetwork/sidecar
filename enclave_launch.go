@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -44,6 +45,9 @@ type EnclaveLaunchQuote struct {
 	HourNanoUsd        int64
 	StoppedIncarnation uint64
 	Store              bool
+	// Whether the launch takes a key only a signed-in Owner or Admin makes, whose program stands by for it
+	// (EnclaveKeyRelay). Set for the network's indexer enclave alone.
+	NeedsKey bool
 }
 
 // One review of the verified terms. No provisioning state crosses the daemon boundary.
@@ -71,6 +75,7 @@ type EnclaveLaunchReview struct {
 	Tier ModelTier `json:"tier,omitempty"`
 	// Who reads the network's mail there, said before the yes: the mail indexer's alone (§11.10, owner decision 1499).
 	MailAccess string `json:"mail_access,omitempty"`
+	NeedsKey   bool   `json:"needs_key,omitempty"`
 }
 
 // Local services provided by the host. Quote must check the current shape, price,
@@ -112,6 +117,8 @@ type EnclaveLauncher struct {
 	mailOn func(ctx context.Context) (bool, error)
 	// Held while one more enclave is reviewed and its request filed, so that two taps read one another's name and cost.
 	againLock sync.Mutex
+	// Raises compute_needed for a start the balance can't cover; nil raises nothing.
+	needed func(action string)
 }
 
 var (
@@ -149,18 +156,22 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 			return self.enclaveCheck(ctx, check, id, ComputeLabel(label))
 		},
 		seal: self.SealActionDetail5, host: host, balance: self.enclaveBalance, withdraw: self.withdrawEnclaveRequest,
-		ownStorage: self.enclaveOwnStorage, mailOpen: self.enclaveMailOpen, mailOn: self.networkMailOn,
+		ownStorage: self.enclaveOwnStorage, mailOpen: self.enclaveMailOpen, mailOn: self.networkMailOn, needed: sidecarComputeNeeded(self),
 	}
 	if controls, ok := host.(EnclaveLifecycleHost); ok {
 		lifecycle := controls.DeviceLifecycle()
 		if lifecycle == nil || lifecycle.Sidecar != self || lifecycle.Store != store || lifecycle.Keeper == nil || lifecycle.Keeper.Store != store {
 			return nil, ErrEnclaveSettingsUnavailable
 		}
+		if lifecycle.Keeper.releaseMonth == nil {
+			lifecycle.Keeper.releaseMonth = self.lostEnclaveMonths()
+		}
 		launch.lifecycle = lifecycle
 	}
+	var egressFiler *BridgeFiler
 	controls, hasEgress := host.(EnclaveEgressHost)
 	if p, ok := host.(*EnclaveProvisioner); ok {
-		controls, hasEgress = p.EnclaveProvisionSource.(EnclaveEgressHost)
+		controls, hasEgress = enclaveProvisionSourceAs[EnclaveEgressHost](p.EnclaveProvisionSource)
 	}
 	if hasEgress {
 		egress := controls.DeviceEgress()
@@ -171,6 +182,7 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 		if !ok || filer == nil || filer.args == nil || filer.args.Sidecar != self {
 			return nil, ErrEnclaveSettingsUnavailable
 		}
+		egressFiler = filer
 		launch.egress = &EnclaveEgressChoices{launch: launch, egress: egress, host: controls, installed: self.EnclaveLauncher,
 			// kind 5's lookup, which a bridge's own filer over the same store may hold instead
 			lookup: func() func() { return self.registerEffectLookup(SidecarActionEgressChange, filer.LookupEgress, true) }}
@@ -202,13 +214,7 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 	}
 	var unregisterEgress func()
 	if launch.egress != nil {
-		direct, change := launch.egress.egress.Register(), launch.egress.lookup()
-		unregisterEgress = func() {
-			direct()
-			if change != nil {
-				change()
-			}
-		}
+		unregisterEgress = registerEnclaveEgressLookups(self, launch.egress.egress, egressFiler)
 	}
 	unregister := self.RegisterEffectLookup(SidecarActionEnclaveCreate, host.Lookup)
 	client.launch = launch
@@ -322,7 +328,7 @@ func (self *EnclaveLauncher) resolve(ctx context.Context, spec EnclaveLaunchSpec
 		if err != nil {
 			return nil, err
 		}
-		review.Shape, review.Role, review.Egress = file.Shape, file.Role, file.Egress
+		review.Shape, review.Role, review.Egress = file.Shape, file.Role, enclaveEgressAtStart(file.Egress)
 		review.Provider, review.Label = file.Provider, file.Label
 		review.Incarnation, review.Keeper = next, file.Keeper != nil
 	}
@@ -492,6 +498,16 @@ func (self *EnclaveLauncher) cathedralPolicy(review *EnclaveLaunchReview) error 
 	return nil
 }
 
+// cathedralPolicy, once the policy of the newest statement is installed. Any member's statement moves the head a moment
+// before that, which refused a launch its rules allow (ENC-4).
+func (self *EnclaveLauncher) settledCathedralPolicy(ctx context.Context, review *EnclaveLaunchReview) error {
+	var settings *ModelsKeySettings
+	if self.device.settings != nil {
+		settings = self.device.settings.ModelsKey
+	}
+	return self.device.settledPolicy(ctx, settings, func() error { return self.cathedralPolicy(review) })
+}
+
 // A different matching permission cannot supply the selected rule's
 // private shape list. Reject ambiguous or incomplete local projections.
 func enclaveLocalShapeAllowed(local *AclLocalPolicy, id Id, shape string) bool {
@@ -567,7 +583,12 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 	if err != nil {
 		return nil, err
 	}
-	if !enclaveRegionClaim(quote.RegionClaim) || quote.StoppedIncarnation != review.Incarnation-1 || (quote.Store && review.Role != "indexer") {
+	if 1 < review.Incarnation && review.Incarnation <= quote.StoppedIncarnation && quote.StoppedIncarnation != ^uint64(0) {
+		// The broker made a room that this enclave's settings never named, since its launch was cut off first. A start
+		// follows that one, and the person approves its number.
+		review.Incarnation = quote.StoppedIncarnation + 1
+	}
+	if !enclaveRegionClaim(quote.RegionClaim) || quote.StoppedIncarnation != review.Incarnation-1 || ((quote.Store || quote.NeedsKey) && review.Role != "indexer") {
 		return nil, ErrEnclaveLaunchChanged
 	}
 	if spec.StartId == (Id{}) {
@@ -577,12 +598,12 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 	} else if quote.Provider != review.Provider || quote.Label != review.Label {
 		return nil, ErrEnclaveLaunchChanged
 	}
-	review.Store, review.RegionClaim = quote.Store, quote.RegionClaim
+	review.Store, review.RegionClaim, review.NeedsKey = quote.Store, quote.RegionClaim, quote.NeedsKey
 	review.Provider, review.Label, review.HourNanoUsd = quote.Provider, quote.Label, quote.HourNanoUsd
 	if review.Role == "indexer" {
 		review.MailAccess = enclaveIndexerMailAccess(review.Provider)
 	}
-	if err := self.cathedralPolicy(review); err != nil {
+	if err := self.settledCathedralPolicy(ctx, review); err != nil {
 		return nil, err
 	}
 	review.ReserveMonth = ComputeEnclaveReserveOn(spec.ReserveMonth, review.Role == "indexer", review.Keeper)
@@ -726,10 +747,137 @@ func (self *EnclaveLauncher) approveAndRun(ctx context.Context, spec EnclaveLaun
 	if err := self.device.Authorize(ctx, action, decision); err != nil {
 		return err
 	}
-	if action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone {
-		return ErrEnclaveLaunchPending
+	return enclaveLaunchOutcome(action.Outcome)
+}
+
+// A create's or a start's machine that never proved it runs the enclave. The provider destroyed it and the try is used.
+type EnclaveUnprovenStartError struct {
+	// Which try this was since the enclave last ran, and how many there are.
+	Try         int
+	TryMaxCount int
+	// What the device saw of it, for a log.
+	cause error
+}
+
+// What happened and what to do about it, in the person's words.
+func (self *EnclaveUnprovenStartError) Error() string {
+	next := "start the enclave again"
+	if self.TryMaxCount <= self.Try {
+		next = "remove the enclave and create a new one"
 	}
-	return nil
+	return fmt.Sprintf("the new machine did not prove that it runs this enclave, so it was destroyed and nothing is running (try %d of %d); %s", self.Try, self.TryMaxCount, next)
+}
+
+// What the device saw of the machine.
+func (self *EnclaveUnprovenStartError) Unwrap() error {
+	return self.cause
+}
+
+// What an approved launch answers. A refusal that started nothing and a start whose machine is gone leave nothing to
+// wait for, so each says what stopped it; only a launch whose effect isn't known is pending, with what kept it from
+// being known.
+func enclaveLaunchOutcome(outcome *SidecarOutcome) error {
+	var unproven *EnclaveUnprovenStartError
+	switch {
+	case outcome == nil:
+	case outcome.State == ApprovalOutcomeDone:
+		return nil
+	case outcome.Err == nil:
+	case outcome.State == ApprovalOutcomeNotDone:
+		return outcome.Err
+	case errors.As(outcome.Err, &unproven):
+		return unproven
+	default:
+		// in words alone: the launch is pending, whatever kept its answer away
+		return fmt.Errorf("%w: %v", ErrEnclaveLaunchPending, outcome.Err)
+	}
+	return ErrEnclaveLaunchPending
+}
+
+// The broker refused the start's month or first interval because the balance can't cover it. The refusal is final and
+// left nothing behind.
+func enclaveBalanceRefused(err error) bool {
+	var refused *ComputeServiceError
+	return errors.As(err, &refused) && refused.Code == "insufficient_quota" && refused.Reason == InferQuotaReasonBalance
+}
+
+// Which of §11.13's limits a rate_limited refusal of a create or a start names. Identifiers of the wire.
+const (
+	// The network's enclaves running or on their way.
+	EnclaveLimitReasonEnclaves = "enclaves"
+	// The enclave's starts of the day.
+	EnclaveLimitReasonStarts = "starts"
+	// The network's failed creates and starts of the day.
+	EnclaveLimitReasonFailedStarts = "failed_starts"
+)
+
+// The broker refused a create or a start at one of §11.13's limits, which left nothing behind.
+type EnclaveLimitError struct {
+	// One of the EnclaveLimitReason words.
+	Reason string
+	// When the limit ends, on the device's clock; zero where it ends once another enclave stops.
+	RetryTime time.Time
+	refused   *ComputeServiceError
+}
+
+// The limit in the person's words, with the time it ends (§43.7).
+func (self *EnclaveLimitError) Error() string {
+	switch self.Reason {
+	case EnclaveLimitReasonEnclaves:
+		return "enclave limit reached, stop another enclave or an idle import first"
+	case EnclaveLimitReasonStarts:
+		return "daily start limit reached, retry at " + self.RetryTime.UTC().Format(time.RFC3339)
+	}
+	return "daily limit of failed starts reached, retry at " + self.RetryTime.UTC().Format(time.RFC3339)
+}
+
+// The broker's own refusal.
+func (self *EnclaveLimitError) Unwrap() error {
+	return self.refused
+}
+
+// The provider has no machine a create or a start may run on, which left nothing behind: none free, or none that the
+// signed compute policy pins (QD-1698).
+type EnclaveCapacityError struct {
+	refused *ComputeServiceError
+}
+
+// What happened and what to do about it, in the person's words.
+func (self *EnclaveCapacityError) Error() string {
+	return "the provider has no machine open to a new enclave, so nothing started; try again later or choose another provider"
+}
+
+// The broker's own refusal.
+func (self *EnclaveCapacityError) Unwrap() error {
+	return self.refused
+}
+
+// err, as an *EnclaveCapacityError where the broker has no machine for the start, and as an *EnclaveLimitError where it
+// refused at a limit this build knows and said when a day's one ends.
+func enclaveLimitRefused(err error, now time.Time) error {
+	var refused *ComputeServiceError
+	if errors.As(err, &refused) && refused.Code == "capacity" {
+		return &EnclaveCapacityError{refused: refused}
+	}
+	if refused == nil || refused.Code != "rate_limited" {
+		return err
+	}
+	limit := &EnclaveLimitError{Reason: refused.Reason, refused: refused}
+	switch {
+	case refused.Reason == EnclaveLimitReasonEnclaves:
+	case (refused.Reason == EnclaveLimitReasonStarts || refused.Reason == EnclaveLimitReasonFailedStarts) && 0 < refused.RetryAfter:
+		limit.RetryTime = now.Add(refused.RetryAfter)
+	default:
+		return err
+	}
+	return limit
+}
+
+// Whether err is a refusal of the broker's that started nothing, so the same start may be asked for again.
+func enclaveStartRefused(err error) bool {
+	var limit *EnclaveLimitError
+	var capacity *EnclaveCapacityError
+	return errors.As(err, &limit) || errors.As(err, &capacity) || enclaveBalanceRefused(err)
 }
 
 // The exact review and action that reached the approval gate.
@@ -773,5 +921,15 @@ func (self *enclaveLaunchEffect) Run(ctx context.Context, effectKey []byte) ([]b
 		ctx = context.WithValue(ctx, enclaveAcceptedContextKey{}, true)
 		self.launch.starts.update(self.review.EnclaveId, func(start *enclaveStart) { start.state = EnclaveStartCreating })
 	}
-	return self.launch.host.Run(ctx, self.review, bytes.Clone(self.canonical), bytes.Clone(effectKey))
+	ref, err := self.launch.host.Run(ctx, self.review, bytes.Clone(self.canonical), bytes.Clone(effectKey))
+	if enclaveBalanceRefused(err) {
+		// the person's devices offer a plan (DESIGN-COMPUTE.md §48.15)
+		if self.launch.needed != nil {
+			self.launch.needed(ComputeActionEnclave)
+		}
+	}
+	if enclaveStartRefused(err) {
+		return nil, errors.Join(ErrSidecarEffectNotDone, err)
+	}
+	return ref, err
 }

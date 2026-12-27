@@ -19,7 +19,7 @@ else
 modules := . ../cli $(patsubst %/go.mod,%,$(wildcard ../smtpproof/v*/go.mod)) ../mlsinterop
 endif
 
-.PHONY: check leaktest size page-leg-spike ios-extension-leg index-vectors go-apps-toolchain go-apps-test proto metadata stack-test
+.PHONY: check leaktest enclave-files size page-leg-spike ios-extension-leg index-vectors go-apps-toolchain go-apps-test proto metadata release-audit stack-test rooms-test
 
 # Every module's tests, then again under sidecar_testhooks, then §4.7's rules in check/. -count=1
 # throughout: go test caches on what a test opens, and not on what a go list it runs reads, so a
@@ -38,6 +38,7 @@ check:
 		(cd $$module && $(GO) test -count=1 -timeout $(TEST_TIMEOUT) -tags sidecar_testhooks ./...); \
 	done
 	$(MAKE) leaktest GO="$(GO)"
+	$(MAKE) enclave-files GO="$(GO)"
 	cd check && $(GO) test -count=1 -timeout $(TEST_TIMEOUT) -tags sidecar_check
 
 # §22.7's self-test, the leak leg: a sidecar_leaktest build leaks a canary into each capture class,
@@ -45,6 +46,15 @@ check:
 # sidecartest links leaks, and check/ fails a release leg built with the tag.
 leaktest:
 	$(GO) test -count=1 -timeout $(TEST_TIMEOUT) -tags sidecar_leaktest ./sidecartest/...
+
+# The release enclave's own file tools, which only a Linux host runs: the two legs above build the root without
+# ur_enclave, or with the hooks that let a test's container do without the measured role.
+enclave-files:
+ifeq ($(shell $(GO) env GOOS),linux)
+	$(GO) test -count=1 -timeout $(TEST_TIMEOUT) -tags ur_enclave -run '^TestHarnessEnclave(FileTools|Workspace)' .
+else
+	@echo "enclave-files: skipped, the release enclave's file tools run only on Linux"
+endif
 
 # §4.9's size gates, which build and link, so they are not part of make check. check/size_test.go
 # says what is measured: the ios_extension leg stripped, as sdk ships it, and the sidecar_http leg
@@ -57,7 +67,8 @@ size:
 # §18.10's size spike for the sidecar_page leg (check/page_leg_spike_test.go): ur.io's page Worker's main
 # with the full connect client and with a C17-shaped one, unstripped and stripped, each started in Node,
 # and a tool-using turn's linear memory. It needs node and the sibling sdk and connect. With
-# SIDECAR_REGENERATE_PAGE_LEG_SPIKE=1 in the environment it rewrites check/testdata/page_leg_spike.json,
+# SIDECAR_REGENERATE_PAGE_LEG_SPIKE=1 in the environment, and the reason for a new baseline in
+# SIDECAR_PAGE_LEG_SPIKE_REASON, it rewrites check/testdata/page_leg_spike.json,
 # whose figure sets the gate check's settings hold; without it, it measures and logs the drift.
 page-leg-spike:
 	$(GO) test -count=1 -v -timeout $(TEST_TIMEOUT) -tags sidecar_check,sidecar_size -run '^TestPageLegSpike$$' ./check
@@ -105,6 +116,10 @@ proto:
 stack-test:
 	GO="$(GO)" local/stack.sh test
 
+# The rooms of an evaluation's measured agents on a Linux kernel (DESIGN-COMPUTE §41.19), in a container of Docker's.
+rooms-test:
+	GO="$(GO)" local/rooms.sh
+
 # §22.7's list: the fenced block under **The list** in §2.8, byte for byte and comments included, at
 # the top of the repository. check/metadata_list_test.go fails when the two differ, so a row changes
 # in the design and comes here through this target, never by hand. It stops rather than write nothing
@@ -114,3 +129,11 @@ metadata:
 		design/source/sections/02-TRUST.md > metadata_list.yml.new
 	test -s metadata_list.yml.new
 	mv metadata_list.yml.new metadata_list.yml
+
+# The audit of every text this release's models read (DESIGN-COMPUTE §42.19): the weak prompt's count against its
+# budget, the digest of each file read and the findings, which go into the release notes and fail nothing. The release
+# keeps the report at RELEASE_AUDIT beside what it builds:
+#
+#	make release-audit RELEASE=v2026.12.22 RELEASE_AUDIT=/path/to/prompt-audit.json
+release-audit:
+	$(GO) run ./sidecartest/cmd/releaseaudit -source . -release "$(RELEASE)" -output "$(RELEASE_AUDIT)"

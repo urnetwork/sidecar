@@ -126,6 +126,9 @@ func (self *testMcpEnclaveCommandNetwork) HumanBash(ctx context.Context, params 
 	if params.Command == "decline" {
 		return nil, errors.New("private synthetic refusal")
 	}
+	if params.Command == "lose" {
+		return nil, sidecar.ErrHumanBashLost
+	}
 	return &sidecar.HumanBashResult{Stdout: "out", Stderr: "err", ExitCode: 7}, ctx.Err()
 }
 
@@ -182,6 +185,13 @@ func TestMcpEnclaveExecDispatch(t *testing.T) {
 		t.Fatal("unmasked or ignored host refusal")
 	}
 	host.check(t, env.runId, 4, 1, refusal)
+	// a command that started is not told as one that was declined, which its agent would send again
+	lost := sidecar.HumanBashParams{Command: "lose"}
+	reply = env.callTool(conn, version, "enclave_exec", lost)
+	if reply.Error == nil || reply.Error.Code != McpCodeUnavailable || !strings.Contains(reply.Error.Message, sidecar.ErrHumanBashLost.Error()) {
+		t.Fatalf("a lost command answered %+v", reply.Error)
+	}
+	host.check(t, env.runId, 5, 1, lost)
 }
 
 // Raw duplicates must be refused before normal map decoding. Cover

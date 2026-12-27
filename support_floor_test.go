@@ -79,13 +79,26 @@ func testSupportReaderPolicy(t *testing.T, world *testSupportWorld, readers uint
 // Spend the same request and message as the fake gate, using a signed personal answer.
 func testSupportFloorAnswer(t *testing.T, world *testSupportWorld) *StoredCanonicalAction {
 	t.Helper()
+	return testSupportFloorAnswerOn(t, world, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE)
+}
+
+// The answer to the newest request as channel gives it, bound to that request's own message.
+func testSupportFloorAnswerOn(t *testing.T, world *testSupportWorld, channel protocol.ApprovalChannel) *StoredCanonicalAction {
+	t.Helper()
 	requests := world.host.requests
 	action, err := ParseStoredCanonicalAction(requests[len(requests)-1].Canonical)
 	if err != nil {
 		t.Fatal(err)
 	}
 	request := testComputeApprovalRequest(t, action)
-	decision := testRecordDecisionBody(request, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE)
+	decision := testRecordDecisionBody(request, channel)
+	switch channel {
+	case protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO:
+		decision = testComputeAutoDecision(request)
+	case ApprovalChannelStanding:
+		decision.Version = approvalDecisionVersionStanding
+		decision.Basis = &protocol.StandingBasis{ApprovalId: Id{0x28}.Bytes(), PayloadSha256: decision.GetPayloadSha256()}
+	}
 	decision.ApprovalId = Id{0x27}.Bytes()
 	signed, err := proto.Marshal(testRecordSignDecision(t, decision))
 	if err != nil {
@@ -237,6 +250,77 @@ func testSupportFloorRejectsUnprovenApprovalAndReaders(t *testing.T, problem str
 	world.pass()
 	if len(world.service.snapshot()) != 0 {
 		t.Fatalf("left the outbox under %s: %s", problem, result.ClientRef)
+	}
+}
+
+// The classifier's yes and a standing rule's, each for this very message, spend nothing: the message goes on waiting
+// for the person, whose own answer then sends it.
+func TestSupportFloorKeepsTheMessageForThePersonsAnswer(t *testing.T) {
+	for _, channel := range []protocol.ApprovalChannel{protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO, ApprovalChannelStanding} {
+		world := newTestSupportWorld(t)
+		testSupportReaderPolicy(t, world, supportReaderPerson)
+		result, err := world.send(world.harnessArgs("the issue", testSupportCleanRun("request")))
+		if err != nil || result.Outcome != SupportOutcomeApprovalPending {
+			t.Fatalf("channel %v: expected a request: %+v, %v", channel, result, err)
+		}
+		testSupportFloorAnswerOn(t, world, channel)
+		world.pass()
+		world.pass()
+		item, err := world.client.outboxItem(result.ClientRef)
+		if err != nil || item.State != supportOutboxAwaiting || item.Hold != "" || len(world.service.snapshot()) != 0 {
+			t.Fatalf("channel %v decided for the person: %+v, %v", channel, item, err)
+		}
+		testSupportFloorAnswer(t, world)
+		world.pass()
+		world.pass()
+		if posts := world.service.snapshot(); len(posts) != 1 || posts[0].approved != SupportApprovedPerson {
+			t.Fatalf("channel %v: the person's answer sent %d messages", channel, len(posts))
+		}
+	}
+}
+
+// The person's yes covers the readers its card named. A floor that came later, or a disclosure revised and approved
+// anew, needs a new draft, although the new readers are approved and the answer is for this very message.
+func TestSupportFloorHoldsAnAnswerGivenForOtherReaders(t *testing.T) {
+	for _, change := range []string{"floor turned on", "disclosure approved anew"} {
+		world := newTestSupportWorld(t)
+		policy, pair := testSupportReaderPolicy(t, world, supportReaderPerson)
+		enforce := world.host.agentReaders
+		if change == "floor turned on" {
+			world.host.agentReaders = nil
+		}
+		// a tainted run's message asks the person without a floor too
+		run := testSupportCleanRun("request")
+		run.Tainted, run.TaintReasons = true, []string{"web_tool"}
+		result, err := world.send(world.harnessArgs("the issue", run))
+		if err != nil || result.Outcome != SupportOutcomeApprovalPending {
+			t.Fatalf("%s: expected a request: %+v, %v", change, result, err)
+		}
+		testSupportFloorAnswer(t, world)
+		line, err := world.sources.SupportLine()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if change == "disclosure approved anew" {
+			disclosure := policy.Disclosure(SupportDisclosureId)
+			disclosure.Revision += 1
+			if pair.digest, err = supportReaderDigest(pair.readers, line.scope(), disclosure); err != nil {
+				t.Fatal(err)
+			}
+			enforce = func(scope string, version uint32) (supportReaderPair, error) {
+				return supportApprovedReaders(policy, scope, version, []supportReaderPair{pair})
+			}
+		}
+		world.host.agentReaders = enforce
+		if readers, err := enforce(line.scope(), world.sources.current); err != nil || readers.readers != supportReaderPerson {
+			t.Fatalf("%s: the new readers are not approved: %+v, %v", change, readers, err)
+		}
+		world.pass()
+		world.pass()
+		item, err := world.client.outboxItem(result.ClientRef)
+		if err != nil || item.Hold != SupportHoldNewDraft || len(world.service.snapshot()) != 0 {
+			t.Fatalf("%s: the earlier answer still stands: %+v, %v", change, item, err)
+		}
 	}
 }
 

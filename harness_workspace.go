@@ -2,7 +2,8 @@
 
 // A local agent's workspace (DESIGN-COMPUTE §7.5, R-HARN-4, CO-6, IC-7, D-HARN-13): a directory the Harness makes for
 // the agent beside the instance's state (HarnessArgs.WorkspaceState), removed when the agent's run ends and everything
-// in it is saved; what is kept leaves through git push or evs_write.
+// in it is saved; what is kept leaves through git push or evs_write. A run whose daemon or app stopped, or was cut off,
+// has not ended: its files stay, and it is taken up again with them (harness_workspace_reopen.go).
 //
 //   - Paths resolve beneath the workspace's root one component at a time without following a link out: the root is an
 //     os.Root, which opens each component relative to its parent and refuses a symbolic link that resolves outside, so
@@ -59,6 +60,9 @@ type harnessWorkspace struct {
 	namesSurvey workspaceSurvey
 	// Held by one read of the disk for the names until it published, so an older read never lands over a newer one.
 	namesGate sync.Mutex
+
+	// ends the watch for other programs' files and waits for its last scan; nil where none was started
+	endWatch func()
 
 	stateLock sync.Mutex
 	removed   bool
@@ -123,6 +127,11 @@ func (self *harnessWorkspace) folderName() string {
 	return filepath.Base(self.hostPath)
 }
 
+// Whether its files are the agents' container's own, in the agents' image, and not a directory of its own.
+func (self *harnessWorkspace) inContainer() bool {
+	return self.container != nil
+}
+
 // Whether nothing stands in it; one that doesn't read holds something.
 func (self *harnessWorkspace) empty() bool {
 	directory, err := self.root.Open(".")
@@ -182,14 +191,22 @@ func (self *harnessWorkspace) closeWorkspace(remove bool) error {
 	if self.container != nil {
 		return self.container.Close()
 	}
+	closeRoot := func() error {
+		// a scan under way fails at its next name once the root is closed
+		err := self.root.Close()
+		if self.endWatch != nil {
+			self.endWatch()
+		}
+		return err
+	}
 	if !remove {
-		return errors.Join(self.root.Close(), self.lock.release())
+		return errors.Join(closeRoot(), self.lock.release())
 	}
 	if !self.empty() {
 		// a mark that isn't written leaves half a folder standing where the removal is cut short, and nothing else
 		_ = self.lock.goes()
 	}
-	if err := errors.Join(self.root.Close(), os.RemoveAll(self.hostPath)); err != nil {
+	if err := errors.Join(closeRoot(), os.RemoveAll(self.hostPath)); err != nil {
 		// the next start's sweep takes what is left
 		return errors.Join(err, self.lock.release())
 	}
@@ -209,6 +226,29 @@ func (self *harnessWorkspace) usable() error {
 // The root's name for a held path, in the host's separators.
 func harnessWorkspaceHostName(held string) string {
 	return filepath.FromSlash(held)
+}
+
+// Whether any folder holds a git repository.
+func (self *harnessWorkspace) holdsClone() (bool, error) {
+	if err := self.usable(); err != nil {
+		return false, err
+	}
+	cloned := false
+	err := fs.WalkDir(self.walkFS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			// a folder gone since the listing holds nothing
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if entry.IsDir() && entry.Name() == ".git" {
+			cloned = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return cloned, err
 }
 
 // held's mutation lock, the queue a write to it waits in.
@@ -389,11 +429,15 @@ func (self *harnessWorkspace) walkFS() fs.FS {
 	return self.root.FS()
 }
 
-// Restore the absence of a file created by this failed verified slice.
-// Its canonical name is still held under the mutation lock.
+// Restore the absence of a file created by a slice or a child whose work is
+// undone. Its canonical name is still held under the mutation lock.
 func (self *harnessWorkspace) undoCreatedFile(held string) error {
 	if self.container != nil {
-		return ErrHarnessWorkspacePath
+		err := self.container.remove(held)
+		if err == nil {
+			self.names.withdrawFile(held)
+		}
+		return err
 	}
 	if err := self.replaceFile(held, 0, func() error {
 		return harnessWorkspaceError(self.root.Remove(harnessWorkspaceHostName(held)))
@@ -411,8 +455,17 @@ type harnessContainerFiles interface {
 	io.Closer
 	openFile(name string) (*os.File, error)
 	write(name string, data, expected []byte, createOnly bool) (fs.FileInfo, error)
+	remove(name string) error
 	belongsTo(container HarnessContainer) bool
 	admit(ctx context.Context) error
+}
+
+// Files whose paths start at the folder the agent's commands run in, once it
+// has one, as a plan's outputs and git's names do.
+type harnessFolderFiles interface {
+	follow(folder string)
+	// The same container's files again, for a holder with a folder of its own to close.
+	again() (harnessContainerFiles, error)
 }
 
 // A confined write publishes the descriptor's result before returning.
@@ -431,4 +484,32 @@ func (self *harnessWorkspace) saveContainerFile(held string, data, expected []by
 	}
 	self.names.publishFile(held, data, info.ModTime(), info)
 	return nil
+}
+
+// Starts the file tools' paths in folder of the container, and lists its files again. A workspace on this machine's own
+// disk has no such folder.
+func (self *harnessWorkspace) followFolder(folder string) error {
+	files, ok := self.container.(harnessFolderFiles)
+	if !ok {
+		return nil
+	}
+	files.follow(folder)
+	return self.rescanNames(".")
+}
+
+// Another workspace over the same container, for a copy that this one's sharers
+// don't follow. A workspace on this machine's own disk has none, and answers nil.
+func (self *harnessWorkspace) again() (*harnessWorkspace, error) {
+	files, ok := self.container.(harnessFolderFiles)
+	if !ok {
+		return nil, nil
+	}
+	held, err := files.again()
+	if err != nil {
+		return nil, err
+	}
+	workspace := &harnessWorkspace{container: held, capByteCount: self.capByteCount, pathLocks: map[string]*sync.Mutex{}}
+	workspace.names.enclave = self.names.enclave
+	workspace.names.setDevice(self.names.snapshot().deviceId)
+	return workspace, nil
 }

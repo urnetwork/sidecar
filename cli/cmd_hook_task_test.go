@@ -2,6 +2,7 @@ package cli
 
 import (
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcp"
@@ -43,6 +44,7 @@ func TestHookAttachedTurn(t *testing.T) {
 	cli, stdout, stderr := newTestHookCli(t, d.socketPath)
 	payload := `{"session_id":"only","hook_event_name":"Stop"}`
 	finished := runTestHook(t.Context(), cli, payload, "claude")
+	d.answerTask(t, finished, "only", true)
 	call := d.next(t, finished)
 	call.taskReply = &mcp.HookTaskReply{Version: 1, Session: "only", Kind: "task", Text: "a new task"}
 	close(call.release)
@@ -51,6 +53,71 @@ func TestHookAttachedTurn(t *testing.T) {
 	}
 	if code := awaitTestHook(t, finished); code != urExitOk || stdout.String() != `{"decision":"block","reason":"a new task"}`+"\n" {
 		t.Fatalf("exit %d stdout %q stderr %q", code, stdout, stderr)
+	}
+}
+
+// At the end of its turn a session the daemon has a task for waits, past HookExitTimeout, while the daemon signs the
+// task's start.
+func TestHookTurnEndWaitsForTheTask(t *testing.T) {
+	d := startTestHookDaemon(t, shortTestDirectory(t))
+	cli, stdout, stderr := newTestHookCli(t, d.socketPath)
+	dials := recordTestHookDials(cli)
+	startTime := time.Now()
+	finished := runTestHook(t.Context(), cli, `{"session_id":"only","hook_event_name":"Stop"}`, "claude")
+	d.answerTask(t, finished, "only", true)
+	call := d.next(t, finished)
+	checkTestHookBound(t, dials, startTime, cli.ingest.HookTaskAskTimeout)
+	checkTestHookBound(t, dials, startTime, cli.ingest.HookTaskTimeout)
+	call.taskReply = &mcp.HookTaskReply{Version: 1, Session: "only", Kind: "task", Text: "a new task"}
+	close(call.release)
+	if code := awaitTestHook(t, finished); code != urExitOk || stdout.String() != `{"decision":"block","reason":"a new task"}`+"\n" || stderr.Len() != 0 {
+		t.Fatalf("exit %d stdout %q stderr %q", code, stdout, stderr)
+	}
+}
+
+// A daemon that does not say in time whether a task waits, or that says it of another session, holds the turn no
+// longer than HookExitTimeout: the event goes on and asks for no task. A subagent's end asks nothing.
+func TestHookTurnEndWithNoAnswerKeepsTheBound(t *testing.T) {
+	d := startTestHookDaemon(t, shortTestDirectory(t))
+	for _, c := range []struct {
+		event string
+		// the answer to the question, nil where its time has passed before it is asked
+		answer *mcp.HookTaskReply
+	}{
+		{event: "Stop"},
+		{event: "Stop", answer: &mcp.HookTaskReply{Version: 1, Session: "another", Kind: "waiting"}},
+		{event: "Stop", answer: &mcp.HookTaskReply{Version: 1, Session: "only", Kind: "task", Text: "hidden"}},
+		{event: "SubagentStop"},
+	} {
+		cli, stdout, stderr := newTestHookCli(t, d.socketPath)
+		if c.answer == nil {
+			cli.ingest.HookTaskAskTimeout = 0
+		}
+		dials := recordTestHookDials(cli)
+		startTime := time.Now()
+		finished := runTestHook(t.Context(), cli, `{"session_id":"only","hook_event_name":"`+c.event+`"}`, "claude")
+		if c.answer != nil {
+			question := d.next(t, finished)
+			question.taskReply = c.answer
+			close(question.release)
+		}
+		call := d.next(t, finished)
+		if len(call.params.Payload) == 0 {
+			t.Fatalf("%s sent %+v", c.event, call.params)
+		}
+		if c.event == "Stop" {
+			// the question's
+			<-dials
+			if call.params.Attached != nil {
+				t.Fatalf("a turn no task waits for asked for one: %+v", call.params.Attached)
+			}
+		}
+		checkTestHookBound(t, dials, startTime, cli.ingest.HookExitTimeout)
+		call.taskReply = &mcp.HookTaskReply{Version: 1, Session: "only", Kind: "task", Text: "hidden"}
+		close(call.release)
+		if code := awaitTestHook(t, finished); code != urExitOk || stdout.Len() != 0 || stderr.Len() != 0 {
+			t.Fatalf("%s: exit %d stdout %q stderr %q", c.event, code, stdout, stderr)
+		}
 	}
 }
 

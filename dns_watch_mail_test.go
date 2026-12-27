@@ -210,7 +210,12 @@ func TestDnsWatchMailHostAlarmsOnAnOperatorChange(t *testing.T) {
 			resolver.setCname(testMailWatchHost, sidecar.DnsWatchTypeA, "mx.elsewhere.example.")
 		}, alarm: sidecar.SidecarDnsAlarmZoneMismatch},
 		{name: "the host with no address", change: func() {
+			resolver.set(testMailWatchHost, sidecar.DnsWatchTypeA)
 			resolver.set(testMailWatchHost, sidecar.DnsWatchTypeAaaa)
+		}, alarm: sidecar.SidecarDnsAlarmZoneMismatch},
+		{name: "a host of one family a CNAME", change: func() {
+			resolver.set(testMailWatchHost, sidecar.DnsWatchTypeAaaa)
+			resolver.setCname(testMailWatchHost, sidecar.DnsWatchTypeA, "mx.elsewhere.example.")
 		}, alarm: sidecar.SidecarDnsAlarmZoneMismatch},
 		{name: "a CAA at the host", change: func() {
 			resolver.set(testMailWatchHost, sidecar.DnsWatchTypeCaa, "0 issue ca.example")
@@ -227,6 +232,29 @@ func TestDnsWatchMailHostAlarmsOnAnOperatorChange(t *testing.T) {
 		}
 		if got := alarms(); len(got) != before+1 || got[before] != c.alarm {
 			t.Errorf("%s: alarms %v, want one %s", c.name, got[before:], c.alarm)
+		}
+	}
+}
+
+// A mail host with addresses of one family alone, as a direct MX behind a home connection of IPv4, is healthy: the zone
+// holds no row of the other family for it (DNS-M7-03).
+func TestDnsWatchMailHostOfOneAddressFamilyIsHealthy(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		absent uint16
+	}{
+		{name: "IPv4 alone", absent: sidecar.DnsWatchTypeAaaa},
+		{name: "IPv6 alone", absent: sidecar.DnsWatchTypeA},
+	} {
+		resolver := newTestMailWatchResolver()
+		testMailWatchHealthy(resolver)
+		resolver.set(testMailWatchHost, c.absent)
+		watch, alarms := newTestMailWatch(t, resolver, nil, sidecartest.NewFakeClock(testMailWatchTime))
+		if err := watch.WatchMailHost("mx", testMailWatchSpki); err != nil {
+			t.Fatal(err)
+		}
+		if watch.Pass(context.Background()) || len(alarms()) != 0 {
+			t.Errorf("%s: a healthy mail host alarmed: %v", c.name, alarms())
 		}
 	}
 }
@@ -293,7 +321,7 @@ func TestDnsWatchMailHostOfAScopeAndUnwatched(t *testing.T) {
 }
 
 // A DKIM selector holds exactly the sender's record, a changed key alarms, and a retired selector alarms only while
-// something is still there; Forget drops it.
+// something but the zone's wildcard is still there; Forget drops it.
 func TestDnsWatchDkimSelectorHeldExactlyAndRetired(t *testing.T) {
 	resolver := newTestMailWatchResolver()
 	selector := "s1._domainkey." + testMailWatchApex
@@ -316,6 +344,11 @@ func TestDnsWatchDkimSelectorHeldExactlyAndRetired(t *testing.T) {
 	resolver.set(selector, sidecar.DnsWatchTypeTxt)
 	if watch.Pass(context.Background()) || len(alarms()) != 1 {
 		t.Fatalf("a retired selector gone: %v", alarms())
+	}
+	// a label's last selector gone: the zone's wildcard answers for its name
+	resolver.set(selector, sidecar.DnsWatchTypeTxt, "v=spf1 -all")
+	if watch.Pass(context.Background()) || len(alarms()) != 1 {
+		t.Fatalf("a retired selector answered by the zone's wildcard: %v", alarms())
 	}
 	resolver.set(selector, sidecar.DnsWatchTypeTxt, record)
 	if !watch.Pass(context.Background()) || len(alarms()) != 2 || alarms()[1] != sidecar.SidecarDnsAlarmUnrequested {
