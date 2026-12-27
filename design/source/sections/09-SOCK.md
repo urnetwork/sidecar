@@ -448,9 +448,9 @@ hints   kind 2: the holder writes, at open, a PushReset of each topic it serves 
 count   a device keeps at most Storage.StreamCount (4) http streams and one hints stream to its holder, an idle
         http stream closing after Storage.StreamIdleTimeout (60 s); a phone with no hints stream open is woken
         by §18.7's push sender, which the holder asks for the same content-free hint hosted evs sends (§6.8)
-paths   relayed by default, as every sidecar pair is (§6, D-PROTO-10), the bytes debiting the network's
-        transfer balance as any relayed same-network stream does (§20.6), and a P2P path, once a network runs
-        one, debiting nothing; the holder's own Sidecar reaches its store in process, with no stream; a read
+paths   direct where the two devices' networks let them, else relayed, as every pair of one network's sidecars is
+        (§6, D-PROTO-10); relayed bytes debit the network's transfer balance as any relayed same-network stream
+        does (§20.6), and a direct connection debits nothing; the holder's own Sidecar reaches its store in process, with no stream; a read
         from a local store debits no hosted download (§20)
 away    a dialer that finds no listener, or gets no ACCEPT within 5 s, works from its cache and queues its
         pushes (§11.11), redialing on Storage.HolderRetryInterval, 30 s doubling to 10 min; while a person
@@ -621,7 +621,7 @@ both  the daemon's local services bind loopback (§5.8), so a rule added later e
 | Dialers inflate `est` or report falsely | Medium | Medium | 9.7's per-dialer share cap and decay; step 1 filters on the listener's own report, so `est` never refuses; two-network ejection, for `ur/` names |
 | One dialer's burst of short connections reaches one listener past its real load until the listener's next report, since that dialer's tickets count at most c in `est` | Medium | Low | The listener's `max_streams` admission and the backup ticket; eager reports at most every 2 s (9.5, 9.7) |
 | A Community holder that is offline stops its store's reads of content no cache holds and delays every queued write (owner decision 816) | High | Medium | §11.11's cache and write queue; the quiet sync status; a store indexer is an always-on daemon (§3.6) |
-| Relayed store traffic spends a Community network's transfer balance (owner decision 816) | High | Medium | the cache answers repeat reads; the holder's own device needs no stream; a P2P path, once on, debits nothing (9.9) |
+| Relayed store traffic spends a Community network's transfer balance (owner decision 816) | High | Medium | the cache answers repeat reads; the holder's own device needs no stream; a direct connection debits nothing (9.9) |
 | A client of the network registers `evs/store` marked `network`, posing as the network store's holder, so the listeners list shows two | Low | Medium | admitted sidecars name their holder from their verified config and check its verified `sidecar_id`; a sidecar the store does not yet admit names the holder the list's entry gives and trusts it only once the store's Signed Genesis matches the entry's `store_genesis` and passes the safety-number check or the recovery anchor, the comparison choosing between two entries (9.9; §7.9's join row; §5.6) |
 | A modified client of a Community network listens on `smtp/25/mx` first, so the honest receiver refuses to start, or two devices start at once, each having found the list empty | Low | High | the modified client's case is owner decision 816's accepted loss of server gates: the receiver's alarm at its hourly re-list names it, and the person revokes it, its removal at api ending its lease (§7.10); a racing pair settles at once, each listing again right after it registers, a device not yet serving withdrawing for a serving one or, neither serving, the higher `sidecar_id` withdrawing, and a serving receiver never yielding (9.6; §15.4) |
 | Someone adds an inbound rule to a cloud VM's firewall or security group (owner decision 817) | Low | Medium | the daemon's local services bind loopback (§5.8), and every sidecar stream still needs the relays and its own checks (9.6) |

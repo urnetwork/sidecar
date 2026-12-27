@@ -9396,3 +9396,7 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 1624. **Does Burner keep approval keys of ur.io on a phone?**
     - Answer: No, on no device: it neither makes, lists nor uses one. They stay with the device's own unlock.
     - Taken by the lead, 2026-12-27.
+
+1625. **How many of the network's other devices may an iPhone's or iPad's VPN reach at the same moment?**
+    - Answer: “Yes, four at once (Recommended)”: at most four, since iOS ends its process past about 50 MB. A fifth takes the place of the one that has been quiet longest. No other platform has the limit.
+    - Statement: the owner's own answer, 2026-12-27.

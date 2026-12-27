@@ -7,5 +7,5 @@ import "context"
 
 // None.
 func (self *programTemplateNative) connectedHost(ctx context.Context, repository string) (programTemplateGitHost, error) {
-	return nil, templateRefusal(nil, "A repository on a git host is read in the app or on the command line.")
+	return nil, templateRepositoryRefusal(nil, ProgramTemplateRefusedBrowser, nil, "A repository on a git host is read in the app or on the command line.")
 }
