@@ -98,6 +98,10 @@ const (
 	HarnessSaveFactLostOthers   = "lost_others"
 	// What goes for good with an enclave that agents worked in.
 	HarnessSaveFactWorkLost = "work_lost"
+	// What access to a repository by name lets somebody do, a harnessSaveWordAccess* id (repo_access_facts.go).
+	HarnessSaveFactAccess = "access"
+	// Why somebody asks for it, in their words.
+	HarnessSaveFactReason = "reason"
 	// How many characters of the value before it aren't there.
 	HarnessSaveFactCut = "characters_cut"
 )
@@ -159,6 +163,9 @@ const (
 	HarnessSaveWordOwnerNeeded = "owner_needed"
 	// What somebody loses whose access ends for now.
 	HarnessSaveWordAccessEnds = "access_ends"
+	// Access to a repository by name.
+	HarnessSaveWordAccessGiven     = "access_given"
+	HarnessSaveWordAccessTakenBack = "access_taken_back"
 	// Nobody can open these files any more, on any device.
 	HarnessSaveWordFilesLost = "files_lost"
 	// Everything on an enclave's machine, and what its agents haven't pushed.
@@ -173,6 +180,8 @@ const (
 	harnessSaveWordRole = "role_"
 	// One right, before its name: right_policy.
 	harnessSaveWordRight = "right_"
+	// Access to a repository, before its name in a request: access_reader, access_writer, access_deposit.
+	harnessSaveWordAccess = "access_"
 )
 
 const (
@@ -223,6 +232,9 @@ type harnessSaveFacts struct {
 	authority SidecarAuthority
 	state     *ConfigState
 	ownId     Id
+	// adds what a statement about access to a repository does, and answers whether this device can say it; set for the
+	// statements of an act too (repo_access_facts.go)
+	repoAccess func(facts *harnessSaveFacts, view *TeamAccessView, names map[Id]string, access *repoAccessStatement) bool
 }
 
 // Starts the next thing that the save does.
@@ -400,7 +412,7 @@ func (self *Sidecar) factsView() *TeamAccessView {
 // proposal's by what it proposes, a cosignature's by what waits for it. Nil where none of them can be said here: a browser
 // then asks nobody.
 func (self *Sidecar) signedActFacts(statements []*sidecarActStatement) []*ApprovalLine {
-	facts, view, names, read := &harnessSaveFacts{authority: self.authority()}, self.factsView(), self.deviceNames(), false
+	facts, view, names, read := &harnessSaveFacts{authority: self.authority(), repoAccess: self.addRepoAccessFacts}, self.factsView(), self.deviceNames(), false
 	if holder, ok := facts.authority.(configStateAuthority); ok {
 		facts.state = holder.configVerifiedState()
 	}
@@ -432,6 +444,9 @@ func (self *harnessSaveFacts) statement(view *TeamAccessView, names map[Id]strin
 	}
 	if self.named(view, names, message) {
 		return true
+	}
+	if access := repoAccessStatementOf(message); access != nil && self.repoAccess != nil {
+		return self.repoAccess(self, view, names, access) || unknown()
 	}
 	if view == nil {
 		return unknown()
