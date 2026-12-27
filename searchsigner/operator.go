@@ -6,6 +6,10 @@ package searchsigner
 // Every host of the signer reads the one database, so each change reaches them all. A facilitator's address counts from
 // the next sign and the next settlement. A stop is also held in the memory of each running process, so once it is
 // cleared here the signer's block is restarted on each host; until then nothing is signed.
+//
+// The watcher's stop also stops every payment of the platform (§14.10), which only two distinct operators can lift, each
+// with their own keys. So one person clears the watcher's here only while the platform's stands: what it does then is
+// let the two lift the platform's for good, since the broker raises it again for as long as the watcher's stands.
 
 import (
 	"bytes"
@@ -205,13 +209,35 @@ func (self *SearchSignerOperator) readLists(ctx context.Context, state *SearchSi
 	return nil
 }
 
-// Clears the watcher's stop: the one that stood, or empty where none did, when nothing changed.
-func (self *SearchSignerOperator) ClearWatcherStop(ctx context.Context) (string, error) {
-	stop, err := self.store.position(ctx, searchSignerCursorStop)
-	if err != nil || stop == nil {
-		return "", err
+// Clears the watcher's stop that State answered as stop at block, and no other: false, with nothing changed, where
+// another stands or none does, where the platform's stop doesn't stand (see the file header), or where settlement hasn't
+// read to the stop's block yet, since the signer would stop at it again.
+func (self *SearchSignerOperator) ClearWatcherStop(ctx context.Context, stop string, block uint64) (bool, error) {
+	reason := searchSignerStopNone
+	for _, known := range []searchSignerStopReason{searchSignerStopForeignTransfer, searchSignerStopUnknownNonce} {
+		if known.alarmKind() == stop {
+			reason = known
+		}
 	}
-	return stop.reason.alarmKind(), self.store.clearStop(ctx)
+	number, err := searchSignerInt64(block)
+	if err != nil {
+		return false, err
+	}
+	cleared := false
+	err = self.db.Db(ctx, func(conn operator.DbConn) error {
+		result, err := conn.Exec(ctx, `
+			DELETE FROM search_signer_cursor
+			WHERE name = $1 AND reason = $2 AND block_number = $3
+				AND EXISTS (SELECT 1 FROM search_signer_operator_stop WHERE revision % 2 = 1)
+				AND EXISTS (SELECT 1 FROM search_signer_cursor AS finalized WHERE finalized.name = $4 AND $3 <= finalized.block_number)
+		`, searchSignerCursorStop, int16(reason), number, searchSignerCursorFinalized)
+		if err != nil {
+			return err
+		}
+		cleared = 0 < result.RowsAffected
+		return nil
+	}, operator.DbReadWrite)
+	return cleared, err
 }
 
 // Records a facilitator's address (SearchSigner.AddFacilitator).

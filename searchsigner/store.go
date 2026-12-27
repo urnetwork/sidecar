@@ -211,6 +211,7 @@ type searchSignerStore interface {
 
 	position(ctx context.Context, name string) (*searchSignerPosition, error)
 	applyBlock(ctx context.Context, block *searchSignerBlockApply) (*searchSignerBlockApplied, error)
+	// Writes stop, unless one of its block or a later one stands.
 	recordStop(ctx context.Context, stop *searchSignerPosition, now time.Time) error
 	clearStop(ctx context.Context) error
 	// Keeps what the payer held at now, in the asset's units, in place of what it held before.
@@ -621,7 +622,8 @@ func (self *pgSearchSignerStore) applyBlock(ctx context.Context, block *searchSi
 	return applied, nil
 }
 
-// See searchSignerStore: the first stop stands, a later one changing nothing.
+// See searchSignerStore: the stop of the latest block stands, so an incident after the first is never hidden behind it,
+// and the same one read again at a lower block changes nothing.
 func (self *pgSearchSignerStore) recordStop(ctx context.Context, stop *searchSignerPosition, now time.Time) error {
 	number, err := searchSignerInt64(stop.blockNumber)
 	if err != nil {
@@ -631,7 +633,10 @@ func (self *pgSearchSignerStore) recordStop(ctx context.Context, stop *searchSig
 		_, err := conn.Exec(ctx, `
 			INSERT INTO search_signer_cursor (name, block_number, block_hash, block_time, reason, update_time)
 			VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT (name) DO NOTHING
+			ON CONFLICT (name) DO UPDATE SET
+				block_number = EXCLUDED.block_number, block_hash = EXCLUDED.block_hash, block_time = EXCLUDED.block_time,
+				reason = EXCLUDED.reason, update_time = EXCLUDED.update_time
+			WHERE search_signer_cursor.block_number < EXCLUDED.block_number
 		`, searchSignerCursorStop, number, stop.blockHash[:], stop.blockTime.UTC(), int16(stop.reason), now.UTC())
 		return err
 	}, operator.DbReadWrite)
