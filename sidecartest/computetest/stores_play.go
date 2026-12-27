@@ -11,7 +11,8 @@
 //	billing retry  FailRenewal puts a subscription in its grace period, or on hold, its renewal unbilled
 //	               (SUBSCRIPTION_IN_GRACE_PERIOD, SUBSCRIPTION_ON_HOLD); RecoverRenewal bills it at last, a new order id
 //	               and SUBSCRIPTION_RECOVERED; the compute tiers replace Pro's subscription, and one another, by
-//	               Replace, which Play prorates (§48.6)
+//	               Replace, which Play prorates (§48.6), or by ReplaceAtRenewal, which charges nothing before the
+//	               renewal: the new token's plan in force names the next one, which has no expiry until then
 //	voids          purchases.voidedpurchases list, and orders' refund (revoke=true) for a gone network's purchase
 //	notifications  real-time developer notifications as Pub/Sub pushes them: {"message": {"data": base64 of the
 //	               DeveloperNotification, "messageId", "publishTime"}, "subscription"}, under an Authorization bearer
@@ -132,6 +133,13 @@ type fakePlaySubscription struct {
 	test                bool
 	// in Play's billing retry, the last renewal unbilled
 	retrying bool
+	// the plan that takes productId's place at the renewal, "" for none
+	nextProductId  string
+	nextBasePlanId string
+	// the plan that productId took the place of at a renewal, and when that one ended
+	pastProductId  string
+	pastBasePlanId string
+	pastExpiryTime time.Time
 }
 
 // One voided purchase, as voidedpurchases lists it.
@@ -555,12 +563,34 @@ func (self *FakePlay) Renew(token string) (string, error) {
 	if subscription.state != "SUBSCRIPTION_STATE_ACTIVE" || !subscription.autoRenew {
 		return "", fmt.Errorf("%w: the subscription is %s", ErrFakeStoreState, subscription.state)
 	}
-	subscription.latestOrderId = fmt.Sprintf("%s..%d", subscription.baseOrderId, subscription.renewalCount)
-	subscription.renewalCount += 1
-	subscription.expiryTime = subscription.expiryTime.AddDate(0, subscription.periodMonths, 0)
+	if err := self.renewWithLock(subscription); err != nil {
+		return "", err
+	}
 	return subscription.latestOrderId, self.pushWithLock("subscriptionNotification", FakePlaySubscriptionRenewed, map[string]any{
 		"subscriptionNotification": map[string]any{"version": "1.0", "notificationType": FakePlaySubscriptionRenewed, "purchaseToken": subscription.token, "subscriptionId": subscription.productId},
 	})
+}
+
+// The next period billed: of the plan in force, or of the one that waited for the renewal, whose order is its first.
+// Called with the lock.
+func (self *FakePlay) renewWithLock(subscription *fakePlaySubscription) error {
+	subscription.pastProductId, subscription.pastBasePlanId, subscription.pastExpiryTime = "", "", time.Time{}
+	if subscription.nextProductId != "" {
+		periodMonths, err := self.listed(subscription.nextProductId, subscription.storefront)
+		if err != nil {
+			return err
+		}
+		subscription.pastProductId, subscription.pastBasePlanId, subscription.pastExpiryTime = subscription.productId, subscription.basePlanId, subscription.expiryTime
+		subscription.productId, subscription.basePlanId, subscription.periodMonths = subscription.nextProductId, subscription.nextBasePlanId, periodMonths
+		subscription.nextProductId, subscription.nextBasePlanId = "", ""
+		subscription.baseOrderId, subscription.renewalCount = self.newOrderIdWithLock(), 0
+		subscription.latestOrderId = subscription.baseOrderId
+	} else {
+		subscription.latestOrderId = fmt.Sprintf("%s..%d", subscription.baseOrderId, subscription.renewalCount)
+		subscription.renewalCount += 1
+	}
+	subscription.expiryTime = subscription.expiryTime.AddDate(0, subscription.periodMonths, 0)
+	return nil
 }
 
 // The period, in months, of productId in storefront: its listing's, or where the store lists nothing, the settings'. A
@@ -584,6 +614,34 @@ func (self *FakePlay) listed(productId string, storefront string) (int, error) {
 	return product.PeriodMonths, nil
 }
 
+// The subscription's plans as subscriptionsv2 lists them, in no promised order: the one in force, the one that waits for
+// the renewal, with no expiry and no order, and after such a renewal the one before it, expired.
+func (self *fakePlaySubscription) lineItems() []any {
+	item := func(productId string, basePlanId string, expiryTime time.Time, orderId string, renews bool) map[string]any {
+		item := map[string]any{
+			"productId":        productId,
+			"autoRenewingPlan": map[string]any{"autoRenewEnabled": renews},
+			"offerDetails":     map[string]any{"basePlanId": basePlanId},
+		}
+		if !expiryTime.IsZero() {
+			item["expiryTime"] = expiryTime.UTC().Format(time.RFC3339Nano)
+		}
+		if orderId != "" {
+			item["latestSuccessfulOrderId"] = orderId
+		}
+		return item
+	}
+	inForce := item(self.productId, self.basePlanId, self.expiryTime, self.latestOrderId, self.autoRenew && self.nextProductId == "")
+	switch {
+	case self.nextProductId != "":
+		inForce["deferredItemReplacement"] = map[string]any{"productId": self.nextProductId}
+		return []any{item(self.nextProductId, self.nextBasePlanId, time.Time{}, "", self.autoRenew), inForce}
+	case self.pastProductId != "":
+		return []any{item(self.pastProductId, self.pastBasePlanId, self.pastExpiryTime, "", false), inForce}
+	}
+	return []any{inForce}
+}
+
 // The region a subscription was billed in.
 func (self *FakePlay) regionOf(subscription *fakePlaySubscription) string {
 	if storefront := FakeStorefrontOf(subscription.storefront); storefront != nil {
@@ -595,40 +653,70 @@ func (self *FakePlay) regionOf(subscription *fakePlaySubscription) string {
 // The person replaces token's plan with purchase's, at once: a new token whose linkedPurchaseToken names the old, the
 // old expired, SUBSCRIPTION_EXPIRED for the old and SUBSCRIPTION_PURCHASED for the new queued. Answers the new token.
 func (self *FakePlay) Replace(token string, purchase *FakePlayPurchase) (string, error) {
-	if purchase == nil || purchase.ProductId == "" || purchase.BasePlanId == "" {
-		return "", fmt.Errorf("%w: a replacement names its product and base plan", ErrFakeStoreState)
-	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	old := self.subscriptionWithLock(token)
-	if old == nil {
-		return "", ErrFakeStoreUnknown
+	old, replacement, err := self.replaceWithLock(token, purchase)
+	if err != nil {
+		return "", err
+	}
+	if purchase.KeepsBillingDate {
+		replacement.expiryTime, old.expiryTime = old.expiryTime, self.clock.Now()
+	}
+	return replacement.token, nil
+}
+
+// The person replaces token's plan with purchase's from the renewal, Play's DEFERRED: Replace's new token and queued
+// notifications, but the plan in force stays to the end of its period, no order is made and nothing charged. Renew bills
+// purchase's plan. Play takes no DEFERRED for the plan in force itself. Answers the new token.
+func (self *FakePlay) ReplaceAtRenewal(token string, purchase *FakePlayPurchase) (string, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if inForce := self.subscriptionWithLock(token); inForce != nil && purchase != nil && inForce.productId == purchase.ProductId {
+		return "", fmt.Errorf("%w: %s is in force already", ErrFakeStoreState, purchase.ProductId)
+	}
+	old, replacement, err := self.replaceWithLock(token, purchase)
+	if err != nil {
+		return "", err
+	}
+	replacement.nextProductId, replacement.nextBasePlanId = replacement.productId, replacement.basePlanId
+	replacement.productId, replacement.basePlanId, replacement.periodMonths = old.productId, old.basePlanId, old.periodMonths
+	replacement.expiryTime, replacement.baseOrderId, replacement.latestOrderId = old.expiryTime, "", ""
+	return replacement.token, nil
+}
+
+// The old subscription, expired, and the one of purchase in its place. Called with the lock.
+func (self *FakePlay) replaceWithLock(token string, purchase *FakePlayPurchase) (old *fakePlaySubscription, replacement *fakePlaySubscription, err error) {
+	if purchase == nil || purchase.ProductId == "" || purchase.BasePlanId == "" {
+		return nil, nil, fmt.Errorf("%w: a replacement names its product and base plan", ErrFakeStoreState)
+	}
+	if old = self.subscriptionWithLock(token); old == nil {
+		return nil, nil, ErrFakeStoreUnknown
 	}
 	if old.state != "SUBSCRIPTION_STATE_ACTIVE" {
-		return "", fmt.Errorf("%w: the subscription is %s", ErrFakeStoreState, old.state)
+		return nil, nil, fmt.Errorf("%w: the subscription is %s", ErrFakeStoreState, old.state)
 	}
 	if _, err := self.listed(purchase.ProductId, purchase.Storefront); err != nil {
-		return "", err
+		return nil, nil, err
 	}
 	old.state = "SUBSCRIPTION_STATE_EXPIRED"
 	old.autoRenew = false
 	if err := self.pushWithLock("subscriptionNotification", FakePlaySubscriptionExpired, map[string]any{
 		"subscriptionNotification": map[string]any{"version": "1.0", "notificationType": FakePlaySubscriptionExpired, "purchaseToken": old.token, "subscriptionId": old.productId},
 	}); err != nil {
-		return "", err
+		return nil, nil, err
 	}
-	replacement := *purchase
-	if replacement.ObfuscatedAccountId == "" {
-		replacement.ObfuscatedAccountId = old.obfuscatedAccountId
+	bought := *purchase
+	if bought.ObfuscatedAccountId == "" {
+		bought.ObfuscatedAccountId = old.obfuscatedAccountId
 	}
-	if replacement.Storefront == "" {
-		replacement.Storefront = old.storefront
+	if bought.Storefront == "" {
+		bought.Storefront = old.storefront
 	}
-	replacementToken, err := self.subscribeWithLock(&replacement, old.token)
-	if err == nil && purchase.KeepsBillingDate {
-		self.subscriptionWithLock(replacementToken).expiryTime, old.expiryTime = old.expiryTime, self.clock.Now()
+	newToken, err := self.subscribeWithLock(&bought, old.token)
+	if err != nil {
+		return nil, nil, err
 	}
-	return replacementToken, err
+	return old, self.subscriptionWithLock(newToken), nil
 }
 
 // The subscription's renewal fails to bill: Play's billing retry, the subscription in its grace period, or on hold where
@@ -666,9 +754,9 @@ func (self *FakePlay) RecoverRenewal(token string) (string, error) {
 		return "", fmt.Errorf("%w: no billing retry runs", ErrFakeStoreState)
 	}
 	subscription.state, subscription.retrying = "SUBSCRIPTION_STATE_ACTIVE", false
-	subscription.latestOrderId = fmt.Sprintf("%s..%d", subscription.baseOrderId, subscription.renewalCount)
-	subscription.renewalCount += 1
-	subscription.expiryTime = subscription.expiryTime.AddDate(0, subscription.periodMonths, 0)
+	if err := self.renewWithLock(subscription); err != nil {
+		return "", err
+	}
 	return subscription.latestOrderId, self.pushWithLock("subscriptionNotification", FakePlaySubscriptionRecovered, map[string]any{
 		"subscriptionNotification": map[string]any{"version": "1.0", "notificationType": FakePlaySubscriptionRecovered, "purchaseToken": subscription.token, "subscriptionId": subscription.productId},
 	})
@@ -703,13 +791,7 @@ func (self *FakePlay) serveSubscriptionGet(writer http.ResponseWriter, request *
 		"subscriptionState":    subscription.state,
 		"latestOrderId":        subscription.latestOrderId,
 		"acknowledgementState": acknowledgement,
-		"lineItems": []any{map[string]any{
-			"productId":               subscription.productId,
-			"expiryTime":              subscription.expiryTime.UTC().Format(time.RFC3339Nano),
-			"latestSuccessfulOrderId": subscription.latestOrderId,
-			"autoRenewingPlan":        map[string]any{"autoRenewEnabled": subscription.autoRenew},
-			"offerDetails":            map[string]any{"basePlanId": subscription.basePlanId},
-		}},
+		"lineItems":            subscription.lineItems(),
 	}
 	if subscription.obfuscatedAccountId != "" {
 		answer["externalAccountIdentifiers"] = map[string]any{"obfuscatedExternalAccountId": subscription.obfuscatedAccountId}
