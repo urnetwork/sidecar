@@ -23,6 +23,15 @@ type StorageMigrationMergeAuthority struct {
 		migrationId Id,
 		repoId Id,
 	) error
+	// CheckReaders judges who could read a repo in the destination's targetId, which it is merged into.
+	CheckReaders func(
+		ctx context.Context,
+		source *StorageMigrationStoreClients,
+		destination *StorageMigrationStoreClients,
+		migrationId Id,
+		repoId Id,
+		targetId Id,
+	) error
 	// RefileGrants uses the two verified store views and the destination log to file admissible grants idempotently.
 	RefileGrants func(
 		ctx context.Context,
@@ -71,8 +80,8 @@ func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMerg
 		if sourceGenesis == ([sha256.Size]byte{}) || destinationGenesis == ([sha256.Size]byte{}) {
 			return nil, fmt.Errorf("%w: a merge requires both trusted store Geneses", ErrStorageMigrationIncomplete)
 		}
-		if sourceNeeded && (authority.FreezeSource == nil || authority.CreateRepo == nil || authority.RefileGrants == nil) {
-			return nil, fmt.Errorf("%w: a merge needs a source write fence, a destination repo writer and a grant writer", ErrStorageMigrationIncomplete)
+		if sourceNeeded && (authority.FreezeSource == nil || authority.CreateRepo == nil || authority.CheckReaders == nil || authority.RefileGrants == nil) {
+			return nil, fmt.Errorf("%w: a merge needs a source write fence, a destination repo writer, a judge of its readers and a grant writer", ErrStorageMigrationIncomplete)
 		}
 		target, err := self.OpenStorageMergeDestination(ctx, destination)
 		if err != nil {
@@ -148,21 +157,33 @@ func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMerg
 				}
 				return StorageMigrateReadmitList(from, to), nil
 			}
+			settings := &storageMigrationConfigSeam{sidecar: self, source: old, destination: target}
+			access.ReadSettings = settings
 			if access.Rename != nil {
-				access.Config = &storageMigrationConfigSeam{sidecar: self, source: old, destination: target}
-				access.ConfigRepos = func(ctx context.Context) (Id, Id, error) {
-					repoIds := [2]Id{}
-					for i, clients := range []*StorageMigrationStoreClients{old, target} {
-						state, err := clients.Refresh(ctx)
-						if err != nil {
-							return Id{}, Id{}, err
-						}
-						if repoIds[i], err = storageMigrationConfigRepoId(state); err != nil {
-							return Id{}, Id{}, err
-						}
+				access.Config = settings
+			}
+			access.ConfigRepos = func(ctx context.Context) (Id, Id, error) {
+				repoIds := [2]Id{}
+				for i, clients := range []*StorageMigrationStoreClients{old, target} {
+					state, err := clients.Refresh(ctx)
+					if err != nil {
+						return Id{}, Id{}, err
 					}
-					return repoIds[0], repoIds[1], nil
+					if repoIds[i], err = storageMigrationConfigRepoId(state); err != nil {
+						return Id{}, Id{}, err
+					}
 				}
+				return repoIds[0], repoIds[1], nil
+			}
+			access.SourceRepos = func(ctx context.Context) ([]*SidecarMigrationRepo, error) {
+				state, err := old.Refresh(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return storageMigrationReposFrom(state, old.driver.expected.SidecarId, self.clock.Now())
+			}
+			access.CheckReaders = func(ctx context.Context, migrationId Id, repoId Id, targetId Id) error {
+				return authority.CheckReaders(ctx, old, target, migrationId, repoId, targetId)
 			}
 			access.MergeVault = self.storageMigrationVaultMerge(old, target, sourceGenesis)
 			access.SourceNames = func(ctx context.Context) (map[Id]string, error) {
