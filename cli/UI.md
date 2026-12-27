@@ -1047,6 +1047,9 @@ ur admin idp add --issuer=<issuer> --client-id=<client_id> [--client-auth=<clien
 ur admin idp secret <idp_id> [--device]
                                         a new client secret
 ur admin idp remove <idp_id> [--device]
+ur admin idp key [make|new] [--device]  the key that a private_key_jwt provider checks sign-ins with, and its address
+ur admin idp key use <key_id> [--device]
+                                        the new key takes over
 ur admin idp require (on|off) [--device]
                                         whether the Team takes its provider's sign-ins alone
 ur admin idp readmit <member> --network=<name>
@@ -1056,11 +1059,15 @@ ur admin idp repair (secret|remove) [<idp_id>] [--network=<name>]
 ur admin idp repair require off [--network=<name>]
 ```
 
-- The first five are each one command that the person reads and agrees to in the browser, or with `--device` by its code.
+- The first seven are each one command that the person reads and agrees to in the browser, or with `--device` by its code.
   The changes are an Owner's alone; an Admin may list. `ur` says on /dev/tty what a change does and asks first, and
   refuses a change that an agent's program asks for.
 - A client secret is typed on /dev/tty and never shown. The command that the person agrees to holds a commitment to it, and
   the secret follows once they agreed.
+- `key` prints the key address, and each key with its id, how it stands and its public half as text. The server keeps the
+  private half. `make` makes the first key, which `ur admin idp add` needs before it adds a `private_key_jwt` provider.
+  `new` makes the next one beside the one in use, and `key use` switches once the provider has it. The old one stays
+  readable for a day.
 - `require on` works once that Owner signed in through the provider themselves within seven days.
 - `remove` says whom it leaves outside. `readmit` lets one of them back in, by address or id: an Owner or an Admin signs in
   on /dev/tty, reads who comes back to which Team, and says yes. While the Team still takes only another provider's

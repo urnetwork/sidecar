@@ -6,6 +6,7 @@
 //	ur admin idp secret <idp_id>    POST /network/idp-secret: a new client secret, typed with the echo off, which the
 //	                                command commits to and sends once the person agreed
 //	ur admin idp remove <idp_id>    POST /network/idp-remove
+//	ur admin idp key ...            the key a Team signs in to a private_key_jwt provider with (cmd_admin_idp_key.go)
 //	ur admin idp require on|off     POST /network/sso-required: whether the Team takes its provider's sign-ins alone
 //	ur admin idp readmit <member>   POST /network/member-readmit, by the person's own sign-in on the terminal
 //	  --network=<name>              (person_sign_in.go) and no consented command: one person, named with the Team they come
@@ -13,7 +14,7 @@
 //	ur admin idp repair ...         an Owner whom the provider keeps out: the same three acts, as far as the server lets
 //	                                them (below)
 //
-// A no ends that one request: the command run again asks again. The first four run as every Team command does: read in the browser, agreed to there, and run once. What changes
+// A no ends that one request: the command run again asks again. The first five run as every Team command does: read in the browser, agreed to there, and run once. What changes
 // something is asked on the terminal before, and refused where an agent's program runs ur.
 //
 // A repair needs a sign-in too, and the provider takes none. So the Owner signs in their own way on the terminal
@@ -42,6 +43,9 @@ type urAdminIdpState struct {
 	Providers   []*urAdminIdpProvider `json:"providers"`
 	More        bool                  `json:"more"`
 	AccessDays  int                   `json:"access_days"`
+	// the keys it signs in to a provider with, and where a provider reads them (cmd_admin_idp_key.go)
+	Keys   []*urAdminIdpKey `json:"keys"`
+	KeyUrl string           `json:"key_url"`
 }
 
 type urAdminIdpProvider struct {
@@ -92,6 +96,10 @@ var urAdminIdpRefusals = map[string]string{
 	"provider_gone":     "the provider is already removed",
 	"own_sign_in_first": "sign in through your provider yourself first. Then you can require it",
 	"no_provider":       "no provider is connected. Connect one first: ur admin idp add",
+	"key_gone":          "this key is no longer there. Look at ur admin idp key",
+	"key_waits":         "there is a new key already. Use that one first: ur admin idp key use <key_id>",
+	"key_none":          "the Team has no sign-in key. Make it first: ur admin idp key make",
+	"key_limit":         "the Team changed its key too often today. Try again tomorrow",
 }
 
 var errUrAdminIdpNotSaid = errors.New("the server didn't say that it was done. Look at ur admin idp before you run this again")
@@ -167,11 +175,7 @@ func runUrAdminIdpChange(ctx context.Context, cli *urCli, options docopt.Opts) e
 	}
 	answer := &urAdminIdpAnswer{}
 	if err := urAdminAnswer(command, body, answer); err != nil {
-		var refusal *urAdminRefusal
-		if errors.As(err, &refusal) && urAdminIdpRefusals[refusal.code] != "" {
-			return errors.New(urAdminIdpRefusals[refusal.code])
-		}
-		return err
+		return urAdminIdpRefused(err)
 	}
 	holds := func(provider *urAdminIdpProvider) bool { return provider != nil && provider.IdpId == idpId }
 	switch {

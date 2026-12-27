@@ -33,6 +33,8 @@
 //	                                            authorization URL and the consent page carry, holds a commitment to
 //	                                            it alone; the secret follows once the person agreed
 //	                                            (sidecar.AdminCommandSecret)
+//	ur admin idp key [make|new|use]             the key a Team signs in to a private_key_jwt provider with, and where the
+//	                                            provider reads its public half (cmd_admin_idp_key.go)
 //	ur admin idp [list]|secret|remove|require   the Team's providers, a new client secret, a removal and whether the
 //	                                            Team takes its provider's sign-ins alone (cmd_admin_idp.go)
 //	ur admin idp readmit|repair                 somebody back in whom a removal left outside, and an Owner whom the
@@ -162,6 +164,8 @@ var (
 			"  ur admin idp add --issuer=<issuer> --client-id=<client_id> [--client-auth=<client_auth>] [--device]",
 			"  ur admin idp secret <idp_id> [--device]",
 			"  ur admin idp remove <idp_id> [--device]",
+			"  ur admin idp key [make|new] [--device]",
+			"  ur admin idp key use <key_id> [--device]",
 			"  ur admin idp require (on|off) [--device]",
 			"  ur admin idp readmit <member> --network=<name>",
 			"  ur admin idp repair [--network=<name>]",
@@ -779,6 +783,8 @@ const (
 func runUrAdminIdp(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	switch {
 	case urOptionBool(options, "add"):
+	case urOptionBool(options, "key"):
+		return runUrAdminIdpKey(ctx, cli, options)
 	case urOptionBool(options, "repair"):
 		return runUrAdminIdpRepair(ctx, cli, options)
 	case urOptionBool(options, "readmit"):
@@ -828,7 +834,7 @@ func runUrAdminIdp(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return err
 		}
 		if err := urAdminRun(ctx, cli, options, command, result); err != nil {
-			return err
+			return urAdminIdpRefused(err)
 		}
 	}
 	cli.printf("IdP %s added for %s: it signs people in to this team alone\n", result.IdpId, issuer)
