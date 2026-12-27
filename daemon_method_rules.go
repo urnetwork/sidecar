@@ -863,6 +863,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"search.policy":                           methodPlain,
 	"search.status":                           methodPlain,
 	"search.sync":                             methodPlain,
+	"search.verify":                           methodContent | methodGuarded | methodTaints, // each hit it opens is a read of that file
 	"secrets.add":                             methodAsksAncestry | methodConfirm,
 	"secrets.choices":                         methodAsksAncestry,
 	"secrets.list":                            methodAsksAncestry,
