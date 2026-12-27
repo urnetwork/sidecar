@@ -108,7 +108,8 @@ func (self *testStorageMover) AnswerRemovedDevice(ctx context.Context, migration
 }
 
 func (self *testStorageMover) Cancel(ctx context.Context, migrationId Id) error {
-	return ErrStorageMigrationState
+	self.act(ctx, "cancel")
+	return nil
 }
 
 func (self *testStorageMover) PauseSession(ctx context.Context, migrationId Id) error {

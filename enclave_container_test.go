@@ -484,7 +484,7 @@ func (self *enclaveContainerTestProcess) Terminate() error {
 func (self *enclaveContainerTestProcess) Kill() error {
 	self.system.note("kill")
 	self.exit()
-	return nil
+	return self.system.leaves
 }
 
 // A system that does nothing but note what it was asked, in order.
@@ -496,6 +496,8 @@ type enclaveContainerTestSystem struct {
 	// the polls before the first process appears
 	leaderPolls  int
 	configureErr error
+	// what a kill answers where something of the container outlives it
+	leaves error
 	// whether the supervisor exits at a terminate
 	terminates bool
 	supervisor *enclaveContainerTestProcess
@@ -722,6 +724,41 @@ func TestEnclaveContainerStopOutlivesItsCaller(t *testing.T) {
 	}
 	if installed, err := firewall.Installed(); err != nil || len(installed.Containers) != 0 {
 		t.Errorf("the firewall after the stop: %+v, %v", installed, err)
+	}
+}
+
+// A container that could not be ended whole says so at its stop and at every later one, and never starts again: what it
+// left would run beside the new one. A start that fails so says why it failed too.
+func TestEnclaveContainerLeavesAProcessBehind(t *testing.T) {
+	settings := DefaultEnclaveContainerSettings()
+	container, system, _ := newEnclaveContainerTest(t, settings.StartPollInterval)
+	behind := errors.New("a process of its scope is still there")
+	if err := container.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	system.leaves = behind
+	for range 2 {
+		if err := container.Stop(context.Background()); !errors.Is(err, ErrEnclaveContainerLeft) || !errors.Is(err, behind) {
+			t.Fatalf("a stop that left a process behind: %v", err)
+		}
+	}
+	if events := system.noted(); !slices.Equal(events[len(events)-2:], []string{"withdraw ve-ur-agents", "release"}) {
+		t.Errorf("the stop ran %v", events)
+	}
+	// even once what was left has gone
+	system.leaves = nil
+	count := len(system.noted())
+	if err := container.Start(context.Background()); !errors.Is(err, ErrEnclaveContainerLeft) || len(system.noted()) != count {
+		t.Errorf("it started beside what it left: %v", err)
+	}
+
+	container, system, _ = newEnclaveContainerTest(t, settings.StartPollInterval)
+	system.configureErr, system.leaves = errors.New("no such device"), behind
+	if err := container.Start(context.Background()); !errors.Is(err, system.configureErr) || !errors.Is(err, ErrEnclaveContainerLeft) {
+		t.Errorf("a start that left a process behind: %v", err)
+	}
+	if err := container.Stop(context.Background()); !errors.Is(err, ErrEnclaveContainerLeft) {
+		t.Errorf("the stop after it: %v", err)
 	}
 }
 

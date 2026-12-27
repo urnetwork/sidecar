@@ -228,7 +228,7 @@ func TestUrStorageCopiesUseSaysWhatIsLost(t *testing.T) {
 	}
 	pages := &testUrStoragePages{reads: true, pages: []any{
 		page(func(page *sidecar.StorageCopies) {}, row(func(row *sidecar.StorageCopy) {}), &sidecar.StorageCopy{SidecarId: otherId, Name: "tablet", CanAdd: true}),
-		page(func(page *sidecar.StorageCopies) {}, row(func(row *sidecar.StorageCopy) {
+		page(func(page *sidecar.StorageCopies) { page.OldSignOut = sidecar.DeviceSignOutEnds }, row(func(row *sidecar.StorageCopy) {
 			row.MissingKnown, row.MissingCount, row.MissingNames, row.MissingMark = true, 3, []string{"taxes", "photos"}, "what was shown"
 		})),
 		page(func(page *sidecar.StorageCopies) {
@@ -236,6 +236,7 @@ func TestUrStorageCopiesUseSaysWhatIsLost(t *testing.T) {
 		}, row(func(row *sidecar.StorageCopy) {})),
 		page(func(page *sidecar.StorageCopies) {
 			page.HolderId, page.HolderName, page.TakeOver, page.TakeOverId, page.TakeOverOldName = &copyId, "desk", sidecar.StorageTakeOverWaits, &copyId, "nas"
+			page.OldSignOut = sidecar.DeviceSignOutUnless
 		}),
 	}}
 	started := pages.start(t, sidecar.DaemonMethodStorageCopiesPage, sidecar.DaemonMethodStorageCopiesAct)
@@ -250,7 +251,8 @@ func TestUrStorageCopiesUseSaysWhatIsLost(t *testing.T) {
 	}
 	output := stdout.String()
 	for _, want := range []string{
-		"desk keeps your network's storage from now on, and nas loses its access to your network.", "The copy is from ", "What was saved only on nas after that is gone.",
+		"desk keeps your network's storage from now on, and nas loses its access to your network.\nIt's also signed out of URnetwork. Its VPN ", "The copy is from ",
+		"nas still has access to your network.\nIt's also signed out of URnetwork, unless you've set up Sidecar there again. ", "What was saved only on nas after that is gone.",
 		"3 repositories aren't in this copy. If you use the copy, they're gone:", "  taxes\n  photos\n  1 more without a name here\n", "nas is removed",
 	} {
 		if !strings.Contains(output, want) {

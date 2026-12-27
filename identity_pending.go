@@ -313,7 +313,8 @@ func (self *Sidecar) dropPendingStatement(pending *sidecarPendingStatement) erro
 // their approvals, they are asked again first (askAgainAfter), so a kill between the two asks once more rather than
 // never. A browser's admission takes along what its act signed to follow it, which no other admission lets go
 // (checkBrowserAdmissionDependency): left pending, it would be posted, and refused, in place of the next admission's. A
-// naming of a store indexer takes its act's rest along too (dropFollowUps).
+// naming of a store indexer takes its act's rest along too (dropFollowUps), and this device's own sign-out its removal
+// at api (dropOwnRemoveAtApi).
 func (self *Sidecar) dropRefusedStatement(pending *sidecarPendingStatement) error {
 	if err := self.dropFollowUps(pending); err != nil {
 		return err
@@ -328,6 +329,10 @@ func (self *Sidecar) dropRefusedStatement(pending *sidecarPendingStatement) erro
 		self.ownActDropped(pending)
 	}
 	if err := self.pairingAdmissionDropping(pending); err != nil {
+		return err
+	}
+	// before the statement, whose record alone holds the removal back
+	if err := self.dropOwnRemoveAtApi(pending); err != nil {
 		return err
 	}
 	if err := self.dropPendingStatement(pending); err != nil {
