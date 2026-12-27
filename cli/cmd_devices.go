@@ -389,7 +389,7 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	reply := &sidecar.DaemonDevicesRevokeReply{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodDevicesRevoke,
 		&sidecar.DaemonDevicesRevokeParams{Network: network, PlanId: plan.PlanId, RevokeKeyIds: revokeKeyIds}, true, reply); err != nil {
-		return err
+		return cli.unansweredError(ctx, err, "ur devices shows whether the device is revoked")
 	}
 	for _, item := range reply.Joined {
 		cli.printf("joined since the plan was shown:%s\n", urDeviceRevokeItemLine(item))
