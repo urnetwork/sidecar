@@ -195,6 +195,8 @@ func TestAdminIdpRepair(t *testing.T) {
 		body string
 		exit int
 		says []string
+		// "" for nothing
+		never string
 		// no repair was used at all
 		unused bool
 	}{
@@ -202,6 +204,8 @@ func TestAdminIdpRepair(t *testing.T) {
 			says: []string{"acme takes only its provider's sign-in, so yours didn't work", testUrIdpId, "ur admin idp repair secret", "ur admin idp repair remove", "ur admin idp repair require off"}},
 		{name: "shown while another Owner can sign in", answers: map[string]string{login: refused, repairs: readSecretAlone},
 			says: []string{"ur admin idp repair secret", "another Owner can still sign in"}},
+		{name: "shown to an Owner who is only late", answers: map[string]string{login: refused, repairs: `{` + testUrIdpState(false, testUrIdpId) + `,` + open("secret", "remove") + `}`},
+			says: []string{"your last sign-in through acme's provider is too long ago", "\nnot required to sign in\n", "ur admin idp repair remove"}, never: "takes only"},
 		{name: "a new secret", args: []string{"secret"}, typed: []string{testUrIdpSecret}, answers: map[string]string{login: refused, repairs: read + "\n" + `{` + testUrIdpState(true, testUrIdpId) + `,"done":["secret"]}`},
 			act: "secret", body: `"client_secret":"` + testUrIdpSecret + `","idp_id":"` + testUrIdpId + `"`, says: []string{"the new client secret is saved", "now sign in through your Team again"}},
 		{name: "a new secret for one of two", args: []string{"secret"}, typed: []string{testUrIdpSecret}, answers: map[string]string{login: refused, repairs: `{` + testUrIdpState(true, testUrIdpId, testUrIdpOther) + `,` + open("secret") + `}`},
@@ -240,7 +244,11 @@ func TestAdminIdpRepair(t *testing.T) {
 		if exit != test.exit {
 			t.Errorf("%s: exit %d: %s", test.name, exit, output)
 		}
-		checkTestUrAdminTeamText(t, test.name, output, test.says, []string{testUrIdpWord, testUrIdpSecret, testUrPersonPassword, "unsigned"})
+		never := []string{testUrIdpWord, testUrIdpSecret, testUrPersonPassword, "unsigned"}
+		if test.never != "" {
+			never = append(never, test.never)
+		}
+		checkTestUrAdminTeamText(t, test.name, output, test.says, never)
 		calls := api.sent(repairs)
 		switch {
 		case test.unused:
@@ -297,9 +305,11 @@ func TestAdminIdpReadmitsOnePerson(t *testing.T) {
 		yes          string
 		underHarness bool
 		readmitted   string
-		sent         bool
-		exit         int
-		says         []string
+		// what the switch to the Team answers in place of a sign-in
+		switched string
+		sent     bool
+		exit     int
+		says     []string
 	}{
 		{name: "by address", args: []string{"Late@team.example", "--network=acme"}, yes: "y", sent: true, says: []string{lateId + "  late@team.example  member  ended 2026-12-01", "Let this person back in to acme?", "back in: " + lateId}},
 		{name: "by id", args: []string{lateId, "--network=acme"}, yes: "y", sent: true, says: []string{"back in: " + lateId}},
@@ -308,8 +318,13 @@ func TestAdminIdpReadmitsOnePerson(t *testing.T) {
 		{name: "nobody outside", args: []string{"dana@team.example", "--network=acme"}, yes: "y", exit: urExitFailed, says: []string{"acme has nobody outside by this address or id"}},
 		{name: "another Team", args: []string{lateId, "--network=other"}, yes: "y", exit: urExitFailed, says: []string{"no network called other"}},
 		{name: "an agent", args: []string{lateId, "--network=acme"}, yes: "y", underHarness: true, exit: urExitFailed, says: []string{"this is yours alone"}},
+		{name: "a Team that takes another provider's sign-in alone", args: []string{lateId, "--network=acme"}, yes: "y", switched: `{"error":{"code":"team_sso_required","message":"x"}}`, exit: urExitFailed,
+			says: []string{"nobody was let in", "in an app or on ur.io"}},
 	} {
 		all := maps.Clone(answers)
+		if test.switched != "" {
+			all["POST /auth/network-switch"] = test.switched
+		}
 		if test.readmitted != "" {
 			all[readmit] = test.readmitted
 		}
@@ -351,5 +366,5 @@ func TestARefusedSignInNamesTheRepair(t *testing.T) {
 	if exit := testUrRun(cli, "admin", "auth-keys"); exit != urExitFailed {
 		t.Errorf("exit %d", exit)
 	}
-	checkTestUrAdminTeamText(t, "auth-keys", tty.written.String()+stdout.String()+stderr.String(), []string{"acme takes only its provider's sign-in", "ur admin idp repair"}, []string{testUrIdpWord})
+	checkTestUrAdminTeamText(t, "auth-keys", tty.written.String()+stdout.String()+stderr.String(), []string{"acme wants its provider's sign-in, and didn't take yours", "ur admin idp repair"}, []string{testUrIdpWord})
 }

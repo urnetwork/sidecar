@@ -255,7 +255,7 @@ func runUrAdminIdpReadmit(ctx context.Context, cli *urCli, options docopt.Opts) 
 	if who == "" || team == "" {
 		return errors.New("name the person and the Team: ur admin idp readmit <member> --network=<team>")
 	}
-	return runUrAsPerson(ctx, cli, "Sign in to let somebody back in to a Team.", team, func(person *urPersonSignIn) error {
+	err := runUrAsPerson(ctx, cli, "Sign in to let somebody back in to a Team.", team, func(person *urPersonSignIn) error {
 		answer := &urAdminIdpAnswer{}
 		if err := person.send(ctx, http.MethodGet, "/network/team-settings", nil, answer); err != nil {
 			return err
@@ -291,6 +291,11 @@ func runUrAdminIdpReadmit(ctx context.Context, cli *urCli, options docopt.Opts) 
 		cli.printf("back in: %s\n", strings.TrimSpace(late.line()))
 		return nil
 	})
+	var refused *urPersonApiError
+	if errors.As(err, &refused) && refused.code == urTeamSsoRequiredCode {
+		return errors.New("nobody was let in: this Team wants its provider's sign-in, which a terminal can't use. Let them back in, in an app or on ur.io")
+	}
+	return err
 }
 
 // The new secret, after the words that say what it does.
@@ -412,7 +417,11 @@ func runUrAdminIdpRepair(ctx context.Context, cli *urCli, options docopt.Opts) e
 	if err != nil {
 		return err
 	}
-	cli.printf("%s takes only its provider's sign-in, so yours didn't work. As an Owner you can repair the provider here. The rest of the Team opens once you're signed in.\n", repair.name())
+	why := repair.name() + " takes only its provider's sign-in, so yours didn't work."
+	if !state.Idp.SsoRequired {
+		why = "your last sign-in through " + repair.name() + "'s provider is too long ago, so your access ended."
+	}
+	cli.printf("%s As an Owner you can repair the provider here. The rest of the Team opens once you're signed in.\n", why)
 	printUrAdminIdp(cli, state.Idp)
 	if act == urTeamRepairRead {
 		printUrTeamRepairActs(cli, state)

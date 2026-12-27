@@ -129,6 +129,7 @@ func (self *urPersonSignIn) name() string {
 // What every sign-in route answers of a sign-in that was refused.
 type urPersonRefusal struct {
 	Message string `json:"message"`
+	Code    string `json:"code"`
 }
 
 func (self *urPersonRefusal) line() string {
@@ -310,7 +311,7 @@ func (self *urPersonSignIn) goTo(ctx context.Context, cli *urCli, name string) e
 			return err
 		}
 		if answer.Error != nil {
-			return errors.New(answer.Error.line())
+			return &urPersonApiError{status: http.StatusForbidden, code: answer.Error.Code, err: errors.New(answer.Error.line())}
 		}
 		before := *self
 		if err := self.take(answer.ByJwt); err != nil {
@@ -400,7 +401,7 @@ type urPersonApiError struct {
 
 func (self *urPersonApiError) Error() string {
 	if self.repair != nil {
-		return self.repair.name() + " takes only its provider's sign-in. As an Owner you can repair the provider: ur admin idp repair"
+		return self.repair.name() + " wants its provider's sign-in, and didn't take yours. As an Owner you can repair the provider: ur admin idp repair"
 	}
 	return sidecar.HarnessSanitizeLine(self.err.Error())
 }
