@@ -172,6 +172,40 @@ func TestTlsCommunityOneEndpointPassesAndASecondIsRefused(t *testing.T) {
 	}
 }
 
+// The refusal past the limit names it: the live names beside what the facts say counts with them, until when, and whether a
+// plan lifts it. Facts that say nothing of it leave the limit and the names.
+func TestTlsCommunityRefusalNamesTheLimit(t *testing.T) {
+	scene := newTestTlsCommunityScene(t, &testTlsLiveNames{names: []string{"tls/443/blog"}})
+	scene.setName("tls/443/shop")
+	refused := func() *sidecar.QuotaRefusal {
+		t.Helper()
+		err := scene.validate()
+		limited := (*socketsservice.SocketListenLimitError)(nil)
+		if !errors.Is(err, socketsservice.ErrSocketListenRefused) || !errors.As(err, &limited) {
+			t.Fatalf("a second endpoint answered %v", err)
+		}
+		return limited.Refusal
+	}
+	if got := refused(); *got != (sidecar.QuotaRefusal{LimitKey: "tls_endpoints", Limit: 1, Used: 1}) {
+		t.Fatalf("facts without the refusal: %+v", got)
+	}
+	named := sidecar.QuotaRefusal{LimitKey: "tls_endpoints", Limit: 2, Used: 1, UntilMs: 1772600000000}
+	scene.facts.TlsEndpointsRefusal = &named
+	for range 2 {
+		if got := refused(); *got != (sidecar.QuotaRefusal{LimitKey: "tls_endpoints", Limit: 2, Used: 2, UntilMs: 1772600000000}) {
+			t.Fatalf("one own host beside one name: %+v", got)
+		}
+	}
+	if named.Used != 1 {
+		t.Fatalf("a refusal changed the facts: %+v", named)
+	}
+	// any other refusal names none
+	scene.check.Registration.GrantExpireMillis = 0
+	if err := scene.validate(); !errors.Is(err, socketsservice.ErrSocketListenRefused) || errors.As(err, new(*socketsservice.SocketListenLimitError)) {
+		t.Fatalf("a registration without an expiry answered %v", err)
+	}
+}
+
 // One page's entries are judged before any is written: a new name that passed holds its endpoint against the next,
 // for LiveNamesAdmitHold, whether or not the listing shows it yet, and is never counted twice once it does.
 func TestTlsCommunityNewNamesHoldTheirEndpoint(t *testing.T) {

@@ -1516,6 +1516,44 @@ func TestSocketRegistrarLoopWaitsOutRetryAfter(t *testing.T) {
 	}
 }
 
+// A denial that names the plan's limit is the limit's error: denied, api's refusal with its numbers, and the sentence a
+// person reads. A list of another length, and a key that is no code, name nothing.
+func TestSocketRegistrarVerdictNamesThePlansLimit(t *testing.T) {
+	refusal := &QuotaRefusal{LimitKey: AclTlsEndpointsLimitKey, Limit: 1, Used: 1, Upgrade: true}
+	for name, refusals := range map[string][]*QuotaRefusal{
+		"named":          {refusal},
+		"another length": {refusal, refusal},
+		"no code":        {{LimitKey: "Tls Endpoints", Limit: 1, Used: 1}},
+		"none":           nil,
+	} {
+		world := newTestSocketRegistrarWorld(t)
+		registration, err := world.registrar.add(testSocketArgs("tls/443/blog"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.registrar.attach(context.Background(), world.service.registrations, world.signer.publicKey())
+		call := world.awaitCall(t)
+		answer := call.answerOf(SocketRegistrationStatusDenied)
+		answer.QuotaRefusals = refusals
+		world.answerAndSettle(t, call, answer)
+		status, err := registration.verdict(context.Background())
+		if status != SocketRegistrationStatusDenied {
+			t.Fatalf("%s: verdict %q, %v", name, status, err)
+		}
+		if name != "named" {
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			continue
+		}
+		limited := (*SidecarApiError)(nil)
+		if !errors.Is(err, ErrSocketDenied) || !errors.As(err, &limited) || limited.QuotaRefusal == nil || *limited.QuotaRefusal != *refusal ||
+			err.Error() != "Public addresses in use: 1 of 1. Stop one, or change to a bigger plan." {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // A new ring makes blinded names' rows again, signing only the new path and keeping the claim of the one it had, and the
 // set goes at once; a new identity key signs every claim again (§9.4, plan-SOCK-ksock-rotation).
 func TestSocketRegistrarLoopMakesRowsAgainForANewRingOrKey(t *testing.T) {

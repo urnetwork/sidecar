@@ -550,6 +550,8 @@ type socketRegistrarCall struct {
 type socketRegistrarEffect struct {
 	owner  *socketRegistration
 	status SocketRegistrationStatus
+	// the plan's limit that denied it, nil for any other verdict
+	refusal *QuotaRefusal
 	// the entry's first verdict, which answers the Listen waiting on it; else the end of a lease the service took
 	first bool
 	// a SOCKET_HINT_DRAIN named the entry
@@ -1110,6 +1112,10 @@ func (self *socketRegistrarState) finish(call *socketRegistrarCall, result *Sock
 	if len(leaseTicketKeys) != len(result.Statuses) {
 		leaseTicketKeys = nil
 	}
+	quotaRefusals := result.QuotaRefusals
+	if len(quotaRefusals) != len(result.Statuses) {
+		quotaRefusals = nil
+	}
 	effects := []*socketRegistrarEffect{}
 	for index, sendRow := range call.rows {
 		entry := sendRow.entry
@@ -1154,7 +1160,12 @@ func (self *socketRegistrarState) finish(call *socketRegistrarCall, result *Sock
 		default:
 			// no lease, whatever the status says, an unknown one included
 			self.dropEntry(entry)
-			effects = append(effects, &socketRegistrarEffect{owner: entry.owner, status: status, first: !entry.answered})
+			effect := &socketRegistrarEffect{owner: entry.owner, status: status, first: !entry.answered}
+			// a key that is no code is no limit's, and nothing of it is shown or logged
+			if quotaRefusals != nil && quotaRefusals[index] != nil && isSidecarApiCode(quotaRefusals[index].LimitKey) {
+				effect.refusal = quotaRefusals[index]
+			}
+			effects = append(effects, effect)
 		}
 	}
 	if call.round != nil && call.round == self.round {
@@ -1240,8 +1251,8 @@ type socketRegistration struct {
 }
 
 // The service's first verdict on the entry: ok, or the refusal that took it out of the set, which a Listen returns
-// as its error. A failed call is no verdict, since the registrar keeps trying, so this waits until ctx ends, the entry
-// is removed or the registrar closes, each an error.
+// as its error, and a limit of the plan's is one already. A failed call is no verdict, since the registrar keeps trying,
+// so this waits until ctx ends, the entry is removed or the registrar closes, each an error.
 func (self *socketRegistration) verdict(ctx context.Context) (SocketRegistrationStatus, error) {
 	select {
 	case <-self.verdictDone:
@@ -1768,7 +1779,11 @@ func (self *socketRegistrar) deliver(effects []*socketRegistrarEffect) {
 				effect.owner.drainHinted()
 			}
 		case effect.first:
-			effect.owner.resolve(effect.status, nil)
+			if effect.refusal != nil && effect.status == SocketRegistrationStatusDenied {
+				effect.owner.resolve(effect.status, newSocketListenLimitError(effect.refusal))
+			} else {
+				effect.owner.resolve(effect.status, nil)
+			}
 		case effect.owner.ended != nil:
 			effect.owner.ended(effect.status)
 		}
