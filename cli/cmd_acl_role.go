@@ -3,7 +3,7 @@
 // is (acl_change.go); what its people may manage is a statement of the Team's Owners and Admins (cmd_acl_role_rights.go).
 //
 //	ur acl role [list]           the roles: the Team's own, then the seven built in, with who holds each
-//	ur acl role show <role>      one role: its people, devices, addresses, rules and rights
+//	ur acl role show <role>      one role: its people, devices, what key let a server in, addresses, rules and rights
 //	ur acl role add <name>       a new role of the group and the tag that are named, made if they aren't there. With neither,
 //	                             of a group by the role's name. --range=22 takes the next free 1,024 addresses
 //	ur acl role rename, range    its name; its addresses, "none" for none. A built-in role takes a range too
@@ -357,9 +357,13 @@ func (self *urCli) printAclRole(access *sidecar.TeamAccess, role *sidecar.TeamAc
 		}
 	}
 	for _, sidecarId := range role.DeviceIds {
-		line := names.device(sidecarId)
-		if device := names.devices[sidecarId]; device != nil && device.OutsideRange && device.RangeRole == role.Key {
+		line, device := names.device(sidecarId), names.devices[sidecarId]
+		if device != nil && device.OutsideRange && device.RangeRole == role.Key {
 			line += "  (" + urAclOutsideRangeText(access.AddressMoves) + ")"
+		}
+		if device != nil && device.LetIn != nil && device.LetIn.Way == sidecar.DeviceLetInKey {
+			// a server or a computer that nobody was asked about
+			line += "  (" + urDeviceLetIn(device.LetIn) + ")"
 		}
 		say("  %s", line)
 	}

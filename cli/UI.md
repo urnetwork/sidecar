@@ -814,7 +814,8 @@ ur acl group add <group> [<email>...]   people into a group, made if there is no
 ur acl group remove <group> [<email>...]
                                         people out of a group, or the whole group with nobody named
 ur acl role [list]                      the roles, and how many people and devices hold each
-ur acl role show <role>                 one role: its people, devices, addresses, rules and rights
+ur acl role show <role>                 one role: its people, devices with the key that let each in, addresses, rules and
+                                        rights
 ur acl role add <name> [--group=<group>] [--tag=<tag>] [--range=<range>]
 ur acl role rename <role> <name>
 ur acl role range <role> <range>        its addresses: 22 for the next free range of that size, 16.0/22, or none
@@ -1132,7 +1133,7 @@ ur admin auth-keys revoke <auth_key_id> [--network=<net>]
 - `--name` is what the key is called in the network's encrypted config. The server doesn't know it. The list shows the
   names, and how many devices each key still lets in, where `ur` runs on a device of that network. `ur devices` says of
   each device what let it in: another device of the same person, somebody of the Team, or a key by its name, its maker and
-  its role.
+  its role. `ur acl role show` says it of a role's servers.
 
 ## ur admin idp (§7.6)
 
