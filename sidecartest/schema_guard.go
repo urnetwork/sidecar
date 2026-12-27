@@ -13,8 +13,8 @@
 //   - What is true of the tree: the registered descriptors (schema_guard_proto.go) and the key
 //     literals of the engine packages (schema_guard_keys.go).
 //   - After a scenario, what the stores hold, through CheckStores.
-//   - connect's api/bringyour.yml, whose paths server's spec conformance holds api's route table to, and, through
-//     CheckCommunityStores, what the stores hold of a Community network (schema_guard_community.go: owner decision
+//   - connect's api/bringyour.yml and this repository's api/sidecar.yml, whose paths server's spec conformance holds
+//     api's route table to, and, through CheckCommunityStores, what the stores hold of a Community network (schema_guard_community.go: owner decision
 //     816's Community rules).
 //
 // Where a row exists only in prose no scanner parses, the map still names the value: nothing here is a
@@ -144,9 +144,9 @@ type SchemaGuardSources struct {
 	RootDirectory string
 	// The descriptors to walk.
 	Files *protoregistry.Files
-	// connect's api/bringyour.yml, whose paths are api's routes. Empty: no spec, and Check fails rather than hold
-	// api's routes to nothing.
-	OpenApiPath string
+	// The two specs whose paths are api's routes: connect's api/bringyour.yml and this repository's api/sidecar.yml.
+	// None named: Check fails rather than hold api's routes to nothing.
+	OpenApiPaths []string
 }
 
 // What CheckStores reads.
@@ -188,21 +188,26 @@ func schemaGuardMilestone(text string) (int, error) {
 }
 
 // The guard over this repository, with the descriptors its protocol packages register, found as
-// LoadMetadataList finds the list, and connect's api/bringyour.yml from URNETWORK_CONNECT_OPENAPI_SPEC or else the
-// connect checkout beside this one, as sidecartest/specroutes finds it.
+// LoadMetadataList finds the list, connect's api/bringyour.yml from URNETWORK_CONNECT_OPENAPI_SPEC or else the connect
+// checkout beside this one, and api/sidecar.yml from URNETWORK_SIDECAR_OPENAPI_SPEC or else this repository, as
+// sidecartest/specroutes finds them.
 func LoadSchemaGuard() (*SchemaGuard, error) {
 	listPath, err := findMetadataList()
 	if err != nil {
 		return nil, err
 	}
-	openApiPath := os.Getenv("URNETWORK_CONNECT_OPENAPI_SPEC")
-	if openApiPath == "" {
-		openApiPath = filepath.Join(filepath.Dir(listPath), "..", "connect", "api", "bringyour.yml")
+	connectPath := os.Getenv("URNETWORK_CONNECT_OPENAPI_SPEC")
+	if connectPath == "" {
+		connectPath = filepath.Join(filepath.Dir(listPath), "..", "connect", "api", "bringyour.yml")
+	}
+	sidecarPath := os.Getenv("URNETWORK_SIDECAR_OPENAPI_SPEC")
+	if sidecarPath == "" {
+		sidecarPath = filepath.Join(filepath.Dir(listPath), "api", "sidecar.yml")
 	}
 	return NewSchemaGuard(&SchemaGuardSources{
 		RootDirectory: filepath.Dir(listPath),
 		Files:         protoregistry.GlobalFiles,
-		OpenApiPath:   openApiPath,
+		OpenApiPaths:  []string{connectPath, sidecarPath},
 	})
 }
 
