@@ -106,9 +106,10 @@ func (self *ConnectFlow) confirmOnPage(ctx context.Context, answer *connectToken
 		return fmt.Errorf("%w: %w", ErrConnectRefused, err)
 	}
 	features := []string{}
-	for _, name := range self.features {
-		if self.definition.FeatureOn(name, answer.scopes) {
-			features = append(features, name)
+	for _, feature := range self.definition.Features {
+		// in the words that the network's policy signs, as the page that asked had them
+		if slices.Contains(self.features, feature.Name) && self.definition.FeatureOn(feature.Name, answer.scopes) {
+			features = append(features, serviceFeatureWords(feature))
 		}
 	}
 	return self.connector.confirmSave(ctx, &harnessSaving{
