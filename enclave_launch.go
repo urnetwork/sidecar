@@ -382,6 +382,22 @@ func (self *Sidecar) enclaveOwnStorage() bool {
 	return mode != "" && mode != StorageModeHosted
 }
 
+// Whether the plan has room for more devices beside those connected, by api's own answer (QuotaDeviceRoom): nil for room,
+// and where api didn't say, since the broker and the connection itself hold the limit. Else an *EnclaveDeviceLimitError.
+func (self *Sidecar) deviceRoom(ctx context.Context, more int64) error {
+	if self == nil || self.sidecarApi == nil {
+		return nil
+	}
+	limits, err := self.sidecarApi.Limits(ctx)
+	if err != nil {
+		return ctx.Err()
+	}
+	if full := QuotaDeviceRoom(limits, more); full != nil {
+		return &EnclaveDeviceLimitError{Limit: full.Limit, Used: full.Used}
+	}
+	return nil
+}
+
 // The first matching row identifies one local rule. A missing or stale
 // rule cannot grant all shapes. Community uses this same current signed
 // device projection, without sending its policy to the broker.
@@ -491,6 +507,14 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 		return nil, err
 	}
 	if err := self.mailRole(review.Role); err != nil {
+		return nil, err
+	}
+	// one more device for a new enclave. A start takes its predecessor's place, which can still be counted
+	more := int64(1)
+	if review.Incarnation != 1 {
+		more = 0
+	}
+	if err := self.device.deviceRoom(ctx, more); err != nil {
 		return nil, err
 	}
 	quote, err := self.host.Quote(ctx, *review)

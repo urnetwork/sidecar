@@ -87,6 +87,11 @@ func (self *CloudWizard) create(ctx context.Context, params *CloudCreateParams, 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if params.StackId == nil {
+		if full := (*EnclaveDeviceLimitError)(nil); errors.As(self.args.Sidecar.deviceRoom(ctx, 1), &full) {
+			return nil, cloudRefusal(CloudCodeDeviceLimit, full.Error())
+		}
+	}
 	read, err := self.prepareCreate(ctx, params)
 	if err != nil {
 		return nil, err
