@@ -22313,7 +22313,8 @@ server     a CanonicalAction bound for a GrantActivate or a gate sets only kind,
            that path's gate sees: a grant 8, 10, 11, 28 and 29, version 4's also 38, sealed, and a share's
            40, a publish's also 5, 6, 7, 33 and 35; a version-3 access_request 8, 10, 11, 14, 26, 29 and 38;
            a version-8 access_request only fields 8, 10, 11, 28 and 29 for one requested Harness attachment
-           (QD-2083, QD-2084), scope false, one use, one source and one destination under a live requests rule;
+           (QD-2083, QD-2084), scope false, one use, one source and one destination under a live requests rule,
+           and once agent_requests is on the destination is an enclave: a person's device is asked for one agent;
            a version-10 access_request the same and 126 to 128, for one agent there: at level 1 the requester sees
            its id and whether it works, at level 2 they also prompt, steer and stop it, under a spending limit on
            paid calls for the whole time of the grant. Only a person's device files it, never a run or an agent.

@@ -287,4 +287,13 @@ func TestGuestAnswerHidesNothing(t *testing.T) {
 	if told := world.toldOf(t, guest); told.Text != task.Text {
 		t.Errorf("the guest gets %q", told.Text)
 	}
+
+	// a secret with something hidden between its letters is still found, and nothing is pushed far below
+	world.begun(t, guest, "and again")
+	if err := world.ended(guest, "it is fix\u200bture-\u2060secret"+strings.Repeat("\n \u200b", 200)+"\nthe end", ""); err != nil {
+		t.Fatal(err)
+	}
+	if task := world.one(t); task.Text != "it is [redacted]\n\n\nthe end" {
+		t.Errorf("the person reads %q", task.Text)
+	}
 }
