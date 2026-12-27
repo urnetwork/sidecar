@@ -16,8 +16,17 @@ import (
 // Whether the network's plan has ended or isn't paid, so that what is with us can only be read.
 func (self *Sidecar) takeoutReadOnly() bool {
 	limits, _ := self.StorageLimits()
-	_, _, ended := storageGraceOf(limits)
-	return ended
+	return takeoutPlanEnded(limits)
+}
+
+// A grace after a plan, or no plan and more with us than a network without one has room for: our servers take no more files
+// of it than its credit pays (DESIGN-SECOND-PASS.md section 48.11).
+func takeoutPlanEnded(limits *QuotaLimits) bool {
+	if _, _, ended := storageGraceOf(limits); ended {
+		return true
+	}
+	return limits != nil && limits.Tier == storageTierCommunity && limits.StorageHosted != nil && *limits.StorageHosted &&
+		0 <= limits.StorageIncluded && limits.StorageIncluded < limits.StoredByteCount
 }
 
 // Notes a takeout in the person's record. The record's writer keeps it on this device until it can be filed, so an error
