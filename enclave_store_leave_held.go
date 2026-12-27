@@ -11,37 +11,71 @@ import (
 	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+	"google.golang.org/protobuf/proto"
 )
 
 // How many enclaves are kept, the newest last.
 const enclavesHeldMaxCount = 64
 
 func init() {
-	registerSidecarEntryListener(func(sidecar *Sidecar, entry *SidecarAuthorityEntry) {
-		if entry == nil || entry.Applied && !entry.PastHold {
-			sidecar.noteEnclaveHolder()
-		}
-	})
+	registerSidecarEntryListener(func(sidecar *Sidecar, entry *SidecarAuthorityEntry) { sidecar.noteEnclaveHolders(entry) })
 }
 
-// Keeps the enclave that the log names as the storage's holder, where it names one.
-func (self *Sidecar) noteEnclaveHolder() {
+// Keeps the enclaves that entry names as the storage's holder. The state may be further by then, and name another one: a
+// device that was off for the enclave's whole time as holder reads both entries in one page. A log that starts again at
+// entry says nothing of what came before, so every enclave from before it may have had the storage. nil is the log's start
+// on this device, where the state is all there is.
+func (self *Sidecar) noteEnclaveHolders(entry *SidecarAuthorityEntry) {
+	if entry != nil && entry.PastHold {
+		return
+	}
 	state, err := self.verifiedConfigState()
 	if err != nil {
 		return
 	}
-	indexer, named := state.StoreIndexer()
-	if !named {
+	tagIds, unseenAt := []Id{}, uint64(0)
+	note := func(sidecarId Id) {
+		if tagId, enclave := enclaveStoreTagOf(state, sidecarId); enclave {
+			tagIds = append(tagIds, tagId)
+		} else if entry != nil && state.SidecarRow(sidecarId) == nil {
+			// it left the log since
+			unseenAt = max(unseenAt, entry.Pin.GetVersion())
+		}
+	}
+	if entry == nil || entry.Landed {
+		if indexer, named := state.StoreIndexer(); named {
+			note(indexer.SidecarId)
+		}
+	}
+	if entry != nil {
+		if entry.Landed {
+			unseenAt = max(unseenAt, entry.Pin.GetVersion())
+		}
+		for _, effect := range entry.Effects {
+			statement := &protocol.IndexerSet{}
+			if effect.Type != bridge.SignedType_SIGNED_INDEXER_SET || proto.Unmarshal(effect.Body, statement) != nil ||
+				!statement.GetStore() || statement.GetRetire() || statement.GetScope() != protocol.IndexerScope_INDEXER_SCOPE_NETWORK {
+				continue
+			}
+			if enclaveId, err := IdFromBytes(statement.GetEnclaveId()); err == nil && enclaveId != (Id{}) {
+				tagIds = append(tagIds, EnclaveIdTagAtom(enclaveId))
+			} else if sidecarId, err := IdFromBytes(statement.GetSidecarId()); err == nil {
+				note(sidecarId)
+			}
+		}
+	}
+	record, err := self.storageStateRecord()
+	if err == nil && unseenAt <= record.EnclavesUnseenAt &&
+		!slices.ContainsFunc(tagIds, func(tagId Id) bool { return !slices.Contains(record.EnclavesHeld, tagId) }) {
 		return
 	}
-	tagId, enclave := enclaveStoreTagOf(state, indexer.SidecarId)
-	if !enclave {
-		return
-	}
-	if record, err := self.storageStateRecord(); err == nil && slices.Contains(record.EnclavesHeld, tagId) {
-		return
-	}
-	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) { record.noteEnclaveHeld(tagId) }); err != nil {
+	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.EnclavesUnseenAt = max(record.EnclavesUnseenAt, unseenAt)
+		for _, tagId := range tagIds {
+			record.noteEnclaveHeld(tagId)
+		}
+	}); err != nil {
 		self.log.Warningf("[enclave]that an enclave has the storage was not kept: %s", err)
 	}
 }
@@ -53,11 +87,11 @@ func (self *StorageStateRecord) noteEnclaveHeld(tagId Id) {
 	}
 }
 
-// Whether tagId's enclave may have had the network's storage, as thisId knows it by heldIds, the enclaves it saw named.
-// Never where the network was a Team before the enclave came, since a Team's storage goes into none. One that was there
-// before this device may have had it: nobody told this device.
-func enclaveMayHaveHeld(state *ConfigState, tagId Id, thisId Id, heldIds []Id) bool {
-	if slices.Contains(heldIds, tagId) {
+// Whether tagId's enclave may have had the network's storage, as thisId knows it by record, which has the enclaves that it
+// saw named. Never where the network was a Team before the enclave came, since a Team's storage goes into none. One that
+// was there before this device, or before entries that this device never saw, may have had it: nobody told this device.
+func enclaveMayHaveHeld(state *ConfigState, tagId Id, thisId Id, record *StorageStateRecord) bool {
+	if slices.Contains(record.EnclavesHeld, tagId) {
 		return true
 	}
 	claim, row := state.tagClaims[tagId], state.SidecarRow(thisId)
@@ -67,7 +101,7 @@ func enclaveMayHaveHeld(state *ConfigState, tagId Id, thisId Id, heldIds []Id) b
 	if teamAt := storageTeamAt(state); teamAt != 0 && teamAt < claim.GetAt() {
 		return false
 	}
-	return claim.GetAt() < row.GetAdmittedAt()
+	return claim.GetAt() < row.GetAdmittedAt() || claim.GetAt() < record.EnclavesUnseenAt
 }
 
 // The entry by which the network was a Team at the latest: the first admin of its directory or of a Team's record that its
@@ -132,7 +166,7 @@ func (self *Sidecar) enclaveKeepsFolders(ctx context.Context, state *ConfigState
 	if err != nil {
 		return false, err
 	}
-	if !enclaveMayHaveHeld(state, tagId, identity.SidecarId, record.EnclavesHeld) {
+	if !enclaveMayHaveHeld(state, tagId, identity.SidecarId, record) {
 		return false, nil
 	}
 	repoIds, err := storageReposLeftToPeople(state)

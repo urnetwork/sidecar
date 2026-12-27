@@ -110,8 +110,10 @@ type StorageStateRecord struct {
 	// The stores of this network that this device's clients left for the one of a device, the newest last, until nothing of
 	// its member's is left there (storage_own_part.go).
 	StoresLeft []storageStateStoreLeft `json:"stores_left,omitempty"`
-	// The tags of the enclaves that this device saw the log name as the storage's holder (enclave_store_leave_held.go).
-	EnclavesHeld []Id `json:"enclaves_held,omitempty"`
+	// The tags of the enclaves that this device saw the log name as the storage's holder, and the log's last position before
+	// which it can have missed one (enclave_store_leave_held.go).
+	EnclavesHeld     []Id   `json:"enclaves_held,omitempty"`
+	EnclavesUnseenAt uint64 `json:"enclaves_unseen_at,omitempty"`
 	// The network store this device held and moved up whole, and when its own clients left it: until MovedAnswerTime later it
 	// answers the Owner's other devices how that move ended (storage_follow.go).
 	StoreMovedUp *storageStateMovedUp `json:"store_moved_up,omitempty"`

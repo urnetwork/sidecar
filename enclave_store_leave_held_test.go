@@ -9,6 +9,7 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"google.golang.org/protobuf/proto"
 )
 
 // Before an enclave is deleted unasked a device that made no move goes by the log: it knows each enclave that it saw
@@ -18,7 +19,7 @@ func TestADeviceKnowsWhichEnclavesHadTheStorage(t *testing.T) {
 	net, tagId := world.net, EnclaveIdTagAtom(world.enclaveId)
 	require := func(name string, state *ConfigState, tagId Id, device testConfigDevice, heldIds []Id, want bool) {
 		t.Helper()
-		if held := enclaveMayHaveHeld(state, tagId, device.sidecarId, heldIds); held != want {
+		if held := enclaveMayHaveHeld(state, tagId, device.sidecarId, &StorageStateRecord{EnclavesHeld: heldIds}); held != want {
 			t.Fatalf("%s: %t", name, held)
 		}
 	}
@@ -39,6 +40,10 @@ func TestADeviceKnowsWhichEnclavesHadTheStorage(t *testing.T) {
 	last := net.device("the last device", net.ownerMemberId)
 	net.admitDevice(net.owner, last, 0)
 	require("one that came to a Team", net.log.State(), EnclaveIdTagAtom(teamsId), last, nil, false)
+	if unseen := (&StorageStateRecord{EnclavesUnseenAt: net.log.State().Pin().GetVersion()}); !enclaveMayHaveHeld(net.log.State(), tagId, net.owner.sidecarId, unseen) ||
+		enclaveMayHaveHeld(net.log.State(), EnclaveIdTagAtom(teamsId), last.sidecarId, unseen) {
+		t.Fatal("one from before entries that this device never saw may have had the storage, but for a Team's")
+	}
 
 	record := &StorageStateRecord{}
 	for range enclavesHeldMaxCount {
@@ -90,7 +95,9 @@ func TestNoOpeningIsAllowedWhileTheHolderIsUnknown(t *testing.T) {
 	world := newTestReopenWorld(t)
 	running, _, _ := newActTestSidecar(t)
 	running.InstallAuthority(&testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: world.net})
-	allow := func() error { return enclaveStoreAllowRestart(t.Context(), running, world.enclaveId, &StorageEnclaveOpening{StartId: NewId()}) }
+	allow := func() error {
+		return enclaveStoreAllowRestart(t.Context(), running, world.enclaveId, &StorageEnclaveOpening{StartId: NewId()})
+	}
 	if err := allow(); !errors.Is(err, ErrStorageStoreUnreachable) {
 		t.Fatalf("with no store known: %v", err)
 	}
@@ -109,5 +116,39 @@ func TestNoOpeningIsAllowedWhileTheHolderIsUnknown(t *testing.T) {
 		if err := allow(); (err == nil) != test.allowed {
 			t.Fatalf("%s: %v", name, err)
 		}
+	}
+}
+
+// A device that was off for the enclave's whole time as holder reads both entries at once, so the state names another
+// holder by then. It goes by the entry, and by none where its log starts again further on.
+func TestAnEntryNamesTheEnclaveAfterTheStorageWentOn(t *testing.T) {
+	world := newTestReopenWorld(t)
+	net, tagId := world.net, EnclaveIdTagAtom(world.enclaveId)
+	named, err := proto.Marshal(net.storeIndexerSet(world.holder))
+	if err != nil {
+		t.Fatal(err)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(net.owner))
+	running, _, _ := newActTestSidecar(t)
+	running.InstallAuthority(&testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: net})
+	record := func() *StorageStateRecord {
+		record, err := running.storageStateRecord()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record
+	}
+	pin := net.log.State().Pin()
+	running.noteEnclaveHolders(nil)
+	if held := record(); len(held.EnclavesHeld) != 0 || held.EnclavesUnseenAt != 0 {
+		t.Fatalf("the state names no enclave: %v, %d", held.EnclavesHeld, held.EnclavesUnseenAt)
+	}
+	running.noteEnclaveHolders(&SidecarAuthorityEntry{Pin: pin, Applied: true, Effects: []*SidecarAuthorityEffect{{Type: bridge.SignedType_SIGNED_INDEXER_SET, Body: named}}})
+	if held := record(); !slices.Contains(held.EnclavesHeld, tagId) || held.EnclavesUnseenAt != 0 {
+		t.Fatalf("the entry named the enclave: %v, %d", held.EnclavesHeld, held.EnclavesUnseenAt)
+	}
+	running.noteEnclaveHolders(&SidecarAuthorityEntry{Pin: pin, Applied: true, Landed: true})
+	if held := record(); held.EnclavesUnseenAt != pin.GetVersion() {
+		t.Fatalf("a log that starts again: %d", held.EnclavesUnseenAt)
 	}
 }
