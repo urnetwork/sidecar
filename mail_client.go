@@ -435,10 +435,12 @@ type MailClient struct {
 	store            SidecarStore
 	// the files of messages that are being written (mail_draft_file.go)
 	draftFiles SidecarStore
-	secrets    SidecarSecrets
-	settings   *MailSettings
-	clock      Clock
-	log        Logger
+	// the files of paired devices' messages (mail_remote_files_server.go)
+	remoteFiles mailRemoteFiles
+	secrets     SidecarSecrets
+	settings    *MailSettings
+	clock       Clock
+	log         Logger
 	// the Sidecar the component binds from, nil for a client a host binds itself
 	sidecar *Sidecar
 	// rises at each message this device's ingest writes: IDLE's hint (mail_imap.go)

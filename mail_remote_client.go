@@ -17,7 +17,9 @@
 //	        its effect is the route mailRemoteSendModeFor answers: send carrying the use's key, the receiver queueing
 //	        it in its own outbox, or file_sent, this desktop then proving it (mail_remote_prover.go; QD-1683). A
 //	        restart's reconcile asks the receiver's outbox and or/ by lookup. Where neither end proves it answers
-//	        ErrMailRemoteSendInternet, and a template's uses ErrMailRemoteSendGated, before anything leaves.
+//	        ErrMailRemoteSendInternet before anything leaves. A template's uses are filed on this device's
+//	        gate and spent there, one by one, as every use of a send here is; the receiver's gate is asked nothing.
+//	        Its files go to the receiver before the gate is asked (mail_remote_files.go).
 //	        check_send and send_result ask the receiver, uncached
 //	poll    WatchRemoteChanges asks the receiver's changes every MailRemoteSettings.PollInterval while the mail view
 //	        is open, and once at each foreground (mail_host.go), dropping the cache's views when its revision moves
@@ -42,10 +44,6 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol"
 )
-
-// A paired device's send asking a template's uses (owner decision 613): a template filed on this device's gate would
-// be spent by sends the receiver runs, which remote mail does not build, so nothing was sent (fails closed).
-var ErrMailRemoteSendGated = errors.New("mail: a paired device's send that asks a template's uses is not built yet")
 
 // One remote call's way: the client, its binding and the place it looked at.
 type mailRemoteCall struct {
@@ -82,11 +80,11 @@ func (self *mailRemoteCall) offline(cause error) error {
 	}
 }
 
-// One call to the receiver, its reply's body too within CallTimeout, or FileTimeout for a file and a login's end: its
+// One call to the receiver, its reply's body too within CallTimeout, or FileTimeout for a file either way and a login's end: its
 // reply, or the caller's error with the client's online state noted.
 func (self *mailRemoteCall) send(ctx context.Context, call string, request []byte) (*MailRemoteReply, error) {
 	timeout := self.client.remoteSettings().CallTimeout
-	if call == MailRemoteCallOpenFile || call == MailRemoteCallLoginEnd || call == MailRemoteCallUnchecked {
+	if call == MailRemoteCallOpenFile || call == MailRemoteCallSendFile || call == MailRemoteCallLoginEnd || call == MailRemoteCallUnchecked {
 		timeout = self.client.remoteSettings().FileTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -436,11 +434,6 @@ func mailRemoteUnsettledMonths(reads []*mailRemoteUnsettled) [][]*mailRemoteUnse
 
 // A send through the receiver (MailClient.Send): see the file header's send row.
 func (self *mailRemoteCall) sendMail(ctx context.Context, args *MailSendArgs) (*MailSendResult, error) {
-	return self.sendDraft(ctx, args, false)
-}
-
-// A send, or a burner's reply where reply, through the receiver (the file header's send row).
-func (self *mailRemoteCall) sendDraft(ctx context.Context, args *MailSendArgs, reply bool) (*MailSendResult, error) {
 	if args == nil {
 		return nil, fmt.Errorf("%w: no message", ErrMailSendInvalid)
 	}
@@ -460,18 +453,22 @@ func (self *mailRemoteCall) sendDraft(ctx context.Context, args *MailSendArgs, r
 			}
 		}
 	}
-	if 1 < args.Uses {
-		return nil, ErrMailRemoteSendGated
+	if 1 < args.Uses && args.Action.RunId == nil {
+		// as here (MailClient.Send): a template with no run would serve every send that names none
+		return nil, fmt.Errorf("%w: uses asked by no run", ErrMailSendInvalid)
 	}
-	if 0 < len(args.Files) {
-		return nil, ErrMailRemoteSendFiles
+	if err := self.client.checkDraftFiles(args); err != nil {
+		return nil, err
 	}
 	tainted := args.Action.RunId != nil && binding.RunTainted != nil && binding.RunTainted(*args.Action.RunId)
 	if err := self.awayError(); err != nil {
 		return nil, err
 	}
+	// the files go first: nothing is asked of the gate for a message whose files don't get there
+	if err := self.sendFiles(ctx, args.DraftId, args.Files); err != nil {
+		return nil, err
+	}
 	request := mailRemoteSendRequestOf(mailSendCopyArgs(args))
-	request.Reply = reply
 	if !outside && !tainted {
 		// to members alone, untainted: W, at once, as it is locally (§15.10's step 1)
 		answer, err := self.act(ctx, MailRemoteCallSend, request)
@@ -567,6 +564,13 @@ func (self *mailRemoteCall) gatedSend(ctx context.Context, binding *MailBinding,
 		earlier:   args.Action.earlier,
 		mayAsk:    mailSendMayAsk(binding, plan),
 	}
+	if 1 < args.Uses {
+		template, err := NewMailTemplateAction(plan.fromAddress, plan.recipients)
+		if err != nil {
+			return nil, err
+		}
+		action.Template, action.Uses = template.Bytes, args.Uses
+	}
 	if err := binding.Gate.Authorize(ctx, action, args.Action.Decision); errors.Is(err, errMailSendStanding) {
 		return mailSendUnaskedResult(plan, MailSendInternetRefused, err), nil
 	} else if err != nil {
@@ -634,6 +638,10 @@ func (self *mailRemoteSendEffect) Run(ctx context.Context, effectKey []byte) ([]
 	if !notAfter.IsZero() {
 		request.ApprovalNotAfterMillis = notAfter.UnixMilli()
 	}
+	if err := self.call.sendFiles(ctx, request.DraftId, request.Files); err != nil {
+		// an approval can take days, and the receiver keeps no files that long: nothing went
+		return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
+	}
 	reply, err := self.call.act(ctx, self.name, &request)
 	if err != nil {
 		if mailRemoteSendNotDone(err) {
@@ -684,7 +692,7 @@ func mailRemoteSendNotDone(err error) bool {
 	}
 	return errors.Is(err, ErrMailClientInvalid) || errors.Is(err, ErrMailConfigNoGrant) || errors.Is(err, ErrMailOnReceiver) ||
 		errors.Is(err, ErrMailUnbound) || errors.Is(err, ErrMailRemoteSendModeChanged) || errors.Is(err, ErrMailRemoteSendInternet) ||
-		errors.Is(err, ErrMailRemoteSendGated)
+		errors.Is(err, ErrMailDraftFileAbsent)
 }
 
 // The receiver's check of the message Send would make of args (MailClient.CheckSend), asked uncached.
@@ -692,9 +700,7 @@ func (self *mailRemoteCall) checkSend(ctx context.Context, args *MailSendArgs) (
 	if args == nil {
 		return nil, fmt.Errorf("%w: no message", ErrMailSendInvalid)
 	}
-	if 0 < len(args.Files) {
-		return nil, ErrMailRemoteSendFiles
-	}
+	// the files count by their sizes, so none has to be there
 	request, err := mailRemoteJson(mailRemoteSendRequestOf(args))
 	if err != nil {
 		return nil, err
