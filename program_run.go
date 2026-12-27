@@ -11,11 +11,14 @@
 //	          local Harness serves as local alone; its model through the router's Check (§6.4), refused as a launch
 //	          refuses one (model_refused for the rules', a service model's or an unverified TEE's refusal,
 //	          disclosure_required for an unacknowledged disclosure, which no attached person can answer before the run
-//	          exists); its tools within that profile and its model's tool budget (tool_refused); and its budget within
-//	          the person's ceilings, the tightest day and month caps an agent of this device spends under (§16.4's device
-//	          check, CACL-M12-05; budget_limit). One refusal fails the run, naming the agent and why
-//	          (ProgramRunRefusedError). An attended run can meet a transient check such as a balance at the next call.
+//	          exists); and its tools within that profile and its model's tool budget (tool_refused). One refusal fails the
+//	          run, naming the agent and why (ProgramRunRefusedError). An attended run can meet a transient check such as a
+//	          balance at the next call.
 //	          A scheduled run stops on any model eligibility error before starting an agent.
+//	budget    an agent's budget is held to the person's ceilings, the tightest day and month caps an agent of this device
+//	          spends under, a run's to the day's (§16.4's device check, CACL-M12-05), as an import's and a launch's are:
+//	          the run starts with the lower one, and the manifest stays as it is. Where the ceilings do not read, no
+//	          program with a budget starts (ceilings_unread)
 //	start     the entry agent starts on its spec with the program's id, so its run's root and its card name the program
 //	          (§29.5) and every agent it launches takes it; its instructions open its context after the sidecar skill,
 //	          and its first prompt carries the verified redacted task, the person's inputs or a start line where it asks for
@@ -62,8 +65,8 @@ const (
 	ProgramRunRefusedDisclosure = "disclosure_required"
 	// An agent names a tool outside its profile, or more than its model's tool budget holds.
 	ProgramRunRefusedTools = "tool_refused"
-	// An agent's budget asks more than the person's ceilings, or the ceilings do not read.
-	ProgramRunRefusedBudget = "budget_limit"
+	// An agent has a budget of its own, and the person's ceilings on it do not read.
+	ProgramRunRefusedCeilings = "ceilings_unread"
 )
 
 // The first prompt of a run whose program asks for no input: the entry agent's instructions say what to do.
@@ -261,7 +264,8 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	if err != nil {
 		return nil, err
 	}
-	if err := self.check(ctx, harness, program); err != nil {
+	ceilings, err := self.check(ctx, harness, program)
+	if err != nil {
 		return nil, err
 	}
 	spec := entry.Spec
@@ -276,10 +280,7 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 		spec.Deadline = args.Deadline
 	}
 	spec.Tools = slices.Clone(entry.Spec.Tools)
-	if budget := entry.Spec.Budget; budget != nil {
-		copied := *budget
-		spec.Budget = &copied
-	}
+	spec.Budget = ceilings.hold(entry.Spec.Budget)
 	programId := program.Id
 	spec.Program = &programId
 	// The authenticated entry's original tools precede any caller or child selection (QD-2024).
@@ -400,43 +401,27 @@ func (self *ProgramRun) firstPrompt(program *Program, inputs map[string]string) 
 }
 
 // Every agent of the manifest against the checks it will meet, in the manifest's order: the first refusal, nil where
-// all pass. The ceilings are read once, where an agent asks a budget of its own.
-func (self *ProgramRun) check(ctx context.Context, harness *Harness, program *Program) error {
+// all pass. The ceilings are read once, where an agent asks a budget of its own, and are nil where none does.
+func (self *ProgramRun) check(ctx context.Context, harness *Harness, program *Program) (*ProgramRunCeilings, error) {
 	var ceilings *ProgramRunCeilings
-	var ceilingsErr error
-	ceilingsRead := false
 	for _, agent := range program.Agents {
 		spec := agent.Spec
 		if err := harness.programAgentCheck(ctx, &spec); err != nil {
-			return err
+			return nil, err
 		}
-		budget := spec.Budget
-		if budget == nil || budget.DayNanoUsd == 0 && budget.MonthNanoUsd == 0 && budget.RunNanoUsd == 0 {
+		if ceilings != nil || !spec.Budget.asks() {
 			continue
 		}
-		if !ceilingsRead {
-			ceilingsRead = true
-			if self.sources.Ceilings == nil {
-				ceilingsErr = errors.New("no ceilings are read here")
-			} else {
-				ceilings, ceilingsErr = self.sources.Ceilings(ctx)
-			}
+		err := errors.New("no ceilings are read here")
+		if self.sources.Ceilings != nil {
+			ceilings, err = self.sources.Ceilings(ctx)
 		}
-		if ceilingsErr != nil || ceilings == nil {
-			return &ProgramRunRefusedError{Agent: spec.Name, Code: ProgramRunRefusedBudget,
-				Message: "the person's ceilings do not read, so no agent budget passes them", Err: ceilingsErr}
-		}
-		over := func(asked uint64, ceiling uint64) bool {
-			return asked != 0 && ceiling != 0 && ceiling < asked
-		}
-		// a run's budget is held to the day's, as a grant's is (ComputeBudgetClampGrant)
-		if over(budget.DayNanoUsd, ceilings.DayNanoUsd) || over(budget.RunNanoUsd, ceilings.DayNanoUsd) ||
-			over(budget.MonthNanoUsd, ceilings.MonthNanoUsd) {
-			return &ProgramRunRefusedError{Agent: spec.Name, Code: ProgramRunRefusedBudget,
-				Message: "the agent's budget asks more than the person's ceilings allow an agent"}
+		if err != nil || ceilings == nil {
+			return nil, &ProgramRunRefusedError{Agent: spec.Name, Code: ProgramRunRefusedCeilings,
+				Message: "the person's ceilings do not read, so no agent with a budget starts", Err: err}
 		}
 	}
-	return ctx.Err()
+	return ceilings, ctx.Err()
 }
 
 // The checks spec meets when it starts or is launched, made without starting it: its profile, its model through the

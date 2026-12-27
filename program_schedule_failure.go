@@ -135,8 +135,9 @@ func programScheduleReasonOf(err error) string {
 			return ProgramScheduleReasonProvider
 		case ProgramRunRefusedDisclosure:
 			return ProgramScheduleReasonModel
-		case ProgramRunRefusedBudget:
-			return ProgramScheduleReasonBudget
+		case ProgramRunRefusedCeilings:
+			// nothing started, and the next time may read them
+			return ProgramScheduleReasonUnfinished
 		}
 		return ProgramScheduleReasonProgram
 	}
