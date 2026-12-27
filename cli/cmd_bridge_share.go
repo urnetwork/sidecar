@@ -429,8 +429,6 @@ func formatUrBridgeShareState(share *sidecar.BridgeShareStanding) string {
 		switch share.Reason {
 		case string(sidecar.BridgeSharePauseOwnPlan):
 			return "paused: this network's plan has no sharing with other networks"
-		case string(sidecar.BridgeSharePauseOwnStorage):
-			return "paused: it needs this network's storage with URnetwork for now"
 		case string(sidecar.BridgeSharePauseOwnStanding):
 			return "paused: this network may not share now"
 		case string(sidecar.BridgeSharePauseOtherNetwork):
@@ -450,6 +448,15 @@ func formatUrBridgeShareState(share *sidecar.BridgeShareStanding) string {
 			return "ended: its time is over"
 		case sidecar.BridgeShareReasonEndedThere:
 			return "ended by the other network"
+		case sidecar.BridgeShareReasonEndedHere:
+			storage := "the device that holds this network's storage"
+			if share.StorageDeviceName != "" {
+				storage = strconv.Quote(share.StorageDeviceName)
+			}
+			if share.NeedsPerson {
+				return "ended: ur bridge end " + share.ShareId.String() + " once more when " + storage + " is online takes it off this list"
+			}
+			return "ended: it leaves this list when " + storage + " is online"
 		case sidecar.BridgeShareReasonMakerLeft:
 			return "ended: who made it left the network"
 		case sidecar.BridgeShareReasonAddressesChanged:
@@ -500,9 +507,6 @@ func runUrBridgeShares(ctx context.Context, cli *urCli, network string, asJson b
 	}
 	if reply.List.Cut {
 		cli.printf("There are more shares than this list holds.\n")
-	}
-	if reply.List.Blocked == sidecar.BridgeSharesBlockedOwnStorage {
-		cli.printf("Sharing with another network needs your storage with URnetwork for now.\n")
 	}
 	return nil
 }
@@ -556,6 +560,9 @@ func runUrBridgeEndShare(ctx context.Context, cli *urCli, network string, shareI
 		cli.printf("ended      share %s, revoking its grants (%d)\n", shareId, ended.GrantCount)
 	default:
 		cli.printf("ended      share %s, which carried nothing yet\n", shareId)
+	}
+	if ended.Waiting {
+		cli.printf("The device that holds this network's storage is offline. The share is over; it leaves the list when that device is online.\n")
 	}
 	return nil
 }

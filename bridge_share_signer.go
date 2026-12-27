@@ -75,6 +75,8 @@ type BridgeShareSignerFile struct {
 	NotAfterMs int64
 	// The Signed ShareCert as the file carries it, which every delegation the signer signs carries too.
 	CertSigned []byte
+	// The devices whose word on the share this network takes: what the sharing network's invite named.
+	Vouchers []*bridge.BridgeShareVoucher
 
 	seed []byte
 }
@@ -158,7 +160,7 @@ func ReadBridgeShareSigner(head *ConfigHead, shareId Id) (*BridgeShareSignerFile
 	}
 	return &BridgeShareSignerFile{
 		ShareId: shareId, Generation: cert.GetConfigGeneration(), NotAfterMs: cert.GetNotAfterMs(),
-		CertSigned: bytes.Clone(file.GetShareCert()), seed: seed,
+		CertSigned: bytes.Clone(file.GetShareCert()), Vouchers: file.GetVouchers(), seed: seed,
 	}, nil
 }
 
@@ -378,6 +380,8 @@ func (self *BridgeShareSignerRenewer) Renew(ctx context.Context, shareId Id) (bo
 		if err != nil {
 			return false, fmt.Errorf("%w: %w", ErrBridgeShareSignerRenew, err)
 		}
+		// whose word on the share counts is the accept's to say, and stays as it is
+		file.Vouchers = self.vouchers(ctx, shareId)
 		fileBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(file)
 		if err != nil {
 			return false, fmt.Errorf("%w: %w", ErrBridgeShareSignerRenew, err)
@@ -417,16 +421,36 @@ func (self *BridgeShareSignerRenewer) look(ctx context.Context, shareId Id, fail
 
 // Whether the share's file is of generation and its cert runs to the share's end, so a new one would end no later.
 func (self *BridgeShareSignerRenewer) endsWithShare(ctx context.Context, shareId Id, generation uint64, endsMs int64) bool {
-	state := self.args.Config.State()
-	if endsMs == 0 || state == nil || state.Base() == nil {
+	if endsMs == 0 {
 		return false
+	}
+	use := self.held(ctx, shareId)
+	return use != nil && generation <= use.Generation && endsMs <= use.NotAfterMs
+}
+
+// The share's file as the newest verified head holds it, nil for none that reads.
+func (self *BridgeShareSignerRenewer) held(ctx context.Context, shareId Id) *BridgeShareSignerFile {
+	state := self.args.Config.State()
+	if state == nil || state.Base() == nil {
+		return nil
 	}
 	head, err := self.args.Heads.ReadConfigHead(ctx, state.Base().GetConfigVersion(), state.Base().GetConfigHeadSha256())
 	if err != nil {
-		return false
+		return nil
 	}
 	use, err := ReadBridgeShareSigner(head, shareId)
-	return err == nil && use != nil && generation <= use.Generation && endsMs <= use.NotAfterMs
+	if err != nil {
+		return nil
+	}
+	return use
+}
+
+// Whose word on the share the file that stands takes.
+func (self *BridgeShareSignerRenewer) vouchers(ctx context.Context, shareId Id) []*bridge.BridgeShareVoucher {
+	if use := self.held(ctx, shareId); use != nil {
+		return use.Vouchers
+	}
+	return nil
 }
 
 // One pass over every share this device holds the ShareKey of. Answers the shares renewed, and the passes that failed

@@ -16,6 +16,7 @@
 //	DELETE /network/bridge/share/<share_id>   ends the row, by either side: X's hosts serve nothing of a share whose
 //	                                          row is gone, and an open invite's code stops working
 //	GET  /network/bridge/shares               the network's own shares, both sides, no table with them
+//	PUT  /network/bridge/share/<share_id>/statement  what a network says of its side, signed (bridge_share_statement.go)
 //
 // A host of the sharing network compiles a share only from tables that hash to the pins its network's approving admin
 // wrote (BridgeShareGrant; bridge_share_open.go, which every leg links). BridgeShareTableView fetches the rows off the
@@ -75,6 +76,9 @@ type BridgeShareApi interface {
 	DeleteBridgeShare(ctx context.Context, shareId Id) error
 	// This network's shares, given and taken.
 	ListBridgeShares(ctx context.Context) (*BridgeShareListing, error)
+	// Files what this network says of its side of the share, a Signed BridgeShareStatement by an admin's device
+	// (bridge_share_statement.go), in the place of the one before.
+	StateBridgeShare(ctx context.Context, shareId Id, statement []byte) error
 }
 
 // An open invite as a look answers it: the inviting network and its sealed target table.
@@ -93,8 +97,6 @@ const (
 	BridgeSharePauseNone BridgeSharePause = ""
 	// this network's plan has no sharing with other networks now
 	BridgeSharePauseOwnPlan BridgeSharePause = "own_plan"
-	// this network's own devices hold its settings, so our servers can't let a share through
-	BridgeSharePauseOwnStorage BridgeSharePause = "own_storage"
 	// this network may not share outward now
 	BridgeSharePauseOwnStanding BridgeSharePause = "own_standing"
 	// something on the other network's side, which is not told
@@ -113,10 +115,12 @@ type BridgeShareListed struct {
 	AliasTableVersion    uint64
 	// The sharing side's alone, for an invite whose code still works; the zero time for none.
 	InviteExpireTime time.Time
-	// The accepting side's alone: the hosts of the sharing network that its config lets this network reach now, and until
-	// when in ms since the epoch, 0 for no end.
-	GrantedHosts map[Id]int64
-	Paused       BridgeSharePause
+	// What the sharing network says of the share, a Signed BridgeShareStatement, nil before it said anything: to both
+	// sides, unverified (bridgeShareGiven).
+	GivenStatement []byte
+	// The accepting side's alone: what this network said of it.
+	TakenStatement []byte
+	Paused         BridgeSharePause
 }
 
 // GET /network/bridge/shares' answer. Cut: more shares stand than one answer lists.
@@ -180,11 +184,9 @@ type bridgeShareListedWire struct {
 	TargetTableVersion int64      `json:"target_table_version"`
 	AliasTableVersion  int64      `json:"alias_table_version"`
 	ExpireTime         *time.Time `json:"expire_time"`
-	Granted            []*struct {
-		SidecarId *Id   `json:"sidecar_id"`
-		ExpiresMs int64 `json:"expires_ms"`
-	} `json:"granted"`
-	Paused string `json:"paused"`
+	GivenStatement     []byte     `json:"given_statement"`
+	TakenStatement     []byte     `json:"taken_statement"`
+	Paused             string     `json:"paused"`
 }
 
 // The row a list carries, refusing one that names no share or no sharing network, or a status api never stores. A pause
@@ -199,19 +201,13 @@ func (self *bridgeShareListedWire) listed(route string) (*BridgeShareListed, err
 		ShareId: *self.ShareId, SharingNetworkId: *self.NetworkId, SharingNetworkName: self.NetworkName,
 		AcceptingNetworkName: self.InvitedNetworkName, AcceptStatus: BridgeShareAcceptStatus(self.AcceptStatus),
 		TargetTableVersion: uint64(self.TargetTableVersion), AliasTableVersion: uint64(self.AliasTableVersion),
-		GrantedHosts: map[Id]int64{}, Paused: BridgeSharePause(self.Paused),
+		GivenStatement: self.GivenStatement, TakenStatement: self.TakenStatement, Paused: BridgeSharePause(self.Paused),
 	}
 	if self.InvitedNetworkId != nil {
 		listed.AcceptingNetworkId = *self.InvitedNetworkId
 	}
 	if self.ExpireTime != nil {
 		listed.InviteExpireTime = *self.ExpireTime
-	}
-	for _, granted := range self.Granted {
-		if granted == nil || granted.SidecarId == nil || *granted.SidecarId == (Id{}) || granted.ExpiresMs < 0 {
-			return nil, refused
-		}
-		listed.GrantedHosts[*granted.SidecarId] = granted.ExpiresMs
 	}
 	if !bridgeShareAcceptStatusKnown(listed.AcceptStatus) {
 		return nil, refused
@@ -381,6 +377,22 @@ func (self *SidecarApi) DeleteBridgeShare(ctx context.Context, shareId Id) error
 		return fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiReply)
 	}
 	return nil
+}
+
+// PUT /network/bridge/share/<share_id>/statement (decision 1593): what this network says of its side of the share.
+func (self *SidecarApi) StateBridgeShare(ctx context.Context, shareId Id, statement []byte) error {
+	route := "PUT /network/bridge/share/<share_id>/statement"
+	if shareId == (Id{}) || len(statement) == 0 {
+		return fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
+	}
+	return self.sendJson(ctx, &sidecarApiRequest{
+		route: route, operation: "bridge_share_state", method: "PUT", url: self.settings.ApiUrl + "/network/bridge/share/" + shareId.String() + "/statement", bearer: true,
+	}, &bridgeShareStatementWire{Statement: statement}, nil)
+}
+
+// PUT /network/bridge/share/<share_id>/statement's body.
+type bridgeShareStatementWire struct {
+	Statement []byte `json:"statement"`
 }
 
 // GET /network/bridge/shares (decision 1438): this network's shares, both sides, with no table.
