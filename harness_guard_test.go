@@ -91,6 +91,8 @@ func TestHarnessGuardRowsRefuseWithoutNamingTheTarget(t *testing.T) {
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoDelete, Path: "go-apps"}, row: harnessGuardRowGoApps},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoList, Path: "go-apps/"}, row: harnessGuardRowGoApps},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoSearch, Path: "go-apps/apps"}, row: harnessGuardRowGoApps},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoRead, Path: "calendar-offers/answers"}, row: harnessGuardRowCalendarAnswers},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoWrite, Path: "x/../calendar-offers/answers"}, row: harnessGuardRowCalendarAnswers},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoList, Path: "vault"}, row: harnessGuardRowMailboxVault},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoRead, Path: MailInboxPreferencesPath}, row: harnessGuardRowInboxSettings},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoWrite, Path: MailInboxPreferencesPath}, row: harnessGuardRowInboxSettings},

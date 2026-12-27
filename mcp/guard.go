@@ -17,6 +17,8 @@
 //	session leases  vault claims, including the attached session directory, are private to the daemon (QD-2094, QD-2166)
 //	go apps         every evs tool, search tool and ur://evs resource on what the person allowed their Go apps and how
 //	                those run, in their vault (DESIGN-COMPUTE §58.6): an agent that wrote there would allow its own
+//	calendar answers  every evs tool, search tool and ur://evs resource on what the person answered to proposed events, in
+//	                their vault: no agent says for them that they added one
 //	mailbox vault   every evs tool, search tool and ur://evs resource on a mailbox's vault/ family, its directory and
 //	                shards as well as its entries, on any ref, so a listing names none of it and an agent holding an
 //	                EvsShare of the mailbox, whose keys open the entries, reaches them by no path (QD-673; §15.7,
@@ -324,6 +326,12 @@ var mcpGuardRows = []mcpGuardRow{
 		refusal: NewMcpError(McpCodeRefused, "what a Go app may do is the person's alone: they say so in the app", false),
 		refuses: func(target *McpTarget) bool {
 			return target.Kind == McpTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT && sidecar.GoAppProtectedPath(target.Path)
+		},
+	},
+	{
+		refusal: NewMcpError(McpCodeRefused, "what the person answered to a proposed event is theirs alone: they say so in the app", false),
+		refuses: func(target *McpTarget) bool {
+			return target.Kind == McpTargetRepo && target.RepoKind == protocol.RepoKind_REPO_KIND_VAULT && sidecar.CalendarOfferProtectedPath(target.Path)
 		},
 	},
 	{

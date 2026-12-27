@@ -90,6 +90,8 @@ func TestGuardRefusesItsTable(t *testing.T) {
 		{name: "a Go app's permissions written", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoWrite, "", "go-apps/files/x"), refused: true},
 		{name: "a Go app's permissions written by another spelling", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoWrite, "", "/go-apps/files/x"), refused: true},
 		{name: "what runs removed", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoDelete, "", "go-apps"), refused: true},
+		{name: "the person's answers to proposed events read", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoRead, "", "calendar-offers/answers"), refused: true},
+		{name: "the person's answers to proposed events written", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoWrite, "", "calendar-offers/answers"), refused: true},
 		{name: "general repo named go-apps", target: testRepoTarget(general, McpRepoWrite, "", "go-apps/files/x")},
 		{name: "unrelated lease name", target: testRepoTarget(protocol.RepoKind_REPO_KIND_VAULT, McpRepoRead, "", "session-claims-old/x")},
 		{name: "unrelated repo", target: testRepoTarget(protocol.RepoKind_REPO_KIND_GENERAL, McpRepoWrite, "", "session-claims/x")},
