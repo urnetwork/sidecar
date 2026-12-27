@@ -78,6 +78,8 @@ const (
 	SafetyReasonUnavailable     SafetyReason = 7
 	SafetyReasonInputsUnknown   SafetyReason = 8
 	SafetyReasonNotAcknowledged SafetyReason = 9
+	// the person said of such an act that it should have been asked (safety_marks.go)
+	SafetyReasonMarked SafetyReason = 10
 )
 
 // Each reason's name, §27.6's.
@@ -91,6 +93,7 @@ var safetyReasonNames = map[SafetyReason]string{
 	SafetyReasonUnavailable:     "unavailable",
 	SafetyReasonInputsUnknown:   "inputs_unknown",
 	SafetyReasonNotAcknowledged: "not_acknowledged",
+	SafetyReasonMarked:          "marked",
 }
 
 // §27.6's name, or "unknown".
@@ -176,6 +179,7 @@ type SafetyAutoSources struct {
 	// Whether this device may sign channel 4 for memberId (CACL's AclState.AutoCapable).
 	AutoCapable func(memberId Id) (bool, error)
 	Mode        SafetyModeSource
+	Marks       SafetyMarkSource
 	Policy      SafetyPolicySource
 	Inputs      *SafetyInputs
 	Known       SafetyKnownSource
@@ -315,6 +319,22 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 		return ask(SafetyReasonRule, "the evidence list governing the action does not admit auto")
 	}
 	flagOnAsk = true
+
+	// what the person said of an act before
+	if sources.Marks == nil {
+		return ask(SafetyReasonMarked, "nothing reads what the person marked")
+	}
+	markedRun, markedPlace, err := sources.Marks.Marked(ctx, args.MemberId, args.RunId, args.Kind, SafetyPlaceOf(action))
+	if err != nil {
+		return ask(SafetyReasonUnavailable, "what the person marked does not read: %s", err)
+	}
+	if markedRun && sources.Limits != nil {
+		// so that what continues or forks the run from here asks too
+		sources.Limits.Flag(context.WithoutCancel(ctx), args.RunId)
+	}
+	if markedRun || markedPlace {
+		return ask(SafetyReasonMarked, "the person said that such an act should have been asked")
+	}
 
 	// the run's inputs, its flag
 	if sources.Inputs == nil {

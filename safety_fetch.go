@@ -125,6 +125,7 @@ type SafetyModelStore struct {
 	engineDirectory string
 	excluded        string
 	settings        *SafetySettings
+	inferSettings   *InferSettings
 	// what brings the files, nil where the store fetches nothing
 	download *InferModelDownload
 
@@ -166,7 +167,11 @@ func NewSafetyModelStore(args *SafetyModelStoreArgs) (*SafetyModelStore, error) 
 		modelDirectory: filepath.Join(args.ModelDirectory, safetyFileDirectoryName),
 		excluded:       args.Excluded,
 		settings:       settings,
+		inferSettings:  args.InferSettings,
 		work:           make(chan struct{}, 1),
+	}
+	if self.inferSettings == nil {
+		self.inferSettings = DefaultInferSettings()
 	}
 	if args.Excluded == "" {
 		download, err := NewInferModelDownload(&InferModelDownloadArgs{
@@ -188,6 +193,9 @@ func NewSafetyModelStore(args *SafetyModelStoreArgs) (*SafetyModelStore, error) 
 	}
 	return self, nil
 }
+
+// The device has too little memory for its class's model.
+var errSafetyMemory = safetyUnavailable("this device has too little memory for the classifier")
 
 // One file of the device's set and where it is kept.
 type safetyStoreFile struct {
@@ -214,6 +222,10 @@ func (self *SafetyModelStore) selection(ctx context.Context) (*SafetyManifestMod
 	model := self.manifest.ModelFor(device.Class)
 	if model == nil {
 		return nil, nil, nil, safetyUnavailable("this build pins no classifier for a %s", device.Class)
+	}
+	// a device that doesn't say how much it has isn't held to it
+	if 0 < device.MemoryByteCount && !device.holdsMemory(model.MemoryMinByteCount, self.inferSettings) {
+		return nil, nil, nil, errSafetyMemory
 	}
 	files := []*safetyStoreFile{}
 	var runtime *SafetyManifestRuntime

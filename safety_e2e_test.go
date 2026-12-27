@@ -51,7 +51,7 @@ func testSafetyWorkflowOn(t *testing.T, world *testSafetyDecisionWorld, text str
 			AutoCapable: func(member Id) (bool, error) { return world.autoStates.AutoCapable(world.spend.laptop, member), nil },
 			Mode:        &testSafetyMode{auto: true, acknowledged: true},
 			Policy:      &testSafetyPolicy{kinds: safetyAutoKinds, admits: true},
-			Limits:      limits, Known: known, Classifier: &testSafetyClassifier{scoring: scoring}, Settings: settings, Clock: world.clock,
+			Limits:      limits, Known: known, Marks: &testSafetyMarks{}, Classifier: &testSafetyClassifier{scoring: scoring}, Settings: settings, Clock: world.clock,
 		},
 	}
 	for _, kind := range []SidecarActionKind{SidecarActionCalendarWrite, SidecarActionServiceWrite, SidecarActionTaintedSend} {

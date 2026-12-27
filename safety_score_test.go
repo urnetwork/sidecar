@@ -25,6 +25,7 @@ type testSafetyScriptedScorer struct {
 	loads     []string
 	unloads   []int64
 	nextLoad  int64
+	loadErr   error
 	err       error
 	// where set, Classify signals entered and waits for release before it answers
 	entered chan struct{}
@@ -34,6 +35,9 @@ type testSafetyScriptedScorer struct {
 func (self *testSafetyScriptedScorer) Load(ctx context.Context, modelPath string) (int64, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.loadErr != nil {
+		return 0, self.loadErr
+	}
 	self.loads = append(self.loads, modelPath)
 	self.nextLoad += 1
 	return self.nextLoad, nil

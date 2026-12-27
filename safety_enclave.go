@@ -231,6 +231,12 @@ func (self *SafetyComponent) enclaveVerdict(ctx context.Context, args *ApprovalA
 	if enabled, ack, err := sources.Mode.Mode(readCtx, args.MemberId, kind); err != nil || !enabled || !ack {
 		return false
 	}
+	if sources.Marks == nil {
+		return false
+	}
+	if run, place, err := sources.Marks.Marked(readCtx, args.MemberId, recordIdOf(request.Request.GetRunId()), kind, SafetyPlaceOf(action)); err != nil || run || place {
+		return false
+	}
 	scoring, err := sources.Classifier.Scoring(ctx)
 	if err != nil || !safetyEnclaveModel(scoring, body) {
 		return false

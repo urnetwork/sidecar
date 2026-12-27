@@ -52,6 +52,17 @@ func (self *testSafetyKnown) Known(memberId Id, destination *SafetyDestination, 
 	return self.keys[destination.Key], self.err
 }
 
+// The person's marks: the run and the place they stand against.
+type testSafetyMarks struct {
+	run bool
+	at  bool
+	err error
+}
+
+func (self *testSafetyMarks) Marked(ctx context.Context, memberId Id, runId Id, kind SidecarActionKind, place string) (bool, bool, error) {
+	return self.run, self.at, self.err
+}
+
 // The classifier, or why there is none.
 type testSafetyClassifier struct {
 	scoring *SafetyScoring
@@ -111,6 +122,7 @@ func newTestSafetyAutoEnv(t *testing.T, settings *SafetySettings) *testSafetyAut
 		Policy:      &testSafetyPolicy{kinds: slices.Clone(safetyAutoKinds), admits: true},
 		Inputs:      env.inputs,
 		Known:       &testSafetyKnown{keys: map[string]bool{"docs.example": true}},
+		Marks:       &testSafetyMarks{},
 		Limits:      limits,
 		Classifier:  &testSafetyClassifier{scoring: env.scoring},
 		Settings:    settings,

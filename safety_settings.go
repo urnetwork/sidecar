@@ -107,6 +107,9 @@ type SafetySettings struct {
 	// the first tainted run after the person turns auto on still brings the files.
 	FetchLookInterval time.Duration
 
+	// The most acts the member's config keeps as marked (safety_marks.go): 200, as many as the history shows.
+	AutoMarkMaxCount int
+
 	// §27.8's limits. Automatic approvals a run may take: 10, a run's ordinary fetches and writes (Q-SAFE-8, QD-1349).
 	RunAutoMaxCount int
 	// Automatic approvals a device may make in a minute, across its runs: 3 (question compute-plan-safe-minute-limit,
@@ -185,6 +188,7 @@ func DefaultSafetySettings() *SafetySettings {
 		RuntimeMaxByteCount:                512 * 1024 * 1024,
 		FetchRetryInterval:                 10 * time.Minute,
 		FetchLookInterval:                  30 * time.Second,
+		AutoMarkMaxCount:                   200,
 		RunAutoMaxCount:                    10,
 		MinuteAutoMaxCount:                 3,
 		DayAutoMaxCount:                    50,

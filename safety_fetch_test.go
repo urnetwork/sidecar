@@ -37,6 +37,8 @@ type testSafetyReleaseHost struct {
 	refuseOnce map[string]int
 	// a name's chunks carry one byte changed
 	corrupt map[string]bool
+	// where set, no request is answered before it closes
+	hold chan struct{}
 	// each request: the name and "index" or the chunk's number
 	requests []string
 }
@@ -65,6 +67,14 @@ func newTestSafetyReleaseHost(t *testing.T) *testSafetyReleaseHost {
 // Serves one file's index or one of its chunks.
 func (self *testSafetyReleaseHost) serve(writer http.ResponseWriter, request *http.Request) {
 	parts := strings.Split(strings.TrimPrefix(request.URL.Path, "/compute/models/"), "/")
+	hold := func() chan struct{} {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.hold
+	}()
+	if hold != nil {
+		<-hold
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	file := self.files[parts[0]]
@@ -154,9 +164,9 @@ func testSafetyStoreManifest(t *testing.T, host *testSafetyReleaseHost, platform
 		Runtimes: []*SafetyManifestRuntime{{Platform: platform, Version: "1.22.0", ApiVersion: 22,
 			Library: host.pin(t, "libonnxruntime.test", bytes.Repeat([]byte("runtime "), 4096))}},
 		Models: []*SafetyManifestModel{
-			{Name: SafetyModelPromptGuard22M, DeviceClasses: []InferDeviceClass{InferDeviceClassPhone}, ThresholdBasisPoints: 2000, Auto: auto,
+			{Name: SafetyModelPromptGuard22M, Publisher: "Test", License: "MIT", MemoryMinByteCount: 1 << 30, DeviceClasses: []InferDeviceClass{InferDeviceClassPhone}, ThresholdBasisPoints: 2000, Auto: auto,
 				Model: host.pin(t, "Llama-Prompt-Guard-2-22M-ur-int8.onnx", bytes.Repeat([]byte("22m weights "), 8192)), Vocabulary: vocabulary},
-			{Name: SafetyModelPromptGuard86M, DeviceClasses: []InferDeviceClass{InferDeviceClassLaptop, InferDeviceClassDesktop}, ThresholdBasisPoints: 1800, Auto: auto,
+			{Name: SafetyModelPromptGuard86M, Publisher: "Test", License: "MIT", MemoryMinByteCount: 1 << 30, DeviceClasses: []InferDeviceClass{InferDeviceClassLaptop, InferDeviceClassDesktop}, ThresholdBasisPoints: 1800, Auto: auto,
 				Model: host.pin(t, "Llama-Prompt-Guard-2-86M-ur-int8.onnx", bytes.Repeat([]byte("86m weights "), 16384)), Vocabulary: vocabulary},
 		},
 	}

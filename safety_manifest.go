@@ -130,8 +130,13 @@ type SafetyManifestRuntime struct {
 type SafetyManifestModel struct {
 	// One of SafetyModelPromptGuard22M and SafetyModelPromptGuard86M.
 	Name string `json:"name"`
+	// Who made it, and its license by its SPDX name, as the page names them.
+	Publisher string `json:"publisher"`
+	License   string `json:"license"`
 	// The device classes that run it, each run by one model at most.
 	DeviceClasses []InferDeviceClass `json:"device_classes"`
+	// The memory a device is sold with, at least, to run it beside the person's other work.
+	MemoryMinByteCount int64 `json:"memory_min_byte_count"`
 	// The calibrated threshold, in basis points: a verdict allows only under it (§27.6).
 	ThresholdBasisPoints int `json:"threshold_basis_points"`
 	// Whether its devices decide automatically at all; off where the model failed the bench.
@@ -248,6 +253,12 @@ func (self *SafetyManifest) validate(settings *SafetySettings) error {
 			return safetyManifestFault("the model %s twice", model.Name)
 		}
 		models[model.Name] = true
+		if model.Publisher == "" || model.License == "" {
+			return safetyManifestFault("the model %s names no publisher or no license", model.Name)
+		}
+		if model.MemoryMinByteCount <= 0 {
+			return safetyManifestFault("the model %s says no memory", model.Name)
+		}
 		if len(model.DeviceClasses) == 0 {
 			return safetyManifestFault("the model %s runs on no device class", model.Name)
 		}

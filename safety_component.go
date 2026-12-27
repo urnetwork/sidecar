@@ -62,6 +62,8 @@ type SafetyComponent struct {
 	known    *SafetyKnownDestinations
 	// the person's approvals key and acknowledgment, nil where this leg reads none (js), which asks
 	modes SafetyModeSource
+	// what the person said should have been asked, nil where modes is
+	marks SafetyMarkSource
 	// the restart rule, over the member's vault unless SetRestoreRecord sets another record
 	restoreLock sync.Mutex
 	restore     *SafetyRestore
@@ -82,6 +84,15 @@ type SafetyComponent struct {
 	// a fetch the component started runs, and the next one starts no sooner than fetchAfter
 	fetching   bool
 	fetchAfter time.Time
+	// that fetch brings files rather than looks whether to, what ends it, that the person did, how much of the files is
+	// here, and why the last one ended without them
+	fetchStarted     bool
+	fetchStop        context.CancelFunc
+	fetchStopped     bool
+	fetchedByteCount int64
+	fetchErr         error
+	// why the verified model didn't start on the runtime, nil once it does
+	loadErr error
 
 	// the fetches the component starts: their lifetime, their end, and whether the check may decide here at all, which
 	// a test sets
@@ -145,6 +156,7 @@ func newSafetyComponent(sidecar *Sidecar) (*SafetyComponent, error) {
 	}
 	component.known = known
 	component.modes = component.newModes()
+	component.marks = component.newMarks()
 	record, err := NewSafetyVaultRecord(&SafetyVaultRecordArgs{Record: sidecar.Record, Settings: settings})
 	if err != nil {
 		inputs.Close()
@@ -224,6 +236,7 @@ func (self *SafetyComponent) AutoSources() *SafetyAutoSources {
 	return &SafetyAutoSources{
 		AutoCapable: self.sidecar.AutoCapable,
 		Mode:        self.modes,
+		Marks:       self.marks,
 		Policy:      &sidecarSafetyPolicy{sidecar: self.sidecar},
 		Inputs:      self.inputs,
 		Known:       self.known,
@@ -301,9 +314,11 @@ func (self *SafetyComponent) SetRuntime(scorer SafetyScorer, store *SafetyModelS
 		if store != self.store {
 			self.checked = false
 			self.fetchAfter = time.Time{}
+			self.fetchErr, self.fetchedByteCount = nil, 0
 		}
 		self.scorer = scorer
 		self.store = store
+		self.loadErr = nil
 		loaded := self.loaded
 		self.loaded = nil
 		return loaded
@@ -408,17 +423,7 @@ func (self *SafetyComponent) Scoring(ctx context.Context) (*SafetyScoring, error
 		return nil, safetyUnavailable("no store for the classifier's files on this device")
 	}
 	if !checked && !store.Ready() {
-		// what is in place, verified without the network once; a store that fails stays failed until a fetch
-		if err := store.Check(ctx); err != nil && self.log.V(1).Enabled() {
-			self.log.Infof("[safety]the classifier's files did not verify: %s", err)
-		}
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			if self.store == store {
-				self.checked = true
-			}
-		}()
+		self.verify(ctx, store)
 	}
 	set, err := store.Classifier()
 	if err != nil {
@@ -432,6 +437,13 @@ func (self *SafetyComponent) Scoring(ctx context.Context) (*SafetyScoring, error
 		if !errors.Is(err, ErrSafetyUnavailable) {
 			err = safetyUnavailable("the classifier did not load: %s", err)
 		}
+		if ctx.Err() == nil {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			if self.scorer == scorer {
+				self.loadErr = err
+			}
+		}
 		return nil, err
 	}
 	current := &safetyLoadedModel{scorer: scorer, path: set.ModelPath, handle: handle}
@@ -442,7 +454,7 @@ func (self *SafetyComponent) Scoring(ctx context.Context) (*SafetyScoring, error
 			return nil, false
 		}
 		replaced := self.loaded
-		self.loaded = current
+		self.loaded, self.loadErr = current, nil
 		return replaced, true
 	}()
 	if !kept {
@@ -454,6 +466,21 @@ func (self *SafetyComponent) Scoring(ctx context.Context) (*SafetyScoring, error
 		replaced.scorer.Unload(replaced.handle)
 	}
 	return &SafetyScoring{Set: set, Scorer: scorer, Handle: handle, Settings: self.settings}, nil
+}
+
+// Verifies what is in place of store's files, without the network, once: a store that fails stays failed until a fetch.
+func (self *SafetyComponent) verify(ctx context.Context, store *SafetyModelStore) {
+	if err := store.Check(ctx); err != nil && self.log.V(1).Enabled() {
+		self.log.Infof("[safety]the classifier's files did not verify: %s", err)
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.store == store {
+		self.checked = true
+	}
 }
 
 // text's score now, through Scoring (safety_score.go): the action's payload at a decision, which is never queued.

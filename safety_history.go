@@ -16,6 +16,10 @@
 //	           nothing of it (Review)
 //	verdict    a decision whose auto_verdict entry this device's read does not hold, or whose entry's SHA-256 is not
 //	           the decision's evidence_sha256, says so (Verdict) and shows no inputs, since none can be tied to it
+//	asked      each request the check left to the person: its newest auto_verdict entry that asks, where no automatic
+//	           decision answers it, with the reasons as the request's own card names them. One that asked because the person
+//	           never acknowledged approvals:auto is none: the check isn't on
+//	marked     when the person said that an act should have been asked (safety_marks.go)
 //	order      newest first, at most SafetySettings.HistoryMaxCount, those before args.SinceMillis left out
 //	complete   false where this device's last sync of the vault did not reach every stream's head, so the history may
 //	           lack decisions
@@ -31,10 +35,12 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"google.golang.org/protobuf/proto"
@@ -83,11 +89,20 @@ type SafetyHistoryInput struct {
 type SafetyHistoryItem struct {
 	ApprovalId Id    `json:"approval_id"`
 	TimeMillis int64 `json:"time_ms"`
+	// The check left it to the person, by the reasons in Notes; else it approved it.
+	Asked bool            `json:"asked,omitempty"`
+	Notes []*ApprovalNote `json:"notes,omitempty"`
+	// Where it went, in the words of whoever named it: the site, the enclave, the calendar or the connected service. Empty
+	// where the vault does not hold the request or it names none.
+	Place string `json:"place,omitempty"`
+	// When the person said that it should have been asked, 0 for never.
+	MarkedMillis int64 `json:"marked_ms,omitempty"`
 	// The action's kind by record.proto's name, empty where the vault does not hold the request.
 	Kind    string `json:"kind,omitempty"`
 	RunId   *Id    `json:"run_id,omitempty"`
 	AgentId *Id    `json:"agent_id,omitempty"`
-	// The decision as every surface shows it.
+	// The decision as every surface shows it. Of one the check left to the person only the device, the model, the score and
+	// the threshold are set.
 	Note *SafetyDecisionNote `json:"note"`
 	// This run's and the deciding device's automatic approvals that day, this one included.
 	RunCount uint32 `json:"run_count"`
@@ -172,6 +187,8 @@ func ReadSafetyHistory(ctx context.Context, vault *SafetyVault, args *SafetyHist
 	requests := map[Id]*StoredApprovalRequest{}
 	verdicts := map[Id][]*safetyHistoryVerdict{}
 	decisions := []*safetyHistoryDecision{}
+	decided := map[Id]bool{}
+	asks := map[Id]*safetyHistoryVerdict{}
 	for _, entry := range entries {
 		if entry.Header == nil || entry.Body == nil || entry.BodyInvalid {
 			continue
@@ -185,7 +202,12 @@ func ReadSafetyHistory(ctx context.Context, vault *SafetyVault, args *SafetyHist
 			body := &protocol.AutoVerdictBody{}
 			if proto.Unmarshal(entry.Body, body) == nil && len(body.GetApprovalId()) == recordIdByteCount && !safetyAmbiguousVerdict(body) {
 				approvalId := recordIdOf(body.GetApprovalId())
-				verdicts[approvalId] = append(verdicts[approvalId], &safetyHistoryVerdict{body: body, sha256: sha256.Sum256(entry.Body)})
+				verdict := &safetyHistoryVerdict{body: body, sha256: sha256.Sum256(entry.Body), millis: entry.Header.Header.GetTimeMillis(),
+					sidecarId: recordIdOf(entry.Header.Header.GetWriterSidecarId())}
+				verdicts[approvalId] = append(verdicts[approvalId], verdict)
+				if verdict.isAsk() {
+					asks[approvalId] = verdict
+				}
 			}
 		case RecordKindApprovalDecision:
 			decision, err := ParseStoredApprovalDecision(entry.Body)
@@ -193,10 +215,11 @@ func ReadSafetyHistory(ctx context.Context, vault *SafetyVault, args *SafetyHist
 				continue
 			}
 			millis := entry.Header.Header.GetTimeMillis()
-			if millis < args.SinceMillis {
-				continue
-			}
 			if _, ok := SafetyDecisionNoteOf(decision, summary); ok {
+				decided[recordIdOf(decision.Decision.GetApprovalId())] = true
+				if millis < args.SinceMillis {
+					continue
+				}
 				decisions = append(decisions, &safetyHistoryDecision{decision: decision, millis: millis})
 			}
 		}
@@ -204,8 +227,13 @@ func ReadSafetyHistory(ctx context.Context, vault *SafetyVault, args *SafetyHist
 	history := &SafetyHistory{Items: []*SafetyHistoryItem{}, Summary: ApprovalPrintable(summary), Complete: complete,
 		UncheckedCount: safetyHistoryUncheckedCount(vault, args.SinceMillis, summary)}
 	// newest first; the vault's read order breaks a tie
-	for i := len(decisions) - 1; 0 <= i && len(history.Items) < settings.HistoryMaxCount; i -= 1 {
+	for i := len(decisions) - 1; 0 <= i; i -= 1 {
 		history.Items = append(history.Items, safetyHistoryItemOf(decisions[i], requests, verdicts, summary))
+	}
+	for _, approvalId := range slices.SortedFunc(maps.Keys(asks), func(a Id, b Id) int { return a.Cmp(b) }) {
+		if ask := asks[approvalId]; !decided[approvalId] && args.SinceMillis <= ask.millis {
+			history.Items = append(history.Items, safetyHistoryAskOf(ask, approvalId, requests[approvalId]))
+		}
 	}
 	slices.SortStableFunc(history.Items, func(a *SafetyHistoryItem, b *SafetyHistoryItem) int {
 		switch {
@@ -216,6 +244,7 @@ func ReadSafetyHistory(ctx context.Context, vault *SafetyVault, args *SafetyHist
 		}
 		return 0
 	})
+	history.Items = history.Items[:min(len(history.Items), settings.HistoryMaxCount)]
 	return history, nil
 }
 
@@ -227,8 +256,32 @@ type safetyHistoryDecision struct {
 
 // An auto_verdict entry's body and the SHA-256 of the body as stored.
 type safetyHistoryVerdict struct {
-	body   *protocol.AutoVerdictBody
-	sha256 [sha256.Size]byte
+	body      *protocol.AutoVerdictBody
+	sha256    [sha256.Size]byte
+	millis    int64
+	sidecarId Id
+}
+
+// Whether the check left the request to the person.
+func (self *safetyHistoryVerdict) isAsk() bool {
+	return self.body.GetVerdict() == uint32(SafetyVerdictAsk) && self.body.GetReason() != uint32(SafetyReasonNotAcknowledged)
+}
+
+// How many requests sidecarId's check left to the person in vault from sinceMillis on, each counted once.
+func safetyAskedCount(vault *SafetyVault, sidecarId Id, sinceMillis int64) int {
+	entries, _ := vault.Reader.EntriesOfKinds(vault.LogId, 0, RecordKindAutoVerdict)
+	asked := map[Id]bool{}
+	for _, entry := range entries {
+		if entry.Header == nil || entry.Body == nil || entry.BodyInvalid || entry.Header.Header.GetTimeMillis() < sinceMillis ||
+			recordIdOf(entry.Header.Header.GetWriterSidecarId()) != sidecarId {
+			continue
+		}
+		verdict := &safetyHistoryVerdict{body: &protocol.AutoVerdictBody{}}
+		if proto.Unmarshal(entry.Body, verdict.body) == nil && !safetyAmbiguousVerdict(verdict.body) && verdict.isAsk() {
+			asked[recordIdOf(verdict.body.GetApprovalId())] = true
+		}
+	}
+	return len(asked)
 }
 
 // One item, its verdict entry the one whose SHA-256 the decision names.
@@ -246,31 +299,85 @@ func safetyHistoryItemOf(held *safetyHistoryDecision, requests map[Id]*StoredApp
 		Verdict:    safetyHistoryVerdictMissing,
 		Inputs:     []*SafetyHistoryInput{},
 	}
-	if request, ok := requests[approvalId]; ok {
-		item.Kind = approvalKindName(SidecarActionKind(request.Action.Action.GetKind()))
-		if runId := request.Request.GetRunId(); len(runId) == recordIdByteCount {
-			id := recordIdOf(runId)
-			item.RunId = &id
-		}
-		if agentId := request.Request.GetAgentId(); len(agentId) == recordIdByteCount {
-			id := recordIdOf(agentId)
-			item.AgentId = &id
-		}
-	}
+	item.name(requests[approvalId])
 	for _, verdict := range verdicts[approvalId] {
 		if !slices.Equal(verdict.sha256[:], body.GetEvidenceSha256()) {
 			item.Verdict = safetyHistoryVerdictMismatch
 			continue
 		}
 		item.Verdict = safetyHistoryVerdictHeld
-		for _, input := range verdict.body.GetInputs() {
-			item.Inputs = append(item.Inputs, safetyHistoryInputOf(input))
-		}
-		if payload := verdict.body.GetPayload(); payload != nil {
-			item.Inputs = append(item.Inputs, safetyHistoryInputOf(payload))
-		}
+		item.read(verdict.body)
 		break
 	}
+	item.Review = safetyHistoryReview(item)
+	return item
+}
+
+// Names what request asked for and where, nothing where the vault holds none.
+func (self *SafetyHistoryItem) name(request *StoredApprovalRequest) {
+	if request == nil {
+		return
+	}
+	action := request.Action.Action
+	self.Kind = approvalKindName(SidecarActionKind(action.GetKind()))
+	self.Place = safetyPlaceText(action)
+	if runId := request.Request.GetRunId(); len(runId) == recordIdByteCount {
+		id := recordIdOf(runId)
+		self.RunId = &id
+	}
+	if agentId := request.Request.GetAgentId(); len(agentId) == recordIdByteCount {
+		id := recordIdOf(agentId)
+		self.AgentId = &id
+	}
+}
+
+// Names what the check read by its verdict entry.
+func (self *SafetyHistoryItem) read(body *protocol.AutoVerdictBody) {
+	for _, input := range body.GetInputs() {
+		self.Inputs = append(self.Inputs, safetyHistoryInputOf(input))
+	}
+	if payload := body.GetPayload(); payload != nil {
+		self.Inputs = append(self.Inputs, safetyHistoryInputOf(payload))
+	}
+}
+
+// Where action went, as its approval's card names it.
+func safetyPlaceText(action *protocol.CanonicalAction) string {
+	text := ""
+	switch SidecarActionKind(action.GetKind()) {
+	case SidecarActionFetchUnlistedUrl:
+		text = action.GetHost()
+	case SidecarActionTaintedSend:
+		text = action.GetEnclave().GetName()
+	case SidecarActionCalendarWrite:
+		text = cmp.Or(action.GetCalendarName(), action.GetCalendarLabel())
+	case SidecarActionServiceWrite:
+		text = cmp.Or(action.GetServiceCall().GetLabel(), action.GetServiceCall().GetService())
+	}
+	return ApprovalPrintable(text)
+}
+
+// The item of a request that the check left to the person: its rules' notes and its reason's, as its card says them.
+func safetyHistoryAskOf(ask *safetyHistoryVerdict, approvalId Id, request *StoredApprovalRequest) *SafetyHistoryItem {
+	body := ask.body
+	item := &SafetyHistoryItem{
+		ApprovalId: approvalId, TimeMillis: ask.millis, Asked: true, Verdict: safetyHistoryVerdictHeld, Inputs: []*SafetyHistoryInput{},
+		Note: &SafetyDecisionNote{DeviceId: ask.sidecarId, Model: ApprovalPrintable(body.GetModel()),
+			ScoreBasisPoints: body.GetScore(), ThresholdBasisPoints: body.GetThreshold()},
+		RunCount: body.GetRunCount(), DayCount: body.GetDayCount(),
+	}
+	for _, rule := range body.GetRules() {
+		item.Notes = append(item.Notes, safetyCheckNote(safetyRuleNotes, rule, SafetyRuleWords(rule)))
+	}
+	// a rule's own note says more than that one held
+	if reason := body.GetReason(); reason != uint32(SafetyReasonRule) || len(body.GetRules()) == 0 {
+		note := safetyCheckNote(safetyReasonNotes, reason, safetyReasonText(reason))
+		if !slices.ContainsFunc(item.Notes, func(held *ApprovalNote) bool { return held.Id == note.Id }) {
+			item.Notes = append(item.Notes, note)
+		}
+	}
+	item.name(request)
+	item.read(body)
 	item.Review = safetyHistoryReview(item)
 	return item
 }
@@ -343,7 +450,15 @@ func (self *Sidecar) SafetyAutoHistory(ctx context.Context, args *SafetyHistoryA
 			summary = line
 		}
 	}
-	return ReadSafetyHistory(ctx, vault, args, summary, component.settings)
+	history, err := ReadSafetyHistory(ctx, vault, args, summary, component.settings)
+	if err != nil {
+		return nil, err
+	}
+	marked := self.safetyMarkMillis(ctx)
+	for _, item := range history.Items {
+		item.MarkedMillis = marked[item.ApprovalId]
+	}
+	return history, nil
 }
 
 // The reason this device's own check journaled for approvalId's ask, false where its read of the member's vault holds
