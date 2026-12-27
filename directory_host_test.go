@@ -224,9 +224,10 @@ func TestCreatedRepoShown(t *testing.T) {
 // and no new repo is offered to a team that has none.
 func TestAccessRequestsOffFilesSendsAndBindsNothing(t *testing.T) {
 	owner, follower, _, config := newTestApprovalHost(t)
-	if owner.settings.Directory.AccessRequests {
-		t.Fatal("members' requests are on by default")
+	if !owner.settings.Directory.AccessRequests {
+		t.Fatal("members' requests are off by default")
 	}
+	owner.settings.Directory.AccessRequests = false
 	owner.storage.limits.limits = &QuotaLimits{Tier: quotaTierTeam}
 	routes := []string{}
 	evs := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
