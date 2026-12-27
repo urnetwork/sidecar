@@ -3261,6 +3261,10 @@ type MailOutcome struct {
 	RetryAfterMs  uint32                 `protobuf:"varint,7,opt,name=retry_after_ms,json=retryAfterMs,proto3" json:"retry_after_ms,omitempty"` // deferred
 	UpdateTimeMs  uint64                 `protobuf:"varint,8,opt,name=update_time_ms,json=updateTimeMs,proto3" json:"update_time_ms,omitempty"` // the sending device's last write of this domain's result
 	TlsLevel      uint32                 `protobuf:"varint,9,opt,name=tls_level,json=tlsLevel,proto3" json:"tls_level,omitempty"`               // 1-4 for TL1-TL4, or 0 if none was reached: the send's I-11 label
+	LimitKey      string                 `protobuf:"bytes,10,opt,name=limit_key,json=limitKey,proto3" json:"limit_key,omitempty"`               // deferred at a limit of the plan: its key (20.4), the most of it, what is used, and
+	Limit         uint64                 `protobuf:"varint,11,opt,name=limit,proto3" json:"limit,omitempty"`                                    //   whether a bigger plan has more; empty for every other hold
+	Used          uint64                 `protobuf:"varint,12,opt,name=used,proto3" json:"used,omitempty"`
+	Upgrade       bool                   `protobuf:"varint,13,opt,name=upgrade,proto3" json:"upgrade,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3356,6 +3360,34 @@ func (x *MailOutcome) GetTlsLevel() uint32 {
 		return x.TlsLevel
 	}
 	return 0
+}
+
+func (x *MailOutcome) GetLimitKey() string {
+	if x != nil {
+		return x.LimitKey
+	}
+	return ""
+}
+
+func (x *MailOutcome) GetLimit() uint64 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *MailOutcome) GetUsed() uint64 {
+	if x != nil {
+		return x.Used
+	}
+	return 0
+}
+
+func (x *MailOutcome) GetUpgrade() bool {
+	if x != nil {
+		return x.Upgrade
+	}
+	return false
 }
 
 type MailOutcomeRecord struct {
@@ -4028,7 +4060,7 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\vtl4_domains\x18\x06 \x03(\tR\n" +
 	"tl4Domains\x12$\n" +
 	"\x0ecreate_time_ms\x18\a \x01(\x04R\fcreateTimeMs\x12,\n" +
-	"\x12approval_not_after\x18\b \x01(\x04R\x10approvalNotAfter\"\xe5\x02\n" +
+	"\x12approval_not_after\x18\b \x01(\x04R\x10approvalNotAfter\"\xc6\x03\n" +
 	"\vMailOutcome\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x123\n" +
 	"\x04mode\x18\x02 \x01(\x0e2\x1f.urnetwork.sidecar.MailSendModeR\x04mode\x12\x1d\n" +
@@ -4040,7 +4072,12 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"reply_code\x18\x06 \x01(\rR\treplyCode\x12$\n" +
 	"\x0eretry_after_ms\x18\a \x01(\rR\fretryAfterMs\x12$\n" +
 	"\x0eupdate_time_ms\x18\b \x01(\x04R\fupdateTimeMs\x12\x1b\n" +
-	"\ttls_level\x18\t \x01(\rR\btlsLevel\"\xc1\x01\n" +
+	"\ttls_level\x18\t \x01(\rR\btlsLevel\x12\x1b\n" +
+	"\tlimit_key\x18\n" +
+	" \x01(\tR\blimitKey\x12\x14\n" +
+	"\x05limit\x18\v \x01(\x04R\x05limit\x12\x12\n" +
+	"\x04used\x18\f \x01(\x04R\x04used\x12\x18\n" +
+	"\aupgrade\x18\r \x01(\bR\aupgrade\"\xc1\x01\n" +
 	"\x11MailOutcomeRecord\x12:\n" +
 	"\boutcomes\x18\x01 \x03(\v2\x1e.urnetwork.sidecar.MailOutcomeR\boutcomes\x12\x17\n" +
 	"\asend_id\x18\x02 \x01(\fR\x06sendId\x12W\n" +

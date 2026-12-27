@@ -17,6 +17,47 @@ const (
 	TlsMethodNameLink = "tls.name_link"
 	// TlsNameKeyParams, TlsNames.
 	TlsMethodNameForget = "tls.name_forget"
+	// TlsNameKeyParams, TlsNamePublished: looks now whether the records of a name's own address are there.
+	TlsMethodNameCheck = "tls.name_check"
+)
+
+// Where the own address of a name stands, a host on a domain that the network has proved (TlsNameOwn.State).
+const (
+	// The name itself isn't open: it asks, waits for its certificate or has ended.
+	TlsNameOwnWaiting = "waiting"
+	// The network's zone doesn't have the host. A person who may change the zone adds it there, from any app or with ur
+	// (NetworkDnsCustomHostAddPath); this computer can't.
+	TlsNameOwnUnallowed = "unallowed"
+	// The server looks whether anyone but the domain's owner could get certificates for the host, which takes about ten
+	// minutes. Only in the strong mode.
+	TlsNameOwnChecking = "checking"
+	// The host's records are not there yet, or lead elsewhere. A person sets them where the domain's DNS is.
+	TlsNameOwnRecords = "records"
+	// Its certificate is on the way.
+	TlsNameOwnCertificate = "certificate"
+	TlsNameOwnOpen        = "open"
+	// The server took the host out: in the strong mode its records lead into URnetwork's zone, or the domain isn't the
+	// network's any more, or a person removed it.
+	TlsNameOwnRefused = "refused"
+)
+
+// Why an own address waits longer than it should (TlsNameOwn.Problem).
+const (
+	// The certificate authority's terms are others than those the person agreed to.
+	TlsNameOwnProblemTerms = "terms"
+	// The key of the domain's account at the certificate authority is where this computer can't read it: an Owner or Admin
+	// shares it, or publishes from a computer of theirs.
+	TlsNameOwnProblemAccount = "account"
+	// Only an Owner's or Admin's computer can make the domain's account at the certificate authority.
+	TlsNameOwnProblemAdmin = "admin"
+)
+
+// What a record of an own address is for (TlsNameRecord.Use).
+const (
+	// Leads visitors to the page.
+	TlsNameRecordAddress = "address"
+	// Lets only the domain's own account get certificates for the host. Not needed for the page to open.
+	TlsNameRecordCaa = "caa"
 )
 
 // Where a name stands.
@@ -51,7 +92,9 @@ const (
 	TlsNameEndTaken = "taken"
 	// No certificate came.
 	TlsNameEndCertificate = "certificate"
-	TlsNameEndFailed      = "failed"
+	// The plan's limit of public addresses, or a new network's: TlsName.Limit has the numbers.
+	TlsNameEndLimit  = "limit"
+	TlsNameEndFailed = "failed"
 )
 
 // Why a name can't be asked for as it stands. Nothing was filed.
@@ -67,6 +110,14 @@ const (
 	TlsNameProblemChanged = "changed"
 	// Too many names wait or are open.
 	TlsNameProblemLimit = "limit"
+	// The own host is none, or is a name of URnetwork's.
+	TlsNameProblemOwnHost = "own_host"
+	// Another name of this computer's has the own host already.
+	TlsNameProblemOwnTaken = "own_taken"
+	// This computer can get no certificate for an own host.
+	TlsNameProblemOwnNone = "own_none"
+	// The terms that the person agreed to are not the certificate authority's.
+	TlsNameProblemTerms = "terms"
 )
 
 // tls.names's params, and those of every method with no more to say.
@@ -81,6 +132,9 @@ type TlsNameChoicesParams struct {
 	Port    int    `json:"port"`
 	// The name the person typed, empty for a proposal.
 	Name string `json:"name,omitempty"`
+	// An own address for the port: a host at or under a domain that the network has proved. The name of ours that it leads
+	// to is this computer's to choose then, and Name is empty.
+	OwnHost string `json:"own_host,omitempty"`
 }
 
 // What a port can be given.
@@ -102,6 +156,11 @@ type TlsNameChoices struct {
 	// lists of certificates for good.
 	ShowsNetwork bool   `json:"shows_network,omitempty"`
 	NetworkHost  string `json:"network_host,omitempty"`
+	// TlsNameChoicesParams.OwnHost as it will be. Name and Host are the name of ours then, which opens the page too.
+	OwnHost string `json:"own_host,omitempty"`
+	// With an own host: the address of the certificate authority's terms, to which the person agrees as they publish.
+	// Empty where the domain has its account already.
+	Terms string `json:"terms,omitempty"`
 }
 
 // tls.name_publish's params: what the person was shown and chose.
@@ -113,6 +172,11 @@ type TlsNamePublishParams struct {
 	Name      string `json:"name"`
 	Audience  string `json:"audience"`
 	ExpiresMs int64  `json:"expires_ms"`
+	// TlsNameChoices.OwnHost and its Terms as the person saw them, and how the host is led here: DnsCustomHostModeStrong,
+	// by addresses, or DnsCustomHostModeWeak, by a CNAME.
+	OwnHost string `json:"own_host,omitempty"`
+	OwnMode string `json:"own_mode,omitempty"`
+	Terms   string `json:"terms,omitempty"`
 }
 
 // tls.name_stop's, tls.name_link's and tls.name_forget's params.
@@ -153,6 +217,39 @@ type TlsName struct {
 	// A TlsNameAsking to TlsNameEnded id, and for an ended one a TlsNameEnd* id.
 	State string `json:"state"`
 	Ended string `json:"ended,omitempty"`
+	// With TlsNameEndLimit: which limit, and how much of it is used.
+	Limit *QuotaRefusal `json:"limit,omitempty"`
 	// The approval it waits for while it asks.
 	ApprovalId *Id `json:"approval_id,omitempty"`
+	// Its own address, nil for a name of ours alone. Host and Url stay those of the name of ours.
+	Own *TlsNameOwn `json:"own,omitempty"`
+}
+
+// A host on a domain of the network's own that opens a name as well.
+type TlsNameOwn struct {
+	Host string `json:"host"`
+	// As TlsNamePublishParams.OwnMode.
+	Mode string `json:"mode"`
+	// A TlsNameOwn* id, and a TlsNameOwnProblem* one or empty.
+	State   string `json:"state"`
+	Problem string `json:"problem,omitempty"`
+	// The host's address, and as TlsName.Link its link, while the state is open.
+	Url  string `json:"url,omitempty"`
+	Link string `json:"link,omitempty"`
+	// What to set where the domain's DNS is.
+	Records []*TlsNameRecord `json:"records,omitempty"`
+	// When the records were last looked for, ms since the epoch; 0 for not yet.
+	CheckedMs int64 `json:"checked_ms,omitempty"`
+}
+
+// A DNS record that a person sets for an own address.
+type TlsNameRecord struct {
+	// A TlsNameRecord* id.
+	Use string `json:"use"`
+	// CNAME, A, AAAA or CAA, the record's name and its value, all without a final dot.
+	Type  string `json:"type"`
+	Name  string `json:"name"`
+	Value string `json:"value"`
+	// It was there at the last look.
+	Found bool `json:"found,omitempty"`
 }

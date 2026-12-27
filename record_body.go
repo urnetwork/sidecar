@@ -1037,6 +1037,7 @@ func recordContextValidate(body *protocol.ContextBody) error {
 		recordBodyRule(recordBodyLength(body.GetConfigSha256(), recordHashByteCount, true), "config_sha256 of %d bytes", len(body.GetConfigSha256())),
 		recordBodyRule(recordBodyLength(body.GetContinuesRunId(), recordIdByteCount, true), "continues_run_id of %d bytes", len(body.GetContinuesRunId())),
 		recordBodyRule(recordBodyLength(body.GetContinuesEntryId(), recordIdByteCount, true), "continues_entry_id of %d bytes", len(body.GetContinuesEntryId())),
+		recordBodyRule(recordBodyLength(body.GetHelperOfRunId(), recordIdByteCount, true), "helper_of_run_id of %d bytes", len(body.GetHelperOfRunId())),
 	}
 	if unknown := body.ProtoReflect().GetUnknown(); 0 < len(unknown) {
 		checks = append(checks, recordContextRunWire(unknown, false))
@@ -1260,7 +1261,7 @@ var recordKindsProjected = []RecordKind{
 // record.proto's V: marks, by message and field name: what T's projection leaves empty. record_body_test.go holds this
 // table to record.proto's comments.
 var recordTeamStrippedFields = map[protoreflect.FullName][]protoreflect.Name{
-	"urnetwork.sidecar.ContextBody":        {"branch", "title", "truncations", "prompts", "run"},
+	"urnetwork.sidecar.ContextBody":        {"branch", "title", "truncations", "prompts", "run", "helper_of_run_id"},
 	"urnetwork.sidecar.InstructionFile":    {"name"},
 	"urnetwork.sidecar.ChangedPath":        {"path", "blob_entry_id"},
 	"urnetwork.sidecar.PermissionBody":     {"tool_name", "arguments_sha256"},

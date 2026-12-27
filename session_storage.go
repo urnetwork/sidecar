@@ -68,9 +68,11 @@ type SessionRunSize struct {
 	// The device that wrote it: an agents' enclave is one of the member's devices.
 	WriterSidecarId Id `json:"device"`
 	// The run it continues, from its stage-2 context entry: a run and its continuations are one conversation.
-	ContinuesRunId *Id   `json:"continues,omitempty"`
-	FirstMillis    int64 `json:"first_millis"`
-	LastMillis     int64 `json:"last_millis"`
+	ContinuesRunId *Id `json:"continues,omitempty"`
+	// For a helper's run, the run of the agent that started it, in whose session it worked: from a context entry.
+	HelperOfRunId *Id   `json:"helper_of,omitempty"`
+	FirstMillis   int64 `json:"first_millis"`
+	LastMillis    int64 `json:"last_millis"`
 	// Its session entries and blobs, and their bytes in the vault, blobs apart.
 	NodeCount     int   `json:"node_count"`
 	BlobCount     int   `json:"blob_count"`
@@ -390,7 +392,7 @@ func sessionRunSizeAdd(run *SessionRunSize, runId Id, open bool, entry *RecordRe
 	return run
 }
 
-// Adds the run's label, model and continuation from a held context entry.
+// Adds the run's label, model, continuation and whose helper it is from a held context entry.
 func sessionRunSizeContext(run *SessionRunSize, entry *RecordReadEntry) {
 	body := &protocol.ContextBody{}
 	if entry.Body == nil || proto.Unmarshal(entry.Body, body) != nil {
@@ -405,6 +407,10 @@ func sessionRunSizeContext(run *SessionRunSize, entry *RecordReadEntry) {
 	if continues := body.GetContinuesRunId(); len(continues) == len(Id{}) {
 		id := recordIdOf(continues)
 		run.ContinuesRunId = &id
+	}
+	if helperOf := body.GetHelperOfRunId(); len(helperOf) == len(Id{}) {
+		id := recordIdOf(helperOf)
+		run.HelperOfRunId = &id
 	}
 }
 

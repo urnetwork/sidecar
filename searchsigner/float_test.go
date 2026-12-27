@@ -477,3 +477,19 @@ func TestSearchFloatLowWithNoFunder(t *testing.T) {
 		}
 	}
 }
+
+// The row that tells an operator the balance holds back neither the low mark's alarm nor the refill.
+func TestSearchFloatGoesOnWhereItsRowIsNotWritten(t *testing.T) {
+	funder := &testFloatFunder{}
+	world := newTestFloatWorld(t, funder, 10_000)
+	world.world.Store().FailCall("recordFloat")
+	result := testRefill(t, world)
+	if _, calls := funder.made(); result.Withdrawals != 1 || calls != 1 {
+		t.Fatalf("the refill came to %+v with %d calls", result, calls)
+	}
+	for _, kind := range []string{searchsigner.SearchSignerAlarmStore, searchsigner.SearchSignerAlarmFloatLow} {
+		if alarms := world.world.Metrics().Value("urnetwork_compute_alarms_total", kind); alarms != 1 {
+			t.Errorf("%s alarmed %v times", kind, alarms)
+		}
+	}
+}

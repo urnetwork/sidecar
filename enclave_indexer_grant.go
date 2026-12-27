@@ -55,7 +55,7 @@ type EnclaveIndexerGrant struct {
 }
 
 // An absent, stale, unverified or unacknowledged grant permits no seating.
-var ErrEnclaveIndexerGrant = errors.New("review the verified indexer and grant access to your mailbox")
+var ErrEnclaveIndexerGrant = errors.New("review the network's mail indexer and grant it access to your mailbox")
 
 // The member's own mailbox and a current, verified search indexer.
 // No caller supplies a repo, and remote verification runs without locks.

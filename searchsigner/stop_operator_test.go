@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -117,5 +118,31 @@ func TestSearchSignerOperatorWireRefusesAmbiguousUpdates(t *testing.T) {
 	recorder := world.serve(http.MethodPost, SearchSignerOperatorStopPath, []byte{8, 0})
 	if recorder.Code != http.StatusOK || !slices.Equal(recorder.Body.Bytes(), []byte{8, 1}) || !world.signer.Stopped() {
 		t.Fatal("the delayed initial decision advanced the isolated revision")
+	}
+}
+
+// A later incident takes the place of the one that stands, so that whoever clears the first is shown it; the first one
+// read again at finality, at a lower block, changes nothing.
+func TestSearchSignerLatestStopStands(t *testing.T) {
+	store := newMemorySearchSignerStore()
+	for _, step := range []struct {
+		reason searchSignerStopReason
+		block  uint64
+		reads  uint64
+	}{
+		{reason: searchSignerStopForeignTransfer, block: 100, reads: 100},
+		{reason: searchSignerStopUnknownNonce, block: 200, reads: 200},
+		{reason: searchSignerStopForeignTransfer, block: 99, reads: 200},
+	} {
+		if err := store.recordStop(t.Context(), &searchSignerPosition{blockNumber: step.block, reason: step.reason}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		stood, err := store.position(t.Context(), searchSignerCursorStop)
+		if err != nil || stood.blockNumber != step.reads {
+			t.Fatalf("after block %d the stop reads %+v (%v)", step.block, stood, err)
+		}
+	}
+	if store.StopReason() != TestStopUnknownNonce {
+		t.Fatalf("the stop reads reason %d", store.StopReason())
 	}
 }

@@ -61,6 +61,7 @@ func TestRecordBodyCapsAtAndPastEachLimit(t *testing.T) {
 		{name: "branch", kind: RecordKindContext, at: &protocol.ContextBody{Stage: 1, Branch: strings.Repeat("b", 128)}, past: &protocol.ContextBody{Stage: 1, Branch: strings.Repeat("b", 129)}},
 		{name: "truncations", kind: RecordKindContext, at: &protocol.ContextBody{Stage: 1, Truncations: testRecordStrings(16, 128)}, past: &protocol.ContextBody{Stage: 1, Truncations: testRecordStrings(17, 128)}},
 		// QD-900's prompts: 2,048 B together, however many, and none empty
+		{name: "helper of", kind: RecordKindContext, at: &protocol.ContextBody{Stage: 1, HelperOfRunId: make([]byte, 16)}, past: &protocol.ContextBody{Stage: 1, HelperOfRunId: make([]byte, 17)}},
 		{name: "prompt", kind: RecordKindContext, at: &protocol.ContextBody{Stage: 2, Prompts: testRecordStrings(1, 2048)}, past: &protocol.ContextBody{Stage: 2, Prompts: testRecordStrings(1, 2049)}},
 		{name: "prompts together", kind: RecordKindContext, at: &protocol.ContextBody{Stage: 2, Prompts: testRecordStrings(8, 256)}, past: &protocol.ContextBody{Stage: 2, Prompts: append(testRecordStrings(7, 256), strings.Repeat("p", 257))}},
 		{name: "empty prompt", kind: RecordKindContext, at: &protocol.ContextBody{Stage: 2, Prompts: []string{"p"}}, past: &protocol.ContextBody{Stage: 2, Prompts: []string{"p", ""}}},

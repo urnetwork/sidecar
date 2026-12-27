@@ -189,6 +189,8 @@ type SmtpDomainOutcome struct {
 	ReplyCode uint32
 	// deferred: how long the queue holds the message, from the edge's retry_after_ms.
 	RetryAfter time.Duration
+	// deferred at a limit of the plan: which, and how much of it is used. nil for any other hold, and never changed.
+	Limit *QuotaRefusal
 	// The sending device's last write of this domain's result.
 	UpdateTime time.Time
 	// The send's I-11 label. tls_refused: TL4 where the mail server only couldn't be authenticated, which the person
@@ -256,6 +258,10 @@ func (self *SmtpDomainOutcome) MailOutcome() (*protocol.MailOutcome, error) {
 		}
 		updateTimeMs = uint64(self.UpdateTime.UnixMilli())
 	}
+	limit := &QuotaRefusal{}
+	if self.Outcome == SmtpOutcomeDeferred && self.Limit != nil {
+		limit = self.Limit
+	}
 	return &protocol.MailOutcome{
 		Domain:       self.Domain,
 		Mode:         protocol.MailSendMode(self.Mode),
@@ -266,7 +272,22 @@ func (self *SmtpDomainOutcome) MailOutcome() (*protocol.MailOutcome, error) {
 		RetryAfterMs: uint32(self.RetryAfter.Milliseconds()),
 		UpdateTimeMs: updateTimeMs,
 		TlsLevel:     uint32(self.TlsLevel),
+		LimitKey:     limit.LimitKey,
+		Limit:        uint64(max(0, limit.Limit)),
+		Used:         uint64(max(0, limit.Used)),
+		Upgrade:      limit.Upgrade,
 	}, nil
+}
+
+// The plan's limit that a message names, nil for none. A key of no well formed name names none: the hold stands, with
+// its time alone.
+func smtpLimitOf(limitKey string, limit uint64, used uint64, upgrade bool) *QuotaRefusal {
+	if !isSidecarApiCode(limitKey) {
+		return nil
+	}
+	return &QuotaRefusal{
+		LimitKey: limitKey, Limit: int64(min(limit, math.MaxInt64)), Used: int64(min(used, math.MaxInt64)), Upgrade: upgrade,
+	}
 }
 
 // An outcome read back from or/. A device of another version may have written it, so an unset or
@@ -284,6 +305,9 @@ func SmtpDomainOutcomeFromMailOutcome(outcome *protocol.MailOutcome) (*SmtpDomai
 		ReplyCode:    outcome.GetReplyCode(),
 		RetryAfter:   time.Duration(outcome.GetRetryAfterMs()) * time.Millisecond,
 		TlsLevel:     SmtpTlsLevel(outcome.GetTlsLevel()),
+	}
+	if domainOutcome.Outcome == SmtpOutcomeDeferred {
+		domainOutcome.Limit = smtpLimitOf(outcome.GetLimitKey(), outcome.GetLimit(), outcome.GetUsed(), outcome.GetUpgrade())
 	}
 	if !domainOutcome.Outcome.known() || !domainOutcome.Mode.known() || !domainOutcome.TlsLevel.known() {
 		return nil, fmt.Errorf("%w: kind %d, mode %d, level %d", errInvalidSmtpOutcome, domainOutcome.Outcome, domainOutcome.Mode, domainOutcome.TlsLevel)
