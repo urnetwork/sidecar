@@ -14,7 +14,7 @@ Compute's verification, its tiers, gates, fuzz targets, scenarios and conformanc
 | R-TEST-2 | Benchmarks use production settings and count allocations; inline paths prove no PostgreSQL | connect/CODESTYLE.md:113, :215; I-12 |
 | R-TEST-3 | Servers never receive plaintext or keys, except §2.8 mx-4's report intake (D-TRUST-4); §2.8's list stays true | CONVENTIONS §0; I-2, I-18 |
 | R-TEST-4 | A removed member reads nothing new | PLAN.md:149, :167; I-15 |
-| R-TEST-5 | §10.4's MLS subset passes vectors, differential tests and fuzzing | owner decision 43; D-KEYS-10 |
+| R-TEST-5 | §10's deliveries and ladder pass known answers, a second implementation of the ladder and fuzzing | owner decisions 101, 1598; D-KEYS-10 |
 | R-TEST-6 | No audit or review gates a freeze, the release or the "end-to-end encrypted" claim | owner decisions 99, 119, 1196 |
 | R-TEST-7 | Verify §8.9, §10.6, §11.13 with its drive-write budget on the PM9A3 set, §11.15, §13.5, §17.5 and D-SMTP-16; publish the twenty-agent test | sidecar/design/market2.md:513-531; owner decisions 137-140 |
 | R-TEST-8 | Gate platform budgets; census before burners | §18.4, §18.10; D-MAIL-9 |
@@ -192,10 +192,9 @@ Parentheses hold T1 tests; the rest run in T2 and T3. Inline server paths (contr
       names refused, and the smtp/25/mx race settled by serving, then the lower sidecar_id: FS-149, FS-137 (owner
       decision 816's answer 23); a cloud VM reaching relays and sockets with no inbound port: FS-143 (owner decision
       817)
-§10   (§10.4's mapped vectors; X-Wing KATs; ladder; missing key refused) KF1-KF7 (one commit per epoch, one claim
-      per KeyPackage, no early Welcome, retention by acks, which live in Redis: FS-62); path-only self-updates by
-      any leaf, an Update proposal refused; no commit past the projection; once every ack has expired the newest
-      epoch survives the sweep and a returning device commits the next; committers, wraps, seats and recovery: 22.7;
+§10   (X-Wing KATs; ladder; missing key refused) KF1-KF7 (one claim per generation, no content before the first
+      deliveries, retention: a superseded delivery, a lost claim's and a lapsed ReaderKey's); who may deliver and
+      rotate, wraps and recovery: 22.7;
       generations, Delegations, their key drops and ends, and deposits: FS-15, FS-18, FS-20, FS-22 to FS-24, FS-102;
       wrap paths and wrap_aad as fixed vectors; delivery identity and authority: FS-103, FS-104; copied keychains:
       FS-105; key upkeep under r: FS-106; gkm's routes on a Community holder, and a store migration's LATE
@@ -435,7 +434,6 @@ Parentheses hold T1 tests; the rest run in T2 and T3. Inline server paths (contr
 - **go-message, mox, ARF, RUA, TLS-RPT, DSN:** bounded expansion; no enclosed ARF body decoded.
 - **Git pkt-line, pack, delta; head-mode codec:** equals go-git. FI-9's oracle parses git's object format itself, apart from ur's `evs_git_*` and export code, and a differential test in the nested mlsinterop module, where §4.4 places go-git, holds its reading of exports and of stock repositories equal to go-git's (owner decision 543).
 - **`EvsPush`, `EvsPushPart`, a DROP's `EvsDropHistory` and its lists, batch records, window entries, upload receipts, index entries, name tables, path maps, segments:** tampering fails before plaintext or adoption.
-- **MLS messages, Welcome, GroupInfo, tree, `GkmCommitHeader`:** `mls_*` agrees with thomas-vilte/mls-go (0x0001) and tmc/mls (0x004F as 0x0010).
 - **DNS feed, synthesis, validator; `dnssec_chain`:** no non-public or refused record; broken chains refused.
 - **HuJSON compiler; `BridgeEgressPolicy`:** equal the reference.
 - **Daemon hello, `.ur`, `ur hook` payloads, MCP arguments:** no secret echoed.
@@ -456,7 +454,7 @@ Scenarios mirror §3.7's flows (D-ARCH-3) on T2 fakes, then T3 (S1 only T3), wit
 
 - **S1** (F1, enroll): code-create 403; token never in MCP, env or logs; a genesis other than the invite's refused; on Community a device's first use with no store indexer makes its island's own genesis, api storing no log, `proj/` object or projection for the network (FS-128; owner decision 816).
 - **S2** (F2, write, notify): hint p99 ≤ 2 s; owned refs land; on a shared ref, disjoint pushes land on file-mode refs, and on a git-mode ref the second gets a stock non-fast-forward and its merge lands (§11.7, §11.11; owner decision 141; FS-5); every acknowledged commit is reachable; a non-writer's head refused; on Community the same through the network store's holder over `evs/store`, its hints sent over open sockets or, to a sleeping phone, through api's push sender (FS-129; owner decision 816).
-- **S3** (F3, add a reader): a server-forged admission, KeyPackage or ReaderKey refused, and an authentic ReaderKey past its not_after or valid over 7 days; Adds and wraps only for readers, each late wrap judged at its own pin (FS-104); device form S3a (KF2) from M2, member form S3b at M6.
+- **S3** (F3, add a reader): a server-forged admission or ReaderKey refused, and an authentic ReaderKey past its not_after or valid over 7 days; wraps only for readers, each late wrap judged at its own pin (FS-104); device form S3a (KF2) from M2, member form S3b at M6.
 - **S4** (F9, remove): the revocation suite; device form S4a (KF4) from M2, member form S4b at M6; from DESIGN-COMPUTE.md's milestones the member form also checks that the member's devices revoke each connection's token at its provider, list their calendar links' app passwords and revoke the member's enclave incarnations (owner decisions 756, 769, 775).
 - **S5** (F4, publish HTTPS): key only on device; each §13.7 audience, login-less visitors reaching only edge login; Community publishes verified, ≤ 7 days.
 - **S6** (F5, send mail, M9): no record forwarded before its proof verifies; no unauthenticated MX; §15.10's forwarding rules; a message over the DATA cap is `too_large` for the non-CHUNKING recipient domain alone (FS-123).
@@ -498,7 +496,7 @@ declared values pass only if metadata_list.yml, at the repository's root, genera
   fails the build, names them; the guard carries v8's rows, connect-5, evs-26, evs-27 and
   evs-28 included
 schema guard (I-18): every server-visible column (helo_name, network_client_lease and
-  mail_connection_record included), Redis key family ({evsq_} {evsl_} {evsh_} {gka_} {evsd_}
+  mail_connection_record included), Redis key family ({evsq_} {evsl_} {evsh_} {evsd_}
   {nvb_} {dpop_} {tcb_} {acl_}e among them), object key family (place/ repo/ head/ log/ pb/
   hp/ idx/ slot/ pmap/ pidx/ spidx/ hold/ seg/ pack/ proj/ projrows/ rev/ gkm/ drops/
   dropscan/) and proto field maps to a list row and back, format 2's included (each
@@ -512,11 +510,12 @@ schema guard (I-18): every server-visible column (helo_name, network_client_leas
   metadata_list.yml, which stays §2.8's block byte for byte, but for the additions an owner's
   answer makes ahead of a fold, each named in check/ with its question (owner decision 252)
 self-test: a sidecar_leaktest build leaks into each class, which must catch it
-assert every stored commit but an external commit parses as PrivateMessage, and in S3
-         and S4 GkmCommitHeader carries only the generation and the auth pin (D-KEYS-3)
+assert every stored key is sealed: each object under gkm/ decodes as what its path names and
+         holds no field its message lacks, and a delivery or a recovery wrap carries its key
+         sealed (D-KEYS-1)
        evs and gkm touch no Postgres and write Redis only in {scp_} hints, {wakeq_} wake
          entries (§18.7), {nvb_} budget reports (§11.13), from M10 {evsd_} drop hints
-         (§11.13) and the soft state {evsq_} {evsl_} {evsh_} {gka_}, each rebuilt or ignored
+         (§11.13) and the soft state {evsq_} {evsl_} {evsh_}, each rebuilt or ignored
          on loss, and only api writes {acl_}e (owner decisions 2, 136; §7.9)
        from M2 a Community network's EVS state reaches no URnetwork-run store: CC3 holds no
          object, row or Redis key of its log, projection, repos or keys but its hosted copies
@@ -625,14 +624,12 @@ the recovery window (FS-16; owner decision 127): at k = 1 a proposal activates 7
   them winning (§7.9); until admitted, a code-only device reads only the log and M's
   recovery wraps, every other gkm or evs route refusing it; once admitted, one served a
   forged genesis whose log admits the real rotators, or a RecoveryWrap forged from M's
-  recovery public keys, raises head_alarm (fork) and makes no commit, wrap, sealed
+  recovery public keys, raises head_alarm (fork) and makes no wrap, sealed
   write or further statement (§7.9's anchor); every recovery-key admission under M raises
   admission_alarm on M's devices
-a recovery-admitted device self-joins the config group and M's written groups by external
-  commit, with no leaf online in groups of at most 16 leaves (§10.6), and revokes M's lost
-  devices; ranked past the config group's first 1,000, it reads the config by its
-  RecoveryWrap instead; after recovery-rotate the old code admits nothing
-  (owner decisions 128, 144; §10.8)
+a recovery-admitted device reads the config and M's written groups by its RecoveryWraps, with no
+  other device online (§10.8), and revokes M's lost devices; after recovery-rotate the old code
+  admits nothing (owner decisions 128, 144)
 on a hosted store two first devices racing proj/<network_id>/1/_ leave one genesis, the loser
   admitted like any device, and a tagged or ephemeral enrollment before it gets no_genesis
   (§7.9); on Community each device's first use makes its island's own genesis, writing no
@@ -640,36 +637,33 @@ on a hosted store two first devices racing proj/<network_id>/1/_ leave one genes
 owner consent (owner decision 126): in M's vault and mailbox an admin's grant to any reader
   but the visible audit reader is refused, while an admin's revocation lands; a device one
   admin admits under M reads neither and gets no M-scope mail until M's OwnerConfirm, while
-  members refuse its Add and wrap, KF2 parks it, and M's devices raise admission_alarm and
+  members refuse to deliver to it, KF2 parks it, and M's devices raise admission_alarm and
   approval_pending; consented devices (scoped, first, confirmed) read at once (§8.5, §10.9,
   §15.5); a JIT member's first device is consented only through the admin's invite
-committers (owner decisions 113, 128): any writer leaf commits the Add or Remove a signed
-  grant, admission or revocation requires, and members reject one without it; in the config
-  group the signing device commits it though no config writer, a config head from it still
-  refused, so a self-admitted device reads with no admin online; a squatting GroupForm, one
-  an admin of repo B files naming repo A's group while it only reads A, is refused at A's
-  owner marker with nothing written, and its B-scoped token reaches none of A's group
-  routes, so it claims no generation of A (D-KEYS-27; DESIGN-DETAILS.md section 6)
-seats (owner decisions 144, 182): the 1,001st live member device reads the config, and from
-  M6 a team's directory, by ReaderWrap at once with no commit, and members refuse its Add or
-  external join in either group; a wrapped device signing an admission writes the new
-  device's first wrap, and signing a revocation rotates, the next leaf commit removing a
-  leaf target; when a leaf-entitled device is revoked, the first wrapped one by rank becomes
-  leaf-entitled and keeps its wraps until a leaf adds it, and nothing shrinks; a data repo's
-  1,001st reading member device waits keyless, named in the writer's preview; 5,000
-  admissions meet no member-device cap; in a team's directory group, gkm hints pending
-  changes only to the statement's signer and the config writers (§10.9; D-KEYS-23): with the
-  signer and the config writers offline and many unhinted writers pushing, each refused
-  writer waits up to 15 s, one whose wait a covering generation ends adopting it and staging
-  no wraps, and the gate reopens within ~20 s of the first refused push
-agents cost no commit or leaf: a Delegation-admitted one reads at once by its reader key
-  with no member device online, others once a writer wraps to them; a wrapped writer rotates
-  by re-wrapping but commits no Remove (owner decision 114)
+who delivers and rotates (owner decisions 113, 128, 1598): any holder but a read_only one delivers
+  what a signed grant or admission requires, any writer rotates for a revocation, and members
+  reject a delivery or a rotation without its statement; in the config group the signing device
+  does it though no config writer, a config head from it still refused, so a self-admitted device
+  reads with no admin online; a squatting GroupForm, one an admin of repo B files naming repo A's
+  group while it only reads A, is refused at A's owner marker with nothing written, and its
+  B-scoped token reaches none of A's group routes, so it claims no generation of A (D-KEYS-27;
+  DESIGN-DETAILS.md section 6)
+readers (owner decisions 144, 182, 1598): the 1,001st live member device reads the config, a data
+  repo and, from M6, a team's directory as the first one does, by a wrap at once; 5,000 admissions
+  meet no member-device cap; a device signing an admission writes the new device's first wrap,
+  and signing a revocation rotates; in a team's directory group, gkm hints pending changes only to
+  the statement's signer and the config writers (§10.9; D-KEYS-23): with the signer and the config
+  writers offline and many unhinted writers pushing, each refused writer waits up to 15 s, one
+  whose wait a covering generation ends adopting it and staging no wraps, and the gate reopens
+  within ~20 s of the first refused push
+agents wait for no member device: a Delegation-admitted one reads at once by its reader key
+  with no member device online, others once a holder delivers to them, and an agent that
+  writes rotates too (owner decision 114)
 read-only page Workers at k = 1 and k = 2 send each refused statement directly (config
-  statements, cosigns, Adds, approvals, admissions, wraps, GroupInfo): api, gkm and members
+  statements, cosigns, approvals, admissions, wraps): api, gkm and members
   refuse every one, while the Worker's own SidecarRevoke lands, its reads work (its HeadCheck
-  counts as a witness only from §4.6's C4) and, under its r token alone, its ReaderKey and KeyPackage uploads,
-  path-only commit, resync and ack land and members adopt them (FS-106)
+  counts as a witness only from §4.6's C4) and, under its r token alone, its ReaderKey uploads
+  land (FS-106)
 a compromise revocation parks the closure P from its since_n, counting each record from its
   carrying entry, never its at: the revoked device, each device whose admission a device
   in P signed or whose park its AdmissionConfirm lifted, or whose consent rests only on
@@ -709,16 +703,13 @@ a compromise revocation parks the closure P from its since_n, counting each reco
   redundant OwnerConfirm of the consented H parks nothing at a rows-only gate either, and
   an AdmissionConfirm by A that lifted a park pulls that device into P there as well
   (DESIGN-DETAILS.md section 5)
-stale page Workers (D-TEAM-29; FS-97): the device admitting a member's page Worker, an
-  admin's where self_admit is off included, revokes as removed in that act, under its one
-  presence check where it registered a live presence key (owner decision 187), each of the
-  member's Workers that §10.9 removed as stale from every group it is a leaf of that
-  seated it, at least one, and no other; a Worker that no group of the admin's device
-  seated waits for the member's consented device, which revokes it at its OwnerConfirm or
-  admission-alarm answer, and, below 90% of config_admissions, only that device offers to
-  revoke the member's live Workers;
-  a Worker back by KF5 resync or KF2 re-add is never revoked, and an AdminSet member's
-  stale Workers at k = 2 go only by proposals of their own beside the admission's, which
+closed browsers (D-TEAM-29; FS-97): the device admitting a member's page Worker, an admin's where
+  self_admit is off included, revokes as removed in that act, under its one presence check
+  where it registered a live presence key (owner decision 187), exactly those of the member's
+  browsers that signed no ReaderKey for stale_leaf_days, which the person read by name and
+  last use before the yes; a browser that signed again, and any browser while gkm doesn't
+  answer, is never revoked; an AdminSet member's at k = 2 go only by proposals of their own
+  beside the admission's, which
   its cosigner also cosigns; from 90% of config_admissions every admin device raises
   admissions_near_cap, listing each member's page Workers but its newest, oldest first, and
   an admin's revoke frees their admissions before the cap refuses one
@@ -825,13 +816,13 @@ once the projection drops X, or X's grant expires, heads and deposits whose gene
   not cover it get 412 GATE_CLOSED, and receivers 451, until a generation covering it is
   claimed (§7.9, §10.5), gkm down or not (D-KEYS-6), a writer paused between its checks and
   its commit included, on the no-conflict and the disjoint-retry paths, and a new ref (FS-3)
-members refuse a commit that adds a non-reader or omits a Remove its projection needs
+members refuse a generation whose holders its projection doesn't name, one left out or one too many
   (§10.9)
 after members write at generation g+1:
   X's tokens fail at api, sockets and edges at once (on Community for a revocation alone,
     below), at evs and gkm through the revocation object, all within 15 min; connect closes
-    X's clients within 90 s; members refuse X's external commit
-  every g+1 segment, slot, GenWrap, GenLink, ReaderWrap and sealed GroupInfo fails AEAD
+    X's clients within 90 s
+  every g+1 segment, slot, GenLink and ReaderWrap fails AEAD
     under all X's keys, where X is a member device, an uncovered agent, a covered agent
     after its suspension or a revocation for any reason but reaped, its Delegation's
     key among its keys, or, after its DelegationRevoke, a Delegation (a covered agent's
@@ -865,7 +856,7 @@ a server withholding the Remove from writers it lets reach its holders, directly
   a peer relaying it as proven or unverified (FS-17), only delays: an agent's consistent HeadCheck counts
   as a witness; unwitnessed, writers alarm at 24 h and, in groups with another member's
   devices, stop at witness_bound_hours (72 h by default; values outside 24-168 refused),
-  while rotations, Removes and revocations never stop (owner decision 129); two stale
+  while rotations and revocations never stop (owner decision 129); two stale
   writers witnessing each other while every revoking device is offline keep writing, as
   §2.8 discloses, and the revoker shows unwitnessed
 on Community (owner decision 816), with gates checking only that X is a client (FS-139), the
@@ -894,17 +885,14 @@ D-TEST-11; at M10, the index row and the fold and trash rows' M10 runs on T3, fo
 price table (D-TEST-13), confirmed on production after the freeze, and the phone, search, remote, directory and drop
 rows; at M6's exit, the record row)
 mix      every GET, PUT, LIST and DELETE in §11.13's table at 2x year one with the write budget on (pushes with their
-         batch writes, folds and evacuation, parts and seals, gkm commits, rotations, Adds, reconnects, full resyncs),
+         batch writes, folds and evacuation, parts and seals, gkm claims, rotations, deliveries, reconnects, full resyncs),
          a restart with every reset incomplete included: p99 <= 25 ms per operation; bytes written per push and per
          object on each drive (the nvme row)
 tenants  a network flooding the store is refused first (429 RESOURCE_EXHAUSTED, retry_after_ms), its writes by the
          write budget, while the others keep that p99 (proposed); a restart writes nothing to the metadata cluster,
-         since leases and acks are in Redis
-groups   §10.6's table measured at 10, 100 and 1,000 leaves, GroupInfo above 16 leaves written at most once an epoch,
-         on request; a config rotation, by a leaf and by a wrapped rotator, re-wrapping to 5,000 wrapped holders
-         (§20.4's Team admissions: agents and member devices past the first 1,000; owner decision 144); a 1,000-leaf
-         group on an ios32 cell within §18.4's iOS budget (22.9); a device a week behind a full group resyncs from
-         one GroupInfo by external commit (KF5)
+         since leases are in Redis
+groups   §10.6's sizes measured at 10, 100 and 1,000 holders; a config rotation re-wrapping to 5,000 holders (§20.4's
+         Team admissions; owner decision 144) within §18.4's iOS budget on an ios32 cell (22.9)
 pushes   a 100,000-file commit imports as one multi-part push (§11.8); a reader during its parts sees the prior head;
          a crash between parts exposes nothing, and evacuation drops them; history older than 24 h packs onto the
          HDDs, a small repo's after up to 7 d in parcels, and still verifies (owner decision 136)
@@ -1028,7 +1016,7 @@ type FaultPlan struct {
 ```text
 rules
 barriers    each owning section names a barrier at every linearization point and at the steps before and after it: the
-            head CAS (a refusal's fence included), place/, gen/ and epoch/ creation, batch and slot writes, folds and
+            head CAS (a refusal's fence included), place/ and gen/ creation, batch and slot writes, folds and
             their markers' collection windows, evacuation's and the shredder's deletes, reservation and effect, the
             SHREDDING claim, map cut-over, the meter send and, from M10, the purge's certainty, its hold/ reread and
             each of its deletes, the sweep, evacuation's staged decision, seals, merges, the roll-up's lock, build and
@@ -1189,15 +1177,9 @@ model       EvsCommit.tla (TLA+, checked by TLC: https://github.com/tlaplus/tlap
             DelegationEnds, ProposalsNeedK, WindowHolds, TailBounded, LiesAreForks and ProposalsSurviveFolds,
             with §7.9 as first written (a tail judged again, no proposal, settings or ring rows, proposals
             closed at a base, a cascade from the signer's at, no bits check, no tail cap) as failing
-            configurations; details/Gkm.tla (DESIGN-DETAILS.md section 6, run by run-gkm.sh beside it) keeps one
-            repo's objects at gkm, its epoch chain of commits and its generation chain of claims with their
-            staged and LATE deliveries, Welcomes and the owner marker, among member devices, a read_only leaf,
-            an agent, a recovered device and a squatter, and TLC checks RemovedReadsNothingNew,
-            NoContentToDropped, RosterWithinHolders, NoContentPastRefusal, GenerationsFromWriters,
-            WelcomesReachable and ChainsMonotone, with the rules as first written (a Welcome pointer keyed by
-            its KeyPackageRef, unchecked forms, a GenWrap blind to the roster, a self-join carrying a GenWrap, a
-            LATE delivery below its claim's pin, a claim below its parent, a leaf_wrap over a tree holding a
-            dropped leaf, no gate, members that skip the roster check) as failing configurations;
+            configurations; details/Gkm.tla (DESIGN-DETAILS.md section 6, run by run-gkm.sh beside it) keeps one repo's objects at
+            gkm; it still describes commits and Welcomes beside the generations' chain of claims, which owner
+            decision 1598 took out, no test runs it, and a model of deliveries alone is a step of its own;
             details/Fwd.tla (DESIGN-DETAILS.md section 4, run by run-fwd.sh beside it) keeps one sidecar's
             forwarding Delegations, their revocations and its suspension, unsuspension and revocation, and one
             host's forwarding role: the posture's pin, the compiled state's pin and key, the overlay, compiles
@@ -1823,7 +1805,7 @@ FS-22  §10    an old recovery code's derived keys after RecoveryRebind{reason: 
               admission (owner decision 212)
 FS-23  §10    a deposit-only principal, an agent depositing into a vault and, at M7, a         I-15        T2+T3  M2-out;
               receiver into a mailbox, fetches a rotated drop key, deposits and follows a                         mailbox at
-              rotation, and every read, ReaderWrap, epoch, GroupInfo and recovery route                           M7-out
+              rotation, and every read, ReaderWrap and recovery route                                             M7-out
               refuses it; a depositor served an older, unexpired GenRotate after a removal
               refuses to seal, with evs's gate off; a deposit grant revoked or expired, the
               sidecar still admitted, is refused at evs within §8.9's 5 s; a GenRotate whose
@@ -2205,7 +2187,7 @@ FS-61  §11,19 fake drive counters at 0.9 DWPD's rate: allowances fall within 10
               refuses no push, no ref reaches FOLD_BEHIND and no batch outlives 26 h; with a
               full-rate path-epoch copy added, evacuation, first in P2's deadline order, still
               keeps every batch under 26 h
-FS-62  §11,10 {evsq_}, {evsl_}, {evsh_} and {gka_} lost together: the next hint version        FI-1,2,3,10 T2+T3  M2-out
+FS-62  §11    {evsq_}, {evsl_} and {evsh_} lost together: the next hint version                FI-1,2,3,10 T2+T3  M2-out
               exceeds every earlier one and no client alarms a lower version; holders
               re-create leases at their hourly resync and miss no later commit; a stale
               cached head sends a reader with a newer pin to the cluster, a ref's head cached
@@ -2213,8 +2195,7 @@ FS-62  §11,10 {evsq_}, {evsl_}, {evsh_} and {gka_} lost together: the next hint
               a push with a stale cached ETag fails step 7 and costs one cluster read; FS-1
               with {evsh_} a version behind and the gate closing before the retry: 200,
               nothing deleted; {acl_}e lost, then stale (an older {acl_}v): api, evs and gkm
-              read proj/ instead, and none accepts a lower n; the epoch reconciler deletes
-              nothing for 30 d; exact versions (§6.8, §11.10): with the master's TIME fixed
+              read proj/ instead, and none accepts a lower n; exact versions (§6.8, §11.10): with the master's TIME fixed
               at 1793836800 s and 123456 µs, the sequence script seeds 1793836800123456000,
               and its next 1,024 raises, each read through the real publisher and decoded by
               the core on every build leg, are 1793836800123456001 to 1793836800123457024,
@@ -2348,7 +2329,7 @@ FS-72  §11,7  format-1 code (M2) given each signed, well-formed format-2 constr
               verifies it, folds its lock and enforces nothing, its rows equal to a format-2
               device's; an EvsShare past its expires grants nothing, the directory kind is
               known and, given a team network's projection, its kind-default readers and
-              writers equal an M6 build's, agents' directory Adds and wraps accepted without
+              writers equal an M6 build's, deliveries to agents in the directory accepted without
               alarm, an autogroup:dst-owner approver evaluates as §8.4 states, and
               ServiceSettings.directory is ignored; the descriptor lint finds format 1's
               reserved numbers equal the decided list, none for keep-last-n; at M10, a repo
@@ -2645,7 +2626,7 @@ FS-84  §16,11 directory writers: a card signed or pushed by another sidecar, by
               version + 1 hides its item at once, never as stale (§16.11's M6 carrier)
 FS-85  §8,16  request lifecycle: a repo request that any repo admin approves yields one        FI-26       T2+T3  M6-out;
               RepoGrant with the asked subject and expiry, and a decision entry naming its log                    M8-out
-              position, after which KF3 seats the subject, a request to a private repo by its                     (wakes)
+              position, after which KF3 delivers to it, a request to a private repo by its                     (wakes)
               id included (owner decision 181); an owner-bound request is decided only by a
               consented device of the owner, every reader refusing an admin's EvsShare, and
               the share's expires ends it with no device online; a worker request under the
@@ -2681,8 +2662,8 @@ FS-86  §16,11 scale (D-TEST-17), against §16.11's cost table: 500 members' dae
               announce entries against the M6 rows, streams read 64 to a request; a miss at
               the Team limit blocks the gate, and the owner hears then
 FS-87  §7,10, removal and retention: a MemberRevoke masks the member's cards, notices and      FI-19,25    T2+T3  M6-out;
-       16     pending requests at its position in every reader; the directory group's Removes                     later of
-              and rotation reach leaves and wraps (owner decision 182), and the removed                           M6-out and
+       16     pending requests at its position in every reader; the directory group's rotation                   later of
+              leaves them out (owner decision 182), and the removed                                              M6-out and
               devices get no later generation; with no indexer designated                                         M10-out
               (owner decision 177), a member device's cleanup 24 h later removes their cards                      (index)
               and notices; a departing member's tagged agents announce under autogroup:admin
@@ -2808,36 +2789,20 @@ FS-96  §11,19 interactions: a versionless era inside the range stays collected,
               returning from heal resurrects no deleted segment; a git-mode ref's history
               segments stay through a drop in its repo; a re-seeded job writes its list files
               again, equal bytes
-FS-97  §7,18  stale page Workers (D-TEAM-29) on a fake clock: a member's page Worker           I-4,15,FI-2 T2+T3  M4-out;
-              re-enrolled weekly for a year, each evicted Worker's leaves removed as stale                        Team at
-              about 90 days on (§10.9); with self_admit on, each admission's signer revokes,                      M6-out
-              as removed, every Worker that §10.9 removed as stale from every group it is a
-              leaf of that seated it, at least one, and no other, a Worker no group of the
-              signer's device seated never being revoked in that act, and lists the rest with
-              their last change, so the member's admitted Workers stop growing after 13
-              weeks; in a Team with self_admit off, an admin's device admits each Worker and
-              in that act revokes only the Workers it saw so removed from every group it is a
-              leaf of that seated them, revoking and listing no live one; Workers ranked past
-              the config and directory groups' first 1,000, which read both by wraps and no
-              repo that device reads, stay until the member's consented device, at its
-              OwnerConfirm or its answer to the admission alarm, revokes those its own groups
-              saw removed and offers the others; that device offline for 60 days: their
-              admissions stand until its next answer frees them; a member with only page
-              Workers, in a Team past 1,000 member devices with self_admit off: Workers no
-              admin's group seated stay, one admission per eviction, until at 90% of
-              config_admissions every admin device raises admissions_near_cap, listing each
-              member's page Workers but its newest, oldest first, and an admin's revoke frees
-              them before any admission meets the cap; a Worker that resynced by KF5 or was
-              re-added by KF2 after its stale Remove is never revoked; an AdminSet member's
-              stale Workers at k = 2 go only by proposals of their own beside the
-              admission's, which its cosigner also cosigns, and one whose cosign never comes
-              expires at its not_after, the next admission proposing it again; a kill between
-              an admission and its revocations: the restart re-checks and posts the same
-              statements, one entry each; a Worker that resyncs after its admitting device
-              last fetched the group, during a retry, or before a k = 2 proposal's cosign is
-              not revoked; a Remove of a leaf whose credential shows a change inside the
-              window, from a dishonest writer leaf, is refused by a member one day old, which
-              judges it from the tree alone (§10.9)
+FS-97  §7,18  closed browsers (D-TEAM-29; owner decisions 1593, 1598) on a fake clock: a       I-4,15,FI-2 T2+T3  M4-out;
+              member's browser re-enrolled weekly for a year, for a read_only page Worker and                     Team at
+              for a full member device alike: one that is open signs a ReaderKey every 6 days,                    M6-out
+              and each admission's signer revokes, as removed, exactly those that signed none
+              for 90 days, so the member's admitted browsers stop growing after 13 weeks; the
+              person reads before the yes which go, by name and last use, and where that list
+              changed by then, or can't be read, nothing is signed; one that signed again
+              between two posts is dropped; no answer from gkm, no key, or a key that isn't the
+              browser's own revokes nobody; never the browser that signs the act; a network's
+              stale_leaf_days under 14 counts as 14; at 90% of config_admissions every admin
+              device raises admissions_near_cap, listing each member's page Workers but its
+              newest, oldest first, and an admin's revoke frees them before any admission meets
+              the cap; an AdminSet member's go at k = 2 only by proposals of their own beside
+              the admission's, which its cosigners also cosign
 FS-98  §5,18  a member revokes another of its own devices (D-CORE-20) in a personal network    I-4,15,FI-2 T2+T3  M3-out;
               and a Team with self_admit on and off, from a phone app with a presence signer,              +T4    Team at
               a remote-mode desktop app signing the first call's bytes, and ur devices revoke                     M6-out;
@@ -2997,25 +2962,16 @@ FS-105 §10,2  copied keychains (§2.10's row) on a fake clock, the auth and Hea
               days, K0 by K1 on day 6; on day 29 gkm serves the authentic K0 advertisement
               to a rotator, which refuses it as expired (its not_after by day 7) and
               delivers to A only once A's current key is served; no copied key opens content
-              sealed after day 37, nor, for member device D in a 60-leaf group copied the
-              same way and running, after day 60; an advertisement valid over 7 days is
-              refused; then an active clone of D signs a fresh ReaderKey and KeyPackage on
-              day 10: rotators seal to it and it reads, D's path-only commit and key
-              replacement ending nothing, until a SidecarRevoke{reason: compromise} from a
-              since_n before the copy: gkm refuses the clone's uploads and tokens, members
-              its commits, every later rotation excludes D, the device the clone admitted is
+              sealed after day 37, nor for member device D, copied the same way; an advertisement valid over 7 days is
+              refused; then an active clone of D signs a fresh ReaderKey on day 10:
+              rotators seal to it and it reads, D's key replacement ending nothing, until a SidecarRevoke{reason: compromise} from a
+              since_n before the copy: gkm refuses the clone's uploads and tokens, every later rotation excludes D, the device the clone admitted is
               parked, and D's member enrolls a new device
-FS-106 §10,7  key upkeep under r (§7.9's read_only row, §10.6's scopes) through the            I-4,FI-2    T2+T3  M2-out;
-              retention horizon, on a fake clock for 35 days: a read_only fixture device                          page
-              (the page Worker at M4) and a reader-only member device, each a leaf of a                           Worker at
-              10-leaf repo holding only r scopes, upload ReaderKeys every 6 days and a                            M4-out
-              KeyPackage refill, commit path-only every 7 days, ack daily and, after a lost
-              epoch, resync by external commit: gkm takes each and members adopt them, epoch
-              retention passing their acks, and a third leaf resyncs from the sealed
-              GroupInfo the read_only one's last path-only commit carries; the reader-only
-              leaf's group-info write lands, while the read_only one's is refused, as are
-              its wraps, claims, Welcomes and any commit carrying a proposal (members
-              refusing what gkm cannot see); an agent's epoch PUT is refused; a parked
+FS-106 §10,7  key upkeep under r (§7.9's read_only row, §10.6's scopes) on a fake clock for    I-4,FI-2    T2+T3  M2-out;
+              35 days: a read_only fixture device (the page Worker at M4) and a reader-only                       page
+              member device, each holding only r scopes, upload ReaderKeys every 6 days, which                    Worker at
+              gkm takes and rotators seal to; the read_only one's wraps and claims are refused;                   M4-out
+              the reader-only one's LATE deliveries land and its claims are refused; a parked
               device's ReaderKey waits for its lift
 FS-107 §11    full entries (11.14's dependency, merges and reads rows; owner decision 584),    FI-18,22    T2+T3  M10-out
               every cache discarded before each search, the purge and evacuation run between:
@@ -3198,8 +3154,8 @@ FS-116 §11,19 the governor alone on the fake clock with exact prices (k = 1) an
 FS-117 §10,11 P0 alone past the refill for 24 h of fake counters on one metadata set, every    FI-3,14     T2     M2-out
               uploader, group and network under its own rate in each process: 100 Teams of
               5,000 admissions, each revoking a sidecar every 5 min, each revocation asking a
-              config and a directory rotation of ~6,000 deliveries, with full 1,000-leaf
-              Removes, 16-slot ERASEs at each network's 60 a minute, 10,000-slot ERASEs and
+              config and a directory rotation of ~6,000 deliveries, with REMOVE rotations to 1,000
+              holders, 16-slot ERASEs at each network's 60 a minute, 10,000-slot ERASEs and
               --now shreds of 1M-object repos, a Pro network's pushes and 2x year one's mix
               beside them, and, in other groups, a SCHEDULE and a REQUEST rotation whose
               claims state cause REMOVE though no shrink, authorization expiry or compromise
@@ -3236,7 +3192,7 @@ FS-118 §11,19 path-epoch copies for 7 days of fake clock on one metadata cluste
 FS-119 §11,19 two metadata clusters with fake drive counters and space and inode gauges: the   FI-1,14     T3     M3-out;
               first's cohort grows toward its marks while place_new names the second, mostly                      each next
               empty; the first sheds its own heaviest networks while networks placed on the                       cluster
-              second keep their p99, as do every network's placements, KeyPackage claims and
+              second keep their p99, as do every network's placements, ReaderKey uploads and
               rev/ checks on the first (P0 and fair queues); at 80% raw on the first, pushes
               adding payload to its repos and their segment uploads get 507 CLUSTER_FULL with
               Retry-After while deletion, erasure, a --now shred, CONSUME, BASE, a DROP with
@@ -3743,7 +3699,7 @@ FS-145 §7,11  cloud enclaves' evidence and lifecycle (owner decision 817): reco
               (DESIGN-COMPUTE.md §5.4) both hold, and admits the incarnation, while a
               measurement outside either, a debug policy, a stale TCB, a forged or unchained
               signature, a report bound to another key or nonce, and a plain VM offering no
-              report are each refused with an alarm, nothing admitted, seated or designated;
+              report are each refused with an alarm, nothing admitted or designated;
               an enclave image update is a planned move: a VM from the new image takes over
               the persistent data disk, reattached or as a copy, make before break, every
               device's pin verifying across it, no push lost and the store kept (FS-142); as
@@ -3935,7 +3891,7 @@ Beyond the schedules:
 - **ZK preamble** (`smtpproof`, BDAT and DATA (owner decision 125), on D-SMTP-16's hardware; census MXs): D-SMTP-16's adversarial corpus, FS-31's server-state cases included, fails before any effect; p95 times, coverage, interop. Since owner decision 1214 the proof is VOLE-in-the-head, whose times are taken on a phone, in a browser and on a computer; no program measures them yet, and its tests on the joined tree haven't all run (2026-12-25).
 - **ACME** (Pebble with 5% bad nonces in T2 and T3; LE staging; GTS, ZeroSSL): §13.8's challenges, ARI, CAA, an operator CAA at a custom host's exact target refused (FS-32); custom-domain desktops order and renew on Pebble, the test leg's release one that finds its own certificates for replacement, else sidecartest's Pebble harness issuing a leaf it can replace (owner decision 546); Pebble neither reuses orders nor limits, so order reuse, the limits and the 429 are tested on a scripted client (DESIGN-DETAILS.md section 17, 17.6); LE staging refuses URnetwork's account under a customer `accounturi`, which Pebble never checks (https://github.com/letsencrypt/pebble/blob/main/va/va.go, 2026-11-04); CT watch on a fixture (staging CT is unreliable: https://letsencrypt.org/docs/staging-environment/, 2026-04-10).
 - **DNS** (zonemaster; Unbound, BIND, Knot Resolver; two public resolvers): R-DNS-7; compact denial and wildcards validate; before the DS, Unbound validates against the KSK as a trust anchor; a broken canary signature pages; from the second pass, the wildcard's TXT, and each `_dmarc`, `_mta-sts` and `_smtp._tls` lookup under it discarding it, an RFC 9989 tree walk from a burner name ending at the network's `psd=n`, and a selector's minimal answer within 512 bytes without EDNS (§15.9.1).
-- **Browsers** (Chrome, Firefox, Safari, curl; Playwright on ur.io's page Worker and the native companion): 421 on coalescing; split PQ hellos; other origins' POST, subresource GET and WebSocket arrive sessionless, and login works without Fetch Metadata (§13.7); private audiences without a usable ALPN (FS-34) and custom hosts through the split (FS-35); another origin, a framed copy and localhost are refused the key origin, no key or token crosses postMessage, and a script injected on ur.io finds neither the Worker's key nor its token; IndexedDB survives a reload, and after Safari's 7-day storage cap evicts the key origin its page Worker re-enrolls through a consented device, the old leaf leaving by §10.9's stale-leaf rule; a storage-pressure eviction of a non-persistent bucket does the same, the re-enrollment's admitting device, an admin's in a Team with self_admit off, revoking each Worker it saw removed as stale from every group it is a leaf of that seated it, at least one, and no other, a Worker no group of that device seated never being revoked in that act, and the member's consented device, in that act or at its OwnerConfirm, offering to revoke the evicted one (§7.10's stale row; FS-97); the key-origin frame calls navigator.storage.persist(), and the page tells the person what an eviction costs (§18.8); in two ur.io tabs on one network only the Web Lock's holder loads state, refreshes, commits and writes the keychain, the other Worker relaying, and closing the holder's tab hands over the lock, relayed requests retrying; a vault record opens with C4 absent; no ICE candidate in the overlay block (§17.17), the check `ur tun ip auto` waits for, and a CGNAT fixture whose WAN address lies in the block keeps its carrier path and overlay reachability; no torn writes; no network `by_jwt` in the worker.
+- **Browsers** (Chrome, Firefox, Safari, curl; Playwright on ur.io's page Worker and the native companion): 421 on coalescing; split PQ hellos; other origins' POST, subresource GET and WebSocket arrive sessionless, and login works without Fetch Metadata (§13.7); private audiences without a usable ALPN (FS-34) and custom hosts through the split (FS-35); another origin, a framed copy and localhost are refused the key origin, no key or token crosses postMessage, and a script injected on ur.io finds neither the Worker's key nor its token; IndexedDB survives a reload, and after Safari's 7-day storage cap evicts the key origin its page Worker re-enrolls through a consented device, the old one revoked by §7.10's stale row; a storage-pressure eviction of a non-persistent bucket does the same, the re-enrollment's admitting device, an admin's in a Team with self_admit off, offering to revoke the evicted one and, once it signed no ReaderKey for stale_leaf_days, naming it with the others that did not (§7.10's stale row; FS-97); the key-origin frame calls navigator.storage.persist(), and the page tells the person what an eviction costs (§18.8); in two ur.io tabs on one network only the Web Lock's holder loads state, refreshes, commits and writes the keychain, the other Worker relaying, and closing the holder's tab hands over the lock, relayed requests retrying; a vault record opens with C4 absent; no ICE candidate in the overlay block (§17.17), the check `ur tun ip auto` waits for, and a CGNAT fixture whose WAN address lies in the block keeps its carrier path and overlay reachability; no torn writes; no network `by_jwt` in the worker.
 - **Memory, size** (darwin/arm64 iOS settings in T4; ios32 surrogate cells, one with a link; §18.4's other hosts): §18.4's budgets, on iOS and Android with §18.4's phone values set and on the js legs within the Worker's heap budget, evs's and mail's encryption and decryption, the record seam's single-entry deposit batches, ingest's write step, the writer's session and held bodies, and agent-signed bodies at version 3 and deposits' session bodies (owner decision 815's follow-ups 13, 14, 16 and 17: `TestRecordDepositBatchParseStreamsAnEntryAlone`, `TestRecordIngestWritesAnEntryAloneThroughBlobs`, `TestRecordWriterStreamsALargeSessionBodyAndItsHold`, `TestRecordWriterSignsALargeAgentSessionBodyAsItStreams`, `TestRecordDepositorStreamsALargeSessionBodyAndKeepsIt`), and owner decision 816's store migration, export and island service, within §11.15's 4 MiB working set by T1's working-set tests on every path (§22.5's heap probe; owner decisions 814 to 816), and forwarding's within owner decisions 215, 216 and 491's on an ios32 cell whose forwarding role compiles a 3,000-device team's config within its 10 MiB cap and refuses a 5,000-device one with bridge_alarm (owner decisions 197, 216), a hooked NAT's per-flow UDP loop re-measured on constrained provider profiles at M8 (§17.6), in every LOWBAR phase on iOS, the link cell deciding links and holding an app-device host's NAT with bridge flows at §17.5's idles through C5's per-flow IdleTimeout, while its public egress flows keep the NAT's own; sizes as §18.10 measures them, the ios_extension leg's stripped (owner decisions 215, 491) and the sidecar_http leg's unstripped; `make check` fails an HTTP-only file importing connect; the mobile sender's 1,024-slot pin table, churned past 1,024 live pairs, routes the excess unpinned and refuses none (§17.5).
 - **Index determinism** (darwin/arm64, linux/amd64 and arm64, windows/amd64, gomobile android/arm64 and the iOS settings, js/wasm in Node and, through Playwright, Chrome, Firefox and Safari): testdata/index/, its extraction (mail, files, the character-reference table, the charset labels) and search body sizes included, reproduces byte-equal plaintext and hashes under GOMAXPROCS 1 and 16, repeated runs (Go randomizes map order) and changed TZ and locale; the linked `norm.Version`, `cases.UnicodeVersion` and `unicode.Version` equal the format's normalization version and x/text's linked module version equals `IndexFileHeader` field 14's, so a toolchain or x/text bump fails until a new one is assigned (D-TEST-15).
 
@@ -4001,37 +3957,13 @@ format 2 (M10)                peer review of format 2's schemas        23.6's M1
 data rule                     before a final freeze, only local, T3, canary and M2's staging cluster hold the format
 ```
 
-- **§7.9's records, format 1 and the delivery wire (M2):** at Gn-in, peer review (§11.5-§11.8 included), both models (EvsCommit.tla, StoreSettle.tla) passing TLC and the FS rows written; at Gn-out, the table's evidence, FS-15, FS-20, FS-24 and FS-104 among it on deliveries (owner decision 627). Credential 0xF552 and suite 0x0010 are MLS's, Later with it (owner decision 610): they freeze on the 0x0010 interop artifact below, with mlswg vectors under 0x0001 and owner decision 43's differential runs, at the milestone MLS returns in, not at M2 (D-KEYS-10; [MLS](DESIGN-DEFER.md#keys-mls)).
+- **§7.9's records, format 1 and the delivery wire (M2):** at Gn-in, peer review (§11.5-§11.8 included), both models (EvsCommit.tla, StoreSettle.tla) passing TLC and the FS rows written; at Gn-out, the table's evidence, FS-15, FS-20, FS-24 and FS-104 among it (owner decision 627), with X-Wing's known answers, Go's `DeriveKeyPair` included, as the independent evidence for the cipher, and `mlsinterop/`'s own code deriving GenLink's AAD and KeyDelivery's wrap_aad byte for byte (D-KEYS-10; owner decision 359).
 - **The local store layout and the export manifest (M2, owner decision 816):** at Gn-in, peer review of §11.13.1's layout and export manifest, with FS-127 to FS-141 written; at Gn-out, FS-127, FS-128, FS-131, FS-133, FS-134 and FS-139, FS-132's, FS-135's, FS-136's and FS-138's island and hosted cases and FS-141's CLI cases passing and a store and an export from Gn-in's build opening on Gn-out's, since a Community network's store and its exports are its only copies and no later release may strand them.
 - **`record.proto` (M3):** RECORD.md's review and the hashed bytes named (Gn-in); vectors over the stored bytes, fuzzing, FS-25 to FS-29 (Gn-out).
 - **Escrow order, owner decision 92 (M6):** by M6's entry, on M4's dark build, 20.9's draw order (D-QUOTA-9), FS-46 and 22.8's escrow run (Q-QUOTA-3's residual), the one Gn-in that runs code (D-PHASE-7); the benchmark again at M6's exit.
 - **`directory.proto` (M6):** at Gn-in, §16.11's announcement, request, decision, notice and erasure request messages reviewed and specified; at Gn-out, their bytes freeze on FS-84, FS-85, FS-87, FS-88, FS-100 and FS-101's M6 cases (§23.8); its cards and repo files freeze with format 2 at M10.
 - **`smtpproof/SPEC.md` (M9):** two non-authors' written soundness argument, which runs alongside and holds nothing (owner decision 1195). What gates it: a checker of the public relation written apart from the prover tree, deriving the public inputs from the ciphertext transcript and the edge's own values; for each of E1-E3 and Z1-Z9, a mutated witness that only that check refuses; FS-31's scripted MXs; 22.9's ZK row.
 - **Format 2 (M10, owner decision 169):** at Gn-in, peer review of its schemas, both models passing TLC, its FS rows written and the vector schemas fixed; at Gn-out, the table's evidence with the vectors and D-TEST-13's projection; production only after, where D-TEST-13 confirms the projection in the first days (D-PHASE-10; owner decisions 174, 1585).
-- **0x0010 interop (when MLS returns; Later, owner decision 610):**
-
-```text
-0x0010 interop artifact
-kem       X-Wing KATs from the draft's vectors pass for Go's crypto/hpke MLKEM768X25519, DeriveKeyPair included,
-          the only independent X-Wing evidence, which the artifact says; tmc/mls's encapsulation and decapsulation
-          equal it on fixed seeds, a check of wiring, not of X-Wing, since tmc/mls runs that same code
-          (owner decision 359); OpenMLS's 0x004D X-Wing agrees once the M0 KAT matches
-stacks    mls_* and tmc/mls (its provisional 0x004F, patched to 0x0010 by a build overlay, §10.4) run one scripted
-          lifecycle in both directions:
-          create, Add with Welcome, path commits, Remove, an external commit with ExternalInit, at least 10 epochs, a
-          PrivateMessage decrypted per epoch; both compute equal epoch_authenticator and exporter outputs at every
-          epoch, the "UR evs 1.0 kek" label included
-ladder    mlsinterop/ (D-REPO-2) derives GenWrap, LeafWrap and GenLink from the exported secret with §10.5's AAD, and
-          KeyDelivery's wrap_aad, in code of its own, byte-equal to mls_*'s (§10.4's ladder row)
-vectors   the transcript is checked in as 0x0010 vectors (testdata/mls/0x0010/, mlswg's format) and runs in every
-          test.sh
-required  Welcome, path commit, Remove, external commit with ExternalInit and PrivateMessage are never gaps: one that
-          tmc/mls lacks holds the freeze unless a second peer, OpenMLS's 0x004D once its M0 KAT matches, runs it in
-          both directions with mls_*
-gaps      any other step tmc/mls lacks is named in the artifact as a gap; mlswg vectors under 0x0001 cover its logic
-          but count toward no part of the artifact (§10.4)
-```
-
 ### 22.11 Alternatives considered
 
 | Option | Pros | Cons | Verdict |
@@ -4099,7 +4031,7 @@ gaps      any other step tmc/mls lacks is named in the artifact as a gap; mlswg 
 
 **Q-TEST-5 (withdrawn).** Superseded by owner decision 24; §11 holds the residual.
 
-**Q-TEST-6.** Does §6.11's `oneof` ban cover every sidecar proto or only envelope, stream and push messages? **Closed by peer review 2026-11-04:** (b). No `oneof` appears in envelope, stream or push messages, or in any message they carry transitively; 22.5's descriptor lint walks from those roots over the released descriptors and fails on a oneof outside its explicit allowlist, empty in v0; other protos may use one. The reason is allocation: protobuf-go allocates a wrapper for each set oneof field, and hot-path decodes stay allocation-free (§10.4's `UrMlsCredential` has none). *Residual:* none.
+**Q-TEST-6.** Does §6.11's `oneof` ban cover every sidecar proto or only envelope, stream and push messages? **Closed by peer review 2026-11-04:** (b). No `oneof` appears in envelope, stream or push messages, or in any message they carry transitively; 22.5's descriptor lint walks from those roots over the released descriptors and fails on a oneof outside its explicit allowlist, empty in v0; other protos may use one. The reason is allocation: protobuf-go allocates a wrapper for each set oneof field, and hot-path decodes stay allocation-free. *Residual:* none.
 
 **Q-TEST-7.** Where does continuous fuzzing run? **Decided by owner 2026-11-03 (owner decision 101):** (c), nowhere; seeds run as Go tests (22.6). *Residual:* none.
 
@@ -4109,7 +4041,7 @@ None. PLAN.md says nothing about testing.
 
 ### 22.15 Interfaces
 
-- **Provides:** `sidecartest` (harness, fakes, store suites, `PrivacyCapture`, `SearchOracle`, `DirectoryCostOracle`, which computes FS-86's expected reads and bytes from a schedule's events and sync times alone) and `sidecartest/fault` (schedules, faults, barriers); `sidecar/test.sh`; fuzz corpora; the `metadata_list.yml` guard; 22.7's suites; FI-1 to FI-35 and FS-1 to FS-150; the fake filesystem with `PowerLoss` and the fake `evs/store` transport (owner decision 816); fakes of GCP's and AWS's APIs (owner decision 817); the drop oracle (D-TEST-18); the storage benchmark, whose `nvme` costs become §11.13's price table (D-TEST-11); model checks (`EvsCommit.tla`, `IndexRollup.tla`, `StoreSettle.tla`); testdata/index/; the ZK corpus; the 0x0010 interop artifact.
+- **Provides:** `sidecartest` (harness, fakes, store suites, `PrivacyCapture`, `SearchOracle`, `DirectoryCostOracle`, which computes FS-86's expected reads and bytes from a schedule's events and sync times alone) and `sidecartest/fault` (schedules, faults, barriers); `sidecar/test.sh`; fuzz corpora; the `metadata_list.yml` guard; 22.7's suites; FI-1 to FI-35 and FS-1 to FS-150; the fake filesystem with `PowerLoss` and the fake `evs/store` transport (owner decision 816); fakes of GCP's and AWS's APIs (owner decision 817); the drop oracle (D-TEST-18); the storage benchmark, whose `nvme` costs become §11.13's price table (D-TEST-11); model checks (`EvsCommit.tla`, `IndexRollup.tla`, `StoreSettle.tla`); testdata/index/; the ZK corpus.
 - **Consumes:** §2.8's list; `make check` (§4); `testHookSecret` sites (§5, §9's `K_sock`, `K_tok` and `K_seal`, §10, §11, §13-§15, §17's ShareKey and ShareSigner seeds) and `testHookBarrier` sites at every linearization point (§7-§21, and §5.6's revocation posts); §5-§21's targets; §19's environments, W2, drive counters and M2's staging cluster (§19.11); §23's milestones and gate map; from M6, §16.11's directory; from M10, the barriers of the purge, the sweep, evacuation's staged decision, seals, merges, the roll-up lock, the migration and the drop job (§11), §11.14's remote search, §16's search tools, §18's injected network and charging state, RECORD.md's search fields and, after format 2's freeze, production's write-budget counters (owner decision 174); from M2 (owner decision 816), §11.13.1's local backend and storage service, §11.12's store migration and export, §7.9's adoption and continuation of a log and §11.11's write queue, each with barriers at its steps (22.8's barriers rule), §9's `evs/store` socket, §18's `Storage()` and kind `storage`, and §20's tier changes on the fake clock; from M5 (owner decision 816's answers 19, 23 and 25), §9.6's listeners list, §7.9's pairing route, `POST /evs/v1/store/pair`, with barriers at each confirmation and at the admission and revocation each island writes, §15.4's one receiver with its race order and D-MAIL-22's remote mail, and §18's `Pairings()` and `GetMailPlace`; from M8 (owner decision 817), §18's `CloudSetup()`, DESIGN-COMPUTE.md §11's cloud adapters, images and evidence, with barriers at each cloud call, and the measurements the release's signed sums and the signed policy hold.
 - **Subprotocol messages, API routes, tables:** none; release builds carry no test route.
 - **Services and config:** server/local's 3-master Redis Cluster and 8-drive MinIO, T3's MinIO clusters (22.4); RUN-ALL, TEST-PERF and test-main cells; the nightly form, `sidecar/test.sh --cadence nightly`, run by a launchd job on a host the owner names, with T3's private stores on that host, each gate sweep of the build running that form, and never taking tests/network-intensive-suite-lock.sh (owner decision 539).
@@ -4119,7 +4051,7 @@ None. PLAN.md says nothing about testing.
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| Unaudited novel crypto passes every test, 0x0010 having no vectors (owner decision 99) | Medium | Critical | 22.10's interop artifact; §10.4's mapping and KATs; its disclosure (owner decision 119) |
+| Unaudited novel crypto passes every test (owner decision 99) | Medium | Critical | 22.10's known answers and second implementation of the ladder; its disclosure (owner decision 119) |
 | A scanner gap lets a leak pass | Medium | High | decompression, self-test, schema guard |
 | A race no schedule names passes every test | Medium | High | barriers at every linearization point; the seeded explorer; TLC and Porcupine (D-TEST-10) |
 | Measured drive writes miss D-TEST-11's gate (format 1) or D-TEST-13's (format 2, the index on everywhere) | Medium | High | 1 KiB blocks and §19.6's settings, chosen at M2 on format 2's projection too; owner decision 172's companion cadence; M2's exit and each freeze wait for their gate, format 2's on D-TEST-13's projection, confirmed on production after the freeze (owner decision 174) |
@@ -4145,7 +4077,7 @@ None. PLAN.md says nothing about testing.
 Milestones, v0 and v1 follow §23.4.
 
 - **v0:** T1-T4, seeds, 22.5's gates and 22.10 throughout; each FS at its gate (§23.6's gate map); each test at its component's milestone: S1, S2, S3a, S4a, 22.7's suites, twenty agents with §11's v0b, the storage benchmark with D-TEST-11's gate, FS-57 to FS-63, FS-113, FS-114's head and marker cases, FS-116 to FS-118, FS-72's and FS-95's format-1 refusals, FS-124's verification cases and, for Community's islands (owner decision 816's answer 17), FS-127, FS-128, FS-131, FS-133, FS-134 and FS-139, FS-132's, FS-135's, FS-136's and FS-138's island and hosted cases, FS-141's CLI cases and the tier rule's runs (M2); the `hosts` row, FS-50's out-of-hours host return included, the `hdd` row on production with its admitted mix, FS-119's cohort drill, the approvers' unknown-version refusal, and FS-98's and FS-124's CLI cases (M3); the page Worker's browser rows, FS-97's personal-network cases and the escrow harness, dark (M4); §13.7's browser rows, holds and S7's SNI-less abuse@`<root>` case, and for Community's network store S14, FS-129, FS-130 and FS-140 with FS-132's, FS-135's, FS-136's, FS-138's and FS-141's network-store cases and FS-139's sockets case, and its pairing and listeners list, FS-148 and FS-149 (M5); the rest of S7, the census and FS-133's, FS-136's and FS-137's mail cases, FS-137's one receiver among them, and FS-148's remote mail in the daemon (M7); FS-98's, FS-124's, FS-128's, FS-130's, FS-141's and FS-148's app-host cases, FS-142's cloud case, FS-143 to FS-147 and 22.9's clouds and OS backups rows (M8; owner decisions 816, 817); S6, MTA and ZK rows, FS-137's send and deposit cases and FS-148's sends (M9).
-- **v1 (M6):** S3b, S4b, OIDC, JIT, SCIM and custom-domain rows, 22.7's seat cases (owner decisions 144, 182) and FS-30's audit reader; S13, FI-25, FI-26 and FS-84, FS-85, FS-87 and FS-88's M6 cases, FS-86's M6 case, FS-99, FS-100 and FS-101's M6 cases, FS-97's, FS-98's, FS-124's and FS-135's Team cases and §22.9's self_admit-off Browsers case, FS-85's and FS-100's wakes at M8-out; FS-46 and the escrow run by M6's entry; direct MX and strict mode from M7.
+- **v1 (M6):** S3b, S4b, OIDC, JIT, SCIM and custom-domain rows, 22.7's reader cases (owner decisions 144, 182) and FS-30's audit reader; S13, FI-25, FI-26 and FS-84, FS-85, FS-87 and FS-88's M6 cases, FS-86's M6 case, FS-99, FS-100 and FS-101's M6 cases, FS-97's, FS-98's, FS-124's and FS-135's Team cases and §22.9's self_admit-off Browsers case, FS-85's and FS-100's wakes at M8-out; FS-46 and the escrow run by M6's entry; direct MX and strict mode from M7.
 - **v1 (M10, owner decision 169):** S11, S12, FI-16 to FI-24, FI-27, FS-64 to FS-81, FS-83, FS-89 to FS-96, FS-107 to FS-112, FS-114's and FS-127's purge and drop cases, FS-129's search case and FS-125 on M10's mechanisms, FS-83's, FS-109's, FS-110's, FS-125's and FI-24's app-host cases at the later of M10-out and M8-out and their team cases at the later of M10-out and M6-out; FS-84's, FS-87's, FS-99's, FS-100's and FS-101's card and index cases, FS-86's card case and FS-88's search_agents cases at the later of M10-out and M6-out (D-PHASE-11); the index, phone, search, remote, directory and drop rows with D-TEST-13's projection; the index vectors on every leg; git-lfs conformance; both models and EvsCommit.tla's drop extension; the later cases of FS-66, FS-69, FS-76 to FS-78, FS-80, FS-92, FS-111 and FS-112 at the later of their rows' exits (M5, M6, M7, M8) and M10-out; D-TEST-12's and D-TEST-18's test networks after M10's Gn-out.
 - **Compute (M13a, M14):** FS-128's page Worker island, FS-133's listeners clash, FS-141's ur.io cases and FS-148's listeners session at M13a, and FS-148's Harness attach and FS-142's other enclave providers at M14, each at its gate (owner decision 816), with DESIGN-COMPUTE.md §18's suites.
 - **Later:** [the synthetic main network](DESIGN-DEFER.md#test-synthetic-main-network); [the extension's Worker](DESIGN-DEFER.md#sdk-extension-worker); FS-63 and FS-119 before each [next metadata cluster](DESIGN-DEFER.md#ops-next-metadata-cluster) takes repos (owner decision 145).

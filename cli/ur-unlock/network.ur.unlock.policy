@@ -238,6 +238,16 @@
     </defaults>
   </action>
 
+  <action id="network.ur.unlock.auth-key">
+    <description>Make a key that lets devices into your network</description>
+    <message>ur was asked to make a key that lets $(devices) into the network $(network) without asking anybody. Whoever has the key can bring a device in. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
   <action id="network.ur.unlock.storage-move">
     <description>Move this computer's storage to URnetwork</description>
     <message>ur was asked to move this computer's storage for the network $(network) to URnetwork, where the network's own devices can read it. Unlock only if you asked for this just now.</message>

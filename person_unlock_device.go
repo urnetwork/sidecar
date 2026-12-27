@@ -1,8 +1,9 @@
 //go:build !js && !android && !sidecar_http && !ios_extension && (!ios || macos) && (!sdk_mobile_bind || macos || (darwin && !ios))
 
-// The computer's own unlock before another device is let in (§5.6, §5.8, §15.8; owner decision 1489), and before this
-// device takes its first approval key from a program, which could let in devices with it. What asks for it, and when, is
-// identity_device_unlock.go's. Here is what the computer's answer comes to:
+// The computer's own unlock before another device is let in (§5.6, §5.8, §15.8; owner decision 1489), before an auth key is
+// made whose devices nobody is asked about (owner decision 1611), and before this device takes its first approval key from
+// a program, which could let in devices with it. What asks for it, and when, is identity_device_unlock.go's. Here is what
+// the computer's answer comes to:
 //
 //	it can ask     the person unlocks for each device, in a prompt that says how the number begins
 //	               which they compared with the device's, or its short id where none is known; and once for the key, in a
@@ -105,6 +106,8 @@ func askDeviceUnlock(ctx context.Context, running *Sidecar, hosted []*Sidecar, d
 	ask func(ctx context.Context, prompt *PersonUnlockPrompt) error, device sidecarLetIn) error {
 	prompt := &PersonUnlockPrompt{Purpose: PersonUnlockDeviceAdmit, Network: running.promptNetwork()}
 	switch {
+	case 0 < device.authKeyCount:
+		prompt.Purpose, prompt.DeviceCount = PersonUnlockAuthKey, device.authKeyCount
 	case device.key:
 		prompt.Purpose = PersonUnlockKeyAdd
 	case len(device.number) == sidecarSafetyNumberDigitCount:

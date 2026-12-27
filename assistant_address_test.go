@@ -9,7 +9,7 @@ import (
 )
 
 // Whose computer may serve, by the one rule (owner decision 1597): a member's own computer on every plan, and never a phone,
-// a page, a cloud computer or a device that only reads.
+// a page, an enclave of another kind or a device that only reads. A person's cloud computer serves with their yes (1613).
 func TestWhoServesAssistants(t *testing.T) {
 	for _, test := range []struct {
 		name    string
@@ -21,7 +21,10 @@ func TestWhoServesAssistants(t *testing.T) {
 		{"no network", &AssistantServeFacts{MemberDevice: true}, AssistantServeRefusedNetwork},
 		{"a phone", &AssistantServeFacts{Network: true, MemberDevice: true, Phone: true}, AssistantServeRefusedPhone},
 		{"a page", &AssistantServeFacts{Network: true, MemberDevice: true, Page: true}, AssistantServeRefusedPage},
-		{"a cloud computer", &AssistantServeFacts{Network: true, MemberDevice: true, Enclave: true}, AssistantServeRefusedEnclave},
+		{"an enclave of another kind", &AssistantServeFacts{Network: true, MemberDevice: true, Enclave: true}, AssistantServeRefusedEnclave},
+		{"a cloud computer", &AssistantServeFacts{Network: true, MemberDevice: true, Cloud: true, Granted: true, Internet: true}, AssistantServes},
+		{"a cloud computer without a yes", &AssistantServeFacts{Network: true, MemberDevice: true, Cloud: true, Internet: true}, AssistantServeRefusedGrant},
+		{"a cloud computer without internet access", &AssistantServeFacts{Network: true, MemberDevice: true, Cloud: true, Granted: true}, AssistantServeRefusedInternet},
 		{"a device that only reads", &AssistantServeFacts{Network: true}, AssistantServeRefusedDevice},
 	} {
 		if refusal := test.facts.Refusal(); refusal != test.refusal {
@@ -58,7 +61,8 @@ func TestAssistantHostIsOneComputers(t *testing.T) {
 	}
 }
 
-// The network's verified rows give the host to a member's own computer, and to it alone. A cloud computer has none.
+// The network's verified rows give the host to a member's own computer, and to it alone. A cloud computer has none
+// before its person's yes (TestAclAssistantAddressEndsWithItsPersonsWord).
 func TestAssistantEvidenceIsAMembersComputer(t *testing.T) {
 	net := newTestEnclaveNet(t)
 	_, guest := net.sponsorVaultRunner(true)
