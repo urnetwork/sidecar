@@ -163,11 +163,10 @@ var daemonAgentConfirms = map[string]string{
 
 // What a refusal adds for an agent that has a way of its own to what it asked for.
 var daemonMethodOwnWays = map[string]string{
-	"mail.find":   daemonMailOwnWay,
-	"mail.list":   daemonMailOwnWay,
-	"mail.read":   daemonMailOwnWay,
-	"mail.search": daemonMailOwnWay,
-	"mail.send":   daemonMailOwnWay,
+	"mail.find": daemonMailOwnWay,
+	"mail.list": daemonMailOwnWay,
+	"mail.read": daemonMailOwnWay,
+	"mail.send": daemonMailOwnWay,
 
 	"bridge.expose":  "an agent's own tool bridge_expose asks the person for the same",
 	"bridge.forward": "an agent's own tool bridge_forward asks the person for the same",
@@ -720,7 +719,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.drafts":                             methodContent | methodPersonOnly | methodAsksAncestry,
 	"mail.drop_draft":                         methodPersonOnly | methodAsksAncestry,
 	"mail.enable":                             methodConfirm,
-	"mail.find":                               methodContent | methodPersonOnly | methodAsksAncestry,
+	"mail.find":                               methodContent | methodPersonOnly | methodAsksAncestry | methodTaints,
 	"mail.flags":                              methodAsksAncestry | methodConfirm,
 	"mail.forward":                            methodContent | methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"mail.inbox_settings":                     methodContent | methodPersonOnly | methodConfirm,
@@ -757,7 +756,6 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.report_settings.set":                methodAsksAncestry | methodConfirm,
 	"mail.report_spam":                        methodAsksAncestry | methodConfirm,
 	"mail.rule":                               methodContent | methodPersonOnly | methodAsksAncestry | methodConfirm,
-	"mail.search":                             methodContent | methodPersonOnly | methodTaints,
 	"mail.secret.reveal":                      methodSecret | methodAsksAncestry | methodUnlock | methodConfirm,
 	"mail.send":                               methodPersonOnly,
 	"mail.send_result":                        methodPlain,
