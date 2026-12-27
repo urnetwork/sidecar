@@ -1443,6 +1443,8 @@ type AclPrefixRulesFilerArgs struct {
 	// The repo's sets this device holds at a state (AclPrefixSets.Sets), which every change but a Set
 	// and a Lift builds from. Nil holds none, so such a change on a repo with sets is refused as pending.
 	Sets func(ctx context.Context, state *ConfigState, repoId Id) ([]*AclPrefixRuleSet, error)
+	// Told of the act before it runs, which an error stops: what a browser asks the person (repo_folders_file.go).
+	Before func(act *sidecarAct) error
 	// crypto/rand's reader when nil: the seal's nonce.
 	Random   io.Reader
 	Settings *AclPrefixSettings
@@ -1540,6 +1542,11 @@ func (self *AclPrefixRulesFiler) File(ctx context.Context, request *AclPrefixRul
 		})
 	if err != nil {
 		return nil, err
+	}
+	if self.args.Before != nil {
+		if err := self.args.Before(act); err != nil {
+			return nil, err
+		}
 	}
 	pins, err := act.Run(ctx, check)
 	if err != nil {

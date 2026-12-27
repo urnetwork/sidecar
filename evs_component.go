@@ -503,42 +503,16 @@ type EvsPrefixRulesFiling struct {
 	Refs []*EvsPrefixRef
 }
 
-// Files the repo's next prefix rule set as the person confirmed it (origin; never MCP or a hook) through
-// AclPrefixRulesFiler, sealed under client's current repo key and built from the sets client holds, then sends the
+// Files the repo's next prefix rule set as the person confirmed it (origin; never MCP or a hook), then sends the
 // filer's pin push to each shared ref of the repo once this device's log holds the set (EvsClient.PinPushRules). A
 // pin push that fails stays owed in the journal, and the filing stands: its error is the ref's, not the filing's.
 // check is the person's key where the log asks for it, nil for a caller that has none.
 func (self *Sidecar) FilePrefixRules(ctx context.Context, client *EvsClient, request *AclPrefixRulesRequest, origin SidecarActOrigin, check SidecarPresenceCheck) (*EvsPrefixRulesFiling, error) {
-	follower := self.ConfigFollower()
-	if follower == nil || follower.Client() == nil {
-		return nil, ErrSidecarActNoAuthority
-	}
-	judge := client.prefixJudge()
-	if judge == nil {
-		return nil, &EvsPrefixRuleError{Detail: EvsPrefixDetailPending}
-	}
-	config := follower.Client()
-	firstSet := false
-	if state := config.State(); state != nil {
-		if repo := state.Repo(request.RepoId); repo != nil {
-			firstSet = len(repo.GetPrefixRules()) == 0
-		}
-	}
-	filer := NewAclPrefixRulesFiler(&AclPrefixRulesFilerArgs{
-		Sidecar: self,
-		Config:  config,
-		RepoKey: client.args.Gkm.CurrentRepoKey,
-		Sets: func(ctx context.Context, state *ConfigState, repoId Id) ([]*AclPrefixRuleSet, error) {
-			return judge.setsOf(ctx, repoId, state)
-		},
-		Settings: judge.settings,
-	})
-	filed, err := filer.File(ctx, request, origin, check)
+	filing, err := self.filePrefixRules(ctx, client, request, origin, check)
 	if err != nil {
 		return nil, err
 	}
-	filing := &EvsPrefixRulesFiling{Filed: filed, FirstSet: firstSet}
-	refs, err := client.PinPushRules(ctx, request.RepoId, filed.Pin.GetVersion())
+	refs, err := client.PinPushRules(ctx, request.RepoId, filing.Filed.Pin.GetVersion())
 	if err != nil {
 		self.log.Warningf("[evs]the pin pushes after a prefix rule set on repo %s: %v", request.RepoId, err)
 	}
