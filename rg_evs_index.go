@@ -74,8 +74,8 @@ func (self *EvsRepo) rgIndexAt(ctx context.Context, ref []byte, refId Id, versio
 	policy := self.searchPolicy()
 	winners := (*indexMergeWinners)(nil)
 	if away {
-		if contentHead != nil && policy != "" {
-			winners, _ = self.client.searchIndexes.held(*contentHead, policy).(*indexMergeWinners)
+		if contentHead != nil {
+			winners, _ = self.client.searchIndexes.held(*contentHead).(*indexMergeWinners)
 		}
 	} else {
 		store, indexId, indexVersion, indexHead := newIndexEvsStore(self, ref, false), refId, version, contentHead

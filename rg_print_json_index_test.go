@@ -63,7 +63,7 @@ func indexRgEvsFixture(t *testing.T, world *rgEvsFixture, files map[string]strin
 	policy := world.repo.searchPolicy()
 	client.searchIndexes.get(ctx, evsIndexCacheKey{content: head, index: head, policy: policy}, client.settings.SearchIndexCacheByteCount,
 		client.settings.SearchIndexKeepTimeout, func() (any, int64) { return winners, winners.byteCount() })
-	if client.searchIndexes.held(head, policy) != any(winners) {
+	if client.searchIndexes.held(head) != any(winners) {
 		t.Fatal("the search has no index to ask")
 	}
 }
