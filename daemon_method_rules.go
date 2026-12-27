@@ -726,6 +726,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.vault.rm":                           methodContent | methodPersonOnly | methodConfirm,
 	"mail.vault.used_at":                      methodContent | methodPersonOnly | methodConfirm,
 	"mail.waiting_sends":                      methodContent | methodPersonOnly,
+	"mcp.enclave":                             methodPlain,                                           // its address and public keys
+	"mcp.enclave.token":                       methodSecret | methodTaintsFirst | methodPrivateFirst, // the network's private tools, for an hour
 	"member.review.auto_approvals":            methodAsksAncestry,
 	"member.review.auto_approvals.set":        methodAsksAncestry | methodConfirm,
 	"member.review.current":                   methodAsksAncestry,
