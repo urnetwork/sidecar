@@ -95,6 +95,56 @@ func TestComputeSalesReadOneSourceOnce(t *testing.T) {
 	}
 }
 
+// A spendable service that the Compute plans promise.
+type testPromisedService struct {
+	testSpendableService
+	planNetworkIds map[operator.Id]bool
+	planErr        error
+	uses           []ComputeSalesUse
+}
+
+func (self *testPromisedService) RunsWithPlan(env operator.Env, ctx context.Context, networkId operator.Id, use ComputeSalesUse) (bool, error) {
+	self.uses = append(self.uses, use)
+	return self.planNetworkIds[networkId], self.planErr
+}
+
+// The plans are sold on the word of the service they promise and on no other's: web search and a remote model that can
+// spend credit sell credit alone, an enclave that runs sells the plans, also to a network whose own rules let it spend
+// none there, and a failed answer sells none.
+func TestComputePlanSalesFollowTheServiceTheyPromise(t *testing.T) {
+	testComputeSalesRegistry(t)
+	env, ctx := newTestLedgerEnv(), context.Background()
+	networkId, other := operator.Id{1}, operator.Id{2}
+	spendable := map[operator.Id]bool{networkId: true}
+	RegisterComputeSpendableService(ComputeSpendableWebSearch, &testSpendableService{networkIds: spendable})
+	RegisterComputeSpendableService("inference", &testSpendableService{networkIds: spendable})
+	plans := func(label string, want bool) {
+		t.Helper()
+		if open, shown := ComputePlanSalesOpen(env, ctx, networkId), ComputePlanSalesShown(env, ctx, networkId); open != want || shown != want {
+			t.Fatalf("%s: the plans open %t and shown %t, want %t", label, open, shown, want)
+		}
+	}
+	plans("no enclave service", false)
+	enclaves := &testPromisedService{planNetworkIds: map[operator.Id]bool{}}
+	RegisterComputeSpendableService("enclaves", enclaves)
+	plans("no enclave can run", false)
+	if !ComputeSalesOpen(env, ctx, networkId) {
+		t.Fatal("credit waits for enclaves")
+	}
+	enclaves.planNetworkIds[networkId] = true
+	enclaves.planNetworkIds[operator.Id{}] = true
+	enclaves.uses = nil
+	plans("an enclave can run", true)
+	if want := []ComputeSalesUse{ComputeSalesPay, ComputeSalesShow}; !slices.Equal(enclaves.uses, want) {
+		t.Fatalf("asked as %v, want %v", enclaves.uses, want)
+	}
+	if ComputePlanSalesOpen(env, ctx, other) || ComputePlanSalesOpen(env, ctx, operator.Id{}) {
+		t.Fatal("the plans are sold to a network nothing answered for")
+	}
+	enclaves.planErr = errors.New("unread")
+	plans("a failed answer", false)
+}
+
 // Web search alone sells credit to a person and none by x402, where an agent or a program pays: neither for a network nor
 // with one that is made by the payment. A remote model or an enclave opens x402 again, and with nothing open the refusal
 // is everybody's.

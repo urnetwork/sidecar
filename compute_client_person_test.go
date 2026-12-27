@@ -100,7 +100,7 @@ func TestComputePersonBuysNothingElse(t *testing.T) {
 		code     string
 	}{
 		{name: "a person who may not", tiers: testComputePersonTiers(false, true, "", 10), args: plan, reviewed: agreed, code: ComputeRefusalMayNotBuy},
-		{name: "closed sales", tiers: testComputePersonTiers(true, false, "", 10), args: plan, reviewed: agreed, code: ComputeRefusalSalesClosed},
+		{name: "no plan before enclaves run", tiers: testComputePersonTiers(true, false, "", 10), args: plan, reviewed: agreed, code: ComputeRefusalPlansClosed},
 		{name: "a network of own storage", tiers: testComputePersonTiers(true, false, ComputeRefusalOwnStorage, 10), args: plan, reviewed: agreed, code: ComputeRefusalOwnStorage},
 		{name: "another price", tiers: testComputePersonTiers(true, true, "", 11), args: plan, reviewed: agreed},
 		{name: "a plan nobody agreed to", tiers: testComputePersonTiers(true, true, "", 10), args: plan},
@@ -146,17 +146,20 @@ func TestComputePersonRefusals(t *testing.T) {
 	}
 }
 
-// Credit is sold where a plan isn't for the network's storage, and to nobody without the right.
+// Credit and the plans have an answer each: credit is sold where a plan isn't, for the network's storage or since no
+// enclave can run yet, and neither to one without the right.
 func TestComputePersonCreditsWhereNoPlanIsSold(t *testing.T) {
 	for _, test := range []struct {
 		tiers   ComputeTiers
 		credits string
 		plan    string
 	}{
-		{tiers: ComputeTiers{MayBuy: true, SalesOpen: true}},
-		{tiers: ComputeTiers{MayBuy: true, NotForSale: ComputeRefusalOwnStorage}, plan: ComputeRefusalOwnStorage},
-		{tiers: ComputeTiers{MayBuy: true}, credits: ComputeRefusalSalesClosed, plan: ComputeRefusalSalesClosed},
-		{tiers: ComputeTiers{SalesOpen: true, BuysSignedIn: true}, credits: ComputeRefusalMayNotBuy, plan: ComputeRefusalMayNotBuy},
+		{tiers: ComputeTiers{MayBuy: true, SalesOpen: true, CreditOpen: true}},
+		{tiers: ComputeTiers{MayBuy: true, CreditOpen: true, NotForSale: ComputeRefusalOwnStorage}, plan: ComputeRefusalOwnStorage},
+		{tiers: ComputeTiers{MayBuy: true, CreditOpen: true}, plan: ComputeRefusalPlansClosed},
+		{tiers: ComputeTiers{MayBuy: true, SalesOpen: true}, credits: ComputeRefusalSalesClosed},
+		{tiers: ComputeTiers{MayBuy: true}, credits: ComputeRefusalSalesClosed, plan: ComputeRefusalPlansClosed},
+		{tiers: ComputeTiers{SalesOpen: true, CreditOpen: true, BuysSignedIn: true}, credits: ComputeRefusalMayNotBuy, plan: ComputeRefusalMayNotBuy},
 		{tiers: ComputeTiers{NotForSale: ComputeRefusalOwnStorage}, credits: ComputeRefusalMayNotBuy, plan: ComputeRefusalMayNotBuy},
 	} {
 		for expected, err := range map[string]error{"credits " + test.credits: test.tiers.CreditsRefusal(), "plan " + test.plan: test.tiers.PlanRefusal()} {
