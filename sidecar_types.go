@@ -214,6 +214,7 @@ type Sidecar struct {
 	// storage_migrate.go).
 	storeTracking   sidecarPart
 	storageJoining  sidecarPart
+	storageBringing sidecarPart
 	migrationEngine sidecarPart
 }
 

@@ -109,6 +109,8 @@ type StorageBringBackPage struct {
 	AdmitsAtMs   int64                   `json:"admits_at_ms"`
 	Progress     StorageBringProgress    `json:"progress"`
 	Error        string                  `json:"error"`
+	// the device that holds the network's storage, "" for our servers
+	HolderName string `json:"holder_name"`
 	// what the choice needs where the storage is, and what is free there, -1 for not known
 	NeedByteCount int64 `json:"need_byte_count"`
 	FreeByteCount int64 `json:"free_byte_count"`

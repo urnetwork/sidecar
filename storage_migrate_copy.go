@@ -66,6 +66,9 @@ func (self *storageMigrationRun) place(ctx context.Context, repo *SidecarMigrati
 	if self.mergeAccess != nil && self.mergeAccess.CreateRepo != nil {
 		// the destination places no repo its own log does not name (§7.9's merge row)
 		if err := self.mergeAccess.CreateRepo(ctx, self.migration.MigrationId, repo.RepoId); err != nil {
+			if errors.Is(err, errStorageBringReaders) {
+				return &storageMigrateClashError{reason: SidecarMigrationClashReaders, err: err}
+			}
 			if errors.Is(err, ErrConfigRefused) || errors.Is(err, errStorageMergeRepoDiffers) || errors.Is(err, errStorageMergePresence) {
 				if met := self.meetSingleton(ctx, repo, err); met != nil {
 					return met

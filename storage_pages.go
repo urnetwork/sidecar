@@ -9,16 +9,6 @@ import (
 	"context"
 )
 
-// The join of this device's own storage to its network's, now.
-func (self *Sidecar) StorageJoinPage(ctx context.Context) (*StorageJoinPage, error) {
-	return nil, errStorageNoEngines
-}
-
-// One act of the person's on that page.
-func (self *Sidecar) ActOnStorageJoin(ctx context.Context, act *StorageJoinAct, origin SidecarActOrigin) error {
-	return errStorageNoEngines
-}
-
 // Bringing an export or a takeout back, now.
 func (self *Sidecar) StorageBringBackPage(ctx context.Context) (*StorageBringBackPage, error) {
 	return nil, errStorageNoEngines

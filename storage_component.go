@@ -239,6 +239,7 @@ func (self *storageComponent) Opened(env *SidecarStoreEnv) {
 	// store's holder would read itself as an island, and close and reopen the store under its clients
 	self.sidecar.installStorageJoinHolder()
 	migrations := self.sidecar.StorageMigrations()
+	self.sidecar.installStorageBring()
 	self.openGrace()
 	self.reconcile()
 	// The local service announces its status when ready. A hosted device has no such source,

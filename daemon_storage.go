@@ -117,9 +117,13 @@ type DaemonStorageState struct {
 	PairingPending bool   `json:"pairing_pending,omitempty"`
 	Restored       string `json:"restored,omitempty"`
 	RestoredMs     int64  `json:"restored_export_ms,omitempty"`
-	JoinStage       string `json:"join_stage,omitempty"`
-	CopiesOffered   bool   `json:"copies_offered,omitempty"`
-	Copies          int    `json:"copies,omitempty"`
+	JoinStage      string `json:"join_stage,omitempty"`
+	JoinHolder     string `json:"join_holder,omitempty"`
+	JoinHolderKind string `json:"join_holder_kind,omitempty"`
+	JoinOpens      bool   `json:"join_opens,omitempty"`
+	JoinStays      bool   `json:"join_stays,omitempty"`
+	CopiesOffered  bool   `json:"copies_offered,omitempty"`
+	Copies         int    `json:"copies,omitempty"`
 }
 
 // A time in unix milliseconds, 0 for none.
@@ -183,6 +187,10 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		Restored:        state.Restored,
 		RestoredMs:      daemonStorageMs(state.RestoredExport),
 		JoinStage:       string(state.JoinStage),
+		JoinHolder:      state.JoinHolder,
+		JoinHolderKind:  state.JoinHolderKind,
+		JoinOpens:       state.JoinOpens,
+		JoinStays:       state.JoinStays,
 		CopiesOffered:   state.CopiesOffered,
 		Copies:          state.Copies,
 	}

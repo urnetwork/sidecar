@@ -14,7 +14,6 @@ const (
 	// logins, passkeys, secrets and the sessions with their record: one repo holds them
 	StorageBroughtVault    = "vault"
 	StorageBroughtAgents   = "agents"
-	StorageBroughtPrograms = "programs"
 	StorageBroughtSettings = "settings"
 )
 
@@ -30,6 +29,8 @@ const (
 	StorageStaysRules = "rules"
 	// it couldn't be put together with the one that is there
 	StorageStaysDiffers = "differs"
+	// a rule or a tag of this device's own, which says who may do what: the person adds it in the network's rules
+	StorageStaysAccess = "access"
 	// the person left it out
 	StorageStaysLeftOut = "left_out"
 )
@@ -55,7 +56,7 @@ const (
 // One kind of what comes along.
 type StorageBroughtPart struct {
 	Kind string `json:"kind"`
-	// repositories, messages, addresses, entries, agents, programs or settings
+	// how many repositories, and for any other kind how many boxes of it, which no page shows
 	Count     int64 `json:"count"`
 	ByteCount int64 `json:"byte_count"`
 }

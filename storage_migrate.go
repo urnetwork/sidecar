@@ -221,6 +221,8 @@ type SidecarMigrationRepo struct {
 	// The object a verification found missing or different, which stopped this repo with its source untouched.
 	MismatchKey string `json:"mismatch_key,omitempty"`
 	Error       string `json:"error,omitempty"`
+	// Whom the person let read the repo in the destination who can't read it in the source (storage_bring_readers.go).
+	ReaderIds []Id `json:"reader_ids,omitempty"`
 }
 
 // Whether this device moves the repo without a question: it is an admin of it, or joins the admins of its own member's.
@@ -275,6 +277,9 @@ type SidecarMigrationClash struct {
 	Reviewed    bool                       `json:"reviewed,omitempty"`
 	// Why an answer's effect reopened the clash: a merge that refused, its choice taken away.
 	Error string `json:"error,omitempty"`
+	// A readers clash's: who could read the repo in the destination and can't in the source, by device and by name.
+	ReaderIds   []Id     `json:"reader_ids,omitempty"`
+	ReaderNames []string `json:"reader_names,omitempty"`
 }
 
 // The answers the clash takes: a detected one's own choices, and a raised one's retry and skip, a required repo's retry
@@ -302,6 +307,8 @@ const (
 	SidecarMigrationClashMismatch = "mismatch"
 	SidecarMigrationClashNoRoom   = "no_room"
 	SidecarMigrationClashRefused  = "refused"
+	// somebody could read the repo in the destination who can't in the source: retry is the person's yes to them
+	SidecarMigrationClashReaders = "readers"
 	// Detection's (storage_migrate_clash.go): a repo of the destination's of the same kind and display name, a
 	// singleton the destination holds its one of, and a repo the destination holds by id whose history diverged.
 	SidecarMigrationClashName      = "name"
@@ -424,6 +431,7 @@ func (self *SidecarMigrationRepo) clone() *SidecarMigrationRepo {
 	copied.ClashId = storageMigrateCloneId(self.ClashId)
 	copied.SourceCutId = storageMigrateCloneId(self.SourceCutId)
 	copied.ActivationDigest = bytes.Clone(self.ActivationDigest)
+	copied.ReaderIds = slices.Clone(self.ReaderIds)
 	copied.BroughtGitRefs = slices.Clone(self.BroughtGitRefs)
 	copied.Forks = make([]*StorageMigrateFork, len(self.Forks))
 	for i, fork := range self.Forks {
@@ -443,6 +451,7 @@ func (self *SidecarMigrationClash) clone() *SidecarMigrationClash {
 	copied.WithRepoId = storageMigrateCloneId(self.WithRepoId)
 	copied.Choices = slices.Clone(self.Choices)
 	copied.Approved = slices.Clone(self.Approved)
+	copied.ReaderIds, copied.ReaderNames = slices.Clone(self.ReaderIds), slices.Clone(self.ReaderNames)
 	if self.ReviewItems != nil {
 		copied.ReviewItems = make([]*StorageConfigReviewItem, len(self.ReviewItems))
 		for i, item := range self.ReviewItems {
@@ -1219,6 +1228,9 @@ func (self *StorageMigrationEngine) Resolve(ctx context.Context, migrationId Id,
 	}
 	switch resolution {
 	case SidecarMigrationRetry:
+		if clash := migration.Clashes[raised]; clash.Reason == SidecarMigrationClashReaders {
+			repo.ReaderIds = slices.Clone(clash.ReaderIds)
+		}
 		repo.Step = SidecarMigrationStepNone
 		repo.SourceCutId, repo.ActivationDigest = nil, nil
 		repo.BoundaryFiled = false
@@ -1713,9 +1725,14 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 				return err
 			}
 			repo.Error = clash.Error()
-			migration.Clashes = append(migration.Clashes, &SidecarMigrationClash{
+			raised := &SidecarMigrationClash{
 				RepoId: repo.RepoId, Reason: clash.reason, Name: repo.Name, Kind: repo.Kind, Required: migration.requires(repo),
-			})
+			}
+			var readers *storageBringReadersError
+			if errors.As(err, &readers) {
+				raised.ReaderIds, raised.ReaderNames = readers.ids, readers.names
+			}
+			migration.Clashes = append(migration.Clashes, raised)
 		}
 		return nil
 	}

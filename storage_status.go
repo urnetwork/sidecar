@@ -137,6 +137,13 @@ type SidecarStorageState struct {
 	// Where bringing this device's own storage into its network's stands (storage_join_page.go), "" where it has none of
 	// its own.
 	JoinStage StorageJoinPageStage
+	// What holds the network's storage meanwhile, as StorageJoinPage names it, and whether the page is to open by itself:
+	// the person can answer now, and nobody opened it on this device since that storage was found.
+	JoinHolder     string
+	JoinHolderKind string
+	JoinOpens      bool
+	// something of this device's stayed in its own storage at the join's end
+	JoinStays bool
 	// The network keeps its own storage, so a person may have further devices keep full copies of it, and how many do.
 	CopiesOffered bool
 	Copies        int
