@@ -3,6 +3,8 @@
 //
 //	ur cloud                  your servers, those that were never finished, and the ones nobody has checked since their
 //	                          device was removed
+//	ur cloud new              makes one (cmd_cloud_new.go), and resume goes on with one that was cut off
+//	ur cloud start <stack>    starts, stops or resizes one
 //	ur cloud delete <stack>   asks the cloud what the server is, signing in where that is needed, shows its answer on
 //	                          /dev/tty and deletes the server and its disk on a yes there. --cloud names another cloud
 //	                          to look in than a removed device's record does. Of a server that was never finished it
@@ -34,10 +36,15 @@ func init() {
 		name: "cloud",
 		usage: strings.Join([]string{
 			"  ur cloud [--json] [--network=<net>]",
+			"  ur cloud new [--cloud=<cloud>] [--kind=<kind>] [--region=<region>] [--size=<shape>] [--disk=<gib>] [--services=<services>] [--store] [--network=<net>]",
+			"  ur cloud resume <stack> [--network=<net>]",
+			"  ur cloud start <stack> [--network=<net>]",
+			"  ur cloud stop <stack> [--network=<net>]",
+			"  ur cloud resize <stack> [--size=<shape>] [--disk=<gib>] [--network=<net>]",
 			"  ur cloud delete <stack> [--cloud=<cloud>] [--network=<net>]",
 			"  ur cloud forget <stack> [--network=<net>]",
 		}, "\n"),
-		summary: "list the servers in your own cloud, delete one as the cloud describes it, or take one off the list",
+		summary: "make a server in your own cloud, list, start, stop, resize or delete yours, or take one off the list",
 		run:     runUrCloud,
 	})
 }
@@ -63,12 +70,16 @@ func urCloudName(cloud string) string {
 
 func runUrCloud(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
+	if urOptionBool(options, "new") {
+		return (&urCloudAct{cli: cli, network: network}).make(ctx, options)
+	}
 	statuses := []*sidecar.CloudStackStatus{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodCloudStacks, &sidecar.DaemonCloudStackParams{Network: network}, false, &statuses); err != nil {
 		return err
 	}
 	statuses = slices.DeleteFunc(statuses, func(status *sidecar.CloudStackStatus) bool { return status == nil })
-	if !urOptionBool(options, "delete") && !urOptionBool(options, "forget") {
+	named := urOptionString(options, "<stack>")
+	if named == "" {
 		if urOptionBool(options, "--json") {
 			return json.NewEncoder(cli.stdout).Encode(statuses)
 		}
@@ -80,7 +91,7 @@ func runUrCloud(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		return nil
 	}
-	stackId, err := sidecar.ParseId(urOptionString(options, "<stack>"))
+	stackId, err := sidecar.ParseId(named)
 	if err != nil {
 		return fmt.Errorf("a server is named by its id, as ur cloud lists it: %w", err)
 	}
@@ -92,7 +103,16 @@ func runUrCloud(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if urOptionBool(options, "forget") {
 		return act.forget(ctx)
 	}
-	return act.delete(ctx)
+	if urOptionBool(options, "delete") {
+		return act.delete(ctx)
+	}
+	if err := act.show(""); err != nil {
+		return err
+	}
+	if urOptionBool(options, "resume") {
+		return act.follow(ctx, stackId, &sidecar.CloudCreateParams{StackId: &stackId})
+	}
+	return act.run(ctx, options)
 }
 
 // A server's row, and for one nobody has checked what the person can do.
@@ -117,6 +137,10 @@ func urCloudLines(status *sidecar.CloudStackStatus) []string {
 	switch {
 	case status.Unfinished:
 		lines := append([]string{line + "  not finished", "    " + sidecar.HarnessSanitizeLine(status.Message)}, urCloudLeftLines(status.Left)...)
+		if record != nil && record.Kind == sidecar.CloudKindIndexer {
+			// an enclave's making ends with the process that checked it
+			lines = append(lines, "    Go on with it: ur cloud resume "+status.StackId.String())
+		}
 		return append(lines, "    Delete it: ur cloud delete "+status.StackId.String())
 	case status.Emptied:
 		return []string{line + "  its server and disk are deleted and cost nothing any more", "    Delete the rest: ur cloud delete " + status.StackId.String()}
@@ -128,6 +152,8 @@ func urCloudLines(status *sidecar.CloudStackStatus) []string {
 			lines = append(append(lines, urCloudLeftLines(left)...), "    Delete it: ur cloud delete "+status.StackId.String())
 		}
 		return lines
+	case status.Vm != nil && record != nil && record.Step != "" && record.Step != sidecar.CloudStepDesignate && !status.Running && status.Pending == "":
+		return []string{line + "  " + sidecar.HarnessSanitizeLine(status.Vm.State) + ", not finished", "    Go on with it: ur cloud resume " + status.StackId.String(), "    Delete it: ur cloud delete " + status.StackId.String()}
 	case status.Vm != nil:
 		return []string{line + "  " + sidecar.HarnessSanitizeLine(status.Vm.State)}
 	}
