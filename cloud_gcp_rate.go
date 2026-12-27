@@ -9,13 +9,14 @@
 //	SKU      one on-demand SKU per resource and region: its description before " running in " or " in " is exactly the
 //	         rule's, its family and unit are the resource's, and it names the region. No such SKU, two of them, more
 //	         than one tier, another currency or a rate of zero leaves the resource without a rate
-//	price    a machine is its vCPUs and memory, a confidential one also its confidential vCPU and memory fee, and the
-//	         data disk its GiB by the month over PriceHoursPerMonth, each rounded up to a nano-USD. A resource without a
-//	         rate, or a sum past an int64, is no price at all: nothing is left out of a total
+//	price    a machine is its vCPUs and memory, a confidential one also its confidential vCPU and memory fee, the data
+//	         disk and the machine's own disks their GiB by the month over PriceHoursPerMonth, each rounded up to a
+//	         nano-USD, and its address the settings' price. A resource without a rate, or a sum past an int64, is no
+//	         price at all: nothing is left out of a total
 //	bound    to the project the catalog was read through and to the SKUs it used, for the connected offers (QD-2195)
 //
-// The estimate is the list price: neither the boot disk, network traffic nor a discount of the person's account is in
-// it, as with AWS's table. The rules below are written from Google's published names and have only met catalog pages this
+// The estimate is the list price: neither network traffic nor a discount of the person's account is in it, as with
+// AWS's table. The rules below are written from Google's published names and have only met catalog pages this
 // repository wrote: a name Google spells otherwise gives no price, never another SKU's.
 
 package sidecar
@@ -110,7 +111,8 @@ func (self *CloudGcpAdapter) catalogResources() map[cloudGcpResource]*cloudGcpRe
 				resources[cloudGcpCoreResource(region, skus)] = &cloudGcpResourceRate{}
 				resources[cloudGcpRamResource(region, skus)] = &cloudGcpResourceRate{}
 			}
-			resources[self.diskResource(region, machineFamily)] = &cloudGcpResourceRate{}
+			resources[self.diskResource(region, self.settings.DataDiskTypes[machineFamily])] = &cloudGcpResourceRate{}
+			resources[self.diskResource(region, self.settings.BootDiskTypes[machineFamily])] = &cloudGcpResourceRate{}
 		}
 	}
 	return resources
@@ -126,11 +128,11 @@ func cloudGcpRamResource(region string, skus CloudGcpMachineSkus) cloudGcpResour
 	return cloudGcpResource{region: region, family: cloudGcpSkuFamilyCompute, unit: cloudGcpSkuUnitGibHour, description: skus.Ram}
 }
 
-// A GiB of machineFamily's data disk in region.
-func (self *CloudGcpAdapter) diskResource(region string, machineFamily string) cloudGcpResource {
+// A GiB of a disk of diskType in region.
+func (self *CloudGcpAdapter) diskResource(region string, diskType string) cloudGcpResource {
 	return cloudGcpResource{
 		region: region, family: cloudGcpSkuFamilyStorage, unit: cloudGcpSkuUnitGibMonth,
-		description: self.settings.PriceDisks[self.settings.DataDiskTypes[machineFamily]],
+		description: self.settings.PriceDisks[diskType],
 	}
 }
 
@@ -242,14 +244,21 @@ func (self *CloudGcpAdapter) rateIn(catalog *cloudGcpCatalog, kind string, machi
 		rate.price.VmNanoUsdPerHour += fee
 		rate.confidentialSku = sku
 	}
-	disk := catalog.rates[self.diskResource(region, machineFamily)]
-	if !disk.sold() {
+	disk, own := catalog.rates[self.diskResource(region, self.settings.DataDiskTypes[machineFamily])], catalog.rates[self.diskResource(region, self.settings.BootDiskTypes[machineFamily])]
+	if !disk.sold() || !own.sold() {
 		return nil
 	}
+	ownGib := self.settings.BootDiskGiB
+	if cloudGcpKindIsEnclave(kind) {
+		ownGib += CloudEnclaveScratchGiB
+	}
+	ownOk := false
 	rate.price.DiskNanoUsdPerHour, ok = cloudGcpAmount(disk.nanoUsd, dataDiskGib, self.settings.PriceHoursPerMonth)
-	if !ok {
+	rate.price.BootDiskNanoUsdPerHour, ownOk = cloudGcpAmount(own.nanoUsd, ownGib, self.settings.PriceHoursPerMonth)
+	if !ok || !ownOk {
 		return nil
 	}
+	rate.price.AddressNanoUsdPerHour = self.settings.PriceAddressNanoUsdPerHour
 	rate.diskSku = disk.sku
 	return rate
 }

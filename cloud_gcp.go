@@ -233,6 +233,9 @@ type CloudGcpSettings struct {
 	PriceDisks    map[string]string
 	// The hours a price by the month is spread over.
 	PriceHoursPerMonth int64
+	// What a VM's public address costs an hour, in nano-USD: Google's one price for an address in use on a standard VM,
+	// https://cloud.google.com/vpc/network-pricing, read on 2026-12-27. No SKU of the catalog's is known to be it.
+	PriceAddressNanoUsdPerHour int64
 	// How long one whole read of the catalog prices plans, the most time one read takes, and how long after a failed read
 	// the next is tried.
 	PriceMaxAge        time.Duration
@@ -320,10 +323,11 @@ func DefaultCloudGcpSettings() *CloudGcpSettings {
 		PriceDisks: map[string]string{
 			"pd-balanced": "Balanced PD Capacity",
 		},
-		PriceHoursPerMonth: 730,
-		PriceMaxAge:        24 * time.Hour,
-		PriceReadTimeout:   45 * time.Second,
-		PriceRetryInterval: time.Minute,
+		PriceHoursPerMonth:         730,
+		PriceAddressNanoUsdPerHour: 5_000_000,
+		PriceMaxAge:                24 * time.Hour,
+		PriceReadTimeout:           45 * time.Second,
+		PriceRetryInterval:         time.Minute,
 	}
 }
 
