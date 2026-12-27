@@ -150,6 +150,7 @@ func (self *StorageMoves) stepHome(job *storageMoveJob, engine *StorageMigration
 		return StorageMoveWaitUnmetered, 0, nil
 	}
 	self.show(job, StorageMoveWaitNone, 0)
+	self.told(job.ctx, job, migration, false)
 	wait, needNanoUsd, err = self.runStep(job, engine, migration, files)
 	switch {
 	case err == nil || errors.Is(err, errStorageMoveStopped):

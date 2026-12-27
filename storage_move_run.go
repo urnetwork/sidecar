@@ -486,6 +486,11 @@ func (self *SidecarMigration) toServers() bool {
 	return self.Stage != "" || self.Whole && self.Reason == SidecarMigrationUpgrade
 }
 
+// Whether this device brings the storage home from our servers.
+func (self *SidecarMigration) fromServers() bool {
+	return self.home() && self.Home.Direction == StorageHomeFromServers && !self.Home.Elsewhere
+}
+
 // Whether the record is only left to say why the move ended before anything had moved. It takes another yes to begin again.
 func (self *SidecarMigration) endedBeforeStop() bool {
 	return self.State == SidecarMigrationFailed && self.Upgrade != nil && self.Upgrade.Ended
@@ -1197,7 +1202,7 @@ func (self *StorageMoves) run(job *storageMoveJob) {
 				}); saveErr != nil {
 					return
 				}
-				if after.toServers() {
+				if after.toServers() || after.fromServers() {
 					self.tell(job.ctx, after, StorageMoveWaitNone)
 				}
 			}
@@ -1480,7 +1485,7 @@ func (self *StorageMoves) show(job *storageMoveJob, wait StorageMoveWait, needNa
 // Tells our servers where the job's move is, where that is news, where they haven't heard for a while, or always. It ends
 // with ctx, so that a pause and a step's end don't wait for an answer.
 func (self *StorageMoves) told(ctx context.Context, job *storageMoveJob, migration *SidecarMigration, always bool) {
-	if !migration.toServers() {
+	if !migration.toServers() && !migration.fromServers() {
 		// our servers show their own moves. Another device learns of this one from the log, which names the new holder
 		return
 	}
@@ -1527,6 +1532,13 @@ func storageMoveReportOf(migration *SidecarMigration, wait StorageMoveWait) Stor
 		} else if report.State == "" {
 			report.State = "moving"
 		}
+	}
+	if migration.fromServers() {
+		// nothing is freed there before all of it has arrived, so what counts is what is here
+		report.Home, report.RepoCount, report.ByteCount = true, int64(len(migration.Repos)), migration.ByteCount
+		report.MovedRepoCount, report.MovedByteCount = migration.HomeProgress()
+		report.MovedRepoCount, report.MovedByteCount = min(report.MovedRepoCount, report.RepoCount), min(report.MovedByteCount, report.ByteCount)
+		return report
 	}
 	for _, repo := range migration.Repos {
 		report.RepoCount += 1
