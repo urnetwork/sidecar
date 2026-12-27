@@ -124,6 +124,11 @@ func (self *goAppSidecarNetwork) publishChoices(ctx context.Context, name string
 		return "", nil, 0, ErrTlsPublishUnavailable
 	}
 	now := self.sidecar.clock.Now()
+	// a program's name ends by itself: a month at most, also where a person's own may stay until they end it
+	bound := time.Duration(aclRequestMaxExpiryMs) * time.Millisecond
+	if planLongest := self.sidecar.publishPlanLongest(ctx); planLongest != 0 {
+		bound = min(bound, planLongest)
+	}
 	audiences, longest := []string{}, time.Duration(0)
 	for _, audience := range goAppAudiences {
 		asked := *plan
@@ -135,7 +140,7 @@ func (self *goAppSidecarNetwork) publishChoices(ctx context.Context, name string
 		if err != nil {
 			continue
 		}
-		if longest == 0 || held < longest {
+		if held = min(held, bound); longest == 0 || held < longest {
 			longest = held
 		}
 		audiences = append(audiences, audience)

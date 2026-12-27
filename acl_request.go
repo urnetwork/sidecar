@@ -389,6 +389,33 @@ func MatchAclRequest(state *AclState, ask *AclGrantAsk, now time.Time) (*AclRequ
 	return nil, ErrAclRequestNoMatch
 }
 
+// The requests rule that takes an ask for the longest time, whatever end the ask names, and that time: several rules may
+// take one ask, as publish_until_ended's stands beside the implicit document's first request.
+func longestAclRequest(state *AclState, ask *AclGrantAsk, now time.Time) (*protocol.AclRequestRule, time.Duration, error) {
+	if state == nil || ask == nil {
+		return nil, 0, fmt.Errorf("%w: an empty ask", ErrAclRequestNoMatch)
+	}
+	asked := *ask
+	asked.ExpiresMs = 0
+	var longest *protocol.AclRequestRule
+	longestMs, refusal := int64(0), ErrAclRequestNoMatch
+	for _, rule := range state.rows.GetRequests() {
+		asked.RuleId = rule.GetRuleId()
+		match, err := MatchAclRequest(state, &asked, now)
+		if err != nil {
+			refusal = err
+			continue
+		}
+		if _, maxMs := aclRequestGrantEnd(match.Rule, 0, now.UnixMilli()); longestMs < maxMs {
+			longest, longestMs = match.Rule, maxMs
+		}
+	}
+	if longest == nil {
+		return nil, 0, refusal
+	}
+	return longest, time.Duration(longestMs) * time.Millisecond, nil
+}
+
 // A grant's end under a requests rule, ms since the epoch, and the longest the rule lets a grant run, in ms: the end
 // asked, else nowMs plus the rule's default lifetime, a rule that leaves a lifetime 0 taking the format's (§8.5's
 // expiresDefault and maxExpiry). MatchAclRequest judges the end against the longest; a GrantActivate's fold takes the

@@ -5,8 +5,8 @@
 // waits for the person's yes, opens the name and ends it.
 //
 //	asked    the port must have a listener, which is not ur or an agent's page; the name must be one label that nobody
-//	         holds; the audience and the time must be within a requests rule of the network's and, on Community, within
-//	         its longest time. All of it is checked here, whatever the app checked
+//	         holds; the audience and the time must be within a requests rule of the network's and within the longest time of
+//	         its plan and its first days, which on a paid plan is no end. All of it is checked here, whatever the app checked
 //	request  tlsPublisher.publish, which a person must answer this time: no grant that stands covers it, and a name that
 //	         no requests rule takes is refused. The request says the whole name and the program on the port besides what
 //	         its action binds (approval_lines_name.go)
@@ -23,7 +23,7 @@
 //	link     where whoever has the link may open it, the publisher makes the link, and the person may ask for a new one,
 //	         which ends the one before (tls_publish_link.go). It is a secret, so it is in the answers and not in the file
 //	own      a name may have an address on a domain of the network's own as well (tls_names_own.go)
-//	end      the person's stop, which needs no approval, the time, or a no. The listener goes first, then the grant
+//	end      the person's stop, which needs no approval, the time where it has one, or a no. The listener goes first, then the grant
 //	restart  nothing opens again by itself. A name that asked or was open is ended as restarted, its request is taken back
 //	         and its grant ended as soon as the network can be reached
 //
@@ -100,7 +100,7 @@ type tlsNamesBackend interface {
 	servicesRead(callback func()) func()
 	// The requests rule that takes the plan at now, and the longest it lets a grant run. ErrAclRequestNoMatch for none.
 	rule(plan *tlsPublishPlan, now time.Time) (ruleId []byte, longest time.Duration, err error)
-	// The longest a name holds on the network's plan, 0 for no bound beyond the rules'.
+	// The longest a name holds on the network's plan and in its first days, 0 for no bound beyond the rules'.
 	planLongest(ctx context.Context) time.Duration
 	// Whether another device of the network holds a grant for this very name.
 	heldElsewhere(plan *tlsPublishPlan, now time.Time) bool
@@ -616,10 +616,13 @@ func (self *tlsNames) publish(ctx context.Context, params *TlsNamePublishParams)
 	}
 
 	now := self.clock.Now()
-	until := now.Add(expires)
+	until := tlsPublishEnd(now, expires)
 	row := &tlsNameRow{TlsName: TlsName{Key: NewId().String(), Name: params.Name, Host: serverNames[0], Url: "https://" + serverNames[0], Port: params.Port,
-		Service: service.name, Audience: params.Audience, UntilMs: until.UnixMilli(), ExpiresMs: params.ExpiresMs, State: TlsNameAsking, Own: own},
+		Service: service.name, Audience: params.Audience, ExpiresMs: params.ExpiresMs, State: TlsNameAsking, Own: own},
 		AskedMs: now.UnixMilli(), NameHost: plan.host, OwnTerms: params.Terms}
+	if expires != AclMaxExpiryNone {
+		row.UntilMs = until.UnixMilli()
+	}
 	runCtx, cancel := context.WithCancel(carryPersonStart(ctx, self.ctx))
 	held := &tlsNameHeld{key: row.Key, service: service, ruleId: ruleId, expires: expires, cancel: cancel, filed: make(chan struct{}), over: make(chan struct{}),
 		settings: &TlsPublishSettings{Host: plan.host, Target: target, Audience: params.Audience, ExpiresAt: until, asksPerson: true,
@@ -1309,17 +1312,9 @@ func (self *sidecarTlsNamesBackend) rule(plan *tlsPublishPlan, now time.Time) ([
 	return tlsPublishRequestRule(state, identity.SidecarId, plan, now)
 }
 
-// See tlsNamesBackend. A plan that can't be read counts as Community, the shorter one.
+// See tlsNamesBackend.
 func (self *sidecarTlsNamesBackend) planLongest(ctx context.Context) time.Duration {
-	if api := self.sidecar.sidecarApi; api != nil {
-		if limits, err := api.Limits(ctx); err == nil && limits.Tier != "free" {
-			return 0
-		}
-	}
-	if settings := self.sidecar.settings.AclWriter; settings != nil && 0 < settings.CommunityPublishMaxExpiry {
-		return settings.CommunityPublishMaxExpiry
-	}
-	return 7 * 24 * time.Hour
+	return self.sidecar.publishPlanLongest(ctx)
 }
 
 // See tlsNamesBackend.

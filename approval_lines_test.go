@@ -1136,6 +1136,10 @@ func TestApprovalLinesSharing(t *testing.T) {
 	if got := testApprovalLinesOf(t, buildTestAction(t, publish)); !slices.Contains(got, "until | word no_end") {
 		t.Errorf("a publish without an end:\n%s", strings.Join(got, "\n"))
 	}
+	publish.ExpiresMillis = AclGrantNoEnd(aclTestNow).UnixMilli()
+	if got := testApprovalLinesOf(t, buildTestAction(t, publish)); !slices.Contains(got, "until | word no_end") {
+		t.Errorf("a publish asked with no end:\n%s", strings.Join(got, "\n"))
+	}
 	if got := testApprovalLinesOf(t, buildTestAction(t, testBuildableActions()["egress_change"])); slices.ContainsFunc(got, func(line string) bool { return strings.HasPrefix(line, "until") }) {
 		t.Errorf("a change of exits:\n%s", strings.Join(got, "\n"))
 	}

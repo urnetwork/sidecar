@@ -304,7 +304,7 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 		publish.result.Audience = tlsPublishAudienceWord(audience)
 		publish.result.VisitorPays = aclVisitorPaysWord(visitorPays)
 		publish.result.OpenRoutes = settings.OpenRoutes
-		publish.result.Expires = time.UnixMilli(stored.Action.GetExpiresMillis()).UTC()
+		publish.result.Expires = tlsPublishExpires(stored.Action.GetExpiresMillis())
 		// turned on again, visitors pay as they agreed, and nothing is left to end
 		publish.result.ChargesToEnd = (publish.result.ChargesToEnd || off) && !tlsRefileVisitorsPay(visitorPays)
 		copied := *publish.result

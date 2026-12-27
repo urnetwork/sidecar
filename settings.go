@@ -248,11 +248,14 @@ type SidecarAlarmSettings struct {
 }
 
 // §8.8's save on a config writer (acl_writer_subjects.go): the bounds it holds a document to where GET /sidecar/limits
-// names no key.
+// names no key, which a public name is held to before anybody is asked (Sidecar.publishPlanLongest).
 type SidecarAclWriterSettings struct {
 	// The longest a publish request may last on Community, §13.9's 7 days (owner decision 41), which the limits route
 	// names no key for. Positive.
 	CommunityPublishMaxExpiry time.Duration
+	// The longest one may last on every plan while the limits route says that the network's first days still run (§21.7):
+	// 24 hours. Positive.
+	FirstDaysPublishMaxExpiry time.Duration
 }
 
 // The alarm settings, DefaultSidecarSettings' where a host left them out.
@@ -1519,6 +1522,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		},
 		AclWriter: &SidecarAclWriterSettings{
 			CommunityPublishMaxExpiry: 7 * 24 * time.Hour,
+			FirstDaysPublishMaxExpiry: 24 * time.Hour,
 		},
 		Storage: DefaultSidecarStorageSettings(),
 
