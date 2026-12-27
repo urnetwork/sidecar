@@ -147,7 +147,9 @@ func (self *MailClient) Vault() (*MailVault, error) {
 	if winner := self.vaults[mailboxId]; winner != nil {
 		return winner, nil
 	}
-	self.vaults[mailboxId] = vault
+	if self.standsWithLock(binding) {
+		self.vaults[mailboxId] = vault
+	}
 	return vault, nil
 }
 
@@ -183,6 +185,9 @@ func (self *MailClient) UsedAt(ctx context.Context, entryId Id) ([]*protocol.Vau
 
 // Writes an entry's fields (MailVault.PutVaultEntry).
 func (self *MailClient) PutVaultEntry(ctx context.Context, entry *protocol.VaultEntry) (*protocol.VaultEntry, error) {
+	if err := self.awaitSeat(ctx, mailSeatMailbox); err != nil {
+		return nil, err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return nil, err
@@ -224,6 +229,9 @@ func (self *MailClient) noteVaultUsedAt(ctx context.Context, address string, dom
 
 // Shreds an entry's every version (MailVault.DeleteVaultEntry).
 func (self *MailClient) DeleteVaultEntry(ctx context.Context, entryId Id) error {
+	if err := self.awaitSeat(ctx, mailSeatMailbox); err != nil {
+		return err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return err

@@ -16,6 +16,9 @@
 //	          refuses a shared target another tip holds, so a rerun takes what the last run brought, and a
 //	          same-named ref the source fast-forwarded comes over suffixed too: import moves no shared ref another
 //	          device's tip holds (8.2.6's refuse row), which leaves the fast-forward to the person (incomplete)
+//	resume    a ref that an earlier run of the move brought whole is left as the destination's people have it since,
+//	          deleted, committed on or rewritten (StorageMergeArgs.GitRefBrought): the migration's record notes each
+//	          one as its import ends
 //	replay    a same-id repo that extended the destination takes a git ref only where the destination lacks it or
 //	          holds its history already; any other stops the replay, ErrStorageMergeConflict, which reopens it as a
 //	          clash whose merge suffixes the ref
@@ -33,6 +36,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -117,6 +121,30 @@ func storageMergeGitTip(ctx context.Context, repo *EvsRepo, refName []byte, dir 
 	return nil, nil
 }
 
+// What a migration's record notes a brought ref by: the first half of the SHA-256, in hex, of the repo it went into, the
+// tip that was brought and the ref's name in the source. A source that moved on since, as one in use again after a stop
+// for room, has another tip and so another mark.
+func storageMergeGitMark(destinationId Id, refName []byte, tip EvsGitOid) string {
+	sum := sha256.Sum256(slices.Concat(destinationId.Bytes(), tip[:], refName))
+	return hex.EncodeToString(sum[:sha256.Size/2])
+}
+
+// The target of this ref's import that an earlier run of the merge left unfinished, nil for none. What stands there is
+// that import's own cut, which goes on, and no other history that the ref would meet.
+func storageMergeGitUnfinished(args *StorageMergeArgs, sourceDir string, tip EvsGitOid) ([]byte, error) {
+	records, err := evsImportRecords(args.Destination.Client().args.Store, args.Destination.RepoId())
+	if err != nil {
+		return nil, err
+	}
+	for _, record := range records {
+		// the directory is this migration's and this ref's alone
+		if record.Dir == sourceDir && record.SourceTip == tip.String() {
+			return record.Target, nil
+		}
+	}
+	return nil, nil
+}
+
 // See the file header.
 func storageMergeGit(ctx context.Context, args *StorageMergeArgs, refName []byte, result *StorageMergeResult) error {
 	if err := storageMergeGitPreflight(args); err != nil {
@@ -150,20 +178,35 @@ func storageMergeGit(ctx context.Context, args *StorageMergeArgs, refName []byte
 	if len(source.Refused) != 0 || source.Rewritten != 0 {
 		return fmt.Errorf("%w: a git ref whose oids export could not keep", ErrStorageMergeRefused)
 	}
+	mark := storageMergeGitMark(args.Destination.RepoId(), refName, source.Tip)
+	if args.GitRefBrought != nil && args.GitRefBrought(mark) {
+		// brought whole by an earlier run: what the destination's people did with it since, a deletion or commits of
+		// their own on it, stands
+		return nil
+	}
 	runner, err := NewEvsGitRunner(ctx, args.GitPath, home, args.Source.Client().settings, nil)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrStorageMergeRefused, err)
 	}
-	target := refName
-	destinationTip, err := storageMergeGitTip(ctx, args.Destination, refName, destinationDir)
+	target, err := storageMergeGitUnfinished(args, sourceDir, source.Tip)
 	if err != nil {
 		return err
+	}
+	var destinationTip *EvsGitOid
+	if target == nil {
+		target = refName
+		if destinationTip, err = storageMergeGitTip(ctx, args.Destination, refName, destinationDir); err != nil {
+			return err
+		}
 	}
 	if destinationTip != nil {
 		if *destinationTip == source.Tip {
 			return nil
 		}
-		if _, err := runner.Run(ctx, sourceDir, "fetch", "--no-tags", destinationDir, gitRef+":refs/ur-merge/destination"); err != nil {
+		// a try knows nothing of the one before, so git may be silent for the longest at once
+		fetch := &EvsGitRunArgs{Dir: sourceDir, SilentTimeout: runner.settings.GitFetchSilentMaxTimeout,
+			Args: []string{"fetch", "--no-tags", "--progress", destinationDir, gitRef + ":refs/ur-merge/destination"}}
+		if _, err := runner.RunWith(ctx, fetch); err != nil {
 			return err
 		}
 		_, err := runner.Run(ctx, sourceDir, "merge-base", "--is-ancestor", source.Tip.String(), destinationTip.String())
@@ -187,7 +230,7 @@ func storageMergeGit(ctx context.Context, args *StorageMergeArgs, refName []byte
 			return nil
 		}
 	}
-	_, err = args.Destination.Import(ctx, &EvsImportArgs{Dir: sourceDir, Ref: gitRef, Target: target})
+	_, err = args.Destination.Import(ctx, &EvsImportArgs{Dir: sourceDir, Ref: gitRef, Target: target, StoreExport: true})
 	if errors.Is(err, ErrEvsImportRefused) || errors.Is(err, ErrEvsNotBuilt) {
 		return fmt.Errorf("%w: %w", ErrStorageMergeRefused, err)
 	}
@@ -195,5 +238,8 @@ func storageMergeGit(ctx context.Context, args *StorageMergeArgs, refName []byte
 		return err
 	}
 	result.Refs += 1
+	if args.NoteGitRef != nil {
+		return args.NoteGitRef(mark)
+	}
 	return nil
 }

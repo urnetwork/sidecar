@@ -266,7 +266,7 @@ func (self *EnclaveOrchestrator) stopAtBalance(ctx context.Context, ref EnclaveI
 	return err
 }
 
-// Drain a bounded page of funded deadlines. Keep
+// Drain a bounded page of funded deadlines and of every room still stopping. Keep
 // trying other rooms if one provider is unavailable. A pending delete
 // continues to require positive confirmation from the provider.
 func (self *EnclaveOrchestrator) ReconcileBalanceStops(ctx context.Context) error {
@@ -313,7 +313,7 @@ func (self *EnclaveStore) dueBalanceStops(ctx context.Context, now time.Time, li
 	err = db.Db(ctx, func(conn operator.DbConn) error {
 		rows, err := conn.Query(ctx, `
 			SELECT network_id, enclave_id, incarnation FROM compute_enclave
-			WHERE state IN ($1, $2) AND balance_stop_time <= $3 AND removed_time IS NULL
+			WHERE (state = $2 OR state = $1 AND balance_stop_time <= $3) AND removed_time IS NULL
                AND (enclave_id, incarnation) > ($4, $5)
 			ORDER BY enclave_id, incarnation LIMIT $6
 		`, int16(enclaveRunning), int16(enclaveStopping), now.UTC().Truncate(time.Microsecond), from.EnclaveId, int64(from.Incarnation), limit)
@@ -345,34 +345,69 @@ func (self *enclaveBrokerInstallation) balanceStopAllowed(ctx context.Context) b
 		engine.deps.EnclaveRecoveryHeld != nil && !engine.deps.EnclaveRecoveryHeld(ctx)
 }
 
-// The installed broker can destroy a room while paid admission is closed.
-// No process without a live quarantine decision acquires that authority.
+// The rooms of an installed broker, which can destroy one while paid admission is closed. Nil in a process without a
+// live quarantine decision, which acquires no such authority.
+func (self *ComputeEngine) enclaveRooms() *EnclaveOrchestrator {
+	broker := self.deps.enclaves
+	if broker == nil || broker.rooms == nil || broker.rooms.installation == nil || self.deps.EnclaveRecoveryHeld == nil {
+		return nil
+	}
+	return broker.rooms
+}
+
 // The balance's stops and an operator's hold's (enclave_hold.go) take turns
 // of their own, so neither waits for the other's provider calls.
 func (self *ComputeEngine) startEnclaveStops() {
-	broker := self.deps.enclaves
-	if broker == nil || broker.rooms == nil || broker.rooms.installation == nil || self.deps.EnclaveRecoveryHeld == nil {
+	rooms := self.enclaveRooms()
+	if rooms == nil {
 		return
 	}
-	rooms := broker.rooms
-	for _, reconcile := range []func(context.Context) error{rooms.ReconcileBalanceStops, rooms.ReconcileHoldStops} {
-		go func() {
-			for self.ctx.Err() == nil && !self.isDraining() {
-				if rooms.installation.balanceStopAllowed(self.ctx) {
-					if err := reconcile(self.ctx); err != nil && self.ctx.Err() == nil {
-						self.log.V(1).Info("[compute] an enclave stop needs another review")
-					}
-				}
-				select {
-				case <-self.ctx.Done():
-					return
-				case <-self.draining:
-					return
-				case <-self.clock.After(rooms.settings.BalanceStopInterval):
+	self.startEnclaveLoop(rooms, rooms.settings.BalanceStopInterval, rooms.ReconcileBalanceStops)
+	self.startEnclaveLoop(rooms, rooms.settings.BalanceStopInterval, rooms.ReconcileHoldStops)
+}
+
+// Every pass an installed broker runs beside its requests.
+func (self *ComputeEngine) startEnclaveLoops() {
+	rooms := self.enclaveRooms()
+	if rooms == nil {
+		return
+	}
+	self.startEnclaveStops()
+	self.startEnclaveLoop(rooms, rooms.settings.ReviewInterval, rooms.ReviewRooms)
+	self.startEnclaveLoop(rooms, rooms.settings.RoomListInterval, func(ctx context.Context) error {
+		_, err := rooms.ReconcileRoomList(ctx)
+		return err
+	})
+	self.startEnclaveLoop(rooms, rooms.settings.SweepInterval, func(ctx context.Context) error {
+		_, err := rooms.SweepRemoved(ctx)
+		return err
+	})
+	if mcp := self.deps.enclaves.mcp; mcp != nil {
+		self.startEnclaveLoop(rooms, rooms.settings.ReviewInterval, func(ctx context.Context) error {
+			_, err := mcp.IdleSweep(ctx)
+			return err
+		})
+	}
+}
+
+// Runs one pass every interval while the installation may act, until the engine drains.
+func (self *ComputeEngine) startEnclaveLoop(rooms *EnclaveOrchestrator, interval time.Duration, pass func(context.Context) error) {
+	go func() {
+		for self.ctx.Err() == nil && !self.isDraining() {
+			if rooms.installation.balanceStopAllowed(self.ctx) {
+				if err := pass(self.ctx); err != nil && self.ctx.Err() == nil {
+					self.log.V(1).Info("[compute] an enclave needs another review")
 				}
 			}
-		}()
-	}
+			select {
+			case <-self.ctx.Done():
+				return
+			case <-self.draining:
+				return
+			case <-self.clock.After(interval):
+			}
+		}
+	}()
 }
 
 // FirstHold has its own ledger transaction. Do not hold a lifecycle row

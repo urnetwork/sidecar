@@ -1,6 +1,6 @@
 // ur record cost (RECORD.md section 13.1; RECORD-M6-08).
 //
-//	ur record cost [--log=<log>] [--since=<time>] [--until=<time>] [--by=<by>] [--map=<file>] [--format=<format>]
+//	ur record cost [--log=<log>] [--since=<time>] [--until=<time>] [--by=<by>] [--map=<file>] [--format=<format>] [--network=<network>]
 //
 // Sums one log's cost entries, the vault by default: per run only the newest, tokens and the amounts harnesses
 // reported. No price is computed, so a self-hosted model shows tokens and no amount, and this is no bill. --by is
@@ -28,7 +28,7 @@ const urMethodRecordCost = "record.cost"
 func init() {
 	registerUrRecordPart(&urRecordPart{
 		word:  "cost",
-		usage: []string{"  ur record cost [--log=<log>] [--since=<time>] [--until=<time>] [--by=<by>] [--map=<file>] [--format=<format>]"},
+		usage: []string{"  ur record cost [--log=<log>] [--since=<time>] [--until=<time>] [--by=<by>] [--map=<file>] [--format=<format>] [--network=<network>]"},
 		run:   runUrRecordCost,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urRecordCostMethods)
@@ -36,6 +36,8 @@ func init() {
 
 // What a report asks, as the method takes it.
 type urRecordCostParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string `json:"network,omitempty"`
 	// a log's name or id; empty is the vault
 	Log         string `json:"log,omitempty"`
 	SinceMillis int64  `json:"since_millis,omitempty"`
@@ -57,11 +59,7 @@ type urRecordCostTarget interface {
 }
 
 func (self *urDaemonNetwork) recordCost(ctx context.Context, params *urRecordCostParams) (*urRecordCostReply, error) {
-	running, err := self.onlySidecar()
-	if err != nil {
-		return nil, err
-	}
-	record, err := running.Record()
+	_, record, err := self.standingRecordOf(ctx, params.Network)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +107,9 @@ func urRecordCostMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 
 // Reads the options, has the daemon sum the log, and prints the rows.
 func runUrRecordCost(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	params := &urRecordCostParams{Log: urOptionString(options, "--log"), By: urOptionString(options, "--by")}
+	params := &urRecordCostParams{
+		Network: urOptionString(options, "--network"), Log: urOptionString(options, "--log"), By: urOptionString(options, "--by"),
+	}
 	if _, err := sidecar.ParseRecordCostBy(params.By); err != nil {
 		return err
 	}
@@ -144,6 +144,6 @@ func runUrRecordCost(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if err != nil {
 		return err
 	}
-	_, err = cli.stdout.Write(formatted)
+	_, err = cli.printed().Write(formatted)
 	return err
 }

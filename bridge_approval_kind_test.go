@@ -16,7 +16,9 @@ import (
 // Each statement judged where it lands, on real decisions under the test's spend check: a map filed under a route's
 // approval is void where before it stood active; a route under an action naming a target_port or an expiry beside its
 // cidrs is void, and so is a map under such an action, which names cidrs; a route under a route's approval and a map
-// under a map's stay active. Each approval's own label fixes its own rule id.
+// under a map's stay active. A map under an action naming what it dials stays active, and is void where the action names
+// another machine or another protocol; one naming none, as an action stored before maps named it, reads as it did. Each
+// approval's own label fixes its own rule id.
 func TestABridgeApprovalFixesTheStatementType(t *testing.T) {
 	net := newTestConfigNet(t)
 	member, laptop, _ := testBridgeCast(net)
@@ -45,6 +47,7 @@ func TestABridgeApprovalFixesTheStatementType(t *testing.T) {
 	}
 	// what a void filing's reason names: the shape check's refusal
 	mapsRefusal, routesRefusal := "names a route's cidrs", "names a map's target_port or expiry"
+	dialRefusal := "names another address or protocol than the map dials"
 	cases := []struct {
 		name string
 		at   uint64
@@ -64,6 +67,14 @@ func TestABridgeApprovalFixesTheStatementType(t *testing.T) {
 			want: BridgeDispositionActive},
 		{name: "a map under a map's approval", at: mapped("map under map", &protocol.CanonicalAction{TargetPort: 22, ExpiresMillis: expires}),
 			want: BridgeDispositionActive},
+		{name: "a map under an approval naming what it dials", at: mapped("map under its dial", &protocol.CanonicalAction{Host: "192.168.9.20", TargetPort: 22}),
+			want: BridgeDispositionActive},
+		{name: "a map under an approval naming another machine", at: mapped("map under another dial", &protocol.CanonicalAction{Host: "127.0.0.1", TargetPort: 22}),
+			want: BridgeDispositionVoid, reason: dialRefusal},
+		{name: "a map under an approval naming another protocol", at: mapped("map under another protocol", &protocol.CanonicalAction{Host: "192.168.9.20/udp", TargetPort: 22}),
+			want: BridgeDispositionVoid, reason: dialRefusal},
+		{name: "a route under an approval naming what a map dials", at: route("route under a dial", &protocol.CanonicalAction{Cidrs: []string{"192.168.0.0/16"}, Host: "192.168.9.20"}),
+			want: BridgeDispositionVoid, reason: "names what a map dials"},
 	}
 	ledger := net.bridgeLedger()
 	for _, c := range cases {

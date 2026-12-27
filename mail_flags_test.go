@@ -259,6 +259,36 @@ func TestMailFlagWriterTicksPastWhatItRead(t *testing.T) {
 	}
 }
 
+// A month whose newest segment does not open, or runs past its bound, still takes its flags: the segment is closed, as
+// one that does not parse is, so no message of the month is left that can be neither read nor trashed. A read that
+// fails is the caller's error.
+func TestMailFlagWriterClosesASegmentThatDoesNotOpen(t *testing.T) {
+	month := MailYearMonth(202611)
+	clock := &mailTestClock{now: time.UnixMilli(1793923200000)}
+	away := errors.New("the store is away")
+	for _, readErr := range []error{ErrEvsSealInvalid, ErrMailStoreTooLarge, away} {
+		held := newMailTestStore()
+		held.put(MailFlagPath(month, 0), []byte("a segment"))
+		store := &mailUnopenedTestStore{mailStore: held, unopened: []string{MailFlagPath(month, 0)}, err: readErr}
+		writer := NewMailFlagWriter(store, NewMailHlc(clock), testMailId(1), DefaultMailStoreSettings())
+		_, err := writer.Apply(t.Context(), []*MailFlagChange{{Month: month, MessageId: testMailId(5), Kind: protocol.MailFlagKind_MAIL_FLAG_TRASH, Set: true}})
+		if readErr == away {
+			if !errors.Is(err, away) || held.file(MailFlagPath(month, 1)) != nil {
+				t.Fatalf("a read that fails: %v", err)
+			}
+			continue
+		}
+		if err != nil || held.file(MailFlagPath(month, 1)) == nil {
+			t.Fatalf("%v: %v", readErr, err)
+		}
+		merger := newMailFlagMerger(nil)
+		merger.addSegment(held.file(MailFlagPath(month, 1)).content)
+		if !merger.flags(testMailId(5)).Trash {
+			t.Fatalf("%v: the flag did not land", readErr)
+		}
+	}
+}
+
 // A racing write between the read and the write: the writer reads again, ticks new clocks past the racer's, and both
 // ops stand.
 func TestMailFlagWriterReadsAgainAfterARacingWrite(t *testing.T) {

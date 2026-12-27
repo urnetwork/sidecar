@@ -168,7 +168,7 @@ func NewFcmVendor(args *FcmVendorArgs) (*FcmVendor, error) {
 		settings: settings,
 		sendUrl:  endpoint.JoinPath("v1", "projects", account.ProjectId, "messages:send").String(),
 		tokenUrl: tokenUrl.String(),
-		client:   &http.Client{Transport: transport, Timeout: settings.RequestTimeout},
+		client:   sidecar.HttpClientWithoutRedirects(&http.Client{Transport: transport, Timeout: settings.RequestTimeout}),
 		clock:    clock,
 	}, nil
 }

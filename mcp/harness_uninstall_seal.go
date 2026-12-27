@@ -31,6 +31,8 @@ type HarnessRemoval struct {
 	files                        *HarnessInstallPlan
 	edits                        *harnessInstallEdits
 	inventory                    []byte
+	// The skills no other install shares, whose folders go once they are empty, and those empty before the removal.
+	skillFiles, emptySkills []*harnessFile
 }
 
 // Release pinned project directories after the preview, including on cancellation.
@@ -38,6 +40,15 @@ func (self *HarnessRemoval) Close() {
 	if self.files != nil {
 		self.files.Close()
 	}
+}
+
+// An install whose seal has no ownership record of its own, so nothing tells ur's writes from the person's. One such
+// seal refuses the whole uninstall it is part of (QD-1810).
+var ErrHarnessUnowned = errors.New("harness install has no first-write ownership record")
+
+// The refusal names the seal's file, which is what the person looks for, and why its record does not serve.
+func harnessUnownedError(seal *HarnessSeal, state string, reason string) error {
+	return fmt.Errorf("%w: %w: %s: %s", ErrHarnessConfig, ErrHarnessUnowned, seal.path(state), reason)
 }
 
 // The source of the executable and template is the checked seal, even after ur has moved.
@@ -157,8 +168,14 @@ func (self *HarnessRemoval) prepare(adapter harnessInstallAdapter, earlier []str
 		}
 	}
 	digest, err := harnessInstallSealDigest(seal)
-	if err != nil || self.edits == nil || self.edits.Seal != digest {
-		return harnessConfigError("no matching first-write record for %s", seal.Harness)
+	if err != nil {
+		return err
+	}
+	if self.edits == nil {
+		return harnessUnownedError(self.seal, args.StateDirectory, "the record is missing")
+	}
+	if self.edits.Seal != digest {
+		return harnessUnownedError(self.seal, args.StateDirectory, "the record describes another install")
 	}
 	hashes := NewHarnessConfigHashes(&HarnessConfigHashesArgs{StateDirectory: args.StateDirectory, Ingest: args.Ingest})
 	self.files.template, err = hashes.templateOf(seal)
@@ -184,7 +201,8 @@ func (self *HarnessRemoval) prepare(adapter harnessInstallAdapter, earlier []str
 func (self *HarnessRemoval) config(file *harnessFile) error {
 	owner, ok := self.edits.Config[file.path]
 	if !ok {
-		return harnessConfigError("unproven configuration edits")
+		// an install that replaced a value of the person's records nothing of that file, since undoing it would lose theirs
+		return harnessUnownedError(self.seal, self.args.StateDirectory, "the install replaced an entry of yours in this file")
 	}
 	if len(owner.Edits) == 0 {
 		return nil
@@ -256,6 +274,9 @@ func (self *HarnessRemoval) skills(adapter harnessInstallAdapter, earlier []stri
 			}
 		}
 		for _, file := range harnessUninstallSkillFiles(dir) {
+			if !shared {
+				self.skillFiles = append(self.skillFiles, file)
+			}
 			digest := self.edits.Skills[file.path]
 			if index == 0 && inventory != nil {
 				if entry, ok := inventory.find(file.kind.(*harnessSkillFile).skill); ok {
@@ -283,7 +304,8 @@ func (self *HarnessRemoval) skills(adapter harnessInstallAdapter, earlier []stri
 			plan.Files = append(plan.Files, &HarnessFilePlan{Path: file.path, Existed: true, Before: before, Mode: mode, Remove: true, file: file})
 		}
 	}
-	return nil
+	self.emptySkills, err = self.emptySkillDirectories(self.skillFiles)
+	return err
 }
 
 // Show the gateway restoration before the plain edits, redacting exporter tokens from both.
@@ -297,6 +319,9 @@ func (self *HarnessRemoval) Diff() string {
 	}
 	if self.files != nil && !self.MissingProject {
 		diff.WriteString(self.files.Diff())
+	}
+	for _, file := range self.emptySkills {
+		fmt.Fprintf(&diff, "remove empty skill directory %q\n", filepath.Dir(file.path))
 	}
 	return diff.String()
 }
@@ -365,6 +390,10 @@ func (self *HarnessRemoval) Write() error {
 		if err := self.apply(file); err != nil {
 			return fmt.Errorf("%s: %w", file.Path, err)
 		}
+	}
+	// before the record goes, which alone proves the folders
+	if err := self.removeSkillDirectories(); err != nil {
+		return err
 	}
 	state := self.args.StateDirectory
 	for _, path := range []string{harnessSkillRecordPath(self.seal, state), self.seal.path(state), harnessInstallEditsPath(self.seal, state)} {

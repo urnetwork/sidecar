@@ -17,7 +17,10 @@
 //	         unused, Microsoft's after 90 days); a connection another device disconnected is gone with its repo
 //
 // A step waits for a wake: an entry the log applied that revokes a device, an authority's installation, or a change of the
-// Sidecar's state. A listing that failed goes again at the next. Nothing here signs or writes evs.
+// Sidecar's state. A listing that failed, evs out of reach among its reasons, goes again by itself after
+// OauthSettings.ReplaceListRetryWait, the wait doubled up to ReplaceListRetryMaxWait while it fails, and at any wake before:
+// the person is not left without the offer until something else happens. A try raises again none of what the ones before it
+// raised. Nothing here signs or writes evs.
 //
 // Safe for concurrent use: stepLock makes one step at a time, held across its I/O; stateLock guards what the wakes hand
 // over, never across I/O. Order: stepLock, then ConnectionReplace's changeLock, then stateLock.
@@ -196,6 +199,7 @@ type connectionLifecycle struct {
 	host            connectionLifecycleHost
 	notes           *connectionNotes
 	settings        *OauthSettings
+	clock           Clock
 	log             Logger
 	emit            func(event SidecarEvent)
 	calendarRevoked func(ctx context.Context, args *CalendarReplaceArgs) error
@@ -215,6 +219,9 @@ type connectionLifecycle struct {
 
 	// one step at a time, held across its I/O
 	stepLock sync.Mutex
+	// each revoked device whose offers were all raised while the listing's note is not written, to the position it was listed
+	// at: the listing goes again where another device's, or the note itself, failed. Guarded by stepLock
+	raised map[Id]uint64
 
 	stateLock sync.Mutex
 	// when api sequenced each revocation this process saw applied
@@ -246,11 +253,13 @@ func newConnectionLifecycle(args *connectionLifecycleArgs) (*connectionLifecycle
 		host:            args.Host,
 		notes:           &connectionNotes{store: args.Notes},
 		settings:        settings,
+		clock:           clockOrReal(args.Clock),
 		log:             log,
 		emit:            emit,
 		calendarRevoked: calendarRevoked,
 		client:          args.Client,
 		wakes:           make(chan struct{}, 1),
+		raised:          map[Id]uint64{},
 		revokedTimes:    map[Id]time.Time{},
 	}
 	var err error
@@ -298,23 +307,40 @@ func (self *connectionLifecycle) close() {
 	<-self.done
 }
 
-// A step at each wake, until the lifecycle's ctx ends.
+// A step at each wake, and after one that failed at the wait's end too, until the lifecycle's ctx ends.
 func (self *connectionLifecycle) run() {
 	defer close(self.done)
+	wait := time.Duration(0)
 	for {
+		stop := func() bool { return false }
+		// nil, which no select takes, where nothing is left to try again
+		var due chan struct{}
+		if 0 < wait {
+			fired := make(chan struct{})
+			due = fired
+			stop = self.clock.AfterFunc(wait, func() { close(fired) })
+		}
 		select {
 		case <-self.ctx.Done():
-			return
 		case <-self.wakes:
+		case <-due:
 		}
-		self.step(self.ctx)
+		stop()
+		if self.ctx.Err() != nil {
+			return
+		}
+		if self.step(self.ctx) == nil {
+			wait = 0
+			continue
+		}
+		wait = min(max(2*wait, self.settings.ReplaceListRetryWait), max(self.settings.ReplaceListRetryMaxWait, self.settings.ReplaceListRetryWait))
 	}
 }
 
 // Takes note of an entry the authority applied, on the follower's goroutine: a step for one that revokes a device, and for
 // an authority's installation (a nil entry).
 func (self *connectionLifecycle) entryApplied(entry *SidecarAuthorityEntry) {
-	if entry == nil {
+	if entry == nil || entry.Landed {
 		self.wake()
 		return
 	}
@@ -349,18 +375,21 @@ func (self *connectionLifecycle) deleted(repoId Id) {
 }
 
 // One step (see the file header): the offers the revocations since the last listing ask for, on a device that is its
-// member's. A device that is no longer one does nothing.
-func (self *connectionLifecycle) step(ctx context.Context) {
+// member's. A device that is no longer one does nothing. The error is a listing's that is to go again.
+func (self *connectionLifecycle) step(ctx context.Context) error {
 	self.stepLock.Lock()
 	defer self.stepLock.Unlock()
 	standing, err := self.host.standing()
 	if err != nil || !standing.Consented || standing.Revoked || standing.MemberRemoved {
-		// nothing verified to act on yet, or a device whose member others removed, or which is itself revoked (QD-1629)
-		return
+		// nothing verified to act on yet, whose arrival wakes the lifecycle, or a device whose member others removed, or which
+		// is itself revoked (QD-1629)
+		return nil
 	}
-	if err := self.listRevoked(ctx, standing); err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
-		self.log.Infof("[connections]this device's offers to replace a revoked device wait for the next wake: %s", err)
+	err = self.listRevoked(ctx, standing)
+	if err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
+		self.log.Infof("[connections]this device's offers to replace a revoked device wait for its next try: %s", err)
 	}
+	return err
 }
 
 // Offers, once, what each newly revoked device of the member could read (see the file header's replace row).
@@ -392,7 +421,7 @@ func (self *connectionLifecycle) listRevoked(ctx context.Context, standing *conn
 	through := listed.Through
 	for _, device := range revoked {
 		through = max(through, device.Position)
-		if device.SidecarId == standing.SidecarId || !capable {
+		if device.SidecarId == standing.SidecarId || !capable || device.Position <= self.raised[device.SidecarId] {
 			continue
 		}
 		// api's time of the revocation, where this process saw its entry applied; else zero, every connection standing then
@@ -418,6 +447,8 @@ func (self *connectionLifecycle) listRevoked(ctx context.Context, standing *conn
 			repoId := offer.RepoId
 			self.emit(SidecarEvent{Kind: SidecarEventConnectionReplace, RepoId: &repoId, SidecarId: &sidecarId})
 		}
+		// the offers above are noted as they are made, and no other: whatever may fail goes before the rest is raised
+		plans := []*ConnectionToReplace{}
 		if self.leave.plans != nil {
 			end, err := self.leave.plans()
 			if err != nil {
@@ -427,10 +458,7 @@ func (self *connectionLifecycle) listRevoked(ctx context.Context, standing *conn
 			if err != nil {
 				return err
 			}
-			for _, plan := range PlansToReplace(entries, args) {
-				repoId := plan.RepoId
-				self.emit(SidecarEvent{Kind: SidecarEventPlanReplace, RepoId: &repoId, SidecarId: &sidecarId})
-			}
+			plans = PlansToReplace(entries, args)
 		}
 		calendarArgs := &CalendarReplaceArgs{
 			RevokedSidecarId:        &sidecarId,
@@ -448,10 +476,16 @@ func (self *connectionLifecycle) listRevoked(ctx context.Context, standing *conn
 		if err := self.calendarRevoked(ctx, calendarArgs); err != nil {
 			return err
 		}
+		for _, plan := range plans {
+			repoId := plan.RepoId
+			self.emit(SidecarEvent{Kind: SidecarEventPlanReplace, RepoId: &repoId, SidecarId: &sidecarId})
+		}
+		self.raised[device.SidecarId] = device.Position
 	}
 	if err := self.notes.write(connectionListedName, &connectionListedNote{Format: connectionNoteFormat, Through: through}); err != nil {
 		return err
 	}
+	clear(self.raised)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

@@ -216,3 +216,73 @@ func TestStreamAcceptorsFirstBytesFollowItsAccept(t *testing.T) {
 		t.Errorf("the acceptor sent %v", sent)
 	}
 }
+
+// A read that finds nothing can still move the window on: credit a sibling held as the stream's last bytes were read has
+// come back since. The peer is sent that window all the same. Kept back, it would come from no later read either, as the
+// state gives each window once, and the peer's writer would wait for as long as the stream stood. The read is held at
+// stream.read_wait.before, past its look at the stream and before a byte of the write that spends the window.
+func TestStreamReadThatFindsNothingSendsTheWindowItMoved(t *testing.T) {
+	settings := testStreamSettings()
+	_, a, b := newTestStreamSides(t, func(adjusted *SidecarProtocolSettings) {
+		adjusted.StreamInitialWindowByteCount = settings.StreamInitialWindowByteCount
+		adjusted.StreamMinWindowByteCount = settings.StreamMinWindowByteCount
+		adjusted.StreamMaxWindowByteCount = settings.StreamMaxWindowByteCount
+		adjusted.StreamPeerCreditByteCount = settings.StreamPeerCreditByteCount
+		adjusted.StreamProcessCreditByteCount = settings.StreamProcessCreditByteCount
+	})
+	opened, accepted := testStreamOpen(t, b, a, testStreamAccepting(t, a, testStreamTarget), nil)
+	t.Cleanup(func() {
+		opened.Close()
+		accepted.Close()
+	})
+	credit := accepted.state.credit
+	// the window the reader's side stands on, and the room it leaves the peer
+	standing := func() (window int64, room int64) {
+		accepted.stateLock.Lock()
+		defer accepted.stateLock.Unlock()
+		return accepted.state.window, int64(accepted.state.maxOffset - accepted.state.consumedOffset)
+	}
+	pass := func(n int64) {
+		t.Helper()
+		if _, err := opened.Write(testStreamBytes(int(n))); err != nil {
+			t.Fatal(err)
+		}
+		testStreamReadFull(t, accepted, int(n))
+	}
+	maxWindow := settings.StreamMaxWindowByteCount
+	window, room := standing()
+	for rounds := 0; window != maxWindow; rounds += 1 {
+		if rounds == 1000 {
+			t.Fatalf("the window grew to %d", window)
+		}
+		pass(8000)
+		window, room = standing()
+	}
+	// at half its window the reader asks for none; below it a sibling holds the credit of another, and the room left is
+	// still too much for the smallest
+	if maxWindow/2 < room {
+		pass(room - maxWindow/2)
+	}
+	siblingByteCount := int64(0)
+	for credit.commit(1) {
+		siblingByteCount += 1
+	}
+	left := settings.StreamMinWindowByteCount * 3 / 4
+	pass(maxWindow/2 - left)
+	if window, room := standing(); window != maxWindow || room != left {
+		t.Fatalf("beside the sibling the window is %d with room for %d, want %d and %d", window, room, maxWindow, left)
+	}
+	credit.release(siblingByteCount)
+
+	arrivals := testHoldBarrierArrivals(t, "stream.read_wait.before", accepted.barrierKey)
+	go accepted.Read(make([]byte, 1))
+	testAwait(t, arrivals, "the read at its wait")
+	written := make(chan testStreamWriteResult, 1)
+	go func() {
+		n, err := opened.Write(testStreamBytes(int(maxWindow / 2)))
+		written <- testStreamWriteResult{n: n, err: err}
+	}()
+	if result := testAwait(t, written, "the write past the old window"); result.err != nil || result.n != int(maxWindow/2) {
+		t.Fatalf("the write past the old window: %d B, %v", result.n, result.err)
+	}
+}

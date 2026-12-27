@@ -374,6 +374,50 @@ func TestListenersListCapKeepsMapsAndForwards(t *testing.T) {
 	}
 }
 
+// Two forwards of one port on two addresses, and two listens of one socket name, are one entry each, so the list still
+// writes, and a hide of another port with it: a file that repeats an entry is one no reader takes. The one bound on every
+// interface is written before one that is not, whatever order the host gives them in.
+func TestListenersListWritesOneOfTwoAlike(t *testing.T) {
+	settings := DefaultListenersSettings()
+	loopback := &ListenersForward{Protocol: testListTcp, Port: 5432, Binds: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, To: "db1:5432"}
+	second := &ListenersForward{Protocol: testListTcp, Port: 5432, Binds: []netip.Addr{netip.MustParseAddr("127.0.0.2")}, To: "db2:5432"}
+	wide := &ListenersForward{Protocol: testListTcp, Port: 5432, Binds: []netip.Addr{netip.IPv4Unspecified()}, To: "db3:5432"}
+	labels := &testListLabels{hides: map[ListenersListedPort]bool{{Protocol: testListTcp, Port: 3000}: true}}
+	for _, c := range []struct {
+		forwards []*ListenersForward
+		to       string
+	}{
+		{forwards: []*ListenersForward{loopback, second}, to: "db1:5432"},
+		{forwards: []*ListenersForward{second, loopback}, to: "db1:5432"},
+		{forwards: []*ListenersForward{loopback, wide}, to: "db3:5432"},
+		{forwards: []*ListenersForward{wide, second, loopback}, to: "db3:5432"},
+	} {
+		list := BuildListenersList(&ListenersInputs{
+			SidecarId: testListSidecarId,
+			Now:       testListNow,
+			Dump:      &ListenersDump{Sockets: []*ListenersSocket{testListSocket(testListTcp, "0.0.0.0", 3000, "node")}},
+			Forwards:  c.forwards,
+			Socks:     []*ListenersSock{{Name: "board"}, {Name: "board"}, {Name: "other"}},
+			Labels:    labels,
+		}, settings)
+		data, err := MarshalListenersFile(list.File, settings)
+		if err != nil {
+			t.Fatalf("the list does not write: %v", err)
+		}
+		file, err := ParseListenersFile(data, testListSidecarId, settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		forward := testListEntry(file.GetEntries(), protocol.ListenersEntryKind_LISTENERS_ENTRY_KIND_FORWARD, testListTcp, 5432)
+		if len(file.GetEntries()) != 3 || forward.GetTo() != c.to {
+			t.Errorf("wrote %v, want one forward to %s and two names", file.GetEntries(), c.to)
+		}
+		if testListEntry(file.GetEntries(), protocol.ListenersEntryKind_LISTENERS_ENTRY_KIND_SOCKET, testListTcp, 3000) != nil {
+			t.Error("the hidden port is still in the file")
+		}
+	}
+}
+
 // An expired map, an ICMP map, an every-port map and a map past the cap's ports list nothing more; a map's range maps by
 // offset.
 func TestListenersListMaps(t *testing.T) {

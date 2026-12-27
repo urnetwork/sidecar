@@ -138,6 +138,8 @@ type urTunWindowsAdapter struct {
 	name   string
 	index4 uint32
 	index6 uint32
+	// its IANA interface type
+	interfaceType uint32
 	// the interface metrics, which a route's own adds to
 	metric4   uint32
 	metric6   uint32
@@ -173,6 +175,7 @@ type urTunWindowsSystem struct {
 }
 
 var _ urTunSystem = (*urTunWindowsSystem)(nil)
+var _ urTunPastEndSystem = (*urTunWindowsSystem)(nil)
 
 func newUrTunWindowsSystem(settings *urTunSettings, log sidecar.Logger) urTunSystem {
 	if settings == nil {
@@ -260,6 +263,13 @@ func (self *urTunWindowsSystem) Open(name string, mtu int) (urTunInterface, erro
 		return nil, fmt.Errorf("the adapter's MTU did not set (%w)", urTunWindowsError(err))
 	}
 	return iface, nil
+}
+
+// Removes the resolver's rule a past tun of the adapter name left (urTunPastEndSystem).
+func (self *urTunWindowsSystem) ClearPastEnd(name string) {
+	if err := self.resolver.Remove(urTunWindowsRuleName(name)); err != nil && self.log.V(1).Enabled() {
+		self.log.Infof("[tun]a past end's resolver rule did not come off: %v", err)
+	}
 }
 
 // The adapter named name, nil for none.
@@ -558,12 +568,13 @@ func (self *urTunWindowsIphlpapi) Adapters() ([]urTunWindowsAdapter, error) {
 	adapters := []urTunWindowsAdapter{}
 	for entry := (*windows.IpAdapterAddresses)(unsafe.Pointer(&buffer[0])); entry != nil; entry = entry.Next {
 		adapter := urTunWindowsAdapter{
-			luid:    entry.Luid,
-			name:    windows.UTF16PtrToString(entry.FriendlyName),
-			index4:  entry.IfIndex,
-			index6:  entry.Ipv6IfIndex,
-			metric4: entry.Ipv4Metric,
-			metric6: entry.Ipv6Metric,
+			luid:          entry.Luid,
+			name:          windows.UTF16PtrToString(entry.FriendlyName),
+			index4:        entry.IfIndex,
+			index6:        entry.Ipv6IfIndex,
+			interfaceType: entry.IfType,
+			metric4:       entry.Ipv4Metric,
+			metric6:       entry.Ipv6Metric,
 		}
 		for unicast := entry.FirstUnicastAddress; unicast != nil; unicast = unicast.Next {
 			if address, ok := urTunWindowsSocketAddress(unicast.Address); ok {

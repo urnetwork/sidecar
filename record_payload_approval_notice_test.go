@@ -47,9 +47,13 @@ func (self *testNoticeOwner) ReadSlot(context.Context, Id, Id) (*RecordSlot, err
 	return &self.slot, nil
 }
 
+// The variant of testEnrolledNotices whose cancel an admin signed that the
+// request does not ask.
+const testNoticesCancelOfAnother = "a cancel of another"
+
 // Real unpublished enrollment, reader and local sealed scratch. Supply
 // just the record stream and notice files locally. Keep the live route.
-func testEnrolledNotices(t *testing.T, limit string) *testNoticeOwner {
+func testEnrolledNotices(t *testing.T, variant string) *testNoticeOwner {
 	t.Helper()
 	f := newTestPayloadEnrollmentFixture(t)
 	world := f.world
@@ -102,8 +106,13 @@ func testEnrolledNotices(t *testing.T, limit string) *testNoticeOwner {
 	add(RecordKindApprovalDecision, &bridge.Signed{
 		Type: uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION), Body: testRecordStored(t, decision),
 	})
+	canceller, cancel := member, testRecordStored(t, &protocol.ApprovalCancel{ApprovalId: b.Bytes()})
+	if variant == testNoticesCancelOfAnother {
+		canceller = world.net.device("directory admin device", world.AdminMemberId)
+	}
 	add(RecordKindApprovalCancel, &bridge.Signed{
-		Type: uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL), Body: testRecordStored(t, &protocol.ApprovalCancel{ApprovalId: b.Bytes()}),
+		Type: uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL), Body: cancel, SignerId: canceller.sidecarId.Bytes(),
+		Signature: testRecordSigningKey(canceller.key).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, cancel),
 	})
 	bad := testNoticeProjectionRequest(t, c, now+1000)
 	bad.PayloadSha256[0] ^= 1
@@ -111,9 +120,11 @@ func testEnrolledNotices(t *testing.T, limit string) *testNoticeOwner {
 	add(RecordKindApproval, testNoticeProjectionRequest(t, c, now+1000))
 	add(RecordKindApproval, testNoticeProjectionRequest(t, c, now+2000))
 	add(RecordKindApproval, testNoticeProjectionRequest(t, a, now+1000))
-	add(RecordKindApproval, testNoticeProjectionRequest(t, b, now+1000))
+	asked := testNoticeProjectionRequest(t, b, now+1000)
+	asked.Approvers = [][]byte{world.MemberId.Bytes()}
+	add(RecordKindApproval, asked)
 	add(RecordKindNote, &protocol.CoordinationBody{Text: "unrelated"})
-	switch limit {
+	switch variant {
 	case "rows":
 		f.limits.noticeRows--
 	case "bytes":
@@ -207,6 +218,28 @@ func TestRecordPayloadApprovalNotices(t *testing.T) {
 	if len(w.notices.alarmed) != 1 || slices.Contains(w.events, "first") ||
 		len(w.events) != 17 || w.events[8] != "alarm" {
 		t.Fatalf("wrong alarm or erased access: %v", w.events)
+	}
+}
+
+// An enrolled vault holds whatever its writers file too. A cancel of a
+// member the request does not ask leaves it its pending notice, and the
+// bytes it was judged by do not outlive the read.
+func TestRecordPayloadNoticesTakeOnlyAnswersThatClose(t *testing.T) {
+	for _, variant := range []string{"", testNoticesCancelOfAnother} {
+		w := testEnrolledNotices(t, variant)
+		requests, err := w.notices.requests(t.Context(), w.binding.owner.logId)
+		a, b, c := requests[Id{1}], requests[Id{2}], requests[Id{3}]
+		if err != nil || len(requests) != 3 || a == nil || b == nil || c == nil {
+			t.Fatalf("%q: %d requests: %v", variant, len(requests), err)
+		}
+		if !a.decided || a.cancelled || b.decided || b.cancelled != (variant == "") || c.decided || c.cancelled {
+			t.Errorf("%q: decided and cancelled: %t %t, %t %t, %t %t", variant, a.decided, a.cancelled, b.decided, b.cancelled, c.decided, c.cancelled)
+		}
+		for id, request := range requests {
+			if request.stored != nil || request.closings != nil {
+				t.Errorf("%q: request %s keeps the bytes it was judged by", variant, id)
+			}
+		}
 	}
 }
 

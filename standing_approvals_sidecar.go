@@ -64,6 +64,11 @@ func (self *Sidecar) StandingApprovals() (*StandingApprovals, error) {
 	} else {
 		add(standingRepositories(setup))
 	}
+	if assistants, err := self.Assistants(); err != nil {
+		add(standingApprovalUnread([]StandingApprovalKind{StandingApprovalAssistant}, err))
+	} else {
+		add(assistants.standing(identity.SidecarId, self.clock))
+	}
 	add(&standingApprovalSource{kinds: []StandingApprovalKind{StandingApprovalTemplate}, read: approvals.templates})
 	// nil on a device that finishes nothing itself, which may still end what another one does
 	harness, _ := self.Harness()

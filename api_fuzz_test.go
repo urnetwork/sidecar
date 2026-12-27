@@ -19,12 +19,17 @@ import (
 	"testing"
 )
 
-// What a *SidecarApiError of route, status and code says, which is all it may say.
-func sidecarApiErrorText(route string, status int, code string) string {
-	if code == "" {
-		return fmt.Sprintf("sidecar api %s refused: %d", route, status)
+// What a *SidecarApiError of route, status, code and refusal says, which is all it may say: a refusal's part is the
+// limit's sentence (DESIGN 20.7).
+func sidecarApiErrorText(route string, status int, code string, refusal *QuotaRefusal) string {
+	text := fmt.Sprintf("sidecar api %s refused: %d", route, status)
+	if code != "" {
+		text += " " + code
 	}
-	return fmt.Sprintf("sidecar api %s refused: %d %s", route, status, code)
+	if sentence := LimitSentence(refusal); sentence != "" {
+		text += ": " + sentence
+	}
+	return text
 }
 
 func FuzzSidecarApiError(f *testing.F) {
@@ -45,6 +50,8 @@ func FuzzSidecarApiError(f *testing.F) {
 		{status: 503, body: ``, retryAfter: "Thursday, 01-Jan-26 00:00:30 GMT"},
 		{status: 503, body: ``, retryAfter: "Thu Jan  1 00:00:30 2026"},
 		{status: 500, body: `Synthetic text`, retryAfter: "99999999999999999999999"},
+		{status: 429, body: `{"limit_key":"dns_entries","limit":5,"used":5,"upgrade":true}`},
+		{status: 402, body: `{"limit_key":"Synthetic Key","limit":1,"used":1,"upgrade":false}`},
 	} {
 		f.Add(seed.status, []byte(seed.body), seed.retryAfter)
 	}
@@ -63,8 +70,16 @@ func FuzzSidecarApiError(f *testing.F) {
 		if apiErr.Code != "" && !isSidecarApiCode(apiErr.Code) {
 			t.Fatalf("code %q", apiErr.Code)
 		}
-		if text := apiErr.Error(); text != sidecarApiErrorText(route, status, apiErr.Code) {
-			t.Fatalf("the error says more than its route, status and code: %q", text)
+		if text := apiErr.Error(); text != sidecarApiErrorText(route, status, apiErr.Code, apiErr.QuotaRefusal) {
+			t.Fatalf("the error says more than its route, status, code and limit: %q", text)
+		}
+		if refusal := apiErr.QuotaRefusal; refusal != nil && refusal.LimitKey != "" && !LimitKeyKnown(refusal.LimitKey) && !isSidecarApiCode(refusal.LimitKey) {
+			// a key that is no code is the server's text, and the sentence is the same for any
+			other := *refusal
+			other.LimitKey = "another key"
+			if sentence := LimitSentence(refusal); sentence != LimitSentence(&other) {
+				t.Fatalf("the limit's sentence shows the key %q: %q", refusal.LimitKey, sentence)
+			}
 		}
 		if !json.Valid(body) {
 			if apiErr.Code != "" {
@@ -155,8 +170,8 @@ func FuzzSidecarApiReplies(f *testing.F) {
 				if apiErr.Route != route || apiErr.Status != wantStatus || apiErr.Code != "" && !isSidecarApiCode(apiErr.Code) {
 					t.Fatalf("%s: %+v", route, apiErr)
 				}
-				if err.Error() != sidecarApiErrorText(route, wantStatus, apiErr.Code) {
-					t.Fatalf("%s: the error says more than its route, status and code: %q", route, err)
+				if err.Error() != sidecarApiErrorText(route, wantStatus, apiErr.Code, apiErr.QuotaRefusal) {
+					t.Fatalf("%s: the error says more than its route, status, code and limit: %q", route, err)
 				}
 				return false
 			}

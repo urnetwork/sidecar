@@ -149,16 +149,6 @@ func (self *AclState) requesterFor(ask *AclGrantAsk, nowMs int64) *aclSidecarSta
 	return &asking
 }
 
-// Who the owner slot of a requester names at now: subjectOwner's, or an agents' enclave's live sponsor, whose device it
-// is, so that what is asked there waits for them and not for an admin.
-func (self *AclState) requesterOwner(subject AclSubject, now time.Time) (Id, bool) {
-	if owner, hasOwner := self.subjectOwner(subject); hasOwner {
-		return owner, true
-	}
-	sponsor := self.harnessEnclaveMember(subject, now)
-	return sponsor, sponsor != (Id{})
-}
-
 // The signer of a statement about a grant: statementSigner's, or the agents' enclave that the grant is about, for a
 // publish of its own. It signs no other statement, and this answers its state as rows hold it, with no class, so that
 // it passes for nobody's approver and no admin.

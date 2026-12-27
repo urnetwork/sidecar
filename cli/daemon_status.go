@@ -1,8 +1,8 @@
 // What `ur status` reads through each hosted network's clients (daemon_clients.go), which fill the seams of
 // status_coverage.go and status_versionless.go:
 //
-//	coverage     the network's designated indexers and that ur keeps no full copy yet (sidecar.EvsMirrorStatusLines),
-//	             from the config state this device holds
+//	coverage     what this device mirrors, which repos nobody does and the network's indexers (Sidecar.MirrorStatusLines),
+//	             from the config state this device holds and the mirrors the clients keep
 //	path epochs  each ref whose names wait for new keys (sidecar.EvsClient.PathEpochStatusLines), from the heads this
 //	             device verified
 //	versionless  each repo's storage (sidecar.EvsRepo.StorageStatus) and, beside it, the search index's share
@@ -42,20 +42,17 @@ func init() {
 	urStatusSections = append(urStatusSections, printUrStatusPathEpoch)
 }
 
-// urDaemonCoverage's. No program keeps a mirror yet, so the lines claim none, whatever is designated.
+// urDaemonCoverage's, from the mirrors bound to running.
 func urNetworkCoverageLines(ctx context.Context, running *sidecar.Sidecar) ([]string, error) {
 	follower := running.ConfigFollower()
 	identity := running.Identity()
 	if follower == nil || identity == nil {
 		return nil, errors.New("this device follows no config of the network yet")
 	}
-	state := follower.VerifiedState()
-	if state == nil {
+	if follower.VerifiedState() == nil {
 		return nil, errors.New("this device has not checked the network's log yet")
 	}
-	return sidecar.EvsMirrorStatusLines(ctx, &sidecar.EvsMirrorStatusArgs{
-		State: state, SidecarId: identity.SidecarId, Services: sidecar.ConfigIndexerServicesOpener(follower.RepoKeyAt), NoMirrors: true,
-	})
+	return running.MirrorStatusLines(ctx)
 }
 
 // One network's count of its storage, kept between two calls of ur status. Safe for concurrent use.

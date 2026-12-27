@@ -6,6 +6,8 @@
 //   - capacity and engine_failed, the router's codes for a provider at capacity and a transport or engine failure, are
 //     retried HarnessSettings.RetryCount times from RetryBase, doubling, at the broker's time where it gives one,
 //     always on the same model (R-INFER-3), with Pi's auto_retry_start and auto_retry_end.
+//   - a time past RetryMaxWait, which a provider's host may name as it likes, is not waited for: the call ends as one
+//     whose retries ran out, its error saying when it may be made again.
 //   - context_length compacts the context (compaction_start's reason overflow) and calls again, once.
 //   - insufficient_quota with reason held waits for the broker's time and calls again, HeldRetryCount times, offering
 //     nothing, then reports. Where the network's own open calls hold it (InferHeldNetworkCalls), nothing was sent or
@@ -53,8 +55,21 @@ func (self *harnessAgent) retryTime(now time.Time, attempt int, failure *InferEr
 	return retryTime
 }
 
-// Waits on the Harness's clock until at, which a wait sets for that time itself (QD-1425), false where ctx ended
-// first.
+// failure as a run may wait it out from now, and whether it may: not where the time it names is past RetryMaxWait, the
+// error then saying that time, since the agent is not held for it.
+func (self *harnessAgent) retryWithin(now time.Time, failure *InferError) (*InferError, bool) {
+	if failure.RetryAtMs <= now.Add(max(0, self.harness.settings.RetryMaxWait)).UnixMilli() {
+		return failure, true
+	}
+	late := *failure
+	late.Message = fmt.Sprintf("%s; it takes calls again at %s", failure.Message,
+		time.UnixMilli(failure.RetryAtMs).UTC().Format(time.RFC3339))
+	return &late, false
+}
+
+// Waits on the Harness's clock until at, which a wait sets for that time itself (QD-1425), false where ctx or the run's
+// own time ended first. An item's time is not its run's: a program with a deadline for each item (§35.12) and none of its
+// own needs its model again to leave the item whose time is up, so the wait goes on past that.
 func (self *harnessAgent) waitUntil(ctx context.Context, at time.Time, row string) bool {
 	return self.waitUntilOn(ctx, at, row, harnessWaitRegister[row].wait)
 }
@@ -66,6 +81,9 @@ func (self *harnessAgent) waitUntilOn(ctx context.Context, at time.Time, row str
 	}
 	operation := self.beginWorkOperation("waiting to retry", true)
 	defer operation.finish()
+	if self.spec != nil && 0 < self.spec.programItemWindow && self.deadlineSnapshot(self.harness.clock.Now()).Due.IsZero() {
+		ctx = context.WithValue(ctx, harnessPastRunLimitKey{}, true)
+	}
 	wait := &HarnessWait{Row: row, Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsAgent,
 		On: on, RunId: self.run.Id(), AgentId: self.id, Deadline: at}
 	return self.harness.Wait(ctx, wait, nil, func() error { return nil }) == nil
@@ -88,6 +106,11 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 		message, failure, fatal := self.call(ctx, !keepModel)
 		keepModel = false
 		if fatal != nil {
+			if errors.Is(fatal, errHarnessWaitRunLimit) {
+				if end := self.cutEnd(ctx); end != nil {
+					return nil, end
+				}
+			}
 			return nil, self.fatalEnd(ctx, fatal)
 		}
 		if failure == nil {
@@ -110,6 +133,10 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 				return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: stop.Error(), cause: stop}
 			}
 		}
+		mayWait := true
+		if harnessRetryable(failure.Code) || failure.Code == InferErrorInsufficientQuota && failure.Reason == InferQuotaReasonHeld {
+			failure, mayWait = self.retryWithin(self.harness.clock.Now(), failure)
+		}
 		switch {
 		case failure.Code == InferErrorModelRefused && failure.Reason == inferRefusedRuleSelectionChanged && !reselected:
 			// nothing was sent: the context is built again once from the model's current verified record, a model
@@ -121,13 +148,15 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 			if 0 < retries {
 				self.emit(NewHarnessAutoRetryEndEvent(false, retries, failure.Error()))
 			}
-		case harnessRetryable(failure.Code) && retries < self.harness.settings.RetryCount:
+		case harnessRetryable(failure.Code) && mayWait && retries < self.harness.settings.RetryCount:
 			retries += 1
 			now := self.harness.clock.Now()
 			retryTime := self.retryTime(now, retries, failure)
 			self.emit(NewHarnessAutoRetryStartEvent(retries, self.harness.settings.RetryCount, retryTime.Sub(now).Milliseconds(), failure.Error()))
 			if !self.waitUntil(ctx, retryTime, "K-7") {
-				return nil, self.aborted()
+				if end := self.cutEnd(ctx); end != nil {
+					return nil, end
+				}
 			}
 			continue
 		case harnessRetryable(failure.Code) && 0 < retries:
@@ -152,11 +181,13 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 				return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error(), cause: failure}
 			}
 			if !self.waitUntilOn(ctx, retryTime, "K-8", "another call to end") {
-				return nil, self.aborted()
+				if end := self.cutEnd(ctx); end != nil {
+					return nil, end
+				}
 			}
 			continue
 		case failure.Code == InferErrorInsufficientQuota && failure.Reason == InferQuotaReasonHeld:
-			if heldRetries < self.harness.settings.HeldRetryCount {
+			if mayWait && heldRetries < self.harness.settings.HeldRetryCount {
 				heldRetries += 1
 				// the broker's time, none going again at once
 				var retryTime time.Time
@@ -164,11 +195,13 @@ func (self *harnessAgent) callWithRecovery(ctx context.Context) (*HarnessPiMessa
 					retryTime = time.UnixMilli(failure.RetryAtMs)
 				}
 				if !self.waitUntil(ctx, retryTime, "K-8") {
-					return nil, self.aborted()
+					if end := self.cutEnd(ctx); end != nil {
+						return nil, end
+					}
 				}
 				continue
 			}
-			// held past its retries: reported, nothing offered
+			// held past its retries, or for longer than a run waits: reported, nothing offered
 			return nil, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error(), cause: failure}
 		case failure.Code == InferErrorDisclosureRequired && failure.Reason != InferDisclosureReasonDeclined:
 			acknowledged, end := self.askDisclosure(ctx, failure)
@@ -223,6 +256,10 @@ func (self *harnessAgent) askDisclosure(ctx context.Context, failure *InferError
 		return true, nil
 	case ctx.Err() != nil:
 		return false, self.aborted()
+	case errors.Is(err, errHarnessWaitRunLimit):
+		if end := self.cutEnd(ctx); end != nil {
+			return false, end
+		}
 	case InferErrorCodeOf(err) == InferErrorDisclosureRequired:
 		required := &InferError{}
 		if errors.As(err, &required) && required.Reason == InferDisclosureReasonDeclined {

@@ -178,8 +178,8 @@ func newTestUrGatewayWorld(t *testing.T, lines ...string) *testUrGatewayWorld {
 	directory := shortTestDirectory(t)
 	fake := newTestUrGatewayDaemon()
 	daemon := startTestUrMethodsDaemon(t, directory, &testUrDaemonTarget{}, fake.methods()...)
-	home := t.TempDir()
-	state := t.TempDir()
+	home := syncedTestDirectory(t)
+	state := syncedTestDirectory(t)
 	runner := &testUnitRunner{}
 	cli := newUnitTestUrCli(t, daemon.socketPath, home, runner)
 	stdout, stderr := &strings.Builder{}, &strings.Builder{}

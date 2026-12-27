@@ -25,6 +25,14 @@ func sidecarAuthorityStop(authority SidecarAuthority) *ConfigForkError {
 	return configAuthority.client.Fork()
 }
 
+// The stop of sidecarAuthorityStop where it is a hold at a feature this release lacks, nil for every other.
+func sidecarAuthorityHold(authority SidecarAuthority) *ConfigForkError {
+	if stop := sidecarAuthorityStop(authority); stop.Held() {
+		return stop
+	}
+	return nil
+}
+
 // Whether a statement of the type only takes rights away.
 func signedTypeTakesRightsAway(signedType bridge.SignedType) bool {
 	switch signedType {

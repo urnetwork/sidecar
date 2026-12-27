@@ -63,6 +63,29 @@ func daemonLoginRuntimeDirectory(base string, uid int) string {
 	return directory
 }
 
+// The variable DaemonSocketPath reads here, as NAME=value, for a process that runs in a cleaned environment and dials
+// this one's daemon: a mount's git hook. None where this process holds none, so both take the fallback.
+func DaemonSocketEnvironment() []string {
+	return daemonSocketEnvironmentFor(runtime.GOOS, os.Getenv)
+}
+
+// DaemonSocketEnvironment with its system as arguments, for a test.
+func daemonSocketEnvironmentFor(goos string, getEnvironment func(string) string) []string {
+	name := daemonSocketVariable(goos)
+	if value := getEnvironment(name); value != "" {
+		return []string{name + "=" + value}
+	}
+	return nil
+}
+
+// The variable that names the directory a daemon's socket is under on goos.
+func daemonSocketVariable(goos string) string {
+	if goos == "darwin" {
+		return "TMPDIR"
+	}
+	return "XDG_RUNTIME_DIR"
+}
+
 // DaemonSocketPath with its system as arguments, for a test.
 func daemonSocketPathFor(instance string, goos string, getEnvironment func(string) string, uid int) (string, error) {
 	if !isSidecarInstanceName(instance) {
@@ -70,13 +93,7 @@ func daemonSocketPathFor(instance string, goos string, getEnvironment func(strin
 	}
 	name := instance + ".sock"
 	fallback := filepath.Join("/tmp", "ur-"+strconv.Itoa(uid), name)
-	base := ""
-	switch goos {
-	case "darwin":
-		base = getEnvironment("TMPDIR")
-	default:
-		base = getEnvironment("XDG_RUNTIME_DIR")
-	}
+	base := getEnvironment(daemonSocketVariable(goos))
 	if base == "" || !filepath.IsAbs(base) {
 		return fallback, nil
 	}
@@ -109,8 +126,8 @@ func prepareDaemonSocketDirectory(directory string) error {
 }
 
 // Listens on socketPath, removing a socket a killed daemon left. The caller holds the instance's lock, so no live
-// daemon owns the path.
-func listenDaemon(socketPath string) (net.Listener, error) {
+// daemon owns the path. The room for what a client leaves unread is the client's to ask for here (startDaemonClient).
+func listenDaemon(socketPath string, settings *SidecarLocalSettings) (net.Listener, error) {
 	if daemonSunPathMaxByteCount(runtime.GOOS) < len(socketPath) {
 		return nil, fmt.Errorf("the socket path is past sun_path's %d bytes", daemonSunPathMaxByteCount(runtime.GOOS))
 	}

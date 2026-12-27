@@ -81,7 +81,7 @@ type HarnessRemoteSubagent struct {
 	reach  *harnessCrossingView
 	budget *harnessRemoteSubagentBudget
 	// what a wait reads
-	watch *HarnessSubagent
+	watch *harnessRemoteWatch
 	// closed once the run is over and its budget settled
 	finished chan struct{}
 
@@ -167,7 +167,7 @@ func (self *Harness) StartRemoteSubagent(ctx context.Context, start *HarnessRemo
 	}
 	subagent := &HarnessRemoteSubagent{harness: self, asker: asker, origin: HarnessUnknownOrigin(harnessSubagentSender(asker)),
 		target: target, reach: reach, budget: budget, finished: make(chan struct{}),
-		watch: &HarnessSubagent{asker: asker, clock: self.clock, changed: make(chan struct{})}}
+		watch: newHarnessRemoteWatch(self.clock, 0)}
 	use := &harnessRemoteSubagentUse{action: action,
 		run: func(ctx context.Context) error { return subagent.start(ctx, start.Model, start.Task) },
 		// the call that asked went away while its use was taken: nobody would ever wait on the run
@@ -429,6 +429,7 @@ func (self *HarnessRemoteSubagent) start(ctx context.Context, model string, task
 	if err != nil {
 		return err
 	}
+	self.watch.heard(nil, nil, marks)
 	agent, err := h.startAgent(ctx, &HarnessAgentSpec{Model: model, Asker: self.asker, BillingAgentId: self.asker.AgentId,
 		Budget: &HarnessBudget{RunNanoUsd: limit}}, &harnessAgentStart{carries: self, marks: marks})
 	if err != nil {
@@ -582,11 +583,7 @@ func (self *HarnessRemoteSubagent) finish() {
 	}
 	self.budget.settle(spent)
 	self.agent.endCarried(self.message, end)
-	self.watch.stateLock.Lock()
-	self.watch.result, self.watch.stop, self.watch.settled, self.watch.prompt = text, stop, true, nil
-	close(self.watch.changed)
-	self.watch.changed = make(chan struct{})
-	self.watch.stateLock.Unlock()
+	self.watch.end(text, stop, end.errorMessage)
 	close(self.finished)
 }
 
@@ -619,13 +616,15 @@ func (self *HarnessRemoteSubagent) heard(result *harnessChildCompletion, offer *
 	if self == nil {
 		return asked == nil
 	}
-	if asked == nil || result.Ended != (asked.Stop != "") || asked.Stop != "" && !harnessAskedWord(asked.Stop) {
+	if asked == nil || asked.Marks&^harnessMarkAll != 0 || result.Ended != (asked.Stop != "") || asked.Stop != "" && !harnessAskedWord(asked.Stop) {
 		return false
 	}
 	var prompt *HarnessSubagentPrompt
 	if asked.Prompt != nil {
-		if _, err := ParseId(asked.Prompt.ApprovalId); err != nil || !harnessAskedWord(asked.Prompt.Kind) ||
-			self.harness.settings.ResultCapByteCount < len(asked.Prompt.Text) {
+		// a call that waits for something else than an approval has neither its id nor a kind
+		_, err := ParseId(asked.Prompt.ApprovalId)
+		approval := err == nil && harnessAskedWord(asked.Prompt.Kind)
+		if !approval && (asked.Prompt.ApprovalId != "" || asked.Prompt.Kind != "") || self.harness.settings.ResultCapByteCount < len(asked.Prompt.Text) {
 			return false
 		}
 		copied := *asked.Prompt
@@ -646,21 +645,13 @@ func (self *HarnessRemoteSubagent) heard(result *harnessChildCompletion, offer *
 			say.done <- nil
 		}
 	}
-	self.watch.stateLock.Lock()
-	defer self.watch.stateLock.Unlock()
-	news := false
+	tools := []string{}
 	for _, tool := range asked.Tools {
 		if slices.Contains(offer.Tools, tool) {
-			self.watch.tools, news = append(self.watch.tools, tool), true
+			tools = append(tools, tool)
 		}
 	}
-	if (prompt == nil) != (self.watch.prompt == nil) || prompt != nil && prompt.ApprovalId != self.watch.prompt.ApprovalId {
-		self.watch.prompt, news = prompt, true
-	}
-	if news {
-		close(self.watch.changed)
-		self.watch.changed = make(chan struct{})
-	}
+	self.watch.heard(tools, prompt, asked.Marks|result.Marks&harnessMarkAll)
 	return true
 }
 
@@ -690,10 +681,10 @@ func HarnessRemoteSteerUnheard(err error) bool {
 	return errors.As(err, &unheard)
 }
 
-// The marks of the run that asks, as its file has them now; none for a session with no run.
+// The marks of the run that asks, as its file has them now; every mark for a session with no run (Harness.askerMarks).
 func (self *HarnessRemoteSubagent) askerMarks() (HarnessMark, error) {
 	if self.asker.RunId == nil {
-		return 0, nil
+		return harnessMarkAll, nil
 	}
 	names, err := self.harness.runs.Marks(*self.asker.RunId)
 	if err != nil {

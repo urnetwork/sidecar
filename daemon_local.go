@@ -34,6 +34,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // A local service the daemon runs (§5.8).
@@ -98,6 +99,11 @@ type DaemonLocalListenArgs struct {
 	// The certificate a plaintext service serves off loopback. Nil: such a service stays on loopback, and Listen
 	// naming any other address is refused. Read for git's http, submission and IMAP only.
 	Tls *tls.Config
+	// How long an address waits after an accept that failed for now, as while the process is out of descriptors, before
+	// it accepts again: SidecarLocalSettings.AcceptRetryDelay. Zero or less: such a failure ends the address.
+	AcceptRetryDelay time.Duration
+	// The wait's clock, nil for the real one.
+	Clock Clock
 }
 
 // One local service's listener: every address it binds, accepting from all of them. Accept hands out each connection
@@ -105,6 +111,10 @@ type DaemonLocalListenArgs struct {
 type DaemonLocalListener struct {
 	service   DaemonLocalService
 	tlsConfig *tls.Config
+	clock     Clock
+	// DaemonLocalListenArgs.AcceptRetryDelay
+	acceptRetryDelay time.Duration
+
 	listeners []net.Listener
 	accepted  chan daemonLocalAccept
 	closed    chan struct{}
@@ -207,11 +217,13 @@ func DaemonLocalListen(args *DaemonLocalListenArgs) (*DaemonLocalListener, error
 	}
 
 	self := &DaemonLocalListener{
-		service:   args.Service,
-		tlsConfig: args.Tls,
-		listeners: listeners,
-		accepted:  make(chan daemonLocalAccept),
-		closed:    make(chan struct{}),
+		service:          args.Service,
+		tlsConfig:        args.Tls,
+		clock:            clockOrReal(args.Clock),
+		acceptRetryDelay: args.AcceptRetryDelay,
+		listeners:        listeners,
+		accepted:         make(chan daemonLocalAccept),
+		closed:           make(chan struct{}),
 	}
 	for _, listener := range listeners {
 		go self.acceptFrom(listener)
@@ -220,7 +232,7 @@ func DaemonLocalListen(args *DaemonLocalListenArgs) (*DaemonLocalListener, error
 }
 
 // Hands each connection of one bound address to Accept until the listener closes. The bound socket's own Accept blocks
-// until a connection or the close, so this never spins.
+// until a connection or the close, and a failure that passes is waited out, so this never spins.
 func (self *DaemonLocalListener) acceptFrom(listener net.Listener) {
 	for {
 		conn, err := listener.Accept()
@@ -233,6 +245,16 @@ func (self *DaemonLocalListener) acceptFrom(listener net.Listener) {
 			var netErr net.Error
 			if errors.As(err, &netErr) && netErr.Timeout() {
 				continue
+			}
+			// as net/http's Serve does: a process out of descriptors for a moment ends no listener, which the status
+			// would still call open
+			if netErr != nil && netErr.Temporary() && 0 < self.acceptRetryDelay {
+				select {
+				case <-self.clock.After(self.acceptRetryDelay):
+					continue
+				case <-self.closed:
+					return
+				}
 			}
 			select {
 			case self.accepted <- daemonLocalAccept{err: err}:
@@ -349,8 +371,9 @@ func (self *DaemonLocalListener) LanExposed() bool {
 
 // Wraps handler so that a request reaches it only with a Host this listener answers to and a caller authenticate
 // passes (I-17). The listener answers to localhost, its loopback and bound addresses, and hosts, such as the
-// device's §13 names, each with or without its port. A wrong Host answers 421 and an unauthenticated caller 401 with a
-// Basic challenge, which git needs before it sends a credential. A nil authenticate refuses every caller.
+// device's §13 names, each with or without its port; a listener on every interface, whose bound address names none,
+// answers to the address the request's connection arrived at. A wrong Host answers 421 and an unauthenticated caller
+// 401 with a Basic challenge, which git needs before it sends a credential. A nil authenticate refuses every caller.
 func (self *DaemonLocalListener) HttpHandler(handler http.Handler, hosts []string, authenticate func(request *http.Request) bool) http.Handler {
 	port := strconv.Itoa(self.Port())
 	allowed := map[string]bool{}
@@ -362,9 +385,14 @@ func (self *DaemonLocalListener) HttpHandler(handler http.Handler, hosts []strin
 	for _, host := range []string{"localhost", "127.0.0.1", "::1"} {
 		allow(host)
 	}
+	everyInterface := false
 	for _, address := range self.Addrs() {
-		if tcpAddress, ok := address.(*net.TCPAddr); ok && !tcpAddress.IP.IsUnspecified() {
-			allow(tcpAddress.IP.String())
+		if tcpAddress, ok := address.(*net.TCPAddr); ok {
+			if tcpAddress.IP.IsUnspecified() {
+				everyInterface = true
+			} else {
+				allow(tcpAddress.IP.String())
+			}
 		}
 	}
 	for _, host := range hosts {
@@ -378,7 +406,7 @@ func (self *DaemonLocalListener) HttpHandler(handler http.Handler, hosts []strin
 				host = unbracketed
 			}
 		}
-		if !allowed[host] {
+		if !allowed[host] && !(everyInterface && daemonLocalArrivedAt(request, host, port)) {
 			http.Error(writer, "misdirected request", http.StatusMisdirectedRequest)
 			return
 		}
@@ -389,6 +417,21 @@ func (self *DaemonLocalListener) HttpHandler(handler http.Handler, hosts []strin
 		}
 		handler.ServeHTTP(writer, request)
 	})
+}
+
+// Whether host, lowercased, is the address request's connection arrived at, alone or beside port. A page that rebinds a
+// name sends that name, never the address.
+func daemonLocalArrivedAt(request *http.Request, host string, port string) bool {
+	arrived, ok := request.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+	if !ok {
+		return false
+	}
+	ip, ok := netip.AddrFromSlice(arrived.IP)
+	if !ok {
+		return false
+	}
+	address := ip.Unmap().String()
+	return host == address || host == net.JoinHostPort(address, port)
 }
 
 // One local listener as ur status shows it.
@@ -421,6 +464,8 @@ func (self *Daemon) LocalListen(args *DaemonLocalListenArgs) (*DaemonLocalListen
 	if len(withDaemon.Listen) == 0 {
 		withDaemon.Listen = slices.Clone(self.settings.Listen)
 	}
+	withDaemon.AcceptRetryDelay = self.settings.Local.AcceptRetryDelay
+	withDaemon.Clock = self.clock
 	listener, err := DaemonLocalListen(&withDaemon)
 	if err != nil {
 		return nil, err

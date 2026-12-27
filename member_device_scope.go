@@ -102,7 +102,7 @@ func (self *MemberDeviceScope) Retired() bool {
 func (self *MemberDeviceScope) enrollmentEnded() bool {
 	opening := self.opening
 	host, identity := opening.host, opening.owner.identity
-	if host.ctx.Err() != nil || host.instance.ctx.Err() != nil || opening.owner.ended() ||
+	if host.ctx.Err() != nil || host.instance.ctx.Err() != nil || opening.sourceCtx.Err() != nil ||
 		opening.follower.ctx.Err() != nil || opening.client.ctx.Err() != nil {
 		return true
 	}
@@ -314,7 +314,7 @@ func (self *MemberDeviceScope) Devices(ctx context.Context) (*MemberDeviceInvent
 	if err != nil {
 		return nil, ErrMemberDeviceScopeUnavailable
 	}
-	names := source.host.deviceNames()
+	names := source.client.clientNames(state)
 	authority := &memberDevicePreviewAuthority{ConfigAuthority: source.authority, log: source.log}
 	for _, id := range state.SidecarIds() {
 		row := state.SidecarRow(id)
@@ -340,6 +340,8 @@ func (self *MemberDeviceScope) Devices(ctx context.Context) (*MemberDeviceInvent
 		}
 		if admittedMillis := row.GetAdmittedTimeMs(); admittedMillis > 0 {
 			device.AdmittedAt = time.UnixMilli(admittedMillis)
+		} else if row.GetAdmittedAt() == 0 {
+			device.AdmittedAt, _ = state.genesisTime()
 		}
 		if !device.This {
 			inventory.offers[id] = admission
@@ -487,17 +489,12 @@ func (self *memberDevicePreviewAuthority) EntryTime(n uint64) (time.Time, bool) 
 	return time.Time{}, false
 }
 
-// The first retained entry at or after lostAt and its time: the cutoff a compromise proposes.
+// The cutoff a compromise proposes at this one log, as ConfigAuthority's.
 func (self *memberDevicePreviewAuthority) ProposedSince(lostAt time.Time) (uint64, time.Time, bool) {
-	for _, kept := range self.log.kept {
-		if lostAt.UnixMilli() <= kept.entry.GetTimeMs() {
-			return kept.n, time.UnixMilli(kept.entry.GetTimeMs()), true
-		}
-	}
-	return 0, time.Time{}, false
+	return self.log.proposedSince(lostAt.UnixMilli())
 }
 
-// The plan for targetId, refusing the reason's wrong cutoff fields and a loss the retained prefix cannot place.
+// The plan for targetId, refusing the reason's wrong cutoff fields.
 func (self *memberDevicePreviewAuthority) preview(host *Sidecar, identity *SidecarIdentity,
 	targetId Id, reason string, lostAt time.Time, sinceN uint64) (*deviceRevokeDerivation, error) {
 	switch reason {
@@ -508,14 +505,6 @@ func (self *memberDevicePreviewAuthority) preview(host *Sidecar, identity *Sidec
 	case DeviceRevokeCompromise:
 		if lostAt.IsZero() || host.clock.Now().Before(lostAt) {
 			return nil, &DeviceRevokeError{Code: DeviceRevokeCodeSince}
-		}
-		// If the retained prefix begins later than the loss, it cannot prove
-		// which entry first followed that time.
-		if len(self.log.kept) != 0 && self.log.keptFrom > 1 {
-			first := self.log.kept[0].entry.GetTimeMs()
-			if lostAt.UnixMilli() <= first {
-				return nil, ErrMemberDeviceScopeUnavailable
-			}
 		}
 	}
 	return host.deriveDeviceRevoke(self, identity, targetId, reason, lostAt, sinceN, false)

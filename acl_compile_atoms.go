@@ -16,9 +16,10 @@
 //	role:, principal:    derived atoms of kinds 5 and 6 over the name, carrying it
 //
 // Derived atoms are the first 16 bytes of SHA-256("urnetwork-sidecar-v1/acl-atom" || 0x00 || kind || 0x00 || value)
-// (plan-ACL-nonsidecar-subjects), unkeyed because each value is already server-visible. A member a selector resolves
-// to that the log's rows no longer hold expands to nothing, so the selector grants nothing until a save drops it; a
-// name, email, network or client with no table row refuses the head, which no writer could have saved.
+// (plan-ACL-nonsidecar-subjects), unkeyed because each value is already server-visible. A selector keeps in its
+// row a member it resolves to that the log's rows no longer hold, and grants them nothing: each judgment asks the state
+// for the member itself. A name, email, network or client with no table row refuses the head, which no writer could
+// have saved.
 //
 // On every leg, the sidecar_http page Worker's included: root Id, no connect type.
 
@@ -87,12 +88,9 @@ func (self *aclCompiler) atom(selector AclSelector) (Id, error) {
 		if err != nil {
 			return Id{}, err
 		}
+		// the member as resolve names it, as a sidecar: names its sidecar, held by the log at the fold or not (groupMembers)
 		atomId := AclDerivedAtom(AclDerivedAtomMember, memberId.Bytes())
-		row := &protocol.AclAtom{Atom: atomId.Bytes()}
-		if self.members[memberId] != nil {
-			row.MemberIds = [][]byte{memberId.Bytes()}
-		}
-		self.mergeDerivedAtom(row)
+		self.mergeDerivedAtom(&protocol.AclAtom{Atom: atomId.Bytes(), MemberIds: [][]byte{memberId.Bytes()}})
 		return atomId, nil
 	case AclSelectorSidecar:
 		atomId := AclDerivedAtom(AclDerivedAtomSidecar, selector.Id.Bytes())
@@ -219,8 +217,12 @@ func (self *aclCompiler) userMember(selector AclSelector) (Id, error) {
 	return memberId, nil
 }
 
-// A group's members the log's rows still hold, sorted: the groups block's emails through resolve. A group the block
-// does not list, such as one SCIM keeps, holds none here.
+// A group's members, sorted: the groups block's emails through resolve, whether or not the log's rows hold them. The rows
+// are the log's at the base's fold, which a save keeps where it was, and which stays below a bridge statement for as long
+// as no writer folds the ledger (ConfigWriter.bridgeFold): a member admitted past it is in the state every reader checks
+// against and was missing here, so the group gave its devices nothing until some later fold. Who left the network holds
+// nothing by a row that names it, since every check reads the member's own standing (AclState). A group the block does
+// not list, such as one SCIM keeps, holds none here.
 func (self *aclCompiler) groupMembers(group AclSelector) ([]Id, error) {
 	memberIds := []Id{}
 	for _, entry := range self.policy.Groups {
@@ -232,9 +234,7 @@ func (self *aclCompiler) groupMembers(group AclSelector) ([]Id, error) {
 			if err != nil {
 				return nil, err
 			}
-			if self.members[memberId] != nil {
-				memberIds = append(memberIds, memberId)
-			}
+			memberIds = append(memberIds, memberId)
 		}
 	}
 	slices.SortFunc(memberIds, Id.Cmp)
@@ -242,7 +242,8 @@ func (self *aclCompiler) groupMembers(group AclSelector) ([]Id, error) {
 }
 
 // A tag's tagOwners as member_ids, for CanApplyTag (plan-ACL-atom-and-rule-ids #4): users and groups through resolve
-// and the groups block, and autogroups by the roles they name. A tag no entry lists has no owner.
+// and the groups block, held by the log at the fold or not (groupMembers), and autogroups by the roles they name there. A
+// tag no entry lists has no owner.
 func (self *aclCompiler) tagOwners(tag AclSelector) [][]byte {
 	memberIds := []Id{}
 	for _, entry := range self.policy.TagOwners {
@@ -266,7 +267,7 @@ func (self *aclCompiler) namedMembers(selectors []AclSelector) []Id {
 	for _, selector := range selectors {
 		switch selector.Kind {
 		case AclSelectorUser:
-			if memberId, err := self.userMember(selector); err == nil && self.members[memberId] != nil {
+			if memberId, err := self.userMember(selector); err == nil {
 				memberIds = append(memberIds, memberId)
 			}
 		case AclSelectorGroup:

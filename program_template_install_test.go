@@ -12,9 +12,11 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -31,13 +33,21 @@ type templateFixture struct {
 	snapshot     sidecar.ProgramTemplateRepository
 	files        map[string]string
 	onChanges    func()
-	opens        int
-	checks       int
-	tamper       bool
-	repin        bool
-	broken       bool
-	extra        bool
-	delivery     *sidecar.ProgramTemplateDelivery
+	// What each next opening of the workspace answers first.
+	refuse []error
+	opens  int
+	checks int
+	tamper bool
+	repin  bool
+	broken bool
+	extra  bool
+	// the command its checks need and the runner lacks
+	missing  string
+	delivery *sidecar.ProgramTemplateDelivery
+	// hears each opening's context, which holds the claim of an install the enclave does
+	opened func(ctx context.Context)
+	// how many of the next readings of the vault fail
+	away int
 }
 
 // Returns the member's immutable tree.
@@ -53,8 +63,16 @@ func (self *templateFixture) TemplateWorkspace(ctx context.Context, runner sidec
 	if runner != self.snapshot.RunnerId || base != self.snapshot.Base || entry == (sidecar.Id{}) {
 		return nil, sidecar.ErrProgramInvalid
 	}
+	if 0 < len(self.refuse) {
+		err := self.refuse[0]
+		self.refuse = self.refuse[1:]
+		return nil, err
+	}
 	self.entry = entry
 	self.opens++
+	if self.opened != nil {
+		self.opened(ctx)
+	}
 	return self, nil
 }
 
@@ -102,6 +120,9 @@ func (self *templateFixture) Check(ctx context.Context, check sidecar.ProgramTem
 	if environment["DO_NOT_TRACK"] != "1" || environment["GOTELEMETRY"] != "off" || verified != sha256.Sum256([]byte(check.Tool+" "+check.Version)) {
 		return nil, 1, sidecar.ErrProgramInvalid
 	}
+	if self.missing != "" {
+		return nil, 0, &exec.Error{Name: self.missing, Err: exec.ErrNotFound}
+	}
 	if self.broken {
 		return nil, 1, nil
 	}
@@ -117,8 +138,12 @@ func (self *templateFixture) Check(ctx context.Context, check sidecar.ProgramTem
 		return []byte(`[{"filePath":"web.ts","messages":[]}]`), 0, nil
 	case "vitest":
 		return []byte(`{"testResults":[{"assertionResults":[{"fullName":"example","status":"passed"}]}]}`), 0, nil
-	case "junit":
+	case "junit", "nextest":
 		return []byte(`<testsuite><testcase name="example"/></testsuite>`), 0, nil
+	case "import-linter":
+		return []byte("Contracts: 1 kept, 0 broken.\n"), 0, nil
+	case "cargo-deny":
+		return []byte(`{"type":"summary","fields":{}}`), 0, nil
 	case "pyright":
 		return []byte(`{"generalDiagnostics":[]}`), 0, nil
 	case "json":
@@ -129,6 +154,8 @@ func (self *templateFixture) Check(ctx context.Context, check sidecar.ProgramTem
 		return []byte(`{"summary":{"violations":[]}}`), 0, nil
 	case "biome":
 		return []byte(`{"diagnostics":[]}`), 0, nil
+	case "sarif":
+		return []byte(`{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"a"}},"results":[]}]}`), 0, nil
 	}
 	return nil, 0, nil
 }
@@ -165,6 +192,13 @@ func (self *templateFixture) Close() error { return nil }
 func templateService(t *testing.T) (*testStandingWorld, *sidecar.ProgramStanding, *templateFixture, *sidecar.ProgramTemplateRequest) {
 	t.Helper()
 	world := newTestStandingWorld(t)
+	standing, host, request := templateServiceOn(t, world)
+	return world, standing, host, request
+}
+
+// The same service on a world that already stands.
+func templateServiceOn(t *testing.T, world *testStandingWorld) (*sidecar.ProgramStanding, *templateFixture, *sidecar.ProgramTemplateRequest) {
+	t.Helper()
 	host := &templateFixture{gate: world.gate, receipts: map[sidecar.Id]sidecar.ProgramTemplateResult{}, snapshot: sidecar.ProgramTemplateRepository{
 		ReleaseTool: func(tool, version string) (sidecar.ProgramSha256, bool) {
 			return sha256.Sum256([]byte(tool + " " + version)), true
@@ -174,13 +208,19 @@ func templateService(t *testing.T) (*testStandingWorld, *sidecar.ProgramStanding
 	}}
 	settings := sidecar.DefaultProgramSettings()
 	settings.TemplateHost = host
-	standing, err := sidecar.NewProgramStanding(&sidecar.ProgramStandingArgs{Record: func() (*sidecar.SidecarRecord, error) { return world.record, nil }, Authorize: world.gate.authorize, Models: testStandingModels{}, Program: settings})
+	standing, err := sidecar.NewProgramStanding(&sidecar.ProgramStandingArgs{Record: func() (*sidecar.SidecarRecord, error) {
+		if 0 < host.away {
+			host.away--
+			return nil, sidecar.ErrProgramVaultUnavailable
+		}
+		return world.record, nil
+	}, Authorize: world.gate.authorize, Models: testStandingModels{}, Program: settings})
 	if err != nil {
 		t.Fatal(err)
 	}
 	sidecar.StandingReviewersForTest(standing)
 	sidecar.ConfirmStandingSavesForTest(t, standing)
-	return world, standing, host, &sidecar.ProgramTemplateRequest{Template: "guardrails", Repository: "acme/service"}
+	return standing, host, &sidecar.ProgramTemplateRequest{Template: "guardrails", Repository: "acme/service"}
 }
 
 // A preview is a pure read. Repeating an install after the tap must present identical bytes.
@@ -260,7 +300,9 @@ func TestProgramTemplateEnclaveRefusals(t *testing.T) {
 	}
 	request.PreviewSha256 = preview.PreviewSha256
 	host.tamper = true
-	if _, err := standing.InstallTemplate(t.Context(), request, true); err == nil || host.checks != 0 || host.delivery != nil {
+	// the person reads which tool it was, its version and what it was held to (TMPL-7)
+	mismatch := preview.Checks[0].Tool + " " + preview.Checks[0].Version + ": checksum doesn't match the lockfile"
+	if _, err := standing.InstallTemplate(t.Context(), request, true); err == nil || !strings.Contains(err.Error(), mismatch) || host.checks != 0 || host.delivery != nil {
 		t.Fatal("tampered tool", err)
 	}
 	host.repin = true
@@ -274,6 +316,11 @@ func TestProgramTemplateEnclaveRefusals(t *testing.T) {
 		t.Fatal("broken output", err)
 	}
 	host.broken = false
+	host.missing = "uv"
+	if _, err := standing.InstallTemplate(t.Context(), request, true); err == nil || !strings.Contains(err.Error(), " can't run: uv isn't installed in "+preview.Runner) || host.delivery != nil {
+		t.Fatal("a runner without the checks' command", err)
+	}
+	host.missing = ""
 	host.extra = true
 	result, err := standing.InstallTemplate(t.Context(), request, true)
 	if err != nil || !result.Parked || host.delivery.Draft || !host.delivery.Parked {
@@ -366,6 +413,12 @@ func TestProgramTemplateUpdateRetry(t *testing.T) {
 	preview, err = standing.PreviewTemplate(ctx, request)
 	if err != nil || !preview.Proposal || preview.CanInstall || host.opens != 2 {
 		t.Fatalf("personal edit %v %v", preview, err)
+	}
+	// The release has nothing newer to offer, so its diff holds nothing that would undo the edit.
+	for _, change := range preview.Changes {
+		if change.Action != "baseline" {
+			t.Fatalf("the proposal replaces the person's own change: %+v", change)
+		}
 	}
 }
 
@@ -490,6 +543,31 @@ func TestProgramTemplateUnreviewedPaths(t *testing.T) {
 	}
 }
 
+// A repository that can't take a first install says which of its files stands in the way and what to do, never only that
+// a program is invalid, and it is refused as before.
+func TestProgramTemplateStandingFilesAreNamed(t *testing.T) {
+	const again = " is already in the repository, from an earlier install of Guardrails. Update the program that wrote it, or delete the folder .ur/guardrails, then install again."
+	const alias = " are one file on a computer that doesn't tell capitals from small letters. Rename the first, then install again."
+	for _, row := range []struct {
+		files map[string]string
+		want  string
+	}{
+		{files: map[string]string{".ur/guardrails/baseline.json": "{}"}, want: ".ur/guardrails/baseline.json" + again},
+		{files: map[string]string{".golangci.yml": "personal: [", ".ur/guardrails/proposals/.golangci.yml": "theirs"}, want: ".ur/guardrails/proposals/.golangci.yml" + again},
+		{files: map[string]string{".UR/guardrails/Baseline.json": "{}"}, want: ".UR/guardrails/Baseline.json and .ur/guardrails/baseline.json" + alias},
+		{files: map[string]string{".GOLANGCI.YML": ""}, want: ".GOLANGCI.YML and .golangci.yml" + alias},
+		{files: map[string]string{"README.md": "one", "readme.md": "two"}, want: "README.md and readme.md" + alias},
+	} {
+		_, standing, host, request := templateService(t)
+		host.snapshot.Files = map[string]string{"go.mod": ""}
+		maps.Copy(host.snapshot.Files, row.files)
+		preview, err := standing.PreviewTemplate(t.Context(), request)
+		if preview != nil || !errors.Is(err, sidecar.ErrProgramInvalid) || err.Error() != row.want {
+			t.Errorf("%v: %v", row.files, err)
+		}
+	}
+}
+
 // Unknown hosts keep the exact proposal in EVS. No network push or CI job is permitted.
 func TestProgramTemplateNoHost(t *testing.T) {
 	world, standing, host, request := templateService(t)
@@ -541,6 +619,58 @@ func TestProgramTemplateResumeOnce(t *testing.T) {
 	host.revoked = true
 	if _, err := standing.ResumeTemplate(ctx, expected.Schedule, entry); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) || host.deliveries != 1 {
 		t.Fatalf("replayed after revocation %v", err)
+	}
+}
+
+// A run that comes due while the installation still waits for its answer writes its outcome on the same schedule. The
+// approval stands for both, so the installation still finishes, and only its own first entry resumes it.
+func TestProgramTemplateResumeAfterRun(t *testing.T) {
+	world, standing, host, request := templateService(t)
+	ctx := t.Context()
+	host.snapshot.RunnerId, request.Trigger = world.device.sidecarId, "every 1h"
+	preview, err := standing.PreviewTemplate(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	world.gate.approved = true
+	host.loseDelivery = true
+	if _, err := standing.InstallTemplate(ctx, request, true); !errors.Is(err, errTestStandingAnswerLost) {
+		t.Fatal(err)
+	}
+	host.loseDelivery = false
+	expected, entry := host.delivery.Result, host.entry
+	world.records.clock.Advance(time.Hour)
+	scheduler := &sidecar.ProgramScheduler{Standing: standing, Clock: world.records.clock, RunnerId: world.device.sidecarId,
+		Eligible: func(ctx context.Context, id sidecar.Id) error { return ctx.Err() },
+		Decision: func(ctx context.Context, id sidecar.Id) ([]byte, error) { return world.gate.decided[id], ctx.Err() },
+		Run: func(ctx context.Context, start *sidecar.ProgramScheduledStart) error {
+			return sidecar.ErrProgramTemplateUnavailable
+		}}
+	if result, _ := scheduler.RunDue(ctx, expected.Schedule); result == nil || result.Outcome != sidecar.ProgramScheduleStopped {
+		t.Fatalf("the run ended %+v", result)
+	}
+	if err := world.record.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.record.Reader().Sync(ctx, world.records.vaultId); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := world.record.Reader().EntriesOfKinds(world.records.vaultId, 0, sidecar.RecordKindProgramSchedule)
+	if len(entries) != 3 {
+		t.Fatalf("%d entries hold the approval, the run's start and its end", len(entries))
+	}
+	for _, later := range entries {
+		if later.EntryId == entry {
+			continue
+		}
+		if _, err := standing.ResumeTemplate(ctx, expected.Schedule, later.EntryId); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) {
+			t.Fatalf("a run's outcome resumed the installation: %v", err)
+		}
+	}
+	installed, err := standing.InstallTemplate(ctx, request, true)
+	if err != nil || *installed != expected || host.entry != entry || host.deliveries != 1 {
+		t.Fatalf("the installation answered %+v after %d deliveries: %v", installed, host.deliveries, err)
 	}
 }
 
@@ -632,3 +762,21 @@ type templateCheckerContract interface {
 
 var _ sidecar.ProgramTemplateRunWorkspace = templateCheckerContract(nil)
 var _ templateCheckerContract = sidecar.ProgramTemplateRunWorkspace(nil)
+
+// A person who has picked no model is told so before anything is asked of them. None is chosen for them, and the check of
+// the definition, which has no agent without a model, never answers in their place.
+func TestProgramTemplateNeedsAPickedModel(t *testing.T) {
+	world, standing, host, request := templateService(t)
+	host.snapshot.Model = ""
+	for _, answer := range []func() error{
+		func() error { _, err := standing.PreviewTemplate(t.Context(), request); return err },
+		func() error { _, err := standing.InstallTemplate(t.Context(), request, true); return err },
+	} {
+		if err := answer(); !errors.Is(err, sidecar.ErrInferPickRequired) || errors.Is(err, sidecar.ErrProgramInvalid) || !strings.HasPrefix(err.Error(), "Pick a model first.") {
+			t.Fatalf("a template without a picked model answered %v", err)
+		}
+	}
+	if len(world.gate.presented) != 0 || host.opens != 0 {
+		t.Fatalf("it asked %d times and opened %d workspaces", len(world.gate.presented), host.opens)
+	}
+}

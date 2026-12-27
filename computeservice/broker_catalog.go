@@ -2,9 +2,10 @@
 // R-INFER-8, D-INFER-1, D-INFER-5; INFER-M12-01):
 //
 //	compute_provider_prices   hourly, on taskworker: each enabled provider's catalog read through its adapter and
-//	                          stored (PROV's computeProviderReadPrices); then a full rebuild where the current version
-//	                          is CatalogRebuildInterval old or none stands, in which a provider whose catalog did not
-//	                          read keeps the models and prices it had, else a prune that takes out at once a model
+//	                          stored (PROV's computeProviderReadPrices); then a full rebuild where the last one is
+//	                          CatalogRebuildInterval old or none stands, whatever was pruned since, a provider whose
+//	                          read failed keeping the models and prices it had, for CatalogStandingMaxAge from its last
+//	                          good read; else a prune that takes out at once a model
 //	                          whose cost passed its price or whose provider stopped offering it (§4.5), published as a
 //	                          new version where anything changed; each direct provider's costliest worst case
 //	                          recomputed and published (ComputeDirectExposure); and once a month, for each TEE seller
@@ -35,7 +36,8 @@
 // sign for them, which a device holds equal to its own policy's. The result holds to the device's own rules
 // (sidecar.InferCatalogAnswerEntries): an entry that is not whole is left out, and a build in which two entries share a
 // name publishes nothing. ENC's shapes and SRCH's search ids join as sections, each built by its area's own builder
-// (computeCatalogRegisterSection).
+// (computeCatalogRegisterSection); the shapes, which a launch takes at the price listed, follow every hour's reads
+// (computeCatalogRegisterHourlySection).
 //
 // Each version is a compute_catalog_version row (MG-C2, INFER's part; compute-plan-catalog-versions, QD-1237): public
 // prices and no user data, under compute-7, so every broker instance answers alike, and the version a request was
@@ -48,6 +50,8 @@
 package computeservice
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -59,6 +63,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -285,19 +290,26 @@ func (self *ComputeCatalogStore) SetExposure(ctx context.Context, version uint64
 type ComputeCatalogSectionArgs struct {
 	// Each enabled provider's catalog as the hour's read checked it, nil for one whose read failed.
 	Catalogs []*ComputeProviderCatalog
+	// The enabled providers whose read failed: what the standing section lists of them stands, as their models do.
+	Failed []ComputeProviderId
+	// This section's bytes in the version standing before, nil for none.
+	Standing []byte
 	// The ledger's price rule (§9.6).
 	Ledger *model.ComputeLedgerSettings
 	Now    time.Time
 }
 
 // Builds one area's section of a version, its own message's bytes, from that area's file: ENC's shapes, SRCH's search
-// ids. An error leaves the section out of the version, the models published regardless.
+// ids. An error leaves the section out of the version, the models published regardless, and so does a nil body, which
+// says there is nothing to list.
 type ComputeCatalogSectionBuilder func(ctx context.Context, args *ComputeCatalogSectionArgs) ([]byte, error)
 
 // One section's registration.
 type computeCatalogSection struct {
 	name  string
 	build ComputeCatalogSectionBuilder
+	// Built again at each hour's reads, not only by the day's full build (computeCatalogHourlySections).
+	hourly bool
 }
 
 // The registered sections, in name order once built. Written only during the package's init.
@@ -315,6 +327,86 @@ func computeCatalogRegisterSection(name string, build ComputeCatalogSectionBuild
 	computeCatalogSections = append(computeCatalogSections, &computeCatalogSection{name: name, build: build})
 }
 
+// Registers a section whose rows follow each hour's reads: what a seller no longer offers, or offers at another price,
+// is gone from the list within the hour, since nobody can take it at the price listed.
+func computeCatalogRegisterHourlySection(name string, build ComputeCatalogSectionBuilder) {
+	computeCatalogRegisterSection(name, build)
+	computeCatalogSections[len(computeCatalogSections)-1].hourly = true
+}
+
+// The bytes of the section name in answer, nil for none.
+func computeCatalogSectionBody(answer *protocol.InferCatalogAnswer, name string) []byte {
+	for _, section := range answer.GetSections() {
+		if section.GetName() == name {
+			return section.GetBody()
+		}
+	}
+	return nil
+}
+
+// What a section's builder reads of args, for the section name.
+func computeCatalogSectionArgs(args *computeCatalogBuildArgs, name string) *ComputeCatalogSectionArgs {
+	sectionArgs := &ComputeCatalogSectionArgs{
+		Catalogs: []*ComputeProviderCatalog{},
+		Failed:   []ComputeProviderId{},
+		Standing: computeCatalogSectionBody(args.Standing, name),
+		Ledger:   args.Settings.ledger(),
+		Now:      args.Now,
+	}
+	for _, read := range args.Reads {
+		switch {
+		case read == nil:
+		case read.Catalog == nil:
+			sectionArgs.Failed = append(sectionArgs.Failed, read.Provider)
+		default:
+			sectionArgs.Catalogs = append(sectionArgs.Catalogs, read.Catalog)
+		}
+	}
+	return sectionArgs
+}
+
+// The sections a build takes, in name order.
+func (self *computeCatalogBuildArgs) sections() []*computeCatalogSection {
+	sections := self.Sections
+	if sections == nil {
+		sections = computeCatalogSections
+	}
+	sorted := slices.Clone(sections)
+	sort.Slice(sorted, func(i int, j int) bool { return sorted[i].name < sorted[j].name })
+	return sorted
+}
+
+// answer, a prune of the standing version, with each hourly section built from the hour's reads. Answers the sections
+// whose bytes changed and the faults; a section that does not build stands as it is.
+func computeCatalogHourlySections(ctx context.Context, answer *protocol.InferCatalogAnswer, args *computeCatalogBuildArgs) ([]string, []string) {
+	changed := []string{}
+	faults := []string{}
+	for _, section := range args.sections() {
+		if !section.hourly {
+			continue
+		}
+		body, err := section.build(ctx, computeCatalogSectionArgs(args, section.name))
+		if err != nil {
+			faults = append(faults, fmt.Sprintf("the %s section did not build: %s", section.name, err))
+			continue
+		}
+		if bytes.Equal(body, computeCatalogSectionBody(answer, section.name)) {
+			continue
+		}
+		changed = append(changed, section.name)
+		answer.Sections = slices.DeleteFunc(answer.Sections, func(standing *protocol.InferCatalogSection) bool {
+			return standing.GetName() == section.name
+		})
+		if body != nil {
+			answer.Sections = append(answer.Sections, &protocol.InferCatalogSection{Name: section.name, Body: body})
+			slices.SortFunc(answer.Sections, func(a *protocol.InferCatalogSection, b *protocol.InferCatalogSection) int {
+				return strings.Compare(a.GetName(), b.GetName())
+			})
+		}
+	}
+	return changed, faults
+}
+
 // What a build reads.
 type computeCatalogBuildArgs struct {
 	// The hour's reads, the failed ones among them.
@@ -330,8 +422,8 @@ type computeCatalogBuildArgs struct {
 	// Each TEE model's cached price the seller's bill confirmed (D-CACHE-25, broker_cached_price_check.go), by seller
 	// and its own id: the current version's, with the month's check's new ones over them. nil confirms none.
 	CachedChecks map[computeCatalogCachedKey]*computeCatalogCachedCheck
-	// The current version, whose models stand for a provider whose catalog didn't read. nil for none.
-	Current       *protocol.InferCatalogAnswer
+	// The version standing before the build, whose models stand for a provider whose catalog didn't read. nil for none.
+	Standing      *protocol.InferCatalogAnswer
 	Settings      *ComputeBrokerSettings
 	InferSettings *sidecar.InferSettings
 	Log           sidecar.Logger
@@ -500,15 +592,12 @@ func computeCatalogDefaultEffort(efforts []sidecar.InferEffort) sidecar.InferEff
 }
 
 // The ids of one provider's models the build names, by the model part each makes: §6.3's normalization over the
-// provider's whole list, and of two ids that make one part, the one the policy names, else neither.
+// provider's whole list, of a model's public name where its id is none, and of two that make one part, the one the
+// policy names, else neither.
 func computeCatalogModelParts(provider ComputeProviderId, catalog *ComputeProviderCatalog, args *computeCatalogBuildArgs, knownTeeProvider bool) (map[string]*ComputeProviderModel, []string, error) {
 	ids := make([]*sidecar.InferProviderModel, 0, len(catalog.Models))
 	for _, providerModel := range catalog.Models {
-		name := providerModel.Name
-		if name == "" {
-			name = providerModel.ModelId
-		}
-		ids = append(ids, &sidecar.InferProviderModel{Id: name, Label: providerModel.Label})
+		ids = append(ids, &sidecar.InferProviderModel{Id: cmp.Or(providerModel.Name, providerModel.ModelId), Label: providerModel.Label})
 	}
 	normalized, err := sidecar.InferNormalizeModelId(string(provider), ids, args.InferSettings)
 	if err != nil {
@@ -664,6 +753,8 @@ func computeCatalogProviderModels(read *computeProviderCatalogRead, args *comput
 			ServingCodeUnmeasured:        label == sidecar.ComputeLabelAp,
 			Cache:                        cache,
 			CachedPriceCheck:             cachedCheck,
+			Unavailable: computeCatalogInstances(kind, providerModel,
+				computeCatalogStoodUnavailable(args.Standing, read.Provider, providerModel.ModelId), args.Settings.CatalogModelMinInstanceCount),
 		}
 		computeCatalogClaims(entry, providerModel, teeProvider, catalog.GammaNanoUsd, args)
 		if kind == protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_DIRECT && args.DirectTarget != nil {
@@ -682,11 +773,11 @@ func computeCatalogProviderModels(read *computeProviderCatalogRead, args *comput
 // the policy as a prune holds them (§4.7: its last read stands). None where no version stands, or where its last good
 // read is unknown or older than CatalogStandingMaxAge.
 func computeCatalogStandingModels(read *computeProviderCatalogRead, args *computeCatalogBuildArgs) []*protocol.InferCatalogModel {
-	if args.Current == nil || !read.stands(args.Settings.CatalogStandingMaxAge, args.Now) {
+	if args.Standing == nil || !read.stands(args.Settings.CatalogStandingMaxAge, args.Now) {
 		return nil
 	}
 	standing := &protocol.InferCatalogAnswer{}
-	for _, catalogModel := range args.Current.GetModels() {
+	for _, catalogModel := range args.Standing.GetModels() {
 		if ComputeProviderId(catalogModel.GetProvider()) == read.Provider {
 			standing.Models = append(standing.Models, catalogModel)
 		}
@@ -705,7 +796,6 @@ func computeCatalogBuild(ctx context.Context, args *computeCatalogBuildArgs) (*p
 		Sections:    []*protocol.InferCatalogSection{},
 	}
 	faults := []string{}
-	catalogs := []*ComputeProviderCatalog{}
 	view := args.view()
 	for _, read := range args.Reads {
 		if read == nil {
@@ -715,7 +805,6 @@ func computeCatalogBuild(ctx context.Context, args *computeCatalogBuildArgs) (*p
 			answer.Models = append(answer.Models, computeCatalogStandingModels(read, args)...)
 			continue
 		}
-		catalogs = append(catalogs, read.Catalog)
 		if kind, _ := ComputeProviderKindOf(read.Provider); kind != ComputeProviderKindInference {
 			continue
 		}
@@ -723,16 +812,13 @@ func computeCatalogBuild(ctx context.Context, args *computeCatalogBuildArgs) (*p
 		answer.Models = append(answer.Models, models...)
 		faults = append(faults, modelFaults...)
 	}
-	sections := args.Sections
-	if sections == nil {
-		sections = computeCatalogSections
-	}
-	sorted := slices.Clone(sections)
-	sort.Slice(sorted, func(i int, j int) bool { return sorted[i].name < sorted[j].name })
-	for _, section := range sorted {
-		body, err := section.build(ctx, &ComputeCatalogSectionArgs{Catalogs: catalogs, Ledger: args.Settings.ledger(), Now: args.Now})
+	for _, section := range args.sections() {
+		body, err := section.build(ctx, computeCatalogSectionArgs(args, section.name))
 		if err != nil {
 			faults = append(faults, fmt.Sprintf("the %s section did not build: %s", section.name, err))
+			continue
+		}
+		if body == nil {
 			continue
 		}
 		answer.Sections = append(answer.Sections, &protocol.InferCatalogSection{Name: section.name, Body: body})
@@ -839,6 +925,12 @@ func computeCatalogPrune(current *protocol.InferCatalogAnswer, reads []*computeP
 		if stale := computeCatalogStaleClaims(catalogModel, providerModel, view.teeProvider(provider), read.Catalog.GammaNanoUsd, args); stale != nil {
 			catalogModel = stale
 			reasons = append(reasons, computeCatalogClaimsReason)
+		}
+		unavailable := computeCatalogInstances(kind, providerModel, catalogModel.GetUnavailable(), args.Settings.CatalogModelMinInstanceCount)
+		if unavailable != catalogModel.GetUnavailable() {
+			catalogModel = proto.Clone(catalogModel).(*protocol.InferCatalogModel)
+			catalogModel.Unavailable = unavailable
+			reasons = append(reasons, computeCatalogInstancesChange(catalogModel))
 		}
 		pruned.Models = append(pruned.Models, catalogModel)
 	}
@@ -1040,6 +1132,10 @@ type ComputeProviderPricesJobArgs struct {
 	Db operator.Db
 	// The newest immutable policy verified under the deployment's trust roots (§5.4). TEE rows require it.
 	Policy func() *sidecar.ComputePolicy
+	// Policy with the reason where it answers none (sidecar.ComputePolicyFollower.Current), read in Policy's place. A
+	// run that finds the policy unconfirmed at any of its reads fails and publishes nothing, since a policy that may
+	// stand takes no model out. nil: Policy is always known.
+	CurrentPolicy func() (*sidecar.ComputePolicy, error)
 	// Under a production policy, until when each TEE provider it pins passes its production gate
 	// (broker_catalog_eligibility.go). nil passes none, so a production policy lists no TEE row.
 	TeeEligibility ComputeCatalogTeeEligibility
@@ -1072,6 +1168,7 @@ type ComputeProviderPricesJob struct {
 	clock         sidecar.Clock
 	log           sidecar.Logger
 	worstCase     sidecar.MetricsGauge
+	unavailable   sidecar.MetricsGauge
 	readPrices    func(ctx context.Context, now time.Time) ([]*computeProviderCatalogRead, error)
 	store         computeCatalogVersionStore
 	cachedCheck   *ComputeCachedPriceCheck
@@ -1126,6 +1223,7 @@ func NewComputeProviderPricesJob(args *ComputeProviderPricesJobArgs) (*ComputePr
 	}
 	if args.Metrics != nil {
 		self.worstCase = args.Metrics.Gauge(computeDirectWorstCaseMetric, "a direct compute provider's costliest worst case, in nano-USD", "provider")
+		self.unavailable = args.Metrics.Gauge(computeCatalogUnavailableMetric, "a compute provider's listed models that take no new work, too few instances serving them", "provider")
 	}
 	if args.CachedPriceCheck != nil {
 		check, err := NewComputeCachedPriceCheck(args.CachedPriceCheck, settings.ledger())
@@ -1153,6 +1251,85 @@ func NewComputeProviderPricesJob(args *ComputeProviderPricesJobArgs) (*ComputePr
 		self.store = NewComputeCatalogStore(args.Db, settings)
 	}
 	return self, nil
+}
+
+// Whether version, pruned from the one before it, took models out or their claims away, or took an hourly section's
+// new rows, and did nothing else. A build
+// that only did the same reads as a prune too: the next hour builds again and publishes the same models, a build.
+func computeCatalogPruned(version *protocol.InferCatalogAnswer, before *protocol.InferCatalogAnswer) bool {
+	type modelKey struct{ provider, providerModelId string }
+	standing := map[modelKey]*protocol.InferCatalogModel{}
+	for _, catalogModel := range before.GetModels() {
+		standing[modelKey{catalogModel.GetProvider(), catalogModel.GetProviderModelId()}] = catalogModel
+	}
+	changed := len(version.GetModels()) != len(before.GetModels())
+	for _, catalogModel := range version.GetModels() {
+		stood := standing[modelKey{catalogModel.GetProvider(), catalogModel.GetProviderModelId()}]
+		if stood == nil || stood.GetInputNanoUsdPerMillion() != catalogModel.GetInputNanoUsdPerMillion() ||
+			stood.GetOutputNanoUsdPerMillion() != catalogModel.GetOutputNanoUsdPerMillion() ||
+			stood.GetCachedInputNanoUsdPerMillion() != catalogModel.GetCachedInputNanoUsdPerMillion() ||
+			!proto.Equal(stood.GetCache(), catalogModel.GetCache()) {
+			return false
+		}
+		changed = changed || !proto.Equal(stood, catalogModel)
+	}
+	return changed || !slices.EqualFunc(version.GetSections(), before.GetSections(), func(a *protocol.InferCatalogSection, b *protocol.InferCatalogSection) bool {
+		return proto.Equal(a, b)
+	})
+}
+
+// Whether the day's rebuild is due: the last full build is CatalogRebuildInterval old. A prune publishes a version of
+// its own, which must not put the rebuild off, or a provider's price rise would not reach users within a day (§9.6).
+func (self *ComputeProviderPricesJob) rebuildDue(ctx context.Context, current *ComputeCatalogVersion, now time.Time) (bool, error) {
+	due := func(version *ComputeCatalogVersion) bool {
+		return self.settings.CatalogRebuildInterval <= now.Sub(version.PublishedTime)
+	}
+	if current == nil || self.settings.CatalogRebuildInterval <= 0 || due(current) {
+		return true, nil
+	}
+	for count := 2; ; count *= 2 {
+		versions, err := self.store.Newest(ctx, count)
+		if err != nil {
+			return false, err
+		}
+		for i, version := range versions {
+			switch {
+			case due(version):
+				// whichever version was built, it is no newer than this one
+				return true, nil
+			case i+1 < len(versions) && !computeCatalogPruned(version.Answer, versions[i+1].Answer):
+				return false, nil
+			}
+		}
+		if len(versions) < count {
+			// the first version of all is a build
+			return false, nil
+		}
+	}
+}
+
+// The policy as a build, a prune or a publication reads it now; an error where it is not confirmed, so the run stops
+// rather than take a standing policy's models out.
+func (self *ComputeProviderPricesJob) policyView(ctx context.Context) (*computeCatalogPolicyView, error) {
+	read := self.args.Policy
+	var unconfirmed error
+	if self.args.CurrentPolicy != nil {
+		read = func() *sidecar.ComputePolicy {
+			policy, err := self.args.CurrentPolicy()
+			if errors.Is(err, sidecar.ErrComputePolicyUnconfirmed) {
+				unconfirmed = err
+			}
+			if err != nil {
+				return nil
+			}
+			return policy
+		}
+	}
+	view := computeCatalogReadPolicyView(ctx, read, self.args.TeeEligibility, self.clock.Now)
+	if unconfirmed != nil {
+		return nil, fmt.Errorf("compute_provider_prices waits, and the published catalog stands: %w", unconfirmed)
+	}
+	return view, nil
 }
 
 // One hourly run: the reads stored, the catalog rebuilt or pruned and published where it changed, and the direct
@@ -1185,10 +1362,6 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 	if 0 < len(newest) {
 		current = newest[0]
 	}
-	var currentAnswer *protocol.InferCatalogAnswer
-	if current != nil {
-		currentAnswer = current.Answer
-	}
 	exposures := computeDirectExposures(reads, self.settings.ledger())
 	// the confirmed cached prices the current version carries, and the month's check's new ones over them
 	cachedChecks := map[computeCatalogCachedKey]*computeCatalogCachedCheck{}
@@ -1212,7 +1385,6 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 		InferSettings: self.inferSettings,
 		Sections:      self.args.testSections,
 		CachedChecks:  cachedChecks,
-		Current:       currentAnswer,
 		Log:           self.log,
 		Now:           now,
 	}
@@ -1230,12 +1402,20 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 			return target
 		}
 	}
+	if current != nil {
+		buildArgs.Standing = current.Answer
+	}
+	due, err := self.rebuildDue(ctx, current, now)
+	if err != nil {
+		return err
+	}
 	var answer *protocol.InferCatalogAnswer
 	built := false
 	// a confirmation no version carries yet rebuilds at once, so the list follows the bill at its next read
-	if current == nil || self.settings.CatalogRebuildInterval <= 0 || self.settings.CatalogRebuildInterval <= now.Sub(current.PublishedTime) ||
-		0 < len(cachedConfirmed) {
-		buildArgs.Policy = computeCatalogReadPolicyView(ctx, self.args.Policy, self.args.TeeEligibility, self.clock.Now)
+	if due || 0 < len(cachedConfirmed) {
+		if buildArgs.Policy, err = self.policyView(ctx); err != nil {
+			return err
+		}
 		rebuilt, faults, err := computeCatalogBuild(ctx, buildArgs)
 		for _, fault := range faults {
 			self.log.Warningf("[compute] compute_provider_prices left out %s", fault)
@@ -1248,12 +1428,18 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 	}
 	// If a rebuild fails, only publish removals from the existing version, using the usual price and policy checks.
 	if answer == nil && current != nil {
-		buildArgs.Policy = computeCatalogReadPolicyView(ctx, self.args.Policy, self.args.TeeEligibility, self.clock.Now)
+		if buildArgs.Policy, err = self.policyView(ctx); err != nil {
+			return err
+		}
 		pruned, reasons, changed := computeCatalogPrune(current.Answer, reads, buildArgs)
 		for _, reason := range reasons {
 			self.log.Infof("[compute] compute_provider_prices took out %s", reason)
 		}
-		if changed {
+		sections, faults := computeCatalogHourlySections(ctx, pruned, buildArgs)
+		for _, fault := range faults {
+			self.log.Warningf("[compute] compute_provider_prices kept a section as it stood: %s", fault)
+		}
+		if changed || 0 < len(sections) {
 			answer = pruned
 		}
 	}
@@ -1267,8 +1453,12 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 		answer.BrokerTimeMs = 0
 		versionKey := strconv.FormatUint(version, 10)
 		testHookBarrier(BarrierComputeCatalogPublishBefore, versionKey)
-		computeCatalogReadPolicyView(ctx, self.args.Policy, self.args.TeeEligibility, self.clock.Now).filter(answer)
-		err := self.store.Publish(ctx, &ComputeCatalogVersion{
+		published, err := self.policyView(ctx)
+		if err != nil {
+			return err
+		}
+		published.filter(answer)
+		err = self.store.Publish(ctx, &ComputeCatalogVersion{
 			Version:       version,
 			PublishedTime: now,
 			Answer:        answer,
@@ -1283,10 +1473,12 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 			// a full build applied every confirmation, or found it lapsed, so none waits for another
 			self.cachedPricesPublished(cachedConfirmed)
 		}
+		self.publishUnavailable(buildArgs.Standing, answer)
 	} else if current != nil {
 		if err := self.store.SetExposure(ctx, current.Version, exposures, now); err != nil {
 			return fmt.Errorf("compute_provider_prices: the exposures were not published: %w", err)
 		}
+		self.publishUnavailable(current.Answer, current.Answer)
 	}
 	self.publishExposures(current, exposures)
 	return nil
@@ -1315,7 +1507,7 @@ func (self *ComputeProviderPricesJob) lastRead(ctx context.Context, provider Com
 
 // D-CACHE-25's month (broker_cached_price_check.go): where the job checks cached prices and a version stands, each
 // seller whose newest due month is unread has its bill read against the month's served sums, the month marked read for
-// it unless its bill could not be read, and the confirmations the check makes kept until a full build publishes them.
+// it unless its bill could not be read or is still to be entered, and the confirmations the check makes kept until a full build publishes them.
 // Answers every confirmation no published build carries yet. A check that fails is logged and read again next run.
 func (self *ComputeProviderPricesJob) checkCachedPrices(ctx context.Context, now time.Time, current *ComputeCatalogVersion) map[computeCatalogCachedKey]*computeCatalogCachedCheck {
 	if self.cachedCheck == nil {
@@ -1371,7 +1563,7 @@ func (self *ComputeProviderPricesJob) cachedPricesPublished(published map[comput
 func (self *ComputeProviderPricesJob) logCachedPriceReport(report *ComputeCachedPriceCheckReport) {
 	month := report.Month.Format("2006-01")
 	for _, provider := range report.Unavailable {
-		self.log.Warningf("[compute] compute_provider_prices: %s's bill for %s did not read; its cached prices stay as they are until it does", provider, month)
+		self.log.Warningf("[compute] compute_provider_prices: %s's bill for %s did not read; its cached prices stay as they are until it does: %v", provider, month, report.UnavailableErrs[provider])
 	}
 	for _, checked := range report.Models {
 		switch {

@@ -7,13 +7,17 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
@@ -68,7 +72,22 @@ type harnessReleaseCurrent struct {
 	sponsor Id
 	device  Id
 	hold    *HarnessHold
-	pin     *bridge.AuthPin
+	// The configuration it was judged under, and when.
+	state *ConfigState
+	at    time.Time
+}
+
+// What the sponsor's yes to a release rests on (harness_crossing_rights.go): the versions' own content is in its action.
+func (self *harnessReleaseCurrent) facts() []harnessYesFact {
+	read := self.read
+	return append([]harnessYesFact{
+		newHarnessYesFact(harnessYesEnclave, self.list.EnclaveId.Bytes(), self.list.GuestId.Bytes(), []byte(self.list.Name),
+			binary.BigEndian.AppendUint64(nil, self.list.Incarnation)),
+		newHarnessYesFact(harnessYesSponsor, self.sponsor.Bytes()),
+		newHarnessYesFact(harnessYesInternet, []byte(self.list.Egress)),
+		newHarnessYesFact(harnessYesServices, harnessYesBool(self.list.DialsServices)),
+		newHarnessYesFact(harnessYesSettings, binary.BigEndian.AppendUint64(nil, read.Version), read.WriterSidecarId.Bytes()),
+	}, harnessYesRights(self.state, self.list.GuestId, self.sponsor, self.device, self.at)...)
 }
 
 // Text exists only for a sponsor's live approval. Nothing is written in the
@@ -153,7 +172,7 @@ func (self *HarnessRelease) current(ctx context.Context, id Id) (*harnessRelease
 	if err != nil {
 		return nil, err
 	}
-	return &harnessReleaseCurrent{read: read, hold: &hold, pin: state.Pin(), sponsor: place.memberId, device: place.sidecarId,
+	return &harnessReleaseCurrent{read: read, hold: &hold, state: state, at: time.UnixMilli(now), sponsor: place.memberId, device: place.sidecarId,
 		list: &HarnessReleaseList{EnclaveId: id, Name: file.Name, GuestId: *guest.SidecarId, Incarnation: guest.Incarnation,
 			Version: read.Version, Egress: view.Egress, DialsServices: view.DialsServices, Held: held}}, nil
 }
@@ -361,7 +380,19 @@ func (self *HarnessRelease) Release(ctx context.Context, list *HarnessReleaseLis
 		return ErrSidecarGateDenied
 	}
 	action.Effect = &harnessReleaseEffect{owner: self, prepared: prepared}
-	return self.authorize(ctx, action, decision)
+	if err := self.authorize(ctx, action, decision); err != nil {
+		return err
+	}
+	// the gate answers nil for a use it recorded, whatever became of it: a release that did not happen says so
+	if outcome := action.Outcome; outcome == nil {
+		return ErrSidecarEffectNotDone
+	} else if outcome.State == ApprovalOutcomeNotDone {
+		return fmt.Errorf("%w: what you approved changed before it was released, so it is still held; read it again and release it: %w",
+			ErrEnclaveSettingsConflict, cmp.Or(outcome.Err, ErrSidecarEffectNotDone))
+	} else if outcome.State != ApprovalOutcomeDone {
+		return cmp.Or(outcome.Err, ErrSidecarEffectNotDone)
+	}
+	return nil
 }
 
 // One conditional sponsor write under the matching gate spend.
@@ -370,8 +401,12 @@ type harnessReleaseEffect struct {
 	prepared *harnessReleasePrepared
 }
 
-// Recheck the exact content and current actor just before the write.
-// A conflict needs a new review. No retries can transfer the decision.
+// The person may review and release the same versions again after a use that wrote nothing (SidecarReaskedEffect).
+func (self *harnessReleaseEffect) AsksAgain() bool { return true }
+
+// Recheck the exact content and current actor just before the write, at
+// the newest verified state. A change of anything the decision rests on
+// needs a new review. No retries can transfer the decision.
 func (self *harnessReleaseEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
 	previous := self.prepared
 	spend, ok := ApprovalSpendFromContext(ctx)
@@ -381,11 +416,20 @@ func (self *harnessReleaseEffect) Run(ctx context.Context, effectKey []byte) ([]
 	}
 	id := previous.current.list.EnclaveId
 	fresh, err := self.owner.prepare(ctx, id, previous.refs)
-	if err != nil || !bytes.Equal(fresh.action.Bytes, previous.action.Bytes) || fresh.current.device != previous.current.device ||
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
+	}
+	if changed := harnessYesChanged(previous.current.facts(), fresh.current.facts()); 0 < len(changed) {
+		return nil, &harnessYesChangedError{what: changed}
+	}
+	if !bytes.Equal(fresh.action.Bytes, previous.action.Bytes) {
+		return nil, &harnessYesChangedError{what: []string{harnessYesVersions}}
+	}
+	if fresh.current.device != previous.current.device ||
 		fresh.current.sponsor != previous.current.sponsor || fresh.current.read.Version != previous.current.read.Version ||
 		fresh.current.list.DialsServices != previous.current.list.DialsServices || fresh.current.read.vaultId != previous.current.read.vaultId ||
 		fresh.current.read.WriterSidecarId != previous.current.read.WriterSidecarId ||
-		fresh.current.read.base != previous.current.read.base || !proto.Equal(fresh.current.pin, previous.current.pin) ||
+		fresh.current.read.base != previous.current.read.base ||
 		!slices.EqualFunc(fresh.versions, previous.versions, func(a, b *approvalReleaseVersion) bool { return *a == *b }) {
 		return nil, ErrSidecarEffectNotDone
 	}

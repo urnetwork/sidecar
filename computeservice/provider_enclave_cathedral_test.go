@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -22,7 +23,32 @@ const (
 	testCathedralApiKey       = "synthetic-cathedral-account-key"
 	testCathedralImage        = "registry.example/ur-enclave-room@sha256:0000000000000000000000000000000000000000000000000000000000000001"
 	testCathedralImageVersion = "2026.12.2-test"
+	testCathedralHost         = "hotel-synthetic-1"
+	testCathedralChipId       = "00c41b0000000001"
 )
+
+// A policy in force whose enclaves line pins the synthetic host, chip and image, as line changes it. A nil one from
+// line leaves the policy with no enclaves line.
+func testCathedralPolicy(t testing.TB, change func(line *sidecar.EnclavePolicyLine) *sidecar.EnclavePolicyLine) *sidecar.ComputePolicy {
+	t.Helper()
+	_, digest, _ := strings.Cut(testCathedralImage, "@sha256:")
+	line := &sidecar.EnclavePolicyLine{Cathedral: &sidecar.EnclaveCathedralPins{
+		DedicatedHost: testCathedralHost, AmdChipId: testCathedralChipId,
+		RoomImages: []*sidecar.EnclaveRoomImagePin{{Version: testCathedralImageVersion, Sha256: digest}},
+	}}
+	if change != nil {
+		line = change(line)
+	}
+	policy := &sidecar.ComputePolicy{Version: 1, NotAfterMs: time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()}
+	if line != nil {
+		raw, err := json.Marshal(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		policy.Enclaves = raw
+	}
+	return policy
+}
 
 // Cathedral's documented API as the guide gives it, in memory: the rooms, each request seen, and the answers a test
 // sets.
@@ -37,6 +63,8 @@ type testCathedralApi struct {
 	// the room ids by idempotency key, so a create retried under one key makes one room
 	createdBy    map[string]string
 	deleteStatus int
+	// answered in place of the account's rooms, where set
+	listAnswer map[string]any
 }
 
 // One request as the API saw it.
@@ -87,6 +115,10 @@ func (self *testCathedralApi) ServeHTTP(writer http.ResponseWriter, request *htt
 		for id, status := range self.rooms {
 			data = append(data, map[string]string{"id": id, "status": status})
 		}
+		if self.listAnswer != nil {
+			answer(http.StatusOK, self.listAnswer)
+			return
+		}
 		answer(http.StatusOK, map[string]any{"data": data})
 	case strings.HasPrefix(request.URL.Path, "/v1/sandboxes/"):
 		id := strings.TrimPrefix(request.URL.Path, "/v1/sandboxes/")
@@ -121,16 +153,17 @@ func newTestCathedral(t *testing.T, change func(settings *CathedralEnclaveProvid
 	t.Cleanup(server.Close)
 	settings := DefaultCathedralEnclaveProviderSettings()
 	settings.ApiBaseUrl = server.URL
-	settings.DedicatedHotel = "hotel-synthetic-1"
-	settings.ChipId = "chip-synthetic-1"
+	settings.DedicatedHotel = testCathedralHost
+	settings.ChipId = testCathedralChipId
 	settings.RoomImages = map[string]string{testCathedralImageVersion: testCathedralImage}
 	if change != nil {
 		change(settings)
 	}
+	policy := testCathedralPolicy(t, nil)
 	provider, err := newCathedralEnclaveProvider(&ComputeProviderArgs{
 		Id:          ComputeProviderIdCathedral,
 		Settings:    DefaultComputeProviderSettings(),
-		Policy:      func() *sidecar.ComputePolicy { return nil },
+		Policy:      func() *sidecar.ComputePolicy { return policy },
 		Credentials: func() ([]byte, error) { return []byte("api_key: " + testCathedralApiKey + "\n"), nil },
 		HttpClient:  server.Client(),
 	}, settings)
@@ -177,7 +210,7 @@ func TestCathedralCreateInternetEgress(t *testing.T) {
 	body := request.body
 	for field, want := range map[string]any{
 		"required_hardware": "amd_sev_snp", "template": "sealed-8x16", "image": testCathedralImage, "tenancy": "dedicated",
-		"dedicated_hotel": "hotel-synthetic-1", "require_chip_id": "chip-synthetic-1", "network": "internet",
+		"dedicated_hotel": testCathedralHost, "require_chip_id": testCathedralChipId, "network": "internet",
 		"network_capability": "tun", "lifetime_policy": "until_delete",
 	} {
 		if body[field] != want {
@@ -227,6 +260,62 @@ func TestCathedralCreateInternetEgress(t *testing.T) {
 	next, err := provider.CreateVm(context.Background(), testCathedralSpec(t, enclaveId, 3, "cpu-2"))
 	if err != nil || next.VmId == vm.VmId {
 		t.Errorf("the next incarnation's room: %+v, %v", next, err)
+	}
+}
+
+// QD-1698: a room is made only on the host, chip and image digest the newest verified policy pins, read at each create.
+// With settings that name a whole deployment, a policy that is missing or past its not_after, one with no readable
+// enclaves line, one that revokes the chip it pins, and one that pins another host, chip, version or digest each refuse
+// before any request; the pins the settings do match make the room again.
+func TestCathedralTakesItsRoomPinsFromTheNewestPolicy(t *testing.T) {
+	provider, api := newTestCathedral(t, nil)
+	pinned := testCathedralPolicy(t, nil)
+	expired := testCathedralPolicy(t, nil)
+	expired.NotAfterMs = time.Now().Add(-time.Minute).UnixMilli()
+	unknown := testCathedralPolicy(t, nil)
+	unknown.Enclaves = json.RawMessage(strings.Replace(string(pinned.Enclaves), `"dedicated_host"`, `"hotel"`, 1))
+	twice := testCathedralPolicy(t, func(line *sidecar.EnclavePolicyLine) *sidecar.EnclavePolicyLine {
+		line.Cathedral.RoomImages = append(line.Cathedral.RoomImages, line.Cathedral.RoomImages[0])
+		return line
+	})
+	revoked := testCathedralPolicy(t, nil)
+	revoked.Revoked.Chips = []*sidecar.ComputePolicyChip{{Kind: sidecar.ComputePolicyChipAmdChipId, Id: testCathedralChipId}}
+	policies := map[string]*sidecar.ComputePolicy{
+		"no policy": nil, "a policy past its not_after": expired, "a policy that revokes its chip": revoked, "a line with a member this build does not know": unknown, "a version pinned twice": twice,
+		"no line": testCathedralPolicy(t, func(*sidecar.EnclavePolicyLine) *sidecar.EnclavePolicyLine { return nil }),
+		"no provider": testCathedralPolicy(t, func(line *sidecar.EnclavePolicyLine) *sidecar.EnclavePolicyLine {
+			line.Cathedral = nil
+			return line
+		}),
+	}
+	for name, change := range map[string]func(pins *sidecar.EnclaveCathedralPins){
+		"no host":         func(pins *sidecar.EnclaveCathedralPins) { pins.DedicatedHost = "" },
+		"another host":    func(pins *sidecar.EnclaveCathedralPins) { pins.DedicatedHost = "hotel-synthetic-2" },
+		"no chip":         func(pins *sidecar.EnclaveCathedralPins) { pins.AmdChipId = "" },
+		"another chip":    func(pins *sidecar.EnclaveCathedralPins) { pins.AmdChipId = "00c41b0000000002" },
+		"no image":        func(pins *sidecar.EnclaveCathedralPins) { pins.RoomImages = nil },
+		"another version": func(pins *sidecar.EnclaveCathedralPins) { pins.RoomImages[0].Version = "2026.12.3-test" },
+		"another digest":  func(pins *sidecar.EnclaveCathedralPins) { pins.RoomImages[0].Sha256 = strings.Repeat("0", 63) + "2" },
+	} {
+		policies[name] = testCathedralPolicy(t, func(line *sidecar.EnclavePolicyLine) *sidecar.EnclavePolicyLine {
+			change(line.Cathedral)
+			return line
+		})
+	}
+	var newest *sidecar.ComputePolicy
+	provider.args.Policy = func() *sidecar.ComputePolicy { return newest }
+	for name, policy := range policies {
+		newest = policy
+		if _, err := provider.CreateVm(t.Context(), testCathedralSpec(t, sidecar.NewEnclaveId(), 1, "cpu-2")); !errors.Is(err, ErrCathedralRefused) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if len(api.seen()) != 0 {
+		t.Errorf("a create the policy does not pin reached Cathedral")
+	}
+	newest = pinned
+	if _, err := provider.CreateVm(t.Context(), testCathedralSpec(t, sidecar.NewEnclaveId(), 1, "cpu-2")); err != nil {
+		t.Errorf("the pinned room: %v", err)
 	}
 }
 
@@ -354,6 +443,28 @@ func TestCathedralKeepsRoomIdWhenCreateStateIsUnknown(t *testing.T) {
 		if _, err := computeCathedralRoomPath(roomId); !errors.Is(err, ErrCathedralRefused) {
 			t.Errorf("an invalid room id was accepted: %v", err)
 		}
+	}
+}
+
+// A list that goes on past its answer, or that holds no rooms' field, is none: a room missing from it proves nothing.
+func TestCathedralListIsWholeOrRefused(t *testing.T) {
+	provider, api := newTestCathedral(t, nil)
+	for label, listAnswer := range map[string]map[string]any{
+		"no rooms' field":  {"rooms": []any{}},
+		"one page of more": {"data": []any{}, "has_more": true},
+	} {
+		api.stateLock.Lock()
+		api.listAnswer = listAnswer
+		api.stateLock.Unlock()
+		if listed, err := provider.ListVms(context.Background()); !errors.Is(err, ErrCathedralAnswer) {
+			t.Errorf("%s: %+v, %v", label, listed, err)
+		}
+	}
+	api.stateLock.Lock()
+	api.listAnswer = map[string]any{"data": []any{}, "has_more": false}
+	api.stateLock.Unlock()
+	if listed, err := provider.ListVms(context.Background()); err != nil || len(listed) != 0 {
+		t.Errorf("an account with no rooms: %+v, %v", listed, err)
 	}
 }
 

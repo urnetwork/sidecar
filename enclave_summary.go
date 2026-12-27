@@ -11,12 +11,14 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"net/netip"
 	"slices"
 	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The host's independently verified current status. Address and PrivateName
@@ -57,14 +59,39 @@ type EnclaveSummary struct {
 	HourNanoUsd int64  `json:"hour_nano_usd,omitempty"`
 	Egress      string `json:"egress"`
 	Keeper      *Id    `json:"keeper,omitempty"`
-	Disclosure  string `json:"disclosure,omitempty"`
+	// Where no device keeps it, or its keeper is suspended, what follows and how the person appoints one, as the command
+	// and the apps say it.
+	KeeperHint string `json:"keeper_hint,omitempty"`
+	Disclosure string `json:"disclosure,omitempty"`
 	// Its pill, empty where no policy is current, and that its switch is off: it then takes no new task.
 	Tier    ModelTier `json:"tier,omitempty"`
 	TierOff bool      `json:"tier_off,omitempty"`
+	// What a lost incarnation leaves waiting, each in the wait's own words (K-45, K-47).
+	Waits []string `json:"waits,omitempty"`
 	// The settings don't say yet that this incarnation runs (FinishEnclaveStarts).
 	unsaved bool
 	// When its start was saved, where it was never admitted and the broker holds nothing of it; 0 otherwise.
 	unplacedMs int64
+}
+
+// Who holds the enclave's machine, as its card says beside the label (§4.3.1).
+func enclaveHolderBadge(file *EnclaveSettingsFile) string {
+	return enclaveHolderWord(file.Provider, file.Label)
+}
+
+// Cathedral, the cloud a person's own machine runs in, or an anonymous holder; empty without a label.
+func enclaveHolderWord(provider string, label string) string {
+	switch {
+	case provider == EnclaveProviderCathedral:
+		return EnclaveCathedralBadge
+	case label == "":
+		return ""
+	case provider == EnclaveProviderGcp:
+		return "Google Cloud"
+	case provider == EnclaveProviderAws:
+		return "AWS"
+	}
+	return "anonymous holder"
 }
 
 // The saved cards for this member only. A nonempty name must resolve uniquely.
@@ -83,7 +110,17 @@ func (self *Sidecar) EnclaveSummaries(ctx context.Context, name string, locale s
 	if registry, err := self.ComputeDisclosureRegistry(); err == nil {
 		line = registry.Line
 	}
-	cards, err := store.summaries(ctx, name, locale, inspector, line)
+	cards, err := store.summaries(ctx, name, locale, inspector, line, self.enclaveCardAcl())
+	if err == nil {
+		if lifecycle, err := self.EnclaveLifecycle(); err == nil {
+			for _, card := range cards {
+				card.holdLost(ctx, lifecycle.Keeper)
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	for _, card := range cards {
 		card.giveUp(self.clock.Now().UnixMilli(), store.settings)
 	}
@@ -119,10 +156,9 @@ func enclaveSummaryOrder(a *EnclaveSummary, b *EnclaveSummary) int {
 // Who holds the machine, in a word. An as-offered room never carries a trust label.
 func (self *EnclaveSummary) badge() {
 	if self.Provider == EnclaveProviderCathedral {
-		self.Label, self.Badge = "", EnclaveCathedralBadge
-	} else if self.Label != "" {
-		self.Badge = "anonymous holder"
+		self.Label = ""
 	}
+	self.Badge = enclaveHolderWord(self.Provider, self.Label)
 }
 
 // The seller's own line, where the policy holds one.
@@ -135,10 +171,57 @@ func (self *EnclaveSummary) disclose(line func(string, string) (string, error), 
 	}
 }
 
+// Fills Waits from the keeper's card of the same incarnation. Only a failed enclave can have lost it, so no other is
+// read again, and a card this device cannot read leaves the summary as it is.
+func (self *EnclaveSummary) holdLost(ctx context.Context, keeper *EnclaveKeeper) {
+	if self.State != "failed" || ctx.Err() != nil {
+		return
+	}
+	card, err := keeper.Card(ctx, self.EnclaveId)
+	if err != nil || card.Target.Incarnation != self.Incarnation {
+		return
+	}
+	self.Waits = nil
+	for _, held := range card.Waits {
+		self.Waits = append(self.Waits, held.On)
+	}
+}
+
+// The newest config's access rules for a card's egress; nil where this device reads none.
+func (self *Sidecar) enclaveCardAcl() *AclState {
+	state, err := self.verifiedConfigState()
+	if err != nil || state == nil {
+		return nil
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return nil
+	}
+	return acl
+}
+
+// The egress the enclave's card says (§11.8): the mode in force for its newest incarnation by acl's rows, a rule's
+// before what the settings say, the indexer's none where no row names it an exit; and the settings' own word where acl
+// is nil or that incarnation doesn't run.
+func (self *EnclaveSettingsFile) cardEgress(acl *AclState) string {
+	if acl == nil || len(self.Incarnations) == 0 {
+		return self.Egress
+	}
+	last := self.Incarnations[len(self.Incarnations)-1]
+	if last == nil || last.SidecarId == nil || last.Step != EnclaveStepRunning {
+		return self.Egress
+	}
+	rows := acl.EgressMode(AclSidecarSubject(*last.SidecarId))
+	if self.Role == "indexer" && rows == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO {
+		return string(EnclaveEgressNone)
+	}
+	return string(enclaveCrossingMode(rows, self))
+}
+
 // Inspect only after checking all names. Ambiguous names cannot select an
 // arbitrary file even when one incarnation still answers.
 func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, locale string, inspector EnclaveInspector,
-	line func(string, string) (string, error)) ([]*EnclaveSummary, error) {
+	line func(string, string) (string, error), acl *AclState) ([]*EnclaveSummary, error) {
 	var cards []*EnclaveSummary
 	hashes := map[Id][]byte{}
 	// when an incarnation that was never admitted was saved
@@ -152,7 +235,13 @@ func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, lo
 		}
 		card := &EnclaveSummary{
 			EnclaveId: file.EnclaveId, Name: file.Name, Shape: file.Shape, Provider: file.Provider, Role: file.Role,
-			Label: file.Label, Egress: file.Egress, Keeper: file.Keeper, State: "unavailable",
+			Label: file.Label, Egress: file.cardEgress(acl), Keeper: file.Keeper, State: "unavailable",
+		}
+		switch {
+		case file.Keeper == nil:
+			card.KeeperHint = fmt.Sprintf("No device keeps it, so after a loss it waits for you. To appoint one, run `ur enclave keeper %s <device>`, or choose Keeper on its card.", file.Name)
+		case acl != nil && acl.held(*file.Keeper):
+			card.KeeperHint = fmt.Sprintf("The device that keeps it is suspended, so until that is restored it waits for you after a loss. To appoint another, run `ur enclave keeper %s <device>`, or choose Keeper on its card.", file.Name)
 		}
 		card.badge()
 		if len(file.Incarnations) > 0 {
@@ -183,7 +272,7 @@ func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, lo
 		if inspector == nil || card.Incarnation == 0 {
 			continue
 		}
-		observation, err := inspector.InspectEnclave(ctx, card.EnclaveId, card.Incarnation)
+		observation, err := enclaveInspect(ctx, inspector, card.EnclaveId, card.Incarnation)
 		if errors.Is(err, ErrEnclaveSettingsUnavailable) {
 			if errors.Is(err, errEnclaveUnplaced) {
 				card.unplacedMs = saved[card.EnclaveId]

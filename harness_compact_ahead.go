@@ -2,7 +2,9 @@
 
 // A compaction fork starts at four fifths of the working budget (§34.10).
 // The foreground keeps its whole context until the trigger, and waits on
-// a pending fork only after the provider reports a size refusal.
+// a pending fork only after the provider reports a size refusal. The fork's
+// compaction_start comes as it starts, and its compaction_end once its
+// summary is in place or it is dropped.
 
 package sidecar
 
@@ -19,19 +21,45 @@ type harnessAheadSummary struct {
 	lead      *harnessCompactionLead
 	cut       int
 	branch    bool
-	cancel    context.CancelFunc
-	done      chan struct{}
+	// The agent's call it was prepared beside, which it goes after, so all but its instruction is read from the cache.
+	call   *inferCacheLead
+	cancel context.CancelFunc
+	done   chan struct{}
 	// Published by closing done.
 	text string
 	err  error
 }
 
-// Invalidate an obsolete fork without waiting on its transport.
+// Drop an obsolete fork without waiting on its transport.
 func (self *harnessAgent) cancelAhead() {
-	if self.ahead != nil {
-		self.ahead.cancel()
+	if pending := self.takeAhead(); pending != nil {
+		self.emit(NewHarnessCompactionEndEvent(HarnessCompactionThreshold, nil, true, false, "the context changed, so the prepared summary was dropped"))
+	}
+}
+
+// End the fork's call where it still runs, and leave its summary to the caller.
+func (self *harnessAgent) takeAhead() *harnessAheadSummary {
+	pending := self.ahead
+	if pending != nil {
+		pending.cancel()
 		self.ahead = nil
 	}
+	return pending
+}
+
+// Whether a fork is under way that the present context and selection can still take, dropping one they cannot. While
+// one is, older results stay as they were: clearing them would change the prefix it summarizes.
+func (self *harnessAgent) aheadStands(selection *InferCatalogResolution) bool {
+	if self.ahead == nil {
+		return false
+	}
+	self.stateLock.Lock()
+	nodes, system := slices.Clone(self.contextNodes), self.systemNodeId
+	self.stateLock.Unlock()
+	if !self.ahead.applies(self.harness.router, selection, system, nodes) {
+		self.cancelAhead()
+	}
+	return self.ahead != nil
 }
 
 // A changed model, system prompt, tool set, edited branch or changed
@@ -78,13 +106,14 @@ func (self *harnessAgent) compactAhead(ctx context.Context, selection *InferCata
 		branch := self.planCompactionBranch(nodes, lead, cut, leaf, system, "") == nil
 		background, cancel := context.WithCancel(self.lifeCtx)
 		pending := &harnessAheadSummary{selection: selection, nodes: nodes, system: system, lead: lead, cut: cut, branch: branch,
-			cancel: cancel, done: make(chan struct{})}
+			call: newInferCacheLead(), cancel: cancel, done: make(chan struct{})}
 		self.ahead = pending
+		self.emit(NewHarnessCompactionStartEvent(HarnessCompactionThreshold))
 		instruction := harnessCompactionInstructionFor(lead.summaryCount, lead.merge || !branch, "")
 		self.summaries.Go(func() {
 			defer close(pending.done)
 			defer cancel()
-			pending.text, pending.err = self.advisoryFrom(self.workContext(background), instruction, selection, harnessAdvisorySummary, leaf, system, nil)
+			pending.text, pending.err = self.advisoryFrom(self.workContext(background), instruction, selection, harnessAdvisorySummary, leaf, system, nil, pending.call)
 		})
 		return nil
 	}
@@ -106,8 +135,9 @@ func (self *harnessAgent) compactAhead(ctx context.Context, selection *InferCata
 			return nil
 		}
 	}
-	self.cancelAhead()
+	self.takeAhead()
 	if pending.err != nil {
+		self.emit(NewHarnessCompactionEndEvent(reason, nil, ctx.Err() != nil, false, pending.err.Error()))
 		self.lostSummary = inferMaybeChargedOf(pending.err)
 		if overflow && self.lostSummary != nil {
 			return pending.err
@@ -117,8 +147,8 @@ func (self *harnessAgent) compactAhead(ctx context.Context, selection *InferCata
 		}
 		return nil
 	}
-	self.emit(NewHarnessCompactionStartEvent(reason))
-	if err := self.installSummary(ctx, reason, nodes, pending.lead, pending.cut, pending.text+self.boundedIntentSections(threshold), leaf, system, pending.branch, tokens); err != nil {
+	summary := pending.text + self.recordedWorkSection(nodes[pending.lead.pinned:pending.cut]) + self.boundedIntentSections(threshold)
+	if err := self.installSummary(ctx, reason, nodes, pending.lead, pending.cut, summary, leaf, system, pending.branch, tokens); err != nil {
 		return err
 	}
 	self.noteCacheBreak(InferCacheBreakCompaction)

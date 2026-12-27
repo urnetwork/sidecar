@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"io/fs"
 	"maps"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -29,6 +30,12 @@ type workspaceNames struct {
 	gitRoots  map[string]bool
 	turns     []*fileTurn
 	deviceId  Id
+	// One layout for every find, made without holding stateLock. See file_names_layout.go.
+	layoutLock sync.Mutex
+	layout     *fileNamesLayout
+	changed    map[string]bool
+	laying     bool
+	rules      uint64
 }
 
 // Whether a workspace's index holds name. A repository's own files are never in it (§39.5): git's, which no index
@@ -61,6 +68,22 @@ func workspaceFileCandidate(name string, data []byte, now time.Time, info fs.Fil
 	return &fileCandidate{file: file, folded: fileFoldName(name), digest: sum[:], info: info}
 }
 
+// Keeps the hash of a file the scan found, once a tool has read it whole through the handle info is of: the links to it
+// then say which content they are of (RECORD.md 6.4). A row of another file, size or time keeps what it has.
+func (self *workspaceNames) noteDigest(name string, info fs.FileInfo, digest []byte) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	row := self.paths[name]
+	if info == nil || row == nil || row.info == nil || len(row.digest) != 0 || row.file.Kind != "file" ||
+		!os.SameFile(info, row.info) || info.Size() != row.info.Size() || !info.ModTime().Equal(row.info.ModTime()) {
+		return
+	}
+	// rows are immutable, and no find reads the digest, so its layout stands
+	known := *row
+	known.digest = digest
+	self.paths[name] = &known
+}
+
 // A move within the same workspace supplies the verified source id.
 // Ordinary writes retain the identity at this name.
 func (self *workspaceNames) installFileWithLock(candidate *fileCandidate, data []byte, moved Id) {
@@ -76,12 +99,14 @@ func (self *workspaceNames) installFileWithLock(candidate *fileCandidate, data [
 	if moved != (Id{}) {
 		file.FileId = moved
 	} else if old := self.paths[name]; old != nil {
-		file.FileId = old.file.FileId
+		file.FileId, file.Former = old.file.FileId, old.file.Former
 	} else {
 		file.FileId = newFileIdentity()
 	}
 	self.paths[name] = candidate
+	self.changedWithLock(name)
 	for parent := path.Dir(name); parent != "." && self.paths[parent] == nil; parent = path.Dir(parent) {
+		self.changedWithLock(parent)
 		self.paths[parent] = &fileCandidate{file: &FileName{Path: parent, Kind: "folder", FileId: newFileIdentity(), ChangedSeconds: file.ChangedSeconds, Hidden: strings.Contains("/"+parent, "/.")}, folded: fileFoldName(parent)}
 	}
 	switch path.Base(name) {
@@ -89,6 +114,22 @@ func (self *workspaceNames) installFileWithLock(candidate *fileCandidate, data [
 		limit := DefaultFileFindSettings().IgnoreFileByteCount
 		self.ignores[name] = slices.Clone(data[:min(int64(len(data)), limit+1)])
 	}
+}
+
+// A removed file is found no more, and its ignore rules end with it.
+func (self *workspaceNames) withdrawFile(name string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.changedWithLock(name)
+	delete(self.paths, name)
+	delete(self.ignores, name)
+}
+
+// The row at name, nil for none.
+func (self *workspaceNames) row(name string) *fileCandidate {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.paths[name]
 }
 
 // One point-in-time image. Values are never changed after publication.
@@ -107,73 +148,6 @@ func (self *workspaceNames) snapshot() *workspaceSnapshot {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return &workspaceSnapshot{enclave: self.enclave, remotes: maps.Clone(self.remotes), paths: maps.Clone(self.paths), ignores: maps.Clone(self.ignores), gitRoots: maps.Clone(self.gitRoots), turns: slices.Clone(self.turns), deviceId: self.deviceId}
-}
-
-// Directories keep their own ignore scope. A pattern-only find keeps Pi's
-// visibility of ignored files. A word query ranks them last.
-func (self *workspaceSnapshot) candidates(held string, settings *FileFindSettings) ([]*fileCandidate, error) {
-	prefix := ""
-	if held != "." {
-		if parent := self.paths[held]; parent == nil || parent.file.Kind != "folder" {
-			return nil, fs.ErrNotExist
-		}
-		prefix = held + "/"
-	}
-	scopes := map[string]rgWalkIgnore{}
-	ignored := map[string]string{}
-	var enter func(string) rgWalkIgnore
-	enter = func(dir string) rgWalkIgnore {
-		if held, ok := scopes[dir]; ok {
-			return held
-		}
-		files := rgWalkIgnoreFiles{Ignore: self.ignores[path.Join(dir, ".ignore")], RgIgnore: self.ignores[path.Join(dir, ".rgignore")], GitIgnore: self.ignores[path.Join(dir, ".gitignore")], GitRoot: self.gitRoots[dir]}
-		if dir == "." {
-			scope, _ := newRgWalkIgnore(false, files, nil)
-			scopes[dir] = scope
-			return scope
-		}
-		parent := path.Dir(dir)
-		scope := enter(parent)
-		if ignored[parent] != "" {
-			ignored[dir] = ignored[parent]
-		} else if scope.match(path.Base(dir), true) == rgWalkIgnoreExclude {
-			ignored[dir] = dir
-		}
-		scope, _ = scope.enter(path.Base(dir), files, nil)
-		scopes[dir] = scope
-		return scope
-	}
-	counts := map[string]int{}
-	for name := range self.paths {
-		if strings.HasPrefix(name, prefix) {
-			parent := path.Dir(name)
-			enter(parent)
-			if folder := ignored[parent]; folder != "" {
-				counts[folder]++
-			}
-		}
-	}
-	rows := make([]*fileCandidate, 0, len(self.paths))
-	for name, entry := range self.paths {
-		relative, ok := strings.CutPrefix(name, prefix)
-		if !ok {
-			continue
-		}
-		parent := path.Dir(name)
-		folder := ignored[parent]
-		if folder != "" && settings.IgnoredEntryCount < counts[folder] && held != folder && !strings.HasPrefix(held, folder+"/") {
-			continue
-		}
-		file := *entry.file
-		file.Ignored = folder != "" || scopes[parent].match(path.Base(name), file.Kind == "folder") == rgWalkIgnoreExclude
-		file.Path = relative
-		folded := entry.folded
-		if prefix != "" {
-			folded = fileFoldName(relative)
-		}
-		rows = append(rows, &fileCandidate{scope: fileScope{where: self.where(), deviceId: self.deviceId}, file: &file, folded: folded, digest: entry.digest})
-	}
-	return rows, nil
 }
 
 // The existing rg walker supplies all globs, type filters, diagnostics and
@@ -265,6 +239,13 @@ func (self *namesDirectory) sameIgnoreParent(ctx context.Context, other rgWalkDi
 	return ok && held.snapshot == self.snapshot && self.dir == held.dir && ctx.Err() == nil
 }
 
+// The turns of the sessions that share this workspace, as they stand.
+func (self *workspaceNames) heldTurns() []*fileTurn {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.turns)
+}
+
 // Bind the workspace to its writer's device before sealing any links.
 func (self *workspaceNames) setDevice(id Id) {
 	self.stateLock.Lock()
@@ -289,12 +270,12 @@ func (self *workspaceNames) linkIndex() *FileLinkIndex {
 
 // Keep immediate local history after a successful append. Never mutate
 // the previous turn in place, since a finder can still be reading it.
-func (self *workspaceNames) remember(words []fileWords, links []*protocol.FileLink, now time.Time, tainted, private bool) {
+func (self *workspaceNames) remember(session string, words []fileWords, links []*protocol.FileLink, now time.Time, tainted, private bool) {
 	settings := DefaultFileFindSettings()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	target := len(self.turns)
-	next := fileTurn{seconds: now.Unix()}
+	next := fileTurn{seconds: now.Unix(), session: session}
 	if target != 0 && !words[0].user {
 		target--
 		next = *self.turns[target]

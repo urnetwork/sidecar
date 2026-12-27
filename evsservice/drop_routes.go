@@ -444,14 +444,25 @@ func (self *DropPreviews) Run(ctx context.Context, clusterId string, repoId side
 		return result, nil
 	}
 	result.PreviewId = taken.PreviewId
-	reply, err := self.preview(ctx, cluster, segmentCluster, repoId, taken)
+	files := NewDropFiles(segmentCluster, repoId, taken.PreviewId, self.settings)
 	state := protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_DONE
-	if err != nil || reply == nil {
+	standing, err := standingPreviewResults(ctx, files)
+	if err != nil && !errors.Is(err, ErrDropFileInvalid) {
+		return result, err
+	}
+	reply := standing
+	if standing == nil && err == nil {
+		reply, err = self.preview(ctx, cluster, segmentCluster, repoId, taken)
+	}
+	switch {
+	case err != nil || reply == nil:
 		if err != nil {
 			self.log.Errorf("[evs] dry run %s of repo %s failed: %v", sidecar.EvsKeyId(taken.PreviewId), sidecar.EvsKeyId(repoId), err)
 		}
 		state = protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_FAILED
-	} else {
+	case standing != nil:
+		// an earlier run was killed between its results and its table write: they are whole, and only the table is behind
+	default:
 		reply.PreviewId = taken.PreviewId.Bytes()
 		reply.State = state
 		replyBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(reply)
@@ -462,7 +473,12 @@ func (self *DropPreviews) Run(ctx context.Context, clusterId string, repoId side
 		if err != nil {
 			return result, err
 		}
-		if err := NewDropFiles(segmentCluster, repoId, taken.PreviewId, self.settings).Put(ctx, DropFileRes, 0, res); err != nil {
+		err = files.Put(ctx, DropFileRes, 0, res)
+		if errors.Is(err, sidecar.ErrBlobImmutableMismatch) {
+			// another instance finished this dry run first, at its own moment: its results stand, and are the ones read
+			reply, err = standingPreviewResults(ctx, files)
+		}
+		if err != nil {
 			return result, err
 		}
 	}
@@ -490,6 +506,43 @@ func (self *DropPreviews) Run(ctx context.Context, clusterId string, repoId side
 	return result, nil
 }
 
+// The results a dry run's files already hold, nil for none. Results are written once and carry the moment they were
+// computed, so a run that computed them again could never write its own: with the table still saying running, every
+// later run of the repo would stop at that write.
+func standingPreviewResults(ctx context.Context, files *DropFiles) (*protocol.EvsDropPreviewReply, error) {
+	file, err := files.Read(ctx, DropFileRes, 0)
+	if err != nil || file == nil {
+		return nil, err
+	}
+	reply := &protocol.EvsDropPreviewReply{}
+	if err := proto.Unmarshal(file.Message, reply); err != nil {
+		return nil, fmt.Errorf("%w: a dry run's results that do not parse", ErrDropFileInvalid)
+	}
+	return reply, nil
+}
+
+// Renews taken's lease once CheckpointInterval has passed since it was last written, so that a dry run longer than
+// LeaseTime stays the repo's one and no second instance scans the same paths beside it. A record no longer running
+// has ended elsewhere, and its scan goes on to no harm.
+func (self *DropPreviews) renew(cluster sidecar.BlobCluster, repoId sidecar.Id, taken *DropPreviewRecord) func(ctx context.Context) error {
+	renewed := self.clock.Now()
+	return func(ctx context.Context) error {
+		if self.clock.Now().Sub(renewed) < self.settings.CheckpointInterval {
+			return nil
+		}
+		_, err := self.update(ctx, cluster, repoId, func(table *DropTableState, now time.Time) (bool, error) {
+			preview := table.Preview(taken.PreviewId)
+			if preview == nil || preview.State != protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_RUNNING {
+				return false, nil
+			}
+			preview.UntilMs = now.Add(self.settings.LeaseTime).UnixMilli()
+			return true, nil
+		})
+		renewed = self.clock.Now()
+		return err
+	}
+}
+
 // One dry run's results, nil with no error for one that cannot run: its resolve or mark not built, a clock unsure
 // for the horizon, or its repo not active.
 func (self *DropPreviews) preview(ctx context.Context, cluster sidecar.BlobCluster, segmentCluster sidecar.BlobCluster, repoId sidecar.Id, taken *DropPreviewRecord) (*protocol.EvsDropPreviewReply, error) {
@@ -512,7 +565,11 @@ func (self *DropPreviews) preview(ctx context.Context, cluster sidecar.BlobClust
 	if err != nil {
 		return nil, err
 	}
+	renew := self.renew(cluster, repoId, taken)
 	pace := func(ctx context.Context, byteCount int64) error {
+		if err := renew(ctx); err != nil {
+			return err
+		}
 		return dropPace(ctx, self.clock, self.settings, byteCount)
 	}
 	resolved, err := self.deps.Resolver.Preview(ctx, &DropPreviewResolveRequest{
@@ -528,7 +585,7 @@ func (self *DropPreviews) preview(ctx context.Context, cluster sidecar.BlobClust
 	marked, err := self.deps.Marker.Mark(ctx, &DropMarkRequest{
 		Cluster: cluster, SegmentCluster: segmentCluster, RepoId: repoId, JobId: taken.PreviewId, Round: 1, Horizon: horizon,
 		Since: map[sidecar.Id]uint64{}, Liveness: dropLiveness(read.State, nil), Listed: resolved.Listed, Pace: pace,
-		Renew: func(ctx context.Context) error { return nil },
+		Renew: renew,
 	})
 	if err != nil {
 		return nil, err

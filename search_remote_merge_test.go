@@ -8,6 +8,7 @@ package sidecar
 // an indexer.
 
 import (
+	"cmp"
 	"testing"
 	"time"
 )
@@ -187,9 +188,12 @@ func TestOmissionOnlyAtEqualPins(t *testing.T) {
 		ownPin    uint64
 		cut       bool
 		timeMs    int64
+		own       SearchHitState
 		omissions int
 	}{
 		{label: "equal pins", ownPin: 5, timeMs: 5_000, omissions: 1},
+		{label: "a match in text the device holds", ownPin: 5, timeMs: 5_000, own: SearchVerified, omissions: 1},
+		{label: "a possible match", ownPin: 5, timeMs: 5_000, own: SearchPossible},
 		{label: "the device ahead", ownPin: 6, timeMs: 5_000},
 		{label: "the device behind", ownPin: 4, timeMs: 5_000},
 		{label: "a cut field", ownPin: 5, cut: true, timeMs: 5_000},
@@ -200,7 +204,7 @@ func TestOmissionOnlyAtEqualPins(t *testing.T) {
 		merge.ownIndex = func(Id, Id) (searchRemoteOwnIndex, bool) {
 			return searchRemoteOwnIndex{pin: SearchSyncPin{Version: c.ownPin}}, true
 		}
-		hit := testSearchRemoteClaimOf(repoId, "title match", 5, c.timeMs, SearchConfirmed)
+		hit := testSearchRemoteClaimOf(repoId, "title match", 5, c.timeMs, cmp.Or(c.own, SearchConfirmed))
 		hit.Cut = c.cut
 		merge.add(nil, []SearchHit{hit})
 		if got := len(merge.omissions(source)); got != c.omissions {

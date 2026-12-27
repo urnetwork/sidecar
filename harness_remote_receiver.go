@@ -76,11 +76,13 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 		if sshJoinedRun(args.Link) == (Id{}) && args.target != (Id{}) && (header.Origin.Kind == HarnessOriginPerson || sshDeviceRunHosts(args.Link, header.Origin)) {
 			id := args.target
 			server.AllowHosts(func(ctx context.Context, link HarnessAttachLink, peer Id, target *Harness) error {
-				if target != self || self.hosts == nil || link != args.Link || peer != header.SidecarId ||
+				pool := self.hostPool()
+				// a paired device takes no sample, whatever its link asks for (D-ACL-29)
+				if target != self || pool == nil || link != args.Link || peer != header.SidecarId || sshPairedLink(link) ||
 					args.Authorize(ctx, link, peer) != nil {
 					return ErrHarnessRpcRefused
 				}
-				source, ok := self.hosts.sources[id]
+				source, ok := pool.sources[id]
 				if !ok || !source.Local || !source.Allowed(ctx) {
 					return ErrHarnessRpcRefused
 				}
@@ -178,11 +180,11 @@ func (self *harnessAgent) remoteSessionCommand(ctx context.Context, command *Har
 		}
 		switch command.Type {
 		case HarnessRpcPrompt:
-			err = self.PromptAs(ctx, command.Origin, message, nil)
+			err = self.PromptAs(ctx, command.Origin.elsewhere(), message, nil)
 		case HarnessRpcSteer:
-			err = self.SteerAs(ctx, command.Origin, message)
+			err = self.SteerAs(ctx, command.Origin.elsewhere(), message)
 		case HarnessRpcFollowUp:
-			err = self.FollowUpAs(ctx, command.Origin, message)
+			err = self.FollowUpAs(ctx, command.Origin.elsewhere(), message)
 		}
 	case HarnessRpcAbort:
 		if len(command.fields) != 0 {

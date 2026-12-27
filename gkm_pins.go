@@ -11,7 +11,9 @@
 //
 // A fork raises head_alarm with both values, is reported to HeadStopState (ReportFork), and stops sealing in the
 // repo here until the chain extends the pin it was seen at: EnsureWritable refuses with ErrGkmForked. Rotations,
-// Removes and catch-up never stop for it (owner decision 129).
+// Removes and catch-up never stop for it (owner decision 129). Every sync, seal and peer's head meets a standing fork
+// again, which stays refused and is alarmed once (§6.4's alarms row): another value, or one off a pin that moved since,
+// is a fork of its own, at most GkmSettings.HeadForkAlarmCount at one pin.
 //
 // GkmGroupClient is §6.4's HeadCheckGenSource and HeadCheckGroupSource. Their reads answer from memory, as
 // HeadCheck's seam asks: the pins of every repo held and, for the groups this device is a leaf of, the leaves of the
@@ -32,6 +34,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -399,9 +402,9 @@ func (self *GkmGroupClient) AckGroups() []*GkmAckGroup {
 	return ackGroups
 }
 
-// A fork at one of the repo's pins: head_alarm with both values, HeadStopState told unless the caller's own engine
-// reports it, and sealing stopped here until the chain extends the pin. Returns ErrGkmAuthOffChain for the caller to
-// answer with.
+// A fork at one of the repo's pins: head_alarm with both values, once while it stands, HeadStopState told unless the
+// caller's own engine reports it, and sealing stopped here until the chain extends the pin. Returns ErrGkmAuthOffChain
+// for the caller to answer with.
 func (self *GkmGroupClient) pinForked(repoId Id, pins *gkmRepoPins, kind HeadForkKind, local proto.Message, remote proto.Message, peerId *Id, report bool, detail string) error {
 	encode := func(message proto.Message) []byte {
 		if message == nil {
@@ -418,7 +421,9 @@ func (self *GkmGroupClient) pinForked(repoId Id, pins *gkmRepoPins, kind HeadFor
 	if peerId != nil {
 		alarm.SidecarId = *peerId
 	}
-	self.alarm(alarm)
+	if self.forks.raises(gkmForkPin(repoId, pins, kind, localBytes), evsForkHead{chain: sha256.Sum256(remoteBytes)}, self.settings.HeadForkAlarmCount) {
+		self.alarm(alarm)
+	}
 	err := self.editSyncRecord(repoId, func(record *gkmSyncRecord) {
 		if kind == HeadForkGroup {
 			record.epochFork = true
@@ -435,6 +440,19 @@ func (self *GkmGroupClient) pinForked(repoId Id, pins *gkmRepoPins, kind HeadFor
 		return err
 	}
 	return fmt.Errorf("%w: %s", ErrGkmAuthOffChain, detail)
+}
+
+// Where a repo's pin of kind stands, with what this device holds against the value shown there: what a fork is alarmed
+// against once.
+func gkmForkPin(repoId Id, pins *gkmRepoPins, kind HeadForkKind, localBytes []byte) evsForkPin {
+	position := pins.generation
+	if kind == HeadForkGroup {
+		position = pins.epoch
+	}
+	return evsForkPin{
+		repoId: repoId, refId: pins.groupId,
+		head: evsForkHead{version: position, chain: sha256.Sum256(append([]byte{byte(kind)}, localBytes...))},
+	}
 }
 
 // ErrGkmForked while a fork stops sealing in the repo.

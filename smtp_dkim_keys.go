@@ -55,6 +55,8 @@ const (
 	smtpDkimSelectorRandomByteCount = 16
 	// So a selector is this many characters: one DNS label of a fixed length.
 	SmtpDkimSelectorLength = 26
+	// What a custom domain that delegates ur._domainkey.<domain> signs a selector under, <sel>.ur, two DNS labels (§15.9.1).
+	smtpDkimDelegatedSuffix = ".ur"
 	// The keychain.ur namespace holding every selector's records.
 	SmtpDkimSecretsNamespace = "smtp-dkim"
 	// The selector record's format version.
@@ -155,28 +157,6 @@ func newSmtpDkimSelector() (string, error) {
 	return smtpDkimBase32.EncodeToString(random), nil
 }
 
-// Whether a name is RFC 5321's Domain: dot-separated labels of 1 to 63 letters, digits and hyphens,
-// a letter or digit at each end of each, 255 octets in all. Nothing in such a name can end a path, a
-// tag or a line, which is why every name a preamble or a header carries is held to it (SPEC.md
-// section 6).
-func smtpDomainForm(name string) bool {
-	if name == "" || 255 < len(name) {
-		return false
-	}
-	for label := range strings.SplitSeq(name, ".") {
-		if label == "" || 63 < len(label) || label[0] == '-' || label[len(label)-1] == '-' {
-			return false
-		}
-		for i := range len(label) {
-			c := label[i]
-			if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '-') {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 // Whether a name may be d=: RFC 5321's Domain in lowercase, short enough for its key record's name.
 func smtpDkimDomainForm(domain string) bool {
 	return smtpDomainForm(domain) && len(domain) <= smtpDkimDomainMaxByteCount && strings.ToLower(domain) == domain
@@ -227,6 +207,9 @@ type SmtpDkimKeys struct {
 	// When each selector that awaits its domain's answer was last looked up, under publishLock, so a
 	// lookup runs at most once each DkimAnswerRetryInterval. In memory: a restart looks up at once.
 	answerLookupTimes map[string]time.Time
+	// When each selector no check has found served since was last posted, under publishLock, so sends post it again at
+	// most once each DkimServeHoldTimeout. In memory: a restart posts at once.
+	unservedPostTimes map[string]time.Time
 
 	stateLock sync.Mutex
 	// How many sends hold each selector. A purge leaves a held one's key in place.
@@ -249,12 +232,13 @@ func NewSmtpDkimKeys(secrets SidecarSecrets, publisher SmtpDkimPublisher, settin
 		clock:                clockOrReal(clock),
 		log:                  log,
 		answerLookupTimes:    map[string]time.Time{},
+		unservedPostTimes:    map[string]time.Time{},
 		pinnedSelectorCounts: map[string]int{},
 	}
 }
 
-// One selector a send pinned at its preamble: what the preamble declares as dkim_selector and what
-// signs the message, whatever rotation happens in between. Its key stays in the keychain until
+// One selector a send pinned at its preamble: what signs the message, under the name the preamble
+// declares as dkim_selector (DkimSelector), whatever rotation happens in between. Its key stays in the keychain until
 // Release, so a send releases it when it ends. Safe for concurrent use.
 type SmtpDkimSelector struct {
 	// SmtpDkimSelectorLength characters.
@@ -536,8 +520,9 @@ func (self *SmtpDkimKeys) deleteWithPublishLock(records map[string]*smtpDkimReco
 
 // The records as they stand, tidied under publishLock: key records with no selector record deleted,
 // retired selectors past DkimRetiredKeepTimeout that no send holds purged, retires left unanswered
-// sent again, and the lookup times of selectors that no longer await forgotten. A failed resend is
-// left for the next call: those selectors never sign again, whatever the server answers.
+// sent again, and the lookup times of selectors that no longer await and the post times of selectors
+// that are gone forgotten. A failed resend is left for the next call: those selectors never sign
+// again, whatever the server answers.
 func (self *SmtpDkimKeys) prepareWithPublishLock(ctx context.Context) (map[string]*smtpDkimRecord, error) {
 	records, err := self.loadWithPublishLock()
 	if err != nil {
@@ -546,6 +531,11 @@ func (self *SmtpDkimKeys) prepareWithPublishLock(ctx context.Context) (map[strin
 	for selector := range self.answerLookupTimes {
 		if record, ok := records[selector]; !ok || record.State != smtpDkimStateAwaiting {
 			delete(self.answerLookupTimes, selector)
+		}
+	}
+	for selector := range self.unservedPostTimes {
+		if _, ok := records[selector]; !ok {
+			delete(self.unservedPostTimes, selector)
 		}
 	}
 	keyNames, err := self.secrets.List(smtpDkimKeyRecordPrefix)

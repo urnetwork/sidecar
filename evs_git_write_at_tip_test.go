@@ -52,7 +52,10 @@ func TestWriteAtTipWithoutLocalTierInHeadMode(t *testing.T) {
 	if _, err := writer.repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{Path: "notes/a.md", BaseVersion: 0, Content: strings.NewReader("x\n"), AgentLabel: "agent one"}); !errors.Is(err, ErrEvsPathMoved) {
 		t.Fatalf("a write over a moved path: %v", err)
 	}
-	removed, err := writer.repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{Path: "notes/b.md", BaseVersion: 2, Remove: true, AgentLabel: "agent one"})
+	if _, err := writer.repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{Path: "notes/b.md", BaseVersion: 2, BasePushId: &first.PushId, Remove: true, AgentLabel: "agent one"}); !errors.Is(err, ErrEvsPathMoved) {
+		t.Fatalf("a removal of another push's version: %v", err)
+	}
+	removed, err := writer.repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{Path: "notes/b.md", BaseVersion: 2, BasePushId: &second.PushId, Remove: true, AgentLabel: "agent one"})
 	if err != nil || removed.Version != 3 {
 		t.Fatalf("a removal: %+v, %v", removed, err)
 	}

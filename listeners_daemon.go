@@ -34,8 +34,8 @@
 //	          device shows its asker_view's address, name and badges while its answer is held, never stored
 //	enclave   on an enclave's daemon the bind takes its agents' container, whose sockets its own view lists for its
 //	          sponsor, and its SSH server (listeners_enclave.go); listeners.map, a Confirm method, runs "map it" on an
-//	          enclave over the sponsor's root session (DaemonListenersArgs.RootSession), refused where none is
-//	          installed, as ur daemon has none until SSH's client lands (LSTN-M14-01)
+//	          enclave over the sponsor's root session (listeners_enclave_session.go), refused where this device's
+//	          bridge has installed no SSH client
 //
 // Replies carry the network's addresses from the config, never a file's, and each description as the listing device's
 // words (listing_device_description), which a person reads; no MCP tool calls these (listeners_list is the agents' own).
@@ -297,8 +297,8 @@ type DaemonListenersArgs struct {
 	HarnessAncestor func(ctx context.Context, call *DaemonCall) bool
 	// The call's network's listeners component. Nil reads the call's Sidecar's.
 	Component func(call *DaemonCall) (*ListenersComponent, error)
-	// Runs "map it" on an enclave over the sponsor's own root session: SSH's client (SSH-M14-05). Nil, as ur daemon has
-	// until that lands, refuses every map (ErrListenersMapUnavailable).
+	// Runs "map it" on an enclave over the sponsor's own root session. Nil, as ur daemon passes, is the component's own,
+	// SSH's client on the call's Sidecar (listeners_enclave_session.go).
 	RootSession ListenersRootSession
 }
 
@@ -365,7 +365,8 @@ func (self *DaemonListeners) Methods() []*DaemonMethod {
 		{Name: DaemonMethodListenersLabel, Network: true, Confirm: true, Handler: self.label},
 		{Name: DaemonMethodListenersUnhide, Network: true, Confirm: true, Handler: self.unhide},
 		{Name: DaemonMethodListenersConfirm, Network: true, Confirm: true, Handler: self.confirm},
-		{Name: DaemonMethodListenersMap, Network: true, Confirm: true, Handler: self.mapIt},
+		// waits as long as the sponsor takes to approve, within MapTimeout, which RequestTimeout would cut
+		{Name: DaemonMethodListenersMap, Network: true, Confirm: true, Long: true, Handler: self.mapIt},
 		{Name: DaemonMethodListenersPlanRule, Network: true, Handler: self.planRule},
 		{Name: DaemonMethodListenersAddRule, Network: true, Confirm: true, Handler: self.addRule},
 	}
@@ -873,20 +874,24 @@ func DaemonListenersStatusOf(status *ListenersPublishStatus) *DaemonListenersSta
 	if !status.LandedAt.IsZero() {
 		reply.LandedMs = status.LandedAt.UnixMilli()
 	}
+	// each act a person makes before the list is published
+	act := func(on string) string {
+		return heldWaitOn(&HarnessWait{Row: "K-79", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: on}, status.LandedAt)
+	}
 	switch {
 	case !status.Bound:
 		reply.Waits, reply.Fix = "its bridge, which lists this device once the network's config follower stands", "ur daemon starts it"
 	case status.Withheld == protocol.ListenersWithheld_LISTENERS_WITHHELD_DISCLOSURE && status.Network:
-		reply.Waits = "an Owner's or Admin's acknowledgment of listeners:publish for the network"
+		reply.Waits = act("an Owner's or Admin's acknowledgment of listeners:publish for the network")
 		reply.Fix = "ur disclosures ack listeners:publish --network, on an Owner's or Admin's device"
 	case status.Withheld == protocol.ListenersWithheld_LISTENERS_WITHHELD_DISCLOSURE:
-		reply.Waits = "its person's acknowledgment of listeners:publish"
+		reply.Waits = act("its person's acknowledgment of listeners:publish")
 		reply.Fix = "ur listeners, or ur disclosures ack listeners:publish, at a terminal; or the app's Listeners section"
 	case status.Withheld == protocol.ListenersWithheld_LISTENERS_WITHHELD_NETWORK_ACK:
-		reply.Waits = "an Owner's or Admin's acknowledgment of listeners:publish for the network"
+		reply.Waits = act("an Owner's or Admin's acknowledgment of listeners:publish for the network")
 		reply.Fix = "ur disclosures ack listeners:publish --network, on an Owner's or Admin's device"
 	case status.Withheld == protocol.ListenersWithheld_LISTENERS_WITHHELD_DEVICE:
-		reply.Waits = "its person's confirmation of this device's own first list"
+		reply.Waits = act("its person's confirmation of this device's own first list")
 		reply.Fix = "ur listeners at this device's terminal, or the desktop app's Listeners section"
 	case status.Withheld == protocol.ListenersWithheld_LISTENERS_WITHHELD_HIDDEN:
 		reply.Waits, reply.Fix = "nothing: its person hid this device", "ur listeners unhide device"

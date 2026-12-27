@@ -20,9 +20,15 @@ import (
 	"encoding/base32"
 	"fmt"
 	"io"
+	"net/netip"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+
+	"github.com/urnetwork/connect"
 )
 
 // The shortest value the scan can look for at all: its prefilter reads one 8-byte word at a time
@@ -38,13 +44,42 @@ type PrivacyCaptureSettings struct {
 	// up by chance in any hash or ciphertext once encoded, so the scan refuses such a secret, as a
 	// finding, rather than search for it or drop it, and looks for such a forbidden value raw alone. 16.
 	SecretMinByteCount int
+	// How many bytes of frames (CC2) are held for the scan. Past it those held are scanned at once and let go. 256 MiB;
+	// 0 holds every one.
+	FrameHeldByteCount int64
+	// The longest text a client registers of itself at api, which the exchange then tells the network's other clients. 4096.
+	PeerTextMaxByteCount int
+	// About how long a chunk is where response bodies are held by their chunks (HoldChunks): one is at least a quarter of
+	// it, unless its body ends, and at most eight times. 1 KiB.
+	ChunkByteCount int
+	// How many items a scan reads at once, each on a processor of its own: at most 8, for the views of each are held while
+	// it is read.
+	ScanItemConcurrency int
+	// How many streams of unknown length it reads at once beside those, a store's object or key each: 32. Most are short,
+	// and spend their time on the way from their store rather than on a processor. The bytes below bound their views.
+	ScanStreamConcurrency int
+	// How many bytes the items a scan reads at once may have together: 128 MiB. A larger item is read alone.
+	ScanItemsByteCount int64
+	// How much of a stream of unknown length is read before it counts as the most a scan keeps of one for its views: 1
+	// MiB, which it counts as until then. Most objects and keys end within it.
+	ScanProbeByteCount int64
+	// How often one scan lists a tree whose files go as it reads them, before it refuses those: 16.
+	ScanTreeListingCount int
 }
 
 // A new instance on every call.
 func DefaultPrivacyCaptureSettings() *PrivacyCaptureSettings {
 	return &PrivacyCaptureSettings{
-		CanaryByteCount:    32,
-		SecretMinByteCount: 16,
+		CanaryByteCount:       32,
+		SecretMinByteCount:    16,
+		FrameHeldByteCount:    256 * 1024 * 1024,
+		PeerTextMaxByteCount:  4096,
+		ChunkByteCount:        1024,
+		ScanItemConcurrency:   min(runtime.GOMAXPROCS(0), 8),
+		ScanStreamConcurrency: 32,
+		ScanItemsByteCount:    128 * 1024 * 1024,
+		ScanProbeByteCount:    1024 * 1024,
+		ScanTreeListingCount:  16,
 	}
 }
 
@@ -124,6 +159,21 @@ type PrivacyItem struct {
 	Body []byte
 	// When set, read in place of Body: a large object streams through the scan.
 	Open func() (io.ReadCloser, error)
+	// About how long that stream is, for a scan's budget alone. 0 where nobody knows.
+	openByteCount int64
+	// The tree in use that listed the item, and what tells it that the item's file is gone (privacy_store.go).
+	tree *privacyTree
+	gone func()
+	// When set, the body in place of Body (HoldChunks).
+	chunked *privacyChunkedBody
+}
+
+// The body of an item that is not a stream.
+func (self *PrivacyItem) heldBody() []byte {
+	if self.chunked != nil {
+		return self.chunked.bytes(nil)
+	}
+	return self.Body
 }
 
 // What a needle is.
@@ -184,6 +234,16 @@ type privacyDeclaration struct {
 	allowed func(finding *PrivacyFinding) bool
 }
 
+// A credential a server is handed to check, or hands to its owner: hits of a secret of its kind pass in that server's
+// own traffic alone.
+type privacyCredentialRule struct {
+	kindPrefix   string
+	class        PrivacyClass
+	sourcePrefix string
+	// what an item must also say, as a request's head its route, nil for every item
+	says *regexp.Regexp
+}
+
 type PrivacyCapture struct {
 	settings *PrivacyCaptureSettings
 
@@ -194,17 +254,30 @@ type PrivacyCapture struct {
 	items        []*PrivacyItem
 	sources      []func() []*PrivacyItem
 	declarations []*privacyDeclaration
+	// the credentials each server's own traffic carries
+	credentialRules []*privacyCredentialRule
 	// each request a server took, in order (RequestLog)
 	requests []*privacyRequest
 	// each frame's size, by pair, in order (FrameSizes)
 	frameSizes map[privacyPair][]int
-	// built from needles when Scan first needs it, and again when needles change
+	// the frames held, and what a scan found in those let go (settleFrames)
+	frames            []*PrivacyItem
+	frameByteCount    int64
+	frameReleaseCount int
+	settledFrameCount int
+	settledFindings   []*PrivacyFinding
+	// where each client's connections to the exchange came from
+	exchangeAddresses map[connect.Id][]netip.Addr
+	// built from needles when Scan first needs it, and given those added since at the next, or built again where another
+	// scan still reads it
 	matcher            *privacyMatcher
 	matcherNeedleCount int
 	// forms the scanner leaves out, which only the self-test's mutants set (leak_test.go)
 	withoutForms []string
 	// The forwarding scenario verifies an intended six-digit confirmation code as an application value.
 	mailForwardCode bool
+	// set where response bodies are held by their chunks (HoldChunks)
+	chunks *privacyChunks
 }
 
 // A capture on the default settings.
@@ -325,6 +398,25 @@ func (self *PrivacyCapture) declare(rowId string, kind string, class PrivacyClas
 	return nil
 }
 
+// Lets a secret whose kind starts with kindPrefix pass in class's items whose source starts with sourcePrefix: a
+// caller's bearer in the traffic of the server that checks it, a token in the answer that mints it. The same secret in
+// a log, a store, a push or another server's traffic is still a finding.
+func (self *PrivacyCapture) ExpectCredential(kindPrefix string, class PrivacyClass, sourcePrefix string) error {
+	return self.ExpectCredentialAt(kindPrefix, class, sourcePrefix, nil)
+}
+
+// As ExpectCredential, in the items that say what says matches alone: a request's head begins with its method and its
+// route, so a server that takes a credential on some routes takes it on no other.
+func (self *PrivacyCapture) ExpectCredentialAt(kindPrefix string, class PrivacyClass, sourcePrefix string, says *regexp.Regexp) error {
+	if kindPrefix == "" || sourcePrefix == "" || !class.Valid() {
+		return fmt.Errorf("a credential rule names a secret's kind, a capture class and a server: %q, %q, %q", kindPrefix, class, sourcePrefix)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.credentialRules = append(self.credentialRules, &privacyCredentialRule{kindPrefix: kindPrefix, class: class, sourcePrefix: sourcePrefix, says: says})
+	return nil
+}
+
 // Anything a test or a harness captured. class must name a capture point.
 func (self *PrivacyCapture) Add(class PrivacyClass, source string, body []byte) {
 	self.AddItem(&PrivacyItem{Class: class, Name: source, Body: body})
@@ -349,62 +441,304 @@ func (self *PrivacyCapture) AddSource(source func() []*PrivacyItem) {
 // A bare point counts every class under it.
 func (self *PrivacyCapture) ItemCount(class PrivacyClass) int {
 	count := 0
-	for _, item := range self.snapshot() {
+	items, _ := self.snapshot()
+	for _, item := range items {
 		if item.Class == class || (class == PrivacyClass(class.Point()) && item.Class.Point() == string(class)) {
+			count += 1
+		}
+	}
+	if class == PrivacyClassFrame || class == PrivacyClass(PrivacyClassFrame.Point()) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		count += self.settledFrameCount
+	}
+	return count
+}
+
+// The bodies recorded under name, in the order they were taken, for a case that reads what a server was sent beside the
+// scan. What a source answers at each scan, and what a scan streams, is not among them.
+func (self *PrivacyCapture) Bodies(class PrivacyClass, name string) [][]byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	bodies := [][]byte{}
+	for _, item := range slices.Concat(self.items, self.frames) {
+		if item.Class == class && item.Name == name && item.Open == nil {
+			bodies = append(bodies, item.heldBody())
+		}
+	}
+	return bodies
+}
+
+// Where a capture stood as a scan read it, for a scan of what came after (ScanSince).
+type PrivacyMark struct {
+	itemCount  int
+	frameCount int
+	// how often the frames held had been let go, after which a count of them says nothing
+	frameReleaseCount   int
+	settledFrameCount   int
+	settledFindingCount int
+	ruleFindingCount    int
+}
+
+// Everything held and everything the sources answer now, with where the items and frames stood.
+func (self *PrivacyCapture) snapshot() ([]*PrivacyItem, *PrivacyMark) {
+	var items []*PrivacyItem
+	var sources []func() []*PrivacyItem
+	mark := &PrivacyMark{}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		items = slices.Concat(self.items, self.frames)
+		sources = slices.Clone(self.sources)
+		mark.itemCount, mark.frameCount, mark.frameReleaseCount = len(self.items), len(self.frames), self.frameReleaseCount
+	}()
+	for _, source := range sources {
+		items = append(items, source()...)
+	}
+	return items, mark
+}
+
+// What one scan read and found.
+type PrivacyScanReport struct {
+	Findings []*PrivacyFinding
+	// How many items the scan was given, by class: mx-4's input among them, which it does not read.
+	ClassItemCounts map[PrivacyClass]int
+	// Where the capture stood, for ScanSince. Nil for a scan of items alone.
+	Mark *PrivacyMark
+	// How much was read of the items so far, and how much more was not read again (HoldChunks).
+	ReadByteCount, RepeatedByteCount int64
+}
+
+// Every needle found where it must not be, and every secret refused. Zero findings is the pass
+// (§22.7). A hit a declaration covers is not a finding, and mx-4's listener input is never read.
+func (self *PrivacyCapture) Scan() []*PrivacyFinding {
+	return self.ScanReport().Findings
+}
+
+// As Scan, with what it read, from one reading of every source.
+func (self *PrivacyCapture) ScanReport() *PrivacyScanReport {
+	items, mark := self.snapshot()
+	return self.scanHeld(items, &PrivacyMark{}, mark)
+}
+
+// Scans what the capture took after mark, a ScanReport's: what a server was asked, an exchange carried and a rule
+// refused as a world closed. No source is read again, since the stores the sources read have closed by then. mark nil
+// is a capture that no scan has read, whose items and frames are all scanned.
+func (self *PrivacyCapture) ScanSince(mark *PrivacyMark) *PrivacyScanReport {
+	if mark == nil {
+		mark = &PrivacyMark{}
+	}
+	var items []*PrivacyItem
+	now := &PrivacyMark{}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		frames := self.frames
+		if self.frameReleaseCount == mark.frameReleaseCount {
+			frames = frames[mark.frameCount:]
+		}
+		items = slices.Concat(self.items[mark.itemCount:], frames)
+		now.itemCount, now.frameCount, now.frameReleaseCount = len(self.items), len(self.frames), self.frameReleaseCount
+	}()
+	return self.scanHeld(items, mark, now)
+}
+
+// Scans items, and takes with what they hold what the rules refused and the frames let go showed since from. now, which
+// names where the items stood, is completed with where those did.
+func (self *PrivacyCapture) scanHeld(items []*PrivacyItem, from *PrivacyMark, now *PrivacyMark) *PrivacyScanReport {
+	findings, refusals, classItemCounts := self.matchItems(items)
+	now.ruleFindingCount = len(refusals)
+	report := &PrivacyScanReport{Findings: append(refusals[from.ruleFindingCount:], findings...), ClassItemCounts: classItemCounts, Mark: now}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	report.ReadByteCount, report.RepeatedByteCount = self.matcher.readByteCount.Load(), self.matcher.repeatedByteCount.Load()
+	now.settledFrameCount, now.settledFindingCount = self.settledFrameCount, len(self.settledFindings)
+	report.Findings = append(report.Findings, self.settledFindings[from.settledFindingCount:]...)
+	if settled := self.settledFrameCount - from.settledFrameCount; 0 < settled {
+		report.ClassItemCounts[PrivacyClassFrame] += settled
+	}
+	return report
+}
+
+// As ScanReport, over items alone: what was captured once the stores the capture's sources read have closed.
+func (self *PrivacyCapture) ScanItems(items []*PrivacyItem) *PrivacyScanReport {
+	return self.scanItems(items)
+}
+
+func (self *PrivacyCapture) scanItems(items []*PrivacyItem) *PrivacyScanReport {
+	findings, refusals, classItemCounts := self.matchItems(items)
+	return &PrivacyScanReport{Findings: append(refusals, findings...), ClassItemCounts: classItemCounts}
+}
+
+// What items alone hold that they may not. What a rule refused, a secret or a frame, is the capture's own scan's to say.
+func (self *PrivacyCapture) FindIn(items []*PrivacyItem) []*PrivacyFinding {
+	findings, _, _ := self.matchItems(items)
+	return findings
+}
+
+// What the needles are found in, of items, beside what a rule has refused so far.
+func (self *PrivacyCapture) matchItems(items []*PrivacyItem) (findings []*PrivacyFinding, refusals []*PrivacyFinding, classItemCounts map[PrivacyClass]int) {
+	var matcher *privacyMatcher
+	var declarations []*privacyDeclaration
+	var credentialRules []*privacyCredentialRule
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		switch {
+		case self.matcher == nil, self.matcherNeedleCount != len(self.needles) && 0 < self.matcher.scanCount:
+			self.matcher = newPrivacyMatcher(self.needles, self.withoutForms, self.settings.SecretMinByteCount)
+		case self.matcherNeedleCount != len(self.needles):
+			self.matcher.add(self.needles[self.matcherNeedleCount:])
+		}
+		self.matcherNeedleCount = len(self.needles)
+		matcher = self.matcher
+		matcher.scanCount++
+		refusals = slices.Clone(self.ruleFindings)
+		declarations = slices.Clone(self.declarations)
+		credentialRules = slices.Clone(self.credentialRules)
+	}()
+	defer func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		matcher.scanCount--
+	}()
+	classItemCounts = map[PrivacyClass]int{}
+	declared := func(item *PrivacyItem, finding *PrivacyFinding) bool {
+		return slices.ContainsFunc(declarations, func(declaration *privacyDeclaration) bool {
+			return declaration.kind == finding.Needle && declaration.class == finding.Class &&
+				(declaration.allowed == nil || declaration.allowed(finding))
+		}) || slices.ContainsFunc(credentialRules, func(rule *privacyCredentialRule) bool {
+			return finding.NeedleKind == privacyNeedleSecret && finding.Class == rule.class &&
+				strings.HasPrefix(finding.Needle, rule.kindPrefix) && strings.HasPrefix(finding.Source, rule.sourcePrefix) &&
+				(rule.says == nil || rule.says.Match(item.heldBody()))
+		})
+	}
+	// the matcher is only read from here on; the findings keep the items' order
+	for listingCount := 1; 0 < len(items); listingCount++ {
+		for i, itemFindings := range self.scanWith(matcher, items) {
+			item := items[i]
+			classItemCounts[item.Class] += 1
+			for _, bodyFinding := range itemFindings {
+				// under this item's own name, where the body was read for another
+				itemFinding := *bodyFinding
+				itemFinding.Class, itemFinding.Source = item.Class, item.Name
+				finding := &itemFinding
+				if !declared(item, finding) {
+					findings = append(findings, finding)
+				}
+			}
+		}
+		var goneFindings []*PrivacyFinding
+		items, goneFindings = privacyRelistedItems(items, listingCount < self.settings.ScanTreeListingCount)
+		findings = append(findings, goneFindings...)
+	}
+	return findings, refusals, classItemCounts
+}
+
+// What a scan of items has yet to read since files of their trees went as it came to them: those trees as they stand
+// now. Where relist is false, the scan has listed them often enough, and each file that went is refused.
+func privacyRelistedItems(items []*PrivacyItem, relist bool) (relistedItems []*PrivacyItem, findings []*PrivacyFinding) {
+	trees := map[*privacyTree]bool{}
+	for _, item := range items {
+		if item.tree == nil || trees[item.tree] {
+			continue
+		}
+		trees[item.tree] = true
+		goneSources := item.tree.takeGone()
+		if relist && 0 < len(goneSources) {
+			relistedItems = append(relistedItems, item.tree.items()...)
+			continue
+		}
+		for _, source := range goneSources {
+			findings = append(findings, &PrivacyFinding{Needle: source, NeedleKind: privacyNeedleRefused, Class: item.Class, Source: source,
+				Form: "the tree's files went faster than the scan could list them, so nothing in this one was read"})
+		}
+	}
+	return relistedItems, findings
+}
+
+// What the matcher finds in each of givenItems, several read at once. A body that several hold alike is read once.
+func (self *PrivacyCapture) scanWith(matcher *privacyMatcher, givenItems []*PrivacyItem) [][]*PrivacyFinding {
+	items, itemAts := privacyDistinctItems(givenItems)
+	itemFindings := make([][]*PrivacyFinding, len(items))
+	budget := newPrivacyScanBudget(self.settings.ScanItemsByteCount)
+	scan := func(at int) {
+		release := budget.take(matcher.itemByteCount(items[at], self.settings.ScanProbeByteCount))
+		defer func() { release() }()
+		itemFindings[at] = matcher.scanItem(items[at], self.settings.ScanProbeByteCount, func() {
+			// given back first, so that no two wait for what the other has
+			release()
+			release = budget.take(int64(matcher.decode.MaxViewByteCount))
+		})
+	}
+	var sizedAts, streamAts []int
+	for at, item := range items {
+		switch {
+		case item.Class == PrivacyClassMx4Input:
+		case item.Open != nil && item.openByteCount <= 0:
+			streamAts = append(streamAts, at)
+		default:
+			sizedAts = append(sizedAts, at)
+		}
+	}
+	var scans sync.WaitGroup
+	scanAll := func(ats []int, concurrency int) {
+		var taken atomic.Int64
+		for range min(max(1, concurrency), len(ats)) {
+			scans.Go(func() {
+				for next := int(taken.Add(1)) - 1; next < len(ats); next = int(taken.Add(1)) - 1 {
+					scan(ats[next])
+				}
+			})
+		}
+	}
+	scanAll(sizedAts, self.settings.ScanItemConcurrency)
+	scanAll(streamAts, self.settings.ScanStreamConcurrency)
+	scans.Wait()
+	givenFindings := make([][]*PrivacyFinding, len(givenItems))
+	for i := range givenItems {
+		givenFindings[i] = itemFindings[itemAts[i]]
+	}
+	return givenFindings
+}
+
+// How many keys the test hook and the case gave the scan to look for (AddSecret).
+func (self *PrivacyCapture) secretCount() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	count := 0
+	for _, needle := range self.needles {
+		if needle.kind == privacyNeedleSecret {
 			count += 1
 		}
 	}
 	return count
 }
 
-func (self *PrivacyCapture) snapshot() []*PrivacyItem {
-	var items []*PrivacyItem
-	var sources []func() []*PrivacyItem
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		items = slices.Clone(self.items)
-		sources = slices.Clone(self.sources)
-	}()
-	for _, source := range sources {
-		items = append(items, source()...)
-	}
-	return items
+// How many canaries, keys and forbidden values the scan looks for.
+func (self *PrivacyCapture) needleCount() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.needles)
 }
 
-// Every needle found where it must not be, and every secret refused. Zero findings is the pass
-// (§22.7). A hit a declaration covers is not a finding, and mx-4's listener input is never read.
-func (self *PrivacyCapture) Scan() []*PrivacyFinding {
-	var matcher *privacyMatcher
-	var refusals []*PrivacyFinding
-	var declarations []*privacyDeclaration
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if self.matcher == nil || self.matcherNeedleCount != len(self.needles) {
-			self.matcher = newPrivacyMatcher(self.needles, self.withoutForms, self.settings.SecretMinByteCount)
-			self.matcherNeedleCount = len(self.needles)
-		}
-		matcher = self.matcher
-		refusals = slices.Clone(self.ruleFindings)
-		declarations = slices.Clone(self.declarations)
-	}()
-	findings := slices.Clone(refusals)
-	declared := func(finding *PrivacyFinding) bool {
-		return slices.ContainsFunc(declarations, func(declaration *privacyDeclaration) bool {
-			return declaration.kind == finding.Needle && declaration.class == finding.Class &&
-				(declaration.allowed == nil || declaration.allowed(finding))
-		})
-	}
-	for _, item := range self.snapshot() {
-		if item.Class == PrivacyClassMx4Input {
-			continue
-		}
-		for _, finding := range matcher.scanItem(item) {
-			if !declared(finding) {
-				findings = append(findings, finding)
-			}
+// Every canary planted, by its kind: what a person's device shows of each, its bytes or its text.
+func (self *PrivacyCapture) canaryKindBodies() map[string][][]byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kindBodies := map[string][][]byte{}
+	textKinds := map[string]bool{}
+	for _, needle := range self.needles {
+		if needle.kind == privacyNeedleCanaryText {
+			textKinds[needle.label] = true
+			kindBodies[needle.label] = append(kindBodies[needle.label], needle.body)
 		}
 	}
-	return findings
+	for _, needle := range self.needles {
+		// a text canary's own bytes are looked for in a scan and shown by nothing
+		if needle.kind == privacyNeedleCanary && !textKinds[needle.label] {
+			kindBodies[needle.label] = append(kindBodies[needle.label], needle.body)
+		}
+	}
+	return kindBodies
 }

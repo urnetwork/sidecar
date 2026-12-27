@@ -76,7 +76,8 @@ New blocks serve `GET /status` on port 80, mount `{vault: no, config: yes, site:
 
 ```text
 input    each {wakeq_<shard>} stream, read through one consumer group, so an entry has one sender, and held by
-         due time; an entry left unacknowledged is XAUTOCLAIMed after 30 s idle; entries older than 60 s, past
+         due time; an entry left unacknowledged is XAUTOCLAIMed after 30 s idle, but not one whose sender waits
+         for the vendor's retry, which its sender keeps (XCLAIM, each 10 s); entries older than 60 s, past
          §15.6's hold, are dropped and trimmed (clients resync, §6.8)
 due      it MGETs {scp_<C>}ack, tok and tokrev: an ack at or past the entry's hint, or no token, drops the
          entry; otherwise it wakes, then XACKs (WK1-WK5, §18.7)
@@ -90,8 +91,11 @@ token    {scp_<C>}tok projects sidecar_push_token at the revision {scp_<C>}tokre
 rate     per client, one wake per 10 s, plus one at the window's end if a hint arrived inside it; per APNs
          device 3 an hour (§18.7), per FCM device and topic 1 a minute; §6's hourly key for POST /sidecar/wake;
          counters under {wake_<C>}, each expiring within 1 h
-errors   429 and 5xx: at most 3 retries with backoff; APNs 410 or FCM UNREGISTERED tombstones the row only
-         while its revision equals the tokrev read with that token, then applies the tombstone (§18.7)
+errors   429 and 5xx: at most 3 retries with backoff, or after the vendor's Retry-After where that is longer, and
+         none past the entry's 60 s; an entry waits for its retry in the heap and never at a worker, so no vendor's
+         wait keeps another device's wake, and its window and cap are taken once; APNs 410 or FCM UNREGISTERED
+         tombstones the row only while its revision equals the tokrev read with that token, then applies the
+         tombstone (§18.7)
 metrics  by platform, topic and result, never ids or tokens; sized for twice Y2's 6,000 hints/s
 ```
 
@@ -553,7 +557,7 @@ code      code reading a pending group's tables stays gated off (D-OPS-10) and u
 - Only `smtp_send` (daily, PK (send_day, send_id)), `tls_connection_record` and `mail_connection_record` (hourly) are partitioned, the last two's partitions UNLOGGED, so no physical copy holds them (19.6's copies row; owner decision 210). Cleanups wait for every database job (connect/CODESTYLE.md:88). Pools per process (config/main/db.yml): dns and smtpedge 4, others 2, mxedge-platform's report intake among them; tlsedge and mxedge's router reach Postgres only through their restricted roles, from snapshot and batch goroutines and never a connection path (19.4, I-12; owner decision 495); locks stay transaction-scoped.
 - PgBouncer gives each restricted role an entry of its own, `bringyour_tlsedge`, `bringyour_mxedge` and `bringyour_smtpedge`, each reaching the database as its role with `min_pool_size=0` and a userlist.txt line holding the secret PgBouncer logs in with, the platform's entry unchanged, since the one `bringyour` entry forces `user=bringyour` and would run an edge's queries as the platform's role. HBA rules hold each role to its entry: `auth_type = hba`, with a rules file beside pgbouncer.ini that holds no secret, admitting each role to its own entry with md5 and refusing it on every other, refusing every other user on the three edge entries, and keeping every other login as md5, the admin console's included; the playbook deploys and verifies them, and the roles' userlist.txt lines follow only once they are deployed, so until then no edge logs in. The Main primary's connection-slot budget, which playbook-dbs.yml asserts before it deploys PgBouncer, counts what every server PgBouncer can open, the sessions that bypass it, the margin and the edges' pools, `db_edge_connection_budget`: 2 a process for tlsedge and for mxedge's router, a beta and a g1 process of each on every lb host, and 4 for each of smtpedge's two processes, 8 for each lb host plus 8, which holds while every lb host runs one set of units; the play refuses to deploy until the owner makes room, from the platform's pool, the margin or max_connections (owner decision 659).
 
-**Redis (D-OPS-7).** Tags: `{scp_}`, `{wake_}` (§6, 19.4), `{wakeq_}`, `{tokgen_}` (§18.7), `{dpop_}`, `{sso_}`, `{oauthdev_}` and `{oauthuser_}` (§7, the last three 10 min and taken once; owner decision 508), `{acl_}` (§8.9's `{acl_<networkId>}v`; §7.9's `{acl_<networkId>}e`, the verified projection cache, which only api writes (owner decision 136), and `{acl_<networkId>}q`, the append limits' 25 h counter), `{sg_}`, `{sn_}`, `{sc_}`, `{svc_}` (§9), `{gka_}` (§10), `{evsq_}`, `{evsl_}`, `{evsh_}`, `{evsc_}`, v1's `{evsd_}`, `{nvb_}` (§11), `{evsn_}` (§20.7's nightly count; owner decision 198), `{dns}` (§12), `{tes_}`, `{tcb_}` (§13), `{smq_}`, `{smg_}`, `{smd_}` (§14), `{mxr_}`, `{mxc_}` (§15), `{vhk}` (§13.9, §15.4: the daily visitor-hash keys, 25 h), `{sq_}` (§20). Every key is rebuildable: it projects Postgres or a cluster (the head and projection caches for 10 min, certs' budget from `network_tls_cert`, tokens per slot by taskworker's sentinel pass, drop hints by the nightly LIST of `drops/` within a day), returns by re-registration (leases, acks), restarts above its old values (the push sequence) or expires within 48 h (the write budget's allowance in 15 s, and its saved bucket, wallet and counter readings 48 h after the loop's last write, a lost one restarting the bucket and the wallet at zero, which is conservative); switches and halts reach Postgres first and reload within 60 s. The hint listener rides §6.8's keyEventSubscriber, which re-reads the master set; caps (config/main/redis.yml): sockets 64, evs 32, others 16.
+**Redis (D-OPS-7).** Tags: `{scp_}`, `{wake_}` (§6, 19.4), `{wakeq_}`, `{tokgen_}` (§18.7), `{dpop_}`, `{sso_}`, `{oauthdev_}` and `{oauthuser_}` (§7, the last three 10 min and taken once; owner decision 508; `{sso_gone_}` of 7.6, 48 h), `{acl_}` (§8.9's `{acl_<networkId>}v`; §7.9's `{acl_<networkId>}e`, the verified projection cache, which only api writes (owner decision 136), and `{acl_<networkId>}q`, the append limits' 25 h counter), `{sg_}`, `{sn_}`, `{sc_}`, `{svc_}` (§9), `{gka_}` (§10), `{evsq_}`, `{evsl_}`, `{evsh_}`, `{evsc_}`, v1's `{evsd_}`, `{nvb_}` (§11), `{evsn_}` (§20.7's nightly count; owner decision 198), `{dns}` (§12), `{tes_}`, `{tcb_}` (§13), `{smq_}`, `{smg_}`, `{smd_}` (§14), `{mxr_}`, `{mxc_}` (§15), `{vhk}` (§13.9, §15.4: the daily visitor-hash keys, 25 h), `{sq_}` (§20). Every key is rebuildable: it projects Postgres or a cluster (the head and projection caches for 10 min, certs' budget from `network_tls_cert`, tokens per slot by taskworker's sentinel pass, drop hints by the nightly LIST of `drops/` within a day), returns by re-registration (leases, acks), restarts above its old values (the push sequence) or expires within 48 h (the write budget's allowance in 15 s, and its saved bucket, wallet and counter readings 48 h after the loop's last write, a lost one restarting the bucket and the wallet at zero, which is conservative); switches and halts reach Postgres first and reload within 60 s. The hint listener rides §6.8's keyEventSubscriber, which re-reads the master set; caps (config/main/redis.yml): sockets 64, evs 32, others 16.
 
 ### 19.8 Observability and SLOs
 
@@ -828,6 +832,13 @@ sockets, its Redis, or     streams continue; new edge, mail and evs/store      r
                            so a Community device finds no holder or
                            receiver anew, working from its cache (owner
                            decision 816's answer 23); senders retry for days
+connect's Redis            device traffic stops within 5 s, since no message   fail over
+                           passes without a contract it shows; streams outlast
+                           about 35 s of it, and past 45 s of silence reset
+                           PEER_TIMEOUT (§6.7), opens and calls failing until
+                           it answers; where it comes back empty, open streams
+                           go on within the same bound, and traffic without one
+                           within connect's 60 s
 gkm                        reads, deposits and gated writes continue; joins    restart
                            and removals wait (§10 KF7)
 evs killed with v1         evacuation's sweep deletes them within ~26 h        none
@@ -930,7 +941,7 @@ the grace pass stalls      graces past their end keep their hosted copies      r
                            resumes where its shreds stand (§11.12)
 ```
 
-**Postgres-loss and site-loss recovery (D-OPS-14, D-OPS-18),** ordering §7.9's, §10.8's, §11.13's, §12.6's and §21.10's mechanisms; steps run in order, each idempotent, and a recovery's identity is its incident id; §22.8 drills both (FS-41, FS-42). A site loss also runs hardware, authority and the steps from groups through close. No device keeps a full mirror yet (2026-12-23; §11.13), so until one does, the steps that re-seed from a mirror have only what devices cached. A Community network keeps no store, log, projection or row naming its store's holder or its mail receiver at URnetwork (owner decision 816): both recoveries bring back its rows as any network's, its daemons re-registering as for a network api holds no projection for (§7.9), and its devices finding its holder and receiver again through §9.6's listeners list once their registrations return, and its stores were never at URnetwork, on its devices, cloud VMs or rented enclaves (§11.13.1), so the steps that verify, resume or re-seed a log and its repos (api, authority, groups, repos, drops) take only networks whose log api writes and fallen networks in their grace, whose hosted copies and log through api's tip they re-seed from devices' mirrors, caches and retained runs as any network's, so a site loss keeps each grace, its kind and its end, a lapse's mail and a payment inside it still restoring everything (§11.12; D-OPS-23; owner decision 816's answer 21, "Keep the grace, re-seed").
+**Postgres-loss and site-loss recovery (D-OPS-14, D-OPS-18),** ordering §7.9's, §10.8's, §11.13's, §12.6's and §21.10's mechanisms; steps run in order, each idempotent, and a recovery's identity is its incident id; §22.8 drills both (FS-41, FS-42). A site loss also runs hardware, authority and the steps from groups through close. Where no indexer of a network keeps a full mirror (§11.13), as by default, the steps that re-seed from a mirror have only what devices cached. A Community network keeps no store, log, projection or row naming its store's holder or its mail receiver at URnetwork (owner decision 816): both recoveries bring back its rows as any network's, its daemons re-registering as for a network api holds no projection for (§7.9), and its devices finding its holder and receiver again through §9.6's listeners list once their registrations return, and its stores were never at URnetwork, on its devices, cloud VMs or rented enclaves (§11.13.1), so the steps that verify, resume or re-seed a log and its repos (api, authority, groups, repos, drops) take only networks whose log api writes and fallen networks in their grace, whose hosted copies and log through api's tip they re-seed from devices' mirrors, caches and retained runs as any network's, so a site loss keeps each grace, its kind and its end, a lapse's mail and a payment inside it still restoring everything (§11.12; D-OPS-23; owner decision 816's answer 21, "Keep the grace, re-seed").
 
 ```text
 postgres   ops            first set sidecar.yml's restore_hold (19.11), before the primary answers; restore the
@@ -983,12 +994,14 @@ api        api            next, behind restore_hold, before api's public routes,
                           CreateContract reopen, its end clearing the hold:
                           verifies each network's proj/ entries past its restored network_acl_head as §7.9's
                           readers do, advancing the head (n, A_n, has_document), so a first policy document
-                          filed after the dumps holds; re-applies §7.10's api effects, idempotent (§7.9), for
+                          filed after the dumps holds; lists each restored head whose log the store does not
+                          hold (network-log-gone), an account or a hosted store deleted after the dump, which ops
+                          deletes again; re-applies §7.10's api effects, idempotent (§7.9), for
                           every removal or revocation recorded after the older dump's snapshot, in proj/
                           (behind the head too), projrows/' revoked_at, the restored network_admin_event rows
                           or a restored client's deactivate_time (server/db_migrations.go:3481), their DKIM and
                           TLSA deletions committing as ordinary dns writes; re-creates rev/ objects for those
-                          under 20 min old (§7.8); and raises every sidecar_push_token row's rev by 2^32 and
+                          under 20 min old and for each Suspend as recent (§7.8); and raises every sidecar_push_token row's rev by 2^32 and
                           its update_time to now, so §18.7's sweep re-applies each row above any revision the
                           lost primary applied (FS-42)
 labels     taskworker     re-reads CT for <root> names logged since the sidecar dump's time minus 7 d; a
@@ -998,8 +1011,9 @@ labels     taskworker     re-reads CT for <root> names logged since the sidecar 
                           /network/dns/label-reclaim); names nobody re-binds tombstone after D-DNS-10's 90
                           days, so I-14 holds across the gap
 authority  token exchange re-seed mode (§7.8): until a network's log resumes, it mints only repo:<id>:admin,
-                          for evs's /reseed and gkm's GroupForm, to the sidecars the restored rows list as that
-                          network's Owners and Admins; other requests get restore_required; the mode ends
+                          for evs's /reseed, gkm's GroupForm and the config repo's head, which the device that
+                          resumes the log reads and may push before its base, to the sidecars the restored rows
+                          list as that network's Owners and Admins; other requests get restore_required; the mode ends
                           per network at the resumed marker of {acl_<networkId>}r (§7.9's held row)
            member devices upload the log entries they keep verbatim (POST /network/config/reseed, §7.9); api
                           checks their links, signatures, signer rules and agreement with the restored
@@ -1131,6 +1145,12 @@ sidecar:
   drained: []                # W1: lb interfaces the dns edges and warpctl dns's <env>-lb sets leave out
   certs: {enabled: false}    # §13.15's two installs, api's and taskworker's: off, nothing of certs runs, so the
                              # first real CA order is the owner's act (owner decision 429)
+  community_local: {enabled: false}  # whether a Community network's log and store are its own devices' (§11.13.1;
+                             # owner decision 816), read by every process that judges a network by it, so api,
+                             # taskworker, the compute block and the edges' blocks turn with one push: off, every
+                             # log is api's; the operator turns it on once, when the devices' storage service is
+                             # released, and never off again, which would give those networks' logs a second home;
+                             # a process that has read no good file yet answers a Community network unavailable
   preview_networks: []       # §7.4 (D-PHASE-3): networks that enroll sidecars before stage 2
   sockets_control_qps: {rate: 50, burst: 500}  # §9.10 (D-SOCK-15), per process and calling client; edges: W2's 2,000 Finds/s
   urnetwork_edge: <network_id>                 # §6.10.1, §9.6: the urnetwork-edge platform network's id

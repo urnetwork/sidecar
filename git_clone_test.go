@@ -32,14 +32,20 @@ func TestGitHookHelperProcess(t *testing.T) {
 // A world with a writer device on stock git and the bundled git's device, whose evs client the bundled git uses.
 func newGitWorld(t *testing.T) (*evsgit.World, *evsgit.Device, *evsgit.Device) {
 	t.Helper()
+	world := evsgit.NewWorld(t, gitTestWorldSettings(t))
+	return world, world.Device("writer", nil), world.Device("bundled", nil)
+}
+
+// The defaults, with this test binary as what the mounts' hooks run.
+func gitTestWorldSettings(t *testing.T) *evsgit.WorldSettings {
+	t.Helper()
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	settings := evsgit.DefaultWorldSettings()
 	settings.HookCommand = []string{binary, "-test.run=^TestGitHookHelperProcess$", "--"}
-	world := evsgit.NewWorld(t, settings)
-	return world, world.Device("writer", nil), world.Device("bundled", nil)
+	return settings
 }
 
 // The world's repo as the bundled git's remote.
@@ -180,6 +186,28 @@ func TestCloneMatchesStockGit(t *testing.T) {
 	}
 	if repository.Lazy() {
 		t.Fatal("a full clone reads as lazy")
+	}
+}
+
+// A stock clone of a mount takes nothing of a pack the mount's replay is still writing, which may be gone before it is
+// copied (TestHarnessWriterCopyPushesOverFetched).
+func TestStockCloneOfAMountLeavesAPackBeingWritten(t *testing.T) {
+	_, writer, _ := newGitWorld(t)
+	dir := writer.Clone()
+	tip := writer.Commit(dir, "first", map[string]*string{"docs/plan.md": evsgit.Text("plan\n")})
+	if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatalf("the first push: %s", out)
+	}
+	const begun = "tmp_pack_begun"
+	if err := os.WriteFile(filepath.Join(writer.Mount.BareDir, "objects", "pack", begun), []byte("PACK"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cloned := writer.Clone()
+	if got := strings.TrimSpace(writer.MustGit(cloned, "rev-parse", "origin/main")); got != tip {
+		t.Fatalf("the clone reads main at %s, want %s", got, tip)
+	}
+	if _, err := os.Lstat(filepath.Join(cloned, ".git", "objects", "pack", begun)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the clone copied a pack still being written: %v", err)
 	}
 }
 

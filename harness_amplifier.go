@@ -53,6 +53,11 @@ type harnessAmplifier struct {
 	repairing     bool
 	fallback      bool
 	files         map[string]bool
+	// The files a write or an edit was refused for, since they would not have parsed, until a write of theirs lands. The
+	// first pass still lacks them in a follow-up or after a wake, so only a new request (resetDelivery) forgets them.
+	unparsed map[string]bool
+	// By such a file, the digest of the one that stood there when its last change was refused, none where there was none.
+	unparsedOver  map[string]string
 	rubricSources map[string]string
 	commands      map[[sha256.Size]byte]bool
 	checks        harnessOutcome
@@ -60,9 +65,24 @@ type harnessAmplifier struct {
 	pageBytes     int
 }
 
-// A new prompt starts a fresh check, even when it was queued as a follow-up.
+// A new prompt starts a fresh check, even when it was queued as a follow-up. What the run finished before it starts no
+// fresh session, which would leave the prompt itself behind.
 func (self *harnessAgent) startAmplifier() {
-	self.amplifier = harnessAmplifier{start: self.turnPoint(), attempts: 1, files: map[string]bool{}, commands: map[[sha256.Size]byte]bool{}}
+	rotation := harnessRotation{revision: self.amplifier.rotation.revision}
+	if status, completed := self.handoffStatus(&rotation, true); status != nil {
+		rotation.completed = completed
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.lastCheck = harnessOutcome{}
+	}()
+	self.amplifier = harnessAmplifier{start: self.turnPoint(), rotation: rotation, attempts: 1, files: map[string]bool{},
+		unparsed: self.amplifier.unparsed, unparsedOver: self.amplifier.unparsedOver, commands: map[[sha256.Size]byte]bool{}}
+	if self.delivery.laterActive == 0 {
+		// an item changes the first pass, and the end check after it answers for all of it
+		self.delivery.firstInHand = false
+	}
 }
 
 // Journals a trusted steer on the active path, or on a branch at point. Do not
@@ -72,7 +92,7 @@ func (self *harnessAgent) steerAmplifier(ctx context.Context, point *harnessTurn
 	if point == nil || point.system != active.system {
 		point = active
 	}
-	const kind = "ur-harness-guard"
+	const kind = harnessGuardCustomType
 	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), point.leaf, self.harness.clock.Now(), kind, text, false)
 	if err := self.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
 		return err
@@ -135,7 +155,8 @@ func (self *harnessAgent) detectLoop(calls []*HarnessPiToolCall) []harnessRepeat
 
 // Offers the normal model failure choice. No attached person means no retry.
 func (self *harnessAgent) guardStop(ctx context.Context, reason, explanation string) *harnessRunEnd {
-	retry, end := self.failureChoice(ctx, &InferError{Code: InferErrorEngineFailed, Model: self.currentModel(), Message: explanation})
+	// the question names the stop's own reason: no engine failed
+	retry, end := self.failureChoice(ctx, &InferError{Code: InferErrorCode(reason), Model: self.currentModel(), Message: explanation})
 	if retry {
 		self.progress.stalled = 0
 		self.amplifier.calls = nil

@@ -22,7 +22,7 @@ func TestSocketKeyFileKeysReachTheHook(t *testing.T) {
 		},
 	})
 	created := NewSocketKeyFile()
-	rotated, err := RotateSocketKeyFile(created, 1767323045000)
+	rotated, err := RotateSocketKeyFile(created, 12, 1767323045000)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -486,6 +486,12 @@ func TestThePersonEndsAnAgentAtWork(t *testing.T) {
 	if index < 0 || !methods[index].Confirm {
 		t.Fatal("the daemon has no method that ends an agent on the person's yes alone")
 	}
+	// a caller whose process can't be read may be an agent's
+	if _, err := methods[index].Handler(ctx, &sidecar.DaemonCall{Params: json.RawMessage(`{"name":"fix"}`), Sidecar: daemon.running, Confirmed: true}); !errors.Is(err, sidecar.ErrDaemonAgentsRevokeHarness) {
+		t.Fatalf("a caller that can't be told from an agent: %v", err)
+	}
+	methods = sidecar.DaemonAgentsMethods(&sidecar.DaemonAgentsBackends{UnderHarness: func(ctx context.Context, call *sidecar.DaemonCall) bool { return false }})
+	index = slices.IndexFunc(methods, func(method *sidecar.DaemonMethod) bool { return method.Name == sidecar.DaemonMethodAgentsRevoke })
 	revoke := func(name string) (*sidecar.AgentEnd, error) {
 		t.Helper()
 		params, err := json.Marshal(&sidecar.DaemonAgentsRevokeParams{Name: name})

@@ -29,6 +29,7 @@ func (self *harnessAgent) childCompletion(ctx context.Context, check func(contex
 	select {
 	case <-idle:
 	default:
+		result.Held = self.heldUp()
 		return result, nil
 	}
 	self.stateLock.Lock()
@@ -62,7 +63,14 @@ func (self *harnessAgent) childCompletion(ctx context.Context, check func(contex
 // Hold registration until the parent has journaled its child link,
 // signalled by the first single-agent subscription. Channel loss ends
 // the run even while the parent is waiting on a response.
-func (self *Harness) serveRemoteChild(ctx context.Context, args *HarnessRemoteSessionArgs) error {
+func (self *Harness) serveRemoteChild(ctx context.Context, args *HarnessRemoteSessionArgs) (refused error) {
+	// The parent's device learns only that it was refused, and this one's log why.
+	step, asked := "the link", ctx
+	defer func() {
+		if refused != nil && asked.Err() == nil && self.log != nil {
+			self.log.Infof("[harness]an agent for another device's run ended: %s: %v", step, refused)
+		}
+	}()
 	if args == nil || args.enclaveEntry != (self.profile() == HarnessProfileEnclave) {
 		return ErrHarnessRpcRefused
 	}
@@ -92,6 +100,7 @@ func (self *Harness) serveRemoteChild(ctx context.Context, args *HarnessRemoteSe
 		stop := self.clock.AfterFunc(offer.Deadline.Sub(self.clock.Now()), cancel)
 		defer stop()
 	}
+	step = "the parent's program"
 	group, err := self.childProgram(ctx, offer, header.Origin, remote.peer)
 	if err != nil {
 		return offer.refuse(remote, cmd, HarnessRemoteSubagentRefused, err)
@@ -99,9 +108,15 @@ func (self *Harness) serveRemoteChild(ctx context.Context, args *HarnessRemoteSe
 	current := func() bool {
 		return remote.allowed(ctx) && self.appliedChildReach(ctx, offer) && self.childAncestry(ctx, offer, header.Origin, remote.peer) && self.childGroupCurrent(ctx, offer, header.Origin, remote.peer, group) && remote.allowed(ctx)
 	}
+	step = "the parent as it is now"
 	if !current() {
-		return offer.refuse(remote, cmd, HarnessRemoteSubagentRefused, ErrHarnessRpcRefused)
+		refused := ErrHarnessRpcRefused
+		if err := self.childAncestryRefusal(ctx, offer, header.Origin, remote.peer); err != nil {
+			refused = err
+		}
+		return offer.refuse(remote, cmd, HarnessRemoteSubagentRefused, refused)
 	}
+	step = "its start"
 	start := &harnessAgentStart{depth: offer.Depth, remoteParent: offer.ParentName, marks: offer.Marks,
 		link: &HarnessPiLink{To: "parent", AgentId: *header.Origin.AgentId, RunId: *header.Origin.RunId, Place: "device:" + remote.peer.String(), NodeId: offer.Leaf}}
 	if header.Origin.Tainted {
@@ -137,15 +152,16 @@ func (self *Harness) serveRemoteChild(ctx context.Context, args *HarnessRemoteSe
 	if err := remote.codec.WriteResponse(response); err != nil {
 		return err
 	}
-	asked := child.watchAsked(offer)
-	defer asked.close()
+	asker := child.watchAsked(offer)
+	defer asker.close()
+	step = "its work"
 	started := false
 	for {
 		cmd, err := remote.codec.ReadCommand()
 		if err != nil {
 			return err
 		}
-		said, ok := asked.said(cmd)
+		said, ok := asker.said(cmd)
 		if !ok || !harnessChildCommand(cmd, header.Origin, child.id) || !current() {
 			return ErrHarnessRpcRefused
 		}
@@ -163,12 +179,12 @@ func (self *Harness) serveRemoteChild(ctx context.Context, args *HarnessRemoteSe
 			}
 			started = true
 		}
-		if err := asked.steer(ctx, header.Origin, said); err != nil {
+		if err := asker.steer(ctx, header.Origin, said); err != nil {
 			return err
 		}
 		completion, err := child.childCompletion(ctx, check)
-		if asked != nil {
-			completion, err = asked.completion(ctx, completion, err)
+		if asker != nil {
+			completion, err = asker.completion(ctx, completion, err)
 		}
 		if err != nil {
 			return err

@@ -39,6 +39,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // The key's name in the harness config's object.
@@ -853,6 +854,8 @@ type sidecarModels struct {
 	silence *storeSilence
 	// The same member's enclave settings, with a separate alarm record.
 	enclaves *EnclaveSettingsStore
+	// one filing of the member's vault at a time
+	vaultLock sync.Mutex
 }
 
 // Registers the component, from this file (compute_sidecar.go).
@@ -888,10 +891,16 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 			}
 			return client.Repo(repoId)
 		},
+		// the store asks for it on a change the person confirmed, and for nothing else
+		FileVault: func(ctx context.Context) error {
+			return self.fileVault(ctx, self.confirmedStatements())
+		},
 		Alarm: func(alarm *RecordAlarm) {
 			logId := alarm.LogId
 			sidecar.emitEvent(SidecarEvent{Kind: SidecarEventRecordAlarm, RepoId: &logId, SidecarId: alarm.SidecarId, RecordAlarm: alarm.Reason})
 		},
+		Lifetime: sidecar.ctx,
+		Clock:    sidecar.clock,
 		Settings: settings,
 		held: &memberHarnessConfigHeld{
 			clock: clockOrReal(sidecar.clock),
@@ -970,6 +979,91 @@ func (self *sidecarModels) coveredAuthority(ctx context.Context) (MemberHarnessC
 	return NewMemberHarnessConfigAuthority(state)
 }
 
+// What files the vault's statements for a change the person confirmed where the evs client has no poster, as a daemon's
+// has none: their own yes. Neither RepoCreate nor RepoDelete is an act the presence row covers (config_presence.go), so
+// it brings no presence prompt. Nil is the client's own poster.
+func (self *sidecarModels) confirmedStatements() EvsFileStatementFunction {
+	if client := self.sidecar.EvsClient(); client == nil || client.args.FileStatement != nil {
+		return nil
+	}
+	return self.sidecar.ConfirmedStatements(nil)
+}
+
+// Files the member's vault from this device, or finds the one another device filed first (record_vault.go). Its journal
+// is the record's, which resumes a filing that was cut short. A nil fileStatement is the evs client's own poster.
+func (self *sidecarModels) fileVault(ctx context.Context, fileStatement EvsFileStatementFunction) error {
+	self.vaultLock.Lock()
+	defer self.vaultLock.Unlock()
+	authority, ok := self.sidecar.authority().(*ConfigAuthority)
+	client, identity := self.sidecar.EvsClient(), self.sidecar.Identity()
+	if !ok || client == nil || identity == nil {
+		return fmt.Errorf("%w: no config follower or no evs client", ErrHarnessConfigUnavailable)
+	}
+	store, err := self.sidecar.LocalStore().Directory(recordComponentName, recordComponentName)
+	if err != nil {
+		return err
+	}
+	vault, err := NewRecordVault(&RecordVaultArgs{
+		SidecarId: identity.SidecarId, Client: client, FileStatement: fileStatement, Authority: self, Store: store,
+		Clock: self.sidecar.settings.ClockOrReal(), Settings: self.settings.Vault,
+		Auth: func() RecordAuthView { return NewRecordAuthView(authority.client.State()) },
+	})
+	if err != nil {
+		return err
+	}
+	_, err = vault.Ensure(ctx)
+	return err
+}
+
+// fileVault over this Sidecar's network, for the record's push loop (SidecarRecord.SetVaultFiler). Nobody confirmed
+// it, so it files nothing where the evs client has no poster.
+func (self *Sidecar) fileMemberVault(ctx context.Context) error {
+	models, err := self.models()
+	if err != nil {
+		return err
+	}
+	return models.fileVault(ctx, nil)
+}
+
+// Files the member's vault, or finds the one that stands, as part of an act its person confirmed. A device files it
+// itself where its evs client has a poster (§11.12), and a daemon's has none, so a lone `ur` would keep every recorded
+// session in its spool: turning a harness's recording on with `ur install` brings the person's yes for it.
+// ErrRecordVaultNotCreator on a device that is not a member's own.
+func (self *Sidecar) FileMemberVaultConfirmed(ctx context.Context) error {
+	models, err := self.models()
+	if err != nil {
+		return err
+	}
+	return models.fileVault(ctx, models.confirmedStatements())
+}
+
+// Whether the member of this device has no vault yet and the device may file one, but not without their yes: what
+// ur harness asks before a first session, whose claim is written there. False wherever it can't be told, since the
+// session's own start then says what is wrong.
+func (self *Sidecar) MemberVaultWantsConfirmation() (bool, error) {
+	models, err := self.models()
+	if err != nil {
+		return false, err
+	}
+	authority, ok := self.authority().(*ConfigAuthority)
+	client, identity := self.EvsClient(), self.Identity()
+	if !ok || client == nil || identity == nil {
+		return false, nil
+	}
+	return client.args.FileStatement == nil &&
+		recordVaultMayFile(NewRecordAuthView(authority.client.State()), models, identity.SidecarId), nil
+}
+
+// RecordVaultAuthority: a consented device of the member that is not read_only, which approval-capable says.
+func (self *sidecarModels) VaultCreator(sidecarId Id, memberId Id) bool {
+	authority, err := self.authority()
+	if err != nil {
+		return false
+	}
+	owner, member := authority.Member(sidecarId)
+	return member && owner == memberId && authority.ApprovalCapable(sidecarId)
+}
+
 // The Sidecar's models component.
 func (self *Sidecar) models() (*sidecarModels, error) {
 	return sidecarComputeComponent[sidecarModels](self, sidecarModelsComponentName)
@@ -988,7 +1082,10 @@ func (self *Sidecar) MemberHarnessConfig() (*MemberHarnessConfig, error) {
 
 // The person's models key as this device reads it now (§16.4): the defaults on a sidecar that reads no vault and where
 // no file or key stands, an unreadable key where the file or the key does not read. An error reads nothing: no
-// verified state or evs client, or a read of the vault that failed.
+// verified state or evs client, or a read of the vault that failed. A run reads it for each prompt and model call, and
+// a remote model stays refused without a fresh read (owner decision 1142); for one on this device ModelsKeyOnDevice
+// goes on with the key as last read here. An agents' enclave reads its sponsor's key from the vault each time
+// (readModelEnclaveConfig).
 func (self *Sidecar) ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, error) {
 	if source := self.enclaveInferenceSponsor(); source != nil {
 		config, err := source.sponsorConfig(ctx)

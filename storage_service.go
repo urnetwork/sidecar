@@ -15,25 +15,27 @@
 //	          Push), metrics, gates and clock check, and the store's authenticator, which judges each caller by the
 //	          StoragePeer its stream carries (storage_auth.go). The engines' hook may set Budget (the local write
 //	          order) before it builds them. ClockCheck is the deletion view, so a job deletes only while the step
-//	          check is sure, and a push's batch opens only then too: unsure fails closed
+//	          check is sure, and RequestClockCheck the request view, so a push lands on a device whose clock stepped or
+//	          that no time daemon keeps
 //	hints     the hint router takes its limits from Settings.Hints and ListenStreamCount (StorageHintRouterSettingsOf)
 //	          unless Tuning.Hints gives its own. Its team is the log's (§6.8's Local stores): the log core's sequencer
 //	          gives it each landed entry's position (LogLanded), and at open the store's tip, so a restarted holder's
 //	          first resets carry where the log stands; a log not yet readable, mid-adoption say, gives none until its
 //	          next entry lands
-//	routes    /evs/v1/ to evs and /gkm/ to gkm, each StorageRouteScoped; /network/config/ to the log core's
-//	          ConfigLogRoutes, StorageRoutePreAdmission; /evs/v1/store/status to the service (storage_service_status.go);
+//	routes    /evs/v1/ to evs and /gkm/ to gkm, each StorageRouteScoped; /network/config/ and /sidecar/signing-key/ to
+//	          the log core's ConfigLogRoutes, StorageRoutePreAdmission; /evs/v1/store/status to the service (storage_service_status.go);
 //	          /evs/v1/store/objects and /evs/v1/store/object/ to evs, a local store's own routes, which evs serves an
 //	          Owner's consented device alone (§11.12's store row; evsservice/store_objects.go); and whatever the Sidecar
 //	          mounts with Mount, its pairing route and remote mail among them, never the keyless service's. Any other
 //	          /evs/v1/store/ path, and every path no route names, is 404. A route's access says which classes of peer
 //	          reach it; the holder's own sidecar, in process, reaches every route, and each engine and the log still
 //	          judge it as they judge any caller. Authorization and Cookie are stripped: a held store reads no token
-//	ticks     the log's ticks are the holder's (storage_log_tick.go): the ends of recovery windows, and the ephemeral
+//	ticks     api appends no tick to a log it does not hold, so the ticks are the holder's (storage_log_tick.go): the ends of recovery windows, and the ephemeral
 //	          admissions whose clients api shows gone (ClientsGone), jobs of the store's queue that each landed entry
 //	          and each opening schedule
-//	gate      evs's gate, which gkm, the authenticator and the classifier judge by too, follows the log: an append
-//	          answers once the gate holds its entry (storageServiceStates.follow), so a repo works for the request that
+//	gate      nothing raises {acl_}v here as api's script does for a hosted log, so evs's gate, which gkm, the
+//	          authenticator and the classifier judge by too, follows the log from the sequencer: an append answers, and
+//	          its hint goes out, once the gate holds its entry (storageServiceStates.follow), and not at the gate's poll, so a repo works for the request that
 //	          follows its RepoCreate, and a device is out of the store when its SidecarRevoke is confirmed. The wait ends
 //	          at GateFollowTimeout, with the request and with the service. A gate that still judges by an older state
 //	          then makes the answer 503 unavailable with the entry's position (awaitGate): the entry stands, the same
@@ -68,6 +70,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -82,7 +86,8 @@ const (
 	// evs and gkm: a peer the store admits, and an unadmitted client, whose authenticator gives it its own member's
 	// recovery wraps at gkm alone; every scope is the engines' to check.
 	StorageRouteScoped StorageRouteAccess = iota + 1
-	// The log's routes, including the paired joiner's projection and own signed admission only.
+	// The log's routes, including the paired joiner's projection and own signed admission only, and the projection alone
+	// for a device the store left.
 	StorageRoutePreAdmission
 	// POST /evs/v1/store/pair: any client of the network, a paired device's unpair and reach included.
 	StorageRoutePairing
@@ -99,9 +104,10 @@ func (self StorageRouteAccess) allows(class StoragePeerClass) bool {
 	case StorageRouteScoped:
 		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerAgentsVault
 	case StorageRoutePreAdmission:
-		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerJoining
+		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerJoining || class == StoragePeerLeft
 	case StorageRoutePairing:
-		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerMemberDevice || class == StoragePeerPaired
+		return class == StoragePeerAdmitted || class == StoragePeerUnadmitted || class == StoragePeerMemberDevice || class == StoragePeerPaired ||
+			class == StoragePeerLeft
 	case StorageRoutePairedMail:
 		return class == StoragePeerPaired
 	case StorageRouteDriver:
@@ -139,6 +145,7 @@ type StorageServiceTuning struct {
 	Quota   *StorageQuotaSettings
 	// The hint router's settings whole; nil takes them from the storage settings (StorageHintRouterSettingsOf).
 	Hints *StorageHintRouterSettings
+	// The gates' settings whole; nil takes format 2 from the storage settings (StorageGatesSettingsOf).
 	Gates *StorageGatesSettings
 	Clock *StorageClockSettings
 	// The cap's sampling and recount; its CapByteCount and ReserveByteCount come from the storage settings.
@@ -147,19 +154,20 @@ type StorageServiceTuning struct {
 	Metrics   *StorageMetricsSettings
 	Sequencer *ConfigSequencerSettings
 	LogRoutes *ConfigLogRouteSettings
-	LogTicks  *StorageLogTickSettings
+	// The ticks the holder appends to its log (storage_log_tick.go).
+	LogTicks *StorageLogTickSettings
 	// An export's limits (storage_export_manifest.go).
 	Export *StorageExportSettings
 	// The largest hints frame a reader takes: 64 KiB, far past a reset part's 48 versions or a hint's 256 B.
 	HintFrameMaxByteCount int
-	// 5 s, §8.9's target for a gate: how long an append to the log waits for the store's gate to hold its entry before it
-	// answers. Zero is the default.
+	// 10 s, §8.9's target for a gate and past the one FailureBackoff (5 s) a gate asked before the log's first entry waits
+	// out: how long an append to the log waits for the store's gate to hold its entry before it answers. Zero is the default.
 	GateFollowTimeout time.Duration
 }
 
 // The defaults.
 func DefaultStorageServiceTuning() *StorageServiceTuning {
-	return &StorageServiceTuning{HintFrameMaxByteCount: 64 * 1024, GateFollowTimeout: 5 * time.Second}
+	return &StorageServiceTuning{HintFrameMaxByteCount: 64 * 1024, GateFollowTimeout: 10 * time.Second}
 }
 
 // What OpenStorageService opens.
@@ -189,6 +197,9 @@ type StorageServiceArgs struct {
 	OsClock StorageOsClock
 	// api's last answer to GET /sidecar/limits; nil has answered nothing.
 	Limits StorageLimitsSource
+	// Where the log asks for a key its rows name by hash that no entry it holds carried, as after a log that came here
+	// from its retention point (ConfigSequencerSettings.SigningKeyFetcher); nil for none.
+	SigningKeys SigningKeyFetcher
 	// The person's cap from §5.9's storage.state, which takes precedence over Settings.CapByteCount; nil for none
 	// chosen there.
 	StateCapByteCount *int64
@@ -218,6 +229,11 @@ type StorageServiceArgs struct {
 	AloneEnded func()
 	// Resumes migrate/'s records (§11.12), after the store opens and before it serves; nil resumes nothing.
 	ResumeMigrations func(ctx context.Context, service *StorageService) error
+	// Hears each entry the store's log took, after its hints; nil for none.
+	landed func()
+	// Hears that the store's log stopped for the device it names the store indexer (ConfigLogRoutes.PostConfigRelease);
+	// nil for none.
+	released func()
 	// Where the tasks log a failed run; nil is the leg's default.
 	Log Logger
 	// The process's support log, SidecarSettings.SupportLog (DESIGN-COMPUTE §28.7, QD-1693), which the store's backend
@@ -327,6 +343,7 @@ type StorageService struct {
 	settings  *SidecarStorageSettings
 	tuning    *StorageServiceTuning
 	clock     Clock
+	log       Logger
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -379,12 +396,17 @@ type StorageService struct {
 	routesLock sync.RWMutex
 	routes     []*storageRoute
 
-	stateLock  sync.Mutex
-	closed     bool
-	streams    sync.WaitGroup
-	migrations map[Id]*storageServiceMigration
-	closeOnce  sync.Once
-	closeErr   error
+	stateLock sync.Mutex
+	closed    bool
+	streams   sync.WaitGroup
+	// the purge turned on and the pass that deletes what observing kept is not queued yet
+	purgeTurnOnOwed bool
+	migrations      map[Id]*storageServiceMigration
+	landed          func()
+	// the runs of a store removal's last step under way, which the log takes no naming of a store indexer beside
+	namingHolds atomic.Int32
+	closeOnce   sync.Once
+	closeErr    error
 }
 
 // Opens the store and its service. See the file header.
@@ -442,10 +464,12 @@ func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
 		settings:   settings,
 		tuning:     tuning,
 		clock:      clock,
+		log:        loggerOrDefault(args.Log),
 		ctx:        ctx,
 		cancel:     cancel,
 		states:     &storageServiceStates{},
 		migrations: map[Id]*storageServiceMigration{},
+		landed:     args.landed,
 	}
 	if err := self.open(args, storageFs); err != nil {
 		self.closeParts()
@@ -534,7 +558,11 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		hintSettings = StorageHintRouterSettingsOf(self.settings)
 	}
 	self.hints = NewStorageHintRouter(self.clock, hintSettings)
-	self.gates = NewStorageGates(self.networkId, tuning.Gates)
+	gateSettings := tuning.Gates
+	if gateSettings == nil {
+		gateSettings = StorageGatesSettingsOf(self.settings)
+	}
+	self.gates = NewStorageGates(self.networkId, gateSettings)
 	self.clockCheck = NewStorageClockCheck(self.ctx, self.clock, args.OsClock, tuning.Clock)
 	self.metrics = NewStorageMetrics(tuning.Metrics)
 	if args.States != nil {
@@ -544,18 +572,18 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	self.auth = NewStorageAuthenticator(self.networkId, self.classifier, self.clock, tuning.Auth)
 	self.auth.moved, self.hostedRepos = self.movedReposFor, args.HostedRepos
 	self.host = &ServiceHost{
-		Authenticator:     self.auth,
-		Quota:             self.quota,
-		Metrics:           self.metrics,
-		Tasks:             self.tasks,
-		Redis:             self.memory,
-		Blobs:             self.backend.BlobStore(),
-		ClockCheck:        self.clockCheck.DeletionCheck(),
-		RequestClockCheck: self.clockCheck.RequestCheck(),
-		Push:              self.hints,
-		Clock:             self.clock,
-		Gates:             self.gates,
-
+		Authenticator:      self.auth,
+		Quota:              self.quota,
+		Metrics:            self.metrics,
+		Tasks:              self.tasks,
+		Redis:              self.memory,
+		Blobs:              self.backend.BlobStore(),
+		ClockCheck:         self.clockCheck.DeletionCheck(),
+		RequestClockCheck:  self.clockCheck.RequestCheck(),
+		Push:               self.hints,
+		Clock:              self.clock,
+		Gates:              self.gates,
+		Log:                newStorageEngineLogger(self.log),
 		TemporaryDirectory: args.TemporaryDirectory,
 	}
 	evs, gkm, err := args.Engines(self.host)
@@ -582,32 +610,23 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		copied := *tuning.Sequencer
 		sequencerSettings = &copied
 	}
+	// the store judges a grant's activation as api does (§16.6)
+	sequencerSettings.Verifier = ConfigLogSettingsWithSpendCheck(sequencerSettings.Verifier)
 	sequencerSettings.Clock = self.clock
+	if self.settings.logClock != nil {
+		sequencerSettings.Clock = self.settings.logClock
+	}
 	sequencerSettings.Control = self.backend
+	if sequencerSettings.SigningKeyFetcher == nil && args.SigningKeys != nil {
+		sequencerSettings.SigningKeyFetcher = func(networkId Id) SigningKeyFetcher { return args.SigningKeys }
+	}
 	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, &ConfigSequencerHooks{
-		Landed: func(ctx context.Context, networkId Id, pin *bridge.AuthPin, state *ConfigState, entry []byte) {
-			// first, so that whoever a hint wakes is judged with the entry
-			if !self.followGate(ctx, pin.GetVersion()) {
-				self.gateBehind = pin.GetVersion()
-				if args.Log != nil {
-					args.Log.Warningf("[storage]the store's gate doesn't hold entry %d of its log yet", pin.GetVersion())
-				}
-			}
-			self.hints.LogLanded(ctx, networkId, pin, state, entry)
-			self.logTicks.Landed(ctx, networkId, pin, state, entry)
-			self.alone.settle(ctx, state)
-		},
+		Landed: self.logLanded, Took: self.logLanded,
 		Answered: func(ctx context.Context, networkId Id, pin *bridge.AuthPin, state *ConfigState, base bool) error {
 			return self.awaitGate(ctx, pin.GetVersion())
 		},
-		// what takes an Owner's signature (config_owner.go), as api asks it of the logs it keeps
-		CheckStatement: func(ctx context.Context, networkId Id, state *ConfigState, signed []byte, verdict ConfigVerdict, timeMs int64) error {
-			if state == nil {
-				return nil
-			}
-			return state.CheckOwnerSigned(signed, timeMs)
-		},
-		Hosted: self.hostedLogAnswer(args.HostedLog),
+		CheckStatement: self.checkStatement,
+		Hosted:         self.hostedLogAnswer(args.HostedLog),
 	})
 	self.hostedWake = make(chan struct{}, 1)
 	if _, moved, err := self.HostedLogMove(self.ctx); err != nil {
@@ -616,8 +635,8 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		self.logAtHosted.Store(moved)
 	}
 	self.logTicks = NewStorageLogTicks(self.ctx, &StorageLogTicksArgs{
-		Sequencer: self.sequencer, NetworkId: self.networkId, Tasks: self.tasks, Clock: self.clock,
-		ClientsGone: args.ClientsGone, Activates: self.alone.activates, Log: args.Log, Settings: tuning.LogTicks,
+		Sequencer: self.sequencer, NetworkId: self.networkId, Tasks: self.tasks, Clock: self.clock, LogClock: sequencerSettings.Clock,
+		ClientsGone: args.ClientsGone, Activates: self.alone.activates, Log: self.log, Settings: tuning.LogTicks,
 	})
 	// the file header's hints: the store's tip, which no stream is open yet to hear as a hint
 	if tip, err := self.sequencer.Tip(self.ctx, self.networkId); err == nil && tip != nil {
@@ -632,11 +651,13 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	logRouteSettings.HandoffTo = args.HandoffTo
 	self.logRoutes = NewConfigLogRoutes(self.sequencer, self.networkId, logRouteSettings)
 	self.logRoutes.verifyPairedJoin = args.verifyPairedJoin
+	self.logRoutes.released = args.released
 	evsHandler := evs.Handler()
 	self.routes = []*storageRoute{
 		{pattern: "/evs/v1/", access: StorageRouteScoped, handler: evsHandler, engine: evs},
 		{pattern: "/gkm/", access: StorageRouteScoped, handler: gkm.Handler(), engine: gkm},
 		{pattern: "/network/config/", access: StorageRoutePreAdmission, handler: self.logRoutes},
+		{pattern: storageSigningKeyRoutePrefix, access: StorageRoutePreAdmission, handler: self.logRoutes},
 		{pattern: StorageStoreRoutePrefix, access: StorageRouteScoped, handler: http.NotFoundHandler()},
 		{pattern: StorageStatusRoute, access: StorageRouteScoped, handler: http.HandlerFunc(self.serveStatus)},
 		// §11.12's store row: evs's own on a local store, which it refuses but to an Owner's consented device
@@ -668,6 +689,43 @@ func closeStorageEngines(evs HttpEngine, gkm HttpEngine) {
 	}
 	if evs != nil {
 		evs.Close()
+	}
+}
+
+// Has the log refuse each naming of a store indexer until release, for the holder that reads the log and ends the store on
+// what it read (storage_migrate_keep.go): one that landed between the two would name a device and leave it no store. The
+// log checks a statement and lands it under the lock it is read under, so a read after this holds each one that passed.
+func (self *StorageService) holdStoreNamings() (release func()) {
+	self.namingHolds.Add(1)
+	self.log.Infof("[storage]the network's storage is taken back here: its log takes no naming of a holder meanwhile")
+	return sync.OnceFunc(func() { self.namingHolds.Add(-1) })
+}
+
+// The held log's CheckStatement hook, for a statement the log does not hold yet (holdStoreNamings).
+func (self *StorageService) checkStatement(ctx context.Context, networkId Id, state *ConfigState, signed []byte, verdict ConfigVerdict, timeMs int64) error {
+	if networkId == self.networkId && 0 < self.namingHolds.Load() && (&sidecarPendingStatement{signed: signed}).namesStore() {
+		return fmt.Errorf("%w: the device that holds the network's storage is taking it back into its own", ErrConfigRule)
+	}
+	if state == nil {
+		return nil
+	}
+	// what takes an Owner's signature (config_owner.go), as api asks it of the logs it keeps
+	return state.CheckOwnerSigned(signed, timeMs)
+}
+
+// The held log's Landed and Took hook: the gate holds the entry before the append answers and before any device hears of
+// it (the file header), each open window has its timer (storage_log_tick.go), and a lock-down that the entry ends is off.
+func (self *StorageService) logLanded(ctx context.Context, networkId Id, pin *bridge.AuthPin, state *ConfigState, entry []byte) {
+	// first, so that whoever a hint wakes is judged with the entry
+	if !self.followGate(ctx, pin.GetVersion()) {
+		self.gateBehind = pin.GetVersion()
+		self.log.Warningf("[storage]the store's gate doesn't hold entry %d of its log yet", pin.GetVersion())
+	}
+	self.hints.LogLanded(ctx, networkId, pin, state, entry)
+	self.logTicks.Landed(ctx, networkId, pin, state, entry)
+	self.alone.settle(ctx, state)
+	if self.landed != nil {
+		self.landed()
 	}
 }
 
@@ -751,6 +809,40 @@ func (self *StorageService) SetCap(capByteCount int64) error {
 	return nil
 }
 
+// Turns storage format 2 and its deletions on or off in the open store (storage.format2; storage_format2.go), for every
+// request and job from now on, and queues the purge's turn-on pass where this turned the purge on. A pass that was not
+// queued is owed while the purge is on, so the same act again queues it.
+func (self *StorageService) SetFormat2(ctx context.Context, format2 StorageFormat2) error {
+	turnedOn := self.gates.SetFormat2(format2)
+	owed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.purgeTurnOnOwed = format2.normalized().Purge && (self.purgeTurnOnOwed || turnedOn)
+		return self.purgeTurnOnOwed
+	}()
+	engine, ok := self.evs.(StorageFormat2Engine)
+	if !owed || !ok {
+		return nil
+	}
+	if err := engine.PurgeTurnedOn(ctx); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.purgeTurnOnOwed = false
+	return nil
+}
+
+// Storage format 2 as the store takes it now.
+func (self *StorageService) Format2() StorageFormat2 {
+	gate := self.gates.Format2()
+	return StorageFormat2{
+		On:    gate.Admits(connect.Id(self.networkId)),
+		Purge: gate.Purge() == Format2On,
+		Drop:  gate.Drop() == Format2On,
+	}.normalized()
+}
+
 // Starts and pauses the jobs of an app host's store as its app opens and closes; a daemon's store ignores nothing,
 // so a daemon host does not call it.
 func (self *StorageService) SetAppOpen(open bool) {
@@ -828,6 +920,10 @@ func (self *StorageService) ServeHTTP(w http.ResponseWriter, request *http.Reque
 		http.NotFound(w, request)
 		return
 	}
+	if peer.moved && route.pattern != StorageStoreMigrateRoute {
+		http.Error(w, "the store moved", http.StatusForbidden)
+		return
+	}
 	classified, err := self.classify(peer)
 	switch {
 	case errors.Is(err, ErrStoragePeerRefused):
@@ -865,6 +961,10 @@ func (self *StorageService) ServeHTTP(w http.ResponseWriter, request *http.Reque
 	defer answered()
 	if !peer.InProcess {
 		request = request.WithContext(WithStoragePeer(request.Context(), classified))
+		if classified.Class == StoragePeerAdmitted {
+			// how the network's devices learn whether to write format 2 here (storage_format2.go)
+			w.Header().Set(StorageFormat2Header, self.Format2().headerValue())
+		}
 	}
 	route.handler.ServeHTTP(w, request)
 }

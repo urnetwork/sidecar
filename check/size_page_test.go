@@ -13,7 +13,6 @@ package check
 import (
 	"bytes"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -23,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/sidecartest/pagesize"
 )
 
 // The page Worker's main, from the sibling sdk.
@@ -34,68 +35,16 @@ const (
 	sidecarPagePackPattern = "./cmd/packwasm"
 )
 
-// The spike's record, check/testdata/page_leg_spike.json (HARN-M13-01; §18.10's size spike): what was built, how it
-// measured, and the gate the measurement sets.
-type pageLegSpike struct {
-	Version int `json:"version"`
-	// the day it was measured and the toolchain that built it
-	Date string `json:"date"`
-	Go   string `json:"go"`
-	// what was built: the main's package, its target and tags, and the flags its stripped build took
-	Main                string   `json:"main"`
-	Goos                string   `json:"goos"`
-	Goarch              string   `json:"goarch"`
-	Tags                []string `json:"tags"`
-	StrippedLinkerFlags string   `json:"stripped_linker_flags"`
-	// the environment Node ran each build with, the page Worker's loader's
-	NodeGoEnv map[string]string `json:"node_go_env"`
-	Node      string            `json:"node"`
-	// the full connect client's build and the C17-shaped one
-	Builds []*pageLegSpikeBuild `json:"builds"`
-	// a tool-using turn's linear memory
-	Turn *pageLegSpikeTurn `json:"turn"`
-	// which client the page leg takes, and why
-	Choice string `json:"choice"`
-}
+// The spike's record and its rule, which the end-to-end suite holds a record to as well (sidecartest/pagesize).
+type (
+	pageLegSpike      = pagesize.Record
+	pageLegSpikeBuild = pagesize.Build
+	pageLegSpikeTurn  = pagesize.Turn
+)
 
-// One build the spike measured.
-type pageLegSpikeBuild struct {
-	// full or c17
-	Name string `json:"name"`
-	// what its connect client is
-	Client              string `json:"client"`
-	UnstrippedByteCount int64  `json:"unstripped_byte_count"`
-	StrippedByteCount   int64  `json:"stripped_byte_count"`
-	// gVisor's packages in its closure
-	GvisorPackageCount int `json:"gvisor_package_count"`
-	// from the module's bytes to the main publishing its global, each run, and their median
-	StartMilliseconds       []float64 `json:"start_milliseconds"`
-	StartMedianMilliseconds float64   `json:"start_median_milliseconds"`
-	// linear memory once the main has published its global
-	BootLinearMemoryByteCount int64 `json:"boot_linear_memory_byte_count"`
-}
-
-// The spike's tool-using turn.
-type pageLegSpikeTurn struct {
-	Measured bool `json:"measured"`
-	// what ran, or why nothing did
-	What string `json:"what"`
-	// the turn program's own size, unstripped, whose data its linear memory holds beside the heap
-	ProgramUnstrippedByteCount int64 `json:"program_unstripped_byte_count,omitempty"`
-	// linear memory once the turn ended, and the Go heap the program read then
-	LinearMemoryByteCount int64 `json:"linear_memory_byte_count,omitempty"`
-	HeapInUseByteCount    int64 `json:"heap_in_use_byte_count,omitempty"`
-	HeapSysByteCount      int64 `json:"heap_sys_byte_count,omitempty"`
-}
-
-// The build of that name, or nil.
-func (self *pageLegSpike) build(name string) *pageLegSpikeBuild {
-	for _, build := range self.Builds {
-		if build.Name == name {
-			return build
-		}
-	}
-	return nil
+// The page's rule under these settings: the owner's limit (decision 1492), and how a measurement is made.
+func (self *checkSettings) sidecarPageRule() *pagesize.Rule {
+	return &pagesize.Rule{MaxByteCount: self.sidecarPageMaxByteCount, StartRunCount: self.sidecarPageSpikeStartRunCount}
 }
 
 // A size as a person reads it, to the byte: 200 MB, or 200.000001 MB.
@@ -103,22 +52,9 @@ func megabytes(byteCount int64) string {
 	return strconv.FormatFloat(float64(byteCount)/1e6, 'f', -1, 64) + " MB"
 }
 
-// The gate a stripped size and a margin set: the size plus margin percent of it, rounded up.
-func pageLegGateByteCount(strippedByteCount int64, marginPercent int64) int64 {
-	return (strippedByteCount*(100+marginPercent) + 99) / 100
-}
-
 // The spike's record from the root module.
 func (self *repository) readPageLegSpike() (*pageLegSpike, error) {
-	data, err := os.ReadFile(filepath.Join(self.moduleDirectory, filepath.FromSlash(self.settings.sidecarPageSpikePath)))
-	if err != nil {
-		return nil, err
-	}
-	spike := &pageLegSpike{}
-	if err := json.Unmarshal(data, spike); err != nil {
-		return nil, fmt.Errorf("%s: %w", self.settings.sidecarPageSpikePath, err)
-	}
-	return spike, nil
+	return pagesize.ReadRecord(filepath.Join(self.moduleDirectory, filepath.FromSlash(self.settings.sidecarPageSpikePath)))
 }
 
 // What a page loads of the page Worker's main, as a release serves it.
@@ -143,11 +79,7 @@ func (self *sidecarPageSize) hasFunction(start string) bool {
 
 // §18.10's gate, and a browser's limit on the segments: past one fails, so exactly it passes.
 func (self *checkSettings) sidecarPageSizeFindings(size *sidecarPageSize) []string {
-	findings := []string{}
-	if size.byteCount > self.sidecarPageMaxByteCount {
-		findings = append(findings, findingf("the sidecar_page js leg's main is %s stripped and packed, over its limit of %s, which only the owner raises (§18.10; owner decision 1492)",
-			megabytes(size.byteCount), megabytes(self.sidecarPageMaxByteCount)))
-	}
+	findings := self.sidecarPageRule().SizeFindings(size.byteCount)
 	if size.segmentCount > self.sidecarPageMaxSegmentCount {
 		findings = append(findings, findingf("the sidecar_page js leg's main has %d data segments, and a browser refuses a program with more than %d (§18.10)",
 			size.segmentCount, self.sidecarPageMaxSegmentCount))
@@ -205,7 +137,7 @@ func (self *checkSettings) sidecarPageProgramMaxByteCount(program *sidecarPagePr
 	if program.replacesMain {
 		return self.sidecarPageMaxByteCount
 	}
-	return pageLegGateByteCount(program.measuredByteCount, self.sidecarPageGateMarginPercent)
+	return pagesize.GateByteCount(program.measuredByteCount, self.sidecarPageGateMarginPercent)
 }
 
 // Such a program's gate, and a browser's limit on its segments.
@@ -345,7 +277,8 @@ func TestPageLegLimitIsTheOwners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	full := spike.build("full")
+	wantFindings(t, spike.BaselineFindings(settings.sidecarPageRule()))
+	full := spike.Build("full")
 	if full == nil || full.StrippedByteCount <= 0 {
 		t.Fatalf("%s records no full build's stripped size", settings.sidecarPageSpikePath)
 	}
@@ -354,7 +287,7 @@ func TestPageLegLimitIsTheOwners(t *testing.T) {
 		t.Errorf("the spike measured %s on %s/%s tags %v stripped with %q, not the page leg's main as its gate builds it",
 			spike.Main, spike.Goos, spike.Goarch, spike.Tags, spike.StrippedLinkerFlags)
 	}
-	c17 := spike.build("c17")
+	c17 := spike.Build("c17")
 	if c17 == nil || c17.GvisorPackageCount != 0 || full.GvisorPackageCount == 0 || c17.StrippedByteCount <= 0 {
 		t.Errorf("the record lacks the C17-shaped build beside the full one, with no gVisor package where the full one has them")
 	}
@@ -371,10 +304,10 @@ func TestSizeFailsOnSidecarPageOverItsGate(t *testing.T) {
 	if len(findings) == 1 && !strings.Contains(findings[0], "owner decision 1492") {
 		t.Errorf("the finding does not name the decision its limit stands on: %v", findings)
 	}
-	if gate := pageLegGateByteCount(1000, 10); gate != 1100 {
+	if gate := pagesize.GateByteCount(1000, 10); gate != 1100 {
 		t.Errorf("1000 B plus 10%% is %d B", gate)
 	}
-	if gate := pageLegGateByteCount(1001, 10); gate != 1102 {
+	if gate := pagesize.GateByteCount(1001, 10); gate != 1102 {
 		t.Errorf("1001 B plus 10%%, rounded up, is %d B", gate)
 	}
 }
@@ -384,7 +317,7 @@ func TestSizeFailsOnSidecarPageOverItsGate(t *testing.T) {
 func TestSizeFailsOnAPageProgramOverItsGate(t *testing.T) {
 	settings := defaultCheckSettings()
 	for _, program := range settings.sidecarPagePrograms {
-		gate := pageLegGateByteCount(program.measuredByteCount, settings.sidecarPageGateMarginPercent)
+		gate := pagesize.GateByteCount(program.measuredByteCount, settings.sidecarPageGateMarginPercent)
 		if program.replacesMain {
 			gate = settings.sidecarPageMaxByteCount
 		}

@@ -72,21 +72,6 @@ func (self *Sidecar) mailStorageHosted(evs *EvsClient) (hosted bool, known bool)
 	return mode == StorageModeHosted && evs.ReachesHostedStore(), mode != ""
 }
 
-// Makes this device an admin of the member's mailbox where it may be one and is not (the file header's admin row).
-func (self *MailClient) passRepoAdmin(run *mailComponentRun) {
-	mailboxId, err := self.mailboxId()
-	if err != nil {
-		return
-	}
-	repos, _, err := self.mailRepos()
-	if err != nil {
-		return
-	}
-	if _, err := repos.EnsureRepoAdmin(run.ctx, mailboxId); err != nil && run.ctx.Err() == nil {
-		self.log.Warningf("[mail]this device is no admin of the mailbox yet: %v", err)
-	}
-}
-
 // Starts the generation's shreds: a look at once, one at each wake, which the component's passes send, and one at the
 // time the last look named. stop ends and joins them.
 func (self *MailClient) startTrash(run *mailComponentRun) (stop func()) {

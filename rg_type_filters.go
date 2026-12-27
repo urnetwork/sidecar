@@ -8,7 +8,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -30,12 +32,26 @@ type rgTypeRule struct {
 	match      rgWalkIgnoreMatch
 }
 
-// Builds the same unique byte-glob expressions once for all selections.
-var rgDefaultTypeExpressions = sync.OnceValues(func() (map[string][]*regexp.Regexp, error) {
+// Reads the bundled table once.
+var rgDefaultTypeDefinitions = sync.OnceValues(func() ([]rgTypeDefinition, error) {
 	var definitions []rgTypeDefinition
 	if err := json.Unmarshal([]byte(rgDefaultTypeTable), &definitions); err != nil {
 		return nil, fmt.Errorf("rg: invalid bundled file types: %w", err)
 	}
+	return definitions, nil
+})
+
+// Builds the same unique byte-glob expressions once for all selections.
+var rgDefaultTypeExpressions = sync.OnceValues(func() (map[string][]*regexp.Regexp, error) {
+	definitions, err := rgDefaultTypeDefinitions()
+	if err != nil {
+		return nil, err
+	}
+	return rgTypeExpressions(definitions)
+})
+
+// Compiles the globs of each type, a glob that two types share once.
+func rgTypeExpressions(definitions []rgTypeDefinition) (map[string][]*regexp.Regexp, error) {
 	byName := make(map[string][]*regexp.Regexp)
 	byGlob := make(map[string]*regexp.Regexp)
 	var all []*regexp.Regexp
@@ -63,7 +79,7 @@ var rgDefaultTypeExpressions = sync.OnceValues(func() (map[string][]*regexp.Rege
 	}
 	byName["all"] = all
 	return byName, nil
-})
+}
 
 // Reports when ripgrep 15.2.0 has no basename for an already split entry name.
 func rgTypeBasenameMissing(name string) bool {
@@ -72,11 +88,29 @@ func rgTypeBasenameMissing(name string) bool {
 
 // Compiles file type flags for use on discovered basenames. A positive
 // selection excludes unmatched names, even if later flags exclude that type.
-func rgCompileTypeFilters(filters []rgArgsTypeFilter) (func(string) rgWalkIgnoreMatch, error) {
-	if len(filters) == 0 {
-		return nil, nil
+func rgCompileTypeFilters(filters []rgArgsTypeFilter, changes ...rgArgsTypeChange) (func(string) rgWalkIgnoreMatch, error) {
+	var expressions map[string][]*regexp.Regexp
+	var err error
+	if len(changes) == 0 {
+		if len(filters) == 0 {
+			return nil, nil
+		}
+		expressions, err = rgDefaultTypeExpressions()
+	} else {
+		var globs map[string][]string
+		globs, err = rgTypeGlobs(changes)
+		if err != nil {
+			return nil, err
+		}
+		if len(filters) == 0 {
+			return nil, nil
+		}
+		definitions := []rgTypeDefinition{}
+		for _, name := range slices.Sorted(maps.Keys(globs)) {
+			definitions = append(definitions, rgTypeDefinition{Names: []string{name}, Globs: globs[name]})
+		}
+		expressions, err = rgTypeExpressions(definitions)
 	}
-	expressions, err := rgDefaultTypeExpressions()
 	if err != nil {
 		return nil, err
 	}

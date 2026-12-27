@@ -119,3 +119,27 @@ func TestPassCacheBounded(t *testing.T) {
 		t.Fatal("a forgotten pass answered")
 	}
 }
+
+// The ten minutes count the time the device slept too, for every window of the evidence a call is sealed under: a
+// laptop opened after an hour in a bag holds no pass of before, though its process ran one minute since.
+func TestPassCacheCountsTheTimeADeviceSlept(t *testing.T) {
+	at := time.Now()
+	clock := newTestAttestClock(at)
+	settings := DefaultAttestSettings()
+	cache := NewAttestPassCache(settings, clock)
+	key := []byte("instance key")
+	cache.Put(testAttestPass("chutes", "instance-1", key, 7, at, settings.PassLifetime, false))
+	selection := &inferTeeSelection{required: 1, expires: []time.Time{at.Add(settings.PassLifetime)}}
+
+	clock.Set(testClockSlept(t, at, time.Minute, settings.PassLifetime-2*time.Minute))
+	if cache.Get("chutes", "instance-1", sha256.Sum256(key), 7) == nil || !selection.covered(clock.Now()) {
+		t.Fatal("a pass a minute inside its lifetime missed")
+	}
+	clock.Set(testClockSlept(t, at, time.Minute, time.Hour))
+	if selection.covered(clock.Now()) {
+		t.Fatal("a selection made before the device slept an hour still covered its call")
+	}
+	if cache.Get("chutes", "instance-1", sha256.Sum256(key), 7) != nil {
+		t.Fatal("a pass of before the device slept an hour answered")
+	}
+}

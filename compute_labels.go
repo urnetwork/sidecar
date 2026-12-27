@@ -5,7 +5,8 @@
 //
 //	members    from the config: the viewer's own member as you, every other as the policy's resolution names it
 //	sidecars   from the config: each client's name (§7.7)
-//	enclaves   by the name their incarnations were admitted with (§11.4), ENC's source
+//	enclaves   by the name their incarnations were admitted with (§11.4), ENC's source, an import's by the import's
+//	           own name (§43.7), IMP's source: its room is admitted under a name made of its id
 //	agents     by their cards (§20.5) where the viewer may read the member's agents repo, SKILL's source; else as an
 //	           agent of that member
 //	models     from the catalog (§6.3): a model's or a shape's catalog id, its canonical name
@@ -38,6 +39,7 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 	"unicode/utf8"
@@ -129,6 +131,11 @@ type ComputeLabelSources struct {
 	Sidecars func(ctx context.Context) (map[Id]string, error)
 	// The network's enclaves, by enclave id, each by the name its incarnations were admitted with (§11.4; ENC).
 	Enclaves func(ctx context.Context) (map[Id]string, error)
+	// The names of the enclaves among enclaveIds that were removed, which Enclaves holds no more and past charges still
+	// name; read once a view has charges of one no source names. Names it did read count beside an error.
+	RemovedEnclaves func(ctx context.Context, enclaveIds []Id) (map[Id]string, error)
+	// The person's imports, by enclave id, each by the name they know it by, which goes before Enclaves' (§43.7; IMP).
+	Imports func(ctx context.Context) (map[Id]string, error)
 	// The catalog's ids, each canonical name, alias and shape a model or shape answers to, and whether a signed source
 	// vouches for it: the signed policy for a TEE model, the release's manifest for a local one (§6.3; INFER).
 	Catalog func(ctx context.Context) (map[string]bool, error)
@@ -192,6 +199,20 @@ func newComputeLabelSources(sidecar *Sidecar, registrations []*computeLabelSourc
 				conflicts = append(conflicts, "enclaves")
 			} else {
 				sources.Enclaves = installed.Enclaves
+			}
+		}
+		if installed.RemovedEnclaves != nil {
+			if sources.RemovedEnclaves != nil {
+				conflicts = append(conflicts, "removed enclaves")
+			} else {
+				sources.RemovedEnclaves = installed.RemovedEnclaves
+			}
+		}
+		if installed.Imports != nil {
+			if sources.Imports != nil {
+				conflicts = append(conflicts, "imports")
+			} else {
+				sources.Imports = installed.Imports
 			}
 		}
 		if installed.Catalog != nil {
@@ -350,6 +371,15 @@ func NewComputeLabeler(ctx context.Context, sources *ComputeLabelSources, settin
 			return err
 		})
 	}
+	if sources.Imports != nil {
+		read("imports", func() error {
+			imports, err := sources.Imports(ctx)
+			if err == nil {
+				maps.Copy(index.enclaves, imports)
+			}
+			return err
+		})
+	}
 	if sources.Catalog != nil {
 		read("catalog", func() error {
 			catalog, err := sources.Catalog(ctx)
@@ -369,6 +399,32 @@ func NewComputeLabeler(ctx context.Context, sources *ComputeLabelSources, settin
 		})
 	}
 	return &ComputeLabeler{settings: settings, inferSettings: inferSettings, index: index}
+}
+
+// Names the enclaves of charged that sources held no name of, for the view that is about to be built: the removed ones.
+func (self *ComputeLabeler) nameRemovedEnclaves(ctx context.Context, sources *ComputeLabelSources, charged []*Id, log Logger) {
+	if sources == nil || sources.RemovedEnclaves == nil {
+		return
+	}
+	unnamed := []Id{}
+	for _, enclaveId := range charged {
+		if enclaveId == nil || slices.Contains(unnamed, *enclaveId) {
+			continue
+		}
+		if _, named := self.index.enclaves[*enclaveId]; !named {
+			unnamed = append(unnamed, *enclaveId)
+		}
+	}
+	if len(unnamed) == 0 {
+		return
+	}
+	names, err := sources.RemovedEnclaves(ctx, unnamed)
+	if err != nil && log != nil && log.V(1).Enabled() {
+		log.Infof("[compute]the removed enclaves for labels did not read: %s", err)
+	}
+	enclaves := maps.Clone(self.index.enclaves)
+	maps.Copy(enclaves, names)
+	self.index.enclaves = enclaves
 }
 
 // Whether text may be shown at all: valid UTF-8, no control character, at most LabelMaxCharacterCount characters and
@@ -411,7 +467,8 @@ func (self *ComputeLabeler) Sidecar(sidecarId Id) *ComputeDisplayName {
 	return self.signedName(text, ok)
 }
 
-// An enclave by the name its incarnations were admitted with; nil for a charge that names none.
+// An enclave by the name its incarnations were admitted with, an import's by the import's; nil for a charge that names
+// none.
 func (self *ComputeLabeler) Enclave(enclaveId *Id) *ComputeDisplayName {
 	if enclaveId == nil {
 		return computePlainName(computeNameNoneText)
@@ -521,7 +578,7 @@ func (self *ComputeLabeler) spendRow(by ComputeSpendBy, row *ComputeSpendRow) *C
 
 // One breakdown row with its name.
 type ComputeSpendViewRow struct {
-	// Nil where the model saw no input.
+	// By model, its cached share of input over the window's days (§50.13); nil where it saw no input in them.
 	CacheUseBasisPoints *int64              `json:"cache_use_basis_points,omitempty"`
 	Name                *ComputeDisplayName `json:"name"`
 	// The row's key and figures, as answered.
@@ -593,8 +650,8 @@ func (self *ComputeLabeler) SpendView(spend *ComputeSpend) *ComputeSpendView {
 		}
 		for _, row := range line.Rows {
 			entry := &ComputeSpendViewRow{Name: self.spendRow(spend.By, row), Row: row}
-			if spend.By == ComputeSpendByModel && line.Kind == ComputeChargeKindInference && row.Total != nil {
-				entry.CacheUseBasisPoints = row.Total.Units.CacheUseBasisPoints()
+			if spend.By == ComputeSpendByModel && line.Kind == ComputeChargeKindInference {
+				entry.CacheUseBasisPoints = row.WindowUnits().CacheUseBasisPoints()
 			}
 			viewLine.Rows = append(viewLine.Rows, entry)
 		}
@@ -637,6 +694,24 @@ type ComputeChargeViewRow struct {
 	Charge *ComputeChargeRow `json:"charge"`
 }
 
+// What a direct call's charge says beside its amount (§44.4): nil for one that stayed within its budgets and served
+// what it declared, and for any charge of another kind.
+func (self *ComputeChargeViewRow) DirectCharge() *InferDirectChargeNote {
+	charge := self.Charge
+	if charge.Kind != ComputeChargeKindInference || charge.OverrunNanoUsd <= 0 && charge.DeclaredId == "" {
+		return nil
+	}
+	item := &ComputeOverrunItem{ProviderSlug: computeProviderSlugs[charge.Provider], CatalogId: charge.CatalogId, DeclaredId: charge.DeclaredId,
+		BindingBudget: charge.BindingBudget, AmountNanoUsd: charge.AmountNanoUsd, OverrunNanoUsd: charge.OverrunNanoUsd}
+	if self.Names != nil && charge.AgentId != nil {
+		item.AgentName = self.Names.Agent
+	}
+	if !computeDirectProvider(item.ProviderSlug) {
+		return nil
+	}
+	return item.DirectCharge()
+}
+
 // One page of charges, each named.
 type ComputeChargesView struct {
 	Charges    []*ComputeChargeViewRow `json:"charges"`
@@ -661,17 +736,32 @@ type ComputeStatementViewRow struct {
 	Row   *ComputeStatementRow `json:"row"`
 }
 
-// A month's statement, its rows named, its lots and extensions as answered.
+// One reserved enclave month with its enclave's name.
+type ComputeStatementViewReserve struct {
+	Enclave *ComputeDisplayName `json:"enclave"`
+	Reserve *ComputeReserve     `json:"reserve"`
+}
+
+// A month's statement, its rows and reserved months named, its lots and extensions as
+// answered.
 type ComputeStatementView struct {
 	Month      string                     `json:"month"`
 	Rows       []*ComputeStatementViewRow `json:"rows"`
 	Lots       []*ComputeLotRow           `json:"lots"`
 	Extensions []*ComputeCreditExtension  `json:"extensions,omitempty"`
+	// The enclave months reserved, or ended, in the month.
+	Reserves []*ComputeStatementViewReserve `json:"reserves"`
 }
 
 // The view of a statement, named by this labeler.
 func (self *ComputeLabeler) StatementView(statement *ComputeStatement) *ComputeStatementView {
-	view := &ComputeStatementView{Month: statement.Month, Rows: []*ComputeStatementViewRow{}, Lots: statement.Lots, Extensions: statement.Extensions}
+	view := &ComputeStatementView{
+		Month: statement.Month, Rows: []*ComputeStatementViewRow{}, Lots: statement.Lots, Extensions: statement.Extensions,
+		Reserves: []*ComputeStatementViewReserve{},
+	}
+	for _, reserve := range statement.Reserves {
+		view.Reserves = append(view.Reserves, &ComputeStatementViewReserve{Enclave: self.Enclave(&reserve.EnclaveId), Reserve: reserve})
+	}
 	for _, row := range statement.Rows {
 		view.Rows = append(view.Rows, &ComputeStatementViewRow{
 			Names: self.rowNames(row.SidecarId, row.MemberId, row.AgentId, row.EnclaveId, row.CatalogId, row.Provider),

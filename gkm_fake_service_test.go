@@ -13,7 +13,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -107,6 +106,10 @@ type gkmFakeStore struct {
 	itemRefusals map[string]int
 	// gkm stopped: every call fails as a transport would (KF7)
 	down bool
+	// what a call answers while gkm is stopped, in place of the transport's fault: a store's holder that is away
+	holderAway error
+	// a repo on the move: this store holds its gkm objects in part, so a pinned read answers 503
+	inPart bool
 	// the lb's own answer a test planted at a route, a 502 or 504, once each (QD-876): in place of gkm acting, both of
 	// nginx's tries having failed, or after gkm acted, the block having died once it wrote
 	lbBeforeStatuses map[string][]int
@@ -236,6 +239,13 @@ func (self *gkmFakeStore) setDown(down bool) {
 	self.down = down
 }
 
+// Stops gkm as a store's holder that is away does, each call answering err.
+func (self *gkmFakeStore) setHolderAway(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.down, self.holderAway = true, err
+}
+
 // Runs hook once, just before the next call of route by the device labelled label acts.
 func (self *gkmFakeStore) plantHook(label string, route string, hook func()) {
 	self.stateLock.Lock()
@@ -331,6 +341,9 @@ func (self *gkmFakeApi) call(route string, act func() error) error {
 	defer store.stateLock.Unlock()
 	store.calls = append(store.calls, self.label+":"+route)
 	if store.down {
+		if store.holderAway != nil {
+			return store.holderAway
+		}
 		return errGkmFakeFault
 	}
 	if store.lbStatus != 0 {
@@ -394,12 +407,14 @@ func (self *gkmFakeApi) CreateGroup(ctx context.Context, repoId sidecar.Id, requ
 			return gkmFakeRefusal(http.StatusBadRequest, nil)
 		}
 		groupId := sidecar.Id(form.GetGroupId())
-		// gen/1's time before anything is read or written, as gkm judges it (§10.6)
-		signedRotate := &protocol.GenRotate{}
-		if err := proto.Unmarshal(request.GetGenRotate().GetBody(), signedRotate); err != nil {
+		rotate := &protocol.GenRotate{}
+		if err := proto.Unmarshal(request.GetGenRotate().GetBody(), rotate); err != nil {
 			return gkmFakeRefusal(http.StatusBadRequest, nil)
 		}
-		if sidecar.GkmClockSkew < store.clock.Now().Sub(time.UnixMilli(signedRotate.GetTimeMs())).Abs() {
+		// gen/1's time is held to gkm's clock, but for one that stands with these bytes
+		generations := store.groupGenerations[groupId]
+		if stands := 0 < len(generations) && proto.Equal(generations[0], request.GetGenRotate()); !stands &&
+			sidecar.GkmClockSkew < store.clock.Now().Sub(time.UnixMilli(rotate.GetTimeMs())).Abs() {
 			return gkmFakeRefusal(http.StatusForbidden, nil)
 		}
 		// the owner marker first: a group belongs to one repo
@@ -411,10 +426,6 @@ func (self *gkmFakeApi) CreateGroup(ctx context.Context, repoId sidecar.Id, requ
 			store.repoForms[repoId] = []*bridge.Signed{request.GetForm()}
 		} else if !proto.Equal(forms[0], request.GetForm()) {
 			return gkmFakeRefusal(http.StatusConflict, forms[0])
-		}
-		rotate := &protocol.GenRotate{}
-		if err := proto.Unmarshal(request.GetGenRotate().GetBody(), rotate); err != nil {
-			return gkmFakeRefusal(http.StatusBadRequest, nil)
 		}
 		epochZero := &protocol.GkmEpochObject{
 			Header:              &protocol.GkmCommitHeader{Generation: 1, Auth: rotate.GetAuth()},
@@ -430,7 +441,7 @@ func (self *gkmFakeApi) CreateGroup(ctx context.Context, repoId sidecar.Id, requ
 		} else if !bytes.Equal(epochs[0].GetGenWrap(), epochZero.GetGenWrap()) || !bytes.Equal(epochs[0].GetSealedGroupInfo(), epochZero.GetSealedGroupInfo()) {
 			return gkmFakeRefusal(http.StatusConflict, epochs[0])
 		}
-		if generations := store.groupGenerations[groupId]; len(generations) == 0 {
+		if len(generations) == 0 {
 			store.groupGenerations[groupId] = []*bridge.Signed{request.GetGenRotate()}
 		} else if !proto.Equal(generations[0], request.GetGenRotate()) {
 			return gkmFakeRefusal(http.StatusConflict, generations[0])
@@ -530,6 +541,52 @@ func (self *gkmFakeApi) MovedLadderPage(ctx context.Context, repoId sidecar.Id, 
 			reply.Generations = []*bridge.Signed{generations[since]}
 		}
 		return nil
+	})
+	return reply, err
+}
+
+// Answers a pinned read's 503 while the store holds the repo in part.
+func (self *gkmFakeApi) pinned(route string, read func() error) error {
+	inPart := false
+	err := self.call(route, func() error {
+		inPart = self.store.inPart
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if inPart {
+		return gkmFakeRefusal(http.StatusServiceUnavailable, nil)
+	}
+	return read()
+}
+
+// A page of the ladder where the repo moved, at the pin.
+func (self *gkmFakeApi) PinnedGenerations(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	var reply *protocol.GkmGenerationsReply
+	err := self.pinned("PinnedGenerations", func() (err error) {
+		reply, err = self.MovedLadderPage(ctx, repoId, groupId, since)
+		return err
+	})
+	return reply, err
+}
+
+// The epochs at the pin.
+func (self *gkmFakeApi) PinnedEpochs(ctx context.Context, repoId sidecar.Id, groupId sidecar.Id, after uint64) (*protocol.GkmEpochsReply, error) {
+	var reply *protocol.GkmEpochsReply
+	err := self.pinned("PinnedEpochs", func() (err error) {
+		reply, err = self.Epochs(ctx, repoId, groupId, after)
+		return err
+	})
+	return reply, err
+}
+
+// The drop keys at the pin.
+func (self *gkmFakeApi) PinnedDropKeys(ctx context.Context, repoId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	var reply *protocol.GkmGenerationsReply
+	err := self.pinned("PinnedDropKeys", func() (err error) {
+		reply, err = self.DropKeysFrom(ctx, repoId, since)
+		return err
 	})
 	return reply, err
 }
@@ -845,13 +902,22 @@ func (self *gkmFakeApi) UploadGroupInfo(ctx context.Context, repoId sidecar.Id, 
 	})
 }
 
+// The most GenRotates one drop-key answer carries (§10.14).
+const gkmFakeDropKeyMaxCount = 64
+
 func (self *gkmFakeApi) DropKeys(ctx context.Context, repoId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
-	return self.DropKeyPage(ctx, repoId, since, math.MaxUint64)
+	return self.dropKeys("DropKeys", repoId, since, false)
 }
 
-func (self *gkmFakeApi) DropKeyPage(ctx context.Context, repoId sidecar.Id, since uint64, until uint64) (*protocol.GkmGenerationsReply, error) {
+// The keys of since and every later generation dropped.
+func (self *gkmFakeApi) DropKeysFrom(ctx context.Context, repoId sidecar.Id, since uint64) (*protocol.GkmGenerationsReply, error) {
+	return self.dropKeys("DropKeysFrom", repoId, since, true)
+}
+
+// The newest page of the GenRotates after since, or their first.
+func (self *gkmFakeApi) dropKeys(route string, repoId sidecar.Id, since uint64, first bool) (*protocol.GkmGenerationsReply, error) {
 	reply := &protocol.GkmGenerationsReply{}
-	err := self.call("DropKeys", func() error {
+	err := self.call(route, func() error {
 		store := self.store
 		forms := store.repoForms[repoId]
 		if len(forms) == 0 {
@@ -862,10 +928,16 @@ func (self *gkmFakeApi) DropKeyPage(ctx context.Context, repoId sidecar.Id, sinc
 			return gkmFakeRefusal(http.StatusNotFound, nil)
 		}
 		generations := store.groupGenerations[sidecar.Id(form.GetGroupId())]
-		generations = generations[:min(uint64(len(generations)), until)]
 		if since < uint64(len(generations)) {
-			// the route's bound: the newest of them
-			reply.Generations = slices.Clone(generations[max(since, uint64(len(generations))-min(64, uint64(len(generations)))):])
+			after := generations[since:]
+			if gkmFakeDropKeyMaxCount < len(after) {
+				if first {
+					after = after[:gkmFakeDropKeyMaxCount]
+				} else {
+					after = after[len(after)-gkmFakeDropKeyMaxCount:]
+				}
+			}
+			reply.Generations = slices.Clone(after)
 		}
 		return nil
 	})

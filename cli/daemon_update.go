@@ -14,8 +14,9 @@
 //	          restarts
 //	removed   an auto-spawned daemon of the app's own ur ends at an idle minute once the app is no longer there; the
 //	          app's unit goes, and its daemon with it once idle (app_daemon_sign_in.go)
-//	now       `ur update --restart now`'s time in the person's state, or `ur app-daemon restart`'s for this instance,
-//	          after this daemon started, restarts it at once
+//	now       `ur update --restart now`'s time in the person's state, another than it held as this daemon started, or
+//	          `ur app-daemon restart`'s for this instance, after this daemon started, restarts it at once
+//	calls     however it ends, the daemon first lets the gateway's calls in flight end (DESIGN-COMPUTE §8.5)
 //	how       a unit-run daemon asks its unit to restart it (unit.go's unitRestartCommand), and where that cannot run it
 //	          ends with an error, which its unit's Restart=on-failure, or launchd's KeepAlive, starts again. Windows'
 //	          logon task starts nothing again, so there a unit-run daemon restarts only when it is asked to, and the
@@ -73,8 +74,11 @@ type urDaemonUpdate struct {
 	updater *urUpdater
 	args    *urDaemonUpdateArgs
 	clock   sidecar.Clock
-	// when the daemon started: a restart asked for before it is no ask of this daemon
-	startedAt time.Time
+	// when the daemon started, and the last `--restart now` the state held then, once known: a restart asked for before
+	// it is no ask of this daemon, and any other is, whatever the computer's clock showed at the start or at the ask
+	startedAt         time.Time
+	restartAskedFor   time.Time
+	restartAskedKnown bool
 	// the stable path that named this daemon's release at its start, and the file it resolved to; empty for none
 	stablePath string
 	stableInfo os.FileInfo
@@ -87,8 +91,6 @@ type urDaemonUpdate struct {
 	daily bool
 	// the daemon has restarted, or said it keeps its release
 	restarted bool
-	// when the daily check needs its next step
-	dailyNext time.Time
 }
 
 // The job of a daemon of cli's, nil for a build from source, which compares no release.
@@ -107,6 +109,9 @@ func newUrDaemonUpdate(cli *urCli, args *urDaemonUpdateArgs) *urDaemonUpdate {
 		clock = sidecar.RealClock{}
 	}
 	job := &urDaemonUpdate{updater: updater, args: args, clock: clock, startedAt: clock.Now()}
+	if state, err := updater.readState(); err == nil {
+		job.restartAskedFor, job.restartAskedKnown = state.RestartAt, true
+	}
 	executable, err := args.AppUr, error(nil)
 	if executable == "" {
 		executable, err = updater.host.executable()
@@ -146,11 +151,23 @@ func (self *urDaemonUpdate) watchStablePath(executable string) {
 	}
 }
 
+// Whether the state's `--restart now`, at, was asked for since this daemon started. Of a state that could not be read at
+// the start, the first one read tells by its time.
+func (self *urDaemonUpdate) restartAsked(at time.Time) bool {
+	if !self.restartAskedKnown {
+		self.restartAskedKnown = true
+		if !at.After(self.startedAt) {
+			self.restartAskedFor = at
+		}
+	}
+	return !at.IsZero() && !at.Equal(self.restartAskedFor)
+}
+
 // Why this daemon restarts now, empty while it does not: `--restart now` after its start; or another release at its
 // stable path, at the idle minute or past RestartTimeout.
 func (self *urDaemonUpdate) restartReason(now time.Time) string {
 	if state, err := self.updater.readState(); err == nil {
-		if state.RestartAt.After(self.startedAt) {
+		if self.restartAsked(state.RestartAt) {
 			return "ur update --restart now asked for it"
 		}
 		if state.InstanceRestartAt[self.updater.cli.instance].After(self.startedAt) {
@@ -212,8 +229,9 @@ func (self *urDaemonUpdate) restart(ctx context.Context, reason string) {
 			runCtx, cancel := context.WithTimeout(ctx, self.updater.settings.RestartCommandTimeout)
 			output, err := self.args.Run(runCtx, argv)
 			cancel()
-			if err == nil {
-				// the unit stops this daemon and starts it again on the release it names
+			if err == nil || ctx.Err() != nil {
+				// the unit stops this daemon and starts it again on the release it names. It may stop it before the
+				// command has ended, which ends the command too: that is the restart asked for, and no failure
 				log.Infof("[ur]restarting through the unit: %s", reason)
 				return
 			}
@@ -228,8 +246,11 @@ func (self *urDaemonUpdate) restart(ctx context.Context, reason string) {
 	}
 }
 
-// One step: the restart's look, then the daily check where its time has come. Answers when to step again.
+// One step: the restart's look, then the daily check's, which checks where its time has come. Answers when to step again.
 func (self *urDaemonUpdate) step(ctx context.Context) time.Time {
+	// Both clocks before anything else, the computer's first: whatever the step then takes on a busy computer, the daily
+	// check is never made before its drawn time.
+	wall := self.updater.host.now()
 	now := self.clock.Now()
 	if !self.restarted {
 		if reason := self.restartReason(now); reason != "" {
@@ -245,17 +266,19 @@ func (self *urDaemonUpdate) step(ctx context.Context) time.Time {
 	// Add restores the monotonic reading lost by truncating or persisting a drawn minute.
 	scheduleNow := self.startedAt.Add(now.Sub(self.startedAt))
 	next := now.Add(self.updater.settings.WatchInterval)
-	if self.daily && (self.dailyNext.IsZero() || !scheduleNow.Before(self.dailyNext)) {
-		step := self.updater.dailyStepAt(ctx, scheduleNow)
-		if step.err != nil {
-			self.args.Log.Warningf("[ur]the daily update check: %s", step.err)
-		} else if step.checked && self.args.Log.V(1).Enabled() {
-			self.args.Log.Infof("[ur]the daily update check passed")
-		}
-		self.dailyNext = step.next
+	// at every look, not only at the time drawn: `ur update --daily on` leaves the next check to be drawn again within
+	// the day, and the time this daemon last drew may be two days off
+	daily := &urUpdateDailyStep{}
+	if self.daily {
+		daily = self.updater.dailyStepAt(ctx, scheduleNow, wall)
 	}
-	if !self.dailyNext.IsZero() && self.dailyNext.Sub(scheduleNow) < self.updater.settings.WatchInterval {
-		next = now.Add(self.dailyNext.Sub(scheduleNow))
+	if daily.err != nil {
+		self.args.Log.Warningf("[ur]the daily update check: %s", daily.err)
+	} else if daily.checked && self.args.Log.V(1).Enabled() {
+		self.args.Log.Infof("[ur]the daily update check passed")
+	}
+	if !daily.next.IsZero() && daily.next.Sub(scheduleNow) < self.updater.settings.WatchInterval {
+		next = now.Add(daily.next.Sub(scheduleNow))
 	}
 	return next
 }
@@ -289,9 +312,11 @@ type urDaemonUpdateRun struct {
 }
 
 // Starts the update job of runUrDaemon's daemon: the root's quiet and each hosted Harness's runs, beside the model pulls
-// and a running tuning, decide its idle minute, and a restart closes the daemon. None for an ephemeral daemon, whose state is in memory.
+// and a running tuning, decide its idle minute, and a restart closes the daemon once drain has let the gateway's calls in flight end. None for
+// an ephemeral daemon, whose state is in memory.
 func startUrDaemonUpdate(ctx context.Context, cli *urCli, daemon *sidecar.Daemon, localInference *urLocalInference,
-	tunes *tuning.Service, signIn *urDaemonSignIn, unit bool, autoSpawned bool, ephemeral bool, appUr string, log sidecar.Logger) *urDaemonUpdateRun {
+	tunes *tuning.Service, signIn *urDaemonSignIn, drain func(ctx context.Context), unit bool, autoSpawned bool, ephemeral bool, appUr string,
+	log sidecar.Logger) *urDaemonUpdateRun {
 	running := &urDaemonUpdateRun{}
 	if ephemeral {
 		return running
@@ -313,6 +338,7 @@ func startUrDaemonUpdate(ctx context.Context, cli *urCli, daemon *sidecar.Daemon
 				defer running.stateLock.Unlock()
 				running.stopErr = err
 			}()
+			drain(ctx)
 			daemon.Close()
 		},
 		Run: urUpdateRunCommand,

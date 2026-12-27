@@ -26,12 +26,21 @@
 //	           session then acts in: per harness process, a hook event holds the harness's lock alone from before
 //	           its dispatch to after its answer's taint, and a call holds it shared from before its forwarding to
 //	           after its answer's taint (an MCP call to its answer, or its cancellation), so no call of a harness
-//	           acts in a run its hook opened before that run's taint is written
+//	           acts in a run its hook opened before that run's taint is written. An import's tool call, which may wait
+//	           for the person, holds nothing meanwhile; its answer is held apart from a hook event that runs, and
+//	           never waits behind one that still waits for another call
 //	bounds     hooks and short commands count apart from MCP sessions, which stay open as long as a harness runs, so
 //	           a harness for each of many agents never leaves a hook without a place; a session past its own bound
 //	           is refused, an MCP one with "busy"
 //	inbox      evs_write and evs_delete under inbox/ are refused here (§20.4), by SKILL's guard where it is wired and
 //	           for every repo until then, the closed side
+//	lines      an MCP line goes on only once this has read it as the server will: one request, its names taken exactly,
+//	           a cancellation's among them, and its id the one the server answers it with. A batch, which servers of
+//	           older protocol versions take, and a line that does not read are refused, since a call this did not see
+//	           would run in no order and by no taint. So is a call whose id another call in flight has: the server
+//	           answers neither under it, and this would take the first's order for ended
+//	end        once the server of an MCP session ends, its calls hold nothing and the caller's stream ends with it, so
+//	           no hook of the harness, and no caller, waits for an answer that never comes
 //	secrets    no key, token or link secret crosses it but the gateway's hour-long tokens (IC-11): control answers
 //	           pass the daemon's reply walk, and MCP results its own I-7 rules
 //
@@ -51,6 +60,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -58,7 +68,7 @@ import (
 // The socket's format values: the hook's method (mcp.McpHookMethod), the gateway's two, MCP's tool call and its
 // cancellation, the evs tools that write and delete, and the refusal code MCP's refusals take (mcp.McpCodeRefused).
 const (
-	enclaveContainerHookMethod          = "hook.event"
+	enclaveContainerHookMethod          = daemonHookMethod
 	EnclaveContainerGatewayTokenMethod  = "gateway.token"
 	EnclaveContainerGatewayGrantMethod  = "gateway.grant"
 	enclaveContainerMcpToolsCall        = "tools/call"
@@ -193,6 +203,8 @@ type EnclaveContainerSocketHost interface {
 	// A JSON-RPC dispatcher for hello's session through the daemon's methods: each request line answered, nil for a
 	// notification.
 	RpcSession(hello *DaemonHello) func(ctx context.Context, line []byte) []byte
+	// Whether the container is an import's, any of whose tool calls may wait for the person's decision (K-126).
+	Import() bool
 }
 
 // The enclave's daemon as the socket's host, acting in networkId.
@@ -213,6 +225,12 @@ func (self *enclaveContainerDaemonHost) Runs() (*RunStore, error) {
 		return nil, ErrSidecarStoreLocked
 	}
 	return hosted.Runs()
+}
+
+// Read on each call, since an import's enclave learns what it is after its socket opens.
+func (self *enclaveContainerDaemonHost) Import() bool {
+	hosted, ok := self.daemon.SidecarForNetwork(self.networkId)
+	return ok && hosted.ProgramImportWrites() != nil
 }
 
 // The daemon's registered mcp mode, which cli/ injects.
@@ -301,7 +319,11 @@ type EnclaveContainerSocketArgs struct {
 
 // One harness process's ordering of hook events against calls.
 type enclaveContainerHarnessLock struct {
+	// a call's shared, a hook event's alone
 	lock sync.RWMutex
+	// a parked call's answer's shared, a hook event's alone, taken once the event has lock: an answer holds its
+	// session's stream, which the calls that event waits for need for their own answers
+	answerLock sync.RWMutex
 	// sessions and calls holding or waiting for it; it is dropped at zero
 	holderCount int
 }
@@ -595,6 +617,25 @@ func (self *EnclaveContainerSocket) lockCall(harness ProcessIdentity) func() {
 	}
 }
 
+// Holds the answer of a parked call apart from harness's hook events, until the returned release. It waits only for an
+// event that runs, which every other call has already made way for.
+func (self *EnclaveContainerSocket) lockAnswer(harness ProcessIdentity) func() {
+	lock, release := self.harnessLock(harness)
+	if !lock.answerLock.TryRLock() {
+		if onLockWait := self.lockWaitHook(); onLockWait != nil {
+			onLockWait(harness)
+		}
+		lock.answerLock.RLock()
+	}
+	once := sync.Once{}
+	return func() {
+		once.Do(func() {
+			lock.answerLock.RUnlock()
+			release()
+		})
+	}
+}
+
 // Holds harness's lock alone, a hook event's, until the returned release.
 func (self *EnclaveContainerSocket) lockHook(harness ProcessIdentity) func() {
 	lock, release := self.harnessLock(harness)
@@ -604,7 +645,9 @@ func (self *EnclaveContainerSocket) lockHook(harness ProcessIdentity) func() {
 		}
 		lock.lock.Lock()
 	}
+	lock.answerLock.Lock()
 	return func() {
+		lock.answerLock.Unlock()
 		lock.lock.Unlock()
 		release()
 	}
@@ -642,6 +685,12 @@ func (self *EnclaveContainerSocket) serveConn(ctx context.Context, conn net.Conn
 		answer(code)
 		return err
 	}
+	if hello.otherVersion {
+		// the container's ur is the enclave image's, as the daemon is, and an enclave updates by another image alone
+		// (DESIGN-COMPUTE §45.5), so no update explains another version here
+		answer(DaemonHelloErrorVersionSkew)
+		return fmt.Errorf("%w: another version", ErrDaemonHello)
+	}
 	if hello.Mode != DaemonModeMcp && hello.Mode != DaemonModeHook && hello.Mode != DaemonModeControl {
 		answer(DaemonHelloErrorMode)
 		return fmt.Errorf("%w: mode %s through the container socket", ErrDaemonHello, hello.Mode)
@@ -667,7 +716,8 @@ func (self *EnclaveContainerSocket) serveConn(ctx context.Context, conn net.Conn
 	}
 	// fixed before the session's goroutines start, which only read the caller
 	caller.RunId, hello.containerRunId = runId, runId
-	if err := answer(""); err != nil {
+	// a hook sends its event with the hello and may have left by now (Daemon.serve)
+	if err := answer(""); err != nil && hello.Mode != DaemonModeHook {
 		return err
 	}
 	if hello.Mode == DaemonModeMcp {
@@ -684,16 +734,50 @@ type enclaveContainerRpcMessage struct {
 	UrConfirmed bool            `json:"ur_confirmed"`
 }
 
-// A message's id as a key: its compact JSON; empty for a notification.
+// An mcp line as its server reads it: one object, its names exact, the last of two alike. The rest of this package reads
+// JSON names in any case, so a line could name one call here and another there.
+func parseEnclaveContainerMcpMessage(line []byte) (*enclaveContainerRpcMessage, error) {
+	fields := map[string]json.RawMessage{}
+	if err := json.Unmarshal(line, &fields); err != nil {
+		return nil, err
+	}
+	message := &enclaveContainerRpcMessage{Id: fields["id"], Params: fields["params"]}
+	if method, ok := fields["method"]; ok {
+		if err := json.Unmarshal(method, &message.Method); err != nil {
+			return nil, err
+		}
+	}
+	return message, nil
+}
+
+// A message's id as a key, the same however the id is written; empty for a notification. The MCP server takes a number
+// as the whole number it comes to, and answers it and a string in its own spelling, so an id told apart by its bytes
+// would keep a call's order waiting for an answer that came.
 func (self *enclaveContainerRpcMessage) idKey() string {
-	if len(self.Id) == 0 || bytes.Equal(self.Id, []byte("null")) {
+	if len(self.Id) == 0 {
 		return ""
 	}
-	compact := bytes.Buffer{}
-	if err := json.Compact(&compact, self.Id); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(self.Id))
+	decoder.UseNumber()
+	var id any
+	if err := decoder.Decode(&id); err != nil {
 		return string(self.Id)
 	}
-	return compact.String()
+	switch id := id.(type) {
+	case nil:
+		return ""
+	case json.Number:
+		if whole, err := id.Int64(); err == nil {
+			return strconv.FormatInt(whole, 10)
+		}
+		if number, err := id.Float64(); err == nil {
+			return strconv.FormatInt(int64(number), 10)
+		}
+	case string:
+		return strconv.Quote(id)
+	}
+	// no id a server takes
+	return string(self.Id)
 }
 
 // A JSON-RPC error answer to id, a line.
@@ -702,32 +786,37 @@ func enclaveContainerRpcError(id json.RawMessage, code int, message string) []by
 	return append(encoded, '\n')
 }
 
-// Whether an MCP request is an evs write or delete under inbox/ that the guard refuses.
-func (self *EnclaveContainerSocket) inboxRefused(ctx context.Context, message *enclaveContainerRpcMessage) bool {
+// Why an MCP request's evs write or delete is refused, empty for one that goes on: it is under inbox/ and the guard
+// refuses it, or it names no place this can judge.
+func (self *EnclaveContainerSocket) writeRefusal(ctx context.Context, message *enclaveContainerRpcMessage) string {
 	if message.Method != enclaveContainerMcpToolsCall {
-		return false
+		return ""
 	}
-	params := struct {
-		Name      string `json:"name"`
-		Arguments struct {
-			Repo string `json:"repo"`
-			Path string `json:"path"`
-		} `json:"arguments"`
-	}{}
-	if err := json.Unmarshal(message.Params, &params); err != nil {
-		return false
+	// names exact, as the server reads them (parseEnclaveContainerMcpMessage); one it cannot read stays empty here and
+	// is no call there
+	params, arguments := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	json.Unmarshal(message.Params, &params)
+	text := func(value json.RawMessage) (string, bool) {
+		var read string
+		return read, json.Unmarshal(value, &read) == nil
 	}
-	if params.Name != enclaveContainerMcpEvsWrite && params.Name != enclaveContainerMcpEvsDelete {
-		return false
+	if name, _ := text(params["name"]); name != enclaveContainerMcpEvsWrite && name != enclaveContainerMcpEvsDelete {
+		return ""
 	}
-	cleaned := strings.TrimPrefix(path.Clean("/"+params.Arguments.Path), "/")
+	json.Unmarshal(params["arguments"], &arguments)
+	repo, repoOk := text(arguments["repo"])
+	written, writtenOk := text(arguments["path"])
+	if !repoOk || !writtenOk {
+		return "a write or a delete names its repo and its path, each a string"
+	}
+	cleaned := strings.TrimPrefix(path.Clean("/"+written), "/")
 	if cleaned != enclaveContainerInboxPath && !strings.HasPrefix(cleaned, enclaveContainerInboxPath+"/") {
-		return false
+		return ""
 	}
-	if self.inboxGuard == nil {
-		return true
+	if self.inboxGuard != nil && !self.inboxGuard(ctx, repo, cleaned) {
+		return ""
 	}
-	return self.inboxGuard(ctx, params.Arguments.Repo, cleaned)
+	return "writes and deletes under inbox/ are refused: a message goes by agent_send"
 }
 
 // The writer an MCP session's answers go to: each whole line's id matched to its call, the caller's runs tainted
@@ -742,6 +831,8 @@ type enclaveContainerMcpWriter struct {
 	pending   []byte
 	// the release of each call in flight, by its id's key
 	releases map[string]func()
+	// the keys of the calls in flight that gave up their hold until their answers
+	parked map[string]bool
 
 	// one line at a time to the caller
 	writeLock sync.Mutex
@@ -785,15 +876,18 @@ func (self *enclaveContainerMcpWriter) Write(p []byte) (int, error) {
 		if json.Unmarshal(line, message) == nil && message.Method == "" {
 			key = message.idKey()
 		}
+		// the server is done with the id, which the caller may use again once it reads the answer, so only this answer
+		// holds the call's order from here on
+		release := self.takeAnswered(key)
 		// every answer is a tainted run's before it reaches the caller
 		if _, err := self.socket.taintCaller(self.ctx, self.caller); err != nil {
-			self.releaseKey(key)
+			release()
 			return 0, fmt.Errorf("the run's taint could not be written: %w", err)
 		}
 		testHookBarrier("enclave_container_socket.answer.before", key)
 		err := self.writeLine(line)
 		testHookBarrier("enclave_container_socket.answer.after", key)
-		self.releaseKey(key)
+		release()
 		if err != nil {
 			return 0, err
 		}
@@ -801,33 +895,55 @@ func (self *enclaveContainerMcpWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Notes a call in flight; a second call of one id releases the first's.
-func (self *enclaveContainerMcpWriter) hold(key string, release func()) {
-	previous := func() func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		previous := self.releases[key]
-		self.releases[key] = release
-		return previous
-	}()
-	if previous != nil {
-		previous()
-	}
+// Whether a call of key is in flight: held, or parked until its answer.
+func (self *enclaveContainerMcpWriter) inFlight(key string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.releases[key] != nil || self.parked[key]
 }
 
-// Releases a call in flight: at its answer, or its cancellation.
-func (self *enclaveContainerMcpWriter) releaseKey(key string) {
-	if key == "" {
-		return
-	}
-	release := func() func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		release := self.releases[key]
-		delete(self.releases, key)
+// Notes a call in flight, whose key no other has (inFlight).
+func (self *enclaveContainerMcpWriter) hold(key string, release func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.releases[key] = release
+}
+
+// Lets go of a call's order while the person may be deciding it, so the harness's hooks and other calls go on.
+func (self *enclaveContainerMcpWriter) park(key string) {
+	self.releaseKey(key)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.parked[key] = true
+}
+
+// Takes the call of key out of flight: its release, nil for none held, and whether it was parked.
+func (self *enclaveContainerMcpWriter) take(key string) (func(), bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	release, parked := self.releases[key], self.parked[key]
+	delete(self.releases, key)
+	delete(self.parked, key)
+	return release, parked
+}
+
+// Takes the call of key out of flight at its answer, and answers what releases its order once the answer is written. A
+// parked call's answer is held apart from the harness's hooks from here on, so none opens a run between the answer's
+// taint and the answer.
+func (self *enclaveContainerMcpWriter) takeAnswered(key string) func() {
+	release, parked := self.take(key)
+	switch {
+	case release != nil:
 		return release
-	}()
-	if release != nil {
+	case parked:
+		return self.socket.lockAnswer(self.caller.Harness)
+	}
+	return func() {}
+}
+
+// Releases a call in flight that no answer of the server ends: refused here, or cancelled.
+func (self *enclaveContainerMcpWriter) releaseKey(key string) {
+	if release, _ := self.take(key); release != nil {
 		release()
 	}
 }
@@ -874,12 +990,16 @@ func (self *enclaveContainerMcpStream) Write(p []byte) (int, error) {
 // to the daemon's mcp mode; each answer tainted again before it goes on.
 func (self *EnclaveContainerSocket) serveMcp(ctx context.Context, caller *EnclaveContainerCaller, hello *DaemonHello, reader *bufio.Reader, conn net.Conn) error {
 	pipeReader, pipeWriter := io.Pipe()
-	writer := &enclaveContainerMcpWriter{socket: self, ctx: ctx, caller: caller, conn: conn, releases: map[string]func(){}}
+	writer := &enclaveContainerMcpWriter{socket: self, ctx: ctx, caller: caller, conn: conn, releases: map[string]func(){}, parked: map[string]bool{}}
 	defer writer.releaseAll()
 	served := make(chan error, 1)
 	go func() {
 		err := self.host.ServeMcp(ctx, hello, &enclaveContainerMcpStream{reader: pipeReader, writer: writer})
 		pipeReader.CloseWithError(io.ErrClosedPipe)
+		// No call of this session is answered now. The loop below may itself wait behind a hook that waits for one of
+		// them, or for a line of a caller that waits for its answer.
+		writer.releaseAll()
+		conn.Close()
 		served <- err
 	}()
 	readErr := func() error {
@@ -888,27 +1008,37 @@ func (self *EnclaveContainerSocket) serveMcp(ctx context.Context, caller *Enclav
 			if err != nil {
 				return err
 			}
-			message := &enclaveContainerRpcMessage{}
-			if err := json.Unmarshal(line, message); err != nil {
-				// the server answers a parse error itself
-				if _, err := pipeWriter.Write(append(line, '\n')); err != nil {
+			if len(bytes.TrimSpace(line)) == 0 {
+				continue
+			}
+			message, err := parseEnclaveContainerMcpMessage(line)
+			if err != nil {
+				// the server may read what this cannot, a batch among it, so it gets none of it
+				if err := writer.answer(enclaveContainerRpcError(json.RawMessage("null"), daemonRpcInvalidRequest, "not one JSON-RPC message on its line")); err != nil {
 					return err
 				}
 				continue
 			}
 			key := message.idKey()
+			if message.Method == "" {
+				// the caller's answer to a request of the server's, whose ids are the server's own
+				key = ""
+			}
 			if message.Method == enclaveContainerMcpCancelled {
-				cancelled := struct {
-					RequestId json.RawMessage `json:"requestId"`
-				}{}
+				cancelled := map[string]json.RawMessage{}
 				if json.Unmarshal(message.Params, &cancelled) == nil {
-					writer.releaseKey((&enclaveContainerRpcMessage{Id: cancelled.RequestId}).idKey())
+					writer.releaseKey((&enclaveContainerRpcMessage{Id: cancelled["requestId"]}).idKey())
 				}
 			}
-			release := func() {}
-			if key != "" && message.Method != "" {
-				release = self.lockCall(caller.Harness)
-				writer.hold(key, release)
+			if key != "" && writer.inFlight(key) {
+				// without an id, as the server answers one: the first call's answer still comes under it
+				if err := writer.answer(enclaveContainerRpcError(json.RawMessage("null"), daemonRpcInvalidRequest, "another call in flight has its id")); err != nil {
+					return err
+				}
+				continue
+			}
+			if key != "" {
+				writer.hold(key, self.lockCall(caller.Harness))
 			}
 			if _, err := self.taintCaller(ctx, caller); err != nil {
 				writer.releaseKey(key)
@@ -919,14 +1049,19 @@ func (self *EnclaveContainerSocket) serveMcp(ctx context.Context, caller *Enclav
 				}
 				continue
 			}
-			if self.inboxRefused(ctx, message) {
+			if refusal := self.writeRefusal(ctx, message); refusal != "" {
 				writer.releaseKey(key)
 				if key != "" {
-					if err := writer.answer(enclaveContainerRpcError(message.Id, enclaveContainerSocketRefusedCode, "writes and deletes under inbox/ are refused: a message goes by agent_send")); err != nil {
+					if err := writer.answer(enclaveContainerRpcError(message.Id, enclaveContainerSocketRefusedCode, refusal)); err != nil {
 						return err
 					}
 				}
 				continue
+			}
+			// before the server has the call, whose answer may come at once; an import's call checks its run itself,
+			// before and after the person decides (program_import_writes.go)
+			if key != "" && message.Method == enclaveContainerMcpToolsCall && self.host.Import() {
+				writer.park(key)
 			}
 			if _, err := pipeWriter.Write(append(line, '\n')); err != nil {
 				writer.releaseKey(key)

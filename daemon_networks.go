@@ -81,6 +81,9 @@ func (self *Daemon) RemoveSidecar(networkId Id) *Sidecar {
 		keeper.Close()
 	}
 	self.stateLock.Unlock()
+	if sidecar != nil {
+		sidecar.hostedBeside.Store(nil)
+	}
 	if keeper != nil {
 		keeper.detach()
 	}

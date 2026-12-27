@@ -336,3 +336,35 @@ func TestAdmissionConfirmBySomeoneAllowedToAdmit(t *testing.T) {
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(second, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
 	net.mustRefuse(first, bridge.SignedType_SIGNED_ADMISSION_CONFIRM, confirm(second), ErrConfigRule)
 }
+
+// INST-9, owner decision 110: AdmissionSigning answers as the log judges the same one signature. An admin's device admits a
+// member's, whatever the threshold; a plain member's admits none of another's; and at k = 2 no one signature admits an
+// AdminSet member's.
+func TestAdmitsAloneAsTheLogJudgesIt(t *testing.T) {
+	team := newTestConfigTeam(t)
+	member, first := team.consentedMember("m")
+	other, otherFirst := team.consentedMember("other")
+	for _, row := range []struct {
+		name     string
+		signer   testConfigDevice
+		memberId Id
+		admits   bool
+	}{
+		{name: "the owner a member's", signer: team.owner, memberId: member, admits: true},
+		{name: "an admin a member's", signer: team.adminB, memberId: member, admits: true},
+		{name: "a member's own", signer: first, memberId: member, admits: true},
+		{name: "a member another's", signer: otherFirst, memberId: member},
+		{name: "a member an admin's", signer: first, memberId: team.adminC.memberId},
+		{name: "an admin another admin's at two", signer: team.adminB, memberId: team.adminC.memberId},
+		{name: "a stranger", signer: team.device("nobody", other), memberId: other},
+	} {
+		device := team.device(row.name, row.memberId)
+		signing := team.log.State().AdmissionSigning(row.signer.sidecarId, device.sidecarId, row.memberId)
+		if admits := signing.Counts && signing.SignaturesNeeded == 1; admits != row.admits {
+			t.Errorf("%s: %t", row.name, admits)
+		}
+		if verdict := team.post(row.signer, bridge.SignedType_SIGNED_SIDECAR_ADMIT, team.admission(device, nil, false, 0, 0)); verdict.Accepted() != row.admits {
+			t.Errorf("%s: the log answers %v", row.name, verdict.Refusal)
+		}
+	}
+}

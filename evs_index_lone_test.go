@@ -12,7 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"math"
-	"math/rand"
+	"math/rand/v2"
 	"testing"
 	"unicode"
 	"unicode/utf8"
@@ -161,21 +161,21 @@ func TestLoneShardBoundsTheEncoder(t *testing.T) {
 			cases = append(cases, loneCase{name: vector.Name, keys: vector.keys(t), rowByteCount: vector.RowByteCount})
 		}
 	}
-	random := rand.New(rand.NewSource(11))
+	random := testIndexRandom(11)
 	for index := range 24 {
 		var keys indexKeySet
 		switch index % 4 {
 		case 0:
-			keys = testRandomKeys(random, random.Intn(20000), 0, indexKeyMax+1)
+			keys = testRandomKeys(random, random.IntN(20000), 0, indexKeyMax+1)
 		case 1:
-			keys = testRandomKeys(random, random.Intn(20000), random.Intn(0x100000), 0x10000)
+			keys = testRandomKeys(random, random.IntN(20000), random.IntN(0x100000), 0x10000)
 		case 2:
-			keys = testIndexKeys(random.Intn(0x10000), random.Intn(30000), 1+random.Intn(300))
+			keys = testIndexKeys(random.IntN(0x10000), random.IntN(30000), 1+random.IntN(300))
 		default:
-			keys = testRandomKeys(random, 60000+random.Intn(60000), 0, indexKeyMax+1)
+			keys = testRandomKeys(random, 60000+random.IntN(60000), 0, indexKeyMax+1)
 		}
 		minimal := (&indexRow{docKind: indexDocRecord, trigramCount: uint64(len(keys))}).encodedByteCount()
-		cases = append(cases, loneCase{name: "generated", keys: keys, rowByteCount: minimal + random.Intn(indexRowMaxByteCount-minimal+1)})
+		cases = append(cases, loneCase{name: "generated", keys: keys, rowByteCount: minimal + random.IntN(indexRowMaxByteCount-minimal+1)})
 	}
 	for _, c := range cases {
 		row := testRowOfByteCount(t, len(c.keys), c.rowByteCount)
@@ -225,14 +225,14 @@ func testBmpLetters() ([]rune, []rune) {
 // and a lone(d) of some 1.7 MB, as 11.2.3 measured.
 func testMixedScriptLetters(seed int64, byteCount int) []byte {
 	two, three := testBmpLetters()
-	random := rand.New(rand.NewSource(seed))
+	random := testIndexRandom(seed)
 	text := make([]byte, 0, byteCount)
 	for {
 		letters := three
-		if random.Intn(2) == 0 {
+		if random.IntN(2) == 0 {
 			letters = two
 		}
-		letter := letters[random.Intn(len(letters))]
+		letter := letters[random.IntN(len(letters))]
 		if byteCount < len(text)+utf8.RuneLen(letter) {
 			return text
 		}
@@ -291,7 +291,8 @@ func TestADocumentPastAShardIsSkipped(t *testing.T) {
 	}
 
 	raw := make([]byte, settings.ChunkByteCount/4*3)
-	rand.New(rand.NewSource(6)).Read(raw)
+	// the same bytes at each run, so a chunk that is skipped is skipped again
+	rand.NewChaCha8([32]byte{6}).Read(raw)
 	encoded := []byte(base64.StdEncoding.EncodeToString(raw))
 	base64Files, ok := indexExtractFile([]byte("notes/blob.b64"), encoded, settings)
 	if !ok || len(base64Files) != 1 {

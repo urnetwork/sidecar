@@ -55,7 +55,7 @@ func (self *testDaemonBridgeShareBackend) UseShare(ctx context.Context, origin *
 
 func (self *testDaemonBridgeShareBackend) EndShare(ctx context.Context, origin *BridgeFileOrigin, shareId Id) (*BridgeShareEnded, error) {
 	self.ended = append(self.ended, shareId)
-	return &BridgeShareEnded{ShareId: shareId, Given: true, GrantCount: 1}, nil
+	return &BridgeShareEnded{ShareId: shareId, Given: true, GrantCount: 1, AliasCount: 1}, self.err
 }
 
 func (self *testDaemonBridgeShareBackend) ListShares(ctx context.Context) (*BridgeShareList, error) {
@@ -577,5 +577,77 @@ func TestDaemonBridgeActivateShowsTheShareThenActivatesWhatWasShown(t *testing.T
 	again, err := bridges.ActivateShare(ctx, networkId, nil, confirmed, &DaemonBridgeActivateParams{ShareId: invite.ShareId, PreviewDigest: now.PreviewDigest})
 	if _, after := world.heads.savedHead(); err != nil || again.GrantId != activated.GrantId || after != saves || world.api.postCount() != 1 {
 		t.Fatalf("the same confirmation again: %+v, %v", again, err)
+	}
+}
+
+// A person ends a share by its id from either side of it (NET-4): the network that gave it revokes its grant, the one
+// that accepted it releases its aliases. An agent ends none, and a share neither side holds is refused.
+func TestDaemonBridgeEndShareEndsEitherSide(t *testing.T) {
+	ctx := context.Background()
+	confirmed := &BridgeFileOrigin{Act: SidecarActConfirmed}
+	daemonOf := func(world *testBridgeShareWorld) *DaemonBridges {
+		bridges, err := NewDaemonBridges(ctx, &DaemonBridgesArgs{
+			Backend: func(ctx context.Context, networkId Id, running *Sidecar) (DaemonBridgeBackend, error) {
+				return &testDaemonBridgeFilerShares{testDaemonBridgeBackend: &testDaemonBridgeBackend{}, filer: world.filer}, nil
+			},
+			Listen: newDispatchTestDaemon(t).LocalListen,
+			Clock:  newTestEnvelopeClock(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(bridges.Close)
+		return bridges
+	}
+
+	sharing := newTestBridgeShareWorld(t, true)
+	sharing.withSharesRule()
+	invite, err := sharing.filer.Invite(ctx, sharing.confirmed(), &BridgeShareInviteRequest{Targets: []*BridgeShareTargetRequest{
+		{Host: sharing.hostId, Prefix: netip.MustParsePrefix("192.168.7.0/24")},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharing.completed(invite, 0x8100)
+	preview, err := sharing.filer.PreviewShare(ctx, sharing.confirmed(), invite.ShareId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sharing.filer.ActivateShare(ctx, sharing.confirmed(), preview, 0); err != nil {
+		t.Fatal(err)
+	}
+	sharing.install()
+	gave := daemonOf(sharing)
+	for _, origin := range []*BridgeFileOrigin{nil, {Act: SidecarActMcp}, {Act: SidecarActHook}, {Act: SidecarActUnconfirmed}} {
+		if _, err := gave.EndShare(ctx, sharing.net.networkId, nil, origin, &DaemonBridgeNetworkShareParams{ShareId: invite.ShareId}); !errors.Is(err, ErrBridgeFileRefused) {
+			t.Errorf("an end from %+v: %v", origin, err)
+		}
+	}
+	if sharing.api.postCount() != 1 {
+		t.Fatal("an unconfirmed end filed a statement")
+	}
+	ended, err := gave.EndShare(ctx, sharing.net.networkId, nil, confirmed, &DaemonBridgeNetworkShareParams{ShareId: invite.ShareId})
+	if err != nil || !ended.Given || ended.GrantCount != 1 || ended.AliasCount != 0 {
+		t.Fatalf("the sharing network's end: %+v, %v", ended, err)
+	}
+	if got := sharing.api.postedTypes(t); len(got) != 2 || got[1] != bridge.SignedType_SIGNED_GRANT_REVOKE {
+		t.Fatalf("the sharing network's end posted %v", got)
+	}
+
+	accepting := newTestBridgeShareWorld(t, true)
+	code, _, shareId := accepting.invited(testBridgeShareTargets(32, 28))
+	if _, err := testBridgeShareAccept(ctx, accepting.filer, accepting.confirmed(), code); err != nil {
+		t.Fatal(err)
+	}
+	took := daemonOf(accepting)
+	ended, err = took.EndShare(ctx, accepting.net.networkId, nil, confirmed, &DaemonBridgeNetworkShareParams{ShareId: shareId})
+	if err != nil || ended.Given || ended.GrantCount != 0 || ended.AliasCount != 2 || len(accepting.aliases(shareId)) != 0 {
+		t.Fatalf("the accepting network's end: %+v, %v", ended, err)
+	}
+	if _, err := took.EndShare(ctx, accepting.net.networkId, nil, confirmed, &DaemonBridgeNetworkShareParams{ShareId: testConfigId("no such share")}); !errors.Is(err, ErrBridgeFileRefused) {
+		t.Errorf("an end of no share: %v", err)
+	}
+	if _, err := took.EndShare(ctx, accepting.net.networkId, nil, confirmed, &DaemonBridgeNetworkShareParams{}); !errors.Is(err, ErrDaemonBridgeParams) {
+		t.Errorf("an end that names no share: %v", err)
 	}
 }

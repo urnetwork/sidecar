@@ -10,7 +10,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -33,7 +32,8 @@ func (*claudeInstallAdapter) gatewayTiers() []string {
 	return []string{sidecar.HarnessModelsTierOpus, sidecar.HarnessModelsTierSonnet, sidecar.HarnessModelsTierHaiku}
 }
 
-// The overlay alone: Claude Code's own settings take no gateway entry unless --default, which this build refuses.
+// The overlay alone: Claude Code's own settings take no gateway entry unless --default, whose entries are part of its
+// settings file (harness_install_gateway_claude_default.go).
 func (*claudeInstallAdapter) gatewayFiles(home string) []*harnessFile {
 	return []*harnessFile{{
 		path: ClaudeGatewaySettingsPath(home),
@@ -94,9 +94,34 @@ func claudeGatewayHelper(template *harnessTemplate) string {
 	return strings.Join(words, " ")
 }
 
-// A single window covers all three slots. Haiku's smaller limit, if any,
-// is enforced on its own requests by the Messages front (§8.5).
+// The gateway's settings for Claude Code, as its settings files name them.
+type claudeGatewayEntries struct {
+	ApiKeyHelper string                    `json:"apiKeyHelper"`
+	Env          map[string]string         `json:"env"`
+	Permissions  *claudeGatewayPermissions `json:"permissions"`
+}
+
+// The deny list, which turns Claude Code's own hosted search off (§21.7).
+type claudeGatewayPermissions struct {
+	Deny []string `json:"deny"`
+}
+
+// The overlay's bytes: the gateway's settings and nothing else, the same with --default as without.
 func claudeGatewaySettings(template *harnessTemplate) ([]byte, error) {
+	entries, err := claudeGatewayEntriesOf(template)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := harnessJsonEncode(entries, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return []byte(encoded + "\n"), nil
+}
+
+// The settings template renders, checked whole. A single window covers all three slots. Haiku's smaller limit, if any,
+// is enforced on its own requests by the Messages front (§8.5).
+func claudeGatewayEntriesOf(template *harnessTemplate) (*claudeGatewayEntries, error) {
 	if template == nil || template.harness != claudeHookHarness || template.gateway == nil {
 		return nil, harnessConfigError("no Claude gateway to render")
 	}
@@ -105,9 +130,6 @@ func claudeGatewaySettings(template *harnessTemplate) ([]byte, error) {
 		return nil, harnessConfigError("invalid Claude gateway helper path or instance")
 	}
 	gateway := template.gateway
-	if gateway.Default {
-		return nil, fmt.Errorf("%w: the Claude gateway overlay cannot replace the default settings", ErrHarnessGatewayRefused)
-	}
 	if gateway.Port < 1 || gateway.Port > 65535 || gateway.NetworkId == (sidecar.Id{}) {
 		return nil, harnessConfigError("no Claude gateway listener or grant network")
 	}
@@ -139,10 +161,10 @@ func claudeGatewaySettings(template *harnessTemplate) ([]byte, error) {
 	}
 	opus := gateway.model(gateway.Tiers[sidecar.HarnessModelsTierOpus])
 	sonnet := gateway.model(gateway.Tiers[sidecar.HarnessModelsTierSonnet])
-	settings := map[string]any{
-		"apiKeyHelper": claudeGatewayHelper(template),
-		"permissions":  map[string][]string{"deny": {"WebSearch"}},
-		"env": map[string]string{
+	return &claudeGatewayEntries{
+		ApiKeyHelper: claudeGatewayHelper(template),
+		Permissions:  &claudeGatewayPermissions{Deny: []string{claudeGatewayDenyRule}},
+		Env: map[string]string{
 			"ANTHROPIC_BASE_URL":                        "http://127.0.0.1:" + strconv.Itoa(gateway.Port),
 			"ANTHROPIC_DEFAULT_OPUS_MODEL":              opus.Name,
 			"ANTHROPIC_DEFAULT_SONNET_MODEL":            sonnet.Name,
@@ -153,12 +175,7 @@ func claudeGatewaySettings(template *harnessTemplate) ([]byte, error) {
 			"CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS":    "1",
 			"CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK": "1",
 		},
-	}
-	encoded, err := harnessJsonEncode(settings, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	return []byte(encoded + "\n"), nil
+	}, nil
 }
 
 // Read only an expected local path under an anchored directory. The install

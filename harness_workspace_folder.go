@@ -287,9 +287,16 @@ func statHarnessFolder(parent *os.Root, name string) (fs.FileInfo, error) {
 }
 
 // Takes a folder back whose name owner's sealed record holds, so whatever its lock file says, which is written anew but
-// for when the folder was made. Its own root is answered open.
+// for when the folder was made. Its own root is answered open. One that other accounts may open is as good as gone, since
+// what stands in it may be theirs: fs.ErrNotExist.
 func takeHarnessFolder(parentPath string, name string, owner harnessWorkspaceOwner) (string, *harnessFolderLock, *os.Root, error) {
 	return openHarnessFolder(parentPath, name, func(lock *harnessFolderLock) error {
+		// this user's own by now, so nobody else changes what its mode says
+		if info, err := os.Lstat(filepath.Join(parentPath, name)); err != nil {
+			return err
+		} else if !harnessFolderClosed(info) {
+			return fs.ErrNotExist
+		}
 		madeMs := int64(0)
 		if lock.read() == nil {
 			madeMs = lock.mark.MadeMs

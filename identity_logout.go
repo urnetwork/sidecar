@@ -1,10 +1,10 @@
 //go:build !ios_extension
 
 // Sidecar.Logout, `ur logout` (§5.6, CORE-M2-07): the sidecar signs SidecarRevoke{removed} for its own sidecar_id and
-// posts it (identity_revoke_self.go), removes its client (POST /network/remove-client), and then ends the network here
-// as a deleted account's erase does (identity_erase.go): one mark in sidecar.json, and from it on the next start of the
-// instance finishes what a kill or a failure cut short. So the instance holds nothing of the network and a later
-// enrollment is a first one.
+// posts it (identity_revoke_self.go), removes its client (POST /network/remove-client, which on Community the signed
+// sign-out has done already, identity_remove_api.go), and then ends the network here as a deleted account's erase does
+// (identity_erase.go): one mark in sidecar.json, and from it on the next start of the instance finishes what a kill or a
+// failure cut short. So the instance holds nothing of the network and a later enrollment is a first one.
 //
 // Storage this device holds is asked about before anything is signed (identity_logout_storage.go): a store that only
 // this device uses goes with the network once the person said yes to that, and one that can't be read stays if they said
@@ -13,8 +13,21 @@
 // Each step waits for the one before. A sign-out api does not answer stays pending in keychain.ur and nothing is
 // removed or wiped, since a wipe first would strand the statement there: the person runs ur logout again, which posts
 // the same bytes. A failed removal wipes nothing, so a person can try again: wiping first would leave a live client
-// nobody holds the keys of. A generation a confirmed rejection already ended has no client to remove, and no token to
-// post with, so its state is wiped at once, and its devices see it revoked only when another device revokes it as lost.
+// nobody holds the keys of. The removal of a client an enrollment here replaced (identity_remove_api.go's replaced row)
+// goes once more, and holds nothing up, an api that never answers it included: a device that waited for that one
+// token's answer could keep its keys for as long as api has none for it. What ends such a client without it is the
+// sign-out: api ends every client the device was ever bound to, on hosted by the log's entry and on Community by the
+// signed removal. Where neither reached api, nobody holds a token of it any more, and it goes by the network's list of
+// clients or by the reaper. A generation a confirmed rejection already ended has no client of its own to remove, and no
+// token to post with, so its state is wiped once a replaced client's removal has gone, by that one's own token, and its
+// devices see it revoked only when another device revokes it as lost. The client of a re-enrollment whose binding never
+// finished (identity_binding_retry.go) goes the same way, last: until the sign-out landed, a retry could still bind it.
+// Such a binding also leaves the Sidecar no identity and no token while no generation runs, though the device is still
+// admitted, so the logout takes both from the keychain to sign and post with.
+// Nor has a device the log holds removed, by another device or by a sign-out whose answer was lost: on hosted api ended
+// its client on that entry and refuses its token, or answers that it holds no such client, so nothing more is posted, and
+// the refusal ends the removal. Off hosted api reads no log, and the signed removal may not have reached it, so a refusal
+// ends the removal there only where api refuses the token's refresh too (ownClientEnded).
 // Nothing here names a connect type, so it builds on every leg.
 
 package sidecar
@@ -23,7 +36,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 )
 
@@ -36,6 +48,9 @@ type SidecarLogoutArgs struct {
 	// The network that the person's sign-in is in, the zero Id where the caller doesn't know it. Where nothing is enrolled,
 	// what an enrollment there that was cut off left on this device goes.
 	NetworkId Id
+	// The review the person confirmed (SidecarLogoutReview.ReviewSha256), empty for a sign-out with none. BeginLogout and
+	// LogoutWith don't read it.
+	ReviewSha256 string
 	// How a yes was given, and whether below an agent: only the person's own confirmation counts.
 	Origin          SidecarActOrigin
 	HarnessAncestor bool
@@ -74,7 +89,7 @@ func (self *Sidecar) BeginLogout(ctx context.Context, args *SidecarLogoutArgs) (
 	defer self.enrollLock.Unlock()
 	networkId := self.enrolledNetworkId()
 	if networkId == nil {
-		return args.NetworkId, self.endCutOffEnrollment(args)
+		return args.NetworkId, self.endCutOffEnrollment(ctx, args)
 	}
 	if err := self.instance.stateError(); err != nil {
 		return Id{}, err
@@ -97,7 +112,12 @@ func (self *Sidecar) BeginLogout(ctx context.Context, args *SidecarLogoutArgs) (
 		return Id{}, err
 	}
 	defer release()
+	if record != nil {
+		// also where api refused this device's own token: no sign-out ends a replaced client then
+		self.postReplacedRemovesBeforeWipe(ctx, secrets)
+	}
 	if record != nil && self.clientLive() {
+		defer self.holdForSignOut(*networkId, secrets, record.identity)()
 		// what wakes a phone goes first: nothing here can end a lease once the sign-out has landed
 		signedOut := false
 		if evs := self.EvsClient(); evs != nil {
@@ -109,15 +129,21 @@ func (self *Sidecar) BeginLogout(ctx context.Context, args *SidecarLogoutArgs) (
 			}()
 		}
 		// the sign-out lands before the client goes, and it needs that client's token to post
-		if err := self.signOut(ctx, record.identity); err != nil {
+		removed, err := self.signOut(ctx, record.identity)
+		if err != nil {
 			return Id{}, err
 		}
 		signedOut = true
+		// the removal of a sign-out an earlier logout signed, whose statement landed just now
+		if _, err := self.postKeptRemoves(ctx, self.pendingRemoves); err != nil {
+			self.log.Infof("[identity]a signed removal did not reach api: %s", err)
+		}
 		byJwt, err := loadSidecarByJwt(secrets)
 		if err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
 			return Id{}, err
 		}
-		if byJwt != "" {
+		// on Community api removed the client on the sign-out itself, and answers its token with a 401 from then on
+		if byJwt != "" && !self.ownClientRemoved(record.identity.ClientId) {
 			testHookBarrier("identity.logout.remove.before", record.identity.SidecarId.String())
 			err := self.sidecarApi.withByJwt(byJwt).RemoveClient(ctx, record.identity.ClientId)
 			testHookBarrier("identity.logout.remove.after", record.identity.SidecarId.String())
@@ -125,10 +151,16 @@ func (self *Sidecar) BeginLogout(ctx context.Context, args *SidecarLogoutArgs) (
 				// no answer: the next sign-out goes on from here, whether or not the client is gone
 				return Id{}, fmt.Errorf("%w: %w", ErrSidecarLogoutPending, err)
 			}
-			if err != nil && !sidecarClientGone(err) {
+			// with its removal in the log, a client whose token or removal api refuses may be gone already, as after a
+			// sign-out that was cut short before this device's mark
+			if err != nil && !(removed && sidecarOwnRemoveRefused(err) && self.ownClientEnded(ctx, record.keys, byJwt)) {
 				return Id{}, err
 			}
 		}
+	}
+	if record != nil {
+		// only once nothing keeps the device signed in: until then a retry may still bind it
+		self.removePendingBindingClient(ctx, secrets)
 	}
 	// from here on nothing of the network stays but storage the person left, unsaved work in its agents' folders gone too,
 	// whatever cuts this short
@@ -136,9 +168,9 @@ func (self *Sidecar) BeginLogout(ctx context.Context, args *SidecarLogoutArgs) (
 }
 
 // Marks for erasing what an enrollment that was cut off left of args.NetworkId: its keys, and no device that sidecar.json
-// records. The storage that an earlier sign-out left there stays. ErrSidecarNoIdentity where the caller names no network,
-// or another Sidecar here is in it.
-func (self *Sidecar) endCutOffEnrollment(args *SidecarLogoutArgs) error {
+// records. The storage that an earlier sign-out left there stays. A sign-out whose wait was cut short goes on here, once
+// nothing of the network runs. ErrSidecarNoIdentity where the caller names no network, or another Sidecar here is in it.
+func (self *Sidecar) endCutOffEnrollment(ctx context.Context, args *SidecarLogoutArgs) error {
 	if args.NetworkId == (Id{}) {
 		return ErrSidecarNoIdentity
 	}
@@ -148,14 +180,34 @@ func (self *Sidecar) endCutOffEnrollment(args *SidecarLogoutArgs) error {
 	if err := self.instance.stateError(); err != nil {
 		return err
 	}
-	return self.instance.markCutOffEnrollment(args.NetworkId)
+	if err := self.instance.markCutOffEnrollment(args.NetworkId); err != nil {
+		return err
+	}
+	if !self.awaitRunLoop(ctx, self.wakes.Value()) {
+		return ErrSidecarErasePending
+	}
+	self.forgetEndedClient()
+	return nil
 }
 
-// Whether err is api saying that the token's client is gone already: an earlier sign-out removed it and was cut short
-// before this device's mark, so the network still stands here and only the person's next sign-out ends it.
-func sidecarClientGone(err error) bool {
-	apiErr := &SidecarApiError{}
-	return errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized && apiErr.Code != SidecarApiCodeRestoreRequired
+// Takes back what an ended network's client left in this Sidecar, once no pass of the run loop runs it any more: a token
+// that a logout installed, and the word of how the client ended. api refuses the token of a client that is gone, a
+// logout's own included, and that refusal can end the generation first. So can the sign-out itself, a SidecarRevoke that
+// the device reads in the log, as Revoked. The person ended it, so the device keeps no reason. A later enrollment is a
+// first one, whose generations count from 1 again, as after a start over.
+func (self *Sidecar) forgetEndedClient() {
+	if self.sidecarApi != nil {
+		self.sidecarApi.SetByJwt("")
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	switch self.lifecycle.state {
+	case SidecarStateUnenrolled, SidecarStateRevoked:
+		self.lifecycle.state, self.lifecycle.reason = SidecarStateUnenrolled, ""
+		self.state.Set(SidecarStateUnenrolled)
+	}
+	self.lifecycle.generation = 0
+	self.endedGeneration = 0
 }
 
 // Waits until no generation runs, which the run loop sees to.
@@ -171,6 +223,46 @@ func (self *Sidecar) awaitGenerationStopped(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
+}
+
+// Has the Sidecar hold what signs and posts its sign-out, the keychain's identity and that client's token. It holds no
+// identity where a pending binding does not finish: the run loop takes it away at each such pass, which can be every one
+// for as long as api takes no bind. It holds no token where no client runs, that one included and one that does not start,
+// as over a damaged subprotocol store. The answer ends the hold with the logout. Where the sign-out does not land, the
+// identity stays until the loop's next pass, and the token until the next generation brings its own. A network restored
+// from another machine's copy signs nothing: the sidecar it names lives there. Called with enrollLock held, under which
+// that pass takes the identity away.
+func (self *Sidecar) holdForSignOut(networkId Id, secrets SidecarSecrets, identity *SidecarIdentity) func() {
+	none := func() {}
+	if self.instance.networkRestored(&networkId) || self.currentIdentity() == nil && !self.setIdentityOf(networkId, secrets, identity) {
+		return none
+	}
+	if self.sidecarApi.currentByJwt() != "" {
+		return none
+	}
+	byJwt, err := loadSidecarByJwt(secrets)
+	if err != nil {
+		self.log.Infof("[identity]no client token to post a sign-out with: %s", err)
+		return none
+	}
+	hold := func(signingOut bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.signingOut = signingOut
+	}
+	hold(true)
+	self.sidecarApi.SetByJwt(byJwt)
+	return func() {
+		hold(false)
+		self.wake()
+	}
+}
+
+// Whether a logout posts with a token it installed itself, no client running.
+func (self *Sidecar) isSigningOut() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.signingOut
 }
 
 // Whether this sidecar's client may still be live at api: anything but a generation a confirmed rejection ended.

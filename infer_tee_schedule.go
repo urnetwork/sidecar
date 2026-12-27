@@ -46,7 +46,7 @@ func (self *inferTeeSellerChoice) begin(ctx context.Context, picked inferTeeOffe
 // changed pin, a sale revoked mid-run or a stale verified invocation.
 func (self *inferTeeSellerRun) bind(call *InferCall, inv *inferTeeVerifiedInvocation, offer inferTeeOffer, now time.Time) error {
 	if call == nil || call.Entry == nil || call.Entry.Remote == nil || call.Entry.Kind != InferCatalogKindTee ||
-		inv == nil || inv.scope == nil || inv.selection == nil || inv.selection.required <= 0 || !inv.selection.covered(now) || !now.Before(inv.expires) ||
+		inv == nil || inv.scope == nil || inv.selection == nil || inv.selection.required <= 0 || !inv.selection.covered(now) || !clockBeforeEnd(now, inv.expires) ||
 		call.Policy == nil || !call.Policy.Current(now) || call.Policy != inv.scope.policy || call.Name != self.model || inv.scope.name != self.model ||
 		call.Entry.Provider != self.provider || inv.scope.provider != self.provider || call.Entry.Remote.ProviderModelId != inv.scope.providerModelId ||
 		!call.Entry.Label.Meets(self.label) || offer.name != self.model || offer.provider != self.provider ||

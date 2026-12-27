@@ -554,7 +554,7 @@ func TestDirectoryCardRemovals(t *testing.T) {
 		t.Errorf("another member's removal: alarms %v", reader.alarmReasons())
 	}
 
-	// the reader is the directory's creator, so a directory admin: its removal is a moderation
+	// the reader made the directory and writes config heads, so it is a directory admin: its removal is a moderation
 	world.putFile(a.sidecarId, path, world.cardContent(a, a.sidecarId, 2, pin, testRunItem(a.sidecarId, &aMember, sidecar.NewId(), 1, world.clock.Now().UnixMilli())), pin)
 	reader.mustSync(t)
 	laptop.mustSync(t)

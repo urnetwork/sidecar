@@ -147,6 +147,36 @@ func twinComputeSearchRate(call *sidecartest.FakeRedisScriptCall) (*sidecar.Redi
 	return twinComputeSearchBulks("ok", "0", strconv.FormatInt(count+1, 10), strconv.FormatInt(windowCount, 10), first), nil
 }
 
+// compute_search_rate_rebuild.
+func twinComputeSearchRateRebuild(call *sidecartest.FakeRedisScriptCall) (*sidecar.RedisReply, error) {
+	key := call.Keys[0]
+	ttl, err := twinComputeSearchCount(call.Args[2], "ttl")
+	if err != nil {
+		return nil, err
+	}
+	exists, err := call.Exists(key)
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		return &sidecar.RedisReply{Kind: sidecar.RedisReplyInteger, Integer: 1}, nil
+	}
+	if call.Args[1] == "" {
+		return &sidecar.RedisReply{Kind: sidecar.RedisReplyInteger, Integer: 0}, nil
+	}
+	count, err := twinComputeSearchCount(call.Args[1], "count")
+	if err != nil {
+		return nil, err
+	}
+	if err := call.HashSet(key, map[string][]byte{"d": []byte(call.Args[0]), "c": []byte(strconv.FormatInt(count, 10))}); err != nil {
+		return nil, err
+	}
+	if _, err := call.Expire(key, time.Duration(ttl)*time.Millisecond); err != nil {
+		return nil, err
+	}
+	return &sidecar.RedisReply{Kind: sidecar.RedisReplyInteger, Integer: 1}, nil
+}
+
 // compute_search_rate_refund.
 func twinComputeSearchRateRefund(call *sidecartest.FakeRedisScriptCall) (*sidecar.RedisReply, error) {
 	key := call.Keys[0]

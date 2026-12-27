@@ -22,9 +22,9 @@
 // and the gate's retry completes it under the same key. An answer that is not this raise's (another approval, period or
 // amount) is refused as the broker's fault and leaves the use uncertain.
 //
-// A raise of period run, and a gateway grant's, which names no agent the broker reads, come back device_only: the
-// broker kept the use and raised nothing, and the Harness's run budget or the grant's own takes the raise (CACL's and
-// HARN's budgets read the outcome). Nothing here logs a decision or the action.
+// A raise of period run comes back device_only, as does a gateway grant's that names no agent: the broker kept the use
+// and raised nothing, and the Harness's run budget takes the raise (CACL's and HARN's budgets read the outcome). A
+// grant's names its agent (QD-1436), whose budgets the broker lifts. Nothing here logs a decision or the action.
 
 package sidecar
 
@@ -66,9 +66,6 @@ func init() {
 type ComputeBudgetRaiseBroker interface {
 	ComputeServiceClient() (*ComputeServiceClient, error)
 }
-
-// An answer that is not the raise's: another approval, period or amount, or one that does not decode.
-var ErrComputeBudgetRaiseAnswer = errors.New("the broker's answer is not this raise's")
 
 // Kind 21's effect for one stored action. See the file header.
 type ComputeBudgetRaiseEffect struct {
@@ -142,16 +139,13 @@ func computeBudgetRaisePresent(ctx context.Context, broker ComputeBudgetRaiseBro
 	if err != nil {
 		return nil, err
 	}
-	return reference, nil
-}
-
-// The broker's stored result a use's reference holds.
-func ParseComputeBudgetRaiseReference(reference []byte) (*protocol.ComputeBudgetRaiseAnswer, error) {
-	answer := &protocol.ComputeBudgetRaiseAnswer{}
-	if err := proto.Unmarshal(reference, answer); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrComputeBudgetRaiseAnswer, err)
+	// the device's own budgets rise with the broker's (budget_raises.go)
+	if device, ok := broker.(interface {
+		noteComputeBudgetRaise(*protocol.ComputeBudgetRaiseAnswer)
+	}); ok {
+		device.noteComputeBudgetRaise(answer)
 	}
-	return answer, nil
+	return reference, nil
 }
 
 // Kind 21's Lookup through broker: the request again under its key, done with the stored result, anything else

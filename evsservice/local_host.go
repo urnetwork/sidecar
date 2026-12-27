@@ -29,6 +29,7 @@ func LocalEvsSettings(memoryByteCount int64) *LocalEvsHostSettings {
 	settings := DefaultEvsSettings()
 	cacheByteCount := max(0, memoryByteCount) / 4
 	settings.RecordCacheByteCount = min(settings.RecordCacheByteCount, cacheByteCount)
+	settings.ChangedPathsCacheByteCount = min(settings.ChangedPathsCacheByteCount, cacheByteCount)
 	settings.LogPageCacheByteCount = min(settings.LogPageCacheByteCount, cacheByteCount)
 	cacheCount := int(min(cacheByteCount/int64(settings.PriceBlockByteCount)/6, int64(math.MaxInt)))
 	settings.Place.CacheCount = min(settings.Place.CacheCount, cacheCount)
@@ -41,7 +42,7 @@ func LocalEvsSettings(memoryByteCount int64) *LocalEvsHostSettings {
 	gate.LoadConcurrency = 1
 	gate.UnloadedCount = 1
 	// it reads this device's own disk, and the first load of a new store fails, since gkm asks before there is a log:
-	// the network's start waits for this pause (storage_service.go's follow)
+	// the network's start and its log's first append wait for this pause (storage_service.go's follow)
 	gate.FailureBackoff = 250 * time.Millisecond
 	if memoryByteCount > 0 {
 		gate.ByteBudget = min(gate.ByteBudget, memoryByteCount)
@@ -60,7 +61,12 @@ type LocalEvsDeps struct {
 	Revocations  EvsRevocationReader
 	ShredGroup   func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error
 	DropVerifier DropVerifier
-	Log          sidecar.Logger
+	// nil is the host's
+	Log sidecar.Logger
+	// The store's network, whose Owner's consented devices may export it (store_objects.go); the zero id lets none.
+	NetworkId sidecar.Id
+	// Takes the store's snapshot for the device exporting it (EvsEngineDeps.StoreHold); nil keeps none.
+	StoreHold func(ctx context.Context) (StoreSnapshotHold, error)
 }
 
 // The engine and the per-store services it owns.
@@ -94,6 +100,9 @@ func NewLocalEvs(ctx context.Context, host *sidecar.ServiceHost, settings *Local
 	if deps.Revocations == nil || deps.ShredGroup == nil || settings.Engine.InstanceFormat == sidecar.EvsRepoFormat2 && deps.DropVerifier == nil {
 		return nil, errors.New("local evs needs state revocations, group shredding, and a verifier for format 2 drops")
 	}
+	if deps.Log == nil {
+		deps.Log = host.Log
+	}
 	localHost := *host
 	localHost.Quota = localUsageQuota{Quota: host.Quota}
 	host = &localHost
@@ -102,7 +111,8 @@ func NewLocalEvs(ctx context.Context, host *sidecar.ServiceHost, settings *Local
 	if _, ok := receipts.issuing(clock.Now()); !ok {
 		return nil, errors.New("local evs could not create a receipt key")
 	}
-	self := &LocalEvs{gate: sidecar.NewAclGateCache(ctx, sidecar.NewAclGateDirectSource(host.Redis, host.Blobs, settings.Gate), clock, settings.Gate)}
+	gateSettings := sidecar.StorageAclGateSettings(settings.Gate)
+	self := &LocalEvs{gate: sidecar.NewAclGateCache(ctx, sidecar.NewAclGateDirectSource(host.Redis, host.Blobs, gateSettings), clock, gateSettings)}
 	fail := func(err error) (*LocalEvs, error) {
 		self.Close()
 		return nil, err
@@ -132,6 +142,10 @@ func NewLocalEvs(ctx context.Context, host *sidecar.ServiceHost, settings *Local
 		Log:       deps.Log,
 		Uploads:   &EvsUploadDeps{Keys: receipts, Quota: self.quota, Usage: self.usage, Settings: settings.Receipts},
 		GateViews: NewAclGateViews(self.gate),
+		StoreHold: deps.StoreHold,
+	}
+	if deps.NetworkId != (sidecar.Id{}) {
+		engineDeps.StoreReader = NewStoreReader(self.gate, deps.NetworkId, clock)
 	}
 	self.EvsEngine, err = NewEvsEngine(ctx, host, settings.Engine, engineDeps)
 	if err != nil {

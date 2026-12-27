@@ -93,9 +93,9 @@ INTRO = {
           "decision 145), and Redis holds only their soft state (owner decision 136)."),
     'E_CONNECT': ("§4.6's rows for connect's `sidecar` branch, verbatim (X9). Dispositions follow owner decisions 22, "
                   "85 and 86 (C14 into M4, C18 in M6), 609, which withdraws C19, 691 and 692 (C21 and C22), 730 "
-                  "(C23), 794, which brings C4 forward to M13a, and 821 (C24 and C25), under D-REPO-5: each change is generic, additive, off by default and wire-compatible, tested in "
+                  "(C23), 794, which brings C4 forward to M13a, and 821 (C24 and C25), under D-REPO-5, C26 and C27 following none of their own: each change is generic, additive, off by default and wire-compatible, tested in "
                   "connect and merged to connect `main` first, but C21 and C23, which correct connect's own session "
-                  "recovery and restart path, are on by default, and C21 to C23 reach `main` by the owner's upstreaming."),
+                  "recovery and restart path, and C27 are on by default, and C21 to C23 and C27 reach `main` by the owner's upstreaming."),
     'F': ("Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections that carry it. Status values: kept, "
           "refined, amended, superseded by the owner directive, departed (with the Q- item and owner decision that "
           "settled it), and n/a. Built from the PLAN review's table and updated to the edited sections' \"Departures "
@@ -468,7 +468,7 @@ _T4 = _section(4)
 CONNECT = connect_rows(_T4)
 assert [r[0] for r in CONNECT] == ['C1', 'C2', 'C3', 'C4', 'C5', 'C6a', 'C6b', 'C7', 'C8', 'C9', 'C10', 'C11', 'C12',
                                    'C13', 'C14', 'C15', 'C16', 'C17', 'C18', 'C19', 'C20', 'C21', 'C22', 'C23',
-                                   'C24', 'C25'], \
+                                   'C24', 'C25', 'C26', 'C27'], \
     [r[0] for r in CONNECT]
 assert ('Dispositions follow owner decisions 22, 85 (C14 into M4), 86 (C18), 609 (C19 withdrawn, reversing owner '
         'decision 176), 691 and 692 (C21 and C22), 730 (C23), 794 (C4 into M13a) and 821 (C24 and C25), under D-REPO-5') in _T4, \
@@ -999,3 +999,38 @@ PLAN_TRACE[82] = ('364',
  '§12.8 (D-DNS-9), §13.8, §14.6 (D-SMTP-15)',
  'changed',
  'Custom-domain DNS, TLS and mail on every plan (CO-130)')
+
+# The routes built with the end-to-end tests (2026-12-22 and 2026-12-23).
+ROUTES = _insert_after(ROUTES, '`POST /network/config/adopt`',
+    ("`POST /network/config/release`",
+     "Client (an untagged, lasting device of an Owner's, of a Community network, or a Pro one with no compute plan, "
+     "whose hosted log still stands)",
+     "Stops the hosted log at `{n, chain}`, its tip, for the store of that device that takes it over: api records the"
+     " hand-back's pin and appends nothing until `POST /network/config/adopt` brings the log back, whatever the "
+     "network pays meanwhile. It answers once every append judged before the stop has landed or never will, 6 s after"
+     " the stop at most; a log an entry landed in meanwhile stays stopped there and answers 409 `config_tip_moved` "
+     "with that tip. 409 `config_adopted` while the plan keeps the log at api, 403 for another pin or another caller;"
+     " the same call again answers the same tip (D-EVS-80; owner decision 816). A network store's holder answers the "
+     "same call on `evs/store`, to the one device its log names the store indexer, 409 `config_tip_moved` for a log "
+     "past the pin (D-EVS-77)",
+     "§7.9, §11.13.1"))
+ROUTES = _insert_after(ROUTES, '`POST /gkm/groups`; `GET /gkm/groups/<id>`; `POST /gkm/repos/<id>/forms`',
+    ("`GET /gkm/repos/<id>/migrate?migration=<id>`",
+     "Client (gkm token, `admin`)",
+     "The source's side of that copy where the mover does not hold the source, the hosted store of a downgrade: a "
+     "moving repo's state, pages of its own prefixes and one object's bytes as stored, served only under the "
+     "migration that stopped the repo; never kp, rk or welcome objects",
+     "§11.13.1"))
+_MK = [r for r in ROUTES if r[0] == '`POST /gkm/repos/<id>/migrate?key=<key>`']
+assert len(_MK) == 1 and _MK[0][2].endswith('(QD-1547)'), 'gkm migrate row moved'
+ROUTES = _replace(ROUTES, '`POST /gkm/repos/<id>/migrate?key=<key>`',
+    (_MK[0][0], _MK[0][1],
+     _MK[0][2] +
+     ". Until the repo is active, `GET .../gen` and `GET .../drop-key` answer 503: the forms arrive before the "
+     "generations, and a device that read a part of the ladder would take it for a fork",
+     _MK[0][3]))
+ROUTES = _insert_after(ROUTES, '`POST /abuse/report`',
+    ("`POST /abuse/mail-report`",
+     "Client (sidecar-classified, on the `strict_exp` allowlist), rate-limited",
+     "The headers of mail its person reported as spam; the reporter is kept nowhere",
+     "§21.16"))

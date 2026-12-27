@@ -40,7 +40,9 @@
 //	            judge yet, is announced by the first of its admins' devices to sync it (§16.11's default row, owner
 //	            decision 181): roles {reader, writer}, requests open and the display name the device knows
 //	            (DirectoryClientArgs.RepoDisplayName), none where it knows none; a repo created after the directory is
-//	            its creating device's to announce or mark, and no other device writes it
+//	            its creating device's to announce or mark, and no other device writes it. In a directory that a person
+//	            filed after the Team deleted another (team_repos.go), no device announces such a repo: its private
+//	            marker may have gone with the deleted one, so only a person's explicit act does
 //	re-sign     once the standing version's signer is revoked, reaped or its member removed, or a compromise voided the
 //	            newest, the first repo admin's device to sync writes it again at a higher version; a voided version
 //	            gives only its attested fields, never its prose, which its signer's key no longer vouches for
@@ -536,9 +538,10 @@ func (self *DirectoryClient) appendRepoItem(item *protocol.Announcement, confirm
 // or record repo predating the directory and holding no item is announced (see the file's predating row), and an item
 // whose standing version's signer was revoked, reaped or its member removed, or whose newest version a compromise
 // voided, is written again at a higher version. Each repo is written at most once until the copy reads that write
-// back. Answers what it wrote; a read_only client, or one with no writer, writes nothing, and one that holds what nobody
-// asked for (HoldUnasked) leaves a predating repo unannounced. A repo with no item that the person noted as not shown to
-// the team gets its private marker, and none is announced while the notes don't read (the file's noted row).
+// back, and one that cannot be written holds up no other. Answers what it wrote, with the errors of what it could not;
+// a read_only client, or one with no writer, writes nothing, and one that holds what nobody asked for (HoldUnasked)
+// leaves a predating repo unannounced. A repo with no item that the person noted as not shown to the team gets its
+// private marker, and none is announced while the notes don't read (the file's noted row).
 func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRepoWrite, error) {
 	writes := []*DirectoryRepoWrite{}
 	if self.readOnly || self.writer == nil {
@@ -561,7 +564,13 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 	}()
 	judge := &directoryJudge{fold: fold, auth: auth, readerPin: auth.Pin(), nowMillis: self.clock.Now().UnixMilli(), standingNow: map[Id]DirectoryStanding{}}
 	notes := &directoryUnshownPass{client: self}
-	for _, repo := range auth.Repos() {
+	var failed error
+	repos := auth.Repos()
+	// a deleted directory took its private markers with it, and nothing in this one says which repos had one
+	markersLost := slices.ContainsFunc(repos, func(repo *DirectoryRepo) bool {
+		return repo.Kind == protocol.RepoKind_REPO_KIND_DIRECTORY && repo.RepoId != directoryId
+	})
+	for _, repo := range repos {
 		// Only a fold that reads repo files can tell whether Team inbox upkeep would replace a private marker.
 		if repo.TeamInbox && directoryFoldFiles == nil {
 			continue
@@ -597,10 +606,10 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 			} else if unshown {
 				// made without a directory, or beside one that its device didn't know: the choice becomes its marker
 				args = &DirectoryRepoAnnounceArgs{Private: true}
-			} else if !self.holdUnasked && repo.CreatedAt < directory.CreatedAt {
+			} else if !self.holdUnasked && repo.CreatedAt < directory.CreatedAt && !markersLost {
 				// it predates the directory: the first of its admins' devices to sync announces it (owner decision
 				// 181's every repo by default). None was marked private, since a create marked private is filed only
-				// while the directory stands (QD-748)
+				// while the directory stands (QD-748), and no other directory ever stood
 				args = &DirectoryRepoAnnounceArgs{}
 				if self.repoDisplayName != nil {
 					args.DisplayName = self.repoDisplayName(repo.RepoId)
@@ -628,11 +637,13 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 		}
 		item, err := self.repoItemFor(auth, repo, args)
 		if err != nil {
-			return writes, err
+			failed = errors.Join(failed, err)
+			continue
 		}
 		write, err := self.appendRepoItem(item, false)
 		if err != nil {
-			return writes, err
+			failed = errors.Join(failed, err)
+			continue
 		}
 		writes = append(writes, write)
 	}
@@ -641,7 +652,7 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 			self.alarm(alarm)
 		}
 	}
-	return writes, nil
+	return writes, failed
 }
 
 // See DirectoryClientArgs.UnshownRepos.

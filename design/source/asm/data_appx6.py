@@ -159,7 +159,7 @@ _r = [r for r in ROUTES if r[0] == '`POST /approval/cancel`'][0]
 ROUTES = [r for r in ROUTES if r[0] != '`POST /approval/cancel`']
 ROUTES = _insert_after(ROUTES, '`POST`, `DELETE /mail/direct-mx`', _r)
 ROUTES = _replace(ROUTES, '`GET\\|PUT /network/bridge/share/<share_id>`',
-    ('`GET\\|PUT /network/bridge/share/<share_id>`', 'Client (a sidecar of either network)', "Read both sealed share tables and the accept status, or replace one's own at a higher version", '§17.16'))
+    ('`GET\\|PUT\\|DELETE /network/bridge/share/<share_id>`', 'Client (a sidecar of either network)', "Read both sealed share tables and the accept status, replace one's own at a higher version, or end the share", '§17.16'))
 ROUTES = _replace(ROUTES, '`GET /abuse/status`',
     ('`GET /abuse/status`', 'Client (sidecar-classified, on the `strict_exp` allowlist)', "The caller's own abuse state", '§21.16'))
 

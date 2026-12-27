@@ -2,8 +2,7 @@
 
 // A person's purchases with their own account sign-in (DESIGN-COMPUTE §14.3, D-CACL-9). Where the network keeps its own
 // storage, api can't tell from a device's token whose device it is, so no device buys there (ComputeTiers.BuysSignedIn).
-// The app or ur presents the person's own sign-in instead, for a purchase that the person makes. ur reads the network's
-// charges, statement and spending there in the same way, and refunds: the key that added its computer may be anyone's.
+// The app or ur presents the person's own sign-in instead, for a purchase that the person makes.
 //
 // The core holds no such sign-in and never asks for one. A surface that has it gives ComputePersonClient its way to send
 // with it. The daemon, the harness and the MCP tools make none, so nothing that an agent runs reaches it.
@@ -104,7 +103,7 @@ func (self *ComputePersonClient) Checkout(ctx context.Context, args *ComputeChec
 	if err := self.call(ctx, http.MethodPost, "/compute/checkout", purchase, answer); err != nil {
 		return nil, true, err
 	}
-	checkout, err = answer.read(self.settings, purchase)
+	checkout, err = answer.checkout(self.settings, purchase.Tier)
 	return checkout, true, err
 }
 
@@ -153,59 +152,6 @@ func (self *ComputePersonClient) api() (*SidecarApi, error) {
 	// the client sends nothing without one
 	api.byJwt = "the person's own sign-in"
 	return api, nil
-}
-
-// What a device alone can name, as an agent, shows by its id in these views.
-func (self *ComputePersonClient) labeler(ctx context.Context) *ComputeLabeler {
-	return NewComputeLabeler(ctx, nil, self.settings, nil, nil)
-}
-
-// A page of the network's charges, as ComputeClient.Charges.
-func (self *ComputePersonClient) Charges(ctx context.Context, cursor string) (*ComputeChargesView, error) {
-	api, err := self.api()
-	if err != nil {
-		return nil, err
-	}
-	charges, err := api.ComputeCharges(ctx, cursor)
-	if err != nil {
-		return nil, err
-	}
-	return self.labeler(ctx).ChargesView(charges), nil
-}
-
-// A month's statement and its credits, as ComputeClient.Statement.
-func (self *ComputePersonClient) Statement(ctx context.Context, month string) (*ComputeStatementView, error) {
-	api, err := self.api()
-	if err != nil {
-		return nil, err
-	}
-	statement, err := api.ComputeStatement(ctx, month)
-	if err != nil {
-		return nil, err
-	}
-	return self.labeler(ctx).StatementView(statement), nil
-}
-
-// The spending of the last 30 days and all time, as ComputeClient.Spend.
-func (self *ComputePersonClient) Spend(ctx context.Context, by ComputeSpendBy) (*ComputeSpendView, error) {
-	api, err := self.api()
-	if err != nil {
-		return nil, err
-	}
-	spend, err := api.ComputeSpend(ctx, by)
-	if err != nil {
-		return nil, err
-	}
-	return self.labeler(ctx).SpendView(spend), nil
-}
-
-// What is unspent of one purchase, back to its card.
-func (self *ComputePersonClient) Refund(ctx context.Context, lotId Id) (*ComputeRefund, error) {
-	api, err := self.api()
-	if err != nil {
-		return nil, err
-	}
-	return api.ComputeRefund(ctx, lotId)
 }
 
 // Why no plan is sold to the one who read these plans, nil where one may be.

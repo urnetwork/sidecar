@@ -19,8 +19,9 @@
 // asking a server:
 //
 //   - a person's approval: an approval_decision (kind 20) approving on channel device, presence or harness makes its
-//     request's (kind 19) action's destination known from the decision's time. An automatic approval, channel 4, never
-//     makes one known, so the classifier cannot widen its own reach;
+//     request's (kind 19) action's destination known from the decision's time, whichever of the two is read first: a
+//     vault reads its devices' streams in their ids' order, and the person approves on another device than the one that
+//     asked. An automatic approval, channel 4, never makes one known, so the classifier cannot widen its own reach;
 //   - an untainted run's action: each entry of a kind a reader registers (registerSafetyDestinationReader) whose header
 //     is untainted, read by that reader: FETCH's fetches (23), ENC's and HARN's sends (24) and MAILCAL's calendar
 //     receipts (25) register theirs as they land, and none has yet; a tainted run's own action makes nothing known;
@@ -171,8 +172,11 @@ type SafetyKnownDestinations struct {
 	from  int
 	// each destination's newest time it was made known, Unix milliseconds
 	destinationMillis map[SafetyDestination]int64
-	// each approval request's destination, until its decision comes
+	// each approval request's destination, for its decisions
 	approvalIdDestinations map[Id]SafetyDestination
+	// when a person approved a request not read yet, Unix milliseconds: the approver's stream and the requester's are
+	// read one after the other, whichever device's id comes first
+	approvalIdMillis map[Id]int64
 }
 
 // The index over args; it reads nothing until asked.
@@ -190,6 +194,7 @@ func NewSafetyKnownDestinations(args *SafetyKnownDestinationsArgs) (*SafetyKnown
 		clock:                  clockOrReal(args.Clock),
 		destinationMillis:      map[SafetyDestination]int64{},
 		approvalIdDestinations: map[Id]SafetyDestination{},
+		approvalIdMillis:       map[Id]int64{},
 	}, nil
 }
 
@@ -226,6 +231,7 @@ func (self *SafetyKnownDestinations) Known(memberId Id, destination *SafetyDesti
 			self.from = 0
 			clear(self.destinationMillis)
 			clear(self.approvalIdDestinations)
+			clear(self.approvalIdMillis)
 		}
 		return self.from
 	}()
@@ -268,7 +274,13 @@ func (self *SafetyKnownDestinations) applyWithLock(entries []*RecordReadEntry, o
 			if err != nil || destination == nil {
 				continue
 			}
-			self.approvalIdDestinations[recordIdOf(request.Request.GetApprovalId())] = *destination
+			approvalId := recordIdOf(request.Request.GetApprovalId())
+			self.approvalIdDestinations[approvalId] = *destination
+			if approvedMillis, ok := self.approvalIdMillis[approvalId]; ok {
+				// its approval was read first
+				delete(self.approvalIdMillis, approvalId)
+				self.knowWithLock(*destination, approvedMillis)
+			}
 		case RecordKindApprovalDecision:
 			decision, err := ParseStoredApprovalDecision(entry.Body)
 			if err != nil || millis < oldest {
@@ -283,8 +295,11 @@ func (self *SafetyKnownDestinations) applyWithLock(entries []*RecordReadEntry, o
 			if !person || body.GetAuto() || protocol.ApprovalVerdict(body.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
 				continue
 			}
-			if destination, ok := self.approvalIdDestinations[recordIdOf(body.GetApprovalId())]; ok {
+			approvalId := recordIdOf(body.GetApprovalId())
+			if destination, ok := self.approvalIdDestinations[approvalId]; ok {
 				self.knowWithLock(destination, millis)
+			} else {
+				self.approvalIdMillis[approvalId] = max(self.approvalIdMillis[approvalId], millis)
 			}
 		default:
 			read, ok := safetyDestinationReaders[entry.Kind()]

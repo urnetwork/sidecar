@@ -109,6 +109,9 @@ type SessionContinueSpec struct {
 	// The agents' enclave the person selected. A continuation there requires the exact preview they confirmed.
 	Enclave   string               `json:"enclave,omitempty"`
 	Confirmed *SessionContinuePlan `json:"confirmed_plan,omitempty"`
+	// The Harness's entry a live run's own agent stands at, for the plan of its crossing alone: the run may hold newer
+	// ones beside its path. Empty for every other plan.
+	leaf string
 }
 
 // What a continuation would take before it starts: DESIGN-UI.md's T10, where it last ran, the model, and what carries
@@ -145,6 +148,8 @@ type SessionContinuePlan struct {
 	Live        bool       `json:"live,omitempty"`
 	LiveState   AgentState `json:"live_state,omitempty"`
 	LiveUnknown string     `json:"live_unknown,omitempty"`
+	// The device that holds the run's claim (QD-1759), as device:<id>, as the run's row in the session list names it.
+	HeldBy string `json:"held_by,omitempty"`
 }
 
 // A continuation started.
@@ -297,6 +302,8 @@ func sessionContinueReadError(err error) error {
 // One node of a continuation's path, as it is adopted into the Harness's journal.
 type sessionContinueNode struct {
 	runId Id
+	// the vault the node was read in
+	logId Id
 	read  *SessionReadNode
 	// the node whose item and parts read for this one: itself, or the node its same_as names
 	itemNode *SessionReadNode
@@ -334,6 +341,25 @@ type sessionContinueWork struct {
 	// how many nodes the run had when it was read, and its writer's last seq
 	nodeCount int
 	lastSeq   uint64
+
+	// the device whose claim holds the run, zero for none
+	holder Id
+}
+
+// Why a continue of this plan does not start, nil where it may: its run is live, or nobody can tell. The device that
+// holds the run is named, so that the person knows where it goes on.
+func (self *sessionContinueWork) refused() error {
+	switch {
+	case self.plan.Act != SessionContinueActContinue:
+		return nil
+	case self.liveErr != nil:
+		return fmt.Errorf("%w: its agent's status could not be read: %v", ErrSessionContinueLive, self.liveErr)
+	case self.holder != (Id{}):
+		return fmt.Errorf("%w: %w", ErrSessionContinueLive, &SessionClaimHeldError{Holder: self.holder})
+	case self.plan.Live:
+		return fmt.Errorf("%w: its agent is %s", ErrSessionContinueLive, self.plan.LiveState)
+	}
+	return nil
 }
 
 // The act a spec asks, continue where it names none.
@@ -387,6 +413,21 @@ func sessionContinueEntryOf(item []byte) *HarnessPiEntry {
 		return nil
 	}
 	return entry
+}
+
+// The held node of the run whose Harness entry is leaf, or nil.
+func sessionContinueLeaf(view *SessionRunView, leaf string) *SessionReadNode {
+	for _, node := range view.Nodes {
+		if node.Body == nil || node.Invalid != nil {
+			continue
+		}
+		if itemNode, ok := view.itemOf(node); ok {
+			if entry := sessionContinueEntryOf(itemNode.Body.GetItem()); entry != nil && entry.Id() == leaf {
+				return node
+			}
+		}
+	}
+	return nil
 }
 
 // The newest held node by its writer's seq, skipping failed answers and detached compaction branches like Reopen.
@@ -471,7 +512,7 @@ func (self *SessionContinue) walk(ctx context.Context, view *SessionRunView, sta
 			cut = true
 			break
 		}
-		path = append(path, &sessionContinueNode{runId: view.RunId, read: node, itemNode: itemNode})
+		path = append(path, &sessionContinueNode{runId: view.RunId, logId: view.LogId, read: node, itemNode: itemNode})
 		parentId := node.Body.GetParentNodeId()
 		if len(parentId) == 0 {
 			break
@@ -658,36 +699,44 @@ func (self *RecordReader) sessionEntryAgent(logId Id, entryId Id) (Id, bool) {
 	return Id{}, false
 }
 
-// Whether the run is live, and its state: its agent running in this Harness, else its status (SessionRunLiveness). And whether the
-// device that wrote it, another one than this, never gave the session up.
-func (self *SessionContinue) liveness(ctx context.Context, plan *SessionContinuePlan) (AgentState, bool, error) {
+// Whether the run is live, and its state: held by a device's claim, which is named, its agent running in this Harness,
+// else its status (SessionRunLiveness). And whether the device that wrote it, another one than this, never gave the
+// session up.
+func (self *SessionContinue) liveness(ctx context.Context, plan *SessionContinuePlan) (AgentState, Id, bool, error) {
 	runId, isAway := plan.RunId, false
 	if self.available != nil {
 		var free bool
 		var err error
 		if free, isAway, err = self.available(ctx, runId, plan.WriterSidecarId); err != nil {
-			return "", false, err
+			return "", Id{}, false, err
 		}
 		if !free {
-			return AgentStateWorking, false, nil
+			// who holds it is named, unless it was given up since: then it only counts as live
+			holder := Id{}
+			if self.harness != nil && self.harness.sessionClaims != nil {
+				if holder, err = self.harness.sessionClaims.holder(ctx, runId); err != nil {
+					return "", Id{}, false, err
+				}
+			}
+			return AgentStateWorking, holder, false, nil
 		}
 	}
 	if self.harness != nil {
 		for _, agent := range self.harness.Agents() {
 			if agent.Run().Id() == runId && agent.Running() {
-				return AgentStateWorking, isAway, nil
+				return AgentStateWorking, Id{}, isAway, nil
 			}
 		}
 	}
 	if self.live == nil {
-		return "", isAway, errors.New("no agent status is read on this device")
+		return "", Id{}, isAway, errors.New("no agent status is read on this device")
 	}
 	if plan.AgentId == (Id{}) {
 		// a run filed under no agent has no status to show it live
-		return "", isAway, nil
+		return "", Id{}, isAway, nil
 	}
 	state, err := self.live.RunState(ctx, plan.AgentId, runId)
-	return state, isAway, err
+	return state, Id{}, isAway, err
 }
 
 // What a child of the run left open. One that is open here says so itself, and nothing says what it did to a run that goes on.
@@ -733,12 +782,18 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 	if err != nil {
 		return nil, err
 	}
+	// The record leaves this device in batches, so it is sent first: a run that ended here a moment ago is continued
+	// from its last turn. What cannot be sent now is no reason to refuse a run the vault holds.
+	sent := self.reader.record.Flush(ctx)
 	views := map[Id]*SessionRunView{}
 	open := func(runId Id) (*SessionRunView, error) {
 		if view, ok := views[runId]; ok {
 			return view, nil
 		}
 		view, err := self.reader.openShown(ctx, vaultId, runId, nil)
+		if errors.Is(err, ErrSessionRunUnknown) && sent != nil {
+			err = errors.Join(err, sent)
+		}
 		if err != nil {
 			return nil, sessionContinueReadError(err)
 		}
@@ -752,6 +807,10 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 	tip, tipErr := sessionContinueTip(view)
 	var start *SessionReadNode
 	switch {
+	case spec.leaf != "":
+		if start = sessionContinueLeaf(view, spec.leaf); start == nil {
+			return nil, fmt.Errorf("%w: its agent's entry is not in the record", ErrSessionContinueUnheld)
+		}
 	case spec.At != "":
 		if start, err = self.nodeNamed(view, spec.At); err != nil {
 			return nil, err
@@ -860,7 +919,7 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 		work.isAway = !work.isOver && self.available.mayAct(ctx, plan.RunId, plan.WriterSidecarId)
 	}
 	if act == SessionContinueActContinue {
-		state, isAway, err := self.liveness(ctx, plan)
+		state, holder, isAway, err := self.liveness(ctx, plan)
 		work.isAway = isAway && !work.isOver
 		switch {
 		case err != nil:
@@ -869,6 +928,10 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 		case SessionAgentStateLive(state):
 			plan.Live = true
 			plan.LiveState = state
+			if holder != (Id{}) {
+				work.holder = holder
+				plan.HeldBy = "device:" + holder.String()
+			}
 		}
 	}
 	return work, nil
@@ -897,14 +960,8 @@ func (self *SessionContinue) Continue(ctx context.Context, spec *SessionContinue
 		if err != nil {
 			return nil, err
 		}
-		plan := work.plan
-		if plan.Act == SessionContinueActContinue {
-			switch {
-			case work.liveErr != nil:
-				return nil, fmt.Errorf("%w: its agent's status could not be read: %v", ErrSessionContinueLive, work.liveErr)
-			case plan.Live:
-				return nil, fmt.Errorf("%w: its agent is %s", ErrSessionContinueLive, plan.LiveState)
-			}
+		if err := work.refused(); err != nil {
+			return nil, err
 		}
 		continued, err := self.start(ctx, spec, work)
 		if !isFirst || !errors.Is(err, ErrSessionContinueChanged) {
@@ -950,6 +1007,7 @@ func (self *SessionContinue) start(ctx context.Context, spec *SessionContinueSpe
 				}
 				continuation.CacheSaltLine = line
 			}
+			continuation.Systems = append(continuation.Systems, node.entry.Clone())
 			continue
 		}
 		continuation.Nodes = append(continuation.Nodes, node.entry.Clone())
@@ -963,6 +1021,7 @@ func (self *SessionContinue) start(ctx context.Context, spec *SessionContinueSpe
 	if plan.LimitedUse {
 		continuation.Marks |= HarnessMarkLimitedUse
 	}
+	continuation.AutoFlagged = self.autoFlagged(work)
 	agentSpec := &HarnessAgentSpec{Name: spec.Name, Model: plan.Model, Profile: HarnessProfileLocal, Program: work.program}
 	if work.reopen != nil {
 		continuation.reopen = work.reopen
@@ -972,6 +1031,8 @@ func (self *SessionContinue) start(ctx context.Context, spec *SessionContinueSpe
 		agentSpec.Profile = HarnessProfileEnclave
 		parent := plan.AgentId
 		agentSpec.Parent = &parent
+	} else if sessions, ok := self.harness.programs.(harnessPromptSessions); ok && work.program != nil {
+		continuation.attended = sessions.promptSession(ctx, *work.program)
 	}
 	agent, err := self.harness.Continue(ctx, agentSpec, continuation)
 	if err != nil {
@@ -1027,17 +1088,24 @@ func (self *harnessSessionJournal) adoptNodes(path []*sessionContinueNode) error
 			sessionRun.inherited = harnessInheritedNodes(adopted)
 		}
 		untrustedAccounting := node.read.untrustedAccounting || node.itemNode.untrustedAccounting
-		if held, exists := sessionRun.keyNodes[node.key]; exists {
+		// a node a redaction rewrote is taken as it reads now, over what this journal recorded of its first words
+		rewritten := node.read.State == RecordEntryRedacted || node.itemNode.State == RecordEntryRedacted
+		if held, exists := sessionRun.keyNodes[node.key]; exists && (!rewritten || held.journaled.NodeId != nodeId) {
 			if held.journaled.NodeId != nodeId || !bytes.Equal(held.journaled.ChainSha256[:], node.read.Body.GetChainSha256()) {
 				return fmt.Errorf("%w: a held node disagrees with the verified record", ErrSessionContinueRefused)
 			}
-			if held.node.untrustedAccounting != untrustedAccounting {
-				updated := *held.node
-				updated.untrustedAccounting = untrustedAccounting
-				replaced := &harnessSessionNode{node: &updated, journaled: held.journaled, textSha256: held.textSha256}
+			judges := held.node.untrustedAccounting != untrustedAccounting
+			if judges || held.continuedLogId != node.logId {
+				replaced := &harnessSessionNode{node: held.node, journaled: held.journaled, native: held.native,
+					textSha256: held.textSha256, continuedLogId: node.logId}
 				replaced.shape.Store(held.shape.Load())
-				sessionRun.keyNodes[node.key] = replaced
-				sessionRun.replaced = true
+				if judges {
+					// its authorship is the reader's to judge now, so it is no longer this journal's own
+					judged := *held.node
+					judged.untrustedAccounting = untrustedAccounting
+					replaced.node, replaced.native = &judged, nil
+				}
+				sessionRun.keyNodes[node.key], sessionRun.replaced = replaced, true
 				for _, heir := range self.runs {
 					if heir.inherited[node.key] == held {
 						heir.inherited[node.key], heir.replaced = replaced, true
@@ -1067,7 +1135,8 @@ func (self *harnessSessionJournal) adoptNodes(path []*sessionContinueNode) error
 			node: &HarnessJournalNode{RunId: node.runId, Entry: node.entry, Tainted: node.read.Flagged, Marks: HarnessMark(body.GetMarks()),
 				Untrusted: node.untrusted, Sender: node.sender,
 				untrustedAccounting: untrustedAccounting},
-			journaled: journaled,
+			journaled:      journaled,
+			continuedLogId: node.logId,
 		}
 		adopted = append(adopted, sessionRun.keyNodes[node.key])
 	}
@@ -1100,7 +1169,7 @@ func (self *harnessRecorder) continued(ctx context.Context, runId Id, agentId Id
 			run.model = model
 		}
 		self.append(ctx, runId, run, &RecordDraft{Kind: RecordKindContext, Body: &protocol.ContextBody{
-			Stage: 2, Harness: harnessRecordHarness, HarnessVersion: self.args.Version, AgentLabel: label, Model: run.model,
+			Stage: 2, Harness: harnessRecordHarness, HarnessVersion: self.args.Version, AgentLabel: label, Model: run.contextModel(),
 			ContinuesRunId: continuesRunId.Bytes(), ContinuesEntryId: continuesEntryId.Bytes(), HelperOfRunId: run.helperOfRunId(),
 		}})
 	})
@@ -1167,7 +1236,13 @@ func (self *sidecarSessionLiveness) RunState(ctx context.Context, agentId Id, ru
 	if err != nil {
 		return "", err
 	}
-	cards, err := client.Cards(ctx, false)
+	return client.runState(ctx, agentId, runId)
+}
+
+// RunState of the member's agent agentId, its card's own error where it may be one that was not given. A retired card is
+// read too: it says that its agent holds none any more, which a card not given beside it leaves true.
+func (self *AgentsClient) runState(ctx context.Context, agentId Id, runId Id) (AgentState, error) {
+	cards, left, err := self.cardsLeaving(ctx, true)
 	if err != nil {
 		return "", err
 	}
@@ -1175,7 +1250,10 @@ func (self *sidecarSessionLiveness) RunState(ctx context.Context, agentId Id, ru
 		if card == nil || card.AgentCardRead == nil || card.Card == nil || card.Card.AgentId != agentId {
 			continue
 		}
-		status, err := client.Status(ctx, card.Card.Name)
+		if card.Card.IsRetired() {
+			return "", nil
+		}
+		status, err := self.Status(ctx, card.Card.Name)
 		if err != nil {
 			return "", err
 		}
@@ -1184,7 +1262,7 @@ func (self *sidecarSessionLiveness) RunState(ctx context.Context, agentId Id, ru
 		}
 		return status.State, nil
 	}
-	return "", nil
+	return "", left.unread()
 }
 
 // This Sidecar's continuer: its record's session reader, its Harness, and its agents' status. An error where the

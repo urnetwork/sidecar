@@ -6,8 +6,9 @@
 // time, an offset measured from the platform's answers to the device's own requests (connect platform_clock.go's
 // PlatformClock, sdk device_clock.go); this file is what sidecar says of it:
 //
-//	source    the device's one measure, installed by the daemon where its connect measures one
-//	          (SetDeviceClockSkewSource); none installed reads as a right clock, so nothing is ever said on a guess
+//	source    the device's one measure, from the answers of api it already got (sidecar_clock.go): an app reads its own
+//	          Sidecar's, and ur daemon installs its hosted networks' (SetDeviceClockSkewSource); none installed reads as
+//	          a right clock, so nothing is ever said on a guess
 //	wrong     the measure's own verdict: off by more than its threshold (5 minutes, connect's SkewThreshold) beyond its
 //	          uncertainty
 //	words     the apps' own approved strings, urnetwork/localizations' device_clock_ahead or device_clock_behind with the
@@ -44,7 +45,7 @@ type DeviceClockSkewSource interface {
 	DeviceClockSkew() DeviceClockSkew
 }
 
-// Holds the source of the clock's skew, so that it can be swapped at once.
+// Holds the source of the clock's skew, the installed measure, so that it can be swapped at once.
 type deviceClockSkewSourceHolder struct {
 	source DeviceClockSkewSource
 }
@@ -99,6 +100,23 @@ func DeviceClockDurationWords(millis int64) string {
 		return unit(hours, "hour")
 	}
 	return unit(hours, "hour") + " " + unit(minutes, "minute")
+}
+
+// urnetwork/localizations' keys of the ahead and the behind text, by which an app reads them in the person's language.
+const (
+	DeviceClockAheadTextKey  = "device_clock_ahead"
+	DeviceClockBehindTextKey = "device_clock_behind"
+)
+
+// The key of the text that tells the person of skew, "" for a clock not known to be wrong.
+func DeviceClockTextKey(skew DeviceClockSkew) string {
+	switch {
+	case !skew.Known || !skew.Wrong || skew.DeviceAheadMillis == 0:
+		return ""
+	case skew.DeviceAheadMillis < 0:
+		return DeviceClockBehindTextKey
+	}
+	return DeviceClockAheadTextKey
 }
 
 // What to tell the person of skew on goos, in the store's order: nothing for a clock not known to be wrong; else the

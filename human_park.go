@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,10 +24,12 @@ type harnessHumanPrompt struct {
 	request HumanInputRequest
 	ready   chan struct{}
 	answer  chan *HumanInputAnswer
-	// Set before closing ready, read only after it closes.
-	declined bool
-	// It was not the person's refusal: they can't answer here.
+	// Why nothing was answered, empty for an answer. Set before closing ready, read only after it closes.
+	unanswered string
+	// It was not the person's refusal: they can't answer here. Set and read as unanswered is.
 	notHere bool
+	// Whether the run's record says these stand-ins were filled (human_event.go).
+	filled atomic.Bool
 }
 
 // The secure dialog shows the current committed goal, with the capture
@@ -76,17 +79,20 @@ func (self *HarnessCall) parkHuman(input *HumanInput, run *humanInputRun, reques
 // result is cleared here even if the host disregards cancellation.
 func (self *harnessHumanPrompt) ask(ctx context.Context) {
 	if ctx.Err() != nil || self.run.ctx.Err() != nil {
-		self.declined = true
+		self.unanswered = harnessHumanWhyEnded
 		close(self.ready)
 		return
 	}
 	answer, err := self.input.ask(ctx, self.run, self.request)
 	if err != nil || answer == nil || ctx.Err() != nil {
 		answer.clear()
-		if errors.Is(err, ErrHumanInputDeclined) && ctx.Err() == nil {
+		self.unanswered = harnessHumanWhyEnded
+		// a host answers the same where the request's time ran out as it asked, by its clock and before ctx is canceled: the
+		// person declined nothing then, and the request expired (watchHuman)
+		if errors.Is(err, ErrHumanInputDeclined) && ctx.Err() == nil && self.input.settings.Clock.Now().UnixMilli() < self.request.NotAfterMs {
+			self.unanswered = harnessHumanWhyDeclined
 			self.input.noteDecline(self.run, self.request.Fields)
 		}
-		self.declined = true
 		self.notHere = errors.Is(err, ErrHumanInputNotHere)
 		close(self.ready)
 		return
@@ -108,6 +114,11 @@ func (self *harnessHumanPrompt) take(ctx context.Context, input *HumanInput, run
 	}
 	request.RequestId = self.request.RequestId
 	request.NotAfterMs = self.request.NotAfterMs
+	// the choices the person had, whatever was saved while the call waited: a name saved elsewhere since changes the
+	// fields or the warning, which are compared below
+	request.SavedNames = self.request.SavedNames
+	// the name the device had when it asked: a new one changes nothing the person approved
+	request.DeviceName = self.request.DeviceName
 	if !reflect.DeepEqual(*request, self.request) || input.settings.Clock.Now().UnixMilli() >= request.NotAfterMs {
 		return nil, ErrHumanInputDeclined
 	}
@@ -139,6 +150,7 @@ func (self *harnessParkedCalls) watchHuman(ctx context.Context, entry *harnessPa
 	}
 	resume := harnessObserveWorkWait(ctx, entry.view.RunId, entry.view.AgentId,
 		harnessHumanWaitingOn, AgentWorkAttentionApproval, pending.request.RequestId.String())
+	entry.agent.emitHumanInput(newHarnessHumanInput(HarnessHumanInputWaiting, entry.view.CallId, &pending.request, self.harness.clock.Now()))
 	entry.agent.parkedWorkers.Go(func() { pending.ask(life) })
 	err := self.harness.Wait(life, wait, pending.ready, func() error {
 		cancel()
@@ -148,18 +160,30 @@ func (self *harnessParkedCalls) watchHuman(ctx context.Context, entry *harnessPa
 	switch {
 	case ctx.Err() != nil:
 		return true
-	case err != nil || !self.harness.clock.Now().Before(entry.view.Expires):
-		self.settle(ctx, entry, HarnessParkedExpired, "declined")
-		return true
-	case pending.notHere:
+	case err == nil && self.harness.clock.Now().Before(entry.view.Expires) && pending.notHere:
 		self.stateLock.Lock()
 		entry.view.Need = HarnessNeedPrivateInputNotHere
 		self.stateLock.Unlock()
+		self.humanDeclined(ctx, entry, &pending.request, harnessHumanWhyEnded)
 		self.settle(ctx, entry, HarnessParkedRefused, ErrHumanInputNotHere.Error())
 		return true
-	case pending.declined:
+	case err != nil || !self.harness.clock.Now().Before(entry.view.Expires) || pending.unanswered == harnessHumanWhyEnded:
+		why := harnessHumanWhyExpired
+		if self.harness.clock.Now().Before(entry.view.Expires) {
+			why = harnessHumanWhyEnded
+		}
+		self.humanDeclined(ctx, entry, &pending.request, why)
+		self.settle(ctx, entry, HarnessParkedExpired, "declined")
+		return true
+	case pending.unanswered != "":
+		self.humanDeclined(ctx, entry, &pending.request, pending.unanswered)
 		self.settle(ctx, entry, HarnessParkedDenied, "declined")
 		return true
 	}
-	return self.remake(life, entry)
+	done := self.remake(life, entry)
+	if entry.human == pending {
+		// the call was never made again, so nothing took the answer
+		self.humanUnused(ctx, entry, pending)
+	}
+	return done
 }

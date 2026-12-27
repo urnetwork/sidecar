@@ -605,3 +605,40 @@ func TestEnclaveSweepPreservesErrors(t *testing.T) {
 		t.Fatalf("sweep retry returned %d, %v", count, err)
 	}
 }
+
+// An installed broker erases removed enclaves past their retention as it starts and every SweepInterval from then on,
+// and none while the recovery quarantine holds.
+func TestEnclaveLoopsSweepRemovedEnclaves(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		orchestrator, db, clock, _, _ := newTestEnclaveRetention(t)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		engine := &ComputeEngine{ctx: ctx, clock: clock, log: sidecar.NewNoopLogger(), draining: make(chan struct{}), deps: &ComputeEngineDeps{
+			enclaves: &EnclaveBroker{rooms: orchestrator}, EnclaveRecoveryHeld: func(context.Context) bool { return held },
+		}}
+		orchestrator.installation = &enclaveBrokerInstallation{engine: engine}
+		engine.startEnclaveLoops()
+		// a pass erases an enclave's later incarnation, and the next its first
+		for _, kept := range []int{1, 0} {
+			if held {
+				kept = 2
+			}
+			next := clock.Now().Add(orchestrator.settings.SweepInterval)
+			for {
+				pending, changed := clock.WatchTimers()
+				if slices.Contains(pending, next) {
+					break
+				}
+				testEnclaveRetentionReceive(t, ctx, changed)
+			}
+			db.mu.Lock()
+			count := len(db.data.lifecycle.records)
+			db.mu.Unlock()
+			if count != kept {
+				t.Fatalf("held %v: %d removed incarnations are kept, want %d", held, count, kept)
+			}
+			clock.Advance(orchestrator.settings.SweepInterval)
+		}
+		cancel()
+	}
+}

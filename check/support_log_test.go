@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/sidecartest/supportregistry"
 )
 
 // The name an expression is: an identifier, or a selector's name, with its package's name, or "" for neither.
@@ -39,20 +41,20 @@ func (self *repository) supportLogEventFindings(t testing.TB) []string {
 	constructors := map[string]bool{}
 	trustedFiles := []string{"support_log.go", "support_log_bundle.go"}
 	if registry != nil {
-		trustedFiles = append(trustedFiles, registry.generatedPaths()...)
-		for _, field := range registry.common.Definitions.Fields {
-			constructors[supportLogFieldConstructorName(field.Name)] = true
+		trustedFiles = append(trustedFiles, registry.GeneratedPaths()...)
+		for _, field := range registry.Common.Definitions.Fields {
+			constructors[supportregistry.FieldConstructorName(field.Name)] = true
 		}
-		for component, part := range registry.components {
+		for component, part := range registry.Components {
 			for _, code := range part.Codes {
 				fields := make([]string, 0, len(code.Fields))
 				for _, field := range code.Fields {
-					fields = append(fields, supportLogFieldConstructorName(field))
+					fields = append(fields, supportregistry.FieldConstructorName(field))
 				}
-				codeFields[supportLogCodeName(component, code.Code)] = fields
+				codeFields[supportregistry.CodeName(component, code.Code)] = fields
 			}
 			for _, field := range part.Definitions.Fields {
-				constructors[supportLogFieldConstructorName(field.Name)] = true
+				constructors[supportregistry.FieldConstructorName(field.Name)] = true
 			}
 		}
 	}

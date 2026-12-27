@@ -152,7 +152,7 @@ func (self *harnessDeviceLinks) find(ctx context.Context, deviceId Id) (HarnessD
 		return HarnessDeviceTarget{}, "", err
 	}
 	name := "device:" + deviceId.String()
-	list, _, _, err := self.core.remoteHarnessListFor(ctx, capture, name, target.Member)
+	list, targets, _, err := self.core.remoteHarnessTargetsFor(ctx, capture, name, target.Member)
 	if err != nil {
 		return HarnessDeviceTarget{}, "", err
 	}
@@ -173,7 +173,7 @@ func (self *harnessDeviceLinks) find(ctx context.Context, deviceId Id) (HarnessD
 		self.revoke(deviceId)
 		return HarnessDeviceTarget{}, "", self.core.harnessAbsence(ctx, capture, list, name)
 	}
-	if err := found.refusal(); err != nil {
+	if err := found.refusal(targets[name]); err != nil {
 		if found.DeniedBy != "" {
 			self.revoke(deviceId)
 		}

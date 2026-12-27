@@ -1,5 +1,5 @@
 // ur evs's §11 parts (§11.12, §18.5; EVS1-M2-38): a repo's files and life through the daemon's evs client, each a
-// control method over the only hosted network's client (urEvsTarget):
+// control method over the evs client of the network --network names, which every part takes (urEvsTarget):
 //
 //	ur evs ls <repo_id> [-l] [--ref=<ref>] [<path>]           a directory's children, verified; -l shows each file's
 //	                                                          versioning setting, on, off or index (EVS2-M10-16)
@@ -15,7 +15,8 @@
 //	                                                          --cut ends a push at a commit, --force lets the first
 //	                                                          push leave an owned target's line, --abandon ends an
 //	                                                          unfinished import, deleting its helper refs
-//	ur evs export <repo_id> <dir> [--ref=<ref>]...            plain git rebuilt, with git's own oids
+//	ur evs export <repo_id> <dir> [--ref=<ref>]...            plain git rebuilt, with git's own oids: every branch and
+//	                                                          tag, or the refs named; what is left out is said
 //	ur evs retry <repo_id> [--ref=<ref>]                      an owned ref's held queue released (DESIGN-DETAILS 8.2.8)
 //	ur evs status <repo_id>                                   the mount's open work: unfinished imports and leftover
 //	                                                          helper refs, conflict branches, refs stopped at a refused
@@ -33,6 +34,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -61,6 +63,8 @@ func init() {
 
 // The params every part takes: the repo, a ref's name, and the part's own.
 type urEvsRepoParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string   `json:"network,omitempty"`
 	RepoId  string   `json:"repo_id"`
 	Ref     string   `json:"ref,omitempty"`
 	Path    string   `json:"path,omitempty"`
@@ -81,13 +85,13 @@ type urEvsRepoReply struct {
 	Lines []string `json:"lines"`
 }
 
-// The repo the params name, on the only hosted network's client.
+// The repo the params name, on the client of the network they name.
 func urEvsRepoOf(evs urEvsTarget, params *urEvsRepoParams) (*sidecar.EvsClient, *sidecar.EvsRepo, sidecar.Id, error) {
 	repoId, err := sidecar.EvsGitRepoOf("id:" + params.RepoId)
 	if err != nil {
 		return nil, nil, sidecar.Id{}, errors.New("no repo id")
 	}
-	client, err := evs.evsClient()
+	client, err := evs.evsClientOf(params.Network)
 	if err != nil {
 		return nil, nil, sidecar.Id{}, err
 	}
@@ -124,6 +128,11 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				return &urEvsRepoReply{Lines: lines}, nil
 			},
 		}
+	}
+	// one whose work is as long as the repo's history
+	long := func(method *sidecar.DaemonMethod) *sidecar.DaemonMethod {
+		method.Long = true
+		return method
 	}
 	return []*sidecar.DaemonMethod{
 		method(urMethodEvsLs, false, func(ctx context.Context, params *urEvsRepoParams) ([]string, error) {
@@ -165,7 +174,11 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			if err := repo.Delete(ctx, false); err != nil {
+			statements, err := urConfirmedStatements(ctx, target, params.Network)
+			if err != nil {
+				return nil, err
+			}
+			if err := repo.FiledBy(statements).Delete(ctx, false); err != nil {
 				return nil, err
 			}
 			return []string{fmt.Sprintf("repo %s is deleted; ur evs restore %s brings it back while evs keeps it", repoId, repoId)}, nil
@@ -175,12 +188,16 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			if err := repo.Restore(ctx); err != nil {
+			statements, err := urConfirmedStatements(ctx, target, params.Network)
+			if err != nil {
+				return nil, err
+			}
+			if err := repo.FiledBy(statements).Restore(ctx); err != nil {
 				return nil, err
 			}
 			return []string{fmt.Sprintf("repo %s is restored", repoId)}, nil
 		}),
-		method(urMethodEvsImport, false, func(ctx context.Context, params *urEvsRepoParams) ([]string, error) {
+		long(method(urMethodEvsImport, false, func(ctx context.Context, params *urEvsRepoParams) ([]string, error) {
 			_, repo, _, err := urEvsRepoOf(evs, params)
 			if err != nil {
 				return nil, err
@@ -200,15 +217,14 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if params.Abandon {
 				return []string{fmt.Sprintf("import %s abandoned: its helper refs are deleted and its target stays where it is", result.ImportId)}, nil
 			}
-			lines := []string{fmt.Sprintf("import %s: %d push(es), the target at %s", result.ImportId, len(result.PushIds), result.Tip)}
-			for _, helper := range result.Helpers {
-				lines = append(lines, "  went through helper ref "+string(helper)+", deleted at its end")
-			}
-			return lines, nil
-		}),
-		method(urMethodEvsExport, false, func(ctx context.Context, params *urEvsRepoParams) ([]string, error) {
+			return urEvsImportLines(params.Dir, result), nil
+		})),
+		long(method(urMethodEvsExport, false, func(ctx context.Context, params *urEvsRepoParams) ([]string, error) {
 			_, repo, _, err := urEvsRepoOf(evs, params)
 			if err != nil {
+				return nil, err
+			}
+			if err := urEvsAbsoluteDir(params.Dir); err != nil {
 				return nil, err
 			}
 			args := &sidecar.EvsExportArgs{Dir: params.Dir}
@@ -219,21 +235,8 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			lines := []string{}
-			for _, ref := range result.Refs {
-				lines = append(lines, fmt.Sprintf("%s at %s, %d version(s)", ref.GitRef, ref.Tip, ref.Versions))
-				for _, refusal := range ref.Refused {
-					lines = append(lines, fmt.Sprintf("  version %d refused: %s", refusal.Version, refusal.Reason))
-				}
-				if 0 < ref.UnknownModeCount {
-					lines = append(lines, fmt.Sprintf("  %d deleted version(s) exported as plain files: whether they were executable isn't known", ref.UnknownModeCount))
-				}
-				if ref.LoginsLeftOut {
-					lines = append(lines, urEvsExportLoginsLine(ref.Logins))
-				}
-			}
-			return lines, nil
-		}),
+			return urEvsExportLines(result), nil
+		})),
 		method(urMethodEvsRetry, false, func(ctx context.Context, params *urEvsRepoParams) ([]string, error) {
 			mount, err := urEvsMountOf(evs, params)
 			if err != nil {
@@ -257,7 +260,7 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			return urEvsMountStatus(ctx, evs, mount)
+			return urEvsMountStatus(ctx, evs, params.Network, mount)
 		}),
 	}
 }
@@ -280,8 +283,8 @@ func urEvsMountOf(evs urEvsTarget, params *urEvsRepoParams) (*sidecar.EvsLocalRe
 }
 
 // The mount's open work, a line each (DESIGN-DETAILS 8.2.6, 8.2.7, 8.2.8, 8.5).
-func urEvsMountStatus(ctx context.Context, evs urEvsTarget, mount *sidecar.EvsLocalRepo) ([]string, error) {
-	client, err := evs.evsClient()
+func urEvsMountStatus(ctx context.Context, evs urEvsTarget, network string, mount *sidecar.EvsLocalRepo) ([]string, error) {
+	client, err := evs.evsClientOf(network)
 	if err != nil {
 		return nil, err
 	}
@@ -394,6 +397,55 @@ func urEvsLogLines(history *sidecar.EvsHistory) []string {
 	return lines
 }
 
+// What ur says of an import of dir that ended: its pushes and its tip, the helper refs it went through, and what it left
+// in dir, which a person who puts dir away afterwards would lose.
+func urEvsImportLines(dir string, result *sidecar.EvsImportResult) []string {
+	lines := []string{fmt.Sprintf("import %s: %d push(es), the target at %s", result.ImportId, len(result.PushIds), result.Tip)}
+	for _, helper := range result.Helpers {
+		lines = append(lines, "  went through helper ref "+string(helper)+", deleted at its end")
+	}
+	if result.LfsLeft {
+		lines = append(lines, fmt.Sprintf("not imported: the git-lfs store of %s holds files the imported tip does not need, such as those of older commits; keep it if you want them", dir))
+	}
+	return lines
+}
+
+// What ur says of an export: each ref written with its tip, and below it what of its history is not as the repo has it;
+// then each ref that was not written, so nobody takes a part of a repo for the whole.
+func urEvsExportLines(result *sidecar.EvsExportResult) []string {
+	lines := []string{}
+	for _, ref := range result.Refs {
+		lines = append(lines, fmt.Sprintf("%s at %s, %d version(s)", ref.GitRef, ref.Tip, ref.Versions))
+		if 0 < ref.Rewritten {
+			lines = append(lines, fmt.Sprintf("  %d commit(s) have a new id: a file in them was erased, and git notes --ref=ur names the old id of each", ref.Rewritten))
+		}
+		for _, refusal := range ref.Refused {
+			lines = append(lines, fmt.Sprintf("  version %d refused: %s", refusal.Version, refusal.Reason))
+		}
+		for _, ignored := range ref.Ignored {
+			lines = append(lines, fmt.Sprintf("  version %d not written whole: %s", ignored.Version, ignored.Reason))
+		}
+		if 0 < ref.UnknownModeCount {
+			lines = append(lines, fmt.Sprintf("  %d deleted version(s) exported as plain files: whether they were executable isn't known", ref.UnknownModeCount))
+		}
+		if ref.LoginsLeftOut {
+			lines = append(lines, urEvsExportLoginsLine(ref.Logins))
+		}
+	}
+	for _, left := range result.LeftOut {
+		lines = append(lines, fmt.Sprintf("not exported: %s, %s", left.GitRef, left.Reason))
+	}
+	return lines
+}
+
+// Refuses a folder named by a relative path: the daemon has another working directory than the person who named it.
+func urEvsAbsoluteDir(dir string) error {
+	if !filepath.IsAbs(dir) {
+		return errors.New("name the folder by an absolute path")
+	}
+	return nil
+}
+
 // A listing's path as ur prints it.
 func listingPath(path string) string {
 	if path == "" {
@@ -405,7 +457,7 @@ func listingPath(path string) string {
 // Runs one of the parts: its params from the options, a yes on the terminal for delete and restore, and each line of
 // its answer printed.
 func runUrEvsRepo(ctx context.Context, cli *urCli, options docopt.Opts, part string) error {
-	params := &urEvsRepoParams{RepoId: urOptionString(options, "<repo_id>")}
+	params := &urEvsRepoParams{Network: urOptionString(options, "--network"), RepoId: urOptionString(options, "<repo_id>")}
 	if _, err := sidecar.EvsGitRepoOf("id:" + params.RepoId); err != nil {
 		return fmt.Errorf("%q is no repo id", params.RepoId)
 	}
@@ -428,7 +480,14 @@ func runUrEvsRepo(ctx context.Context, cli *urCli, options docopt.Opts, part str
 	params.Refs = strings("--ref")
 	params.Ref = first("--ref")
 	params.Path = first("<path>")
-	params.Dir = first("<dir>")
+	if dir := first("<dir>"); dir != "" {
+		// against ur's own working directory, since the daemon has another
+		absolute, err := filepath.Abs(dir)
+		if err != nil {
+			return err
+		}
+		params.Dir = absolute
+	}
 	params.Target = first("--target")
 	params.Cuts = strings("--cut")
 	params.Long = urOptionBool(options, "-l")
@@ -459,7 +518,14 @@ func runUrEvsRepo(ctx context.Context, cli *urCli, options docopt.Opts, part str
 		confirmed = true
 	}
 	reply := &urEvsRepoReply{}
-	if err := cli.callDaemon(ctx, part, params, confirmed, reply); err != nil {
+	var err error
+	switch part {
+	case urMethodEvsImport, urMethodEvsExport:
+		err = cli.awaitDaemon(ctx, part, params, confirmed, reply)
+	default:
+		err = cli.callDaemon(ctx, part, params, confirmed, reply)
+	}
+	if err != nil {
 		return err
 	}
 	for _, line := range reply.Lines {

@@ -16,7 +16,9 @@ func TestAttachedPathFailTurnsOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, binary := range []string{"codex", "claude", "grok", "agy", "gemini", "copilot"} {
+	// a release that names them all, so each one's order is read
+	manifest.Launch = []string{"codex", "claude", "grok", "agy", "gemini", "copilot"}
+	for _, binary := range manifest.Launch {
 		paths := attachedPaths(binary)
 		offered := slices.Clone(paths)
 		slices.Reverse(offered)

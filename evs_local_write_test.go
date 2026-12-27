@@ -151,7 +151,11 @@ func TestEvsWriteAtTipCommitsOnTheTip(t *testing.T) {
 		t.Fatalf("device b's file %q %v", content, err)
 	}
 	// a delete on the file's version
-	removed, err := writer.repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{Path: "CLAUDE.md", BaseVersion: 2, Remove: true, AgentLabel: "agent one"})
+	anotherPushId := evsTestId("another push")
+	if _, err := writer.repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{Path: "CLAUDE.md", BaseVersion: 2, BasePushId: &anotherPushId, Remove: true, AgentLabel: "agent one"}); !errors.Is(err, ErrEvsPathMoved) {
+		t.Fatalf("a delete of another push's version: %v", err)
+	}
+	removed, err := writer.repo.WriteAtTip(ctx, &EvsWriteAtTipArgs{Path: "CLAUDE.md", BaseVersion: 2, BasePushId: &written.PushId, Remove: true, AgentLabel: "agent one"})
 	if err != nil || removed.PathVersion != 3 {
 		t.Fatalf("the delete %+v %v", removed, err)
 	}

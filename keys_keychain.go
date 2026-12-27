@@ -13,9 +13,12 @@
 //
 // Locks: commitLock orders a file's swap against a rotation's re-seal of that file and against close,
 // and persistLock orders writes of keychain.ur, and both are held across I/O, so neither is stateLock
-// and neither is taken under it. Order: persistLock, then commitLock, then stateLock. persistLock is a
-// one-permit channel rather than a mutex, so a Team read's first capture (member_team_scope.go) can
-// wait for a write in flight and still end with its ctx.
+// and neither is taken under it. Order: persistLock, then commitLock, then recordReadLock, then
+// stateLock. persistLock is a one-permit channel rather than a mutex, so a Team read's first capture
+// (member_team_scope.go) can wait for a write in flight and still end with its ctx. recordReadLock keeps
+// keychain.ur and the positions in it of one commit for a read of a record that is not resident: such
+// reads share it, and a write holds it from its rename until the positions follow, so reads pass each
+// other and a write that has not come to its rename.
 //
 // An unlock opens a new keychain over the same files, so nothing this one writes may land once it has
 // closed: close waits out a swap or a removal already holding commitLock, and every later one finds it
@@ -146,6 +149,8 @@ type keychain struct {
 
 	persistLock keychainPersistenceLock
 	commitLock  sync.RWMutex
+	// held shared by a record's read from keychain.ur, and alone by a write's swap of that file
+	recordReadLock sync.RWMutex
 	// append-only logs' per-path locks and tails (state_log.go), each path's lock taken before commitLock
 	logs storeLogPaths
 	// the network's own log of durable writes (state_network_log.go)

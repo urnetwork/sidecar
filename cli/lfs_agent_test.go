@@ -75,6 +75,9 @@ func TestUrLfsMethodsRefuseWithoutAnEvsClient(t *testing.T) {
 	}
 	params, _ := json.Marshal(&urLfsParams{Repo: "id:" + sidecar.NewId().String(), Oid: strings.Repeat("ab", 32), Size: 1, Path: "/x"})
 	for _, method := range methods {
+		if !method.Long {
+			t.Errorf("%s stops at the request bound, whatever the object's size", method.Name)
+		}
 		if _, err := method.Handler(context.Background(), &sidecar.DaemonCall{Params: params}); !errors.Is(err, errUrNoEvsClient) {
 			t.Errorf("%s without an evs client: %v", method.Name, err)
 		}

@@ -36,7 +36,7 @@ func HarnessGnuGrepToolSpec() *HarnessToolSpec {
 			}
 			return &harnessGnuGrepTool{
 				harness:         harness,
-				harnessGrepTool: harnessGrepTool{settings: harness.settings},
+				harnessGrepTool: harnessGrepTool{settings: harness.settings, harness: harness},
 				search:          defaultHarnessRgSettings(),
 				gnu:             defaultRgGnuSettings(),
 			}, nil
@@ -63,7 +63,7 @@ func (self *harnessGnuGrepTool) Execute(ctx context.Context, callId string, inpu
 	// Native dispatch uses the Pi codec's normalized arguments. The codec keeps the last value for duplicate keys.
 	if harnessGrepHasArgvMember(input) {
 		tool := &harnessRgTool{harness: self.harness, settings: self.settings, search: self.search}
-		result, err := tool.grep(ctx, input, self.gnu)
+		result, err := tool.settled(ctx, func() (*HarnessToolResult, error) { return tool.grep(ctx, input, self.gnu) })
 		if err != nil {
 			return nil, err
 		}

@@ -15,7 +15,7 @@
 //	hooks      ~/.copilot/hooks/ur.json, a file of ur's whole at version 1, in the shape §16.7's `version: 1`
 //	           points at (the reading): {"version": 1, "hooks": {<event>: [{"type": "command", "bash": <ur hook
 //	           copilot>}]}} for each of §16.7's eight events, no timeout, since ur hook exits within
-//	           Ingest.HookExitTimeout. Sealed as a whole file by its bytes, as the gateway's own files are: any edit to
+//	           Ingest.HookExitTimeout, or Ingest.HookTaskTimeout at an agentStop a task waits for. Sealed as a whole file by its bytes, as the gateway's own files are: any edit to
 //	           it reads changed, and the install writes ur's rendering over whatever stands
 //	fail-closed Copilot CLI documents no fail-closed setting, so under record_required --required's exit 2 is the
 //	           form, blocking a preToolUse only while the hook runs, as Codex's (§16.7); `ur status` says so

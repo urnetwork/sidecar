@@ -178,7 +178,12 @@ func TestHarnessWatchStartsOfReply(t *testing.T) {
 		"not a start":      {data: `{"starts":{"` + a + `":-1}}`, agents: []string{a}},
 		"not even a reply": {data: `[]`, agents: []string{a}},
 	} {
-		got, ok := harnessWatchStarts(json.RawMessage(test.data), &HarnessWatchOptions{Agents: test.agents, From: test.from})
+		options := &HarnessWatchOptions{Agents: test.agents, From: test.from}
+		got := map[string]uint64(nil)
+		start, ok := harnessWatchStartOf(json.RawMessage(test.data), options)
+		if ok {
+			got = start.seqs(options)
+		}
 		if ok != (test.want != nil) || ok && !maps.Equal(got, test.want) {
 			t.Errorf("%s: %v %v, want %v", name, got, ok, test.want)
 		}
@@ -195,16 +200,22 @@ func TestHarnessManagementStarts(t *testing.T) {
 		host.owners[owner] = true
 		return owner
 	}
+	begin := func(seq uint64) {
+		t.Helper()
+		if err := host.startWithLock(&harnessWatchStarted{Starts: map[string]uint64{a: seq}}, host.unionWithLock()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	whole, resumed := watch(0), watch(9)
-	if host.startWithLock(map[string]uint64{a: 0}); whole.starts[a] != 0 || whole.watch.From[a] != 0 ||
+	if begin(0); whole.starts[a] != 0 || whole.watch.From[a] != 0 ||
 		resumed.starts[a] != 9 || resumed.watch.From[a] != 9 {
 		t.Fatalf("%v %v", whole.starts, resumed.starts)
 	}
-	if host.startWithLock(map[string]uint64{a: 6}); !whole.missed() || whole.watch != nil || resumed.missed() || resumed.watch == nil {
+	if begin(6); !errors.Is(whole.ended, ErrHarnessRemoteMissed) || whole.watch != nil || resumed.ended != nil || resumed.watch == nil {
 		t.Fatalf("a gap after a reconnect: %v %v", whole.ended, resumed.ended)
 	}
 	late := watch(0)
-	if host.startWithLock(map[string]uint64{a: 6}); late.starts[a] != 6 || late.watch.From[a] != 6 {
+	if begin(6); late.starts[a] != 6 || late.watch.From[a] != 6 {
 		t.Fatalf("%v %v", late.starts, late.watch.From)
 	}
 }
@@ -255,7 +266,7 @@ func TestHarnessRemoteWatchStartsOverSsh(t *testing.T) {
 		watch := func(session *HarnessRemoteSession, after uint64, deliver func(*HarnessEvent)) (uint64, error) {
 			// the watch lives as long as the test, not as long as this call
 			if !management {
-				return session.WatchSession(t.Context(), after, deliver)
+				return session.WatchSession(t.Context(), &after, deliver)
 			}
 			name := agentId.String()
 			starts, err := session.Watch(t.Context(), &HarnessWatchOptions{Agents: []string{name}, From: map[string]uint64{name: after}}, deliver)

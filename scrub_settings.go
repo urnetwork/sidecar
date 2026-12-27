@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"fmt"
+	"time"
 )
 
 // The redaction list's and the live check's settings.
@@ -50,13 +51,46 @@ type ScrubSettings struct {
 	// The names whose values the exact kind matches, by suffix, uppercase: _TOKEN, _KEY, _SECRET and _PASSWORD
 	// (§37.5's exact row).
 	ExactVariableSuffixes []string
-	// Whether a new value is sealed as written until the person answers, as the owner chose (CO-75): false until the
-	// history rewrite (§37.9, track scrub-history-rewrite) can take a value out of what was sealed, so meanwhile a
-	// new value is sealed as its marker and still asked about, failing closed; the live check sends it as written
-	// either way, as CO-75 has it (question scrub-redactor-live-check-keep-until-answered).
+	// Whether a new value is sealed as written until the person answers: true, as the owner chose (CO-75, Q-SCRUB-1:
+	// "Kept until you answer"). A Redact then has the history rewrite take it out of what was sealed (§37.9,
+	// scrub_rewrite.go). ur's own formats and PEM private keys are redacted at once either way, and the live check sends
+	// a new value as written either way. False seals a new value as its marker while its question is open.
 	KeepNewValuesUntilAnswered bool
 	// The most detached local entries a history preview reads at once.
 	HistoryPageCount int
+	// How long a history preview reads the vault, its newest entries and then the bodies this device does not hold,
+	// before it counts what it has: 10 s.
+	HistorySyncTimeout time.Duration
+	// The most versions of the list's entries one pass writes to the person's vault for their other devices: 256; the
+	// next pass writes on (§37.6, scrub_share.go).
+	ShareVersionCount int
+	// How often the list and the key it is shared under are looked at with nothing new to say so, and the Team's record
+	// for the flags on it (§37.21): 10 minutes.
+	ShareInterval time.Duration
+	// How soon a pass that could not read or write the vault or the key is tried again: 30 s.
+	ShareRetryTimeout time.Duration
+	// The most entries of the vault one erasure of the history rewrite takes: 64 (§37.9, scrub_rewrite.go).
+	RewriteBatchCount int
+	// The most of the vault's bodies the rewrite copies at once: 8.
+	RewriteBodyCount int
+	// How long the rewrite of a redaction is left to the device before this one in turn: 10 minutes, so a decision's own
+	// device, or the first of the vault's admins, does it alone while it is there.
+	RewriteTakeoverTimeout time.Duration
+	// How far before the last finished scan of history the next one reads again: 1 hour, past any skew between the
+	// clocks that stamped the two.
+	RewriteScanOverlapTimeout time.Duration
+	// How many bytes on each side of the cut between two pieces of a session part a rescan reads again, joined, for a value
+	// that stands across it: 64 KiB, past any private key's block. Non-positive reads none (scrub_rescan_cut.go).
+	RescanCutByteCount int
+	// The most entries of a Team's record one notice names to one person: 256. The rest follow once some of these are
+	// erased (§37.21, scrub_flag.go).
+	TeamFlagEntryCount int
+	// The most bytes of a notice: 48 KiB, within the 64 KiB one statement seals (AclApprovalDeliverySettings).
+	TeamFlagByteCount int
+	// How long a notice counts for its recipient: 30 days, so one from a device that is gone ends by itself.
+	TeamFlagLifeTimeout time.Duration
+	// How old a notice may be before its device sends it again, while it says anything: 14 days, well within its life.
+	TeamFlagRenewTimeout time.Duration
 	// The most entries the list keeps: 65,536, a bound on its file; a value met past it is asked about and redacted
 	// at seal, failing closed, and never remembered.
 	ListEntryCount int
@@ -67,6 +101,8 @@ type ScrubSettings struct {
 	// The hosts each kind's fill may go to (§37.8's service row), by rule id: a fill goes over https to one of these
 	// hosts, or a subdomain of a host that starts with a dot.
 	KindServiceHosts map[string][]string
+	// The search and rewrite of an attached harness's own files (§37.13): nil takes DefaultScrubStoreSettings.
+	Stores *ScrubStoreSettings
 }
 
 // The defaults, a new instance at each call.
@@ -86,8 +122,21 @@ func DefaultScrubSettings() *ScrubSettings {
 		PairLineCount:              5,
 		ExactMinByteCount:          8,
 		ExactVariableSuffixes:      []string{"_TOKEN", "_KEY", "_SECRET", "_PASSWORD"},
-		KeepNewValuesUntilAnswered: false,
+		KeepNewValuesUntilAnswered: true,
 		HistoryPageCount:           64,
+		HistorySyncTimeout:         10 * time.Second,
+		ShareVersionCount:          256,
+		ShareInterval:              10 * time.Minute,
+		ShareRetryTimeout:          30 * time.Second,
+		RewriteBatchCount:          64,
+		RewriteBodyCount:           8,
+		RewriteTakeoverTimeout:     10 * time.Minute,
+		RewriteScanOverlapTimeout:  time.Hour,
+		RescanCutByteCount:         64 * 1024,
+		TeamFlagEntryCount:         256,
+		TeamFlagByteCount:          48 * 1024,
+		TeamFlagLifeTimeout:        30 * 24 * time.Hour,
+		TeamFlagRenewTimeout:       14 * 24 * time.Hour,
 		ListEntryCount:             65536,
 		ListByteCount:              32 * 1024 * 1024,
 		SeenAgainCount:             16,
@@ -111,14 +160,21 @@ func DefaultScrubSettings() *ScrubSettings {
 			"linear-api-key":           {"api.linear.app"},
 			"sendgrid-api-token":       {"api.sendgrid.com"},
 		},
+		Stores: DefaultScrubStoreSettings(),
 	}
+}
+
+// The shortest run the decoders try, the default's where none is set.
+func (self *ScrubSettings) decodeMinRun() int {
+	if self.DecodeMinRunByteCount <= 0 {
+		return DefaultScrubSettings().DecodeMinRunByteCount
+	}
+	return self.DecodeMinRunByteCount
 }
 
 // Lower a private decoder's minimum to include a known short value.
 func (self *ScrubSettings) includeLength(length int) {
-	if self.DecodeMinRunByteCount <= 0 {
-		self.DecodeMinRunByteCount = DefaultScrubSettings().DecodeMinRunByteCount
-	}
+	self.DecodeMinRunByteCount = self.decodeMinRun()
 	if length > 0 && length < self.DecodeMinRunByteCount {
 		self.DecodeMinRunByteCount = min(self.DecodeMinRunByteCount, (length*8+5)/6)
 	}
@@ -138,8 +194,23 @@ func (self *ScrubSettings) validate() error {
 	if self.HistoryPageCount <= 0 {
 		return fmt.Errorf("%w: a redaction history page needs room for an entry", errInvalidSettings)
 	}
+	if self.HistorySyncTimeout <= 0 {
+		return fmt.Errorf("%w: a redaction history preview needs time to read the vault", errInvalidSettings)
+	}
+	if self.ShareVersionCount <= 0 || self.ShareInterval <= 0 || self.ShareRetryTimeout <= 0 {
+		return fmt.Errorf("%w: sharing the list needs a version a pass and times to wait", errInvalidSettings)
+	}
+	if self.RewriteBatchCount <= 0 || self.RewriteBodyCount <= 0 || self.RewriteTakeoverTimeout <= 0 || self.RewriteScanOverlapTimeout < 0 {
+		return fmt.Errorf("%w: a history rewrite needs an entry a batch and a time to wait", errInvalidSettings)
+	}
+	if self.TeamFlagEntryCount <= 0 || self.TeamFlagByteCount <= 0 || self.TeamFlagRenewTimeout <= 0 || self.TeamFlagLifeTimeout <= self.TeamFlagRenewTimeout {
+		return fmt.Errorf("%w: a Team notice needs an entry, and to be sent again before it ends", errInvalidSettings)
+	}
 	if self.ListEntryCount <= 0 || self.ListByteCount <= 0 {
 		return fmt.Errorf("%w: the list needs room for an entry", errInvalidSettings)
+	}
+	if self.Stores != nil {
+		return self.Stores.validate()
 	}
 	return nil
 }

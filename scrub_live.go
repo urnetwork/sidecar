@@ -7,10 +7,12 @@
 //	fills     each marker the check writes in a run is kept with its value in the run's fills (ScrubRunFills), in
 //	          this process's memory, never journaled or sealed
 //	service   a fill goes only into ur's own call to the value's own service: FillUrl puts a value into a URL over
-//	          https whose host its kind names (ScrubSettings.KindServiceHosts), in an untainted run
+//	          https whose host its kind names (ScrubSettings.KindServiceHosts), in an untainted run, or in a tainted
+//	          one once the person approved the call that sends it
 //	refused   any other destination gets the marker as written, with a line the person sees: "[REDACTED:github-pat:
-//	          1a2b3c4d] kept back from example.com: not its service"; a tainted run fills nothing (failing closed
-//	          where §37.8 asks the person: the card for that is not built)
+//	          1a2b3c4d] kept back from example.com: not its service"
+//	tainted   FilledKinds says which values a call would send, for web_fetch to put the call to the person
+//	          (fetch_tool.go); ScrubServiceKinds names them on the person's card, which holds no value
 //	echo      Unfill turns a filled value in a result back into its marker before the record, an event or the screen
 //	          sees it, and the next call's check does the same for every decoded form
 //	limit     this keeps a value out of what models read; it can't stop a hijacked shell (§37.8's limit row)
@@ -24,16 +26,19 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // text redacted by the list: live is the check before a model call, where a value asked about or kept goes as
-// written and PII is never hashed; else seal. fills keeps each marker the live check writes; sentTo, where set, is
-// noted on each listed value that went as written. ErrRedactionListUnavailable where the list does not read, for the
+// written and PII is never hashed; else seal. fills keeps each marker the live check writes. sentTo is noted on each
+// listed value that went there as written: before a model call the ones the check leaves, at seal every one, since text
+// sealed with a sentTo was read before it came here. ErrRedactionListUnavailable where the list does not read, for the
 // caller to fail closed.
 func (self *RedactionList) redactText(text []byte, pii bool, where *RedactWhere, live bool, fills *ScrubRunFills,
-	sentTo *RedactionSentTo) ([]byte, []RedactMatch, error) {
+	sentTo ...*RedactionSentTo) ([]byte, []RedactMatch, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err := self.loadWithLock(); err != nil {
@@ -49,18 +54,19 @@ func (self *RedactionList) redactText(text []byte, pii bool, where *RedactWhere,
 			candidate.surroundings = scrubSurroundings(text, candidate, candidates, self.settings.AskSurroundingByteCount)
 		}
 		redact, marker, entry := self.considerWithLock(candidate, where, live, now)
+		if entry != nil && !(live && redact) {
+			sent = append(sent, entry)
+		}
 		if redact {
 			spans = append(spans, scrubSpan{start: candidate.start, end: candidate.end, rule: candidate.rule, class: candidate.class,
 				marker: marker})
 			if fills != nil {
 				fills.add(marker, candidate.value, candidate.rule, self.settings.KindServiceHosts[candidate.rule])
 			}
-		} else if entry != nil && live {
-			sent = append(sent, entry)
 		}
 	}
-	if live {
-		self.noteSentWithLock(sent, sentTo)
+	for _, destination := range sentTo {
+		self.noteSentWithLock(sent, destination)
 	}
 	// a write that fails leaves the change in memory, written again at the next: the redaction itself stands
 	_ = self.flushWithLock()
@@ -134,16 +140,30 @@ func scrubHostAllowed(host string, hosts []string) bool {
 	return false
 }
 
+// Whether a URL is one a value may be put into for hosts (the file's service row): over https, at its own port, with no
+// account in it, to one of them.
+func scrubUrlAllowed(parsed *url.URL, hosts []string) bool {
+	return parsed.Scheme == "https" && parsed.User == nil && (parsed.Port() == "" || parsed.Port() == "443") &&
+		scrubHostAllowed(parsed.Hostname(), hosts)
+}
+
 // rawUrl with each marker of this run's fills put back where it may go (the file's service row): over https, to a
-// host its kind names (ScrubSettings.KindServiceHosts), in an untainted run; and a line for the person for each
-// marker kept back. A marker this run
+// host its kind names (ScrubSettings.KindServiceHosts), unless withheld says the run is tainted and its person approved
+// no fill of this call; and a line for the person for each marker kept back. A marker this run
 // holds no value for stays as written, with no line: a continued run reads the value again where it lives.
-func (self *ScrubRunFills) FillUrl(rawUrl string, tainted bool) (string, []string) {
+func (self *ScrubRunFills) FillUrl(rawUrl string, withheld bool) (string, []string) {
+	filled, _, refusals := self.fillUrl(rawUrl, withheld)
+	return filled, refusals
+}
+
+// FillUrl, with how many markers it put back.
+func (self *ScrubRunFills) fillUrl(rawUrl string, withheld bool) (string, int, []string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if len(self.fills) == 0 || !strings.Contains(rawUrl, "[REDACTED:") {
-		return rawUrl, nil
+		return rawUrl, 0, nil
 	}
+	made := 0
 	parsed, err := url.Parse(rawUrl)
 	host := ""
 	if err == nil {
@@ -151,7 +171,7 @@ func (self *ScrubRunFills) FillUrl(rawUrl string, tainted bool) (string, []strin
 	}
 	refusals := []string{}
 	filled := rawUrl
-	for _, location := range redactMarkerPattern.FindAllString(rawUrl, -1) {
+	for _, location := range redactMarkerPattern().FindAllString(rawUrl, -1) {
 		fill, ok := self.fills[location]
 		if !ok {
 			continue
@@ -161,15 +181,58 @@ func (self *ScrubRunFills) FillUrl(rawUrl string, tainted bool) (string, []strin
 			refusals = append(refusals, fmt.Sprintf("%s kept back: the URL names no host", location))
 		case fill.ambiguous:
 			refusals = append(refusals, fmt.Sprintf("%s kept back: this marker is ambiguous", location))
-		case tainted:
-			refusals = append(refusals, fmt.Sprintf("%s kept back from %s: the run is tainted", location, host))
-		case parsed.Scheme != "https" || parsed.User != nil || (parsed.Port() != "" && parsed.Port() != "443") || !scrubHostAllowed(host, fill.hosts):
+		case !scrubUrlAllowed(parsed, fill.hosts):
+			// said before the taint: no approval sends a value anywhere but its own service
 			refusals = append(refusals, fmt.Sprintf("%s kept back from %s: not its service", location, host))
+		case withheld:
+			refusals = append(refusals, fmt.Sprintf("%s kept back from %s: the run is tainted", location, host))
 		default:
 			filled = strings.Replace(filled, location, url.QueryEscape(string(fill.value)), 1)
+			made += 1
 		}
 	}
-	return filled, refusals
+	return filled, made, refusals
+}
+
+// The kinds of the values a call to rawUrl would put back in an untainted run, each once and in order; empty where it
+// would put back none.
+func (self *ScrubRunFills) FilledKinds(rawUrl string) []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kinds := []string{}
+	if len(self.fills) == 0 {
+		return kinds
+	}
+	parsed, err := url.Parse(rawUrl)
+	if err != nil {
+		return kinds
+	}
+	for _, location := range redactMarkerPattern().FindAllString(rawUrl, -1) {
+		fill, ok := self.fills[location]
+		if ok && !fill.ambiguous && scrubUrlAllowed(parsed, fill.hosts) && !slices.Contains(kinds, fill.rule) {
+			kinds = append(kinds, fill.rule)
+		}
+	}
+	return kinds
+}
+
+// The kinds of the markers in rawUrl whose own service its host is, each once and in order: what an approver's card
+// names (§37.8's tainted row), since no approver's device holds the values. Nil settings are DefaultScrubSettings.
+func ScrubServiceKinds(rawUrl string, settings *ScrubSettings) []string {
+	if settings == nil {
+		settings = DefaultScrubSettings()
+	}
+	kinds := []string{}
+	parsed, err := url.Parse(rawUrl)
+	if err != nil {
+		return kinds
+	}
+	for _, location := range redactMarkerPattern().FindAllStringSubmatch(rawUrl, -1) {
+		if kind := location[1]; scrubUrlAllowed(parsed, settings.KindServiceHosts[kind]) && !slices.Contains(kinds, kind) {
+			kinds = append(kinds, kind)
+		}
+	}
+	return kinds
 }
 
 // Masks echoes before they reach the cache, links, tool output or model. Use
@@ -272,6 +335,22 @@ func (self *ScrubLiveCheck) Settings() *ScrubSettings {
 	return self.settings
 }
 
+// The shortest encoded run the check decodes: its settings', or less for a short value of the list.
+func (self *ScrubLiveCheck) decodeMinRun() int {
+	if self == nil {
+		return DefaultScrubSettings().decodeMinRun()
+	}
+	if list := self.activeList(); list != nil {
+		list.stateLock.Lock()
+		defer list.stateLock.Unlock()
+		if list.loadWithLock() == nil {
+			return list.decodeSettingsWithLock().decodeMinRun()
+		}
+		return list.settings.decodeMinRun()
+	}
+	return self.settings.decodeMinRun()
+}
+
 // text as the model may read it (the file's comment). Where the list does not read, every match becomes a marker,
 // failing closed.
 func (self *ScrubLiveCheck) RedactText(text string, where *RedactWhere, fills *ScrubRunFills, sentTo *RedactionSentTo) string {
@@ -305,4 +384,158 @@ func (self *ScrubLiveCheck) redactWithKey(text []byte, alwaysOnly bool, fills *S
 	}
 	out, _ := scrubApply(text, spans)
 	return out
+}
+
+// The most bytes one byte of a value takes in any form §37.5 decodes, JSON's \u00XX the longest, with room for a second
+// layer.
+const scrubEncodedByteCount = 8
+
+// checked's part that can hold no half value, checked being a cut text after its check, which knows whole values alone: as
+// much of its end goes as the longest value of list takes in any form the check decodes, and one of ur's own tokens its
+// end began, as written or in such a form. settings are the check's where list does not read.
+func scrubUncut(list *RedactionList, settings *ScrubSettings, checked string) string {
+	if list != nil {
+		held := 0
+		func() {
+			list.stateLock.Lock()
+			defer list.stateLock.Unlock()
+			if list.loadWithLock() == nil {
+				held = list.longestWithLock() * scrubEncodedByteCount
+				settings = list.decodeSettingsWithLock()
+			}
+		}()
+		cut := max(len(checked)-held, 0)
+		for 0 < cut && cut < len(checked) && !utf8.RuneStart(checked[cut]) {
+			cut -= 1
+		}
+		checked = checked[:cut]
+	}
+	prefixes := scrubBegunPrefixes()
+	last := strings.LastIndexAny(checked, " \r\n\t") + 1
+	for _, prefix := range prefixes {
+		if at := strings.Index(checked[last:], prefix); 0 <= at {
+			checked = checked[:last+at]
+		}
+	}
+	start := scrubWrapStart(checked, settings.decodeMinRun())
+	reads := *settings
+	for _, prefix := range prefixes {
+		// so that the first characters of a token's encoding are read before they are a whole run
+		reads.includeLength(len(prefix))
+	}
+	cut := len(checked)
+	for _, decoded := range scrubDecodeAll([]byte(checked[start:]), &reads) {
+		if at := scrubBegunToken(decoded.data, prefixes); at < len(decoded.data) {
+			cut = min(cut, start+int(decoded.startAt(at)))
+		}
+	}
+	return checked[:cut]
+}
+
+// What ur's own tokens begin with. A key block that has begun is marked without its end.
+func scrubBegunPrefixes() []string {
+	prefixes := []string{}
+	for _, rule := range redactRules {
+		if scrubAlwaysRuleIds[rule.id] {
+			prefixes = append(prefixes, slices.DeleteFunc(slices.Clone(rule.keywords), func(prefix string) bool { return strings.HasPrefix(prefix, "-") })...)
+		}
+	}
+	return prefixes
+}
+
+// Where one of ur's own tokens, which begin with prefixes, begins that data ends in the middle of, no other character after
+// it; len(data) for none.
+func scrubBegunToken(data []byte, prefixes []string) int {
+	start := len(data)
+	for 0 < start && (data[start-1] == '#' || data[start-1] != '+' && data[start-1] != '/' && scrubIsBase64(data[start-1])) {
+		start -= 1
+	}
+	begun := len(data)
+	for _, prefix := range prefixes {
+		if at := bytes.Index(data[start:], []byte(prefix)); 0 <= at {
+			begun = min(begun, start+at)
+		}
+	}
+	return begun
+}
+
+// Where the value begins that text may end in the middle of: at its last word, or, where that stands after lines that a
+// value is printed over, at the run that ends the first of them.
+func scrubWrapStart(text string, minRun int) int {
+	start := strings.LastIndexAny(text, " \r\n\t") + 1
+	for scrubWrapsAfter(text[:start], minRun) {
+		start = strings.LastIndexAny(strings.TrimRight(text[:start], " \r\n\t"), " \r\n\t") + 1
+	}
+	return start
+}
+
+// checked's part that can hold no half value, checked being the text of a cut source after RedactText.
+func (self *ScrubLiveCheck) uncut(checked string) string {
+	if self == nil {
+		return scrubUncut(nil, DefaultScrubSettings(), checked)
+	}
+	return scrubUncut(self.activeList(), self.settings, checked)
+}
+
+// redacted without the end that may be the beginning of a value, for a text its source cut before this redactor read it.
+func (self *Redactor) WithoutCutEnd(redacted []byte) []byte {
+	return redacted[:len(scrubUncut(self.activeList(), self.scrub, string(redacted)))]
+}
+
+// Where text, redacted already, may be cut at end: before a value of the list that stands across it as written, one that is
+// asked about or kept. The person may redact it later, and nothing finds half a value (DESIGN-COMPUTE §37.8's cut row).
+func (self *Redactor) WholeEnd(text []byte, end int) int {
+	if list := self.activeList(); list != nil && 0 < end && end < len(text) {
+		return list.wholeEnd(text, end)
+	}
+	return end
+}
+
+// WholeEnd by this list. One that does not read left no text to cut.
+func (self *RedactionList) wholeEnd(text []byte, end int) int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.loadWithLock() != nil {
+		return end
+	}
+	reach := self.longestWithLock() * scrubEncodedByteCount
+	from := max(end-reach, 0)
+	candidates := scrubFindCandidates(text[from:min(end+reach, len(text))], false, self.decodeSettingsWithLock(), self.windowCandidatesWithLock)
+	for moved := true; moved; {
+		moved = false
+		for i := range candidates {
+			candidate := &candidates[i]
+			if from+candidate.start < end && end < from+candidate.end && (candidate.entry != nil || self.lookupWithLock(candidate.value) != nil) {
+				end, moved = from+candidate.start, true
+			}
+		}
+	}
+	return end
+}
+
+// text[start:end], a part about to show alone, narrowed so that it holds no part of a value the list hides, only whole ones,
+// which the check of what shows then finds. Nothing of text shows where the list does not read.
+func (self *RedactionList) wholeValues(text []byte, start int, end int) (int, int) {
+	self.stateLock.Lock()
+	err := self.loadWithLock()
+	reach := self.longestWithLock() * scrubEncodedByteCount
+	self.stateLock.Unlock()
+	if err != nil {
+		return start, start
+	}
+	from := max(start-reach, 0)
+	_, matches, err := self.redactText(text[from:min(end+reach, len(text))], false, nil, true, nil)
+	if err != nil {
+		return start, start
+	}
+	for _, match := range matches {
+		matchStart, matchEnd := from+match.Start, from+match.End
+		if matchStart < start && start < matchEnd {
+			start = min(matchEnd, end)
+		}
+		if matchStart < end && end < matchEnd {
+			end = max(matchStart, start)
+		}
+	}
+	return start, end
 }

@@ -18,21 +18,23 @@
 //	aad                 the ReaderKey's SHA-256, of its xwing_public_key, so an entry relabeled to another key opens
 //	                    under none
 //
-// Who holds an entry: every device consented for the repo's owner (AclState.ConsentedFor, §8.5's one predicate), whatever
+// Who holds an entry: every device consented for the repo's owner (deviceSealHolder, §8.5's one predicate), whatever
 // its platform (QD-1659, the owner's simplification of §25.6's per-platform rule), to a ReaderKey gkm serves for it,
-// signed by its admitted identity key and valid now (§10.5's readerkey row). From M14 the member's agents' enclaves'
-// incarnations join them, once the enclaves feature makes them consented through the same predicate. So a Team's audit
+// signed by its admitted identity key and valid now (§10.5's readerkey row). The member's agents' enclaves' standing
+// incarnations are among them where the enclaves feature is on, consented by their sponsor's admission (§11.4). So a Team's audit
 // reader that holds the repo and a tagged sidecar open none, and each device of the member holds every value, so that the
 // person's Disconnect or Replace on any of them ends every token. A device uses a value, opening it to call with it or
 // sealing it anew, only where the value serves its platform (Open, Seal): a Google desktop token on desktops and
 // enclaves, an iOS one on iPhones and iPads. The platform is the device's own word (DeviceSealPlatformOfGoos), since
 // SidecarRow names none.
 //
-// Seal writes a new value: sealed for this device and again for every device that holds an entry, each to its newest
-// ReaderKey, while the entries of devices no longer consented, or with no ReaderKey a seal may go to, are dropped, so
-// those devices ask again. Open opens this device's entry and re-seals it to the device's newest ReaderKey where it was
-// sealed to an older one, which the caller then writes, held to the version it read. A device with no entry asks for
-// one, and DeviceSealKeeper, on any device that holds the value, seals it one at its next sync (oauth_seal_ask.go).
+// Seal writes a new value: sealed for this device and again for every other one of the member's that may hold it, each
+// to its newest ReaderKey (§25.6: "the device that writes a token seals it for every consented device of the member"),
+// while the entries of devices no longer consented, or with no ReaderKey a seal may go to, are dropped, so those devices
+// ask again. Open opens this device's entry and re-seals it to the device's newest ReaderKey where it was sealed to an
+// older one, which the caller then writes, held to the version it read. A device with no entry, a new one or one whose
+// key had lapsed, asks for one, and DeviceSealKeeper, on any device that holds the value, seals it one at its next sync
+// (oauth_seal_ask.go). A page Worker always asks, so the keeper judges whether the record's values may go to a page.
 // A device keeps the private half of every ReaderKey one of its entries is sealed to (§25.6): its keeper records
 // them at each sync, and its gkm upkeep keeps those keys past ReaderKeyKeepAfterNotAfter until no entry names them
 // (GkmUpkeepArgs.Held), so an entry a device has not yet re-sealed never stops opening for it. No device drops
@@ -91,6 +93,9 @@ var (
 // §25.6's settings for the seal and its keeper, which OauthSettings holds. Every value is a field with its default set
 // only in DefaultDeviceSealSettings (QD-702).
 type DeviceSealSettings struct {
+	// The platform this device says it is: empty, every build's, takes its GOOS's (DeviceSealPlatformOfGoos). Only a test
+	// sets it, where one system stands in for a person's several.
+	DevicePlatform DeviceSealPlatform
 	// How often a device's keeper syncs the member's secret repos: answers the asks it can, re-seals its own entries to
 	// its newest ReaderKey, drops what opens for no one, and asks where it holds no entry: 5 minutes, so an asker waits
 	// about one interval for a device that holds the value. Non-positive syncs only when poked.
@@ -116,6 +121,10 @@ type DeviceSealSettings struct {
 	// (EXACT_HEAD), reads the repo again and decides again: 3. Past it the sync leaves the repo, and the next sync
 	// tries again. Negative counts as 0.
 	WriteRetryCount int
+	// How long a secret repo that this device filed may stand without its placement, group or activation before a read
+	// of it finishes its creation (finishRepo): 10 seconds, past the few that a creation under way takes. Until
+	// then each read of it fails, and with it a list of the member's connections. Non-positive finishes at the first.
+	RepoFinishWait time.Duration
 }
 
 // The seal's defaults, the only place one is set.
@@ -130,6 +139,7 @@ func DefaultDeviceSealSettings() *DeviceSealSettings {
 		ValueMaxByteCount:   64 * 1024,
 		PurposeMaxByteCount: 1024,
 		WriteRetryCount:     3,
+		RepoFinishWait:      10 * time.Second,
 	}
 }
 
@@ -386,10 +396,13 @@ type deviceSealHost interface {
 	self() (*deviceSealSelf, error)
 	// The repo as the verified state holds it; nil for a repo it does not hold.
 	repo(repoId Id) (*deviceSealRepo, error)
-	// Whether device is consented for memberId now (AclState.ConsentedFor).
+	// Whether device is consented for memberId now (deviceSealHolder).
 	consented(device Id, memberId Id) (bool, error)
 	// Whether device is an enclave's incarnation now; false for one the state does not hold.
 	enclave(device Id) (bool, error)
+	// The sidecars the state admits for memberId but its page Workers, in id order: the ones a new value may be sealed
+	// for unasked, each still held to consented.
+	devices(memberId Id) ([]Id, error)
 	// The identity key the state admits for device; nil for none.
 	identityKey(device Id) ([]byte, error)
 	// The ReaderKey gkm serves for each device, unchecked, in order, nil for one with none; scoped by repoId, which
@@ -600,11 +613,12 @@ func (self *DeviceSealer) openEntry(repoId Id, purpose string, entry *DeviceSeal
 }
 
 // Seals value anew for repoId, as a writer of a new token or secret does (§25.6: "the device that writes a token seals
-// it for itself and for every device that has an entry"): one entry for this device, to its newest ReaderKey, and one
-// for every device that holds an entry now and is still consented for the repo's owner, each to the ReaderKey gkm
-// serves for it, checked. A holder with no such key, or no longer consented, loses its entry and asks again. The
-// secret's Purpose and Platform must be set, and this device's platform served, since only a device that uses a value
-// writes it anew: ErrDeviceSealPlatform otherwise. On an error the secret is unchanged.
+// it for every consented device of the member"): one entry for this device, to its newest ReaderKey, and one for every
+// device that holds an entry now, and every other device of the repo's owner, that is consented for that member, each to
+// the ReaderKey gkm serves for it, checked. One with no such key loses its entry, if it held one, and asks. The first
+// seal of a value does not wait for gkm: where it does not answer, the other devices ask. The secret's Purpose and
+// Platform must be set, and this device's platform served, since only a device that uses a value writes it anew:
+// ErrDeviceSealPlatform otherwise. On an error the secret is unchanged.
 func (self *DeviceSealedSecret) Seal(ctx context.Context, sealer *DeviceSealer, repoId Id, value []byte) error {
 	if len(value) == 0 || sealer.settings.ValueMaxByteCount < len(value) {
 		return fmt.Errorf("%w: a value of %d bytes", errDeviceSealFormat, len(value))
@@ -628,18 +642,30 @@ func (self *DeviceSealedSecret) Seal(ctx context.Context, sealer *DeviceSealer, 
 		return ErrDeviceSealNoReaderKey
 	}
 	holders := slices.DeleteFunc(self.Holders(), func(holder Id) bool { return holder == me.SidecarId })
-	recipients, err := sealer.recipientKeys(ctx, repoId, ownerId, holders, now)
+	devices, err := sealer.host.devices(ownerId)
 	if err != nil {
 		return err
+	}
+	others := slices.DeleteFunc(slices.Clone(devices), func(device Id) bool {
+		return device == me.SidecarId || slices.Contains(holders, device)
+	})
+	recipients, err := sealer.recipientKeys(ctx, repoId, ownerId, slices.Concat(holders, others), now)
+	if err != nil {
+		if 0 < len(holders) || ctx.Err() != nil {
+			return err
+		}
+		// the value was in no other device's hands yet, so none loses it
+		recipients = map[Id]*GkmReaderKey{}
 	}
 	own, err := sealer.sealOwn(repoId, self.Purpose, me, ownKey, value)
 	if err != nil {
 		return err
 	}
 	entries := []*DeviceSealEntry{own}
-	for _, holder := range holders {
+	for index, holder := range slices.Concat(holders, others) {
 		readerKey := recipients[holder]
-		if readerKey == nil {
+		if readerKey == nil || len(holders) <= index && sealer.settings.EntryMaxCount <= len(entries) {
+			// no key a seal may go to, or no room for a device that holds none yet: it asks
 			continue
 		}
 		entry, err := sealer.sealEntry(repoId, self.Purpose, holder, readerKey.PublicKey, readerKey.KeySha256, readerKey.Body.GetNotAfter(), value)
@@ -736,6 +762,14 @@ func (self *deviceSealSidecarHost) state() (*ConfigState, error) {
 	return state, nil
 }
 
+// The platform this device says it is: its settings' where they name one, else its build's.
+func (self *deviceSealSidecarHost) platform() DeviceSealPlatform {
+	if settings := self.sidecar.settings; settings != nil && settings.Oauth != nil && settings.Oauth.Seal != nil && settings.Oauth.Seal.DevicePlatform != "" {
+		return settings.Oauth.Seal.DevicePlatform
+	}
+	return DeviceSealPlatformOfGoos(runtime.GOOS)
+}
+
 // See deviceSealHost.
 func (self *deviceSealSidecarHost) self() (*deviceSealSelf, error) {
 	identity := self.sidecar.currentIdentity()
@@ -753,7 +787,7 @@ func (self *deviceSealSidecarHost) self() (*deviceSealSelf, error) {
 	me := &deviceSealSelf{
 		SidecarId: identity.SidecarId,
 		ReadOnly:  configRowReadOnly(admission.Row),
-		Platform:  DeviceSealPlatformOfGoos(runtime.GOOS),
+		Platform:  self.platform(),
 	}
 	if admission.MemberId != (Id{}) {
 		memberId := admission.MemberId
@@ -783,6 +817,13 @@ func (self *deviceSealSidecarHost) repo(repoId Id) (*deviceSealRepo, error) {
 	return repo, nil
 }
 
+// Whether device is one of memberId's that hold what they seal to one another, at now: a consented device of theirs, or
+// a standing incarnation of their agents' enclave, whose admission by their device consents it (§8.5's scoped clause,
+// §11.4). Every other tagged sidecar holds nothing.
+func deviceSealHolder(acl *AclState, device Id, memberId Id, now time.Time) bool {
+	return acl.ConsentedFor(device, memberId) || acl.EvsMember(device, memberId, now)
+}
+
 // See deviceSealHost: §8.5's one predicate.
 func (self *deviceSealSidecarHost) consented(device Id, memberId Id) (bool, error) {
 	state, err := self.state()
@@ -793,7 +834,27 @@ func (self *deviceSealSidecarHost) consented(device Id, memberId Id) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	return acl.ConsentedFor(device, memberId), nil
+	return deviceSealHolder(acl, device, memberId, clockOrReal(self.sidecar.clock).Now()), nil
+}
+
+// See deviceSealHost. A page Worker is the member's read_only device (ConfigState.PageWorkers).
+func (self *deviceSealSidecarHost) devices(memberId Id) ([]Id, error) {
+	state, err := self.state()
+	if err != nil {
+		return nil, err
+	}
+	devices := []Id{}
+	for _, sidecarId := range state.SidecarIds() {
+		row := state.SidecarRow(sidecarId)
+		if row.GetRevokedAt() != 0 || !bytes.Equal(row.GetMemberId(), memberId.Bytes()) {
+			continue
+		}
+		if _, worker := configPageWorkerMember(row, state.TimeMs()); worker {
+			continue
+		}
+		devices = append(devices, sidecarId)
+	}
+	return devices, nil
 }
 
 // See deviceSealHost.

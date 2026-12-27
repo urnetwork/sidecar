@@ -21,6 +21,52 @@ import (
 	"time"
 )
 
+// How an agent whose loop is another harness's is run (§43.11). Neither Claude Code's nor Codex's headless interface
+// gives its prompts a limit, so each value is a reading.
+type HarnessDrivenSettings struct {
+	// How long the harness's question or permission prompt waits for the person (K-124): 10 minutes, time to reach a
+	// phone. Unanswered, it is denied. Non-positive denies each at once.
+	PromptTimeout time.Duration
+	// How many of the harness's prompts may wait for the person at once: 64, past what a pack's agents ask side by side.
+	// One past them is denied. Below one is one.
+	PromptMaxCount int
+	// How long the harness may take to open its conversation: 2 minutes. Non-positive starts none.
+	StartTimeout time.Duration
+	// How long a stopped turn, or a closing harness, has to end by itself before it is killed: 10 seconds.
+	StopTimeout time.Duration
+	// The longest line the harness may write on its interface: 32 MiB, above a turn's largest attachment. A longer one
+	// ends the harness. Non-positive takes none.
+	LineMaxByteCount int
+	// How many answers to the harness's own requests may wait for it to read them before nothing more of its output is
+	// read, so one that asks and reads nothing takes no more of this side's memory: 64. Below one is one.
+	AnswerMaxCount int
+	// How many bytes of Codex's output may wait for its answer to turn/start, which says what of them is the message's
+	// own turn: 32 MiB, as much as one line. More ends the harness. Non-positive lets nothing wait.
+	HeldMaxByteCount int
+	// What is kept of the end of the harness's error output, for the error a failed one ends with: 4 KiB.
+	ErrorMaxByteCount int
+	// The longest name of a tool that a permission card's one line shows whole: 120 characters.
+	ToolNameCharCount int
+	// A command's one line in the composer's list: 200 characters.
+	CommandAboutCharCount int
+}
+
+// The settings' defaults.
+func DefaultHarnessDrivenSettings() *HarnessDrivenSettings {
+	return &HarnessDrivenSettings{
+		PromptTimeout:         10 * time.Minute,
+		PromptMaxCount:        64,
+		StartTimeout:          2 * time.Minute,
+		StopTimeout:           10 * time.Second,
+		LineMaxByteCount:      32 * 1024 * 1024,
+		AnswerMaxCount:        64,
+		HeldMaxByteCount:      32 * 1024 * 1024,
+		ErrorMaxByteCount:     4 * 1024,
+		ToolNameCharCount:     120,
+		CommandAboutCharCount: 200,
+	}
+}
+
 // DESIGN-COMPUTE §7, the Harness: its sessions, events, tools, approvals and agents.
 type HarnessSettings struct {
 	// Limits shared with a device rendering a failed delivery.
@@ -37,6 +83,10 @@ type HarnessSettings struct {
 	RotationCompactionCount int
 	// Bounded file or page evidence for one rubric. Non-positive omits the judge.
 	RubricEvidenceByteCount int
+	// The most bytes of a program's plan its run journals as a plan: 8 KiB, half the session record's item
+	// (RecordBodySettings.SessionItemByteCount). A plan is many small strings, which the journal can't set apart, so a
+	// longer one is journaled as one text.
+	ProgramPlanByteCount int
 	// Maximum criteria a single jury can evaluate. Non-positive omits the judge.
 	RubricCriterionCount int
 	// Maximum bytes of repository instructions. Non-positive disables loading.
@@ -56,12 +106,17 @@ type HarnessSettings struct {
 	MemoryPreferencesByteCount int
 	// Bytes of task and evidence per checked result. Non-positive disables recording.
 	MemoryEvidenceByteCount int
+	// How long a run that has its answer waits for the store to keep what it learned before the write goes on behind it
+	// (D-PAR-10): 2 s.
+	MemoryKeepTimeout time.Duration
 	// Maximum calls in one repeating cycle. Non-positive disables loop detection.
 	LoopCycleCount int
 	// Person's messages kept whole up to this many bytes. Zero always excerpts the middle messages.
 	PersonSummaryByteCount int
 	// Characters kept per middle message beyond the limit. Non-positive leaves only its source id.
 	PersonExcerptCharCount int
+	// The most of a compaction summary's list of the files touched and commands run, the newest kept.
+	SummaryWorkByteCount int
 	// Most recent results that stay whole when clearing. Non-positive keeps none by age.
 	ClearingKeepCount int
 	// Keep errors shorter than this many bytes. Non-positive keeps none by size.
@@ -77,6 +132,8 @@ type HarnessSettings struct {
 	CheckAttemptCount int
 	// Bytes of check output included in one prompt or event. Non-positive omits evidence.
 	CheckEvidenceByteCount int
+	// Files a check of finished work parses at once. Below one parses one at a time.
+	CheckParseCount int
 	// Consults per run including the reserved delivery consult. Non-positive disables.
 	MentorConsultCount int
 	// Closed values in a reader's schema. Non-positive refuses readers.
@@ -102,6 +159,13 @@ type HarnessSettings struct {
 	// Reserved before the enclave's Sidecar starts. The profile never
 	// changes, even while its agents' container is unavailable.
 	container HarnessContainer
+	// No measured boot started the container, which only a test's hook says. Its
+	// agents' runs then have no enclave a successor could be admitted for.
+	unmeasuredContainer bool
+	// This machine's counters, replaced only by a test's hook. Nil reads the platform.
+	hostMeter harnessHostMeter
+	// A test's clock for the Harness alone (SetClockForTest); nil for the device's.
+	clock Clock
 
 	// §7.4's loop. The most turns one prompt runs before the run ends with stop reason max_turns: 100 (Pi has no cap),
 	// settable per agent through its spec. A turn is one assistant response and the tool calls it made. Non-positive
@@ -109,7 +173,8 @@ type HarnessSettings struct {
 	MaxTurnCount int
 	// In weak harness, where a run budget the Harness's ledger enforces caps the run's calls, that budget is the run's
 	// limit and this the most turns one prompt runs before the run ends with stop reason max_turns, a backstop against
-	// loops: 1,000 (Q-HARN-32). A weak run with no such budget keeps MaxTurnCount. Non-positive sets no backstop.
+	// loops: 1,000 (Q-HARN-32). It is also a weak run's cap on a local model or a plan's, which spends no credit. A weak
+	// run that spends with no such budget keeps MaxTurnCount. Non-positive sets no backstop.
 	WeakMaxTurnCount int
 	// Turns without a new result for a strong harness, and the lower bound for the weak model's
 	// measured backstop. ProgressHistoryCount limits the number of retained result digests.
@@ -124,6 +189,10 @@ type HarnessSettings struct {
 	// The first retry's wait, doubling each try after it: 2 seconds, Pi's base. Run on the Harness's clock, never a
 	// sleep. Non-positive retries at once.
 	RetryBase time.Duration
+	// The longest a run waits for the time a refusal names, a provider's at capacity or the broker's held: 15 minutes,
+	// past the longest the broker gives a model call, a direct call's window of 10. A later time ends the call with its
+	// error, which names it. Non-positive waits for no time named.
+	RetryMaxWait time.Duration
 	// Until 50 observations for this model, provider and prompt band, use the catalog's p95
 	// or 30 seconds. Keep the most recent 200 successful first-token measurements.
 	HedgeSampleCount int
@@ -193,6 +262,10 @@ type HarnessSettings struct {
 	// (RecordBodySettings.SessionItemByteCount), so the summary's entry journals within it beside its fence.
 	// Non-positive refuses every summary.
 	ContextEditSummaryByteCount int
+	// The most replaced entries that the first entry of a compaction's or an edit's branch lists each: 512, about a third
+	// of the session record's item (RecordBodySettings.SessionItemByteCount). It names more of them as one text, which the
+	// journal can set apart.
+	ContextEditTargetCount int
 	// Bytes counted as one token where the Harness estimates a text's tokens itself (a schema, the skill, a message
 	// before a provider has counted it): 4, Pi's chars/4 estimate. Below 1 counts each byte a token.
 	TokenEstimateByteCount int
@@ -203,6 +276,9 @@ type HarnessSettings struct {
 	JobForegroundLimit time.Duration
 	// Interval between progress checks for a running job. Non-positive uses the default.
 	JobProgressInterval time.Duration
+	// How often a read waiting for a store that can't be reached asks it again, where the store's client doesn't wait
+	// for its return itself (K-28). Non-positive uses the default.
+	StoreRetryInterval time.Duration
 	// Active job slots per agent. Extra invocations retain their call ids while queued.
 	JobConcurrentCount int
 	// The largest head and tail a job exposes in a summary message, in bytes.
@@ -210,9 +286,13 @@ type HarnessSettings struct {
 	// The most bytes the model reads in the Harness's refusal of a tool call it made (DESIGN-COMPUTE §31.5): 1 KiB,
 	// the design's bound. Non-positive takes the default.
 	ToolRefusalByteCount int
+	// The most entries of a workspace looked at for the nearest path to one a call named that is not there (§31.5).
+	// Non-positive names none.
+	NearestPathEntryCount int
 	// Return immediately after asking an attended question. Disable for models that need the answer in the tool result.
 	AskAndContinue bool
-	// How long an attended question waits before using the recommendation. Zero waits until an answer or stop.
+	// How long an attended question waits before using the recommendation, where its program names no time of its own
+	// (Program.QuestionTimeout). Zero waits until an answer or stop.
 	QuestionTimeout time.Duration `settings:"zero"`
 	// The most ask_person calls one prompt makes in strong harness (§33.5): 3, unless the bench sets another (§33.12).
 	// A call past it is refused.
@@ -229,6 +309,8 @@ type HarnessSettings struct {
 	Situation *HarnessSituationSettings
 	// Limits on the work a native agent reports and how much a view reads at once. Nil takes the defaults.
 	Work *AgentWorkSettings
+	// An agent whose loop is another harness's, an import's (§43.11). Nil takes the defaults.
+	Driven *HarnessDrivenSettings
 	// DESIGN-COMPUTE §36's open threads: their bounds, the end check's and the scan's. Nil takes the defaults.
 	Threads *ThreadSettings
 	// How the device saves later what it couldn't as a session ended (harness_kept.go). Nil takes the defaults.
@@ -257,6 +339,9 @@ type HarnessSettings struct {
 	// The most calls one agent holds parked at once: 64. A call past it holds its agent on approval_pending, as with
 	// ParkCalls off, so a runaway loop of parked calls cannot grow without bound.
 	ParkedCallCount int
+	// The most cards one call puts to a person because what their yes rested on changed before it was used, the first
+	// included: 3. Past them the call is refused.
+	ChangedAskCount int
 	// The most bytes of a parked call's result its message carries to the agent: 50 KiB, the file tools' output
 	// bound. The whole result is in the record.
 	ParkedResultByteCount int
@@ -340,6 +425,9 @@ type HarnessSettings struct {
 	// How many agents at work a run's shared allowances are set for (DESIGN-THIRD-PASS §53.7): 8. Each one past them adds
 	// a part of each allowance, an eighth. 0 never grows them.
 	RunAllowanceAgentCount int
+	// How long at least an owner's no to a request to manage their device stands, whatever end was asked for (§7.10).
+	// Positive.
+	ManagementRefusalDuration time.Duration
 	// Per-device limit on extra attached sessions and per-session waiting runs (§34.11).
 	ExtraSessionCount int
 	// Deliver a child's answer between turns unless disabled for this worker.
@@ -451,11 +539,12 @@ func DefaultHarnessSettings() *HarnessSettings {
 		DeliveryReview: DefaultDeliveryReviewSettings(),
 		Hosts: HarnessHostSettings{
 			SampleInterval: 5 * time.Second, WriteInterval: 5 * time.Minute, MaximumAge: 10 * time.Second,
-			LocalityWait: 5 * time.Second, PeakInterval: 5 * time.Minute, PeakHistory: time.Hour,
-			MemoryMargin: .10, StorageMargin: .10, PeakMargin: .15, OomMargin: .20, OomExtraBytes: 100 << 20,
+			LocalityWait: 5 * time.Second, LocalityInterval: time.Second, PeakInterval: 5 * time.Minute, PeakHistory: time.Hour,
+			MemoryMargin: .10, StorageMargin: .10, PeakMargin: .15, OomMargin: .20, OomExtraBytes: 100 * 1024 * 1024,
 			ThreadWeight: .25, CpuTarget: .95, LowerTarget: .50, BatteryThreshold: .30, WriterFraction: .75, WriterLimit: 24,
-			PersonIdle: 5 * time.Minute, EngineSlowdown: .10, FitPassCount: 3,
-			PrefetchBytes: 4 << 20, PrefetchEntries: 32,
+			QuickCount: 4, QuickInterval: 30 * time.Second,
+			PersonIdle: 5 * time.Minute, MoveWait: 10 * time.Second, MoveCount: 1, CommandHostCount: 8, EngineSlowdown: .10, FitPassCount: 3,
+			PrefetchBytes: 4 * 1024 * 1024, PrefetchEntries: 32, PrefetchBlockBytes: 64 * 1024,
 		},
 		RefineByteCount: 16 * 1024,
 		RefineTurnCount: 3,
@@ -464,10 +553,13 @@ func DefaultHarnessSettings() *HarnessSettings {
 			MinimumWrap: time.Minute, MaximumWrap: 10 * time.Minute,
 			WrapPercent: 10, GracePercent: 25, HighPercent: 70, FinalizePercent: 30,
 			ReminderPercent: 20, DriftTurns: 3, SkeletonPercent: 20, ReviewPercent: 25, ReviewTimePercent: 10,
-			BufferPercent: 40, MinimumBufferPercent: 25, HistoryCount: 20, NotifyFirstPass: true, CheckReservePercent: 10,
+			BufferPercent: 40, MinimumBufferPercent: 25, HistoryCount: 20, HistoryByteCount: 1024 * 1024, NotifyFirstPass: true, NoticeTimeout: 30 * time.Second, CheckReservePercent: 10, LaterItemCount: 4, IdleWait: 15 * time.Second, IdleTestCount: 4,
+			PinnedTestByteCount: 1024 * 1024, CheckedFileCount: 32,
+			JournalNameByteCount: 2 * 1024, CheckedPartByteCount: 32 * 1024 * 1024,
 		},
 		RotationCompactionCount:     2,
 		RubricEvidenceByteCount:     16384,
+		ProgramPlanByteCount:        8 * 1024,
 		RubricCriterionCount:        8,
 		RepositoryGuidanceByteCount: 8192,
 		RepositorySkillCount:        20,
@@ -477,7 +569,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 		MemoryPreferenceByteCount:   600,
 		MemoryPreferencesByteCount:  2048,
 		MemoryEvidenceByteCount:     1024,
-		LoopCycleCount:              5, PersonSummaryByteCount: 4 * 1024, PersonExcerptCharCount: 200,
+		MemoryKeepTimeout:           2 * time.Second,
+		LoopCycleCount:              5, PersonSummaryByteCount: 4 * 1024, PersonExcerptCharCount: 200, SummaryWorkByteCount: 2 * 1024,
 		ClearingKeepCount:            5,
 		ClearingErrorByteCount:       1024,
 		ClearingMinimumFraction:      0.25,
@@ -489,6 +582,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		AnswerContinuationCount:      2,
 		CheckAttemptCount:            3,
 		CheckEvidenceByteCount:       4096,
+		CheckParseCount:              8,
 		MentorConsultCount:           5,
 		ReaderValueCount:             32,
 		ReaderTargetCount:            1024,
@@ -497,6 +591,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		OpenCardCount:                5,
 		RetryCount:                   3,
 		RetryBase:                    2 * time.Second,
+		RetryMaxWait:                 15 * time.Minute,
 		HeldRetryCount:               3,
 		HeldCallsWait:                15 * time.Minute,
 		HedgeSampleCount:             50,
@@ -536,14 +631,17 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ContextEditIdCount:          64,
 		ContextEditIdByteCount:      128,
 		ContextEditSummaryByteCount: 8 * 1024,
+		ContextEditTargetCount:      512,
 
 		TokenEstimateByteCount:  4,
 		ToolCallSlowAfter:       10 * time.Second,
 		JobForegroundLimit:      30 * time.Second,
 		JobProgressInterval:     5 * time.Second,
+		StoreRetryInterval:      5 * time.Second,
 		JobConcurrentCount:      max(8, runtime.NumCPU()),
 		JobExcerptByteCount:     4096,
 		ToolRefusalByteCount:    1024,
+		NearestPathEntryCount:   10_000,
 		AskAndContinue:          true,
 		QuestionStrongCallCount: 3,
 		QuestionWeakCallCount:   5,
@@ -551,6 +649,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		QuestionCallIdByteCount: 512,
 		Situation:               DefaultHarnessSituationSettings(),
 		Work:                    DefaultAgentWorkSettings(),
+		Driven:                  DefaultHarnessDrivenSettings(),
 		Threads:                 DefaultThreadSettings(),
 		Kept:                    DefaultHarnessKeptSettings(),
 		WorkUpdateMinInterval:   500 * time.Millisecond,
@@ -561,6 +660,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ParkedCallTimeout:       24 * time.Hour,
 		LostCallTimeout:         7 * 24 * time.Hour,
 		ParkedCallCount:         64,
+		ChangedAskCount:         3,
 		ParkedResultByteCount:   50 * 1024,
 
 		WorkspaceDesktopByteCount: 1024 * 1024 * 1024,
@@ -591,6 +691,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 		EventDeltaRunByteCount:     64 * 1024,
 		WorkEventInterval:          time.Second / 2,
 		WorkEventSuffixByteCount:   16 * 1024 * 1024,
+
+		ManagementRefusalDuration: time.Hour,
 
 		AgentConcurrentCount:        harnessHostBackstop(),
 		AgentDesktopConcurrentCount: 200,
@@ -649,6 +751,9 @@ type HarnessSituationSettings struct {
 	// The most bytes of the note's text: 400, which bounds the formatter before any count. A worktree line past what
 	// is left is left out.
 	ByteCount int
+	// The most bytes of a template's program, its goal, its reasons and its done, beside ByteCount: 1200. Longer ones
+	// are left out whole. Zero leaves them out.
+	ProgramByteCount int `settings:"zero"`
 	// The longest device label the note names: 63 bytes, a DNS label's. Zero leaves the device out.
 	DeviceLabelByteCount int `settings:"zero"`
 	// The commits on the worktree head's first-parent history the note names: 3. Zero leaves history out.
@@ -660,6 +765,7 @@ func DefaultHarnessSituationSettings() *HarnessSituationSettings {
 	return &HarnessSituationSettings{
 		TokenCount:           400,
 		ByteCount:            400,
+		ProgramByteCount:     1200,
 		DeviceLabelByteCount: 63,
 		CommitCount:          3,
 	}

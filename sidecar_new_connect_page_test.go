@@ -1127,6 +1127,9 @@ func TestPageWitnessStopsSealing(t *testing.T) {
 	if sources.Pin() != nil || sources.Vetoes() != nil || sources.GenHeads(NewId()) != nil || sources.GroupHeads(NewId()) != nil || sources.RefHeads(NewId()) != nil {
 		t.Error("a page with no replica answered a pin")
 	}
+	if own, peers := sources.VetoOrigins(); own != nil || peers != nil {
+		t.Error("a page with no replica answered a veto")
+	}
 	witness.close()
 	if err := running.headSealAllowed(groupId); err != nil {
 		t.Errorf("after the witness: %v", err)

@@ -59,7 +59,7 @@ func (self *harnessAgent) providerKeyChoice(ctx context.Context, failure *InferE
 				return true, nil
 			}
 		case PlanLimitPaid:
-			if self.pickPaidPlanAlternative(ctx) {
+			if picked, _ := self.pickPaidPlanAlternative(ctx); picked {
 				return true, nil
 			}
 			if ctx.Err() != nil {

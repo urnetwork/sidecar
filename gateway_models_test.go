@@ -175,6 +175,39 @@ func TestBalanceNeverNetworkBalance(t *testing.T) {
 	}
 }
 
+// A network whose person approved every raise of its grants with nobody left who asked.
+type testGatewayRaiseNetwork struct {
+	*testGatewayBalanceNetwork
+}
+
+// See gatewayRaiseNetwork.
+func (self *testGatewayRaiseNetwork) settleGrantRaises(grants ...*GatewayGrant) {
+	for _, grant := range grants {
+		grant.PendingRaises = nil
+	}
+}
+
+// /v1/ur/balance names a raise as waiting only while it waits, as ur gateway grants does, and leaves the caller's own
+// grant as it stands.
+func TestBalanceNamesNoRaiseThatIsMade(t *testing.T) {
+	world := newTestGatewayFrontWorld(t, nil)
+	network := &testGatewayBalanceNetwork{testGatewayFrontNetwork: world.front, answer: &ComputeBalanceToolAnswer{State: ComputeAccountStateLow}}
+	world.caller.Grant.PendingRaises = []*GatewayGrantRaise{{Period: gatewayBudgetDay, AmountNanoUsd: 20 * testGatewayUsd, ApprovalId: NewId()}}
+	for _, c := range []struct {
+		network      GatewayNetwork
+		waitingCount int
+	}{{network: network, waitingCount: 1}, {network: &testGatewayRaiseNetwork{testGatewayBalanceNetwork: network}}} {
+		world.caller.Network = c.network
+		decoded := &GatewayBalanceAnswer{}
+		if err := json.Unmarshal(world.get((*GatewayFronts).serveBalance, "/v1/ur/balance").Body.Bytes(), decoded); err != nil {
+			t.Fatal(err)
+		}
+		if len(decoded.PendingRaises) != c.waitingCount || len(world.caller.Grant.PendingRaises) != 1 {
+			t.Errorf("%d raises answered as waiting, want %d, and %d of the grant's own", len(decoded.PendingRaises), c.waitingCount, len(world.caller.Grant.PendingRaises))
+		}
+	}
+}
+
 // The routes answer only with a grant's token, through the listener.
 func TestCatalogRoutesNeedTheToken(t *testing.T) {
 	world := newTestGatewayFrontWorld(t, nil)

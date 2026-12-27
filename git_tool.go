@@ -231,8 +231,15 @@ func gitToolDetailsOf(command string, result *GitResult, cut bool) *GitToolDetai
 }
 
 // stdout and stderr held together to limit bytes, stdout first: what each keeps, and whether anything was cut. A cut
-// falls on a line's start where one is near, and says how much was shown.
-func gitCapOutput(stdout string, stderr string, limit int) (string, string, bool) {
+// falls on a line's start where one is near, and says how much was shown. check, nil for none, reads what is to be cut
+// whole first, since a value the person hid shows in a part of it as none.
+func gitCapOutput(stdout string, stderr string, limit int, check func(text string) string) (string, string, bool) {
+	if len(stdout)+len(stderr) <= limit {
+		return stdout, stderr, false
+	}
+	if check != nil {
+		stdout, stderr = check(stdout), check(stderr)
+	}
 	total := len(stdout) + len(stderr)
 	if total <= limit {
 		return stdout, stderr, false
@@ -391,6 +398,27 @@ func (self *GitTool) networkEvs(ctx context.Context, call *HarnessCall, remote *
 	return client, nil
 }
 
+// How a call's worktree reaches its remote: the network's evs client, the repo's listing checked first, and the run
+// tainted, then the worktree marked, before what an untrusted push brought lands.
+func (self *GitTool) connection(call *HarnessCall, fileSystem GitFileSystem) func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
+	run := call.Run()
+	return func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
+		if expected, ok := ctx.Value(harnessBranchRemote{}).(string); ok && expected != remote.String() {
+			return nil, errGitToolRepoUnlisted
+		}
+		client, err := self.evsOf(ctx, call, remote)
+		if err != nil {
+			return nil, err
+		}
+		return &GitEvsArgs{Evs: client, Taint: func(ctx context.Context) error {
+			if err := run.Taint(ctx, RunTaintUntrustedData); err != nil {
+				return err
+			}
+			return gitMarkUntrusted(fileSystem)
+		}}, nil
+	}
+}
+
 // Runs one call: see the file header.
 func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 	call, ok := HarnessCallFromContext(ctx)
@@ -444,20 +472,14 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 			return nil, fmt.Errorf("%w: %w", errHarnessDesignTaint, err)
 		}
 	}
+	connection := self.connection(call, fileSystem)
 	connect := func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
-		if expected, ok := ctx.Value(harnessBranchRemote{}).(string); ok && expected != remote.String() {
-			return nil, errGitToolRepoUnlisted
-		}
-		client, err := self.evsOf(ctx, call, remote)
+		connected, err := connection(ctx, remote)
 		if err != nil {
 			return nil, err
 		}
-		return &GitEvsArgs{Evs: client, Directory: opened.mainDirectory, Temporary: true, Taint: func(ctx context.Context) error {
-			if err := run.Taint(ctx, RunTaintUntrustedData); err != nil {
-				return err
-			}
-			return gitMarkUntrusted(fileSystem)
-		}}, nil
+		connected.Directory, connected.Temporary = opened.mainDirectory, true
+		return connected, nil
 	}
 	var committer *GitCommitter
 	if clientId := self.clientOf(); clientId != nil {
@@ -507,7 +529,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 			}
 		}
 	}
-	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount)
+	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount, run.checkedText)
 	text := stdout + stderr
 	if result.ExitCode != 0 {
 		text += fmt.Sprintf("exit status %d\n", result.ExitCode)

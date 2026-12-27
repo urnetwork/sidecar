@@ -169,8 +169,8 @@ type MailMergeDestination interface {
 	Erasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error)
 	// The ids of the messages that this device's merge deposited there and that ingest has not filed yet.
 	DepositedIds(ctx context.Context) (map[Id]bool, error)
-	// Deposits plaintext as this device's deposit into the repo (EvsRepo.Deposit): one a write queue keeps for an away
-	// holder is done as far as the merge goes.
+	// Deposits plaintext as this device's deposit into the repo (EvsRepo.Deposit), committed at the destination when it
+	// answers: the source is freed next, so none may wait in a write queue.
 	Deposit(ctx context.Context, plaintext BlobSource) error
 	// Creates path holding content where it never stood, answering false where a file stands or stood there already.
 	Create(ctx context.Context, path string, content BlobSource) (bool, error)
@@ -968,7 +968,7 @@ func (self *mailMergeEvsDestination) DepositedIds(ctx context.Context) (map[Id]b
 func (self *mailMergeEvsDestination) Deposit(ctx context.Context, plaintext BlobSource) error {
 	reader := NewBlobReader(plaintext)
 	defer reader.Close()
-	_, err := self.repo.Deposit(ctx, &EvsDepositArgs{Body: reader, Size: plaintext.Size()})
+	_, err := self.repo.Deposit(ctx, &EvsDepositArgs{Body: reader, Size: plaintext.Size(), Committed: true})
 	return err
 }
 
@@ -1097,4 +1097,11 @@ func storageMergeMail(ctx context.Context, args *StorageMergeArgs) (*StorageMerg
 		LeaveBehind: args.LeaveBehind,
 		Settings:    settings,
 	})
+}
+
+// Whether err says what stood at a source's path is gone: nothing to carry. A path whose key an ERASE destroyed can
+// stand, its remover having stopped between the ERASE and the path's removal.
+func mailMergeGone(err error) bool {
+	return errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsErased) || errors.Is(err, ErrEvsSealInvalid) ||
+		errors.Is(err, ErrEvsObjectMissing)
 }

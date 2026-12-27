@@ -9,6 +9,11 @@
 // or by the path's own refusal before the stream started) releases it; a call whose charge never arrived is settled
 // at the worst case it held, since it may have spent that.
 //
+// An agent's own budget for a day or a month (HarnessBudget's DayNanoUsd and MonthNanoUsd) is held the same way, in a tally
+// of its UTC period under the agent's id, beside the budget the router checks for every agent by default: a person or a
+// parent that gave the agent less is held to less. A child's calls count in its ancestors' own days and months, as in
+// their runs, and a raise a person approved for the agent lifts its own cap with the default, until the period ends.
+//
 // The ledger, not the context record, carries what a run spent, keyed by its run id, so a restart, a reopen, a record
 // branch, a change in strength or a schema reload resets nothing, and a child's spending counts in its ancestors' tallies.
 // The run's own record (the turn meter, restored from its writer's nodes on reopen) is a floor under the ledger, so a
@@ -19,8 +24,9 @@
 // run budget ledger, as on ur.io's page, refuses a run with a run cap every priced call: the check fails closed.
 //
 // In weak harness that enforced budget is the run's turn limit, with HarnessSettings.WeakMaxTurnCount turns a prompt as
-// the backstop that ends the run with max_turns (Q-HARN-32); strong harness, and a weak run with no enforced run budget,
-// keep the per-prompt cap (turnCap).
+// the backstop that ends the run with max_turns (Q-HARN-32), as they are the whole limit of a weak run on a local model
+// or a plan's, which has nothing to spend; strong harness, and a weak run that spends with no enforced run budget, keep
+// the per-prompt cap (turnCap).
 //
 // What stays open: settlement reads the charge the call reported, not an authenticated terminal receipt (the private
 // V2 reservations and V3 settlement evidence in budget_ledger_run_*.go have no production caller), and a call whose
@@ -31,6 +37,9 @@ package sidecar
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"time"
 )
 
 // The device's ledger of run budgets (BudgetLedger on a Sidecar): a hold of a call's worst case in each budget,
@@ -57,16 +66,122 @@ type harnessRunBudgetHold struct {
 	worstCase uint64
 }
 
+// The run budgets of a device that keeps the raises its person approved for an agent's day and month (budget_raises.go).
+type harnessAgentBudgetRaises interface {
+	// The highest amount agentId's budget for period is raised to now, 0 for none.
+	raisedAgentBudget(agentId Id, period ComputeBudgetPeriod) uint64
+}
+
+// A raise of an agent's own budget for a UTC day or month, in force until the period ends.
+type harnessPeriodRaise struct {
+	capNanoUsd uint64
+	until      time.Time
+}
+
+// An agent's own budget for a day or a month as the ledger has it now.
+type harnessPeriodBudget struct {
+	capNanoUsd  uint64
+	roomNanoUsd uint64
+}
+
+// The cap on the agent's run: its budget's, or the higher one a person approved while it ran; 0 for none.
+func (self *harnessAgent) runBudgetCap() uint64 {
+	if self.spec == nil || self.spec.Budget == nil || self.spec.Budget.RunNanoUsd == 0 {
+		return 0
+	}
+	return max(self.spec.Budget.RunNanoUsd, self.raisedRunNanoUsd.Load())
+}
+
+// Takes the raise of the agent's run a person approved (kind 21), once its use is done: the next call is held to the
+// new cap. The device's ledger keeps no raise of a run (budget_raises.go), so a reopened run is back at its budget's.
+func (self *harnessAgent) raiseRunBudget(capNanoUsd uint64) {
+	for {
+		held := self.raisedRunNanoUsd.Load()
+		if capNanoUsd <= held || self.raisedRunNanoUsd.CompareAndSwap(held, capNanoUsd) {
+			return
+		}
+	}
+}
+
+// Takes a raise of the agent's budget a person approved (kind 21), once its use is done: its run's, or its own day's or
+// month's until the period it was taken in at the broker ends, which may be before its answer came.
+func (self *harnessAgent) takeBudgetRaise(period ComputeBudgetPeriod, capNanoUsd uint64, taken time.Time) {
+	switch period {
+	case ComputeBudgetPeriodRun:
+		self.raiseRunBudget(capNanoUsd)
+	case ComputeBudgetPeriodDay, ComputeBudgetPeriodMonth:
+		now, until := self.harness.clock.Now(), computeBudgetPeriodEnd(period, taken)
+		if !now.Before(until) {
+			return
+		}
+		for {
+			held := self.raisedPeriods.Load()
+			raises := map[ComputeBudgetPeriod]harnessPeriodRaise{}
+			if held != nil {
+				raises = maps.Clone(*held)
+			}
+			if raise, ok := raises[period]; ok && now.Before(raise.until) && capNanoUsd <= raise.capNanoUsd {
+				return
+			}
+			raises[period] = harnessPeriodRaise{capNanoUsd: capNanoUsd, until: until}
+			if self.raisedPeriods.CompareAndSwap(held, &raises) {
+				return
+			}
+		}
+	}
+}
+
+// The agent's own cap on a UTC day or month: its budget's, or the higher one a person approved for the period; 0 for none.
+// The device's ledger keeps a raise by the agent whose budget it names, which a subagent's asker is (BillingAgentId), so
+// the asker's raise leaves the subagent at the cap its launch gave it.
+func (self *harnessAgent) periodBudgetCap(period ComputeBudgetPeriod) uint64 {
+	if self.spec == nil || self.spec.Budget == nil {
+		return 0
+	}
+	cap := self.spec.Budget.DayNanoUsd
+	if period == ComputeBudgetPeriodMonth {
+		cap = self.spec.Budget.MonthNanoUsd
+	}
+	if cap == 0 || self.harness == nil {
+		return cap
+	}
+	if raises := self.raisedPeriods.Load(); raises != nil {
+		if raise, ok := (*raises)[period]; ok && self.harness.clock.Now().Before(raise.until) {
+			cap = max(cap, raise.capNanoUsd)
+		}
+	}
+	if raises, ok := self.harness.runBudgets.(harnessAgentBudgetRaises); ok && self.spec.BillingAgentId == nil {
+		cap = max(cap, raises.raisedAgentBudget(self.run.agentForBilling(self.id), period))
+	}
+	return cap
+}
+
+// The agent's budget with its caps as they stand now, the spec's own where nothing raised one.
+func (self *harnessAgent) currentBudget() *HarnessBudget {
+	if self.spec == nil || self.spec.Budget == nil {
+		return nil
+	}
+	budget := *self.spec.Budget
+	budget.RunNanoUsd = self.runBudgetCap()
+	budget.DayNanoUsd = self.periodBudgetCap(ComputeBudgetPeriodDay)
+	budget.MonthNanoUsd = self.periodBudgetCap(ComputeBudgetPeriodMonth)
+	if budget == *self.spec.Budget {
+		return self.spec.Budget
+	}
+	return &budget
+}
+
 // The run budgets a call of the agent spends, the agent's own first: each run's cap along the parent chain the
 // Harness holds, keyed by the run's id, so a reopened run keeps its tally and siblings sharing a budget id count apart.
 func (self *harnessAgent) runBudgetChain() []*ComputeBudget {
 	chain := []*ComputeBudget{}
 	for agent := self; agent != nil; agent = agent.parent {
-		if agent.spec == nil || agent.spec.Budget == nil || agent.spec.Budget.RunNanoUsd == 0 || agent.run == nil {
+		cap := agent.runBudgetCap()
+		if cap == 0 || agent.run == nil {
 			continue
 		}
 		chain = append(chain, &ComputeBudget{Name: ComputeBudgetNameRun, SubjectId: agent.run.Id(),
-			Period: ComputeBudgetPeriodRun, CapNanoUsd: agent.spec.Budget.RunNanoUsd, DeviceCounts: true})
+			Period: ComputeBudgetPeriodRun, CapNanoUsd: cap, DeviceCounts: true})
 	}
 	if self != nil && self.run != nil {
 		return self.run.schedule.budgets(chain)
@@ -74,14 +189,117 @@ func (self *harnessAgent) runBudgetChain() []*ComputeBudget {
 	return chain
 }
 
+// The budgets for a day and a month a call of the agent spends beside those every agent is held to: the agent's own
+// first, then each of its ancestors', by the agent's id.
+func (self *harnessAgent) periodBudgetChain() []*ComputeBudget {
+	chain := []*ComputeBudget{}
+	for agent := self; agent != nil; agent = agent.parent {
+		for _, period := range []ComputeBudgetPeriod{ComputeBudgetPeriodDay, ComputeBudgetPeriodMonth} {
+			if cap := agent.periodBudgetCap(period); cap != 0 {
+				chain = append(chain, &ComputeBudget{Name: ComputeBudgetNameOwn, SubjectId: agent.id, Period: period,
+					CapNanoUsd: cap, DeviceCounts: true})
+			}
+		}
+	}
+	return chain
+}
+
+// The agent's own budgets for a day and a month and what the device's ledger has left of each, read only; none where it
+// has no such budget or no ledger reads.
+func (self *harnessAgent) observedPeriodBudgets() map[ComputeBudgetPeriod]harnessPeriodBudget {
+	observed := map[ComputeBudgetPeriod]harnessPeriodBudget{}
+	if self.harness == nil || self.harness.runBudgets == nil {
+		return observed
+	}
+	ledger, err := self.harness.runBudgets.Ledger()
+	if err != nil || ledger == nil {
+		return observed
+	}
+	for _, budget := range self.periodBudgetChain() {
+		if budget.SubjectId == self.id {
+			observed[budget.Period] = harnessPeriodBudget{capNanoUsd: budget.CapNanoUsd, roomNanoUsd: ledger.Room(budget)}
+		}
+	}
+	return observed
+}
+
+// The run budgets a web search of the agent's spends (R-SRCH-2, §21.9): the ones its model calls spend, in the same
+// ledger, so neither spends past what the other left, and its own and its ancestors' days and months. None for a call no
+// agent's loop makes.
+func (self *harnessAgent) searchBudgets() []*ComputeBudget {
+	if self == nil {
+		return nil
+	}
+	chain := self.runBudgetChain()
+	self.reserveForChecks(chain)
+	return append(chain, self.periodBudgetChain()...)
+}
+
+// The run budgets that a search from outside an agent's own loop spends, by MCP or ur web-search, which knows the run it
+// is bound to and maybe others of the same process: those that every open one of them spends, at the lowest cap, so a
+// launching run's whichever of it and its sub-agents asks. None where none is this Harness's or they share no budget.
+func (self *Harness) searchBudgetsOf(runIds []Id) []*ComputeBudget {
+	bound := func() []*harnessAgent {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		found := []*harnessAgent{}
+		for _, agent := range self.agents {
+			if agent.run != nil && slices.Contains(runIds, agent.run.Id()) {
+				found = append(found, agent)
+			}
+		}
+		return found
+	}()
+	// asked outside the Harness's lock, since an agent's closing is its own lock's
+	open := slices.DeleteFunc(bound, (*harnessAgent).isClosed)
+	if len(open) == 0 {
+		return nil
+	}
+	shared := open[0].searchBudgets()
+	for _, agent := range open[1:] {
+		chain := agent.searchBudgets()
+		shared = slices.DeleteFunc(shared, func(budget *ComputeBudget) bool {
+			i := slices.IndexFunc(chain, func(other *ComputeBudget) bool {
+				return other.Name == budget.Name && other.SubjectId == budget.SubjectId && other.Period == budget.Period
+			})
+			if i < 0 {
+				return true
+			}
+			budget.CapNanoUsd = min(budget.CapNanoUsd, chain[i].CapNanoUsd)
+			return false
+		})
+	}
+	return shared
+}
+
+// Takes what the final checks keep off each of chain's caps where the agent is past its first pass (§35.20), and whether
+// it is. The ledger's keys stay the same under the lower limits, so siblings cannot both claim the reserved room in the
+// interval before Hold.
+func (self *harnessAgent) reserveForChecks(chain []*ComputeBudget) bool {
+	if (self.spec == nil || !self.spec.laterStep) && self.deadlineSnapshot(self.harness.clock.Now()).FirstReady.IsZero() {
+		return false
+	}
+	percent := uint64(min(100, max(0, self.harness.settings.Deadline.CheckReservePercent)))
+	for _, budget := range chain {
+		reserve := budget.CapNanoUsd/100*percent + (budget.CapNanoUsd%100*percent+99)/100
+		budget.CapNanoUsd -= reserve
+	}
+	return true
+}
+
 // The turns one prompt runs before the run ends with stop reason max_turns, for the strength the context is in at the
 // turn's start (Q-HARN-32, D-HARN-28): in weak harness, where a run budget this Harness's ledger enforces caps the
 // run's calls, that budget is the run's limit and HarnessSettings.WeakMaxTurnCount the backstop, a positive cap the
 // agent's spec names applying where it is lower; elsewhere strong's cap, the spec's or HarnessSettings.MaxTurnCount.
-// A weak run with no enforced run budget keeps strong's cap, so lifting the cap never leaves a run unbounded by a
-// budget. Non-positive is no cap.
+// A weak run on a local model or a plan's spends nothing a budget could bound, so the backstop alone is its cap. One
+// that spends with no enforced run budget keeps strong's cap, so lifting the cap never leaves what it spends unbounded.
+// Non-positive is no cap.
 func (self *harnessAgent) turnCap() int {
-	if !self.weakHarness() || self.harness.runBudgets == nil || len(self.runBudgetChain()) == 0 {
+	if self.template != nil {
+		// what the run's meter had left as the attempt began, at either strength
+		return int(self.template.turns.Load())
+	}
+	if !self.weakHarness() || self.spendsCredit() && (self.harness.runBudgets == nil || len(self.runBudgetChain()) == 0) {
 		return self.maxTurns
 	}
 	backstop := self.harness.settings.WeakMaxTurnCount
@@ -93,12 +311,19 @@ func (self *harnessAgent) turnCap() int {
 	return backstop
 }
 
+// Whether the calls of the agent's model spend the compute balance.
+func (self *harnessAgent) spendsCredit() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.spends
+}
+
 // What the device's ledger has left of the run's own budget, read only: its cap less what the run and the runs it
 // launched spent and hold; false where the run has no run cap or no ledger reads. An ancestor's room is another
 // run's, which this run's meter never states.
 func (self *harnessAgent) observedRunBudgetRoom() (uint64, bool) {
-	if self.spec == nil || self.spec.Budget == nil || self.spec.Budget.RunNanoUsd == 0 || self.run == nil ||
-		self.harness.runBudgets == nil {
+	cap := self.runBudgetCap()
+	if cap == 0 || self.run == nil || self.harness.runBudgets == nil {
 		return 0, false
 	}
 	ledger, err := self.harness.runBudgets.Ledger()
@@ -106,7 +331,7 @@ func (self *harnessAgent) observedRunBudgetRoom() (uint64, bool) {
 		return 0, false
 	}
 	return ledger.Room(&ComputeBudget{Name: ComputeBudgetNameRun, SubjectId: self.run.Id(), Period: ComputeBudgetPeriodRun,
-		CapNanoUsd: self.spec.Budget.RunNanoUsd, DeviceCounts: true}), true
+		CapNanoUsd: cap, DeviceCounts: true}), true
 }
 
 // Whether a call on entry spends money the run's budget counts: a TEE or direct model's, out of the compute balance, and
@@ -116,9 +341,24 @@ func harnessRunBudgetBinds(entry *InferCatalogEntry) bool {
 	return entry != nil && (entry.Kind == InferCatalogKindTee || entry.Kind == InferCatalogKindDirect || entry.Kind == InferCatalogKindKey)
 }
 
-// Admits one call on selection against the run budgets it spends: no hold for a call none binds, else the hold the
-// call's end must settle or release; an *InferError where a budget lacks room for the call's worst case or the run's
-// budget cannot be checked, nothing held then.
+// The refusal of a call to model that budget, an agent's own for a day or a month, has no room for. The agent's own is
+// raised as its agent budget is (harness_failure.go); an ancestor's is another agent's, whose room it does not state and
+// which a raise of this one would not lift.
+func (self *harnessAgent) periodBudgetRefusal(model string, budget *ComputeBudget, room uint64, worstCase uint64) *InferError {
+	refusal := &InferError{Code: InferErrorInsufficientQuota, Model: model, Reason: InferQuotaReasonBudget,
+		Budget: ComputeBudgetNameOwn, Period: budget.Period.String(),
+		Message: fmt.Sprintf("the budget for the %s of an agent this one was launched from has no room for the call's worst case", budget.Period)}
+	if budget.SubjectId == self.id {
+		refusal.Budget = ComputeBudgetNameAgent
+		refusal.Message = fmt.Sprintf("the agent's own budget for the %s has %d nano-USD left, below the call's worst case of %d",
+			budget.Period, room, worstCase)
+	}
+	return refusal
+}
+
+// Admits one call on selection against the budgets it spends, its run's and the agent's own for the day and the month,
+// with its ancestors': no hold for a call none binds, else the hold the call's end must settle or release; an
+// *InferError where a budget lacks room for the call's worst case or cannot be checked, nothing held then.
 func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*harnessRunBudgetHold, *InferError) {
 	if refused := self.guestModelRefusal(selection); refused != nil {
 		failure := &InferError{Code: InferErrorInsufficientQuota, Reason: InferQuotaReasonBudget, Budget: ComputeBudgetNameGuest,
@@ -131,8 +371,8 @@ func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*ha
 	if selection == nil || !harnessRunBudgetBinds(selection.Entry) {
 		return nil, nil
 	}
-	chain := self.callBudgetChain()
-	if len(chain) == 0 {
+	chain, guests, periods := self.runBudgetChain(), self.guestBudgets(self.currentWork()), self.periodBudgetChain()
+	if len(chain)+len(guests)+len(periods) == 0 {
 		return nil, nil
 	}
 	refuse := func(message string) *InferError {
@@ -148,7 +388,7 @@ func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*ha
 	}
 	budgets := self.harness.runBudgets
 	if budgets == nil {
-		return nil, refuse("this device keeps no ledger of run budgets, so a run with a run budget sends no priced call")
+		return nil, refuse("this device keeps no ledger of budgets, so a run or an agent with a budget of its own sends no priced call")
 	}
 	worstCase, priced := budgets.WorstCase(selection.Entry)
 	if !priced && selection.Entry.Kind == InferCatalogKindKey {
@@ -161,22 +401,13 @@ func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*ha
 	if err != nil || ledger == nil {
 		return nil, refuse(fmt.Sprintf("the device's budget ledger does not read, so the run's budget admits nothing: %v", err))
 	}
-	// Use the same ledger keys with lower limits, so siblings cannot both
-	// claim the reserved room in the interval before Hold (§35.20).
-	if self.spec != nil && self.spec.laterStep || !self.deadlineSnapshot(self.harness.clock.Now()).FirstReady.IsZero() {
-		percent := uint64(min(100, max(0, self.harness.settings.Deadline.CheckReservePercent)))
-		for _, budget := range chain {
-			cap := budget.CapNanoUsd
-			reserve := cap/100*percent + (cap%100*percent+99)/100
-			budget.CapNanoUsd -= reserve
-			if budget.CapNanoUsd == 0 && worstCase > 0 {
-				return nil, refuse("the run's budget is reserved for final checks")
-			}
-		}
+	if self.reserveForChecks(chain) && 0 < worstCase &&
+		slices.ContainsFunc(chain, func(budget *ComputeBudget) bool { return budget.CapNanoUsd == 0 }) {
+		return nil, refuse("the run's budget is reserved for final checks")
 	}
-	own := chain[0]
-	if own.SubjectId != self.run.Id() {
-		own = nil
+	var own *ComputeBudget
+	if 0 < len(chain) && chain[0].SubjectId == self.run.Id() {
+		own = chain[0]
 	}
 	if own != nil {
 		// the run's record is a floor under its tally
@@ -185,7 +416,7 @@ func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*ha
 		}
 	}
 	callId := NewId()
-	if err := ledger.Hold(callId, chain, worstCase); err != nil {
+	if err := ledger.Hold(callId, slices.Concat(chain, guests, periods), worstCase); err != nil {
 		if !errors.Is(err, ErrBudgetExceeded) {
 			return nil, refuse(fmt.Sprintf("the run's budget did not hold the call: %v", err))
 		}
@@ -194,11 +425,16 @@ func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*ha
 				return nil, short(room, worstCase)
 			}
 		}
-		if harnessGuestShort(ledger, chain, worstCase) {
+		if harnessGuestShort(ledger, guests, worstCase) {
 			failure := refuse(fmt.Sprintf("the spending limit of the teammate this work is for has no room for the call's worst case of %d nano-USD", worstCase))
 			failure.Budget = ComputeBudgetNameGuest
 			self.holdGuests(TeamAgentHeldLimit)
 			return nil, failure
+		}
+		for _, budget := range periods {
+			if room := ledger.Room(budget); room < worstCase {
+				return nil, self.periodBudgetRefusal(selection.Name, budget, room, worstCase)
+			}
 		}
 		return nil, refuse("the budget of a run this one was launched from has no room for the call's worst case")
 	}
@@ -246,7 +482,7 @@ func (self *harnessRunBudgetHold) end(usage *InferUsage, failure *InferError, st
 		return
 	}
 	charge := self.worstCase
-	if usage != nil {
+	if usage != nil && !usage.ChargeUnknown() {
 		charge = usage.ChargeNanoUsd
 	}
 	if err := self.ledger.Settle(self.callId, charge); err != nil {

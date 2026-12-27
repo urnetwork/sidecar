@@ -204,6 +204,38 @@ func TestServiceToolSchemas(t *testing.T) {
 	}
 }
 
+// A service_call runs at the tier of its class (§25.10): a read is R, so an agent looks something up without filing a
+// plan first, and every other call is W. What no rule can judge is a read only as a GET or HEAD, and arguments that do
+// not read are left to the call's own refusal.
+func TestServiceCallReadRunsAtTheReadTier(t *testing.T) {
+	calls := newTestServiceCalls(t, nil)
+	tool, ok := calls.world.Tool(sidecar.ServiceToolCall).(sidecar.HarnessRunTier)
+	if !ok {
+		t.Fatal("service_call has one tier for every call")
+	}
+	for _, want := range []struct {
+		args string
+		tier string
+	}{
+		{args: `{"connection":"work","method":"GET","path":"/v1.0/me/notes/n1"}`, tier: sidecar.HarnessToolTierRead},
+		{args: `{"connection":"work","method":"HEAD","path":"/v1.0/me/photo"}`, tier: sidecar.HarnessToolTierRead},
+		{args: `{"connection":"work","method":"POST","path":"/v1.0/me/notes/search","body":{}}`, tier: sidecar.HarnessToolTierRead},
+		{args: `{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{}}`, tier: sidecar.HarnessToolTierWrite},
+		{args: `{"connection":"work","method":"POST","path":"/v1.0/me/notes/n1/share","body":{}}`, tier: sidecar.HarnessToolTierWrite},
+		{args: `{"connection":"work","method":"DELETE","path":"/v1.0/me/unruled"}`, tier: sidecar.HarnessToolTierWrite},
+		{args: `{"connection":"absent","method":"GET","path":"/v1.0/me/notes/n1"}`, tier: sidecar.HarnessToolTierRead},
+		{args: `{"connection":"absent","method":"POST","path":"/v1.0/me/notes/search","body":{}}`, tier: sidecar.HarnessToolTierWrite},
+		{args: `{"connection":"work"}`, tier: sidecar.HarnessToolTierRead},
+	} {
+		if tier := tool.RunTier(nil, []byte(want.args)); tier != want.tier {
+			t.Errorf("%s runs at tier %s, want %s", want.args, tier, want.tier)
+		}
+	}
+	if len(calls.world.Marks()) != 0 || calls.world.Tainted() {
+		t.Errorf("reading a call's tier marked the run %v", calls.world.Marks())
+	}
+}
+
 // §25.11's codes.
 var testServiceErrorCodes = []sidecar.ServiceErrorCode{
 	"no_connection", "feature_missing", "connection_rejected", "service_suspended", "connect_on_device", "account_mismatch", "scope_refused",

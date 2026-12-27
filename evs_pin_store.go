@@ -68,6 +68,7 @@
 //	          pin it was asked at it is no regression, only a head is
 //
 // Layout: pin-authority holds the sealed random namespace id a client's first open establishes.
+// imports/<repo_id> holds the imports of the repo this device settled (evs_imported.go).
 // pins/<repo_id> and reads/<repo_id> each hold the repo's records as JSON, and beside each, in a store with a log, the
 // changes since (state_document.go), so a raise writes the records it raises and not the rest of the repo's.
 //
@@ -104,7 +105,7 @@ import (
 	"weak"
 )
 
-// The store's two directories.
+// The directories of the pins and the read records.
 const (
 	evsPinDirectory  = "pins/"
 	evsReadDirectory = "reads/"
@@ -142,7 +143,9 @@ type EvsPinLoss struct {
 	IncidentId []byte
 	// The pin it lowered from.
 	FromVersion uint64
-	At          time.Time
+	// The head it lowered to, whose history stands; 0 in a loss stored before this was kept.
+	ToVersion uint64
+	At        time.Time
 }
 
 // The file version actually returned, at the ref and policy the reader verified. No file body is retained.
@@ -213,6 +216,7 @@ type evsPinRecord struct {
 	VerifiedSince int64  `json:"verified_since_ms,omitempty"`
 	LossIncident  string `json:"loss_incident,omitempty"`
 	LossFrom      uint64 `json:"loss_from,omitempty"`
+	LossTo        uint64 `json:"loss_to,omitempty"`
 	LossAtMs      int64  `json:"loss_at_ms,omitempty"`
 }
 
@@ -313,6 +317,24 @@ type evsPinAuthority struct {
 	// per ref, the reads in flight and, while any is, the chains raises walked (see the file header's kept row)
 	refReadCounts map[evsRefKey]int
 	refChains     map[evsRefKey]*evsRefChains
+	// per repo, the imports this device settled, and the repos evs answered of, in memory only, that it keeps none to
+	// take (evs_imported.go)
+	repoIdImports     map[Id][]*EvsImportTaken
+	repoIdImportAsked map[Id]bool
+	// per repo, in memory only, the last ask that had no answer; and until its import is judged, since when that is signed
+	// above this device's log, and how long the asks that ended with their callers stood open in all
+	repoIdImportUnanswered map[Id]*evsImportUnanswered
+	repoIdImportAhead      map[Id]time.Time
+	repoIdImportLeft       map[Id]time.Duration
+	// how often a client reached another store: what an ask under way then learns is not noted
+	importStoreCount uint64
+	// per repo, a channel that holds one while a read settles the repo's import, made on first use
+	repoIdImportTurn map[Id]chan struct{}
+	// The ERASEs held for an import (evs_erase_kept.go): their files' names per repo, under erasureLock with the files,
+	// and each repo's due ones, under stateLock.
+	erasureLock        sync.Mutex
+	repoIdHeldErasures map[Id]map[string]bool
+	repoIdDueErasures  map[Id]*evsDueErasures
 }
 
 // C at the versions raises walked while a read of the ref was in flight: by version, and the versions in the order
@@ -357,6 +379,17 @@ func newEvsPinAuthority() *evsPinAuthority {
 		refReseedCounts: map[evsRefKey]uint64{},
 		refReadCounts:   map[evsRefKey]int{},
 		refChains:       map[evsRefKey]*evsRefChains{},
+
+		repoIdImports:     map[Id][]*EvsImportTaken{},
+		repoIdImportAsked: map[Id]bool{},
+
+		repoIdImportUnanswered: map[Id]*evsImportUnanswered{},
+		repoIdImportAhead:      map[Id]time.Time{},
+		repoIdImportLeft:       map[Id]time.Duration{},
+		repoIdImportTurn:       map[Id]chan struct{}{},
+
+		repoIdHeldErasures: map[Id]map[string]bool{},
+		repoIdDueErasures:  map[Id]*evsDueErasures{},
 	}
 }
 
@@ -495,9 +528,13 @@ func (self *EvsPinStore) load() error {
 	for _, record := range records {
 		record.element = readOrder.PushBack(record)
 	}
+	repoIdImports, err := self.loadImports()
+	if err != nil {
+		return err
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.repoIdRepos, self.readOrder = repoIdRepos, readOrder
+	self.repoIdRepos, self.readOrder, self.repoIdImports = repoIdRepos, readOrder, repoIdImports
 	self.loaded, self.loadedEpoch, self.loadedInstance = true, epoch, nil
 	if sealed, ok := self.store.(*sealedStore); ok {
 		self.loadedInstance = sealed.instance
@@ -556,6 +593,11 @@ func (self *evsRepoState) readReads(repoId Id, content []byte, isChange bool) er
 		delete(self.reads, evsReadKey{refId: refId, path: removal.Path})
 	}
 	return nil
+}
+
+// Reads a whole file of the store.
+func (self *EvsPinStore) readFile(name string) ([]byte, error) {
+	return readStoreDocumentFile(self.store, name, 0)
 }
 
 // Replaces a file durably.
@@ -653,7 +695,7 @@ func (self *EvsReadRecord) says(other *EvsReadRecord) bool {
 // Whether two pins of a ref say the same, whenever each was raised.
 func (self *EvsPin) says(other *EvsPin) bool {
 	sameLoss := self.Loss == other.Loss || self.Loss != nil && other.Loss != nil && self.Loss.FromVersion == other.Loss.FromVersion &&
-		self.Loss.At.Equal(other.Loss.At) && slices.Equal(self.Loss.IncidentId, other.Loss.IncidentId)
+		self.Loss.ToVersion == other.Loss.ToVersion && self.Loss.At.Equal(other.Loss.At) && slices.Equal(self.Loss.IncidentId, other.Loss.IncidentId)
 	return sameLoss && self.Version == other.Version && self.Chain == other.Chain && self.GroupId == other.GroupId &&
 		self.VerifiedSince.Equal(other.VerifiedSince)
 }
@@ -690,7 +732,7 @@ func (self *evsPinRecord) pin(repoId Id) (*EvsPin, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%w: an evs pin's loss", ErrSidecarStoreFailed)
 		}
-		pin.Loss = &EvsPinLoss{IncidentId: incident, FromVersion: self.LossFrom, At: time.UnixMilli(self.LossAtMs)}
+		pin.Loss = &EvsPinLoss{IncidentId: incident, FromVersion: self.LossFrom, ToVersion: self.LossTo, At: time.UnixMilli(self.LossAtMs)}
 	}
 	return pin, nil
 }
@@ -712,6 +754,7 @@ func evsPinRecordOf(pin *EvsPin) *evsPinRecord {
 	if pin.Loss != nil {
 		record.LossIncident = hex.EncodeToString(pin.Loss.IncidentId)
 		record.LossFrom = pin.Loss.FromVersion
+		record.LossTo = pin.Loss.ToVersion
 		record.LossAtMs = pin.Loss.At.UnixMilli()
 	}
 	return record
@@ -1076,7 +1119,7 @@ func (self *EvsPinStore) lowerByReseed(pin *EvsPin, incidentId []byte, at time.T
 		lowered := pin.clone()
 		if held != nil {
 			if pin.Version < held.Version {
-				lowered.Loss = &EvsPinLoss{IncidentId: slices.Clone(incidentId), FromVersion: held.Version, At: at}
+				lowered.Loss = &EvsPinLoss{IncidentId: slices.Clone(incidentId), FromVersion: held.Version, ToVersion: pin.Version, At: at}
 			} else if lowered.Loss == nil {
 				// a second read that met the same head before the first lowered the pin
 				lowered.Loss = held.Loss
@@ -1132,11 +1175,38 @@ func (self *EvsPinStore) reseedCount(repoId Id, refId Id) uint64 {
 	return self.refReseedCounts[evsRefKey{repoId: repoId, refId: refId}]
 }
 
+// How often history of the repo that this device knew went since the store opened: each time an EvsReseed or an import
+// lowered one of its refs, and each import it took, which may lower none. What a reader keeps of the repo in memory is
+// of a history that may be gone once this moved.
+func (self *EvsPinStore) repoLossCount(repoId Id) uint64 {
+	if !self.bound.Load() {
+		return 0
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	count := uint64(len(self.repoIdImports[repoId]))
+	for key, reseeds := range self.refReseedCounts {
+		if key.repoId == repoId {
+			count += reseeds
+		}
+	}
+	return count
+}
+
+// Whether a verified EvsReseed or an import lowered the ref's pin since ask: a head below the pin asked at is no fork then,
+// and the read is stale.
+func (self *EvsPinStore) fellSince(repoId Id, refId Id, ask *evsPinAsk) bool {
+	return self.reseedCount(repoId, refId) != ask.reseeds
+}
+
 // Drops every pin and read record of a repo, as a shred does (§11.12).
 func (self *EvsPinStore) Forget(repoId Id) error {
 	return retryStaleSidecarStore(context.Background(), self.store, func() error {
 		batch := NewSidecarStoreBatch(self.store)
 		if err := self.load(); err != nil {
+			return err
+		}
+		if err := self.forgetErasures(repoId); err != nil {
 			return err
 		}
 		err := func() error {
@@ -1150,6 +1220,7 @@ func (self *EvsPinStore) Forget(repoId Id) error {
 			}()
 			pins.remove(batch, self.store)
 			reads.remove(batch, self.store)
+			batch.Remove(self.store, evsImportDirectory+repoId.String())
 			if err := batch.Commit(); err != nil {
 				return err
 			}
@@ -1159,6 +1230,7 @@ func (self *EvsPinStore) Forget(repoId Id) error {
 				self.readOrder.Remove(record.element)
 			}
 			delete(self.repoIdRepos, repoId)
+			delete(self.repoIdImports, repoId)
 			for key := range self.refChains {
 				if key.repoId == repoId {
 					delete(self.refChains, key)
@@ -1172,6 +1244,33 @@ func (self *EvsPinStore) Forget(repoId Id) error {
 		// the paths the log still holds go with the files
 		return CheckpointSidecarStore(self.store)
 	})
+}
+
+// Drops the ERASEs kept of a repo (evs_erase_kept.go).
+func (self *EvsPinStore) forgetErasures(repoId Id) error {
+	self.erasureLock.Lock()
+	defer self.erasureLock.Unlock()
+	for _, directory := range []string{evsHeldErasureDirectory, evsDueErasureDirectory} {
+		entries, err := self.store.List(directory + repoId.String() + "/")
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if err := self.store.Remove(entry.Name); err != nil {
+				return err
+			}
+		}
+	}
+	delete(self.repoIdHeldErasures, repoId)
+	self.dueErasuresAnew(repoId)
+	return nil
+}
+
+// Has the repo's due ERASEs looked for again at its next read: more came due, or all went with the repo.
+func (self *EvsPinStore) dueErasuresAnew(repoId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.repoIdDueErasures, repoId)
 }
 
 // One change of the store as change's caller makes it: pins and records to set, records to take out, and what it was

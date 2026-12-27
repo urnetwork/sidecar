@@ -88,3 +88,57 @@ func TestUrSecretsCommands(t *testing.T) {
 		}
 	}
 }
+
+// Two devices saved one name at the same moment, and neither value is used until one of them is erased: ur secrets rm asks
+// about each by where it goes and when it was saved, and erases the one the person confirms.
+func TestUrSecretsRemovesOneOfTwo(t *testing.T) {
+	entries := []sidecar.HumanSecret{}
+	for i := range 2 {
+		destination := sidecar.HumanDestination{Origin: "https://demo.example:443", ConnectionId: sidecar.NewId()}
+		entries = append(entries, sidecar.HumanSecret{Name: "sample", Kind: "text", Destination: destination, SavedAtMs: int64(1 + i)})
+	}
+	removed := make(chan sidecar.HumanSecret, 2)
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		list := &sidecar.DaemonMethod{Name: sidecar.HumanSecretsMethodList, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			return entries, nil
+		}}
+		remove := &sidecar.DaemonMethod{Name: sidecar.HumanSecretsMethodRemove, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			var params sidecar.HumanSecretRemoveParams
+			if err := json.Unmarshal(call.Params, &params); err != nil {
+				return nil, err
+			}
+			removed <- params.Shown
+			return struct{}{}, nil
+		}}
+		for _, method := range []*sidecar.DaemonMethod{list, remove} {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	for _, test := range []struct {
+		answers []string
+		removes int
+	}{{answers: []string{"no", "yes"}, removes: 1}, {answers: []string{"no", "no"}, removes: -1}} {
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: test.answers}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(t.Context(), []string{"ur", "secrets", "rm", "sample"}); code != urExitOk {
+			t.Fatalf("%q exited %d: %s", test.answers, code, stderr.String())
+		}
+		for _, entry := range entries {
+			if !strings.Contains(tty.written.String(), entry.Destination.ConnectionId.String()) {
+				t.Errorf("%q: the person was not asked about %s: %s", test.answers, entry.Destination.ConnectionId, tty.written.String())
+			}
+		}
+		if test.removes < 0 {
+			if len(removed) != 0 {
+				t.Errorf("%q removed %+v", test.answers, <-removed)
+			}
+			continue
+		}
+		if len(removed) != 1 || <-removed != entries[test.removes] {
+			t.Errorf("%q removed another entry than the one confirmed", test.answers)
+		}
+	}
+}

@@ -11,6 +11,10 @@
 //	    one more feature of a connection, by the same sign-in
 //	ur connect <label> --here
 //	    a connection made usable on this device, by this device's own sign-in
+//	ur connect <label> --replace
+//	    a connection a lost device could read, replaced (§25.7's A lost device): its tokens ended at the provider on every
+//	    device, then this device's sign-in as the same account, connections.connect with the purpose replace; at a provider
+//	    that ends no single token, the pages where the person removes the app first
 //	ur connect <label> --egress=<mode>
 //	    the connection's route, direct or auto (Q-CONN-16), the person's yes first; refused where the network's policy
 //	    sets every connection's route
@@ -50,12 +54,14 @@ var (
 // Opens a sign-in page in the system browser, which ur has printed already; a test replaces it.
 var urConnectOpenBrowser = openUrcliBrowser
 
-// A refusal the daemon answered, with what a disconnect did where a token could not be ended.
+// A refusal the daemon answered, with what a disconnect or a leave did where a token could not be ended.
 type urConnectionRefusalError struct {
 	refusal      *sidecar.DaemonConnectionRefusal
 	disconnected *sidecar.ConnectionDisconnected
 	// the old sign-ins of a connection to replace have ended all the same
 	oldEnded bool
+	// What a leave that could not end every login came to.
+	left *sidecar.ConnectionLeaving
 }
 
 func (self *urConnectionRefusalError) Error() string {
@@ -84,9 +90,11 @@ func urConnectionRefusalFix(refusal *sidecar.DaemonConnectionRefusal) string {
 	case sidecar.DaemonConnectionCodeUnconfirmed:
 		return "a connection changes only by the person's own confirmation"
 	case sidecar.DaemonConnectionCodeChanged:
-		return "the connection or its calendar links changed since they were shown: run ur disconnect again"
+		return "a connection, a login or a calendar link changed since they were shown: run ur disconnect again"
 	case sidecar.DaemonConnectionCodeNotRevoked:
 		return "a token could not be ended at its provider"
+	case sidecar.DaemonConnectionCodeNoCopy:
+		return "this device holds no copy of a plan's login yet: end it from another of your devices"
 	case sidecar.DaemonConnectionCodeMaxCount:
 		return "the member holds as many connections as the network allows: ur disconnect removes one"
 	case sidecar.DaemonConnectionCodeLabelTaken:
@@ -108,7 +116,7 @@ func urConnectionRefusalFix(refusal *sidecar.DaemonConnectionRefusal) string {
 	case sidecar.DaemonConnectionCodeOtherMember:
 		return "this device belongs to another member of the network"
 	case sidecar.DaemonConnectionCodeRedirect:
-		return "the provider's redirect was not this sign-in's: nothing was connected"
+		return "the provider's answer was not this sign-in's: nothing was connected"
 	case sidecar.ComputeDisclosureCodeRequired:
 		return fmt.Sprintf("%s version %d (%s): the person acknowledges it with ur disclosures ack %s at a terminal, or in the app",
 			sidecar.HarnessSanitizeLine(refusal.Disclosure), refusal.Version, sidecar.HarnessSanitizeLine(refusal.Summary),
@@ -131,7 +139,7 @@ func callUrConnections(ctx context.Context, cli *urCli, method string, params an
 func urConnectionsAnswer(method string, raw json.RawMessage, result any) error {
 	reply := &sidecar.DaemonConnectionRefusalReply{}
 	if json.Unmarshal(raw, reply) == nil && reply.Refusal != nil && reply.Refusal.Code != "" {
-		return &urConnectionRefusalError{refusal: reply.Refusal, disconnected: reply.Disconnected, oldEnded: reply.OldEnded}
+		return &urConnectionRefusalError{refusal: reply.Refusal, disconnected: reply.Disconnected, oldEnded: reply.OldEnded, left: reply.Left}
 	}
 	if result == nil {
 		return nil
@@ -174,6 +182,8 @@ func runUrConnectService(ctx context.Context, cli *urCli, options docopt.Opts) e
 		return runUrConnectAdd(ctx, cli, network, options)
 	case urOptionBool(options, "--here"):
 		return runUrConnectHere(ctx, cli, network, options)
+	case urOptionBool(options, "--replace"):
+		return runUrConnectReplace(ctx, cli, network, options)
 	case options["--egress"] != nil:
 		return runUrConnectEgress(ctx, cli, network, options)
 	}
@@ -284,7 +294,35 @@ func runUrConnectHere(ctx context.Context, cli *urCli, network string, options d
 	if !yes {
 		return errUrConnectNotChanged
 	}
-	return urConnectSignIn(ctx, cli, &sidecar.DaemonConnectionConnectParams{Network: network, Purpose: sidecar.ConnectPurposeUseHere, Label: label})
+	return urConnectSignIn(ctx, cli, &sidecar.DaemonConnectionConnectParams{Network: network,
+		Purpose: sidecar.ConnectPurposeUseHere, Label: label})
+}
+
+// ur connect <label> --replace: where the person removes the app first, their yes, then the tokens ended and the sign-in.
+func runUrConnectReplace(ctx context.Context, cli *urCli, network string, options docopt.Opts) error {
+	label := urOptionString(options, "<label>")
+	// how its tokens end, as a disconnect's plan reads it: at a provider that ends no single token, on the person's page
+	plan := &sidecar.ConnectionDisconnectPlan{}
+	if err := callUrConnections(ctx, cli, sidecar.DaemonMethodConnectionsDisconnectPlan, &sidecar.DaemonConnectionLabelParams{Network: network, Label: label},
+		false, plan); err != nil {
+		return err
+	}
+	question := "Replace the connection %s? Its sign-in ends at the provider on all your devices, then your browser opens the provider's page to sign in again as the same account."
+	if len(plan.Pages) != 0 {
+		for _, page := range plan.Pages {
+			cli.printf("remove the app at %s first: the provider ends no single sign-in, so a lost device's stands until you do\n",
+				sidecar.HarnessSanitizeLine(page.Url))
+		}
+		question = "Did you remove the app there? Replace the connection %s by signing in again as the same account?"
+	}
+	yes, err := confirmOnTty(cli, fmt.Sprintf(question, sidecar.HarnessSanitizeLine(label)))
+	if err != nil {
+		return err
+	}
+	if !yes {
+		return errUrConnectNotChanged
+	}
+	return urConnectSignIn(ctx, cli, &sidecar.DaemonConnectionConnectParams{Network: network, Purpose: sidecar.ConnectPurposeReplace, Label: label})
 }
 
 // ur connect <label> --egress: the person's yes, then the Confirm method, which sets the route.
@@ -377,8 +415,7 @@ func urConnectClientSecret(cli *urCli) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	defer tty.Close()
-	fmt.Fprint(tty, "The client's secret, where the provider issued one (empty for none): ")
-	secret, err := tty.readSecretLine()
+	secret, err := tty.readSecretLine("The client's secret, where the provider issued one (empty for none): ")
 	fmt.Fprint(tty, "\n")
 	if err != nil {
 		return nil, err
@@ -386,8 +423,8 @@ func urConnectClientSecret(cli *urCli) ([]byte, error) {
 	return secret, nil
 }
 
-// The sign-in the person confirmed: connections.connect, its page opened as the daemon sends it; a disclosure it
-// needs first shown and acknowledged on /dev/tty, then asked once more.
+// The sign-in the person confirmed, its page opened as the daemon sends it; a disclosure it needs first shown and
+// acknowledged on /dev/tty, then asked once more.
 func urConnectSignIn(ctx context.Context, cli *urCli, params *sidecar.DaemonConnectionConnectParams) error {
 	connected := &sidecar.DaemonConnectionConnected{}
 	err := urConnectCall(ctx, cli, params, connected)

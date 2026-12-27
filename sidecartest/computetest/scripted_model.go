@@ -111,6 +111,12 @@ type ScriptedMatch struct {
 	ToolCallId string
 	// The call's last message is a tool's result whose text holds this.
 	ToolResultText string
+	// The newest tool's result answers the tool call of this id, and the model hasn't answered since. The Harness's
+	// own notes and a person's steer may follow it, which ToolCallId doesn't allow.
+	AfterToolCallId string
+	// A user message since the model's last answer holds this. The Harness's own notes may follow it, as they do a
+	// prompt that names its time, which UserText doesn't allow.
+	AfterUserText string
 }
 
 // One tool call a turn makes, with the id and arguments goldens read.
@@ -123,6 +129,8 @@ type ScriptedToolCall struct {
 	// The argument deltas tool_call_args carries, which join to Arguments; nil sends Arguments as one delta, none
 	// where it is empty.
 	ArgumentDeltas []string
+	// The text deltas sent after this call and before the next one, for an answer that goes on around its calls.
+	Text []string
 }
 
 // Where a turn's stream is cut, as a dropped connection or a crashed engine cuts one.
@@ -417,6 +425,21 @@ func (self *ScriptedModel) Calls() []*ScriptedCall {
 	return calls
 }
 
+// The call that took turn, a copy, or nil while none has. A caller's place among Calls says nothing of the turn it took,
+// since a refused call and its retries stand there too.
+func (self *ScriptedModel) Took(turn *ScriptedTurn) *ScriptedCall {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, call := range self.calls {
+		if 0 <= call.Turn && self.turns[call.Turn].turn == turn {
+			copied := *call
+			copied.Request = scriptedCloneRequest(call.Request)
+			return &copied
+		}
+	}
+	return nil
+}
+
 // Whether any request the model took holds needle, in any text, reasoning, tool call, tool result, tool definition,
 // schema or image byte: what a test asserts a model saw, or never saw. An empty needle is in every request.
 func (self *ScriptedModel) Saw(needle []byte) bool {
@@ -520,6 +543,30 @@ func (self *ScriptedMatch) holds(call *sidecar.InferCall) bool {
 			return false
 		}
 	}
+	if self.AfterToolCallId != "" {
+		var newest *sidecar.InferMessage
+		for _, message := range slices.Backward(call.Request.Messages) {
+			if message != nil && (message.Role == sidecar.InferRoleTool || message.Role == sidecar.InferRoleAssistant) {
+				newest = message
+				break
+			}
+		}
+		if newest == nil || newest.Role != sidecar.InferRoleTool || newest.ToolCallId != self.AfterToolCallId {
+			return false
+		}
+	}
+	if self.AfterUserText != "" {
+		said := false
+		for _, message := range slices.Backward(call.Request.Messages) {
+			if message != nil && message.Role == sidecar.InferRoleAssistant {
+				break
+			}
+			said = said || message != nil && message.Role == sidecar.InferRoleUser && strings.Contains(message.Text(), self.AfterUserText)
+		}
+		if !said {
+			return false
+		}
+	}
 	return true
 }
 
@@ -538,7 +585,7 @@ func (self *ScriptedToolCall) argumentDeltas() []string {
 func (self *ScriptedTurn) deltaCount() int {
 	count := len(self.Reasoning) + len(self.Text)
 	for _, toolCall := range self.ToolCalls {
-		count += len(toolCall.argumentDeltas())
+		count += len(toolCall.argumentDeltas()) + len(toolCall.Text)
 	}
 	return count
 }
@@ -560,6 +607,9 @@ func scriptedTurnCheck(turn *ScriptedTurn, index int, held []*scriptedTurnState)
 	for i, toolCall := range turn.ToolCalls {
 		if toolCall == nil || toolCall.Name == "" {
 			return invalid("tool call %d has no name", i+1)
+		}
+		if slices.Contains(toolCall.Text, "") {
+			return invalid("an empty delta after tool call %d", i+1)
 		}
 		if toolCall.ArgumentDeltas != nil {
 			if slices.Contains(toolCall.ArgumentDeltas, "") || strings.Join(toolCall.ArgumentDeltas, "") != toolCall.Arguments {
@@ -646,6 +696,11 @@ func (self *ScriptedModel) play(ctx context.Context, turn *ScriptedTurn, index i
 			Name:      toolCall.Name,
 			Arguments: toolCall.Arguments,
 		}})
+		for _, text := range toolCall.Text {
+			if err := delta(&sidecar.InferEvent{Kind: sidecar.InferEventText, Text: text}); err != nil {
+				return err
+			}
+		}
 	}
 	if err := at(); err != nil {
 		return err

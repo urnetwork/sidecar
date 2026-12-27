@@ -92,8 +92,50 @@ func (self *EvsRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, 
 	return &filtered, nil
 }
 
+// A directory below the root as an earlier read verified it at version, the ref's head, kept in memory: nil where none
+// is, or where the repo's listings need the checks that a read of its own makes. A search visits every directory, and
+// each would cost it a round trip that shows the same names.
+func (self *EvsRepo) listingKnownAt(refId Id, version uint64, directory string) *EvsListing {
+	row, err := self.repoRow()
+	if err != nil || row.GetKind() != protocol.RepoKind_REPO_KIND_GENERAL || AclRepoIsInbox(row) || len(row.GetPrefixRules()) != 0 {
+		return nil
+	}
+	held := self.client.epochs.cachedListing(self.repoId, refId, version, directory)
+	if directory == "" || held == nil || held.rows == nil {
+		return nil
+	}
+	listing := &EvsListing{RefId: refId, Path: directory, HeadVersion: version}
+	for name, row := range held.rows {
+		listing.Entries = append(listing.Entries, &EvsListEntry{Name: []byte(name), Kind: row.kind})
+	}
+	slices.SortFunc(listing.Entries, func(a *EvsListEntry, b *EvsListEntry) int { return bytes.Compare(a.Name, b.Name) })
+	return listing
+}
+
+// A directory's listing at version, the ref's head: one an earlier read verified, else one that another search reads now,
+// else the caller's own read.
+func (self *EvsRepo) listAt(ctx context.Context, refId Id, version uint64, args *EvsReadArgs) (*EvsListing, error) {
+	if listing := self.listingKnownAt(refId, version, args.Path); listing != nil {
+		return listing, nil
+	}
+	_, end, other := self.client.sharedReads.begin([]any{evsSharedListing{repoId: self.repoId, refId: refId, version: version, directory: args.Path}})
+	if other == nil {
+		defer end()
+		return self.List(ctx, args)
+	}
+	select {
+	case <-other:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if listing := self.listingKnownAt(refId, version, args.Path); listing != nil {
+		return listing, nil
+	}
+	return self.List(ctx, args)
+}
+
 // List's reading, past the listeners kind's refusal of a generic view, for a caller that takes no listed entry as a
-// verified slot (listeners_merge.go).
+// verified slot (listeners_repo_file.go).
 func (self *EvsRepo) list(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
 	refId, err := self.resolveRefId(ctx, args.RefName, args.RefId)
 	if err != nil {
@@ -137,8 +179,11 @@ func (self *EvsRepo) list(ctx context.Context, args *EvsReadArgs) (*EvsListing, 
 		return nil, ErrEvsOverlayBase
 	case args.Path == "" && verified.Absent:
 		// a ref no top-level name was written to: an empty root
-		return &EvsListing{RefId: refId, Path: args.Path, HeadVersion: result.head.Version}, nil
+		return &EvsListing{RefId: refId, Path: args.Path, HeadVersion: result.head.Version, headChain: result.head.Chain}, nil
 	case verified.Removal != nil, verified.Absent:
+		if keep != nil && verified.Removal == nil {
+			keep(ctx, result, verified, nil)
+		}
 		return nil, ErrEvsPathAbsent
 	case verified.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY):
 		return nil, fmt.Errorf("%w: a file, which ReadHead reads", ErrEvsTokenInvalid)
@@ -163,7 +208,7 @@ func (self *EvsRepo) list(ctx context.Context, args *EvsReadArgs) (*EvsListing, 
 		}
 		cached, followed = newEvsListedDirectory(result.head, opened), shown
 	}
-	listing := &EvsListing{RefId: refId, Path: args.Path, HeadVersion: result.head.Version}
+	listing := &EvsListing{RefId: refId, Path: args.Path, HeadVersion: result.head.Version, headChain: result.head.Chain}
 	if keep != nil {
 		rows := make([]*evsCachedListRow, 0, len(cached.rows))
 		for name, row := range cached.rows {

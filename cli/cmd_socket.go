@@ -116,6 +116,8 @@ func formatUrSocketStatus(status *sidecar.DaemonSocketStatus) string {
 		state = "draining"
 	case !status.Serving:
 		state = "not serving: the local target refuses"
+	case status.Offline:
+		state = "not reachable: " + sidecar.ErrSocketOffline.Error()
 	}
 	switch status.Kind {
 	case sidecar.DaemonSocketKindDial:
@@ -170,7 +172,7 @@ func runUrSocketListen(ctx context.Context, cli *urCli, address string, target s
 		return reply.ApprovalId, err
 	})
 	if err != nil {
-		return err
+		return cli.unansweredError(ctx, err, fmt.Sprintf("ur socket shows whether it listens, and ur socket drain %s ends it", address))
 	}
 	if where != "" {
 		cli.printf("approval pending: run %s, then run this listen again\n", where)
@@ -195,7 +197,7 @@ func runUrSocketDialForward(ctx context.Context, cli *urCli, address string, loc
 	status := &sidecar.DaemonSocketStatus{}
 	params := &sidecar.DaemonSocketDialParams{Network: network, Address: address, Listen: local}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodSocketDial, params, true, status); err != nil {
-		return err
+		return cli.unansweredError(ctx, err, fmt.Sprintf("ur socket shows whether it forwards, and ur socket drain %s ends it", address))
 	}
 	cli.printf("%s\n", formatUrSocketStatus(status))
 	if status.LanExposed {
@@ -214,10 +216,18 @@ func runUrSocketRelay(ctx context.Context, cli *urCli, address string) error {
 	hello.Socket = address
 	stream, closeSession, err := cli.openSocketSession(ctx, hello)
 	if err != nil {
-		return err
+		return urSocketOfflineError(err)
 	}
 	defer closeSession()
 	return cli.relaySocket(stream)
+}
+
+// err with what a person does next where the daemon has no connection to the platform, else err.
+func urSocketOfflineError(err error) error {
+	if !errors.Is(err, sidecar.ErrSocketOffline) {
+		return err
+	}
+	return fmt.Errorf("%w: `ur status` shows the hosts it reaches", err)
 }
 
 // A socket session past its status line: the daemon's dial answered ok, or its refusal as §9.9's error.

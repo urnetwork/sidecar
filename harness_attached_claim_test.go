@@ -149,6 +149,8 @@ func TestAttachedSessionClaimTakeover(t *testing.T) {
 	renewed := clock.Now().Add(179 * time.Second)
 	clock.Advance(89 * time.Second)
 	awaitSessionExpiryTimer(t, wait, clock, renewed)
+	// the next renewal, a second before that term ends
+	awaitSessionExpiryTimer(t, wait, clock, renewed.Add(-time.Second))
 	later.Advance(91 * time.Second)
 	clock.Advance(2 * time.Second)
 	refused()
@@ -315,13 +317,133 @@ func testAttachedSessionClaimQueue(t *testing.T, duringRecord bool) {
 	}
 }
 
-// A denied model may close an existing signed request with an explanation.
-// It can neither take the task nor renew its session just to send that reply.
+// A harness that exits takes its process and its pipe with it, and either may
+// be seen first. The run it worked on ends and the one behind it is refused, and
+// so they are where the harness goes on but its session here is over: its claim
+// lapsed, its policy cannot be read, or this device's own standing could not be
+// for a while. A session that another device took over keeps both.
+func TestAttachedSessionClaimClose(t *testing.T) {
+	for _, seen := range []string{"pipe", "process", "takeover", "lease", "policy", "standing"} {
+		ctx := t.Context()
+		_, a, b := testAttachedClaimPair(t)
+		if err := a.host.BindQueue(NewHarnessSessionQueue(nil)); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.host.Observe(ctx, a.relay, a.hook); err != nil {
+			t.Fatal(err)
+		}
+		row := a.host.sessions["session"].session
+		model := row.Models[0]
+		post := func() *AgentSendResult {
+			t.Helper()
+			sent, err := b.vault.postPerson(ctx, "fix", nil, &AgentAttachedRun{Op: "request", Offer: agentCardIdText(a.vault.place.sidecarId) + "/" + row.Session,
+				Model: "harness/" + row.Harness + "/" + model.Id, Effort: model.Efforts[0], Task: "read the project", WhenBusy: "queue"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return sent
+		}
+		card := func(sent *AgentSendResult) *attachedCard {
+			t.Helper()
+			thread, err := b.vault.agents.Thread(ctx, sent.RepoId, sent.Message.Thread)
+			if err != nil {
+				t.Fatal(err)
+			}
+			card, err := b.vault.card(ctx, thread, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return card
+		}
+		cut := post()
+		if task, err := a.host.Next(ctx, a.relay, "session", "hook", true); task == nil || err != nil {
+			t.Fatal("the session took no task", err)
+		}
+		behind := post()
+		if task, err := a.host.Next(ctx, a.relay, "session", "hook", false); task != nil || err != nil {
+			t.Fatal("a busy session took a second task", err)
+		}
+		if seen == "takeover" {
+			if err := b.host.Observe(ctx, b.relay, b.hook); !errors.Is(err, ErrSessionClaimHeld) {
+				t.Fatal("no initial claim conflict", err)
+			}
+			b.host.claims.clock.(*harnessTestClock).Advance(91 * time.Second)
+			if err := b.host.Observe(ctx, b.relay, b.hook); err != nil {
+				t.Fatal(err)
+			}
+		}
+		refused := func() {
+			t.Helper()
+			if task, err := a.host.Next(ctx, a.relay, "session", "hook", false); task != nil || !errors.Is(err, errAttachedStale) {
+				t.Fatalf("delivered to a session that is over, seen by its %s: %v", seen, err)
+			}
+		}
+		switch seen {
+		case "lease":
+			// whether its watcher or this step sees it first, it is over once this returns
+			a.host.sessions["session"].claim.lease.cancel()
+			refused()
+		case "policy":
+			a.host.eligible = func(context.Context, *attachedVault, *AttachedHarnessRelay) error {
+				return errors.New("the policy cannot be read")
+			}
+			a.hook.Start = false
+			if err := a.host.Observe(ctx, a.relay, a.hook); err == nil {
+				t.Fatal("a session under no readable policy was observed")
+			}
+			refused()
+		case "standing":
+			vault, clock := a.host.vault, newHarnessTestClock()
+			clock.now = a.host.clock.Now()
+			func() {
+				a.host.stateLock.Lock()
+				defer a.host.stateLock.Unlock()
+				a.host.clock = clock
+				a.host.vault = func() (*attachedVault, error) { return nil, errAttachedStale }
+				a.host.publish(ctx)
+			}()
+			refused()
+			if worked, waited := card(cut), card(behind); worked.finished() || waited.finished() {
+				t.Fatalf("a device without its standing answered: %+v, %+v", worked, waited)
+			}
+			func() {
+				a.host.stateLock.Lock()
+				defer a.host.stateLock.Unlock()
+				a.host.vault = vault
+			}()
+			clock.Advance(a.vault.agents.settings.WatchRetryWait)
+		default:
+			a.live.Store(false)
+			if seen == "process" {
+				refused()
+			}
+			if err := a.host.CloseRelay(ctx, a.relay); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if seen == "takeover" {
+			if worked, waited := card(cut), card(behind); worked.finished() || waited.finished() {
+				t.Fatalf("a session taken over lost its runs: %+v, %+v", worked, waited)
+			}
+			continue
+		}
+		if card := card(cut); card.State != "stopped" || card.Stopped != "session_closed" || card.Result != "" {
+			t.Fatalf("the run its session closed under, seen by its %s, reads %+v", seen, card)
+		}
+		if card := card(behind); card.State != "failed" || card.Reason != "session_closed: The session closed before it reached this task." {
+			t.Fatalf("the run that waited behind it, seen by its %s, reads %+v", seen, card)
+		}
+	}
+}
+
+// A denied model closes an existing signed request with an explanation and
+// takes nothing. The open session keeps its claim, so it takes a new task once
+// the model is allowed again.
 func TestAttachedSessionClaimFloor(t *testing.T) {
 	testAttachedSessionClaimFloor(t, false)
 }
 
-// Refreshing an advertisement must not renew a blocked session.
+// Refreshing an advertisement refuses what waits on a blocked session.
 func TestAttachedSessionClaimFloorAdvertisement(t *testing.T) {
 	testAttachedSessionClaimFloor(t, true)
 }
@@ -336,9 +458,13 @@ func testAttachedSessionClaimFloor(t *testing.T, refresh bool) {
 		key := &HarnessModelsKeyRead{Key: &HarnessModelsKey{TeeOnly: blocked.Load()}}
 		return NewComputeModelGate(nil, key, nil).allowsAttached(relay.Binary)
 	}
+	records := 0
 	a.hook.RecordStart = func(context.Context, AttachedTaskOrigin) error {
-		t.Fatal("the disabled model received a start")
-		return errAttachedStale
+		if blocked.Load() {
+			t.Error("the disabled model received a start")
+		}
+		records++
+		return nil
 	}
 	if err := a.host.BindQueue(NewHarnessSessionQueue(nil)); err != nil {
 		t.Fatal(err)
@@ -358,8 +484,8 @@ func testAttachedSessionClaimFloor(t *testing.T, refresh bool) {
 		t.Fatal("did not queue the admitted request", err)
 	}
 	blocked.Store(true)
-	if !a.host.holdsRegistration(ctx, a.vault, row) || a.host.holdsSession(ctx, a.vault, row) || row.claim.lease.vault.attachedAdmit(ctx) {
-		t.Fatal("a refusal could start or renew the attachment")
+	if !a.host.holdsRegistration(ctx, a.vault, row) || a.host.holdsSession(ctx, a.vault, row) {
+		t.Fatal("a refusal ended the registration or admitted work")
 	}
 	if refresh {
 		a.host.stateLock.Lock()
@@ -376,8 +502,17 @@ func testAttachedSessionClaimFloor(t *testing.T, refresh bool) {
 		t.Fatal(err)
 	}
 	card, err := b.vault.card(ctx, thread, nil)
-	if err != nil || card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: Not private is off") || row.claim.lease.live() {
-		t.Fatal("missing final policy refusal or unreleased claim", err)
+	if err != nil || card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: Not private is off") ||
+		a.host.sessions["session"] != row || !row.claim.lease.live() || records != 0 {
+		t.Fatal("missing final policy refusal or lost session", err)
+	}
+	blocked.Store(false)
+	request.WhenBusy = "auto"
+	if _, err := b.vault.postPerson(ctx, "fix", nil, request); err != nil {
+		t.Fatal(err)
+	}
+	if task, err := a.host.Next(ctx, a.relay, "session", "hook", true); err != nil || task == nil || task.Text != "read the project" || records != 1 {
+		t.Fatalf("the open session took no new task (%+v, %d recordings): %v", task, records, err)
 	}
 }
 

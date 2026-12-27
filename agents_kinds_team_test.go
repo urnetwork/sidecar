@@ -58,7 +58,13 @@ func TestAclTeamStartFeatureBlocks(t *testing.T) {
 	// every feature but agent_repos, compute_policy, listeners and enclaves, whose blocks acl_compute_resources_test.go,
 	// acl_compute_listeners_test.go and acl_compute_attach_test.go hold, adds nothing
 	if !bytes.Equal(AclTeamStartDocumentFor(AuthFeatureImplicitTagOwners), off) {
-		t.Fatal("a feature with no block changed the document")
+		t.Fatal("a feature with no block of its own changed the document")
+	}
+	// the ssh rule needs enclaves beside compute_policy
+	if both := AclTeamStartDocumentFor(AuthFeatureEnclaves | AuthFeatureComputePolicy); !bytes.Contains(both, []byte(`"allow": ["ssh"]`)) ||
+		bytes.Contains(AclTeamStartDocumentFor(AuthFeatureComputePolicy), []byte(`"ssh"`)) ||
+		bytes.Contains(AclTeamStartDocumentFor(AuthFeatureEnclaves), []byte(`"ssh"`)) || bytes.Contains(both, []byte("// +")) {
+		t.Fatalf("the ssh rule stands without both its features, or not with them:\n%s", both)
 	}
 	for _, source := range []string{
 		"a\n// +agent_repos\nb\n// +listeners\nc\n// -listeners\n// -agent_repos\n",
@@ -66,6 +72,8 @@ func TestAclTeamStartFeatureBlocks(t *testing.T) {
 		"a\n// -agent_repos\n",
 		"a\n// +agent_repos\nb\n",
 		"a\n// +agent_repos\nb\n// -listeners\n",
+		"a\n// +agent_repos+listeners\nb\n// -agent_repos\n",
+		"a\n// +agent_repos+\nb\n// -agent_repos+\n",
 	} {
 		if _, err := aclTeamStartDocumentFor([]byte(source), AuthFeatureAgentRepos); err == nil {
 			t.Errorf("a malformed source taken: %q", source)

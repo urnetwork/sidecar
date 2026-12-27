@@ -8,7 +8,8 @@
 //	        held, the balance the states read, promo, §9.9's state by its word and the account's version, both
 //	        auto-renew modes with whether threshold is off and why, whether this caller may buy (§9.10) and whether
 //	        credits are on sale (Q-BAL-13), so the apps offer credit only where both hold, from low on the
-//	        enclaves a suspension would stop and the indexer enclave's days left, the hosted store's retention
+//	        enclaves a suspension would stop and the indexer enclave's days left, the enclaves whose next month
+//	        available can't cover within 3 days of its start (§48.13), the hosted store's retention
 //	        reserve, null where the network has none (DESIGN-SECOND-PASS.md §48.11, §48.18): what it holds, the held
 //	        bytes and target of its last hourly recompute, and whether the balance funded it, which `ur compute
 //	        status`, T7, ST3 and the estimate before a write that adds more than 1 credit read, and the date the free
@@ -40,19 +41,25 @@ func init() {
 
 // GET /compute/balance's answer.
 type ComputeBalanceAnswer struct {
-	AvailableNanoUsd int64                 `json:"available_nano_usd"`
-	HeldNanoUsd      int64                 `json:"held_nano_usd"`
-	BalanceNanoUsd   int64                 `json:"balance_nano_usd"`
-	PromoNanoUsd     int64                 `json:"promo_nano_usd"`
-	State            string                `json:"state"`
-	Version          int64                 `json:"version"`
-	AutoRenew        *ComputeAutoRenewBody `json:"auto_renew"`
-	MayBuy           bool                  `json:"may_buy"`
+	AvailableNanoUsd int64  `json:"available_nano_usd"`
+	HeldNanoUsd      int64  `json:"held_nano_usd"`
+	BalanceNanoUsd   int64  `json:"balance_nano_usd"`
+	PromoNanoUsd     int64  `json:"promo_nano_usd"`
+	State            string `json:"state"`
+	Version          int64  `json:"version"`
+	// When the account entered its state, Unix milliseconds: what a device sets an enclave's stop against (§11.11);
+	// absent where no change of a state set it.
+	StateTimeMs *int64                `json:"state_time_ms,omitempty"`
+	AutoRenew   *ComputeAutoRenewBody `json:"auto_renew"`
+	MayBuy      bool                  `json:"may_buy"`
 	// ComputeApiCaller.BuysSignedIn; absent for every other caller.
-	BuysSignedIn     bool                       `json:"buys_signed_in,omitempty"`
-	SalesOpen        bool                       `json:"sales_open"`
+	BuysSignedIn bool `json:"buys_signed_in,omitempty"`
+	SalesOpen    bool `json:"sales_open"`
+	// A device's, where api takes its owner's own sign-in for a purchase (OwnerSignsIn).
+	OwnerSignIn      bool                       `json:"owner_sign_in,omitempty"`
 	AtRiskEnclaveIds []operator.Id              `json:"at_risk_enclave_ids"`
 	IndexerDaysLeft  *int64                     `json:"indexer_days_left,omitempty"`
+	MonthsDue        []*ComputeMonthDueBody     `json:"months_due,omitempty"`
 	UpdateTimeMs     int64                      `json:"update_time_ms"`
 	StorageReserve   *ComputeStorageReserveBody `json:"storage_reserve"`
 	// Unix milliseconds; absent outside a suspension.
@@ -78,6 +85,14 @@ type ComputePeriodBody struct {
 // What ?with= asks for beside the balance.
 const ComputeBalanceWithPeriod = "period"
 
+// An enclave whose reserved month ends within MonthReserveWarning, what its next month needs and available can't cover
+// (§48.13). The device names the enclave.
+type ComputeMonthDueBody struct {
+	EnclaveId   operator.Id `json:"enclave_id"`
+	NeedNanoUsd int64       `json:"need_nano_usd"`
+	PeriodEndMs int64       `json:"period_end_ms"`
+}
+
 // The balance's storage_reserve.
 type ComputeStorageReserveBody struct {
 	AmountNanoUsd int64 `json:"amount_nano_usd"`
@@ -101,8 +116,17 @@ func ComputeBalanceAnswerOf(balance *controller.ComputeBalanceState, autoRenew *
 		AtRiskEnclaveIds: append([]operator.Id{}, balance.AtRiskEnclaveIds...),
 		IndexerDaysLeft:  balance.IndexerDaysLeft,
 	}
+	for _, month := range balance.MonthsDue {
+		answer.MonthsDue = append(answer.MonthsDue, &ComputeMonthDueBody{
+			EnclaveId: month.EnclaveId, NeedNanoUsd: month.NeedNanoUsd, PeriodEndMs: month.PeriodEnd.UnixMilli(),
+		})
+	}
 	if !balance.UpdateTime.IsZero() {
 		answer.UpdateTimeMs = balance.UpdateTime.UnixMilli()
+	}
+	if balance.StateTime != nil {
+		stateTimeMs := balance.StateTime.UnixMilli()
+		answer.StateTimeMs = &stateTimeMs
 	}
 	if balance.StorageDeleteTime != nil {
 		deleteTimeMs := balance.StorageDeleteTime.UnixMilli()
@@ -136,6 +160,7 @@ func (self *ComputeBalanceAnswer) forCaller(caller *ComputeApiCaller) *ComputeBa
 	self.StorageDeleteNotice = self.StorageDeleteTimeMs != nil && self.State == model.ComputeAccountStateSuspended.String() &&
 		self.StorageReserve != nil && 0 < self.StorageReserve.HeldBytes &&
 		caller.managesBilling()
+	self.OwnerSignIn = caller.OwnerSignsIn()
 	return self
 }
 
@@ -154,7 +179,7 @@ func NewComputeBalanceHandler(settings *model.ComputeLedgerSettings) ComputeApiH
 				read = controller.ComputeBalanceWithPeriodOf
 			}
 		}
-		balance, err := read(env, ctx, settings, caller.NetworkId)
+		balance, err := read(env, ctx, controller.ComputeCreditTermsOf(settings), caller.NetworkId)
 		if err != nil {
 			return nil, err
 		}

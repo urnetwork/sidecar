@@ -66,6 +66,12 @@ func TestEvsMemberRequiresScopedConsent(t *testing.T) {
 	cases := []testCase{
 		{name: "scoped admission", features: AuthFeatureEnclaves, want: true},
 		{name: "enclaves feature off"},
+		{name: "in the person's own cloud, with a disk that outlives it", features: AuthFeatureEnclaves, edit: func(_ *aclTestFixture, row *bridge.SidecarRow, _ Id) {
+			row.Capabilities |= configCapabilityPersistentDisk
+		}, want: true},
+		{name: "a disk and read_only beside it", features: AuthFeatureEnclaves, edit: func(_ *aclTestFixture, row *bridge.SidecarRow, _ Id) {
+			row.Capabilities |= configCapabilityPersistentDisk | uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
+		}},
 		{name: "no scoped signature", features: AuthFeatureEnclaves, edit: func(_ *aclTestFixture, row *bridge.SidecarRow, _ Id) {
 			row.AdmissionSigners = nil
 		}},
@@ -139,6 +145,9 @@ func TestEvsMemberRequiresScopedConsent(t *testing.T) {
 		acl := testPredicateState(t, fixture, c.features)
 		if got := acl.EvsMember(incarnationId, memberId, aclTestNow); got != c.want {
 			t.Errorf("%s: evs membership %t, want %t", c.name, got, c.want)
+		}
+		if acl.ConsentedFor(incarnationId, memberId) {
+			t.Errorf("%s: the tagged incarnation counts as a consented device", c.name)
 		}
 		rights := acl.EvsAccess(AclSidecarSubject(incarnationId), vaultId, AclTokenAudienceEvs, aclTestNow).Rights
 		if acl.HoldsSponsorVault(incarnationId, aclTestNow) != c.want ||

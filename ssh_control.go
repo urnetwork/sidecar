@@ -53,6 +53,8 @@ type sshPersonSession struct {
 	queue  []*SshTerminalEvent
 	queued int64
 	done   bool
+	// why the exchange with the enclave ended, set before life does
+	ended error
 }
 
 // The authenticated person's own native UI is the only in-process
@@ -155,8 +157,12 @@ func (self *sshPersonTerminals) preview(ctx context.Context, raw json.RawMessage
 	if _, err := op.scope(settings, HarnessPersonOrigin()); err != nil || settings.CommandReviewTimeout <= 0 {
 		return nil, ErrSshCommandRefused
 	}
-	route, err := core.resolveSshCommand(ctx, request.Host, request.User)
-	if err != nil || !self.current(ctx) || !route.current(ctx) {
+	// the review shows the name the person typed, an import's own among them (DESIGN-COMPUTE 43.11), with the enclave's id
+	route, err := core.resolveSshCommand(ctx, core.typedEnclaveName(ctx, request.Host), request.User)
+	if err != nil {
+		return nil, sshEnclaveRefusalOf(err, ErrSshCommandRefused)
+	}
+	if !self.current(ctx) || !route.current(ctx) {
 		return nil, ErrSshCommandRefused
 	}
 	review := SshReview{Reference: NewId().String(), Network: route.target.NetworkId.String(), Host: request.Host, EnclaveId: route.target.EnclaveId.String(),
@@ -229,7 +235,9 @@ func (self *sshPersonTerminals) open(ctx context.Context, raw json.RawMessage) (
 	delete(self.sessions, id)
 	self.lock.Unlock()
 	view.close()
-	return nil, ErrSshCommandRefused
+	view.lock.Lock()
+	defer view.lock.Unlock()
+	return nil, sshEnclaveRefusalOf(view.ended, ErrSshCommandRefused)
 }
 
 // Silent shells must also stop when the controlling process or the
@@ -292,7 +300,10 @@ func (self *sshPersonSession) run(op sshOperation, opened chan<- struct{}) {
 		}
 	}
 	clock.AfterFunc(settings.CommandRecheckInterval, check)
-	if self.route.invoke(self.ctx, client) != nil {
+	if err := self.route.invoke(self.ctx, client); err != nil {
+		self.lock.Lock()
+		self.ended = err
+		self.lock.Unlock()
 		self.close()
 		return
 	}

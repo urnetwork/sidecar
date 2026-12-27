@@ -1,13 +1,17 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !js && !ios_extension && !sidecar_http && !sidecar_page
+
+// HostDirectory and FollowDirectory: whose log and evs client the directory stands on.
 
 package sidecar
 
 import (
+	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -15,299 +19,385 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A hosted directory whose statements go to a scripted api, over a network's log.
-func newTestHostedDirectory(t *testing.T) (*hostedDirectory, *testActAuthority, *testDeltaApi, *testConfigNet) {
-	t.Helper()
-	net := newTestConfigNet(t)
-	sidecar, authority, deltaApi := newActTestSidecar(t)
-	config := &ConfigClient{}
-	config.configLog.Store(net.log)
-	return &hostedDirectory{sidecar: sidecar, config: config}, authority, deltaApi, net
-}
-
-// An approval's grant is the RepoGrant as approved: that repo, subject, role and end, signed with nothing posted, then
-// posted once with the bytes signed.
-func TestHostedDirectorySignsTheGrantAsApproved(t *testing.T) {
-	hosted, _, deltaApi, _ := newTestHostedDirectory(t)
-	access := &DirectoryRepoAccess{RepoId: NewId(), Subject: NewId(), Role: uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_READER), ExpiresMillis: 1893456000000}
-	signedBytes, err := hosted.SignRepoAccess(t.Context(), access)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
-		t.Fatalf("%d statements posted before the decision was kept", len(posts))
-	}
-	signed, grant := &bridge.Signed{}, &protocol.RepoGrant{}
-	if err := proto.Unmarshal(signedBytes, signed); err != nil {
-		t.Fatal(err)
-	}
-	if err := proto.Unmarshal(signed.GetBody(), grant); err != nil {
-		t.Fatal(err)
-	}
-	if signed.GetType() != uint32(bridge.SignedType_SIGNED_REPO_GRANT) || Id(grant.GetRepoId()) != access.RepoId || Id(grant.GetSubject()) != access.Subject ||
-		grant.GetRole() != protocol.RepoGrantRole_REPO_GRANT_ROLE_READER || grant.GetExpires() != access.ExpiresMillis {
-		t.Fatalf("signed %v", grant)
-	}
-	position, err := hosted.FileStatement(t.Context(), signedBytes)
-	posts := deltaApi.postsSoFar()
-	if err != nil || position == 0 || len(posts) != 1 || string(posts[0]) != string(signedBytes) {
-		t.Fatalf("position %d, %d posts, %v", position, len(posts), err)
-	}
-}
-
-// Where the log asks the person's presence, an approval with no check, or with one they put away, signs nothing.
-func TestHostedDirectoryAsksThePersonsPresence(t *testing.T) {
-	hosted, authority, deltaApi, _ := newTestHostedDirectory(t)
-	addTestPresenceKey(t, authority)
-	authority.covered[bridge.SignedType_SIGNED_REPO_GRANT] = true
-	access := &DirectoryRepoAccess{RepoId: NewId(), Subject: NewId(), Role: uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER)}
-	if _, err := hosted.SignRepoAccess(t.Context(), access); !errors.Is(err, ErrSidecarActPresence) {
-		t.Errorf("with no check: %v", err)
-	}
-	asked := 0
-	putAway := context.WithValue(t.Context(), directoryDecideCheckKey{}, SidecarPresenceCheck(func(countersignedBytes []byte) (*bridge.WebAuthnEvidence, error) {
-		asked += 1
-		return nil, errors.New("put away")
-	}))
-	if _, err := hosted.SignRepoAccess(putAway, access); !errors.Is(err, ErrSidecarActPresence) || asked != 1 {
-		t.Errorf("put away, asked %d times: %v", asked, err)
-	}
-	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
-		t.Errorf("%d statements posted", len(posts))
-	}
-}
-
-// In a browser an approval takes the person's key though the log asks none of it: with no key, one they put away or
-// another's, nothing is signed, and the grant carries the key's signature over itself.
-func TestHostedDirectoryOfABrowserTakesThePersonsKey(t *testing.T) {
-	hosted, authority, deltaApi, _ := newTestHostedDirectory(t)
-	hosted.keyed = true
-	key, keyId := addTestPresenceKey(t, authority)
-	access := &DirectoryRepoAccess{RepoId: NewId(), Subject: NewId(), Role: uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_READER), ExpiresMillis: 1893456000000}
-	sign := func(check SidecarPresenceCheck) ([]byte, error) {
-		return hosted.SignRepoAccess(context.WithValue(t.Context(), directoryDecideCheckKey{}, check), access)
-	}
-	seen := []byte{}
-	unknown := sha256.Sum256([]byte("another key"))
-	for name, check := range map[string]SidecarPresenceCheck{
-		"no check":    nil,
-		"put away":    func([]byte) (*bridge.WebAuthnEvidence, error) { return nil, errors.New("put away") },
-		"no evidence": func([]byte) (*bridge.WebAuthnEvidence, error) { return nil, nil },
-		"another key": testPresenceCheck(t, key, unknown[:], &seen),
-	} {
-		if signedBytes, err := sign(check); !errors.Is(err, ErrSidecarActPresence) || signedBytes != nil {
-			t.Errorf("%s: %d bytes, %v", name, len(signedBytes), err)
-		}
-	}
-	signedBytes, err := sign(testPresenceCheck(t, key, keyId, &seen))
-	if err != nil {
-		t.Fatal(err)
-	}
-	signed := &bridge.Signed{}
-	if err := proto.Unmarshal(signedBytes, signed); err != nil {
-		t.Fatal(err)
-	}
-	if err := VerifyPresenceCountersignature(signed, bridge.SignedPurposeAcl, authority.LiveKeys(Id{})[0]); err != nil {
-		t.Errorf("the key's signature over the grant: %v", err)
-	}
-	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
-		t.Errorf("%d statements posted", len(posts))
-	}
-}
-
-// What a directory request doesn't give is never signed, filed or spent: one member's own repo, a worker's ports and a
-// socket, and any statement but a RepoGrant.
-func TestHostedDirectoryGivesReposAlone(t *testing.T) {
-	hosted, _, deltaApi, _ := newTestHostedDirectory(t)
-	if _, err := hosted.SignRepoAccess(t.Context(), &DirectoryRepoAccess{RepoId: NewId(), Subject: NewId(), Role: 2, OwnerBound: true}); !errors.Is(err, ErrDirectoryAccessNotGiven) {
-		t.Errorf("a member's own repo: %v", err)
-	}
-	if _, err := hosted.SignReachDecision(t.Context(), nil, NewId(), 0); !errors.Is(err, ErrDirectoryAccessNotGiven) {
-		t.Errorf("a reach decision: %v", err)
-	}
-	if err := hosted.ActivateReach(t.Context(), nil, nil); !errors.Is(err, ErrDirectoryAccessNotGiven) {
-		t.Errorf("a reach approval spent: %v", err)
-	}
-	other, err := proto.Marshal(&bridge.Signed{Type: uint32(bridge.SignedType_SIGNED_REPO_ADMIN)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, signedBytes := range [][]byte{nil, other, []byte("no statement")} {
-		if _, err := hosted.FileStatement(t.Context(), signedBytes); !errors.Is(err, ErrDirectoryAccessNotGiven) {
-			t.Errorf("filing another statement: %v", err)
-		}
-	}
-	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
-		t.Errorf("%d statements posted", len(posts))
-	}
-}
-
-// The asker takes an approval only by the log: the statement's own bytes at its own position.
-func TestHostedDirectoryHoldsAStatementByItsLogEntry(t *testing.T) {
-	hosted, _, _, net := newTestHostedDirectory(t)
-	repoId := net.createGeneralRepo("a project")
-	member, _ := net.consentedMember("a teammate")
-	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{
-		Header: net.header(), RepoId: repoId.Bytes(), Subject: member.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER,
-	})
-	state := net.log.State()
-	signed, err := state.StatementAt(state.n)
-	if err != nil || signed == nil {
-		t.Fatalf("the newest statement: %d bytes, %v", len(signed), err)
-	}
-	sum := sha256.Sum256(signed)
-	held := func(sum []byte, position uint64) bool {
-		t.Helper()
-		answer, err := hosted.StatementHeld(t.Context(), sum, position)
+// A grant whose post api did not answer is signed and goes again, so its decision is pending and never refused; one that
+// api refuses is refused.
+func TestDirectoryHostStatementAnswerLost(t *testing.T) {
+	for answer, want := range map[string]error{"lost": ErrSidecarActPending, "refused": ErrSidecarActRefused} {
+		sidecar, _, api := newActTestSidecar(t)
+		api.answersNext(answer)
+		body, err := proto.Marshal(&protocol.RepoGrant{Header: &bridge.StatementHeader{NotAfterMs: sidecar.clock.Now().Add(time.Hour).UnixMilli()}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return answer
-	}
-	if !held(sum[:], state.n) {
-		t.Error("the statement at its position is not held")
-	}
-	if held(sum[:], state.n-1) {
-		t.Error("held at another statement's position")
-	}
-	if held(sum[:], state.n+1) {
-		t.Error("held past what this device has read")
-	}
-	if held(make([]byte, sha256.Size), state.n) {
-		t.Error("another statement is held there")
-	}
-}
-
-// A tool's and a program's call is no person's.
-func TestDirectoryPersonCall(t *testing.T) {
-	if err := directoryPersonCall(t.Context()); err != nil {
-		t.Errorf("a person's call: %v", err)
-	}
-	tool := context.WithValue(t.Context(), harnessCallContextKey{}, &HarnessCall{})
-	for name, ctx := range map[string]context.Context{"a program's": withSidecarProgramCaller(t.Context()), "a tool's": tool} {
-		if err := directoryPersonCall(ctx); !errors.Is(err, ErrDirectoryPersonOnly) {
-			t.Errorf("%s call: %v", name, err)
+		signed, err := proto.Marshal(&bridge.Signed{Type: uint32(bridge.SignedType_SIGNED_REPO_GRANT), Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		position, err := (&directoryHost{sidecar: sidecar}).FileStatement(t.Context(), signed)
+		if position != 0 || !errors.Is(err, want) || errors.Is(err, ErrSidecarActPending) == errors.Is(err, ErrSidecarActRefused) {
+			t.Errorf("a grant whose answer was %s stands at %d with %v, want %v", answer, position, err, want)
+		}
+		pending, err := sidecar.pendingStatements()
+		if err != nil || (len(pending) == 1) != (want == ErrSidecarActPending) {
+			t.Errorf("a grant whose answer was %s leaves %d statements to post again: %v", answer, len(pending), err)
 		}
 	}
 }
 
-// A new repo is shown to the team only as its person chose: by the name they gave it, or as private, whose marker keeps
-// the choice. The ones a device makes by itself, and mail inboxes, are not.
-func TestCreatedRepoShown(t *testing.T) {
-	kind := protocol.RepoKind_REPO_KIND_GENERAL
-	shown := []*EvsRepoCreated{
-		{Kind: kind, DisplayName: "Design notes", Confirmed: true},
-		{Kind: kind, Private: true, Confirmed: true},
-		{Kind: kind, Private: true},
-	}
-	unshown := []*EvsRepoCreated{
-		nil,
-		{Kind: kind},
-		{Kind: kind, Confirmed: true},
-		{Kind: kind, DisplayName: "Design notes"},
-		{Kind: kind, DisplayName: "Support", Confirmed: true, GroupInbox: true},
-	}
-	for index, created := range shown {
-		if !createdRepoShown(created) {
-			t.Errorf("choice %d is not kept", index)
+// A grant whose answer was lost is posted again by itself, and the directory hears of it once that post is answered, the
+// log having taken the grant or refused it: not while the answer is lost again, and of nothing that an act signed.
+func TestDirectoryHostHearsOnceItsGrantIsAnswered(t *testing.T) {
+	heard := [][]byte{}
+	goOn := directoryGrantAnswered
+	t.Cleanup(func() { directoryGrantAnswered = goOn })
+	directoryGrantAnswered = func(self *Sidecar, signed []byte) { heard = append(heard, signed) }
+	for _, answer := range []string{"ok", "refused"} {
+		sidecar, _, api := newActTestSidecar(t)
+		heard = heard[:0]
+		body, err := proto.Marshal(&protocol.RepoGrant{Header: &bridge.StatementHeader{NotAfterMs: sidecar.clock.Now().Add(time.Hour).UnixMilli()}})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	for index, created := range unshown {
-		if createdRepoShown(created) {
-			t.Errorf("repo %d is shown with nobody's choice", index)
+		signed, err := proto.Marshal(&bridge.Signed{Type: uint32(bridge.SignedType_SIGNED_REPO_GRANT), Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		api.answersNext("lost", "lost", "lost", answer)
+		if _, err := (&directoryHost{sidecar: sidecar}).FileStatement(t.Context(), signed); !errors.Is(err, ErrSidecarActPending) {
+			t.Fatalf("a grant whose answer was lost: %v", err)
+		}
+		act, err := sidecar.newAct(SidecarActConfirmed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := act.Add(bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{RepoId: NewId().Bytes(), Subject: NewId().Bytes()}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := act.Run(t.Context(), nil); !errors.Is(err, ErrSidecarActPending) {
+			t.Fatalf("an act whose answer was lost: %v", err)
+		}
+		// the act's goes first, and its answer is lost once more; the directory's grant is answered
+		if err := sidecar.PostPendingStatements(t.Context()); err == nil {
+			t.Fatal("a post whose answer is lost answered no error")
+		}
+		if len(heard) != 1 || !bytes.Equal(heard[0], signed) {
+			t.Fatalf("the directory hears of %d grants once the log answered %s", len(heard), answer)
+		}
+		if err := sidecar.PostPendingStatements(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if pendings, err := sidecar.pendingStatements(); err != nil || len(pendings) != 0 || len(heard) != 1 {
+			t.Fatalf("%d statements pending, and the directory heard of %d: %v", len(pendings), len(heard), err)
 		}
 	}
 }
 
-// With members' requests off, a full core starts no directory: nothing is filed, sent or bound, though the network is a
-// team's and this is its owner's device. A request, a decision and a cancel are refused even where a directory stands,
-// and no new repo is offered to a team that has none.
-func TestAccessRequestsOffFilesSendsAndBindsNothing(t *testing.T) {
-	owner, follower, _, config := newTestApprovalHost(t)
-	if !owner.settings.Directory.AccessRequests {
-		t.Fatal("members' requests are off by default")
+// Ends a wait at the first line of a log that holds text.
+type testHeardLogger struct {
+	Logger
+	text  string
+	heard func()
+}
+
+func (self *testHeardLogger) Infof(format string, args ...any) {
+	if strings.Contains(format, self.text) {
+		self.heard()
 	}
-	owner.settings.Directory.AccessRequests = false
-	owner.storage.limits.limits = &QuotaLimits{Tier: quotaTierTeam}
-	routes := []string{}
-	evs := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		routes = append(routes, request.Method+" "+request.URL.Path)
-	}), newEvsTestStore(t))
-	remove, err := follower.hostDirectory(nil, config, evs.client)
+}
+
+// An app's host takes up, as it starts, a decision that its last run left unfinished: it reads the directory for it, here
+// one that no longer admits this device, which the log is told of. A daemon's host leaves that to its loop's first sync.
+func TestFollowDirectoryTakesUpDecisionsAtAnAppsStart(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	networkId := testNetworkId
+	ctx, cancel := context.WithTimeout(t.Context(), removeTestAwaitTimeout)
+	defer cancel()
+	heard := false
+	sidecar := &Sidecar{instance: instance, settings: validSidecarSettings(), networkId: &networkId, log: &testHeardLogger{
+		Logger: NewNoopLogger(), text: "a decision made before this start", heard: func() {
+			heard = true
+			cancel()
+		},
+	}}
+	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, bridge.SigningPublicKeySize)}
+	ledger, err := sidecar.ApprovalLedger()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer remove()
-	if owner.Directory() != nil {
-		t.Error("a directory shows")
+	now := sidecar.settings.ClockOrReal().Now()
+	intent := &directoryDecideIntent{Outcome: uint32(DirectoryOutcomeDenied), NotAfterMillis: now.Add(time.Hour).UnixMilli()}
+	if err := NewDirectoryDecideJournal(ledger).append(NewId(), DirectoryDecideStepIntent, intent, NewId(), now.UnixMilli()); err != nil {
+		t.Fatal(err)
 	}
-	repositories := &gitRepositorySidecarNetwork{sidecar: owner}
-	if repositories.hasTeam() {
-		t.Error("a new repository is offered to the team")
+	world := newTestConfigClientWorld(t)
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: world.net.header(), RepoId: testConfigId("directory repo").Bytes(), Kind: protocol.RepoKind_REPO_KIND_DIRECTORY,
+	})
+	world.publish()
+	config := world.client(nil)
+	world.caughtUp(config)
+	evs := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
+	if err := sidecar.FollowDirectory(ctx, &DirectoryHostArgs{Config: config, Evs: evs}); err != nil {
+		t.Fatal(err)
 	}
-	if requests := owner.BindDirectoryRequests(&DirectoryRequestsBinding{Statements: &hostedDirectory{sidecar: owner, config: config}}); requests != nil {
-		t.Error("the requests are bound")
+	if !heard {
+		t.Fatal("the app's start left a decision of its last run to the next ask")
 	}
-	client, err := owner.DirectoryClient()
+}
+
+// A grant that meets the store's holder away is no refusal: the decision's journal files the same bytes once the holder
+// answers, so its person is told that it goes again, and nothing of it waits among the pending statements.
+func TestDirectoryHostStatementHolderAway(t *testing.T) {
+	sidecar, _, api := newActTestSidecar(t)
+	api.answersNext("away")
+	body, err := proto.Marshal(&protocol.RepoGrant{Header: &bridge.StatementHeader{NotAfterMs: sidecar.clock.Now().Add(time.Hour).UnixMilli()}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	team := NewDirectoryAuthTestNetwork(t)
-	client.Bind(nil, func() DirectoryAuthView { return team.View() })
-	if bound := client.Requests().bound(); bound.Statements != nil || bound.Limits != nil || bound.Receipts != nil {
-		t.Errorf("bound: %+v", bound)
+	signed, err := proto.Marshal(&bridge.Signed{Type: uint32(bridge.SignedType_SIGNED_REPO_GRANT), Body: body})
+	if err != nil {
+		t.Fatal(err)
 	}
-	ask := &DirectoryRequestAsk{Target: &protocol.RequestTarget{RepoId: NewId().Bytes()}, FiledBy: DirectoryFiledByPerson}
-	if filed, err := client.Request(t.Context(), ask); err == nil {
-		t.Errorf("a request was filed: %+v", filed)
+	host := &directoryHost{sidecar: sidecar}
+	if position, err := host.FileStatement(t.Context(), signed); position != 0 || !errors.Is(err, ErrSidecarActPending) || errors.Is(err, ErrSidecarActRefused) {
+		t.Fatalf("a grant with the holder away stands at %d with %v", position, err)
 	}
-	for _, approve := range []bool{true, false} {
-		if decided, err := client.Decide(t.Context(), &DirectoryDecideArgs{RequestId: NewId(), Approve: approve}); err == nil {
-			t.Errorf("a decision was taken: %+v", decided)
+	if pending, err := sidecar.pendingStatements(); err != nil || len(pending) != 0 {
+		t.Fatalf("%d statements wait with the holder away: %v", len(pending), err)
+	}
+	if position, err := host.FileStatement(t.Context(), signed); err != nil || position == 0 {
+		t.Fatalf("filed once the holder answers: %d, %v", position, err)
+	}
+	if posts := api.postsSoFar(); len(posts) != 2 || !bytes.Equal(posts[0], signed) || !bytes.Equal(posts[1], signed) {
+		t.Fatalf("%d posts, not the signed bytes twice", len(posts))
+	}
+}
+
+// A grant that landed while its answer was lost is held by the log at the entry it took, however late this device asks
+// again; past its not_after one that the log does not hold is refused.
+func TestDirectoryHostStatementLandedBeforeItsAnswerWasLost(t *testing.T) {
+	for _, landedAt := range []uint64{0, 41} {
+		sidecar, authority, api := newActTestSidecar(t)
+		t.Cleanup(sidecar.InstallAuthority(&ownProposalProgress{SidecarAuthority: authority, landedAt: landedAt}))
+		api.answersNext("lost")
+		body, err := proto.Marshal(&protocol.RepoGrant{Header: &bridge.StatementHeader{NotAfterMs: sidecar.clock.Now().Add(time.Hour).UnixMilli()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := proto.Marshal(&bridge.Signed{Type: uint32(bridge.SignedType_SIGNED_REPO_GRANT), Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		host := &directoryHost{sidecar: sidecar}
+		if position, err := host.FileStatement(t.Context(), signed); position != 0 || !errors.Is(err, ErrSidecarActPending) {
+			t.Fatalf("a grant whose answer was lost stands at %d with %v", position, err)
+		}
+		sidecar.clock.(*identityTestClock).advance(2 * time.Hour)
+		position, err := host.FileStatement(t.Context(), signed)
+		if position != landedAt || errors.Is(err, ErrSidecarActRefused) != (landedAt == 0) || (err == nil) != (landedAt != 0) {
+			t.Fatalf("past its not_after a grant that landed at %d stands at %d with %v", landedAt, position, err)
 		}
 	}
-	if err := client.Cancel(t.Context(), NewId()); err == nil {
-		t.Error("a request was cancelled")
-	}
-	if len(evs.poster.filed) != 0 || len(routes) != 0 {
-		t.Errorf("filed %v, sent %v", evs.poster.filed, routes)
-	}
+}
 
-	owner.settings.Directory.AccessRequests = true
-	if !repositories.hasTeam() {
-		t.Error("with requests on, a new repository is not offered to the team")
+// An authority that knows where a statement landed only once it has read the log to its end.
+type directoryLateLog struct {
+	*ownProposalProgress
+	// where the log holds the statement, 0 for nowhere
+	atEnd   uint64
+	readErr error
+}
+
+func (self *directoryLateLog) newestState(ctx context.Context) (*ConfigState, error) {
+	if self.readErr != nil {
+		return nil, self.readErr
 	}
-	if owner.BindDirectoryRequests(&DirectoryRequestsBinding{Person: directoryPersonCall}) == nil || client.Requests().bound().Person == nil {
-		t.Error("with requests on, they are not bound")
+	self.landedAt = self.atEnd
+	return nil, nil
+}
+
+// A device that comes back after a grant's not_after has not read the log to its end yet, which may hold the grant whose
+// answer it lost: it says neither way until it has read it, so nobody is told that a grant which stands was refused.
+func TestDirectoryHostLooksForAStatementAtTheLogsEnd(t *testing.T) {
+	for _, atEnd := range []uint64{0, 41} {
+		sidecar, authority, api := newActTestSidecar(t)
+		log := &directoryLateLog{ownProposalProgress: &ownProposalProgress{SidecarAuthority: authority}, atEnd: atEnd, readErr: errors.New("the log does not answer")}
+		t.Cleanup(sidecar.InstallAuthority(log))
+		api.answersNext("lost")
+		body, err := proto.Marshal(&protocol.RepoGrant{Header: &bridge.StatementHeader{NotAfterMs: sidecar.clock.Now().Add(time.Hour).UnixMilli()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := proto.Marshal(&bridge.Signed{Type: uint32(bridge.SignedType_SIGNED_REPO_GRANT), Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		host := &directoryHost{sidecar: sidecar}
+		if position, err := host.FileStatement(t.Context(), signed); position != 0 || !errors.Is(err, ErrSidecarActPending) {
+			t.Fatalf("a grant whose answer was lost stands at %d with %v", position, err)
+		}
+		sidecar.clock.(*identityTestClock).advance(2 * time.Hour)
+		if position, err := host.FileStatement(t.Context(), signed); position != 0 || !errors.Is(err, ErrSidecarActPending) || errors.Is(err, ErrSidecarActRefused) {
+			t.Fatalf("with a log that does not read, a grant past its not_after stands at %d with %v", position, err)
+		}
+		log.readErr = nil
+		position, err := host.FileStatement(t.Context(), signed)
+		if position != atEnd || errors.Is(err, ErrSidecarActRefused) != (atEnd == 0) || (err == nil) != (atEnd != 0) {
+			t.Fatalf("once the log is read, a grant that landed at %d stands at %d with %v", atEnd, position, err)
+		}
+	}
+}
+
+// A second host takes the directory over from the first, whose end then ends nothing of the second's; with the last
+// one gone the directory reads as unavailable, and a host with no log or no evs client is refused.
+func TestHostDirectoryEndsOnlyItsOwnHost(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	sidecar := &Sidecar{instance: instance, settings: validSidecarSettings()}
+	networkId := testNetworkId
+	sidecar.networkId = &networkId
+	sidecar.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: NewId(), IdentityPublicKey: make([]byte, bridge.SigningPublicKeySize)}
+	world := newTestConfigClientWorld(t)
+	config := world.client(nil)
+	evs := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
+
+	for _, args := range []*DirectoryHostArgs{nil, {Evs: evs}, {Config: config}} {
+		if _, err := sidecar.HostDirectory(args); !errors.Is(err, ErrDirectoryHostUnavailable) {
+			t.Fatalf("a host over %+v: %v", args, err)
+		}
+	}
+	host := func(harness string) func() {
+		t.Helper()
+		end, err := sidecar.HostDirectory(&DirectoryHostArgs{Config: config, Evs: evs, Harnesses: func() []string { return []string{harness} }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return end
+	}
+	endFirst, endSecond := host("first"), host("second")
+	client, err := sidecar.DirectoryClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	standing := client.part(directoryHostPartName, func() any { return nil }).(*directoryHost)
+	endFirst()
+	if args, err := standing.hosted(); err != nil || args.Harnesses()[0] != "second" {
+		t.Fatalf("after the first host's end: %+v, %v", args, err)
+	}
+	if sidecar.effectLookup(SidecarActionAccessRequest) == nil {
+		t.Fatal("the first host's end took the second's lookup of an uncertain endorsement")
+	}
+	endSecond()
+	endSecond()
+	if args, err := standing.hosted(); args != nil || !errors.Is(err, ErrDirectoryHostUnavailable) {
+		t.Fatalf("after the last host's end: %+v, %v", args, err)
+	}
+	if _, named := standing.auth().Directory(); named || sidecar.effectLookup(SidecarActionAccessRequest) != nil {
+		t.Fatal("the directory stands with no host")
+	}
+}
+
+// A network whose log names no team directory hosts none, and the wait for one ends with its context.
+func TestFollowDirectoryHostsNoneInAPersonalNetwork(t *testing.T) {
+	sidecar := &Sidecar{settings: validSidecarSettings()}
+	if err := sidecar.FollowDirectory(t.Context(), nil); !errors.Is(err, ErrDirectoryHostUnavailable) {
+		t.Fatalf("a wait with no log: %v", err)
+	}
+	world := newTestConfigClientWorld(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	// hosting anything would ask this Sidecar, which has no identity, for its record, and fail
+	if err := sidecar.FollowDirectory(ctx, &DirectoryHostArgs{Config: world.client(nil)}); err != nil {
+		t.Fatalf("a personal network's wait: %v", err)
+	}
+}
+
+// An agent's ask takes one decision of the member's while the request filed under it stands, however often it is asked,
+// and another once that has ended; a worker's port, sealed anew at each ask, as a repo.
+func TestDirectoryHostAsksTheMemberAnewOnceARequestEnded(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	world.lookups[SidecarActionAccessRequest] = sidecarAccessRequestLookup(nil)
+	world.open()
+	sidecar := newTestApproverWorld(t).sidecar
+	t.Cleanup(sidecar.InstallConfigKeys(&testConfigKeys{key: testConfigSealKey(testActionDetailGeneration)}))
+	t.Cleanup(sidecar.InstallGate(world.gate))
+	host := &directoryHost{sidecar: sidecar}
+	for name, access := range map[string]*DirectoryAccess{
+		"a repo": {
+			Target: &protocol.RequestTarget{RepoId: NewId().Bytes()}, Subject: NewId(), Role: uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_READER),
+		},
+		"a worker's port": {
+			Target: &protocol.RequestTarget{SidecarId: NewId().Bytes(), TcpPorts: []uint32{8080}}, Subject: NewId(),
+			Role: uint32(protocol.AclAction_ACL_ACTION_DIAL), Ports: []uint32{8080},
+		},
+	} {
+		ended := map[string]bool{}
+		ask := func() (*DirectoryEndorsed, error) {
+			action, detail, err := DirectoryAccessAction(access)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stored := &StoredCanonicalAction{}
+			if detail == nil {
+				stored, err = NewCanonicalAction(action)
+			} else {
+				stored, err = sidecar.SealActionDetail(t.Context(), action, detail)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			return host.endorse(t.Context(), &DirectoryEndorsement{
+				RequestId: NewId(), Action: stored, RunId: &world.runId, AgentId: &world.agentId, FiledBy: DirectoryFiledByAgent,
+				Ended: func(decisionSha256 []byte) bool { return ended[string(decisionSha256)] },
+			})
+		}
+		before := map[Id]bool{}
+		var spent []byte
+		for range 3 {
+			_, err := ask()
+			request := world.pendingRequest(err)
+			if len(access.Ports) != 0 && bytes.Equal(request.Action.Bytes, spent) {
+				t.Fatalf("%s: the ports are asked with as sealed to those who decided before", name)
+			}
+			spent = request.Action.Bytes
+			if before[request.ApprovalId()] {
+				t.Fatalf("%s: a request that ended is asked for under the decision it spent", name)
+			}
+			before[request.ApprovalId()] = true
+			if again := world.pendingRequest(func() error { _, err := ask(); return err }()); again.ApprovalId() != request.ApprovalId() {
+				t.Fatalf("%s: one ask waits for two decisions", name)
+			}
+			world.log.putDecision(request.ApprovalId(), world.approve(request))
+			if err := world.inbox.Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			endorsed, err := ask()
+			if err != nil || !endorsed.Once || ended[string(endorsed.DecisionSha256)] {
+				t.Fatalf("%s: endorsed anew: %+v, %v", name, endorsed, err)
+			}
+			if again, err := ask(); err != nil || !bytes.Equal(again.DecisionSha256, endorsed.DecisionSha256) {
+				t.Fatalf("%s: asked again while the request stands: %+v, %v", name, again, err)
+			}
+			ended[string(endorsed.DecisionSha256)] = true
+		}
 	}
 }
 
 // A team's first directory is filed by its owner's device, once api puts the network in the team tier: not before, and
 // not by another member's device.
 func TestHostedDirectoryFilesATeamsFirstDirectory(t *testing.T) {
-	hosted, _, _, net := newTestHostedDirectory(t)
-	evs := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {}), newEvsTestStore(t))
-	hosted.evs = evs.client
-	nothing := func(when string) {
-		t.Helper()
-		if filed, err := hosted.fileDirectory(t.Context()); filed || err != nil || len(evs.poster.filed) != 0 {
-			t.Fatalf("%s: %t, %v, filed %v", when, filed, err, evs.poster.filed)
-		}
-	}
+	net := newTestConfigNet(t)
 	_, member := net.consentedMember("a teammate")
-	hosted.sidecar.identity.SidecarId = net.owner.sidecarId
-	nothing("before api answered")
-	hosted.sidecar.storage.limits.limits = &QuotaLimits{Tier: "personal"}
-	nothing("a personal network")
-	hosted.sidecar.storage.limits.limits = &QuotaLimits{Tier: quotaTierTeam}
-	hosted.sidecar.identity.SidecarId = member.sidecarId
-	nothing("a member's device")
-	hosted.sidecar.identity.SidecarId = net.owner.sidecarId
-	_, err := hosted.fileDirectory(t.Context())
-	if len(evs.poster.filed) != 1 || evs.poster.filed[0] != bridge.SignedType_SIGNED_REPO_CREATE {
-		t.Fatalf("filed %v, %v", evs.poster.filed, err)
-	}
-	if create, ok := evs.poster.bodies[0].(*protocol.RepoCreate); !ok || create.GetKind() != protocol.RepoKind_REPO_KIND_DIRECTORY {
-		t.Fatalf("filed %v", evs.poster.bodies[0])
+	owner := newTestTeamRepoDevice(t, net, net.owner, newEvsTestStore(t))
+	wait := owner.filer.settings.TeamRepoTierWait
+	owner.tierErr = errors.New("a synthetic api that does not answer")
+	owner.requirePass(t, "before api answered", "", wait, nil, nil)
+	owner.tier, owner.tierErr = "personal", nil
+	owner.clock.Advance(wait)
+	owner.requirePass(t, "a personal network", "personal", 0, nil, nil)
+	another := newTestTeamRepoDevice(t, net, member, newEvsTestStore(t))
+	another.requirePass(t, "a member's device", quotaTierTeam, 0, nil, nil)
+	owner.requirePass(t, "a team", quotaTierTeam, 0, testTeamRepoKinds, testTeamRepoKinds)
+	if owner.filed[0] != protocol.RepoKind_REPO_KIND_DIRECTORY {
+		t.Errorf("filed %v first", owner.filed[0])
 	}
 }

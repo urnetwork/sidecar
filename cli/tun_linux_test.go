@@ -43,6 +43,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/connect/protocol"
@@ -226,6 +227,30 @@ func TestTunLinuxDeviceCarriesTheBridge(t *testing.T) {
 			t.Fatalf("a route outlived the close: %v", route.dst)
 		}
 	}
+}
+
+// A daemon that holds CAP_NET_ADMIN permitted and not in effect, as the bringyour/ur image's file capability gives it,
+// raises it and opens the device.
+func TestTunLinuxRaisesAPermittedNetAdmin(t *testing.T) {
+	requireTunContainer(t, "1")
+	header := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	sets := [2]unix.CapUserData{}
+	if err := unix.Capget(&header, &sets[0]); err != nil {
+		t.Fatal(err)
+	}
+	sets[0].Effective &^= 1 << unix.CAP_NET_ADMIN
+	if _, _, errno := syscall.AllThreadsSyscall(unix.SYS_CAPSET, uintptr(unsafe.Pointer(&header)), uintptr(unsafe.Pointer(&sets[0])), 0); errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, err := urTunLinuxCreate("ur-test", 1280, true); !errors.Is(err, errUrTunPrivilege) {
+		t.Fatalf("the device opened with the capability lowered, so this shows nothing: %v", err)
+	}
+	system := newUrTunLinuxSystem(testUrTunSettings(), nil)
+	iface, err := system.Open("ur-test", 1280)
+	if err != nil {
+		t.Fatal(err)
+	}
+	iface.Close()
 }
 
 // With no CAP_NET_ADMIN, opening the device refuses with the privilege's error, not a crash.
@@ -872,6 +897,41 @@ func TestTunLinuxExitsRollBackAPartialSet(t *testing.T) {
 	}
 	if iface.exitsMark || iface.exitsRoute || iface.exitsSuppressRule || iface.exitsMarkRule {
 		t.Fatal("something of the refused set stayed on")
+	}
+}
+
+// An enclave's daemon keeps its transport mark as the exits come off, after a refusal and at the person's word alike,
+// since its firewall passes nothing else of its own out (DESIGN-COMPUTE §11.8).
+func TestTunLinuxExitsKeepTheStandingMark(t *testing.T) {
+	iface, netlink := newTestTunLinuxExits(t)
+	iface.system.settings.StandingMark = iface.system.settings.ExitsMark
+	marks := func() []uint32 {
+		marks := []uint32{}
+		events, _ := netlink.take()
+		for _, event := range events {
+			if event.messageType == 0 {
+				marks = append(marks, event.mark)
+			}
+		}
+		return marks
+	}
+	standing := iface.system.settings.StandingMark
+	netlink.fail = func(n int, messageType uint16) error { return unix.EPERM }
+	if defaultRoute, err := iface.SetExits(true); err == nil || defaultRoute {
+		t.Fatalf("refused: %t %v", defaultRoute, err)
+	}
+	if set := marks(); !slices.Equal(set, []uint32{standing, standing}) {
+		t.Fatalf("a refusal set the marks %v", set)
+	}
+	netlink.fail = nil
+	if defaultRoute, err := iface.SetExits(true); err != nil || !defaultRoute {
+		t.Fatalf("on: %t %v", defaultRoute, err)
+	}
+	if defaultRoute, err := iface.SetExits(false); err != nil || defaultRoute {
+		t.Fatalf("off: %t %v", defaultRoute, err)
+	}
+	if set := marks(); !slices.Equal(set, []uint32{standing, standing}) || iface.exitsMark {
+		t.Fatalf("on and off set the marks %v", set)
 	}
 }
 

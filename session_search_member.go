@@ -77,10 +77,14 @@ type sessionMemberSearchAdmission struct {
 // Checks the record's admission and any completed scan against the committed identity and its active replica.
 // A pairing or replica replacement in progress refuses immediately. The scan runs outside the owner locks.
 func (self *Sidecar) sessionMemberSearchAdmission(expectedNetworkId Id, expectedMemberId Id, witness sessionSearchWitness) (sessionMemberSearchAdmission, bool) {
-	if self.instance == nil || !self.enrollLock.TryLock() {
+	if self.instance == nil {
 		return sessionMemberSearchAdmission{}, false
 	}
-	defer self.enrollLock.Unlock()
+	unlock, held := self.tryEnrollCheck()
+	if held != nil {
+		return sessionMemberSearchAdmission{}, false
+	}
+	defer unlock()
 	state, changed := self.instance.State()
 	if state != SidecarInstanceOpen {
 		return sessionMemberSearchAdmission{}, false

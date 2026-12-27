@@ -125,6 +125,61 @@ func TestHeadCheckRoundsRunAtStartAndEachInterval(t *testing.T) {
 	}
 }
 
+// A device starts before its state has loaded: its first round finds no one to pick, and the round it still owes runs as
+// soon as the state names a peer, with no clock moved, and once. A start whose state names a peer already owes none, and
+// neither does one whose requested round found the peer first.
+func TestHeadCheckStartRoundWaitsForTheFirstPeer(t *testing.T) {
+	world := newTestHeadCheckWorldOf(t, 10)
+	world.hearsState = true
+	phone := world.add(testMainChain, 10, nil)
+	laptop := world.add(testMainChain, 10, nil)
+	laptop.awaitRounds(1)
+	started := laptop.clock.Now()
+	awaitTestPage(t, "the start to wait for someone to pick", laptop.awaitCount, func(count int) bool { return count == 1 })
+	if count := len(laptop.sentHeadChecks(t)); count != 0 {
+		t.Fatalf("a start that knows no one sent %d HeadChecks", count)
+	}
+	// a state that names no peer yet, as one that holds this device alone
+	laptop.knows(HeadCheckCandidate{SidecarId: laptop.sidecarId, Own: true, SharesRepo: true})
+	own := HeadCheckCandidate{SidecarId: phone.sidecarId, Own: true, SharesRepo: true}
+	laptop.knows(own)
+	laptop.awaitRounds(2)
+	if count := len(laptop.sentHeadChecks(t)); count != 1 || laptop.stop.WitnessedAt() != started {
+		t.Fatalf("the start sent %d HeadChecks, and witnessed at %s", count, laptop.stop.WitnessedAt())
+	}
+	// what the state names later is the next round's
+	laptop.knows(own)
+	laptop.clock.Advance(laptop.settings.HeadCheckInterval)
+	laptop.awaitRounds(3)
+	if count := len(laptop.sentHeadChecks(t)); count != 2 || laptop.awaitCount.Value() != 1 {
+		t.Fatalf("the start and one interval sent %d HeadChecks, and waited %d times", count, laptop.awaitCount.Value())
+	}
+
+	world.known = []HeadCheckCandidate{own}
+	tablet := world.add(testMainChain, 10, nil)
+	tablet.awaitRounds(1)
+	if count := len(tablet.sentHeadChecks(t)); count != 1 || tablet.awaitCount.Value() != 0 {
+		t.Fatalf("a start that knows the phone sent %d HeadChecks, and waited %d times", count, tablet.awaitCount.Value())
+	}
+
+	// asked for a round between its state's load and the word of it
+	world.known = nil
+	desktop := world.add(testMainChain, 10, nil)
+	desktop.awaitRounds(1)
+	awaitTestPage(t, "the desktop's start to wait", desktop.awaitCount, func(count int) bool { return count == 1 })
+	desktop.stateLock.Lock()
+	desktop.candidates = []HeadCheckCandidate{own}
+	desktop.stateLock.Unlock()
+	desktop.clock.Advance(desktop.settings.HeadCheckInterval)
+	desktop.awaitRounds(2)
+	desktop.knows(own)
+	desktop.clock.Advance(desktop.settings.HeadCheckInterval)
+	desktop.awaitRounds(3)
+	if count := len(desktop.sentHeadChecks(t)); count != 2 {
+		t.Fatalf("two intervals after a start that knew no one sent %d HeadChecks", count)
+	}
+}
+
 // A revocation this device signed asks for a round at once, and the round's peer, holding a pin past it,
 // clears it.
 func TestHeadCheckRevokerRoundClearsTheRevocation(t *testing.T) {

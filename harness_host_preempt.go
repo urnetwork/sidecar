@@ -15,7 +15,7 @@ import (
 // calls. Do not cancel any work if it would not admit this request, or
 // if the actual shortage is a device limit, cooling or another process.
 func (self *HarnessHostPool) yieldWithLock(request *harnessHostRequest, fit *harnessHostFit, now time.Time) []context.CancelFunc {
-	if request.work.rank > harnessHostCheck || fit.resource != "CPU" && fit.resource != "memory" && fit.resource != "storage" {
+	if request.work.rank.yields() || fit.resource != "CPU" && fit.resource != "memory" && fit.resource != "storage" {
 		return nil
 	}
 	host := fit.host
@@ -35,7 +35,7 @@ func (self *HarnessHostPool) yieldWithLock(request *harnessHostRequest, fit *har
 			continue
 		}
 		simulated.active[lease] = true
-		if work.rank >= harnessHostLater && work.restartable && !lease.retained && !work.writer && !work.shell && !work.model {
+		if work.rank.yields() && work.restartable && !lease.retained && !work.writer && !work.model {
 			candidates = append(candidates, lease)
 		}
 	}
@@ -48,7 +48,9 @@ func (self *HarnessHostPool) yieldWithLock(request *harnessHostRequest, fit *har
 	target := request.work.targets[index]
 	for count := 0; count <= len(candidates); count++ {
 		if count > 0 {
+			// the sample counts this call's cores as busy, and it would give them back
 			delete(simulated.active, candidates[count-1])
+			simulated.giveBackWithLock(candidates[count-1])
 		}
 		if self.fitWithLock(&simulated, request.work, target, now).resource != "" {
 			continue
@@ -85,7 +87,7 @@ func (self *HarnessHostPool) idleReady(run Id, samples []HarnessHostSample) int 
 	for _, sample := range samples {
 		host := self.hosts[sample.SidecarId]
 		if !eligible[sample.SidecarId] || host == nil || !host.reachable || now.Sub(sample.At) > self.settings.MaximumAge ||
-			!host.sample.At.Equal(sample.At) || host.source.Phone && !sample.Foreground || sample.Load >= sample.target(self.settings) {
+			!host.sample.At.Equal(sample.At) || host.source.Phone && !sample.Foreground || sample.Load >= sample.target(host.source.classSettings(self.settings)) {
 			continue
 		}
 		delete(eligible, sample.SidecarId)

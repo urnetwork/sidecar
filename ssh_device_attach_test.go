@@ -11,11 +11,14 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"fmt"
 	"net"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -68,6 +71,8 @@ type testSshDevices struct {
 	refuse      bool
 	editor      testHarnessFileReceiver
 	agent       *harnessAgent
+	// the calling device's own copy of the network's log, where a test's caller lists its harnesses from it
+	roster *testEnclaveNet
 }
 
 // Record only well-formed reach receipts on the connection's server.
@@ -477,6 +482,166 @@ func TestSshDeviceSessionCommand(t *testing.T) {
 		command + " --new", command + "\n", command + "\x00", command + " --harness ur --harness ur", " " + command} {
 		if _, ok := sshDeviceSession(rejected); ok {
 			t.Errorf("accepted %q", rejected)
+		}
+	}
+}
+
+// A check that meets a configuration on its way waits for it and is judged by
+// it, so a change nobody meant for this link doesn't end it. A change that
+// never comes refuses, and so does one that takes the caller's key.
+func TestSshDeviceGrantFollowsConfig(t *testing.T) {
+	for _, linked := range []bool{false, true} {
+		testSshDeviceGrantFollowsConfig(t, linked)
+	}
+}
+
+// The check itself, or the one a link makes for each call where linked.
+func testSshDeviceGrantFollowsConfig(t *testing.T, linked bool) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		world := newTestSshDevices(t)
+		net, host := world.net, world.server.local
+		client := host.registry.client
+		client.position = NewMonitorValue(net.n)
+		client.stopped = NewMonitorValue[*ConfigForkError](nil)
+		grant := &sshDeviceGrant{
+			local: host, source: AclSidecarSubject(world.local.device), sourceKey: world.local.signer.PublicKey(),
+			target: host.device, targetKey: host.signer.PublicKey(),
+		}
+		check := grant.verifyFollowed
+		if linked {
+			link := &sshDeviceLink{}
+			authorize := link.sessionArgs(grant).Authorize
+			check = func(ctx context.Context) error { return authorize(ctx, link, grant.source.Id) }
+		}
+		if err := check(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for _, change := range []struct {
+			name string
+			post func()
+			want error
+		}{
+			{name: "another device", post: func() { net.admitRemoteHarnessDevice("tablet") }},
+			{name: "nothing", want: ErrSshDeviceKeyRefused},
+			{name: "the caller's key revoked", post: func() {
+				net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{Header: net.header(), KeyId: testConfigId("phone ssh").Bytes()})
+			}, want: ErrSshDeviceKeyRefused},
+		} {
+			client.noteHint(net.n + 1)
+			if err := grant.verify(); !errors.Is(err, ErrSshDeviceKeyRefused) {
+				t.Fatalf("%s: a check behind the configuration gave %v", change.name, err)
+			}
+			begun := time.Now()
+			done := make(chan error, 1)
+			go func() { done <- check(t.Context()) }()
+			synctest.Wait()
+			select {
+			case err := <-done:
+				t.Fatalf("%s: the check didn't wait for the configuration: %v", change.name, err)
+			default:
+			}
+			if change.post != nil {
+				change.post()
+				client.position.Set(net.n)
+			}
+			if err := <-done; !errors.Is(err, change.want) {
+				t.Fatalf("%s: the check gave %v, want %v", change.name, err, change.want)
+			}
+			if took := time.Since(begun); change.post == nil && took != host.settings.ConfigWaitTimeout || change.post != nil && took != 0 {
+				t.Fatalf("%s: the check took %s", change.name, took)
+			}
+		}
+	})
+}
+
+// A log that calls told with each line.
+type testToldLog struct {
+	Logger
+	told func(line string)
+}
+
+// Hands the line over.
+func (self *testToldLog) Infof(format string, args ...any) { self.told(fmt.Sprintf(format, args...)) }
+
+// The run's own agent makes a configuration at its start, which can arrive while its first command looks for the way to
+// an enclave. The route is looked for again under each such configuration, and refused under one that stands.
+func TestSshCommandRouteFollowsConfig(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newTestSshDevices(t)
+		net, client := world.net, world.server.local.registry.client
+		client.position = NewMonitorValue(net.n)
+		client.stopped = NewMonitorValue[*ConfigForkError](nil)
+		core := &Sidecar{settings: DefaultSidecarSettings()}
+		core.authorities.authority = &ConfigAuthority{client: client}
+		moves, looks := 0, 0
+		core.log = &testToldLog{told: func(line string) {
+			if !strings.Contains(line, "[ssh]no route for a command: ") {
+				t.Errorf("the log says %q", line)
+			}
+			looks += 1
+			if looks <= moves {
+				client.noteHint(net.n + 1)
+				net.admitRemoteHarnessDevice(fmt.Sprintf("tablet%d", net.n))
+				client.position.Set(net.n)
+			}
+		}}
+		for _, moves = range []int{0, 1, 3} {
+			looks = 0
+			if route, err := core.resolveSshCommand(t.Context(), "build1", "agent"); route != nil || !errors.Is(err, ErrSshCommandRefused) || looks != moves+1 {
+				t.Errorf("%d configurations arrived: %d looks, %v", moves, looks, err)
+			}
+		}
+	})
+}
+
+// A clock that calls read before each reading.
+type testReadClock struct {
+	Clock
+	read func()
+}
+
+// The time, once read has returned.
+func (self *testReadClock) Now() time.Time {
+	self.read()
+	return self.Clock.Now()
+}
+
+// The network's configuration moves at one look at it after another while a phone opens a link to a desktop, and to an
+// agents' enclave. Every look judges the change that came, which takes nothing from either end, and none refuses the link.
+func TestSshHandshakeFollowsConfig(t *testing.T) {
+	for _, enclave := range []bool{false, true} {
+		for look := int64(1); ; look++ {
+			var world *testSshDevices
+			var verifier *EnclaveVerifier
+			var host *sshEnclaveInstance
+			if enclave {
+				caller, verify, instance := testSshIncarnation(t)
+				world, verifier, host = caller, verify.verifier, instance
+			} else {
+				world = newTestSshDevices(t)
+			}
+			client := world.server.local.registry.client
+			client.position = NewMonitorValue(world.net.n)
+			client.stopped = NewMonitorValue[*ConfigForkError](nil)
+			var looks atomic.Int64
+			client.clock = &testReadClock{Clock: client.clock, read: func() {
+				if looks.Add(1) == look {
+					world.net.admitRemoteHarnessDevice("tablet")
+				}
+			}}
+			ctx, conn, done := world.connect(t)
+			_, err := world.local.openAttachChannel(ctx, conn, world.server.local.device, Id{}, world.sign, HarnessPersonOrigin(), true, host, verifier)
+			if err != nil {
+				t.Fatalf("enclave %t: a change at look %d refused the link: %v, and its host said %v", enclave, look, err, <-done)
+			}
+			<-done
+			if looks.Load() < look {
+				if look < 3 {
+					t.Fatalf("enclave %t: a link took %d looks at the configuration", enclave, look-1)
+				}
+				break
+			}
 		}
 	}
 }

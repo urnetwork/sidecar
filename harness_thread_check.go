@@ -4,12 +4,16 @@
 //
 //	when      the agent replies without calling a tool and nothing is queued; and the run's end otherwise, stopped,
 //	          failed or at its cap, from what the record and the scan show (settle)
-//	gathers   the ask_person questions the run's stop left unanswered; questions in the last message, by the prose
-//	          check (§36.6's prose, the bench's list in ThreadSettings.ProseOpenings); the scan of each repository in
-//	          the run's workspace (thread_scan.go)
+//	gathers   the ask_person questions the run's stop left unanswered, and those it ends without that still wait
+//	          (harness_question_thread.go); questions in the last message, by the prose check (§36.6's prose, the
+//	          bench's list in ThreadSettings.ProseOpenings); the scan of each repository in the run's workspace
+//	          (thread_scan.go), an enclave's in its agents' container (thread_scan_container.go)
 //	strong    a strong agent with a finding nobody filed gets one follow-up naming what is left, and after its next
 //	          reply the Harness files whatever is still unfiled, marked found
-//	weak      a weak agent's findings are filed by the Harness at once, marked found, with no follow-up (Q-HARN-33)
+//	weak      a weak agent's findings are filed by the Harness at once, marked found, with no follow-up (Q-HARN-33);
+//	          so are those of an agent launched with tools that leave out thread_file, which has nothing to file with
+//	children  a child's threads go to its parent in its answer, and the root run's check files what is left
+//	          (harness_thread_children.go)
 //	never     the check never tells the agent to run a git action and never loops: one follow-up at most a prompt; a
 //	          repository it cannot read is filed unverified
 //	result    agent_end carries leftOpen, the run's threads still counted (§7.6); a run that leaves nothing says
@@ -20,10 +24,12 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -37,6 +43,10 @@ const (
 type harnessThreadCheck struct {
 	followUpSent bool
 	asks         []AgentWorkAsk
+	// the marks the mentor found wrong, by harnessAskKey: the same mark again answers nothing (harness_ask_check.go)
+	refuted map[string]string
+	// the marks the mentor read against a result and let stand, by harnessAskKey
+	checked map[string]string
 	// the questions the reply the follow-up answered held, which its next reply may no longer repeat
 	prose    []string
 	ran      bool
@@ -47,23 +57,34 @@ type harnessThreadCheck struct {
 type harnessThreadGathered struct {
 	scans     []*ThreadScanResult
 	questions []*Thread
+	// the last message, and whether the run ended with it
+	answer string
+	ended  bool
 	// questions in the last message, by the prose check
 	prose []string
 	// ask_person questions the run's stop left unanswered
 	asked []HarnessQuestionRequest
+	// ask_person questions the run ends without, still answerable
+	waiting []*harnessQuestionWait
+}
+
+// Whether the run's end is read for what it leaves open. Not a measured agent's: its room is removed with all it did,
+// the evaluation alone reads its answer, and hundreds of them would each list the person's threads (§41.19).
+func (self *harnessAgent) checksThreads() bool {
+	return self.harness.threads != nil && !self.template.isMeasured()
 }
 
 // At the run's natural end: true where it delivered the strong harness's one follow-up, so the run takes another turn.
 func (self *harnessAgent) threadsEndCheck(ctx context.Context, newMessages *[]*HarnessPiMessage) bool {
 	threads := self.harness.threads
-	if threads == nil || ctx.Err() != nil {
+	if !self.checksThreads() || ctx.Err() != nil {
 		return false
 	}
 	settings := threads.store.Settings()
-	checkCtx, cancel := context.WithTimeout(ctx, settings.EndCheckTimeout)
+	checkCtx, cancel := context.WithTimeout(threadRunContext(ctx, settings), settings.EndCheckTimeout)
 	defer cancel()
 	gathered := self.threadsGather(checkCtx, *newMessages, false)
-	if self.controls.RequireAsks.enabled(!self.weakHarness()) && !self.threadCheck.followUpSent {
+	if self.controls.RequireAsks.enabled(!self.weakHarness()) && !self.threadCheck.followUpSent && self.filesThreads() {
 		if named := self.threadsUnfiled(checkCtx, gathered); 0 < len(named) {
 			if self.deliverThreadsFollowUp(ctx, harnessThreadsFollowUpText(named), newMessages) {
 				self.threadCheck.followUpSent = true
@@ -77,10 +98,25 @@ func (self *harnessAgent) threadsEndCheck(ctx context.Context, newMessages *[]*H
 	return false
 }
 
+// Whether the run's time is up, so that no turn takes its work further unless the person writes again.
+func (self *harnessAgent) stoppedAtDeadline() bool {
+	self.deadline.lock.Lock()
+	defer self.deadline.lock.Unlock()
+	return self.deadline.current.Stopped
+}
+
+// Whether the agent has thread_file, the call the follow-up asks for.
+func (self *harnessAgent) filesThreads() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	_, _, ok := self.toolSet.tool(HarnessToolThreadFile)
+	return ok
+}
+
 // What agent_end lists: the natural end's check, or for a run that ended otherwise, a check now that files at once.
 func (self *harnessAgent) threadsLeftOpen(newMessages []*HarnessPiMessage, end *harnessRunEnd) []*HarnessThreadView {
 	threads := self.harness.threads
-	if threads == nil {
+	if !self.checksThreads() {
 		return nil
 	}
 	switch end.stopReason {
@@ -88,12 +124,24 @@ func (self *harnessAgent) threadsLeftOpen(newMessages []*HarnessPiMessage, end *
 		if self.threadCheck.ran {
 			return self.threadCheck.leftOpen
 		}
-		return nil
-	case HarnessStopBackgrounded:
+		if !self.stoppedAtDeadline() {
+			return nil
+		}
+		if self.parent == nil {
+			// no turn of the model follows the stop, so nothing merges a child's branch or reads a job's result now
+			self.fileParallelThreads()
+		}
+	}
+	settings := threads.store.Settings()
+	ctx, cancel := context.WithTimeout(threadRunContext(context.Background(), settings), settings.EndCheckTimeout)
+	defer cancel()
+	if end.stopReason == HarnessStopBackgrounded {
+		// the run goes on elsewhere and checks there: only what its children here left has no one else to file it
+		if self.parent == nil {
+			self.fileChildThreads(ctx, self.takeChildThreads(), nil)
+		}
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), threads.store.Settings().EndCheckTimeout)
-	defer cancel()
 	return self.threadsFile(ctx, self.threadsGather(ctx, newMessages, true))
 }
 
@@ -106,9 +154,11 @@ func (self *harnessThreadCheck) planAsks(work *agentWorkRun, settings *AgentWork
 		return
 	}
 	for _, ask := range work.current.intent.Asks {
-		at := slices.IndexFunc(self.asks, func(prior AgentWorkAsk) bool {
-			return strings.EqualFold(strings.Join(strings.Fields(prior.Text), " "), strings.Join(strings.Fields(ask.Text), " "))
-		})
+		key := harnessAskKey(ask.Text)
+		if mark, refuted := self.refuted[key]; refuted && mark == ask.Answered {
+			ask.Answered = ""
+		}
+		at := slices.IndexFunc(self.asks, func(prior AgentWorkAsk) bool { return harnessAskKey(prior.Text) == key })
 		if at >= 0 {
 			self.asks[at].Answered = ask.Answered
 		} else if len(self.asks) < settings.IntentAskCount {
@@ -117,14 +167,15 @@ func (self *harnessThreadCheck) planAsks(work *agentWorkRun, settings *AgentWork
 	}
 }
 
-// The next message from the person in this session answers only its prose questions.
+// The next message from the person in this session answers only the questions its replies put to them. One they finish
+// in the review closes with that answer, and one the agent filed without saying it waits for theirs or their drop.
 // The journal must have accepted the message first. Child prompts and automatic notes are never answers.
 func (self *harnessAgent) threadsNextMessage(ctx context.Context, origin *HarnessOrigin, text string) {
-	if self.harness.threads == nil || origin == nil || origin.Kind != HarnessOriginPerson {
+	if self.harness.threads == nil || origin == nil || origin.Kind != HarnessOriginPerson || !self.replied() {
 		return
 	}
 	store := self.harness.threads.store
-	checkCtx, cancel := context.WithTimeout(ctx, store.Settings().EndCheckTimeout)
+	checkCtx, cancel := context.WithTimeout(threadRunContext(ctx, store.Settings()), store.Settings().EndCheckTimeout)
 	defer cancel()
 	versions, err := store.List(checkCtx)
 	if err != nil && versions == nil {
@@ -132,24 +183,52 @@ func (self *harnessAgent) threadsNextMessage(ctx context.Context, origin *Harnes
 	}
 	for _, version := range versions {
 		thread := version.Thread
-		if !thread.State.Counted() || thread.What != ThreadWhatProse || thread.Source.RunId == nil || *thread.Source.RunId != self.run.Id() {
+		if !thread.State.Counted() || thread.What != ThreadWhatProse || thread.Source.RunId == nil || *thread.Source.RunId != self.run.Id() ||
+			self.harness.threads.continuing(thread.Id) || !thread.Found && !self.said(thread.Title) {
 			continue
 		}
-		close := &ThreadClose{By: ThreadCloserPerson, AtMillis: store.Now().UnixMilli(), Evidence: ThreadEvidenceNextMessage, Text: threadTextCut(text, store.Settings().WhyMaxCharCount)}
+		close := &ThreadClose{By: ThreadCloserPerson, AtMillis: store.Now().UnixMilli(), Evidence: ThreadEvidenceNextMessage, Text: store.Words(thread.Source.RunId, text, store.Settings().WhyMaxCharCount)}
 		if _, err := store.Close(checkCtx, thread.Id, ThreadStateFinished, close, RecordSourceObserved); err != nil {
 			self.harness.log.Warningf("[harness]the reply could not close an open question: %v", err)
 		}
 	}
 }
 
+// Whether the model has replied in this run, so that it can have asked something in prose. The first message to an agent
+// answers nothing, and its reply waits for no read of the vault, which takes minutes where the device is far behind.
+func (self *harnessAgent) replied() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(self.contextNodes, func(node *harnessContextNode) bool {
+		switch node.entry.Type() {
+		case HarnessPiEntryCompaction, HarnessPiEntryBranchSummary:
+			return true
+		}
+		message := node.entry.Message()
+		return message != nil && message.Role() == HarnessPiRoleAssistant
+	})
+}
+
+// Whether a reply of the run's, as the context still holds it, has text in its words.
+func (self *harnessAgent) said(text string) bool {
+	text = strings.ToLower(strings.TrimSpace(text))
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(self.contextNodes, func(node *harnessContextNode) bool {
+		message := node.entry.Message()
+		return message != nil && message.Role() == HarnessPiRoleAssistant && strings.Contains(strings.ToLower(message.Text()), text)
+	})
+}
+
 // The questions, the stopped asks and the scans one check reads.
 func (self *harnessAgent) threadsGather(ctx context.Context, messages []*HarnessPiMessage, stopped bool) *harnessThreadGathered {
 	threads := self.harness.threads
 	settings := threads.store.Settings()
-	gathered := &harnessThreadGathered{}
+	gathered := &harnessThreadGathered{ended: !stopped}
 	for at := len(messages) - 1; 0 <= at; at-- {
 		if messages[at].Role() == HarnessPiRoleAssistant {
-			gathered.prose = harnessThreadProseQuestions(messages[at].Text(), settings)
+			gathered.answer = messages[at].Text()
+			gathered.prose = harnessThreadProseQuestions(gathered.answer, settings)
 			break
 		}
 	}
@@ -162,63 +241,95 @@ func (self *harnessAgent) threadsGather(ctx context.Context, messages []*Harness
 	source := harnessThreadSourceOf(self.run.Id(), self.id, self)
 	for _, sentence := range gathered.prose {
 		gathered.questions = append(gathered.questions, &Thread{Kind: ThreadKindQuestion, What: ThreadWhatProse, Source: source,
-			Title: threadTextCut(sentence, settings.TitleMaxCharCount), Next: "answer in a new prompt", Found: true})
+			Title: threads.store.Words(source.RunId, sentence, settings.TitleMaxCharCount), Next: "answer in a new prompt", Found: true})
 	}
 	for _, ask := range self.threadCheck.asks {
 		if ask.Answered != "" {
 			continue
 		}
 		gathered.questions = append(gathered.questions, &Thread{Kind: ThreadKindQuestion, What: ThreadWhatAsk, Source: source,
-			Title: threadTextCut(ask.Text, settings.TitleMaxCharCount), Where: ThreadWhere{Message: threadTextCut(ask.Text, settings.WhereMaxCharCount)},
+			Title: threads.store.Words(source.RunId, ask.Text, settings.TitleMaxCharCount), Where: ThreadWhere{Message: threads.store.Words(source.RunId, ask.Text, settings.WhereMaxCharCount)},
 			Next: "answer the request", Found: true})
 	}
 	if stopped {
 		gathered.asked = threads.takeStopped(self.run.Id())
 	}
+	gathered.waiting = self.harness.questions.waiting(self.id, self.run.Id())
 	if self.run.scheduleRestricted {
 		// A scheduled question belongs in its run result, never in the person's inbox.
 		gathered.questions = nil
 		gathered.asked = nil
+		gathered.waiting = nil
 		gathered.prose = nil
 	}
-	// the browser's workspace is memory, with no repository on any disk to scan
-	workspace := self.workspace
-	if workspace == nil || workspace.HostPath() == "" {
-		return gathered
-	}
-	repositories, err := ThreadFindRepositories(ctx, workspace.HostPath(), settings.FolderDepth, settings.Scan)
-	if err != nil {
-		self.harness.log.Warningf("[harness]the end check found no repositories: %v", err)
-		return gathered
-	}
-	known, _ := threads.store.List(ctx)
-	for _, repository := range repositories {
-		tips := []EvsGitOid{}
-		for _, version := range known {
-			thread := version.Thread
-			if thread.State.Counted() && thread.Where.Oid != nil && threadRepositoryKey(thread.Where.Repository) == threadRepositoryKey(repository) {
-				tips = append(tips, *thread.Where.Oid)
-			}
-		}
-		scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repository, Tips: tips, Settings: settings, Evs: self.threadScanEvs(), Reader: threadRepositoryReader(threads.store)})
-		if err != nil {
-			if !threadScanNoRepository(err) {
-				self.harness.log.Warningf("[harness]the end check's scan stopped: %v", err)
-			}
-			continue
+	for _, scan := range self.threadsScans(ctx) {
+		if self.filesProgramBranches(ctx) {
+			scan.Findings = self.run.schedule.threads.others(scan.Findings)
 		}
 		gathered.scans = append(gathered.scans, scan)
 	}
 	return gathered
 }
 
+// The scan of each repository in the run's workspace: a local folder's here, an enclave's in the agents' container.
+func (self *harnessAgent) threadsScans(ctx context.Context) []*ThreadScanResult {
+	if self.profile == HarnessProfileEnclave {
+		return self.threadsScanContainer(ctx)
+	}
+	// the browser's workspace is memory, with no repository on any disk to scan
+	workspace := self.workspace
+	if workspace == nil || workspace.HostPath() == "" {
+		return nil
+	}
+	store := self.harness.threads.store
+	repositories, err := ThreadFindRepositories(ctx, workspace.HostPath(), store.Settings().FolderDepth, store.Settings().Scan)
+	if err != nil {
+		self.harness.log.Warningf("[harness]the end check found no repositories: %v", err)
+		return nil
+	}
+	known, _ := store.List(ctx)
+	scans := []*ThreadScanResult{}
+	for _, repository := range repositories {
+		if scan := self.threadsScan(ctx, repository, known); scan != nil {
+			scans = append(scans, scan)
+		}
+	}
+	return scans
+}
+
+// One repository's scan against the tips of the threads known of it; nil where there is nothing there to read.
+func (self *harnessAgent) threadsScan(ctx context.Context, repository string, known []*ThreadVersion) *ThreadScanResult {
+	if self.profile == HarnessProfileEnclave {
+		// the container names it, and this daemon opens no path by such a name
+		return self.threadsScanContained(ctx, repository, known)
+	}
+	store := self.harness.threads.store
+	tips := []EvsGitOid{}
+	for _, version := range known {
+		thread := version.Thread
+		if thread.State.Counted() && thread.Where.Oid != nil && threadRepositoryKey(thread.Where.Repository) == threadRepositoryKey(repository) {
+			tips = append(tips, *thread.Where.Oid)
+		}
+	}
+	runId := self.run.Id()
+	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repository, Tips: tips, Settings: store.Settings(), Evs: self.threadScanEvs(), Reader: threadRepositoryReader(store), Words: threadScanWords(store, &runId)})
+	if err != nil {
+		if !threadScanNoRepository(err) {
+			self.harness.log.Warningf("[harness]the end check's scan stopped: %v", err)
+		}
+		return nil
+	}
+	return scan
+}
+
 // A declaration accounts for the same thing only. Two questions from the same run need separate filings.
 func (self *harnessAgent) threadsAccounted(ctx context.Context) map[string]bool {
 	versions, _ := self.harness.threads.store.List(ctx)
 	accounted := map[string]bool{}
+	device := threadDeviceOf(self.harness.threads.store)
 	for _, version := range versions {
 		thread := version.Thread
-		if thread.State.Counted() && !thread.Found {
+		if thread.State.Counted() && !thread.Found && !threadElsewhere(version, device) {
 			accounted[thread.Key()] = true
 		}
 	}
@@ -228,10 +339,11 @@ func (self *harnessAgent) threadsAccounted(ctx context.Context) map[string]bool 
 // The follow-up names only undecided findings. Unverified findings are the Harness's to file.
 func (self *harnessAgent) threadsUnfiled(ctx context.Context, gathered *harnessThreadGathered) []string {
 	accounted := self.threadsAccounted(ctx)
+	left := self.childThreadKeys()
 	named := []string{}
 	for _, scan := range gathered.scans {
 		for _, finding := range scan.Findings {
-			if finding.Unverified || accounted[finding.Key()] {
+			if finding.Unverified || accounted[finding.Key()] || left[finding.Key()] {
 				continue
 			}
 			named = append(named, harnessThreadNamed(finding))
@@ -322,21 +434,71 @@ func (self *harnessAgent) deliverThreadsFollowUp(ctx context.Context, text strin
 
 // Files what the check gathered: each scan reconciled (its evidence closing what it shows done, its findings filed,
 // marked found where nothing accounts for them), the last message's questions past the agent's, and the stopped asks;
-// then the run's counted threads, for agent_end.
+// then the run's counted threads, for agent_end. A child leaves its own findings and questions to its root's check.
 func (self *harnessAgent) threadsFile(ctx context.Context, gathered *harnessThreadGathered) []*HarnessThreadView {
+	if left := self.leaveChildThreads(); left != nil {
+		views := self.threadsFileLeaving(ctx, gathered, left)
+		if self.workEntryAgent().holdChildThreads(left) {
+			return views
+		}
+	}
+	return self.threadsFileLeaving(ctx, gathered, nil)
+}
+
+// threadsFile, keeping what no one filed yet in left where it is a child's; nil files it all.
+func (self *harnessAgent) threadsFileLeaving(ctx context.Context, gathered *harnessThreadGathered, left *harnessChildThreads) []*HarnessThreadView {
 	self.fileParkedThreads(ctx)
 	threads := self.harness.threads
 	settings := threads.store.Settings()
+	threads.closeContinued(ctx, self.run.Id(), gathered.ended, gathered.answer)
 	accounted := self.threadsAccounted(ctx)
 	source := harnessThreadSourceOf(self.run.Id(), self.id, self)
 	keys := map[string]bool{}
+	views := []*HarnessThreadView{}
+	filed := map[string]bool{}
+	if left != nil {
+		versions, _ := threads.store.List(ctx)
+		for _, version := range versions {
+			if version.Thread.State.Counted() {
+				filed[version.Thread.Key()] = true
+			}
+		}
+	}
+	// a thread already in the person's vault keeps its state current; any other waits for the root's check
+	leaves := func(thread *Thread, into *[]*Thread) bool {
+		if left == nil || filed[thread.Key()] {
+			return false
+		}
+		named := left.thread(thread, settings)
+		*into = append(*into, named)
+		views = append(views, harnessThreadViewOf(&ThreadVersion{Thread: named, Flagged: self.run.Tainted()}))
+		return true
+	}
+	children := []*harnessChildThreads{}
+	leavers := map[string]*harnessChildThreads{}
+	scanned := map[string]bool{}
+	if self.parent == nil {
+		children = self.takeChildThreads()
+		for _, child := range children {
+			for _, finding := range child.findings {
+				leavers[finding.Key()] = child
+			}
+		}
+	}
 	for _, scan := range gathered.scans {
+		scanned[threadRepositoryKey(scan.Repository)] = true
 		for _, finding := range scan.Findings {
 			keys[finding.Key()] = true
 		}
 		_, err := ThreadReconcile(ctx, &ThreadReconcileArgs{
 			Store: threads.store, Scan: scan, Source: source,
 			Found: func(key string) bool { return !accounted[key] },
+			Attribute: func(thread *Thread) {
+				if child := leavers[thread.Key()]; child != nil {
+					*thread = *child.thread(thread, settings)
+				}
+			},
+			FileIf: func(thread *Thread) bool { return left == nil || !leaves(thread, &left.findings) },
 		})
 		if err != nil {
 			self.harness.log.Warningf("[harness]the end check did not file %s: %v", scan.Repository, err)
@@ -344,7 +506,7 @@ func (self *harnessAgent) threadsFile(ctx context.Context, gathered *harnessThre
 	}
 	self.fileProgramBranches(ctx)
 	for _, thread := range gathered.questions {
-		if accounted[thread.Key()] {
+		if accounted[thread.Key()] || left != nil && leaves(thread, &left.questions) {
 			continue
 		}
 		keys[thread.Key()] = true
@@ -352,31 +514,42 @@ func (self *harnessAgent) threadsFile(ctx context.Context, gathered *harnessThre
 			self.harness.log.Warningf("[harness]the end check did not file a question: %v", err)
 		}
 	}
-	for _, request := range gathered.asked {
+	asked := gathered.asked
+	for _, wait := range gathered.waiting {
+		asked = append(asked, wait.request)
+	}
+	for _, request := range asked {
 		for at, question := range request.Questions {
 			thread := &Thread{
 				Kind: ThreadKindQuestion, What: ThreadWhatAsked, Source: source, State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson,
-				Title: threadTextCut(question.Question, settings.TitleMaxCharCount), Next: "answer the question",
-				Where: ThreadWhere{Message: fmt.Sprintf("%s/%d", request.Id, at)},
+				Title: threads.store.Words(source.RunId, question.Question, settings.TitleMaxCharCount), Next: "answer the question",
+				Where: ThreadWhere{Message: harnessQuestionThreadMessage(request.Id, at)},
 			}
 			if question.Recommended != nil && 0 <= *question.Recommended && *question.Recommended < len(question.Options) {
-				thread.DefaultChoice = threadTextCut(question.Options[*question.Recommended].Label, settings.DefaultMaxCharCount)
+				thread.DefaultChoice = threads.store.Words(source.RunId, question.Options[*question.Recommended].Label, settings.DefaultMaxCharCount)
 			}
 			keys[thread.Key()] = true
 			if _, err := threads.store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved}); err != nil {
-				self.harness.log.Warningf("[harness]the end check did not file a stopped question: %v", err)
+				self.harness.log.Warningf("[harness]the end check did not file an unanswered question: %v", err)
 			}
 		}
 	}
-	versions, _ := threads.store.List(ctx)
+	for _, wait := range gathered.waiting {
+		self.harness.questions.threadFiled(ctx, wait)
+	}
 	runId := self.run.Id()
-	views := []*HarnessThreadView{}
+	runs := map[Id]bool{runId: true}
+	maps.Copy(keys, self.fileChildThreads(ctx, children, scanned))
+	for _, child := range children {
+		runs[child.runId] = true
+	}
+	versions, _ := threads.store.List(ctx)
 	for _, version := range versions {
 		thread := version.Thread
 		if !thread.State.Counted() {
 			continue
 		}
-		if (thread.Source.RunId != nil && *thread.Source.RunId == runId) || slices.Contains(version.ProblemRunIds, runId) || keys[thread.Key()] {
+		if (thread.Source.RunId != nil && runs[*thread.Source.RunId]) || slices.Contains(version.ProblemRunIds, runId) || keys[thread.Key()] {
 			views = append(views, harnessThreadViewOf(version))
 		}
 	}
@@ -444,13 +617,25 @@ func harnessThreadProseQuestions(text string, settings *ThreadSettings) []string
 		if !strings.HasSuffix(strings.TrimRight(sentence, "\"*"), "?") {
 			continue
 		}
-		opening := strings.ToLower(strings.TrimLeftFunc(sentence, func(r rune) bool { return !unicode.IsLetter(r) }))
-		for _, candidate := range settings.ProseOpenings {
-			if strings.HasPrefix(opening, candidate+" ") || opening == candidate+"?" {
-				questions = append(questions, strings.TrimLeftFunc(sentence, func(r rune) bool { return !unicode.IsLetter(r) }))
-				break
-			}
+		sentence = strings.TrimLeftFunc(sentence, func(r rune) bool { return !unicode.IsLetter(r) })
+		if ThreadProseOpening(sentence, settings) != "" {
+			questions = append(questions, sentence)
 		}
 	}
 	return questions
+}
+
+// The entry of settings' prose list that sentence opens with, empty for none: what a question the check found was filed
+// for, which the bench holds against the ones that were none (§36.17).
+func ThreadProseOpening(sentence string, settings *ThreadSettings) string {
+	opening := strings.ToLower(sentence)
+	for _, candidate := range threadSettingsOr(settings).ProseOpenings {
+		// the whole words, whatever follows them: "Which do you prefer, the flag or the setting?"
+		rest, ok := strings.CutPrefix(opening, candidate)
+		next, _ := utf8.DecodeRuneInString(rest)
+		if ok && !unicode.IsLetter(next) && !unicode.IsDigit(next) && next != '\'' && next != '’' {
+			return candidate
+		}
+	}
+	return ""
 }

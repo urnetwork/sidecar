@@ -181,7 +181,9 @@ func (self *MemberPendingApprovals) readAuthority() {
 			MemberId:   item.MemberId,
 			ProposalId: proposalId,
 			Position:   item.Position,
+			Refused:    item.Refused,
 			RaisedAt:   time.UnixMilli(item.RaisedAtMs),
+			Proposal:   scope.host.proposalStanding(scope.authority, item),
 		}
 		switch item.Kind {
 		case SidecarApprovalCleanup:

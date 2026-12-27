@@ -274,7 +274,7 @@ func (self *SearchSigner) issue(ctx context.Context, entry *sidecar.WebSearchPol
 	dropClaim := func() {
 		if err := self.tickets.drop(ctx, nonce, record); err != nil {
 			// the claim lapses at its ttl, and an issued nonce refuses reuse from its row whatever the map holds
-			self.alarm(SearchSignerAlarmStore, "a refused authorization's ticket was not dropped")
+			self.alarm(SearchSignerAlarmTicket, "a refused authorization's ticket was not dropped")
 		}
 	}
 	minute := time.Unix(record.minuteS, 0).UTC()

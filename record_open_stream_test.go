@@ -14,6 +14,8 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -524,6 +526,65 @@ func TestRecordExportStreamsABodyPastTheWorkingSet(t *testing.T) {
 	want := sha256.Sum256(append(encoded, '\n'))
 	if !bytes.Equal(streamed.Sum(nil), want[:]) {
 		t.Error("the streamed line is not the canonical line of the whole body")
+	}
+}
+
+// A person's redaction list reads a body past ReadBodyByteCount too: one that holds none of its values streams its
+// opening as it does without a list, and one that does leaves with the value's marker and no opening. A single large file
+// in the record is no reason to refuse the whole export.
+func TestRecordExportChecksABodyPastTheWorkingSetAgainstTheList(t *testing.T) {
+	store := evsTestDiskStore(t)
+	world := newTestOpenStreamWorld(store)
+	const value = "example-operator"
+	text := bytes.Repeat([]byte("Every hall of the tour and its seats.\n"), defaultSidecarRecordSettings().ReadBodyByteCount/38+1)
+	text = append(text, "Ask "+value+" for the keys.\n"...)
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.BlobBody{Path: "tour/halls.txt", Content: text, Size: uint64(len(text))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := world.entry(t, RecordKindBlob, recordEntryVersionAgentHash, recordEntryVersionAgentHash, BlobOf(body))
+	read, err := world.open(t, world.reader(&[]SidecarRecordAlarm{}), entry)
+	if err != nil || read.BodyInvalid || read.CommittedBlob == nil || read.Body != nil {
+		t.Fatalf("the entry did not read into a blob: invalid %t, %v", read.BodyInvalid, err)
+	}
+	defer read.CommittedBlob.Close()
+	read.SignedBytes = entry.signedHeader
+	list, err := NewRedactionList(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redactor := newTestRedactor(t)
+	redactor.SetList(list, func() bool { return true })
+	written := func(redactor *Redactor) []byte {
+		t.Helper()
+		args := &RecordExportArgs{LogId: world.logId, Bodies: true, Format: RecordExportFormatJsonl, Confirmed: true, Redactor: redactor}
+		lines, err := (&RecordExport{}).lines(nil, args, []*RecordReadEntry{read}, nil)
+		if err != nil {
+			t.Fatalf("export the large body: %v", err)
+		}
+		var out bytes.Buffer
+		if err := recordExportWriteLines(&out, lines); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	plain := written(nil)
+	if !bytes.Equal(written(redactor), plain) {
+		t.Error("a list with nothing to mask changed the line")
+	}
+	if _, err := list.Redact([]byte(value)); err != nil {
+		t.Fatal(err)
+	}
+	masked := written(redactor)
+	line := map[string]any{}
+	if err := json.Unmarshal(masked, &line); err != nil {
+		t.Fatal(err)
+	}
+	if line["body"] != nil || line["salt"] != nil || line["fields"] == nil || line["redacted"] != float64(1) {
+		t.Errorf("the masked line keeps an opening, or has no fields: body %t, salt %t, redacted %v", line["body"] != nil, line["salt"] != nil, line["redacted"])
+	}
+	if bytes.Contains(masked, []byte(hex.EncodeToString([]byte(value)))) || bytes.Contains(masked, []byte(value)) {
+		t.Error("the masked line holds the value")
 	}
 }
 

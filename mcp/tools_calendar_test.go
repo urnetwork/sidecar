@@ -191,6 +191,14 @@ func (self *testMcpCalendarAuthority) ConfigWriter(sidecarId sidecar.Id, memberI
 	return false
 }
 
+func (self *testMcpCalendarAuthority) FormerConfigWriter(sidecarId sidecar.Id, memberId sidecar.Id, authPosition uint64) bool {
+	return false
+}
+
+func (self *testMcpCalendarAuthority) Removed(sidecarId sidecar.Id) bool {
+	return false
+}
+
 func (self *testMcpCalendarAuthority) ApprovalCapable(sidecarId sidecar.Id) bool {
 	return false
 }
@@ -205,6 +213,10 @@ func (self *testMcpCalendarAuthority) PresenceKey(keyId []byte, sidecarId sideca
 
 func (self *testMcpCalendarAuthority) NetworkId() sidecar.Id {
 	return sidecar.Id{}
+}
+
+func (self *testMcpCalendarAuthority) Unconsented(sidecarId sidecar.Id, memberId sidecar.Id) bool {
+	return false
 }
 
 // The root's disclosure check over the fixture's policy, nothing acknowledged: the person's scope on a member device,

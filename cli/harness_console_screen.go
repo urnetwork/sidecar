@@ -14,11 +14,13 @@ import (
 
 // One attended view, its active run and the terminal's current input focus.
 type urHarnessLiveScreen struct {
-	fileCommand    string
-	settings       urHarnessConsoleSettings
-	view           *urHarnessView
-	input          urHarnessConsoleInputView
-	transcript     *urHarnessConsoleTranscript
+	fileCommand string
+	settings    urHarnessConsoleSettings
+	view        *urHarnessView
+	input       urHarnessConsoleInputView
+	transcript  *urHarnessConsoleTranscript
+	// A renderer of the run's events into the transcript that has shown none yet.
+	newRenderer    func() *sidecar.HarnessTerminalRenderer
 	scrollback     urHarnessConsoleScrollback
 	direction      int
 	pending        string
@@ -32,6 +34,18 @@ type urHarnessLiveScreen struct {
 	templates      *urTemplateConsole
 	skills         *urSkillConsole
 	templateClosed bool
+	// Whether the approval over the screen stands for a request that is not read yet (approvalWaits).
+	approvalUnread bool
+	// The providers' questions as last read, and whether the person is looking at what Stop using would move.
+	overruns        *sidecar.ComputeOverrunsView
+	overrunStopping bool
+	// The private inputs that wait as last read, how each answer ended, and the attached screen's life, which a call for
+	// one lasts no longer than (harness_console_human.go).
+	humans        *sidecar.DaemonHumanPending
+	humanOutcomes chan string
+	humanCtx      context.Context
+	// The prompt's own lines under an /open, which the person comes back to.
+	fileDraft string
 }
 
 // A row must match the live request or agent as well as the action. Its displayed text is never a command.
@@ -53,12 +67,23 @@ func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
 		pending = fmt.Sprintf("question:%s:%d", request.Id, len(view.questions.answers))
 		input.frame.needsYouCount++
 	}
-	needs := pending
-	if input.privacy != nil && input.privacy.human != nil {
-		// a private question only waits here: a field that opened by itself would take what the person is typing
-		input.frame.needsYouCount++
-		if needs == "" {
-			needs = urHarnessHumanSubject + input.privacy.human.RequestId.String()
+	input.frame.needsYouCount += len(view.approvals)
+	waiting := pending
+	if waiting == "" && len(view.approvals) != 0 {
+		waiting = urHarnessApprovalSubject + view.approvals[0].id.String()
+	}
+	// a provider's question waits in the pill as an approval does, and never takes the keys from what the person types
+	if _, question := self.overrunPending(); question != "" {
+		input.frame.needsYouCount += len(urHarnessOverrunsOpen(self.overruns))
+		if waiting == "" {
+			waiting = question
+		}
+	}
+	// a private input can wait for hours, so it comes last here, and its row stands under whatever else waits
+	if subject := self.humanSubject(); subject != "" {
+		input.frame.needsYouCount += len(self.humansWaiting()) + self.humans.MoreCount
+		if waiting == "" {
+			waiting = subject
 		}
 	}
 	input.frame.running = view.running
@@ -66,8 +91,8 @@ func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
 	for _, name := range []string{"Session", "Model", "Harness", "Agents", "Balance"} {
 		input.pills = append(input.pills, urHarnessLiveChoice(view.agent.Run, name, name))
 	}
-	if needs != "" {
-		input.pills = append(input.pills, urHarnessLiveChoice(needs, "Needs you", "Needs you"))
+	if waiting != "" {
+		input.pills = append(input.pills, urHarnessLiveChoice(waiting, "Needs you", "Needs you"))
 	}
 	if view.running {
 		input.pills = append(input.pills, urHarnessLiveChoice(view.agent.Run, "Stop", "Stop"))
@@ -202,6 +227,7 @@ func (self *urHarnessLiveScreen) receive(ctx context.Context, event *urHarnessCo
 		} else {
 			input.frame.draft = ""
 			input.frame.draftCursor = 0
+			input.frame.insertPaste(self.fileDraft)
 			self.scrollback = urHarnessConsoleScrollback{}
 		}
 	case urHarnessIntentOpenPill:
@@ -250,7 +276,13 @@ func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error 
 	case line == "/open":
 		return fmt.Errorf("Use /open <path or words>")
 	case strings.HasPrefix(line, "/open "):
-		self.fileCommand = strings.TrimSpace(strings.TrimPrefix(line, "/open "))
+		// the lines under the command stay the prompt's, for when the person is back from the file
+		command, kept, _ := strings.Cut(line, "\n")
+		words := strings.TrimSpace(strings.TrimPrefix(command, "/open "))
+		if words == "" {
+			return fmt.Errorf("Use /open <path or words>")
+		}
+		self.fileCommand, self.fileDraft = words, kept
 		return nil
 	case line == "/threads":
 		return self.threadOpen(ctx)
@@ -435,15 +467,23 @@ func (self *urHarnessLiveScreen) layout(size urHarnessConsoleSize) urHarnessCons
 	if layout.transcriptRows == 0 {
 		return layout
 	}
-	layout.rows[0] = urHarnessConsoleClip(sidecar.HarnessSanitizeLine(title), size.columns)
+	title = sidecar.HarnessSanitizeLine(title)
+	heading := []string{urHarnessConsoleClip(title, size.columns)}
+	if input.activePill.choice == "Needs you" {
+		// a person reads the whole question they answer where it fits above its choices; a region of two rows or more
+		// always shows the choice they are on
+		heading = urHarnessConsoleWrap(title, size.columns)
+		heading = heading[:min(len(heading), max(1, layout.transcriptRows-max(1, len(rows))))]
+	}
+	copy(layout.rows, heading)
 	selected := urHarnessConsoleChoiceIndex(rows, input.selection)
-	first := max(0, selected-layout.transcriptRows+2)
-	for i := first; i < len(rows) && i-first+1 < layout.transcriptRows; i++ {
+	first := max(0, selected-(layout.transcriptRows-len(heading))+1)
+	for i := first; i < len(rows) && i-first+len(heading) < layout.transcriptRows; i++ {
 		marker := "  "
 		if i == selected {
 			marker = "› "
 		}
-		at := i - first + 1
+		at := i - first + len(heading)
 		layout.rows[at] = urHarnessConsoleClip(marker+sidecar.HarnessSanitizeLine(rows[i].text), size.columns)
 		if input.activePill.choice == urHarnessThreadsPill {
 			row := self.threadPage.actions[rows[i].id.choice].row

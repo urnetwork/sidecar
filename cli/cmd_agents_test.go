@@ -53,7 +53,7 @@ func (self *testUrAgentsDaemon) register(daemon *sidecar.Daemon) {
 			record(sidecar.DaemonMethodAgentsList, call)
 			return &sidecar.AgentList{Agents: []*sidecar.AgentListEntry{
 				{Name: "fix", Host: "dana-laptop", Model: "local-gemma", State: "working", StatusAge: 60, Activity: "running the tests",
-					Task: "fix the limiter", Summary: "## Completed\n- the refill", Trusted: true},
+					Task: "fix the limiter", Deadline: "2026-12-01T10:40:00Z", FirstPass: "3/5", Summary: "## Completed\n- the refill", Trusted: true},
 				{Name: "scraper", Stub: &sidecar.AgentListStub{Name: "scraper", Host: "cloud-1", Model: "(withheld)", State: "working", Writer: "cloud-1"}},
 			}, UntrustedWithheld: 1}, nil
 		}},
@@ -153,6 +153,7 @@ func TestAgentsLsWithholdsOffATerminal(t *testing.T) {
 	}
 	out := stdout.String()
 	if !strings.Contains(out, "fix  working 1m0s  on dana-laptop") || !strings.Contains(out, "doing: running the tests") ||
+		!strings.Contains(out, "first pass 3 of 5, due ") ||
 		!strings.Contains(out, "scraper  working") || !strings.Contains(out, "[untrusted: withheld") {
 		t.Fatalf("the list: %s", out)
 	}
@@ -277,5 +278,33 @@ func TestAgentsRevokeAsksThePerson(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "fix has ended, and what it was doing is stopped; it leaves your list when") {
 		t.Fatalf("the answer: %q", stdout.String())
+	}
+}
+
+// ur agents revoke asks on the terminal first, sends a yes confirmed, and nothing on a no or with no terminal.
+func TestAgentsRevokeAsksFirst(t *testing.T) {
+	fake, cli, stdout, stderr := testUrAgentsWorld(t, true)
+	tty := &testTty{lines: []string{"n"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := testUrRun(cli, "agents", "revoke", "fix"); code == urExitOk || len(fake.callsOf(sidecar.DaemonMethodAgentsRevoke)) != 0 {
+		t.Fatalf("a no: exit %d, %+v", code, fake.calls)
+	}
+	cli.openTty = func() (urTty, error) { return nil, errUrNoTty }
+	if code := testUrRun(cli, "agents", "revoke", "fix"); code == urExitOk || len(fake.callsOf(sidecar.DaemonMethodAgentsRevoke)) != 0 {
+		t.Fatalf("no terminal: exit %d, %+v", code, fake.calls)
+	}
+	tty = &testTty{lines: []string{"y"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := testUrRun(cli, "agents", "revoke", "fix"); code != urExitOk {
+		t.Fatalf("a yes: exit %d: %s", code, stderr.String())
+	}
+	calls := fake.callsOf(sidecar.DaemonMethodAgentsRevoke)
+	if len(calls) != 1 || !calls[0].confirmed || !strings.Contains(string(calls[0].params), `"name":"fix"`) ||
+		!strings.Contains(stdout.String(), "fix has ended") {
+		t.Fatalf("the revocation: %+v, printed %q", calls, stdout.String())
+	}
+	// the word alone is no task to search for
+	if code := testUrRun(cli, "agents", "revoke"); code != urExitUsage || len(fake.callsOf(sidecar.DaemonMethodSearchAgents)) != 0 {
+		t.Fatalf("ur agents revoke alone: exit %d, %+v", code, fake.calls)
 	}
 }

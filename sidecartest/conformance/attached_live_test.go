@@ -87,6 +87,10 @@ func TestAttachedPathConformanceReplays(t *testing.T) {
 		"gemini 0.71.1 hook":           "AfterAgent",
 		"copilot 1.0.118 notification": "notification",
 		"copilot 1.0.118 hook":         "agentStop",
+		"codex 0.172.0 new-session":    "thread/start",
+		"claude 2.1.334 new-session":   "claude -p",
+		"agy 1.5.24 new-session":       "agy -p",
+		"gemini 0.71.1 new-session":    "gemini -p",
 	}
 	pins := attachedPins(t)
 	if len(paths) != len(pins) {

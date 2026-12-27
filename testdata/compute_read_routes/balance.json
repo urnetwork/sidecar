@@ -30,6 +30,13 @@
     "01935f00-0000-7000-8000-00000000002e"
   ],
   "indexer_days_left": 3,
+  "months_due": [
+    {
+      "enclave_id": "01935f00-0000-7000-8000-00000000002e",
+      "need_nano_usd": 4320000000,
+      "period_end_ms": 1795786200000
+    }
+  ],
   "update_time_ms": 1795527000000,
   "storage_reserve": {
     "amount_nano_usd": 5917808220,

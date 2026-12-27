@@ -6,6 +6,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -30,6 +31,9 @@ type ComputePaygoStripe interface {
 	PaygoCheckout(context.Context, *ComputePaygoChange, *model.ComputePaygoBilling) (string, error)
 	PaygoMayBill(context.Context, *model.ComputePaygoBilling) (bool, error)
 	PaygoMeter(context.Context, *model.ComputePaygoUsage) error
+	// Ends a deleted network's own metered subscription, its blocks not yet billed invoiced at once; one already ended is
+	// no error. A Team's is ended with its seats, never here.
+	PaygoEnd(context.Context, *model.ComputePaygoBilling) error
 }
 
 var (
@@ -123,6 +127,27 @@ func ComputePaygoUnpaid(env operator.Env, ctx context.Context, networkId operato
 	return count, err
 }
 
+// The setup that networkId's blocks on stripeSub were billed under before its present one, a personal network's before it
+// became a Team or a Team's before that ended: its subscription and customer alone, nil where it recorded no block there.
+func ComputePaygoFormer(env operator.Env, ctx context.Context, networkId operator.Id, stripeSub string, team bool) (*model.ComputePaygoBilling, error) {
+	db, err := env.Db()
+	if err != nil {
+		return nil, err
+	}
+	customerId := ""
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		var err error
+		customerId, err = model.ComputePaygoUsageCustomerInTx(ctx, tx, networkId, stripeSub)
+		return err
+	}, operator.DbIsolationReadCommitted, operator.DbReadOnly)
+	if err != nil || customerId == "" {
+		return nil, err
+	}
+	return &model.ComputePaygoBilling{
+		ComputePaygo: model.ComputePaygo{NetworkId: networkId, StripeSub: stripeSub}, CustomerId: customerId, Team: team,
+	}, nil
+}
+
 // The state and effective limits for the current month.
 func ComputePaygoOf(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id) (*model.ComputePaygo, error) {
 	clock, err := env.Clock()
@@ -158,7 +183,8 @@ func computePaygoSetupForget(env operator.Env, ctx context.Context, settings *mo
 }
 
 // Validate whole billing blocks before opening a session and again when
-// the completed setup arrives. Changing limits cannot erase current usage.
+// the completed setup arrives. A cap below this period's blocks stops new ones
+// until the next period (§48.9: past it no block is added). It erases no usage.
 func computePaygoLimits(settings *model.ComputeLedgerSettings, state *model.ComputePaygo, change *ComputePaygoChange) error {
 	if change.ThresholdNanoUsd != 0 {
 		state.ThresholdNanoUsd = change.ThresholdNanoUsd
@@ -172,7 +198,7 @@ func computePaygoLimits(settings *model.ComputeLedgerSettings, state *model.Comp
 	block := settings.PaygoBlockNanoUsd
 	if block <= 0 || state.ThresholdNanoUsd <= 0 || settings.BalanceCapNanoUsd < state.ThresholdNanoUsd ||
 		state.BillAtNanoUsd < block || state.BillAtNanoUsd%block != 0 || state.CapNanoUsd < block || state.CapNanoUsd%block != 0 ||
-		state.CapNanoUsd < state.PeriodBlocksNanoUsd || !state.FirstPaid && state.BillAtNanoUsd > settings.PaygoFirstBillAtMaxNanoUsd {
+		!state.FirstPaid && state.BillAtNanoUsd > settings.PaygoFirstBillAtMaxNanoUsd {
 		return ErrComputePaygoArgs
 	}
 	return nil
@@ -389,6 +415,9 @@ func ComputePaygoStep(env operator.Env, ctx context.Context, settings *model.Com
 
 // Reconcile only the compute line. An outstanding failure cannot be cleared
 // by paying a different invoice. Chargeback reversal is itself idempotent.
+// An invoice of a subscription the network used before its present one settles
+// the blocks it billed, whatever setup stands now, so none stays unpaid
+// against the present one's limit.
 func ComputePaygoApplyInvoice(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, invoice *model.ComputePaygoInvoice) error {
 	if invoice == nil || invoice.NetworkId == (operator.Id{}) || invoice.ItemId == "" || invoice.StripeSub == "" ||
 		invoice.InvoiceId == "" || !invoice.Start.Before(invoice.End) || invoice.Blocks <= 0 || invoice.Paid && invoice.Final {
@@ -398,13 +427,17 @@ func ComputePaygoApplyInvoice(env operator.Env, ctx context.Context, settings *m
 	if err != nil {
 		return err
 	}
-	var reverse []string
+	var binding *model.ComputePaygoBinding
 	err = computePaygoUpdate(env, ctx, invoice.NetworkId, func(tx operator.DbTx, row *model.ComputePaygoBilling) error {
-		if row == nil || row.StripeSub != invoice.StripeSub || row.ItemId != invoice.ItemId {
+		if row == nil || row.StripeSub == invoice.StripeSub && row.ItemId != invoice.ItemId {
 			return model.ErrComputePaygoInvoice
 		}
-		var paid, first bool
-		reverse, paid, first, err = model.ComputePaygoBindInvoiceInTx(ctx, tx, invoice)
+		team := invoice.Team
+		if row.StripeSub == invoice.StripeSub {
+			team = row.Team
+		}
+		var err error
+		binding, err = model.ComputePaygoBindInvoiceInTx(ctx, tx, invoice)
 		if err != nil {
 			return err
 		}
@@ -412,7 +445,7 @@ func ComputePaygoApplyInvoice(env operator.Env, ctx context.Context, settings *m
 		if err != nil {
 			return err
 		}
-		row.FirstPaid = row.FirstPaid || paid
+		row.FirstPaid = row.FirstPaid || binding.Paid
 		if row.State != model.ComputePaygoStateOff {
 			row.State = model.ComputePaygoStateOn
 			if failed {
@@ -423,7 +456,7 @@ func ComputePaygoApplyInvoice(env operator.Env, ctx context.Context, settings *m
 			return err
 		}
 		// Team invoices use Team dunning. A terminal loss has no retry to announce.
-		if first && !row.Team && !invoice.Paid && !invoice.Final {
+		if binding.First && !team && !invoice.Paid && !invoice.Final {
 			return computeNoticeInTx(env, ctx, tx, &ComputeNotice{
 				NetworkId: row.NetworkId,
 				Kind:      ComputeNoticePaygoFailed,
@@ -435,12 +468,83 @@ func ComputePaygoApplyInvoice(env operator.Env, ctx context.Context, settings *m
 	if err != nil {
 		return err
 	}
-	for _, ref := range reverse {
-		if _, err := ComputeReverseLot(env, ctx, settings, &ComputeReverseRequest{Market: model.ComputeMarketStripe, MarketRef: ref, Chargeback: true}); err != nil {
+	for _, ref := range slices.Concat(binding.Reverse, binding.Restore) {
+		reversed, err := ComputeReverseLot(env, ctx, settings, &ComputeReverseRequest{Market: model.ComputeMarketStripe, MarketRef: ref, Chargeback: true})
+		if err != nil {
+			return err
+		}
+		if reversed.Lot == nil || !slices.Contains(binding.Restore, ref) {
+			continue
+		}
+		if err := computePaygoRestore(env, ctx, settings, reversed.Lot); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Credits again, once, a block whose invoice was paid after it was written off: its money came, less what went back of
+// it before, while its first lot stays reversed. A chargeback's suspension still waits for a person's review.
+func computePaygoRestore(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, lot *model.ComputeLot) error {
+	paid := lot.AmountNanoUsd
+	if lot.RefundedNanoUsd != nil {
+		paid -= *lot.RefundedNanoUsd
+	}
+	if paid <= 0 {
+		return nil
+	}
+	_, err := ComputeCreditLot(env, ctx, settings, &ComputeCreditRequest{
+		NetworkId: lot.NetworkId, Kind: lot.Kind, Market: lot.Market,
+		MarketRef: model.ComputePaygoRestoredRef(lot.MarketRef), AmountNanoUsd: paid,
+	})
+	if errors.Is(err, ErrComputeAccountClosed) {
+		// a deleted network is credited nothing: the payment waits for a person to give it back
+		computeAlarm(env)(ComputeAlarmPurchaseFlagged)
+		return nil
+	}
+	return err
+}
+
+// Whether any network's block has an invoice, which a host asks before it asks Stripe whose payment a dispute names.
+func ComputePaygoInvoiced(env operator.Env, ctx context.Context) (bool, error) {
+	db, err := env.Db()
+	if err != nil {
+		return false, err
+	}
+	invoiced := false
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		var err error
+		invoiced, err = model.ComputePaygoInvoicedInTx(ctx, tx)
+		return err
+	}, operator.DbIsolationReadCommitted, operator.DbReadOnly)
+	return invoiced, err
+}
+
+// The money that paid invoiceId was taken back, by a bank's chargeback or a refund made outside the ledger: each block it
+// billed networkId is reversed, once, as a card purchase is (§9.11, §9.12), with the credit that stood in for one written
+// off before. How many blocks it billed.
+func ComputePaygoReverseInvoice(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, invoiceId string, chargeback bool) (int, error) {
+	db, err := env.Db()
+	if err != nil {
+		return 0, err
+	}
+	var references []string
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		var err error
+		references, err = model.ComputePaygoInvoiceBlocksInTx(ctx, tx, networkId, invoiceId)
+		return err
+	}, operator.DbIsolationReadCommitted, operator.DbReadOnly)
+	if err != nil {
+		return 0, err
+	}
+	for _, reference := range references {
+		for _, ref := range []string{reference, model.ComputePaygoRestoredRef(reference)} {
+			if _, err := ComputeReverseLot(env, ctx, settings, &ComputeReverseRequest{Market: model.ComputeMarketStripe, MarketRef: ref, Chargeback: chargeback}); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return len(references), nil
 }
 
 // Cancellation cannot turn off a replacement subscription. A later invoice

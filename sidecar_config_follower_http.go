@@ -38,6 +38,16 @@ const sidecarBootstraps = false
 // Nor does it say where a device stands that waits to be let in (identity_waiting.go).
 func (self *Sidecar) tellWaiting() {}
 
+// This leg holds no island, so no first use makes its Genesis.
+func (self *Sidecar) StorageIslandFirstUse() bool {
+	return false
+}
+
+// This leg holds no island.
+func (self *Sidecar) holdsOwnIsland() bool {
+	return false
+}
+
 // Browser children read the signed genesis their network serves. Only the native
 // standalone owner's follower can publish a candidate when the log is empty.
 func (self *SidecarConfigFollower) trustFirstOwnerGenesis(_ context.Context, source *storageFirstUse, projection *ConfigProjection, readErr error) error {

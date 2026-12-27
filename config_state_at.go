@@ -186,7 +186,11 @@ func (self *configStateHistory) keepTip() {
 
 // S(k) from the window, false when k is outside it or a rebuild cannot reach it.
 func (self *configStateHistory) stateAt(k uint64) (*ConfigState, bool) {
-	view := self.view.Load()
+	return self.stateIn(self.view.Load(), k)
+}
+
+// S(k) from view, the window as it was published once: what a reader of several states holds on to while the log goes on.
+func (self *configStateHistory) stateIn(view *configHistoryView, k uint64) (*ConfigState, bool) {
 	if view == nil || k < view.from || view.tip.n < k {
 		return nil, false
 	}
@@ -355,21 +359,29 @@ func (self *ConfigLog) StateAt(pin *bridge.AuthPin) (*ConfigState, error) {
 	return self.state.Load().StateAt(pin)
 }
 
+// The oldest state this reader retains, from which it judges pins; this one where it retains none before it.
+func (self *ConfigState) OldestRetained() *ConfigState {
+	if self.history != nil {
+		if view := self.history.view.Load(); view != nil && view.from < self.n {
+			if oldest, ok := self.history.stateAt(view.from); ok {
+				return oldest
+			}
+		}
+	}
+	return self
+}
+
+// OldestRetained as gkm judges by it (gkm_moved_vouch.go).
+func (self *ConfigState) OldestRetainedView() GkmAuthView {
+	return self.OldestRetained()
+}
+
 // The identity key that checks what sidecarId signed at pin, a pin StateAt answers ErrConfigPinNotRetained, which is
 // not judged (see the file header): the key the oldest retained rows that admit the signer give it, the window's first
 // state where it lies at or below this one, then this one's. ErrConfigSignerNotAdmitted where neither admits the
 // signer at pin.
 func (self *ConfigState) retainedIdentityKey(sidecarId Id, pin *bridge.AuthPin) ([]byte, error) {
-	states := []*ConfigState{}
-	if self.history != nil {
-		if view := self.history.view.Load(); view != nil && view.from < self.n {
-			if oldest, ok := self.history.stateAt(view.from); ok {
-				states = append(states, oldest)
-			}
-		}
-	}
-	states = append(states, self)
-	for _, state := range states {
+	for _, state := range []*ConfigState{self.OldestRetained(), self} {
 		if key := state.IdentityKey(sidecarId); len(key) != 0 {
 			return configSignerKeyAt(state.SidecarRow(sidecarId), key, pin)
 		}

@@ -206,6 +206,8 @@ func (self *MailSearchJoin) Sync(ctx context.Context) error {
 	leftOutMonth := MailYearMonth(0)
 	sentTo := map[uint64]bool{}
 	messageCount, leftOut := 0, 0
+	// a month passed over what only the store's holder, away, can give, so the next sync reads again
+	away := false
 	for _, month := range monthNames {
 		built, err := self.reader.buildMonth(ctx, month)
 		if err != nil {
@@ -214,6 +216,7 @@ func (self *MailSearchJoin) Sync(ctx context.Context) error {
 		}
 		maps.Copy(sentTo, built.sentTo)
 		unreadGroupIds = append(unreadGroupIds, built.unreadGroupIds...)
+		away = away || built.away != nil
 		if self.settings.MessageMaxCount < messageCount+len(built.keys) {
 			leftOut += len(built.keys)
 			leftOutMonth = max(leftOutMonth, month)
@@ -262,7 +265,7 @@ func (self *MailSearchJoin) Sync(ctx context.Context) error {
 	defer self.stateLock.Unlock()
 	self.months, self.groupIds, self.leftOut, self.sentTo = months, groupIds, leftOut, sentTo
 	self.leftOutMonth, self.unreadGroupIds, self.scans = leftOutMonth, slices.Compact(unreadGroupIds), nil
-	self.synced, self.syncedAt = true, self.clock.Now()
+	self.synced, self.syncedAt, self.stale = true, self.clock.Now(), self.stale || away
 	self.revision++
 	return nil
 }

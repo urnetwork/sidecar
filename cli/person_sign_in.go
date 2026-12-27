@@ -46,8 +46,9 @@ var (
 )
 
 type urPersonSignIn struct {
-	client *http.Client
-	apiUrl string
+	client   *http.Client
+	settings *urSignupSettings
+	apiUrl   string
 	// a secret
 	byJwt string
 	// what the sign-in's own claims say, for the person to read: the server decides by the token
@@ -81,7 +82,7 @@ func newUrPersonSignIn(cli *urCli) (*urPersonSignIn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &urPersonSignIn{apiUrl: apiUrl, client: &http.Client{
+	return &urPersonSignIn{settings: cli.settings.Signup, apiUrl: apiUrl, client: &http.Client{
 		Timeout: cli.settings.CallTimeout,
 		// what is typed here goes to the api alone
 		CheckRedirect: func(request *http.Request, via []*http.Request) error { return http.ErrUseLastResponse },
@@ -155,8 +156,7 @@ func (self *urPersonSignIn) signInWithPassword(ctx context.Context, tty urTty, u
 		return errors.New("this account signs in with Google, Apple or a wallet. Make a sign-in code in the app or on ur.io, run this again and press Enter to type it")
 	}
 	for try := 1; ; try += 1 {
-		fmt.Fprint(tty, "Password: ")
-		password, err := tty.readSecretLine()
+		password, err := tty.readSecretLine("Password: ")
 		fmt.Fprintln(tty)
 		if err != nil {
 			return err
@@ -230,8 +230,7 @@ func (self *urPersonSignIn) signInWithSentCode(ctx context.Context, tty urTty, u
 
 // A sign-in code, which an app or ur.io shows, or a seed phrase, which is told by its spaces.
 func (self *urPersonSignIn) signInWithCode(ctx context.Context, tty urTty) error {
-	fmt.Fprint(tty, "Sign-in code (in the app or on ur.io: Account, Settings, Create auth code) or seed phrase: ")
-	typed, err := tty.readSecretLine()
+	typed, err := tty.readSecretLine("Sign-in code (in the app or on ur.io: Account, Settings, Create auth code) or seed phrase: ")
 	fmt.Fprintln(tty)
 	if err != nil {
 		return err
@@ -366,7 +365,7 @@ func (self *urPersonSignIn) showOnce(cli *urCli, what string, secret string) err
 func (self *urPersonSignIn) send(ctx context.Context, method string, path string, body any, out any) error {
 	status, answer, err := 0, []byte(nil), error(nil)
 	if method == http.MethodPost {
-		status, answer, err = urApiPost(ctx, self.client, self.apiUrl, path, self.byJwt, body, out)
+		status, answer, err = urApiPost(ctx, self.client, self.settings, self.apiUrl, path, self.byJwt, body, out)
 	} else {
 		status, answer, err = urApiGet(ctx, self.client, self.apiUrl, path, self.byJwt, out)
 	}
@@ -389,7 +388,7 @@ func (self *urPersonSignIn) send(ctx context.Context, method string, path string
 	if status == http.StatusForbidden && refused.Code == urSignInAgainCode {
 		return errUrPersonOldSignIn
 	}
-	return &urPersonApiError{status: status, code: refused.Code, repair: refused.Repair, err: urApiRefusal(path, status, answer)}
+	return &urPersonApiError{status: status, code: refused.Code, repair: refused.Repair, err: urApiRefusal(self.settings, path, status, answer)}
 }
 
 // The server's no, with its status and its code, "" where it has none.

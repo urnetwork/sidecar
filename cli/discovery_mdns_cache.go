@@ -4,11 +4,16 @@
 //
 //	records   PTRs by their owner, a type or a subtype's <sub>._sub.<type>.local., each instance's SRV and TXT, and each
 //	          target's IPv4 addresses, every record with its own TTL; a goodbye (TTL 0) withdraws a record at once
-//	          (RFC 6762 §10.1), and a record past its TTL leaves at the next read
+//	          (RFC 6762 §10.1), and a record past its TTL leaves at the next read; an A whose cache-flush bit is set
+//	          says the message holds every address its name has now, so any other, unless it came within the last
+//	          FlushDelay, leaves FlushDelay on (§10.2): a device at a new address is never held at its old one too
 //	bounds    at most RecordCount records over all of them, a new one past it refused until others leave
 //	known     the PTRs a type's next query lists as known answers, those with more than half their TTL left (§7.1)
 //	missing   the follow-up questions an instance needs where its responder left records out of a browse's answer:
 //	          SRV or TXT for its name, A for its target (RFC 6763 §12 lets a responder omit additionals)
+//	due       what is asked between a type's rounds: each record again at RefreshPercents of its TTL (RFC 6762 §5.2),
+//	          since a host's SRV and A live 120 s and the rounds grow to an hour apart, so an instance that still stands
+//	          is never dropped between two rounds; and the missing, each at intervals doubling as the rounds' do
 //	report    every instance of a listed type whose PTR, SRV, TXT and target's address all stand, with the subtypes its
 //	          subtype PTRs name, expiring with the first of its records
 //
@@ -40,6 +45,13 @@ type urMdnsSettings struct {
 	QueryByteCount int
 	// The most records the cache keeps over a link: 4,096, a new one past it refused.
 	RecordCount int
+	// The parts of its TTL, in percent and rising, at which a held record is asked for again: 80, 85, 90 and 95 (RFC
+	// 6762 §5.2), so three answers may be lost before it lapses.
+	RefreshPercents []int
+	// How long an address its host no longer names stands once the host's others say so: 1 s (RFC 6762 §10.2).
+	FlushDelay time.Duration
+	// How often the links are read again: 30 s, for one that came, went or moved to another network.
+	LinkInterval time.Duration
 }
 
 // The values above.
@@ -50,13 +62,39 @@ func defaultUrMdnsSettings() *urMdnsSettings {
 		MessageByteCount: 9000,
 		QueryByteCount:   1472,
 		RecordCount:      4096,
+		RefreshPercents:  []int{80, 85, 90, 95},
+		FlushDelay:       1 * time.Second,
+		LinkInterval:     30 * time.Second,
 	}
 }
 
-// One record's end, and the TTL it came with.
+// One record's end, the TTL it came with and when, and how many of its RefreshPercents it was asked for again at.
 type urMdnsHeld struct {
-	ends time.Time
-	ttl  uint32
+	ends         time.Time
+	ttl          uint32
+	came         time.Time
+	refreshCount int
+}
+
+// Whether now has passed a further one of percents of the record's TTL, which it counts, several passed at once as one.
+func (self *urMdnsHeld) refreshDue(now time.Time, percents []int) bool {
+	passedCount := 0
+	for _, percent := range percents {
+		if !now.Before(self.came.Add(time.Duration(self.ttl) * time.Second / 100 * time.Duration(percent))) {
+			passedCount += 1
+		}
+	}
+	if passedCount <= self.refreshCount {
+		return false
+	}
+	self.refreshCount = passedCount
+	return true
+}
+
+// A question for something missing: the interval before it is asked again, and when.
+type urMdnsAsked struct {
+	interval time.Duration
+	next     time.Time
 }
 
 // What the cache holds of one instance: its full name, its SRV and its TXT.
@@ -93,6 +131,8 @@ type urMdnsCache struct {
 	// target key to its addresses, with the target's name
 	addresses   map[string]map[netip.Addr]*urMdnsHeld
 	targetNames map[string]urMdnsName
+	// the missing questions asked and not answered yet, by question key
+	asked map[string]*urMdnsAsked
 }
 
 func newUrMdnsCache(settings *urMdnsSettings) *urMdnsCache {
@@ -102,6 +142,7 @@ func newUrMdnsCache(settings *urMdnsSettings) *urMdnsCache {
 		instances:   map[string]*urMdnsCachedInstance{},
 		addresses:   map[string]map[netip.Addr]*urMdnsHeld{},
 		targetNames: map[string]urMdnsName{},
+		asked:       map[string]*urMdnsAsked{},
 	}
 }
 
@@ -178,13 +219,51 @@ func (self *urMdnsCache) take(message []byte, now time.Time) bool {
 			}
 		}
 	}
+	self.flushWithLock(parsed, now)
 	return changed
+}
+
+// Ends, FlushDelay on, each address a name no longer has: where the message holds an A of the name with the cache-flush
+// bit, those it does not hold, unless they came within the last FlushDelay, as another part of one answer does (RFC
+// 6762 §10.2). Called with stateLock held.
+func (self *urMdnsCache) flushWithLock(parsed *urMdnsMessage, now time.Time) {
+	told := map[string]map[netip.Addr]bool{}
+	flushed := map[string]bool{}
+	for _, section := range [][]urMdnsRecord{parsed.answers, parsed.additionals} {
+		for i := range section {
+			record := &section[i]
+			if record.rrtype != urMdnsTypeA || record.ttl == 0 {
+				continue
+			}
+			name := record.name.key()
+			if told[name] == nil {
+				told[name] = map[netip.Addr]bool{}
+			}
+			told[name][record.address] = true
+			flushed[name] = flushed[name] || record.cacheFlush
+		}
+	}
+	for name := range flushed {
+		if !flushed[name] {
+			continue
+		}
+		for address, held := range self.addresses[name] {
+			if told[name][address] || now.Before(held.came.Add(self.settings.FlushDelay)) {
+				continue
+			}
+			if ends := now.Add(self.settings.FlushDelay); ends.Before(held.ends) {
+				held.ends = ends
+				// it goes, so nothing asks for it again
+				held.refreshCount = len(self.settings.RefreshPercents)
+			}
+		}
+	}
 }
 
 // Takes one record: whether it changed the cache, and whether it added a record the count did not hold. A new record
 // is kept only where room is.
 func (self *urMdnsCache) takeRecordWithLock(record *urMdnsRecord, now time.Time, room bool) (bool, bool) {
-	held := &urMdnsHeld{ends: now.Add(time.Duration(record.ttl) * time.Second), ttl: record.ttl}
+	held := &urMdnsHeld{ends: now.Add(time.Duration(record.ttl) * time.Second), ttl: record.ttl, came: now}
 	goodbye := record.ttl == 0
 	name := record.name.key()
 	switch record.rrtype {
@@ -307,14 +386,38 @@ func (self *urMdnsCache) missing(types []string, now time.Time) []urMdnsQuestion
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.countWithLock(now)
-	questions := []urMdnsQuestion{}
-	asked := map[string]bool{}
-	ask := func(name urMdnsName, qtype uint16) {
-		key := fmt.Sprintf("%s\x00%d", name.key(), qtype)
-		if !asked[key] {
-			asked[key] = true
-			questions = append(questions, urMdnsQuestion{name: name, qtype: qtype})
+	return self.missingWithLock(types)
+}
+
+// The question's key: its name as DNS compares names, and its type.
+func (self *urMdnsQuestion) key() string {
+	return fmt.Sprintf("%s\x00%d", self.name.key(), self.qtype)
+}
+
+// The questions each once, by name then type.
+func urMdnsQuestionsOnce(questions []urMdnsQuestion) []urMdnsQuestion {
+	held := map[string]bool{}
+	once := []urMdnsQuestion{}
+	for _, question := range questions {
+		if key := question.key(); !held[key] {
+			held[key] = true
+			once = append(once, question)
 		}
+	}
+	slices.SortFunc(once, func(a urMdnsQuestion, b urMdnsQuestion) int {
+		if order := strings.Compare(a.name.key(), b.name.key()); order != 0 {
+			return order
+		}
+		return int(a.qtype) - int(b.qtype)
+	})
+	return once
+}
+
+// missing's questions, past ends already pruned. Called with stateLock held.
+func (self *urMdnsCache) missingWithLock(types []string) []urMdnsQuestion {
+	questions := []urMdnsQuestion{}
+	ask := func(name urMdnsName, qtype uint16) {
+		questions = append(questions, urMdnsQuestion{name: name, qtype: qtype})
 	}
 	for _, serviceType := range types {
 		owner := self.owners[urMdnsTypeName(serviceType).key()]
@@ -334,13 +437,72 @@ func (self *urMdnsCache) missing(types []string, now time.Time) []urMdnsQuestion
 			}
 		}
 	}
-	slices.SortFunc(questions, func(a urMdnsQuestion, b urMdnsQuestion) int {
-		if order := strings.Compare(a.name.key(), b.name.key()); order != 0 {
-			return order
+	return urMdnsQuestionsOnce(questions)
+}
+
+// What is asked at now between the types' rounds (the file's due row), each counted as asked: the types whose instances
+// near their PTRs' ends, to browse again, and the questions, for the SRV, TXT and A records near theirs and for what an
+// instance still lacks.
+func (self *urMdnsCache) due(types []string, now time.Time) ([]string, []urMdnsQuestion) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.countWithLock(now)
+	percents := self.settings.RefreshPercents
+	browse := []string{}
+	questions := []urMdnsQuestion{}
+	for _, serviceType := range types {
+		owner := self.owners[urMdnsTypeName(serviceType).key()]
+		if owner == nil {
+			continue
 		}
-		return int(a.qtype) - int(b.qtype)
-	})
-	return questions
+		again := false
+		for instanceKey, pointer := range owner.pointers {
+			again = pointer.held.refreshDue(now, percents) || again
+			instance := self.instances[instanceKey]
+			if instance == nil {
+				continue
+			}
+			if instance.srv != nil && instance.srv.refreshDue(now, percents) {
+				questions = append(questions, urMdnsQuestion{name: instance.name, qtype: urMdnsTypeSrv})
+			}
+			if instance.txtSet != nil && instance.txtSet.refreshDue(now, percents) {
+				questions = append(questions, urMdnsQuestion{name: instance.name, qtype: urMdnsTypeTxt})
+			}
+			if instance.srv == nil {
+				continue
+			}
+			for _, held := range self.addresses[instance.target.key()] {
+				if held.refreshDue(now, percents) {
+					questions = append(questions, urMdnsQuestion{name: instance.target, qtype: urMdnsTypeA})
+				}
+			}
+		}
+		if again {
+			browse = append(browse, serviceType)
+		}
+	}
+	lacking := map[string]bool{}
+	for _, question := range self.missingWithLock(types) {
+		key := question.key()
+		lacking[key] = true
+		asked := self.asked[key]
+		if asked == nil {
+			asked = &urMdnsAsked{interval: self.settings.QueryInterval, next: now}
+			self.asked[key] = asked
+		}
+		if now.Before(asked.next) {
+			continue
+		}
+		asked.next = now.Add(asked.interval)
+		asked.interval = min(2*asked.interval, self.settings.QueryMaxInterval)
+		questions = append(questions, question)
+	}
+	for key := range self.asked {
+		if !lacking[key] {
+			delete(self.asked, key)
+		}
+	}
+	return browse, urMdnsQuestionsOnce(questions)
 }
 
 // The instances of types whose records all stand at now, each with its subtypes and its target's addresses, own where

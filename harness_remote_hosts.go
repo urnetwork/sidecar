@@ -33,20 +33,22 @@ func (self *HarnessRemoteSession) Hosts(ctx context.Context) (*HarnessHostSample
 
 // A live personal attachment admits polling through a separate management
 // request. Merely listing devices, reading a run card or opening an agent's
-// restricted transport never establishes a capacity source.
+// restricted transport never establishes a capacity source. A paired
+// device is none either: its Harness keeps a child's records in its own
+// island, where the parent reads nothing (D-ACL-29).
 func (self *Sidecar) attachRemoteHost(host *RemoteHarnessHost, target RemoteHarnessTarget, session *HarnessRemoteSession) func() {
 	if host == nil || host.scheduler == nil || target.writer == (Id{}) || target.CallerId == target.writer || target.scope == nil ||
 		session == nil || session.target != target.writer || session.codec == nil || sshJoinedRun(session.codec.link) != (Id{}) || session.peer != target.CallerId || session.codec.Mode() != HarnessRpcModeSession ||
-		session.codec.Header().Origin.Kind != HarnessOriginPerson || session.runList {
+		session.codec.Header().Origin.Kind != HarnessOriginPerson || session.runList || configRowPaired(target.scope.state.SidecarRow(target.writer)) {
 		return func() {}
 	}
 	component, err := sidecarComputeComponent[sidecarHarness](self, harnessComponentName)
-	if err != nil || component.harness == nil || component.harness.hosts == nil {
+	if err != nil || component.harness == nil || component.harness.hostPool() == nil {
 		return func() {}
 	}
 	source := HarnessHostSource{SidecarId: target.writer, Enclave: target.EnclaveId != (Id{}), Phone: target.EnclaveId == (Id{})}
 	source.Allowed = func(ctx context.Context) bool {
-		return target.currentScope() && session.allowed(ctx)
+		return target.standing() && session.allowed(ctx)
 	}
 	source.Sample = func(ctx context.Context) (*HarnessHostSample, error) {
 		if !source.Allowed(ctx) {
@@ -77,7 +79,7 @@ func (self *Sidecar) attachRemoteHost(host *RemoteHarnessHost, target RemoteHarn
 		}
 		return child, nil
 	}
-	release, err := component.harness.hosts.attach(source)
+	release, err := component.harness.hostPool().attach(source)
 	if err != nil {
 		return func() {}
 	}
@@ -87,7 +89,7 @@ func (self *Sidecar) attachRemoteHost(host *RemoteHarnessHost, target RemoteHarn
 // A scheduler call is single-purpose on both sides. The host responds
 // with its own current sample. No other RPC or live session is exposed.
 func (self *Sidecar) schedulerHost(ctx context.Context, target RemoteHarnessTarget, dial, dialEnclave SshDeviceDial) (*HarnessHostSample, error) {
-	if ctx.Value(sshJoinTarget{}) != nil || target.writer == (Id{}) || target.scope == nil || !target.currentScope() {
+	if ctx.Value(sshJoinTarget{}) != nil || target.writer == (Id{}) || target.scope == nil || !target.standing() {
 		return nil, ErrHarnessRpcRefused
 	}
 	ctx = context.WithValue(ctx, sshSchedulerTarget{}, target.writer)
@@ -115,7 +117,7 @@ func (self *Sidecar) schedulerHost(ctx context.Context, target RemoteHarnessTarg
 	args.target = target.writer
 	authorize := args.Authorize
 	args.Authorize = func(ctx context.Context, link HarnessAttachLink, peer Id) error {
-		if authorize == nil || !target.currentScope() || peer != target.CallerId || !sshDeviceRunHosts(link, sshSchedulerOrigin(ctx, target.writer)) {
+		if authorize == nil || !target.standing() || peer != target.CallerId || !sshDeviceRunHosts(link, sshSchedulerOrigin(ctx, target.writer)) {
 			return ErrHarnessRpcRefused
 		}
 		return authorize(ctx, link, peer)

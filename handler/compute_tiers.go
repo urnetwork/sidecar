@@ -146,6 +146,8 @@ type computePrivateTiers struct {
 	// ComputeApiCaller.BuysSignedIn; absent for every other caller.
 	BuysSignedIn bool                          `json:"buys_signed_in,omitempty"`
 	Requests     []*sidecar.ComputePlanRequest `json:"requests,omitempty"`
+	// ComputeApiCaller.OwnerSignsIn; absent for every other caller.
+	OwnerSignIn bool `json:"owner_sign_in,omitempty"`
 }
 
 // The mount supplies the same catalog reader for both surfaces.
@@ -308,11 +310,15 @@ func ComputePrivateTiersOf(env operator.Env, ctx context.Context, caller *Comput
 		SalesOpen:  controller.ComputePlanSalesShown(env, ctx, caller.NetworkId),
 		CreditOpen: controller.ComputeSalesShown(env, ctx, caller.NetworkId),
 		Plans:      public.Plans, PriceList: prices,
-		MayBuy: caller.MayBuy(), BuysSignedIn: caller.BuysSignedIn(),
+		MayBuy: caller.MayBuy(), BuysSignedIn: caller.BuysSignedIn(), OwnerSignIn: caller.OwnerSignsIn(),
 		Paygo: ComputePaygoBodyOf(ledger, paygo), NetworkPlan: networkPlan,
 	}
 	if row != nil && level != 0 {
 		answer.Period = &sidecar.ComputePeriod{Tier: row.Tier.String(), State: row.State.String(), Market: row.Market.String(), StartMs: row.PeriodStart.UnixMilli(), EndMs: row.PeriodEnd.UnixMilli()}
+		if row.StoreSidecarId != nil && caller.MayBuy() {
+			storeSidecarId := sidecar.Id(*row.StoreSidecarId)
+			answer.Period.StoreSidecarId = &storeSidecarId
+		}
 	}
 	other, err := controller.ComputeOtherPlanOf(env, ctx, ledger, caller.NetworkId)
 	if err != nil {

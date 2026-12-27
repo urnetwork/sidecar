@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"sync/atomic"
 )
 
 // One verified session or sponsor link. Waiting on changed only tails
@@ -17,6 +18,12 @@ type harnessWatchSender struct {
 	authorize func(context.Context) bool
 	options   *HarnessWatchOptions
 	cancel    context.CancelFunc
+	// Set by the daemon's own session mode alone: whether a link is this device's session of its person, whose origin
+	// the daemon read. No link from another device is one.
+	local func(HarnessAttachLink) bool
+	// Closed when the tail wrote its last event, and whether the link goes on after it.
+	tailed chan struct{}
+	left   atomic.Bool
 }
 
 // The selector carries no rights. Check the actual host, live person
@@ -24,7 +31,8 @@ type harnessWatchSender struct {
 func (self *harnessWatchSender) allowed(ctx context.Context) bool {
 	link := self.codec.link
 	session := self.selected != (Id{}) && self.codec.Mode() == HarnessRpcModeSession && sshJoinLink(link, sshJoinedRun(link))
-	return ctx.Err() == nil && self.codec.endedErr() == nil && (sshAgentManagement(link) || session) &&
+	local := self.selected != (Id{}) && self.codec.Mode() == HarnessRpcModeSession && self.local != nil && self.local(link)
+	return ctx.Err() == nil && self.codec.endedErr() == nil && (sshAgentManagement(link) || session || local) &&
 		!sshRequestedManagement(self.codec.link) && self.authorize(ctx)
 }
 
@@ -35,8 +43,42 @@ func (self *harnessWatchSender) close() {
 	}
 }
 
+// Ends the subscription and leaves the link open, returning once none of its events can follow.
+func (self *harnessWatchSender) leave() {
+	self.left.Store(true)
+	self.close()
+	if self.tailed != nil {
+		<-self.tailed
+	}
+}
+
+// The agent's seq before the oldest request since after that still waits for the person and may cross to another of their
+// devices, and whether one does.
+func (self *HarnessUiBroker) relayedSince(agentId Id, after uint64) (uint64, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	since, waits := uint64(0), false
+	for _, pending := range self.idPendings {
+		select {
+		case <-pending.done:
+			// answered, though its asker may not have said so yet
+			continue
+		default:
+		}
+		if pending.agentId == agentId && after <= pending.beforeSeq && harnessRelayedDialog(pending.request) != nil && (!waits || pending.beforeSeq < since) {
+			since, waits = pending.beforeSeq, true
+		}
+	}
+	return since, waits
+}
+
 // Pin the starting cursor before acknowledgement, so the first event
 // after the caller sees success cannot disappear between read and tail.
+// Without a cursor of the caller's it is the newest event, or the one before
+// the oldest dialog that still waits: nothing else would show the person who
+// attaches now what the agent waits for. So with a cursor the log no longer
+// reaches, where it is also the one before the agent came to rest: a view that
+// took it to be working would have the person's next line wait in its queue.
 func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCommand) error {
 	refuse := func() error {
 		return self.codec.WriteResponse(NewHarnessRpcFailure(cmd.Id, cmd.Type, harnessRpcManageRefusal))
@@ -52,42 +94,85 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 	}
 	next := map[Id]uint64{}
 	backlogs := map[Id][]harnessEventJournalRead{}
-	started := &harnessWatchStarted{Starts: map[string]uint64{}}
+	start := &harnessWatchStarted{Starts: map[string]uint64{}}
+	isJoined := sshJoinedRun(self.codec.link) != (Id{})
+	follow := func(id Id, after uint64) {
+		from, lost, follows := view.resume(id, after, self.harness.stamper.seqOf(id), opts.Level == "status")
+		if lost && follows {
+			if opts.Level != "status" && !isJoined && self.harness.ui != nil {
+				if before, waits := self.harness.ui.relayedSince(id, view.oldestAfter(id)); waits {
+					from = min(before, from)
+				}
+			}
+			// a status watch takes nothing else, and one that takes everything is spared what a working agent did
+			if before, works, kept := view.workAfter(id); kept && (!works || opts.Level == "status") {
+				from = min(before, from)
+			}
+		}
+		if follows {
+			next[id] = from
+		}
+		switch {
+		case lost:
+			start.Lost = append(start.Lost, id.String())
+			if follows {
+				start.Starts[id.String()] = from
+			}
+		case follows:
+			// the cursor as it was given, also where the tail skips dropped events that a status watch is never shown:
+			// the caller refuses one that moved where nothing is said to be lost
+			start.Starts[id.String()] = after
+		}
+	}
 	for _, row := range rows.Agents {
 		name := row.Id.String()
 		if len(opts.Agents) > 0 && !slices.Contains(opts.Agents, name) {
 			continue
 		}
 		seq := self.harness.stamper.seqOf(row.Id)
-		if after, specified := opts.From[name]; specified {
-			start, ok := view.beginWatch(row.Id, seq, after)
+		after, specified := opts.From[name]
+		// from 0 a watch has the oldest kept, also beside one that is taken up again, whose cursor says what is gone for it
+		if opts.resume != "" && (specified || opts.resume == harnessWatchResumeAll) && !(specified && after == 0 && opts.Level != "status") {
+			view.open(row.Id, seq)
+			follow(row.Id, after)
+			continue
+		}
+		if specified {
+			begun, ok := view.beginWatch(row.Id, seq, after)
 			if !ok {
 				return refuse()
 			}
-			next[row.Id], started.Starts[name] = start.next, start.after
-			if 0 < len(start.backlog) {
-				backlogs[row.Id] = start.backlog
+			next[row.Id], start.Starts[name] = begun.next, begun.after
+			if 0 < len(begun.backlog) {
+				backlogs[row.Id] = begun.backlog
 			}
 			continue
 		}
-		if opts.Level == "status" {
+		if opts.Level == "status" || isJoined {
 			view.open(row.Id, seq)
 		} else {
 			// asked after seq was read: what is raised since comes as an event
 			seq = view.beginNow(row.Id, seq, self.harness.ui.waitingRelayed(row.Run))
 		}
-		next[row.Id], started.Starts[name] = seq, seq
+		next[row.Id], start.Starts[name] = seq, seq
 	}
-	if len(opts.Agents) > 0 && len(opts.Agents) != len(next) {
+	if opts.resume == "" && len(opts.Agents) > 0 && len(opts.Agents) != len(next) {
 		return refuse()
 	}
 	for name, after := range opts.From {
 		id, _ := harnessWatchId(name)
+		if _, open := next[id]; open || slices.Contains(start.Lost, name) {
+			continue
+		}
 		// A watch of every agent keeps its place in one that closed since, and nothing is sent for one it has all of. The
 		// caller may read it as long as it may read any, which is asked again here. Else one that closed, one of another
 		// harness and one that never was get the same answer.
-		if _, open := next[id]; !open && !(self.allowed(ctx) && view.endedAt(id, after)) {
+		if !self.allowed(ctx) || opts.resume == "" && !view.endedAt(id, after) {
 			return refuse()
+		}
+		if opts.resume != "" {
+			// it ended since, and what is left of it, its end with it, is still read
+			follow(id, after)
 		}
 	}
 	if !self.allowed(ctx) {
@@ -95,7 +180,7 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 	}
 	life, cancel := context.WithCancel(ctx)
 	self.cancel, self.options = cancel, opts
-	reply, err := NewHarnessRpcSuccess(cmd.Id, cmd.Type, started)
+	reply, err := NewHarnessRpcSuccess(cmd.Id, cmd.Type, start)
 	if err != nil {
 		return err
 	}
@@ -127,6 +212,7 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 			agent.tellWork()
 		}
 	}
+	self.tailed = make(chan struct{})
 	go self.tail(life, view, next, backlogs, attached)
 	return nil
 }
@@ -163,7 +249,18 @@ func (self *HarnessUiBroker) waitingRelayed(runId Id) []*HarnessUiRequest {
 // sent, beside what the view log counts: for all the agents asked from 0 together at most DaemonViewTotalByteCount, less
 // with each event sent, and one reply's worth of it encoded at a time.
 func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, next map[Id]uint64, backlogs map[Id][]harnessEventJournalRead, attached map[Id]func()) {
-	defer self.codec.Close()
+	defer func() {
+		if !self.left.Load() {
+			self.codec.Close()
+		}
+		close(self.tailed)
+	}()
+	// The other device sees only that its link ended, and this one's log why.
+	failed := func(why string, err error) {
+		if ctx.Err() == nil && self.codec.endedErr() == nil && self.harness.log != nil {
+			self.harness.log.Warningf("[harness]the events for another device's view end: %s: %v", why, err)
+		}
+	}
 	defer func() {
 		for _, detach := range attached {
 			detach()
@@ -174,12 +271,13 @@ func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, 
 		view.stateLock.Lock()
 		changed := view.changedWithLock()
 		view.stateLock.Unlock()
-		rows, err := self.harness.manageListAgents()
+		rows, err := self.harness.manageAgentRows(nil)
 		if err != nil {
+			failed("the agents could not be listed", err)
 			return
 		}
 		active := map[Id]bool{}
-		for _, row := range rows.Agents {
+		for _, row := range rows {
 			if len(self.options.Agents) != 0 && !slices.Contains(self.options.Agents, row.Id.String()) {
 				continue
 			}
@@ -209,11 +307,13 @@ func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, 
 				read = view.read(id, after, eventCount, byteCount)
 			}
 			if read.gap {
+				failed("some were dropped before they were read", nil)
 				return
 			}
 			for _, raw := range read.events {
 				var event HarnessEvent
-				if json.Unmarshal(raw, &event) != nil || event.Agent != id.String() || event.Seq <= after {
+				if err := json.Unmarshal(raw, &event); err != nil || event.Agent != id.String() || event.Seq <= after {
+					failed("one was kept wrong", err)
 					return
 				}
 				if event.Type == HarnessEventWorkUpdate {
@@ -229,7 +329,12 @@ func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, 
 				if (isDialog || isDialogEnd) && sshJoinedRun(self.codec.link) != (Id{}) || isDialogEnd && !self.codec.takesDialogEnds() {
 					continue
 				}
-				if !self.allowed(ctx) || self.codec.WriteEvent(send) != nil {
+				if !self.allowed(ctx) {
+					failed("it may not see them any more", ErrHarnessRpcRefused)
+					return
+				}
+				if err := self.codec.WriteEvent(send); err != nil {
+					failed("one could not be sent", err)
 					return
 				}
 			}
@@ -250,6 +355,7 @@ func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, 
 		case <-changed:
 		}
 	}
+	failed("it may not see them any more", ErrHarnessRpcRefused)
 }
 
 // Check the same open agent and run before forwarding work state.

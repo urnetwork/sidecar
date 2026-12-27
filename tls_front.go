@@ -36,7 +36,9 @@
 // name the source lists beside the network's own, presenting the certificate installed for it on this device's key,
 // and for a custom name with none, or one past its not_after, it fails the handshake with unrecognized_name: never the
 // self-signed leaf and never the network's wildcard, which name another host. It keeps its registration's lists in
-// step through UpdateTls: the ALPN ids its mode and pending challenges give, each custom name from its certificate's
+// step through UpdateTls: the ALPN ids its mode and pending challenges give, the endpoint's name under each of the
+// network's aliases, which tlsedge's Find reaches only where a registration lists it and which the sockets service
+// keeps for a device whose certificate names the alias's pair (TLS-M6-03), each custom name from its certificate's
 // install until not_after less CertifiedMargin or until the source drops it (its row no longer custom_issued), and
 // each name it answers TLS-ALPN-01 for under a claim (SetCustomAlpnChallenge), sending a change at once.
 //
@@ -97,6 +99,9 @@ type TlsFrontSettings struct {
 	// How often the front probes the local service for serving: 10 s, a reading. Non-positive disables the probe,
 	// and serving stays as the listener began.
 	TargetProbeInterval time.Duration
+	// How often it probes a local service that did not answer, so visitors reach an app soon after it restarts: 2 s, as
+	// a listen forward does (SidecarSocketForwardSettings.TargetProbeInterval). TargetProbeInterval bounds it.
+	TargetProbeAwayInterval time.Duration
 	// The least time between two probes, so a run of failing dials probes at most this often: 1 s, a reading.
 	TargetProbeMinInterval time.Duration
 	// net/http's bound on a request's headers after the first request, which FirstRequestTimeout bounds: 30 s,
@@ -130,8 +135,9 @@ type TlsFrontSettings struct {
 	IssuerResponseMaxByteCount int64
 	// How long the issuer's id- key set is used before it is fetched again: 1 h, a reading.
 	JwksLifetime time.Duration
-	// The least time between two fetches of the key set, so tokens under unknown kids fetch at most this often:
-	// 1 min, a reading.
+	// How long after a fetch that gave the key set a kid it lacks fetches it again, so tokens under unknown kids fetch at
+	// most this often: 1 min, a reading. A fetch that failed starts no wait for a kid the set lacks, and has the key held
+	// under a known one used this long past JwksLifetime before the next.
 	JwksRefetchMinInterval time.Duration
 	// The longest path and query a login returns the visitor to; a longer one returns to /: 2 KiB, a reading.
 	ReturnPathMaxByteCount int
@@ -218,6 +224,7 @@ func DefaultTlsFrontSettings() *TlsFrontSettings {
 		VisitorIpv6PrefixBitCount:  64,
 		TargetDialTimeout:          5 * time.Second,
 		TargetProbeInterval:        10 * time.Second,
+		TargetProbeAwayInterval:    2 * time.Second,
 		TargetProbeMinInterval:     1 * time.Second,
 		AudienceRecheckInterval:    10 * time.Second,
 		RequestHeaderTimeout:       30 * time.Second,
@@ -263,6 +270,7 @@ func DefaultTlsFrontSettings() *TlsFrontSettings {
 func (self *TlsFrontSettings) validate() error {
 	positiveTimes := []time.Duration{
 		self.HandshakeTimeout, self.FirstRequestTimeout, self.TargetDialTimeout, self.TargetProbeMinInterval,
+		self.TargetProbeAwayInterval,
 		self.RequestHeaderTimeout, self.IdleTimeout, self.ChallengeBackdate, self.SessionLifetime, self.PreLoginLifetime,
 		self.IdTokenMaxLifetime, self.IssuerRequestTimeout, self.JwksLifetime, self.JwksRefetchMinInterval,
 		self.DeviceLoginLifetime, self.LinkCookieLifetime, self.NoticeLifetime, self.LimitsCacheTimeout,
@@ -307,8 +315,8 @@ func (self *TlsFrontSettings) validate() error {
 type TlsFrontTarget struct {
 	// The registration's name, tls/<port>/<host> (§9.4).
 	Name string
-	// The DNS names visitors reach it by, lowercase: <host>.<net>.<root>, or <net>.<root> for @, and each live
-	// alias's (§13.5). A hello's SNI is one of them, or the front refuses it.
+	// The DNS names visitors reach it by, lowercase: <host>.<net>.<root>, or <net>.<root> for @, then each live
+	// alias's (§13.5), as tlsPublishServerNames orders them. A hello's SNI is one of them, or the front refuses it.
 	ServerNames []string
 	// The signed registration's AppMode (§9.5): "http", the default, or "raw".
 	AppMode string
@@ -401,9 +409,9 @@ func newTlsFrontTarget(target *TlsFrontTarget) (*TlsFrontTarget, error) {
 		return nil, fmt.Errorf("%w: an ALPN id", errTlsFrontTarget)
 	case copied.MaxStreams < 1:
 		return nil, fmt.Errorf("%w: max_streams", errTlsFrontTarget)
-	case copied.SystemPublish != (copied.Name == tlsSystemPublishName || socketProgramShareName(copied.Name)):
+	case copied.SystemPublish != (copied.Name == tlsSystemPublishName || socketComponentHostName(copied.Name)):
 		// no other name takes the system publish's path (§13.9; DESIGN-COMPUTE §29.11)
-		return nil, fmt.Errorf("%w: the system publish is tls/443/mta-sts or a share host alone", errTlsFrontTarget)
+		return nil, fmt.Errorf("%w: the system publish is tls/443/mta-sts, a share host or an assistants' address alone", errTlsFrontTarget)
 	case copied.SystemPublish != (copied.Handler != nil):
 		return nil, fmt.Errorf("%w: a component handler serves the system publish alone", errTlsFrontTarget)
 	case copied.SystemPublish && (copied.AppMode != socketListenDefaultTlsAppMode || copied.LocalAddress != "" ||
@@ -757,11 +765,13 @@ func (self *TlsFront) customCertificate(serverName string, now time.Time) *tls.C
 	return entry.Certificate
 }
 
-// What the registration should list at now (17.2.10): the mode's ALPN ids, each custom name with a certificate whose
-// not_after is past now plus CertifiedMargin, sorted, and each pending custom challenge with its claim, sorted by name.
+// What the registration should list at now (17.2.10): the mode's ALPN ids, the endpoint's name under each alias and each
+// custom name with a certificate whose not_after is past now plus CertifiedMargin, sorted, and each pending custom
+// challenge with its claim, sorted by name.
 // The time the custom list next changes by the clock alone, zero for never.
 func (self *TlsFront) update(now time.Time) (*TlsFrontUpdate, time.Time) {
-	update := &TlsFrontUpdate{Alpn: self.ListenSettings().Alpn}
+	// after the network's own name, which needs no listing
+	update := &TlsFrontUpdate{Alpn: self.ListenSettings().Alpn, CertifiedNames: slices.Clone(self.target.ServerNames[1:])}
 	next := time.Time{}
 	if self.custom != nil {
 		for _, entry := range self.custom.CustomCertificates() {
@@ -776,9 +786,9 @@ func (self *TlsFront) update(now time.Time) (*TlsFrontUpdate, time.Time) {
 				}
 			}
 		}
-		slices.Sort(update.CertifiedNames)
-		update.CertifiedNames = slices.Compact(update.CertifiedNames)
 	}
+	slices.Sort(update.CertifiedNames)
+	update.CertifiedNames = slices.Compact(update.CertifiedNames)
 	nameClaimSeqs := func() map[string]uint64 {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -974,6 +984,13 @@ func (self *TlsFront) Close() error {
 	return err
 }
 
+// Whether the front was closed.
+func (self *TlsFront) isClosed() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.closed
+}
+
 // Accepts until the listener closes, the front does or its context ends, and then closes the front, so an end from
 // outside stops the probe and the HTTP front too.
 func (self *TlsFront) run() {
@@ -1112,6 +1129,11 @@ func (self *TlsFront) runProbe() {
 			return
 		}
 		self.setServing(serving)
+		interval := self.settings.TargetProbeInterval
+		if !serving {
+			// no visitor's dial wakes the probe of a front that does not serve
+			interval = min(interval, self.settings.TargetProbeAwayInterval)
+		}
 		select {
 		case <-self.ctx.Done():
 		case <-self.clock.After(self.settings.TargetProbeMinInterval):
@@ -1121,7 +1143,7 @@ func (self *TlsFront) runProbe() {
 		}
 		select {
 		case <-self.ctx.Done():
-		case <-self.clock.After(self.settings.TargetProbeInterval - self.settings.TargetProbeMinInterval):
+		case <-self.clock.After(max(0, interval-self.settings.TargetProbeMinInterval)):
 		case <-self.probeWake:
 		}
 	}

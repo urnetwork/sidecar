@@ -124,7 +124,7 @@ func TestSupportOpensOnceANewerListNamesItsAddress(t *testing.T) {
 	world := newTestSupportWorld(t)
 	sources := world.sources.all()
 	sources.Policy = policies.policyStore
-	sources.WantPolicy = policies.gate.want
+	sources.WantPolicy = policies.gate.Want
 	world.client.SetSources(sources)
 	// what runs on its own beside the client: the schedule, one pass of it, and the state watch's read after
 	onePass := func() *SupportStateView {

@@ -80,6 +80,13 @@ var (
 	ErrEvsVersionRule = errors.New("evs: version off the rule")
 )
 
+// Whether err holds the finding that a store showed two histories of a ref, or an older one than this device has seen. An
+// error may join it with a cut or late answer, or with a cancel, which a store that lies can cause: what a person is told
+// asks this first.
+func EvsForkFound(err error) bool {
+	return errors.Is(err, ErrEvsPinLower) || errors.Is(err, ErrEvsPinFork) || errors.Is(err, ErrEvsChainBroken) || errors.Is(err, ErrEvsHeadForked)
+}
+
 // Format 2's verdicts on a version (evs_verify_format2.go).
 var (
 	// A version whose versioning §11.7's refused row does not allow where it sits: refused, with an alarm.
@@ -98,6 +105,12 @@ var (
 // holds places that head on the pinned history: no fork, and no alarm. The read is read again, fresh, at most
 // EvsSettings.ReadStaleRetryCount times before it answers this (evs_pin_store.go's header).
 var ErrEvsReadStale = errors.New("evs: read stale")
+
+// The ErrEvsReadStale of one round, whose answer no longer stands: an import lowered the ref's pin since the read asked
+// its head (evs_imported.go), or the client left the store that gave the answer. A head's or a path's round is asked
+// again where it is made. A round after them, for the content of the version they gave, cannot be, that version being
+// of the history lost: the whole read is made again, of a file (readFileOnline) or for a write's plan (PlanWrite).
+var errEvsRoundStale = fmt.Errorf("%w: an answer the pin fell under", ErrEvsReadStale)
 
 // The two refs format 2 reserves by name (§11.7's git row, §11.11, §11.14).
 var (
@@ -165,11 +178,13 @@ type EvsVerifier struct {
 	// the client's merged refs' verified boundaries, one set shared by every verifier of the client
 	// (evs_moved_statement.go)
 	moved *evsMovedBoundaries
+	// the forks the client has alarmed, one set shared as moved is (evs_fork_alarms.go)
+	forks *evsForkAlarms
 }
 
 // The verifier of client's reads.
 func newEvsVerifier(client *EvsClient) *EvsVerifier {
-	return &EvsVerifier{client: client, moved: newEvsMovedBoundaries()}
+	return &EvsVerifier{client: client, moved: newEvsMovedBoundaries(), forks: newEvsForkAlarms()}
 }
 
 // This verifier, withholding at once a statement pinned above the reader's state rather than waiting for its log to
@@ -177,7 +192,7 @@ func newEvsVerifier(client *EvsClient) *EvsVerifier {
 // on the follow, under its followLock, that the wait would wait on. A base's head holds no push pinned at or past the
 // base, whose chain value covers that head, so its reader loses nothing by not waiting.
 func (self *EvsVerifier) withholdingAhead() *EvsVerifier {
-	return &EvsVerifier{client: self.client, withholdAhead: true, moved: self.moved}
+	return &EvsVerifier{client: self.client, withholdAhead: true, moved: self.moved, forks: self.forks}
 }
 
 // One statement as the walk verified it: its parse, its version and C at that version.
@@ -225,6 +240,8 @@ type EvsVerifiedHead struct {
 	// A walk read a page at a time, which keeps no statement: C at each version after FromVersion it passed, in order,
 	// where Statements is empty (evsWalkTrail), what its raise is judged by
 	walkChains [][sha256.Size]byte
+	// and its DROPs, for the cache (evs_mirror_cache_destroyed.go)
+	walkDrops []*EvsVerifiedStatement
 	// The walk starts at its reader's own verified state, a copy's, a mirror's, a mount's or a replay's, not at a pin
 	// of this store's: a start above the pin that nothing the store holds places raises as Raise raises one
 	ownStart bool
@@ -296,15 +313,100 @@ func EvsRepoKindRecordClass(kind protocol.RepoKind) bool {
 		kind != protocol.RepoKind_REPO_KIND_LISTENERS
 }
 
-// Whether sidecarId is one of the repo's admins in state: its access log's RepoAdmins that stand, and for the config
-// repo its writers.
+// The kinds of a Team's own two repos, one live a network under an id its log names: its directory and its record (§8.8).
+// Any of their admins finishes one whose creator left it unplaced or keying.
+func EvsRepoKindTeams(kind protocol.RepoKind) bool {
+	return kind == protocol.RepoKind_REPO_KIND_DIRECTORY || kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD
+}
+
+// Whether sidecarId is one of the repo's admins in state: its access log's RepoAdmins that stand, and those its kind
+// gives it (evsKindAdmin). In the network's admin inbox a row counts only while it names an untagged device of an Owner
+// or Admin, and in a Team's record or directory one its device filed for itself only while that writes config heads and
+// is consented, as aclRepoState.administeredBy has both (§15.8, §8.8), so one that outlived its member's role erases,
+// drops, moves and re-seeds nothing.
 func evsRepoAdmin(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id) bool {
-	for _, admin := range repo.GetAdmins() {
-		if AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes()) {
+	if evsKindAdmin(state, repo, sidecarId) {
+		return true
+	}
+	if !evsRepoAdminRowStands(repo, sidecarId) {
+		return false
+	}
+	if aclTeamOwnRow(repo, sidecarId) {
+		writers, ok := state.(evsKindAdminState)
+		if !ok {
+			// a state that holds no roles takes the row's word
 			return true
 		}
+		acl, err := writers.Acl()
+		return err == nil && writers.IsConfigWriter(sidecarId) && acl.Consented(sidecarId)
 	}
-	return false
+	if repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN {
+		return true
+	}
+	row := state.SidecarRow(sidecarId)
+	if row == nil || len(row.GetTagIds()) != 0 {
+		return false
+	}
+	memberId, err := IdFromBytes(row.GetMemberId())
+	if err != nil {
+		return false
+	}
+	member := state.Member(memberId)
+	return member != nil && aclRoleAutogroups(member.GetRole())&aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) != 0
+}
+
+// Whether a row of the repo's access log that no RepoAdmin{remove} ended names sidecarId, whatever became of its member.
+func evsRepoAdminRowStands(repo *protocol.AclRepo, sidecarId Id) bool {
+	return slices.ContainsFunc(repo.GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
+		return AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes())
+	})
+}
+
+// EvsRepoAdminIn of the signer of a statement that was judged as it was made, at a pin the state no longer retains. In
+// a Team's record or directory its row answers whatever its role is now, as in any other repo: the record an Owner's device
+// brought to another store has to read on after that Owner's role ended.
+func EvsRepoAdminOnce(state GkmAuthView, repoId Id, sidecarId Id) bool {
+	if EvsRepoAdminIn(state, repoId, sidecarId) {
+		return true
+	}
+	if state == nil {
+		return false
+	}
+	repo := state.Repo(repoId)
+	return repo != nil && aclTeamOwnRow(repo, sidecarId)
+}
+
+// A state that names its config writers and holds its repos' access: *ConfigState.
+type evsKindAdminState interface {
+	IsConfigWriter(sidecarId Id) bool
+	Acl() (*AclState, error)
+}
+
+// Whether sidecarId administers the repo by its kind, which no row of the repo says and AclState.EvsAccess gives alike:
+// every config writer the config repo (owner decision 352), each consented one its team's directory (§8.5, D-ACL-24), and
+// an Owner's or Admin's its Team's record (§8.8's team_record row; AclState.TeamRecordRoleAdmin).
+func evsKindAdmin(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id) bool {
+	kind := repo.GetKind()
+	switch kind {
+	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_DIRECTORY, protocol.RepoKind_REPO_KIND_TEAM_RECORD:
+	default:
+		return false
+	}
+	writers, ok := state.(evsKindAdminState)
+	if !ok || !writers.IsConfigWriter(sidecarId) {
+		return false
+	}
+	if kind == protocol.RepoKind_REPO_KIND_CONFIG {
+		return true
+	}
+	acl, err := writers.Acl()
+	if err != nil {
+		return false
+	}
+	if kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD {
+		return acl.TeamRecordRoleAdmin(sidecarId)
+	}
+	return acl.Consented(sidecarId)
 }
 
 // Checks whether sidecarId is one of repoId's standing admins in state, as re-seed and unpinned moved statements require.
@@ -379,7 +481,7 @@ func (self *EvsVerifier) VerifyStatement(ctx context.Context, statementBytes []b
 	if len(identityKey) == 0 {
 		return nil, fmt.Errorf("%w: a signer the state never admitted", ErrEvsStatementRefused)
 	}
-	if err := statement.Verify(identityKey); err != nil {
+	if err := self.client.signatures.verify(statement, identityKey); err != nil {
 		return nil, fmt.Errorf("%w: its signature: %w", ErrEvsStatementRefused, err)
 	}
 	if unsupported != nil {
@@ -487,6 +589,32 @@ func evsUnjudgedSignerKey(newest GkmAuthView, signerId Id, pin *bridge.AuthPin) 
 	return identityKey, nil
 }
 
+// The state a verified statement is judged in: its own auth pin's in newest's log. Unjudged, newest itself, for a pin
+// before what newest retains (QD-1178) and for a merged ref's statement at or below its EvsMoved, whose pin lies in the
+// source store's log (storage_migrate_boundary.go).
+func evsStatementState(newest GkmAuthView, statement *EvsStatement) (state GkmAuthView, unjudged bool, err error) {
+	if statement.movedUnjudged {
+		return newest, true, nil
+	}
+	state, err = newest.At(statement.Push.GetAuth())
+	switch {
+	case errors.Is(err, ErrGkmAuthNotRetained):
+		return newest, true, nil
+	case err != nil:
+		return nil, false, fmt.Errorf("%w: its authorization pin: %w", ErrEvsStatementRefused, err)
+	}
+	return state, false, nil
+}
+
+// The identity key signerId had at the pin of a statement that evsStatementState judged unjudged. A merged ref's signer
+// has this log's key, and none where this log does not admit it: the EvsMoved's signer vouches for what it signed.
+func evsStatementUnjudgedKey(newest GkmAuthView, statement *EvsStatement, signerId Id) ([]byte, error) {
+	if statement.movedUnjudged {
+		return newest.IdentityKey(signerId), nil
+	}
+	return evsUnjudgedSignerKey(newest, signerId, statement.Push.GetAuth())
+}
+
 // evsUnjudgedSignerKey for a gate that takes a statement pinned before what its state retains as a reader does: evs's
 // re-seed (evsservice/reseed.go), whose gate state is a *ConfigState, so the same rows give the same key and the same
 // refusal on both sides.
@@ -513,14 +641,9 @@ func (self *EvsVerifier) verifyPayloadRefRulesWalked(statement *EvsStatement, re
 	if err != nil {
 		return err
 	}
-	var state GkmAuthView
-	unjudged := statement.movedUnjudged
-	if !unjudged {
-		state, err = newest.At(push.GetAuth())
-		unjudged = errors.Is(err, ErrGkmAuthNotRetained)
-		if err != nil && !unjudged {
-			return fmt.Errorf("%w: its authorization pin: %w", ErrEvsStatementRefused, err)
-		}
+	state, unjudged, err := evsStatementState(newest, statement)
+	if err != nil {
+		return err
 	}
 	signerId, err := IdFromBytes(push.GetSignerSidecarId())
 	if err != nil {
@@ -816,9 +939,12 @@ func (self *EvsVerifier) verifyHead(ctx context.Context, read *EvsHeadRead, reta
 		}
 	}
 	if pin := ask.pin; pin != nil && (head.GetVersion() < pin.Version || (head.GetVersion() == pin.Version && headChain != pin.Chain)) {
-		// the pin rule (I-16) at the pin the read asked at
+		// the pin rule (I-16) at the pin the read asked at, unless that pin fell while the read was under way
+		if self.client.pins.fellSince(read.RepoId, read.RefId, ask) {
+			return nil, ErrEvsReadStale
+		}
 		self.alarmFork(read.RepoId, read.RefId, pin, head.GetVersion(), headChain)
-		return nil, ErrEvsHeadForked
+		return nil, self.client.headForked(read.RepoId)
 	}
 	if err := evsMovedHeadCheck(self.client.MovedBoundary(read.RepoId, read.RefId), head.GetVersion(), headChain); err != nil {
 		// a merged ref's head at its EvsMoved's version is the one its admin signed (storage_migrate_boundary.go)
@@ -897,7 +1023,7 @@ func (self *EvsVerifier) judgeHead(verified *EvsVerifiedHead, err error) (*EvsVe
 	switch {
 	case errors.Is(err, ErrEvsPinFork), errors.Is(err, ErrEvsPinLower):
 		self.alarmHeadAgainst(verified, mine)
-		return nil, ErrEvsHeadForked
+		return nil, self.client.headForked(verified.RepoId)
 	case err != nil:
 		return nil, err
 	case standing == evsPinStale:
@@ -1054,7 +1180,9 @@ func (self *EvsVerifier) walkInput(ctx context.Context, repoId Id, refId Id, fro
 		pushId, _ := IdFromBytes(statement.Push.GetPushId())
 		chain = EvsChainNext(chain, pushId, statement.Sha256)
 		if err := evsMovedChainCheck(boundary, expected, chain); err != nil {
-			self.client.alarm(repoId, refId, SidecarEvsAlarmTamper, "", nil)
+			if !input.asks {
+				self.client.alarm(repoId, refId, SidecarEvsAlarmTamper, "", nil)
+			}
 			return nil, err
 		}
 		walked = append(walked, &EvsVerifiedStatement{Version: expected, Statement: statement, Chain: chain})
@@ -1068,12 +1196,20 @@ func (self *EvsVerifier) walkInput(ctx context.Context, repoId Id, refId Id, fro
 	}
 	if boundary != nil && len(walked) != 0 && throughVersion < boundary.Version {
 		// Fold the remainder of the log to connect this partial walk to the signed boundary.
-		if err := self.vouchMovedChain(ctx, boundary, throughVersion, chain); err != nil {
+		if input.asks {
+			if holds, err := self.movedChainHolds(ctx, boundary, throughVersion, chain); err != nil {
+				return nil, err
+			} else if !holds {
+				return nil, fmt.Errorf("%w: another history than the moved one", ErrEvsChainBroken)
+			}
+		} else if err := self.vouchMovedChain(ctx, boundary, throughVersion, chain); err != nil {
 			return nil, err
 		}
 	}
-	if err := evsCheckWalkRulesMoved(walked, fromVersion, fromChain, boundary); err != nil {
-		self.client.alarm(repoId, refId, SidecarEvsAlarmVersionRule, "", nil)
+	if err := evsCheckWalkRulesMoved(walked, fromVersion, fromChain, boundary, input.before); err != nil {
+		if !input.asks {
+			self.client.alarm(repoId, refId, SidecarEvsAlarmVersionRule, "", nil)
+		}
 		return nil, err
 	}
 	return walked, nil
@@ -1109,8 +1245,13 @@ func (self *EvsVerifier) pageLog(ctx context.Context, read *EvsHeadRead, spentBy
 	return self.client.spoolLog(ctx, read.RepoId, read.RefId, read.FromVersion+1, limits, evsLogHead)
 }
 
-// head_alarm's fork (plan-EVS1-evs-events): SidecarId nil, Evidence this device's RefHead and evs's.
+// head_alarm's fork (plan-EVS1-evs-events): SidecarId nil, Evidence this device's RefHead and evs's. Raised once for the
+// two heads, however many reads meet them (evs_fork_alarms.go).
 func (self *EvsVerifier) alarmFork(repoId Id, refId Id, pin *EvsPin, version uint64, chain [sha256.Size]byte) {
+	held := evsForkPin{repoId: repoId, refId: refId, head: evsForkHead{version: pin.Version, chain: pin.Chain}}
+	if !self.forks.raises(held, evsForkHead{version: version, chain: chain}, self.client.settings.HeadForkAlarmCount) {
+		return
+	}
 	mine, _ := proto.Marshal(&protocol.RefHead{RepoId: repoId.Bytes(), RefId: refId.Bytes(), Version: pin.Version, Chain: pin.Chain[:]})
 	served, _ := proto.Marshal(&protocol.RefHead{RepoId: repoId.Bytes(), RefId: refId.Bytes(), Version: version, Chain: chain[:]})
 	self.client.log.Warningf("[evs]a head of repo %s ref %s does not extend the pin", repoId, refId)
@@ -1149,6 +1290,10 @@ func (self *EvsVerifier) Pin(verified *EvsVerifiedHead) error {
 	barrierKey := verified.RepoId.String() + ":" + verified.RefId.String()
 	testHookBarrier("evs.pin.raise.before", barrierKey)
 	defer testHookBarrier("evs.pin.raise.after", barrierKey)
+	if evsCacheDestroyed != nil {
+		// first, so that a kill between the two leaves no pin past an ERASE or a DROP the cache never heard of
+		evsCacheDestroyed(self.client, verified)
+	}
 	if verified.ask != nil {
 		standing, mine, err := self.client.pins.raiseRead(pin, verified)
 		if err != nil {
@@ -1167,6 +1312,7 @@ func (self *EvsVerifier) Pin(verified *EvsVerifiedHead) error {
 			// though its statements may fill what the raise past it carried none of (evs_subscribe.go's marks row)
 			verified.pinned = true
 			self.client.subscriber.notePinned(verified)
+			self.client.noteSearchPushes(verified)
 			return nil
 		}
 	} else if err := self.client.pins.Raise(pin); err != nil {
@@ -1185,6 +1331,8 @@ func (self *EvsVerifier) Pin(verified *EvsVerifiedHead) error {
 	// every statement past the pin raises its change to the ref's subscriptions, whichever call of the client verified
 	// it (evs_subscribe.go's changes row)
 	self.client.subscriber.notePinned(verified)
+	self.client.noteSearchPushes(verified)
+	self.client.noteDropped(verified)
 	return nil
 }
 
@@ -1195,43 +1343,53 @@ func (self *EvsVerifier) Pin(verified *EvsVerifiedHead) error {
 // its rollback check from that head, its floor at most the head's current epoch. What memory holds of the ref's head
 // above it goes too (forgetRefHead).
 func (self *EvsVerifier) AcceptReseed(signedBytes []byte, repoId Id, refId Id, head *protocol.EvsHeadSummary) error {
-	signed := &bridge.Signed{}
-	if err := proto.Unmarshal(signedBytes, signed); err != nil {
-		return fmt.Errorf("%w: a reseed that does not parse", ErrEvsStatementRefused)
-	}
-	reseed := &protocol.EvsReseed{}
-	if err := proto.Unmarshal(signed.GetBody(), reseed); err != nil {
-		return fmt.Errorf("%w: a reseed body that does not parse", ErrEvsStatementRefused)
-	}
-	if !bytes.Equal(reseed.GetRepoId(), repoId.Bytes()) || !bytes.Equal(reseed.GetRefId(), refId.Bytes()) ||
-		reseed.GetVersion() != head.GetVersion() || !bytes.Equal(reseed.GetChain(), head.GetChain()) {
-		return fmt.Errorf("%w: a reseed of another head", ErrEvsStatementRefused)
-	}
-	state, err := self.config()
-	if err != nil {
-		return err
-	}
-	signerId, err := IdFromBytes(signed.GetSignerId())
-	if err != nil {
-		return fmt.Errorf("%w: a reseed's signer", ErrEvsStatementRefused)
-	}
-	repo := state.Repo(repoId)
-	if repo == nil || !evsRepoAdmin(state, repo, signerId) {
-		return fmt.Errorf("%w: a reseed by a non-admin", ErrEvsStatementRefused)
-	}
-	identityKey := state.IdentityKey(signerId)
-	if err := bridge.VerifySigned(signed, evsReseedPurpose, bridge.SignedType_SIGNED_EVS_RESEED, bridge.SignedKeyAlgSigning, identityKey); err != nil {
-		return fmt.Errorf("%w: a reseed's signature: %w", ErrEvsStatementRefused, err)
-	}
-	chain, err := EvsChainFromBytes(head.GetChain())
+	incidentId, chain, err := self.checkReseed(signedBytes, repoId, refId, head)
 	if err != nil {
 		return err
 	}
 	now := self.client.clock.Now()
 	pin := &EvsPin{RepoId: repoId, RefId: refId, Version: head.GetVersion(), Chain: chain, PinnedAt: now}
-	if err := self.client.pins.lowerByReseed(pin, reseed.GetIncidentId(), now, evsCurrentEpoch(head.GetPathEpoch())); err != nil {
+	if err := self.client.pins.lowerByReseed(pin, incidentId, now, evsCurrentEpoch(head.GetPathEpoch())); err != nil {
 		return err
 	}
 	self.client.forgetRefHead(repoId, refId, head.GetVersion())
 	return nil
+}
+
+// The checks of AcceptReseed alone: the incident the statement names, and the chain of the head.
+func (self *EvsVerifier) checkReseed(signedBytes []byte, repoId Id, refId Id, head *protocol.EvsHeadSummary) ([]byte, [sha256.Size]byte, error) {
+	refused := func(err error) ([]byte, [sha256.Size]byte, error) { return nil, [sha256.Size]byte{}, err }
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(signedBytes, signed); err != nil {
+		return refused(fmt.Errorf("%w: a reseed that does not parse", ErrEvsStatementRefused))
+	}
+	reseed := &protocol.EvsReseed{}
+	if err := proto.Unmarshal(signed.GetBody(), reseed); err != nil {
+		return refused(fmt.Errorf("%w: a reseed body that does not parse", ErrEvsStatementRefused))
+	}
+	if !bytes.Equal(reseed.GetRepoId(), repoId.Bytes()) || !bytes.Equal(reseed.GetRefId(), refId.Bytes()) ||
+		reseed.GetVersion() != head.GetVersion() || !bytes.Equal(reseed.GetChain(), head.GetChain()) {
+		return refused(fmt.Errorf("%w: a reseed of another head", ErrEvsStatementRefused))
+	}
+	state, err := self.config()
+	if err != nil {
+		return refused(err)
+	}
+	signerId, err := IdFromBytes(signed.GetSignerId())
+	if err != nil {
+		return refused(fmt.Errorf("%w: a reseed's signer", ErrEvsStatementRefused))
+	}
+	repo := state.Repo(repoId)
+	if repo == nil || !evsRepoAdmin(state, repo, signerId) {
+		return refused(fmt.Errorf("%w: a reseed by a non-admin", ErrEvsStatementRefused))
+	}
+	identityKey := state.IdentityKey(signerId)
+	if err := bridge.VerifySigned(signed, evsReseedPurpose, bridge.SignedType_SIGNED_EVS_RESEED, bridge.SignedKeyAlgSigning, identityKey); err != nil {
+		return refused(fmt.Errorf("%w: a reseed's signature: %w", ErrEvsStatementRefused, err))
+	}
+	chain, err := EvsChainFromBytes(head.GetChain())
+	if err != nil {
+		return refused(err)
+	}
+	return reseed.GetIncidentId(), chain, nil
 }

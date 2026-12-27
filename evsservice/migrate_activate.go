@@ -332,6 +332,10 @@ func (self *EvsEngine) mergeGkmFloor(request *EvsRequest, arrival *protocol.EvsR
 		return 0, [sha256.Size]byte{}, sidecar.ErrEvsNoConfig
 	}
 	form, move, err := sidecar.GkmVerifyMovedGroupForm(view, request.RepoId, raw)
+	if errors.Is(err, sidecar.ErrGkmAuthAhead) {
+		// evs's own log is behind the signer's: asked again shortly
+		return 0, [sha256.Size]byte{}, err
+	}
 	if err != nil || !bytes.Equal(move.MigrationId.Bytes(), arrival.GetMigrationId()) ||
 		!bytes.Equal(move.SourceGenesis[:], arrival.GetMigrationSourceGenesis()) {
 		return 0, [sha256.Size]byte{}, nil
@@ -456,6 +460,11 @@ func (self *EvsEngine) checkMergeBoundary(request *EvsRequest, view sidecar.GkmA
 		return nil
 	}
 	boundary, err := sidecar.VerifyEvsMoved(view, raw, request.RepoId, refId)
+	if errors.Is(err, sidecar.ErrGkmAuthAhead) {
+		// a block that stands behind the one that took it: asked again shortly
+		request.Unavailable(nil)
+		return nil
+	}
 	if err != nil || !bytes.Equal(boundary.MigrationId.Bytes(), arrival.GetMigrationId()) ||
 		!bytes.Equal(boundary.SourceGenesisSha256, arrival.GetMigrationSourceGenesis()) ||
 		boundary.Version != head.Version() || !bytes.Equal(boundary.Chain[:], head.Head.GetChain()) {

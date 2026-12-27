@@ -30,10 +30,12 @@ type testActAuthority struct {
 	stateLock sync.Mutex
 	pin       *bridge.AuthPin
 	// the types the log covers for a signer with a live key
-	covered   map[bridge.SignedType]bool
-	liveKeys  []*bridge.KeyRow
-	sidecars  map[Id]*AclSidecar
-	consents  map[[2]Id]bool
+	covered  map[bridge.SignedType]bool
+	liveKeys []*bridge.KeyRow
+	sidecars map[Id]*AclSidecar
+	consents map[[2]Id]bool
+	// the members the log holds; none unless a test names them
+	roles     map[Id]bridge.MemberRole
 	callbacks *CallbackList[SidecarAuthorityEntryFunction]
 }
 
@@ -86,6 +88,14 @@ func (self *testActAuthority) Consented(sidecarId Id, memberId Id) bool {
 	return self.consents[[2]Id{sidecarId, memberId}]
 }
 
+// The role the test gave the member.
+func (self *testActAuthority) MemberRole(memberId Id) (bridge.MemberRole, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	role, known := self.roles[memberId]
+	return role, known
+}
+
 func (self *testActAuthority) CurrentBinding(memberId Id) *bridge.RecoveryBindingRow {
 	return nil
 }
@@ -135,7 +145,8 @@ func (self *testActAuthority) apply(entry *SidecarAuthorityEntry) {
 type testDeltaApi struct {
 	stateLock sync.Mutex
 	posts     [][]byte
-	// "ok", "lost" (applied, the answer lost), "refused", or a limit's key: past it
+	// "ok", "lost" (applied, the answer lost), "refused", "away" (the device that holds the store does not answer), or a
+	// limit's key: past it
 	answers []string
 	n       uint64
 }
@@ -171,12 +182,21 @@ func (self *testDeltaApi) RoundTrip(request *http.Request) (*http.Response, erro
 	switch answer {
 	case "lost":
 		return nil, errors.New("the answer was lost")
+	case "away":
+		return nil, &EvsHolderOfflineError{HolderId: Id{7}, Holder: "desk", Err: errors.New("no listener")}
 	case "refused":
 		return respond(http.StatusForbidden, map[string]any{"error": "The statement fails at the tip.", "code": "config_refused"}), nil
 	case AclTlsEndpointsLimitKey, "config_admissions":
 		return respond(http.StatusPaymentRequired, &QuotaRefusal{LimitKey: answer, Limit: 1, Used: 1, Upgrade: true}), nil
 	}
 	return respond(http.StatusOK, &sidecarConfigPinReply{N: 100 + n, Chain: chain[:]}), nil
+}
+
+// Has the next posts answered so.
+func (self *testDeltaApi) answersNext(answers ...string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.answers = answers
 }
 
 // Every post so far.
@@ -250,7 +270,7 @@ func TestStatementDeadlineUsesTheSequencersClock(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		want := apiTime.Add(7 * 24 * time.Hour).UnixMilli()
+		want := apiTime.Add(7*24*time.Hour - device.settings.StatementClockMargin).UnixMilli()
 		if got := act.statements[0].notAfterMs; got != want {
 			t.Fatalf("device skew %s: signed expiry %d, want %d", skew, got, want)
 		}
@@ -258,6 +278,91 @@ func TestStatementDeadlineUsesTheSequencersClock(t *testing.T) {
 		if err != nil || recovery.GetNotAfterMs() != want {
 			t.Fatalf("device skew %s: recovery expiry %d, want %d: %v", skew, recovery.GetNotAfterMs(), want, err)
 		}
+	}
+}
+
+// Keeps the time a wait was set for, on the device's clock.
+type statementClockTestWaits struct {
+	Clock
+	at time.Time
+}
+
+// Notes the time, and never fires.
+func (self *statementClockTestWaits) AfterAt(at time.Time) <-chan time.Time {
+	self.at = at
+	return nil
+}
+
+// Notes the time, and never runs function.
+func (self *statementClockTestWaits) AfterFuncAt(at time.Time, function func()) (stop func() bool) {
+	self.at = at
+	return func() bool { return true }
+}
+
+// A network's key client, its MLS engine and its reader key's upkeep date what they sign by the sequencer's clock, so a
+// key delivery of a device whose clock runs fast is not ahead of the recipient's, and wait on the device's own.
+func TestStatementClockDatesKeyStatements(t *testing.T) {
+	device, _, _ := newActTestSidecar(t)
+	networkId := device.currentIdentity().NetworkId
+	device.networkId = &networkId
+	device.instance, _ = newIdentityTestSecrets(t, networkId)
+	waits := &statementClockTestWaits{Clock: device.clock}
+	device.clock = waits
+	received := waits.Now()
+	for _, skew := range []time.Duration{0, -10 * time.Minute, 10 * time.Minute} {
+		if skew != 0 {
+			response := &http.Response{Header: http.Header{"Date": {received.Add(skew).UTC().Format(http.TimeFormat)}}}
+			device.sidecarApi.keepApiClock(response, received, received)
+		}
+		group, err := device.GkmGroupClientArgs(nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		upkeep, err := device.GkmUpkeepArgs(nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, clockRead := range map[string]func() bool{"key client": group.clockRead, "upkeep": upkeep.clockRead} {
+			if read := clockRead(); read != (skew != 0) {
+				t.Errorf("sequencer %s ahead: the %s's clock is read %t, want it to follow api's first answer", skew, name, read)
+			}
+		}
+		engine, err := device.MlsEngineArgs(make([]byte, sha256.Size), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, clock := range map[string]Clock{"key client": group.Clock, "upkeep": upkeep.Clock, "engine": engine.Clock} {
+			if got := clock.Now(); !got.Equal(received.Add(skew)) {
+				t.Errorf("sequencer %s ahead: the %s's clock reads %s, want %s", skew, name, got, received.Add(skew))
+			}
+			due := clock.Now().Add(time.Hour)
+			ClockAfterAt(clock, due)
+			if want := received.Add(time.Hour); !waits.at.Equal(want) {
+				t.Errorf("sequencer %s ahead: the %s waits until %s on the device's clock, want %s", skew, name, waits.at, want)
+			}
+			waits.at = time.Time{}
+			ClockAfterFuncAt(clock, due, func() {})
+			if want := received.Add(time.Hour); !waits.at.Equal(want) {
+				t.Errorf("sequencer %s ahead: the %s calls at %s on the device's clock, want %s", skew, name, waits.at, want)
+			}
+		}
+	}
+}
+
+// A device whose clock is set forward after api's last answer still dates a statement inside the verifier's window, as
+// far as §7.4 lets that clock be off, and one that asks for a shorter time keeps it whole.
+func TestStatementDeadlineOutlastsAClockStep(t *testing.T) {
+	device, _, _ := newActTestSidecar(t)
+	apiTime := device.clock.Now()
+	response := &http.Response{Header: http.Header{"Date": {apiTime.UTC().Format(http.TimeFormat)}}}
+	device.sidecarApi.keepApiClock(response, apiTime, apiTime)
+	device.clock.(*identityTestClock).advance(time.Minute)
+	if got, most := device.statementNotAfterMs(), apiTime.UnixMilli()+configStatementMaxLifetimeMs; most < got {
+		t.Fatalf("a clock set a minute forward dates a statement %d ms past the verifier's window", got-most)
+	}
+	device.settings.StatementTimeout = time.Hour
+	if got, want := device.statementNotAfterMs(), apiTime.Add(time.Minute+time.Hour).UnixMilli(); got != want {
+		t.Fatalf("an hour's statement is dated %d, want %d", got, want)
 	}
 }
 
@@ -607,6 +712,159 @@ func TestALandedStatementHasTheLogFollowed(t *testing.T) {
 	}
 	if len(deltaApi.postsSoFar()) != 2 {
 		t.Errorf("%d posts", len(deltaApi.postsSoFar()))
+	}
+}
+
+// The device's own filing of its Team's directory and team record signs with nobody asked (§7.5; owner decision 303), and
+// nothing else: no other kind, no inbox and no other statement. An act a tool, a hook or an unconfirmed control call begins
+// signs neither.
+func TestTeamRepoCreateFromTheDevicesOwnFiling(t *testing.T) {
+	sidecar, _, _ := newActTestSidecar(t)
+	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
+		for kindNumber := range protocol.RepoKind_name {
+			kind := protocol.RepoKind(kindNumber)
+			team := kind == protocol.RepoKind_REPO_KIND_DIRECTORY || kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD
+			if kind == protocol.RepoKind_REPO_KIND_AGENTS || kind == protocol.RepoKind_REPO_KIND_AGENT {
+				// a registration's, which any mode signs
+				continue
+			}
+			for _, own := range []bool{true, false} {
+				for _, inbox := range []protocol.RepoInbox{protocol.RepoInbox_REPO_INBOX_NONE, protocol.RepoInbox_REPO_INBOX_TEAM} {
+					act, err := sidecar.newAct(origin)
+					if err != nil {
+						t.Fatal(err)
+					}
+					act.teamRepo = own
+					err = act.Add(bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{RepoId: NewId().Bytes(), Kind: kind, Inbox: inbox})
+					if signs := own && team && inbox == protocol.RepoInbox_REPO_INBOX_NONE; signs && err != nil || !signs && !errors.Is(err, ErrSidecarActMode) {
+						t.Errorf("origin %d, own %t, kind %s, inbox %s: %v", origin, own, kind, inbox, err)
+					}
+				}
+			}
+		}
+		act, err := sidecar.newAct(origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		act.teamRepo = true
+		if err := act.Add(bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{RepoId: NewId().Bytes()}); !errors.Is(err, ErrSidecarActMode) {
+			t.Errorf("origin %d deletes: %v", origin, err)
+		}
+	}
+}
+
+// A device's own filing of itself as an admin of its member's mailbox signs with nobody asked (§15.7), and nothing else: not
+// another device, no removal and no other statement. An act a tool, a hook or an unconfirmed control call begins signs none.
+func TestMailboxAdminFromTheDevicesOwnFiling(t *testing.T) {
+	sidecar, _, _ := newActTestSidecar(t)
+	self := sidecar.Identity().SidecarId
+	add, remove := protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_REMOVE
+	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
+		for _, own := range []bool{true, false} {
+			for _, admin := range []*protocol.RepoAdmin{
+				{SidecarId: self.Bytes(), Change: add},
+				{SidecarId: self.Bytes(), Change: remove},
+				{SidecarId: NewId().Bytes(), Change: add},
+			} {
+				act, err := sidecar.newAct(origin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				act.mailboxAdmin = own
+				admin.RepoId = NewId().Bytes()
+				err = act.Add(bridge.SignedType_SIGNED_REPO_ADMIN, admin)
+				signs := own && admin.GetChange() == add && bytes.Equal(admin.GetSidecarId(), self.Bytes())
+				if signs && err != nil || !signs && !errors.Is(err, ErrSidecarActMode) {
+					t.Errorf("origin %d, own %t, %v: %v", origin, own, admin, err)
+				}
+			}
+			act, err := sidecar.newAct(origin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			act.mailboxAdmin = own
+			if err := act.Add(bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{RepoId: NewId().Bytes()}); !errors.Is(err, ErrSidecarActMode) {
+				t.Errorf("origin %d, own %t deletes: %v", origin, own, err)
+			}
+		}
+	}
+}
+
+// A device a store left files the general repos its own island starts with, with nobody asked (DESIGN 11.13.1's move row),
+// and nothing else: no other kind, no inbox and no other statement, and no act but that filing's own.
+func TestLeftRepoCreateFromTheDevicesOwnFiling(t *testing.T) {
+	sidecar, _, _ := newActTestSidecar(t)
+	add := func(own bool, signedType bridge.SignedType, statement proto.Message) error {
+		act, err := sidecar.newAct(SidecarActUnconfirmed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		act.leftRepo = own
+		return act.Add(signedType, statement)
+	}
+	for kindNumber := range protocol.RepoKind_name {
+		kind := protocol.RepoKind(kindNumber)
+		if kind == protocol.RepoKind_REPO_KIND_AGENTS || kind == protocol.RepoKind_REPO_KIND_AGENT {
+			// a registration's, which any mode signs
+			continue
+		}
+		for _, own := range []bool{true, false} {
+			for _, inbox := range []protocol.RepoInbox{protocol.RepoInbox_REPO_INBOX_NONE, protocol.RepoInbox_REPO_INBOX_TEAM} {
+				err := add(own, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{RepoId: NewId().Bytes(), Kind: kind, Inbox: inbox})
+				signs := own && kind == protocol.RepoKind_REPO_KIND_GENERAL && inbox == protocol.RepoInbox_REPO_INBOX_NONE
+				if signs && err != nil || !signs && !errors.Is(err, ErrSidecarActMode) {
+					t.Errorf("own %t, kind %s, inbox %s: %v", own, kind, inbox, err)
+				}
+			}
+		}
+	}
+	if err := add(true, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{RepoId: NewId().Bytes()}); !errors.Is(err, ErrSidecarActMode) {
+		t.Errorf("the filing deletes: %v", err)
+	}
+}
+
+// The RepoCreate of the member's agents repo and of an agent's own sign from any mode, as registering an agent makes them
+// (DESIGN-COMPUTE §20.4, §20.5). A repo of another kind, an inbox and any other statement on a repo do not, whatever
+// type the caller says it is.
+func TestAgentRepoCreateFromAnyMode(t *testing.T) {
+	sidecar, _, deltaApi := newActTestSidecar(t)
+	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
+		for _, kind := range []protocol.RepoKind{protocol.RepoKind_REPO_KIND_AGENTS, protocol.RepoKind_REPO_KIND_AGENT} {
+			act, err := sidecar.newAct(origin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := act.Add(bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{RepoId: NewId().Bytes(), Kind: kind}); err != nil {
+				t.Fatalf("origin %d, kind %s: %v", origin, kind, err)
+			}
+			if _, err := act.Run(t.Context(), nil); err != nil {
+				t.Fatalf("origin %d, kind %s: %v", origin, kind, err)
+			}
+		}
+		act, err := sidecar.newAct(origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for kind := range protocol.RepoKind_name {
+			create := &protocol.RepoCreate{RepoId: NewId().Bytes(), Kind: protocol.RepoKind(kind)}
+			if create.Kind == protocol.RepoKind_REPO_KIND_AGENTS || create.Kind == protocol.RepoKind_REPO_KIND_AGENT {
+				create.Inbox = protocol.RepoInbox_REPO_INBOX_TEAM
+			}
+			if err := act.Add(bridge.SignedType_SIGNED_REPO_CREATE, create); !errors.Is(err, ErrSidecarActMode) {
+				t.Errorf("origin %d, a repo of kind %s with inbox %s: %v", origin, create.Kind, create.Inbox, err)
+			}
+		}
+		for signedType, statement := range map[bridge.SignedType]proto.Message{
+			bridge.SignedType_SIGNED_REPO_GRANT:  &protocol.RepoGrant{RepoId: NewId().Bytes()},
+			bridge.SignedType_SIGNED_REPO_DELETE: &protocol.RepoCreate{RepoId: NewId().Bytes(), Kind: protocol.RepoKind_REPO_KIND_AGENT},
+		} {
+			if err := act.Add(signedType, statement); !errors.Is(err, ErrSidecarActMode) {
+				t.Errorf("origin %d, type %#x: %v", origin, int32(signedType), err)
+			}
+		}
+	}
+	if posts := len(deltaApi.postsSoFar()); posts != 6 {
+		t.Errorf("%d posts, not the six agent repos", posts)
 	}
 }
 

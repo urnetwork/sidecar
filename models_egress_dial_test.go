@@ -6,8 +6,11 @@ package sidecar
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
@@ -155,7 +158,7 @@ func TestPlanExitOfAPageAndAComputer(t *testing.T) {
 	call := func(route *testModelRoute, page bool) *ConnectionEntry {
 		t.Helper()
 		renewer, err := newPlanRenewer(&planRenewerArgs{
-			Store: desktop.plans, Page: page, Clock: &testModelExitClock{now: time.UnixMilli(1_790_000_000_000)},
+			Store: desktop.plans, Page: func() bool { return page }, Clock: &testModelExitClock{now: time.UnixMilli(1_790_000_000_000)},
 			Notes: func() (SidecarStore, error) { return nil, errors.New("no renewal is due") },
 			Http: func(context.Context, string, ModelEgress) (*http.Client, error) {
 				return nil, errors.New("no renewal is due")
@@ -331,4 +334,79 @@ func TestModelEgressPlanRejectsOtherOriginsAndKeepsItsPin(t *testing.T) {
 	if route.attempts != 2 {
 		t.Fatal("the old route survived policy withdrawal")
 	}
+}
+
+// A window that finds the company's address, and dials what the test gives.
+type testModelDialWindow struct {
+	testModelWindow
+	dial func() (net.Conn, error)
+}
+
+// See ServiceEgressDialSession.
+func (self *testModelDialWindow) Resolve(context.Context, string) ([]netip.Addr, error) {
+	return []netip.Addr{netip.MustParseAddr("192.0.2.1")}, nil
+}
+
+// See ServiceEgressDialSession.
+func (self *testModelDialWindow) DialPinned(context.Context, string, uint16, []netip.Addr) (net.Conn, error) {
+	return self.dial()
+}
+
+// A plan's request says whether a byte of it may have left: refused where no connection came to be, so a renewal token is
+// unspent, and a plain failure once one had, when the company may have taken the token.
+func TestModelEgressPlanSaysWhetherAnythingLeft(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		conn, _, err := http.NewResponseController(writer).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		conn.Close()
+	}))
+	defer server.Close()
+	const host = "example.com"
+	source, err := NewPlanDefinitionsForTest([]byte(strings.ReplaceAll(testPlansLine, "issuer.device.example", host)), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name string
+		dial func() (net.Conn, error)
+		left bool
+	}{
+		{name: "no route", dial: func() (net.Conn, error) { return nil, errors.New("no route to host") }},
+		{name: "a connection that ends in its handshake", dial: func() (net.Conn, error) {
+			near, far := net.Pipe()
+			far.Close()
+			return near, nil
+		}},
+		{name: "an answer that never comes", left: true, dial: func() (net.Conn, error) { return net.Dial("tcp", server.Listener.Addr().String()) }},
+	} {
+		window := &testModelDialWindow{dial: test.dial}
+		dialer := &ModelEgressDialer{settings: DefaultPlanSettings(), clock: &testModelExitClock{now: time.Unix(100, 0)},
+			roots: func() (*x509.CertPool, error) {
+				roots := x509.NewCertPool()
+				roots.AddCert(server.Certificate())
+				return roots, nil
+			},
+			route: func(context.Context, *modelEgressRequest) (ServiceEgressDialer, string, error) {
+				return &testModelDialRoute{window: window}, "", nil
+			}}
+		transport := &planModelTransport{store: &PlanStore{definitions: source}, dialer: dialer, planId: PlanIdGrok, choice: ModelEgressDevice, version: 7}
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://"+host+"/token", strings.NewReader("token=synthetic"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := transport.RoundTrip(request); err == nil || errors.Is(err, ErrPlanRefused) == test.left || !window.closed {
+			t.Errorf("%s: %v, the window closed %t", test.name, err, window.closed)
+		}
+	}
+}
+
+// The one window of a testModelDialWindow test.
+type testModelDialRoute struct{ window ServiceEgressDialSession }
+
+// See ServiceEgressDialer.
+func (self *testModelDialRoute) Session(context.Context, *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
+	return self.window, nil
 }

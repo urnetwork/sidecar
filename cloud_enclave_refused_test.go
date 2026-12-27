@@ -233,7 +233,7 @@ func TestCloudEnclaveRefusedKeepsTheDiskOfAnAdmittedSidecar(t *testing.T) {
 	record.Resources.Names[CloudNameMadeDisk] = world.adapter.stacks[record.StackId].disk.Id
 	wizard := world.currentWizard()
 	wizard.dropEnclaveRun(record.StackId)
-	vm := &cloudEnclaveStackVm{adapter: world.adapter, deleter: world.adapter, wizard: wizard, record: record, stack: record.Resources}
+	vm := &cloudEnclaveStackVm{adapter: world.adapter, deleter: world.adapter, wizard: wizard, record: record}
 	if err := vm.DeleteVm(t.Context()); err != nil {
 		t.Fatal(err)
 	}

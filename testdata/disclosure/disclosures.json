@@ -51,7 +51,7 @@
           "The machine's holder, by a physical attack on its memory that no check detects. Published attacks need under $1,000 in parts, and a holder who has done this once can fake the check on every machine they run.",
           "The check rests on a signature from Intel's chip, of a kind that may have been broken (2026). If it has, someone could fake the check without touching a machine.",
           "Who holds the machine, and where it is: neither Chutes nor this device can tell.",
-          "Without touching the machine, its holder can see the size and timing of each piece of the answer, which can tell the conversation's topic, and can read a prompt from how Intel's chip splits it into tokens (2026 research).",
+          "Without touching the machine, its holder can see the size and timing of each piece of the answer, as can the network it crosses, which can tell the conversation's topic. The holder can also read a prompt from how Intel's chip splits it into tokens (2026 research).",
           "The external audit of the code on your device that checks the TEE is still pending.",
           "URnetwork's servers see the model, the token counts, the sizes, the times and the charge."
         ],
@@ -140,7 +140,8 @@
         "private": [
           "URnetwork never sees the task, the model, the session's name or the result: they travel encrypted between your own devices.",
           "Only your own devices see your sessions' models or can send them a task. Other members of your network cannot, nor can their devices or agents.",
-          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs."
+          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs.",
+          "With TEE only on, ur sends Claude Code no task, and gives it none of your files, mail or history unless its model calls go through ur."
         ]
       }
     ]
@@ -166,7 +167,8 @@
         "private": [
           "URnetwork never sees the task, the model, the session's name or the result: they travel encrypted between your own devices.",
           "Only your own devices see your sessions' models or can send them a task. Other members of your network cannot, nor can their devices or agents.",
-          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs."
+          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs.",
+          "With TEE only on, ur sends Codex no task, and gives it none of your files, mail or history unless its model calls go through ur."
         ]
       }
     ]
@@ -192,7 +194,8 @@
         "private": [
           "URnetwork never sees the task, the model, the session's name or the result: they travel encrypted between your own devices.",
           "Only your own devices see your sessions' models or can send them a task. Other members of your network cannot, nor can their devices or agents.",
-          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs."
+          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs.",
+          "With TEE only on, ur sends Grok Build no task, and gives it none of your files, mail or history unless its model calls go through ur."
         ]
       }
     ]
@@ -218,7 +221,8 @@
         "private": [
           "URnetwork never sees the task, the model, the session's name or the result: they travel encrypted between your own devices.",
           "Only your own devices see your sessions' models or can send them a task. Other members of your network cannot, nor can their devices or agents.",
-          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs."
+          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs.",
+          "With TEE only on, ur sends Antigravity no task, and gives it none of your files, mail or history unless its model calls go through ur."
         ]
       }
     ]
@@ -244,7 +248,8 @@
         "private": [
           "URnetwork never sees the task, the model, the session's name or the result: they travel encrypted between your own devices.",
           "Only your own devices see your sessions' models or can send them a task. Other members of your network cannot, nor can their devices or agents.",
-          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs."
+          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs.",
+          "With TEE only on, ur sends Gemini CLI no task, and gives it none of your files, mail or history unless its model calls go through ur."
         ]
       }
     ]
@@ -270,7 +275,8 @@
         "private": [
           "URnetwork never sees the task, the model, the session's name or the result: they travel encrypted between your own devices.",
           "Only your own devices see your sessions' models or can send them a task. Other members of your network cannot, nor can their devices or agents.",
-          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs."
+          "Nothing is approved for you: the session's permission prompts come to the device you sent the run from, or wait on the device where it runs.",
+          "With TEE only on, ur sends Copilot CLI no task, and gives it none of your files, mail or history unless its model calls go through ur."
         ]
       }
     ]

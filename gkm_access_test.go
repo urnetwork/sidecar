@@ -21,6 +21,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // An agent that reads the repo, with its flows and a ReaderKey at gkm.
@@ -175,6 +176,53 @@ func TestHeldRepoKeysReadWhileSyncWaitsForGkm(t *testing.T) {
 	}
 	if !slices.Equal(world.store.callsOf(reader.label), calls) {
 		t.Fatal("reading held keys sent another request to GKM")
+	}
+}
+
+// A caller that asks for a key this device does not hold waits for the repo's flow under way, but no longer than it means
+// to wait: gkm may leave that flow without an answer for as long as it likes.
+func TestARepoKeyNotHeldWaitsNoLongerThanItsCaller(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	agent := world.admitAgent("agent", false)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	called, resume := make(chan struct{}), make(chan struct{})
+	world.store.plantHook(agent.label, "LatestMigrationForm", func() {
+		close(called)
+		<-resume
+	})
+	var work sync.WaitGroup
+	defer func() {
+		close(resume)
+		work.Wait()
+	}()
+	work.Go(func() { _ = agent.client.SyncRepo(ctx, world.repoId) })
+	select {
+	case <-called:
+	case <-ctx.Done():
+		t.Fatal("the sync did not reach GKM")
+	}
+
+	ended, end := context.WithCancel(ctx)
+	end()
+	answers := make(chan error, 2)
+	work.Go(func() {
+		_, err := agent.client.CurrentRepoKey(ended, world.repoId)
+		answers <- err
+	})
+	work.Go(func() {
+		_, err := agent.client.RepoKey(ended, world.repoId, 1)
+		answers <- err
+	})
+	for range 2 {
+		select {
+		case err := <-answers:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("a key asked for by a caller that gave up: %v", err)
+			}
+		case <-ctx.Done():
+			t.Fatal("a caller that gave up still waits for the sync")
+		}
 	}
 }
 
@@ -371,6 +419,43 @@ func TestAMembersDeviceSealsItsStatementsInTheConfigAndWritesNoHead(t *testing.T
 	}
 }
 
+// An agents' enclave reads the config and writes none of its heads, and its own address still seals to the newest
+// generation (owner decision 737). It commits and rotates nothing, so past a shrink it waits for a writer's rotation.
+func TestEnsureSealableSealsAnEnclavesOwnConfigStatements(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
+	enclave := world.admitEnclaveSigner()
+	world.grant(false, enclave)
+	world.stateFor()
+	client := world.hold(enclave, world.gen1).client
+	if key, err := client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
+		t.Fatalf("the enclave's key of the config: %v", err)
+	}
+	if _, err := client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Fatalf("a config head by the enclave: %v", err)
+	}
+
+	world.revoke(world.c)
+	world.stateFor()
+	if _, err := client.EnsureSealable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmWait) {
+		t.Fatalf("a key a revoked device holds: %v", err)
+	}
+	if commits, claims := world.store.callCount("CommitEpoch"), world.store.callCount("ClaimGeneration"); commits != 0 || claims != 0 {
+		t.Fatalf("the enclave made %d commits and %d claims", commits, claims)
+	}
+	if _, err := world.flows[world.a].client.EnsureWritable(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if key, err := client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 2 {
+		t.Fatalf("the enclave's key once a writer rotated: %v", err)
+	}
+
+	enclave.row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
+	world.stateFor()
+	if _, err := client.EnsureSealable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Fatalf("a read_only reader of the config: %v", err)
+	}
+}
+
 // EnsureWritable acts only on the newest generation: a writer behind another's rotation takes the winner by its
 // leaf_wrap and rotates nothing; an agent writer with no delivery of the newest is refused, never answered the
 // older key it holds, and asks for a late one.
@@ -404,6 +489,47 @@ func TestEnsureWritableAnswersOnlyTheNewestGeneration(t *testing.T) {
 	}
 	if current, err := wrapped.client.CurrentRepoKey(world.ctx, world.repoId); err != nil || current.Generation() != 1 {
 		t.Errorf("reads go on with what it holds: %v", err)
+	}
+}
+
+// A write asks gkm for the generations once where nothing is due (DUE-18), a leaf's as well as a wrapped writer's: the
+// pending engine it runs goes on with what the write took. A rotation that lands after that read still counts: gkm
+// refuses the commit it outran, and the write commits again under the new generation and seals to it (QD-956).
+func TestEnsureWritableTakesTheGenerationsOnce(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	agent := world.admit("agent", sidecar.NewId())
+	world.grant(true, agent)
+	world.stateFor()
+	for _, writer := range []*gkmFlowDevice{world.flows[world.a], world.hold(agent, world.gen1)} {
+		before := world.store.callCount("Generations")
+		if key, err := writer.client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
+			t.Fatalf("%s's write: %v", writer.label, err)
+		}
+		if reads := world.store.callCount("Generations") - before; reads != 1 {
+			t.Errorf("%s's write asked for the generations %d times", writer.label, reads)
+		}
+	}
+
+	outran, wrapped := newGkmOutranWorld(t)
+	a := outran.flows[outran.a]
+	outran.store.plantHook("a", "Epochs", func() {
+		if err := wrapped.client.RunPending(outran.ctx, outran.repoId); err != nil {
+			t.Errorf("the wrapped writer's rotation: %v", err)
+		}
+		outran.store.refuseOnce("CommitEpoch", http.StatusForbidden)
+	})
+	key, err := a.client.EnsureWritable(outran.ctx, outran.repoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key.Generation() != 2 || outran.store.callCount("ClaimGeneration") != 1 {
+		t.Errorf("the write's key is of generation %d after %d claims", key.Generation(), outran.store.callCount("ClaimGeneration"))
+	}
+	if newest, _ := outran.store.newestEpoch(outran.groupId); newest != 2 || outran.epochGeneration(2) != 2 || outran.store.callCount("CommitEpoch") != 2 {
+		t.Errorf("gkm at epoch %d after %d commits", newest, outran.store.callCount("CommitEpoch"))
+	}
+	if len(a.alarms) != 0 {
+		t.Errorf("a write that was outrun alarmed: %+v", a.alarms[0])
 	}
 }
 

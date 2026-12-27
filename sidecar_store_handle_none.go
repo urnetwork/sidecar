@@ -29,6 +29,8 @@ type StorageEndpoint struct {
 	observeStoreMove func(error)
 	// The repos of this store that are with the hosted store by now, nil for a store that none leaves.
 	repoRoute storageRepoRoute
+	// Optional observer of the repos the active store refused a push of as stopped for a move.
+	observeStoreStop func(repoId Id)
 }
 
 // The log a pending statement posts to (identity_pending.go): api's on this leg, as before the store handle.

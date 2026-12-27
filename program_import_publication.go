@@ -6,13 +6,18 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Only one device transaction can attempt setup, replacement or removal
 // through these settings. The writer separately checks the signed history.
+// A removal or a replacement during another change is refused, since what its person reviewed may no longer hold; see
+// reserveNewImport for a new import.
 func (self *programImportOwner) reserveImport(ctx context.Context, previous *ProgramImportReference) (context.Context, func(), error) {
 	if err := self.current(ctx); err != nil {
 		return nil, nil, err
@@ -40,6 +45,27 @@ func (self *programImportOwner) reserveImport(ctx context.Context, previous *Pro
 	return ctx, release, nil
 }
 
+// The turn of a new import, which waits for a change under way and is given up while its person decides, so two imports
+// asked for together both wait on the phone (§43.17; IMP-18). Its name, notices and prices are checked under the turn
+// again after the decision, by checkImportApproval.
+func (self *programImportOwner) reserveNewImport(ctx context.Context) (context.Context, func(), error) {
+	if err := self.current(ctx); err != nil {
+		return nil, nil, err
+	}
+	if vault, ok := recordProgramVault(self.store.record.writer.auth(), self.deviceId); !ok || vault != self.scope.vaultId {
+		return nil, nil, ErrProgramImportUnavailable
+	}
+	turn := &programImportTurn{mutation: &self.live.mutation}
+	if err := turn.take(ctx); err != nil {
+		return nil, nil, err
+	}
+	if err := self.current(ctx); err != nil {
+		turn.release()
+		return nil, nil, err
+	}
+	return context.WithValue(ctx, programImportTurnKey{}, turn), turn.release, nil
+}
+
 // The confirmed update compares the exact version twice, including
 // the original billing subject, before and after the replacement.
 func (self *programImportOwner) ReplaceImport(ctx context.Context, previous *ProgramImportReference, install func() (*ProgramImportProgress, error)) error {
@@ -57,6 +83,11 @@ func (self *programImportOwner) ReplaceImport(ctx context.Context, previous *Pro
 	if err != nil {
 		return err
 	}
+	// Read while its entry still holds: a published update makes the enclave it replaces nobody's import.
+	replaced, err := self.importFacts(ctx, prior, self.importClock().Now().UTC().Format("2006-01"))
+	if err != nil {
+		return err
+	}
 	state, err := install()
 	if err != nil {
 		return err
@@ -65,7 +96,60 @@ func (self *programImportOwner) ReplaceImport(ctx context.Context, previous *Pro
 		state.installedEntryId == prior.installedEntryId || !validImportTransition(previous, state.Reference) {
 		return ErrProgramImportChanged
 	}
-	return self.SaveImport(ctx, state)
+	if err := self.SaveImport(ctx, state); err != nil {
+		return err
+	}
+	if err := replaced.retire(ctx, self.provider.importErase); err != nil {
+		return errors.Join(ErrProgramImportReplaced, err)
+	}
+	return nil
+}
+
+// Ends the enclave an update replaced, once the update is published: its machine stops, so it costs nothing more, and
+// its snapshot is erased, since the new one replaces it (§43.16; IMP-12). The provider answers a stop before its machine
+// has gone, and erases no snapshot of a machine that runs, so the erasure waits for the end. The person's one approval of
+// the update names no removal, so its settings stay listed as a stopped enclave, theirs to remove.
+func (self *programImportFacts) retire(ctx context.Context, erase func(context.Context, EnclaveLifecycleTarget, ProgramSha256) error) error {
+	card, err := self.lifecycle.Keeper.Card(ctx, self.target.EnclaveId)
+	if err != nil {
+		return err
+	}
+	if card.Target != self.target {
+		return ErrProgramImportChanged
+	}
+	if card.Running {
+		if err := self.lifecycle.stopReviewed(ctx, self.target, card, EnclaveStopRecord{Cause: EnclaveStopPerson}, nil); err != nil {
+			return err
+		}
+		if err := self.awaitEnded(ctx); err != nil {
+			return err
+		}
+	}
+	return erase(ctx, self.target, self.observation.snapshot)
+}
+
+// Blocks until the enclave's machine has gone, ReplacedEndTimeout at most.
+func (self *programImportFacts) awaitEnded(ctx context.Context) error {
+	keeper := self.lifecycle.Keeper
+	settings := keeper.Store.settings
+	timeout := keeper.Clock.After(settings.ReplacedEndTimeout)
+	for {
+		seen, err := keeper.Observe(ctx, self.target)
+		if err != nil {
+			return err
+		}
+		switch seen.View.GetState() {
+		case protocol.EnclaveState_ENCLAVE_STATE_STOPPED, protocol.EnclaveState_ENCLAVE_STATE_DELETED, protocol.EnclaveState_ENCLAVE_STATE_FAILED:
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timeout:
+			return ErrEnclaveRemovalPending
+		case <-keeper.Clock.After(settings.ReadinessPollInterval):
+		}
+	}
 }
 
 // A provisional lease can be returned only before any append attempt.
@@ -224,6 +308,41 @@ func (self *programImportOwner) SaveImport(ctx context.Context, state *ProgramIm
 	return self.current(ctx)
 }
 
+// The newest record of that name whose person removed it, nil where none was. It names no enclave and no snapshot.
+func (self *programImportOwner) removedImport(ctx context.Context, name string) (*ProgramImportReference, error) {
+	view, err := self.DefinitionSnapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	newest, err := removedImportVersion(view.Versions, name)
+	if err != nil || newest == nil {
+		return nil, err
+	}
+	return newest.Program.Import.clone(), nil
+}
+
+// A name can be got and removed more than once. The later removal is the one the person means.
+func removedImportVersion(versions []*ProgramVersion, name string) (*ProgramVersion, error) {
+	var newest *ProgramVersion
+	for _, version := range versions {
+		if version == nil || version.Program == nil {
+			return nil, ErrProgramImportChanged
+		}
+		ref := version.Program.Import
+		if version.Program.Kind != ProgramKindImport || ref == nil || !ref.Removed || ref.Name != name {
+			continue
+		}
+		if version.Source != RecordSourceApprover || !ref.installed() || version.EntryId == (Id{}) {
+			return nil, ErrProgramImportChanged
+		}
+		if newest == nil || cmp.Or(cmp.Compare(newest.PushTimeMillis, version.PushTimeMillis),
+			bytes.Compare(newest.EntryId.Bytes(), version.EntryId.Bytes())) < 0 {
+			newest = version
+		}
+	}
+	return newest, nil
+}
+
 // Preserve signed references and local withdrawal notices on another
 // enrolled reader, without any local provider, setup or action claims.
 func (self *programImportOwner) ListImports(ctx context.Context) ([]*ProgramImportProgress, error) {
@@ -263,12 +382,13 @@ func (self *programImportOwner) ListImports(ctx context.Context) ([]*ProgramImpo
 	if err != nil {
 		return nil, err
 	}
+	// another program of the person's may have changed, or an import been published
 	if len(latest.Versions) != len(view.Versions) {
-		return nil, ErrProgramImportChanged
+		return nil, importMoved("the person's imports", nil)
 	}
 	for i, v := range latest.Versions {
 		if v == nil || v.EntryId != view.Versions[i].EntryId {
-			return nil, ErrProgramImportChanged
+			return nil, importMoved("the person's imports", nil)
 		}
 	}
 	return entries, nil

@@ -25,7 +25,7 @@ var testComputeProtoFields = map[protoreflect.Name][]string{
 	"ComputeBudgetRaiseRequest": {"1 decisions repeated bytes", "2 action bytes"},
 	"ComputeBudgetRaiseAnswer": {
 		"1 approval_id bytes", "2 use_index uint32", "3 subject_id bytes", "4 period uint32", "5 amount uint64",
-		"6 expire_ms int64", "7 device_only bool",
+		"6 expire_ms int64", "7 device_only bool", "8 create_ms int64",
 	},
 }
 
@@ -153,7 +153,7 @@ func TestComputeProtoRoundTrips(t *testing.T) {
 		&ComputeBudgetRaiseRequest{Decisions: [][]byte{{1, 2, 3}, {4, 5}}, Action: []byte{6, 7, 8, 9}},
 		&ComputeBudgetRaiseAnswer{
 			ApprovalId: make([]byte, 16), UseIndex: 2, SubjectId: make([]byte, 16), Period: 1, Amount: 7_500_000_000,
-			ExpireMs: 1_764_115_200_000, DeviceOnly: true,
+			ExpireMs: 1_764_115_200_000, DeviceOnly: true, CreateMs: 1_764_028_800_000,
 		},
 		// the zero values: every field unspecified, encoding to nothing
 		&ComputeBudgetRaiseRequest{},

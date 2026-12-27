@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // TestPinsNeverFall, the generation pin: a second commitment at this device's generation, shown by a head or a
@@ -180,6 +182,109 @@ func TestAStoreThatRollsBackForks(t *testing.T) {
 		if alarm.Kind != sidecar.GkmAlarmHead {
 			t.Errorf("an alarm that is no head_alarm: %+v", alarm)
 		}
+	}
+}
+
+// §6.4's alarms row, each standing fork once: a store that serves another GenRotate at this device's generation is
+// refused at every sync, and alarmed at the first, and so is the same value a peer shows. A store that then serves
+// nothing there is another fork, and so is one at the pin the chain moved to since.
+func TestAStandingKeyForkIsAlarmedOnce(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	b := world.flows[world.b]
+	generations := world.store.groupGenerations[world.groupId]
+	other := world.generation(world.first, world.a, nil, sidecar.GkmCauseRequest, nil)
+	refused := func(served []*bridge.Signed, alarmCount int, what string) {
+		t.Helper()
+		world.store.groupGenerations[world.groupId] = served
+		for range 3 {
+			if err := b.client.SyncRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+				t.Fatalf("%s: %v", what, err)
+			}
+			if _, err := b.client.EnsureWritable(world.ctx, world.repoId); err == nil {
+				t.Fatalf("%s: a seal at a forked pin", what)
+			}
+		}
+		if len(b.alarms) != alarmCount {
+			t.Fatalf("%s: %d alarms, want %d: %+v", what, len(b.alarms), alarmCount, b.alarms)
+		}
+	}
+	refused(append(generations[:0:0], other.signed), 1, "another GenRotate at the pinned generation")
+	peerId := world.c.id
+	if standing, err := b.client.ObserveGenHead(world.repoId, other.key.GenHead(), &peerId); err != nil || standing != sidecar.GkmPinForked || len(b.alarms) != 1 {
+		t.Fatalf("a peer that shows the same value: %d %v, %d alarms", standing, err, len(b.alarms))
+	}
+	refused(nil, 2, "no GenRotate at the pinned generation")
+	refused(append(generations[:0:0], other.signed), 2, "the first fork again")
+
+	world.store.groupGenerations[world.groupId] = generations
+	if _, err := b.client.RotateRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if standing, err := b.client.ObserveGenHead(world.repoId, other.key.GenHead(), &peerId); err != nil || standing != sidecar.GkmPinForked || len(b.alarms) != 3 {
+		t.Fatalf("the value again once the pin moved: %d %v, %d alarms", standing, err, len(b.alarms))
+	}
+	for _, alarm := range b.alarms {
+		if alarm.Kind != sidecar.GkmAlarmHead {
+			t.Errorf("an alarm that is no head_alarm: %+v", alarm)
+		}
+	}
+}
+
+// A move's source or destination that holds the repo in part (HOME-3, HOME-4, HOME-7, HOME-8; §10.14's pinned reads):
+// it answers a sync without this device's generation or without its epoch, and is no rolled back store. Nothing is alarmed, no pin is marked, and the device seals again as soon as a store holds the
+// repo whole. The same absence from a store that holds it whole is a fork, TestAStoreThatRollsBackForks.
+func TestAStoreThatHoldsTheRepoInPartIsNoFork(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	b := world.flows[world.b]
+	world.selfUpdates(world.a, 2)
+	if _, err := world.flows[world.a].client.RotateRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	epochs := world.store.groupEpochs[world.groupId]
+	generations := world.store.groupGenerations[world.groupId]
+	inPart := func(what string) {
+		t.Helper()
+		if err := b.client.SyncRepo(world.ctx, world.repoId); !sidecar.IsGkmStatus(err, http.StatusServiceUnavailable) || errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+			t.Errorf("%s: %v", what, err)
+		}
+		if len(b.alarms) != 0 || len(b.forks) != 0 {
+			t.Errorf("%s alarmed: %+v %+v", what, b.alarms, b.forks)
+		}
+	}
+	world.store.inPart = true
+	world.store.groupGenerations[world.groupId] = nil
+	inPart("no generation")
+	world.store.groupGenerations[world.groupId] = generations[:1]
+	inPart("the generation before the pinned one alone")
+	world.store.groupGenerations[world.groupId] = generations
+	world.store.groupEpochs[world.groupId] = epochs[:1]
+	inPart("no epoch at or past the adopted one")
+
+	world.store.inPart = false
+	world.store.groupEpochs[world.groupId] = epochs
+	if err := b.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatalf("a sync once the repo is whole: %v", err)
+	}
+	if key, err := b.client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != 2 {
+		t.Errorf("a seal once the repo is whole: %v", err)
+	}
+}
+
+// The generation lands between the device's read and its second look: the read goes again, and nothing is alarmed.
+func TestAGenerationThatLandsUnderTheReadIsNoFork(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	b := world.flows[world.b]
+	generations := world.store.groupGenerations[world.groupId]
+	world.store.groupGenerations[world.groupId] = nil
+	world.store.routeHooks["b:PinnedGenerations"] = func() { world.store.groupGenerations[world.groupId] = generations }
+	if err := b.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatalf("a sync the generation landed under: %v", err)
+	}
+	if len(b.alarms) != 0 || len(b.forks) != 0 || world.store.callCount("PinnedGenerations") != 1 {
+		t.Errorf("alarms %+v, forks %+v, %d pinned reads", b.alarms, b.forks, world.store.callCount("PinnedGenerations"))
 	}
 }
 

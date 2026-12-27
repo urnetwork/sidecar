@@ -3,13 +3,12 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -39,25 +38,14 @@ func init() {
 }
 
 // Use a portable zone name from the device. A missing name calls for an
-// explicit choice. Never interpret a local offset as a portable zone.
+// explicit choice.
 func urProgramScheduleZone(zone string) string {
-	if zone != "" {
-		return zone
-	}
-	if local := time.Local.String(); local != "Local" {
-		return local
-	}
-	path, err := os.Readlink("/etc/localtime")
-	if err == nil {
-		if _, name, ok := strings.Cut(path, "/zoneinfo/"); ok {
-			return name
-		}
-	}
-	return ""
+	return cmp.Or(zone, sidecar.ProgramLocalZone())
 }
 
-// The CLI starts with no preapproved outward scope. The person can
-// select a run and monthly ceiling. Both appear on the review.
+// The CLI starts with no preapproved outward scope, and the daemon asks
+// for the program's own tools. The person can select a run and monthly
+// ceiling. All of them appear on the review.
 func urProgramScheduleDraft(options docopt.Opts) (*sidecar.ProgramPageScheduleRequest, error) {
 	draft := &sidecar.ProgramPageScheduleRequest{Trigger: urOptionString(options, "<trigger>"), Runner: urOptionString(options, "--runner"),
 		Zone: urProgramScheduleZone(urOptionString(options, "--zone"))}
@@ -118,7 +106,7 @@ func runUrProgramSchedule(ctx context.Context, cli *urCli, options docopt.Opts) 
 	network := urOptionString(options, "--network")
 	sheet := &sidecar.ProgramPageScheduleReview{}
 	reviewed, err := callUrProgramPersonAct(ctx, cli, sidecar.DaemonMethodProgramScheduleReview,
-		&sidecar.DaemonProgramScheduleReviewParams{Network: network, Program: program.String(), Schedule: draft},
+		&sidecar.DaemonProgramScheduleReviewParams{Network: network, Program: program.String(), Schedule: draft, Own: true},
 		fmt.Sprintf("Review a schedule for program %s?", program), sheet)
 	if err != nil {
 		return err

@@ -49,7 +49,12 @@ func (self *subprotocolStreams) nextId(ctx context.Context, peer *streamPeer) (u
 		peer.ids.next = self.sendRange<<streamIdRangeShift | peer.ids.next&1
 		peer.sendRange = self.sendRange
 	}
-	return peer.ids.open()
+	streamId, err := peer.ids.open()
+	if err == nil {
+		// before its open goes, so before any frame can answer it
+		peer.firstOpenedId.CompareAndSwap(0, streamId)
+	}
+	return streamId, err
 }
 
 // The daemon holds its instance lock across processes. Serialize the store's

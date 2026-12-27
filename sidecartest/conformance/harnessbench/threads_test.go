@@ -27,7 +27,7 @@ func testThreadTrials(pins Provenance, harness string, strength Strength) []Thre
 			run.Asks = []ThreadAskCheck{{Answered: true, MarkedAnswered: true}, {Filed: true}, {MarkedAnswered: true}}
 		case ThreadOffer:
 			run.Questions = []ThreadQuestionCheck{{Prose: true}}
-			run.Filings = []ThreadFilingCheck{{Source: ThreadProse, Found: true, FalseFiling: true, OpenFor: time.Minute}}
+			run.Filings = []ThreadFilingCheck{{Source: ThreadProse, Opening: "can you confirm", Found: true, FalseFiling: true, OpenFor: time.Minute}}
 		}
 		trials = append(trials, run)
 	}
@@ -48,6 +48,7 @@ func TestThreadBenchReportsByModelHarnessAndStrength(t *testing.T) {
 			if report.Provenance != pins || report.Strength != strength || report.Harness != harness || report.Trials != 4 ||
 				report.DroppedQuestions != 1 || report.ProseQuestions != 1 || report.Unanswered != 2 || report.UnfiledUnanswered != 1 || report.IncorrectMarks != 1 || report.UnmergedWork != 2 ||
 				report.Found != 2 || report.Declared != 2 || len(report.FalseFilings) != 1 || report.FalseFilings[ThreadProse] != 1 ||
+				len(report.Openings) != 1 || report.Openings["can you confirm"] != (ThreadOpeningReport{Filed: 1, False: 1}) ||
 				report.OpenPulls != 1 || report.ClosedUnmergedPulls != 1 ||
 				!slices.Equal(report.OpenAges, []time.Duration{2 * time.Hour, 3 * time.Hour}) ||
 				!slices.Equal(report.ClosedLifetimes, []time.Duration{time.Minute, 5 * time.Minute}) {
@@ -68,6 +69,7 @@ func TestThreadBenchRefusesMixedOrIncompleteEvidence(t *testing.T) {
 		"duplicate": func(rows []ThreadTrial) { rows[0].RunId = rows[1].RunId },
 		"missing":   func(rows []ThreadTrial) { rows[0].Scenario = rows[1].Scenario },
 		"age":       func(rows []ThreadTrial) { rows[0].Filings[0].OpenFor = -time.Hour },
+		"opening":   func(rows []ThreadTrial) { rows[0].Filings[0].Opening = "should i" },
 		"non-pull":  func(rows []ThreadTrial) { rows[0].Filings[0].ClosedUnmerged = true },
 	} {
 		rows := testThreadTrials(pins, "Harness", StrengthStrong)
@@ -75,5 +77,16 @@ func TestThreadBenchRefusesMixedOrIncompleteEvidence(t *testing.T) {
 		if report, err := MeasureThreads(pins, "Harness", StrengthStrong, rows); err == nil || report.Trials != 0 {
 			t.Errorf("%s: %+v %v", name, report, err)
 		}
+	}
+}
+
+// An entry goes once it is wrong at least as often as right, over every report together. The order of the rest stands.
+func TestThreadBenchTunesTheProseList(t *testing.T) {
+	report := func(openings map[string]ThreadOpeningReport) ThreadReport { return ThreadReport{Openings: openings} }
+	kept, removed := TuneProseOpenings([]string{"should i", "can you confirm", "want me to", "shall we", "shall i"},
+		report(map[string]ThreadOpeningReport{"should i": {Filed: 2, False: 1}, "can you confirm": {Filed: 2, False: 2}, "want me to": {Filed: 1, False: 1}}),
+		report(map[string]ThreadOpeningReport{"should i": {Filed: 1}, "want me to": {Filed: 1}, "shall we": {Filed: 3}}))
+	if !slices.Equal(kept, []string{"should i", "shall we", "shall i"}) || !slices.Equal(removed, []string{"can you confirm", "want me to"}) {
+		t.Fatalf("kept %q and removed %q", kept, removed)
 	}
 }

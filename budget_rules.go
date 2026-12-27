@@ -11,9 +11,15 @@
 //	           per subject, per member or per network, by UTC day and month; one per agent or per subject replaces the
 //	           defaults counted per the same subject in its period, a raise or a narrowing: per agent the agent's, per
 //	           subject the tagged sidecar's, or an untagged device's own and its ceiling; per member and per network
-//	           add budgets the broker alone counts, across devices
+//	           add budgets the broker alone counts, across devices. An agents' enclave's calls are its sponsor's spend
+//	           (§9.4), so its sponsor's rows bind them too, but for a per subject one, which is each device's own
 //	run        a Harness's or a gateway grant's budget for its run, which its holder passes
-//	grant      a gateway grant's own for a day or a month, which the gateway holds beside these (gateway_budget.go)
+//	own        a Harness agent's budget for a day or a month: smaller than the agent's, so the Harness holds each of its
+//	           calls in it in the device's ledger (harness_run_budget.go)
+//	grant      a gateway grant's by UTC day and month (§8.6), which the gateway holds beside these (gateway_budget.go):
+//	           its own amount, and never more than its agent's budget of that period, which is the grant's where it
+//	           names no amount. A raise asked for the grant lifts its own amount with its agent's budget, and as long.
+//	           The device's alone; the broker holds the agent's
 //	raises     an approved kind-21 raise lifts the one budget it names, for its period, until its expiry (§7.4, §8.6)
 //
 // ClampGrant holds a gateway grant's or a Harness agent's budget to the default for its agent unless an approved
@@ -26,6 +32,7 @@ package sidecar
 import (
 	"encoding/hex"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -79,7 +86,11 @@ const (
 	ComputeBudgetNameNetwork = "network"
 	// A Harness's or a gateway grant's run.
 	ComputeBudgetNameRun = "run"
-	// A gateway grant's own for a day or a month, below its agent's (§8.6): the device's alone.
+	// A Harness agent's own day or month (HarnessBudget), apart from the agent budget of the same period, in which the
+	// router's check counts every charge of the agent already.
+	ComputeBudgetNameOwn = "own"
+	// A gateway grant's own for a day or a month, over the calls made under it and below its agent's (§8.6): the
+	// device's alone.
 	ComputeBudgetNameGrant = "grant"
 	// What a member may spend through one agent of another's that they were given: their grant's limit, under its id.
 	ComputeBudgetNameGuest = "guest"
@@ -113,6 +124,20 @@ type ComputeBudgetRun struct {
 	CapNanoUsd uint64
 }
 
+// A gateway grant's budget, as the device's store holds it.
+type ComputeBudgetGrant struct {
+	Id Id
+	// The agent whose budget the grant's calls spend too.
+	AgentId Id
+	// The harness and the agent label it was made for, as a person reads them.
+	Name string
+	// Its own amounts, 0 for its agent's budget.
+	DayNanoUsd   uint64
+	MonthNanoUsd uint64
+	// The approvals of the raises asked for it: one that lifts its agent's budget lifts its own amount beside it.
+	RaiseApprovalIds []Id
+}
+
 // An approved kind-21 raise in force: the budget it lifts, by name, subject and period, to CapNanoUsd until NotAfter.
 type ComputeBudgetRaise struct {
 	Name       string
@@ -120,6 +145,8 @@ type ComputeBudgetRaise struct {
 	Period     ComputeBudgetPeriod
 	CapNanoUsd uint64
 	NotAfter   time.Time
+	// The approval that raised it, zero where the broker's answer names none.
+	ApprovalId Id
 }
 
 // Who a call or a search is for, as the device knows it.
@@ -137,6 +164,8 @@ type ComputeBudgetCall struct {
 	Policy []*protocol.AclComputeBudgetRow
 	// The run's budget, nil for none.
 	Run *ComputeBudgetRun
+	// The gateway grant the call is made under, nil for none.
+	Grant *ComputeBudgetGrant
 	// Approved kind-21 raises, in force or not: those past their expiry lift nothing.
 	Raises []*ComputeBudgetRaise
 }
@@ -218,7 +247,50 @@ func ComputeBudgetsFor(call *ComputeBudgetCall, settings *BudgetSettings, now ti
 			}
 		}
 	}
+	if call.Grant != nil {
+		// after its agent's own, so a call past both is refused in the agent's name, which a raise lifts
+		budgets = append(budgets, call.Grant.budgets(budgets, call.Raises, now)...)
+	}
 	return budgets
+}
+
+// The grant's budgets at now beside held, those of the call it is made for, its agent's among them, raised already. One of
+// raises lifts an amount of the grant's own only while it lasts: the person narrowed the grant for every other day.
+func (self *ComputeBudgetGrant) budgets(held []*ComputeBudget, raises []*ComputeBudgetRaise, now time.Time) []*ComputeBudget {
+	budgets := []*ComputeBudget{}
+	for _, item := range []struct {
+		period     ComputeBudgetPeriod
+		capNanoUsd uint64
+	}{{period: ComputeBudgetPeriodDay, capNanoUsd: self.DayNanoUsd}, {period: ComputeBudgetPeriodMonth, capNanoUsd: self.MonthNanoUsd}} {
+		budget := &ComputeBudget{Name: ComputeBudgetNameGrant, SubjectId: self.Id, Period: item.period, CapNanoUsd: item.capNanoUsd, DeviceCounts: true}
+		for _, raise := range raises {
+			if raise.Period == item.period && now.Before(raise.NotAfter) && 0 < budget.CapNanoUsd && budget.CapNanoUsd < raise.CapNanoUsd &&
+				slices.Contains(self.RaiseApprovalIds, raise.ApprovalId) {
+				budget.CapNanoUsd, budget.RaisedUntil = raise.CapNanoUsd, raise.NotAfter
+			}
+		}
+		for _, agent := range held {
+			if agent.Name == ComputeBudgetNameAgent && agent.Period == item.period && (budget.CapNanoUsd == 0 || agent.CapNanoUsd < budget.CapNanoUsd) {
+				budget.CapNanoUsd, budget.RaisedUntil = agent.CapNanoUsd, agent.RaisedUntil
+			}
+		}
+		if budget.CapNanoUsd != 0 {
+			budgets = append(budgets, budget)
+		}
+	}
+	return budgets
+}
+
+// When the period at falls in ends: its UTC day's or month's end, zero for a run's, which no time ends.
+func computeBudgetPeriodEnd(period ComputeBudgetPeriod, at time.Time) time.Time {
+	at = at.UTC()
+	switch period {
+	case ComputeBudgetPeriodDay:
+		return time.Date(at.Year(), at.Month(), at.Day()+1, 0, 0, 0, 0, time.UTC)
+	case ComputeBudgetPeriodMonth:
+		return time.Date(at.Year(), at.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+	}
+	return time.Time{}
 }
 
 // The periods a policy budget row caps: day, month or both.
@@ -234,7 +306,9 @@ func computeBudgetRowPeriods(row *protocol.AclComputeBudgetRow) []ComputeBudgetP
 }
 
 // The compute block's budget rows that bind subject at now: each whose subject atom it holds (AclState's
-// SubjectHoldsAtom), none where the rows hold no compute block.
+// SubjectHoldsAtom), and for an agents' enclave, which holds no atom as a rule's source, each that names it by its tags,
+// as autogroup:tagged does, or its sponsor, whose spend its calls are, but for the sponsor's rows per subject, which are
+// each device's own; none where the rows hold no compute block.
 func ComputePolicyBudgetsBinding(state *AclState, subject AclSubject, now time.Time) []*protocol.AclComputeBudgetRow {
 	binding := []*protocol.AclComputeBudgetRow{}
 	if state == nil {
@@ -242,7 +316,11 @@ func ComputePolicyBudgetsBinding(state *AclState, subject AclSubject, now time.T
 	}
 	for _, row := range state.rows.GetComputeRows().GetBudgets() {
 		atomId, err := IdFromBytes(row.GetSubject())
-		if err == nil && state.SubjectHoldsAtom(subject, atomId, now) {
+		if err != nil {
+			continue
+		}
+		if state.SubjectHoldsAtom(subject, atomId, now) || state.agentsEnclaveTagsHoldAtom(subject, atomId, now) ||
+			AclComputeBudgetPer(row.GetPer()) != AclComputeBudgetPerSubject && state.agentsEnclaveSponsorHoldsAtom(subject, atomId, now) {
 			binding = append(binding, row)
 		}
 	}

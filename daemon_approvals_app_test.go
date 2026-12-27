@@ -10,6 +10,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -194,6 +195,26 @@ func TestApprovalsAppMethodsCarryThePage(t *testing.T) {
 	page := reply.Items[0].Page
 	if len(page.Reasons) != 1 || page.Reasons[0].Id != ApprovalNoteRequestLong || len(page.Warnings) != 1 || page.Warnings[0].Id != ApprovalNoteRequestHidden {
 		t.Errorf("the page: %v and %v", approvalNoteTexts(page.Reasons), approvalNoteTexts(page.Warnings))
+	}
+}
+
+// Requests the daemon can't read now are told apart from none, so that the app never shows an unread list as an empty one;
+// a device that is no reader of the record has none.
+func TestApprovalsAppMethodsSayThatTheRequestsAreUnread(t *testing.T) {
+	world := newTestApproverWorld(t)
+	daemon := newTestApprovalsAppDaemon(t, world)
+	world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.8"), "")
+	for _, pendingErr := range []error{context.DeadlineExceeded, ErrRecordNotReader, nil} {
+		world.log.stateLock.Lock()
+		world.log.pendingErr = pendingErr
+		world.log.stateLock.Unlock()
+		reply := &DaemonApprovalsAppReply{}
+		if refusal := testApprovalsAppCall(t, daemon, DaemonModeControl, DaemonMethodApprovalsAppRequests, &DaemonApprovalsAppParams{}, false, reply); refusal != nil {
+			t.Fatal(refusal)
+		}
+		if reply.Unread != (pendingErr == context.DeadlineExceeded) || (pendingErr == nil) != (len(reply.Items) == 1) {
+			t.Errorf("read with %v: %d items, unread %t", pendingErr, len(reply.Items), reply.Unread)
+		}
 	}
 }
 

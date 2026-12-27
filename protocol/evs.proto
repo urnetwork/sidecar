@@ -131,7 +131,18 @@ message EvsImport {                     // purpose evs-import; carried in the pu
 message EvsReseed {                     // §6 Signed, purpose evs-reseed, by a repo admin (§8.8); §19.10
   bytes repo_id = 1; bytes ref_id = 2;
   uint64 version = 3; bytes chain = 4;  // the re-seeded head: v and C_v
-  bytes incident_id = 5;                // the recovery's identity (§19.10)
+  bytes incident_id = 5;                // the recovery's identity (§19.10); an import's, its migration's id
+  EvsReseedImport import = 6;           // an import's alone (11.13.1's older row), over the whole repo: ref_id, version
+                                        // and chain are then empty, and no ref's head is re-seeded by it
+}
+message EvsReseedImport {               // what an export brought into a store with a log of its own held of the repo,
+                                        // by the import's driver, a repo admin there: a reader whose pin lies past it
+                                        // takes the older history as a loss, once (11.13.1's older row)
+  bytes source_genesis_sha256 = 1;      // SHA-256 of the Signed Genesis of the store the export was taken from
+  int64 export_time_ms = 2;             // when the export read every ref's head
+  uint64 ref_count = 3;                 // the refs the export held a version of
+  bytes refs_sha256 = 4;                // SHA-256 over EvsImported.refs
+  AuthPin auth = 5;                     // the destination log pin at which the driver signs as a repo admin
 }
 message EvsMoved {                      // §6 Signed, purpose evs-moved, by a repo admin in the destination
                                         // (§8.8): a merged repo's boundary (11.13.1; owner decision 816)
@@ -511,6 +522,7 @@ enum EvsReadObjectKind {
   EVS_READ_OBJECT_BATCH_RECORD = 5;     // a push, part or seal record
   EVS_READ_OBJECT_RESEED = 6;           // the ref's Signed EvsReseed from reseed/<repo>/<ref>, after the head of a
                                         // read whose pin is above it (11.13; QD-725)
+  EVS_READ_OBJECT_IMPORTED = 7;         // the repo's EvsImported from reseed-import/<repo>/_, its id the repo's
 }
 
 message EvsRepoObject {                 // repo/<repo>, <= 4 KiB; each change of state one If-Match (11.12), and a
@@ -537,6 +549,7 @@ message EvsRepoObject {                 // repo/<repo>, <= 4 KiB; each change of
   bytes migration_activation_receipt = 18; // active cross-log arrival: migration id and expectation, Genesis, GroupForm and signed boundary digests; hidden: the first two, once its device filed them
   bytes migration_source_cut = 19;       // moving or moved in a cross-log migration: this source cut's random identity
   EvsMovedFrees moved_frees = 20;        // moved: how far its frees have come
+  EvsMoveProof move_proof = 22;          // moving: how far its mover proved what the destination holds
 }
 
 message EvsRepoPlacement {              // place/<repo_id>, <= 256 B, on the first metadata cluster; written once (11.8)
@@ -707,6 +720,12 @@ message EvsReseedRequest {              // POST .../reseed (11.13's re-seed row,
   uint32 part_number = 6;               // a part call: its part's k, from 1, as its EvsPushPart numbers it (QD-836)
   repeated EvsPlace part_places = 7;    // a seal call: each part's reseed record, as its part call answered, in part
                                         // order, one per part the statement counts (QD-836)
+  repeated EvsReseedDrop drops = 8;     // the DROPs of the push's ref that took versions this call's push wrote, where an
+                                        // entry version comes as zeros or a segment is gone (11.13's re-seed row)
+}
+message EvsReseedDrop {                 // a DROP later in the ref's history, which proves what it took of an earlier push
+  bytes statement = 1;                  // its Signed EvsPush as stored, never re-signed
+  bytes body = 2;                       // its EvsDropHistory bytes, which drop_sha256 covers
 }
 // The migration routes, which the hosted services and a holder's storage service answer alike (11.12's Migration;
 // D-EVS-77; owner decision 816), and a local store's own object route. Their numbers and names are the storage plan's
@@ -726,6 +745,14 @@ message EvsMigrateRequest {             // POST .../migrate (11.12's take row): 
   repeated EvsPlace part_places = 7;
   bytes moved = 8;                      // alone: a merge's Signed EvsMoved for one ref, by a repo admin in this store, which
                                         // evs keeps at reseed/<repo>/<ref> and serves with the head (11.13.1's boundary row)
+  repeated EvsReseedDrop drops = 9;     // as EvsReseedRequest's
+  EvsImported imported = 10;            // alone: an import's EvsReseed over the whole repo and the refs it covers, by the
+                                        // device that moves it, which evs keeps at reseed-import/<repo>/_ (11.13.1's older row)
+}
+message EvsImported {                   // reseed-import/<repo>/_, and a read's object of kind EVS_READ_OBJECT_IMPORTED
+  bytes statement = 1;                  // the Signed EvsReseed whose import field names the refs
+  bytes refs = 2;                       // a row a ref the export held a version of, ascending by ref id: the ref id, 16 B,
+                                        // its version, u64 big-endian, and its C_v, 32 B
 }
 message EvsObjectsReply {               // GET .../objects?after=<key> (11.12's list row; admin, source): a page of the
                                         // repo's objects by logical key in the mirror layout's names (stmt, rec, seg, slot,
@@ -738,6 +765,9 @@ message EvsListedObject {               // one object of a list route's page
   string key = 1;
   uint64 byte_count = 2;
   bytes sha256 = 3;                     // SHA-256 of its bytes as served
+  string entry_state = 4;               // an idx/ entry's state while its head lists path-epoch sources, as its object
+                                        // metadata holds it; empty: none. In a store snapshot's pages alone, which an
+                                        // export lists it from (11.13.1)
 }
 message EvsMoveRequest {                // POST .../move (11.12's cut row; admin, source); a 200 carries no body
   bytes migration_id = 1;               // the migration repo/ is moving under, or for the cut-over the one it starts
@@ -745,6 +775,25 @@ message EvsMoveRequest {                // POST .../move (11.12's cut row; admin
                                         // answers the repo active; ACTIVE: an abort back from moving
   EvsStoreMode moved_to = 3;            // to MOVED: the destination's mode, which repo/ keeps and MOVED names, the one way
                                         // a hosted source learns it (storage-wire-readings, QD-1714)
+}
+message EvsMoveProof {                  // moved to a store of the network's own is refused until it is whole
+  bytes migration_id = 1;
+  string through = 2;                   // the last key proven, in EvsMoveProofRequest's order
+  bool whole = 3;                       // every key of the repo is
+}
+message EvsMoveProofRequest {           // POST .../move/proof (admin, a source that is moving): what the mover read back
+                                        // from the destination's own disk, for a run of this repo's keys
+  bytes migration_id = 1;
+  string after = 2;                     // the reply before's through; empty: from the first key
+  string through = 3;                   // the run's last key; empty: to the repo's end
+  uint64 object_count = 4;
+  bytes sha256 = 5;                     // over the run's rows, as EvsMoveProofFold folds them
+  repeated string unnamed = 6;          // keys of the run which no version names and the destination doesn't hold
+}
+message EvsMoveProofReply {
+  string through = 1;                   // how far the repo is proven now
+  bool whole = 2;
+  bool differs = 3;                     // this store holds other keys in the run than the mover: nothing changed
 }
 message EvsStoreObjectsReply {          // GET /evs/v1/store/objects?after=<key>, a local store's alone, for an Owner's
                                         // consented device (11.12's store row): a page of the store's objects by key as
@@ -805,6 +854,7 @@ message EvsRefusalReply {               // every answer of evs's but a 200
   EvsQuotaRefusal quota = 8;            // QUOTA_PAYMENT, QUOTA_LIMIT and RESOURCE_EXHAUSTED past a quota (§20.7)
   EvsDepositHead deposit_head = 9;      // BASE_STALE on the caller's own deposit ref, read from the cluster head
   EvsStoreMode moved_to = 10;           // MOVED: the destination's mode, as repo/ names it (11.12's Migration)
+  bool arriving = 11;                   // REPO_KEYING: the move of its whole store brings the repo here (11.12's Migration)
 }
 message EvsQuotaRefusal {               // §20.7's QuotaRefusal
   string limit_key = 1;
@@ -833,6 +883,7 @@ message EvsReadRequest {                // POST .../read (11.9)
   repeated uint64 held_drops = 11;      // format 2: DROP pushes of this ref, by ref version, whose body the reader
                                         // holds and has checked, so evs sends none of them again; at most 64
                                         // (DESIGN-DETAILS 10.2.3)
+  bool imported = 12;                   // the repo's EvsImported too, or the word that evs keeps none
 }
 message EvsReadPath {
   repeated EvsSourcePath token_paths = 1;  // the path in the head's current epoch, and in any other epoch the reader
@@ -874,6 +925,9 @@ message EvsReadFrame {                  // the read reply: frames, each u32be(le
   bool end = 7;
   EvsRefusalReply error = 8;            // the reply could not be finished: the last frame in end's place, UNAVAILABLE,
                                         // which a reader answers as that refusal (QD-662)
+  uint64 takes_writes_ms = 9;           // beside a fresh single-ref read's head, to the repo's own network: for how
+                                        // long at least the store has refused it no write for its plan or its payment,
+                                        // 1 while it does; 0 where the service can't say (QD-2094)
 }
 message EvsHeadSummary {                // all a reader sees of a head (11.8's fill row, 11.9), and GET .../refs's rows
   bytes ref_id = 1;

@@ -10,6 +10,10 @@ package sidecar
 
 import (
 	"context"
+	cryptorand "crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
 	"errors"
 	"regexp"
 	"slices"
@@ -17,6 +21,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/miekg/dns"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -381,6 +387,37 @@ func TestMailBurnerLimitsAreDarkWhileNotEnforced(t *testing.T) {
 	}
 }
 
+// A sign-up with api out of reach is held to the answer the core kept last: under it the burner is made, past it the
+// creation is refused naming the limit, and limits that were never read refuse nothing.
+func TestMailBurnerOfflineIsHeldToTheKeptLimits(t *testing.T) {
+	world := newMailBurnerTestWorld(t)
+	ctx := context.Background()
+	binding, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := &QuotaLimits{Tier: "pro", Enforced: true, Limits: map[string]int64{mailLimitBurnersActive: 1, mailLimitBurnerCreatesPerDay: 5}}
+	bound := *binding
+	bound.KeptLimits = func() (*QuotaLimits, bool) { return kept, kept != nil }
+	world.client.Bind(&bound)
+	world.api.stateLock.Lock()
+	world.api.down = true
+	world.api.stateLock.Unlock()
+
+	created, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "alpha.example"})
+	if err != nil || created.Address == "" {
+		t.Fatalf("a sign-up with api out of reach %+v: %v", created, err)
+	}
+	var limit *MailBurnerLimitError
+	if _, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "bravo.example"}); !errors.As(err, &limit) || limit.Limit != mailLimitBurnersActive || limit.Value != 1 {
+		t.Fatalf("past the kept active limit: %v", err)
+	}
+	kept = nil
+	if created, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "bravo.example"}); err != nil || created.Address == "" {
+		t.Fatalf("with no answer kept %+v: %v", created, err)
+	}
+}
+
 // The label of the burner made for site, which a test burns.
 func mustMailBurnerLabel(t *testing.T, world *mailBurnerTestWorld, site string) string {
 	t.Helper()
@@ -462,6 +499,45 @@ func TestMailBurnerALabelShadowingAPublishedHostIsSkipped(t *testing.T) {
 	}}
 	if published := mailBurnerPublishedLabels(zone); !slices.Equal(published, []string{"www", "b"}) {
 		t.Fatalf("the published labels %v", published)
+	}
+}
+
+// No label a burner is given is longer than the default settings' bound, though most of the list's words are: a
+// replying burner's selector, under the longest of them at a network of ur.network, still answers within 512 bytes
+// without EDNS (§15.9.1).
+func TestMailBurnerLabelsLeaveRoomForASelector(t *testing.T) {
+	settings := DefaultMailBurnerSettings()
+	labels, err := NewMailBurnerLabels(&MailBurnerLabelsArgs{
+		CandidateCount: 256, DrawsPerCandidate: settings.DrawsPerCandidate, LabelMaxByteCount: settings.LabelMaxByteCount,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	drawn := labels.Draw([]byte("key one"))
+	if len(drawn) != 256 {
+		t.Fatalf("%d candidates", len(drawn))
+	}
+	longest := slices.MaxFunc(drawn, func(a string, b string) int { return len(a) - len(b) })
+	if len(longest) != settings.LabelMaxByteCount {
+		t.Errorf("the longest label is %q, not of %d bytes", longest, settings.LabelMaxByteCount)
+	}
+	key, err := rsa.GenerateKey(cryptorand.Reader, SmtpDkimRsaKeyBitCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := strings.Repeat("a", SmtpDkimSelectorLength) + "._domainkey." + longest + ".k7q2m9abcd.ur.network."
+	value := "v=DKIM1; k=rsa; p=" + base64.StdEncoding.EncodeToString(public)
+	answer := new(dns.Msg).SetReply(new(dns.Msg).SetQuestion(owner, dns.TypeTXT))
+	answer.Compress = true
+	answer.Answer = []dns.RR{&dns.TXT{
+		Hdr: dns.RR_Header{Name: owner, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 3600}, Txt: []string{value[:255], value[255:]},
+	}}
+	if wire, err := answer.Pack(); err != nil || dns.MinMsgSize < len(wire) {
+		t.Errorf("the selector at %s is answered in %d bytes: %v", owner, len(wire), err)
 	}
 }
 
@@ -551,5 +627,42 @@ func TestMailBurnerLogsNoLabel(t *testing.T) {
 		if strings.Contains(line, created.Label) || strings.Contains(line, "secret-site") || strings.Contains(line, "@") {
 			t.Errorf("a line names the burner: %q", line)
 		}
+	}
+}
+
+// A burner's reply leaves through the sending edge, which screens the word of its label as it screens a network's own
+// name (smtpedgeservice's From row) and ends the reply where it refuses. So no key draws such a word, though the list
+// holds some; a key's other candidates stay the ones it drew before.
+func TestABurnerLabelsWordPassesTheSendingEdgesScreen(t *testing.T) {
+	settings := DefaultMailBurnerSettings()
+	words := map[string]bool{}
+	for _, word := range MailBurnerWords() {
+		words[word] = ScreenName(word, &ScreenFacts{}) == ScreenVerdictAllow && ScreenName(word, &ScreenFacts{Probation: true}) == ScreenVerdictAllow
+	}
+	for _, word := range []string{"apple", "honey", "snow"} {
+		if sends, ok := words[word]; !ok || sends {
+			t.Errorf("the list's %q: listed %t, passes the screen %t", word, ok, sends)
+		}
+	}
+	args := &MailBurnerLabelsArgs{CandidateCount: 4096, DrawsPerCandidate: settings.DrawsPerCandidate, LabelMaxByteCount: settings.LabelMaxByteCount}
+	labels, err := NewMailBurnerLabels(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unscreened, err := NewMailBurnerLabels(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unscreened.refusedWords = nil
+	drawn, before := labels.Draw([]byte("a key")), unscreened.Draw([]byte("a key"))
+	refused := func(label string) bool { return !words[label[:strings.LastIndexByte(label, '-')]] }
+	if !slices.ContainsFunc(before, refused) {
+		t.Fatal("the key drew no word the screen refuses")
+	}
+	if index := slices.IndexFunc(drawn, refused); index != -1 {
+		t.Errorf("a burner at %s could never reply", drawn[index])
+	}
+	if kept := slices.DeleteFunc(before, refused); len(drawn) != args.CandidateCount || !slices.Equal(drawn[:len(kept)], kept) {
+		t.Errorf("%d candidates, or another order than the key drew before", len(drawn))
 	}
 }

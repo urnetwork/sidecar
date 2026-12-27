@@ -8,8 +8,8 @@
 // 2 drop verifier, as taskworker injects them for the hosted store; gkm is gkmservice's NewLocalGkm over evs's verified
 // gate cache. Each engine's revocation reader is the store's authenticator, which reads the store's log alone. Evs takes
 // a local store's own routes, GET /evs/v1/store/objects and /evs/v1/store/object/<key> (§11.12's store row;
-// EvsSettings.LocalStoreRoutes), which it refuses 403 SCOPE, failing closed, until a store reader for the config log's
-// Owner and consent rows is supplied (cacl-m14-01; evsservice/store_objects.go).
+// EvsSettings.LocalStoreRoutes), by which an Owner's consented device exports the store from a snapshot this holder keeps
+// for it (evsservice/store_objects.go and store_snapshot.go).
 package storageengines
 
 import (
@@ -68,6 +68,14 @@ func open(host *sidecar.ServiceHost, memoryByteCount int64) (sidecar.HttpEngine,
 			return gkmservice.ShredGroup(ctx, host, cluster, repoId, final, nil)
 		},
 		DropVerifier: dropVerifier{},
+		NetworkId:    networkId,
+		StoreHold: func(ctx context.Context) (evsservice.StoreSnapshotHold, error) {
+			hold, err := sidecar.StorageHostHoldExport(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			return hold, nil
+		},
 	})
 	if err != nil {
 		return nil, nil, err

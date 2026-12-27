@@ -3,7 +3,10 @@ package harnessbench
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -61,6 +64,49 @@ func TestTeacherReleaseHeldOutAndBounded(t *testing.T) {
 	}
 	if _, err = family.Measure(t.Context(), model, "teacher_pack", makePack, trial); err == nil {
 		t.Fatal("exceeded release budget")
+	}
+}
+
+// HIMP-10. A pack that fails the checks costs its proposal and no run. The same words that are refused as always-on text
+// pass as a skill's body.
+func TestTeacherPackChecksBeforeItRuns(t *testing.T) {
+	pins := testProvenance(MilestoneM13b, BillingMetered)
+	source := testCalibrationSource(t)
+	model, err := CalibrateModel(t.Context(), pins, StrengthStrong, []string{"medium"}, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack := func(workflow, line, body string) string {
+		return fmt.Sprintf(`{"effort":"medium","workflow":%q,"examples":["read","verify"],"skills":[{"name":"dates","when_to_read":%q,"body":%q}]}`, workflow, line, body)
+	}
+	const workflow, line, body = "check the fixture", "when parsing dates", "Look up the time zone."
+	added := strings.TrimSpace(strings.Repeat("word ", 120))
+	shipped := pack(workflow, line, body)
+	for _, proposed := range []struct{ content, file string }{
+		{content: pack(workflow, "", body), file: "skills/dates"},
+		{content: pack(workflow, "`Dates`.", body), file: "skills/dates"},
+		{content: pack(workflow, "when parsing\ndates", body), file: "skills/dates"},
+		{content: pack(workflow, line, " "), file: "skills/dates"},
+		{content: pack(workflow+" "+added, line, body), file: "workflow"},
+		{content: pack(workflow, line+" "+added, body), file: "workflow"},
+		{content: pack(workflow, line, added)},
+		{content: shipped},
+	} {
+		runs := 0
+		family := NewTeacherRelease("fixture", pins.HarnessVersion, &TeacherReleaseSettings{BudgetNanoUsd: 2, ShippedPack: shipped})
+		_, err := family.Measure(t.Context(), model, "teacher_pack", func(context.Context, TeacherRequest) (TeacherCandidate, error) {
+			return TeacherCandidate{Content: proposed.content, CostNanoUsd: 1}, nil
+		}, func(ctx context.Context, request SettingRequest, content string) (CalibrationObservation, error) {
+			runs++
+			return source(ctx, request.Trial)
+		})
+		var refusal *ImprovementRefusal
+		if refused := errors.As(err, &refusal); refused != (proposed.file != "") || refused && (refusal.File != proposed.file || !refusal.CanCorrect || runs != 0) || !refused && (err != nil || runs == 0) {
+			t.Errorf("%d runs of %.120s, %v, want a refusal of %q", runs, proposed.content, err, proposed.file)
+		}
+		if family.room != 1 {
+			t.Errorf("the proposal left %d of the family's budget", family.room)
+		}
 	}
 }
 

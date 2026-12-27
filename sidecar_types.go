@@ -35,6 +35,8 @@ type sidecarStartWatch struct {
 type Sidecar struct {
 	// D-PROTO-25's restricted sessions, on for Community only (rpc_restricted.go)
 	restrictedSessions atomic.Bool
+	// Held while an approver's answer is filed for its requester, on the legs that file one (record_approval_deliver.go)
+	approvalDeliveryLock sync.Mutex
 	// The Sidecars of the other networks that the same daemon hosts, whose runs may stand above a caller of this one
 	// (record_run_beside.go). The daemon alone writes it.
 	hostedBeside atomic.Pointer[[]*Sidecar]
@@ -85,9 +87,13 @@ type Sidecar struct {
 	// instance's other Sidecars; leg is what only the leg runs.
 	instance *SidecarInstance
 	clock    Clock
-	leg      sidecarLeg
-	ctx      context.Context
-	cancel   context.CancelFunc
+	// The member's secret repos whose creation stopped halfway, under its own lock.
+	unfinishedSecretRepos unfinishedSecretRepos
+	// Held over each write of the approvals mode, which this device's writes take in the order they were made.
+	approvalsModeLock gkmFlowLock
+	leg               sidecarLeg
+	ctx               context.Context
+	cancel            context.CancelFunc
 	// Closed once the run loop has returned, with every generation joined and every component closed.
 	done chan struct{}
 	// D-TRUST-3's scan of this host's credential stores (identity_host_stores.go), which a test replaces. mayAsk where
@@ -95,6 +101,12 @@ type Sidecar struct {
 	hostStores func(mayAsk bool) []SidecarHostCredentialStore
 	// One enrollment at a time, held across its requests, so never stateLock (identity_enroll.go).
 	enrollLock sync.Mutex
+	// A first child enrollment whose binding api may have recorded though its answer was lost, nil for none. Under
+	// enrollLock (identity_enroll_child.go).
+	unansweredChild *sidecarUnansweredChild
+	// Taken before enrollLock by each short check of the committed enrollment, so two checks wait for one another
+	// (lockEnrollCheck).
+	enrollCheckLock sync.Mutex
 	// One agent subkey change at a time, a mint, a renewal or a revocation, so a revocation is never undone by a
 	// mint that read the record before it (identity_agent.go). Never held with stateLock.
 	agentSubkeyLock sync.Mutex
@@ -102,6 +114,8 @@ type Sidecar struct {
 	harnessTune atomic.Value
 	// §16's approval ledger and run store, under their own lock (record_ledger.go).
 	records sidecarRecords
+	// Pushes the index files the general repos' journals hold (repo_index.go), nil while no host is bound.
+	flushRepoIndex atomic.Pointer[func(ctx context.Context) error]
 	// The network's verified config state, which admission, acts and alarms read (identity_authority.go).
 	authorities sidecarAuthorities
 	// KEYS-M4-01's group view, which §7.10's stale revocations read (identity_act_stale.go).
@@ -118,6 +132,12 @@ type Sidecar struct {
 	headCheckStatuses sidecarHeadCheckStatuses
 	// The search index's share Status shows, as the last ReadIndexShare left it (sidecar_status_index.go).
 	indexShares sidecarIndexShares
+	// What keeps the open record's entries back, as its writer notes it (record_hold.go), so nothing a record of an
+	// earlier enrollment met is shown; nil before the first.
+	recordHolds atomic.Pointer[recordHolds]
+	// Applies a taint this device's spool took while Locked, for the drain of each record this Sidecar opens
+	// (SetSpoolTaintHandler in record_writer_start.go); nil where no hook's host installed one.
+	spoolTaintHandler atomic.Pointer[func(id SpoolRecordId, record *SpoolRecord) error]
 	// The storage component's device half: its status sources, coalesced events, cached limits and storage.state
 	// (storage_status.go, storage_limits.go, storage_state.go).
 	storage sidecarStorageDevice
@@ -125,6 +145,9 @@ type Sidecar struct {
 	gates sidecarGates
 	// A core hint's revocation claim being checked (identity_revoke_self.go).
 	revocationClaims sidecarRevocationClaims
+	// The devices api named as bound under this device's member, being checked against the log
+	// (identity_waiting_devices.go).
+	waitingDevices sidecarWaitingDevices
 	// keychain.wrap's recovery copy and the binding it is sealed to (keys_recovery_seal.go).
 	recovery recoverySealer
 	// The device revocation plans previewed here, which RevokeDevice signs (identity_revoke_plan.go).
@@ -133,8 +156,10 @@ type Sidecar struct {
 	revokeWatches sidecarRevokeWatches
 	// Community's removals at api, retried one loop at a time (identity_remove_api.go).
 	apiRemovalRetry sidecarRetryLoop
-	// The statements signed and not landed, posted again one loop at a time (identity_pending.go).
+	// The statements a post left pending, retried one loop at a time (identity_pending.go).
 	pendingStatementRetry sidecarRetryLoop
+	// The binding that a start did not finish, tried again by one loop at a time (identity_binding_retry.go).
+	pendingBindingRetry sidecarRetryLoop
 	// A code-only recovery's seams and its one-at-a-time lock (identity_recover.go).
 	recoveries sidecarRecoveries
 	// This device's own statements by the entry api answered, which its log may not show yet (identity_pending.go).
@@ -142,6 +167,12 @@ type Sidecar struct {
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,
 	// so this file, which the forwarding leg links, names none of their types: that leg runs no search (§18.10).
 	search atomic.Value
+	// The full mirrors this device keeps by its designation (sidecar_mirrors.go), nil where no host binds them. Held as
+	// any, as search is.
+	mirrors atomic.Value
+	// The daily git-lfs prunes of the repos mounted on this device (sidecar_lfs_prunes.go), nil where no host binds them.
+	// Held as any, as search is.
+	lfsPrunes atomic.Value
 	// Enrolled device's attached folders (§39.5). Other legs do not index host paths.
 	fileFolders atomic.Value
 	// File editors are held on enrolled devices only.
@@ -151,6 +182,10 @@ type Sidecar struct {
 	forwardingSetup atomic.Value
 	// The enclaves in the person's own cloud that only this process can still finish (sidecar_unfinished_enclaves.go).
 	unfinishedEnclaves sidecarUnfinishedEnclaves
+	// Told when a VPN component may lack something of this role's (AddForwardingCallback).
+	forwardingCallbacks CallbackList[func()]
+	// How often they were told, which a paired app that missed one compares (daemon_bridge_community.go).
+	forwardingChangeCount atomic.Uint64
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
@@ -168,8 +203,9 @@ type Sidecar struct {
 	onlyDeviceTold atomic.Value
 	// What the host heard last of this device's wait to be let in (identity_waiting.go).
 	waitingTold atomic.Value
-	// The enrolled app or browser host owns one GKM and EVS replica for its identity.
-	memberReplicaLock sync.Mutex
+	// The enrolled app or browser host owns one GKM and EVS replica for its identity. A check that only reads which
+	// replica stands holds it as a reader, so none is refused for another's sake.
+	memberReplicaLock sync.RWMutex
 	memberReplica     interface{ Close() }
 	memberReplicaWake chan struct{}
 	// The start under way (sidecar_starting.go).
@@ -211,6 +247,13 @@ type Sidecar struct {
 	coreSecrets SidecarSecrets
 	// Ids, generation and public keys, never a private key. Nil until the keychain holds an identity.
 	identity *SidecarIdentity
+	// An ephemeral enrollment's close capability, in memory alone (identity_ephemeral_close.go). Empty for none.
+	ephemeralClose string
+	// this device's own client once api removed it on its signed sign-out (identity_remove_api.go)
+	removedClientId *Id
+	// A logout installed the client's token itself, no client running, and the run loop starts none until it ended: one
+	// that fails to start takes the token away again (identity_logout.go).
+	signingOut bool
 	// The network this sidecar is enrolled in: the host store's, or the one Enroll recorded. Nil before.
 	networkId *Id
 	// The client generation running, which only the run loop starts and ends. Nil when none runs.
@@ -224,10 +267,38 @@ type Sidecar struct {
 	connectionReturns *MonitorValue[uint64]
 	// The instance state the run loop last acted on, so Failed alarms once each time it is entered.
 	instanceState SidecarInstanceState
+	// The instance state whose reconcile the run loop has finished, empty while one runs. Behind the instance's own
+	// while the loop catches up with a lock or an unlock (awaitUnlockReconciled).
+	reconciledInstanceState *MonitorValue[SidecarInstanceState]
 	// Closing seals admission. Closed also revokes the enrollment used
 	// by an already admitted run to release its session claim.
 	closing bool
 	closed  bool
+
+	// This device's store tracker, storage join and migration engine (sidecar_store_handle.go, storage_join.go,
+	// storage_migrate.go).
+	storeTracking   sidecarPart
+	storageJoining  sidecarPart
+	migrationEngine sidecarPart
+}
+
+// A part of a Sidecar that some legs do not link, so of no type here: its own file makes it at first use. The Sidecar
+// holds it and no table of the process does, since a part may lead back to its Sidecar, by a listener or by what the
+// host's log and stores hold, and a table would then keep every closed one for the life of the process.
+type sidecarPart struct {
+	lock  sync.Mutex
+	value any
+}
+
+// A first child enrollment api may have recorded: what the next try posts again. With no result its mint got no answer,
+// and the next try mints with its keys.
+type sidecarUnansweredChild struct {
+	parentClientId Id
+	keys           *sidecarIdentityKeys
+	readerKeySeed  []byte
+	sidecarId      Id
+	result         *SidecarAuthClientResult
+	signedBinding  []byte
 }
 
 // What an outward action does (I-8), as CanonicalAction.kind carries it (§16.8). Zero is no action,
@@ -314,14 +385,21 @@ type ApprovalEarlierAct struct {
 type SidecarAction struct {
 	// Additional local refusal immediately before a fresh use. Never authorizes.
 	mayReserve func(Id) bool
+	// Additional local refusal before a person is asked, for an effect that would refuse whatever they answered. Not
+	// consulted where a decision or a use of this action stands already. Never authorizes. Nil asks.
+	mayAsk func(context.Context) error
+	// When the asker stops waiting, after which its request takes no answer. Only ever shortens the request's life.
+	// Zero leaves it.
+	notAfter time.Time
 	// A typed value from a tainted reader selected this action's destination.
 	// Applies only to this action and never grants authority or changes its bytes.
 	readerTarget bool
 	// An act of the run that may already have been done, and that this one may repeat; set by the run, nil for none. Only a person who
 	// is told of it decides (approval_earlier_act.go).
 	earlier *ApprovalEarlierAct
-	// Only a person decides, though nothing may already have been done (harness_act_mark.go): no standing grant, schedule or automatic
-	// decision counts.
+	// Only a person decides, though nothing may already have been done (harness_act_mark.go) and though a standing grant or
+	// rule covers it (BridgeFileOrigin.AsksPerson): no standing grant, schedule or automatic decision counts. Only ever
+	// refuses.
 	asksPerson bool
 	// The person took back what this very act did before; set by the gate from the effect (SidecarEffectTakenBack), nil for not.
 	takenBack *approvalTakenBack
@@ -420,6 +498,59 @@ type SidecarEffectStanding interface {
 	// Whether what the finished use of effectKey did, effectRef its reference, still holds: by what this device last knew,
 	// and by what it did itself since, though nothing it reads shows that yet. An error says that it is not known.
 	Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error)
+}
+
+// An effect that a private input of the person's own fills (DESIGN-COMPUTE §37.15). The call that waits for that input
+// did nothing yet and is made again with it, so it is asked for once an approval can be spent on the effect and before
+// the use is reserved. Asked for in Run, the wait would end the use not_done, which AU4 answers to the call made again,
+// and what the person typed would never be sent.
+type SidecarAskingEffect interface {
+	SidecarEffect
+	// Whether something is still to be asked before the effect runs. False once Ask answered nil. effectKey is the key of
+	// a use reserved before, as by a call a crash cut short, and nil ahead of the Reserve: false too where the effect may
+	// have happened under it, since it then answers what it kept and takes no input.
+	Asks(ctx context.Context, effectKey []byte) bool
+	// Asks for it, holding none of the gate's locks. An error, that the call waits among them, is the call's own and
+	// spends nothing.
+	Ask(ctx context.Context) error
+}
+
+// An effect whose result a person may end, as bridge_close withdraws an exposure's rule. A use answers a call of the
+// same action again with its outcome (AU4) only while what it filed stands: a call after its end is a new act, which
+// takes a decision of its own. An exposure is one, and a mail address, whose record may be removed and asked for again;
+// a forward's action, sealed afresh once its grant is withdrawn, is another act by its bytes.
+type SidecarEndedEffect interface {
+	SidecarEffect
+	// Whether what a use filed by doneAt, by the reference it answered, has ended since. False where it cannot say.
+	Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool
+}
+
+// An effect that is held, at its use, to all that the person's yes rested on. Where some of it changed, nothing is sent
+// and the use ends not_done, which AU4 would answer to every later call of the same action. Such a call is a new act
+// instead, which takes a card and a decision of its own (DESIGN-COMPUTE §7.8). The use itself stays spent.
+type SidecarReaskedEffect interface {
+	SidecarEffect
+	// Whether the same action may be asked for again after a use of it that ended not_done.
+	AsksAgain() bool
+}
+
+// An effect whose yes rests on more than its action's bytes name. What that was when the card was made is kept beside
+// the request, and each use of the yes is held to it, also one by a later call of the same action or after a restart,
+// whose own effect has read what holds by then (DESIGN-COMPUTE §7.8).
+type SidecarRestingEffect interface {
+	SidecarEffect
+	// What a card made now would rest on.
+	RestsOn() []byte
+	// Holds the effect, before it runs, to what the card of the yes it spends rested on. Nil is a card that kept nothing.
+	HeldTo(rests []byte)
+}
+
+// What a card for effect made now rests on, nil for an effect that names nothing.
+func approvalRests(effect SidecarEffect) []byte {
+	if resting, ok := effect.(SidecarRestingEffect); ok {
+		return resting.RestsOn()
+	}
+	return nil
 }
 
 // When the person took an act back, the zero time where that isn't known (record_gate_taken_back.go).
@@ -529,6 +660,8 @@ const (
 	SidecarEventAdmissionsNearCap SidecarEventKind = "admissions_near_cap"
 	// One of §6.4's alarms or §6.8's rollback, named by HeadAlarm.
 	SidecarEventHeadAlarm SidecarEventKind = "head_alarm"
+	// On member devices, K_sock has been due to rotate for 24 h and no config writer's device has (§9.4).
+	SidecarEventSocketKeyOverdue SidecarEventKind = "socket_key_overdue"
 	// An index entry disagrees with its document (§11.14).
 	SidecarEventIndexMismatch SidecarEventKind = "index_mismatch"
 	// An index file failed its format (§11.14).
@@ -629,6 +762,9 @@ type sidecarDns struct {
 	stateLock sync.Mutex
 	client    sidecarDnsClient
 	watch     sidecarZoneWatch
+
+	// told when the network's name zones may read differently (dns_label_zone_row.go's AddNameZonesCallback)
+	nameZonesCallbacks CallbackList[func()]
 }
 
 // What the Sidecar holds a DnsClient as.
@@ -807,7 +943,8 @@ const (
 	SidecarSearchAlarmOmission SidecarSearchAlarm = "omission"
 )
 
-// Which alarm a head_alarm carries: one of §6.4's four, or §6.8's rollback (owner decision 300).
+// Which alarm a head_alarm carries: one of §6.4's four, or a rollback of the log or of a push topic (§6.4, §6.8; owner
+// decision 300).
 type SidecarHeadAlarm string
 
 const (
@@ -823,7 +960,9 @@ const (
 	// QD-928). A resident's or a poll's reset showing one lower raises nothing and sends the client to versions, whose
 	// page judges it (QD-1044). SidecarId is nil and Evidence the two TopicVersions as protobuf bytes, the held one
 	// first, then the offered one. The push client's Consistent() is false until the topic's owner reconciles it, as
-	// for every head alarm.
+	// for every head alarm. The config follower raises it too, for an authorization log whose holder names a tip below
+	// this device's pin (§7.9's restore row; ConfigClient.checkRollback): Evidence is then the two AuthPins, this
+	// device's first, then the holder's.
 	SidecarHeadAlarmRollback SidecarHeadAlarm = "rollback"
 )
 
@@ -881,9 +1020,9 @@ type SidecarEvent struct {
 	// head_alarm.
 	HeadAlarm SidecarHeadAlarm
 	// head_alarm: this device's pin and the peer's or api's, as §6.5 encodes them (AuthPin, GroupHead,
-	// GenHead or RefHead), or for rollback the TopicVersion held and the one offered, as protobuf bytes;
-	// recovery_rebind at a void: the AuthPins at which keychain.wrap was sealed to the voided binding and
-	// re-sealed (§5.9); ct_alarm: [0], the leaf's SHA-256.
+	// GenHead or RefHead), or for a push topic's rollback the TopicVersion held and the one offered, as protobuf bytes;
+	// recovery_rebind at a void and at a compromise rebind: the AuthPins at which keychain.wrap was sealed to the binding
+	// that went and re-sealed (§5.9), none where it never was; ct_alarm: [0], the leaf's SHA-256.
 	Evidence [2][]byte
 	// erasure: its id, state and what is left (§11.12, §11.13's wait).
 	Erasure *SidecarErasure
@@ -941,11 +1080,39 @@ type SidecarErasure struct {
 	// The last try that couldn't read a path's oldest versions: what it came to is destroyed, and a part is left no
 	// erasure can name until evs shows it. Zero where the last try read every path down to its first version.
 	Unreached time.Time
-	// The last 429's retry_after_ms. Zero when none waits.
+	// The last 429's retry_after_ms, or this device's next try of a file erasure it has not finished. Zero when none
+	// waits.
 	NextTry time.Time
-	// §11.13's bound from BytesLeft, the allowance and the turns. Zero below the limit.
+	// §11.13's bound from BytesLeft, the allowance and the turns. Zero below the limit. A file erasure by history's is
+	// the latest its deletions start.
 	Finish time.Time
+	// The file it erased as this device names it, empty for an erasure of anything else. Never logged (I-13).
+	Path string
+	// When its newest ERASE, or its DROP, was signed, and by which sidecar. Zero in an event; the time is zero too for a
+	// file erasure of this device's that has destroyed nothing yet, whose holders are not derived.
+	ErasedAt        time.Time
+	EraserSidecarId Id
+	// Whether Holders was derived: false in an event, and where evs did not serve what it rests on, which says nothing
+	// of who holds a copy.
+	HoldersKnown bool
+	// The devices that may still hold a copy: each other one that read the repo as it was erased and is not known to
+	// have synced since (§11.12's holders row). Never the copies no device can report (SidecarErasureUnknownCopies).
+	Holders []*SidecarErasureHolder
 }
+
+// One device that may still hold a copy of what an erasure destroyed.
+type SidecarErasureHolder struct {
+	SidecarId Id
+	// Its member, nil for a tagged device.
+	MemberId *Id
+	// The newest moment this device knows it was in sync with the repo, which is before the erasure. Zero: none known.
+	LastSync time.Time
+	// It lost its access since the erasure, so it does not sync again and its copy is not recalled.
+	Removed bool
+}
+
+// What every list of an erasure's holders says beside them, in the app and in ur alike: the copies nobody can report.
+const SidecarErasureUnknownCopies = "A copy made outside UR, such as a clone made with stock git, a saved file or a screenshot, cannot be known or taken back."
 
 // What Status() answers: `ur status`, §18.5's GetState and GetStateReason.
 type SidecarStatus struct {
@@ -967,7 +1134,11 @@ type SidecarStatus struct {
 	// The log positions of the removals this device signed that no other device has been seen to hold (§7.10's confirm
 	// row), lowest first. Empty: none, or nothing here compares the log with another device's.
 	UnwitnessedRevocations []uint64
-	// "zone watch degraded": a resolver of D-TRUST-9's zone watch failed at its last pass (DnsWatch).
+	// core asserts a secure floor past this release's own secure_version (§6.4): api's unsigned word, which refuses no
+	// peer at this release or newer and asks the person to update.
+	SecureUpdateDue bool
+	// "zone watch degraded": a resolver of D-TRUST-9's zone watch failed at its last pass, or the zone did not read
+	// (DnsWatch).
 	ZoneWatchDegraded bool
 	// "CT watch degraded": D-TLS-8's CT watch could not read a source, the rows or verified config at its last pass.
 	CtWatchDegraded bool
@@ -980,6 +1151,9 @@ type SidecarStatus struct {
 	// The limit that holds it off, with how many devices are connected of how many (QuotaRefusalTextOf). Nil: not held
 	// off so, or the numbers aren't known yet.
 	DeviceLimit *QuotaRefusal
+	// What has kept this device's record entries from evs, or from who waits for them, for HoldNoticeAfter or longer,
+	// the oldest first.
+	RecordHolds []RecordHold
 }
 
 // The search index's files across the repos one read covered (D-QUOTA-10; §11.14's status row). They count toward the
@@ -1073,13 +1247,16 @@ type MemberDevice struct {
 
 // One row of a DeviceRevokePlan.
 type DeviceRevokeItem struct {
-	// park, void, stands, reseal (§5.9's backup rule) or key (offered for KeyRevoke).
+	// park, void, stands, reseal (§5.9's backup rule), key (offered for KeyRevoke) or lose: what goes with the device for
+	// good, which holds no revocation.
 	Effect string
-	// What the row names: device, delegation, recovery_binding, key, evs_share, grant, and so on.
+	// What the row names: device, delegation, recovery_binding, key, evs_share, grant, and so on; of a lose row inbox or
+	// moved (DeviceRevokeKindInbox, DeviceRevokeKindMoved).
 	Kind string
 	// An Id's 16 bytes, a recovery_binding's 32-byte key hash or a key's key_id (§6.9).
 	Id []byte
-	// A device's or key's name, or an EvsShare's repo.
+	// A device's or key's name, or an EvsShare's repo; of a lose row where the keys or the history stand
+	// (config_inbox_keys.go).
 	Name string
 	// The entry that carries it.
 	Position uint64

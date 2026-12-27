@@ -98,7 +98,7 @@ func runUrWebSearch(ctx context.Context, cli *urCli, options docopt.Opts) error 
 			return err
 		}
 		if reply.Ask == nil {
-			fmt.Fprint(cli.stdout, reply.Output)
+			cli.printf("%s", reply.Output)
 			return nil
 		}
 		if answered[reply.Ask.Code] {
@@ -111,7 +111,7 @@ func runUrWebSearch(ctx context.Context, cli *urCli, options docopt.Opts) error 
 				return err
 			}
 		case sidecar.DaemonWebSearchAskTerms:
-			if _, _, err := acceptUrComputeTermsOnTty(ctx, cli, network); errors.Is(err, errUrNoTty) {
+			if _, _, err := acceptUrComputeTermsOnTty(ctx, cli, docopt.Opts{"--network": network}); errors.Is(err, errUrNoTty) {
 				return fmt.Errorf("%s: this network hasn't accepted version %d of the terms for web search; an Owner or an Admin reads and "+
 					"accepts it in the app's compute settings or at a terminal with ur compute terms accept; nothing was sent",
 					sidecar.WebSearchCodeTermsRequired, reply.Ask.TermsVersion)

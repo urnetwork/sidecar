@@ -22,8 +22,8 @@
 //	           the public keys and H name by its 32-byte hash (QD-1736)
 //	evidence   step 5: each nonce the long poll brings is answered once with this TEE's own quote or report on
 //	           ur-enclave-v1's report data, SHA-512 over the nonce, SHA-256(B) and H (EnclaveGuestQuoter: configfs-tsm
-//	           first, then /dev/tdx_guest or /dev/sev-guest, EPC-2), the five public keys, and with a SEV-SNP report the
-//	           host's certificate table, which a VLEK-signed report needs (QD-1627); a nonce of another size,
+//	           first, then /dev/tdx_guest or /dev/sev-guest, EPC-2), the five public keys, and with a VLEK-signed
+//	           SEV-SNP report the host's certificate table, which holds the VLEK (QD-1627); a nonce of another size,
 //	           all zeros or answered before is refused. A room that has no TEE of its own (Cathedral as offered,
 //	           CO-54) answers with its keys and no evidence (EnclaveGuestUnattested), which only a device's Cathedral
 //	           path accepts (ENC-M14-08)
@@ -100,8 +100,7 @@ var (
 	// The boot could not go on: a step failed, the broker refused the token, the bundle did not open, enrollment or
 	// the join failed.
 	ErrEnclaveBootFailed = errors.New("enclave boot failed")
-	// A nonce this guest answers no evidence for: another size, all zeros, answered before, or past the most an
-	// incarnation answers.
+	// A nonce this guest answers no evidence for: another size, all zeros, or one it remembers to have answered.
 	ErrEnclaveGuestNonce = errors.New("the enclave answers no evidence for that nonce")
 	// No quote or report: no TEE interface this guest can reach, or the TEE refused.
 	ErrEnclaveGuestQuote = errors.New("the enclave's TEE gave no quote")
@@ -126,8 +125,9 @@ type EnclaveGuestSettings struct {
 	SevGuestDevicePath string
 	// The certificate buffer SEV-SNP's device is first asked with, grown once to what the host names: 4 KiB, a page.
 	SnpCertificateTableFirstByteCount int
-	// The most nonces an incarnation answers, so a broker that sends nonces without end bounds what the init keeps of
-	// them: 4,096.
+	// The most answered nonces an incarnation remembers, so one that is sent nonces without end keeps no more of them:
+	// 4,096. Past it the oldest is forgotten and never a new one refused: an incarnation lives for months, and every SSH
+	// session and every device's check takes one.
 	NonceMaxCount int
 	// How long one post of the evidence long poll may wait for the broker's answer: 90 s, past the broker's own hold
 	// of a poll (§14.3).
@@ -343,7 +343,7 @@ func NewEnclaveGuestBrokerHttp(target *EnclaveGuestBrokerTarget, vmToken []byte,
 		return nil, fmt.Errorf("%w: no token or no client", ErrEnclaveBootRefused)
 	}
 	endpoint := strings.TrimSuffix(base.String(), "/") + fmt.Sprintf(enclaveGuestEvidenceRoute, hex.EncodeToString(target.EnclaveId))
-	return &EnclaveGuestBrokerHttp{endpoint: endpoint, vmToken: string(vmToken), client: client, settings: settings}, nil
+	return &EnclaveGuestBrokerHttp{endpoint: endpoint, vmToken: string(vmToken), client: HttpClientWithoutRedirects(client), settings: settings}, nil
 }
 
 // See EnclaveGuestBroker. 200 carries the next item; 204 is an empty poll; 401, 403, 404 and 410 refuse the token for
@@ -532,8 +532,9 @@ type EnclaveGuest struct {
 	bootstrap       *protocol.EnclaveBootstrap
 	bootstrapSha256 [sha256.Size]byte
 	keys            *enclaveGuestKeys
-	// the nonces answered, by their bytes
-	nonces map[string]bool
+	// the nonces answered last, by their bytes, and in the order they came
+	nonces     map[string]bool
+	nonceOrder []string
 }
 
 // A guest that has not booted, refusing args it cannot boot on.
@@ -814,16 +815,19 @@ func (self *EnclaveGuest) answerUntilBundle(ctx context.Context, broker EnclaveG
 }
 
 // Step 5's answer to nonce, and EVIDENCE's after the join: this TEE's quote or report on ur-enclave-v1's report data
-// over nonce, SHA-256(B) and H, with the five public keys; each nonce answered once (ErrEnclaveGuestNonce), and none
+// over nonce, SHA-256(B) and H, with the five public keys; none it remembers answered again (ErrEnclaveGuestNonce), and none
 // before the keys exist.
 func (self *EnclaveGuest) Evidence(ctx context.Context, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
 	return self.evidence(ctx, nonce, nil)
 }
 
-// Only the initial Google Cloud boot supplies a binding step. Later challenges use fresh nonces with the same keys
-// and must leave the binding PCR unchanged.
-func (self *EnclaveGuest) evidence(ctx context.Context, nonce []byte, bindSnp func(keys *protocol.EnclavePublicKeys) error) (*protocol.EnclaveEvidenceAnswer, error) {
-	return self.challenge(ctx, nonce, nil, bindSnp)
+// The quote of Google Cloud's Shielded VM vTPM over nonce, which stands beside an SEV-SNP report binding keys in the boot's
+// evidence alone (enclave_guest_cloud.go): a later challenge leaves the vTPM untouched.
+type enclaveGuestVtpmQuoter func(nonce []byte, keys *protocol.EnclavePublicKeys) (*protocol.EnclaveVtpmQuote, error)
+
+// Evidence with the vTPM's quote beside an SEV-SNP report, nil where the cloud has none.
+func (self *EnclaveGuest) evidence(ctx context.Context, nonce []byte, vtpm enclaveGuestVtpmQuoter) (*protocol.EnclaveEvidenceAnswer, error) {
+	return self.challenge(ctx, nonce, nil, vtpm)
 }
 
 // Only the authenticated SSH transport supplies the exchange hash. Consume the
@@ -833,7 +837,7 @@ func (self *EnclaveGuest) quoteEvidence(ctx context.Context, nonce, exchange []b
 }
 
 // A single nonce registry covers ordinary challenges, boot and SSH.
-func (self *EnclaveGuest) challenge(ctx context.Context, nonce, exchange []byte, bindSnp func(keys *protocol.EnclavePublicKeys) error) (*protocol.EnclaveEvidenceAnswer, error) {
+func (self *EnclaveGuest) challenge(ctx context.Context, nonce, exchange []byte, vtpm enclaveGuestVtpmQuoter) (*protocol.EnclaveEvidenceAnswer, error) {
 	var bootstrapSha256 [sha256.Size]byte
 	var public *protocol.EnclavePublicKeys
 	var keysSha256 [sha256.Size]byte
@@ -849,10 +853,12 @@ func (self *EnclaveGuest) challenge(ctx context.Context, nonce, exchange []byte,
 		if self.nonces[string(nonce)] {
 			return fmt.Errorf("%w: answered already", ErrEnclaveGuestNonce)
 		}
-		if self.settings.NonceMaxCount <= len(self.nonces) {
-			return fmt.Errorf("%w: past %d nonces", ErrEnclaveGuestNonce, self.settings.NonceMaxCount)
+		if 0 < len(self.nonceOrder) && self.settings.NonceMaxCount <= len(self.nonceOrder) {
+			delete(self.nonces, self.nonceOrder[0])
+			self.nonceOrder = self.nonceOrder[1:]
 		}
 		self.nonces[string(nonce)] = true
+		self.nonceOrder = append(self.nonceOrder, string(nonce))
 		bootstrapSha256 = self.bootstrapSha256
 		if exchange == nil {
 			public = proto.Clone(self.keys.public).(*protocol.EnclavePublicKeys)
@@ -879,7 +885,8 @@ func (self *EnclaveGuest) challenge(ctx context.Context, nonce, exchange []byte,
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEnclaveGuestQuote, err)
 	}
-	// a room answers its keys alone, and to a nonce alone; every other guest answers with evidence or not at all
+	// a room answers its keys alone, and to a nonce alone, since it binds no session to a TEE it does not have; every other
+	// guest answers with evidence or not at all
 	if quote == nil || (len(quote.Evidence) == 0) != (self.unattested() && exchange == nil) {
 		return nil, ErrEnclaveGuestQuote
 	}
@@ -887,16 +894,17 @@ func (self *EnclaveGuest) challenge(ctx context.Context, nonce, exchange []byte,
 		return nil, fmt.Errorf("%w: evidence of %d bytes", ErrEnclaveGuestQuote, len(quote.Evidence))
 	}
 	answer := &protocol.EnclaveEvidenceAnswer{Evidence: bytes.Clone(quote.Evidence), Keys: public}
-	// the host's certificate table rides with a SEV-SNP report alone, as the host gave it (QD-1627); a TDX quote carries
-	// none, whatever an interface handed beside it
-	if quote.Provider == enclaveGuestProviderSnp && 0 < len(quote.CertificateTable) {
+	// the host's certificate table rides with a VLEK-signed SEV-SNP report alone, as the host gave it (QD-1526, QD-1627):
+	// a device fetches a chip's VCEK itself, so a report of its own key carries none, and a TDX quote none either,
+	// whatever an interface handed beside them
+	if quote.Provider == enclaveGuestProviderSnp && 0 < len(quote.CertificateTable) && attestSnpReportSigner(quote.Evidence) != AttestSnpSignerVcek {
 		if self.settings.Formats.EvidenceMaxByteCount < len(quote.CertificateTable) {
 			return nil, fmt.Errorf("%w: a certificate table of %d bytes", ErrEnclaveGuestQuote, len(quote.CertificateTable))
 		}
 		answer.CertificateTable = bytes.Clone(quote.CertificateTable)
 	}
-	if quote.Provider == enclaveGuestProviderSnp && bindSnp != nil {
-		if err := bindSnp(answer.GetKeys()); err != nil {
+	if quote.Provider == enclaveGuestProviderSnp && vtpm != nil {
+		if answer.VtpmQuote, err = vtpm(nonce, answer.GetKeys()); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrEnclaveGuestQuote, err)
 		}
 	}

@@ -2,7 +2,9 @@ package evsservice
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -285,7 +287,34 @@ func TestGovernorCalibrationFollowsTheMeasuredBytes(t *testing.T) {
 	}
 }
 
-// A1 goes to the processes with P1 demand, evenly while none has any.
+// What P1 demand leaves of A1 goes evenly to all, so a process that was idle has room for a person's burst of forty
+// pushes of 43 KiB at most (§11.13) while others work, with the bucket empty too, where T is a fifth of the refill.
+func TestGovernorKeepsAnIdleProcessReady(t *testing.T) {
+	settings := DefaultWriteBudgetSettings()
+	const processCount = 8
+	for _, bucket := range []int64{0, settings.depthByteCount()} {
+		governor := newTestGovernor(settings, bucket, 0)
+		reports := []*WriteBudgetReport{testReport("gkm-idle")}
+		for i := 1; i < processCount; i += 1 {
+			busy := testReport(fmt.Sprintf("evs-%d", i))
+			busy.P1QueuedByteCount = 100 * 1024
+			reports = append(reports, busy)
+		}
+		allowance := stepAt(governor, governorTestStart().Add(settings.Interval), 0, reports...)
+		var total int64
+		for id, share := range allowance.Shares {
+			total += share.P1ByteCount
+			if share.P1ByteCount < 40*43*1024 {
+				t.Errorf("a bucket of %d: %s holds %d", bucket, id, share.P1ByteCount)
+			}
+		}
+		if allowance.P1ByteCount < total || total < allowance.P1ByteCount-processCount {
+			t.Errorf("a bucket of %d: shares of %d of A1 %d", bucket, total, allowance.P1ByteCount)
+		}
+	}
+}
+
+// A1 goes to the processes with P1 demand where that takes all of it, and evenly while none has any.
 func TestGovernorSplitsP1ByDemand(t *testing.T) {
 	settings := governorTestSettings()
 	governor := newTestGovernor(settings, 720000, 0)
@@ -305,6 +334,40 @@ func TestGovernorSplitsP1ByDemand(t *testing.T) {
 	allowance = stepAt(governor, now.Add(settings.Interval), 400, evs, gkm, api)
 	if allowance.Shares["evs-1"].P1ByteCount != 700 || allowance.Shares["gkm-1"].P1ByteCount != 300 || allowance.Shares["api-1"].P1ByteCount != 0 {
 		t.Errorf("shares %+v %+v %+v", allowance.Shares["evs-1"], allowance.Shares["gkm-1"], allowance.Shares["api-1"])
+	}
+}
+
+// A flood that one process queued takes what the others leave: a network alone at its process is never refused, so its
+// queue has no bound, and in proportion to it the people at the others would get less than one push's price, 43 KiB
+// (§11.13), for as long as the flood lasts. Two floods share alike, with the bucket empty too.
+func TestGovernorMeetsLightP1DemandBesideAFlood(t *testing.T) {
+	settings := DefaultWriteBudgetSettings()
+	const push = 43 * 1024
+	for _, bucket := range []int64{0, settings.depthByteCount()} {
+		governor := newTestGovernor(settings, bucket, 0)
+		queued := map[string]int64{"evs-1": 1 << 40, "evs-2": 1 << 36, "evs-3": push, "gkm-1": 3 * push, "api-1": 0}
+		reports := []*WriteBudgetReport{}
+		for id, byteCount := range queued {
+			report := testReport(id)
+			report.P1QueuedByteCount = byteCount
+			reports = append(reports, report)
+		}
+		allowance := stepAt(governor, governorTestStart().Add(settings.Interval), 0, reports...)
+		var total int64
+		for _, share := range allowance.Shares {
+			total += share.P1ByteCount
+		}
+		if allowance.P1ByteCount < total || total < allowance.P1ByteCount-int64(len(queued)) {
+			t.Errorf("a bucket of %d: shares of %d of A1 %d", bucket, total, allowance.P1ByteCount)
+		}
+		for _, id := range []string{"evs-3", "gkm-1", "api-1"} {
+			if share := allowance.Shares[id].P1ByteCount; share != queued[id] {
+				t.Errorf("a bucket of %d: %s holds %d of its %d", bucket, id, share, queued[id])
+			}
+		}
+		if first, second := allowance.Shares["evs-1"].P1ByteCount, allowance.Shares["evs-2"].P1ByteCount; second < first-1 || first < second-1 {
+			t.Errorf("a bucket of %d: two floods hold %d and %d", bucket, first, second)
+		}
 	}
 }
 
@@ -450,6 +513,25 @@ func TestGovernorStateResumesExactly(t *testing.T) {
 	}
 	if string(got) != string(want) {
 		t.Errorf("resumed %s\nwant %s", got, want)
+	}
+}
+
+func TestSplitByDemandMeetsTheSmallestFirst(t *testing.T) {
+	for _, c := range []struct {
+		total   int64
+		demands []int64
+		want    []int64
+	}{
+		{total: 1000, demands: []int64{700, 300, 0}, want: []int64{700, 300, 0}},
+		{total: 1000, demands: []int64{1 << 40, 100, 1 << 30, 50}, want: []int64{425, 100, 425, 50}},
+		{total: 7, demands: []int64{3, 3, 3, 3}, want: []int64{1, 2, 2, 2}},
+		{total: 1000, demands: []int64{10, -5, 20}, want: []int64{10, 0, 20}},
+		{total: -4, demands: []int64{10}, want: []int64{0}},
+		{total: 10, demands: []int64{}, want: []int64{}},
+	} {
+		if got := splitByDemand(c.total, c.demands); !slices.Equal(got, c.want) {
+			t.Errorf("%d by %v: %v, want %v", c.total, c.demands, got, c.want)
+		}
 	}
 }
 

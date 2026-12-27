@@ -1,5 +1,6 @@
 // GET /compute/balance's hosted storage deletion day (DESIGN-SECOND-PASS.md §48.11, Q-TIER-22;
-// tier-storage-suspend-warnings): answered in Unix milliseconds while the account is suspended, absent otherwise.
+// tier-storage-suspend-warnings): answered in Unix milliseconds while the account is suspended, absent otherwise; and
+// when the account entered its state (DESIGN-COMPUTE §11.11).
 package handler
 
 import (
@@ -8,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	operator "github.com/urnetwork/operator-core"
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -68,6 +71,32 @@ func TestComputeBalanceAnswersThePeriodAskedFor(t *testing.T) {
 	}
 }
 
+// The answer names when the account entered its state, whatever the state, and no time where none is known.
+func TestComputeBalanceAnswersTheStatesTime(t *testing.T) {
+	stateTime := time.Date(2026, time.December, 1, 9, 30, 0, 0, time.UTC)
+	autoRenew := &controller.ComputeAutoRenewState{Threshold: &controller.ComputeThresholdState{}, Monthly: &controller.ComputeMonthlyState{}}
+	for _, state := range []model.ComputeAccountState{model.ComputeAccountStateSuspended, model.ComputeAccountStateActive} {
+		data, err := json.Marshal(ComputeBalanceAnswerOf(&controller.ComputeBalanceState{State: state, StateTime: &stateTime}, autoRenew, true, true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields := map[string]any{}
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := fields["state_time_ms"].(float64); !ok || int64(got) != stateTime.UnixMilli() {
+			t.Errorf("%s since %v", state, fields["state_time_ms"])
+		}
+	}
+	data, err := json.Marshal(ComputeBalanceAnswerOf(&controller.ComputeBalanceState{State: model.ComputeAccountStateActive}, autoRenew, true, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "state_time_ms") {
+		t.Errorf("an account of no known time answers %s", data)
+	}
+}
+
 // A person allowed to buy by a grant still isn't a billing contact. The
 // ledger's actual hosted bytes, not the mere suspension, trigger a notice.
 func TestComputeBalanceStorageWarningRecipients(t *testing.T) {
@@ -110,5 +139,30 @@ func TestComputeBalanceStorageWarningRecipients(t *testing.T) {
 	balance.StorageReserve = nil
 	if notice(owner) {
 		t.Error("a local store triggered a hosted warning")
+	}
+}
+
+// A device whose network's log is on its own devices reads that api takes its owner's sign-in for a purchase; a hosted
+// network's device and the sign-in itself do not.
+func TestComputeBalanceSaysWhoseSignInBuys(t *testing.T) {
+	sidecarId := operator.Id(sidecar.NewId())
+	device := func(tier string) *ComputeApiCaller {
+		return &ComputeApiCaller{Credential: ComputeApiCredentialSidecar, SidecarId: &sidecarId, Community: true, NetworkTier: tier}
+	}
+	autoRenew := &controller.ComputeAutoRenewState{Threshold: &controller.ComputeThresholdState{}, Monthly: &controller.ComputeMonthlyState{}}
+	for _, c := range []struct {
+		label  string
+		caller *ComputeApiCaller
+		want   bool
+	}{
+		{label: "a Community device", caller: device("free"), want: true},
+		{label: "a Pro device whose log is at home", caller: device("pro"), want: true},
+		{label: "a hosted network's device", caller: testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)},
+		{label: "the owner's sign-in", caller: testComputeCommunityOwner()},
+	} {
+		reply := ComputeBalanceAnswerOf(&controller.ComputeBalanceState{}, autoRenew, c.caller.MayBuy(), false).forCaller(c.caller)
+		if reply.OwnerSignIn != c.want {
+			t.Errorf("%s reads owner_sign_in %v", c.label, reply.OwnerSignIn)
+		}
 	}
 }

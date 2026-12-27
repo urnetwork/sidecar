@@ -27,6 +27,7 @@ func (self testProgramExportSecrets) SupportSecrets() [][]byte { return self }
 // A signed member and its local store, with synthetic sources for both credential scans.
 type testProgramExport struct {
 	host    *Sidecar
+	net     *testConfigNet
 	scope   *MemberTeamScope
 	backend *testAgentxStageBackend
 	clock   *testEnvelopeClock
@@ -87,7 +88,7 @@ func newTestProgramExport(t *testing.T, vault bool, extra testProgramExportSecre
 		t.Fatal(err)
 	}
 	t.Cleanup(remove)
-	return &testProgramExport{host: host, scope: scope, backend: backend, clock: clock, custody: custody}
+	return &testProgramExport{host: host, net: net, scope: scope, backend: backend, clock: clock, custody: custody}
 }
 
 // Freeze a review without supplying a destination.

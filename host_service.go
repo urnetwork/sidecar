@@ -10,7 +10,7 @@
 // a struct of those types, so every engine compiles unchanged until the build's review phase moves
 // the call sites to the Env (§4.18). Each ServiceHost.<member> names the Env accessor of that name.
 //
-// Every host_ file carries !sidecar_http, since no hosted engine runs in the page Worker (§4.4), and
+// Every host_ file carries !sidecar_http, since no engine runs in the extension's Worker (§4.4), and
 // so may name connect types, connect.Id included: §20.7 declares Quota in them.
 //
 // Every interface a ServiceHost holds is safe for concurrent use, and a call that does I/O takes a ctx
@@ -39,8 +39,9 @@ type ServiceHost struct {
 	Blobs BlobStore
 	// How far this process's clock may be from true time (§19.6).
 	ClockCheck ClockCheck
-	// The same as what answers a request reads it, where the jobs that delete ask more: a store that a device holds takes
-	// writes whatever its clock did (storage_clock.go). Nil is ClockCheck.
+	// The view of that clock evs's request paths read, where it is not ClockCheck's: a held store's, whose one process
+	// orders every fence and deadline by one clock and so serves a push whatever its clock's state, while ClockCheck
+	// still holds its deletions (storage_clock.go). Nil, as every hosted host leaves it, is ClockCheck.
 	RequestClockCheck ClockCheck
 	// Server to client (X8).
 	Push Push
@@ -52,6 +53,9 @@ type ServiceHost struct {
 	// §19.11's gates, reread by the host every 60 s (host_gates.go). Nil answers every gate closed, so a
 	// host that forgets them opens nothing.
 	Gates ServiceGates
+	// What the engines say where they are given no log of their own: a held store's, which takes their warnings and errors
+	// (storage_engines.go). Nil says nothing.
+	Log Logger
 	// §11.13's write budget, one per process (host_budget.go).
 	Budget WriteBudget
 	// The absolute directory for an engine's own temporary files, "" for the system's. A phone's system has none that an app
@@ -62,17 +66,18 @@ type ServiceHost struct {
 	Abuse AbuseGate
 }
 
-// The clock a host gave its engines: Clock, or real time when the host set none.
-func (self *ServiceHost) ClockOrReal() Clock {
-	return clockOrReal(self.Clock)
-}
-
-// The clock check of what answers a request: RequestClockCheck, or ClockCheck when the host set none, which may be nil.
+// The clock check a request path reads: RequestClockCheck, or ClockCheck when the host set none, which may be nil. Nothing
+// that deletes may read it.
 func (self *ServiceHost) RequestClock() ClockCheck {
 	if self.RequestClockCheck != nil {
 		return self.RequestClockCheck
 	}
 	return self.ClockCheck
+}
+
+// The clock a host gave its engines: Clock, or real time when the host set none.
+func (self *ServiceHost) ClockOrReal() Clock {
+	return clockOrReal(self.Clock)
 }
 
 // The gates a host gave its engines: Gates, or every gate closed when the host set none.

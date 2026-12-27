@@ -104,27 +104,52 @@ type sidecarGeneration struct {
 	binding []byte
 	ctx     context.Context
 	cancel  context.CancelFunc
-	// set once the refresher runs; connect's notifications before then are dropped, since the refresher's own
-	// schedule covers a token that close was about
+	// set once the refresher runs
 	tokenManager atomic.Pointer[sidecarTokenManager]
-	leg          sidecarLegGeneration
+	// connect reported a refused credential the refresher has not been asked about. The leg's client dials before the
+	// refresher runs, and connect then holds its dials for minutes and reports nothing more, so a report that came
+	// first waits here.
+	credentialRefused atomic.Bool
+	leg               sidecarLegGeneration
 	// closed once the start's post of pending statements has returned (identity_pending.go)
 	pendingDone chan struct{}
 	// closed once the generation sends this device's join no more (identity_member_invite.go)
 	memberAskDone chan struct{}
-	core          sidecarCoreSync
+	// closed once nothing is left of a bundle's admission to post, or the generation ends (repostBundleAdmission)
+	admissionDone chan struct{}
+	// closed once the start's post of the replaced clients' removals has returned (identity_remove_api.go)
+	replacedDone chan struct{}
+	core         sidecarCoreSync
+	// whether api is asked for core while the client is not connected too: a page's, whose requests pass where its
+	// socket is refused (§6.8's pages in place of hints)
+	coreByRequests bool
+	// hands core's raise of the secure floor to the leg's dispatcher (§6.4), and answers whether it is past this release's
+	// own secure_version; set by the leg as it starts, nil on one with no Hello
+	applySecureFloor func(floor uint32) (updateDue bool)
+	// the newest core answer's floor is past this release, which ur status shows
+	secureUpdateDue atomic.Bool
 }
 
 // connect's AuthorizationClosed for this generation's client: a close for unavailability is ignored, and anything
 // else asks the refresher for a refresh and nothing more (connect/transport.go:528).
 func (self *sidecarGeneration) authorizationClosed(unavailable bool) {
-	if manager := self.tokenManager.Load(); manager != nil {
-		manager.authorizationClosed(unavailable)
+	if unavailable {
+		return
+	}
+	self.credentialRefused.Store(true)
+	self.passCredentialRefusal()
+}
+
+// Asks the refresher about a refused credential, once. A report calls this after it is kept and the start after the
+// refresher is set, so whichever comes second asks.
+func (self *sidecarGeneration) passCredentialRefusal() {
+	if manager := self.tokenManager.Load(); manager != nil && self.credentialRefused.CompareAndSwap(true, false) {
+		manager.authorizationClosed(false)
 	}
 }
 
 // The client connected or lost its connection: Online or Offline at this generation, which the machine drops once a
-// newer generation runs.
+// newer generation runs or this one was refused.
 func (self *sidecarGeneration) connectionChanged(connected bool) {
 	if self.ctx.Err() != nil {
 		return
@@ -140,8 +165,18 @@ func (self *sidecarGeneration) connectionChanged(connected bool) {
 	if connected {
 		to = SidecarStateOnline
 	}
-	self.sidecar.applyTransition(sidecarTransition{to: to, generation: self.generation})
+	self.sidecar.applyTransition(sidecarTransition{to: to, generation: self.generation, clientReport: true})
+	if connected && storageHolderReconnected != nil {
+		storageHolderReconnected(self.sidecar)
+	}
 }
+
+// Told that the client connected, on a leg that dials another device's store (storage_current_remote.go).
+var storageHolderReconnected func(*Sidecar)
+
+// Told of each word of a peer's verified session, on a leg that dials another device's store (storage_current_remote.go):
+// the peer's sidecar_id, and whether it answered something this device sent.
+var storagePeerHeard func(sidecar *Sidecar, sidecarId Id, answer bool)
 
 // The generation the run loop is running, or nil.
 func (self *Sidecar) runningGeneration() *sidecarGeneration {
@@ -211,6 +246,7 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 		ctx:                 generationCtx,
 		cancel:              cancel,
 		core:                sidecarCoreSync{requests: NewMonitorValue(sidecarCoreRequest{})},
+		coreByRequests:      0 < self.settings.ProtocolSettings.UnhintedRefetchInterval,
 	}
 	if self.leg != nil {
 		testHookBarrier("sidecar.generation.start.before", args.identity.SidecarId.String())
@@ -253,18 +289,23 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 	source := self.hostTokenSource()
 	hostRefreshes := self.handOffDpopSigner(source, signer, args.identity)
 	manager := newSidecarTokenManager(generationCtx, &sidecarTokenManagerArgs{
-		Api:           self.sidecarApi,
-		Settings:      self.settings.TokenRefreshSettings,
-		Clock:         self.clock,
-		Log:           self.log,
-		Generation:    generationNumber,
-		Child:         args.child,
-		HostRefreshes: hostRefreshes,
-		Persist:       persist,
-		Install:       install,
+		Api:                self.sidecarApi,
+		Settings:           self.settings.TokenRefreshSettings,
+		Clock:              self.clock,
+		Log:                self.log,
+		Generation:         generationNumber,
+		Child:              args.child,
+		HostRefreshes:      hostRefreshes,
+		Persist:            persist,
+		Install:            install,
+		RequestHostRefresh: hostRefreshRequest(source),
 		Refused: func(refusedGeneration int64, reason SidecarStateReason) {
-			self.tokenRefused(refusedGeneration, reason)
-			self.generationRefused(refusedGeneration)
+			// read before the generation's end takes the token out of SidecarApi
+			refusedByJwt := self.sidecarApi.currentByJwt()
+			self.tokenRefusedOf(&args.identity.SidecarId, refusedGeneration, reason)
+			if self.generationRefusedOf(args.identity.SidecarId, refusedGeneration) && reason != SidecarReasonExpired {
+				self.checkRemoval(refusedGeneration, refusedByJwt)
+			}
 		},
 		Deleted: self.expiredQuestion(generationNumber),
 		Restore: func(ctx context.Context) error {
@@ -275,13 +316,17 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 			return self.restoreRegistrations(ctx, restorers)
 		},
 	})
-	generation.tokenManager.Store(manager)
 	if hostRefreshes {
 		self.followTokenSource(generationCtx, source, generationNumber, args.identity, persist, install, manager.end)
 	}
+	// after the host's source is followed, so what comes of a refresh this asks the host for is heard
+	generation.tokenManager.Store(manager)
+	generation.passCredentialRefusal()
 	// made before the generation is published, so whoever reads the generation can wait on its repost below
 	generation.pendingDone = make(chan struct{})
 	generation.memberAskDone = make(chan struct{})
+	generation.admissionDone = make(chan struct{})
+	generation.replacedDone = make(chan struct{})
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -298,14 +343,30 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 		generation.leg.start()
 	}
 	// what was pending at the start goes again, the same bytes, on the new generation's token (§5.6's sign row); what
-	// an act signed and is still pending goes round in the retry loop (retryPendingStatements)
+	// an act signed and is still pending goes round in the retry loop (retryPendingStatements), and the device's own
+	// admission by a pre-approved key until the log answers it (repostBundleAdmission)
 	repostKey := args.identity.SidecarId.String()
+	go func() {
+		// beside the rest of the start, none of which waits for api's answer to it
+		defer close(generation.replacedDone)
+		self.repostPendingRemoves(generationCtx, self.pendingReplacedRemoves)
+	}()
+	go func() {
+		defer close(generation.admissionDone)
+		<-generation.pendingDone
+		if repostBundleAdmission != nil {
+			repostBundleAdmission(self, generationCtx)
+		}
+	}()
 	go func() {
 		defer close(generation.pendingDone)
 		testHookBarrier("sidecar.generation.repost.before", repostKey)
 		err := startPendingsErr
 		if err == nil {
 			err = self.postPendingStatements(generationCtx, startPendings)
+		}
+		if resumeBundleStoreJoin != nil {
+			resumeBundleStoreJoin(self)
 		}
 		if err != nil && generationCtx.Err() == nil {
 			self.log.Infof("[identity]pending statements stay pending: %s", err)
@@ -328,9 +389,10 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 // on the sidecar_http leg's poll loop for a poll client it starts later in a generation (sidecar_generation_http.go).
 func (self *Sidecar) subprotocolStoreFailed(generation int64) {
 	entered := self.applyTransition(sidecarTransition{
-		to:         SidecarStateOffline,
-		reason:     SidecarReasonSubprotocolStoreFailed,
-		generation: generation,
+		to:           SidecarStateOffline,
+		reason:       SidecarReasonSubprotocolStoreFailed,
+		generation:   generation,
+		clientReport: true,
 	})
 	if !entered {
 		return
@@ -343,14 +405,23 @@ func (self *Sidecar) subprotocolStoreFailed(generation int64) {
 	})
 }
 
-// A confirmed rejection ended generation: it is not started again, and the run loop tears it down.
-func (self *Sidecar) generationRefused(generation int64) {
-	func() {
+// A confirmed rejection ended sidecarId's generation: it is not started again, and the run loop tears it down. False, and
+// nothing ends, once a logout took that identity away: the word is late, and the next enrollment counts its generations
+// from 1 again, so it would never run.
+func (self *Sidecar) generationRefusedOf(sidecarId Id, generation int64) bool {
+	ended := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.identity == nil || self.identity.SidecarId != sidecarId {
+			return false
+		}
 		self.endedGeneration = max(self.endedGeneration, generation)
+		return true
 	}()
-	self.wake()
+	if ended {
+		self.wake()
+	}
+	return ended
 }
 
 // Ends the running generation, if any, and joins everything it started: the leg's client and components' calls,
@@ -377,6 +448,12 @@ func (self *Sidecar) stopGeneration() {
 	}
 	if generation.memberAskDone != nil {
 		<-generation.memberAskDone
+	}
+	if generation.admissionDone != nil {
+		<-generation.admissionDone
+	}
+	if generation.replacedDone != nil {
+		<-generation.replacedDone
 	}
 	if generation.leg != nil {
 		generation.leg.closeAndWait()

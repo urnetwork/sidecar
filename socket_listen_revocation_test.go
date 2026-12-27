@@ -160,7 +160,7 @@ func TestSocketListenDeniesVerifiedOwnRemoval(t *testing.T) {
 	}
 	expectDenied()
 
-	running.enterRevoked(1)
+	running.enterRevoked(1, running.currentIdentity().SidecarId)
 	running.authorities.authority = nil
 	expectDenied()
 }

@@ -10,9 +10,9 @@
 // has its weighted share held for it before its next push arrives. A network whose admissions this interval have
 // reached its weighted share queues behind the others even while nothing else waits, and is served from the next
 // interval's share; one below its share is served at once while the share covers it, whatever waits past its own
-// share. So a flood cannot spend the share before the lighter networks' pushes arrive, and theirs are served within
-// the interval. A network's last admission may take it past its share, so a network whose share is smaller than one
-// push still has that push served each interval.
+// share, or for a price above a whole share. So a flood cannot spend the share before the lighter networks' pushes
+// arrive, and theirs are served within the interval. A network's last admission may take it past its share, so a
+// network whose share is smaller than one push still has that push served each interval.
 //
 // Past ShedDelay of queueing delay the shed refuses (429 RESOURCE_EXHAUSTED with retry_after_ms) every waiter of one
 // network at a time, while the delay lasts. A flood is a waiting network past its weighted share: it holds more than
@@ -40,6 +40,7 @@ package evsservice
 import (
 	"cmp"
 	"context"
+	"math"
 	"sync"
 	"time"
 
@@ -181,17 +182,32 @@ func (self *writeBudgetP1Queue) pastShareWithLock(network *writeBudgetP1Network)
 // The head with the smallest finish tag among the networks below their weighted share, the earlier queued on equal
 // tags; nil when none.
 func (self *writeBudgetP1Queue) nextWithLock() *writeBudgetP1Waiter {
+	return self.nextWithinWithLock(math.MaxInt64)
+}
+
+// nextWithLock among the heads priced at most maxByteCount.
+func (self *writeBudgetP1Queue) nextWithinWithLock(maxByteCount int64) *writeBudgetP1Waiter {
 	var next *writeBudgetP1Waiter
 	for _, network := range self.waitingNetworkIdNetworks {
-		if self.pastShareWithLock(network) {
+		head := network.waiters[0]
+		if maxByteCount < head.cost.ByteCount() || self.pastShareWithLock(network) {
 			continue
 		}
-		head := network.waiters[0]
 		if next == nil || head.finishTag < next.finishTag || (head.finishTag == next.finishTag && head.seq < next.seq) {
 			next = head
 		}
 	}
 	return next
+}
+
+// The head to serve next behind large, whose price is above the interval's whole share: the smallest finish tag among the
+// networks below their weighted share whose head the share could hold, the earlier queued on equal tags; nil when none,
+// or when large is no such write.
+func (self *writeBudgetP1Queue) nextBehindLargeWithLock(large *writeBudgetP1Waiter) *writeBudgetP1Waiter {
+	if large.cost.ByteCount() <= self.shareByteCount {
+		return nil
+	}
+	return self.nextWithinWithLock(self.shareByteCount)
 }
 
 // Takes waiter out of its network's queue, wherever it stands. An admitted waiter counts toward its network's share of

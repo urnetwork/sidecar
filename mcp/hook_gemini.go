@@ -202,16 +202,6 @@ func geminiHookFillTool(event *HookEvent, toolName string, toolInput json.RawMes
 	event.WebTool = true
 }
 
-// Whether a tool of ur's is outward, and whether the catalog names it: the lookup SetHookToolTiers set, else §16.5's
-// table built into this binary (catalog.go).
-func geminiHookToolTier(name string) (outward bool, known bool) {
-	if tierOf := hookToolTiers.Load(); tierOf != nil {
-		return (*tierOf)(name)
-	}
-	row, ok := mcpAgentsDesignRow(name)
-	return ok && row.tier == McpTierOutward, ok
-}
-
 // The line `ur hook gemini` prints for event, with no daemon: for a BeforeTool of ur's, decision ask for a tool the
 // catalog names outward or does not name at all, the closed direction; nil, printing nothing, for any other event or
 // tool, which leaves Gemini CLI's own settings to decide.
@@ -219,7 +209,7 @@ func GeminiHookAnswer(event *HookEvent) []byte {
 	if event == nil || event.Harness != geminiHookHarness || event.HarnessEvent != geminiAnsweringEvent || event.ToolServer != urMcpServerName {
 		return nil
 	}
-	if outward, known := geminiHookToolTier(event.ToolName); known && !outward {
+	if outward, known := hookToolTier(event.ToolName); known && !outward {
 		return nil
 	}
 	return []byte(`{"decision":"ask"}`)

@@ -59,7 +59,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -81,6 +83,10 @@ type IndexDropSettings struct {
 	// (DESIGN-DETAILS 11's extraction bounds), so no version of a file the format holds gives a chunk past it. One HMAC a
 	// chunk a path, some milliseconds a path at the default. Non-positive looks for none, so nothing is rewritten.
 	ChunkScanCount int
+	// How long a signer builds its DROP's rewrites before it sends the DROP without them, left to the backfill: 30 s, a
+	// reading, since a person waits for the erasure and an index of any size must not hold it. Non-positive waits for
+	// as long as the index takes.
+	SignerTimeout time.Duration
 	// Builds of one backfill's rewrite, the first included, before it gives up on the refusals it rebuilds after, and
 	// reads of the index a signer's rewrite makes while pushes move the head under it: 8, as a backfill's own
 	// (IndexBackfillSettings.AttemptCount). Non-positive is one.
@@ -92,6 +98,7 @@ func DefaultIndexDropSettings() *IndexDropSettings {
 	format := DefaultIndexFormatSettings()
 	return &IndexDropSettings{
 		ChunkScanCount: int(4*int64(EvsFileMaxByteCount)/int64(format.ChunkByteCount)) + 2,
+		SignerTimeout:  30 * time.Second,
 		AttemptCount:   8,
 	}
 }
@@ -104,12 +111,19 @@ type indexDroppedPath struct {
 	// The version whose full entry stays where it is: at a written boundary the head's, through_version - 1, whose
 	// content the DROP writes again; 0 at a removed boundary, whose standing removal is not listed.
 	kept uint64
+	// The body's through_version, in place of listed on a device that did not walk the lineage: a drop lists every
+	// version with an entry below it (evs_drop_lineage.go), and which of those were removals this device does not know.
+	through uint64
 }
 
-// Whether the DROP lists version of the path and does not keep it.
-func (self *indexDroppedPath) takes(version uint64) bool {
+// Whether the DROP lists version of the path, held as an entry or row of kind, and does not keep it. By through alone a
+// tombstone stays, as a removal is never listed; it holds nothing of the content.
+func (self *indexDroppedPath) takes(kind indexEntryKind, version uint64) bool {
 	if version == self.kept {
 		return false
+	}
+	if self.through != 0 {
+		return kind == indexEntryFull && version < self.through
 	}
 	_, listed := slices.BinarySearch(self.listed, version)
 	return listed
@@ -159,7 +173,7 @@ func (self *indexDropListed) takes(kind indexEntryKind, key [indexIdByteCount]by
 		return false
 	}
 	path := self.keyPaths[key]
-	return path != nil && path.takes(version)
+	return path != nil && path.takes(kind, version)
 }
 
 // Every key the view's files hold: each writer's entries in every bucket, each bucket shard's and each all shard's
@@ -204,6 +218,56 @@ func indexViewKeys(ctx context.Context, view *indexView) (map[[indexIdByteCount]
 	return heldKeys, nil
 }
 
+// Every path a file of the view names on its ref, sorted: the locators of its files' rows, whatever their versions, so a
+// path that no longer stands is among them while any of its postings are. A row that does not hold its exact path (one
+// past indexLocatorMaxByteCount) names none: only a DROP's signer, who knows the name, rewrites such a file.
+func indexViewPaths(ctx context.Context, view *indexView) ([]string, error) {
+	paths := map[string]bool{}
+	note := func(row *indexRow) {
+		if row != nil && row.docKind == indexDocFile && row.flags&indexRowInexact == 0 {
+			paths[row.locator] = true
+		}
+	}
+	shards := func(viewShards []*indexViewShard) error {
+		for _, shard := range viewShards {
+			decoded, err := view.shard(ctx, shard)
+			if err != nil {
+				return err
+			}
+			if decoded == nil {
+				continue
+			}
+			for _, document := range decoded.documents {
+				note(document.row)
+			}
+		}
+		return nil
+	}
+	for _, root := range view.roots {
+		for _, bucket := range root.buckets {
+			for _, writer := range bucket.writers {
+				for _, file := range slices.Concat(writer.slots, writer.large) {
+					for _, entry := range file.slot.entries {
+						note(entry.row)
+					}
+				}
+			}
+			if err := shards(bucket.shards); err != nil {
+				return nil, err
+			}
+		}
+		if err := shards(root.allShards); err != nil {
+			return nil, err
+		}
+	}
+	names := make([]string, 0, len(paths))
+	for path := range paths {
+		names = append(names, path)
+	}
+	slices.SortFunc(names, strings.Compare)
+	return names, nil
+}
+
 // The keys of paths the view holds: each chunk's doc_key under refKey on the view's ref, below ChunkScanCount. A name
 // past what a doc_key takes has no document in any index.
 func indexNewDropListed(ctx context.Context, view *indexView, refKey []byte, paths []*indexDroppedPath, settings *IndexDropSettings) (*indexDropListed, error) {
@@ -213,7 +277,7 @@ func indexNewDropListed(ctx context.Context, view *indexView, refKey []byte, pat
 		return nil, err
 	}
 	for _, path := range paths {
-		if len(path.listed) == 0 || len(held) == 0 {
+		if len(path.listed) == 0 && path.through == 0 || len(held) == 0 {
 			continue
 		}
 		name := []byte(path.path)
@@ -471,9 +535,10 @@ type indexDropRewriterArgs struct {
 	store func(repo *EvsRepo, refName []byte) indexRefStore
 	// Whether a settings or erasure set version's signer was a repo admin when it signed (indexAclAdmins). Required.
 	isAdmin func(repoId Id) func(file *indexFileVersion) bool
-	// Whether this device holds the ref's index whole, every bucket and the all partition, as a desktop, the daemon or
-	// an indexer does: one that does not leaves the rewrite to the backfill (§11.14's drop row). Nil holds none.
-	holdsIndex func(repoId Id, refName []byte) bool
+	// Whether this device holds the ref's index whole, every bucket and the all partition, as a desktop, the daemon, an
+	// indexer or a device that searches it itself does: one that does not leaves the rewrite to the backfill (§11.14's
+	// drop row). Nil holds none.
+	holdsIndex func(ctx context.Context, repoId Id, refName []byte) bool
 	format     *IndexFormatSettings
 	// Nil takes DefaultIndexDropSettings.
 	settings *IndexDropSettings
@@ -531,17 +596,18 @@ func (self *IndexDropRewriter) Hook(ctx context.Context, repo *EvsRepo, args *Ev
 		}
 		return nil, nil
 	}
-	repoKind, err := repo.repoKind()
+	row, err := repo.repoRow()
 	if err != nil {
 		return leave("the repo's kind did not read", err)
 	}
+	repoKind := row.GetKind()
 	switch repoKind {
 	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_SECRET,
 		protocol.RepoKind_REPO_KIND_UNSPECIFIED:
 		// no index is written in these (§11.14's never row)
 		return nil, nil
 	}
-	if self.args.holdsIndex == nil || !self.args.holdsIndex(repo.repoId, refName) {
+	if self.args.holdsIndex == nil || !self.args.holdsIndex(ctx, repo.repoId, refName) {
 		return leave("this device does not hold the index", nil)
 	}
 	paths := []*indexDroppedPath{}
@@ -565,15 +631,21 @@ func (self *IndexDropRewriter) Hook(ctx context.Context, repo *EvsRepo, args *Ev
 		return leave("the ref's id", err)
 	}
 	// the index at one head: a push landing while it is read moves it, and it is read again, AttemptCount times at most
+	buildCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if 0 < self.settings.SignerTimeout {
+		stop := ClockAfterFuncAt(client.clock, client.clock.Now().Add(self.settings.SignerTimeout), cancel)
+		defer stop()
+	}
 	var view *indexView
 	var result *indexDropRewriteResult
 	for attempt := 0; ; attempt += 1 {
-		view, err = indexLoadView(ctx, &indexViewArgs{
-			store: self.args.store(repo, refName), repoId: repo.repoId, refId: refId, repoKind: repoKind,
+		view, err = indexLoadView(buildCtx, &indexViewArgs{
+			store: self.args.store(repo, refName), repoId: repo.repoId, refId: refId, repoKind: repoKind, groupInbox: AclRepoIsInbox(row),
 			isAdmin: self.args.isAdmin(repo.repoId), settings: self.args.format,
 		})
 		if err == nil {
-			result, err = indexDropRewrite(ctx, &indexDropRewriteArgs{view: view, refKey: refKey, paths: paths, settings: self.settings})
+			result, err = indexDropRewrite(buildCtx, &indexDropRewriteArgs{view: view, refKey: refKey, paths: paths, settings: self.settings})
 		}
 		if errors.Is(err, errIndexCollected) && attempt+1 < max(1, self.settings.AttemptCount) {
 			continue

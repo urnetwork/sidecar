@@ -163,3 +163,30 @@ func TestTeePlacementGpuHostIdentity(t *testing.T) {
 		t.Fatal("lost local flag or leaked identity")
 	}
 }
+
+// A pass of before the device slept is no longer current, so a GPU moved to another machine meanwhile is on one chip:
+// the pass stood by the time the device had slept, and the person was warned of a GPU seen on two.
+func TestTeePlacementGpuHostIdentityEndsOverADevicesSleep(t *testing.T) {
+	_, _, _, gpus := testAttestGpuPlacement(1)
+	at := time.Now()
+	clock := newTestAttestClock(at)
+	settings := DefaultAttestSettings()
+	cache := NewAttestPassCache(settings, clock)
+	insert := func(chip string, now time.Time) *AttestPass {
+		pass := &AttestPass{Result: &protocol.AttestationResult{InstanceId: chip, GpuIds: []string{gpus[0].Serial}}, ChipId: chip, Gpus: gpus, Expires: now.Add(settings.PassLifetime)}
+		cache.keep(pass, true)
+		return pass
+	}
+	insert("first", at)
+	inside := testClockSlept(t, at, time.Minute, settings.PassLifetime-2*time.Minute)
+	clock.Set(inside)
+	if !insert("second", inside).GpuSeenOnOtherChip {
+		t.Fatal("a GPU on two chips a minute inside the pass was not flagged")
+	}
+	cache.Forget("", "second")
+	woke := testClockSlept(t, at, 2*time.Minute, time.Hour)
+	clock.Set(woke)
+	if insert("third", woke).GpuSeenOnOtherChip {
+		t.Fatal("a pass of before the device slept an hour still flagged its GPU")
+	}
+}

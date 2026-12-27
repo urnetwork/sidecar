@@ -240,7 +240,8 @@ type ListenersDeviceView struct {
 // The network's lists (the file's comment).
 type ListenersView struct {
 	At time.Time
-	// the network holds a listeners repo; false before its filer files one, when no other device's list is read
+	// the network holds a listeners repo; false before its filer files one and until this device holds its first key,
+	// when no other device's list is read
 	RepoStands bool
 	// the repo holds only this island's files, and other islands' devices show by their live answers (the file's
 	// island row): List's lists own
@@ -300,6 +301,8 @@ type listenersLive struct {
 	file *protocol.ListenersFile
 	own  []*protocol.ListenersEntry
 	at   time.Time
+	// the version of the host's stored file this viewer had taken as the ask began, zero for none
+	storedVersion uint64
 	// the host's word to a viewer outside its store (the file's island row), cleaned; nil from a host of this store
 	askerView *protocol.ListenersAskerView
 	// A paired answer only belongs to this admission. An unpaired answer never serves a paired device.
@@ -309,6 +312,14 @@ type listenersLive struct {
 	fromPeers     bool
 	// the host's last ask went unanswered: it shows offline, with no entry and no route, until it answers
 	unanswered bool
+}
+
+// Whether the answer's list is newer than taken's. A file's time is written to the minute, so of two of one minute the
+// answer is the newer only where taken was already in the store as the ask began: one that came later may hold what the
+// host has hidden or changed since.
+func (self *listenersLive) newerThan(taken *listenersTaken) bool {
+	liveAt, takenAt := self.file.GetUpdated(), taken.file.GetUpdated()
+	return takenAt < liveAt || takenAt == liveAt && taken.version <= self.storedVersion
 }
 
 // Whose alarm and why: the viewer keeps the version it last alarmed for each, so it holds one a sidecar and reason
@@ -325,8 +336,9 @@ type ListenersViewer struct {
 	clock    Clock
 	log      Logger
 	// one List at a time, held across its reads, so a slower read never takes over what a newer one took; nothing a
-	// List calls calls back into the viewer
-	listLock sync.Mutex
+	// List calls calls back into the viewer. It holds one value while a List or a live ask's read runs, so an ask can
+	// stop waiting for it
+	listing chan struct{}
 
 	stateLock sync.Mutex
 	// the open views' callbacks, and the lease while one is open
@@ -381,6 +393,7 @@ func NewListenersViewer(args *ListenersViewerArgs) (*ListenersViewer, error) {
 		clock:       clock,
 		log:         loggerOrDefault(args.Log),
 		views:       map[uint64]func(){},
+		listing:     make(chan struct{}, 1),
 		taken:       map[Id]*listenersTaken{},
 		live:        map[Id]*listenersLive{},
 		pending:     map[Id]*listenersAskTarget{},
@@ -530,6 +543,7 @@ func (self *ListenersViewer) TakeLive(hostId Id, result *protocol.ListenersResul
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if !self.closed && generation == self.leaseGen && self.pending[hostId] == nil {
+		live.storedVersion = self.storedVersionWithLock(hostId)
 		self.live[hostId] = live
 	}
 	return nil
@@ -557,7 +571,13 @@ func (self *ListenersViewer) readAnswer(target *listenersAskTarget, result *prot
 			continue
 		}
 		cleaned := proto.Clone(entry).(*protocol.ListenersEntry)
-		cleaned.Desc = ListenersCleanDescription(cleaned.GetDesc(), self.settings.DescriptionMaxCharCount)
+		if cleaned.Desc = ListenersCleanDescription(cleaned.GetDesc(), self.settings.DescriptionMaxCharCount); cleaned.Desc == "" {
+			cleaned.DescBy = protocol.ListenersDescriptionSource_LISTENERS_DESCRIPTION_SOURCE_UNSPECIFIED
+		}
+		if !listenersOwnEntryValid(cleaned, self.settings) {
+			// nothing but a file's checks reads an entry, and an own view is in none
+			continue
+		}
 		own = append(own, cleaned)
 	}
 	var askerView *protocol.ListenersAskerView
@@ -686,6 +706,64 @@ func (self *ListenersViewer) alarm(repoId Id, sidecarId Id, version uint64, reas
 	}
 }
 
+// Reads the network's files and takes what the read found; false with no listeners repo, or before this device's first
+// key of it. The caller holds the viewer's listing.
+func (self *ListenersViewer) readFilesWhileListing(ctx context.Context, devices map[Id]*ListenersViewDevice) (bool, error) {
+	known := func() []Id {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		known := []Id{}
+		for sidecarId := range self.taken {
+			known = append(known, sidecarId)
+		}
+		slices.SortFunc(known, func(a Id, b Id) int { return bytes.Compare(a[:], b[:]) })
+		return known
+	}()
+	repoId, reads, err := self.args.Files.Read(ctx, known)
+	repoStands := true
+	switch {
+	case errors.Is(err, ErrListenersRepoNoState):
+		repoStands, reads = false, nil
+	case errors.Is(err, ErrListenersRepoNoKey) && len(known) == 0:
+		// the log names the repo before its filer has formed its key and given this device it: no file yet either
+		self.log.Infof("[listeners] this device holds no key of the listeners repo yet")
+		repoStands, reads = false, nil
+	case err != nil:
+		return false, err
+	}
+	self.take(repoId, reads, devices)
+	return repoStands, nil
+}
+
+// Takes the lists the network's store holds before a live ask of a host in it, for at most AskStoredReadTimeout. With
+// the store out of reach those taken before stand, and the ask goes on.
+func (self *ListenersViewer) readBeforeAsk(ctx context.Context, config *ListenersViewConfig, asked ...*listenersAskTarget) {
+	if !slices.ContainsFunc(asked, func(target *listenersAskTarget) bool { return !target.outside }) {
+		return
+	}
+	devices := map[Id]*ListenersViewDevice{}
+	for _, device := range config.Devices {
+		devices[device.SidecarId] = device
+	}
+	ctx, cancel := context.WithTimeout(ctx, self.settings.AskStoredReadTimeout)
+	defer cancel()
+	select {
+	case self.listing <- struct{}{}:
+	case <-ctx.Done():
+		return
+	}
+	defer func() { <-self.listing }()
+	self.readFilesWhileListing(ctx, devices)
+}
+
+// The version of hostId's file this viewer last took, zero for none. The caller holds stateLock.
+func (self *ListenersViewer) storedVersionWithLock(hostId Id) uint64 {
+	if taken := self.taken[hostId]; taken != nil {
+		return taken.version
+	}
+	return 0
+}
+
 // The network's lists now (the file's comment): the config, every file, the takes, the join, the groups and the badges.
 // One at a time.
 func (self *ListenersViewer) List(ctx context.Context) (*ListenersView, error) {
@@ -703,8 +781,13 @@ func (self *ListenersViewer) list(ctx context.Context) (*ListenersView, *Listene
 	if !ok {
 		return nil, nil, ErrSidecarNoIdentity
 	}
-	self.listLock.Lock()
-	defer self.listLock.Unlock()
+	// behind the listings before it, no longer than the caller waits
+	select {
+	case self.listing <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	}
+	defer func() { <-self.listing }()
 	if err := self.lease(); err != nil && !errors.Is(err, ErrListenersRepoNoState) {
 		self.log.Warningf("[listeners] the view's lease was not taken; it is tried again at the next list")
 	}
@@ -718,25 +801,10 @@ func (self *ListenersViewer) list(ctx context.Context) (*ListenersView, *Listene
 	for _, device := range config.Devices {
 		devices[device.SidecarId] = device
 	}
-	known := func() []Id {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		known := []Id{}
-		for sidecarId := range self.taken {
-			known = append(known, sidecarId)
-		}
-		slices.SortFunc(known, func(a Id, b Id) int { return bytes.Compare(a[:], b[:]) })
-		return known
-	}()
-	repoId, reads, err := self.args.Files.Read(ctx, known)
-	repoStands := true
-	switch {
-	case errors.Is(err, ErrListenersRepoNoState):
-		repoStands, reads = false, nil
-	case err != nil:
+	repoStands, err := self.readFilesWhileListing(ctx, devices)
+	if err != nil {
 		return nil, nil, err
 	}
-	self.take(repoId, reads, devices)
 
 	var own *ListenersOwnList
 	if self.args.Own != nil {
@@ -1135,7 +1203,7 @@ func (self *ListenersViewer) deviceView(deviceView *ListenersDeviceView, device 
 	}
 	if live != nil {
 		liveAt = live.at
-		if file == nil || file.GetUpdated() < live.file.GetUpdated() {
+		if taken == nil || live.newerThan(taken) {
 			file = live.file
 		}
 		own = live.own
@@ -1524,17 +1592,30 @@ func (self *listenersSidecarViewFiles) Read(ctx context.Context, known []Id) (Id
 	if err != nil {
 		return Id{}, nil, err
 	}
-	reads, err := readListenersFiles(ctx, repo, known, self.settings)
+	reads, err := readListenersSlots(ctx, repo, self.settings, known)
 	if err != nil {
-		return Id{}, nil, err
+		return Id{}, nil, listenersRepoKeyError(repo.client.args.Gkm, repoId, err)
 	}
 	return repoId, reads, nil
 }
 
-// Read's work over repo. The names s/ lists are taken past the kind's refusal of a generic view, since each is then
-// read as its verified slot, and a known file no longer listed by its own slot's history.
-func readListenersFiles(ctx context.Context, repo *EvsRepo, known []Id, settings *ListenersSettings) ([]*ListenersFileRead, error) {
-	listing, err := repo.listListenersFiles(ctx, &EvsReadArgs{Path: listenersFileDirectory})
+// A read's error, ErrListenersRepoNoKey beside it where it lacked a key and the key client holds none of the repo. A device
+// that holds one and lacks a newer one has lists it cannot read, which is not the same as none.
+func listenersRepoKeyError(gkm GkmClient, repoId Id, err error) error {
+	keys, ok := gkm.(gkmRepoKeyHolder)
+	if !ok || !errors.Is(err, ErrGkmKeyMissing) {
+		return err
+	}
+	if held, _ := keys.RepoKeyHeld(repoId); held {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrListenersRepoNoKey, err)
+}
+
+// Every device's file in repo, and the removal of each of known's that has none. The listing only names the files: a
+// file's content and signer are its named slot's, verified.
+func readListenersSlots(ctx context.Context, repo *EvsRepo, settings *ListenersSettings, known []Id) ([]*ListenersFileRead, error) {
+	listing, err := repo.listenersSlotList(ctx, &EvsReadArgs{Path: listenersFileDirectory})
 	switch {
 	case errors.Is(err, ErrEvsPathAbsent):
 		listing = &EvsListing{}
@@ -1574,7 +1655,7 @@ func readListenersFiles(ctx context.Context, repo *EvsRepo, known []Id, settings
 		if _, ok := listed[sidecarId]; ok {
 			continue
 		}
-		history, err := repo.listenersFileHistory(ctx, &EvsReadArgs{Path: ListenersFilePath(sidecarId), NewestLife: true})
+		history, err := repo.listenersSlotHistory(ctx, &EvsReadArgs{Path: ListenersFilePath(sidecarId), NewestLife: true})
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()

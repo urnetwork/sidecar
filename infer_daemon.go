@@ -190,14 +190,20 @@ func daemonModelsPull(ctx context.Context, pulls *InferPulls, call *DaemonCall, 
 	}
 	// gigabytes take longer than any request may: its bound stands still while the pull is followed, which ends with the
 	// pull or with the caller's session
-	followCtx, end := call.PersonWait(ctx)
-	defer end()
-	return pulls.Follow(followCtx, params.Name, call.SessionDone, func(status *InferPullStatus) error {
+	followCtx, stopWait := call.PersonWait(ctx)
+	defer stopWait()
+	end, err := pulls.Follow(followCtx, params.Name, call.SessionDone, func(status *InferPullStatus) error {
 		if call.Notify == nil {
 			return nil
 		}
 		return call.Notify(DaemonNotifyModelsPullProgress, status)
 	})
+	if err != nil && ctx.Err() != nil {
+		// the daemon stops and its pulls with it: the end a pull cut short has, which names how it resumes
+		return &DaemonModelsPullReply{Name: params.Name, State: DaemonModelsPullFailed,
+			Error: &InferPullError{Code: string(InferErrorCanceled), Message: "the daemon stopped"}}, nil
+	}
+	return end, err
 }
 
 // Whether the call's process has a harness process among its ancestors, of the runs of any network the daemon hosts, so an
@@ -267,6 +273,8 @@ func daemonInferRun(ctx context.Context, host *daemonInferRunHost, params *Daemo
 		Reasoning: params.Reasoning,
 		Messages:  []*InferMessage{{Role: InferRoleUser, Parts: []*InferPart{{Kind: InferPartText, Text: params.Prompt}}}},
 		RunId:     &runId,
+		// one call a person asked for, run by no Harness
+		outsideHarness: true,
 	}
 	// what the call ran as, for its record: the catalog resolves it as the router does
 	var resolved *InferCall
@@ -356,9 +364,14 @@ func daemonInferRun(ctx context.Context, host *daemonInferRunHost, params *Daemo
 		reply.RecordError = fmt.Sprintf("%v: attestation does not match the resolved TEE model", ErrInferModelCallInvalid)
 		return reply, nil
 	}
+	// a remote call's charge names the id its usage carries; a call no broker charges gets one here
+	requestId := ""
+	if reply.Usage == nil || reply.Usage.requestId == (Id{}) {
+		requestId = NewId().String()
+	}
 	body, err := InferModelCall(&InferModelCallArgs{
 		Call:        resolved,
-		RequestId:   NewId().String(),
+		RequestId:   requestId,
 		Usage:       reply.Usage,
 		Attestation: attestation,
 		StartedAt:   startedAt,

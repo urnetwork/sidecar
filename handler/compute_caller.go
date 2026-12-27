@@ -35,7 +35,10 @@
 // agent, an enclave or a key's client. A Community sidecar can read the balance.
 // An untagged personal device can also read plans, pay-as-you-go status, its own overruns and the compute terms, which it
 // asks for before each web search; it accepts none.
-// Those reads grant no access to payment setup or the person's spend view. Pro and Team keep the table above.
+// Those reads grant no access to payment setup or the person's spend view. Pro and Team keep the table above, but a Pro
+// network whose log its own devices hold (§48.11, D-TIER-11) has no projection either: it carries Community's mark, its
+// untagged device reads what a Community one does, and nothing more, and its owner's own sign-in takes the rest (the
+// owner, 2026-12-22: "Same rules as Community").
 
 package handler
 
@@ -99,7 +102,8 @@ type ComputeApiCaller struct {
 	Guest bool
 	// Bound only for the invoice request, after verifying the current membership.
 	CryptoInvoice func(asset string, quantity int64) (*sidecar.ComputeInvoice, error)
-	// The current personal owner authenticated with their own sign-in, which authorizes their Community spend view.
+	// The current personal owner authenticated with their own sign-in, on a network with Community's mark, which
+	// authorizes their spend view.
 	CommunityOwnerSignedIn bool
 	// The Community sidecar's client was made by the personal owner's own sign-in, as api's records of its mint say, and
 	// not by a key, an enrollment or another sidecar. Read only for the routes that show the network's money. It names
@@ -173,6 +177,12 @@ func (self *ComputeApiCaller) MayBuy() bool {
 func (self *ComputeApiCaller) BuysSignedIn() bool {
 	return self.Community && self.Credential == ComputeApiCredentialSidecar && self.SidecarId != nil && self.MemberId == nil &&
 		!self.Tagged && !self.Enclave && !self.DelegationAdmitted
+}
+
+// Whether the caller is a device of a network whose log is on its own devices, so that the routes that need the owner
+// take the owner's own sign-in (D-CACL-9). What the owner's own device reads there without one, readsAsOwner says.
+func (self *ComputeApiCaller) OwnerSignsIn() bool {
+	return self.Credential == ComputeApiCredentialSidecar && self.Community
 }
 
 // Whether the caller is the owner's own device on a network that keeps its own storage, which reads the network's

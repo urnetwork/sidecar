@@ -79,6 +79,8 @@ func (self *HarnessRemoteSubagentError) Error() string {
 type harnessAskedProgress struct {
 	Tools  []string               `json:"tools,omitempty"`
 	Prompt *HarnessSubagentPrompt `json:"prompt,omitempty"`
+	// what the run has read by now that restricts whoever reads of it
+	Marks HarnessMark `json:"marks,omitempty"`
 	// why the run ended, with the last alone
 	Stop string `json:"stop,omitempty"`
 	// what the run spent of its limit so far, with what its open calls hold
@@ -262,10 +264,8 @@ func (self *harnessAskedChild) completion(ctx context.Context, completion *harne
 		completion = &harnessChildCompletion{Agent: child.id, Run: child.run.Id(), Ended: true, Marks: marks, Tainted: child.run.Tainted(),
 			Open: child.leavesActs()}
 	}
-	self.watch.stateLock.Lock()
-	progress := self.watch.progressWithLock()
-	self.watch.stateLock.Unlock()
-	completion.Asked = &harnessAskedProgress{Tools: progress.Tools, Prompt: progress.Prompt, SpentNanoUsd: child.runCharge()}
+	progress := self.watch.progress()
+	completion.Asked = &harnessAskedProgress{Tools: progress.Tools, Prompt: progress.Prompt, Marks: progress.Marks, SpentNanoUsd: child.runCharge()}
 	if room, observed := child.observedRunBudgetRoom(); observed {
 		completion.Asked.SpentNanoUsd = max(completion.Asked.SpentNanoUsd, self.limit-min(self.limit, room))
 	}

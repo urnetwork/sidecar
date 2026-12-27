@@ -3,7 +3,7 @@ package controller
 // The hosted store's retention reserve as far as the sidecar repo sees it (DESIGN-SECOND-PASS.md §48.11's "The retention
 // reserve", D-TIER-28 to D-TIER-33; TIER-23 to TIER-28; tier-storage-retention-reserve): each hour the storage charge
 // draws the reserve, the target is reset to the held bytes × 0.05 a GB-month × 720 ÷ 730, and the difference moves from
-// the balance, all of it or none, or back to it; an unfunded reserve keeps what it has; a chargeback takes it last; a
+// the balance, a growth whole or not at all, or back to it; an unfunded reserve keeps what it has; a chargeback takes it last; a
 // run releases the networks its sample no longer names, once it has read the whole sample in order. The recompute's
 // transactions on PostgreSQL and Redis, the balance route and the over-limit list run in
 // server/computet3/compute_storage_reserve_t3_test.go.
@@ -81,8 +81,8 @@ func TestComputeStorageReserveFollowsTheHeldBytes(t *testing.T) {
 	}
 }
 
-// A balance that can't fund the whole difference moves none of it: the reserve keeps what it has, less the hour, and
-// is unfunded; a top-up that covers the difference funds it at the next hour (TIER-27).
+// A balance that can't fund the whole difference pays the hour alone: the reserve keeps what it has and is unfunded; a
+// top-up that covers the difference funds it at the next hour (TIER-27).
 func TestComputeStorageReserveUnfundedKeepsWhatItHas(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
 	held := settings.StorageRetentionTargetNanoUsd(100 * testStorageGb)
@@ -90,7 +90,8 @@ func TestComputeStorageReserveUnfundedKeepsWhatItHas(t *testing.T) {
 	move := ComputeStorageReservePlan(settings, &ComputeStorageReserveInput{
 		HeldNanoUsd: held, ChargedNanoUsd: hour, HeldBytes: 130 * testStorageGb, BalanceNanoUsd: 400_000_000 - hour,
 	})
-	if !move.Unfunded || move.FundedNanoUsd != 0 || move.HeldNanoUsd != held-hour || move.DrawnNanoUsd != hour {
+	// it keeps what it has: the balance pays the hour's own charge, and nothing toward the growth
+	if !move.Unfunded || move.FundedNanoUsd != hour || move.HeldNanoUsd != held || move.DrawnNanoUsd != hour {
 		t.Errorf("0.40 available for 1.48 more: %+v", move)
 	}
 	toppedUp := ComputeStorageReservePlan(settings, &ComputeStorageReserveInput{
@@ -131,6 +132,34 @@ func TestComputeStorageReserveDeleteThenRunOut(t *testing.T) {
 	gone := ComputeStorageReservePlan(settings, &ComputeStorageReserveInput{HeldNanoUsd: held, HeldBytes: 0, BalanceNanoUsd: settled - held})
 	if gone.ReturnedNanoUsd != held || gone.HeldNanoUsd != 0 || settled < 0 {
 		t.Errorf("at deletion: %+v, settled %d", gone, settled)
+	}
+}
+
+// Storage alone spends a small balance to nothing before the reserve falls by more than the hour that ended it, so the
+// suspension that follows finds its 30 days set aside (TIER-25). A remainder smaller than one hour, kept back, would
+// hold the account above zero while the reserve paid every hour to the end.
+func TestComputeStorageReserveSpendsTheBalanceBeforeItself(t *testing.T) {
+	settings := model.DefaultComputeLedgerSettings()
+	bytes := 150 * testStorageGb
+	target := settings.StorageRetentionTargetNanoUsd(bytes)
+	hour := ComputeStorageHourNanoUsd(settings, bytes)
+	for _, remainder := range []int64{0, 1, hour / 2, hour - 1} {
+		held, balance := target, 3*hour+remainder
+		for i := 0; 0 < balance; i += 1 {
+			if 4 < i {
+				t.Fatalf("a remainder of %d: %d hours on the balance still holds %d, the reserve %d of %d", remainder, i, balance, held, target)
+			}
+			total := held + balance
+			// the booking took the hour from settled whole
+			move := ComputeStorageReservePlan(settings, &ComputeStorageReserveInput{HeldNanoUsd: held, ChargedNanoUsd: hour, HeldBytes: bytes, BalanceNanoUsd: balance - hour})
+			held, balance = move.HeldNanoUsd, balance-move.FundedNanoUsd
+			if move.DrawnNanoUsd != hour || balance < 0 || held+balance != total-hour {
+				t.Fatalf("a remainder of %d, hour %d: %+v with a balance of %d", remainder, i, move, balance)
+			}
+		}
+		if held <= target-hour || target < held {
+			t.Errorf("a remainder of %d: the balance ended with %d of %d set aside", remainder, held, target)
+		}
 	}
 }
 

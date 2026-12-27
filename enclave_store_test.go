@@ -36,6 +36,8 @@ type testEnclaveVaultVersion struct {
 	signer  Id
 	removed bool
 	data    []byte
+	// the log position its push names
+	authPosition uint64
 }
 
 // A vault of paths, each with its versions oldest first, as an EvsRepo serves them: History newest first, ReadHead by
@@ -49,6 +51,9 @@ type testEnclaveVault struct {
 	// what a listing and the next write answer instead
 	listErr  error
 	writeErr error
+	// how many versions each History asked for, 0 for all, and how many they were answered in all
+	asked    []int
+	answered int
 }
 
 func newTestEnclaveVault() *testEnclaveVault {
@@ -79,13 +84,16 @@ func (self *testEnclaveVault) History(ctx context.Context, args *EvsReadArgs) (*
 	if len(versions) == 0 {
 		return nil, ErrEvsPathAbsent
 	}
+	self.asked = append(self.asked, args.VersionCount)
 	listed := []*EvsHistoryVersion{}
 	for _, version := range versions {
 		listed = append(listed, &EvsHistoryVersion{
-			Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer, Removed: version.removed,
+			Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer, Removed: version.removed, AuthPosition: version.authPosition,
 		})
 	}
-	return testVaultHistory(listed, args), nil
+	history := testVaultHistory(listed, args)
+	self.answered += len(history.Versions)
+	return history, nil
 }
 
 // The files directly under a directory whose newest version is no removal, in the order of their names.
@@ -130,6 +138,9 @@ func (self *testEnclaveVault) WritePaths(ctx context.Context, args *EvsWritePath
 	if write.IfBaseVersion == nil || *write.IfBaseVersion != self.newest(write.Path) {
 		return nil, ErrEvsPathMoved
 	}
+	if versions := self.paths[write.Path]; write.IfPushId != nil && 0 < len(versions) && *write.IfPushId != versions[len(versions)-1].pushId {
+		return nil, ErrEvsPathMoved
+	}
 	var data []byte
 	if !write.Remove {
 		data = make([]byte, write.Content.Size())
@@ -139,7 +150,14 @@ func (self *testEnclaveVault) WritePaths(ctx context.Context, args *EvsWritePath
 		self.written = append(self.written, bytes.Clone(data))
 	}
 	version := self.put(write.Path, self.writer, data)
-	return &EvsWritePathsResult{Version: version, PathVersions: []uint64{version}}, nil
+	versions := self.paths[write.Path]
+	return &EvsWritePathsResult{PushId: versions[len(versions)-1].pushId, Version: version, PathVersions: []uint64{version}}, nil
+}
+
+// Gives path's newest version to another push, as a store brought back may hold another device's version of a number.
+func (self *testEnclaveVault) anotherPush(path string) {
+	versions := self.paths[path]
+	versions[len(versions)-1].pushId = testConfigId(path + " by another device's push")
 }
 
 // A sponsor with a vault, their phone and laptop, an enclave of theirs, another member's device and a tagged sidecar,
@@ -251,11 +269,18 @@ func TestEnclaveSettingsDefaults(t *testing.T) {
 		"ProvisionedTimeout":        {settings.ProvisionedTimeout, 10 * time.Minute},
 		"JoiningTimeout":            {settings.JoiningTimeout, 10 * time.Minute},
 		"UnreachableAfter":          {settings.UnreachableAfter, 5 * time.Minute},
+		"RunningRecordWait":         {settings.RunningRecordWait, 10 * time.Minute},
 		"ProfileExpiryNotice":       {settings.ProfileExpiryNotice, 7 * 24 * time.Hour},
 		"IndexerReceiveTimeout":     {settings.IndexerReceiveTimeout, 30 * time.Minute},
 		"IndexerTeamReceptionDelay": {settings.IndexerTeamReceptionDelay, 24 * time.Hour},
+		"IndexerReseatTurn":         {settings.IndexerReseatTurn, 5 * time.Second},
+		"IndexerReseatMinWait":      {settings.IndexerReseatMinWait, 15 * time.Second},
+		"IndexerReseatMaxWait":      {settings.IndexerReseatMaxWait, 10 * time.Minute},
 		"ReadinessPollInterval":     {settings.ReadinessPollInterval, 5 * time.Second},
 		"ReadinessPollTimeout":      {settings.ReadinessPollTimeout, 30 * time.Second},
+		"EvidencePollTimeout":       {settings.EvidencePollTimeout, 25 * time.Second},
+		"ReplacedEndTimeout":        {settings.ReplacedEndTimeout, 5 * time.Minute},
+		"KeeperEndTimeout":          {settings.KeeperEndTimeout, 10 * time.Second},
 		"AuthKeyDuration":           {settings.AuthKeyDuration, 15 * time.Minute},
 	}
 	for name, pair := range durations {
@@ -266,8 +291,12 @@ func TestEnclaveSettingsDefaults(t *testing.T) {
 	counts := map[string][2]int{
 		"TryMaxCount":                 {settings.TryMaxCount, 3},
 		"KeeperNewMachineMaxPerWeek":  {settings.KeeperNewMachineMaxPerWeek, 2},
+		"KeeperEndTryCount":           {settings.KeeperEndTryCount, 5},
 		"SettingsFileMaxByteCount":    {settings.SettingsFileMaxByteCount, 256 * 1024},
 		"SettingsReadVersionMaxCount": {settings.SettingsReadVersionMaxCount, 256},
+		"SettingsReadAttemptCount":    {settings.SettingsReadAttemptCount, 4},
+		"SettingsWalkMaxCount":        {settings.SettingsWalkMaxCount, 5},
+		"SettingsRemovedNameMaxCount": {settings.SettingsRemovedNameMaxCount, 64},
 		"SettingsIncarnationMaxCount": {settings.SettingsIncarnationMaxCount, 16},
 		"SettingsChipIdMaxCount":      {settings.SettingsChipIdMaxCount, 64},
 		"SettingsReleasedMaxCount":    {settings.SettingsReleasedMaxCount, 1024},
@@ -527,6 +556,39 @@ func TestEnclaveSettingsAreReadPastARemovedDevicesVersions(t *testing.T) {
 	}
 }
 
+// A read asks for the newest version alone, whatever number of steps the enclave has written, and for the older ones
+// only where the newest is one the store passes over: it then takes the newest below it that a member's device wrote.
+func TestEnclaveSettingsReadAsksForTheNewestVersionAlone(t *testing.T) {
+	world := newTestEnclaveStoreWorld()
+	store := world.storeOf(t, world.phone)
+	file, _, _ := testEnclaveSettingsFile(t, 3)
+	data, err := MarshalEnclaveSettingsFile(file, world.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := EnclaveSettingsPath(file.EnclaveId)
+	for range 6 {
+		world.vault.put(path, world.laptop, data)
+	}
+	read, err := store.Read(t.Context(), file.EnclaveId)
+	if err != nil || read.File == nil || read.Version != 6 || read.base != 6 || len(read.PassedOver) != 0 {
+		t.Fatalf("a read of six versions: %+v, %v", read, err)
+	}
+	if !slices.Equal(world.vault.asked, []int{1}) || world.vault.answered != 1 {
+		t.Fatalf("it asked for %v versions and was answered %d", world.vault.asked, world.vault.answered)
+	}
+	world.vault.put(path, world.other, data)
+	world.vault.asked, world.vault.answered = nil, 0
+	read, err = store.Read(t.Context(), file.EnclaveId)
+	if err != nil || read.File == nil || read.Version != 6 || read.base != 7 || !slices.Equal(read.PassedOver, []uint64{7}) || len(world.alarms) != 1 {
+		t.Fatalf("a read past another member's version: %+v, %d alarms, %v", read, len(world.alarms), err)
+	}
+	// the older ones only down to where the read before stood
+	if !slices.Equal(world.vault.asked, []int{1, 1}) || world.vault.answered != 2 {
+		t.Fatalf("it asked for %v versions and was answered %d", world.vault.asked, world.vault.answered)
+	}
+}
+
 // Two devices resuming at one step: both read the same version, the first write lands, the second is refused
 // ErrEnclaveSettingsConflict, and its read again shows the step the first advanced, which it then builds on.
 func TestEnclaveSettingsCompareAndSet(t *testing.T) {
@@ -577,6 +639,15 @@ func TestEnclaveSettingsCompareAndSet(t *testing.T) {
 	}
 	if got := world.vault.newest(EnclaveSettingsPath(file.EnclaveId)); got != 3 {
 		t.Errorf("%d versions, want 3: each step advanced once", got)
+	}
+	// another push's version of the same number is not the one the step was read at
+	held, err := laptop.Read(ctx, file.EnclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.vault.anotherPush(EnclaveSettingsPath(file.EnclaveId))
+	if _, err := laptop.Write(ctx, held, held.File); !errors.Is(err, ErrEnclaveSettingsConflict) || world.vault.newest(EnclaveSettingsPath(file.EnclaveId)) != 3 {
+		t.Fatalf("a write over another push's version: %v", err)
 	}
 
 	removed, err := laptop.Remove(ctx, func() *EnclaveSettingsRead {

@@ -95,7 +95,8 @@ type ComputeBudgetRaiseAnswer struct {
 	Amount   uint64 `protobuf:"varint,5,opt,name=amount,proto3" json:"amount,omitempty"`                     // the raised cap, nano-USD
 	ExpireMs int64  `protobuf:"varint,6,opt,name=expire_ms,json=expireMs,proto3" json:"expire_ms,omitempty"` // when the broker forgets the raise: its period's end, or its decision's
 	// expiry where that is later
-	DeviceOnly    bool `protobuf:"varint,7,opt,name=device_only,json=deviceOnly,proto3" json:"device_only,omitempty"` // a run's raise, or a gateway grant's: no broker budget rose
+	DeviceOnly    bool  `protobuf:"varint,7,opt,name=device_only,json=deviceOnly,proto3" json:"device_only,omitempty"` // a run's raise, or a gateway grant's: no broker budget rose
+	CreateMs      int64 `protobuf:"varint,8,opt,name=create_ms,json=createMs,proto3" json:"create_ms,omitempty"`       // when the broker took the raise, whose UTC day or month it lifts
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -179,6 +180,13 @@ func (x *ComputeBudgetRaiseAnswer) GetDeviceOnly() bool {
 	return false
 }
 
+func (x *ComputeBudgetRaiseAnswer) GetCreateMs() int64 {
+	if x != nil {
+		return x.CreateMs
+	}
+	return 0
+}
+
 var File_protocol_compute_proto protoreflect.FileDescriptor
 
 const file_protocol_compute_proto_rawDesc = "" +
@@ -186,7 +194,7 @@ const file_protocol_compute_proto_rawDesc = "" +
 	"\x16protocol/compute.proto\x12\x11urnetwork.sidecar\"Q\n" +
 	"\x19ComputeBudgetRaiseRequest\x12\x1c\n" +
 	"\tdecisions\x18\x01 \x03(\fR\tdecisions\x12\x16\n" +
-	"\x06action\x18\x02 \x01(\fR\x06action\"\xe5\x01\n" +
+	"\x06action\x18\x02 \x01(\fR\x06action\"\x82\x02\n" +
 	"\x18ComputeBudgetRaiseAnswer\x12\x1f\n" +
 	"\vapproval_id\x18\x01 \x01(\fR\n" +
 	"approvalId\x12\x1b\n" +
@@ -197,7 +205,8 @@ const file_protocol_compute_proto_rawDesc = "" +
 	"\x06amount\x18\x05 \x01(\x04R\x06amount\x12\x1b\n" +
 	"\texpire_ms\x18\x06 \x01(\x03R\bexpireMs\x12\x1f\n" +
 	"\vdevice_only\x18\a \x01(\bR\n" +
-	"deviceOnlyB'Z%github.com/urnetwork/sidecar/protocolb\x06proto3"
+	"deviceOnly\x12\x1b\n" +
+	"\tcreate_ms\x18\b \x01(\x03R\bcreateMsB'Z%github.com/urnetwork/sidecar/protocolb\x06proto3"
 
 var (
 	file_protocol_compute_proto_rawDescOnce sync.Once

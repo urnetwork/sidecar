@@ -8,7 +8,8 @@
 //	          off loopback, chosen per connection by its local address, and plaintext only on 127.0.0.1 and ::1. A
 //	          connection that is neither, which that helper never hands out, is closed unanswered. Off loopback the
 //	          certificate is the device's for the address the client reached, never a name the client chose, so a
-//	          LAN host cannot make the daemon mint a leaf per hello
+//	          LAN host cannot make the daemon mint a leaf per hello. TLS 1.3, X25519MLKEM768 first and X25519 as a named
+//	          exception, which ur mail status tells of (mail_app_tls.go)
 //	auth      LOGIN, and AUTHENTICATE PLAIN, which go-imap routes to the same call, on every connection, loopback
 //	          included (I-17): MailLocalLogin over every account's credential, whose matching secret names the network
 //	          the session serves, and whose refusal costs the client its delay (mail_local_credential.go). STARTTLS is
@@ -64,18 +65,39 @@ type MailImapServerSettings struct {
 	// rather than part of an answer: 65,536 and 4,096.
 	SearchHitMaxCount  int
 	SearchPageMaxCount int
+	// How many reads one FETCH keeps, answered in the messages' order still, and the most bytes those past the message it
+	// answers next may hold together: 3 and 1 MiB. A mail app takes a folder in ranges of hundreds over several
+	// connections, and the store of another device answers four requests at once (StorageSettings.StreamCount), which the
+	// person's other reads and writes share. At most one reads one at a time.
+	FetchAheadCount     int
+	FetchAheadByteCount int64
+	// The most messages one read takes together, and the most bytes of a message that is read with others: 32 and 8 KiB,
+	// which an evs read of several takes (evs_read_together.go).
+	FetchTogetherCount     int
+	FetchTogetherByteCount int64
+	// How many multiparts and enclosed messages BODYSTRUCTURE walks into below one another, and the most parts it tells
+	// of one message: 100 and 10,000, past any message a person writes. A sender chooses both, and each level is held
+	// while those in it are read, so without a bound one message could take the memory of the whole app.
+	StructureMaxDepth     int
+	StructurePartMaxCount int
 }
 
 // The defaults, a fresh value each call.
 func DefaultMailImapServerSettings() *MailImapServerSettings {
 	return &MailImapServerSettings{
-		IdlePollInterval:   60 * time.Second,
-		CommandTimeout:     60 * time.Second,
-		ConnectionMaxCount: 64,
-		SearchMaxDepth:     32,
-		SearchTermMaxCount: 16,
-		SearchHitMaxCount:  64 * 1024,
-		SearchPageMaxCount: 4096,
+		IdlePollInterval:       60 * time.Second,
+		CommandTimeout:         60 * time.Second,
+		ConnectionMaxCount:     64,
+		SearchMaxDepth:         32,
+		SearchTermMaxCount:     16,
+		SearchHitMaxCount:      64 * 1024,
+		SearchPageMaxCount:     4096,
+		FetchAheadCount:        3,
+		FetchAheadByteCount:    1024 * 1024,
+		FetchTogetherCount:     32,
+		FetchTogetherByteCount: 8 * 1024,
+		StructureMaxDepth:      100,
+		StructurePartMaxCount:  10000,
 	}
 }
 
@@ -101,6 +123,8 @@ type MailImapServerArgs struct {
 	Accounts func() []*MailImapAccount
 	// The check and its cost, shared with submission. Nil: one of the server's own.
 	Login *MailLocalLogin
+	// What is told of mail apps whose TLS falls short, submission's too. Nil tells nothing.
+	Apps *MailAppTls
 	// Nil: real time.
 	Clock Clock
 	// Nil: DefaultMailImapServerSettings.
@@ -113,6 +137,7 @@ type MailImapServer struct {
 	cancel   context.CancelFunc
 	accounts func() []*MailImapAccount
 	login    *MailLocalLogin
+	apps     *MailAppTls
 	clock    Clock
 	settings *MailImapServerSettings
 	server   *imapserver.Server
@@ -144,7 +169,8 @@ func newMailImapServer(ctx context.Context, args *MailImapServerArgs, imapLog im
 		settings = DefaultMailImapServerSettings()
 	}
 	if settings.IdlePollInterval <= 0 || settings.CommandTimeout <= 0 || settings.ConnectionMaxCount <= 0 || settings.SearchMaxDepth < 0 ||
-		settings.SearchTermMaxCount <= 0 || settings.SearchHitMaxCount <= 0 || settings.SearchPageMaxCount <= 0 {
+		settings.SearchTermMaxCount <= 0 || settings.SearchHitMaxCount <= 0 || settings.SearchPageMaxCount <= 0 ||
+		settings.StructureMaxDepth <= 0 || settings.StructurePartMaxCount <= 0 {
 		return nil, errors.New("mail imap: the server's bounds are positive")
 	}
 	clock := clockOrReal(args.Clock)
@@ -161,6 +187,7 @@ func newMailImapServer(ctx context.Context, args *MailImapServerArgs, imapLog im
 		cancel:    cancel,
 		accounts:  args.Accounts,
 		login:     login,
+		apps:      args.Apps,
 		clock:     clock,
 		settings:  settings,
 		sessions:  NewMonitorValue(0),
@@ -260,7 +287,12 @@ func (self *MailImapServer) shutdown() {
 
 // A context for one command's store calls, ended at CommandTimeout or with the server.
 func (self *MailImapServer) commandContext() (context.Context, func()) {
-	ctx, cancel := context.WithCancel(self.ctx)
+	return self.commandContextOf(self.ctx)
+}
+
+// commandContext, ended with parent too.
+func (self *MailImapServer) commandContextOf(parent context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(parent)
 	stop := self.clock.AfterFunc(self.settings.CommandTimeout, cancel)
 	return ctx, func() {
 		stop()
@@ -344,6 +376,8 @@ type DaemonMailImap struct {
 	daemon *Daemon
 	ctx    context.Context
 	login  *MailLocalLogin
+	// the TLS of mail apps on other computers and what is told of them, submission's too
+	apps *MailAppTls
 	// the hosted networks' accounts; a test stands its own in
 	accounts func() []*MailImapAccount
 	// held across a whole Start, which reads keychains and binds a port, so two never open two listeners; a lock of
@@ -362,7 +396,8 @@ func (self *Daemon) MailImap() *DaemonMailImap {
 		return held
 	}
 	login, _ := NewMailLocalLogin(self.clock, nil)
-	held := &DaemonMailImap{daemon: self, ctx: self.ctx, login: login}
+	apps, _ := NewMailAppTls(self.clock, nil)
+	held := &DaemonMailImap{daemon: self, ctx: self.ctx, login: login, apps: apps}
 	held.accounts = held.hostedAccounts
 	self.mailImap = held
 	return held
@@ -426,6 +461,7 @@ func (self *DaemonMailImap) Start() (*DaemonLocalListenerStatus, error) {
 	server, err := NewMailImapServer(self.ctx, &MailImapServerArgs{
 		Accounts: self.accounts,
 		Login:    self.login,
+		Apps:     self.apps,
 		Clock:    self.daemon.clock,
 	})
 	if err != nil {
@@ -433,10 +469,7 @@ func (self *DaemonMailImap) Start() (*DaemonLocalListenerStatus, error) {
 	}
 	listener, err := self.daemon.LocalListen(&DaemonLocalListenArgs{
 		Service: DaemonLocalImap,
-		Tls: &tls.Config{
-			MinVersion:     tls.VersionTLS12,
-			GetCertificate: self.certificate,
-		},
+		Tls:     self.apps.config(DaemonLocalImap, self.certificate),
 	})
 	if err != nil {
 		server.Close()

@@ -41,6 +41,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -130,7 +131,8 @@ type HeadStopStateEnv struct {
 	// Takes each head_alarm, on whatever goroutine raised it. It must not block, as
 	// SidecarEventFunction's rule says.
 	Alarm func(event SidecarEvent)
-	// Asks the transport for a HeadCheck round now: the revoker's retries. It must not block.
+	// Asks the transport for a HeadCheck round now: the revoker's retries, and where the rounds fell behind (SealAllowed,
+	// CheckClock). It must not block.
 	RequestRound func()
 }
 
@@ -153,10 +155,10 @@ type headStopFork struct {
 	at   time.Time
 }
 
-// Whether two forks are one stop: the same kind, group and peer.
+// Whether two forks are one stop: the same kind, group and peer, and both a refusal or neither.
 func (self *headStopFork) sameStop(fork HeadFork) bool {
 	samePeer := (self.fork.PeerId == nil) == (fork.PeerId == nil) && (fork.PeerId == nil || *self.fork.PeerId == *fork.PeerId)
-	return self.fork.Kind == fork.Kind && self.fork.GroupId == fork.GroupId && samePeer
+	return self.fork.Kind == fork.Kind && self.fork.GroupId == fork.GroupId && self.fork.Refused == fork.Refused && samePeer
 }
 
 // Where the run loop last parked: its passes so far, and the change count it had seen when it armed
@@ -185,11 +187,22 @@ type HeadStopState struct {
 	// zero until the first consistent witness
 	witnessedAt time.Time
 	witnessPin  *bridge.AuthPin
+	// when each peer last answered an exchange, since this process started
+	peerIdSeenAt map[Id]time.Time
+	// when the last round began, zero for none since this process started, whose transport owes one at its start
+	roundAt time.Time
 	// when the unwitnessed clock started on a device never witnessed: this state's first start
 	unwitnessedSince   time.Time
 	unwitnessedAlarmed bool
-	forks              []*headStopFork
-	revocations        []*headStopRevocation
+	// the alarm's deadline after an absence it came due in, one for each lapse, zero for none (witnessTickWithLock)
+	unwitnessedWake time.Time
+	forks           []*headStopFork
+	revocations     []*headStopRevocation
+	// until when each own device is not summoned for a witness again (takeSummons), over client generations but not a
+	// restart
+	summonsHolds map[Id]time.Time
+	// the group whose content each cause last refused since this process started, which SealStops names while it stands
+	refused map[HeadStopCause]Id
 	// bumped at each change, so a slower write of an older one never lands over a newer
 	version uint64
 
@@ -212,6 +225,10 @@ func NewHeadStopState(ctx context.Context, env *HeadStopStateEnv) (*HeadStopStat
 		done:     make(chan struct{}),
 		changed:  NewMonitorValue[uint64](0),
 		loopMark: NewMonitorValue(headStopLoopMark{}),
+
+		peerIdSeenAt: map[Id]time.Time{},
+		summonsHolds: map[Id]time.Time{},
+		refused:      map[HeadStopCause]Id{},
 	}
 	fresh, err := self.load()
 	if err != nil {
@@ -250,14 +267,90 @@ func (self *HeadStopState) mine() *headCheckMine {
 // where new content is sealed, after GkmClient.EnsureWritable's commits and rotations, so one check
 // covers evs_ and record_ (KEYS-M2-22 and EVS1's push path add the call). Rotations, Removes and
 // revocations never call it: they only shrink exposure, and owner decision 129 has them never stop.
+//
+// The bound counts the time a device slept, and the rounds that find a witness run on a timer that does not. So a seal
+// asks for a round where the last one began a HeadCheckInterval ago by the wall clock, and where it is refused for want of
+// a witness: a laptop opened after days asleep seals again once a peer answers, not once it was awake for an hour. The
+// transport keeps such rounds HeadCheckTimeout apart.
 func (self *HeadStopState) SealAllowed(groupId Id) error {
 	testHookBarrier("rpc.seal_stop", groupId.String())
 	shared := self.env.SharedGroup(groupId)
 	bound := self.witnessBound()
 	now := self.env.Clock.Now()
 
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
+	stopErr, roundDue := func() (*HeadStopError, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		stopErr := self.sealStopWithLock(groupId, shared, bound, now)
+		if stopErr != nil {
+			self.refused[stopErr.Cause] = groupId
+		}
+		return stopErr, self.roundsBehindWithLock(now) || (stopErr != nil && stopErr.Cause == HeadStopUnwitnessed)
+	}()
+	if roundDue {
+		self.env.RequestRound()
+	}
+	if stopErr != nil {
+		return stopErr
+	}
+	return nil
+}
+
+// Why content this device had to seal waits, one stop for each cause, in the causes' order: each cause's last refused
+// group, while its stop stands. Content that nothing refused is no stop to show: a person alone on a network is
+// witnessed by no one and shares nothing.
+func (self *HeadStopState) SealStops() []*HeadStopError {
+	groupIds := func() []Id {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.Collect(maps.Values(self.refused))
+	}()
+	bound := self.witnessBound()
+	now := self.env.Clock.Now()
+	causeStops := map[HeadStopCause]*HeadStopError{}
+	for _, groupId := range groupIds {
+		shared := self.env.SharedGroup(groupId)
+		stopErr := func() *HeadStopError {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.sealStopWithLock(groupId, shared, bound, now)
+		}()
+		if stopErr != nil {
+			causeStops[stopErr.Cause] = stopErr
+		}
+	}
+	stops := []*HeadStopError{}
+	for _, cause := range []HeadStopCause{HeadStopFork, HeadStopWithheld, HeadStopUnwitnessed} {
+		if stopErr := causeStops[cause]; stopErr != nil {
+			stops = append(stops, stopErr)
+		}
+	}
+	return stops
+}
+
+// Asks for the round the device slept past, as a host's check of the clock after a sleep does (core_clock_check.go), so it
+// runs before a seal is refused. Nothing where the last round began within the interval. Never blocks.
+func (self *HeadStopState) CheckClock() {
+	now := self.env.Clock.Now()
+	behind := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.roundsBehindWithLock(now)
+	}()
+	if behind {
+		self.env.RequestRound()
+	}
+}
+
+// Whether the last round began a HeadCheckInterval ago or more, the time the device slept counted. False before the first,
+// which the transport runs as it starts.
+func (self *HeadStopState) roundsBehindWithLock(now time.Time) bool {
+	interval := self.env.Settings.HeadCheckInterval
+	return 0 < interval && !self.roundAt.IsZero() && interval <= headStopElapsed(self.roundAt, now)
+}
+
+// What stops new content in the group at now, nil for nothing (SealAllowed).
+func (self *HeadStopState) sealStopWithLock(groupId Id, shared bool, bound time.Duration, now time.Time) *HeadStopError {
 	for _, fork := range self.forks {
 		if (fork.fork.Kind == HeadForkAuth && shared) || (fork.fork.Kind != HeadForkAuth && fork.fork.GroupId == groupId) {
 			return &HeadStopError{Cause: HeadStopFork, GroupId: groupId, Since: fork.at}
@@ -269,8 +362,16 @@ func (self *HeadStopState) SealAllowed(groupId Id) error {
 	if self.state.withheld != nil {
 		return &HeadStopError{Cause: HeadStopWithheld, GroupId: groupId, Since: self.state.withheld.since}
 	}
-	if since := self.lastWitnessWithLock(); !now.Before(since.Add(bound)) {
+	since := self.lastWitnessWithLock()
+	elapsed := headStopElapsed(since, now)
+	if bound <= elapsed {
 		return &HeadStopError{Cause: HeadStopUnwitnessed, GroupId: groupId, Since: since}
+	}
+	if elapsed < 0 {
+		// the clock was set back past it: the run loop's next pass counts from now, and keeps that over a restart
+		self.changed.Update(func(count uint64) uint64 {
+			return count + 1
+		})
 	}
 	return nil
 }
@@ -296,6 +397,11 @@ func (self *HeadStopState) ReportFork(fork HeadFork) {
 	if added {
 		self.afterChange([]SidecarEvent{headStopForkAlarm(fork)})
 	}
+}
+
+// This device's log goes on past a recovery it refused: the stop that refusal cost ends now, not at the next round.
+func (self *HeadStopState) RefusalEnded() {
+	self.sweepForks()
 }
 
 // Adds fork unless the same stop is held, copying its evidence. A generation, epoch or ref fork that
@@ -416,6 +522,12 @@ func (self *HeadStopState) caughtUp(act headCheckAct, outcome HeadCheckCatchUp) 
 // Each HeadCheckInterval and at each start (headCheckRound), and drops the forks whose peer is now
 // revoked or parked.
 func (self *HeadStopState) round() headCheckStep {
+	now := self.env.Clock.Now()
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.roundAt = now
+	}()
 	step, _ := self.step(func(state headCheckState, mine *headCheckMine) (headCheckState, headCheckStep, error) {
 		next, step := headCheckRound(state, mine)
 		return next, step, nil
@@ -425,7 +537,8 @@ func (self *HeadStopState) round() headCheckStep {
 }
 
 // Drops each fork whose peer this device's state now holds revoked or parked: the denial a fork costs
-// lasts until then (§6.4's FORK row).
+// lasts until then (§6.4's FORK row). This device's own refusal of a recovery it holds a veto of drops once its log
+// stands past the activation, which it does only where the log reversed it (§7.9's precedence row).
 func (self *HeadStopState) sweepForks() {
 	peerIds := func() []Id {
 		self.stateLock.Lock()
@@ -442,13 +555,19 @@ func (self *HeadStopState) sweepForks() {
 	for _, peerId := range peerIds {
 		peers[peerId] = self.env.Sources.Peers.HeadCheckPeer(peerId)
 	}
+	pin, stopped := self.env.Sources.Auth.Pin(), false
+	if auth, ok := self.env.Sources.Auth.(interface{ Fork() *ConfigForkError }); ok {
+		stopped = auth.Fork() != nil
+	}
 	dropped := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		count := len(self.forks)
 		self.forks = slices.DeleteFunc(self.forks, func(fork *headStopFork) bool {
 			if fork.fork.PeerId == nil {
-				return false
+				refused := &bridge.AuthPin{}
+				return fork.fork.Refused && !stopped && pin != nil && proto.Unmarshal(fork.fork.Remote, refused) == nil &&
+					refused.GetVersion() <= pin.GetVersion()
 			}
 			peer := peers[*fork.fork.PeerId]
 			return peer.Revoked || peer.Parked || (fork.fork.Kind == HeadForkAuth && peer.OtherStore)
@@ -533,12 +652,13 @@ func (self *HeadStopState) tick() time.Time {
 	changed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		witnessAlarms, witnessNext := self.witnessTickWithLock(now, myPinBytes)
+		settled := self.settleTimesWithLock(now)
+		witnessAlarms, witnessNext, witnessWaits := self.witnessTickWithLock(now, myPinBytes)
 		revokerAlarms, revokerNext, revokerRound := self.revokerTickWithLock(now, myPinBytes)
 		alarms = append(witnessAlarms, revokerAlarms...)
 		requestRound = revokerRound
 		next = headStopEarliest(witnessNext, revokerNext)
-		if len(alarms) == 0 && !revokerRound {
+		if len(alarms) == 0 && !revokerRound && !witnessWaits && !settled {
 			return false
 		}
 		self.version += 1
@@ -574,6 +694,7 @@ type headStopDocument struct {
 	WitnessPin         []byte                       `json:"witness_pin,omitempty"`
 	UnwitnessedSinceMs int64                        `json:"unwitnessed_since_ms"`
 	UnwitnessedAlarmed bool                         `json:"unwitnessed_alarmed,omitempty"`
+	UnwitnessedWakeMs  int64                        `json:"unwitnessed_wake_ms,omitempty"`
 	Unverified         []headStopUnverifiedDocument `json:"unverified,omitempty"`
 	Withheld           *headStopProvenDocument      `json:"withheld,omitempty"`
 	Forked             *headStopProvenDocument      `json:"forked,omitempty"`
@@ -604,6 +725,7 @@ type headStopForkDocument struct {
 	Local   []byte `json:"local"`
 	Remote  []byte `json:"remote"`
 	PeerId  *Id    `json:"peer_id,omitempty"`
+	Refused bool   `json:"refused,omitempty"`
 	AtMs    int64  `json:"at_ms"`
 }
 
@@ -646,6 +768,7 @@ func (self *HeadStopState) documentWithLock() *headStopDocument {
 		WitnessedAtMs:      headStopMs(self.witnessedAt),
 		UnwitnessedSinceMs: headStopMs(self.unwitnessedSince),
 		UnwitnessedAlarmed: self.unwitnessedAlarmed,
+		UnwitnessedWakeMs:  headStopMs(self.unwitnessedWake),
 	}
 	if self.witnessPin != nil {
 		document.WitnessPin = headCheckEvidence(self.witnessPin)
@@ -673,6 +796,7 @@ func (self *HeadStopState) documentWithLock() *headStopDocument {
 			Local:   fork.fork.Local,
 			Remote:  fork.fork.Remote,
 			PeerId:  fork.fork.PeerId,
+			Refused: fork.fork.Refused,
 			AtMs:    headStopMs(fork.at),
 		})
 	}
@@ -756,6 +880,7 @@ func (self *HeadStopState) load() (bool, error) {
 	self.witnessedAt = headStopTime(document.WitnessedAtMs)
 	self.unwitnessedSince = headStopTime(document.UnwitnessedSinceMs)
 	self.unwitnessedAlarmed = document.UnwitnessedAlarmed
+	self.unwitnessedWake = headStopTime(document.UnwitnessedWakeMs)
 	if len(document.WitnessPin) != 0 {
 		if self.witnessPin = headStopPin(document.WitnessPin); self.witnessPin == nil {
 			return false, malformed("witness pin")
@@ -799,7 +924,7 @@ func (self *HeadStopState) load() (bool, error) {
 			return false, malformed("fork kind")
 		}
 		self.forks = append(self.forks, &headStopFork{
-			fork: HeadFork{Kind: kind, GroupId: fork.GroupId, Local: fork.Local, Remote: fork.Remote, PeerId: fork.PeerId},
+			fork: HeadFork{Kind: kind, GroupId: fork.GroupId, Local: fork.Local, Remote: fork.Remote, PeerId: fork.PeerId, Refused: fork.Refused},
 			at:   headStopTime(fork.AtMs),
 		})
 	}

@@ -12,8 +12,8 @@
 //	same       the approval family copied to T with the same stored bytes (§16.8), and route, publish, reach, model and
 //	           inventory to T alone, their bodies holding no run text
 //	T alone    a tagged sidecar with no sponsor has no author and so no vault (§7.10): its kinds bound for T go there
-//	           alone, a projection carrying no ContentRef; an approval whose approver reads only the team record, an
-//	           admin's, goes there alone too (RecordDraft.TeamOnly)
+//	           alone, a projection carrying no ContentRef; an approval whose approvers read only the team record,
+//	           admins, goes there alone too (RecordDraft.TeamOnly)
 //	copy       each entry this sidecar deposits to T also lands in its author's vault in a copy entry holding its
 //	           Opening (§16.8's "authors keep copies"), which a team-record erasure does not reach (section 8); a
 //	           sidecar writing T's stream itself, a log admin's device, deposits nothing there and copies nothing
@@ -90,17 +90,43 @@ func recordIsTeamLog(auth RecordAuthView, logId Id) bool {
 	return (teamRecordId != nil && *teamRecordId == logId) || (directoryId != nil && *directoryId == logId) || recordIsLedger(auth, logId)
 }
 
+// Whether the sidecar keeps a stream of its own in a team log: it files its entries there rather than depositing them,
+// takes in the others' deposits and runs the log's expiry. That is each device that writes the log, but in the Team
+// record an Owner's or Admin's that writes it by its role alone (§8.8's team_record row) deposits, as a member's does,
+// while a device that a row has administer it stands: the record's creator, mostly. Once none does, each keeps the log,
+// so its deposits go on being taken in and its entries go on expiring after the creator's device is gone. Readers judge
+// an entry by Writes, which holds either way.
+func recordKeepsStream(auth RecordAuthView, sidecarId Id, logId Id) bool {
+	if view, ok := auth.(interface {
+		WritesByRole(repoId Id, sidecarId Id) bool
+	}); ok && view.WritesByRole(logId, sidecarId) {
+		return false
+	}
+	return auth.Writes(logId, sidecarId)
+}
+
+// Whether the log's access log names the sidecar as an admin, for a view that tells: one that does not has no admins
+// but those.
+func recordAdminsByRow(auth RecordAuthView, sidecarId Id, logId Id) bool {
+	if view, ok := auth.(interface {
+		AdminsByRow(repoId Id, sidecarId Id) bool
+	}); ok {
+		return view.AdminsByRow(logId, sidecarId)
+	}
+	return auth.Admins(logId, sidecarId)
+}
+
 // Whether logId is one of the network's other ledgers, a `record` repo (RECORD.md section 6.5).
 func recordIsLedger(auth RecordAuthView, logId Id) bool {
 	logs := auth.Logs()
 	return logs != nil && slices.Contains(logs.LedgerIds, logId)
 }
 
-// Whether this sidecar ingests logId's deposits: for a team log, a device writing its stream (a log admin's, or a
+// Whether this sidecar ingests logId's deposits: for a team log, a device keeping its stream there (a log admin's, or a
 // designated indexer with rw); for a vault, a consented device of its author that writes there (§11.12).
 func recordIngests(auth RecordAuthView, sidecarId Id, logId Id) bool {
 	if recordIsTeamLog(auth, logId) {
-		return auth.Writes(logId, sidecarId)
+		return recordKeepsStream(auth, sidecarId, logId)
 	}
 	return auth.Consented(logId, sidecarId) && auth.Writes(logId, sidecarId)
 }
@@ -145,14 +171,14 @@ func recordKindDirectory(kind RecordKind) (directoryOnly bool, coordination bool
 }
 
 // Whether this record is written only to the member's own vault stream (DESIGN-COMPUTE §29.13): a program's kinds,
-// and §36.5's open threads, which the person's own devices alone write and no deposit or team record carries
-// (D-THR-14).
+// §36.5's open threads and §37's redaction entries, which the person's own devices and enclaves alone write and no
+// deposit or team record carries (D-THR-1, D-THR-14, QD-2021).
 func recordProgramKind(kind RecordKind) bool {
 	switch kind {
 	case RecordKindProgram, RecordKindProgramSchedule, RecordKindProgramShare, RecordKindThread:
 		return true
 	}
-	return false
+	return kind.privateRedaction()
 }
 
 // The vault of an untagged member on a consented device that can write its own stream.
@@ -165,6 +191,26 @@ func recordProgramVault(auth RecordAuthView, sidecarId Id) (Id, bool) {
 	return vaultId, ok && !recordIsTeamLog(auth, vaultId) && auth.Consented(vaultId, sidecarId) && auth.Writes(vaultId, sidecarId)
 }
 
+// The vault this sidecar keeps its person's open threads in: the member's own on their devices, and the owner's on their
+// agents' enclave, by the grant of its admission that its runs are recorded under (§36.18, D-THR-1; recordVaultWriter).
+func recordThreadVault(auth RecordAuthView, sidecarId Id) (Id, bool) {
+	if vaultId, ok := recordProgramVault(auth, sidecarId); ok {
+		return vaultId, true
+	}
+	_, vaultId, ok := recordProgramRunnerVault(auth, sidecarId)
+	return vaultId, ok
+}
+
+// The vault stream a record of recordProgramKind's kinds goes to from this sidecar: a program's from the member's
+// devices alone, as a redaction's decisions and replacements are, and an open thread's and a redaction's confirmation
+// from their enclaves too, which hold bodies as any device does.
+func recordOwnStreamVault(auth RecordAuthView, sidecarId Id, kind RecordKind) (Id, bool) {
+	if kind == RecordKindThread || kind == RecordKindRedactionConfirm {
+		return recordThreadVault(auth, sidecarId)
+	}
+	return recordProgramVault(auth, sidecarId)
+}
+
 // The routes of a draft of kind from this sidecar, by section 6.3 in this network's mode: errRecordUnrouted, wrapped,
 // when its vault takes nothing now and the kind needs it, so the writer spools; a refusal for a kind no log here takes.
 func recordRoutesFor(auth RecordAuthView, sidecarId Id, kind RecordKind, teamOnly bool) (*recordRoutes, error) {
@@ -172,7 +218,7 @@ func recordRoutesFor(auth RecordAuthView, sidecarId Id, kind RecordKind, teamOnl
 		return nil, ErrRecordRouteReceipt
 	}
 	if recordProgramKind(kind) {
-		vaultId, ok := recordProgramVault(auth, sidecarId)
+		vaultId, ok := recordOwnStreamVault(auth, sidecarId, kind)
 		if !ok || teamOnly {
 			return nil, fmt.Errorf("%w: %s requires the member's own vault stream", ErrRecordRouteNoLog, kind)
 		}
@@ -243,7 +289,7 @@ func recordRoutesFor(auth RecordAuthView, sidecarId Id, kind RecordKind, teamOnl
 		// a tagged sidecar with no sponsor: T alone, no vault to reference or copy into
 		return routes, nil
 	}
-	routes.copy = !auth.Writes(*teamRecordId, sidecarId)
+	routes.copy = !recordKeepsStream(auth, sidecarId, *teamRecordId)
 	routes.vaultEntry = !teamOnly && !recordKindTeamOnlyInTeamMode(kind)
 	if !routes.vaultEntry && !routes.copy {
 		// T alone from a sidecar writing T itself, a log admin's device: nothing lands in the vault

@@ -59,6 +59,10 @@ const (
 	fakeAmdVcekName   = "SEV-VCEK"
 	fakeAmdVlekName   = "SEV-VLEK"
 	fakeAmdCspId      = "computetest-csp.example"
+	// PLATFORM_INFO's SMT_EN and ALIAS_CHECK_COMPLETE bits, and the VMPL of a report the host asked for.
+	fakeAmdPlatformSmt        = uint64(1) << 0
+	fakeAmdPlatformAliasCheck = uint64(1) << 5
+	fakeAmdHostRequestedVmpl  = uint32(0xffffffff)
 )
 
 // One family as AMD's formats write it: the product line KDS's paths and the names spell, the product name with a
@@ -277,10 +281,12 @@ func (self *FakeTeeEvidence) newSnpChip(name string, family string) (*fakeSnpChi
 		faults:  map[FakeTeeFault]bool{},
 	}
 	copy(chip.chipId[:], fakeBytes(self.seed, "tee amd chip "+name+" id", sevabi.ChipIDSize))
-	// the chip's two levels are certified up front: its own, and the stale one FakeTeeFaultTcbStale takes it back to
-	stale := tcb
+	// the chip's levels are certified up front: its own, and the ones FakeTeeFaultTcbStale and FakeTeeFaultMicrocodeLow
+	// take it back to
+	stale, staleMicrocode := tcb, tcb
 	stale.SnpSpl = self.settings.StaleSnpSpl
-	for _, level := range []sevkds.TCBVersionV0{tcb, stale} {
+	staleMicrocode.UcodeSpl = self.settings.StaleUcodeSpl
+	for _, level := range []sevkds.TCBVersionV0{tcb, stale, staleMicrocode} {
 		extensions, err := fakeAmdKdsExtensions(level, pki.productName, chip.chipId[:], "")
 		if err != nil {
 			return nil, err
@@ -381,8 +387,7 @@ func (self *FakeTeeEvidence) SnpReport(args *FakeSnpReportArgs) (*FakeSnpReport,
 	if args == nil {
 		args = &FakeSnpReportArgs{}
 	}
-	if err := fakeTeeCheckFaults(args.Faults, FakeTeeFaultDebug, FakeTeeFaultMeasurement, FakeTeeFaultTcbStale, FakeTeeFaultTcbRevoked,
-		FakeTeeFaultPckRevoked, FakeTeeFaultCollateralExpired, FakeTeeFaultCollateralAged, FakeTeeFaultReportData, FakeTeeFaultReplayedNonce); err != nil {
+	if err := fakeTeeCheckFaults(args.Faults, FakeTeeFaultsOf(sidecar.ComputePolicyCpuSnp)...); err != nil {
 		return nil, err
 	}
 	version := args.Version
@@ -444,6 +449,9 @@ func (self *FakeTeeEvidence) snpEncode(chip *fakeSnpChip, version uint32, signer
 	if fakeTeeHasFault(args.Faults, FakeTeeFaultTcbStale) {
 		certified.SnpSpl = self.settings.StaleSnpSpl
 	}
+	if fakeTeeHasFault(args.Faults, FakeTeeFaultMicrocodeLow) {
+		certified.UcodeSpl = self.settings.StaleUcodeSpl
+	}
 	claimed := certified
 	if fakeTeeHasFault(args.Faults, FakeTeeFaultTcbRevoked) {
 		claimed.SnpSpl += 1
@@ -453,7 +461,11 @@ func (self *FakeTeeEvidence) snpEncode(chip *fakeSnpChip, version uint32, signer
 	switch signer {
 	case sidecar.AttestSnpSignerVcek:
 		table.AskCert = pki.ask.Raw
-		table.VcekCert = chip.vceks[certified.Uint64()].Raw
+		vcek := chip.vceks[certified.Uint64()]
+		if vcek == nil {
+			return nil, fmt.Errorf("%w: chip %s is certified at no such TCB", ErrFakeTeeInvalid, chip.name)
+		}
+		table.VcekCert = vcek.Raw
 	case sidecar.AttestSnpSignerVlek:
 		vlek, err := self.amdVlek(pki, certified)
 		if err != nil {
@@ -467,6 +479,22 @@ func (self *FakeTeeEvidence) snpEncode(chip *fakeSnpChip, version uint32, signer
 	if chip.family == sidecar.ComputePolicyAmdMilan {
 		mitigations = 1 << 8
 	}
+	if fakeTeeHasFault(args.Faults, FakeTeeFaultMitigationMissing) {
+		// the family's older mitigation alone, where it has two
+		mitigations &= 1 << 6
+	}
+	vmpl := args.Vmpl
+	if fakeTeeHasFault(args.Faults, FakeTeeFaultHostRequested) {
+		vmpl = fakeAmdHostRequestedVmpl
+	}
+	smt := fakeTeeHasFault(args.Faults, FakeTeeFaultSmt)
+	platformInfo := uint64(0)
+	if smt {
+		platformInfo |= fakeAmdPlatformSmt
+	}
+	if !fakeTeeHasFault(args.Faults, FakeTeeFaultAliasCheck) {
+		platformInfo |= fakeAmdPlatformAliasCheck
+	}
 	raw, err := sevabi.ReportToAbiBytes(&sevpb.Report{
 		CurrentMitVector: mitigations,
 		LaunchMitVector:  mitigations,
@@ -475,18 +503,17 @@ func (self *FakeTeeEvidence) snpEncode(chip *fakeSnpChip, version uint32, signer
 		Policy: sevabi.SnpPolicyToBytes(sevabi.SnpPolicy{
 			ABIMajor:        1,
 			ABIMinor:        55,
-			SMT:             false,
-			PageSwapDisable: true,
+			SMT:             smt,
+			PageSwapDisable: !fakeTeeHasFault(args.Faults, FakeTeeFaultPageSwap),
 			SingleSocket:    args.SingleSocket,
 			Debug:           fakeTeeHasFault(args.Faults, FakeTeeFaultDebug),
 		}),
-		FamilyId:      make([]byte, sevabi.FamilyIDSize),
-		ImageId:       make([]byte, sevabi.ImageIDSize),
-		Vmpl:          args.Vmpl,
-		SignatureAlgo: sevabi.SignEcdsaP384Sha384,
-		CurrentTcb:    claimed.Uint64(),
-		// SMT off, and ALIAS_CHECK_COMPLETE
-		PlatformInfo:    1 << 5,
+		FamilyId:        make([]byte, sevabi.FamilyIDSize),
+		ImageId:         make([]byte, sevabi.ImageIDSize),
+		Vmpl:            vmpl,
+		SignatureAlgo:   sevabi.SignEcdsaP384Sha384,
+		CurrentTcb:      claimed.Uint64(),
+		PlatformInfo:    platformInfo,
 		SignerInfo:      sevabi.ComposeSignerInfo(signerInfo),
 		ReportData:      reportData[:],
 		Measurement:     measurement[:],

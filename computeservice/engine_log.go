@@ -1,8 +1,9 @@
 // ComputeServiceLog: §14.2's Logs row. One line a request: the engine's own request id, the route's name, the
 // status and code, the latency, and the opaque compute row ids its handler names (ComputeRequest.NoteRowIds). Never a
 // body, an envelope byte, a header value, a query, a path value or an address (IC-13, I-13): the line is built from
-// those fields alone, so a handler has nothing else to put on it. A route flagged NoLog, POST /v1/search/authorize,
-// leaves no line at all, its counts going to the metrics alone (§21.5), so no line ever joins a search to its network.
+// those fields alone, so a handler has nothing else to put on it. A route flagged NoLog, GET /v1/search/admission or
+// POST /v1/search/authorize, leaves no line at all, its counts going to the metrics alone (§21.5), so no line ever joins
+// a search to its network.
 //
 // The metrics are §19.8's for the block, by route name, status and code, each a closed set.
 

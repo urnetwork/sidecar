@@ -7,6 +7,8 @@ package sidecar
 import (
 	"context"
 	jsonv2 "encoding/json/v2"
+	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -31,6 +33,10 @@ type HarnessRemoteChild struct {
 	answer       string
 	leavesActs   bool
 	listeners    []func()
+	held         func()
+	// Orders the message that says how the child ended with the agent_wait that reads the same (hearRemoteChild).
+	tellLock sync.Mutex
+	told     bool
 }
 
 // Closing the link cancels a blocked command. No abort can be sent to
@@ -42,6 +48,13 @@ func (self *HarnessRemoteChild) Cancel() {
 	}
 	self.stateLock.Unlock()
 	self.cancel()
+}
+
+// Cancel, and return once the link is closed, with which its host stops the
+// child. No later start of the same work overlaps with this one's.
+func (self *HarnessRemoteChild) end() {
+	self.Cancel()
+	<-self.done
 }
 
 // Closed once the parent's check and the terminal result are final.
@@ -60,6 +73,25 @@ func (self *HarnessRemoteChild) onDone(settled func()) {
 	}
 	self.stateLock.Unlock()
 	settled()
+}
+
+// Hears each report that the host keeps the child waiting. Only the
+// scheduler listens, for a step it may give another host.
+func (self *HarnessRemoteChild) onHeld(held func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.held = held
+}
+
+// Passes on what the host reported. A child launched by name has no
+// listener and stays where its parent put it.
+func (self *HarnessRemoteChild) reportHeld() {
+	self.stateLock.Lock()
+	held := self.held
+	self.stateLock.Unlock()
+	if held != nil {
+		held()
+	}
 }
 
 // Neither an unfinished work item nor a successful unchecked answer
@@ -105,24 +137,78 @@ func (self *harnessAgent) childWindow(now, deadline time.Time) bool {
 	return true
 }
 
+// Why a child whose link this device ended gave no answer, for this device's own log: its time ran out while its parent
+// goes on. Nil where the parent or the person ended it, which each of them knows.
+func (self *HarnessRemoteChild) outOfTime() error {
+	self.stateLock.Lock()
+	stopped := self.stopped
+	self.stateLock.Unlock()
+	deadline := self.offer.Deadline
+	if stopped || self.parent.lifeCtx.Err() != nil || deadline.IsZero() || self.parent.harness.clock.Now().Before(deadline) {
+		return nil
+	}
+	return errors.New("its time ran out")
+}
+
 // This also rechecks the exact original parent after link closure,
 // before an answer can enter a model or be displayed as verified.
 func (self *HarnessRemoteChild) current(ctx context.Context) bool {
+	return self.refusal(ctx) == nil
+}
+
+// Why the parent may not have the child's answer now, for this device's own
+// log, or nil where it may.
+func (self *HarnessRemoteChild) refusal(ctx context.Context) error {
 	parent := self.parent
 	h := parent.harness
 	live, err := h.workAgent(parent.id, parent.run.Id())
-	if err != nil || live != parent || !parent.childWindow(h.clock.Now(), self.offer.Deadline) ||
-		parent.lifeCtx.Err() != nil || !self.currentGrant(ctx) || !h.childAncestry(ctx, self.offer, self.origin, self.target.CallerId) ||
-		!h.childGroupCurrent(ctx, self.offer, self.origin, self.target.CallerId, parent.spec.Program) {
-		return false
+	if err != nil || live != parent || parent.lifeCtx.Err() != nil {
+		return fmt.Errorf("%w: the parent's run is over", ErrHarnessRpcRefused)
 	}
-	return ctx.Err() == nil && self.currentGrant(ctx) && parent.lifeCtx.Err() == nil && parent.childWindow(h.clock.Now(), self.offer.Deadline)
+	if !parent.childWindow(h.clock.Now(), self.offer.Deadline) {
+		return fmt.Errorf("%w: the parent's time for it is up", ErrHarnessRpcRefused)
+	}
+	if !self.currentGrant(ctx) {
+		return fmt.Errorf("%w: the right to the host is gone", ErrHarnessRpcRefused)
+	}
+	if err := h.childAncestryRefusal(ctx, self.offer, self.origin, self.target.CallerId); err != nil {
+		return err
+	}
+	if !h.childGroupCurrent(ctx, self.offer, self.origin, self.target.CallerId, parent.spec.Program) {
+		return fmt.Errorf("%w: the parent's program is not what it was", ErrHarnessRpcRefused)
+	}
+	if ctx.Err() != nil || !self.currentGrant(ctx) || parent.lifeCtx.Err() != nil || !parent.childWindow(h.clock.Now(), self.offer.Deadline) {
+		return fmt.Errorf("%w: the parent changed meanwhile", ErrHarnessRpcRefused)
+	}
+	return nil
 }
 
 // Only the scheduler consumes a checked result. Ordinary agent_wait
 // may also read a successful bounded reply without an outcome claim.
 func (self *HarnessRemoteChild) parentAnswer(ctx context.Context) (*HarnessOrigin, string, error) {
 	return self.readAnswer(ctx, true)
+}
+
+// While the child runs, its host is one the run has work on, so the run reads
+// that host's resources. The link only reports. A plan's own steps still go
+// only to hosts the person's session is attached to.
+func (self *HarnessRemoteChild) reportHost(host *RemoteHarnessHost) func() {
+	pool := self.parent.harness.hostPool()
+	if pool == nil || host.scheduler == nil {
+		return func() {}
+	}
+	release, err := pool.attach(HarnessHostSource{
+		SidecarId: self.target.writer, Enclave: self.target.EnclaveId != (Id{}), Phone: self.target.EnclaveId == (Id{}),
+		run:     self.parent.run.Id(),
+		Allowed: self.current,
+		Sample: func(ctx context.Context) (*HarnessHostSample, error) {
+			return host.scheduler(ctx, self.target)
+		},
+	})
+	if err != nil {
+		return func() {}
+	}
+	return release
 }
 
 // Untrusted text never flows from the remote event stream. The caller
@@ -141,7 +227,7 @@ func (self *HarnessRemoteChild) readAnswer(ctx context.Context, checked bool) (*
 // are always untrusted, even for an originally untainted child (§7.10).
 func (self *HarnessRemoteChild) accept(ctx context.Context, result *harnessChildCompletion) (string, bool) {
 	parent := self.parent
-	if !result.Ended || result.Run != self.registration.Run || result.Agent != self.registration.Agent ||
+	if !result.Ended || result.Held || result.Run != self.registration.Run || result.Agent != self.registration.Agent ||
 		self.origin.Tainted && !result.Tainted || result.Marks & ^harnessMarkAll != 0 ||
 		result.Marks&self.offer.Marks != self.offer.Marks || result.Text == "" ||
 		len(result.Text) > parent.harness.settings.ResultCapByteCount || !self.current(ctx) {
@@ -169,38 +255,62 @@ func (self *HarnessRemoteChild) accept(ctx context.Context, result *harnessChild
 
 // Keep a single command outstanding. An absent result, replay for a
 // different child or unexpected event closes the link without retry.
-func (self *HarnessRemoteChild) follow(ctx context.Context, remote *HarnessRemoteSession) (string, bool) {
+// The error says why there is no answer, for this device's own log.
+func (self *HarnessRemoteChild) follow(ctx context.Context, remote *HarnessRemoteSession) (string, bool, error) {
 	h := self.parent.harness
 	if h.settings.WorkEventInterval <= 0 {
-		return "", false
+		return "", false, ErrHarnessRpcRefused
 	}
 	carried := harnessCarriedBy(self.parent)
-	for self.current(ctx) {
+	for {
+		if err := self.refusal(ctx); err != nil {
+			return "", false, err
+		}
 		cmd := NewHarnessRpcCommand(NewId().String(), HarnessRpcManageSubscribe)
-		if cmd.SetField("agents", []string{self.registration.Agent.String()}) != nil || carried.say(cmd) != nil {
-			return "", false
+		if err := errors.Join(cmd.SetField("agents", []string{self.registration.Agent.String()}), carried.say(cmd)); err != nil {
+			return "", false, err
 		}
 		response, err := remote.call(ctx, cmd, HarnessRpcManageSubscribe)
 		result := &harnessChildCompletion{}
-		if err != nil || !response.Success || jsonv2.Unmarshal(response.Data, result, jsonv2.RejectUnknownMembers(true)) != nil ||
-			result.Agent != self.registration.Agent || result.Run != self.registration.Run || !remote.allowed(ctx) ||
-			!carried.heard(result, self.offer) {
-			return "", false
+		if err != nil {
+			return "", false, fmt.Errorf("its host did not answer: %w", err)
+		}
+		if !response.Success {
+			return "", false, fmt.Errorf("%w: its host did not take its end for an answer", ErrHarnessRpcRefused)
+		}
+		if jsonv2.Unmarshal(response.Data, result, jsonv2.RejectUnknownMembers(true)) != nil ||
+			result.Agent != self.registration.Agent || result.Run != self.registration.Run {
+			return "", false, fmt.Errorf("%w: its host answered for something else", ErrHarnessRpcRefused)
+		}
+		if err := remote.refusal(ctx, remote.codec.Mode()); err != nil {
+			return "", false, fmt.Errorf("the link may not be used any more: %w", err)
+		}
+		if !carried.heard(result, self.offer) {
+			return "", false, fmt.Errorf("%w: what its host says of its work does not read", ErrHarnessRpcRefused)
 		}
 		if result.Ended {
 			self.leavesActs = result.Open
-			return self.accept(ctx, result)
+			text, checked := self.accept(ctx, result)
+			if text == "" {
+				if err := self.refusal(ctx); err != nil {
+					return "", false, err
+				}
+				return "", false, fmt.Errorf("%w: its answer was not taken here", ErrHarnessRpcRefused)
+			}
+			return text, checked, nil
 		}
 		if result.Text != "" || result.Checked || result.Tainted || result.Marks != 0 {
-			return "", false
+			return "", false, fmt.Errorf("%w: its host answered before the end", ErrHarnessRpcRefused)
+		}
+		if result.Held {
+			self.reportHeld()
 		}
 		select {
 		case <-ctx.Done():
-			return "", false
+			return "", false, ctx.Err()
 		case <-h.clock.After(h.settings.WorkEventInterval):
 		}
 	}
-	return "", false
 }
 
 // A parent can offer only currently held tools in the declared order.
@@ -229,7 +339,7 @@ func childTools(parent, asked []string) ([]string, error) {
 func (self *Harness) childOffer(ctx context.Context, parent *harnessAgent, spec *HarnessLaunchSpec) (*harnessChildOffer, error) {
 	if parent == nil || parent.harness != self || parent.run == nil || parent.run.schedule != nil || parent.run.scheduleRestricted || parent.spec == nil ||
 		spec == nil || spec.Intent != nil || spec.Paths != nil || spec.Workspace != "" || spec.Hedge != "" ||
-		spec.attemptDir != "" || spec.attemptTest != "" || parent.statusCardId == (Id{}) || parent.id != parent.run.AgentId() ||
+		spec.attemptDir != "" || spec.attemptTest != "" || spec.helps || spec.itemDir != "" || spec.itemFiles != nil || parent.statusCardId == (Id{}) || parent.id != parent.run.AgentId() ||
 		!parent.childWindow(self.clock.Now(), spec.Deadline) {
 		return nil, ErrHarnessRpcRefused
 	}
@@ -277,18 +387,64 @@ func (self *Harness) childOffer(ctx context.Context, parent *harnessAgent, spec 
 	return offer, self.launchModelCheck(ctx, parent, spec.Model)
 }
 
+// One try at an agent on another device: how far it came, for this device's
+// log, and what its parent had read as it began.
+type harnessRemoteLaunch struct {
+	step    string
+	tainted bool
+	// The host was sent the launch, and may have taken it.
+	sent bool
+}
+
+// Launches an agent on the target's device. Whatever the parent reads while the
+// launch is made, as the end of another child, taints its run, and everything
+// so far was signed and judged for an untainted one. The launch is then made
+// again from its start under the taint, with whatever that asks of the person,
+// while the host was sent nothing. A run's taint stays, so that happens once.
+func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, target RemoteHarnessTarget, spec *HarnessLaunchSpec) (*HarnessRemoteChild, error) {
+	for {
+		attempt := &harnessRemoteLaunch{step: "the host is no longer the one it was offered"}
+		launched, err := self.launchRemoteOnce(ctx, parent, target, spec, attempt)
+		if err == nil || ctx.Err() != nil {
+			return launched, err
+		}
+		again := !attempt.sent && !attempt.tainted && parent != nil && parent.run != nil && parent.run.Tainted()
+		// The agent learns only that it was refused, and this device's log why.
+		if self.log != nil {
+			next := ""
+			if again {
+				next = ", and is started again now that its parent's run is tainted"
+			}
+			self.log.Warningf("[harness]an agent for another device did not start: %s: %v%s", attempt.step, sshEnclaveLogged(err), next)
+		}
+		if again {
+			continue
+		}
+		if errors.Is(err, ErrHarnessRpcRefused) {
+			// the reason stays in the log
+			err = ErrHarnessRpcRefused
+		}
+		return nil, err
+	}
+}
+
 // The connection is pinned to the local harness, current component,
 // caller and target. The grant still needs rechecking after the reply.
-func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, target RemoteHarnessTarget, spec *HarnessLaunchSpec) (*HarnessRemoteChild, error) {
-	if len(parent.currentWork().guests) != 0 {
+func (self *Harness) launchRemoteOnce(ctx context.Context, parent *harnessAgent, target RemoteHarnessTarget, spec *HarnessLaunchSpec, attempt *harnessRemoteLaunch) (*HarnessRemoteChild, error) {
+	if parent != nil && parent.run != nil {
+		attempt.tainted = parent.run.Tainted()
+	}
+	if parent != nil && len(parent.currentWork().guests) != 0 {
+		attempt.step = "its parent works for somebody with a spending limit"
 		return nil, errHarnessGuestElsewhere
 	}
 	network, ok := self.network.(*harnessSidecarNetwork)
-	if !ok || network == nil || network.sidecar == nil || target.scope == nil || !target.currentScope() ||
+	if !ok || network == nil || network.sidecar == nil || target.scope == nil || !target.standing() ||
 		target.writer == (Id{}) || target.CallerId == (Id{}) || target.writer == target.CallerId || target.Name == "" ||
 		spec == nil || spec.Where != "" && spec.Where != target.Name {
 		return nil, ErrHarnessRpcRefused
 	}
+	attempt.step = "this device reaches no other"
 	component, err := sidecarComputeComponent[remoteHarnessComponent](network.sidecar, remoteHarnessComponentName)
 	if err != nil {
 		return nil, err
@@ -297,6 +453,7 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 	if host == nil || host.launch == nil {
 		return nil, ErrHarnessRpcRefused
 	}
+	attempt.step = "what it was asked for"
 	offer, err := self.childOffer(ctx, parent, spec)
 	if err != nil {
 		return nil, err
@@ -306,9 +463,29 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 		return nil, err
 	}
 	origin := HarnessRunOrigin(parent.run.Id(), parent.id, parent.run.Tainted())
-	if !self.childAncestry(ctx, offer, origin, target.CallerId) || !self.childGroupCurrent(ctx, offer, origin, target.CallerId, parent.spec.Program) {
-		return nil, ErrHarnessRpcRefused
+	attempt.step = "its parent's card and status"
+	if err := self.childAncestryRefusal(ctx, offer, origin, target.CallerId); err != nil {
+		// Both devices read the parent's status, which this one writes beside the parent's turns. An agent that starts
+		// another in its first turn, or right after a run before, is ahead of that write, so wait for it and check once
+		// more.
+		waited := parent.awaitRunStatus(ctx)
+		if err := self.childAncestryRefusal(ctx, offer, origin, target.CallerId); err != nil {
+			return nil, errors.Join(err, waited)
+		}
 	}
+	attempt.step = "its parent's program"
+	if err := self.childGroupRefusal(ctx, offer, origin, target.CallerId, parent.spec.Program); err != nil {
+		// Both devices read the parent's first prompt in the vault's record, which leaves this one in batches. An agent
+		// that starts another in its first turns is ahead of that, so send the record now and check once more.
+		record, sent := network.sidecar.Record()
+		if sent == nil {
+			sent = record.Flush(ctx)
+		}
+		if err := self.childGroupRefusal(ctx, offer, origin, target.CallerId, parent.spec.Program); err != nil {
+			return nil, errors.Join(err, sent)
+		}
+	}
+	attempt.step = "its reach"
 	grant := &harnessChildGrant{owner: network.sidecar, target: target, parent: parent, offer: offer}
 	if err := grant.prepare(ctx); err != nil {
 		return nil, err
@@ -332,6 +509,7 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 			}
 		}
 	}()
+	attempt.step = "the link"
 	remote, err := host.launch(life, parent, target)
 	if err != nil {
 		return nil, err
@@ -348,18 +526,33 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 	if !ok || link.grant == nil {
 		return nil, ErrHarnessRpcRefused
 	}
+	reaches := func(holds func(context.Context) bool) func(context.Context) bool {
+		return func(ctx context.Context) bool {
+			// a change of the configuration this device was only told of so far refuses nothing: it is followed first
+			return holds(ctx) && component.current() == host && target.standing() && link.grant.verifyFollowed(ctx) == nil
+		}
+	}
 	child := &HarnessRemoteChild{parent: parent, target: target, offer: offer, origin: origin, check: check, cancel: cancel, done: make(chan struct{}),
-		currentGrant: func(ctx context.Context) bool {
-			if !grant.current(ctx) {
-				return false
-			}
-			return component.current() == host && target.currentScope() && link.grant.verify() == nil
-		}}
+		currentGrant: reaches(grant.current)}
+	attempt.step = "what its approval rests on"
+	if err := grant.again(life); err != nil {
+		return nil, err
+	}
+	attempt.step = "the parent and the host as they are now"
 	cmd, err := offer.command()
 	if err != nil || !child.current(life) {
 		return nil, ErrHarnessRpcRefused
 	}
+	attempt.step = "the host's answer"
 	response, err := remote.call(life, cmd, HarnessRpcLaunchAgent)
+	var unsent *harnessRemoteUnsent
+	if errors.As(err, &unsent) {
+		// the parent's run was tainted, or the link ended, since the look at it above
+		attempt.step = "the link as the launch was to go"
+		return nil, ErrHarnessRpcRefused
+	}
+	attempt.sent = true
+	child.currentGrant = reaches(grant.stands)
 	if refused := offer.askedRefusal(life, response, err); refused != nil {
 		return nil, refused
 	}
@@ -367,10 +560,14 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 		!child.registration.valid() || !child.current(life) {
 		return nil, ErrHarnessRpcRefused
 	}
+	attempt.step = "its place in the parent's session"
 	registered := child.registration
+	if !parent.childIdFree(registered.Agent) {
+		return nil, ErrHarnessRpcRefused
+	}
 	event := &HarnessAgentLink{ChildId: registered.Agent, Name: registered.Name, Model: offer.Model, RunId: registered.Run, Where: target.Name}
 	entry := NewHarnessPiLinkEntry(NewHarnessPiEntryId(), offer.Leaf, self.clock.Now(), &HarnessPiLink{To: "child", AgentId: registered.Agent, RunId: registered.Run, Place: target.Name})
-	if err := parent.journalWith(life, entry, nil, false, ""); err != nil {
+	if err := parent.journalChild(life, entry, spec); err != nil {
 		return nil, err
 	}
 	// the child acts from the first subscription on
@@ -397,11 +594,19 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 	parent.remoteChildren[registered.Agent] = child
 	parent.stateLock.Unlock()
 	keep = true
+	unwatch := child.reportHost(host)
 	parent.emit(NewHarnessAgentSpawnedEvent(event))
 	go func() {
-		text, checked := child.follow(life, remote)
+		text, checked, err := child.follow(life, remote)
+		unwatch()
 		if life.Err() != nil {
 			text, checked = "", false
+			// the end of its link is no reason by itself
+			err = child.outOfTime()
+		}
+		if err != nil && self.log != nil {
+			// the parent is told only that no usable answer came
+			self.log.Warningf("[harness]an agent on another device gave no answer: %v", err)
 		}
 		if timer != nil {
 			timer()

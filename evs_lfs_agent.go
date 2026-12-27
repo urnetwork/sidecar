@@ -287,8 +287,8 @@ func EvsLfsConfigureClone(ctx context.Context, git *EvsGitRunner, gitDir string,
 }
 
 // Sets the command ur mount add writes into a mount's clone as its git-lfs agent: ur's absolute path, run with
-// `lfs-agent --repo=id:<repo_id>`. Unset, a mount's clone gets no agent, and pushes of git-lfs content are refused by
-// the tip check as objects that never arrived.
+// `lfs-agent --repo=<network_id>/id:<repo_id>`. Unset, a mount's clone gets no agent, and pushes of git-lfs content are
+// refused by the tip check as objects that never arrived.
 func (self *EvsMounts) SetLfsAgentPath(path string) error {
 	if path != "" && !filepath.IsAbs(path) {
 		return fmt.Errorf("%w: the git-lfs agent by a relative path", errInvalidSettings)

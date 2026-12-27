@@ -74,7 +74,7 @@ func runTestUrProcess(version string, args []string) int {
 		os.Stderr = file
 	}
 	cli := newTestUrProcessCli()
-	ctx, cancel := urSignalContext()
+	ctx, cancel := urSignalContext(context.Background())
 	defer cancel()
 	if command := os.Getenv(testUrProcessChildVariable); command != "" && slices.Contains(args, "daemon") {
 		go startTestUrChild(ctx, cli, command)
@@ -89,7 +89,7 @@ func newTestUrProcessCli() *urCli {
 		api = "http://" + testUrClosedAddress
 	}
 	cli := newUrCli()
-	cli.settings.UnitRetryInterval = 50 * time.Millisecond
+	cli.settings.UnitWaitInterval = 50 * time.Millisecond
 	cli.serviceUrls = func(settings *sidecar.SidecarSettings) error {
 		closed := "http://" + testUrClosedAddress
 		if pid, err := strconv.Atoi(os.Getenv(testUrProcessTopVariable)); err == nil {

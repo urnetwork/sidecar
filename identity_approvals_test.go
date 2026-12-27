@@ -326,3 +326,79 @@ func TestConsentedDeviceAdmitsItsMembersDevice(t *testing.T) {
 		t.Errorf("%+v", admit)
 	}
 }
+
+// An authority whose log takes one signature for another member's device.
+type testAdmitsAloneAuthority struct {
+	*testActAuthority
+	admits func(signerId Id, sidecarId Id, memberId Id) bool
+}
+
+// The test's answer.
+func (self *testAdmitsAloneAuthority) AdmissionSigning(signerId Id, sidecarId Id, memberId Id) SidecarAdmissionSigning {
+	return SidecarAdmissionSigning{Counts: self.admits(signerId, sidecarId, memberId), SignaturesNeeded: 1}
+}
+
+// None waits.
+func (self *testAdmitsAloneAuthority) AdmissionProposals() []*SidecarAdmissionProposal {
+	return nil
+}
+
+// INST-9, owner decision 110: an admin's device admits another member's new device with the one signature the log
+// takes. A device the log would refuse is offered Deny alone, and so is one that is consented for nobody and asks
+// about its own member's device, and a read_only one.
+func TestAnAdminsDeviceAdmitsAnotherMembersDevice(t *testing.T) {
+	for _, row := range []struct {
+		name     string
+		admits   bool
+		own      bool
+		readOnly bool
+		want     error
+	}{
+		{name: "an admin", admits: true},
+		{name: "a member", want: ErrSidecarApprovalNotEligible},
+		{name: "an admin's own, not consented", admits: true, own: true, want: ErrSidecarApprovalNotEligible},
+		{name: "an admin's page", admits: true, readOnly: true, want: ErrSidecarApprovalNotEligible},
+	} {
+		world := newAlarmTestWorld(t)
+		signerId, newDevice, memberId := world.sidecar.currentIdentity().SidecarId, NewId(), NewId()
+		if row.own {
+			memberId = world.memberId
+		} else {
+			// a device of theirs that can confirm the new one: a member's first takes an invite
+			standing := NewId()
+			world.admit(standing, memberId)
+			world.authority.consents[[2]Id{standing, memberId}] = true
+		}
+		if row.readOnly {
+			world.authority.sidecars[signerId].Row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
+		}
+		t.Cleanup(world.sidecar.InstallAuthority(&testAdmitsAloneAuthority{testActAuthority: world.authority, admits: func(signer Id, sidecarId Id, member Id) bool {
+			return row.admits && signer == signerId && sidecarId == newDevice && member == memberId
+		}}))
+		approvalId, err := world.sidecar.OpenAdmission(&SidecarAdmissionRequest{SidecarId: newDevice, MemberId: memberId, IdentityPublicKey: bytes.Repeat([]byte{9}, bridge.SigningPublicKeySize)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		items, err := world.sidecar.PendingApprovals()
+		if err != nil || len(items) != 1 || slices.Contains(items[0].Decisions, SidecarDecisionApprove) != (row.want == nil) {
+			t.Fatalf("%s: the list holds %+v, %v", row.name, items, err)
+		}
+		if err := world.sidecar.DecideApproval(t.Context(), approvalId, SidecarDecisionApprove, SidecarActConfirmed, nil); !errors.Is(err, row.want) {
+			t.Fatalf("%s approves: %v, want %v", row.name, err, row.want)
+		}
+		posted := postedStatements(t, world.sidecar)
+		if row.want != nil {
+			if len(posted) != 0 {
+				t.Errorf("%s signed %d statements", row.name, len(posted))
+			}
+			continue
+		}
+		admit := &protocol.SidecarAdmit{}
+		if len(posted) != 1 || bridge.SignedType(posted[0].GetType()) != bridge.SignedType_SIGNED_SIDECAR_ADMIT || proto.Unmarshal(posted[0].GetBody(), admit) != nil {
+			t.Fatalf("%s: %+v", row.name, posted)
+		}
+		if !bytes.Equal(admit.GetSidecarId(), newDevice.Bytes()) || !bytes.Equal(admit.GetMemberId(), memberId.Bytes()) {
+			t.Errorf("%s: %+v", row.name, admit)
+		}
+	}
+}

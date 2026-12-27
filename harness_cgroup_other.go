@@ -2,7 +2,5 @@
 
 package sidecar
 
-import "os/exec"
-
 // Other hosts use their own native priority classes.
-func harnessEngineGroup(command *exec.Cmd) func() { return func() {} }
+func harnessEngineGroup(pid int) func() { return func() {} }

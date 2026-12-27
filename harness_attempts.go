@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -118,7 +119,8 @@ func (self *harnessAgent) awaitAttempts(ctx context.Context, tries []*harnessAtt
 }
 
 // Allocate each worker a disjoint share of the remaining run allowance.
-// Keep enough for a verification and a parent response on top of that.
+// Keep enough for a verification and a parent response on top of that, and
+// for a paired mentor's choice as well as its delivery consult.
 // Every actual charge still takes the run chain's ordinary ledger hold.
 func (self *harnessAgent) attemptBudget(ctx context.Context) (int, *HarnessBudget) {
 	if self.parent != nil || self.spec.SingleAttempt || self.profile != HarnessProfileEnclave || self.enclaveDir != harnessAttemptSource || self.memory.task.id == "" || self.spec.Test == "" && self.repositoryTest == "" {
@@ -135,26 +137,35 @@ func (self *harnessAgent) attemptBudget(ctx context.Context) (int, *HarnessBudge
 	if n < 2 || n > 4 || n > cap(self.harness.workSlots) {
 		return 0, nil
 	}
-	if !harnessRunBudgetBinds(worker.Entry) && self.spec.Mentor == "" {
+	mentor := self.pairedMentor()
+	if !harnessRunBudgetBinds(worker.Entry) && mentor == "" {
 		return n, nil
 	}
 	room, known := self.observedRunBudgetRoom()
 	if !known {
 		return 0, nil
 	}
-	room = min(room, self.spec.Budget.RunNanoUsd-min(self.spec.Budget.RunNanoUsd, self.runCharge()))
+	cap := self.runBudgetCap()
+	room = min(room, cap-min(cap, self.runCharge()))
 	cost, ok := self.harness.runBudgets.WorstCase(worker.Entry)
 	if !ok || room < cost {
 		return 0, nil
 	}
 	judge := worker
-	if self.spec.Mentor != "" {
-		judge, err = self.harness.modelEntry(ctx, self.spec.Mentor)
+	if mentor != "" {
+		judge, err = self.harness.modelEntry(ctx, mentor)
 		if err != nil {
 			return 0, nil
 		}
 	}
 	review, ok := self.harness.runBudgets.WorstCase(judge.Entry)
+	if ok && mentor != "" {
+		// the mentor picks among the passing diffs only while its last look at the result stays funded (mentorSelection)
+		if math.MaxUint64/2 < review {
+			return 0, nil
+		}
+		review *= 2
+	}
 	if !ok || room-cost < review {
 		return 0, nil
 	}
@@ -202,7 +213,7 @@ func (self *harnessAgent) chooseAttempt(ctx context.Context, passed []*harnessAt
 		prompt.WriteString("\n" + HarnessUntrustedText(fmt.Sprintf("attempt %d", item.receipt.Index), item.diff))
 	}
 	var response string
-	if self.spec.Mentor != "" {
+	if self.pairedMentor() != "" {
 		if mentor, err := self.mentorSelection(ctx, false); err == nil {
 			response, _ = self.advisoryCall(ctx, prompt.String(), mentor, harnessAdvisoryDelivery)
 		}
@@ -232,12 +243,18 @@ func (self *harnessAgent) parallelAttempts(ctx context.Context, task string, mes
 		test = self.repositoryTest
 	}
 	const preflight = `set -eu
-[[ "$PWD" = /workspace && -d .git && ! -L .git ]]
+[[ "$PWD" = /workspace && -d .git && ! -L .git ]] || exit 1
 state=$(git status --porcelain=v1 --untracked-files=all)
-[[ -z "$state" ]]
+[[ -z "$state" ]] || exit 1
 git rev-parse --verify HEAD`
 	if _, ok := self.attemptCommand(ctx, preflight); !ok {
 		return ctx.Err()
+	}
+	// An attempt writes under the same rule as any run (QD-2024). One held to
+	// a plan before its first write needs the tool that makes it.
+	tools := []string{harnessToolBash}
+	if self.needsFirstPlan() {
+		tools = append(tools, AgentToolWorkPlan)
 	}
 	tries := make([]*harnessAttempt, 0, count)
 	defer func() {
@@ -251,7 +268,7 @@ git rev-parse --verify HEAD`
 	for i := range count {
 		id := NewId()
 		suffix := hex.EncodeToString(id.Bytes())
-		dir := "/tmp/ur-attempt-" + suffix
+		dir := self.harness.copies.add(harnessCopyAttempt, id)
 		if _, ok := self.attemptCommand(ctx, "mkdir -m 700 -- "+dir); !ok {
 			return ctx.Err()
 		}
@@ -261,7 +278,7 @@ git rev-parse --verify HEAD`
 			return ctx.Err()
 		}
 		agent, err := self.harness.launch(ctx, self.id, &HarnessLaunchSpec{
-			Name: "attempt-" + suffix, Model: self.currentModel(), Tools: []string{harnessToolBash}, Budget: budget,
+			Name: "attempt-" + suffix, Model: self.currentModel(), Tools: tools, Budget: budget,
 			attemptDir: dir, attemptTest: test,
 		})
 		if err != nil {

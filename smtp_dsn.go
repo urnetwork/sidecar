@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 var errSmtpDsn = errors.New("smtp dsn: nothing to report")
@@ -34,7 +35,7 @@ type SmtpDsnRecipient struct {
 	Address string
 	// RFC 3463's enhanced status, a 5.x.x: 5.0.0 for the MX's own refusal, 5.7.10 for TLS that could not be
 	// authenticated (SmtpTlsRefusalStatus), 5.7.30 for a missing REQUIRETLS extension, 5.3.4 for a message
-	// too large, 4.4.7 for one that timed out, 4.4.2 for one whose server never answered.
+	// too large, 5.1.3 for an address no RCPT carries, 4.4.7 for one that timed out, 4.4.2 for one whose server never answered.
 	Status string
 	// The MX's reply code, when it refused the recipient; 0 otherwise.
 	ReplyCode uint32
@@ -128,18 +129,26 @@ func (self *SmtpDsn) Encode() ([]byte, error) {
 	line("")
 
 	// the account
-	line("--" + self.Boundary)
-	line("Content-Type: text/plain; charset=us-ascii")
-	line("")
-	line(self.summary())
+	account := []string{self.summary()}
 	if self.Reason != "" {
-		line("")
-		line(clean(self.Reason))
+		account = append(account, "", clean(self.Reason))
+	}
+	account = append(account, "", "Recipients:")
+	for _, recipient := range self.Recipients {
+		account = append(account, "  "+clean(recipient.Address))
+	}
+	line("--" + self.Boundary)
+	if strings.ContainsFunc(strings.Join(account, ""), func(r rune) bool { return utf8.RuneSelf <= r }) {
+		// an address no RCPT carries may hold letters outside ASCII (SmtpSender.refuseUnsendable), which a mail client
+		// reads as others under us-ascii
+		line("Content-Type: text/plain; charset=utf-8")
+		line("Content-Transfer-Encoding: 8bit")
+	} else {
+		line("Content-Type: text/plain; charset=us-ascii")
 	}
 	line("")
-	line("Recipients:")
-	for _, recipient := range self.Recipients {
-		line("  " + clean(recipient.Address))
+	for _, text := range account {
+		line(text)
 	}
 	line("")
 
@@ -186,6 +195,8 @@ func smtpDsnStatusOfReply(code uint32) string {
 const (
 	// RFC 8689: the MX did not advertise REQUIRETLS after STARTTLS.
 	smtpDsnStatusRequireTlsMissing = "5.7.30"
+	// An address no RCPT of ours carries: bad destination mailbox address syntax.
+	smtpDsnStatusBadAddress = "5.1.3"
 	// A message too large for the system: too_large.
 	smtpDsnStatusTooLarge = "5.3.4"
 	// Delivery time expired: given up at 5 days.

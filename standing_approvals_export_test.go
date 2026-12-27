@@ -92,7 +92,7 @@ func NewStandingFinishForTest(t *testing.T, host *Sidecar, clock Clock) *Standin
 			return host.Authorize(ctx, action, nil)
 		},
 	}}}
-	t.Cleanup(host.RegisterEffectLookup(SidecarActionThreadsFinish, threadFinishLookup))
+	t.Cleanup(host.RegisterEffectLookup(SidecarActionThreadsFinish, harness.threadFinishLookup))
 	return &StandingFinishForTest{t: t, harness: harness, store: store, runner: runner}
 }
 

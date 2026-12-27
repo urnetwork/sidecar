@@ -157,6 +157,9 @@ type AclDecision struct {
 	Rule *protocol.AclRule
 	// For an access-log row or an EvsShare, the position of the entry that carried it (§8.8).
 	At uint64
+	// Where Rule allowed a sidecar, the end of that sidecar's own admission in Unix milliseconds, 0 for one with none: from
+	// then on it is denied whatever end Rule has.
+	SubjectExpires int64
 }
 
 // A refusal.
@@ -259,9 +262,15 @@ func (self *AclState) resolveMaker(sidecarId Id, nowMs int64) aclResolved {
 
 // The hard deny the state shows for a sidecar at nowMs, or zero.
 func (self *aclSidecarState) hardDeny(nowMs int64) AclReason {
-	switch {
-	case !self.valid || self.memberGone:
+	if !self.valid || self.memberGone {
 		return AclReasonUnadmitted
+	}
+	return self.standingDeny(nowMs)
+}
+
+// What ended or stopped an admission at nowMs, or zero. It takes the row's shape as judged by the caller.
+func (self *aclSidecarState) standingDeny(nowMs int64) AclReason {
+	switch {
 	case self.revoked:
 		return AclReasonRevoked
 	case self.notAfterMs != 0 && self.notAfterMs <= nowMs:
@@ -460,7 +469,7 @@ func (self *AclState) nextSubjectRule(source *aclResolved, destination *aclResol
 			word &= ^uint64(0) << (uint32(from) & 63)
 		}
 		if source.sidecar != nil {
-			word &= source.sidecar.srcRules[w]
+			word &= source.sidecar.sourceRules(w, actions)
 		}
 		if destination.sidecar != nil {
 			candidates := uint64(0)
@@ -559,7 +568,7 @@ func (self *AclState) nextResourceRule(resolved *aclResolved, nowMs int64, actio
 			word &= ^uint64(0) << (uint32(from) & 63)
 		}
 		if resolved.sidecar != nil {
-			word &= resolved.sidecar.srcRules[w]
+			word &= resolved.sidecar.sourceRules(w, 1<<uint32(action))
 		}
 		for word != 0 {
 			bit := bits.TrailingZeros64(word)
@@ -588,6 +597,11 @@ func (self *AclState) resolvedResourceDecision(resolved *aclResolved, nowMs int6
 		return aclDeny(resolved.deny)
 	}
 	if rule := self.findResourceRule(resolved, nowMs, action, match); rule != nil {
+		if resolved.sidecar != nil {
+			decision := aclAllowRule(rule)
+			decision.SubjectExpires = resolved.sidecar.notAfterMs
+			return decision
+		}
 		return aclAllowRule(rule)
 	}
 	return aclDeny(AclReasonNoGrant)

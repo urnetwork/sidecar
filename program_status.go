@@ -302,6 +302,10 @@ func (self *ProgramList) runProjection(read *programListRead, program Id, run *p
 	entryId := Id{}
 	if run.entry != nil {
 		entryId = run.entry.agentId
+		if run.entry.measured != nil {
+			// the Harness measures an agent under its own id, not its card's
+			entryId = run.entry.measured.AgentId
+		}
 	}
 	projection := ProjectAgentWorkRun(run.runId, entryId, members, nil)
 	// A pause belongs to the program once, including without a run. It has no measured
@@ -362,7 +366,7 @@ func (self *programListRead) agentsRead() bool {
 
 // The program's status (see the file header). ErrProgramNotFound for an id the member has no definition of.
 func (self *ProgramList) Status(ctx context.Context, id Id) (*ProgramStatus, error) {
-	read, err := self.read(ctx, false)
+	read, err := self.look(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -381,7 +385,7 @@ func (self *ProgramList) Status(ctx context.Context, id Id) (*ProgramStatus, err
 
 // Every program's status, from one read.
 func (self *ProgramList) Statuses(ctx context.Context) (*ProgramStatusView, error) {
-	read, err := self.read(ctx, false)
+	read, err := self.look(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -418,7 +422,22 @@ func programStatusPlan(run *programStatusRun) *AgentWorkSnapshot {
 	return nil
 }
 
-// Fills a page's status, its shown run's plan, and each run's busy state, waits on the person and progress.
+// The devices none of the run's agents can be reached on, each once, in the projection's order.
+func programStatusUnreachable(run *programStatusRun, projection *AgentWorkRunProjection) []ProgramListPlace {
+	places := []ProgramListPlace{}
+	for _, id := range projection.OfflineDevices {
+		index := slices.IndexFunc(run.agents, func(agent *programLiveAgent) bool { return agent.place.SidecarId == id })
+		if 0 <= index {
+			place := run.agents[index].place
+			place.Running = 0
+			places = append(places, place)
+		}
+	}
+	return places
+}
+
+// Fills a page's status, its shown run's plan, the devices that run has and can't be reached on, and each run's busy
+// state, waits on the person and progress.
 func (self *ProgramList) pageStatus(read *programListRead, page *ProgramPage, program Id, agents []*programLiveAgent) {
 	if !read.agentsRead() {
 		return
@@ -433,6 +452,10 @@ func (self *ProgramList) pageStatus(read *programListRead, page *ProgramPage, pr
 	runs := programStatusRuns(mine)
 	selected := programStatusSelected(runs)
 	page.Work = programStatusPlan(selected)
+	if selected != nil {
+		projection := self.runProjection(read, program, selected, true)
+		page.Unreachable = programStatusUnreachable(selected, &projection)
+	}
 	for _, pageRun := range page.Runs {
 		index := slices.IndexFunc(runs, func(run *programStatusRun) bool { return run.runId == pageRun.RunId })
 		if pageRun.RunId == (Id{}) || index < 0 {
@@ -454,7 +477,7 @@ func (self *ProgramList) Items(ctx context.Context, id Id, args *ProgramItemsArg
 	if args == nil || args.Step == "" {
 		return nil, fmt.Errorf("%w: name the step whose items to list", ErrProgramInvalid)
 	}
-	read, err := self.read(ctx, false)
+	read, err := self.look(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -505,6 +528,10 @@ func programLocalAgentsOf(harness *Harness, sidecarId Id) []*ProgramLocalAgent {
 		}
 		if inner, ok := agent.(*harnessAgent); ok && !inner.isClosed() {
 			agentId, runId := inner.id, inner.run.Id()
+			local.billingAgentId, local.subagent, local.cardId = agentId, inner.spec.Asker != nil, inner.statusCardId
+			if billing := inner.run.billingAgentId; billing != nil && *billing != (Id{}) {
+				local.billingAgentId = *billing
+			}
 			member, _, _ := inner.workMember(at)
 			member.DeviceId = sidecarId
 			if inner.workEntryAgent() == inner {
@@ -517,7 +544,7 @@ func programLocalAgentsOf(harness *Harness, sidecarId Id) []*ProgramLocalAgent {
 				}
 			}
 			local.RunId, local.Measured = runId, &member
-			local.charge = inner.completedProgramCharge()
+			local.charge, local.started = inner.completedProgramCharge(), inner.meterStarted()
 		}
 		agents = append(agents, local)
 	}

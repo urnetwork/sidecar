@@ -22,6 +22,10 @@
 // over any card of the member, a removed device's for one, is passed over with none of its bytes read, so however many it
 // wrote it cannot hide the card below them.
 //
+// What a device of the member wrote of its own cards, or retired, before the member removed or lost it is passed over
+// too, since its agents ended with it, but raises no alarm: it broke no rule, and removing a computer would else alarm
+// once for every version its agents' cards ever had. A compromised device's versions alarm.
+//
 // The taken version's push provenance rides with the card (AgentCardRead.Provenance): what §20.6's stubs judge its
 // text's trust by (SKILL-M11-03). An enclave's agents' cards are held to any incarnation of that enclave, the one that
 // wrote a version revoked since or not, and a new incarnation's takeover of a card is taken as its agent's own
@@ -49,12 +53,18 @@ type AgentsAuthority interface {
 	// Whether the sidecar is an untagged device the config consents for memberId (§8.5's consented(d, M)): who writes
 	// the person's me card and retires an idle one.
 	UntaggedConsented(sidecarId Id, memberId Id) bool
+	// Whether the sidecar was such a device when it signed at authPosition and was removed or lost since, false for a
+	// compromised one (AclState.ConsentedForBeforeRemoval).
+	FormerDevice(sidecarId Id, memberId Id, authPosition uint64) bool
 	// The member's agents repo: its first standing one in log order (AclState.AgentsRepo).
 	AgentsRepo(memberId Id) (Id, bool)
 	// Whether repoId is a standing agent repo the log binds to memberId (AclState.MemberAgentRepo).
 	MemberAgentRepo(memberId Id, repoId Id) bool
 	// Whether it is one whose RepoCreate filed labelMac, an agent name's keyed label (AclState.MemberAgentRepoLabeled).
 	MemberAgentRepoLabeled(memberId Id, repoId Id, labelMac []byte) bool
+	// The standing agent repo enclaveId itself created under labelMac, an agent name's keyed label
+	// (AclState.EnclaveAgentRepo): what a creation cut short, its repo still keying, goes on with. False for none.
+	EnclaveAgentRepo(enclaveId Id, labelMac []byte) (Id, bool)
 	// Whether the network's agent_repos feature is on (ConfigState.AuthFeatureOn).
 	AgentReposOn() bool
 	// Whether depositorId may deposit into repoId at now: a deposit or write right the policy gives it there, write
@@ -74,6 +84,18 @@ type AgentsAuthority interface {
 type agentsStateAuthority struct {
 	state *ConfigState
 	acl   *AclState
+}
+
+// Judgments that say which state they are at, by a value that is equal for the same state alone.
+type agentsStatedAuthority interface {
+	judgedState() any
+}
+
+var _ agentsStatedAuthority = (*agentsStateAuthority)(nil)
+
+// The state itself, which never changes once made.
+func (self *agentsStateAuthority) judgedState() any {
+	return self.state
 }
 
 // The judgments at state, or an error when its acl rows do not build.
@@ -105,6 +127,11 @@ func (self *agentsStateAuthority) UntaggedConsented(sidecarId Id, memberId Id) b
 	return self.acl.ConsentedFor(sidecarId, memberId)
 }
 
+// See AgentsAuthority.
+func (self *agentsStateAuthority) FormerDevice(sidecarId Id, memberId Id, authPosition uint64) bool {
+	return self.acl.ConsentedForBeforeRemoval(sidecarId, memberId, authPosition)
+}
+
 // The member's first standing agents repo in log order.
 func (self *agentsStateAuthority) AgentsRepo(memberId Id) (Id, bool) {
 	return self.acl.AgentsRepo(memberId)
@@ -118,6 +145,11 @@ func (self *agentsStateAuthority) MemberAgentRepo(memberId Id, repoId Id) bool {
 // Whether the log binds the standing agent repo to memberId under labelMac.
 func (self *agentsStateAuthority) MemberAgentRepoLabeled(memberId Id, repoId Id, labelMac []byte) bool {
 	return self.acl.MemberAgentRepoLabeled(memberId, repoId, labelMac)
+}
+
+// See AgentsAuthority.
+func (self *agentsStateAuthority) EnclaveAgentRepo(enclaveId Id, labelMac []byte) (Id, bool) {
+	return self.acl.EnclaveAgentRepo(enclaveId, labelMac)
 }
 
 // Whether the state's newest base turns agent_repos on.
@@ -157,6 +189,7 @@ type AgentsRepoAccess interface {
 }
 
 var _ AgentsRepoAccess = (*EvsRepo)(nil)
+var _ AgentsRepoAccess = (*HarnessAgentRepo)(nil)
 
 // One card path as a reader judged it.
 type AgentCardRead struct {
@@ -170,7 +203,7 @@ type AgentCardRead struct {
 	Provenance      *EvsPushProvenance
 	// The path's newest version, a write's base: 0 where evs shows nothing.
 	Newest uint64
-	// The versions passed over, each alarmed once a push, oldest first.
+	// The versions passed over, oldest first, each alarmed once a push but a removed device's own.
 	PassedOver []uint64
 }
 
@@ -209,9 +242,22 @@ func agentCardWriter(authority AgentsAuthority, memberId Id, card *AgentCard, si
 	return found && signerMember == memberId
 }
 
+// Whether version, which the rules do not take, is what a device of memberId since removed or lost wrote while it was
+// one: its own card, the person's me card, or the retirement of current.
+func agentCardFormerWriter(authority AgentsAuthority, memberId Id, current *AgentCard, card *AgentCard, version *EvsHistoryVersion) bool {
+	own := card.SidecarId == version.SignerSidecarId
+	if card.Person() {
+		own = card.MemberId == memberId
+	}
+	if !own && (current == nil || !agentCardRetiredOnly(current, card)) {
+		return false
+	}
+	return authority.FormerDevice(version.SignerSidecarId, memberId, version.AuthPosition)
+}
+
 // The card at name in memberId's agents repo as its rules take it (see the file header), each version passed over
-// alarmed through alarm (nil for none), read whole in one call: at most agentsWalkReadMaxCount times
-// SkillSettings.CardHistoryMaxCount versions. ErrAgentCardWithheld where the path cannot be judged whole; a path evs
+// alarmed through alarm (nil for none) but a removed device's own, read whole in one call: at most agentsWalkReadMaxCount
+// times SkillSettings.CardHistoryMaxCount versions. ErrAgentCardWithheld where the path cannot be judged whole; a path evs
 // shows nothing of reads as no card.
 func agentsReaderCheck(ctx context.Context, repo AgentsRepoAccess, authority AgentsAuthority, memberId Id, name AgentName,
 	settings *SkillSettings, alarm func(version *EvsHistoryVersion)) (*AgentCardRead, error) {

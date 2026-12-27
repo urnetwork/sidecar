@@ -25,7 +25,8 @@
 //	6 swap all  once all's shards as T lists them are held or staged and the latest set is at T
 //	7 retire    files and runs no manifest, plan or open snapshot names go
 //
-// Triggers (7.2.7): a hint or wake, leading-edge per repo over Search.HintCoalesce (QD-048); the app coming to the
+// Triggers (7.2.7): a hint or wake, leading-edge per repo over Search.HintCoalesce (QD-048); a DROP this device has
+// pinned, of which evs hints no index's lease, taken as a hint (EvsClient.noteDropped); the app coming to the
 // foreground; Search.ResyncInterval; a background window; "search more", which also asks for the all set. A round
 // that fails on a read keeps its plan and staged files and is tried again after Search.SyncRetryInterval, doubling up
 // to ResyncInterval, or at the next trigger. At most Search.SyncRoundCount rounds run at once, the most recently
@@ -42,12 +43,14 @@
 // waits for the rounds running on the refs it drops, drops with their rounds and loads held off, and resets each ref's
 // manifest, plan and version table in memory, so the next round loads the emptied cache and fetches what the drop
 // removed rather than counting it held. The caps' eviction (SearchCache.Evict) and SearchPolicy.EvictUnused tell the
-// sync nothing; a review-phase check (SEARCH-M10-19's note) asks whether they leave the same gap.
+// sync nothing: a round and "search more" judge what a manifest's files lost from the cache itself (lackingRecords), so
+// an evicted all is fetched again at the next "search more", and a lost bucket at the next round that has room for it.
 //
 // Barriers (testHookBarrier), keyed <repo>:<ref>: search.sync.replayed, .fetched (a file), .tables (the version table
 // merged), .swapped, .retired, and .drop.waiting (a cache drop waiting for the round running on the ref); and
-// search.sync.dropped, keyed by the repo a cache drop took or empty for every repo, once its reset is done. No key is
-// created, derived or unwrapped here: a fetched record opens under the keys its source gives, which the cache never
+// search.sync.dropped, keyed by the repo a cache drop took or empty for every repo, once its reset is done; and
+// search.sync.window.waiting, keyed by nothing, before a background window waits for a round another caller runs. No key
+// is created, derived or unwrapped here: a fetched record opens under the keys its source gives, which the cache never
 // keeps.
 //
 // Not here: the settings file's signer, which the view judges where it reads it (SEARCH-M10-08); indexed_through,
@@ -222,7 +225,8 @@ type searchSyncRefArgs struct {
 	// more"'s, as phones keep the team directory. Nil keeps it.
 	keepLatest func() bool
 	// Whether signer could erase the repo's documents at signedTimeMs: an admin of the repo, the directory's too
-	// (§11.12's cut and directory rows). An erasure set version from any other signer is ignored and alarmed, and the
+	// (§11.12's cut and directory rows). Asked of a set version whose push is not known a CUT, whose signer is evs's
+	// reader's to judge. An erasure set version from any other signer is ignored and alarmed, and the
 	// last set one who could signed keeps masking (§11.14's cut row). Required, so a composition cannot leave it out.
 	mayErase func(signer Id, signedTimeMs int64) bool
 }
@@ -291,8 +295,10 @@ type SearchSync struct {
 	removeDeleteHook func()
 	closed           bool
 	wake             chan struct{}
-	cancel           context.CancelFunc
-	done             chan struct{}
+	// Closed, and replaced, as each background round ends.
+	roundEnded chan struct{}
+	cancel     context.CancelFunc
+	done       chan struct{}
 }
 
 // An engine over args. Nothing runs until Start, or a caller's RunDue.
@@ -321,6 +327,8 @@ func newSearchSync(args *searchSyncArgs) (*SearchSync, error) {
 		hints:    map[Id]*searchSyncHints{},
 		repoEnds: map[Id]chan struct{}{},
 		wake:     make(chan struct{}, 1),
+
+		roundEnded: make(chan struct{}),
 	}
 	remove, err := copied.cache.AddDeleteHooks(&SearchDeleteHooks{EndRepo: engine.EndRepo})
 	if err != nil {
@@ -476,6 +484,41 @@ func (self *SearchSync) RunDue(ctx context.Context) time.Time {
 	}
 }
 
+// RunDue for a caller that ends once every followed ref had its round, as a background window does: a ref whose round
+// runs for another caller already is waited for too, and then for the round its trigger left due. Ends early with ctx.
+func (self *SearchSync) runDueWhole(ctx context.Context) {
+	for {
+		self.RunDue(ctx)
+		running, due, ended := func() (bool, bool, chan struct{}) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			now := self.args.clock.Now()
+			running, due := false, false
+			for _, ref := range self.refs {
+				if ref.running {
+					running = true
+				} else if !ref.due.IsZero() && !now.Before(ref.due) {
+					// the other caller's round ended since RunDue looked
+					due = true
+				}
+			}
+			return running, due, self.roundEnded
+		}()
+		if ctx.Err() != nil || !running && !due {
+			return
+		}
+		if due {
+			continue
+		}
+		testHookBarrier("search.sync.window.waiting", "")
+		select {
+		case <-ctx.Done():
+			return
+		case <-ended:
+		}
+	}
+}
+
 // The refs due now, claimed as running, in the order rounds take them: the most recently searched repos first, then
 // by ids, so the order reads nothing but sync state and whole repos (FI-23).
 func (self *SearchSync) dueRefs() []*searchSyncRef {
@@ -561,6 +604,8 @@ func (self *SearchSync) runRef(ctx context.Context, ref *searchSyncRef) {
 	now := self.args.clock.Now()
 	settings := self.args.settings
 	ref.running = false
+	close(self.roundEnded)
+	self.roundEnded = make(chan struct{})
 	ref.roundAt = now
 	if err != nil {
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, ErrSearchSyncUnfollowed) {
@@ -1169,6 +1214,7 @@ func searchWantedOf(file *indexFileVersion, parsed indexPath) *SearchSyncWanted 
 	return &SearchSyncWanted{
 		Path: file.path, Version: file.version, ContentSha256: file.contentSha256, ByteCount: int64(file.byteCount),
 		Partition: partition, Signer: file.signerSidecarId, CommitVersion: file.commitVersion, SignedTimeMs: file.signedTimeMs,
+		Cut: file.cut,
 	}
 }
 
@@ -1512,6 +1558,17 @@ func (self *SearchSyncSnapshot) IndexedThrough(contentRefId Id) uint64 {
 	for _, content := range self.manifest.Content {
 		if content.RefId == contentRefId {
 			return content.IndexedThrough
+		}
+	}
+	return 0
+}
+
+// How many of a content ref's pushes at or below the pin the index holds nothing of: those their writers left unindexed,
+// until a backfill reaches them.
+func (self *SearchSyncSnapshot) Unindexed(contentRefId Id) int {
+	for _, content := range self.manifest.Content {
+		if content.RefId == contentRefId {
+			return len(content.Unindexed)
 		}
 	}
 	return 0
