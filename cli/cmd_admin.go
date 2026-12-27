@@ -38,6 +38,8 @@
 //	ur admin idp readmit|repair                 somebody back in whom a removal left outside, and an Owner whom the
 //	                                            provider keeps out: the person's own sign-in in the terminal, no admin
 //	                                            token (cmd_admin_idp.go)
+//	ur admin domains [list]                     GET /network/domains: the network's own domains, a Team's or not, each
+//	                                            with whether it is verified and the record that a waiting one needs
 //	ur admin domains add|verify|remove <domain> POST /network/domain-add, domain-verify, domain-remove
 //	ur admin domain-mail <domain>               the person's own sign-in in the terminal, no admin token: the domain's mail
 //	                                            host allowed, then its DNS records (cmd_admin_domain_mail.go)
@@ -171,6 +173,7 @@ var (
 	_ = registerUrAdminPart(&urAdminPart{
 		word: "domains",
 		usage: []string{
+			"  ur admin domains [list] [--device]",
 			"  ur admin domains add <domain> [--device]",
 			"  ur admin domains verify <domain> [--device]",
 			"  ur admin domains remove <domain> [--device]",
@@ -833,7 +836,43 @@ type urAdminDomainState struct {
 	FailTime *time.Time `json:"fail_time"`
 }
 
-// ur admin domains add|verify|remove.
+// ur admin domains [list].
+func runUrAdminDomainList(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	command, err := urAdminCommand("GET", "/network/domains", nil)
+	if err != nil {
+		return err
+	}
+	result := &struct {
+		Domains     []*urAdminDomainState `json:"domains"`
+		MoreDomains bool                  `json:"more_domains"`
+	}{}
+	if err := urAdminRun(ctx, cli, options, command, result); err != nil {
+		return err
+	}
+	if len(result.Domains) == 0 {
+		cli.printf("no domain of your own yet: ur admin domains add <domain>\n")
+		return nil
+	}
+	for _, domain := range result.Domains {
+		switch {
+		case domain == nil:
+		case !domain.Verified:
+			cli.printf("%s isn't verified: publish TXT %s with the value %s, then run ur admin domains verify %s\n",
+				domain.Domain, domain.TxtName, domain.TxtValue, domain.Domain)
+		case domain.FailTime != nil:
+			cli.printf("%s is verified, but its TXT record has been missing since %s, and it goes after 7 days without it: publish TXT %s with the value %s\n",
+				domain.Domain, domain.FailTime.UTC().Format(time.RFC3339), domain.TxtName, domain.TxtValue)
+		default:
+			cli.printf("%s is verified\n", domain.Domain)
+		}
+	}
+	if result.MoreDomains {
+		cli.printf("there are more domains than shown here\n")
+	}
+	return nil
+}
+
+// ur admin domains.
 func runUrAdminDomains(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	domain, _ := options.String("<domain>")
 	path := ""
@@ -845,7 +884,7 @@ func runUrAdminDomains(ctx context.Context, cli *urCli, options docopt.Opts) err
 	case urOptionBool(options, "remove"):
 		path = "/network/domain-remove"
 	default:
-		return errors.New("ur admin domains takes add, verify or remove")
+		return runUrAdminDomainList(ctx, cli, options)
 	}
 	command, err := urAdminCommand("POST", path, map[string]any{"domain": domain})
 	if err != nil {
@@ -866,9 +905,9 @@ func runUrAdminDomains(ctx context.Context, cli *urCli, options docopt.Opts) err
 	}
 	if path == "/network/domain-remove" {
 		if result.Removed {
-			cli.printf("removed %s: its sign-ins route to no IdP from now on\n", domain)
+			cli.printf("removed %s: everything that uses it stops working, such as sites, mail and sign-in through it\n", domain)
 		} else {
-			cli.printf("the team held no %s\n", domain)
+			cli.printf("this network has no %s\n", domain)
 		}
 		return nil
 	}
@@ -876,7 +915,7 @@ func runUrAdminDomains(ctx context.Context, cli *urCli, options docopt.Opts) err
 		return fmt.Errorf("the answer to POST %s names no domain", path)
 	}
 	if result.Domain.Verified {
-		cli.printf("%s is verified: its sign-ins route to the team's IdP, and it is looked up again daily\n", result.Domain.Domain)
+		cli.printf("%s is verified, and it is looked up again daily, so keep its TXT record. A Team's sign-ins with its addresses go to the Team's provider\n", result.Domain.Domain)
 		return nil
 	}
 	cli.printf("%s is added: publish TXT %s with the value %s, then run ur admin domains verify %s\n",
