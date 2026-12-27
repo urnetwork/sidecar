@@ -136,7 +136,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"provider_key.usage", "record.log.refused", "record.log.refused.open", "settings.review", "status.versionless",
 		"storage.conflicts", "storage.conflicts.save", "takeout.measure", "takeout.status", "team.access",
 		"team.access.check", "team.access.edit.plan", "team.access.sessions.plan", "team.agents", "team.agents.answers",
-		"team.agents.page", "team.agents.use", "team.own", "team.rights.plan", "team.roles.on.plan", "team.roles.plan",
+		"team.agents.page", "team.agents.use", "team.directory", "team.directory.follow.plan", "team.own", "team.rights.plan", "team.roles.on.plan", "team.roles.plan",
 		"tls.name_choices",
 		"tls.name_check", "tls.name_forget", "tls.name_link", "tls.name_publish", "tls.name_stop", "tls.names", "tls.publish",
 		// plans of the person's own acts

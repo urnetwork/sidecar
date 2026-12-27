@@ -47,6 +47,8 @@ const (
 	HarnessSaveFactRole    = "role"
 	// An own role of the Team, by its id, the rights that it gets and loses, and how many signatures the change takes.
 	HarnessSaveFactOwnRole    = "own_role"
+	// The group at the sign-in provider that a role follows, as the policy writes it.
+	HarnessSaveFactGroup      = "group"
 	HarnessSaveFactGains      = "gains"
 	HarnessSaveFactLoses      = "loses"
 	HarnessSaveFactSignatures = "signatures_needed"
@@ -121,6 +123,8 @@ const (
 	HarnessSaveWordMemberRestored    = "member_restored"
 	HarnessSaveWordRoleChanged       = "role_changed"
 	HarnessSaveWordRightsChanged     = "rights_changed"
+	HarnessSaveWordRoleFollows       = "role_follows"
+	HarnessSaveWordRoleFollowsNone   = "role_follows_none"
 	HarnessSaveWordOwnRolesOn        = "own_roles_on"
 	HarnessSaveWordAddressMovesOn    = "address_moves_on"
 	HarnessSaveWordTeamDeleted       = "team_deleted"
@@ -674,6 +678,20 @@ func (self *harnessSaveFacts) change(view *TeamAccessView, names map[Id]string, 
 		for _, person := range change.People {
 			self.part(HarnessSaveWordRightsChanged, "what a role may do changes").ownRole(view, *change.RoleId).person(view, person.MemberId).
 				rights(HarnessSaveFactGains, person.Gains).rights(HarnessSaveFactLoses, person.Loses)
+		}
+	case TeamAccessChangeRoleFollow:
+		if change.Follows {
+			self.part(HarnessSaveWordRoleFollows, "a role is taken from who leaves a group at the sign-in provider")
+		} else {
+			self.part(HarnessSaveWordRoleFollowsNone, "a role follows no group at the sign-in provider any more")
+		}
+		if change.RoleId != nil {
+			self.ownRole(view, *change.RoleId)
+		} else {
+			self.role(HarnessSaveFactRole, change.Role)
+		}
+		if change.FollowGroup != "" {
+			self.add(HarnessSaveFactGroup, HarnessSaveFactGroup, approvalFactText(HarnessSaveFactGroup, change.FollowGroup)...)
 		}
 	case TeamAccessChangeDeviceAdmit:
 		self.part(HarnessSaveWordDeviceAdmitted, "a device is let in").devices(ApprovalLineDevice, names, *change.SidecarId)

@@ -19,6 +19,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -52,10 +53,15 @@ type DirectoryRole struct {
 	Signed bool   `json:"signed,omitempty"`
 	// it lets its people manage something, or is a built-in one
 	Manages bool `json:"manages,omitempty"`
+	// an own role's id, its group in the policy, and the rights that the log gives with everybody who holds them
+	RoleId      *Id      `json:"role_id,omitempty"`
+	PolicyGroup string   `json:"policy_group,omitempty"`
+	Rights      []string `json:"rights,omitempty"`
+	HolderIds   []Id     `json:"holder_ids,omitempty"`
 
-	role       ConfigFollowRole
-	policyName string
-	memberIds  []Id
+	role ConfigFollowRole
+	// who has the role by the policy, or has the built-in one
+	memberIds []Id
 }
 
 // A group, and the role that follows it.
@@ -80,6 +86,8 @@ type DirectoryRolePerson struct {
 	RoleKey     string `json:"role_key"`
 	SinceMillis int64  `json:"since_millis"`
 	Reason      string `json:"reason,omitempty"`
+	// Leaving: the addresses by which the role's group in the policy names them
+	PolicyEmails []string `json:"policy_emails,omitempty"`
 }
 
 // All of it at one state.
@@ -125,8 +133,12 @@ func (self *Sidecar) readDirectoryRoles(groups *DirectoryGroups) (*directoryRole
 		case held.Kind == TeamAccessRoleBuiltIn && ConfigRoleCanFollow(TeamAccessRoleOf(held.Name)):
 			role.role, role.Manages = ConfigFollowRole{BuiltIn: TeamAccessRoleOf(held.Name)}, true
 		case held.Kind == TeamAccessRoleOwn && held.Group != "":
-			role.role, role.policyName = ConfigFollowRole{RoleId: *held.RoleId}, held.Group
-			role.Manages = read.state.roleRights[*held.RoleId].GetRights() != 0
+			row := read.state.roleRights[*held.RoleId]
+			role.role, role.RoleId, role.PolicyGroup = ConfigFollowRole{RoleId: *held.RoleId}, held.RoleId, held.Group
+			role.Manages, role.Rights = row.GetRights() != 0, MemberRights(row.GetRights()).Names()
+			for _, memberBytes := range row.GetMemberIds() {
+				role.HolderIds = append(role.HolderIds, Id(memberBytes))
+			}
 		default:
 			continue
 		}
@@ -152,7 +164,7 @@ func (self *directoryRolesRead) role(key string) *DirectoryRole {
 // Whether the member has the role's part in the policy, and its part in the log. A part that the role doesn't have is
 // one that everybody has.
 func (self *directoryRolesRead) holds(role *DirectoryRole, memberId Id) (inPolicy bool, inLog bool) {
-	inPolicy = role.policyName == "" || slices.Contains(role.memberIds, memberId)
+	inPolicy = role.PolicyGroup == "" || slices.Contains(role.memberIds, memberId)
 	if role.role.BuiltIn == bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED && self.state.roleRights[role.role.RoleId].GetRights() == 0 {
 		return inPolicy, true
 	}
@@ -161,7 +173,7 @@ func (self *directoryRolesRead) holds(role *DirectoryRole, memberId Id) (inPolic
 
 // Whether the member has anything of the role.
 func (self *directoryRolesRead) holdsAny(role *DirectoryRole, memberId Id) bool {
-	return role.policyName != "" && slices.Contains(role.memberIds, memberId) || self.state.followRoleHeld(role.role, memberId)
+	return role.PolicyGroup != "" && slices.Contains(role.memberIds, memberId) || self.state.followRoleHeld(role.role, memberId)
 }
 
 // Whether a change of who has the role waits for its signatures.
@@ -231,6 +243,12 @@ func (self *directoryRolesRead) differ(role *DirectoryRole, group *DirectoryGrou
 			if inPolicy && inLog {
 				continue
 			}
+			for _, address := range self.view.memberAddresses(person.MemberId) {
+				if strings.EqualFold(address, person.Email) {
+					// as the policy writes it already
+					row.Email = address
+				}
+			}
 			row.Reason = self.notGivable(role, person.MemberId)
 			waiting = append(waiting, row)
 			continue
@@ -247,6 +265,7 @@ func (self *directoryRolesRead) differ(role *DirectoryRole, group *DirectoryGrou
 			// the devices are about to end it
 			continue
 		}
+		row.PolicyEmails = self.policyEmails(role, person.MemberId)
 		leaving = append(leaving, row)
 	}
 	return waiting, leaving

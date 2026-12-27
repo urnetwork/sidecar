@@ -573,7 +573,7 @@ func (self *TeamAccessView) followedGroup(role ConfigFollowRole) string {
 
 // The key under which a role's own access is listed.
 func teamAccessOwnRoleKey(roleId Id) string {
-	return "role:" + roleId.String()
+	return teamAccessOwnRolePrefix + roleId.String()
 }
 
 // A role's key by its entry in the policy: an own one's, or a built-in one's.
@@ -583,6 +583,8 @@ func (self *AclOwnRole) key() string {
 	}
 	return teamAccessOwnRoleKey(self.Id)
 }
+
+const teamAccessOwnRolePrefix = "role:"
 
 // A tag role's key by its atom, empty for a tag the head's table does not hold.
 func (self *TeamAccessView) tagKey(tagBytes []byte) string {

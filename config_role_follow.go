@@ -31,6 +31,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -112,6 +113,13 @@ func (self *ConfigState) RoleFollows() []*bridge.RoleFollowRow {
 		rows = append(rows, self.roleFollows[role])
 	}
 	return rows
+}
+
+// Whether api tells this sidecar of the groups at the sign-in provider (GET /sidecar/directory-groups): a standing device
+// of an Owner or Admin, whose signature counts, or the scim_signer.
+func (self *ConfigState) DirectoryGroupsReader(sidecarId Id, at time.Time) bool {
+	return self.ScimSignerStanding(sidecarId, at) ||
+		len(self.countedAt([]ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}}, ConfigTargets{}, at.UnixMilli())) == 1
 }
 
 // The hash by which a RoleFollow names a group, "group:<name>@<domain>" as the policy writes it. Empty for none.

@@ -204,9 +204,9 @@ func (self *Sidecar) leaveDirectoryRoles(ctx context.Context, groups *DirectoryG
 			if person.In || read.state.Member(person.MemberId) == nil {
 				continue
 			}
-			if role.policyName != "" {
+			if role.PolicyGroup != "" {
 				for _, email := range read.policyEmails(role, person.MemberId) {
-					edits = append(edits, &AclPolicyEdit{Act: AclPolicyEditPersonRemove, Group: role.policyName, Email: email})
+					edits = append(edits, &AclPolicyEdit{Act: AclPolicyEditPersonRemove, Group: role.PolicyGroup, Email: email})
 				}
 			}
 			if !read.state.followRoleHeld(role.role, person.MemberId) || max(maxCount, 1) <= pass.Left {
@@ -233,8 +233,11 @@ func (self *Sidecar) leaveDirectoryRoles(ctx context.Context, groups *DirectoryG
 // The addresses by which the role's group in the policy names the member.
 func (self *directoryRolesRead) policyEmails(role *DirectoryRole, memberId Id) []string {
 	emails := []string{}
+	if role.PolicyGroup == "" {
+		return emails
+	}
 	for _, held := range self.view.roles {
-		if held.Kind != TeamAccessRoleGroup || held.Key != role.policyName {
+		if held.Kind != TeamAccessRoleGroup || held.Key != role.PolicyGroup {
 			continue
 		}
 		for _, person := range held.People {
