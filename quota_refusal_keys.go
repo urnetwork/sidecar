@@ -33,9 +33,6 @@ const (
 // connections (owner decision 1515). A device counts once, with everything that runs on it.
 const QuotaLimitKeyConcurrentClients = "concurrent_clients"
 
-// The most top-level clients a network may have made, connected or not: a guard against abuse, equal on every plan.
-const QuotaLimitKeyTopLevelClients = "top_level_client_limit"
-
 // One key of the list.
 type QuotaRefusalKey struct {
 	Key string
@@ -49,7 +46,6 @@ type QuotaRefusalKey struct {
 // Every key a refusal can carry, in the order a person meets them.
 var QuotaRefusalKeys = []QuotaRefusalKey{
 	{Key: QuotaLimitKeyConcurrentClients, Help: QuotaRefusalHelpFree},
-	{Key: QuotaLimitKeyTopLevelClients, Help: QuotaRefusalHelpFree},
 	{Key: "config_admissions", Help: QuotaRefusalHelpFree},
 	{Key: "storage", Help: QuotaRefusalHelpFree},
 	{Key: "compute_balance", Help: QuotaRefusalHelpPay},
