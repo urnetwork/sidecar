@@ -89,6 +89,8 @@ type ApprovalRequestRow struct {
 	// The person started the act themselves, by this computer's own knowledge at the filing (person_start.go). The
 	// request doesn't say it.
 	Person bool `json:"person,omitempty"`
+	// When it was filed for a person, by this device's clock, 0 where the row doesn't say.
+	Millis int64 `json:"millis,omitempty"`
 }
 
 // See ApprovalLedgerRowBody.
@@ -199,9 +201,11 @@ type ApprovalLedgerState struct {
 	ApprovalId Id
 	// Every row, in the order appended, kinds this build does not know included.
 	Rows []*ApprovalLedgerRow
-	// The first request row's ApprovalRequest, nil for none, and whether the person started its act (ApprovalRequestRow).
-	Request []byte
-	Person  bool
+	// The first request row's ApprovalRequest, nil for none, whether the person started its act, and when it was filed
+	// (ApprovalRequestRow).
+	Request       []byte
+	Person        bool
+	RequestMillis int64
 	// Each decision row's Signed, in order.
 	Decisions [][]byte
 	// In use_index order, each action once.
@@ -244,7 +248,7 @@ func foldApprovalLedger(approvalId Id, encodedRows [][]byte) (*ApprovalLedgerSta
 		case ApprovalLedgerRequest:
 			body := &ApprovalRequestRow{}
 			if err = json.Unmarshal(row.Body, body); err == nil && state.Request == nil {
-				state.Request, state.Person = body.Request, body.Person
+				state.Request, state.Person, state.RequestMillis = body.Request, body.Person, body.Millis
 			}
 		case ApprovalLedgerDecision:
 			body := &ApprovalDecisionRow{}

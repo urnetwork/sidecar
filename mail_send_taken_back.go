@@ -4,6 +4,8 @@
 // already (owner decisions 280 and 1562): the approval of a recipient (mail_approved.go) lets new mail to them pass, not
 // what the person stopped. Beside it, a send that waited for its own yes asks anew by mail_send_stands.go.
 //
+//	where     each place that lets a mail go at once by an approved recipient, and §16.6's gate for every other way: a
+//	          template's uses, a schedule and an older approval (SidecarEffectTakenBack). A paired device asks its receiver
 //	who       an agent, a Go app, a program, or a caller nobody can tell. The person's own press (person_start.go) goes, and
 //	          so does a submission, whose message names no send that anybody could take back
 //	what      exactly the same mail: under the first one's Message-ID and time, the draft makes the bytes of its sent copy.
@@ -54,19 +56,20 @@ type mailTakenBackSend struct {
 	sendId    Id
 }
 
-// Whether draft, as plan sends it, is a message that the person took back and that wasn't sent since (see the file header).
-func (self *MailClient) sendTakenBack(ctx context.Context, plan *mailSendPlan, draft *MailSendArgs) bool {
+// Whether draft, as plan sends it, is a message that the person took back and that wasn't sent since, or nobody can tell
+// (see the file header), and when it was taken back, the zero time where that isn't known.
+func (self *MailClient) sendTakenBackAt(ctx context.Context, plan *mailSendPlan, draft *MailSendArgs) (bool, time.Time) {
 	domains := mailRecipientDomains(plan.outsideRecipients())
 	if draft == nil || len(domains) == 0 || personStartsKind(ctx, SidecarActionMail) {
-		return false
+		return false, time.Time{}
 	}
 	mailbox, _, err := self.sendMailbox()
 	if errors.Is(err, ErrMailNoMailbox) {
 		// it keeps no send that anybody could take back
-		return false
+		return false, time.Time{}
 	}
 	if err != nil {
-		return true
+		return true, time.Time{}
 	}
 	mailbox.store = &mailTakenBackStore{mailStore: mailbox.store, mailStoreAtHolder: mailStoreHolderOf(mailbox.store)}
 	same := &mailTakenBackSame{client: self, plan: plan, content: &mailSendContent{draft: mailSendCopyArgs(draft)}, store: mailbox.store}
@@ -74,7 +77,7 @@ func (self *MailClient) sendTakenBack(ctx context.Context, plan *mailSendPlan, d
 	seen := self.openTakenBackSeen()
 	defer seen.close()
 	others := []*mailTakenBackSend{}
-	takenBack := time.Time{}
+	takenBack, undated := time.Time{}, false
 	err = mailbox.eachSharded(ctx, mailOutcomeFamily, mailEffectKeyByteCount, func(shard string, effectKeys [][]byte) error {
 		for _, effectKey := range effectKeys {
 			if known := seen.at(shard + "/" + mailBinaryName(effectKey)); known != nil {
@@ -104,35 +107,32 @@ func (self *MailClient) sendTakenBack(ctx context.Context, plan *mailSendPlan, d
 				continue
 			}
 			// one act takes back every domain that waited
-			cancelled := outcomes[cancelledAt].UpdateTime
+			cancelled, last := outcomes[cancelledAt].UpdateTime, outcomes[cancelledAt].UpdateTime
 			if cancelled.IsZero() {
-				cancelled = self.clock.Now()
-			}
-			if !takenBack.Before(cancelled) {
+				last = self.clock.Now()
+			} else if !takenBack.Before(cancelled) {
 				continue
 			}
-			// it was made before it was taken back, in that month or the one before
-			if made, err := same.madeAt(ctx, send, cancelled.AddDate(0, 0, -mailTakenBackWaitDays), cancelled); err != nil {
-				return err
-			} else if !made.IsZero() {
-				takenBack = cancelled
+			// it was made before it was taken back, in that month or the one before. One that can't be compared may be it
+			if made, err := same.madeAt(ctx, send, last.AddDate(0, 0, -mailTakenBackWaitDays), last); err != nil || !made.IsZero() {
+				takenBack, undated = cancelled, undated || cancelled.IsZero()
 			}
 		}
 		return nil
 	})
-	if err != nil {
-		return true
+	if err != nil || undated {
+		return true, time.Time{}
 	}
 	if takenBack.IsZero() {
-		return false
+		return false, time.Time{}
 	}
 	for _, send := range others {
 		// one that can't be told doesn't undo it
 		if made, err := same.madeAt(ctx, send, takenBack, self.clock.Now()); err == nil && made.After(takenBack) {
-			return false
+			return false, time.Time{}
 		}
 	}
-	return true
+	return true, takenBack
 }
 
 // The longest that a message waits before it is taken back: more than its retries last (SmtpSenderSettings).

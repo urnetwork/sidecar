@@ -279,6 +279,7 @@ func (self *harnessSendDraft) authorizeMail(ctx context.Context, call *HarnessCa
 	if err != nil {
 		return nil, err
 	}
+	effect.plan = plan
 	var outcome *SidecarOutcome
 	if harnessMailWriteAllowed(ctx, call, effect.client, effect.content.draft, plan) {
 		call.tier = HarnessToolTierWrite
