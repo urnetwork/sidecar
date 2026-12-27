@@ -4,14 +4,14 @@
 // server with, and the page that has one gets no secret that lets a device in.
 //
 //	may      who may make one for the role is the log's word (PreApprovalRefusal), and the server decides again
-//	yes      the browser's key confirms the role, how many devices, the days and the name, each time, before anything is
-//	         asked of the server. The log itself asks no key for a Delegation, so this question is the browser's only one
+//	yes      the browser's key signs what lets the devices in, before anything is asked of the server, and its sheet says the
+//	         role, how many devices, until when and the name. It is asked once, and a browser without a key makes none
 //	ask      the caller's page asks the server for the key, whose answer lets no device in without a person's yes. This
-//	         device makes the seeds, signs their public halves and joins the key's #<bundle> to the answer, which the
-//	         caller shows in the key origin's own sheet alone
-//	exactly  the Delegation says what was confirmed and nothing that the page answered: the role's tag, the count, and an
-//	         end that is never later than the days confirmed
-//	fails    a key whose Delegation was not signed is ended at the server, best effort: it admits nobody by itself
+//	         device made the seeds, and joins the key's #<bundle> to the answer, which the caller shows in the key origin's
+//	         own sheet alone
+//	exactly  the Delegation says what was confirmed and nothing that the page answers
+//	fails    a statement whose key didn't come is taken back, and a key that couldn't be joined is ended at the server,
+//	         both best effort: neither lets anybody in by itself
 
 package sidecar
 
@@ -20,7 +20,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -92,80 +91,54 @@ func (self *AuthKeyAsk) Digest() string {
 	return hex.EncodeToString(digest[:])
 }
 
-// What the browser's key confirms, line by line.
-func (self *Sidecar) authKeyFacts(ask *AuthKeyAsk) []*ApprovalLine {
-	return harnessSaveFact(func(facts *harnessSaveFacts) {
-		facts.part(HarnessSaveWordKeyLetsIn, "devices that show a new auth key are let in without a question").names(ApprovalLineTag, []string{ask.Role})
-		facts.number(HarnessSaveFactKeyDevices, HarnessSaveFactKeyDevices, int64(ask.MaxUses))
-		facts.number(HarnessSaveFactDays, HarnessSaveFactDays, int64(ask.ExpireDays))
-		if ask.Name != "" {
-			facts.name(HarnessSaveFactKeyName, ask.Name)
-		}
-		self.networkFact(facts)
-	})
-}
-
-// Makes the key of ask: the browser's key confirms it, request has the server make the key, and this device signs what
-// lets its devices in. end has the server end the key where that failed. check is for a log that asks the person's key
-// for the Delegation too. An error of request comes back as it is, and nothing was signed then.
+// Makes the key of ask: the browser's key signs what lets its devices in by check, request has the server make the key, and
+// end has the server end a key that couldn't be joined to it. ErrSidecarActPresence, with nothing asked of the server,
+// where the person said no or there is nobody to ask. An error of request comes back as it is.
 func (self *Sidecar) MakePreApprovedAuthKey(ctx context.Context, ask *AuthKeyAsk, request func(ctx context.Context) (*AuthKeyMinted, error), end func(ctx context.Context, authKeyId Id) error, check SidecarPresenceCheck) (*PreApprovedAuthKey, error) {
 	if err := self.CheckAuthKeyAsk(ask); err != nil {
 		return nil, err
 	}
 	asked := *ask
-	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSaveTeamAuthKey, content: asked.content(), facts: self.authKeyFacts(&asked)})
-	if err != nil {
-		return nil, err
-	}
-	if gate.waits(nil) {
-		if err := gate.confirm(ctx, Id{}); err != nil {
-			return nil, err
-		}
-	}
-	// their role can move while they are asked, and a device that could sign nothing asks for no key
-	if err := self.CheckAuthKeyAsk(&asked); err != nil {
-		return nil, err
-	}
 	latest := self.clock.Now().Add(time.Duration(asked.ExpireDays) * 24 * time.Hour)
-	minted, err := request(ctx)
+	approval, err := newPreApproval(&PreApprovalArgs{TagIds: []Id{asked.TagId}, MaxUses: asked.MaxUses, NotAfter: latest})
 	if err != nil {
 		return nil, err
 	}
-	made, err := self.joinPreApproval(ctx, &asked, minted, latest, check)
+	defer approval.Erase()
+	statement := approval.Statement()
+	if asked.Name != "" {
+		statement.facts = harnessSaveFact(func(facts *harnessSaveFacts) { facts.name(HarnessSaveFactKeyName, asked.Name) })
+	}
+	signed, err := self.SignPreApproval(ctx, statement, SidecarActConfirmed, check)
 	if err != nil {
+		return nil, err
+	}
+	minted, err := request(ctx)
+	if err == nil && (minted == nil || minted.AuthKeyId == (Id{})) {
+		err = fmt.Errorf("%w: the answer held no key", ErrPreApprovalUnavailable)
+	}
+	made := &PreApprovedAuthKey{NotAfter: latest}
+	if err == nil {
+		made.AuthKeyId = minted.AuthKeyId
+		made.AuthKey, err = approval.authKeyFor(minted.AuthKey, signed)
+	}
+	if err != nil {
+		// the person may have left, and a statement with no key is taken back all the same
+		undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), preApprovalUndoTimeout)
+		defer cancel()
+		if endErr := self.endPreApproval(undoCtx, signed.DelegationId, check); endErr != nil {
+			self.log.Infof("[identity]what lets in the devices of a key that nobody has stays until its end: %s", endErr)
+		}
 		if minted != nil && minted.AuthKeyId != (Id{}) && end != nil {
-			if endErr := end(ctx, minted.AuthKeyId); endErr != nil {
+			if endErr := end(undoCtx, minted.AuthKeyId); endErr != nil {
 				self.log.Infof("[identity]an auth key that lets nobody in stays at the server until its end: %s", endErr)
 			}
 		}
 		return nil, err
 	}
-	return made, nil
-}
-
-// The key with its bundle, once the Delegation for it landed, and its name in the config.
-func (self *Sidecar) joinPreApproval(ctx context.Context, asked *AuthKeyAsk, minted *AuthKeyMinted, latest time.Time, check SidecarPresenceCheck) (*PreApprovedAuthKey, error) {
-	if minted == nil || minted.AuthKeyId == (Id{}) {
-		return nil, fmt.Errorf("%w: the answer held no key", ErrPreApprovalUnavailable)
+	if !minted.NotAfter.IsZero() && minted.NotAfter.Before(latest) {
+		made.NotAfter = minted.NotAfter
 	}
-	notAfter := latest
-	if !minted.NotAfter.IsZero() && minted.NotAfter.Before(notAfter) {
-		notAfter = minted.NotAfter
-	}
-	approval, err := NewPreApproval(&PreApprovalArgs{AuthKey: minted.AuthKey, TagIds: []Id{asked.TagId}, MaxUses: asked.MaxUses, NotAfter: notAfter})
-	if err != nil {
-		return nil, err
-	}
-	defer approval.Erase()
-	signed, err := self.SignPreApproval(ctx, approval.Statement(), SidecarActConfirmed, check)
-	if err != nil {
-		return nil, err
-	}
-	authKey, err := approval.AuthKey(signed)
-	if err != nil {
-		return nil, errors.Join(err, self.endPreApproval(ctx, signed.DelegationId, check))
-	}
-	made := &PreApprovedAuthKey{AuthKeyId: minted.AuthKeyId, AuthKey: authKey, NotAfter: notAfter}
 	if asked.Name != "" {
 		if err := self.SetPreApprovedAuthKeyName(ctx, minted.AuthKeyId, signed.DelegationId, asked.Name, SidecarActConfirmed); err != nil {
 			made.NameUnsaved = true
@@ -174,6 +147,9 @@ func (self *Sidecar) joinPreApproval(ctx context.Context, asked *AuthKeyAsk, min
 	}
 	return made, nil
 }
+
+// How long taking back what was made for a key that didn't come may take.
+const preApprovalUndoTimeout = 30 * time.Second
 
 // Ends a Delegation whose key nobody was given.
 func (self *Sidecar) endPreApproval(ctx context.Context, delegationId []byte, check SidecarPresenceCheck) error {

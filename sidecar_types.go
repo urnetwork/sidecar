@@ -164,6 +164,8 @@ type Sidecar struct {
 	apiRemovalRetry sidecarRetryLoop
 	// What api said of a restore, and the removals sent again since (identity_remove_again.go).
 	removesAgain sidecarRemovesAgain
+	// What api was told of who is let in, one round at a time (identity_let_in_api.go).
+	letIns sidecarLetIns
 	// The statements a post left pending, retried one loop at a time (identity_pending.go).
 	pendingStatementRetry sidecarRetryLoop
 	// The binding that a start did not finish, tried again by one loop at a time (identity_binding_retry.go).
