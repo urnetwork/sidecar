@@ -57,6 +57,7 @@ func TestAMemberActIsTakenForItselfAlone(t *testing.T) {
 	member, first := net.consentedMember("somebody")
 	other, _ := net.consentedMember("somebody else")
 	helper, helpers := net.consentedMember("a helper with the devices right")
+	net.turnTeamRolesOn()
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_ROLE_RIGHTS, net.roleRights(testConfigId("devices"), MemberRightRead|MemberRightDevices, helper))
 	gone := net.device("the owner's lost laptop", net.ownerMemberId)
 	net.admitDevice(net.owner, gone, 0)
@@ -246,7 +247,9 @@ func TestWhoSignsNoMemberAct(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	authority.markBrowser(sidecar.currentIdentity().SidecarId)
+	own := sidecar.currentIdentity().SidecarId
+	authority.sidecars[own] = &AclSidecar{Row: &bridge.SidecarRow{SidecarId: own.Bytes()}}
+	authority.markBrowser(own)
 	if _, err := sidecar.SignMemberAct(t.Context(), subject, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActPresence) {
 		t.Errorf("a browser with no passkey: %v", err)
 	}
