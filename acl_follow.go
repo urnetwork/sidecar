@@ -24,8 +24,8 @@
 //	         next state carries a newer n
 //
 // It also serves ur://acl/grants's data (MCP's resource, §16.5): AclGrants, the installed state's rules, members and
-// admissions as ids, and GrantsChanged, which moves at each install. Key changes are MLS's SidecarEvents, which the
-// resource merges itself.
+// admissions as ids, and GrantsChanged, which moves at each install. Key changes are the key client's SidecarEvents,
+// which the resource merges itself.
 //
 // Applied-time targets are p50 1 s and p99 5 s from the entry (§8.9): the install adds nothing to the client's
 // apply, and the ack at most AckInterval. Safe for concurrent use. The root file builds on the sidecar_http page

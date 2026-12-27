@@ -25,10 +25,10 @@ func newGkmPinnedReadWorld(t *testing.T, state protocol.EvsRepoState) *gkmMigrat
 	return world
 }
 
-// §10.14's three reads a device judges its pin by, each asked past the newest object that stands.
+// §10.14's two reads a device judges its pin by, each asked past the newest object that stands.
 func (self *gkmMigrateWorld) pinnedReadPaths() []string {
 	group := "/gkm/groups/" + sidecar.EvsKeyId(self.groupId)
-	return []string{group + "/gen?since=1", group + "/epochs?after=1", "/gkm/repos/" + sidecar.EvsKeyId(self.repoId) + "/drop-key?since=1"}
+	return []string{group + "/gen?since=1", "/gkm/repos/" + sidecar.EvsKeyId(self.repoId) + "/drop-key?since=1"}
 }
 
 // §10.14's pinned reads (HOME-3, HOME-4, HOME-7, HOME-8): a move's destination while the repo arrives and its source

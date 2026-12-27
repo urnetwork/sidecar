@@ -1,7 +1,7 @@
 //go:build sidecar_testhooks
 
-// With the hooks linked, a scenario on the real MLS subset searches for every key the subset hands the hook and is
-// handed no AEAD nonce (ledger QD-755): S3a's own run holds the keys derived beside each nonce and nothing the
+// With the hooks linked, a scenario searches for every key the core hands the hook and is handed no AEAD nonce (ledger
+// QD-755): S3a's own run holds the repo keys, the ReaderKeys' private keys and the ladder's link keys and nothing the
 // capture refuses, and one of those keys written into a store fails the run as a found secret.
 
 package scenarios
@@ -16,8 +16,9 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// The key RFC 9420 derives beside each of its three nonces, from the same secret.
-var mlsNonceSiblingKeyKinds = []string{"ratchet_key", "sender_data_key", "welcome_key"}
+// The kinds S3a's flow makes and opens: each generation's key, the private key a delivery opens under, and the key that
+// seals the generation before.
+var deliveryKeyKinds = []string{"RK_g", "reader_private_key", "K_link"}
 
 // What a privacy finding's NeedleKind reads for a hooked key found in a capture, and for a secret the capture
 // would not search for.
@@ -47,7 +48,7 @@ func heldSecretKinds(run *sidecartest.ScenarioRun) []string {
 	return slices.Compact(kinds)
 }
 
-func TestS3aHooksEachNoncesKeyAndNoNonce(t *testing.T) {
+func TestS3aHooksEveryDeliveryKeyAndNoNonce(t *testing.T) {
 	var kinds []string
 	keyCounts := map[string]int{}
 	shortKinds := []string{}
@@ -64,7 +65,7 @@ func TestS3aHooksEachNoncesKeyAndNoNonce(t *testing.T) {
 				}
 			}
 		}
-		for _, kind := range mlsNonceSiblingKeyKinds {
+		for _, kind := range deliveryKeyKinds {
 			keyCounts[kind] = len(heldSecretsOfKind(run, kind))
 		}
 		return nil
@@ -72,14 +73,9 @@ func TestS3aHooksEachNoncesKeyAndNoNonce(t *testing.T) {
 	if !report.Passed() {
 		t.Errorf("S3a under the hooks: flow %v, findings %v, guard %q, stored %q, problems %q", report.FlowErr, report.Findings, report.GuardFindings, report.StoredFindings, report.Problems)
 	}
-	for _, kind := range mlsNonceSiblingKeyKinds {
+	for _, kind := range deliveryKeyKinds {
 		if keyCounts[kind] == 0 {
 			t.Errorf("no %s reached the hook, so the scan searched for none", kind)
-		}
-	}
-	for _, kind := range []string{"welcome_secret", "sender_data_secret", "handshake_ratchet_secret"} {
-		if !slices.Contains(kinds, kind) {
-			t.Errorf("no %s reached the hook: a nonce's own secret is not searched for", kind)
 		}
 	}
 	for _, kind := range kinds {
@@ -92,7 +88,7 @@ func TestS3aHooksEachNoncesKeyAndNoNonce(t *testing.T) {
 	}
 }
 
-func TestAnMlsKeyInAStoreFailsS3a(t *testing.T) {
+func TestADeliveryKeyInAStoreFailsS3a(t *testing.T) {
 	leaked := map[string]bool{}
 	report := sidecartest.RunScenarioReport(t, &sidecartest.Scenario{Id: "S3a", Run: func(ctx context.Context, run *sidecartest.ScenarioRun) error {
 		if err := S3a(t).Run(ctx, run); err != nil {
@@ -103,7 +99,7 @@ func TestAnMlsKeyInAStoreFailsS3a(t *testing.T) {
 			return err
 		}
 		// the newest key of each kind, as a bug that stored a key beside what it sealed would
-		for _, kind := range mlsNonceSiblingKeyKinds {
+		for _, kind := range deliveryKeyKinds {
 			secrets := heldSecretsOfKind(run, kind)
 			if len(secrets) == 0 {
 				continue
@@ -120,9 +116,9 @@ func TestAnMlsKeyInAStoreFailsS3a(t *testing.T) {
 		t.Fatalf("the flow: %v", report.FlowErr)
 	}
 	if report.Passed() {
-		t.Errorf("a run with MLS keys in a store passed")
+		t.Errorf("a run with keys in a store passed")
 	}
-	for _, kind := range mlsNonceSiblingKeyKinds {
+	for _, kind := range deliveryKeyKinds {
 		if !leaked[kind] {
 			t.Errorf("no %s to leak: none reached the hook", kind)
 			continue

@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -227,12 +226,12 @@ func TestStoreRouteWhereAStoreIsSilent(t *testing.T) {
 }
 
 // gkm goes by the repo too. Its refusal names no reason, so evs at home is asked whether the repo left. What a network
-// has once is read at home, and Welcomes at both.
+// has once goes home.
 func TestStoreRouteForKeys(t *testing.T) {
 	moved, stays, other := NewId(), NewId(), NewId()
 	stores := newTestTwoStores(t, []Id{stays}, []Id{moved})
 	stores.gkm.SetRepoScopes([]GkmRepoScope{{RepoId: moved, Role: GkmScopeRoleRead}, {RepoId: stays, Role: GkmScopeRoleRead}, {RepoId: other, Role: GkmScopeRoleRead}})
-	if _, err := stores.gkm.Welcomes(t.Context()); err != nil {
+	if err := stores.gkm.UploadReaderKey(t.Context(), &bridge.Signed{}); err != nil {
 		t.Fatal(err)
 	}
 	stores.requireAsked(t, 1, 0)
@@ -245,14 +244,10 @@ func TestStoreRouteForKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	stores.requireAsked(t, 1, 0)
-	if _, err := stores.gkm.Welcomes(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	stores.requireAsked(t, 1, 1)
 	if _, err := stores.gkm.ReaderKeys(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := stores.gkm.UploadKeyPackages(t.Context(), [][]byte{{1}}); err != nil {
+	if err := stores.gkm.UploadReaderKey(t.Context(), &bridge.Signed{}); err != nil {
 		t.Fatal(err)
 	}
 	stores.requireAsked(t, 1, 0)
@@ -293,13 +288,13 @@ func TestStoreRouteOfTheLog(t *testing.T) {
 	}
 }
 
-// While both stores hold repos this device's ReaderKey is at both, and each has KeyPackages of its own.
+// While both stores hold repos this device's ReaderKey is at both.
 func TestGkmUpkeepAtTwoStores(t *testing.T) {
-	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+	fixture := newGkmUpkeepFixture(t)
 	api := &gkmTestTwoStoresApi{gkmTestUpkeepApi: fixture.api, hosted: &gkmTestUpkeepApi{}}
 	fixture.upkeep.args.Api = api
 	fixture.upkeep.pass(t.Context())
-	if len(api.hosted.readerKeys) != 0 || len(api.hosted.keyPackageUploads) != 0 {
+	if len(api.hosted.readerKeys) != 0 {
 		t.Fatal("something went to the hosted store that holds nothing")
 	}
 	api.beside = true
@@ -309,13 +304,8 @@ func TestGkmUpkeepAtTwoStores(t *testing.T) {
 	if len(api.hosted.readerKeys) != 1 || !proto.Equal(api.hosted.readerKeys[0], fixture.api.readerKeys[0]) {
 		t.Fatalf("%d ReaderKeys at the hosted store", len(api.hosted.readerKeys))
 	}
-	if len(api.hosted.keyPackageUploads) != 1 || len(fixture.api.keyPackageUploads) != 1 {
-		t.Fatalf("%d and %d uploads", len(fixture.api.keyPackageUploads), len(api.hosted.keyPackageUploads))
-	}
-	for _, keyPackage := range api.hosted.keyPackageUploads[0] {
-		if slices.ContainsFunc(fixture.api.keyPackageUploads[0], func(other []byte) bool { return slices.Equal(other, keyPackage) }) {
-			t.Fatal("a KeyPackage is at both stores")
-		}
+	if len(fixture.api.readerKeys) != 1 {
+		t.Fatalf("%d ReaderKeys at home", len(fixture.api.readerKeys))
 	}
 }
 
@@ -340,8 +330,4 @@ func (self *gkmTestTwoStoresApi) UploadReaderKey(ctx context.Context, readerKey 
 
 func (self *gkmTestTwoStoresApi) ReaderKey(ctx context.Context, sidecarId Id) (*bridge.Signed, error) {
 	return self.at(ctx).ReaderKey(ctx, sidecarId)
-}
-
-func (self *gkmTestTwoStoresApi) UploadKeyPackages(ctx context.Context, keyPackages [][]byte) error {
-	return self.at(ctx).UploadKeyPackages(ctx, keyPackages)
 }

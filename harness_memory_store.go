@@ -181,7 +181,7 @@ func harnessMemoryView(ctx context.Context, read func(context.Context) (*Harness
 		}
 		memory, err = read(ctx)
 	}
-	if err != nil && (gkmLeafWaits(err) || errors.Is(err, ErrEvsRepoKeying)) {
+	if err != nil && (gkmRotationWaits(err) || errors.Is(err, ErrEvsRepoKeying)) {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessMemoryWaiting, err)
 	}
 	return memory, err

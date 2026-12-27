@@ -137,8 +137,8 @@ func TestAStoreThatLeftItsHolderStaysOpenToFreeWhatWent(t *testing.T) {
 	}
 }
 
-// A source this device holds starts from the device's own keys: its pin without the MLS state, each generation as
-// held, and a later generation of the same group as the device takes it; the copy stays at the source's group once the
+// A source this device holds starts from the device's own keys: its pin, each generation as held,
+// and a later generation of the same group as the device takes it; the copy stays at the source's group once the
 // device's own pin moves to the destination's, and another store's clients get nothing.
 func TestStorageMigrationSourceStartsFromTheDevicesKeys(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
@@ -164,7 +164,7 @@ func TestStorageMigrationSourceStartsFromTheDevicesKeys(t *testing.T) {
 			}
 		}
 		pins := &gkmRepoPins{
-			groupId: group, epoch: 3, epochAuthenticator: []byte{4}, generation: uint64(count),
+			groupId: group, generation: uint64(count),
 			commitment: generations[count-1].Rotate.GetCommitment(),
 		}
 		if err := held.Put(gkmRepoRecordName(repoId, "pins"), pins.encode()); err != nil {
@@ -199,7 +199,7 @@ func TestStorageMigrationSourceStartsFromTheDevicesKeys(t *testing.T) {
 	}
 	hold(1, groupId)
 	pins := take()
-	if pins == nil || pins.groupId != groupId || pins.generation != 1 || pins.epoch != 0 || len(pins.epochAuthenticator) != 0 {
+	if pins == nil || pins.groupId != groupId || pins.generation != 1 {
 		t.Fatalf("the copied pin: %+v", pins)
 	}
 	hold(2, groupId)
@@ -222,12 +222,12 @@ func TestStorageMigrationSourceStartsFromTheDevicesKeys(t *testing.T) {
 	if err := scoped.Put(gkmGenerationRecordName(repoId, 3), keyless); err != nil {
 		t.Fatal(err)
 	}
-	ahead := &gkmRepoPins{groupId: groupId, epoch: 4, epochAuthenticator: []byte{4}, generation: 3, commitment: generations[2].Rotate.GetCommitment()}
+	ahead := &gkmRepoPins{groupId: groupId, generation: 3, commitment: generations[2].Rotate.GetCommitment()}
 	if err := scoped.Put(gkmRepoRecordName(repoId, "pins"), ahead.encode()); err != nil {
 		t.Fatal(err)
 	}
-	if pins := take(); pins.generation != 3 || pins.epoch != 4 {
-		t.Fatalf("the copy's own epoch: %+v", pins)
+	if pins := take(); pins.generation != 3 {
+		t.Fatalf("the copy's own pin: %+v", pins)
 	}
 	if copied, err := storageMigrationHeldGeneration(scoped, repoId, 3); err != nil || copied == nil || copied.key == nil {
 		t.Fatalf("the newest generation's key was not taken: %+v, %v", copied, err)

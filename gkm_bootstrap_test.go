@@ -50,7 +50,6 @@ func (self *gkmFlowDevice) clientAt(view sidecar.GkmAuthView) *sidecar.GkmGroupC
 		Api:       self.api,
 		Sign:      self.signer.Sign,
 		Secrets:   self.secrets,
-		Mls:       self.mls,
 		ReaderPrivateKey: func(keySha256 []byte) (hpke.PrivateKey, error) {
 			return nil, sidecar.ErrGkmKeyMissing
 		},
@@ -124,7 +123,7 @@ func TestDraftGroupResumesWithTheSameIdAndKeyAfterAKill(t *testing.T) {
 	if auth := first.Rotate.GetAuth(); auth.GetVersion() != tip.Pin().GetVersion() || auth.GetVersion() == 0 || first.SignerId != world.a.id {
 		t.Fatalf("gen/1 signed at %d by %s", auth.GetVersion(), first.SignerId)
 	}
-	if verdict := world.memberAccepts(tip, 1, nil); !verdict.Passed() {
+	if verdict := world.memberAccepts(tip, 1); !verdict.Passed() {
 		t.Errorf("a member's check of gen/1: %+v", verdict)
 	}
 	if kept, _, err := a.client.TestCreateDraft(world.repoId); err != nil || kept {
@@ -227,8 +226,7 @@ func TestAKeyWaitsForAnotherFlowOnlyWhileItsContextLasts(t *testing.T) {
 }
 
 // GenRotate_1 at the genesis state's pin {0, A_0} is refused as KEYS's floor has it, nothing sent to gkm, and the
-// draft kept unsigned; at a state past base 1 the same client forms the group over the same draft, taking the MLS group
-// the refused attempt made at epoch 0 rather than making another under the drafted id.
+// draft kept unsigned; at a state past base 1 the same client forms the group over the same draft.
 func TestCreateGroupAtTheGenesisStateStillRefusesGenRotateOne(t *testing.T) {
 	world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
 	a := world.flows[world.a]
@@ -257,9 +255,6 @@ func TestCreateGroupAtTheGenesisStateStillRefusesGenRotateOne(t *testing.T) {
 	if formed.GroupId() != drafted.GroupId() || !bytes.Equal(world.storedGeneration(world.log.Tip(), 1).Rotate.GetCommitment(), drafted.TestCommitmentOfKey()) {
 		t.Fatal("the group formed past base 1 is not the drafted one")
 	}
-	if group, err := a.mls.LoadGroup(drafted.GroupId()); err != nil || group.Epoch() != 0 {
-		t.Fatalf("the creator's MLS group: %v", err)
-	}
 }
 
 // A 409 for the config group's drafted id ends the creation with ErrGkmDraftTaken and draws no other, since a push
@@ -284,7 +279,7 @@ func TestTheConfigGroupsDraftedIdIsNeverDrawnAgain(t *testing.T) {
 	}
 }
 
-// Only the config repo's group is drafted, by a sidecar that holds a leaf, in the process that holds the network's
+// Only the config repo's group is drafted, by a device that holds its key, in the process that holds the network's
 // state.
 func TestDraftGroupRefusesWhatIsNoBootstrap(t *testing.T) {
 	world, agent := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
@@ -295,7 +290,7 @@ func TestDraftGroupRefusesWhatIsNoBootstrap(t *testing.T) {
 	}
 	first, err := world.flows[agent].client.DraftGroup(world.ctx, world.createArgs())
 	if err != nil || first == nil || first.Generation() != 1 {
-		t.Fatalf("a KeyDelivery-only bootstrap draft: %v", err)
+		t.Fatalf("an agent's bootstrap draft: %v", err)
 	}
 	a.stateless = true
 	if _, err := a.client.DraftGroup(world.ctx, world.createArgs()); !errors.Is(err, sidecar.ErrGkmUnavailable) {

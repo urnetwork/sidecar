@@ -1,26 +1,22 @@
-// §10.9's check on who a group change adds, and §8.12's invariant's list of who must not hold a key: what makes
-// R-ACL-7 hold, a breached server neither admitting a ghost nor granting a reader. gkm sees no proposal, so members
-// judge every Add, external commit and ReaderWrap they read against the state at its own auth pin (§7.9's admissions,
-// §8.5's consent and the repo's access log), and a writer judges every holder of the epoch and generation it is about
-// to seal to, committing the Remove or rotation before sealing to one this names (D-ACL-18).
+// §10.9's check on who a delivery adds, and §8.12's invariant's list of who must not hold a key: what makes R-ACL-7
+// hold, a breached server neither admitting a ghost nor granting a reader. Members judge every ReaderWrap they read
+// against the state at its own auth pin (§7.9's admissions, §8.5's consent and the repo's access log), and a writer
+// judges every holder of the generation it is about to seal to, rotating before sealing to one this names (D-ACL-18).
 //
 // A sidecar passes when the state admits it, nothing hard denies it (revoked, past its not_after, parked, suspended,
 // its member gone) and §8.6 gives it read on the repo at now: kind defaults, rules, the access log's admins and
 // unexpired RepoGrants no config writer's RepoRevoke stands against, and in an owner-bound repo only the owner's
 // consented devices, their EvsShares' subjects and, from M6, the audit reader (owner decisions 63, 126). Deposit is
-// no read, so a depositor takes neither a leaf nor a ReaderWrap. A leaf further needs a member device, untagged and
-// not ephemeral, since tagged, ephemeral, CI and cloud sidecars read by wraps and never take a seat (D-KEYS-11); in
-// the config group and a team directory's, a device §7.9's leaves rule entitles (owner decisions 144, 182), the
-// rest reading there by wraps, as in the listeners repo's (DESIGN-COMPUTE §26.6); and no group past 1,000 leaves
-// (D-KEYS-2). Which waiting device a data repo seats is the committer's choice (acl_seats.go), which members do not
-// check: they check only that a seated device reads and the bound.
+// no read, so a depositor takes no ReaderWrap. Every reader's key comes by a ReaderWrap, the wrap form; the leaf form
+// asks further for a member device, untagged and not ephemeral, in the config group and a team directory's one that
+// §7.9's leaves rule entitles (owner decisions 144, 182), and for at most 1,000 of them. Nothing sends a leaf.
 //
 // The leaves rule is TEAM's, one function of the log (config_leaves.go), which the state's view answers through
 // AclLeafRankView. That stays apart from AclAuthView, which views outside this package implement too: a view without
 // it entitles no device, so the config group and a team directory's take no leaf through it, the closed direction.
 //
 // A Delegation's key and a member's recovery key are held under their own identities, which §10.5's KeyHolders
-// judges (gkm_holders.go), so NonReaders reads only the sidecars that hold a leaf or a ReaderWrap: an agent a live
+// judges (gkm_holders.go), so NonReaders reads only the sidecars that hold a ReaderWrap: an agent a live
 // Delegation covers reads through that Delegation's wrap and is no such holder, which is §10.5's Residual, the live
 // Delegation's key aside. Covered agents hold no ReaderWrap where their Delegation reaches, which KeyHolders checks
 // on a delivery beside this.
@@ -38,28 +34,29 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// What a group change makes of a sidecar.
+// The most sidecars the leaf form takes for one repo.
+const aclRepoSeatCount = 1000
+
+// What a sidecar is checked as.
 type AclRepoMemberForm int
 
 const (
-	// a leaf of the group's tree: an Add in a commit, or an external commit's join, a resync's or a recovery
-	// self-join's
+	// a member device in the leaves rank, which no delivery needs
 	AclRepoMemberLeaf AclRepoMemberForm = iota + 1
 	// the recipient of a ReaderWrap of a generation, staged or late
 	AclRepoMemberWrap
 )
 
-// One sidecar a commit or a delivery adds to a repo's key holders, as the members that judge it see it (§10.9).
+// One sidecar a delivery adds to a repo's key holders, as the members that judge it see it (§10.9).
 type AclRepoMember struct {
 	SidecarId Id
 	Form      AclRepoMemberForm
-	// For a leaf: how many leaves the group's tree holds once the commit applies, its Removes first and the new leaf
-	// counted, which no group takes past 1,000 (D-KEYS-2). A count below 1 is no tree and refuses. Unused for a wrap.
+	// For the leaf form: how many there are with this one, at most 1,000; a count below 1 refuses. Unused for a wrap.
 	LeafCount int
 }
 
-// One holder of a repo's key that §8.12's invariant names: it holds a leaf of the group's epoch or a ReaderWrap of
-// its generation and does not read the repo at the state and time.
+// One holder of a repo's key that §8.12's invariant names: it holds a ReaderWrap of the repo's generation and does not
+// read the repo at the state and time.
 type AclNonReader struct {
 	SidecarId Id
 	// A hard deny the state shows (unadmitted, revoked, expired, parked, suspended), a lost consent in an owner-bound
@@ -85,10 +82,10 @@ func aclRepoKindLeafRanked(kind protocol.RepoKind) bool {
 		kind == protocol.RepoKind_REPO_KIND_LISTENERS
 }
 
-// §10.9's Add and delivery check on the sidecar a commit or a ReaderWrap adds, at this state, which must be the
-// state at the commit's or delivery's own auth pin, never the tip, and at its time: allowed with what lets it read
-// (a kind default, a rule, a repo admin, a RepoGrant or EvsShare with its position, or the audit block), else the
-// reason. A member refuses the commit or the wrap on any refusal.
+// §10.9's delivery check on the sidecar a ReaderWrap adds, at this state, which must be the state at the delivery's own
+// auth pin, never the tip, and at its time: allowed with what lets it read (a kind default, a rule, a repo admin, a
+// RepoGrant or EvsShare with its position, or the audit block), else the reason. A member refuses the wrap on any
+// refusal.
 func (self *AclState) CheckRepoMember(repoId Id, member AclRepoMember, now time.Time) AclDecision {
 	nowMs := now.UnixMilli()
 	sidecar := self.sidecarState(member.SidecarId)
@@ -106,10 +103,9 @@ func (self *AclState) CheckRepoMember(repoId Id, member AclRepoMember, now time.
 }
 
 // The holders given that do not read the repo at now, sorted by sidecar_id, each once, and none when every holder
-// reads: the sidecars §8.12's invariant forbids a writer to seal to, so EnsureWritable commits their Removes or
-// rotates before it returns a key (§10.5, §10.9's Remove row). holders are the sidecars holding a leaf of the epoch's
-// tree or a ReaderWrap of the generation; a holder this state never admitted is a non-reader. A leaf that only lost
-// §7.9's leaf entitlement still reads, by wraps, so it is not named: its Remove is a move (§7.9), not this.
+// reads: the sidecars §8.12's invariant forbids a writer to seal to, so EnsureWritable rotates before it returns a key
+// (§10.5). holders are the sidecars holding a ReaderWrap of the generation; a holder this state never admitted is a
+// non-reader.
 func (self *AclState) NonReaders(repoId Id, holders []Id, now time.Time) []AclNonReader {
 	nowMs := now.UnixMilli()
 	nonReaders := []AclNonReader{}
@@ -131,7 +127,7 @@ func (self *AclState) NonReaders(repoId Id, holders []Id, now time.Time) []AclNo
 	})
 }
 
-// CheckRepoMember for an indexed sidecar, but for the leaf count, which a commit bounds as a whole.
+// CheckRepoMember for an indexed sidecar, but for the leaf count.
 func (self *AclState) repoMemberDecision(sidecar *aclSidecarState, repoId Id, form AclRepoMemberForm, nowMs int64) AclDecision {
 	if form != AclRepoMemberLeaf && form != AclRepoMemberWrap {
 		// a form this code does not know adds no one

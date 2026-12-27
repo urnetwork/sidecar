@@ -136,5 +136,5 @@ func (self *GkmEngine) hintDropKeyRenewal(request *GkmRequest, groupId sidecar.I
 	if answer != GkmAuthAllowed {
 		return
 	}
-	self.hintWork(writerIds, protocol.GkmHintKind_GKM_HINT_PENDING, &groupId, 0, nil)
+	self.hintWork(writerIds, protocol.GkmHintKind_GKM_HINT_PENDING, groupId, nil)
 }

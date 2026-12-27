@@ -374,7 +374,7 @@ func TestPublishControlPlaneCountsTheFirstCluster(t *testing.T) {
 	put("meta-1", "place/"+sidecar.EvsKeyId(testId("p1"))+".e", 100)
 	put("meta-1", "rev/"+sidecar.EvsKeyId(testId("r1"))+".e", 50)
 	put("meta-1", "hold/"+sidecar.EvsKeyId(testId("h1"))+"/_", 25)
-	put("meta-1", "gkm/kp/"+sidecar.EvsKeyId(testId("k1"))+"/_", 10)
+	put("meta-1", "gkm/rk/"+sidecar.EvsKeyId(testId("k1"))+"/_", 10)
 	put("meta-1", "proj/"+sidecar.EvsKeyId(testId("n1"))+"/1/_", 5)
 	// a forwarding Delegation's reader key, keyed by its network (QD-763): gkm/dkey/ covers the family still
 	delegationId := sha256.Sum256([]byte("a forwarding Delegation"))

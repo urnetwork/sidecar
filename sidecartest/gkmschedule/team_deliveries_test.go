@@ -1,6 +1,6 @@
 package gkmschedule
 
-// A Team of 1,000 on key deliveries alone (owner decisions 610 and 1598), as every network runs: one rotation reaches
+// A Team of 1,000 (owner decision 1598), as every network runs: one rotation reaches
 // each of the 1,000, and one after a person was removed reaches everyone else and nothing of it that person's device.
 // What a rotation costs its device and each reader is logged and held to a bound that a phone and gkm's limits take.
 
@@ -51,12 +51,12 @@ func fsKeysCountTraffic(t *testing.T, device *FsKeysDevice) *fsKeysTraffic {
 }
 
 func TestARotationReachesATeamOfAThousand(t *testing.T) {
-	world := FsKeysV0(FsKeysT2(t))(protocol.RepoKind_REPO_KIND_GENERAL)
+	world := FsKeysT2(t)(protocol.RepoKind_REPO_KIND_GENERAL)
 	owner := world.AddMember("owner", false)
 	bulk := []*FsKeysDevice{}
 	for index := range fsKeysTeamDeliveryCount {
 		// a person each, with one device
-		device := world.addWrappedMember(world.NewMember(), fmt.Sprintf("m%d", index))
+		device := world.AddMemberOf(world.NewMember(), fmt.Sprintf("m%d", index))
 		device.Offline = true
 		bulk = append(bulk, device)
 	}
@@ -64,9 +64,6 @@ func TestARotationReachesATeamOfAThousand(t *testing.T) {
 	world.Grant(true, append([]*FsKeysDevice{owner}, bulk...)...)
 	world.Creator(owner)
 	world.Advance()
-	for _, device := range bulk {
-		device.PublishReaderKey()
-	}
 	world.Publish()
 	world.Create(owner)
 	if count := len(world.WrapRecipients(1)); count != fsKeysTeamDeliveryCount {

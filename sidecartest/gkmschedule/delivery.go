@@ -1,23 +1,23 @@
 package gkmschedule
 
 // FS-103 on T2 and T3 and FS-104 on T2 (KEYS-M2-29; §10.9's delivery checks, D-KEYS-24, D-KEYS-25, FI-28,
-// DESIGN-DETAILS 6.6's added rows), on the real subset against gkmservice's engine:
+// DESIGN-DETAILS 6.6's added rows), against gkmservice's engine:
 //
 //   - FS-104, delivery authority: g claimed at P0; at P1 a member device and agents are admitted with no shrink, and
 //     the rotator delivers RK_g LATE to them at P1. Every member and the oracle (sidecartest.DeliveryOracle, which
 //     judges from the log alone and shares no code with the members' checks) judge each valid, and nothing rotates.
 //     A delivery pinned at P0, before its recipient's admission, is judged invalid by all; replayed past a colluding
 //     gkm to members, as the winner of a late delivery's path or among the recipient's own, each holds g as poisoned
-//     and alarms naming the signer, and a writer among them rotates REMOVE past it. Then, each judged by members and
-//     the oracle alike and offered to the honest gkm: a pin off the chain (a fork as well), a signer revoked before
+//     and alarms naming the signer, and a writer among them rotates REMOVE past it by ReaderWraps, which every
+//     other holder takes. Then, each judged by members and the oracle alike and offered to the honest gkm: a pin off the chain (a fork as well), a signer revoked before
 //     its pin, a recipient revoked before its pin, a STAGED delivery carrying an auth, a STAGED one by another than
 //     the claim's signer, one by a read_only device. After its recipient's revocation the P1 delivery still judges
 //     valid; a member whose log ends below a delivery's pin waits; one whose previous base passed the pin judges
 //     nothing of it while its recipient still opens it; and one signed just after a claim by a holder whose clock
 //     trails the rotator's by 50 s is valid.
 //   - KEYS-M2-29's mutants: three mutants of the members' check each disagree with the oracle on FS-104's shapes.
-//   - 6.6's row: a hostile leaf's commit over a tree that holds a dropped leaf is refused by every member and by
-//     the oracle's roster check, and the generation it carried is held as poisoned.
+//   - FS-104's twin: honest late deliveries to a member device and an agent granted since the claim are judged valid by
+//     every member and the oracle, before and after a recipient's revocation, and nothing rotates or alarms.
 //   - FS-103, late delivery identity: an agent replaces its ReaderKey every 6 days for 42 days without fetching g,
 //     and drops each private key 30 days past its not_after; with no writer online it asks for g under its current
 //     key, gkm hints the writers at once and, the ask 15 minutes old, a reader-only holder, which delivers LATE at
@@ -183,6 +183,12 @@ func (self *FsKeysWorld) SealDelivery(signer *FsKeysDevice, generation uint64, r
 	if err != nil {
 		self.t.Fatalf("%s's generation %d: %v", signer.Label, generation, err)
 	}
+	return self.sealDeliveryOf(signer, key, recipient, pin, at)
+}
+
+// SealDelivery of a key signer holds in hand, one no claim has made a generation of say.
+func (self *FsKeysWorld) sealDeliveryOf(signer *FsKeysDevice, key *sidecar.EvsRepoKey, recipient *FsKeysDevice, pin *bridge.AuthPin, at time.Time) *FsKeysDelivery {
+	self.t.Helper()
 	args := &sidecar.GkmDeliveryArgs{
 		GroupId: self.GroupId, Type: sidecar.GkmWrapTypeReader, Recipient: recipient.SidecarId().Bytes(),
 		RecipientPublicKey: recipient.readerPublicKey(), Kind: sidecar.GkmDeliveryStaged,
@@ -457,10 +463,15 @@ func FsKeysScheduleDeliveryAuthority(t FsKeysT, newWorld FsKeysNewWorld) {
 	p0 := world.Advance()
 	world.Publish()
 	world.Create(a)
-	world.AddPending(a)
 	repoId := world.RepoId
+	for _, device := range []*FsKeysDevice{m, w, x, y} {
+		world.Again(device.Label+"'s first wrap", func() error {
+			_, err := device.Client.CurrentRepoKey(world.Ctx, repoId)
+			return err
+		})
+	}
 
-	// P1: a member device and two agents are admitted, no shrink and no new generation; the leaf whose log trails
+	// P1: a member device and two agents are admitted, no shrink and no new generation; the device whose log trails
 	// takes nothing from here on
 	behind.Offline = true
 	b := world.AddMember("b", false)
@@ -488,13 +499,7 @@ func FsKeysScheduleDeliveryAuthority(t FsKeysT, newWorld FsKeysNewWorld) {
 	world.Judged("the late delivery to the new agent", toC, sidecartest.DeliveryOracleValid, false, judges...)
 	world.OracleHoldersAgree()
 	for _, recipient := range []*FsKeysDevice{b, c} {
-		world.Again(recipient.Label+"'s read", func() error {
-			key, err := recipient.Client.CurrentRepoKey(world.Ctx, repoId)
-			if err == nil && key.Generation() != 1 {
-				t.Errorf("%s reads generation %d", recipient.Label, key.Generation())
-			}
-			return err
-		})
+		world.convergesOn(recipient, 1)
 	}
 	if world.GenerationCount() != 1 || fsKeysAlarmCount(world.Devices...) != 0 {
 		t.Fatalf("valid late deliveries rotated or alarmed: %d generations, %d alarms", world.GenerationCount(), fsKeysAlarmCount(world.Devices...))
@@ -526,7 +531,7 @@ func FsKeysScheduleDeliveryAuthority(t FsKeysT, newWorld FsKeysNewWorld) {
 	if !c2.refusedDelivery(a, 1) {
 		t.Errorf("the recipient raised no refusal naming the signer: %+v", c2.Alarms)
 	}
-	// a writer among them rotates REMOVE past the poisoned generation, with no shrink in the log
+	// a writer among them rotates REMOVE past the poisoned generation, with no shrink in the log, by ReaderWraps
 	key2, err := m.Client.EnsureWritable(world.Ctx, repoId)
 	if err != nil {
 		t.Fatalf("the rotation past the poisoned generation: %v", err)
@@ -535,14 +540,8 @@ func FsKeysScheduleDeliveryAuthority(t FsKeysT, newWorld FsKeysNewWorld) {
 	if key2.Generation() != 2 || sidecar.GkmCause(generation2.Rotate.GetCause()) != sidecar.GkmCauseRemove || generation2.SignerId != m.SidecarId() {
 		t.Fatalf("the rotation past the poisoned generation: generation %d, cause %d", key2.Generation(), generation2.Rotate.GetCause())
 	}
-	// m's leaf waited while the newest generation was poisoned; its pending run now seats b, carrying generation 2.
-	// Those that saw the poison follow and raise nothing more
+	// those that saw the poison take generation 2 by their ReaderWraps and raise nothing more
 	alarmsBefore := fsKeysAlarmCount(x, b, c2)
-	world.Again("m's pending run", func() error { return m.Client.RunPending(world.Ctx, repoId) })
-	world.Again("b's join", func() error {
-		_, err := b.Client.JoinWelcomes(world.Ctx)
-		return err
-	})
 	for _, device := range []*FsKeysDevice{x, b, c2} {
 		world.Again(device.Label+"'s sync", func() error { return device.Client.SyncRepo(world.Ctx, repoId) })
 		world.Again(device.Label+"'s read of generation 2", func() error {
@@ -589,7 +588,7 @@ func FsKeysScheduleDeliveryAuthority(t FsKeysT, newWorld FsKeysNewWorld) {
 	refused("a signer revoked before its pin", x, world.SealDelivery(x, 2, e, p3.Pin(), now), false, afterRevocations...)
 	refused("a recipient revoked before its pin", a, world.SealDelivery(a, 2, y, p3.Pin(), now), false, afterRevocations...)
 
-	// the leaf whose log trailed reaches the tip, and judges what it waited for
+	// the device whose log trailed reaches the tip, and judges what it waited for
 	behind.Offline = false
 	behind.Take(world.Log.Tip())
 	world.Judged("the delivery a member waited for", toC, sidecartest.DeliveryOracleValid, false, behind)
@@ -599,6 +598,57 @@ func FsKeysScheduleDeliveryAuthority(t FsKeysT, newWorld FsKeysNewWorld) {
 	world.Judged("a pin before the judge's previous base", toC, sidecartest.DeliveryOracleNotJudged, false, a, m, w, c)
 	if !world.OpensWrapOf(c, 1, c.CopyReaderKeys()) {
 		t.Errorf("the recipient no longer opens a delivery nobody judges")
+	}
+}
+
+// FS-104's twin, which must succeed: g claimed at P0 with holders {a}; at P1 the member device b is admitted and
+// the agent c granted, with no shrink and no new generation; a delivers RK_g LATE to both at P1, and every member and
+// the oracle judge both valid; each recipient reads g, nothing rotates and nothing alarms; after b's revocation at P2
+// the P1 delivery still judges valid.
+func FsKeysScheduleHonestLateDeliveries(t FsKeysT, newWorld FsKeysNewWorld) {
+	world := newWorld(protocol.RepoKind_REPO_KIND_GENERAL)
+	a := world.AddMember("a", false)
+	m := world.AddMember("m", false)
+	w := world.AddMember("w", true)
+	y := world.AddAgent("y")
+	world.Grant(true, a, m)
+	world.Grant(false, w, y)
+	world.Admin(a)
+	world.Advance()
+	world.Publish()
+	world.Create(a)
+	repoId := world.RepoId
+	b := world.AddMember("b", false)
+	c := world.AddAgent("c")
+	world.Grant(false, b, c)
+	p1 := world.Advance()
+	world.Publish()
+	for _, recipient := range []*FsKeysDevice{b, c} {
+		world.Again("the late delivery to "+recipient.Label, func() error {
+			return a.Client.DeliverLate(world.Ctx, repoId, fsKeysRecipient(recipient.SidecarId()))
+		})
+	}
+	toBs := world.Deliveries(1, b)
+	toCs := world.Deliveries(1, c)
+	if len(toBs) != 1 || len(toCs) != 1 {
+		t.Fatalf("gkm holds %d deliveries to b and %d to c", len(toBs), len(toCs))
+	}
+	toB, toC := toBs[0], toCs[0]
+	if pin := toB.delivery(t).GetAuth(); pin.GetVersion() != p1.Pin().GetVersion() {
+		t.Fatalf("the late delivery is pinned at %d, not P1", pin.GetVersion())
+	}
+	judges := []*FsKeysDevice{a, m, w, b, c, y}
+	world.Judged("the late delivery to the new member device", toB, sidecartest.DeliveryOracleValid, false, judges...)
+	world.Judged("the late delivery to the new agent", toC, sidecartest.DeliveryOracleValid, false, judges...)
+	world.OracleHoldersAgree()
+	for _, recipient := range []*FsKeysDevice{b, c} {
+		world.convergesOn(recipient, 1)
+	}
+	world.Revoke(b)
+	world.Advance()
+	world.Judged("the P1 delivery after its recipient's revocation", toB, sidecartest.DeliveryOracleValid, false, a, m, w, c, y)
+	if world.GenerationCount() != 1 || fsKeysAlarmCount(world.Devices...) != 0 {
+		t.Errorf("valid late deliveries rotated or alarmed: %d generations, %d alarms", world.GenerationCount(), fsKeysAlarmCount(world.Devices...))
 	}
 }
 
@@ -617,7 +667,7 @@ func FsKeysScheduleOracleSeesCheckMutants(t FsKeysT, newWorld FsKeysNewWorld) {
 	p0 := world.Advance()
 	world.Publish()
 	world.Create(a)
-	world.AddPending(a)
+	world.DeliverPending(a)
 	b := world.AddMember("b", false)
 	c := world.AddAgent("c")
 	world.Grant(false, b, c)
@@ -672,7 +722,7 @@ func FsKeysScheduleDeliveryByATrailingClock(t FsKeysT, newWorld FsKeysNewWorld) 
 	world.Advance()
 	world.Publish()
 	world.Create(a)
-	world.AddPending(a)
+	world.DeliverPending(a)
 	if _, err := a.Client.RotateRepo(world.Ctx, world.RepoId); err != nil {
 		t.Fatalf("the rotation: %v", err)
 	}
@@ -700,82 +750,6 @@ func FsKeysScheduleDeliveryByATrailingClock(t FsKeysT, newWorld FsKeysNewWorld) 
 	}
 	if world.GenerationCount() != 2 || fsKeysAlarmCount(world.Devices...) != 0 {
 		t.Errorf("a valid delivery rotated or alarmed")
-	}
-}
-
-// DESIGN-DETAILS 6.6's FS-104 row: x is revoked and an agent's rotation excludes it; the hostile leaf h commits a
-// path over the tree that still holds x's leaf, carrying the new generation, which gkm, reading no tree, takes. a,
-// processing it, refuses it, never adopts its epoch, holds the carried generation as poisoned and alarms naming h;
-// the oracle's roster check refuses the same tree at the commit's pin; and x opens that generation from the store,
-// which is the leak the refusal contains.
-func FsKeysScheduleInjectedCommitJudged(t FsKeysT, newWorld FsKeysNewWorld) {
-	world := newWorld(protocol.RepoKind_REPO_KIND_GENERAL)
-	a := world.AddMember("a", false)
-	h := world.AddMember("h", false)
-	x := world.AddMember("x", false)
-	d := world.AddAgent("d")
-	world.Grant(true, a, h, x, d)
-	world.Admin(a)
-	world.Advance()
-	world.Publish()
-	world.Create(a)
-	world.AddPending(a)
-	world.Again("d's first wrap", func() error {
-		_, err := d.Client.CurrentRepoKey(world.Ctx, world.RepoId)
-		return err
-	})
-	world.Revoke(x)
-	x.Offline = true
-	revoked := world.Advance()
-	if key, err := d.Client.EnsureWritable(world.Ctx, world.RepoId); err != nil || key.Generation() != 2 {
-		t.Fatalf("the agent's REMOVE rotation: %v", err)
-	}
-	world.Again("h's sync", func() error { return h.Client.SyncRepo(world.Ctx, world.RepoId) })
-	epoch := world.NewestEpoch()
-	if status := world.InjectPathCommit(h, 2); status != http.StatusOK {
-		t.Fatalf("gkm refused the hostile commit, which it cannot judge: %d", status)
-	}
-	// a's sync takes the commit as refused, whatever it answers
-	a.Client.SyncRepo(world.Ctx, world.RepoId)
-	if !a.RefusedBy(h) {
-		t.Errorf("a raised no refusal naming the hostile leaf: %+v", a.Alarms)
-	}
-	group, err := a.Mls.LoadGroup(world.GroupId)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if group.Epoch() != epoch {
-		t.Errorf("a adopted the hostile commit's epoch %d", group.Epoch())
-	}
-	if _, err := a.Client.EnsureWritable(world.Ctx, world.RepoId); err != nil {
-		t.Fatalf("a's rotation past the poisoned generation: %v", err)
-	}
-	if generation3 := world.Generation(3); sidecar.GkmCause(generation3.Rotate.GetCause()) != sidecar.GkmCauseRemove || generation3.SignerId != a.SidecarId() {
-		t.Errorf("a did not rotate REMOVE past the generation the hostile commit carried")
-	}
-	// the oracle judges the tree the commit left, which is the one h holds, at the commit's pin and generation 2's time
-	hostile, err := h.Mls.LoadGroup(world.GroupId)
-	if err != nil {
-		t.Fatal(err)
-	}
-	roster := [][]byte{}
-	for _, member := range hostile.Roster() {
-		roster = append(roster, member.SidecarId.Bytes())
-	}
-	verdict := world.Oracle().JudgeRoster(sidecartest.DeliveryOracleId(world.RepoId), revoked.Pin(), world.GenerationTime(world.Generation(2)), roster, 0, 0)
-	if verdict.Kind != sidecartest.DeliveryOracleInvalid || !strings.Contains(verdict.Reason, hex.EncodeToString(x.SidecarId().Bytes())) {
-		t.Errorf("the oracle's roster verdict: %s", verdict)
-	}
-	// the leak a refusal contains: x opens the generation the hostile commit carried, and nothing past it
-	if reached := world.RemovedReach(x); reached != 2 {
-		t.Errorf("the revoked leaf reaches generation %d, not the poisoned 2 alone", reached)
-	}
-	paths := []string{}
-	for key := range world.objects(gkmservice.GkmGroupPrefix(world.GroupId) + "wrap/") {
-		paths = append(paths, key)
-	}
-	if reached := sidecartest.DeliveryOracleWrapReach(paths, fsKeysRecipient(x.SidecarId())); 1 < reached {
-		t.Errorf("gkm holds a delivery of generation %d to the revoked leaf", reached)
 	}
 }
 
@@ -846,12 +820,12 @@ func FsKeysScheduleLateDeliveryIdentity(t FsKeysT, newWorld FsKeysNewWorld) {
 	world.Advance()
 	world.Publish()
 	world.Create(a)
-	world.AddPending(a)
+	world.DeliverPending(a)
 	repoId := world.RepoId
 	if _, err := a.Client.RotateRepo(world.Ctx, repoId); err != nil {
 		t.Fatalf("the rotation: %v", err)
 	}
-	// every leaf holds generation 2 before the writers go offline
+	// every reader holds generation 2 before the writers go offline
 	for _, device := range []*FsKeysDevice{m, r} {
 		world.Again(device.Label+"'s sync", func() error { return device.Client.SyncRepo(world.Ctx, repoId) })
 		world.Again(device.Label+"'s read", func() error {
@@ -1037,7 +1011,7 @@ func FsKeysScheduleOlderKeyDeliveryAgesOut(t FsKeysT, newWorld FsKeysNewWorld) {
 	world.Advance()
 	world.Publish()
 	world.Create(a)
-	world.AddPending(a)
+	world.DeliverPending(a)
 	if _, err := a.Client.RotateRepo(world.Ctx, world.RepoId); err != nil {
 		t.Fatalf("the rotation: %v", err)
 	}

@@ -104,3 +104,8 @@ func (self *gkmRateCounters) entryCount() int {
 	defer self.stateLock.Unlock()
 	return len(self.keyBuckets)
 }
+
+// A rate's retry hint: the interval over its count, at least 1.
+func gkmRateRetryDivisor(rate GkmRate) time.Duration {
+	return time.Duration(max(1, rate.Count))
+}

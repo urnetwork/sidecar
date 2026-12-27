@@ -3,7 +3,7 @@ package gkmschedule
 // FS-23's mailbox case on T2 and T3 (KEYS-M7-01; I-15, D-KEYS-8, D-KEYS-17, §10.5's depositor rule, §10.6's drop keys
 // duty, §15.7's readers row; owner decision 357, plan-KEYS-drop-key-lifetime): a member's mailbox, owner-bound by the
 // world's member and read by two of its consented devices, and its receiver, a tag:mail mail indexer that only
-// deposits, on the real subset. Each schedule runs with evs's gate off, which here means with no evs at all: what
+// deposits. Each schedule runs with evs's gate off, which here means with no evs at all: what
 // refuses is the receiver's own depositor rule.
 //
 //	receiver  it takes generation 1's drop key, and a deposit's key it seals there opens for each consented device by
@@ -55,7 +55,7 @@ func NewFsKeysMailboxWorld(t FsKeysT, newWorld FsKeysNewWorld) (*FsKeysWorld, *F
 	world.Advance()
 	world.Publish()
 	world.Create(a)
-	world.AddPending(a)
+	world.DeliverPending(a)
 	return world, a, b, receiver
 }
 
@@ -109,7 +109,7 @@ func (self *FsKeysWorld) OpensMailboxDeposit(device *FsKeysDevice, generation ui
 	return err == nil
 }
 
-// Every route that reads the group, its epochs, generations, group-info, deliveries or the member's recovery wraps
+// Every route that reads the group, its forms, generations, deliveries or the member's recovery wraps
 // refuses the receiver, under its own deposit scope and under a read scope it was never given; the drop-key route
 // alone answers its deposit scope.
 func (self *FsKeysWorld) RefusesReceiver(receiver *FsKeysDevice, generation uint64) {
@@ -122,9 +122,7 @@ func (self *FsKeysWorld) RefusesReceiver(receiver *FsKeysDevice, generation uint
 	}{
 		{method: http.MethodGet, path: group},
 		{method: http.MethodGet, path: "/gkm/repos/" + repoId + "/forms"},
-		{method: http.MethodGet, path: group + "/epochs?after=0"},
 		{method: http.MethodGet, path: group + "/gen?since=0"},
-		{method: http.MethodGet, path: group + "/group-info"},
 		{method: http.MethodGet, path: group + "/wraps/" + strconv.FormatUint(generation, 10) + "?recipient=" + fsKeysRecipient(receiver.SidecarId())},
 		{method: http.MethodGet, path: "/gkm/recovery/" + sidecar.EvsKeyId(self.MemberId) + "/wraps"},
 	}
@@ -138,10 +136,9 @@ func (self *FsKeysWorld) RefusesReceiver(receiver *FsKeysDevice, generation uint
 		}
 	}
 	// a deposit scope reaches no read of the caller's own either, nor another sidecar's ReaderKey (QD-177)
-	for _, path := range []string{"/gkm/welcomes", "/gkm/reader-key/" + sidecar.EvsKeyId(receiver.SidecarId())} {
-		if status := self.RawStatus(receiver, http.MethodGet, path, nil, depositScope); status != http.StatusForbidden && status != http.StatusUnauthorized {
-			self.t.Errorf("GET %s under the receiver's deposit scope: %d", path, status)
-		}
+	readerKeyPath := "/gkm/reader-key/" + sidecar.EvsKeyId(receiver.SidecarId())
+	if status := self.RawStatus(receiver, http.MethodGet, readerKeyPath, nil, depositScope); status != http.StatusForbidden && status != http.StatusUnauthorized {
+		self.t.Errorf("GET %s under the receiver's deposit scope: %d", readerKeyPath, status)
 	}
 	if status := self.RawStatus(receiver, http.MethodGet, "/gkm/repos/"+repoId+"/drop-key?since=0", nil, depositScope); status != http.StatusOK {
 		self.t.Errorf("the drop-key route under the receiver's deposit scope: %d", status)
@@ -185,14 +182,13 @@ func (self *FsKeysWorld) receiverDropKey(receiver *FsKeysDevice) (*sidecar.GkmDr
 }
 
 // The device comes back online: it takes the newest state, as its log applier catches up on reconnecting, and runs
-// its resync's work on the repo with nothing of its own to write: catch-up, its due self-update and the drop key's
-// renewal (GkmGroupClient.AttachHints' resync).
+// its resync's work on the repo with nothing of its own to write: catch-up and the drop key's renewal
+// (GkmGroupClient.AttachHints' resync).
 func (self *FsKeysWorld) BackOnline(device *FsKeysDevice) {
 	self.t.Helper()
 	device.Offline = false
 	device.Take(self.Log.Tip())
 	self.Again(device.Label+"'s catch-up", func() error { return device.Client.SyncRepo(self.Ctx, self.RepoId) })
-	self.Again(device.Label+"'s self-update", func() error { return device.Client.RunSelfUpdate(self.Ctx, self.RepoId) })
 	self.Again(device.Label+"'s drop key renewal", func() error { return device.Client.RenewDropKey(self.Ctx, self.RepoId) })
 }
 
