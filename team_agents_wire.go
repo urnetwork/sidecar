@@ -8,7 +8,7 @@ package sidecar
 const (
 	// a TeamAgents
 	DaemonMethodTeamAgents = "team.agents"
-	// a TeamAgentPage, of DaemonTeamAgentParams.AgentId
+	// a TeamAgentPage, of DaemonTeamAgentParams.Name
 	DaemonMethodTeamAgentPage = "team.agents.page"
 	// a DaemonTeamAgentAnswersReply
 	DaemonMethodTeamAgentAnswers = "team.agents.answers"
@@ -29,7 +29,7 @@ const (
 type DaemonTeamAgentParams struct {
 	Network string `json:"network,omitempty"`
 	// page: a session of this person's own
-	AgentId *Id `json:"agent_id,omitempty"`
+	Name string `json:"name,omitempty"`
 	// use, stop: a teammate's session
 	Ref *TeamAgentRef `json:"ref,omitempty"`
 	// cancel

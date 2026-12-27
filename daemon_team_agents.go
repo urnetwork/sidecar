@@ -47,10 +47,10 @@ func DaemonTeamAgentsMethods(hosted func() []DaemonNetwork) []*DaemonMethod {
 			return sidecar.TeamAgents(ctx)
 		}),
 		read(DaemonMethodTeamAgentPage, func(ctx context.Context, sidecar *Sidecar, params *DaemonTeamAgentParams) (any, error) {
-			if params.AgentId == nil {
+			if params.Name == "" {
 				return nil, errDaemonTeamAgentParams
 			}
-			return sidecar.TeamAgentPage(ctx, *params.AgentId)
+			return sidecar.TeamAgentPage(ctx, params.Name)
 		}),
 		read(DaemonMethodTeamAgentAnswers, func(ctx context.Context, sidecar *Sidecar, _ *DaemonTeamAgentParams) (any, error) {
 			answers, err := sidecar.TeamAgentAnswers(ctx)

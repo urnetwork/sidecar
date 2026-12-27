@@ -15,8 +15,8 @@ func (self *Sidecar) TeamAgents(ctx context.Context) (*TeamAgents, error) {
 	return nil, ErrTeamAgentsNone
 }
 
-// One of this person's own sessions. ErrTeamAgentGone for any other.
-func (self *Sidecar) TeamAgentPage(ctx context.Context, agentId Id) (*TeamAgentPage, error) {
+// This person's own session of a name, on this device or another of theirs. ErrTeamAgentGone for any other.
+func (self *Sidecar) TeamAgentPage(ctx context.Context, name string) (*TeamAgentPage, error) {
 	return nil, ErrTeamAgentsNone
 }
 

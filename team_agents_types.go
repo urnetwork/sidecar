@@ -43,16 +43,6 @@ var (
 	ErrTeamAgentPerson = errors.New("only a person shares, asks for and uses a teammate's session")
 )
 
-// What a person may do with a teammate's session.
-type TeamAgentLevel string
-
-const (
-	// They see whether it works or waits.
-	TeamAgentLevelLook TeamAgentLevel = "look"
-	// They also give it tasks and stop it, up to a limit.
-	TeamAgentLevelPrompt TeamAgentLevel = "prompt"
-)
-
 // What a session does now, as far as this device knows.
 const (
 	TeamAgentWorks = "works"
@@ -117,16 +107,6 @@ func ParseTeamAgentRef(text string) (TeamAgentRef, error) {
 	return TeamAgentRef{DeviceId: deviceId, AgentId: agentId}, nil
 }
 
-// What somebody was given of a session. Every one ends.
-type TeamAgentGiven struct {
-	// Names the access where it ends (TeamAgentEndArgs.GrantKey): its rule's id, in hex.
-	GrantKey    string         `json:"grant_key"`
-	Level       TeamAgentLevel `json:"level"`
-	UntilMillis int64          `json:"until_millis"`
-	// The most their work may cost, 0 at the look level.
-	LimitNanoUsd uint64 `json:"limit_nano_usd,omitempty"`
-}
-
 // The team's sessions, as TeamAgents answers them.
 type TeamAgents struct {
 	Agents []*TeamAgent `json:"agents"`
@@ -175,6 +155,8 @@ type TeamAgentRequest struct {
 
 // A session of this person's own, as its page shows whom it is shared with.
 type TeamAgentPage struct {
+	Name string `json:"name"`
+	// Zero for one on another device that this device doesn't know by its id.
 	AgentId     Id     `json:"agent_id"`
 	HarnessName string `json:"harness_name,omitempty"`
 	// It is on this device, which alone shows it, ends access and sends answers; else on DeviceName.
@@ -208,7 +190,7 @@ type TeamAgentWaitingAnswer struct {
 	// Who asked, and on which device.
 	MemberName string `json:"member_name,omitempty"`
 	DeviceName string `json:"device_name,omitempty"`
-	// What they asked, and the whole answer: untrusted text.
+	// What they asked, and the whole answer: untrusted text, with no character in it that a screen wouldn't show.
 	Task string `json:"task"`
 	Text string `json:"text"`
 	// Names the text that was read, for its sending (TeamAgentAnswerArgs.Digest).
