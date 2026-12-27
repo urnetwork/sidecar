@@ -24,6 +24,16 @@ OPEN_ROUTES = {
     "GET /v1/ur/listener",
     "HEAD /compute/models/{sha256}/chunks/{n}",
     "HEAD /compute/models/{sha256}/index",
+    # the same list for everybody, kept for 5 minutes
+    "GET /names/addresses-moved",
+    # a case about a name, for somebody with no account: the case's key from their mail in place of a sign-in. A
+    # network's side is only its owner's or a Team Admin's own sign-in, and neither a device's token nor a limited one.
+    # The key alone takes no name (the mail about a name that waits has another), and what it did is mailed to them.
+    "POST /names/case",
+    "POST /names/case-act",
+    # forms for anybody: limited by address, or by the network that is signed in. Neither moves a name: a person decides.
+    "POST /names/claim",
+    "POST /names/report",
     "POST /network/enroll",
     "POST /sidecar/close",
 }
