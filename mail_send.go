@@ -222,6 +222,9 @@ type MailSendRecipient struct {
 	// mail_send_local.go's holder row): the holder it waits for, its config device name, else "holder", the Outcome
 	// reading queued. Empty for every other outcome.
 	WaitingFor string
+	// internet_refused: what keeps the network's mail inside, as a limit's refusal reads (QuotaRefusalTextOf): a new
+	// network's first days, with their end, or an account with nothing verified. nil where neither says it.
+	Limit *QuotaRefusal
 }
 
 // What Send answers.
@@ -664,11 +667,12 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 	var queue mailSendQueue
 	if 0 < len(outside) {
 		var refused MailSendOutcome
+		var limit *QuotaRefusal
 		if len(effectKey) != mailEffectKeyByteCount || self.mailWaits() {
 			// no use to queue under, never reached by a send the gate passed, or an outbox a grace holds read-only
 			refused = MailSendInternetWaits
 		} else {
-			queue, refused = self.prepareQueue(ctx, plan)
+			queue, refused, limit = self.prepareQueue(ctx, plan)
 			if act, ok := mailRemoteActOf(ctx); ok && act.filing != nil && queue != nil {
 				// a paired desktop proves this send: the receiver files or/ and keeps the message for it (QD-1683)
 				queue = act.filing.queueFor(queue)
@@ -676,7 +680,7 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 		}
 		if queue == nil {
 			for _, recipient := range outside {
-				recipient.Outcome = refused
+				recipient.Outcome, recipient.Limit = refused, limit
 			}
 			outside = nil
 		}

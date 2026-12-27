@@ -20,6 +20,6 @@ func (self *MailClient) queuedSend(ctx context.Context, plan *mailSendPlan, effe
 }
 
 // No queue on this leg: internet recipients wait for a leg that sends.
-func (self *MailClient) prepareQueue(ctx context.Context, plan *mailSendPlan) (mailSendQueue, MailSendOutcome) {
-	return nil, MailSendInternetWaits
+func (self *MailClient) prepareQueue(ctx context.Context, plan *mailSendPlan) (mailSendQueue, MailSendOutcome, *QuotaRefusal) {
+	return nil, MailSendInternetWaits, nil
 }
