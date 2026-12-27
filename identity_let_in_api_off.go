@@ -18,4 +18,6 @@ func (self *Sidecar) followLetIns(ctx context.Context) {}
 
 func (self *Sidecar) removeWaitsLetIn(remove *sidecarPendingRemove) time.Duration { return 0 }
 
+func (self *Sidecar) cascadeWith(remove *sidecarPendingRemove) *LetInCascade { return nil }
+
 func (self *Sidecar) removeNotLetIn(remove *sidecarPendingRemove, err error) bool { return false }

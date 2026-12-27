@@ -23,7 +23,7 @@ func TestOwnRemovesSinceAreThisDevicesAlone(t *testing.T) {
 		net.admitDevice(net.owner, device, 0)
 		return device
 	}
-	second, before, after, unpaired, others := device("second"), device("before"), device("after"), device("unpaired"), device("others")
+	second, before, after, unpaired, others := device("second"), device("before"), device("after"), net.admitPaired("unpaired"), device("others")
 	lost := bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST
 	revoke := func(signer testConfigDevice, removed testConfigDevice, reason bridge.SidecarRevokeReason) int64 {
 		net.mustPost(signer, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(removed, reason))
@@ -119,6 +119,10 @@ func newRemoveAgainTestAuthority(t *testing.T, world *revokeTestWorld, count int
 		authority.removes = append(authority.removes, &sidecarPendingRemove{id: id, signed: signed})
 	}
 	world.sidecar.setAuthority(authority)
+	networkId := world.sidecar.currentIdentity().NetworkId
+	world.sidecar.stateLock.Lock()
+	defer world.sidecar.stateLock.Unlock()
+	world.sidecar.ctx, world.sidecar.networkId = t.Context(), &networkId
 	return authority
 }
 

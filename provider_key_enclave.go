@@ -31,8 +31,11 @@ var ErrProviderKeyEnclave = errors.New("provider key: only a cloud computer of y
 // The enclave's provider has a warning, and the person wasn't shown it.
 var ErrProviderKeyEnclaveWarning = errors.New("provider key: the warning of this cloud computer's provider was not shown")
 
-// The word of the question a browser asks before an enclave gets the keys.
-const HarnessSaveWordKeyEnclave = "key_enclave"
+// The words of the question a browser asks before an enclave gets the keys: what it does, and that Cathedral could read them.
+const (
+	HarnessSaveWordKeyEnclave    = "key_enclave"
+	HarnessSaveWordKeysCathedral = "keys_cathedral"
+)
 
 // What knows the enclaves that may hold a copy. A seal's host without it lets none.
 type providerKeyEnclaveHost interface {
@@ -280,6 +283,10 @@ func (self *ProviderKeyStore) confirmEnclave(ctx context.Context, view *Provider
 	gate.saving.facts = harnessSaveFact(func(facts *harnessSaveFacts) {
 		facts.part(HarnessSaveWordKeyEnclave, "a cloud computer keeps a copy of your provider keys, and its agents may use them")
 		facts.name(ApprovalLineDevice, view.Name)
+		// the page shows it too, but only the key origin's sheet is what the passkey answers
+		if view.Warning == ProviderKeyCathedralWarning {
+			facts.word(ApprovalLineDetails, ApprovalLineDetails, HarnessSaveWordKeysCathedral, "Cathedral's staff and URnetwork's account key there could read your provider keys")
+		}
 	})
 	return gate.confirm(ctx, Id{})
 }

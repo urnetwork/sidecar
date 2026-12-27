@@ -653,7 +653,12 @@ func (self *Sidecar) OwnMemberId() (Id, bool) {
 	if identity == nil || err != nil {
 		return Id{}, false
 	}
-	row := state.SidecarRow(identity.SidecarId)
+	return state.deviceMember(identity.SidecarId)
+}
+
+// The person whose device sidecarId is, false for one that the log doesn't hold or that was removed.
+func (self *ConfigState) deviceMember(sidecarId Id) (Id, bool) {
+	row := self.SidecarRow(sidecarId)
 	if row.GetRevokedAt() != 0 {
 		return Id{}, false
 	}

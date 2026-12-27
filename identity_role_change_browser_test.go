@@ -138,6 +138,55 @@ func TestABrowsersRemovalIsHeldForAnInboxsKeys(t *testing.T) {
 	}
 }
 
+// A browser's change that takes an Admin's role away before the admin inbox's keys reached the Owner's device: held until the
+// person says that they take the loss, and then the key origin's sheet names that inbox, since a page's word is no proof that
+// they were shown it.
+func TestABrowsersRoleChangeNamesTheKeysItLoses(t *testing.T) {
+	world := newTestTeamAccessWorld(t)
+	inboxId := sidecar.NewId()
+	world.network.MustLand(world.network.Sign(world.adaDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: world.network.Header(), RepoId: inboxId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_ADMIN,
+	}))
+	client := world.standing(world.running, world.network)
+	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
+	defer cancel()
+	const role, address = bridge.MemberRole_MEMBER_ROLE_MEMBER, "ada@team.example"
+	plan, err := world.running.PlanRoleChangeWithKeys(ctx, world.ada, role, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Inboxes) != 1 || plan.Inboxes[0].RepoId != inboxId || !plan.Held() {
+		t.Fatalf("the plan names %d inboxes: %+v", len(plan.Inboxes), plan.Inboxes)
+	}
+	said := []string{}
+	world.running.SetHarnessSavePresence(func(ctx context.Context, step *sidecar.HarnessSaveStep) sidecar.SidecarPresenceCheck {
+		said = append(said, testSaveFactsText(step.Facts))
+		return nil
+	})
+	change := func(loseInboxes bool) error {
+		_, err := world.running.SignRoleChangeWith(ctx, &sidecar.SidecarRoleChangeArgs{
+			MemberId: world.ada, Role: role, Address: address, Digest: plan.Digest, Origin: sidecar.SidecarActConfirmed, LoseInboxes: loseInboxes,
+		})
+		return err
+	}
+	if err := change(false); !errors.Is(err, sidecar.ErrInboxKeysLost) || len(said) != 0 {
+		t.Fatalf("without a yes to the loss, asked %q: %v", said, err)
+	}
+	if err := change(true); !errors.Is(err, sidecar.ErrSidecarActPresence) || len(said) != 1 {
+		t.Fatalf("without the person's key, asked %q: %v", said, err)
+	}
+	if !strings.Contains(said[0], "member="+world.ada.String()) || !strings.Contains(said[0], "inbox_keys="+sidecar.HarnessSaveWordInboxAdmin+"\ninbox_keys="+inboxId.String()+"\ninbox_keys=") {
+		t.Errorf("the sheet says %q", said[0])
+	}
+	if member := client.State().Member(world.ada); member.GetRole() != bridge.MemberRole_MEMBER_ROLE_ADMIN || len(client.State().OpenProposalIds()) != 0 {
+		t.Errorf("a change that nobody confirmed left %s and %d proposals", member.GetRole(), len(client.State().OpenProposalIds()))
+	}
+	world.running.SetHarnessSavePresence(nil)
+	if err := change(true); err != nil {
+		t.Errorf("a change by a person who read what is lost: %v", err)
+	}
+}
+
 // The lines of a save as text: id=its values.
 func testSaveFactsText(facts []*sidecar.ApprovalLine) string {
 	texts := []string{}

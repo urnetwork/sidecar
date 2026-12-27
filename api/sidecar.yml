@@ -495,13 +495,22 @@ paths:
           took effect. The caller must count as let in, and must be a device
           of the same person or of an Owner, Admin or IT admin; of an Owner or
           Admin where the other device is an Owner's or Admin's.
+        - `signed` with `cascade`: the caller's removal of another device as
+          compromised (`SidecarRevoke`, or a proposal or cosign of one), and
+          what the network's log parked by it. Those devices count no more.
+          The caller's person must have a say over them, as above.
+        - `signed`: the caller's `AdmissionConfirm` or `OwnerConfirm` that
+          took a device out of a park. It counts again if this was signed at a
+          later position of the log than the removal that parked it, whichever
+          comes first.
         - `signed`: the caller's own `KeyRegister` or `KeyRevoke` of a
-          presence key. The server keeps the public key alone.
+          presence key. The server keeps the public key alone, and forgets it
+          while the device is parked.
         - `stands`: the caller stands in the log, with `began` where it began
           it. The first Owner's device that says `began` is taken at once. One
           that no counting device let in is taken once it signed up 7 days ago
           and its person has had no other device that counts for 7 days: the
-          way back for a person who lost them all.
+          way back for a person who lost them all. A parked one never is.
 
         Statements of a device that has a live presence key carry that key's
         countersignature, and a browser's always do. Sending the same again
@@ -14356,6 +14365,35 @@ components:
             `AuthorityProposal` that it names, base64.
           type: string
           format: byte
+        cascade:
+          description: |
+            Beside a removal as compromised in `signed`: what it does to the
+            network's other devices, by the caller's verified log.
+          type: object
+          properties:
+            parks:
+              description: The devices that the log parks with it.
+              type: array
+              items:
+                type: object
+                required:
+                  - sidecar_id
+                properties:
+                  sidecar_id:
+                    description: udid
+                    type: string
+                  browser:
+                    description: Whether the device is a browser.
+                    type: boolean
+            stands:
+              description: |
+                The devices that stand on, of those that the removed device or
+                a parked one let in or confirmed. Any other that one of them
+                let in here counts no more either.
+              type: array
+              items:
+                description: udid
+                type: string
         stands:
           description: The caller stands in the network's log. Without `signed`.
           type: boolean
