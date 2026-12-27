@@ -293,8 +293,8 @@ func (self *AssistantServer) pass(ctx context.Context) {
 	defer self.passLock.Unlock()
 	switch self.args.Refusal() {
 	case AssistantServes:
-	case AssistantServeRefusedNetwork:
-		// no network to ask now, which says nothing about the person's switch
+	case AssistantServeRefusedNetwork, AssistantServeRefusedInternet:
+		// no network to ask now, or no internet access for this cloud computer, which says nothing about the person's switch
 		self.withdraw()
 		return
 	default:

@@ -2497,7 +2497,7 @@ func (self *RecordEraser) Plan(ctx context.Context, args *RecordEraseArgs) (*Rec
 		}
 		item := &RecordErasePlanItem{
 			EntryId: entryId, Kind: entry.Header.Kind(), TimeMillis: entry.Header.Header.GetTimeMillis(), CopyCount: len(entry.Copies),
-			Erased: entry.State.KeyGone(),
+			Erased: recordEraseGone(entry.State), WriterSidecarId: recordIdOf(entry.Header.Header.GetWriterSidecarId()),
 		}
 		if index != nil && entry.Kind() == RecordKindContext {
 			item.KeptContextCount = recordEraseKeptContextCount(index.LogKind(), entries, entry, args.EntryIds)
@@ -2505,6 +2505,12 @@ func (self *RecordEraser) Plan(ctx context.Context, args *RecordEraseArgs) (*Rec
 		plan.Items = append(plan.Items, item)
 	}
 	return plan, nil
+}
+
+// Whether nothing of an entry's words is left to erase. One that a redaction rewrote still has the rest of them, which
+// go with it (withReplacements).
+func recordEraseGone(state RecordEntryState) bool {
+	return state.KeyGone() && state != RecordEntryRedacted
 }
 
 // For a context entry, how many documents of its run's other entries keep the agent label and session ids it gave
@@ -2581,6 +2587,8 @@ type RecordErasePlanItem struct {
 	// For a context entry in a format-2 log: the documents of its run's other entries that keep its agent label and
 	// session ids (recordEraseKeptContextCount), which `ur record erase` names before it asks.
 	KeptContextCount int
+	// The device that wrote it, by its header.
+	WriterSidecarId Id
 }
 
 // What the format-2 index side of a network's record logs runs on.

@@ -1054,3 +1054,83 @@ ROUTES = _insert_after(ROUTES, '`POST /abuse/report`',
      "Client (sidecar-classified, on the `strict_exp` allowlist), rate-limited",
      "The headers of mail its person reported as spam; the reporter is kept nowhere",
      "§21.16"))
+
+
+# Key deliveries alone (owner decision 1598): what gkm carries, stores and serves, after §10.5, §10.6 and §10.14.
+_HC = MESSAGES[[r[0] for r in MESSAGES].index('`HeadCheck`, `HeadCheckResult`')]
+assert _HC[3].count(', and shared MLS epochs with member devices') == 1, 'HeadCheck row moved'
+MESSAGES = _replace(MESSAGES, _HC[0], _HC[:3] + (_HC[3].replace(', and shared MLS epochs with member devices', ''),) + _HC[4:])
+MESSAGES = _replace(MESSAGES, '`GkmHint`',
+    ('`GkmHint`', '0x1301', 'ControlId → client (topics `gkm:<group_id>`, `gkm`)',
+     'A new generation on `gkm:<group_id>`, versioned by generation; a pending change or a missing delivery on the per-client '
+     '`gkm` topic', '§10.14'))
+CARRIED = _replace(CARRIED, '`GroupHead`, `GenHead`, `RefHead`',
+    ('`GenHead`, `RefHead`', 'inside `HeadCheck`',
+     "A repo's generation {g, C_g} and a ref's version and chain, compared at most 16 of each a message", '§6.5, §11.8'))
+CARRIED = _replace(CARRIED, '`UrMlsCredential` (0xF552)', None)
+CARRIED = _replace(CARRIED, '`GroupForm`',
+    ('`GroupForm`', '`POST /gkm/groups`, `/gkm/repos/<id>/forms`',
+     "Creates or re-forms a repo's group, naming the one before; the only gkm write a repo re-seeded as deleted takes (§19.10)",
+     '§10.6'))
+CARRIED = _replace(CARRIED, '`GenRotate`, `LeafWrap`',
+    ('`GenRotate`', '`gkm/<group_id>/gen/<g>`, created If-None-Match by the rotator; `GET /gkm/groups/<id>/gen`, `/drop-key`; '
+     '`SignedType` 0x13xx',
+     'The signed statement creating generation g, the only place a generation exists: its commitment, cause, auth pin, key-holder '
+     'digest, GenLink and the drop key for deposit kinds', '§10.5'))
+_RW = CARRIED[[r[0] for r in CARRIED].index('`ReaderKey`, `ReaderWrap`, `DelegationWrap`')]
+assert _RW[2].count('so sidecars without a leaf read at once (owner decisions 114, 144)') == 1, 'ReaderWrap row moved'
+CARRIED = _replace(CARRIED, _RW[0], _RW[:2] + (_RW[2].replace(
+    'so sidecars without a leaf read at once (owner decisions 114, 144)',
+    'so every reader reads with no other device online (owner decisions 114, 1598)'),) + _RW[3:])
+_RK = "`POST /gkm/key-packages`, `/gkm/key-packages/claim`, `/gkm/reader-key`; `GET /gkm/reader-key/<sidecar_id>`"
+ROUTES = _replace(ROUTES, _RK,
+    ('`POST /gkm/reader-key`, `/gkm/reader-keys`; `GET /gkm/reader-key/<sidecar_id>`',
+     "Client (gkm token: a sidecar's own key under any of its scopes; §10.6's scopes)",
+     "Register a ReaderKey, valid 7 days, at most once per 24 h after the first; read any sidecar's, a public record, up to 256 a "
+     'call (owner decision 114)', '§10.14'))
+_MG = ROUTES[[r[0] for r in ROUTES].index('`GET /gkm/repos/<id>/migrate?migration=<id>`')]
+assert _MG[2].endswith('never kp, rk or welcome objects'), 'gkm migrate read row moved'
+ROUTES = _replace(ROUTES, _MG[0], _MG[:2] + (_MG[2].replace('never kp, rk or welcome objects', 'never an rk object'),) + _MG[3:])
+_MP = ROUTES[[r[0] for r in ROUTES].index('`POST /gkm/repos/<id>/migrate?key=<key>`')]
+assert _MP[2].count('the per-sidecar kp, rk and welcome objects are re-published') == 1, 'gkm migrate row moved'
+ROUTES = _replace(ROUTES, _MP[0], _MP[:2] + (_MP[2].replace(
+    'the per-sidecar kp, rk and welcome objects are re-published', 'the per-sidecar rk objects are re-published'),) + _MP[3:])
+ROUTES = _replace(ROUTES, '`GET /gkm/groups/<id>/epochs?after=`; `POST /gkm/groups/<id>/epochs/<n>`', None)
+ROUTES = _replace(ROUTES, '`POST /gkm/groups/<id>/wraps/<g>/<c8>`; `/welcome/<n>`, `/group-info`, `/ack`',
+    ('`POST /gkm/groups/<id>/wraps/<g>/<c8>`; `/recovery-wraps/<g>/<c8>`', 'Client (gkm token)',
+     'A batch of 1 to 256 staged or late ReaderWraps and DelegationWraps, each item answered 201, 412 with the winner, 403, 409 for '
+     "a stale kind, generation or key, or 429; a rotator's RecoveryWraps, answered the same way", '§10.14'))
+ROUTES = _replace(ROUTES, '`GET /gkm/groups/<id>/gen?since=`, `/wraps/<g>?recipient=&want=<k8>&since=`, `/drop-key?since=<g>`, '
+                          '`/group-info?want=<epoch>`; `GET /gkm/welcomes`',
+    ('`GET /gkm/groups/<id>/gen?since=`, `/wraps/<g>?recipient=&want=<k8>&since=`; `GET /gkm/repos/<id>/drop-key?since=<g>`',
+     'Client (gkm token; drop-key also `deposit`)',
+     "Generations; the caller's deliveries of g, the object at want first and its prefix on a miss, which hints wrap-pending "
+     "(§10.6's late wraps); the newest GenRotate for depositors (up to 64 after since)", '§10.14'))
+TABLES = _replace(TABLES, 'Redis `{gka_<group_id>}`', None)
+_GO = [r for r in TABLES if r[0].startswith('Objects `gkm/repo/...`')]
+assert len(_GO) == 1, 'gkm objects row moved'
+TABLES = _replace(TABLES, _GO[0][0],
+    ('Objects `gkm/repo/...`, `gkm/<group_id>/owner`, `gkm/<group_id>/gen/<g>`, `gkm/<group_id>/wrap/<g>/<c8>/<recipient>/<k8>`, '
+     '`gkm/recovery/...`, `gkm/rk/...`, `gkm/dkey/...`', _GO[0][1],
+     "GroupForm chains, owner markers, generations (GenRotate, kept for the repo's life), staged and late key deliveries, recovery "
+     "wraps, ReaderKeys and forwarding Delegations' keys; no Postgres rows", _GO[0][3], _GO[0][4]))
+_SV = SERVICES[[r[0] for r in SERVICES].index('gkm')]
+SERVICES = _replace(SERVICES, 'gkm', _SV[:2] + (
+    "The store of wrapped keys over each repo's metadata cluster, which orders who makes the next generation",) + _SV[3:])
+_trace('41-44', '"Encrypted Versioned Storage',
+       ('41-44', '"Encrypted Versioned Storage (evs) ... MLS for collaborative file security"', '§10 (D-KEYS-1); §11',
+        'departed (Q-KEYS-9, owner 1598)', 'Every group key goes by signed per-generation deliveries; there is no MLS (§10.4)'))
+_trace('141', '"MLS ... continuous group key agreement',
+       ('141', '"MLS ... continuous group key agreement ... O(log N) ... map cleanly to shared drives"', '§10.1; §10.4; §10.12',
+        'departed (owner 1598)', 'A rotation writes one delivery a holder, about 1.37 KB each'))
+_trace('147', '"ACLs as MLS Groups',
+       ('147', '"ACLs as MLS Groups ... Read/write participants are leaves"',
+        '§10.4 (D-KEYS-2, D-KEYS-11); §8.12 (D-ACL-17); §7.9 (D-TEAM-18); §7.16, §8.16, §10.13',
+        'departed (Q-ACL-9, owner 114, 1598)', 'Every reader, member device or agent, reads and writes through per-generation wraps'))
+_trace('148', '"Files are encrypted with random FEKs',
+       ('148', '"Files are encrypted with random FEKs wrapped by the current epoch key"', '§10.5; §11.6; §10.13',
+        'refined (Q-KEYS-4)', "Per-object keys are wrapped under RK_g, which a holder's delivery carries"))
+_trace('170-174', '"replay the commit history',
+       ('170-174', '"replay the commit history ... External PSKs / Tree Snapshots ... External Commits"',
+        '§10.7 (KF5); §10.6; §10.4; §10.13', 'departed (owner 1598)',
+        'Nothing is replayed: a device that was away fetches its newest delivery, and the ladder opens what is older'))

@@ -361,14 +361,22 @@ func MatchAclRequest(state *AclState, ask *AclGrantAsk, now time.Time) (*AclRequ
 		}
 	}
 	var tooLong error
-	for _, rule := range state.rows.GetRequests() {
+	requests := state.rows.GetRequests()
+	if ask.assistants() {
+		// no rule of a document's gives this address, and none keeps it from its own person
+		if !state.takesAssistantAddress(ask, nowMs) {
+			return nil, fmt.Errorf("%w: an address for assistants that isn't the asker's own", ErrAclRequestNoMatch)
+		}
+		requests = []*protocol.AclRequestRule{aclAssistantRequest()}
+	}
+	for _, rule := range requests {
 		if 0 < len(ask.RuleId) && !bytes.Equal(rule.GetRuleId(), ask.RuleId) {
 			continue
 		}
 		if ask.harnessRequest() && state.harnessRequestOwner(rule, ask, now) == (Id{}) {
 			continue
 		}
-		if !state.requestTakes(rule, requester, ask) {
+		if !isAclAssistantRequest(rule.GetRuleId()) && !state.requestTakes(rule, requester, ask) {
 			continue
 		}
 		expiresMs, maxMs := aclRequestGrantEnd(rule, ask.ExpiresMs, nowMs)
