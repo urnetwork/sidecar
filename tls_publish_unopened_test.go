@@ -289,3 +289,53 @@ func TestTlsUnpublishEndsWhatAChangeLeft(t *testing.T) {
 		t.Fatalf("revoked %x", backend.revoked)
 	}
 }
+
+// A publication whose listener ended while its grant stands gives its name up. The very same publish goes on under that
+// grant. Another port is asked for, once the grant is ended.
+func TestTlsPublishWhoseListenerEndedCoversNoOtherPort(t *testing.T) {
+	publisher, backend, target := newTlsPublishTest(t)
+	backend.approve()
+	settings := &TlsPublishSettings{Host: "blog", Target: target}
+	for range 2 {
+		if _, err := publisher.publish(t.Context(), settings); err != nil {
+			t.Fatal(err)
+		}
+		backend.endpoints[len(backend.endpoints)-1].closed = true
+	}
+	if len(backend.revoked) != 0 {
+		t.Fatalf("the same port: revoked %x", backend.revoked)
+	}
+	other := *settings
+	other.Target = newTlsProbeTestTarget(t, "<html><head><title>Another</title></head></html>")
+	backend.revokeErr = errors.New("no network")
+	asked := len(backend.authorized)
+	if _, err := publisher.publish(t.Context(), &other); !errors.Is(err, ErrTlsPublishUnavailable) || len(backend.authorized) != asked {
+		t.Fatalf("another port while the grant can't be ended: %v, %d asked", err, len(backend.authorized)-asked)
+	}
+	backend.revokeErr, backend.approved = nil, false
+	if _, err := publisher.publish(t.Context(), &other); !errors.As(err, new(*ApprovalPendingError)) {
+		t.Fatalf("another port: %v", err)
+	}
+	if len(backend.revoked) != 1 || !bytes.Equal(backend.revoked[0], backend.grantId) || len(backend.endpoints) != 2 {
+		t.Errorf("revoked %x, %d opened", backend.revoked, len(backend.endpoints))
+	}
+}
+
+// An earlier daemon's grant for the name with other fields can't be ended, so nothing opens. The end of the name ends both
+// that one and the grant that this publish was given.
+func TestTlsPublishRemembersBothGrantsWhereTheEarlierStands(t *testing.T) {
+	publisher, backend, target := newTlsPublishTest(t)
+	backend.approve()
+	earlier := bytes.Repeat([]byte{9}, 32)
+	backend.superseded, backend.revokeErr = [][]byte{earlier}, errors.New("no network")
+	if _, err := publisher.publish(t.Context(), &TlsPublishSettings{Host: "blog", Target: target}); !errors.Is(err, ErrTlsPublishUnavailable) || len(backend.endpoints) != 0 {
+		t.Fatalf("%v, %d opened", err, len(backend.endpoints))
+	}
+	backend.revokeErr = nil
+	if err := publisher.unpublish(t.Context(), "blog", 443, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if len(backend.revoked) != 2 || !bytes.Equal(backend.revoked[0], backend.grantId) || !bytes.Equal(backend.revoked[1], earlier) {
+		t.Errorf("revoked %x", backend.revoked)
+	}
+}

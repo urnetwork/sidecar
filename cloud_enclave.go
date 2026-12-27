@@ -27,7 +27,9 @@
 //	delete     any refusal above deletes the VM, and its data disk only where it is the empty one that the same start made
 //	           (cloud_enclave_refused.go), so a disk the store lives on and the network's store choice stand for the next
 //	           incarnation (D-ENC-19); a cancelled wait deletes nothing, the engine's rerun resuming from the stack's
-//	           record
+//	           record, and neither does a check that got no answer: a console, an identity record, a hardware maker's
+//	           record, the release's files or a current policy this device could not read by the deadline says nothing of
+//	           the VM, which stands unadmitted for the rerun to check
 //	admit      ENC-M14-09's admission of the enrolled sidecar with bit 4, persistent_disk, on every cloud enclave
 //	           (D-ENC-19), beside bit 3 for an agents' enclave; not_after the matched profile's expires
 //	settings   once admitted, the settings sealed to the P the evidence bound under B's binding, with the genesis anchor
@@ -45,9 +47,14 @@
 // (Admitted), SealSettings and SendSettings over the Sidecar's dispatcher, then DesignateIndexer. The guest's half is
 // enclave_guest_cloud.go, and the data disk's mount enclave_datadisk.go.
 //
-// Held, each failing closed: Google Cloud's SEV-SNP, whose Shielded VM quote no guest sends yet, and its TDX until a
-// release lists the image's registers (cloud_release.go); and cmd_enclave.go's start, stop, resize and remove through the
-// kept credential, with the next incarnation on the same data disk.
+// The signed files of a release hold the measurement beside the policy, on every machine (cloud_enclave_release.go).
+// Google Cloud's SEV-SNP machines pass by them alone, since their report covers Google's firmware and the Shielded VM's
+// vTPM quotes the image.
+//
+// Held, each failing closed: every machine until a release publishes its enclave measurements; AWS's, whose AMD chip no
+// custodian vouches for yet (cloud_enclave_offer.go); and cmd_enclave.go's resize and remove through the kept credential.
+// The restart, the next incarnation on the same VM and data disk, is cloud_enclave_restart.go, and the move to a newer
+// image cloud_enclave_update.go.
 //
 // Every limit is a CloudEnclaveSettings field (QD-702), which CloudSettings.Enclave carries. Safe for concurrent use:
 // everything is read per call.
@@ -60,6 +67,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -69,6 +77,7 @@ import (
 	"github.com/urnetwork/connect/releasesig"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 var (
@@ -87,6 +96,13 @@ var (
 	// The incarnation did not take the settings sent: the call failed, or its answer is malformed or names other bytes.
 	// A retry sends the same sealed bytes.
 	ErrCloudEnclaveSettings = errors.New("cloud enclave: the incarnation did not take its settings")
+	// The image on the VM's boot disk is no longer one the verified policy pins: it starts no more, and only the newest
+	// image's VM takes the enclave on.
+	ErrCloudEnclaveImage = errors.New("cloud enclave: the policy no longer pins the VM's image")
+	// The check got no answer by its deadline, from the cloud, api, a hardware maker, Google's endorsements, the release's
+	// source or the policy's follower: nothing was refused. The VM stands, admitted by no one, its nonce unspent, and is
+	// checked again.
+	ErrCloudEnclaveUnanswered = errors.New("cloud enclave: the VM's check got no answer, and the VM stands")
 	// Beside a refusal: the refused VM's deletion failed, so it still runs, admitted by no one.
 	ErrCloudEnclaveVmStands = errors.New("cloud enclave: the refused VM could not be deleted")
 )
@@ -104,6 +120,15 @@ type CloudEnclaveSettings struct {
 	// How long the device waits for the answer before it deletes the VM. 15 minutes, the invite's own life, past
 	// which the VM could not have enrolled either.
 	EvidenceWaitTimeout time.Duration
+	// How often the sealed settings go again to an admitted incarnation that has not taken them. 2 s.
+	SettingsSendInterval time.Duration
+	// How long they go again before the create fails. 5 minutes, half the wizard's own time for the step.
+	SettingsSendTimeout time.Duration
+	// The country of each Google Cloud region the wizard offers enclaves in, as Google's list of its regions gives it: a
+	// region not here names no custodian, so its Milan machines hold no enclave.
+	GcpRegionPlaces map[string]CloudRegionPlace
+	// The same of AWS's regions, each of whose SEV-SNP machines is a Milan.
+	AwsRegionPlaces map[string]CloudRegionPlace
 	// B's and the answer's limits. Nil takes DefaultEnclaveFormatSettings.
 	Formats *EnclaveFormatSettings
 	// The release files' limits. Nil takes DefaultAttestSettings.
@@ -117,8 +142,15 @@ func DefaultCloudEnclaveSettings() *CloudEnclaveSettings {
 		AwsEvidence:          defaultAwsCloudEnclaveEvidenceSettings(),
 		EvidencePollInterval: 5 * time.Second,
 		EvidenceWaitTimeout:  15 * time.Minute,
-		Formats:              DefaultEnclaveFormatSettings(),
-		Attest:               DefaultAttestSettings(),
+		SettingsSendInterval: 2 * time.Second,
+		SettingsSendTimeout:  5 * time.Minute,
+		GcpRegionPlaces: map[string]CloudRegionPlace{
+			"us-central1": {Country: "US"}, "europe-west3": {Country: "DE", Eea: true},
+			"europe-west4": {Country: "NL", Eea: true}, "asia-southeast1": {Country: "SG"},
+		},
+		AwsRegionPlaces: map[string]CloudRegionPlace{"us-east-2": {Country: "US"}, "eu-west-1": {Country: "IE", Eea: true}},
+		Formats:         DefaultEnclaveFormatSettings(),
+		Attest:          DefaultAttestSettings(),
 	}
 }
 
@@ -156,9 +188,8 @@ type CloudEnclaveVerifyArgs struct {
 	Approved *protocol.EnclaveFields
 	// The VM's actual region, as the provider returned it for this stack.
 	Region string
-	// The VM's machine type and vCPU count, as the stack was made: the release lists AWS's measurement for each.
+	// The VM's machine type, as the stack's record holds it: the release's measurements are listed by it.
 	MachineType string
-	Vcpus       uint32
 	// B as this device made it (step 2), naming the cloud and no broker url.
 	Bootstrap []byte
 	// The nonce this device drew and wrote to the VM's metadata beside B.
@@ -195,7 +226,7 @@ type CloudEnclaveProviderArgs struct {
 	Admitter *EnclaveAdmitter
 	// The newest verified policy while current, the one Verifier reads (QD-1666). Required.
 	Policy func() (*ComputePolicy, error)
-	// Where the release's signed files and Google's endorsements are read. Nil refuses every incarnation.
+	// Where a release's signed files are read. Nil refuses every incarnation.
 	Release CloudEnclaveReleaseSource
 	// The keys a release is checked under. Nil: releasesig.ReleaseKeys, the ones built in.
 	ReleaseKeys *releasesig.Keys
@@ -252,7 +283,7 @@ func NewCloudEnclaveProvider(args *CloudEnclaveProviderArgs) (*CloudEnclaveProvi
 
 // Steps 5 and 6 on the device (the file header): the evidence read off the VM's console, verified, and matched to the
 // sidecar the VM enrolled as; any refusal deletes the VM and wraps ErrCloudEnclaveEvidence or ErrCloudEnclaveEnrolled.
-// An error wrapping ErrCloudEnclaveInvalid or the context's leaves the VM standing.
+// An error wrapping ErrCloudEnclaveInvalid, ErrCloudEnclaveUnanswered or the context's leaves the VM standing.
 func (self *CloudEnclaveProvider) Verify(ctx context.Context, args *CloudEnclaveVerifyArgs) (*CloudEnclaveVerified, error) {
 	if args == nil || args.Vm == nil || args.Approved == nil {
 		return nil, fmt.Errorf("%w: no VM or approval", ErrCloudEnclaveInvalid)
@@ -270,7 +301,7 @@ func (self *CloudEnclaveProvider) Verify(ctx context.Context, args *CloudEnclave
 	if err == nil {
 		return verified, nil
 	}
-	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+	if errors.Is(err, ErrCloudEnclaveUnanswered) || ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		return nil, err
 	}
 	testHookBarrier("cloud.enclave.delete.before", bootstrap.GetCloud())
@@ -283,18 +314,46 @@ func (self *CloudEnclaveProvider) Verify(ctx context.Context, args *CloudEnclave
 }
 
 // Verify's steps before the deletion: an error wrapping the context's where the wait was cancelled, else one wrapping
-// ErrCloudEnclaveEvidence or ErrCloudEnclaveEnrolled.
+// ErrCloudEnclaveEvidence, ErrCloudEnclaveEnrolled or ErrCloudEnclaveUnanswered. What gets no answer is asked again,
+// each time after twice the wait, until EvidenceWaitTimeout.
 func (self *CloudEnclaveProvider) verify(ctx context.Context, args *CloudEnclaveVerifyArgs, bootstrap *protocol.EnclaveBootstrap, evidenceSettings CloudEnclaveEvidenceSettings) (*CloudEnclaveVerified, error) {
-	cloud, err := self.cloudEvidence(ctx, args, bootstrap)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("%w", ctx.Err())
-		}
-		return nil, fmt.Errorf("%w: %w", ErrCloudEnclaveEvidence, err)
-	}
-	answer, err := self.awaitAnswer(ctx, args.Vm, evidenceSettings)
+	deadline := self.clock.Now().Add(self.settings.EvidenceWaitTimeout)
+	answer, err := self.awaitAnswer(ctx, args.Vm, evidenceSettings, deadline)
 	if err != nil {
 		return nil, err
+	}
+	for delay := self.settings.EvidencePollInterval; ; delay *= 2 {
+		verified, err := self.check(ctx, args, bootstrap, answer)
+		now := self.clock.Now()
+		if !errors.Is(err, ErrCloudEnclaveUnanswered) || !now.Before(deadline) {
+			return verified, err
+		}
+		if err := self.wait(ctx, min(delay, deadline.Sub(now))); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// Waits delay, or until ctx ends, which its error wraps.
+func (self *CloudEnclaveProvider) wait(ctx context.Context, delay time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("%w", ctx.Err())
+	case <-self.clock.After(delay):
+		return nil
+	}
+}
+
+// One check of answer, the VM's evidence. What the enrolled sidecar's match and the profile's end read comes first, so a
+// check that got no answer has not spent the nonce, whose evidence passes once.
+func (self *CloudEnclaveProvider) check(ctx context.Context, args *CloudEnclaveVerifyArgs, bootstrap *protocol.EnclaveBootstrap, answer *protocol.EnclaveEvidenceAnswer) (*CloudEnclaveVerified, error) {
+	record, anchor, err := self.identityOf(ctx, args.Enrolled)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := self.args.Policy()
+	if err != nil {
+		return nil, fmt.Errorf("%w: the policy: %w", ErrCloudEnclaveUnanswered, err)
 	}
 	enclave, err := self.args.Verifier.Verify(ctx, &EnclaveVerifyArgs{
 		Approved:  args.Approved,
@@ -302,16 +361,19 @@ func (self *CloudEnclaveProvider) verify(ctx context.Context, args *CloudEnclave
 		Bootstrap: args.Bootstrap,
 		Nonce:     args.Nonce,
 		Answer:    answer,
-		Cloud:     cloud,
+		cloud:     self.releaseOf(args, bootstrap, answer),
 	})
 	if err != nil {
+		if cloudEvidenceUnanswered(err) {
+			return nil, fmt.Errorf("%w: %w", ErrCloudEnclaveUnanswered, err)
+		}
 		return nil, fmt.Errorf("%w: %w", ErrCloudEnclaveEvidence, err)
 	}
-	record, clientId, err := self.enrolled(ctx, bootstrap, args.Enrolled, enclave.Keys)
+	clientId, err := self.enrolled(bootstrap, args.Enrolled, enclave.Keys, record, anchor)
 	if err != nil {
 		return nil, err
 	}
-	expiresMs, err := self.profileExpiresMs(bootstrap.GetCloud(), enclave.Result.GetProfileId())
+	expiresMs, err := self.profileExpiresMs(policy, bootstrap.GetCloud(), enclave.Result.GetProfileId())
 	if err != nil {
 		return nil, err
 	}
@@ -325,17 +387,35 @@ func (self *CloudEnclaveProvider) verify(ctx context.Context, args *CloudEnclave
 	}, nil
 }
 
-// The answer once one fresh console snapshot carries it whole: read every EvidencePollInterval until
-// EvidenceWaitTimeout, a malformed record or answer refused at once.
-func (self *CloudEnclaveProvider) awaitAnswer(ctx context.Context, vm CloudEnclaveVm, evidenceSettings CloudEnclaveEvidenceSettings) (*protocol.EnclaveEvidenceAnswer, error) {
-	deadline := self.clock.Now().Add(self.settings.EvidenceWaitTimeout)
+// Whether err, a verification's, came of what this device could not read rather than of the evidence: no current policy,
+// a release whose files did not read, or a hardware maker's record or Google's endorsement that neither the cache nor the
+// device's own fetch gave, with no other check failed.
+func cloudEvidenceUnanswered(err error) bool {
+	if errors.Is(err, ErrComputePolicyNotCurrent) || errors.Is(err, errCloudReleaseUnread) {
+		return true
+	}
+	checks := AttestChecksOf(err)
+	return AttestCollateralCheckOf(err) == AttestCollateralCheckUnavailable &&
+		!slices.ContainsFunc(checks, func(check string) bool { return check != AttestTeeCheckCollateral })
+}
+
+// The answer once one fresh console snapshot carries it whole: read every EvidencePollInterval until deadline, a
+// malformed record or answer refused at once. A read that fails is made again, and one the cloud refuses this device, or
+// that still fails at the deadline, is no answer: it says nothing of what the VM wrote.
+func (self *CloudEnclaveProvider) awaitAnswer(ctx context.Context, vm CloudEnclaveVm, evidenceSettings CloudEnclaveEvidenceSettings, deadline time.Time) (*protocol.EnclaveEvidenceAnswer, error) {
 	for {
 		console, err := vm.ReadConsole(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, fmt.Errorf("%w", ctx.Err())
 			}
-			return nil, fmt.Errorf("%w: the console did not read: %w", ErrCloudEnclaveEvidence, err)
+			if errors.Is(err, ErrCloud) || !self.clock.Now().Before(deadline) {
+				return nil, fmt.Errorf("%w: the console did not read: %w", ErrCloudEnclaveUnanswered, err)
+			}
+			if err := self.wait(ctx, self.settings.EvidencePollInterval); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		// a console longer than its bound keeps its newest bytes, where a sequence written last lies
 		if overflow := len(console) - evidenceSettings.ConsoleMaxByteCount; 0 < overflow {
@@ -351,10 +431,8 @@ func (self *CloudEnclaveProvider) awaitAnswer(ctx context.Context, vm CloudEncla
 		if !self.clock.Now().Before(deadline) {
 			return nil, fmt.Errorf("%w: no evidence on the console within %s", ErrCloudEnclaveEvidence, self.settings.EvidenceWaitTimeout)
 		}
-		select {
-		case <-ctx.Done():
-			return nil, fmt.Errorf("%w", ctx.Err())
-		case <-self.clock.After(self.settings.EvidencePollInterval):
+		if err := self.wait(ctx, self.settings.EvidencePollInterval); err != nil {
+			return nil, err
 		}
 	}
 }
@@ -375,11 +453,11 @@ func (self *CloudEnclaveProvider) answer(encoded []byte) (*protocol.EnclaveEvide
 	return answer, nil
 }
 
-// The enrolled sidecar's identity record and the client its binding names, once it is the one the evidence binds (the
-// file header's enrolled row).
-func (self *CloudEnclaveProvider) enrolled(ctx context.Context, bootstrap *protocol.EnclaveBootstrap, enrolled CloudEnclaveEnrolled, keys *protocol.EnclavePublicKeys) (*SidecarIdentityRecord, Id, error) {
+// What the enrolled sidecar's match reads: its identity record as the network holds it, and this network's anchor. Only
+// api's word that it holds no such sidecar refuses the VM here; any other failure is no answer.
+func (self *CloudEnclaveProvider) identityOf(ctx context.Context, enrolled CloudEnclaveEnrolled) (*SidecarIdentityRecord, *SidecarAnchor, error) {
 	if enrolled.SidecarId == (Id{}) || len(enrolled.SafetyNumber) != sidecarSafetyNumberDigitCount {
-		return nil, Id{}, fmt.Errorf("%w: the boot line named no sidecar", ErrCloudEnclaveEnrolled)
+		return nil, nil, fmt.Errorf("%w: the boot line named no sidecar", ErrCloudEnclaveEnrolled)
 	}
 	identity := self.args.Identity
 	if identity == nil {
@@ -390,25 +468,12 @@ func (self *CloudEnclaveProvider) enrolled(ctx context.Context, bootstrap *proto
 	record, err := identity(ctx, enrolled.SidecarId)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, Id{}, fmt.Errorf("%w", ctx.Err())
+			return nil, nil, fmt.Errorf("%w", ctx.Err())
 		}
-		return nil, Id{}, fmt.Errorf("%w: the identity record: %w", ErrCloudEnclaveEnrolled, err)
-	}
-	if record == nil || record.Status != "active" || record.IdentityAlg != configIdentityAlgDouble {
-		return nil, Id{}, fmt.Errorf("%w: no active identity of the double key", ErrCloudEnclaveEnrolled)
-	}
-	binding, err := VerifySidecarIdentityBinding(record.Binding)
-	if err != nil {
-		return nil, Id{}, fmt.Errorf("%w: %w", ErrCloudEnclaveEnrolled, err)
-	}
-	networkId, err := IdFromBytes(bootstrap.GetNetworkId())
-	if err != nil || binding.NetworkId != networkId || binding.SidecarId != enrolled.SidecarId ||
-		!bytes.Equal(record.IdentityPublicKey, binding.IdentityPublicKey) {
-		return nil, Id{}, fmt.Errorf("%w: the binding names another network, sidecar or key", ErrCloudEnclaveEnrolled)
-	}
-	identityKeySha256 := binding.IdentityKeySha256()
-	if !bytes.Equal(identityKeySha256[:], keys.GetIdentityPublicKey()) || !bytes.Equal(binding.ClientPublicKey, keys.GetClientPublicKey()) {
-		return nil, Id{}, fmt.Errorf("%w: the enrolled keys are not the ones the evidence binds", ErrCloudEnclaveEnrolled)
+		if refusal := (*SidecarApiError)(nil); errors.As(err, &refusal) && refusal.Status == http.StatusNotFound {
+			return nil, nil, fmt.Errorf("%w: the identity record: %w", ErrCloudEnclaveEnrolled, err)
+		}
+		return nil, nil, fmt.Errorf("%w: the identity record: %w", ErrCloudEnclaveUnanswered, err)
 	}
 	anchorOf := self.args.Anchor
 	if anchorOf == nil {
@@ -416,20 +481,42 @@ func (self *CloudEnclaveProvider) enrolled(ctx context.Context, bootstrap *proto
 	}
 	anchor, err := anchorOf()
 	if err != nil {
-		return nil, Id{}, fmt.Errorf("%w: %w", ErrCloudEnclaveEnrolled, err)
+		return nil, nil, fmt.Errorf("%w: this network's anchor: %w", ErrCloudEnclaveUnanswered, err)
+	}
+	return record, anchor, nil
+}
+
+// The client the enrolled sidecar's binding names, once record, its identity record, is the one the evidence binds (the
+// file header's enrolled row).
+func (self *CloudEnclaveProvider) enrolled(bootstrap *protocol.EnclaveBootstrap, enrolled CloudEnclaveEnrolled, keys *protocol.EnclavePublicKeys, record *SidecarIdentityRecord, anchor *SidecarAnchor) (Id, error) {
+	if record == nil || record.Status != "active" || record.IdentityAlg != configIdentityAlgDouble {
+		return Id{}, fmt.Errorf("%w: no active identity of the double key", ErrCloudEnclaveEnrolled)
+	}
+	binding, err := VerifySidecarIdentityBinding(record.Binding)
+	if err != nil {
+		return Id{}, fmt.Errorf("%w: %w", ErrCloudEnclaveEnrolled, err)
+	}
+	networkId, err := IdFromBytes(bootstrap.GetNetworkId())
+	if err != nil || binding.NetworkId != networkId || binding.SidecarId != enrolled.SidecarId ||
+		!bytes.Equal(record.IdentityPublicKey, binding.IdentityPublicKey) {
+		return Id{}, fmt.Errorf("%w: the binding names another network, sidecar or key", ErrCloudEnclaveEnrolled)
+	}
+	identityKeySha256 := binding.IdentityKeySha256()
+	if !bytes.Equal(identityKeySha256[:], keys.GetIdentityPublicKey()) || !bytes.Equal(binding.ClientPublicKey, keys.GetClientPublicKey()) {
+		return Id{}, fmt.Errorf("%w: the enrolled keys are not the ones the evidence binds", ErrCloudEnclaveEnrolled)
 	}
 	number, err := SafetyNumber(anchor.GenesisSha256, identityKeySha256)
 	if err != nil || number != enrolled.SafetyNumber {
-		return nil, Id{}, fmt.Errorf("%w: the boot line's safety number", ErrCloudEnclaveEnrolled)
+		return Id{}, fmt.Errorf("%w: the boot line's safety number", ErrCloudEnclaveEnrolled)
 	}
-	return record, binding.ClientId, nil
+	return binding.ClientId, nil
 }
 
-// The expires of the profile the evidence matched, read from the policy the verifier read.
-func (self *CloudEnclaveProvider) profileExpiresMs(cloud string, profileId string) (int64, error) {
-	policy, err := self.args.Policy()
-	if err != nil {
-		return 0, fmt.Errorf("%w: the policy: %w", ErrCloudEnclaveEvidence, err)
+// The expires of the profile the evidence matched, in the newest policy, or in policy, current as the check began, where
+// that one has lapsed since: the evidence passed under it, and its nonce passes no second time.
+func (self *CloudEnclaveProvider) profileExpiresMs(policy *ComputePolicy, cloud string, profileId string) (int64, error) {
+	if newest, err := self.args.Policy(); err == nil {
+		policy = newest
 	}
 	if provider := policy.Provider(cloud); provider != nil {
 		for _, profile := range provider.Profiles {
@@ -585,6 +672,9 @@ func (self *CloudEnclaveProvider) DesignateIndexer(ctx context.Context, args *Cl
 	if err != nil {
 		return fmt.Errorf("%w: enclave_id", ErrCloudEnclaveInvalid)
 	}
+	if err := self.retireEndedIndexer(ctx, enclaveId, args.Origin, args.Check); err != nil {
+		return err
+	}
 	designation := &IndexerDesignation{
 		Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Services: slices.Clone(args.Services), Store: args.Store, EnclaveId: &enclaveId,
 	}
@@ -592,6 +682,18 @@ func (self *CloudEnclaveProvider) DesignateIndexer(ctx context.Context, args *Cl
 		designation.ConfigKey = follower.CurrentConfigKey
 	}
 	return self.args.Sidecar.DesignateIndexerSidecar(ctx, designation, args.Origin, args.Check)
+}
+
+// missingToMake's word for a policy that ended or that this device never held, which the next fetch may mend: canMake
+// refuses it as the evidence's, and as no lack of this version's.
+const cloudEnclaveNoPolicy = "no current policy names the enclaves' images"
+
+// What a policy that couldn't be had is missing as.
+func cloudEnclavePolicyMissing(err error) string {
+	if errors.Is(err, ErrComputePolicyNotCurrent) {
+		return cloudEnclaveNoPolicy
+	}
+	return "the policy that names the enclaves' images can't be read"
 }
 
 // What is missing before an enclave in cloud can be made and its evidence checked, "" for nothing: the check against the
@@ -606,7 +708,7 @@ func (self *CloudEnclaveProvider) missingToMake(cloud string) string {
 	}
 	policy, err := self.args.Policy()
 	if err != nil {
-		return "no current policy names the enclaves' images"
+		return cloudEnclavePolicyMissing(err)
 	}
 	rules, err := NewEnclaveProviderRules(policy, cloud, self.clock.Now())
 	if err != nil || len(rules.Images) == 0 {
@@ -615,20 +717,51 @@ func (self *CloudEnclaveProvider) missingToMake(cloud string) string {
 	return ""
 }
 
+// Retires the designation of another indexer enclave that has ended, so enclaveId's may take its place: the network has
+// one at a time, a revocation or a deleted VM ends no designation, and a replacement retires the first (§11.4's One per
+// network row). An enclave with an incarnation still standing keeps its own, and the readers refuse the new one.
+func (self *CloudEnclaveProvider) retireEndedIndexer(ctx context.Context, enclaveId Id, origin SidecarActOrigin, check SidecarPresenceCheck) error {
+	state, err := self.args.Sidecar.verifiedConfigState()
+	if err != nil {
+		return err
+	}
+	standing, ok := state.EnclaveIndexer(self.clock.Now().UnixMilli(), 0, nil)
+	if !ok || standing.EnclaveId == enclaveId || 0 < len(standing.Incarnations) {
+		return nil
+	}
+	act, err := self.args.Sidecar.newAct(origin)
+	if err != nil {
+		return err
+	}
+	if err := act.Add(bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+		EnclaveId: standing.EnclaveId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
+	}); err != nil {
+		return err
+	}
+	_, err = act.Run(ctx, check)
+	return err
+}
+
 // What NewBootstrap makes B for.
 type CloudEnclaveBootstrapArgs struct {
 	// EnclaveProviderGcp or EnclaveProviderAws.
 	Cloud string
-	Role  protocol.EnclaveRole
+	// The CPU type of the VM's machine, tdx or snp (cloudEnclaveCpu); empty, for a machine type this build does not know,
+	// takes an image of any.
+	Cpu  string
+	Role protocol.EnclaveRole
 	// The enclave's id (NewEnclaveId), drawn once per enclave.
 	EnclaveId Id
+	// The incarnation's number; 0 is the first.
+	Incarnation uint64
+	// For a VM that starts again from its own boot disk, the B it last booted with, whose image B names again; nil names
+	// the newest.
+	Current []byte
 }
 
-// B for a first incarnation in the person's own cloud and the nonce its evidence binds (§11.7's step 2 there): B names
-// this device's network and sidecar, the cloud and no broker url, and the ur-enclave release the newest verified
-// policy's current first-form profiles for that cloud pin, the first it lists, with that release's one payload root
-// hash; the nonce is the verifier's own draw. A policy that lists no such profile for the cloud, as the production one
-// does until cloud-attest's profiles are in it, refuses here, before any VM is made.
+// B for an incarnation in the person's own cloud and the nonce its evidence binds (§11.7's step 2 there): B names
+// this device's network and sidecar, the cloud and no broker url, and the image's ur-enclave release with its one
+// payload root hash; the nonce is the verifier's own draw.
 func (self *CloudEnclaveProvider) NewBootstrap(args *CloudEnclaveBootstrapArgs) ([]byte, []byte, error) {
 	if args == nil || !EnclaveCloudKnown(args.Cloud) || args.EnclaveId == (Id{}) {
 		return nil, nil, fmt.Errorf("%w: no cloud or enclave id", ErrCloudEnclaveInvalid)
@@ -637,20 +770,12 @@ func (self *CloudEnclaveProvider) NewBootstrap(args *CloudEnclaveBootstrapArgs) 
 	if identity == nil {
 		return nil, nil, ErrSidecarNoIdentity
 	}
-	policy, err := self.args.Policy()
+	image, err := self.image(args.Cloud, args.Cpu, args.Current)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: the policy: %w", ErrCloudEnclaveEvidence, err)
+		return nil, nil, err
 	}
-	rules, err := NewEnclaveProviderRules(policy, args.Cloud, self.clock.Now())
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ErrCloudEnclaveEvidence, err)
-	}
-	if len(rules.Images) == 0 {
-		return nil, nil, fmt.Errorf("%w: the policy pins no ur-enclave image for %s", ErrCloudEnclaveEvidence, args.Cloud)
-	}
-	image := rules.Images[0]
 	bootstrap, err := NewEnclaveBootstrap(&EnclaveBootstrapArgs{
-		EnclaveId: args.EnclaveId, Incarnation: 1, NetworkId: identity.NetworkId, Role: args.Role, ImageVersion: image.Version,
+		EnclaveId: args.EnclaveId, Incarnation: max(args.Incarnation, 1), NetworkId: identity.NetworkId, Role: args.Role, ImageVersion: image.Version,
 		PayloadRootSha256: image.PayloadRootSha256, SidecarId: identity.SidecarId, Cloud: args.Cloud,
 	}, self.settings.Formats)
 	if err != nil {
@@ -661,6 +786,45 @@ func (self *CloudEnclaveProvider) NewBootstrap(args *CloudEnclaveBootstrapArgs) 
 		return nil, nil, err
 	}
 	return bootstrap, nonce, nil
+}
+
+// The image an incarnation boots on a machine of cpu in cloud: the first the newest verified policy's current
+// first-form profiles for that cloud list for that CPU type, or the one current names while they still pin it there
+// (ErrCloudEnclaveImage once they do not). It refuses before any VM is made what the VM's evidence could not pass by: a
+// policy that pins nothing for that machine, as the production one does until cloud-attest's profiles are in it, and
+// Google Cloud's SEV-SNP machines on a device that reads no release.
+func (self *CloudEnclaveProvider) image(cloud string, cpu string, current []byte) (*EnclaveImage, error) {
+	policy, err := self.args.Policy()
+	if err != nil {
+		return nil, fmt.Errorf("%w: the policy: %w", ErrCloudEnclaveEvidence, err)
+	}
+	rules, err := NewEnclaveProviderRules(policy, cloud, self.clock.Now())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCloudEnclaveEvidence, err)
+	}
+	images := rules.ImagesFor(cpu)
+	if current != nil {
+		booted, err := ParseEnclaveBootstrap(current, self.settings.Formats)
+		if err != nil {
+			return nil, fmt.Errorf("%w: the VM's B: %w", ErrCloudEnclaveInvalid, err)
+		}
+		images = slices.DeleteFunc(images, func(image *EnclaveImage) bool { return !image.namedBy(booted) })
+		if len(images) == 0 {
+			return nil, fmt.Errorf("%w: %s", ErrCloudEnclaveImage, booted.GetImageVersion())
+		}
+	}
+	if len(images) == 0 {
+		return nil, fmt.Errorf("%w: the policy pins no ur-enclave image for %s's %s machines", ErrCloudEnclaveEvidence, cloud, cpu)
+	}
+	if self.args.Release == nil && (images[0].ShieldedVm || cloud == EnclaveProviderGcp && cpu == ComputePolicyCpuSnp) {
+		return nil, cloudReleaseSourceRefusal()
+	}
+	return images[0], nil
+}
+
+// Whether bootstrap names this image: its version and its payload root hash.
+func (self *EnclaveImage) namedBy(bootstrap *protocol.EnclaveBootstrap) bool {
+	return self.Version == bootstrap.GetImageVersion() && bytes.Equal(self.PayloadRootSha256, bootstrap.GetPayloadRootSha256())
 }
 
 // Whether the newest verified state the admitter reads admits sidecarId: the admission of a verified incarnation has

@@ -184,8 +184,16 @@ type walkedTestReader struct {
 }
 
 func newWalkedTestReader(fixture *pushFixture) *walkedTestReader {
+	fixture.t.Helper()
+	return newWalkedTestReaderWith(fixture, func(settings *sidecar.EvsSettings) {})
+}
+
+// newWalkedTestReader, its client's settings adjusted.
+func newWalkedTestReaderWith(fixture *pushFixture, adjust func(settings *sidecar.EvsSettings)) *walkedTestReader {
 	t := fixture.t
 	t.Helper()
+	settings := sidecar.DefaultEvsSettings()
+	adjust(settings)
 	check := fixture.check
 	sign := checkTestSign(check.otherKey, check.otherId)
 	identity := &sidecar.SidecarIdentity{
@@ -219,7 +227,7 @@ func newWalkedTestReader(fixture *pushFixture) *walkedTestReader {
 		},
 		Clock:    &reseedDeviceClock{clock: fixture.clock},
 		Log:      sidecar.NewNoopLogger(),
-		Settings: sidecar.DefaultEvsSettings(),
+		Settings: settings,
 	})
 	if err != nil {
 		t.Fatal(err)

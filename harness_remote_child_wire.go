@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
+	"fmt"
 	"slices"
 	"time"
 )
@@ -31,6 +32,8 @@ type harnessChildOffer struct {
 	Turns        int               `json:"turns"`
 	Deadline     time.Time         `json:"deadline"`
 	AnswerSchema json.RawMessage   `json:"answer_schema,omitempty"`
+	// The connected harness's session that asked, for a subagent of its own (harness_subagent_remote_wire.go)
+	Asker *RunAsker `json:"asker,omitempty"`
 }
 
 // Registration replies never contain model output.
@@ -50,8 +53,13 @@ type harnessChildCompletion struct {
 	Marks   HarnessMark `json:"marks"`
 	Tainted bool        `json:"tainted"`
 	Text    string      `json:"text"`
+	// Set while a call of the child has waited for its device past the hold.
+	// It says neither what the call waits for nor who is at the device.
+	Held bool `json:"held,omitempty"`
 	// whether it leaves an outward act whose outcome isn't known, which the parent's session goes on asking about
 	Open bool `json:"open,omitempty"`
+	// for the subagent of a connected harness alone: what its session may read before the end
+	Asked *harnessAskedProgress `json:"asked,omitempty"`
 }
 
 // The exact card, run and assigned name must all be present.
@@ -134,20 +142,37 @@ func (self *harnessChildOffer) reader(h *Harness, start *harnessAgentStart) (fun
 // Status names the live run. The independently authenticated signer,
 // unretired card and full ancestry are required on both sides.
 func (self *Harness) childAncestry(ctx context.Context, offer *harnessChildOffer, origin *HarnessOrigin, peer Id) bool {
+	return self.childAncestryRefusal(ctx, offer, origin, peer) == nil
+}
+
+// Why the ancestry of a child doesn't hold, for this device's own log, or nil
+// where it does.
+func (self *Harness) childAncestryRefusal(ctx context.Context, offer *harnessChildOffer, origin *HarnessOrigin, peer Id) error {
 	skill, ok := self.skill.(*AgentsHarnessSkill)
 	if !ok || skill == nil || skill.client == nil || peer == (Id{}) || !offer.valid(origin, self) {
-		return false
+		return ErrHarnessRpcRefused
 	}
 	client, err := skill.client()
-	if err != nil || client == nil {
-		return false
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrHarnessRpcRefused, err)
+	}
+	if client == nil {
+		return ErrHarnessRpcRefused
 	}
 	status, err := client.Status(ctx, offer.ParentName)
-	if err != nil || status == nil || status.Status == nil || status.Status.RunId != *origin.RunId ||
-		status.WriterSidecarId != peer || status.State == AgentStateOffline || len(status.PassedOver) != 0 {
-		return false
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrHarnessRpcRefused, err)
 	}
-	return verifyChildAncestry(ctx, offer, peer, client.Card)
+	if status == nil || status.Status == nil || len(status.PassedOver) != 0 {
+		return fmt.Errorf("%w: the parent has no status that stands", ErrHarnessRpcRefused)
+	}
+	if status.Status.RunId != *origin.RunId || status.WriterSidecarId != peer || status.State == AgentStateOffline {
+		return fmt.Errorf("%w: the parent's status is another run's, another device's or offline", ErrHarnessRpcRefused)
+	}
+	if !verifyChildAncestry(ctx, offer, peer, client.Card) {
+		return fmt.Errorf("%w: the cards of the parent's line", ErrHarnessRpcRefused)
+	}
+	return nil
 }
 
 // Require the exact root distance. Missing, replaced, retired, repeated

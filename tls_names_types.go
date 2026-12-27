@@ -123,8 +123,10 @@ const (
 	// No certificate came.
 	TlsNameEndCertificate = "certificate"
 	// The plan's limit of public addresses, or a new network's: TlsName.Limit has the numbers.
-	TlsNameEndLimit  = "limit"
-	TlsNameEndFailed = "failed"
+	TlsNameEndLimit = "limit"
+	// Its computer is a cloud computer whose internet access was turned off.
+	TlsNameEndNoInternet = "no_internet"
+	TlsNameEndFailed     = "failed"
 )
 
 // Why a name can't be asked for as it stands. Nothing was filed.
@@ -148,6 +150,8 @@ const (
 	TlsNameProblemOwnNone = "own_none"
 	// The terms that the person agreed to are not the certificate authority's.
 	TlsNameProblemTerms = "terms"
+	// The computer is a cloud computer without internet access, which strangers can't reach either.
+	TlsNameProblemNoInternet = "no_internet"
 )
 
 // tls.names's params, and those of every method with no more to say.

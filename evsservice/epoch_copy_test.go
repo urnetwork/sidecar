@@ -123,6 +123,60 @@ func TestEpochCopyMovesTheMapAndTailAndDropsTheSource(t *testing.T) {
 	}
 }
 
+// §11.6's tail row past one part: a PATH_EPOCH whose tail goes in parts is held to its creations at its seal, no part
+// knowing the whole tail, a seal whose tail misses one refused as a one-part push's is; and once it commits, its copy
+// joins the tail from the parts its seal names, so the path only the tail moves reaches the new epoch and the source
+// drops.
+func TestPathEpochTailInPartsCommitsAndItsCopyMovesIt(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	token := fixture.token(fixture.check.signerId)
+	commitment := fixture.crossRemove(false)
+	partBytes, mapSha256 := fixture.mapPart(pathEpochTestMove("a"))
+	source := fixture.head()
+	if recorder := fixture.postRoute("/path-epoch", &protocol.EvsPathMapRequest{PathMapSha256: mapSha256, Part: partBytes}); recorder.Code != http.StatusOK {
+		t.Fatalf("map part answered %d", recorder.Code)
+	}
+	creation := fixture.planAtTwo(commitment)
+	fixture.create(creation, "late")
+	fixture.requireCommitted(fixture.push(creation), 3)
+
+	// paths created and removed since, their names long enough that few of them pass one part
+	long := []*protocol.EvsPathMove{}
+	for _, label := range []string{"gone 1", "gone 2", "gone 3"} {
+		move := pathEpochTestMove(label)
+		move.SealedName = bytes.Repeat([]byte{0x5a}, 400*1024)
+		long = append(long, move)
+	}
+	missing := fixture.built(fixture.pathEpochPlan(commitment, mapSha256, source.Version(), source.Head.GetChain(), long...))
+	if len(missing.Parts) < 2 {
+		t.Fatalf("CONTROL FAILED: %d parts", len(missing.Parts))
+	}
+	refused := fixture.seal(token, missing, fixture.postParts(token, missing))
+	requireRefusal(t, refused, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT)
+	if paths := refusalOf(t, refused).GetPaths(); len(paths) != 1 {
+		t.Fatalf("the tail's refusal names %d paths", len(paths))
+	}
+
+	covered := fixture.built(fixture.pathEpochPlan(commitment, mapSha256, source.Version(), source.Head.GetChain(), append(long, pathEpochTestMove("late"))...))
+	fixture.requireCommitted(fixture.seal(token, covered, fixture.postParts(token, covered)), 4)
+	fixture.awaitStepEights()
+	result, err := RunPathEpochCopy(fixture.ctx, fixture.host.ServiceHost(), nil, fixture.copyArgs(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.SourcesDropped || result.MissedCount != 0 || result.MovesLeft != 0 {
+		t.Fatalf("result %+v", result)
+	}
+	for _, label := range []string{"a", "late"} {
+		if entry := fixture.entryAt(2, "epoch 2", label); entry.Absent() {
+			t.Errorf("%s did not move", label)
+		}
+	}
+	if keys := fixture.epochKeys(1); len(keys) != 0 {
+		t.Errorf("epoch 1 keeps %q", keys)
+	}
+}
+
 // 412's rule: a current entry a fold wrote first, fresh, is done as it stands, its source deleted unmoved; and a source
 // marker no move names is deleted at the end.
 func TestEpochCopyLeavesACurrentEntryAndDeletesSourceMarkers(t *testing.T) {
@@ -281,7 +335,7 @@ func TestEpochCopyTranslatesADirectorysRowsInTheirOwnEpochs(t *testing.T) {
 	}
 	childX := checkTestPath("p3", "d", "x")
 	childY := checkTestPath("p3", "d", "y")
-	index, err := newCopyMoveIndex(testSpoolDirectory(t))
+	index, err := newCopyMoveIndex(spoolPlace{directory: testSpoolDirectory(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

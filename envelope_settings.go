@@ -96,6 +96,9 @@ type SidecarProtocolSettings struct {
 	// How long they go before the peer's streams reset with PEER_TIMEOUT: 45 s, before connect's 60 s
 	// exit.
 	PeerSilenceTimeout time.Duration
+	// How long after a Ping with no answer the peer gets a new contract asked for, and between two such asks
+	// until PeerSilenceTimeout: 10 s, so the last leaves connect's longest resend, 8 s, to pass. 0 asks for none.
+	ContractRenewTimeout time.Duration
 	// How long a sidecar stream holds frames that came at an epoch of its session no Hello has proved yet, before it
 	// resets with IDENTITY: 30 s, twice DefaultCallTimeout, so a fresh Hello that runs its whole time still proves the
 	// epoch in time (QD-1864, D-PROTO-28; stream_session.go).
@@ -112,7 +115,7 @@ type SidecarProtocolSettings struct {
 	// Of a round's picks, the most that are other members' devices or agents: 2 (§6.4's round row), the rest this
 	// member's own. A protocol value, read from here (QD-702).
 	HeadCheckRoundOtherMemberCount int
-	// How long a scheduled HeadCheck call waits: 10 s; silent own app hosts get a wake (M8).
+	// How long a scheduled HeadCheck call waits: 10 s; a silent own device may be summoned then (HeadCheckWakeAge).
 	HeadCheckTimeout time.Duration
 	// How long api gets to serve a peer's newer entries, before asking the peer for a HeadCheckProof:
 	// 10 min (2 tries).
@@ -122,14 +125,26 @@ type SidecarProtocolSettings struct {
 	HeadCheckMaxProofByteCount int
 	// How often a round runs while a revocation this device signed is unwitnessed: 10 min.
 	HeadCheckUnwitnessedInterval time.Duration
-	// The least time between wakes of one device: 1 h, as the api enforces; woken sidecars check
-	// first. Neither witness bound is a local setting: the stop at ServiceSettings.witness_bound_hours
+	// How old this device's last consistent witness is before a round summons an own device that stays silent: 12 h,
+	// half of the alarm's 24 h, so a phone asleep through an ordinary day is left alone and its hourly wake is a
+	// notice's (§6.4's Bound).
+	HeadCheckWakeAge time.Duration
+	// How long after such a summons the rounds leave that device alone: 4 h, so they ask at 12, 16 and 20 h, before
+	// the alarm, and take at most one of a device's hourly wakes in four.
+	HeadCheckWakeInterval time.Duration
+	// The least time between wakes of one device, whoever asks and for whatever: 1 h, as the api enforces; woken
+	// sidecars check first. A summons or a notice api refused may ask again this long after. Neither witness bound is a local setting: the stop at ServiceSettings.witness_bound_hours
 	// is per-network config (§7.9), and the 24 h alarm is a protocol constant fixed by owner decision 129
 	// (plan-PROTO-small-readings.md's reading 3).
 	WakeInterval time.Duration
 	// How often a client resyncs its topics, so correctness never rests on a hint's delivery: 1 h
 	// (§6.8).
 	SyncRefetchInterval time.Duration
+	// How long after one resync a client asks for the next while no push reaches it and a person waits at it:
+	// 15 s in a browser, whose socket to the platform may be refused, by an environment that does not name the
+	// page's origin yet or by a network between, while its requests pass. Zero leaves it to SyncRefetchInterval, as on
+	// every other leg, which spares a phone's battery (§6.8).
+	UnhintedRefetchInterval time.Duration `settings:"zero"`
 	// §6.5's StreamOpen budget, protocol values both ends hold alike (QD-702), beginning with a target's most
 	// bytes: 128, a <net>:<name> socket or a service target.
 	StreamTargetMaxByteCount int
@@ -140,11 +155,12 @@ type SidecarProtocolSettings struct {
 	// The most a whole StreamOpen takes: 3,800 B, so it fits one envelope with its early data.
 	StreamOpenMaxByteCount int
 	// Whether this sidecar asks for P2P to a same-network sidecar peer whose Hello verified (D-PROTO-10;
-	// QD-045, QD-583): false, so every pair stays relay-only until the owner's call on FS-126 and its
-	// measurement. On, a send to such a peer rides connect's stream lane, which a P2P route may carry, and a
-	// reply keeps the lane its request rode; Required, Hello and HeadCheck hold across a move, since a route
-	// is not an identity, and push still comes only over platform carriers (D-PROTO-8), whatever this says.
-	// Before any network turns it on, §2.8's connect rows and §2.10 say what P2P shows (QD-045).
+	// QD-045, QD-583; FS-126, owner decision 296): true, while the network's direct_links is on
+	// (config_direct_links.go). A send to such a peer rides connect's stream lane, which a P2P route may carry
+	// where the two reach each other and the relay carries where they do not, and a reply keeps the lane its
+	// request rode; Required, Hello and HeadCheck hold across a move, since a route is not an identity, and
+	// push still comes only over platform carriers (D-PROTO-8), whatever this says. False in a browser, whose
+	// page has no route of its own. §2.8's connect rows and §2.10 say what P2P shows (QD-045).
 	EnablePeerP2p bool
 	// SEARCH's wire values, which its envelope rules and remote search's builders and parsers read here
 	// (envelope_search_settings.go). A value, so these settings compare.
@@ -183,6 +199,7 @@ func DefaultSidecarProtocolSettings() *SidecarProtocolSettings {
 		StreamMaxPeerCreditFraction:      1.0 / 8,
 		PingTimeout:                      15 * time.Second,
 		PeerSilenceTimeout:               45 * time.Second,
+		ContractRenewTimeout:             10 * time.Second,
 		HeadCheckInterval:                1 * time.Hour,
 		HeadCheckRoundPeerCount:          4,
 		HeadCheckRoundOtherMemberCount:   2,
@@ -190,13 +207,15 @@ func DefaultSidecarProtocolSettings() *SidecarProtocolSettings {
 		HeadCheckFetchTimeout:            10 * time.Minute,
 		HeadCheckMaxProofByteCount:       1024 * 1024,
 		HeadCheckUnwitnessedInterval:     10 * time.Minute,
+		HeadCheckWakeAge:                 12 * time.Hour,
+		HeadCheckWakeInterval:            4 * time.Hour,
 		WakeInterval:                     1 * time.Hour,
 		SyncRefetchInterval:              1 * time.Hour,
 		StreamTargetMaxByteCount:         128,
 		StreamMetadataMaxByteCount:       1024,
 		StreamTicketMaxByteCount:         512,
 		StreamOpenMaxByteCount:           3800,
-		EnablePeerP2p:                    false,
+		EnablePeerP2p:                    true,
 		Search:                           *DefaultSearchWireSettings(),
 
 		// QD-1864's hold of a stream's frames at an epoch no Hello has proved yet (stream_session.go)
@@ -207,6 +226,11 @@ func DefaultSidecarProtocolSettings() *SidecarProtocolSettings {
 	case sidecarLegIos, sidecarLegAndroid, sidecarLegWorker:
 		ApplyMobileSidecarProtocolSettings(settings)
 	}
+	if sidecarSettingsLeg == sidecarLegWorker {
+		settings.UnhintedRefetchInterval = 15 * time.Second
+	}
+	// a page's Worker has no peer connections
+	settings.EnablePeerP2p = sidecarSettingsLeg != sidecarLegWorker
 	return settings
 }
 

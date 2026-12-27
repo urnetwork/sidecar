@@ -1,11 +1,12 @@
-// ur status (§5.4, §18.5): each network's state, its reason and the bound client generation, a failed network among
-// them (CORE-M6-01), which store wraps U, any store on this host holding a network credential (D-TRUST-3), and each
-// local listener the LAN can reach, marked LAN-exposed (§22.5, D-TRUST-8); --stats adds SidecarStats' counters, which
-// carry no requester, repo or query label (I-13). Each path a mirror journalled as ignored under a repo's prefix rules,
-// and not yet repaired, is listed with its version, kind and signer (DESIGN-DETAILS 16.2.5, 16.2.8): the device's own
-// plaintext, shown to its person and in no log. The daemon's reply never holds a token, a key or the pass, which its
-// reply walk refuses (daemon_rpc.go). Then the update line and a daemon of another release (DESIGN-COMPUTE §45.10;
-// cmd_update_status.go), and §18.9's host probes, the rung and any interception (cmd_status_hosts.go).
+// ur status (§5.4, §18.5): the release the daemon runs; each network's state, its reason and the bound client
+// generation, a failed network among them (CORE-M6-01), which store wraps U, any store on this host holding a network
+// credential (D-TRUST-3), and each local listener the LAN can reach, marked LAN-exposed (§22.5, D-TRUST-8); --stats adds
+// SidecarStats' counters, which carry no requester, repo or query label (I-13). Each path a mirror journalled as ignored
+// under a repo's prefix rules, and not yet repaired, is listed with its version, kind and signer (DESIGN-DETAILS 16.2.5,
+// 16.2.8): the device's own plaintext, shown to its person and in no log. The daemon's reply never holds a token, a key
+// or the pass, which its reply walk refuses (daemon_rpc.go). Then the update line and a daemon of another release
+// (DESIGN-COMPUTE §45.10; cmd_update_status.go), and §18.9's host probes, the rung and any interception
+// (cmd_status_hosts.go).
 
 package cli
 
@@ -68,11 +69,12 @@ func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	// DESIGN-COMPUTE §45.10's update line from the person's update state, and a daemon of another release named in place
 	// of its status (cmd_update_status.go)
+	unanswered := callErr != nil
 	callErr = updater.printStatus(callErr, updateLines)
 	// §18.9's probes run whether or not a daemon answered, since a host out of reach is often why none did
 	list, err := cli.hostList()
 	if err != nil {
-		fmt.Fprintf(cli.stdout, "hosts:      not probed: %s\n", err)
+		cli.printf("hosts:      not probed: %s\n", err)
 	} else {
 		report := cli.reportHosts(ctx, list)
 		printUrHostReport(cli, report)
@@ -80,16 +82,20 @@ func runUrStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			cli.statusNeedsDoctor = true
 		}
 	}
-	if callErr != nil || err != nil || cli.statusNeedsDoctor {
-		fmt.Fprintln(cli.stdout, "ur doctor checks this computer's setup and fixes what it can")
+	// a daemon of another release is no error of status's own, and doctor restarts it (§38.17)
+	if unanswered || err != nil || cli.statusNeedsDoctor {
+		cli.printf("ur doctor checks this computer's setup and fixes what it can\n")
 	}
 	return callErr
 }
 
 // The reply, as a person reads it.
 func printUrStatus(cli *urCli, reply *urStatusReply) {
-	out := cli.stdout
+	out := cli.printed()
 	fmt.Fprintf(out, "instance:   %s\n", reply.Instance)
+	if reply.Version != "" {
+		fmt.Fprintf(out, "version:    %s\n", urReleaseName(reply.Version))
+	}
 	if reply.NoSidecar != "" {
 		fmt.Fprintf(out, "sidecar:    none: %s\n", reply.NoSidecar)
 	} else {
@@ -131,6 +137,9 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 				fmt.Fprintf(out, "  unsaved:  %s\n", line)
 			}
 		}
+		printUrNetworkSecureUpdate(cli, &network)
+		printUrNetworkHeadCheck(cli, &network)
+		printUrNetworkRecordHolds(cli, &network)
 		printUrNetworkIndexShare(cli, &network)
 	}
 	for _, listener := range reply.LocalListeners {
@@ -147,6 +156,9 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 	keyStore := reply.KeyStore
 	if keyStore == string(osKeyStoreKeyFile) {
 		keyStore += " (warning: a 0600 key file wraps the unlock key, which any process of this user can read)"
+	}
+	if keyStore == string(osKeyStoreUnavailable) {
+		keyStore += " (which store holds the unlock key cannot be read: the daemon's log says why)"
 	}
 	fmt.Fprintf(out, "key store:  %s\n", keyStore)
 	if line := osKeyStoreWaitLine(osKeyStoreKind(reply.KeyStore), osKeyStoreWait(reply.KeyStoreWait), reply.PassOpens); line != "" {
@@ -180,7 +192,44 @@ func printUrNetworkIndexShare(cli *urCli, network *urNetworkStatus) {
 	if 0 < share.UnreadRepoCount {
 		line += fmt.Sprintf(", %d of them unread", share.UnreadRepoCount)
 	}
-	fmt.Fprintf(cli.stdout, "%s, read %s\n", line, share.ReadAt.UTC().Format(time.RFC3339))
+	cli.printf("%s, read %s\n", line, share.ReadAt.UTC().Format(time.RFC3339))
+}
+
+// Core's raised secure floor past this release (§6.4), under the network line: what the person does about it, and
+// nothing while none is asserted.
+func printUrNetworkSecureUpdate(cli *urCli, network *urNetworkStatus) {
+	if network.SecureUpdateDue {
+		fmt.Fprintf(cli.stdout, "  update:   URnetwork asks for a newer ur than this one, for security; run ur update\n")
+	}
+}
+
+// Why new content waits on the comparison with the network's other devices, under the network line (§6.4), each with what
+// ends it. What the comparison found beside is printUrNetworkWitness's and printUrNetworkRemovals's.
+func printUrNetworkHeadCheck(cli *urCli, network *urNetworkStatus) {
+	out := cli.stdout
+	at := func(ms int64) string {
+		return time.UnixMilli(ms).UTC().Format(time.RFC3339)
+	}
+	for _, stop := range network.SealStops {
+		reason := "this device cannot check the network with its others"
+		switch stop.Cause {
+		case sidecar.HeadStopFork:
+			reason = "this device was shown two versions of the network that disagree; if one came from a device you do not trust, ur devices revoke ends the wait"
+		case sidecar.HeadStopWithheld:
+			reason = "another device holds entries of the network's log that this one was not given; it goes on once they come"
+		case sidecar.HeadStopUnwitnessed:
+			reason = "no other device has confirmed what this one holds since then; open another device of the network"
+		}
+		fmt.Fprintf(out, "  waiting:  new content for others, held back since %s: %s\n", at(stop.SinceMs), reason)
+	}
+}
+
+// What keeps this device's record entries back, under the network line, so a request whose card shows nowhere has its
+// reason here: nothing while they go.
+func printUrNetworkRecordHolds(cli *urCli, network *urNetworkStatus) {
+	for _, hold := range network.RecordHolds {
+		cli.printf("  record:   %s\n", hold.String())
+	}
 }
 
 // A network's config follower, under its network line: the log position it stands at, what it waits for, or why it
@@ -188,22 +237,38 @@ func printUrNetworkIndexShare(cli *urCli, network *urNetworkStatus) {
 func printUrNetworkConfig(cli *urCli, network *urNetworkStatus) {
 	switch {
 	case network.Config == "":
-		fmt.Fprintf(cli.stdout, "  config:   not followed, so nothing on the network is admitted\n")
+		cli.printf("  config:   not followed, so nothing on the network is admitted\n")
 	case network.ConfigChecking != nil:
-		fmt.Fprintf(cli.stdout, "  config:   checking the network's log on this device: %d of %d entries; nothing on the network is admitted before\n",
+		cli.printf("  config:   checking the network's log on this device: %d of %d entries; nothing on the network is admitted before\n",
 			network.ConfigChecking.Done, network.ConfigChecking.Total)
+	case network.ConfigHeldAt != 0:
+		cli.printf("  config:   held at position %d: the network turned on %s, which this ur does not know, so it signs and approves nothing here; run ur update\n",
+			network.ConfigHeldAt, network.ConfigLacks)
+	case network.RecoveryRefusedAt != 0:
+		recovered := "what it changed is undone"
+		if network.RecoveredSidecarId != nil {
+			recovered = fmt.Sprintf("device %s is revoked as compromised; ur approve lists it", *network.RecoveredSidecarId)
+		}
+		cli.printf("  config:   stopped before position %d: a recovery you vetoed, or another admin did, took effect there, and this device follows the network no further until %s\n",
+			network.RecoveryRefusedAt, recovered)
 	case network.Config == string(sidecar.SidecarConfigFollowerStanding):
-		fmt.Fprintf(cli.stdout, "  config:   followed, at position %d\n", network.ConfigPin)
+		cli.printf("  config:   followed, at position %d\n", network.ConfigPin)
 	case network.ConfigReason != "":
-		fmt.Fprintf(cli.stdout, "  config:   %s: %s\n", network.Config, network.ConfigReason)
+		cli.printf("  config:   %s: %s\n", network.Config, network.ConfigReason)
 	default:
-		fmt.Fprintf(cli.stdout, "  config:   %s\n", network.Config)
+		cli.printf("  config:   %s\n", network.Config)
+	}
+	if network.ApproveSafetyNumber != "" {
+		cli.printf("  approval: %s\n", urApproveOwnDeviceNotice(network.ApproveSafetyNumber))
+	}
+	if network.SocketKeyOverdueSinceMs != 0 {
+		cli.printf("  key:      %s\n", sidecar.SocketKeyOverdueNotice(time.UnixMilli(network.SocketKeyOverdueSinceMs)))
 	}
 }
 
 // --stats' counters.
 func printUrStats(cli *urCli, stats *sidecar.SidecarStats) {
-	out := cli.stdout
+	out := cli.printed()
 	fmt.Fprintf(out, "generations started: %d\n", stats.GenerationCount)
 	fmt.Fprintf(out, "core hints:          %d\n", stats.CoreHintCount)
 	for _, component := range stats.Components {
@@ -222,6 +287,31 @@ const urMethodStatusPrefix = "status.prefix"
 // status.prefix's reply: a line per journalled path, each hosted network's.
 type urStatusPrefixReply struct {
 	Lines []string `json:"lines,omitempty"`
+	// The repos the lines name, which ur doctor names with their repair.
+	Repos []*urStatusPrefixRepo `json:"repos,omitempty"`
+}
+
+// One repo's paths waiting for their repair.
+type urStatusPrefixRepo struct {
+	RepoId    sidecar.Id `json:"repo_id"`
+	PathCount int        `json:"path_count"`
+}
+
+// The units' repos, each once, in the units' order, with how many of its paths wait.
+func urStatusPrefixRepos(units []*sidecar.EvsPrefixIgnored) []*urStatusPrefixRepo {
+	repos := []*urStatusPrefixRepo{}
+	counted := map[sidecar.Id]map[string]bool{}
+	for _, unit := range units {
+		if counted[unit.RepoId] == nil {
+			counted[unit.RepoId] = map[string]bool{}
+			repos = append(repos, &urStatusPrefixRepo{RepoId: unit.RepoId})
+		}
+		counted[unit.RepoId][unit.RefId.String()+" "+unit.Path] = true
+	}
+	for _, repo := range repos {
+		repo.PathCount = len(counted[repo.RepoId])
+	}
+	return repos
 }
 
 // The journal's lines: every ignored event a mirror journalled and no repair has settled, oldest first. A path is this
@@ -264,6 +354,7 @@ func urStatusPrefixMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					continue
 				}
 				reply.Lines = append(reply.Lines, urStatusPrefixLines(units)...)
+				reply.Repos = append(reply.Repos, urStatusPrefixRepos(units)...)
 			}
 			return reply, nil
 		},
@@ -277,6 +368,6 @@ func printUrStatusPrefix(ctx context.Context, cli *urCli) {
 		return
 	}
 	for _, line := range reply.Lines {
-		fmt.Fprintf(cli.stdout, "%s\n", line)
+		cli.printf("%s\n", line)
 	}
 }

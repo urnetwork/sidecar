@@ -31,6 +31,7 @@ type ConnectionLifecycleForTest struct {
 	selfRevoked     bool
 	events          []SidecarEvent
 	calendarRevoked []*CalendarReplaceArgs
+	calendarFails   map[Id]error
 }
 
 // The device's lifecycle, made over its notes the first time.
@@ -76,6 +77,9 @@ func (self *ConnectionLifecycleForTest) Restart() {
 		CalendarRevoked: func(ctx context.Context, args *CalendarReplaceArgs) error {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
+			if err := self.calendarFails[*args.RevokedSidecarId]; err != nil {
+				return err
+			}
 			self.calendarRevoked = append(self.calendarRevoked, args)
 			return nil
 		},
@@ -150,6 +154,16 @@ func (self *ConnectionLifecycleForTest) CalendarRevoked() []*CalendarReplaceArgs
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.calendarRevoked)
+}
+
+// The calendar links do not list for what device could read, as with their store away, until err is nil.
+func (self *ConnectionLifecycleForTest) FailCalendar(device *ConnectDeviceForTest, err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.calendarFails == nil {
+		self.calendarFails = map[Id]error{}
+	}
+	self.calendarFails[device.Id] = err
 }
 
 // The names of the device's notes the lifecycle keeps, sorted: every one but a strict refresh's and a kept use's.
@@ -281,6 +295,16 @@ func (self *ConnectWorldForTest) dropEntries(sidecarId Id) {
 	}
 }
 
+// Leaves device out of what the member's others seal new tokens for, as where it joined while they wrote.
+func (self *ConnectWorldForTest) Unseen(device *ConnectDeviceForTest) {
+	self.world.unseen(device.Id)
+}
+
+// Lets the member's others seal new tokens for device again.
+func (self *ConnectWorldForTest) Seen(device *ConnectDeviceForTest) {
+	self.world.seen(device.Id)
+}
+
 // Whether the verified state holds repoId deleted.
 func (self *ConnectWorldForTest) Deleted(repoId Id) bool {
 	self.world.stateLock.Lock()
@@ -299,4 +323,9 @@ func (self *ConnectWorldForTest) SetDeleted(repoId Id, deleted bool) {
 // Another member's secret repo, holding a connection.json of the world's member's first connection's form.
 func (self *ConnectWorldForTest) OtherRepo() Id {
 	return self.world.newRepo(NewId())
+}
+
+// A secret repo of the member's that holds no connection.
+func (self *ConnectWorldForTest) OwnRepo() Id {
+	return self.world.newRepo(self.Member)
 }

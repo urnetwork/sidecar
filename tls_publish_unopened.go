@@ -2,7 +2,7 @@
 
 // A publish's grant that stands while its name is not open here (§13.10). Somebody said yes to it, and then the certificate,
 // the probe, the listener or the program behind the name failed, the answer of its use was lost, the revoke at its end
-// failed, or a program took its own name back. A grant names the host, its port at the edge and who may open it. The local
+// failed, its listener ended while it stood, or a program took its own name back. A grant names the host, its port at the edge and who may open it. The local
 // port that the person was shown is in the request alone. So the name published to another local port would pass the gate
 // under that grant with nobody asked, and the end of a name that isn't open would find nothing to end. The publisher
 // therefore remembers each such grant by its name, while it runs:

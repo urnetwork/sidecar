@@ -7,6 +7,7 @@ package sidecar
 // cached tokens served.
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -247,10 +248,136 @@ func TestCacheMissLabelsEachCause(t *testing.T) {
 	for _, label := range []*InferCacheMiss{
 		{Kind: InferCacheMissPlannedBreak},
 		{Kind: InferCacheMissProvider, Break: InferCacheBreakCompaction},
+		{Kind: InferCacheMissProvider, Part: InferCachePartTools},
+		{Kind: InferCacheMissPlannedBreak, Break: InferCacheBreakCompaction, Part: InferCachePartMessages},
+		{Kind: InferCacheMissUnplannedChange, Part: "footer"},
 		{Kind: "slow"},
 	} {
 		if label.valid() {
 			t.Errorf("%+v reads as a label", label)
 		}
+	}
+}
+
+// A marker that moves to the new tail moves nothing of the prefix, wherever it stands in its block: the next request
+// holds the last one whole, and its call is no miss (D-CACHE-23, D-CACHE-27).
+func TestCachePrefixLeavesAMovedMarkerOut(t *testing.T) {
+	text := strings.Repeat("a turn's words. ", 400)
+	bodies := map[string]func(marked int, count int, marker func(member string, rest string) string) string{
+		"messages": func(marked int, count int, marker func(member string, rest string) string) string {
+			messages := []string{}
+			for i := range count {
+				block := fmt.Sprintf(`"text":%q,"type":"text"`, text)
+				if i == marked {
+					block = marker(`"cache_control":{"type":"ephemeral"}`, block)
+				}
+				messages = append(messages, fmt.Sprintf(`{"content":[{%s}],"role":"user"}`, block))
+			}
+			return fmt.Sprintf(`{"system":[{"text":"[ur:00ff] the head","type":"text"}],"messages":[%s]}`, strings.Join(messages, ","))
+		},
+		"responses": func(marked int, count int, marker func(member string, rest string) string) string {
+			items := []string{}
+			for i := range count {
+				item := fmt.Sprintf(`"content":%q,"role":"user"`, text)
+				if i == marked {
+					item = marker(`"prompt_cache_breakpoint":{"ttl":"30m"}`, item)
+				}
+				items = append(items, "{"+item+"}")
+			}
+			return fmt.Sprintf(`{"input":[{"content":"[ur:00ff] the head","role":"developer"},%s]}`, strings.Join(items, ","))
+		},
+	}
+	places := map[string]func(member string, rest string) string{
+		"first":  func(member string, rest string) string { return member + "," + rest },
+		"spaced": func(member string, rest string) string { return " " + member + " , " + rest },
+		"last":   func(member string, rest string) string { return rest + "," + member },
+		"middle": func(member string, rest string) string {
+			before, after, _ := strings.Cut(rest, `","`)
+			return before + `",` + member + `,"` + after
+		},
+	}
+	for api, body := range bodies {
+		for place, marker := range places {
+			last, next := testCachePrefix(t, []byte(body(0, 1, marker))), testCachePrefix(t, []byte(body(2, 3, marker)))
+			if shared := next.SharedByteCount(last); shared != last.ByteCount() {
+				t.Errorf("%s with the marker %s: %d of %d bytes kept", api, place, shared, last.ByteCount())
+			}
+			labeler := NewInferCacheMissLabeler(nil)
+			labeler.Observe(last, nil, &InferUsage{InputTokens: 2000})
+			if miss := labeler.Observe(next, nil, &InferUsage{InputTokens: 6000, CachedTokens: 2000}); miss != nil {
+				t.Errorf("%s with the marker %s: %s in %s", api, place, miss.Text(), miss.Part)
+			}
+		}
+	}
+}
+
+// An unplanned change names the first part of the prefix that moved, on each API's own order: the same two tools in
+// another order move the tools and nothing before them (CACHE-6).
+func TestCacheMissNamesTheMovedPart(t *testing.T) {
+	head := strings.Repeat("the head is long and fixed. ", 200)
+	chat := func(system string, choice string, tools []string, messages ...string) []byte {
+		return testCacheChatBody("caller", choice, system, tools, messages...)
+	}
+	responses := func(system string, tools string, input string) []byte {
+		return []byte(`{"model":"gpt","tools":[` + tools + `],"input":[{"type":"message","role":"developer","content":[{"type":"input_text","text":"` +
+			system + `"}]},{"type":"message","role":"user","content":[{"type":"input_text","text":"` + input + `"}]}]}`)
+	}
+	messages := func(system string, tools string, input string) []byte {
+		return []byte(`{"model":"claude","tools":[` + tools + `],"system":[{"type":"text","text":"` + system +
+			`"}],"messages":[{"role":"user","content":[{"type":"text","text":"` + input + `"}]}]}`)
+	}
+	const read, write = `{"name":"read"}`, `{"name":"write"}`
+	for _, moved := range []struct {
+		last, next []byte
+		part       InferCachePart
+	}{
+		{last: chat(head, "", []string{"read", "write"}, "go"), next: chat(head, "", []string{"write", "read"}, "go"), part: InferCachePartTools},
+		{last: chat(head, "", []string{"read"}, "go"), next: chat(head+"!", "", []string{"read"}, "go"), part: InferCachePartSystem},
+		{last: chat(head, "", []string{"read"}, "go"), next: chat(head, "required", []string{"read"}, "go"), part: InferCachePartSettings},
+		{last: chat(head, "", []string{"read"}, "go"), next: chat(head, "", []string{"read"}, "stop"), part: InferCachePartMessages},
+		// a last turn dropped: the part it was of
+		{last: chat(head, "", []string{"read"}, "go", "done"), next: chat(head, "", []string{"read"}, "go"), part: InferCachePartMessages},
+		{last: responses(head, read+","+write, "go"), next: responses(head, write+","+read, "go"), part: InferCachePartTools},
+		{last: responses(head, read, "go"), next: responses(head+"!", read, "go"), part: InferCachePartSystem},
+		{last: responses(head, read, "go"), next: responses(head, read, "stop"), part: InferCachePartMessages},
+		{last: messages(head, read+","+write, "go"), next: messages(head, write+","+read, "go"), part: InferCachePartTools},
+		{last: messages(head, read, "go"), next: messages(head+"!", read, "go"), part: InferCachePartSystem},
+	} {
+		labeler := NewInferCacheMissLabeler(nil)
+		labeler.Observe(testCachePrefix(t, moved.last), nil, &InferUsage{InputTokens: 4000})
+		miss := labeler.Observe(testCachePrefix(t, moved.next), nil, &InferUsage{InputTokens: 4000, CachedTokens: 512})
+		if miss == nil || miss.Kind != InferCacheMissUnplannedChange || miss.Part != moved.part || !miss.valid() || miss.Text() != "unplanned change" {
+			t.Errorf("%s after %s: %+v, want the %s", moved.next, moved.last, miss, moved.part)
+		}
+	}
+}
+
+// A Messages tool with defer_loading is read where a result first refers to it, so listing it moves nothing that came
+// before, and a changed definition moves what follows its reference alone.
+func TestCachePrefixReadsADeferredToolAtItsReference(t *testing.T) {
+	const read, load = `{"name":"read"}`, `{"name":"tools_load"}`
+	report := func(description string) string {
+		return `{"name":"report","defer_loading":true,"description":"` + description + `"}`
+	}
+	body := func(tools string, messages string) *InferCachePrefix {
+		return testCachePrefix(t, []byte(`{"model":"m","tools":[`+tools+`],"system":[{"type":"text","text":"the head"}],"messages":[`+messages+`]}`))
+	}
+	const asked = `{"role":"user","content":[{"type":"text","text":"report"}]}`
+	const referred = asked + `,{"role":"user","content":[{"type":"tool_result","tool_use_id":"c","content":[{"type":"tool_reference","tool_name":"report"}]}]}`
+	first := body(read+","+load, asked)
+	if listed := body(read+","+load+","+report("one"), asked); listed.ByteCount() != first.ByteCount() || listed.SharedByteCount(first) != first.ByteCount() {
+		t.Fatalf("a deferred tool nothing refers to changed a prefix of %d bytes to %d", first.ByteCount(), listed.ByteCount())
+	}
+	loaded := body(read+","+load+","+report("one"), referred)
+	if shared := loaded.SharedByteCount(first); shared != first.ByteCount() {
+		t.Fatalf("the load kept %d of %d bytes", shared, first.ByteCount())
+	}
+	changed := body(read+","+load+","+report("two"), referred)
+	if shared := changed.SharedByteCount(loaded); shared <= first.ByteCount() || loaded.ByteCount() <= shared {
+		t.Fatalf("another definition kept %d of %d bytes, %d of them before the load", shared, loaded.ByteCount(), first.ByteCount())
+	}
+	plain := body(read+","+load+`,{"name":"report"}`, asked)
+	if shared := plain.SharedByteCount(first); first.ByteCount() <= shared {
+		t.Fatalf("a tool added to the list kept all %d bytes", shared)
 	}
 }

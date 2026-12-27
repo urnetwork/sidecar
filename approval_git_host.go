@@ -5,7 +5,8 @@
 //
 //	33  git_repository_use  a repository an agent asks for: one that isn't on the person's list yet, one that isn't
 //	                        allowed on their cloud computers, another one of the list in a session that has read
-//	                        something untrusted, or one they didn't choose for a scheduled program (git_host_open.go)
+//	                        something untrusted, one they didn't choose for a scheduled program (git_host_open.go), or one
+//	                        that a cloud computer can't open while no device of theirs answers it (git_host_cloud.go)
 //	34  git_push            one push, whole: the repository, each ref's old and new commit, and what that changes
 //	                        (approval_git_host_push.go)
 //
@@ -32,7 +33,8 @@ const (
 
 // Whether the person alone decides on a kind, by their own act on a device or by presence.
 func approvalPersonAlone(kind SidecarActionKind) bool {
-	return kind == SidecarActionDeliveryReview || kind == SidecarActionGitRepositoryUse || kind == SidecarActionGitPush
+	return kind == SidecarActionDeliveryReview || kind == SidecarActionGitRepositoryUse || kind == SidecarActionGitPush ||
+		kind == SidecarActionAssistantUse || kind == SidecarActionGivenFolderChange
 }
 
 // Whether a decision is one the person made themselves, for one use.
@@ -74,7 +76,7 @@ func (self *GitRepositoryUse) check(settings *GitHostSettings) error {
 		}
 	}
 	switch self.Reason {
-	case GitHostAskFirst, GitHostAskCloud, GitHostAskAgain, GitHostAskScheduled:
+	case GitHostAskFirst, GitHostAskCloud, GitHostAskAgain, GitHostAskScheduled, GitHostAskAway:
 		return nil
 	}
 	return ErrCanonicalActionInvalid
@@ -95,6 +97,8 @@ func (self *GitRepositoryUse) Lines() []string {
 		lines = append(lines, "It's on your list, but this session has read text from outside, which can mislead an agent", "Allows it for this session")
 	case GitHostAskScheduled:
 		lines = append(lines, "It's on your list, but you didn't choose it for this scheduled program", "Allows it for this run. To allow it for every run, change the program's schedule")
+	case GitHostAskAway:
+		lines = append(lines, "Your cloud computers may use it, and one of them needs it now", "Your SSH key stays on your devices, and none of them answered. Keep the app open after you approve")
 	}
 	return append(lines, gitHostAlsoReadLines(self.AlsoRead)...)
 }
@@ -110,6 +114,8 @@ func (self *GitRepositoryUse) deviceAction() (*protocol.DeviceActionFields, erro
 		title = "Let this session use another git repository"
 	case GitHostAskScheduled:
 		title = "Let this run use another git repository"
+	case GitHostAskAway:
+		title = "Let a cloud computer use your SSH key for this repository"
 	}
 	return gitHostDeviceAction(gitRepositoryUseTool, title, self.Repository, self.Lines(), self)
 }

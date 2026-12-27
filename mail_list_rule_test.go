@@ -114,7 +114,7 @@ func testMailListRuleWork(t *testing.T, client *MailClient) *mailBlockBook {
 	}
 	now := client.clock.Now()
 	for key, record := range book.decisions {
-		if record.due(now) {
+		if record.due(client.sidecarId, now) {
 			if err := client.blockWork(t.Context(), book, record, now); err != nil {
 				t.Fatal(err)
 			}

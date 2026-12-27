@@ -42,7 +42,7 @@ func (self *programImportEffect) target(ctx context.Context) (EnclaveLifecycleTa
 	if err != nil || target.EnclaveId != reviewed.EnclaveId || target.Incarnation != 1 ||
 		file.Role != "agents" || file.Name != reviewed.Name || file.Shape != reviewed.Shape ||
 		file.Provider != reviewed.Provider || file.Label != reviewed.Label || file.Egress != reviewed.Egress ||
-		file.Keeper != nil || file.CathedralPlanLogins || len(file.Incarnations) != 1 ||
+		file.Keeper != nil || file.CathedralPlanLogins || file.ProviderKeys || len(file.Incarnations) != 1 ||
 		file.Incarnations[0].Step != EnclaveStepRunning || file.Incarnations[0].EffectKey != self.effectKey ||
 		!bytes.Equal(bootstrap.NetworkId, owner.networkId.Bytes()) || !bytes.Equal(bootstrap.SidecarId, owner.deviceId.Bytes()) ||
 		!bytes.Equal(bootstrap.PayloadRootSha256, owner.provider.image.root[:]) {
@@ -212,9 +212,14 @@ func (self *programImportGuest) SetupFeatured(ctx context.Context, request *Prog
 func (self *programImportGuest) Install(ctx context.Context, request *ProgramImportInstall) error {
 	fields := self.effect.attempt.detail.Import
 	if self.phase != "setup" || request == nil || request.Workspace != "/work" || request.Model != fields.Model || request.Egress != fields.Egress ||
-		!slices.Equal(request.Command, []string{"ur", "install", fields.Harness, "--gateway"}) || !slices.Equal(request.RuntimeHosts, fields.RuntimeHosts) ||
+		!slices.Equal(request.Command, importInstallCommand(fields.Harness)) || !slices.Equal(request.RuntimeHosts, fields.RuntimeHosts) ||
 		!maps.Equal(request.Environment, programImportEnvironment(fields)) {
 		return ErrProgramImportChanged
+	}
+	for _, item := range request.Off {
+		if item.Enabled || slices.Contains(fields.On, item.Path) {
+			return ErrProgramImportChanged
+		}
 	}
 	enabled := make([]string, 0, len(request.Items)+1)
 	if self.script != "" {

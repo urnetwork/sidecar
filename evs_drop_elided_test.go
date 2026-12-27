@@ -19,7 +19,6 @@ import (
 func (self *evsTestWriter) exports(t *testing.T, label string) (string, *EvsExportResult, error) {
 	t.Helper()
 	reader := self.provenanceReader(t, label)
-	reader.client.EnableFormat2Reader()
 	dir := filepath.Join(t.TempDir(), "elided.git")
 	result, err := reader.client.Repo(self.world.repoId).Export(t.Context(), &EvsExportArgs{Dir: dir})
 	return dir, result, err
@@ -124,13 +123,13 @@ func TestEvsZeroedEntryIsTakenAlone(t *testing.T) {
 		}
 		check := func(parts [][]byte, elides bool, spool *evsChangeSpool) (*EvsCheckedPayload, error) {
 			if statement.Push.GetPartCount() == 0 {
-				return evsCheckPayloadOf(statement, parts[0], true, true, elides, nil)
+				return evsCheckPayloadOf(statement, parts[0], &evsPayloadCheck{format2: true, stored: true, elided: elides})
 			}
 			seal, err := newEvsSealChecker(statement, len(parts), nil, true, false, true, false, spool)
 			if err != nil {
 				return nil, err
 			}
-			seal.elides = elides
+			seal.elided = elides
 			for _, part := range parts {
 				if err := seal.add(part, nil); err != nil {
 					return nil, err
@@ -155,8 +154,8 @@ func TestEvsZeroedEntryIsTakenAlone(t *testing.T) {
 			t.Fatalf("%d changes, a zeroed entry: %v", changeCount, err)
 		}
 		for i, change := range checked.Changes {
-			if change.Elided() != (i == 1) || (i != 1 && len(change.EntryVersion) == 0) {
-				t.Fatalf("%d changes: change %d elided %t", changeCount, i, change.Elided())
+			if change.Elided != (i == 1) || (i != 1 && len(change.EntryVersion) == 0) {
+				t.Fatalf("%d changes: change %d elided %t", changeCount, i, change.Elided)
 			}
 		}
 		if 1 < len(built.Parts) {
@@ -167,7 +166,7 @@ func TestEvsZeroedEntryIsTakenAlone(t *testing.T) {
 			}
 			elidedCount := 0
 			if err := spool.each(func(change *EvsCheckedChange) error {
-				if change.Elided() {
+				if change.Elided {
 					elidedCount += 1
 				}
 				return nil

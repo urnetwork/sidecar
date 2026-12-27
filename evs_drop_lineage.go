@@ -62,6 +62,10 @@ var (
 	ErrEvsDropPath = errors.New("evs: EVS_DROP_PATH: a path a drop cannot name")
 	// The dry run's resolved list differs from the builder's: the command stops, nothing signed.
 	ErrEvsDropListMismatch = errors.New("evs: a drop's list does not match the ref's history")
+	// The store ended the dry run before its answer: its clock was not known to be right, it could not be read, or the
+	// repo is being deleted. Nothing about the drop's list was found wrong, and a later dry run may answer
+	// (EVS_DROP_PREVIEW_FAILED).
+	ErrEvsDropPreviewFailed = errors.New("evs: EVS_DROP_PREVIEW_FAILED: the store could not finish the dry run, as while its clock is not known to be right; nothing was dropped, try again later")
 	// The dry run found an older lineage entry no committed map or tail links: the command stops.
 	ErrEvsDropUnlinked = errors.New("evs: a drop's lineage that evs cannot follow")
 )
@@ -69,6 +73,8 @@ var (
 // One path's lineage and list, as a DROP and its dry run carry them.
 type EvsDropLineage struct {
 	Path string
+	// The path that the file had after this one, for an earlier path that --follow found (evs_drop_follow.go), else "".
+	LaterPath string
 	// The lineage newest first, map_parts (the dry run's, zeros before it), through_version, boundary, count and
 	// listed_sha256.
 	DropPath *protocol.EvsDropPath

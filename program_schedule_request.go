@@ -22,6 +22,8 @@ type DaemonProgramScheduleReviewParams struct {
 	Network  string                      `json:"network,omitempty"`
 	Program  string                      `json:"program"`
 	Schedule *ProgramPageScheduleRequest `json:"schedule"`
+	// The caller shows no choice of tools, so the program's own are asked for (ProgramSchedules.ReviewOwn).
+	Own bool `json:"own,omitempty"`
 }
 
 // A single reference to the exact choices the person saw.

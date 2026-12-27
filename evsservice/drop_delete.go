@@ -57,7 +57,7 @@ const (
 
 // What the deletes run on beyond their host.
 type DropDeleteDeps struct {
-	// §19.11's drop mode. nil reads observe, under which nothing is deleted.
+	// §19.11's drop mode. nil: the host's own; a host without gates is refused.
 	Format2 Format2Gate
 	// The holds each id rereads. nil reads hold/ through a HoldCache of its own.
 	Holds *HoldCache
@@ -112,9 +112,9 @@ func NewDropDelete(host *sidecar.ServiceHost, deps *DropDeleteDeps) (*DropDelete
 	if holds == nil {
 		holds = NewHoldCache(host.Blobs, clock, nil)
 	}
-	format2 := deps.Format2
-	if format2 == nil {
-		format2 = ClosedFormat2Gate{}
+	format2, err := jobFormat2Gate(host, deps.Format2)
+	if err != nil {
+		return nil, err
 	}
 	priceTable, err := DefaultPriceTable(evsSettings.PriceBlockByteCount)
 	if err != nil {
@@ -368,10 +368,15 @@ func (self *dropDeleteRun) unanswered(candidate *DropCandidate) {
 
 // The key and cluster of a candidate's object.
 func (self *dropDeleteRun) objectOf(candidate *DropCandidate) (sidecar.BlobCluster, string) {
-	if candidate.Kind == DropIdSlot {
-		return self.request.Cluster, SlotKey(self.request.RepoId, candidate.SlotId())
+	return dropObjectOf(self.request.Cluster, self.request.SegmentCluster, self.request.RepoId, candidate.DropScanId)
+}
+
+// The cluster and key of the object id names: a slot on the repo's metadata cluster, a segment on the segment cluster.
+func dropObjectOf(cluster sidecar.BlobCluster, segmentCluster sidecar.BlobCluster, repoId sidecar.Id, id DropScanId) (sidecar.BlobCluster, string) {
+	if id.Kind == DropIdSlot {
+		return cluster, SlotKey(repoId, id.SlotId())
 	}
-	return self.request.SegmentCluster, SegmentKey(self.request.RepoId, candidate.Id)
+	return segmentCluster, SegmentKey(repoId, id.Id)
 }
 
 // Whether a segment's 404 is a packed one: spidx/<repo>/ holds a page, read once a run. spidx/ stays empty in this

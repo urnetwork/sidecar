@@ -30,6 +30,10 @@ type TeamAgentRequestFacts struct {
 	AgentId Id `json:"agent_id"`
 	// The session's name on this very device, "" where it isn't open here.
 	AgentName string `json:"agent_name,omitempty"`
+	// The harness it is in, "" where this device doesn't know, and whether that is another maker's: then a copy of the
+	// session is worked on, not it.
+	HarnessName string `json:"harness_name,omitempty"`
+	Copied      bool   `json:"copied,omitempty"`
 	// Who asks, and on which device: the access is for that device alone.
 	MemberId   Id     `json:"member_id"`
 	MemberName string `json:"member_name,omitempty"`

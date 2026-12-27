@@ -18,8 +18,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 
-	"google.golang.org/protobuf/encoding/protowire"
-
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -128,7 +126,8 @@ func (self *readAttempt) elideInlineEntries(recordBytes []byte, record *sidecar.
 		}
 		index := nextEntry
 		nextEntry++
-		if !evsEntryHoldsInline(change.EntryVersion) {
+		if change.Elided || !evsEntryHoldsInline(change.EntryVersion) {
+			// one a re-seed or a move brought as zeros is served as stored
 			continue
 		}
 		entry, err := parseEvsEntryVersion(change.EntryVersion)
@@ -171,34 +170,5 @@ func readRecordEntries(body []byte, part bool) ([][]byte, error) {
 	if err != nil || len(items) < 2 {
 		return nil, fmt.Errorf("%w: a record lacks its statement or payload", ErrEvsStatementMismatch)
 	}
-	if !part {
-		payload, err := sidecar.ParseEvsPayloadFormat2(items[1])
-		if err != nil {
-			return nil, err
-		}
-		return sidecar.EvsPayloadItems(payload.Section(protocol.EvsPayloadSection_EVS_PAYLOAD_ENTRY_VERSIONS))
-	}
-	var entries [][]byte
-	for rest := items[1]; len(rest) > 0; {
-		number, wireType, tagSize := protowire.ConsumeTag(rest)
-		if tagSize < 0 {
-			return nil, protowire.ParseError(tagSize)
-		}
-		rest = rest[tagSize:]
-		if number == 4 && wireType == protowire.BytesType { // EvsPushPart.entry_versions
-			entry, size := protowire.ConsumeBytes(rest)
-			if size < 0 {
-				return nil, protowire.ParseError(size)
-			}
-			entries = append(entries, entry)
-			rest = rest[size:]
-			continue
-		}
-		size := protowire.ConsumeFieldValue(number, wireType, rest)
-		if size < 0 {
-			return nil, protowire.ParseError(size)
-		}
-		rest = rest[size:]
-	}
-	return entries, nil
+	return sidecar.EvsEntryVersionItems(items[1], part)
 }

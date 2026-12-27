@@ -19,7 +19,7 @@ func testSafetyVerdictBody(t *testing.T, request *StoredApprovalRequest, verdict
 	t.Helper()
 	body := &protocol.AutoVerdictBody{
 		ApprovalId: request.Request.GetApprovalId(), ActionId: request.Request.GetActionId(),
-		Verdict: verdict, Reason: reason, Score: 120, Threshold: 2000, Model: SafetyModelPromptGuard86M,
+		Verdict: verdict, Reason: reason, Score: 120, Threshold: 2000, Model: SafetyModelGuardBase,
 		Payload: &protocol.AutoInput{Sha256: make([]byte, sha256.Size), Size: 23, Score: 90, Held: 1},
 	}
 	for i, how := range held {
@@ -48,7 +48,7 @@ func testSafetyAutoDecision(t *testing.T, request *StoredApprovalRequest, device
 		RequesterSidecarId: request.Request.GetRequesterSidecarId(), AuthPin: &bridge.AuthPin{}, Version: 3,
 		EvidenceSha256: evidence, Auto: true,
 		AutoVerdict: &protocol.AutoVerdict{
-			Verdict: 1, Reason: 1, Score: 120, Threshold: 2000, Model: SafetyModelPromptGuard86M, ModelSha256: digest[:],
+			Verdict: 1, Reason: 1, Score: 120, Threshold: 2000, Model: SafetyModelGuardBase, ModelSha256: digest[:],
 			InputsSha256: digest[:], Windows: 2, RunCount: 2, DayCount: 7,
 		},
 	}
@@ -111,7 +111,7 @@ func TestSafetyHistoryNamesTheDeviceNeverThePerson(t *testing.T) {
 		t.Fatalf("the history: complete %t, summary %q, %d items", history.Complete, history.Summary, len(history.Items))
 	}
 	for _, item := range history.Items {
-		if item.Note == nil || item.Note.Text != SafetyAutoDecisionText || item.Note.Model != SafetyModelPromptGuard86M ||
+		if item.Note == nil || item.Note.Text != SafetyAutoDecisionText || item.Note.Model != SafetyModelGuardBase ||
 			item.Note.Reason != "clean" || item.Note.ScoreBasisPoints != 120 || item.Note.ThresholdBasisPoints != 2000 {
 			t.Fatalf("item %s's note %+v", item.ApprovalId, item.Note)
 		}
@@ -197,6 +197,40 @@ func TestSafetyHistoryCountsTheDecisionsItCouldNotCheck(t *testing.T) {
 		if err != nil || len(history.Items) != want[0] || history.UncheckedCount != want[1] {
 			t.Errorf("since %d: %+v, %v", since, history, err)
 		}
+	}
+}
+
+// A vault reads one device's stream after another's: with room for two, the history keeps the two newest decisions of
+// both devices, never the older ones of the device read last.
+func TestSafetyHistoryKeepsTheNewestOfEveryDevice(t *testing.T) {
+	reader := &testSafetyVaultReader{logId: NewId()}
+	vault := &SafetyVault{Reader: reader, LogId: reader.logId, MemberId: NewId()}
+	laptopId, phoneId := NewId(), NewId()
+	decide := func(deviceId Id, host string, millis int64) Id {
+		approvalId, stored, request := testSafetyFetchRequest(t, host)
+		reader.add(RecordKindApproval, millis, true, stored)
+		evidence := sha256.Sum256([]byte(host))
+		reader.add(RecordKindApprovalDecision, millis, true, testSafetyAutoDecision(t, request, deviceId, vault.MemberId, evidence[:]))
+		return approvalId
+	}
+	decide(laptopId, "one.example", 1000)
+	newestId := decide(laptopId, "five.example", 5000)
+	// the phone's stream reads after the laptop's
+	decide(phoneId, "two.example", 2000)
+	secondId := decide(phoneId, "four.example", 4000)
+	decide(phoneId, "three.example", 3000)
+	settings := DefaultSafetySettings()
+	settings.HistoryMaxCount = 2
+	history, err := ReadSafetyHistory(t.Context(), vault, nil, "", settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history.Items) != 2 || history.Items[0].ApprovalId != newestId || history.Items[1].ApprovalId != secondId {
+		times := []int64{}
+		for _, item := range history.Items {
+			times = append(times, item.TimeMillis)
+		}
+		t.Errorf("the two newest of five decisions read as those of %v", times)
 	}
 }
 

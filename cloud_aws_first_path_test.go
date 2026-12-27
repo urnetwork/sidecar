@@ -7,6 +7,8 @@
 package sidecar_test
 
 import (
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -19,8 +21,11 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// The release's template url the tests' settings and fake share; no real bucket.
-const cloudAwsTestTemplateUrl = "https://templates.example/ur-cloud/v1/cloud_aws_stack.json"
+// The release's template urls the tests' settings and fake share; no real bucket.
+const (
+	cloudAwsTestTemplateUrl       = "https://templates.example/ur-cloud/v1/cloud_aws_stack.json"
+	cloudAwsTestDeviceTemplateUrl = "https://templates.example/ur-cloud/v1/cloud_aws_device.json"
+)
 
 // The code an rpc error's text starts with, the CloudError's.
 func cloudAwsTestCode(err error) string {
@@ -56,7 +61,7 @@ func TestCloudAwsDaemonCreateThroughTheConsole(t *testing.T) {
 	if err := world.Call(t, sidecar.DaemonMethodCloudPlan, &sidecar.DaemonCloudPlanParams{CloudPlanArgs: planArgs}, false, plan); err != nil {
 		t.Fatal(err)
 	}
-	if plan.MachineType != "m6a.large" || plan.DataDiskGiB != 10 || plan.Price != nil {
+	if plan.MachineType != "m6a.large" || plan.DataDiskGiB != 10 || plan.Price == nil || plan.Price.TableDate == "" {
 		t.Fatalf("the plan: %+v", plan)
 	}
 
@@ -182,7 +187,11 @@ func TestCloudAwsDaemonCreateThroughTheConsole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"ASIA", "ur-authkey-", "secretAccessKey", "sessionToken"} {
+	issued := aws.IssuedSecrets()
+	if len(issued) != 2*sessions || slices.Contains(issued, "") {
+		t.Fatalf("%d sessions gave %d secrets", sessions, len(issued))
+	}
+	for _, secret := range append(issued, "ASIA", "ur-authkey-", "secretAccessKey", "sessionToken") {
 		if strings.Contains(string(encoded), secret) {
 			t.Errorf("a reply holds %q", secret)
 		}
@@ -265,6 +274,12 @@ func (self *cloudAwsTestClock) Now() time.Time {
 	return self.now
 }
 
+// Moves the clock on by delay, as a wait would.
+func (self *cloudAwsTestClock) Wait(ctx context.Context, delay time.Duration) error {
+	self.now = self.now.Add(delay)
+	return ctx.Err()
+}
+
 // One device's AWS adapter over its own keychain, against aws.
 type cloudAwsTestDevice struct {
 	sidecarId   sidecar.Id
@@ -281,13 +296,14 @@ func newCloudAwsTestDevice(t *testing.T, aws *sidecartest.FakeAws, clock *cloudA
 	settings.Clouds[sidecar.CloudAws].EndpointUrls = aws.EndpointUrls()
 	settings.Aws.TemplateUrl = cloudAwsTestTemplateUrl
 	settings.Aws.AttributeConditioned = attributeConditioned
+	settings.Aws.ErasePollInterval = time.Millisecond
 	keyring, err := sidecar.NewCloudKeyring(&sidecar.CloudKeyringArgs{Secrets: secrets, Now: clock.Now, Settings: settings})
 	if err != nil {
 		t.Fatal(err)
 	}
 	credentials := sidecar.NewCloudCredentialStore(secrets)
 	adapter, err := sidecar.NewCloudAwsAdapter(&sidecar.CloudAwsAdapterArgs{
-		Keyring: keyring, Credentials: credentials, Client: &http.Client{Transport: aws.Transport()}, Now: clock.Now, Settings: settings,
+		Keyring: keyring, Credentials: credentials, Client: &http.Client{Transport: aws.Transport()}, Now: clock.Now, Wait: clock.Wait, Settings: settings,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -298,18 +314,26 @@ func newCloudAwsTestDevice(t *testing.T, aws *sidecartest.FakeAws, clock *cloudA
 // The device makes a stack through the console as the wizard would, keeps its credential, and finds the stack.
 func (self *cloudAwsTestDevice) createStack(t *testing.T, aws *sidecartest.FakeAws, invite string) *sidecar.CloudStackResources {
 	t.Helper()
+	return self.createStackOf(t, aws, sidecar.CloudKindIndexer, invite, nil, nil)
+}
+
+// See createStack: a stack of kind, an enclave's with its bootstrap bundle and nonce.
+func (self *cloudAwsTestDevice) createStackOf(t *testing.T, aws *sidecartest.FakeAws, kind string, invite string, bootstrap []byte, nonce []byte) *sidecar.CloudStackResources {
+	t.Helper()
 	ctx := t.Context()
 	stackId := sidecar.NewId()
 	identity, err := self.keyring.Identity(stackId, self.sidecarId, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := self.adapter.Plan(ctx, &sidecar.CloudPlanArgs{Cloud: sidecar.CloudAws, Kind: sidecar.CloudKindIndexer, Shape: "cpu-2", Region: "eu-west-1"})
+	plan, err := self.adapter.Plan(ctx, &sidecar.CloudPlanArgs{Cloud: sidecar.CloudAws, Kind: kind, Shape: "cpu-2", Region: "eu-west-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	creator := self.adapter.(sidecar.CloudConsoleCreator)
-	start, err := creator.BeginConsoleCreate(ctx, &sidecar.CloudCreateArgs{StackId: stackId, Plan: plan, Invite: invite, Identity: identity})
+	start, err := creator.BeginConsoleCreate(ctx, &sidecar.CloudCreateArgs{
+		StackId: stackId, Plan: plan, Invite: invite, Identity: identity, Bootstrap: bootstrap, Nonce: nonce,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -517,5 +541,81 @@ func TestCloudAwsStackFacts(t *testing.T) {
 	other := newCloudAwsTestDevice(t, aws, clock, true)
 	if _, err := other.adapter.(sidecar.CloudFactsAdapter).StackFacts(ctx, resources.StackId, resources); sidecar.CloudErrorCode(err) != sidecar.CloudCodeSignIn {
 		t.Fatalf("another device: %v", err)
+	}
+}
+
+// An account AWS holds back stops the VM in AWS's words and refuses its start CLOUD_REFUSED, the device's access kept;
+// a VM the person stopped gives no reason; a spent quota refuses the start naming AWS's code.
+func TestCloudAwsAccountHoldAndQuota(t *testing.T) {
+	ctx := t.Context()
+	clock := &cloudAwsTestClock{now: time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)}
+	aws := sidecartest.NewFakeAws(clock.Now, cloudAwsTestTemplateUrl)
+	device := newCloudAwsTestDevice(t, aws, clock, true)
+	resources := device.createStack(t, aws, "ur-authkey-synthetic-held")
+	status := func(what string, state string, reason string) {
+		t.Helper()
+		if read, err := device.adapter.Status(ctx, resources); err != nil || read.State != state || read.Reason != reason {
+			t.Fatalf("%s: %+v, %v", what, read, err)
+		}
+	}
+
+	aws.HoldAccount()
+	status("a VM AWS stopped", "stopped", sidecartest.FakeAwsAccountStop)
+	if err := device.adapter.Start(ctx, resources); sidecar.CloudErrorCode(err) != sidecar.CloudCodeRefused || !strings.Contains(err.Error(), "Blocked") {
+		t.Fatalf("a start in a held account: %v", err)
+	}
+	aws.ReleaseAccount()
+	if err := device.adapter.Start(ctx, resources); err != nil {
+		t.Fatalf("a start once the account is released: %v", err)
+	}
+	status("the VM started again", "running", "")
+	if err := device.adapter.Stop(ctx, resources); err != nil {
+		t.Fatal(err)
+	}
+	status("a VM the person stopped", "stopped", "")
+	aws.SetQuotaSpent(true)
+	if err := device.adapter.Start(ctx, resources); sidecar.CloudErrorCode(err) != sidecar.CloudCodeRefused || !strings.Contains(err.Error(), "VcpuLimitExceeded") {
+		t.Fatalf("a start past the quota: %v", err)
+	}
+}
+
+// An enclave kind's stack boots with B and the nonce beside the invite, the three user data lines, each unpadded
+// base64url (QD-1840); DeleteVm, what an enclave whose evidence was refused loses (D-ENC-19), terminates the VM alone,
+// its data disk and this device's trust anchor kept, a second one too, and Delete then takes the rest.
+func TestCloudAwsEnclaveUserDataAndVmDelete(t *testing.T) {
+	clock := &cloudAwsTestClock{now: time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)}
+	aws := sidecartest.NewFakeAws(clock.Now, cloudAwsTestTemplateUrl)
+	device := newCloudAwsTestDevice(t, aws, clock, true)
+	ctx := t.Context()
+	invite := "ur-authkey-synthetic-enclave"
+	bootstrap, nonce := []byte("a synthetic bootstrap B\xff"), []byte("a synthetic 32-byte nonce for it")
+	for _, kind := range []string{sidecar.CloudKindAgentsEnclave, sidecar.CloudKindIndexerEnclave} {
+		resources := device.createStackOf(t, aws, kind, invite, bootstrap, nonce)
+		want := "ur-bootstrap=" + base64.RawURLEncoding.EncodeToString(bootstrap) + "\nur-nonce=" + base64.RawURLEncoding.EncodeToString(nonce) +
+			"\nur-invite=" + invite + "\n"
+		if userData, ok := aws.UserData(resources.StackId); !ok || userData != want {
+			t.Fatalf("%s: the enclave's user data: %q, %v", kind, userData, ok)
+		}
+		var deleter sidecar.CloudVmDeleter = device.adapter.(sidecar.CloudVmDeleter)
+		for range 2 {
+			if err := deleter.DeleteVm(ctx, resources); err != nil {
+				t.Fatal(err)
+			}
+			if state, _, diskGiB, ok := aws.Vm(resources.StackId); !ok || state != "terminated" || diskGiB == 0 {
+				t.Fatalf("%s: after DeleteVm the VM is %q with a disk of %d GiB", kind, state, diskGiB)
+			}
+			if anchors := aws.TrustAnchors(resources.StackId); len(anchors) != 1 {
+				t.Fatalf("%s: after DeleteVm the trust anchors: %q", kind, anchors)
+			}
+		}
+		if status, err := device.adapter.Status(ctx, resources); err != nil || status.State != "gone" {
+			t.Fatalf("%s: the status after DeleteVm: %+v, %v", kind, status, err)
+		}
+		if err := device.adapter.Delete(ctx, resources); err != nil {
+			t.Fatal(err)
+		}
+		if !aws.VolumeAndAnchorsGone(resources.StackId) {
+			t.Fatalf("%s: the deleted stack left its disk or a trust anchor", kind)
+		}
 	}
 }

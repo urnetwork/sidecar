@@ -15,13 +15,14 @@
 // Community for every such rule.
 // The store indexer, a standing IndexerSet's store designation in the verified config (ConfigState.StoreIndexer), makes
 // the mode network only once this device's join to it verifies, which storage-network-store answers from M5 through
-// setStorageHolderSource; until a source is set, a Community network reads island.
+// setStorageHolderSource; until a source is set, as the storage component opens, a Community network reads island.
 
 package sidecar
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -32,9 +33,15 @@ type storageLimitsCache struct {
 	networkId *Id
 	// when limits came
 	limitsTime time.Time
+	// the reason api gave with that answer's grace, "" for none (SidecarStorageState.GraceReason)
+	graceReason string
 	// who holds the network store while the network has a store indexer: its sidecar_id and config device name, and
 	// false while there is none; nil before storage-network-store sets it
 	holderSource func() (*Id, string, bool)
+	// closed once the storage component's first ask ended, answered or not; nil on a host with no such component
+	firstAsk chan struct{}
+	// closed and replaced at each answer kept, nil while nobody watches (watchStorageTier)
+	answered chan struct{}
 }
 
 // What a tier reads as (§20.5).
@@ -100,6 +107,9 @@ var storageMovesToHosted bool
 // What limits say of the network's storage with our servers, for a page. A network that pays nothing has room there for
 // its settings alone, which nobody is shown.
 func (self *SidecarStorageState) readHosted(limits *QuotaLimits) {
+	if limits != nil {
+		self.CanMoveHome, self.PlanEnd = limits.StorageHomeOpen, limits.PlanEnd
+	}
 	local, known := storageLimitsStoreLocal(limits)
 	switch {
 	case !known, limits.Tier == storageTierCommunity:
@@ -166,8 +176,20 @@ func (self *Sidecar) setStorageLimits(limits *QuotaLimits) {
 	self.setNetworkStorageLimits(self.enrolledNetworkId(), limits)
 }
 
-// Keeps an answer under the enrollment that requested it.
+// The reason api gave with its newest answer's grace, "" for none.
+func (self *Sidecar) storageGraceReason() string {
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	return self.storage.limits.graceReason
+}
+
+// Keeps an answer that names no reason for its grace.
 func (self *Sidecar) setNetworkStorageLimits(networkId *Id, limits *QuotaLimits) {
+	self.setNetworkStorageLimitsWithReason(networkId, limits, "")
+}
+
+// Keeps an answer under the enrollment that requested it.
+func (self *Sidecar) setNetworkStorageLimitsWithReason(networkId *Id, limits *QuotaLimits, graceReason string) {
 	if limits == nil {
 		return
 	}
@@ -175,6 +197,11 @@ func (self *Sidecar) setNetworkStorageLimits(networkId *Id, limits *QuotaLimits)
 	self.storage.limits.limits = limits
 	self.storage.limits.networkId = networkId
 	self.storage.limits.limitsTime = self.clock.Now()
+	self.storage.limits.graceReason = graceReason
+	if self.storage.limits.answered != nil {
+		close(self.storage.limits.answered)
+		self.storage.limits.answered = nil
+	}
 	self.storage.stateLock.Unlock()
 	mode, holderId, holderName := self.knownStorageModeAndHolder()
 	if mode == "" {
@@ -200,6 +227,21 @@ func (self *Sidecar) setNetworkStorageLimits(networkId *Id, limits *QuotaLimits)
 	self.StorageChanged()
 }
 
+// The tier api last named for this device's network, "" while it named none, and what closes at its next answer.
+func (self *Sidecar) watchStorageTier() (string, <-chan struct{}) {
+	networkId := self.enrolledNetworkId()
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	cache := &self.storage.limits
+	if cache.answered == nil {
+		cache.answered = make(chan struct{})
+	}
+	if cache.limits == nil || cache.networkId == nil || networkId == nil || *cache.networkId != *networkId {
+		return "", cache.answered
+	}
+	return cache.limits.Tier, cache.answered
+}
+
 // Sets who holds the network store (storage-network-store's seam, once a join verifies): nil reads no store indexer.
 func (self *Sidecar) setStorageHolderSource(source func() (*Id, string, bool)) {
 	self.storage.stateLock.Lock()
@@ -214,14 +256,71 @@ func (self *Sidecar) refreshStorageLimits(ctx context.Context, api *SidecarApi) 
 		return errors.New("storage limits: no api")
 	}
 	networkId := self.enrolledNetworkId()
-	limits, err := api.Limits(ctx)
+	answer, err := api.limitsAnswer(ctx)
 	if err != nil {
 		return err
 	}
 	if current := self.enrolledNetworkId(); networkId == nil || current == nil || *current != *networkId {
 		return errStorageStateNoNetwork
 	}
-	self.setNetworkStorageLimits(networkId, limits)
+	self.setNetworkStorageLimitsWithReason(networkId, &answer.QuotaLimits, answer.GraceReason)
+	// by the mode that these limits give
+	self.noteRestoredSince(answer.RestoredSinceMs)
+	return nil
+}
+
+// Says that a storage component asks api for the limits at each generation, so learnStorageMode waits for its first ask.
+func (self *Sidecar) expectStorageLimits() {
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	if self.storage.limits.firstAsk == nil {
+		self.storage.limits.firstAsk = make(chan struct{})
+	}
+}
+
+// The component's ask ended.
+func (self *Sidecar) storageLimitsAsked() {
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	if self.storage.limits.firstAsk == nil {
+		return
+	}
+	select {
+	case <-self.storage.limits.firstAsk:
+	default:
+		close(self.storage.limits.firstAsk)
+	}
+}
+
+// Returns once an answer or a record says the mode: the storage component's first ask, or this one's own where that
+// failed or no component asks. StorageMode reads hosted until then, and what a first device makes for its network must
+// not go to api on that word: a Community network's Genesis is its island's.
+func (self *Sidecar) learnStorageMode(ctx context.Context) error {
+	known := func() bool {
+		mode, _, _ := self.knownStorageModeAndHolder()
+		return mode != ""
+	}
+	if known() {
+		return nil
+	}
+	firstAsk := func() chan struct{} {
+		self.storage.stateLock.Lock()
+		defer self.storage.stateLock.Unlock()
+		return self.storage.limits.firstAsk
+	}()
+	if firstAsk != nil {
+		select {
+		case <-firstAsk:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if known() {
+			return nil
+		}
+	}
+	if err := self.refreshStorageLimits(ctx, self.sidecarApi); err != nil {
+		return fmt.Errorf("where the network keeps its store is not known yet: %w", err)
+	}
 	return nil
 }
 
@@ -233,11 +332,21 @@ func (self *Sidecar) storageLimitsRefreshInterval() time.Duration {
 	return DefaultSidecarStorageSettings().Device.LimitsRefreshInterval
 }
 
+// The wait before a held store that did not open is tried again.
+func (self *Sidecar) storageOpenRetryInterval() time.Duration {
+	if storage := self.settings.Storage; storage != nil && storage.Device != nil && 0 < storage.Device.OpenRetryInterval {
+		return storage.Device.OpenRetryInterval
+	}
+	return DefaultSidecarStorageSettings().Device.OpenRetryInterval
+}
+
 // Asks api at once and then each refresh interval, until ctx ends, calling after, if any, once each answer is kept. A
 // failed ask keeps the last answer.
 func (self *Sidecar) runStorageLimits(ctx context.Context, api *SidecarApi, after func()) {
 	for {
-		if err := self.refreshStorageLimits(ctx, api); err != nil && ctx.Err() == nil {
+		err := self.refreshStorageLimits(ctx, api)
+		self.storageLimitsAsked()
+		if err != nil && ctx.Err() == nil {
 			self.log.Infof("[storage]limits not refreshed: %s", err)
 		} else if err == nil && after != nil {
 			after()
@@ -301,6 +410,16 @@ func (self *Sidecar) storageModeForNetwork(required *Id) (StorageMode, *Id, stri
 		case StorageModeHosted:
 			return mode, nil, ""
 		case StorageModeIsland, StorageModeNetwork:
+			// the last answer can be older than the designation that made this island the network's store in place, or
+			// than a join: the store in use, kept since, says which local store it is
+			if kept := record.StoreInUse; mode == StorageModeIsland && kept != nil && kept.Mode == StorageModeNetwork && kept.HolderId != nil {
+				identity := self.currentIdentity()
+				left := record.StoreLeft && identity != nil && *kept.HolderId == identity.SidecarId
+				if !left {
+					id := *kept.HolderId
+					return StorageModeNetwork, &id, kept.Name
+				}
+			}
 			return mode, record.LastHolderId, record.LastHolder
 		default:
 			return "", nil, ""

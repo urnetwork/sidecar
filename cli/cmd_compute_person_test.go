@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -115,8 +114,8 @@ func TestUrComputeBuysNothingAsThePerson(t *testing.T) {
 			tiers.NetworkId = &other
 		}, answers: map[string]string{"GET /account/networks": `{"networks":[]}`}, says: "your account has no network called"},
 		{name: "closed sales", args: credits, silent: true, stand: func(tiers *sidecar.ComputeTiers, balance *sidecar.ComputeBalance) { balance.SalesOpen = false }, says: (&urComputeRefusalError{code: "sales_closed"}).Error()},
-		{name: "no plan before enclaves run", args: plan, silent: true, stand: func(tiers *sidecar.ComputeTiers, balance *sidecar.ComputeBalance) { tiers.SalesOpen = false }, says: "Not available yet."},
-		{name: "a plan that closed since", args: plan, typed: "yes", answers: map[string]string{testUrComputePersonTiers: strings.Replace(testUrComputePersonPlans, `"sales_open":true`, `"sales_open":false`, 1) + `"may_buy":true}`}, says: "Not available yet."},
+		{name: "no plan before enclaves run", args: plan, silent: true, stand: func(tiers *sidecar.ComputeTiers, balance *sidecar.ComputeBalance) { tiers.SalesOpen = false }, says: "Compute plans aren't on sale right now."},
+		{name: "a plan that closed since", args: plan, typed: "yes", answers: map[string]string{testUrComputePersonTiers: strings.Replace(testUrComputePersonPlans, `"sales_open":true`, `"sales_open":false`, 1) + `"may_buy":true}`}, says: "Compute plans aren't on sale right now."},
 		{name: "no plan for this storage", args: plan, silent: true, stand: func(tiers *sidecar.ComputeTiers, balance *sidecar.ComputeBalance) {
 			tiers.SalesOpen, tiers.NotForSale = false, sidecar.ComputeRefusalOwnStorage
 		}, says: (&urComputeRefusalError{code: sidecar.ComputeRefusalOwnStorage}).Error()},
@@ -189,103 +188,6 @@ func TestUrComputeAgentNeverAsksForTheSignIn(t *testing.T) {
 			}
 			if calls, _, _ := stand.recorded(); slices.Contains(calls, sidecar.DaemonMethodComputeCheckout) || slices.Contains(calls, sidecar.DaemonMethodComputeInvoice) {
 				t.Errorf("%v for %s: %v", args, name, calls)
-			}
-		}
-	}
-}
-
-const testUrComputeLot = "01020304-0506-0708-090a-0b0c0d0e0f10"
-
-func testUrComputeRefused(code string) []any {
-	return []any{&sidecar.DaemonComputeRefusalReply{Refusal: &sidecar.DaemonComputeRefusal{Code: code}}}
-}
-
-// A device of dana-net that a key added: the server shows it nothing of the network's money.
-func newTestUrComputeKeyStand() *testUrComputeStand {
-	stand := newTestUrComputeOwnStorageStand()
-	stand.replies[sidecar.DaemonMethodComputeCharges] = testUrComputeRefused("may_not_see")
-	stand.replies[sidecar.DaemonMethodComputeStatement] = testUrComputeRefused("may_not_see")
-	stand.replies[sidecar.DaemonMethodComputeSpend] = testUrComputeRefused("consented_device_required")
-	stand.replies[sidecar.DaemonMethodComputeRefund] = testUrComputeRefused("role_required")
-	return stand
-}
-
-func testUrComputeMoneyAnswers() map[string]string {
-	days := []string{}
-	for day := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC); len(days) < 30; day = day.AddDate(0, 0, 1) {
-		days = append(days, `"`+day.Format(time.DateOnly)+`"`)
-	}
-	return map[string]string{
-		"GET /compute/charges": `{"charges":[],"next_cursor":"synthetic"}`,
-		"GET /compute/statement": `{"month":"2026-11","rows":[],"lots":[{"lot_id":"` + testUrComputeLot + `","kind":1,"market":1,"amount_nano_usd":5000000000,"remaining_nano_usd":5000000000,` +
-			`"create_time_ms":1794000000000,"refundable_nano_usd":5000000000,"refund_until_ms":1796592000000}]}`,
-		"GET /compute/spend":   `{"by":"","days":[` + strings.Join(days, ",") + `],"first_charge_day":"2026-11-03","held_nano_usd":0,"update_time_ms":1795000000000,"lines":[]}`,
-		"POST /compute/refund": `{"lot_id":"` + testUrComputeLot + `","refunded_nano_usd":5000000000}`,
-	}
-}
-
-var testUrComputeMoneyCommands = []struct {
-	args  []string
-	first []string
-	route string
-	body  string
-	says  string
-}{
-	{args: []string{"compute", "charges"}, route: "GET /compute/charges", says: "ur compute charges --cursor=synthetic"},
-	{args: []string{"compute", "statement", "--month=2026-11"}, route: "GET /compute/statement", says: "refundable until"},
-	{args: []string{"compute", "spend"}, route: "GET /compute/spend", says: "since      2026-11-03"},
-	{args: []string{"compute", "refund", testUrComputeLot}, first: []string{"yes"}, route: "POST /compute/refund", body: `{"lot_id":"` + testUrComputeLot + `"}`, says: "refunded   $5.00"},
-}
-
-// Where the network keeps its own storage and the server shows this device nothing, the person signs in for the one
-// command, which asks with that sign-in alone and ends it.
-func TestUrComputeShowsTheMoneyToThePerson(t *testing.T) {
-	for _, test := range testUrComputeMoneyCommands {
-		cli, out := testUrComputeCli(t, newTestUrComputeKeyStand())
-		api := newTestUrPersonApi(testUrComputeMoneyAnswers())
-		tty := startTestUrPerson(t, cli, api, append(slices.Clone(test.first), testUrPersonAddress, testUrPersonPassword)...)
-		if code := cli.main(t.Context(), append([]string{"ur"}, test.args...)); code != urExitOk {
-			t.Fatalf("%v: exit %d: %s", test.args, code, out.stderr)
-		}
-		if sent := api.sent(test.route); len(sent) != 1 || sent[0].body != test.body || sent[0].bearer != testUrPersonByJwt("password", nil) {
-			t.Errorf("%v: sent %+v", test.args, sent)
-		}
-		if ends := api.sent("POST /network/revoke-session"); len(ends) != 1 {
-			t.Errorf("%v: the sign-in's session didn't end: %+v", test.args, ends)
-		}
-		if !strings.Contains(out.stdout.String(), test.says) || !strings.Contains(tty.written.String(), "the server can't tell whose device this is") {
-			t.Errorf("%v: %s, %s", test.args, out.stdout, tty.written.String())
-		}
-	}
-}
-
-// The refusal stands, and nobody is asked to sign in, for an agent's program, without a terminal, on a network that
-// URnetwork keeps, and on a device that the person's own sign-in can't stand in for.
-func TestUrComputeMoneyRefusalStands(t *testing.T) {
-	for _, test := range testUrComputeMoneyCommands {
-		for name, change := range map[string]func(cli *urCli, stand *testUrComputeStand){
-			"an agent": func(cli *urCli, stand *testUrComputeStand) {
-				cli.updateHost.underHarness = func(context.Context, *urCli, *urUpdateSettings) (bool, error) { return true, nil }
-			},
-			"a hosted network": func(cli *urCli, stand *testUrComputeStand) {
-				tiers := stand.replies[sidecar.DaemonMethodComputeTiers][0].(*sidecar.ComputeTiers)
-				tiers.BuysSignedIn, tiers.MayBuy = false, true
-			},
-			"no terminal": func(cli *urCli, stand *testUrComputeStand) {
-				cli.openTty = func() (urTty, error) { return nil, errors.New("no terminal") }
-			},
-		} {
-			if name == "no terminal" && test.first != nil {
-				// its own question needs one
-				continue
-			}
-			stand := newTestUrComputeKeyStand()
-			cli, out := testUrComputeCli(t, stand)
-			api := newTestUrPersonApi(testUrComputeMoneyAnswers())
-			startTestUrPerson(t, cli, api, append(slices.Clone(test.first), testUrPersonAddress, testUrPersonPassword)...)
-			change(cli, stand)
-			if code := cli.main(t.Context(), append([]string{"ur"}, test.args...)); code == urExitOk || len(api.calls) != 0 || !strings.Contains(out.stderr.String(), "refused: ") {
-				t.Errorf("%v, %s: exit %d after %d calls: %s", test.args, name, code, len(api.calls), out.stderr)
 			}
 		}
 	}

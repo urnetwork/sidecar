@@ -55,10 +55,10 @@ func testPrivateNameArgs(form CalendarLinkForm, address string) *CalendarLinkChe
 	return args
 }
 
-// A device with no way into the overlay tells an address of the person's own network apart from one that is wrong, by
-// either name of the network, whatever its scheme. A device whose name the network publishes, a name that is no device's, as
-// one that a program is published at over TLS, and another network's are none.
-func TestCalendarCheckNamesAPrivateNameWithoutAnOverlay(t *testing.T) {
+// While the overlay doesn't answer, a device's private name is one that didn't answer, by either name of the network and
+// whatever its scheme, and it is never asked for in public. A device whose name the network publishes, a name that is no
+// device's, as one that a program is published at over TLS, and another network's are judged by the egress.
+func TestCalendarCheckKeepsAPrivateNameWithoutAnOverlay(t *testing.T) {
 	_, saves := testPrivateNameChecks(t)
 	for _, test := range []struct {
 		form    CalendarLinkForm
@@ -78,7 +78,7 @@ func TestCalendarCheckNamesAPrivateNameWithoutAnOverlay(t *testing.T) {
 		{CalendarLinkFormIcs, "http://nas.other.users.example/home.ics", false},
 	} {
 		check, err := saves.Check(context.Background(), testPrivateNameArgs(test.form, test.address))
-		if code := CalendarErrorCodeOf(err); err == nil || check != nil || (code == CalendarCodePrivateName) != test.private {
+		if code := CalendarErrorCodeOf(err); err == nil || check != nil || (code == CalendarCodeUnreachable) != test.private {
 			t.Errorf("%s %s: %+v, %v", test.form, test.address, check, err)
 		}
 	}
@@ -97,7 +97,7 @@ func TestCalendarCheckTakesAPrivateNameOverItsOverlay(t *testing.T) {
 		t.Fatalf("with an overlay that dials nothing: %v after %d dials", err, overlay.dialCount())
 	}
 	remove()
-	if _, err := saves.Check(context.Background(), args); CalendarErrorCodeOf(err) != CalendarCodePrivateName || overlay.dialCount() != 1 {
+	if _, err := saves.Check(context.Background(), args); CalendarErrorCodeOf(err) != CalendarCodeUnreachable || overlay.dialCount() != 1 {
 		t.Errorf("once the overlay is gone: %v after %d dials", err, overlay.dialCount())
 	}
 }

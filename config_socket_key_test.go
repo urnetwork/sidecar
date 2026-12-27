@@ -13,25 +13,55 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A head of net's that holds file, its key brought by pushes signed at pushedAt, none for a ref that doesn't say.
-func testSocketKeyHead(t *testing.T, net *testConfigNet, file *protocol.SocketKeyFile, pushedAt ...uint64) *ConfigHead {
+// A file whose key a rotation at the log's position coveredN drew, its overlap over, or 0 for a repo's first one.
+func testSocketKeyCovering(t *testing.T, coveredN uint64) *protocol.SocketKeyFile {
 	t.Helper()
-	data, err := MarshalSocketKeyFile(file)
+	file := NewSocketKeyFile()
+	if coveredN == 0 {
+		return file
+	}
+	settings := DefaultSocketKeyRingSettings()
+	rotated, err := RotateSocketKeyFile(file, coveredN, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	head, err := testConfigHead(t, net).WithFile(ConfigHeadSocketKeyPath, data)
+	settled, changed, err := SettleSocketKeyFile(rotated, 1+settings.Overlap.Milliseconds(), settings)
+	if err != nil || !changed || len(settled.GetPreviousKey()) != 0 {
+		t.Fatalf("the overlap did not end: %v", err)
+	}
+	return settled
+}
+
+// A head of net's that holds file.
+func testSocketKeyHead(t *testing.T, net *testConfigNet, file *protocol.SocketKeyFile) *ConfigHead {
+	t.Helper()
+	head, err := socketKeyWithFile(testConfigHead(t, net), file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	head.files[ConfigHeadSocketKeyPath].pushedAt = pushedAt
 	return head
+}
+
+// head as device's writer leaves its K_sock at net's newest state, at now by its clock: the plan's step, and the
+// settling that a head saved for anything else does (ConfigWriter.plan).
+func testSocketKeyStep(net *testConfigNet, device testConfigDevice, head *ConfigHead, now time.Time) (*ConfigHead, error) {
+	client, state, settings := &ConfigClient{}, net.log.State(), DefaultSocketKeyRingSettings()
+	client.configLog.Store(net.log)
+	rotation, err := client.socketKeyRotation(state, head, now, settings)
+	if err != nil {
+		return nil, err
+	}
+	next, settles, err := rotation.step(state, device.sidecarId, head, now)
+	if err != nil || !settles {
+		return next, err
+	}
+	return rotation.settle(next, now, settings)
 }
 
 // The file device's writer leaves in head at the net's newest state, at nowMs by its clock.
 func testSocketKeyNext(t *testing.T, net *testConfigNet, device testConfigDevice, head *ConfigHead, nowMs int64) *protocol.SocketKeyFile {
 	t.Helper()
-	next, err := WithSocketKey(net.log.State(), head, device.sidecarId, time.UnixMilli(nowMs))
+	next, err := testSocketKeyStep(net, device, head, time.UnixMilli(nowMs))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,8 +91,8 @@ const testSocketKeyDayMs = int64(24 * time.Hour / time.Millisecond)
 // file changes for nothing.
 func TestAWritersNextHeadMakesTheSocketKeyOnce(t *testing.T) {
 	net := newTestConfigNet(t)
-	state, now := net.log.State(), time.UnixMilli(net.timeMs)
-	made, err := WithSocketKey(state, testConfigHead(t, net), net.owner.sidecarId, now)
+	now := time.UnixMilli(net.timeMs)
+	made, err := testSocketKeyStep(net, net.owner, testConfigHead(t, net), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,37 +100,31 @@ func TestAWritersNextHeadMakesTheSocketKeyOnce(t *testing.T) {
 	if err != nil || len(file.GetPreviousKey()) != 0 {
 		t.Fatalf("the network's first key: %v, with a previous one %t", err, len(file.GetPreviousKey()) != 0)
 	}
-	if again, err := WithSocketKey(state, made, net.owner.sidecarId, now.Add(48*time.Hour)); err != nil || again != made {
+	if again, err := testSocketKeyStep(net, net.owner, made, now.Add(48*time.Hour)); err != nil || again != made {
 		t.Fatalf("a head that holds a key nobody left was changed: %v", err)
-	}
-	if _, err := WithSocketKey(nil, made, net.owner.sidecarId, now); err == nil {
-		t.Fatal("a key judged with no state")
 	}
 }
 
 // A member device's removal rotates at once, by the log's time where the writer's clock runs behind it, and only for a
-// key pushed before it: one a push signed at or past the removal brought covers it, and so does the rotation before the
-// head that settled it.
+// key drawn before it: one that a rotation at or past the removal drew covers it, also in the head that settled it.
 func TestAMemberDevicesRemovalRotatesTheSocketKeyAtOnce(t *testing.T) {
 	net := newTestConfigNet(t)
 	device := net.admitMemberDevice("phone")
 	admittedAt := net.n
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
 	revokedAt := net.n
-	file := NewSocketKeyFile()
 
 	for name, c := range map[string]struct {
-		pushedAt []uint64
+		coveredN uint64
 		rotates  bool
 	}{
-		"the first head's key":                          {pushedAt: []uint64{0}, rotates: true},
-		"a key pushed before the removal":               {pushedAt: []uint64{admittedAt}, rotates: true},
-		"a key pushed at the removal":                   {pushedAt: []uint64{revokedAt}},
-		"a rotation at the removal, settled since":      {pushedAt: []uint64{revokedAt, revokedAt}},
-		"a rotation before the removal, settled after":  {pushedAt: []uint64{admittedAt, revokedAt}, rotates: true},
-		"a ref that doesn't say, the newest base below": {rotates: true},
+		"the first head's key":              {rotates: true},
+		"a key rotated before the removal":  {coveredN: admittedAt, rotates: true},
+		"a key rotated at the removal":      {coveredN: revokedAt},
+		"a key rotated after the removal's": {coveredN: revokedAt + 1},
 	} {
-		next := testSocketKeyNext(t, net, net.owner, testSocketKeyHead(t, net, file, c.pushedAt...), net.timeMs-int64(time.Hour/time.Millisecond))
+		file := testSocketKeyCovering(t, c.coveredN)
+		next := testSocketKeyNext(t, net, net.owner, testSocketKeyHead(t, net, file), net.timeMs-int64(time.Hour/time.Millisecond))
 		if testSocketKeyRotated(file, next) != c.rotates {
 			t.Errorf("%s: rotated %t, want %t", name, !c.rotates, c.rotates)
 		}
@@ -110,21 +134,17 @@ func TestAMemberDevicesRemovalRotatesTheSocketKeyAtOnce(t *testing.T) {
 	}
 
 	// the rotating head itself, read back before a base names it, is not rotated again, and its overlap ends in time
-	rotated, err := RotateSocketKeyFile(file, net.timeMs)
+	rotated, err := RotateSocketKeyFile(NewSocketKeyFile(), revokedAt, net.timeMs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, head := range map[string]*ConfigHead{
-		"its push's position known": testSocketKeyHead(t, net, rotated, admittedAt, revokedAt),
-		"a ref that doesn't say":    testSocketKeyHead(t, net, rotated),
-	} {
-		overlapEndMs := net.timeMs + DefaultSocketKeyRingSettings().Overlap.Milliseconds()
-		if next := testSocketKeyNext(t, net, net.owner, head, overlapEndMs-1); !bytes.Equal(next.GetCurrentKey(), rotated.GetCurrentKey()) || len(next.GetPreviousKey()) == 0 {
-			t.Errorf("%s: the overlap did not last its 10 min", name)
-		}
-		if next := testSocketKeyNext(t, net, net.owner, head, overlapEndMs); !bytes.Equal(next.GetCurrentKey(), rotated.GetCurrentKey()) || len(next.GetPreviousKey()) != 0 {
-			t.Errorf("%s: the previous key was not cleared after 10 min", name)
-		}
+	head := testSocketKeyHead(t, net, rotated)
+	overlapEndMs := net.timeMs + DefaultSocketKeyRingSettings().Overlap.Milliseconds()
+	if next := testSocketKeyNext(t, net, net.owner, head, overlapEndMs-1); !bytes.Equal(next.GetCurrentKey(), rotated.GetCurrentKey()) || len(next.GetPreviousKey()) == 0 {
+		t.Error("the overlap did not last its 10 min")
+	}
+	if next := testSocketKeyNext(t, net, net.owner, head, overlapEndMs); !bytes.Equal(next.GetCurrentKey(), rotated.GetCurrentKey()) || len(next.GetPreviousKey()) != 0 {
+		t.Error("the previous key was not cleared after 10 min")
 	}
 }
 
@@ -132,16 +152,16 @@ func TestAMemberDevicesRemovalRotatesTheSocketKeyAtOnce(t *testing.T) {
 func TestAMembersRemovalRotatesTheSocketKeyAtOnce(t *testing.T) {
 	net := newTestConfigNet(t)
 	device := net.admitMemberDevice("colleague")
-	pushedAt := net.n
+	coveredN := net.n
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: device.memberId.Bytes()})
-	file := NewSocketKeyFile()
-	if next := testSocketKeyNext(t, net, net.owner, testSocketKeyHead(t, net, file, pushedAt), net.timeMs); !testSocketKeyRotated(file, next) {
+	file := testSocketKeyCovering(t, coveredN)
+	if next := testSocketKeyNext(t, net, net.owner, testSocketKeyHead(t, net, file), net.timeMs); !testSocketKeyRotated(file, next) {
 		t.Fatal("a member's removal left the key they held")
 	}
 }
 
-// An uncovered agent's departure and its expiry wait 24 h from the first, through the head that settles an earlier
-// rotation, so many of them rotate once a day.
+// An uncovered agent's departure and its expiry wait 24 h from the first, also with the key of an earlier rotation, so
+// many of them rotate once a day.
 func TestAnAgentsDepartureRotatesTheSocketKeyWithinADay(t *testing.T) {
 	net := newTestConfigNet(t)
 	weekMs := net.timeMs + 7*testSocketKeyDayMs
@@ -150,15 +170,14 @@ func TestAnAgentsDepartureRotatesTheSocketKeyWithinADay(t *testing.T) {
 	net.wait(int64(time.Hour / time.Millisecond))
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(first, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
 	firstMs := net.entryTimeMs(net.n)
-	settledAt := net.n
 	net.wait(int64(time.Hour / time.Millisecond))
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(second, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
-	file := NewSocketKeyFile()
-	for name, pushedAt := range map[string][]uint64{
-		"a key nothing settled":                 {keyedAt},
-		"a key settled after the first of them": {keyedAt, settledAt},
+	for name, coveredN := range map[string]uint64{
+		"the first head's key": 0,
+		"a rotated key":        keyedAt,
 	} {
-		head := testSocketKeyHead(t, net, file, pushedAt...)
+		file := testSocketKeyCovering(t, coveredN)
+		head := testSocketKeyHead(t, net, file)
 		if next := testSocketKeyNext(t, net, net.owner, head, firstMs+testSocketKeyDayMs-1); !bytes.Equal(next.GetCurrentKey(), file.GetCurrentKey()) {
 			t.Errorf("%s: rotated before the day was over", name)
 		}
@@ -170,7 +189,8 @@ func TestAnAgentsDepartureRotatesTheSocketKeyWithinADay(t *testing.T) {
 	expiring := newTestConfigNet(t)
 	endsMs := expiring.timeMs + int64(2*time.Hour/time.Millisecond)
 	expiring.admitUncoveredAgent("an agent for two hours", endsMs)
-	head := testSocketKeyHead(t, expiring, file, expiring.n)
+	file := testSocketKeyCovering(t, expiring.n)
+	head := testSocketKeyHead(t, expiring, file)
 	if next := testSocketKeyNext(t, expiring, expiring.owner, head, endsMs+testSocketKeyDayMs/2); !bytes.Equal(next.GetCurrentKey(), file.GetCurrentKey()) {
 		t.Error("an expiry rotated before the day was over")
 	}
@@ -184,7 +204,7 @@ func TestAnAgentsDepartureRotatesTheSocketKeyWithinADay(t *testing.T) {
 func TestARemovalTheLogNoLongerKeepsStillRotatesTheSocketKey(t *testing.T) {
 	net := newTestConfigNet(t)
 	device := net.admitMemberDevice("phone")
-	pushedAt := net.n
+	coveredN := net.n
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
 	revokedAt := net.n
 	for version := uint64(2); version < 5; version += 1 {
@@ -195,11 +215,12 @@ func TestARemovalTheLogNoLongerKeepsStillRotatesTheSocketKey(t *testing.T) {
 	if net.log.State().keptEntryAt(revokedAt) != nil {
 		t.Fatal("the log still keeps the removal, which this test is without")
 	}
-	file := NewSocketKeyFile()
-	if next := testSocketKeyNext(t, net, net.owner, testSocketKeyHead(t, net, file, pushedAt), net.timeMs); !testSocketKeyRotated(file, next) {
+	file := testSocketKeyCovering(t, coveredN)
+	if next := testSocketKeyNext(t, net, net.owner, testSocketKeyHead(t, net, file), net.timeMs); !testSocketKeyRotated(file, next) {
 		t.Error("a removal past the log's window left the key")
 	}
-	if next := testSocketKeyNext(t, net, net.owner, testSocketKeyHead(t, net, file, revokedAt), net.timeMs); !bytes.Equal(next.GetCurrentKey(), file.GetCurrentKey()) {
+	file = testSocketKeyCovering(t, revokedAt)
+	if next := testSocketKeyNext(t, net, net.owner, testSocketKeyHead(t, net, file), net.timeMs); !bytes.Equal(next.GetCurrentKey(), file.GetCurrentKey()) {
 		t.Error("a key drawn after the removal was rotated again")
 	}
 }
@@ -228,12 +249,11 @@ func testSocketKeyItTeam(t *testing.T) (*testConfigTeam, testConfigDevice) {
 // A writer whose member may not change the access policy leaves the file as it is, made, rotated or settled by none.
 func TestAnItAdminsWriterLeavesTheSocketKey(t *testing.T) {
 	team, laptop := testSocketKeyItTeam(t)
-	state := team.log.State()
 	blank := testConfigHead(t, team.testConfigNet)
-	if head, err := WithSocketKey(state, blank, laptop.sidecarId, time.UnixMilli(team.timeMs)); err != nil || head != blank {
+	if head, err := testSocketKeyStep(team.testConfigNet, laptop, blank, time.UnixMilli(team.timeMs)); err != nil || head != blank {
 		t.Fatalf("an IT admin's writer made a key that readers would refuse: %v", err)
 	}
-	if head, err := WithSocketKey(state, blank, team.owner.sidecarId, time.UnixMilli(team.timeMs)); err != nil || !head.HasFile(ConfigHeadSocketKeyPath) {
+	if head, err := testSocketKeyStep(team.testConfigNet, team.owner, blank, time.UnixMilli(team.timeMs)); err != nil || !head.HasFile(ConfigHeadSocketKeyPath) {
 		t.Fatalf("the owner's writer made no key: %v", err)
 	}
 }
@@ -245,8 +265,8 @@ func TestAnItAdminsWriterLeavesTheSocketKey(t *testing.T) {
 func TestARemovalByAnItAdminRotatesTheSocketKeyInTheNextHeadThatMay(t *testing.T) {
 	team, laptop := testSocketKeyItTeam(t)
 	colleague := team.admitMemberDevice("colleague")
-	file := NewSocketKeyFile()
-	head := testSocketKeyHead(t, team.testConfigNet, file, team.n)
+	file := testSocketKeyCovering(t, team.n)
+	head := testSocketKeyHead(t, team.testConfigNet, file)
 	token := []byte("a name token under the key the colleague held")
 	reasons := func() []AclReason {
 		t.Helper()

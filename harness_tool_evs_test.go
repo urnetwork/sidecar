@@ -5,6 +5,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -139,6 +140,24 @@ func (self *harnessTestEvsRepo) WritePaths(ctx context.Context, args *EvsWritePa
 	return result, nil
 }
 
+// The same as a read of the head: nothing waits in a queue here.
+func (self *harnessTestEvsRepo) ReadQueued(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
+	return self.ReadHead(ctx, args, out)
+}
+
+// The write as one path's.
+func (self *harnessTestEvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteResult, error) {
+	write := &EvsPathWrite{Path: args.Path, Remove: args.Remove, IfBaseVersion: args.IfBaseVersion}
+	if content, ok := args.Content.(BlobSource); ok {
+		write.Content = content
+	}
+	written, err := self.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, AgentId: args.AgentId, Tainted: args.Tainted, LimitedUse: args.LimitedUse})
+	if err != nil {
+		return nil, err
+	}
+	return &EvsWriteResult{PushId: written.PushId, Version: written.Version, PathVersion: written.PathVersions[0]}, nil
+}
+
 func (self *harnessTestEvsRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*EvsWriteAtTipResult, error) {
 	return nil, ErrEvsGitRef
 }
@@ -184,8 +203,14 @@ type harnessTestNetwork struct {
 	record     harnessRecord
 	search     harnessSearchTools
 	effects    []*harnessTestEvsEffect
-	// a credential the matcher finds, "" for none
+	// a token form the matcher finds, "" for none
 	secret string
+	// a credential of the daemon's own, "" for none
+	credential string
+	// why the shared write's scan cannot run, nil where it can
+	scanErr error
+	// what the person's list keeps, which a shared write may hold
+	kept []string
 	// EvsRepoRemotes' answer, nil for a network that can tell none
 	remotes func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote
 }
@@ -280,10 +305,6 @@ func (self *harnessTestNetwork) EvsWriteEffect(repoId Id, effect *EvsWriteEffect
 	return recorded
 }
 
-func (self *harnessTestNetwork) EvsFormat2Admitted() bool {
-	return true
-}
-
 func (self *harnessTestNetwork) EvsRepoLocked(repoId Id) bool {
 	return false
 }
@@ -317,10 +338,44 @@ func (self *harnessTestNetwork) SearchTools() (harnessSearchTools, error) {
 }
 
 func (self *harnessTestNetwork) SecretMatcher() (func(text []byte) bool, error) {
-	secret := self.secret
+	secret, credential := self.secret, self.credential
 	return func(text []byte) bool {
-		return secret != "" && bytes.Contains(text, []byte(secret))
+		return secret != "" && bytes.Contains(text, []byte(secret)) || credential != "" && bytes.Contains(text, []byte(credential))
 	}, nil
+}
+
+// Whether a result, or what it was encoded from, holds the secret.
+func (self *harnessTestNetwork) ResultMatcher() (func(data []byte, encoded ...[]byte) bool, error) {
+	matches, err := self.SecretMatcher()
+	if err != nil {
+		return nil, err
+	}
+	return func(data []byte, encoded ...[]byte) bool {
+		return matches(data) || slices.ContainsFunc(encoded, matches)
+	}, nil
+}
+
+// Finds the test's one credential in a text.
+func (self *harnessTestNetwork) CredentialMatcher() (func(text []byte) bool, error) {
+	credential := self.credential
+	return func(text []byte) bool {
+		return credential != "" && bytes.Contains(text, []byte(credential))
+	}, nil
+}
+
+// Scans as the product does, with a redactor made for the call.
+func (self *harnessTestNetwork) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
+	if self.scanErr != nil {
+		return nil, self.scanErr
+	}
+	for _, kept := range self.kept {
+		text = bytes.ReplaceAll(text, []byte(kept), nil)
+	}
+	redactor, err := NewRedactor(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	return redactor.Scan(text), nil
 }
 
 func (self *harnessTestNetwork) Ingest() *SidecarIngestSettings {
@@ -405,6 +460,21 @@ func harnessDesignTestRow(t *testing.T, err error) string {
 		t.Fatalf("not the guard's refusal: %v", err)
 	}
 	return refusal.Row
+}
+
+// HSTR-18. A typed call's path holds only names a clone can hold, as a ur command's does.
+func TestHarnessEvsPathNames(t *testing.T) {
+	for path, valid := range map[string]bool{
+		"": false, "notes": true, "notes/..week.md": true, "notes/.week": true, "...": true,
+		"/notes": false, "notes/": false, "notes//week.md": false, "..": false, "../notes": false, "notes/../week.md": false, "./notes": false,
+	} {
+		if held, err := harnessEvsPath(path, false); (err == nil) != valid || valid && held != path {
+			t.Errorf("%q is %q, %v", path, held, err)
+		}
+	}
+	if held, err := harnessEvsPath("", true); err != nil || held != "" {
+		t.Errorf("the root is %q, %v", held, err)
+	}
 }
 
 // A write or delete under inbox/ is refused in an agent repo, the agents repo and the Team inbox, before anything is
@@ -502,6 +572,30 @@ func TestHarnessEvsReadMailboxVaultRefused(t *testing.T) {
 	harnessDesignTestEnvelope(t, result, out)
 	if len(out.Entries) != 1 || out.Entries[0].Name != "msg" {
 		t.Fatalf("the mailbox's root names %+v", out.Entries)
+	}
+}
+
+// A file that is not text answers in base64, so the check for a secret reads the file's own bytes: one that holds a
+// credential is withheld, and any other reads whole.
+func TestHarnessEvsReadRefusesACredentialInABinaryFile(t *testing.T) {
+	network := newHarnessTestNetwork()
+	network.credential = "a synthetic credential of the daemon"
+	world := newHarnessDesignTestWorld(t, network, nil, nil)
+	repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	clean := &EvsPushProvenance{State: EvsProvenanceUnattributed}
+	repo.put("held.bin", "\xff\xfe\x00"+network.credential, network.identity.SidecarId, clean)
+	repo.put("fine.bin", "\xff\xfe\x00 an image of nothing", network.identity.SidecarId, clean)
+	if result, err := world.call(t, HarnessToolEvsRead, `{"repo":"`+repoId.String()+`","path":"held.bin"}`); result != nil || !errors.Is(err, errHarnessDesignSecret) {
+		t.Errorf("a file that holds a credential answered %+v, %v", result, err)
+	}
+	result, err := world.call(t, HarnessToolEvsRead, `{"repo":"`+repoId.String()+`","path":"fine.bin"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := &harnessEvsReadOut{}
+	harnessDesignTestEnvelope(t, result, out)
+	if out.Encoding != "base64" {
+		t.Errorf("a file with no secret read as %s %q", out.Encoding, out.Content)
 	}
 }
 
@@ -689,6 +783,42 @@ func TestHarnessEvsWriteSecretRefused(t *testing.T) {
 	}
 }
 
+// A shared write's message goes to everyone its file does, so a credential in it refuses the write too.
+func TestHarnessEvsWriteMessageSecretRefused(t *testing.T) {
+	network := newHarnessTestNetwork()
+	world := newHarnessDesignTestWorld(t, network, nil, nil)
+	repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	token := testScrubToken("ghp_", testScrubAlnum, 36, 5)
+	args, err := json.Marshal(harnessEvsWriteIn{Repo: repoId.String(), Path: "x.md", Content: "plain words", Message: "Push with " + token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := world.call(t, HarnessToolEvsWrite, string(args)); !errors.Is(err, errHarnessEvsSecret) || result != nil || len(repo.written()) != 0 {
+		t.Fatal("the shared write must refuse the credential in its message before writing")
+	}
+	// one the person chose to keep is theirs to share: the network's own scan decides, which reads their list
+	network.kept = []string{token}
+	if _, err := world.call(t, HarnessToolEvsWrite, string(args)); err != nil || len(repo.written()) != 1 {
+		t.Fatalf("a write of a kept value: %d written, %v", len(repo.written()), err)
+	}
+}
+
+// A person's list that does not read says nothing of the text: the write is refused for the list, not for a secret that
+// the agent would look for in vain, and nothing is written.
+func TestHarnessEvsWriteSaysTheListCannotBeRead(t *testing.T) {
+	network := newHarnessTestNetwork()
+	network.scanErr = ErrRedactionListUnavailable
+	world := newHarnessDesignTestWorld(t, network, nil, nil)
+	repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	args, err := json.Marshal(harnessEvsWriteIn{Repo: repoId.String(), Path: "x.md", Content: "plain words"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := world.call(t, HarnessToolEvsWrite, string(args)); !errors.Is(err, errHarnessEvsUnchecked) || result != nil || len(repo.written()) != 0 {
+		t.Fatalf("a write that no list checked answered %+v, %v, and wrote %d times", result, err, len(repo.written()))
+	}
+}
+
 // §8's allow: a repo the sidecar may not read is refused, and evs_repos names only readable repos, never a secret one.
 func TestHarnessEvsReposNamesReadableReposOnly(t *testing.T) {
 	network := newHarnessTestNetwork()
@@ -714,5 +844,30 @@ func TestHarnessEvsReposNamesReadableReposOnly(t *testing.T) {
 	}
 	if _, err := world.call(t, HarnessToolEvsRead, `{"repo":"`+readableId.String()+`","path":"a.txt","extra":1}`); !errors.Is(err, errHarnessDesignArguments) {
 		t.Fatalf("an argument no tool names: %v", err)
+	}
+}
+
+// The daemon's own network screens a tool's result over what its JSON says decoded, and over the bytes that it encodes.
+func TestHarnessSidecarNetworkScreensAResultDecoded(t *testing.T) {
+	_, enrollment := newTestEnrolledInstance(t)
+	host := newTestSecretMatchSidecar(t, enrollment.secrets)
+	matches, err := (&harnessSidecarNetwork{sidecar: host}).ResultMatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := "ur_sk_" + "synthetic0value"
+	for _, c := range []struct {
+		name    string
+		data    string
+		encoded []byte
+		holds   bool
+	}{
+		{name: "a token that begins a line", data: `{"content":"the first line\n` + token + `"}`, holds: true},
+		{name: "a token in a file's bytes", data: `{"content":"//4="}`, encoded: append([]byte{0xff, 0xfe, '\n'}, token...), holds: true},
+		{name: "plain text", data: `{"content":"the first line\nand the second"}`},
+	} {
+		if held := matches([]byte(c.data), c.encoded); held != c.holds {
+			t.Errorf("%s holds a secret: %t", c.name, held)
+		}
 	}
 }

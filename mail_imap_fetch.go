@@ -7,13 +7,17 @@
 //
 //	envelope   the header alone, at most mailHeaderMaxByteCount, parsed as imapserver's caller parses it
 //	structure  imapserver's walk, each leaf counted, its bytes and its lines, as it passes, never read into memory,
-//	           and an enclosed message's own structure read from it as it passes
+//	           and an enclosed message's own structure read from it as it passes. The sender chose what the walk meets,
+//	           so it is bounded: an entity nested past StructureMaxDepth is told as a file of its size, and parts past
+//	           StructurePartMaxCount are left out. A multipart with no part that parses, as spam and cut messages have,
+//	           is told with one empty text part, as other servers tell it: the answer's grammar holds at least one,
+//	           and go-imap ends the connection of a client whose message has none, at every FETCH of its folder
 //	section    BODY[] and RFC822, the message's header as go-message writes it again ahead of its body in place, its
 //	           size known before a byte is written; any other section made twice, once to count it and once to write
 //	           it, as ExtractBodySection makes it, part by part, its partial window held to as it passes
 //
 // A message whose header runs past mailHeaderMaxByteCount answers no envelope and an empty section or structure, where
-// go-imap would hold its header whole. On the session's legs.
+// go-imap would hold its header whole, and a part whose header does ends the walk there. On the session's legs.
 
 package sidecar
 
@@ -44,18 +48,32 @@ func (self *mailImapCounter) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// A message's body where its header left it, over the source that a header inside it is read under a bound of.
+type mailImapBody struct {
+	*bufio.Reader
+	source *mailParseSource
+}
+
+// Reads by read the header of an entity depth levels into the message, held to mailHeaderMaxByteCount beside what the
+// buffered readers between it and the source read ahead, two a level at most.
+func (self *mailImapBody) header(depth int, read func()) {
+	self.source.limit(mailHeaderMaxByteCount, 2*(depth+1))
+	defer self.source.unlimit()
+	read()
+}
+
 // message's header as go-message reads it, through a reader of message's own that the caller closes: the header,
-// the reader its body follows in, the offset that body starts at, and ReadHeader's error, which go-imap's helpers
+// the body that follows it, the offset that body starts at, and ReadHeader's error, which go-imap's helpers
 // each judge their own way. A nil reader where the header runs past mailHeaderMaxByteCount, which is never read.
-func mailImapReadHeader(message BlobSource) (gomessagetextproto.Header, *bufio.Reader, *BlobReader, int64, error) {
+func mailImapReadHeader(message BlobSource) (gomessagetextproto.Header, *mailImapBody, *BlobReader, int64, error) {
 	if _, _, _, err := mailSourceHeader(message); err != nil {
 		return gomessagetextproto.Header{}, nil, nil, 0, err
 	}
 	reader := NewBlobReader(message)
-	counter := &mailImapCounter{reader: reader}
-	buffered := bufio.NewReader(counter)
-	header, err := gomessagetextproto.ReadHeader(buffered)
-	return header, buffered, reader, counter.bytes - int64(buffered.Buffered()), err
+	source := &mailParseSource{reader: reader}
+	body := &mailImapBody{Reader: bufio.NewReader(source), source: source}
+	header, err := gomessagetextproto.ReadHeader(body.Reader)
+	return header, body, reader, int64(source.byteCount) - int64(body.Buffered()), err
 }
 
 // The envelope of message's header, false where its header cannot be read within its bound.
@@ -69,32 +87,54 @@ func mailImapEnvelope(message BlobSource) (*imap.Envelope, bool) {
 	return imapserver.ExtractEnvelope(parsed), true
 }
 
-// imapserver.ExtractBodyStructure of message, read forward once: a header that does not parse taken as far as it
-// parsed, as go-imap's takes it.
-func mailImapBodyStructure(message BlobSource) imap.BodyStructure {
+// One walk of a message for its structure.
+type mailImapStructureWalk struct {
+	settings *MailImapServerSettings
+	body     *mailImapBody
+	// the parts told so far, of every multipart
+	partCount int
+}
+
+// imapserver.ExtractBodyStructure of message, read forward once, within settings' bounds: a header that does not parse
+// taken as far as it parsed, as go-imap's takes it.
+func mailImapBodyStructure(message BlobSource, settings *MailImapServerSettings) imap.BodyStructure {
 	header, body, reader, _, _ := mailImapReadHeader(message)
+	walk := &mailImapStructureWalk{settings: settings, body: body}
 	if reader == nil {
-		return mailImapEntityStructure(gomessagetextproto.Header{}, bytes.NewReader(nil))
+		return walk.entity(gomessagetextproto.Header{}, bytes.NewReader(nil), 0)
 	}
 	defer reader.Close()
-	return mailImapEntityStructure(header, body)
+	return walk.entity(header, body, 0)
 }
 
 // imapserver's extractBodyStructure of the entity whose header is rawHeader and whose body body reads, each leaf
-// counted as it passes rather than read whole.
-func mailImapEntityStructure(rawHeader gomessagetextproto.Header, body io.Reader) imap.BodyStructure {
+// counted as it passes rather than read whole. depth is the multiparts and enclosed messages it sits in.
+func (self *mailImapStructureWalk) entity(rawHeader gomessagetextproto.Header, body io.Reader, depth int) imap.BodyStructure {
 	header := gomessage.Header{Header: rawHeader}
 	mediaType, typeParams, _ := header.ContentType()
 	primaryType, subType, _ := strings.Cut(mediaType, "/")
+	encloses := mediaType == "message/rfc822" || mediaType == "message/global"
+	if self.settings.StructureMaxDepth <= depth && (primaryType == "multipart" || encloses) {
+		primaryType, subType, typeParams, encloses = "application", "octet-stream", nil, false
+	}
 	if primaryType == "multipart" {
 		structure := &imap.BodyStructureMultiPart{Subtype: subType}
 		parts := gomessagetextproto.NewMultipartReader(body, typeParams["boundary"])
-		for {
-			part, _ := parts.NextPart()
+		for self.partCount < self.settings.StructurePartMaxCount {
+			var part *gomessagetextproto.Part
+			self.body.header(depth, func() { part, _ = parts.NextPart() })
 			if part == nil {
 				break
 			}
-			structure.Children = append(structure.Children, mailImapEntityStructure(part.Header, part))
+			self.partCount += 1
+			structure.Children = append(structure.Children, self.entity(part.Header, part, depth+1))
+			// an epilogue the part's own walk left, read before the next header's bound counts
+			io.Copy(io.Discard, part)
+		}
+		if len(structure.Children) == 0 {
+			structure.Children = append(structure.Children, &imap.BodyStructureSinglePart{
+				Type: "text", Subtype: "plain", Text: &imap.BodyStructureText{}, Extended: &imap.BodyStructureSinglePartExt{},
+			})
 		}
 		structure.Extended = &imap.BodyStructureMultiPartExt{
 			Params:      typeParams,
@@ -114,12 +154,13 @@ func mailImapEntityStructure(rawHeader gomessagetextproto.Header, body io.Reader
 		Encoding:    header.Get("Content-Transfer-Encoding"),
 	}
 	var enclosed *imap.BodyStructureMessageRFC822
-	if mediaType == "message/rfc822" || mediaType == "message/global" {
+	if encloses {
 		buffered := bufio.NewReader(counter)
-		childHeader, _ := gomessagetextproto.ReadHeader(buffered)
+		var childHeader gomessagetextproto.Header
+		self.body.header(depth, func() { childHeader, _ = gomessagetextproto.ReadHeader(buffered) })
 		enclosed = &imap.BodyStructureMessageRFC822{
 			Envelope:      imapserver.ExtractEnvelope(childHeader),
-			BodyStructure: mailImapEntityStructure(childHeader, buffered),
+			BodyStructure: self.entity(childHeader, buffered, depth+1),
 		}
 		io.Copy(io.Discard, buffered)
 	} else {
@@ -165,7 +206,8 @@ func mailImapContentLanguage(header gomessage.Header) []string {
 
 // imapserver's findMessagePart over a stream: the part partPath names, its header and a reader of its body, nil
 // where there is none.
-func mailImapFindPart(header gomessagetextproto.Header, body io.Reader, partPath []int) (string, gomessagetextproto.Header, io.Reader) {
+func mailImapFindPart(header gomessagetextproto.Header, source *mailImapBody, partPath []int) (string, gomessagetextproto.Header, io.Reader) {
+	var body io.Reader = source
 	// the first part of a message that is no multipart is the message itself
 	message := gomessage.Header{Header: header}
 	mediaType, _, _ := message.ContentType()
@@ -173,8 +215,8 @@ func mailImapFindPart(header gomessagetextproto.Header, body io.Reader, partPath
 		partPath = partPath[1:]
 	}
 	parentMediaType := ""
-	for _, partNumber := range partPath {
-		header, body = mailImapOpenPart(header, body, parentMediaType)
+	for depth, partNumber := range partPath {
+		header, body = mailImapOpenPart(source, depth, header, body, parentMediaType)
 		entity := gomessage.Header{Header: header}
 		mediaType, typeParams, _ := entity.ContentType()
 		if !strings.HasPrefix(mediaType, "multipart/") {
@@ -184,25 +226,29 @@ func mailImapFindPart(header gomessagetextproto.Header, body io.Reader, partPath
 			continue
 		}
 		parts := gomessagetextproto.NewMultipartReader(body, typeParams["boundary"])
-		found := false
+		var part *gomessagetextproto.Part
 		for number := 1; number <= partNumber; number += 1 {
-			part, err := parts.NextPart()
+			if part != nil {
+				// the part before, read before the next header's bound counts
+				io.Copy(io.Discard, part)
+			}
+			var err error
+			source.header(depth, func() { part, err = parts.NextPart() })
 			if err != nil {
 				return "", gomessagetextproto.Header{}, nil
 			}
-			if number == partNumber {
-				parentMediaType, header, body, found = mediaType, part.Header, part, true
-			}
 		}
-		if !found {
+		if part == nil {
 			return "", gomessagetextproto.Header{}, nil
 		}
+		parentMediaType, header, body = mediaType, part.Header, part
 	}
 	return parentMediaType, header, body
 }
 
-// imapserver's openMessagePart: an enclosed message's own header and body, or the entity as it is.
-func mailImapOpenPart(header gomessagetextproto.Header, body io.Reader, parentMediaType string) (gomessagetextproto.Header, io.Reader) {
+// imapserver's openMessagePart of an entity depth levels into source: an enclosed message's own header and body, or the
+// entity as it is.
+func mailImapOpenPart(source *mailImapBody, depth int, header gomessagetextproto.Header, body io.Reader, parentMediaType string) (gomessagetextproto.Header, io.Reader) {
 	message := gomessage.Header{Header: header}
 	mediaType, _, _ := message.ContentType()
 	if !message.Has("Content-Type") && parentMediaType == "multipart/digest" {
@@ -210,7 +256,7 @@ func mailImapOpenPart(header gomessagetextproto.Header, body io.Reader, parentMe
 	}
 	if mediaType == "message/rfc822" || mediaType == "message/global" {
 		buffered := bufio.NewReader(body)
-		header, _ = gomessagetextproto.ReadHeader(buffered)
+		source.header(depth, func() { header, _ = gomessagetextproto.ReadHeader(buffered) })
 		return header, buffered
 	}
 	return header, body
@@ -224,22 +270,21 @@ func mailImapWholeSection(item *imap.FetchItemBodySection) bool {
 // imapserver.ExtractBodySection of message, unwindowed, written to out as it is made: nothing where go-imap's makes
 // nothing. A failed write ends it; the section's own faults, as go-imap's, end it quietly.
 func mailImapWriteSection(out io.Writer, message BlobSource, item *imap.FetchItemBodySection) error {
-	header, buffered, reader, _, err := mailImapReadHeader(message)
+	header, source, reader, _, err := mailImapReadHeader(message)
 	if reader != nil {
 		defer reader.Close()
 	}
 	if err != nil {
 		return nil
 	}
-	var body io.Reader = buffered
-	parentMediaType, header, body := mailImapFindPart(header, body, item.Part)
+	parentMediaType, header, body := mailImapFindPart(header, source, item.Part)
 	if body == nil {
 		return nil
 	}
 	if 0 < len(item.Part) {
 		switch item.Specifier {
 		case imap.PartSpecifierHeader, imap.PartSpecifierText:
-			header, body = mailImapOpenPart(header, body, parentMediaType)
+			header, body = mailImapOpenPart(source, len(item.Part), header, body, parentMediaType)
 		}
 	}
 	if 0 < len(item.HeaderFields) {

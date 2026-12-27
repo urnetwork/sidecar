@@ -16,7 +16,7 @@
 // push, which then reads unindexed and is backfilled (§11.14's coverage row). The push's signed time is taken here and
 // set on the plan, so its entries, its buckets and its statement name one time.
 //
-// Writes nothing, leaving content to go as it would: outside §19.11's format2 gate (EvsClient.Format2Admitted); on a
+// Writes nothing, leaving content to go as it would: in a build that writes format 1 (EvsClient.WritesFormat2); on a
 // git-mode ref or a creates-only one (a record stream, a deposit, the erasure ref), whose index is the companion's;
 // in a config, mailcfg or secret repo; with the index off; for a CLOSURE, ERASE, CUT or DROP push, which their own
 // builders index; for a plan that writes nothing the never row leaves in; where the erasure set does not read (fail
@@ -59,9 +59,13 @@ type indexWriterArgs struct {
 	// its d/ and r/ files are versionless, so evs holds a replaced version about a minute. False, and nil, read the
 	// version from evs, and a version neither gives leaves the push unindexed.
 	directoryReplaced func(repoId Id, path string, version uint64) ([]byte, bool)
-	settings          *IndexFormatSettings
-	clock             Clock
-	log               Logger
+	// Called once a push this writer indexed whole has committed, with the entries it carries, so this device's own
+	// search holds the push before a sync round brings it (search_local_writes.go). Never called for a push left
+	// unindexed. Nil for a host with no search.
+	committed func(write *searchLocalWrite)
+	settings  *IndexFormatSettings
+	clock     Clock
+	log       Logger
 }
 
 // The in-ref writer of one client's pushes. Construct with newIndexWriter; Install sets Prepare as the client's
@@ -98,7 +102,7 @@ type indexWriterChange struct {
 // push the index cannot take goes unindexed, with no error.
 func (self *IndexWriter) Prepare(ctx context.Context, plan *EvsWritePlan) error {
 	client := self.args.client
-	if !client.Format2Admitted() || plan.RefMode != protocol.EvsRefMode_EVS_REF_FILE || plan.Flags != 0 || plan.argsFlags != 0 {
+	if !client.WritesFormat2() || plan.RefMode != protocol.EvsRefMode_EVS_REF_FILE || plan.Flags != 0 || plan.argsFlags != 0 {
 		return nil
 	}
 	if evsEpochExempt(plan.RefKind) || (plan.RefKind == protocol.EvsRefKind_EVS_REF_OWNED && EvsRepoKindRecordClass(plan.repoKind)) {
@@ -128,6 +132,8 @@ func (self *IndexWriter) Prepare(ctx context.Context, plan *EvsWritePlan) error 
 		changes = append(changes, &indexWriterChange{planned: planned, write: write})
 	}
 	if len(changes) == 0 {
+		// no document changes, so the push leaves nothing for a search to miss
+		self.noteWhenCommitted(plan, nil)
 		return nil
 	}
 	tables := indexLinkedTables()
@@ -222,7 +228,15 @@ func (self *IndexWriter) Prepare(ctx context.Context, plan *EvsWritePlan) error 
 		if err != nil {
 			return err
 		}
-		names, removed, err := view.writeNames(ctx, plan, changes, refKey, writerId, signedTimeMs, normalizer, padKey)
+		since := func(after uint64) (*evsNamesSince, error) {
+			rules, err := repo.prefixRuled()
+			if err != nil || rules != nil {
+				// a find under prefix rules reads no partition (FileNames)
+				return &evsNamesSince{complete: true}, err
+			}
+			return repo.namesSince(ctx, plan.RefId, refKey, after, plan.BaseVersion, nil)
+		}
+		names, removed, err := view.writeNames(ctx, plan, changes, since, refKey, writerId, signedTimeMs, normalizer, padKey)
 		if errors.Is(err, errIndexCollected) {
 			return errEvsIndexMoved
 		}
@@ -253,7 +267,21 @@ func (self *IndexWriter) Prepare(ctx context.Context, plan *EvsWritePlan) error 
 	plan.addIndexWrites(writes...)
 	plan.IndexEpoch = guard.epoch()
 	plan.SignedTimeMs = signedTimeMs
+	self.noteWhenCommitted(plan, documents.pending)
 	return nil
+}
+
+// Hands the plan's documents to the writer's committed hook once evs has taken the push, and never before.
+func (self *IndexWriter) noteWhenCommitted(plan *EvsWritePlan, pending []*indexPendingDocument) {
+	committed := self.args.committed
+	if committed == nil {
+		return
+	}
+	plan.committed = append(plan.committed, func(version uint64) {
+		committed(&searchLocalWrite{
+			repoId: plan.RepoId, refId: plan.RefId, version: version, signedTimeMs: plan.SignedTimeMs, pending: pending,
+		})
+	})
 }
 
 // The documents one plan's changes give.

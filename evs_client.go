@@ -33,6 +33,8 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -95,12 +97,16 @@ type EvsClientArgs struct {
 	// The current store selection's typed refusal observer.
 	observeStoreMove func(error)
 	// The repos of the store in use that are with the hosted store by now.
-	repoRoute storageRepoRoute
+	repoRoute        storageRepoRoute
+	observeStoreStop func(repoId Id)
 	// Sidecar.Sign: the identity key, which signs every statement.
 	Sign EvsSignFunction
 	// This sidecar's ids and current client now.
 	Identity func() *SidecarIdentity
-	Gkm      GkmClient
+	// Whether this device knows that it is out of the network (Sidecar.out): away from the store's holder it then neither
+	// shows what its cache and queue hold nor queues a change. Nil is never.
+	Out func() bool
+	Gkm GkmClient
 	// The evs component's sealed directory.
 	Store SidecarStore
 	// The absolute directory the network's plaintext git repositories sit in on this device (DESIGN §11.11, DESIGN-COMPUTE
@@ -118,8 +124,20 @@ type EvsClientArgs struct {
 	// Nil, on a leg or for a client whose Config no follower moves, withholds such a statement at once,
 	// ErrConfigPinAhead.
 	ConfigWait EvsConfigWaitFunction
-	// Nil until CORE-M2-02: every create, delete and restore refuses.
+	// Nil until CORE-M2-02: every create, delete and restore refuses, but a create fileAgentRepo files.
 	FileStatement EvsFileStatementFunction
+	// Files the RepoCreate of the member's agents repo or an agent's own where FileStatement is nil: a registration's,
+	// which waits for nobody (DESIGN-COMPUTE §20.4, §20.5). Nil refuses those too.
+	fileAgentRepo EvsFileStatementFunction
+	// Files a Team's directory and team record where this device is to and none stands, and goes on with one it filed,
+	// until ctx ends (team_repos.go): run on each generation of the client's component. Nil runs none.
+	runTeamRepos func(ctx context.Context, client *EvsClient)
+	// Signs what a device that is gone moved into a repo again, until ctx ends (sidecar_moved_again.go): run as
+	// runTeamRepos is. Nil runs none.
+	runMovedAgain func(ctx context.Context, client *EvsClient)
+	// Files this device's RepoAdmin{add} of a merged repo that lost its last repo admin, with nobody asked. Nil is
+	// FileStatement.
+	fileMovedAdmin EvsFileStatementFunction
 	// This device's epoch pin for a §10 group it is a leaf of (KEYS-M2-23's HeadCheckGroupSource.GroupHead), which a
 	// push's sealed metadata carries for HeadCheck's epoch pins. Nil, or a group it holds none of, carries none.
 	GroupHead func(groupId Id) (*protocol.GroupHead, bool)
@@ -161,12 +179,15 @@ type EvsClientArgs struct {
 	// an error while a revocation it signed is still pending, so no queued write goes ahead of it. RegisterStatus adds
 	// the storage status's sources this client fills, "queue" and "cache" (EvsComponent), answering their removal:
 	// the Sidecar's RegisterStorageStatusSource. Each nil for none.
-	QueueChanged   func()
+	QueueChanged func()
+	// The name a repo has here, "" for none known, which a queued change keeps: should the store it waits for leave this
+	// device while it is off, no head is read any more that names the repo (evs_queue_leave.go). Nil for none.
+	QueueRepoName  func(repoId Id) string
 	QueueFirst     func(ctx context.Context) error
 	RegisterStatus func(name string, source StorageStatusSource) func()
 	// The cache cap in force on this device now, 0 for none (Sidecar.storageCacheCap): the person's choice, else the
-	// storage settings'. The client starts at it and takes it again when it changes (evs_mirror_cache.go's cap row). Nil
-	// keeps EvsSettings.CacheByteCount.
+	// storage settings'. The client starts at it, the cache reads it as it opens, and the client takes it again when it
+	// changes (evs_mirror_cache.go's cap row). Nil, or an error, keeps EvsSettings.CacheByteCount.
 	CacheCap func() (int64, error)
 	// Whether this device's connection costs by the byte now (Sidecar.SetMetered), on which a mount's trim reads nothing
 	// back (evs_local_trim.go). Nil for one that does not.
@@ -186,18 +207,39 @@ type EvsRepoCreated struct {
 	unshown     bool
 }
 
+// What asks to see a file an ordinary read shows, of the head or of one version.
+type evsOpenedCheck struct {
+	// Whether it waits for a read of this file, and the most bytes of it to copy.
+	wants func(repoId Id, refId Id, path string) (int, bool)
+	// The version shown and its content, whose bytes it keeps, and whether the read asked for that version by its
+	// number, which says nothing of the head's. It returns at once.
+	opened func(info *EvsFileInfo, repoId Id, numbered bool, content []byte)
+}
+
 // One network's client of evs.
 type EvsClient struct {
 	// Serialize local names cache replacement and eviction across this network's refs.
 	namesCacheLock sync.Mutex
 	searchNames    atomic.Bool
-	args           *EvsClientArgs
-	settings       *EvsSettings
-	clock          Clock
-	log            Logger
-	http           *evsHttp
-	pins           *EvsPinStore
-	verifier       *EvsVerifier
+	// Holds a hit a person opens against what an indexer said of it (search_remote_opened.go). Nil while no remote
+	// search is bound.
+	openedCheck atomic.Pointer[evsOpenedCheck]
+	args        *EvsClientArgs
+	settings    *EvsSettings
+	clock       Clock
+	log         Logger
+	http        *evsHttp
+	pins        *EvsPinStore
+	// what this device knows of merged repos whose EvsMoved another device has to sign again (sidecar_moved_again.go)
+	movedAgain evsMovedAgainState
+	verifier   *EvsVerifier
+
+	// The pushes past each ref's names partition that a find read, by evsRefKey (evs_index_names_since.go): a map of no
+	// type, since the extension's legs build no names.
+	namesSince sync.Map
+	// The names a find read last of each ref, by evsRefKey, within EvsSettings.NamesHeldCount (file_names_cache.go):
+	// of no type for the same reason. namesCacheLock serializes its writers.
+	namesHeld sync.Map
 
 	stateLock sync.Mutex
 	// the newest ref version a hint named, per repo and ref, which sends the next read past evs's head cache
@@ -206,6 +248,14 @@ type EvsClient struct {
 	standingErasures map[Id]map[Id]*SidecarErasure
 	// the notices received that a ref may have moved, under their own lock (evs_hint.go)
 	notices *evsNoticeCounts
+	// what search does with a hinted repo (search_member_host.go), nil for none; never blocks
+	searchHint func(repoId Id)
+	// what search lets go of at an ERASE, by the slot keys it destroyed (search_lost_read.go), nil for none; never blocks
+	searchErased func(repoId Id, keys []*EvsErasedKey)
+	// what search counts of each ref's pushes, ascending by version (evs_search_notes.go)
+	searchNotes map[evsRefKey][]*evsSearchNote
+	// Who hears of each push of a git ref, an *evsGitPublished (repo_index.go, which the forwarding leg links none of).
+	gitPublished func(ctx context.Context, push any)
 	// each ref's epoch state as the last verified head gave it, and the listings, alarms and waits beside it
 	// (evs_epoch_read.go), under their own lock
 	refEpochs map[evsRefKey]*evsRefEpoch
@@ -215,6 +265,16 @@ type EvsClient struct {
 	// how far each index settings path was walked, an *indexSettingsWalks on the legs with an index
 	// (evs_index_settings_walk.go), nil until the first read
 	indexSettings any
+	// the checked file versions its searches read at each ref's head (evs_file_version_cache.go), under their own lock
+	fileVersions *evsFileVersionCache
+	// the merged index of each ref's head its searches read (evs_index_cache.go), under its own lock
+	searchIndexes *evsIndexCache
+	// holds one while this device files a Team's directory or team record (lockTeamRepos)
+	teamRepoFiling chan struct{}
+	// the reads its searches make at once, each made by one of them (evs_shared_read.go), under their own lock
+	sharedReads *evsSharedReads
+	// the text of the files its reads showed, for its searches (evs_search_text.go), under its own lock
+	searchTexts *evsSearchTexts
 	// the receipt gate, nil for the default that refuses (evs_read.go)
 	preDecryptHook EvsPreDecryptFunction
 	// One private installer, including its last admitted call during retirement.
@@ -223,11 +283,17 @@ type EvsClient struct {
 	witnessCursors evsWitnessCursors
 	// the local tier's mount registry, an *EvsMounts on desktop legs (evs_local_mount.go), nil in head mode
 	localTier any
+	// The write queue and the mirror cache, an *evsQueue and an *evsMirrorCache made at first use (evs_queue.go,
+	// evs_mirror_cache.go), of no type since the extension's legs link neither. The client holds its own and no table of
+	// the process does: each leads back to the client or its Sidecar, so a table would keep every closed one.
+	partsLock sync.Mutex
+	queue     any
+	cache     any
 	// each repo's sealed mirror, one per repo so its puts serialize (evs_mirror_layout.go)
 	repoIdMirrors      map[Id]*EvsMirrorStore
 	mirrorSegmentCache *evsClientSegmentCache
-	// format 2's reader, nil until a composition installs it (EnableFormat2Reader, evs_verify_format2.go), and each
-	// repo's ur/index and ur/lfs ref ids, derived once
+	// format 2's reader, set once at construction, nil on the ios_extension leg (evs_verify_format2.go), and each repo's
+	// ur/index and ur/lfs ref ids, derived once
 	format2Reads       evsFormat2Reader
 	repoIdReservedRefs map[Id]*evsReservedRefIds
 	// where M10's index writer joins each write's plan (evs_plan.go), nil until then
@@ -241,16 +307,17 @@ type EvsClient struct {
 	cacheCapByteCount int64
 	// a guard every plan passes after the inbox refusal (evs_plan.go's SetWriteGuard), nil for none
 	writeGuard EvsWriteGuard
-	// whether the network is in §19.11's format2 gate, from the composition's core state (evs_format_client.go); nil
-	// answers false
-	format2Source func() (admitted bool, known bool)
-	// The first host to bind this client's rollout for its network also owns the component's approval lookups.
+	// The first host of the client's own device to bind it, which owns the component's approval lookups (BindEvs).
 	effectLookupSidecar *Sidecar
 	// a new path's versioning rules, from the composition's config state (evs_write_versionless.go); nil reads as
 	// no rule
 	versioningRules func(repoId Id, filePath string, size uint64) (uint32, error)
 	// subscriptions and catch-up (evs_subscribe.go), with its own lock
 	subscriber *evsSubscriber
+	// what a person's looks are answered from (evs_look.go), with its own lock
+	looks *evsLooks
+	// the signatures of statements this client found good (evs_verified_signatures.go)
+	signatures *evsVerifiedSignatures
 	// the prefix write rules' reader, nil until a composition enables it (EnablePrefixRules, evs_prefix.go)
 	prefixReads evsPrefixReader
 	// each ref whose creating push evs's gate refused, with that statement's pin and generation: no second statement
@@ -261,6 +328,9 @@ type EvsClient struct {
 	drops any
 	// each mail repo's erasure lock, a *sync.Mutex by repo id, which this device's erasers of it share (mail_erase.go)
 	mailEraseLocks sync.Map
+	// what peers named in HeadCheck, an *evsPeerRefs made on first use on the legs that list an erasure's holders
+	// (evs_peer_refs.go)
+	peerRefs any
 }
 
 // A creating push's 412 GATE_CLOSED as the sender keeps it for its ref: the refused statement's auth pin and
@@ -307,20 +377,32 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 			forgetServiceToken: args.ForgetServiceToken,
 			settings:           args.Settings,
 			clock:              clock,
+			fetches:            runtime.GOOS == "js",
+			offline:            browserOffline,
 		},
 		pins:           sharedEvsClientPinStore(args.Store, args.Settings),
 		hintedVersions: map[evsRefKey]uint64{},
 		notices:        newEvsNoticeCounts(),
+		searchNotes:    map[evsRefKey][]*evsSearchNote{},
 		gateRefusals:   map[evsRefKey]*evsGateRefusal{},
 		refEpochs:      map[evsRefKey]*evsRefEpoch{},
 		epochs:         newEvsClientEpochs(),
+		fileVersions:   newEvsFileVersionCache(),
+		searchIndexes:  newEvsIndexCache(clock),
+		searchTexts:    newEvsSearchTexts(clock),
+		sharedReads:    newEvsSharedReads(),
 		repoIdMirrors:  map[Id]*EvsMirrorStore{},
+		teamRepoFiling: make(chan struct{}, 1),
 	}
-	if args.PeerAuthenticated || args.observeStoreMove != nil {
+	if args.PeerAuthenticated || args.observeStoreMove != nil || args.observeStoreStop != nil {
 		self.http.setEndpoint(StorageEndpoint{
 			Url: args.EvsUrl, Transport: args.Transport, Token: args.ServiceToken, ForgetToken: args.ForgetServiceToken,
 			PeerAuthenticated: args.PeerAuthenticated, observeStoreMove: args.observeStoreMove, repoRoute: args.repoRoute,
+			observeStoreStop: args.observeStoreStop,
 		})
+	}
+	if evsNewFormat2Reader != nil {
+		self.format2Reads = evsNewFormat2Reader()
 	}
 	self.cacheCapByteCount = args.Settings.CacheByteCount
 	if args.CacheCap != nil {
@@ -337,6 +419,8 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 	if newEvsReadSharing != nil {
 		self.sharing = newEvsReadSharing(self)
 	}
+	self.looks = newEvsLooks(self)
+	self.signatures = newEvsVerifiedSignatures(self.settings.VerifiedSignatureCount)
 	return self, nil
 }
 
@@ -349,7 +433,12 @@ func (self *EvsClient) SetStoreEndpoint(endpoint StorageEndpoint) error {
 	if err := checkServiceUrl("EvsUrl", endpoint.Url, "http", "https"); err != nil {
 		return err
 	}
+	held := self.http.currentEndpoint().peerAuthenticated
 	self.http.setEndpoint(endpoint)
+	self.pins.forgetImportAsked()
+	if held && !endpoint.PeerAuthenticated {
+		self.subscriber.leaseAgain()
+	}
 	return nil
 }
 
@@ -464,6 +553,27 @@ type EvsCreateRepoArgs struct {
 	LabelMac []byte
 	// A person confirmed the creating command on /dev/tty or in an app's UI (§5.8).
 	Confirmed bool
+	// Files this create's statements in place of EvsClientArgs.FileStatement, nil for the client's own: a daemon's
+	// client files nothing by itself, and a command a person confirmed brings Sidecar.ConfirmedStatements.
+	FileStatement EvsFileStatementFunction
+	// How many times a creator that forms no group itself waits for a device to form this one, in place of
+	// EvsSettings.GroupFormWaitCount; nil for that. Zero asks once.
+	FormWaitCount *int
+	// How long each of those waits is, in place of EvsSettings.GroupFormWait; zero for that.
+	FormWait time.Duration
+}
+
+// What files the create's statements: its own, or the client's, and for an agents or an agent repo what the client files
+// unasked; nil for none.
+func (self *EvsCreateRepoArgs) statements(client *EvsClient) EvsFileStatementFunction {
+	if self.FileStatement != nil {
+		return self.FileStatement
+	}
+	if client.args.FileStatement == nil && self.inboxRole() == protocol.RepoInbox_REPO_INBOX_NONE &&
+		(self.Kind == protocol.RepoKind_REPO_KIND_AGENTS || self.Kind == protocol.RepoKind_REPO_KIND_AGENT) {
+		return client.args.fileAgentRepo
+	}
+	return client.args.FileStatement
 }
 
 // Uses the explicit inbox role when set, falling back to the legacy group-inbox flag.
@@ -502,7 +612,7 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 	if !aclRepoLabelMacFits(args.Kind, args.LabelMac) {
 		return nil, fmt.Errorf("%w: a keyed label on an agent repo alone, of %d bytes", errInvalidSettings, AgentRepoLabelMacByteCount)
 	}
-	if self.args.FileStatement == nil {
+	if args.statements(self) == nil {
 		return nil, ErrEvsNoStatementPoster
 	}
 	if args.Kind == protocol.RepoKind_REPO_KIND_LISTENERS {
@@ -533,16 +643,26 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 	if self.holdsNoLeaf() {
 		// QD-638: a member device forms the group of a repo this sidecar creates, and wraps generation 1 to it;
 		// activation waits for that wrap, as KF1's waits for its deliveries
-		if err := self.awaitFirstGeneration(ctx, repoId); err != nil {
+		wait, waitCount := self.settings.GroupFormWait, self.settings.GroupFormWaitCount
+		if 0 < args.FormWait {
+			wait = args.FormWait
+		}
+		if args.FormWaitCount != nil {
+			waitCount = *args.FormWaitCount
+		}
+		if err := self.awaitFirstGeneration(ctx, repoId, wait, waitCount); err != nil {
 			return repo, err
 		}
 	} else {
-		groupArgs := &GkmCreateGroupArgs{NetworkId: self.args.NetworkId, RepoId: repoId, Kind: args.Kind, Inbox: args.inboxRole(), OwnerMemberId: args.OwnerMemberId}
+		groupArgs := &GkmCreateGroupArgs{
+			NetworkId: self.args.NetworkId, RepoId: repoId, Kind: args.Kind, Inbox: args.inboxRole(), OwnerMemberId: args.OwnerMemberId,
+			FormedByAny: EvsRepoKindTeams(args.Kind),
+		}
 		if _, err := self.args.Gkm.CreateGroup(ctx, groupArgs); err != nil {
 			return nil, fmt.Errorf("evs: the repo's group: %w", err)
 		}
 	}
-	if err := repo.callLifecycle(ctx, evsActivateCall(repoId)); err != nil {
+	if err := repo.callLifecycle(ctx, self.creatorCall(evsActivateCall(repoId))); err != nil {
 		return nil, err
 	}
 	if self.args.RepoCreated != nil {
@@ -588,7 +708,7 @@ func (self *EvsClient) checkRepoAuthFeatureOn(feature AuthFeature) error {
 func (self *EvsClient) placeRepo(ctx context.Context, args *EvsCreateRepoArgs) (Id, error) {
 	if args.ResumeRepoId != nil {
 		repoId := *args.ResumeRepoId
-		return repoId, self.Repo(repoId).callLifecycle(ctx, evsPlaceCall(repoId))
+		return repoId, self.placeFiledRepo(ctx, repoId)
 	}
 	for retryCount := 0; ; retryCount += 1 {
 		repoId := NewEvsRepoId()
@@ -596,14 +716,49 @@ func (self *EvsClient) placeRepo(ctx context.Context, args *EvsCreateRepoArgs) (
 			repoId = *args.proposedRepoId
 		}
 		create := &protocol.RepoCreate{RepoId: repoId.Bytes(), Kind: args.Kind, Inbox: args.inboxRole(), LabelMac: bytes.Clone(args.LabelMac)}
-		if err := self.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_CREATE, create); err != nil {
+		if err := args.statements(self)(ctx, bridge.SignedType_SIGNED_REPO_CREATE, create); err != nil {
 			return Id{}, fmt.Errorf("evs: RepoCreate: %w", err)
 		}
-		err := self.Repo(repoId).callLifecycle(ctx, evsPlaceCall(repoId))
+		err := self.placeFiledRepo(ctx, repoId)
 		if args.proposedRepoId != nil || !IsEvsRepoPlaced(err) || self.settings.RepoPlacedRetryCount <= retryCount {
 			return repoId, err
 		}
 		self.log.Warningf("[evs]repo %s is placed by another creator: creating under another id", repoId)
+	}
+}
+
+// Places a repo whose RepoCreate is filed. The place call is the first to need the admin scope that entry gives its
+// filer, which api's gate may not hold yet, as STATEMENT_MISSING says evs's does not.
+func (self *EvsClient) placeFiledRepo(ctx context.Context, repoId Id) error {
+	return self.Repo(repoId).callFreshAdmin(ctx, self.creatorCall(evsPlaceCall(repoId)), func(err error) bool {
+		return errors.Is(err, errEvsNoServiceToken) && sidecarServiceTokenRefusalOf(err).scopeRefused
+	})
+}
+
+// A lifecycle call, one of the first to need the admin scope that an entry just filed gives this device: what lagging
+// says of a gate that does not hold the entry yet, such as the exchange's invalid_scope, goes again ReadRetryWait
+// apart until ExchangeScopeWaitTimeout has passed since the first, the last try at its end (QD-1226).
+func (self *EvsRepo) callFreshAdmin(ctx context.Context, call *evsCall, lagging func(err error) bool) error {
+	clock, settings := self.client.clock, self.client.settings
+	// the end of the scope's wait, zero while nothing refused it
+	var scopeWaitEnd time.Time
+	for {
+		err := self.callLifecycle(ctx, call)
+		if err == nil || !lagging(err) {
+			return err
+		}
+		now := clock.Now()
+		if scopeWaitEnd.IsZero() {
+			scopeWaitEnd = now.Add(settings.ExchangeScopeWaitTimeout)
+		}
+		if !now.Before(scopeWaitEnd) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ClockAfterAt(clock, earlierTime(scopeWaitEnd, now.Add(settings.ReadRetryWait))):
+		}
 	}
 }
 
@@ -630,40 +785,75 @@ func evsActivateCall(repoId Id) *evsCall {
 	}
 }
 
-// Whether this sidecar holds no leaf at its verified state, a tagged or an ephemeral one, so a member device forms
-// the groups of the repos it creates (QD-638). False with no state, whose CreateGroup refuses for such a sidecar.
-func (self *EvsClient) holdsNoLeaf() bool {
-	if client, ok := self.args.Gkm.(interface{ KeyDeliveryOnly() bool }); ok && client.KeyDeliveryOnly() {
-		return false
+// The placing or the activation as this sidecar asks it: an agents' enclave administers no repo, so it places and
+// activates the agent repo it created with its write right, which evs takes from that creator alone (DESIGN-COMPUTE
+// §16.6). Every other creator is its repo's admin.
+func (self *EvsClient) creatorCall(call *evsCall) *evsCall {
+	if configRowEnclave(self.selfRow()) {
+		call.role = evsScopeWrite
 	}
+	return call
+}
+
+// This sidecar's row at its verified state, nil without one.
+func (self *EvsClient) selfRow() *bridge.SidecarRow {
 	if self.args.Config == nil || self.args.Identity == nil {
-		return false
+		return nil
 	}
 	state := self.args.Config()
 	identity := self.args.Identity()
 	if state == nil || identity == nil {
+		return nil
+	}
+	return state.SidecarRow(identity.SidecarId)
+}
+
+// Whether this sidecar holds no leaf at its verified state, a tagged or an ephemeral one, so a member device forms
+// the groups of the repos it creates (QD-638). In KeyDelivery mode a tagged one forms its own, and an agents' enclave,
+// which signs no GroupForm, still waits for a device. False with no state, whose CreateGroup refuses for such a
+// sidecar.
+func (self *EvsClient) holdsNoLeaf() bool {
+	row := self.selfRow()
+	if configRowEnclave(row) {
+		return true
+	}
+	if client, ok := self.args.Gkm.(interface{ KeyDeliveryOnly() bool }); ok && client.KeyDeliveryOnly() {
 		return false
 	}
-	row := state.SidecarRow(identity.SidecarId)
 	return row != nil && (0 < len(row.GetTagIds()) || row.GetEphemeral())
 }
 
 // Waits for this sidecar's generation 1 of repoId, the wrap the member device that forms the group stages to it:
-// asked again after GroupFormWait, at most GroupFormWaitCount times, then ErrEvsRepoKeying with what gkm answered, the
-// repo left keying for a CreateRepo with ResumeRepoId.
-func (self *EvsClient) awaitFirstGeneration(ctx context.Context, repoId Id) error {
-	for waits := 0; ; waits += 1 {
-		key, err := self.args.Gkm.CurrentRepoKey(ctx, repoId)
+// looked for as the key client takes a generation of the repo, which gkm's hint brings, and asked again after each
+// wait, at most waitCount times, then ErrEvsRepoKeying with what gkm answered, the repo left keying for a CreateRepo with
+// ResumeRepoId.
+func (self *EvsClient) awaitFirstGeneration(ctx context.Context, repoId Id, wait time.Duration, waitCount int) error {
+	keys, tells := self.args.Gkm.(gkmRepoKeyHolder)
+	var waited <-chan time.Time
+	for waits := 0; ; {
+		var taken <-chan struct{}
+		if tells {
+			// armed before the look, so a generation taken between them wakes the wait
+			_, taken = keys.RepoKeyHeld(repoId)
+		}
+		// each look answers at once, since the next comes after wait whatever this device's log lacks (gkm_pin_wait.go)
+		key, err := self.args.Gkm.CurrentRepoKey(withoutGkmPinWait(ctx), repoId)
 		if err == nil && key != nil {
 			return nil
 		}
-		if self.settings.GroupFormWaitCount <= waits {
+		if waitCount <= waits {
 			return fmt.Errorf("%w: repo %s: %w", ErrEvsRepoKeying, repoId, err)
+		}
+		if waited == nil {
+			waited = self.clock.After(wait)
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-self.clock.After(self.settings.GroupFormWait):
+		case <-taken:
+		case <-waited:
+			waited = nil
+			waits += 1
 		}
 	}
 }
@@ -674,8 +864,69 @@ func (self *EvsClient) awaitFirstGeneration(ctx context.Context, repoId Id) erro
 // not (PROTO-M1-06).
 func (self *EvsClient) ReceiveHint(repoId Id, sequence uint64, delta []byte) {
 	if refId, ok := self.takeHint(repoId, delta); ok {
-		self.subscriber.noteHint(repoId, sequence, refId)
+		self.followHint(repoId, sequence, refId)
 	}
+}
+
+// What a hint whose version was taken (takeHint) calls for: the subscriptions' reads (evs_hint.go), and a round of
+// search's.
+func (self *EvsClient) followHint(repoId Id, sequence uint64, refId Id) {
+	self.subscriber.noteHint(repoId, sequence, refId)
+	searchHint := func() func(repoId Id) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.searchHint
+	}()
+	if searchHint != nil {
+		searchHint(repoId)
+	}
+}
+
+// Asks search for a round of a repo whose pin a DROP moved, as a hint would. A DROP sent without its index rewrites
+// changes nothing the lease of a followed index matches (§11.10), so evs hints no device of it, and a search would count
+// it as a change not yet searchable until the hourly resync, though it added no text.
+func (self *EvsClient) noteDropped(head *EvsVerifiedHead) {
+	if !slices.ContainsFunc(head.Statements, func(statement *EvsVerifiedStatement) bool {
+		return statement.Statement != nil && statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) != 0
+	}) {
+		return
+	}
+	searchHint := func() func(repoId Id) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.searchHint
+	}()
+	if searchHint != nil {
+		searchHint(head.RepoId)
+	}
+}
+
+// Sets what search does with a repo a hint names (§16.10's sync row), nil for nothing. It must not block.
+func (self *EvsClient) setSearchHint(hint func(repoId Id)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.searchHint = hint
+}
+
+// Sets what search does with the slot keys an ERASE of a repo destroyed (§5.9's delete row), nil for nothing. It must not
+// block.
+func (self *EvsClient) setSearchErased(erased func(repoId Id, keys []*EvsErasedKey)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.searchErased = erased
+}
+
+// The versions hints named of a repo's refs, summed: another number once one moved.
+func (self *EvsClient) hintedThrough(repoId Id) uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	through := uint64(0)
+	for key, version := range self.hintedVersions {
+		if key.repoId == repoId {
+			through += version
+		}
+	}
+	return through
 }
 
 // The newest version a hint named for a ref, 0 when none did.

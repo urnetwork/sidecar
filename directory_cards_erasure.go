@@ -11,7 +11,8 @@
 //	           version row), the card writer reads the set once, through the directory's evs binding: the optional
 //	           DirectoryCardsErasureSet beside DirectoryCards, which DirectoryEvsCards answers by reading the set's
 //	           file at the cards ref's head through evs's verifying reader, held to the index format and to a directory
-//	           admin's signature as every index reader holds it (§11.14's cut row), and keying each item's document,
+//	           admin's signature as every index reader holds it (§11.14's cut row: a CUT's signer is judged at the push's
+//	           own auth pin, so the set counts once that admin has gone too), and keying each item's document,
 //	           a/ || writer || announcement_id, under K_ref (§11.14's key row)
 //	moderated  every item of the card this device put last whose document the set lists at or above the version that
 //	           card held it at is one an erasure took: the return leaves it out, and so does every card after, which the
@@ -74,8 +75,8 @@ var (
 type DirectoryCardsErasureSet interface {
 	// The version the cards ref's index erasure set lists each of args.Names' documents at, by its doc_key under the
 	// directory's K_ref, in the order asked; 0 for a document it lists nowhere, and every 0 where no set is written. A
-	// set that does not read, or whose version no signer args.IsAdmin takes, is an error: no document reads as unlisted
-	// that may be listed.
+	// set that does not read, or one no CUT wrote whose signer args.IsAdmin does not take, is an error: no document
+	// reads as unlisted that may be listed.
 	CardsErasedVersions(ctx context.Context, repoId Id, args *DirectoryCardsErasedArgs) ([]uint64, error)
 }
 
@@ -83,7 +84,8 @@ type DirectoryCardsErasureSet interface {
 type DirectoryCardsErasedArgs struct {
 	// The documents' names, a/ || writer || announcement_id (directoryIndexAnnouncementName).
 	Names [][]byte
-	// Whether a sidecar may erase in the directory: the set's version counts only as one such sidecar signed.
+	// Whether a sidecar may erase in the directory now: a set version whose push was no CUT counts only as one such
+	// sidecar signed.
 	IsAdmin func(signerSidecarId Id) bool
 	// The index format the set's file is read under; nil for its defaults.
 	IndexFormat *IndexFormatSettings
@@ -121,7 +123,7 @@ func (self *DirectoryEvsCards) CardsErasedVersions(ctx context.Context, repoId I
 		return versions, nil
 	}
 	file := listing.files[0]
-	if !args.IsAdmin(file.signerSidecarId) {
+	if !file.cut && !args.IsAdmin(file.signerSidecarId) {
 		// a version from a signer who may not erase: every index reader ignores it, so nothing reads as listed or not
 		return nil, fmt.Errorf("%w: a set version no directory admin signed", ErrDirectoryCardReturnUnchecked)
 	}

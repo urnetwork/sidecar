@@ -5,7 +5,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -144,30 +143,22 @@ func TestMemberReplicaReadsTheEnrolledNetworksEncryptedHeadAfterRestart(t *testi
 	}
 }
 
-// The daemon writes a versionless file under its network's rollout. After rollback and a full restart, the
-// app replica still verifies that file while the same explicit versionless write is refused.
-func TestHostedEvsRolloutWritesAndReadsAcrossRestart(t *testing.T) {
+// The daemon writes a versionless file. After a full restart the app replica verifies that file and writes one itself.
+func TestHostedVersionlessFileIsReadAndWrittenAcrossRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
 	defer cancel()
 	net := sidecartest.NewNet(ctx, nil)
 	t.Cleanup(net.Close)
-	settings := testUrHostedEnginesSettings()
-	settings.EvsInstanceFormat = sidecar.EvsRepoFormat2
-	engines := enginenet.NewEngines(t, net, settings)
+	engines := enginenet.NewEngines(t, net, testUrHostedEnginesSettings())
 	instance, err := net.StartInstance("member", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(instance.Close)
 	networkId := sidecar.NewId()
-	setRollout := func(on bool) {
-		t.Helper()
-		text := fmt.Sprintf("sidecar:\n  evs:\n    enabled: true\n    networks: [%s]\n  gkm:\n    enabled: true\n    networks: [%s]\n  format2:\n    enabled: %t\n    networks: [%s]\n", networkId, networkId, on, networkId)
-		if err := net.Fakes().Gates.Set(text); err != nil {
-			t.Fatal(err)
-		}
+	if err := net.Fakes().Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%s]}\n  gkm: {enabled: true, networks: [%s]}\n", networkId, networkId)); err != nil {
+		t.Fatal(err)
 	}
-	setRollout(true)
 	running, err := instance.AddSidecarIn(networkId, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -187,42 +178,22 @@ func TestHostedEvsRolloutWritesAndReadsAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitRollout := func(client *sidecar.EvsClient, want bool) {
-		t.Helper()
-		for {
-			// The reader arms its next fetch after publishing its result.
-			_, changed := net.Clock().WatchTimers()
-			if on, known := client.Format2Gate(); known && on == want {
-				return
-			}
-			select {
-			case <-ctx.Done():
-				t.Fatalf("host never observed the authenticated rollout %t: %v", want, ctx.Err())
-			case <-changed:
-			}
-		}
-	}
-	waitRollout(daemon, true)
 	repoId, err := engines.CreateRepo(ctx, &enginenet.CreateRepoArgs{Sidecar: running, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_GENERAL})
 	if err != nil {
 		t.Fatal(err)
 	}
 	const content = "versionless member data"
-	write := func(client *sidecar.EvsClient) error {
+	write := func(client *sidecar.EvsClient, path string) error {
 		_, err := client.Repo(repoId).Write(ctx, &sidecar.EvsWriteArgs{
-			Path: "note", Content: strings.NewReader(content), Size: int64(len(content)), Versioning: sidecar.EvsVersioningOff,
+			Path: path, Content: strings.NewReader(content), Size: int64(len(content)), Versioning: sidecar.EvsVersioningOff,
 		})
 		return err
 	}
-	if err := write(daemon); err != nil {
+	if err := write(daemon, "note"); err != nil {
 		t.Fatalf("daemon's format-2 write: %v", err)
 	}
-	setRollout(false)
 	if err := instance.Restart(); err != nil {
 		t.Fatal(err)
-	}
-	if _, known := daemon.Format2Gate(); known {
-		t.Fatal("the old daemon retained authenticated rollout after restart")
 	}
 	running = instance.Sidecar(networkId)
 	replica, err := running.OpenMemberReplica(ctx)
@@ -236,13 +207,12 @@ func TestHostedEvsRolloutWritesAndReadsAcrossRestart(t *testing.T) {
 	if member == nil {
 		t.Fatal("member did not open its signed network")
 	}
-	waitRollout(member, false)
 	var read bytes.Buffer
 	if _, err := member.Repo(repoId).ReadHead(ctx, &sidecar.EvsReadArgs{Path: "note"}, &read); err != nil || read.String() != content {
-		t.Fatalf("member's verified read after rollback: %q, %v", read.String(), err)
+		t.Fatalf("member's verified read after the restart: %q, %v", read.String(), err)
 	}
-	if err := write(member); !errors.Is(err, sidecar.ErrEvsFormatUnsupported) {
-		t.Fatalf("member's explicit format-2 write outside rollout: %v", err)
+	if err := write(member, "second"); err != nil {
+		t.Fatalf("member's versionless write: %v", err)
 	}
 }
 
@@ -255,7 +225,6 @@ func TestVersioningRulesReachTheDaemonsAndTheAppsWrites(t *testing.T) {
 	net := sidecartest.NewNet(ctx, nil)
 	t.Cleanup(net.Close)
 	settings := testUrHostedEnginesSettings()
-	settings.EvsInstanceFormat = sidecar.EvsRepoFormat2
 	engines := enginenet.NewEngines(t, net, settings)
 	instance, err := net.StartInstance("member", nil)
 	if err != nil {
@@ -286,21 +255,6 @@ func TestVersioningRulesReachTheDaemonsAndTheAppsWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFormat2 := func(client *sidecar.EvsClient) {
-		t.Helper()
-		for {
-			_, changed := net.Clock().WatchTimers()
-			if on, known := client.Format2Gate(); known && on {
-				return
-			}
-			select {
-			case <-ctx.Done():
-				t.Fatalf("the host never saw the format-2 gate: %v", ctx.Err())
-			case <-changed:
-			}
-		}
-	}
-	waitFormat2(daemon)
 	createRepo := func() sidecar.Id {
 		t.Helper()
 		repoId, err := engines.CreateRepo(ctx, &enginenet.CreateRepoArgs{Sidecar: running, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_GENERAL})
@@ -396,7 +350,6 @@ func TestVersioningRulesReachTheDaemonsAndTheAppsWrites(t *testing.T) {
 	if member == nil {
 		t.Fatal("the app did not open its signed network")
 	}
-	waitFormat2(member)
 	write(member, repoId, "logs/app")
 	if got := setting(member, repoId, "logs", "app"); got != sidecar.EvsVersioningOff {
 		t.Errorf("the app's new file under the network's rule: %s", got)

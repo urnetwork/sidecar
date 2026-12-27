@@ -7,16 +7,20 @@ package sidecar
 
 import (
 	"bytes"
+	"errors"
 	"time"
 )
 
 // Outcome values in the existing kind 59 last_outcome field. A claimed
-// run stays active until its terminal record, which the runner's next wake
-// writes for a run that ended with its process (program_schedule_interrupted.go).
+// run stays active until its terminal record, which the runner's next look
+// writes for a run that ended with its process (program_schedule_settle.go).
 const (
 	ProgramScheduleRunning   = "running"
 	ProgramScheduleCompleted = "completed"
 	ProgramScheduleStopped   = "stopped"
+	// Stopped by the personal plan its model runs on: the plan at its limit, or its login or model gone (§30.11, §46.13).
+	ProgramScheduleStoppedPlanLimit = "stopped_plan_limit"
+	ProgramScheduleStoppedPlanEnded = "stopped_plan_ended"
 	// The run ended with its process and is not repeated. No failure of the program's.
 	ProgramScheduleInterrupted   = "interrupted"
 	ProgramSchedulePausedTimeout = "paused_timeout"
@@ -24,6 +28,30 @@ const (
 	ProgramScheduleSkippedBusy   = "skipped_running"
 	ProgramScheduleSkippedLimit  = "skipped_daily_limit"
 )
+
+// The outcomes of a run that ended short of its own end.
+func programScheduleCutShort(outcome string) bool {
+	switch outcome {
+	case ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramScheduleInterrupted, ProgramSchedulePausedTimeout:
+		return true
+	}
+	return false
+}
+
+// The outcome of a run that ended with err, which the person reads long after the runner's notice of it is gone.
+func programScheduleOutcome(err error) string {
+	switch {
+	case err == nil:
+		return ProgramScheduleCompleted
+	case errors.Is(err, ErrProgramSchedulePausedTimeout):
+		return ProgramSchedulePausedTimeout
+	case errors.Is(err, ErrScheduledPlanLimit):
+		return ProgramScheduleStoppedPlanLimit
+	case errors.Is(err, ErrScheduledPlanEnded):
+		return ProgramScheduleStoppedPlanEnded
+	}
+	return ProgramScheduleStopped
+}
 
 // The next timer, the latest occurrence eligible for consideration and
 // whether earlier occurrences were skipped on this wake. Zero means absent.
@@ -153,9 +181,11 @@ func (self *programScheduleHistory) permitted(program Id, now time.Time, dailyLi
 }
 
 // Count each unique claim at its signed start time, across all schedules
-// for one program. A skip while a run is busy leaves that run active.
-// A claim that ended says so of its run counts as a start, and keeps
-// nothing busy. Nil says it of none.
+// for one program. A skip while a run is busy leaves that run active. A
+// schedule that is off, or that has another runner now, refuses each further
+// step of an earlier run, whose claim then holds back no later one. A claim
+// that ended says so of its run counts as a start, and keeps nothing busy.
+// Nil says it of none.
 func (self *programScheduleHistory) usage(program Id, now time.Time, ended func(*programScheduleVersion) bool) (int, bool, error) {
 	counts := map[Id]bool{}
 	active := false
@@ -165,10 +195,11 @@ func (self *programScheduleHistory) usage(program Id, now time.Time, ended func(
 			continue
 		}
 		finished := map[Id]bool{}
+		on := head.body.GetState() == programScheduleStateActive
 		for v := head; v != nil; v = self.entries[recordIdOf(v.body.GetReplaces())] {
 			id := recordIdOf(v.body.GetLastRunId())
 			switch v.body.GetLastOutcome() {
-			case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleInterrupted, ProgramSchedulePausedTimeout:
+			case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramScheduleInterrupted, ProgramSchedulePausedTimeout:
 				if id == (Id{}) {
 					return 0, false, ErrProgramStandingHistoryUnproved
 				}
@@ -177,7 +208,10 @@ func (self *programScheduleHistory) usage(program Id, now time.Time, ended func(
 				if id == (Id{}) {
 					return 0, false, ErrProgramStandingHistoryUnproved
 				}
-				active = active || !finished[id] && (ended == nil || !ended(v))
+				previous := self.entries[recordIdOf(v.body.GetReplaces())]
+				claimed := previous == nil || !bytes.Equal(previous.body.GetLastRunId(), v.body.GetLastRunId())
+				active = active || on && claimed && !finished[id] && bytes.Equal(v.body.GetRunnerSidecarId(), head.body.GetRunnerSidecarId()) &&
+					(ended == nil || !ended(v))
 				written := time.UnixMilli(v.writtenMillis).UTC()
 				// Walk newest to oldest. A later approval may have copied the
 				// running row, so the earliest claim determines its UTC day.

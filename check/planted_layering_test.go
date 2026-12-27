@@ -215,6 +215,17 @@ func TestLayeringFailsOnWhatEveryGoAppWouldCarry(t *testing.T) {
 	wantFindings(t, fixture.open().goAppWireImportFindings(t), "protocol/wire/wire.go:3: protocol/wire imports google.golang.org/protobuf/proto, which every Go app would carry")
 }
 
+// The root may import fill, which brings nothing of this repository along into Apple's AutoFill extension.
+func TestLayeringFailsOnWhatTheAutoFillExtensionWouldCarry(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.write("fill/fill.go", "package fill\n\nimport (\n\t_ \"io\"\n\n\t_ \"golang.org/x/net/publicsuffix\"\n)\n")
+	fixture.write("planted.go", "package sidecar\n\nimport _ \"@module@/fill\"\n")
+	wantFindings(t, fixture.open().fillImportFindings(t))
+	wantFindings(t, fixture.open().rootImportFindings(t))
+	fixture.write("fill/fill.go", "package fill\n\nimport _ \"@module@/protocol\"\n")
+	wantFindings(t, fixture.open().fillImportFindings(t), "fill/fill.go:3: fill imports @module@/protocol, which Apple's AutoFill extension would carry")
+}
+
 // D-WASM-8: the extension's leg reaches goapp through device, whose own rule is the first fence.
 func TestLayeringFailsOnTheExtensionLinkingGoapp(t *testing.T) {
 	fixture := newFixture(t)

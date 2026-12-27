@@ -197,6 +197,80 @@ func TestRemoteCatalogOmitsUncoveredTEEEntries(t *testing.T) {
 	}
 }
 
+// A TEE row that names a host the signed transport does not pin is unusable, and sends no call anywhere. The transport's
+// own host, or none, changes nothing.
+func TestRemoteCatalogTeeRowNamesNoOtherHost(t *testing.T) {
+	policy, err := testAttestVerify(t, "policy.json.sig", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pinned = "api.teetest.example"
+	provider := policy.Provider("teetest")
+	for _, test := range []struct {
+		host      string
+		transport *ComputePolicyTeeTransport
+		usable    bool
+	}{
+		{host: "", usable: true},
+		{host: pinned},
+		{host: "", transport: &ComputePolicyTeeTransport{Invoke: ComputePolicyTeeEndpoint{Host: pinned}}, usable: true},
+		{host: pinned, transport: &ComputePolicyTeeTransport{Invoke: ComputePolicyTeeEndpoint{Host: pinned}}, usable: true},
+		{host: "llm.teetest.example", transport: &ComputePolicyTeeTransport{Invoke: ComputePolicyTeeEndpoint{Host: pinned}}},
+	} {
+		provider.Transport = test.transport
+		model := testInferCatalogAnswerModel(provider.Id, "test-model-27b", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "AP")
+		model.Host = test.host
+		answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{model}}
+		catalog := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, policy, newTestInferCatalogClock(testAttestNow))
+		entries, err := catalog.Entries(t.Context())
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("the catalog has %d entries: %v", len(entries), err)
+		}
+		if usable := entries[0].Unavailable == ""; usable != test.usable || !usable && !strings.Contains(entries[0].Unavailable, "a host the compute policy does not pin") {
+			t.Errorf("a row at host %q under the transport %+v: %q", test.host, test.transport, entries[0].Unavailable)
+		}
+	}
+}
+
+// A model the broker lists as taking no new work (DESIGN-COMPUTE §4.3's E7) is listed with the reason in the device's
+// own words and refused by it, a reason a newer broker gives refuses it too, and the provider's other model still
+// resolves.
+func TestRemoteCatalogRefusesAModelWithTooFewInstances(t *testing.T) {
+	policy, err := testAttestVerify(t, "policy.json.sig", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const tee = protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE
+	for unavailable, want := range map[protocol.InferCatalogUnavailable]string{
+		protocol.InferCatalogUnavailable_INFER_CATALOG_UNAVAILABLE_UNSPECIFIED:   "",
+		protocol.InferCatalogUnavailable_INFER_CATALOG_UNAVAILABLE_FEW_INSTANCES: "too few of its provider's machines",
+		99: "taking no new work",
+	} {
+		model := testInferCatalogAnswerModel("teetest", "test-model-27b", tee, "A1")
+		model.Unavailable = unavailable
+		answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{model}}
+		catalog := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, policy, newTestInferCatalogClock(testAttestNow))
+		entries, err := catalog.Entries(t.Context())
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("%d entries: %v", len(entries), err)
+		}
+		if got := entries[0].Unavailable; got != want && (want == "" || !strings.Contains(got, want)) {
+			t.Errorf("a model marked %s reads %q", unavailable, got)
+		}
+		joined, err := NewInferCatalog(entries, DefaultInferSettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = joined.Resolve(entries[0].Name(entries[0].DefaultEffort), "")
+		if want == "" && err != nil {
+			t.Errorf("a model taking new work is refused: %v", err)
+		}
+		if want != "" && (!errors.Is(err, ErrInferModelUnavailable) || !strings.Contains(err.Error(), want)) {
+			t.Errorf("a model marked %s resolves: %v", unavailable, err)
+		}
+	}
+}
+
 // Duplicate or malformed broker TEE rows never expose the raw name through the device fetch diagnostics.
 func TestRemoteCatalogDoesNotEchoMalformedTEENames(t *testing.T) {
 	const provider = "fixtureprivate"
@@ -560,8 +634,6 @@ func TestRemoteCatalogHarnessStrengthFromSignedRows(t *testing.T) {
 		{fields: `, "frontier": true`, want: HarnessStrengthWeak, frontier: true},
 		{fields: `, "frontier": true, "harness": "strong", "measured": true`, want: HarnessStrengthStrong, frontier: true, measured: true},
 		{fields: `, "harness": "weak", "measured": true, "measured_on": "2026-12-14"`, want: HarnessStrengthWeak, measured: true, date: "2026-12-14"},
-		{fields: `, "harness_mode": "guided"`, want: HarnessStrengthStrong, measured: true},
-		{fields: `, "harness_mode": "lean"`, want: HarnessStrengthWeak, measured: true},
 	} {
 		document := testAttestPolicyEdit(t, pin, pin+row.fields)
 		policy, err := testAttestVerifyDocument(t, document)
@@ -576,8 +648,7 @@ func TestRemoteCatalogHarnessStrengthFromSignedRows(t *testing.T) {
 	}
 	for _, fields := range []string{
 		`"measured": true`, `"harness": "weak"`, `"harness": "strong", "frontier": true`,
-		`"harness_mode": "lean", "harness": "weak", "measured": true`, `"harness_mode": "weak"`,
-		`"harness_mode": "lean", "measured": false`, `"harness_mode": "guided", "frontier": false`,
+		`"harness_mode": "lean"`, `"harness_mode": "guided"`,
 		`"frontier": "true"`, `"measured_on": "2026-12-14"`, `"harness": "strong", "measured": true, "measured_on": "2026-02-30"`,
 	} {
 		testAttestWantFormatRefusal(t, fields, testAttestPolicyEdit(t, pin, pin+", "+fields))

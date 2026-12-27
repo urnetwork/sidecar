@@ -671,8 +671,8 @@ func TestAgyHooksStayUnderTheDefaultTimeout(t *testing.T) {
 	// §16.7's figure, Antigravity's own default; a test value
 	const agyDefaultHookTimeout = 30 * time.Second
 	ingest := sidecar.DefaultSidecarSettings().Ingest
-	if agyDefaultHookTimeout <= ingest.HookExitTimeout || agyDefaultHookTimeout <= ingest.HookPathTimeout {
-		t.Errorf("ur hook's bounds %v and %v reach Antigravity's %v", ingest.HookExitTimeout, ingest.HookPathTimeout, agyDefaultHookTimeout)
+	if agyDefaultHookTimeout <= ingest.HookExitTimeout || agyDefaultHookTimeout <= ingest.HookPathTimeout || agyDefaultHookTimeout <= ingest.HookTaskTimeout {
+		t.Errorf("ur hook's bounds %v, %v and %v reach Antigravity's %v", ingest.HookExitTimeout, ingest.HookPathTimeout, ingest.HookTaskTimeout, agyDefaultHookTimeout)
 	}
 	for _, event := range agyHookEvents {
 		if event.permission || event.matcher != "" {

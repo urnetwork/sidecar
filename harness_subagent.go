@@ -12,11 +12,16 @@
 //	          gates them and its balance lines carry them (§16.4), and they stop when it is spent
 //	task      the task is its first prompt, from an origin that is not trusted, so it reaches the model between the
 //	          untrusted-data markers naming the connected harness that sent it
-//	wait      progress (the tools it started, by name, never their output), an outward step waiting for a decision and
-//	          where it waits, and once the run settles its final answer and stop reason; the asker reads all of it as
-//	          untrusted (§15.2)
+//	marks     the run starts with the asking run's marks and takes them again with each steer, as a child does its
+//	          parent's (§7.8, §25.10); a wait names the run's own, which its asker takes before it reads the rest
+//	wait      progress (the tools it started, by name, never their output, and its last words), an outward step waiting
+//	          for a decision and where it waits, and once the run ends its final answer and stop reason; the asker reads
+//	          all of it as untrusted (§15.2)
 //	steer     a steer or a follow-up, from the same untrusted origin
-//	stop      ends the turn and the agent: nothing it had not done happens
+//	stop      ends the turn, the agent and the agents it launched: nothing they had not done happens
+//	end       the run ends when none of its work is left (harness_agent_rest.go): a turn that ended while a call waits for
+//	          the person's approval, a job runs or a child works is not its end, since each of those wakes it. Its agent
+//	          then closes, as a program run's does, so it keeps no workspace and no daemon open
 //
 // Nothing here is a model call: a subagent runs a whole task in the Harness's own loop (§15.2: "never a model call").
 // Safe for concurrent use.
@@ -27,6 +32,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 )
@@ -60,11 +66,12 @@ const (
 
 // An outward step of a subagent's run that waits for a decision.
 type HarnessSubagentPrompt struct {
-	ApprovalId string `json:"approval_id"`
+	// "" for a prompt of a connected harness's own, which no approval of sidecar's answers
+	ApprovalId string `json:"approval_id,omitempty"`
 	// record.proto's name for the action's kind
-	Kind string `json:"kind"`
+	Kind string `json:"kind,omitempty"`
 	// the action's canonical text, as an approver's device renders it
-	Text string `json:"text"`
+	Text string `json:"text,omitempty"`
 	At   string `json:"at"`
 }
 
@@ -73,15 +80,26 @@ type HarnessSubagentProgress struct {
 	State string `json:"state"`
 	// The tools the run started since the last wait, by name, never their arguments or output.
 	Tools []string `json:"tools,omitempty"`
-	// The outward step that waits now, nil for none.
+	// The outward step that waits now, the oldest where several do, nil for none.
 	Prompt *HarnessSubagentPrompt `json:"prompt,omitempty"`
+	// The run's last words while it works.
+	Message string `json:"message,omitempty"`
 	// Once done or stopped: the run's last answer, and why it ended.
 	Result     string `json:"result,omitempty"`
 	StopReason string `json:"stop_reason,omitempty"`
+	// Why a run that did not end by itself was cut short, as by a failure, a plan's limit or a disclosure that nobody
+	// acknowledged, in the words its person is shown. Empty where its stop reason says it all, as at a turn cap.
+	Failure string `json:"failure,omitempty"`
+	// What the run read that restricts whoever reads the rest (§25.10), every mark where its marks do not read: its
+	// asker's run takes them first, and a caller that cannot carry them is not given the rest.
+	Marks HarnessMark `json:"-"`
 }
 
 // A subagent asked with no task or model, or no asker.
 var ErrHarnessSubagentInvalid = errors.New("a subagent's run names its asker, a model and a task")
+
+// A steer of a run that ended or was stopped, which no turn would read.
+var errHarnessSubagentEnded = fmt.Errorf("%w: the run was stopped or has ended", ErrHarnessSubagentInvalid)
 
 // The sender the untrusted-data markers name for a subagent's task and steers, which the run's journal keeps with them:
 // the connected harness and its session's agent.
@@ -96,23 +114,50 @@ func harnessSubagentSender(asker *RunAsker) string {
 	return sender
 }
 
+// A steer of a subagent's run: the asking session's run it comes from, its text, and whether it follows up once the run
+// has no more work.
+type HarnessSubagentSteer struct {
+	RunId    *Id
+	Text     string
+	FollowUp bool
+}
+
+// A prompt of a subagent's run, by the approval or the parked call that waits.
+type harnessSubagentPrompt struct {
+	id     string
+	prompt *HarnessSubagentPrompt
+}
+
 // One subagent's run on this device, as its asker drives it.
 type HarnessSubagent struct {
-	agent  HarnessAgent
+	agent  *harnessAgent
 	asker  *RunAsker
 	origin *HarnessOrigin
 	// the Harness's clock, which a wait's timeout reads
 	clock Clock
 
+	// held while the run is found at rest and while a steer reaches it, so a run that ended takes no steer
+	endLock sync.Mutex
+
 	stateLock sync.Mutex
 	// closed and remade on every change, so a wait wakes on each
-	changed     chan struct{}
-	tools       []string
-	prompt      *HarnessSubagentPrompt
-	result      string
-	stop        string
-	settled     bool
-	stopped     bool
+	changed chan struct{}
+	// a change no wait has answered yet
+	news  bool
+	tools []string
+	// the outward steps that wait, the run's own and its children's, oldest first
+	prompts []*harnessSubagentPrompt
+	words   string
+	stop    string
+	failure string
+	// the seq of the run's last event taken in, and its last one when it came to rest: what a wait says of the end is
+	// whole once the first reaches the second
+	seenSeq uint64
+	restSeq uint64
+	resting bool
+	ended   bool
+	stopped bool
+
 	unsubscribe func()
 }
 
@@ -133,7 +178,7 @@ func (self *Harness) StartSubagent(ctx context.Context, start *HarnessSubagentSt
 	}
 	// the Harness's own profile: local on a device, enclave in the MCP enclave's Harness
 	spec := &HarnessAgentSpec{Model: start.Model, Asker: asker, BillingAgentId: asker.AgentId}
-	agent, err := self.NewAgent(ctx, spec)
+	agent, err := self.startAgent(ctx, spec, &harnessAgentStart{marks: self.askerMarks(asker.RunId)})
 	if err != nil {
 		return nil, err
 	}
@@ -145,6 +190,7 @@ func (self *Harness) StartSubagent(ctx context.Context, start *HarnessSubagentSt
 		changed: make(chan struct{}),
 	}
 	subagent.unsubscribe = agent.Subscribe(subagent.observe)
+	agent.followWork(subagent.workEnded)
 	if err := agent.PromptAs(ctx, subagent.origin, start.Task, nil); err != nil {
 		subagent.unsubscribe()
 		agent.Close()
@@ -153,9 +199,22 @@ func (self *Harness) StartSubagent(ctx context.Context, start *HarnessSubagentSt
 	return subagent, nil
 }
 
+// The marks of the asking session's run, which its subagent's run takes: every mark where they do not read or no run is
+// named, as a launched child's are (§7.8).
+func (self *Harness) askerMarks(runId *Id) HarnessMark {
+	if runId == nil {
+		return harnessMarkAll
+	}
+	marks, err := self.runs.Marks(*runId)
+	if err != nil {
+		return harnessMarkAll
+	}
+	return HarnessMarkOf(marks)
+}
+
 // The subagent's run's id, which harness_run answers.
 func (self *HarnessSubagent) RunId() Id {
-	return self.agent.Run().Id()
+	return self.agent.run.Id()
 }
 
 // The session that asked.
@@ -163,125 +222,260 @@ func (self *HarnessSubagent) Asker() *RunAsker {
 	return self.asker.clone()
 }
 
-// Takes one of the run's events into what a wait reads.
+// Takes one of the run's events, or of an agent's it launched, into what a wait reads. Only an outward step that waits
+// is taken from a launched agent: its words and its end are its own, which its parent hears as messages.
 func (self *HarnessSubagent) observe(event *HarnessEvent) {
+	own := event.Agent == self.agent.id.String()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	switch event.Type {
 	case HarnessEventToolExecutionStart:
 		toolName := ""
-		if event.Decode("toolName", &toolName) && toolName != "" {
+		if own && event.Decode("toolName", &toolName) && toolName != "" {
 			self.tools = append(self.tools, toolName)
+			self.changedWithLock()
 		}
 	case HarnessEventApprovalPending:
+		approvalId := ""
 		prompt := &HarnessSubagentPrompt{At: HarnessSubagentPromptAtDevices}
-		event.Decode("approvalId", &prompt.ApprovalId)
+		event.Decode("approvalId", &approvalId)
 		event.Decode("kind", &prompt.Kind)
 		event.Decode("text", &prompt.Text)
-		self.prompt = prompt
+		prompt.ApprovalId = approvalId
+		self.waitsWithLock(approvalId, prompt)
 	case HarnessEventApprovalResolved:
 		approvalId := ""
-		if event.Decode("approvalId", &approvalId) && self.prompt != nil && self.prompt.ApprovalId == approvalId {
-			self.prompt = nil
+		if event.Decode("approvalId", &approvalId) {
+			self.resolvedWithLock(approvalId)
+		}
+	case HarnessEventCallParked:
+		// a call that waits for an approval said so already, and one that waits for anything else has only its own words
+		if call := event.ParkedCall(); call != nil && call.ApprovalId == (Id{}) {
+			self.waitsWithLock(call.Id.String(), &HarnessSubagentPrompt{Text: call.WaitingOn, At: HarnessSubagentPromptAtDevices})
+		}
+	case HarnessEventCallResumed:
+		if call := event.ParkedCall(); call != nil {
+			self.resolvedWithLock(call.Id.String())
+			self.resolvedWithLock(call.ApprovalId.String())
 		}
 	case HarnessEventMessageEnd:
+		// an ended run's last answer is its result, which an earlier message still queued at the close never replaces
 		message := &HarnessPiMessage{}
-		if event.Decode("message", message) && message.Role() == HarnessPiRoleAssistant {
+		if own && !self.ended && event.Decode("message", message) && message.Role() == HarnessPiRoleAssistant {
 			if text := message.Text(); text != "" {
-				self.result = text
+				self.words = text
 			}
 		}
-	case HarnessEventAgentSettled:
-		self.settled = true
-		self.prompt = nil
-		stopReason := ""
-		if event.Decode("stopReason", &stopReason) {
-			self.stop = stopReason
-		}
-	default:
-		return
 	}
+	if own {
+		self.seenSeq = event.Seq
+		self.endWithLock(false)
+	}
+}
+
+// Wakes the waits, or the next one where none waits.
+func (self *HarnessSubagent) changedWithLock() {
+	self.news = true
 	close(self.changed)
 	self.changed = make(chan struct{})
 }
 
-// The run's progress now, the tools taken from it so the next read names only newer ones.
-func (self *HarnessSubagent) progressWithLock() *HarnessSubagentProgress {
-	progress := &HarnessSubagentProgress{State: HarnessSubagentWorking, Tools: self.tools}
-	self.tools = nil
-	switch {
-	case self.stopped:
-		progress.State = HarnessSubagentStopped
-		progress.Result, progress.StopReason = self.result, HarnessStopAborted
-	case self.settled:
-		progress.State = HarnessSubagentDone
-		progress.Result, progress.StopReason = self.result, self.stop
-	case self.prompt != nil:
-		progress.State = HarnessSubagentWaiting
-		prompt := *self.prompt
-		progress.Prompt = &prompt
+// Adds an outward step that waits, once by its id.
+func (self *HarnessSubagent) waitsWithLock(id string, prompt *HarnessSubagentPrompt) {
+	if self.ended || self.stopped || slices.ContainsFunc(self.prompts, func(waiting *harnessSubagentPrompt) bool { return waiting.id == id }) {
+		return
 	}
+	self.prompts = append(self.prompts, &harnessSubagentPrompt{id: id, prompt: prompt})
+	self.changedWithLock()
+}
+
+// Drops the outward step of id, decided or given up.
+func (self *HarnessSubagent) resolvedWithLock(id string) {
+	i := slices.IndexFunc(self.prompts, func(waiting *harnessSubagentPrompt) bool { return waiting.id == id })
+	if 0 <= i {
+		self.prompts = slices.Delete(self.prompts, i, i+1)
+		self.changedWithLock()
+	}
+}
+
+// Some work of the run's ended: the run is over where none is left, once its last event is taken in.
+func (self *HarnessSubagent) workEnded() {
+	self.endLock.Lock()
+	defer self.endLock.Unlock()
+	closed := self.agent.isClosed()
+	resting := closed || self.agent.treeAtRest()
+	restSeq := self.agent.harness.stamper.seqOf(self.agent.id)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.resting, self.restSeq = resting, restSeq
+	// a closed agent emits no more, and the end does not wait for what is still queued of its events
+	self.endWithLock(closed)
+}
+
+// Ends a run at rest, its last answer its result, and closes its agent. late ends one whose last events have not come.
+func (self *HarnessSubagent) endWithLock(late bool) {
+	if self.ended || self.stopped || !self.resting || !late && self.seenSeq < self.restSeq {
+		return
+	}
+	self.ended = true
+	self.prompts = nil
+	func() {
+		self.agent.stateLock.Lock()
+		defer self.agent.stateLock.Unlock()
+		self.stop, self.failure = self.agent.lastStopReason, ""
+		if self.stop != HarnessStopEnded {
+			self.failure = self.agent.lastError
+		}
+		if message := self.agent.lastMessage; message != nil && message.Text() != "" {
+			self.words = message.Text()
+		}
+	}()
+	self.changedWithLock()
+	go self.close()
+}
+
+// Closes the run's agent and those it launched.
+func (self *HarnessSubagent) close() {
+	self.unsubscribe()
+	self.agent.closeTree()
+}
+
+// Whether the run ended or was stopped: its place may be taken, its result kept while its asker holds it.
+func (self *HarnessSubagent) Ended() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.ended || self.stopped
+}
+
+// The run's progress now, the tools taken from it so the next read names only newer ones.
+func (self *HarnessSubagent) progress() *HarnessSubagentProgress {
+	progress := func() *HarnessSubagentProgress {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		progress := &HarnessSubagentProgress{State: HarnessSubagentWorking, Tools: self.tools}
+		self.tools, self.news = nil, false
+		switch {
+		case self.stopped:
+			progress.State, progress.Result, progress.StopReason = HarnessSubagentStopped, self.words, HarnessStopAborted
+		case self.ended:
+			progress.State, progress.Result, progress.StopReason, progress.Failure = HarnessSubagentDone, self.words, self.stop, self.failure
+		default:
+			progress.Message = self.words
+			if 0 < len(self.prompts) {
+				progress.State = HarnessSubagentWaiting
+				prompt := *self.prompts[0].prompt
+				progress.Prompt = &prompt
+			}
+		}
+		return progress
+	}()
+	// a run is marked before it reads what marks it, so marks read after its words cover them
+	marks, err := self.agent.run.Marks()
+	if err != nil {
+		marks = harnessMarkAll
+	}
+	progress.Marks = marks
 	return progress
+}
+
+// What a wait answers at once: news no wait has answered, or the run's end; and what the next change closes.
+func (self *HarnessSubagent) waited() (bool, <-chan struct{}) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.news || self.ended || self.stopped, self.changed
 }
 
 // Waits up to timeout for something past what the last wait read, then answers the progress: at once where the run
 // has news or has ended, else at the timeout with whatever it has; ctx's error where ctx ended first.
 func (self *HarnessSubagent) Wait(ctx context.Context, timeout time.Duration) (*HarnessSubagentProgress, error) {
-	self.stateLock.Lock()
-	if 0 < len(self.tools) || self.settled || self.stopped || timeout <= 0 {
-		defer self.stateLock.Unlock()
-		return self.progressWithLock(), nil
+	news, changed := self.waited()
+	if !news && 0 < timeout {
+		// Appendix K's K-40, whose default at the timeout is the progress so far. The asker is a connected harness's
+		// session, whose waits no run of this Harness meters, so the wait has no run's meter either (waitAttached).
+		clock := clockOrReal(self.clock)
+		wait := &HarnessWait{Row: "K-40", Cause: HarnessWaitSession, Holds: HarnessWaitHoldsAgent, On: "the subagent's progress",
+			Deadline: clock.Now().Add(timeout)}
+		if err := (&Harness{clock: clock}).Wait(ctx, wait, changed, func() error { return nil }); err != nil {
+			return nil, err
+		}
+		news, _ = self.waited()
 	}
-	changed := self.changed
-	self.stateLock.Unlock()
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-changed:
-	case <-clockOrReal(self.clock).After(timeout):
+	if !news {
+		// a run whose last events never came, its listener dropped for falling behind, is over all the same
+		self.workEnded()
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.endWithLock(true)
+		}()
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.progressWithLock(), nil
+	return self.progress(), nil
 }
 
-// Steers the run, or with followUp follows up once it has no more work, from the asker's untrusted origin.
-func (self *HarnessSubagent) Steer(ctx context.Context, text string, followUp bool) error {
-	if text == "" {
+// Steers the run, or with FollowUp follows up once it has no more work, from the asker's untrusted origin. A turn always
+// reads it: one that comes as the run's turn ends, or while the run waits with no turn, starts the next.
+func (self *HarnessSubagent) Steer(ctx context.Context, steer *HarnessSubagentSteer) error {
+	if steer == nil || steer.Text == "" {
 		return fmt.Errorf("%w: a steer names its text", ErrHarnessSubagentInvalid)
 	}
-	if func() bool {
+	self.endLock.Lock()
+	defer self.endLock.Unlock()
+	ended, resting := func() (bool, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.stopped
-	}() {
-		return fmt.Errorf("%w: the run was stopped", ErrHarnessSubagentInvalid)
+		if self.ended || self.stopped {
+			return true, false
+		}
+		resting := self.resting
+		self.resting = false
+		return false, resting
+	}()
+	if ended {
+		return errHarnessSubagentEnded
 	}
-	if followUp {
-		return self.agent.FollowUpAs(ctx, self.origin, text)
+	if err := self.steer(ctx, steer); err != nil {
+		// no turn reads it, so a run that was at rest ends as it would have
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.resting = resting
+		self.endWithLock(false)
+		return err
 	}
-	return self.agent.SteerAs(ctx, self.origin, text)
+	return nil
 }
 
-// Stops the run: the turn ends and the agent closes, so nothing it had not done happens. A second stop does nothing.
+// Hands the text to the run's agent with the asking run's marks on it. A run whose agent has closed has ended.
+func (self *HarnessSubagent) steer(ctx context.Context, steer *HarnessSubagentSteer) error {
+	// marks follow the work as taint does (§7.8): the text carries the asking run's into its receiver
+	if marks := self.agent.harness.askerMarks(steer.RunId); marks != 0 {
+		if err := self.agent.run.Mark(ctx, marks); err != nil {
+			return err
+		}
+	}
+	err := self.agent.deliverWake(ctx, &harnessQueued{wake: true, followUp: steer.FollowUp, origin: self.origin, text: steer.Text})
+	if errors.Is(err, ErrHarnessAgentClosed) {
+		return errHarnessSubagentEnded
+	}
+	return err
+}
+
+// Stops the run: the turn ends and its agent closes with every agent it launched, so nothing they had not done happens.
+// A stop of a run that ended or was stopped does nothing.
 func (self *HarnessSubagent) Stop() {
 	stop := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.stopped {
+		if self.ended || self.stopped {
 			return false
 		}
 		self.stopped = true
-		close(self.changed)
-		self.changed = make(chan struct{})
+		self.prompts = nil
+		self.changedWithLock()
 		return true
 	}()
-	if !stop {
-		return
+	if stop {
+		self.close()
 	}
-	self.agent.Abort()
-	self.unsubscribe()
-	self.agent.Close()
 }
 
 // The model check a subagent's start makes before anything starts (§51.11: a model the network can't use is refused
@@ -292,6 +486,9 @@ func (self *HarnessSubagent) Stop() {
 func (self *Harness) SubagentModelCheck(ctx context.Context, asker *RunAsker, model string) error {
 	if asker == nil || model == "" {
 		return ErrHarnessSubagentInvalid
+	}
+	if refused := harnessLaunchTaskRefusal(model); refused != nil {
+		return refused
 	}
 	request := &InferRequest{Model: model}
 	if asker.RunId != nil {
@@ -332,9 +529,16 @@ func (self *Harness) SubagentDepthMax() int {
 const DefaultHarnessSubagentDepthMax = 2
 
 // Whether harness_models may answer in a session on this sidecar (§15.2: only on one of the person's own untagged
-// devices): this sidecar is a member's consented, untagged device under its verified config, as compute_spend asks
-// (compute_tools.go). An enclave's MCP serves it through its own wiring.
+// devices, or in their own enclave): this sidecar is a member's consented, untagged device under its verified config, as
+// compute_spend asks (compute_tools.go), or the live enclave of the member whose offers it reads
+// (agentsPlace.attachedWriter), which compute_spend refuses.
 func (self *Sidecar) HarnessModelsDevice() error {
 	_, err := self.captureComputeSpendPermission()
+	if err == nil || self == nil {
+		return err
+	}
+	if _, vaultErr := self.attachedVault(); vaultErr == nil {
+		return nil
+	}
 	return err
 }

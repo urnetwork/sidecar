@@ -29,6 +29,11 @@ type FakeRecordRepoAuth struct {
 	// Devices of the repo's admins (§8.6).
 	Admins     []sidecar.Id
 	Depositors []sidecar.Id
+	// Writers of the Team record by their members' role alone while a device that a row has administer it stands (§8.8's
+	// team_record row), whose own entries go there as deposits.
+	ByRole []sidecar.Id
+	// The admins that no row of the repo's access log names.
+	RoleAdmins []sidecar.Id
 	// Depositors whose deposits are read receipts alone (§11.12).
 	ReceiptOnly []sidecar.Id
 	// Consented devices of the repo's owner (§8.5).
@@ -89,6 +94,8 @@ func (self *FakeRecordAuthFixture) clone() *FakeRecordAuthFixture {
 			Writers:      slices.Clone(repo.Writers),
 			Admins:       slices.Clone(repo.Admins),
 			Depositors:   slices.Clone(repo.Depositors),
+			ByRole:       slices.Clone(repo.ByRole),
+			RoleAdmins:   slices.Clone(repo.RoleAdmins),
 			ReceiptOnly:  slices.Clone(repo.ReceiptOnly),
 			Consented:    slices.Clone(repo.Consented),
 			AuditReaders: slices.Clone(repo.AuditReaders),
@@ -258,12 +265,27 @@ func (self *fakeRecordAuthView) Consented(repoId sidecar.Id, sidecarId sidecar.I
 	return slices.Contains(self.repo(repoId).Consented, sidecarId)
 }
 
+// sidecar.RecordHistoryHolders: the fixture's consented devices of the repo.
+func (self *fakeRecordAuthView) HistoryHolders(repoId sidecar.Id) []sidecar.Id {
+	return slices.Clone(self.repo(repoId).Consented)
+}
+
 func (self *fakeRecordAuthView) Reads(repoId sidecar.Id, sidecarId sidecar.Id) bool {
 	return slices.Contains(self.repo(repoId).Readers, sidecarId)
 }
 
 func (self *fakeRecordAuthView) Writes(repoId sidecar.Id, sidecarId sidecar.Id) bool {
 	return slices.Contains(self.repo(repoId).Writers, sidecarId)
+}
+
+// The fixture's writers by their role alone (the record's recordKeepsStream).
+func (self *fakeRecordAuthView) WritesByRole(repoId sidecar.Id, sidecarId sidecar.Id) bool {
+	return slices.Contains(self.repo(repoId).ByRole, sidecarId)
+}
+
+// The fixture's admins that a row names (the record's recordAdminsByRow).
+func (self *fakeRecordAuthView) AdminsByRow(repoId sidecar.Id, sidecarId sidecar.Id) bool {
+	return self.Admins(repoId, sidecarId) && !slices.Contains(self.repo(repoId).RoleAdmins, sidecarId)
 }
 
 func (self *fakeRecordAuthView) Admins(repoId sidecar.Id, sidecarId sidecar.Id) bool {

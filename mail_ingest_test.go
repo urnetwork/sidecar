@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -369,6 +370,52 @@ func testMailIngestPlaintext(t *testing.T, message []byte, trailer *protocol.Mai
 func (self *mailIngestTestWorld) depositMessage(message []byte) *mailIngestTestDeposit {
 	self.t.Helper()
 	return self.repo.deposit(self.receiverId, self.receiverId, testMailIngestPlaintext(self.t, message, testMailIngestTrailer(self.receiverId, message)))
+}
+
+// A mail store whose files at unopened are served and do not open, each read of one ending in err.
+type mailUnopenedTestStore struct {
+	mailStore
+	unopened []string
+	err      error
+}
+
+func (self *mailUnopenedTestStore) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
+	if slices.Contains(self.unopened, path) {
+		return nil, 0, fmt.Errorf("%w: a file", self.err)
+	}
+	return self.mailStore.Read(ctx, path, maxByteCount)
+}
+
+// A file of the mailbox that does not open holds back no mail: the month's newest segment is closed, as one that does
+// not parse is, and the message is scored as by an untrained model. A read that fails still ends the pass, and leaves
+// the deposit for the next.
+func TestMailIngestPassesOverAFileThatDoesNotOpen(t *testing.T) {
+	month := MailYearMonthOf(testMailIngestReceiveMillis)
+	away := errors.New("the store is away")
+	for _, path := range []string{MailIndexPath(month, 0), MailSpamModelPath} {
+		for _, readErr := range []error{ErrEvsSealInvalid, ErrEvsObjectMissing, ErrEvsEntryRefused, away} {
+			world := newMailIngestTestWorld(t)
+			world.depositMessage(testMailIngestMessage("One", "body"))
+			world.ingest(world.ingestor(nil))
+			world.store.put(MailSpamModelPath, []byte("a model"))
+			second := world.depositMessage(testMailIngestMessage("Two", "body"))
+			store := &mailUnopenedTestStore{mailStore: world.store, unopened: []string{path}, err: readErr}
+			ingestor := newMailIngestor(world.repoId, world.repo, store, &MailIngestArgs{SidecarId: NewId(), Root: testMailIngestRoot, Authority: world.authority})
+			pass, err := ingestor.Ingest(t.Context())
+			if readErr == away {
+				if !errors.Is(err, away) || pass.Ingested != 0 || world.repo.standingCount(world.receiverId) != 1 {
+					t.Fatalf("%s: a read that fails: %+v, %v", path, pass, err)
+				}
+				continue
+			}
+			if err != nil || pass.Ingested != 1 || pass.Consumed != 1 {
+				t.Fatalf("%s, %v: %+v, %v", path, readErr, pass, err)
+			}
+			if entries := world.entries(month); len(entries) != 2 || !bytes.Equal(entries[1].GetId(), second.id.Bytes()) {
+				t.Fatalf("%s, %v: %d messages listed", path, readErr, len(entries))
+			}
+		}
+	}
 }
 
 // A deposit's plaintext splits back into its message and trailer, and each malformed tail is refused as its kind.
@@ -765,6 +812,37 @@ func TestMailIngestErasedDepositConsumesWithNoMessage(t *testing.T) {
 	}
 }
 
+// A deposit that another of the member's devices consumes between this device's list and its open does not open here,
+// since the CONSUME took its slot. It raises no alarm and is not counted as left: the other device has the message.
+func TestMailIngestDepositAnotherDeviceConsumedFirstRaisesNoAlarm(t *testing.T) {
+	world := newMailIngestTestWorld(t)
+	taken := world.depositMessage(testMailIngestMessage("Taken", "body"))
+	after := world.depositMessage(testMailIngestMessage("After", "body"))
+	world.repo.slotHeld = func(slotId Id) bool {
+		if slotId != taken.slotId {
+			return true
+		}
+		if err := world.repo.Consume(context.Background(), world.receiverId, []Id{taken.id}, taken.version); err != nil {
+			t.Fatal(err)
+		}
+		return false
+	}
+
+	pass := world.ingest(world.ingestor(nil))
+	if pass.Ingested != 1 || pass.Left != 0 || pass.Consumed != 1 {
+		t.Fatalf("pass %+v", pass)
+	}
+	if len(world.alarms) != 0 {
+		t.Errorf("alarms %v", world.alarmKinds())
+	}
+	if consume := world.repo.consumes[len(world.repo.consumes)-1]; !slices.Equal(consume.depositIds, []Id{after.id}) {
+		t.Errorf("consume %+v", consume)
+	}
+	if world.repo.standingCount(world.receiverId) != 0 {
+		t.Errorf("standing %d", world.repo.standingCount(world.receiverId))
+	}
+}
+
 // A deposit that does not open and that no erasure names stands, with an alarm, and holds nothing back: the
 // deposits after it are ingested, and consumed_through stops below it. A transport's failure stops the ref's read.
 func TestMailIngestUnopenedDepositStandsAndHoldsNothingBack(t *testing.T) {
@@ -801,6 +879,66 @@ func TestMailIngestUnopenedDepositStandsAndHoldsNothingBack(t *testing.T) {
 	if world.store.file(MailMessagePath(MailYearMonthOf(testMailIngestReceiveMillis), later.id)) != nil {
 		t.Error("a deposit past a failed read was ingested")
 	}
+}
+
+// A deposit that is left standing is alarmed once, though a pass meets it again at each change of the mailbox, whether it
+// does not open or this reader cannot read it. A pass that a failure cuts short forgets neither.
+func TestMailIngestAlarmsAStandingDepositOnce(t *testing.T) {
+	world := newMailIngestTestWorld(t)
+	unopened := world.depositMessage(testMailIngestMessage("Unopened", "body"))
+	unopened.slotGone = true
+	large := testMailIngestMessage("Large", strings.Repeat("x", 4096))
+	unread := world.repo.deposit(world.receiverId, world.receiverId, testMailIngestPlaintext(t, large, testMailIngestTrailer(world.receiverId, large)))
+	settings := DefaultMailIngestSettings()
+	settings.DepositMaxByteCount = 2048
+	ingestor := world.ingestor(func(args *MailIngestArgs) { args.Settings = settings })
+	want := []MailIngestAlarm{
+		{Kind: MailIngestAlarmUnopened, RepoId: world.repoId, DepositorId: world.receiverId, MessageId: unopened.id},
+		{Kind: MailIngestAlarmUnread, RepoId: world.repoId, DepositorId: world.receiverId, MessageId: unread.id},
+	}
+	requireAlarms := func(when string) {
+		t.Helper()
+		alarms := []MailIngestAlarm{}
+		for _, alarm := range world.alarms {
+			alarms = append(alarms, *alarm)
+		}
+		if !slices.Equal(alarms, want) {
+			t.Fatalf("%s: alarms %+v, not %+v", when, alarms, want)
+		}
+	}
+	for index := range 3 {
+		world.depositMessage(testMailIngestMessage(fmt.Sprintf("Letter %d", index), "body"))
+		if pass := world.ingest(ingestor); pass.Ingested != 1 || pass.Left != 2 {
+			t.Fatalf("pass %d: %+v", index, pass)
+		}
+		requireAlarms(fmt.Sprintf("after pass %d", index))
+	}
+
+	// a pass that a failure cuts short, before it meets the second
+	unopened.slotGone, unopened.openErr = false, errors.New("transport failed")
+	if _, err := ingestor.Ingest(context.Background()); !errors.Is(err, unopened.openErr) {
+		t.Fatalf("a transport failure: %v", err)
+	}
+	unopened.slotGone, unopened.openErr = true, nil
+	world.ingest(ingestor)
+	requireAlarms("after a pass cut short")
+
+	// one this reader can read by now is no alarm any more, and the other still stands
+	settings.DepositMaxByteCount = DefaultMailIngestSettings().DepositMaxByteCount
+	if pass := world.ingest(ingestor); pass.Ingested != 1 || pass.Left != 1 {
+		t.Fatalf("the pass that reads the large one: %+v", pass)
+	}
+	requireAlarms("once the large one is read")
+	if len(ingestor.raisedAlarms) != 1 {
+		t.Errorf("%d alarms are held of one deposit that stands", len(ingestor.raisedAlarms))
+	}
+
+	// a deposit of its own is an alarm of its own
+	later := world.depositMessage(testMailIngestMessage("Later", "body"))
+	later.slotGone = true
+	world.ingest(ingestor)
+	want = append(want, MailIngestAlarm{Kind: MailIngestAlarmUnopened, RepoId: world.repoId, DepositorId: world.receiverId, MessageId: later.id})
+	requireAlarms("with another that does not open")
 }
 
 // The depositor is judged per deposit: a reader's receipt ref is never opened or consumed, a depositor with no right
@@ -1062,6 +1200,55 @@ func TestMailIngestRunAsksForItsWatchUntilOneStands(t *testing.T) {
 	}
 }
 
+// A device started before it held the mailbox's key is refused its watch. It asks again RetryInterval on, and from then
+// on a deposit's hint brings its pass. Before, a watch refused at the start stood refused for the ingestor's life, and
+// mail waited for the hourly resync.
+func TestMailIngestRunAsksAgainForARefusedWatch(t *testing.T) {
+	world := newMailIngestTestWorld(t)
+	world.repo.failWatch = fmt.Errorf("%w: no generation of the repo is held", ErrGkmUnavailable)
+	clock := newTestConfigClock()
+	settings := DefaultMailIngestSettings()
+	settings.MinPassInterval = 0
+	ingested := make(chan Id, 4)
+	ingestor := world.ingestor(func(args *MailIngestArgs) {
+		args.Settings = settings
+		args.Clock = clock
+		args.Message = func(message *MailMessage) { ingested <- message.Id }
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ingestor.Run(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-done
+		if wake, watchCount, watchStopCount, _ := world.repo.watching(); wake != nil || watchCount != watchStopCount {
+			t.Errorf("%d of %d watches stopped at the end", watchStopCount, watchCount)
+		}
+	}()
+	if armed := <-clock.armed; armed != settings.RetryInterval {
+		t.Fatalf("after a refused watch the next pass is armed %s on, not %s", armed, settings.RetryInterval)
+	}
+	if wake, watchCount, _, _ := world.repo.watching(); wake != nil || watchCount != 0 {
+		t.Fatalf("a refused watch stands, %d made", watchCount)
+	}
+	clock.Advance(settings.RetryInterval)
+	if armed := <-clock.armed; armed != settings.ResyncInterval {
+		t.Fatalf("with its watch the next pass is armed %s on, not the resync's %s", armed, settings.ResyncInterval)
+	}
+	wake, watchCount, _, _ := world.repo.watching()
+	if wake == nil || watchCount != 1 {
+		t.Fatalf("the second pass made %d watches", watchCount)
+	}
+	deposit := world.depositMessage(testMailIngestMessage("Announced", "body"))
+	wake()
+	if id := <-ingested; id != deposit.id {
+		t.Errorf("the woken pass ingested another deposit")
+	}
+}
+
 // The ACL-backed authority refuses with no engine or no installed state, so an unbound ingestor ingests nothing.
 func TestMailIngestAclAuthorityFailsClosedWithNoState(t *testing.T) {
 	var absent *MailIngestAclAuthority
@@ -1221,6 +1408,51 @@ func TestMailIngestOwnerBoundRepoKeepsItsShareReaderAReceiptDepositor(t *testing
 	}
 	if world.repo.standingCount(friend) != 1 || len(world.repo.consumes) != 1 || world.repo.consumes[0].depositorId != receiver || len(world.alarms) != 0 {
 		t.Errorf("standing receipts %d, consumes %+v, alarms %v", world.repo.standingCount(friend), world.repo.consumes, world.alarmKinds())
+	}
+}
+
+// A mail receiver that its member lets read the mailbox too, as the network's indexer enclave (ENC-4, DESIGN-COMPUTE
+// §11.10), goes on depositing mail the owner's device ingests, and its read receipts beside it are left for the record.
+func TestMailIngestTakesTheMailOfAReceiverThatReads(t *testing.T) {
+	fixture := newAclTestFixture()
+	owner := fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	other := fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	tag := fixture.tag(other)
+	laptop, reader := fixture.invitedDevice(owner), fixture.agent(other, tag)
+	mailboxId, mailbox := fixture.repo(protocol.RepoKind_REPO_KIND_MAILBOX, owner)
+	mailbox.ConsentedSidecarIds = [][]byte{laptop.Bytes()}
+	fixture.rule([]Id{tag}, []*protocol.AclTarget{aclRepoTarget(mailboxId)}, protocol.AclAction_ACL_ACTION_DEPOSIT)
+	if class := mailIngestTestAclAuthority(t, laptop, fixture.state(t)).DepositorClass(mailboxId, reader, nil); class != MailDepositorMail {
+		t.Fatalf("before the share its subject is depositor class %d", class)
+	}
+	mailbox.Shares = []*protocol.AclRepoShareRow{{Subject: reader.Bytes(), Signer: laptop.Bytes(), At: fixture.next()}}
+	state := fixture.state(t)
+	authority := mailIngestTestAclAuthority(t, laptop, state)
+	pin := state.Pin()
+	if class := authority.DepositorClass(mailboxId, reader, pin); class != MailDepositorMailAndReceipts {
+		t.Fatalf("the share's subject is depositor class %d", class)
+	}
+	if outcome := mailSendMayDeposit(state, reader, mailboxId, aclTestNow); outcome != MailSendDelivered {
+		t.Fatalf("the receiver's deposit answers %s", outcome)
+	}
+
+	world := newMailIngestTestWorld(t)
+	world.repoId = mailboxId
+	world.depositAt(reader, []byte("a read receipt batch, which is the record's"), pin)
+	message := testMailIngestMessage("Hello", "body")
+	received := world.depositAt(reader, testMailIngestPlaintext(t, message, testMailIngestTrailer(reader, message)), pin)
+	pass := world.ingest(world.ingestor(func(args *MailIngestArgs) {
+		args.SidecarId = laptop
+		args.Authority = authority
+	}))
+	if pass.Ingested != 1 || pass.Consumed != 1 || pass.Refused != 0 {
+		t.Fatalf("pass %+v", pass)
+	}
+	if world.store.file(MailMessagePath(MailYearMonthOf(testMailIngestReceiveMillis), received.id)) == nil {
+		t.Errorf("no m/ file for the reader's mail among %v", world.store.paths())
+	}
+	if world.repo.standingCount(reader) != 1 || len(world.alarms) != 0 {
+		t.Errorf("standing receipts %d, alarms %v", world.repo.standingCount(reader), world.alarmKinds())
 	}
 }
 

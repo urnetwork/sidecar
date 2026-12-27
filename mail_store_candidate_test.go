@@ -8,6 +8,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -88,6 +89,59 @@ func TestMailStoreCandidatePairedService(t *testing.T) {
 		pair.link.set(true, false)
 		if _, err := read(); err == nil {
 			t.Fatal("answered after unpairing")
+		}
+	}
+}
+
+// The mailbox member's own standing pair asks too, though nobody consents a paired admission (D-ACL-29), and learns only
+// the candidate's answer: the calls that ask for consent still refuse it. An unpaired one, a suspended one and another
+// member's pair learn nothing.
+func TestMailStoreCandidateAnswersTheMembersOwnPair(t *testing.T) {
+	receiver := newMailBurnerTestWorld(t)
+	instance, _, _ := enrolledInstance(t)
+	daemon := newTestStorageSidecar(t, instance, receiver.device)
+	daemon.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	defer daemon.RegisterStorageStatusSource("test-space", func(state *SidecarStorageState) { state.FreeBytes = 16384 })()
+	receiver.client.sidecar = daemon
+	receiver.client.settings.Profile = MailHostProfileDaemon
+	fixture := receiver.repos.fixture
+	pairOf := func(memberId Id) Id {
+		pairId := fixture.device(memberId, receiver.device.Bytes())
+		fixture.view.sidecars[pairId].Row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PAIRED)
+		return pairId
+	}
+	ownId, unpairedId, suspendedId, otherId := pairOf(receiver.member), pairOf(receiver.member), pairOf(receiver.member), pairOf(fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER))
+	fixture.view.sidecars[unpairedId].Row.RevokedAt = fixture.next()
+	fixture.rows.Suspensions = append(fixture.rows.Suspensions, &protocol.AclSuspension{Subject: suspendedId.Bytes(), SuspendId: NewId().Bytes()})
+	receiver.repos.rebuild()
+	engine := NewAclEngine(receiver.device, nil, nil, nil)
+	if err := engine.Install(receiver.repos.state(), nil); err != nil {
+		t.Fatal(err)
+	}
+	binding, _, err := receiver.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound := *binding
+	bound.Engine = engine
+	receiver.client.Bind(&bound)
+	ask := func(peerId Id) (*mailStoreCandidateReply, *mailStoreCandidateRequest, error) {
+		request := &mailStoreCandidateRequest{SidecarId: receiver.device, Nonce: bytes.Repeat([]byte{7}, 16)}
+		ctx := WithStoragePeer(t.Context(), &StoragePeer{NetworkId: testNetworkId, ClientId: NewId(), SidecarId: peerId, Class: StoragePeerPaired})
+		if peerId == ownId {
+			if err := receiver.client.remotePeerConsented(ctx); !errors.Is(err, ErrMailVaultNotConsented) {
+				t.Errorf("a pair is consented: %v", err)
+			}
+		}
+		answer, err := receiver.client.serveStoreCandidate(ctx, request)
+		return answer, request, err
+	}
+	if answer, request, err := ask(ownId); err != nil || !request.matches(answer) || answer.FreeBytes != 16384 {
+		t.Errorf("the member's own pair: %+v: %v", answer, err)
+	}
+	for name, peerId := range map[string]Id{"unpaired": unpairedId, "suspended": suspendedId, "another member's": otherId, "unknown": NewId()} {
+		if _, _, err := ask(peerId); !errors.Is(err, ErrMailVaultNotConsented) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

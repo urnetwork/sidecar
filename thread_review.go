@@ -46,19 +46,47 @@ type ThreadReviewRow struct {
 	SourceRunId   string `json:"sourceRunId,omitempty"`
 	SourceAgentId string `json:"sourceAgentId,omitempty"`
 	HarnessThreadView
-	Revision     string           `json:"revision"`
-	Source       string           `json:"source"`
-	From         ThreadReviewFrom `json:"from"`
-	AgeMillis    int64            `json:"ageMillis"`
-	Amber        bool             `json:"amber"`
-	ClosedMillis int64            `json:"closedMillis,omitempty"`
+	Revision  string           `json:"revision"`
+	Source    string           `json:"source"`
+	From      ThreadReviewFrom `json:"from"`
+	AgeMillis int64            `json:"ageMillis"`
+	// How old the remote-tracking refs were that judged the work, 0 where the host's own heads did (§36.7's fresh).
+	RefsAgeMillis int64 `json:"refsAgeMillis,omitempty"`
+	Amber         bool  `json:"amber"`
+	ClosedMillis  int64 `json:"closedMillis,omitempty"`
 	// what closed it, one of threadEvidenceNames, beside Closed's words
 	Evidence string `json:"evidence,omitempty"`
 	// A waiting action was dropped, and the device that asked for it hasn't said yet what became of it.
-	Unconfirmed        bool                    `json:"unconfirmed,omitempty"`
-	RestoreUntilMillis int64                   `json:"restoreUntilMillis,omitempty"`
-	Device             string                  `json:"device,omitempty"`
-	Question           *HarnessQuestionRequest `json:"question,omitempty"`
+	Unconfirmed        bool   `json:"unconfirmed,omitempty"`
+	RestoreUntilMillis int64  `json:"restoreUntilMillis,omitempty"`
+	Device             string `json:"device,omitempty"`
+	// "Get the branch": what brings a run's branch in the person's store to a clone of their own (§43.12).
+	Fetch    string                  `json:"fetch,omitempty"`
+	Question *HarnessQuestionRequest `json:"question,omitempty"`
+}
+
+// How long the thread has waited, as a terminal's row says it: "8d", "3h" or "12m", "" where it ages no more.
+func (self *ThreadReviewRow) Age() string {
+	if self.AgeMillis <= 0 {
+		return ""
+	}
+	return harnessThreadAge(time.Duration(self.AgeMillis) * time.Millisecond)
+}
+
+// What a terminal's row says of the work beside where it is: that it can vanish with a temporary folder, how old the
+// remote-tracking refs were that judged it, and what brings its branch to the person's own clone.
+func (self *ThreadReviewRow) Marks() []string {
+	marks := []string{}
+	if self.AtRisk {
+		marks = append(marks, "at risk in a temporary folder")
+	}
+	if 0 < self.RefsAgeMillis {
+		marks = append(marks, "remote refs read "+harnessThreadAge(time.Duration(self.RefsAgeMillis)*time.Millisecond)+" ago")
+	}
+	if self.Fetch != "" {
+		marks = append(marks, "get the branch: "+self.Fetch)
+	}
+	return marks
 }
 
 // The short identity used by a row, the CLI and its ID parameter.
@@ -108,6 +136,7 @@ var threadEvidenceNames = map[ThreadEvidence]string{
 	ThreadEvidenceReachable: "merged", ThreadEvidenceMergedPullRequest: "pull_request_merged", ThreadEvidencePatchIds: "merged",
 	ThreadEvidenceDiffPatchId: "merged", ThreadEvidencePushed: "pushed", ThreadEvidenceSettled: "settled", ThreadEvidenceDropped: "dropped",
 	ThreadEvidenceFinished: "finished", ThreadEvidenceCleared: "cleared", ThreadEvidenceTakenBack: "taken_back", ThreadEvidenceStarted: "started",
+	ThreadEvidenceNotOpen: "dropped",
 }
 
 // See ThreadReviewFrom.
@@ -142,8 +171,15 @@ func threadReviewOf(v *ThreadVersion, now time.Time, settings *ThreadSettings) *
 		row.SourceRunId = t.Source.RunId.String()
 		row.SourceAgentId = t.Source.AgentId.String()
 	}
-	if t.Source.SidecarId != nil {
-		row.Device = threadReviewId(*t.Source.SidecarId)
+	if t.Kind == ThreadKindWork && (t.What == ThreadWhatChildBranch || t.What == ThreadWhatPullRequest) && t.State.Counted() && !t.Unverified {
+		row.Fetch = gitFetchCommand(t.Where.Repository, t.Where.Branch)
+	}
+	if holder := threadHolder(v); holder != (Id{}) {
+		row.Device = threadReviewId(holder)
+	}
+	if t.State.Counted() && 0 < t.Where.RefsReadMillis {
+		// refs read this very moment, or by a clock that is ahead, still are the refs' word and not the host's
+		row.RefsAgeMillis = max(now.UnixMilli()-t.Where.RefsReadMillis, 1)
 	}
 	if !t.State.Counted() {
 		if t.Close == nil {
@@ -189,13 +225,23 @@ func threadReviewForPrograms(records []*ThreadVersion, questions []*HarnessQuest
 	old := map[string]*ThreadReviewGroup{}
 	seen := map[Id]bool{}
 	live := map[string]bool{}
+	// a waiting question the person dropped on another device, by the thread it was filed as
+	gone := map[string]bool{}
+	for _, v := range records {
+		if v != nil && v.Thread != nil && v.Thread.What == ThreadWhatAsked && v.Thread.State == ThreadStateDropped {
+			gone[v.Thread.Where.Message] = true
+		}
+	}
 	for _, request := range questions {
 		if request == nil || len(request.Questions) == 0 || seen[request.Id] {
 			continue
 		}
+		if !slices.ContainsFunc(harnessQuestionThreadMessages(request), func(message string) bool { return !gone[message] }) {
+			continue
+		}
 		seen[request.Id] = true
-		for i := range request.Questions {
-			live[fmt.Sprintf("%s/%d", request.Id, i)] = true
+		for _, message := range harnessQuestionThreadMessages(request) {
+			live[message] = true
 		}
 		id := threadReviewId(request.Id)
 		age := time.Duration(0)
@@ -333,20 +379,25 @@ func (self *Harness) threadReviewQuestions() []*HarnessQuestionRequest {
 	if self.questions == nil {
 		return nil
 	}
-	active := func() map[Id]Id {
+	// active is by question, and one agent's run may wait on several
+	type asker struct {
+		agentId Id
+		runId   Id
+	}
+	askers := func() map[asker]bool {
 		self.questions.stateLock.Lock()
 		defer self.questions.stateLock.Unlock()
-		ids := map[Id]Id{}
-		for run, wait := range self.questions.active {
+		found := map[asker]bool{}
+		for _, wait := range self.questions.active {
 			if wait.ready && !wait.stopping && wait.answer == nil {
-				ids[run] = wait.request.AgentId
+				found[asker{agentId: wait.request.AgentId, runId: wait.request.RunId}] = true
 			}
 		}
-		return ids
+		return found
 	}()
 	var requests []*HarnessQuestionRequest
-	for run, agent := range active {
-		requests = append(requests, self.PendingQuestions(agent, run)...)
+	for one := range askers {
+		requests = append(requests, self.PendingQuestions(one.agentId, one.runId)...)
 	}
 	return requests
 }
@@ -361,11 +412,13 @@ func (self *Harness) ThreadReview(ctx context.Context) (*ThreadReview, error) {
 	if err != nil {
 		return nil, err
 	}
+	self.threads.work.drops.notice(versions)
 	backlogs, err := readThreadBacklogs(self.threads.reminders.local)
 	if err != nil {
 		return nil, err
 	}
 	review := threadReviewForPrograms(versions, self.threadReviewQuestions(), store.Now(), store.Settings(), backlogs, self.reviewPrograms(ctx, versions))
+	self.nameThreadSources(ctx, review, versions)
 	if err := self.threads.reminders.decorate(review); err != nil {
 		return nil, err
 	}
@@ -385,8 +438,16 @@ func (self *harnessThreads) notifyReview() {
 	}
 }
 
-// Register before reading, so an answer or store append racing the read can't be missed. Bounded polling
-// also observes remote updates, expiry and the amber deadline without scanning a folder or retaining a badge.
+// What a thread store hears of the person's other devices. A store that hears nothing does not implement it.
+type threadArrivals interface {
+	// Calls arrived as entries reach this device's copy of the person's vault, until the returned function is called. The
+	// call must not block.
+	threadArrivals(arrived func()) (func(), error)
+}
+
+// Register before reading, so an answer or store append racing the read can't be missed. What another device wrote
+// wakes the wait as it arrives. Bounded polling also observes expiry and the amber deadline, without scanning a folder
+// or retaining a badge.
 func (self *Harness) WatchThreads(ctx context.Context, after string) (*ThreadReview, error) {
 	if self == nil || self.threads == nil {
 		return nil, ErrThreadVaultUnavailable
@@ -398,6 +459,18 @@ func (self *Harness) WatchThreads(ctx context.Context, after string) (*ThreadRev
 	if closed {
 		return nil, ErrThreadVaultUnavailable
 	}
+	arrived := make(chan struct{}, 1)
+	if store, ok := threads.store.(threadArrivals); ok && after != "" {
+		// with no vault to follow yet, the bounded wait reads again
+		if stop, err := store.threadArrivals(func() {
+			select {
+			case arrived <- struct{}{}:
+			default:
+			}
+		}); err == nil {
+			defer stop()
+		}
+	}
 	review, err := self.ThreadReview(ctx)
 	if err != nil || after == "" || review.Cursor != after {
 		return review, err
@@ -405,17 +478,36 @@ func (self *Harness) WatchThreads(ctx context.Context, after string) (*ThreadRev
 	done := make(chan struct{})
 	stop := self.clock.AfterFunc(self.settings.DaemonViewWait, func() { close(done) })
 	defer stop()
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-changed:
-	case <-done:
+	for {
+		more := false
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-changed:
+		case <-done:
+		case <-arrived:
+			more = true
+			gathered := make(chan struct{})
+			stopGathering := self.clock.AfterFunc(threads.store.Settings().ArrivalDelay, func() { close(gathered) })
+			select {
+			case <-ctx.Done():
+				stopGathering()
+				return nil, ctx.Err()
+			case <-changed:
+			case <-done:
+			case <-gathered:
+			}
+			stopGathering()
+		}
+		threads.stateLock.Lock()
+		closed = threads.closed
+		threads.stateLock.Unlock()
+		if closed {
+			return nil, ErrThreadVaultUnavailable
+		}
+		// what arrived is most often no thread, and then the wait goes on
+		if review, err = self.ThreadReview(ctx); !more || err != nil || review.Cursor != after {
+			return review, err
+		}
 	}
-	threads.stateLock.Lock()
-	closed = threads.closed
-	threads.stateLock.Unlock()
-	if closed {
-		return nil, ErrThreadVaultUnavailable
-	}
-	return self.ThreadReview(ctx)
 }

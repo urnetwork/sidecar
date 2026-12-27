@@ -9,8 +9,7 @@
 //	the compute part    the tier's compute credits, 5, 15 or 70: the ledger's TierPlans (QD-702)
 //
 // So a grant follows the cheapest price: a pricier seller, a longer month or a bigger shape is paid from the allowance.
-// The renewal reserves the mail enclave's month from the grant first (§48.13, at M14, tier-month-reserve-shapes), and
-// without a mail enclave the whole grant is credit to spend (Q-TIER-2). A grant is a subscription lot, drawn as §9.4
+// The renewal reserves the mail enclave's month from the grant first (§48.13; compute_tier_reserve.go), and without a mail enclave the whole grant is credit to spend (Q-TIER-2). A grant is a subscription lot, drawn as §9.4
 // orders lots; it carries over and, like every credit since CO-140, lasts until the balance expires, a year after the
 // last credit added, each grant restarting that year (D-TIER-15 as amended 2026-12-16, D-TIER-39; the expiry is
 // tier-credit-expiry's).
@@ -165,4 +164,18 @@ func ComputeTierPlanChange(newGrantNanoUsd int64, oldGrantNanoUsd int64, period 
 	deduction := new(big.Int).Mul(big.NewInt(oldGrantNanoUsd), big.NewInt(unused))
 	deduction.Quo(deduction, big.NewInt(period))
 	return max(newGrantNanoUsd-deduction.Int64(), 0)
+}
+
+// What a move from oldGrant's tier up to newGrant's within a month that keeps its end credits, as Stripe makes one
+// (§48.6): the difference of the two tiers' grants for the rest of the period, unused of period, which is the part of
+// their prices' difference the move charges. A new period paid at once, as the App Store's, is
+// ComputeTierPlanChange's: there the new tier's whole month is charged and credited. Nothing below zero, and nothing
+// for a move outside the period. Exact: the product is taken in 128 bits.
+func ComputeTierRestOfMonth(newGrantNanoUsd int64, oldGrantNanoUsd int64, period int64, unused int64) int64 {
+	if period <= 0 || unused <= 0 || newGrantNanoUsd <= oldGrantNanoUsd {
+		return 0
+	}
+	credit := new(big.Int).Sub(big.NewInt(newGrantNanoUsd), big.NewInt(oldGrantNanoUsd))
+	credit.Mul(credit, big.NewInt(min(unused, period)))
+	return credit.Quo(credit, big.NewInt(period)).Int64()
 }

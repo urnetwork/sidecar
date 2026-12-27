@@ -176,13 +176,13 @@ func (self *harnessSessionNode) with(entry *HarnessPiEntry, item []byte, textSha
 			node.archived = &archived
 		}
 	}
-	node.recordedWork = nil
 	if node.recorded != nil {
 		recorded := *node.recorded
 		recorded.workEntry = nil
 		node.recorded = &recorded
 	}
-	swapped := &harnessSessionNode{node: &node, journaled: &journaled, native: self.native, textSha256: textSha256}
+	swapped := &harnessSessionNode{node: &node, journaled: &journaled, native: self.native, textSha256: textSha256,
+		continuedLogId: self.continuedLogId}
 	swapped.shape.Store(self.shape.Load())
 	return swapped
 }

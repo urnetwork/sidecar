@@ -82,6 +82,11 @@ type FakeAppStoreSettings struct {
 	Currency     string
 	// URnetwork Pro's subscription group, which the compute tiers join above Pro (§48.6, D-TIER-18): synthetic.
 	ProGroupId string
+	// The subscriptions App Store Connect lists (stores_catalog.go); empty sells whatever a purchase names.
+	Products []*FakeStoreProduct
+	// Whether a subscription's renewal info says why it ended (expirationIntent), as Apple's does once it has: 1 where
+	// the person turned renewal off, 2 where the charge still failed past its billing grace. Off, no reason is given.
+	NamesExpirationIntent bool
 }
 
 // The defaults, the only place one is set.
@@ -116,8 +121,11 @@ type FakeApplePurchase struct {
 	AppAccountToken string
 	// The Apple Account in the app that pays, by label: its appTransactionId is one per label.
 	Payer string
-	// The price in milliunits of the storefront's currency, as Apple writes it: 9990 for 9.99.
+	// The price in milliunits of the storefront's currency, as Apple writes it: 9990 for 9.99. A listed product's is
+	// its listing's.
 	Price int64
+	// The Apple Account's storefront, by its code; empty takes the settings'.
+	Storefront string
 }
 
 // One transaction as the store holds it; the claims of its signed payload.
@@ -140,7 +148,9 @@ type FakeAppleTransaction struct {
 	RevocationDate    time.Time
 	RevocationReason  int
 	Finished          bool
-	ownershipType     string
+	// The storefront it was bought in, by its code.
+	Storefront    string
+	ownershipType string
 }
 
 // A subscription's renewal state, by its original transaction.
@@ -155,14 +165,20 @@ type fakeAppleRenewal struct {
 	startDate             time.Time
 	// in Apple's billing retry, the last renewal unbilled
 	billingRetry bool
+	// ended at its last period's end
+	expired bool
 }
 
 // See the file header.
 type FakeAppStore struct {
+	// Every request it took, and the faults armed on them (stores_traffic.go).
+	*FakeStoreTraffic
+
 	settings      *FakeStoresSettings
 	apple         *FakeAppStoreSettings
 	seed          string
 	clock         sidecar.Clock
+	bearerClock   sidecar.Clock
 	root          *x509.Certificate
 	intermediate  *x509.Certificate
 	leaf          *x509.Certificate
@@ -208,7 +224,7 @@ func fakeAppleCertificate(seed string, label string, serial int64, subject strin
 	return x509.ParseCertificate(der)
 }
 
-func newFakeAppStore(settings *FakeStoresSettings, seed string, clock sidecar.Clock) (*FakeAppStore, error) {
+func newFakeAppStore(settings *FakeStoresSettings, seed string, clock sidecar.Clock, bearerClock sidecar.Clock) (*FakeAppStore, error) {
 	rootKey, err := fakeP256Key(seed, "apple root")
 	if err != nil {
 		return nil, err
@@ -238,20 +254,22 @@ func newFakeAppStore(settings *FakeStoresSettings, seed string, clock sidecar.Cl
 		return nil, err
 	}
 	self := &FakeAppStore{
-		settings:      settings,
-		apple:         settings.AppStore,
-		seed:          seed,
-		clock:         clock,
-		root:          root,
-		intermediate:  intermediate,
-		leaf:          leaf,
-		leafKey:       leafKey,
-		apiKey:        apiKey,
-		apiKeyId:      strings.ToUpper(fmt.Sprintf("%x", fakeBytes(seed, "apple api key id", 5))),
-		issuerId:      sidecarIdOf(fakeBytes(seed, "apple issuer id", 16)).String(),
-		notifications: newFakeStoreNotifications(settings, clock),
-		notBuilt:      newFakeStoreNotBuilt("App Store"),
-		renewals:      map[string]*fakeAppleRenewal{},
+		FakeStoreTraffic: newFakeStoreTraffic(settings, clock),
+		settings:         settings,
+		apple:            settings.AppStore,
+		seed:             seed,
+		clock:            clock,
+		bearerClock:      bearerClock,
+		root:             root,
+		intermediate:     intermediate,
+		leaf:             leaf,
+		leafKey:          leafKey,
+		apiKey:           apiKey,
+		apiKeyId:         strings.ToUpper(fmt.Sprintf("%x", fakeBytes(seed, "apple api key id", 5))),
+		issuerId:         sidecarIdOf(fakeBytes(seed, "apple issuer id", 16)).String(),
+		notifications:    newFakeStoreNotifications(settings, clock),
+		notBuilt:         newFakeStoreNotBuilt("App Store"),
+		renewals:         map[string]*fakeAppleRenewal{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /inApps/v1/transactions/{id}", self.authorized(self.serveTransaction))
@@ -261,7 +279,7 @@ func newFakeAppStore(settings *FakeStoresSettings, seed string, clock sidecar.Cl
 		// never a 404, which reads as a transaction the store does not hold (FakeStoreNotBuiltCode)
 		writeFakeAppleError(writer, http.StatusNotImplemented, FakeAppStoreNotBuiltErrorCode, self.notBuilt.record(request, ""))
 	})
-	self.server = newFakeStoreServer(mux)
+	self.server = newFakeStoreServer(self.FakeStoreTraffic.wrap(mux))
 	return self, nil
 }
 
@@ -412,6 +430,10 @@ func (self *FakeAppStore) appTransactionId(payer string) string {
 
 // The transaction's claims, as its signed payload holds them, signed now.
 func (self *FakeAppStore) transactionClaims(transaction *FakeAppleTransaction, signedAt time.Time) map[string]any {
+	storefront := FakeStorefrontOf(transaction.Storefront)
+	if storefront == nil {
+		storefront = &FakeStorefront{Code: self.apple.Storefront, Id: self.apple.StorefrontId, Currency: self.apple.Currency}
+	}
 	claims := map[string]any{
 		"transactionId":         transaction.TransactionId,
 		"originalTransactionId": transaction.OriginalTransactionId,
@@ -425,10 +447,10 @@ func (self *FakeAppStore) transactionClaims(transaction *FakeAppleTransaction, s
 		"signedDate":            signedAt.UnixMilli(),
 		"environment":           self.apple.Environment,
 		"transactionReason":     transaction.TransactionReason,
-		"storefront":            self.apple.Storefront,
-		"storefrontId":          self.apple.StorefrontId,
+		"storefront":            storefront.Code,
+		"storefrontId":          storefront.Id,
 		"price":                 transaction.Price,
-		"currency":              self.apple.Currency,
+		"currency":              storefront.Currency,
 		"appTransactionId":      transaction.AppTransactionId,
 	}
 	if transaction.AppAccountToken != "" {
@@ -449,8 +471,8 @@ func (self *FakeAppStore) transactionClaims(transaction *FakeAppleTransaction, s
 	return claims
 }
 
-// A subscription's renewal claims, signed now.
-func (self *FakeAppStore) renewalClaims(renewal *fakeAppleRenewal, signedAt time.Time) map[string]any {
+// A subscription's renewal claims, signed now. Called with the lock.
+func (self *FakeAppStore) renewalClaimsWithLock(renewal *fakeAppleRenewal, signedAt time.Time) map[string]any {
 	claims := map[string]any{
 		"originalTransactionId":       renewal.originalTransactionId,
 		"productId":                   renewal.productId,
@@ -468,6 +490,14 @@ func (self *FakeAppStore) renewalClaims(renewal *fakeAppleRenewal, signedAt time
 	}
 	if renewal.appAccountToken != "" {
 		claims["appAccountToken"] = renewal.appAccountToken
+	}
+	if latest := self.latestWithLock(renewal.originalTransactionId); latest != nil && self.apple.NamesExpirationIntent {
+		switch {
+		case renewal.autoRenewStatus == 0 && !signedAt.Before(latest.ExpiresDate):
+			claims["expirationIntent"] = 1
+		case renewal.billingRetry && !signedAt.Before(latest.ExpiresDate.Add(self.apple.BillingGrace)):
+			claims["expirationIntent"] = 2
+		}
 	}
 	return claims
 }
@@ -509,12 +539,15 @@ func (self *FakeAppStore) notifyWithLock(notificationType string, subtype string
 	}
 	data["signedTransactionInfo"] = signedTransaction
 	if renewal, ok := self.renewals[transaction.OriginalTransactionId]; ok {
-		signedRenewal, err := self.sign(self.renewalClaims(renewal, now))
+		signedRenewal, err := self.sign(self.renewalClaimsWithLock(renewal, now))
 		if err != nil {
 			return err
 		}
 		data["signedRenewalInfo"] = signedRenewal
 		data["status"] = 1
+		if renewal.expired {
+			data["status"] = 2
+		}
 	}
 	self.idCount += 1
 	uuid := sidecarIdOf(fakeBytes(self.seed, fmt.Sprintf("apple notification %d", self.idCount), 16)).String()
@@ -590,6 +623,10 @@ func (self *FakeAppStore) Subscribe(purchase *FakeApplePurchase) (*FakeAppleTran
 	if purchase == nil || purchase.ProductId == "" || purchase.Payer == "" || purchase.SubscriptionGroupId == "" {
 		return nil, fmt.Errorf("%w: a subscription names its product, group and payer", ErrFakeStoreState)
 	}
+	price, periodMonths, err := self.listed(purchase.ProductId, purchase.SubscriptionGroupId, purchase.Storefront, purchase.Price)
+	if err != nil {
+		return nil, err
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	now := self.clock.Now()
@@ -600,14 +637,15 @@ func (self *FakeAppStore) Subscribe(purchase *FakeApplePurchase) (*FakeAppleTran
 		WebOrderLineItemId:    self.newIdWithLock("line"),
 		ProductId:             purchase.ProductId,
 		SubscriptionGroupId:   purchase.SubscriptionGroupId,
+		Storefront:            purchase.Storefront,
 		Type:                  FakeAppleTypeAutoRenewing,
 		PurchaseDate:          now,
 		OriginalPurchaseDate:  now,
-		ExpiresDate:           now.AddDate(0, self.apple.SubscriptionPeriodMonths, 0),
+		ExpiresDate:           now.AddDate(0, periodMonths, 0),
 		AppAccountToken:       purchase.AppAccountToken,
 		AppTransactionId:      self.appTransactionId(purchase.Payer),
 		TransactionReason:     "PURCHASE",
-		Price:                 purchase.Price,
+		Price:                 price,
 		ownershipType:         "PURCHASED",
 	}
 	self.transactions = append(self.transactions, transaction)
@@ -681,20 +719,25 @@ func (self *FakeAppStore) renewWithLock(originalTransactionId string, subtype st
 	if renewal.autoRenewStatus != 1 {
 		return nil, fmt.Errorf("%w: auto-renew is off", ErrFakeStoreState)
 	}
+	price, periodMonths, err := self.listed(renewal.autoRenewProductId, latest.SubscriptionGroupId, latest.Storefront, latest.Price)
+	if err != nil {
+		return nil, err
+	}
 	transaction := &FakeAppleTransaction{
 		TransactionId:         self.newIdWithLock("transaction"),
 		OriginalTransactionId: originalTransactionId,
 		WebOrderLineItemId:    self.newIdWithLock("line"),
 		ProductId:             renewal.autoRenewProductId,
 		SubscriptionGroupId:   latest.SubscriptionGroupId,
+		Storefront:            latest.Storefront,
 		Type:                  FakeAppleTypeAutoRenewing,
 		PurchaseDate:          latest.ExpiresDate,
 		OriginalPurchaseDate:  latest.OriginalPurchaseDate,
-		ExpiresDate:           latest.ExpiresDate.AddDate(0, self.apple.SubscriptionPeriodMonths, 0),
+		ExpiresDate:           latest.ExpiresDate.AddDate(0, periodMonths, 0),
 		AppAccountToken:       latest.AppAccountToken,
 		AppTransactionId:      latest.AppTransactionId,
 		TransactionReason:     "RENEWAL",
-		Price:                 latest.Price,
+		Price:                 price,
 		ownershipType:         "PURCHASED",
 	}
 	self.transactions = append(self.transactions, transaction)
@@ -716,6 +759,13 @@ func (self *FakeAppStore) Upgrade(originalTransactionId string, productId string
 	if latest == nil || !ok {
 		return nil, ErrFakeStoreUnknown
 	}
+	price, periodMonths, err := self.listed(productId, latest.SubscriptionGroupId, latest.Storefront, price)
+	if err != nil {
+		return nil, err
+	}
+	if from, to := fakeStoreProductOf(self.apple.Products, latest.ProductId), fakeStoreProductOf(self.apple.Products, productId); from != nil && to != nil && to.GroupLevel <= from.GroupLevel {
+		return nil, fmt.Errorf("%w: %s is not above %s in its group", ErrFakeStoreState, productId, latest.ProductId)
+	}
 	now := self.clock.Now()
 	latest.IsUpgraded = true
 	transaction := &FakeAppleTransaction{
@@ -724,10 +774,11 @@ func (self *FakeAppStore) Upgrade(originalTransactionId string, productId string
 		WebOrderLineItemId:    self.newIdWithLock("line"),
 		ProductId:             productId,
 		SubscriptionGroupId:   latest.SubscriptionGroupId,
+		Storefront:            latest.Storefront,
 		Type:                  FakeAppleTypeAutoRenewing,
 		PurchaseDate:          now,
 		OriginalPurchaseDate:  latest.OriginalPurchaseDate,
-		ExpiresDate:           now.AddDate(0, self.apple.SubscriptionPeriodMonths, 0),
+		ExpiresDate:           now.AddDate(0, periodMonths, 0),
 		AppAccountToken:       latest.AppAccountToken,
 		AppTransactionId:      latest.AppTransactionId,
 		TransactionReason:     "PURCHASE",
@@ -753,8 +804,70 @@ func (self *FakeAppStore) Downgrade(originalTransactionId string, productId stri
 	if latest == nil || !ok {
 		return ErrFakeStoreUnknown
 	}
+	if _, _, err := self.listed(productId, latest.SubscriptionGroupId, latest.Storefront, latest.Price); err != nil {
+		return err
+	}
+	if from, to := fakeStoreProductOf(self.apple.Products, latest.ProductId), fakeStoreProductOf(self.apple.Products, productId); from != nil && to != nil && from.GroupLevel <= to.GroupLevel {
+		return fmt.Errorf("%w: %s is not below %s in its group", ErrFakeStoreState, productId, latest.ProductId)
+	}
 	renewal.autoRenewProductId = productId
 	return self.notifyWithLock("DID_CHANGE_RENEWAL_PREF", "DOWNGRADE", latest)
+}
+
+// The price and period, in months, of productId in storefront: its listing's, or where the store lists nothing, price
+// and the settings' period. A product the store does not list in groupId, or does not sell in storefront, is unknown.
+func (self *FakeAppStore) listed(productId string, groupId string, storefront string, price int64) (int64, int, error) {
+	if storefront == "" {
+		storefront = self.apple.Storefront
+	} else if FakeStorefrontOf(storefront) == nil {
+		return 0, 0, fmt.Errorf("%w: no storefront %q", ErrFakeStoreUnknown, storefront)
+	}
+	if len(self.apple.Products) == 0 {
+		return price, self.apple.SubscriptionPeriodMonths, nil
+	}
+	product := fakeStoreProductOf(self.apple.Products, productId)
+	if product == nil || product.SubscriptionGroupId != groupId {
+		return 0, 0, fmt.Errorf("%w: the App Store lists no %q in the group %q", ErrFakeStoreUnknown, productId, groupId)
+	}
+	listedPrice, sold := product.Prices[storefront]
+	if !sold {
+		return 0, 0, fmt.Errorf("%w: %q is not sold in %s", ErrFakeStoreUnknown, productId, storefront)
+	}
+	return listedPrice, product.PeriodMonths, nil
+}
+
+// The person turns renewal off in the App Store's subscriptions page: the period paid for runs to its end, and
+// DID_CHANGE_RENEWAL_STATUS/AUTO_RENEW_DISABLED is queued.
+func (self *FakeAppStore) TurnOffRenewal(originalTransactionId string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	latest := self.latestWithLock(originalTransactionId)
+	renewal, ok := self.renewals[originalTransactionId]
+	if latest == nil || !ok {
+		return ErrFakeStoreUnknown
+	}
+	if renewal.autoRenewStatus != 1 {
+		return fmt.Errorf("%w: auto-renew is off", ErrFakeStoreState)
+	}
+	renewal.autoRenewStatus = 0
+	return self.notifyWithLock("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", latest)
+}
+
+// The last period of a subscription whose renewal is off ends: EXPIRED/VOLUNTARY queued. Refused while it renews and
+// before its period's end.
+func (self *FakeAppStore) Expire(originalTransactionId string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	latest := self.latestWithLock(originalTransactionId)
+	renewal, ok := self.renewals[originalTransactionId]
+	if latest == nil || !ok {
+		return ErrFakeStoreUnknown
+	}
+	if renewal.autoRenewStatus != 0 || renewal.expired || self.clock.Now().Before(latest.ExpiresDate) {
+		return fmt.Errorf("%w: the subscription renews, expired already, or is inside its period", ErrFakeStoreState)
+	}
+	renewal.expired = true
+	return self.notifyWithLock("EXPIRED", "VOLUNTARY", latest)
 }
 
 // Apple refunds transactionId: its revocation date set, REFUND queued.
@@ -862,7 +975,7 @@ func (self *FakeAppStore) checkBearer(bearer string) error {
 	if claims.Iss != self.issuerId || claims.Aud != "appstoreconnect-v1" || claims.Bid != self.apple.BundleId {
 		return errors.New("computetest: a bearer for another issuer, audience or app")
 	}
-	if claims.Exp <= self.clock.Now().Unix() || self.apple.BearerMaxLife < time.Duration(claims.Exp-claims.Iat)*time.Second {
+	if claims.Exp <= self.bearerClock.Now().Unix() || self.apple.BearerMaxLife < time.Duration(claims.Exp-claims.Iat)*time.Second {
 		return errors.New("computetest: a bearer past its life")
 	}
 	return nil
@@ -951,7 +1064,7 @@ func (self *FakeAppStore) serveSubscriptions(writer http.ResponseWriter, request
 		writeFakeAppleError(writer, http.StatusInternalServerError, 5000000, "The fake could not sign.")
 		return
 	}
-	signedRenewal, err := self.sign(self.renewalClaims(renewal, now))
+	signedRenewal, err := self.sign(self.renewalClaimsWithLock(renewal, now))
 	if err != nil {
 		writeFakeAppleError(writer, http.StatusInternalServerError, 5000000, "The fake could not sign.")
 		return

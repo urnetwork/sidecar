@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "date": "2026-12-24",
+  "source": "https://aws.amazon.com/ec2/pricing/on-demand/, https://aws.amazon.com/ebs/pricing/ and https://aws.amazon.com/vpc/pricing/: on demand, Linux, shared tenancy, in USD without tax",
+  "vm_nano_usd_per_hour": {
+    "eu-west-1": {"m6a.2xlarge": 385200000, "m6a.large": 96300000, "m6a.xlarge": 192600000},
+    "us-east-2": {"m6a.2xlarge": 345600000, "m6a.large": 86400000, "m6a.xlarge": 172800000}
+  },
+  "disk_gib_nano_usd_per_hour": {"eu-west-1": 120548, "us-east-2": 109590},
+  "address_nano_usd_per_hour": {"eu-west-1": 5000000, "us-east-2": 5000000}
+}

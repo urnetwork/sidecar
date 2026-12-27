@@ -115,12 +115,17 @@ type HookEvent struct {
 	TranscriptPath string
 	PermissionMode string
 	Model          string
-	ToolKind       HookToolKind
+	// Why the turn ended where an error of the harness's model API ended it, in the harness's own word; empty for a turn
+	// that ended by itself.
+	StopError string
+	ToolKind  HookToolKind
 	// The tool, the harness's MCP prefix stripped.
 	ToolName string
 	// The MCP server the tool is of, empty for the harness's own tool.
 	ToolServer string
 	ToolUseId  string
+	// A PostToolUse whose call failed or was interrupted: the harness gave the model an error in place of a result.
+	Failed bool
 	// SHA-256 of the RFC 8785 form of the tool's arguments, which the hook and the MCP call alike compute (MCP.md's
 	// reading 2). Nil with no arguments, or arguments that do not canonicalize.
 	ToolInputSha256 []byte
@@ -336,6 +341,10 @@ type HookEventParams struct {
 	Payload   json.RawMessage `json:"payload,omitempty"`
 	ByteCount int64           `json:"byte_count"`
 	Oversize  bool            `json:"oversize,omitempty"`
+	// The command was that of Grok Build's TUI's own file (hook_grok_tui.go).
+	Tui bool `json:"tui,omitempty"`
+	// GROK_HOME as the hook's process has it, "" for none: the TUI that runs the hook reads its own file there.
+	GrokHome string `json:"grok_home,omitempty"`
 }
 
 // What captures a hook event once it is bound, tainted and held (MCP-M3-19's Ingest). It runs after the ack's
@@ -356,6 +365,10 @@ type mcpHooks struct {
 	followers hookFollowers
 	// the network's status writer, nil for hookStatusWriterOf
 	statusWriterOf func(network McpNetwork) (HookStatusWriter, bool)
+	// whether Grok Build's TUI has its own entries under a GROK_HOME, nil for never
+	grokTuiInstalled func(grokHome string) bool
+	// hears of a run's events that no daemon took (hook_note.go)
+	missed HookMissedFunction
 }
 
 // Sets what holds a PreToolUse's paths (MCP-M3-20).
@@ -434,14 +447,22 @@ func (self *McpServer) DaemonMethods() []*sidecar.DaemonMethod {
 				if params.Attached.Wait {
 					return self.waitTask(ctx, call, params.Attached)
 				}
+				if params.Attached.Ask {
+					if reply := self.taskWaiting(call, params.Attached.Session); reply != nil {
+						return reply, nil
+					}
+					return nil, nil
+				}
 			}
 			reply := &HookFileReply{}
 			if err := self.handleHook(ctx, call.Hello, call.NetworkId, call.Sidecar, params, reply); err != nil {
+				reply.takeBack()
 				return nil, err
 			}
 			// UserPromptSubmit can report only a pending turn. A save
 			// takes precedence over that hint and consumes no task.
 			if len(reply.Saves) > 0 {
+				reply.settle(ctx, call.SessionDone)
 				return reply, nil
 			}
 			if params.reply != nil {
@@ -465,6 +486,9 @@ func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHell
 		return hookPayloadError("harness")
 	}
 	caller := self.binder.callerProcessOf(hello)
+	if self.grokTuiRepeats(caller, params) {
+		return nil
+	}
 	if params.Oversize || self.settings.Ingest.PayloadByteCount < int64(len(params.Payload)) {
 		return self.binder.gapProcess(ctx, network, caller, "oversize")
 	}
@@ -481,15 +505,44 @@ func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHell
 	takesTask := params.Attached != nil && params.validTask() && !params.Attached.Wait && !params.Attached.Sidecar
 	event.answerNeedsCapture = takesTask
 	event.noteAttached = func(ctx context.Context) {
-		self.noteAttached(ctx, networkId, hello, caller, event, params.Payload)
+		if reply != nil && 0 < len(reply.Saves) {
+			// the hook leaves after HookExitTimeout with whatever it was answered by then, so a wait that long would lose
+			// the person's saves: they go out at once, and the observation goes on without the hook
+			self.noteAttached(ctx, networkId, hello, caller, event, params.Payload, 0)
+			return
+		}
+		// a hook that takes the session's task stays for it; any other has HookExitTimeout, and the daemon goes on without it
+		attachedWait := self.settings.Ingest.HookExitTimeout
+		if params.Attached != nil && HookTakesTask(event) {
+			// the task goes to the session as this event left it
+			attachedWait = self.settings.Ingest.HookTaskTimeout
+		}
+		var ended sidecar.AgentThreadId
+		if params.Attached == nil && HookTakesTask(event) {
+			// read before the session is noted idle, when its next task may start
+			ended = self.runningTask(hello, networkId, caller, event.SessionId)
+		}
+		self.noteAttached(ctx, networkId, hello, caller, event, params.Payload, attachedWait)
+		self.resumedAtHook(ctx, hello, networkId, caller, event)
+		if ended != (sidecar.AgentThreadId{}) {
+			self.endedAtHook(ctx, hello, networkId, caller, event, ended)
+		}
 	}
 	// the caller's hello rides with the event: the directory lifecycle reads the session's claims from it
 	if err := self.binder.ingestEvent(withHookHello(ctx, hello), network, networkId, adapter, caller, event, params.Payload); err != nil {
 		return err
 	}
 	self.noteHookStatus(network, hello, adapter, event)
+	if reply != nil && 0 < len(reply.Saves) {
+		// the person's saves go out at once, and no task with them
+		return nil
+	}
 	if takesTask {
-		params.reply = self.taskAtHook(ctx, hello, networkId, event, params.Payload)
+		if HookTakesContext(event) {
+			params.reply = self.contextAtHook(ctx, hello, network, networkId, caller, event)
+		} else {
+			params.reply = self.taskAtHook(ctx, hello, networkId, caller, event, params.Payload)
+		}
 	}
 	return nil
 }
@@ -604,6 +657,10 @@ func (self *McpServer) noteHookStatus(network McpNetwork, hello *sidecar.DaemonH
 		if runId != (sidecar.Id{}) {
 			tainted = runs.Tainted(runId)
 		}
+	}
+	if event.Kind != HookEventPreToolUse {
+		// a tool's call says nothing new of the session, and waits for its hook
+		noteHookSession(network, hello, string(name), runId)
 	}
 	settings := writer.Settings()
 	writer.Note(&sidecar.AgentStatusNote{

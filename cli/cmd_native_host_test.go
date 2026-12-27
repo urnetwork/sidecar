@@ -408,9 +408,9 @@ func TestNativeHostServesOnlyOurExtension(t *testing.T) {
 
 	cli, stdoutBuffer, _ := newTestUrCli(daemon.socketPath)
 	cli.stdin = testNativeHostFrames(t, `{"jsonrpc":"2.0","id":1,"method":"status"}`)
-	// the embedded ids, which are none until the release supplies them
+	// the published extension's ids, which this one isn't among
 	if code := cli.main(context.Background(), []string{"ur", "native-host", "chrome-extension://" + testNativeHostChromeId + "/"}); code != urExitFailed || stdoutBuffer.Len() != 0 {
-		t.Errorf("with no ids configured: exit %d", code)
+		t.Errorf("an extension that isn't the published one: exit %d", code)
 	}
 	if methods, _ := calls.snapshot(); !slices.Equal(methods, []string{"synthetic.read"}) {
 		t.Errorf("the daemon saw %v", methods)
@@ -495,8 +495,8 @@ func TestManifestNamesOnlyOurIds(t *testing.T) {
 	}
 }
 
-// With no id configured, which is the embedded data until the release supplies it, nothing is written or run, and
-// install-daemon installs no manifest.
+// With no id nothing is written or run. The embedded ones are the published extension's in Chrome's, Edge's and Firefox's
+// stores.
 func TestNoManifestWithoutIds(t *testing.T) {
 	for _, ids := range []*nativeHostIds{{}, {Chrome: []string{}, Firefox: []string{}}} {
 		for _, goos := range []string{"darwin", "linux", "windows"} {
@@ -510,16 +510,8 @@ func TestNoManifestWithoutIds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if 0 < len(embedded.Chrome)+len(embedded.Firefox) {
-		t.Skip("the release supplied extension ids")
-	}
-	home := t.TempDir()
-	cli, _, _ := newTestUrCli("")
-	cli.instance = nativeHostInstance
-	cli.stateDirectory = func(instance string) (string, error) { return filepath.Join(home, "state"), nil }
-	plan, err := cli.nativeHostPlan(&unitEnv{goos: "linux", home: home}, "/synthetic/ur")
-	if err != nil || plan != nil {
-		t.Errorf("the embedded ids planned %+v, %v", plan, err)
+	if len(embedded.Chrome) != 2 || len(embedded.Firefox) != 1 {
+		t.Errorf("the embedded ids: %+v", embedded)
 	}
 }
 
@@ -548,6 +540,13 @@ func TestInstallDaemonWritesTheManifests(t *testing.T) {
 		info, err := os.Stat(file.path)
 		if err == nil && info.Mode().Perm() != file.mode {
 			t.Errorf("%s has mode %v", file.path, info.Mode().Perm())
+		}
+	}
+	// the launcher lies in <state>, where nothing is open to others
+	launcher := plan.files[slices.IndexFunc(plan.files, func(file nativeHostFile) bool { return file.browser == "" })]
+	for _, path := range []string{launcher.path, filepath.Dir(launcher.path), stateDirectory} {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o700 {
+			t.Errorf("%s is not the person's alone: %v, %v", path, info, err)
 		}
 	}
 	if err := uninstallNativeHostPlan(context.Background(), runner, plan); err != nil {

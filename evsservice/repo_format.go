@@ -1,6 +1,6 @@
-// repo/'s format and its raise (§11.6's format row, D-EVS-39, FS-72; EVS2-M10-05): a repo is always created at
-// format 1 (plan-EVS2-small-readings#11), and its first push carrying a format-2 value, from a network in §19.11's
-// format2 gate, raises it by one If-Match on repo/ changing only `format`, after step 6's record and before step 7
+// repo/'s format and its raise (§11.6's format row, D-EVS-39, FS-72; EVS2-M10-05): a repo is created at the
+// format of the instance that places it (place.go), so at format 2. One an instance of format 1 placed, as FS-72's tests
+// have, is raised by its first push carrying a format-2 value, by one If-Match on repo/ changing only `format`, after step 6's record and before step 7
 // (push_commit.go). Nothing lowers it, and a raise whose push then fails stands: format-1 data is valid format 2.
 //
 // The raise is a lifecycle transition (repo_state.go): it reads repo/ from the cluster, decides, and writes If-Match

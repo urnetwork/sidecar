@@ -1,0 +1,19 @@
+[
+  {"tool": "qlty", "why": "its licence excludes producing an artificial intelligence coding service"},
+  {"tool": "jqwik", "why": "its user guide refuses use by coding agents"},
+  {"tool": "Trunk", "why": "a closed-source command"},
+  {"tool": "Semgrep", "why": "its own rules are for internal business use only"},
+  {"tool": "Periphery Pro", "why": "commercial"},
+  {"tool": "Arcmutate", "why": "commercial"},
+  {"tool": "promptfoo", "why": "telemetry on by default"},
+  {"tool": "DeepEval", "why": "telemetry on by default"},
+  {"tool": "Harbor", "why": "telemetry on by default"},
+  {"tool": "codemod", "why": "telemetry on by default"},
+  {"tool": "Earthly", "why": "no longer maintained"},
+  {"tool": "ts-prune", "why": "no longer maintained"},
+  {"tool": "tsr", "why": "no longer maintained"},
+  {"tool": "Bowler", "why": "no longer maintained"},
+  {"tool": "Comby", "why": "no longer maintained"},
+  {"tool": "SwiftCheck", "why": "no longer maintained"},
+  {"tool": "go-fuzz", "why": "no longer maintained"}
+]

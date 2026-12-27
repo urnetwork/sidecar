@@ -9,6 +9,9 @@ package sidecar
 import (
 	"errors"
 	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // The codes a CloudError carries.
@@ -33,13 +36,16 @@ const (
 	CloudCodeConflict = "CLOUD_CONFLICT"
 	// The VM's sidecar is still admitted: the device's revocation runs before the VM and its disk are deleted.
 	CloudCodeRevokeFirst = "CLOUD_REVOKE_FIRST"
-	// This build can't make that computer yet: it names no sign-in client, template or image for it, or nothing here
+	// This build can't make that computer: it names no sign-in client, template or image for it, or nothing here
 	// checks what an enclave there runs. Nothing was begun.
 	CloudCodeNotReleased = "CLOUD_NOT_RELEASED"
 	// An enclave's evidence is not verified on this build (cloud-attest, T70): no enclave is admitted.
 	CloudCodeEvidence = "CLOUD_EVIDENCE"
 	// v1 shares no cloud credential between devices (QD-1670): each device that manages the stack signs in itself.
 	CloudCodeNotShared = "CLOUD_NOT_SHARED"
+	// The cloud refused the act for the project's or the account's quota, its billing, or the machines it has left,
+	// named by the cloud's own code (DESIGN.md §18's CLOUD_REFUSED). This device's credential stands.
+	CloudCodeRefused = "CLOUD_REFUSED"
 	// The cloud refused this device's credential: its identity was removed in the cloud's console. Sign in again.
 	CloudCodeAccessRemoved = "CLOUD_ACCESS_REMOVED"
 	// The request is not of its form.
@@ -65,6 +71,8 @@ const (
 	CloudCodeOtherMember = "CLOUD_OTHER_MEMBER"
 	// the sign-in is to another project or account than the stack's, and nothing was changed
 	CloudCodeOtherAccount = "CLOUD_OTHER_ACCOUNT"
+	// A delete took away everything that costs money, and the cloud didn't delete the rest (cloud_erase.go).
+	CloudCodeLeft = "CLOUD_LEFT"
 )
 
 // Every CloudError, for errors.Is.
@@ -92,6 +100,21 @@ func (self *CloudError) Unwrap() error {
 // A refusal with code and reason.
 func cloudRefusal(code string, reason string) error {
 	return &CloudError{Code: code, Reason: reason}
+}
+
+// A cloud's own words as one line of printable text within maxByteCount, "" for words that hold a control or an
+// unprintable character or are longer, so a console's text never reaches a screen's layout or a log's lines.
+func cloudWords(words string, maxByteCount int) string {
+	words = strings.TrimSpace(words)
+	if maxByteCount < len(words) || !utf8.ValidString(words) {
+		return ""
+	}
+	for _, letter := range words {
+		if !unicode.IsPrint(letter) {
+			return ""
+		}
+	}
+	return words
 }
 
 // The code of err's CloudError, "" for an error that is no refusal.

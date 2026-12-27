@@ -54,6 +54,23 @@ func TestUrModelsPickerShowAndSet(t *testing.T) {
 	}
 }
 
+// The independent reviewer has a line of its own under the recommendations, with its figure and its cost a check, and no
+// row of the list holds one.
+func TestUrModelsPickerShowsTheReviewerBeside(t *testing.T) {
+	view := &sidecar.InferPicker{Task: sidecar.PickerFiles, Title: "Recommended for Files", Recommendations: []string{"writer"},
+		Rows: []*sidecar.InferPickerRow{{Id: "writer", Name: "writer", Group: "On this device", Price: "Free", Privacy: "Local", Why: "Most private"}}}
+	line := "Independent review: off · judge, another family · Best 1.4x · Up to $0.15 a check"
+	if slices.Contains(urPickerLines(view), line) {
+		t.Fatal("a reviewer the host did not name")
+	}
+	view.Reviewer = &sidecar.InferPickerReviewer{Combination: "writer", Model: "judge", Text: "Independent review: off · judge, another family",
+		Figure: "Best 1.4x", Cost: "Up to $0.15 a check"}
+	lines := urPickerLines(view)
+	if index := slices.Index(lines, line); index < 1 || slices.Index(lines, "On this device") != index+1 {
+		t.Fatalf("the picker's lines %q", lines)
+	}
+}
+
 // A pair named for this run is confirmed against its actual host row. It
 // changes neither the worker's normal default nor the member's saved pick.
 func TestUrHarnessPickerCombination(t *testing.T) {
@@ -94,6 +111,34 @@ func TestUrHarnessPickerCombination(t *testing.T) {
 	}
 }
 
+// The person may name a pair that can't do the task type, which the picker hides, once they read that it can't. A pair
+// with a member out of reach stays refused.
+func TestUrHarnessCombinationPickerHides(t *testing.T) {
+	const cant = "Can't do big builds"
+	listing := testUrModelsListing()
+	worker, mentor := *listing.Entries[0], *listing.Entries[1]
+	worker.Unavailable, mentor.Unavailable = "", ""
+	id := worker.Name + "+mentor:" + mentor.Name
+	row := &sidecar.InferPickerRow{Id: id, Name: id, Worker: &worker, Mentor: &mentor, Role: "mentor", Disabled: cant,
+		Tag: sidecar.PickerTag{Task: sidecar.PickerBuild, Combination: id, Disabled: true, Status: cant}}
+	listing.Picker = &sidecar.InferPicker{Task: sidecar.PickerBuild, Rows: []*sidecar.InferPickerRow{row}}
+	stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {listing}}}
+	cli, _, tty := testUrModelsCli(t, stand, "yes")
+	if choice, err := cli.harnessCombination(t.Context(), "", "build", id); err != nil || choice.pair.Mentor != mentor.Name ||
+		!strings.Contains(tty.written.String(), cant) {
+		t.Fatalf("the named pair: %+v, %v\n%s", choice, err, tty.written.String())
+	}
+	_, _, params := stand.recorded()
+	var request sidecar.DaemonModelsListParams
+	if len(params) != 1 || json.Unmarshal(params[0], &request) != nil || !request.All {
+		t.Fatalf("the hidden rows were not asked for: %s", params)
+	}
+	mentor.Unavailable = "Your team doesn't allow it"
+	if _, err := cli.harnessCombination(t.Context(), "", "build", id); err == nil {
+		t.Fatal("a pair with a refused mentor was used")
+	}
+}
+
 // A bare list requests Chat. A legacy daemon without picker data can
 // still answer the older catalog form.
 func TestUrModelsPickerStartsOnChat(t *testing.T) {
@@ -120,6 +165,37 @@ func TestUrModelsPickerStartsOnChat(t *testing.T) {
 	var catalog sidecar.InferModelsListing
 	if json.Unmarshal([]byte(output.stdout.String()), &catalog) != nil || len(catalog.Entries) != len(listing.Entries) || catalog.Picker == nil || catalog.Picker.Task != sidecar.PickerChat || len(catalog.Picker.Rows) == 0 || !catalog.Picker.Rows[0].Free {
 		t.Fatalf("missing catalog entries or ranked chat rows %s", output.stdout)
+	}
+}
+
+// A list whose limits leave no remote model says so under the ranked rows, as the plain catalog does. One model's
+// details and the JSON form carry no such line.
+func TestUrModelsPickerSaysWhyNoRemoteModel(t *testing.T) {
+	const id, line = "local-gemma-4-e4b-off", "no remote model: the network's assurance floor AP\n"
+	listing := testUrModelsListing()
+	listing.Entries, listing.RemoteUnavailable = listing.Entries[:1], "the network's assurance floor AP"
+	var err error
+	listing.Picker, err = sidecar.BuildInferPicker(listing, nil, sidecar.PickerChat, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {listing}}}
+	for _, given := range []struct {
+		args []string
+		says bool
+	}{
+		{[]string{"ur", "models"}, true},
+		{[]string{"ur", "models", "--task", "chat"}, true},
+		{[]string{"ur", "models", "show", id}, false},
+		{[]string{"ur", "models", "--task", "chat", "--json"}, false},
+	} {
+		cli, output, _ := testUrModelsCli(t, stand)
+		if code := cli.main(t.Context(), given.args); code != urExitOk {
+			t.Fatalf("%v: %d %s", given.args, code, output.stderr)
+		}
+		if printed := output.stdout.String(); strings.HasSuffix(printed, line) != given.says {
+			t.Fatalf("%v printed %s", given.args, printed)
+		}
 	}
 }
 
@@ -157,5 +233,24 @@ func TestUrModelsAttachedPickerOptIn(t *testing.T) {
 		} else if !strings.Contains(output.stdout.String(), session.Display()) {
 			t.Fatalf("%v lost the session display %s", args, output.stdout)
 		}
+	}
+}
+
+// Show all prints a greyed row's reason, and the command that lifts it where one does. A detail says how many of the
+// tasks each finishes, in words, and the day of its prices.
+func TestUrModelsPickerSaysTheFixAndTheShare(t *testing.T) {
+	row := &sidecar.InferPickerRow{Id: "chatgpt-gpt-6-luna-high", Name: "chatgpt-gpt-6-luna-high", Price: "On your ChatGPT plan", Privacy: "OpenAI sees it",
+		Worker: &sidecar.InferModelsEntry{Name: "chatgpt-gpt-6-luna-high", Signed: true}, Disabled: "Sign in to ChatGPT to use it", Connect: sidecar.PlanIdChatGpt,
+		Tag: sidecar.PickerTag{Task: sidecar.PickerHardBug, Source: "fixture", Baseline: "Opus 5.5", PriceDate: "2026-12-08", Projected: true,
+			Worker: sidecar.PickerMetrics{Success: 0.26}, Reference: sidecar.PickerMetrics{Success: 0.70}}}
+	if line := urPickerRowLine(row); !strings.HasSuffix(line, " · Sign in to ChatGPT to use it · ur plan connect chatgpt") {
+		t.Errorf("the greyed row reads %q", line)
+	}
+	if lines := strings.Join(urPickerDetail(row), "\n"); !strings.Contains(lines, "Prices of Dec 8 · Source fixture\nFinishes 26% of hard bugs, against 70% for Opus 5.5 alone · ") {
+		t.Errorf("the detail reads %q", lines)
+	}
+	row.Disabled, row.Connect = "", ""
+	if line := urPickerRowLine(row); strings.Contains(line, "ur plan connect") {
+		t.Errorf("a usable row reads %q", line)
 	}
 }

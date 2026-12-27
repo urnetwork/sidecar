@@ -165,7 +165,7 @@ func TestEnrollFirstEphemeralKeepsAnEphemeralDeviceAlone(t *testing.T) {
 	}
 
 	// an ephemeral key's is kept, and its name is read from the token
-	world.api.removeRefusal, world.api.closeCode = nil, "synthetic-close"
+	world.api.removeRefusal, world.api.closeCapability = nil, "synthetic-close"
 	if err := world.sidecar.Enroll(t.Context(), credential()); err != nil {
 		t.Fatal(err)
 	}

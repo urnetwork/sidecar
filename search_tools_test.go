@@ -11,11 +11,17 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -240,6 +246,115 @@ func TestSearchToolsSearchForTheCodeNeverReturnsIt(t *testing.T) {
 	}
 }
 
+// A search that ends before its call has answered, as when a repo's index goes off meanwhile, is begun anew by the time
+// the call started, so often as the settings say. One whose cursor was given out is not, nor one that failed otherwise.
+func TestSearchToolsBeginAnewWhereANewSearchEnded(t *testing.T) {
+	world := newTestEngineWorld(t, nil, testEngineDocument(t, "doc", 1, 1, "notes/a.md", "harbor a"))
+	settings := DefaultSearchToolSettings()
+	settings.RestartCount = 2
+	tools, err := NewSearchTools(world.engine, evsTestId("network"), testTrustReader, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	for _, test := range []struct {
+		name     string
+		cursor   string
+		failures []error
+		wantErr  error
+		want     int
+	}{
+		{name: "none ended", want: 1},
+		{name: "two ended", failures: []error{ErrSearchCursorExpired, ErrSearchCursorExpired}, want: 3},
+		{name: "every one ended", failures: []error{ErrSearchCursorExpired, ErrSearchCursorExpired, ErrSearchCursorExpired}, wantErr: ErrSearchCursorExpired, want: 3},
+		{name: "a cursor's ended", cursor: "a cursor", failures: []error{ErrSearchCursorExpired}, wantErr: ErrSearchCursorExpired, want: 1},
+		{name: "one was refused", failures: []error{ErrSearchBusy}, wantErr: ErrSearchBusy, want: 1},
+	} {
+		times := []time.Time{}
+		_, err := searchToolAnew(ctx, tools, test.cursor, func(started time.Time) (int, error) {
+			times = append(times, started)
+			if len(times) <= len(test.failures) {
+				return 0, test.failures[len(times)-1]
+			}
+			return len(times), nil
+		})
+		if !errors.Is(err, test.wantErr) || len(times) != test.want || len(slices.Compact(times)) != 1 {
+			t.Fatalf("%s: %d searches by %v, %v", test.name, len(times), times, err)
+		}
+	}
+	calls := 0
+	if _, err := searchToolAnew(ctx, tools, "", func(time.Time) (int, error) { calls += 1; cancel(); return 0, ErrSearchCursorExpired }); !errors.Is(err, ErrSearchCursorExpired) || calls != 1 {
+		t.Fatalf("a call that was stopped searched %d times: %v", calls, err)
+	}
+}
+
+// A query the search does not take answers by the error that says why, which the tools' texts tell an agent in process as
+// they do one over MCP: a sentence of more than 16 words, a regex that does not parse and one the index cannot narrow.
+func TestSearchToolsSayWhyAQueryIsRefused(t *testing.T) {
+	world := newTestEngineWorld(t, nil, testEngineDocument(t, "doc", 1, 1, "notes/a.md", "harbor a"))
+	tools, err := NewSearchTools(world.engine, evsTestId("network"), testTrustReader, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		args *SearchToolArgs
+		want error
+		told error
+	}{
+		{args: &SearchToolArgs{Query: strings.Repeat("harbor ", 17)}, want: ErrSearchQueryTooLong, told: errHarnessSearchTooLong},
+		{args: &SearchToolArgs{Query: strings.Repeat("harbor", 100)}, want: ErrSearchQueryTooLong, told: errHarnessSearchTooLong},
+		{args: &SearchToolArgs{Query: "harbor(", Regex: true}, want: ErrSearchRegexPattern, told: errHarnessSearchPattern},
+		{args: &SearchToolArgs{Query: "h.r", Regex: true}, want: ErrSearchRegexLiteral, told: errHarnessSearchLiteral},
+	} {
+		_, err := tools.Search(t.Context(), &SearchToolEnv{Session: evsTestId("session")}, test.args)
+		if told := harnessSearchError(err); !errors.Is(err, test.want) || told != test.told {
+			t.Errorf("%d bytes, regex %t: %v, told as %q", len(test.args.Query), test.args.Regex, err, told)
+		}
+	}
+}
+
+// A search that could not be made for another reason is not told as a network without a search engine, which an agent
+// takes for a thing that waiting does not change: a store that is away, a key that has not come, and any other failure.
+func TestAnAgentsSearchSaysWhyItCouldNotBeMade(t *testing.T) {
+	for _, test := range []struct {
+		err  error
+		told error
+	}{
+		{err: fmt.Errorf("open: %w", &EvsHolderOfflineError{}), told: errHarnessSearchUnanswered},
+		{err: fmt.Errorf("open: %w", ErrEvsFirstKeyWaits), told: errHarnessSearchKeyWaits},
+		{err: fmt.Errorf("open: %w", ErrSidecarStoreLocked), told: errHarnessSearchLocked},
+		{err: fmt.Errorf("open: %w", ErrSidecarSearchUnavailable), told: errHarnessSearchUnavailable},
+		{err: errors.New("a disk that failed"), told: errHarnessSearchFailed},
+	} {
+		if told := harnessSearchError(test.err); told != test.told {
+			t.Errorf("%v: told as %q, want %q", test.err, told, test.told)
+		}
+	}
+}
+
+// While the store's holder does not answer, the search shows the copies this device holds and says so; its next answer
+// after the holder's return no longer does.
+func TestSearchToolsSayThatTheStoreIsAway(t *testing.T) {
+	world := newTestEngineWorld(t, nil, testEngineDocument(t, "doc", 1, 1, "notes/a.md", "harbor a"))
+	tools, err := NewSearchTools(world.engine, evsTestId("network"), testTrustReader, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var away error
+	tools.storeAway = func() error { return away }
+	for _, holder := range []error{nil, &EvsHolderOfflineError{}, nil} {
+		away = holder
+		result, err := tools.Search(t.Context(), &SearchToolEnv{Session: NewId()}, &SearchToolArgs{Query: "harbor"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Hits) != 1 || result.Status.StoreAway != (holder != nil) {
+			t.Errorf("with the holder at %v: %d hits, %+v", holder, len(result.Hits), result.Status)
+		}
+	}
+}
+
 // Paged a hit at a time, a withheld search gives the same hits in the same order as an allowed one, through the same
 // cursors to the same end and counts, and no page shows the code.
 func TestSearchToolsSignInPagesKeepCountsAndCursors(t *testing.T) {
@@ -311,6 +426,62 @@ func TestSearchToolsSignInStubsAndIncludedOutsideMail(t *testing.T) {
 	if !tainted || !included.Status.Tainted || reads != 1 || code.Snippet != fence("a sign-in code from accounts.example (withheld)") ||
 		code.Fields["subject"] != fence("[withheld] is your Example verification code") || search.shows(t, included) {
 		t.Fatalf("an included sign-in hit: %+v, tainted %v, %d reads", code, tainted, reads)
+	}
+}
+
+// An answer screened whole, as MCP's is, that holds outside mail leaves out each document id that the check takes for a
+// secret's value, which nothing vouches for there (QD-2160). Its hits still open by their hit ids, grouped or not, and
+// every other id stays, in this answer and any other. A credential in a hit is refused as ever.
+func TestSearchToolsOutsideMailScreenedWholeIsDelivered(t *testing.T) {
+	search := newTestSignInSearch(t, true)
+	matcher := NewSecretMatcher(nil, nil)
+	credential := NewSecretMatcher([][]byte{[]byte("ferry from Lisbon")}, nil)
+	for _, args := range []*SearchToolArgs{
+		{Query: "lisbon"},
+		{Query: "lisbon", Untrusted: "include"},
+		{Query: "lisbon", Untrusted: "include", GroupBy: "repo"},
+	} {
+		encoded, keys := map[bool][]byte{}, map[string]string{}
+		for _, screened := range []bool{false, true} {
+			result, err := search.tools.Search(t.Context(), &SearchToolEnv{
+				Session: NewId(), ScreenedWhole: screened, Secret: matcher.Matches, Taint: func(context.Context) error { return nil },
+			}, args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hits := slices.Clone(result.Hits)
+			for _, group := range result.Groups {
+				hits = append(hits, group.Top...)
+			}
+			if len(hits) != 3 {
+				t.Fatalf("%+v found %d of the three letters", *args, len(hits))
+			}
+			for _, hit := range hits {
+				locator := hit.RepoId + " " + hit.Time
+				if !screened {
+					keys[locator] = hit.Doc.Key
+				}
+				want := keys[locator]
+				if screened && matcher.Matches([]byte(`"key":"`+want+`"`)) {
+					want = ""
+				}
+				if hit.Doc.Key != want || keys[locator] == "" || hit.HitId == "" || hit.Open == nil {
+					t.Errorf("%+v, screened whole %t: a hit names its document %q, want %q, its id %q, open %+v", *args, screened, hit.Doc.Key, want, hit.HitId, hit.Open)
+				}
+			}
+			if encoded[screened], err = json.Marshal(result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !matcher.Matches(encoded[false]) {
+			t.Errorf("%+v: the check no longer takes a document id for a secret, so this test shows nothing", *args)
+		}
+		if match := matcher.Match(encoded[true]); match != nil {
+			t.Errorf("%+v: an answer with outside mail is refused for %s at %d of %s", *args, match.Class, match.Offset, encoded[true])
+		}
+		if credential.Matches(encoded[true]) != (args.Untrusted == "include") {
+			t.Errorf("%+v: a credential in the note's text was judged wrongly", *args)
+		}
 	}
 }
 
@@ -547,6 +718,40 @@ func TestSearchMailScanMasksSignInTerms(t *testing.T) {
 	}
 }
 
+// A snippet is cut at its cap wherever that falls. No query matches the digits it keeps of a code that is cut there, known
+// from the message's entry or only brought by its subject, as none matches the code in the index.
+func TestSearchMailDisplayMasksACodeItsSnippetCuts(t *testing.T) {
+	address := "dana@mail.example"
+	greeting := strings.Repeat("Somebody signs in to Example. ", 6)
+	for _, code := range []string{"482 913", "482-913", "48291377", "4Q7KX9TZ"} {
+		whole := strings.NewReplacer(" ", "", "-", "").Replace(code)
+		for shown := 1; shown < len(code); shown += 1 {
+			snippet := mailSnippet(greeting + strings.Repeat("-", mailIndexSnippetMaxByteCount-len(greeting)-shown-1) + " " + code + "\n\nExample, 1 Harbor Way")
+			start := len(snippet) - shown
+			if snippet[start:] != code[:shown] {
+				t.Fatalf("%q shows %q", code, snippet)
+			}
+			for _, row := range []struct {
+				subject string
+				code    string
+				want    string
+			}{
+				{subject: "Your Example sign-in code", want: snippet[:start] + strings.Repeat(" ", shown)},
+				{subject: "Ferry crossings", code: whole, want: snippet[:start] + strings.Repeat(" ", shown)},
+				{subject: "Ferry crossings", want: snippet},
+			} {
+				if display := searchMailDisplay(row.subject, row.code, address, snippet); display.matchSnippet != row.want || display.Snippet != snippet {
+					t.Errorf("%q cut to %q under %q with the code %q is matched as %q", code, code[:shown], row.subject, row.code, display.matchSnippet)
+				}
+			}
+		}
+	}
+	// a snippet that ends of itself keeps its last number
+	if display := searchMailDisplay("Your Example sign-in code", "", address, "Example, room 44"); !strings.HasSuffix(display.matchSnippet, "room 44") {
+		t.Errorf("a whole snippet is matched as %q", display.matchSnippet)
+	}
+}
+
 // A code from outside the snippet must not displace the subject's code. Only the match fields lose the copies.
 func TestSearchMailDisplayMasksEveryRetainedCode(t *testing.T) {
 	address := "765042@example.org"
@@ -580,5 +785,49 @@ func TestSearchToolsLeaveOutWhatNobodyCounted(t *testing.T) {
 		if text := encode(value); !strings.Contains(text, `"uncovered":0`) {
 			t.Errorf("a counted 0: %s", text)
 		}
+	}
+}
+
+// So does search_agents: a group's hits leave out each document id that the check takes for a secret's value.
+func TestSearchAgentsScreenedWholeLeavesOutSuchAnId(t *testing.T) {
+	world := newTestAgentsWorld(t)
+	tools := testSearchTools(t, world)
+	args := &SearchAgentsToolArgs{Task: "limiter", Since: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)}
+	open, err := tools.Agents(t.Context(), &SearchToolEnv{Session: NewId()}, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, group := range open.Groups {
+		for _, hit := range group.Top {
+			ids[hit.Doc.Key] = true
+		}
+	}
+	if len(ids) < 2 || ids[""] {
+		t.Fatalf("the groups name %d documents", len(ids))
+	}
+	// the check takes the first of them for a secret and no other
+	taken := slices.Min(slices.Collect(maps.Keys(ids)))
+	screened, err := tools.Agents(t.Context(), &SearchToolEnv{
+		Session: NewId(), ScreenedWhole: true, Secret: func(data []byte) bool { return bytes.Contains(data, []byte(`"key":"`+taken+`"`)) },
+	}, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unnamed := 0
+	for _, group := range screened.Groups {
+		for _, hit := range group.Top {
+			if hit.Doc.Key == taken || hit.HitId == "" {
+				t.Errorf("a hit names its document %q, its id %q", hit.Doc.Key, hit.HitId)
+			}
+			if hit.Doc.Key == "" {
+				unnamed += 1
+			} else {
+				delete(ids, hit.Doc.Key)
+			}
+		}
+	}
+	if unnamed != 1 || len(ids) != 1 {
+		t.Errorf("%d hits name no document, and %d documents are named by none", unnamed, len(ids))
 	}
 }

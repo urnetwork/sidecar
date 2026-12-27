@@ -122,6 +122,8 @@ type NetworkLabelRow struct {
 	Label string `json:"label,omitempty"`
 	// Empty while the network has none.
 	Alias string `json:"alias,omitempty"`
+	// The alias takes and sends no mail (DnsZone.AliasNoMail), so mail knows the network by its label alone.
+	AliasNoMail bool `json:"alias_no_mail,omitempty"`
 	// Aliases in their 90 days of retiring, which still name this network.
 	RetiringAliases []string `json:"retiring_aliases,omitempty"`
 	// When each of RetiringAliases tombstones, by alias. A table bounds an alias it takes with none (the file's
@@ -157,6 +159,9 @@ type NetworkLabelTable struct {
 	unwritten bool
 	// closed at the next change of the rows (Changed), nil while nobody waits
 	changed chan struct{}
+
+	// told of each change once it is installed (AddChangeCallback)
+	changeCallbacks CallbackList[func()]
 }
 
 // The table in store, empty when the store holds none, with the default settings and real time.
@@ -282,10 +287,18 @@ func networkLabelRowAt(row NetworkLabelRow, now time.Time) NetworkLabelRow {
 	return row
 }
 
+// The row as mail reads it: an alias that takes no mail is none of the network's mail names.
+func (self NetworkLabelRow) forMail() NetworkLabelRow {
+	if self.AliasNoMail {
+		self.Alias, self.AliasNoMail = "", false
+	}
+	return self
+}
+
 // Whether two rows hold the same names and times.
 func equalNetworkLabelRow(row NetworkLabelRow, other NetworkLabelRow) bool {
 	return row.Root == other.Root && row.NetworkId == other.NetworkId && row.Label == other.Label &&
-		row.Alias == other.Alias && row.LegacyName == other.LegacyName && slices.Equal(row.RetiringAliases, other.RetiringAliases) &&
+		row.Alias == other.Alias && row.AliasNoMail == other.AliasNoMail && row.LegacyName == other.LegacyName && slices.Equal(row.RetiringAliases, other.RetiringAliases) &&
 		maps.EqualFunc(row.RetiringAliasTombstoneTimes, other.RetiringAliasTombstoneTimes, time.Time.Equal)
 }
 
@@ -314,6 +327,7 @@ func canonicalNetworkLabelRow(row NetworkLabelRow) (NetworkLabelRow, error) {
 	if row.Alias != "" && !isDnsLowerLdhLabel(row.Alias) {
 		return row, fmt.Errorf("network labels: alias %q is not a label", row.Alias)
 	}
+	row.AliasNoMail = row.AliasNoMail && row.Alias != ""
 	retiringAliases := []string{}
 	for _, alias := range row.RetiringAliases {
 		alias = dnsAsciiLower(alias)
@@ -394,18 +408,38 @@ func (self *NetworkLabelTable) networksAt(now time.Time) []NetworkLabelRow {
 	return rows
 }
 
+// Calls callback after each change of the rows, on the changer's goroutine with no lock of the table's held, until the
+// answer is called. A read from it finds the change.
+func (self *NetworkLabelTable) AddChangeCallback(callback func()) func() {
+	callbackId := self.changeCallbacks.Add(callback)
+	return func() {
+		self.changeCallbacks.Remove(callbackId)
+	}
+}
+
+// Installs change (install) and tells the change callbacks of one that moved a row.
+func (self *NetworkLabelTable) update(change func(rows []NetworkLabelRow) ([]NetworkLabelRow, error)) error {
+	installed, err := self.install(change)
+	if installed {
+		for _, callback := range self.changeCallbacks.Get() {
+			callback()
+		}
+	}
+	return err
+}
+
 // Applies change to a copy of the rows as a read now sees them, bounds each row's retiring aliases
 // (boundRetiringAliases), writes the result, and only then installs it, so a failed write changes
 // nothing. A change that leaves every row as it was writes nothing: a DnsClient feeds the table each
-// zone it fetches, and an unchanged zone costs no sealed write.
-func (self *NetworkLabelTable) update(change func(rows []NetworkLabelRow) ([]NetworkLabelRow, error)) error {
+// zone it fetches, and an unchanged zone costs no sealed write. Answers whether it installed one.
+func (self *NetworkLabelTable) install(change func(rows []NetworkLabelRow) ([]NetworkLabelRow, error)) (bool, error) {
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
 	now := self.now()
 	held := self.networksAt(now)
 	rows, err := change(self.networksAt(now))
 	if err != nil {
-		return err
+		return false, err
 	}
 	for index := range rows {
 		heldIndex := slices.IndexFunc(held, func(heldRow NetworkLabelRow) bool {
@@ -424,7 +458,7 @@ func (self *NetworkLabelTable) update(change func(rows []NetworkLabelRow) ([]Net
 		return bytes.Compare(first.NetworkId[:], second.NetworkId[:])
 	})
 	if err := checkNetworkLabelRows(rows); err != nil {
-		return err
+		return false, err
 	}
 	unwritten := func() bool {
 		self.stateLock.Lock()
@@ -432,11 +466,11 @@ func (self *NetworkLabelTable) update(change func(rows []NetworkLabelRow) ([]Net
 		return self.unwritten
 	}()
 	if !unwritten && slices.EqualFunc(rows, held, equalNetworkLabelRow) {
-		return nil
+		return false, nil
 	}
 	data, err := json.Marshal(&networkLabelTableFile{Format: networkLabelTableFormat, Rows: rows})
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := func() error {
 		writer, err := self.store.Create(networkLabelTableName)
@@ -449,7 +483,7 @@ func (self *NetworkLabelTable) update(change func(rows []NetworkLabelRow) ([]Net
 		}
 		return writer.Commit()
 	}(); err != nil {
-		return fmt.Errorf("network labels: %w", err)
+		return false, fmt.Errorf("network labels: %w", err)
 	}
 	func() {
 		self.stateLock.Lock()
@@ -461,7 +495,7 @@ func (self *NetworkLabelTable) update(change func(rows []NetworkLabelRow) ([]Net
 			self.changed = nil
 		}
 	}()
-	return nil
+	return true, nil
 }
 
 // Closes at the next change of the rows after this call: taken before Networks is read, no change is missed.
@@ -518,11 +552,12 @@ func (self *NetworkLabelTable) Refresh(ctx context.Context, api *SidecarApi, roo
 		return fmt.Errorf("sidecar api %s: %w", sidecarLabelRoute, ErrSidecarApiReply)
 	}
 	row, err := networkLabelAnswerRow(NetworkLabelRow{
-		Root:       root,
-		NetworkId:  networkId,
-		Label:      answer.Label,
-		Alias:      answer.Alias,
-		LegacyName: legacyName,
+		Root:        root,
+		NetworkId:   networkId,
+		Label:       answer.Label,
+		Alias:       answer.Alias,
+		AliasNoMail: answer.AliasNoMail,
+		LegacyName:  legacyName,
 	}, answer.RetiringAliases)
 	if err != nil {
 		return fmt.Errorf("sidecar api %s: %w: %w", sidecarLabelRoute, ErrSidecarApiReply, err)

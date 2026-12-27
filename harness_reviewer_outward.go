@@ -28,10 +28,23 @@ type harnessMailGate interface {
 type harnessMailOrigin struct {
 	generation *sidecarGeneration
 	client     *MailClient
-	binding    *MailBinding
+	source     harnessMailSource
 	member     Id
 	mailbox    Id
 	draft      [sha256.Size]byte
+}
+
+// The store and the verified state a draft is planned over. The mail
+// component binds a fresh copy of the same two on each of its passes, so
+// the copy's address cannot tell a delivery that anything has changed.
+type harnessMailSource struct {
+	evs    *EvsClient
+	engine *AclEngine
+}
+
+// The store and the verified state binding carries.
+func harnessMailSourceOf(binding *MailBinding) harnessMailSource {
+	return harnessMailSource{evs: binding.Evs, engine: binding.Engine}
 }
 
 // Only a checked loop call can obtain a binding. A parked call keeps
@@ -46,7 +59,22 @@ type harnessReviewBinding struct {
 	detail     *SidecarActionDetail
 	review     *harnessReviewAction
 	released   bool
-	files      harnessReviewedFiles
+	// The person read a failed verdict in the run and chose Send anyway.
+	chosen bool
+	files  harnessReviewedFiles
+	// The workspace they were read from: the run's own, or a later item's,
+	// whose files reach the run's own when the item is delivered.
+	workspace *harnessWorkspace
+	// The enclave checkout the verdict judged, empty for a run with none.
+	tree string
+}
+
+// Whether what the action was admitted on still stands. A passed verdict judged the files, so any change to them needs
+// its own check. A person's Send anyway, in the run or as kind 31, rests on the action they were shown, whose digest,
+// detail and preview releaseDelivery compares. The run's other work goes on while the action waits for them, or for an
+// approval of its own (§49.8).
+func (self *harnessReviewBinding) stands(ctx context.Context, agent *harnessAgent) bool {
+	return self.review != nil || self.chosen || (self.files.matches(self.workspace) || self.files.matches(agent.workspace)) && agent.holdsReviewTree(ctx, self.tree)
 }
 
 // Copy available action data through the ordinary daemon renderer. Emit
@@ -104,7 +132,7 @@ func (self *harnessAgent) reviewPreview(request *HarnessAuthorizeRequest) (strin
 		plan := &mailSendPlan{fromAddress: parsed.Action.GetAlias(), recipients: parsed.Action.GetRecipients()}
 		check, err := mailSendAction(draft, plan, DefaultMailSendSettings())
 		if err != nil || !slices.Equal(check.Action.GetBodySha256(), parsed.Action.GetBodySha256()) ||
-			len(draft.Cc) != 0 || len(draft.Bcc) != 0 || draft.InReplyTo != "" || draft.ReplySubject != "" || len(draft.References) != 0 || len(draft.Files) != 0 || draft.Uses > 1 ||
+			draft.Category || len(draft.Cc) != 0 || len(draft.Bcc) != 0 || draft.InReplyTo != "" || draft.ReplySubject != "" || len(draft.References) != 0 || len(draft.Files) != 0 || draft.Uses > 1 ||
 			draft.From != plan.fromAddress || !slices.Equal(draft.To, plan.recipients) {
 			return "", ErrHarnessReviewBlocked
 		}
@@ -153,7 +181,7 @@ func (self *HarnessCall) releaseDelivery(ctx context.Context, request *HarnessAu
 	}
 	bound := self.review
 	if bound == nil || self.agent == nil || self.run == nil || request == nil || request.Action == nil ||
-		request.mailOrigin != bound.mailOrigin || request.Action.PayloadSha256() != bound.digest || !request.Detail.Equal(bound.detail) || !bound.files.matches(self.agent.workspace) {
+		request.mailOrigin != bound.mailOrigin || request.Action.PayloadSha256() != bound.digest || !request.Detail.Equal(bound.detail) || !bound.stands(ctx, self.agent) {
 		return ErrHarnessReviewBlocked
 	}
 	preview, err := self.agent.reviewPreview(request)
@@ -275,11 +303,15 @@ func (self *harnessDeliveryReviewer) batch(ctx context.Context, message *Harness
 	if retry {
 		return nil, true, nil
 	}
-	if self.last == nil || self.blocked || ctx.Err() != nil || end != nil && end.errorMessage != "Didn't pass review" {
+	if end != nil && end.errorMessage != "Didn't pass review" {
+		// nobody judged these actions, which go nowhere, and the person reads what kept the verdict, not that they failed one
+		return nil, false, end
+	}
+	if self.last == nil || self.blocked || ctx.Err() != nil {
 		return block()
 	}
 	for _, binding := range batch {
-		binding.files = self.files
+		binding.files, binding.workspace, binding.tree = self.files, agent.checkingWorkspace(), self.tree
 	}
 	if end == nil && self.last.Verdict.Pass {
 		self.delivered = true
@@ -295,20 +327,25 @@ func (self *harnessDeliveryReviewer) batch(ctx context.Context, message *Harness
 			return block()
 		}
 		options := []string{"Stop", "Send anyway"}
-		if !self.retried && agent.amplifier.attempts < agent.harness.settings.CheckAttemptCount {
+		if self.mayRetry() {
 			options = append(options, "Retry")
 		}
 		response, err := agent.harness.ui.Ask(ctx, agent.run.Id(), agent.id, &HarnessUiRequest{Id: harnessReviewPromptPrefix + NewId().String(), Method: HarnessUiSelect, Title: title, Options: options, Review: card})
-		if err != nil || response == nil || response.Cancelled || response.Value == nil || !slices.Contains(options, *response.Value) {
-			return block()
+		choice := "Stop"
+		if err == nil && response != nil && !response.Cancelled && response.Value != nil && slices.Contains(options, *response.Value) {
+			choice = *response.Value
 		}
-		switch *response.Value {
+		switch choice {
 		case "Retry":
 			retry, end := self.retry(ctx, self.last, messages)
 			return nil, retry, end
 		case "Send anyway":
+			for _, binding := range batch {
+				binding.chosen = true
+			}
 		default:
-			return block()
+			// The person read the verdict and sent nothing, so the run reports that verdict as its result (§49.8).
+			return nil, false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: "Didn't pass review"}
 		}
 		self.delivered = true
 		return batch, false, nil

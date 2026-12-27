@@ -167,7 +167,7 @@ func aclWriterNetworkLabel(ctx context.Context, running *Sidecar) (NetworkLabelR
 	if err != nil {
 		return NetworkLabelRow{}, err
 	}
-	row, err := canonicalNetworkLabelRow(NetworkLabelRow{Root: zone.Root, NetworkId: zone.NetworkId, Label: zone.Label, Alias: zone.Alias})
+	row, err := canonicalNetworkLabelRow(NetworkLabelRow{Root: zone.Root, NetworkId: zone.NetworkId, Label: zone.Label, Alias: zone.Alias, AliasNoMail: zone.AliasNoMail})
 	if err != nil {
 		return NetworkLabelRow{}, err
 	}

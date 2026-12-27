@@ -46,21 +46,34 @@ func (self *Sidecar) StorageIslandFirstUse() bool {
 	return identity != nil && *holderId == identity.SidecarId
 }
 
+// Whether this device holds its own island, designated as the network's store or not: a confirmed policy, as START-1's
+// address needs, is saved on it (MemberReplica.ConfirmedAclConfigRef). A designation promotes the island in place, log
+// and Genesis unchanged (D-TEAM-37), so its owner's app writes the config it wrote before.
+func (self *Sidecar) holdsOwnIsland() bool {
+	mode, holderId, _ := self.storageModeAndHolder()
+	if mode != StorageModeIsland && mode != StorageModeNetwork || holderId == nil {
+		return false
+	}
+	identity := self.currentIdentity()
+	return identity != nil && *holderId == identity.SidecarId
+}
+
 // The handle a first-use bootstrap posts its Genesis and base 1 through, with whether the store is an island. On
 // hosted it is today's (api); on Community it must be this device's own island, peer-authenticated in process, and
-// anything else is refused: a Community Genesis never goes to api.
+// anything else is refused: a Community Genesis never goes to api. A mode not known yet is refused too, though
+// StorageMode reads it hosted.
 func (self *Sidecar) storageBootstrapIsIsland(handle *StorageStoreHandle) (bool, error) {
 	if _, active := self.storeTracker().activeSelection(handle.selection, false); !active {
 		return false, ErrStorageMoveUnnamed
 	}
 	ref := handle.Ref()
 	if ref.Mode == StorageModeHosted || ref.Mode == "" {
-		if self.StorageMode() != StorageModeHosted {
+		if mode, _, _ := self.knownStorageModeAndHolder(); mode != StorageModeHosted {
 			return false, ErrStorageIslandNotOwn
 		}
 		return false, nil
 	}
-	if ref.Mode != StorageModeIsland || !self.StorageIslandFirstUse() {
+	if ref.Mode != StorageModeIsland || !self.StorageIslandFirstUse() && !self.beginsOwnIsland(ref) {
 		// the network store's Genesis is its holder's, migrated or adopted, never a first use of this device
 		return false, fmt.Errorf("%w: the store is %s", ErrStorageIslandNotOwn, ref.Mode)
 	}

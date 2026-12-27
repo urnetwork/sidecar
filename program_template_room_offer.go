@@ -38,7 +38,7 @@ const (
 // Registers the rooms, which every Sidecar on a compute leg then constructs.
 func init() {
 	registerComputeComponent(templateRoomsComponentName, func(sidecar *Sidecar) (*templateRooms, error) {
-		return &templateRooms{device: sidecar, tools: releaseTemplateTools(), openTool: openTemplateToolFile}, nil
+		return &templateRooms{device: sidecar, tools: releaseTemplateInventory(), openTool: openTemplateToolFile}, nil
 	}, (*templateRooms).close)
 }
 
@@ -125,7 +125,7 @@ func (self *Sidecar) TemplatesProvided() bool {
 	if client.Provision == nil && (!client.Rooms || provisionEnclaveRooms == nil) {
 		return false
 	}
-	return len(releaseTemplateTools().tools) != 0
+	return len(releaseTemplateInventory().tools) != 0
 }
 
 // The verified state behind one answer, and whose it is.

@@ -48,15 +48,19 @@ const (
 	// keep their precedence over it, so an archived message in trash is in Trash and not Archive, and one that is spam
 	// in Spam and not Archive.
 	MailLabelArchive = "archive"
+	// A person's spam report of the message went to URnetwork's spam controls, or to its sender's provider
+	// (mail_spam_report.go): what keeps every device from sending the same report again. Neither moves a message.
+	MailLabelReported         = "reported"
+	MailLabelReportedProvider = "reported-provider"
 )
 
 // Whether label is one of MAIL-FORMAT.md's labels with a meaning of its own, never a person's own label.
 func mailLabelHasMeaning(label string) bool {
 	switch label {
-	case MailLabelSent, MailLabelSpam, MailLabelNotSpam, MailLabelArchive, MailLabelRuleUnopened:
+	case MailLabelSent, MailLabelSpam, MailLabelNotSpam, MailLabelArchive, MailLabelRuleUnopened, MailLabelReported, MailLabelReportedProvider:
 		return true
 	}
-	return false
+	return mailLabelOfSpamModel(label)
 }
 
 // MAIL-FORMAT.md's bounds on f/. Format values.
@@ -116,6 +120,11 @@ type MailFlags struct {
 	// The person's verdict: the later of spam and not-spam where both are set, so at most one is true.
 	VerdictSpam    bool
 	VerdictNotSpam bool
+	// The winning spam op's wall ms, when the person said it is spam, which dates their report of it; 0 without
+	// VerdictSpam.
+	SpamTimeMillis uint64
+	// The spam model that said spam (mail_spam_choice.go), "" for none. The person's verdict outranks it.
+	SpamModel string
 }
 
 // Whether label is set.
@@ -282,6 +291,10 @@ func (self *mailFlagMerger) flags(messageId Id) *MailFlags {
 		flags.VerdictSpam = spam.set
 		flags.VerdictNotSpam = notSpam.set
 	}
+	if flags.VerdictSpam {
+		flags.SpamTimeMillis = MailHlcWallMillis(spam.hlc)
+	}
+	flags.SpamModel = mailSpamModelOf(flags.Labels)
 	return flags
 }
 
@@ -444,7 +457,7 @@ func (self *MailFlagWriter) Carry(ctx context.Context, month MailYearMonth, reco
 }
 
 // The SHA-256 of every op record month's f/ holds, each segment read to the readers' bound, one past it or one that
-// does not parse giving what it holds before the break.
+// does not open giving none, and one that does not parse what it holds before the break.
 func (self *MailFlagWriter) heldRecords(ctx context.Context, month MailYearMonth) (map[[sha256.Size]byte]bool, error) {
 	held := map[[sha256.Size]byte]bool{}
 	numbers, err := mailListSegments(ctx, self.store, MailFlagDirectory(month))
@@ -453,7 +466,7 @@ func (self *MailFlagWriter) heldRecords(ctx context.Context, month MailYearMonth
 	}
 	for _, n := range numbers {
 		segment, _, err := self.store.Read(ctx, MailFlagPath(month, n), mailFlagSegmentReadMaxByteCount)
-		if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrMailStoreTooLarge) {
+		if errors.Is(err, ErrEvsPathAbsent) || mailStoreUnopened(err) {
 			continue
 		}
 		if err != nil {
@@ -491,6 +504,10 @@ func (self *MailFlagWriter) readTail(ctx context.Context, month MailYearMonth) (
 	segment, version, err := self.store.Read(ctx, path, mailFlagSegmentReadMaxByteCount)
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return &mailFlagTail{month: month, n: n, writes: []*mailStoreWrite{{Path: path}}}, nil
+	}
+	if mailStoreUnopened(err) {
+		// closed, as one that does not parse is below, so the month still takes its flags
+		return &mailFlagTail{month: month, n: n + 1, writes: []*mailStoreWrite{{Path: MailFlagPath(month, n+1)}}}, nil
 	}
 	if err != nil {
 		return nil, err

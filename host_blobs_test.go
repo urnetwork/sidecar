@@ -707,16 +707,19 @@ const (
 	blobLossAfterApply blobLoss = iota + 1
 	// The create never reaches the store, and the caller sees the same lost answer.
 	blobLossBeforeApply
+	// The create never leaves the caller's process, and its error says so.
+	blobLossUnsent
 )
 
 // memoryBlobCluster with lost answers: each create takes the next loss in creates, and each read the
 // next in getErrs, so PutImmutable's paths run without a store that loses things. Counts every
-// create it is asked for.
+// create and read it is asked for.
 type lossyBlobCluster struct {
 	*memoryBlobCluster
 	creates     []blobLoss
 	getErrs     []error
 	createCount int
+	getCount    int
 }
 
 func (self *lossyBlobCluster) PutIfNoneMatch(ctx context.Context, key string, body []byte, options *BlobPutOptions) (string, error) {
@@ -726,6 +729,9 @@ func (self *lossyBlobCluster) PutIfNoneMatch(ctx context.Context, key string, bo
 	}
 	loss := self.creates[0]
 	self.creates = self.creates[1:]
+	if loss == blobLossUnsent {
+		return "", &BlobUnknownError{Err: fmt.Errorf("no connection: %w", ErrBlobUnsent)}
+	}
 	if loss == blobLossAfterApply {
 		if _, err := self.memoryBlobCluster.PutIfNoneMatch(ctx, key, body, options); err != nil {
 			return "", err
@@ -735,6 +741,7 @@ func (self *lossyBlobCluster) PutIfNoneMatch(ctx context.Context, key string, bo
 }
 
 func (self *lossyBlobCluster) Get(ctx context.Context, key string) (*BlobObject, error) {
+	self.getCount += 1
 	if 0 < len(self.getErrs) {
 		err := self.getErrs[0]
 		self.getErrs = self.getErrs[1:]
@@ -866,6 +873,23 @@ func TestPutImmutableUnreadableAfterALostAnswerStaysUnknown(t *testing.T) {
 		}
 		if cluster.createCount != 1 {
 			t.Errorf("read %v: %d creates", getErr, cluster.createCount)
+		}
+	}
+}
+
+// A create that never left the process wrote nothing, so nothing is read back: the read would wait in the same queue
+// for a connection. Its error stays an unknown outcome to callers that ask no more. One left unsent after a create that
+// never landed is the same.
+func TestPutImmutableUnsentCreateIsNotReadBack(t *testing.T) {
+	for _, creates := range [][]blobLoss{{blobLossUnsent}, {blobLossBeforeApply, blobLossUnsent}} {
+		cluster := &lossyBlobCluster{memoryBlobCluster: newMemoryBlobCluster(), creates: creates}
+		_, err := PutImmutable(context.Background(), cluster, "log/repo-1/ref-1/0", []byte("a page"), nil)
+		var unknown *BlobUnknownError
+		if !errors.Is(err, ErrBlobUnsent) || !errors.As(err, &unknown) {
+			t.Errorf("%v: err %v", creates, err)
+		}
+		if cluster.createCount != len(creates) || cluster.getCount != len(creates)-1 {
+			t.Errorf("%v: %d creates and %d reads", creates, cluster.createCount, cluster.getCount)
 		}
 	}
 }

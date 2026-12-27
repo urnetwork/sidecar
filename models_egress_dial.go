@@ -7,9 +7,11 @@ package sidecar
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -40,11 +42,22 @@ type ModelEgressDialer struct {
 	clock    Clock
 	settings *PlanSettings
 	route    func(context.Context, *modelEgressRequest) (ServiceEgressDialer, string, error)
+	// The roots a plan's company must chain to, read with each request. Nil, or a nil answer, takes the system's.
+	roots func() (*x509.CertPool, error)
 }
 
 // This device's shared route checks for plan and direct model calls.
 func (self *Sidecar) ModelEgressDialer() *ModelEgressDialer {
-	return &ModelEgressDialer{clock: self.clock, settings: DefaultPlanSettings(), route: self.modelEgressRoute}
+	return &ModelEgressDialer{clock: self.clock, settings: self.planSettings(), route: self.modelEgressRoute, roots: self.modelEgressRoots}
+}
+
+// The roots this Sidecar's service connections trust, so a plan's company is judged by the same ones.
+func (self *Sidecar) modelEgressRoots() (*x509.CertPool, error) {
+	service, err := self.ServiceEgress()
+	if err != nil {
+		return nil, err
+	}
+	return service.rootCAs, nil
 }
 
 // The exact device named by target, refusing a missing or ambiguous name.
@@ -66,10 +79,11 @@ func modelExitId(names map[Id]string, target string) (Id, bool) {
 // installed permission. Direct uses the device stack, including its VPN (QD-1775).
 func (self *Sidecar) modelEgressRoute(ctx context.Context, request *modelEgressRequest) (ServiceEgressDialer, string, error) {
 	read, err := self.ModelsKey(ctx)
-	if err != nil || read.Unreadable || read.Key.ModelEgressFor(request.provider, request.plan) != request.choice {
+	page := modelEgressInPage || (request.plan && self.modelEgressPage())
+	if err != nil || read.Unreadable || read.Key.modelEgressOnLeg(request.provider, request.plan, page) != request.choice {
 		return nil, "", ErrServiceEgressUnavailable
 	}
-	state, installed, err := self.computePolicySnapshot()
+	state, installed, err := self.settledPolicySnapshot(ctx)
 	if err != nil {
 		return nil, "", err
 	}
@@ -91,7 +105,7 @@ func (self *Sidecar) modelEgressRoute(ctx context.Context, request *modelEgressR
 			}
 			return &modelEnclaveLocalDialer{open: self.fetchSessionOpener(nil)}, installed.self.Id.String(), nil
 		}
-		if modelEgressInPage {
+		if page {
 			return nil, "", ErrServiceEgressUnavailable
 		}
 	case "auto":
@@ -144,15 +158,21 @@ func (self *ModelEgressDialer) open(ctx context.Context, request *modelEgressReq
 	if !request.choice.valid() || request.provider == computeLocalProvider {
 		return nil, unavailable
 	}
-	wait := self.settings.EgressWaitMax
-	interval := self.settings.EgressRetryInterval
-	end := self.clock.Now().Add(wait)
-	openCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	if wait > 0 {
-		stop := self.clock.AfterFunc(wait, cancel)
-		defer stop()
+	end := self.clock.Now().Add(self.settings.EgressWaitMax)
+	if self.settings.EgressWaitMax <= 0 {
+		// one attempt, by its dialer's own bounds
+		return self.openUntil(ctx, ctx, request, end)
 	}
+	wait := &HarnessWait{Row: "K-88", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: "the exit chosen for this model", Deadline: end}
+	return waitForWork(ctx, self.clock, wait, func(openCtx context.Context) (ServiceEgressDialSession, error) {
+		return self.openUntil(ctx, openCtx, request, end)
+	})
+}
+
+// Attempts until end within openCtx, which ends then or with ctx, the caller's.
+func (self *ModelEgressDialer) openUntil(ctx context.Context, openCtx context.Context, request *modelEgressRequest, end time.Time) (ServiceEgressDialSession, error) {
+	unavailable := &ModelEgressUnavailable{Choice: request.choice}
+	interval := self.settings.EgressRetryInterval
 	var heldSelector string
 	for {
 		if err := ctx.Err(); err != nil {

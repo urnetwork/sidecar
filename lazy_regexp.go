@@ -64,6 +64,11 @@ func (self *lazyRegexp) FindAllStringSubmatch(s string, n int) [][]string {
 	return self.get().FindAllStringSubmatch(s, n)
 }
 
+// As regexp.Regexp.FindAllSubmatch.
+func (self *lazyRegexp) FindAllSubmatch(b []byte, n int) [][][]byte {
+	return self.get().FindAllSubmatch(b, n)
+}
+
 // As regexp.Regexp.FindAllSubmatchIndex.
 func (self *lazyRegexp) FindAllSubmatchIndex(b []byte, n int) [][]int {
 	return self.get().FindAllSubmatchIndex(b, n)

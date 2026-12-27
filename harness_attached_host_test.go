@@ -4,6 +4,8 @@ package sidecar
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -101,5 +103,98 @@ func TestAttachedOfferLifecycle(t *testing.T) {
 	read(0)
 	if err := host.Observe(ctx, relay, hook); err == nil {
 		t.Fatal("admission survived revocation")
+	}
+}
+
+// A session ends as its process does, and the relay it came by goes while the end waits for another session's
+// registration to be written, so its context is over by then. That withdraws that session, at once, and the device's
+// other one stays offered. So it does where a write runs out of time, which the retry then makes good.
+func TestAttachedSessionEndKeepsOtherSessions(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	writer, reader := testAttachedVault(t, env.laptop), testAttachedVault(t, env.phone)
+	clock := newHarnessTestClock()
+	networkId := testConfigId("network")
+	host := &AttachedHarnessHost{sessions: map[string]*attachedHostSession{}, clock: clock,
+		vault: func() (*attachedVault, error) { return writer, nil },
+		register: func(context.Context, *attachedVault, *AttachedHarnessRelay, *AttachedHarnessHook) (AgentName, error) {
+			return env.fix.Name, nil
+		},
+		eligible: func(ctx context.Context, v *attachedVault, r *AttachedHarnessRelay) error { return ctx.Err() },
+	}
+	check := func(stage string, want ...string) {
+		t.Helper()
+		offers, err := reader.offers(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		for _, offer := range offers {
+			names = append(names, offer.session.Session)
+		}
+		slices.Sort(names)
+		if !slices.Equal(names, want) {
+			t.Fatalf("%s: offered %v, want %v", stage, names, want)
+		}
+	}
+	relays := map[string]*AttachedHarnessRelay{}
+	observe := func(ctx context.Context, name string, end bool) error {
+		if relays[name] == nil {
+			relays[name] = &AttachedHarnessRelay{NetworkId: networkId, Binary: "claude", Agent: "base", Client: "claude-code", Version: "2.1.334",
+				Process: ProcessIdentity{Pid: 13 + len(relays), StartMillis: 5}}
+		}
+		relay := relays[name]
+		return host.Observe(ctx, relay, &AttachedHarnessHook{NetworkId: networkId, Binary: relay.Binary, Session: name, Version: relay.Version, Process: relay.Process,
+			Project: "project", Model: "opus", Effort: "max", Permission: "ask", Paths: []string{"hook"}, Start: !end, End: end, Idle: true})
+	}
+	for _, name := range []string{"kept", "late", "left"} {
+		if err := observe(t.Context(), name, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("all open", "kept", "late", "left")
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := observe(over, "left", true); err != nil {
+		t.Fatal(err)
+	}
+	check("one ended as its relay went", "kept", "late")
+
+	settings := &writer.agents.settings.Attached
+	timeout := settings.WatchTimeout
+	settings.WatchTimeout = 0
+	if err := observe(t.Context(), "late", true); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("an end with no time to write: %v", err)
+	}
+	if host.sessions["kept"] == nil || host.sessions["late"] != nil {
+		t.Fatalf("a write out of time left the device %d sessions", len(host.sessions))
+	}
+	settings.WatchTimeout = timeout
+	clock.Advance(writer.agents.settings.WatchRetryWait)
+	check("after the retry", "kept")
+}
+
+// A hook that gives up during the check of its own session's policy says
+// nothing about the session, which stays open with the task that waits in it.
+func TestAttachedCheckThatEndsWithItsHookKeepsTheSession(t *testing.T) {
+	d := newTestAttachedDispatch(t)
+	if d.next(t, false) != nil {
+		t.Fatal("a busy session started its task")
+	}
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	eligible := d.host.eligible
+	d.host.eligible = func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error {
+		leave()
+		return ctx.Err()
+	}
+	if route, err := d.host.Route(ctx, d.relay, "session"); route != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a hook that gave up was told the route %+v, %v", route, err)
+	}
+	d.host.eligible = eligible
+	if d.host.sessions["session"] != d.session {
+		t.Fatal("the session closed with its hook's check")
+	}
+	if d.next(t, true) == nil {
+		t.Fatalf("the task that waited reads %+v", d.card(t))
 	}
 }

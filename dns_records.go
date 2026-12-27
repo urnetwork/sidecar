@@ -19,8 +19,12 @@ package sidecar
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -38,6 +42,12 @@ const (
 	NetworkDnsAliasReleasePath     = "/network/dns/alias-release"
 	NetworkDnsCustomHostAddPath    = "/network/dns/custom-host-add"
 	NetworkDnsCustomHostRemovePath = "/network/dns/custom-host-remove"
+)
+
+// What GET /dns/zone takes to answer one RRset by name as well (DnsZone.Named): its owner and its type.
+const (
+	DnsZoneNameQuery = "name"
+	DnsZoneTypeQuery = "type"
 )
 
 // The header a write under a decision names its use's effect key in (§16.6), as base64url with no padding.
@@ -120,6 +130,16 @@ type DnsZoneRecordSet struct {
 	Values []string `json:"values,omitempty"`
 }
 
+// The user's RRset of one owner and type as the zone holds it, for a caller that named both. It is told whatever the
+// caller may see of the zone, since anybody who knows a name may ask DNS for it: a sidecar whose write a person approved
+// may hold no grant on the host, and still has to learn whether what it wrote stands.
+type DnsZoneNamed struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+	// Empty where the zone holds no RRset of a user there.
+	Values []string `json:"values,omitempty"`
+}
+
 // A network's zone as GET /dns/zone answers a sidecar (plan-DNS-sidecar-zone-read): its label, allocated on first
 // need, its alias and its version, and the RRsets of the owners on which the caller holds publish or admin on
 // dns:<host>, by §8's gate. GET /network/dns answers the same with every RRset and the quota.
@@ -132,6 +152,8 @@ type DnsZone struct {
 	Alias string `json:"alias,omitempty"`
 	// A certificate names the live alias, so it answers the label's records (reading 11).
 	AliasCertified bool `json:"alias_certified,omitempty"`
+	// Another network received mail at the alias first, so it is this network's for the web alone (DESIGN-NAMES.md S6).
+	AliasNoMail bool `json:"alias_no_mail,omitempty"`
 	// The aliases the network changed or released, in their 90 days of retiring (§12.5), each with when it
 	// tombstones, as GET /sidecar/label names them: absent while there is none.
 	RetiringAliases []NetworkLabelRetiringAlias `json:"retiring_aliases,omitempty"`
@@ -140,6 +162,8 @@ type DnsZone struct {
 	RecordSets []DnsZoneRecordSet `json:"record_sets"`
 	// The caller's ordinary mappings and, for the verified receiver only, its reserved policy mappings.
 	CustomHosts []DnsCustomHost `json:"custom_hosts,omitempty"`
+	// The one RRset a request to GET /dns/zone named, nil for a request that named none.
+	Named *DnsZoneNamed `json:"named,omitempty"`
 }
 
 // The zone's apex, <label>.<root>, canonical; empty while it has no label.
@@ -285,6 +309,20 @@ type DnsCustomDomain struct {
 	// sidecar under the domain that the domain does not answer at this read, by a delegated _domainkey.<domain> or by
 	// its CNAME. A device signs under none of them until it answers, and each leaves the list once it does.
 	DkimCnames []DnsDkimCname `json:"dkim_cnames,omitempty"`
+	// The zone by which the domain hands every selector over at once, in place of those CNAMEs. Absent where the
+	// network's dns doesn't answer it, so that nobody hands a zone to servers that refuse it.
+	MailZone *DnsMailZone `json:"mail_zone,omitempty"`
+}
+
+// The zone of a custom domain's selectors (§14.6, D-SMTP-15), which the customer hands to the network's dns by NS
+// records in its own zone, once.
+type DnsMailZone struct {
+	// ur._domainkey.<domain>, or _domainkey.<domain> for a network that delegated it so, with no final dot.
+	Name string `json:"name"`
+	// The value of each NS record, with no final dot.
+	NameServers []string `json:"name_servers"`
+	// The last check found the zone here (§15.9.1).
+	Set bool `json:"set,omitempty"`
 }
 
 // A CNAME a custom domain owes for a sending sidecar's DKIM selector (§14.6, QD-1130), which the customer adds in its
@@ -351,7 +389,7 @@ func NewDnsQuotaError(refusal *QuotaRefusal) *DnsApiError {
 	return &DnsApiError{
 		Status:     status,
 		Code:       DnsApiCodeQuota,
-		Message:    fmt.Sprintf("limit %s reached", refusal.LimitKey),
+		Message:    LimitSentence(refusal),
 		Refusal:    &copied,
 		RetryAfter: time.Duration(refusal.RetryAfterMs) * time.Millisecond,
 	}
@@ -367,7 +405,7 @@ func ParseDnsApiError(status int, body []byte, retryAfter time.Duration) *DnsApi
 		if json.Unmarshal(body, refusal) == nil && refusal.LimitKey != "" {
 			apiError.Code = DnsApiCodeQuota
 			apiError.Refusal = refusal
-			apiError.Message = QuotaRefusalTextOf(refusal, time.Now()).English(time.Local)
+			apiError.Message = LimitSentence(refusal)
 			if apiError.RetryAfter <= 0 && 0 < refusal.RetryAfterMs {
 				apiError.RetryAfter = time.Duration(refusal.RetryAfterMs) * time.Millisecond
 			}
@@ -400,6 +438,124 @@ func CanonicalDnsRecordName(owner string) string {
 		owner += "."
 	}
 	return owner
+}
+
+// Whether two spellings of one value of recordType say the same. The block keeps a value in a form of its own: an address
+// is compared as one, a TXT by the bytes of its strings, and the rest field by field: the numbers of an MX or SRV by
+// their value, which 010 and 10 share, and the host name, the last field, by its canonical form.
+func dnsRecordValuesEqual(recordType string, first string, second string) bool {
+	switch recordType {
+	case "A", "AAAA":
+		firstAddress, firstErr := netip.ParseAddr(strings.TrimSpace(first))
+		secondAddress, secondErr := netip.ParseAddr(strings.TrimSpace(second))
+		return firstErr == nil && secondErr == nil && firstAddress == secondAddress
+	case "TXT":
+		return dnsTextValue(first) == dnsTextValue(second)
+	}
+	fields := func(value string) []string {
+		fields := strings.Fields(value)
+		for index, field := range fields {
+			if number, err := strconv.ParseUint(field, 10, 16); err == nil && index < len(fields)-1 {
+				fields[index] = strconv.FormatUint(number, 10)
+			} else {
+				fields[index] = CanonicalDnsRecordName(field)
+			}
+		}
+		return fields
+	}
+	return slices.Equal(fields(first), fields(second))
+}
+
+// A value the zone would hold less of than it says.
+var ErrDnsRecordValueCut = errors.New("a value holds a line break, or ; ( or ) outside quotes, where a zone reads them as its own syntax: put the text between quotes on one line")
+
+// ErrDnsRecordValueCut for a value whose presentation form (RFC 1035 §5.1) is not all data: outside quotes and with no
+// escape a ; begins a comment, which drops the rest of the value, and ( and ) go unread. A DKIM key or a DMARC policy
+// copied with no quotes is such a value: a zone would hold v=DKIM1 alone, and a person would have approved the whole. A
+// line break ends a record wherever it stands, so no zone takes a value with one (dnsservice/wire.go).
+func CheckDnsRecordValue(value string) error {
+	if strings.ContainsAny(value, "\n\r\x00") {
+		return ErrDnsRecordValueCut
+	}
+	quoted := false
+	for index := 0; index < len(value); index += 1 {
+		switch character := value[index]; {
+		case character == '\\':
+			index += 1
+		case character == '"':
+			quoted = !quoted
+		case !quoted && (character == ';' || character == '(' || character == ')'):
+			return ErrDnsRecordValueCut
+		}
+	}
+	return nil
+}
+
+// A TXT value whose spaces no reader would see.
+var ErrDnsTextValueCut = errors.New("a TXT holds spaces outside quotes, where each word is a string of its own and readers join them with nothing between: put the text between quotes")
+
+// ErrDnsTextValueCut for a TXT value of several strings (RFC 1035 §5.1) of which one has no quotes: v=spf1 -all is the
+// two strings v=spf1 and -all, which every reader joins to v=spf1-all, no SPF record at all. Strings that are each
+// between quotes are written so on purpose, as a key longer than one string holds.
+func CheckDnsTextValue(value string) error {
+	stringCount := 0
+	quoted, inString, bare := false, false, false
+	for index := 0; index < len(value); index += 1 {
+		character := value[index]
+		if !quoted && (character == ' ' || character == '\t') {
+			inString = false
+			continue
+		}
+		if !inString {
+			inString = true
+			stringCount += 1
+		}
+		switch {
+		case character == '"':
+			quoted = !quoted
+		case !quoted:
+			bare = true
+		}
+		if character == '\\' {
+			index += 1
+		}
+	}
+	if bare && 1 < stringCount {
+		return ErrDnsTextValueCut
+	}
+	return nil
+}
+
+// The bytes of a TXT value in presentation form (RFC 1035 §5.1): its strings, quoted or not, joined, as every reader of
+// a TXT joins them, with \DDD and \X undone as the block undoes them: \DDD past 255 wraps, and a \ with nothing after
+// it says nothing.
+func dnsTextValue(value string) string {
+	text := strings.Builder{}
+	quoted := false
+	for index := 0; index < len(value); index += 1 {
+		character := value[index]
+		switch {
+		case character == '"':
+			quoted = !quoted
+		case character == '\\' && index+3 < len(value) && dnsTextDigits(value[index+1:index+4]):
+			code, _ := strconv.Atoi(value[index+1 : index+4])
+			text.WriteByte(byte(code % 256))
+			index += 3
+		case character == '\\':
+			if index += 1; index < len(value) {
+				text.WriteByte(value[index])
+			}
+		case !quoted && (character == ' ' || character == '\t'):
+		default:
+			text.WriteByte(character)
+		}
+	}
+	return text.String()
+}
+
+// Whether text is decimal digits and nothing else.
+func dnsTextDigits(text string) bool {
+	return strings.Trim(text, "0123456789") == ""
 }
 
 // The body of POST /dns/key-record (§12.8, DNS-M7-02): a receiver's key for host, its DER SubjectPublicKeyInfo, and

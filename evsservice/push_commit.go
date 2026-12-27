@@ -149,8 +149,8 @@ func (self *pushAttempt) commit() (*pushOutcome, bool) {
 	}
 }
 
-// §11.6's format row, between step 6's record and step 7: a push carrying a format-2 value, which 5c held to the
-// format2 gate, raises a format-1 repo/ to format 2 (repo_format.go), under the push's own grant. The raise reads
+// §11.6's format row, between step 6's record and step 7: a push carrying a format-2 value raises a format-1
+// repo/, which only an instance of format 1 makes (place.go), to format 2 (repo_format.go), under the push's own grant. The raise reads
 // repo/ from the cluster, so a sibling's raise, or this push's own on an earlier attempt, is found there and nothing
 // is written twice. A repo it finds in any state but active sends the attempt back to steps 4 and 5, where 5c
 // refuses by its own rule on a head read from the cluster; lost races past RepoTransitionRetryCount answer 429,
@@ -215,6 +215,11 @@ func (self *pushAttempt) step6() *pushOutcome {
 	tail, err := self.recordTail()
 	if err != nil {
 		return self.unavailableOn(err)
+	}
+	if self.place == nil {
+		if outcome := self.refuseOversized(self.batchRecord(), tail); outcome != nil {
+			return outcome
+		}
 	}
 	if outcome := self.admit(); outcome != nil {
 		return outcome
@@ -320,15 +325,18 @@ func (self p0Grant) Context() context.Context {
 func (self p0Grant) Close() {}
 
 // §11.13's push row for this push, at one record a batch: now its head's overwrite, its batch share and its new
-// slots; deferred its fold share (~0.3 folded entries a changed path), its batch's delete and evacuation (a parcel
-// of its record and a pidx/ entry, as evacuation prices a batch) and its share of a log page.
+// slots; deferred its fold share (foldShare), its batch's delete and evacuation (a parcel of its record and a pidx/
+// entry, as evacuation prices a batch) and its share of a log page. A seal leaves out the fold share, which each part
+// paid for its own entries (push_part.go).
 func (self *pushAttempt) cost() (sidecar.WriteCost, error) {
 	recordByteCount := self.recordByteCount()
 	headByteCount := int64(len(self.head.Bytes) + sidecar.EvsWindowEntryByteCount)
 	slotCount := 0
 	changeCount := 0
 	if self.payload != nil {
-		changeCount = len(self.payload.Changes)
+		if self.seal == nil {
+			changeCount = len(self.payload.Changes)
+		}
 		for _, object := range self.payload.NewObjects {
 			if object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT {
 				slotCount += 1
@@ -348,7 +356,7 @@ func (self *pushAttempt) cost() (sidecar.WriteCost, error) {
 			{Kind: WriteOperationOverwrite, ObjectByteCount: sidecar.EvsRepoObjectMaxByteCount, Count: float64(raiseCount)},
 		},
 		Deferred: []WriteOperation{
-			{Kind: WriteOperationOverwrite, Count: 0.3 * float64(changeCount)},
+			foldShare(changeCount),
 			{Kind: WriteOperationDelete, Count: 1},
 			{Kind: WriteOperationCreate, ObjectByteCount: recordByteCount, Count: 1},
 			{Kind: WriteOperationCreate, Count: 1},
@@ -356,6 +364,11 @@ func (self *pushAttempt) cost() (sidecar.WriteCost, error) {
 		},
 	}
 	return PricePush(self.engine.priceTable, operations)
+}
+
+// The fold's writes for changeCount changed paths: ~0.3 folded entries each (§11.13's push row).
+func foldShare(changeCount int) WriteOperation {
+	return WriteOperation{Kind: WriteOperationOverwrite, Count: 0.3 * float64(changeCount)}
 }
 
 // Step 6's new slots, the slot round of DESIGN-DETAILS 14.2.3, once per attempt and before the record, each body from
@@ -469,6 +482,9 @@ func (self *pushAttempt) writeSlot(slotId sidecar.Id, body []byte, own EvsSlotOr
 		switch {
 		case err == nil:
 			return slotWritten
+		case errors.Is(err, sidecar.ErrBlobUnsent):
+			// the create never left this process, so a read would only join the queue that kept it
+			return slotUnwritten
 		case errors.Is(err, sidecar.ErrBlobPrecondition), errors.As(err, &unknown):
 		default:
 			return slotUnwritten
@@ -658,9 +674,12 @@ func (self *pushAttempt) foldEverything(arrival *protocol.EvsRepoObject) *pushOu
 	}
 	deadline := self.reads.readAt.Add(self.settings.PushStepSevenWindow - self.settings.PushPageOutReserve)
 	if _, err := engine.folder.foldAll(self.writeCtx, self.cluster, self.repoId, self.refId, head, readAt, deadline, arrival); err != nil {
+		engine.log.Infof("[evs] repo %s ref %s: a path epoch waits for its fold: %v", sidecar.EvsKeyId(self.repoId), sidecar.EvsKeyId(self.refId), err)
 		return self.unavailable()
 	}
-	if engine.folder.Horizon(self.repoId, self.refId, self.head.Head) < self.head.Version() {
+	if horizon := engine.folder.Horizon(self.repoId, self.refId, self.head.Head); horizon < self.head.Version() {
+		engine.log.Infof("[evs] repo %s ref %s: a path epoch waits for its fold: folded through %d of %d",
+			sidecar.EvsKeyId(self.repoId), sidecar.EvsKeyId(self.refId), horizon, self.head.Version())
 		return self.unavailable()
 	}
 	return nil

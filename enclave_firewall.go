@@ -12,10 +12,10 @@
 //	             IPv6's neighbor discovery, which the host interface needs to keep its address. The policy drops the
 //	             rest
 //	forward      a container's packets only from its own address, never IPv6, never to TCP 25, and only into the tun,
-//	             under direct to the host interfaces too, never into another container's veth; replies back to it, and
-//	             nothing else for being part of an open connection, so a connection that direct let out ends with
-//	             direct. In every mode what a container sends past the tun never goes to an address inside the
-//	             provider (enclaveFirewallInsidePrefixes): its metadata service, and with it the launch data and the
+//	             under direct to the host interfaces too, never into another container's veth; replies back to it, from
+//	             the tun alone but under direct, so a connection opened under direct carries nothing either way once
+//	             the mode is another. In every mode what a container sends past the tun never goes to an address inside
+//	             the provider (enclaveFirewallInsidePrefixes): its metadata service, and with it the launch data and the
 //	             machine's own account, is no internet. The interface decides, so the network's own addresses, which go
 //	             by the tun, are the bridge's to judge even where they lie in the same ranges. The policy drops the
 //	             rest
@@ -265,12 +265,13 @@ func EnclaveFirewallRuleset(plan *EnclaveFirewallPlan, settings *EnclaveFirewall
 		line(2, "tcp dport %d drop", enclaveFirewallSmtpPort)
 		for _, network := range plan.Containers {
 			veth := quote(network.HostInterface)
-			// the replies alone: what a container sends on a connection of a mode before is judged by this mode
-			line(2, "oifname %s ct state established,related accept", veth)
 			line(2, "iifname %s oifname %s accept", veth, tun)
 			if plan.Mode != EnclaveEgressDirect {
+				// replies from the tun alone, so a connection opened under direct ends with it, both ways
+				line(2, "iifname %s oifname %s ct state established,related accept", tun, veth)
 				continue
 			}
+			line(2, "oifname %s ct state established,related accept", veth)
 			// under direct to the host interfaces too, never into another container's veth
 			for _, other := range plan.Containers {
 				if other != network {

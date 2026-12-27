@@ -10,6 +10,7 @@ import (
 	"errors"
 	"runtime"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -118,8 +119,9 @@ func (self *testPhoneIsland) inbox(running *sidecar.Sidecar, name sidecar.AgentN
 func TestAMessageWhoseWriteWasCutOffIsSentByTheAppItself(t *testing.T) {
 	phone, running := newTestAgentsPhone(t, "asker", "fix")
 	t.Cleanup(func() { sidecar.SetTestHooks(nil) })
-	// a send of asker's whose write never begins, as when the connection is lost or the app is killed there
-	cutOff := func(running *sidecar.Sidecar, body string) {
+	// a send of asker's whose write never begins, as when the connection is lost or the app is killed there. Where
+	// isClosing, the app tries nothing more until it is closed
+	cutOff := func(running *sidecar.Sidecar, body string, isClosing bool) {
 		t.Helper()
 		client, err := running.AgentsClient()
 		if err != nil {
@@ -131,13 +133,16 @@ func TestAMessageWhoseWriteWasCutOffIsSentByTheAppItself(t *testing.T) {
 			if name == "agents_thread.write.before" {
 				cancel()
 			}
+			for isClosing && name == "agents_outbox.flush.before" && !running.Closed() && phone.ctx.Err() == nil {
+				time.Sleep(time.Millisecond)
+			}
 		}})
-		defer sidecar.SetTestHooks(nil)
-		if _, err := client.Send(ctx, &sidecar.AgentSendArgs{From: "asker", To: "fix", Body: body}); err == nil {
-			t.Fatal("the write that was cut off counted as sent")
+		if !isClosing {
+			defer sidecar.SetTestHooks(nil)
 		}
-		if texts, _ := phone.inbox(running, "fix"); len(texts) != 0 && texts[len(texts)-1] == body {
-			t.Fatal("the write was not cut off")
+		// the app may send it by itself from here on
+		if _, err := client.Send(ctx, &sidecar.AgentSendArgs{From: "asker", To: "fix", Body: body}); !errors.Is(err, sidecar.ErrAgentMessageWaits) {
+			t.Fatalf("the write that was cut off: %v", err)
 		}
 	}
 	arrives := func(running *sidecar.Sidecar, count int) {
@@ -148,11 +153,12 @@ func TestAMessageWhoseWriteWasCutOffIsSentByTheAppItself(t *testing.T) {
 		})
 	}
 
-	cutOff(running, "the limiter fails on Mondays")
+	cutOff(running, "the limiter fails on Mondays", false)
 	arrives(running, 1)
 
-	cutOff(running, "it fails on Tuesdays too")
+	cutOff(running, "it fails on Tuesdays too", true)
 	running = phone.restarted()
+	sidecar.SetTestHooks(nil)
 	arrives(running, 2)
 
 	// a further start sends nothing again
@@ -173,6 +179,10 @@ func TestAnEndedAgentLeavesTheListAndSendsNothingMore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// the outbox sends nothing before the agent has ended
+	hasEnded := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hasEnded) })
+	t.Cleanup(release)
 	// ends what is under way at the barrier named, as when the connection is lost there
 	cutOffAt := func(barrier string) context.Context {
 		ctx, cancel := context.WithCancel(phone.ctx)
@@ -180,6 +190,9 @@ func TestAnEndedAgentLeavesTheListAndSendsNothingMore(t *testing.T) {
 		sidecar.SetTestHooks(&sidecar.TestHooks{Barrier: func(name string, key string) {
 			if name == barrier {
 				cancel()
+			}
+			if name == "agents_outbox.flush.before" {
+				<-hasEnded
 			}
 		}})
 		return ctx
@@ -192,6 +205,7 @@ func TestAnEndedAgentLeavesTheListAndSendsNothingMore(t *testing.T) {
 		t.Fatal(err)
 	}
 	sidecar.SetTestHooks(nil)
+	release()
 	if end.Name != "fix" || end.Retired {
 		t.Fatalf("the end of an agent whose card could not be written: %+v", end)
 	}
@@ -209,7 +223,7 @@ func TestAnEndedAgentLeavesTheListAndSendsNothingMore(t *testing.T) {
 		t.Fatalf("another agent ended with it: %v", err)
 	}
 	// longer than the outbox waits for its next try
-	phone.net.Clock().Advance(sidecar.DefaultSkillSettings().WatchRetryWait)
+	phone.net.Clock().Advance(sidecar.DefaultSkillSettings().OutboxRetryWait)
 	phone.await("the outbox still holds the ended agent's message", func() (bool, string) {
 		sent, err := client.FlushOutbox(phone.ctx)
 		if err != nil {
@@ -236,14 +250,14 @@ func TestAnEndedAgentLeavesTheListAndSendsNothingMore(t *testing.T) {
 // An agent nobody heard from for a month leaves the list by itself, while the app stays open.
 func TestASilentAgentLeavesTheListAfterAMonth(t *testing.T) {
 	settings := sidecar.DefaultSkillSettings()
-	if settings.RetireAfterIdle != 30*24*time.Hour || settings.RetirePassInterval != 24*time.Hour {
-		t.Fatalf("an agent leaves the list after %s, looked for each %s", settings.RetireAfterIdle, settings.RetirePassInterval)
+	if settings.RetireAfterIdle != 30*24*time.Hour || settings.RetireCheckInterval != 24*time.Hour {
+		t.Fatalf("an agent leaves the list after %s, looked for each %s", settings.RetireAfterIdle, settings.RetireCheckInterval)
 	}
 	// a month's days as hours: every timer of the app runs through them, which takes minutes for the month itself
 	settings.RetireAfterIdle /= 24
-	settings.RetirePassInterval /= 24
+	settings.RetireCheckInterval /= 24
 	phone, running := newTestAgentsPhoneWith(t, func(changed *sidecar.SidecarSettings) {
-		changed.Skill.RetireAfterIdle, changed.Skill.RetirePassInterval = settings.RetireAfterIdle, settings.RetirePassInterval
+		changed.Skill.RetireAfterIdle, changed.Skill.RetireCheckInterval = settings.RetireAfterIdle, settings.RetireCheckInterval
 	}, "fix")
 	client, err := running.AgentsClient()
 	if err != nil {
@@ -266,15 +280,15 @@ func TestASilentAgentLeavesTheListAfterAMonth(t *testing.T) {
 	}
 	days := func(until time.Time) {
 		for phone.net.Clock().Now().Before(until) {
-			testPassStep(phone.ctx, phone.net.Clock(), settings.RetirePassInterval)
+			testPassStep(phone.ctx, phone.net.Clock(), settings.RetireCheckInterval)
 		}
 	}
-	days(registered.Add(settings.RetireAfterIdle - 2*settings.RetirePassInterval))
+	days(registered.Add(settings.RetireAfterIdle - 2*settings.RetireCheckInterval))
 	// a look at the cards that is over rests until the next, and has only just begun to
 	phone.await("the daily look at the cards is over", func() (bool, string) {
-		rested := phone.net.Clock().Now().Add(settings.RetirePassInterval)
+		rested := phone.net.Clock().Now().Add(settings.RetireCheckInterval)
 		return slices.ContainsFunc(phone.net.Clock().PendingTimers(), func(at time.Time) bool {
-			return rested.Add(-settings.RetirePassInterval/24).Before(at) && !rested.Before(at)
+			return rested.Add(-settings.RetireCheckInterval/24).Before(at) && !rested.Before(at)
 		}), "it goes on"
 	})
 	if retired() {
@@ -282,7 +296,7 @@ func TestASilentAgentLeavesTheListAfterAMonth(t *testing.T) {
 	}
 	// a step ends the requests of the pass it meets, whose next one is a step later, so each leaves a pass its time
 	for !retired() {
-		phone.net.Clock().Advance(settings.RetirePassInterval)
+		phone.net.Clock().Advance(settings.RetireCheckInterval)
 		stop := phone.passTime()
 		select {
 		case <-phone.ctx.Done():

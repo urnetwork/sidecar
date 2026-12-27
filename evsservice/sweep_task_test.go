@@ -30,6 +30,7 @@ func TestEvsSweepArgsRoundTripAndRefuseOtherShapes(t *testing.T) {
 		{run: evsSweepRunScan, kind: evsSweepKindHoldEnd, clusterId: "meta-1", networkId: networkId, placeMs: 1000, endMs: 2000, startAfter: "repo/x"},
 		{run: evsSweepRunScan, kind: evsSweepKindTurnOn, clusterId: "meta-1"},
 		{run: evsSweepRunRepo, kind: evsSweepKindTurnOn, clusterId: "meta-1", repoIds: []sidecar.Id{repoId}},
+		{run: evsSweepRunRest, kind: evsSweepKindHoldEnd, clusterId: "meta-1", repoIds: []sidecar.Id{repoId}, placeMs: 1000, endMs: 2000},
 	}
 	for _, args := range good {
 		parsed, err := parseEvsSweepArgs(args.encode())
@@ -50,6 +51,7 @@ func TestEvsSweepArgsRoundTripAndRefuseOtherShapes(t *testing.T) {
 		{run: evsSweepRunScan, kind: evsSweepKindHoldEnd, clusterId: "meta-1"},
 		{run: evsSweepRunRepo, kind: evsSweepKindTurnOn, clusterId: "meta-1"},
 		{run: evsSweepRunRepo, kind: evsSweepKindTurnOn, clusterId: "meta-1", repoIds: []sidecar.Id{repoId, repoId}},
+		{run: evsSweepRunRest, kind: evsSweepKindTurnOn, clusterId: "meta-1", repoIds: []sidecar.Id{repoId}, placeMs: 1000},
 	}
 	for _, args := range bad {
 		if _, err := parseEvsSweepArgs(args.encode()); !errors.Is(err, ErrEvsSweepArgs) {
@@ -352,12 +354,12 @@ func TestEvsSweepTurnOnStartQueuesScansOnceOn(t *testing.T) {
 	args := EvsSweepTurnOnTaskRequest().Args
 	result, err := fixture.run(deps, args)
 	fixture.requireWaited(result, err, "a turn-on start with no sidecar.yml")
-	if err := fixture.host.Gates.Set("sidecar:\n  format2: {enabled: true, purge: observe}\n"); err != nil {
+	if err := fixture.host.Gates.Set("sidecar:\n  format2: {purge: observe}\n"); err != nil {
 		t.Fatal(err)
 	}
 	result, err = fixture.run(deps, args)
 	fixture.requireWaited(result, err, "a turn-on start under purge: observe")
-	if err := fixture.host.Gates.Set("sidecar:\n  format2: {enabled: true, purge: on}\n"); err != nil {
+	if err := fixture.host.Gates.Set("sidecar:\n  format2: {purge: on}\n"); err != nil {
 		t.Fatal(err)
 	}
 	result, err = fixture.run(deps, args)

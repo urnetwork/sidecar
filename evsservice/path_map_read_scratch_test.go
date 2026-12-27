@@ -15,14 +15,14 @@ func TestPathMapScratchStreamsAndAuthenticatesItsExactBytes(t *testing.T) {
 	object := func(size int64) *sidecar.BlobObject {
 		return &sidecar.BlobObject{ByteCount: size, Body: io.NopCloser(bytes.NewReader(raw))}
 	}
-	if part, _, err := spoolPathMapPart(t.TempDir(), object(int64(len(raw)-1)), sidecar.NewEvsPathMapHasher()); !errors.Is(err, sidecar.ErrEvsPushInvalid) {
+	if part, _, err := spoolPathMapPart(spoolPlace{directory: t.TempDir()}, object(int64(len(raw)-1)), sidecar.NewEvsPathMapHasher()); !errors.Is(err, sidecar.ErrEvsPushInvalid) {
 		if part != nil {
 			part.close()
 		}
 		t.Fatalf("a part longer than its header: %v", err)
 	}
 	hasher := sidecar.NewEvsPathMapHasher()
-	part, digest, err := spoolPathMapPart(t.TempDir(), object(int64(len(raw))), hasher)
+	part, digest, err := spoolPathMapPart(spoolPlace{directory: t.TempDir()}, object(int64(len(raw))), hasher)
 	if err != nil {
 		t.Fatal(err)
 	}

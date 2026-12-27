@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"unicode"
@@ -94,7 +95,7 @@ func attachedChoicesWithDefault(vault *attachedVault, networkId Id, generation i
 				if notice != nil {
 					shown = notice.shown
 				}
-				binding, err := json.Marshal([]any{networkId, generation, vault.place.memberId, vault.place.sidecarId, offer.hostId, offer.agentId, session, choice, shown})
+				binding, err := json.Marshal([]any{networkId, generation, vault.place.memberId, vault.place.sidecarId, offer.hostId, offer.agentId, session.reviewed(), choice.reviewed(), shown})
 				if err != nil {
 					return nil, err
 				}
@@ -105,6 +106,14 @@ func attachedChoicesWithDefault(vault *attachedVault, networkId Id, generation i
 		}
 	}
 	return choices, nil
+}
+
+// The choice as the person agrees to it, without what its session's turns
+// and its device's refreshes change. A closed choice is refused by itself.
+func (self *AttachedModelChoice) reviewed() *AttachedModelChoice {
+	reviewed := *self
+	reviewed.Busy, reviewed.Closed, reviewed.UpdatedMs = false, false, 0
+	return &reviewed
 }
 
 // No listing is a substitute for reading current policy and the member's
@@ -157,11 +166,55 @@ func (self *AttachedModelChoice) matchesModel(name string) bool {
 	if word == "" {
 		return false
 	}
-	if self.Name == name || word == attachedWords(self.Model) || word == attachedWords(self.model.Id) {
+	return word == attachedWords(self.Model) || HarnessModelNamed(self.Name, name)
+}
+
+// What stands before a Claude model's family and version in its id, in
+// whichever harness runs it.
+const attachedClaudeModelPrefix = "claude-"
+
+// Whether said names the harness model harness/<binary>/<id>: whole, by its
+// id, or by its family and version, the id past its binary's own prefix or its
+// vendor's (§6.4).
+func HarnessModelNamed(model string, said string) bool {
+	word := attachedWords(said)
+	if word == "" {
+		return false
+	}
+	if model == said {
 		return true
 	}
-	family, ok := strings.CutPrefix(self.model.Id, self.Binary+"-")
-	return ok && word == attachedWords(family)
+	rest, ok := strings.CutPrefix(model, "harness/")
+	if !ok {
+		return false
+	}
+	binary, id, ok := strings.Cut(rest, "/")
+	if !ok {
+		return false
+	}
+	if word == attachedWords(id) {
+		return true
+	}
+	for _, prefix := range []string{binary + "-", attachedClaudeModelPrefix} {
+		if family, prefixed := strings.CutPrefix(id, prefix); prefixed && word == attachedWords(family) {
+			return true
+		}
+	}
+	return false
+}
+
+// The choices of one harness, or all of them where the caller names none.
+func attachedHarnessChoices(choices []*AttachedModelChoice, binary string) []*AttachedModelChoice {
+	if binary == "" {
+		return choices
+	}
+	named := []*AttachedModelChoice{}
+	for _, choice := range choices {
+		if choice.Binary == binary {
+			named = append(named, choice)
+		}
+	}
+	return named
 }
 
 // One offer is counted once when effort is omitted. Offers list efforts in
@@ -190,6 +243,9 @@ type attachedStart struct {
 	Dir        string            `json:"dir,omitempty"`
 	ReadOnly   bool              `json:"read_only,omitempty"`
 	Disclosure *attachedNoticeId `json:"disclosure,omitempty"`
+	// The program whose work a person's run goes on with, from the page they
+	// send it from. An agent's run names none: its card says its program.
+	Program string `json:"program,omitempty"`
 }
 
 // What the app acknowledges for its exact offer.
@@ -206,8 +262,31 @@ type attachedStartResult struct {
 }
 
 var errAttachedStale = errors.New("stale")
+
+// The store did not answer for the session's claim, or the check ended with its
+// caller. A task waits for the next pass, and nothing refuses it for that.
+var errAttachedUnanswered = fmt.Errorf("%w: the store gave no answer", errAttachedStale)
 var errAttachedInput = errors.New("invalid_request")
 var errAttachedDisclosure = errors.New("disclosure_required")
+
+// Another agent sent this task. It reads as any stale one, so the caller
+// learns nothing of a task it did not send.
+var ErrAttachedTaskOther = fmt.Errorf("%w", errAttachedStale)
+
+// The session takes text only after its turn. The same steer sent as a
+// follow_up is accepted.
+var ErrAttachedTaskFollowUp = fmt.Errorf("%w", errAttachedInput)
+
+// Every matching session has closed. The names are this release's own
+// labels of the harnesses that offered the model, never an offer's text.
+type AttachedSessionClosedError struct {
+	Harnesses []string
+}
+
+// Say which harness to open (Q-HARN-20).
+func (self *AttachedSessionClosedError) Error() string {
+	return "no open matching session of " + strings.Join(self.Harnesses, ", ")
+}
 
 // Narrow the picker without choosing among multiple devices. A stale id is
 // never interpreted as a model alias.
@@ -245,7 +324,7 @@ func (self *attachedStart) match(choices []*AttachedModelChoice) ([]*AttachedMod
 	}
 	if len(matches) == 0 {
 		if len(previous) > 0 {
-			return nil, errors.New("no open matching session of " + strings.Join(previous, ", "))
+			return nil, &AttachedSessionClosedError{Harnesses: previous}
 		}
 		return nil, errAttachedSession
 	}

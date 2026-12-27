@@ -69,7 +69,7 @@ func computeSearchSales(question *computeSalesQuestion) computeSalesVerdict {
 	}
 	refusal = nil
 	for caller := range question.callers {
-		_, _, refusal = admission.checkCaller(question.ctx, caller, engines, engine.clock.Now())
+		_, refusal = admission.checkCaller(question.ctx, caller, engines, engine.clock.Now())
 		if refusal == nil || refusal.Reason == ComputeSearchOffReasonClause && admission.ledger().ClausePublished() {
 			return computeSalesOpenUntil(until)
 		}

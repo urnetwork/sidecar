@@ -34,7 +34,7 @@ func (self *Sidecar) networkLabelZoneRow(ctx context.Context) (*DnsZone, Network
 	if err != nil {
 		return nil, NetworkLabelRow{}, err
 	}
-	row, err := networkLabelAnswerRow(NetworkLabelRow{Root: zone.Root, NetworkId: zone.NetworkId, Label: zone.Label, Alias: zone.Alias}, zone.RetiringAliases)
+	row, err := networkLabelAnswerRow(NetworkLabelRow{Root: zone.Root, NetworkId: zone.NetworkId, Label: zone.Label, Alias: zone.Alias, AliasNoMail: zone.AliasNoMail}, zone.RetiringAliases)
 	if err != nil {
 		return zone, NetworkLabelRow{}, err
 	}
@@ -69,4 +69,58 @@ func (self *Sidecar) networkLabelZoneRow(ctx context.Context) (*DnsZone, Network
 		return zone, NetworkLabelRow{}, err
 	}
 	return zone, row, nil
+}
+
+// The network's row as its label table last kept it, for a start that reaches no dns service: a label never changes
+// (§12.5, owner decision 14), so a device with no network still spells its own addresses. The aliases may be behind the
+// zone's until it is read. False where the table does not open, or keeps no row of the network, or keeps one under each
+// of several roots, since nothing here says which is the network's.
+func (self *Sidecar) networkLabelKeptRow() (NetworkLabelRow, bool) {
+	networkId := self.NetworkId()
+	if networkId == nil {
+		return NetworkLabelRow{}, false
+	}
+	labels, err := self.NetworkLabels()
+	if err != nil {
+		return NetworkLabelRow{}, false
+	}
+	rows := slices.DeleteFunc(labels.Networks(), func(row NetworkLabelRow) bool { return row.NetworkId != *networkId })
+	if len(rows) != 1 {
+		return NetworkLabelRow{}, false
+	}
+	return rows[0], true
+}
+
+// Calls callback, which must not block, each time PrivateNameZones may read differently: the network's label landed, or
+// its alias was chosen, changed or released. Until the answer is called.
+func (self *Sidecar) AddNameZonesCallback(callback func()) func() {
+	callbackId := self.dns.nameZonesCallbacks.Add(callback)
+	return func() {
+		self.dns.nameZonesCallbacks.Remove(callbackId)
+	}
+}
+
+// Has the daemon's bridge compile under the zones as they now read, and tells the callbacks, by which an app's sidecar
+// role hands them to its VPN component (§18.6).
+func (self *Sidecar) nameZonesChanged() {
+	self.bridgeComponent().RefreshNameZones()
+	for _, callback := range self.dns.nameZonesCallbacks.Get() {
+		callback()
+	}
+}
+
+// The zones the network's private names answer under (§12.9), from the row its label table keeps: <label>.<root>, then
+// <alias>.<root> where it has chosen an alias. A retiring alias gives none. Empty before the label is known.
+func (self *Sidecar) PrivateNameZones() []string {
+	zones := []string{}
+	row, ok := self.networkLabelKeptRow()
+	if !ok {
+		return zones
+	}
+	for _, label := range []string{row.Label, row.Alias} {
+		if label != "" {
+			zones = append(zones, label+"."+row.Root)
+		}
+	}
+	return zones
 }

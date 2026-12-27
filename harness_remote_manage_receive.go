@@ -50,6 +50,11 @@ func (self *HarnessRpcServer) manageExisting(ctx context.Context, link HarnessAt
 			}
 		}
 		response, err = NewHarnessRpcSuccess(cmd.Id, cmd.Type, row)
+	} else if harnessRemotePersonOperation(cmd.Type) {
+		if !harnessSponsorPerson(link) {
+			return nil, ErrHarnessRpcRefused
+		}
+		response, err = selected.remotePersonAct(ctx, cmd)
 	} else if cmd.Type == HarnessRpcAbort {
 		if guest != nil && !selected.worksFor(harnessGuestWork(guest, peer).guests[0].Grant) {
 			// what runs there isn't theirs to stop
@@ -59,6 +64,21 @@ func (self *HarnessRpcServer) manageExisting(ctx context.Context, link HarnessAt
 		local.Origin = cmd.Origin
 		if requested {
 			local.Origin = HarnessUnknownOrigin("member device " + peer.String())
+		}
+		response, err = selected.remoteSessionCommand(ctx, local)
+	} else if native, ok := link.(*sshDeviceLink); ok && native.grant.paired() {
+		text, taken := native.takePairedText(cmd, row)
+		if !taken || !self.mayListAgents(ctx, link, peer) {
+			return nil, ErrHarnessRpcRefused
+		}
+		// signed for the run named above: the agent may have begun another while the signature was checked
+		if now, open := selected.manageListRow(); !open || now.Id != row.Id || now.Run != row.Run {
+			return nil, ErrHarnessRpcRefused
+		}
+		local := NewHarnessRpcCommand(cmd.Id, cmd.Type)
+		local.Origin = cmd.Origin
+		if local.SetField("message", text) != nil {
+			return nil, ErrHarnessRpcRefused
 		}
 		response, err = selected.remoteSessionCommand(ctx, local)
 	} else {
@@ -92,9 +112,9 @@ func harnessGuestTold(ctx context.Context, link HarnessAttachLink, grant *aclAge
 	}
 	client, err := core.AgentsClient()
 	if err == nil {
-		var address *harnessManagementAddress
-		if address, err = client.managementAddress(ctx, native.grant.target, grant.agentId); err == nil {
-			told.Name, told.Run, told.Inbox = string(address.to.Name), address.run, address.to.RepoId
+		var address *AgentAddress
+		if address, err = client.managementAddress(ctx, native.grant.target, agent.Name()); err == nil {
+			told.Name, told.Run, told.Inbox = string(address.Name), agent.run.Id(), address.RepoId
 		}
 	}
 	// a session that no message reaches takes no task

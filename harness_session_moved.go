@@ -104,7 +104,12 @@ func (self *harnessSessionLease) isUnasked() bool {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.version == 0
+	return self.isUnaskedWithLock()
+}
+
+// Whether no store has said yet who has the session. A read-only one that has no claim of it yet has said that nobody does.
+func (self *harnessSessionLease) isUnaskedWithLock() bool {
+	return self.version == 0 && !self.away
 }
 
 // Whether a claim that holder has is what this device's last process left when it ended without giving it up. Nobody relies on it any
@@ -130,7 +135,7 @@ func (self *harnessSessionClaims) hasOther(lease *harnessSessionLease) bool {
 func (self *harnessSessionLease) awaitAsked(ctx context.Context) bool {
 	for {
 		self.stateLock.Lock()
-		changed, isUnasked := self.changed, self.version == 0
+		changed, isUnasked := self.changed, self.isUnaskedWithLock()
 		self.stateLock.Unlock()
 		if !isUnasked {
 			return self.ctx.Err() == nil
@@ -249,10 +254,17 @@ func (self *Harness) followLost(runId Id) {
 	}
 	self.beside(func(ctx context.Context) {
 		for {
+			wait := self.settings.SessionClaimAskAgainAfter
+			if self.sessionClaims != nil {
+				if left := self.sessionClaims.waitsLeft(runId); 0 < left {
+					// asked again as the claim lapses at the latest, by what this device last saw of it
+					wait = min(wait, left)
+				}
+			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-ClockAfterAt(self.clock, self.clock.Now().Add(self.settings.SessionClaimAskAgainAfter)):
+			case <-ClockAfterAt(self.clock, self.clock.Now().Add(wait)):
 			}
 			if self.reopenLost(ctx, runId) {
 				return

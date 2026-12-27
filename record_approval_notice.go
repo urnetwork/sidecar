@@ -17,6 +17,8 @@
 //	          record writes none here
 //	answer    the deciding device rewrites the notice to decided once its decision has landed; the device that files a
 //	          cancel removes it once the cancel has landed; neither writes a notice where none stands
+//	again     where an approval counts for nothing any more, its device revoked, the requester writes the notice pending
+//	          again over the decided one, once for each such approval, which wakes the approver's other devices
 //	repair    the requester's daemon, at the record loop's first pass and every RepairInterval after, re-creates the
 //	          pending notice of each of its own requests still pending and before not_after, from its request entry,
 //	          where the path holds none or a version no rule takes, which also repairs a crash between the entry and
@@ -234,6 +236,51 @@ type approvalNoticeRequest struct {
 	// a decision of it in the log, and a cancel
 	decided   bool
 	cancelled bool
+	// What judge reads, copies that it clears after: the denials and cancels that name the request, and the request's
+	// stored bytes, nil where none does and the bytes stay in the reader. approved says that decided stands without them.
+	stored   []byte
+	closings []*RecordReadEntry
+	approved bool
+}
+
+// Says by auth which denials and cancels close the request, as its approvers' lists do (recordAnswerStops): a log holds
+// whatever its writers file, and one that closes nothing leaves the request its pending notice, which wakes the phones.
+func (self *approvalNoticeRequest) judge(auth RecordAuthView) {
+	defer self.dropCopies()
+	if len(self.closings) == 0 {
+		return
+	}
+	self.decided, self.cancelled = self.approved, false
+	request, err := ParseStoredApprovalRequest(self.stored)
+	if err != nil {
+		return
+	}
+	for _, answer := range self.closings {
+		if !recordAnswerStops(auth, request, answer) {
+			continue
+		}
+		if answer.Kind() == RecordKindApprovalCancel {
+			self.cancelled = true
+		} else {
+			self.decided = true
+		}
+	}
+}
+
+// Clears and drops the copies taken for judge.
+func (self *approvalNoticeRequest) dropCopies() {
+	clear(self.stored)
+	for _, answer := range self.closings {
+		clear(answer.Body)
+	}
+	self.stored, self.closings = nil, nil
+}
+
+// Judges each of requests, whichever reader they come from.
+func judgeApprovalNotices(auth RecordAuthView, requests map[Id]*approvalNoticeRequest) {
+	for _, request := range requests {
+		request.judge(auth)
+	}
 }
 
 // The notice this request has, in state.
@@ -253,7 +300,9 @@ func (self *RecordReader) approvalNoticesSupported(logId Id) bool {
 
 // Two passes over one snapshot. Keep the first request that fully parses
 // for each id and count answers even when read earlier. Neither parser
-// calls out or reads storage. Only values needed by notices escape the lock.
+// calls out or reads storage. Only values needed by notices escape the lock:
+// a request with a denial or a cancel takes copies of both along for judge,
+// which checks their signatures once the lock is free.
 func (self *RecordReader) approvalNoticeRequests(logId Id) (map[Id]*approvalNoticeRequest, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -265,28 +314,37 @@ func (self *RecordReader) approvalNoticeRequests(logId Id) (map[Id]*approvalNoti
 	if log.payloadReserved {
 		return nil, errRecordPayloadMode
 	}
-	for _, entry := range log.ordered {
-		approvalNoticeTakeRequest(requests, entry)
+	entries := log.ordered
+	stored := map[Id][]byte{}
+	for _, entry := range entries {
+		if approvalId, ok := approvalNoticeTakeRequest(requests, entry); ok {
+			stored[approvalId] = entry.Body
+		}
 	}
 	for _, entry := range log.shownWithLock() {
 		approvalNoticeTakeAnswer(requests, entry)
 	}
+	for approvalId, request := range requests {
+		if 0 < len(request.closings) {
+			request.stored = bytes.Clone(stored[approvalId])
+		}
+	}
 	return requests, nil
 }
 
-// Files an approval entry's request into requests; an entry of another kind, without a body or that does not parse
-// adds nothing.
-func approvalNoticeTakeRequest(requests map[Id]*approvalNoticeRequest, entry *RecordReadEntry) {
+// Files an approval entry's request into requests, and says which; an entry of another kind, without a body, that does
+// not parse or whose request is there adds nothing.
+func approvalNoticeTakeRequest(requests map[Id]*approvalNoticeRequest, entry *RecordReadEntry) (Id, bool) {
 	if entry.Kind() != RecordKindApproval || entry.Body == nil {
-		return
+		return Id{}, false
 	}
 	request, err := ParseStoredApprovalRequest(entry.Body)
 	if err != nil {
-		return
+		return Id{}, false
 	}
 	approvalId := request.ApprovalId()
 	if _, ok := requests[approvalId]; ok {
-		return
+		return Id{}, false
 	}
 	requests[approvalId] = &approvalNoticeRequest{
 		approvalId:     approvalId,
@@ -295,9 +353,11 @@ func approvalNoticeTakeRequest(requests map[Id]*approvalNoticeRequest, entry *Re
 		notAfterMillis: request.Request.GetNotAfterMillis(),
 		kind:           request.Action.Action.GetKind(),
 	}
+	return approvalId, true
 }
 
-// Marks the request an answer entry names as decided or cancelled; an answer to no request in requests changes nothing.
+// Marks the request an answer entry names as decided or cancelled, with a copy of a denial or a cancel for judge, which
+// says whether it is; an answer to no request in requests changes nothing.
 func approvalNoticeTakeAnswer(requests map[Id]*approvalNoticeRequest, entry *RecordReadEntry) {
 	approvalId, ok := recordAnswerApprovalId(entry)
 	if !ok {
@@ -313,6 +373,11 @@ func approvalNoticeTakeAnswer(requests map[Id]*approvalNoticeRequest, entry *Rec
 	case RecordKindApprovalCancel:
 		request.cancelled = true
 	}
+	if recordEntryApproves(entry) {
+		request.approved = true
+		return
+	}
+	request.closings = append(request.closings, &RecordReadEntry{Header: entry.Header, Body: bytes.Clone(entry.Body), Right: entry.Right})
 }
 
 // Whether the rules take file as request's notice (the file header's rules row), and the notice it holds.
@@ -440,7 +505,12 @@ func (self *ApprovalNotices) requests(ctx context.Context, logId Id) (map[Id]*ap
 	if err := self.approvals.reader.Sync(ctx, logId); err != nil {
 		return nil, err
 	}
-	return self.approvals.reader.approvalNoticeRequests(logId)
+	requests, err := self.approvals.reader.approvalNoticeRequests(logId)
+	if err != nil {
+		return nil, err
+	}
+	judgeApprovalNotices(self.approvals.writer.auth(), requests)
+	return requests, nil
 }
 
 // The record's notices part, made at the first call: from then its loop writes what the approval family's filings owe
@@ -495,6 +565,34 @@ func (self *RecordApprovals) approvalPhoneLogs() ([]ApprovalPhoneLog, error) {
 		logs = append(logs, ApprovalPhoneLog{LogId: logId, Vault: teamRecordId == nil || *teamRecordId != logId})
 	}
 	return logs, nil
+}
+
+// Owes the pending notice of a request of this device's own again (the file header's again row). Nothing for one whose
+// notice this device does not write: filed by deposit, to the team record or by another device.
+func (self *RecordApprovals) AskAgain(approvalId Id) {
+	notices := self.noticesPart()
+	if notices == nil {
+		return
+	}
+	route, err := self.route()
+	if err != nil || route.deposit {
+		return
+	}
+	entry, _, ok := self.ownRequestEntry(route.logId, approvalId)
+	if !ok {
+		return
+	}
+	request, err := ParseStoredApprovalRequest(entry.Body)
+	if err != nil {
+		return
+	}
+	notices.noteRequest(&RecordEntryRef{LogId: route.logId, EntryId: entry.EntryId, Seq: entry.Header.Header.GetSeq()}, request)
+}
+
+// Asks the push loop for the author's vault where no device has made it, and says whether it is still to be made: see
+// record_approval_app.go's phone row.
+func (self *RecordApprovals) AskVault() bool {
+	return self.writer.askVault()
 }
 
 // A phone's check of vaultId's notices against its requests (record_approval_notice.go's phone row):
@@ -569,11 +667,14 @@ func (self *ApprovalNotices) noteAnswer(ref *RecordEntryRef, approvalId Id, kind
 
 // The record loop's pass (a tend hook), logging what fails.
 func (self *ApprovalNotices) Tick(ctx context.Context) {
-	if _, err := self.Pass(ctx); err != nil && !errors.Is(err, ErrApprovalNoticeUnbound) {
-		log := self.approvals.writer.log
-		if log.V(1).Enabled() {
-			log.Infof("[record]an approval notice pass stopped: %s", err)
-		}
+	_, err := self.Pass(ctx)
+	if errors.Is(err, ErrApprovalNoticeUnbound) {
+		return
+	}
+	writer := self.approvals.writer
+	writer.noteStep(ctx, RecordHoldNotice, Id{}, err)
+	if err != nil && writer.log.V(1).Enabled() {
+		writer.log.Infof("[record]an approval notice pass stopped: %s", err)
 	}
 }
 
@@ -668,7 +769,8 @@ func (self *ApprovalNotices) apply(ctx context.Context, item *approvalNoticeOwed
 	}
 	switch item.kind {
 	case RecordKindApproval:
-		if current != nil && approvalNoticeNames(current, item.notice) && file.SignerSidecarId == self.approvals.writer.sidecarId {
+		if current != nil && approvalNoticeNames(current, item.notice) && file.SignerSidecarId == self.approvals.writer.sidecarId &&
+			ApprovalNoticeState(current.GetState()) == ApprovalNoticeStatePending {
 			return true, nil
 		}
 		err = self.put(ctx, vault, path, ifVersion, item.notice, settings)
@@ -889,8 +991,7 @@ func (self *ApprovalNotices) Check(ctx context.Context, vaultId Id) (*ApprovalNo
 }
 
 // ApprovalNoticeVault over one repo's main ref through its EvsClient: reads verified, writes as one push each, held to
-// the version read by path CAS, versionless once the network admits format 2 (§19.11's format2 gate), else versioned
-// as any format-1 file.
+// the version read by path CAS, versionless.
 type ApprovalNoticeEvsVault struct {
 	repo *EvsRepo
 }
@@ -966,21 +1067,13 @@ func (self *ApprovalNoticeEvsVault) ListNotices(ctx context.Context, maxCount in
 	return files, nil
 }
 
-// The versioning a notice's write asks for: off where the network admits format 2, else the path's own.
-func (self *ApprovalNoticeEvsVault) versioning() string {
-	if self.repo.Client().Format2Admitted() {
-		return EvsVersioningOff
-	}
-	return EvsVersioningKeepSetting
-}
-
 // One push writing content at path, held to ifVersion.
 func (self *ApprovalNoticeEvsVault) PutNotice(ctx context.Context, path string, ifVersion uint64, content []byte) (uint64, error) {
 	result, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
 		Path:      path,
 		Content:   bytes.NewReader(content),
 		IfVersion: &ifVersion,
-		Options:   &EvsWriteOptions{Versioning: self.versioning()},
+		Options:   &EvsWriteOptions{Versioning: EvsVersioningOff},
 	}}})
 	if err != nil {
 		return 0, approvalNoticeWriteError(err)
@@ -998,8 +1091,12 @@ func (self *ApprovalNoticeEvsVault) RemoveNotice(ctx context.Context, path strin
 	return approvalNoticeWriteError(err)
 }
 
-// A write's error, a path CAS's conflict as ErrApprovalNoticeConflict.
+// A write's error, a path CAS's conflict as ErrApprovalNoticeConflict. One that the vault's other writers overtook is
+// none (evsWriteOvertaken): no other write of the notice landed, so it stays owed.
 func approvalNoticeWriteError(err error) error {
+	if evsWriteOvertaken(err) {
+		return err
+	}
 	var conflict *EvsPathConflictError
 	if errors.As(err, &conflict) || errors.Is(err, ErrEvsPathMoved) {
 		return fmt.Errorf("%w: %w", ErrApprovalNoticeConflict, err)

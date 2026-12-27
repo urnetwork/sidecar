@@ -2,7 +2,14 @@
 // runs evs with reseed on, a repo admin sends this device's mirror of a repo back to evs, as its devices signed it and
 // never re-signed (sidecar.EvsRepo.Reseed): the ERASEs first, each ref's history in version order, the slots last.
 //
-//	ur evs reseed <repo_id> [--place] [--incident=<id>] [--sign]
+//	ur evs reseed <repo_id> [--place] [--incident=<id>] [--sign] [--network=<network>]
+//	ur evs reseed (--network | --network=<network>) --incident=<id> [--sign]
+//
+// --network names the network, and may stand bare for the only one hosted where no repo is named. With no repo it does
+// this device's whole part (sidecar.Sidecar.ReseedNetwork): its kept run of the network's log goes to
+// api first, which resumes the log once devices of two members agree. Then an admin's device places and sends back the
+// config repo and every other repo it administers and mirrors, and publishes the base that resumes the log. A member
+// runs it again until it says that the network is back.
 //
 // --place runs the repo's groups step first (§19.10's groups row; sidecar.EvsRepo.ReseedPlace; QD-1062), which the
 // repo's first admin device to reach the new site runs once: the repo is placed afresh, its group re-formed from this
@@ -36,6 +43,10 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
+// ur evs reseed's form that names no network, for the only one hosted: docopt gives an option one arity in a usage, and
+// every other form of ur evs gives --network its value.
+const urEvsReseedOnlyUsage = "  ur evs reseed --network --incident=<id> [--sign]"
+
 // The control method ur evs reseed calls.
 const urMethodEvsReseed = "evs.reseed"
 
@@ -43,30 +54,33 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urEvsReseedMethods)
 }
 
-// What the reseed method acts on: a target hosting a Sidecar with an evs client, its mirrors and its group client.
+// What the reseed method acts on: a target hosting a Sidecar with an evs client, its mirrors and its group client, of
+// the network a call names (namedSidecar).
 type urEvsReseedTarget interface {
-	reseedRepo(ctx context.Context, repoId sidecar.Id, args *sidecar.EvsReseedArgs) (*sidecar.EvsReseedResult, error)
+	reseedRepo(ctx context.Context, network string, repoId sidecar.Id, args *sidecar.EvsReseedArgs) (*sidecar.EvsReseedResult, error)
 	// The repo's groups step, before its walk.
-	reseedPlaceRepo(ctx context.Context, repoId sidecar.Id) (*sidecar.EvsReseedPlaced, error)
+	reseedPlaceRepo(ctx context.Context, network string, repoId sidecar.Id) (*sidecar.EvsReseedPlaced, error)
+	// The device's part for its whole network.
+	reseedNetwork(ctx context.Context, network string, incidentId sidecar.Id, sign bool) (*sidecar.SidecarNetworkReseedResult, error)
 }
 
-// The only hosted network's re-seed of the repo from this device's mirror.
-func (self *urDaemonNetwork) reseedRepo(ctx context.Context, repoId sidecar.Id, args *sidecar.EvsReseedArgs) (*sidecar.EvsReseedResult, error) {
-	client, err := self.evsClient()
+// The named network's re-seed of the repo from this device's mirror.
+func (self *urDaemonNetwork) reseedRepo(ctx context.Context, network string, repoId sidecar.Id, args *sidecar.EvsReseedArgs) (*sidecar.EvsReseedResult, error) {
+	client, err := self.evsClientOf(network)
 	if err != nil {
 		return nil, err
 	}
 	return client.Repo(repoId).Reseed(ctx, args)
 }
 
-// The only hosted network's groups step of the repo: placed through its evs client, its group re-formed by its group
+// The named network's groups step of the repo: placed through its evs client, its group re-formed by its group
 // client, which is asked for before anything is sent, so a device that holds no key client places nothing.
-func (self *urDaemonNetwork) reseedPlaceRepo(ctx context.Context, repoId sidecar.Id) (*sidecar.EvsReseedPlaced, error) {
-	client, err := self.evsClient()
+func (self *urDaemonNetwork) reseedPlaceRepo(ctx context.Context, network string, repoId sidecar.Id) (*sidecar.EvsReseedPlaced, error) {
+	client, err := self.evsClientOf(network)
 	if err != nil {
 		return nil, err
 	}
-	running, err := self.onlySidecar()
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -81,9 +95,36 @@ func (self *urDaemonNetwork) reseedPlaceRepo(ctx context.Context, repoId sidecar
 	return client.Repo(repoId).ReseedPlace(ctx, &sidecar.EvsReseedPlaceArgs{ReformGroup: group.ReformGroup})
 }
 
+// The named network's re-seed from this device: its log's run, then the repos it administers and mirrors.
+func (self *urDaemonNetwork) reseedNetwork(ctx context.Context, network string, incidentId sidecar.Id, sign bool) (*sidecar.SidecarNetworkReseedResult, error) {
+	client, err := self.evsClientOf(network)
+	if err != nil {
+		return nil, err
+	}
+	running, err := self.namedSidecar(network)
+	if err != nil {
+		return nil, err
+	}
+	clients, err := urNetworkClientsOf(running)
+	if err != nil {
+		return nil, err
+	}
+	group, err := clients.groupClient()
+	if err != nil {
+		return nil, err
+	}
+	return running.ReseedNetwork(ctx, &sidecar.SidecarNetworkReseedArgs{
+		IncidentId: incidentId, Origin: sidecar.SidecarActConfirmed, Evs: client, ReformGroup: group.ReformGroup, SignReseed: sign,
+	})
+}
+
 // evs.reseed's params.
 type urEvsReseedParams struct {
-	RepoId   string `json:"repo_id"`
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string `json:"network,omitempty"`
+	RepoId  string `json:"repo_id,omitempty"`
+	// Every repo and the log, instead of one repo.
+	Whole    bool   `json:"whole,omitempty"`
 	Place    bool   `json:"place,omitempty"`
 	Incident string `json:"incident,omitempty"`
 	Sign     bool   `json:"sign,omitempty"`
@@ -143,6 +184,37 @@ func urEvsReseedLines(repoId sidecar.Id, result *sidecar.EvsReseedResult) []stri
 	return lines
 }
 
+// A network's re-seed as lines.
+func urEvsReseedNetworkLines(result *sidecar.SidecarNetworkReseedResult) []string {
+	switch {
+	case result.NotUploader:
+		return []string{"this device may not help to bring the log back; run this on a full member's device"}
+	case result.LogWaiting && result.Log != nil && result.Log.StoppedAt != 0:
+		return []string{fmt.Sprintf("the log is sent; devices of two members do not agree at position %d yet, so nothing else is sent", result.Log.StoppedAt)}
+	case result.LogWaiting:
+		return []string{"the log is sent; it waits for a device of another member, or for an admin's device with the config, so nothing else is sent; run this again after theirs"}
+	}
+	lines := []string{"the log is back"}
+	for _, repo := range result.Repos {
+		if repo.Placed != nil {
+			lines = append(lines, urEvsReseedPlacedLine(repo.RepoId, repo.Placed))
+		}
+		if repo.Reseeded != nil {
+			lines = append(lines, urEvsReseedLines(repo.RepoId, repo.Reseeded)...)
+		}
+		if repo.Err != nil {
+			lines = append(lines, fmt.Sprintf("repo %s: stopped: %v", repo.RepoId, repo.Err))
+		}
+	}
+	switch {
+	case result.ResumeErr != nil:
+		lines = append(lines, fmt.Sprintf("the log did not resume: %v", result.ResumeErr))
+	case result.Resumed != nil:
+		lines = append(lines, fmt.Sprintf("the network goes on at position %d", result.Resumed.GetVersion()))
+	}
+	return lines
+}
+
 // The reseed method over target, when it hosts a Sidecar: a Confirm one, since it writes to evs in the admin's name.
 func urEvsReseedMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	reseeds, ok := target.(urEvsReseedTarget)
@@ -157,6 +229,21 @@ func urEvsReseedMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err := decodeUrParams(call, params); err != nil {
 				return nil, err
 			}
+			if params.Whole {
+				incidentId, err := sidecar.ParseId(params.Incident)
+				if err != nil {
+					return nil, errors.New("a network's re-seed names its recovery: no incident id")
+				}
+				result, err := reseeds.reseedNetwork(ctx, params.Network, incidentId, params.Sign)
+				if result == nil {
+					return nil, err
+				}
+				reply := &urEvsReseedReply{Lines: urEvsReseedNetworkLines(result), Whole: err == nil && result.Whole()}
+				if err != nil {
+					reply.Lines = append(reply.Lines, fmt.Sprintf("the re-seed ended early: %v", err))
+				}
+				return reply, nil
+			}
 			repoId, err := sidecar.ParseId(params.RepoId)
 			if err != nil {
 				return nil, errors.New("no repo id")
@@ -167,13 +254,13 @@ func urEvsReseedMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			placedLines := []string{}
 			if params.Place {
 				// the groups step first: a repo it could not place, re-form or activate is not walked
-				placed, err := reseeds.reseedPlaceRepo(ctx, repoId)
+				placed, err := reseeds.reseedPlaceRepo(ctx, params.Network, repoId)
 				if err != nil {
 					return nil, fmt.Errorf("the repo's place: %w", err)
 				}
 				placedLines = append(placedLines, urEvsReseedPlacedLine(repoId, placed))
 			}
-			result, err := reseeds.reseedRepo(ctx, repoId, &sidecar.EvsReseedArgs{IncidentId: []byte(params.Incident), SignReseed: params.Sign})
+			result, err := reseeds.reseedRepo(ctx, params.Network, repoId, &sidecar.EvsReseedArgs{IncidentId: []byte(params.Incident), SignReseed: params.Sign})
 			if result == nil {
 				return nil, err
 			}
@@ -189,20 +276,30 @@ func urEvsReseedMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 
 // ur evs reseed: the repo, a yes on the terminal, then the walk.
 func runUrEvsReseed(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	repoId, err := sidecar.ParseId(urOptionString(options, "<repo_id>"))
-	if err != nil {
-		return fmt.Errorf("not a repo id: %w", err)
-	}
 	params := &urEvsReseedParams{
-		RepoId: repoId.String(), Place: urOptionBool(options, "--place"),
+		// bare, --network is no text: the only network hosted
+		Network: urOptionString(options, "--network"), Place: urOptionBool(options, "--place"),
 		Incident: urOptionString(options, "--incident"), Sign: urOptionBool(options, "--sign"),
+	}
+	question := "send back this device's copy of the network's log and of every repo it administers"
+	repoIdText := urOptionString(options, "<repo_id>")
+	if params.Whole = repoIdText == ""; params.Whole {
+		if _, err := sidecar.ParseId(params.Incident); err != nil {
+			return errors.New("a network's re-seed needs --incident, the recovery's id")
+		}
+	} else {
+		repoId, err := sidecar.ParseId(repoIdText)
+		if err != nil {
+			return fmt.Errorf("not a repo id: %w", err)
+		}
+		params.RepoId = repoId.String()
+		question = fmt.Sprintf("send this device's mirror of %s back to evs", repoId)
+		if params.Place {
+			question = fmt.Sprintf("place %s afresh on evs, re-form its group, and send this device's mirror of it back", repoId)
+		}
 	}
 	if params.Sign && params.Incident == "" {
 		return errors.New("--sign needs --incident, the recovery the EvsReseed names")
-	}
-	question := fmt.Sprintf("send this device's mirror of %s back to evs", repoId)
-	if params.Place {
-		question = fmt.Sprintf("place %s afresh on evs, re-form its group, and send this device's mirror of it back", repoId)
 	}
 	if params.Sign {
 		question += fmt.Sprintf(", and sign that what returns is all that survived incident %s", params.Incident)

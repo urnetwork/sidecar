@@ -213,7 +213,21 @@ func (self *ConfigScimSigner) Pass(ctx context.Context) (*ConfigScimSignerPass, 
 		}
 		var plan *MemberRevokePlan
 		if plan, err = self.sidecar.PlanMemberRevoke(memberId); err == nil {
-			_, err = self.sidecar.signMemberRevoke(ctx, plan, nil, nil)
+			// api ended the member's credentials already, so no device of theirs can hand a key on, and nobody is here to
+			// ask: the removal goes on, and what it may lose is told
+			inboxes, inboxErr := self.sidecar.inboxKeysAfter(ctx, state, plan.DeviceIds, &memberId, 0)
+			for _, inbox := range inboxes {
+				if inboxErr == nil && inbox.Holds() {
+					self.sidecar.log.Warningf("[config]the MemberRevoke of %s may lose something: %s", memberId, inbox.Notice())
+				}
+			}
+			if movedErr := self.sidecar.signMovedAgainBefore(ctx, state, state.movedRemoval(plan.DeviceIds, &memberId)); movedErr != nil {
+				self.sidecar.log.Warningf("[config]the MemberRevoke of %s goes before what they moved in is signed for: %v", memberId, movedErr)
+			}
+			// the log may have gone on meanwhile
+			if plan, err = self.sidecar.PlanMemberRevoke(memberId); err == nil {
+				_, err = self.sidecar.signMemberRevoke(ctx, plan, nil)
+			}
 		}
 		switch {
 		case errors.Is(err, ErrSidecarActPresence):

@@ -1,15 +1,14 @@
 //go:build !ios_extension
 
 // A small reader of CTAP2's canonical CBOR (CTAP 2.1 §8's "CTAP2 canonical CBOR encoding form"), for what §16.6's
-// registration reads: KeyRegister.attestation's map of an attestation object and its create ceremony's client data
-// (QD-730), the WebAuthn attestation object, its attestation statement, and its authenticator data's credential public
+// registration reads: a create ceremony's attestation object of fmt none, and its authenticator data's credential public
 // key (COSE_Key) and extensions. The root links no CBOR module (MCP-M3-08), so this holds only what those need, and the
-// one thing a registering client writes: EncodePresenceAttestation's map.
+// heads mail_passkey.go writes a site's passkey with.
 //
 // It refuses what is not canonical rather than reading it some way: an integer or a length not in its shortest form,
 // an indefinite length, a tag, a float, a simple value other than false, true and null, text that is not UTF-8, and map
 // keys out of CTAP2's order (major type, then encoded length, then the encoded bytes), which a repeated key also is. A
-// reader that took two encodings of one value would let a relay rewrite an attestation it stores.
+// reader that took two encodings of one value would let whoever passes an object on rewrite it.
 //
 // Work and memory are bounded by the input: a declared count is checked against the bytes left before anything is
 // allocated for it, nesting stops at the depth its caller's PresenceAttestationSettings gives, and every item holds
@@ -27,18 +26,13 @@ import (
 	"unicode/utf8"
 )
 
-// KeyRegister.attestation's keys (QD-730): the WebAuthn attestation object and the create ceremony's client data, each
-// a byte string, named as WebAuthn's own response names them.
-const (
-	presenceAttestationObjectKey     = "attObj"
-	presenceAttestationClientDataKey = "clientDataJSON"
-)
-
 // CBOR's major types this file writes (RFC 8949 §3.1).
 const (
-	presenceCborMajorBytes byte = 2
-	presenceCborMajorText  byte = 3
-	presenceCborMajorMap   byte = 5
+	presenceCborMajorUnsigned byte = 0
+	presenceCborMajorNegative byte = 1
+	presenceCborMajorBytes    byte = 2
+	presenceCborMajorText     byte = 3
+	presenceCborMajorMap      byte = 5
 )
 
 // The input does not decode as canonical CBOR: malformed, not in canonical form, nested too deep or longer than its
@@ -258,29 +252,6 @@ func presenceCborAppendHead(out []byte, majorType byte, argument uint64) []byte 
 		return binary.BigEndian.AppendUint32(append(out, majorType<<5|26), uint32(argument))
 	}
 	return binary.BigEndian.AppendUint64(append(out, majorType<<5|27), argument)
-}
-
-// KeyRegister.attestation's bytes for a webauthn-es256 registration (QD-730): the canonical CBOR map of two byte
-// strings, attObj the WebAuthn attestation object and clientDataJSON the create ceremony's client data, both as the
-// ceremony gave them, byte for byte. A platform client passes the clientDataJSON its API returned, and a CTAP2 client,
-// which picks the client data hash itself, the JSON it hashed. The keys are written in canonical order, the shorter
-// first. Nothing is checked here: the registering device runs VerifyPresenceAttestation on the KeyRegister before it
-// signs it.
-func EncodePresenceAttestation(attestationObject []byte, clientDataJson []byte) []byte {
-	encoded := presenceCborAppendHead(nil, presenceCborMajorMap, 2)
-	for _, pair := range []struct {
-		key   string
-		value []byte
-	}{
-		{key: presenceAttestationObjectKey, value: attestationObject},
-		{key: presenceAttestationClientDataKey, value: clientDataJson},
-	} {
-		encoded = presenceCborAppendHead(encoded, presenceCborMajorText, uint64(len(pair.key)))
-		encoded = append(encoded, pair.key...)
-		encoded = presenceCborAppendHead(encoded, presenceCborMajorBytes, uint64(len(pair.value)))
-		encoded = append(encoded, pair.value...)
-	}
-	return encoded
 }
 
 // CTAP2's canonical key order: the lower major type first, then the shorter encoding, then the lower bytes. Strict, so a

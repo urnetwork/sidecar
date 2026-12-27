@@ -21,7 +21,9 @@
 //	          record holds, a late one whose seq falls below the last taken included, so none is lost or taken twice
 //	taken     the taken record (AgentTakenRecord) is CTXH's session entries in the design (§24.4), which a run's
 //	          context records as it takes each message; until that seam is wired, the device's sealed store keeps one
-//	          (agentsStoreTaken), per agent and thread, so taking is idempotent by message id on the device
+//	          (agentsStoreTaken), per agent and thread, so taking is idempotent by message id on the device. A message a
+//	          run queued is taken once the run's journal has it, and waits again where the run ends first
+//	          (agents_inbox_receipt.go)
 //	wakes     within AgentWakeLimiter's limits (agents_wake.go): past them the delivery stops queuing, the agent's
 //	          status says so (AgentWatchArgs.Limited), and the message waits for the person's turn; the person's own
 //	          messages count against none of them and pass what waits; a message from
@@ -49,6 +51,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -58,7 +61,7 @@ type AgentInboxDelivery interface {
 	// Whether name's run is open on this host: a closed run's messages wait in the inbox until it reopens.
 	RunOpen(name AgentName) bool
 	// Hands one message to name's run: queued for its next turn, and with Wake an idle agent woken. A nil error takes
-	// the message: the watch records it taken.
+	// the message: the watch records it taken, at once unless the delivery kept its receipt (agents_inbox_receipt.go).
 	Deliver(ctx context.Context, delivery *AgentDelivery) error
 }
 
@@ -82,6 +85,8 @@ type AgentDelivery struct {
 	Person bool
 	// Taking the message taints the run that takes it (AgentMessageTrust.Taints): the Harness taints first.
 	Taints bool
+	// What the run that queues the message takes or releases, nil outside a watch.
+	receipt *agentInboxReceipt
 }
 
 // The thread_message event's payload (§7.6, §20.7's person in a thread): one message as the person's view shows it,
@@ -101,6 +106,8 @@ type AgentThreadMessage struct {
 	SenderName      AgentName              `json:"sender_name,omitempty"`
 	SenderPerson    bool                   `json:"sender_person,omitempty"`
 	Trust           AgentMessageTrustClass `json:"trust"`
+	// Its sender's card or key was not given, so its trust may change (AgentMessageTrust.SenderUnread).
+	SenderUnread bool `json:"sender_unread,omitempty"`
 	// To every agent, else the agent named.
 	ToAll   bool      `json:"to_all,omitempty"`
 	ToName  AgentName `json:"to_name,omitempty"`
@@ -116,7 +123,7 @@ func agentThreadMessageOf(read *AgentMessageRead) *AgentThreadMessage {
 		RepoId: read.RepoId, Thread: message.Thread, ThreadHex: message.Thread.String(), MessageId: message.Id,
 		IdHex: message.Id.String(), Seq: message.Seq, Kind: message.Kind, Subject: message.Subject, Body: message.Body,
 		SenderSidecarId: read.Trust.Sender.SidecarId, SenderName: read.Trust.Sender.Name, Trust: read.Trust.Class,
-		ToAll: message.ToAll(), Created: message.Created, Support: message.Support,
+		SenderUnread: read.Trust.SenderUnread, ToAll: message.ToAll(), Created: message.Created, Support: message.Support,
 	}
 	view.SenderPerson = read.isOwnPerson()
 	if message.To != nil {
@@ -191,10 +198,13 @@ func (self *agentsStoreTaken) readWithLock(agent AgentName, thread AgentThreadId
 	return taken, nil
 }
 
-// Whether agent took the message id of thread, as the record holds it.
+// Whether agent took the message id of thread, as the record holds it, or an open run of the agent holds it now.
 func (self *agentsStoreTaken) Taken(agent AgentName, thread AgentThreadId, id AgentMessageId) (bool, error) {
 	self.client.takenLock.Lock()
 	defer self.client.takenLock.Unlock()
+	if self.client.inboxReceipts[agentInboxReceiptKey{agent: agent, thread: thread, message: id}] != nil {
+		return true, nil
+	}
 	taken, err := self.readWithLock(agent, thread)
 	if err != nil {
 		return false, err
@@ -251,8 +261,7 @@ type AgentWatchArgs struct {
 	Agents []AgentName
 	// The agents in place of Agents, read at each pass: a host's whose runs open and close while it watches.
 	AgentNames func() []AgentName
-	// Reads every repo of the member, as agent_inbox does, so that an agent hears the answer in a thread it opened in
-	// another agent's repo, and passes over what went to every agent before the agent started.
+	// Passes over what went to every agent before the agent started, as agent_inbox does.
 	MemberRepos bool
 	Delivery    AgentInboxDelivery
 	// The person's me on this device, by its name, "" for none: its inbox's and the agents repo's threads go to Person.
@@ -262,6 +271,9 @@ type AgentWatchArgs struct {
 	Taken AgentTakenRecord
 	// Told when an agent's delivery stops queuing past a wake limit, for its status line. Nil for none.
 	Limited func(agent AgentName, refusal AgentWakeRefusal)
+	// Told after each pass which of an agent's messages wait, as waits of Appendix K: for its turn's end (K-61), for its
+	// run to open again (K-62), or for a turn its person drives (K-63). Nil for none.
+	Held func(agent AgentName, waits []*HarnessWaitRecord)
 	// The limits' counts, shared with what else wakes the host's agents; nil makes one.
 	Limiter *AgentWakeLimiter
 	// Called after each pass with its error, nil for one that read everything: the Harness's inbox starts then the turns
@@ -285,6 +297,48 @@ type AgentInboxWatch struct {
 	stopTeamChanges func()
 	stateLock       sync.Mutex
 	subscriptions   map[Id]*EvsSubscription
+
+	// The messages the pass under way found waiting, and those the pass before it did: the pass's goroutine's alone.
+	held     map[agentInboxReceiptKey]*HarnessWaitRecord
+	heldLast map[agentInboxReceiptKey]*HarnessWaitRecord
+	// its alone too: the cards it keeps between its passes
+	cards *agentCardsKept
+}
+
+// Keeps key's message as waiting, since the first pass that found it so.
+func (self *AgentInboxWatch) hold(key agentInboxReceiptKey, wait *HarnessWait) {
+	if self.args.Held == nil {
+		return
+	}
+	started := self.clock.Now()
+	if last := self.heldLast[key]; last != nil && last.Row == wait.Row {
+		started = last.Started
+	}
+	held, err := HoldWait(wait, started)
+	if err != nil {
+		return
+	}
+	self.held[key] = held
+}
+
+// Tells of each watched agent's waiting messages, oldest first.
+func (self *AgentInboxWatch) tellHeld(targets []*agentWatchTarget) {
+	if self.args.Held == nil {
+		return
+	}
+	for _, target := range targets {
+		if target.person {
+			continue
+		}
+		waits := []*HarnessWaitRecord{}
+		for key, held := range self.held {
+			if key.agent == target.name {
+				waits = append(waits, held)
+			}
+		}
+		slices.SortFunc(waits, func(a *HarnessWaitRecord, b *HarnessWaitRecord) int { return a.Started.Compare(b.Started) })
+		self.args.Held(target.name, waits)
+	}
 }
 
 // What a repo is leased through: EvsRepo.Subscribe. A repo access without it is read at each pass alone.
@@ -304,7 +358,7 @@ func (self *AgentsClient) Watch(ctx context.Context, args *AgentWatchArgs) (*Age
 	watch := &AgentInboxWatch{
 		client: self, args: args, taken: args.Taken, limiter: args.Limiter, ctx: watchCtx, cancel: cancel,
 		wake: make(chan struct{}, 1), done: make(chan struct{}), settings: self.settings, clock: self.clock,
-		subscriptions: map[Id]*EvsSubscription{},
+		subscriptions: map[Id]*EvsSubscription{}, cards: newAgentCardsKept(self),
 	}
 	if watch.taken == nil {
 		watch.taken = &agentsStoreTaken{client: self}
@@ -359,6 +413,9 @@ func (self *AgentInboxWatch) run() {
 	if self.stopTeamChanges != nil {
 		defer self.stopTeamChanges()
 	}
+	// ends the wait for the read after a pass that went on without a card its store would not give
+	stopAgain := func() bool { return false }
+	defer func() { stopAgain() }()
 	// select takes either of its ready cases at random: a signal or a pause's end taken as the watch ended reads as the
 	// end
 	for self.ctx.Err() == nil {
@@ -366,9 +423,11 @@ func (self *AgentInboxWatch) run() {
 		case <-self.ctx.Done():
 		case <-self.wake:
 		}
+		stopAgain()
 		if self.ctx.Err() != nil {
 			return
 		}
+		started := self.clock.Now()
 		err := self.pass()
 		if self.args.Passed != nil {
 			self.args.Passed(err)
@@ -382,6 +441,8 @@ func (self *AgentInboxWatch) run() {
 			// the next pass tries again, after the retry wait
 			wait = self.settings.WatchRetryWait
 			self.signal()
+		} else if 0 < len(self.client.goneWithout(started)) {
+			stopAgain = self.clock.AfterFunc(self.settings.WatchRetryWait, self.signal)
 		}
 		if 0 < wait {
 			paused := make(chan struct{})
@@ -431,18 +492,19 @@ func (self *AgentInboxWatch) lease(repoId Id, repo AgentsRepoAccess) {
 	self.subscriptions[repoId] = subscription
 }
 
-// The watched recipients at place: each agent's card and inbox repo, a child's its ancestor's, and the person's me.
-func (self *AgentInboxWatch) targets(ctx context.Context, place *agentsPlace) ([]*agentWatchTarget, error) {
+// The watched recipients at place: each agent's card and inbox repo, a child's its ancestor's, and the person's me. With
+// the first failure, those that could be read: one agent's unread card stops no other agent's messages.
+func (self *AgentInboxWatch) targets(place *agentsPlace, readCard func(name AgentName) (*AgentCardRead, error)) ([]*agentWatchTarget, error) {
 	targets := []*agentWatchTarget{}
 	add := func(name AgentName, person bool) error {
-		read, err := self.client.readCard(ctx, place, name)
+		read, err := readCard(name)
 		if err != nil {
 			return err
 		}
 		if read.Card == nil || read.Card.IsRetired() || read.Card.Person() != person {
 			return nil
 		}
-		inboxId, err := self.client.AgentRepo(ctx, name)
+		inboxId, err := self.client.agentRepoRead(place, name, readCard)
 		if errors.Is(err, ErrAgentCardAbsent) {
 			inboxId = Id{}
 		} else if err != nil {
@@ -455,17 +517,18 @@ func (self *AgentInboxWatch) targets(ctx context.Context, place *agentsPlace) ([
 	if self.args.AgentNames != nil {
 		names = self.args.AgentNames()
 	}
+	var firstErr error
 	for _, name := range names {
-		if err := add(name, false); err != nil {
-			return nil, err
+		if err := add(name, false); err != nil && firstErr == nil {
+			firstErr = err
 		}
 	}
 	if self.args.Me != "" {
-		if err := add(self.args.Me, true); err != nil {
-			return nil, err
+		if err := add(self.args.Me, true); err != nil && firstErr == nil {
+			firstErr = err
 		}
 	}
-	return targets, nil
+	return targets, firstErr
 }
 
 // Whether message, in the repo repoId, is target's: see the file header's address row.
@@ -495,7 +558,41 @@ func (self *AgentInboxWatch) addressed(place *agentsPlace, target *agentWatchTar
 	if to.RepoId != (Id{}) && to.RepoId != target.card.AgentRepo {
 		return false
 	}
+	if !target.person {
+		// a reply in a thread this agent opened stands where it opened it, in the other agent's repo (§20.7's open and
+		// reply rows: the sender listens on the thread it created)
+		return true
+	}
 	return self.args.MemberRepos || repoId == target.inboxId || repoId == place.agentsRepoId || (repoId == place.teamInboxId && repoId != (Id{}))
+}
+
+// The repos that may hold a thread of targets, each once.
+func (self *AgentInboxWatch) repoIds(ctx context.Context, place *agentsPlace, targets []*agentWatchTarget,
+	readCard func(name AgentName) (*AgentCardRead, error)) ([]Id, error) {
+	repoIds := []Id{place.agentsRepoId}
+	if place.teamInboxId != (Id{}) {
+		// a Team's inbox every agent of the network reads (§20.4)
+		repoIds = append(repoIds, place.teamInboxId)
+	}
+	for _, target := range targets {
+		if target.inboxId != (Id{}) && !slices.Contains(repoIds, target.inboxId) {
+			repoIds = append(repoIds, target.inboxId)
+		}
+	}
+	if !slices.ContainsFunc(targets, func(target *agentWatchTarget) bool { return !target.person }) {
+		return repoIds, nil
+	}
+	// the member's other agent repos, where the agents opened threads of their own
+	memberRepoIds, err := agentsMemberReposRead(ctx, self.client, place, readCard)
+	if err != nil {
+		return nil, err
+	}
+	for _, repoId := range memberRepoIds {
+		if !slices.Contains(repoIds, repoId) {
+			repoIds = append(repoIds, repoId)
+		}
+	}
+	return repoIds, nil
 }
 
 // One pass: every watched repo's threads read, each message for a watched recipient that it has not taken delivered.
@@ -505,27 +602,16 @@ func (self *AgentInboxWatch) pass() error {
 	if err != nil {
 		return err
 	}
-	targets, err := self.targets(ctx, place)
+	// each card once a pass: every open agent's names its parent, and the member's repos are named by all of them
+	readCard := self.cards.cardReader(ctx, place)
+	targets, firstErr := self.targets(place, readCard)
+	if len(targets) == 0 {
+		return firstErr
+	}
+	judge := self.client.threadJudge(ctx, place, readCard)
+	repoIds, err := self.repoIds(ctx, place, targets, readCard)
 	if err != nil {
 		return err
-	}
-	if self.args.MemberRepos && len(targets) == 0 {
-		return nil
-	}
-	repoIds := []Id{place.agentsRepoId}
-	if self.args.MemberRepos {
-		if repoIds, err = agentsMemberRepos(ctx, self.client, place); err != nil {
-			return err
-		}
-	}
-	if place.teamInboxId != (Id{}) && !slices.Contains(repoIds, place.teamInboxId) {
-		// a Team's inbox every agent of the network reads (§20.4)
-		repoIds = append(repoIds, place.teamInboxId)
-	}
-	for _, target := range targets {
-		if target.inboxId != (Id{}) && !slices.Contains(repoIds, target.inboxId) {
-			repoIds = append(repoIds, target.inboxId)
-		}
 	}
 	defer func() {
 		// the person's turns this pass handed their waiting messages to are closed
@@ -535,7 +621,21 @@ func (self *AgentInboxWatch) pass() error {
 		}
 		self.limiter.EndPersonTurns(names)
 	}()
-	var firstErr error
+	self.heldLast, self.held = self.held, map[agentInboxReceiptKey]*HarnessWaitRecord{}
+	defer self.tellHeld(targets)
+	// a thread this pass could not read whole, or whose agent it could not, still holds what the pass before it found waiting
+	read := map[AgentThreadId]bool{}
+	defer func() {
+		if firstErr == nil {
+			return
+		}
+		for key, held := range self.heldLast {
+			watched := slices.ContainsFunc(targets, func(target *agentWatchTarget) bool { return target.name == key.agent })
+			if (!read[key.thread] || !watched) && self.held[key] == nil {
+				self.held[key] = held
+			}
+		}
+	}()
 	for _, repoId := range repoIds {
 		repo := self.client.args.Repo(repoId)
 		if repo == nil {
@@ -550,14 +650,16 @@ func (self *AgentInboxWatch) pass() error {
 			continue
 		}
 		for _, threadId := range threads {
-			thread, err := self.client.readThread(ctx, place, repoId, repo, threadId)
+			thread, err := self.client.readThreadJudged(ctx, place, repoId, repo, threadId, judge)
 			if err != nil {
 				if firstErr == nil {
 					firstErr = err
 				}
 				continue
 			}
-			if err := self.deliverThread(ctx, place, targets, repoId, thread); err != nil && firstErr == nil {
+			if err := self.deliverThread(ctx, place, targets, repoId, thread); err == nil {
+				read[threadId] = true
+			} else if firstErr == nil {
 				firstErr = err
 			}
 		}
@@ -565,89 +667,130 @@ func (self *AgentInboxWatch) pass() error {
 	return firstErr
 }
 
-// Hands a thread's untaken messages to the recipients they are for, in (seq, id) order.
+// A message queued for agent's next turn, which its turn under way ends.
+func agentBusyWait(agent AgentName) *HarnessWait {
+	return &HarnessWait{Row: "K-61", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsCall, On: string(agent) + "'s next turn"}
+}
+
+// Hands a thread's untaken messages to the recipients they are for. With the first failure, each recipient that could be
+// handed its own: one agent whose run or record fails keeps the thread from no other.
 func (self *AgentInboxWatch) deliverThread(ctx context.Context, place *agentsPlace, targets []*agentWatchTarget, repoId Id, thread *AgentThreadRead) error {
+	var firstErr error
 	for _, target := range targets {
-		closed, limited := false, false
-		for i, message := range thread.Messages {
-			if closed {
-				break
+		if err := self.deliverThreadTo(ctx, place, target, repoId, thread); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// Hands a thread's untaken messages for target to it, in (seq, id) order.
+func (self *AgentInboxWatch) deliverThreadTo(ctx context.Context, place *agentsPlace, target *agentWatchTarget, repoId Id, thread *AgentThreadRead) error {
+	closed, limited := false, false
+	for i, message := range thread.Messages {
+		if closed {
+			break
+		}
+		if message.Message.Kind == AgentMessageKindClose {
+			closed = true
+		}
+		if !self.addressed(place, target, repoId, message) {
+			continue
+		}
+		if agentManagementSubject(message.Message.Subject) {
+			if !target.person && self.args.management != nil {
+				self.args.management(ctx, message)
 			}
-			if message.Message.Kind == AgentMessageKindClose {
-				closed = true
-			}
-			if !self.addressed(place, target, repoId, message) {
-				continue
-			}
-			if agentManagementSubject(message.Message.Subject) {
-				if !target.person && self.args.management != nil {
-					self.args.management(ctx, message)
-				}
-				continue
-			}
-			if !target.person && self.args.Delivery == nil {
-				continue
-			}
-			taken, err := self.taken.Taken(target.name, thread.Thread, message.Message.Id)
-			if err != nil {
+			continue
+		}
+		if !target.person && self.args.Delivery == nil {
+			continue
+		}
+		key := agentInboxReceiptKey{agent: target.name, thread: thread.Thread, message: message.Message.Id}
+		// before the record, which is written before a receipt goes
+		if receipt := self.client.inboxReceipt(key); receipt != nil {
+			if err := receipt.settle(); err != nil {
 				return err
 			}
-			if taken {
-				continue
-			}
-			if target.person {
-				self.args.Person(agentThreadMessageOf(message))
-				if err := self.taken.Take(target.name, thread.Thread, message.Message.Id); err != nil {
-					return err
-				}
-				continue
-			}
-			if !self.args.Delivery.RunOpen(target.name) {
-				// waits in the inbox for the run to reopen (Untaken)
-				continue
-			}
-			person := place.personsOwn(message)
-			if limited && !person {
-				continue
-			}
-			holder, isHolder := self.args.Delivery.(agentInboxHolder)
-			if isHolder && holder.Holds(target.name, message, person) {
-				continue
-			}
-			// from outside the member it wakes only an answer to the agent's own thread, and otherwise waits for a turn
-			// its person drives (agents_wake.go's outside row)
-			outside, answers := AgentWakeOutside(place.memberId, target.card, thread, i)
-			if outside && !answers && !self.limiter.PersonTurn(target.name) {
-				continue
-			}
-			wake := !outside || answers
-			if wake {
-				allowed, refusal := self.limiter.AllowPerson(i + 1)
-				if !person {
-					allowed, refusal = self.limiter.Allow(target.name, agentWakeSender(message), i+1, self.clock.Now())
-				}
-				if !allowed {
-					// the delivery stops queuing, the status says so, and the message waits for the person's turn; the
-					// person's own after it doesn't
-					if self.args.Limited != nil {
-						self.args.Limited(target.name, refusal)
-					}
-					limited = true
-					continue
-				}
-			}
-			err = self.args.Delivery.Deliver(ctx, &AgentDelivery{Agent: target.name, Message: message, Wake: wake, Person: person,
-				Taints: message.Trust.Taints()})
-			if err != nil {
-				return err
-			}
-			if isHolder {
-				continue
-			}
+			self.hold(key, agentBusyWait(target.name))
+			continue
+		}
+		taken, err := self.taken.Taken(target.name, thread.Thread, message.Message.Id)
+		if err != nil {
+			return err
+		}
+		if taken {
+			delete(self.heldLast, key)
+			continue
+		}
+		if target.person {
+			self.args.Person(agentThreadMessageOf(message))
 			if err := self.taken.Take(target.name, thread.Thread, message.Message.Id); err != nil {
 				return err
 			}
+			continue
 		}
+		if !self.args.Delivery.RunOpen(target.name) {
+			// waits in the inbox for the run to reopen (Untaken)
+			self.hold(key, &HarnessWait{Row: "K-62", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: string(target.name) + "'s run to open again"})
+			continue
+		}
+		person := place.personsOwn(message)
+		if limited && !person {
+			continue
+		}
+		holder, isHolder := self.args.Delivery.(agentInboxHolder)
+		if isHolder && holder.Holds(target.name, message, person) {
+			self.hold(key, agentBusyWait(target.name))
+			continue
+		}
+		// from outside the member it wakes only an answer to the agent's own thread, and otherwise waits for a turn
+		// its person drives (agents_wake.go's outside row)
+		outside, answers := AgentWakeOutside(place.memberId, target.card, thread, i)
+		if outside && !answers && !self.limiter.PersonTurn(target.name) {
+			self.hold(key, &HarnessWait{Row: "K-63", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "a turn " + string(target.name) + "'s person drives"})
+			continue
+		}
+		wake := !outside || answers
+		if wake {
+			allowed, refusal := self.limiter.AllowPerson(i + 1)
+			if !person {
+				allowed, refusal = self.limiter.Allow(target.name, agentWakeSender(message), i+1, self.clock.Now())
+			}
+			if !allowed {
+				// the delivery stops queuing, the status says so, and the message waits for the person's turn; the
+				// person's own after it doesn't
+				if self.args.Limited != nil {
+					self.args.Limited(target.name, refusal)
+				}
+				limited = true
+				continue
+			}
+		}
+		receipt := self.handReceipt(key)
+		err = self.args.Delivery.Deliver(ctx, &AgentDelivery{Agent: target.name, Message: message, Wake: wake, Person: person,
+			Taints: message.Trust.Taints(), receipt: receipt})
+		if err != nil {
+			receipt.release()
+			return err
+		}
+		if receipt.isKept() {
+			// the run takes it as it journals it
+			self.hold(key, agentBusyWait(target.name))
+			continue
+		}
+		if isHolder {
+			// the holder records it taken once the run's journal has it
+			receipt.release()
+			self.hold(key, agentBusyWait(target.name))
+			continue
+		}
+		err = self.taken.Take(target.name, thread.Thread, message.Message.Id)
+		receipt.release()
+		if err != nil {
+			return err
+		}
+		delete(self.heldLast, key)
 	}
 	return nil
 }
@@ -671,9 +814,9 @@ type AgentUntakenArgs struct {
 	Taken AgentTakenRecord
 }
 
-// Every message for agent that its runs have not taken (§20.7's where agents wait row): each thread of its inbox repo
-// and the agents repo's threads to every agent or naming it, by thread and then (seq, id), a late one whose seq falls
-// below the last taken included; at most SkillSettings.UntakenMaxCount, the rest at the next ask. A thread past its
+// Every message for agent that its runs have not taken (§20.7's where agents wait row): each thread of its inbox repo,
+// the agents repo's threads to every agent or naming it, and the threads it opened in the member's other agents' repos,
+// by thread and then (seq, id), a late one whose seq falls below the last taken included; at most SkillSettings.UntakenMaxCount, the rest at the next ask. A thread past its
 // close stops there. Nothing is marked taken here: the run records what it takes.
 func (self *AgentsClient) Untaken(ctx context.Context, args *AgentUntakenArgs) ([]*AgentMessageRead, error) {
 	if args == nil || args.Agent == "" {
@@ -688,7 +831,8 @@ func (self *AgentsClient) Untaken(ctx context.Context, args *AgentUntakenArgs) (
 		taken = &agentsStoreTaken{client: self}
 	}
 	watch := &AgentInboxWatch{client: self, args: &AgentWatchArgs{Agents: []AgentName{args.Agent}}, settings: self.settings}
-	targets, err := watch.targets(ctx, place)
+	readCard := self.cardReader(ctx, place)
+	targets, err := watch.targets(place, readCard)
 	if err != nil {
 		return nil, err
 	}
@@ -696,13 +840,12 @@ func (self *AgentsClient) Untaken(ctx context.Context, args *AgentUntakenArgs) (
 		return nil, fmt.Errorf("%w: %s", ErrAgentCardAbsent, args.Agent)
 	}
 	target := targets[0]
-	repoIds := []Id{place.agentsRepoId}
-	if place.teamInboxId != (Id{}) {
-		repoIds = append(repoIds, place.teamInboxId)
+	// the same repos the watch reads, so nothing the watch would deliver is missing from what waits
+	repoIds, err := watch.repoIds(ctx, place, targets, readCard)
+	if err != nil {
+		return nil, err
 	}
-	if target.inboxId != (Id{}) && target.inboxId != place.agentsRepoId {
-		repoIds = append(repoIds, target.inboxId)
-	}
+	judge := self.threadJudge(ctx, place, readCard)
 	untaken := []*AgentMessageRead{}
 	for _, repoId := range repoIds {
 		repo := self.args.Repo(repoId)
@@ -714,7 +857,7 @@ func (self *AgentsClient) Untaken(ctx context.Context, args *AgentUntakenArgs) (
 			return nil, err
 		}
 		for _, threadId := range threads {
-			thread, err := self.readThread(ctx, place, repoId, repo, threadId)
+			thread, err := self.readThreadJudged(ctx, place, repoId, repo, threadId, judge)
 			if err != nil {
 				return nil, err
 			}
@@ -750,16 +893,21 @@ func (self *AgentsClient) Take(agent AgentName, message *AgentMessageRead) error
 }
 
 // The state agent_send answers its recipient in (§20.7's where agents wait row): its status's, offline where it has
-// none or it is older than OfflineAfter. Empty for a message to every agent.
-func (self *AgentsClient) recipientState(ctx context.Context, place *agentsPlace, name AgentName) (state AgentState, stopped bool) {
+// none or it is older than OfflineAfter. Empty for a message to every agent. With it, whether the agent was stopped, and
+// what the message waits for where no Harness of ur drives the recipient: its own harness, which reads its threads as its
+// next turn starts (§7.10, §20.9).
+func (self *AgentsClient) recipientState(ctx context.Context, place *agentsPlace, name AgentName) (state AgentState, stopped bool, waits string) {
 	read, err := self.readCard(ctx, place, name)
 	if err != nil || read.Card == nil || read.Card.Person() {
-		return "", false
+		return "", false, ""
+	}
+	if harness, _, _ := strings.Cut(read.Card.Harness, " "); harness != "" && harness != HarnessRunHarnessName {
+		waits = heldWaitOn(&HarnessWait{Row: "K-34", Cause: HarnessWaitSession, Holds: HarnessWaitHoldsCall, On: "its harness's next turn"}, self.clock.Now())
 	}
 	status, err := agentsReadStatus(ctx, place.agentsRepo, place.authority, place.memberId, read.Card, self.settings, self.clock.Now(),
 		func(version *EvsHistoryVersion) { self.alarm(place.agentsRepoId, version) })
 	if err != nil || status.Status == nil {
-		return AgentStateOffline, false
+		return AgentStateOffline, false, waits
 	}
-	return status.State, status.stopped()
+	return status.State, status.stopped(), waits
 }

@@ -29,6 +29,12 @@ type PlanSettings struct {
 	SignInOn bool
 	// Tries to save a login, allowing one new read after a concurrent sign-in.
 	SignInSaveAttempts int
+	// How long a sign-in waits before it lists the person's logins again, where another of their devices is making or
+	// deleting a repo at that moment: a quarter of a second, a repo's group forming in less.
+	SignInRepoWait time.Duration
+	// How many times it waits so before the sign-in ends with the repo's error: 40, ten seconds in all. Non-positive
+	// waits never.
+	SignInRepoWaitCount int
 	// The longest a device-code sign-in waits for the company's answer once it shows the code: §30.5's 15 minutes, or
 	// the code's own life where the company's is shorter (plan_signin_grok.go).
 	DeviceCodeWaitMax time.Duration
@@ -56,8 +62,19 @@ type PlanSettings struct {
 	ResponseMaxByteCount int
 	// Largest individual SSE frame in bytes, contained in the response limit.
 	ResponseFrameMaxByteCount int
-	// Time allowed for one list refresh or provider request. Non-positive disables calls.
+	// How long a list of models waits for the company's own where the last is older than ModelListInterval: 5 s, the
+	// broker's catalog's (RemoteCatalogFirstFetchWait). Past it the last good list shows, and the refresh goes on beside.
+	// Non-positive waits for none.
+	ModelListWait time.Duration
+	// How long after a refresh that failed no list asks the company again: 1 minute, the broker's catalog's
+	// (RemoteCatalogFailureRetryInterval). Non-positive asks again at each list.
+	ModelListRetryInterval time.Duration
+	// Time allowed for one list refresh, the read of an enclave's settings among a login's copies. Non-positive disables
+	// both, and every call.
 	CallTimeout time.Duration
+	// How long a model call may run, its whole answer: 9 minutes, what a direct call has (Appendix K's K-6), since a
+	// model that reasons streams for minutes. Non-positive disables calls.
+	ResponseMaxDuration time.Duration
 
 	// A device's host id (§30.5's step 2, ext_agent_host_id): 16 random bytes it makes once and keeps, a format size
 	// the registration sends as hex (plan_store.go).
@@ -79,6 +96,8 @@ func DefaultPlanSettings() *PlanSettings {
 		HostMaxByteCount:             253,
 		SignInOn:                     false,
 		SignInSaveAttempts:           2,
+		SignInRepoWait:               250 * time.Millisecond,
+		SignInRepoWaitCount:          40,
 		DeviceCodeWaitMax:            15 * time.Minute,
 		EgressRetryInterval:          time.Second,
 		DeviceCodeIntervalDefault:    5 * time.Second,
@@ -90,8 +109,19 @@ func DefaultPlanSettings() *PlanSettings {
 		ModelListMaxByteCount:        512 * 1024,
 		ResponseMaxByteCount:         16 * 1024 * 1024,
 		ResponseFrameMaxByteCount:    4 * 1024 * 1024,
+		ModelListWait:                5 * time.Second,
+		ModelListRetryInterval:       time.Minute,
 		CallTimeout:                  2 * time.Minute,
+		ResponseMaxDuration:          9 * time.Minute,
 		HostIdByteCount:              16,
 		RenewalReadMaxCount:          8,
 	}
+}
+
+// The plan limits this Sidecar's host set (SidecarSettings.Plan), or the defaults where it set none.
+func (self *Sidecar) planSettings() *PlanSettings {
+	if self.settings == nil || self.settings.Plan == nil {
+		return DefaultPlanSettings()
+	}
+	return self.settings.Plan
 }

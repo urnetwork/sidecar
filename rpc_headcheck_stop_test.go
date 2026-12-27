@@ -451,6 +451,53 @@ func TestHeadStopReportedForksStopTheirGroup(t *testing.T) {
 	}
 }
 
+// The stop of a recovery this device refuses, holding a veto, lasts over a restart until its log stands past the
+// activation and goes on, as it does once the log reversed that. No other fork beside it ends there: not one of the log's
+// own, not one of a group's keys, not one a peer showed.
+func TestHeadStopRefusalEndsOnceTheLogGoesOn(t *testing.T) {
+	local, forked := headCheckEvidence(testMainChain.pin(10)), headCheckEvidence(testForkChain(8).pin(11))
+	for _, row := range []struct {
+		name  string
+		other *HeadFork
+	}{
+		{name: "the refusal alone"},
+		{name: "a fork of the log's own", other: &HeadFork{Kind: HeadForkAuth, Local: local, Remote: forked}},
+		{name: "a fork of a group's keys", other: &HeadFork{Kind: HeadForkGen, GroupId: testHeadSharedGroup, Local: local, Remote: forked}},
+		{name: "a fork a peer showed", other: &HeadFork{Kind: HeadForkAuth, Local: local, Remote: forked, PeerId: &testHeadPeer}},
+	} {
+		fixture := newTestHeadStop(t)
+		fixture.device.stopAt(&ConfigForkError{N: 11, Refused: []byte("the recovery")})
+		if row.other != nil {
+			fixture.stop.ReportFork(*row.other)
+			fixture.alarm()
+		}
+		fixture.stop.ReportFork(HeadFork{Kind: HeadForkAuth, Local: local, Remote: headCheckEvidence(testMainChain.pin(11)), Refused: true})
+		fixture.alarm()
+		stopped := func(when string) {
+			t.Helper()
+			fixture.stop.round()
+			fixture.stop.RefusalEnded()
+			if cause := fixture.cause(testHeadSharedGroup); cause != HeadStopFork {
+				t.Fatalf("%s, %s: %q", row.name, when, cause)
+			}
+		}
+		stopped("refused")
+		fixture.stop.Close()
+		fixture.open()
+		stopped("after a restart")
+		fixture.device.follow(testMainChain, 1, 12)
+		stopped("past the activation in a log that is stopped still")
+		fixture.device.follow(testMainChain, 1, 10)
+		fixture.device.stopAt(nil)
+		stopped("before the activation in a log that goes on")
+		fixture.device.follow(testMainChain, 1, 12)
+		fixture.stop.RefusalEnded()
+		if cause := fixture.cause(testHeadSharedGroup); (cause == HeadStopFork) != (row.other != nil) {
+			t.Fatalf("%s, past the reversal: %q", row.name, cause)
+		}
+	}
+}
+
 func TestHeadStopUnwitnessedStopsSharedGroupsAtTheBound(t *testing.T) {
 	fixture := newTestHeadStop(t)
 	// a fresh device runs its clock from this state's start: no stop before the default 72 h; the 24 h

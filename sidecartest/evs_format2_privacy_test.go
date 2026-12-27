@@ -37,7 +37,7 @@ func format2PrivacyContent(canary []byte, size int) []byte {
 // A world whose devices wrote format 2's constructs with canaries in them, and the capture that holds them.
 func newFormat2PrivacyWorld(t *testing.T) (*epochWorld, *PrivacyCapture) {
 	t.Helper()
-	world := newVersionlessWorld(t)
+	world := newEpochWorld(t)
 	capture := NewPrivacyCapture()
 	var requestLock sync.Mutex
 	world.setIntercept(func(device *epochDevice, request *http.Request) error {
@@ -57,7 +57,7 @@ func newFormat2PrivacyWorld(t *testing.T) (*epochWorld, *PrivacyCapture) {
 		return nil
 	})
 	purger := world.startPurger()
-	w := world.format2Device("w")
+	w := world.device("w", nil)
 	directory := "notes-" + capture.CanaryText("format 2 directory name")
 	big := directory + "/" + capture.CanaryText("format 2 file name") + ".bin"
 	small := directory + "/staged-" + capture.CanaryText("format 2 staged name") + ".txt"

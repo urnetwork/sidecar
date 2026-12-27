@@ -4,6 +4,7 @@
 package mcp
 
 import (
+	"context"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -18,6 +19,14 @@ type testMcpImportNetwork struct {
 // The enrolled host has lost its current signed authority.
 func (self *testMcpImportNetwork) ProgramImportWrites() *sidecar.ProgramImportWrites {
 	return &sidecar.ProgramImportWrites{}
+}
+
+// The floor of a daemon that holds an enclave reads its sponsor's settings, which takes the call's own context.
+func (self *testMcpImportNetwork) McpModelFloor(ctx context.Context, networkId sidecar.Id) (sidecar.ComputeModelRule, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return self.fakeMcpToolNetwork.McpModelFloor(ctx, networkId)
 }
 
 // A known ordinary repository needs no private crossing. A mixed
@@ -46,7 +55,8 @@ func TestProgramImportToolAdmissionSearch(t *testing.T) {
 }
 
 // Exercise the actual registered catalogue and binder. The failure is
-// independent of the catalogue tier, even for an ordinary read.
+// independent of the catalogue tier, even for an ordinary read. A refused
+// read is checked against the floor once more, and leaves the daemon serving.
 func TestProgramImportToolAdmission(t *testing.T) {
 	env := newTestToolEnv(t)
 	env.daemon.hostNetwork(env.networkId, &testMcpImportNetwork{fakeMcpToolNetwork: env.tools})

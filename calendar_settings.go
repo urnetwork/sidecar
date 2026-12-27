@@ -42,6 +42,12 @@ type CalendarSettings struct {
 	// reads link.json again and reapplies: 3, the keeper's count. Past it the write answers its conflict. Negative counts
 	// as 0.
 	LinkWriteRetryCount int
+	// How long a listing of the member's links waits before it reads their repos again where another of the person's
+	// devices is making or deleting one at that moment, and how many times it does before it ends with the repo's error:
+	// a quarter of a second and 40, ten seconds in all, as a listing of their connections does. settings:"zero": a zero
+	// count waits never.
+	LinkListRepoWait      time.Duration
+	LinkListRepoWaitCount int `settings:"zero"`
 	// The longest URL a link keeps, its collection's or its principal's: 2,048 bytes, a reading (§23.6 bounds none),
 	// past what a CalDAV server's paths take.
 	LinkUrlMaxByteCount int
@@ -179,6 +185,8 @@ func DefaultCalendarSettings() *CalendarSettings {
 		LinkLabelMaxByteCount:  32,
 		LinkRecordMaxByteCount: 4 * 1024 * 1024,
 		LinkWriteRetryCount:    3,
+		LinkListRepoWait:       250 * time.Millisecond,
+		LinkListRepoWaitCount:  40,
 		LinkUrlMaxByteCount:    2048,
 		LinkFieldMaxByteCount:  1024,
 

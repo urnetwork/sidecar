@@ -21,10 +21,12 @@
 //	program_import          {review, models?}: that review's program, untrusted (ProgramImport.Import)
 //	program_trust_review    {program}: the instructions the person reads before Trust (ProgramList.TrustReview)
 //	program_trust           {program, version?}: Trust, refused where the program changed since the version read
+//	program_instructions    {program, version, agent?, instructions}: the person's own text for one agent, over the
+//	                        version program_trust_review answered (ProgramList.SetInstructions)
 //	program_schedule_review {program, schedule}: kind 29's sheet (ProgramStanding.Review), held here by a review id
 //	program_schedule        {review}: files kind 29 (ProgramStanding.File); until a person approves it on an
 //	                        approval-capable device the answer is pending with the approval's id and the review stays held
-//	program_share_review    {program, history?, goal?, audience?}: kind 28's sheet (ProgramShares.Review), the devices that will
+//	program_share_review    {program, history?, audience?}: kind 28's sheet (ProgramShares.Review), the devices that will
 //	                        serve it named as the page knows them (below)
 //	program_share           {review}: files kind 28 (ProgramShares.Share), pending until a person approves it, then
 //	                        the frozen .agentx in the member's vault and the link
@@ -38,6 +40,7 @@
 //	                        the page names it by; each status is posted to the page as it stands, then again when it
 //	                        changes, at most once per PageStatusMinInterval (below)
 //	program_unsubscribe     {subscription}: ends that subscription
+//	program_featured        {category?}: the release's featured skills for Bot's panel, read only (page_featured.go)
 //
 // The leg's refusals: ur.io runs no schedule and serves no share, since a page does not run in the background (§29.10,
 // §29.11). A schedule naming this page Worker, or any browser's read-only page, as its runner is refused before it is
@@ -106,6 +109,7 @@ const (
 	ProgramPageOpImport         = "program_import"
 	ProgramPageOpTrustReview    = "program_trust_review"
 	ProgramPageOpTrust          = "program_trust"
+	ProgramPageOpInstructions   = "program_instructions"
 	ProgramPageOpScheduleReview = "program_schedule_review"
 	ProgramPageOpSchedule       = "program_schedule"
 	ProgramPageOpShareReview    = "program_share_review"
@@ -116,6 +120,7 @@ const (
 	ProgramPageOpStatus         = "program_status"
 	ProgramPageOpSubscribe      = "program_subscribe"
 	ProgramPageOpUnsubscribe    = "program_unsubscribe"
+	ProgramPageOpFeatured       = "program_featured"
 )
 
 // The kind of the messages a status subscription posts to the page.
@@ -158,7 +163,6 @@ const (
 	programPageCodeUnavailable      = "unavailable"
 	programPageCodeNotFound         = "not_found"
 	programPageCodeRefused          = "refused"
-	programPageCodeUnsupported      = "unsupported"
 	programPageCodeTooLarge         = "too_large"
 	programPageCodeCancelled        = "cancelled"
 	programPageCodeFailed           = "failed"
@@ -233,6 +237,8 @@ type ProgramPageHostArgs struct {
 	Shares         func() (ProgramPageSharer, error)
 	// Read at each schedule review.
 	Devices func() (*ProgramPageDevices, error)
+	// The release's featured skills in a category, empty for all (Sidecar.pageFeaturedCards).
+	Featured func(ctx context.Context, category string) ([]ProgramImportCard, error)
 	// The page's authorization for its own programs' status (see the file header): nil where this page Worker stands
 	// as one of the member's own admitted devices reading the member's own vault under its consent, an error
 	// otherwise. The page Worker sets it (sdk's programs_js.go); unset, every status operation is refused.
@@ -329,10 +335,11 @@ func (self *Sidecar) ProgramPageHostArgs() *ProgramPageHostArgs {
 			}
 			return shares, nil
 		},
-		Devices: self.programPageDevices,
-		Watch:   self.WatchProgramStatus,
-		Now:     self.settings.ClockOrReal().Now,
-		After:   self.settings.ClockOrReal().After,
+		Devices:  self.programPageDevices,
+		Featured: self.pageFeaturedCards,
+		Watch:    self.WatchProgramStatus,
+		Now:      self.settings.ClockOrReal().Now,
+		After:    self.settings.ClockOrReal().After,
 	}
 	if self.settings != nil {
 		args.Settings = self.settings.Program
@@ -383,9 +390,9 @@ func ProgramPageOperation(op string) bool {
 	switch op {
 	case ProgramPageOpList, ProgramPageOpShow, ProgramPageOpRun, ProgramPageOpStop, ProgramPageOpKeep, ProgramPageOpFavorite,
 		ProgramPageOpExportReview, ProgramPageOpExport, ProgramPageOpImportReview, ProgramPageOpImport,
-		ProgramPageOpTrustReview, ProgramPageOpTrust, ProgramPageOpScheduleReview, ProgramPageOpSchedule,
+		ProgramPageOpTrustReview, ProgramPageOpTrust, ProgramPageOpInstructions, ProgramPageOpScheduleReview, ProgramPageOpSchedule,
 		ProgramPageOpShareReview, ProgramPageOpShare, ProgramPageOpUnshare, ProgramPageOpUnshareAll, ProgramPageOpShareNarrow,
-		ProgramPageOpStatus, ProgramPageOpSubscribe, ProgramPageOpUnsubscribe:
+		ProgramPageOpStatus, ProgramPageOpSubscribe, ProgramPageOpUnsubscribe, ProgramPageOpFeatured:
 		return true
 	}
 	return false
@@ -405,9 +412,10 @@ var programPageFields = map[string][]string{
 	ProgramPageOpImport:         {"review", "models"},
 	ProgramPageOpTrustReview:    {"program"},
 	ProgramPageOpTrust:          {"program", "version"},
+	ProgramPageOpInstructions:   {"program", "version", "agent", "instructions"},
 	ProgramPageOpScheduleReview: {"program", "schedule"},
 	ProgramPageOpSchedule:       {"review"},
-	ProgramPageOpShareReview:    {"program", "history", "goal", "audience"},
+	ProgramPageOpShareReview:    {"program", "history", "audience"},
 	ProgramPageOpShare:          {"review"},
 	ProgramPageOpUnshare:        {"share"},
 	ProgramPageOpUnshareAll:     {"program"},
@@ -415,6 +423,7 @@ var programPageFields = map[string][]string{
 	ProgramPageOpStatus:         {"program"},
 	ProgramPageOpSubscribe:      {"subscription", "program"},
 	ProgramPageOpUnsubscribe:    {"subscription"},
+	ProgramPageOpFeatured:       {"category"},
 }
 
 // A request from the page. Every field is one an operation reads; any other is refused.
@@ -432,11 +441,15 @@ type programPageRequest struct {
 	Models    map[string]string           `json:"models,omitempty"`
 	Version   string                      `json:"version,omitempty"`
 	Schedule  *ProgramPageScheduleRequest `json:"schedule,omitempty"`
-	Goal      string                      `json:"goal,omitempty"`
 	Audience  string                      `json:"audience,omitempty"`
-	Share     string                      `json:"share,omitempty"`
+	Agent     string                      `json:"agent,omitempty"`
+	// Required for its operation, "" to leave the agent none.
+	Instructions *string `json:"instructions,omitempty"`
+	Share        string  `json:"share,omitempty"`
 	// The page's own id for a status subscription.
 	Subscription string `json:"subscription,omitempty"`
+	// One of the featured categories; empty for all.
+	Category string `json:"category,omitempty"`
 }
 
 // What the person picked on ur.io's schedule sheet (§29.10), which the standing review completes from the program's
@@ -466,6 +479,8 @@ type ProgramPageScheduleRequest struct {
 type ProgramPageRunRefusal struct {
 	Agent             string `json:"agent,omitempty"`
 	Input             string `json:"input,omitempty"`
+	Model             string `json:"model,omitempty"`
+	Import            string `json:"import,omitempty"`
 	DisclosureId      string `json:"disclosure_id,omitempty"`
 	DisclosureVersion uint32 `json:"disclosure_version,omitempty"`
 }
@@ -690,7 +705,7 @@ func programPageRefusal(err error) *programPageReply {
 		return &programPageReply{Code: programPageCodeRefused, Reason: runner.reason}
 	case errors.As(err, &runRefused):
 		return &programPageReply{Code: programPageCodeRefused, Reason: runRefused.Code, Refusal: &ProgramPageRunRefusal{
-			Agent: runRefused.Agent, Input: runRefused.Input, DisclosureId: runRefused.DisclosureId,
+			Agent: runRefused.Agent, Input: runRefused.Input, Model: runRefused.Model, Import: runRefused.Import, DisclosureId: runRefused.DisclosureId,
 			DisclosureVersion: runRefused.DisclosureVersion,
 		}}
 	case errors.As(err, &archive):
@@ -717,15 +732,13 @@ func programPageRefusal(err error) *programPageReply {
 		{err: ErrProgramImportReviewExpired, code: programPageCodeNotFound, reason: "import_review_expired"},
 		{err: ErrProgramPageScheduleReviewExpired, code: programPageCodeNotFound, reason: "schedule_review_expired"},
 		{err: ErrProgramImportModelChoice, code: programPageCodeInvalid, reason: "import_model_choice"},
-		{err: ErrProgramExportHistoryUnbuilt, code: programPageCodeUnsupported, reason: "not_built"},
-		{err: ErrProgramRunNotBuilt, code: programPageCodeUnsupported, reason: "not_built"},
+		{err: ErrProgramExportHistoryUnavailable, code: programPageCodeUnavailable, reason: "history_unavailable"},
 		{err: ErrProgramTrustChanged, code: programPageCodeRefused, reason: "trust_changed"},
 		{err: ErrProgramStandingHistoryUnproved, code: programPageCodeRefused, reason: "standing_history_unproved"},
 		{err: ErrProgramStandingInvalid, code: programPageCodeInvalid, reason: "standing_invalid"},
 		{err: ErrProgramScheduleLimit, code: programPageCodeRefused, reason: "schedule_limit"},
 		{err: errProgramPageScheduleReviewsFull, code: programPageCodeRefused, reason: "schedule_reviews_full"},
 		{err: ErrProgramShareReviewExpired, code: programPageCodeNotFound, reason: "share_review_expired"},
-		{err: ErrProgramShareGoalUnbuilt, code: programPageCodeUnsupported, reason: "not_built"},
 		{err: ErrProgramsShareOff, code: programPageCodeRefused, reason: ProgramsShareOffCode},
 		{err: ErrProgramShareNotFound, code: programPageCodeNotFound, reason: "share_not_found"},
 		{err: ErrProgramShareHistoryUnproved, code: programPageCodeRefused, reason: "share_history_unproved"},
@@ -742,6 +755,7 @@ func programPageRefusal(err error) *programPageReply {
 		{err: ErrMemberTeamScopeRefused, code: programPageCodeUnavailable},
 		{err: ErrComputeComponentUnavailable, code: programPageCodeUnavailable},
 		{err: ErrComputePolicyUnread, code: programPageCodeUnavailable},
+		{err: ErrComputePolicyNotCurrent, code: programPageCodeUnavailable},
 		{err: errProgramImportUnavailable, code: programPageCodeUnavailable},
 		{err: context.Canceled, code: programPageCodeCancelled},
 		{err: context.DeadlineExceeded, code: programPageCodeCancelled},
@@ -749,6 +763,9 @@ func programPageRefusal(err error) *programPageReply {
 		if errors.Is(err, known.err) {
 			return &programPageReply{Code: known.code, Reason: known.reason}
 		}
+	}
+	if StoreUnanswered(err) {
+		return &programPageReply{Code: programPageCodeUnavailable}
 	}
 	return &programPageReply{Code: programPageCodeFailed}
 }
@@ -866,6 +883,16 @@ func (self *ProgramPageHost) operate(ctx context.Context, request *programPageRe
 			read = &version
 		}
 		return list.Trust(ctx, id, read, true)
+	case ProgramPageOpInstructions:
+		id, list, err := self.programAndList(request)
+		if err != nil {
+			return nil, err
+		}
+		version, err := programPageId(request.Version)
+		if err != nil || request.Instructions == nil {
+			return nil, errProgramPageRequest
+		}
+		return list.SetInstructions(ctx, id, &ProgramInstructionsChange{Version: version, Agent: request.Agent, Instructions: *request.Instructions}, true)
 	case ProgramPageOpScheduleReview:
 		return self.scheduleReview(ctx, request)
 	case ProgramPageOpSchedule:
@@ -880,7 +907,7 @@ func (self *ProgramPageHost) operate(ctx context.Context, request *programPageRe
 			return nil, err
 		}
 		// never ur daemon's review: the sheet's servers are the devices known to run one, never this page
-		return shares.Review(ctx, &ProgramShareArgs{ProgramId: id, Goal: request.Goal, History: request.History, Audience: request.Audience}, true)
+		return shares.Review(ctx, &ProgramShareArgs{ProgramId: id, History: request.History, Audience: request.Audience}, true)
 	case ProgramPageOpShare:
 		if request.Review == "" {
 			return nil, fmt.Errorf("%w: review is required", errProgramPageRequest)
@@ -924,6 +951,8 @@ func (self *ProgramPageHost) operate(ctx context.Context, request *programPageRe
 		return self.subscribe(request)
 	case ProgramPageOpUnsubscribe:
 		return nil, self.unsubscribe(request.Subscription)
+	case ProgramPageOpFeatured:
+		return self.featured(ctx, request.Category)
 	}
 	return nil, errProgramPageRequest
 }

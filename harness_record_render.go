@@ -54,6 +54,11 @@ type harnessNodeShape struct {
 	same bool
 	// the recorded form with its parts put back is the live one
 	whole bool
+	// the record names what was sent of the node: whole, by the hash of a part past a storage cap, or by a marker's own
+	// references. namedAsRoot says it of a continuation's first node, which is recorded without its parent's key, another
+	// run's (sessionNodeOf), and of a marked one
+	named       bool
+	namedAsRoot bool
 	// the recorded form holds a marker, a stub or a reference where the request sent held something else
 	inexact bool
 }
@@ -86,7 +91,7 @@ func (self *harnessSessionNode) shapeOf() (*harnessNodeShape, error) {
 	if err != nil {
 		return nil, err
 	}
-	entry, err := sessionHarnessContextEntry(live, true)
+	entry, err := sessionHarnessEntryOf(live.Item)
 	if err != nil {
 		return nil, err
 	}
@@ -99,13 +104,21 @@ func (self *harnessSessionNode) shapeOf() (*harnessNodeShape, error) {
 	if canonical, err := CanonicalJson(live.Item); err == nil {
 		shape.same = len(journaled.Parts) == 0 && bytes.Equal(canonical, journaled.Item)
 		shape.whole = shape.same || sessionItemWhole(canonical, journaled.Item, journaled.Parts)
+		shape.named = shape.whole || sessionItemMatches(canonical, journaled.Item, journaled.Parts)
+		if !shape.named {
+			shape.namedAsRoot = harnessNodeNamedAsRoot(live.Item, journaled)
+		}
+	}
+	if harnessNodeMarked(journaled) {
+		shape.named = harnessMarkedNodeHeld(journaled)
+		shape.namedAsRoot = shape.named
 	}
 	if !shape.same {
 		recorded, err := harnessRenderNode(self, true)
 		if err != nil {
 			return nil, err
 		}
-		entry, err := sessionHarnessContextEntry(recorded, true)
+		entry, err := sessionHarnessEntryOf(recorded.Item)
 		if err != nil {
 			return nil, err
 		}
@@ -118,9 +131,24 @@ func (self *harnessSessionNode) shapeOf() (*harnessNodeShape, error) {
 	return shape, nil
 }
 
-// Whether a marker, a stub or mail kept by reference stands where the request sent held something else.
+// Whether the record names what was sent of a continuation's first node, live its item with its parent's key.
+func harnessNodeNamedAsRoot(live []byte, journaled *SessionJournaled) bool {
+	entry, err := sessionHarnessEntryOf(live)
+	if err != nil {
+		return false
+	}
+	root, err := harnessSessionRootEntry(entry).Json()
+	if err != nil {
+		return false
+	}
+	canonical, err := CanonicalJson(root)
+	return err == nil && sessionItemMatches(canonical, journaled.Item, journaled.Parts)
+}
+
+// Whether a marker, a stub or mail kept by reference stands where the request sent held something else, or a part past a
+// storage cap is kept by its hash alone.
 func harnessNodeInexact(journaled *SessionJournaled) bool {
-	return 0 < journaled.Redactions || 0 < journaled.Stubs || journaled.Form == SessionItemMailReference ||
+	return harnessNodeMarked(journaled) ||
 		slices.ContainsFunc(journaled.Parts, func(part *protocol.SessionPart) bool { return part.GetOmitted() })
 }
 
@@ -138,7 +166,7 @@ func (self *harnessSessionNode) message(shape *harnessNodeShape, recorded bool) 
 	if err != nil {
 		return nil, err
 	}
-	return sessionHarnessMessage(item, self.node.untrustedAccounting && shape.toolResult, true)
+	return sessionHarnessMessage(item, self.node.untrustedAccounting && shape.toolResult)
 }
 
 // The system messages in force, in one form, as a request holds them.
@@ -304,39 +332,65 @@ func (self *harnessRequestHash) sum(request *InferRequest, system *harnessSystem
 }
 
 // Whose path a run's is, for its receipts: one run's, sealed by one journal into one vault for one agent, or read back
-// from it as the writer's own.
+// from it as the writer's own, below the nodes that a continuation took from the same vault (§24.7). It judges a path as
+// harnessTurnReceipt.takeRender does, a node at a time.
 type harnessPathOwner struct {
+	// the run whose nodes the path ends in, and their vault
 	runId Id
 	vault Id
-	// nil, and no agent, while every node was read back
+	// nil, and no agent, while every node of the run was read back
 	native  *SessionJournal
 	agentId Id
-	// a node is another's, or its recorded form is not its live one whole
+	// a node of the run is another's, the record doesn't name what was sent of it, or it doesn't continue the nodes
+	// before it
 	broken bool
+	// the vault a continuation verified every node so far in, and whether one was not
+	takenVault  Id
+	takenBroken bool
 }
 
 // Takes in the path's next node.
 func (self *harnessPathOwner) add(first bool, held *harnessSessionNode, shape *harnessNodeShape) {
 	vault := held.node.archivedLogId
+	sealed := true
 	if held.native != nil {
-		if !harnessSealedSessionEntry(held.journaled.Entry) {
-			self.broken = true
-			return
+		if sealed = harnessSealedSessionEntry(held.journaled.Entry); sealed {
+			vault = held.journaled.Entry.LogId
 		}
-		vault = held.journaled.Entry.LogId
+	}
+	named := shape.named
+	linked := held.node.ParentRunId
+	if first {
+		self.runId, self.vault, self.takenVault = held.node.RunId, vault, held.continuedLogId
+		self.broken = linked != nil
+	} else if held.node.RunId != self.runId {
+		// a continuation's own nodes start here, linked to the node before them
+		named = shape.namedAsRoot
+		self.broken = linked == nil || *linked != self.runId || self.takenBroken || self.takenVault != vault
+		self.runId, self.vault, self.native, self.agentId = held.node.RunId, vault, nil, Id{}
+	} else if linked != nil {
+		self.broken = true
+	}
+	if !named || held.node.untrustedAccounting || held.continuedLogId == (Id{}) || held.continuedLogId != self.takenVault {
+		self.takenBroken = true
+	}
+	switch {
+	case held.native == nil:
+		if !held.readBackOwn() {
+			self.broken = true
+		}
+	case !sealed:
+		self.broken = true
+		return
+	default:
 		if self.native == nil {
 			self.native, self.agentId = held.native, held.node.AgentId
 		}
 		if held.native != self.native || held.node.AgentId != self.agentId {
 			self.broken = true
 		}
-	} else if !held.readBackOwn() {
-		self.broken = true
 	}
-	if first {
-		self.runId, self.vault = held.node.RunId, vault
-	}
-	if held.node.RunId != self.runId || held.node.ParentRunId != nil || vault != self.vault || !shape.whole {
+	if vault != self.vault || !named {
 		self.broken = true
 	}
 }

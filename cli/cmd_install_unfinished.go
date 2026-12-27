@@ -49,7 +49,7 @@ func urUnfinishedInstalls(cli *urCli, state string, home string, project string,
 		case here:
 			unfinished = append(unfinished, one)
 		case install.ProjectDirectory != project && install.ProjectDirectory != "" && !one.gone && !install.Running:
-			elsewhere += fmt.Sprintf("%s in %s stopped before its end: %s\n", one.name(), urInstallShown(home, install.ProjectDirectory), urProjectUninstallCommand(install.ProjectDirectory))
+			elsewhere += fmt.Sprintf("%s in %s stopped before its end: %s\n", one.name(), urInstallShown(home, install.ProjectDirectory), urProjectUninstallCommand(home, install.ProjectDirectory))
 		}
 	}
 	return unfinished, elsewhere, nil
@@ -141,7 +141,7 @@ func (self *urUnfinishedInstall) finding(cli *urCli) string {
 		text += " A gateway grant it made may still stand."
 	}
 	if self.ProjectDirectory != "" {
-		return text + " To put it back: " + urProjectUninstallCommand(self.ProjectDirectory)
+		return text + " To put it back: " + urProjectUninstallCommand(self.home, self.ProjectDirectory)
 	}
 	return text + " " + self.command(cli) + " puts it back."
 }

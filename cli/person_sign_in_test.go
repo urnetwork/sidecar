@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -42,6 +43,7 @@ func testUrPersonByJwt(name string, more map[string]any) string {
 
 type testUrPersonCall struct {
 	route  string
+	query  url.Values
 	bearer string
 	body   string
 }
@@ -61,7 +63,7 @@ func (self *testUrPersonApi) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer self.stateLock.Unlock()
 	body, _ := io.ReadAll(r.Body)
 	route := r.Method + " " + r.URL.Path
-	self.calls = append(self.calls, testUrPersonCall{route: route, bearer: strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), body: string(body)})
+	self.calls = append(self.calls, testUrPersonCall{route: route, query: r.URL.Query(), bearer: strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), body: string(body)})
 	if route == self.drop {
 		panic(http.ErrAbortHandler)
 	}
@@ -152,15 +154,13 @@ func TestUrPersonSignIn(t *testing.T) {
 		{name: "no password", lines: []string{testUrPersonAddress, ""}, exit: urExitFailed, stderr: "nobody signed in"},
 		{name: "nobody's address", lines: []string{testUrPersonAddress}, exit: urExitFailed, stderr: "no account has this address",
 			answers: map[string]string{"POST /auth/login": `{}`}},
-		{name: "somebody who signs in with Google", lines: []string{testUrPersonAddress}, exit: urExitFailed, stderr: "Make a sign-in code",
-			answers: map[string]string{"POST /auth/login": `{"auth_allowed":["google"]}`}},
-		{name: "a sign-in code", lines: []string{"", "synthetic-code"}, route: "POST /auth/code-login", stdout: "dana-net\n", body: `{"auth_code":"synthetic-code"}`,
+		{name: "a sign-in code", lines: []string{"code", "synthetic-code"}, route: "POST /auth/code-login", stdout: "dana-net\n", body: `{"auth_code":"synthetic-code"}`,
 			answers: map[string]string{"POST /auth/code-login": `{"by_jwt":"` + code + `"}`}},
-		{name: "a used code", lines: []string{"", "synthetic-code"}, exit: urExitFailed, stderr: "Invalid code.",
+		{name: "a used code", lines: []string{"code", "synthetic-code"}, exit: urExitFailed, stderr: "Invalid code.",
 			answers: map[string]string{"POST /auth/code-login": `{"error":{"message":"Invalid code."}}`}},
-		{name: "a seed phrase", lines: []string{"", words}, route: "POST /auth/login", stdout: "dana-net\n", body: `{"result_errors":true,"seedphrase":"` + words + `"}`,
+		{name: "a seed phrase", lines: []string{"code", words}, route: "POST /auth/login", stdout: "dana-net\n", body: `{"result_errors":true,"seedphrase":"` + words + `"}`,
 			answers: map[string]string{"POST /auth/login": `{"network":{"by_jwt":"` + code + `"}}`}},
-		{name: "an answer that is no sign-in", lines: []string{"", "synthetic-code"}, exit: urExitFailed, stderr: "answered no sign-in",
+		{name: "an answer that is no sign-in", lines: []string{"code", "synthetic-code"}, exit: urExitFailed, stderr: "answered no sign-in",
 			answers: map[string]string{"POST /auth/code-login": `{"by_jwt":"synthetic"}`}},
 	} {
 		api := newTestUrPersonApi(test.answers)

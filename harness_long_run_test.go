@@ -37,6 +37,95 @@ func TestHarnessLongRunHandoff(t *testing.T) {
 	}
 }
 
+// An ordinary prompt is filed as a program of its own once it is admitted, and stays one conversation: a finished item
+// starts no fresh session. A program's run starts one, with the messages that waited for that turn after the handoff.
+func TestHarnessLongRunFollowsTheProgram(t *testing.T) {
+	const handoff, steer, followUp = "Continue with the remaining items", "Use the blue folder.", "Work on the labels."
+	for _, program := range []bool{false, true} {
+		router := newHarnessScriptedRouter(t)
+		world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}, nil)
+		t.Cleanup(func() { world.clock.Advance(time.Second) })
+		world.harness.programs = &testHarnessPrograms{}
+		spec := &HarnessAgentSpec{Name: "planner"}
+		if program {
+			// no other model is here to review a program's result, which is on unless turned off
+			spec.Reviewer = &HarnessReviewer{Model: "auto"}
+			id := NewId()
+			spec.Program = &id
+		}
+		agent := world.agent(t, spec)
+		plan := func(sorted, labeled string) string {
+			return `{"goal":"Sort files","done":"Each file sorted","deadline":"in an hour","first_pass":["sort","label"],"steps":[{"id":"sort","title":"Sort","state":"` +
+				sorted + `"},{"id":"label","title":"Label","state":"` + labeled + `"}]}`
+		}
+		router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan("done", "todo")}), harnessTextCall("The files are sorted."),
+			harnessToolsCall([3]string{"label", AgentToolWorkPlan, plan("done", "done")}), harnessTextCall("The files have labels."))
+		agent.Steer(steer)
+		agent.FollowUp(followUp)
+		events := harnessAmplifierPrompt(t, agent)
+		if inner := agent.(*harnessAgent); inner.spec.Program == nil || inner.promptProgram != nil {
+			t.Fatal("the run has no program that stands")
+		}
+		requests := router.made()
+		if len(requests) != 4 {
+			reason, message := "", ""
+			events[len(events)-1].Decode("stopReason", &reason)
+			events[len(events)-1].Decode("errorMessage", &message)
+			t.Fatalf("with a program %t, %d requests, ended %q %s", program, len(requests), reason, message)
+		}
+		var texts []string
+		for _, request := range requests {
+			data, err := json.Marshal(request.Messages)
+			if err != nil {
+				t.Fatal(err)
+			}
+			texts = append(texts, string(data))
+		}
+		if fresh := strings.Index(texts[1], handoff); (fresh >= 0) != program || strings.LastIndex(texts[1], steer) <= fresh {
+			t.Fatalf("with a program %t, the steered turn was asked %s", program, texts[1])
+		}
+		// the clock comes with the handoff, since the tool results that carried it stayed behind
+		if meter := strings.LastIndex(texts[1], harnessMeterLinePrefix+"1 of "); program && (meter <= strings.Index(texts[1], handoff) || !strings.Contains(texts[1][meter:], "0 of 60 min")) {
+			t.Fatalf("the turn after the first item reads no clock: %s", texts[1])
+		}
+		// the follow-up finds the first item long done, so nothing takes its place
+		if !strings.Contains(texts[2], followUp) || strings.LastIndex(texts[2], handoff) > strings.LastIndex(texts[2], followUp) {
+			t.Fatalf("with a program %t, the follow-up was asked %s", program, texts[2])
+		}
+		// a handoff quotes the follow-up it answers, so its own list tells that it is new
+		if strings.Contains(texts[3], `\"step\":\"label\",\"state\":\"done\"`) != program {
+			t.Fatalf("with a program %t, the second item was handed off as %s", program, texts[3])
+		}
+	}
+}
+
+// A follow-up counts what the run finished before it. A plan that finishes nothing more then starts no fresh session,
+// which would leave the conversation behind.
+func TestHarnessLongRunFollowUpKeepsTheCount(t *testing.T) {
+	const followUp, answer = "Work on the labels.", "The files are sorted."
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	world.harness.programs = &testHarnessPrograms{}
+	program := NewId()
+	// no other model is here to review a program's result, which is on unless turned off
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner", Program: &program, Reviewer: &HarnessReviewer{Model: "auto"}})
+	plan := func(id, labeled string) *harnessScriptedCall {
+		return harnessToolsCall([3]string{id, AgentToolWorkPlan, `{"goal":"Sort files","done":"Each file sorted","deadline":"in an hour","first_pass":["sort","label"],"steps":[{"id":"sort","title":"Sort","state":"done"},{"id":"label","title":"Label","state":"` + labeled + `"}]}`})
+	}
+	router.script(plan("sorted", "todo"), harnessTextCall(answer), plan("labeling", "doing"), plan("labeled", "done"), harnessTextCall("The files have labels."))
+	agent.FollowUp(followUp)
+	harnessAmplifierPrompt(t, agent)
+	requests := router.made()
+	if len(requests) != 5 {
+		t.Fatalf("%d requests", len(requests))
+	}
+	data, err := json.Marshal(requests[3].Messages)
+	if err != nil || !strings.Contains(string(data), answer) || !strings.Contains(string(data), followUp) {
+		t.Fatalf("after a plan that finished nothing more, the run was asked %s, %v", data, err)
+	}
+}
+
 // A large list does not force an immediate compaction of the new context.
 // The native work graph keeps the completed rows dropped from this preview.
 func TestHarnessLongRunBoundedPreview(t *testing.T) {

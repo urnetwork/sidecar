@@ -6,6 +6,8 @@
 package sidecar
 
 import (
+	"errors"
+
 	"golang.org/x/sys/windows"
 )
 
@@ -20,4 +22,10 @@ func inferDownloadFreeByteCount(directory string) (int64, error) {
 		return 0, err
 	}
 	return inferDownloadByteCountOf(freeByteCount, 1), nil
+}
+
+// Whether err says the volume, or this user's quota on it, has no room.
+func inferDownloadDiskFull(err error) bool {
+	return errors.Is(err, windows.ERROR_DISK_FULL) || errors.Is(err, windows.ERROR_HANDLE_DISK_FULL) ||
+		errors.Is(err, windows.ERROR_DISK_QUOTA_EXCEEDED)
 }

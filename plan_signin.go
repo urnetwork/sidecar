@@ -13,9 +13,11 @@
 //	           session, a hook or an unconfirmed control call, so never an agent; on their own approval-capable device
 //	           that is not read_only, never a tagged sidecar, another member's device or an agents' enclave (the plan
 //	           store's member)
-//	before     the plan on in the newest verified policy (ErrPlanOff otherwise), signing in its own way; for Grok, the
-//	           notice first (plan_signin_grok.go); then plan:<id> acknowledged at its current version (PlanDisclosureCheck);
-//	           only then the network, by the exit the person chose for the plan (§30.8), device unless they chose another
+//	before     the plan on in the newest verified policy (ErrPlanOff otherwise), signing in its own way, by a vault
+//	           that answers now, since it keeps the login (ErrPlanVaultUnanswered); for Grok, the notice first
+//	           (plan_signin_grok.go);
+//	           then plan:<id> acknowledged at its current version (PlanDisclosureCheck); only then the network, by the
+//	           exit the person chose for the plan (§30.8), device unless they chose another
 //	discovery  the issuer's OIDC metadata at its origin, the plans line's issuer: its issuer on that origin, and every
 //	           endpoint it names that the sign-in uses on one of the plan's two signed hosts, or the sign-in is refused
 //	host id    16 random bytes this device makes once and keeps in its own state (§30.5's step 2), the same for every
@@ -82,6 +84,14 @@ var (
 	ErrPlanDiscovery = errors.New("plans: the company's sign-in metadata does not hold to the plan's signed hosts")
 	// The company refused the sign-in: its code alone, never its description.
 	ErrPlanSigninFailed = errors.New("plans: the company refused the sign-in")
+	// The company knows the account and does not let its plan in, which a new sign-in does not change (§30.3).
+	ErrPlanTierRefused = errors.New("plans: the company does not let your plan in, and signing in again does not change that")
+	// The company could not be reached, or its answer never came. Nothing was kept.
+	ErrPlanSigninUnanswered = errors.New("plans: the company did not answer the sign-in: try again")
+	// The login's record kept moving under the act, or another device holds its renewal: nothing about who asked.
+	ErrPlanLoginChanged = errors.New("plans: the login is being renewed or was just changed by another of your devices: try again")
+	// The vault, or the key service it is read with, refused the act or gave no answer: nothing about who asked.
+	ErrPlanVaultUnanswered = errors.New("plans: your vault did not take or give the login just now: check this device's connection and try again")
 )
 
 // A sign-in as another account than the person's standing login of the plan (§30.5): the person confirms replacing it,
@@ -228,16 +238,23 @@ func (self *PlanSignin) start(ctx context.Context, args *PlanSigninArgs, kind st
 	if !capable {
 		return nil, ErrPlanSigninRefused
 	}
-	me, _, err := self.store.member(true)
+	me, memberId, err := self.store.member(true)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPlanSigninRefused, err)
 	}
+	self.store.wantDefinitions()
 	definition, policyVersion, err := self.store.Definition(args.PlanId)
 	if err != nil {
 		return nil, err
 	}
 	if definition.SignIn.Kind != kind {
 		return nil, fmt.Errorf("%w: the plan signs in another way", ErrPlanSigninPlatform)
+	}
+	// before the company is asked: a login the vault cannot keep would be granted and thrown away
+	if _, err := self.store.listSettled(ctx, memberId); ctx.Err() != nil {
+		return nil, ctx.Err()
+	} else if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrPlanVaultUnanswered, err)
 	}
 	if kind == PlanSignInDeviceCode && !args.NoticeAccepted {
 		// before the disclosure and before anything leaves (§30.5's step 3)
@@ -578,7 +595,7 @@ func (self *planSigninCore) keep(ctx context.Context, got *planSigninAnswer) (*P
 		return &PlanSigninResult{Entry: entry, How: PlanSigninAgain}, false, nil
 	}
 	for range self.signin.settings.SignInSaveAttempts {
-		standing, err := store.Get(ctx, definition.Id)
+		standing, err := store.getSettled(ctx, definition.Id)
 		switch {
 		case errors.Is(err, ErrPlanNotConnected):
 			entry, err := self.save(ctx, got)

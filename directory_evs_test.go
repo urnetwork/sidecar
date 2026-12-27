@@ -62,7 +62,7 @@ func newRecordEvsWorldDirectory(world *recordEvsWorld) (sidecar.Id, error) {
 	}
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
 		RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_DIRECTORY, State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
-		Format: sidecar.EvsRepoFormat1, NetworkId: world.networkId.Bytes(),
+		Format: sidecar.EvsRepoFormat2, NetworkId: world.networkId.Bytes(),
 	})
 	if err != nil {
 		return sidecar.Id{}, err

@@ -232,6 +232,95 @@ func TestBrokerBeaconOneFetchPerWindow(t *testing.T) {
 	}
 }
 
+// A provider that answers every instance of a model in one read, some documents past the bound or of another scheme.
+type testBeaconModelProvider struct {
+	*testBeaconProvider
+	reads atomic.Int32
+}
+
+func (self *testBeaconModelProvider) ModelEvidence(ctx context.Context, modelId string, nonce []byte) (map[string]*ComputeEvidence, error) {
+	self.reads.Add(1)
+	evidence := map[string]*ComputeEvidence{}
+	for _, instanceId := range []string{"instance-0", "instance-1"} {
+		instanceEvidence, err := self.Evidence(ctx, modelId, instanceId, nonce)
+		if err != nil {
+			return nil, err
+		}
+		evidence[instanceId] = instanceEvidence
+	}
+	evidence["instance-large"] = &ComputeEvidence{Scheme: sidecar.ComputePolicySchemeChutesE2e, Document: make([]byte, 1024*1024+1)}
+	evidence["instance-other"] = &ComputeEvidence{Scheme: "ur-enclave", Document: []byte("{}")}
+	return evidence, nil
+}
+
+// A model read whole costs its provider one read a window whoever asks and however many instances it has, an instance
+// whose document no beacon relays left out; a provider that answers one instance at a time is asked once for each, one
+// that fails left out, and refuses where none has evidence.
+func TestBrokerBeaconReadsAModelOncePerWindow(t *testing.T) {
+	chain := newTestBeaconChain(t)
+	source := &testBeaconSource{chain: chain}
+	beacon, err := newComputeBeaconEvidence(&computeBeaconEvidenceArgs{Settings: chain.settings(), Source: source, Clock: chain.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole := &testBeaconModelProvider{testBeaconProvider: newTestBeaconProvider()}
+	fetches := make(chan *computeBeaconModelFetch, 20)
+	for range cap(fetches) {
+		go func() {
+			fetch, err := beacon.ModelEvidence(context.Background(), whole, "chute-0001", []string{"instance-0"})
+			if err != nil {
+				t.Error(err)
+			}
+			fetches <- fetch
+		}()
+	}
+	first := <-fetches
+	for range cap(fetches) - 1 {
+		if fetch := <-fetches; fetch != first {
+			t.Fatal("two reads of one model in one window")
+		}
+	}
+	if first == nil || len(first.evidence) != 2 || first.evidence["instance-0"] == nil || first.evidence["instance-1"] == nil ||
+		whole.reads.Load() != 1 || source.reads.Load() != 1 {
+		t.Fatalf("the window holds %+v after %d reads", first, whole.reads.Load())
+	}
+	chain.clock.Advance(chain.settings().BeaconWindow)
+	next, err := beacon.ModelEvidence(context.Background(), whole, "chute-0001", nil)
+	if err != nil || next.round.Round == first.round.Round || whole.reads.Load() != 2 {
+		t.Fatalf("the next window: %v after %d reads", err, whole.reads.Load())
+	}
+	whole.failing(true)
+	if _, err := beacon.ModelEvidence(context.Background(), whole, "chute-0002", nil); !errors.Is(err, ErrComputeBeaconUnavailable) {
+		t.Fatalf("a failed read answered %v", err)
+	}
+
+	each := newTestBeaconProvider()
+	fetch, err := beacon.ModelEvidence(context.Background(), each, "chute-0003", []string{"instance-8", "instance-9"})
+	if err != nil || len(fetch.evidence) != 2 || fetch.round.Round != next.round.Round {
+		t.Fatalf("one instance at a time: %+v, %v", fetch, err)
+	}
+	if count, _ := each.counts("instance-8"); count != 1 {
+		t.Fatalf("instance-8 was fetched %d times", count)
+	}
+	each.failing(true)
+	fetch, err = beacon.ModelEvidence(context.Background(), each, "chute-0003", []string{"instance-8", "instance-10"})
+	if err != nil || len(fetch.evidence) != 1 || fetch.evidence["instance-8"] == nil {
+		t.Fatalf("with one instance failing: %+v, %v", fetch, err)
+	}
+	if _, err := beacon.ModelEvidence(context.Background(), each, "chute-0003", []string{"instance-10"}); !errors.Is(err, ErrComputeBeaconUnavailable) {
+		t.Fatalf("with every instance failing: %v", err)
+	}
+	off := chain.settings()
+	off.BeaconEnabled = false
+	disabled, err := newComputeBeaconEvidence(&computeBeaconEvidenceArgs{Settings: off, Source: source, Clock: chain.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := disabled.ModelEvidence(context.Background(), whole, "chute-0001", nil); !errors.Is(err, ErrComputeBeaconDisabled) {
+		t.Fatalf("a beacon that is off answered %v", err)
+	}
+}
+
 // Off by default: every request refused, nothing read or fetched.
 func TestBrokerBeaconOffByDefault(t *testing.T) {
 	chain := newTestBeaconChain(t)
@@ -307,6 +396,75 @@ func TestBrokerBeaconRefusedRoundFetchesNothing(t *testing.T) {
 	}
 }
 
+// A round source and a provider, by instance and by model, whose next read panics where a test says so.
+type testBeaconPanics struct {
+	*testBeaconSource
+	*testBeaconModelProvider
+	round, evidence atomic.Bool
+}
+
+func (self *testBeaconPanics) Latest(ctx context.Context) (*sidecar.AttestBeaconRound, error) {
+	if self.round.Swap(false) {
+		panic("a relay's answer the source did not expect")
+	}
+	return self.testBeaconSource.Latest(ctx)
+}
+
+func (self *testBeaconPanics) Evidence(ctx context.Context, modelId string, instanceId string, nonce []byte) (*ComputeEvidence, error) {
+	if self.evidence.Swap(false) {
+		panic("a provider's answer the adapter did not expect")
+	}
+	return self.testBeaconModelProvider.Evidence(ctx, modelId, instanceId, nonce)
+}
+
+func (self *testBeaconPanics) ModelEvidence(ctx context.Context, modelId string, nonce []byte) (map[string]*ComputeEvidence, error) {
+	if self.evidence.Swap(false) {
+		panic("a provider's answer the adapter did not expect")
+	}
+	return self.testBeaconModelProvider.ModelEvidence(ctx, modelId, nonce)
+}
+
+// A fetch that panics fails as any other: its askers are answered, the failure is held, and past the hold the next
+// fetch serves. The broker, whose other networks the same process serves, goes on.
+func TestBrokerBeaconFetchThatPanicsFailsAlone(t *testing.T) {
+	chain := newTestBeaconChain(t)
+	settings := chain.settings()
+	world := &testBeaconPanics{testBeaconSource: &testBeaconSource{chain: chain}, testBeaconModelProvider: &testBeaconModelProvider{testBeaconProvider: newTestBeaconProvider()}}
+	beacon, err := newComputeBeaconEvidence(&computeBeaconEvidenceArgs{Settings: settings, Source: world, Clock: chain.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance := func() error {
+		_, err := beacon.Evidence(t.Context(), world, "chute-0001", "instance-0")
+		return err
+	}
+	model := func() error {
+		_, err := beacon.ModelEvidence(t.Context(), world, "chute-0001", nil)
+		return err
+	}
+	for _, c := range []struct {
+		name   string
+		panics *atomic.Bool
+		fetch  func() error
+	}{
+		{name: "the window's round", panics: &world.round, fetch: instance},
+		{name: "an instance's evidence", panics: &world.evidence, fetch: instance},
+		{name: "a model's evidence", panics: &world.evidence, fetch: model},
+	} {
+		chain.clock.Advance(settings.BeaconWindow)
+		c.panics.Store(true)
+		for range 2 {
+			if err := c.fetch(); !errors.Is(err, ErrComputeBeaconUnavailable) {
+				t.Fatalf("%s: a fetch that panicked answered %v", c.name, err)
+			}
+		}
+		chain.clock.Advance(settings.BeaconFailureHold)
+		if err := c.fetch(); err != nil {
+			t.Fatalf("%s: the fetch past the hold: %v", c.name, err)
+		}
+	}
+}
+
 // A window holds at most BeaconEntryMaxCount instances, a caller's context bounds its own wait alone, and a document
 // past its bound is refused.
 func TestBrokerBeaconBounds(t *testing.T) {
@@ -370,7 +528,7 @@ func TestBrokerBeaconBounds(t *testing.T) {
 }
 
 // drand's relays over HTTP: the chain's latest round at <relay>/<chain hash>/public/latest, the next relay asked where
-// one fails.
+// one fails, sends the reader elsewhere, or answers a round the pinned chain does not verify.
 func TestBrokerBeaconHttpSource(t *testing.T) {
 	chain := newTestBeaconChain(t)
 	settings := chain.settings()
@@ -388,10 +546,32 @@ func TestBrokerBeaconHttpSource(t *testing.T) {
 		http.Error(writer, "down", http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(down.Close)
-	settings.BeaconDrandUrls = []string{down.URL, relay.URL}
+	// answers a round that parses, under another round's signature
+	forged := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		fmt.Fprintf(writer, `{"round":%d,"randomness":"00","signature":"%x"}`, round.Round, chain.round(1).Signature)
+	}))
+	t.Cleanup(forged.Close)
+	var redirected atomic.Bool
+	elsewhere := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/elsewhere" {
+			redirected.Store(true)
+		}
+		http.Redirect(writer, request, "/elsewhere", http.StatusFound)
+	}))
+	t.Cleanup(elsewhere.Close)
+	settings.BeaconDrandUrls = []string{down.URL, elsewhere.URL, forged.URL, relay.URL}
 	client := relay.Client()
-	client.Transport.(*http.Transport).TLSClientConfig.RootCAs.AddCert(down.Certificate())
-	source := &computeBeaconHttpSource{settings: settings, client: client}
+	for _, other := range []*httptest.Server{down, elsewhere, forged} {
+		client.Transport.(*http.Transport).TLSClientConfig.RootCAs.AddCert(other.Certificate())
+	}
+	beacon, err := sidecar.NewAttestBeacon(settings.attest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := newComputeBeaconHttpSource(settings, client, func(round *sidecar.AttestBeaconRound) error {
+		_, err := beacon.Verify(round, chain.clock.Now())
+		return err
+	})
 	got, err := source.Latest(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -402,8 +582,11 @@ func TestBrokerBeaconHttpSource(t *testing.T) {
 	if want := "/" + settings.Attest.BeaconChainHash + "/public/latest"; len(paths) != 1 || paths[0] != want {
 		t.Fatalf("asked %v", paths)
 	}
-	settings.BeaconDrandUrls = []string{down.URL}
+	if redirected.Load() {
+		t.Fatal("a relay's redirect was followed")
+	}
+	settings.BeaconDrandUrls = []string{down.URL, forged.URL}
 	if _, err := source.Latest(context.Background()); err == nil {
-		t.Fatal("a round from no relay")
+		t.Fatal("a round from no relay whose round verifies")
 	}
 }

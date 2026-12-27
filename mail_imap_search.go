@@ -223,6 +223,9 @@ func (self *mailImapSession) searchTermWithLock(ctx context.Context, request *Se
 func (self *mailImapSession) Search(kind imapserver.NumKind, criteria *imap.SearchCriteria, options *imap.SearchOptions) (*imap.SearchData, error) {
 	self.commandLock.Lock()
 	defer self.commandLock.Unlock()
+	if err := self.standsWithLock(); err != nil {
+		return nil, err
+	}
 	data := &imap.SearchData{}
 	if self.snapshot == nil {
 		return data, nil

@@ -5,8 +5,7 @@
 // checks once it reads format 2, against a server that may lie about everything it stores. evs checks most of this
 // too, at 5c and 5h, and a reader trusts none of that.
 //
-//	format    a client whose composition installed this reader (EnableFormat2Reader) and whose EvsSettings.MaxFormat
-//	          is 2 accepts versioning 1 and 2, kind-5 and staged locators, flags 256 and 512 and fields 33 and 34;
+//	format    a client whose EvsSettings.MaxFormat is 2 accepts versioning 1 and 2, kind-5 and staged locators, flags 256 and 512 and fields 33 and 34;
 //	          any other answers each as format 1 does, FORMAT_UNSUPPORTED, never a fork, tampering or a missing
 //	          segment (D-EVS-39). The network extensions' leg links none of this file and so reads format 1 alone:
 //	          what it reads of evs is the config repo, which holds no versionless version
@@ -79,16 +78,15 @@ type EvsVersioningContext struct {
 	LockUnjudged bool
 }
 
-// Format 2's reader, which EnableFormat2Reader installs.
+// Format 2's reader.
 type evsFormat2Rules struct{}
 
-// Installs format 2's reader: from here the client takes format-2 constructs under this file's rules, while its
-// settings allow format 2 (EvsSettings.MaxFormat). A client is made without it and answers each construct
-// FORMAT_UNSUPPORTED until its composition calls this, as it writes none until SetFormat2Source admits it.
-func (self *EvsClient) EnableFormat2Reader() {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.format2Reads = &evsFormat2Rules{}
+// Every client a leg with this file makes reads format 2 by this file's rules (NewEvsClient), while its settings allow
+// it (EvsSettings.MaxFormat).
+func init() {
+	evsNewFormat2Reader = func() evsFormat2Reader {
+		return &evsFormat2Rules{}
+	}
 }
 
 // Whether a ref takes no versionless version at all (§11.7's refused row): a config or mailcfg repo's, a git-mode
@@ -204,24 +202,16 @@ func EvsCheckVersionShapeFormat2(entry *protocol.EvsEntryVersion) error {
 
 // The context of a version statement wrote in repoId, at the statement's own auth pin: the repo's kind and whether its
 // lock stands there. reserved is the ref's, as the reader knows it. A pin before what the reader retains is not judged
-// (QD-1178): the repo's kind is the newest state's, which its creation fixed, and its lock at the pin is left unjudged.
+// (QD-1178): the repo's kind is the newest state's, which its creation fixed, and its lock at the pin is left unjudged,
+// as a merged ref's at or below its EvsMoved.
 func (self *EvsVerifier) versioningContext(statement *EvsStatement, repoId Id, reserved EvsReservedRef) (*EvsVersioningContext, error) {
-	push := statement.Push
 	newest, err := self.config()
 	if err != nil {
 		return nil, err
 	}
-	// nor is a merged one's, which lies in the log that its store left (storage_migrate_boundary.go)
-	state, unjudged := newest, statement.movedUnjudged
-	if !unjudged {
-		state, err = newest.At(push.GetAuth())
-		unjudged = errors.Is(err, ErrGkmAuthNotRetained)
-	}
-	switch {
-	case unjudged:
-		state = newest
-	case err != nil:
-		return nil, fmt.Errorf("%w: its authorization pin: %w", ErrEvsStatementRefused, err)
+	state, unjudged, err := evsStatementState(newest, statement)
+	if err != nil {
+		return nil, err
 	}
 	repo := state.Repo(repoId)
 	if repo == nil {
@@ -229,8 +219,8 @@ func (self *EvsVerifier) versioningContext(statement *EvsStatement, repoId Id, r
 	}
 	return &EvsVersioningContext{
 		RepoKind:     repo.GetKind(),
-		RefKind:      protocol.EvsRefKind(push.GetRefKind()),
-		RefMode:      protocol.EvsRefMode(push.GetRefMode()),
+		RefKind:      protocol.EvsRefKind(statement.Push.GetRefKind()),
+		RefMode:      protocol.EvsRefMode(statement.Push.GetRefMode()),
 		Reserved:     reserved,
 		Locked:       !unjudged && repo.GetLock() == protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED,
 		LockUnjudged: unjudged,

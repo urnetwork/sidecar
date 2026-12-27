@@ -16,6 +16,11 @@
 //	         first packet, or a failed build marks the link down (plan-BRIDGE-small-readings #15); the bridge takes it
 //	         out of new pairs while another advertiser is up, and a failed build is tried again only after
 //	         LinkDownTimeout, while Route answers its packets with rejects
+//	target   what marks a built link down also tells of the link's target, whose binding the sidecar role reads again
+//	         (bridge_refused_client.go), since the target may have paired again as another client; so does each
+//	         LinkDownTimeout in which a link still without a session was sent a packet, or one whose latest contract was
+//	         refused or whose latest session failed, and a window client's failed establishment, which alone marks
+//	         nothing down. With no ClockCheckInterval to bring a pass, as on a phone, that packet wakes run itself
 //	close    on the manager's own goroutine, outside every lock, never inside a client's callback (CODESTYLE's
 //	         CloseAndWait rule): a client's callbacks only set flags and wake it
 //	share    a share link (§17.9, C18) reaches a host of another network: its target's binding must name that network
@@ -86,6 +91,8 @@ type BridgeLinkTarget struct {
 	ShareAliasesDigest [sha256.Size]byte
 	// An app host's device client key as the rules pin it; zero where the target's binding names the key.
 	HostClientPublicKey [ed25519.PublicKeySize]byte
+	// The rules let the link go peer to peer, which shows each end's address to the other (bridge_link_direct.go).
+	Direct bool
 }
 
 // Whether the rules pin the target client's key themselves, an app host's.
@@ -200,6 +207,17 @@ type bridgeLinkBuilt struct {
 	sealed atomic.Bool
 	// a refusal seen and not yet reported
 	refused atomic.Bool
+	// a window client's session was not established, which run has not seen yet
+	establishFailed atomic.Bool
+	// a refusal or a failed session came after the latest session or granted contract: the window client's next try, which
+	// alone would tell of the target again, may be FixedDestinationRetryMax away
+	failing atomic.Bool
+	// run's own: until when the link's target is not told of again, and the route second it was last told of
+	targetToldUntil  time.Time
+	targetToldSecond uint32
+	// unix ns from which a packet wakes run, once, to tell of the target again, where no ClockCheckInterval brings a pass
+	// that sees the packet; 0 for none
+	askAtNano atomic.Int64
 	// the connect timeout was reported
 	connectTimedOut atomic.Bool
 	// the latest strict_exp a window client was signed for, unix ms, 0 for none
@@ -233,6 +251,8 @@ type BridgeLinkManager struct {
 
 	changeCallbacks *connect.CallbackList[func()]
 	downCallbacks   *connect.CallbackList[func(BridgeLinkId)]
+	// told of each target whose link was refused or has no session
+	targetRefusedCallbacks *connect.CallbackList[func(BridgeLinkTarget)]
 	// called after each pass of run and each build's end; nil outside tests
 	passedForTest atomic.Pointer[func()]
 
@@ -268,6 +288,8 @@ func NewBridgeLinkManager(ctx context.Context, host BridgeHost, settings *Bridge
 		changeCallbacks: connect.NewCallbackList[func()](),
 		downCallbacks:   connect.NewCallbackList[func(BridgeLinkId)](),
 		targetLinks:     map[BridgeLinkTarget]*bridgeLink{},
+
+		targetRefusedCallbacks: connect.NewCallbackList[func(BridgeLinkTarget)](),
 	}
 	links := map[BridgeLinkId]*bridgeLink{}
 	self.links.Store(&links)
@@ -338,6 +360,16 @@ func (self *BridgeLinkManager) AddDownCallback(callback func(link BridgeLinkId))
 	callbackId := self.downCallbacks.Add(callback)
 	return func() {
 		self.downCallbacks.Remove(callbackId)
+	}
+}
+
+// Calls callback with a link's target once the link was refused or got no session (the file's target row), as the down
+// callbacks are called and before them, at most once each LinkDownTimeout for one build of the link; the returned
+// function removes it. A target whose client key the rules pin themselves is not told of.
+func (self *BridgeLinkManager) AddTargetRefusedCallback(callback func(target BridgeLinkTarget)) func() {
+	callbackId := self.targetRefusedCallbacks.Add(callback)
+	return func() {
+		self.targetRefusedCallbacks.Remove(callbackId)
 	}
 }
 
@@ -459,6 +491,9 @@ func (self *BridgeLinkManager) route(linkId BridgeLinkId, now time.Time) (connec
 		if built.firstRouteNano.Load() == 0 && built.firstRouteNano.CompareAndSwap(0, now.UnixNano()) {
 			self.wakeRun()
 		}
+		if askAtNano := built.askAtNano.Load(); askAtNano != 0 && askAtNano <= now.UnixNano() && built.askAtNano.CompareAndSwap(askAtNano, 0) {
+			self.wakeRun()
+		}
 		return built.client, bridgeLinkRouteClient
 	}
 	if now.UnixNano() < link.retryUntilNano.Load() {
@@ -542,6 +577,7 @@ func (self *BridgeLinkManager) maintain() time.Time {
 	closes := []*bridgeLinkBuilt{}
 	starts := []*bridgeLink{}
 	downs := []BridgeLinkId{}
+	refusedTargets := []BridgeLinkTarget{}
 	changed := false
 	func() {
 		self.stateLock.Lock()
@@ -571,18 +607,48 @@ func (self *BridgeLinkManager) maintain() time.Time {
 				unbuild(link)
 			}
 			if built := link.built.Load(); built != nil {
-				if built.refused.Swap(false) {
-					downs = append(downs, link.id)
-				}
-				if first := built.firstRouteNano.Load(); first != 0 && !built.sealed.Load() && !built.connectTimedOut.Load() {
+				refused := built.refused.Swap(false)
+				unestablished := built.establishFailed.Swap(false)
+				// the link stands without a session, so a packet has its target told of again
+				asks := false
+				if first := built.firstRouteNano.Load(); first != 0 && !built.sealed.Load() {
 					deadline := time.Unix(0, first).Add(self.settings.LinkConnectTimeout)
 					if now.Before(deadline) {
 						soonest(deadline)
+						// the link still has its time for a session
+						unestablished = false
 					} else {
-						built.connectTimedOut.Store(true)
-						downs = append(downs, link.id)
+						if !built.connectTimedOut.Swap(true) {
+							refused = true
+						}
+						// a target that was away may come back as another client, so a packet since asks again; the
+						// passes ClockCheckInterval brings see it, or the packet brings one (askAtNano)
+						asks = true
+						if built.targetToldSecond < link.lastRouteSecond.Load() {
+							unestablished = true
+						}
+					}
+				} else if built.failing.Load() {
+					// the target may have paired again since it was last told of, as a device that was removed first
+					asks = true
+					if built.targetToldSecond < link.lastRouteSecond.Load() {
+						unestablished = true
 					}
 				}
+				if refused {
+					downs = append(downs, link.id)
+				}
+				if (refused || unestablished) && !link.target.hostClientPinned() && !now.Before(built.targetToldUntil) {
+					built.targetToldUntil = now.Add(self.settings.LinkDownTimeout)
+					built.targetToldSecond = self.routeSecond(now)
+					refusedTargets = append(refusedTargets, link.target)
+				}
+				askAtNano := int64(0)
+				if asks && self.settings.ClockCheckInterval <= 0 && !link.target.hostClientPinned() {
+					// what is left of the wait as the check above reads it, so a packet never brings a pass before its end
+					askAtNano = now.UnixNano() + max(0, int64(built.targetToldUntil.Sub(now)))
+				}
+				built.askAtNano.Store(askAtNano)
 			}
 			if built := link.built.Load(); built != nil {
 				active := built.builtAt
@@ -697,6 +763,13 @@ func (self *BridgeLinkManager) maintain() time.Time {
 	for _, link := range starts {
 		self.builds.Add(1)
 		go self.build(link)
+	}
+	for _, target := range refusedTargets {
+		for _, callback := range self.targetRefusedCallbacks.Get() {
+			connect.HandleError(func() {
+				callback(target)
+			})
+		}
 	}
 	for _, linkId := range downs {
 		for _, callback := range self.downCallbacks.Get() {
@@ -829,12 +902,22 @@ func (self *BridgeLinkManager) buildLink(link *bridgeLink) error {
 	return nil
 }
 
+// A link client that resets the open TCP connections it carries before it closes, so a revocation ends both ends at once
+// (D-BRIDGE-7).
+type BridgeTcpResetCloser interface {
+	CloseWithTcpReset()
+}
+
+// Every host's link is this client, bare or embedded: without the method a revocation would leave the sender's
+// connections open and say nothing.
+var _ BridgeTcpResetCloser = (*connect.RemoteUserNatMultiClient)(nil)
+
 // Closes the host's client and ends the build's context, which stops its window clients' signing. On the manager's
 // goroutine or a build's, outside every lock.
 func (self *bridgeLinkBuilt) close() {
 	defer self.cancel()
 	if self.link.resetTcpOnRetire.Load() {
-		if client, ok := self.client.(interface{ CloseWithTcpReset() }); ok {
+		if client, ok := self.client.(BridgeTcpResetCloser); ok {
 			client.CloseWithTcpReset()
 			return
 		}
@@ -944,13 +1027,18 @@ func (self *bridgeLinkBuilt) destinationAllowed(destinationId connect.Id, destin
 
 // A contract status of a window client: any refusal of a contract marks the link down (#15).
 func (self *bridgeLinkBuilt) contractStatus(status *connect.ContractStatus) {
-	if status != nil && status.Error != nil {
+	switch {
+	case status == nil:
+	case status.Error != nil:
 		self.refuse()
+	default:
+		self.failing.Store(false)
 	}
 }
 
 // An encryption event of a window client: a sealed session with the target, or a verified failure of its identity,
-// which marks the link down. A failed establishment alone waits for the connect timeout.
+// which marks the link down. A failed establishment alone leaves that to the connect timeout and only has the target
+// told of, which a link that once sealed needs: its later window clients have no timeout of their own here.
 func (self *bridgeLinkBuilt) encryptionEvent(event *connect.EncryptionEvent) {
 	if event == nil || event.PeerId != self.link.target.ClientId {
 		return
@@ -958,13 +1046,19 @@ func (self *bridgeLinkBuilt) encryptionEvent(event *connect.EncryptionEvent) {
 	switch event.Type {
 	case connect.EncryptionEventSealed:
 		self.sealed.Store(true)
+		self.failing.Store(false)
 	case connect.EncryptionEventIdentityFailed, connect.EncryptionEventKeyIdentityRejected:
 		self.refuse()
+	case connect.EncryptionEventEstablishFailed:
+		self.failing.Store(true)
+		self.establishFailed.Store(true)
+		self.manager.wakeRun()
 	}
 }
 
 // Notes a refusal for run to report, never blocking: callers include a client's own callbacks.
 func (self *bridgeLinkBuilt) refuse() {
+	self.failing.Store(true)
 	self.refused.Store(true)
 	self.manager.wakeRun()
 }

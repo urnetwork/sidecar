@@ -8,17 +8,29 @@
 //	             are the repository's by an alternate, its own index read from the tree, with no info/attributes,
 //	             core.attributesFile an empty file and GIT_ATTR_NOSYSTEM set, asked with `check-attr --cached`.
 //	             `git check-attr --source` is not used, since it needs git 2.40 and §22.9's matrix starts at 2.34
-//	pointers     parsed by git-lfs's spec (docs/spec.md): `version`, any `ext-<digit>-<name>` lines, `oid
-//	             sha256:<64 lowercase hex>` and `size <decimal>`, each `key value\n`, nothing else. Anything else is no
-//	             pointer, a plain blob and never an error: a filter=lfs blob that is no pointer requires nothing, and
-//	             neither does a stored pointer under no filter=lfs. Only regular files count, since git runs no
-//	             filter on a symlink or a gitlink
+//	pointers     whatever stock git-lfs reads as one, which is more than its spec (docs/spec.md) has a writer make:
+//	             `version`, `oid sha256:<64 lowercase hex>` and `size <decimal>` in that order, with
+//	             `ext-<digit>-<name>` lines before the last of them, blank lines, a carriage return before a line's
+//	             end and blanks around the whole passed over. git-lfs uploads and checks out the object of a pointer
+//	             an editor or a script wrote so, and a stricter reading would have the prune take it from a tip.
+//	             Anything else is no pointer, a plain blob and never an error: a filter=lfs blob that is no pointer
+//	             requires nothing, and neither does a stored pointer under no filter=lfs. Only regular files count,
+//	             since git runs no filter on a symlink or a gitlink
 //	the diff     R(new) less R(old) walks only the paths whose entries differ, descending only where tree oids
 //	             differ, unless a .gitattributes file differs between old and new, which can bring an unchanged
 //	             pointer under filter=lfs (FS-73), and then takes both trees whole. On the changed paths it is the
 //	             pointers new names less those old names there; an object a changed path names that an unchanged
 //	             path names too is kept, a superset, since finding it would read every unchanged path, and keeping
 //	             it costs the tip check one head read
+//
+//	a stash      a commit of git stash's shape also requires what the commits it keeps beside its own tree require: that
+//	             of the index, whose one parent is the stash's first, and, as a third parent, a root commit of the
+//	             untracked files, which are judged under the stash's own .gitattributes, since that commit names no
+//	             tracked file. A stash reaches evs as a branch's or a tag's tip, and `git stash apply` checks both out.
+//	             A merge of one commit made on its first parent has the same shape, and then requires that commit's
+//	             objects too, a superset
+//	many         R of many commits together (evsLfsRequiredBy), as a prune reads its window: a commit whose parent is
+//	             among them adds only its diff, since the parent's own are taken with it
 //
 // A requirement carries one path that needs its object, the least by bytes, for the tip check's message. The path is
 // the caller's own plaintext and goes into no log beside its oid (I-13).
@@ -43,10 +55,11 @@ import (
 	"strings"
 )
 
-// git-lfs's pointer versions (docs/spec.md): the public one, and the pre-release one git-lfs still reads.
+// git-lfs's pointer versions (docs/spec.md): the public one, and the pre-release and alpha ones git-lfs still reads.
 var evsLfsPointerVersions = []string{
 	"https://git-lfs.github.com/spec/v1",
 	"https://hawser.github.com/spec/v1",
+	"http://git-media.io/v/2",
 }
 
 // A blob that is not a git-lfs pointer by the spec, or an oid that is no SHA-256.
@@ -78,88 +91,69 @@ type EvsLfsPointer struct {
 	Size int64
 }
 
-// The pointer data holds, by git-lfs's spec, false for anything else: see the file header. maxByteCount is the
-// spec's bound, which data must be under.
+// The pointer data holds as git-lfs reads it, false for anything else: see the file header. maxByteCount is the spec's
+// bound, which data must be under.
 func EvsLfsParsePointer(data []byte, maxByteCount int64) (EvsLfsPointer, bool) {
-	if len(data) == 0 || maxByteCount <= int64(len(data)) || data[len(data)-1] != '\n' {
+	if maxByteCount <= int64(len(data)) {
 		return EvsLfsPointer{}, false
 	}
-	lines := strings.Split(string(data[:len(data)-1]), "\n")
-	if len(lines) < 3 {
-		return EvsLfsPointer{}, false
-	}
-	keyValue := func(line string) (string, string, bool) {
+	keys := []string{"version", "oid", "size"}
+	values := []string{}
+	extensionPriorities := map[byte]bool{}
+	for line := range strings.Lines(string(bytes.TrimSpace(data))) {
+		line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+		if line == "" {
+			continue
+		}
 		key, value, found := strings.Cut(line, " ")
-		if !found || key == "" || value == "" || strings.ContainsRune(value, '\r') {
-			return "", "", false
-		}
-		for _, c := range key {
-			if !('a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '.' || c == '-') {
-				return "", "", false
-			}
-		}
-		return key, value, true
-	}
-	key, version, ok := keyValue(lines[0])
-	if !ok || key != "version" || !slices.Contains(evsLfsPointerVersions, version) {
-		return EvsLfsPointer{}, false
-	}
-	// ext-<priority>-<name> sha256:<hex>, ascending, before oid and size: the keys after version are sorted
-	previous := ""
-	for _, line := range lines[1 : len(lines)-2] {
-		key, value, ok := keyValue(line)
-		if !ok || !evsLfsExtensionKey(key) || key <= previous {
+		if !found || len(values) == len(keys) {
 			return EvsLfsPointer{}, false
 		}
-		hash, found := strings.CutPrefix(value, "sha256:")
-		if !found {
+		if key == keys[len(values)] {
+			values = append(values, value)
+			continue
+		}
+		// ext-<priority>-<name> sha256:<hex>, one of each priority
+		if !evsLfsExtensionKey(key) || extensionPriorities[key[len("ext-")]] {
 			return EvsLfsPointer{}, false
 		}
-		if _, err := EvsLfsOidDecodeHex(hash); err != nil {
+		if _, ok := evsLfsPointerOid(value); !ok {
 			return EvsLfsPointer{}, false
 		}
-		previous = key
+		extensionPriorities[key[len("ext-")]] = true
 	}
-	key, oidValue, ok := keyValue(lines[len(lines)-2])
-	if !ok || key != "oid" {
+	if len(values) != len(keys) || !slices.Contains(evsLfsPointerVersions, values[0]) {
 		return EvsLfsPointer{}, false
 	}
-	hash, found := strings.CutPrefix(oidValue, "sha256:")
-	if !found {
+	oid, ok := evsLfsPointerOid(values[1])
+	if !ok {
 		return EvsLfsPointer{}, false
 	}
-	oid, err := EvsLfsOidDecodeHex(hash)
-	if err != nil {
-		return EvsLfsPointer{}, false
-	}
-	key, sizeValue, ok := keyValue(lines[len(lines)-1])
-	if !ok || key != "size" {
-		return EvsLfsPointer{}, false
-	}
-	for _, c := range sizeValue {
-		if c < '0' || '9' < c {
-			return EvsLfsPointer{}, false
-		}
-	}
-	size, err := strconv.ParseInt(sizeValue, 10, 64)
-	if err != nil {
+	size, err := strconv.ParseInt(values[2], 10, 64)
+	if err != nil || size < 0 {
 		return EvsLfsPointer{}, false
 	}
 	return EvsLfsPointer{Oid: oid, Size: size}, true
 }
 
-// Whether key is a pointer extension's: ext-<one digit>-<word characters>.
+// The oid of a pointer line's value, sha256:<64 lowercase hex>.
+func evsLfsPointerOid(value string) (EvsLfsOid, bool) {
+	hash, found := strings.CutPrefix(value, "sha256:")
+	if !found {
+		return EvsLfsOid{}, false
+	}
+	oid, err := EvsLfsOidDecodeHex(hash)
+	return oid, err == nil
+}
+
+// Whether key begins as a pointer extension's does, ext-<one digit>-<a word character>, which is all git-lfs asks of it.
 func evsLfsExtensionKey(key string) bool {
 	rest, found := strings.CutPrefix(key, "ext-")
 	if !found || len(rest) < 3 || rest[0] < '0' || '9' < rest[0] || rest[1] != '-' {
 		return false
 	}
-	for _, c := range rest[2:] {
-		if !('a' <= c && c <= 'z' || '0' <= c && c <= '9') {
-			return false
-		}
-	}
-	return true
+	c := rest[2]
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_'
 }
 
 // One object a commit requires, and one path of its tree that needs it.
@@ -191,11 +185,70 @@ func EvsLfsRequired(ctx context.Context, repo *EvsLfsGitRepo, c EvsGitOid) ([]*E
 		return nil, err
 	}
 	defer run.close()
-	required, err := run.whole(ctx, c)
+	required, err := run.tip(ctx, c)
 	if err != nil {
 		return nil, err
 	}
 	return evsLfsSorted(required), nil
+}
+
+// The objects tips and commits require together: R of each tip whole, and the union of R over commits, by the diff to a
+// parent that is among them where one is (the file header's many row). A commit repo does not hold fails it.
+func evsLfsRequiredBy(ctx context.Context, repo *EvsLfsGitRepo, tips []EvsGitOid, commits []EvsGitOid) (map[EvsLfsOid]bool, error) {
+	run, err := repo.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer run.close()
+	required := map[EvsLfsOid]bool{}
+	add := func(requirements map[EvsLfsOid]*EvsLfsRequirement) {
+		for oid := range requirements {
+			required[oid] = true
+		}
+	}
+	taken := map[EvsGitOid]bool{}
+	for _, tip := range tips {
+		if taken[tip] {
+			continue
+		}
+		taken[tip] = true
+		requirements, err := run.tip(ctx, tip)
+		if err != nil {
+			return nil, err
+		}
+		add(requirements)
+	}
+	among := map[EvsGitOid]bool{}
+	for _, commit := range commits {
+		among[commit] = true
+	}
+	for commit := range among {
+		if taken[commit] {
+			continue
+		}
+		parents, err := run.parentsOf(ctx, commit)
+		if err != nil {
+			return nil, err
+		}
+		var requirements map[EvsLfsOid]*EvsLfsRequirement
+		if i := slices.IndexFunc(parents, func(parent EvsGitOid) bool { return among[parent] }); 0 <= i {
+			requirements, err = run.diff(ctx, parents[i], commit)
+		} else {
+			requirements, err = run.whole(ctx, commit)
+		}
+		if err != nil {
+			return nil, err
+		}
+		add(requirements)
+		// a stash whose branch is gone is one of the window's too
+		if requirements = (map[EvsLfsOid]*EvsLfsRequirement{}); len(parents) == 2 || len(parents) == 3 {
+			if err := run.addStashed(ctx, commit, requirements); err != nil {
+				return nil, err
+			}
+			add(requirements)
+		}
+	}
+	return required, nil
 }
 
 // R(new) less R(old), old nil for none (a new ref, or the first push after a DELETE): see the file header. Sorted by
@@ -207,25 +260,37 @@ func EvsLfsRequiredDiff(ctx context.Context, repo *EvsLfsGitRepo, old *EvsGitOid
 	}
 	defer run.close()
 	if old == nil {
-		required, err := run.whole(ctx, new)
+		required, err := run.tip(ctx, new)
 		if err != nil {
 			return nil, err
 		}
 		return evsLfsSorted(required), nil
 	}
-	oldTree, err := run.treeOf(ctx, *old)
+	gained, err := run.diff(ctx, *old, new)
 	if err != nil {
 		return nil, err
 	}
-	newTree, err := run.treeOf(ctx, new)
+	if err := run.addStashed(ctx, new, gained); err != nil {
+		return nil, err
+	}
+	return evsLfsSorted(gained), nil
+}
+
+// R(new) less R(old), each a commit or an annotated tag of one: the file header's diff row.
+func (self *evsLfsRun) diff(ctx context.Context, old EvsGitOid, new EvsGitOid) (map[EvsLfsOid]*EvsLfsRequirement, error) {
+	oldTree, err := self.treeOf(ctx, old)
+	if err != nil {
+		return nil, err
+	}
+	newTree, err := self.treeOf(ctx, new)
 	if err != nil {
 		return nil, err
 	}
 	if oldTree == newTree {
-		return nil, nil
+		return map[EvsLfsOid]*EvsLfsRequirement{}, nil
 	}
 	walk := &evsLfsDiffWalk{
-		ctx: ctx, objects: run.objects, tally: evsGitTreeTally{settings: DefaultEvsGitTreeSettings()}, attributes: map[string]EvsGitRawEntry{},
+		ctx: ctx, objects: self.objects, tally: evsGitTreeTally{settings: DefaultEvsGitTreeSettings()}, attributes: map[string]EvsGitRawEntry{},
 	}
 	if err := walk.directory("", &oldTree, &newTree); err != nil {
 		return nil, err
@@ -233,37 +298,42 @@ func EvsLfsRequiredDiff(ctx context.Context, repo *EvsLfsGitRepo, old *EvsGitOid
 	var gained, lost map[EvsLfsOid]*EvsLfsRequirement
 	if walk.attributesDiffer {
 		// a .gitattributes file differs: both trees whole, since an unchanged pointer may now be required
-		if gained, err = run.wholeTree(ctx, newTree); err != nil {
+		if gained, err = self.wholeTree(ctx, newTree); err != nil {
 			return nil, err
 		}
-		if lost, err = run.wholeTree(ctx, oldTree); err != nil {
+		if lost, err = self.wholeTree(ctx, oldTree); err != nil {
 			return nil, err
 		}
 	} else {
+		gainedCandidates, err := self.small(walk.gained)
+		if err != nil {
+			return nil, err
+		}
+		if len(gainedCandidates) == 0 {
+			// nothing new names could be a pointer
+			return map[EvsLfsOid]*EvsLfsRequirement{}, nil
+		}
 		// the attributes stand, so one index of new's .gitattributes judges both sides' changed paths
-		index, err := run.indexOfEntries(ctx, walk.attributes)
+		index, err := self.indexOfEntries(ctx, walk.attributes)
 		if err != nil {
 			return nil, err
 		}
-		gainedCandidates, err := run.small(walk.gained)
+		defer os.Remove(index)
+		lostCandidates, err := self.small(walk.lost)
 		if err != nil {
 			return nil, err
 		}
-		lostCandidates, err := run.small(walk.lost)
-		if err != nil {
+		if gained, err = self.pointers(ctx, index, gainedCandidates); err != nil {
 			return nil, err
 		}
-		if gained, err = run.pointers(ctx, index, gainedCandidates); err != nil {
-			return nil, err
-		}
-		if lost, err = run.pointers(ctx, index, lostCandidates); err != nil {
+		if lost, err = self.pointers(ctx, index, lostCandidates); err != nil {
 			return nil, err
 		}
 	}
 	for oid := range lost {
 		delete(gained, oid)
 	}
-	return evsLfsSorted(gained), nil
+	return gained, nil
 }
 
 // The requirements by oid.
@@ -348,6 +418,116 @@ func (self *evsLfsRun) whole(ctx context.Context, c EvsGitOid) (map[EvsLfsOid]*E
 	return self.wholeTree(ctx, tree)
 }
 
+// R(c) by c's whole tree, and for a stash's shape what its index and untracked commits require (the file header's stash
+// row).
+func (self *evsLfsRun) tip(ctx context.Context, c EvsGitOid) (map[EvsLfsOid]*EvsLfsRequirement, error) {
+	required, err := self.whole(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	return required, self.addStashed(ctx, c, required)
+}
+
+// Adds to required what the index and untracked commits of a stash c require, nothing where c has not the shape.
+func (self *evsLfsRun) addStashed(ctx context.Context, c EvsGitOid, required map[EvsLfsOid]*EvsLfsRequirement) error {
+	commit, _, err := evsGitPeel(ctx, self.objects, c)
+	if err != nil {
+		return err
+	}
+	parents, err := self.parentsOf(ctx, commit)
+	if err != nil {
+		return err
+	}
+	if len(parents) != 2 && len(parents) != 3 {
+		return nil
+	}
+	indexParents, err := self.parentsOf(ctx, parents[1])
+	if err != nil {
+		return err
+	}
+	if len(indexParents) != 1 || indexParents[0] != parents[0] {
+		return nil
+	}
+	if len(parents) == 3 {
+		untrackedParents, err := self.parentsOf(ctx, parents[2])
+		if err != nil {
+			return err
+		}
+		if len(untrackedParents) != 0 {
+			return nil
+		}
+	}
+	add := func(requirements map[EvsLfsOid]*EvsLfsRequirement) {
+		for oid, requirement := range requirements {
+			if standing, ok := required[oid]; !ok || cmp.Less(requirement.Path, standing.Path) {
+				required[oid] = requirement
+			}
+		}
+	}
+	// what the index's tree requires beyond the stash's own
+	staged, err := self.diff(ctx, commit, parents[1])
+	if err != nil {
+		return err
+	}
+	add(staged)
+	if len(parents) == 3 {
+		untracked, err := self.untracked(ctx, commit, parents[2])
+		if err != nil {
+			return err
+		}
+		add(untracked)
+	}
+	return nil
+}
+
+// What the untracked files of a stash require: its commit of them names no tracked file, so none of the .gitattributes
+// that made them pointers unless one was itself untracked. They are judged under the stash's own tree with those over it.
+func (self *evsLfsRun) untracked(ctx context.Context, stash EvsGitOid, untracked EvsGitOid) (map[EvsLfsOid]*EvsLfsRequirement, error) {
+	stashTree, err := self.treeOf(ctx, stash)
+	if err != nil {
+		return nil, err
+	}
+	untrackedTree, err := self.treeOf(ctx, untracked)
+	if err != nil {
+		return nil, err
+	}
+	walk := &evsLfsDiffWalk{ctx: ctx, objects: self.objects, attributes: map[string]EvsGitRawEntry{}}
+	if err := walk.directory("", nil, &untrackedTree); err != nil {
+		return nil, err
+	}
+	candidates, err := self.small(walk.gained)
+	if err != nil || len(candidates) == 0 {
+		return nil, err
+	}
+	index, err := self.newIndex()
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(index)
+	if stashTree != EvsGitEmptyTreeOid {
+		if _, err := self.git(ctx, index, nil, "read-tree", stashTree.String()); err != nil {
+			return nil, err
+		}
+	}
+	if err := self.addEntries(ctx, index, walk.attributes); err != nil {
+		return nil, err
+	}
+	return self.pointers(ctx, index, candidates)
+}
+
+// A commit's parents, in its own order.
+func (self *evsLfsRun) parentsOf(ctx context.Context, commit EvsGitOid) ([]EvsGitOid, error) {
+	kind, object, err := self.objects.ReadGitObject(ctx, commit)
+	if err != nil {
+		return nil, err
+	}
+	if kind != evsGitCommitKind {
+		return nil, fmt.Errorf("%w: object %s is a %s, not a commit", ErrEvsGitObjectInvalid, commit, kind)
+	}
+	_, parents, err := EvsGitCommitGraph(object)
+	return parents, err
+}
+
 // One path that may hold a pointer: a file's blob, judged by its mode and size before its attributes are asked.
 type evsLfsCandidate struct {
 	path string
@@ -400,6 +580,8 @@ func (self *evsLfsRun) wholeTree(ctx context.Context, tree EvsGitOid) (map[EvsLf
 	if err != nil {
 		return nil, err
 	}
+	// a prune judges many trees in one run, each index as large as its tree
+	defer os.Remove(index)
 	if _, err := self.git(ctx, index, nil, "read-tree", tree.String()); err != nil {
 		return nil, err
 	}
@@ -480,6 +662,11 @@ func (self *evsLfsRun) indexOfEntries(ctx context.Context, attributes map[string
 	if err != nil {
 		return "", err
 	}
+	return index, self.addEntries(ctx, index, attributes)
+}
+
+// Puts the given .gitattributes entries into index, by path.
+func (self *evsLfsRun) addEntries(ctx context.Context, index string, attributes map[string]EvsGitRawEntry) error {
 	paths := make([]string, 0, len(attributes))
 	for path := range attributes {
 		paths = append(paths, path)
@@ -490,10 +677,8 @@ func (self *evsLfsRun) indexOfEntries(ctx context.Context, attributes map[string
 		entry := attributes[path]
 		fmt.Fprintf(info, "%o %s %s\t%s\x00", EvsGitCanonMode(entry.Mode), evsGitBlobKind, entry.Oid, path)
 	}
-	if _, err := self.git(ctx, index, info, "update-index", "-z", "--index-info"); err != nil {
-		return "", err
-	}
-	return index, nil
+	_, err := self.git(ctx, index, info, "update-index", "-z", "--index-info")
+	return err
 }
 
 // The pointers among candidates whose filter attribute in index is lfs, by oid, each with its least path.

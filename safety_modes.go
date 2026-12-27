@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -32,6 +33,9 @@ type SafetyApprovalSettings struct {
 
 	// The member whose config this is, for auto_ok's check that it decides under that member's settings alone.
 	memberId Id
+	// What the person said should have been asked, or why that doesn't read (safety_marks.go).
+	marks    []*SafetyMark
+	marksErr error
 }
 
 // What the approvals settings show (DESIGN-COMPUTE §27.10, §27.11): the stored switch and the acknowledgment, beside
@@ -45,6 +49,8 @@ type SafetyApprovalOverview struct {
 	NetworkAllows *bool `json:"network_allows,omitempty"`
 	// This device's automatic approvals in the current UTC day, nil where its safety component does not read.
 	TodayCount *int `json:"today_count,omitempty"`
+	// How many requests its check left to the person in that day, nil where its record does not read.
+	TodayAskedCount *int `json:"today_asked_count,omitempty"`
 	// approvals:auto's summary line, empty where none renders.
 	Summary string `json:"summary,omitempty"`
 }
@@ -62,6 +68,12 @@ func (self *Sidecar) safetyApprovalOverview(settings *SafetyApprovalSettings) *S
 	if component, err := self.Safety(); err == nil {
 		if count, err := component.Limits().TodayCount(); err == nil {
 			overview.TodayCount = &count
+		}
+		if vault, err := component.vault(); err == nil {
+			if identity := self.Identity(); identity != nil {
+				count := safetyAskedCount(vault, identity.SidecarId, component.clock.Now().UTC().Truncate(24*time.Hour).UnixMilli())
+				overview.TodayAskedCount = &count
+			}
 		}
 	}
 	if registry, err := self.ComputeDisclosureRegistry(); err == nil {
@@ -141,10 +153,11 @@ func (self *Sidecar) safetyApprovalSettingsFrom(ctx context.Context, takeScope f
 	stopOwner := context.AfterFunc(self.ctx, cancel)
 	defer stopOwner()
 	bindingMatches := func() bool {
-		if !self.enrollLock.TryLock() {
+		unlock, ok := self.lockEnrollCheck()
+		if !ok {
 			return false
 		}
-		defer self.enrollLock.Unlock()
+		defer unlock()
 		return self.safetyApprovalBindingMatches(scope.identity)
 	}()
 	if !bindingMatches {
@@ -175,10 +188,11 @@ func (self *Sidecar) safetyApprovalSettingsFrom(ctx context.Context, takeScope f
 		return nil, ErrHarnessConfigUnavailable
 	}
 	// Exclude binding changes from this final check through the local policy judgment and return.
-	if !self.enrollLock.TryLock() {
+	unlock, ok := self.lockEnrollCheck()
+	if !ok {
 		return nil, ErrHarnessConfigUnavailable
 	}
-	defer self.enrollLock.Unlock()
+	defer unlock()
 	if !self.safetyApprovalBindingMatches(scope.identity) {
 		return nil, ErrHarnessConfigUnavailable
 	}
@@ -220,28 +234,76 @@ func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *Me
 	if err != nil {
 		return err
 	}
-	scope, err := takeScope()
+	endTurn, err := self.approvalsModeTurn(ctx)
 	if err != nil {
 		return err
 	}
-	store, err := self.MemberHarnessConfig()
-	if err != nil {
-		return err
-	}
-	place, _, err := store.place()
-	if err != nil {
-		return err
-	}
-	if !scope.owns(place) {
-		return ErrHarnessConfigUnavailable
-	}
-	if err := checkHarnessConfigWriter(place.authority, place.sidecarId); err != nil {
-		return err
-	}
+	defer endTurn()
+	// a config that moves on under the write starts it over, whole
+	return self.harnessConfigAct(ctx, safetyApprovalModeChange(mode, safetyApprovalTurnsAutoOn), ErrSafetyApprovalSettingsChanged, func(act *harnessConfigAct) (func() error, error) {
+		scope, err := takeScope()
+		if err != nil {
+			return nil, err
+		}
+		stands := func() error {
+			if observeSource != nil {
+				if err := observeSource(scope); err != nil {
+					return err
+				}
+			}
+			return self.withSafetyApprovalWriteBinding(ctx, scope, checkScope, nil, nil)
+		}
+		if err := act.owns(scope.identity); err != nil {
+			return stands, err
+		}
+		scope.sent = &act.sent
+		store, err := self.MemberHarnessConfig()
+		if err != nil {
+			return stands, err
+		}
+		place, _, err := store.place()
+		if err != nil {
+			return stands, err
+		}
+		if !scope.owns(place) {
+			return stands, fmt.Errorf("%w: the network's config moved on before the write", ErrHarnessConfigUnavailable)
+		}
+		if err := checkHarnessConfigWriter(place.authority, place.sidecarId); err != nil {
+			return stands, err
+		}
+		act.apply = safetyApprovalModeChange(mode, store.turnsApprovalsOn)
+		_, err = self.updateSafetyApprovalSettingsAt(ctx, scope, store, place, observeSource, checkScope, nil, mode, act.change)
+		return stands, err
+	})
+}
 
-	_, err = self.updateSafetyApprovalSettingsAt(ctx, scope, store, place, observeSource, checkScope, nil, mode,
-		safetyApprovalModeChange(mode, store.turnsApprovalsOn))
-	return err
+// Waits for the write's turn behind the choices made on this device before it, one of which may wait out a config that
+// moves on (harnessConfigAct). A choice names no value it replaces, so out of turn a person's last one would find what it
+// asks for in the file and end, and the one they took back with it would land after it. What ends the turn is answered.
+func (self *Sidecar) approvalsModeTurn(ctx context.Context) (func(), error) {
+	var locked <-chan struct{}
+	if self.instance != nil {
+		_, locked = self.instance.State()
+	}
+	began := &harnessConfigAct{identity: self.safetyApprovalIdentity()}
+	testHookBarrier("approvals.mode.turn", "")
+	if err := self.approvalsModeLock.LockWithin(ctx); err != nil {
+		return nil, err
+	}
+	if identity := self.safetyApprovalIdentity(); identity != nil {
+		if err := began.owns(identity); err != nil {
+			self.approvalsModeLock.Unlock()
+			return nil, err
+		}
+	}
+	select {
+	case <-locked:
+		// what a person asked for before the lock does not go on after it
+		self.approvalsModeLock.Unlock()
+		return nil, fmt.Errorf("%w: this device was locked before the change was made", ErrHarnessConfigUnavailable)
+	default:
+	}
+	return self.approvalsModeLock.Unlock, nil
 }
 
 // Binds the confirmed edit to one scope (the native replica's, or the daemon's follower and EVS component) during the
@@ -294,8 +356,10 @@ func (self *Sidecar) updateSafetyApprovalSettingsAt(ctx context.Context, scope s
 				return err
 			}
 			admittedSends.Add(1)
+			scope.noteSent()
 			return nil
 		},
+		refused: scope.noteRefused,
 	}
 	var edited bool
 	_, err := store.updateAt(writeCtx, place, saving, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
@@ -405,13 +469,14 @@ func AcknowledgesDisclosureHere(id string) bool {
 // Checks the same binding across local signing. Vault reads and network sends take place outside enrollLock.
 func (self *Sidecar) withSafetyApprovalWriteBinding(ctx context.Context, scope safetyApprovalScope,
 	checkScope func(safetyApprovalScope) error, withReview func(func() error) error, sign func() error) error {
-	if !self.enrollLock.TryLock() {
-		return ErrHarnessConfigUnavailable
+	unlock, ok := self.lockEnrollCheck()
+	if !ok {
+		return fmt.Errorf("%w: this device's enrollment is changing", ErrHarnessConfigUnavailable)
 	}
-	defer self.enrollLock.Unlock()
+	defer unlock()
 	check := func() error {
 		if !self.safetyApprovalBindingMatches(scope.identity) {
-			return ErrHarnessConfigUnavailable
+			return fmt.Errorf("%w: this device's connection is not the one its enrollment names", ErrHarnessConfigUnavailable)
 		}
 		if withReview != nil {
 			if err := withReview(nil); err != nil {
@@ -450,6 +515,23 @@ type safetyApprovalScope struct {
 	authorityChanges uint64
 	instanceChanged  <-chan struct{}
 	followerChanged  <-chan struct{}
+	// Set before each push of a write bound to the scope is handed to the store, and cleared once the store refused all of
+	// them. Nil where nobody asks.
+	sent *atomic.Bool
+}
+
+// Notes that a push is handed to the store, from where it may land whatever is heard of it.
+func (self safetyApprovalScope) noteSent() {
+	if self.sent != nil {
+		self.sent.Store(true)
+	}
+}
+
+// Notes that the store refused each push handed to it, so that none landed or will.
+func (self safetyApprovalScope) noteRefused() {
+	if self.sent != nil {
+		self.sent.Store(false)
+	}
 }
 
 // Reports an observed lifetime change, including a lock followed by an unlock on the same instance.
@@ -520,13 +602,16 @@ func (self *Sidecar) checkSafetyApprovalScope(scope safetyApprovalScope) error {
 	if closed || self.ctx.Err() != nil {
 		return ErrSidecarClosed
 	}
-	if !sameIdentity || scope.ended() || scope.client.Fork() != nil || scope.client.State() != scope.state {
-		return ErrHarnessConfigUnavailable
+	if scope.ended() {
+		return errHarnessConfigStopped
+	}
+	if !sameIdentity || scope.client.Fork() != nil || scope.client.State() != scope.state {
+		return fmt.Errorf("%w: the network's config moved on during the read", ErrHarnessConfigUnavailable)
 	}
 	self.authorities.stateLock.Lock()
 	defer self.authorities.stateLock.Unlock()
 	if self.authorities.changes != scope.authorityChanges {
-		return ErrHarnessConfigUnavailable
+		return fmt.Errorf("%w: the network's authority was replaced during the read", ErrHarnessConfigUnavailable)
 	}
 	return nil
 }
@@ -589,7 +674,9 @@ func readSafetyApprovalSettings(config *MemberHarnessConfigRead, version uint32)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessConfigUnreadable, err)
 	}
+	marks, marksErr := readSafetyMarks(config)
 	return &SafetyApprovalSettings{
+		marks: marks, marksErr: marksErr,
 		Preference: preference, DisclosureVersion: version,
 		Acknowledged: safetyApprovalAcknowledged(config, version), PassedOver: config.PassedOverDevices, Unconfirmed: config.unconfirmed(harnessApprovalsKey),
 	}, nil

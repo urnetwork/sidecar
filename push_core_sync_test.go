@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 )
@@ -25,6 +26,116 @@ func TestSyncCoreRequiresTheCompleteNetworkGateReply(t *testing.T) {
 		}})
 		if core, err := api.SyncCore(t.Context()); core != nil || !errors.Is(err, ErrSidecarSyncReply) {
 			t.Fatalf("incomplete core: %+v, %v", core, err)
+		}
+	}
+}
+
+// A page whose socket is refused reads api's gates by its requests, and anew as its socket falls, so what the person
+// does there is written as at any device of the network. A native client reads them while it is connected alone.
+func TestCoreOfAPageIsReadWhereItsSocketIsRefused(t *testing.T) {
+	for _, byRequests := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(t.Context())
+		clock := newTokenTestClock()
+		settings := validSidecarSettings()
+		identity := &SidecarIdentity{NetworkId: NewId(), SidecarId: NewId(), ClientId: NewId(), Generation: 1}
+		transport := &scriptedApiTransport{answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+			return syntheticResponse(request, http.StatusOK, `{"version":"8","gates":["format2"],"min_secure_version":0,"revoked":false}`, nil), nil
+		}}
+		api, err := newSidecarApi(settings, transport, clock.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		api.SetByJwt(testClientJwt(fmt.Sprintf(`{"network_id":%q,"client_id":%q,"exp":%d}`, identity.NetworkId, identity.ClientId,
+			clock.Now().Add(3*settings.ProtocolSettings.SyncRefetchInterval).Unix())))
+		generation := &sidecarGeneration{
+			ctx: ctx, networkId: identity.NetworkId, identity: identity, generation: identity.Generation,
+			sidecar:        &Sidecar{sidecarApi: api, settings: settings, clock: clock, log: NewNoopLogger()},
+			core:           sidecarCoreSync{requests: NewMonitorValue(sidecarCoreRequest{})},
+			coreByRequests: byRequests,
+		}
+		func() {
+			defer func() { cancel(); <-generation.core.done }()
+			generation.startCoreSyncWithLock()
+			// each answer arms two waits, its own bound and the next hourly read
+			armed, admittedOffline := 0, byRequests
+			for _, connected := range []bool{false, true, false} {
+				generation.core.requests.Update(func(request sidecarCoreRequest) sidecarCoreRequest {
+					if request.online != connected {
+						request.online = connected
+						request.revision++
+					}
+					return request
+				})
+				if connected || byRequests {
+					armed += 2
+					clock.awaitArmed(t, armed)
+				}
+				if want := connected || admittedOffline; testCoreListsTheGate(generation.currentCore()) != want {
+					t.Errorf("by requests %t, connected %t: the gate is held %t, want %t", byRequests, connected, !want, want)
+				}
+			}
+			if want := armed / 2; transport.requestCount() != want {
+				t.Errorf("by requests %t: %d reads of core, want %d", byRequests, transport.requestCount(), want)
+			}
+		}()
+	}
+}
+
+// Each accepted core answer hands its secure floor to the leg, and Status asks for an update while the newest one is past
+// this release. A read that failed asserts nothing, so the floor stands through it, and an answer with none drops it
+// (§6.4).
+func TestCoreSyncAppliesTheSecureFloorItReads(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	clock := newTokenTestClock()
+	settings := validSidecarSettings()
+	identity := &SidecarIdentity{NetworkId: NewId(), SidecarId: NewId(), ClientId: NewId(), Generation: 1}
+	body := NewMonitorValue("")
+	transport := &scriptedApiTransport{answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+		return syntheticResponse(request, http.StatusOK, body.Value(), nil), nil
+	}}
+	api, err := newSidecarApi(settings, transport, clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.SetByJwt(testClientJwt(fmt.Sprintf(`{"network_id":%q,"client_id":%q,"exp":%d}`, identity.NetworkId, identity.ClientId,
+		clock.Now().Add(3*settings.ProtocolSettings.SyncRefetchInterval).Unix())))
+	generation := &sidecarGeneration{
+		ctx: ctx, networkId: identity.NetworkId, identity: identity, generation: identity.Generation,
+		sidecar: &Sidecar{sidecarApi: api, settings: settings, clock: clock, log: NewNoopLogger()},
+		core:    sidecarCoreSync{requests: NewMonitorValue(sidecarCoreRequest{online: true})},
+	}
+	generation.sidecar.generation = generation
+	// appended on the reader's goroutine before it arms its next wait, which each step below waits for
+	floors := []uint32{}
+	generation.applySecureFloor = func(floor uint32) bool {
+		floors = append(floors, floor)
+		return 1 < floor
+	}
+	defer func() {
+		cancel()
+		if generation.core.done != nil {
+			<-generation.core.done
+		}
+	}()
+	for i, step := range []struct {
+		body   string
+		floors []uint32
+		due    bool
+	}{
+		{body: `{"version":"8","gates":[],"min_secure_version":3,"revoked":false}`, floors: []uint32{3}, due: true},
+		{body: `{"version":"8"}`, floors: []uint32{3}, due: true},
+		{body: `{"version":"8","gates":[],"min_secure_version":0,"revoked":false}`, floors: []uint32{3, 0}},
+	} {
+		body.Set(step.body)
+		if i == 0 {
+			generation.startCoreSyncWithLock()
+		} else {
+			generation.refreshCore()
+		}
+		// each read arms its own bound and the next read
+		clock.awaitArmed(t, 2*(i+1))
+		if !slices.Equal(floors, step.floors) || generation.sidecar.secureUpdateDue() != step.due {
+			t.Errorf("after %s: the leg took %v, an update due %t, want %v and %t", step.body, floors, !step.due, step.floors, step.due)
 		}
 	}
 }
@@ -103,7 +214,7 @@ func TestCoreRolloutInvalidatesInFlightExpiredAndReplacedAnswers(t *testing.T) {
 	waitRequest()
 	reply(20, `["format2"]`)
 	interval := clock.awaitArmed(t, 6)
-	if interval != settings.ProtocolSettings.SyncRefetchInterval || !EvsFormat2AdmittedBy(generation.currentCore()) {
+	if interval != settings.ProtocolSettings.SyncRefetchInterval || !testCoreListsTheGate(generation.currentCore()) {
 		t.Fatal("a current authenticated response did not open the network")
 	}
 	clock.Advance(interval)
@@ -113,7 +224,7 @@ func TestCoreRolloutInvalidatesInFlightExpiredAndReplacedAnswers(t *testing.T) {
 	}
 	reply(20, `[]`)
 	clock.awaitArmed(t, 8)
-	if core := generation.currentCore(); core == nil || EvsFormat2AdmittedBy(core) {
+	if core := generation.currentCore(); core == nil || testCoreListsTheGate(core) {
 		t.Fatal("the explicit closed rollout became unknown")
 	}
 	api.SetByJwt(token(NewId()))
@@ -133,4 +244,9 @@ func TestCoreRolloutInvalidatesInFlightExpiredAndReplacedAnswers(t *testing.T) {
 	if generation.currentCore() != nil {
 		t.Fatal("refresh accepted a response behind the last core notice")
 	}
+}
+
+// Whether core's answer lists the one gate these tests' answers open.
+func testCoreListsTheGate(core *SidecarSyncCore) bool {
+	return core != nil && slices.Contains(core.Gates, "format2")
 }

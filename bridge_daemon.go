@@ -84,6 +84,11 @@ type DaemonBridgeSettings struct {
 	ForwardMaxCount int
 	// How long a forward's dial over the userspace stack may take: 30 s.
 	ForwardDialTimeout time.Duration
+	// How long after a forward opened a connection that its target refuses is dialed again, a ForwardSettleInterval
+	// apart, before it is reset: 3 s and 100 ms, readings. The grant takes effect on each device as its own network log
+	// moves, so the target may hold it a moment after this device does. Nonpositive resets it at once.
+	ForwardSettleTimeout  time.Duration
+	ForwardSettleInterval time.Duration
 	// A TCP splice's buffer, each direction: 32 KiB.
 	ForwardSpliceBufferByteCount int
 	// The largest datagram a UDP forward relays: 65,535 B, UDP's own.
@@ -100,6 +105,8 @@ func DefaultDaemonBridgeSettings() *DaemonBridgeSettings {
 	return &DaemonBridgeSettings{
 		ForwardMaxCount:              64,
 		ForwardDialTimeout:           30 * time.Second,
+		ForwardSettleTimeout:         3 * time.Second,
+		ForwardSettleInterval:        100 * time.Millisecond,
 		ForwardSpliceBufferByteCount: 32 * 1024,
 		ForwardUdpPacketByteCount:    65535,
 		ForwardUdpFlowMaxCount:       256,
@@ -127,6 +134,8 @@ type DaemonBridgeRule struct {
 	State string `json:"state"`
 	// A route's prefixes, 0.0.0.0/0 for an exit; a map's address.
 	Prefixes []string `json:"prefixes,omitempty"`
+	// The prefix of the block in force by which senders reach a remapped route's one, host bits kept.
+	Exposed string `json:"exposed,omitempty"`
 	// A map's protocol and ports, as tcp:<first>[-<last>].
 	Ports []string `json:"ports,omitempty"`
 	// Whether a standing grant covers it, with no approval.
@@ -139,7 +148,7 @@ type DaemonBridgeRule struct {
 // ledger's rules. Nothing secret.
 type DaemonBridgeList struct {
 	NetworkId Id `json:"network_id"`
-	// §17.8's state in force: "pending", "legacy", "enforcing_document" or "enforcing_no_document".
+	// §17.8's state in force: "pending", "legacy", "enforcing_doc" or "enforcing_nodoc".
 	State string `json:"state"`
 	// What the bridge waits on, by kind and count: "state", "delegation", "link", and "seal" for rules waiting on a
 	// generation's key (§17.17).
@@ -369,6 +378,9 @@ type DaemonBridgeExposeParams struct {
 	Exit bool `json:"exit,omitempty"`
 	// Remap the one prefix into the block's upper half (§17.7).
 	Remap bool `json:"remap,omitempty"`
+	// The site a route's host stands at: hosts that name one site and advertise one range are each other's replicas
+	// (D-BRIDGE-8). Empty for none, which no other host may then advertise the same range beside.
+	Site string `json:"site,omitempty"`
 	// A map's port of this host's overlay address; 0 for a route.
 	Port uint32 `json:"port,omitempty"`
 	// "tcp" or "udp"; empty is tcp.
@@ -410,7 +422,10 @@ type DaemonBridgeCloseParams struct {
 // bridge.egress's params: auto, none, exits by sidecar, or an exit tag as tag:<id>; and under exits whether the
 // subject's devices must keep default egress on (QD-1053).
 type DaemonBridgeEgressParams struct {
-	Network              string   `json:"network,omitempty"`
+	Network string `json:"network,omitempty"`
+	// The device whose egress this sets, by its name or id: an admin's word on another of the network's devices, or a
+	// person's on another of their own. Empty is this device.
+	Device               string   `json:"device,omitempty"`
 	Mode                 string   `json:"mode,omitempty"`
 	Exits                []string `json:"exits,omitempty"`
 	RequireDefaultEgress bool     `json:"require_default_egress,omitempty"`
@@ -528,6 +543,9 @@ func daemonBridgeFilingReply(filing *BridgeFiling, err error) (*DaemonBridgeFili
 		reply.Address = filing.Address.String()
 		reply.AddressFiled = filing.AddressFiled
 	}
+	if filing.Exposed.IsValid() {
+		reply.Exposed = filing.Exposed.String()
+	}
 	return reply, nil
 }
 
@@ -596,7 +614,7 @@ func (self *DaemonBridges) Expose(ctx context.Context, networkId Id, running *Si
 		return nil, err
 	}
 	if 0 < params.Port {
-		if 0 < len(params.Prefixes) || params.Exit || params.Remap {
+		if 0 < len(params.Prefixes) || params.Exit || params.Remap || params.Site != "" {
 			return nil, fmt.Errorf("%w: an exposure is a port or subnets, not both", ErrDaemonBridgeParams)
 		}
 		protocolNumber, err := daemonBridgeProtocol(params.Protocol)
@@ -623,6 +641,9 @@ func (self *DaemonBridges) Expose(ctx context.Context, networkId Id, running *Si
 		return nil, fmt.Errorf("%w: a route takes no port and no expiry", ErrDaemonBridgeParams)
 	}
 	request := &BridgeRouteRequest{Exit: params.Exit, Remap: params.Remap}
+	if params.Site != "" {
+		request.SiteId = []byte(params.Site)
+	}
 	for _, text := range params.Prefixes {
 		prefix, err := netip.ParsePrefix(text)
 		if err != nil || !prefix.Addr().Is4() {
@@ -636,7 +657,8 @@ func (self *DaemonBridges) Expose(ctx context.Context, networkId Id, running *Si
 	return daemonBridgeFilingReply(backend.Expose(ctx, origin, request))
 }
 
-// Files this subject's egress spec. The daemon runs it only for a person's confirmed control call.
+// Files the egress spec of the device params names, or this one's. The daemon runs it only for a person's confirmed
+// control call, and the filer refuses a device this one's member neither owns, sponsors nor administers.
 func (self *DaemonBridges) Egress(ctx context.Context, networkId Id, running *Sidecar, origin *BridgeFileOrigin, params *DaemonBridgeEgressParams) (*DaemonBridgeFilingReply, error) {
 	if origin == nil || origin.Act != SidecarActConfirmed {
 		return nil, fmt.Errorf("%w: an egress change takes a person's confirmation", ErrBridgeFileRefused)
@@ -646,6 +668,11 @@ func (self *DaemonBridges) Egress(ctx context.Context, networkId Id, running *Si
 		return nil, err
 	}
 	request := &BridgeEgressRequest{Subject: backend.SidecarId()}
+	if params.Device != "" {
+		if request.Subject, err = backend.ResolveSidecar(ctx, params.Device); err != nil {
+			return nil, err
+		}
+	}
 	switch {
 	case params.Mode == daemonBridgeEgressAuto && len(params.Exits) == 0:
 		request.Mode = bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO

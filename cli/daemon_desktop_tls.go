@@ -9,16 +9,20 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/tlsacme"
 )
 
 // Starts TLS after enrollment and after this network's config follower has verified its state.
 // Published listeners and the ordering desktop outlive transport reconnects and end when the Sidecar closes, or at the
-// answer, nil where nothing started.
+// answer, nil where nothing started. They serve over follower alone: another one's are started anew (urFollowedParts).
 func startUrDesktopTls(ctx context.Context, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, stateDirectory string, network *urDaemonNetwork, log sidecar.Logger) func() {
 	ctx, cancel := context.WithCancel(ctx)
-	service := &urDesktopTls{running: running, follower: follower, stateDirectory: stateDirectory, network: network, cancel: cancel, done: make(chan struct{})}
+	service := &urDesktopTls{
+		running: running, follower: follower, stateDirectory: stateDirectory, network: network, cancel: cancel, done: make(chan struct{}),
+	}
 	remove, err := running.AddComponent(service)
 	if err != nil {
 		cancel()
@@ -51,6 +55,44 @@ func (self *urDesktopTls) Close() {
 
 func (self *urDesktopTls) run(ctx context.Context, log sidecar.Logger) {
 	defer close(self.done)
+	self.throughPanics(ctx, log, "TLS is", func() {
+		// what this serve put up goes with it, however it ends
+		serveCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		self.serve(serveCtx, log)
+	})
+}
+
+// Runs serve until it returns, and again IdlePollInterval after each time it panicked, until ctx ends: it takes in what a
+// certificate authority and DNS answer, and the daemon serves more than TLS. A follower is replaced once in most daemons'
+// lives or never, so waiting for the next would leave this network's certificates to run out. what is what the log says is
+// not served meanwhile.
+func (self *urDesktopTls) throughPanics(ctx context.Context, log sidecar.Logger, what string, serve func()) {
+	settings := self.network.tlsSettings
+	if settings == nil {
+		settings = sidecar.DefaultTlsCustomSettings()
+	}
+	for ctx.Err() == nil {
+		panicked := false
+		connect.HandleError(serve, func(err error) {
+			panicked = true
+			if ctx.Err() == nil {
+				log.Warningf("[ur]%s not served for %s, then ur tries again: %v", what, settings.IdlePollInterval, err)
+			}
+		})
+		if !panicked {
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(settings.IdlePollInterval):
+		}
+	}
+}
+
+// Publishes and orders over the follower until ctx ends, and takes down what it put up. A panic over a customer's domain
+// leaves what is published standing.
+func (self *urDesktopTls) serve(ctx context.Context, log sidecar.Logger) {
 	if _, err := self.follower.WaitStanding(ctx); err != nil {
 		return
 	}
@@ -82,7 +124,9 @@ func (self *urDesktopTls) run(ctx context.Context, log sidecar.Logger) {
 		<-ctx.Done()
 		return
 	}
-	self.own.Run(ctx)
+	self.throughPanics(ctx, log, "custom domains are", func() {
+		self.own.Run(ctx)
+	})
 }
 
 // The publisher uses the same verified names, device key, approval filer and socket path as the rest of the daemon.

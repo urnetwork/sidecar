@@ -28,13 +28,31 @@ var (
 	ErrHumanInputField       = errors.New("human input: malformed stand-in or unsupported field")
 	ErrHumanInputUnavailable = errors.New("human input: use a device with a secure dialog and registered presence key")
 	// An ErrHumanInputUnavailable, in its words: here is no secure dialog, or nothing to check the person with
-	ErrHumanInputNotHere  = fmt.Errorf("%w", ErrHumanInputUnavailable)
+	ErrHumanInputNotHere = fmt.Errorf("%w", ErrHumanInputUnavailable)
+	// Two devices saved one name at the same moment, each a value of its own. An ErrHumanInputUnavailable, since nobody
+	// but the person can say which of the two stays.
+	ErrHumanInputSavedTwice error = &humanInputSavedTwiceError{}
+	// The saved values did not read, though asked again for a time: it says nothing of any name.
+	errHumanInputUnread   = fmt.Errorf("%w; the saved secrets do not read now", ErrHumanInputUnavailable)
 	ErrHumanInputDeclined = errors.New("declined")
 	ErrHumanInputRepeated = errors.New("declined twice")
 	// The request was answered, ran out or went with its run.
 	ErrHumanInputNotWaiting = errors.New("human input: this request no longer waits")
-	ErrHumanInputEnclave    = errors.New("ur bash runs only in your enclaves. Start one in Harness › Enclaves")
+	ErrHumanInputEnclave    = errors.New("ur bash runs only in your enclaves; start one in Harness › Enclaves")
 )
+
+// ErrHumanInputSavedTwice's words, which name neither the value nor its name.
+type humanInputSavedTwiceError struct{}
+
+// Says what the person can do about it, and where.
+// What the person is told: which of the two stays is theirs to say.
+func (*humanInputSavedTwiceError) Error() string {
+	return "human input: two saved secrets have this name; erase one of them in Settings › Privacy › Saved secrets or with ur secrets rm"
+}
+
+// A caller that asks only whether the value can be had is told, as for any other, that it cannot.
+// It is an ErrHumanInputUnavailable to every caller that asks.
+func (*humanInputSavedTwiceError) Is(target error) bool { return target == ErrHumanInputUnavailable }
 
 // What a person sees, supplied by the agent. The name of a saved value
 // is just a reference and conveys no authority to read it.
@@ -142,7 +160,7 @@ func CheckHumanInput(tool string, arguments []byte) error {
 					fieldAllowed := allowed
 					if depth == 0 {
 						switch tool {
-						case "bash", "enclave_exec":
+						case "bash", "enclave_exec", "ssh_exec":
 							fieldAllowed = key == "command"
 						case "service_call":
 							fieldAllowed = key == "body"

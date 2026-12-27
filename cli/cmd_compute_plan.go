@@ -96,7 +96,7 @@ func printUrComputePrices(cli *urCli, data json.RawMessage) error {
 		cli.printf("%s  Local · free  Context %s  Max output —\n", local.Label, window)
 		cli.printf("  %s\n", strings.Join(devices, " · "))
 		if local.RemoteUse {
-			cli.printf("  Use it from your other devices while connected to your network.\n")
+			cli.printf("  Use it from your other devices too, while it's connected to your network.\n")
 		}
 	}
 	cli.printf("Private models per %d tokens\n", list.TokenCount)
@@ -137,18 +137,25 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeTiers, &sidecar.DaemonComputeParams{Network: network}, false, plans); err != nil {
 		return err
 	}
+	if tier, asked, err := urComputePlanAtRenewal(options, plans, tier); err != nil {
+		return err
+	} else if asked {
+		return runUrComputePlanAtRenewal(ctx, cli, network, plans, tier)
+	}
 	if word != "" {
-		if plans.Period != nil && plans.Period.Market != "stripe" {
-			store := "the App Store"
-			if plans.Period.Market == "google_play" {
-				store = "Google Play"
-			}
-			cli.printf("Change your subscription in %s.\n", store)
+		if line := plans.Period.StoreChangeLine(); line != "" {
+			cli.printf("%s.\n", line)
 			return nil
 		}
 		signedIn := !plans.MayBuy && plans.BuysSignedIn
+		var signInNetworkId *sidecar.Id
 		if !plans.MayBuy && !signedIn {
-			return &urComputeRefusalError{code: "may_not_buy"}
+			var err error
+			if signInNetworkId, err = urComputeSignInNetwork(ctx, cli, options, &urComputeRefusalError{code: "may_not_buy"}); err != nil {
+				return err
+			}
+			// api asks who buys at the owner's own sign-in
+			plans.MayBuy = true
 		}
 		if !plans.SalesOpen {
 			if plans.NotForSale == sidecar.ComputeRefusalOwnStorage {
@@ -175,6 +182,9 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if may, err := sale.mayOpen(ctx, cli); !may {
 			return err
 		}
+		if signInNetworkId != nil {
+			return urComputeSubscribe(ctx, cli, sale, review, sale.signedInCheckout(options, *signInNetworkId))
+		}
 		return urComputeSubscribe(ctx, cli, sale, review, sale.deviceCheckout)
 	}
 	if on, _ := options["--json"].(bool); on {
@@ -198,7 +208,7 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			description = urComputeTeamDescription(plan)
 		default:
 			if plan.Tier != "" {
-				description = fmt.Sprintf("Pro, mail enclave and %d compute credits a month", plan.ComputeCredits)
+				description = fmt.Sprintf("Includes Pro, a mail enclave and %d compute credits a month", plan.ComputeCredits)
 			}
 		}
 		if 0 < plan.StorageByteCount {
@@ -214,6 +224,12 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	}
 	if plans.Period != nil {
 		cli.printf("Current period ends %s (%s)\n", time.UnixMilli(plans.Period.EndMs).UTC().Format("Jan 2, 2006"), plans.Period.Market)
+		if line := plans.Period.NextLine(); line != "" {
+			cli.printf("%s\n", line)
+			if plans.Period.Market == "stripe" {
+				cli.printf("Take that back: ur compute plan --keep\n")
+			}
+		}
 		if plans.Period.Market == "stripe" {
 			cli.printf("Its invoices, its card and its end: ur compute billing\n")
 		}
@@ -231,7 +247,13 @@ func urComputeSubscribe(ctx context.Context, cli *urCli, sale *urComputeSale, re
 	if review == nil {
 		return errUrComputeNoReview
 	}
-	prompt := fmt.Sprintf("Subscribe network %s to %s at $%s a month? A prorated invoice may be charged immediately.", review.NetworkId.String(), review.Tier.Name(), urComputeCredits(review.MonthNanoUsd))
+	charge := "A prorated invoice may be charged immediately."
+	if line := review.RenewalLine(); line != "" {
+		charge = line + "; nothing is charged today."
+	} else if line := review.RenewsAgainLine(); line != "" {
+		charge += " " + line + "."
+	}
+	prompt := fmt.Sprintf("Subscribe network %s to %s at $%s a month? %s", review.NetworkId.String(), review.Tier.Name(), urComputeCredits(review.MonthNanoUsd), charge)
 	confirmed, err := confirmOnTty(cli, prompt)
 	if err != nil {
 		return err
@@ -316,6 +338,25 @@ func (self *urComputeSale) deviceInvoice(ctx context.Context, cli *urCli) (*side
 		return nil, err
 	}
 	return sidecar.ReadComputeInvoice(body, asset, quantity)
+}
+
+// The sale's invoice where api takes the owner's own sign-in for this one command (cmd_compute_sign_in.go).
+func (self *urComputeSale) signedInInvoice(options docopt.Opts, networkId sidecar.Id) urComputeInvoiceAsk {
+	return func(ctx context.Context, cli *urCli) (*sidecar.ComputeInvoice, error) {
+		quantity, err := sidecar.ComputeInvoiceQuantity(sidecar.DefaultComputeClientSettings(), self.args.Credits, self.asset)
+		if err != nil {
+			return nil, err
+		}
+		command, err := sidecar.ComputeInvoiceCommand(networkId, self.asset, quantity)
+		if err != nil {
+			return nil, err
+		}
+		body, err := urComputeActSignedIn(ctx, cli, options, networkId, command, nil)
+		if err != nil {
+			return nil, err
+		}
+		return sidecar.ReadComputeInvoice(body, self.asset, quantity)
+	}
 }
 
 // A crypto invoice shows only how and when to pay. The wallet remains

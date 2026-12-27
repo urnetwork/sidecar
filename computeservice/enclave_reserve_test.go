@@ -78,6 +78,9 @@ func TestEnclaveUnfundedMonthRefusesTheStartBeforeTheProvider(t *testing.T) {
 	request.ReserveMonth = new(true)
 	testPrepareEnclaveApproval(t, request)
 	failed, err := orchestrator.Create(t.Context(), request)
+	if refusal := enclaveFundsRefusal(err); refusal == nil || refusal.Code != ComputeRefusalInsufficientQuota || refusal.Reason != "balance" {
+		t.Fatalf("an unfunded month doesn't name the balance: %+v, %v", refusal, err)
+	}
 	if !errors.Is(err, ErrEnclaveReserveUnfunded) || errors.Is(err, ErrEnclaveFirstHold) || failed == nil ||
 		failed.State != enclaveFailed || provider.createCount != 0 || holds.holds != 0 || holds.releases != 1 {
 		t.Fatalf("an unfunded month: %+v, %v, %d calls, %d holds", failed, err, provider.createCount, holds.holds)
@@ -100,7 +103,7 @@ func TestEnclaveTaskStartReservesNoMonth(t *testing.T) {
 	}
 }
 
-// A keeper or indexer takes the default unless the person explicitly opted out.
+// A keeper or indexer takes the default unless the person explicitly opted out. The choice is kept with the enclave.
 func TestEnclaveMonthDefaultsAndExplicitChoiceAtLaunch(t *testing.T) {
 	for _, c := range []struct {
 		indexer, kept bool
@@ -112,7 +115,7 @@ func TestEnclaveMonthDefaultsAndExplicitChoiceAtLaunch(t *testing.T) {
 		{indexer: true, choice: new(false)},
 		{kept: true, choice: new(false)},
 	} {
-		orchestrator, _, provider, _, _, request := newTestEnclaveLifecycle(t)
+		orchestrator, store, provider, _, _, request := newTestEnclaveLifecycle(t)
 		calls := []string{}
 		orchestrator.monthly = &testEnclaveMonthReserve{calls: &calls}
 		request.Kept, request.ReserveMonth = c.kept, c.choice
@@ -124,6 +127,9 @@ func TestEnclaveMonthDefaultsAndExplicitChoiceAtLaunch(t *testing.T) {
 		testPrepareEnclaveApproval(t, request)
 		if _, err := orchestrator.Create(t.Context(), request); err != nil || provider.createCount != 1 || (len(calls) == 1) != c.want {
 			t.Fatalf("launch %+v, calls %v, provider calls %d, error %v", c, calls, provider.createCount, err)
+		}
+		if store.monthOff == nil || *store.monthOff == c.want {
+			t.Fatalf("launch %+v kept the month's off as %v", c, store.monthOff)
 		}
 	}
 }

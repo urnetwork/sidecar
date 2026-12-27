@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -35,6 +37,20 @@ func (self *Sidecar) personDrafts(settings *FileEditorSettings) (*filePersonDraf
 		return nil, recordVaultWaiting(auth, writer.sidecarId, ErrThreadVaultUnavailable)
 	}
 	return &filePersonDrafts{sidecar: self, device: writer.sidecarId, vault: vault, settings: settings}, nil
+}
+
+// The drafts of a person who opens a file to edit it. Where they have no
+// vault yet, this device makes it (§11.12): the person's own act is the yes
+// it takes, as it is when ur install turns a harness's recording on.
+func (self *Sidecar) makePersonDrafts(ctx context.Context, settings *FileEditorSettings) (*filePersonDrafts, error) {
+	drafts, err := self.personDrafts(settings)
+	if !errors.Is(err, ErrThreadVaultUnavailable) {
+		return drafts, err
+	}
+	if makeErr := self.FileMemberVaultConfirmed(ctx); makeErr != nil {
+		return nil, fmt.Errorf("%w: %w", err, makeErr)
+	}
+	return self.personDrafts(settings)
 }
 
 // A locked, logged-out, re-enrolled or nonconsenting device cannot use
@@ -78,7 +94,7 @@ func (self *fileBoundedContent) Write(data []byte) (int, error) {
 }
 
 // An opaque lowercase identifier is the entire suffix.
-func fileDraftPath(id Id) string { return "drafts/" + hex.EncodeToString(id[:]) }
+func fileDraftPath(id Id) string { return vaultDraftPrefix + hex.EncodeToString(id[:]) }
 
 // Live checked reads only. A sealed draft still has to match the
 // current file identity before it can be used.
@@ -106,19 +122,19 @@ func (self *filePersonDrafts) load(ctx context.Context, id Id) ([]byte, uint64, 
 
 // The direct path write commits exactly this version, with no queued
 // substitute that could race a newer checkpoint from another device.
-func (self *filePersonDrafts) replace(ctx context.Context, id Id, version uint64, data []byte) (uint64, error) {
+func (self *filePersonDrafts) replace(ctx context.Context, id Id, version uint64, data BlobSource) (uint64, error) {
 	repo, err := self.repo()
 	if err != nil {
 		return 0, err
 	}
-	if id == (Id{}) || len(data) > self.settings.DraftByteCount || version == 0 && data == nil {
+	if id == (Id{}) || data != nil && int64(self.settings.DraftByteCount) < data.Size() || version == 0 && data == nil {
 		return 0, ErrFileDraftChanged
 	}
 	write := &EvsPathWrite{Path: fileDraftPath(id), IfBaseVersion: &version, Remove: data == nil}
 	if data != nil {
-		write.Content = bytes.NewReader(data)
+		write.Content = data
 	}
-	result, err := repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}})
+	result, err := repo.WritePaths(withEvsWriteKept(ctx), &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, insists: true})
 	if err != nil {
 		var conflict *EvsPathConflictError
 		if errors.Is(err, ErrEvsPathMoved) || errors.As(err, &conflict) {
@@ -147,6 +163,14 @@ func (self *filePersonDrafts) threads() (HarnessThreads, error) {
 	return harness.threads.store, nil
 }
 
+// The name a person knows a draft's file by: an EVS file's inside its repo, and any other's whole path.
+func fileDraftName(name string) string {
+	if parts := strings.SplitN(name, "/", 5); len(parts) == 5 && parts[0] == "ur:" {
+		return parts[4]
+	}
+	return name
+}
+
 // A new checkpoint files one work thread. Explicitly restoring a dropped
 // checkpoint reopens the same thread and only the same target.
 func (self *filePersonDrafts) file(ctx context.Context, id Id, name string) error {
@@ -155,8 +179,8 @@ func (self *filePersonDrafts) file(ctx context.Context, id Id, name string) erro
 		return err
 	}
 	now := store.Now().UnixMilli()
-	thread := &Thread{Id: id, Kind: ThreadKindWork, What: ThreadWhatEditorDraft, Source: ThreadSource{Kind: ThreadSourceFolder, SidecarId: &self.device}, Title: threadTextCut("Draft of "+name+", not saved", store.Settings().TitleMaxCharCount), Where: ThreadWhere{Paths: []string{name}}, OpenedMillis: now, ActivityMillis: now, State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson}
-	filed, err := store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceApprover})
+	thread := &Thread{Id: id, Kind: ThreadKindWork, What: ThreadWhatEditorDraft, Source: ThreadSource{Kind: ThreadSourceFolder, SidecarId: &self.device}, Title: threadTextCut("Draft of "+fileDraftName(name)+", not saved", store.Settings().TitleMaxCharCount), Where: ThreadWhere{Paths: []string{name}}, OpenedMillis: now, ActivityMillis: now, State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson}
+	filed, err := store.File(withEvsWriteKept(ctx), &ThreadFileArgs{Thread: thread, Source: RecordSourceApprover})
 	if err != nil {
 		return fileEvsEditError(err)
 	}

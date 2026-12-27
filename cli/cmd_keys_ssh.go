@@ -33,24 +33,24 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urKeysSshMethods)
 }
 
-// What the SSH key methods act on: a target hosting a Sidecar.
+// What the SSH key methods act on: a target hosting a Sidecar, of the network a call names (namedSidecar).
 type urKeysSshTarget interface {
 	// The member's live sshsig keys.
-	sshKeys() ([]*sidecar.SidecarSshKey, error)
+	sshKeys(network string) ([]*sidecar.SidecarSshKey, error)
 	// The new key of call, which the person confirmed, from its public key file's text.
-	addSshKey(ctx context.Context, call *sidecar.DaemonCall, publicKeyFile []byte) (*sidecar.SidecarSshKey, error)
+	addSshKey(ctx context.Context, network string, call *sidecar.DaemonCall, publicKeyFile []byte) (*sidecar.SidecarSshKey, error)
 }
 
-func (self *urDaemonNetwork) sshKeys() ([]*sidecar.SidecarSshKey, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) sshKeys(network string) ([]*sidecar.SidecarSshKey, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
 	return running.SshKeys()
 }
 
-func (self *urDaemonNetwork) addSshKey(ctx context.Context, call *sidecar.DaemonCall, publicKeyFile []byte) (*sidecar.SidecarSshKey, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) addSshKey(ctx context.Context, network string, call *sidecar.DaemonCall, publicKeyFile []byte) (*sidecar.SidecarSshKey, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -78,6 +78,8 @@ type urSshKeyAdded struct {
 
 // keys.add_ssh's params: the public key file's text, as ur read it.
 type urKeysAddSshParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network       string `json:"network,omitempty"`
 	PublicKeyFile string `json:"public_key_file"`
 }
 
@@ -117,7 +119,7 @@ func urKeysSshMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil || params.PublicKeyFile == "" {
 					return nil, errors.New("an SSH key's registration takes its public key file's text")
 				}
-				key, err := keys.addSshKey(ctx, call, []byte(params.PublicKeyFile))
+				key, err := keys.addSshKey(ctx, params.Network, call, []byte(params.PublicKeyFile))
 				pending := errors.Is(err, sidecar.ErrSidecarActPending)
 				if key == nil || err != nil && !pending {
 					return nil, err
@@ -173,7 +175,7 @@ func runUrKeysAddSsh(ctx context.Context, cli *urCli, options docopt.Opts) error
 		return nil
 	}
 	item := &urSshKeyAdded{urSshKeyItem: &urSshKeyItem{}}
-	if err := cli.callDaemonWithin(ctx, urPresenceCheckTimeout()+cli.settings.CallTimeout, urMethodKeysAddSsh, &urKeysAddSshParams{PublicKeyFile: string(file)}, true, item); err != nil {
+	if err := cli.callDaemonWithin(ctx, urPresenceCheckTimeout()+cli.settings.CallTimeout, urMethodKeysAddSsh, &urKeysAddSshParams{Network: urOptionString(options, "--network"), PublicKeyFile: string(file)}, true, item); err != nil {
 		return err
 	}
 	if item.Pending {

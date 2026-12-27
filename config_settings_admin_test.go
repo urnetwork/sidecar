@@ -129,7 +129,7 @@ func TestSaveServiceSettingsRefusesAMembersDevice(t *testing.T) {
 		}
 	}
 	honored, err := owner.TeamSettings()
-	if err != nil || *honored != (ConfigTeamSettings{Known: true, RecordCost: true, GoApps: true}) {
+	if err != nil || *honored != (ConfigTeamSettings{Known: true, RecordCost: true, GoApps: true, DirectLinks: true}) {
 		t.Errorf("the settings as the Owner's device honors them: %+v %v", honored, err)
 	}
 }
@@ -187,6 +187,20 @@ func TestServiceSettingsChangeKeepsTheHeadsOtherFields(t *testing.T) {
 			change: &ServiceSettingsChange{RecordCost: testServiceSettingsBool(true), MailStrict: testServiceSettingsBool(true)},
 			want: &protocol.ServiceSettings{
 				WitnessBoundHours: 48, Directory: existing.GetDirectory(),
+				MailStrict: true, RecordCost: protocol.RecordCostMode_RECORD_COST_MODE_ON, RecordRequired: true,
+			},
+		},
+		{
+			change: &ServiceSettingsChange{SelfAdmit: testServiceSettingsBool(false)},
+			want: &protocol.ServiceSettings{
+				WitnessBoundHours: 48, Directory: existing.GetDirectory(), SelfAdmit: protocol.SelfAdmitMode_SELF_ADMIT_MODE_OFF,
+				MailStrict: true, RecordCost: protocol.RecordCostMode_RECORD_COST_MODE_ON, RecordRequired: true,
+			},
+		},
+		{
+			change: &ServiceSettingsChange{SelfAdmit: testServiceSettingsBool(true)},
+			want: &protocol.ServiceSettings{
+				WitnessBoundHours: 48, Directory: existing.GetDirectory(), SelfAdmit: protocol.SelfAdmitMode_SELF_ADMIT_MODE_ON,
 				MailStrict: true, RecordCost: protocol.RecordCostMode_RECORD_COST_MODE_ON, RecordRequired: true,
 			},
 		},

@@ -45,7 +45,6 @@ func newEvsGitFs73World(t *testing.T) *evsgit.World {
 	settings := evsgit.DefaultWorldSettings()
 	settings.HookCommand, settings.ClientSettings = evsGitHookCommand(t), evsgit.Fs73ClientSettings()
 	settings.Clock = evsgit.FollowRealTime(t, sidecartest.NewFakeClock(time.Now()), 10*time.Millisecond)
-	settings.Format2 = true
 	settings.Lfs = &evsgit.WorldLfs{AgentCommand: []string{binary, "-test.run=^TestEvsGitLfsAgentHelperProcess$"}, GitLfs: gitLfs}
 	settings.RemoteHelperCommand = []string{binary, "-test.run=^TestEvsGitRemoteHelperProcess$", "--"}
 	return evsgit.NewWorld(t, settings)
@@ -65,6 +64,10 @@ func TestEvsGitFs73PruneLosesToATouch(t *testing.T) {
 
 func TestEvsGitFs73OverEachTransport(t *testing.T) {
 	evsgit.Fs73OverEachTransport(t, newEvsGitFs73World(t))
+}
+
+func TestEvsGitFs73OfflineWorkOutlivesThePrune(t *testing.T) {
+	evsgit.Fs73OfflineWorkOutlivesThePrune(t, newEvsGitFs73World(t))
 }
 
 func TestEvsGitFs73OwnedRefHoldsWhenPrunedMeanwhile(t *testing.T) {

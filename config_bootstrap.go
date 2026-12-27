@@ -31,6 +31,10 @@
 // takes a head's block from, unless the caller's files hold one already. Of two first devices racing, each draws its
 // own, and only the winner's head is ever pushed, so the network holds one block.
 //
+// It carries the network's first socket-name key beside it, K_sock in socket/key (§8.8, §9.4: a config writer creates
+// the file with the repo): without one no sidecar of the network blinds an application name, so none listens on or
+// dials one, a share among them, and no policy naming a socket compiles. A key the caller's files hold stands.
+//
 // The first head turns on the authorization features this release implements that are eligible for automatic defaults
 // (DESIGN-COMPUTE §16.6's turn-on row). Implicit tag ownership requires separate confirmation after the first base.
 // The caller's or a new ServiceSettings record carries the defaults beside the other settings, signed by the first
@@ -41,11 +45,11 @@
 // The identity key's double signature is hedged (§6.9; owner decision 821), so the same statement signed again has other
 // bytes: a caller that retries answers Sign with the Signed it kept of a statement signed before, as ur daemon's draft
 // does (sidecar_config_bootstrap.go).
-// A retry draws another block too, so a caller whose Prepare gives back a push it kept restores that push's block in
-// Initialize, or passes it in Files.
+// A retry draws another block and another socket-name key too, so a caller whose Prepare gives back a push it kept
+// restores that push's own in Initialize, or passes them in Files.
 //
-// Every leg but the iOS extension's. Nothing here creates, derives or unwraps a key: the identity key signs through
-// Sign, and the draft's key is GkmClient's.
+// Every leg but the iOS extension's. Nothing here derives or unwraps a key, and K_sock is the one it draws: the
+// identity key signs through Sign, and the draft's key is GkmClient's.
 
 package sidecar
 
@@ -93,8 +97,8 @@ type ConfigBootstrapArgs struct {
 	// EvsClient.CreateRepo for the config kind, by ConfigRepoId and filing nothing, since the Genesis names it:
 	// placement, KF1 at S(1) over the drafted RK_1 (GkmClient.CreateGroup), activation. Nil runs none.
 	CreateRepo func(ctx context.Context) error
-	// The first head's files beside its genesis, a policy or a ServiceSettings; nil for none. A bridge/block here stands,
-	// and no block is drawn, and so does a socket/key.
+	// The first head's files beside its genesis, a policy or a ServiceSettings; nil for none. A bridge/block or a
+	// socket/key here stands, and none is drawn.
 	Files map[string][]byte
 	// The first head turns on no authorization feature beside those of the ServiceSettings in Files: a retry whose push
 	// is sealed already, perhaps by a build that implemented fewer. False turns on each this build implements.
@@ -203,7 +207,7 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 	if files[ConfigHeadSocketKeyPath] == nil {
 		// §9.4's K_sock, which a config writer creates with the repo (§8.8)
 		if files[ConfigHeadSocketKeyPath], err = MarshalSocketKeyFile(NewSocketKeyFile()); err != nil {
-			return nil, fmt.Errorf("config bootstrap: the first socket key: %w", err)
+			return nil, fmt.Errorf("config bootstrap: the first socket-name key: %w", err)
 		}
 	}
 	head, err := NewConfigHead(files)
@@ -324,6 +328,13 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 	return &ConfigBootstrapResult{SignedGenesis: signedGenesis, GenesisChain: genesisChain, Won: true, Pin: pin, Push: push, State: state}, nil
 }
 
+// The features a first head turns on, with no prompt (§16.6's v1 row, QD-1672): every one this release's first networks
+// start with. A format a later release adds is no default: an Owner or Admin turns it on (Sidecar.TurnOnAuthFeature),
+// implicit_tag_owners only by its own reviewed activation (Sidecar.ActivateImplicitTagOwners; QD-1754, QD-1801), and
+// address_moves with a change of a Team's own roles too (acl_save_address_moves.go).
+const authFeaturesFirstHead = AuthFeatureAgentRepos | AuthFeatureComputePolicy | AuthFeatureListeners | AuthFeatureEnclaves |
+	AuthFeatureMailRules | AuthFeatureTeamRoles | AuthFeatureAgentRequests | AuthFeatureEnclaveMail | AuthFeaturePublishUntilEnded
+
 // Applies the automatic first-head defaults, preserving current settings. An existing record stays byte-identical
 // when it already carries those defaults. Implicit tag ownership must first be confirmed on an existing network.
 func configHeadWithAuthFeatures(head *ConfigHead, sign ConfigSignFunction, defaults AuthFeature) (*ConfigHead, error) {
@@ -335,9 +346,7 @@ func configHeadWithAuthFeatures(head *ConfigHead, sign ConfigSignFunction, defau
 	if currentFeatures&AuthFeatureImplicitTagOwners != 0 || len(current.GetImplicitTagInventorySha256()) != 0 {
 		return nil, fmt.Errorf("%w: implicit tag ownership requires separate confirmation after the first base", ErrConfigRule)
 	}
-	// implicit_tag_owners is never a first head's default: only an Owner's or Admin's reviewed activation turns it on
-	// (Sidecar.ActivateImplicitTagOwners; QD-1754, QD-1801)
-	defaults &^= AuthFeatureImplicitTagOwners
+	defaults &= authFeaturesFirstHead
 	if currentFeatures&defaults == defaults {
 		return head, nil
 	}

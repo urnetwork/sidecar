@@ -61,6 +61,34 @@ func TestNightlyPassCountsStoredBytesByNetwork(t *testing.T) {
 	}
 }
 
+// A segment no push adopted leaves the count on the night that deletes it, not a night later (FI-13's
+// (c)); a night that may not delete it still counts it.
+func TestNightlyPassStopsCountingAnOrphanTheNightItGoes(t *testing.T) {
+	fixture := newNightlyFixture(t)
+	adopted, adoptedId, adoptedBytes := fixture.putSegment("adopted")
+	orphan, _, orphanBytes := fixture.putSegment("orphan")
+	fixture.putPidx("a", 1, adoptedId)
+	fixture.pastTheHorizon()
+	seg := fixture.segmentCluster()
+
+	fixture.host.Blobs.SetSettlePassed(seg.ClusterId(), false)
+	result := fixture.runPass()
+	stored := result.NetworkBytes[fixture.check.networkId]
+	if result.Orphans.DeletedCount != 0 || stored == nil || stored.SegmentByteCount != int64(len(adoptedBytes)+len(orphanBytes)) {
+		t.Fatalf("a night that may not delete: %+v, stored %+v", result, stored)
+	}
+
+	fixture.host.Blobs.SetSettlePassed(seg.ClusterId(), true)
+	result = fixture.runPass()
+	if result.Orphans.DeletedCount != 1 || !fixture.stands(seg, adopted) || fixture.stands(seg, orphan) {
+		t.Fatalf("the night the orphan goes: %+v", result)
+	}
+	stored = result.NetworkBytes[fixture.check.networkId]
+	if !result.Complete || stored == nil || stored.SegmentByteCount != int64(len(adoptedBytes)) {
+		t.Fatalf("the night the orphan goes still counts it: %+v, stored %+v", result, stored)
+	}
+}
+
 // A retained repo includes batch records and segments. Even a stale orphan
 // stays put and no maintenance is scheduled by this read.
 func TestNightlyRetainedRepoReadOnly(t *testing.T) {
@@ -705,5 +733,97 @@ func TestNightlyPassKeepsAnUnnamedPackAMoveCouldRebuild(t *testing.T) {
 	}
 	if result := fixture.runPass(); result.UnnamedDeletedCount != 1 || fixture.stands(packCluster, pack) {
 		t.Fatalf("the next night: %+v", result)
+	}
+}
+
+// A store whose clusters run onPlace before each LIST of place/, where the control plane's count begins.
+type nightlyPlaceBlobs struct {
+	sidecar.BlobStore
+	onPlace func() error
+}
+
+func (self *nightlyPlaceBlobs) Cluster(clusterId string) (sidecar.BlobCluster, error) {
+	cluster, err := self.BlobStore.Cluster(clusterId)
+	if err != nil {
+		return nil, err
+	}
+	return &nightlyPlaceCluster{BlobCluster: cluster, onPlace: self.onPlace}, nil
+}
+
+type nightlyPlaceCluster struct {
+	sidecar.BlobCluster
+	onPlace func() error
+}
+
+func (self *nightlyPlaceCluster) List(ctx context.Context, keyPrefix string, startAfter string, limit int) ([]*sidecar.BlobInfo, bool, error) {
+	if keyPrefix == sidecar.EvsPlaceKeyPrefix {
+		if err := self.onPlace(); err != nil {
+			return nil, false, err
+		}
+	}
+	return self.BlobCluster.List(ctx, keyPrefix, startAfter, limit)
+}
+
+// A process that stops in the middle of the night's reads, as a device's daemon does at every restart, alarms
+// nothing, and what the start queued stands; a store that fails the same reads does alarm (HOME-4).
+func TestNightlyPassCutOffByAStopRaisesNoAlarm(t *testing.T) {
+	broken := errors.New("the store does not answer")
+	for _, test := range []struct {
+		name   string
+		stops  bool
+		alarms []string
+	}{
+		{name: "a stop", stops: true, alarms: []string{}},
+		{name: "a store that fails", alarms: []string{
+			"[evs] alarm control_plane_count: the store does not answer",
+			"[evs] alarm nightly_horizon: cluster meta-1: the store does not answer",
+		}},
+	} {
+		fixture := newNightlyFixture(t)
+		lines := []string{}
+		deps := fixture.deps()
+		deps.Log = &capturingLogger{lines: &lines}
+		// a run whose process stops as it reads, or whose store fails that read
+		meets := func() (context.Context, func() error) {
+			ctx, stop := context.WithCancel(fixture.ctx)
+			t.Cleanup(stop)
+			return ctx, func() error {
+				if !test.stops {
+					return broken
+				}
+				stop()
+				return ctx.Err()
+			}
+		}
+
+		ctx, met := meets()
+		host := fixture.host.ServiceHost()
+		host.Blobs = &nightlyPlaceBlobs{BlobStore: host.Blobs, onPlace: met}
+		if result, err := RunNightlyPass(ctx, host, deps, nil); err != nil || result != nil {
+			t.Fatalf("%s: the start: %+v %v", test.name, result, err)
+		}
+		names := []string{}
+		for _, request := range fixture.host.Tasks.Pending() {
+			names = append(names, request.Name)
+		}
+		if !slices.Contains(names, EvsNightlyCloseTaskName) {
+			t.Fatalf("%s: the start queued %q", test.name, names)
+		}
+
+		ctx, met = meets()
+		deps.atStep = func(name string, key string) error {
+			if name == BarrierGcHorizonBefore {
+				return met()
+			}
+			return nil
+		}
+		shardArgs := &EvsNightlyShardArgs{ClusterId: "meta-1", Night: fixture.clock.Now().UnixMilli(), Whole: true}
+		_, err := RunNightlyPass(ctx, fixture.host.ServiceHost(), deps, EvsNightlyArgs(shardArgs))
+		if test.stops != errors.Is(err, context.Canceled) {
+			t.Fatalf("%s: the shard's run ended with %v", test.name, err)
+		}
+		if !slices.Equal(lines, test.alarms) {
+			t.Fatalf("%s: the log holds %q, not %q", test.name, lines, test.alarms)
+		}
 	}
 }

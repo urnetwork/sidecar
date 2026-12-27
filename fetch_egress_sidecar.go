@@ -338,8 +338,8 @@ type sidecarServiceEgressDialer struct {
 
 var _ ServiceEgressDialer = (*sidecarServiceEgressDialer)(nil)
 
-// See ServiceEgressDialer. A pinned exit that does not answer is a timeout CONN's own bound reads as unanswered; the
-// device's own country remains a preference. A required model country is enforced. Direct never reaches
+// See ServiceEgressDialer. A pinned exit whose window does not open in time is silent, as CONN's own bound reads it too;
+// the device's own country remains a preference. A required model country is enforced. Direct never reaches
 // the egress, nor auto or exits the direct route.
 func (self *sidecarServiceEgressDialer) Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
 	if args == nil {
@@ -365,6 +365,9 @@ func (self *sidecarServiceEgressDialer) Session(ctx context.Context, args *Servi
 		Model:    args.Model,
 	})
 	if err != nil {
+		if args.ClientId != nil && SidecarEgressCodeOf(err) == SidecarEgressCodeTimeout {
+			return nil, fmt.Errorf("%w: %w", ErrServiceEgressExitSilent, err)
+		}
 		return nil, sidecarServiceEgressError(err)
 	}
 	return &sidecarServiceEgressDialSession{session: session}, nil
@@ -382,6 +385,19 @@ func sidecarServiceEgressError(err error) error {
 	return err
 }
 
+// A lookup's refusal as CONN's seam names it, which also says of one that got no address whether the exit was silent or
+// answered.
+func sidecarServiceEgressLookupError(err error) error {
+	switch SidecarEgressCodeOf(err) {
+	case SidecarEgressCodeTimeout, SidecarEgressCodeUnreachable, SidecarEgressCodeNoSuchHost:
+		if errors.Is(err, ErrSidecarEgressExitSilent) {
+			return fmt.Errorf("%w: %w", ErrServiceEgressExitSilent, err)
+		}
+		return fmt.Errorf("%w: %w", ErrServiceEgressUnresolved, err)
+	}
+	return sidecarServiceEgressError(err)
+}
+
 // One session of the egress as CONN's seam takes it.
 type sidecarServiceEgressDialSession struct {
 	session *SidecarEgressSession
@@ -396,7 +412,7 @@ func (self *sidecarServiceEgressDialSession) Exit() (Id, string) {
 func (self *sidecarServiceEgressDialSession) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	addrs, err := self.session.Resolve(ctx, host)
 	if err != nil {
-		return nil, sidecarServiceEgressError(err)
+		return nil, sidecarServiceEgressLookupError(err)
 	}
 	return addrs, nil
 }

@@ -52,7 +52,7 @@
 //	mail.inbox_settings.set  a person's change to one inbox (MailClient.SetInboxSettings)
 //	                         Both require a confirmed control call and the mailbox owner's consented device
 //
-// mail.list and the mail.read methods are plain reads that sign nothing (D-CORE-13), and outside mail is untrusted (R-MAIL-10): an
+// mail.list, mail.find and the mail.read methods are plain reads that sign nothing (D-CORE-13), and outside mail is untrusted (R-MAIL-10): an
 // answer holding any first taints, fsynced, each run whose harness process is the caller's ancestor, by the peer pid
 // the system reports and never one the caller writes (§5.8's control-mode reads, §16.7's pid ancestry), as
 // control-mode search does, and a caller whose process cannot be read gets none of it. The dispatch refuses the two, and
@@ -142,12 +142,14 @@ type urMailAppParams struct {
 // mail.vault.put's params: each field left out keeps what the entry holds, and one given, empty included, replaces
 // it. entry_id left out makes a new entry.
 type urMailVaultPutParams struct {
-	Network   string           `json:"network,omitempty"`
-	EntryId   *sidecar.Id      `json:"entry_id,omitempty"`
-	Address   *string          `json:"address,omitempty"`
-	Title     *string          `json:"title,omitempty"`
-	Username  *string          `json:"username,omitempty"`
-	Password  *string          `json:"password,omitempty"`
+	Network  string      `json:"network,omitempty"`
+	EntryId  *sidecar.Id `json:"entry_id,omitempty"`
+	Address  *string     `json:"address,omitempty"`
+	Title    *string     `json:"title,omitempty"`
+	Username *string     `json:"username,omitempty"`
+	Password *string     `json:"password,omitempty"`
+	// The password rotates the site's, the old one written into the notes under its date.
+	Rotate    bool             `json:"rotate,omitempty"`
 	Urls      *[]string        `json:"urls,omitempty"`
 	Notes     *string          `json:"notes,omitempty"`
 	Totp      *urMailVaultTotp `json:"totp,omitempty"`
@@ -412,7 +414,7 @@ func urMailAppMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 // The update the params name, refusing a one-time auth both set and cleared, or one with an algorithm no word names.
 func (self *urMailVaultPutParams) update() (*sidecar.MailVaultEntryUpdate, error) {
 	update := &sidecar.MailVaultEntryUpdate{
-		Address: self.Address, Title: self.Title, Username: self.Username, Password: self.Password, Notes: self.Notes,
+		Address: self.Address, Title: self.Title, Username: self.Username, Password: self.Password, Rotate: self.Rotate, Notes: self.Notes,
 		Urls: self.Urls, ClearTotp: self.ClearTotp,
 	}
 	if self.EntryId != nil {
@@ -939,7 +941,7 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				return inbox.SetMessageFlags(ctx, refs, &params.MailInboxFlags)
 			},
 		},
-	}, slices.Concat(urMailDraftMethods(screen), urMailAttachMethods(screen), urMailFindMethods(screen))...)
+	}, slices.Concat(urMailDraftMethods(screen), urMailAttachMethods(screen), urMailFindMethods(screen, taint))...)
 }
 
 // The member's private Burner settings, both operations bound to a consented device by the core.

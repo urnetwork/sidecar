@@ -73,12 +73,18 @@ func TestRgEvsPinnedReadAndTrust(t *testing.T) {
 	reader := &testRgRef{id: NewId(), head: 4, pin: 4, now: time.Unix(1000, 0)}
 	access := &RgAccess{Now: reader.now, Repos: []*RgRepo{{Reader: reader, Remote: EvsRepoRemote{Url: root}, Allow: func(ref, name string) bool { return ref == "branch" && name != "denied.txt" }}}, Taint: func(context.Context) error { reader.tainted = true; return nil }}
 	run := func(argv ...string) (*RgResult, error) { return access.Search(t.Context(), &RgArgs{Args: argv}) }
+	// the network's canonical id names the repo as its label does, and the answer keeps the name that was asked
+	access.Repos[0].IdUrl = "ur://id/repo"
+	byId, err := run("--files", "-g", "*.txt", access.Repos[0].IdUrl+"@branch")
+	if err != nil || byId.Text != access.Repos[0].IdUrl+"@branch/a.txt\n" {
+		t.Fatalf("by the canonical id %+v, %v", byId, err)
+	}
 	names, err := run("--files", "-g", "*.txt", target)
 	if err != nil || names.Text != target+"/a.txt\n" || reader.listed != 0 || len(reader.reads) != 0 {
 		t.Fatalf("names %+v, %v", names, err)
 	}
 	out, err := run("-n", "needle", target)
-	if err != nil || !strings.HasPrefix(out.Text, target+"/a.txt:2:needle\n"+target+"/b.txt:2:needle\n") || strings.Contains(out.Text, "foreign.txt") || !strings.Contains(out.Text, "withheld") || !strings.Contains(out.Text, "1m0s old") || !slices.Equal(reader.reads, []string{"a.txt", "b.txt", "foreign.txt"}) {
+	if err != nil || !strings.HasPrefix(out.Text, target+"/a.txt:2:needle\n"+target+"/b.txt:2:needle\n") || strings.Contains(out.Text, "foreign.txt") || !strings.Contains(out.Text, "withheld") || !strings.Contains(out.Text, "[sidecar] searched "+root+" as of "+reader.now.Add(-time.Minute).Format("15:04")+", 1 minute ago: this device can't reach its store.\n") || !slices.Equal(reader.reads, []string{"a.txt", "b.txt", "foreign.txt"}) {
 		t.Fatalf("held %+v, reads %q, %v", out, reader.reads, err)
 	}
 	reader.include = true
@@ -88,8 +94,19 @@ func TestRgEvsPinnedReadAndTrust(t *testing.T) {
 	}
 	reader.include = false
 	out, err = run("--ur-max-read=1", "needle", target)
-	if err != nil || out.Stop != harnessRgReadLimit {
+	if err != nil || out.Stop != harnessRgReadLimit ||
+		!strings.Contains(out.Text, "[sidecar] rg stopped at its 1 B read limit on this device: 3 of 3 files not searched. Narrow the paths, -g or -t, use a longer literal, or raise --ur-max-read.\n") {
 		t.Fatalf("limit %+v, %v", out, err)
+	}
+	// a budget the first file spends whole: the two after it are the ones not searched
+	out, err = run("--ur-max-read=13", "needle", target)
+	if err != nil || out.ExitCode != 0 || !strings.HasPrefix(out.Text, target+"/a.txt:needle\n") || !strings.Contains(out.Text, "2 of 3 files not searched") {
+		t.Fatalf("spent %+v, %v", out, err)
+	}
+	// a refused flag names every flag this command takes, and the next call works
+	out, err = run("-P", "needle", target)
+	if err != nil || out.ExitCode != 2 || !strings.HasPrefix(out.Text, "not supported by ur rg: -P; supported: ") || !strings.Contains(out.Text, "-e, --regexp=PATTERN") || !strings.Contains(out.Text, "--count-matches") {
+		t.Fatalf("refused %+v, %v", out, err)
 	}
 	reader.pin++
 	if _, err := run("needle", target); err == nil {
@@ -177,6 +194,47 @@ func TestRgEvsRequiredRunsNeverLoseMatches(t *testing.T) {
 	}
 }
 
+// grep -i and rg's byte patterns rule files out by the index as rg -i does, and never one that matches.
+func TestRgEvsByteClassesNarrow(t *testing.T) {
+	normalizer, err := indexNewNormalizer(indexLinkedTables())
+	if err != nil {
+		t.Fatal(err)
+	}
+	keysOf := func(text string) indexKeySet {
+		folded, err := normalizer.normalize([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return indexTrigrams(folded)
+	}
+	gnu, err := rgCompileGnuPatterns(t.Context(), []string{"parse_loud"}, rgGnuPatternOptions{IgnoreCase: true}, defaultRgPatternSettings(), defaultRgGnuSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	expressions := []*rgCompiledPatterns{{expression: gnu.expression, program: gnu}}
+	for _, pattern := range []string{"(?i-u)parse_loud", "(?-u)[p]arse_[l-m]oud|(?-u)PARSE_LOUD"} {
+		compiled, err := rgCompilePatterns(t.Context(), &rgArgs{Patterns: []string{pattern}}, defaultRgPatternSettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		expressions = append(expressions, compiled)
+	}
+	for index, compiled := range expressions {
+		query, err := rgIndexQuery(normalizer, compiled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if query.Empty() || rgIndexMayMatch(query, keysOf("fn parse_quiet() {}")) {
+			t.Fatalf("pattern %d rules nothing out", index)
+		}
+		for _, text := range []string{"fn parse_loud() {}", "FN PARSE_LOUD() {}"} {
+			if !rgIndexMayMatch(query, keysOf(text)) {
+				t.Fatalf("pattern %d rules out %q, which matches", index, text)
+			}
+		}
+	}
+}
+
 // A native network receives the two aliases by default. A hosted grep
 // preserves GNU formatting and a single pin without a checkout.
 func TestRgEvsGnuAlias(t *testing.T) {
@@ -210,6 +268,10 @@ func TestRgEvsPrivateNamesAndBudget(t *testing.T) {
 		if _, err := settings.budget(item.platform, uint64(item.limit)*4+1); err == nil {
 			t.Fatal("oversized budget")
 		}
+	}
+	// the app's host says it runs on a phone, whatever system the app was built for
+	if got, err := (&RgAccess{Mobile: true}).readBudget(&rgArgs{}); err != nil || got != settings.MobileByteCount {
+		t.Fatalf("a phone's budget %d %v", got, err)
 	}
 	remote := "ur://example/repo"
 	reader := &testRgRef{id: NewId(), head: 1, pin: 1}

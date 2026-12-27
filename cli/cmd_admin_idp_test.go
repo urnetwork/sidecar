@@ -51,7 +51,7 @@ func TestAdminIdpChangesAreThePersonsOwn(t *testing.T) {
 			t.Error("the command commits to another secret than the one that was typed")
 		}
 		secrets = append(secrets, secret)
-		return urAdminRunCommand(ctx, cli, command, device)
+		return urAdminRunCommand(ctx, cli, command, nil, device)
 	}
 	t.Cleanup(func() { urAdminRunSecretCommand = previous })
 	const secretPath, removePath, requirePath = "/network/idp-secret", "/network/idp-remove", "/network/sso-required"

@@ -162,11 +162,30 @@ func TestDaemonMcpSearchAgentsOpensAnotherDevicesVaultClaim(t *testing.T) {
 		t.Fatalf("the group did not attribute the active claim to the other device's agent: %+v", group)
 	}
 	hit := group.Top[0]
-	if hit.Kind != "claim" || hit.Match != "confirmed" || hit.Stub || hit.Trust != "own" || hit.Doc.Type != "entry" ||
-		hit.Doc.Key == "" || hit.RepoId != vault.String() || hit.Network != pair.networkId.String() ||
+
+	// search proves the claim's document id to the answer's secret check. search_agents has no such proof, so its hit
+	// names exactly that document, or leaves the id out exactly where the check takes it for a secret (QD-2160).
+	var found sidecar.SearchToolResult
+	callDaemonVaultClaimTool(t, world.ctx, client, "search", &sidecar.SearchToolArgs{Query: "sandpiper", Repos: []string{vault.String()}, WaitMs: &wait}, &found)
+	if len(found.Hits) != 1 || found.Hits[0].Kind != "claim" || found.Hits[0].RepoId != vault.String() || found.Hits[0].Ref != stream.String() ||
+		found.Hits[0].Version != copy.Version || found.Hits[0].Doc.Type != "entry" || len(found.Hits[0].Doc.Key) != 32 {
+		t.Fatalf("search did not name the signed claim's document: %+v", found)
+	}
+	wantDoc := found.Hits[0].Doc
+	matcher, err := reader.SecretMatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc, err := json.Marshal(wantDoc); err != nil {
+		t.Fatal(err)
+	} else if matcher.Matches(doc) {
+		wantDoc.Key = ""
+	}
+	if hit.Kind != "claim" || hit.Match != "confirmed" || hit.Stub || hit.Trust != "own" || hit.Doc != wantDoc ||
+		hit.RepoId != vault.String() || hit.Network != pair.networkId.String() ||
 		hit.Ref != stream.String() || hit.Version != copy.Version || (hit.Source != "content" && hit.Source != "index") ||
 		hit.Open == nil || hit.HitId == "" || hit.Open.Tool != "record_query" || hit.Open.Arguments["hit"] != hit.HitId {
-		t.Fatalf("the returned hit did not identify the signed claim copy: %+v", hit)
+		t.Fatalf("the returned hit did not identify the signed claim copy, its document %+v: %+v", wantDoc, hit)
 	}
 
 	var opened struct {

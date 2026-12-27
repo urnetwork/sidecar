@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"time"
 
 	operator "github.com/urnetwork/operator-core"
 	"github.com/urnetwork/sidecar/controller"
@@ -165,16 +164,22 @@ func computeReadOverruns(env operator.Env, ctx context.Context, caller *ComputeA
 			return err
 		}
 		reply.Providers = computeOverrunStatuses(caller, questions, counts, sums)
-		reply.NextCursor = ""
-		if len(items) > filter.Limit {
-			items = items[:filter.Limit]
-			last := items[len(items)-1]
-			reply.NextCursor = ComputeChargesCursorText(&model.ComputeChargesCursor{StartTime: time.UnixMilli(last.SettleTimeMs), ChargeId: last.ChargeId})
-		}
-		reply.Overruns = items
+		reply.Overruns, reply.NextCursor = computeOverrunsPage(items, filter.Limit)
 		return nil
 	}, operator.DbIsolationRepeatableRead, operator.DbReadOnly)
 	return reply, err
+}
+
+// The page of the items read, one past limit where there are more, and the next page's cursor, empty at the end. The
+// cursor keeps the last call's time as its row does: one cut to the milliseconds the answer shows would leave out the
+// calls settled in that same millisecond.
+func computeOverrunsPage(items []*model.ComputeOverrunItem, limit int) ([]*model.ComputeOverrunItem, string) {
+	if len(items) <= limit {
+		return items, ""
+	}
+	items = items[:limit]
+	last := items[len(items)-1]
+	return items, ComputeChargesCursorText(&model.ComputeChargesCursor{StartTime: last.SettleTime, ChargeId: last.ChargeId})
 }
 
 // Same-sidecar replays return the original result. Another answer requires

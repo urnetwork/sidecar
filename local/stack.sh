@@ -2,9 +2,10 @@
 # The local stack of §22.4, shared by every track on this machine.
 #
 # usage: local/stack.sh up       starts the stores and forms the cluster, returning once both answer
+#        local/stack.sh minio    starts MinIO alone, all that server/sidecar-t3.sh asks of the stack, and pulls nothing
 #        local/stack.sh down     stops them and drops what they held, refused while a test holds them
 #        local/stack.sh status   says what is up
-#        local/stack.sh test     runs the store suites on them, starting the stack if it is down, and
+#        local/stack.sh test     runs the store suites and compute's broker on them, starting the stack if it is down, and
 #                                stopping a stack a test started once no other run still holds it
 #
 # GO names the go to test with, as make check's does. A run of test holds the stack by keeping a process
@@ -27,7 +28,7 @@ minio_health=http://127.0.0.1:59000/minio/health/cluster
 started_mark=/tmp/started-by-test
 holder_name=sidecar-test-stack-holder
 # past any run's own timeouts, so a run that dies stops holding soon after
-holder_seconds=900
+holder_seconds=1200
 # how long, in tenths of a second, a store may take to answer: 60 s
 wait_tenths=600
 holder=""
@@ -80,6 +81,13 @@ up() {
   wait_for "MinIO" minio_answers
 }
 
+# No Redis node starts, so this needs none of their image, and an image that is not here fails rather than downloads.
+minio_up() {
+  minio_answers && return 0
+  "${compose[@]}" up -d --wait --no-deps --pull never minio || return 1
+  wait_for "MinIO" minio_answers
+}
+
 hold() {
   (exec -a "$holder_name" sleep "$holder_seconds") &
   holder=$!
@@ -118,7 +126,9 @@ status() {
 
 run_suites() {
   (cd "$root" && "$GO" test -count=1 -timeout 280s -tags sidecar_localstack ./sidecartest/localstack) &&
-    (cd "$root" && "$GO" test -count=1 -timeout 280s -tags sidecar_localstack,sidecar_testhooks ./sidecartest/localstack)
+    (cd "$root" && "$GO" test -count=1 -timeout 280s -tags sidecar_localstack,sidecar_testhooks ./sidecartest/localstack) &&
+    # compute's broker and its ledger's projection scripts on the Redis Cluster, which nothing else runs
+    (cd "$root" && "$GO" test -count=1 -timeout 280s -tags sidecar_localstack,sidecar_testhooks -run 'OnTheLocalStack$' ./sidecartest/computetest)
 }
 
 test_stack() {
@@ -146,8 +156,9 @@ test_stack() {
 
 case "${1:-}" in
   up) up ;;
+  minio) minio_up ;;
   down) down ;;
   status) status ;;
   test) test_stack ;;
-  *) echo "usage: local/stack.sh up|down|status|test" >&2; exit 64 ;;
+  *) echo "usage: local/stack.sh up|minio|down|status|test" >&2; exit 64 ;;
 esac

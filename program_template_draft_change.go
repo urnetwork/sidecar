@@ -36,7 +36,8 @@ func (self *Program) canChangeTemplateDrafts() bool {
 // A running, waiting or unknown outcome is never evidence of an idle schedule.
 func templateDraftIdle(outcome string) bool {
 	switch outcome {
-	case "", ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleInterrupted, ProgramScheduleSkippedLate, ProgramScheduleSkippedLimit:
+	case "", ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleInterrupted, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded,
+		ProgramScheduleSkippedLate, ProgramScheduleSkippedLimit:
 		return true
 	}
 	return false
@@ -188,7 +189,7 @@ func (self *ProgramStanding) draftScope(ctx context.Context, change *programTemp
 func (self *ProgramStanding) reviewTemplateDrafts(ctx context.Context, request *ProgramTemplateRequest) (*programTemplateDraftChange, error) {
 	if request.Template != "evals" || !request.DraftChange || request.Update || request.ProgramId == nil || *request.ProgramId == (Id{}) ||
 		request.EntryId == nil || *request.EntryId == (Id{}) || request.ReviewerModel != "" || request.ReviewerQuote != "" ||
-		request.Trigger != "" || request.Zone != "" || request.Repository != "" || request.Library != "" {
+		request.Trigger != "" || request.Zone != "" || request.Repository != "" || request.Library != "" || request.CodeOwner != "" {
 		return nil, ErrProgramInvalid
 	}
 	if self.program.TemplateHost == nil {
@@ -255,7 +256,7 @@ func (self *ProgramStanding) reviewTemplateDrafts(ctx context.Context, request *
 	if err != nil {
 		return nil, err
 	}
-	preview.Teach, err = self.previewTeach(repo, library, preview.RunNanoUsd)
+	preview.Teach, err = self.previewTeach(repo, library, request.DraftModel, preview.RunNanoUsd)
 	if err != nil {
 		return nil, err
 	}

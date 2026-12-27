@@ -593,24 +593,23 @@ func (self *searchRemoteWorldTransport) deliver(ctx context.Context, indexer *Se
 	return reply, err
 }
 
-// See sidecar.SearchTestRemoteTransport: a Hello stands with a live indexer, which shows bit 0.
-func (self *searchRemoteWorldTransport) Peer(indexerId sidecar.Id) (bool, bool) {
+// Whether the indexer is attached and up, so that a Hello with it can stand.
+func (self *searchRemoteWorldTransport) live(indexerId sidecar.Id) bool {
 	world := self.requester.world
 	world.stateLock.Lock()
 	indexer := world.indexers[indexerId]
 	world.stateLock.Unlock()
 	if indexer == nil {
-		return false, false
+		return false
 	}
 	indexer.stateLock.Lock()
 	defer indexer.stateLock.Unlock()
-	return true, !indexer.down
+	return !indexer.down
 }
 
 // See sidecar.SearchTestRemoteTransport: a live indexer this requester heard from after at.
 func (self *searchRemoteWorldTransport) SeenSince(indexerId sidecar.Id, at time.Time) bool {
-	servesSearch, standing := self.Peer(indexerId)
-	if !servesSearch || !standing {
+	if !self.live(indexerId) {
 		return false
 	}
 	self.requester.stateLock.Lock()

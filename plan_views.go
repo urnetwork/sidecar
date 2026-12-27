@@ -231,23 +231,52 @@ type DaemonPlanParams struct {
 	Wait             bool   `json:"wait,omitempty"`
 }
 
+// The constant errors a plan's control method may answer.
+func planControlErrors() []error {
+	return []error{ErrGooglePlanGateway, ErrGooglePlanVersion, ErrGooglePlanMachine, ErrGooglePlanRestart, ErrGooglePlanStopped, ErrPlanSigninDark, ErrPlanSigninRefused, ErrPlanNotConnected, ErrPlanNotRevoked, ErrPlanWaitingForDevice, ErrPlanEndNoCopy, ErrPlanOff, ErrConnectDeclined, ErrConnectReplaced, ErrSidecarOtherMember, ErrPlanSigninExpired, ErrPlanSigninPlatform, ErrPlanSigninDenied, ErrPlanSigninLapsed, ErrPlanSigninFailed, ErrPlanAccountMismatch, ErrPlanTierRefused, ErrPlanSigninUnanswered, ErrServiceEgressUnavailable, context.Canceled, context.DeadlineExceeded,
+		ErrPlanLoginStands, ErrPlanSigninSpent, ErrPlanSigninRedirect, ErrPlanDiscovery, ErrPlanLoginChanged, ErrPlanVaultUnanswered}
+}
+
+// Why the vault that keeps the plans can't be used for now, each a fixed text of our own.
+var planVaultWaits = []error{ErrRecordVaultNotReady, ErrRecordVaultOtherDevice, ErrRecordVaultKeyWaiting, ErrRecordVaultKeyNoDevice}
+
+// The constant error whose words another device's daemon sent, nil for any other text.
+func PlanControlErrorOf(message string) error {
+	for _, safe := range slices.Concat(planControlErrors(), planVaultWaits, storageOutOfReach) {
+		if message == safe.Error() {
+			return safe
+		}
+	}
+	return nil
+}
+
 // A control error is deliberately independent of provider error text,
 // callback values, decrypted credentials or host exceptions.
 func PlanControlError(err error) error {
 	if err == nil {
 		return nil
 	}
-	for _, safe := range []error{ErrGooglePlanGateway, ErrGooglePlanVersion, ErrGooglePlanMachine, ErrGooglePlanRestart, ErrGooglePlanStopped, ErrPlanSigninDark, ErrPlanSigninRefused, ErrPlanNotConnected, ErrPlanNotRevoked, ErrPlanWaitingForDevice, ErrPlanEndNoCopy, ErrPlanOff, ErrConnectDeclined, ErrConnectReplaced, ErrSidecarOtherMember, ErrPlanSigninExpired, ErrPlanSigninPlatform, ErrPlanSigninDenied, ErrPlanSigninLapsed, ErrPlanSigninFailed, ErrServiceEgressUnavailable, context.Canceled, context.DeadlineExceeded} {
+	for _, safe := range planControlErrors() {
 		if errors.Is(err, safe) {
 			return safe
 		}
 	}
-	if !actOutcomeUnknown(err) && !actRefused(err) {
-		// the vault that keeps the plans, or its store, can't be used now: it refuses nothing, and it passes
-		for _, waiting := range append([]error{ErrRecordVaultNotReady, ErrRecordVaultOtherDevice, ErrRecordVaultKeyWaiting, ErrRecordVaultKeyNoDevice}, storageOutOfReach...) {
+	waits := !actOutcomeUnknown(err) && !actRefused(err)
+	if waits {
+		// the vault that keeps the plans can't be used now: it refuses nothing, and it passes
+		for _, waiting := range planVaultWaits {
 			if errors.Is(err, waiting) {
 				return waiting
 			}
+		}
+	}
+	var refusal *PlanRefusal
+	if errors.As(err, &refusal) {
+		switch refusal.Code {
+		case PlanCodeNotAllowed:
+			return ErrPlanTierRefused
+		case PlanCodeUnreachable:
+			return ErrPlanSigninUnanswered
 		}
 	}
 	var notice *PlanNoticeRequiredError
@@ -258,7 +287,29 @@ func PlanControlError(err error) error {
 	if errors.As(err, &disclosure) {
 		return disclosure
 	}
+	if errors.Is(err, ErrConnectionDisconnectChanged) || errors.Is(err, errDeviceSealConflict) {
+		return ErrPlanLoginChanged
+	}
+	if planVaultFailed(err) {
+		return ErrPlanVaultUnanswered
+	}
+	if waits {
+		for _, away := range storageOutOfReach {
+			if errors.Is(err, away) {
+				return away
+			}
+		}
+	}
 	return ErrPlanSigninRefused
+}
+
+// Whether err is the vault's or its key service's, a refusal or no answer. A person who is told that only a person signs
+// in cannot do anything about one.
+func planVaultFailed(err error) bool {
+	// through an unsettled push too, which EvsErrorOf reads as no refusal
+	var evs *EvsError
+	var gkm *GkmError
+	return errors.As(err, &evs) || errors.As(err, &gkm) || StoreUnanswered(err)
 }
 
 // A confirmed control method. A phone can read the desktop's reports but

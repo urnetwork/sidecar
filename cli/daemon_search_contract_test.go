@@ -53,7 +53,6 @@ func testDaemonSearchReportsTimeBoundsAndPartialScope(t *testing.T, timeBoundsAl
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitDaemonSearchReaderFormat2(t, world, writerEvs)
 	for _, f := range files {
 		f.repoId, err = engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
 			Sidecar: pair.writer, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_GENERAL,
@@ -114,8 +113,8 @@ func testDaemonSearchReportsTimeBoundsAndPartialScope(t *testing.T, timeBoundsAl
 			t.Fatalf("ordinary search did not finish cleanly: %+v", result.Status)
 		}
 		for _, row := range result.Coverage {
-			if row != nil && row.Uncovered != nil {
-				t.Fatalf("nobody counted the changes not yet searchable, and the search gives %d", *row.Uncovered)
+			if row != nil && row.Uncovered != nil && *row.Uncovered != 0 {
+				t.Fatalf("the index covers every change, and the search gives %d not yet searchable", *row.Uncovered)
 			}
 		}
 		return result
@@ -169,8 +168,8 @@ func testDaemonSearchReportsTimeBoundsAndPartialScope(t *testing.T, timeBoundsAl
 			status.Repos[0].IndexOn != on || !status.Repos[0].FormatSupported {
 			t.Fatalf("named status for %s, expected index on=%t: %+v", f.path, on, status)
 		}
-		if uncovered := status.Repos[0].Uncovered; uncovered != nil {
-			t.Fatalf("nobody counted the changes not yet searchable in %s, and the status gives %d", f.path, *uncovered)
+		if uncovered := status.Repos[0].Uncovered; uncovered != nil && *uncovered != 0 {
+			t.Fatalf("the index covers every change of %s, and the status gives %d not yet searchable", f.path, *uncovered)
 		}
 		if on {
 			if len(status.Excluded) != 0 {

@@ -30,6 +30,7 @@
 package sidecar
 
 import (
+	"context"
 	"crypto/sha256"
 )
 
@@ -45,6 +46,8 @@ type evsWalkTrail struct {
 	fromVersion uint64
 	fromChain   [sha256.Size]byte
 	chains      [][sha256.Size]byte
+	// the DROPs above the floor, each with its statement, for what the cache lets go of (evs_mirror_cache_destroyed.go)
+	drops []*EvsVerifiedStatement
 }
 
 // A trail for a walk of a read that asked at ask.
@@ -67,6 +70,9 @@ func (self *evsWalkTrail) start(version uint64, chain [sha256.Size]byte) {
 // Notes each statement the walk verified, in order, after those noted before.
 func (self *evsWalkTrail) add(statements []*EvsVerifiedStatement) {
 	for _, statement := range statements {
+		if self.floor < statement.Version && statement.dropped() {
+			self.drops = append(self.drops, statement)
+		}
 		switch {
 		case self.started:
 			self.chains = append(self.chains, statement.Chain)
@@ -81,7 +87,7 @@ func (self *evsWalkTrail) add(statements []*EvsVerifiedStatement) {
 // alone.
 func (self *evsWalkTrail) head(head *EvsVerifiedHead) *EvsVerifiedHead {
 	raised := *head
-	raised.Statements, raised.walkChains, raised.ownStart = nil, nil, true
+	raised.Statements, raised.walkChains, raised.ownStart, raised.walkDrops = nil, nil, true, self.drops
 	if self.started {
 		raised.FromVersion, raised.fromChain, raised.walkChains = self.fromVersion, self.fromChain, self.chains
 	} else {
@@ -91,16 +97,26 @@ func (self *evsWalkTrail) head(head *EvsVerifiedHead) *EvsVerifiedHead {
 }
 
 // The pin rule (I-16) at the pin a read asked at: a head below it, or at its version with another chain, is a fork,
-// alarmed with head_alarm and both RefHeads, unless a verified reseed lowered the pin to exactly that head first. A
-// pin another call of the client raised since the read asked is never what the head is held to; the raise judges it
-// against that (EvsPinStore.raiseRead).
-func (self *EvsVerifier) checkAsked(repoId Id, refId Id, ask *evsPinAsk, version uint64, chain [sha256.Size]byte) error {
+// alarmed with head_alarm and both RefHeads, unless a verified reseed or an import lowered the pin since the ask, which
+// leaves the read stale. A pin another call of the client raised since the read asked is never what the head is held to;
+// the raise judges it against that (EvsPinStore.raiseRead). Where the repo came back from an older export, its import is
+// settled first and the read is stale (evs_imported.go).
+func (self *EvsVerifier) checkAsked(ctx context.Context, repoId Id, refId Id, ask *evsPinAsk, version uint64, chain [sha256.Size]byte) error {
 	pin := ask.pin
 	if pin == nil || (pin.Version < version) || (pin.Version == version && pin.Chain == chain) {
 		return nil
 	}
+	if self.client.pins.fellSince(repoId, refId, ask) {
+		// another read settled the import, or took the reseed, before this one's answer was judged
+		return ErrEvsReadStale
+	}
+	if fell, err := self.client.takeImportForked(ctx, repoId, refId); err != nil {
+		return err
+	} else if fell {
+		return ErrEvsReadStale
+	}
 	self.alarmFork(repoId, refId, pin, version, chain)
-	return ErrEvsHeadForked
+	return self.client.headForked(repoId)
 }
 
 // Every ref's pin of one repo and its count of reseeds, as one request that answers them all asks at them: a

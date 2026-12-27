@@ -5,6 +5,8 @@
 //	ur record log refused <entry> [--log=<log>]   what the entry says
 //	ur record log forget <device> [--log=<log>]   deletes a device's, after a yes on the terminal
 //
+// Each takes --network=<network> where the daemon hosts several.
+//
 // Everything here is the person's alone: an agent's shell is refused each method by its row (daemon_method_rules.go),
 // since what was refused may be written by anybody who once held a key, to be read as an instruction. What an entry says
 // of its time and its writer is its sender's word, and the lines say so.
@@ -39,6 +41,8 @@ func init() {
 
 // The params of the three: a log, and for open an entry of a device, for forget the device.
 type urRecordRefusedParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network            string      `json:"network,omitempty"`
 	Log                string      `json:"log"`
 	DepositorSidecarId *sidecar.Id `json:"depositor_sidecar_id,omitempty"`
 	EntryId            *sidecar.Id `json:"entry_id,omitempty"`
@@ -77,13 +81,13 @@ type urRecordRefusedForgetReply struct {
 
 // What the methods act on: a daemon target that runs a Sidecar's record.
 type urRecordRefusedTarget interface {
-	recordRefused(log string) (*urRecordRefusedReply, error)
-	recordRefusedOpen(log string, depositorId sidecar.Id, entryId sidecar.Id) (*urRecordRefusedOpenReply, error)
-	recordRefusedForget(log string, depositorId sidecar.Id) (*urRecordRefusedForgetReply, error)
+	recordRefused(ctx context.Context, network string, log string) (*urRecordRefusedReply, error)
+	recordRefusedOpen(ctx context.Context, network string, log string, depositorId sidecar.Id, entryId sidecar.Id) (*urRecordRefusedOpenReply, error)
+	recordRefusedForget(ctx context.Context, network string, log string, depositorId sidecar.Id) (*urRecordRefusedForgetReply, error)
 }
 
-func (self *urDaemonNetwork) recordRefused(log string) (*urRecordRefusedReply, error) {
-	record, logId, err := self.recordLog(log)
+func (self *urDaemonNetwork) recordRefused(ctx context.Context, network string, log string) (*urRecordRefusedReply, error) {
+	record, logId, err := self.recordLog(ctx, network, log)
 	if err != nil {
 		return nil, err
 	}
@@ -101,8 +105,8 @@ func (self *urDaemonNetwork) recordRefused(log string) (*urRecordRefusedReply, e
 	return reply, nil
 }
 
-func (self *urDaemonNetwork) recordRefusedOpen(log string, depositorId sidecar.Id, entryId sidecar.Id) (*urRecordRefusedOpenReply, error) {
-	record, logId, err := self.recordLog(log)
+func (self *urDaemonNetwork) recordRefusedOpen(ctx context.Context, network string, log string, depositorId sidecar.Id, entryId sidecar.Id) (*urRecordRefusedOpenReply, error) {
+	record, logId, err := self.recordLog(ctx, network, log)
 	if err != nil {
 		return nil, err
 	}
@@ -126,8 +130,8 @@ func (self *urDaemonNetwork) recordRefusedOpen(log string, depositorId sidecar.I
 	return reply, nil
 }
 
-func (self *urDaemonNetwork) recordRefusedForget(log string, depositorId sidecar.Id) (*urRecordRefusedForgetReply, error) {
-	record, logId, err := self.recordLog(log)
+func (self *urDaemonNetwork) recordRefusedForget(ctx context.Context, network string, log string, depositorId sidecar.Id) (*urRecordRefusedForgetReply, error) {
+	record, logId, err := self.recordLog(ctx, network, log)
 	if err != nil {
 		return nil, err
 	}
@@ -156,9 +160,9 @@ func urRecordRefusedMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urRecordRefusedParams{}
 				if err := decodeUrParams(call, params); err != nil {
-					return nil, errors.New("the refused entries take at most the log")
+					return nil, errors.New("the refused entries take at most the network and the log")
 				}
-				return refused.recordRefused(params.Log)
+				return refused.recordRefused(ctx, params.Network, params.Log)
 			},
 		},
 		{
@@ -168,7 +172,7 @@ func urRecordRefusedMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil || params.DepositorSidecarId == nil || params.EntryId == nil {
 					return nil, errors.New("reading a refused entry takes the entry and the device it came from")
 				}
-				return refused.recordRefusedOpen(params.Log, *params.DepositorSidecarId, *params.EntryId)
+				return refused.recordRefusedOpen(ctx, params.Network, params.Log, *params.DepositorSidecarId, *params.EntryId)
 			},
 		},
 		{
@@ -179,7 +183,7 @@ func urRecordRefusedMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil || params.DepositorSidecarId == nil {
 					return nil, errors.New("deleting refused entries takes the device they came from")
 				}
-				return refused.recordRefusedForget(params.Log, *params.DepositorSidecarId)
+				return refused.recordRefusedForget(ctx, params.Network, params.Log, *params.DepositorSidecarId)
 			},
 		},
 	}
@@ -198,7 +202,7 @@ func urRecordRefusedReason(reason string) string {
 
 // ur record log refused: the list, or with an entry's id what that entry says, once for each device that sent one of
 // that id.
-func runUrRecordLogRefused(ctx context.Context, cli *urCli, log string, entry string) error {
+func runUrRecordLogRefused(ctx context.Context, cli *urCli, network string, log string, entry string) error {
 	var entryId *sidecar.Id
 	if entry != "" {
 		id, err := sidecar.ParseId(entry)
@@ -208,7 +212,7 @@ func runUrRecordLogRefused(ctx context.Context, cli *urCli, log string, entry st
 		entryId = &id
 	}
 	reply := &urRecordRefusedReply{}
-	if err := cli.callDaemon(ctx, urMethodRecordLogRefused, &urRecordRefusedParams{Log: log}, false, reply); err != nil {
+	if err := cli.callDaemon(ctx, urMethodRecordLogRefused, &urRecordRefusedParams{Network: network, Log: log}, false, reply); err != nil {
 		return err
 	}
 	if entryId == nil {
@@ -230,7 +234,7 @@ func runUrRecordLogRefused(ctx context.Context, cli *urCli, log string, entry st
 		}
 		found = true
 		opened := &urRecordRefusedOpenReply{}
-		if err := cli.callDaemon(ctx, urMethodRecordLogRefusedOpen, &urRecordRefusedParams{Log: log, DepositorSidecarId: &kept.DepositorSidecarId, EntryId: entryId}, false, opened); err != nil {
+		if err := cli.callDaemon(ctx, urMethodRecordLogRefusedOpen, &urRecordRefusedParams{Network: network, Log: log, DepositorSidecarId: &kept.DepositorSidecarId, EntryId: entryId}, false, opened); err != nil {
 			return err
 		}
 		printUrRecordRefused(cli, kept, opened)
@@ -258,12 +262,12 @@ func printUrRecordRefused(cli *urCli, kept *urRecordRefusedEntry, opened *urReco
 		if json.Unmarshal(opened.Fields[name], &prose) == nil {
 			text = prose
 		}
-		cli.printf("%s: %s", name, urTerminalText([]byte(text)))
+		cli.printf("%s: %s", name, urTerminalBytes([]byte(text)))
 	}
 }
 
 // ur record log forget: a device's refused entries deleted from this one, which nobody else holds.
-func runUrRecordLogForget(ctx context.Context, cli *urCli, log string, device string) error {
+func runUrRecordLogForget(ctx context.Context, cli *urCli, network string, log string, device string) error {
 	depositorId, err := sidecar.ParseId(device)
 	if err != nil {
 		return fmt.Errorf("%q is no device's id: ur record log status names each", device)
@@ -277,7 +281,7 @@ func runUrRecordLogForget(ctx context.Context, cli *urCli, log string, device st
 		return nil
 	}
 	reply := &urRecordRefusedForgetReply{}
-	if err := cli.callDaemon(ctx, urMethodRecordLogRefusedForget, &urRecordRefusedParams{Log: log, DepositorSidecarId: &depositorId}, true, reply); err != nil {
+	if err := cli.callDaemon(ctx, urMethodRecordLogRefusedForget, &urRecordRefusedParams{Network: network, Log: log, DepositorSidecarId: &depositorId}, true, reply); err != nil {
 		return err
 	}
 	cli.printf("deleted %d refused entries of %s\n", reply.EntryCount, depositorId)

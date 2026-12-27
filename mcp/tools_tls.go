@@ -51,6 +51,7 @@ var (
 	errMcpTlsUnavailable = NewMcpError(McpCodeUnavailable, "this daemon cannot publish for tools now: run ur status in your own terminal", false)
 	errMcpTlsHeld        = NewMcpError(McpCodeRefused, "no grant covers this publish, and no approval of it could be spent", false)
 	errMcpTlsTarget      = NewMcpError(McpCodeRefused, "that local port is not one a publish may reach", false)
+	errMcpTlsNoInternet  = NewMcpError(McpCodeFailedPrecondition, "this cloud computer has no internet access, and a public name needs it: the person turns it on", false)
 	errMcpTlsPublished   = NewMcpError(McpCodeFailedPrecondition, "this daemon already publishes that name: tls_unpublish it first", false)
 )
 
@@ -125,6 +126,8 @@ func mcpTlsError(err error) error {
 		return errMcpTlsArguments
 	case errors.Is(err, sidecar.ErrTlsPublishHostTaken):
 		return errMcpTlsHostTaken
+	case errors.Is(err, sidecar.ErrTlsPublishNoInternet):
+		return errMcpTlsNoInternet
 	case errors.Is(err, sidecar.ErrTlsProbeRefused):
 		return errMcpTlsTarget
 	case errors.Is(err, sidecar.ErrTlsPublishPublished):
@@ -135,7 +138,8 @@ func mcpTlsError(err error) error {
 	case errors.Is(err, sidecar.ErrSidecarGateDenied), errors.Is(err, sidecar.ErrAclGrantFile):
 		return errMcpTlsHeld
 	}
-	return errMcpFailed
+	// one of no class here is told as any tool's is (mcpWireError)
+	return err
 }
 
 // Registers the two tls tools on catalog. now reads the time an expires is measured from.

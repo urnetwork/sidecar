@@ -228,12 +228,13 @@ func (self *evsListedNameIndex) createdAfterWalk(ctx context.Context, version ui
 		}
 	}
 	created := []*EvsIndexedPath{}
+	drops := newEvsRefDrops(repo, head)
 	for _, statement := range walked {
 		if statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0 {
 			continue
 		}
 		epoch := max(1, statement.Statement.Push.GetPathEpoch())
-		checked, err := repo.pushPayload(ctx, head, statement)
+		checked, err := repo.pushContentDropped(ctx, head, statement, drops)
 		if err != nil {
 			return nil, err
 		}

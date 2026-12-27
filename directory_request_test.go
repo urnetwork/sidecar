@@ -37,6 +37,8 @@ type testRequestsEnv struct {
 	endorseCount int
 	// access_request and access_decided as raised, by device
 	events map[sidecar.Id][]string
+	// what the last endorsement asked says of the requests filed before it
+	ended func(decisionSha256 []byte) bool
 }
 
 // The events one device raised.
@@ -103,6 +105,7 @@ func (self *testRequestsEnv) binding(device *testDirectoryDevice) *sidecar.Direc
 			if endorsement.Action == nil || len(endorsement.Action.Bytes) == 0 {
 				self.t.Errorf("an endorsement asked with no action")
 			}
+			self.ended = endorsement.Ended
 			return self.endorsed, self.endorseErr
 		},
 		Events: &testRequestsEvents{env: self, sidecarId: device.writer.sidecarId},
@@ -486,5 +489,98 @@ func TestDirectoryRequestExpiryNeverReadsAsDenied(t *testing.T) {
 	long.NotAfter = 31 * 24 * time.Hour
 	if _, err := env.requester.client.Request(t.Context(), long); !errors.Is(err, sidecar.ErrDirectoryFormatInvalid) {
 		t.Fatalf("a life of 31 days answered %v", err)
+	}
+}
+
+// The endorsement of a request speaks for a later ask only while the request stands: not once it expired or was cancelled,
+// or the access it was approved for ended. An agent that asks for what stands, or what an approver denied, hears which.
+func TestDirectoryRequestEndedTakesAnotherEndorsement(t *testing.T) {
+	day := 24 * time.Hour
+	for name, test := range map[string]struct {
+		grant  time.Duration
+		settle func(env *testDecideEnv, requestId sidecar.Id)
+		// how long until the ask again, whose endorsement then has ended or not
+		after time.Duration
+		ended bool
+		state sidecar.DirectoryRequestState
+	}{
+		"pending":  {settle: func(env *testDecideEnv, requestId sidecar.Id) {}, after: day, state: sidecar.DirectoryRequestPending},
+		"expired":  {settle: func(env *testDecideEnv, requestId sidecar.Id) {}, after: 8 * day, ended: true, state: sidecar.DirectoryRequestExpired},
+		"approved": {grant: 3 * day, settle: func(env *testDecideEnv, requestId sidecar.Id) { env.mustDecide(env.approver, requestId, true) }, after: day, state: sidecar.DirectoryRequestApproved},
+		"over":     {grant: 3 * day, settle: func(env *testDecideEnv, requestId sidecar.Id) { env.mustDecide(env.approver, requestId, true) }, after: 4 * day, ended: true, state: sidecar.DirectoryRequestApproved},
+		"denied":   {settle: func(env *testDecideEnv, requestId sidecar.Id) { env.mustDecide(env.approver, requestId, false) }, after: 8 * day, state: sidecar.DirectoryRequestDenied},
+	} {
+		env := newTestDecideEnv(t)
+		runId, agentId := sidecar.NewId(), sidecar.NewId()
+		ask := env.ask()
+		ask.FiledBy, ask.RunId, ask.AgentId = sidecar.DirectoryFiledByAgent, &runId, &agentId
+		if test.grant != 0 {
+			ask.GrantExpiresMillis = env.world.clock.Now().Add(test.grant).UnixMilli()
+		}
+		env.endorsed = &sidecar.DirectoryEndorsed{
+			Channel: protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, DecisionSha256: bytes.Repeat([]byte{0x41}, 32), Once: true,
+		}
+		filed := env.mustFile(env.requester, ask)
+		if env.ended == nil || env.ended(env.endorsed.DecisionSha256) {
+			t.Fatalf("%s: an endorsement nothing was filed under yet has ended", name)
+		}
+		env.requester.mustSync(t)
+		test.settle(env, filed.RequestId)
+		env.world.clock.Advance(test.after)
+		env.requester.mustSync(t)
+
+		again := env.ask()
+		again.FiledBy, again.RunId, again.AgentId = ask.FiledBy, ask.RunId, ask.AgentId
+		_, err := env.requester.client.Request(t.Context(), again)
+		if ended := env.ended(env.endorsed.DecisionSha256); ended != test.ended {
+			t.Errorf("%s: the endorsement has ended: %t", name, ended)
+		}
+		decided := &sidecar.DirectoryRequestDecidedError{}
+		if test.state == sidecar.DirectoryRequestPending {
+			if err != nil {
+				t.Errorf("%s: the ask again answered %v", name, err)
+			}
+		} else if !errors.As(err, &decided) || !errors.Is(err, sidecar.ErrDirectoryRequestDecided) || decided.State != test.state || decided.RequestId != filed.RequestId {
+			t.Errorf("%s: the ask again answered %v", name, err)
+		}
+	}
+}
+
+// A decision that endorses one request (DirectoryEndorsed.Once): the agent's ask again answers the request already
+// filed, before and after this copy reads it back, and files no second entry; a new decision files another; and once
+// the request is decided the spent endorsement files nothing.
+func TestDirectoryRequestEndorsedOnceFilesOnce(t *testing.T) {
+	env := newTestDecideEnv(t)
+	runId, agentId := sidecar.NewId(), sidecar.NewId()
+	agentAsk := func() *sidecar.DirectoryRequestAsk {
+		ask := env.ask()
+		ask.FiledBy, ask.RunId, ask.AgentId = sidecar.DirectoryFiledByAgent, &runId, &agentId
+		return ask
+	}
+	env.endorsed = &sidecar.DirectoryEndorsed{
+		Channel: protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, DecisionSha256: bytes.Repeat([]byte{0x41}, 32), Once: true,
+	}
+	filed := env.mustFile(env.requester, agentAsk())
+	if again := env.mustFile(env.requester, agentAsk()); again.RequestId != filed.RequestId || again.NoticePath != filed.NoticePath {
+		t.Fatalf("the ask again before a sync answered %+v, not %+v", again, filed)
+	}
+	env.requester.mustSync(t)
+	if again := env.mustFile(env.requester, agentAsk()); again.RequestId != filed.RequestId || !again.NoticeWritten {
+		t.Fatalf("the ask again after a sync answered %+v, not %+v", again, filed)
+	}
+	if views := env.requests(env.requester, &sidecar.DirectoryRequestFilter{Mine: true}); len(views) != 1 {
+		t.Fatalf("one endorsement filed %d requests", len(views))
+	}
+
+	env.endorsed.DecisionSha256 = bytes.Repeat([]byte{0x42}, 32)
+	if other := env.mustFile(env.requester, agentAsk()); other.RequestId == filed.RequestId {
+		t.Fatal("another decision answered the first's request")
+	}
+
+	env.mustDecide(env.approver, filed.RequestId, false)
+	env.requester.mustSync(t)
+	env.endorsed.DecisionSha256 = bytes.Repeat([]byte{0x41}, 32)
+	if _, err := env.requester.client.Request(t.Context(), agentAsk()); !errors.Is(err, sidecar.ErrDirectoryRequestDecided) {
+		t.Fatalf("a spent endorsement answered %v", err)
 	}
 }

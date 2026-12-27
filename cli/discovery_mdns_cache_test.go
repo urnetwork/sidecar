@@ -1,8 +1,8 @@
 // The querier's cache (discovery_mdns_cache.go; §17.7.1): a response's PTR, SRV, TXT and A make one gathered instance
 // with its TTL, a label holding a dot kept whole, its own target named own, and a goodbye withdrawing it at once; the
 // subtype PTRs an announcement carries give its subtypes; the known answers a query lists are the PTRs with more than
-// half their TTL left; a browse answer with its additionals left out asks for SRV, TXT and A in turn; and the record
-// bound holds, counting only what stands.
+// half their TTL left; a browse answer with its additionals left out asks for SRV, TXT and A in turn, at doubling
+// intervals; an address its host no longer names leaves at once; and the record bound holds, counting only what stands.
 
 package cli
 
@@ -203,5 +203,65 @@ func TestUrMdnsCacheHoldsItsBound(t *testing.T) {
 	cache.take(urMdnsTestResponseOf(t, "Second", "second", "192.168.50.22", 600), now.Add(61*time.Second))
 	if got := names(now.Add(61 * time.Second)); !slices.Equal(got, []string{"Second"}) {
 		t.Fatalf("after the lapse gathered %v", got)
+	}
+}
+
+// What a responder never sends is asked for again at doubling intervals, not at each pass, and what came is asked for no
+// more.
+func TestUrMdnsCacheAsksForWhatIsMissingAtDoublingIntervals(t *testing.T) {
+	settings := defaultUrMdnsSettings()
+	settings.QueryMaxInterval = 16 * time.Second
+	cache := newUrMdnsCache(settings)
+	start := time.Date(2026, time.December, 25, 12, 0, 0, 0, time.UTC)
+	cache.take(urMdnsTestResponse(t, 4500, urMdnsTypeA), start)
+	asked := []int{}
+	for second := range 60 {
+		browse, questions := cache.due([]string{"_ipp._tcp"}, start.Add(time.Duration(second)*time.Second))
+		if len(browse) != 0 {
+			t.Fatalf("at %d s browsed %v again", second, browse)
+		}
+		if len(questions) == 0 {
+			continue
+		}
+		if len(questions) != 1 || questions[0].qtype != urMdnsTypeA || !questions[0].name.equal(urMdnsNameParse("printer.local")) {
+			t.Fatalf("at %d s asked %+v", second, questions)
+		}
+		asked = append(asked, second)
+	}
+	if want := []int{0, 1, 3, 7, 15, 31, 47}; !slices.Equal(asked, want) {
+		t.Fatalf("asked at %v s, want %v", asked, want)
+	}
+	cache.take(urMdnsTestResponse(t, 4500), start.Add(time.Minute))
+	if _, questions := cache.due([]string{"_ipp._tcp"}, start.Add(2*time.Minute)); len(questions) != 0 {
+		t.Fatalf("asked %+v with everything held", questions)
+	}
+}
+
+// A device at a new address is not held at its old one until the old record's TTL ends: another device may have the
+// address by then (RFC 6762 §10.2). Two addresses told a moment apart are one answer, and both stand.
+func TestUrMdnsCacheLeavesAnAddressItsHostNoLongerNames(t *testing.T) {
+	cache := newUrMdnsCache(defaultUrMdnsSettings())
+	start := time.Date(2026, time.December, 25, 12, 0, 0, 0, time.UTC)
+	addresses := func(at time.Time) []netip.Addr {
+		t.Helper()
+		gathered := cache.gathered([]string{"_ipp._tcp"}, at, nil)
+		if len(gathered) != 1 {
+			t.Fatalf("%d gathered", len(gathered))
+		}
+		return gathered[0].Addresses
+	}
+	first, second, third := netip.MustParseAddr("192.168.50.20"), netip.MustParseAddr("192.168.50.21"), netip.MustParseAddr("192.168.50.77")
+	cache.take(urMdnsTestResponseOf(t, "Printer", "printer", first.String(), 120), start)
+	cache.take(urMdnsTestResponseOf(t, "Printer", "printer", second.String(), 120), start.Add(500*time.Millisecond))
+	if held := addresses(start.Add(30 * time.Second)); !slices.Equal(held, []netip.Addr{first, second}) {
+		t.Fatalf("a host of two addresses is held at %v", held)
+	}
+	moved := start.Add(time.Minute)
+	cache.take(urMdnsTestResponseOf(t, "Printer", "printer", third.String(), 120), moved)
+	if held := addresses(moved.Add(time.Second)); !slices.Equal(held, []netip.Addr{third}) {
+		t.Fatalf("a second past its move the device is held at %v, want %v alone", held, third)
+	}
+	if _, questions := cache.due([]string{"_ipp._tcp"}, moved.Add(time.Second)); len(questions) != 0 {
+		t.Fatalf("asked %+v after the move", questions)
 	}
 }

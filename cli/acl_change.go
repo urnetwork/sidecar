@@ -80,6 +80,7 @@ func (self *urCli) changeAcl(ctx context.Context, change *urAclChange) error {
 			person.Email, person.MemberId, urTeamRoleText(person.Role), len(person.DeviceIds))))
 	}
 	self.printAclEffects(names, plan.Effects, plan.EffectCount, plan.Warnings)
+	self.printAclAddressMoves(names, plan.AddressMoves, true)
 	if 0 < plan.RepoCount {
 		self.printf("Other devices may read %d repos from then on.\n", plan.RepoCount)
 	}
@@ -135,7 +136,11 @@ func (self *urCli) planAclEdits(ctx context.Context, params *sidecar.DaemonTeamR
 					". The member list is of the network that you signed in to in the browser, so sign in to this one there"))
 			}
 			lookedUp = true
-			members, err := self.aclMemberProposals(ctx, emails)
+			network, err := self.adminNetwork(ctx, params.Network, true)
+			if err != nil {
+				return nil, err
+			}
+			members, err := self.aclMemberProposals(ctx, network, emails)
 			if err != nil {
 				return nil, err
 			}

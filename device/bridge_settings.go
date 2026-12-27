@@ -83,8 +83,8 @@ type BridgeSettings struct {
 	// The ShareCert format's limits a host holds a share link's certificate to (§17.9's admit row): 168 h and §8.6's
 	// 60 s (bridge.DefaultShareCertSettings), which the accepting network's keyring shares. Nil is the format's own.
 	ShareCert *bridge.ShareCertSettings
-	// Whether a link's window client may go direct, peer to peer: false until C3 (D-PROTO-10, D-BRIDGE-5), so
-	// BridgeLinkMultiClientSettings overrides direct mode off and a link relays.
+	// Whether this host's links may go direct, peer to peer, where the rules let one (D-PROTO-10, D-BRIDGE-5;
+	// bridge_link_direct.go): true. A link of a share, to a paired device or to a model exit relays whatever this says.
 	LinkAllowDirect bool
 	// How many links a bridge holds open before building another closes its least recently used idle one: §18.4's
 	// memory budget counted in links, since a window client carries a whole client graph (§17.5's memory row). It is
@@ -133,8 +133,8 @@ type BridgeSettings struct {
 	// routes such packets by the spec: an approved exit's link under exits, a reject under none.
 	EgressSpecOff bool
 	// EnclaveEgressNone holds the sender's default traffic closed for a measured enclave daemon. Each
-	// adopted state keeps its overlay routes and projects its default egress as none, until the daemon
-	// puts the enclave's own mode in force (Bridge.SetEnclaveEgress).
+	// adopted state keeps its overlay routes and projects its default egress as none, but for the mode
+	// the daemon opened (Bridge.SetEnclaveEgress) while the state carries that same mode.
 	EnclaveEgressNone bool
 
 	// How long a private name's answer may be cached (§12.9): 60 s, so a name a new state moves resolves anew within
@@ -171,9 +171,9 @@ type BridgeSettings struct {
 	// (256 times 64). An instance past it is left out and counted. Positive.
 	DiscoveryInstanceCount int
 	// §17.5's IPv6 translator (bridge_translate.go): the least tun MTU it runs on, 1,280 B, IPv6's minimum link MTU
-	// (RFC 8200 §5); and the largest translated IPv4 packet that may still fragment downstream, taking an
-	// identification with DF clear, 1,260 B, that minimum less the 20 bytes the smaller header saves (RFC 7915 §5.1),
-	// a larger one going with DF set. Both positive.
+	// (RFC 8200 §5), which is also the most a translated ICMPv6 error grows to (RFC 4443 §2.4); and the largest
+	// translated IPv4 packet that may still fragment downstream, taking an identification with DF clear, 1,260 B, that
+	// minimum less the 20 bytes the smaller header saves (RFC 7915 §5.1), a larger one going with DF set. Both positive.
 	TranslatorMinMtu                int
 	TranslatorFragmentableByteCount int
 
@@ -185,6 +185,11 @@ type BridgeSettings struct {
 	// running, one per (kind, grant, peer, source network, target port): 1,024 on desktop, 256 on mobile. One more
 	// distinct event is dropped and counted. Non-positive holds none.
 	ReachWaitingCount int
+
+	// The most clients whose refused contracts the provider hook keeps apart, so that a state that binds one to its
+	// device ends its part of the principal_mismatch alarm (bridge_refused_client.go): 64, the sidecar role's
+	// RefusedClientMaxCount. The refusals of one past it stand in the alarm. Non-positive keeps none.
+	RefusedClientMaxCount int
 
 	// The largest marshalled BridgeRules ParseBridgeRules reads: 8 MiB, as large as the posture keeps a state. Positive.
 	RulesMaxByteCount int
@@ -209,6 +214,7 @@ func DefaultBridgeSettings() *BridgeSettings {
 		LinkBindingMaxByteCount:         8 * 1024,
 		WindowDelegation:                bridge.DefaultWindowDelegationSettings(),
 		ShareCert:                       bridge.DefaultShareCertSettings(),
+		LinkAllowDirect:                 true,
 		LinkCountMax:                    64,
 		LinkRoomIdleTimeout:             60 * time.Second,
 		RejectPerSecond:                 20,
@@ -233,6 +239,7 @@ func DefaultBridgeSettings() *BridgeSettings {
 		RevocationIdMaxByteCount:        64,
 		ReachQueueCount:                 1024,
 		ReachWaitingCount:               1024,
+		RefusedClientMaxCount:           64,
 	}
 }
 

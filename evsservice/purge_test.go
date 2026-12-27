@@ -19,14 +19,10 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// A format2 gate whose purge mode a test sets.
+// The purge and drop modes, of which a test sets the purge's.
 type testFormat2Gate struct {
 	stateLock sync.Mutex
 	purge     sidecar.Format2Mode
-}
-
-func (self *testFormat2Gate) Admits(networkId sidecar.Id) bool {
-	return true
 }
 
 func (self *testFormat2Gate) PurgeMode() sidecar.Format2Mode {
@@ -302,6 +298,31 @@ func TestPurgerGatesDeleteNothing(t *testing.T) {
 	}
 }
 
+// The switch back to observe stops a list under way (owner decision 1586): the DELETE that went stays counted, no other
+// goes, and what is left goes to the sweep. The deletes counter holds what the monitor compares with the replaced ids.
+func TestPurgerTurnedToObserveStopsTheListUnderWay(t *testing.T) {
+	fixture := newPurgeFixture(t, func(settings *PurgerSettings) { settings.DeleteRate = 1 })
+	path := checkTestPath("x")
+	ids := [][]byte{fixture.segment("p1", 10), fixture.segment("p2", 10), fixture.segment("p3", 10)}
+	// the wait of a second before the second DELETE is where the config push lands
+	fixture.purger.deps.wait = func(d time.Duration) {
+		fixture.clock.Advance(d)
+		fixture.gate.set(sidecar.Format2Observe)
+	}
+	fixture.purger.Certain(fixture.commit(path, fixture.clock.Now().Add(-time.Hour), ids, nil, nil))
+	fixture.clock.Advance(time.Minute)
+	fixture.purger.runDue()
+	if fixture.segmentStored(ids[0]) || !fixture.segmentStored(ids[1]) || !fixture.segmentStored(ids[2]) {
+		t.Fatalf("stored %v %v %v, want the first alone gone", fixture.segmentStored(ids[0]), fixture.segmentStored(ids[1]), fixture.segmentStored(ids[2]))
+	}
+	if stats := fixture.purger.Stats(); stats.DeletedCount != 1 || fixture.purger.QueuedIdCount() != 0 {
+		t.Fatalf("stats %+v", stats)
+	}
+	if got := fixture.host.Metrics.Value(versionlessPurgeDeletesMetricName); got != 1 {
+		t.Fatalf("%v deletes counted", got)
+	}
+}
+
 // QD-855: observe mode counts each candidate id it keeps in observed_total, the series §19.8's turn-on row reads; a
 // list left to the sweep at its certainty counts nothing here, the sweep counting it as it keeps it, and a list the
 // purge deletes with purge on counts nothing.
@@ -515,6 +536,30 @@ func TestPurgerDrainsDueItems(t *testing.T) {
 	purger.Certain(fixture.commit(path, fixture.clock.Now().Add(-time.Hour), [][]byte{id}, nil, nil))
 	if purger.QueuedIdCount() != 0 {
 		t.Fatal("a drained purge took a commit")
+	}
+}
+
+// Under observe a stopping process waits for no allowance: it counts what it holds and ends, on a clock nobody moves.
+// What it took early is never deleted, though the mode turns on before it is reached.
+func TestPurgerDrainUnderObserveWaitsForNothing(t *testing.T) {
+	fixture := newPurgeFixture(t, nil)
+	fixture.gate.set(sidecar.Format2Observe)
+	purger, err := NewPurger(fixture.ctx, fixture.host.ServiceHost(), &PurgerDeps{Format2: fixture.gate, Newest: fixture.newest, Usage: fixture.usage})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := checkTestPath("x")
+	id := fixture.segment("kept", 10)
+	purger.Certain(fixture.commit(path, fixture.clock.Now().Add(-time.Hour), [][]byte{id}, nil, nil))
+	purger.Drain()
+	if stats := purger.Stats(); !fixture.segmentStored(id) || stats.ObservedCount != 1 || stats.SweepCount != 0 || purger.QueuedIdCount() != 0 {
+		t.Fatalf("a drain under observe did %+v with %d ids queued", stats, purger.QueuedIdCount())
+	}
+
+	fixture.gate.set(sidecar.Format2On)
+	item := &purgeItem{commit: fixture.commit(path, fixture.clock.Now().Add(-time.Hour), [][]byte{id}, nil, nil), certainTime: fixture.clock.Now(), idCount: 1, observeOnly: true}
+	if left := fixture.purger.purgeItem(item); left != 0 || !fixture.segmentStored(id) || fixture.purger.Stats().DeletedCount != 0 {
+		t.Fatalf("an item taken before its allowance left %d ids to the sweep, and %d were deleted", left, fixture.purger.Stats().DeletedCount)
 	}
 }
 

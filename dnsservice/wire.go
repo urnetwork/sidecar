@@ -274,14 +274,14 @@ func (self *DnsRecordSet) parse(root string) ([]dns.RR, error) {
 		}
 		return nil, nil
 	case DnsRecordKindAlias:
-		// at most its label's apex, both directly below the root, and never itself
-		if self.Type != DnsAliasType || 1 < len(self.Rdata) {
-			return nil, fmt.Errorf("%w: an alias row holds its type and at most its label's apex", ErrDnsRowMalformed)
+		// at most its label's apex, both directly below the root, and never itself, then DnsAliasNoMail
+		if self.Type != DnsAliasType || 2 < len(self.Rdata) || (len(self.Rdata) == 2 && self.Rdata[1] != DnsAliasNoMail) {
+			return nil, fmt.Errorf("%w: an alias row holds its type, at most its label's apex, and whether it has no mail", ErrDnsRowMalformed)
 		}
 		if _, ok := dnsLabelBelowRoot(root, self.Owner); !ok {
 			return nil, fmt.Errorf("%w: alias %q is not directly below %s", ErrDnsRowMalformed, self.Owner, root)
 		}
-		if len(self.Rdata) == 1 {
+		if 1 <= len(self.Rdata) {
 			target := self.Rdata[0]
 			if !isCanonicalDnsName(target) || target == self.Owner {
 				return nil, fmt.Errorf("%w: alias %q names no label apex", ErrDnsRowMalformed, self.Owner)

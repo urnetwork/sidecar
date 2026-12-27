@@ -7,27 +7,32 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// Coalesced until the next turn. The version and path remain guarded until
-// just before the message enters the context.
+// Coalesced until the next turn. The path remains guarded until just before
+// the message enters the context.
 type fileAgentNotice struct {
 	owner *Sidecar
 	path  string
 	token string
 	link  *protocol.FileLink
 	text  string
-	// Redacted basis of the first undelivered change, shared between
-	// readers of that exact version until they each receive a notice.
+	// The version the agent last read and its redacted text, which the diff
+	// is taken from, so a save after this one is told from there too.
 	basis  *protocol.FileLink
 	before []byte
+	// The message is in the context. It stays for its basis alone, until the
+	// next save. Guarded by the agent's stateLock.
+	told bool
 }
 
 // The agent's latest successful access, never a plain mention.
@@ -80,20 +85,27 @@ func fileNoticeDiff(link *protocol.FileLink, base *fileEditorVersion, before, af
 	return summary, content.String()
 }
 
+// The fixed form an agent is told of a save in.
+func fileNoticeText(link *protocol.FileLink, at time.Time, summary, diff string) string {
+	return fmt.Sprintf("[sidecar] The person saved %s at %s%s: %s. Don't undo it unless they ask.\n%s", link.Path, at.Format("15:04"), fileSavedVersion(link.Version), summary, diff)
+}
+
 // Snapshot just the active agents. Never hold the Harness's state lock
 // across an authorization, diff, message or journal operation.
-func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEditorVersion, before, after []byte) {
+// Answers the names of the agents that will be told.
+func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEditorVersion, before, after []byte) []string {
 	identity, ok := fileLinkIdentity(link)
 	if !ok {
-		return
+		return nil
 	}
 	if identity.scope.where == 3 {
 		self.noteFilePromptSave(identity, link.Path, link.Version, before, after)
 	}
 	harness, err := self.Harness()
 	if err != nil || harness == nil {
-		return
+		return nil
 	}
+	told := []string{}
 	agents := func() []*harnessAgent {
 		harness.stateLock.Lock()
 		defer harness.stateLock.Unlock()
@@ -120,7 +132,7 @@ func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEd
 			basis, bytesBefore = &fileEditorVersion{link: previous.basis}, previous.before
 		}
 		summary, diff := fileNoticeDiff(activity, basis, bytesBefore, after, DefaultFileEditorSettings().NoticeByteCount)
-		text := fmt.Sprintf("[sidecar] The person saved %s at %s (version %d): %s. Don't undo it unless they ask.\n%s", link.Path, self.clock.Now().Format("15:04"), link.Version, summary, diff)
+		text := fileNoticeText(link, self.clock.Now(), summary, diff)
 		notice := &fileAgentNotice{owner: self, path: saved.path, token: saved.token, link: proto.CloneOf(link), text: text}
 		if fileNoticeBasisMatches(activity, basis.link) {
 			notice.basis, notice.before = proto.CloneOf(basis.link), bytesBefore
@@ -131,18 +143,26 @@ func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEd
 		}
 		agent.fileNotices[identity] = notice
 		agent.stateLock.Unlock()
+		told = append(told, agent.name)
 	}
+	slices.Sort(told)
+	return told
 }
 
 // Check access once more after a suspension. An older notice cannot
-// clear a newer one. On journal failure the next attempt retries it.
+// clear a newer one. On journal failure the next attempt retries it. A write
+// since the save, the agent's own that waited for the editor among them,
+// takes nothing from what the person changed, so the save is told all the same.
 func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
+	self.takeDeviceSaves(ctx, DefaultFileEditorSettings())
 	pending := func() []*fileAgentNotice {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		var out []*fileAgentNotice
 		for _, notice := range self.fileNotices {
-			out = append(out, notice)
+			if !notice.told {
+				out = append(out, notice)
+			}
 		}
 		return out
 	}()
@@ -152,10 +172,19 @@ func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
 			return err
 		}
 		key, _ := fileLinkIdentity(notice.link)
+		told := false
 		target, err := notice.owner.fileTarget(self.id.String(), notice.path, DefaultFileEditorSettings())
 		if err == nil {
-			live, err := target.read(ctx, notice.path)
-			if err == nil && live.token == notice.token {
+			_, err = target.read(ctx, notice.path)
+			if ctx.Err() != nil {
+				// a turn that is stopped here leaves the save for the next one
+				return ctx.Err()
+			}
+			if errors.Is(err, ErrFileHostAway) || errors.Is(err, errFileFolderUnscanned) || errors.Is(err, ErrFileVersionChanged) {
+				// the store or the folder is away or the file changes under the read, which says nothing of the agent's access
+				continue
+			}
+			if err == nil {
 				self.stateLock.Lock()
 				leaf := self.leafNodeId
 				current := self.fileNotices[key] == notice
@@ -177,11 +206,14 @@ func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
 				self.contextNodes = append(self.contextNodes, &harnessContextNode{entry: entry, tokens: tokens})
 				self.leafNodeId = entry.Id()
 				self.stateLock.Unlock()
+				told = true
 			}
 		}
 		self.stateLock.Lock()
 		if self.fileNotices[key] == notice {
-			delete(self.fileNotices, key)
+			if notice.told = told; !told || notice.basis == nil {
+				delete(self.fileNotices, key)
+			}
 		}
 		self.stateLock.Unlock()
 	}

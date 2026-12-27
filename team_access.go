@@ -27,6 +27,7 @@ package sidecar
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -72,40 +73,6 @@ const (
 	TeamAccessDeviceExpired   = "expired"
 )
 
-// §7.5's roles in its table's order, by the name an answer gives each.
-var teamAccessBuiltInRoles = []struct {
-	role bridge.MemberRole
-	name string
-}{
-	{role: bridge.MemberRole_MEMBER_ROLE_OWNER, name: "owner"},
-	{role: bridge.MemberRole_MEMBER_ROLE_ADMIN, name: "admin"},
-	{role: bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN, name: "network_admin"},
-	{role: bridge.MemberRole_MEMBER_ROLE_IT_ADMIN, name: "it_admin"},
-	{role: bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN, name: "billing_admin"},
-	{role: bridge.MemberRole_MEMBER_ROLE_AUDITOR, name: "auditor"},
-	{role: bridge.MemberRole_MEMBER_ROLE_MEMBER, name: "member"},
-}
-
-// A built-in role's name, empty for a value §7.5 does not number.
-func teamAccessRoleName(role bridge.MemberRole) string {
-	for _, builtIn := range teamAccessBuiltInRoles {
-		if builtIn.role == role {
-			return builtIn.name
-		}
-	}
-	return ""
-}
-
-// The built-in role of a name TeamAccess gives, MEMBER_ROLE_UNSPECIFIED for any other text, which no change takes.
-func TeamAccessRoleOf(name string) bridge.MemberRole {
-	for _, builtIn := range teamAccessBuiltInRoles {
-		if builtIn.name == name {
-			return builtIn.role
-		}
-	}
-	return bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED
-}
-
 // One read, all of one state.
 type TeamAccess struct {
 	// The state's position in the log and its newest entry's time, ms since the epoch: what the answer is as of.
@@ -134,6 +101,8 @@ type TeamAccess struct {
 	OwnRolesOn bool                    `json:"own_roles_on"`
 	OwnRoles   []*AclOwnRole           `json:"own_roles,omitempty"`
 	RoleRights []*TeamAccessRoleRights `json:"role_rights"`
+	// Whether a device's address moves with its role; nil where no role has a range (acl_save_address_moves.go).
+	AddressMoves *TeamAddressMovesAnswer `json:"address_moves,omitempty"`
 	// The rights this device's person may sign for, an Admin's billing among the ones they can't alone; empty for one who
 	// is no Owner or Admin. And those nobody is left to complete a change of.
 	MayGiveRights     []string `json:"may_give_rights"`
@@ -171,8 +140,10 @@ type TeamAccessRole struct {
 	RoleId *Id    `json:"role_id,omitempty"`
 	Group  string `json:"group,omitempty"`
 	Tag    string `json:"tag,omitempty"`
-	// The directory's group that an own role is compared with, empty for none.
+	// The provider's group that an own role or a built-in one follows, empty for none, and whether the log says so too, so
+	// that whoever leaves the group loses the role (config_role_follow.go).
 	DirectoryGroup string `json:"directory_group,omitempty"`
+	Follows        bool   `json:"follows,omitempty"`
 	// The part of the block that its devices take their addresses from, <c>.<d>/<n> after the block's first two numbers,
 	// empty for none. An own role's or a built-in one's.
 	Range  string              `json:"range,omitempty"`
@@ -258,6 +229,8 @@ type TeamAccessDevice struct {
 	// that others let in under somebody's name isn't theirs until one of their own confirms it.
 	LetInBy *Id  `json:"let_in_by,omitempty"`
 	Agreed  bool `json:"agreed,omitempty"`
+	// What let it in, by which name of an auth key; nil where the log can't tell.
+	LetIn *DeviceLetIn `json:"let_in,omitempty"`
 }
 
 // The network's IPv4 block (§17.4).
@@ -526,13 +499,15 @@ func (self *TeamAccessView) openOwnRoles() {
 	for _, entry := range self.compiler.policy.Roles {
 		if entry.BuiltIn != "" {
 			if role := byKey[TeamAccessRoleBuiltIn+":"+entry.BuiltIn]; role != nil {
-				role.Range = entry.Range
+				role.Range, role.DirectoryGroup = entry.Range, entry.Directory
+				role.Follows = self.source.State.RoleFollowsGroup(ConfigFollowRole{BuiltIn: aclRoleBuiltIns[entry.BuiltIn]}, entry.Directory)
 			}
 			continue
 		}
 		roleId := entry.Id
 		role := &TeamAccessRole{Key: teamAccessOwnRoleKey(roleId), Kind: TeamAccessRoleOwn, Name: entry.Name, RoleId: &roleId, Group: entry.Group, Tag: entry.Tag,
-			DirectoryGroup: entry.Directory, Range: entry.Range, People: []*TeamAccessPerson{}, DeviceIds: []Id{}, Reach: []int{}}
+			DirectoryGroup: entry.Directory, Follows: self.source.State.RoleFollowsGroup(ConfigFollowRole{RoleId: roleId}, entry.Directory),
+			Range: entry.Range, People: []*TeamAccessPerson{}, DeviceIds: []Id{}, Reach: []int{}}
 		for _, key := range []string{entry.Group, entry.Tag} {
 			part := byKey[key]
 			if part == nil {
@@ -553,10 +528,31 @@ func (self *TeamAccessView) openOwnRoles() {
 	self.roles = slices.Insert(self.roles, len(teamAccessBuiltInRoles), own...)
 }
 
+// The provider's group that the policy says a role follows, "" for none.
+func (self *TeamAccessView) followedGroup(role ConfigFollowRole) string {
+	for _, held := range self.roles {
+		if role.BuiltIn != bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED && held.Kind == TeamAccessRoleBuiltIn && held.Name == teamAccessRoleName(role.BuiltIn) ||
+			role.BuiltIn == bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED && held.RoleId != nil && *held.RoleId == role.RoleId {
+			return held.DirectoryGroup
+		}
+	}
+	return ""
+}
+
 // The key under which a role's own access is listed.
 func teamAccessOwnRoleKey(roleId Id) string {
-	return "role:" + roleId.String()
+	return teamAccessOwnRolePrefix + roleId.String()
 }
+
+// A role's key by its entry in the policy: an own one's, or a built-in one's.
+func (self *AclOwnRole) key() string {
+	if self.BuiltIn != "" {
+		return TeamAccessRoleBuiltIn + ":" + self.BuiltIn
+	}
+	return teamAccessOwnRoleKey(self.Id)
+}
+
+const teamAccessOwnRolePrefix = "role:"
 
 // A tag role's key by its atom, empty for a tag the head's table does not hold.
 func (self *TeamAccessView) tagKey(tagBytes []byte) string {
@@ -718,13 +714,13 @@ func (self *TeamAccessView) devices(plan *BridgeAddressPlan) []*TeamAccessDevice
 			names = resolved
 		}
 	}
-	devices := []*TeamAccessDevice{}
+	devices, letIn := []*TeamAccessDevice{}, state.deviceLetIns(self.source.Head, self.nowMs)
 	for _, sidecarId := range state.SidecarIds() {
 		row := state.sidecars[sidecarId]
 		if row.GetRevokedAt() != 0 {
 			continue
 		}
-		device := &TeamAccessDevice{SidecarId: sidecarId, Name: names[sidecarId], Ephemeral: row.GetEphemeral()}
+		device := &TeamAccessDevice{SidecarId: sidecarId, Name: names[sidecarId], Ephemeral: row.GetEphemeral(), LetIn: letIn(row)}
 		if memberId, untagged := configRowMember(row); untagged {
 			if state.Member(memberId) == nil {
 				continue
@@ -753,10 +749,7 @@ func (self *TeamAccessView) devices(plan *BridgeAddressPlan) []*TeamAccessDevice
 			if address, found := plan.Address(sidecarId); found {
 				device.Address = bridgeAddressOf(address).String()
 				if role := aclRoleOfDevice(state, self.compiler.local.Roles, sidecarId); role != nil {
-					device.RangeRole, device.OutsideRange = TeamAccessRoleBuiltIn+":"+role.BuiltIn, !role.hosts.has(address&0xffff)
-					if role.BuiltIn == "" {
-						device.RangeRole = teamAccessOwnRoleKey(role.Id)
-					}
+					device.RangeRole, device.OutsideRange = role.key(), !role.hosts.has(address&0xffff)
 				}
 			}
 		}
@@ -809,5 +802,38 @@ func (self *Sidecar) TeamAccess() (*TeamAccess, error) {
 	if err := access.openSource(document); err != nil {
 		return nil, err
 	}
+	if len(aclRoleRangesOf(view.compiler.local.Roles)) != 0 {
+		access.AddressMoves = teamAddressMovesAt(view.source.State, self.authFeatureCore(), self.authFeatureSidecarId(), AuthFeaturesImplemented()).Answer()
+	}
 	return access, nil
+}
+
+// TeamAccess with the keys that each waiting removal or role change may take along (config_member_cosign.go), for the
+// person who decides whether to sign it. It looks for keys only where such a change waits, a moment in all.
+func (self *Sidecar) ReadTeamAccess(ctx context.Context) (*TeamAccess, error) {
+	access, err := self.TeamAccess()
+	if err != nil || !slices.ContainsFunc(access.Proposals, func(proposal *TeamAccessProposal) bool { return proposal.takesKeys() }) {
+		return access, err
+	}
+	proposals, err := self.ReadMemberProposals(ctx)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		// without the state that this lacks nothing can be signed either, and the rest of the answer still stands
+		return access, nil
+	}
+	access.nameLostKeys(proposals)
+	return access, nil
+}
+
+// Gives each waiting change what was read that it may take along.
+func (self *TeamAccess) nameLostKeys(proposals []*MemberProposal) {
+	for _, read := range proposals {
+		for _, proposal := range self.Proposals {
+			if proposal.ProposalId == hex.EncodeToString(read.ProposalId) && len(read.Inboxes) != 0 {
+				proposal.Inboxes = InboxKeysAnswersOf(read.Inboxes)
+			}
+		}
+	}
 }

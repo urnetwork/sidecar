@@ -1,11 +1,11 @@
 // ur daemon's connections methods (DESIGN-COMPUTE §15.1, §15.3, §25.5; CONN-M13-10): the root's
 // DaemonConnectionMethods (oauth_daemon_methods.go), which ur connect, ur connections, ur disconnect and a remote-mode
-// app's Connections() call, registered with every other control method, with connections.connect.check,
-// connections.connect, connections.disconnect, connections.egress and connections.replace.dismiss refused to a caller
-// that has a harness process among its ancestors: a connection is the person's to make, end or reroute, at their own
-// terminal or in an app, never an agent's (§25.5's Who), and what a removed device could still sign in to is not an
-// agent's to hide. The daemon reads the caller's ancestry from the peer's pid, which the caller cannot set. A harness of any network this daemon hosts counts, whichever the call is for. A caller the daemon cannot name is
-// refused too, the closed reading. ur native-host relays none of these.
+// app's Connections() call, registered with every other control method, with those that connect, end, replace or reroute
+// one (urConnectionsGuardedMethods) refused to a caller that has a harness process among its ancestors: a connection is
+// the person's to make, end, replace or reroute, at their own terminal or in an app, never an agent's (§25.5's Who), and
+// what a removed device could still sign in to is not an agent's to hide. The daemon reads the caller's ancestry from the
+// peer's pid, which the caller cannot set. A harness of any network this daemon hosts counts, whichever the call is for. A
+// caller the daemon cannot name is refused too, the closed reading. ur native-host relays none of these.
 
 package cli
 
@@ -25,7 +25,11 @@ var urConnectionsGuardedMethods = []string{
 	sidecar.DaemonMethodConnectionsConnectCheck,
 	sidecar.DaemonMethodConnectionsConnect,
 	sidecar.DaemonMethodConnectionsDisconnect,
+	sidecar.DaemonMethodConnectionsLeave,
 	sidecar.DaemonMethodConnectionsEgress,
+	// a run would answer its own card
+	sidecar.DaemonMethodConnectionsAnswer,
+	// a run would put away the person's reminder that a lost device could read an account
 	sidecar.DaemonMethodConnectionsReplaceDismiss,
 }
 

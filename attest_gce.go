@@ -20,8 +20,8 @@
 //
 // The endorsement is located by the measurement it vouches for (AttestGceEndorsementUrl) and fetched through the
 // device's own egress, never the broker, which would learn the enclave exists (QD-1536); the AMD and Intel collateral
-// likewise, through a collateral client with no cache (NewCloudAttestCollateralClient). Fetching the endorsement
-// itself is the caller's (cloud-enclave-provider, T71): these checks take its bytes.
+// likewise, through a collateral client with no cache (NewCloudAttestCollateralClient), which fetches both
+// (attest_collateral.go's gceEndorsement): these checks take the endorsement's bytes.
 //
 // The endorsement's field numbers are those of Google's own file, proto/endorsement.proto of
 // github.com/google/gce-tcb-verifier, as read on 2026-12-26 (testdata/attest/gce/README.md). No live endorsement was
@@ -43,6 +43,9 @@ import (
 	"slices"
 	"time"
 
+	sevabi "github.com/google/go-sev-guest/abi"
+	tdxabi "github.com/google/go-tdx-guest/abi"
+	tdxpb "github.com/google/go-tdx-guest/proto/tdx"
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -111,6 +114,40 @@ func AttestGceEndorsementUrl(cpu string, measurement []byte, settings *AttestSet
 		return settings.GceEndorsementUrl + "/" + attestGceEndorsementSnpPath + hex.EncodeToString(measurement) + attestGceEndorsementSuffix, nil
 	}
 	return "", fmt.Errorf("%w: no endorsement for cpu %q", ErrAttestTeeUnverified, cpu)
+}
+
+// The MRTD quote carries, checked by nothing: only what Google's endorsement of it is looked up by. Bytes that are no TD
+// quote are refused by their format.
+func attestTdxMrtdOf(quote []byte, settings *AttestSettings) ([]byte, error) {
+	if settings == nil {
+		settings = DefaultAttestSettings()
+	}
+	if len(quote) == 0 || settings.TdxQuoteMaxByteCount < len(quote) {
+		return nil, attestTeeRefusal(ComputePolicyCpuTdx, AttestTeeCheckFormat, "a quote of %d bytes, where at most %d are read", len(quote), settings.TdxQuoteMaxByteCount)
+	}
+	parsed, err := tdxabi.QuoteToProto(quote)
+	if err != nil {
+		return nil, attestTeeRefusal(ComputePolicyCpuTdx, AttestTeeCheckFormat, "not a TD quote: %w", err)
+	}
+	switch quote := parsed.(type) {
+	case *tdxpb.QuoteV4:
+		return quote.GetTdQuoteBody().GetMrTd(), nil
+	case *tdxpb.QuoteV5:
+		return quote.GetTdQuoteBodyDescriptor().GetTdQuoteBodyV5().GetMrTd(), nil
+	}
+	return nil, attestTeeRefusal(ComputePolicyCpuTdx, AttestTeeCheckFormat, "a quote of a version this build does not read")
+}
+
+// The MEASUREMENT report carries, checked by nothing, as attestTdxMrtdOf's MRTD.
+func attestSnpMeasurementOf(report []byte) ([]byte, error) {
+	if len(report) != sevabi.ReportSize {
+		return nil, attestTeeRefusal(ComputePolicyCpuSnp, AttestTeeCheckFormat, "a report of %d bytes, where the ABI's is %d", len(report), sevabi.ReportSize)
+	}
+	parsed, err := sevabi.ReportToProto(report)
+	if err != nil {
+		return nil, attestTeeRefusal(ComputePolicyCpuSnp, AttestTeeCheckFormat, "not an attestation report: %w", err)
+	}
+	return parsed.GetMeasurement(), nil
 }
 
 // One field's value: its wire type and its bytes or varint.
@@ -252,13 +289,13 @@ func attestVerifyGceEndorsement(args *attestGceEndorsementArgs) (*AttestGceEndor
 	if err != nil {
 		return refuse(AttestTeeCheckFormat, "the signing certificate: %w", err)
 	}
-	bundleDer, err := fields.bytesOnce(attestGceFieldCaBundle)
+	bundleBytes, err := fields.bytesOnce(attestGceFieldCaBundle)
 	if err != nil {
 		return refuse(AttestTeeCheckFormat, "the CA bundle: %w", err)
 	}
 	bundle := []*x509.Certificate{}
-	if 0 < len(bundleDer) {
-		if bundle, err = x509.ParseCertificates(bundleDer); err != nil {
+	if 0 < len(bundleBytes) {
+		if bundle, err = attestGceParseCertificates(bundleBytes); err != nil {
 			return refuse(AttestTeeCheckFormat, "the CA bundle: %w", err)
 		}
 	}

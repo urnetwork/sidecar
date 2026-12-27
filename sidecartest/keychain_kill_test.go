@@ -139,7 +139,8 @@ func (self *keychainKillProgress) follow(name string, testSidecar *TestSidecar) 
 // instances' own log lines, which say why a keychain did not open or a generation did not start.
 func (self *keychainKillProgress) where() string {
 	logLines := []string{}
-	for _, item := range self.net.capture.snapshot() {
+	items, _ := self.net.capture.snapshot()
+	for _, item := range items {
 		if item.Class == PrivacyClassLog && (bytes.HasPrefix(item.Body, []byte("[sidecar]")) || bytes.HasPrefix(item.Body, []byte("[keys]"))) {
 			logLines = append(logLines, string(item.Body))
 		}

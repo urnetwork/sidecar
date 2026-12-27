@@ -10,7 +10,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
+	"slices"
 )
 
 // Pin the automatic push to the remote copied from the parent.
@@ -56,7 +58,7 @@ func (self *harnessAgent) checkChildMerge(ctx context.Context, callId string, di
 	}
 	defer view.Close()
 	graph := newGitMergeGraph(view.objects)
-	found := false
+	merged := []harnessChildBranch{}
 	for branch, tip := range candidates {
 		if branch.remote != remote {
 			continue
@@ -71,11 +73,15 @@ func (self *harnessAgent) checkChildMerge(ctx context.Context, callId string, di
 		self.stateLock.Lock()
 		if self.childTips[branch] == tip {
 			delete(self.childTips, branch)
-			found = true
+			if self.mergedTips == nil {
+				self.mergedTips = map[harnessChildBranch]string{}
+			}
+			self.mergedTips[branch] = tip
+			merged = append(merged, branch)
 		}
 		self.stateLock.Unlock()
 	}
-	if !found {
+	if len(merged) == 0 {
 		return
 	}
 	call := &HarnessPiToolCall{Id: callId, Name: "merge_check", Arguments: json.RawMessage("{}")}
@@ -86,7 +92,10 @@ func (self *harnessAgent) checkChildMerge(ctx context.Context, callId string, di
 			result.text = err.Error()
 			return result
 		}
-		count, err := self.checkMergedFiles(ctx, dir, *head, settings, details)
+		wait := &HarnessWait{Row: "K-94", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall, On: "the checks of the merged child branch"}
+		count, err := waitForWork(ctx, self.harness.clock, wait, func(ctx context.Context) (int, error) {
+			return self.checkMergedFiles(ctx, dir, *head, settings, details)
+		})
 		result.untrusted = self.run.Tainted()
 		switch {
 		case err != nil:
@@ -97,6 +106,7 @@ func (self *harnessAgent) checkChildMerge(ctx context.Context, callId string, di
 		default:
 			result.text = fmt.Sprintf("Merge %s passed the local checks on %d changed files.", head.String(), count)
 		}
+		self.closeMergedChildren(merged)
 		return result
 	})
 }
@@ -158,4 +168,20 @@ func (self *harnessAgent) checkMergedFiles(ctx context.Context, dir string, head
 		}
 	}
 	return checked, nil
+}
+
+// A writer's copy is kept until its work is in the parent's branch, then
+// removed so that its host has the storage again (§35.15). A child that is
+// working, or holds anything not yet pushed and merged, keeps its copy.
+func (self *harnessAgent) closeMergedChildren(merged []harnessChildBranch) {
+	self.stateLock.Lock()
+	ids := slices.Collect(maps.Keys(self.childIds))
+	self.stateLock.Unlock()
+	for _, id := range ids {
+		child, open := self.harness.agentOf(id)
+		if !open || !slices.ContainsFunc(child.branches, func(branch harnessChildBranch) bool { return slices.Contains(merged, branch) }) {
+			continue
+		}
+		child.closeCopy()
+	}
 }

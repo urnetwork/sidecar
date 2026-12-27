@@ -6,6 +6,8 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -57,7 +59,8 @@ func harnessDueMinutes(span time.Duration) int {
 func (self *harnessAgent) deadlineMeter(at time.Time) *HarnessDeadlineMeter {
 	reading := self.deadlineSnapshot(at)
 	if item := self.activeItemClock(at); !item.Due.IsZero() {
-		reading.Requested, reading.Due, reading.GraceEnd = item.Arrived, item.Due, item.GraceEnd
+		// the run's pauses are not the item's
+		reading.Requested, reading.Due, reading.GraceEnd, reading.Paused = item.Arrived, item.Due, item.GraceEnd, 0
 		reading.phaseAt(at, self.harness.settings.Deadline)
 		reading.FirstChecked, reading.FirstCount = 0, 1
 	}
@@ -117,11 +120,11 @@ func (self *harnessAgent) deadlineGrace(reading HarnessDeadline) time.Time {
 		return time.Time{}
 	}
 	plan := self.remainingPass()
-	if len(plan.Steps) == 0 {
+	if len(plan.Steps) == 0 || len(self.failedSteps()) != 0 {
 		return time.Time{}
 	}
 	for _, step := range plan.Steps {
-		if len(step.Makes) == 0 || step.Estimate <= 0 || step.State == AgentWorkBlocked || harnessInvestigation.MatchString(step.Title) {
+		if len(step.Makes) == 0 || step.Estimate <= 0 || step.State == AgentWorkBlocked || harnessInvestigation().MatchString(step.Title) {
 			return time.Time{}
 		}
 	}
@@ -139,31 +142,72 @@ func (self *harnessAgent) deadlineBoundary(ctx context.Context) *harnessRunEnd {
 	if err := self.pauseLaterWork(ctx); err != nil {
 		return self.slotEnd(ctx, err)
 	}
+	return self.deadlineEnd(ctx)
+}
+
+// The end of a run whose time is up, nil where it has some left or its known first-pass work gets the grace.
+func (self *harnessAgent) deadlineEnd(ctx context.Context) *harnessRunEnd {
 	now := self.harness.clock.Now()
-	reading := self.deadlineSnapshot(now)
-	if reading.Revision == 0 {
+	if self.deadlineSnapshot(now).Revision == 0 {
 		return nil
 	}
-	if reading.Phase == "stop" && !reading.Stopped {
-		grace := self.deadlineGrace(reading)
-		state := &self.deadline
-		state.lock.Lock()
-		if state.current.Revision == reading.Revision {
-			reading.Stopped = !now.Before(grace)
-			if !reading.Stopped {
-				reading.GraceEnd = grace
-			}
-			self.setDeadlineWithLock(reading, now)
-		}
-		state.lock.Unlock()
-	}
+	self.stopAtDeadline(now, true)
 	if err := self.journalDeadlines(ctx); err != nil {
+		return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+	}
+	if err := self.deliverPartial(ctx); err != nil {
 		return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 	}
 	if self.deadlineSnapshot(now).Phase == "stop" {
 		return &harnessRunEnd{stopReason: HarnessStopEnded}
 	}
 	return nil
+}
+
+// Records the stop of a run whose time is up, or grants the one grace where the run can go on in it. The later list and
+// the run's card go by the recorded stop, so a run that came to any other end past its deadline takes it too.
+func (self *harnessAgent) stopAtDeadline(now time.Time, goesOn bool) {
+	reading := self.deadlineSnapshot(now)
+	if reading.Revision == 0 || reading.Phase != "stop" || reading.Stopped {
+		return
+	}
+	var grace time.Time
+	if goesOn {
+		grace = self.deadlineGrace(reading)
+	}
+	state := &self.deadline
+	state.lock.Lock()
+	defer state.lock.Unlock()
+	if state.current.Revision != reading.Revision {
+		return
+	}
+	reading.Stopped = !now.Before(grace)
+	if reading.Stopped {
+		reading.StoppedAt = now
+	} else {
+		reading.GraceEnd = grace
+	}
+	self.setDeadlineWithLock(reading, now)
+}
+
+// The end of a run one of whose waits was cut short: the person's stop where they gave one, else its own deadline's
+// (§35.9). A provider at capacity as the time runs out is no stop of the person's. Nil where the run has time after all,
+// its deadline moved as the wait ended.
+func (self *harnessAgent) cutEnd(ctx context.Context) *harnessRunEnd {
+	if ctx.Err() != nil {
+		return self.aborted()
+	}
+	return self.deadlineEnd(ctx)
+}
+
+// Whether a run that came to end delivers what works where its time is up: not one that goes on later, waits for its
+// plan's go, or was refused what it would deliver.
+func (self *harnessRunEnd) deliversPartial() bool {
+	switch self.stopReason {
+	case HarnessStopBackgrounded, HarnessStopPlanPending, HarnessStopCheckFailed, HarnessStopDisclosureRequired:
+		return false
+	}
+	return true
 }
 
 // Only the loop writes the reminder cursor. A weak model receives no
@@ -211,7 +255,7 @@ func (self *harnessAgent) deadlineSteer(at time.Time) string {
 	if threshold > 0 && threshold <= state.drift {
 		state.drift = 0
 		state.driftWarned = true
-		return "This isn't in the first pass. Note it under later. Next in the first pass: " + HarnessUntrustedText("step id", HarnessSanitizeLine(state.nextStep))
+		return "This isn't in the first pass. Note it under later. Next in the first pass: " + HarnessUntrustedText("the plan", HarnessSanitizeLine(state.nextStep))
 	}
 	return ""
 }
@@ -223,20 +267,20 @@ func (self *harnessAgent) beforeDeadlineCall(ctx context.Context, messages *[]*H
 		return end
 	}
 	now := self.harness.clock.Now()
-	text := self.deadlineSteer(now)
-	if fit := self.reviewFit(now); fit != "" {
-		if text != "" {
-			text += "\n"
-		}
-		text += fit
-	}
-	if text == "" {
+	fit := self.reviewFit(now)
+	refitting := fit != "" && !self.firstPassBegun()
+	self.deadline.lock.Lock()
+	self.deadline.refitting = refitting
+	self.deadline.lock.Unlock()
+	lines := slices.DeleteFunc([]string{self.deadlineSteer(now), self.restoredSteer(), fit}, func(line string) bool { return line == "" })
+	if len(lines) == 0 {
 		return nil
 	}
+	text := strings.Join(lines, "\n")
 	self.stateLock.Lock()
 	leaf := self.leafNodeId
 	self.stateLock.Unlock()
-	const kind = "ur-deadline"
+	const kind = harnessDeadlineCustomType
 	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, now, kind, text, false)
 	if err := self.journalWith(ctx, entry, nil, false, ""); err != nil {
 		return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}

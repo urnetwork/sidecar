@@ -28,7 +28,7 @@
 // next version on its own ref (I-EVS-10), so no write on another head can make one reachable again, and FI-30, which
 // the 60 s allowance leans on, holds for DELETEs (DESIGN-DETAILS 2.3). A held key or an unknown outcome leaves the
 // candidate to the sweep, never counted as deleted or reported as freed. A stopping process drains its queue for up
-// to 70 s; what is left is the sweep's.
+// to 70 s; what is left is the sweep's. Under observe it logs and counts its queue at once, since it deletes none of it.
 //
 // Safe for concurrent use: Certain only queues, and one goroutine deletes.
 
@@ -54,9 +54,14 @@ import (
 const (
 	versionlessPurgedBytesMetricName = "urnetwork_evs_versionless_purged_bytes_total"
 	versionlessPurgeQueueMetricName  = "urnetwork_evs_versionless_purge_queue"
-	versionlessObservedMetricName    = "urnetwork_evs_versionless_observed_total"
-	versionlessPurgedByCommit        = "commit"
-	versionlessPurgedBySweep         = "sweep"
+	// the ids the purge's DELETEs took, and those the replaced versions named as the pushes that replaced them were
+	// recorded, read apart from any candidate list: the monitor pages when more goes than people replaced (owner
+	// decision 1586)
+	versionlessPurgeDeletesMetricName = "urnetwork_evs_versionless_purge_deletes_total"
+	versionlessReplacedMetricName     = "urnetwork_evs_versionless_replaced_total"
+	versionlessObservedMetricName     = "urnetwork_evs_versionless_observed_total"
+	versionlessPurgedByCommit         = "commit"
+	versionlessPurgedBySweep          = "sweep"
 )
 
 // urnetwork_evs_versionless_observed_total, which the purge and the sweep each declare alike (QD-855): the candidate
@@ -169,7 +174,7 @@ func (self *PurgerSettings) Validate() error {
 
 // What a Purger runs on beyond its host.
 type PurgerDeps struct {
-	// §19.11's purge mode. nil reads observe: nothing deletes on a gate nobody set.
+	// §19.11's purge mode. nil: the host's own; a host without gates is refused.
 	Format2 Format2Gate
 	// X's newest version at the reread. nil leaves every candidate to the sweep.
 	Newest PurgeNewestReader
@@ -212,6 +217,9 @@ type purgeItem struct {
 	idCount int
 	// a test stopped it at a barrier, as a kill would: nothing more of it issues
 	stopped bool
+	// taken before the allowance passed, by a drain under observe: it is logged and counted, and nothing of it
+	// deletes, whatever the mode reads by then
+	observeOnly bool
 }
 
 // See the file header.
@@ -230,6 +238,7 @@ type Purger struct {
 	priceTable *PriceTable
 
 	purgedCounter   sidecar.MetricsCounter
+	deletesCounter  sidecar.MetricsCounter
 	queueGauge      sidecar.MetricsGauge
 	observedCounter sidecar.MetricsCounter
 
@@ -274,9 +283,9 @@ func newPurger(ctx context.Context, host *sidecar.ServiceHost, deps *PurgerDeps)
 	if log == nil {
 		log = sidecar.NewNoopLogger()
 	}
-	format2 := deps.Format2
-	if format2 == nil {
-		format2 = ClosedFormat2Gate{}
+	format2, err := jobFormat2Gate(host, deps.Format2)
+	if err != nil {
+		return nil, err
 	}
 	clock := host.ClockOrReal()
 	holds := deps.Holds
@@ -305,6 +314,7 @@ func newPurger(ctx context.Context, host *sidecar.ServiceHost, deps *PurgerDeps)
 	}
 	if host.Metrics != nil {
 		self.purgedCounter = host.Metrics.Counter(versionlessPurgedBytesMetricName, "Replaced versionless content deleted, stored bytes, by who deleted it.", "by")
+		self.deletesCounter = host.Metrics.Counter(versionlessPurgeDeletesMetricName, "Segments and slots of replaced versionless content the committing processes deleted.")
 		self.queueGauge = host.Metrics.Gauge(versionlessPurgeQueueMetricName, "Purge candidate ids this process holds in memory.")
 		self.observedCounter = newVersionlessObservedCounter(host.Metrics)
 	}
@@ -457,7 +467,11 @@ func (self *Purger) next() (item *purgeItem, wakeAt time.Time, changed chan stru
 	front := self.queue[0]
 	due := front.certainTime.Add(self.settings.Allowance)
 	if now.Before(due) {
-		return nil, due, self.changed, false
+		if !self.draining || self.format2.PurgeMode() == sidecar.Format2On {
+			return nil, due, self.changed, false
+		}
+		// the allowance is a DELETE's, and observe issues none: a stopping process need not wait it out
+		front.observeOnly = true
 	}
 	self.queue = self.queue[1:]
 	return front, time.Time{}, nil, false
@@ -509,7 +523,7 @@ func (self *Purger) purgeItem(item *purgeItem) int {
 	if !self.clockSure(item) {
 		return leftAll("the clock unsure")
 	}
-	if self.format2.PurgeMode() != sidecar.Format2On {
+	if item.observeOnly || self.format2.PurgeMode() != sidecar.Format2On {
 		// D-TEST-12's observe mode: each candidate logged, nothing deleted; the turn-on pass deletes what it kept, and
 		// §19.8's turn-on row reads the count (QD-855)
 		for _, candidate := range commit.List.GetCandidates() {
@@ -548,7 +562,8 @@ func (self *Purger) purgeItem(item *purgeItem) int {
 	left := 0
 	for i, candidate := range commit.List.GetCandidates() {
 		ids := len(candidate.GetSegmentIds()) + len(candidate.GetStagedSegmentIds()) + len(candidate.GetSlotIds())
-		if item.stopped || self.ctx.Err() != nil || !self.clockSure(item) || self.settings.GiveUpAge <= self.clock.Now().Sub(item.certainTime) {
+		if item.stopped || self.ctx.Err() != nil || !self.clockSure(item) || self.settings.GiveUpAge <= self.clock.Now().Sub(item.certainTime) ||
+			self.format2.PurgeMode() != sidecar.Format2On {
 			left += ids
 			continue
 		}
@@ -616,6 +631,12 @@ func (self *Purger) purgeCandidate(item *purgeItem, index int, cluster sidecar.B
 			left += len(ids) - j
 			break
 		}
+		if self.format2.PurgeMode() != sidecar.Format2On {
+			// turned back to observe under a long list (owner decision 1586): no further DELETE, and the sweep, which
+			// observes too, counts what it keeps
+			left += len(ids) - j
+			break
+		}
 		// hold/ again as each DELETE issues, cached at most 5 s: none issues after a hold's placement is read
 		barrierKey := fmt.Sprintf("%s:%d:%d", barrierRefKey(commit.RepoId, commit.RefId), index, j)
 		testHookBarrier(BarrierPurgeHoldsBefore, barrierKey)
@@ -640,6 +661,9 @@ func (self *Purger) purgeCandidate(item *purgeItem, index int, cluster sidecar.B
 		}
 		if outcome == purgeOutcomeLeft {
 			left += 1
+		}
+		if outcome == purgeOutcomeDeleted && self.deletesCounter != nil {
+			self.deletesCounter.Add(1)
 		}
 		if item.stopped {
 			// what the kill left: the sweep's

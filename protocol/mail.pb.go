@@ -694,6 +694,55 @@ func (VaultTotpAlgorithm) EnumDescriptor() ([]byte, []int) {
 	return file_protocol_mail_proto_rawDescGZIP(), []int{11}
 }
 
+type MailForwardPause int32
+
+const (
+	MailForwardPause_MAIL_FORWARD_PAUSE_UNSPECIFIED MailForwardPause = 0 // forwarding runs
+	MailForwardPause_MAIL_FORWARD_PAUSE_REFUSED     MailForwardPause = 1 // address's mail server refused one forward after another
+	MailForwardPause_MAIL_FORWARD_PAUSE_STOPPED     MailForwardPause = 2 // a message from address asked to stop
+)
+
+// Enum value maps for MailForwardPause.
+var (
+	MailForwardPause_name = map[int32]string{
+		0: "MAIL_FORWARD_PAUSE_UNSPECIFIED",
+		1: "MAIL_FORWARD_PAUSE_REFUSED",
+		2: "MAIL_FORWARD_PAUSE_STOPPED",
+	}
+	MailForwardPause_value = map[string]int32{
+		"MAIL_FORWARD_PAUSE_UNSPECIFIED": 0,
+		"MAIL_FORWARD_PAUSE_REFUSED":     1,
+		"MAIL_FORWARD_PAUSE_STOPPED":     2,
+	}
+)
+
+func (x MailForwardPause) Enum() *MailForwardPause {
+	p := new(MailForwardPause)
+	*p = x
+	return p
+}
+
+func (x MailForwardPause) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MailForwardPause) Descriptor() protoreflect.EnumDescriptor {
+	return file_protocol_mail_proto_enumTypes[12].Descriptor()
+}
+
+func (MailForwardPause) Type() protoreflect.EnumType {
+	return &file_protocol_mail_proto_enumTypes[12]
+}
+
+func (x MailForwardPause) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MailForwardPause.Descriptor instead.
+func (MailForwardPause) EnumDescriptor() ([]byte, []int) {
+	return file_protocol_mail_proto_rawDescGZIP(), []int{12}
+}
+
 type MailSendMode int32
 
 const (
@@ -727,11 +776,11 @@ func (x MailSendMode) String() string {
 }
 
 func (MailSendMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_protocol_mail_proto_enumTypes[12].Descriptor()
+	return file_protocol_mail_proto_enumTypes[13].Descriptor()
 }
 
 func (MailSendMode) Type() protoreflect.EnumType {
-	return &file_protocol_mail_proto_enumTypes[12]
+	return &file_protocol_mail_proto_enumTypes[13]
 }
 
 func (x MailSendMode) Number() protoreflect.EnumNumber {
@@ -740,7 +789,7 @@ func (x MailSendMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use MailSendMode.Descriptor instead.
 func (MailSendMode) EnumDescriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{12}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{13}
 }
 
 type MailOutcomeKind int32
@@ -797,11 +846,11 @@ func (x MailOutcomeKind) String() string {
 }
 
 func (MailOutcomeKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_protocol_mail_proto_enumTypes[13].Descriptor()
+	return file_protocol_mail_proto_enumTypes[14].Descriptor()
 }
 
 func (MailOutcomeKind) Type() protoreflect.EnumType {
-	return &file_protocol_mail_proto_enumTypes[13]
+	return &file_protocol_mail_proto_enumTypes[14]
 }
 
 func (x MailOutcomeKind) Number() protoreflect.EnumNumber {
@@ -810,7 +859,7 @@ func (x MailOutcomeKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use MailOutcomeKind.Descriptor instead.
 func (MailOutcomeKind) EnumDescriptor() ([]byte, []int) {
-	return file_protocol_mail_proto_rawDescGZIP(), []int{13}
+	return file_protocol_mail_proto_rawDescGZIP(), []int{14}
 }
 
 type MailIngress struct {
@@ -1704,17 +1753,19 @@ func (x *MailAddress) GetEffectKey() []byte {
 }
 
 type MailBurner struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mailbox       []byte                 `protobuf:"bytes,1,opt,name=mailbox,proto3" json:"mailbox,omitempty"` // the repo id mail for this label goes to
-	State         MailBurnerState        `protobuf:"varint,2,opt,name=state,proto3,enum=urnetwork.sidecar.MailBurnerState" json:"state,omitempty"`
-	Replying      bool                   `protobuf:"varint,3,opt,name=replying,proto3" json:"replying,omitempty"`                   // has its own selector and records (15.9)
-	Created       uint64                 `protobuf:"varint,4,opt,name=created,proto3" json:"created,omitempty"`                     // ms since the epoch
-	EffectKey     []byte                 `protobuf:"bytes,5,opt,name=effect_key,json=effectKey,proto3" json:"effect_key,omitempty"` // as MailAddress's, and the seed of the DRBG that drew this label
-	Name          string                 `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"`                            // the local part its category's address keeps (15.9's Rotation); empty for none kept
-	Predecessor   string                 `protobuf:"bytes,7,opt,name=predecessor,proto3" json:"predecessor,omitempty"`              // the label this one replaced in its category; empty for a category's first
-	Successor     string                 `protobuf:"bytes,8,opt,name=successor,proto3" json:"successor,omitempty"`                  // the label that replaced this one; set once, with rotated and ends
-	Rotated       uint64                 `protobuf:"varint,9,opt,name=rotated,proto3" json:"rotated,omitempty"`                     // when it was rotated, ms since the epoch; 0 until then
-	Ends          uint64                 `protobuf:"varint,10,opt,name=ends,proto3" json:"ends,omitempty"`                          // when it stops receiving and burns, ms since the epoch: rotated plus the keep, or
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Mailbox     []byte                 `protobuf:"bytes,1,opt,name=mailbox,proto3" json:"mailbox,omitempty"` // the repo id mail for this label goes to
+	State       MailBurnerState        `protobuf:"varint,2,opt,name=state,proto3,enum=urnetwork.sidecar.MailBurnerState" json:"state,omitempty"`
+	Replying    bool                   `protobuf:"varint,3,opt,name=replying,proto3" json:"replying,omitempty"`                   // has its own selector and records (15.9)
+	Created     uint64                 `protobuf:"varint,4,opt,name=created,proto3" json:"created,omitempty"`                     // ms since the epoch
+	EffectKey   []byte                 `protobuf:"bytes,5,opt,name=effect_key,json=effectKey,proto3" json:"effect_key,omitempty"` // as MailAddress's, and the seed of the DRBG that drew this label
+	Name        string                 `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"`                            // the local part its category's address keeps (15.9's Rotation); empty for none kept
+	Predecessor string                 `protobuf:"bytes,7,opt,name=predecessor,proto3" json:"predecessor,omitempty"`              // the label this one replaced in its category; empty for a category's first
+	Successor   string                 `protobuf:"bytes,8,opt,name=successor,proto3" json:"successor,omitempty"`                  // the label that replaced this one; set once, with rotated and ends
+	Rotated     uint64                 `protobuf:"varint,9,opt,name=rotated,proto3" json:"rotated,omitempty"`                     // when it was rotated, ms since the epoch; 0 until then
+	Ends        uint64                 `protobuf:"varint,10,opt,name=ends,proto3" json:"ends,omitempty"`                          // when it stops receiving and burns, ms since the epoch: rotated plus the keep, or
+	//   rotated itself for stop now; 0 until rotated
+	Spare         []byte `protobuf:"bytes,11,opt,name=spare,proto3" json:"spare,omitempty"` // made ahead for a site to come: the sidecar_id of the device that may give it out
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1817,6 +1868,13 @@ func (x *MailBurner) GetEnds() uint64 {
 		return x.Ends
 	}
 	return 0
+}
+
+func (x *MailBurner) GetSpare() []byte {
+	if x != nil {
+		return x.Spare
+	}
+	return nil
 }
 
 type MailBurned struct {
@@ -2879,6 +2937,13 @@ type MailForward struct {
 	Address        string                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
 	Burners        []string               `protobuf:"bytes,2,rep,name=burners,proto3" json:"burners,omitempty"`                                        // the opted-in burners, each a <blabel>
 	VerifiedTimeMs uint64                 `protobuf:"varint,3,opt,name=verified_time_ms,json=verifiedTimeMs,proto3" json:"verified_time_ms,omitempty"` // when address confirmed its 6-digit code
+	Addresses      []string               `protobuf:"bytes,4,rep,name=addresses,proto3" json:"addresses,omitempty"`                                    // the member's own opted-in addresses, each <local>@<net>.<root>
+	Day            uint32                 `protobuf:"varint,5,opt,name=day,proto3" json:"day,omitempty"`                                               // the UTC day the counts are of, in days since the epoch
+	DayCount       uint32                 `protobuf:"varint,6,opt,name=day_count,json=dayCount,proto3" json:"day_count,omitempty"`                     // the forwards queued that day
+	DayLeftCount   uint32                 `protobuf:"varint,7,opt,name=day_left_count,json=dayLeftCount,proto3" json:"day_left_count,omitempty"`       // the messages that stayed in the mailbox alone that day, past the day's most
+	Recent         [][]byte               `protobuf:"bytes,8,rep,name=recent,proto3" json:"recent,omitempty"`                                          // the effect keys of the newest forwards, oldest first
+	Pause          MailForwardPause       `protobuf:"varint,9,opt,name=pause,proto3,enum=urnetwork.sidecar.MailForwardPause" json:"pause,omitempty"`   // why nothing is forwarded until address confirms a new code
+	PauseTimeMs    uint64                 `protobuf:"varint,10,opt,name=pause_time_ms,json=pauseTimeMs,proto3" json:"pause_time_ms,omitempty"`         // ms since the epoch
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -2930,6 +2995,55 @@ func (x *MailForward) GetBurners() []string {
 func (x *MailForward) GetVerifiedTimeMs() uint64 {
 	if x != nil {
 		return x.VerifiedTimeMs
+	}
+	return 0
+}
+
+func (x *MailForward) GetAddresses() []string {
+	if x != nil {
+		return x.Addresses
+	}
+	return nil
+}
+
+func (x *MailForward) GetDay() uint32 {
+	if x != nil {
+		return x.Day
+	}
+	return 0
+}
+
+func (x *MailForward) GetDayCount() uint32 {
+	if x != nil {
+		return x.DayCount
+	}
+	return 0
+}
+
+func (x *MailForward) GetDayLeftCount() uint32 {
+	if x != nil {
+		return x.DayLeftCount
+	}
+	return 0
+}
+
+func (x *MailForward) GetRecent() [][]byte {
+	if x != nil {
+		return x.Recent
+	}
+	return nil
+}
+
+func (x *MailForward) GetPause() MailForwardPause {
+	if x != nil {
+		return x.Pause
+	}
+	return MailForwardPause_MAIL_FORWARD_PAUSE_UNSPECIFIED
+}
+
+func (x *MailForward) GetPauseTimeMs() uint64 {
+	if x != nil {
+		return x.PauseTimeMs
 	}
 	return 0
 }
@@ -3160,6 +3274,7 @@ type SmtpOutboxEntry struct {
 	Tl4Domains       []string               `protobuf:"bytes,6,rep,name=tl4_domains,json=tl4Domains,proto3" json:"tl4_domains,omitempty"`          // recipient domains the composing device's approval lets go at TL4 (§14.4)
 	CreateTimeMs     uint64                 `protobuf:"varint,7,opt,name=create_time_ms,json=createTimeMs,proto3" json:"create_time_ms,omitempty"`
 	ApprovalNotAfter uint64                 `protobuf:"varint,8,opt,name=approval_not_after,json=approvalNotAfter,proto3" json:"approval_not_after,omitempty"` // ms since the epoch, whence its retry window (§16 D-MCP-11); 0 for no approval
+	SendBeforeMs     uint64                 `protobuf:"varint,9,opt,name=send_before_ms,json=sendBeforeMs,proto3" json:"send_before_ms,omitempty"`             // ms since the epoch from which no host sends it: an automatic unsubscribe reply's
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -3246,6 +3361,13 @@ func (x *SmtpOutboxEntry) GetCreateTimeMs() uint64 {
 func (x *SmtpOutboxEntry) GetApprovalNotAfter() uint64 {
 	if x != nil {
 		return x.ApprovalNotAfter
+	}
+	return 0
+}
+
+func (x *SmtpOutboxEntry) GetSendBeforeMs() uint64 {
+	if x != nil {
+		return x.SendBeforeMs
 	}
 	return 0
 }
@@ -3712,6 +3834,7 @@ func (x *MailSpamModel) GetCounts() []uint32 {
 type MailInboxPreferences struct {
 	state         protoimpl.MessageState      `protogen:"open.v1"`
 	Entries       []*MailInboxPreferenceEntry `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"` // strictly ordered by address, one entry per address
+	Reports       *MailReportPreferences      `protobuf:"bytes,2,opt,name=reports,proto3" json:"reports,omitempty"` // the member's spam reports (§15.9's Mail tools item 3)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3749,6 +3872,13 @@ func (*MailInboxPreferences) Descriptor() ([]byte, []int) {
 func (x *MailInboxPreferences) GetEntries() []*MailInboxPreferenceEntry {
 	if x != nil {
 		return x.Entries
+	}
+	return nil
+}
+
+func (x *MailInboxPreferences) GetReports() *MailReportPreferences {
+	if x != nil {
+		return x.Reports
 	}
 	return nil
 }
@@ -3819,6 +3949,68 @@ func (x *MailInboxPreferenceEntry) GetMuteNotifications() bool {
 		return x.MuteNotifications
 	}
 	return false
+}
+
+// Where a member's spam reports go. The zero message is a member who changed nothing and has not read the notice:
+// reports to URnetwork on, those to the sender's provider off.
+type MailReportPreferences struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NetworkOff    bool                   `protobuf:"varint,1,opt,name=network_off,json=networkOff,proto3" json:"network_off,omitempty"`
+	ProviderOn    bool                   `protobuf:"varint,2,opt,name=provider_on,json=providerOn,proto3" json:"provider_on,omitempty"`
+	NoticeTimeMs  uint64                 `protobuf:"varint,3,opt,name=notice_time_ms,json=noticeTimeMs,proto3" json:"notice_time_ms,omitempty"` // when the member read the notice, ms since the epoch; 0 for never
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MailReportPreferences) Reset() {
+	*x = MailReportPreferences{}
+	mi := &file_protocol_mail_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MailReportPreferences) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MailReportPreferences) ProtoMessage() {}
+
+func (x *MailReportPreferences) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_mail_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MailReportPreferences.ProtoReflect.Descriptor instead.
+func (*MailReportPreferences) Descriptor() ([]byte, []int) {
+	return file_protocol_mail_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *MailReportPreferences) GetNetworkOff() bool {
+	if x != nil {
+		return x.NetworkOff
+	}
+	return false
+}
+
+func (x *MailReportPreferences) GetProviderOn() bool {
+	if x != nil {
+		return x.ProviderOn
+	}
+	return false
+}
+
+func (x *MailReportPreferences) GetNoticeTimeMs() uint64 {
+	if x != nil {
+		return x.NoticeTimeMs
+	}
+	return 0
 }
 
 var File_protocol_mail_proto protoreflect.FileDescriptor
@@ -3912,7 +4104,7 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\amembers\x18\x03 \x03(\fR\amembers\x12\x18\n" +
 	"\acreator\x18\x04 \x01(\fR\acreator\x12\x1d\n" +
 	"\n" +
-	"effect_key\x18\x05 \x01(\fR\teffectKey\"\xb7\x02\n" +
+	"effect_key\x18\x05 \x01(\fR\teffectKey\"\xcd\x02\n" +
 	"\n" +
 	"MailBurner\x12\x18\n" +
 	"\amailbox\x18\x01 \x01(\fR\amailbox\x128\n" +
@@ -3926,7 +4118,8 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\tsuccessor\x18\b \x01(\tR\tsuccessor\x12\x18\n" +
 	"\arotated\x18\t \x01(\x04R\arotated\x12\x12\n" +
 	"\x04ends\x18\n" +
-	" \x01(\x04R\x04ends\"\x81\x01\n" +
+	" \x01(\x04R\x04ends\x12\x14\n" +
+	"\x05spare\x18\v \x01(\fR\x05spare\"\x81\x01\n" +
 	"\n" +
 	"MailBurned\x12\x1d\n" +
 	"\n" +
@@ -4031,11 +4224,19 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\vVaultUsedAt\x12-\n" +
 	"\x12registrable_domain\x18\x01 \x01(\tR\x11registrableDomain\x12\x14\n" +
 	"\x05first\x18\x02 \x01(\x04R\x05first\x12\x12\n" +
-	"\x04last\x18\x03 \x01(\x04R\x04last\"k\n" +
+	"\x04last\x18\x03 \x01(\x04R\x04last\"\xd5\x02\n" +
 	"\vMailForward\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x18\n" +
 	"\aburners\x18\x02 \x03(\tR\aburners\x12(\n" +
-	"\x10verified_time_ms\x18\x03 \x01(\x04R\x0everifiedTimeMs\"b\n" +
+	"\x10verified_time_ms\x18\x03 \x01(\x04R\x0everifiedTimeMs\x12\x1c\n" +
+	"\taddresses\x18\x04 \x03(\tR\taddresses\x12\x10\n" +
+	"\x03day\x18\x05 \x01(\rR\x03day\x12\x1b\n" +
+	"\tday_count\x18\x06 \x01(\rR\bdayCount\x12$\n" +
+	"\x0eday_left_count\x18\a \x01(\rR\fdayLeftCount\x12\x16\n" +
+	"\x06recent\x18\b \x03(\fR\x06recent\x129\n" +
+	"\x05pause\x18\t \x01(\x0e2#.urnetwork.sidecar.MailForwardPauseR\x05pause\x12\"\n" +
+	"\rpause_time_ms\x18\n" +
+	" \x01(\x04R\vpauseTimeMs\"b\n" +
 	"\x10MailReverseAlias\x12'\n" +
 	"\x0foriginal_sender\x18\x01 \x01(\tR\x0eoriginalSender\x12%\n" +
 	"\x0eburner_address\x18\x02 \x01(\tR\rburnerAddress\"'\n" +
@@ -4047,7 +4248,7 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\x05alias\x18\x01 \x01(\tR\x05alias\x12\x1c\n" +
 	"\trecipient\x18\x02 \x01(\tR\trecipient\x12\x1a\n" +
 	"\bdecision\x18\x03 \x01(\fR\bdecision\x12\x16\n" +
-	"\x06action\x18\x04 \x01(\fR\x06action\"\x9a\x02\n" +
+	"\x06action\x18\x04 \x01(\fR\x06action\"\xc0\x02\n" +
 	"\x0fSmtpOutboxEntry\x12\x1d\n" +
 	"\n" +
 	"effect_key\x18\x01 \x01(\fR\teffectKey\x12%\n" +
@@ -4060,7 +4261,8 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\vtl4_domains\x18\x06 \x03(\tR\n" +
 	"tl4Domains\x12$\n" +
 	"\x0ecreate_time_ms\x18\a \x01(\x04R\fcreateTimeMs\x12,\n" +
-	"\x12approval_not_after\x18\b \x01(\x04R\x10approvalNotAfter\"\xc6\x03\n" +
+	"\x12approval_not_after\x18\b \x01(\x04R\x10approvalNotAfter\x12$\n" +
+	"\x0esend_before_ms\x18\t \x01(\x04R\fsendBeforeMs\"\xc6\x03\n" +
 	"\vMailOutcome\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x123\n" +
 	"\x04mode\x18\x02 \x01(\x0e2\x1f.urnetwork.sidecar.MailSendModeR\x04mode\x12\x1d\n" +
@@ -4105,14 +4307,21 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\fready_suites\x18\t \x03(\rR\vreadySuites\"A\n" +
 	"\rMailSpamModel\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12\x16\n" +
-	"\x06counts\x18\x02 \x03(\rR\x06counts\"]\n" +
+	"\x06counts\x18\x02 \x03(\rR\x06counts\"\xa1\x01\n" +
 	"\x14MailInboxPreferences\x12E\n" +
-	"\aentries\x18\x01 \x03(\v2+.urnetwork.sidecar.MailInboxPreferenceEntryR\aentries\"\xb0\x01\n" +
+	"\aentries\x18\x01 \x03(\v2+.urnetwork.sidecar.MailInboxPreferenceEntryR\aentries\x12B\n" +
+	"\areports\x18\x02 \x01(\v2(.urnetwork.sidecar.MailReportPreferencesR\areports\"\xb0\x01\n" +
 	"\x18MailInboxPreferenceEntry\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12(\n" +
 	"\x10exclude_from_all\x18\x03 \x01(\bR\x0eexcludeFromAll\x12-\n" +
-	"\x12mute_notifications\x18\x04 \x01(\bR\x11muteNotifications*\xb0\x01\n" +
+	"\x12mute_notifications\x18\x04 \x01(\bR\x11muteNotifications\"\x7f\n" +
+	"\x15MailReportPreferences\x12\x1f\n" +
+	"\vnetwork_off\x18\x01 \x01(\bR\n" +
+	"networkOff\x12\x1f\n" +
+	"\vprovider_on\x18\x02 \x01(\bR\n" +
+	"providerOn\x12$\n" +
+	"\x0enotice_time_ms\x18\x03 \x01(\x04R\fnoticeTimeMs*\xb0\x01\n" +
 	"\n" +
 	"SpfVerdict\x12\x1b\n" +
 	"\x17SPF_VERDICT_UNSPECIFIED\x10\x00\x12\f\n" +
@@ -4188,7 +4397,11 @@ const file_protocol_mail_proto_rawDesc = "" +
 	" VAULT_TOTP_ALGORITHM_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fVAULT_TOTP_SHA1\x10\x01\x12\x15\n" +
 	"\x11VAULT_TOTP_SHA256\x10\x02\x12\x15\n" +
-	"\x11VAULT_TOTP_SHA512\x10\x03*V\n" +
+	"\x11VAULT_TOTP_SHA512\x10\x03*v\n" +
+	"\x10MailForwardPause\x12\"\n" +
+	"\x1eMAIL_FORWARD_PAUSE_UNSPECIFIED\x10\x00\x12\x1e\n" +
+	"\x1aMAIL_FORWARD_PAUSE_REFUSED\x10\x01\x12\x1e\n" +
+	"\x1aMAIL_FORWARD_PAUSE_STOPPED\x10\x02*V\n" +
 	"\fMailSendMode\x12\x1e\n" +
 	"\x1aMAIL_SEND_MODE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eMAIL_SEND_BDAT\x10\x01\x12\x12\n" +
@@ -4217,8 +4430,8 @@ func file_protocol_mail_proto_rawDescGZIP() []byte {
 	return file_protocol_mail_proto_rawDescData
 }
 
-var file_protocol_mail_proto_enumTypes = make([]protoimpl.EnumInfo, 14)
-var file_protocol_mail_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
+var file_protocol_mail_proto_enumTypes = make([]protoimpl.EnumInfo, 15)
+var file_protocol_mail_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
 var file_protocol_mail_proto_goTypes = []any{
 	(SpfVerdict)(0),                  // 0: urnetwork.sidecar.SpfVerdict
 	(DkimVerdict)(0),                 // 1: urnetwork.sidecar.DkimVerdict
@@ -4232,91 +4445,95 @@ var file_protocol_mail_proto_goTypes = []any{
 	(MailFlagKind)(0),                // 9: urnetwork.sidecar.MailFlagKind
 	(VaultEntryState)(0),             // 10: urnetwork.sidecar.VaultEntryState
 	(VaultTotpAlgorithm)(0),          // 11: urnetwork.sidecar.VaultTotpAlgorithm
-	(MailSendMode)(0),                // 12: urnetwork.sidecar.MailSendMode
-	(MailOutcomeKind)(0),             // 13: urnetwork.sidecar.MailOutcomeKind
-	(*MailIngress)(nil),              // 14: urnetwork.sidecar.MailIngress
-	(*MailAuthEvidence)(nil),         // 15: urnetwork.sidecar.MailAuthEvidence
-	(*AuthLimits)(nil),               // 16: urnetwork.sidecar.AuthLimits
-	(*SpfResult)(nil),                // 17: urnetwork.sidecar.SpfResult
-	(*DkimResult)(nil),               // 18: urnetwork.sidecar.DkimResult
-	(*DmarcResult)(nil),              // 19: urnetwork.sidecar.DmarcResult
-	(*ArcSet)(nil),                   // 20: urnetwork.sidecar.ArcSet
-	(*ArcResult)(nil),                // 21: urnetwork.sidecar.ArcResult
-	(*MailHint)(nil),                 // 22: urnetwork.sidecar.MailHint
-	(*MailDeposit)(nil),              // 23: urnetwork.sidecar.MailDeposit
-	(*MailAddress)(nil),              // 24: urnetwork.sidecar.MailAddress
-	(*MailBurner)(nil),               // 25: urnetwork.sidecar.MailBurner
-	(*MailBurned)(nil),               // 26: urnetwork.sidecar.MailBurned
-	(*IndexEntry)(nil),               // 27: urnetwork.sidecar.IndexEntry
-	(*MailAttachment)(nil),           // 28: urnetwork.sidecar.MailAttachment
-	(*MailAuthResults)(nil),          // 29: urnetwork.sidecar.MailAuthResults
-	(*MailTlsBasis)(nil),             // 30: urnetwork.sidecar.MailTlsBasis
-	(*MailIndexSegment)(nil),         // 31: urnetwork.sidecar.MailIndexSegment
-	(*MailFlagOp)(nil),               // 32: urnetwork.sidecar.MailFlagOp
-	(*MailFlagSegment)(nil),          // 33: urnetwork.sidecar.MailFlagSegment
-	(*MailGroupRef)(nil),             // 34: urnetwork.sidecar.MailGroupRef
-	(*VaultEntry)(nil),               // 35: urnetwork.sidecar.VaultEntry
-	(*VaultPasskey)(nil),             // 36: urnetwork.sidecar.VaultPasskey
-	(*VaultTotp)(nil),                // 37: urnetwork.sidecar.VaultTotp
-	(*VaultUsedAt)(nil),              // 38: urnetwork.sidecar.VaultUsedAt
-	(*MailForward)(nil),              // 39: urnetwork.sidecar.MailForward
-	(*MailReverseAlias)(nil),         // 40: urnetwork.sidecar.MailReverseAlias
-	(*MailReverseAliasKey)(nil),      // 41: urnetwork.sidecar.MailReverseAliasKey
-	(*MailBlockKey)(nil),             // 42: urnetwork.sidecar.MailBlockKey
-	(*MailRecipientApproval)(nil),    // 43: urnetwork.sidecar.MailRecipientApproval
-	(*SmtpOutboxEntry)(nil),          // 44: urnetwork.sidecar.SmtpOutboxEntry
-	(*MailOutcome)(nil),              // 45: urnetwork.sidecar.MailOutcome
-	(*MailOutcomeRecord)(nil),        // 46: urnetwork.sidecar.MailOutcomeRecord
-	(*MailRecipientProgress)(nil),    // 47: urnetwork.sidecar.MailRecipientProgress
-	(*MailProverRecord)(nil),         // 48: urnetwork.sidecar.MailProverRecord
-	(*MailSpamModel)(nil),            // 49: urnetwork.sidecar.MailSpamModel
-	(*MailInboxPreferences)(nil),     // 50: urnetwork.sidecar.MailInboxPreferences
-	(*MailInboxPreferenceEntry)(nil), // 51: urnetwork.sidecar.MailInboxPreferenceEntry
+	(MailForwardPause)(0),            // 12: urnetwork.sidecar.MailForwardPause
+	(MailSendMode)(0),                // 13: urnetwork.sidecar.MailSendMode
+	(MailOutcomeKind)(0),             // 14: urnetwork.sidecar.MailOutcomeKind
+	(*MailIngress)(nil),              // 15: urnetwork.sidecar.MailIngress
+	(*MailAuthEvidence)(nil),         // 16: urnetwork.sidecar.MailAuthEvidence
+	(*AuthLimits)(nil),               // 17: urnetwork.sidecar.AuthLimits
+	(*SpfResult)(nil),                // 18: urnetwork.sidecar.SpfResult
+	(*DkimResult)(nil),               // 19: urnetwork.sidecar.DkimResult
+	(*DmarcResult)(nil),              // 20: urnetwork.sidecar.DmarcResult
+	(*ArcSet)(nil),                   // 21: urnetwork.sidecar.ArcSet
+	(*ArcResult)(nil),                // 22: urnetwork.sidecar.ArcResult
+	(*MailHint)(nil),                 // 23: urnetwork.sidecar.MailHint
+	(*MailDeposit)(nil),              // 24: urnetwork.sidecar.MailDeposit
+	(*MailAddress)(nil),              // 25: urnetwork.sidecar.MailAddress
+	(*MailBurner)(nil),               // 26: urnetwork.sidecar.MailBurner
+	(*MailBurned)(nil),               // 27: urnetwork.sidecar.MailBurned
+	(*IndexEntry)(nil),               // 28: urnetwork.sidecar.IndexEntry
+	(*MailAttachment)(nil),           // 29: urnetwork.sidecar.MailAttachment
+	(*MailAuthResults)(nil),          // 30: urnetwork.sidecar.MailAuthResults
+	(*MailTlsBasis)(nil),             // 31: urnetwork.sidecar.MailTlsBasis
+	(*MailIndexSegment)(nil),         // 32: urnetwork.sidecar.MailIndexSegment
+	(*MailFlagOp)(nil),               // 33: urnetwork.sidecar.MailFlagOp
+	(*MailFlagSegment)(nil),          // 34: urnetwork.sidecar.MailFlagSegment
+	(*MailGroupRef)(nil),             // 35: urnetwork.sidecar.MailGroupRef
+	(*VaultEntry)(nil),               // 36: urnetwork.sidecar.VaultEntry
+	(*VaultPasskey)(nil),             // 37: urnetwork.sidecar.VaultPasskey
+	(*VaultTotp)(nil),                // 38: urnetwork.sidecar.VaultTotp
+	(*VaultUsedAt)(nil),              // 39: urnetwork.sidecar.VaultUsedAt
+	(*MailForward)(nil),              // 40: urnetwork.sidecar.MailForward
+	(*MailReverseAlias)(nil),         // 41: urnetwork.sidecar.MailReverseAlias
+	(*MailReverseAliasKey)(nil),      // 42: urnetwork.sidecar.MailReverseAliasKey
+	(*MailBlockKey)(nil),             // 43: urnetwork.sidecar.MailBlockKey
+	(*MailRecipientApproval)(nil),    // 44: urnetwork.sidecar.MailRecipientApproval
+	(*SmtpOutboxEntry)(nil),          // 45: urnetwork.sidecar.SmtpOutboxEntry
+	(*MailOutcome)(nil),              // 46: urnetwork.sidecar.MailOutcome
+	(*MailOutcomeRecord)(nil),        // 47: urnetwork.sidecar.MailOutcomeRecord
+	(*MailRecipientProgress)(nil),    // 48: urnetwork.sidecar.MailRecipientProgress
+	(*MailProverRecord)(nil),         // 49: urnetwork.sidecar.MailProverRecord
+	(*MailSpamModel)(nil),            // 50: urnetwork.sidecar.MailSpamModel
+	(*MailInboxPreferences)(nil),     // 51: urnetwork.sidecar.MailInboxPreferences
+	(*MailInboxPreferenceEntry)(nil), // 52: urnetwork.sidecar.MailInboxPreferenceEntry
+	(*MailReportPreferences)(nil),    // 53: urnetwork.sidecar.MailReportPreferences
 }
 var file_protocol_mail_proto_depIdxs = []int32{
-	17, // 0: urnetwork.sidecar.MailAuthEvidence.spf:type_name -> urnetwork.sidecar.SpfResult
-	18, // 1: urnetwork.sidecar.MailAuthEvidence.dkim:type_name -> urnetwork.sidecar.DkimResult
-	19, // 2: urnetwork.sidecar.MailAuthEvidence.dmarc:type_name -> urnetwork.sidecar.DmarcResult
-	21, // 3: urnetwork.sidecar.MailAuthEvidence.arc:type_name -> urnetwork.sidecar.ArcResult
-	16, // 4: urnetwork.sidecar.MailAuthEvidence.limits:type_name -> urnetwork.sidecar.AuthLimits
+	18, // 0: urnetwork.sidecar.MailAuthEvidence.spf:type_name -> urnetwork.sidecar.SpfResult
+	19, // 1: urnetwork.sidecar.MailAuthEvidence.dkim:type_name -> urnetwork.sidecar.DkimResult
+	20, // 2: urnetwork.sidecar.MailAuthEvidence.dmarc:type_name -> urnetwork.sidecar.DmarcResult
+	22, // 3: urnetwork.sidecar.MailAuthEvidence.arc:type_name -> urnetwork.sidecar.ArcResult
+	17, // 4: urnetwork.sidecar.MailAuthEvidence.limits:type_name -> urnetwork.sidecar.AuthLimits
 	0,  // 5: urnetwork.sidecar.SpfResult.result:type_name -> urnetwork.sidecar.SpfVerdict
 	1,  // 6: urnetwork.sidecar.DkimResult.result:type_name -> urnetwork.sidecar.DkimVerdict
 	2,  // 7: urnetwork.sidecar.DmarcResult.result:type_name -> urnetwork.sidecar.DmarcVerdict
 	3,  // 8: urnetwork.sidecar.ArcResult.cv:type_name -> urnetwork.sidecar.ArcVerdict
-	20, // 9: urnetwork.sidecar.ArcResult.sets:type_name -> urnetwork.sidecar.ArcSet
+	21, // 9: urnetwork.sidecar.ArcResult.sets:type_name -> urnetwork.sidecar.ArcSet
 	4,  // 10: urnetwork.sidecar.MailHint.kind:type_name -> urnetwork.sidecar.MailHintKind
-	14, // 11: urnetwork.sidecar.MailDeposit.ingress:type_name -> urnetwork.sidecar.MailIngress
-	15, // 12: urnetwork.sidecar.MailDeposit.evidence:type_name -> urnetwork.sidecar.MailAuthEvidence
-	27, // 13: urnetwork.sidecar.MailDeposit.merged:type_name -> urnetwork.sidecar.IndexEntry
+	15, // 11: urnetwork.sidecar.MailDeposit.ingress:type_name -> urnetwork.sidecar.MailIngress
+	16, // 12: urnetwork.sidecar.MailDeposit.evidence:type_name -> urnetwork.sidecar.MailAuthEvidence
+	28, // 13: urnetwork.sidecar.MailDeposit.merged:type_name -> urnetwork.sidecar.IndexEntry
 	5,  // 14: urnetwork.sidecar.MailAddress.kind:type_name -> urnetwork.sidecar.MailAddressKind
 	6,  // 15: urnetwork.sidecar.MailBurner.state:type_name -> urnetwork.sidecar.MailBurnerState
-	28, // 16: urnetwork.sidecar.IndexEntry.attachments:type_name -> urnetwork.sidecar.MailAttachment
-	29, // 17: urnetwork.sidecar.IndexEntry.auth_results:type_name -> urnetwork.sidecar.MailAuthResults
+	29, // 16: urnetwork.sidecar.IndexEntry.attachments:type_name -> urnetwork.sidecar.MailAttachment
+	30, // 17: urnetwork.sidecar.IndexEntry.auth_results:type_name -> urnetwork.sidecar.MailAuthResults
 	7,  // 18: urnetwork.sidecar.IndexEntry.tls_label:type_name -> urnetwork.sidecar.MailTlsLabel
-	30, // 19: urnetwork.sidecar.IndexEntry.tls_basis:type_name -> urnetwork.sidecar.MailTlsBasis
+	31, // 19: urnetwork.sidecar.IndexEntry.tls_basis:type_name -> urnetwork.sidecar.MailTlsBasis
 	0,  // 20: urnetwork.sidecar.MailAuthResults.spf:type_name -> urnetwork.sidecar.SpfVerdict
 	1,  // 21: urnetwork.sidecar.MailAuthResults.dkim:type_name -> urnetwork.sidecar.DkimVerdict
 	2,  // 22: urnetwork.sidecar.MailAuthResults.dmarc:type_name -> urnetwork.sidecar.DmarcVerdict
 	3,  // 23: urnetwork.sidecar.MailAuthResults.arc:type_name -> urnetwork.sidecar.ArcVerdict
 	8,  // 24: urnetwork.sidecar.MailTlsBasis.rule:type_name -> urnetwork.sidecar.MailTlsRule
-	27, // 25: urnetwork.sidecar.MailIndexSegment.entries:type_name -> urnetwork.sidecar.IndexEntry
+	28, // 25: urnetwork.sidecar.MailIndexSegment.entries:type_name -> urnetwork.sidecar.IndexEntry
 	9,  // 26: urnetwork.sidecar.MailFlagOp.op:type_name -> urnetwork.sidecar.MailFlagKind
-	32, // 27: urnetwork.sidecar.MailFlagSegment.ops:type_name -> urnetwork.sidecar.MailFlagOp
-	37, // 28: urnetwork.sidecar.VaultEntry.totp:type_name -> urnetwork.sidecar.VaultTotp
-	38, // 29: urnetwork.sidecar.VaultEntry.used_at:type_name -> urnetwork.sidecar.VaultUsedAt
+	33, // 27: urnetwork.sidecar.MailFlagSegment.ops:type_name -> urnetwork.sidecar.MailFlagOp
+	38, // 28: urnetwork.sidecar.VaultEntry.totp:type_name -> urnetwork.sidecar.VaultTotp
+	39, // 29: urnetwork.sidecar.VaultEntry.used_at:type_name -> urnetwork.sidecar.VaultUsedAt
 	10, // 30: urnetwork.sidecar.VaultEntry.state:type_name -> urnetwork.sidecar.VaultEntryState
-	36, // 31: urnetwork.sidecar.VaultEntry.passkey:type_name -> urnetwork.sidecar.VaultPasskey
+	37, // 31: urnetwork.sidecar.VaultEntry.passkey:type_name -> urnetwork.sidecar.VaultPasskey
 	11, // 32: urnetwork.sidecar.VaultTotp.algorithm:type_name -> urnetwork.sidecar.VaultTotpAlgorithm
-	12, // 33: urnetwork.sidecar.MailOutcome.mode:type_name -> urnetwork.sidecar.MailSendMode
-	13, // 34: urnetwork.sidecar.MailOutcome.outcome:type_name -> urnetwork.sidecar.MailOutcomeKind
-	45, // 35: urnetwork.sidecar.MailOutcomeRecord.outcomes:type_name -> urnetwork.sidecar.MailOutcome
-	47, // 36: urnetwork.sidecar.MailOutcomeRecord.recipient_progress:type_name -> urnetwork.sidecar.MailRecipientProgress
-	51, // 37: urnetwork.sidecar.MailInboxPreferences.entries:type_name -> urnetwork.sidecar.MailInboxPreferenceEntry
-	38, // [38:38] is the sub-list for method output_type
-	38, // [38:38] is the sub-list for method input_type
-	38, // [38:38] is the sub-list for extension type_name
-	38, // [38:38] is the sub-list for extension extendee
-	0,  // [0:38] is the sub-list for field type_name
+	12, // 33: urnetwork.sidecar.MailForward.pause:type_name -> urnetwork.sidecar.MailForwardPause
+	13, // 34: urnetwork.sidecar.MailOutcome.mode:type_name -> urnetwork.sidecar.MailSendMode
+	14, // 35: urnetwork.sidecar.MailOutcome.outcome:type_name -> urnetwork.sidecar.MailOutcomeKind
+	46, // 36: urnetwork.sidecar.MailOutcomeRecord.outcomes:type_name -> urnetwork.sidecar.MailOutcome
+	48, // 37: urnetwork.sidecar.MailOutcomeRecord.recipient_progress:type_name -> urnetwork.sidecar.MailRecipientProgress
+	52, // 38: urnetwork.sidecar.MailInboxPreferences.entries:type_name -> urnetwork.sidecar.MailInboxPreferenceEntry
+	53, // 39: urnetwork.sidecar.MailInboxPreferences.reports:type_name -> urnetwork.sidecar.MailReportPreferences
+	40, // [40:40] is the sub-list for method output_type
+	40, // [40:40] is the sub-list for method input_type
+	40, // [40:40] is the sub-list for extension type_name
+	40, // [40:40] is the sub-list for extension extendee
+	0,  // [0:40] is the sub-list for field type_name
 }
 
 func init() { file_protocol_mail_proto_init() }
@@ -4329,8 +4546,8 @@ func file_protocol_mail_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_mail_proto_rawDesc), len(file_protocol_mail_proto_rawDesc)),
-			NumEnums:      14,
-			NumMessages:   38,
+			NumEnums:      15,
+			NumMessages:   39,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

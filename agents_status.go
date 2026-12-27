@@ -4,17 +4,18 @@
 // member's agents repo, versionless (DESIGN §11.7), so only the newest stands, written mechanically with no model call:
 //
 //	{"state": "working|waiting|idle|blocked|offline", "activity": "<= 200 chars", "task": "<= 120 chars",
-//	 "updated": "<RFC 3339, UTC>", "run_id": "<32 hex>" | "", "stopped": true, "work": <optional bounded plan>}
+//	 "updated": "<RFC 3339, UTC>", "run_id": "<32 hex>" | "", "stopped": true, "deadline": "<RFC 3339, UTC>",
+//	 "first_pass": "3/5|ready|overdue", "work": <optional bounded plan>}
 //
 // stopped is there only for an agent that was stopped and has had no prompt since, which its person's message doesn't
-// start (owner decision 1477).
+// start (owner decision 1477). The clock stands only while the run has a deadline (§35.5; agents_status_deadline.go).
 //
 // A plan can include needs_you and oldest. Without a plan, a positive count and its oldest wait can
 // appear in work_waits. Both use the same sealed file, writer and minute gate (QD-1862, QD-2082).
 //
 //	write     AgentsClient.WriteStatus, by the card's own sidecar alone (agentsReaderCheck's writer), its push sealing
-//	          the agent's id and the run's tainted bit; EvsWriteOptions{Versioning: off}, which format 2's gate makes
-//	          versionless and which outside the gate keeps every version. A write that loses a versionless race
+//	          the agent's id and the run's tainted bit; EvsWriteOptions{Versioning: off}. The card is kept from one write to the next and
+//	          read again once it moved (agents_cards_kept.go). A write that loses a versionless race
 //	          (ErrEvsVersionlessConflict) is never written again over the winner: the next note writes anew
 //	when      AgentStatusWriter, one a network, whose goroutine writes a noted status at most once a
 //	          SkillSettings.StatusMinInterval, the newest note winning, and while a run stays open writes its last
@@ -22,6 +23,11 @@
 //	          from the Harness's turn hooks (a turn's start and end, ordinary settlement, and tool execution including approval waits)
 //	          and from ur hook (mcp/hook.go: SessionStart, PreToolUse, Stop), and return at once: no hook waits on a
 //	          write
+//	again     a note whose write fails is written a StatusMinInterval later unless a newer one came, since an agent that
+//	          waits sends no other. One that lost a versionless race is, only where the Harness measures its run's
+//	          state anew for the write. Neither is once it is OfflineAfter old, when it would read offline anyway
+//	retired   an agent that works on after its card retired (agents_retire.go), its device away for so long or its
+//	          harness not started, has the card stand again with its next status (AgentsClient.standAgain)
 //	read      held to the card's own sidecar as cards are (agentsReaderCheck): the newest version that sidecar
 //	          pushed, every other passed over and alarmed once a push; a status older than SkillSettings.OfflineAfter
 //	          reads offline, the clearly intended reading of "whose sidecar holds no live client", since no reader sees
@@ -50,6 +56,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/urnetwork/connect"
 )
 
 // What a status says an agent is doing (§20.6).
@@ -100,10 +108,17 @@ type AgentStatus struct {
 	// The agent was stopped and has had no prompt since: until then nothing starts a turn of it, a message of its
 	// person's neither.
 	Stopped bool
+	// When the run is due, zero for a run with no deadline.
+	Deadline time.Time
+	// How far the run's first pass is: ready, overdue or its checked items of its items ("3/5"), "" for none yet and
+	// for a run with no deadline.
+	FirstPass string
 	// The current reported plan for the person's views, when present.
 	Work *AgentWorkSnapshot `json:"work,omitempty"`
 	// Only in the absence of a status plan, including before the first reported goal.
 	WorkWaits *AgentStatusWaits `json:"work_waits,omitempty"`
+	// What the run's own check found when it last ended, nil while it works and for a harness that checks nothing.
+	Check *AgentStatusCheck `json:"check,omitempty"`
 }
 
 // The status as its file's bytes, in §20.6's field order.
@@ -114,8 +129,11 @@ type agentStatusWire struct {
 	Updated   string            `json:"updated"`
 	RunId     string            `json:"run_id"`
 	Stopped   bool              `json:"stopped,omitempty"`
+	Deadline  string            `json:"deadline,omitempty"`
+	FirstPass string            `json:"first_pass,omitempty"`
 	Work      json.RawMessage   `json:"work,omitempty"`
 	WorkWaits *AgentStatusWaits `json:"work_waits,omitempty"`
+	Check     *AgentStatusCheck `json:"check,omitempty"`
 }
 
 // The optional member's overhead in a status whose earlier fields are present.
@@ -175,7 +193,11 @@ func EncodeAgentStatus(status *AgentStatus, settings *SkillSettings) ([]byte, er
 		Updated:   agentCardTimeText(status.Updated),
 		RunId:     agentCardIdText(status.RunId),
 		Stopped:   status.Stopped,
+		FirstPass: status.FirstPass,
 		WorkWaits: status.WorkWaits,
+	}
+	if !status.Deadline.IsZero() {
+		wire.Deadline = agentCardTimeText(status.Deadline)
 	}
 	if status.Work != nil {
 		work, err := json.Marshal(status.Work)
@@ -184,6 +206,7 @@ func EncodeAgentStatus(status *AgentStatus, settings *SkillSettings) ([]byte, er
 		}
 		wire.Work = work
 	}
+	wire.Check = status.Check
 	encoded := bytes.Buffer{}
 	encoder := json.NewEncoder(&encoded)
 	encoder.SetEscapeHTML(false)
@@ -245,11 +268,27 @@ func ParseAgentStatus(data []byte, settings *SkillSettings) (*AgentStatus, error
 	if status.RunId, err = parseAgentCardId(wire.RunId, "run_id", true); err != nil {
 		return nil, fmt.Errorf("%w: run_id", ErrAgentStatusInvalid)
 	}
+	if status.Deadline, err = parseAgentCardTime(wire.Deadline, "deadline", true); err != nil ||
+		!status.Deadline.IsZero() && status.RunId == (Id{}) {
+		return nil, fmt.Errorf("%w: deadline", ErrAgentStatusInvalid)
+	}
+	if wire.FirstPass != "" {
+		if status.Deadline.IsZero() || !agentFirstPassValid(wire.FirstPass) {
+			return nil, fmt.Errorf("%w: first_pass", ErrAgentStatusInvalid)
+		}
+		status.FirstPass = wire.FirstPass
+	}
 	if wire.WorkWaits != nil {
 		if workByteCount != 0 || status.RunId == (Id{}) || !wire.WorkWaits.valid() {
 			return nil, fmt.Errorf("%w: work_waits", ErrAgentStatusInvalid)
 		}
 		status.WorkWaits = wire.WorkWaits
+	}
+	if wire.Check != nil {
+		if status.RunId == (Id{}) || !wire.Check.valid(settings) {
+			return nil, fmt.Errorf("%w: check", ErrAgentStatusInvalid)
+		}
+		status.Check = wire.Check
 	}
 	if workByteCount != 0 {
 		if status.RunId == (Id{}) || json.Unmarshal(wire.Work, &status.Work) != nil || !agentStatusWorkValid(status.Work, workSettings) {
@@ -339,10 +378,26 @@ func agentStatusWorkItemsValid(items *agentWorkItemSummary, settings *AgentWorkS
 // writer's base status and as much of its work as fits that limit.
 func encodeCompatibleAgentStatus(status *AgentStatus, settings *SkillSettings) ([]byte, error) {
 	base := *status
-	base.Work, base.WorkWaits = nil, nil
+	base.Work, base.WorkWaits, base.Check = nil, nil, nil
+	base.Deadline, base.FirstPass = time.Time{}, ""
 	data, err := EncodeAgentStatus(&base, settings)
 	if err != nil {
 		return nil, err
+	}
+	if !status.Deadline.IsZero() {
+		clocked := base
+		clocked.Deadline, clocked.FirstPass = status.Deadline, status.FirstPass
+		if encoded, err := EncodeAgentStatus(&clocked, settings); err == nil {
+			base, data = clocked, encoded
+		}
+	}
+	if status.Check != nil {
+		// how the run ended comes before its plan, and the older fields before both
+		checked := base
+		checked.Check = status.Check
+		if encoded, err := EncodeAgentStatus(&checked, settings); err == nil {
+			base, data = checked, encoded
+		}
 	}
 	waits := status.WorkWaits
 	if status.Work != nil {
@@ -442,7 +497,41 @@ type AgentStatusWrite struct {
 // The card a status or summary write is made for: standing, unretired and this sidecar's own agent's, never the
 // person's me.
 func (self *AgentsClient) ownCard(ctx context.Context, place *agentsPlace, name AgentName) (*AgentCardRead, error) {
-	read, err := self.readCard(ctx, place, name)
+	return self.ownCardRead(place, name, func(name AgentName) (*AgentCardRead, error) { return self.readCard(ctx, place, name) })
+}
+
+// ownCard for a status write, whose card is kept from one write to the next: this device writes the statuses of all its
+// agents to the one repo, hundreds for a run with hundreds of helpers. The pass that looks for cards that moved also
+// spares the write the pushes it has checked itself (agents_cards_kept.go). A write beside another reads the card for
+// itself.
+func (self *AgentsClient) statusCard(ctx context.Context, place *agentsPlace, name AgentName) (*AgentCardRead, error) {
+	select {
+	case self.statusCardsToken <- struct{}{}:
+		defer func() { <-self.statusCardsToken }()
+		read, err := self.ownCardRead(place, name, self.statusCards.cardReader(ctx, place))
+		if err == nil {
+			self.statusCards.raiseStatus(place, agentStatusPath(name))
+		}
+		return read, err
+	default:
+		return self.ownCardRead(place, name, self.cardReader(ctx, place))
+	}
+}
+
+// Notes for statusCard's next pass that this device wrote name's status. A write beside another notes nothing, and the
+// file's next write reads it from its own last read.
+func (self *AgentsClient) statusWritten(name AgentName) {
+	select {
+	case self.statusCardsToken <- struct{}{}:
+		defer func() { <-self.statusCardsToken }()
+		self.statusCards.statusWritten(agentStatusPath(name))
+	default:
+	}
+}
+
+// ownCard as readCard reads it.
+func (self *AgentsClient) ownCardRead(place *agentsPlace, name AgentName, readCard func(name AgentName) (*AgentCardRead, error)) (*AgentCardRead, error) {
+	read, err := readCard(name)
 	if err != nil {
 		return nil, err
 	}
@@ -473,7 +562,7 @@ func (self *AgentsClient) writeStatus(ctx context.Context, write *AgentStatusWri
 	if err != nil {
 		return false, err
 	}
-	read, err := self.ownCard(ctx, place, write.Name)
+	read, err := self.statusCard(ctx, place, write.Name)
 	if err != nil {
 		return false, err
 	}
@@ -497,6 +586,9 @@ func (self *AgentsClient) writeStatus(ctx context.Context, write *AgentStatusWri
 		Tainted: write.Tainted,
 	})
 	testHookBarrier(agentsStatusWriteAfter, key)
+	if err == nil {
+		self.statusWritten(write.Name)
+	}
 	if agentsWriteConflict(err) && !errors.Is(err, ErrEvsVersionlessConflict) {
 		// another write of the path landed between the plan's read and the push: lost, as a versionless race is
 		return true, fmt.Errorf("%w: %w", ErrEvsVersionlessConflict, err)
@@ -519,6 +611,8 @@ type AgentStatusRead struct {
 	Provenance      *EvsPushProvenance
 	// Whether the text is trusted on IC-12's terms (agentsTextTrusted).
 	Trusted bool
+	// For a model, a newer status waits for the sponsor's release (AgentsClient.ReadAgents).
+	Held bool
 	// The versions passed over, each alarmed once a push, newest first.
 	PassedOver []uint64
 }
@@ -530,20 +624,34 @@ func (self *AgentStatusRead) stopped() bool {
 
 // The status of card's agent in memberId's agents repo: its newest version its writer pushed (see the file header),
 // each other version passed over through alarm. A path evs shows nothing of, or whose newest kept version's content evs
-// no longer serves, reads as no status.
+// no longer serves, reads as no status. A version its writer replaced between the listing and its content is read again
+// from a fresh listing, at most SkillSettings.StatusReadRestartCount times, while each listing shows a newer one.
 func agentsReadStatus(ctx context.Context, repo AgentsRepoAccess, authority AgentsAuthority, memberId Id, card *AgentCard,
 	settings *SkillSettings, now time.Time, alarm func(version *EvsHistoryVersion)) (*AgentStatusRead, error) {
+	replaced := uint64(0)
+	for attempt := 0; ; attempt += 1 {
+		read, gone, err := agentsReadListedStatus(ctx, repo, authority, memberId, card, settings, now, alarm)
+		if err != nil || gone == 0 || gone == replaced || settings.StatusReadRestartCount <= attempt {
+			return read, err
+		}
+		replaced = gone
+	}
+}
+
+// One listing's status, and the listing's newest version where evs no longer held its content.
+func agentsReadListedStatus(ctx context.Context, repo AgentsRepoAccess, authority AgentsAuthority, memberId Id, card *AgentCard,
+	settings *SkillSettings, now time.Time, alarm func(version *EvsHistoryVersion)) (*AgentStatusRead, uint64, error) {
 	read := &AgentStatusRead{}
 	if card == nil || card.Person() {
-		return read, nil
+		return read, 0, nil
 	}
 	path := agentStatusPath(card.Name)
 	history, err := repo.History(ctx, &EvsReadArgs{Path: path})
 	if errors.Is(err, ErrEvsPathAbsent) {
-		return read, nil
+		return read, 0, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	for i, version := range history.Versions {
 		if settings.SummaryHistoryMaxCount <= i {
@@ -559,8 +667,11 @@ func agentsReadStatus(ctx context.Context, repo AgentsRepoAccess, authority Agen
 		buffer := &agentCardBuffer{maxByteCount: agentStatusReadByteCount(settings)}
 		info, err := repo.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version, Provenance: true}, buffer)
 		if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsCollected) {
-			// a versionless version replaced and collected: its successor was passed over, so none stands
-			return read, nil
+			// a versionless version replaced and collected: none stands where its successor was passed over
+			if len(read.PassedOver) != 0 {
+				return read, 0, nil
+			}
+			return read, version.Version, nil
 		}
 		if errors.Is(err, errAgentCardOversize) {
 			read.PassedOver = append(read.PassedOver, version.Version)
@@ -570,7 +681,7 @@ func agentsReadStatus(ctx context.Context, repo AgentsRepoAccess, authority Agen
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		status, err := ParseAgentStatus(buffer.data, settings)
 		if err != nil {
@@ -590,9 +701,9 @@ func agentsReadStatus(ctx context.Context, repo AgentsRepoAccess, authority Agen
 			read.State = AgentStateOffline
 		}
 		read.Trusted = agentsTextTrusted(authority, memberId, version.SignerSidecarId, read.Provenance)
-		return read, nil
+		return read, 0, nil
 	}
-	return read, nil
+	return read, 0, nil
 }
 
 // The status of the agent at name, held to its writer: no status where none stands.
@@ -658,6 +769,9 @@ type agentStatusLine struct {
 	// refreshed while open, until done closes
 	open bool
 	done <-chan struct{}
+	// the run whose newest write failed, and why; none once a write lands
+	failedRunId Id
+	failure     error
 	// another network's agent, or one that is not this sidecar's: left alone
 	foreign bool
 	// Native calls of one run, true while the gate actually holds them for approval.
@@ -712,6 +826,8 @@ type AgentStatusWriter struct {
 	cancel   context.CancelFunc
 	wake     chan struct{}
 	done     chan struct{}
+	// Notified once a write's outcome stands on its line.
+	settled *connect.Monitor
 
 	stateLock sync.Mutex
 	lines     map[AgentName]*agentStatusLine
@@ -778,6 +894,7 @@ func newAgentStatusWriter(client func() (*AgentsClient, error), settings *SkillS
 		cancel:   cancel,
 		wake:     make(chan struct{}, 1),
 		done:     make(chan struct{}),
+		settled:  connect.NewMonitor(),
 		lines:    map[AgentName]*agentStatusLine{},
 	}
 	go writer.run()
@@ -887,6 +1004,40 @@ func (self *AgentStatusWriter) releaseRun(name AgentName, runId Id) {
 	}
 }
 
+// Waits until a status of name's run is written: another device reads it before it starts a child of that run, and the
+// write lags the turn that noted it, by the time it takes or, soon after a run before, by StatusMinInterval. Nil as
+// well where the writer holds no note of the run, so that no write is to come. A write that failed is the answer, though
+// it may be tried again.
+func (self *AgentStatusWriter) AwaitRun(ctx context.Context, name AgentName, runId Id) error {
+	for {
+		settled := self.settled.NotifyChannel()
+		waits, err := func() (bool, error) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			line := self.lines[name]
+			switch {
+			case line == nil, line.foreign, runId == Id{}, line.latest == nil || line.latest.RunId != runId:
+				return false, nil
+			case line.last != nil && line.last.RunId == runId:
+				return false, nil
+			case line.failedRunId == runId:
+				return false, line.failure
+			}
+			return true, nil
+		}()
+		if !waits {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-self.done:
+			return ErrSidecarClosed
+		case <-settled:
+		}
+	}
+}
+
 // One write the goroutine makes, taken from a line under the lock.
 type agentStatusJob struct {
 	name             AgentName
@@ -948,6 +1099,7 @@ func (self *AgentStatusWriter) takeDue(now time.Time) ([]*agentStatusJob, time.T
 func (self *AgentStatusWriter) settle(job *agentStatusJob, err error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	defer self.settled.NotifyAll()
 	line := self.lines[job.name]
 	if line == nil {
 		return
@@ -960,8 +1112,10 @@ func (self *AgentStatusWriter) settle(job *agentStatusJob, err error) {
 	}
 	if job.statusPublished {
 		line.last, line.lastTainted = job.status, job.tainted
+		line.failedRunId, line.failure = Id{}, nil
 		return
 	}
+	line.failedRunId, line.failure = job.status.RunId, err
 	switch {
 	case errors.Is(err, ErrAgentCardAbsent), errors.Is(err, ErrAgentsNotWriter):
 		// no card of this sidecar's at the name in this network: another network's agent, left alone here. A network
@@ -973,10 +1127,38 @@ func (self *AgentStatusWriter) settle(job *agentStatusJob, err error) {
 		line.pending, line.pendingToolRun, line.pendingSummary = nil, nil, nil
 		line.waitingToolCalls = nil
 		line.work = nil
+	case self.writesAgainWithLock(line, job, err):
+		line.pending, line.pendingTainted, line.pendingToolRun = job.status, job.tainted, job.toolRun
+		if line.pendingSummary == nil {
+			line.pendingSummary = job.summary
+		}
+		if line.register == nil {
+			line.register = job.register
+		}
+		if line.work == nil {
+			line.work = job.work
+		}
 	}
 }
 
-// One job: the registration first where the agent has no card, then the status, then a mechanical summary.
+// Whether a note whose write failed goes back on its line (see the file header).
+func (self *AgentStatusWriter) writesAgainWithLock(line *agentStatusLine, job *agentStatusJob, err error) bool {
+	switch {
+	case err == nil, job.refresh, line.pending != nil:
+		return false
+	case errors.Is(err, ErrAgentReposOff), errors.Is(err, ErrAgentsRepoAbsent):
+		// nowhere to write yet: the next note tries
+		return false
+	case errors.Is(err, ErrEvsVersionlessConflict) && job.work == nil:
+		return false
+	case job.work != nil && line.cardId != job.work.agentId:
+		return false
+	}
+	return self.clock.Now().Sub(job.status.Updated) < self.settings.OfflineAfter
+}
+
+// One job: the registration first where the agent has no card, or its retired card set standing, then the status, then a
+// mechanical summary.
 func (self *AgentStatusWriter) write(job *agentStatusJob) error {
 	ctx := self.ctx
 	client, err := self.client()
@@ -998,10 +1180,13 @@ func (self *AgentStatusWriter) write(job *agentStatusJob) error {
 			now := native.harness.clock.Now()
 			member, _, _ := native.workMember(now)
 			if job.toolRun == nil {
-				status.State = member.Busy
-				status.Activity = AgentStatusText(member.Activity, self.settings.StatusActivityCharCount)
+				state, activity := agentsMemberState(member)
+				status.State, status.Activity = state, AgentStatusText(activity, self.settings.StatusActivityCharCount)
 			}
 			status.Stopped = native.wasStopped()
+			// a run that ended since the note says so in this write
+			status.Check = native.statusCheck(status.RunId, self.settings)
+			native.noteStatusClock(&status)
 			native.projectWorkSnapshot(snapshot, now)
 			if member.RunId == status.RunId && status.RunId != (Id{}) {
 				waits = agentStatusObservedWaits(&member)
@@ -1024,13 +1209,20 @@ func (self *AgentStatusWriter) write(job *agentStatusJob) error {
 			job.statusReturnedAt = self.clock.Now()
 		}
 		job.statusPublished = attempted && err == nil
-		job.status, job.tainted = write.Status, write.Tainted
+		if job.statusPublished {
+			job.status, job.tainted = write.Status, write.Tainted
+		}
 		return err
 	}
 	err = putStatus()
-	if errors.Is(err, ErrAgentCardAbsent) && job.register != nil {
-		if _, registerErr := client.Register(ctx, job.register); registerErr != nil {
-			return registerErr
+	if errors.Is(err, ErrAgentCardAbsent) {
+		if job.register != nil {
+			_, err = client.Register(ctx, job.register)
+		} else {
+			err = client.standAgain(ctx, job.name, write.agentId)
+		}
+		if err != nil {
+			return err
 		}
 		err = putStatus()
 	}
@@ -1107,7 +1299,9 @@ type agentsTurnHook struct {
 // One agent's summary clock and where its end is heard.
 type agentsTurnClock struct {
 	clock *AgentSummaryClock
-	done  <-chan struct{}
+	// the id its card carries, which the sidecar keeps for the agent's name; zero for an agent with no card
+	cardId Id
+	done   <-chan struct{}
 }
 
 // The turn hook, including the per-agent summary clocks.
@@ -1162,21 +1356,30 @@ func agentsTurnStatusNote(agent HarnessAgent, writer *AgentStatusWriter, run *Ha
 		runId = run.Id()
 	}
 	var work *agentStatusWork
+	var check *AgentStatusCheck
+	if native, ok := agent.(*harnessAgent); ok {
+		check = native.statusCheck(runId, writer.settings)
+	}
 	if native, ok := agent.(*harnessAgent); ok && native.harness != nil && run != nil && native.statusCardId != (Id{}) {
 		if owner, bound := native.statusWriter(); bound && owner == writer {
 			work = &agentStatusWork{agentId: native.statusCardId, run: run, settings: native.harness.workSettings(), agent: native}
 		}
 	}
+	status := &AgentStatus{
+		State:    state,
+		Activity: AgentStatusText(activity, writer.settings.StatusActivityCharCount),
+		Updated:  writer.clock.Now(),
+		RunId:    runId,
+		Check:    check,
+	}
+	if native, ok := agent.(*harnessAgent); ok {
+		native.noteStatusClock(status)
+	}
 	return &AgentStatusNote{
-		Name: name,
-		Status: &AgentStatus{
-			State:    state,
-			Activity: AgentStatusText(activity, writer.settings.StatusActivityCharCount),
-			Updated:  writer.clock.Now(),
-			RunId:    runId,
-		},
-		Done: harnessAgentDone(agent),
-		work: work,
+		Name:   name,
+		Status: status,
+		Done:   harnessAgentDone(agent),
+		work:   work,
 	}
 }
 
@@ -1187,19 +1390,29 @@ func (self *agentsTurnHook) note(agent HarnessAgent, state AgentState, activity 
 
 // A native report is another reason to write status, through the same minute gate.
 func (self *agentsTurnHook) noteWork(agent *harnessAgent) {
-	member, _, _ := agent.workMember(agent.harness.clock.Now())
-	self.noteStatus(agent, member.Busy, member.Activity, nil, true)
+	state, activity := agentsMeasuredState(agent)
+	self.noteStatus(agent, state, activity, nil, true)
 }
 
-// Native states follow observed work even when a turn is queued or waiting. An idle agent reads "idle", as every other
-// writer's idle note does.
+// Native states follow observed work even when a turn is queued or waiting.
 func (self *agentsTurnHook) noteMeasured(agent *harnessAgent, summary *AgentSummary) {
+	state, activity := agentsMeasuredState(agent)
+	self.noteStatus(agent, state, activity, summary, false)
+}
+
+// The agent's measured state and what it does.
+func agentsMeasuredState(agent *harnessAgent) (AgentState, string) {
 	member, _, _ := agent.workMember(agent.harness.clock.Now())
-	activity := member.Activity
-	if member.Busy == AgentStateIdle && activity == "" {
-		activity = "idle"
+	return agentsMemberState(member)
+}
+
+// The state and words of a status that says what member measured. An idle agent reads "idle", as every other writer's
+// idle note does.
+func agentsMemberState(member AgentWorkMember) (AgentState, string) {
+	if member.Busy == AgentStateIdle && member.Activity == "" {
+		return member.Busy, "idle"
 	}
-	self.noteStatus(agent, member.Busy, activity, summary, false)
+	return member.Busy, member.Activity
 }
 
 // Routes native work only to its actual network's writer.
@@ -1230,14 +1443,19 @@ func (self *agentsTurnHook) noteStatus(agent HarnessAgent, state AgentState, act
 		if err != nil {
 			continue
 		}
+		status := &AgentStatus{
+			State:    state,
+			Activity: AgentStatusText(activity, writer.settings.StatusActivityCharCount),
+			Updated:  writer.clock.Now(),
+			RunId:    runId,
+		}
+		if native, ok := agent.(*harnessAgent); ok {
+			status.Check = native.statusCheck(runId, writer.settings)
+			native.noteStatusClock(status)
+		}
 		writer.note(&AgentStatusNote{
-			Name: name,
-			Status: &AgentStatus{
-				State:    state,
-				Activity: AgentStatusText(activity, writer.settings.StatusActivityCharCount),
-				Updated:  writer.clock.Now(),
-				RunId:    runId,
-			},
+			Name:    name,
+			Status:  status,
 			Tainted: tainted,
 			Done:    harnessAgentDone(agent),
 			Summary: summary,
@@ -1254,6 +1472,19 @@ func (self *harnessAgent) statusWriter() (*AgentStatusWriter, bool) {
 	}
 	writer, _ := skill.statusWriter()
 	return writer, true
+}
+
+// Waits until the agent's own status writer has written a status of its run, where that writer has one to write.
+func (self *harnessAgent) awaitRunStatus(ctx context.Context) error {
+	writer, _ := self.statusWriter()
+	if writer == nil {
+		return nil
+	}
+	name, err := ParseAgentName(self.name, writer.settings)
+	if err != nil {
+		return err
+	}
+	return writer.AwaitRun(ctx, name, self.run.Id())
 }
 
 // Drops refresh state on close while allowing any due final status to write.
@@ -1288,6 +1519,9 @@ func (self *agentsTurnHook) summaryClock(agent HarnessAgent, writers []*AgentSta
 		settings = writers[0].settings
 	}
 	entry := &agentsTurnClock{clock: NewAgentSummaryClock(settings, settings.SummaryMinutes), done: harnessAgentDone(agent)}
+	if native, ok := agent.(*harnessAgent); ok {
+		entry.cardId = native.statusCardId
+	}
 	self.agentIdClocks[agent.Id()] = entry
 	return entry.clock
 }
@@ -1331,8 +1565,8 @@ func (self *agentsTurnHook) TurnEnd(agent HarnessAgent) {
 	switch {
 	case outcome.Mechanical:
 		var facts *AgentSummaryFactSet
-		if native, ok := agent.(*harnessAgent); ok {
-			facts = native.redactedSummaryFacts()
+		if teller, ok := agent.(AgentSummaryFacts); ok {
+			facts = teller.SummaryFacts()
 		}
 		summary = clock.MechanicalSummary(facts)
 	case outcome.Remind:

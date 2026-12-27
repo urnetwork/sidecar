@@ -1,6 +1,7 @@
 // §6.7's credit: BUSY when a peer's credit is short with a healthy sibling stream still running, the
-// opener's local refusal, an edge's budget growing with its streams, the process's cap, the window's
-// maximum as a share of the peer's credit, and the smaller windows above half of GOMEMLIMIT.
+// opener's local refusal, a window given again whatever a sibling holds, an edge's budget growing with its
+// streams, the process's cap, the window's maximum as a share of the peer's credit, and the smaller windows
+// above half of GOMEMLIMIT.
 
 package sidecar
 
@@ -58,6 +59,86 @@ func TestStreamBusyWhenCreditIsShortWithAHealthySibling(t *testing.T) {
 	_, again := open(6)
 	if frames, err := again.accept(); err != nil || frames.accept == nil {
 		t.Fatalf("after the sibling ended: %+v, %v", frames, err)
+	}
+}
+
+// A sibling that takes every byte of credit a stream's reader gave back leaves the stream the window it started on: its
+// peer, which spent the last one, always gets another, and once the sibling lets go the window grows again. A window
+// withheld here would come from nothing later, and the peer's writer would wait for as long as the stream stood.
+func TestStreamWindowIsGivenAgainWhateverASiblingHolds(t *testing.T) {
+	settings := testStreamSettings()
+	pair := newTestOpenStreamPair(t, settings)
+	credit := pair.acceptor.credit
+	minWindow := int(settings.StreamMinWindowByteCount)
+	// the peer spends its window, and the reader takes less than half of it, which asks for no new one
+	testStreamSend(t, pair.opener, pair.acceptor, testStreamBytes(minWindow))
+	if frames, n, err := pair.acceptor.read(make([]byte, minWindow/4)); err != nil || n != minWindow/4 || frames.window != nil {
+		t.Fatalf("read %d, window %v: %v", n, frames.window, err)
+	}
+	const step = 1024
+	siblingByteCount := int64(0)
+	for credit.commit(step) {
+		siblingByteCount += step
+	}
+	if got := testStreamDrain(t, pair.acceptor, pair.opener); len(got) != minWindow-minWindow/4 {
+		t.Fatalf("read %d of the rest", len(got))
+	}
+	for round := range 20 {
+		frames, n, err := pair.opener.write(testStreamBytes(minWindow / 2))
+		if err != nil || n != minWindow/2 {
+			t.Fatalf("round %d: the peer may send %d of its next %d B beside a sibling that holds the credit: %v", round, n, minWindow/2, err)
+		}
+		testStreamDeliver(t, pair.acceptor, frames)
+		if got := testStreamDrain(t, pair.acceptor, pair.opener); len(got) != n {
+			t.Fatalf("round %d: read %d of %d", round, len(got), n)
+		}
+	}
+	if held := credit.committed() - siblingByteCount; held < settings.StreamMinWindowByteCount {
+		t.Errorf("the stream holds %d B, less than the window it started on", held)
+	}
+
+	credit.release(siblingByteCount)
+	for range 40 {
+		testStreamSend(t, pair.opener, pair.acceptor, testStreamBytes(8000))
+		testStreamDrain(t, pair.acceptor, pair.opener)
+	}
+	if pair.acceptor.window != settings.StreamMaxWindowByteCount {
+		t.Errorf("with the credit back the window is %d, not %d", pair.acceptor.window, settings.StreamMaxWindowByteCount)
+	}
+	testStreamDeliver(t, pair.opener, pair.acceptor.reset(protocol.StreamResetCode_RST_CANCELLED))
+	if credit.committed() != 0 {
+		t.Errorf("%d B committed once the stream ended", credit.committed())
+	}
+}
+
+// The same where the stream's window had grown first: its reader takes all of it at once beside a sibling that holds
+// every other byte, so neither twice that window nor that window again has its credit. The peer still gets the window
+// the stream started on.
+func TestStreamGrownWindowFallsBackToTheOneItStartedOn(t *testing.T) {
+	settings := testStreamSettings()
+	pair := newTestOpenStreamPair(t, settings)
+	credit := pair.acceptor.credit
+	for range 40 {
+		testStreamSend(t, pair.opener, pair.acceptor, testStreamBytes(8000))
+		testStreamDrain(t, pair.acceptor, pair.opener)
+	}
+	if pair.acceptor.window != settings.StreamMaxWindowByteCount {
+		t.Fatalf("the window grew to %d", pair.acceptor.window)
+	}
+	// the peer spends that window, and the reader takes it down to its half, which asks for no new one
+	spent, half := int(pair.acceptor.maxOffset-pair.acceptor.consumedOffset), int(settings.StreamMaxWindowByteCount/2)
+	testStreamSend(t, pair.opener, pair.acceptor, testStreamBytes(spent))
+	if frames, n, err := pair.acceptor.read(make([]byte, spent-half)); err != nil || n != spent-half || frames.window != nil {
+		t.Fatalf("read %d, window %v: %v", n, frames.window, err)
+	}
+	for credit.commit(1) {
+	}
+	frames, n, err := pair.acceptor.read(make([]byte, half))
+	if err != nil || n != half {
+		t.Fatalf("read %d of the rest: %v", n, err)
+	}
+	if frames.window == nil || frames.window.GetMaxOffset() != frames.window.GetConsumedOffset()+uint64(settings.StreamMinWindowByteCount) {
+		t.Fatalf("a peer that spent its window beside a sibling that holds the credit is given %+v", frames.window)
 	}
 }
 

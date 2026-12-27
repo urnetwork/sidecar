@@ -14,7 +14,8 @@
 // (record-md-witness-carrier, QD-242). A witness learns the origin, the tree's size and when it grew.
 //
 // A witness that fails is left out of this note, and alarms log_check past WitnessMissCount misses in a row. The
-// whole step takes at most WitnessTimeout on the record's clock.
+// whole step takes at most WitnessTimeout on the record's clock, and every witness is asked at once: one that accepts
+// the call and never answers takes the others' time no more than its own, so it cannot keep their cosignatures away.
 
 package sidecar
 
@@ -29,6 +30,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // c2sp.org/tlog-witness's values.
@@ -150,10 +152,13 @@ func (self *recordLogWitnessHttp) AddCheckpoint(ctx context.Context, witnessUrl 
 	return &RecordLogWitnessAnswer{Status: response.StatusCode, Body: body}, nil
 }
 
-// Step 6 for one filed batch: each witness governing names, in order, within WitnessTimeout in all. Answers the
+// Step 6 for one filed batch: every witness governing names, all at once, within WitnessTimeout in all. Answers the
 // cosignature lines got, each verified, and their witnesses' names, and updates state's witness rows, which the
 // caller writes. A witness past WitnessMissCount misses in a row, or holding what this log does not extend, alarms.
-func (self *RecordLog) witnessNote(ctx context.Context, view *recordLogView, state *recordLogStateDocument, governing *recordLogSettings, number uint64) ([]byte, []string) {
+//
+// A ctx that ends before each answered is an error with nothing counted: a device that stops says nothing of a witness, and
+// the batch stays journaled, so that its next try asks them all for the same note again.
+func (self *RecordLog) witnessNote(ctx context.Context, view *recordLogView, state *recordLogStateDocument, governing *recordLogSettings, number uint64) ([]byte, []string, error) {
 	writer := self.record.writer
 	stepCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -167,9 +172,27 @@ func (self *RecordLog) witnessNote(ctx context.Context, view *recordLogView, sta
 	lines := []byte{}
 	names := []string{}
 	alarmed := false
-	for _, witness := range governing.witnesses {
-		row := state.witness(witness.name)
-		line, refusal, holdsOther := self.witnessOne(stepCtx, view, witness, row, batch)
+	type witnessed struct {
+		row        *recordLogWitnessDocument
+		line       []byte
+		refusal    string
+		holdsOther bool
+	}
+	answers := make([]witnessed, len(governing.witnesses))
+	var asked sync.WaitGroup
+	for i, witness := range governing.witnesses {
+		answer := &answers[i]
+		answer.row = state.witness(witness.name)
+		asked.Go(func() {
+			answer.line, answer.refusal, answer.holdsOther = self.witnessOne(stepCtx, view, witness, answer.row, batch)
+		})
+	}
+	asked.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	for i, witness := range governing.witnesses {
+		row, line, refusal, holdsOther := answers[i].row, answers[i].line, answers[i].refusal, answers[i].holdsOther
 		if line != nil {
 			row.Size, row.MissCount, row.Refusal = batch.size, 0, ""
 			lines = append(lines, line...)
@@ -189,7 +212,7 @@ func (self *RecordLog) witnessNote(ctx context.Context, view *recordLogView, sta
 		sidecarId := writer.sidecarId
 		writer.raise(SidecarRecordAlarmLogCheck, view.logId, &sidecarId)
 	}
-	return lines, names
+	return lines, names, nil
 }
 
 // One witness for one note: its cosignature line, verified, or why there is none, and whether it holds something this

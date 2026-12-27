@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -31,7 +32,6 @@ func TestDaemonSearchNamedRepoScansGrantedFileWithIndexOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitDaemonSearchReaderFormat2(t, world, writerEvs)
 	writerRepo := writerEvs.Repo(repoId)
 
 	const path, nameTerm, indexedTerm = "sanderling-survey.txt", "sanderling", "sandbar"
@@ -46,7 +46,8 @@ func TestDaemonSearchNamedRepoScansGrantedFileWithIndexOff(t *testing.T) {
 	if err != nil || refId == (sidecar.Id{}) {
 		t.Fatalf("main ref in repo %s: %s, %v", repoId, refId, err)
 	}
-	readerRepo := testDaemonGitReader(t, world, engines, writer, reader, repoId).Repo(repoId)
+	readerEvs := testDaemonGitReader(t, world, engines, writer, reader, repoId)
+	readerRepo := readerEvs.Repo(repoId)
 	listing, err := readerRepo.List(world.ctx, &sidecar.EvsReadArgs{RefName: sidecar.EvsMainRefName, Fresh: true})
 	if err != nil || listing == nil || listing.RefId != refId || listing.HeadVersion != commit.Version ||
 		!slices.ContainsFunc(listing.Entries, func(entry *sidecar.EvsListEntry) bool { return string(entry.Name) == path }) {
@@ -93,6 +94,27 @@ func TestDaemonSearchNamedRepoScansGrantedFileWithIndexOff(t *testing.T) {
 	}
 	docKey := checkDaemonSearchFileHit(t, indexed.Hits[0], network, repoId, refId, path, commit.PathVersion)
 
+	// `ur evs index <repo> status` says how far each ref is searchable, a line under its root
+	methods := urEvsIndexMethods(&testUrEvsTarget{client: readerEvs})
+	statusOf := slices.IndexFunc(methods, func(method *sidecar.DaemonMethod) bool { return method.Name == urMethodEvsIndexStatus })
+	if statusOf < 0 {
+		t.Fatal("the daemon serves no index status")
+	}
+	encoded, err := json.Marshal(&urEvsIndexParams{RepoId: repoId.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, err := methods[statusOf].Handler(world.ctx, &sidecar.DaemonCall{Params: encoded})
+	if err != nil {
+		t.Fatal(err)
+	}
+	covered := "  ref " + refId.String() + ": searchable through version "
+	if lines := shown.(*urEvsRepoReply).Lines; !slices.ContainsFunc(lines, func(line string) bool {
+		return strings.HasPrefix(line, covered) && strings.HasSuffix(line, ", 0 change(s) not yet searchable")
+	}) {
+		t.Fatalf("the status of a searched repo does not say how far it is searchable: %q", lines)
+	}
+
 	off, err := writerRepo.IndexSettings(world.ctx, &sidecar.EvsIndexSettingsArgs{Action: sidecar.EvsIndexOff})
 	if err != nil || off == nil || len(off.Roots) != 1 || off.Roots[0] == nil {
 		t.Fatalf("admin turning off the repo index: %+v, %v", off, err)
@@ -117,6 +139,12 @@ func TestDaemonSearchNamedRepoScansGrantedFileWithIndexOff(t *testing.T) {
 	}) {
 		t.Fatalf("granted reader did not verify the admin's off settings: %+v, %v", status, err)
 	}
+	// what `rg --files` and a find print: without a names partition the pushes hold every name
+	names, err := readerRepo.FileNames(world.ctx, sidecar.EvsMainRefName, false)
+	if err != nil || names.Coverage != "" || names.HeadVersion != offListing.HeadVersion ||
+		!slices.ContainsFunc(names.Files, func(file *sidecar.FileName) bool { return file.Path == path && file.Version == commit.PathVersion }) {
+		t.Fatalf("granted reader's file names with the index off: %+v, %v", names, err)
+	}
 	syncDaemonReaderRepo(t, world, client, pair.networkId, repoId)
 
 	// The ordinary head read records the verified name at the new ref pin.
@@ -140,10 +168,11 @@ func TestDaemonSearchNamedRepoScansGrantedFileWithIndexOff(t *testing.T) {
 		t.Fatalf("named-repo search did not scan the verified name: %+v", named)
 	}
 	hit := named.Hits[0]
+	// by text and not by field: the read above left this device the file's newest version, and the scan checks that
 	if hit == nil || hit.Network != network || hit.RepoId != repoId.String() || hit.Ref != refId.String() ||
 		hit.Doc.Type != "file" || hit.Doc.Key != docKey || hit.Version != file.Version ||
 		hit.Time != file.Time.UTC().Format(time.RFC3339) || hit.Source != "content" || hit.Partition != "current" ||
-		hit.Match != "confirmed" || hit.By != "field" || hit.Stub || hit.Indexer != "" {
+		hit.Match != "confirmed" || hit.By != "text" || hit.Stub || hit.Indexer != "" {
 		t.Fatalf("named scan did not identify the verified file: %+v", hit)
 	}
 	if hit.Open == nil || hit.Open.Tool != "evs_read" || hit.Open.Arguments["repo"] != repoId.String() ||

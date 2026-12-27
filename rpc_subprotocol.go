@@ -111,6 +111,11 @@ type SubprotocolEnv struct {
 	// stand, or any peer while this side holds no state, holds a restricted session rather than being refused.
 	// Nil or false keeps Pro and Team as they were.
 	RestrictedSessions func() bool
+	// Told that peer spoke on its verified session, answer for an answer to something this side sent and else a word of the
+	// peer's own: its Hello once it verified, and each whole call or answer its gate lets through, but no stream's frames.
+	// A restricted session's peer is not told of. It runs where the frame is handled, so it must not block. Nil tells
+	// nothing.
+	PeerHeard func(peer *SubprotocolPeerIdentity, answer bool)
 	// The dispatcher's side of §6.10.1 (stream_edge.go): a sidecar, the zero value, or an edge's engine,
 	// which runs no Hello and no HeadCheck and needs no Store, Binding or NetworkId.
 	Role SubprotocolRole
@@ -141,6 +146,8 @@ type Subprotocol struct {
 	sessionExporter subprotocolSessionExporterFunction
 	sessionReady    subprotocolSessionReadyFunction
 	send            subprotocolSendFunction
+	// asks for a new contract with a silent peer (stream_keepalive.go): the client's RenewContract outside internal tests
+	renewContract func(peerId connect.Id) bool
 	// ends the subscription to connect's word that an established session may have moved to a new epoch
 	// (stream_session.go)
 	removeSessionsMoved func()
@@ -190,7 +197,9 @@ type Subprotocol struct {
 	admissions SubprotocolAdmissions
 	// D-PROTO-25's predicate and the restricted peers' first-use pins (rpc_restricted.go)
 	restrictedSessions func() bool
-	restrictedPins     *firstUseIdentityPins
+	// the host's ear for its peers' words (SubprotocolEnv.PeerHeard), nil for none
+	peerHeard      func(peer *SubprotocolPeerIdentity, answer bool)
+	restrictedPins *firstUseIdentityPins
 	// core's live raise of the secure floor, 0 for none (QD-032)
 	raisedSecureFloor atomic.Uint32
 	// mutating handlers' answers (rpc_idempotency.go)
@@ -338,8 +347,9 @@ func (self *Subprotocol) Stats() SidecarSubprotocolStats {
 // The settings a sidecar's connect client runs on, set here and nowhere else (D-PROTO-6, D-PROTO-10):
 // Required, never Opportunistic or Off, so a peer that cannot seal gets no application data (I-3); C15's
 // verified key exposed on every Peer, which Hello's identity check compares (D-PROTO-13); no P2P stream
-// asked for by default, so pairs stay relay-only until P2P is tested (FS-126), the dispatcher asking for
-// one per peer only under SidecarProtocolSettings.EnablePeerP2p (peerLaneOpts); and 21842 the one id a
+// asked for by the client itself, the dispatcher asking for one per peer (FS-126; peerLaneOpts), and none
+// taken from a source outside this network, a guest of a share's among them, since it would show the one's
+// address to the other, nor a frame over one that names another source than its peer; and 21842 the one id a
 // Service-mode source reaches it on (C9). CORE-M1-08's client
 // generations and the edges' platform clients call it on the settings they build a client from. A nil
 // EncryptionSettings gets connect's defaults first.
@@ -354,14 +364,18 @@ func ApplySidecarClientSettings(clientSettings *connect.ClientSettings) {
 	// reports as UNAVAILABLE (ENCRYPTION)
 	clientSettings.EncryptionSettings.KeyExchangeGroups = []tls.CurveID{tls.X25519MLKEM768}
 	clientSettings.DefaultTransferOpts.ForceStream = false
+	clientSettings.ProviderStreamPolicy = true
+	clientSettings.ProviderStreamNetworkOnly = true
+	clientSettings.P2pPeerSourceOnly = true
 	// a Service-mode source reaches this client on id 21842 alone, and nothing else of it, IP included,
 	// gets in (C9; stream_edge.go); connect names no id, so the owner lists its own
 	clientSettings.ServiceSubprotocolIds = []connect.SubprotocolId{SubprotocolId}
 }
 
 // The send options an initiated send to destinationId rides (D-PROTO-10; FS-126): connect's stream lane, which a
-// P2P route may carry, while SidecarProtocolSettings.EnablePeerP2p is on, this is a sidecar's dispatcher and the peer
-// is a sidecar whose Hello verified, so a same-network admitted one; none otherwise, so the pair stays relay-only.
+// P2P route may carry, while SidecarProtocolSettings.EnablePeerP2p and the network's direct_links are on, this is a
+// sidecar's dispatcher and the peer is a sidecar whose Hello verified, so a same-network admitted one, neither paired
+// from another network nor on a restricted session; none otherwise, so the pair stays relay-only.
 // An edge says no Hello and never gets the lane, nor does the Hello a peer's identity waits on. A stream takes its
 // lane once, at its open (stream_open.go), so none of its frames reorders across lanes. Push is unaffected:
 // ControlId's frames are taken only over platform carriers (D-PROTO-8), whatever lane a peer rides.
@@ -369,7 +383,8 @@ func (self *Subprotocol) peerLaneOpts(destinationId connect.Id) []any {
 	if !self.settings.EnablePeerP2p || self.role != SubprotocolRoleSidecar || destinationId == connect.ControlId {
 		return nil
 	}
-	if _, verified := self.PeerIdentity(Id(destinationId)); !verified {
+	peer, verified := self.PeerIdentity(Id(destinationId))
+	if !verified || !self.peerMayGoDirect(peer) {
 		return nil
 	}
 	return []any{connect.ForceStream()}
@@ -378,10 +393,11 @@ func (self *Subprotocol) peerLaneOpts(destinationId connect.Id) []any {
 // The send option a reply rides: the request's own lane and encryption session, as connect's reply rule has it
 // (connect/CODESTYLE.md, routing keys), on a contract that is no companion, since a same-network reply rides the
 // reach rules like any other send (plan-ACL-network-reply-contracts). The stream lane stays only while
-// EnablePeerP2p is on: off, a sidecar asks for no stream (D-PROTO-10), so a forcing peer moves only its own sends.
+// EnablePeerP2p and the network's direct_links are on: off, a sidecar asks for no stream (D-PROTO-10), so a forcing peer
+// moves only its own sends.
 func (self *Subprotocol) replyLane(transferKey connect.TransferKey) connect.TransferKey {
 	transferKey.CompanionContract = false
-	if !self.settings.EnablePeerP2p {
+	if !self.settings.EnablePeerP2p || !self.directLinksOn() {
 		transferKey.ForceStream = false
 	}
 	return transferKey
@@ -395,6 +411,7 @@ type subprotocolSeams struct {
 	sessionExporter   subprotocolSessionExporterFunction
 	sessionReady      subprotocolSessionReadyFunction
 	send              subprotocolSendFunction
+	renewContract     func(peerId connect.Id) bool
 	pins              identityPinSource
 	clientId          connect.Id
 	streamPressure    func() bool
@@ -460,6 +477,7 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 		sessionExporter:       seams.sessionExporter,
 		sessionReady:          seams.sessionReady,
 		send:                  seams.send,
+		renewContract:         seams.renewContract,
 		replies:               make(chan subprotocolReply, env.Settings.PeerQueueMessageCount),
 		senderDone:            make(chan struct{}),
 		sourceIdPeers:         map[connect.Id]*subprotocolPeer{},
@@ -477,6 +495,7 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 		pins:                  seams.pins,
 		admissions:            env.Admissions,
 		restrictedSessions:    env.RestrictedSessions,
+		peerHeard:             env.PeerHeard,
 		idempotency:           newIdempotencyCache(env.Settings, env.Budget, clock),
 		role:                  env.Role,
 		streams: subprotocolStreams{
@@ -516,6 +535,9 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 	}
 	if self.send == nil {
 		self.send = self.connectSend
+	}
+	if self.renewContract == nil {
+		self.renewContract = env.Client.RenewContract
 	}
 	if self.pins == nil {
 		if env.Role == SubprotocolRoleEdge {
@@ -745,6 +767,9 @@ func (self *Subprotocol) receive(source connect.TransferPath, envelope *protocol
 	switch self.enqueue(sourceId, peer.TransferKey, clientPublicKey, hasClientPublicKey, session, envelope) {
 	case subprotocolQueueFull:
 		self.stats.queueFullCount.Add(1)
+		if sourceId == connect.ControlId {
+			self.notePushDropped(protocol.MessageType(envelope.Type))
+		}
 		refuse(protocol.ErrorCode_ERR_RESOURCE_EXHAUSTED)
 	case subprotocolEnqueueClosed:
 		self.stats.closedDroppedCount.Add(1)
@@ -790,6 +815,9 @@ func (self *Subprotocol) process(item *subprotocolInbound, barrierKey string) {
 			self.noteAnswerRefused(item.sourceId, whole.RequestId)
 		}
 		return
+	}
+	if item.sourceId != connect.ControlId && !helloExchange(whole.Type, whole.Flags) {
+		self.noteHeard(item.sourceId, whole.Flags&EnvelopeFlagResponse != 0)
 	}
 	testHookBarrier("rpc.dispatch.before", barrierKey)
 	self.dispatch(message)

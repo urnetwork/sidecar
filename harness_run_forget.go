@@ -267,7 +267,7 @@ func (self *harnessSessionJournal) resumed(runId Id, agentId Id, model string, n
 			continue
 		}
 		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleUser {
-			run.prompts = append(run.prompts, self.recorder.redact(runId, harnessRecordRedactPlacePrompt, message.Text()))
+			run.addPrompt(self.recorder.redact(runId, harnessRecordRedactPlacePrompt, message.Text()), DefaultRecordBodySettings().ContextPromptByteCount, self.recorder.cut)
 		}
 	}
 	for _, call := range recorded.calls {

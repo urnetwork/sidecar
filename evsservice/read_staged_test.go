@@ -53,7 +53,7 @@ func (self *pushFixture) otherEngine() *EvsEngine {
 // a range of the same id with no such path beside it finds nothing at seg/ and answers missing.
 func TestReadServesAStagedSegmentFromItsPushRecord(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	token := fixture.token(fixture.check.signerId)
 	path := checkTestPath("small")
 	segment, id := fixture.commitStaged(path, 0, 1, "one", 1)
@@ -102,7 +102,7 @@ func TestReadServesAStagedSegmentFromItsPushRecord(t *testing.T) {
 // answers `collected` and its range missing, as with the purge on; before T both are served.
 func TestReadServesNoStagedContentOfACollectedVersion(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	path := checkTestPath("small")
 	segment, id := fixture.commitStaged(path, 0, 1, "one", 1)
 	newer, newerId := fixture.commitStaged(path, 1, 2, "two", 2)
@@ -169,7 +169,7 @@ func (self *evacuateFixture) evacuateStaged(place *protocol.EvsPlace, id [32]byt
 // batch's record, serves the same bytes.
 func TestReadFindsAStagedSegmentAtSegAfterEvacuation(t *testing.T) {
 	fixture := newEvacuateFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	path := checkTestPath("small")
 	segment, id := fixture.commitStaged(path, 0, 1, "one", 1)
 	place := windowEntryAt(fixture.head().Head, 1).Place
@@ -196,7 +196,7 @@ func TestReadFindsAStagedSegmentAtSegAfterEvacuation(t *testing.T) {
 // reader alarms as for a missing segment (§11.9's collected row).
 func TestReadAnswersAStagedSegmentNothingHoldsMissing(t *testing.T) {
 	fixture := newEvacuateFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	path := checkTestPath("small")
 	segment, id := fixture.commitStaged(path, 0, 1, "one", 1)
 	place := windowEntryAt(fixture.head().Head, 1).Place

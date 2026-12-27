@@ -9,7 +9,8 @@
 //	          one predicate, through RecordVaultAuthority; §7.9's read_only): a tagged, ephemeral or parked sidecar,
 //	          or one with no authority, is refused. It journals a fresh repo id, files RepoCreate{that id, vault}
 //	          through the core's statement poster, then runs §11.12's creation from the route on (EvsClient.CreateRepo
-//	          with ResumeRepoId: placement, KF1's group, activation)
+//	          with ResumeRepoId: placement, KF1's group, activation). With no poster, as on a daemon nobody confirmed
+//	          anything to, it journals nothing and answers ErrEvsNoStatementPoster until another device's vault stands
 //	race      then it waits for a state whose vault rule sees its RepoCreate, StateWait at a time, at most
 //	          StateWaitCount times: its own repo is the vault, or an earlier one is, which takes everything, and then
 //	          it files RepoDelete{now} for its own repo before anything is written there, so one vault is left. A
@@ -65,6 +66,18 @@ type RecordVaultAuthority interface {
 	VaultCreator(sidecarId Id, memberId Id) bool
 }
 
+// Whether the sidecar's member has no vault at auth, and the sidecar is one that may file it.
+func recordVaultMayFile(auth RecordAuthView, authority RecordVaultAuthority, sidecarId Id) bool {
+	memberId, ok := auth.Member(sidecarId)
+	if !ok {
+		return false
+	}
+	if _, stands := auth.Vault(memberId); stands {
+		return false
+	}
+	return authority != nil && authority.VaultCreator(sidecarId, memberId)
+}
+
 // What Ensure waits by.
 type RecordVaultSettings struct {
 	// How long Ensure waits for a newer verified state between looks at the vault rule. Non-positive looks again at
@@ -97,6 +110,9 @@ type RecordVaultArgs struct {
 	SidecarId Id
 	// The network's evs client, whose statement poster files RepoCreate and RepoDelete.
 	Client *EvsClient
+	// Files the two in place of the client's poster, which a daemon's client has none of: what a command a person
+	// confirmed brings (Sidecar.ConfirmedStatements). Nil is the client's own.
+	FileStatement EvsFileStatementFunction
 	// The newest verified state.
 	Auth func() RecordAuthView
 	// Nil: no vault is ever filed here.
@@ -109,13 +125,14 @@ type RecordVaultArgs struct {
 
 // A member's vault, made when it has none. See the file header.
 type RecordVault struct {
-	sidecarId Id
-	client    *EvsClient
-	auth      func() RecordAuthView
-	authority RecordVaultAuthority
-	store     SidecarStore
-	clock     Clock
-	settings  *RecordVaultSettings
+	sidecarId     Id
+	client        *EvsClient
+	fileStatement EvsFileStatementFunction
+	auth          func() RecordAuthView
+	authority     RecordVaultAuthority
+	store         SidecarStore
+	clock         Clock
+	settings      *RecordVaultSettings
 
 	ensureLock sync.Mutex
 }
@@ -130,13 +147,14 @@ func NewRecordVault(args *RecordVaultArgs) (*RecordVault, error) {
 		settings = DefaultRecordVaultSettings()
 	}
 	return &RecordVault{
-		sidecarId: args.SidecarId,
-		client:    args.Client,
-		auth:      args.Auth,
-		authority: args.Authority,
-		store:     args.Store,
-		clock:     clockOrReal(args.Clock),
-		settings:  settings,
+		sidecarId:     args.SidecarId,
+		client:        args.Client,
+		fileStatement: args.FileStatement,
+		auth:          args.Auth,
+		authority:     args.Authority,
+		store:         args.Store,
+		clock:         clockOrReal(args.Clock),
+		settings:      settings,
 	}, nil
 }
 
@@ -219,6 +237,10 @@ func (self *RecordVault) Ensure(ctx context.Context) (Id, error) {
 			return Id{}, ErrRecordVaultNotCreator
 		}
 		journal = &recordVaultJournal{RepoId: NewEvsRepoId(), MemberId: memberId, Step: recordVaultStepFiling}
+		if self.client.Repo(journal.RepoId).FiledBy(self.fileStatement).statements() == nil {
+			// a device that files nothing by itself begins nothing: the vault another device makes is its answer later
+			return Id{}, ErrEvsNoStatementPoster
+		}
 		if err := self.writeJournal(journal); err != nil {
 			return Id{}, err
 		}
@@ -227,18 +249,20 @@ func (self *RecordVault) Ensure(ctx context.Context) (Id, error) {
 		switch journal.Step {
 		case recordVaultStepFiling:
 			if !self.filed(journal.RepoId) {
-				if self.client.args.FileStatement == nil {
+				file := self.client.Repo(journal.RepoId).FiledBy(self.fileStatement).statements()
+				if file == nil {
 					return Id{}, ErrEvsNoStatementPoster
 				}
 				create := &protocol.RepoCreate{RepoId: journal.RepoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT}
-				if err := self.client.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_CREATE, create); err != nil {
+				if err := file(ctx, bridge.SignedType_SIGNED_REPO_CREATE, create); err != nil {
 					return Id{}, fmt.Errorf("record vault: RepoCreate: %w", err)
 				}
 			}
 			journal.Step = recordVaultStepFiled
 		case recordVaultStepFiled:
 			memberId := journal.MemberId
-			if _, err := self.client.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &memberId, ResumeRepoId: &journal.RepoId}); err != nil {
+			if _, err := self.client.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &memberId, ResumeRepoId: &journal.RepoId,
+				FileStatement: self.fileStatement}); err != nil {
 				return Id{}, err
 			}
 			journal.Step = recordVaultStepCreated
@@ -253,7 +277,7 @@ func (self *RecordVault) Ensure(ctx context.Context) (Id, error) {
 			journal.Step = recordVaultStepDeleting
 		case recordVaultStepDeleting:
 			// an earlier vault won: this one was never written, and goes now
-			if err := self.client.Repo(journal.RepoId).Delete(ctx, true); err != nil {
+			if err := self.client.Repo(journal.RepoId).FiledBy(self.fileStatement).Delete(ctx, true); err != nil {
 				return Id{}, fmt.Errorf("record vault: the losing vault's RepoDelete: %w", err)
 			}
 			if err := self.writeJournal(nil); err != nil {

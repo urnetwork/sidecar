@@ -38,6 +38,7 @@
 package smtpedgeservice
 
 import (
+	"context"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -108,12 +109,13 @@ type SmtpGateFacts struct {
 	ReviewAllowedNames []string
 	// network_dns_zone.report_token: Feedback-ID's nettoken (plan-SMTP-net-token).
 	ReportToken string
-	// Quota.Limits' answer for the network, its tier among them, refreshed off the path (§20.7's 5 s).
+	// Quota.Limits' answer for the network, its tier among them, refreshed off the path. A refusal for the rest of
+	// the day reads them again first (SmtpGate.Reread).
 	Limits *sidecar.QuotaLimits
 }
 
 // The send gate's memory, which SMTP-M9-20's production gate fills from api's internal gate routes and
-// sidecartest.FakeSmtpGate in tests. No method does I/O or blocks. Safe for concurrent use.
+// sidecartest.FakeSmtpGate in tests. No method but Reread does I/O or blocks. Safe for concurrent use.
 type SmtpGate interface {
 	// The network's facts and the ticket subject's mail_send decision. The decision and ScopeLabels
 	// come from the same verified projection. Missing database facts return nil and a cold projection
@@ -123,6 +125,10 @@ type SmtpGate interface {
 	Breaker() (state *SmtpBreakerState, ok bool)
 	// The Community tier's limits, which a restricted network sends at (§14.7). ok false until loaded.
 	CommunityLimits() (limits *sidecar.QuotaLimits, ok bool)
+	// Waits for a load of the network's facts, limits included, that began after the call and read them from no cache.
+	// Such loads of one network begin at least interval apart, so callers share them. True once one ended, whatever it
+	// found: after a failed one the network is not loaded. False when ctx ended first.
+	Reread(ctx context.Context, networkId sidecar.Id, interval time.Duration) bool
 }
 
 // What the gate judges of one preamble: the ticket's identity and the declared From.

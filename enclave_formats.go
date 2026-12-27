@@ -92,6 +92,12 @@ type EnclaveFormatSettings struct {
 	BundleMaxByteCount int
 	// An evidence answer's evidence, event log, certificate table and each GPU report at most. 1 MiB.
 	EvidenceMaxByteCount int
+	// Google's Shielded VM vTPM's quote: a certificate, TPMS_ATTEST or TPMT_SIGNATURE at most, 16 KiB; the certificates
+	// beside the attestation key's at most, 8; and the PCRs of its bank, 24. AttestSettings bounds the same pieces where
+	// the device verifies them.
+	VtpmPieceMaxByteCount int
+	VtpmChainMaxCount     int
+	VtpmPcrMaxCount       int
 }
 
 // The protocol's values.
@@ -105,6 +111,9 @@ func DefaultEnclaveFormatSettings() *EnclaveFormatSettings {
 		SshKeyMaxCount:           16,
 		BundleMaxByteCount:       64 * 1024,
 		EvidenceMaxByteCount:     1024 * 1024,
+		VtpmPieceMaxByteCount:    16 * 1024,
+		VtpmChainMaxCount:        8,
+		VtpmPcrMaxCount:          24,
 	}
 }
 
@@ -122,6 +131,9 @@ var (
 	ErrEnclaveSetupStatementRefused = errors.New("enclave: the setup statement is not this incarnation's")
 	// An EVIDENCE request or result outside its form.
 	ErrEnclaveEvidenceInvalid = errors.New("enclave: the evidence message is malformed")
+	// The broker held an ask for a room's evidence as long as it holds one, and the room gave none yet: ask again for the
+	// same nonce.
+	ErrEnclaveEvidencePending = errors.New("enclave: the machine has given no evidence yet")
 )
 
 // What NewEnclaveBootstrap writes into B (§11.7 step 2).
@@ -504,7 +516,10 @@ func SealEnclaveProvisionBundle(provisioningPublicKey []byte, bundle *protocol.E
 		return nil, fmt.Errorf("%w: %w", ErrEnclaveBundleInvalid, err)
 	}
 	defer clear(plaintext)
-	testHookSecret("enclave_auth_key", []byte(bundle.GetAuthKey()))
+	if bundle.GetAuthKey() != "" {
+		// a cloud incarnation's settings carry none
+		testHookSecret("enclave_auth_key", []byte(bundle.GetAuthKey()))
+	}
 	encapsulation, sender, err := hpke.NewSender(publicKey, hpke.HKDFSHA256(), hpke.AES128GCM(), []byte(enclaveBundleHpkeInfo))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEnclaveBundleInvalid, err)
@@ -619,7 +634,8 @@ func CheckEnclaveEvidenceResult(result *protocol.EnclaveEvidenceResult, settings
 }
 
 // Step 5's answer in its form, however it arrived (the broker's relay or an EVIDENCE result): the evidence present
-// and in bounds, its event log, certificate table and each GPU report in bounds, its keys in their form. Nothing in it
+// and in bounds, its event log, certificate table and each GPU report in bounds, a vTPM's quote and its keys in their
+// form. Nothing in it
 // is taken as verified; EnclaveVerifier.Verify is what verifies it.
 func CheckEnclaveEvidenceAnswer(answer *protocol.EnclaveEvidenceAnswer, settings *EnclaveFormatSettings) error {
 	if answer == nil || (len(answer.GetIdentityPublicKey()) != 0 && !enclaveProvisionIdentity(answer)) || len(answer.GetEvidence()) == 0 || settings.EvidenceMaxByteCount < len(answer.GetEvidence()) ||
@@ -631,7 +647,32 @@ func CheckEnclaveEvidenceAnswer(answer *protocol.EnclaveEvidenceAnswer, settings
 			return fmt.Errorf("%w: GPU evidence of %d bytes", ErrEnclaveEvidenceInvalid, len(gpuEvidence))
 		}
 	}
+	if answer.GetVtpmQuote() != nil {
+		if err := checkEnclaveVtpmQuote(answer.GetVtpmQuote(), settings); err != nil {
+			return err
+		}
+	}
 	return enclavePublicKeysCheck(answer.GetKeys())
+}
+
+// A vTPM's quote in its form: each piece present and in bounds, and its PCRs ascending, each once, of the bank and 32
+// bytes, so one quote has one encoding. Whether it verifies is attest_gce_vtpm.go's.
+func checkEnclaveVtpmQuote(quote *protocol.EnclaveVtpmQuote, settings *EnclaveFormatSettings) error {
+	if settings.VtpmChainMaxCount < len(quote.GetAkChain()) || len(quote.GetPcrs()) == 0 || settings.VtpmPcrMaxCount < len(quote.GetPcrs()) {
+		return fmt.Errorf("%w: a vTPM quote of %d certificates and %d PCRs", ErrEnclaveEvidenceInvalid, len(quote.GetAkChain()), len(quote.GetPcrs()))
+	}
+	for _, piece := range slices.Concat([][]byte{quote.GetAkCertificate(), quote.GetAttest(), quote.GetSignature()}, quote.GetAkChain()) {
+		if len(piece) == 0 || settings.VtpmPieceMaxByteCount < len(piece) {
+			return fmt.Errorf("%w: a vTPM quote's piece of %d bytes", ErrEnclaveEvidenceInvalid, len(piece))
+		}
+	}
+	for i, pcr := range quote.GetPcrs() {
+		if settings.VtpmPcrMaxCount <= int(pcr.GetIndex()) || len(pcr.GetValue()) != sha256.Size ||
+			0 < i && pcr.GetIndex() <= quote.GetPcrs()[i-1].GetIndex() {
+			return fmt.Errorf("%w: a vTPM quote's PCRs are not ascending SHA-256 values", ErrEnclaveEvidenceInvalid)
+		}
+	}
+	return nil
 }
 
 // What the incarnation's SSH server holds a session's attach origin to (§12.5's step 5, CONTRACTS C-46): its own B's

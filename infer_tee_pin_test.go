@@ -313,8 +313,8 @@ func TestTeePathMovesTheRunOnlyForCause(t *testing.T) {
 	}
 }
 
-// D-CACHE-20's refusals: an instance at capacity moves the call, and the run with it, to the instance that served it;
-// an instance that refuses the call drops the pin, so the run's next call draws anew and keeps what it draws.
+// D-CACHE-20's refusals: an instance at capacity moves the call, and the run with it, to the instance that served it,
+// and so does one the provider took down; an instance that refuses the call drops the pin, so the run's next call draws anew and keeps what it draws.
 func TestTeePathMovesTheRunOnARefusal(t *testing.T) {
 	world := newTestTeePinWorld(t)
 	provider := world.provider(testTeePinProvider)
@@ -332,9 +332,20 @@ func TestTeePathMovesTheRunOnARefusal(t *testing.T) {
 	world.pinWait(25 * time.Minute)
 	testTeePinServed(t, "a call once the first instance has room", world.pinCall(t, runId), busy.instanceId)
 
+	// taken down while the nonces fetched ahead for the run's next call live: that call draws a fresh pair
+	provider.gone = map[string]bool{busy.instanceId: true}
+	fresh := world.pinCall(t, runId)
+	testTeePinServed(t, "the call whose instance was taken down", fresh, "")
+	if !fresh.sealedAhead || fresh.instanceId == busy.instanceId || world.pinKept(runId) != fresh.instanceId {
+		t.Fatalf("sealed ahead %t, the call went to %s and the run keeps %q", fresh.sealedAhead, fresh.instanceId, world.pinKept(runId))
+	}
+	provider.gone = nil
+	world.pinWait(25 * time.Minute)
+	testTeePinServed(t, "a call once the instance is back", world.pinCall(t, runId), fresh.instanceId)
+
 	provider.status = 500
 	world.pinWait(90 * time.Second)
-	if refused := world.pinCall(t, runId); refused.err == nil || refused.instanceId != busy.instanceId {
+	if refused := world.pinCall(t, runId); refused.err == nil || refused.instanceId != fresh.instanceId {
 		t.Fatalf("the refused call went to %s with %v", refused.instanceId, refused.err)
 	}
 	if kept := world.pinKept(runId); kept != "" {

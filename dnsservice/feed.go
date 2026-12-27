@@ -21,7 +21,10 @@
 // changes, its first reading included, each root's loop gives up its poll or wait and checks what it
 // serves again with the new key, swapping in the keys that pass; keys that fail leave the old ones
 // serving from their cached signatures. A signer that answers again after it was down wakes the loop
-// from its backoff the same way, so rows that waited on it apply at once.
+// from its backoff the same way, so rows that waited on it apply at once. What waited with no row to
+// bring it back is checked again each turn too: a view a restart read while the signer was down, which
+// the core, down as well, could not name again, a key window the feed names once, and a new key the
+// signer went down on before the check it woke.
 
 package dnsservice
 
@@ -280,12 +283,9 @@ type dnsFeedRoot struct {
 	backoff time.Duration
 	// Where the loop is parked: in a poll, or in a wait on the clock until a time.
 	park *sidecar.MonitorValue[dnsFeedPark]
-	// The signer's key this loop last checked what it serves with, by dnsPublicKeyIdentity: empty
-	// before it read one, and always with the ZSK in this process.
-	keyIdentity string
-	// Closes at the signer's next change after keyIdentity was read, a new key or the signer answering
-	// again after it was down, cutting a poll or a wait short. nil, which never closes, with the ZSK in
-	// this process.
+	// Closes at the signer's next change after watchKey last read its key, a new key or the signer
+	// answering again after it was down, cutting a poll or a wait short. nil, which never closes, with the
+	// ZSK in this process.
 	keyChanged <-chan struct{}
 }
 
@@ -329,19 +329,21 @@ func (self *dnsFeedRoot) parkUntil(timer <-chan time.Time, until time.Time) bool
 	}
 }
 
-// Subscribes to the signer's key, then reads it, and checks what serves again when it is not the key
-// last checked with. Nothing with the ZSK in this process, whose key never changes.
+// Subscribes to the signer's key, then reads it, and checks what serves again while that is not the key
+// it serves with, or while the view or the newest window has not passed its check: the signer may have
+// been down or at its cap for that check, and answers again with the key it had. So a new key is held
+// against what serves, never against the last key a check was tried with: a check of it that failed would
+// leave the old key serving until its cached signatures ran out, with no row to bring another. Nothing
+// with the ZSK in this process, whose key never changes and which is never down.
 func (self *dnsFeedRoot) watchKey() {
 	signer := self.loop.deps.ZskSigner
 	if signer == nil {
 		return
 	}
 	self.keyChanged = signer.Changed()
-	identity := dnsPublicKeyIdentity(signer.Public())
-	if identity == self.keyIdentity {
+	if self.keys != nil && self.keys.signedBy(signer.Public()) && dnsKeyWindowsEqual(self.window, self.keysWindow()) {
 		return
 	}
-	self.keyIdentity = identity
 	self.recheck()
 }
 
@@ -484,11 +486,6 @@ func (self *dnsFeedRoot) checkAnswer(answer *DnsFeedAnswer) error {
 func (self *dnsFeedRoot) start() {
 	if pending, err := self.file.Replaced(); err == nil {
 		self.pending = pending
-	}
-	// the check below reads the signer's key itself; a change after this reading is checked again by
-	// the loop's first turn
-	if signer := self.loop.deps.ZskSigner; signer != nil {
-		self.keyIdentity = dnsPublicKeyIdentity(signer.Public())
 	}
 	saved, err := self.file.Load(self.loop.settings)
 	if errors.Is(err, fs.ErrNotExist) {

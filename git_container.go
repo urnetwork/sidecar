@@ -16,7 +16,11 @@ import (
 
 // One authority for a native tool or an authenticated socket call.
 // No part of the worktree is resolved on the daemon's filesystem.
-type gitContainerTool struct{ *GitTool }
+type gitContainerTool struct {
+	*GitTool
+	// The connected harness's run whose shell calls, nil for a call of this Harness's own and for no run.
+	shell *gitContainerRun
+}
 
 // Only the measured pipe can defer write review until it has verified
 // the actual destination branch and predecessor in the signed store.
@@ -86,7 +90,7 @@ func (self *gitContainerTool) remote(ctx context.Context, call *HarnessCall, own
 		}
 		return ctx.Err()
 	}
-	guard := &gitContainerGuard{repo: client.Repo(remote.RepoId), hold: hold, authorize: authorize}
+	guard := &gitContainerGuard{repo: client.Repo(remote.RepoId), hold: hold, authorize: authorize, log: owner.log}
 	if scope := owner.ProgramImportWrites(); scope != nil {
 		execution, ok := ctx.Value(gitImportExecutionKey{}).(ProgramImportExecution)
 		if !ok || execution.NetworkId != identity.NetworkId {
@@ -236,6 +240,13 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 		agent = &active.AgentId
 		life = context.WithValue(life, gitImportExecutionKey{}, active)
 	}
+	hosts, personOf := self.outside()
+	if network.sidecar.ProgramImportWrites() != nil {
+		// an import writes where its program says and nowhere else
+		hosts, personOf = nil, nil
+	}
+	var outside *gitHostCall
+	personWanted := false
 	var fetch string
 	result, err := gitContainerExchange(life, role, spec, self.settings, func(files GitFileSystem) *GitResult {
 		args := &GitRunArgs{FileSystem: files, Dir: dir, Settings: self.settings, Args: parsed.Args, Jj: parsed.jj,
@@ -243,17 +254,29 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 			Connect: func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
 				return self.remote(ctx, call, network.sidecar, hold, dir, remote)
 			}}
+		if outside = self.hostCall(life, call, hosts, files, dir); outside != nil {
+			args.connectHost, args.pushHost = outside.connect, outside.push
+		}
+		if hosts != nil && personOf != nil {
+			// asked of the person's devices, so for a commit that needs it alone
+			args.Committer.readPerson = func() (*GitPerson, error) { return personOf(life) }
+			args.Committer.wantPerson = func() {
+				personWanted = true
+				hosts.WantPerson()
+			}
+		}
 		args.observedBranch = func(repository *GitRepository, _ *GitCommitResult, push *GitPushResult) {
-			if repository == nil || push == nil || push.UpToDate || push.PushId == (Id{}) || push.NewTip == nil {
+			// one that moves nothing too: the device may have missed the push that moved it
+			if repository == nil || push == nil || !push.UpToDate && push.PushId == (Id{}) || push.NewTip == nil {
 				return
 			}
 			evs, repo, err := repository.connected()
 			if err != nil || evs.container == nil || evs.container.importWrites == nil {
 				return
 			}
-			runtime, ok := evs.container.importWrites.host.(*programImportRuntime)
+			host, ok := evs.container.importWrites.host.(ProgramImportBranchHost)
 			if ok {
-				fetch = runtime.observeBranch(life, evs.container.execution, repo.repoId, push.RemoteBranch, *push.NewTip)
+				fetch = host.ImportBranchPushed(life, evs.container.execution, repo.repoId, push.RemoteBranch, *push.NewTip)
 			}
 		}
 		return GitRun(life, args)
@@ -264,9 +287,19 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 	if fetch != "" {
 		result.Stderr += fetch + "\n"
 	}
-	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount)
-	return &DaemonGitRunResult{Stdout: stdout, Stderr: stderr, ExitCode: result.ExitCode, Details: gitToolDetailsOf(parsed.Command, result, cut)}, nil
+	if personWanted {
+		result.Stderr += gitHostPersonWantedText
+	}
+	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount, self.harness.checkedText)
+	details := gitToolDetailsOf(parsed.Command, result, cut)
+	if outside != nil {
+		details.Outside = outside.outside
+	}
+	return &DaemonGitRunResult{Stdout: stdout, Stderr: stderr, ExitCode: result.ExitCode, Details: details}, nil
 }
+
+// See harnessContainerTool.
+func (self *gitContainerTool) entersContainer([]byte) bool { return true }
 
 // Native calls always persist the crossing and taint first, including
 // commands that normally read only. Refresh names after failed writes.
@@ -301,9 +334,10 @@ func (self *gitContainerTool) Execute(ctx context.Context, callId string, args [
 	return &HarnessToolResult{Text: text, Details: details, Trust: HarnessToolUntrusted}, nil
 }
 
-// Never install the desktop daemon's Git methods on this dispatcher.
+// Never install the desktop daemon's Git methods on this dispatcher. As there, a command is as long as the history it
+// moves, and an import's push asks its person's device at each step besides (§43.10).
 func (self *Sidecar) gitContainerMethod() *DaemonMethod {
-	return &DaemonMethod{Name: DaemonMethodGitRun, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+	return &DaemonMethod{Name: DaemonMethodGitRun, Long: true, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 		if !gitContainerCaller(call) {
 			return nil, ErrEnclaveContainerCaller
 		}
@@ -316,6 +350,9 @@ func (self *Sidecar) gitContainerMethod() *DaemonMethod {
 			return nil, ErrHarnessContainerUnavailable
 		}
 		tool := &gitContainerTool{GitTool: NewGitTool(harness, nil)}
+		if runId := call.Hello.containerRunId; runId != nil {
+			tool.shell = &gitContainerRun{sidecar: self, runId: *runId}
+		}
 		return tool.run(ctx, nil, params)
 	}}
 }

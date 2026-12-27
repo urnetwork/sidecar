@@ -64,7 +64,7 @@ func readAgentxStagedWorkPreview(input io.Reader, settings *ProgramSettings, sta
 	return agentxWorkPreviewOf(archive), nil
 }
 
-// The preview of a checked archive's definition.
+// The declared plan of a verified archive, and its execution digest where the manifest can represent it.
 func agentxWorkPreviewOf(archive *agentxArchive) *agentxWorkPreview {
 	preview := &agentxWorkPreview{archive: archive, declaredWork: archive.definition.DeclaredWork}
 	if execution, err := programManifestSha256WithWork(archive.definition, archive.work); err == nil {

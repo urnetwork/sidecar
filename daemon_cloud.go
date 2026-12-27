@@ -6,9 +6,10 @@
 // (daemon_cloud_sign_in.go). cloud.sign_in_begin, cloud.projects (the places the sign-in lets the stack go, QD-1857) and
 // cloud.sign_in_end are its steps for an app that takes the cloud's answer itself. All four are the person's, from
 // control, and refused to an agent's session, a container and a harness's processes;
-// cloud.create, cloud.start, cloud.stop, cloud.resize, cloud.delete, cloud.forget and cloud.share are Confirm methods, the person's
-// acts. cloud.regions and cloud.enclave_offers compare prices when the person asks (daemon_cloud_offers.go). Every one
-// is refused outside a control session: no MCP tool or hook reaches a cloud, and ur native-host relays
+// cloud.create, cloud.restart, cloud.update, cloud.start, cloud.stop, cloud.resize, cloud.delete, cloud.forget and
+// cloud.share are Confirm methods, the person's acts. cloud.regions and cloud.enclave_offers compare prices when the person
+// asks (daemon_cloud_offers.go). Every one is refused outside a control session: no MCP tool or hook reaches a cloud, and
+// ur native-host relays
 // none (its allow-list names no cloud method). A refusal is the rpc's error, its text the CloudError's code and reason.
 
 package sidecar
@@ -28,6 +29,8 @@ const (
 	DaemonMethodCloudSignInEnd   = "cloud.sign_in_end"
 	DaemonMethodCloudProjects    = "cloud.projects"
 	DaemonMethodCloudCreate      = "cloud.create"
+	DaemonMethodCloudRestart     = "cloud.restart"
+	DaemonMethodCloudUpdate      = "cloud.update"
 	DaemonMethodCloudStart       = "cloud.start"
 	DaemonMethodCloudStop        = "cloud.stop"
 	DaemonMethodCloudResize      = "cloud.resize"
@@ -62,7 +65,8 @@ type DaemonCloudCreateParams struct {
 	CloudCreateParams
 }
 
-// The params of a method on one stack: cloud.status, cloud.start, cloud.stop, cloud.forget and cloud.share.
+// The params of a method on one stack: cloud.status, cloud.restart, cloud.update, cloud.start, cloud.stop, cloud.forget
+// and cloud.share.
 type DaemonCloudStackParams struct {
 	Network string `json:"network,omitempty"`
 	StackId Id     `json:"stack_id"`
@@ -153,7 +157,7 @@ func daemonCloudMethod[P any](name string, confirm bool, backends *DaemonCloudBa
 			if err := decodeDaemonSocketParams(call, params); err != nil {
 				return nil, err
 			}
-			return run(ctx, wizard, params)
+			return run(daemonCloudPresence(ctx, call), wizard, params)
 		},
 	}
 }
@@ -186,6 +190,7 @@ func (self *Daemon) launchCloudCreate(run func(context.Context)) bool {
 			defer self.stateLock.Unlock()
 			self.cloudCreateCount -= 1
 			self.lastActivity = self.clock.Now()
+			self.lastAsked = self.lastActivity
 		}()
 		run(self.ctx)
 	}()
@@ -205,7 +210,45 @@ func daemonCloudCreateMethod(backends *DaemonCloudBackends) *DaemonMethod {
 			if err := decodeDaemonSocketParams(call, params); err != nil {
 				return nil, err
 			}
-			return wizard.create(ctx, &params.CloudCreateParams, call.daemon.launchCloudCreate)
+			return wizard.labeled(wizard.create(ctx, &params.CloudCreateParams, call.daemon.launchCloudCreate))
+		},
+	}
+}
+
+// The confirmed restart of an enclave, or its move to the newest image, writes its next incarnation's record, and the
+// daemon owns the steps after it answers, as a create's. It answers what cloud.create does, and cloud.create goes on
+// with one that waits.
+func daemonCloudNextMethod(name string, backends *DaemonCloudBackends, next func(stackId Id) *CloudCreateParams) *DaemonMethod {
+	return &DaemonMethod{
+		Name: name, Network: true, Confirm: true,
+		Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			wizard, err := daemonCloudWizard(backends, call)
+			if err != nil {
+				return nil, err
+			}
+			params := &DaemonCloudStackParams{}
+			if err := decodeDaemonSocketParams(call, params); err != nil {
+				return nil, err
+			}
+			return wizard.labeled(wizard.create(ctx, next(params.StackId), call.daemon.launchCloudCreate))
+		},
+	}
+}
+
+// The confirmed start of a stack's VM. An enclave's is a restart, whose steps the daemon owns after it answers.
+func daemonCloudStartMethod(backends *DaemonCloudBackends) *DaemonMethod {
+	return &DaemonMethod{
+		Name: DaemonMethodCloudStart, Network: true, Confirm: true,
+		Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			wizard, err := daemonCloudWizard(backends, call)
+			if err != nil {
+				return nil, err
+			}
+			params := &DaemonCloudStackParams{}
+			if err := decodeDaemonSocketParams(call, params); err != nil {
+				return nil, err
+			}
+			return &DaemonCloudDoneReply{Done: true}, wizard.start(ctx, params.StackId, call.daemon.launchCloudCreate)
 		},
 	}
 }
@@ -243,19 +286,20 @@ func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
 			return daemonCloudSignInProjects(ctx, picks, call, wizard, params)
 		}),
 		daemonCloudCreateMethod(backends),
-		daemonCloudMethod(DaemonMethodCloudStart, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
-			return &DaemonCloudDoneReply{Done: true}, wizard.Start(ctx, params.StackId)
+		daemonCloudNextMethod(DaemonMethodCloudRestart, backends, func(stackId Id) *CloudCreateParams {
+			return &CloudCreateParams{StackId: &stackId, restart: true}
 		}),
+		daemonCloudNextMethod(DaemonMethodCloudUpdate, backends, func(stackId Id) *CloudCreateParams {
+			return &CloudCreateParams{StackId: &stackId, update: true}
+		}),
+		daemonCloudStartMethod(backends),
 		daemonCloudMethod(DaemonMethodCloudStop, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
 			return &DaemonCloudDoneReply{Done: true}, wizard.Stop(ctx, params.StackId)
 		}),
 		daemonCloudMethod(DaemonMethodCloudResize, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudResizeParams) (any, error) {
 			return wizard.Resize(ctx, params.StackId, params.Shape, params.DataDiskGiB)
 		}),
-		daemonCloudMethod(DaemonMethodCloudDelete, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudDeleteParams) (any, error) {
-			args := &CloudDeleteArgs{CloudFactsArgs: CloudFactsArgs{StackId: params.StackId, Cloud: params.Cloud}, DeleteStore: params.DeleteStore, FactsSha256: params.FactsSha256, Removed: params.Removed}
-			return &DaemonCloudDoneReply{Done: true}, wizard.DeleteConfirmed(ctx, args)
-		}),
+		daemonCloudMethod(DaemonMethodCloudDelete, true, backends, daemonCloudDelete),
 		daemonCloudMethod(DaemonMethodCloudForget, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
 			return &DaemonCloudDoneReply{Done: true}, wizard.Forget(ctx, params.StackId)
 		}),

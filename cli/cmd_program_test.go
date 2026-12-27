@@ -14,7 +14,7 @@ import (
 
 // The ordinary CLI and daemon read the newest landed definitions from an enrolled member's signed vault.
 func TestUrProgramListsSavedFavorites(t *testing.T) {
-	world, running, _, record, vaultId, _ := hostedRecordNote(t, false)
+	world, running, _, record, vaultId, _ := hostedRecordNote(t)
 	store, err := sidecar.NewProgramStore(record, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +150,7 @@ func TestUrProgramListsSavedFavorites(t *testing.T) {
 // ur program ls --json prints the list's parts from the real daemon and vault, names the sources it could not read,
 // and its text and part forms print the same programs.
 func TestUrProgramLsJson(t *testing.T) {
-	world, running, _, record, _, _ := hostedRecordNote(t, false)
+	world, running, _, record, _, _ := hostedRecordNote(t)
 	store, err := sidecar.NewProgramStore(record, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -323,7 +323,7 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 		}
 	}
 	slices.Sort(words)
-	if !slices.Equal(words, []string{"export", "favorite", "import", "keep", "ls", "narrow", "new", "notify", "refine", "run", "schedule", "share", "show", "stop", "templates", "trust", "unschedule", "unshare", "update"}) {
+	if !slices.Equal(words, []string{"checks", "edit", "export", "favorite", "import", "keep", "ls", "narrow", "new", "notify", "refine", "run", "schedule", "share", "show", "stop", "templates", "trust", "unschedule", "unshare", "update"}) {
 		t.Fatalf("ur program subcommands = %v", words)
 	}
 	func() {
@@ -392,7 +392,7 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 
 // A fake program list for ur program's status views: one program whose run on this device reports a plan with an item
 // list, and a page of that list's items.
-func testUrProgramStatusList(t *testing.T, now time.Time) (*sidecar.ProgramList, *sidecar.Program, sidecar.Id) {
+func testUrProgramStatusList(t *testing.T, now time.Time, elsewhere ...*sidecar.ProgramListAgent) (*sidecar.ProgramList, *sidecar.Program, sidecar.Id) {
 	t.Helper()
 	self := sidecar.NewId()
 	program := &sidecar.Program{Id: sidecar.NewId(), Kind: sidecar.ProgramKindPrompt, Name: "Repo\u202e migration", Entry: "migrator",
@@ -412,6 +412,9 @@ func testUrProgramStatusList(t *testing.T, now time.Time) (*sidecar.ProgramList,
 		"items":[{"id":"r1","name":"billing-api","state":"done"},{"id":"r2","name":"search-ui","state":"failed","note":"tests time out"}],
 		"cursor":"next-page"}`), page); err != nil {
 		t.Fatal(err)
+	}
+	for _, agent := range elsewhere {
+		agent.Program = program.Id
 	}
 	fraction := 0.75
 	progress := sidecar.AgentWorkProgress{Kind: sidecar.AgentWorkProgressSteps, Goal: work.Goal, Done: 1, Open: 1, Total: 2,
@@ -436,8 +439,12 @@ func testUrProgramStatusList(t *testing.T, now time.Time) (*sidecar.ProgramList,
 		Definitions: func(ctx context.Context) ([]*sidecar.ProgramVersion, error) {
 			return []*sidecar.ProgramVersion{{Program: program, EntryId: sidecar.NewId()}}, nil
 		},
-		Agents:      func(ctx context.Context) ([]*sidecar.ProgramListAgent, error) { return nil, nil },
+		Agents:      func(ctx context.Context) ([]*sidecar.ProgramListAgent, error) { return elsewhere, nil },
 		LocalAgents: func() ([]*sidecar.ProgramLocalAgent, error) { return []*sidecar.ProgramLocalAgent{local}, nil },
+		Shares: func(ctx context.Context) ([]*sidecar.ProgramListShare, error) {
+			return []*sidecar.ProgramListShare{{ProgramId: program.Id, ShareId: "whole", Host: "programs-whole"},
+				{ProgramId: program.Id, ShareId: "pruned", Host: "programs-pruned", Unavailable: true}}, nil
+		},
 		Threads: func(ctx context.Context) ([]*sidecar.ThreadVersion, error) {
 			thread := &sidecar.Thread{Id: sidecar.NewId(), State: sidecar.ThreadStateOpen, Kind: sidecar.ThreadKindProblem, Title: "Compiler missing", Why: "Cannot build", Where: sidecar.ThreadWhere{Message: program.Id.String()}}
 			return []*sidecar.ThreadVersion{{Thread: thread, Flagged: true, ProblemRunIds: []sidecar.Id{runId}}}, nil
@@ -491,6 +498,7 @@ func TestUrProgramShowsStatusAndItems(t *testing.T) {
 		"needs you (1) · oldest approval since 2026-12-15 12:00Z",
 		"Reported by the program · Migrate the repos\n  [Done] Scan\n",
 		"  [Doing] Migrate · 2 of 3 items finished · 1 failed\n      [Failed] search-ui · tests time out\n",
+		"Shared at programs-whole\nShared at programs-pruned, unavailable: a piece of its file was removed, so its link answers 404\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("show lacks %q:\n%s", want, text)
@@ -536,5 +544,99 @@ func TestUrProgramShowsStatusAndItems(t *testing.T) {
 	if code := cli.main(t.Context(), []string{"ur", "program", "show", program.Id.String(), "--items=absent"}); code == urExitOk ||
 		stdout.Len() != 0 || !strings.Contains(stderr.String(), "no such step") {
 		t.Fatalf("an unknown step: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}
+
+// A program that works on while one of its devices is away keeps its dot, says how many devices are away, and show names
+// each one.
+func TestUrProgramShowNamesUnreachableDevices(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	list, program, _ := testUrProgramStatusList(t, now, &sidecar.ProgramListAgent{Name: "tester", AgentId: sidecar.NewId(),
+		SidecarId: sidecar.NewId(), Host: "build1", Model: "example-model", Parent: "migrator", Started: now.Add(-time.Hour),
+		State: sidecar.AgentStateWorking, StatusTime: now.Add(-20 * time.Minute), RunId: sidecar.NewId()})
+	directory := shortTestDirectory(t)
+	started := startTestUrDaemon(t, directory, func(daemon *sidecar.Daemon) {
+		for _, method := range sidecar.NewDaemonProgramMethods(&sidecar.DaemonProgramArgs{
+			List: func(ctx context.Context, call *sidecar.DaemonCall, network string) (*sidecar.ProgramList, error) {
+				return list, nil
+			},
+		}) {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(started.socketPath)
+	cli.cwd = func() (string, error) { return directory, nil }
+	if code := cli.main(t.Context(), []string{"ur", "program", "show", program.Id.String()}); code != urExitOk {
+		t.Fatalf("show exit %d, stderr %q", code, stderr.String())
+	}
+	text := stdout.String()
+	if !strings.Contains(text, "Status: ● Working") || !strings.Contains(text, "  1 device offline") || !strings.Contains(text, "\nCan't reach: build1\n") {
+		t.Fatalf("show with build1 away:\n%s", text)
+	}
+}
+
+// show draws a plan's graph from its steps: the lanes that run at once, what each step needs or is blocked by, and the
+// critical path. A plan with no graph prints none of it.
+func TestUrProgramShowsPlanGraph(t *testing.T) {
+	work := &sidecar.AgentWorkPlan{Goal: "Cut the release", Steps: []sidecar.AgentWorkStep{
+		{Id: "A", Title: "Changelog", State: sidecar.AgentWorkDone, Estimate: 2},
+		{Id: "B", Title: "Docs", State: sidecar.AgentWorkFailed, Estimate: 4},
+		{Id: "C", Title: "Tag", State: sidecar.AgentWorkTodo, After: []string{"A", "B"}, Estimate: 3},
+		{Id: "D", Title: "Announce", State: sidecar.AgentWorkDone, After: []string{"A"}, Estimate: 2},
+	}}
+	graph, err := work.Graph()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(map[string]any{"goal": work.Goal, "steps": work.Steps, "graph": graph})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := &sidecar.AgentWorkSnapshot{}
+	if err := json.Unmarshal(data, plan); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Lane 1 · A · B", "Lane 2 · C · D", "  C needs A, B", "  C is blocked by B", "  D needs A"}
+	lines := urProgramGraph(plan)
+	if len(lines) != 6 || !slices.Equal(lines[:5], want) || !strings.HasPrefix(lines[5], "Critical path · ") {
+		t.Fatalf("the graph's lines %q", lines)
+	}
+	if plan.Graph = nil; len(urProgramGraph(plan)) != 0 {
+		t.Fatal("a plan with no graph drew one")
+	}
+}
+
+// The list says of an import that its repository was removed, which nothing else in its row does.
+func TestUrProgramListSaysWhatIsRemoved(t *testing.T) {
+	for _, removed := range []bool{false, true} {
+		text := urProgramRowText(&sidecar.ProgramListRow{Name: "digest", Kind: sidecar.ProgramKindImport, Removed: removed})
+		if strings.Contains(text, "  removed") != removed {
+			t.Errorf("an import that is removed %t reads %q", removed, text)
+		}
+	}
+}
+
+// The list says of a scheduled program when it runs next, and what came of its last run where that didn't run to its end
+// (DESIGN-COMPUTE §29.10).
+func TestUrProgramListSaysWhatTheLastRunCameTo(t *testing.T) {
+	next := time.Date(2026, 3, 9, 7, 0, 0, 0, time.UTC)
+	for outcome, want := range map[string]string{
+		"":                                      "next 2026-03-09 07:00Z  untrusted",
+		sidecar.ProgramScheduleRunning:          "next 2026-03-09 07:00Z  untrusted",
+		sidecar.ProgramScheduleCompleted:        "next 2026-03-09 07:00Z  untrusted",
+		sidecar.ProgramScheduleSkippedLate:      "next 2026-03-09 07:00Z  last run skipped, its runner was off  untrusted",
+		sidecar.ProgramScheduleSkippedBusy:      "next 2026-03-09 07:00Z  last run skipped, the one before was still going  untrusted",
+		sidecar.ProgramScheduleSkippedLimit:     "next 2026-03-09 07:00Z  last run skipped, the day's limit was reached  untrusted",
+		sidecar.ProgramSchedulePausedTimeout:    "next 2026-03-09 07:00Z  last run stopped, nobody answered in time  untrusted",
+		sidecar.ProgramScheduleStopped:          "next 2026-03-09 07:00Z  last run stopped before its end  untrusted",
+		sidecar.ProgramScheduleStoppedPlanLimit: "next 2026-03-09 07:00Z  last run stopped, your plan reached its limit  untrusted",
+		sidecar.ProgramScheduleStoppedPlanEnded: "next 2026-03-09 07:00Z  last run stopped, your plan's login or model was unavailable  untrusted",
+	} {
+		row := &sidecar.ProgramListRow{Name: "digest", Schedule: &sidecar.ProgramListSchedule{NextRun: next, LastOutcome: outcome}}
+		if text := urProgramRowText(row); !strings.HasSuffix(text, "0 of 0 running  "+want) {
+			t.Errorf("a schedule whose last run is %q reads %q", outcome, text)
+		}
 	}
 }

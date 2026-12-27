@@ -19,6 +19,8 @@
 //	         that refs_proof leads to (evs_moved_refs.go; decision 1439). So a person's files outlive the device that
 //	         brought them, and that device can add nothing. Where the log has no entry for the source, only a signer that
 //	         is an admin still counts, since it could sign the same today
+//	again    a boundary that another repo admin signed again (evs_moved_again.go) counts while that admin stands, and past
+//	         retention only over what the entry names too, where the log has one
 //
 // A legacy EvsMoved without a signed pin is still judged at the newest state.
 //
@@ -382,7 +384,7 @@ func VerifyEvsMovedInRepo(state GkmAuthView, signedBytes []byte, repoId Id) (*Ev
 			return nil, err
 		}
 		state = at
-	} else if !EvsRepoAdminIn(state, repoId, boundary.SignerId) {
+	} else if !EvsRepoAdminIn(state, repoId, boundary.SignerId) || !EvsRepoAdminStands(state, repoId, boundary.SignerId) {
 		return nil, fmt.Errorf("%w: an EvsMoved by a non-admin", ErrEvsStatementRefused)
 	}
 	if err := bridge.VerifySigned(signed, evsMovedPurpose, bridge.SignedType_SIGNED_EVS_MOVED, bridge.SignedKeyAlgSigning, state.IdentityKey(boundary.SignerId)); err != nil {
@@ -397,23 +399,27 @@ func VerifyEvsMovedInRepo(state GkmAuthView, signedBytes []byte, repoId Id) (*Ev
 // (decision 1439). A boundary that needs an entry and has none is refused.
 func checkEvsMovedSignerNow(state GkmAuthView, boundary *EvsMovedBoundary, retained bool) error {
 	entry, given := hostedMergeEntryIn(state, [sha256.Size]byte(boundary.SourceGenesisSha256))
-	if retained || !given {
+	giverId := boundary.SignerId
+	if retained || !given || !entry.GivesOver(boundary.SignerId) {
 		admin, err := evsAdminStands(state, boundary.RepoId, boundary.SignerId)
 		switch {
 		case err != nil:
 			return fmt.Errorf("%w: the EvsMoved's destination policy: %w", ErrEvsNoConfig, err)
-		case admin:
+		case admin && (retained || !given):
 			return nil
 		case !given:
 			return fmt.Errorf("%w: an EvsMoved by a signer that is no admin any more: %w", ErrEvsStatementRefused, errMergeEntryVouchesNot)
+		case admin:
+			// signed again (evs_moved_again.go): held to what the store's own device brought
+			giverId = entry.SidecarId
 		}
 	}
-	return checkEvsMovedByEntry(state, entry, boundary)
+	return checkEvsMovedByEntry(state, entry, boundary, giverId)
 }
 
-// Whether the log's merge entry names this very ref and head as what the move brought (evs_moved_refs.go).
-func checkEvsMovedByEntry(state GkmAuthView, entry ConfigHostedMerge, boundary *EvsMovedBoundary) error {
-	brought, err := hostedMergeBrought(state, entry, boundary.RepoId, boundary.SignerId, boundary.MigrationId)
+// Whether the log's merge entry names this very ref and head as what giverId's move brought (evs_moved_refs.go).
+func checkEvsMovedByEntry(state GkmAuthView, entry ConfigHostedMerge, boundary *EvsMovedBoundary, giverId Id) error {
+	brought, err := hostedMergeBrought(state, entry, boundary.RepoId, giverId, boundary.MigrationId)
 	if err != nil {
 		return fmt.Errorf("%w: an EvsMoved: %w", ErrEvsStatementRefused, err)
 	}
@@ -503,7 +509,8 @@ func (self *evsMovedBoundaries) boundary(repoId Id, refId Id) *EvsMovedBoundary 
 }
 
 // Keeps boundary, or answers the one already kept for its ref: a second one with another head is refused, since a
-// merge's history has one boundary per ref.
+// merge's history has one boundary per ref. One of the same head that another repo admin signed again (§11.13.1's vouch
+// row) takes its place with all that was proved of the history, so that later reads find the bytes served kept.
 func (self *evsMovedBoundaries) keep(boundary *EvsMovedBoundary) (*EvsMovedBoundary, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -512,7 +519,12 @@ func (self *evsMovedBoundaries) keep(boundary *EvsMovedBoundary) (*EvsMovedBound
 		if kept.Version != boundary.Version || kept.Chain != boundary.Chain {
 			return nil, fmt.Errorf("%w: a second EvsMoved of the ref with another head", ErrEvsStatementRefused)
 		}
-		return kept, nil
+		if bytes.Equal(kept.Signed, boundary.Signed) {
+			return kept, nil
+		}
+		boundary.vouch = kept.vouch
+		self.refs[ref] = boundary
+		return boundary, nil
 	}
 	boundary.vouch = &evsMovedVouch{}
 	self.refs[ref] = boundary

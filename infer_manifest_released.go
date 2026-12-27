@@ -50,7 +50,7 @@ func parseInferReleasedModelFiles(data []byte) ([]*InferReleasedModelFile, error
 	named := map[string]bool{}
 	for i, file := range files {
 		if file == nil || file.Name == "" || file.ByteCount < 0 ||
-			!inferManifestSha256Pattern.MatchString(file.Sha256) || !inferManifestSha256Pattern.MatchString(file.IndexSha256) {
+			!inferManifestSha256Pattern().MatchString(file.Sha256) || !inferManifestSha256Pattern().MatchString(file.IndexSha256) {
 			return nil, fmt.Errorf("%w: released file %d is not whole", ErrInferManifestInvalid, i)
 		}
 		if named[file.Sha256] {

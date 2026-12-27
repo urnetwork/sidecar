@@ -159,6 +159,45 @@ func TestCheckRotationFloorsTimeAndPins(t *testing.T) {
 	}
 }
 
+// The first rotation here of a group a merge brought, over a parent whose pin is of the source network's log (§10.5's
+// merge row): that pin floors nothing on this one, so a lower number passes, while the parent's commitment, its time
+// and its poisoning are held to as any parent's are, and a SCHEDULE, which a mover's own first rotation never is, is
+// refused.
+func TestCheckRotationOverAParentAMergeBrought(t *testing.T) {
+	world := newGkmCommitWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	second := world.state()
+	third := world.state()
+	carried := world.generation(third, world.a, world.gen1, sidecar.GkmCauseRequest, nil)
+	otherParent := world.generation(third, world.b, world.gen1, sidecar.GkmCauseRequest, nil)
+	request := world.generation(second, world.a, carried, sidecar.GkmCauseRequest, nil)
+	world.expectPoisoned("a pin below a parent's of this log", third, request, carried, sidecar.GkmRefusalPinFloor)
+	cases := []struct {
+		name           string
+		generation     *gkmWorldGeneration
+		parent         *gkmWorldGeneration
+		parentPoisoned bool
+		reason         sidecar.GkmRefusalReason
+	}{
+		{name: "a REQUEST pinned below the carried parent's number", generation: request, parent: carried},
+		{name: "a REMOVE", generation: world.generation(second, world.a, carried, sidecar.GkmCauseRemove, nil), parent: carried},
+		{name: "a SCHEDULE", generation: world.generation(second, world.a, carried, sidecar.GkmCauseSchedule, nil), parent: carried, reason: sidecar.GkmRefusalCause},
+		{name: "a REQUEST over a poisoned parent", generation: request, parent: carried, parentPoisoned: true, reason: sidecar.GkmRefusalCause},
+		{name: "a parent it does not chain on", generation: request, parent: otherParent, reason: sidecar.GkmRefusalChain},
+		{name: "a time before the parent's", generation: world.generation(second, world.a, carried, sidecar.GkmCauseRequest, func(args *sidecar.GkmGenerationArgs) {
+			args.Time = world.now.Add(-time.Second)
+		}), parent: carried, reason: sidecar.GkmRefusalTime},
+	}
+	for _, c := range cases {
+		verdict, err := world.checkRotation(third, c.generation, c.parent, func(args *sidecar.GkmRotationCheckArgs) {
+			args.ParentCarried = true
+			args.ParentPoisoned = c.parentPoisoned
+		})
+		if err != nil || verdict.Refused != (c.reason != "") || verdict.Reason != c.reason {
+			t.Errorf("%s: %+v %v, want refused for %q", c.name, verdict, err, c.reason)
+		}
+	}
+}
+
 // The drop key's life (plan-KEYS-drop-key-lifetime), R5's leaf_wrap condition, and the poisoned row: a drop key past
 // DropKeyLifetime plus 10 minutes, a leaf_wrap under an epoch whose tree holds a non-holder, and a staged delivery
 // to a non-holder each poison the generation.

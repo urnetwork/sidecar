@@ -47,6 +47,15 @@ type testSocketPolicy struct {
 	inbounds []*AclInbound
 	// when set, listen on a name in the clear is allowed only on the names it holds, beside listen's subjects
 	listenNames map[string]bool
+	// by subject id, who may dial; and when set, when every listen grant ends
+	dial      map[Id]bool
+	listenEnd time.Time
+	// when set, when every inbound grant ends, and for how long after it a check still takes one, as the engine's
+	// clock skew has it
+	inboundEnd  time.Time
+	inboundSkew time.Duration
+	// when set, when the admission of every inbound dialer ends
+	dialerEnd time.Time
 	// the names in the clear MayListen was asked of, in order, and how often MayPublish was asked
 	listenAsked  []string
 	publishAsked int
@@ -59,6 +68,7 @@ func newTestSocketPolicy(position uint64) *testSocketPolicy {
 		inbound:  map[Id]bool{},
 		listen:   map[Id]bool{},
 		publish:  map[Id]bool{},
+		dial:     map[Id]bool{},
 	}
 }
 
@@ -95,7 +105,19 @@ func (self *testSocketPolicy) AllowInbound(inbound *AclInbound, now time.Time) A
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.inbounds = append(self.inbounds, inbound)
-	return self.decision(self.inbound[inbound.Source.Id])
+	allowed := self.inbound[inbound.Source.Id]
+	if !self.dialerEnd.IsZero() && !now.Before(self.dialerEnd) {
+		return aclDeny(AclReasonExpired)
+	}
+	decision := self.decision(allowed)
+	if !self.inboundEnd.IsZero() {
+		decision = self.decision(allowed && now.Before(self.inboundEnd.Add(self.inboundSkew)))
+		decision.Rule = &protocol.AclRule{Expires: self.inboundEnd.UnixMilli()}
+	}
+	if decision.Allowed && !self.dialerEnd.IsZero() {
+		decision.SubjectExpires = self.dialerEnd.UnixMilli()
+	}
+	return decision
 }
 
 func (self *testSocketPolicy) MayListen(subject AclSubject, socket AclSocketName, now time.Time) AclDecision {
@@ -108,7 +130,19 @@ func (self *testSocketPolicy) MayListen(subject AclSubject, socket AclSocketName
 			allowed = allowed && self.listenNames[socket.PublicName]
 		}
 	}
-	return self.decision(allowed)
+	if self.listenEnd.IsZero() {
+		return self.decision(allowed)
+	}
+	decision := self.decision(allowed && now.Before(self.listenEnd))
+	decision.Rule = &protocol.AclRule{Expires: self.listenEnd.UnixMilli()}
+	return decision
+}
+
+// See SocketPolicy.
+func (self *testSocketPolicy) MayDial(subject AclSubject, nameToken []byte, now time.Time) AclDecision {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.decision(self.dial[subject.Id])
 }
 
 func (self *testSocketPolicy) MayPublish(subject AclSubject, host string, now time.Time) AclDecision {
@@ -531,6 +565,40 @@ func TestSocketAdmissionPositionWaitIsBounded(t *testing.T) {
 	fixture.clock.advance(DefaultSidecarSocketSettings().ListenPositionWait)
 	if code := testSocketAwait(t, codes, "the verdict"); code != protocol.StreamRejectCode_SR_RETRY {
 		t.Fatalf("%s", code)
+	}
+}
+
+// A listener that a ticket finds behind the network's newest config waits for the state its device installs a moment
+// later, and answers that it did not come once its wait ends.
+func TestSocketEnginePolicyWaitsForItsPosition(t *testing.T) {
+	world := newAclCompileWorld("position wait")
+	owner := world.member("owner@acme.example", bridge.MemberRole_MEMBER_ROLE_OWNER)
+	engineWorld := &aclEngineWorld{world: world, laptop: world.device("laptop", owner), phone: world.device("phone", owner)}
+	engineWorld.agent = world.agent("agent", owner, "worker")
+	engine := NewAclEngine(engineWorld.laptop, nil, nil, nil)
+	policy := NewSocketEnginePolicy(engine)
+	install := func(version uint64) {
+		t.Helper()
+		state, local := engineWorld.install(t, aclTestEnginePin(version, "a"))
+		if err := engine.Install(state, local); err != nil {
+			t.Fatal(err)
+		}
+	}
+	install(1)
+	ended, end := context.WithCancel(t.Context())
+	end()
+	if !policy.WaitPosition(ended, 1) || policy.WaitPosition(ended, 2) {
+		t.Fatal("a wait that has ended answers other than the installed position")
+	}
+	reached := make(chan bool, 1)
+	go func() {
+		reached <- policy.WaitPosition(t.Context(), 3)
+	}()
+	install(2)
+	awaitTestParked(t, "the wait for position 3, at 2", "select", "sidecar.(*AclEngine).WaitPosition", reached)
+	install(3)
+	if !testSocketAwait(t, reached, "the wait for position 3") {
+		t.Fatal("the wait for position 3 did not reach it")
 	}
 }
 

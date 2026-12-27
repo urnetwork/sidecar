@@ -8,7 +8,8 @@
 //	              (model_refused, disclosure_required, depth_limit, budget_limit, tool_budget, where_refused) and leaves
 //	              no card
 //	agent_prompt  W: a prompt, steer or follow-up from the calling run's origin, which taints its receiver, write-ahead,
-//	              where the calling run is tainted, its text reaching the receiver's model between untrusted-data markers
+//	              where the calling run is tainted, its text reaching the receiver's model between untrusted-data
+//	              markers. An agent of another Harness gets it in a thread (harness_tool_agent_prompt.go)
 //	agent_wait    R: returns when the agent settles, with its last message, or past the timeout that it is still at
 //	              work; the caller gives its work slot up while it waits. An answer from a tainted run taints the
 //	              caller (its result untrusted), and the answerer's marks join the caller's, each write-ahead before the
@@ -52,7 +53,8 @@ const (
 		"day, month and run, which comes out of yours. A model a rule refuses answers model_refused, one whose disclosure " +
 		"is not acknowledged disclosure_required; pick another model or tell your person. Agents launch at most 4 levels deep. " + harnessDelegation + " " + harnessBatchReminder + " " + harnessParallelGuidance
 	harnessAgentPromptDescription = "Sends an agent of this Harness a prompt, or with mode steer delivers it after its current turn, or with " +
-		"follow_up once it has no more work. A prompt to an agent at work is refused: steer or follow up instead."
+		"follow_up once it has no more work. A prompt to an agent at work is refused: steer or follow up instead. " +
+		"An agent of another Harness, such as an enclave's, gets it in a thread, where it reports back; it takes no steer."
 	harnessAgentWaitDescription = "Wait for agent or for agents with mode any or all. Return settled answers and those still working at timeout_ms (10 minutes by default). Answers from tainted runs remain untrusted."
 	harnessAgentStopDescription = "Stops an agent of this Harness: its turn is aborted and its run closed. Stopping one you did not " +
 		"launch, after reading untrusted content, waits for your person's confirmation."
@@ -77,7 +79,8 @@ var (
 	harnessAgentPromptSchema = []byte(`{"type":"object","properties":{` +
 		`"agent":{"type":"string","description":"The agent's id or name."},` +
 		`"text":{"type":"string"},` +
-		`"mode":{"type":"string","enum":["prompt","steer","follow_up"]}},` +
+		`"mode":{"type":"string","enum":["prompt","steer","follow_up"]},` +
+		`"thread":{"type":"string","description":"To an agent of another Harness: the thread to continue."}},` +
 		`"required":["agent","text"],"additionalProperties":false}`)
 	harnessAgentWaitSchema = []byte(`{"type":"object","properties":{` +
 		`"agent":{"type":"string","description":"The agent's id or name."},` +
@@ -131,8 +134,12 @@ func init() {
 				if harness == nil {
 					return nil, ErrHarnessToolOff
 				}
-				return &harnessAgentTool{harness: harness, name: tool.name, description: tool.description, schema: tool.schema,
-					tier: tool.tier, execute: tool.execute}, nil
+				made := &harnessAgentTool{harness: harness, name: tool.name, description: tool.description, schema: tool.schema,
+					tier: tool.tier, execute: tool.execute}
+				if tool.name == HarnessToolAgentPrompt {
+					return newHarnessAgentPromptTool(made), nil
+				}
+				return made, nil
 			},
 		})
 	}
@@ -194,8 +201,20 @@ func (self *harnessAgentTool) Execute(ctx context.Context, callId string, args [
 	return self.execute(ctx, self, call, caller, args)
 }
 
+// The id of the open agent of this Harness that name is the id or the name of, false for none or for two.
+func (self *harnessAgentTool) agentIdOf(name string) (Id, bool) {
+	agent, err := self.harness.agentByIdOrName(name)
+	if err != nil {
+		return Id{}, false
+	}
+	return agent.id, true
+}
+
 // The agent args name, never the caller.
 func (self *harnessAgentTool) target(caller *harnessAgent, name string) (*harnessAgent, error) {
+	if caller.childIdTwice(name) {
+		return nil, errHarnessChildIdTwice
+	}
 	agent, err := self.harness.agentByIdOrName(name)
 	if err != nil {
 		return nil, err
@@ -281,10 +300,12 @@ type harnessAgentOut struct {
 	// agent_prompt's mode
 	Mode string `json:"mode,omitempty"`
 	// agent_wait's: the settled run's stop reason and its last message
-	StopReason string               `json:"stop_reason,omitempty"`
-	Branches   []harnessChildReport `json:"branches,omitempty"`
-	Message    string               `json:"message,omitempty"`
-	LeftOpen   []*HarnessThreadView `json:"left_open,omitempty"`
+	StopReason string `json:"stop_reason,omitempty"`
+	// Names the disclosure where stop_reason is disclosure_required, so the caller's result can name it (§2.8).
+	StopMessage string               `json:"stop_message,omitempty"`
+	Branches    []harnessChildReport `json:"branches,omitempty"`
+	Message     string               `json:"message,omitempty"`
+	LeftOpen    []*HarnessThreadView `json:"left_open,omitempty"`
 }
 
 // A remote child cannot apply local workspace, intent or hedge choices.
@@ -341,6 +362,8 @@ type harnessAgentPromptIn struct {
 	Agent string `json:"agent"`
 	Text  string `json:"text"`
 	Mode  string `json:"mode,omitempty"`
+	// For an agent of another Harness alone (harness_tool_agent_prompt.go).
+	Thread string `json:"thread,omitempty"`
 }
 
 // agent_prompt: text from the calling run's origin, which taints its receiver where the calling run is tainted.
@@ -352,6 +375,9 @@ func harnessAgentPromptCall(ctx context.Context, tool *harnessAgentTool, call *H
 	target, err := tool.target(caller, in.Agent)
 	if err != nil {
 		return nil, err
+	}
+	if in.Thread != "" {
+		return nil, errHarnessAgentThreadHere
 	}
 	// A receiver may process a queued prompt immediately. Complete the
 	// private check before publishing those bytes to its queue.
@@ -439,11 +465,12 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	wait := &HarnessWait{Row: "K-32", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, RunId: call.Run().Id(), AgentId: call.AgentId(),
 		Deadline: tool.harness.clock.Now().Add(timeout), On: "agent " + target.name, CallId: call.ToolCallId()}
 	settled := false
+	waited := harnessAgentWaitTarget{agent: target}
 	waitForAgent := func(owner *Harness) {
 		target.stateLock.Lock()
-		idle := target.idle
+		waited.idle = target.idle
 		target.stateLock.Unlock()
-		settled = owner.Wait(ctx, wait, idle, nil) == nil
+		settled = owner.Wait(ctx, wait, waited.idle, nil) == nil
 	}
 	if caller == nil {
 		// A terminal has no agent slot or subscriber. Use the same
@@ -463,7 +490,14 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	if err != nil {
 		return nil, err
 	}
-	return harnessAgentResult(answer, trust)
+	result, err := harnessAgentResult(answer, trust)
+	if err != nil {
+		return nil, err
+	}
+	if caller != nil {
+		caller.takeBackAnswers([]harnessAgentWaitTarget{waited})
+	}
+	return result, nil
 }
 
 // agent_stop's arguments.
@@ -498,7 +532,7 @@ func harnessAgentStopCall(ctx context.Context, tool *harnessAgentTool, call *Har
 			return nil, errHarnessAgentStopNo
 		}
 	}
-	target.Abort()
+	target.stopFor(caller)
 	target.Close()
 	return harnessAgentResult(&harnessAgentOut{Agent: target.id.String(), Name: target.name, Status: "stopped"}, HarnessToolTrusted)
 }

@@ -38,9 +38,9 @@ func epochReadsSegments(request *http.Request) bool {
 }
 
 func TestEvsMirrorSyncingAsAPurgeLandsHoldsTheReplacementEndToEnd(t *testing.T) {
-	world := newVersionlessWorld(t)
+	world := newEpochWorld(t)
 	purger := world.startPurger()
-	w := world.format2Device("w")
+	w := world.device("w", nil)
 	path := "big.bin"
 	if _, err := w.writeSetting(path, versionlessContent("the first version", 40*1024), sidecar.EvsVersioningOff); err != nil {
 		t.Fatalf("the first write: %v", err)
@@ -49,7 +49,7 @@ func TestEvsMirrorSyncingAsAPurgeLandsHoldsTheReplacementEndToEnd(t *testing.T) 
 	if len(replaced) != 1 {
 		t.Fatalf("%d segments after the first write", len(replaced))
 	}
-	m := world.format2Device("m")
+	m := world.device("m", nil)
 	mirror := newWorldMirror(t, world, m)
 	second := versionlessContent("the second version", 40*1024)
 	landed := false
@@ -101,8 +101,8 @@ func TestEvsMirrorSyncingAsAPurgeLandsHoldsTheReplacementEndToEnd(t *testing.T) 
 // A newest version's segment that evs no longer serves, as when one is deleted by hand, is named missing, and the ref
 // stays below its version: only a replacement or an executed drop makes a version complete without its content.
 func TestEvsMirrorNamesANewestVersionsLostSegmentMissingEndToEnd(t *testing.T) {
-	world := newVersionlessWorld(t)
-	w := world.format2Device("w")
+	world := newEpochWorld(t)
+	w := world.device("w", nil)
 	if _, err := w.writeSetting("big.bin", versionlessContent("the only version", 40*1024), sidecar.EvsVersioningOff); err != nil {
 		t.Fatalf("the write: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestEvsMirrorNamesANewestVersionsLostSegmentMissingEndToEnd(t *testing.T) {
 	if err := segments.Delete(world.ctx, keys[0]); err != nil {
 		t.Fatal(err)
 	}
-	m := world.format2Device("m")
+	m := world.device("m", nil)
 	mirror := newWorldMirror(t, world, m)
 	result, err := mirror.Sync(world.ctx)
 	if err != nil {

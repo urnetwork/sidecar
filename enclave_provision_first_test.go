@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -60,6 +61,19 @@ type testFirstStart struct {
 	asked []uint64
 	// runs as the machine's keys are read
 	reading func()
+	// the end of the image's profile
+	expiresMs int64
+}
+
+// A clock on which every wait is over at once: a lost answer is asked for again until its step's time is up.
+type testFirstClock struct {
+	*mailReceiverTestClock
+}
+
+func (self *testFirstClock) After(timeout time.Duration) <-chan time.Time {
+	fire := self.mailReceiverTestClock.After(timeout)
+	self.Advance(timeout)
+	return fire
 }
 
 func newTestFirstStart(t *testing.T) *testFirstStart {
@@ -76,6 +90,12 @@ func newTestFirstStart(t *testing.T) *testFirstStart {
 		keys: &protocol.EnclaveEvidenceAnswer{Keys: keys, IdentityPublicKey: full}, rooms: map[string]*protocol.EnclaveView{},
 	}
 	device := test.launch.device
+	clock, ok := device.clock.(*mailReceiverTestClock)
+	if !ok {
+		t.Fatal("the launch's clock is another one")
+	}
+	device.clock = &testFirstClock{mailReceiverTestClock: clock}
+	test.expiresMs = clock.Now().Add(time.Hour).UnixMilli()
 	device.identity = &SidecarIdentity{NetworkId: test.net.networkId, SidecarId: test.net.sponsorDevice.sidecarId}
 	test.vault.writer = test.net.sponsorDevice.sidecarId
 	test.launch.store.args.Vault = func(Id) MemberHarnessConfigVault {
@@ -97,7 +117,7 @@ func (self *testFirstStart) boot() {
 		self.t.Fatal(err)
 	}
 	launch.host = &EnclaveProvisioner{
-		EnclaveProvisionSource: &testFirstSource{testEnclaveLaunch: self.testEnclaveLaunch, client: client}, device: before.device, client: client,
+		EnclaveProvisionSource: &testFirstSource{testEnclaveLaunch: self.testEnclaveLaunch, client: client, expiresMs: self.expiresMs}, device: before.device, client: client,
 		store: before.store, admitter: admitter, gate: self.gate, verifier: &EnclaveVerifier{formats: DefaultEnclaveFormatSettings(), supportLog: SupportLogOrNone(nil)},
 	}
 	client.launch = launch
@@ -205,8 +225,15 @@ func (self *testFirstStart) create(request *http.Request, start bool, refuse fun
 	if file := self.file(id); file == nil || !enclaveUnfinished(file) || file.Incarnations[len(file.Incarnations)-1].Incarnation != bootstrap.Incarnation {
 		self.t.Fatalf("the broker is asked for a machine that no file names: %+v", file)
 	}
-	self.asked = append(self.asked, bootstrap.Incarnation)
 	key := EvsKeyId(id)
+	if held := self.rooms[key]; held != nil && bytes.Equal(held.BootstrapSha256, body.BootstrapSha256) {
+		// the same start under its own key, whose answer was lost: one room, however often it is asked for
+		if self.does == testFirstLost {
+			return nil, errors.New("the connection was reset")
+		}
+		return answer(held)
+	}
+	self.asked = append(self.asked, bootstrap.Incarnation)
 	if held := self.rooms[key]; start != (held != nil) || held != nil && held.Incarnation+1 != bootstrap.Incarnation {
 		return refuse(http.StatusForbidden, "scope")
 	}
@@ -251,7 +278,7 @@ func (self *testFirstStart) file(id Id) *EnclaveSettingsFile {
 func (self *testFirstStart) listed() *EnclaveSummary {
 	self.t.Helper()
 	provisioner := self.launch.host.(*EnclaveProvisioner)
-	cards, err := self.launch.store.summaries(self.t.Context(), "", "en", &testFirstInspector{client: provisioner.client}, nil)
+	cards, err := self.launch.store.summaries(self.t.Context(), "", "en", &testFirstInspector{client: provisioner.client}, nil, nil)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -274,23 +301,49 @@ func (self *testFirstStart) listed() *EnclaveSummary {
 	return cards[0]
 }
 
-// Removes the enclave as its confirmed removal does.
+// Removes the enclave as its confirmed removal does, by the person's signed decision.
 func (self *testFirstStart) remove(id Id) error {
 	provisioner := self.launch.host.(*EnclaveProvisioner)
-	lifecycle := &EnclaveLifecycle{Sidecar: self.launch.device, Store: self.launch.store, unplacedEnd: provisioner.endUnplaced}
-	file := self.file(id)
-	if file == nil {
-		return ErrEnclaveSettingsConflict
+	lifecycle := &EnclaveLifecycle{
+		Sidecar: self.launch.device, Store: self.launch.store, Keeper: &EnclaveKeeper{Store: self.launch.store, Clock: self.launch.device.clock},
+		DecideRemoval: func(context.Context, []byte) (*bridge.Signed, error) { return &bridge.Signed{}, nil },
+		Status: func(ctx context.Context, target EnclaveLifecycleTarget) (EnclaveRemovalStatus, error) {
+			status := EnclaveRemovalStatus{Known: true, Revoked: true, CardsRetired: true}
+			view, err := provisioner.client.Get(ctx, target.EnclaveId)
+			if err != nil && !enclaveRoomUnknown(err) {
+				return EnclaveRemovalStatus{}, err
+			}
+			status.VmGone = err != nil || view.State == protocol.EnclaveState_ENCLAVE_STATE_DELETED
+			status.Starting = err == nil && view.State == protocol.EnclaveState_ENCLAVE_STATE_CREATING
+			return status, nil
+		},
+		Revoke: func(context.Context, EnclaveLifecycleTarget, []byte) error {
+			self.t.Error("revoked an enclave that nothing was admitted to")
+			return nil
+		},
+		Destroy: func(ctx context.Context, target EnclaveLifecycleTarget, effectKey []byte) error {
+			return provisioner.deleteRoom(ctx, target)
+		},
+		Retire: func(context.Context, EnclaveLifecycleTarget, []byte) error { return nil },
 	}
-	last := file.Incarnations[len(file.Incarnations)-1].Incarnation
-	return lifecycle.dropUnplaced(self.t.Context(), EnclaveLifecycleReview{Target: EnclaveLifecycleTarget{EnclaveId: id, Incarnation: last}, Remove: true})
+	unregister, err := lifecycle.RegisterRemoval()
+	if err != nil {
+		return err
+	}
+	defer unregister()
+	review, err := lifecycle.ReviewChange(self.t.Context(), id, true)
+	if err != nil {
+		return err
+	}
+	return lifecycle.ConfirmChange(self.t.Context(), *review, SidecarActConfirmed)
 }
 
 // The room's own source: the test's price and approval, an image, and the broker's newest incarnation.
 type testFirstSource struct {
 	*testEnclaveLaunch
 	EnclaveProvisionSource
-	client *EnclaveClient
+	client    *EnclaveClient
+	expiresMs int64
 }
 
 func (self *testFirstSource) Quote(ctx context.Context, review EnclaveLaunchReview) (EnclaveLaunchQuote, error) {
@@ -308,7 +361,7 @@ func (self *testFirstSource) Decide(ctx context.Context, canonical []byte) (*bri
 }
 
 func (self *testFirstSource) RoomImage(ctx context.Context, review EnclaveLaunchReview) (EnclaveRoomImage, error) {
-	return EnclaveRoomImage{Version: "1.0.0", PayloadRootSha256: [32]byte{1}, ProfileExpiresMs: self.launch.device.clock.Now().Add(time.Hour).UnixMilli()}, nil
+	return EnclaveRoomImage{Version: "1.0.0", PayloadRootSha256: [32]byte{1}, ProfileExpiresMs: self.expiresMs}, nil
 }
 
 func (self *testFirstSource) latestIncarnation(ctx context.Context, enclaveId Id) (uint64, error) {
@@ -407,6 +460,13 @@ func TestEnclaveFirstStartStopsAtEachStep(t *testing.T) {
 				if card.Name != testFirstSpec.Name || card.Incarnation != 1 || card.SidecarId != nil {
 					t.Fatalf("the card %+v", card)
 				}
+				// the broker gives up a machine that nobody goes on with, and until then the enclave isn't removed
+				if room := test.rooms[EvsKeyId(card.EnclaveId)]; room != nil && room.State != protocol.EnclaveState_ENCLAVE_STATE_FAILED {
+					if err := test.remove(card.EnclaveId); !errors.Is(err, ErrEnclaveLaunchPending) {
+						t.Fatal("the removal of an enclave whose machine is on its way", err)
+					}
+					room.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
+				}
 				if then == "remove" {
 					if err := test.remove(card.EnclaveId); err != nil {
 						t.Fatal("it can't be removed", err)
@@ -415,10 +475,6 @@ func TestEnclaveFirstStartStopsAtEachStep(t *testing.T) {
 						t.Fatal("it is still listed")
 					}
 					return
-				}
-				// the broker gives up a machine that nobody goes on with
-				if room := test.rooms[EvsKeyId(card.EnclaveId)]; room != nil {
-					room.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
 				}
 				asked := len(test.asked)
 				if _, err := test.start(EnclaveLaunchSpec{Name: card.Name, StartId: card.EnclaveId}); err == nil || errors.Is(err, ErrSidecarEffectNotDone) {
@@ -487,11 +543,20 @@ func TestEnclaveFirstStartAgainRefusedStays(t *testing.T) {
 	}
 }
 
-// Another device of the person's removes the enclave while its machine comes up: nothing is admitted for it.
+// The enclave's settings go while its machine comes up, by another device of the person's: nothing is admitted for it. Its
+// removal itself waits for that machine.
 func TestEnclaveFirstStartRemovedMeanwhile(t *testing.T) {
 	test := newTestFirstStart(t)
 	test.reading = func() {
-		if err := test.remove(test.listed().EnclaveId); err != nil {
+		id := test.listed().EnclaveId
+		if err := test.remove(id); !errors.Is(err, ErrEnclaveLaunchPending) {
+			t.Fatal("the removal of an enclave whose machine comes up", err)
+		}
+		read, err := test.launch.store.Read(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := test.launch.store.Remove(t.Context(), read); err != nil {
 			t.Fatal(err)
 		}
 	}

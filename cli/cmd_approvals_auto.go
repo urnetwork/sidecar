@@ -24,6 +24,8 @@ import (
 const urApprovalsUsage = "  ur approvals [--json] [--network=<net>]\n" +
 	"  ur approvals --auto [--since=<time>] [--json] [--network=<net>]\n" +
 	"  ur approvals mode (auto | ask) [--network=<net>]\n" +
+	"  ur approvals check [get | cancel] [--json] [--network=<net>]\n" +
+	"  ur approvals mark <id> [--network=<net>]\n" +
 	"  ur approvals lasting [--json] [--network=<net>]\n" +
 	"  ur approvals take-back <id> [--network=<net>]"
 
@@ -42,9 +44,9 @@ func urApprovalsSettingsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if _, ok := target.(*urDaemonNetwork); !ok {
 		return nil
 	}
-	return []*sidecar.DaemonMethod{
+	return append([]*sidecar.DaemonMethod{
 		sidecar.DaemonSafetyApprovalSettingsMethod(), sidecar.DaemonSafetyApprovalHistoryMethod(), sidecar.DaemonSafetyApprovalModeMethod(),
-	}
+	}, sidecar.DaemonSafetyCheckMethods()...)
 }
 
 // Reads the stored selection and the member's acknowledgment from the daemon, or changes the selection.
@@ -52,6 +54,12 @@ func runUrApprovals(ctx context.Context, cli *urCli, options docopt.Opts) error 
 	network := urOptionString(options, "--network")
 	if urOptionBool(options, "mode") {
 		return runUrApprovalsMode(ctx, cli, network, options)
+	}
+	if urOptionBool(options, "check") {
+		return runUrApprovalsCheck(ctx, cli, network, options)
+	}
+	if urOptionBool(options, "mark") {
+		return runUrApprovalsMark(ctx, cli, network, options)
 	}
 	if urOptionBool(options, "lasting") {
 		return runUrApprovalsLasting(ctx, cli, network, options)
@@ -67,7 +75,7 @@ func runUrApprovals(ctx context.Context, cli *urCli, options docopt.Opts) error 
 		return err
 	}
 	if urOptionBool(options, "--json") {
-		return json.NewEncoder(cli.stdout).Encode(settings)
+		return json.NewEncoder(cli.printed()).Encode(settings)
 	}
 	return urApprovalsPrint(cli, settings)
 }
@@ -105,7 +113,7 @@ func urApprovalsPrint(cli *urCli, settings *sidecar.SafetyApprovalOverview) erro
 	if settings.Acknowledged {
 		acknowledgment = "acknowledged"
 	}
-	_, err := fmt.Fprintf(cli.stdout, "Stored approval preference  %s\nPersonal acknowledgment of approvals:auto (version %d)  %s\n",
+	_, err := fmt.Fprintf(cli.printed(), "Stored approval preference  %s\nPersonal acknowledgment of approvals:auto (version %d)  %s\n",
 		settings.Preference, settings.DisclosureVersion, acknowledgment)
 	if err != nil {
 		return err
@@ -119,6 +127,9 @@ func urApprovalsPrint(cli *urCli, settings *sidecar.SafetyApprovalOverview) erro
 	}
 	if settings.TodayCount != nil {
 		cli.printf("Automatic approvals today on this device  %d\n", *settings.TodayCount)
+	}
+	if settings.TodayAskedCount != nil {
+		cli.printf("Left to you today by this device's check  %d\n", *settings.TodayAskedCount)
 	}
 	if settings.Summary != "" {
 		cli.printf("approvals:auto: %s\n", sidecar.ApprovalPrintable(settings.Summary))
@@ -193,7 +204,7 @@ func runUrApprovalsHistory(ctx context.Context, cli *urCli, network string, opti
 		return err
 	}
 	if urOptionBool(options, "--json") {
-		return json.NewEncoder(cli.stdout).Encode(history)
+		return json.NewEncoder(cli.printed()).Encode(history)
 	}
 	if len(history.Items) == 0 {
 		cli.printf("no automatic approvals\n")
@@ -202,12 +213,18 @@ func runUrApprovalsHistory(ctx context.Context, cli *urCli, network string, opti
 		if item.Note == nil {
 			return errors.New("the daemon returned a history item without its note")
 		}
-		kind := item.Kind
-		if kind == "" {
-			kind = "(request not held)"
+		cli.printf("%s  %s  approval %s\n", time.UnixMilli(item.TimeMillis).UTC().Format(time.RFC3339), urSafetyHistoryTitle(item), item.ApprovalId)
+		if item.Asked {
+			cli.printf("  it came to you:\n")
+			for _, note := range item.Notes {
+				cli.printf("    %s\n", sidecar.ApprovalPrintable(note.Text))
+			}
+		} else {
+			cli.printf("  %s\n", sidecar.ApprovalPrintable(item.Note.Line()))
 		}
-		cli.printf("%s  %s  approval %s\n", time.UnixMilli(item.TimeMillis).UTC().Format(time.RFC3339), sidecar.ApprovalPrintable(kind), item.ApprovalId)
-		cli.printf("  %s\n", sidecar.ApprovalPrintable(item.Note.Line()))
+		if item.MarkedMillis != 0 {
+			cli.printf("  you said that this should have been asked\n")
+		}
 		if item.RunId != nil {
 			run := fmt.Sprintf("  run %s", item.RunId)
 			if item.AgentId != nil {

@@ -24,6 +24,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -104,6 +106,24 @@ func (self *testProgramShareSource) add(host string, archive []byte, description
 	return programShareIdText(shareId)
 }
 
+// Names audience in the record of the share whose id is id, as the approval's effect does.
+func (self *testProgramShareSource) setAudience(id string, audience uint32) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for index, share := range self.shares {
+		if programShareIdText(share.Body.GetShareId()) == id {
+			body := proto.Clone(share.Body).(*protocol.ProgramShareBody)
+			body.Audience = audience
+			// what its line gives (programCommunityShareLine): anyone alone widens it past the team
+			lineAudience := ProgramShareAudienceTeam
+			if audience == ProgramShareAudienceAnyone {
+				lineAudience = ProgramShareAudienceAnyone
+			}
+			self.shares[index] = &ProgramCommunityShare{EntryId: share.EntryId, Body: body, Audience: lineAudience}
+		}
+	}
+}
+
 // Takes the share whose id is id out of the active shares, as its revocation does.
 func (self *testProgramShareSource) revoke(id string) {
 	self.stateLock.Lock()
@@ -113,8 +133,9 @@ func (self *testProgramShareSource) revoke(id string) {
 	})
 }
 
-// Gives the share whose id is id audience, as its line in the vault reads after a new share or a narrowing.
-func (self *testProgramShareSource) setAudience(id string, audience uint32) {
+// Gives the line of the share whose id is id audience, its record left as it is, as the line in the vault reads after a
+// new share or a narrowing.
+func (self *testProgramShareSource) setLineAudience(id string, audience uint32) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for index, share := range self.shares {
@@ -311,7 +332,13 @@ func (self *testProgramShareWorld) memberSession(host string) string {
 // An account session of another network's user on host's front, signed in under accounts.
 func (self *testProgramShareWorld) accountSession(host string) string {
 	self.t.Helper()
-	return self.seal(host, &tlsSession{kind: tlsSessionKindAccount, userId: NewId(), networkId: NewId(),
+	return self.networkAccountSession(host, NewId())
+}
+
+// An account session of networkId's user on host's front, signed in under accounts.
+func (self *testProgramShareWorld) networkAccountSession(host string, networkId Id) string {
+	self.t.Helper()
+	return self.seal(host, &tlsSession{kind: tlsSessionKindAccount, userId: NewId(), networkId: networkId,
 		networkName: "visitor-network", audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS})
 }
 
@@ -372,6 +399,49 @@ func requireProgramShareHeaders(t *testing.T, label string, response *http.Respo
 	}
 	if cookies := response.Header.Values("Set-Cookie"); len(cookies) != 0 {
 		t.Errorf("%s: set cookies %v", label, cookies)
+	}
+}
+
+// A shared import's file is its reference alone (DESIGN-COMPUTE §43.5): its page has the name, the line it was shared with
+// and the one agent it runs, and a signed-in visitor gets the reference that their own review checks.
+func TestProgramShareServesAnImport(t *testing.T) {
+	program, settings := testProgramImportDefinition(t)
+	archive, err := settings.ExportImportReference(program.Import)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := newTestProgramShareWorld(t)
+	id := world.source.add(world.host, archive, "Folds the example's sheets.", false, time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC).UnixMilli())
+	world.server.pass(t.Context())
+	client := world.client(world.host)
+	response, body := tlsFrontTestDo(t, client, world.request(world.host, "/"+id, "", true))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("an import's page: %d", response.StatusCode)
+	}
+	requireProgramShareHeaders(t, "/<id>", response)
+	for _, want := range []string{program.Name, "Folds the example&#39;s sheets.", "Sign in with URnetwork", "where it comes from"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("an import's page lacks %q", want)
+		}
+	}
+	session := world.memberSession(world.host)
+	response, body = tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/graph", session, true))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("an import's graph: %d", response.StatusCode)
+	}
+	for _, want := range []string{program.Import.Fields.Source, program.Import.Fields.Commit, "Import", "Download"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("an import's graph lacks %q", want)
+		}
+	}
+	for _, private := range []string{program.Import.Enclave, program.Import.Snapshot} {
+		if private == "" || strings.Contains(body, private) {
+			t.Error("the graph names the sharer's enclave or its snapshot")
+		}
+	}
+	response, body = tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/program.agentx", session, true))
+	if response.StatusCode != http.StatusOK || body != string(archive) {
+		t.Fatalf("an import's file: %d, %d bytes of %d", response.StatusCode, len(body), len(archive))
 	}
 }
 
@@ -508,6 +578,65 @@ func TestProgramShareServeServedFromEitherOfTwoDesktops(t *testing.T) {
 	}
 }
 
+// A share approved for anyone opens its graph and file to another network's signed-in account under programs.share's
+// anyone and to members alone under team; one approved for the team takes members under both, and so does its whole host;
+// one that names an audience this build does not know is not served (QD-1876). A host open to accounts signs a member in
+// as an account too, so a members session has no place there.
+func TestProgramShareServeKeepsTheApprovedAudience(t *testing.T) {
+	const anyone, team = ProgramShareAudienceAnyone, ProgramShareAudienceTeam
+	for _, row := range []struct {
+		mode     protocol.ProgramsShareMode
+		audience uint32
+		account  bool
+	}{
+		{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE, audience: anyone, account: true},
+		{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE, audience: team},
+		{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM, audience: anyone},
+		{mode: protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM, audience: team},
+	} {
+		world := newTestProgramShareWorld(t)
+		world.source.setMode(row.mode)
+		id := world.source.add(world.host, testProgramShareServeArchive(t, ""), "", false, 1)
+		world.source.setLineAudience(id, row.audience)
+		world.server.pass(t.Context())
+		client := world.client(world.host)
+		member := world.memberSession(world.host)
+		if row.account {
+			member = world.networkAccountSession(world.host, world.fixture.networkId)
+		}
+		for _, path := range []string{"/graph", "/program.agentx"} {
+			if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+path, member, true)); response.StatusCode != http.StatusOK {
+				t.Errorf("%s, audience %d: a member at %s: %d", row.mode, row.audience, path, response.StatusCode)
+			}
+			response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+path, world.accountSession(world.host), false))
+			if (response.StatusCode == http.StatusOK) != row.account {
+				t.Errorf("%s, audience %d: another network's account at %s: %d", row.mode, row.audience, path, response.StatusCode)
+			}
+			if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+path, "", false)); response.StatusCode == http.StatusOK {
+				t.Errorf("%s, audience %d: a signed-out visitor reached %s", row.mode, row.audience, path)
+			}
+		}
+	}
+
+	world := newTestProgramShareWorld(t)
+	open := world.source.add(world.host, testProgramShareServeArchive(t, `"Open"`), "", false, 1)
+	world.source.setLineAudience(open, anyone)
+	closed := world.source.add(world.host, testProgramShareServeArchive(t, `"Closed"`), "", false, 2)
+	world.source.setLineAudience(closed, team)
+	world.server.pass(t.Context())
+	client := world.client(world.host)
+	for id, opens := range map[string]bool{open: true, closed: false} {
+		if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/graph", world.accountSession(world.host), false)); (response.StatusCode == http.StatusOK) != opens {
+			t.Errorf("an account of another network on a host with an open share and a team's: %d, want it to open: %v", response.StatusCode, opens)
+		}
+	}
+	world.source.setLineAudience(open, team+1)
+	world.server.pass(t.Context())
+	if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+open, "", true)); response.StatusCode != http.StatusNotFound {
+		t.Errorf("a share for an audience this build does not know: %d", response.StatusCode)
+	}
+}
+
 // A revoked share answers 404 at its next request, before any pass; the pass then withdraws the host, which no other
 // active share names, closing its registration.
 func TestProgramShareServeRevoked404AtNextRequest(t *testing.T) {
@@ -532,6 +661,45 @@ func TestProgramShareServeRevoked404AtNextRequest(t *testing.T) {
 	}
 	if _, err := registration.AcceptSocket(t.Context()); err == nil {
 		t.Error("the withdrawn host's registration still accepts")
+	}
+}
+
+// A share made on this device asks its share server for a pass at once, where the device runs one: a device that runs
+// other components alone asks for none.
+func TestProgramShareServeRefreshedByTheDevicesOwnShares(t *testing.T) {
+	world := newTestProgramShareWorld(t)
+	asked := func() bool {
+		select {
+		case <-world.server.refreshes:
+			return true
+		default:
+			return false
+		}
+	}
+	(&Sidecar{leg: &sidecarConnectLeg{components: []SidecarComponent{&EvsComponent{}}}}).refreshProgramShares()
+	if asked() {
+		t.Fatal("a device that serves no share asked for a pass")
+	}
+	device := &Sidecar{leg: &sidecarConnectLeg{components: []SidecarComponent{&EvsComponent{}, world.server}}}
+	device.refreshProgramShares()
+	device.refreshProgramShares()
+	if !asked() {
+		t.Fatal("no pass was asked for")
+	}
+	if asked() {
+		t.Error("two shares before one pass asked for two")
+	}
+	// the device's own shares tell it of each share they make
+	shares, err := newSidecarProgramShares(device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shares.unregister()
+	if asked() {
+		t.Fatal("making none asked for a pass")
+	}
+	if shares.made(); !asked() {
+		t.Error("a share the device made asked for no pass")
 	}
 }
 
@@ -582,6 +750,32 @@ func TestProgramShareServeListenerWithdrawnWhenNoneActive(t *testing.T) {
 	world.server.pass(t.Context())
 	if len(world.server.Hosts()) != 1 || world.publisher.registrations.count() != 2 {
 		t.Errorf("serving %v after %d registrations", world.server.Hosts(), world.publisher.registrations.count())
+	}
+}
+
+// A host whose registration the sockets service ended registers again at the next pass: its shares' links answered nobody
+// until the daemon started anew.
+func TestProgramShareServeRegistersAHostAgainOnceTheServiceEndedIt(t *testing.T) {
+	world := newTestProgramShareWorld(t)
+	world.source.add(world.host, testProgramShareServeArchive(t, ""), "", false, 1)
+	world.server.pass(t.Context())
+	publish, registration := world.publisher.of(world.host)
+	if publish == nil || registration == nil || world.publisher.registrations.count() != 1 {
+		t.Fatalf("%d registrations of a shared host", world.publisher.registrations.count())
+	}
+	registration.Close()
+	awaitTestState(t, "the front of the ended registration", publish.isClosed)
+	world.server.pass(t.Context())
+	again, _ := world.publisher.of(world.host)
+	if world.publisher.registrations.count() != 2 || again == publish || again.isClosed() {
+		t.Fatalf("%d registrations once the service ended the first", world.publisher.registrations.count())
+	}
+	if hosts := world.server.Hosts(); !slices.Equal(hosts, []string{world.host}) {
+		t.Errorf("serving %v", hosts)
+	}
+	world.server.pass(t.Context())
+	if count := world.publisher.registrations.count(); count != 2 {
+		t.Errorf("a registration that stands was made again: %d", count)
 	}
 }
 

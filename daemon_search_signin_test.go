@@ -93,6 +93,8 @@ func TestDaemonSearchAllWithholdsSignInMailByEachNetwork(t *testing.T) {
 		Tools:      func(shell *Sidecar) (*SearchTools, error) { return hosted[shell], nil },
 		Secret:     func(*Sidecar) (func([]byte) bool, error) { return func([]byte) bool { return false }, nil },
 		SignInMail: func(ctx context.Context, shell *Sidecar) HarnessSignInMail { return modes[shell] },
+		// the switch holds in a person's own terminal too
+		UnderHarness: func(context.Context, *DaemonCall) bool { return false },
 	}) {
 		if err := daemon.RegisterMethod(method); err != nil {
 			t.Fatal(err)

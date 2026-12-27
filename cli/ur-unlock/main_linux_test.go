@@ -274,6 +274,8 @@ func TestTheKeysAskingsTakeNoMoreThanTheyShow(t *testing.T) {
 		{purpose: "network_start", name: "acme", detail: "ada", answer: answerFailed},
 		{purpose: "storage_move", name: `acme" now`, answer: answerYes, details: map[string]string{"network": `"acme? now"`}},
 		{purpose: "storage_move", answer: answerFailed},
+		{purpose: "storage_home", name: `acme" now`, answer: answerYes, details: map[string]string{"network": `"acme? now"`}},
+		{purpose: "storage_home", answer: answerFailed},
 		{purpose: "storage_move", name: "acme", detail: "ada", answer: answerFailed},
 		{purpose: "storage_move_without", name: `nas" now`, answer: answerYes, details: map[string]string{"device": `"nas? now"`}},
 		{purpose: "storage_move_without", answer: answerFailed},

@@ -6,8 +6,10 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -169,4 +171,61 @@ func TestProgramFeaturedLocalWithdrawal(t *testing.T) {
 		t.Fatalf("warning lost %v", err)
 	}
 	testFeaturedLocalKeep(t, gate)
+	testFeaturedLinkWithdrawal(t, gate)
+}
+
+// The fixture host at the pulled commit, with the policy a member's device reads.
+type importLinkFixture struct {
+	*importNoticeFixture
+	commit string
+}
+
+// The pulled commit, whatever the ref.
+func (self *importLinkFixture) ResolvePublicRef(ctx context.Context, repository, ref string) (string, error) {
+	return self.commit, nil
+}
+
+// The fixture's archive, under the pulled commit's name.
+func (self *importLinkFixture) PublicArchive(ctx context.Context, repository, commit string, limit int64) ([]byte, string, string, error) {
+	return self.importFixture.PublicArchive(ctx, repository, strings.Repeat("b", 40), limit)
+}
+
+// A link to the pulled repository at a covered commit says why in its review, also under a name the repository had
+// before. Another commit, another repository and a device with no policy say nothing.
+func testFeaturedLinkWithdrawal(t *testing.T, gate *ComputePolicyGate) {
+	t.Helper()
+	entry := testFeaturedReview()
+	entry.Pin.Earlier = []string{"obra/fixture-powers"}
+	list, err := programCanonicalJson([]featuredReview{entry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shipped := programFeaturedRelease
+	t.Cleanup(func() { programFeaturedRelease = shipped })
+	programFeaturedRelease = list
+	const line = "superpowers was pulled from Featured skills on 2026-12-03: Unsafe script. Remove this version."
+	covered := strings.Repeat("a", 40)
+	for name, link := range map[string]struct {
+		source string
+		commit string
+		gate   *ComputePolicyGate
+		shown  bool
+	}{
+		"covered":          {source: "obra/superpowers", commit: covered, gate: gate, shown: true},
+		"spelled another":  {source: "https://github.com/Obra/Superpowers", commit: covered, gate: gate, shown: true},
+		"earlier name":     {source: "obra/Fixture-Powers", commit: covered, gate: gate, shown: true},
+		"other commit":     {source: "obra/superpowers", commit: strings.Repeat("c", 40), gate: gate},
+		"other repository": {source: "fixtures/folding", commit: covered, gate: gate},
+		"no policy":        {source: "obra/superpowers", commit: covered},
+	} {
+		host := &importLinkFixture{commit: link.commit, importNoticeFixture: &importNoticeFixture{
+			importRunnerFixture: &importRunnerFixture{importFixture: testImportFixture(t)}, gate: link.gate}}
+		review, err := DefaultProgramSettings().DetectProgramImport(t.Context(), host, host, link.source, ProgramImportOptions{Name: "my-link"})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if slices.Contains(review.Notices, line) != link.shown {
+			t.Errorf("%s: notices %q", name, review.Notices)
+		}
+	}
 }

@@ -98,6 +98,8 @@ type DaemonDevice struct {
 	// In milliseconds since the epoch; 0 for none seen.
 	AdmittedAtMs int64 `json:"admitted_at_ms,omitempty"`
 	LastChangeMs int64 `json:"last_change_ms,omitempty"`
+	// MemberDevice.LetIn.
+	LetIn *DeviceLetIn `json:"let_in,omitempty"`
 	// MemberDevice.KeepsFilesFrom.
 	KeepsFilesFromMs int64 `json:"keeps_files_from_ms,omitempty"`
 }
@@ -170,6 +172,8 @@ type DaemonDeviceRevokePlan struct {
 	Signatures  int                       `json:"signatures"`
 	Presence    bool                      `json:"presence,omitempty"`
 	Loses       *DaemonDeviceRevokeLoses  `json:"loses,omitempty"`
+	// DeviceRevokePlan.SignOut.
+	SignOut string `json:"sign_out,omitempty"`
 }
 
 // What no device could open any more after a removal: see DeviceRevokeLoses.
@@ -236,6 +240,8 @@ type DaemonDevicesRevokeReply struct {
 	RevokedKeyIds []string `json:"revoked_key_ids,omitempty"`
 	// The statements are signed and kept, and a post's answer was lost: they go again with the same bytes.
 	Pending bool `json:"pending,omitempty"`
+	// See DeviceRevocation.StillSignedIn.
+	StillSignedIn bool `json:"still_signed_in,omitempty"`
 	// The vault was read to its end before the removal: see DeviceRevocation.VaultRead.
 	VaultRead bool `json:"vault_read,omitempty"`
 	// What was kept of the device's notes and settings where the call said Keep: see DeviceRevokeKept.
@@ -266,9 +272,11 @@ type DaemonDeviceRevokeProposal struct {
 	ProposedAt  uint64                    `json:"proposed_at"`
 	NotAfterMs  int64                     `json:"not_after_ms"`
 	// Each in hex.
-	Signers   []string `json:"signers"`
-	Suspended bool     `json:"suspended,omitempty"`
-	Presence  bool     `json:"presence,omitempty"`
+	Signers []string `json:"signers"`
+	// The counted signatures it takes; 0 where the daemon cannot say.
+	Signatures int  `json:"signatures,omitempty"`
+	Suspended  bool `json:"suspended,omitempty"`
+	Presence   bool `json:"presence,omitempty"`
 
 	Loses *DaemonDeviceRevokeLoses `json:"loses,omitempty"`
 }
@@ -327,6 +335,7 @@ func daemonDevicesOf(devices []MemberDevice) []*DaemonDevice {
 			RevokeReason: device.RevokeReason,
 			AdmittedAtMs: daemonDevicesMs(device.AdmittedAt),
 			LastChangeMs: daemonDevicesMs(device.LastChange),
+			LetIn:        device.LetIn,
 
 			KeepsFilesFromMs: daemonDevicesMs(device.KeepsFilesFrom),
 		})
@@ -363,6 +372,7 @@ func NewDaemonDeviceRevokePlan(plan *DeviceRevokePlan) *DaemonDeviceRevokePlan {
 		Signatures:  plan.Signatures,
 		Presence:    plan.Presence,
 		Loses:       daemonDeviceRevokeLoses(plan.Loses),
+		SignOut:     plan.SignOut,
 	}
 }
 
@@ -415,7 +425,7 @@ func daemonDevicesTarget(running *Sidecar, device string) (Id, error) {
 // The plan that devices.preview's params ask for.
 func daemonDevicesPreview(ctx context.Context, running *Sidecar, params *DaemonDevicesPreviewParams) (*DeviceRevokePlan, error) {
 	if params.ApprovalId != nil {
-		return running.PreviewApprovalRevoke(*params.ApprovalId)
+		return running.PreviewApprovalRevoke(ctx, *params.ApprovalId)
 	}
 	sidecarId, err := daemonDevicesTarget(running, params.Device)
 	if err != nil {
@@ -463,7 +473,7 @@ func NewDaemonDevicesRevokeReply(revocation *DeviceRevocation, err error) (*Daem
 		for _, keyId := range revocation.RevokedKeyIds {
 			reply.RevokedKeyIds = append(reply.RevokedKeyIds, hex.EncodeToString(keyId))
 		}
-		reply.Pending = revocation.Pending
+		reply.Pending, reply.StillSignedIn = revocation.Pending, revocation.StillSignedIn
 		reply.VaultRead = revocation.VaultRead
 		if kept := revocation.Kept; kept != nil {
 			reply.Kept = &DaemonDeviceRevokeKept{Memory: kept.Memory, Config: kept.Config, Saving: kept.Saving, SetAgain: slices.Clone(kept.SetAgain)}
@@ -690,6 +700,7 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 					ProposedAt:  proposal.ProposedAt,
 					NotAfterMs:  daemonDevicesMs(proposal.NotAfter),
 					Signers:     signers,
+					Signatures:  proposal.Signatures,
 					Suspended:   proposal.Suspended,
 					Presence:    proposal.Presence,
 					Loses:       daemonDeviceRevokeLoses(proposal.Loses),

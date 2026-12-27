@@ -101,7 +101,7 @@ func (self *templateHealthRecord) observed(template *ProgramTemplate, changes []
 	}
 	seen := map[Id]bool{}
 	for _, change := range changes {
-		revision := revisions[change.Rule]
+		revision := templateRuleRevision(template, revisions, change.Rule)
 		id := change.FindingId
 		if revision == "" || seen[id] || previous[id] != "" && previous[id] != change.Rule {
 			return nil, ErrProgramInvalid
@@ -117,10 +117,13 @@ func (self *templateHealthRecord) observed(template *ProgramTemplate, changes []
 		}) {
 			return nil, ErrProgramInvalid
 		}
-		err = rule.observe(templateHealthFinding{Id: id, Fixed: change.Fixed, Merged: change.Merged, Closed: change.Closed})
+		err = rule.record(templateHealthFinding{Id: id, Fixed: change.Fixed, Merged: change.Merged, Closed: change.Closed})
 		if err != nil {
 			return nil, err
 		}
+	}
+	for i := range next.Rules {
+		next.Rules[i].settle()
 	}
 	if _, err := next.encode(template, limit); err != nil {
 		return nil, err

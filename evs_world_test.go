@@ -14,6 +14,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -39,6 +40,10 @@ type evsTestConfig struct {
 	stateLock sync.Mutex
 	// what At answers, nil for this one state
 	atErr error
+	// the least auth version At answers off the chain, as another store's log's pins are, 0 for none
+	offChainFrom uint64
+	// the least auth version At answers ahead of the state, as a log's later pins are, 0 for none
+	aheadFrom uint64
 	// the states At answers at other auth versions than this one's, as a retained history does
 	states       map[uint64]GkmAuthView
 	identityKeys map[Id][]byte
@@ -68,6 +73,12 @@ func (self *evsTestConfig) At(pin *bridge.AuthPin) (GkmAuthView, error) {
 	defer self.stateLock.Unlock()
 	if self.atErr != nil {
 		return nil, self.atErr
+	}
+	if self.offChainFrom != 0 && self.offChainFrom <= pin.GetVersion() {
+		return nil, fmt.Errorf("a pin off this chain: %w", ErrConfigPinOffChain)
+	}
+	if self.aheadFrom != 0 && self.aheadFrom <= pin.GetVersion() {
+		return nil, fmt.Errorf("a pin past this log's end: %w", ErrConfigPinAhead)
 	}
 	if state, ok := self.states[pin.GetVersion()]; ok {
 		return state, nil
@@ -152,13 +163,19 @@ type evsTestChange struct {
 	content []byte
 	// written to a segment rather than inline
 	segment bool
-	// a directory whose delta names these children, which the same push creates
+	// that segment stands among the push's new objects, as a writer lists what it uploaded, so a mirror asks for it
+	introduced bool
+	// a directory whose delta names these children, which the same push creates. "name/" is a directory's row, any other a
+	// file's
 	children []string
 	// format 2: changes the file's entry version before it is signed, which then builds as a format-2 push
 	format2 func(entry *protocol.EvsEntryVersion)
 	// keyed in a slot of its own, as a record-class repo keys every chain (§11.6's object key row): the slot the push
 	// introduces, holding the file's object key at index 0, which the world serves until a test empties it
 	slotId *Id
+	// the record of file fileId that holds content, in a segment the test sealed (segmentRecords)
+	locator *protocol.EvsLocator
+	fileId  Id
 }
 
 // The world.
@@ -170,8 +187,6 @@ type evsTestWorld struct {
 	config     *evsTestConfig
 	gkm        *evsTestReadGkm
 	generation uint64
-	// whether reader's clients read format 2, as a listeners repo's versionless files need (§26.6)
-	format2Reader bool
 
 	stateLock sync.Mutex
 	commits   []*evsTestCommit
@@ -184,7 +199,9 @@ type evsTestWorld struct {
 	serveVersion   map[string]uint64
 	missingObjects bool
 	// serve no push's record, as for one evs evacuated
-	missingRecords bool
+	noRecords bool
+	// the versions whose push record a read is not served
+	missingRecords map[uint64]bool
 	// a path is answered with its entry alone, its chain's ranges only to a request that names them, as evs serves them
 	entriesAlone bool
 	// format 2, as evs serves versionless content: a path here answers a version that is no longer its newest
@@ -193,12 +210,22 @@ type evsTestWorld struct {
 	collectedPaths map[string]bool
 	collectedIds   map[string]bool
 	stagedIds      map[string]bool
-	beforeRead     func(read *protocol.EvsReadRequest)
-	mutatePath     func(reply *protocol.EvsReadPathReply)
-	headOverride   *protocol.EvsHeadSummary
-	headOnlyExact  bool
-	logPageCount   int
-	reads          int
+	// a segment is served whole for any range of it, as evs sends a small one
+	wholeSegments bool
+	beforeRead    func(read *protocol.EvsReadRequest)
+	mutatePath    func(reply *protocol.EvsReadPathReply)
+	// a directory that stands is served for every number, as evs serves one
+	directoriesUnnumbered bool
+	headOverride          *protocol.EvsHeadSummary
+	headOnlyExact         bool
+	// for how long the store says it has taken the network's writes, nil as an older store that says nothing
+	takesWrites func() time.Duration
+	// Whether a read of the repo's erasure ref answers that nothing was ever erased, rather than a refusal.
+	nothingErased bool
+	// Whether a listing of the repo's refs says that the host takes back what a loss cost it.
+	reseeding    bool
+	logPageCount int
+	reads        int
 	// by an entry version's bytes: one a drop took, which every record serves as zeros of the same length (elides)
 	elidedEntries map[string]bool
 	// every push's record is one that a move or a restore carried in
@@ -216,11 +243,19 @@ type evsTestWorld struct {
 	base          *protocol.EvsOverlay
 	deleted       bool
 	immutable     bool
+	// the ref is the repo's erasure ref, each push of which is an ERASE of nextErased (erasureRef)
+	erasure    bool
+	nextErased []*EvsErasedKey
 	// a ref a request names that the world never made is made empty on first use, as helper refs an import names
 	autoRefs bool
 	// the next push's flags, and the new objects it introduces beside its entries' segments
 	nextFlags      uint32
 	nextNewObjects []*EvsNewObject
+	// the next push's DROP body and lists, and by version the token paths whose entry version the world serves as zeros
+	// in the push's record, as evs does past a DROP (evs_push_dropped_test.go)
+	nextDropBody  []byte
+	nextDropLists []byte
+	zeroed        map[uint64][]EvsTokenPath
 	// other refs of the repo, each a world of its own sharing the repo, keys, signer, config and segments, served by
 	// the ref id a request names (otherRef)
 	others map[Id]*evsTestWorld
@@ -248,16 +283,24 @@ type evsTestWorld struct {
 	nextBaseVersion uint64
 	// the ref is its signer's owned ref, as a record-class stream is, rather than the shared main
 	owned bool
+	// what sets the push ids of another history of the ref, or of another ref, apart from this one's at the same versions
+	pushLabel string
 	// the auth version the world's pushes pin, 0 for 1, and the next push's index_epoch, which builds it as format 2
 	authVersion    uint64
 	nextIndexEpoch uint64
 	// the auth chain value the world's pushes pin, nil for the stand-in config's one value: a real log's A_n
 	authChain []byte
+	// the world's pushes pin the log's Genesis, position 0, as the push that founds a config repo does
+	authAtGenesis bool
 	// the head's index_epoch, which a CUT the push stand-in commits moves to its version (evsTestPushServer.indexEpochs)
 	indexEpoch uint64
 	// each slot a push the stand-in committed introduced, by its 16-byte id, until an ERASE names it: what a read
 	// naming its id is served, a record-class repo's records being keyed by them
 	slots map[string][]byte
+
+	// the type it serves a whole push's record under, a push record's own where unset: a store the repo was re-seeded
+	// into keeps it under EVS_BATCH_RESEED
+	pushRecordType protocol.EvsBatchRecordType
 }
 
 // One token path a request showed evs, by the epoch it named it in, with the current epoch then.
@@ -384,7 +427,12 @@ func (self *evsTestWorld) capturedTokenPaths() []*evsTestCaptured {
 
 func newEvsTestWorld(t testing.TB) *evsTestWorld {
 	t.Helper()
-	repoId := evsTestId("world repo")
+	return newEvsTestWorldOf(t, evsTestId("world repo"))
+}
+
+// The world of the repo repoId, as a test whose verified log names its repos needs it.
+func newEvsTestWorldOf(t testing.TB, repoId Id) *evsTestWorld {
+	t.Helper()
 	signer := newEvsTestSigner("world writer")
 	world := &evsTestWorld{
 		t:          t,
@@ -565,6 +613,47 @@ func (self *evsTestWorld) slotFileEntry(content []byte, version uint64, pushId I
 	return entryBytes, slot
 }
 
+// Files of one push whose records lie in one new segment, stored, as a push seals them: a change a path, holding its
+// content.
+func (self *evsTestWorld) segmentRecords(paths []string, contents ...string) []*evsTestChange {
+	self.t.Helper()
+	keys := evsTestKeys(self.t, self.repoId, self.generation)
+	out := &bytes.Buffer{}
+	builder, err := NewEvsSegmentBuilder(out, keys.manifest, keys.fek)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	changes := []*evsTestChange{}
+	for index, content := range contents {
+		change := &evsTestChange{path: paths[index], content: []byte(content), fileId: NewEvsSlotId()}
+		header := evsTestRecordHeader(protocol.EvsRecordKind_EVS_RECORD_CHECKPOINT, self.generation, change.content)
+		header.BodyLength = uint64(len(change.content))
+		writer, err := builder.BeginRecord(change.fileId, header)
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		writer.Write(change.content)
+		if err := writer.Close(); err != nil {
+			self.t.Fatal(err)
+		}
+		changes = append(changes, change)
+	}
+	summary, err := builder.Finish()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	for index, change := range changes {
+		change.locator = &protocol.EvsLocator{
+			Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT), Id: summary.Id[:],
+			Offset: summary.Places[index].Offset, Length: summary.Places[index].Length,
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.segments[string(summary.Id[:])] = out.Bytes()
+	return changes
+}
+
 // One record in a new segment of keys' generation, stored, and its locator.
 func (self *evsTestWorld) segmentRecord(keys *evsTestGenerationKeys, fileId Id, header *EvsRecordHeader, body []byte) *protocol.EvsLocator {
 	out := &bytes.Buffer{}
@@ -594,6 +683,24 @@ func (self *evsTestWorld) segmentRecord(keys *evsTestGenerationKeys, fileId Id, 
 	}
 }
 
+// The new-objects item of the segment that holds the one record of the entry version entryBytes.
+func (self *evsTestWorld) introducedSegment(entryBytes []byte) *EvsNewObject {
+	self.t.Helper()
+	entry := &protocol.EvsEntryVersion{}
+	if err := proto.Unmarshal(entryBytes, entry); err != nil {
+		self.t.Fatal(err)
+	}
+	if len(entry.GetChain()) != 1 || protocol.EvsLocatorKind(entry.GetChain()[0].GetKind()) != protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT {
+		self.t.Fatal("a change with no segment of its own introduces none")
+	}
+	id := entry.GetChain()[0].GetId()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return &EvsNewObject{
+		Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT, Id: bytes.Clone(id), PaddedSize: uint64(len(self.segments[string(id)])), UploadDay: 20454,
+	}
+}
+
 // Commits one push of changes on the head, as its signer builds it, and answers its version.
 func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 	self.t.Helper()
@@ -606,7 +713,7 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 		self.nextBaseVersion = 0
 	}
 	self.stateLock.Unlock()
-	pushId := evsTestId(fmt.Sprint("world push ", version, " ", self.generation))
+	pushId := evsTestId(fmt.Sprint("world push ", version, " ", self.generation) + self.pushLabel)
 	keys := evsTestKeys(self.t, self.repoId, self.generation)
 	self.stateLock.Lock()
 	current := self.currentWithLock()
@@ -629,13 +736,21 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 		owner := self.signer.sidecarId
 		plan.RefKind, plan.OwnerSidecarId = protocol.EvsRefKind_EVS_REF_OWNED, &owner
 	}
+	if self.erasure {
+		plan.RefKind, plan.Flags, plan.Erased = protocol.EvsRefKind_EVS_REF_ERASURE, uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE), self.nextErased
+	}
 	if self.authVersion != 0 {
 		plan.Auth.Version = self.authVersion
+	}
+	if self.authAtGenesis {
+		plan.Auth.Version = 0
 	}
 	if self.authChain != nil {
 		plan.Auth.Chain = bytes.Clone(self.authChain)
 	}
 	plan.IndexEpoch, self.nextIndexEpoch = self.nextIndexEpoch, 0
+	plan.DropBody, plan.DropLists = self.nextDropBody, self.nextDropLists
+	self.nextDropBody, self.nextDropLists = nil, nil
 	format2 := plan.IndexEpoch != 0 || plan.Flags&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP|protocol.EvsPushFlag_EVS_PUSH_CUT) != 0
 	type pending struct {
 		key     string
@@ -672,6 +787,10 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 			table := &protocol.EvsNameTable{}
 			parent := self.tokensAt(change.path, current).Last()
 			for _, child := range change.children {
+				kind := protocol.EvsEntryKind_EVS_ENTRY_FILE
+				if name, ok := strings.CutSuffix(child, "/"); ok {
+					child, kind = name, protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY
+				}
 				childPath := child
 				if change.path != "" {
 					childPath = change.path + "/" + child
@@ -681,7 +800,7 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 				if err != nil {
 					self.t.Fatal(err)
 				}
-				row := &protocol.EvsName{Token: childToken.Bytes(), Kind: uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE), SealedName: sealed}
+				row := &protocol.EvsName{Token: childToken.Bytes(), Kind: uint32(kind), SealedName: sealed}
 				table.Names = append(table.Names, row)
 				p.rows = append(p.rows, evsTestStoredRow(row, current))
 			}
@@ -698,8 +817,13 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 			p.slotId = change.slotId
 			plan.NewObjects = append(plan.NewObjects, &EvsNewObject{Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT, Id: change.slotId.Bytes()})
 			plan.SlotBodies = append(plan.SlotBodies, p.slotBody)
+		case change.locator != nil:
+			p.entry = self.chainEntry(change.content, change.fileId, []*protocol.EvsLocator{change.locator}, pushId, baseVersion, entryVersion)
 		case change.content != nil:
 			p.entry = self.fileEntry(change.content, change.segment, entryVersion, pushId, baseVersion, prev)
+			if change.introduced {
+				plan.NewObjects = append(plan.NewObjects, self.introducedSegment(p.entry))
+			}
 			if change.format2 != nil {
 				entry := &protocol.EvsEntryVersion{}
 				if err := proto.Unmarshal(p.entry, entry); err != nil {
@@ -743,6 +867,10 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 		}
 	}
 	self.commits = append(self.commits, &evsTestCommit{statement: statement.Bytes, parsed: statement, built: built, chain: chain})
+	if len(plan.RefName) != 0 {
+		// a creating push, whose name and base every head after it carries
+		self.sealedRefName, self.base = plan.RefName, plan.Base
+	}
 	for _, p := range pendings {
 		if p.slotId != nil {
 			if self.slots == nil {
@@ -794,6 +922,9 @@ func (self *evsTestWorld) headSummaryWithLock() *protocol.EvsHeadSummary {
 	}
 	if self.owned {
 		head.RefKind, head.OwnerSidecarId = protocol.EvsRefKind_EVS_REF_OWNED, self.signer.sidecarId.Bytes()
+	}
+	if self.erasure {
+		head.RefKind = protocol.EvsRefKind_EVS_REF_ERASURE
 	}
 	if self.due != nil {
 		head.PathEpoch.DueGeneration, head.PathEpoch.DueBlocksCreation = self.due.GetDueGeneration(), self.due.GetDueBlocksCreation()
@@ -917,6 +1048,13 @@ func (self *evsTestWorld) pathReplyWithLock(named map[uint64]EvsTokenPath, versi
 	var locators []*protocol.EvsLocator
 	if served, ok := self.serveVersion[key]; ok && version == 0 {
 		version = served
+	}
+	if newest := state.versions[state.newest]; self.directoriesUnnumbered && state.removal == nil && newest != nil {
+		entry := &protocol.EvsEntryVersion{}
+		proto.Unmarshal(newest.entryBytes, entry)
+		if entry.GetKind() == uint32(protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY) {
+			version = 0
+		}
 	}
 	var removal *protocol.EvsRemovalMarker
 	switch {
@@ -1052,10 +1190,28 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 	defer self.stateLock.Unlock()
 	switch {
 	case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/read"):
-		self.reads += 1
 		body, _ := io.ReadAll(request.Body)
 		read := &protocol.EvsReadRequest{}
-		if err := proto.Unmarshal(body, read); err != nil || !bytes.Equal(read.GetRefId(), self.refId.Bytes()) {
+		err := proto.Unmarshal(body, read)
+		// the ask for an import that would explain a head below its pin reads no head
+		if !read.GetImported() {
+			self.reads += 1
+		}
+		if erasureRefId := EvsErasureRefId(self.repoId); err == nil && self.nothingErased && bytes.Equal(read.GetRefId(), erasureRefId.Bytes()) {
+			chain := EvsChainStart(self.repoId, erasureRefId)
+			writer.WriteHeader(http.StatusOK)
+			for _, frame := range []*protocol.EvsReadFrame{{Head: &protocol.EvsHeadSummary{RefId: erasureRefId.Bytes(),
+				RefKind: protocol.EvsRefKind_EVS_REF_ERASURE, RefMode: protocol.EvsRefMode_EVS_REF_FILE, Chain: chain[:]}}, {End: true}} {
+				encoded, err := EncodeEvsReadFrame(frame)
+				if err != nil {
+					self.t.Error(err)
+					return
+				}
+				writer.Write(encoded)
+			}
+			return
+		}
+		if err != nil || !bytes.Equal(read.GetRefId(), self.refId.Bytes()) {
 			writer.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -1065,6 +1221,9 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 			summary.SupportsExactHead = true
 		}
 		frames := []*protocol.EvsReadFrame{{Head: summary}}
+		if self.takesWrites != nil && read.GetFresh() {
+			frames[0].TakesWritesMs = uint64(max(1, self.takesWrites().Milliseconds()))
+		}
 		head := uint64(len(self.commits))
 		first := read.GetPinVersion() + 1
 		if self.window < int(head)-int(read.GetPinVersion()) {
@@ -1118,7 +1277,7 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 			}
 		}
 		for _, readPush := range read.GetPushes() {
-			if record, ok := self.pushRecordWithLock(readPush.GetPushId(), readPush.GetVersion(), readPush.GetPart()); ok && !self.missingRecords {
+			if record, ok := self.pushRecordWithLock(readPush.GetPushId(), readPush.GetVersion(), readPush.GetPart()); ok && !self.noRecords {
 				// a record past 1 MiB spans frames, each the next slice at its own offset
 				for at := 0; at == 0 || at < len(record); at += 1024 * 1024 {
 					frames = append(frames, &protocol.EvsReadFrame{Object: &protocol.EvsReadObject{
@@ -1130,6 +1289,10 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 		}
 		for _, readRange := range read.GetRanges() {
 			locators = append(locators, &protocol.EvsLocator{Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT), Id: readRange.GetSegmentId(), Offset: readRange.GetOffset(), Length: readRange.GetLength()})
+		}
+		if read.GetImported() {
+			// the word that the repo came by none, as evs gives it
+			frames = append(frames, evsTestImportedFrame(self.repoId, nil))
 		}
 		for _, locator := range locators {
 			if protocol.EvsLocatorKind(locator.GetKind()) != protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT {
@@ -1147,7 +1310,11 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 			if 4 < len(segment) && segment[4] == evsSegmentFormat2 {
 				headerByteCount = evsKind5KeyedRecordOffset
 			}
-			for _, part := range [][2]uint32{{0, headerByteCount}, {locator.GetOffset(), locator.GetLength()}} {
+			parts := [][2]uint32{{0, headerByteCount}, {locator.GetOffset(), locator.GetLength()}}
+			if self.wholeSegments {
+				parts = [][2]uint32{{0, uint32(len(segment))}}
+			}
+			for _, part := range parts {
 				// a range past 1 MiB spans frames, each the next slice at its own offset
 				for at := part[0]; at < part[0]+part[1]; at += 1024 * 1024 {
 					end := min(part[0]+part[1], at+1024*1024)
@@ -1208,9 +1375,6 @@ func (self *evsTestWorld) reader(t *testing.T, readerId Id) *evsTestClient {
 	test.client.args.Config = func() GkmAuthView { return self.config }
 	identity := &SidecarIdentity{NetworkId: testNetworkId, SidecarId: readerId, ClientId: evsTestId("reader client")}
 	test.client.args.Identity = func() *SidecarIdentity { return identity }
-	if self.format2Reader {
-		test.client.EnableFormat2Reader()
-	}
 	return test
 }
 
@@ -1228,7 +1392,7 @@ func (self *evsTestClient) eventsOf(kind SidecarEventKind) []SidecarEvent {
 // The push record the world serves for a push: its statement and payload as items, or of a push in parts its seal
 // record, the statement and an item per part, and for a part that part's record, its statement and the part as items.
 func (self *evsTestWorld) pushRecordWithLock(pushId []byte, version uint64, part uint32) ([]byte, bool) {
-	if version == 0 || uint64(len(self.commits)) < version {
+	if version == 0 || uint64(len(self.commits)) < version || self.missingRecords[version] {
 		return nil, false
 	}
 	commit := self.commits[version-1]
@@ -1237,9 +1401,9 @@ func (self *evsTestWorld) pushRecordWithLock(pushId []byte, version uint64, part
 	}
 	// the batch record as its place holds it
 	record := &EvsBatchRecord{
-		Type: protocol.EvsBatchRecordType_EVS_BATCH_PUSH, RepoId: self.repoId, RefId: self.refId, PushId: Id(pushId),
+		Type: cmp.Or(self.pushRecordType, protocol.EvsBatchRecordType_EVS_BATCH_PUSH), RepoId: self.repoId, RefId: self.refId, PushId: Id(pushId),
 		SignerSidecarId: Id(commit.parsed.Push.GetSignerSidecarId()), TimeMs: commit.parsed.Push.GetTimeMs(),
-		Body: evsJoinItems([][]byte{commit.statement, commit.built.Payload}),
+		Body: evsJoinItems([][]byte{commit.statement, evsTestZeroed(self.t, commit.parsed, commit.built.Payload, self.zeroed[version])}),
 	}
 	if self.carried {
 		record.Type = protocol.EvsBatchRecordType_EVS_BATCH_RESEED
@@ -1328,6 +1492,34 @@ func (self *evsTestWorld) otherRef(refName []byte) *evsTestWorld {
 	return other
 }
 
+// The repo's erasure ref, made on first use as otherRef makes one, its ERASEs signed by signer, a repo admin.
+func (self *evsTestWorld) erasureRef(signer *evsTestSigner) *evsTestWorld {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	refId := EvsErasureRefId(self.repoId)
+	if other := self.others[refId]; other != nil {
+		return other
+	}
+	if self.others == nil {
+		self.others = map[Id]*evsTestWorld{}
+	}
+	other := &evsTestWorld{
+		t: self.t, repoId: self.repoId, refId: refId, signer: signer, config: self.config, gkm: self.gkm,
+		generation: self.generation, paths: map[string]*evsTestPath{}, segments: self.segments, window: self.window,
+		serveVersion: map[string]uint64{}, mode: protocol.EvsRefMode_EVS_REF_FILE, gitState: map[string]EvsGitOid{},
+		erasure: true, pushLabel: " of the erasure ref",
+	}
+	self.others[refId] = other
+	return other
+}
+
+// Pushes an ERASE of keys on an erasure ref.
+func (self *evsTestWorld) erase(keys ...*EvsErasedKey) uint64 {
+	self.t.Helper()
+	self.nextErased = keys
+	return self.push()
+}
+
 // The other ref a request names, nil for the world's own: a read's by its body's ref id, which is left for the
 // handler to read again, and a log's by its ref query.
 func (self *evsTestWorld) otherOf(request *http.Request) *evsTestWorld {
@@ -1391,6 +1583,9 @@ func (self *evsTestWorld) serveRefs(writer http.ResponseWriter, request *http.Re
 	self.stateLock.Lock()
 	for _, other := range self.others {
 		worlds = append(worlds, other)
+	}
+	if self.reseeding {
+		writer.Header().Set(EvsRefsReseedHeader, EvsRefsReseedOn)
 	}
 	self.stateLock.Unlock()
 	reply := &protocol.EvsRefsReply{All: true}

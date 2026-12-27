@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,9 +30,6 @@ func newListenersRepoEvsWriter(t *testing.T) (*evsTestWriter, Id) {
 		writerId: {SidecarId: writerId.Bytes(), AdmittedAt: 1},
 		readerId: {SidecarId: readerId.Bytes(), AdmittedAt: 1, Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)},
 	}
-	writer.server.format2 = true
-	writer.test.client.SetFormat2Source(func() bool { return true })
-	writer.test.client.EnableFormat2Reader()
 	return writer, readerId
 }
 
@@ -63,7 +61,6 @@ func TestListenersRepoOwnSlotWritesVersionlessAndReadsSigned(t *testing.T) {
 		}
 	}
 	reader := writer.world.reader(t, readerId)
-	reader.client.EnableFormat2Reader()
 	var out bytes.Buffer
 	info, err := reader.client.Repo(writer.world.repoId).ReadHead(ctx, &EvsReadArgs{Path: path, Fresh: true}, &out)
 	if err != nil {
@@ -112,20 +109,17 @@ func TestListenersRepoOrdinaryWriterRefusesOutsideOwnSlot(t *testing.T) {
 			t.Errorf("%s: %v, %v", test.name, result, err)
 		}
 	}
-	// outside the format gate (owner decision 1551's kept lists) the slots are held alike, and a caller's versioning is
-	// refused on either side
-	for _, admitted := range []bool{true, false} {
-		writer.test.client.SetFormat2Source(func() bool { return admitted })
-		if result, err := writer.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{
-			{Path: other, Content: bytes.NewReader([]byte("another's slot"))},
-		}}); result != nil || !errors.Is(err, ErrEvsWriteInvalid) {
-			t.Errorf("another slot, format 2 admitted %t: %v, %v", admitted, result, err)
-		}
-		if result, err := writer.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{
-			{Path: own, Content: bytes.NewReader([]byte("kept")), Options: &EvsWriteOptions{Versioning: EvsVersioningOn}},
-		}}); result != nil || !errors.Is(err, ErrEvsWriteInvalid) {
-			t.Errorf("versioning on, format 2 admitted %t: %v, %v", admitted, result, err)
-		}
+	// a caller's versioning is refused, since only the newest list is to exist
+	if result, err := writer.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{
+		{Path: own, Content: bytes.NewReader([]byte("kept")), Options: &EvsWriteOptions{Versioning: EvsVersioningOn}},
+	}}); result != nil || !errors.Is(err, ErrEvsWriteInvalid) {
+		t.Errorf("versioning on: %v, %v", result, err)
+	}
+	writer.test.client.settings.MaxFormat = EvsRepoFormat1
+	if result, err := writer.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{
+		{Path: own, Content: bytes.NewReader([]byte("versionless control"))},
+	}}); result != nil || !errors.Is(err, ErrEvsFormatUnsupported) {
+		t.Errorf("a build that writes format 1: %v, %v", result, err)
 	}
 	if posts, uploads := writer.server.sentCounts(); posts != 0 || uploads != 0 {
 		t.Fatalf("a refused write reached the service: %d posts, %d uploads", posts, uploads)
@@ -158,7 +152,6 @@ func TestListenersRepoReadIgnoresPastInventoryOfRevokedPublisher(t *testing.T) {
 	config.stateLock.Unlock()
 
 	reader := writer.world.reader(t, readerId)
-	reader.client.EnableFormat2Reader()
 	var out bytes.Buffer
 	if info, err := reader.client.Repo(writer.world.repoId).ReadHead(ctx, &EvsReadArgs{Path: path, Fresh: true}, &out); info != nil ||
 		!errors.Is(err, ErrEvsVersionIgnored) || out.Len() != 0 {
@@ -289,8 +282,6 @@ func TestListenersRepoOrdinaryRevokedSlotCleanupUsesAdminScope(t *testing.T) {
 	publisherId := publisher.world.signer.sidecarId
 	admin := publisher.otherWriter(t, "listeners config writer")
 	adminId := admin.test.client.args.Identity().SidecarId
-	admin.test.client.SetFormat2Source(func() bool { return true })
-	admin.test.client.EnableFormat2Reader()
 	config := publisher.world.config
 	config.stateLock.Lock()
 	config.rows[adminId] = &bridge.SidecarRow{
@@ -340,12 +331,49 @@ func TestListenersRepoOrdinaryRevokedSlotCleanupUsesAdminScope(t *testing.T) {
 
 	reader := publisher.world.reader(t, readerId)
 	reader.client.args.Config = func() GkmAuthView { return view }
-	reader.client.EnableFormat2Reader()
 	var out bytes.Buffer
 	info, err := reader.client.Repo(publisher.world.repoId).ReadHead(ctx, &EvsReadArgs{Path: path, Fresh: true}, &out)
 	if info != nil || !errors.Is(err, ErrEvsPathAbsent) || out.Len() != 0 ||
 		len(reader.eventsOf(SidecarEventEvsAlarm)) != 0 {
 		t.Fatalf("verified cleanup: %v, %v, %d bytes", info, err, out.Len())
+	}
+	// the viewer that held the device's list learns that a config writer removed it
+	reads, err := readListenersSlots(ctx, reader.client.Repo(publisher.world.repoId), DefaultListenersSettings(), []Id{publisherId})
+	if err != nil || len(reads) != 1 || !reads[0].Removed || reads[0].SidecarId != publisherId || reads[0].Signer != adminId {
+		t.Fatalf("the viewer reads a cleaned up slot as %+v, %v", reads, err)
+	}
+}
+
+// The viewer reads every device's list from the repo itself, which its generic views refuse, each under the push of the
+// device its path names. One slot another device forged hides no other device's list.
+func TestListenersViewReadsEachDevicesSlot(t *testing.T) {
+	test, me := newListenersMergeTest(t)
+	other, forger := test.source.otherWriter(t, "another device"), test.source.otherWriter(t, "a forger")
+	otherId, forgedId := listenersMergeTestWriterId(other), evsTestId("a device that wrote nothing")
+	files := map[Id][]byte{me: listenersMergeTestFile(t, me, 3000), otherId: listenersMergeTestFile(t, otherId, 8080)}
+	test.write(test.source, ListenersFilePath(me), files[me])
+	test.write(other, ListenersFilePath(otherId), files[otherId])
+	test.write(forger, ListenersFilePath(forgedId), listenersMergeTestFile(t, forgedId, 22))
+	reads, err := readListenersSlots(t.Context(), test.args.Source, DefaultListenersSettings(), nil)
+	if err != nil {
+		t.Fatalf("read the listeners repo: %v", err)
+	}
+	found := 0
+	for _, read := range reads {
+		want, wrote := files[read.SidecarId]
+		if !wrote {
+			if 0 < len(read.Data) && read.Signer == read.SidecarId {
+				t.Errorf("a forged slot reads as its device's own: %+v", read)
+			}
+			continue
+		}
+		found += 1
+		if read.Kept || read.Refused || read.Removed || read.Signer != read.SidecarId || !bytes.Equal(read.Data, want) {
+			t.Errorf("%s's slot reads %+v", read.SidecarId, read)
+		}
+	}
+	if found != len(files) {
+		t.Fatalf("the viewer reads %d of %d devices' lists", found, len(files))
 	}
 }
 
@@ -444,5 +472,33 @@ func TestListenersRepoViewGateLeavesKnownGeneralRepoUnchanged(t *testing.T) {
 	}
 	if got, _, err := writer.read(t, path); err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("ordinary repo read: %q, %v", got, err)
+	}
+}
+
+// A key client that says which repo it holds a key of.
+type listenersHeldKeyTestGkm struct {
+	GkmClient
+	heldRepoId Id
+}
+
+// Whether repoId is the one whose key is held.
+func (self *listenersHeldKeyTestGkm) RepoKeyHeld(repoId Id) (bool, <-chan struct{}) {
+	return repoId == self.heldRepoId, nil
+}
+
+// A read that lacks a key says that this device was given none yet only where it holds none of the repo: one that lacks
+// a newer key than its own, or that failed on anything else, says what it failed on.
+func TestListenersReadSaysWhetherAnyKeyOfTheRepoIsHeld(t *testing.T) {
+	repoId, otherRepoId := NewId(), NewId()
+	lacking, gone := fmt.Errorf("gen/3: %w", ErrGkmKeyMissing), errors.New("the store is gone")
+	for _, test := range []struct {
+		held  Id
+		err   error
+		noKey bool
+	}{{held: otherRepoId, err: lacking, noKey: true}, {held: repoId, err: lacking}, {held: otherRepoId, err: gone}} {
+		err := listenersRepoKeyError(&listenersHeldKeyTestGkm{heldRepoId: test.held}, repoId, test.err)
+		if !errors.Is(err, test.err) || errors.Is(err, ErrListenersRepoNoKey) != test.noKey {
+			t.Errorf("the repo's key held %t, %v: %v", test.held == repoId, test.err, err)
+		}
 	}
 }

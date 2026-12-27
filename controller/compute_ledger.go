@@ -73,8 +73,8 @@ type ComputeBudgetSubjects struct {
 	MemberId  *operator.Id
 }
 
-// The budget lines an operation's subjects count to, as the broker resolves them for a call: CACL's resolver (C§16.4)
-// once it lands, §16.5's defaults (model.ComputeDefaultBudgetLines) until then. A settlement whose hold is gone counts
+// The budget lines an operation's subjects count to, every one a call's hold carries, whatever the network's policy caps
+// (computeservice's computeCountedBudgets). A settlement whose hold is gone counts
 // its charge to them, and a rebuild re-resolves every open and settled row's lines and every booked day's subjects with
 // them (BAL-M12-04). Calls and searches have lines; an enclave's kinds have none.
 type ComputeBudgetLines func(ctx context.Context, subjects *ComputeBudgetSubjects) ([]*model.ComputeBudgetLine, error)
@@ -138,6 +138,8 @@ type ComputeHoldRequest struct {
 	// intervals, and at suspension, the network's indexer enclave's grace past the floor (compute_enclave_reserve.go).
 	intervalReserveNanoUsd int64
 	intervalGraceNanoUsd   int64
+	// Refuses an interval the balance, the month and the grace cannot cover whole, in place of taking the part they can.
+	intervalWhole bool
 }
 
 // What an admission came to.
@@ -263,6 +265,7 @@ func computeHoldScript(env operator.Env, ctx context.Context, settings *model.Co
 		IntervalMode:           request.intervalMode,
 		IntervalReserveNanoUsd: request.intervalReserveNanoUsd,
 		IntervalGraceNanoUsd:   request.intervalGraceNanoUsd,
+		IntervalWhole:          request.intervalWhole,
 	})
 	testHookBarrier("compute_ledger.hold.after", opKey.String())
 	return result, err
@@ -342,9 +345,11 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 	}
 	if result.Outcome == model.ComputeHoldHeld && request.Budgets != nil {
 		// a lost or marked projection admits nothing until it is rebuilt (D-BAL-13): rebuild it here, under the
-		// network's fence, and ask once more; where the rebuild cannot run, the call stays held with its retry
+		// network's fence, and ask once more; where the rebuild cannot run, the call stays held with its retry. The
+		// script's retry time says that the projection was missing: another call may have rebuilt it since, and the
+		// call asks again rather than answer held for money nothing holds
 		projection, err := model.ComputeProjectionRead(env, ctx, request.NetworkId)
-		if err == nil && (!projection.Present || projection.Marked) {
+		if err == nil && (!projection.Present || projection.Marked || result.RetryAfter == settings.ProjectionRebuildRetry) {
 			if _, err := ComputeRebuild(env, ctx, settings, request.NetworkId, request.Budgets); err == nil {
 				if again, err := computeHoldAttempt(env, ctx, settings, request, opKey); err == nil {
 					result = again
@@ -543,7 +548,10 @@ const (
 
 // What a settlement came to.
 type ComputeSettleAnswer struct {
+	// What of a direct call's amount ran past its budget reservation, and the budget that bound it, empty where none did
+	// or the row names none (QD-1976, QD-1979).
 	OverrunNanoUsd int64
+	BindingBudget  string
 	State          ComputeSettleState
 	// For settled and repeat: the outcome the row holds, its amount cut to the hold where a kind held at its worst case
 	// passed it, a direct call's the provider's whole charge, which its network is charged (QD-1678); its absorbed
@@ -594,12 +602,15 @@ func ComputeSettle(env operator.Env, ctx context.Context, settings *model.Comput
 	case model.ComputeOpStateVoid:
 		return &ComputeSettleAnswer{State: ComputeSettleReleased}, nil
 	case model.ComputeOpStateApplied:
-		return &ComputeSettleAnswer{State: ComputeSettleRepeat, Outcome: op.Outcome}, nil
+		answer := &ComputeSettleAnswer{State: ComputeSettleRepeat, Outcome: op.Outcome}
+		answer.setOverrun(op)
+		return answer, nil
 	case model.ComputeOpStateSettled:
 	default:
 		return nil, fmt.Errorf("compute ledger: a settlement left its row %s", op.State)
 	}
-	answer := &ComputeSettleAnswer{State: ComputeSettleRepeat, Outcome: op.Outcome, OverrunNanoUsd: model.ComputeOpOverrunNanoUsd(op)}
+	answer := &ComputeSettleAnswer{State: ComputeSettleRepeat, Outcome: op.Outcome}
+	answer.setOverrun(op)
 	committedAt := op.Outcome.SettleTime
 	if moved.Moved {
 		answer.State = ComputeSettleSettled
@@ -618,6 +629,14 @@ func ComputeSettle(env operator.Env, ctx context.Context, settings *model.Comput
 		answer.Projected = computeSettleScript(env, ctx, settings, request.Path, request.Budgets, op)
 	}
 	return answer, nil
+}
+
+// Takes op's overrun and the budget it ran past.
+func (self *ComputeSettleAnswer) setOverrun(op *model.ComputeOp) {
+	self.OverrunNanoUsd = model.ComputeOpOverrunNanoUsd(op)
+	if 0 < self.OverrunNanoUsd && op.BindingBudget != nil {
+		self.BindingBudget = *op.BindingBudget
+	}
 }
 
 // The settlement's script for a settled row: whether it ran and answered.

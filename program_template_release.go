@@ -33,14 +33,24 @@ type ProgramTemplateRow struct {
 	Installs  []string `json:"installs"`
 	Trigger   string   `json:"trigger"`
 	Task      string   `json:"task"`
-	// Whether a model can draft changes with it and write a first skill for a library: the evals template's, where drafts
-	// run (ProgramSettings.EvalDrafts). Without it no surface offers the choice.
+	// Whether a model can draft changes with it and write a first skill for a library: the evals template's, whose runs
+	// measure both (§41.19, §54.6). Off until the person picks a model and has seen its price.
 	Drafts bool `json:"drafts,omitempty"`
+	// The models the bench measured this template with, none where it measured none.
+	Tests []ProgramTemplateTests `json:"tests,omitempty"`
+}
+
+// The manifest and archives of the release this build reads.
+func templateReleaseFiles() fs.FS {
+	if release := templateReleaseStandIn.Load(); release != nil {
+		return release.files
+	}
+	return templateRelease
 }
 
 // Reads only entries whose actual bytes match the release. A damaged archive cannot hide its peers.
 func readTemplateRelease(files fs.FS) []*Program {
-	manifest, err := templateRelease.ReadFile("programtemplates/manifest.json")
+	manifest, err := fs.ReadFile(templateReleaseFiles(), "programtemplates/manifest.json")
 	var entries []ProgramTemplateRow
 	if err != nil || json.Unmarshal(manifest, &entries) != nil {
 		return nil
@@ -56,7 +66,8 @@ func readTemplateRelease(files fs.FS) []*Program {
 			continue
 		}
 		template := archive.definition.Template
-		if archive.definition.hasReviewerChoice() || template == nil || template.Id != entry.Id || template.Version != entry.Version || template.Selection != nil || template.Sha256 != "" {
+		if archive.definition.hasReviewerChoice() || template == nil || template.Id != entry.Id || template.Version != entry.Version || template.Selection != nil || template.Sha256 != "" ||
+			template.licenceRefusal(templateRefusedTools) != nil {
 			continue
 		}
 		template.Sha256 = fmt.Sprintf("%x", sha256.Sum256(archive.manifest))
@@ -67,7 +78,7 @@ func readTemplateRelease(files fs.FS) []*Program {
 
 // Looks up a fresh definition. Imports, installs and updates never edit shared data.
 func releaseTemplate(id string) *Program {
-	for _, program := range readTemplateRelease(templateRelease) {
+	for _, program := range readTemplateRelease(templateReleaseFiles()) {
 		if program.Template.Id == id {
 			return program
 		}
@@ -77,12 +88,11 @@ func releaseTemplate(id string) *Program {
 
 // Returns the release's display order and versioned contents for all surfaces.
 func ProgramTemplates() []ProgramTemplateRow {
-	drafts := DefaultProgramSettings().EvalDrafts
 	rows := []ProgramTemplateRow{}
-	for _, program := range readTemplateRelease(templateRelease) {
+	for _, program := range readTemplateRelease(templateReleaseFiles()) {
 		template := program.Template
 		row := ProgramTemplateRow{Id: template.Id, Version: template.Version, Sha256: template.Sha256, Name: program.Name, Summary: program.Description, Trigger: template.Trigger, Task: template.Task,
-			Drafts: drafts && template.Id == "evals"}
+			Drafts: template.Id == "evals", Tests: templateReleaseTests(template.Id, template.Sha256)}
 		for _, check := range template.Checks {
 			if !slices.Contains(row.Languages, check.Language) {
 				row.Languages = append(row.Languages, check.Language)
@@ -121,6 +131,20 @@ func (self *Program) matchesTemplateRelease(current *Program) bool {
 	return self.Name == current.Name && self.Description == current.Description && self.Entry == current.Entry &&
 		reflect.DeepEqual(self.Template, current.Template) && reflect.DeepEqual(self.Agents, current.Agents) &&
 		len(self.Edges) == 0 && len(self.Inputs) == 0 && self.DeclaredWork == nil
+}
+
+// An untouched installation keeps running on its version after a later release moves past it or drops the template
+// (§41.22). The later release no longer holds that version's archive, so the definition proves itself by the digest its
+// person approved. A version this release still carries must match the archive, and none newer than it may claim to be old.
+func (self *Program) matchesTemplateInstall() bool {
+	if self.Template == nil {
+		return false
+	}
+	current := releaseTemplate(self.Template.Id)
+	if self.matchesTemplateRelease(current) {
+		return true
+	}
+	return self.matchesTemplateOrigin() && (current == nil || templateNewer(current.Template.Version, self.Template.Version))
 }
 
 // Show a source claim separately from the match against the shipped archive.
@@ -206,6 +230,9 @@ func (self *Program) templateUpdate(entryId Id) *ProgramTemplateUpdate {
 func (self *Program) templateListProvenance(entryId Id) string {
 	if update := self.templateUpdate(entryId); update != nil && !update.Proposal {
 		return self.Name + " " + update.InstalledVersion
+	}
+	if self.Template != nil && self.Trusted && self.Source == "" && releaseTemplate(self.Template.Id) == nil && self.matchesTemplateInstall() {
+		return self.Name + " " + self.Template.Version
 	}
 	return self.templateProvenance()
 }

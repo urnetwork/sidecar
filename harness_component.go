@@ -144,6 +144,15 @@ func (self *harnessSidecarRouter) catalogForModel(ctx context.Context, model str
 	return inferCatalogForModel(ctx, router, model)
 }
 
+// The form a model's route speaks, as the Sidecar's router reaches it.
+func (self *harnessSidecarRouter) apiForm(_ string, entry *InferCatalogEntry) InferApiForm {
+	component, err := sidecarComputeComponent[sidecarInfer](self.sidecar, computeInferComponentName)
+	if err != nil {
+		return inferApiFormOf(entry)
+	}
+	return component.router.remotePaths.apiForm(entry)
+}
+
 // A call, through the Sidecar's router.
 func (self *harnessSidecarRouter) Infer(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
 	router, err := self.router()
@@ -257,6 +266,33 @@ func (self *harnessSidecarRuns) AddGap(ctx context.Context, runId Id, code strin
 	return runs.AddGap(ctx, runId, code)
 }
 
+// CountFind, on the network's store.
+func (self *harnessSidecarRuns) CountFind(ctx context.Context, runId Id, found *FileFindResult) error {
+	runs, err := self.store()
+	if err != nil {
+		return err
+	}
+	return runs.CountFind(ctx, runId, found)
+}
+
+// CountFile, on the network's store.
+func (self *harnessSidecarRuns) CountFile(ctx context.Context, runId Id, action string) error {
+	runs, err := self.store()
+	if err != nil {
+		return err
+	}
+	return runs.CountFile(ctx, runId, action)
+}
+
+// CountPrivate, on the network's store.
+func (self *harnessSidecarRuns) CountPrivate(ctx context.Context, runId Id, count func(tally *RunPrivateTally)) error {
+	runs, err := self.store()
+	if err != nil {
+		return err
+	}
+	return runs.CountPrivate(ctx, runId, count)
+}
+
 // Marks, unread where there is no store.
 func (self *harnessSidecarRuns) Marks(runId Id) ([]string, error) {
 	runs, err := self.store()
@@ -264,6 +300,24 @@ func (self *harnessSidecarRuns) Marks(runId Id) ([]string, error) {
 		return nil, fmt.Errorf("%w: %w", ErrRunMarksUnread, err)
 	}
 	return runs.Marks(runId)
+}
+
+// FlagAuto, on the network's store.
+func (self *harnessSidecarRuns) FlagAuto(ctx context.Context, runId Id) error {
+	runs, err := self.store()
+	if err != nil {
+		return err
+	}
+	return runs.FlagAuto(ctx, runId)
+}
+
+// AutoFlagged, true where there is no store.
+func (self *harnessSidecarRuns) AutoFlagged(runId Id) (bool, error) {
+	runs, err := self.store()
+	if err != nil {
+		return true, err
+	}
+	return runs.AutoFlagged(runId)
 }
 
 // The approvals as the Harness reaches them on a Sidecar: the installed gate's, read at use.
@@ -341,8 +395,10 @@ type sidecarHarness struct {
 	stopped   chan struct{}
 	// The program finish notices that watch this Harness (program_progress_notifications.go), and the end of that
 	// watch.
-	finishes               *ProgramFinishNotifier
-	unwatchFinishes        func()
+	finishes        *ProgramFinishNotifier
+	unwatchFinishes func()
+	// What ends here is written down for the person's phones (sidecar_wake_ends.go) until this is called.
+	unwatchEnds            func()
 	unregisterContinuation func()
 	removeDeliveryLookup   func()
 }
@@ -362,17 +418,30 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		// the release's support switch (§28.21): off, no agent lists the support tools or their skill
 		support = sidecar.Support
 	}
+	clock := settings.clock
+	if clock == nil {
+		clock = sidecar.settings.ClockOrReal()
+	}
 	// the session journal's recorder observes the Harness's events (harness_record.go)
 	var observer func(agentId Id, event *HarnessEvent)
 	observed, hasObserver := sources.Journal.(harnessObservedJournal)
 	if hasObserver {
 		observer = observed.observe
 	}
+	notice := &harnessFirstPassNotice{devices: sidecar.otherDevices, timeout: settings.Deadline.NoticeTimeout,
+		wakeInterval: sidecar.settings.ProtocolSettings.WakeInterval, clock: clock, log: sidecar.log,
+		publish: func(ctx context.Context) error {
+			record, err := sidecar.Record()
+			if err != nil {
+				return err
+			}
+			return record.Flush(ctx)
+		}}
 	harness, err := NewHarness(&HarnessArgs{
 		Container:    settings.container,
 		Settings:     settings,
 		Log:          sidecar.log,
-		Clock:        sidecar.settings.ClockOrReal(),
+		Clock:        clock,
 		Router:       &harnessSidecarRouter{sidecar: sidecar},
 		Journal:      sources.Journal,
 		Skill:        sources.Skill,
@@ -393,6 +462,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		OpenRuns: &harnessStoreOpenRuns{store: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(harnessComponentName, harnessComponentName)
 		}},
+		FirstPassWake:   notice.send,
 		RunReader:       &harnessSidecarRunReader{sidecar: sidecar},
 		Left:            sidecar.leftNetwork,
 		WorkspaceOwners: sidecar.workspaceOwners,
@@ -401,7 +471,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		Untaken:         sources.Untaken,
 		SkillSettings:   sidecar.settings.Skill,
 		Programs:        sources.Programs,
-		Threads:         newHarnessSidecarThreads(sidecar, settings.Threads),
+		Threads:         newHarnessSidecarThreads(sidecar, settings.Threads, clock),
 		ThreadRunner:    sources.ThreadRunner,
 
 		QuestionSafetyInputs: sidecar.SafetyInputs,
@@ -411,9 +481,9 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	if err != nil {
 		return nil, err
 	}
-	harness.hosts = sidecar.nativeHarnessHosts(harness)
-	harness.sessionClaims = &harnessSessionClaims{open: sidecar.sessionClaimVault, clock: harness.clock, settings: settings, owner: sidecar.ctx,
-		isRevoked: sidecar.isDeviceRevoked}
+	harness.openHosts = sidecar.harnessHostsOpener(harness)
+	harness.sessionClaims = &harnessSessionClaims{open: sidecar.sessionClaimVault, makeVault: sidecar.makeSessionVault, clock: harness.clock,
+		settings: settings, owner: sidecar.ctx, isRevoked: sidecar.isDeviceRevoked}
 	if models, err := sidecar.models(); err == nil {
 		harness.sessionClaims.silence = models.silence
 	}
@@ -430,13 +500,16 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 			sidecar.log.Warningf("[harness]the local folder scanner is unavailable")
 		}
 	}
-	component := &sidecarHarness{sidecar: sidecar, harness: harness, component: &HarnessComponent{harness: harness},
-		unwatchFinishes: func() {}}
+	component := &sidecarHarness{sidecar: sidecar, harness: harness, component: &HarnessComponent{harness: harness, notice: notice},
+		unwatchFinishes: func() {}, unwatchEnds: func() {}}
 	component.removeDeliveryLookup = sidecar.registerEffectLookup(SidecarActionDeliveryReview, harnessReviewLookup, true)
 	if finishes, err := newSidecarProgramFinishNotifier(sidecar); err != nil {
 		sidecar.log.Warningf("[harness]program finish notices are off: %v", err)
 	} else {
 		component.finishes, component.unwatchFinishes = finishes, finishes.Watch(harness)
+	}
+	if settings.container == nil {
+		component.unwatchEnds = sidecar.watchWakeEnds(harness, component.finishes)
 	}
 	if registerHarnessContinuationLookup != nil {
 		component.unregisterContinuation = registerHarnessContinuationLookup(sidecar)
@@ -527,6 +600,7 @@ func (self *sidecarHarness) closeHarness() {
 	if self.unregisterContinuation != nil {
 		self.unregisterContinuation()
 	}
+	self.unwatchEnds()
 	self.unwatchFinishes()
 	if self.finishes != nil {
 		self.finishes.close()
@@ -558,7 +632,7 @@ func (self *Sidecar) Harness() (*Harness, error) {
 			self.watchFileSaves()
 			// the runs a daemon held open when it stopped are taken up again (harness_reopen.go)
 			go func() {
-				if _, err := component.harness.reopenHosted(self.ctx, harnessLegHosted()); err != nil {
+				if _, err := component.harness.reopenHosted(self.ctx, harnessLegHosted()); err != nil && self.ctx.Err() == nil {
 					self.log.Warningf("[harness]runs were not reopened")
 				}
 			}()
@@ -570,10 +644,12 @@ func (self *Sidecar) Harness() (*Harness, error) {
 	return component.harness, nil
 }
 
-// The Harness as one of a Sidecar's components (§5.4): it attaches nothing to a client generation, and keeps the
-// daemon up while it holds an open run.
+// The Harness as one of a Sidecar's components (§5.4): it takes a client generation's api for the first pass's notice
+// alone, and keeps the daemon up while it holds an open run.
 type HarnessComponent struct {
 	harness *Harness
+	// The first pass's notice to the member's other devices, nil where nothing sends one.
+	notice *harnessFirstPassNotice
 }
 
 var _ SidecarComponent = (*HarnessComponent)(nil)
@@ -585,8 +661,11 @@ func (self *HarnessComponent) Name() string {
 	return harnessComponentName
 }
 
-// Attaches nothing: the Harness reaches the network through its tools' own clients.
+// The Harness reaches the network through its tools' own clients. Only the first pass's notice goes from here.
 func (self *HarnessComponent) Attach(env *SidecarEnv) error {
+	if self.notice != nil && env != nil && env.SidecarApi != nil {
+		self.notice.attach(env.Ctx, env.SidecarApi.WakeSidecar)
+	}
 	return nil
 }
 
@@ -609,18 +688,29 @@ func (self *HarnessComponent) Working() bool {
 type harnessSidecarThreads struct {
 	sidecar  *Sidecar
 	settings *ThreadSettings
+	// the Harness's own, so an age, a deadline and a sweep are told by one clock
+	clock Clock
 
 	stateLock sync.Mutex
 	store     *ThreadStore
+	// the repositories read through the person's connections (thread_host.go)
+	hosts     *threadHosts
 	listeners []func(*ThreadVersion)
 
 	// holds a value once the store opened, and again when a Drop of another device's was read
 	heardDrops chan struct{}
+	// The vault and its revision whose schedules the templates' threads were last brought up to.
+	templatesRead     bool
+	templatesVault    Id
+	templatesRevision uint64
 }
 
-// The Sidecar's threads under settings, nil taking the defaults.
-func newHarnessSidecarThreads(sidecar *Sidecar, settings *ThreadSettings) *harnessSidecarThreads {
-	return &harnessSidecarThreads{sidecar: sidecar, settings: threadSettingsOr(settings), heardDrops: make(chan struct{}, 1)}
+var _ threadArrivals = (*harnessSidecarThreads)(nil)
+
+// The Sidecar's threads under settings, nil taking the defaults, by the Harness's clock.
+func newHarnessSidecarThreads(sidecar *Sidecar, settings *ThreadSettings, clock Clock) *harnessSidecarThreads {
+	return &harnessSidecarThreads{sidecar: sidecar, settings: threadSettingsOr(settings), clock: clock, hosts: newThreadHosts(sidecar),
+		heardDrops: make(chan struct{}, 1)}
 }
 
 // The store, made once the record opens.
@@ -634,7 +724,7 @@ func (self *harnessSidecarThreads) opened() (*ThreadStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrThreadVaultUnavailable, err)
 	}
-	store, err := NewThreadStore(record, self.settings, self.sidecar.settings.ClockOrReal())
+	store, err := NewThreadStore(record, self.settings, self.clock)
 	if err != nil {
 		return nil, err
 	}
@@ -667,6 +757,15 @@ func (self *harnessSidecarThreads) Writer() Id {
 	return store.Writer()
 }
 
+// Cuts text for a thread of runId as the store does. With no store to open, none is filed either.
+func (self *harnessSidecarThreads) Words(runId *Id, text string, maxCharCount int) string {
+	store, err := self.opened()
+	if err != nil {
+		return threadTextCut(text, maxCharCount)
+	}
+	return store.Words(runId, text, maxCharCount)
+}
+
 // Files in the store, opening it first.
 func (self *harnessSidecarThreads) File(ctx context.Context, args *ThreadFileArgs) (*ThreadFiling, error) {
 	store, err := self.opened()
@@ -685,6 +784,14 @@ func (self *harnessSidecarThreads) List(ctx context.Context) ([]*ThreadVersion, 
 	// The monitor may have run while the member vault was unavailable.
 	// Retry here, keeping the ordinary review usable on a failed refresh.
 	_ = self.reconcileRedactions(ctx)
+	versions, err := store.List(ctx)
+	if err != nil {
+		return versions, err
+	}
+	// what a template's runs recorded since, read from the log this listing just synced; a failure waits for the next
+	if wrote, err := self.reconcileTemplates(ctx); err != nil || !wrote {
+		return versions, nil
+	}
 	return store.List(ctx)
 }
 
@@ -718,12 +825,25 @@ func (self *harnessSidecarThreads) AddListener(listener func(*ThreadVersion)) fu
 	return func() {}
 }
 
+// See threadArrivals.
+func (self *harnessSidecarThreads) threadArrivals(arrived func()) (func(), error) {
+	store, err := self.opened()
+	if err != nil {
+		return nil, err
+	}
+	log, ok := store.log.(*threadRecordLog)
+	if !ok {
+		return nil, ErrThreadVaultUnavailable
+	}
+	return log.arrivals(arrived)
+}
+
 // The thread settings the store opens with.
 func (self *harnessSidecarThreads) Settings() *ThreadSettings {
 	return self.settings
 }
 
-// The sidecar's clock now.
+// The Harness's clock now.
 func (self *harnessSidecarThreads) Now() time.Time {
-	return self.sidecar.settings.ClockOrReal().Now()
+	return self.clock.Now()
 }

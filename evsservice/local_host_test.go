@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/gkmservice"
 	"github.com/urnetwork/sidecar/protocol"
@@ -116,7 +118,7 @@ func TestLocalEnginesShareOneStoreAndRunMaintenance(t *testing.T) {
 	}
 	defer gkm.Close()
 	want := []string{
-		EvsEvacuateTaskName, EvsNightlyTaskName, EvsNightlyCloseTaskName, EvsCollectTaskName, localEvsLeaseSweepTaskName,
+		EvsEvacuateTaskName, EvsNightlyTaskName, EvsCollectTaskName, localEvsLeaseSweepTaskName,
 		EvsEpochCopyTaskName, localEpochRecoveryTaskName, EvsShredTaskName, EvsReconcileTaskName, EvsErasureFinishTaskName,
 		EvsDropTaskName, EvsSweepTaskName,
 		gkmservice.GkmReconcilerSweepTaskName,
@@ -130,13 +132,261 @@ func TestLocalEnginesShareOneStoreAndRunMaintenance(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{EvsEvacuateTaskName, EvsNightlyTaskName, localEvsLeaseSweepTaskName, localEpochRecoveryTaskName, EvsReconcileTaskName,
-		EvsDropTaskName, EvsSweepTaskName, gkmservice.GkmReconcilerSweepTaskName} {
+		EvsDropTaskName, gkmservice.GkmReconcilerSweepTaskName} {
 		if fake.Tasks.RunCount(name) == 0 {
 			t.Errorf("%s did not run", name)
 		}
 	}
+	if fake.Tasks.RunCount(EvsSweepTaskName) != 0 {
+		t.Error("the turn-on pass ran in a store whose purge observes")
+	}
 	if len(faults.Unfired()) != 1 {
 		t.Fatal("the local host read a hosted drive-budget key")
+	}
+}
+
+// Each open of a held store looks over its repos once for replaced versions a run before it did not reach.
+func TestLocalEvsLooksOverItsReposAtItsOpen(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	fake := sidecartest.NewFakeHost(t.Context(), clock, sidecartest.NewFaultQueue(), nil, nil)
+	sidecartest.RegisterEvsTwins(fake.Redis)
+	host := fake.ServiceHost()
+	host.Gates = sidecar.NewStorageGates(testId("network"), nil)
+	var err error
+	host.Budget, err = NewLocalWriteOrder(clock, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := NewLocalEvs(t.Context(), host, nil, localTestEvsDeps(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evs.Close()
+	if _, err := fake.Tasks.RunDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if fake.Tasks.RunCount(EvsSweepTaskName) == 0 {
+		t.Fatal("the turn-on pass did not run")
+	}
+}
+
+// A held store's engine, given no log of its own, says what went wrong in the host's.
+func TestLocalEvsWritesToTheHostsLog(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	fake := sidecartest.NewFakeHost(t.Context(), clock, sidecartest.NewFaultQueue(), nil, nil)
+	sidecartest.RegisterEvsTwins(fake.Redis)
+	host := fake.ServiceHost()
+	var lines []string
+	host.Log = &capturingLogger{lines: &lines}
+	var err error
+	host.Budget, err = NewLocalWriteOrder(clock, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := NewLocalEvs(t.Context(), host, nil, localTestEvsDeps(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evs.Close()
+	evs.log.Errorf("[evs] a fault")
+	if !slices.Equal(lines, []string{"[evs] a fault"}) {
+		t.Fatalf("the host's log holds %q", lines)
+	}
+}
+
+// A held store's gate judges its network's log as every follower does (§16.6): a grant an admin approved, here that of a
+// share, is in force there, so its callers get what the grant gives them.
+func TestLocalEvsGateHoldsAnApprovedGrant(t *testing.T) {
+	net := sidecartest.NewNet(t.Context(), nil)
+	defer net.Close()
+	share := sidecartest.NewBridgeShareNet(t, net, nil)
+	defer share.Close()
+	host := *net.Host()
+	var err error
+	host.Budget, err = NewLocalWriteOrder(net.Clock(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := NewLocalEvs(t.Context(), &host, nil, localTestEvsDeps(&host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evs.Close()
+	networkId := share.X.NetworkId()
+	// approved past the newest base, whose rows a gate takes as they are: the store's gate judges this one itself
+	grantId := share.ActivateGrant("store approver")
+	if err := evs.GateCache().AwaitVersion(t.Context(), networkId, share.X.Admission().Tip().GetVersion()); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, _ := evs.GateCache().State(networkId)
+	if snapshot == nil || !slices.ContainsFunc(snapshot.Acl.Rows().GetSpentGrants(), func(grant *protocol.AclSpentGrant) bool {
+		return bytes.Equal(grant.GetGrantId(), grantId)
+	}) {
+		t.Fatal("the store's gate does not hold the grant an admin approved")
+	}
+}
+
+// The errors a held store's engines log, some of them on goroutines of their own.
+type localEvsErrorLog struct {
+	sidecar.Logger
+	stateLock sync.Mutex
+	lines     []string
+}
+
+func (self *localEvsErrorLog) Errorf(format string, args ...any) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.lines = append(self.lines, fmt.Sprintf(format, args...))
+}
+
+// The nightly alarms logged so far.
+func (self *localEvsErrorLog) nightlyAlarms() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	alarms := []string{}
+	for _, line := range self.lines {
+		if strings.Contains(line, "alarm nightly_") {
+			alarms = append(alarms, line)
+		}
+	}
+	return alarms
+}
+
+// A device sleeps minutes after its store's night began, past the 48 h that a night's sums live. A held store keeps no
+// network's count, its cap counting its own files, so it wakes to no alarm for one, holds no sums, and runs its next
+// night (HOME-11).
+func TestLocalEvsWakesFromALongSleepWithNoCountToLose(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	fake := sidecartest.NewFakeHost(t.Context(), clock, sidecartest.NewFaultQueue(), nil, nil)
+	sidecartest.RegisterEvsTwins(fake.Redis)
+	host := fake.ServiceHost()
+	errorLog := &localEvsErrorLog{Logger: sidecar.NewNoopLogger()}
+	host.Log = errorLog
+	var err error
+	host.Budget, err = NewLocalWriteOrder(clock, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := NewLocalEvs(t.Context(), host, nil, localTestEvsDeps(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evs.Close()
+
+	// the start, and a run for each shard of each metadata cluster
+	settings := DefaultNightlyPassSettings()
+	nightRunCount := 1 + len(host.Blobs.MetadataClusterIds())*len(settings.Shards())
+	for night, asleep := range []time.Duration{0, settings.NightlySumsTtl + time.Hour} {
+		clock.Advance(asleep)
+		if _, err := fake.Tasks.RunDue(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if count := fake.Tasks.RunCount(EvsNightlyTaskName); count != (night+1)*nightRunCount {
+			t.Errorf("night %d: %d runs of the nightly pass, not %d", night, count, (night+1)*nightRunCount)
+		}
+		if alarms := errorLog.nightlyAlarms(); len(alarms) != 0 {
+			t.Errorf("night %d: the device's log holds %q", night, alarms)
+		}
+		for key := range fake.Redis.Dump() {
+			if strings.HasPrefix(key, "{evsn_") {
+				t.Errorf("night %d: the store holds a night's sums at %s", night, key)
+			}
+		}
+	}
+	for _, request := range fake.Tasks.AllRequests() {
+		if request.Name == EvsNightlyCloseTaskName {
+			t.Errorf("a held store asked for %s", request.OnceKey)
+		}
+	}
+}
+
+// A device whose clock no time daemon keeps, or that stepped, still takes pushes: ClockCheck is unsure there, and the
+// request view is not (storage_clock.go).
+func TestHeldStoreTakesAPushWhileItsDeletionClockIsUnsure(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	installFixtureUnsureDeletionClock(t, fixture)
+	plan := fixture.plan()
+	fixture.create(plan, "a")
+	fixture.requireCommitted(fixture.push(plan), 1)
+}
+
+// Switches a push fixture to a holder's engine on such a device: its deletions' clock check is unsure from here on, and
+// its requests' is not.
+func installFixtureUnsureDeletionClock(t *testing.T, fixture *pushFixture) {
+	t.Helper()
+	host := fixture.host.ServiceHost()
+	host.RequestClockCheck = sidecartest.NewFakeClockCheck(sidecartest.DefaultFakeClockCheckSettings())
+	before := fixture.engine
+	before.Close()
+	var err error
+	fixture.engine, err = NewEvsEngine(fixture.ctx, host, fixture.settings, before.deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(fixture.engine.Close)
+	fixture.host.ClockCheck.SetUnknown()
+}
+
+// The heads of that device drop the refusals that lapsed as any store's do: beside a full record of them its next refusal
+// finds room and is recorded. Kept for good, they would leave every later refusal unrecorded and answered as a fault.
+func TestHeldStoreDropsLapsedRefusalsWhileItsDeletionClockIsUnsure(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	installFixtureUnsureDeletionClock(t, fixture)
+	untilMs := fixture.clock.Now().Add(5 * time.Minute).UnixMilli()
+	records := []*sidecar.EvsRefusal{}
+	for len(records) < sidecar.EvsHeadMaxRefusalCount {
+		record, err := sidecar.NewEvsRefusal(sidecar.NewId(), [32]byte{}, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT, untilMs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		records = append(records, record)
+	}
+	refused, err := sidecar.EncodeEvsRefusals(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.engine.heads.Commit(fixture.paidContext(), fixture.cluster, fixture.check.repoId, fixture.check.refId,
+		&EvsStoredHead{}, &protocol.EvsHead{Fence: 1, Refused: refused}); err != nil {
+		t.Fatal(err)
+	}
+	fixture.clock.Advance(11 * time.Minute)
+	fixture.check.quota.atLimit(connect.Id(fixture.check.networkId))
+	plan := fixture.plan()
+	fixture.create(plan, "a")
+	requireRefusal(t, fixture.push(plan), http.StatusPaymentRequired, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT)
+	if records, err = sidecar.DecodeEvsRefusals(fixture.head().Head.GetRefused()); err != nil || len(records) != 1 || !records[0].RecordsPush(plan.PushId) {
+		t.Errorf("%d refusal records stand, want the newest alone: %v", len(records), err)
+	}
+}
+
+// Its folds write over a removed path's marker once the collection window that covered it has passed. Put off for as long
+// as the deletions' clock is unsure, no later version of the ref would ever reach its index.
+func TestHeldStoreFoldsOverAMarkerWhileItsDeletionClockIsUnsure(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	installFixtureUnsureDeletionClock(t, fixture)
+	plan := fixture.plan()
+	fixture.create(plan, "a")
+	fixture.requireCommitted(fixture.push(plan), 1)
+	plan = fixture.plan()
+	plan.Changes = append(plan.Changes, fixture.check.change(plan, checkTestPath("a"), 1, 0))
+	fixture.requireCommitted(fixture.push(plan), 2)
+	fixture.awaitStepEights()
+	fixture.foldRef()
+	if marker := fixture.entryAt(1, "a").Entry.GetMarker(); marker == nil {
+		t.Fatal("the removed path has no marker")
+	}
+	until := fixture.clock.Now().Add(30 * time.Second)
+	fixture.rewriteHeadOf(fixture.check.refId, func(head *protocol.EvsHead) {
+		head.Collect = &protocol.EvsCollect{Through: 2, UntilMs: until.UnixMilli()}
+	})
+	fixture.clock.AdvanceTo(until.Add(fixture.settings.FoldCollectMargin))
+	plan = fixture.plan()
+	plan.Changes = append(plan.Changes, fixture.check.change(plan, checkTestPath("a"), 0, ExpectedEntryVersion(0, 2, 2)))
+	fixture.requireCommitted(fixture.push(plan), 3)
+	fixture.awaitStepEights()
+	fixture.foldRef()
+	if entry := fixture.entryAt(1, "a").Entry; entry.GetMarker() != nil || len(entry.GetVersions()) != 1 {
+		t.Errorf("after the window the path created again reads %v", entry)
 	}
 }
 
@@ -231,6 +481,146 @@ func TestLocalHolderRebuildsItsEpochCopyQueueAfterRestart(t *testing.T) {
 	}
 	if fixture.entryAt(2, "epoch 2", "a").Absent() || fixture.entryAt(2, "epoch 2", "late").Absent() {
 		t.Fatal("the resumed copy left paths behind")
+	}
+}
+
+// The walk a held store runs as it opens finds its authorization state not loaded yet. It walks again within a minute,
+// not a day on.
+func TestLocalEvsWalksItsReposAgainSoonAfterAFailedWalk(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	host := installFixtureLocalWriteOrder(t, fixture)
+	fixture.engine.Close()
+	tasks := sidecartest.NewFakeTasks(fixture.clock, sidecartest.NewFaultQueue(), nil)
+	host.Tasks = tasks
+	settings := LocalEvsSettings(sidecar.DefaultStorageMemorySettings().MemoryByteCount)
+	opened, err := NewLocalEvs(fixture.ctx, host, settings, localTestEvsDeps(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	if _, err := tasks.RunDue(fixture.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if tasks.RunCount(EvsReconcileTaskName) != 1 {
+		t.Fatalf("the walk ran %d times as the store opened", tasks.RunCount(EvsReconcileTaskName))
+	}
+	for _, request := range tasks.Pending() {
+		if request.Name == EvsReconcileTaskName {
+			if want := fixture.clock.Now().Add(settings.Jobs.ReconcileRetryInterval); !request.RunAt.Equal(want) {
+				t.Fatalf("the next walk comes at %s, not %s", request.RunAt, want)
+			}
+			return
+		}
+	}
+	t.Fatal("no walk is queued after the first")
+}
+
+// What the runs of one job returned, in order.
+type localTestTaskErrors struct {
+	sidecar.Tasks
+	name string
+	errs []error
+}
+
+func (self *localTestTaskErrors) Register(name string, function sidecar.TaskFunction) {
+	self.Tasks.Register(name, func(ctx context.Context, args []byte) error {
+		err := function(ctx, args)
+		if name == self.name {
+			self.errs = append(self.errs, err)
+		}
+		return err
+	})
+}
+
+// A store that purges opens before its clock check has measured, as every store does. Its pass over its repos
+// waits for the check and runs once it is sure, and no run of it fails.
+func TestLocalEvsTurnOnPassWaitsForAnUnsureClock(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	host := installFixtureLocalWriteOrder(t, fixture)
+	fixture.engine.Close()
+	fixture.writeRepo(fixture.fullRepo(protocol.EvsRepoState_EVS_REPO_ACTIVE, sidecar.EvsRepoFormat2))
+	host.Gates = sidecar.NewStorageGates(fixture.check.networkId, nil)
+	tasks := sidecartest.NewFakeTasks(fixture.clock, sidecartest.NewFaultQueue(), nil)
+	watched := &localTestTaskErrors{Tasks: tasks, name: EvsSweepTaskName}
+	host.Tasks = watched
+	fixture.host.ClockCheck.SetUnknown()
+	settings := LocalEvsSettings(sidecar.DefaultStorageMemorySettings().MemoryByteCount)
+	opened, err := NewLocalEvs(fixture.ctx, host, settings, localTestEvsDeps(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	if _, err := tasks.RunDue(fixture.ctx); err != nil {
+		t.Fatal(err)
+	}
+	// the start, the scan of the one cluster and the repo's pass
+	if len(watched.errs) != 3 || errors.Join(watched.errs...) != nil {
+		t.Fatalf("the sweep's runs on an unsure clock returned %v", watched.errs)
+	}
+	waits := func() []*sidecar.TaskRequest {
+		return slices.DeleteFunc(tasks.Pending(), func(request *sidecar.TaskRequest) bool { return request.Name != EvsSweepTaskName })
+	}
+	if waiting := waits(); len(waiting) != 1 || !waiting[0].RunAt.Equal(fixture.clock.Now().Add(settings.Jobs.SweepClockWait)) {
+		t.Fatalf("the repo's pass does not wait for the clock: %+v", waiting)
+	}
+	fixture.host.ClockCheck.SetOffset(0)
+	fixture.clock.Advance(settings.Jobs.SweepClockWait)
+	if _, err := tasks.RunDue(fixture.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if waiting := waits(); len(watched.errs) != 4 || errors.Join(watched.errs...) != nil || len(waiting) != 0 {
+		t.Fatalf("the repo's pass on a sure clock returned %v and left %+v", watched.errs, waiting)
+	}
+}
+
+// A store at home that starts again while a version replaced just now waits for its readers has lost the pass queued for
+// it, and its purge's queue. The pass of its next open leaves that version too, and has one queued again.
+func TestLocalEvsPassesAgainAfterARestartInsideTheReadersAllowance(t *testing.T) {
+	fixture := newEvacuateFixture(t, nil)
+	ref := newRecomputeRef(fixture)
+	host := installFixtureLocalWriteOrder(t, fixture.pushFixture)
+	fixture.engine.Close()
+	fixture.writeRepo(fixture.fullRepo(protocol.EvsRepoState_EVS_REPO_ACTIVE, sidecar.EvsRepoFormat2))
+	host.Gates = sidecar.NewStorageGates(fixture.check.networkId, nil)
+	settings := LocalEvsSettings(sidecar.DefaultStorageMemorySettings().MemoryByteCount)
+	x := checkTestPath("x")
+	s1, s2 := fixture.recomputeSegment("s1", 300), fixture.recomputeSegment("s2", 300)
+	ref.push(func(plan *sidecar.EvsPushPlan) []*sidecar.EvsPlannedChange {
+		return []*sidecar.EvsPlannedChange{{TokenPath: x, EntryVersion: recomputeTestEntry(t, plan, 1, true, nil, 0, recomputeTestKind5(s1))}}
+	}, nil)
+	version := ref.push(func(plan *sidecar.EvsPushPlan) []*sidecar.EvsPlannedChange {
+		return []*sidecar.EvsPlannedChange{{TokenPath: x, BaseEntryVersion: 1, EntryVersion: recomputeTestEntry(t, plan, 2, true, &ref.pushIds[0], 1, recomputeTestKind5(s2))}}
+	}, &protocol.EvsPurgeList{Candidates: []*protocol.EvsPurgeCandidate{{TokenPath: x.Components(), ReplacedVersion: 1, SegmentIds: [][]byte{s1}}}})
+	readableUntil := collectedFrom(ref.places[version-1], settings.Engine.ReadCollectedAfter)
+	var tasks *sidecartest.FakeTasks
+	var opened *LocalEvs
+	for range 2 {
+		if opened != nil {
+			opened.Close()
+		}
+		// a holder's queue is in memory, so each open has a new one
+		tasks = sidecartest.NewFakeTasks(fixture.clock, sidecartest.NewFaultQueue(), nil)
+		host.Tasks = tasks
+		var err error
+		if opened, err = NewLocalEvs(fixture.ctx, host, settings, localTestEvsDeps(host)); err != nil {
+			t.Fatal(err)
+		}
+		defer opened.Close()
+		fixture.clock.Advance(time.Second)
+		if _, err := tasks.RunDue(fixture.ctx); err != nil {
+			t.Fatal(err)
+		}
+		waiting := slices.DeleteFunc(tasks.Pending(), func(request *sidecar.TaskRequest) bool { return request.Name != EvsSweepTaskName })
+		if !fixture.recomputeStored(s1) || len(waiting) != 1 || !waiting[0].RunAt.Equal(readableUntil) {
+			t.Fatalf("the pass at the open: the version just replaced stored %t, and %+v waits, not one pass at %s", fixture.recomputeStored(s1), waiting, readableUntil)
+		}
+	}
+	fixture.clock.Advance(readableUntil.Sub(fixture.clock.Now()))
+	if _, err := tasks.RunDue(fixture.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.recomputeStored(s1) || !fixture.recomputeStored(s2) {
+		t.Fatalf("after the readers' allowance: the replaced version stored %t, the newest %t", fixture.recomputeStored(s1), fixture.recomputeStored(s2))
 	}
 }
 

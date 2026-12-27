@@ -111,17 +111,19 @@ func TestAclPolicyTestRunJudgesEachCheck(t *testing.T) {
 // unseen.
 func TestAclPolicyTestRunFailsWhatItCannotJudge(t *testing.T) {
 	policy := `{
-  "groups": { "group:eng": ["dana@tests.example"], "group:empty": [] },
+  "groups": { "group:eng": ["dana@tests.example"], "group:empty": [], "group:gone": ["nobody@tests.example"] },
   "grants": [ { "src": ["group:eng"], "dst": ["sock:db"], "allow": ["dial"] } ],
   "tests": [
     { "src": "dana@tests.example", "deny": ["sock:db*#dial", "*#dial", "evs:no*#read", "evs:unknown#read", "dns:*-preview#publish"] },
     { "src": "group:empty", "deny": ["sock:db#dial"] },
     { "src": "nobody@tests.example", "deny": ["sock:db#dial"] },
     { "src": "network:*", "deny": ["sock:db#dial"] },
+    { "src": "group:gone", "deny": ["sock:db#dial"] },
   ],
 }`
 	world := newAclTestsWorld(t, policy)
 	world.world.group("empty")
+	world.world.group("gone")
 	world.world.resolve.Members = append(world.world.resolve.Members, &protocol.ConfigMemberResolution{Email: "nobody@tests.example", MemberId: world.world.id("member nobody").Bytes()})
 	report := world.run(t)
 	want := []string{
@@ -133,6 +135,7 @@ func TestAclPolicyTestRunFailsWhatItCannotJudge(t *testing.T) {
 		"tests[1].src: a group holding no member of the state",
 		"tests[2].src: a user the state does not hold",
 		"tests[3].src: a check over every network: name one",
+		"tests[4].src: a group holding no member of the state",
 	}
 	if got := aclTestsFailureLines(report); !slices.Equal(got, want) {
 		t.Errorf("failures %q", got)

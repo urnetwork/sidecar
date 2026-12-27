@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -165,7 +166,9 @@ func newEvsTestImporter(t *testing.T) (*evsTestPublisher, *evsTestSync) {
 	publisher := newEvsTestPublisher(t)
 	publisher.writer.world.autoRefs = true
 	client := publisher.writer.test.client
-	mounts := &EvsMounts{client: client, git: publisher.mount.repo.git, repoIdMounts: map[Id]*EvsLocalRepo{publisher.writer.world.repoId: publisher.mount.repo}}
+	workerCtx, cancelWorkers := context.WithCancel(context.Background())
+	mounts := &EvsMounts{workerCtx: workerCtx, cancelWorkers: cancelWorkers, client: client, git: publisher.mount.repo.git, repoIdMounts: map[Id]*EvsLocalRepo{publisher.writer.world.repoId: publisher.mount.repo}}
+	t.Cleanup(mounts.closeMounts)
 	client.stateLock.Lock()
 	client.localTier = mounts
 	client.stateLock.Unlock()
@@ -176,6 +179,8 @@ func newEvsTestImporter(t *testing.T) (*evsTestPublisher, *evsTestSync) {
 	settings.ImportCommitEstimate = 64 * 1024
 	settings.ImportPushPartCount = 1
 	settings.ImportStepPartCount = 1
+	// a pass has a branch at its end however slow this machine is
+	settings.GitLeftPassTimeout = time.Hour
 	return publisher, fake
 }
 
@@ -275,6 +280,34 @@ func TestEvsLocalImportResumesAfterAKill(t *testing.T) {
 	}
 	if _, exported := publisher.export("main"); exported.Refs[0].Tip != tip {
 		t.Fatalf("exported %+v", exported.Refs[0])
+	}
+}
+
+// An import goes on where a stop left it by whatever spelling of its folder it is asked for again: an ur before this one
+// recorded the path as it was typed, and one begun afresh beside it would leave that record unfinished for good.
+func TestEvsLocalImportResumesByAnotherSpellingOfItsFolder(t *testing.T) {
+	publisher, _ := newEvsTestImporter(t)
+	tip := publisher.foreignLine(40, "lib.c", nil)
+	dir := publisher.sourceRepository(tip)
+	killed := errors.New("killed")
+	evsImportKillHook = func(point string) error {
+		if point == "step_sent" {
+			return killed
+		}
+		return nil
+	}
+	t.Cleanup(func() { evsImportKillHook = nil })
+	typed := dir + string(filepath.Separator)
+	if _, err := publisher.writer.repo.Import(t.Context(), &EvsImportArgs{Dir: typed}); !errors.Is(err, killed) {
+		t.Fatalf("the killed run: %v", err)
+	}
+	evsImportKillHook = nil
+	if result, err := publisher.writer.repo.Import(t.Context(), &EvsImportArgs{Dir: dir}); err != nil || result.Tip != tip {
+		t.Fatalf("the rerun %+v %v", result, err)
+	}
+	status, err := publisher.writer.test.client.localTier.(*EvsMounts).ImportStatus(t.Context(), publisher.writer.world.repoId)
+	if err != nil || len(status.Unfinished) != 0 {
+		t.Fatalf("status %+v %v", status, err)
 	}
 }
 

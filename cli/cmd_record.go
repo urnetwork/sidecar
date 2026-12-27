@@ -8,6 +8,10 @@
 //	ur record verify     the offline verifier of a packet                  (cmd_record_disclose.go)
 //	ur record export     canonical lines, OCSF or OTel, to a file or stdout (cmd_record_export.go)
 //	ur record erase      a log admin's erasure of entries by key destruction (cmd_record_erase.go)
+//	ur record attest     a person's statement about named commits          (cmd_record_attest.go)
+//
+// Each but verify, which asks no daemon, takes --network, the daemon's network where it hosts several: one that names
+// none is then refused with the networks to choose from (standingRecordOf).
 //
 // None of it is an MCP tool. A part that discloses, opens, exports or erases bodies runs only from a command a person
 // confirmed on the terminal, and its daemon method refuses a caller with a harness process among its ancestors.
@@ -69,7 +73,7 @@ func runUrRecord(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return part.run(ctx, cli, options)
 		}
 	}
-	return errors.New("ur record takes a part: log, disclose, open, verify, export or erase")
+	return errors.New("ur record takes a part: log, disclose, open, verify, export, erase or attest")
 }
 
 // A docopt option's value, empty when absent.

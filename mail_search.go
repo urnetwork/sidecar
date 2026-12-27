@@ -206,6 +206,8 @@ func (self *MailSearchJoin) Sync(ctx context.Context) error {
 	leftOutMonth := MailYearMonth(0)
 	sentTo := map[uint64]bool{}
 	messageCount, leftOut := 0, 0
+	// a month passed over what only the store's holder, away, can give, so the next sync reads again
+	away := false
 	for _, month := range monthNames {
 		built, err := self.reader.buildMonth(ctx, month)
 		if err != nil {
@@ -214,6 +216,7 @@ func (self *MailSearchJoin) Sync(ctx context.Context) error {
 		}
 		maps.Copy(sentTo, built.sentTo)
 		unreadGroupIds = append(unreadGroupIds, built.unreadGroupIds...)
+		away = away || built.away != nil
 		if self.settings.MessageMaxCount < messageCount+len(built.keys) {
 			leftOut += len(built.keys)
 			leftOutMonth = max(leftOutMonth, month)
@@ -262,7 +265,7 @@ func (self *MailSearchJoin) Sync(ctx context.Context) error {
 	defer self.stateLock.Unlock()
 	self.months, self.groupIds, self.leftOut, self.sentTo = months, groupIds, leftOut, sentTo
 	self.leftOutMonth, self.unreadGroupIds, self.scans = leftOutMonth, slices.Compact(unreadGroupIds), nil
-	self.synced, self.syncedAt = true, self.clock.Now()
+	self.synced, self.syncedAt, self.stale = true, self.clock.Now(), self.stale || away
 	self.revision++
 	return nil
 }
@@ -418,7 +421,7 @@ type MailFindSettings struct {
 	TextMaxByteCount int
 	// The most repos named: 256.
 	RepoMaxCount int
-	// The most of one kept message's text that is looked through: 256 KiB.
+	// The most of one kept message's text that is looked through, from its start: 4 MiB.
 	KeptTextMaxByteCount int
 	// The most bytes of a kept message's text around a match that a hit shows: 160.
 	SnippetByteCount int
@@ -427,7 +430,7 @@ type MailFindSettings struct {
 // The search settings used when none are set.
 func DefaultMailFindSettings() *MailFindSettings {
 	return &MailFindSettings{
-		MaxCount: 200, Timeout: 15 * time.Second, TextMaxByteCount: 512, RepoMaxCount: 256, KeptTextMaxByteCount: 256 * 1024, SnippetByteCount: 160,
+		MaxCount: 200, Timeout: 15 * time.Second, TextMaxByteCount: 512, RepoMaxCount: 256, KeptTextMaxByteCount: 4 * 1024 * 1024, SnippetByteCount: 160,
 	}
 }
 

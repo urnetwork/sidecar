@@ -33,6 +33,8 @@
 
 package sidecar
 
+import "errors"
+
 // How a message's provenance reads (see the file header).
 type AgentMessageTrustClass string
 
@@ -70,6 +72,9 @@ type AgentMessageTrust struct {
 	Sender AgentMessageSender
 	// Every field of from held: its member, sidecar and agent as above, and its repo as the cards show it.
 	FromVerified bool
+	// From does not hold for want of the card or key that says so, which its store has not given for
+	// SkillSettings.CardUnreadTimeout: it may hold at a later read. Never beside FromVerified.
+	SenderUnread bool
 	// The message came by deposit and its ingester wrote it (agents_deposit.go): its sender is the depositor its
 	// ingester checked, never the ingester, and it reads untrusted.
 	Deposited bool
@@ -86,19 +91,23 @@ func (self *AgentMessageTrust) Taints() bool {
 }
 
 // What judging a message reads beside its version: the reader's member and the member's cards by name, whose agent's
-// id and repo confirm from's. Nil cards confirm no name or repo.
+// id and repo confirm from's. Nil cards confirm no name or repo, and a card that could not be read leaves the message
+// unjudged, or judged without it (errAgentSenderUnread).
 type agentMessageJudge struct {
 	authority AgentsAuthority
 	memberId  Id
-	card      func(name AgentName) *AgentCard
+	card      func(name AgentName) (*AgentCard, error)
 	// Whether repoId is memberId's agent repo labeled agent/<name> (AgentsClient.AgentRepoLabeled), the check of
-	// another member's from.repo; nil confirms none.
-	labeled func(memberId Id, name AgentName, repoId Id) bool
+	// another member's from.repo; nil confirms none, and a key that could not be read leaves the message unjudged.
+	labeled func(memberId Id, name AgentName, repoId Id) (bool, error)
 }
+
+// What an agentMessageJudge's card and labeled answer once they wait no more for what their store does not give.
+var errAgentSenderUnread = errors.New("agents: a message's sender could not be confirmed, its card or key unread")
 
 // The verdict on message, written by signer under provenance (see the file header): its class from the provenance
 // alone, and whether from holds.
-func (self *agentMessageJudge) judge(message *AgentMessage, signer Id, provenance *EvsPushProvenance) *AgentMessageTrust {
+func (self *agentMessageJudge) judge(message *AgentMessage, signer Id, provenance *EvsPushProvenance) (*AgentMessageTrust, error) {
 	trust := &AgentMessageTrust{Class: AgentMessageTrustUntrusted, Sender: AgentMessageSender{SidecarId: signer}}
 	signerMember, found := self.authority.MemberOf(signer)
 	if found {
@@ -117,16 +126,16 @@ func (self *agentMessageJudge) judge(message *AgentMessage, signer Id, provenanc
 		// a notice from a device of the agent's member or the agent's own sidecar, both the member's: else ignored
 		if message.Kind != AgentMessageKindSupport || !found || signerMember != self.memberId {
 			trust.Class = AgentMessageTrustRefused
-			return trust
+			return trust, nil
 		}
 		trust.Class, trust.FromVerified = AgentMessageTrustSupport, true
-		return trust
+		return trust, nil
 	case from.Person:
 		trust.FromVerified = found && from.MemberId == signerMember && trust.Sender.AgentId == nil
 		if trust.FromVerified && untaintedOnMemberDevice && from.MemberId == self.memberId {
 			trust.Class = AgentMessageTrustPerson
 		}
-		return trust
+		return trust, nil
 	}
 	memberHolds := found && from.MemberId == signerMember
 	sidecarHolds := from.SidecarId == signer
@@ -135,19 +144,33 @@ func (self *agentMessageJudge) judge(message *AgentMessage, signer Id, provenanc
 	switch {
 	case !memberHolds || !agentHolds:
 	case from.MemberId == self.memberId && self.card != nil:
-		if card := self.card(from.Name); card != nil && !card.Person() && card.AgentId == from.AgentId && card.SidecarId == signer {
+		card, err := self.card(from.Name)
+		if errors.Is(err, errAgentSenderUnread) {
+			trust.SenderUnread = sidecarHolds
+		} else if err != nil {
+			return nil, err
+		}
+		if card != nil && !card.Person() && card.AgentId == from.AgentId && card.SidecarId == signer {
 			trust.Sender.Name = card.Name
 			trust.Sender.RepoId = card.AgentRepo
 			repoHolds = card.AgentRepo == from.RepoId
 		}
-	case from.MemberId != self.memberId && self.labeled != nil && self.labeled(from.MemberId, from.Name, from.RepoId):
+	case from.MemberId != self.memberId && self.labeled != nil:
 		// another member's agent, as a Team inbox's writer: its repo by the label (QD-1434)
-		trust.Sender.Name, trust.Sender.RepoId = from.Name, from.RepoId
-		repoHolds = true
+		labeled, err := self.labeled(from.MemberId, from.Name, from.RepoId)
+		if errors.Is(err, errAgentSenderUnread) {
+			trust.SenderUnread = sidecarHolds
+		} else if err != nil {
+			return nil, err
+		}
+		if labeled {
+			trust.Sender.Name, trust.Sender.RepoId = from.Name, from.RepoId
+			repoHolds = true
+		}
 	}
 	trust.FromVerified = memberHolds && sidecarHolds && agentHolds && repoHolds
 	if trust.FromVerified && untaintedOnMemberDevice {
 		trust.Class = AgentMessageTrustMemberRun
 	}
-	return trust
+	return trust, nil
 }

@@ -71,9 +71,15 @@ type serviceCallJson struct {
 // service_call's arguments as they read: the query encoded and the body serialized by the daemon.
 type serviceCallArguments struct {
 	// Only the ephemeral invocation has an input host and run.
-	env        *ServiceToolEnv
-	input      *HumanInput
-	human      bool
+	env   *ServiceToolEnv
+	input *HumanInput
+	human bool
+	// the run's private values once the call was given one, by which its answer is looked at again
+	given *humanValues
+	// the body a private input filled before the call's approval was spent, until the request takes it
+	asked *serviceAskedBody
+	// what was taken for this call of the device's limits and the rates, once it was admitted
+	taken      *DeviceCall
 	connection string
 	method     string
 	path       string
@@ -283,9 +289,32 @@ type serviceJudgment struct {
 	call       *ServiceCall
 }
 
+// The network's policy as the newest head has it. Every statement moves the head a moment before its policy is installed
+// here, another program's new repo among them, and that moment is no answer about a call: this waits it out, within
+// ConnectionReadMovedTimeout. A device that has no policy, or no head, is refused at once.
+func (self *ServiceComponent) settledPolicy(ctx context.Context) (*ComputePolicyView, error) {
+	end := self.clock.Now().Add(self.settings.ConnectionReadMovedTimeout)
+	for settled := self.policyInstalling == nil; ; {
+		view, err := self.policy()
+		if !errors.Is(err, ErrComputePolicyUnread) || settled || !self.clock.Now().Before(end) {
+			return view, err
+		}
+		if !self.policyInstalling() {
+			// installed since the read, or refused for another reason: one more read tells
+			settled = true
+			continue
+		}
+		select {
+		case <-self.clock.After(self.settings.ConnectionReadMovedInterval):
+		case <-ctx.Done():
+			return view, err
+		}
+	}
+}
+
 // The network's policy for service_call, refused while it is unread, off, or its generic is.
-func (self *ServiceComponent) connectPolicy(generic bool) (*ComputePolicyView, *ComputeConnectPolicy, error) {
-	view, err := self.policy()
+func (self *ServiceComponent) connectPolicy(ctx context.Context, generic bool) (*ComputePolicyView, *ComputeConnectPolicy, error) {
+	view, err := self.settledPolicy(ctx)
 	if err != nil || view == nil {
 		return nil, nil, serviceRefusal(ServiceCodeRefused, err, "the network's compute policy is not read on this device yet")
 	}
@@ -311,7 +340,7 @@ func serviceConnectionByLabel(entries []*ConnectionEntry, label string) *Connect
 
 // The call arguments make, judged by everything that is read now (see the file header), sending and marking nothing.
 func (self *ServiceComponent) judge(ctx context.Context, arguments *serviceCallArguments) (*serviceJudgment, error) {
-	view, connect, err := self.connectPolicy(true)
+	view, connect, err := self.connectPolicy(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -333,7 +362,11 @@ func (self *ServiceComponent) judge(ctx context.Context, arguments *serviceCallA
 	}
 	judgment := &serviceJudgment{store: store, entry: entry, platform: me.Platform, view: view}
 	if err := connectionUsable(entry.Connection); err != nil {
-		return judgment, err
+		// one given up over this device's own refresh, which spent nothing, is the call's token to put back
+		client, clientErr := self.client()
+		if clientErr != nil || client.unspentAttempt(store, entry, me) == nil {
+			return judgment, err
+		}
 	}
 	judgment.definition, err = store.Definition(entry.Connection)
 	if err != nil {
@@ -341,6 +374,20 @@ func (self *ServiceComponent) judge(ctx context.Context, arguments *serviceCallA
 	}
 	judgment.call, err = serviceJudge(view, connect, entry, judgment.definition, me.Platform, arguments)
 	return judgment, err
+}
+
+// Whether raw asks for a read, sending and marking nothing. A call that cannot be judged now reads only by its method,
+// and Execute refuses it.
+func (self *ServiceComponent) reads(ctx context.Context, raw []byte) bool {
+	arguments, err := serviceCallArgumentsOf(raw, self.settings)
+	if err != nil {
+		return true
+	}
+	judgment, err := self.judge(ctx, arguments)
+	if err != nil {
+		return arguments.method == http.MethodGet || arguments.method == http.MethodHead
+	}
+	return judgment.call.Class == ServiceRuleRead
 }
 
 // The call arguments make of entry's connection under definition as a device of platform reads them, judged by the
@@ -418,7 +465,7 @@ func (self *ServiceComponent) token(ctx context.Context, judgment *serviceJudgme
 	if err != nil {
 		return nil, err
 	}
-	if err := self.sameCall(judgment, access, arguments); err != nil {
+	if err := self.sameCall(ctx, judgment, access, arguments); err != nil {
 		access.Clear()
 		return nil, err
 	}
@@ -427,8 +474,8 @@ func (self *ServiceComponent) token(ctx context.Context, judgment *serviceJudgme
 
 // Holds the call judged before to the connection and definition of access, judged again: the same call, under the same
 // model rule, disclosure and mask, so what the run was marked for and the answer is masked by are what the call reads.
-func (self *ServiceComponent) sameCall(judgment *serviceJudgment, access *ConnectionAccess, arguments *serviceCallArguments) error {
-	view, connect, err := self.connectPolicy(true)
+func (self *ServiceComponent) sameCall(ctx context.Context, judgment *serviceJudgment, access *ConnectionAccess, arguments *serviceCallArguments) error {
+	view, connect, err := self.connectPolicy(ctx, true)
 	if err != nil {
 		return err
 	}
@@ -462,6 +509,14 @@ func (self *ServiceComponent) admit(ctx context.Context, env *ServiceToolEnv, ca
 	}
 	device.took(uncount)
 	return device, nil
+}
+
+// Admits the call arguments make, which is about to be sent, and notes on them what was taken for it: a call that waits
+// for the person's private input gives it back, and counts once, when it is made again with their answer (§25.8, §37.15).
+func (self *ServiceComponent) admitSend(ctx context.Context, env *ServiceToolEnv, call *ServiceCall, arguments *serviceCallArguments) (*DeviceCall, error) {
+	device, err := self.admit(ctx, env, call)
+	arguments.taken = device
+	return device, err
 }
 
 // Holds a call to §25.8's caps and rates, and a tainted run's read to §25.10's check of what it would send, by the run
@@ -552,8 +607,21 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 		return nil, false, serviceHumanRefusal(err)
 	}
 	defer clear(filled)
-	callCtx, timedOut, end := serviceCallContext(ctx, self.settings.CallTimeout, self.clock)
-	defer end()
+	wait := &HarnessWait{Row: "K-78", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+		On: "the answer of " + call.Host, Deadline: self.clock.Now().Add(self.settings.CallTimeout)}
+	left := false
+	answer, err := waitForWork(ctx, self.clock, wait, func(callCtx context.Context) (*serviceAnswer, error) {
+		answer, sent, err := self.sendWithin(callCtx, ctx, wait.Deadline, session, call, target, access, filled, values)
+		left = sent
+		return answer, err
+	})
+	return answer, left, err
+}
+
+// The request and its answer within callCtx, which ends at deadline or with ctx, the caller's. An answer at the deadline
+// is late, whether or not callCtx has ended yet.
+func (self *ServiceComponent) sendWithin(callCtx context.Context, ctx context.Context, deadline time.Time, session *ServiceEgressSession, call *ServiceCall,
+	target *url.URL, access *ConnectionAccess, filled []byte, values *humanValues) (*serviceAnswer, bool, error) {
 	var sent atomic.Bool
 	callCtx = httptrace.WithClientTrace(callCtx, &httptrace.ClientTrace{
 		// from here a byte of the request may be on the wire
@@ -581,7 +649,7 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
-		case timedOut():
+		case callCtx.Err() != nil || !self.clock.Now().Before(deadline):
 			return serviceRefusal(ServiceCodeTimeout, err, "no answer within %s", self.settings.CallTimeout)
 		}
 		return err
@@ -654,7 +722,7 @@ func (self *ServiceComponent) exchange(ctx context.Context, judgment *serviceJud
 		return nil, nil, false, err
 	}
 	defer again.Clear()
-	if err := self.sameCall(judgment, again, arguments); err != nil {
+	if err := self.sameCall(ctx, judgment, again, arguments); err != nil {
 		return nil, nil, false, err
 	}
 	mask, err = self.mask(access, again)
@@ -706,17 +774,69 @@ func (self *ServiceComponent) Call(ctx context.Context, env *ServiceToolEnv, raw
 	if arguments.input != nil && env.bindHumanInput != nil {
 		env.bindHumanInput(arguments.input)
 	}
-	if arguments.human && arguments.input == nil {
-		return nil, serviceToolErrorOf(serviceHumanRefusal(ErrHumanInputNotHere), "")
+	if arguments.human && !arguments.input.ready() {
+		// the call is well formed: this device can't ask the person, and the agent is told what can (§37.15), before
+		// anyone is asked to approve a call that could not be filled
+		instead := ErrHumanInputNotHere
+		if self.humanRefusal != nil {
+			instead = self.humanRefusal(ctx)
+		}
+		return nil, &ServiceToolError{Code: ServiceCodeRefused, Reason: instead.Error(), cause: ErrHumanInputNotHere}
 	}
 	result, label, err := self.call(ctx, env, arguments)
+	if _, native := HarnessCallFromContext(ctx); !native {
+		// the Harness looks at its own calls (§37.22)
+		answered := []*HarnessToolResult{}
+		if result != nil {
+			answered = append(answered, result)
+		}
+		err = arguments.input.withoutPrivate(ctx, &HumanInputRequest{RunId: env.RunId}, arguments.given, err, answered...)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		self.showEnded(ctx, env, label, err)
 		return nil, serviceToolErrorOf(err, label)
 	}
 	return result, nil
+}
+
+// Shows env's run the card of the connection labeled label where err refuses the call because the connection is rejected
+// or suspended (§25.11's Events): the person who watches learns that they must connect again, and why, from the daemon, not
+// from the model's words. A card that can't be read or shown leaves the refusal as it is.
+func (self *ServiceComponent) showEnded(ctx context.Context, env *ServiceToolEnv, label string, err error) {
+	ended := map[ServiceErrorCode]struct {
+		kind  ConnectionEventKind
+		state ConnectionState
+	}{
+		ServiceCodeConnectionRejected: {kind: ConnectionEventRejected, state: ConnectionStateRejected},
+		ServiceCodeServiceSuspended:   {kind: ConnectionEventSuspended, state: ConnectionStateSuspended},
+	}
+	how, ok := ended[ServiceErrorCodeOf(err)]
+	if !ok || env.Emit == nil || label == "" {
+		return
+	}
+	store, err := self.store()
+	if err != nil {
+		return
+	}
+	entries, err := store.List(ctx)
+	if err != nil {
+		return
+	}
+	entry := serviceConnectionByLabel(entries, label)
+	if entry == nil || entry.Connection.State != how.state {
+		// connected again meanwhile
+		return
+	}
+	card, err := NewConnectionEvent(how.kind, entry.Connection).HarnessEvent()
+	if err == nil {
+		err = env.Emit(card)
+	}
+	if err != nil && self.log.V(1).Enabled() {
+		self.log.Infof("[connections]a run shows no card of an ended connection: %s", err)
+	}
 }
 
 // Call's body: the result, or the refusal and the connection's label where the call reached one.
@@ -757,7 +877,7 @@ func (self *ServiceComponent) call(ctx context.Context, env *ServiceToolEnv, arg
 	readerTarget := func() bool { return env.readerTarget != nil && env.readerTarget(judgment.call) }
 	outward := env.writeNeedsReview(ctx, judgment.call) || readerTarget()
 	if !outward {
-		device, err := self.admit(ctx, env, judgment.call)
+		device, err := self.admitSend(ctx, env, judgment.call, arguments)
 		if err != nil {
 			return nil, label, err
 		}
@@ -801,7 +921,7 @@ func serviceMarkRefusal(err error) error {
 // result untrusted.
 func (self *ServiceComponent) read(ctx context.Context, env *ServiceToolEnv, judgment *serviceJudgment, access *ConnectionAccess, arguments *serviceCallArguments) (*HarnessToolResult, error) {
 	// by the run as it was before this read taints it
-	device, err := self.admit(ctx, env, judgment.call)
+	device, err := self.admitSend(ctx, env, judgment.call, arguments)
 	if err != nil {
 		return nil, err
 	}
@@ -829,7 +949,7 @@ func (self *ServiceComponent) read(ctx context.Context, env *ServiceToolEnv, jud
 	case answer.bodyErr != nil:
 		return nil, answer.bodyErr
 	}
-	return serviceReadResult(judgment.call, answer, mask, self.settings)
+	return serviceReadResult(judgment.call, answer, mask, harnessRunOf(ctx).checkedText, self.settings)
 }
 
 // A write or send of an untainted Harness run (CO-40): sent at once, its result its status, ETag and the body's
@@ -902,6 +1022,7 @@ func (self *ServiceComponent) writeOutward(ctx context.Context, env *ServiceTool
 		risk = SidecarRiskHigh
 	}
 	effect := &serviceWriteEffect{component: self, env: env, judgment: judgment, arguments: arguments}
+	defer arguments.forgetAsked()
 	outcome, err := env.Authorize(ctx, &HarnessAuthorizeRequest{
 		Kind:           SidecarActionServiceWrite,
 		Action:         stored,
@@ -910,6 +1031,10 @@ func (self *ServiceComponent) writeOutward(ctx context.Context, env *ServiceTool
 		Effect:         effect,
 	})
 	if err != nil {
+		if unanswered := effect.unanswered(); unanswered != nil {
+			// the person's private input is what the call waits for or was refused, not its approval
+			return nil, unanswered
+		}
 		return nil, serviceAuthorizeRefusal(err, call.Label)
 	}
 	result, effectErr := effect.outcome()

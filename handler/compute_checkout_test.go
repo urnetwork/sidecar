@@ -160,6 +160,11 @@ func TestComputeCheckoutRefusesBadRequestsAndUnbuiltModes(t *testing.T) {
 		`{"tier":2,"auto_renew":"threshold"}`,
 		`{"tier":3,"below_nano_usd":5000000000}`,
 		`{"credits":25,"auto_renew":"threshold","below_nano_usd":-1}`,
+		`{"tier":1,"at_renewal":true,"renews_tier":1}`,
+		`{"tier":1,"at_renewal":true,"renews_tier":4}`,
+		`{"tier":1,"renews_tier":2}`,
+		`{"credits":25,"at_renewal":true}`,
+		`{"at_renewal":true,"renews_tier":2}`,
 	} {
 		answer := route.Serve(context.Background(), owner, nil, []byte(body))
 		if code, _ := testComputeApiCode(t, answer); answer.Status != http.StatusBadRequest || code != ComputeApiRefusalBadRequest {
@@ -172,7 +177,8 @@ func TestComputeCheckoutRefusesBadRequestsAndUnbuiltModes(t *testing.T) {
 	}{
 		`{"tier":1}`: {http.StatusServiceUnavailable, ComputeApiRefusalUnavailable},
 		`{"tier":3}`: {http.StatusServiceUnavailable, ComputeApiRefusalUnavailable},
-		`{"credits":25,"auto_renew":"threshold"}`: {http.StatusBadRequest, ComputeApiRefusalBadRequest},
+		`{"tier":1,"at_renewal":true,"renews_tier":2}`: {http.StatusServiceUnavailable, ComputeApiRefusalUnavailable},
+		`{"credits":25,"auto_renew":"threshold"}`:      {http.StatusBadRequest, ComputeApiRefusalBadRequest},
 		`{"credits":5}`:   {http.StatusConflict, string(controller.ComputeCheckoutRefusalSalesClosed)},
 		`{"credits":35}`:  {http.StatusConflict, string(controller.ComputeCheckoutRefusalSalesClosed)},
 		`{"credits":500}`: {http.StatusConflict, string(controller.ComputeCheckoutRefusalSalesClosed)},

@@ -53,6 +53,11 @@ var (
 	ErrPlanWaitingForDevice = errors.New("Waiting for another of your devices")
 )
 
+// A definition source that reads a policy the device fetches only once it is wanted.
+type planDefinitionWanter interface {
+	WantPlanDefinitions()
+}
+
 // What builds a PlanStore.
 type planStoreArgs struct {
 	Connections *ConnectionStore
@@ -117,6 +122,13 @@ func (self *PlanStore) Definition(planId string) (*PlanDefinition, uint64, error
 	return definition, definitions.PolicyVersion, nil
 }
 
+// A plan in use, or about to be: this device keeps up with the policy that defines it.
+func (self *PlanStore) wantDefinitions() {
+	if source, ok := self.definitions.(planDefinitionWanter); ok {
+		source.WantPlanDefinitions()
+	}
+}
+
 // The person's logins, of every plan, sorted by plan, then by when each was connected, then by repo id: see the file
 // header.
 func (self *PlanStore) List(ctx context.Context) ([]*ConnectionEntry, error) {
@@ -133,6 +145,9 @@ func (self *PlanStore) list(ctx context.Context, memberId Id) ([]*ConnectionEntr
 	if err != nil {
 		return nil, err
 	}
+	if 0 < len(entries) {
+		self.wantDefinitions()
+	}
 	slices.SortFunc(entries, func(a *ConnectionEntry, b *ConnectionEntry) int {
 		return cmp.Or(
 			cmp.Compare(a.Connection.Plan.Id, b.Connection.Plan.Id),
@@ -141,6 +156,14 @@ func (self *PlanStore) list(ctx context.Context, memberId Id) ([]*ConnectionEntr
 		)
 	})
 	return entries, nil
+}
+
+// list for a sign-in, which must not end because another of the person's devices signs in at the same moment: listed
+// again while a repo is still settling (connectionRepoUnsettled), SignInRepoWaitCount times.
+func (self *PlanStore) listSettled(ctx context.Context, memberId Id) ([]*ConnectionEntry, error) {
+	return listSettledRepos(ctx, self.connections.clock, self.settings.SignInRepoWait, self.settings.SignInRepoWaitCount, func() ([]*ConnectionEntry, error) {
+		return self.list(ctx, memberId)
+	})
 }
 
 // The first of entries that is a standing login of planId, in List's order; nil for none.
@@ -156,7 +179,21 @@ func planLoginOf(entries []*ConnectionEntry, planId string) *ConnectionEntry {
 // The person's login of planId: the first connected where two stand (see the file header). ErrPlanNotConnected for
 // none.
 func (self *PlanStore) Get(ctx context.Context, planId string) (*ConnectionEntry, error) {
-	entries, err := self.List(ctx)
+	return self.get(ctx, planId, self.list)
+}
+
+// Get for a sign-in: see listSettled.
+func (self *PlanStore) getSettled(ctx context.Context, planId string) (*ConnectionEntry, error) {
+	return self.get(ctx, planId, self.listSettled)
+}
+
+// Get by list, one of this store's two.
+func (self *PlanStore) get(ctx context.Context, planId string, list func(ctx context.Context, memberId Id) ([]*ConnectionEntry, error)) (*ConnectionEntry, error) {
+	_, memberId, err := self.member(false)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := list(ctx, memberId)
 	if err != nil {
 		return nil, err
 	}
@@ -277,9 +314,6 @@ func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*Connectio
 		return nil, err
 	}
 	store := self.connections
-	if !store.repos.versionlessAdmitted() {
-		return nil, errConnectionVersionless
-	}
 	definition, policyVersion, err := self.Definition(args.PlanId)
 	if err != nil {
 		return nil, err
@@ -296,7 +330,7 @@ func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*Connectio
 
 	self.saveLock.Lock()
 	defer self.saveLock.Unlock()
-	entries, err := self.list(ctx, memberId)
+	entries, err := self.listSettled(ctx, memberId)
 	if err != nil {
 		return nil, err
 	}
@@ -338,13 +372,15 @@ func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*Connectio
 	if err == nil {
 		// another device's sign-in of the same plan may have landed meanwhile: the first connected stands
 		var standing []*ConnectionEntry
-		if standing, err = self.list(ctx, memberId); err == nil {
+		if standing, err = self.listSettled(ctx, memberId); err == nil {
 			if winner := planLoginOf(standing, definition.Id); winner != nil && winner.RepoId != repoId {
 				err = ErrPlanLoginStands
 			}
 		}
 	}
 	if err != nil {
+		// the person is told only that the sign-in did not hold (PlanControlError)
+		store.log.Warningf("[plans]a new login in %s is not kept: %s", repoId, err)
 		undoCtx, end := store.saveContext(callerCtx)
 		defer end()
 		if deleteErr := store.repos.deleteRepo(undoCtx, repoId); deleteErr != nil {

@@ -28,8 +28,14 @@ type harnessThreadTestWorld struct {
 	clone  string
 }
 
-// Give one agent a thread store and a scripted model in the requested strength.
-func newHarnessThreadTestWorld(t *testing.T, weak bool) *harnessThreadTestWorld {
+// Give one agent a thread store and a scripted model in the requested strength, with every tool where none is named.
+func newHarnessThreadTestWorld(t *testing.T, weak bool, agentTools ...string) *harnessThreadTestWorld {
+	t.Helper()
+	return newHarnessThreadTestWorldOn(t, weak, &HarnessArgs{}, agentTools...)
+}
+
+// As newHarnessThreadTestWorld, over args for what the threads don't set.
+func newHarnessThreadTestWorldOn(t *testing.T, weak bool, args *HarnessArgs, agentTools ...string) *harnessThreadTestWorld {
 	t.Helper()
 	// the catalog's entry names the mode, as the verified record would
 	manifest := testInferManifest()
@@ -46,8 +52,9 @@ func newHarnessThreadTestWorld(t *testing.T, weak bool) *harnessThreadTestWorld 
 		HarnessToolThreadFile: harnessToolSpecs[HarnessToolThreadFile], HarnessToolThreadsList: harnessToolSpecs[HarnessToolThreadsList],
 	}
 	// the router admits each call as a binding router does, so the agent runs in its entry's mode
-	world := newHarnessTestWorld(t, router, tools, &HarnessArgs{Router: &harnessAskModeRouter{harnessScriptedRouter: router}, Threads: store})
-	agent := world.agent(t, &HarnessAgentSpec{Model: "local-gemma-4-e2b-off"})
+	args.Router, args.Threads = &harnessAskModeRouter{harnessScriptedRouter: router}, store
+	world := newHarnessTestWorld(t, router, tools, args)
+	agent := world.agent(t, &HarnessAgentSpec{Model: "local-gemma-4-e2b-off", Tools: agentTools})
 	native := agent.(*harnessAgent)
 	if native.weakHarness() != weak {
 		t.Fatalf("the agent's strength is weak %v, want %v", native.weakHarness(), weak)
@@ -104,6 +111,84 @@ func harnessThreadTestLeftOpen(t *testing.T, events []*HarnessEvent) []*HarnessT
 func harnessThreadTestRequestHolds(request *InferRequest, text string) bool {
 	encoded, err := json.Marshal(request.Messages)
 	return err == nil && strings.Contains(string(encoded), text)
+}
+
+// §49.6. The end check's follow-up is answered after the run's delivery passed, and that answer has a review of its own:
+// until then a later item leaves it one of the two checks.
+func TestThreadEndCheckAnswerKeepsItsReview(t *testing.T) {
+	world := newHarnessThreadTestWorld(t, false)
+	t.Cleanup(func() { world.world.clock.Advance(time.Second) })
+	native := world.agent.(*harnessAgent)
+	selection, err := native.harness.modelEntry(t.Context(), native.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	judged := []bool{}
+	hook := testTurnStartHook(func(agent *harnessAgent) {
+		if agent.reviewer != nil {
+			return
+		}
+		agent.reviewer = &harnessDeliveryReviewer{agent: agent, model: selection, budget: &harnessReviewBudget{}, dispatch: func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
+			judged = append(judged, agent.reviewer.judged)
+			receive(&InferEvent{Kind: InferEventText, Text: `{"pass":true,"severity":"none","criteria":["Fixed?"],"reasons":[]}`})
+			receive(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{}})
+			receive(&InferEvent{Kind: InferEventEnd})
+			return nil
+		}}
+		agent.reviewer.task.Task.Request = "Fix the cache."
+	})
+	native.harness.turnHooks = append(native.harness.turnHooks, hook)
+	world.router.script(harnessTextCall("I fixed the cache on branch fix-cache."), harnessTextCall("I leave the push to you."))
+	log := harnessCollect(t, world.agent)
+	if err := world.agent.Prompt(t.Context(), "Fix the cache.", nil); err != nil {
+		t.Fatal(err)
+	}
+	events, failure := log.until(t, HarnessEventAgentSettled), ""
+	events[len(events)-1].Decode("errorMessage", &failure)
+	if err := world.agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if calls := len(world.router.made()); calls != 2 || !slices.Equal(judged, []bool{false, false}) || failure != "" {
+		t.Fatalf("%d model calls, the reviews came with the delivery behind them: %v, and the run ended with %q", calls, judged, failure)
+	}
+}
+
+// §49.6, §49.12. A run whose delivery failed its review once and passed the next has used both checks. The answer to the end
+// check's follow-up changes nothing, so the run ends on that delivery, and says that nobody reviewed its last answer.
+func TestThreadEndCheckAnswerWithNoCheckLeft(t *testing.T) {
+	const fail = `{"pass":false,"severity":"major","criteria":["Fixed?"],"reasons":[{"criterion":"Fixed?","finding":"It is not.","evidence":"the answer"}]}`
+	world := newHarnessThreadTestWorld(t, false)
+	t.Cleanup(func() { world.world.clock.Advance(time.Second) })
+	native := world.agent.(*harnessAgent)
+	selection, err := native.harness.modelEntry(t.Context(), native.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := []string{}
+	native.harness.turnHooks = append(native.harness.turnHooks, testTurnStartHook(func(agent *harnessAgent) {
+		if agent.reviewer == nil {
+			agent.reviewer = &harnessDeliveryReviewer{agent: agent, model: selection, budget: &harnessReviewBudget{},
+				dispatch: testReviewDispatch(&shown, fail, `{"pass":true,"severity":"none","criteria":["Fixed?"],"reasons":[]}`)}
+			agent.reviewer.task.Task.Request = "Fix the cache."
+		}
+	}))
+	world.router.script(harnessTextCall("I looked at the cache."), harnessTextCall("I fixed the cache on branch fix-cache."), harnessTextCall("I leave the push to you."))
+	log := harnessCollect(t, world.agent)
+	if err := world.agent.Prompt(t.Context(), "Fix the cache.", nil); err != nil {
+		t.Fatal(err)
+	}
+	events, stop, failure := log.until(t, HarnessEventAgentSettled), "", ""
+	stop = harnessStopReason(events[len(events)-1])
+	events[len(events)-1].Decode("errorMessage", &failure)
+	if err := world.agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if calls := len(world.router.made()); calls != 3 || len(shown) != 2 || stop != HarnessStopEnded || failure != "" {
+		t.Fatalf("%d model calls, %d checks, and the run ended with %s, %q", calls, len(shown), stop, failure)
+	}
+	if detail := native.lastCheck.detail; !strings.HasSuffix(detail, harnessReviewAnswerSpent) {
+		t.Fatalf("the run says %q", detail)
+	}
 }
 
 // A strong run gets one reminder before the harness files any remaining work.
@@ -166,15 +251,77 @@ func TestThreadEndCheckStrongSendsOneFollowUpThenFilesTheRest(t *testing.T) {
 	}
 }
 
+// The follow-up comes after an answer that needed no plan, so the filing it asks for needs none either. The first write
+// of a prompt still does.
+func TestThreadEndCheckFollowUpNeedsNoPlan(t *testing.T) {
+	world := newHarnessThreadTestWorld(t, false)
+	t.Cleanup(func() { world.world.clock.Advance(time.Second) })
+	filing := func(title string) string {
+		return `{"threads":[{"kind":"work","title":"` + title + `","why":"you merge it","next":"push fix-cache","where":{"repository":"app","branch":"fix-cache"}}]}`
+	}
+	log := harnessCollect(t, world.agent)
+	world.router.script(
+		harnessTextCall("The cache is on branch fix-cache."),
+		harnessToolsCall([3]string{"asked", HarnessToolThreadFile, filing("fix-cache waits")}),
+		harnessTextCall("Filed what I left."),
+	)
+	if err := world.agent.Prompt(context.Background(), "Where is the cache?", nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if requests := world.router.made(); len(requests) != 3 {
+		t.Fatalf("%d model calls, want 3", len(requests))
+	}
+	counted := world.counted(t)
+	if branch := counted["fix-cache waits"]; len(counted) != 1 || branch == nil || branch.Found || branch.Why != "you merge it" {
+		t.Fatalf("the agent's filing: %+v", counted)
+	}
+	world.router.script(
+		harnessToolsCall([3]string{"unasked", HarnessToolThreadFile, filing("fix-cache still waits")}),
+		harnessTextCall("It is as it was."),
+	)
+	if err := world.agent.Prompt(context.Background(), "And now?", nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if requests := world.router.made(); len(requests) != 5 || !harnessThreadTestRequestHolds(requests[4], errHarnessFirstPass.Error()) {
+		t.Fatalf("%d model calls, or the prompt's first write went without a plan", len(requests))
+	}
+	if counted := world.counted(t); counted["fix-cache waits"] == nil {
+		t.Fatalf("the refused filing changed the thread: %+v", counted)
+	}
+}
+
+// A strong agent launched without thread_file is not asked for that call: its open work is filed for it.
+func TestThreadEndCheckFilesForAnAgentWithoutThreadFile(t *testing.T) {
+	world := newHarnessThreadTestWorld(t, false, HarnessToolThreadsList)
+	world.router.script(harnessTextCall("I read the cache."))
+	log := harnessCollect(t, world.agent)
+	if err := world.agent.Prompt(context.Background(), "Read the cache.", nil); err != nil {
+		t.Fatal(err)
+	}
+	events := log.until(t, HarnessEventAgentSettled)
+	if requests := world.router.made(); len(requests) != 1 {
+		t.Fatalf("%d model calls: an agent without thread_file was asked to file", len(requests))
+	}
+	branch := world.counted(t)["fix-cache: 1 commit not pushed"]
+	if branch == nil || !branch.Found || len(harnessThreadTestLeftOpen(t, events)) != 1 {
+		t.Fatalf("the Harness's own filing: %+v", branch)
+	}
+}
+
 // A weak run records open work without another model turn.
 func TestThreadEndCheckWeakFilesItselfWithoutAFollowUp(t *testing.T) {
 	world := newHarnessThreadTestWorld(t, true)
 	world.router.script(harnessTextCall("Done. Want me to push it?"))
-	log := harnessCollect(t, world.agent)
-	if err := world.agent.Prompt(context.Background(), "Fix the cache.", nil); err != nil {
-		t.Fatal(err)
-	}
-	events := log.until(t, HarnessEventAgentSettled)
+	log, threads := harnessCollect(t, world.agent), world.store.log.(*threadTestLog)
+	var events []*HarnessEvent
+	threads.readsBounded(t, func() {
+		if err := world.agent.Prompt(context.Background(), "Fix the cache.", nil); err != nil {
+			t.Fatal(err)
+		}
+		events = log.until(t, HarnessEventAgentSettled)
+	})
 	requests := world.router.made()
 	if len(requests) != 1 {
 		t.Fatalf("%d model calls: a weak harness gets no follow-up", len(requests))
@@ -192,8 +339,10 @@ func TestThreadEndCheckWeakFilesItselfWithoutAFollowUp(t *testing.T) {
 	}
 	// A new message from the person answers the question in view but leaves the branch alone.
 	world.router.script(harnessTextCall("Nothing else to do."))
-	harnessPromptIdle(t, world.agent, "Leave it here.")
-	log.until(t, HarnessEventAgentSettled)
+	threads.readsBounded(t, func() {
+		harnessPromptIdle(t, world.agent, "Leave it here.")
+		log.until(t, HarnessEventAgentSettled)
+	})
 	if next := world.counted(t); len(next) != 1 || next[branch.Title] == nil || next[branch.Title].Id != branch.Id {
 		t.Fatalf("a second prompt should leave the branch alone: %v", next)
 	}
@@ -214,7 +363,10 @@ func TestThreadEndCheckFilesAStoppedRunsQuestion(t *testing.T) {
 		Questions: []HarnessQuestion{{Question: "Which cache size?", Header: "Size", Recommended: &recommended,
 			Options: []HarnessQuestionOption{{Label: "64 MiB"}, {Label: "128 MiB"}}}},
 	})
-	views := native.threadsLeftOpen(nil, &harnessRunEnd{stopReason: HarnessStopAborted, aborted: true})
+	var views []*HarnessThreadView
+	world.store.log.(*threadTestLog).readsBounded(t, func() {
+		views = native.threadsLeftOpen(nil, &harnessRunEnd{stopReason: HarnessStopAborted, aborted: true})
+	})
 	counted := world.counted(t)
 	asked := counted["Which cache size?"]
 	if asked == nil || asked.What != ThreadWhatAsked || asked.Found || asked.DefaultChoice != "64 MiB" {
@@ -314,6 +466,8 @@ func TestThreadProseCheckIsPrecise(t *testing.T) {
 		"All set.\n\n**Would you like** me to open a pull request?":      {"Would you like me to open a pull request?"},
 		"Done.\n\n- Do you want the old cache kept?":                     {"Do you want the old cache kept?"},
 		"Tests pass. Shall we ship it? Let me know if you want changes.": {"Shall we ship it?"},
+		"Done. Which do you prefer, the flag or the setting?":            {"Which do you prefer, the flag or the setting?"},
+		"Done. Should it be faster? It is.":                              nil,
 	} {
 		if got := harnessThreadProseQuestions(text, settings); !slices.Equal(got, want) {
 			t.Errorf("%q: %q, want %q", text, got, want)
@@ -350,6 +504,29 @@ func TestThreadEndCheckMatchesTheQuestionItFiled(t *testing.T) {
 	counted := world.counted(t)
 	if counted["Which release?"] == nil || counted["Want me to push it?"] == nil || !counted["Want me to push it?"].Found {
 		t.Fatalf("left open: %+v", counted)
+	}
+}
+
+// The person's next message answers what the run said to them. A question the agent filed and left unsaid was never in
+// their view, so it stays open through every message until they answer or drop it.
+func TestThreadNextMessageAnswersOnlyWhatTheRunSaid(t *testing.T) {
+	world := newHarnessThreadTestWorld(t, true)
+	filing := `{"threads":[{"kind":"question","title":"Which release?","why":"choose a release"},{"kind":"question","title":"Which color?","why":"choose a color"}]}`
+	world.router.script(harnessToolsCall([3]string{"file", HarnessToolThreadFile, filing}), harnessTextCall("Two questions wait for you. Which color?"))
+	log := harnessCollect(t, world.agent)
+	harnessPromptIdle(t, world.agent, "Fix the cache.")
+	log.until(t, HarnessEventAgentSettled)
+	if counted := world.counted(t); counted["Which release?"] == nil || counted["Which color?"] == nil {
+		t.Fatalf("the agent filed %v", counted)
+	}
+	for _, message := range []string{"Blue.", "Now rest."} {
+		world.router.script(harnessTextCall("Settled."))
+		harnessPromptIdle(t, world.agent, message)
+		log.until(t, HarnessEventAgentSettled)
+		counted := world.counted(t)
+		if counted["Which release?"] == nil || counted["Which color?"] != nil {
+			t.Fatalf("after %q these are open: %v", message, counted)
+		}
 	}
 }
 

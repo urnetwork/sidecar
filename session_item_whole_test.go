@@ -2,13 +2,14 @@
 
 // The check a native turn receipt holds a recorded item to (harness_record.go): the item as its node holds it, each
 // large part by its reference (DESIGN-COMPUTE §24.5), is the item the Harness wrote whole, for a text part, a native
-// work argument part in either form, and no part; and each way it can fail: an omitted part, a part of other bytes,
+// work argument part, and no part; and each way it can fail: an omitted part, a part of other bytes,
 // size or pointer, a reference not the part's own, and a change outside any part.
 
 package sidecar
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -29,7 +30,7 @@ func testSessionItemWholeText(text string) map[string]any {
 }
 
 // value cut as the journal cuts it, keepWhole answering hold: the recorded item and its parts.
-func testSessionItemWholeCut(t *testing.T, value map[string]any, hold bool, packed bool, workPointers ...string) ([]byte, []*protocol.SessionPart) {
+func testSessionItemWholeCut(t *testing.T, value map[string]any, hold bool, workPointers ...string) ([]byte, []*protocol.SessionPart) {
 	t.Helper()
 	encoded := canonicalSessionWorkFixture(t, value)
 	decoded, err := sessionItemDecode(encoded)
@@ -37,13 +38,7 @@ func testSessionItemWholeCut(t *testing.T, value map[string]any, hold bool, pack
 		t.Fatal(err)
 	}
 	keepWhole := func(uint64) bool { return hold }
-	var item []byte
-	var cuts []*sessionPartCut
-	if packed {
-		item, cuts, err = sessionCutPartsWithWorkArguments(decoded, DefaultRecordBodySettings(), keepWhole, true)
-	} else {
-		item, cuts, err = sessionCutParts(decoded, DefaultRecordBodySettings(), keepWhole, workPointers...)
-	}
+	item, cuts, err := sessionCutParts(decoded, DefaultRecordBodySettings(), keepWhole, workPointers...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +54,7 @@ func TestSessionItemWholeHoldsATextPartToItsItem(t *testing.T) {
 	text := strings.Repeat("The delivery notes are available to the reviewer.\n", 400)
 	value := testSessionItemWholeText(text)
 	uncut := canonicalSessionWorkFixture(t, value)
-	recorded, parts := testSessionItemWholeCut(t, testSessionItemWholeText(text), true, false)
+	recorded, parts := testSessionItemWholeCut(t, testSessionItemWholeText(text), true)
 	if len(parts) != 1 || parts[0].GetPointer() != "/message/content/0/text" || parts[0].GetOmitted() ||
 		DefaultRecordBodySettings().SessionItemByteCount < len(recorded) {
 		t.Fatalf("the fixture did not cut one whole text part: %d parts", len(parts))
@@ -104,7 +99,7 @@ func TestSessionItemWholeHoldsATextPartToItsItem(t *testing.T) {
 	}
 
 	// past the run's budget the part is kept by hash and size only, so the item is not whole
-	omittedItem, omitted := testSessionItemWholeCut(t, testSessionItemWholeText(text), false, false)
+	omittedItem, omitted := testSessionItemWholeCut(t, testSessionItemWholeText(text), false)
 	if len(omitted) != 1 || !omitted[0].GetOmitted() {
 		t.Fatal("the fixture did not omit its part")
 	}
@@ -113,11 +108,48 @@ func TestSessionItemWholeHoldsATextPartToItsItem(t *testing.T) {
 	}
 }
 
+// An omitted part names the text it was cut from by hash and size, and no other text or item.
+func TestSessionItemMatchesAnOmittedPart(t *testing.T) {
+	text := strings.Repeat("The delivery notes are available to the reviewer.\n", 400)
+	recorded, parts := testSessionItemWholeCut(t, testSessionItemWholeText(text), false)
+	if len(parts) != 1 || !parts[0].GetOmitted() {
+		t.Fatal("the fixture did not omit its part")
+	}
+	if !sessionItemMatches(canonicalSessionWorkFixture(t, testSessionItemWholeText(text)), recorded, parts) {
+		t.Fatal("an omitted part did not match its own text")
+	}
+	if !parts[0].GetOmitted() {
+		t.Fatal("the comparison changed the part it read")
+	}
+	changed := testSessionItemWholeText(text)
+	changed["timestamp"] = "2026-12-16T00:00:01.000Z"
+	for name, value := range map[string]map[string]any{
+		"text of the same size":  testSessionItemWholeText(text[:len(text)-2] + "!\n"),
+		"text of another size":   testSessionItemWholeText(text + "x"),
+		"another item around it": changed,
+	} {
+		if sessionItemMatches(canonicalSessionWorkFixture(t, value), recorded, parts) {
+			t.Fatalf("an omitted part matched %s", name)
+		}
+	}
+	// the hash alone, or the size alone, is not enough
+	for name, forge := range map[string]func(part *protocol.SessionPart){
+		"hash": func(part *protocol.SessionPart) { part.Sha256 = bytes.Repeat([]byte{0x5a}, len(part.GetSha256())) },
+		"size": func(part *protocol.SessionPart) { part.Size += 1 },
+	} {
+		forged := proto.CloneOf(parts[0])
+		forge(forged)
+		if sessionItemMatches(canonicalSessionWorkFixture(t, testSessionItemWholeText(text)), recorded, []*protocol.SessionPart{forged}) {
+			t.Fatalf("an omitted part of another %s matched", name)
+		}
+	}
+}
+
 // With no parts the recorded item is the uncut item, byte for byte.
 func TestSessionItemWholeWithoutPartsIsEquality(t *testing.T) {
 	value := testSessionItemWholeText("a short answer")
 	uncut := canonicalSessionWorkFixture(t, value)
-	recorded, parts := testSessionItemWholeCut(t, testSessionItemWholeText("a short answer"), true, false)
+	recorded, parts := testSessionItemWholeCut(t, testSessionItemWholeText("a short answer"), true)
 	if len(parts) != 0 || !bytes.Equal(recorded, uncut) || !sessionItemWhole(uncut, recorded, nil) {
 		t.Fatal("a small item did not hold as itself")
 	}
@@ -126,25 +158,48 @@ func TestSessionItemWholeWithoutPartsIsEquality(t *testing.T) {
 	}
 }
 
-// A native work tool's argument object kept as one JSON part, in the default form and the packed one, holds to its
-// uncut object and to no other.
+// A native work tool's argument object kept as one JSON part holds to its uncut object and to no other.
 func TestSessionItemWholeHoldsAWorkArgumentPart(t *testing.T) {
-	for _, packed := range []bool{false, true} {
-		value := sessionWorkEntryFixture("work_items", 500)
-		uncut := canonicalSessionWorkFixture(t, value)
-		pointers := sessionWorkArgumentPointers(value)
-		recorded, parts := testSessionItemWholeCut(t, sessionWorkEntryFixture("work_items", 500), true, packed, pointers...)
-		if len(parts) != 1 || parts[0].GetPointer() != "/message/content/0/arguments" || parts[0].GetOmitted() ||
-			sessionHasPackedWorkArguments(recorded) != packed {
-			t.Fatalf("packed %t: the fixture did not cut one whole argument part: %d parts", packed, len(parts))
-		}
-		if !sessionItemWhole(uncut, recorded, parts) {
-			t.Fatalf("packed %t: a whole argument part did not hold to its own uncut item", packed)
-		}
-		other := sessionWorkEntryFixture("work_items", 500)
-		other["message"].(map[string]any)["content"].([]any)[0].(map[string]any)["arguments"].(map[string]any)["step"] = "verify"
-		if sessionItemWhole(canonicalSessionWorkFixture(t, other), recorded, parts) {
-			t.Fatalf("packed %t: an argument part held to another object", packed)
-		}
+	value := sessionWorkEntryFixture("work_items", 500)
+	uncut := canonicalSessionWorkFixture(t, value)
+	recorded, parts := testSessionItemWholeCut(t, sessionWorkEntryFixture("work_items", 500), true, sessionWorkArgumentPointers(value)...)
+	if len(parts) != 1 || parts[0].GetPointer() != "/message/content/0/arguments" || parts[0].GetOmitted() {
+		t.Fatalf("the fixture did not cut one whole argument part: %d parts", len(parts))
 	}
+	if !sessionItemWhole(uncut, recorded, parts) {
+		t.Fatal("a whole argument part did not hold to its own uncut item")
+	}
+	other := sessionWorkEntryFixture("work_items", 500)
+	other["message"].(map[string]any)["content"].([]any)[0].(map[string]any)["arguments"].(map[string]any)["step"] = "verify"
+	if sessionItemWhole(canonicalSessionWorkFixture(t, other), recorded, parts) {
+		t.Fatal("an argument part held to another object")
+	}
+}
+
+// An assistant's call of a work tool with itemCount items.
+func sessionWorkEntryFixture(toolName string, itemCount int) map[string]any {
+	items := make([]any, itemCount)
+	for i := range items {
+		items[i] = map[string]any{"id": fmt.Sprintf("r%d", i+1), "name": fmt.Sprintf("repository-%d", i+1), "state": "todo"}
+	}
+	return map[string]any{
+		"type": "message", "id": "12345678", "parentId": nil, "timestamp": "2026-12-05T00:00:00.000Z",
+		"message": map[string]any{
+			"role": "assistant",
+			"content": []any{map[string]any{
+				"type": "toolCall", "id": "work-1", "name": toolName,
+				"arguments": map[string]any{"step": "migrate", "total": itemCount, "items": items},
+			}},
+		},
+	}
+}
+
+// value as the record keeps it.
+func canonicalSessionWorkFixture(t *testing.T, value any) []byte {
+	t.Helper()
+	item, err := sessionCanonical(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return item
 }

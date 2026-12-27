@@ -31,15 +31,17 @@ func init() {
 }
 
 type urEvsRepairParams struct {
-	RepoId string `json:"repo_id"`
-	Path   string `json:"path,omitempty"`
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string `json:"network,omitempty"`
+	RepoId  string `json:"repo_id"`
+	Path    string `json:"path,omitempty"`
 }
 
 // What a pass did, a line.
 func urEvsRepairLines(result *sidecar.EvsPrefixRepairResult) []string {
 	lines := []string{fmt.Sprintf("%d repair push(es), %d bytes; %d journal unit(s) settled", result.PushCount, result.ByteCount, result.SettledCount)}
 	if 0 < result.WaitingCount {
-		lines = append(lines, fmt.Sprintf("%d unit(s) still wait: refused to this device, moved by another write, or of a kind no repair writes yet; ur status lists them", result.WaitingCount))
+		lines = append(lines, fmt.Sprintf("%d unit(s) still wait: refused to this device, moved by another write, or of a kind that no repair writes; ur status lists them", result.WaitingCount))
 	}
 	return lines
 }
@@ -57,7 +59,7 @@ func urEvsRepairMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err := decodeUrParams(call, params); err != nil {
 				return nil, err
 			}
-			client, _, repoId, err := urEvsRepoOf(evs, &urEvsRepoParams{RepoId: params.RepoId})
+			client, _, repoId, err := urEvsRepoOf(evs, &urEvsRepoParams{Network: params.Network, RepoId: params.RepoId})
 			if err != nil {
 				return nil, err
 			}
@@ -78,7 +80,7 @@ func urEvsRepairMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 
 // Runs ur evs repair: its params from the options, and each line of the daemon's answer printed.
 func runUrEvsRepair(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	params := &urEvsRepairParams{RepoId: urOptionString(options, "<repo_id>")}
+	params := &urEvsRepairParams{Network: urOptionString(options, "--network"), RepoId: urOptionString(options, "<repo_id>")}
 	if _, err := sidecar.ParseId(params.RepoId); err != nil {
 		return fmt.Errorf("%q is no repo id", params.RepoId)
 	}

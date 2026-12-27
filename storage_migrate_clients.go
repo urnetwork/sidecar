@@ -25,14 +25,67 @@ type StorageMigrationStoreClients struct {
 
 	projection *storageMigrationProjection
 	driver     storageMigrationDriver
-	closeOnce  sync.Once
-	cancel     context.CancelFunc
-	release    func()
+	// a source this device holds: what its own keychain has of the store's repos, nil for any other
+	sourceKeys *storageMigrationSourceKeys
+	// the store this device uses: what its own keychain has of that store's config repo, nil for any other
+	configKeys   *storageMigrationSourceKeys
+	configRepoId Id
+	closeOnce    sync.Once
+	cancel       context.CancelFunc
+	release      func()
 }
 
 // Verifies the selected log through its advertised tip and rechecks this device before a migration act.
 func (self *StorageMigrationStoreClients) Refresh(ctx context.Context) (*ConfigState, error) {
-	return self.projection.refresh(ctx, self.Config, self.driver)
+	if err := self.configKeys.copyRepos(ctx, []Id{self.configRepoId}); err != nil {
+		return nil, err
+	}
+	state, err := self.projection.refresh(ctx, self.Config, self.driver)
+	if err != nil {
+		return nil, err
+	}
+	if err := self.copySourceKeys(ctx, state); err != nil {
+		return nil, err
+	}
+	return state, nil
+}
+
+// Brings this device's own keys of a store it holds to the store's clients (storage_migrate_source_keys.go).
+func (self *StorageMigrationStoreClients) copySourceKeys(ctx context.Context, state *ConfigState) error {
+	if self.sourceKeys == nil {
+		return nil
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return err
+	}
+	return self.sourceKeys.copyRepos(ctx, acl.RepoIds())
+}
+
+// Brings this device's own keys of one repo of the store to the store's clients, for a merge into it
+// (storage_migrate_source_keys.go).
+func (self *StorageMigrationStoreClients) copyHeldKeys(ctx context.Context, repoId Id) error {
+	identity := self.driver.identity()
+	if identity == nil {
+		return ErrSidecarNoIdentity
+	}
+	keys, err := self.driver.sidecar.storageMigrationHeldKeys(identity, self.Gkm.args.Secrets)
+	if err != nil {
+		return err
+	}
+	return keys.copyRepos(ctx, []Id{repoId})
+}
+
+// Reads the store's log to its tip, and brings what this device's own clients hold of one repo of the store it uses,
+// for a delivery that waits (storage_migrate_gkm_carry.go).
+func (self *StorageMigrationStoreClients) catchUpKeys(ctx context.Context, repoId Id) error {
+	if _, err := self.Refresh(ctx); err != nil {
+		return err
+	}
+	if self.configKeys == nil {
+		return nil
+	}
+	return self.copyHeldKeys(ctx, repoId)
 }
 
 // Stops the config follower and releases the store's client scope once.
@@ -107,14 +160,30 @@ func (self storageMigrationDriver) sign(purpose string, signedType bridge.Signed
 // The log is one this device's own keys were made in: the store it uses, its island, a merge's source, either side of
 // a whole move. A generation made here opens by the device's keychain. OpenStorageMergeDestination opens a merge's other side.
 func (self *Sidecar) OpenStorageMigrationStore(ctx context.Context, ref StorageStoreRef) (*StorageMigrationStoreClients, error) {
-	return self.openStorageMigrationStore(ctx, ref, self.StoreHandle(ref), self.GkmHeldKey)
+	return self.openStorageMigrationStore(ctx, ref, false)
+}
+
+// OpenStorageMigrationStore, as a merge's source where source says so: one this device holds starts from the keys the
+// device's own keychain has of its repos (storage_migrate_source_keys.go).
+func (self *Sidecar) openStorageMigrationStore(ctx context.Context, ref StorageStoreRef, source bool) (*StorageMigrationStoreClients, error) {
+	return self.openStorageMigrationStoreWith(ctx, ref, source, nil)
+}
+
+// openStorageMigrationStore, taking the store's keys with recovery's words where it is not nil (storage_restore_merge.go).
+// A store whose keys the words open can be another log's, so it takes none from the keychain, as a merge's destination.
+func (self *Sidecar) openStorageMigrationStoreWith(ctx context.Context, ref StorageStoreRef, source bool, recovery *storageImportRecovery) (*StorageMigrationStoreClients, error) {
+	heldKey := self.GkmHeldKey
+	if recovery != nil {
+		heldKey = nil
+	}
+	return self.openStorageMigrationHandle(ctx, ref, source, self.StoreHandle(ref), heldKey, recovery)
 }
 
 // OpenStorageMigrationStore for the store a merge writes into, whose log is another. A commitment is public to a store,
 // so that log can state one of this device's own under other members: no key is taken from the keychain for it, but for a
 // generation that this device made there itself (GkmGroupClientArgs.OwnKey).
 func (self *Sidecar) OpenStorageMergeDestination(ctx context.Context, ref StorageStoreRef) (*StorageMigrationStoreClients, error) {
-	return self.openStorageMigrationStore(ctx, ref, self.StoreHandle(ref), nil)
+	return self.openStorageMigrationHandle(ctx, ref, false, self.StoreHandle(ref), nil, nil)
 }
 
 // OpenStorageMigrationStore for the merge of this device's own store into the hosted store, whose calls the store takes
@@ -130,11 +199,18 @@ func (self *Sidecar) openStorageMergeSource(ctx context.Context, ref StorageStor
 	}
 	peer := own.peer.clone()
 	peer.mover = true
-	return self.openStorageMigrationStore(ctx, ref, NewStorageInProcessStoreHandle(handle.Ref(), own.service, peer), self.GkmHeldKey)
+	return self.openStorageMigrationHandle(ctx, ref, false, NewStorageInProcessStoreHandle(handle.Ref(), own.service, peer), self.GkmHeldKey, nil)
 }
 
 // The openers above, over the store's handle. heldKey is GkmGroupClientArgs.HeldKey.
-func (self *Sidecar) openStorageMigrationStore(ctx context.Context, ref StorageStoreRef, handle *StorageStoreHandle, heldKey func(repoId Id, generation uint64) *EvsRepoKey) (*StorageMigrationStoreClients, error) {
+func (self *Sidecar) openStorageMigrationHandle(
+	ctx context.Context,
+	ref StorageStoreRef,
+	source bool,
+	handle *StorageStoreHandle,
+	heldKey func(repoId Id, generation uint64) *EvsRepoKey,
+	recovery *storageImportRecovery,
+) (*StorageMigrationStoreClients, error) {
 	identity := self.storageMigrationIdentity(nil)
 	if identity == nil || self.instance == nil {
 		return nil, ErrSidecarNoIdentity
@@ -169,7 +245,7 @@ func (self *Sidecar) openStorageMigrationStore(ctx context.Context, ref StorageS
 	}
 	release := func() { storageMigrationClientScopes.Delete(scope) }
 	clientCtx, cancel := context.WithCancel(ctx)
-	opened, err := self.openStorageMigrationClients(clientCtx, handle, log, initial, identity, genesis, configRepoId, scope.store, heldKey)
+	opened, err := self.openStorageMigrationClients(clientCtx, ref, source, handle, log, initial, identity, genesis, configRepoId, scope.store, heldKey, recovery)
 	if err != nil {
 		cancel()
 		release()
@@ -182,6 +258,8 @@ func (self *Sidecar) openStorageMigrationStore(ctx context.Context, ref StorageS
 // Initializes the selected endpoint's EVS and key clients, then follows its own authorization log.
 func (self *Sidecar) openStorageMigrationClients(
 	ctx context.Context,
+	ref StorageStoreRef,
+	source bool,
 	handle *StorageStoreHandle,
 	log ConfigLogClient,
 	initial *ConfigProjection,
@@ -190,9 +268,10 @@ func (self *Sidecar) openStorageMigrationClients(
 	configRepoId Id,
 	scope [sha256.Size]byte,
 	heldKey func(repoId Id, generation uint64) *EvsRepoKey,
+	recovery *storageImportRecovery,
 ) (*StorageMigrationStoreClients, error) {
 	driver := storageMigrationDriver{ctx: ctx, sidecar: self, expected: identity}
-	store, err := self.instance.Store(&identity.NetworkId).Directory(fmt.Sprintf("storage-migrate-clients/%x", scope), "storage-migrate-client")
+	store, err := self.instance.Store(&identity.NetworkId).Directory(storageMigrationClientsDirectoryName(scope), storageMigrationClientsClass)
 	if err != nil {
 		return nil, err
 	}
@@ -204,14 +283,42 @@ func (self *Sidecar) openStorageMigrationClients(
 	if err != nil {
 		return nil, err
 	}
-	gkm, err := self.storageMigrationGroupClient(handle.Gkm(), driver, genesis, configRepoId, scope, heldKey)
+	var follower atomic.Pointer[ConfigClient]
+	projection := &storageMigrationProjection{reader: log, genesis: genesis, first: initial}
+	// a key made at an entry this device has yet to read in the selected store's log, not in the running network's
+	awaitPin := func(ctx context.Context, n uint64) error {
+		client := follower.Load()
+		if client == nil || client.ctx.Err() != nil {
+			return ErrEvsNoConfig
+		}
+		state, err := projection.refresh(ctx, client, driver)
+		if err == nil && state.Pin().GetVersion() < n {
+			err = fmt.Errorf("%w: the selected store's log ends at %d", ErrConfigClientWithheld, state.Pin().GetVersion())
+		}
+		return err
+	}
+	gkm, err := self.storageMigrationGroupClient(handle.Gkm(), driver, genesis, configRepoId, scope, heldKey, awaitPin, recovery)
 	if err != nil {
 		return nil, err
 	}
-	var follower atomic.Pointer[ConfigClient]
-	projection := &storageMigrationProjection{reader: log, genesis: genesis, first: initial}
+	var sourceKeys *storageMigrationSourceKeys
+	if source {
+		if sourceKeys, err = self.storageMigrationSourceKeys(ref, identity, gkm.args.Secrets); err != nil {
+			return nil, err
+		}
+	}
+	configKeys := sourceKeys
+	if configKeys == nil {
+		if configKeys, err = self.storageMigrationConfigKeys(ref, identity, gkm.args.Secrets); err != nil {
+			return nil, err
+		}
+	}
+	// the follow opens the config's sealed rows, so its keys come first
+	if err := configKeys.copyRepos(ctx, []Id{configRepoId}); err != nil {
+		return nil, err
+	}
 	endpoint := handle.Evs()
-	evs, err := NewEvsClient(&EvsClientArgs{
+	evsArgs := &EvsClientArgs{
 		NetworkId: identity.NetworkId, EvsUrl: endpoint.Url, Transport: endpoint.Transport,
 		ServiceToken: endpoint.Token, ForgetServiceToken: endpoint.ForgetToken, PeerAuthenticated: endpoint.PeerAuthenticated,
 		Sign: driver.sign, Identity: driver.identity,
@@ -233,12 +340,10 @@ func (self *Sidecar) openStorageMigrationClients(
 			_, err := projection.refresh(ctx, client, driver)
 			return err
 		},
-	})
+	}
+	evs, err := NewEvsClient(evsArgs)
 	if err != nil {
 		return nil, err
-	}
-	if current := self.EvsClient(); current != nil && current.format2Reader() != nil {
-		evs.EnableFormat2Reader()
 	}
 	heads, err := NewEvsConfigHeadReader(&EvsConfigHeadReaderArgs{Repo: evs.Repo(configRepoId)})
 	if err != nil {
@@ -260,14 +365,33 @@ func (self *Sidecar) openStorageMigrationClients(
 	if state := config.State(); state != nil {
 		gkm.AuthAdvanced(state)
 	}
+	if recovery != nil {
+		if err := recovery.anchor(ctx, config, gkm, evsArgs); err != nil {
+			config.Close()
+			return nil, err
+		}
+	}
 	if err := storageMigrationFollowConfig(ctx, config, gkm, projection, driver, configRepoId); err != nil {
 		config.Close()
 		return nil, err
 	}
-	return &StorageMigrationStoreClients{
+	if recovery != nil {
+		if err := recovery.open(ctx, config, gkm, evsArgs); err != nil {
+			config.Close()
+			return nil, err
+		}
+	}
+	clients := &StorageMigrationStoreClients{
 		Evs: evs, Gkm: gkm.GkmGroupClient, Config: config, Log: log,
-		projection: projection, driver: driver,
-	}, nil
+		projection: projection, driver: driver, sourceKeys: sourceKeys, configKeys: configKeys, configRepoId: configRepoId,
+	}
+	if state := config.State(); state != nil {
+		if err := clients.copySourceKeys(ctx, state); err != nil {
+			config.Close()
+			return nil, err
+		}
+	}
+	return clients, nil
 }
 
 // Binds GKM calls and their caches to the same endpoint as the verified migration config.
@@ -278,6 +402,8 @@ func (self *Sidecar) storageMigrationGroupClient(
 	configRepoId Id,
 	scope [sha256.Size]byte,
 	heldKey func(repoId Id, generation uint64) *EvsRepoKey,
+	awaitPin func(ctx context.Context, n uint64) error,
+	recovery *storageImportRecovery,
 ) (*storageMigrationGkm, error) {
 	identity := driver.identity()
 	if identity == nil {
@@ -309,11 +435,15 @@ func (self *Sidecar) storageMigrationGroupClient(
 	// a scope's records are of its own store's log alone
 	groupArgs.EnrolledLog = nil
 	groupArgs.Sign = driver.sign
-	groupArgs.Secrets = self.instance.secrets(identity.NetworkId, gkmMigrationSecretsNamespace(hex.EncodeToString(scope[:])))
+	groupArgs.Secrets = self.storageMigrationSecrets(identity.NetworkId, scope)
 	groupArgs.RecoveryKeyAt = storageMigrationRecoveryKey(groupArgs.Secrets, configRepoId, genesis)
 	groupArgs.OwnRecoveryKey = nil
+	groupArgs.AwaitPin = awaitPin
 	holdsState := groupArgs.HoldsState
 	groupArgs.HoldsState = func() bool { return driver.identity() != nil && (holdsState == nil || holdsState()) }
+	if recovery != nil {
+		recovery.bind(groupArgs)
+	}
 	group, err := NewGkmGroupClient(groupArgs)
 	if err != nil {
 		return nil, err
@@ -373,6 +503,19 @@ func storageMigrationEndpointMode(mode StorageMode) StorageMode {
 		return StorageModeHosted
 	}
 	return mode
+}
+
+// The keychain namespace of one store's migration clients.
+func (self *Sidecar) storageMigrationSecrets(networkId Id, scope [sha256.Size]byte) SidecarSecrets {
+	return self.instance.secrets(networkId, gkmMigrationSecretsNamespace(hex.EncodeToString(scope[:])))
+}
+
+// The file class of the migration clients' directories.
+const storageMigrationClientsClass = "storage-migrate-client"
+
+// The directory of one store's migration clients, their evs cache and authorization log.
+func storageMigrationClientsDirectoryName(scope [sha256.Size]byte) string {
+	return fmt.Sprintf("storage-migrate-clients/%x", scope)
 }
 
 // The namespace binds the holder and Genesis independently of its display name.

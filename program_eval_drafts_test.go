@@ -127,6 +127,17 @@ func TestProgramEvalDraftsHeldOutAndApproval(t *testing.T) {
 	if err != nil || report.Verdict != "helps" || report.ProposedRule != drafts[1].Text() || report.Summary != "Drafted from 9 tasks, measured on 27" || plan.rule != testEvalRule(rule) {
 		t.Fatalf("proposal: %+v, %v", report, err)
 	}
+	// what a draft costs more is not for nothing where it surely gains, though another wording gained as much
+	for _, row := range rows {
+		row.Wordings[0][2].Passed = true
+		for i := range row.Draft {
+			row.Draft[i].NanoUsd = 8
+		}
+	}
+	paid, err := drafts[1].Compare(rows)
+	if err != nil || paid.Low <= 0 || paid.Verdict != "no detectable difference" || paid.ProposedRule != "" {
+		t.Fatalf("a gain that costs more: %+v, %v", paid, err)
+	}
 	rows[0].Draft[0].Snapshot.Egress = "internet"
 	if _, err := drafts[1].Compare(rows); !errors.Is(err, ErrProgramEvalEvidence) {
 		t.Fatalf("open egress: %v", err)

@@ -12,6 +12,7 @@
 //	ur provider-key answer <key> ...         keeps or drops what a device the person removed wrote
 //	ur provider-key keep <key>               goes on with a key that a device the person removed had
 //	ur provider-key gateway <key> ...        whether Claude Code or Codex on this computer may spend from the key
+//	ur provider-key enclave <enclave-id> ... whether that cloud computer's agents may use the keys
 //	ur provider-key rm <key>                 from every device
 //
 // The key itself is read from the controlling terminal alone: never an argument, an environment variable or stdin. The
@@ -45,6 +46,7 @@ const urProviderKeyUsage = "  ur provider-key [ls] [--json] [--network=<net>]\n"
 	"  ur provider-key answer <key> (keep | drop) [--json] [--network=<net>]\n" +
 	"  ur provider-key keep <key> [--json] [--network=<net>]\n" +
 	"  ur provider-key gateway <key> --harness=<h> (on | off) [--json] [--network=<net>]\n" +
+	"  ur provider-key enclave <enclave-id> [on | off] [--json] [--network=<net>]\n" +
 	"  ur provider-key rm <key> [--network=<net>]"
 
 func init() {
@@ -110,6 +112,8 @@ func runUrProviderKey(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return keys.answer(ctx, slug, urOptionBool(options, "keep"))
 	case urOptionBool(options, "gateway"):
 		return keys.gateway(ctx, slug, urOptionString(options, "--harness"), urOptionBool(options, "on"))
+	case urOptionBool(options, "enclave"):
+		return keys.enclave(ctx, urOptionString(options, "<enclave-id>"), urOptionBool(options, "on"), urOptionBool(options, "off"))
 	case urOptionBool(options, "keep"):
 		return keys.keep(ctx, slug)
 	case urOptionBool(options, "rm"):
@@ -493,8 +497,7 @@ func (self *urProviderKeys) readKey(reader string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	defer tty.Close()
-	fmt.Fprintf(tty, "Your %s key (not shown): ", reader)
-	key, err := tty.readSecretLine()
+	key, err := tty.readSecretLine(fmt.Sprintf("Your %s key (not shown): ", reader))
 	fmt.Fprint(tty, "\n")
 	if err != nil {
 		return nil, err

@@ -45,6 +45,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -82,6 +83,8 @@ const (
 	DeviceRevokeEffectStands = "stands"
 	DeviceRevokeEffectReseal = "reseal"
 	DeviceRevokeEffectKey    = "key"
+	// A shared inbox whose keys may go with the device (config_inbox_keys.go); its Name says where they stand.
+	DeviceRevokeEffectLose = "lose"
 
 	DeviceRevokeKindDevice       = "device"
 	DeviceRevokeKindKey          = "key"
@@ -89,6 +92,9 @@ const (
 	DeviceRevokeKindRevocation   = "revocation"
 	DeviceRevokeKindCloudAccess  = "cloud_access"
 	DeviceRevokeKindCloudSignIn  = "cloud_sign_in"
+	DeviceRevokeKindInbox        = "inbox"
+	// A repo that loses what the device moved into it, the same effect (config_inbox_keys.go's moved rows).
+	DeviceRevokeKindMoved = "moved"
 )
 
 const deviceRevokePlanIdLabel = "urnetwork-sidecar-v1/revoke-plan"
@@ -146,6 +152,8 @@ type deviceRevokeDerivation struct {
 	reason bridge.SidecarRevokeReason
 	// whether a SidecarRevoke is signed: false for a target whose standing revocation already covers the plan
 	signsRevoke bool
+	// the target lives on a person's sign-in, which its removal may end (identity_revoke_sign_out.go)
+	onSignIn bool
 	// the entry that revoked the target, 0 while it stands
 	revokedAt uint64
 	// since_n is the position after the tip, which a Suspend signed ahead of the revocation takes
@@ -182,11 +190,19 @@ type sidecarRevokePlanSettings struct {
 	previewMaxCount int
 	// How long a removal waits for the member's vault to be read first (identity_revoke_read.go).
 	vaultReadTimeout time.Duration
+	// How long a member's removal waits for a shared inbox's keys on their way to this device, and how often it looks
+	// (config_inbox_keys.go).
+	inboxKeyWait time.Duration
+	inboxKeyPoll time.Duration
+	// How long one look for the keys of all the inboxes of a plan, or of the list of open changes, may take
+	// (config_inbox_keys.go, config_member_cosign.go).
+	inboxKeyLook time.Duration
 }
 
 // The preview limits a Sidecar starts with.
 func defaultSidecarRevokePlanSettings() *sidecarRevokePlanSettings {
-	return &sidecarRevokePlanSettings{previewMaxCount: 32, vaultReadTimeout: 5 * time.Second}
+	return &sidecarRevokePlanSettings{previewMaxCount: 32, vaultReadTimeout: 5 * time.Second,
+		inboxKeyWait: 10 * time.Second, inboxKeyPoll: time.Second, inboxKeyLook: 5 * time.Second}
 }
 
 // The previews a Sidecar holds, in memory only, under their own lock.
@@ -195,6 +211,10 @@ type sidecarRevokePlans struct {
 	settings  *sidecarRevokePlanSettings
 	// oldest first
 	previews []*sidecarRevokePreview
+	// Whether this device holds a repo's key, in place of its key client's answer; nil asks that client.
+	inboxKeyHeld func(ctx context.Context, repoId Id) error
+	// Hands a repo's key on in place of the key client, and says whether another device holds it; nil asks that client.
+	inboxKeyHandOn func(ctx context.Context, repoId Id) (bool, error)
 	// what a landed revocation hands on (identity_revoke_device.go)
 	effects           SidecarRevokeEffects
 	effectsVersion    uint64
@@ -303,7 +323,16 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 		return refuse(DeviceRevokeCodeSelf)
 	}
 	target := authority.Admission(sidecarId)
-	if target == nil || target.Row == nil || 0 < len(target.TagIds) || target.MemberId != own.MemberId {
+	if refuses, ok := authority.(SidecarRefusalAuthority); ok && target == nil {
+		// a device of a recovery this one refuses is judged where the log admitted it: only its revocation reverses that
+		if past := refuses.PastRefusal(); past != nil {
+			if pastRevokes, ok := past.(SidecarRevokeAuthority); ok {
+				authority, revokes, target = past, pastRevokes, past.Admission(sidecarId)
+			}
+		}
+	}
+	if target == nil || target.Row == nil || 0 < len(target.TagIds) ||
+		target.MemberId != own.MemberId && !(reason == DeviceRevokeCompromise && sinceFixed && self.offersRecoveredRevoke(authority, own.MemberId, sidecarId)) {
 		return refuse(DeviceRevokeCodeNotOwn)
 	}
 	pin := authority.Pin()
@@ -320,6 +349,7 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 		revokedAt:      target.Row.GetRevokedAt(),
 		at:             pin,
 		targetMemberId: target.MemberId,
+		onSignIn:       configRowSignsOut(target.Row),
 	}
 	standingSinceN := uint64(0)
 	if derivation.revokedAt != 0 {
@@ -487,6 +517,10 @@ func deviceRevokeConfirmationItems(authority SidecarAuthority, memberId Id, held
 	items := []DeviceRevokeItem{}
 	for sidecarId, admission := range admissions {
 		for _, confirmation := range admission.Row.GetConfirmations() {
+			if kind := confirmation.GetKind(); kind == configRecordAdmitted || kind == configRecordLeft {
+				// where the device was admitted before, no confirmation
+				continue
+			}
 			signerId, err := IdFromBytes(confirmation.GetSigner())
 			if err != nil {
 				continue
@@ -514,12 +548,57 @@ func deviceRevokeConfirmationItems(authority SidecarAuthority, memberId Id, held
 	return items
 }
 
+// The shared inboxes whose keys may go with the devices plan revokes or parks, looked at once: the person reads them
+// before confirming, and a lost or stolen device is not kept a member while its keys are looked for. None where this
+// device reads no verified config.
+func (self *Sidecar) previewInboxKeys(ctx context.Context, plan *DeviceRevokePlan) []DeviceRevokeItem {
+	state, err := self.memberRevokeState()
+	if err != nil {
+		return nil
+	}
+	leavingIds := []Id{plan.SidecarId}
+	for _, item := range plan.Items {
+		if item.Effect == DeviceRevokeEffectPark && item.Kind == DeviceRevokeKindDevice {
+			if parkedId, err := IdFromBytes(item.Id); err == nil {
+				leavingIds = append(leavingIds, parkedId)
+			}
+		}
+	}
+	// where the caller's time is over, as after a slow look at the cloud, the plan still names what may be lost
+	inboxes, _ := self.inboxKeysAfter(ctx, state, leavingIds, nil, 0)
+	items := []DeviceRevokeItem{}
+	for _, inbox := range inboxes {
+		if inbox.Moved {
+			items = append(items, DeviceRevokeItem{
+				Effect: DeviceRevokeEffectLose, Kind: DeviceRevokeKindMoved, Id: inbox.RepoId.Bytes(), Name: strings.TrimSpace(inbox.Keys + " " + inbox.Name),
+			})
+			continue
+		}
+		items = append(items, DeviceRevokeItem{
+			Effect: DeviceRevokeEffectLose, Kind: DeviceRevokeKindInbox, Id: inbox.RepoId.Bytes(), Name: inbox.Kind() + " " + inbox.Keys,
+		})
+	}
+	return items
+}
+
 // The plan of revoking sidecarId, another of this member's devices, as reason, "lost" or "compromise". For
 // compromise, lostAt is the loss time the person gives, whose first entry at or after it is the proposed since_n, and
 // sinceN a position the person moved it to, 0 for the proposed one; lost ignores both. Answers a *DeviceRevokeError
 // with §5.6's code for every refusal, ErrSidecarDevicesPrecondition while Locked or Unenrolled, and
 // ErrSidecarActNoAuthority while no verified state is installed. Signs nothing; the plan is kept for RevokeDevice.
 func (self *Sidecar) PreviewDeviceRevoke(ctx context.Context, sidecarId Id, reason string, lostAt time.Time, sinceN uint64) (*DeviceRevokePlan, error) {
+	derivation, err := self.previewDeviceRevoke(sidecarId, reason, lostAt, sinceN)
+	if err != nil {
+		return nil, err
+	}
+	plan := self.previewCloudRevoke(ctx, derivation)
+	plan.Items = append(plan.Items, self.previewInboxKeys(ctx, plan)...)
+	plan.SignOut = self.planSignOut(ctx, derivation)
+	return plan, nil
+}
+
+// PreviewDeviceRevoke's plan as the log gives it, kept for RevokeDevice.
+func (self *Sidecar) previewDeviceRevoke(sidecarId Id, reason string, lostAt time.Time, sinceN uint64) (*deviceRevokeDerivation, error) {
 	identity, authority, cloudScope, err := self.deviceRevokeState()
 	if err != nil {
 		return nil, err
@@ -533,5 +612,5 @@ func (self *Sidecar) PreviewDeviceRevoke(ctx context.Context, sidecarId Id, reas
 	}
 	derivation.cloudScope = cloudScope
 	self.keepRevokePreview(derivation)
-	return self.previewCloudRevoke(ctx, derivation), nil
+	return derivation, nil
 }

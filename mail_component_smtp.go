@@ -25,7 +25,6 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Registers the desktop sender factory with the mail component.
@@ -97,18 +96,10 @@ func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, m
 	prover := sidecar.settings.Connect.SmtpProver
 	memberKey := func(id Id) []byte {
 		_, _, state, err := client.state()
-		if err != nil || !state.ConsentedFor(client.sidecarId, memberId) || !state.ConsentedFor(id, memberId) {
+		if err != nil || !state.ConsentedFor(client.sidecarId, memberId) {
 			return nil
 		}
-		device := state.sidecarState(id)
-		if device == nil || device.facts == nil {
-			return nil
-		}
-		key := device.facts.IdentityKey
-		if len(key) != bridge.SigningPublicKeyByteCount {
-			return nil
-		}
-		return bytes.Clone(key)
+		return mailMemberDeviceKey(state, id, memberId)
 	}
 	consented := func() bool {
 		return run.ctx.Err() == nil && client.smtpEnabledLocally() && memberKey(client.sidecarId) != nil
@@ -133,7 +124,7 @@ func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, m
 	policy := NewSmtpTlsPolicy(NewSmtpDane(resolver.Anchors, clock, nil), NewSmtpMtaSts(resolver.Doh, mailSenderMtaStsTransport(sidecar, env.SidecarApi), store, settings, clock),
 		pins, client.tlsAllowances(), sidecar, resolver.Doh, nil, settings, clock)
 	dkim := NewSmtpDkimKeys(sidecar.instance.secrets(client.networkId, SmtpDkimSecretsNamespace), env.SidecarApi, settings, clock, client.log)
-	authority := mailSenderRecordLookup(root, resolver.Doh, clock, settings.DkimAnswerLookupTimeout)
+	authority := mailSenderRecordLookup(root, resolver, clock, settings.DkimAnswerLookupTimeout)
 	dkim.SetDomainAnswers(&SmtpDkimDomainAnswers{Doh: resolver.Doh, Root: root, authority: authority, event: sidecar.emitEvent, zone: network.Label + "." + root,
 		watch: func(owner, value string) {
 			if watch := sidecar.mailDnsWatch(); watch != nil {

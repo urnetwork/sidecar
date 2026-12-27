@@ -81,9 +81,6 @@ const (
 	EvsCheckReasonQuotaRate
 	// 5c: the storage limit while the repo's cluster stands at §19.9's cohort limit.
 	EvsCheckReasonClusterFull
-	// 5c: a push carrying a format-2 value from a network outside §19.11's format2 gate (§11.6's format row): 409
-	// VERSIONING, recorded, since a gate can change (plan-EVS2-small-readings#3).
-	EvsCheckReasonFormat2Gate
 	// 5c: versioning 1 or 2 in a config or mailcfg repo, on a git-mode ref or on a creates-only ref (§11.7's refused
 	// row): 409 VERSIONING, final, since repo kinds and ref modes never change (plan-EVS2-small-readings#3).
 	EvsCheckReasonVersioningRef
@@ -239,7 +236,6 @@ var evsCheckReasonRows = map[EvsCheckReason]evsCheckReasonRow{
 	EvsCheckReasonQuota:         {name: "quota", code: protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT, fate: EvsRefusalRecorded},
 	EvsCheckReasonQuotaRate:     {name: "quota_rate", code: protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED, fate: EvsRefusalNothing},
 	EvsCheckReasonClusterFull:   {name: "cluster_full", code: protocol.EvsRefusalCode_EVS_REFUSAL_CLUSTER_FULL, fate: EvsRefusalRecorded},
-	EvsCheckReasonFormat2Gate:   {name: "format2_gate", code: protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING, fate: EvsRefusalRecorded},
 
 	EvsCheckReasonVersioningRef:     {name: "versioning_ref", code: protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING, fate: EvsRefusalFinal},
 	EvsCheckReasonVersioningLocked:  {name: "versioning_locked", code: protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING, fate: EvsRefusalRecorded},
@@ -333,6 +329,8 @@ type EvsCheckRefusal struct {
 	DepositHead *protocol.EvsDepositHead
 	// MOVED's destination mode, as repo/ names it (§11.12's Migration).
 	MovedTo protocol.EvsStoreMode
+	// REPO_KEYING of a repo that the move of its whole store brings here.
+	Arriving bool
 	// What failed, for evs-7's line and the tests: no token path, name or id beyond what Paths already holds.
 	Detail string
 }
@@ -367,6 +365,7 @@ func (self *EvsCheckRefusal) Reply(pushId sidecar.Id) *protocol.EvsRefusalReply 
 		NeedsFormat: self.NeedsFormat,
 		DepositHead: self.DepositHead,
 		MovedTo:     self.MovedTo,
+		Arriving:    self.Arriving,
 	}
 	if 0 < self.RetryAfter {
 		reply.RetryAfterMs = uint32(min(self.RetryAfter.Milliseconds(), int64(^uint32(0))))

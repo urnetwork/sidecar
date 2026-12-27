@@ -30,14 +30,12 @@ func TestEvsFormat2VersionlessVersionWrittenBeforeTwoBasesReads(t *testing.T) {
 	retained.push(&evsTestChange{path: "big.bin", content: []byte("one"), segment: true,
 		format2: evsTestVersionless(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS, "one")})
 	device := retained.follower(t, "format 2 device")
-	device.client.EnableFormat2Reader()
 	if _, err := evsTestVerifiedPath(t, device, retained.world, nil, "big.bin", 0); err != nil {
 		t.Fatal(err)
 	}
 
 	retained.foldPast(t, written)
 	newDevice, _ := retained.started(t, "new format 2 device")
-	newDevice.client.EnableFormat2Reader()
 	for label, reader := range map[string]*evsTestClient{"the device that read it": device, "the new device": newDevice} {
 		verified, err := evsTestVerifiedPath(t, reader, retained.world, nil, "big.bin", 0)
 		if err != nil {
@@ -167,17 +165,22 @@ func TestEvsGitKeysOfAPushPinnedBeforeTwoBases(t *testing.T) {
 	if _, err := verifier.verifyImport(importOf(&evsTestSigner{sidecarId: writerSigner.sidecarId, privateKey: newEvsTestSigner("stranger").privateKey}), retained.repoId, moved); !errors.Is(err, ErrEvsStatementRefused) {
 		t.Errorf("a forged merged import: %v", err)
 	}
-	if _, err := verifier.verifyImport(importOf(newEvsTestSigner("stranger")), retained.repoId, moved); !errors.Is(err, ErrConfigSignerNotAdmitted) {
+	// no key of this log checks one by a signer that it never admitted: the EvsMoved's admin vouches for it with the push
+	// (D-EVS-82), and for no push that a merge didn't bring in
+	if _, err := verifier.verifyImport(importOf(newEvsTestSigner("stranger")), retained.repoId, moved); err != nil {
 		t.Errorf("a merged import by a signer that this log never admitted: %v", err)
+	}
+	if _, err := verifier.verifyImport(importOf(newEvsTestSigner("stranger")), retained.repoId, push); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("a stranger's import that no merge brought: %v", err)
 	}
 
 	retained.foldPast(t, written)
-	if key, err := verifier.signerIdentityKey(push); err != nil || !bytes.Equal(key, retained.writer.publicKey()) {
+	if key, judged, err := verifier.signerIdentityKey(push); err != nil || !judged || !bytes.Equal(key, retained.writer.publicKey()) {
 		t.Errorf("the committer's key: %x %v", key, err)
 	}
 	stranger := newEvsTestSigner("stranger")
 	strangers := evsTestRetainedStatement(t, retained, "a stranger's push", retained.repoId, written, stranger)
-	if _, err := verifier.signerIdentityKey(strangers); !errors.Is(err, ErrConfigSignerNotAdmitted) {
+	if _, _, err := verifier.signerIdentityKey(strangers); !errors.Is(err, ErrConfigSignerNotAdmitted) {
 		t.Errorf("a stranger's committer key: %v", err)
 	}
 	if _, err := verifier.verifyImport(importOf(writerSigner), retained.repoId, push); err != nil {

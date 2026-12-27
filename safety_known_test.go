@@ -107,7 +107,7 @@ func testSafetyDecision(t *testing.T, request *StoredApprovalRequest, channel pr
 		decision.Version = 3
 		decision.Auto = true
 		decision.AutoVerdict = &protocol.AutoVerdict{
-			Verdict: 1, Reason: 1, Score: 100, Threshold: 2000, Model: SafetyModelPromptGuard86M, ModelSha256: digest[:],
+			Verdict: 1, Reason: 1, Score: 100, Threshold: 2000, Model: SafetyModelGuardBase, ModelSha256: digest[:],
 			InputsSha256: digest[:], Windows: 1, RunCount: 1, DayCount: 1,
 		}
 	}
@@ -233,6 +233,48 @@ func TestSafetyKnownFromAPersonsApproval(t *testing.T) {
 	if got, err := known.Known(memberId, testSafetyHost(t, "docs.example"), nil); err != nil || got {
 		t.Errorf("past the window: %v, %v", got, err)
 	}
+}
+
+// The phone that approved reads before the laptop that asked, as its id may sort first, in one read or in two: the
+// person's approval makes the site known all the same, for the window from the approval, and an automatic approval or a
+// denial read first makes nothing known.
+func TestSafetyKnownFromAnApprovalReadBeforeItsRequest(t *testing.T) {
+	clock := newRecordTestClock()
+	memberId := NewId()
+	reader := &testSafetyVaultReader{logId: NewId()}
+	millis := clock.Now().UnixMilli()
+	requests := [][]byte{}
+	for _, each := range []struct {
+		host    string
+		channel protocol.ApprovalChannel
+		verdict protocol.ApprovalVerdict
+	}{
+		{host: "docs.example", channel: protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, verdict: protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE},
+		{host: "paste.example", channel: protocol.ApprovalChannel_APPROVAL_CHANNEL_AUTO, verdict: protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE},
+		{host: "denied.example", channel: protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, verdict: protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY},
+		{host: "later.example", channel: protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, verdict: protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE},
+	} {
+		_, stored, request := testSafetyFetchRequest(t, each.host)
+		requests = append(requests, stored)
+		reader.add(RecordKindApprovalDecision, millis, false, testSafetyDecision(t, request, each.channel, each.verdict))
+	}
+	for _, stored := range requests[:3] {
+		reader.add(RecordKindApproval, millis, true, stored)
+	}
+	known := newTestSafetyKnown(t, reader, memberId, clock)
+	expect := func(when string, hosts map[string]bool) {
+		t.Helper()
+		for host, want := range hosts {
+			if got, err := known.Known(memberId, testSafetyHost(t, host), nil); err != nil || got != want {
+				t.Errorf("%s, %s: known %v, %v, want %v", when, host, got, err, want)
+			}
+		}
+	}
+	expect("the first read", map[string]bool{"docs.example": true, "paste.example": false, "denied.example": false, "later.example": false})
+	reader.add(RecordKindApproval, millis, true, requests[3])
+	expect("the next read", map[string]bool{"docs.example": true, "paste.example": false, "denied.example": false, "later.example": true})
+	clock.advance(90 * 24 * time.Hour)
+	expect("past the window", map[string]bool{"docs.example": false, "later.example": false})
 }
 
 // An untainted run's action, through its kind's registered reader, makes its destination known; a tainted run's does

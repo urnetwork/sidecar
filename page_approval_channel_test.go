@@ -207,6 +207,81 @@ func TestPageApprovalShowsItsOwnRequestToReceiveMail(t *testing.T) {
 	}
 }
 
+// An answer signed on the page and not sent yet keeps its card, which says so and takes no second answer, until the
+// record holds it: a page that dropped the card would tell its person that the answer had gone.
+func TestPageApprovalSaysThatAnAnswerIsUnsent(t *testing.T) {
+	world := newTestApproverWorld(t)
+	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
+	request := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
+	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer channel.Close()
+	view, err := channel.Pending(t.Context(), "")
+	if err != nil || len(view.Items) != 1 || view.Items[0].AnswerUnsent {
+		t.Fatalf("pending: %+v %v", view, err)
+	}
+	decision := PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: view.Items[0].Confirmation}
+	if err := channel.Decide(t.Context(), decision); err != nil {
+		t.Fatal(err)
+	}
+	unsent := func(is bool) {
+		world.log.stateLock.Lock()
+		defer world.log.stateLock.Unlock()
+		world.log.pending[0].AnswerUnsent = is
+	}
+	unsent(true)
+	view, err = channel.Pending(t.Context(), "")
+	if err != nil || len(view.Items) != 1 || !view.Items[0].AnswerUnsent || view.Items[0].Decisions == nil || len(view.Items[0].Decisions) != 0 ||
+		!strings.Contains(view.Items[0].Text, "not sent yet") {
+		t.Fatalf("a signed answer that has not gone out: %+v %v", view, err)
+	}
+	decision.Confirmation = view.Items[0].Confirmation
+	if err := channel.Decide(t.Context(), decision); err == nil || world.decisionCount() != 1 {
+		t.Fatalf("a second answer: %v, filed %d", err, world.decisionCount())
+	}
+	unsent(false)
+	if view, err = channel.Pending(t.Context(), ""); err != nil || len(view.Items) != 0 {
+		t.Fatalf("an answer that went out: %+v %v", view, err)
+	}
+}
+
+// The page shows an act the person signed that waits for others as a card that says so and takes no decision, and once it
+// ended the card says how, until the person takes it away.
+func TestPageShowsAnActThatWaitsForOthers(t *testing.T) {
+	world, proposal, carried := newOwnProposalWorld(t)
+	world.apply(carried)
+	t.Cleanup(world.sidecar.InstallApproverLog(&testApproverLog{logIds: []Id{NewId()}}))
+	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer channel.Close()
+	view, err := channel.Pending(t.Context(), "")
+	if err != nil || len(view.Items) != 1 || view.Items[0].Kind != SidecarApprovalProposal || view.Items[0].Decisions == nil ||
+		len(view.Items[0].Decisions) != 0 || !strings.Contains(view.Items[0].Text, "has not taken effect") {
+		t.Fatalf("while it waits: %+v %v", view, err)
+	}
+	world.apply(func(entry *SidecarAuthorityEntry) {
+		entry.Effects = []*SidecarAuthorityEffect{{Type: bridge.SignedType_SIGNED_SIDECAR_REVOKE, Body: proposal.GetStatement()}}
+	})
+	view, err = channel.Pending(t.Context(), "")
+	if err != nil || len(view.Items) != 1 || !strings.Contains(view.Items[0].Text, "took effect") {
+		t.Fatalf("once it took effect: %+v %v", view, err)
+	}
+	approvalId, err := ParseId(view.Items[0].Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := channel.Decide(t.Context(), PageApprovalDecision{ApprovalId: approvalId, Decision: SidecarDecisionDeny, Confirmation: view.Items[0].Confirmation}); err != nil {
+		t.Fatal(err)
+	}
+	if view, err = channel.Pending(t.Context(), ""); err != nil || len(view.Items) != 0 {
+		t.Fatalf("taken away: %+v %v", view, err)
+	}
+}
+
 func TestPageApprovalReachesAnOpenPageOnly(t *testing.T) {
 	world := newTestApproverWorld(t)
 	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
@@ -332,6 +407,78 @@ func TestDenyOnThePageRefusesAWaitingDevice(t *testing.T) {
 	}
 	if world.api.postCount() != before {
 		t.Error("refusing signed something")
+	}
+}
+
+// A page's card says which browsers letting one in signs out, and its confirmation is for these: once they are others, the
+// yes signs nothing, and the card is another. The same on the way that starts at the browser's id.
+func TestACardSaysWhichBrowsersItSignsOut(t *testing.T) {
+	closed := []testConfigDevice{}
+	world := newTestCleanupWorld(t, 100, func(world *testCleanupWorld) {
+		for _, name := range []string{"first closed browser", "second closed browser"} {
+			worker, _ := world.net.admitWorker(world.net.owner, name, world.device.memberId)
+			closed = append(closed, worker)
+		}
+	})
+	view := newTestWorkerUseView()
+	t.Cleanup(world.sidecar.InstallWorkerUseView(view))
+	t.Cleanup(world.sidecar.InstallApproverLog(&testApproverLog{}))
+	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer channel.Close()
+	identity := pageMemberTestBinding(t, world)
+	view.set(closed[0].sidecarId, true)
+	view.set(closed[1].sidecarId, false)
+
+	admission, err := channel.PreviewBrowserAdmission(t.Context(), identity.SidecarId, true)
+	if err != nil || !slices.Equal(admission.SignsOut.ids(), []Id{closed[0].sidecarId}) || admission.SignsOut.Note.Id != ApprovalNoteSignsOutBrowser {
+		t.Fatalf("preview: %+v %v", admission, err)
+	}
+	view.set(closed[1].sidecarId, true)
+	before := world.api.postCount()
+	if err := channel.ConfirmBrowserAdmission(t.Context(), identity.SidecarId, true, admission.SafetyNumber, admission.Confirmation); !errors.Is(err, ErrSidecarSignsOutChanged) {
+		t.Fatalf("others than were shown: %v", err)
+	}
+
+	// the first yes opened its item, whose card says those of now
+	card := func() PageApprovalItem {
+		t.Helper()
+		pending, err := channel.Pending(t.Context(), "")
+		if err != nil || len(pending.Items) != 1 || pending.Items[0].Kind != SidecarApprovalAdmission {
+			t.Fatalf("pending: %+v %v", pending, err)
+		}
+		return pending.Items[0]
+	}
+	two := card()
+	if len(two.SignsOut.ids()) != 2 || two.SignsOut.Note.Id != ApprovalNoteSignsOutBrowsers {
+		t.Fatalf("the card: %+v", two.SignsOut)
+	}
+	view.set(closed[0].sidecarId, false)
+	again, err := channel.PreviewBrowserAdmission(t.Context(), identity.SidecarId, true)
+	if err != nil || len(again.SignsOut.ids()) != 2 || again.Confirmation == admission.Confirmation {
+		t.Fatalf("shown again: %+v %v", again, err)
+	}
+	if err := channel.ConfirmBrowserAdmission(t.Context(), identity.SidecarId, true, again.SafetyNumber, again.Confirmation); !errors.Is(err, ErrSidecarSignsOutChanged) {
+		t.Fatalf("one ran again: %v", err)
+	}
+	if one := card(); !slices.Equal(one.SignsOut.ids(), []Id{closed[1].sidecarId}) || one.Confirmation == two.Confirmation {
+		t.Fatalf("the card after it: %+v", one.SignsOut)
+	}
+	if world.api.postCount() != before {
+		t.Fatal("something was signed")
+	}
+	last, err := channel.PreviewBrowserAdmission(t.Context(), identity.SidecarId, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := channel.ConfirmBrowserAdmission(t.Context(), identity.SidecarId, true, last.SafetyNumber, last.Confirmation); err != nil {
+		t.Fatal(err)
+	}
+	world.catchUp()
+	if !world.admitted(closed[0]) || world.admitted(closed[1]) {
+		t.Errorf("still in: %v and %v", world.admitted(closed[0]), world.admitted(closed[1]))
 	}
 }
 

@@ -22,6 +22,8 @@ const (
 	SidecarWindowPicker         = "picker"
 	// for as long as a mail outside the network is being sent (MailClient.OutsideSending)
 	SidecarWindowSend = "send"
+	// for as long as a session of the person's is at work (Harness.SessionsAtWork)
+	SidecarWindowWork = "work"
 )
 
 // The one-network app lifecycle methods in the control protocol.
@@ -186,7 +188,7 @@ func (self *Sidecar) ForegroundPaused() bool {
 // function releases just that grant and is safe to call again. Continuous hosts return nil for both.
 func (self *Sidecar) OpenForegroundWindow(kind string, budgetMillis int64) (<-chan struct{}, func(), error) {
 	switch kind {
-	case SidecarWindowBackgroundSync, SidecarWindowWake, SidecarWindowFill, SidecarWindowPicker, SidecarWindowSend:
+	case SidecarWindowBackgroundSync, SidecarWindowWake, SidecarWindowFill, SidecarWindowPicker, SidecarWindowSend, SidecarWindowWork:
 	default:
 		return nil, nil, ErrSidecarWindowKind
 	}
@@ -205,11 +207,17 @@ func (self *Sidecar) OpenForegroundWindow(kind string, budgetMillis int64) (<-ch
 
 // Updates the app report and its hold on an already unlocked instance. Repeated background reports do not extend grace.
 func (self *sidecarForeground) setForeground(on bool) {
+	// an app that leaves pushes the index files its record owes first, as one more admitted item, which the pause waits
+	// for (15.2.9's when row)
+	flush := false
 	changed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.closed || self.foreground == on {
 			return false
+		}
+		if flush = !on && self.allowedWithLock(); flush {
+			self.itemCount++
 		}
 		self.foreground = on
 		if on {
@@ -228,6 +236,12 @@ func (self *sidecarForeground) setForeground(on bool) {
 		}
 		return true
 	}()
+	if flush {
+		go func() {
+			defer self.endItem()
+			self.core.flushRecord(self.core.ctx)
+		}()
+	}
 	if changed {
 		self.core.wake()
 	}

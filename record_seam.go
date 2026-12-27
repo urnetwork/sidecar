@@ -56,7 +56,7 @@ type RecordStreamRefusal struct {
 	Code protocol.EvsRefusalCode
 	// Whether evs recorded it against the push id.
 	Recorded bool
-	// Whether it says that the store's holder has no room (EvsError.holderFull).
+	// Whether it says that the store's holder has no room (EvsError.storeFull).
 	holderFull bool
 }
 
@@ -153,7 +153,8 @@ type RecordStreamPush struct {
 	// The stream's writer, which must be the caller itself: evs refuses another's (§11.8's refs table).
 	WriterSidecarId Id
 	// The push's one slot object, drawn as PushId is: a retry keeps it, and a rebuilt push draws another and re-signs
-	// no entry, since key_slot_id and key_index lie outside the signed header (§16.8).
+	// no entry, since key_slot_id and key_index lie outside the signed header (§16.8). Zero, with no rows, for a push
+	// of held bodies alone, which brings no entry to key (DESIGN-COMPUTE §24.10).
 	SlotId Id
 	// At most 64, in ascending key_index (§11.8's slot bound).
 	SlotRows []*RecordSlotRow
@@ -209,6 +210,18 @@ type RecordStreamVersion struct {
 	// C_v, the ref's chain value at this version (§11.8), which a checkpoint's frontier carries beside the version.
 	// Empty from a binding that does not state it.
 	Chain []byte
+}
+
+// A binding that rebuilds the body files of one fetch from one verified read of their stream: the view it answers is
+// that fetch's alone, since it does not see a push made after its read (record_evs_bodies.go).
+type recordBodyReadStreams interface {
+	bodyReads() recordBodyReads
+}
+
+// One fetch's view of a binding, closed when the fetch ends.
+type recordBodyReads interface {
+	RecordStreams
+	close()
 }
 
 // A slot object as it stands: its live rows in ascending key_index, an erased row gone and no index shifted (§11.6).
@@ -363,16 +376,20 @@ type RecordStreams interface {
 //	              stream's head, v and C_v, by a repo admin of the log, after which it takes no push. The close
 //	              carries the full keys of the writers that the log's merge entry vouches for (RecordMergeEntries),
 //	              since the log holds only their hashes
+//	vouch         one a repo admin, ingester and migration, ur/<sidecar_id>/merge-vouch/<migration_id>/<ingester>: an
+//	              EvsMoved of the same boundary, signed by another repo admin than the one who closed the stream, so
+//	              that readers go on taking it once that one administers the log no more
 //
 // Optional: a binding without it holds no merged history, so a vault's merge over it refuses before it writes and a
 // reader reads none there. Calls carry this sidecar's token as RecordStreams' do: a merge deposit and a merge stream's
-// push at rw, each to this sidecar's own alone; reads at read; a CONSUME at rw; and the close, which files the
-// EvsMoved, at admin. A merge deposit and a push keep their outcome under their push id as RecordStreams' do. Safe
+// push at rw, each to this sidecar's own alone; reads at read; a CONSUME at rw; and the close and a vouch, which each
+// file an EvsMoved, at admin. A merge deposit and a push keep their outcome under their push id as RecordStreams' do. Safe
 // for concurrent use.
 type RecordMergeStreams interface {
 	// Commits one deposit to this sidecar's merge ref of migrationId, as Deposit commits one to its deposit ref.
 	MergeDeposit(ctx context.Context, repoId Id, migrationId Id, deposit *RecordStreamDeposit) (*RecordStreamCommit, error)
-	// The repo's merge refs, with their versions.
+	// This sidecar's merge refs of the repo that hold a deposit, with their versions. Another's are its own to list:
+	// one driver deposits on a merge's ref, ingests it and closes, so a binding may keep it with that driver.
 	MergeRefs(ctx context.Context, repoId Id) ([]*RecordMergeHead, error)
 	// A merge ref's unconsumed deposits, each given to visit in version order, its batch lent for that visit alone,
 	// as ReadDeposits gives a deposit ref's.
@@ -387,12 +404,48 @@ type RecordMergeStreams interface {
 	// merge entry. The same bytes and keys again answer as the first close did; an EvsMoved of another head, ref or
 	// migration is INVALID, and a second one of the stream PATH_CONFLICT.
 	CloseMerged(ctx context.Context, repoId Id, migrationId Id, moved []byte, writerKeys [][]byte) error
-	// The repo's merge streams, each with its EvsMoved once closed. An open one of another sidecar's, which nobody
-	// reads, may be missing.
+	// Files moved, this sidecar's own Signed EvsMoved of the boundary that closed the ingester's merge stream of
+	// migrationId: the same ref, head, migration and source Genesis. Once one of this sidecar's stands, another answers
+	// as the first did; one of another boundary, or of a stream that is not closed, is INVALID.
+	VouchMerged(ctx context.Context, repoId Id, ingesterSidecarId Id, migrationId Id, moved []byte) error
+	// The repo's merge streams, each with its EvsMoved once closed and those that vouch for it. An open one of another
+	// sidecar's, which nobody reads, may be missing.
 	MergedStreams(ctx context.Context, repoId Id) ([]*RecordMergeHead, error)
 	// A merge stream's verified committed pushes after afterVersion, oldest first, with no skipped versions. Each
 	// version gives its verified chain, and each entry is a blob the caller closes (CloseRecordStreamVersions).
 	ReadMerged(ctx context.Context, repoId Id, ingesterSidecarId Id, migrationId Id, afterVersion uint64) ([]*RecordStreamVersion, error)
+}
+
+// What a binding knows of the versions its logs lost under a statement a repo admin signed: a site loss's re-seed, or the
+// import of an older export (§11.13's re-seed row, §11.13.1's older row). A reader goes on with a log that came back
+// shorter only by these (record_reader_loss.go).
+type RecordLosses interface {
+	// The losses of the repo's refs that this device took, each once: what its evs pins fell by. Asked at each sync, so
+	// it makes no request.
+	StreamLosses(ctx context.Context, repoId Id) ([]*RecordStreamLoss, error)
+	// The ref of a stream this device has read, false where the stream's id does not tell it.
+	StreamRefId(ctx context.Context, repoId Id, streamId Id) (Id, bool, error)
+	// What the statements evs keeps now say of streams' refs, whether or not this device had read past the cut, each
+	// verified as a loss's is. Asked for a gap nothing else explains, so it may make requests.
+	StreamCuts(ctx context.Context, repoId Id, refIds []Id) ([]*RecordStreamLoss, error)
+}
+
+// RecordStreams that say what their logs lost. Optional: over a binding without it a stream below what was read is one
+// wound back, whatever evs says of it.
+type RecordLossStreams interface {
+	RecordStreams
+	RecordLosses
+}
+
+// The end one loss left a ref at.
+type RecordStreamLoss struct {
+	RefId Id
+	// The recovery's or the import's id, which tells one loss of a ref from another.
+	IncidentId []byte
+	// The last version left, 0 for a ref the store came back without, and C_v there, empty from a binding that no longer
+	// knows it.
+	Version uint64
+	Chain   []byte
 }
 
 // One merge ref or merge stream of a log (RecordMergeStreams).
@@ -410,6 +463,9 @@ type RecordMergeHead struct {
 	Moved []byte
 	// The identity keys its close carried, in its order. None counts by itself (record_merge_vouched.go).
 	WriterKeys [][]byte
+	// The Signed EvsMoved of each sidecar that vouches for a closed merge stream (VouchMerged), byte for byte and in the
+	// order of their sidecars, each still to be verified; none for a merge ref.
+	Vouches [][]byte
 }
 
 // The label RecordMergeStreamId digests under, a format value of this device's own.

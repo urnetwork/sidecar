@@ -185,7 +185,7 @@ func (self *planDeviceSealHost) consented(device Id, memberId Id) (bool, error) 
 	if !ok || admission.MemberId != memberId {
 		return false, nil
 	}
-	ctx, cancel := context.WithTimeout(self.ctx, DefaultPlanSettings().CallTimeout)
+	ctx, cancel := context.WithTimeout(self.ctx, self.sidecar.planSettings().CallTimeout)
 	defer cancel()
 	file, err := self.sidecar.planEnclaveFile(ctx, admission)
 	if err != nil {

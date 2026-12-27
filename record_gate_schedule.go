@@ -53,7 +53,7 @@ func (self *programStandingDecision) body(request *StoredApprovalRequest, pin *b
 
 // An absent or changed scope is an ordinary question for the person.
 // A failed journal write refuses the effect until the ledger recovers.
-func (self *ApprovalGate) standingRequest(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction) (Id, bool, error) {
+func (self *ApprovalGate) standingRequest(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, answered func() error) (Id, bool, error) {
 	source, ok := ctx.Value(approvalScheduleContextKey{}).(approvalStandingSource)
 	if !ok || action.RunId == nil || action.AgentId == nil || action.Uses > 1 || len(action.Template) > 0 ||
 		(action.Kind != SidecarActionCalendarWrite && action.Kind != SidecarActionMail) {
@@ -63,10 +63,16 @@ func (self *ApprovalGate) standingRequest(ctx context.Context, action *SidecarAc
 		return Id{}, false, nil
 	}
 	proof, err := source.currentStanding(ctx, action)
-	if err != nil || proof == nil || proof.runner != self.args.SidecarId || proof.action != stored.PayloadSha256() {
+	if err != nil {
+		if ctx.Err() == nil {
+			self.log.Infof("[approval]a scheduled action of kind %d in run %s goes to the person: %s", action.Kind, *action.RunId, err)
+		}
 		return Id{}, false, ctx.Err()
 	}
-	request, filed, err := self.router.findOrRecord(ctx, action, stored, false)
+	if proof == nil || proof.runner != self.args.SidecarId || proof.action != stored.PayloadSha256() {
+		return Id{}, false, ctx.Err()
+	}
+	request, filed, err := self.router.findOrRecord(ctx, action, stored, false, answered)
 	if err != nil || filed || !proof.admits(request) {
 		return Id{}, false, err
 	}

@@ -15,8 +15,8 @@
 //	             head keeps for the repo's life (§8.8): the repo's creation and deletion, a current admin's add, a
 //	             device's consent and revocation, and a Suspend in force; a removed admin's earlier right is not told
 //	             there and fails closed until question acl-m2-06-access-log-positions is answered
-//	admins       the directory's creator and every config writer, each a consented member device, standing and not
-//	             read_only (owner decision 8; §7.8's admin scope)
+//	admins       every config writer, the directory's creator while it is one, each a consented member device, standing
+//	             and not read_only (owner decision 8; §7.8's admin scope)
 //	approvers    §16.11's Requests table: a general or record repo's admins; an owner-bound repo's owner's consented
 //	             devices, never an admin; a worker's or a socket's reach by the requests rule the request's
 //	             CanonicalAction names, autogroup:dst-owner resolved by ACL, a socket's listeners read as
@@ -407,10 +407,14 @@ func (self *configDirectoryAuth) Directory() (Id, bool) {
 // A sidecar's standing in one state.
 func directoryStandingIn(state *ConfigState, sidecarId Id) DirectoryStanding {
 	sidecar := state.Sidecar(sidecarId)
-	if sidecar == nil || sidecar.Row == nil || (sidecar.MemberId == Id{}) == (len(sidecar.TagIds) == 0) {
+	if sidecar == nil || sidecar.Row == nil {
 		return DirectoryStandingUnadmitted
 	}
 	row := sidecar.Row
+	// a member's or tagged, never both but for an agents' enclave, whose row names its sponsor beside its tags
+	if (sidecar.MemberId == Id{}) == (len(sidecar.TagIds) == 0) && !(configRowEnclave(row) && len(sidecar.TagIds) != 0) {
+		return DirectoryStandingUnadmitted
+	}
 	if row.GetRevokedAt() != 0 || (sidecar.MemberId != Id{} && state.Member(sidecar.MemberId) == nil) {
 		return DirectoryStandingRevoked
 	}
@@ -607,7 +611,7 @@ func directoryRepoAdminFromHead(head *ConfigState, repoId Id, sidecarId Id, posi
 		return false
 	}
 	memberDevice := !sidecar.tagged && !sidecar.ephemeral
-	if memberDevice && (!sidecar.hasConsent || position < sidecar.consentedAt) {
+	if memberDevice && !sidecar.consentedAsOf(position) {
 		return false
 	}
 	if aclRepoKindOwnerBound(repo.GetKind()) {
@@ -635,19 +639,15 @@ func (self *configDirectoryAuth) DirectoryAdmins(pin *bridge.AuthPin) ([]Id, err
 	return directoryAdminsIn(state), nil
 }
 
-// The directory's admins in one state: its creator and every config writer, each a consented member device that
-// stands and is not read_only.
+// The directory's admins in one state: every config writer that is a consented member device, stands and is not
+// read_only. Its creator's row counts for no more than that (§8.8's directory row; aclTeamOwnRow).
 func directoryAdminsIn(state *ConfigState) []Id {
-	directory, ok := directoryOfState(state)
-	if !ok {
+	if _, ok := directoryOfState(state); !ok {
 		return []Id{}
 	}
 	admins := []Id{}
 	for _, sidecarId := range state.SidecarIds() {
-		creator := slices.ContainsFunc(directory.GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
-			return AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes())
-		})
-		if !creator && !state.IsConfigWriter(sidecarId) {
+		if !state.IsConfigWriter(sidecarId) {
 			continue
 		}
 		row := state.SidecarRow(sidecarId)
@@ -723,7 +723,9 @@ func directoryApproversIn(state *ConfigState, request *protocol.DirectoryRequest
 		return nil, fmt.Errorf("%w: %w", ErrDirectoryAuthNoApprovers, err)
 	}
 	resolved := acl.ResolveApprovers(match.Rule.GetApproverAtoms(), AclSidecarSubject(requesterSidecarId), ask.Dst, now)
-	approvers.MemberIds = slices.Clone(resolved.MemberIds)
+	// a group's row may list a member who has left, and self or sponsor name one: nobody can answer as them, so a
+	// request that has no other approver is refused and not left to wait
+	approvers.MemberIds = slices.DeleteFunc(slices.Clone(resolved.MemberIds), func(memberId Id) bool { return state.Member(memberId) == nil })
 	approvers.Autogroups = resolved.Autogroups
 	approvers.Count = max(1, int(match.Rule.GetApprovers()))
 	if len(approvers.MemberIds) == 0 && approvers.Autogroups == 0 {

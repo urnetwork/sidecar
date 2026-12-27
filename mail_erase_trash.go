@@ -166,12 +166,11 @@ func (self *MailEraser) trashHosted() (bool, error) {
 	return false, ErrMailTrashStorageUnsure
 }
 
-// Whether err says a month can't be judged for now: its own segments do not read, or a change of them waits in this
-// device's queue, for a holder that may never answer again. Another try at once would not change it, and it says nothing
+// Whether err says a month can't be judged for now: its own segments do not read or open, or a change of them waits in
+// this device's queue, for a holder that may never answer again. Another try at once would not change it, and it says nothing
 // of the other months.
 func mailTrashMonthUnread(err error) bool {
-	return errors.Is(err, ErrMailStoreQueued) || errors.Is(err, ErrMailSegmentInvalid) || errors.Is(err, ErrMailStoreTooLarge) || errors.Is(err, ErrEvsEntryRefused) ||
-		errors.Is(err, ErrEvsObjectMissing)
+	return errors.Is(err, ErrMailStoreQueued) || errors.Is(err, ErrMailSegmentInvalid) || mailStoreUnopened(err)
 }
 
 // Whether err refuses an erasure for one of its messages, before anything of it is destroyed: one with no slot of its

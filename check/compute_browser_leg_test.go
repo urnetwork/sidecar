@@ -9,8 +9,8 @@
 // none, and nothing is built for it.
 //
 //   - The sidecar_http leg compiles no root file of a compute family (§3.3's prefixes, compute_placement_test.go's
-//     list), read off the root package's files as the leg compiles them, but for the record's session format, which
-//     every leg that reads the vault needs (computeBrowserLegRecordFiles).
+//     list), read off the root package's files as the leg compiles them, but for the record's session format and a run's
+//     marks, which every leg that keeps the record needs (computeBrowserLegRecordFiles).
 //   - sdk.wasm's leg, GOOS=js with no tag as sdk/js's Makefile builds it, compiles no file of the sdk's root package
 //     that declares §15.3's surface: one of its types, a method of one, or one of Sidecar's compute accessors.
 //   - The sidecar_page leg compiles every root file of a compute family that the apps' js leg, GOOS=js with no tag,
@@ -34,8 +34,10 @@ import (
 // session body's addresses on export (CTXH-M11-01, CTXH-M11-05; DESIGN-COMPUTE §24.5, §24.9). RECORD.md section 9's
 // exports run on every leg that reads the vault, the page Worker's among them, and a member's vault holds kinds 54 and
 // 55 from their Harness runs on other devices: record_export.go hashes their bodies through session_export_pii.go,
-// and a leg without it refuses to export one. Neither is a compute surface.
-var computeBrowserLegRecordFiles = []string{"session_format.go", "session_export_pii.go"}
+// and a leg without it refuses to export one. The names of a run's marks are there for the same reason: record_run.go keeps
+// the run store on every leg, and a lost run's file is written anew with every mark (harness_mark.go). None of them is a
+// compute surface.
+var computeBrowserLegRecordFiles = []string{"session_format.go", "session_export_pii.go", "harness_mark.go"}
 
 // §15.3's controllers, listener and host interfaces. A binding split into its own file
 // must stay off sdk.wasm even when its controller lives in another, correctly tagged file.
@@ -85,7 +87,7 @@ func (self *repository) computeBrowserLegFindings(t testing.TB) []string {
 	return findings
 }
 
-// The sidecar_http leg compiling a root compute file, but for the session format's.
+// The sidecar_http leg compiling a root compute file, but for the record's (computeBrowserLegRecordFiles).
 func (self *repository) sidecarHttpComputeFindings(t testing.TB) []string {
 	t.Helper()
 	findings := []string{}

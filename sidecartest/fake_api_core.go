@@ -11,6 +11,7 @@
 //	POST /network/member-invite-join        Client: the join proof of the bearer's own bound sidecar
 //	                                        (fake_api_invite_join.go)
 //	GET  /network/member-invite-joins       Client: the joins of the devices the test gave a member, a page at a time
+//	POST /sidecar/removal-preview           Client: what a removal signs out (fake_api_removal_preview.go)
 //	POST /sidecar/waiting-refuse            Client: ends the client of a device that waits (fake_api_waiting_refuse.go)
 //	GET  /auth/refresh                      Client, with the ClientKey's proof: a new token, same client and device
 //
@@ -97,6 +98,10 @@ type FakeApiAuthKeyArgs struct {
 	Tagged bool
 	// Its clients are ephemeral, which no_genesis refuses alike before base 1.
 	Ephemeral bool
+	// Its tags, which make it tagged; and whether it is pre-approved, whose client files its own admission before it is
+	// admitted (fake_api_admission.go).
+	TagIds      []sidecar.Id
+	PreApproved bool
 }
 
 // One auth key, by its bearer.
@@ -106,6 +111,9 @@ type fakeApiAuthKey struct {
 	expireTime time.Time
 	tagged     bool
 	ephemeral  bool
+	// sorted
+	tagIds      [][]byte
+	preApproved bool
 }
 
 // One sidecar's identity row and its bindings (§5.15).
@@ -143,6 +151,8 @@ type fakeApiCoreState struct {
 	// the key each enrollment recorded, network_client_owner.client_public_key's (plan-TEAM-enroll-client-key), and
 	// each forwarding client's, which its mint recorded
 	enrollClientKeys map[sidecar.Id]ed25519.PublicKey
+	// the bearer each enrolled client was minted by
+	enrollAuthKeys map[sidecar.Id]string
 	// each source client's forwarding clients by their key, which a repeat mint for the key reissues
 	forwardClients map[fakeApiForwardKey]*fakeApiClient
 	// clients whose session api ended: every route 401s them with session_revoked
@@ -194,6 +204,7 @@ func newFakeApiCoreState() fakeApiCoreState {
 		identityLies:            map[sidecar.Id]*FakeApiIdentityLie{},
 		clientBindings:          map[sidecar.Id]*fakeApiClientBinding{},
 		enrollClientKeys:        map[sidecar.Id]ed25519.PublicKey{},
+		enrollAuthKeys:          map[sidecar.Id]string{},
 		forwardClients:          map[fakeApiForwardKey]*fakeApiClient{},
 		endedSessionClientIds:   map[sidecar.Id]bool{},
 		refusedRefreshClientIds: map[sidecar.Id]bool{},
@@ -282,6 +293,7 @@ func (self *FakeApi) addCoreRoutes() {
 	self.mux.HandleFunc("GET /sidecar/identity", self.counted("GET /sidecar/identity", self.handleIdentityByClient))
 	self.mux.HandleFunc(fakeApiInviteJoinRoute, self.counted(fakeApiInviteJoinRoute, self.handleInviteJoin))
 	self.mux.HandleFunc(FakeApiInviteJoinsRoute, self.counted(FakeApiInviteJoinsRoute, self.handleInviteJoins))
+	self.mux.HandleFunc(FakeApiRemovalPreviewRoute, self.counted(FakeApiRemovalPreviewRoute, self.handleRemovalPreview))
 	self.mux.HandleFunc(FakeApiWaitingRefuseRoute, self.counted(FakeApiWaitingRefuseRoute, self.handleWaitingRefuse))
 	self.mux.HandleFunc("GET /auth/refresh", self.counted("GET /auth/refresh", self.handleRefresh))
 }
@@ -444,11 +456,13 @@ func (self *FakeApi) NewAuthKey(args *FakeApiAuthKeyArgs) string {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.core.authKeys[bearer] = &fakeApiAuthKey{
-			networkId:  args.NetworkId,
-			usesLeft:   useCount,
-			expireTime: expireTime,
-			tagged:     args.Tagged,
-			ephemeral:  args.Ephemeral,
+			networkId:   args.NetworkId,
+			usesLeft:    useCount,
+			expireTime:  expireTime,
+			tagged:      args.Tagged || 0 < len(args.TagIds),
+			ephemeral:   args.Ephemeral,
+			tagIds:      fakeApiSortedIds(args.TagIds),
+			preApproved: args.PreApproved,
 		}
 	}()
 	if self.secretSink != nil {
@@ -614,10 +628,25 @@ func (self *FakeApi) hasBaseOne(request *http.Request, networkId sidecar.Id) boo
 	return err == nil && pin != nil && 1 <= pin.GetVersion()
 }
 
+// The client an earlier enrollment by the same key for the same ClientKey made, which stands and has not bound, nil for
+// none. Under stateLock.
+func (self *FakeApi) unboundEnrolledWithLock(args *fakeApiEnrollArgs) *fakeApiClient {
+	for _, client := range self.bearerClients {
+		clientId := client.clientId
+		if self.core.enrollAuthKeys[clientId] == args.AuthKey && bytes.Equal(self.core.enrollClientKeys[clientId], args.ClientPublicKey) &&
+			self.core.clientBindings[clientId] == nil && !self.removedClientIds[clientId] {
+			return client
+		}
+	}
+	return nil
+}
+
 // POST /network/enroll (§7.8): Public. An auth key's bearer, never one holding # (D-TEAM-22) or a urn_ key, mints a
 // top-level client of the key's network carrying the marks the request sends, records its ClientKey, and spends one
 // use. A strict_exp client outside preview_networks answers 403 not_preview, and a tagged or ephemeral key before
-// base 1 403 no_genesis. approval_state is pending: admission is the config repo's SidecarAdmit, not api's.
+// base 1 403 no_genesis. approval_state is pending: admission is the config repo's SidecarAdmit, not api's. A request
+// that names the same key and the same ClientKey as a client that has not bound is answered that client again, spending
+// nothing, as server's getUnboundEnrolledClient has it; its time bound is not modeled.
 func (self *FakeApi) handleEnroll(writer http.ResponseWriter, request *http.Request) {
 	args := &fakeApiEnrollArgs{}
 	if !self.readJson(writer, request, args) {
@@ -632,11 +661,17 @@ func (self *FakeApi) handleEnroll(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	now := self.clock.Now()
+	// the client an earlier try of this enrollment made
+	var enrolled *fakeApiClient
 	authKey := func() *fakeApiAuthKey {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		authKey := self.core.authKeys[args.AuthKey]
-		if authKey == nil || authKey.usesLeft <= 0 || !now.Before(authKey.expireTime) {
+		if authKey == nil || !now.Before(authKey.expireTime) {
+			return nil
+		}
+		enrolled = self.unboundEnrolledWithLock(args)
+		if authKey.usesLeft <= 0 && enrolled == nil {
 			return nil
 		}
 		copied := *authKey
@@ -657,6 +692,10 @@ func (self *FakeApi) handleEnroll(writer http.ResponseWriter, request *http.Requ
 	spent := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		enrolled = self.unboundEnrolledWithLock(args)
+		if enrolled != nil {
+			return true
+		}
 		authKey := self.core.authKeys[args.AuthKey]
 		if authKey == nil || authKey.usesLeft <= 0 {
 			return false
@@ -669,17 +708,23 @@ func (self *FakeApi) handleEnroll(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	clientId := sidecar.NewId()
+	deviceId := sidecar.NewId()
+	sessionId := sidecar.NewId()
+	if enrolled != nil {
+		clientId, deviceId, sessionId = enrolled.clientId, enrolled.deviceId, enrolled.sessionId
+	}
 	adminRefused := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.core.enrollClientKeys[clientId] = slices.Clone(ed25519.PublicKey(args.ClientPublicKey))
+		self.core.enrollAuthKeys[clientId] = args.AuthKey
 		return args.AdminRefused && !self.core.dropEnrollMarks
 	}()
 	token := self.mintClientToken(&fakeApiClient{
 		networkId:    authKey.networkId,
 		clientId:     clientId,
-		deviceId:     sidecar.NewId(),
-		sessionId:    sidecar.NewId(),
+		deviceId:     deviceId,
+		sessionId:    sessionId,
 		strictExp:    args.StrictExp,
 		adminRefused: adminRefused,
 		tagged:       authKey.tagged,
@@ -688,7 +733,7 @@ func (self *FakeApi) handleEnroll(writer http.ResponseWriter, request *http.Requ
 	})
 	closeCode := ""
 	if authKey.ephemeral {
-		// what an ephemeral device ends itself with; no other device's answer has one
+		// what an ephemeral device ends itself with, returned only here (§7.7); no other device's answer has one
 		closeCode = "synthetic-close-" + clientId.String()
 	}
 	fakeApiWriteJson(writer, http.StatusOK, &fakeApiEnrollResult{
@@ -944,8 +989,9 @@ func (self *FakeApi) handleRemoveClient(writer http.ResponseWriter, request *htt
 // naming the caller's network and its subject a sidecar of that network, and never reason unpaired, which leaves the
 // device a client (D-ACL-29). It turns the subject's identity revoked and removes every client bound to it, and their
 // children, at once. Server's rule that the subject is of the caller's member or the caller an Owner, Admin or IT admin
-// by api's rows is server's (question storage-plan-remove-client-signed); this api holds no member rows. Answers the
-// refusal's message, "" when it removed.
+// by api's rows is server's (question storage-plan-remove-client-signed); this api holds no member rows. So are its rule
+// on a caller that came by an auth key, and what else a removal ends of the subject's sign-in (owner decision 1592): this
+// api holds no sign-ins. Answers the refusal's message, "" when it removed.
 func (self *FakeApi) removeSigned(client *fakeApiClient, signedBytes []byte) string {
 	if !self.LocalStore(client.networkId) {
 		return "A signed removal is taken only for a network whose log is in a local store."

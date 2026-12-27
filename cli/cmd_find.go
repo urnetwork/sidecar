@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -29,6 +31,7 @@ func runUrFind(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params := struct {
 		sidecar.FileFindArgs
 		Network string `json:"network,omitempty"`
+		From    string `json:"from,omitempty"`
 	}{Network: urOptionString(options, "--network")}
 	params.Query = strings.Join(urOptionStrings(options, "<words>"), " ")
 	params.Pattern = urOptionString(options, "--pattern")
@@ -46,27 +49,23 @@ func runUrFind(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		params.Limit = limit
 	}
+	// The folder the person is in is the one they most likely mean.
+	if folder, err := os.Getwd(); err == nil {
+		if folder, err = filepath.EvalSymlinks(folder); err == nil {
+			params.From = filepath.ToSlash(folder)
+		}
+	}
 	var out sidecar.FileFindResult
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodFind, &params, false, &out); err != nil {
 		return err
 	}
-	show := func(file *sidecar.FileFindMatch) {
-		name := file.Path
-		if file.Kind == "folder" {
-			name += "/"
-		}
-		if file.Why != "" {
-			name += " — " + file.Why
-		}
-		fmt.Fprintln(cli.stdout, urSearchSafe(name))
-	}
-	for _, file := range out.Files {
-		show(file)
+	for _, line := range out.Lines() {
+		fmt.Fprintln(cli.stdout, urSearchSafe(line))
 	}
 	if 0 < len(out.Deleted) {
 		fmt.Fprintln(cli.stdout, "From deleted mail:")
-		for _, file := range out.Deleted {
-			show(file)
+		for _, line := range (&sidecar.FileFindResult{Files: out.Deleted}).Lines() {
+			fmt.Fprintln(cli.stdout, urSearchSafe(line))
 		}
 		if more := out.DeletedCount - len(out.Deleted); 0 < more {
 			fmt.Fprintf(cli.stderr, "%d more from deleted mail.\n", more)
@@ -75,8 +74,8 @@ func runUrFind(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if out.Remaining > 0 {
 		fmt.Fprintf(cli.stderr, "%d more. Narrow the search.\n", out.Remaining)
 	}
-	if out.Withheld > 0 {
-		fmt.Fprintf(cli.stderr, "%d untrusted results withheld.\n", out.Withheld)
+	if withheld := out.WithheldLine(); withheld != "" {
+		fmt.Fprintln(cli.stderr, withheld)
 	}
 	for _, gap := range out.Coverage {
 		fmt.Fprintln(cli.stderr, urSearchSafe(gap))

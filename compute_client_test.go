@@ -9,6 +9,7 @@ package sidecar
 // compute_client_push_test.go. The loop runs on a clock the test moves, so no test sleeps.
 
 import (
+	"bytes"
 	"context"
 	cryptorand "crypto/rand"
 	"encoding/json"
@@ -40,6 +41,15 @@ type testComputeHost struct {
 	identity  *SidecarIdentity
 	actions   []*SidecarAction
 	authorize func(action *SidecarAction) error
+	// the raises the gate says it filed for approval
+	filed []*StoredCanonicalAction
+}
+
+// See computeBudgetRaiseFiler.
+func (self *testComputeHost) filedBudgetRaises(args *ComputeBudgetRaiseArgs) []*StoredCanonicalAction {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.filed)
 }
 
 // The Checkout host the tests' settings allow, in place of Stripe's own (CODESTYLE's test data rule).
@@ -92,9 +102,11 @@ func (self *testComputeHost) SealActionDetail5(ctx context.Context, clear *proto
 	return NewSealedCanonicalAction5(clear, detail, evsTestRepoKey(evsTestId("compute config repo"), 1), self.networkId, cryptorand.Reader)
 }
 
-// Nothing was filed with a host whose gate the test scripts.
-func (self *testComputeHost) FiledActionDetail5(clear *protocol.CanonicalAction, detail *protocol.CanonicalActionDetail5, runId *Id, agentId *Id) (*StoredCanonicalAction, error) {
-	return nil, nil
+// Opens a detail it sealed.
+func (self *testComputeHost) OpenActionDetail5(action *StoredCanonicalAction) (*protocol.CanonicalActionDetail5, error) {
+	return OpenCanonicalActionDetail5(action, self.networkId, func(generation uint64) *EvsRepoKey {
+		return evsTestRepoKey(evsTestId("compute config repo"), generation)
+	})
 }
 
 // What the gate saw.
@@ -290,21 +302,10 @@ func requireTestRecentComputeRefusal(t *testing.T, encoded string, err error, co
 	}
 }
 
-// Names the table case a test failed in. Defer the returned func at the top of the case: it runs even when the case
-// stops the test with t.Fatal, so a failure says which case it came from.
-func testComputeCase(t *testing.T, name string) func() {
-	failedBefore := t.Failed()
-	return func() {
-		if !failedBefore && t.Failed() {
-			t.Logf("the failure above is in the case %q", name)
-		}
-	}
-}
-
 func TestComputeSpendRecentWindow(t *testing.T) {
 	for _, by := range []ComputeSpendBy{ComputeSpendByMember, ComputeSpendByAgent} {
 		func() {
-			defer testComputeCase(t, string(by))()
+			defer nameTestCase(t, string(by))()
 			days := make([]*ComputeSpendFigures, 30)
 			for i := range days {
 				days[i] = &ComputeSpendFigures{}
@@ -351,7 +352,7 @@ func TestComputeSpendRecentWindow(t *testing.T) {
 func TestComputeSpendRecentNegotiatesOlderServer(t *testing.T) {
 	for _, width := range []int{7, 30, 14} {
 		func() {
-			defer testComputeCase(t, strconv.Itoa(width))()
+			defer nameTestCase(t, strconv.Itoa(width))()
 			answer := testRecentComputeSpendBody(t, ComputeSpendByMember, width)
 			transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
 				computeSpendRoute: func(request *http.Request, body []byte) (int, string) {
@@ -426,7 +427,7 @@ func TestComputeSpendRecentRefusalsAndMalformedReplies(t *testing.T) {
 		{name: "repeated total", status: http.StatusOK, body: strings.Replace(withLine, `"total":`, `"total":{},"total":`, 1), calls: 1},
 	} {
 		func() {
-			defer testComputeCase(t, c.name)()
+			defer nameTestCase(t, c.name)()
 			transport := answerWith(c.status, c.body)
 			client, _, _ := newTestRecentComputeClient(t, transport)
 			encoded, err := client.SpendRecentJSON(t.Context(), ComputeSpendByMember)
@@ -460,7 +461,7 @@ func TestComputeSpendRecentRefusalsAndMalformedReplies(t *testing.T) {
 	}
 	for _, retryAfter := range []string{"1", "0", "invalid"} {
 		func() {
-			defer testComputeCase(t, "retry header "+retryAfter)()
+			defer nameTestCase(t, "retry header "+retryAfter)()
 			transport := &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
 				header := http.Header{}
 				header.Set("Retry-After", retryAfter)
@@ -483,7 +484,7 @@ func TestComputeSpendRecentRefusalsAndMalformedReplies(t *testing.T) {
 func TestComputeSpendRecentScopeAndCancellation(t *testing.T) {
 	for _, change := range []string{"cancel", "replace bearer", "bearer ABA", "replace in-memory generation", "late success"} {
 		func() {
-			defer testComputeCase(t, change)()
+			defer nameTestCase(t, change)()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var host *testComputeHost
@@ -526,7 +527,7 @@ func TestComputeSpendRecentScopeAndCancellation(t *testing.T) {
 		}()
 	}
 	func() {
-		defer testComputeCase(t, "a bearer for another member is never sent")()
+		defer nameTestCase(t, "a bearer for another member is never sent")()
 		transport := answerWith(http.StatusOK, testRecentComputeSpendBody(t, ComputeSpendByMember, 30))
 		client, host, _ := newTestRecentComputeClient(t, transport)
 		host.api.SetByJwt(testClientJwt(fmt.Sprintf(`{"network_id":%q,"client_id":%q}`, host.networkId, NewId())))
@@ -559,7 +560,7 @@ func newTestRecentComputeSidecar(t *testing.T) (*Sidecar, *sidecarIdentityKeys) 
 func TestComputeSpendRecentUsesCommittedIdentity(t *testing.T) {
 	for _, phase := range []string{"stable binding", "before transport", "before legacy retry", "before successful reply", "while naming the reply"} {
 		func() {
-			defer testComputeCase(t, phase)()
+			defer nameTestCase(t, phase)()
 			core, keys := newTestRecentComputeSidecar(t)
 			instance := core.instance
 			identity := core.Identity()
@@ -945,17 +946,6 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 		!autoRenew.Monthly.On || autoRenew.Monthly.Credits != 25 || autoRenew.Monthly.Market != ComputeMarketAppStore {
 		t.Errorf("the balance's renewal status: %+v, %v", autoRenew, err)
 	}
-	for _, mode := range []ComputeAutoRenewMode{ComputeAutoRenewThreshold, ComputeAutoRenewMonthly} {
-		for _, on := range []bool{true, false} {
-			change := &ComputeAutoRenewChange{Mode: mode, On: on}
-			if answer, err := client.SetAutoRenew(ctx, change); answer != nil || !errors.Is(err, ErrSidecarApiArgs) {
-				t.Errorf("the client did not refuse a renewal change: %+v, %v", answer, err)
-			}
-			if answer, err := host.computeApi().ComputeSetAutoRenew(ctx, change); answer != nil || !errors.Is(err, ErrSidecarApiArgs) {
-				t.Errorf("the API did not refuse a renewal change: %+v, %v", answer, err)
-			}
-		}
-	}
 	charges, err := client.Charges(ctx, "")
 	if err != nil || len(charges.Charges) != 1 || charges.NextCursor != "page-2" {
 		t.Fatalf("charges %+v, %v", charges, err)
@@ -1063,12 +1053,6 @@ func TestComputeClientRefusesArgumentsUnsent(t *testing.T) {
 			t.Errorf("code %q: %v", code, err)
 		}
 	}
-	for _, change := range []*ComputeAutoRenewChange{nil, {Mode: "weekly"}, {Mode: ComputeAutoRenewThreshold, Credits: 50},
-		{Mode: ComputeAutoRenewMonthly, Credits: 30}, {Mode: ComputeAutoRenewMonthly, PackCredits: 20}, {Mode: ComputeAutoRenewThreshold, BelowNanoUsd: -1}} {
-		if _, err := client.SetAutoRenew(ctx, change); !errors.Is(err, ErrSidecarApiArgs) {
-			t.Errorf("change %+v: %v", change, err)
-		}
-	}
 	for _, month := range []string{"", "2026-13", "2026-1", "November"} {
 		if _, err := client.Statement(ctx, month); !errors.Is(err, ErrSidecarApiArgs) {
 			t.Errorf("month %q: %v", month, err)
@@ -1103,6 +1087,7 @@ func TestComputeClientRefusesAnswersOutOfShape(t *testing.T) {
 	}{
 		{name: "no state", route: "GET /compute/balance", answer: `{"available_nano_usd":1,"held_nano_usd":0,"balance_nano_usd":1,"version":1,"may_buy":true,"sales_open":true,"update_time_ms":1}`},
 		{name: "a state no one names", route: "GET /compute/balance", answer: testComputeBalanceBody("frozen", 1, "")},
+		{name: "a month due with no price", route: "GET /compute/balance", answer: testComputeBalanceBody(ComputeAccountStateActive, 1, `,"months_due":[{"enclave_id":"01935f00-0000-7000-8000-00000000002e","need_nano_usd":0,"period_end_ms":1795786200000}]`)},
 		{name: "a negative hold", route: "GET /compute/balance", answer: strings.Replace(testComputeBalanceBody(ComputeAccountStateActive, 1, ""), `"held_nano_usd":250000000`, `"held_nano_usd":-1`, 1)},
 		{name: "an off reason in prose", route: "GET /compute/balance", answer: testComputeBalanceBody(ComputeAccountStateActive, 1, `,"auto_renew":{"threshold":{"on":false,"off_reason":"Your card was declined."}}`)},
 		{name: "a url to another host", route: "POST /compute/checkout", answer: `{"url":"https://checkout.example/pay","expire_time_ms":1}`,
@@ -1270,6 +1255,47 @@ func TestComputeRaiseBudgetFilesKind21(t *testing.T) {
 		t.Errorf("stored %+v", stored.Action)
 	}
 
+	// asked again, by the app, ur's poll or Codex, it is the raise the person decides on, and another amount is not
+	func() {
+		host.stateLock.Lock()
+		defer host.stateLock.Unlock()
+		host.filed = []*StoredCanonicalAction{stored}
+	}()
+	more := *args
+	more.AmountNanoUsd += 1
+	for _, again := range []*ComputeBudgetRaiseArgs{args, &more} {
+		if _, err := client.RaiseBudget(ctx, again); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if actions := host.authorized(); len(actions) != 3 || !bytes.Equal(actions[1].Canonical, stored.Bytes) || bytes.Equal(actions[2].Canonical, stored.Bytes) {
+		t.Fatalf("%d actions: a raise asked again must be the one filed, and another raise its own", len(actions))
+	}
+
+	// an approval spent on a raise the broker refused raised nothing, and of one it never answered nobody knows
+	refusal := &ComputeServiceError{Status: http.StatusServiceUnavailable, Code: "unavailable"}
+	for _, outcome := range []*SidecarOutcome{
+		{State: ApprovalOutcomeNotDone, Err: refusal},
+		{State: ApprovalOutcomeNotDone},
+		{State: ApprovalOutcomeUncertain, Err: refusal},
+		{State: ApprovalOutcomeUncertain},
+	} {
+		host.authorize = func(action *SidecarAction) error {
+			action.Outcome = outcome
+			return nil
+		}
+		result, err := client.RaiseBudget(ctx, args)
+		if outcome.State == ApprovalOutcomeUncertain {
+			if err != nil || result.Outcome != ComputeBudgetRaiseUncertain || result.spentApprovalId != nil {
+				t.Errorf("a raise that nothing answered: %+v, %v", result, err)
+			}
+			continue
+		}
+		if result != nil || !errors.Is(err, ErrComputeBudgetRaiseNotDone) || outcome.Err != nil && !errors.Is(err, refusal) {
+			t.Errorf("a raise that came to %s: %+v, %v", outcome.State, result, err)
+		}
+	}
+
 	// as the gate passes one: its outcome on the action
 	host.authorize = func(action *SidecarAction) error {
 		action.Outcome = &SidecarOutcome{State: ApprovalOutcomeDone}
@@ -1279,6 +1305,51 @@ func TestComputeRaiseBudgetFilesKind21(t *testing.T) {
 	result, err = client.RaiseBudget(ctx, &ComputeBudgetRaiseArgs{GrantId: &grantId, Period: "month", AmountNanoUsd: 2, CurrentNanoUsd: 1})
 	if err != nil || result.Outcome != ComputeBudgetRaiseDone || result.ApprovalId != nil {
 		t.Errorf("a passed raise %+v, %v", result, err)
+	}
+}
+
+// A host whose one gateway grant's calls are charged to agentId.
+type testGrantComputeHost struct {
+	*testComputeHost
+	grantId Id
+	agentId Id
+}
+
+// See computeGrantAgents.
+func (self *testGrantComputeHost) gatewayGrantAgentId(grantId Id) (Id, error) {
+	if grantId != self.grantId {
+		return Id{}, errors.New("no such grant")
+	}
+	return self.agentId, nil
+}
+
+// A gateway grant's raise names its agent in the clear field the broker reads, whose budgets the broker then lifts, and
+// the grant in the sealed detail alone. One of a grant that does not stand is never filed (QD-1436).
+func TestGrantRaiseNamesItsAgent(t *testing.T) {
+	registered := computeBudgetRaiseEffectSource
+	t.Cleanup(func() { computeBudgetRaiseEffectSource = registered })
+	computeBudgetRaiseEffectSource = func(client *ComputeClient, action *StoredCanonicalAction) SidecarEffect {
+		return &testComputeEffect{}
+	}
+	host := &testGrantComputeHost{testComputeHost: newTestComputeHost(t, testComputeApi(nil)), grantId: NewId(), agentId: NewId()}
+	client, err := NewComputeClient(&ComputeClientArgs{Host: host, manual: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	args := &ComputeBudgetRaiseArgs{GrantId: &host.grantId, Period: "day", AmountNanoUsd: 2, CurrentNanoUsd: 1}
+	stored, _, err := client.BudgetRaiseAction(t.Context(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(stored.Action.GetBudget().GetAgentId(), host.agentId.Bytes()) || len(stored.Action.GetSealedDetail()) == 0 ||
+		bytes.Contains(stored.Bytes, host.grantId.Bytes()) {
+		t.Fatalf("the grant's raise is %+v", stored.Action)
+	}
+	unknown := NewId()
+	args.GrantId = &unknown
+	if _, err := client.RaiseBudget(t.Context(), args); !errors.Is(err, ErrComputeBudgetRaiseInvalid) || len(host.authorized()) != 0 {
+		t.Fatalf("a raise of a grant that does not stand: %v, %d filed", err, len(host.authorized()))
 	}
 }
 

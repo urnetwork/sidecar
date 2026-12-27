@@ -461,6 +461,7 @@ type testPageOverlayNetwork struct {
 	links     []*bridge.BridgeRuleEntry
 	dedicated []*bridge.BridgeRuleEntry
 	targets   []Id
+	names     map[string]uint32
 	err       error
 	changed   []func()
 }
@@ -498,7 +499,7 @@ func (self *testPageOverlayNetwork) Compile(ctx context.Context, sidecarId Id) (
 	if err != nil {
 		return nil, err
 	}
-	return &BridgeCompiled{State: &bridge.BridgeState{Rules: rules}, LinkTargets: slices.Clone(self.targets)}, nil
+	return &BridgeCompiled{State: &bridge.BridgeState{Rules: rules, Names: self.names}, LinkTargets: slices.Clone(self.targets)}, nil
 }
 
 func (self *testPageOverlayNetwork) Binding(ctx context.Context, sidecarId Id, clientId Id) ([]byte, error) {
@@ -1126,6 +1127,9 @@ func TestPageWitnessStopsSealing(t *testing.T) {
 	// with none standing every source answers nothing
 	if sources.Pin() != nil || sources.Vetoes() != nil || sources.GenHeads(NewId()) != nil || sources.GroupHeads(NewId()) != nil || sources.RefHeads(NewId()) != nil {
 		t.Error("a page with no replica answered a pin")
+	}
+	if own, peers := sources.VetoOrigins(); own != nil || peers != nil {
+		t.Error("a page with no replica answered a veto")
 	}
 	witness.close()
 	if err := running.headSealAllowed(groupId); err != nil {

@@ -26,17 +26,17 @@ type testUrAdminVersioningTarget struct {
 	carriedCalls int
 }
 
-func (self *testUrAdminVersioningTarget) versioningRules() (*protocol.VersioningRules, bool, error) {
+func (self *testUrAdminVersioningTarget) versioningRules(network string) (*protocol.VersioningRules, bool, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.rules, true, nil
 }
 
-func (self *testUrAdminVersioningTarget) saveVersioningRules(ctx context.Context, rules *protocol.VersioningRules) ([]*sidecar.ConfigLeftOutRecord, error) {
+func (self *testUrAdminVersioningTarget) saveVersioningRules(ctx context.Context, network string, rules *protocol.VersioningRules) ([]*sidecar.ConfigLeftOutRecord, error) {
 	return nil, errors.New("no save in this test")
 }
 
-func (self *testUrAdminVersioningTarget) carriedConfigRecords(ctx context.Context) ([]*sidecar.ConfigCarriedRecord, error) {
+func (self *testUrAdminVersioningTarget) carriedConfigRecords(ctx context.Context, network string) ([]*sidecar.ConfigCarriedRecord, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.carriedCalls += 1

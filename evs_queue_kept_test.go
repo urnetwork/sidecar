@@ -61,7 +61,7 @@ func (self *evsQueueTestWriter) takePushes() {
 }
 
 // Refuses the next push alone, for good.
-func (self *evsQueueTestWriter) refuseNext(code protocol.EvsRefusalCode) {
+func (self *evsQueueTestWriter) refuseNextWith(code protocol.EvsRefusalCode) {
 	status, _ := EvsRefusalStatus(code)
 	self.server.stateLock.Lock()
 	defer self.server.stateLock.Unlock()
@@ -347,6 +347,8 @@ func TestEvsQueueKeepsADepositTheStoreRefuses(t *testing.T) {
 				if err := writer.test.client.DeliverQueue(t.Context()); err == nil {
 					t.Fatal("delivered to a store that can't answer")
 				}
+				// while evs may still take the statement by its time, no refusal of a replay counts
+				writer.test.clock.advance(2*evsQueueStatementPostBound + time.Minute)
 			}
 			gate.refuse(&scope, true)
 			for range writer.test.client.settings.QueueFailureCount {
@@ -540,7 +542,7 @@ func TestEvsQueueKeepsARefusedMessage(t *testing.T) {
 	writer := world.writer
 	result, queueId, signed := world.queue()
 	writer.holder.comeBack()
-	writer.refuseNext(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	writer.refuseNextWith(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -599,7 +601,7 @@ func TestEvsQueueKeepsWhatTheStoreRefuses(t *testing.T) {
 			refusedId := writer.queue(t, "out/a.txt", content, 1, func(args *EvsWriteArgs) { args.EffectKey = "a use" })
 			nextId := writer.queue(t, "out/b.txt", []byte("b"), 2, nil)
 			writer.holder.comeBack()
-			writer.refuseNext(code)
+			writer.refuseNextWith(code)
 			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -638,7 +640,7 @@ func TestEvsQueueKeepsWhatTheStoreRefuses(t *testing.T) {
 			writer.kept(t, 0)
 			writer.restart(t)
 			writer.holder.comeBack()
-			writer.refuseNext(code)
+			writer.refuseNextWith(code)
 			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -672,7 +674,7 @@ func TestEvsQueueSendsNothingAgainOverANewerVersion(t *testing.T) {
 	writer.holder.goAway()
 	refusedId := writer.queue(t, "out/a.txt", []byte("older"), 1, nil)
 	writer.holder.comeBack()
-	writer.refuseNext(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	writer.refuseNextWith(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 	if err := client.DeliverQueue(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -719,7 +721,7 @@ func TestEvsQueueSendsAgainAtTheStoreItReachesNow(t *testing.T) {
 	writer.holder.goAway()
 	refusedId := writer.queue(t, "out/a.txt", []byte("two"), 1, nil)
 	writer.holder.comeBack()
-	writer.refuseNext(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	writer.refuseNextWith(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 	if err := client.DeliverQueue(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -880,7 +882,7 @@ func TestEvsQueueRefusesAWriteItHasNoRoomFor(t *testing.T) {
 	client = writer.test.client
 	client.settings.QueueByteCount = 8000
 	writer.holder.comeBack()
-	writer.refuseNext(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	writer.refuseNextWith(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 	if err := client.DeliverQueue(t.Context()); err != nil {
 		t.Fatal(err)
 	}

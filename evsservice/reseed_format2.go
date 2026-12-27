@@ -3,7 +3,6 @@
 // 2's parsers (EvsCheckStoredPayload, EvsCheckStoredPart, EvsCheckStoredSeal), with format 2's rules beside the mode's
 // own (reseed.go). A format-1 instance answers it 409 FORMAT_UNSUPPORTED {needs_format: 2}, recording nothing.
 //
-//	gate      §19.11's format2 gate admits the repo's network, else 409 VERSIONING, refusing nothing
 //	refs      format 2's 5c as the push route runs it (check_versioning.go, check_cut.go, check_drop.go), at the
 //	          statement's own auth pin, and a DROP's consent and a cancel's window at the statement's time less 5b's
 //	          bound, the earliest evs could have judged it, so no DROP or cancel that committed is refused when
@@ -26,6 +25,9 @@
 //	fence     5h's DROPPED fence is not run: a re-seed replays, ref after ref, a history the fence already held, so a
 //	          version of one ref citing what another ref's DROP lists is kept by the re-run job's mark, never refused
 //
+//	dropped   what a DROP took of a push, which a mirror of a store that ran its job no longer holds, is proven by the
+//	          DROP the call carries with the push (reseed_dropped.go)
+//
 // DROP pushes replay with the rest of history: step 8 appends each to the drop table as a commit does, and the job
 // runs again from its signed state (EVSB-M10-03).
 //
@@ -41,6 +43,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -68,9 +71,6 @@ func (self *pushAttempt) checkReseedFormat2(view *PushView) *EvsCheckRefusal {
 		refusal := newEvsCheckRefusal(EvsCheckReasonFormatUnsupported, "a format-2 re-seed at a format-1 instance")
 		refusal.NeedsFormat = sidecar.EvsRepoFormat2
 		return refusal
-	}
-	if !self.engine.format2.Admits(self.networkId) {
-		return newEvsCheckRefusal(EvsCheckReasonFormat2Gate, "a format-2 re-seed from a network outside the format2 gate")
 	}
 	judged := *view
 	judged.Format2Rules = nil
@@ -322,5 +322,12 @@ func evsCitationsWith(view *PushView, staged map[[sha256.Size]byte]bool, uploads
 	}
 	sources.Staged = staged
 	sources.VersionlessUploads = uploads
+	// a version a DROP took names nothing evs can read, nor does the base of one written on it (reseed_dropped.go)
+	citations = slices.DeleteFunc(citations, func(citation *sidecar.EvsCitation) bool {
+		if _, elided := sidecar.EvsElidedEntrySha256(citation.Version); elided {
+			return true
+		}
+		return evsCitesElided(view, citation.TokenPath)
+	})
 	return citations, sources, nil
 }

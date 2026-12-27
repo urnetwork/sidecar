@@ -12,6 +12,7 @@ import (
 	"crypto/hpke"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -323,5 +324,53 @@ func TestDeviceSealHoldReplacedOnlyByFullSync(t *testing.T) {
 	}
 	if held := desktop.heldHex(); slices.Contains(held, hex.EncodeToString(secondKey.sha256)) {
 		t.Errorf("the hold names an erased key: %v", held)
+	}
+}
+
+// A repo whose device was removed before evs placed it stands in the log until somebody deletes it, and holds no entry. The
+// keeper passes over it as the lists do: a full sync beside it answers no error, and the hold lets go of a ReaderKey that no
+// entry names any more. A repo that only does not answer now keeps the hold as it was.
+func TestDeviceSealHoldPassesOverARepoNobodyMakes(t *testing.T) {
+	ctx := t.Context()
+	world := newTestDeviceSealWorld(t)
+	member := NewId()
+	desktop := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
+	first, dead := world.newRepo(member), world.newRepo(member)
+	answers := func(err error) {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.repos[dead].readErr = err
+	}
+	desktop.save(first, "public-client.example", DeviceSealPlatformAny, []byte("the first token of every device"))
+	firstKey := desktop.newestKey()
+	if err := desktop.keeper.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	secondKey := desktop.newReaderKey()
+	both := []string{hex.EncodeToString(firstKey.sha256), hex.EncodeToString(secondKey.sha256)}
+	slices.Sort(both)
+
+	away := errors.New("evs is away")
+	answers(away)
+	for range 2 {
+		if err := desktop.keeper.Sync(ctx); !errors.Is(err, away) {
+			t.Fatalf("a sync beside a repo that did not answer: %v", err)
+		}
+	}
+	if held := desktop.heldHex(); !slices.Equal(held, both) {
+		t.Fatalf("the hold after a sync that left a repo unread: %v", held)
+	}
+
+	for _, err := range []error{fmt.Errorf("%w: %w", errDeviceSealRepoAbandoned, ErrGkmKeyMissing), errGkmGroupUnformed} {
+		if err := desktop.holdReaderKeys([][]byte{firstKey.sha256, secondKey.sha256}); err != nil {
+			t.Fatal(err)
+		}
+		answers(err)
+		if syncErr := desktop.keeper.Sync(ctx); syncErr != nil {
+			t.Errorf("a sync beside a repo that ended with %v: %v", err, syncErr)
+		}
+		if held := desktop.heldHex(); !slices.Equal(held, []string{hex.EncodeToString(secondKey.sha256)}) {
+			t.Errorf("the hold beside a repo that ended with %v: %v", err, held)
+		}
 	}
 }

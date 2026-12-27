@@ -26,11 +26,19 @@ type workspaceNamesScan struct {
 	names       map[string]*fileCandidate
 	ignores     map[string][]byte
 	roots       map[string]bool
+
+	// The rows that a walk keeps where their files are as they were, nil to read each file anew.
+	old *workspaceSnapshot
+	// Told how many names a walk has passed so far, at every progressStep of them. Nil for nobody.
+	progress     func(int)
+	progressStep int
+	passed       int
 }
 
 // A scan that has read nothing.
 func (self *harnessWorkspace) newNamesScan() *workspaceNamesScan {
-	return &workspaceNamesScan{workspace: self, format: DefaultIndexFormatSettings(), ignoreLimit: DefaultFileFindSettings().IgnoreFileByteCount,
+	find := DefaultFileFindSettings()
+	return &workspaceNamesScan{workspace: self, format: DefaultIndexFormatSettings(), ignoreLimit: find.IgnoreFileByteCount, progressStep: find.ProgressNameCount,
 		names: map[string]*fileCandidate{}, ignores: map[string][]byte{}, roots: map[string]bool{}}
 }
 
@@ -108,6 +116,14 @@ func (self *workspaceNamesScan) readAs(name string, info fs.FileInfo) error {
 	return nil
 }
 
+// The row that name had before this scan, nil for none.
+func (self *workspaceNamesScan) standing(name string) *fileCandidate {
+	if self.old == nil {
+		return nil
+	}
+	return self.old.paths[name]
+}
+
 // Reads held and everything beneath it, passing over what goes meanwhile.
 func (self *workspaceNamesScan) walk(held string) error {
 	return fs.WalkDir(self.workspace.walkFS(), held, func(name string, entry fs.DirEntry, err error) error {
@@ -132,12 +148,23 @@ func (self *workspaceNamesScan) walk(held string) error {
 			}
 			return nil
 		}
+		if self.passed += 1; self.progress != nil && 0 < self.progressStep && self.passed%self.progressStep == 0 {
+			self.progress(self.passed)
+		}
 		info, err := entry.Info()
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		if err != nil {
 			return err
+		}
+		if previous := self.standing(name); previous.unchanged(info) {
+			// The row still holds, and a find need not lay it out again.
+			if data, ok := self.old.ignores[name]; ok {
+				self.ignores[name] = data
+			}
+			self.names[name] = previous
+			return nil
 		}
 		return self.read(name, info)
 	})
@@ -146,18 +173,27 @@ func (self *workspaceNamesScan) walk(held string) error {
 // A directory listing is permitted only on the mutation or rescan side
 // of the index. A file search takes a snapshot and has no root handle.
 func (self *harnessWorkspace) rescanNames(held string) error {
-	self.namesGate.Lock()
-	defer self.namesGate.Unlock()
-	return self.rescanNamesWithGate(held)
+	return self.rescanNamesWith(held, nil)
 }
 
-// rescanNames beneath the names' gate.
-func (self *harnessWorkspace) rescanNamesWithGate(held string) error {
+// As rescanNames, telling progress how many names it has passed so far.
+func (self *harnessWorkspace) rescanNamesWith(held string, progress func(int)) error {
+	self.namesGate.Lock()
+	defer self.namesGate.Unlock()
+	return self.rescanNamesWithGate(held, progress)
+}
+
+// rescanNamesWith beneath the names' gate.
+func (self *harnessWorkspace) rescanNamesWithGate(held string, progress func(int)) error {
 	read := self.namesSurvey.begin(clockOrReal(self.clock).Now())
 	old := self.names.snapshot()
 	scan := self.newNamesScan()
+	scan.old, scan.progress = old, progress
 	if err := scan.walk(held); err != nil {
 		return harnessWorkspaceError(err)
+	}
+	if progress != nil {
+		progress(scan.passed)
 	}
 	scan.publish(old, func(name string) bool { return held == "." || name == held || strings.HasPrefix(name, held+"/") })
 	if held == "." {
@@ -176,7 +212,7 @@ func (self *harnessWorkspace) refreshNames(changed map[string]bool) error {
 	self.namesGate.Lock()
 	defer self.namesGate.Unlock()
 	if self.container != nil || self.namesSurvey.due(clockOrReal(self.clock).Now(), self.recountInterval) {
-		return self.rescanNamesWithGate(".")
+		return self.rescanNamesWithGate(".", nil)
 	}
 	if len(changed) == 0 {
 		return nil
@@ -184,7 +220,7 @@ func (self *harnessWorkspace) refreshNames(changed map[string]bool) error {
 	if err := self.readChangedNames(changed); err != nil {
 		// something else is changing the tree at the same time
 		self.namesSurvey.forget()
-		return self.rescanNamesWithGate(".")
+		return self.rescanNamesWithGate(".", nil)
 	}
 	return nil
 }
@@ -328,7 +364,11 @@ func (self *workspaceNamesScan) publish(old *workspaceSnapshot, inside func(stri
 		}
 	}
 	for name, row := range names {
-		if previous := old.paths[name]; previous != nil && previous.info != nil && os.SameFile(row.info, previous.info) {
+		previous := old.paths[name]
+		if previous == row {
+			continue
+		}
+		if previous != nil && previous.info != nil && os.SameFile(row.info, previous.info) {
 			row.retainFileIdentity(previous)
 			continue
 		}
@@ -357,14 +397,16 @@ func (self *workspaceNames) publishScan(old *workspaceSnapshot, names map[string
 	}
 	for name, previous := range old.paths {
 		if inside(name) && names[name] == nil && self.paths[name] == previous {
+			self.changedWithLock(name)
 			delete(self.paths, name)
 			delete(self.ignores, name)
 		}
 	}
 	for name, row := range names {
-		if self.paths[name] != old.paths[name] {
+		if self.paths[name] != old.paths[name] || self.paths[name] == row {
 			continue
 		}
+		self.changedWithLock(name)
 		self.paths[name] = row
 		if data, ok := ignores[name]; ok {
 			self.ignores[name] = data
@@ -373,19 +415,33 @@ func (self *workspaceNames) publishScan(old *workspaceSnapshot, names map[string
 		}
 	}
 	for name := range self.gitRoots {
-		if inside(name) {
+		if inside(name) && !roots[name] {
+			self.rules++
 			delete(self.gitRoots, name)
 		}
 	}
 	for name := range roots {
+		if !self.gitRoots[name] {
+			self.rules++
+		}
 		self.gitRoots[name] = true
 	}
+}
+
+// Whether info is of the very file this row was made from, with the size and time it had. A link names a target that
+// neither tells of, and a row a tool published without a file has nothing to compare.
+func (self *fileCandidate) unchanged(info fs.FileInfo) bool {
+	return self != nil && self.info != nil && info.Mode() == self.info.Mode() && (info.IsDir() || info.Mode().IsRegular()) &&
+		os.SameFile(info, self.info) && info.Size() == self.info.Size() && info.ModTime().Equal(self.info.ModTime())
 }
 
 // Carry the publication time and digest over a metadata-only rescan, including a rename.
 // A changed size or modification time makes that digest unavailable.
 func (self *fileCandidate) retainFileIdentity(previous *fileCandidate) {
-	self.file.FileId = previous.file.FileId
+	self.file.FileId, self.file.Former = previous.file.FileId, previous.file.Former
+	if previous.file.Path != self.file.Path {
+		self.file.movedFrom(previous.file, DefaultFileFindSettings().FormerNameCount)
+	}
 	if self.info.Mode().IsRegular() && previous.info.Size() == self.info.Size() && previous.info.ModTime().Equal(self.info.ModTime()) {
 		self.file.ChangedSeconds = previous.file.ChangedSeconds
 		self.digest = previous.digest

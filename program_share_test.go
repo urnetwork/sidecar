@@ -92,13 +92,16 @@ type testShareWorld struct {
 	created time.Time
 	body    *sidecar.RecordBodySettings
 	shares  *sidecar.ProgramShares
+	// how often the shares said that one was made
+	madeCount int
 }
 
 // A world whose program has two agents and an edge, observed as a Prompt's first version, under anyone.
 func newTestShareWorld(t *testing.T) *testShareWorld {
 	t.Helper()
 	records := newTestRecordWorld(t)
-	world := newTestShareDevice(t, records, records.device(true))
+	device, _ := records.eraserDevice() // its person may erase from the vault
+	world := newTestShareDevice(t, records, device)
 	program := testVaultProgram()
 	program.Agents = append(program.Agents, sidecar.ProgramAgent{Spec: sidecar.HarnessAgentSpec{
 		Name: "helper", Model: "example-model", Profile: sidecar.HarnessProfileLocal, Instructions: "Help with the example.\n",
@@ -141,6 +144,7 @@ func (self *testShareWorld) open() {
 		Policy: func() (protocol.ProgramsShareMode, error) {
 			return self.policy, self.policyErr
 		},
+		Made:  func() { self.madeCount += 1 },
 		Clock: self.records.clock,
 		Body:  self.body,
 	})
@@ -339,7 +343,7 @@ func TestShareApprovedWritesFrozenAgentx(t *testing.T) {
 		body.GetHost() != "programs-xzc4wjqf" || body.GetPiece() != sidecar.ProgramSharePieceWhole || body.GetHistory() ||
 		!bytes.Equal(body.GetAgentxSha256(), digest[:]) || body.GetAgentxSize() != uint64(len(archive)) ||
 		body.GetDescription() != world.program.Description || body.GetCreatedMillis() == 0 || body.GetRevokedMillis() != 0 ||
-		len(body.GetReplaces()) != 0 || !bytes.Equal(entries[0].Header.Header.GetActionId(), actionId[:]) {
+		body.GetAudience() != sidecar.ProgramShareAudienceAnyone || len(body.GetReplaces()) != 0 || !bytes.Equal(entries[0].Header.Header.GetActionId(), actionId[:]) {
 		t.Fatalf("the kind-60 version: %v", body)
 	}
 	if count := len(body.GetBlobEntryIds()); count != 3 {
@@ -366,6 +370,51 @@ func TestShareApprovedWritesFrozenAgentx(t *testing.T) {
 	}
 	if len(world.gate.presented) != presented {
 		t.Fatal("a refused review reached the gate")
+	}
+}
+
+// A share whose frozen file lost a piece says so in the member's list, since its page and its download answer 404 then
+// (RECORD.md, section 7), and one with every piece does not (MERGE-13).
+func TestProgramShareListsALostPiece(t *testing.T) {
+	world := newTestShareWorld(t)
+	kept := world.approve(world.review())
+	world.created = world.created.Add(time.Minute)
+	world.gate.approvalId = sidecar.NewId()
+	pruned := world.approve(world.review())
+	_, bodies := world.versions()
+	if len(bodies) != 2 {
+		t.Fatalf("%d versions", len(bodies))
+	}
+	unavailable := func() map[string]bool {
+		t.Helper()
+		views, err := world.shares.Shares(t.Context(), world.program.Id)
+		if err != nil || len(views) != 2 {
+			t.Fatalf("the active shares: %+v, %v", views, err)
+		}
+		return map[string]bool{views[0].ShareId: views[0].Unavailable, views[1].ShareId: views[1].Unavailable}
+	}
+	if listed := unavailable(); listed[kept.ShareId] || listed[pruned.ShareId] {
+		t.Fatalf("a whole file reads unavailable: %v", listed)
+	}
+	for _, body := range bodies {
+		if sidecar.ProgramShareIdText(body.GetShareId()) != pruned.ShareId {
+			continue
+		}
+		piece, err := sidecar.IdFromBytes(body.GetBlobEntryIds()[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := world.record.Eraser().Erase(t.Context(), &sidecar.RecordEraseArgs{
+			LogId: world.records.vaultId, EntryIds: []sidecar.Id{piece}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := world.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if listed := unavailable(); listed[kept.ShareId] || !listed[pruned.ShareId] {
+		t.Fatalf("after one share's piece was erased: %v", listed)
 	}
 }
 
@@ -853,16 +902,16 @@ func TestShareNarrowedOnTwoDevicesApart(t *testing.T) {
 	}
 }
 
-// History is off by default and the share carries the manifest alone; asking for it, or for a goal's piece, is refused
-// as not built and files nothing.
+// History is off by default and the share carries the manifest alone; asking for it, or for an accepted piece, where
+// nothing reads the program's runs is refused and files nothing.
 func TestShareHistoryOffByDefault(t *testing.T) {
 	world := newTestShareWorld(t)
 	for _, c := range []struct {
 		args *sidecar.ProgramShareArgs
 		want error
 	}{
-		{args: &sidecar.ProgramShareArgs{ProgramId: world.program.Id, History: true}, want: sidecar.ErrProgramExportHistoryUnbuilt},
-		{args: &sidecar.ProgramShareArgs{ProgramId: world.program.Id, Goal: "only the weekly summary"}, want: sidecar.ErrProgramShareGoalUnbuilt},
+		{args: &sidecar.ProgramShareArgs{ProgramId: world.program.Id, History: true}, want: sidecar.ErrProgramExportHistoryUnavailable},
+		{args: &sidecar.ProgramShareArgs{ProgramId: world.program.Id, Proposal: "synthetic-proposal"}, want: sidecar.ErrProgramExportHistoryUnavailable},
 		{args: &sidecar.ProgramShareArgs{}, want: sidecar.ErrProgramInvalid},
 		{args: &sidecar.ProgramShareArgs{ProgramId: sidecar.NewId()}, want: sidecar.ErrProgramNotFound},
 	} {
@@ -906,7 +955,8 @@ func TestShareRevokeOneAndAll(t *testing.T) {
 	for i, body := range bodies {
 		if bytes.Equal(body.GetShareId(), shareId) && body.GetRevokedMillis() != 0 {
 			revocations++
-			if !bytes.Equal(body.GetReplaces(), first.EntryId[:]) || len(entries[i].Header.Header.GetActionId()) != 0 {
+			if !bytes.Equal(body.GetReplaces(), first.EntryId[:]) || len(entries[i].Header.Header.GetActionId()) != 0 ||
+				body.GetAudience() != sidecar.ProgramShareAudienceAnyone {
 				t.Errorf("the revocation: %v", body)
 			}
 		}
@@ -951,6 +1001,42 @@ func TestShareRevokeOneAndAll(t *testing.T) {
 	if got := active(other.Id); !slices.Equal(got, []string{third.ShareId}) {
 		t.Fatalf("the other program's: %v", got)
 	}
+}
+
+// Each share made tells the device's share server once, so the link opens without waiting for its interval. A retry that
+// writes nothing tells it nothing, and neither does a revocation, whose link answers 404 from the listener first.
+func TestShareTellsTheServerOfEachShareMade(t *testing.T) {
+	world := newTestShareWorld(t)
+	told := func(step string, count int) {
+		t.Helper()
+		if world.madeCount != count {
+			t.Fatalf("%s: told %d times, not %d", step, world.madeCount, count)
+		}
+	}
+	sheet := world.review()
+	told("a review", 0)
+	world.gate.approved, world.gate.lose = true, true
+	if _, err := world.shares.Share(t.Context(), sheet.ReviewId, true); !errors.Is(err, errTestShareAnswerLost) {
+		t.Fatalf("the lost answer: %v", err)
+	}
+	told("a share whose answer was lost", 1)
+	world.gate.lose = false
+	first, err := world.shares.Share(t.Context(), sheet.ReviewId, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	told("its retry, which wrote nothing", 1)
+	second := world.approve(world.review())
+	told("a second share", 2)
+	if _, err := world.shares.Unshare(t.Context(), first.ShareId, true); err != nil {
+		t.Fatal(err)
+	}
+	told("one revoked", 2)
+	all, err := world.shares.UnshareAll(t.Context(), world.program.Id, true)
+	if err != nil || !slices.Equal(all.Revoked, []string{second.ShareId}) {
+		t.Fatalf("all: %+v, %v", all, err)
+	}
+	told("the rest revoked", 2)
 }
 
 // The program a share's versions name.

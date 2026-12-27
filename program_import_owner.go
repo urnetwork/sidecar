@@ -25,7 +25,7 @@ type programImportOwner struct {
 // A runtime copy deliberately lacks every personal capability.
 func (self *Sidecar) ProgramPacks() (*ProgramSettings, error) {
 	if self == nil || self.instance == nil || self.settings == nil || self.settings.Program == nil ||
-		self.settings.Program.importWrites != nil {
+		self.settings.Program.importWrites != nil || self.ProgramImportWrites() != nil {
 		return nil, ErrProgramImportUnavailable
 	}
 	network := self.knownNetworkId()
@@ -52,6 +52,11 @@ func (self *Sidecar) ProgramPacks() (*ProgramSettings, error) {
 	owner := &programImportOwner{member: self, store: store, scope: scope, networkId: *network, deviceId: store.record.writer.sidecarId, settings: &settings, provider: provider, live: live}
 	settings.ImportHost = owner
 	settings.importStore = owner
+	settings.importReread = func(err error) {
+		if self.log != nil {
+			self.log.Infof("[import] an import's page is read again: %v", err)
+		}
+	}
 	if err := owner.readable(context.Background()); err != nil {
 		return nil, err
 	}
@@ -110,13 +115,28 @@ func (self *programImportOwner) current(ctx context.Context) error {
 	return ctx.Err()
 }
 
+// A review reads a public source and this member's own settings, and asks nothing of an enclave, so a device with no
+// import provider shows what a link holds too. Where a provider is enrolled its registration still binds the review,
+// and everything past the review, Get and each control, calls current.
+func (self *programImportOwner) reviewing(ctx context.Context) error {
+	if self != nil && self.provider != nil && self.live != nil {
+		return self.current(ctx)
+	}
+	return self.readable(ctx)
+}
+
+// The person's programs as their record stands, a crossed read made again as often as an import's page is.
+func (self *programImportOwner) definitions(ctx context.Context) (*ProgramDefinitionSnapshot, error) {
+	return self.store.definitions(ctx, self.settings.ImportReadTryMaxCount)
+}
+
 // All definition reads keep the member, vault and exact enrollment fixed.
 // The journal's own lock and predecessor checks remain mandatory for edits.
 func (self *programImportOwner) DefinitionSnapshot(ctx context.Context) (*ProgramDefinitionSnapshot, error) {
 	if err := self.readable(ctx); err != nil {
 		return nil, err
 	}
-	view, err := self.store.DefinitionSnapshot(ctx)
+	view, err := self.definitions(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -131,14 +151,14 @@ func (self *programImportOwner) DefinitionSnapshot(ctx context.Context) (*Progra
 
 // Resolve the current enrollment's model price again at the approval gate.
 func (self *programImportOwner) ImportModelPrice(ctx context.Context, model string) (ProgramImportModelPrice, error) {
-	if err := self.current(ctx); err != nil {
+	if err := self.reviewing(ctx); err != nil {
 		return ProgramImportModelPrice{}, err
 	}
 	price, err := self.member.ImportModelPrice(ctx, model)
 	if err != nil {
 		return ProgramImportModelPrice{}, err
 	}
-	if err := self.current(ctx); err != nil {
+	if err := self.reviewing(ctx); err != nil {
 		return ProgramImportModelPrice{}, err
 	}
 	return price, nil

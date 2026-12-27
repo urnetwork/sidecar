@@ -38,16 +38,26 @@ func cloudRegionLabel(policy *ComputePolicy, cloud, machine string, now time.Tim
 	if family == "sev-snp" {
 		family = "snp"
 	}
-	if _, _, ok := cloudRegionDisclosure(cloud, machine, provider.Label); !ok || !slices.Contains(provider.Cpus, family) {
+	label := cloudMachineLabel(provider.Label, cloud, machine)
+	if _, _, ok := cloudRegionDisclosure(cloud, machine, label); !ok || !slices.Contains(provider.Cpus, family) {
 		return ""
 	}
 	for _, profile := range provider.Profiles {
 		if profile != nil && profile.Cpu == family && profile.Id != "" && !policy.ProfileRevoked(profile.Id) &&
 			profile.PayloadRootSha256 != "" && profile.GpuCount == 0 && profile.ExpiresMs > now.UnixMilli() {
-			return provider.Label
+			return label
 		}
 	}
 	return ""
+}
+
+// The label a machine of cloud has under its policy row's, which is the row's best machine's: A1 is TDX's alone, since
+// the cloud vouches for what an SEV-SNP machine boots (DESIGN-COMPUTE §11.3's Label row).
+func cloudMachineLabel(row ComputeLabel, cloud string, machineType string) ComputeLabel {
+	if row == ComputeLabelA1 && CloudEnclaveMachine(cloud, machineType) == "sev-snp" {
+		return ComputeLabelAp
+	}
+	return row
 }
 
 // A regional endpoint identifies a service, not a chip location. A

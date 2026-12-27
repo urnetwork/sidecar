@@ -67,6 +67,52 @@ func (self *harnessEventLog) drain() []*HarnessEvent {
 	}
 }
 
+// A child starts while another agent's long read goes on in the workspace they share. The launch waited until that read
+// ended, so a check that was launched beside a search began only after it (DUE-13, DESIGN-COMPUTE §35.13).
+func TestHarnessLaunchBesideAnotherAgentsRead(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	tools := harnessAgentTestSpecs()
+	tools["grep"] = harnessLoopTool("grep", "", HarnessToolTierRead, func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+		close(entered)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return &HarnessToolResult{Text: "no match", Trust: HarnessToolTrusted}, nil
+	})
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, tools, nil)
+	lead := world.agent(t, &HarnessAgentSpec{Name: "lead"})
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(time.Minute))
+	defer cancel()
+	helper, err := world.harness.Launch(ctx, lead.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := harnessCollect(t, lead)
+	router.script(harnessToolsCall([3]string{"call_1", "grep", `{"pattern":"needle","path":"archive"}`}))
+	if err := helper.Prompt(ctx, "Search the archive.", nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("the search never began")
+	}
+	arguments := `{"name":"check","model":"` + harnessTestModel + `","instructions":""}`
+	router.script(harnessToolsCall([3]string{"call_2", HarnessToolAgentLaunch, arguments}), harnessTextCall("Launched."))
+	if err := lead.Prompt(ctx, "Launch a check.", nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSpawned)
+	log.until(t, HarnessEventAgentSettled)
+	router.script(harnessTextCall("No match."))
+	close(release)
+	if err := helper.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A launch whose model the floor refuses fails with model_refused before the child starts: nothing registered, no run
 // opened, no agent_spawned, the parent's tree unchanged.
 func TestHarnessLaunchRefusesModelBelowFloor(t *testing.T) {

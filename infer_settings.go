@@ -18,6 +18,8 @@ import (
 
 // DESIGN-COMPUTE §6, inference: the catalog, the router, the local engine and the remote path.
 type InferSettings struct {
+	// A test's clock for the device's model calls alone (SetClockForTest); nil for the device's.
+	clock Clock
 	// Worked examples required in an admitted pack. Non-positive permits none.
 	TeacherMinimumExamples int
 	// Maximum worked examples. Non-positive admits none.
@@ -60,6 +62,10 @@ type InferSettings struct {
 	// How much of the memory a device is sold with it may keep back from what it reports, as a fraction: 0.125, past what
 	// phones and laptops with shared graphics hold (5.4 of 6 GiB, 14.9 of 16). Clamped to 0 to 1.
 	DeviceMemoryHeldFraction float64
+	// Whether this Sidecar runs in ur.io's page Worker. No tab runs a local model in version 1 (CO-145), so its catalog
+	// lists the release's own as ones the person's computers run (§40.16), each unavailable there. False by default;
+	// the page's build sets it. An engine set on the router ends it.
+	BrowserTab bool
 
 	// §6.4's stream. The events a call's channel holds ahead of its reader: 64, a few seconds of a fast local model's
 	// deltas at the Harness's 30 renders a second, past which the router holds them, folding text, reasoning and
@@ -109,6 +115,19 @@ type InferSettings struct {
 	// How long a loaded model stays with no call on it: 5 minutes. It holds gigabytes, and the next call loads it again
 	// in under a minute. Non-positive keeps it loaded.
 	EngineIdleTimeout time.Duration
+	// The least tokens a second that a device's memory must allow a model (infer_engine_speed.go): 4, about 3 words. The
+	// engine writes fewer, since it also computes. Below it the model is not offered. Non-positive finds no device too slow.
+	EngineMinDecodeTokensPerSecond float64
+	// How a device's memory is measured: the threads that read, 4 as the engine's own default, the bytes each reads over
+	// and over, 16 MiB, past what most processors hold in their cache, the samples, 5, of which the best counts, and how
+	// long each takes, 40 milliseconds, twice the coarsest tick of a Windows clock. No sample leaves every device unmeasured.
+	EngineSpeedThreadCount    int
+	EngineSpeedByteCount      int
+	EngineSpeedSampleCount    int
+	EngineSpeedSampleDuration time.Duration
+	// Wait before a device that was found too slow is measured again: 1 minute, since it may have been busy. Non-positive
+	// measures at each read.
+	EngineSpeedInterval time.Duration
 	// The memory the system must still leave an app that runs its engine itself before it loads a model, as a part of the
 	// model file's length: 1, since the engine packs the weights in memory of its own. Only iOS says what it leaves. Not
 	// measured on a phone yet: weights that stay mapped from the file would need less. Non-positive loads in any case.
@@ -343,6 +362,9 @@ type InferSettings struct {
 	// Each model's cached share on this device (entry 25 §50.13; infer_cache_share.go): the days a share covers and the
 	// models a day counts, DefaultInferCacheShareSettings' values. Nil reads those defaults.
 	CacheShare *InferCacheShareSettings
+	// The runs whose counts this device keeps to estimate the next one's price. Nil reads
+	// DefaultInferProgramUsageSettings.
+	ProgramUsage *InferProgramUsageSettings
 	// The provider limits and Gemini write transition, nil for the provider defaults.
 	CacheForm *InferCacheFormSettings
 	// The minimum shared head and maximum wait before starting concurrent calls.
@@ -389,6 +411,14 @@ func DefaultInferSettings() *InferSettings {
 		EngineCheckWaitTimeout:      2 * time.Second,
 		EngineIdleTimeout:           5 * time.Minute,
 		EngineAppMemoryFraction:     1,
+
+		EngineMinDecodeTokensPerSecond: 4,
+		EngineSpeedThreadCount:         4,
+		EngineSpeedByteCount:           16 * 1024 * 1024,
+		EngineSpeedSampleCount:         5,
+		EngineSpeedSampleDuration:      40 * time.Millisecond,
+		EngineSpeedInterval:            time.Minute,
+
 		EngineConfineSystemReadPaths: []string{
 			"/lib", "/lib64", "/usr/lib", "/usr/lib64", "/usr/local/lib",
 			"/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d",
@@ -462,6 +492,7 @@ func DefaultInferSettings() *InferSettings {
 		DisputeAnswerMaxByteCount:      4 * 1024,
 		Tee:                            DefaultInferTeeSettings(),
 		CacheShare:                     DefaultInferCacheShareSettings(),
+		ProgramUsage:                   DefaultInferProgramUsageSettings(),
 		CacheForm:                      DefaultInferCacheFormSettings(),
 		CacheFanout:                    DefaultInferCacheFanoutSettings(),
 		DeviceMemoryHeldFraction:       0.125,

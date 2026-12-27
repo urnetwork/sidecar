@@ -46,6 +46,14 @@ func TestCloudStackWriteIsCompareAndSet(t *testing.T) {
 	if err != nil || again.Record == nil || again.Record.Step != CloudStepInvite || !cloudStackRecordsEqual(again.Record, written.Record) {
 		t.Fatalf("the record after a conflict: %+v, %v", again, err)
 	}
+	// another push's version of the same number is not the one that was read
+	world.store.vault.anotherPush(CloudStackPath(stackId))
+	if _, err := stacks.Write(t.Context(), again, nil); CloudErrorCode(err) != CloudCodeConflict {
+		t.Fatalf("a removal of another push's version: %v", err)
+	}
+	if again, err = stacks.Read(t.Context(), stackId); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := stacks.Write(t.Context(), again, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -82,5 +90,25 @@ func TestCloudStackRecordRefusesWhatItDoesNotKnow(t *testing.T) {
 	}
 	if _, err := parseCloudStackRecord(data, NewId(), settings); !errors.Is(err, ErrCloudStackUnreadable) {
 		t.Fatalf("another stack's record: %v", err)
+	}
+	// where a create is under way is a project, and the resources name it once there are any
+	for _, c := range []struct {
+		account string
+		made    bool
+		reads   bool
+	}{
+		{account: "synthetic-project", reads: true},
+		{account: "synthetic-project", made: true},
+		{account: "Not a project"},
+	} {
+		record := testCloudStackRecord(stackId, testConfigId("a device"))
+		record.Planned = &CloudStackResources{StackId: stackId, Cloud: record.Cloud, Account: c.account, Region: record.Region}
+		record.Resources = nil
+		if c.made {
+			record.Resources = &CloudStackResources{StackId: stackId, Cloud: record.Cloud, Account: c.account, Region: record.Region}
+		}
+		if err := record.check(stackId, settings); (err == nil) != c.reads {
+			t.Errorf("account %q, made %t: %v", c.account, c.made, err)
+		}
 	}
 }

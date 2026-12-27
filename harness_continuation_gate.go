@@ -93,6 +93,16 @@ func harnessContinuationSpend(spend *ApprovalSpend, canonical, key []byte, reque
 	return true
 }
 
+// The same continuation may be asked for again once its person's yes no longer held (SidecarReaskedEffect).
+func (self *harnessContinuationUse) AsksAgain() bool { return true }
+
+// See harnessYesEffect. The review's digest is over the same facts and is in the action, so an earlier card's never
+// match a later action.
+func (self *harnessContinuationUse) yesFacts() []harnessYesFact { return self.intent.facts }
+
+// See yesFacts.
+func (self *harnessContinuationUse) askedWith([]harnessYesFact) {}
+
 // This is the gated effect itself. After entering send, an error or
 // interrupted response leaves an uncertain use for read-only lookup.
 func (self *harnessContinuationUse) Run(ctx context.Context, key []byte) ([]byte, error) {

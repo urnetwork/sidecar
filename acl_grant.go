@@ -213,13 +213,13 @@ func (self *AclState) CheckGrantActivate(statement *AclStatement, spendCheck Acl
 	if !ok || statement.Type != bridge.SignedType_SIGNED_GRANT_ACTIVATE {
 		return nil, fmt.Errorf("%w: no GrantActivate", ErrConfigRule)
 	}
-	signer, err := self.statementSigner(statement)
+	body, parseErr := aclParseGrantActivate(activate)
+	signer, err := self.grantSigner(statement, func(sidecarId Id) bool { return parseErr == nil && body.publishesFor(sidecarId) })
 	if err != nil {
 		return nil, err
 	}
-	body, err := aclParseGrantActivate(activate)
-	if err != nil {
-		return nil, err
+	if parseErr != nil {
+		return nil, parseErr
 	}
 	if body.ask.harnessRequest() {
 		for _, decision := range body.decisions {
@@ -470,12 +470,12 @@ func (self *AclState) memberAdmin(memberId Id) bool {
 // may reach, under autogroup:public or accounts or with open routes, QD-1506, or a destination whose owner the rows
 // cannot tell), and the other members whose devices it reaches. An invited publish stays as a members one.
 func (self *AclState) grantTouches(ask *AclGrantAsk, action *protocol.CanonicalAction, nowMs int64) (adminOnly bool, touchedMemberIds []Id) {
-	requester := self.sidecarState(ask.Subject)
+	requester := self.requesterFor(ask, nowMs)
 	touch := func(destination *aclSidecarState) {
 		switch {
 		case !destination.hasOwner:
 			adminOnly = true
-		case !requester.hasOwner || destination.owner != requester.owner:
+		case requester == nil || !requester.hasOwner || destination.owner != requester.owner:
 			if !slices.Contains(touchedMemberIds, destination.owner) {
 				touchedMemberIds = append(touchedMemberIds, destination.owner)
 			}

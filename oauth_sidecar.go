@@ -9,10 +9,11 @@
 //	             exits; direct, from the device's own address, is no part of that egress, so beside it the dialer takes
 //	             CONN's own direct route (oauth_egress_direct.go, QD-1466), which on js, with no stack of its own to dial
 //	             from, refuses every public host under direct before a byte leaves
-//	overlay      the host's way to the network's private names (the daemon's bridge zone and overlay dial, an app's),
-//	             which the root cannot build since it may import no device/ (D-SDK-20): the host installs it with
-//	             Sidecar.InstallServiceEgressOverlay; until one does, no name is private, so every private name a
-//	             connection or link lists is refused
+//	overlay      the host's way to the network's private names, whose links the root cannot build since it may import no
+//	             device/ (D-SDK-20): the daemon installs its bridge's zone and dial with
+//	             Sidecar.InstallServiceEgressOverlay, an app and a page the core's own windows with
+//	             Sidecar.InstallAppServiceOverlay (service_overlay_app.go); until one does, no name is private, so every
+//	             private name a connection or link lists is refused
 //	definitions  Sidecar.ServiceDefinitions, the services a connection may be made to: the newest verified compute
 //	             policy's services line, read from attestation's store at each call (oauth_definition.go); no policy
 //	             verified, or one with no services line, lists none, so nothing is connectable (Q-CONN-1), as in every
@@ -154,14 +155,6 @@ func (self *serviceEgressOverlayHolder) installed() ServiceEgressOverlay {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.overlay
-}
-
-// Whether this device has a way to its network's private names now: an overlay, installed by a host where it is held.
-func (self *ServiceEgress) hasOverlay() bool {
-	if holder, ok := self.overlay.(*serviceEgressOverlayHolder); ok {
-		return holder.installed() != nil
-	}
-	return self.overlay != nil
 }
 
 // See ServiceEgressOverlay.

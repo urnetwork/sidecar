@@ -70,6 +70,9 @@ const (
 	AclPolicyWarnEveryone = "everyone"
 	// a rule lets people ask, and nobody can approve
 	AclPolicyWarnApprover = "nobody_approves"
+	// people get a role that follows a group at the sign-in provider, which Texts names: whoever of them has left the group
+	// loses the role again
+	AclPolicyWarnFollows = "follows_group"
 )
 
 // The warnings that a person answers with a yes of its own before the save.

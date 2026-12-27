@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -145,6 +146,79 @@ func TestEvsMountCreatesAndReopens(t *testing.T) {
 	}
 }
 
+// A mount an earlier daemon made takes pushes through the ur of the daemon that serves it now: its hooks are written anew as
+// it is reopened. Where one mount's cannot be written, both are open, the other's are, and the next Load writes the rest.
+func TestEvsMountReopenedRunsThisDaemonsHooks(t *testing.T) {
+	git := evsTestGitRunner(t)
+	store := newEvsTestStore(t)
+	test := newEvsTestClient(t, http.NotFoundHandler(), store)
+	stateDir := t.TempDir()
+	mounts, err := NewEvsMounts(test.client, stateDir, git)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mounts.SetHookCommand([]string{"/opt/earlier/ur", "git-hook"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	hooks := map[Id]string{}
+	for _, name := range []string{"first mounted repo", "second mounted repo"} {
+		info, err := test.client.Repo(evsTestId(name)).Mount(t.Context(), &EvsMountArgs{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hooks[evsTestId(name)] = strings.TrimSuffix(info.BareDir, evsLocalBareRepoExtension) + evsLocalHooksExtension
+	}
+	execs := func(repoId Id, ur string) bool {
+		t.Helper()
+		for _, hook := range []string{EvsGitHookPreReceive, EvsGitHookProcReceive} {
+			script, err := os.ReadFile(filepath.Join(hooks[repoId], hook))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(script) != "#!/bin/sh\nexec '"+ur+"' 'git-hook' '"+hook+"'\n" {
+				return false
+			}
+		}
+		return true
+	}
+	first, second := evsTestId("first mounted repo"), evsTestId("second mounted repo")
+	if !execs(first, "/opt/earlier/ur") || !execs(second, "/opt/earlier/ur") {
+		t.Fatal("the mounts' hooks are not the daemon's that made them")
+	}
+
+	// a directory where the first's hook is written stands for a disk that takes none
+	taken := filepath.Join(hooks[first], EvsGitHookPreReceive+".tmp")
+	if err := os.Mkdir(taken, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reopened := newEvsTestClient(t, http.NotFoundHandler(), store)
+	again, err := NewEvsMounts(reopened.client, stateDir, git)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := again.SetHookCommand([]string{"/opt/ur/bin/ur", "git-hook"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := again.Load(t.Context()); err == nil || !strings.Contains(err.Error(), first.String()) || strings.Contains(err.Error(), second.String()) {
+		t.Fatalf("with one mount's hooks unwritten: %v", err)
+	}
+	if len(again.List()) != 2 || !execs(second, "/opt/ur/bin/ur") {
+		t.Fatalf("one mount's hooks hold back the other: %d open", len(again.List()))
+	}
+	if err := again.SetHookCommand([]string{"/opt/ur/bin/ur", "git-hook"}, nil); err == nil || !strings.Contains(err.Error(), first.String()) {
+		t.Fatalf("hooks set with one mount's unwritten: %v", err)
+	}
+	if err := os.Remove(taken); err != nil {
+		t.Fatal(err)
+	}
+	if err := again.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !execs(first, "/opt/ur/bin/ur") {
+		t.Fatal("the next look leaves the mount with an earlier daemon's hooks")
+	}
+}
+
 // The sealed mirror layout on a desktop: a mount's bare repository and hooks sit in the network's plaintext git tree
 // under <state>, beside the evs component's sealed directory that holds the repo's mirror and never inside it, with
 // <state>'s 0700 and 0600 modes on what git writes later too; and leaving the network takes the plaintext with the
@@ -219,22 +293,29 @@ func TestEvsMountSitsBesideItsSealedMirror(t *testing.T) {
 			t.Fatal(err)
 		}
 		oid := strings.TrimSpace(string(out))
-		// the user's alone: no group or other bit, on the tree and on an object git wrote after init (read-only)
-		for _, path := range []string{
-			filepath.Join(networkDir, "git"),
-			mount.BareDir,
-			mount.HooksDir,
-			filepath.Join(mount.BareDir, "config"),
-			filepath.Join(mount.BareDir, "objects", oid[:2]),
-			filepath.Join(mount.BareDir, "objects", oid[:2], oid[2:]),
-		} {
-			info, err := os.Stat(path)
+		// the user's alone: no group or other bit on anything of the tree, git's sample hooks and an object git wrote
+		// after init (read-only) among it
+		object := filepath.Join(mount.BareDir, "objects", oid[:2], oid[2:])
+		seen := map[string]bool{}
+		if err := filepath.WalkDir(filepath.Join(networkDir, "git"), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
-				t.Errorf("%s: %v", path, err)
-				continue
+				return err
 			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			seen[path] = true
 			if info.Mode().Perm()&0o077 != 0 {
 				t.Errorf("%s: mode %o", path, info.Mode().Perm())
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{mount.HooksDir, filepath.Join(mount.BareDir, "config"), object} {
+			if !seen[path] {
+				t.Errorf("%s is not in the tree", path)
 			}
 		}
 	}
@@ -398,5 +479,96 @@ func TestEvsOldGitRefused(t *testing.T) {
 	}
 	if _, err := NewEvsGitRunner(context.Background(), "git", t.TempDir(), DefaultEvsSettings(), nil); err == nil {
 		t.Errorf("a git by a relative path")
+	}
+}
+
+// A mount whose record cannot be read holds back no other as the daemon starts, and opens itself at a later try, once
+// it can be; those open already keep their place.
+func TestEvsMountsOpenPastOneThatDoesNot(t *testing.T) {
+	git := evsTestGitRunner(t)
+	store := newEvsTestStore(t)
+	mounts, err := NewEvsMounts(newEvsTestClient(t, http.NotFoundHandler(), store).client, t.TempDir(), git)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoIds := []Id{evsTestId("first repo"), evsTestId("damaged repo"), evsTestId("last repo")}
+	whole := func(repoId Id) {
+		writeStoreFile(t, store, evsMountDirectory+repoId.String(), []byte(`{"dir":"","agent_label":"agent one"}`))
+	}
+	for _, repoId := range repoIds {
+		whole(repoId)
+	}
+	for _, damaged := range repoIds {
+		mounts.stateLock.Lock()
+		mounts.repoIdMounts = map[Id]*EvsLocalRepo{}
+		mounts.stateLock.Unlock()
+		writeStoreFile(t, store, evsMountDirectory+damaged.String(), []byte(`{"dir":`))
+		if err := mounts.Load(context.Background()); !errors.Is(err, ErrSidecarStoreFailed) || !strings.Contains(err.Error(), damaged.String()) {
+			t.Fatalf("a damaged record: %v", err)
+		}
+		open := map[Id]*EvsLocalRepo{}
+		for _, repoId := range repoIds {
+			mount, ok := mounts.Get(repoId)
+			if ok != (repoId != damaged) {
+				t.Fatalf("with %s damaged, %s is open: %t", damaged, repoId, ok)
+			}
+			open[repoId] = mount
+		}
+		whole(damaged)
+		if err := mounts.Load(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		for _, repoId := range repoIds {
+			if mount, ok := mounts.Get(repoId); !ok || repoId != damaged && mount != open[repoId] {
+				t.Fatalf("with every record whole again, %s is open: %t", repoId, ok)
+			}
+		}
+	}
+}
+
+// Git copies its template into a repository it makes, sample hooks that everybody may read among it. A mount's
+// repository lies in <state> and takes none of it.
+func TestEvsMountTakesNothingOfGitsTemplate(t *testing.T) {
+	system := evsTestGitRunner(t)
+	scratch := t.TempDir()
+	template := filepath.Join(scratch, "template")
+	if err := os.MkdirAll(filepath.Join(template, "hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(template, "hooks", "pre-commit.sample"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitPath := filepath.Join(scratch, "git")
+	script := "#!/bin/sh\nGIT_TEMPLATE_DIR='" + template + "' exec '" + system.Path() + "' \"$@\"\n"
+	if err := os.WriteFile(gitPath, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git, err := NewEvsGitRunner(t.Context(), gitPath, t.TempDir(), DefaultEvsSettings(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// this git copies the template into a repository made with no word of it
+	plain := filepath.Join(scratch, "plain")
+	if _, err := git.Run(t.Context(), "", "init", "--bare", "--quiet", plain); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(plain, "hooks", "pre-commit.sample")); err != nil {
+		t.Fatalf("the template is not taken where nothing is said of it: %v", err)
+	}
+	client := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
+	if _, err := NewEvsMounts(client, t.TempDir(), git); err != nil {
+		t.Fatal(err)
+	}
+	info, err := client.Repo(evsTestId("a mount with no template")).Mount(t.Context(), &EvsMountArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := filepath.WalkDir(info.BareDir, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && strings.HasSuffix(entry.Name(), ".sample") {
+			t.Errorf("the mount took %s of git's template", path)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

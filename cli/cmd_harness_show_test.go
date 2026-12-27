@@ -27,7 +27,7 @@ type testUrHarnessShowTarget struct {
 	taintErr error
 }
 
-func (self *testUrHarnessShowTarget) harnessShowTaint(ctx context.Context, pid int) error {
+func (self *testUrHarnessShowTarget) harnessShowTaint(ctx context.Context, network string, pid int) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.steps = append(self.steps, "taint "+strconv.Itoa(pid))
@@ -140,7 +140,7 @@ func TestUrHarnessShowRecordedStrength(t *testing.T) {
 		invalid.Invalid = errors.New("invalid")
 		mixed := node(`{"harnessStrength":"weak","harnessMode":"guided"}`)
 		view := &sidecar.SessionRunView{RunId: sidecar.NewId(), Nodes: []*sidecar.SessionReadNode{node(row.item), foreign, invalid, mixed}}
-		reply := urHarnessShowReplyOf(view, &urHarnessShowParams{}, nil)
+		reply := sidecar.HarnessShowReplyOf(view, &urHarnessShowParams{}, nil)
 		if reply.Strength != row.want || reply.Nodes[0].Item != "" {
 			t.Errorf("record %s returned %+v", row.item, reply)
 		}
@@ -158,7 +158,7 @@ func TestUrHarnessShowRecordedSettings(t *testing.T) {
 	initial := node(`{"harnessStrength":"weak","harnessSettings":{"measured_on":"2026-12-15","parse_gates":false,"command_syntax":true,"no_progress_turns":34}}`)
 	changed := node(`{"harnessStrength":"weak"}`)
 	view := &sidecar.SessionRunView{RunId: sidecar.NewId(), Nodes: []*sidecar.SessionReadNode{foreign, initial, changed}}
-	reply := urHarnessShowReplyOf(view, &urHarnessShowParams{}, nil)
+	reply := sidecar.HarnessShowReplyOf(view, &urHarnessShowParams{}, nil)
 	if got := urHarnessSettingsLine(reply.Settings); got != "settings measured 2026-12-15: command_syntax=on, no_progress_turns=34, parse_gates=off" {
 		t.Fatalf("recorded settings %q", got)
 	}
@@ -178,5 +178,30 @@ func TestUrHarnessSaysThatItsCallerIsUntold(t *testing.T) {
 	unwritten := errors.New("the run file does not write")
 	if got := urHarnessTaintError(unwritten); !errors.Is(got, unwritten) || errors.Is(got, errUrHarnessCallerUntold) {
 		t.Errorf("a taint that does not write reads %q", got)
+	}
+}
+
+// HSTR-4. The record names each call's model with the effort it was asked for, and the view says both, off a terminal
+// too, for the tree and for one call. A call whose body is not held says neither.
+func TestUrHarnessShowRecordedEffort(t *testing.T) {
+	view := &sidecar.SessionRunView{RunId: sidecar.NewId(), Calls: []*sidecar.SessionReadCall{
+		{Body: &protocol.ModelCallBody{Model: "chatgpt-gpt-6-luna-medium"}},
+		{Body: &protocol.ModelCallBody{Model: "chutes-qwen3.8-27b-tee-off"}},
+		{},
+	}}
+	printed := func(reply *urHarnessShowReply) string {
+		cli, stdout, _ := newTestUrCli("")
+		printUrHarnessShow(cli, reply)
+		return stdout.String()
+	}
+	tree := printed(sidecar.HarnessShowReplyOf(view, &urHarnessShowParams{}, nil))
+	if !strings.Contains(tree, "\ncall 1: chatgpt-gpt-6-luna-medium, effort medium\ncall 2: chutes-qwen3.8-27b-tee-off, effort off\n[the run's text") {
+		t.Errorf("the tree printed %q", tree)
+	}
+	for n, want := range map[int]string{1: "\nchatgpt-gpt-6-luna-medium, effort medium\n", 2: "\nchutes-qwen3.8-27b-tee-off, effort off\n", 3: ""} {
+		call := printed(sidecar.HarnessShowReplyOf(view, &urHarnessShowParams{Call: n}, &sidecar.SessionRebuilt{Check: sidecar.SessionCheckVerified, Renderer: "harness-1", Exact: true}))
+		if (want == "" && strings.Contains(call, "effort")) || !strings.Contains(call, want) {
+			t.Errorf("call %d printed %q, want %q", n, call, want)
+		}
 	}
 }

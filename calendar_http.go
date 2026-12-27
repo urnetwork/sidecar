@@ -704,6 +704,12 @@ func (self *calendarHttpBody) Close() error {
 	return err
 }
 
+// The wait for a calendar provider's answer to one request, at most RequestTimeout.
+func calendarAnswerWait(clock Clock, settings *CalendarSettings) *HarnessWait {
+	return &HarnessWait{Row: "K-69", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the calendar's answer",
+		Deadline: clock.Now().Add(settings.RequestTimeout)}
+}
+
 // Sends request through the session (see the file header) and answers a 2xx response, or with conditional a 304 too,
 // its body capped at maxByteCount and read within RequestTimeout; every other answer is a *CalendarError. A redirect
 // within the scope is followed, its body sent again; the credential goes only to a host that takes it.
@@ -745,6 +751,7 @@ func (self *CalendarHttp) send(request *http.Request, maxByteCount int, conditio
 		body = read
 	}
 	extra, _ := parent.Value(calendarHttpHeaderKey{}).(http.Header)
+	answerBy := self.transport.clock.Now().Add(settings.RequestTimeout)
 	target := request.URL
 	for redirects := 0; ; redirects += 1 {
 		outgoing, err := http.NewRequestWithContext(ctx, request.Method, target.String(), bytes.NewReader(body))
@@ -777,10 +784,17 @@ func (self *CalendarHttp) send(request *http.Request, maxByteCount int, conditio
 				append(append([]byte(self.username), ':'), self.password...)))
 		}
 		self.stateLock.Unlock()
-		response, err := self.session.Do(outgoing)
+		wait := calendarAnswerWait(clockOrReal(self.transport.clock), settings)
+		wait.Deadline = answerBy
+		response, err := waitForWork(ctx, self.transport.clock, wait, func(answerCtx context.Context) (*http.Response, error) {
+			// the request keeps ctx, by which its body is read once the wait is over
+			stop := context.AfterFunc(answerCtx, cancel)
+			defer stop()
+			return self.session.Do(outgoing)
+		})
 		if err != nil {
 			end()
-			if timedOut() {
+			if timedOut() || errors.Is(err, ErrHarnessWaitDeadline) && parent.Err() == nil {
 				return nil, calendarRefusal(CalendarCodeTimeout, err)
 			}
 			return nil, calendarErrorOf(err)
@@ -1030,7 +1044,11 @@ func newSidecarCalendarTransport(sidecar *Sidecar) (*CalendarTransport, error) {
 				return false
 			}
 			zone, err := client.Zone(ctx)
-			return err == nil && sidecar.bridgeNameZones(zone).privateDevice(host, sidecar.deviceNames())
+			if err != nil {
+				return false
+			}
+			_, _, ok := sidecar.bridgeNameZones(zone).deviceOf(host, sidecar.deviceNames())
+			return ok
 		},
 		Exits: func() (CalendarExitKeeper, error) {
 			return sidecar.CalendarLinkStore()
@@ -1051,17 +1069,24 @@ func (self *Sidecar) CalendarTransport() (*CalendarTransport, error) {
 	return sidecarComputeComponent[CalendarTransport](self, calendarTransportComponentName)
 }
 
-// Whether the name the person typed is a private one of their network that this device reaches over the overlay. Refused
-// as CalendarCodePrivateName where it is a device's and no host gave this device a way there, as an app with a core of its
-// own has none: another address is judged by the egress.
+// Whether the name the person typed is a private one of their network, which goes over the overlay alone: another address
+// is judged by the egress. A device's private name that the overlay doesn't answer now, as before the network's rules are
+// read, is refused as one that didn't answer, so it is never looked up in public.
 func (self *CalendarTransport) typedPrivateName(ctx context.Context, egress *ServiceEgress, name string) (bool, error) {
-	if egress.overlay != nil && egress.overlay.PrivateName(name) {
+	private := func() bool {
+		return egress.overlay != nil && egress.overlay.PrivateName(name)
+	}
+	if private() {
 		return true, nil
 	}
-	if self.privateDevice != nil && !egress.hasOverlay() && self.privateDevice(ctx, name) {
-		return false, calendarRefusal(CalendarCodePrivateName, nil)
+	if self.privateDevice == nil || !self.privateDevice(ctx, name) {
+		return false, nil
 	}
-	return false, nil
+	// the network's zone may be read just now for the first time
+	if private() {
+		return true, nil
+	}
+	return false, calendarRefusal(CalendarCodeUnreachable, nil)
 }
 
 // The host part of an address the person typed, for messages that may name a host the person typed themselves (the

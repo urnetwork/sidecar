@@ -330,7 +330,7 @@ func (self *fsKeysBudgetWorld) newGroup(dropped bool) *fsKeysBudgetGroup {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	repoObject, _ := proto.Marshal(&protocol.EvsRepoObject{RepoId: group.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: 1, NetworkId: sidecar.Id(self.networkId).Bytes()})
+	repoObject, _ := proto.Marshal(&protocol.EvsRepoObject{RepoId: group.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: sidecar.EvsRepoFormat2, NetworkId: sidecar.Id(self.networkId).Bytes()})
 	formBody, _ := proto.Marshal(&protocol.GroupForm{RepoId: group.repoId.Bytes(), GroupId: group.groupId.Bytes(), Generation: 1})
 	form, _ := proto.Marshal(&bridge.Signed{Body: formBody, Type: uint32(bridge.SignedType_SIGNED_GROUP_FORM)})
 	groupOwner, _ := proto.Marshal(&protocol.GkmGroupOwner{RepoId: group.repoId.Bytes(), NetworkId: sidecar.Id(self.networkId).Bytes()})

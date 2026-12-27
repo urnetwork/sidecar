@@ -104,12 +104,17 @@ type AgentWorkPlan struct {
 
 // One reported step. A batch count and a named item list are mutually exclusive.
 type AgentWorkStep struct {
-	After    []string         `json:"after,omitempty"`
-	Makes    []string         `json:"makes,omitempty"`
-	Pass     AgentWorkPass    `json:"pass,omitempty"`
-	Estimate int              `json:"estimate,omitempty"`
-	Skeleton bool             `json:"skeleton,omitempty"`
-	Agent    *AgentWorkLaunch `json:"agent,omitempty"`
+	After    []string      `json:"after,omitempty"`
+	Makes    []string      `json:"makes,omitempty"`
+	Pass     AgentWorkPass `json:"pass,omitempty"`
+	Estimate int           `json:"estimate,omitempty"`
+	Skeleton bool          `json:"skeleton,omitempty"`
+	// How many cores the step keeps busy at once, one where it says nothing.
+	// The estimate is its time on that many (§35.17).
+	Width int `json:"width,omitempty"`
+	// The width is independent test shards, which need not share one host.
+	Shards bool             `json:"shards,omitempty"`
+	Agent  *AgentWorkLaunch `json:"agent,omitempty"`
 
 	Id    string          `json:"id"`
 	Title string          `json:"title"`
@@ -386,7 +391,9 @@ type agentWorkItemList struct {
 
 // The current definition and live details for one reported step.
 type agentWorkStepState struct {
-	cut        *HarnessPlanCut
+	cut *HarnessPlanCut
+	// The person moved the step back into the first pass, where no later cut takes it.
+	restored   bool
 	launch     string
 	step       AgentWorkStep
 	finishedAt time.Time
@@ -416,6 +423,10 @@ type agentWorkGoal struct {
 	retiredIdFinishes map[string]agentWorkFinish
 	retiredCounts     agentWorkCounts
 	recentIdDoneTimes map[string]time.Time
+	// The person reordered the later items, and a report keeps their order.
+	moved bool
+	// The mentor did, which the person's own order replaces.
+	ranked bool
 }
 
 // Keeps an expired or omitted terminal step's count and id without retaining its text or items.
@@ -543,6 +554,7 @@ func (self *agentWorkRun) replacePlanWithLock(plan *AgentWorkPlan, intent *agent
 		}
 		current = &agentWorkGoal{goal: plan.Goal, revision: revision}
 	}
+	plan, intent = current.keepMoved(plan, intent)
 
 	idSteps := make(map[string]agentWorkStepState, len(current.steps))
 	for _, old := range current.steps {
@@ -563,7 +575,7 @@ func (self *agentWorkRun) replacePlanWithLock(plan *AgentWorkPlan, intent *agent
 			return fmt.Errorf("%w: step %d already has items and cannot report a batch count", ErrAgentToolArguments, i+1)
 		}
 		priorFinish, retired := current.retiredIdFinishes[step.Id]
-		steps[i] = agentWorkStepState{step: step, items: old.items, cut: harnessStepCut(old, step, now)}
+		steps[i] = agentWorkStepState{step: step, items: old.items, cut: harnessStepCut(old, step, now), restored: old.restored}
 		// A report can retain a running child, but cannot revive a
 		// retired child or transfer its answer to a replacement.
 		if old.launch != "" && step.Agent != nil && (step.State == AgentWorkDoing || step.State == AgentWorkTodo) &&
@@ -717,6 +729,8 @@ type agentWorkStepView struct {
 	Pass     AgentWorkPass `json:"pass,omitempty"`
 	Estimate int           `json:"estimate,omitempty"`
 	Skeleton bool          `json:"skeleton,omitempty"`
+	Width    int           `json:"width,omitempty"`
+	Shards   bool          `json:"shards,omitempty"`
 	Agent    bool          `json:"agent,omitempty"`
 
 	Id    string                `json:"id"`
@@ -747,7 +761,7 @@ func (self *agentWorkGoal) snapshotWithLock(revision uint64, now time.Time, wind
 		}
 		view := agentWorkStepView{Id: step.Id, Title: step.Title, State: step.State, Note: step.Note,
 			After: slices.Clone(step.After), Makes: slices.Clone(step.Makes), Pass: step.Pass, Estimate: step.Estimate,
-			Skeleton: step.Skeleton, Agent: step.Agent != nil}
+			Skeleton: step.Skeleton, Width: step.Width, Shards: step.Shards, Agent: step.Agent != nil}
 		if step.Count != nil {
 			count := *step.Count
 			view.Count = &count

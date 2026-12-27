@@ -380,7 +380,7 @@ Q['Q-TRUST-10'] = ("May URnetwork hold or enforce any of a Community network's s
 Q['Q-TEAM-12'] = ("Who holds and writes a Community network's config repo and authorization log?",
                   "Its devices (owner decision 816): each island its own; once designated, the store indexer.")
 Q['Q-ACL-12'] = ("How do server gates treat a Community network, whose policy lives only on its devices?",
-                 "\"Devices enforce alone\", owner decision 816: gates check only that both ends are clients.")
+                 "\"Devices enforce alone\", owner decision 816, local-store Pro too: gates check only clients.")
 Q['Q-KEYS-17'] = ("Where do a Community network's group keys and their deliveries live?",
                   "Owner decision 816: in its local stores, served by each holder; islands key their own.")
 
@@ -543,8 +543,8 @@ D['D-TEAM-36'] = ("Logs move between holders whole and first; api adopts one at 
                   "grace renewals.")
 D['D-TEAM-37'] = ("Devices find the store by the list's `network` entry, check its Genesis hash, and join by safety "
                   "number or pairing.")
-D['D-TEAM-38'] = ("On Community api reads no log; revoking devices remove revoked clients at api, which refuses an "
-                  "`unpaired` one.")
+D['D-TEAM-38'] = ("On Community and local-store Pro api reads no log; revoking devices remove revoked clients at api, "
+                  "an `unpaired` one refused.")
 D['D-ACL-27'] = ("On Community admission is the current store's alone; other islands' sidecars are unadmitted, but for "
                  "D-ACL-28 and pairing's reach admission.")
 D['D-ACL-28'] = ("Any device of the network holds a restricted session with an unpaired island: listeners live ask and "
@@ -737,3 +737,13 @@ D.update({'D-CTX-4': 'Ship urnetwork conversation and service in v1. Require G-S
               'former cap. Ingest waits.',
  'D-QUOTA-3': 'Count hosted bytes nightly and adjust by usage batches. Holders track local caps separately.'})
 Q['Q-MCP-2'] = ('Should bare `ur` speak MCP on a terminal?', 'Console on a terminal (CO-61 to CO-63), MCP otherwise. `ur --help` prints help.')
+
+# Another Owner's device goes on with a store's move whose device is lost (the owner, 2026-12-25).
+assert 'D-EVS-83' not in D
+D['D-EVS-83'] = ("Another Owner's device takes over a lost device's store move after 72 h and confirmation, or reopens the "
+                 "old store.")
+
+# A refused device learns its own removal (DEC-2, 2026-12-23).
+assert 'D-CORE-29' not in D
+D['D-CORE-29'] = ("The refusal of a removed device's credential carries the one signed entry that removed it, which "
+                  "the device verifies itself.")

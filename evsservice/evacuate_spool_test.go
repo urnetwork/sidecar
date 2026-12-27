@@ -19,7 +19,7 @@ import (
 // it, which no reader could parse.
 func TestEvacuationMovesAStagedRecordAtItsSpooledLength(t *testing.T) {
 	fixture := newEvacuateFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	fixture.commitStaged(checkTestPath("small"), 0, 1, "one", 1)
 	stagedPlace := windowEntryAt(fixture.head().Head, 1).Place
 	batchRecordBytes, err := fixture.readRecord(fixture.check.refId, stagedPlace)
@@ -51,7 +51,7 @@ func TestEvacuationMovesAStagedRecordAtItsSpooledLength(t *testing.T) {
 // that length beside its place's; a record cut short of its place is still refused, as is one past it.
 func TestContainerHoldsARecordWithoutItsStagedBytes(t *testing.T) {
 	fixture := newEvacuateFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	fixture.commitStaged(checkTestPath("small"), 0, 1, "one", 1)
 	place := windowEntryAt(fixture.head().Head, 1).Place
 	batchRecordBytes, err := fixture.readRecord(fixture.check.refId, place)

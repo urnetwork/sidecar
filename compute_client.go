@@ -40,6 +40,8 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -59,9 +61,12 @@ var (
 	// Kind 21's effect, which sends an approved raise to the broker, is not in this build (BAL-M12-16): nothing is
 	// filed.
 	ErrComputeBudgetRaiseUnavailable = errors.New("budget raises are not in this build")
-	// A raise the client cannot file: no subject, both an agent and a grant, an unknown period, or an amount not
-	// above the current one.
+	// A raise the client cannot file: no subject, both an agent and a grant, an unknown period, an amount not above
+	// the current one, or an approval that is not this raise's.
 	ErrComputeBudgetRaiseInvalid = errors.New("budget raise refused")
+	// An approved raise the broker refused, whose answer never came, or whose day or month has ended: the budget is as
+	// it was as far as is known.
+	ErrComputeBudgetRaiseNotDone = errors.New("the approved budget raise did not complete")
 	// The running identity or bearer of an app spend read is no longer current.
 	errComputeSpendScope = errors.New("compute spend scope changed")
 	// A personal balance and its open reserves must belong to one enrollment.
@@ -85,8 +90,21 @@ type computeClientHost interface {
 	Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
 	// Seals a version-5 action's detail (approval_compute_detail.go).
 	SealActionDetail5(ctx context.Context, clear *protocol.CanonicalAction, detail *protocol.CanonicalActionDetail5) (*StoredCanonicalAction, error)
-	// The action that an earlier ask for the same was filed with, nil for none (approval_compute_detail.go).
-	FiledActionDetail5(clear *protocol.CanonicalAction, detail *protocol.CanonicalActionDetail5, runId *Id, agentId *Id) (*StoredCanonicalAction, error)
+}
+
+// A host whose approval gate says which raises it filed.
+type computeBudgetRaiseFiler interface {
+	// The raises filed for args' run and agent that can still answer args, newest first (budget_raises.go).
+	filedBudgetRaises(args *ComputeBudgetRaiseArgs) []*StoredCanonicalAction
+}
+
+// See computeBudgetRaiseFiler: none with no approval gate installed.
+func (self *Sidecar) filedBudgetRaises(args *ComputeBudgetRaiseArgs) []*StoredCanonicalAction {
+	gate, err := self.ApprovalGate()
+	if err != nil {
+		return nil
+	}
+	return gate.filedBudgetRaises(args)
 }
 
 // The Sidecar's api client.
@@ -124,7 +142,10 @@ type ComputeClient struct {
 	overrunNetworkId Id
 	overrunNotices   map[string]computeOverrunNotice
 	pausedProviders  []string
-	lowListeners     *CallbackList[ComputeLowListener]
+	// Orders the overruns' notices and the days kept of them. Taken before stateLock; the device's store is read and
+	// written under it, never under stateLock.
+	noticeLock   sync.Mutex
+	lowListeners *CallbackList[ComputeLowListener]
 	// A read asked for by a hint, a resync or a refused hold: one waits at most, so a burst asks once.
 	asks chan struct{}
 	// Closed when the loop has returned; closed at once for a manual client.
@@ -134,8 +155,12 @@ type ComputeClient struct {
 
 	stateLock sync.Mutex
 	notNow    map[string]time.Time
-	// Roles can change without an account version change. A newer read supersedes the old device warning.
+	// By enclave, the end of the last month whose renewal was raised to this device's person; nil until it is read.
+	monthsRaised map[string]int64
+	// Counts the balance reads in the order they were sent.
 	balanceRead uint64
+	// What the newest answer says of a suspended network's hosted files.
+	storageNotice computeStorageNotice
 	// How many client generations hold the compute push topic now.
 	pushHolders int
 	closed      bool
@@ -191,9 +216,9 @@ func NewComputeClient(args *ComputeClientArgs) (*ComputeClient, error) {
 	if sources == nil {
 		sources = &ComputeLabelSources{}
 	}
-	clock := args.Clock
+	clock := settings.clock
 	if clock == nil {
-		clock = RealClock{}
+		clock = clockOrReal(args.Clock)
 	}
 	log := loggerOrDefault(args.Log)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -326,6 +351,7 @@ func (self *ComputeClient) readBalanceWith(ctx context.Context, complete func(co
 	if complete != nil && !sameEnrollment() {
 		return nil, errComputeBalanceScope
 	}
+	self.observeStorage(identity, read, balance)
 	self.observe(balance)
 	if complete != nil {
 		if err := complete(ctx, balance); err != nil {
@@ -333,13 +359,7 @@ func (self *ComputeClient) readBalanceWith(ctx context.Context, complete func(co
 		}
 	}
 	if deadline := balance.StorageDeleteTime; deadline != nil {
-		current := func() bool {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			return !self.closed && read == self.balanceRead
-		}()
-		if !current || ctx.Err() != nil || !sameEnrollment() || !self.clock.Now().Before(*deadline) ||
-			!self.low.currentSuspension(balance.Version) {
+		if !self.storageDue() || ctx.Err() != nil || !sameEnrollment() || !self.clock.Now().Before(*deadline) {
 			balance.StorageDeleteTime = nil
 		}
 	}
@@ -463,14 +483,22 @@ func (self *ComputeClient) AutoRenew(ctx context.Context) (*ComputeAutoRenew, er
 	return api.ComputeAutoRenew(ctx)
 }
 
-// Refuse legacy changes before opening a client or contacting a broker.
-func (self *ComputeClient) SetAutoRenew(ctx context.Context, change *ComputeAutoRenewChange) (*ComputeAutoRenew, error) {
-	return nil, computeRenewalUnavailable()
+// A labeler over one read of the client's sources, for a view whose charges name the enclaves of charged.
+func (self *ComputeClient) labeler(ctx context.Context, charged ...*Id) *ComputeLabeler {
+	labeler := NewComputeLabeler(ctx, self.sources, self.settings, self.inferSettings, self.log)
+	labeler.nameRemovedEnclaves(ctx, self.sources, charged, self.log)
+	return labeler
 }
 
-// A labeler over one read of the client's sources.
-func (self *ComputeClient) labeler(ctx context.Context) *ComputeLabeler {
-	return NewComputeLabeler(ctx, self.sources, self.settings, self.inferSettings, self.log)
+// The labeler of a spend view.
+func (self *ComputeClient) spendLabeler(ctx context.Context, spend *ComputeSpend) *ComputeLabeler {
+	charged := []*Id{}
+	for _, line := range spend.Lines {
+		for _, row := range line.Rows {
+			charged = append(charged, row.EnclaveId)
+		}
+	}
+	return self.labeler(ctx, charged...)
 }
 
 // One page of the charges the caller may see, from cursor ("" for the first), each id named on the device.
@@ -485,7 +513,11 @@ func (self *ComputeClient) Charges(ctx context.Context, cursor string) (*Compute
 	if err != nil {
 		return nil, err
 	}
-	return self.labeler(ctx).ChargesView(charges), nil
+	charged := []*Id{}
+	for _, charge := range charges.Charges {
+		charged = append(charged, charge.EnclaveId)
+	}
+	return self.labeler(ctx, charged...).ChargesView(charges), nil
 }
 
 // A month's statement (YYYY-MM, UTC), each id named on the device (§9.13).
@@ -500,7 +532,14 @@ func (self *ComputeClient) Statement(ctx context.Context, month string) (*Comput
 	if err != nil {
 		return nil, err
 	}
-	return self.labeler(ctx).StatementView(statement), nil
+	charged := []*Id{}
+	for _, row := range statement.Rows {
+		charged = append(charged, row.EnclaveId)
+	}
+	for _, reserve := range statement.Reserves {
+		charged = append(charged, &reserve.EnclaveId)
+	}
+	return self.labeler(ctx, charged...).StatementView(statement), nil
 }
 
 // The credits added up to the end of month (YYYY-MM, UTC), whole months back (§9.13): one page of them.
@@ -526,7 +565,7 @@ func (self *ComputeClient) Spend(ctx context.Context, by ComputeSpendBy) (*Compu
 	if err != nil {
 		return nil, err
 	}
-	return self.labeler(ctx).SpendView(spend), nil
+	return self.spendLabeler(ctx, spend).SpendView(spend), nil
 }
 
 // Reads and encodes the app's 30 UTC days and all-time totals under one live Sidecar credential.
@@ -583,20 +622,42 @@ type computeSpendBindingPin struct {
 	digest    [sha256.Size]byte
 }
 
+// A check that met a state lock other work of the device holds for a moment, which says nothing of the scope. The read
+// waits lock out with nothing held and checks again from the start; anywhere else it reads as a changed scope.
+type computeSpendCrossed struct {
+	lock sync.Locker
+}
+
+// The scope's error, with what the check crossed.
+func (self *computeSpendCrossed) Error() string {
+	return errComputeSpendScope.Error() + ": the check crossed other work"
+}
+
+// errComputeSpendScope, so a check that is not made again fails closed.
+func (self *computeSpendCrossed) Unwrap() error {
+	return errComputeSpendScope
+}
+
 // Rechecks the published store state without opening a keychain, reading a file, or waiting for a lock.
-func (self computeSpendBindingPin) current(instance *SidecarInstance) bool {
+func (self computeSpendBindingPin) check(instance *SidecarInstance) error {
 	if !instance.stateLock.TryLock() {
-		return false
+		return &computeSpendCrossed{lock: &instance.stateLock}
 	}
 	defer instance.stateLock.Unlock()
 	document := instance.document
 	opened := instance.networkIdKeychains[self.row.NetworkId]
-	if document == nil || !slices.Contains(document.NetworkRecords, self.row) || opened == nil || !opened.stateLock.TryLock() {
-		return false
+	if document == nil || !slices.Contains(document.NetworkRecords, self.row) || opened == nil {
+		return errComputeSpendScope
+	}
+	if !opened.stateLock.TryLock() {
+		return &computeSpendCrossed{lock: &opened.stateLock}
 	}
 	defer opened.stateLock.Unlock()
 	encoded := opened.records[sidecarCoreSecretsNamespace+"/"+sidecarIdentityRecordName]
-	return !opened.closed && len(encoded) == self.byteCount && sha256.Sum256(encoded) == self.digest
+	if opened.closed || len(encoded) != self.byteCount || sha256.Sum256(encoded) != self.digest {
+		return errComputeSpendScope
+	}
+	return nil
 }
 
 // Reads and names the recent UTC window under one enrolled scope. Tool-specific consent and the app's
@@ -685,7 +746,7 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 				return errComputeSpendScope
 			}
 		}
-		if permission != nil && !permission.current(core, api, identity, epoch, false) {
+		if permission != nil && permission.current(core, api, identity, epoch, false) != nil {
 			return ErrComputeSpendNotConsentedDevice
 		}
 		current := self.host.currentIdentity()
@@ -701,7 +762,7 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 		return checkCtx.Err()
 	}
 	// Admission is serialized with the durable binding commit. The transport and the labeler run outside this lock.
-	lockScope := func(checkCtx context.Context) (func(), error) {
+	lockScopeOnce := func(checkCtx context.Context) (func(), error) {
 		if err := checkCtx.Err(); err != nil {
 			return nil, err
 		}
@@ -717,12 +778,13 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 				<-self.spendScopeGate
 				return nil, err
 			}
-			if !core.enrollLock.TryLock() {
+			unlock, ok := core.lockEnrollCheck()
+			if !ok {
 				<-self.spendScopeGate
 				return nil, errComputeSpendScope
 			}
 			release = func() {
-				core.enrollLock.Unlock()
+				unlock()
 				<-self.spendScopeGate
 			}
 		}
@@ -744,16 +806,31 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 			if err := checkCtx.Err(); err != nil {
 				return nil, err
 			}
-			if !core.enrollLock.TryLock() {
+			unlock, ok := core.lockEnrollCheck()
+			if !ok {
 				return nil, errComputeSpendScope
 			}
-			release = core.enrollLock.Unlock
+			release = unlock
 			if err := self.checkSpendPublication(checkCtx, generation, instanceChanged, permission, *pin); err != nil {
 				release()
 				return nil, err
 			}
 		}
 		return release, nil
+	}
+	// A state lock that other work holds for a moment is waited out, and everything is asked and checked again.
+	lockScope := func(checkCtx context.Context) (func(), error) {
+		for {
+			release, err := lockScopeOnce(checkCtx)
+			var crossed *computeSpendCrossed
+			if !errors.As(err, &crossed) {
+				return release, err
+			}
+			if err := recordLockContext(checkCtx, crossed.lock); err != nil {
+				return nil, err
+			}
+			crossed.lock.Unlock()
+		}
 	}
 	admit := func() error {
 		release, err := lockScope(ctx)
@@ -769,7 +846,7 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 	}
 	var view *ComputeSpendView
 	if err == nil {
-		view = self.labeler(ctx).SpendView(spend)
+		view = self.spendLabeler(ctx, spend).SpendView(spend)
 		if options.personal && core != nil && view != nil {
 			view.Plans = core.personalPlanUsage(ctx, identity.SidecarId, self.clock.Now())
 		}
@@ -806,34 +883,37 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 }
 
 // Checks the pins sampled before the host's affirmative answer. Admission uses only cached values
-// here. When enrollment or publication cannot be checked immediately, this read fails closed.
+// here. It waits for no lock: one that other work holds is a *computeSpendCrossed naming it.
 func (self *ComputeClient) checkSpendPublication(ctx context.Context, generation *sidecarGeneration, instanceChanged <-chan struct{}, permission *computeSpendPermission, pin computeSpendBindingPin) error {
 	core, api, identity := permission.owner, permission.api, permission.identity
 	if !self.stateLock.TryLock() {
-		return errComputeSpendScope
+		return &computeSpendCrossed{lock: &self.stateLock}
 	}
 	defer self.stateLock.Unlock()
 	if self.closed {
 		return ErrComputeClientClosed
 	}
 	if !core.stateLock.TryLock() {
-		return errComputeSpendScope
+		return &computeSpendCrossed{lock: &core.stateLock}
 	}
 	defer core.stateLock.Unlock()
 	live := !core.closed && core.generation == generation && core.endedGeneration < generation.generation &&
 		core.networkId != nil && *core.networkId == identity.NetworkId && computeSpendIdentityMatches(identity, core.identity)
-	if !live || generation.ctx.Err() != nil || !pin.current(core.instance) {
+	if !live || generation.ctx.Err() != nil {
 		return errComputeSpendScope
 	}
+	if err := pin.check(core.instance); err != nil {
+		return err
+	}
 	if !api.stateLock.TryLock() {
-		return errComputeSpendScope
+		return &computeSpendCrossed{lock: &api.stateLock}
 	}
 	defer api.stateLock.Unlock()
 	if api.bearerEpoch != permission.epoch {
 		return errComputeSpendScope
 	}
-	if !permission.current(core, api, identity, api.bearerEpoch, true) {
-		return ErrComputeSpendNotConsentedDevice
+	if err := permission.current(core, api, identity, api.bearerEpoch, true); err != nil {
+		return err
 	}
 	select {
 	case <-instanceChanged:
@@ -872,7 +952,8 @@ var computeBudgetPeriods = map[string]uint32{
 type ComputeBudgetRaiseArgs struct {
 	// The agent whose budget passes; nil where GrantId names a gateway grant's instead.
 	AgentId *Id `json:"agent_id,omitempty"`
-	// A gateway grant the raise passes (§8.6), sealed in the action's detail.
+	// A gateway grant the raise passes (§8.6), sealed in the action's detail. The action names the grant's agent beside
+	// it, whose budgets the broker lifts, so one approval raises both (QD-1436).
 	GrantId *Id `json:"grant_id,omitempty"`
 	// day, month or run.
 	Period string `json:"period"`
@@ -884,6 +965,14 @@ type ComputeBudgetRaiseArgs struct {
 	// The asking run and agent, which the decision binds; nil for a person's own ask.
 	RunId      *Id `json:"run_id,omitempty"`
 	RunAgentId *Id `json:"run_agent_id,omitempty"`
+	// The approval an earlier answer to this raise named, which a caller still waiting asks about: it hears that one's
+	// decision, a denial too. Nil asks for the raise, which a denied, ended or failed one before it does not answer.
+	ApprovalId *Id `json:"approval_id,omitempty"`
+}
+
+// Names the agent a standing gateway grant's calls are charged to. A Sidecar that serves a gateway is one.
+type computeGrantAgents interface {
+	gatewayGrantAgentId(grantId Id) (Id, error)
 }
 
 // What a filed raise came to: done once the approved raise reached the broker, or pending on the approval a person
@@ -892,6 +981,8 @@ type ComputeBudgetRaiseResult struct {
 	// done, approval_pending or uncertain.
 	Outcome    string `json:"outcome"`
 	ApprovalId *Id    `json:"approval_id,omitempty"`
+	// done's: the approval the broker took the raise by, nil where its answer names none
+	spentApprovalId *Id
 }
 
 // A filed raise's outcomes.
@@ -919,15 +1010,46 @@ func registerComputeBudgetRaiseEffect(effect func(client *ComputeClient, action 
 // Files kind 21 (§16.3) for args through §5.4's gate: a version-5 compute_budget_raise action, its BudgetFields in
 // field 43 and its sealed detail naming a gateway grant where args does, which a person approves on an
 // approval-capable device, never an agent's own (§27.4: the classifier never decides kind 21). Answers
-// approval_pending with the approval's id while the person decides, done once the broker kept the approved raise, an error
-// for one it refused, and uncertain while its answer is missing; a retry presents the action its request was filed with, so after the decision it spends it, after a restart
-// too. Refused before anything is filed while BAL-M12-16's effect is not in
-// this build (ErrComputeBudgetRaiseUnavailable).
+// approval_pending with the approval's id while the person decides, done once the broker stored the approved raise, and
+// uncertain while its answer is missing; a retry presents the action its request was filed with, so after the decision it
+// spends it, after a restart too, one whose answer is missing goes on under its one use, and one while the raise holds is
+// done again. Once the raise ended, was taken back, came to nothing or ran out of time, the same args ask the person anew
+// (budget_raises.go), unless they name the approval; so does the person's own next press after their no, which they hear
+// once (person_start.go). An approved raise the broker refused, or whose period ended before its answer came, is
+// ErrComputeBudgetRaiseNotDone. Refused before anything is filed while BAL-M12-16's effect is not in this build
+// (ErrComputeBudgetRaiseUnavailable).
 func (self *ComputeClient) RaiseBudget(ctx context.Context, args *ComputeBudgetRaiseArgs) (*ComputeBudgetRaiseResult, error) {
-	stored, effect, err := self.budgetRaiseAction(ctx, args, true)
+	filed := []*StoredCanonicalAction{}
+	if filer, ok := self.host.(computeBudgetRaiseFiler); ok && args != nil {
+		filed = filer.filedBudgetRaises(args)
+	}
+	if args != nil && args.ApprovalId != nil {
+		// whoever still waits on it hears a no to it, however often they ask
+		ctx = WithPersonWaits(ctx, append(slices.Clone(personWaits(ctx)), *args.ApprovalId)...)
+	}
+	stored, effect, err := self.budgetRaiseActionAgain(ctx, args, filed...)
 	if err != nil {
 		return nil, err
 	}
+	again := slices.Contains(filed, stored)
+	if args.ApprovalId != nil && !again {
+		return nil, fmt.Errorf("%w: approval %s is not this raise's", ErrComputeBudgetRaiseInvalid, args.ApprovalId)
+	}
+	result, err := self.authorizeBudgetRaise(ctx, args, stored, effect)
+	if !again || args.ApprovalId != nil || !errors.Is(err, ErrApprovalExpired) {
+		return result, err
+	}
+	// the filed approval can no longer be spent, and the broker names no raise it was spent on: one whose answer never
+	// came would otherwise stand in the way of every later ask
+	stored, effect, err = self.BudgetRaiseAction(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	return self.authorizeBudgetRaise(ctx, args, stored, effect)
+}
+
+// Takes args' raise, stored, through the gate: what RaiseBudget answers for it.
+func (self *ComputeClient) authorizeBudgetRaise(ctx context.Context, args *ComputeBudgetRaiseArgs, stored *StoredCanonicalAction, effect SidecarEffect) (*ComputeBudgetRaiseResult, error) {
 	action, err := NewSidecarAction(stored, SidecarRiskNormal, SidecarRiskNormal, args.RunId, args.RunAgentId)
 	if err != nil {
 		return nil, err
@@ -943,26 +1065,31 @@ func (self *ComputeClient) RaiseBudget(ctx context.Context, args *ComputeBudgetR
 	if err != nil {
 		return nil, err
 	}
-	// the gate answers nil for whatever became of the use
-	switch outcome := action.Outcome; {
-	case outcome != nil && outcome.State == ApprovalOutcomeDone:
-		return &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseDone}, nil
-	case outcome != nil && outcome.State == ApprovalOutcomeNotDone:
-		return nil, cmp.Or(outcome.Err, ErrSidecarEffectNotDone)
+	// the gate's nil says the approval was spent; what the raise came to is its outcome
+	outcome := action.Outcome
+	if outcome == nil || outcome.State != ApprovalOutcomeDone && outcome.State != ApprovalOutcomeNotDone {
+		return &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseUncertain}, nil
 	}
-	return &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseUncertain}, nil
+	if outcome.State == ApprovalOutcomeNotDone {
+		return nil, fmt.Errorf("%w: %w", ErrComputeBudgetRaiseNotDone, cmp.Or(outcome.Err, ErrSidecarEffectNotDone))
+	}
+	if now := self.clock.Now(); budgetRaiseAnswerEnded(stored, outcome.EffectRef, now, now) {
+		// the broker had taken it, and its answer came after the day or month it raised
+		return nil, fmt.Errorf("%w: the %s it raised has ended; ask again to raise this one", ErrComputeBudgetRaiseNotDone, args.Period)
+	}
+	result := &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseDone}
+	if answer, err := ParseComputeBudgetRaiseReference(outcome.EffectRef); err == nil {
+		if approvalId, err := IdFromBytes(answer.GetApprovalId()); err == nil {
+			result.spentApprovalId = &approvalId
+		}
+	}
+	return result, nil
 }
 
 // Kind 21's action for args, built and sealed as RaiseBudget files it, and its effect, which a caller hands its own
 // gate: the Harness's compute_budget_raise tool and its failure choice's "raise the budget" (BAL-M12-20) through the
 // run's Authorize. Refused as RaiseBudget refuses, ErrComputeBudgetRaiseUnavailable while no effect is in this build.
 func (self *ComputeClient) BudgetRaiseAction(ctx context.Context, args *ComputeBudgetRaiseArgs) (*StoredCanonicalAction, SidecarEffect, error) {
-	return self.budgetRaiseAction(ctx, args, false)
-}
-
-// BudgetRaiseAction, with again the action that an earlier ask for the same raise was filed with, where one still
-// stands: a run keeps its own action over the wait, a direct call has nothing but its args.
-func (self *ComputeClient) budgetRaiseAction(ctx context.Context, args *ComputeBudgetRaiseArgs, again bool) (*StoredCanonicalAction, SidecarEffect, error) {
 	if self.isClosed() {
 		return nil, nil, ErrComputeClientClosed
 	}
@@ -993,29 +1120,69 @@ func (self *ComputeClient) budgetRaiseAction(ctx context.Context, args *ComputeB
 		budget.AgentId = args.AgentId.Bytes()
 	} else {
 		detail.GrantId = args.GrantId.Bytes()
+		if grants, ok := self.host.(computeGrantAgents); ok {
+			agentId, err := grants.gatewayGrantAgentId(*args.GrantId)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%w: %w", ErrComputeBudgetRaiseInvalid, err)
+			}
+			budget.AgentId = agentId.Bytes()
+		}
 	}
 	clear := &protocol.CanonicalAction{
 		Kind:    uint32(SidecarActionComputeBudgetRaise),
 		Version: canonicalActionVersionCompute,
 		Budget:  budget,
 	}
-	var stored *StoredCanonicalAction
-	var err error
-	if again {
-		if stored, err = self.host.FiledActionDetail5(clear, detail, args.RunId, args.RunAgentId); err != nil {
-			return nil, nil, err
-		}
-	}
-	if stored == nil {
-		if stored, err = self.host.SealActionDetail5(ctx, clear, detail); err != nil {
-			return nil, nil, err
-		}
+	stored, err := self.host.SealActionDetail5(ctx, clear, detail)
+	if err != nil {
+		return nil, nil, err
 	}
 	effect := effectSource(self, stored)
 	if effect == nil {
 		return nil, nil, ErrComputeBudgetRaiseUnavailable
 	}
 	return stored, effect, nil
+}
+
+// BudgetRaiseAction for a raise that may be made again after one of kept, the actions approvals were asked for, nil
+// ones passed over. A raise that asks for the same answers the first such one itself: the new one's detail is sealed
+// under another nonce, so the decision on the kept one would not count for it, and the person would be asked again each
+// time. A host that cannot open a kept one's detail answers the new one.
+func (self *ComputeClient) budgetRaiseActionAgain(ctx context.Context, args *ComputeBudgetRaiseArgs, kept ...*StoredCanonicalAction) (*StoredCanonicalAction, SidecarEffect, error) {
+	stored, effect, err := self.BudgetRaiseAction(ctx, args)
+	if err != nil {
+		return nil, nil, err
+	}
+	opener, ok := self.host.(CanonicalActionDetail5Opener)
+	if !ok {
+		return stored, effect, nil
+	}
+	index := slices.IndexFunc(kept, func(kept *StoredCanonicalAction) bool {
+		return kept != nil && computeSameBudgetRaise(opener, stored, kept)
+	})
+	if index < 0 {
+		return stored, effect, nil
+	}
+	keptEffect := computeBudgetRaiseEffectSource(self, kept[index])
+	if keptEffect == nil {
+		return nil, nil, ErrComputeBudgetRaiseUnavailable
+	}
+	return kept[index], keptEffect, nil
+}
+
+// Whether two raises ask for the same, their details as opener opens them.
+func computeSameBudgetRaise(opener CanonicalActionDetail5Opener, one, other *StoredCanonicalAction) bool {
+	same := proto.Clone(one.Action).(*protocol.CanonicalAction)
+	same.SealedDetail = other.Action.GetSealedDetail()
+	if !proto.Equal(other.Action, same) {
+		return false
+	}
+	oneDetail, err := opener.OpenActionDetail5(one)
+	if err != nil {
+		return false
+	}
+	otherDetail, err := opener.OpenActionDetail5(other)
+	return err == nil && proto.Equal(oneDetail, otherDetail)
 }
 
 // A hold the broker refused for the balance (insufficient_quota's balance, 402 COMPUTE_BALANCE): asks a read of the
@@ -1053,6 +1220,41 @@ func (self *ComputeClient) ask() {
 	}
 }
 
+// What one answer says of a suspended network's hosted files, and which answer it is.
+type computeStorageNotice struct {
+	// Whose answer it is; nil before any.
+	identity *SidecarIdentity
+	version  uint64
+	read     uint64
+	// Whether it gives this person the day the files are deleted.
+	due bool
+}
+
+// Keeps what the answer to a read says of the hosted files, unless a newer answer is kept: one at a higher version, or
+// at the same version to a read sent later, since roles change without a version.
+func (self *ComputeClient) observeStorage(identity *SidecarIdentity, read uint64, balance *ComputeBalance) {
+	if identity == nil || !computeSpendIdentityMatches(identity, self.host.currentIdentity()) {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kept := self.storageNotice
+	if kept.identity != nil && computeSpendIdentityMatches(kept.identity, identity) &&
+		(balance.Version < kept.version || balance.Version == kept.version && read < kept.read) {
+		return
+	}
+	self.storageNotice = computeStorageNotice{identity: identity, version: balance.Version, read: read, due: balance.StorageDeleteTime != nil}
+}
+
+// Whether the newest answer gives this person the day the hosted files are deleted: an answer from before a payment or
+// a change of role must not offer it again. A read that still waits for its answer, or that got none, takes nothing
+// back, so a person who asks while the daemon reads for itself is told the day.
+func (self *ComputeClient) storageDue() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.storageNotice.due
+}
+
 // Moves compute_low by a read of the balance: the state applied in version order, its notice raised once a change,
 // to the host's listeners as compute_low and to the client's in full.
 func (self *ComputeClient) observe(balance *ComputeBalance) {
@@ -1068,16 +1270,19 @@ func (self *ComputeClient) observe(balance *ComputeBalance) {
 	}
 }
 
-// One read for the loop, bounded by RequestTimeout: nothing while this sidecar holds no identity, since api would
-// refuse it unsent.
+// One read for the loop, of the balance and then of the providers' questions, each bounded by RequestTimeout: nothing
+// while this sidecar holds no identity, since api would refuse it unsent.
 func (self *ComputeClient) readBalance(ctx context.Context) error {
 	if self.host.currentIdentity() == nil {
 		return nil
 	}
-	_, err := self.Balance(ctx)
+	balance, err := self.Balance(ctx)
 	if err == nil {
-		if _, ok := self.host.(*Sidecar); ok {
-			_, _ = self.Overruns(ctx, "")
+		self.raiseMonthsDue(ctx, balance)
+		if _, ok := self.host.(computeNoticeHost); ok {
+			if _, overrunErr := self.Overruns(ctx, ""); computeOverrunReadRepeats(overrunErr) {
+				return fmt.Errorf("the providers' questions: %w", overrunErr)
+			}
 		}
 	}
 	return err
@@ -1158,7 +1363,7 @@ func (self *ComputeClient) run() {
 			continue
 		}
 		if self.log.V(1).Enabled() {
-			self.log.Infof("[compute]the balance did not read: %s", err)
+			self.log.Infof("[compute]the balance or the providers' questions did not read: %s", err)
 		}
 		if retryCount < self.settings.BalanceRetryMaxCount {
 			retry = self.clock.After(self.retryWait(retryCount))
@@ -1186,7 +1391,7 @@ func (self *computeHintComponent) Attach(env *SidecarEnv) error {
 	if env.Subprotocol == nil {
 		return nil
 	}
-	remove, err := env.Subprotocol.Subscribe(PushTopicCompute, func(notice PushNotice) {
+	remove, err := env.Subprotocol.subscribeCaughtUp(PushTopicCompute, func(notice PushNotice) {
 		self.client.Refresh()
 	})
 	if err != nil {

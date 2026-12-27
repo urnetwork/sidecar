@@ -332,8 +332,8 @@ var metadataRedisSuffixListPattern = regexp.MustCompile(`\{([a-z]+_)[^}]*\} ([a-
 // sock-1's form: a tag, and a further key named by its suffix alone.
 var metadataRedisNamedSuffixPattern = regexp.MustCompile(`\{([a-z]+_)[^}]*\}.*\(suffix ([a-z]+)\)`)
 
-// An object key or family at a word's start, whatever follows its first path element.
-var metadataObjectPattern = regexp.MustCompile(`(?:^|[\s,;])([a-z]+/)`)
+// An object key or family at a word's start, whatever follows its first path element, whose words hyphens may join.
+var metadataObjectPattern = regexp.MustCompile(`(?:^|[\s,;])([a-z]+(?:-[a-z]+)*/)`)
 
 // Anything key-shaped, which the snake_case search must not read inside: <repo_id> is a placeholder.
 var metadataKeyTokenPattern = regexp.MustCompile(`\{[^}]*\}\S*|\S*/\S*|<[^>]*>`)

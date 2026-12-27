@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -251,29 +252,36 @@ func (self *testUrGrantsMethod) method() *sidecar.DaemonMethod {
 	}
 }
 
-// ur gateway grants lists each grant with its budget, its pending raise and its unbound tokens with the command that
-// binds them, ur status names a grant with unbound tokens too, and ur gateway grants revoke revokes the grant named.
+// ur gateway grants lists each grant with its budget, its raises, its pending one and its unbound tokens with the command
+// that binds them, ur status names a grant with unbound tokens too, as ur gateway status does, which also warns of a
+// harness that still sends its own search, and ur gateway grants revoke revokes the grant named.
 func TestGatewayGrantsListsAndRevokes(t *testing.T) {
 	grantId, approvalId, networkId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	day := int64(5_000_000_000)
 	grants := &testUrGrantsMethod{reply: &sidecar.GatewayGrantsReply{Grants: []*sidecar.GatewayGrantView{{
 		NetworkId: networkId,
 		Grant: &sidecar.GatewayGrant{GrantId: grantId, Harness: "codex", AgentLabel: "codex", AgentId: sidecar.NewId(), DayNanoUsd: &day,
-			PendingRaises: []*sidecar.GatewayGrantRaise{{Period: "month", AmountNanoUsd: 80_000_000_000, ApprovalId: approvalId}}},
+			PendingRaises: []*sidecar.GatewayGrantRaise{{Period: "month", AmountNanoUsd: 80_000_000_000, ApprovalId: approvalId}},
+			Raises: []*sidecar.GatewayGrantRaise{{Period: "day", AmountNanoUsd: 9_000_000_000, ApprovalId: sidecar.NewId(),
+				UntilMillis: time.Date(2026, time.December, 2, 0, 0, 0, 0, time.UTC).UnixMilli()}}},
 		LiveTokenCount:  3,
 		BoundTokenCount: 1,
 		BindCommand:     "ur gateway token --harness codex",
 	}}}}
 	directory := shortTestDirectory(t)
 	gateway := startTestUrGateway(t, directory, testUrGatewayPort(t), true, nil)
+	const warning = "codex sent hosted web search, which the gateway serves none of"
+	fronts := &sidecar.DaemonMethod{Name: sidecar.DaemonMethodGatewayFronts, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+		return &sidecar.GatewayFrontsStatus{Recording: true, HostedSearchWarnings: []string{warning}}, nil
+	}}
 	daemon := startTestUrMethodsDaemon(t, directory, &testUrDaemonTarget{},
-		append(testUrGatewayMethods(gateway, sidecar.DaemonMethodGatewayStatus), grants.method())...)
+		append(testUrGatewayMethods(gateway, sidecar.DaemonMethodGatewayStatus), grants.method(), fronts)...)
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
 	if code := cli.main(context.Background(), []string{"ur", "gateway", "grants"}); code != urExitOk {
 		t.Fatalf("exit %d: %q", code, stderr.String())
 	}
 	for _, want := range []string{"grant:      " + grantId.String() + "  codex, agent codex", "$5.00 a day", "the agent's default a month",
-		"raise:    to $80.00 a month waits on approval " + approvalId.String(), "3 live, 1 bound", "2 token(s) bind no harness process",
+		"raise:    to $80.00 a month waits on approval " + approvalId.String(), "raised:   to $9.00 a day until 2026-12-02T00:00:00Z", "3 live, 1 bound", "2 token(s) bind no harness process",
 		"`ur gateway token --harness codex`"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("the list lacks %q: %q", want, stdout.String())
@@ -288,7 +296,8 @@ func TestGatewayGrantsListsAndRevokes(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "gateway", "status"}); code != urExitOk {
 		t.Fatalf("ur gateway status: exit %d: %q", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), ", held by this daemon on 127.0.0.1:") || !strings.Contains(stdout.String(), "grant:      "+grantId.String()) {
+	if !strings.Contains(stdout.String(), ", held by this daemon on 127.0.0.1:") || !strings.Contains(stdout.String(), "grant:      "+grantId.String()) ||
+		!strings.Contains(stdout.String(), "  warning:  "+warning) {
 		t.Errorf("ur gateway status: %q", stdout.String())
 	}
 	cli, stdout, stderr = newTestUrCli(daemon.socketPath)

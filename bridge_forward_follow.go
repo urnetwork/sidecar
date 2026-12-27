@@ -7,7 +7,9 @@
 // ends at the first follow that api answers on the anchored chain, as another genesis does (bridge_forward.go's
 // conditions). Rows are stored before the entries that name them. Each kept page goes to the sink's
 // ApplyDeltas while it is enforcing, tier 1's chain, base and denial checks, and a compile is wanted when the sink took
-// an entry it did not apply as a denial, when it is pending on its anchor, or while narrowing entries wait.
+// an entry it did not apply as a denial, when it is pending on its anchor, while narrowing entries wait, or after a
+// device's or a member's revocation: the sink denies it at once, and only a compile takes its names and its addresses out
+// of the state (§12.9), as on a computer (bridge_component.go).
 //
 // The records, under the component's sealed store (4.2.2's layout):
 //
@@ -28,7 +30,7 @@
 //	groups                        the config repo's groups a re-form led the Forwarder through, 16 bytes each, the
 //	                              last the one it lists generations in; absent before one (bridge_forward_keys.go)
 //	compiled                      the newest compile the sink took (bridge_forward_compile.go)
-//	bindings.json                 the binding cache (bridge_compile_local.go)
+//	bindings                      the binding cache (bridge_compile_local.go), whose bindings.json is no name here
 //
 // A page's rows are held whole as api answers them, and a head's files whole as its reader answers them, but for its
 // signing keys, which go one at a time to keys/: streaming both through the store is the review phase's
@@ -64,6 +66,9 @@ const (
 	forwarderGenerationPrefix = "gen/"
 	forwarderPoisonedPrefix   = "poisoned/"
 	forwarderCompiledName     = "compiled"
+	forwarderBindingsName     = "bindings"
+	// the newest generation of each share's signer it signed with (bridge_forward_share.go)
+	forwarderShareFloorsName = "share-floors"
 	// the signing keys its compiles have used, one a key named by its hash in hex (Forwarder.signingKeys)
 	forwarderSigningKeyPrefix = "keys/"
 	// the digits a position, a version or a generation is written in, so names sort in number order
@@ -362,10 +367,11 @@ type forwarderPageEntry struct {
 	chain [sha256.Size]byte
 }
 
-// Follows once and sets when the next follow is due: FollowInterval after one that reached api, FollowRetryInterval
-// doubling to FollowInterval after one that did not, both from the follow's end, read before Status counts it
-// (wantCompileAt's reason). On run's goroutine.
-func (self *Forwarder) followNow() {
+// Follows once and sets when the next follow is due: FollowInterval after one that read all api has, FollowRetryInterval
+// after one that left more of it, since a revocation may be in what it left, and FollowRetryInterval doubling to
+// FollowInterval after one that did not reach api, each from the follow's end, read before Status counts it
+// (wantCompileAt's reason). Returns the follow's error. On run's goroutine.
+func (self *Forwarder) followNow() error {
 	err := self.follow()
 	now := self.clock.Now()
 	func() {
@@ -376,15 +382,21 @@ func (self *Forwarder) followNow() {
 	if err == nil {
 		self.followRetryCount = 0
 		self.followAt = now.Add(self.settings.FollowInterval)
+		if self.followMore {
+			self.followAt = now.Add(min(self.settings.FollowRetryInterval, self.settings.FollowInterval))
+		}
 		self.clearAlarm(SidecarBridgeAlarm(ForwarderAlarmForwardClientLapsed))
 		// api served a continuation of the anchored chain, or nothing past the tip: no genesis or page it serves now is
 		// off that chain
 		self.endHeadConditions(forwarderConditionGenesis, nil)
 		self.endHeadConditions(forwarderConditionPage, nil)
-		return
+		if self.witnessPin != nil {
+			self.judgeWitness(self.witnessPin, false)
+		}
+		return nil
 	}
 	if self.ctx.Err() != nil {
-		return
+		return err
 	}
 	self.log.Warningf("[forward]%s the follow stopped: %v", self.args.NetworkId, err)
 	if self.args.ClientLapsed != nil && self.args.ClientLapsed() {
@@ -402,6 +414,7 @@ func (self *Forwarder) followNow() {
 	}
 	self.followRetryCount += 1
 	self.followAt = now.Add(min(timeout, self.settings.FollowInterval))
+	return err
 }
 
 // DESIGN-DETAILS 4.2.5's Follow (the file's comment). A compile a page wants is wanted from a reading taken before its
@@ -409,6 +422,7 @@ func (self *Forwarder) followNow() {
 // (wantCompileAt). On run's goroutine.
 func (self *Forwarder) follow() error {
 	startedAt := self.clock.Now()
+	self.followMore, self.followStalled = false, false
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.FollowTimeout)
 	defer cancel()
 	from, through, err := self.records.logRange()
@@ -435,10 +449,17 @@ func (self *Forwarder) follow() error {
 		if projection == nil {
 			return fmt.Errorf("%w: no answer", errForwarderPageRefused)
 		}
+		unserved := self.args.Community.anchorUnserved()
 		if err := self.keepGenesis(projection.SignedGenesis); err != nil {
 			return err
 		}
+		if unserved && 0 < len(projection.SignedGenesis) {
+			self.keepServedAnchor()
+		}
+		// where this page is the last one read, by the page count or since it brought nothing, what is left is read next
+		self.followMore = projection.More
 		if len(projection.Entries) == 0 {
+			self.followStalled = projection.More && page == 0
 			break
 		}
 		entries, err := self.checkPage(tip, projection.Entries)
@@ -452,7 +473,7 @@ func (self *Forwarder) follow() error {
 			if err := self.records.resetLog(); err != nil {
 				return err
 			}
-			from = 0
+			from, self.servedFrom = 0, 0
 		}
 		if err := self.keepPageRows(entries, projection.Rows); err != nil {
 			return err
@@ -464,6 +485,11 @@ func (self *Forwarder) follow() error {
 		if from == 0 {
 			from = first
 		}
+		if !unserved {
+			self.servedFrom = 0
+		} else if self.servedFrom == 0 {
+			self.servedFrom = first
+		}
 		last := entries[len(entries)-1]
 		through = last.entry.GetN()
 		tip = &bridge.AuthPin{Version: through, Chain: bytes.Clone(last.chain[:])}
@@ -474,6 +500,7 @@ func (self *Forwarder) follow() error {
 			self.tip = tip
 		}()
 		self.handDeltas(from, through, pageAt)
+		self.noteServedAnchor()
 		if !projection.More {
 			break
 		}
@@ -481,8 +508,7 @@ func (self *Forwarder) follow() error {
 	// Also compare the role's paired reach answers with those the last compile used. They can change at the same pin.
 	pairedChanged := false
 	if self.compiled != nil {
-		community, data, err := self.args.Community.pairedSnapshot()
-		digest := forwarderCommunityPairedDigest(community, data)
+		digest, err := self.args.Community.pairedDigest()
 		pairedChanged = err == nil && !bytes.Equal(self.compiled.CommunityPairedDigest, digest)
 	}
 	// The ledger can first discover a sealed address's generation after the compile's GKM lookup. When
@@ -514,6 +540,33 @@ func (self *Forwarder) keepGenesis(signedGenesis []byte) error {
 		return err
 	}
 	return self.records.write(forwarderGenesisName, signedGenesis)
+}
+
+// Ends the feed's tier once the sink stands on an entry api served: the sink verified it onto its own pin, or a compile
+// judged from the anchor, so the log api serves is the anchored one (ForwarderStoreHeldLocally). That a page chains onto
+// the store's tip says less, since one past api's retention point starts the store again on entries nothing has judged.
+func (self *Forwarder) noteServedAnchor() {
+	if self.servedFrom == 0 {
+		return
+	}
+	decision := self.readDecision()
+	if decision.State != BridgeSinkEnforcing || decision.Pin.GetVersion() < self.servedFrom {
+		return
+	}
+	pin, err := self.records.pinAt(decision.Pin.GetVersion())
+	if err != nil || !bytes.Equal(pin.GetChain(), decision.Pin.GetChain()) {
+		return
+	}
+	self.keepServedAnchor()
+}
+
+// Keeps that api serves the anchored log. A store that does not take it is asked again at the next entry api serves.
+func (self *Forwarder) keepServedAnchor() {
+	if err := self.args.Community.anchorServed(); err != nil {
+		self.log.Warningf("[forward]%s that api serves the anchored log was not kept: %v", self.args.NetworkId, err)
+		return
+	}
+	self.servedFrom = 0
 }
 
 // A page's entries parsed and held to the store's chain: each this network's, at consecutive positions, each chaining
@@ -583,10 +636,10 @@ func (self *Forwarder) keepPageRows(entries []*forwarderPageEntry, pageRows [][]
 }
 
 // Tier 1: hands the sink, while it is enforcing, every stored entry above its pin, and wants a compile when it took
-// one it did not apply as a denial, refused the run, or the store no longer reaches back to its pin. from and through
-// are the store's range, and the compile is wanted from at, read before the page's tip or the sink's take of it could
-// be seen: the sink shows its new pin before ApplyDeltas returns, so a reading after it would be later than a clock
-// moved by whoever saw the pin (wantCompileAt).
+// one it did not apply as a denial, or one that revokes a device or a member, refused the run, or the store no longer
+// reaches back to its pin. from and through are the store's range, and the compile is wanted from at, read before the
+// page's tip or the sink's take of it could be seen: the sink shows its new pin before ApplyDeltas returns, so a
+// reading after it would be later than a clock moved by whoever saw the pin (wantCompileAt).
 func (self *Forwarder) handDeltas(from uint64, through uint64, at time.Time) {
 	decision := self.readDecision()
 	if decision.State != BridgeSinkEnforcing {
@@ -611,7 +664,8 @@ func (self *Forwarder) handDeltas(from uint64, through uint64, at time.Time) {
 		self.log.Warningf("[forward]%s the device role refused entries from %d: %v", self.args.NetworkId, next, err)
 		self.wantCompileAt(at)
 	}
-	if self.readDecision().CompileWanted {
+	// a sign-out that left the sink legacy compiles nothing
+	if decision := self.readDecision(); decision.CompileWanted || (decision.State == BridgeSinkEnforcing && forwarderEntriesRemove(entries)) {
 		self.wantCompileAt(at)
 	}
 }
@@ -647,35 +701,67 @@ func (self *Forwarder) dropRefused(refused *bridge.AuthPin) error {
 	return nil
 }
 
+// Whether a statement takes its subject out of the network for good, with the names and the addresses the state gives it. The
+// denial closes its flows at once; without a compile the state would go on naming it until some later entry wanted one.
+func bridgeStatementRemoves(signedType bridge.SignedType) bool {
+	return signedType == bridge.SignedType_SIGNED_SIDECAR_REVOKE || signedType == bridge.SignedType_SIGNED_MEMBER_REVOKE
+}
+
+// Whether a run of entries revokes a device or a member, which leaves the network with its names and addresses
+// (bridgeStatementRemoves). Read by type alone: the sink checked the statement, and one it refused compiles all the same.
+func forwarderEntriesRemove(entries [][]byte) bool {
+	return slices.ContainsFunc(entries, func(entryBytes []byte) bool {
+		entry, signed := &bridge.AuthEntry{}, &bridge.Signed{}
+		return proto.Unmarshal(entryBytes, entry) == nil && entry.GetKind() == bridge.AuthEntryKindStatement &&
+			proto.Unmarshal(entry.GetBody(), signed) == nil && bridgeStatementRemoves(bridge.SignedType(signed.GetType()))
+	})
+}
+
+// Judges a witnessed pin by what the store holds after a follow (witness), or keeps it for the next follow where this one
+// left entries unread, or was unanswered, which says nothing of what api serves. One answer that names more and brings
+// none of it is read again, as one given while api dropped old entries; a second in a row withholds the pin. On run's
+// goroutine.
+func (self *Forwarder) judgeWitness(pin *bridge.AuthPin, unanswered bool) {
+	stalled := self.witnessStalled && self.followStalled
+	self.witnessPin, self.witnessStalled = nil, false
+	from, through, err := self.records.logRange()
+	switch {
+	case err != nil:
+		self.log.Warningf("[forward]%s the stored log did not read at a witness: %v", self.args.NetworkId, err)
+	case through < pin.GetVersion() && (unanswered || self.followMore && !stalled):
+		self.witnessPin, self.witnessStalled = pin, self.followStalled
+	case through < pin.GetVersion():
+		tip, _ := self.records.tip()
+		self.raiseHeadAlarm(forwarderConditionWitnessWithheld, SidecarHeadAlarmWithheld, tip, pin)
+	case from <= pin.GetVersion():
+		held, err := self.records.pinAt(pin.GetVersion())
+		switch {
+		case err != nil:
+			// a held pin that does not read tells nothing either way
+		case !bytes.Equal(held.GetChain(), pin.GetChain()):
+			// api serves through the pin, on another chain than the app's
+			self.endHeadConditions(forwarderConditionWitnessWithheld, nil)
+			self.raiseHeadAlarm(forwarderConditionWitnessFork, SidecarHeadAlarmFork, held, pin)
+		default:
+			self.endHeadConditions(forwarderConditionWitnessWithheld, nil)
+			self.endHeadConditions(forwarderConditionWitnessFork, nil)
+		}
+	}
+}
+
 // DESIGN-DETAILS 4.2.5's Witness: follows up to the app's pin, raises head_alarm where that pin is off this chain
 // (fork, with both pins) or past what api serves (withheld), and sets the sink's fork. Each is raised once while it
 // stands: the app's sidecar role witnessing again while api still serves less, or while its chain and this one still
 // disagree, raises nothing, and a witness at a pin the store holds on its own chain ends both. A pin before what the
-// store holds tells nothing either way. On run's goroutine.
+// store holds tells nothing either way, nor yet does one past it where the follow left entries unread or did not reach
+// api: the app sends a pin once, so the next follow judges it. On run's goroutine.
 func (self *Forwarder) witness(pin *bridge.AuthPin, fork bool) {
-	self.followNow()
+	// this pin takes the place of one still to be judged
+	self.witnessPin, self.witnessStalled = nil, false
+	err := self.followNow()
 	if 0 < pin.GetVersion() {
-		from, through, err := self.records.logRange()
-		switch {
-		case err != nil:
-			self.log.Warningf("[forward]%s the stored log did not read at a witness: %v", self.args.NetworkId, err)
-		case through < pin.GetVersion():
-			tip, _ := self.records.tip()
-			self.raiseHeadAlarm(forwarderConditionWitnessWithheld, SidecarHeadAlarmWithheld, tip, pin)
-		case from <= pin.GetVersion():
-			held, err := self.records.pinAt(pin.GetVersion())
-			switch {
-			case err != nil:
-				// a held pin that does not read tells nothing either way
-			case !bytes.Equal(held.GetChain(), pin.GetChain()):
-				// api serves through the pin, on another chain than the app's
-				self.endHeadConditions(forwarderConditionWitnessWithheld, nil)
-				self.raiseHeadAlarm(forwarderConditionWitnessFork, SidecarHeadAlarmFork, held, pin)
-			default:
-				self.endHeadConditions(forwarderConditionWitnessWithheld, nil)
-				self.endHeadConditions(forwarderConditionWitnessFork, nil)
-			}
-		}
+		// a page api answered with and the follow refused is an answer
+		self.judgeWitness(pin, err != nil && !errors.Is(err, errForwarderPageRefused))
 	}
 	decision := self.readDecision()
 	if decision.Fork == fork {

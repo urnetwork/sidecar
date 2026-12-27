@@ -17,7 +17,7 @@ import (
 var testComputeLedgerColumnClasses = map[string][]string{
 	// opaque ids (I-13)
 	"id": {
-		"network_id", "lot_id", "charge_id", "subject_ref", "sidecar_id", "agent_id", "member_id", "enclave_id",
+		"network_id", "lot_id", "charge_id", "subject_ref", "sidecar_id", "store_sidecar_id", "agent_id", "member_id", "enclave_id",
 		"op_key", "payer_member_id", "request_id", "approval_id", "effect_key", "subject_id", "code_id",
 		"redemption_id", "user_id", "reserve_id",
 	},
@@ -46,7 +46,7 @@ var testComputeLedgerColumnClasses = map[string][]string{
 		"storage_deleted_time",
 		"credit_expire_time",
 		"anchor",
-		"first_time", "latest_time", "window_start", "answer_time", "passed_end", "move_from", "move_to", "next_try_time",
+		"first_time", "latest_time", "window_start", "answer_time", "passed_end", "move_from", "move_to", "next_try_time", "monthly_start_time",
 	},
 	// identifiers, enums, flags and versions
 	"code": {

@@ -85,13 +85,14 @@ func checkDeviceRevokeMoving(state *ConfigState, sidecarId Id, reason string) er
 // A key id RevokeDevice was asked to revoke that the plan does not list.
 var ErrSidecarRevokeKey = errors.New("the key is no key item of the plan")
 
-// What a landed revocation hands on. KEYS installs the commit (KEYS-M2-21) and §6's HeadStopState the tracking; with
-// none installed the revocation still lands, and any writer leaf commits the Removes (§7.10's commit).
+// What a landed revocation hands on beside the tracking the Sidecar's own HeadStopState always gets (trackRevocation).
+// KEYS installs the commit (KEYS-M2-21); with none installed the revocation still lands, and any writer leaf commits the
+// Removes (§7.10's commit).
 type SidecarRevokeEffects interface {
 	// Commits this device's Removes of the revoked sidecar's leaves, in the config and directory groups by rotation
 	// alone where this device is wrapped, from the revocation's entry.
 	CommitRevocation(ctx context.Context, sidecarId Id, entry *bridge.AuthPin) error
-	// Shows the revocation at position unwitnessed until a HeadCheck peer holds it (HeadStopState.TrackRevocation).
+	// Told once this device's Removes for the revocation at position have been tried.
 	TrackRevocation(position uint64)
 }
 
@@ -110,6 +111,9 @@ type DeviceRevocation struct {
 	RevokedKeyIds [][]byte
 	// The statements are signed and kept, and a post's answer was lost: they go again with the same bytes.
 	Pending bool
+	// On a network that keeps its own storage: our servers refused to sign the device's app out, as they do for a signer
+	// that came by an auth key. The log takes the device out all the same.
+	StillSignedIn bool
 	// This device read the member's vault to its end first, so it judged what the target wrote there. False where the
 	// removal did not wait for it.
 	VaultRead bool
@@ -200,6 +204,7 @@ func (self *Sidecar) runRevokeEffects(ctx context.Context, sidecarId Id, entry *
 		}
 		effects.TrackRevocation(entry.GetVersion())
 	}
+	self.trackRevocation(entry.GetVersion())
 	self.saveBridgeBlockAfter(ctx, entry)
 	self.signalRevokeWord()
 	if endRemovedStorageTurn != nil {
@@ -211,7 +216,7 @@ func (self *Sidecar) runRevokeEffects(ctx context.Context, sidecarId Id, entry *
 // A revocation's own save (the file's effects row; QD-1205): once this device's follower applied entry, the config
 // writer it keeps for confirmed saves saves a head where the network's bridge block needs one, its record signed again
 // where the revocation left its signer no longer standing, so a reader holding none, a new device's, takes it from that
-// head on, and where its K_sock does, drawn again since who left held it (§9.4; config_socket_key.go). Nothing where no
+// head on, and where its K_sock does, drawn again since who left held it (§9.4; socket_key_rotate.go). Nothing where no
 // ConfigClient is installed, no writer runs, this device writes no config head, or neither needs a head.
 //
 // The revocation stands whatever the save does. Its answer waits for the save RevocationAnswerWait at most, and no longer
@@ -225,6 +230,8 @@ func (self *Sidecar) saveBridgeBlockAfter(ctx context.Context, entry *bridge.Aut
 		return
 	}
 	client := authority.client
+	// first, since the save's base would pass what the devices that are gone signed (sidecar_moved_again.go)
+	self.signMovedAgainAfter(ctx, client, entry)
 	writer := client.ConfirmedWriter()
 	if writer == nil {
 		return
@@ -531,18 +538,18 @@ func (self *Sidecar) RevokeDevicePlan(ctx context.Context, planId Id, revokeKeyI
 
 // RevokeDevicePlan as the person chose it. An alarm's plan (PreviewApprovalRevoke) decides its alarm once it is signed.
 func (self *Sidecar) RevokeDeviceChosen(ctx context.Context, planId Id, choice *DeviceRevokeChoice, origin SidecarActOrigin, check SidecarPresenceCheck) (*DeviceRevocation, error) {
-	var approvalId *Id
-	if preview := self.revokePreview(planId); preview != nil {
-		approvalId = preview.approvalId
+	var alarm *sidecarApprovalRecord
+	if preview := self.revokePreview(planId); preview != nil && preview.approvalId != nil {
+		alarm = self.recordedApproval(*preview.approvalId)
 	}
 	revoke := self.revokeDevicePlan
 	if choice.Keep {
 		revoke = self.revokeDeviceKeeping
 	}
 	revocation, err := revoke(ctx, planId, choice, origin, check)
-	if approvalId != nil && (err == nil || errors.Is(err, ErrSidecarActPending)) {
-		if closeErr := self.closeApprovalItem(*approvalId, SidecarDecisionRevoke); closeErr != nil {
-			self.log.Warningf("[identity]the alarm %s stays open after its device's removal: %s", *approvalId, closeErr)
+	if alarm != nil && (err == nil || errors.Is(err, ErrSidecarActPending)) {
+		if closeErr := self.closeApprovalItem(alarm, SidecarDecisionRevoke, err != nil); closeErr != nil {
+			self.log.Warningf("[identity]the alarm %s stays open after its device's removal: %s", alarm.ItemId, closeErr)
 		}
 	}
 	return revocation, err
@@ -711,6 +718,7 @@ func (self *Sidecar) revokeDevicePlan(ctx context.Context, planId Id, choice *De
 	}
 	testHookBarrier("identity.revoke.sign.before", plan.SidecarId.String())
 	pins, runErr := act.Run(ctx, check)
+	revocation.StillSignedIn = act.stillSignedIn
 	testHookBarrier("identity.revoke.sign.after", plan.SidecarId.String())
 	// the entry of the revocation or of its proposal
 	pins = pins[min(revokeAt, len(pins)):]
@@ -760,7 +768,7 @@ func (self *Sidecar) revokeDevicePlan(ctx context.Context, planId Id, choice *De
 // The plan an alarm's revoke answer signs, for a UI to show before the person decides (§5.6's revocation: §18.5's
 // alarm answers that revoke a named device run as PreviewDeviceRevoke and RevokeDevice with the since_n the alarm
 // fixes): a compromise revocation of the item's device from the entry that opened the item. Signing it decides the item.
-func (self *Sidecar) PreviewApprovalRevoke(approvalId Id) (*DeviceRevokePlan, error) {
+func (self *Sidecar) PreviewApprovalRevoke(ctx context.Context, approvalId Id) (*DeviceRevokePlan, error) {
 	identity, authority, cloudScope, err := self.deviceRevokeState()
 	if err != nil {
 		return nil, err
@@ -789,7 +797,10 @@ func (self *Sidecar) PreviewApprovalRevoke(approvalId Id) (*DeviceRevokePlan, er
 	}
 	derivation.cloudScope, derivation.approvalId = cloudScope, &approvalId
 	self.keepRevokePreview(derivation)
-	return self.previewCloudRevoke(self.ctx, derivation), nil
+	plan := self.previewCloudRevoke(ctx, derivation)
+	plan.Items = append(plan.Items, self.previewInboxKeys(ctx, plan)...)
+	plan.SignOut = self.planSignOut(ctx, derivation)
+	return plan, nil
 }
 
 // The plan of an alarm item's revoke answer: compromise, from the position the alarm fixed, whatever that loses

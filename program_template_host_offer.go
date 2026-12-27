@@ -16,6 +16,8 @@ import (
 type programTemplateOffer struct {
 	session  *programTemplateSession
 	snapshot ProgramTemplateOffer
+	// What the offer was read for, so a later read answers the same commit, model and runner or refuses.
+	approved programTemplateApproved
 }
 
 // Reject aliases even when the host filesystem happens to distinguish
@@ -23,7 +25,8 @@ type programTemplateOffer struct {
 func (self *ProgramTemplateOffer) valid(owner ProgramTemplateOwner, repository, task string) bool {
 	if self == nil || self.Owner != owner || self.Revision == (Id{}) || self.Repository != repository || self.Task != task ||
 		!templatePath(repository) || !programPlainText(task, false) || !programPlainText(self.Base, false) || self.Base == "" ||
-		len(self.Files) == 0 || self.Actions && !self.Hosted || self.RunnerId == (Id{}) && self.Runner != "" {
+		len(self.Files) == 0 || (self.Actions || self.Connection != (Id{})) && !self.Hosted || self.RunnerId == (Id{}) && self.Runner != "" ||
+		self.Cell != (ProgramTemplateCell{}) && (self.Cell.Model != self.Model || self.Cell.Template != "" || self.Cell.Manifest != "") {
 		return false
 	}
 	return templateGuestPaths(self.Files)
@@ -64,7 +67,10 @@ func (self *programTemplateSession) offer(ctx context.Context, repository, task 
 		return nil, ErrProgramInvalid
 	}
 	raw, err := self.provider.TemplateOffer(ctx, self.owner, repository, task)
-	if err != nil || !raw.valid(self.owner, repository, task) {
+	if err != nil {
+		return nil, templateRefused(err)
+	}
+	if !raw.valid(self.owner, repository, task) {
 		return nil, ErrProgramTemplateUnavailable
 	}
 	offer := *raw
@@ -73,7 +79,8 @@ func (self *programTemplateSession) offer(ctx context.Context, repository, task 
 	if err := self.current(ctx, offer.RunnerId); err != nil {
 		return nil, err
 	}
-	return &programTemplateOffer{session: self, snapshot: offer}, nil
+	return &programTemplateOffer{session: self, snapshot: offer,
+		approved: programTemplateApproved{Base: offer.Base, Model: offer.Model, RunnerId: offer.RunnerId, Runner: offer.Runner}}, nil
 }
 
 // Check the original registration before asking it to re-read anything.
@@ -82,8 +89,11 @@ func (self *programTemplateOffer) current(ctx context.Context) error {
 	if err := self.session.current(ctx, before.RunnerId); err != nil {
 		return err
 	}
-	next, err := self.session.offer(ctx, before.Repository, before.Task)
-	if err != nil || !reflect.DeepEqual(next.snapshot, *before) {
+	next, err := self.session.offer(self.approved.bind(ctx), before.Repository, before.Task)
+	if err != nil {
+		return templateRefused(err)
+	}
+	if !reflect.DeepEqual(next.snapshot, *before) {
 		return ErrProgramTemplateUnavailable
 	}
 	return ctx.Err()
@@ -102,26 +112,15 @@ func (self *programTemplateHost) TemplateRepository(ctx context.Context, reposit
 	}
 	v := held.snapshot
 	repo := &ProgramTemplateRepository{Base: v.Base, Files: maps.Clone(v.Files), Model: v.Model, Zone: v.Zone, RunnerId: v.RunnerId,
-		Runner: v.Runner, CreatePriceNanoUsd: v.CreatePriceNanoUsd, Hosted: v.Hosted, Actions: v.Actions}
+		Runner: v.Runner, CreatePriceNanoUsd: v.CreatePriceNanoUsd, Hosted: v.Hosted, Actions: v.Actions, Cell: v.Cell, Connection: v.Connection}
 	repo.ReleaseTool = func(tool, version string) (ProgramSha256, bool) {
 		digest, ok := v.ToolPins[tool+"@"+version]
 		return digest, ok && digest != (ProgramSha256{})
 	}
-	drafts := self.standing.program.EvalDrafts
-	if !drafts {
-		// Said before anything else that is missing, since no computer the person adds would change it, and with no price:
-		// the provider can name one for a model, but nothing would be drafted for it.
-		repo.DraftQuote = func(string) (ProgramTemplateDraftQuote, error) {
-			return ProgramTemplateDraftQuote{}, ErrProgramTemplateDraftsNotYet
-		}
-		repo.TeachOffer = func(string) (ProgramTemplateTeachOffer, error) {
-			return ProgramTemplateTeachOffer{}, ErrProgramTemplateDraftsNotYet
-		}
-	}
 	if v.RunnerId == (Id{}) {
 		return repo, nil
 	}
-	if picker, ok := s.provider.(programTemplateDraftProvider); ok && drafts {
+	if picker, ok := s.provider.(programTemplateDraftProvider); ok {
 		repo.DraftQuote = func(model string) (ProgramTemplateDraftQuote, error) {
 			if err := held.current(ctx); err != nil {
 				return ProgramTemplateDraftQuote{}, err
@@ -136,12 +135,12 @@ func (self *programTemplateHost) TemplateRepository(ctx context.Context, reposit
 			return quote, nil
 		}
 	}
-	if reader, ok := s.provider.(programTemplateTeachProvider); ok && drafts {
-		repo.TeachOffer = func(library string) (ProgramTemplateTeachOffer, error) {
+	if reader, ok := s.provider.(programTemplateTeachProvider); ok {
+		repo.TeachOffer = func(library, model string) (ProgramTemplateTeachOffer, error) {
 			if err := held.current(ctx); err != nil {
 				return ProgramTemplateTeachOffer{}, err
 			}
-			found, err := reader.TemplateLibrary(ctx, s.owner, v.Revision, task, library)
+			found, err := reader.TemplateLibrary(ctx, s.owner, repository, v.Base, task, library, model)
 			if err != nil {
 				return ProgramTemplateTeachOffer{}, err
 			}
@@ -159,6 +158,9 @@ func (self *programTemplateHost) TemplateRepository(ctx context.Context, reposit
 			return nil, err
 		}
 		result, err := s.provider.TemplateInstalled(ctx, s.owner, v.Revision, repository, program, schedule, release)
+		if errors.Is(err, ErrProgramTemplateNotInstalled) {
+			return nil, err
+		}
 		if err != nil || result == nil || result.Program != program || result.Schedule != schedule || result.Pending != "" {
 			return nil, ErrProgramStandingNotCovered
 		}
@@ -192,6 +194,7 @@ func (self *programTemplateSession) readScope(ctx context.Context, scope Program
 		return err
 	}
 	current, err := store.templateReadScope(version)
+	current.Rule = scope.Rule
 	if err != nil || current != scope {
 		return ErrProgramStandingHistoryUnproved
 	}

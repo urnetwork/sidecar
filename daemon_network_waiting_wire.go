@@ -41,6 +41,8 @@ type DaemonNetworkWaitingReply struct {
 	SafetyNumber string `json:"safety_number,omitempty"`
 	// With State waiting: a start over kept an old device here.
 	KeepsOldDevice bool `json:"keeps_old_device,omitempty"`
+	// SidecarWaiting.KeyRefused.
+	KeyRefused bool `json:"key_refused,omitempty"`
 }
 
 // SidecarStartOverAdmission: who can let a device in.
@@ -90,6 +92,7 @@ func (self *DaemonDeviceAdmission) Admission() *SidecarStartOverAdmission {
 func newDaemonNetworkWaitingReply(waiting SidecarWaiting) *DaemonNetworkWaitingReply {
 	reply := &DaemonNetworkWaitingReply{
 		State: string(waiting.State), Admission: newDaemonDeviceAdmission(waiting.Admission), Activator: string(waiting.Activator),
+		KeyRefused: waiting.KeyRefused,
 	}
 	if !waiting.RequestEnds.IsZero() {
 		reply.RequestEndsMs = waiting.RequestEnds.UnixMilli()
@@ -111,7 +114,7 @@ func newDaemonNetworkWaitingReply(waiting SidecarWaiting) *DaemonNetworkWaitingR
 
 // What the reply says, as the core has it, for an app that reads both alike.
 func (self *DaemonNetworkWaitingReply) Waiting() SidecarWaiting {
-	waiting := SidecarWaiting{State: SidecarWaitState(self.State), Admission: self.Admission.Admission(), Activator: SidecarWaitActivator(self.Activator)}
+	waiting := SidecarWaiting{State: SidecarWaitState(self.State), Admission: self.Admission.Admission(), Activator: SidecarWaitActivator(self.Activator), KeyRefused: self.KeyRefused}
 	if self.RequestEndsMs != 0 {
 		waiting.RequestEnds = time.UnixMilli(self.RequestEndsMs)
 	}

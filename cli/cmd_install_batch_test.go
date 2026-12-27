@@ -34,7 +34,7 @@ func testInstallFile(t *testing.T, path, content string, mode os.FileMode) {
 // No host search paths, inherited configuration variables or ambient process ancestry.
 func testInstallBatch(t *testing.T, answers ...string) (*urCli, *testTty, string, string, map[string]string) {
 	t.Helper()
-	home, state := t.TempDir(), t.TempDir()
+	home, state := syncedTestDirectory(t), syncedTestDirectory(t)
 	cli, tty := newTestInstallHarnessCli(t, home, state, answers...)
 	env := map[string]string{"TERM": "dumb"}
 	cli.getenv = func(name string) string { return env[name] }
@@ -102,7 +102,7 @@ func TestInstallChecklistNoTerminalAndPartialFailure(t *testing.T) {
 	}
 	cli.openTty = func() (urTty, error) { return nil, errUrNoTty }
 	run := func(args ...string) int { return cli.main(t.Context(), append([]string{"ur", "install"}, args...)) }
-	if run() != 1 || !strings.Contains(tty.written.String(), "claude: ur install claude") || !strings.Contains(cli.stderr.(*bytes.Buffer).String(), "No terminal for the checklist") {
+	if run() != 1 || !strings.Contains(tty.written.String(), "claude: ur install claude") || !strings.Contains(cli.stderr.(*bytes.Buffer).String(), "No terminal for the checklist: name the harnesses, or use --all --yes.\n") {
 		t.Fatalf("missing checklist refusal: %s", cli.stderr)
 	}
 	if run("--all") != 1 || run("--all", "--dry-run") != 0 || run("codex", "--dry-run") != 0 {
@@ -188,8 +188,11 @@ func TestInstallChecklistGrokNativeAndLinkedConfig(t *testing.T) {
 		t.Fatal("lost mode or server")
 	}
 	hooks := readTestCodexInstallFile(t, filepath.Join(env["GROK_HOME"], "hooks/ur.json"))
-	if !strings.Contains(string(hooks), "ur hook grok") {
-		t.Fatal("wrong native hook")
+	if commands := strings.Count(string(hooks), "ur hook grok"); commands == 0 || strings.Count(string(hooks), "ur hook grok "+mcp.GrokHookTuiFlag) != commands {
+		t.Fatalf("wrong native hook: %s", hooks)
+	}
+	if shared := string(readTestCodexInstallFile(t, filepath.Join(home, ".cursor/hooks.json"))); !strings.Contains(shared, "ur hook grok") || strings.Contains(shared, mcp.GrokHookTuiFlag) {
+		t.Fatalf("the Agents Window's hooks name the TUI: %s", shared)
 	}
 	seals, _, err := mcp.ReadHarnessSeals(state, cli.ingest.HarnessConfigByteCount)
 	if err != nil || len(seals) != 1 || len(seals[0].Files) != 4 {
@@ -220,7 +223,7 @@ func TestInstallChecklistSetupStopsOnLogin(t *testing.T) {
 // A stable in-project link is written through its target. Swapping that link after the preview still refuses.
 func TestInstallChecklistProjectLink(t *testing.T) {
 	cli, _, _, _, _ := testInstallBatch(t, "y")
-	project := t.TempDir()
+	project := syncedTestDirectory(t)
 	cli.cwd = func() (string, error) { return project, nil }
 	target := filepath.Join(project, "settings")
 	testInstallFile(t, target, "# retained\n", 0o640)
@@ -325,7 +328,7 @@ func TestInstallChecklistHeadlessGateway(t *testing.T) {
 // The first project writer creates the shared directories. The second joins those exact directories.
 func TestInstallChecklistSharedProject(t *testing.T) {
 	cli, _, _, state, _ := testInstallBatch(t, "y")
-	project := t.TempDir()
+	project := syncedTestDirectory(t)
 	cli.cwd = func() (string, error) { return project, nil }
 	if code := cli.main(t.Context(), []string{"ur", "install", "claude", "codex", "grok", "--project"}); code != 0 {
 		t.Fatalf("shared project %d: %s", code, cli.stderr)

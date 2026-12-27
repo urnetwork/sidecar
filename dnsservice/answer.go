@@ -228,6 +228,9 @@ func (self *ZoneView) rrsetRecords(rrset *zoneRrset, owner string, healthy *Heal
 // The records a looked-up name answers rrType with: under an alias the alias's own RRset first, then
 // the matched name's own RRset, or the copy row's wildcard's (zone_alias.go).
 func (self *ZoneView) typedRecords(lookup *zoneLookup, rrType uint16, owner string, healthy *HealthySet) []dns.RR {
+	if rrType == dns.TypeMX && lookup.noMail() {
+		return []dns.RR{self.nullMx(owner)}
+	}
 	if lookup.own != nil {
 		if rrset := lookup.own.rrset(rrType); rrset != nil {
 			return self.rrsetRecords(rrset, owner, healthy)
@@ -256,6 +259,9 @@ func (self *ZoneView) anyRecords(lookup *zoneLookup, owner string, healthy *Heal
 	first := func(node *zoneNode, rrsetOf func(node *zoneNode, rrType uint16) *zoneRrset) []dns.RR {
 		for _, held := range node.rrsets {
 			if rrset := rrsetOf(node, held.set.Type); rrset != nil {
+				if held.set.Type == dns.TypeMX && lookup.noMail() {
+					return []dns.RR{self.nullMx(owner)}
+				}
 				if records := self.rrsetRecords(rrset, owner, healthy); len(records) != 0 {
 					return records
 				}

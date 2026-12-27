@@ -429,7 +429,11 @@ func (self *searchEngineRemoteView) openRef(ctx context.Context, ask searchRemot
 		probe: searchProbeOf(snapshot.Versions()), keys: keys, searchableSinceSeconds: searchSearchableSinceSeconds(nowMs, repo.SearchableAge),
 	}
 	if engine.args.Local != nil {
-		opened.local = engine.args.Local(repo.RepoId, ref.RefId)
+		opened.local = engine.args.Local(repo.RepoId, ref.RefId, ref.coveredVersion(snapshot.Pin()))
+	}
+	if err := opened.joinTail(ctx, companion); err != nil {
+		snapshot.Release()
+		return searchRemoteRefRow{}, nil, err
 	}
 	var localNewest searchLocalNewestFunc
 	if opened.local != nil {
@@ -466,7 +470,7 @@ func (self *searchEngineRemoteView) openRef(ctx context.Context, ask searchRemot
 	}
 	confirmer := &searchConfirmer{
 		query: self.query, filters: filters, normalizer: normalizer, registry: searchRegistryOf(repo.Kind),
-		settings: engine.results, repoId: repo.RepoId, acceptRow: repo.acceptRow,
+		settings: engine.results, repoId: repo.RepoId, acceptRow: repo.acceptRow, redactions: engine.args.Redactions,
 	}
 	if text && engine.args.Text != nil {
 		confirmer.text = engine.args.Text(repo.RepoId, ref.RefId)

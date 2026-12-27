@@ -10,7 +10,8 @@
 //	                kept in storage.state over Storage.CacheByteCount
 //	storage.keep_offline
 //	                plain, at once: {repo_id, keep}, a repository whose cached files the cache's cap leaves, which fetches
-//	                nothing and is refused on the holder and on a hosted network. storage.status lists them (kept_offline)
+//	                nothing (Sidecar.SetStorageKeepOffline). With no keep it asks alone. It is refused on the holder and on
+//	                a hosted network. The reply and storage.status list them all (kept_offline)
 //	storage.cap     Confirm: {cap: bytes|none, byte_count}, kept in storage.state over Storage.CapByteCount and set on
 //	                the store this device holds at once. A cap refuses the network's writes, so it runs only from a
 //	                control call the person confirmed on /dev/tty or in an app's UI, never from hook or mcp mode
@@ -44,32 +45,49 @@ const (
 
 // §5.4's SidecarStorageState as the methods and events carry it, its times in unix milliseconds.
 type DaemonStorageState struct {
-	Mode            string `json:"mode"`
-	Holder          string `json:"holder,omitempty"`
-	HolderId        *Id    `json:"holder_id,omitempty"`
-	HolderThis      bool   `json:"holder_this,omitempty"`
-	HolderEnclave   bool   `json:"holder_enclave,omitempty"`
-	HolderProvider  string `json:"holder_provider,omitempty"`
-	HolderEndMs     int64  `json:"holder_end_ms,omitempty"`
-	HolderCloud     string `json:"holder_cloud,omitempty"`
-	HolderAccount   string `json:"holder_account,omitempty"`
-	GraceKind       string `json:"grace_kind,omitempty"`
-	GraceEndMs      int64  `json:"grace_end_ms,omitempty"`
-	GraceWarningMs  int64  `json:"grace_warning_ms,omitempty"`
-	Clearable       bool   `json:"clearable,omitempty"`
-	Backup          bool   `json:"backup,omitempty"`
-	BackupRecovery  bool   `json:"backup_recovery,omitempty"`
-	StoreBytes      int64  `json:"store_bytes,omitempty"`
-	CapBytes        int64  `json:"cap_bytes,omitempty"`
-	DiskBytes       int64  `json:"disk_bytes,omitempty"`
-	FreeBytes       int64  `json:"free_bytes,omitempty"`
-	Full            bool   `json:"full,omitempty"`
-	CacheBytes      int64  `json:"cache_bytes,omitempty"`
-	CacheCapBytes   int64  `json:"cache_cap_bytes,omitempty"`
-	Queued          int    `json:"queued,omitempty"`
-	QueueWaits      string `json:"queue_waits,omitempty"`
-	Conflicts       int    `json:"conflicts,omitempty"`
+	Mode           string `json:"mode"`
+	Holder         string `json:"holder,omitempty"`
+	HolderId       *Id    `json:"holder_id,omitempty"`
+	HolderThis     bool   `json:"holder_this,omitempty"`
+	HolderEnclave  bool   `json:"holder_enclave,omitempty"`
+	HolderProvider string `json:"holder_provider,omitempty"`
+	HolderEndMs    int64  `json:"holder_end_ms,omitempty"`
+	HolderCloud    string `json:"holder_cloud,omitempty"`
+	HolderAccount  string `json:"holder_account,omitempty"`
+	GraceKind      string `json:"grace_kind,omitempty"`
+	GraceReason    string `json:"grace_reason,omitempty"`
+	GraceEndMs     int64  `json:"grace_end_ms,omitempty"`
+	GraceWarningMs int64  `json:"grace_warning_ms,omitempty"`
+	Clearable      bool   `json:"clearable,omitempty"`
+	Backup         bool   `json:"backup,omitempty"`
+	BackupRecovery bool   `json:"backup_recovery,omitempty"`
+	StoreBytes     int64  `json:"store_bytes,omitempty"`
+	CapBytes       int64  `json:"cap_bytes,omitempty"`
+	DiskBytes      int64  `json:"disk_bytes,omitempty"`
+	FreeBytes      int64  `json:"free_bytes,omitempty"`
+	Full           bool   `json:"full,omitempty"`
+	CacheBytes     int64  `json:"cache_bytes,omitempty"`
+	CacheCapBytes  int64  `json:"cache_cap_bytes,omitempty"`
+	Queued         int    `json:"queued,omitempty"`
+	QueueWaits     string `json:"queue_waits,omitempty"`
+	Conflicts      int    `json:"conflicts,omitempty"`
+	Left           int    `json:"left,omitempty"`
+	// queued changes that ended refused, and the newest of them (SidecarStorageState.Refused)
+	Refused     int    `json:"refused,omitempty"`
+	RefusedRepo string `json:"refused_repo,omitempty"`
+	RefusedPath string `json:"refused_path,omitempty"`
+	RefusedCode string `json:"refused_code,omitempty"`
+	MovingRepo  string `json:"moving_repo,omitempty"`
+	MovingWait  string `json:"moving_wait,omitempty"`
+	// an import's loss: when its export was taken, and what later versions this device keeps aside and what it no longer
+	// holds (SidecarStorageState.ImportExport)
+	ImportExportMs  int64  `json:"import_export_ms,omitempty"`
+	ImportKept      int    `json:"import_kept,omitempty"`
+	ImportUnkept    int    `json:"import_unkept,omitempty"`
+	NotOpen         string `json:"not_open,omitempty"`
 	HolderReachable bool   `json:"holder_reachable,omitempty"`
+	// nobody asked the holder since this device started (SidecarStorageState.HolderUnasked)
+	HolderUnasked   bool   `json:"holder_unasked,omitempty"`
 	HolderRestored  bool   `json:"holder_restored,omitempty"`
 	MigrationBytes  int64  `json:"migration_bytes,omitempty"`
 	Migrations      int    `json:"migrations,omitempty"`
@@ -82,8 +100,20 @@ type DaemonStorageState struct {
 	HostedBytes     int64  `json:"hosted_bytes,omitempty"`
 	IncludedBytes   int64  `json:"included_bytes,omitempty"`
 	CanMoveToHosted bool   `json:"can_move_to_hosted,omitempty"`
-	MoveVersion     int64  `json:"move_version,omitempty"`
-	Apart           string `json:"apart,omitempty"`
+	CanMoveHome     bool   `json:"can_move_home,omitempty"`
+	// as GET /sidecar/limits says it
+	PlanEnd        *QuotaPlanEnd `json:"plan_end,omitempty"`
+	MoveVersion    int64         `json:"move_version,omitempty"`
+	Apart          string        `json:"apart,omitempty"`
+	Restored       string        `json:"restored,omitempty"`
+	RestoredMs     int64         `json:"restored_export_ms,omitempty"`
+	JoinStage      string        `json:"join_stage,omitempty"`
+	JoinHolder     string        `json:"join_holder,omitempty"`
+	JoinHolderKind string        `json:"join_holder_kind,omitempty"`
+	JoinOpens      bool          `json:"join_opens,omitempty"`
+	JoinStays      bool          `json:"join_stays,omitempty"`
+	CopiesOffered  bool          `json:"copies_offered,omitempty"`
+	Copies         int           `json:"copies,omitempty"`
 }
 
 // A time in unix milliseconds, 0 for none.
@@ -109,6 +139,7 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		HolderCloud:     state.HolderCloud,
 		HolderAccount:   state.HolderAccount,
 		GraceKind:       state.GraceKind,
+		GraceReason:     state.GraceReason,
 		GraceEndMs:      daemonStorageMs(state.GraceEnd),
 		GraceWarningMs:  daemonStorageMs(state.GraceWarning),
 		Clearable:       state.Clearable,
@@ -124,8 +155,20 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		Queued:          state.Queued,
 		QueueWaits:      string(state.QueueWaits),
 		Conflicts:       state.Conflicts,
+		Left:            state.Left,
+		Refused:         state.Refused,
+		RefusedRepo:     state.RefusedRepo,
+		RefusedPath:     state.RefusedPath,
+		RefusedCode:     state.RefusedCode,
+		ImportExportMs:  daemonStorageMs(state.ImportExport),
+		ImportKept:      state.ImportKept,
+		ImportUnkept:    state.ImportUnkept,
+		MovingRepo:      state.MovingRepo,
+		MovingWait:      state.MovingWait,
+		NotOpen:         state.NotOpen,
 		HolderReachable: state.HolderReachable,
 		HolderRestored:  state.HolderRestored,
+		HolderUnasked:   state.HolderUnasked,
 		MigrationBytes:  state.MigrationBytes,
 		Migrations:      state.Migrations,
 		Migration:       state.Migration,
@@ -137,8 +180,19 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		HostedBytes:     state.HostedBytes,
 		IncludedBytes:   state.IncludedBytes,
 		CanMoveToHosted: state.CanMoveToHosted,
+		CanMoveHome:     state.CanMoveHome,
+		PlanEnd:         state.PlanEnd,
 		MoveVersion:     state.MoveVersion,
 		Apart:           state.Apart,
+		Restored:        state.Restored,
+		RestoredMs:      daemonStorageMs(state.RestoredExport),
+		JoinStage:       string(state.JoinStage),
+		JoinHolder:      state.JoinHolder,
+		JoinHolderKind:  state.JoinHolderKind,
+		JoinOpens:       state.JoinOpens,
+		JoinStays:       state.JoinStays,
+		CopiesOffered:   state.CopiesOffered,
+		Copies:          state.Copies,
 	}
 	if state.HolderId != nil {
 		holderId := *state.HolderId
@@ -165,7 +219,8 @@ type DaemonStorageCacheParams struct {
 type DaemonStorageKeepOfflineParams struct {
 	Network string `json:"network,omitempty"`
 	RepoId  Id     `json:"repo_id"`
-	Keep    bool   `json:"keep"`
+	// nil to ask alone.
+	Keep *bool `json:"keep,omitempty"`
 }
 
 // storage.cap's params.
@@ -274,7 +329,13 @@ func DaemonStorageMethods(daemon *Daemon) []*DaemonMethod {
 				if params.RepoId == (Id{}) {
 					return nil, errDaemonStorageParams
 				}
-				if err := call.Sidecar.SetStorageKeepOffline(params.RepoId, params.Keep); err != nil {
+				var err error
+				if params.Keep != nil {
+					err = call.Sidecar.SetStorageKeepOffline(params.RepoId, *params.Keep)
+				} else {
+					_, err = call.Sidecar.StorageKeepsOffline(params.RepoId)
+				}
+				if err != nil {
 					if reply := daemonStorageRefusal(err); reply != nil {
 						return reply, nil
 					}

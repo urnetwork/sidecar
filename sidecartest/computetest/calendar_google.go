@@ -149,6 +149,9 @@ type fakeGoogleAttendee struct {
 	Self           bool   `json:"self,omitempty"`
 	Optional       bool   `json:"optional,omitempty"`
 	ResponseStatus string `json:"responseStatus"`
+	Comment        string `json:"comment,omitempty"`
+	// further guests the attendee brings
+	AdditionalGuests int `json:"additionalGuests,omitempty"`
 }
 
 type fakeGoogleReminderOverride struct {
@@ -334,10 +337,12 @@ func (self *FakeCalendarServer) googleFindWithLock(calendar *fakeCalendar, event
 		}
 		return event, master, true
 	}
-	masterId, suffix, ok := strings.Cut(eventId, "_")
-	if !ok {
+	// an imported series' own id holds underscores too
+	split := strings.LastIndex(eventId, "_")
+	if split < 0 {
 		return nil, nil, false
 	}
+	masterId, suffix := eventId[:split], eventId[split+1:]
 	master, ok := calendar.googleEvents[masterId]
 	if !ok || len(master.Recurrence) == 0 {
 		return nil, nil, false
@@ -524,17 +529,18 @@ func (self *FakeCalendarServer) googleList(w http.ResponseWriter, r *http.Reques
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		// iCalUID and q narrow a series as they do any event
+		asked := func(event *fakeGoogleEvent) bool {
+			if uid := query.Get("iCalUID"); uid != "" && event.IcalUid != uid {
+				return false
+			}
+			q := strings.ToLower(query.Get("q"))
+			return q == "" || strings.Contains(strings.ToLower(event.Summary+"\n"+event.Description+"\n"+event.Location), q)
+		}
 		add := func(event *fakeGoogleEvent) {
 			start, _, err1 := fakeGoogleParseTime(event.Start, calendar.zone)
 			end, _, err2 := fakeGoogleParseTime(event.End, calendar.zone)
-			if err1 != nil || err2 != nil || !window.overlaps(start, end) {
-				return
-			}
-			if uid := query.Get("iCalUID"); uid != "" && event.IcalUid != uid {
-				return
-			}
-			if q := strings.ToLower(query.Get("q")); q != "" &&
-				!strings.Contains(strings.ToLower(event.Summary+"\n"+event.Description+"\n"+event.Location), q) {
+			if err1 != nil || err2 != nil || !window.overlaps(start, end) || !asked(event) {
 				return
 			}
 			items = append(items, &listed{event: event.clone(), start: start})
@@ -573,7 +579,7 @@ func (self *FakeCalendarServer) googleList(w http.ResponseWriter, r *http.Reques
 			case event.RecurringEventId != "" && singleEvents:
 				// an exception: listed through its master's instances
 			case len(event.Recurrence) > 0:
-				if cancelled && !showDeleted {
+				if cancelled && !showDeleted || !asked(event) {
 					continue
 				}
 				data, err := fakeGoogleIcalEvent(event, calendar.zone)
@@ -824,6 +830,27 @@ func (self *FakeCalendarServer) googleInsert(w *fakeCalendarWriter, r *http.Requ
 	fakeGoogleJson(w, http.StatusOK, answer)
 }
 
+// Joins a patch's time to the one standing, as Google does: each field it names, a null one cleared.
+func fakeGooglePatchTime(standing *fakeGoogleTime, raw json.RawMessage) (*fakeGoogleTime, error) {
+	fields := map[string]*string{}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	joined := fakeGoogleTime{}
+	if standing != nil {
+		joined = *standing
+	}
+	for name, into := range map[string]*string{"date": &joined.Date, "dateTime": &joined.DateTime, "timeZone": &joined.TimeZone} {
+		if value, ok := fields[name]; ok {
+			*into = ""
+			if value != nil {
+				*into = *value
+			}
+		}
+	}
+	return &joined, nil
+}
+
 // Applies a patch's fields to event; null clears one. Answers the names it touched.
 func fakeGooglePatchFields(event *fakeGoogleEvent, patch map[string]json.RawMessage) ([]string, error) {
 	touched := []string{}
@@ -847,6 +874,18 @@ func fakeGooglePatchFields(event *fakeGoogleEvent, patch map[string]json.RawMess
 				*typed = nil
 			}
 			return nil
+		}
+		if at, ok := into.(**fakeGoogleTime); ok {
+			joined, err := fakeGooglePatchTime(*at, raw)
+			if err != nil {
+				return err
+			}
+			*at = joined
+			return nil
+		}
+		if attendees, ok := into.(*[]*fakeGoogleAttendee); ok {
+			// a list replaces the one standing whole, no attendee's fields joined to another's
+			*attendees = nil
 		}
 		return json.Unmarshal(raw, into)
 	}

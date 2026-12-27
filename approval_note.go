@@ -101,6 +101,9 @@ const (
 	ApprovalNoteImportOnline     = "import_online"
 	ApprovalNoteImportReadsAll   = "import_reads_all"
 	ApprovalNoteImportReadsRepos = "import_reads_repos"
+	// What its model costs by this device's own list, price, and that this device can't read it.
+	ApprovalNoteImportPrice       = "import_price"
+	ApprovalNoteImportPriceUnread = "import_price_unread"
 )
 
 // The ids of the notes that say why this device takes no approval of a request, each a warning of its own.
@@ -124,6 +127,8 @@ const (
 	ApprovalNoteLinkUnknown = "link_unknown"
 	// The files of a support message, which only the conversation's card shows.
 	ApprovalNoteSupportFiles = "support_files"
+	// A file of it is an image, whose hidden parts go too.
+	ApprovalNoteSupportImage = "support_image"
 	// The calendar link a write names: this device reads none, or could not read it; it is gone; it leads elsewhere now.
 	ApprovalNoteCalendarLinkUnread  = "calendar_link_unread"
 	ApprovalNoteCalendarLinkGone    = "calendar_link_gone"
@@ -167,12 +172,14 @@ const (
 	// This device no longer holds all the run read.
 	ApprovalNoteCheckReadMissing = "check_read_missing"
 	// Requests like it always come to the person; the check's limit is reached; it asked in this run before; it does not run
-	// here; the person has not acknowledged its disclosure.
+	// here; the person has not acknowledged its disclosure; the person said of an act of this run, or of one like it, that it
+	// should have been asked.
 	ApprovalNoteCheckAlways          = "check_always"
 	ApprovalNoteCheckLimit           = "check_limit"
 	ApprovalNoteCheckAskedBefore     = "check_asked_before"
 	ApprovalNoteCheckUnavailable     = "check_unavailable"
 	ApprovalNoteCheckNotAcknowledged = "check_not_acknowledged"
+	ApprovalNoteCheckMarked          = "check_marked"
 	// A rule or a reason this build does not name, by its number.
 	ApprovalNoteCheckOther = "check_other"
 )
@@ -207,6 +214,8 @@ const (
 	ApprovalValueCount = "count"
 	// Number, unix milliseconds.
 	ApprovalValueTime = "time"
+	// Number, unix milliseconds of which only the day counts; Text says it in English.
+	ApprovalValueDay = "day"
 	// Number, in billionths of the currency Text names by its ISO 4217 code: USD.
 	ApprovalValueAmount = "amount"
 	// Number, bytes.

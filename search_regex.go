@@ -17,6 +17,9 @@ import (
 // An expression with an unconstrained alternative cannot narrow the index.
 var ErrSearchRegexLiteral = errors.New("add a literal of 3 or more characters, or search files with rg")
 
+// A regex search's query that ripgrep's syntax does not take, or that is past its limits.
+var ErrSearchRegexPattern = errors.New("search: the regex does not parse")
+
 // The normalizer can compose an unsafe character with its neighbor. End
 // the run there, retaining only letters whose marks are dropped, ideographs,
 // ascii digits and separators whose folding is independent of their context.
@@ -236,7 +239,7 @@ func (self *searchConfirmer) verifyRegex(ctx context.Context, document *IndexDoc
 				limit := self.settings.SnippetMaxByteCount
 				start := searchRuneStart(data, max(0, hit.Match.Start-limit/2))
 				end := searchRuneStart(data, min(len(data), start+limit))
-				answer.snippet = indexRowText(string(data[start:end]))
+				answer.snippet = self.snippetText(data, start, end)
 			}
 			return true
 		})

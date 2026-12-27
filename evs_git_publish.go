@@ -37,7 +37,10 @@
 //	           head under a new push id; anything else moved the tip, ErrEvsGitTipMoved, the caller's `ng
 //	           non-fast-forward` (the tip CAS, owner decision 141). A pin push is the UPDATE of one tip, old_tip =
 //	           new_tip, carrying nothing (8.2.10), so a push that loses its turn to one is never non-fast-forward
-//	           (8.2.10's losing row)
+//	           (8.2.10's losing row). An import or a site loss that took b itself moved the tip too, where the ref's
+//	           pin fell for it and the head stands on another push at b; with no pin fallen, versions that do not
+//	           follow C_b are refused, with an alarm. A head at b itself on another chain than C_b moved the tip too:
+//	           a push there would name an old tip the ref never had, which stops every reader at it
 //	           412 PATH_EPOCH is the sender's retoken, a first push planned again; SEGMENT_STALE, SEGMENT_GONE,
 //	           SLOT_STALE, TIME_STALE and GATE_CLOSED build again under a new push id, at most PushRebuildCount
 //	           times; 412 PATH_EPOCH_DUE, a mapper's block, waits as WritePaths does, ErrEvsPathEpochDue past its
@@ -224,7 +227,7 @@ func evsGitPublish(ctx context.Context, args *EvsGitPublishArgs, open func(ctx c
 	}
 	rebuilds, dueWaits := 0, 0
 	for {
-		result, err := update.publishOnce(ctx, baseVersion, &rebuilds)
+		result, err := update.publishOnce(ctx, baseVersion, baseChain, &rebuilds)
 		moved := (*EvsGitHeadMovedError)(nil)
 		if err != nil && !errors.As(err, &moved) && IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NON_FAST_FORWARD) {
 			head, headErr := repo.readHeadAlone(ctx, refId, true)
@@ -809,8 +812,9 @@ func (self *evsGitPublishTree) EntriesAt(ctx context.Context, path string) ([]Ev
 	return entries, true, nil
 }
 
-// One attempt on base version baseVersion: steps 3 to 6 of the file header, under a fresh generation and push ids.
-func (self *evsGitPublishUpdate) publishOnce(ctx context.Context, baseVersion uint64, rebuilds *int) (*EvsGitPublishResult, error) {
+// One attempt on base version baseVersion, whose chain is baseChain: steps 3 to 6 of the file header, under a fresh
+// generation and push ids.
+func (self *evsGitPublishUpdate) publishOnce(ctx context.Context, baseVersion uint64, baseChain [sha256.Size]byte, rebuilds *int) (*EvsGitPublishResult, error) {
 	repo := self.repo
 	// step 3's prefix check, at the state whose pin this attempt's statement carries, before anything is planned
 	if err := self.checkPrefix(ctx); err != nil {
@@ -826,7 +830,7 @@ func (self *evsGitPublishUpdate) publishOnce(ctx context.Context, baseVersion ui
 	git := proto.Clone(self.git).(*protocol.EvsGitUpdate)
 	planArgs := &EvsGitPlanArgs{
 		RefName: self.args.RefName, RefId: self.refId, Update: git, Changes: self.changes, BaseVersion: baseVersion,
-		Base: self.base, Blobs: self.objects, Generation: repoKey.Generation(),
+		BaseChain: &baseChain, Base: self.base, Blobs: self.objects, Generation: repoKey.Generation(),
 		RunTainted: self.args.RunTainted, AgentId: self.args.AgentId,
 	}
 	if 0 < len(self.tainted) {
@@ -871,10 +875,15 @@ func (self *evsGitPublishUpdate) publishOnce(ctx context.Context, baseVersion ui
 		}
 		plan.gitExtras.signedImport = signedImport
 	}
-	var beforePost func(attempt *evsPushAttempt) error
+	signedTimeMs := int64(0)
+	beforePost := func(attempt *evsPushAttempt) error {
+		signedTimeMs = attempt.built.Statement.Push.GetTimeMs()
+		return nil
+	}
 	if onAttempt := self.args.OnAttempt; onAttempt != nil {
 		beforePost = func(attempt *evsPushAttempt) error {
 			push := attempt.built.Statement.Push
+			signedTimeMs = push.GetTimeMs()
 			baseChain, _ := EvsChainFromBytes(push.GetBaseChain())
 			if push.GetBaseVersion() == 0 {
 				baseChain = EvsChainStart(repo.repoId, self.refId)
@@ -889,6 +898,13 @@ func (self *evsGitPublishUpdate) publishOnce(ctx context.Context, baseVersion ui
 	pushId, reply, err := repo.sendSealedNoting(ctx, sealed, rebuilds, func(pushId Id) { self.pushIds[pushId] = true }, beforePost)
 	if err != nil {
 		return nil, err
+	}
+	if plan.RefKind == protocol.EvsRefKind_EVS_REF_SHARED && !self.tagRef && self.base == nil {
+		// its index files follow in a push of their own (repo_index.go), which this one never waits for or fails with
+		repo.client.noteGitPublished(ctx, &evsGitPublished{
+			repoId: repo.repoId, refId: self.refId, version: reply.GetVersion(), signedTimeMs: signedTimeMs, plan: plan, changes: self.changes,
+			source: self.objects, deletesRef: self.flags&uint32(protocol.EvsPushFlag_EVS_PUSH_DELETE) != 0,
+		})
 	}
 	return &EvsGitPublishResult{
 		PushId: pushId, Version: reply.GetVersion(), Shape: git.GetShape(), Flags: self.flags, Commits: self.commitOids,
@@ -920,7 +936,8 @@ func (self *evsGitPublishUpdate) signImport(git *protocol.EvsGitUpdate) ([]byte,
 
 // Judges a head past the update's base by the versions between, walked from the base's chain (8.2.5's 409 row):
 // committed when one is a push this update sent, commitless when each is a PATH_EPOCH, a REKEY or a pin push, which
-// move no tip.
+// move no tip. Neither, the tip having moved, where the base went with a history the ref's pin fell from
+// (EvsRepo.baseLost).
 func (self *evsGitPublishUpdate) judgeMoved(ctx context.Context, moved *EvsGitHeadMovedError, chain [sha256.Size]byte) (*EvsGitPublishResult, bool, error) {
 	repo := self.repo
 	head := moved.Head
@@ -929,6 +946,17 @@ func (self *evsGitPublishUpdate) judgeMoved(ctx context.Context, moved *EvsGitHe
 	}
 	statements, err := repo.client.readLog(ctx, repo.repoId, self.refId, moved.BaseVersion+1, head.Version)
 	if err != nil {
+		return nil, false, err
+	}
+	if head.ask != nil && repo.client.pins.fellSince(repo.repoId, self.refId, head.ask) {
+		// the pin fell since the head was read, which may be of the history lost: judged at evs's head as it stands now
+		if moved.Head, err = repo.readHeadAlone(ctx, self.refId, true); err != nil {
+			return nil, false, err
+		}
+		return self.judgeMoved(ctx, moved, chain)
+	}
+	lost, err := repo.baseLost(ctx, head, moved.BaseVersion, chain, statements)
+	if err != nil || lost {
 		return nil, false, err
 	}
 	walked, err := repo.client.verifier.walk(ctx, repo.repoId, self.refId, moved.BaseVersion, chain, statements, head.Version)

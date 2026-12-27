@@ -85,18 +85,19 @@ func (self *BridgeFiler) shareRenewable(ctx context.Context, shareId Id) (int64,
 		if listed.Paused != BridgeSharePauseNone {
 			return refused("it is paused: " + string(listed.Paused))
 		}
-		granted, endsMs, nowMs := false, int64(0), self.clock.Now().UnixMilli()
-		for host, hostEndsMs := range listed.GrantedHosts {
-			if !hosts[host] || hostEndsMs != 0 && hostEndsMs <= nowMs {
-				continue
-			}
-			// the longest of the hosts', none of which outlasts its own grant, whatever the cert says
-			if !granted || hostEndsMs == 0 || endsMs != 0 && endsMs < hostEndsMs {
-				endsMs = hostEndsMs
-			}
-			granted = true
+		// by its own signed word, never the server's
+		given, err := bridgeShareGiven(view, listed, record.SharingNetworkId, self.clock.Now())
+		if err != nil {
+			return refused(err.Error())
 		}
-		if !granted {
+		endsMs := int64(0)
+		for host, hostEndsMs := range given {
+			if hosts[host] {
+				// the longest of the hosts', none of which outlasts its own grant, whatever the cert says
+				endsMs = max(endsMs, hostEndsMs)
+			}
+		}
+		if endsMs == 0 {
 			return refused("the other network has not turned it on, or its time is over")
 		}
 		return endsMs, nil
@@ -123,17 +124,35 @@ func (self *BridgeFiler) shareRenewer(client *ConfigClient) (*BridgeShareSignerR
 	})
 }
 
-// Renews the shares this device took while client follows the network's log: at the start, each hour, and at each entry of
-// the log, which a new generation or a share's end comes with. A pass costs a look into this device's own store where it
-// took none.
-func (self *Sidecar) runShareRenewals(client *ConfigClient) {
-	clock, interval := self.settings.ClockOrReal(), DefaultBridgeShareSignerSettings().RenewInterval
+// Renews the shares this device took while client follows the network's log, and says of each share what the log does: at
+// the start, each hour, at each entry of the log, which a new generation, a turned on share or its end comes with, and
+// once taken's channel says that this device got a newer key of the config repo, which it writes a signer's file under.
+// A pass that left a due signer unwritten is followed by another after RenewRetryInterval, each further one after twice
+// as long up to RenewRetryMaxInterval: a removed device holds the old signer until one lands. A pass costs a look into
+// this device's own store and state where the network has none.
+func (self *Sidecar) runShareRenewals(client *ConfigClient, taken func() <-chan struct{}) {
+	clock, settings := self.settings.ClockOrReal(), DefaultBridgeShareSignerSettings()
+	retryInterval := time.Duration(0)
 	landed := make(chan struct{}, 1)
 	remove := client.AddEntryCallback(func(entry *SidecarAuthorityEntry) { configSignal(landed) })
 	defer remove()
+	hourly := true
 	for client.ctx.Err() == nil {
-		if err := self.renewShares(client); err != nil && client.ctx.Err() == nil {
+		// before the pass, so a key taken while it runs is not missed
+		keyTaken := taken()
+		interval := settings.RenewInterval
+		if waiting, err := self.keepShares(client, hourly); err != nil && client.ctx.Err() == nil {
+			self.log.Warningf("[bridge]what this network says of its shares was not brought up to date: %s", err)
+		} else if waiting {
+			interval = min(interval, bridgeShareEndingInterval)
+		}
+		hourly = false
+		if err := self.renewShares(client); err == nil {
+			retryInterval = 0
+		} else if client.ctx.Err() == nil {
 			self.log.Warningf("[bridge]a share was not renewed: %s", err)
+			retryInterval = min(max(2*retryInterval, settings.RenewRetryInterval), settings.RenewRetryMaxInterval)
+			interval = min(interval, retryInterval)
 		}
 		if client.ctx.Err() != nil {
 			return
@@ -152,9 +171,26 @@ func (self *Sidecar) runShareRenewals(client *ConfigClient) {
 			case <-landed:
 			default:
 			}
+		case <-keyTaken:
 		case <-clock.After(interval):
+			hourly = true
 		}
 	}
+}
+
+// One pass over what this network says of its shares: the ends that waited for the storage's device, then each side's
+// statement (bridge_share_ending.go, bridge_share_statement.go). Answers whether an end still waits. Nothing before the
+// network's config stands here.
+func (self *Sidecar) keepShares(client *ConfigClient, whole bool) (bool, error) {
+	filer, err := self.NetworkShares()
+	if err != nil {
+		if errors.Is(err, ErrBridgeFileNoState) || errors.Is(err, ErrSidecarNoIdentity) {
+			return false, nil
+		}
+		return false, err
+	}
+	waiting, endErr := filer.finishShareEnds(client.ctx)
+	return waiting, errors.Join(endErr, filer.stateShares(client.ctx, whole))
 }
 
 // How long a pass waits after an entry of the log for those that follow it.

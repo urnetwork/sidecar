@@ -37,13 +37,18 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 	if failure.Code == InferErrorPlanLimit {
 		return self.planLimitChoice(ctx, failure)
 	}
+	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error(), cause: failure}
+	// an isolated attempt is one of several, so its failure is its result: the run that started it goes on with the rest,
+	// and asks the person itself where none is left (§31.11)
+	if self.spec.attemptDir != "" {
+		return false, stop
+	}
 	if failure.Code == InferErrorModelRefused && failure.Reason == string(ComputeModelRuleToConfirm) {
 		return self.settingsChoice(ctx, failure)
 	}
 	if providerKeyStopped(failure) {
 		return self.providerKeyChoice(ctx, failure)
 	}
-	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error(), cause: failure}
 	watched := self.harness.ui.Attached(self.run.Id())
 	if !watched && (!failure.MaybeCharged() || self.harness.trialSettings != nil) {
 		return false, stop
@@ -81,13 +86,20 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 				switch {
 				case err == nil && mayBuy:
 					options = append(options, HarnessFailureAddCredit)
+					if plans, ok := self.harness.purchases.(HarnessPlans); ok {
+						if line, err := plans.PlanLine(ctx); err == nil && line != "" {
+							message += fmt.Sprintf(" %s.", line)
+						}
+					}
 				case err == nil && who != "":
 					message += fmt.Sprintf(" %s may add credit.", who)
 					facts.Buyer = who
 				}
 			}
 		case InferQuotaReasonBudget:
-			if self.harness.budgetRaiser != nil && self.spec.Budget != nil && failure.Budget != ComputeBudgetNameGuest {
+			// a raise lifts the agent's budget alone, so it is no answer where the device's, a member's or the network's ran out
+			agents := failure.Budget == "" || failure.Budget == ComputeBudgetNameAgent || failure.Budget == ComputeBudgetNameRun
+			if self.harness.budgetRaiser != nil && agents && self.budgetCapHeld(ctx, failure) {
 				options = append(options, HarnessFailureRaiseBudget)
 			}
 		}
@@ -113,8 +125,10 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 			self.yieldWorkSlot(ctx, func() { response, err = self.harness.ui.Ask(ctx, self.run.Id(), self.id, request) })
 		}
 		if err != nil {
-			if ctx.Err() != nil {
-				return false, self.aborted()
+			if ctx.Err() != nil || errors.Is(err, errHarnessWaitRunLimit) {
+				if end := self.cutEnd(ctx); end != nil {
+					return false, end
+				}
 			}
 			return false, stop
 		}
@@ -144,6 +158,13 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 			if err := self.pickLocal(ctx); err == nil {
 				return true, nil
 			}
+			if ctx.Err() != nil {
+				return false, self.aborted()
+			}
+			// asked again, and told why: the choice that did nothing is offered no more. The question before keeps its own
+			// options, which who listed it may still read (HarnessUiBroker.Pending).
+			message += " " + harnessFailureNoLocal
+			options = slices.DeleteFunc(slices.Clone(options), func(option string) bool { return option == HarnessFailureLocal })
 		case HarnessFailureAddCredit:
 			// the app's purchase sheet takes it from here; the choice stands until the person retries
 		case HarnessFailureRaiseBudget:
@@ -163,6 +184,12 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		}
 	}
 }
+
+// What a person who chose HarnessFailureLocal is told where the catalog recommends no local model for this device.
+const harnessFailureNoLocal = "This device can run no local model now."
+
+// The title of the question that follows HarnessFailureAnotherModel, whose options are the catalog's model names.
+const harnessFailureModelTitle = "Another model"
 
 // Asks which other model, among those the catalog lists available, and takes it at the next call: true where one
 // was picked.
@@ -186,7 +213,7 @@ func (self *harnessAgent) pickModel(ctx context.Context, failure *InferError) (b
 		return false, nil
 	}
 	response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{waitRow: "K-17", Method: HarnessUiSelect,
-		Title: "Another model", Options: names, Purpose: HarnessUiPurposeModel, Facts: &HarnessUiFacts{Model: failure.Model}})
+		Title: harnessFailureModelTitle, Options: names, Purpose: HarnessUiPurposeModel, Facts: &HarnessUiFacts{Model: failure.Model}})
 	if err != nil || response.Cancelled || response.Value == nil {
 		if ctx.Err() != nil {
 			return false, self.aborted()
@@ -209,16 +236,45 @@ func (self *harnessAgent) pickLocal(ctx context.Context) error {
 	return self.setModel(name, HarnessModelChangedByFailureChoice)
 }
 
+// The raise of the agent's budget for the period that ran out.
+func (self *harnessAgent) budgetRaise(failure *InferError) *HarnessBudgetRaise {
+	return &HarnessBudgetRaise{RunId: self.run.Id(), AgentId: self.id, Budget: self.currentBudget(), Period: failure.Period,
+		billingAgentId: self.run.billingAgentId}
+}
+
+// Whether there is a cap to raise: the agent's own budget, or the default the device holds it to.
+func (self *harnessAgent) budgetCapHeld(ctx context.Context, failure *InferError) bool {
+	if self.spec.Budget != nil {
+		return true
+	}
+	caps, ok := self.harness.budgetRaiser.(HarnessBudgetCaps)
+	if !ok {
+		return false
+	}
+	nanoUsd, err := caps.BudgetCap(ctx, self.budgetRaise(failure))
+	return err == nil && nanoUsd != 0
+}
+
 // Files compute_budget_raise (kind 21) for the person through the run's gate and waits for its decision.
 func (self *harnessAgent) raiseBudget(ctx context.Context, failure *InferError) error {
-	request, err := self.harness.budgetRaiser.BudgetRaise(ctx, &HarnessBudgetRaise{RunId: self.run.Id(), AgentId: self.id,
-		Budget: self.spec.Budget, Period: failure.Period, billingAgentId: self.run.billingAgentId})
+	request, err := self.harness.budgetRaiser.BudgetRaise(ctx, self.budgetRaise(failure))
 	if err != nil {
 		return err
 	}
 	if request.Kind != SidecarActionComputeBudgetRaise {
 		return fmt.Errorf("%w: a budget raise of kind %d", ErrSidecarActionInvalid, request.Kind)
 	}
-	_, err = self.run.Authorize(ctx, request)
-	return err
+	outcome, err := self.run.Authorize(ctx, request)
+	if err != nil {
+		return err
+	}
+	budget := request.Action.Action.GetBudget()
+	if outcome != nil && outcome.State == ApprovalOutcomeDone {
+		taken := self.harness.clock.Now()
+		if answer, err := ParseComputeBudgetRaiseReference(outcome.EffectRef); err == nil {
+			taken = computeBudgetRaiseTime(answer, taken)
+		}
+		self.takeBudgetRaise(ComputeBudgetPeriod(budget.GetPeriod()), budget.GetAmount(), taken)
+	}
+	return nil
 }

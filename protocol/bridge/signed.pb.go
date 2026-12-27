@@ -32,14 +32,18 @@ type SignedType int32
 
 const (
 	SignedType_SIGNED_TYPE_NONE SignedType = 0
-	// 0x10xx §9 in §6.11's order: purposes socket-registration and socket-ticket.
+	// 0x10xx §9 in §6.11's order: purposes socket-registration and socket-ticket. Then what the pairing route's
+	// stream hands on (§7.9's pair row, §9.9): a paired device's reach, purpose paired-reach, and its SSH key, purpose
+	// paired-ssh-key, each by its identity key and bound to the pairing number's digest (§5.6).
 	SignedType_SIGNED_SOCKET_REGISTRATION SignedType = 4097
 	SignedType_SIGNED_SOCKET_TICKET       SignedType = 4098
+	SignedType_SIGNED_PAIRED_REACH        SignedType = 4099
+	SignedType_SIGNED_PAIRED_SSH_KEY      SignedType = 4100
 	// 0x11xx §8 acl statements in §8.8's row order, GrantActivate first: purpose acl, but for AuditOptIn
 	// and AuditOptOut, which are purpose authority. RepoVersioning's type is reserved at M2: format-1
 	// code verifies it and folds its lock (D-PHASE-9). RepoPrefixRules' is too (QD-212; DESIGN-DETAILS
-	// 16.2.2): code from M2 checks it and folds its row, and M6 enforces it; 0x1110 stays QD-013's
-	// ApprovalDelivery, unused.
+	// 16.2.2): code from M2 checks it and folds its row, and M6 enforces it. ApprovalDelivery folds no row
+	// (§16.8; owner decision 447).
 	SignedType_SIGNED_GRANT_ACTIVATE    SignedType = 4353
 	SignedType_SIGNED_GRANT_REVOKE      SignedType = 4354
 	SignedType_SIGNED_SUSPEND           SignedType = 4355
@@ -55,6 +59,7 @@ const (
 	SignedType_SIGNED_REPO_VERSIONING   SignedType = 4365
 	SignedType_SIGNED_AUDIT_OPT_IN      SignedType = 4366
 	SignedType_SIGNED_AUDIT_OPT_OUT     SignedType = 4367
+	SignedType_SIGNED_APPROVAL_DELIVERY SignedType = 4368
 	SignedType_SIGNED_REPO_PREFIX_RULES SignedType = 4369
 	// 0x12xx §7 config records and log statements in §7.9's row order: purpose authority. VersioningRules'
 	// type is reserved at M2: format-1 readers apply nothing from it but still apply the head holding it
@@ -81,6 +86,10 @@ const (
 	SignedType_SIGNED_RECOVERY_VETO      SignedType = 4628
 	SignedType_SIGNED_PROJECTION_HEADER  SignedType = 4629
 	SignedType_SIGNED_ROLE_RIGHTS        SignedType = 4630
+	SignedType_SIGNED_ROLE_FOLLOW        SignedType = 4631
+	SignedType_SIGNED_ROLE_LEAVE         SignedType = 4632
+	// No log statement: what api takes before it ends a member's access or gives it back (§7.10), purpose member-act.
+	SignedType_SIGNED_MEMBER_ACT SignedType = 4633
 	// 0x13xx §10 in §6.11's order: purposes gen-rotate, reader-key, and reader-wrap for both wraps (§10.5). Then
 	// the two §6.11's list omits: GroupForm, purpose group-form, and UrMlsCredential, purpose mls-credential, whose
 	// signed body is its bytes up to identity_signature, the one signature here no Signed carries (§10.4).
@@ -141,7 +150,8 @@ const (
 	// The withdrawn 0x180B remains unused.
 	SignedType_SIGNED_HUMAN_INPUT SignedType = 6156
 	// 0x19xx §17: 17.8's statements in row order (purpose bridge), then WindowDelegation and ShareCert
-	// (purpose window-delegation).
+	// (purpose window-delegation), and what a network says of a share it gives or takes (purpose bridge), which is no
+	// statement of a log and never folds into one.
 	SignedType_SIGNED_BRIDGE_BLOCK      SignedType = 6401
 	SignedType_SIGNED_BRIDGE_ADDRESS    SignedType = 6402
 	SignedType_SIGNED_BRIDGE_ROUTE      SignedType = 6403
@@ -151,6 +161,7 @@ const (
 	SignedType_SIGNED_BRIDGE_WITHDRAW   SignedType = 6407
 	SignedType_SIGNED_WINDOW_DELEGATION SignedType = 6408
 	SignedType_SIGNED_SHARE_CERT        SignedType = 6409
+	SignedType_SIGNED_SHARE_STATEMENT   SignedType = 6410
 )
 
 // Enum value maps for SignedType.
@@ -159,6 +170,8 @@ var (
 		0:    "SIGNED_TYPE_NONE",
 		4097: "SIGNED_SOCKET_REGISTRATION",
 		4098: "SIGNED_SOCKET_TICKET",
+		4099: "SIGNED_PAIRED_REACH",
+		4100: "SIGNED_PAIRED_SSH_KEY",
 		4353: "SIGNED_GRANT_ACTIVATE",
 		4354: "SIGNED_GRANT_REVOKE",
 		4355: "SIGNED_SUSPEND",
@@ -174,6 +187,7 @@ var (
 		4365: "SIGNED_REPO_VERSIONING",
 		4366: "SIGNED_AUDIT_OPT_IN",
 		4367: "SIGNED_AUDIT_OPT_OUT",
+		4368: "SIGNED_APPROVAL_DELIVERY",
 		4369: "SIGNED_REPO_PREFIX_RULES",
 		4609: "SIGNED_GENESIS",
 		4610: "SIGNED_ADMIN_SET",
@@ -197,6 +211,9 @@ var (
 		4628: "SIGNED_RECOVERY_VETO",
 		4629: "SIGNED_PROJECTION_HEADER",
 		4630: "SIGNED_ROLE_RIGHTS",
+		4631: "SIGNED_ROLE_FOLLOW",
+		4632: "SIGNED_ROLE_LEAVE",
+		4633: "SIGNED_MEMBER_ACT",
 		4865: "SIGNED_GEN_ROTATE",
 		4866: "SIGNED_READER_KEY",
 		4867: "SIGNED_READER_WRAP",
@@ -235,11 +252,14 @@ var (
 		6407: "SIGNED_BRIDGE_WITHDRAW",
 		6408: "SIGNED_WINDOW_DELEGATION",
 		6409: "SIGNED_SHARE_CERT",
+		6410: "SIGNED_SHARE_STATEMENT",
 	}
 	SignedType_value = map[string]int32{
 		"SIGNED_TYPE_NONE":           0,
 		"SIGNED_SOCKET_REGISTRATION": 4097,
 		"SIGNED_SOCKET_TICKET":       4098,
+		"SIGNED_PAIRED_REACH":        4099,
+		"SIGNED_PAIRED_SSH_KEY":      4100,
 		"SIGNED_GRANT_ACTIVATE":      4353,
 		"SIGNED_GRANT_REVOKE":        4354,
 		"SIGNED_SUSPEND":             4355,
@@ -255,6 +275,7 @@ var (
 		"SIGNED_REPO_VERSIONING":     4365,
 		"SIGNED_AUDIT_OPT_IN":        4366,
 		"SIGNED_AUDIT_OPT_OUT":       4367,
+		"SIGNED_APPROVAL_DELIVERY":   4368,
 		"SIGNED_REPO_PREFIX_RULES":   4369,
 		"SIGNED_GENESIS":             4609,
 		"SIGNED_ADMIN_SET":           4610,
@@ -278,6 +299,9 @@ var (
 		"SIGNED_RECOVERY_VETO":       4628,
 		"SIGNED_PROJECTION_HEADER":   4629,
 		"SIGNED_ROLE_RIGHTS":         4630,
+		"SIGNED_ROLE_FOLLOW":         4631,
+		"SIGNED_ROLE_LEAVE":          4632,
+		"SIGNED_MEMBER_ACT":          4633,
 		"SIGNED_GEN_ROTATE":          4865,
 		"SIGNED_READER_KEY":          4866,
 		"SIGNED_READER_WRAP":         4867,
@@ -316,6 +340,7 @@ var (
 		"SIGNED_BRIDGE_WITHDRAW":     6407,
 		"SIGNED_WINDOW_DELEGATION":   6408,
 		"SIGNED_SHARE_CERT":          6409,
+		"SIGNED_SHARE_STATEMENT":     6410,
 	}
 )
 
@@ -558,12 +583,14 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\tsignature\x18\x04 \x01(\fR\tsignature\x12\x19\n" +
 	"\bact_size\x18\x05 \x01(\rR\aactSize\x12\x1b\n" +
 	"\tact_index\x18\x06 \x01(\rR\bactIndex\x12\x19\n" +
-	"\bact_path\x18\a \x03(\fR\aactPath*\xd1\x10\n" +
+	"\bact_path\x18\a \x03(\fR\aactPath*\x8c\x12\n" +
 	"\n" +
 	"SignedType\x12\x14\n" +
 	"\x10SIGNED_TYPE_NONE\x10\x00\x12\x1f\n" +
 	"\x1aSIGNED_SOCKET_REGISTRATION\x10\x81 \x12\x19\n" +
-	"\x14SIGNED_SOCKET_TICKET\x10\x82 \x12\x1a\n" +
+	"\x14SIGNED_SOCKET_TICKET\x10\x82 \x12\x18\n" +
+	"\x13SIGNED_PAIRED_REACH\x10\x83 \x12\x1a\n" +
+	"\x15SIGNED_PAIRED_SSH_KEY\x10\x84 \x12\x1a\n" +
 	"\x15SIGNED_GRANT_ACTIVATE\x10\x81\"\x12\x18\n" +
 	"\x13SIGNED_GRANT_REVOKE\x10\x82\"\x12\x13\n" +
 	"\x0eSIGNED_SUSPEND\x10\x83\"\x12\x15\n" +
@@ -579,6 +606,7 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\x16SIGNED_REPO_VERSIONING\x10\x8d\"\x12\x18\n" +
 	"\x13SIGNED_AUDIT_OPT_IN\x10\x8e\"\x12\x19\n" +
 	"\x14SIGNED_AUDIT_OPT_OUT\x10\x8f\"\x12\x1d\n" +
+	"\x18SIGNED_APPROVAL_DELIVERY\x10\x90\"\x12\x1d\n" +
 	"\x18SIGNED_REPO_PREFIX_RULES\x10\x91\"\x12\x13\n" +
 	"\x0eSIGNED_GENESIS\x10\x81$\x12\x15\n" +
 	"\x10SIGNED_ADMIN_SET\x10\x82$\x12\x18\n" +
@@ -601,7 +629,10 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\x17SIGNED_AUTHORITY_COSIGN\x10\x93$\x12\x19\n" +
 	"\x14SIGNED_RECOVERY_VETO\x10\x94$\x12\x1d\n" +
 	"\x18SIGNED_PROJECTION_HEADER\x10\x95$\x12\x17\n" +
-	"\x12SIGNED_ROLE_RIGHTS\x10\x96$\x12\x16\n" +
+	"\x12SIGNED_ROLE_RIGHTS\x10\x96$\x12\x17\n" +
+	"\x12SIGNED_ROLE_FOLLOW\x10\x97$\x12\x16\n" +
+	"\x11SIGNED_ROLE_LEAVE\x10\x98$\x12\x16\n" +
+	"\x11SIGNED_MEMBER_ACT\x10\x99$\x12\x16\n" +
 	"\x11SIGNED_GEN_ROTATE\x10\x81&\x12\x16\n" +
 	"\x11SIGNED_READER_KEY\x10\x82&\x12\x17\n" +
 	"\x12SIGNED_READER_WRAP\x10\x83&\x12\x1b\n" +
@@ -639,7 +670,8 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\x13SIGNED_BRIDGE_ALIAS\x10\x862\x12\x1b\n" +
 	"\x16SIGNED_BRIDGE_WITHDRAW\x10\x872\x12\x1d\n" +
 	"\x18SIGNED_WINDOW_DELEGATION\x10\x882\x12\x16\n" +
-	"\x11SIGNED_SHARE_CERT\x10\x892\"\x06\b\x824\x10\x824B.Z,github.com/urnetwork/sidecar/protocol/bridgeb\x06proto3"
+	"\x11SIGNED_SHARE_CERT\x10\x892\x12\x1b\n" +
+	"\x16SIGNED_SHARE_STATEMENT\x10\x8a2\"\x06\b\x824\x10\x824B.Z,github.com/urnetwork/sidecar/protocol/bridgeb\x06proto3"
 
 var (
 	file_protocol_bridge_signed_proto_rawDescOnce sync.Once

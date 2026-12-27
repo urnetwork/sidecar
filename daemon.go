@@ -81,8 +81,8 @@ type DaemonSettings struct {
 	// `.ur`'s format limits and the bounds on reading a project's git config (daemon_project.go). Nil:
 	// DefaultSidecarProjectSettings().
 	Project *SidecarProjectSettings
-	// The member's claims setting from the harness config in the author's vault (daemon_claims.go). Nil reads none, so
-	// the team's default and `.ur` decide, as plan-MCP-harness-config-schema #3's interim reads no vault config.
+	// The member's claims setting from the harness config in the author's vault (daemon_claims.go). Nil reads each
+	// hosted network's own (daemon_claims_config.go).
 	Claims SidecarClaimsConfig
 	// The processes that call the daemon. Nil: the system's.
 	Processes ProcessTable
@@ -116,18 +116,29 @@ type Daemon struct {
 	methods     map[string]*DaemonMethod
 	modes       map[string]DaemonModeHandler
 	sessions    map[net.Conn]bool
+	// what ended Run other than a close
+	err error
 	// Confirmed background creates count as activity and finish before the instance lock is released.
 	cloudCreateCount int
 	cloudCreates     sync.WaitGroup
-	// the last time a session opened or a request arrived, for the idle exit
+	// the last time a session opened, a request arrived or was answered, for the idle exit
 	lastActivity time.Time
+	// the last request that somebody asked for, as it came or was answered, for auto-lock: a quiet one doesn't count
+	lastAsked time.Time
 	// the daemon ends once idle: AutoSpawned's at its start, then SetIdleExit's
 	idleExit bool
+	// the requests being answered now, during which no idle time runs (answerRequest)
+	answeringCount int
+	// the instance's keychain, and the method that opens it by a pass (ServeKeychain)
+	keychain             *SidecarInstance
+	keychainUnlockMethod string
 	// raised whenever a session opens or closes or a request arrives, so the idle loop re-reads
 	activity *MonitorValue[uint64]
 	// raised by each hello of another release, which is refused (OtherVersionHello)
 	otherVersions *MonitorValue[uint64]
 	closed        bool
+	// the idle exit closed it, and no word of another's
+	idledOut bool
 	// the local services' listeners open, for ur status (daemon_local.go)
 	localListeners map[*DaemonLocalListener]bool
 	// the Sidecar of each network hosted (daemon_networks.go)
@@ -142,6 +153,10 @@ type Daemon struct {
 	sockets *DaemonSockets
 	// the IMAP server and its listener (mail_imap.go), made on first use: a *DaemonMailImap on the legs that build it
 	mailImap any
+	// git's http front and its listener (evs_local_http_daemon.go), made on first use: a *DaemonGitHttp
+	gitHttp any
+	// git's ssh front and its listener (evs_local_ssh_daemon.go), made on first use: a *DaemonGitSsh
+	gitSsh any
 	// the submission server and its listener (mail_submission.go), made on first use: a *DaemonMailSubmission
 	mailSubmission any
 	// the ring of the attached Sidecars' events, which the events method long-polls (daemon_events.go), made on first
@@ -156,6 +171,8 @@ type Daemon struct {
 	personUnlock PersonUnlock
 	// its prompts, one at a time for every method that asks; made on first use
 	unlockDesk *PersonUnlockDesk
+	// the web browsers that may ask for logins (mail_browser_daemon.go); nil before the first call
+	mailBrowserDesk *MailBrowserDesk
 	// the last unlock for each network's first set-up (daemon_network_start.go)
 	networkIdStartUnlocks map[Id]*daemonStartUnlock
 }
@@ -178,7 +195,7 @@ func NewDaemon(ctx context.Context, settings *DaemonSettings) (*Daemon, error) {
 			return nil, err
 		}
 	}
-	listener, err := listenDaemon(socketPath)
+	listener, err := listenDaemon(socketPath, settings.Local)
 	if err != nil {
 		lock.Close()
 		return nil, err
@@ -207,6 +224,7 @@ func newDaemonOn(ctx context.Context, settings *DaemonSettings, lock io.Closer, 
 		modes:        map[string]DaemonModeHandler{},
 		sessions:     map[net.Conn]bool{},
 		lastActivity: clock.Now(),
+		lastAsked:    clock.Now(),
 		idleExit:     settings.AutoSpawned,
 		activity:     NewMonitorValue[uint64](0),
 
@@ -286,6 +304,12 @@ func (self *Daemon) Addr() net.Addr {
 func (self *Daemon) Run() error {
 	defer self.shutdown()
 	go self.idle()
+	failed := func(err error) error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.err = err
+		return err
+	}
 	for {
 		conn, err := self.listener.Accept()
 		if err != nil {
@@ -296,7 +320,7 @@ func (self *Daemon) Run() error {
 			if errors.As(err, &netErr) && netErr.Timeout() {
 				continue
 			}
-			return err
+			return failed(err)
 		}
 		if !self.openSession(conn) {
 			conn.Close()
@@ -304,6 +328,21 @@ func (self *Daemon) Run() error {
 		}
 		go self.serve(conn)
 	}
+}
+
+// The error Run returns, nil for an idle exit or a close: for BeforeUnlock, which runs before Run has returned it.
+func (self *Daemon) Err() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.err
+}
+
+// Whether the idle exit ended the daemon, and not another ur's word, its unit's daemon or its host's close, which end an
+// auto-spawned daemon too: for what its host's logs say of the end.
+func (self *Daemon) IdledOut() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.idledOut
 }
 
 // Stops serving. Safe to call again.
@@ -386,8 +425,21 @@ func (self *Daemon) closeSession(conn net.Conn) {
 func (self *Daemon) useKeychains(hello *DaemonHello) {
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.Local.RequestTimeout)
 	defer cancel()
+	mayOpen := sync.OnceValue(func() bool { return self.mayOpenKeychains(withDaemonPeer(ctx, hello), hello) })
+	keychain := func() *SidecarInstance {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.keychain
+	}()
+	// read once for all networks of the instance, and a key store that just refused not again (SidecarInstance.Reopen)
+	isOpen := true
+	if keychain != nil {
+		if state, _ := keychain.State(); state != SidecarInstanceOpen {
+			isOpen = mayOpen() && keychain.Reopen()
+		}
+	}
 	for _, sidecar := range self.runningSidecars() {
-		if !sidecar.touchOpen() && self.mayOpenKeychains(withDaemonPeer(ctx, hello), hello) {
+		if !sidecar.touchOpen() && (isOpen || sidecar.instance != keychain) && mayOpen() {
 			sidecar.Use(ctx)
 		}
 	}
@@ -439,6 +491,8 @@ func (self *Daemon) idle() {
 						return false
 					}
 					self.closed = true
+					// a close that came first ended it, and this look only read the time after it
+					self.idledOut = self.ctx.Err() == nil
 					return true
 				}()
 				if !exiting {
@@ -507,7 +561,8 @@ func (self *Daemon) serve(conn net.Conn) {
 		self.otherVersions.Update(func(count uint64) uint64 { return count + 1 })
 	}
 	encoded, _ := json.Marshal(answer)
-	if _, err := conn.Write(append(encoded, '\n')); err != nil || answer.Error != "" {
+	// a hook sends its event with the hello and may have left by now (§16.7): the event counts all the same
+	if _, err := conn.Write(append(encoded, '\n')); err != nil && (hello == nil || hello.Mode != DaemonModeHook) || answer.Error != "" {
 		if answer.Error != "" && self.log.V(1).Enabled() {
 			self.log.Infof("[daemon]refused a hello: %s", answer.Error)
 		}
@@ -515,8 +570,13 @@ func (self *Daemon) serve(conn net.Conn) {
 	}
 	self.noteRequest()
 	if handler != nil {
+		if hello.Mode == DaemonModeGit || hello.Mode == DaemonModeGitHook {
+			// one transfer, or one hook of it, is one request, silent while it reads or seals a long history
+			defer self.answerRequest()()
+		}
+		self.noteStreamRequest()
 		self.useKeychains(hello)
-		stream := &daemonSessionStream{reader: reader, conn: conn}
+		stream := &daemonSessionStream{reader: reader, conn: conn, requested: self.noteStreamRequest}
 		if err := handler(self.ctx, hello, stream); err != nil && self.log.V(1).Enabled() {
 			self.log.Infof("[daemon]a %s session ended: %s", hello.Mode, err)
 		}
@@ -526,7 +586,7 @@ func (self *Daemon) serve(conn net.Conn) {
 }
 
 // control and hook: one JSON-RPC request a line, each answered before the next is taken, each under the request
-// timeout. A goroutine of the session reads its lines, at most one ahead of the request being answered, so the end of
+// timeout, a Long method's aside. A goroutine of the session reads its lines, at most one ahead of the request being answered, so the end of
 // the session is seen while a request runs: session.done closes then, which DaemonCall.SessionDone carries to a long
 // poll (daemon_events.go). A session that sent its next line meanwhile is seen to end once that line is taken. A line
 // past the request bound, or one that does not end, closes the session once the requests before it are answered.
@@ -649,7 +709,7 @@ func (self *Daemon) runBounded(handler func(ctx context.Context) (any, error)) (
 		cancel()
 	})
 	defer bound.end()
-	ctx = withDaemonRequestBound(ctx, bound)
+	ctx = WithHolderWait(withDaemonRequestBound(ctx, bound))
 	type outcome struct {
 		result any
 		err    error
@@ -665,4 +725,21 @@ func (self *Daemon) runBounded(handler func(ctx context.Context) (any, error)) (
 	case <-timedOut:
 		return nil, nil, true
 	}
+}
+
+// Runs a Long method's handler to its end, however long that takes. Its context ends once the session's caller is gone,
+// ended closing, so work a person stopped stops on this device too. A Finishes method's has a nil ended, and runs on.
+// Somebody waits for either's answer, as for any other call's (storage_holder_wait.go).
+func (self *Daemon) runForSession(ended <-chan struct{}, handler func(ctx context.Context) (any, error)) (any, error, bool) {
+	ctx, cancel := context.WithCancel(WithHolderWait(self.ctx))
+	defer cancel()
+	go func() {
+		select {
+		case <-ended:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	result, err := handler(ctx)
+	return result, err, false
 }

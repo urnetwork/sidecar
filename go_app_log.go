@@ -187,10 +187,15 @@ func (self *goAppLog) lastWords() (words string, panicked bool) {
 func (self *goAppLog) page(search string, beforeSeq uint64, limit int) ([]*GoAppLogLine, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	return pageOfGoAppLog(self.lines, search, beforeSeq, limit)
+}
+
+// The same of lines that nobody changes.
+func pageOfGoAppLog(lines []*GoAppLogLine, search string, beforeSeq uint64, limit int) ([]*GoAppLogLine, bool) {
 	search = strings.ToLower(search)
 	found, more := []*GoAppLogLine{}, false
-	for i := len(self.lines) - 1; 0 <= i; i -= 1 {
-		line := self.lines[i]
+	for i := len(lines) - 1; 0 <= i; i -= 1 {
+		line := lines[i]
 		if beforeSeq != 0 && beforeSeq <= line.Seq || !strings.Contains(strings.ToLower(line.Text), search) {
 			continue
 		}

@@ -8,6 +8,7 @@ import (
 	"net/netip"
 
 	"github.com/urnetwork/connect"
+	"github.com/urnetwork/connect/protocol"
 )
 
 // What carries a packet to link now, and the route's name: "client", "wait" or "reject".
@@ -56,6 +57,51 @@ func (self *BridgeLinkManager) DestinationAllowedForTest(link BridgeLinkId, dest
 		return false, false
 	}
 	return linkBuilt.destinationAllowed(destinationId, destinationClientPublicKey), true
+}
+
+// Grants a contract of the link as a window client's contract status tells of it; false when the link has no build.
+func (self *BridgeLinkManager) GrantContractForTest(link BridgeLinkId) bool {
+	held := (*self.links.Load())[link]
+	if held == nil {
+		return false
+	}
+	built := held.built.Load()
+	if built == nil {
+		return false
+	}
+	built.contractStatus(&connect.ContractStatus{Key: connect.ContractKey{Destination: connect.DestinationId(held.target.ClientId)}})
+	return true
+}
+
+// Refuses a contract of the link as a window client's contract status tells of it; false when the link has no build.
+func (self *BridgeLinkManager) RefuseContractForTest(link BridgeLinkId, contractError protocol.ContractError) bool {
+	held := (*self.links.Load())[link]
+	if held == nil {
+		return false
+	}
+	built := held.built.Load()
+	if built == nil {
+		return false
+	}
+	built.contractStatus(&connect.ContractStatus{
+		Key:   connect.ContractKey{Destination: connect.DestinationId(held.target.ClientId)},
+		Error: &contractError,
+	})
+	return true
+}
+
+// Gives the link's build an encryption event of a window client's session with its target; false when it has none.
+func (self *BridgeLinkManager) EncryptionEventForTest(link BridgeLinkId, eventType connect.EncryptionEventType) bool {
+	held := (*self.links.Load())[link]
+	if held == nil {
+		return false
+	}
+	built := held.built.Load()
+	if built == nil {
+		return false
+	}
+	built.encryptionEvent(&connect.EncryptionEvent{PeerId: held.target.ClientId, Type: eventType})
+	return true
 }
 
 // The links open and building now.

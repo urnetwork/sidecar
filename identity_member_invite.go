@@ -485,6 +485,18 @@ func (self *Sidecar) decideMemberJoin(ctx context.Context, item *sidecarApproval
 	if err != nil {
 		return err
 	}
+	// a person removed, or a device signed out, since the item opened: neither is in the log yet, so api alone can say it
+	identity := self.currentIdentity()
+	if identity == nil {
+		return ErrSidecarNoIdentity
+	}
+	binding, err := self.waitingDeviceBinding(ctx, identity, join.sidecarId)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(binding.IdentityPublicKey, item.IdentityPublicKey) {
+		return ErrSidecarApprovalChanged
+	}
 
 	act, err := self.newAct(origin)
 	if err != nil {
@@ -1083,6 +1095,8 @@ type SidecarJoinState struct {
 	Waits bool
 	// Its own safety number, which the inviting person compares; empty before it recorded its network's genesis.
 	SafetyNumber string
+	// It isn't in, since the auth key it came with lets no more devices in.
+	KeyRefused bool
 }
 
 // This device's own state in its network's log. While it waits, a look sends its join again where that is due
@@ -1099,6 +1113,7 @@ func (self *Sidecar) JoinState(ctx context.Context) (*SidecarJoinState, error) {
 	if state.SafetyNumber, err = self.SafetyNumber(); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
 		return nil, err
 	}
+	state.KeyRefused = !state.LetIn && self.authKeyRefused.Load()
 	if ask != nil {
 		state.Waits = !state.LetIn
 		if err := self.lookAtJoin(ctx, state.LetIn); err != nil && ctx.Err() != nil {

@@ -1,7 +1,8 @@
 // A read-only projection for an export while history still holds an earlier
 // value. The original commitment cannot verify changed bytes. As for the PII
 // export, a changed line carries masked fields without the opening or salt.
-// This never claims the vault copy or a disconnected device has been purged.
+// This never claims the vault copy or a disconnected device has been purged:
+// scrub_confirm.go says that, once every device did.
 package sidecar
 
 import (
@@ -34,6 +35,26 @@ func (self *SidecarRecord) exportRedactor(given *Redactor) *Redactor {
 	return nil
 }
 
+// Whether this device's list leaves body as it is for a reader outside. An
+// opening is exact, so one the list would mask cannot be sent, and neither
+// can one that holds a value the person has not answered for: like a shared
+// write, it takes what they kept alone (DESIGN-COMPUTE §37.21). A host without
+// a list has none to apply, and one that cannot be read refuses.
+func (self *SidecarRecord) redactionAllows(kind RecordKind, body []byte) bool {
+	redactor := self.exportRedactor(nil)
+	if redactor == nil {
+		return true
+	}
+	list := redactor.activeList()
+	if list == nil {
+		return true
+	}
+	// a match in what the redactor sealed waits for an answer, on this device's list or on another's
+	_, sealed := recordRedactedKind(kind)
+	_, count, err := (scrubHistory{RedactionList: list, asked: true, keptOnly: sealed}).projectHistoryFields(kind, body)
+	return err == nil && count == 0
+}
+
 // A preview uses a temporary list with only the supplied value. An export
 // also removes opaque reasoning and mandatory matches.
 type scrubHistory struct {
@@ -41,12 +62,24 @@ type scrubHistory struct {
 	preview bool
 	// Memory can retain a candidate only after an explicit Keep.
 	keptOnly bool
+	// Masks a listed value nobody answered for beside those the person redacted.
+	asked bool
 	// Only a local owner preview collects affected repository identifiers.
 	fileNames map[Id]bool
 	// An authorized background pass inspects these same decoded fields
 	// without materializing or exporting changed openings.
 	inspect func(string, []byte) error
 	field   string
+	// Leaves opaque reasoning where it stands: a rewrite drops it only from what followed the value in its run (§37.9).
+	keepReasoning bool
+	// The parts of a session node whose pieces are rewritten beside it, by pointer, with their new hash and size; and the
+	// new hash of the node another repeats.
+	parts        map[string]*protocol.SessionPart
+	sameAsSha256 []byte
+	// Counts the matches of each entry of the list by its id, and under "" those a rule redacts with none.
+	hits map[string]int
+	// Counts the private reasoning a rewrite took out.
+	dropped *int
 }
 
 // Applies the list to an earlier body without opening questions, adding
@@ -71,20 +104,26 @@ func (self scrubHistory) projectHistory(text []byte) ([]byte, int, error) {
 func (self scrubHistory) projectHistoryWithLock(text []byte) ([]byte, int) {
 	spans := []scrubSpan{}
 	for _, candidate := range scrubFindCandidates(text, false, self.decodeSettingsWithLock(), self.windowCandidatesWithLock) {
-		entry := candidate.entry
+		// a window finds the entry of one epoch, and the value's deciding entry may stand under another
+		entry := self.lookupWithLock(candidate.value)
 		if entry == nil {
-			entry = self.lookupWithLock(candidate.value)
+			entry = candidate.entry
 		}
 		if self.keptOnly {
 			if candidate.class != ScrubClassAlways && entry != nil && entry.Class != ScrubClassAlways && entry.State == RedactionStateKept {
 				continue
 			}
-		} else if (self.preview || candidate.class != ScrubClassAlways) && (entry == nil || entry.State != RedactionStateRedact) {
+		} else if (self.preview || candidate.class != ScrubClassAlways) && (entry == nil ||
+			entry.State != RedactionStateRedact && !(self.asked && entry.State == RedactionStateAsked)) {
 			continue
 		}
 		rule := candidate.rule
+		id := ""
 		if entry != nil {
-			rule = entry.Rule
+			rule, id = entry.Rule, entry.Id
+		}
+		if self.hits != nil {
+			self.hits[id] += 1
 		}
 		spans = append(spans, scrubSpan{start: candidate.start, end: candidate.end, rule: rule, class: candidate.class, marker: self.markerWithLock(rule, candidate.value)})
 	}
@@ -113,10 +152,19 @@ func (self *RedactionList) redactSurroundingsWithLock() {
 // Remove that entire field even on a host without a personal list.
 func scrubReasoningField(name string) bool {
 	switch strings.ToLower(name) {
-	case "encrypted_reasoning", "encrypted_content", "encryptedreasoning", "encryptedcontent", "sidecarplanreasoning":
+	case "encrypted_reasoning", "encrypted_content", "encryptedreasoning", "encryptedcontent",
+		// a chat's own form, then the gateway's (gateway_plan_reasoning.go)
+		"sidecarplanreasoning", "sidecar_plan_carry":
 		return true
 	}
 	return false
+}
+
+// A recorded item as its own person may see it: whole, but for a provider's
+// private reasoning, which goes back to that provider alone (§30.7).
+func sessionItemShown(item []byte) ([]byte, error) {
+	shown, _, err := scrubHistory{}.projectHistoryJson(item)
+	return shown, err
 }
 
 // A part at or beneath a removed field belongs to the same private item.
@@ -167,8 +215,15 @@ func (self scrubHistory) projectHistoryJson(data []byte) ([]byte, int, error) {
 					if decoder.Decode(&opaque) != nil {
 						return nil, errScrubHistoryUnreadable
 					}
+					if self.keepReasoning {
+						out[key] = opaque
+						continue
+					}
 					if !self.preview {
 						count++
+					}
+					if self.dropped != nil {
+						*self.dropped++
 					}
 					continue
 				}
@@ -252,6 +307,30 @@ func (self scrubHistory) dropLink(link *protocol.FileLink) (bool, error) {
 	return false, nil
 }
 
+// An entry another holds open, as a copy in the vault does (RECORD.md section 6.4): its body is read as its own kind's.
+// Only its exact bytes open its header, so one that holds a match keeps the header alone, without the salt, which with
+// the header's commitment would let a guess at the value be tested.
+func (self scrubHistory) projectHistoryOpening(opening *protocol.Opening) (int, error) {
+	if len(opening.GetBody()) == 0 {
+		return 0, nil
+	}
+	opened, err := VerifyRecordOpening(opening)
+	if err != nil {
+		return 0, errScrubHistoryUnreadable
+	}
+	// whom an agent's signature names is no matter here
+	body, _, err := opened.KindBody(nil, nil)
+	if err != nil {
+		return 0, errScrubHistoryUnreadable
+	}
+	_, count, err := self.projectHistoryFields(opened.Header.Kind(), body)
+	if err != nil || count == 0 {
+		return 0, err
+	}
+	opening.Salt, opening.Body = nil, nil
+	return count, nil
+}
+
 // Decode each transcript line separately so that JSON escapes cannot keep
 // a spelling searchable. A plain line follows the same rules as plain text.
 func (self scrubHistory) projectHistoryLines(data []byte) ([]byte, int, error) {
@@ -284,8 +363,11 @@ func (self scrubHistory) projectHistoryMessage(message protoreflect.Message) (in
 	if len(message.GetUnknown()) != 0 {
 		return 0, errScrubHistoryUnreadable
 	}
+	if opening, ok := message.Interface().(*protocol.Opening); ok {
+		return self.projectHistoryOpening(opening)
+	}
 	total := 0
-	if node, ok := message.Interface().(*protocol.SessionEntryBody); ok && !self.preview && self.inspect == nil {
+	if node, ok := message.Interface().(*protocol.SessionEntryBody); ok && !self.preview && self.inspect == nil && !self.keepReasoning {
 		parts := node.Parts[:0]
 		for _, part := range node.Parts {
 			if scrubReasoningPointer(part.GetPointer()) {

@@ -25,6 +25,8 @@ type testEnclaveEgressChoices struct {
 	facts   EnclaveEgressObservation
 	world   *testEnclaveEgressWorld
 	choices *EnclaveEgressChoices
+	// what its incarnation says of its egress, nil where it doesn't answer
+	report *EnclaveEgressReport
 }
 
 // The acting sponsor's filer.
@@ -35,6 +37,11 @@ func (self *testEnclaveEgressChoices) ObserveEnclaveEgress(ctx context.Context, 
 	facts := self.facts
 	facts.Choice = choice
 	return &facts, nil
+}
+
+// What the incarnation says of itself, the test's own answer.
+func (self *testEnclaveEgressChoices) AskEnclaveEgress(ctx context.Context, target EnclaveLifecycleTarget) *EnclaveEgressAnswer {
+	return &EnclaveEgressAnswer{Report: self.report, InputKnown: self.facts.InputKnown, TookTainted: self.facts.TookTainted}
 }
 
 // An admitted running guest and a current view of the same bootstrap.
@@ -94,6 +101,69 @@ func newTestEnclaveEgressDirect(t *testing.T) *testEnclaveEgressChoices {
 	}
 	test.vault.put(EnclaveSettingsPath(test.file.EnclaveId), test.net.sponsorDevice.sidecarId, raw)
 	return test
+}
+
+// The enclave's own setting can't change what a rule before it decides, and the refusal says whose rule that is and who
+// removes it (ATTACH-16, QD-1704).
+func TestEnclaveEgressChoicesNameTheOverridingRule(t *testing.T) {
+	test := newTestEnclaveEgressChoices(t)
+	id := test.file.EnclaveId
+	none := bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE
+	device := &BridgeLedgerEgress{Subject: test.facts.Target.SidecarId, Mode: none}
+	network := &BridgeLedgerEgress{Subject: EnclaveTagAtom(), Mode: none}
+	for _, c := range []struct {
+		specs []*BridgeLedgerEgress
+		says  string
+	}{
+		{specs: []*BridgeLedgerEgress{network, device}, says: "an egress rule for this enclave's device overrides the enclave's own; ask who set it, or a network admin, to remove that rule first"},
+		{specs: []*BridgeLedgerEgress{network}, says: "the network's egress rule for all its enclaves overrides this enclave's own; ask a network admin to remove that rule first"},
+	} {
+		test.world.specs = append(slices.Clone(c.specs), &BridgeLedgerEgress{Subject: EnclaveIdTagAtom(id), Mode: none})
+		// direct too: a network that holds its enclaves at none is no more opened by their sponsor's own approval
+		for _, choice := range []string{"none", "auto", "direct"} {
+			if _, err := test.choices.Plan(t.Context(), id, choice); !errors.Is(err, ErrEnclaveEgressRefused) || !strings.Contains(err.Error(), c.says) {
+				t.Errorf("%s: want %q, got %v", choice, c.says, err)
+			}
+		}
+	}
+	test.world.specs = test.world.specs[len(test.world.specs)-1:]
+	if _, err := test.choices.Plan(t.Context(), id, "none"); err != nil {
+		t.Errorf("no rule before the enclave's own, and yet %v", err)
+	}
+}
+
+// The network's indexer reads no settings file, so auto and direct, which only that file would give it, are refused
+// rather than filed with no effect, and its card shows the none its daemon holds until a row names an exit (§11.8).
+func TestEnclaveEgressChoicesOfTheIndexer(t *testing.T) {
+	id, exitId := NewEnclaveId(), NewId()
+	target := EnclaveLifecycleTarget{EnclaveId: id, SidecarId: NewId(), Incarnation: 1}
+	file := &EnclaveSettingsFile{Version: 1, EnclaveId: id, Role: "indexer", Egress: "auto"}
+	row := []*BridgeLedgerEgress{{Subject: EnclaveIdTagAtom(id), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitSidecarIds: []Id{exitId}}}
+	for _, c := range []struct {
+		role    string
+		mode    EnclaveEgressMode
+		specs   []*BridgeLedgerEgress
+		current EnclaveEgressMode
+		refused bool
+	}{
+		{role: "indexer", mode: EnclaveEgressAuto, refused: true},
+		{role: "indexer", mode: EnclaveEgressDirect, refused: true},
+		{role: "indexer", mode: EnclaveEgressAuto, specs: row, refused: true},
+		{role: "indexer", mode: EnclaveEgressExits, current: EnclaveEgressNone},
+		{role: "indexer", mode: EnclaveEgressNone, current: EnclaveEgressNone},
+		{role: "indexer", mode: EnclaveEgressNone, specs: row, current: EnclaveEgressExits},
+		{role: "agents", mode: EnclaveEgressDirect, current: EnclaveEgressAuto},
+	} {
+		review := &EnclaveEgressReview{Target: target, Role: c.role, Mode: c.mode}
+		err := review.policy(c.specs, file, &EnclaveEgressObservation{Target: target})
+		if c.refused {
+			if !errors.Is(err, ErrEnclaveEgressRefused) || !strings.Contains(err.Error(), "leaves by an exit of the network alone") {
+				t.Errorf("%s of the %s: %v", c.mode, c.role, err)
+			}
+		} else if err != nil || review.Current != c.current {
+			t.Errorf("%s of the %s under %d rows: %+v, %v", c.mode, c.role, len(c.specs), review, err)
+		}
+	}
 }
 
 // Only kind 5 can carry the signed warning. No refusal silently asks for a

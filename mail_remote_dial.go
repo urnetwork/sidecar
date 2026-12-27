@@ -88,7 +88,8 @@ func (self *mailRemoteSidecar) Place(ctx context.Context, holdsMail bool) (*Mail
 	if remembered := self.rememberedReceiver(); remembered != nil && mailRemotePaired(paired, remembered.SidecarId) {
 		return &MailPlace{Kind: MailPlaceRemote, Receiver: remembered, Online: false}, nil
 	}
-	if self.client.networkHasMail() {
+	// read first where nothing said yet whether the network has mail, which can be off on this device alone
+	if self.client.enabledForPlace(ctx) || self.client.networkHasMail() {
 		return &MailPlace{Kind: MailPlaceOnReceiver}, nil
 	}
 	return local, nil
@@ -326,7 +327,7 @@ func mailRemoteReplyOf(response *http.Response, settings *MailRemoteSettings, cl
 			// the store's own word on a peer it refuses every route, or no route's at all
 			return nil, ErrMailRemoteRefused
 		}
-		return nil, mailRemoteCodeError(refusal.Code)
+		return nil, refusal.asError()
 	}
 	payload, body, err := readMailRemoteFrame(response.Body, settings.ReplyJsonMaxByteCount, settings.ReplyBodyMaxByteCount)
 	if err != nil {

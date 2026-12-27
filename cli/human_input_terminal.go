@@ -1,6 +1,7 @@
-// An agent's private question, answered at the person's terminal (DESIGN-COMPUTE §37.15, T42): in the console under Needs
-// you, or by ur secrets answer. The daemon keeps the request (the root's human_input_queue.go), and this computer's own
-// presence check follows the answer. A value is read with the echo off, sent over the control socket alone, and cleared.
+// An agent's private question, answered on a terminal's own lines by ur secrets answer (DESIGN-COMPUTE §37.15, T42). The
+// console answers it under Needs you (harness_console_human.go). The daemon keeps the request (the root's
+// human_dialog_daemon.go), and this computer's own presence check follows the answer. A value is read with the echo off,
+// sent over the control socket alone, and cleared.
 
 package cli
 
@@ -10,13 +11,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 )
-
-// The subject of the console's Needs you while a private question is what waits.
-const urHarnessHumanSubject = "human:"
 
 // Why an answer wasn't taken, as a person reads it.
 func urHumanAnswerError(err error) string {
@@ -24,108 +21,38 @@ func urHumanAnswerError(err error) string {
 	switch {
 	case !errors.As(err, &rpcErr):
 		return "ur isn't answering on this computer."
-	case rpcErr.Message == sidecar.ErrHumanInputNotWaiting.Error():
-		return "This request no longer waits."
 	case rpcErr.Message == sidecar.ErrHumanInputField.Error():
 		return "The answer doesn't fit what was asked."
 	}
 	return sidecar.HarnessSanitizeLine(rpcErr.Message)
 }
 
-// The private questions that wait on this device, each time they change. Nil for a view that isn't the person's.
-func (self *urHarnessView) humanFeed(ctx context.Context) <-chan []*sidecar.HumanInputRequest {
-	if !self.person || self.json || self.cli == nil {
-		return nil
-	}
-	out := make(chan []*sidecar.HumanInputRequest)
-	go func() {
-		defer close(out)
-		version := uint64(0)
-		for ctx.Err() == nil {
-			reply := &sidecar.HumanInputWaiting{}
-			err := self.cli.callDaemon(ctx, sidecar.HumanInputMethodWaiting, &sidecar.HumanInputWaitingParams{Network: self.network, After: version}, false, reply)
-			if err != nil {
-				select {
-				case <-ctx.Done():
-				case <-time.After(defaultUrHarnessConsoleSettings().threadRetry):
-				}
-				reply = &sidecar.HumanInputWaiting{}
-			}
-			if version == reply.Version {
-				continue
-			}
-			version = reply.Version
-			select {
-			case out <- reply.Requests:
-			case <-ctx.Done():
-			}
-		}
-	}()
-	return out
-}
-
-func urHumanWaits(requests []*sidecar.HumanInputRequest, id sidecar.Id) bool {
-	return slices.ContainsFunc(requests, func(request *sidecar.HumanInputRequest) bool { return request.RequestId == id })
-}
-
 // Whether now holds a request that before didn't.
-func urHumanAsksAnew(before []*sidecar.HumanInputRequest, now []*sidecar.HumanInputRequest) bool {
-	return slices.ContainsFunc(now, func(request *sidecar.HumanInputRequest) bool { return !urHumanWaits(before, request.RequestId) })
+func urHumanAsksAnew(before []*sidecar.DaemonHumanRequest, now []*sidecar.DaemonHumanRequest) bool {
+	return slices.ContainsFunc(now, func(request *sidecar.DaemonHumanRequest) bool {
+		return !slices.ContainsFunc(before, func(known *sidecar.DaemonHumanRequest) bool {
+			return known.Request.RequestId == request.Request.RequestId
+		})
+	})
 }
 
-// Puts the oldest question under Needs you, this run's first. One that was open and no longer waits closes, and what was
-// typed for it is cleared.
-func (self *urHarnessLiveScreen) humanSnapshot(ctx context.Context, requests []*sidecar.HumanInputRequest) {
-	input := &self.input
-	owner := input.privacy
-	if owner == nil {
-		return
-	}
-	before := owner.human
-	owner.human = nil
-	if len(requests) != 0 {
-		at := slices.IndexFunc(requests, func(request *sidecar.HumanInputRequest) bool { return request.RunId.String() == self.view.agent.Run })
-		owner.human = requests[max(0, at)]
-	}
-	owner.submit, owner.decline = owner.sendHuman, owner.declineHuman
-	if input.lifetime != nil && input.lifetime.private != nil {
-		if open := input.lifetime.private.request; open != nil {
-			if urHumanWaits(requests, open.RequestId) {
-				// the one that is open stays the one that is answered
-				owner.human = before
-			} else {
-				input.endPrivate("This request no longer waits.")
-			}
-		}
-	} else if owner.human != nil && (before == nil || before.RequestId != owner.human.RequestId) {
-		input.frame.hint = "An agent asks for private input. Open Needs you."
-	}
-	self.refreshPills(ctx)
-}
-
-// See urHarnessConsolePrivacy.submit.
-func (self *urHarnessConsolePrivacy) sendHuman(ctx context.Context, request *sidecar.HumanInputRequest, values [][]byte, uses []string) error {
-	return sendUrHumanAnswer(ctx, self.cli, &sidecar.HumanInputAnswerParams{Network: self.network, RequestId: request.RequestId, Values: values, Uses: uses})
-}
-
-// See urHarnessConsolePrivacy.decline. A refusal that doesn't arrive leaves the request waiting, where it is seen again.
-func (self *urHarnessConsolePrivacy) declineHuman(requestId sidecar.Id) {
-	sendUrHumanAnswer(self.ctx, self.cli, &sidecar.HumanInputAnswerParams{Network: self.network, RequestId: requestId, Decline: true})
-}
-
-func sendUrHumanAnswer(ctx context.Context, cli *urCli, params *sidecar.HumanInputAnswerParams) error {
-	return cli.callDaemon(ctx, sidecar.HumanInputMethodAnswer, params, true, &struct{}{})
-}
-
-// ur secrets answer: each question that waits, read and answered on the terminal. A blank answer leaves it waiting.
+// ur secrets answer: each question that waits, read and answered on the terminal. A blank answer leaves it waiting. As in
+// the console, a terminal over SSH takes no answer: the presence check asks at the device itself.
 func urSecretAnswer(ctx context.Context, cli *urCli, network string, decline bool) error {
-	waiting := &sidecar.HumanInputWaiting{}
-	if err := cli.callDaemon(ctx, sidecar.HumanInputMethodWaiting, &sidecar.HumanInputWaitingParams{Network: network}, false, waiting); err != nil {
+	waiting := &sidecar.DaemonHumanPending{}
+	if err := cli.callDaemon(ctx, sidecar.HumanInputsMethodPending, &sidecar.DaemonHumanPendingParams{Network: network}, false, waiting); err != nil {
 		return err
 	}
 	if len(waiting.Requests) == 0 {
 		cli.printf("No agent waits for private input.\n")
 		return nil
+	}
+	if !decline && cli.overSsh() {
+		device := waiting.Requests[0].DeviceName
+		if device == "" {
+			device = "the device that asked, at its own screen"
+		}
+		return fmt.Errorf("presence required: run ur secrets answer on %s", sidecar.HarnessSanitizeLine(device))
 	}
 	tty, err := cli.openTty()
 	if err != nil {
@@ -133,14 +60,21 @@ func urSecretAnswer(ctx context.Context, cli *urCli, network string, decline boo
 	}
 	defer tty.Close()
 	for _, request := range waiting.Requests {
-		params := &sidecar.HumanInputAnswerParams{Network: network, RequestId: request.RequestId, Decline: decline}
-		ready, err := readUrHumanAnswer(tty, request, params)
-		if err == nil && ready {
-			if err = sendUrHumanAnswer(ctx, cli, params); err != nil {
-				err = fmt.Errorf("nothing was sent. %s", urHumanAnswerError(err))
-			}
+		if request.Answering {
+			cli.printf("%s\n", urHarnessHumanAnswering)
+			continue
 		}
-		for _, value := range params.Values {
+		answer := &sidecar.DaemonHumanSubmitParams{Network: network, Shown: *request.Shown()}
+		ready, err := readUrHumanAnswer(tty, answer, decline)
+		switch {
+		case err != nil || !ready:
+		case decline:
+			err = declineUrHuman(ctx, cli, network, request.Request.RequestId)
+		default:
+			cli.printf("%s\n", urHarnessHumanChecking)
+			err = sendUrHumanAnswer(ctx, cli, answer)
+		}
+		for _, value := range answer.Values {
 			clear(value)
 		}
 		switch {
@@ -151,14 +85,48 @@ func urSecretAnswer(ctx context.Context, cli *urCli, network string, decline boo
 		case decline:
 			cli.printf("Declined.\n")
 		default:
-			cli.printf("Submitted. This computer asks you to confirm it.\n")
+			cli.printf("%s\n", urHarnessHumanSubmitted)
 		}
+	}
+	if 0 < waiting.MoreCount {
+		cli.printf("%d more wait. Run ur secrets answer again.\n", waiting.MoreCount)
 	}
 	return nil
 }
 
-// Fills params with what the person types for each field of request, false where they leave it waiting.
-func readUrHumanAnswer(tty urTty, request *sidecar.HumanInputRequest, params *sidecar.HumanInputAnswerParams) (bool, error) {
+// Hands the answer to the daemon, and waits until the person's presence verified or did not.
+func sendUrHumanAnswer(ctx context.Context, cli *urCli, answer *sidecar.DaemonHumanSubmitParams) error {
+	reply := &sidecar.DaemonHumanSubmitted{}
+	if err := cli.awaitDaemon(ctx, sidecar.HumanInputsMethodSubmit, answer, true, reply); err != nil {
+		return fmt.Errorf("nothing was sent. %s", urHumanAnswerError(err))
+	}
+	switch reply.Outcome {
+	case sidecar.HumanInputSubmitted:
+		return nil
+	case sidecar.HumanInputUnverified:
+		return errors.New("nothing was sent: presence was not verified. The request still waits")
+	case sidecar.HumanInputAnswering:
+		return errors.New("nothing was sent: the request is being answered on another terminal")
+	}
+	return errors.New("nothing was sent. This request no longer waits")
+}
+
+func declineUrHuman(ctx context.Context, cli *urCli, network string, requestId sidecar.Id) error {
+	reply := &sidecar.DaemonHumanDeclined{}
+	params := &sidecar.DaemonHumanDeclineParams{Network: network, RequestId: requestId}
+	if err := cli.callDaemon(ctx, sidecar.HumanInputsMethodDecline, params, true, reply); err != nil {
+		return fmt.Errorf("nothing was declined. %s", urHumanAnswerError(err))
+	}
+	if !reply.Declined {
+		return errors.New("this request no longer waits")
+	}
+	return nil
+}
+
+// Fills params with what the person types for each field of the request it shows, false where they leave it waiting. With
+// decline it shows the request and asks whether to cancel it.
+func readUrHumanAnswer(tty urTty, params *sidecar.DaemonHumanSubmitParams, decline bool) (bool, error) {
+	request := &params.Shown
 	ask := func(question string) (string, error) {
 		fmt.Fprint(tty, question)
 		line, err := tty.readLine()
@@ -170,7 +138,7 @@ func readUrHumanAnswer(tty urTty, request *sidecar.HumanInputRequest, params *si
 	}
 	for _, field := range request.Fields {
 		fmt.Fprintf(tty, "%s\n", sidecar.HarnessSanitize(urHumanRequestText(request, field)))
-		if params.Decline {
+		if decline {
 			continue
 		}
 		label := sidecar.HarnessSanitizeLine(field.Label)
@@ -181,32 +149,32 @@ func readUrHumanAnswer(tty urTty, request *sidecar.HumanInputRequest, params *si
 			params.Values, params.Uses = append(params.Values, nil), append(params.Uses, "")
 			continue
 		}
-		fmt.Fprintf(tty, "%q, hidden. Leave it blank to answer later: ", label)
-		value, err := tty.readSecretLine()
+		value, err := tty.readSecretLine(fmt.Sprintf("%q, hidden. Leave it blank to answer later: ", label))
 		fmt.Fprint(tty, "\n")
 		params.Values, params.Uses = append(params.Values, value), append(params.Uses, "")
 		if err != nil || len(value) == 0 {
 			return false, err
 		}
-		// a code works once
-		for asking := field.Kind != "code"; asking; {
-			answer, err := ask("Use it once, for this run, or save it to your vault for this destination? [once/run/save] ")
+		// as in the console: a code works once, and a run that read outside content keeps nothing for its next calls
+		question, choices, uses := "Use it once", "once", map[string]string{"": "", "once": ""}
+		if request.CanUseForRun(field) {
+			question, choices, uses["run"] = question+", or for this run", choices+"/run", sidecar.HumanInputUseRun
+		}
+		if request.CanSave(field) {
+			question, choices, uses["save"] = question+", or save it to your vault for this destination", choices+"/save", sidecar.HumanInputSave
+		}
+		for 2 < len(uses) {
+			answer, err := ask(question + "? [" + choices + "] ")
 			if err != nil {
 				return false, err
 			}
-			asking = false
-			switch answer {
-			case "", "once":
-			case "run":
-				params.Uses[len(params.Uses)-1] = sidecar.HumanInputUseRun
-			case "save":
-				params.Uses[len(params.Uses)-1] = sidecar.HumanInputSave
-			default:
-				asking = true
+			if use, known := uses[answer]; known {
+				params.Uses[len(params.Uses)-1] = use
+				break
 			}
 		}
 	}
-	if params.Decline {
+	if decline {
 		return yes("Decline this?")
 	}
 	return true, nil

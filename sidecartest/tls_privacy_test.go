@@ -482,31 +482,14 @@ func TestTlsCanaryHostLeakedIntoEachClassIsCaught(t *testing.T) {
 	if !sidecartest.LeaksLinked {
 		t.Skip("the leaks link only under sidecar_leaktest, which test.sh's leak leg builds")
 	}
-	leaks := sidecartest.LeakClasses()
+	edge := newTlsSuiteEdgeBare(t)
+	canaries := tlsPrivacyPlant(t, edge)
+	tlsPrivacyVisit(t, edge, canaries, nil, nil)
+	leaks := []*socketPrivacyLeak{}
 	for _, class := range []sidecartest.PrivacyClass{sidecartest.PrivacyClassLog, sidecartest.PrivacyClassMetric, sidecartest.PrivacyClassHint} {
-		leak := leaks[class]
-		if leak == nil {
-			t.Fatalf("%s has no leak", class)
-		}
-		func() {
-			edge := newTlsSuiteEdgeBare(t)
-			canaries := tlsPrivacyPlant(t, edge)
-			tlsPrivacyVisit(t, edge, canaries, nil, nil)
-			if findings := edge.net.Capture().Scan(); len(findings) != 0 {
-				t.Fatalf("%s: findings before the leak: %v", class, findings)
-			}
-			leak.Put(t, edge.net, []byte(canaries.host))
-			caught := false
-			for _, finding := range edge.net.Capture().Scan() {
-				if finding.Needle == tlsPrivacyHostKind && finding.Class == class {
-					caught = true
-				}
-			}
-			if !caught {
-				t.Errorf("the host leaked into %s was not found", class)
-			}
-		}()
+		leaks = append(leaks, &socketPrivacyLeak{class: class, kind: tlsPrivacyHostKind, value: canaries.host})
 	}
+	requireSocketPrivacyLeaksCaught(t, edge.net, leaks)
 }
 
 // §22.7's "no certificate whose key URnetwork holds names *.<root> or *.<net>.<root>", its M5 half (the scope half is

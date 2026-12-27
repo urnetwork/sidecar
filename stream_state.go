@@ -19,13 +19,17 @@
 //   - window: a receiver commits its minimum window of peer and process credit before it sends a window,
 //     else the acceptor answers StreamReject{BUSY} and the opener fails locally with RESOURCE_EXHAUSTED.
 //     Each StreamWindow then keeps max_offset - consumed_offset between that minimum and the stream's
-//     maximum (stream_credit.go), doubling while the reader keeps up, and max_offset never falls.
+//     maximum (stream_credit.go), doubling while the reader keeps up, and max_offset never falls. The
+//     window the stream started on stays committed for as long as the peer may send, so a reader that
+//     took its bytes can always give that much again, whatever its siblings hold: a window it could not
+//     give would leave the peer waiting for one that nothing sends later.
 //   - codes: a zero or unknown reject reads as INVALID, a zero or unknown reset as PROTOCOL
 //     (envelope_codes.go), never as retry or drain.
 //
-// The credit a stream holds is its window's room, max_offset - consumed_offset, or final_offset -
-// consumed_offset once the peer's final size is known, and none once the stream is done. Every path that
-// ends a stream, a reset either way, a reject, or both halves closed and read, gives it back.
+// The credit a stream holds is its window's room, max_offset - consumed_offset, and never less than the
+// window it started on, or final_offset - consumed_offset once the peer's final size is known, and none
+// once the stream is done. Every path that ends a stream, a reset either way, a reject, or both halves
+// closed and read, gives it back.
 //
 // Not safe for concurrent use: the wire layer holds each stream under its own lock.
 
@@ -100,6 +104,10 @@ const (
 	streamRoleAcceptor streamRole = 2
 )
 
+// StreamReset.final_offset from a peer that holds no such stream, and so cannot say how much it sent: no stream reaches
+// this size.
+const streamFinalOffsetUnknown = uint64(math.MaxUint64)
+
 // How far a stream has gone.
 type streamPhase int
 
@@ -137,8 +145,10 @@ type streamState struct {
 	finalKnown     bool
 	// whether a StreamWindow has acked the peer's every byte
 	finalAcked bool
-	// the credit held: the window's room
+	// the credit held: the window's room, and at least floor until the peer's final size is known
 	committed int64
+	// the window the stream started on, whose credit it keeps; 0 before an accept
+	floor int64
 	// the window aimed for, max_offset - consumed_offset after each StreamWindow
 	window int64
 	buffer streamBuffer
@@ -150,6 +160,8 @@ type streamState struct {
 	sendMaxOffset      uint64
 	peerConsumedOffset uint64
 	sendClosed         bool
+	// why nothing more is sent on a stream that runs on for its reader: its peer holds it no more (receiveReset)
+	sendErr error
 
 	// why it ended: a reset or a reject; nil while it runs or once it finished cleanly
 	err error
@@ -186,6 +198,7 @@ func newStreamOpener(streamId uint64, credit *streamCredit, peerInitialWindow ui
 		credit:        credit,
 		maxOffset:     uint64(window),
 		committed:     window,
+		floor:         window,
 		window:        window,
 		sentOffset:    uint64(earlyByteCount),
 		sendMaxOffset: sendMaxOffset,
@@ -280,6 +293,7 @@ func (self *streamState) accept() (streamFrames, error) {
 		self.committed += extra
 	}
 	self.window = window
+	self.floor = window
 	self.phase = streamPhaseOpen
 	return streamFrames{accept: &protocol.StreamAccept{Window: streamWindowField(self.maxOffset)}}, nil
 }
@@ -417,14 +431,26 @@ func (self *streamState) receiveClose(close *protocol.StreamClose) (streamFrames
 
 // The peer's reset: the stream ends at once, unread bytes dropped and credit given back, with the
 // peer's code, read as PROTOCOL when it is zero or unknown, or when the final size it names breaks the
-// offsets row.
+// offsets row. One from a peer that holds no such stream names no size (streamFinalOffsetUnknown), and
+// where the peer had closed and its every byte is here it takes none of them from the reader, who reads
+// them and io.EOF: only this side's half ends with it, a write answering the peer's code.
 func (self *streamState) receiveReset(reset *protocol.StreamReset) (streamFrames, error) {
 	if self.phase == streamPhaseDone {
 		return streamFrames{}, nil
 	}
 	code := readStreamResetCode(reset.GetCode())
 	finalOffset := reset.GetFinalOffset()
-	if finalOffset < self.receivedOffset || (self.finalKnown && finalOffset != self.finalOffset) {
+	switch {
+	case finalOffset == streamFinalOffsetUnknown:
+		if self.phase == streamPhaseOpen && self.finalKnown && self.receivedOffset == self.finalOffset {
+			if !self.sendClosed {
+				self.sendClosed = true
+				self.sendErr = &streamResetError{code: code}
+				self.finishIfDone()
+			}
+			return streamFrames{}, nil
+		}
+	case finalOffset < self.receivedOffset || (self.finalKnown && finalOffset != self.finalOffset):
 		code = protocol.StreamResetCode_RST_PROTOCOL
 	}
 	err := &streamResetError{code: code}
@@ -437,6 +463,8 @@ func (self *streamState) receiveReset(reset *protocol.StreamReset) (streamFrames
 // accept, within the acceptor's initial window; the acceptor writes nothing until it accepts.
 func (self *streamState) write(p []byte) (streamFrames, int, error) {
 	switch {
+	case self.sendErr != nil:
+		return streamFrames{}, 0, self.sendErr
 	case self.phase == streamPhaseDone:
 		return streamFrames{}, 0, self.doneErr()
 	case self.sendClosed:
@@ -458,6 +486,8 @@ func (self *streamState) write(p []byte) (streamFrames, int, error) {
 // Half-closes this side: StreamClose with the final size, every byte written.
 func (self *streamState) closeWrite() (streamFrames, error) {
 	switch {
+	case self.sendErr != nil:
+		return streamFrames{}, self.sendErr
 	case self.phase == streamPhaseDone:
 		return streamFrames{}, self.doneErr()
 	case self.sendClosed:
@@ -479,6 +509,20 @@ func (self *streamState) reset(code protocol.StreamResetCode) streamFrames {
 	return self.resetWith(readStreamResetCode(uint32(code)))
 }
 
+// Counts n bytes consumed, giving back the credit the stream no longer needs: its window's room, and until
+// the peer's final size is known never less than the window it started on.
+func (self *streamState) consume(n int64) {
+	self.consumedOffset += uint64(n)
+	keep := max(int64(self.maxOffset-self.consumedOffset), self.floor)
+	if self.finalKnown {
+		keep = int64(self.finalOffset - self.consumedOffset)
+	}
+	if keep < self.committed {
+		self.credit.release(self.committed - keep)
+		self.committed = keep
+	}
+}
+
 // Moves up to len(p) received bytes into p, giving back their credit. It answers a StreamWindow when
 // the window needs extending, and once the reader has every byte of a closed peer, one acking them all;
 // then io.EOF, which a clean finish answers from then on.
@@ -490,9 +534,7 @@ func (self *streamState) read(p []byte) (streamFrames, int, error) {
 		return streamFrames{}, 0, io.EOF
 	}
 	n := self.buffer.read(p)
-	self.consumedOffset += uint64(n)
-	self.committed -= int64(n)
-	self.credit.release(int64(n))
+	self.consume(int64(n))
 	frames := streamFrames{window: self.extendWindow(self.buffer.len() == 0)}
 	if self.finalKnown && self.consumedOffset == self.finalOffset {
 		if !self.finalAcked {
@@ -523,10 +565,7 @@ func (self *streamState) stopReading() streamFrames {
 
 // Consumes every byte held, as a read of them all would, without copying them anywhere.
 func (self *streamState) consumeHeld() streamFrames {
-	n := self.buffer.discard()
-	self.consumedOffset += uint64(n)
-	self.committed -= n
-	self.credit.release(n)
+	self.consume(self.buffer.discard())
 	frames := streamFrames{window: self.extendWindow(true)}
 	if self.finalKnown && self.consumedOffset == self.finalOffset {
 		if !self.finalAcked {
@@ -543,36 +582,53 @@ func (self *streamState) consumeHeld() streamFrames {
 // A StreamWindow once the room left, max_offset - consumed_offset, falls below half the window aimed
 // for: max_offset moves to consumed_offset plus that window, doubled first while the reader keeps up,
 // within the stream's minimum and maximum. If the doubled window's credit is not there it keeps the one
-// it had, and if that is not there either it sends nothing and the peer waits. Never once the peer's
+// it had, if that is not there either the minimum, and at the least the window it started on, whose
+// credit it still holds, so a peer that spent its window always gets another. Each is sent only once the
+// room is below half of it, so short credit makes no StreamWindow of a few bytes. Never once the peer's
 // final size is known, past which it sends nothing, nor before an accept.
 func (self *streamState) extendWindow(keptUp bool) *protocol.StreamWindow {
 	if self.finalKnown || self.phase != streamPhaseOpen {
 		return nil
 	}
-	if room := int64(self.maxOffset - self.consumedOffset); self.window/2 <= room {
+	room := int64(self.maxOffset - self.consumedOffset)
+	if self.window/2 <= room {
 		return nil
 	}
 	minWindow := self.credit.minWindowByteCount()
 	maxWindow := self.credit.maxWindowByteCount()
-	windows := []int64{max(self.window, minWindow)}
+	windows := []int64{max(self.window, minWindow), max(minWindow, self.floor), self.floor}
 	if keptUp {
 		windows = append([]int64{min(max(self.window*2, minWindow), maxWindow)}, windows...)
 	}
 	for _, window := range windows {
-		maxOffset := self.consumedOffset + uint64(window)
-		if maxOffset <= self.maxOffset {
+		if window/2 <= room {
 			continue
 		}
-		extra := int64(maxOffset - self.maxOffset)
+		extra := max(window-self.committed, 0)
 		if !self.credit.commit(extra) {
 			continue
 		}
-		self.maxOffset = maxOffset
+		self.maxOffset = self.consumedOffset + uint64(window)
 		self.committed += extra
 		self.window = window
 		return &protocol.StreamWindow{ConsumedOffset: self.consumedOffset, MaxOffset: self.maxOffset}
 	}
 	return nil
+}
+
+// Whether nothing more goes either way: this side closed, and every byte up to the peer's final size is here, read or
+// not.
+func (self *streamState) owesNothing() bool {
+	return self.sendClosed && self.finalKnown && self.receivedOffset == self.finalOffset
+}
+
+// Where the window stands, for a peer asked whether it still holds the stream: a StreamWindow it has had already, which
+// changes nothing at one that does. Nil for a stream not accepted yet, ended, or owing nothing.
+func (self *streamState) probe() *protocol.StreamWindow {
+	if self.phase != streamPhaseOpen || self.owesNothing() {
+		return nil
+	}
+	return &protocol.StreamWindow{ConsumedOffset: self.consumedOffset, MaxOffset: self.maxOffset}
 }
 
 // Ends the stream cleanly once both halves are through: this side closed, and the peer's final size
@@ -592,7 +648,9 @@ type streamIds struct {
 	// the next id this side opens
 	next uint64
 	// the least id the peer may open next
-	peerNext      uint64
+	peerNext uint64
+	// the first id the peer opened here, 0 before it
+	peerFirst     uint64
 	exhausted     bool
 	peerExhausted bool
 }
@@ -628,10 +686,21 @@ func (self *streamIds) accept(streamId uint64) error {
 	if self.peerExhausted || streamId%2 != self.peerNext%2 || streamId < self.peerNext {
 		return errStreamIdReused
 	}
+	if self.peerFirst == 0 {
+		self.peerFirst = streamId
+	}
 	if math.MaxUint64-2 < streamId {
 		self.peerExhausted = true
 	} else {
 		self.peerNext = streamId + 2
 	}
 	return nil
+}
+
+// Whether streamId is the peer's to open, and whether it opened it here, or passed over it for a later one.
+func (self *streamIds) accepted(streamId uint64) (peers bool, accepted bool) {
+	if streamId%2 != self.peerNext%2 {
+		return false, false
+	}
+	return true, self.peerFirst != 0 && self.peerFirst <= streamId && (self.peerExhausted || streamId < self.peerNext)
 }

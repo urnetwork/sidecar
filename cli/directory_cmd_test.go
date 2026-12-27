@@ -36,6 +36,8 @@ type testUrDirectoryStand struct {
 	steps []string
 	// the revocation directory.revoke answers
 	revocation *sidecar.DirectoryRevocation
+	// the decision directory.approve answers
+	decided *sidecar.DirectoryDecided
 	// a taint that fails
 	taintErr error
 	// whether the directory is at format 2, as admin.directory.show says it
@@ -145,7 +147,11 @@ func (self *testUrDirectoryStand) methods(t *testing.T) []*sidecar.DaemonMethod 
 			}
 			return &urDirectoryRequestsReply{Requests: []*urDirectoryRequestItem{item}, Untrusted: params.Untrusted == sidecar.DaemonDirectoryUntrustedInclude}, nil
 		}),
-		answer(sidecar.DaemonMethodDirectoryApprove, true, ok),
+		answer(sidecar.DaemonMethodDirectoryApprove, true, func(call *sidecar.DaemonCall) (any, error) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.decided, nil
+		}),
 		answer(sidecar.DaemonMethodDirectoryDeny, true, ok),
 		answer(sidecar.DaemonMethodDirectoryErase, true, ok),
 		answer(urMethodDirectoryEnd, true, ok),
@@ -396,6 +402,25 @@ func TestUrDirectoryRequestIsThePersonsOwn(t *testing.T) {
 	}
 }
 
+// approve says of a grant whose answer was lost that it is signed and goes again, and of one that landed what is left.
+func TestUrDirectoryApproveAnswerLost(t *testing.T) {
+	requestId := sidecar.NewId()
+	const again = "signed: the network's answer was lost, so the same statement is sent again until it lands"
+	for step, want := range map[int]string{
+		sidecar.DirectoryDecideStepStatement: again, sidecar.DirectoryDecideStepEntry: "the notice's rewrite waits for this device's decision entry to land",
+	} {
+		stand := &testUrDirectoryStand{decided: &sidecar.DirectoryDecided{RequestId: requestId, Outcome: sidecar.DirectoryOutcomeApproved, Step: step}}
+		cli, stdout := testUrDirectoryCli(t, stand, false)
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+		if code := cli.main(context.Background(), []string{"ur", "directory", "approve", requestId.String()}); code != urExitOk {
+			t.Errorf("approve at step %d exited %d", step, code)
+		}
+		if text := stdout.String(); text != "request "+requestId.String()+": "+want+"\n" {
+			t.Errorf("approve at step %d printed %q, want %q", step, text, want)
+		}
+	}
+}
+
 // revoke prints the marker's entry and the erasure pending with its age; the same command later shows it done.
 func TestUrDirectoryRevokePendingThenDone(t *testing.T) {
 	markerId, requestId, eraserId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
@@ -550,7 +575,7 @@ func TestUrDirectoryFlagsParse(t *testing.T) {
 		t.Fatalf("admin directory: %+v %v", admin, err)
 	}
 	// a socket's request refuses, filing nothing; the explicit kinds resolve with no listing
-	if _, err := (&urDirectoryRequestParams{Target: "sock:build/cache"}).Ask(nil, now); !errors.Is(err, sidecar.ErrDaemonDirectoryUnbuilt) {
+	if _, err := (&urDirectoryRequestParams{Target: "sock:build/cache"}).Ask(nil, now); !errors.Is(err, sidecar.ErrDirectorySocketKey) {
 		t.Fatalf("a socket request: %v", err)
 	}
 	ask, err := (&urDirectoryRequestParams{Target: "worker:" + repoId.String(), Ports: []uint32{8080}, Subject: "member"}).Ask(nil, now)
@@ -582,6 +607,29 @@ func TestUrDirectoryFlagsParse(t *testing.T) {
 	} {
 		if ask, err := params.Ask(nil, now); err == nil {
 			t.Errorf("%s asked for %+v", name, ask)
+		}
+	}
+}
+
+// A run's line names its agent, project and branch where it has them, and leaves out what it has not.
+func TestUrDirectoryRunLineLeavesOutWhatIsNotSet(t *testing.T) {
+	for _, c := range []struct {
+		who   *protocol.AnnounceWho
+		where *protocol.AnnounceWhere
+		want  string
+	}{
+		{who: &protocol.AnnounceWho{AgentLabel: "builder", Harness: "claude"}, where: &protocol.AnnounceWhere{Project: "tide-notes", Branch: "main"},
+			want: ", agent builder (claude), tide-notes on main\n"},
+		{who: &protocol.AnnounceWho{Harness: "claude"}, where: &protocol.AnnounceWhere{Project: "tide-notes"}, want: ", agent claude, tide-notes\n"},
+	} {
+		announcement, err := protojson.Marshal(&protocol.Announcement{Who: c.who, Where: c.where})
+		if err != nil {
+			t.Fatal(err)
+		}
+		output := &bytes.Buffer{}
+		printUrDirectoryItem(&urCli{stdout: output}, &sidecar.DaemonDirectoryListItem{Kind: "run", Announcement: announcement}, false)
+		if !strings.HasSuffix(output.String(), c.want) {
+			t.Errorf("the line %q does not end with %q", output, c.want)
 		}
 	}
 }

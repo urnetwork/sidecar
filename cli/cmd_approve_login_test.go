@@ -30,6 +30,7 @@ func TestUrApproveLogin(t *testing.T) {
 		{name: "no answer at all", exit: urExitFailed},
 		{name: "in a Team", args: []string{"--network=acme"}, answer: []string{"y"}, bearer: inTeam, says: "allowed",
 			body: `{"approve":true,"consent_receipt":"synthetic-receipt","user_code":"BCDF-GHJK"}`},
+		{name: "an account with no password", exit: urExitFailed, answers: map[string]string{"POST /auth/login": `{"auth_allowed":["google"]}`}, says: "Make a sign-in code"},
 		{name: "nothing waits", answer: []string{"y"}, exit: urExitFailed, answers: map[string]string{consent: `400 {"error":"invalid_grant"}`}, says: "nothing waits with this code"},
 		{name: "an older sign-in", answer: []string{"y"}, exit: urExitFailed, answers: map[string]string{consent: `{"client_name":"URnetwork CLI","reauthentication_required":true}`}, says: "a sign-in of the last minutes"},
 		{name: "a command without its code", answer: []string{"y"}, exit: urExitFailed, answers: map[string]string{consent: strings.Replace(shown, "K7QF-2M9P", "", 1)}, says: "nothing was allowed"},
@@ -42,6 +43,13 @@ func TestUrApproveLogin(t *testing.T) {
 		for route, answer := range test.answers {
 			answers[route] = answer
 		}
+		// a page would give a sign-in that may answer nobody
+		previous := newUrcliEnv
+		newUrcliEnv = func(cli *urCli) (*urcliEnv, error) {
+			t.Errorf("%s: asks ur.io's page for a sign-in", test.name)
+			return nil, errUrPersonStopped
+		}
+		t.Cleanup(func() { newUrcliEnv = previous })
 		api := newTestUrPersonApi(answers)
 		cli, stdout, stderr := newTestUrCli("")
 		tty := startTestUrPerson(t, cli, api, append([]string{testUrPersonAddress, testUrPersonPassword}, test.answer...)...)

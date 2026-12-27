@@ -91,6 +91,8 @@ func TestHarnessGuardRowsRefuseWithoutNamingTheTarget(t *testing.T) {
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoDelete, Path: "go-apps"}, row: harnessGuardRowGoApps},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoList, Path: "go-apps/"}, row: harnessGuardRowGoApps},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoSearch, Path: "go-apps/apps"}, row: harnessGuardRowGoApps},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoRead, Path: "calendar-offers/answers"}, row: harnessGuardRowCalendarAnswers},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_VAULT, Operation: harnessRepoWrite, Path: "x/../calendar-offers/answers"}, row: harnessGuardRowCalendarAnswers},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoList, Path: "vault"}, row: harnessGuardRowMailboxVault},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoRead, Path: MailInboxPreferencesPath}, row: harnessGuardRowInboxSettings},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoWrite, Path: MailInboxPreferencesPath}, row: harnessGuardRowInboxSettings},
@@ -98,6 +100,9 @@ func TestHarnessGuardRowsRefuseWithoutNamingTheTarget(t *testing.T) {
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoDelete, Path: "s"}, row: harnessGuardRowInboxSettings},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoSearch, Path: MailInboxPreferencesPath}, row: harnessGuardRowInboxSettings},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_GENERAL, Operation: harnessRepoRead, Path: "rcpt/" + path}, row: harnessGuardRowRecipients},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoRead, Path: "bw/" + path}, row: harnessGuardRowRecipients},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoWrite, Path: "bw/" + path}, row: harnessGuardRowRecipients},
+		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoList, Path: "bw"}, row: harnessGuardRowRecipients},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_AGENT, Operation: harnessRepoWrite, Path: "inbox/" + path}, row: harnessGuardRowAgentsInbox},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_GENERAL, Operation: harnessRepoWrite, Path: "inbox/x", TeamInbox: true}, row: harnessGuardRowAgentsInbox},
 		{target: harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_UNSPECIFIED, Operation: harnessRepoRead, Path: path}, row: harnessGuardRowUnheld},
@@ -151,7 +156,7 @@ func TestHarnessGuardAdmitsTheOrdinaryCalls(t *testing.T) {
 // A listing names only what the guard admits, in its order: a secret repo and a mailbox's vault family are left out,
 // never named.
 func TestHarnessGuardOmitLeavesOutRefusedItems(t *testing.T) {
-	paths := []string{"a.txt", "vault", "vault/ab/entry", "b.txt", "rcpt", MailInboxPreferencesPath, MailSpamModelPath}
+	paths := []string{"a.txt", "vault", "vault/ab/entry", "b.txt", "rcpt", "bw", "bw/ab/entry", MailInboxPreferencesPath, MailSpamModelPath}
 	kept := harnessGuardOmit(paths, func(path string) harnessGuardTarget {
 		return harnessGuardTarget{Kind: harnessTargetRepo, RepoKind: protocol.RepoKind_REPO_KIND_MAILBOX, Operation: harnessRepoList, Path: path}
 	})

@@ -350,20 +350,24 @@ func (self *GkmGroupClient) RunPending(ctx context.Context, repoId Id) error {
 	manager := self.manager(repoId)
 	manager.flowLock.Lock()
 	defer manager.flowLock.Unlock()
-	return manager.runPendingInFlow(ctx)
+	return manager.runPendingInFlow(ctx, false)
 }
 
 // RunPending with the group's flow held. Each pass is one of PendingPassCount: one that loses its epoch to another's
 // commit (KF6), or whose commit a newer generation outran at gkm (QD-956), leaves the next to commit what remains.
-func (self *gkmGroupManager) runPendingInFlow(ctx context.Context) error {
+// taken says that this flow took gkm's generations just before, as every write does: the first pass then asks for none,
+// and one that landed since shows as it does where it lands during a pass, by gkm's refusal of the commit or the claim.
+func (self *gkmGroupManager) runPendingInFlow(ctx context.Context, taken bool) error {
 	client := self.client
 	if client.args.Mls == nil {
 		state, err := client.currentState()
 		if err != nil {
 			return err
 		}
-		if err := self.takeGenerationsInFlow(ctx, state); err != nil {
-			return err
+		if !taken {
+			if err := self.takeGenerationsInFlow(ctx, state); err != nil {
+				return err
+			}
 		}
 		cause, due, err := self.rotationDueInFlow(state)
 		if err != nil || !due {
@@ -387,8 +391,10 @@ func (self *gkmGroupManager) runPendingInFlow(ctx context.Context) error {
 		}
 		// gkm's newest generation before any commit (QD-956): a rotation that committed nothing reaches a leaf by no
 		// epoch, and gkm refuses a header below gen/'s newest, so it is taken here as a sync takes it
-		if err := self.refreshGenerationsInFlow(ctx, state); err != nil && !errors.Is(err, ErrGkmKeyMissing) {
-			return err
+		if !taken || 0 < passCount {
+			if err := self.refreshGenerationsInFlow(ctx, state); err != nil && !errors.Is(err, ErrGkmKeyMissing) {
+				return err
+			}
 		}
 		if _, err := self.catchUpInFlow(ctx, state); err != nil {
 			return err
@@ -493,7 +499,7 @@ func (self *GkmGroupClient) removeDue(ctx context.Context, repoId Id) (bool, err
 		return true, nil
 	}
 	manager := self.manager(repoId)
-	if err := recordLockContext(ctx, &manager.flowLock); err != nil {
+	if err := manager.flowLock.LockWithin(ctx); err != nil {
 		return false, err
 	}
 	defer manager.flowLock.Unlock()
@@ -644,8 +650,8 @@ func (self *gkmGroupManager) commitHeader(state GkmAuthView, previousHeader *pro
 		// nothing is sealed to a poisoned generation: the rotation past it comes first
 		return nil, nil, fmt.Errorf("%w: generation %d is poisoned or unopened", ErrGkmWait, top.generation.Rotate.GetGeneration())
 	}
-	if state.Pin().GetVersion() < previousHeader.GetAuth().GetVersion() || state.Pin().GetVersion() < top.generation.Rotate.GetAuth().GetVersion() {
-		return nil, nil, fmt.Errorf("%w: this state is below the epoch's or the generation's pin", ErrGkmAuthAhead)
+	if floor := max(previousHeader.GetAuth().GetVersion(), top.generation.Rotate.GetAuth().GetVersion()); state.Pin().GetVersion() < floor {
+		return nil, nil, gkmPinAhead(floor, "this state is below the epoch's or the generation's pin")
 	}
 	header := &protocol.GkmCommitHeader{Generation: top.generation.Rotate.GetGeneration(), Auth: state.Pin()}
 	headerBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(header)
@@ -744,7 +750,7 @@ func (self *gkmGroupManager) uploadCommitInFlow(ctx context.Context, state GkmAu
 	landed := false
 	for sendCount := 0; !landed; sendCount += 1 {
 		if max(1, client.settings.CommitSendCount) <= sendCount {
-			return 0, fmt.Errorf("%w: the commit of epoch %d %w", ErrGkmUnavailable, epoch, errAnswerLost)
+			return 0, gkmUnanswered("the commit of epoch %d", epoch)
 		}
 		testHookBarrier(gkmBarrierCommitEpochBefore, barrierKey)
 		err := client.args.Api.CommitEpoch(ctx, self.repoId, groupId, epoch, request)
@@ -1137,8 +1143,11 @@ func (self *gkmGroupManager) processInFlow(ctx context.Context, state GkmAuthVie
 type GkmAgentRepo struct {
 	// The RepoCreate's signer: the repo's first admin, whose row signs itself in (owner decision 8).
 	CreatorId Id
-	Form      bool
-	Verdict   GkmVerdict
+	// The creator is an agents' enclave and the repo its sponsor's agent repo (DESIGN-COMPUTE §16.6), whose group a
+	// device of the sponsor forms in every key mode, since an enclave signs no GroupForm.
+	Enclave bool
+	Form    bool
+	Verdict GkmVerdict
 }
 
 // QD-638's member side as a pure function of a state: whether sidecarId forms the group of repoId, created by a
@@ -1147,7 +1156,8 @@ type GkmAgentRepo struct {
 // general or record repo. Then whether this device may form the group: a member device, standing and not read_only,
 // §10.6's GroupForm signer (GkmFormSignerAllowed), and a holder of the repo's key at view and now, since epoch 0's
 // tree is its own leaf and every epoch's tree lies within the holders (R3). A repo a member device created, one
-// deleted, and one with no first admin are no agent's to form here.
+// deleted, and one with no first admin are no agent's to form here. An agent repo an agents' enclave created is formed
+// by its sponsor's devices that administer it (gkmFormsEnclaveAgentRepo).
 func GkmFormsAgentRepo(view GkmAuthView, repoId Id, sidecarId Id, now time.Time) (*GkmAgentRepo, error) {
 	if view == nil {
 		return nil, fmt.Errorf("%w: no verified state", ErrGkmUnavailable)
@@ -1159,6 +1169,9 @@ func GkmFormsAgentRepo(view GkmAuthView, repoId Id, sidecarId Id, now time.Time)
 	agentRepo := &GkmAgentRepo{}
 	if repo.GetDeletion() != nil {
 		return agentRepo, nil
+	}
+	if enclaveId, ok := aclAgentRepoEnclave(repo, view.SidecarRow); ok {
+		return gkmFormsEnclaveAgentRepo(view, repo, repoId, enclaveId, sidecarId, now)
 	}
 	// the RepoCreate's admin row: the earliest standing one its own sidecar signed; a removed creator's row, which the
 	// rows keep a while (QD-743), forms nothing, as when a removal took it out
@@ -1210,4 +1223,66 @@ func GkmFormsAgentRepo(view GkmAuthView, repoId Id, sidecarId Id, now time.Time)
 	}
 	agentRepo.Form = holders.Contains(GkmHolderLeaf, sidecarId.Bytes())
 	return agentRepo, nil
+}
+
+// GkmFormsAgentRepo for an agent repo an agents' enclave created for its sponsor (DESIGN-COMPUTE §16.6, §20.5): a
+// standing device of the sponsor forms the group, one that administers the repo, since gkm takes a GroupForm from an
+// admin alone. An incarnation that ended before its repo was formed leaves it keying and alarms nobody, as its
+// successor makes a repo of its own; a repo bound to another member than its creator's sponsor is refused.
+func gkmFormsEnclaveAgentRepo(view GkmAuthView, repo *protocol.AclRepo, repoId Id, enclaveId Id, sidecarId Id, now time.Time) (*GkmAgentRepo, error) {
+	agentRepo := &GkmAgentRepo{CreatorId: enclaveId, Enclave: true}
+	creator := view.SidecarRow(enclaveId)
+	if len(repo.GetOwnerMemberId()) == 0 || !bytes.Equal(creator.GetMemberId(), repo.GetOwnerMemberId()) {
+		agentRepo.Verdict = gkmRefuse(GkmRefusalSigner, "an enclave created an agent repo that is not its sponsor's")
+		return agentRepo, nil
+	}
+	self := view.SidecarRow(sidecarId)
+	if !gkmRowStanding(creator) || creator.GetNotAfter() <= now.UnixMilli() ||
+		!gkmRowStanding(self) || !gkmRowMemberDevice(self) || gkmRowReadOnly(self) {
+		return agentRepo, nil
+	}
+	if !slices.Contains(aclRepoStandingAdmins(repo), sidecarId) {
+		return agentRepo, nil
+	}
+	if err := GkmFormSignerAllowed(view, repoId, sidecarId); err != nil {
+		if errors.Is(err, ErrGkmNotWriter) {
+			return agentRepo, nil
+		}
+		return nil, err
+	}
+	holders, err := KeyHolders(view, repoId, now)
+	if err != nil {
+		return nil, err
+	}
+	agentRepo.Form = holders.Contains(GkmHolderLeaf, sidecarId.Bytes())
+	return agentRepo, nil
+}
+
+// An agent repo an agents' enclave created, as gkm's reconciler reads one that has no group yet (DESIGN-COMPUTE §16.6).
+type GkmEnclaveAgentRepo struct {
+	// The devices that may form the group now, the repo's standing admins (see gkmFormsEnclaveAgentRepo): whom gkm's
+	// pending hint about it reaches. Empty while the incarnation is parked, when none of them forms it.
+	FormerIds []Id
+	// The incarnation was revoked or its admission ran out, so nobody forms the group any more.
+	Ended bool
+}
+
+// What the state says at now of repoId, an agent repo an agents' enclave created. False for any other repo.
+func GkmEnclaveAgentRepoAt(view GkmAuthView, repoId Id, now time.Time) (*GkmEnclaveAgentRepo, bool) {
+	repo := view.Repo(repoId)
+	if repo == nil {
+		return nil, false
+	}
+	enclaveId, ok := aclAgentRepoEnclave(repo, view.SidecarRow)
+	if !ok {
+		return nil, false
+	}
+	creator := view.SidecarRow(enclaveId)
+	switch {
+	case creator.GetRevokedAt() != 0 || creator.GetNotAfter() <= now.UnixMilli():
+		return &GkmEnclaveAgentRepo{Ended: true}, true
+	case !gkmRowStanding(creator):
+		return &GkmEnclaveAgentRepo{}, true
+	}
+	return &GkmEnclaveAgentRepo{FormerIds: aclRepoStandingAdmins(repo)}, true
 }
