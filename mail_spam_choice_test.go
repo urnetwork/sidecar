@@ -1,8 +1,8 @@
 //go:build !ios_extension && !sidecar_http && !js
 
-// Burner's spam model and spam reports (mail_spam_choice.go) over the unsubscribe test's world, with a stand-in for the model and for the
-// api. Only mail that the fixed limits leave to the model is read, once, and only a yes moves it. The person's word stands above the model's.
-// Nothing is reported before they have read what a report sends, nothing that wasn't sent through URnetwork, and nothing but the head.
+// Burner's spam model (mail_spam_choice.go) over the unsubscribe test's world, with a stand-in for the model. Only mail that the fixed
+// limits leave to the model is read, once, and only a yes moves it. The person's word stands above the model's. In the spam reports' world
+// (mail_spam_report_test.go): whom a report would tell, and that the person is asked about each one to a provider.
 
 package sidecar
 
@@ -17,18 +17,6 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
-
-// See mailSpamReporter.
-func (self *mailClientTestApi) ReportSpamHeaders(ctx context.Context, headerBlock []byte) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if err := self.spamReportErr; err != nil {
-		self.spamReportErr = nil
-		return err
-	}
-	self.spamReports = append(self.spamReports, string(headerBlock))
-	return nil
-}
 
 // A stand-in for the model: yes to a message whose question holds one of spam.
 type testMailSpamJudge struct {
@@ -291,152 +279,6 @@ func TestMailSpamModelSaysWhyAndKeepsItsBounds(t *testing.T) {
 	}
 }
 
-// Brings a message for each of subjects that another network at URnetwork sent: its domain under the root signed it.
-func testMailSpamCarried(t *testing.T, world *mailClientTestWorld, subjects ...string) {
-	t.Helper()
-	const domain = "two." + testMailIngestRoot
-	shape := testMailUnsubscribeDefault()
-	shape.from, shape.signatures[0].domain = "Cy <cy@"+domain+">", domain
-	for _, subject := range subjects {
-		message := shape.raw(subject)
-		trailer := testMailIngestTrailer(world.ingest.receiverId, message)
-		trailer.Evidence.Dkim[0].Domain = domain
-		world.ingest.repo.deposit(world.ingest.receiverId, world.ingest.receiverId, testMailIngestPlaintext(t, message, trailer))
-	}
-	mailboxId, err := world.client.mailboxId()
-	if err != nil {
-		t.Fatal(err)
-	}
-	world.ingestAll(mailboxId)
-}
-
-// Marked as spam, a message that came through URnetwork asks first, and is reported once, a minute after, as its head alone. Undo in that
-// minute, and Don't report, send nothing.
-func TestMailSpamReportsTheHeadOnceAsked(t *testing.T) {
-	ctx := t.Context()
-	world, _, clock := newTestMailSpamWorld(t)
-	testMailSpamCarried(t, world, "Buy now", "Buy more")
-	inbox := testMailSpamFolder(t, world, MailFolderInbox)
-	reports := func() []string {
-		world.api.stateLock.Lock()
-		defer world.api.stateLock.Unlock()
-		return slices.Clone(world.api.spamReports)
-	}
-	pass := func(later time.Duration) time.Duration {
-		clock.now = clock.now.Add(later)
-		return world.client.passSpamReports(ctx)
-	}
-	ask := func(request *MailSpamRequest) *MailSpamResult {
-		t.Helper()
-		result, err := world.client.SpamRequest(ctx, request)
-		if err != nil {
-			t.Fatalf("%+v: %v", request, err)
-		}
-		return result
-	}
-	first, second := inbox["Buy now"], inbox["Buy more"]
-	if first == nil || second == nil {
-		t.Fatalf("the inbox holds %d", len(inbox))
-	}
-	testMailSpamMark(t, world, first, &MailInboxFlags{Verdict: MailInboxVerdictSpam})
-	pass(2 * time.Minute)
-	if len(reports()) != 0 || !ask(&MailSpamRequest{Action: "asks", Message: first.Id}).Asks {
-		t.Fatalf("before the person read what a report sends: %d", len(reports()))
-	}
-
-	yes, no := true, false
-	if result := ask(&MailSpamRequest{Action: "reports", Reports: &yes, Message: first.Id}); !result.Reports || !result.ReportsRead || result.Providers {
-		t.Fatalf("it stands as %+v", result)
-	}
-	if ask(&MailSpamRequest{Action: "asks", Message: second.Id}).Asks {
-		t.Error("it asks again")
-	}
-	world.api.spamReportErr = &SidecarApiError{Status: 429, RetryAfterMs: uint32(time.Hour.Milliseconds())}
-	if wait := pass(2 * time.Minute); wait != time.Hour || len(reports()) != 0 {
-		t.Fatalf("refused for now it waits %s", wait)
-	}
-	pass(time.Hour)
-	sent := reports()
-	if len(sent) != 1 || !strings.HasPrefix(sent[0], "Authentication-Results:") || !strings.Contains(sent[0], "Subject: Buy now\r\n") || strings.Contains(sent[0], "synthetic list message") || !strings.HasSuffix(sent[0], "\r\n\r\n") {
-		t.Fatalf("it sent %q", sent)
-	}
-	if spam := testMailSpamFolder(t, world, MailFolderSpam)["Buy now"]; spam == nil || !spam.SpamReported || len(spam.Labels) != 0 {
-		t.Fatalf("the message says %+v", spam)
-	}
-
-	testMailSpamMark(t, world, second, &MailInboxFlags{Verdict: MailInboxVerdictSpam})
-	if wait := pass(30 * time.Second); wait != 30*time.Second || len(reports()) != 1 {
-		t.Fatalf("within the minute it waits %s, %d sent", wait, len(reports()))
-	}
-	testMailSpamMark(t, world, second, &MailInboxFlags{Verdict: MailInboxVerdictNotSpam})
-	pass(2 * time.Minute)
-	if len(reports()) != 1 {
-		t.Fatal("what was taken back was reported")
-	}
-
-	ask(&MailSpamRequest{Action: "reports", Reports: &no})
-	testMailSpamMark(t, world, second, &MailInboxFlags{Verdict: MailInboxVerdictSpam})
-	pass(2 * time.Minute)
-	ask(&MailSpamRequest{Action: "reports", Reports: &yes})
-	pass(2 * time.Minute)
-	if len(reports()) != 1 {
-		t.Fatal("what was marked while reports were off was reported")
-	}
-}
-
-// Mail that didn't come through URnetwork is not URnetwork's to hear of, whatever the message says of itself.
-func TestMailSpamReportsOnlyWhatURnetworkCarried(t *testing.T) {
-	ctx := t.Context()
-	world, _, clock := newTestMailSpamWorld(t)
-	yes := true
-	message := testMailSpamFolder(t, world, MailFolderInbox)["Weekly list"]
-	testMailSpamMark(t, world, message, &MailInboxFlags{Verdict: MailInboxVerdictSpam})
-	if result, err := world.client.SpamRequest(ctx, &MailSpamRequest{Action: "asks", Message: message.Id}); err != nil || result.Asks {
-		t.Fatalf("it asks: %+v, %v", result, err)
-	}
-	if _, err := world.client.SpamRequest(ctx, &MailSpamRequest{Action: "reports", Reports: &yes, Message: message.Id}); err != nil {
-		t.Fatal(err)
-	}
-	clock.now = clock.now.Add(2 * time.Minute)
-	world.client.passSpamReports(ctx)
-	if len(world.api.spamReports) != 0 {
-		t.Fatal("it was reported")
-	}
-
-	for _, test := range []struct {
-		head    string
-		domains []string
-	}{
-		{head: "Authentication-Results: mx.acme.root.example;\r\n\tspf=pass smtp.mailfrom=a.example;\r\n\tdkim=pass header.d=Mail.Two.root.example header.s=s1;\r\n\tdkim=fail header.d=three.root.example\r\nFrom: a\r\n",
-			domains: []string{"mail.two.root.example"}},
-		{head: "From: a\r\nAuthentication-Results: x; dkim=pass header.d=two.root.example\r\n"},
-		{head: "Authentication-Results: x; spf=pass\r\nAuthentication-Results: x; dkim=pass header.d=two.root.example\r\n"},
-		{head: ""},
-	} {
-		if domains := mailSpamVerifiedDomains([]byte(test.head)); !slices.Equal(domains, test.domains) {
-			t.Errorf("%q names %q", test.head, domains)
-		}
-	}
-	for domain, carried := range map[string]bool{"two.root.example": true, "mail.two.root.example": true, "acme.root.example": false, "root.example": false, "root.example.com": false, "xroot.example": false} {
-		if world.client.spamCarried([]string{domain}) != carried {
-			t.Errorf("%s was carried: %t", domain, !carried)
-		}
-	}
-	for domain, address := range map[string]string{"news.sender.co.uk": "abuse@sender.co.uk", "sender.example": "abuse@sender.example"} {
-		if got := mailSpamProviderAddress([]string{domain}, "Ada <ada@other.example>"); got != address {
-			t.Errorf("%s has %s", domain, got)
-		}
-	}
-	// the sender's own domain is asked only where nobody else signed
-	both := []string{"news.spammer.example", "mailer.example"}
-	if got := mailSpamProviderAddress(both, "Win <win@spammer.example>"); got != "abuse@mailer.example" {
-		t.Errorf("of %q it takes %s", both, got)
-	}
-	if got := mailSpamProviderAddress(both[:1], "Win <win@spammer.example>"); got != "abuse@spammer.example" {
-		t.Errorf("of the sender's own alone it takes %s", got)
-	}
-}
-
 // A gate that keeps whether each action is the person's alone to decide, and passes it on their yes.
 type testMailSpamGate struct {
 	testMailApprovedGate
@@ -452,13 +294,10 @@ func (self *testMailSpamGate) Authorize(ctx context.Context, action *SidecarActi
 // approves the address for no other mail.
 func TestMailSpamProviderReportIsAskedEachTime(t *testing.T) {
 	ctx := t.Context()
-	world, _, _ := newMailSendTestWorld(t)
-	recipient := "abuse@outside.example"
-	report := func(text string) *MailSendArgs {
-		return &MailSendArgs{From: testMailSendFrom, To: []string{recipient}, Subject: mailSpamProviderSubject, Text: text, asksEach: true}
-	}
+	world, _, mailboxId := newTestMailSpamReportWorld(t)
+	recipient := "abuse@mailer.example"
 	accepting := &testMailApprovedState{}
-	action := testMailApprovedAction(t, testMailSendFrom, recipient)
+	action := testMailApprovedAction(t, testMailIngestRecipient, recipient)
 	gate := &testMailSpamGate{testMailApprovedGate: testMailApprovedGate{decision: accepting.decision(t, action)}}
 	binding, _, err := world.client.bound()
 	if err != nil {
@@ -468,61 +307,92 @@ func TestMailSpamProviderReportIsAskedEachTime(t *testing.T) {
 	copied.Gate = gate
 	copied.SpendState = func() (SpendState, error) { return accepting, nil }
 	world.client.Bind(&copied)
+	on := true
+	if err := world.client.SetSpamReportPreference(ctx, &MailSpamReportPreferenceUpdate{ToProvider: &on, NoticeSeen: true}); err != nil {
+		t.Fatal(err)
+	}
 	approved := world.client.ApprovedRecipients()
-	send := func(text string) {
+	report := func(subject string) {
 		t.Helper()
-		if result, err := world.client.SendOnApproval(ctx, report(text), func(Id) {}); err != nil || result.Recipients[0].Outcome != MailSendQueued {
-			t.Fatalf("the report %q: %+v, %v", text, result, err)
+		message := testMailSpamReportMessage("eve@sender.example", subject)
+		ref := testMailSpamReportDeposit(t, world, mailboxId, message, "sender.example", "sender.example", "out.mailer.example")
+		if _, states := testMailSpamReportStates(t, world, ref, true); states != "not_carried reported" {
+			t.Fatalf("the report on %q: %s", subject, states)
 		}
 	}
-	send("one")
-	send("two")
-	if !slices.Equal(gate.asksPerson, []bool{true, true}) || approved.ApprovedAll(ctx, testMailSendFrom, []string{recipient}) {
+	report("One")
+	report("Two")
+	if !slices.Equal(gate.asksPerson, []bool{true, true}) || approved.ApprovedAll(ctx, testMailIngestRecipient, []string{recipient}) {
 		t.Fatalf("two reports asked %v", gate.asksPerson)
 	}
-	approved.Record(ctx, testMailSendFrom, []string{recipient}, [][]byte{gate.decision}, action.Bytes)
-	if !approved.ApprovedAll(ctx, testMailSendFrom, []string{recipient}) {
+	approved.Record(ctx, testMailIngestRecipient, []string{recipient}, [][]byte{gate.decision}, action.Bytes)
+	if !approved.ApprovedAll(ctx, testMailIngestRecipient, []string{recipient}) {
 		t.Fatal("the recipient isn't approved")
 	}
-	send("three")
+	report("Three")
 	if !slices.Equal(gate.asksPerson, []bool{true, true, true}) {
 		t.Fatalf("to an approved recipient three reports asked %v", gate.asksPerson)
 	}
 }
 
-// What is made for the provider is such a mail, with the whole message.
-func TestMailSpamProviderMailIsOneThatIsAskedAbout(t *testing.T) {
-	world, _, _ := newTestMailSpamWorld(t)
-	page, err := world.client.List(t.Context(), &MailListArgs{Folder: MailFolderInbox})
-	if err != nil || len(page.Entries) == 0 {
-		t.Fatalf("the inbox %+v, %v", page, err)
+// Whom a report would tell is said without marking or sending anything: our spam controls of what we carried, a provider only of what we
+// didn't and only once that is on, and nobody twice.
+func TestMailSpamSaysWhomAReportTells(t *testing.T) {
+	ctx := t.Context()
+	world, api, mailboxId := newTestMailSpamReportWorld(t)
+	deposit := func(subject string, signers ...string) MailMessageRef {
+		t.Helper()
+		return testMailSpamReportDeposit(t, world, mailboxId, testMailSpamReportMessage("eve@sender.example", subject), "sender.example", signers...)
 	}
-	entry := page.Entries[0]
-	ref := MailMessageRef{Month: MailYearMonthOf(entry.Entry.GetTime()), Id: mailEntryId(entry.Entry)}
-	args, err := world.client.spamProviderMail(t.Context(), ref, entry, "abuse@sender.example")
-	if err != nil {
+	carried := deposit("Carried", "two."+testMailIngestRoot)
+	mailed := deposit("Mailed", "sender.example", "out.mailer.example")
+	own := deposit("Own", "sender.example")
+	require := func(name string, ref MailMessageRef, to string, noticeSeen bool) {
+		t.Helper()
+		result, err := world.client.SpamRequest(ctx, &MailSpamRequest{Action: "asks", Message: ref.String()})
+		if err != nil || result.AsksTo != to || result.NoticeSeen != noticeSeen {
+			t.Fatalf("%s: %+v, %v", name, result, err)
+		}
+	}
+	require("carried", carried, MailSpamReportToNetwork, false)
+	require("a provider's, off", mailed, "", false)
+	if shown := testMailSpamReportListed(t, world, carried); shown.Spam || shown.Reported || len(api.taken()) != 0 || len(testMailSendOutbox(t, world)) != 0 {
+		t.Fatalf("the question did something: %+v", shown)
+	}
+	on, off := true, false
+	if err := world.client.SetSpamReportPreference(ctx, &MailSpamReportPreferenceUpdate{ToProvider: &on, NoticeSeen: true}); err != nil {
 		t.Fatal(err)
 	}
-	if copied := mailSendCopyArgs(args); !copied.asksEach || copied.From != testMailIngestRecipient || !slices.Equal(copied.To, []string{"abuse@sender.example"}) ||
-		len(copied.Files) != 1 || copied.Files[0].Name != mailSpamProviderFile {
-		t.Fatalf("it made %+v", copied)
+	require("a provider's", mailed, MailSpamReportToProvider, true)
+	require("the sender's own domain", own, "", true)
+	if _, states := testMailSpamReportStates(t, world, carried, true); states != "reported not_carried" {
+		t.Fatalf("carried: %s", states)
 	}
+	require("carried, once reported", carried, "", true)
+	if shown := testMailSpamReportListed(t, world, carried); !shown.Reported || slices.Contains(shown.Labels, MailLabelReported) {
+		t.Fatalf("reported it shows %+v", shown)
+	}
+	other := deposit("Other", "two."+testMailIngestRoot)
+	if err := world.client.SetSpamReportPreference(ctx, &MailSpamReportPreferenceUpdate{ToNetwork: &off}); err != nil {
+		t.Fatal(err)
+	}
+	require("carried, off", other, "", true)
 }
 
 // Arguments that don't belong together change nothing, and the choice of one device is every other's.
 func TestMailSpamRequestIsWhole(t *testing.T) {
 	ctx := t.Context()
 	world, _, _ := newTestMailSpamWorld(t)
-	device, yes, off := MailSpamModelDevice, true, ""
+	device, off := MailSpamModelDevice, ""
 	for _, request := range []*MailSpamRequest{
-		nil, {}, {Action: "later"}, {Action: "status", Model: &device}, {Action: "choose"}, {Action: "reports"}, {Action: "asks"},
-		{Action: "choose", Model: &device, Reports: &yes}, {Action: "reports", Providers: &yes, Message: "x"},
+		nil, {}, {Action: "later"}, {Action: "status", Model: &device}, {Action: "choose"}, {Action: "asks"},
+		{Action: "choose", Model: &device, Message: "x"}, {Action: "status", Message: "x"}, {Action: "asks", Model: &device, Message: "x"},
 	} {
 		if result, err := world.client.SpamRequest(ctx, request); !errors.Is(err, ErrMailSpamInvalid) {
 			t.Errorf("%+v: %+v, %v", request, result, err)
 		}
 	}
-	if result, err := world.client.SpamRequest(ctx, &MailSpamRequest{Action: "choose", Model: &device}); err != nil || result.Model != MailSpamModelDevice || !result.Reports || result.ReportsRead {
+	if result, err := world.client.SpamRequest(ctx, &MailSpamRequest{Action: "choose", Model: &device}); err != nil || result.Model != MailSpamModelDevice {
 		t.Fatalf("chosen: %+v, %v", result, err)
 	}
 	if result, err := world.client.SpamRequest(ctx, &MailSpamRequest{Action: "status"}); err != nil || result.Model != MailSpamModelDevice {

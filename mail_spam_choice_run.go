@@ -22,13 +22,11 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// Starts the generation's looks at new mail and at what is to be reported (mail_spam_report.go): one at each wake, which
-// the component's passes send, and one at the time the last look named. stop ends and joins them.
+// Starts the generation's looks at new mail: one at each wake, which the component's passes send, and one at the time the
+// last look named. stop ends and joins them.
 func (self *MailClient) startSpamModel(run *mailComponentRun) (stop func()) {
 	ctx, cancel := context.WithCancel(run.ctx)
 	run.spamModelWake = make(chan struct{}, 1)
-	// what was marked before the app was closed
-	self.noteSpamReports()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -38,11 +36,7 @@ func (self *MailClient) startSpamModel(run *mailComponentRun) (stop func()) {
 			if self.mailWaits() || self.onlyWoken() {
 				return 0
 			}
-			wait := self.passSpamModel(ctx, &retryTime)
-			if reports := self.passSpamReports(ctx); 0 < reports && (wait == 0 || reports < wait) {
-				wait = reports
-			}
-			return wait
+			return self.passSpamModel(ctx, &retryTime)
 		})
 	}()
 	return func() {

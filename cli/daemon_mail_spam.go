@@ -1,4 +1,4 @@
-// The person's spam model and spam reports (DESIGN §15.9), a confirmed app call with the caller checks of mail.rule. A
+// The person's spam model (DESIGN §15.9), a confirmed app call with the caller checks of mail.rule. A
 // program that runs for an agent is refused, and no native-host or MCP relay is registered.
 package cli
 

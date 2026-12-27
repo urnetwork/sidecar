@@ -108,7 +108,7 @@ const mailVaultSlotKeyIndex = 0
 type MailVaultSettings struct {
 	// The mailbox's shared Block Wizard settings. Nil uses its defaults.
 	Block *MailBlockSettings
-	// The spam model's and the reports' bounds (mail_spam_choice.go). Nil uses their defaults.
+	// The spam model's bounds (mail_spam_choice.go). Nil uses their defaults.
 	SpamChoice *MailSpamChoiceSettings
 	// Account summaries in one page of an OS chooser: 64.
 	FillMaxCount int
