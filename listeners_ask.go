@@ -31,6 +31,11 @@
 //	          a peer's, a standing Hello's or else its binding from api verified against the host's admission in this
 //	          device's state; its Hello run and the peer held to the host's sidecar; then one call, all within AskTimeout
 //
+//	seen      a device is there when it answers: the viewer asks each one whose list and last answer are past half of
+//	          OfflineAge, any member's or tagged, for the list it publishes, each at most once a SeenAskInterval and at
+//	          most SeenAskMaxCount at a time, the newest lists first (askUnseen). So a list needs no write to read young,
+//	          and one that does not answer reads offline by its file's age
+//
 // On Community (owner decision 816's answers 19 and 24; D-LSTN-14; DESIGN §8's D-ACL-28 and D-ACL-29), each store its
 // own, a host answers askers outside its store too, and a viewer on an island asks them:
 //
@@ -70,6 +75,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -1170,6 +1176,116 @@ func (self *ListenersViewer) refreshOwnInBackground() {
 		}()
 		if err != nil && self.log.V(1).Enabled() {
 			self.log.Infof("[listeners] a live ask of this person's other devices was not answered")
+		}
+	}()
+}
+
+// List, after asking the devices whose lists are too old to tell whether they are there (the file's seen row), for a
+// caller with no view open: it waits SeenAskWait at most, and a device that has not answered by then reads by its file.
+func (self *ListenersViewer) ListSeen(ctx context.Context) (*ListenersView, error) {
+	generation := self.viewGeneration()
+	view, config, err := self.list(ctx)
+	if err != nil {
+		return nil, err
+	}
+	unseen := self.takeUnseen(view, config)
+	if len(unseen) == 0 {
+		return view, nil
+	}
+	askCtx, cancel := context.WithTimeout(ctx, self.settings.SeenAskWait)
+	defer cancel()
+	if !self.askUnseen(askCtx, unseen, generation) {
+		return view, nil
+	}
+	view, _, err = self.list(ctx)
+	return view, err
+}
+
+// The devices of view to ask whether they are there (the file's seen row), each counted as asked now. None where no
+// asker is wired. A paired or another island's device is RefreshOwn's, since only an answer lists it.
+func (self *ListenersViewer) takeUnseen(view *ListenersView, config *ListenersViewConfig) []*listenersAskTarget {
+	if self.args.Ask == nil {
+		return nil
+	}
+	devices := map[Id]*ListenersViewDevice{}
+	for _, device := range config.Devices {
+		devices[device.SidecarId] = device
+	}
+	old := []*ListenersDeviceView{}
+	for _, deviceView := range view.Devices {
+		device := devices[deviceView.SidecarId]
+		if device != nil && !device.Paired && deviceView.Listed && deviceView.Group != ListenersGroupThisDevice &&
+			self.settings.OfflineAge/2 < deviceView.Age {
+			old = append(old, deviceView)
+		}
+	}
+	slices.SortStableFunc(old, func(a *ListenersDeviceView, b *ListenersDeviceView) int { return cmp.Compare(a.Age, b.Age) })
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for hostId, at := range self.seenAskedAt {
+		if self.settings.SeenAskInterval <= view.At.Sub(at) {
+			delete(self.seenAskedAt, hostId)
+		}
+	}
+	unseen := []*listenersAskTarget{}
+	for _, deviceView := range old {
+		if self.settings.SeenAskMaxCount <= len(unseen) {
+			break
+		}
+		if _, asked := self.seenAskedAt[deviceView.SidecarId]; asked {
+			continue
+		}
+		self.seenAskedAt[deviceView.SidecarId] = view.At
+		unseen = append(unseen, listenersTarget(config, deviceView.SidecarId, devices[deviceView.SidecarId]))
+	}
+	return unseen
+}
+
+// Asks each of unseen side by side, and answers whether any answer was taken.
+func (self *ListenersViewer) askUnseen(ctx context.Context, unseen []*listenersAskTarget, generation uint64) bool {
+	moved := make([]bool, len(unseen))
+	var asks sync.WaitGroup
+	for index, target := range unseen {
+		asks.Add(1)
+		go func() {
+			defer asks.Done()
+			moved[index], _ = self.ask(ctx, target, generation)
+		}()
+	}
+	asks.Wait()
+	return slices.Contains(moved, true)
+}
+
+// Asks view's unseen devices while a view is open, and calls the open views once an answer was taken.
+func (self *ListenersViewer) askUnseenInBackground(view *ListenersView, config *ListenersViewConfig) {
+	open := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return !self.closed && 0 < len(self.views)
+	}()
+	if !open {
+		return
+	}
+	unseen := self.takeUnseen(view, config)
+	if len(unseen) == 0 {
+		return
+	}
+	generation, started := func() (uint64, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed {
+			return 0, false
+		}
+		self.asks.Add(1)
+		return self.leaseGen, true
+	}()
+	if !started {
+		return
+	}
+	go func() {
+		defer self.asks.Done()
+		if self.askUnseen(self.asksCtx, unseen, generation) {
+			self.changed()
 		}
 	}()
 }

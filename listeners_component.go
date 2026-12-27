@@ -296,7 +296,7 @@ func newSidecarListenersComponent(sidecar *Sidecar) (*ListenersComponent, error)
 		},
 		Acknowledgments: &listenersSidecarAcknowledgments{sidecar: sidecar},
 		Network:         &listenersSidecarNetworkPolicy{sidecar: sidecar},
-		Files:           &listenersSidecarFiles{sidecar: sidecar},
+		Files:           &listenersSidecarFiles{sidecar: sidecar, settings: listenersSettingsOrDefault(sidecar.settings.Listeners)},
 		ViewNetwork:     newListenersAppNetwork(sidecar),
 		ViewFiles:       &listenersSidecarViewFiles{sidecar: sidecar, settings: listenersSettingsOrDefault(sidecar.settings.Listeners)},
 		Emit:            sidecar.emitEvent,

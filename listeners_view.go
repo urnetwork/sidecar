@@ -26,6 +26,10 @@
 //	          beside what its file lists or would list (Own), never its file; another device's own-view and hidden
 //	          entries come only by the live ask (TakeLive, LSTN-M13-12), whose answer also stands for a list's
 //	          freshness: a list older than OfflineAge with no live answer as young reads offline
+//	seen      a list is written when it changes, so its age says nothing of whether its device is there: the device's
+//	          own answer does. While a view is open, List asks each device whose list and last answer are past half of
+//	          OfflineAge live, in the background (listeners_ask.go's seen row); ListSeen does it for a caller with no
+//	          view, and waits SeenAskWait at most
 //	badges    each entry's (listeners_badge.go), over the host's rules as this viewer compiles them for the host with its
 //	          own subject's rows alone (BridgeCompileLocal.Sources), never a whole state a host, and the implicit
 //	          listeners rule held to the network's acknowledgment as the host's own compile holds it
@@ -343,6 +347,8 @@ type ListenersViewer struct {
 	// Whether a background refresh runs for the generation it started in.
 	askingOwn    bool
 	askingOwnGen uint64
+	// when each device was last asked whether it is there (takeUnseen)
+	seenAskedAt map[Id]time.Time
 	// on a Community island, the peers RefreshOwn also asks (SetIslandPeers); nil asks none
 	islandPeers func(ctx context.Context) ([]Id, error)
 
@@ -370,17 +376,18 @@ func NewListenersViewer(args *ListenersViewerArgs) (*ListenersViewer, error) {
 	}
 	asksCtx, cancelAsks := context.WithCancel(context.Background())
 	return &ListenersViewer{
-		args:       args,
-		settings:   settings,
-		clock:      clock,
-		log:        loggerOrDefault(args.Log),
-		views:      map[uint64]func(){},
-		taken:      map[Id]*listenersTaken{},
-		live:       map[Id]*listenersLive{},
-		pending:    map[Id]*listenersAskTarget{},
-		alarmed:    map[listenersAlarmKey]uint64{},
-		asksCtx:    asksCtx,
-		cancelAsks: cancelAsks,
+		args:        args,
+		settings:    settings,
+		clock:       clock,
+		log:         loggerOrDefault(args.Log),
+		views:       map[uint64]func(){},
+		taken:       map[Id]*listenersTaken{},
+		live:        map[Id]*listenersLive{},
+		pending:     map[Id]*listenersAskTarget{},
+		alarmed:     map[listenersAlarmKey]uint64{},
+		seenAskedAt: map[Id]time.Time{},
+		asksCtx:     asksCtx,
+		cancelAsks:  cancelAsks,
 	}, nil
 }
 
@@ -682,9 +689,19 @@ func (self *ListenersViewer) alarm(repoId Id, sidecarId Id, version uint64, reas
 // The network's lists now (the file's comment): the config, every file, the takes, the join, the groups and the badges.
 // One at a time.
 func (self *ListenersViewer) List(ctx context.Context) (*ListenersView, error) {
+	view, config, err := self.list(ctx)
+	if err != nil {
+		return nil, err
+	}
+	self.askUnseenInBackground(view, config)
+	return view, nil
+}
+
+// List's work, with the config it was read under.
+func (self *ListenersViewer) list(ctx context.Context) (*ListenersView, *ListenersViewConfig, error) {
 	viewerId, ok := self.args.ViewerId()
 	if !ok {
-		return nil, ErrSidecarNoIdentity
+		return nil, nil, ErrSidecarNoIdentity
 	}
 	self.listLock.Lock()
 	defer self.listLock.Unlock()
@@ -695,7 +712,7 @@ func (self *ListenersViewer) List(ctx context.Context) (*ListenersView, error) {
 	defer cancel()
 	config, err := self.args.Network.Config(ctx, viewerId)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	devices := map[Id]*ListenersViewDevice{}
 	for _, device := range config.Devices {
@@ -717,7 +734,7 @@ func (self *ListenersViewer) List(ctx context.Context) (*ListenersView, error) {
 	case errors.Is(err, ErrListenersRepoNoState):
 		repoStands, reads = false, nil
 	case err != nil:
-		return nil, err
+		return nil, nil, err
 	}
 	self.take(repoId, reads, devices)
 
@@ -813,7 +830,7 @@ func (self *ListenersViewer) List(ctx context.Context) (*ListenersView, error) {
 		}
 	}
 	listenersSortDevices(view.Devices)
-	return view, nil
+	return view, config, nil
 }
 
 // The routes the viewer's held answers give D-ACL-28 dials (the file's island row): each other island's device whose
@@ -1507,12 +1524,22 @@ func (self *listenersSidecarViewFiles) Read(ctx context.Context, known []Id) (Id
 	if err != nil {
 		return Id{}, nil, err
 	}
-	listing, err := repo.List(ctx, &EvsReadArgs{Path: listenersFileDirectory})
+	reads, err := readListenersFiles(ctx, repo, known, self.settings)
+	if err != nil {
+		return Id{}, nil, err
+	}
+	return repoId, reads, nil
+}
+
+// Read's work over repo. The names s/ lists are taken past the kind's refusal of a generic view, since each is then
+// read as its verified slot, and a known file no longer listed by its own slot's history.
+func readListenersFiles(ctx context.Context, repo *EvsRepo, known []Id, settings *ListenersSettings) ([]*ListenersFileRead, error) {
+	listing, err := repo.listListenersFiles(ctx, &EvsReadArgs{Path: listenersFileDirectory})
 	switch {
 	case errors.Is(err, ErrEvsPathAbsent):
 		listing = &EvsListing{}
 	case err != nil:
-		return Id{}, nil, err
+		return nil, err
 	}
 	reads := []*ListenersFileRead{}
 	listed := map[Id]bool{}
@@ -1525,8 +1552,8 @@ func (self *listenersSidecarViewFiles) Read(ctx context.Context, known []Id) (Id
 			continue
 		}
 		listed[sidecarId] = true
-		content := &listenersCappedBuffer{max: self.settings.FileMaxByteCount}
-		info, err := repo.ReadHead(ctx, &EvsReadArgs{Path: ListenersFilePath(sidecarId), MaxByteCount: int64(self.settings.FileMaxByteCount)}, content)
+		content := &listenersCappedBuffer{max: settings.FileMaxByteCount}
+		info, err := repo.ReadHead(ctx, &EvsReadArgs{Path: ListenersFilePath(sidecarId), MaxByteCount: int64(settings.FileMaxByteCount)}, content)
 		switch {
 		case errors.Is(err, ErrEvsPathAbsent):
 			continue
@@ -1535,7 +1562,7 @@ func (self *listenersSidecarViewFiles) Read(ctx context.Context, known []Id) (Id
 			continue
 		case err != nil:
 			if ctx.Err() != nil {
-				return Id{}, nil, ctx.Err()
+				return nil, ctx.Err()
 			}
 			// a file that does not read now stands as it stood: its last list taken, if any, is kept
 			reads = append(reads, &ListenersFileRead{SidecarId: sidecarId, Kept: true})
@@ -1547,10 +1574,10 @@ func (self *listenersSidecarViewFiles) Read(ctx context.Context, known []Id) (Id
 		if _, ok := listed[sidecarId]; ok {
 			continue
 		}
-		history, err := repo.History(ctx, &EvsReadArgs{Path: ListenersFilePath(sidecarId), NewestLife: true})
+		history, err := repo.listenersFileHistory(ctx, &EvsReadArgs{Path: ListenersFilePath(sidecarId), NewestLife: true})
 		if err != nil {
 			if ctx.Err() != nil {
-				return Id{}, nil, ctx.Err()
+				return nil, ctx.Err()
 			}
 			reads = append(reads, &ListenersFileRead{SidecarId: sidecarId, Kept: true})
 			continue
@@ -1561,7 +1588,7 @@ func (self *listenersSidecarViewFiles) Read(ctx context.Context, known []Id) (Id
 		newest := history.Versions[0]
 		reads = append(reads, &ListenersFileRead{SidecarId: sidecarId, Signer: newest.SignerSidecarId, Removed: true, Version: newest.Version})
 	}
-	return repoId, reads, nil
+	return reads, nil
 }
 
 // See ListenersViewFiles.

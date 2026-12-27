@@ -163,7 +163,8 @@ type PushView struct {
 	// EVS2-M10-05's format (§11.6's format row): the storage format the instance runs as, 1 or 2
 	// (EvsSettings.InstanceFormat); 0, a view built without one, refuses 503. Whether the push carries a format-2
 	// value (sidecar.EvsPushNeedsFormat2), and whether §19.11's format2 gate admits the repo's network, which 5c
-	// answers 409 VERSIONING, recorded, when it does not.
+	// answers 409 VERSIONING, recorded, when it does not. The gate is read for such a push and for a listeners repo's
+	// (check_listeners_repo.go), and is false in any other's view.
 	InstanceFormat  uint32
 	NeedsFormat2    bool
 	Format2Admitted bool

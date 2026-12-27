@@ -413,7 +413,7 @@ func (self *Sidecar) goAppPlaces(ctx context.Context) ([]*GoAppPlace, error) {
 	online := map[Id]bool{}
 	if listeners, err := self.Listeners(); err == nil {
 		if viewer, err := listeners.Viewer(); err == nil {
-			if view, err := viewer.List(ctx); err == nil {
+			if view, err := viewer.ListSeen(ctx); err == nil {
 				for _, device := range view.Devices {
 					online[device.SidecarId] = device.Listed && !device.Suspended && device.Badge.Kind != ListenersBadgeOffline
 				}
