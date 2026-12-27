@@ -18,5 +18,7 @@ func (self *Sidecar) takeoutSections(ctx context.Context, logins bool, here bool
 	return []takeoutSection{
 		&takeoutFilesSection{sidecar: self, oldCounts: map[string]int64{}},
 		&takeoutGitSection{sidecar: self, byteCounts: map[string]int64{}},
+		&takeoutMailSection{sidecar: self},
+		&takeoutLoginsSection{sidecar: self, asked: logins, here: here},
 	}, nil
 }
