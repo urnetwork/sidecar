@@ -38,10 +38,15 @@ type EnclaveStoreStatus struct {
 	// What ended the last start here.
 	Code    string `json:"code,omitempty"`
 	Message string `json:"message,omitempty"`
-	// When its image is no longer allowed, ms since the epoch: it doesn't open past that without a newer one.
+	// Until when it can open the storage, ms since the epoch (EnclaveStoreEnd): it doesn't past that without a newer image.
+	// Whether opening it brings it to one. Where it doesn't, the storage has to be moved out by then, or it is lost for good.
 	EndsMs int64 `json:"ends_ms,omitempty"`
-	// Whether opening it brings it to a newer image. Where it doesn't, the storage has to move out before EndsMs.
-	Renews bool `json:"renews,omitempty"`
+	Renews bool  `json:"renews,omitempty"`
+	// The person is to be told of EndsMs from now on, whatever else is said here. Only on a device that can do something
+	// about it: an Owner's, which moves the storage, and which knows the computer, and so whether anything renews it.
+	EndsSoon bool `json:"ends_soon,omitempty"`
+	// It is over: the storage is closed, and no start of its image is allowed any more.
+	Ended bool `json:"ended,omitempty"`
 }
 
 // What the cloud last said of the storage's computer.
@@ -84,13 +89,19 @@ func (self *CloudWizard) EnclaveStore(ctx context.Context) (*EnclaveStoreStatus,
 		return status, nil
 	}
 	status.StackId, status.Cloud = &record.StackId, record.Cloud
+	now, end, opens := self.args.Now(), self.storeEnd(row, record), self.checkOpensStore() == nil
+	status.EndsMs, status.Renews, status.EndsSoon = end.AtMs, end.Renews, opens && end.soon(now)
+	defer func() {
+		// past its image's end a running one goes on until its admission's, but no longer starts again
+		isOver := func(endsMs int64) bool { return endsMs != 0 && endsMs <= now.UnixMilli() }
+		status.Ended = !end.Renews && isOver(end.imageEndsMs) && (isOver(row.GetNotAfter()) || status.Locked && !status.Running)
+	}()
 	adapter, _, err := self.adapter(record.Cloud)
 	if err != nil {
 		status.Silent, status.Code, status.Message = silent, CloudCodeNotOffered, err.Error()
 		return status, nil
 	}
-	_, status.Renews = adapter.(CloudVmMover)
-	status.Opens = self.checkOpensStore() == nil
+	status.Opens = opens
 
 	progress, signIn := self.createProgress(record.StackId)
 	reopens := self.reopensStore(record)

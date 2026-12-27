@@ -107,8 +107,8 @@ func storagePushEnded(pushed *SidecarMigration) error {
 // Has the network's log go on where it is, before the device that has it is named again.
 func (self *storageHomeMover) takeBackPush(ctx context.Context, engine *StorageMigrationEngine, migration *SidecarMigration) error {
 	if migration.Home.Elsewhere {
-		return self.sidecar.actOnPush(ctx, migration.Home.Enclave.TagId, StorageMigrateDriverEnclaveBack)
+		return self.sidecar.actOnPush(ctx, migration.Home.Enclave.TagId, &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveBack})
 	}
-	_, err := self.sidecar.takePushAct(ctx, engine, migration.MigrationId, StorageMigrateDriverEnclaveBack)
+	_, err := self.sidecar.takePushAct(ctx, engine, migration.MigrationId, &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveBack})
 	return err
 }

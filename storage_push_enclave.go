@@ -16,8 +16,9 @@
 //	folders   closed, copied, compared and opened there, one after another. This device keeps every copy until all of them
 //	          are open there and proven: only then the first is deleted (homeClears)
 //	back      Cancel, before a person's device was allowed to sign the enclave's reopening, or once the enclave and its disk
-//	          are deleted: the log goes on here from the entry it was held at. A hold that nobody confirms within
-//	          enclaveRestartTime ends by itself, and the move waits for the person
+//	          are deleted, or gone by the person's word (storage_push_enclave_lost.go): the log goes on here from the entry it
+//	          was held at. A hold that nobody confirms within enclaveRestartTime ends by itself, and the move waits for the
+//	          person
 //
 // What a network of several people has beside it stays with each member's own device (storage_own_part.go), which reaches
 // the enclave the same way.
@@ -29,6 +30,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,6 +67,10 @@ type SidecarMigrationEnclave struct {
 	HeldAtMs int64 `json:"held_at_ms,omitempty"`
 	// A person's device was allowed to sign the reopening of its disk.
 	Allowed bool `json:"allowed,omitempty"`
+	// The starts that it was allowed for, and until when a yes that was signed for one may open the disk, by this device's
+	// clock.
+	OpenIds     []Id  `json:"open_ids,omitempty"`
+	OpenUntilMs int64 `json:"open_until_ms,omitempty"`
 	// The start whose log proved the restart.
 	ProvenId *Id `json:"proven_id,omitempty"`
 	// The person took the move back, and the network's log has yet to name this device again. On a device that only named the
@@ -77,6 +83,7 @@ func (self *SidecarMigrationEnclave) clone() *SidecarMigrationEnclave {
 		return nil
 	}
 	copied := *self
+	copied.OpenIds = slices.Clone(self.OpenIds)
 	if self.ProvenId != nil {
 		provenId := *self.ProvenId
 		copied.ProvenId = &provenId
@@ -118,11 +125,11 @@ func init() {
 		migration, _, err := sidecar.pushInto(ctx, EnclaveIdTagAtom(enclaveId))
 		return migration != nil && migration.pushedInto().ProvenId == nil && !migration.Home.Committed, err
 	}
-	enclaveStoreAllowRestart = func(ctx context.Context, sidecar *Sidecar, enclaveId Id) error {
-		return sidecar.actOnPush(ctx, EnclaveIdTagAtom(enclaveId), StorageMigrateDriverEnclaveRestart)
+	enclaveStoreAllowRestart = func(ctx context.Context, sidecar *Sidecar, enclaveId Id, opening *StorageEnclaveOpening) error {
+		return sidecar.actOnPush(ctx, EnclaveIdTagAtom(enclaveId), &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveRestart, Opening: opening})
 	}
 	enclaveStoreGone = func(ctx context.Context, sidecar *Sidecar, enclaveId Id) error {
-		return sidecar.actOnPush(ctx, EnclaveIdTagAtom(enclaveId), StorageMigrateDriverEnclaveGone)
+		return sidecar.actOnPush(ctx, EnclaveIdTagAtom(enclaveId), &StorageMigrateDriverRequest{Method: StorageMigrateDriverEnclaveGone})
 	}
 }
 
@@ -165,16 +172,17 @@ func (self *Sidecar) pushInto(ctx context.Context, tagId Id) (*SidecarMigration,
 
 // Tells the device that moves the storage into the enclave of tagId what a person's device did with that enclave. Nothing
 // where no such move is open.
-func (self *Sidecar) actOnPush(ctx context.Context, tagId Id, method string) error {
+func (self *Sidecar) actOnPush(ctx context.Context, tagId Id, call *StorageMigrateDriverRequest) error {
 	migration, driver, err := self.pushInto(ctx, tagId)
 	if err != nil || migration == nil {
 		return err
 	}
 	if driver == nil {
-		_, err := self.takePushAct(ctx, self.StorageMigrations(), migration.MigrationId, method)
+		_, err := self.takePushAct(ctx, self.StorageMigrations(), migration.MigrationId, call)
 		return err
 	}
-	_, err = driver.act(ctx, &StorageMigrateDriverRequest{Method: method, MigrationId: &migration.MigrationId}, SidecarActConfirmed)
+	call.MigrationId = &migration.MigrationId
+	_, err = driver.act(ctx, call, SidecarActConfirmed)
 	return err
 }
 
@@ -199,7 +207,7 @@ func (self *StorageMigrationEngine) updateRecordInTurn(ctx context.Context, migr
 }
 
 // One such act on the device that makes the move, again with the same end.
-func (self *Sidecar) takePushAct(ctx context.Context, engine *StorageMigrationEngine, migrationId Id, method string) (*SidecarMigration, error) {
+func (self *Sidecar) takePushAct(ctx context.Context, engine *StorageMigrationEngine, migrationId Id, call *StorageMigrateDriverRequest) (*SidecarMigration, error) {
 	if engine == nil {
 		return nil, ErrStorageMoveAway
 	}
@@ -215,7 +223,7 @@ func (self *Sidecar) takePushAct(ctx context.Context, engine *StorageMigrationEn
 			refused = ErrStorageMigrationState
 			return
 		}
-		switch method {
+		switch call.Method {
 		case StorageMigrateDriverEnclaveRestart:
 			if enclave.ProvenId != nil {
 				return
@@ -226,8 +234,10 @@ func (self *Sidecar) takePushAct(ctx context.Context, engine *StorageMigrationEn
 			} else if held == nil || held.MigrationId != migrationId || held.HolderId != enclave.FirstId || !enclave.held() || !enclave.Ready {
 				// the hold has ended, or hasn't begun: this restart would open a log that goes on here
 				refused = ErrStorageMigrationState
+			} else if call.Opening == nil || call.Opening.StartId == (Id{}) {
+				refused = fmt.Errorf("%w: a restart names its start", errInvalidSettings)
 			} else {
-				enclave.Allowed = true
+				enclave.allow(call.Opening, self.clock.Now())
 			}
 		case StorageMigrateDriverEnclaveBack:
 			if migration.Home.Committed || enclave.opens() {
@@ -236,17 +246,21 @@ func (self *Sidecar) takePushAct(ctx context.Context, engine *StorageMigrationEn
 			}
 			enclave.Ready, enclave.Stopped = false, true
 			migration.State, migration.Error = SidecarMigrationFailed, ErrStorageEnclaveBack.Error()
-		case StorageMigrateDriverEnclaveGone:
+		case StorageMigrateDriverEnclaveGone, StorageMigrateDriverEnclaveLost:
 			if migration.Home.Committed || enclave.ProvenId != nil {
 				// the storage was in it
 				return
 			}
-			// nothing can open its disk any more
-			enclave.Allowed, enclave.Ready, enclave.Stopped = false, false, true
+			if call.Method == StorageMigrateDriverEnclaveLost && self.clock.Now().Before(enclave.opensUntil(false)) {
+				refused = ErrStorageEnclaveOpens
+				return
+			}
+			// nothing can open its disk any more, or nobody can follow what does
+			enclave.Allowed, enclave.OpenIds, enclave.OpenUntilMs, enclave.Ready, enclave.Stopped = false, nil, 0, false, true
 			migration.State, migration.Error = SidecarMigrationFailed, ErrStorageEnclaveGone.Error()
 		}
 	})
-	if err = errors.Join(err, refused); err != nil || method == StorageMigrateDriverEnclaveRestart || !migration.pushedInto().Stopped {
+	if err = errors.Join(err, refused); err != nil || call.Method == StorageMigrateDriverEnclaveRestart || !migration.pushedInto().Stopped {
 		return migration, err
 	}
 	return migration, self.continuePushed(ctx, engine, migration)
@@ -266,7 +280,7 @@ func (self *Sidecar) pushedLog() (*ConfigSequencer, Id, error) {
 }
 
 // Ends the hold of a move that didn't come to its proof: the network's log goes on here. The caller has made sure that no
-// reopening of the enclave's disk was allowed, or that the disk is gone.
+// reopening of the enclave's disk was allowed, that the disk is gone, or that none counts any more.
 func (self *Sidecar) continuePushed(ctx context.Context, engine *StorageMigrationEngine, migration *SidecarMigration) error {
 	sequencer, networkId, err := self.pushedLog()
 	if err != nil {
