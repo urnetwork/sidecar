@@ -31,6 +31,10 @@
 //	                    (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-29), which a person's switch shows before it
 //	                    applies; with confirm the model is taken at the next call, as harness.agent's model is, the
 //	                    person's alone
+//	harness.compact     {agent, instructions?}: replaces the idle agent's earlier turns with a summary, the person's
+//	                    alone. It answers once the summary is in place, for as long as its model works, and goes on
+//	                    where the caller is gone. harness.prompt's mode abort stops it, a second call while it works
+//	                    joins it, and harness.events shows it from compaction_start to compaction_end
 //
 // Nothing here carries a secret, so every reply passes the reply walk. Safe for concurrent use.
 
@@ -917,9 +921,10 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 		},
 		{
 			// the summary's model call is the person's to spend, and the context it replaces is theirs (Q-UI-37)
-			Name:    HarnessDaemonMethodCompact,
-			Network: true,
-			Confirm: true,
+			Name:     HarnessDaemonMethodCompact,
+			Network:  true,
+			Confirm:  true,
+			Finishes: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				if !person(ctx, call) {
 					return nil, ErrHarnessPersonOnly

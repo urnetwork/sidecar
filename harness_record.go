@@ -198,6 +198,29 @@ func (self *harnessSessionJournal) branchPath(runId Id, key string) ([]*HarnessJ
 	return nodes, nil
 }
 
+// The answer journaled beside the run's path to the request that asked instruction from leaf, "" for none
+// (harness_compact.go's advisoryFrom, which journals only a whole answer).
+func (self *harnessSessionJournal) answerAside(runId Id, leaf string, instruction string) string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run, ok := self.runs[runId]
+	if !ok {
+		return ""
+	}
+	for _, node := range run.keyNodes {
+		answer := node.node.Entry
+		requestKey, _ := answer.ParentId()
+		asked, held := run.keyNodes[requestKey]
+		if !held || !harnessIsCustomMessageOf(answer, harnessCompactionCustomType) || !harnessIsCustomMessageOf(asked.node.Entry, harnessCompactionCustomType) {
+			continue
+		}
+		if parentKey, _ := asked.node.Entry.ParentId(); parentKey == leaf && asked.node.Entry.object.str("content") == instruction {
+			return answer.object.str("content")
+		}
+	}
+	return ""
+}
+
 // Whether the run holds a node keyed key, on any of its branches.
 func (self *harnessSessionJournal) holdsKey(runId Id, key string) bool {
 	self.stateLock.Lock()

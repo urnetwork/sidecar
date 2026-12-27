@@ -291,7 +291,9 @@ type harnessAgent struct {
 	idle          chan struct{}
 	// agent_settled is out and the run is only leaving, its last record with it, so a prompt waits instead of being
 	// refused (startPromptRun)
-	leaving   bool
+	leaving bool
+	// the compaction a person asked for, while it works
+	pressed   *harnessPressedCompaction
 	cancelRun context.CancelFunc
 	steering  []*harnessQueued
 	followUps []*harnessQueued
@@ -1727,7 +1729,9 @@ func (self *harnessAgent) currentModel() string {
 	return self.model
 }
 
-// Compacts the context now, while idle.
+// Compacts the context now, while idle. The summary works for as long as its model does: Abort stops it, and the end of
+// ctx, as when the app or the terminal that asked is gone, does not. A press while one works joins it and answers as it
+// does, whatever it asked the summary to keep, so one summary is paid for.
 func (self *harnessAgent) Compact(ctx context.Context, instructions string) error {
 	if self.driver != nil {
 		return ErrHarnessDriven
@@ -1735,13 +1739,43 @@ func (self *harnessAgent) Compact(ctx context.Context, instructions string) erro
 	if !self.lease.holds() {
 		return ErrSessionClaimUnavailable
 	}
-	runCtx, err := self.startRun()
+	pressed, runCtx, err := self.pressCompaction()
 	if err != nil {
 		return err
 	}
-	defer self.endRun()
+	if runCtx == nil {
+		select {
+		case <-pressed.done:
+			return pressed.err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	defer func() {
+		self.endRun()
+		self.stateLock.Lock()
+		self.pressed = nil
+		self.stateLock.Unlock()
+		close(pressed.done)
+	}()
 	self.workActivityChanged()
-	return self.compact(runCtx, HarnessCompactionManual, instructions)
+	pressed.err = self.compact(runCtx, HarnessCompactionManual, instructions)
+	return pressed.err
+}
+
+// The compaction a press of the person's belongs to: the one that works, with no context, or a new one with its run's.
+func (self *harnessAgent) pressCompaction() (*harnessPressedCompaction, context.Context, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.pressed != nil {
+		return self.pressed, nil, nil
+	}
+	runCtx, err := self.startRunWithLock()
+	if err != nil {
+		return nil, nil, err
+	}
+	self.pressed = &harnessPressedCompaction{done: make(chan struct{})}
+	return self.pressed, runCtx, nil
 }
 
 // Ends the run for good: its loop stops and its workspace is removed. The card stays (§20.7).
