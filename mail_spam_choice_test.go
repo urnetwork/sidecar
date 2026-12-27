@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // See mailSpamReporter.
@@ -181,6 +183,61 @@ func TestMailSpamModelLeavesThePersonsMail(t *testing.T) {
 	for from, want := range map[string]bool{"Dana <Dana@Friend.example>": true, "dana@friend.example": true, "Dana <dana@other.example>": false, "dana": false, "": false} {
 		if known.has(from) != want {
 			t.Errorf("%q is known: %t", from, !want)
+		}
+	}
+}
+
+// No model reads a mail with a link or a code that signs somebody in, on the device either and once it is known never again. Where the
+// person's contacts are bound, theirs isn't read, and with contacts that can't be read no model is asked at all.
+func TestMailSpamModelReadsNoSignInMail(t *testing.T) {
+	world, judge, _ := newTestMailSpamWorld(t)
+	shape := testMailUnsubscribeDefault()
+	shape.from = "Docs <team@sender.example>"
+	const plain = "A synthetic list message."
+	for subject, text := range map[string]string{
+		"Reset your password": "Open https://click.mailer.example/ls/click?upn=u001Zq8vT2x to go on.",
+		"Your sign-in code":   "Your sign-in code is 771204.",
+	} {
+		world.ingest.depositMessage([]byte(strings.Replace(string(shape.raw(subject)), plain, text, 1)))
+	}
+	mailboxId, err := world.client.mailboxId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.ingestAll(mailboxId)
+	if inbox := testMailSpamFolder(t, world, MailFolderInbox); len(inbox) != 5 {
+		t.Fatalf("the inbox holds %d", len(inbox))
+	}
+	testMailSpamChoose(t, world, MailSpamModelDevice)
+	for range 2 {
+		testMailSpamPass(t, world)
+	}
+	asked := judge.takeAsked()
+	if len(asked) != 3 || slices.ContainsFunc(asked, func(question string) bool {
+		return strings.Contains(question, "upn=") || strings.Contains(question, "771204") || strings.Contains(question, "Reset")
+	}) {
+		t.Fatalf("it read %q", asked)
+	}
+
+	for _, test := range []struct {
+		contacts []string
+		err      error
+		asked    int
+	}{
+		{contacts: []string{"cy@friend.example"}, asked: 3}, {contacts: []string{"Ada@sender.example"}}, {err: errors.New("synthetic")},
+	} {
+		world, judge, _ := newTestMailSpamWorld(t)
+		binding, _, err := world.client.bound()
+		if err != nil {
+			t.Fatal(err)
+		}
+		copied := *binding
+		copied.ContactAddresses = func(context.Context) ([]string, error) { return test.contacts, test.err }
+		world.client.Bind(&copied)
+		testMailSpamChoose(t, world, MailSpamModelDevice)
+		testMailSpamPass(t, world)
+		if asked := judge.takeAsked(); len(asked) != test.asked {
+			t.Errorf("with contacts %q, %v, it read %d", test.contacts, test.err, len(asked))
 		}
 	}
 }
@@ -366,9 +423,89 @@ func TestMailSpamReportsOnlyWhatURnetworkCarried(t *testing.T) {
 		}
 	}
 	for domain, address := range map[string]string{"news.sender.co.uk": "abuse@sender.co.uk", "sender.example": "abuse@sender.example"} {
-		if got := mailSpamProviderAddress([]string{domain}); got != address {
+		if got := mailSpamProviderAddress([]string{domain}, "Ada <ada@other.example>"); got != address {
 			t.Errorf("%s has %s", domain, got)
 		}
+	}
+	// the sender's own domain is asked only where nobody else signed
+	both := []string{"news.spammer.example", "mailer.example"}
+	if got := mailSpamProviderAddress(both, "Win <win@spammer.example>"); got != "abuse@mailer.example" {
+		t.Errorf("of %q it takes %s", both, got)
+	}
+	if got := mailSpamProviderAddress(both[:1], "Win <win@spammer.example>"); got != "abuse@spammer.example" {
+		t.Errorf("of the sender's own alone it takes %s", got)
+	}
+}
+
+// A gate that keeps whether each action is the person's alone to decide, and passes it on their yes.
+type testMailSpamGate struct {
+	testMailApprovedGate
+	asksPerson []bool
+}
+
+func (self *testMailSpamGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+	self.asksPerson = append(self.asksPerson, action.asksPerson)
+	return self.testMailApprovedGate.Authorize(ctx, action, decision)
+}
+
+// Each report to a provider is asked about: neither an approved recipient nor the yes to the report before lets one go, and a report's yes
+// approves the address for no other mail.
+func TestMailSpamProviderReportIsAskedEachTime(t *testing.T) {
+	ctx := t.Context()
+	world, _, _ := newMailSendTestWorld(t)
+	recipient := "abuse@outside.example"
+	report := func(text string) *MailSendArgs {
+		return &MailSendArgs{From: testMailSendFrom, To: []string{recipient}, Subject: mailSpamProviderSubject, Text: text, asksEach: true}
+	}
+	accepting := &testMailApprovedState{}
+	action := testMailApprovedAction(t, testMailSendFrom, recipient)
+	gate := &testMailSpamGate{testMailApprovedGate: testMailApprovedGate{decision: accepting.decision(t, action)}}
+	binding, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := *binding
+	copied.Gate = gate
+	copied.SpendState = func() (SpendState, error) { return accepting, nil }
+	world.client.Bind(&copied)
+	approved := world.client.ApprovedRecipients()
+	send := func(text string) {
+		t.Helper()
+		if result, err := world.client.SendOnApproval(ctx, report(text), func(Id) {}); err != nil || result.Recipients[0].Outcome != MailSendQueued {
+			t.Fatalf("the report %q: %+v, %v", text, result, err)
+		}
+	}
+	send("one")
+	send("two")
+	if !slices.Equal(gate.asksPerson, []bool{true, true}) || approved.ApprovedAll(ctx, testMailSendFrom, []string{recipient}) {
+		t.Fatalf("two reports asked %v", gate.asksPerson)
+	}
+	approved.Record(ctx, testMailSendFrom, []string{recipient}, [][]byte{gate.decision}, action.Bytes)
+	if !approved.ApprovedAll(ctx, testMailSendFrom, []string{recipient}) {
+		t.Fatal("the recipient isn't approved")
+	}
+	send("three")
+	if !slices.Equal(gate.asksPerson, []bool{true, true, true}) {
+		t.Fatalf("to an approved recipient three reports asked %v", gate.asksPerson)
+	}
+}
+
+// What is made for the provider is such a mail, with the whole message.
+func TestMailSpamProviderMailIsOneThatIsAskedAbout(t *testing.T) {
+	world, _, _ := newTestMailSpamWorld(t)
+	page, err := world.client.List(t.Context(), &MailListArgs{Folder: MailFolderInbox})
+	if err != nil || len(page.Entries) == 0 {
+		t.Fatalf("the inbox %+v, %v", page, err)
+	}
+	entry := page.Entries[0]
+	ref := MailMessageRef{Month: MailYearMonthOf(entry.Entry.GetTime()), Id: mailEntryId(entry.Entry)}
+	args, err := world.client.spamProviderMail(t.Context(), ref, entry, "abuse@sender.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if copied := mailSendCopyArgs(args); !copied.asksEach || copied.From != testMailIngestRecipient || !slices.Equal(copied.To, []string{"abuse@sender.example"}) ||
+		len(copied.Files) != 1 || copied.Files[0].Name != mailSpamProviderFile {
+		t.Fatalf("it made %+v", copied)
 	}
 }
 
