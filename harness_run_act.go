@@ -8,7 +8,7 @@ import (
 )
 
 // The agent's jobs that have not ended, the oldest first, and its messages that wait, in the order in which it is given them.
-func (self *Harness) RunWork(agentId Id) (*HarnessRunWork, error) {
+func (self *Harness) JobsAndMessages(agentId Id) (*HarnessRunWork, error) {
 	agent, err := self.runActAgent(agentId)
 	if err != nil {
 		return nil, err

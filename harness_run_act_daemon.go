@@ -31,7 +31,7 @@ func runActDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 	}
 	return []*DaemonMethod{
 		method(HarnessDaemonMethodJobs, func(harness *Harness, agent Id, params *HarnessRunActParams) (any, error) {
-			return harness.RunWork(agent)
+			return harness.JobsAndMessages(agent)
 		}),
 		method(HarnessDaemonMethodJobStop, func(harness *Harness, agent Id, params *HarnessRunActParams) (any, error) {
 			return harness.StopJob(agent, params.Id)
