@@ -319,8 +319,12 @@ type harnessAgent struct {
 	parent *harnessAgent
 	// the root agent of the chain, which keeps its place after a parent closed; the zero Id for a root agent (harness_act_mark.go)
 	rootId Id
-	step   *harnessStepReceipt
-	depth  int
+	// for a helper, the run of the agent that started it, here or elsewhere; the zero Id for an agent that leads its session
+	helperOf Id
+	// the session it works in is open elsewhere: in a connected harness, or in another device's
+	sessionElsewhere bool
+	step             *harnessStepReceipt
+	depth            int
 	// the tools the run's head declares that its set does not hold: a child's parent's, on a form whose tools lead the
 	// prefix (harness_cache_affinity.go), which a change in strength never declares again
 	headExtra []string
@@ -410,6 +414,18 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 	}
 	agent.followAway()
 	return agent, nil
+}
+
+// Whose helper the agent is as it starts, by that one's run, the zero Id for no one's, and whether the session of the two
+// is open elsewhere. asker is a connected harness's session, whose subagent the agent is.
+func (self *harnessAgentStart) helps(asker *RunAsker) (Id, bool) {
+	switch {
+	case self.link != nil:
+		return self.link.RunId, self.parent == nil || self.parent.sessionElsewhere
+	case asker != nil && asker.RunId != nil:
+		return *asker.RunId, true
+	}
+	return Id{}, asker != nil
 }
 
 // How an agent starts beside its spec: a continuation's rebuilt context, or a launch's parent (harness_launch.go),
@@ -674,6 +690,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if start.parent != nil {
 		agent.rootId = start.parent.treeId()
 	}
+	agent.helperOf, agent.sessionElsewhere = start.helps(spec.Asker)
 	if newPromptProgram {
 		agent.ordinaryPrompt = true
 		agent.promptProgram = &harnessPromptProgram{}

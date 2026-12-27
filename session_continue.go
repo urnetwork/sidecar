@@ -1093,14 +1093,15 @@ func (self *harnessSessionJournal) continuationRecorder() *harnessRecorder {
 // Writes a continuation's stage-2 context entry: the run it continues and the session_entry of the node it hangs from
 // (RECORD.md section 4.3 as Appendix D amends it), at its start, so an erasure of that run finds it.
 func (self *harnessRecorder) continued(ctx context.Context, runId Id, agentId Id, model string, continuesRunId Id, continuesEntryId Id) {
-	label, _ := self.agentOf(agentId)
+	label, _, helperOf := self.agentOf(agentId)
 	self.enqueue(runId, agentId, func(run *harnessRecordRun) {
+		run.helperOf = helperOf
 		if run.model == "" {
 			run.model = model
 		}
 		self.append(ctx, runId, run, &RecordDraft{Kind: RecordKindContext, Body: &protocol.ContextBody{
 			Stage: 2, Harness: harnessRecordHarness, HarnessVersion: self.args.Version, AgentLabel: label, Model: run.model,
-			ContinuesRunId: continuesRunId.Bytes(), ContinuesEntryId: continuesEntryId.Bytes(),
+			ContinuesRunId: continuesRunId.Bytes(), ContinuesEntryId: continuesEntryId.Bytes(), HelperOfRunId: run.helperOfRunId(),
 		}})
 	})
 	self.wait(ctx, runId)

@@ -92,6 +92,8 @@ type SmtpQuotaRequest struct {
 	Limits *sidecar.QuotaLimits
 	// SmtpGateDecision.Community: the fleet's counters run too.
 	Community bool
+	// Whether a bigger plan has higher limits than these.
+	Upgrade bool
 }
 
 // What Reserve answered.
@@ -101,6 +103,8 @@ type SmtpQuotaDecision struct {
 	RetryAfter time.Duration
 	// Which check answered, a word from the scripts' closed set and the quota's own.
 	Reason string
+	// On QUOTA at a limit of the plan: which, and how much of it is used. nil for any other answer.
+	Refusal *sidecar.QuotaRefusal
 	// On OK.
 	Reservation *SmtpQuotaReservation
 }
@@ -216,6 +220,26 @@ func (self *SmtpQuota) refuse(code protocol.SmtpPreambleCode, retryAfter time.Du
 	return &SmtpQuotaDecision{Code: code, RetryAfter: retryAfter, Reason: reason}
 }
 
+// The plan's limit that each of the script's words for a QUOTA names.
+var smtpQuotaReasonLimitKeys = map[string]string{
+	"connections_per_day":               SmtpLimitConnectionsPerDay,
+	"recipients_per_day":                SmtpLimitRecipientsPerDay,
+	"bytes_per_day":                     SmtpLimitBytesPerDay,
+	"burst":                             SmtpLimitBurst,
+	"concurrent_connections":            SmtpLimitConcurrentConnections,
+	smtpQuotaReasonRecipientsPerMessage: SmtpLimitRecipientsPerMessage,
+	smtpQuotaReasonMessageBytes:         SmtpLimitMessageBytes,
+}
+
+// A QUOTA at the plan's limit limitKey, of which used is used.
+func (self *SmtpQuota) refuseLimit(request *SmtpQuotaRequest, retryAfter time.Duration, reason string, limitKey string, used int64) *SmtpQuotaDecision {
+	decision := self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA, retryAfter, reason)
+	if limitKey != "" {
+		decision.Refusal = &sidecar.QuotaRefusal{LimitKey: limitKey, Limit: max(0, smtpLimit(request.Limits, limitKey)), Used: max(0, used), Upgrade: request.Upgrade}
+	}
+	return decision
+}
+
 // The memory's halt on the network or the label, and its end.
 func (self *SmtpQuota) memoryHalt(networkId sidecar.Id, label string, now time.Time) (time.Time, string) {
 	self.stateLock.Lock()
@@ -277,7 +301,7 @@ func (self *SmtpQuota) Reserve(ctx context.Context, request *SmtpQuotaRequest) (
 		}
 		return self.reserveFailOpen(request, member, now)
 	}
-	code, retryMs, day, reason, err := parseSmtpQuotaReserveReply(reply)
+	code, retryMs, day, reason, used, err := parseSmtpQuotaReserveReply(reply)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +313,7 @@ func (self *SmtpQuota) Reserve(ctx context.Context, request *SmtpQuotaRequest) (
 		if retryAfter <= 0 {
 			retryAfter = self.settings.QuotaRetryTimeout
 		}
-		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA, retryAfter, reason), nil
+		return self.refuseLimit(request, retryAfter, reason, smtpQuotaReasonLimitKeys[reason], used), nil
 	case smtpQuotaScriptOk:
 	default:
 		return nil, fmt.Errorf("smtp quota: the script answered code %d", code)
@@ -360,12 +384,13 @@ func (self *SmtpQuota) reserveFailOpen(request *SmtpQuotaRequest, member string,
 	recipientLimit := smtpLimit(request.Limits, SmtpLimitRecipientsPerDay)
 	recipientMessageLimit := smtpLimit(request.Limits, SmtpLimitRecipientsPerMessage)
 	if recipientMessageLimit != -1 && recipientMessageLimit < int64(request.RecipientCount) {
-		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA, self.settings.QuotaRetryTimeout, smtpQuotaReasonRecipientsPerMessage), nil
+		return self.refuseLimit(request, self.settings.QuotaRetryTimeout, smtpQuotaReasonRecipientsPerMessage, SmtpLimitRecipientsPerMessage, int64(request.RecipientCount)), nil
 	}
 	messageByteLimit := smtpLimit(request.Limits, SmtpLimitMessageBytes)
 	if messageByteLimit != -1 && uint64(messageByteLimit) < request.MessageByteCount {
-		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA, self.settings.QuotaRetryTimeout, smtpQuotaReasonMessageBytes), nil
+		return self.refuseLimit(request, self.settings.QuotaRetryTimeout, smtpQuotaReasonMessageBytes, SmtpLimitMessageBytes, int64(min(request.MessageByteCount, math.MaxInt64))), nil
 	}
+	limitKey, used := "", int64(0)
 	refusal := func() string {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -374,9 +399,11 @@ func (self *SmtpQuota) reserveFailOpen(request *SmtpQuotaRequest, member string,
 			return smtpQuotaReasonFallbackFull
 		}
 		if connectionLimit != -1 && connectionLimit < fallback.connections+1 {
+			limitKey, used = SmtpLimitConnectionsPerDay, fallback.connections
 			return smtpQuotaReasonFailOpenDay
 		}
 		if recipientLimit != -1 && recipientLimit < fallback.recipients+int64(request.RecipientCount) {
+			limitKey, used = SmtpLimitRecipientsPerDay, fallback.recipients
 			return smtpQuotaReasonFailOpenDay
 		}
 		fallback.connections += 1
@@ -384,7 +411,7 @@ func (self *SmtpQuota) reserveFailOpen(request *SmtpQuotaRequest, member string,
 		return ""
 	}()
 	if refusal != "" {
-		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA, untilTomorrow, refusal), nil
+		return self.refuseLimit(request, untilTomorrow, refusal, limitKey, used), nil
 	}
 	self.failOpenCount.Add(1)
 	return &SmtpQuotaDecision{
@@ -400,17 +427,21 @@ func (self *SmtpQuota) reserveFailOpen(request *SmtpQuotaRequest, member string,
 	}, nil
 }
 
-// {code, retry ms, day, reason, burst field}.
-func parseSmtpQuotaReserveReply(reply *sidecar.RedisReply) (code int64, retryMs int64, day int64, reason string, err error) {
+// {code, retry ms, day, reason, and on a quota's refusal what of the limit is used, 0 where the script gave no number}.
+func parseSmtpQuotaReserveReply(reply *sidecar.RedisReply) (code int64, retryMs int64, day int64, reason string, used int64, err error) {
 	if reply == nil || reply.Kind != sidecar.RedisReplyArray || len(reply.Replies) != 5 {
-		return 0, 0, 0, "", errors.New("smtp quota: a reply not of the script's shape")
+		return 0, 0, 0, "", 0, errors.New("smtp quota: a reply not of the script's shape")
 	}
 	for i := range 3 {
 		if reply.Replies[i].Kind != sidecar.RedisReplyInteger {
-			return 0, 0, 0, "", errors.New("smtp quota: a reply not of the script's shape")
+			return 0, 0, 0, "", 0, errors.New("smtp quota: a reply not of the script's shape")
 		}
 	}
-	return reply.Replies[0].Integer, reply.Replies[1].Integer, reply.Replies[2].Integer, string(reply.Replies[3].Bulk), nil
+	if reply.Replies[0].Integer == smtpQuotaScriptQuota {
+		// an answer without the number still refuses
+		used, _ = strconv.ParseInt(string(reply.Replies[4].Bulk), 10, 64)
+	}
+	return reply.Replies[0].Integer, reply.Replies[1].Integer, reply.Replies[2].Integer, string(reply.Replies[3].Bulk), used, nil
 }
 
 // Debits the connection and its recipients, once its MAIL record has been forwarded (§14.7). A second

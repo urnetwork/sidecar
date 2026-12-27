@@ -33,6 +33,8 @@ type memorySearchSignerStore struct {
 	screens map[string]*searchSignerScreenList
 	// a fault every call answers while set
 	failing error
+	// one call by its name that fails while the others answer
+	failingCall string
 	// calls by name, for a test that holds a store to how often it is asked
 	calls map[string]int
 }
@@ -52,6 +54,9 @@ func newMemorySearchSignerStore() *memorySearchSignerStore {
 // Notes a call, answering the fault that stands.
 func (self *memorySearchSignerStore) callWithLock(name string) error {
 	self.calls[name] += 1
+	if name == self.failingCall {
+		return errors.New("the store refused " + name)
+	}
 	return self.failing
 }
 
@@ -214,7 +219,7 @@ func (self *memorySearchSignerStore) recordStop(ctx context.Context, stop *searc
 	if err := self.callWithLock("recordStop"); err != nil {
 		return err
 	}
-	if _, ok := self.cursors[searchSignerCursorStop]; !ok {
+	if stood, ok := self.cursors[searchSignerCursorStop]; !ok || stood.blockNumber < stop.blockNumber {
 		copied := *stop
 		self.cursors[searchSignerCursorStop] = &copied
 	}

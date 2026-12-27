@@ -684,8 +684,10 @@ func runUrAgentsShare(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		switch {
 		case page.NotShown == sidecar.TeamAgentNotShownHarness:
 			return fmt.Errorf("a session of %s can't be shared yet, because what a teammate's tasks cost there can't be limited", urAgentsTeamHarness(page.HarnessName))
-		case page.NotShown != "" || !page.Offered:
-			return errors.New("your team's rules don't allow asking for sessions yet; an administrator has to allow it first")
+		case page.NotShown != "":
+			return errors.New("this session isn't open now; open it first, then share it")
+		case !page.Offered:
+			return errors.New("sessions can't be shared from here")
 		}
 		question = "Show " + urSearchSafe(name) + " to your team? They see its name and the device it runs on, and can ask to use it. You decide."
 		done = "your team sees this session now"

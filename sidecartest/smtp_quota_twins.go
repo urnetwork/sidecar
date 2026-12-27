@@ -159,10 +159,10 @@ func smtpQuotaReserveTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, error
 	}
 	recipients := args[2]
 	if over(args[6], recipients) {
-		return smtpTwinReply(int64(3), int64(0), day, "recipients_per_message", ""), nil
+		return smtpTwinReply(int64(3), int64(0), day, "recipients_per_message", strconv.FormatInt(recipients, 10)), nil
 	}
 	if over(args[7], args[3]) {
-		return smtpTwinReply(int64(3), int64(0), day, "message_bytes", ""), nil
+		return smtpTwinReply(int64(3), int64(0), day, "message_bytes", strconv.FormatInt(args[3], 10)), nil
 	}
 	fieldValues, err := call.HashGetAll(key)
 	if err != nil {
@@ -188,7 +188,7 @@ func smtpQuotaReserveTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, error
 		}
 	}
 	if over(args[11], members+1) {
-		return smtpTwinReply(int64(3), int64(0), day, "concurrent_connections", ""), nil
+		return smtpTwinReply(int64(3), int64(0), day, "concurrent_connections", strconv.FormatInt(members, 10)), nil
 	}
 	untilTomorrow := (day+1)*86400000 - now
 	connections, err := smtpTwinHashNumber(call, key, fmt.Sprintf("c:%d", day))
@@ -196,21 +196,21 @@ func smtpQuotaReserveTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, error
 		return nil, err
 	}
 	if over(args[4], connections+reservedConnections+1) {
-		return smtpTwinReply(int64(3), untilTomorrow, day, "connections_per_day", ""), nil
+		return smtpTwinReply(int64(3), untilTomorrow, day, "connections_per_day", strconv.FormatInt(connections+reservedConnections, 10)), nil
 	}
 	debitedRecipients, err := smtpTwinHashNumber(call, key, fmt.Sprintf("r:%d", day))
 	if err != nil {
 		return nil, err
 	}
 	if over(args[5], debitedRecipients+reservedRecipients+recipients) {
-		return smtpTwinReply(int64(3), untilTomorrow, day, "recipients_per_day", ""), nil
+		return smtpTwinReply(int64(3), untilTomorrow, day, "recipients_per_day", strconv.FormatInt(debitedRecipients+reservedRecipients, 10)), nil
 	}
 	bytes, err := smtpTwinHashNumber(call, key, fmt.Sprintf("b:%d", day))
 	if err != nil {
 		return nil, err
 	}
 	if args[8] != -1 && args[8] <= bytes {
-		return smtpTwinReply(int64(3), untilTomorrow, day, "bytes_per_day", ""), nil
+		return smtpTwinReply(int64(3), untilTomorrow, day, "bytes_per_day", strconv.FormatInt(bytes, 10)), nil
 	}
 	burstField := ""
 	if burst := args[9]; burst != -1 {
@@ -226,7 +226,7 @@ func smtpQuotaReserveTwin(call *FakeRedisScriptCall) (*sidecar.RedisReply, error
 			return nil, err
 		}
 		if burst < used+1 {
-			return smtpTwinReply(int64(3), (index+1)*window-now, day, "burst", ""), nil
+			return smtpTwinReply(int64(3), (index+1)*window-now, day, "burst", strconv.FormatInt(used, 10)), nil
 		}
 		if _, err := smtpTwinHashAdd(call, key, burstField, 1); err != nil {
 			return nil, err

@@ -37,6 +37,10 @@ type HarnessAgentState struct {
 	// the context's tokens and the model's window: the session pill's share and the Compact screen's figure
 	ContextTokens int64 `json:"context_tokens,omitempty"`
 	ContextWindow int64 `json:"context_window,omitempty"`
+	// for a helper, the agent that leads its session here, by its id, also once that one closed; "" for one that leads
+	Session string `json:"session,omitempty"`
+	// its session is open elsewhere, in a connected harness or in another device's, so it is none of this Harness's
+	SessionElsewhere bool `json:"session_elsewhere,omitempty"`
 }
 
 // Every open agent's state, oldest first.
@@ -49,6 +53,7 @@ func (self *Harness) AgentStates(ctx context.Context) []*HarnessAgentState {
 	for _, agent := range agents {
 		tokens, window := HarnessAgentContext(ctx, agent)
 		activity, _ := self.RunActivityState(agent.Id(), agent.Run().Id())
+		session, elsewhere := harnessAgentSession(agent)
 		states = append(states, &HarnessAgentState{
 			RunActivity:     activity,
 			Task:            HarnessAgentTask(agent),
@@ -64,9 +69,34 @@ func (self *Harness) AgentStates(ctx context.Context) []*HarnessAgentState {
 			Tainted:         agent.Run().Tainted(),
 			ContextTokens:   tokens,
 			ContextWindow:   window,
+			Session:         session, SessionElsewhere: elsewhere,
 		})
 	}
 	return states
+}
+
+// HarnessAgentState's Session and SessionElsewhere of agent.
+func harnessAgentSession(agent HarnessAgent) (string, bool) {
+	opened, ok := agent.(*harnessAgent)
+	if !ok {
+		return "", false
+	}
+	session := ""
+	if opened.rootId != (Id{}) {
+		session = opened.rootId.String()
+	}
+	return session, opened.sessionElsewhere
+}
+
+// How many sessions of this Harness states are of: a session counts once, however many agents it has.
+func HarnessSessionCount(states []*HarnessAgentState) int {
+	sessions := map[string]bool{}
+	for _, state := range states {
+		if state != nil && !state.SessionElsewhere {
+			sessions[cmp.Or(state.Session, state.Agent)] = true
+		}
+	}
+	return len(sessions)
 }
 
 // One run's work as a view draws it. The plan and its numeric progress share the report's revision. The activity is a
