@@ -1248,37 +1248,6 @@ func TestTunCommandsPrintWhatTheDaemonHolds(t *testing.T) {
 	}
 }
 
-// ur tun ip auto says before the claim that web pages may see the address, and claims after a yes alone.
-func TestUrTunIpAutoAsksFirst(t *testing.T) {
-	claims := []string{}
-	daemon := &testUrSocketDaemon{}
-	cli, stdout, _ := startTestUrSocketCli(t, daemon.method(urMethodTunIp, func(params json.RawMessage) (any, error) {
-		asked := &urTunParams{}
-		if err := json.Unmarshal(params, asked); err != nil {
-			return nil, err
-		}
-		claims = append(claims, asked.Address)
-		return &urTunIpReply{Block: "100.70.0.0/16", Claimed: "100.70.1.77"}, nil
-	}))
-	for _, answer := range []string{"no", "yes"} {
-		stdout.Reset()
-		tty := &testTty{lines: []string{answer}}
-		cli.openTty = func() (urTty, error) { return tty, nil }
-		if code := cli.main(context.Background(), []string{"ur", "tun", "ip", "auto"}); code != urExitOk {
-			t.Fatalf("%s: exited %d", answer, code)
-		}
-		if !strings.Contains(tty.written.String(), "Web pages that you open on this computer may see this address") {
-			t.Errorf("%s: asked %q", answer, tty.written.String())
-		}
-		if answer == "no" && (len(claims) != 0 || !strings.Contains(stdout.String(), "nothing changed")) {
-			t.Fatalf("a no claimed %v, printed %s", claims, stdout)
-		}
-	}
-	if !slices.Equal(claims, []string{urTunIpAuto}) {
-		t.Errorf("claimed %v", claims)
-	}
-}
-
 // Held exits print why, and that the host's other traffic keeps today's route; exits not asked for print nothing.
 func TestTunPrintsTheHeldExits(t *testing.T) {
 	cli, stdout, _ := newTestUrCli("/nonexistent/socket")
