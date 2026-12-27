@@ -122,8 +122,6 @@ const (
 	StorageMoveBlockedUpdate = "update"
 	// A device that isn't even paired stands in nobody's log, and would lose its AI.
 	StorageMoveBlockedLetIn = "let_in"
-	// This device isn't an admin of a repo, and the named one is.
-	StorageMoveBlockedRepoAdmin = "repo_admin"
 	// No space here for the second copy of the largest repo.
 	StorageMoveBlockedRoom = "room"
 	// Another migration isn't finished.
@@ -198,6 +196,8 @@ type StorageTeamLook struct {
 	Others []StorageTeamDevice
 	// The paired devices that the yes gives full access, exactly these.
 	LetIn []StorageTeamDevice
+	// Whose folders stay on this device until their own devices have moved them.
+	Stays []*StorageStaysMember
 	// Another admin has to sign too.
 	NeedsSecond bool
 	// The space that is missing here (Blocked room), 0 for not known.
@@ -205,6 +205,11 @@ type StorageTeamLook struct {
 	// "" where it can be made, else a StorageMoveBlocked and the device that is about.
 	Blocked     string
 	BlockedName string
+}
+
+// Whether the yes makes this device an admin of what the person's other devices made, which the page says before it.
+func (self *StorageTeamLook) JoinsAdmins() bool {
+	return slices.ContainsFunc(self.Repos, (*SidecarMigrationRepo).JoinsAdmins)
 }
 
 // The move itself, by the engine of the store that this device holds, which owns the record. Each call ends soon after
@@ -612,7 +617,8 @@ func (self *StorageMoves) Look(ctx context.Context) (*StorageTeamLook, error) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			if previous := self.look; previous != nil && look.Blocked == "" && previous.Blocked == "" &&
-				storageTeamDevicesEqual(look.LetIn, previous.LetIn) && storageTeamDevicesEqual(look.Others, previous.Others) {
+				storageTeamDevicesEqual(look.LetIn, previous.LetIn) && storageTeamDevicesEqual(look.Others, previous.Others) &&
+				storageStaysEqual(look.Stays, previous.Stays) && look.JoinsAdmins() == previous.JoinsAdmins() {
 				// the offer keeps its id while the person reads it. With other devices it is another offer, which a yes to the
 				// first one doesn't start: the yes gives exactly the devices that the page named full access
 				look.MigrationId = previous.MigrationId
@@ -1549,12 +1555,12 @@ func storageMoveReportOf(migration *SidecarMigration, wait StorageMoveWait) Stor
 	}
 	if migration.fromServers() {
 		// nothing is freed there before all of it has arrived, so what counts is what is here
-		report.Home, report.RepoCount, report.ByteCount = true, int64(len(migration.Repos)), migration.ByteCount
+		report.Home, report.RepoCount, report.ByteCount = true, int64(len(migration.MovingRepos())), migration.ByteCount
 		report.MovedRepoCount, report.MovedByteCount = migration.HomeProgress()
 		report.MovedRepoCount, report.MovedByteCount = min(report.MovedRepoCount, report.RepoCount), min(report.MovedByteCount, report.ByteCount)
 		return report
 	}
-	for _, repo := range migration.Repos {
+	for _, repo := range migration.MovingRepos() {
 		report.RepoCount += 1
 		report.ByteCount += repo.ByteCount
 		if repo.Step == SidecarMigrationStepFreed {

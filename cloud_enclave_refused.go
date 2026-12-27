@@ -109,6 +109,9 @@ func (self *CloudStackRecord) dropMadeDisk() {
 
 // See CloudEnclaveVm: the VM, and its data disk where the file's comment lets it go. An error means the VM stands.
 func (self *cloudEnclaveStackVm) DeleteVm(ctx context.Context) error {
+	if self.stops {
+		return self.adapter.Stop(ctx, self.record.Resources)
+	}
 	disks, made := self.madeDisk(ctx)
 	if err := self.deleter.DeleteVm(ctx, self.record.Resources); err != nil {
 		return err

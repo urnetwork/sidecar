@@ -41,6 +41,8 @@ type DaemonStoragePlace struct {
 	Enclave  bool   `json:"enclave,omitempty"`
 	// The move makes it an admin of what only the person's other devices administer, for good.
 	JoinsAdmins bool `json:"joins_admins,omitempty"`
+	// Whose folders stay where the storage is now, until a device of theirs has moved them.
+	Stays []*StorageStaysMember `json:"stays,omitempty"`
 	// Why it can't be chosen now, "" for it can.
 	Blocked string `json:"blocked,omitempty"`
 	// When it was last heard from, in unix milliseconds, 0 for not known.
@@ -118,14 +120,15 @@ func (self *daemonStorageJobs) lookHome(ctx context.Context, running *Sidecar, d
 		Blocked: look.Blocked, BlockedName: look.BlockedName, NeedByteCount: look.NeedByteCount, NeedsSecond: look.NeedsSecond,
 	}
 	reply.Migration = newDaemonStorageMigration(&StorageMigrationJobState{Migration: &SidecarMigration{
-		MigrationId: look.MigrationId, State: SidecarMigrationPending, Source: look.Source, Repos: look.Repos,
+		MigrationId: look.MigrationId, State: SidecarMigrationPending, Source: look.Source, Repos: StorageMovingRepos(look.Repos),
 		ByteCount: look.ByteCount, RoomByteCount: -1, Estimate: look.Estimate, Whole: true,
 	}}, daemonStorageDriver(running))
-	reply.Migration.Direction, reply.Migration.RepoCount = string(look.Direction), len(look.Repos)
+	reply.Migration.Direction, reply.Migration.RepoCount = string(look.Direction), len(reply.Migration.Repos)
+	reply.Migration.StaysDeleteTime = running.StorageStaysDeleteTime(look.Source)
 	for _, place := range look.Places {
 		row := &DaemonStoragePlace{
 			ClientId: place.ClientId, Name: place.Name, This: place.This, Phone: place.Phone, Browser: place.Browser,
-			Enclave: place.Enclave, JoinsAdmins: place.JoinsAdmins, Blocked: place.Blocked,
+			Enclave: place.Enclave, JoinsAdmins: place.JoinsAdmins, Stays: place.Stays, Blocked: place.Blocked,
 		}
 		if !place.HeardAt.IsZero() {
 			row.HeardAtMs = place.HeardAt.UnixMilli()
@@ -181,8 +184,8 @@ func (self *daemonStorageJobs) showHome(running *Sidecar, migration *SidecarMigr
 	view := running.StorageMoves().View(migration.MigrationId)
 	repoCount, byteCount := migration.HomeProgress()
 	wire.Direction, wire.Phase, wire.CanCancel = string(migration.Home.Direction), string(migration.Home.Stage), migration.HomeCancels()
-	wire.WaitsFor, wire.Running = string(view.WaitsFor), view.Active
-	wire.RepoCount = len(migration.Repos)
+	wire.WaitsFor, wire.Running, wire.Stays = string(view.WaitsFor), view.Active, running.StorageStays(migration)
+	wire.StaysDeleteTime, wire.RepoCount = running.StorageStaysDeleteTime(migration.Source), len(migration.MovingRepos())
 	wire.FinishedRepoCount, wire.FinishedByteCount = int(repoCount), byteCount
 	wire.InApp = self.inApp
 }

@@ -38,8 +38,8 @@ type CloudInviteMinter interface {
 	MintCloudInvite(ctx context.Context, lifetime time.Duration) (*AuthKey, error)
 }
 
-// Additional authority for the network's indexer enclave. Its two tags come from the approved enclave id.
-// A device with only ordinary member authority cannot implement this with its client token.
+// Additional authority for the network's indexer enclave. Its two tags come from the approved enclave id. An ordinary
+// member's device has none: the server gives such a key to an Owner's or Admin's alone (cloudDeviceInviteMinter).
 type CloudIndexerInviteMinter interface {
 	MintCloudIndexerInvite(ctx context.Context, lifetime time.Duration, enclaveId Id) (*AuthKey, error)
 }

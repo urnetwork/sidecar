@@ -230,7 +230,7 @@ func daemonCloudNextMethod(name string, backends *DaemonCloudBackends, next func
 			if err := decodeDaemonSocketParams(call, params); err != nil {
 				return nil, err
 			}
-			return wizard.labeled(wizard.create(ctx, next(params.StackId), call.daemon.launchCloudCreate))
+			return wizard.labeled(wizard.create(daemonCloudUnlock(ctx, call), next(params.StackId), call.daemon.launchCloudCreate))
 		},
 	}
 }
@@ -248,7 +248,7 @@ func daemonCloudStartMethod(backends *DaemonCloudBackends) *DaemonMethod {
 			if err := decodeDaemonSocketParams(call, params); err != nil {
 				return nil, err
 			}
-			return &DaemonCloudDoneReply{Done: true}, wizard.start(ctx, params.StackId, call.daemon.launchCloudCreate)
+			return &DaemonCloudDoneReply{Done: true}, wizard.start(daemonCloudUnlock(ctx, call), params.StackId, call.daemon.launchCloudCreate)
 		},
 	}
 }
@@ -256,7 +256,7 @@ func daemonCloudStartMethod(backends *DaemonCloudBackends) *DaemonMethod {
 // The cloud methods over backends.
 func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
 	picks := newDaemonCloudPicks()
-	return append(daemonCloudComparisonMethods(backends), []*DaemonMethod{
+	return append(append(daemonCloudComparisonMethods(backends), daemonEnclaveStoreMethods(backends)...), []*DaemonMethod{
 		daemonCloudMethod(DaemonMethodCloudClouds, false, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
 			return wizard.Clouds(), nil
 		}),

@@ -252,6 +252,8 @@ type CloudStackRead struct {
 	vaultId    Id
 	memberId   Id
 	sidecarId  Id
+	// the count of this device's kept copy that was read in the vault's place, 0 for the vault's (enclave_store_reopen_kept.go)
+	kept uint64
 }
 
 // A stack's record as a device of the member wrote it that counts no longer: it was removed, say. Nobody has judged it
@@ -286,6 +288,9 @@ type CloudVaultStackStoreArgs struct {
 	Alarm func(alarm *RecordAlarm)
 	// Nil is DefaultCloudSettings.
 	Settings *CloudSettings
+	// this device's copy of the record of the enclave that holds the network's storage, nil for none
+	// (enclave_store_reopen_kept.go)
+	holder *enclaveHolderStacks
 }
 
 // The member vault's stack records. Safe for concurrent use.
@@ -342,6 +347,14 @@ func (self *cloudVaultStackStore) place() (*enclaveSettingsPlace, error) {
 // The stack's record as this sidecar reads it now: the newest version a member's device wrote. A read that the vault's
 // other writers overtook is made again (evsReadAgain): what the person does with the stack would end on it.
 func (self *cloudVaultStackStore) Read(ctx context.Context, stackId Id) (*CloudStackRead, error) {
+	if self.args.holder != nil {
+		return self.args.holder.read(ctx, self, stackId)
+	}
+	return self.readVault(ctx, stackId)
+}
+
+// Read, from the vault.
+func (self *cloudVaultStackStore) readVault(ctx context.Context, stackId Id) (*CloudStackRead, error) {
 	return evsReadAgain(ctx, self.settings.StackReadAttemptCount, func() (*CloudStackRead, error) {
 		return self.readOnce(ctx, stackId)
 	})
@@ -549,6 +562,9 @@ func (self *cloudVaultStackStore) Write(ctx context.Context, read *CloudStackRea
 	}
 	if place.vaultId != read.vaultId {
 		return nil, cloudRefusal(CloudCodeConflict, "a read of another vault")
+	}
+	if holder := self.args.holder; holder != nil && (read.kept != 0 || holder.starts(record)) {
+		return holder.write(read, record)
 	}
 	write := &EvsPathWrite{Path: CloudStackPath(read.StackId), IfBaseVersion: &read.base, IfPushId: evsNamedPush(read.basePushId)}
 	var data []byte

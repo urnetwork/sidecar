@@ -52,8 +52,22 @@ func (self *storageUpgradeRun) homeEmpty(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	return storageHomeEmpty(ctx, cluster, func(repoId Id) (bool, error) {
+		if repo := self.migration.repo(repoId); repo != nil && repo.Stays != nil {
+			// another member's device brings it, or somebody makes a device its admin
+			return true, nil
+		}
+		tip, err := self.held.service.sequencer.Tip(ctx, self.held.service.networkId)
+		// a log of this device's behind the store's names it to no look (takeRepos), and the next look finds it
+		return err == nil && self.lookedPin.GetVersion() < tip.GetVersion(), err
+	})
+}
+
+// homeEmpty of the store at cluster. known says whether a repo that is in use there has its own way from it.
+func storageHomeEmpty(ctx context.Context, cluster BlobCluster, known func(repoId Id) (bool, error)) (bool, error) {
 	for after, more := "", true; more; {
 		var infos []*BlobInfo
+		var err error
 		if infos, more, err = cluster.List(ctx, EvsRepoObjectKeyPrefix, after, storageUpgradeRepoListCount); err != nil {
 			return false, err
 		}
@@ -80,14 +94,8 @@ func (self *storageUpgradeRun) homeEmpty(ctx context.Context) (bool, error) {
 			case protocol.EvsRepoState_EVS_REPO_DELETED, protocol.EvsRepoState_EVS_REPO_SHREDDING:
 				return false, nil
 			default:
-				// the log named it to no look (takeRepos)
-				tip, err := self.held.service.sequencer.Tip(ctx, self.held.service.networkId)
-				if err != nil {
+				if waits, err := known(repoId); err != nil || waits {
 					return false, err
-				}
-				if self.lookedPin.GetVersion() < tip.GetVersion() {
-					// this device's log is behind the store's, and the next look finds it
-					return false, nil
 				}
 				// nothing says where it belongs
 				return false, fmt.Errorf("%w: repo %s is still in use on this device", ErrStorageMigrationState, repoId)
