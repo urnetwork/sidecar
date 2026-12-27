@@ -114,6 +114,8 @@ var (
 		"the approval for this can't be used, and nothing was sent: it ran out, was taken back, or the network's rules refuse the action", false)
 	errMcpDeviceRepeated = NewMcpError(McpCodeRefused,
 		"the approval for exactly this was used a moment ago. If you want it done once more, ask again in a minute", true)
+	errMcpDeviceMarks = NewMcpError(McpCodeRefused,
+		"your session has read private or limited content since this run started, and the run isn't held to that: nothing was sent. Start another run for what comes next", false)
 	errMcpDeviceUnavailable = NewMcpError(McpCodeUnavailable,
 		"this device can't reach your person's other devices now, and nothing was started: try again, or run it here", true)
 	errMcpDeviceUnheard = NewMcpError(McpCodeFailed,
@@ -162,6 +164,8 @@ func mcpDeviceRunError(err error) error {
 		return errMcpDeviceBudget
 	case sidecar.HarnessRemoteSubagentRepeated:
 		return errMcpDeviceRepeated
+	case sidecar.HarnessRemoteSubagentMarks:
+		return errMcpDeviceMarks
 	case sidecar.HarnessRemoteSubagentUnapproved:
 		if remote.Reason == sidecar.SidecarRefusalDenied {
 			return errMcpDeviceDenied

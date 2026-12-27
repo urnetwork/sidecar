@@ -105,6 +105,7 @@ var approvalWordedNotes = map[string]bool{
 	ApprovalNoteDoesScheduled:       true, ApprovalNoteDoesSendMail: true, ApprovalNoteDoesMailAgain: true, ApprovalNoteDoesCreateAddress: true,
 	ApprovalNoteDoesUnsubscribe: true, ApprovalNoteDoesMailUnverified: true, ApprovalNoteDoesOpenAddress: true,
 	ApprovalNoteDoesSendEnclave: true, ApprovalNoteDoesSendMember: true, ApprovalNoteDoesSendDevice: true,
+	ApprovalNoteDoesStartDevice: true, ApprovalNoteDoesStartEnclave: true,
 	ApprovalNoteDoesAttachedTask: true, ApprovalNoteDoesCallService: true, ApprovalNoteDoesSendReviewed: true,
 	ApprovalNoteDoesSetRecord: true, ApprovalNoteDoesDeleteRecord: true, ApprovalNoteDoesRaiseBudget: true,
 	ApprovalNoteDoesWriteEvents: true, ApprovalNoteDoesInternetOpen: true, ApprovalNoteDoesInternetExits: true,

@@ -133,7 +133,16 @@ func (self *Harness) StartSubagent(ctx context.Context, start *HarnessSubagentSt
 	}
 	// the Harness's own profile: local on a device, enclave in the MCP enclave's Harness
 	spec := &HarnessAgentSpec{Model: start.Model, Asker: asker, BillingAgentId: asker.AgentId}
-	agent, err := self.NewAgent(ctx, spec)
+	// the run answers to the asking run's marks, as SubagentModelCheck has it: marks that don't read are every mark
+	marks := HarnessMark(0)
+	if asker.RunId != nil {
+		if names, err := self.runs.Marks(*asker.RunId); err != nil {
+			marks = harnessMarkAll
+		} else {
+			marks = HarnessMarkOf(names)
+		}
+	}
+	agent, err := self.startAgent(ctx, spec, &harnessAgentStart{marks: marks})
 	if err != nil {
 		return nil, err
 	}

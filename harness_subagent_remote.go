@@ -425,14 +425,9 @@ func (self *HarnessRemoteSubagent) start(ctx context.Context, model string, task
 			self.budget.release()
 		}
 	}()
-	marks := HarnessMark(0)
-	if self.asker.RunId != nil {
-		names, err := h.runs.Marks(*self.asker.RunId)
-		if err != nil {
-			h.logRemoteSubagent("the asking run's marks", err)
-			return &HarnessRemoteSubagentError{Code: HarnessRemoteSubagentUnavailable}
-		}
-		marks = HarnessMarkOf(names)
+	marks, err := self.askerMarks()
+	if err != nil {
+		return err
 	}
 	agent, err := h.startAgent(ctx, &HarnessAgentSpec{Model: model, Asker: self.asker, BillingAgentId: self.asker.AgentId,
 		Budget: &HarnessBudget{RunNanoUsd: limit}}, &harnessAgentStart{carries: self, marks: marks})
@@ -695,14 +690,43 @@ func HarnessRemoteSteerUnheard(err error) bool {
 	return errors.As(err, &unheard)
 }
 
+// The marks of the run that asks, as its file has them now; none for a session with no run.
+func (self *HarnessRemoteSubagent) askerMarks() (HarnessMark, error) {
+	if self.asker.RunId == nil {
+		return 0, nil
+	}
+	names, err := self.harness.runs.Marks(*self.asker.RunId)
+	if err != nil {
+		self.harness.logRemoteSubagent("the asking run's marks", err)
+		return 0, &HarnessRemoteSubagentError{Code: HarnessRemoteSubagentUnavailable}
+	}
+	return HarnessMarkOf(names), nil
+}
+
+// Whether what the session has read may still go to the child, whose calls are held to the marks it started with.
+func (self *HarnessRemoteSubagent) marksHold() error {
+	marks, err := self.askerMarks()
+	if err != nil {
+		return err
+	}
+	if marks&^self.child.offer.Marks != 0 {
+		return &HarnessRemoteSubagentError{Code: HarnessRemoteSubagentMarks}
+	}
+	return nil
+}
+
 // Steers the run, or with followUp follows up once it has no more work: a kind 24 of the call that asks for it, naming
 // the device and the whole text, and nil once the other device has it. *ApprovalPendingError while the person decides.
+// Refused where the asking run has a mark that the child doesn't have, before the person is asked and again as it goes.
 func (self *HarnessRemoteSubagent) Steer(ctx context.Context, text string, followUp bool, authorize HarnessRemoteSubagentAuthorize) error {
 	if strings.TrimSpace(text) == "" || authorize == nil {
 		return ErrHarnessSubagentInvalid
 	}
 	if self.isOver() {
 		return errHarnessRemoteSubagentOver
+	}
+	if err := self.marksHold(); err != nil {
+		return err
 	}
 	fields := &protocol.SendFields{TargetAgentId: self.child.registration.Agent.Bytes(), Text: text, Mode: harnessRemoteSteerMode}
 	if followUp {
@@ -713,6 +737,9 @@ func (self *HarnessRemoteSubagent) Steer(ctx context.Context, text string, follo
 		return err
 	}
 	use := &harnessRemoteSubagentUse{action: action, run: func(ctx context.Context) error {
+		if err := self.marksHold(); err != nil {
+			return err
+		}
 		say := &harnessRemoteSay{harnessAskedSay: harnessAskedSay{Text: text, FollowUp: followUp}, done: make(chan error, 1)}
 		self.stateLock.Lock()
 		if self.over {

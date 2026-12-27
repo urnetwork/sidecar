@@ -227,6 +227,16 @@ func TestHarnessRemoteSubagentRunsOnceItIsApproved(t *testing.T) {
 	if err := subagent.Steer(t.Context(), "in two lines", false, world.authorize); err != nil {
 		t.Fatal(err)
 	}
+
+	// once the asking run has read what the child isn't held to, nothing it says goes there and nobody is asked
+	if err := world.left.runs.Mark(t.Context(), *world.asker.RunId, HarnessMarkPrivate.Names()[0]); err != nil {
+		t.Fatal(err)
+	}
+	asked := len(world.actions)
+	if err := subagent.Steer(t.Context(), "in one line", false, world.authorize); !errors.As(err, &refused) ||
+		refused.Code != HarnessRemoteSubagentMarks || len(world.actions) != asked {
+		t.Fatalf("a steer from a run that has read more: %v, %d questions", err, len(world.actions)-asked)
+	}
 	close(release)
 	progress := world.end(subagent)
 	if progress.State != HarnessSubagentDone || progress.Result != "the summary" || progress.StopReason != HarnessStopEnded {
@@ -236,7 +246,7 @@ func TestHarnessRemoteSubagentRunsOnceItIsApproved(t *testing.T) {
 	for _, message := range (<-world.right.router.called).Messages {
 		said += message.Text()
 	}
-	if !strings.Contains(said, "in two lines") || strings.Contains(said, "in three lines") {
+	if !strings.Contains(said, "in two lines") || strings.Contains(said, "in three lines") || strings.Contains(said, "in one line") {
 		t.Fatal("the run heard another steer than the approved one")
 	}
 	if room := world.budgets.ledger.Room(world.agentBudget()); world.budgets.holds() != 0 || room != before-12000 {

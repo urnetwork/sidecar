@@ -51,6 +51,8 @@ const (
 	ApprovalNoteDoesSendEnclave  = "does_send_enclave"
 	ApprovalNoteDoesSendMember   = "does_send_member"
 	ApprovalNoteDoesSendDevice   = "does_send_device"
+	ApprovalNoteDoesStartDevice  = "does_start_device"
+	ApprovalNoteDoesStartEnclave = "does_start_enclave"
 	ApprovalNoteDoesAttachedTask = "does_attached_task"
 	ApprovalNoteDoesCallService  = "does_call_service"
 	ApprovalNoteDoesSendReviewed = "does_send_reviewed"
@@ -127,6 +129,8 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesSendEnclave:     "This goes into the enclave named here.",
 	ApprovalNoteDoesSendMember:      "This goes to another member's agent.",
 	ApprovalNoteDoesSendDevice:      "This goes to the device named here.",
+	ApprovalNoteDoesStartDevice:     "An agent starts on the device named here. It works with that device’s files and programs until the task is done.",
+	ApprovalNoteDoesStartEnclave:    "An agent starts in the enclave named here. It works with that enclave’s files and programs until the task is done.",
 	ApprovalNoteDoesAttachedTask:    "The whole task goes to a session on that device. It runs on your plan, with that device's permissions.",
 	ApprovalNoteDoesCallService:     "This goes to a service you connected, as your account.",
 	ApprovalNoteDoesSendReviewed:    "The reviewer didn't pass this. If you approve, it still needs any other approval it usually needs.",
@@ -266,11 +270,15 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		case action.GetDeviceAction() != nil:
 			add(ApprovalNoteDoesAttachedTask, true)
 		case action.GetEnclave() != nil:
-			add(ApprovalNoteDoesSendEnclave, true)
+			starts := action.GetTool() == HarnessToolAgentLaunch
+			add(ApprovalNoteDoesStartEnclave, starts)
+			add(ApprovalNoteDoesSendEnclave, !starts)
 		case len(action.GetSend().GetTargetMemberId()) != 0:
 			add(ApprovalNoteDoesSendMember, true)
 		default:
-			add(ApprovalNoteDoesSendDevice, true)
+			starts := action.GetTool() == HarnessToolAgentLaunch
+			add(ApprovalNoteDoesStartDevice, starts)
+			add(ApprovalNoteDoesSendDevice, !starts)
 		}
 	case SidecarActionServiceWrite:
 		add(ApprovalNoteDoesCallService, true)

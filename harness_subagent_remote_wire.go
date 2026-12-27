@@ -49,6 +49,9 @@ const (
 	HarnessRemoteSubagentUnapproved = "not_approved"
 	// This very task was let go a moment ago, or is being started by another call: its one use is taken.
 	HarnessRemoteSubagentRepeated = "repeated"
+	// The asking session has read private or limited content since the start, which the run isn't held to: its text
+	// doesn't go there any more.
+	HarnessRemoteSubagentMarks = "marks"
 	// This device can't reach others now, or could not begin the run's record.
 	HarnessRemoteSubagentUnavailable = "unavailable"
 )

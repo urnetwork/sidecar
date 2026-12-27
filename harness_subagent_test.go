@@ -23,6 +23,12 @@ func TestHarnessSubagentStartsTaintedNamingItsAsker(t *testing.T) {
 	world := newHarnessTestWorld(t, router, nil, nil)
 	askerAgentId, askerRunId := NewId(), NewId()
 	asker := &RunAsker{Agent: "builder", AgentId: &askerAgentId, Harness: "claude", RunId: &askerRunId, Depth: 1}
+	if err := world.runs.Create(ctx, &RunFile{RunId: askerRunId, Harness: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.runs.Mark(ctx, askerRunId, HarnessMarkPrivate.Names()[0]); err != nil {
+		t.Fatal(err)
+	}
 
 	release := make(chan struct{})
 	router.script(&harnessScriptedCall{events: harnessTextCall("the summary").events, release: release})
@@ -30,6 +36,10 @@ func TestHarnessSubagentStartsTaintedNamingItsAsker(t *testing.T) {
 		Task: "summarize the release notes"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// it is held to what its asker has read
+	if marks, err := world.runs.Marks(subagent.RunId()); err != nil || HarnessMarkOf(marks) != HarnessMarkPrivate {
+		t.Fatalf("the subagent's marks: %v, %v", marks, err)
 	}
 
 	// its run starts tainted, whatever its asker's taint, and its file names the asking session
