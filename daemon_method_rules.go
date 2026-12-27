@@ -473,6 +473,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"enclave.change_plan":               methodAsksAncestry | methodPersonOnly,
 	"enclave.egress":                    methodAsksAncestry | methodConfirm,
 	"enclave.egress_plan":               methodAsksAncestry | methodPersonOnly,
+	"enclave.egress_status":             methodAsksAncestry | methodPersonOnly,
 	"enclave.held":                      methodAsksAncestry | methodPersonOnly,
 	"enclave.indexer_shape":             methodPlain,
 	"enclave.keeper":                    methodAsksAncestry | methodConfirm,

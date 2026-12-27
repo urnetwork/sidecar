@@ -141,7 +141,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"tls.name_choices",
 		"tls.name_check", "tls.name_forget", "tls.name_link", "tls.name_publish", "tls.name_stop", "tls.names", "tls.publish",
 		// plans of the person's own acts
-		"calendar.link.check", "enclave.again_offer", "enclave.again_wait", "enclave.change_plan", "enclave.egress_plan", "enclave.held", "enclave.keeper_plan",
+		"calendar.link.check", "enclave.again_offer", "enclave.again_wait", "enclave.change_plan", "enclave.egress_plan", "enclave.egress_status", "enclave.held", "enclave.keeper_plan",
 		"enclave.launch_plan", "mail.indexer_plan",
 	},
 	daemonNeedsNoYesProof: {

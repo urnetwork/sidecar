@@ -58,18 +58,20 @@ const (
 // IPv6's and ICMP's numbers the translator reads and writes (RFC 8200, RFC 4443, RFC 792).
 const (
 	bridgeIpv6HeaderByteCount = 40
-	bridgeIpv6NextFragment    = 44
-	bridgeProtocolIcmpv6      = 58
-	bridgeFragmentByteCount   = 8
-	bridgeIcmpv6EchoRequest   = 128
-	bridgeIcmpv6EchoReply     = 129
-	bridgeIcmpv6Unreachable   = 1
-	bridgeIcmpv6TooBig        = 2
-	bridgeIcmpv6TimeExceeded  = 3
-	bridgeIcmpv4EchoRequest   = 8
-	bridgeIcmpv4EchoReply     = 0
-	bridgeIcmpv4Unreachable   = 3
-	bridgeIcmpv4TimeExceeded  = 11
+	// the destination's first byte
+	bridgeIpv6DestinationOffset = 24
+	bridgeIpv6NextFragment      = 44
+	bridgeProtocolIcmpv6        = 58
+	bridgeFragmentByteCount     = 8
+	bridgeIcmpv6EchoRequest     = 128
+	bridgeIcmpv6EchoReply       = 129
+	bridgeIcmpv6Unreachable     = 1
+	bridgeIcmpv6TooBig          = 2
+	bridgeIcmpv6TimeExceeded    = 3
+	bridgeIcmpv4EchoRequest     = 8
+	bridgeIcmpv4EchoReply       = 0
+	bridgeIcmpv4Unreachable     = 3
+	bridgeIcmpv4TimeExceeded    = 11
 	// ICMPv4 unreachable codes (RFC 792, RFC 1812)
 	bridgeIcmpv4HostUnreachable  = 1
 	bridgeIcmpv4PortUnreachable  = 3
