@@ -346,10 +346,12 @@ type reseedDevice struct {
 	fixture *reseedFixture
 	client  *sidecar.EvsClient
 	mirror  *sidecar.EvsMirrorStore
-	// the reseed calls the engine has served, and the most bytes one call's body held
+	// the calls the engine has served that send history, those that end a ref's re-seed, and the most bytes one call's
+	// body held
 	reseedCallCount    int
+	reseedEndCallCount int
 	reseedMaxByteCount int
-	// When set, sees each reseed call's body, numbered from 1, before the engine serves it, and may change it; true
+	// When set, sees the body of each reseed call that sends history, numbered from 1, before the engine serves it, and may change it; true
 	// loses the engine's answer, the device getting a 503 whose outcome is unknown in its place, as when the answer
 	// never reached it.
 	onReseed func(call int, body *protocol.EvsReseedRequest) bool
@@ -397,23 +399,24 @@ func (self *reseedFixture) device() *reseedDevice {
 	return device
 }
 
-// The engine serves the call, counting the reseed calls and their bodies' bytes, through onReseed when set. Called on
+// The engine serves the call, counting the reseed calls and their bodies' bytes, a history call through onReseed when set. Called on
 // the walk's goroutine alone.
 func (self *reseedDevice) RoundTrip(request *http.Request) (*http.Response, error) {
 	lost := false
 	if strings.HasSuffix(request.URL.Path, "/reseed") {
-		self.reseedCallCount += 1
 		bodyBytes, err := io.ReadAll(request.Body)
 		request.Body.Close()
 		if err != nil {
 			return nil, err
 		}
 		self.reseedMaxByteCount = max(self.reseedMaxByteCount, len(bodyBytes))
-		if self.onReseed != nil {
-			body := &protocol.EvsReseedRequest{}
-			if err := proto.Unmarshal(bodyBytes, body); err != nil {
-				return nil, err
-			}
+		body := &protocol.EvsReseedRequest{}
+		if err := proto.Unmarshal(bodyBytes, body); err != nil {
+			return nil, err
+		}
+		if body.GetEnd() != nil {
+			self.reseedEndCallCount += 1
+		} else if self.reseedCallCount += 1; self.onReseed != nil {
 			lost = self.onReseed(self.reseedCallCount, body)
 			if bodyBytes, err = proto.Marshal(body); err != nil {
 				return nil, err
@@ -508,8 +511,8 @@ func TestReseedReturnsAFileModeRefTwoDevicesWroteWhole(t *testing.T) {
 	device := fixture.device()
 	device.holds(history, 6)
 	ref := device.reseed()
-	if ref.Stopped != nil || ref.MirrorVersion != 6 || ref.Version != 6 || ref.Chain != history.chains[5] || device.reseedCallCount != 6 {
-		t.Fatalf("the walk ended at %d of %d after %d calls, stopped by %v", ref.Version, ref.MirrorVersion, device.reseedCallCount, ref.Stopped)
+	if ref.Stopped != nil || ref.MirrorVersion != 6 || ref.Version != 6 || ref.Chain != history.chains[5] || device.reseedCallCount != 6 || device.reseedEndCallCount != 1 {
+		t.Fatalf("the walk ended at %d of %d after %d calls and %d ends, stopped by %v", ref.Version, ref.MirrorVersion, device.reseedCallCount, device.reseedEndCallCount, ref.Stopped)
 	}
 	head := fixture.head()
 	if head.Version() != 6 || !bytes.Equal(head.Head.GetChain(), history.head.Head.GetChain()) ||
