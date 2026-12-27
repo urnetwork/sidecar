@@ -49,6 +49,32 @@ func TestRepoIsShownFromABrowserByThePersonsPress(t *testing.T) {
 	}
 }
 
+// A new one is asked for the same way, under the name that it gets, and has no id yet. An app is asked nothing here.
+func TestNewRepoIsShownFromABrowserByThePersonsPress(t *testing.T) {
+	test := newTestRepoAccess(t)
+	if err := test.sidecar.confirmNewRepoShown(t.Context(), "invoices"); err != nil {
+		t.Errorf("an app: %v", err)
+	}
+	asked := test.inBrowser(nil)
+	if err := test.sidecar.confirmNewRepoShown(t.Context(), "invoices"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*asked) != 1 || (*asked)[0].Save != HarnessSaveTeamRepository {
+		t.Fatalf("asked %d times: %+v", len(*asked), *asked)
+	}
+	facts := (*asked)[0].Facts
+	if said := testFactTexts(facts); !slices.Contains(said, "act: repository_shown") || !slices.Contains(said, "repository: invoices") {
+		t.Errorf("the sheet says %q", said)
+	}
+	if !slices.ContainsFunc(facts, func(line *ApprovalLine) bool { return line.Id == HarnessSaveFactNetwork }) {
+		t.Error("the sheet doesn't say which Team sees it")
+	}
+	test.inBrowser(errors.New("put away"))
+	if err := test.sidecar.confirmNewRepoShown(t.Context(), "invoices"); !errors.Is(err, ErrSidecarActPresence) {
+		t.Errorf("put away: %v", err)
+	}
+}
+
 // Put away, a repository without a name of the core's, and one that isn't theirs to show: nothing is shown, and for the last
 // two nobody is asked. The page's own name for it never counts.
 func TestRepoIsNotShownWithoutThePersonsPress(t *testing.T) {

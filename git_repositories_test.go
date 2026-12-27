@@ -31,6 +31,9 @@ type testGitRepositoryWorld struct {
 	off        bool
 	unreadable error
 	opens      []*gitRepositoryOpen
+	// the names that the person was asked to show the team, and what they said
+	shows []string
+	says  error
 }
 
 func (self *testGitRepositoryWorld) refresh(ctx context.Context) error { return self.unreadable }
@@ -54,6 +57,11 @@ func (self *testGitRepositoryWorld) private(ctx context.Context, team bool) (git
 }
 
 func (self *testGitRepositoryWorld) hasTeam() bool { return self.team }
+
+func (self *testGitRepositoryWorld) confirmShown(ctx context.Context, name string) error {
+	self.shows = append(self.shows, name)
+	return self.says
+}
 
 func (self *testGitRepositoryWorld) create(ctx context.Context, args *EvsCreateRepoArgs) error {
 	self.stateLock.Lock()
@@ -227,6 +235,39 @@ func TestGitRepositoryForTheTeam(t *testing.T) {
 	}
 	if len(network.asked) != 4 || *network.asked[3].ResumeRepoId != *network.asked[2].proposedRepoId {
 		t.Errorf("%d creations", len(network.asked))
+	}
+}
+
+// The page that asks for one is not taken at its word: the person is asked under the name it gets, before anything of it is
+// made, and a no leaves nothing behind.
+func TestGitRepositoryIsShownToTheTeamByThePersonsYesAlone(t *testing.T) {
+	_, _, network, phone, _ := newTestGitRepositories(t)
+	network.team = true
+	phone.makes(t, "plans")
+	if len(network.shows) != 0 {
+		t.Errorf("asked for one that the team isn't shown: %q", network.shows)
+	}
+	made := len(network.asked)
+	args := &GitRepositoryMakeArgs{Confirmed: true, Name: " Invoices ", Team: true}
+	network.says = ErrSidecarActPresence
+	if _, err := phone.setup.MakeRepository(t.Context(), args); !errors.Is(err, ErrSidecarActPresence) || GitRepositoryRefusalOf(err).Code != GitRepositoryCodeNotConfirmed {
+		t.Errorf("after a no: %v", err)
+	}
+	if len(network.asked) != made || len(phone.lists(t)) != 1 {
+		t.Errorf("a no began one: %d creations, %+v", len(network.asked), phone.lists(t))
+	}
+	network.says = nil
+	view, err := phone.setup.MakeRepository(t.Context(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the name that the person was asked for is the one it has
+	if !slices.Equal(network.shows, []string{"Invoices", "Invoices"}) || view.Name != "Invoices" || !view.Team {
+		t.Errorf("asked for %q and made %+v", network.shows, view)
+	}
+	// "nothing was made" isn't said of one that is begun
+	if refusal := GitRepositoryRefusalOf(errors.Join(ErrGitRepositoryUnfinished, ErrSidecarActPresence)); refusal.Code != GitRepositoryCodeUnfinished {
+		t.Errorf("an unfinished one is %+v", refusal)
 	}
 }
 

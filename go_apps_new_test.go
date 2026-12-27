@@ -66,7 +66,10 @@ func (self *goAppTestRepos) private(ctx context.Context, team bool) (gitReposito
 	return gitRepositoryMarked, self.privateErr
 }
 
-func (self *goAppTestRepos) hasTeam() bool                       { return false }
+func (self *goAppTestRepos) hasTeam() bool { return false }
+func (self *goAppTestRepos) confirmShown(ctx context.Context, name string) error {
+	return errors.New("a page of an agent's is never the team's")
+}
 func (self *goAppTestRepos) open() ([]*gitRepositoryOpen, error) { return nil, nil }
 func (self *goAppTestRepos) address(repoId Id) string            { return "" }
 
