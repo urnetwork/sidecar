@@ -128,10 +128,6 @@ type ProgramTemplatePreview struct {
 // Missing provider evidence must never turn into a local shell or a guessed host.
 var ErrProgramTemplateUnavailable = errors.New("template repository or agents' enclave unavailable")
 
-// A model that drafts changes, or that writes a first skill for a library, was asked for while ProgramSettings.EvalDrafts
-// is off. The template installs and measures without one.
-var ErrProgramTemplateDraftsNotYet = errors.New("this version of Sidecar can't have a model draft changes or teach it a library yet: choose no model for drafts (leave out --drafts and --teach)")
-
 // The reader resolves the selected repository, its signed host policy and the task picker's model.
 // The runner opens only the person's enclave. No method takes a model-supplied command.
 type ProgramTemplateHost interface {

@@ -14,10 +14,6 @@ type ProgramSettings struct {
 	importStore programImportStore
 	// Eval-suite runs per arm and task (§41.19), at least three.
 	EvalRunCount int
-	// Whether a model may be chosen that drafts changes or writes a first skill for a library (§54.5, §54.6). Off until
-	// the host of the runs hands a plan its ProgramEvalDraftSources: until then nothing is drafted, so no price is named
-	// and no choice offered, and a model chosen earlier can only be taken away.
-	EvalDrafts bool
 	// Smallest paired benefit required for a draft, expressed as a fraction.
 	EvalMargin float64
 	// Maximum bytes in one rule, model reply or quoted trajectory.

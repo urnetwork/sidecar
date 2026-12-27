@@ -111,9 +111,8 @@ func TestProgramTemplateEnrolledHost(t *testing.T) {
 						t.Fatal(label, "unattributed job")
 					}
 				}
-				// no draft runs, so none has a price, whether or not there is a computer to run the checks on
+				// with no computer to run the checks on, no draft has a price and no library an offer
 				source.offer.RunnerId, source.offer.Runner = Id{}, ""
-				offers := []*ProgramTemplateRepository{repo}
 				if bare, err := open(); local == runner.sidecarId {
 					// an agents' computer reads the offers it is the runner of, and no other
 					if !errors.Is(err, ErrProgramStandingNotCovered) {
@@ -121,18 +120,10 @@ func TestProgramTemplateEnrolledHost(t *testing.T) {
 					}
 				} else if err != nil {
 					t.Fatal(label, err)
-				} else {
-					offers = append(offers, bare)
+				} else if bare.DraftQuote != nil || bare.TeachOffer != nil {
+					t.Fatal(label, "a draft or a library is offered with no computer to measure it on")
 				}
 				source.offer.RunnerId, source.offer.Runner = runner.sidecarId, "guest"
-				for _, repo := range offers {
-					if _, err := repo.DraftQuote("a-model"); !errors.Is(err, ErrProgramTemplateDraftsNotYet) {
-						t.Fatal(label, "a model that drafts", err)
-					}
-					if _, err := repo.TeachOffer("a-library"); !errors.Is(err, ErrProgramTemplateDraftsNotYet) {
-						t.Fatal(label, "a library to teach", err)
-					}
-				}
 				repo.Files["a.go"] = "untrusted"
 				if source.offer.Files["a.go"] != "" {
 					t.Fatal(label, "mutable offer")
