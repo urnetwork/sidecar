@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 )
 
 // The browsers that letting one in signs out are no longer the ones that the person was shown, so nothing was signed: they
@@ -194,6 +195,14 @@ func (self *Sidecar) workerUsesShown(ctx context.Context, workerIds []Id) []Side
 		}
 	}
 	return uses
+}
+
+// A read at the yes failed, so what was read before is shown to nobody again: the next list is of a new read, or none, and the
+// browser gets in with nobody signed out, where the old one would be refused at each yes until it is an hour old.
+func (self *Sidecar) forgetWorkerUsesShown() {
+	self.workerUses.stateLock.Lock()
+	defer self.workerUses.stateLock.Unlock()
+	self.workerUses.readAts, self.workerUses.failedAt = nil, time.Time{}
 }
 
 // The browsers that the act signs out, of stale, the ones that count as closed now: those that the person was shown, or

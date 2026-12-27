@@ -180,6 +180,7 @@ func (self *sidecarAct) AddStaleRevocations(ctx context.Context, memberId Id, ad
 	stale, offered, err := self.sidecar.sidecarStaleWorkers(ctx, self.authority, memberId, admittedId, memberDevice)
 	if err != nil {
 		self.sidecar.log.Infof("[identity]no stale Worker revoked with this admission: %s", err)
+		self.sidecar.forgetWorkerUsesShown()
 	}
 	stale, err = self.sidecar.signedOut(ctx, stale)
 	if err != nil {

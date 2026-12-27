@@ -162,6 +162,16 @@ func TestAReadThatFailsSignsNobodyOut(t *testing.T) {
 	if err := world.approve(WithSignsOutShown(t.Context(), shown.Ids()), approvalId); !errors.Is(err, ErrSidecarSignsOutChanged) {
 		t.Fatalf("a list that can't be read again: %v", err)
 	}
+	// it isn't shown again from what was read before, and the browser gets in
+	if again := world.signsOut(t, approvalId); again != nil {
+		t.Fatalf("shown again %+v", again)
+	}
+	if err := world.approve(WithSignsOutShown(t.Context(), nil), approvalId); err != nil {
+		t.Fatal(err)
+	}
+	if revoked, admitted := world.posted(t); len(revoked) != 0 || !admitted {
+		t.Errorf("signed out %v, let in: %v", revoked, admitted)
+	}
 
 	other := newTestStaleWorld(t, true)
 	other.view.set(other.admitWorker(), true)
