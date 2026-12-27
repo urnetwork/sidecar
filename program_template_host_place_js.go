@@ -10,6 +10,6 @@ func (self *programTemplateSession) at(repository string) ProgramTemplateProvide
 }
 
 // None.
-func (self *programTemplateSession) createPrice(ctx context.Context) uint64 {
-	return 0
+func (self *programTemplateSession) createPrice(ctx context.Context) (uint64, error) {
+	return 0, nil
 }

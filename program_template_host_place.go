@@ -29,16 +29,12 @@ func (self *programTemplateSession) rooms() *templateRoomProvider {
 	return source.templates()
 }
 
-// What the least enclave costs an hour, for the plan of a repository on a git host while the person has none for agents;
-// 0 where none can be made now. The plan waits for an enclave either way.
-func (self *programTemplateSession) createPrice(ctx context.Context) uint64 {
+// What the least enclave costs an hour, for the plan of a repository on a git host while the person has none for agents.
+// Where none can be made now there is no plan either, as for a repository on evs.
+func (self *programTemplateSession) createPrice(ctx context.Context) (uint64, error) {
 	rooms := self.rooms()
 	if rooms == nil {
-		return 0
+		return 0, nil
 	}
-	price, err := rooms.templateCreatePrice(ctx)
-	if err != nil {
-		return 0
-	}
-	return price
+	return rooms.templateCreatePrice(ctx)
 }

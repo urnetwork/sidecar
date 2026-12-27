@@ -51,7 +51,7 @@ harness --stdio--> ur relay          api: enroll, token exchange, /sidecar/*, pu
  forwarding in apps' VPN components    state only (leases, push sequence, verified head and projection
  extension, ur.io pages: wasm (X14)    caches; owner decision 136)
  sidecar traffic: id 21842, e2e,     Community: none of its stores, keys or
-  Required, relay-only (§6)            authorization log (owner decision 816)
+  Required (§6)                        authorization log (owner decision 816)
  storage service, Community (§5.4):
   evs's and gkm's engines on a local
   backend over the device's island or,
@@ -81,7 +81,7 @@ connect: X9 rows per owner decisions 22, 85, 86, 176 (§4.6)
 |---|---|---|---|
 | Control | HTTPS | sidecar → api, sockets, gkm, evs, dns, certs; a Community store's evs, gkm and log routes ride the peer data plane to its holder instead, with no token (owner decision 816) | client JWT, or a 15-min single-audience token evs and gkm verify offline (§7 D-TEAM-8; owner decision 2) |
 | Push | ControlId frames on id 21842, or an HTTPS long-poll; APNs and FCM wakes | resident publishers → clients; §19's sender → phones | hints of server-held state or client-sealed bytes; wakes carry a topic and version (I-3; §6 D-PROTO-5, D-PROTO-8; owner decisions 17, 88) |
-| Peer data | id 21842 RPC, streams | sidecar ⇄ sidecar, edge ⇄ sidecar; on Community, sidecar ⇄ a store's holder over §9's `evs/store` (owner decision 816) | Required, relay-only; Network within a network, its `control` class carrying only HeadCheck and, to a search indexer, remote search (§6 D-PROTO-18, D-PROTO-21; owner decision 175), Service (C9) for edges, FriendsAndFamily for shares; every byte debited (§6 D-PROTO-6, D-PROTO-10; owner decisions 10, 11) |
+| Peer data | id 21842 RPC, streams | sidecar ⇄ sidecar, edge ⇄ sidecar; on Community, sidecar ⇄ a store's holder over §9's `evs/store` (owner decision 816) | Required, relayed, or direct between two devices of one network (`direct_links`; §6 D-PROTO-10); Network within a network, its `control` class carrying only HeadCheck and, to a search indexer, remote search (§6 D-PROTO-18, D-PROTO-21; owner decision 175), Service (C9) for edges, FriendsAndFamily for shares; every relayed byte debited (§6 D-PROTO-6; owner decisions 10, 11) |
 | IP data | connect IP path | sender → target provider | Required links; targets serve only sealed flows; cross-network flows as FriendsAndFamily (§17 D-BRIDGE-5; C18, owner decision 86) |
 | Bulk storage | HTTPS segments and objects; on Community the same routes inside `evs/store` streams, in the peer data plane (D-ARCH-5) | sidecar → evs, gkm → file cluster; on Community sidecar → a holder's storage service → its own disk (owner decision 816) | ciphertext plus the keyed token tree, per-file change history, padded sizes and the push DAG (§11 D-EVS-1; owner decision 2); gkm, ciphertext plus §10.6's ids and sizes (owner decision 115) |
 | Public edges | TCP 443, 8443, 8883, 5671 and 25 in, 25 out; TCP and UDP 53 | visitors, MTAs, resolvers ⇄ edges | TLS ends in the sidecar (X1, X6, X7; §13-§15), except at `rpt.bringyour.com`'s report and role-mail listener, which parses headers and aggregate report data only, seals the raw bytes and persists no plaintext (D-TRUST-4, §2.8 mx-4; §15 D-MAIL-10); DNS is public and signed (owner decisions 69, 109) |
@@ -137,7 +137,7 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
    tags live only in the config repo (owner decision 46)
 4  POST /sidecar/bind: the SidecarIdentityBinding, signed by both keys; without the mark the daemon
    does not start (§5 D-CORE-5, D-CORE-7)
-5  Required, relay-only, id 21842; provides {Network}, adding Service only while it holds a tls/ or
+5  Required, id 21842; provides {Network}, adding Service only while it holds a tls/ or
    smtp/ registration and FriendsAndFamily only while it holds an inbound share (§6 D-PROTO-1,
    D-PROTO-6, D-PROTO-10); PushReset from ControlId, or the HTTPS long-poll (owner decision 17; §6.8)
 6  a SidecarAdmit delta (§7.9): one admin signature admits after a safety-number check (owner
@@ -412,7 +412,7 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
    /16, by default in 100.64/10, and a chosen block must lie in 100.64/10 or RFC 1918 (owner
    decisions 28, 132); private names <client-name>.<net>.<root> resolve on the device (C14; owner
    decision 85)
-5  a link to the fixed target: Network mode, Required, relay-only, one window client, whose
+5  a link to the fixed target: Network mode, Required, one window client, whose
    WindowDelegation, signed by the sender's identity key, or in an app's VPN component by its
    forwarding key (owner decision 197), the contract signer seals unchanged (C13;
    §17.9); the target serves only sealed flows; the contract gate checks reach, and relayed bytes are
@@ -716,7 +716,7 @@ A burn also publishes a null MX at the label, so that a sender elsewhere learns 
    its policy (§8.9; owner decision 816), and keeps that listener alone, and the writer checks that
    the ticket's listener is that holder
 4  a Required stream, end to end, the relays carrying ciphertext; its bytes debit the transfer
-   balance as any relayed traffic does, a P2P path, once a network runs one, debiting nothing (§20;
+   balance as any relayed traffic does, a direct connection debiting nothing (§20;
    D-PROTO-10); inside it the segment PUT and the push are evs's own routes, with no token: the
    indexer's storage service, evs's engine on its local backend (§11.13.1), takes the stream's
    verified peer as the caller and checks its admission and grants at the store's tip (§9.6's step 6,

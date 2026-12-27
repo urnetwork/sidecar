@@ -479,10 +479,10 @@ func (self *AclState) grantTouches(ask *AclGrantAsk, action *protocol.CanonicalA
 			}
 		}
 	}
-	if (aclPublishReachesAnyone(protocol.AclAudience(action.GetAudience()), action.GetOpenRoutes()) && !self.takesAssistantAddress(ask, nowMs)) || ask.share() {
-		// what the world can reach is the admins' to approve (QD-1506), but for a cloud computer's address for its sponsor's
-		// assistants, which lets nobody in by itself (acl_assistant_publish.go); and a share needs an admin whichever half it is
-		// and whatever it reaches (§8.11, owner decision 74)
+	if (aclPublishReachesAnyone(protocol.AclAudience(action.GetAudience()), action.GetOpenRoutes()) && !self.assistantAddressIsSponsors(ask, nowMs)) || ask.share() {
+		// what the world can reach is the admins' to approve (QD-1506), but for a cloud computer's address for assistants where
+		// its sponsor gives nothing of the network's with it (acl_assistant_publish.go); and a share needs an admin whichever
+		// half it is and whatever it reaches (§8.11, owner decision 74)
 		adminOnly = true
 	}
 	for _, target := range ask.Dst {

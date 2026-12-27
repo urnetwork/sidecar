@@ -71,6 +71,7 @@ assert WORDS <= 5900, ('glossary over 5,900 words', WORDS)
 _GONE = {'0x0010', 'DS (Delivery Service)', 'epoch (MLS)', 'external commit', 'GroupInfo', 'KEK_e', 'KeyPackage', 'MLS', 'leaves rule'}
 _KEYS = {
     'GenLink_g, GenWrap_e, LeafWrap': ('GenLink_g', 'The ladder link by which RK_g opens RK_{g-1}.', '§10.5'),
+    'relay-only': ('relay-only', 'Never on a direct connection: edge clients, paired devices, shares and compute exits.', '§6.13'),
     'GKM': ('GKM', "Group key management: gkm, which stores each generation's wrapped keys and orders who makes the next one.", '§10.6'),
     'GroupForm': ('GroupForm', "A signed statement creating or re-forming a repo's group, naming the one before.", '§10.6'),
     'HeadCheck': ('HeadCheck', 'A peer RPC comparing auth pins, generations, ref heads and vetoes with another admitted sidecar.', '§6.4'),

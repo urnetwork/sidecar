@@ -33,7 +33,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 ## Index
 
-107 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
+106 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
 
 | Section | Entry | Stage | Described in |
 |---|---|---|---|
@@ -48,7 +48,6 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 | [§5 The Sidecar core: identity, keys, lifecycle, local state](#s5) | [Proof of possession on transport auth](#core-transport-proof-of-possession) | Later | §5.17 |
 |  | [§5's v1 set](#core-v1) | v1 (M6, M10) | §5.17 |
 | [§6 The sidecar subprotocol: envelope, RPC, streams, server push](#s6) | [Stream resume](#proto-stream-resume) | Later | §6.18 |
-|  | [Same-network P2P, turned on](#proto-peer-p2p) | Built at M6, off until an owner call | §6.18, §17.18 |
 |  | [§6's v1 set](#proto-v1) | v1 (M6, M10) | §6.18 |
 | [§7 Networks, teams, members, enrollment, and SSO](#s7) | [Stage 3 of the admin-credential fix](#team-stage-3-hard-gate) | Later, on app adoption | §7.19, §23.4 |
 |  | [§7's v1 set](#team-v1) | v1 (M6, M10) | §7.19 |
@@ -300,25 +299,12 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Held.** Nothing: no task or track waits on it.
 - **To bring back.** A design for which side keeps what, for how long, and how a resumed stream is authorized again, then additive wire fields.
 
-<a id="proto-peer-p2p"></a>
-### Same-network P2P, turned on
-
-*Built at M6, off until an owner call. DESIGN.md: §6.18, §17.18.*
-
-- **Deferred.** Ending relay-only for same-network sidecar pairs (owner decision 296; D-PROTO-10; §6.6, §6.18, §17.18; QD-045, QD-583).
-- **Why.** Owner decision 296 builds P2P at M6 and leaves it off until the owner calls it on its fault schedule and measurement.
-- **Launch instead.** Every same-network pair stays relay-only.
-- **Lost.** Every same-network byte is relayed, and debited, until that call.
-- **Dark in code.** `SidecarProtocolSettings.EnablePeerP2p`, default false (sidecar/envelope_settings.go, sidecar/rpc_subprotocol.go).
-- **Held.** Nothing.
-- **To bring back.** §22's P2P fault schedule and measurement pass; §2.8's connect rows and §2.10 say that a pair on P2P learns each other's public addresses through ICE and that relays see no frames of that pair; the owner calls it; a network turns the setting on.
-
 <a id="proto-v1"></a>
 ### §6's v1 set
 
 *v1 (M6, M10). DESIGN.md: §6.18.*
 
-- **Deferred.** §6.18's v1 rows. At M6: FriendsAndFamily shares with C18, and same-network P2P built behind its switch. At M10 (owner decision 169): the SEARCH pair, Hello's feature bits 0 and 1, and the control class's acceptance of SEARCH, the pair's contracts accounted like any peer's (owner decision 609, which withdrew C19's window accounting and the app hosts' keepalive).
+- **Deferred.** §6.18's v1 rows. At M6: FriendsAndFamily shares with C18. At M10 (owner decision 169): the SEARCH pair, Hello's feature bits 0 and 1, and the control class's acceptance of SEARCH, the pair's contracts accounted like any peer's (owner decision 609, which withdrew C19's window accounting and the app hosts' keepalive).
 - **Why.** Shares belong to M6 and remote search to M10 (owner decisions 86, 163, 169, 175).
 - **Launch instead.** v0's wire is M1's and M2's, with M4's seals and control contracts and M5's streams; it freezes at M2, and M10's bytes are additive to it.
 - **Lost.** Until M6 and M10: cross-network shares and remote search.
@@ -1274,11 +1260,11 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 *v1 (M6). DESIGN.md: §17.18.*
 
-- **Deferred.** §17.18's v1 row: cross-network shares through C18, with ShareKeys, per-generation ShareSigners and the preflight; `ur tun` on macOS and Windows; service discovery across hosts, with sharing, watches, the advertising proxy on macOS and Linux and its IPv6 translator (§17.7.1; owner decision 778); P2P, built at M6 behind `EnablePeerP2p` and off until an owner call (owner decision 296).
+- **Deferred.** §17.18's v1 row: cross-network shares through C18, with ShareKeys, per-generation ShareSigners and the preflight; `ur tun` on macOS and Windows; service discovery across hosts, with sharing, watches, the advertising proxy on macOS and Linux and its IPv6 translator (§17.7.1; owner decision 778).
 - **Why.** Shares and the other platforms' tun belong to M6 (owner decision 86).
 - **Launch instead.** v0 at M4, same network, Linux and WSL2 first; at M8, forwarding in every app's VPN component (owner decision 197).
 - **Lost.** Until M6: sharing across networks, `ur tun` on macOS and Windows, and finding a device on another host's LAN.
-- **Dark in code.** Built in the same run on the `sidecar` branches. P2P's switch has its own entry under §6.
+- **Dark in code.** Built in the same run on the `sidecar` branches.
 - **Held.** Nothing.
 - **To bring back.** Nothing to bring back: it ships when M6's gate passes (§23.6).
 

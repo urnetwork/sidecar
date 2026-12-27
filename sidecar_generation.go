@@ -115,6 +115,8 @@ type sidecarGeneration struct {
 	pendingDone chan struct{}
 	// closed once the generation sends this device's join no more (identity_member_invite.go)
 	memberAskDone chan struct{}
+	// closed once the generation tells api no more of who is let in (identity_let_in_api.go)
+	letInsDone chan struct{}
 	// closed once nothing is left of a bundle's admission to post, or the generation ends (repostBundleAdmission)
 	admissionDone chan struct{}
 	// closed once the start's post of the replaced clients' removals has returned (identity_remove_api.go)
@@ -325,6 +327,7 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 	// made before the generation is published, so whoever reads the generation can wait on its repost below
 	generation.pendingDone = make(chan struct{})
 	generation.memberAskDone = make(chan struct{})
+	generation.letInsDone = make(chan struct{})
 	generation.admissionDone = make(chan struct{})
 	generation.replacedDone = make(chan struct{})
 	func() {
@@ -377,6 +380,10 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 	go func() {
 		defer close(generation.memberAskDone)
 		self.followMemberAsk(generationCtx)
+	}()
+	go func() {
+		defer close(generation.letInsDone)
+		self.followLetIns(generationCtx)
 	}()
 	if self.log.V(1).Enabled() {
 		self.log.Infof("[sidecar]generation %d started", generationNumber)
@@ -448,6 +455,9 @@ func (self *Sidecar) stopGeneration() {
 	}
 	if generation.memberAskDone != nil {
 		<-generation.memberAskDone
+	}
+	if generation.letInsDone != nil {
+		<-generation.letInsDone
 	}
 	if generation.admissionDone != nil {
 		<-generation.admissionDone

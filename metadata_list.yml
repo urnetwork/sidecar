@@ -536,7 +536,8 @@
 # (owner decision 1592). api-5 keeps with each binding the app's own client and the session of the sign-in that the device
 # lives on, and api-7 the ids of the removals appended here whose effects are owed; api sees, and keeps nowhere, which other
 # devices a removal, or the question before it, may leave a sign-in to. For a network whose log is at home api-5 also keeps
-# which devices were let in, by whom, and the public halves of their presence keys (owner decision 1610). api-1 names a sign-in for one command of ur and the
+# which devices were let in, by whom, and the public halves of their presence keys (owner decision 1610). connect-2's
+# direct connections between a network's own devices are on, and its direct_links turns them off (owner decision 1593). api-1 names a sign-in for one command of ur and the
 # plans paid twice, api-3 a Team's sign-in keys and the groups that its provider sends, api-9 each side's signed statement of
 # a share, api-11 the one use of a signed act on a member, api-13 the end of what a network stores after its plan and the
 # mails about it, compute-6 another plan from the next renewal, and smtp-2 the address that URnetwork's own test mail asks
@@ -593,7 +594,7 @@ connect-1:
 connect-2:
   service: connect relays (residents)
   store: memory
-  sees: per frame, the outer source and destination client ids, size, timing, sequence and acks; per-peer handshake certificates and public keys; sidecar payloads only as ciphertext (Required, I-3); ControlId frames unsealed (connect-4); for a same-network pair on P2P, which no network runs until SidecarProtocolSettings.EnablePeerP2p is turned on (default off; owner decision 296), relays see no frames of that pair, and the two sidecars learn each other's public addresses through ICE
+  sees: per frame, the outer source and destination client ids, size, timing, sequence and acks; per-peer handshake certificates and public keys; sidecar payloads only as ciphertext (Required, I-3); ControlId frames unsealed (connect-4); for a same-network pair with a direct connection, as any network has them unless its direct_links is off (owner decisions 296, 1593), relays see no frames of that pair, and the two sidecars learn each other's public addresses through ICE
   why: carry and acknowledge transfers; set up e2e sessions (§6.9)
   ttl: relay memory while in flight; no frame or dial record (§21.9)
   owner: §6.9

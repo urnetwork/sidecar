@@ -71,7 +71,7 @@ Phones mirror `mailcfg`, `vault/` and `i/` in full and head-read `m/` (§11.13) 
 | Listen: mail, sockets, TLS | fg | fg | yes | no |
 | Go apps: build and run (DESIGN-COMPUTE.md §58; built, in no released app, 2026-12-26) | fg | fg | yes | no; ur.io's pages build and run them, and never listen; of a Go app's acts ur.io asks for a passkey for two, publishing its address and its daily budget (owner decision 1294) |
 | Approvals, admissions, alarms (18.5) | fg | fg | app or `ur approve` (for other sidecars); presence key | alarms only; on ur.io's pages from M13a, while a page is open, as an app (18.8; owner decision 794) |
-| Forwarding (§17): routes and forwards out / hosting | VPN, links after §22.9 / VPN, after C16 | VPN / VPN, after C16 | the app's VPN component, else `ur tun` / likewise, after C16 on an app's; `ur bridge` | no |
+| Forwarding (§17): routes and forwards out / hosting | VPN, at most 4 links at once (§17.5) / VPN | VPN / VPN | the app's VPN component, else `ur tun` / likewise; `ur bridge` | no; a page reaches a private name by a link of its own (§12.9) |
 
 iOS suspends backgrounded apps (https://developer.apple.com/documentation/backgroundtasks), and Android's sidecar role now runs only while the app is open, whether or not the VPN runs, OS-granted windows (including a single Android fill request under §18.15) and wakes aside, as on iOS (owner decision 197), so Android 15's 6 h daily cap on `dataSync` without a VPN [R:sdk-clients] no longer bears on it; forwarding alone runs in the background, in the VPN component.
 
@@ -272,7 +272,8 @@ func (self *Sidecar) EnrollWithDevice(device Device, callback SidecarResultCallb
                                                                                   // remote: §5.8's pairing; then runs forwarding's setup for its VPN component (18.6)
 func (self *Sidecar) SetForwardingDevice(device Device) // at each start, once the app has its Device (a DeviceLocal in process on Android, a
 	// DeviceRemote over the device RPC to the Apple extensions): hands the sidecar role its VPN component's Device with no
-	// re-pairing, and the role runs forwarding's setup when it is due, then and at each interval after (18.6; owner decision 490)
+	// re-pairing, and the role runs forwarding's setup when it is due, then and at each interval after (18.6; owner decision 490);
+	// nil: the Sidecar lets go of the component
 func (self *Sidecar) Unlock(passphrase string, callback SidecarResultCallback)       // local only; "": key-store wrap, called once the store unlocks;
                                                                                   // remote: refused, the daemon unlocks (§5.9)
 func (self *Sidecar) GetState() string       // locked|unenrolled|offline|online|revoked (State, below)
@@ -2107,7 +2108,7 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 
 **D-SDK-2 (proposed).** One `sdk.Sidecar` with local and remote backends and 18.5's gates. *Why:* PLAN.md:28 within gobind limits.
 
-**D-SDK-3 (proposed).** 18.6's seam, setup and mirror; app devices host, serve and map nothing before C16 (M4; D-BRIDGE-5), and then only on the device client's sdk provider, in that client's network. *Why:* Go types stay off bindings; the Opportunistic device client (sdk/device_local_provider.go:258) may reply in plaintext; the device client exists only in its own network.
+**D-SDK-3 (proposed).** 18.6's seam, setup and mirror; app devices host, serve and map only on the device client's sdk provider, in that client's network, sealed by C16 (D-BRIDGE-5). *Why:* Go types stay off bindings; the Opportunistic device client (sdk/device_local_provider.go:258) may reply in plaintext; the device client exists only in its own network.
 
 **D-SDK-4 (proposed).** The sdk Api session owns the token and injects 18.7's services. *Why:* one refresh per process.
 

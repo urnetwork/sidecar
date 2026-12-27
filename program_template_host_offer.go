@@ -77,7 +77,9 @@ func (self *programTemplateSession) offer(ctx context.Context, repository, task 
 	offer.Files = maps.Clone(raw.Files)
 	offer.ToolPins = maps.Clone(raw.ToolPins)
 	if offer.Hosted && offer.RunnerId == (Id{}) && offer.CreatePriceNanoUsd == 0 {
-		offer.CreatePriceNanoUsd = self.createPrice(ctx)
+		if offer.CreatePriceNanoUsd, err = self.createPrice(ctx); err != nil {
+			return nil, templateRefused(err)
+		}
 	}
 	if err := self.current(ctx, offer.RunnerId); err != nil {
 		return nil, err

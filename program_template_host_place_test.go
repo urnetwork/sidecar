@@ -46,10 +46,14 @@ func TestProgramTemplateRepositorysProvider(t *testing.T) {
 			t.Errorf("%s of another source is served by %T", c.repository, got)
 		}
 	}
-	if price := inRooms.createPrice(t.Context()); price != 40 {
-		t.Errorf("an hour of a new enclave costs %d", price)
+	if price, err := inRooms.createPrice(t.Context()); price != 40 || err != nil {
+		t.Errorf("an hour of a new enclave costs %d: %v", price, err)
 	}
-	if shapesErr = errors.New("none on sale"); inRooms.createPrice(t.Context()) != 0 || elsewhere.createPrice(t.Context()) != 0 {
-		t.Error("a price where no enclave can be made")
+	if price, err := elsewhere.createPrice(t.Context()); price != 0 || err != nil {
+		t.Errorf("a source that names no price: %d: %v", price, err)
+	}
+	shapesErr = errors.New("none on sale")
+	if price, err := inRooms.createPrice(t.Context()); price != 0 || !errors.Is(err, shapesErr) {
+		t.Errorf("no enclave can be made: %d: %v", price, err)
 	}
 }

@@ -900,6 +900,8 @@ func (self *Sidecar) postQueuedRevocations(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// one that api answered, and takes once it counts this device as let in, holds up no write
+	removes = slices.DeleteFunc(removes, func(remove *sidecarPendingRemove) bool { return 0 < self.removeWaitsLetIn(remove) })
 	if len(removes) != 0 {
 		return fmt.Errorf("%w: a revocation's client removal is still pending", ErrSidecarActPending)
 	}
