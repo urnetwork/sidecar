@@ -25,7 +25,7 @@ func testWebSearchChallenge(t *testing.T, line *WebSearchPolicyLine, mutate func
 		"extra": map[string]any{"name": line.AssetName, "version": line.AssetVersion},
 	}
 	whole := map[string]any{"x402Version": 2, "error": "Payment required", "accepts": []any{offer},
-		"resource": map[string]any{"url": "https://" + line.Host + "/api/search", "mimeType": "application/json"}}
+		"resource": map[string]any{"url": "https://" + line.Engines[0].Host + "/api/search", "mimeType": "application/json"}}
 	if mutate != nil {
 		mutate(offer, whole)
 	}
@@ -80,7 +80,7 @@ func TestWebSearchOfferFields(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return webSearchTakeOffer(challenge, line, price, settings)
+		return webSearchTakeOffer(challenge, line, line.Engines[0], webSearchParallelPath, price, settings)
 	}
 	good, err := take(testWebSearchChallenge(t, line, nil))
 	if err != nil || good.amount != 10000 || good.payTo[0] != 0xab {
@@ -99,7 +99,10 @@ func TestWebSearchOfferFields(t *testing.T) {
 		"version": func(offer map[string]any, _ map[string]any) {
 			offer["extra"] = map[string]any{"name": "USD Coin", "version": "1"}
 		},
-		"no extra":     func(offer map[string]any, _ map[string]any) { delete(offer, "extra") },
+		"no extra": func(offer map[string]any, _ map[string]any) { delete(offer, "extra") },
+		"transfer": func(offer map[string]any, _ map[string]any) {
+			offer["extra"] = map[string]any{"name": "USD Coin", "version": "2", "assetTransferMethod": "permit2"}
+		},
 		"timeout":      func(offer map[string]any, _ map[string]any) { offer["maxTimeoutSeconds"] = 119 },
 		"payee":        func(offer map[string]any, _ map[string]any) { offer["payTo"] = "0x1234" },
 		"zero":         func(offer map[string]any, _ map[string]any) { offer["amount"] = "0" },
@@ -111,10 +114,10 @@ func TestWebSearchOfferFields(t *testing.T) {
 			whole["resource"] = map[string]any{"url": "https://other.example/api/search"}
 		},
 		"another path": func(_ map[string]any, whole map[string]any) {
-			whole["resource"] = map[string]any{"url": "https://" + line.Host + "/api/task"}
+			whole["resource"] = map[string]any{"url": "https://" + line.Engines[0].Host + "/api/task"}
 		},
 		"another scheme": func(_ map[string]any, whole map[string]any) {
-			whole["resource"] = map[string]any{"url": "http://" + line.Host + "/api/search"}
+			whole["resource"] = map[string]any{"url": "http://" + line.Engines[0].Host + "/api/search"}
 		},
 		"no offers":        func(_ map[string]any, whole map[string]any) { whole["accepts"] = []any{} },
 		"offer not object": func(_ map[string]any, whole map[string]any) { whole["accepts"] = []any{"exact"} },
@@ -169,7 +172,7 @@ func TestWebSearchPaymentPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	offer, err := webSearchTakeOffer(challenge, line, &WebSearchPrice{NanoUsdPerSearch: 12_000_000}, settings)
+	offer, err := webSearchTakeOffer(challenge, line, line.Engines[0], webSearchParallelPath, &WebSearchPrice{NanoUsdPerSearch: 12_000_000}, settings)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +227,7 @@ func TestWebSearchPaymentResponse(t *testing.T) {
 // The answer's whitelist: results with an http or https url, each warning's text; search_id, usage and session_id
 // kept nowhere; an answer with no results list does not read.
 func TestWebSearchAnswerWhitelist(t *testing.T) {
-	answer, err := webSearchReadAnswer([]byte(`{"search_id":"search_secret_id","results":[
+	answer, err := (&webSearchParallel{}).Read([]byte(`{"search_id":"search_secret_id","results":[
 		{"url":"https://one.example/a","title":"One","publish_date":"2026-01-02","excerpts":["first"],"extra":"dropped"},
 		{"url":"javascript:alert(1)","title":"Bad","excerpts":[]},
 		{"url":"http://two.example/b","title":"Two","excerpts":["second","third"]}],
@@ -245,7 +248,7 @@ func TestWebSearchAnswerWhitelist(t *testing.T) {
 		t.Fatal("the answer kept search_id, session_id or usage")
 	}
 	for _, planted := range []string{`{}`, `{"results":null}`, `[]`, `not json`} {
-		if _, err := webSearchReadAnswer([]byte(planted)); err == nil {
+		if _, err := (&webSearchParallel{}).Read([]byte(planted)); err == nil {
 			t.Errorf("%s read", planted)
 		}
 	}

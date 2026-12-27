@@ -31,7 +31,7 @@
 //	          no minute is judged while the record was not read to every device's end
 //
 // The check reads ids, minutes and counts, never a query or a result. On a Sidecar it runs every ChargeCheckInterval
-// while the newest verified policy offers search (G-SRCH-parallel), on a member's own device (an untagged one, or an
+// while the newest verified policy offers search (G-SRCH-brave, G-SRCH-parallel), on a member's own device (an untagged one, or an
 // enclave for its sponsor). Safe for concurrent use: the charges raised sit under stateLock.
 
 package sidecar
@@ -725,8 +725,12 @@ func (self *webSearchSidecarDisputes) Dispute(ctx context.Context, dispute *WebS
 	charge := dispute.Charge
 	provider, ok := computeProviderSlugs[charge.Provider]
 	if !ok {
-		// a charge that names no provider this build knows: web search pays one engine
+		// a charge that names no provider this build knows: the engine of its catalog endpoint, and without one Parallel,
+		// the only engine there was before charges named theirs
 		provider = WebSearchEngineParallel
+		if id, err := InferParseSearchId(charge.CatalogId, DefaultInferSettings()); err == nil {
+			provider = id.Engine
+		}
 	}
 	_, err := self.sidecar.InferDispute(ctx, &protocol.InferDispute{
 		RequestId:     charge.SubjectRef.Bytes(),
