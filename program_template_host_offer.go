@@ -66,7 +66,7 @@ func (self *programTemplateSession) offer(ctx context.Context, repository, task 
 	if !templatePath(repository) || task == "" || !programPlainText(task, false) {
 		return nil, ErrProgramInvalid
 	}
-	raw, err := self.provider.TemplateOffer(ctx, self.owner, repository, task)
+	raw, err := self.at(repository).TemplateOffer(ctx, self.owner, repository, task)
 	if err != nil {
 		return nil, templateRefused(err)
 	}
@@ -76,6 +76,9 @@ func (self *programTemplateSession) offer(ctx context.Context, repository, task 
 	offer := *raw
 	offer.Files = maps.Clone(raw.Files)
 	offer.ToolPins = maps.Clone(raw.ToolPins)
+	if offer.Hosted && offer.RunnerId == (Id{}) && offer.CreatePriceNanoUsd == 0 {
+		offer.CreatePriceNanoUsd = self.createPrice(ctx)
+	}
 	if err := self.current(ctx, offer.RunnerId); err != nil {
 		return nil, err
 	}
@@ -120,7 +123,8 @@ func (self *programTemplateHost) TemplateRepository(ctx context.Context, reposit
 	if v.RunnerId == (Id{}) {
 		return repo, nil
 	}
-	if picker, ok := s.provider.(programTemplateDraftProvider); ok {
+	provider := s.at(repository)
+	if picker, ok := provider.(programTemplateDraftProvider); ok {
 		repo.DraftQuote = func(model string) (ProgramTemplateDraftQuote, error) {
 			if err := held.current(ctx); err != nil {
 				return ProgramTemplateDraftQuote{}, err
@@ -135,7 +139,7 @@ func (self *programTemplateHost) TemplateRepository(ctx context.Context, reposit
 			return quote, nil
 		}
 	}
-	if reader, ok := s.provider.(programTemplateTeachProvider); ok {
+	if reader, ok := provider.(programTemplateTeachProvider); ok {
 		repo.TeachOffer = func(library, model string) (ProgramTemplateTeachOffer, error) {
 			if err := held.current(ctx); err != nil {
 				return ProgramTemplateTeachOffer{}, err
@@ -157,7 +161,7 @@ func (self *programTemplateHost) TemplateRepository(ctx context.Context, reposit
 		if err := held.current(ctx); err != nil {
 			return nil, err
 		}
-		result, err := s.provider.TemplateInstalled(ctx, s.owner, v.Revision, repository, program, schedule, release)
+		result, err := provider.TemplateInstalled(ctx, s.owner, v.Revision, repository, program, schedule, release)
 		if errors.Is(err, ErrProgramTemplateNotInstalled) {
 			return nil, err
 		}
@@ -214,7 +218,7 @@ func (self *programTemplateHost) ReadTemplateChecks(ctx context.Context, scope P
 	if err != nil {
 		return nil, err
 	}
-	reader, ok := s.provider.(ProgramTemplateCheckReader)
+	reader, ok := s.at(scope.Repository).(ProgramTemplateCheckReader)
 	if !ok {
 		return nil, errTemplateDetailAbsent
 	}
@@ -240,7 +244,7 @@ func (self *programTemplateHost) ReadTemplateReport(ctx context.Context, scope P
 	if err != nil {
 		return nil, err
 	}
-	reader, ok := s.provider.(ProgramTemplateReportReader)
+	reader, ok := s.at(scope.Repository).(ProgramTemplateReportReader)
 	if !ok {
 		return nil, ErrProgramTemplateUnavailable
 	}

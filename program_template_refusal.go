@@ -42,6 +42,8 @@ type ProgramTemplateRefusedError struct {
 	// Of the connection, the enclave or the repository that the code speaks of. A person or a host wrote it.
 	Name  string `json:"name,omitempty"`
 	Other string `json:"other,omitempty"`
+	// The id of the member's own repository on evs where the way out is its access, else "".
+	Repository string `json:"repository,omitempty"`
 	// The core's own sentence.
 	Message string `json:"message,omitempty"`
 }
@@ -54,6 +56,16 @@ func (self *ProgramTemplateRefusedError) Error() string {
 // Every refusal of a repository is the unavailable provider's too.
 func (self *ProgramTemplateRefusedError) Unwrap() error {
 	return ErrProgramTemplateUnavailable
+}
+
+// The agents' enclave name may not write to one of the member's own repositories.
+func templateEnclaveRefusal(name string, repoId Id) error {
+	refusal := templateRepositoryRefusal(nil, ProgramTemplateRefusedEnclave, []string{name}, "%s can't write to this repository. Give it access as a writer first.", name)
+	var refused *ProgramTemplateRefusedError
+	if errors.As(refusal, &refused) {
+		refused.Repository = repoId.String()
+	}
+	return refusal
 }
 
 // templateRefusal with its code for the apps, and the names that its sentence has.

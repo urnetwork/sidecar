@@ -269,7 +269,7 @@ func (self *programTemplateNative) TemplateOffer(ctx context.Context, owner Prog
 	}
 	// as above; one on a git host is the connection's to write, which the enclave has from the person (CO-43)
 	if place.host == nil && offer.RunnerId != (Id{}) && !self.writes(place.repoId, offer.RunnerId) {
-		return nil, templateRepositoryRefusal(nil, ProgramTemplateRefusedEnclave, []string{offer.Runner}, "%s can't write to this repository. Give it access as a writer first.", offer.Runner)
+		return nil, templateEnclaveRefusal(offer.Runner, place.repoId)
 	}
 	if offer.Model == "" {
 		if offer.Model, err = self.model(ctx, task); err != nil {
