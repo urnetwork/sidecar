@@ -233,7 +233,7 @@ func TestSlotTwinTakesCommitted(t *testing.T) {
 func slotTwinTakesUnsettledSchedule(t *testing.T, rule evsSlotTwin) bool {
 	takeover := newTakeoverCase(t, "twin unsettled", false, nil)
 	fixture := takeover.fixture
-	evacuation := &evacuateFixture{pushFixture: fixture, settings: DefaultEvacuatorSettings()}
+	evacuation := &evacuateFixture{pushFixture: fixture, settings: DefaultEvacuatorSettings(), format2: &testFormat2Gate{purge: sidecar.Format2On}}
 	evacuation.settings.SpoolDirectory = t.TempDir()
 	evacuation.settings.DeleteDeadSlots = true
 	_, _, storedAt, _ := fixture.slotObject(takeover.slotId)

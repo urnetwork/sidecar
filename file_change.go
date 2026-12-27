@@ -456,7 +456,7 @@ func (self *Sidecar) fileTypedCards(ctx context.Context, query string, settings 
 			change = changes.disk(fileIdentity{scope: match.scope, id: file.FileId}, file.Path, candidate.digest, file.ChangedSeconds)
 		}
 		if uint64(settings.ReadByteCount) < file.Size {
-			card.ReadOnly = "Can't be edited here yet"
+			card.ReadOnly = fileTooLargeReason
 		}
 		card.setChange(change)
 		result.Cards = append(result.Cards, card)

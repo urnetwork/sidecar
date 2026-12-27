@@ -132,6 +132,10 @@ remarks text "" on "" 0 20,200-180,300`
 			must(t, document, &Step{Op: OpField, Name: field, Text: text})
 		}
 		changed := contentOf(t, document)
+		// readers that expect each table to begin with object 0 don't take the numbers for wrong ones
+		if name == "plain" && !bytes.Contains(changed[len(content):], []byte("xref\n0 1\n0000000000 65535 f\r\n")) {
+			t.Errorf("the added table doesn't begin with object 0")
+		}
 		if !bytes.HasPrefix(changed, content) {
 			t.Errorf("%s: the file before isn't kept as it was", name)
 		}

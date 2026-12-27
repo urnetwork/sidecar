@@ -55,7 +55,7 @@ func init() {
 		if storage == nil {
 			return nil
 		}
-		return storage.storesElsewhere()
+		return storage.removeStoresElsewhere()
 	}
 	sidecarStoreIsAt = func(sidecar *Sidecar, networkId Id, placeId Id) (bool, error) {
 		if storage := sidecar.storageComponent(); storage != nil && storage.fs != nil {
@@ -217,7 +217,7 @@ func (self *storageComponent) heldStoreNames(networkId Id) ([]string, error) {
 	return networkStoreNamesOf(names, networkId, nil), nil
 }
 
-// storesElsewhere for the one store at a place.
+// removeStoresElsewhere for the one store at a place.
 func (self *storageComponent) storeAtElsewhere() func(networkId Id, placeId Id) error {
 	stores, ok := self.fs.(StorageFsStores)
 	if _, confined := self.fs.(storageIndexerVolume); !ok || confined {
@@ -230,7 +230,7 @@ func (self *storageComponent) storeAtElsewhere() func(networkId Id, placeId Id) 
 
 // Removes every store of a network from the host's own file system, nil where they are under the instance's directory, or
 // on an enclave's volume. One that something still has open keeps none of the others here.
-func (self *storageComponent) storesElsewhere() func(networkId Id, inUse []Id) error {
+func (self *storageComponent) removeStoresElsewhere() func(networkId Id, inUse []Id) error {
 	stores, ok := self.fs.(StorageFsStores)
 	if _, confined := self.fs.(storageIndexerVolume); !ok || confined {
 		return nil

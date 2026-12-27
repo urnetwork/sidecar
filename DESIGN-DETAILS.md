@@ -25,7 +25,7 @@ Status values: `pending`, `in progress`, `complete (date)`, or `complete pending
 | 13 | Smaller scheduling problems: closure pacing, quota leases, socket registration | 4 | complete (2026-11-10); folded into DESIGN.md 2026-11-17 (dr4-details-e) |
 | 14 | Slot objects that a dead record and a committed push both list (§11.6, §11.8, §11.13) | 0 | complete (2026-11-12; amended 2026-11-16, QD-870); folded into DESIGN.md 2026-11-17 (dr4-details-b) |
 | 15 | Index erasure and derived documents under section 1's rules (§11.12, §11.14, §16.8, §16.10) | 2 | complete (2026-11-12; §22.8 row added 2026-11-13); folded into DESIGN.md 2026-11-17 (dr4-details-a) |
-| 16 | Client-checked prefix write rules (§8.8, §8.12, §11.7, §11.9) | 0 | complete (2026-11-13; amendments 16-A to 16-D written 2026-11-13; amended 2026-11-13, QD-801, QD-802 and QD-803); Later (owner decision 586, QD-1032, 2026-11-17): not folded, documented in DESIGN-DEFER.md |
+| 16 | Client-checked prefix write rules (§8.8, §8.12, §11.7, §11.9) | 0 | complete (2026-11-13; amendments 16-A to 16-D written 2026-11-13; amended 2026-11-13, QD-801, QD-802 and QD-803); in the launch (owner decision 1593, 2026-12-27), amended by owner decision 1595 |
 | 17 | Team custom-domain certificates: one ACME account, several ordering desktops, a certificate per device (§13.8, §13.15, §12.8) | 1 | complete (2026-11-13; §22.8 row added 2026-11-13); folded into DESIGN.md 2026-11-17 (dr4-details-e), but for 17.2.8's replay, the design agent's open item, where DESIGN.md carries owner decision 571 |
 
 ## 1. Search index merges, roll-ups and the journal (§11.14)
@@ -3573,7 +3573,7 @@ Each entry is in the area plans' format with one line added, `Change:`, which sa
 - Provides: `DeviceLocal.NewBridgeLink`
 - Files: sdk/device_sidecar_host.go, sdk/device_sidecar_host_test.go
 - Build: `DeviceLocal.NewBridgeLink` implements `device.BridgeHost` on `device.BridgeLinkMultiClientSettings` and `device.NewBridgeLinkGenerator`. The generator's `ClientCredentials` are the forwarding client F's for the link's network, so each window client is F's child, inherits `forward_only` and `strict_exp`, and is sealed by C13 as S's client (D-ACL-3). `sign` is the network's `ForwardingSigner.SignWindowDelegation`, in process, so no link waits on the app; when a compile brings a new `BridgeShareSigner` the host calls `sign` again for each live window client of that share (§17.10). With no current key set, or F lapsed, `sign` errors and the link fails closed. This replaces QD-184's mint over the device channel on app hosts.
-- Tests: `TestNewBridgeLinkSettings`; a window client minted under F seals S's client as subject; a sign error opens zero contracts; `TestNotAfterCapped`; `TestExpiredShareCertRefused`; a new share signer re-signs live links; the app's process stopped throughout.
+- Tests: `TestNewBridgeLinkSettings`; a window client minted under F seals S's client as subject; a sign error opens zero contracts; `TestNotAfterCapped`; `TestExpiredShareCertRefused`, which refuses a share with no usable signer; `TestAnAppsOwnCoreUsesAShare` (core); a new share signer re-signs live links; the app's process stopped throughout.
 
 ##### SDK-M8-15: T4's surrogate cells and app-host suites
 - Change: changed (open)
@@ -3669,7 +3669,7 @@ No landed code ran a sidecar feature other than forwarding in a VPN component, a
 
 **BRIDGE-M4-22 (M4-out).** Unchanged. FS-38's sender and host rows run on identity-key delegations at M4; the forwarding-key rows are BRIDGE-M8-07's. `sidecartest.BridgeNet` should take the delegation's signer as a parameter now, so M8 adds a signer rather than a second harness.
 
-**BRIDGE-M6-05, -06, -07, -08 (shares, `ur tun` on macOS and Windows, reach receipts, M6-out).** Unchanged. On an app, a share link's delegation is signed in the VPN component with the share's current `BridgeShareSigner`, which the compile reads from the head into the state it hands the posture, so -05's host side sees the same `ShareCert`-signed delegations whoever built the link. The ShareKey itself never enters a VPN component: `BridgeShareSigner` files are re-certified by the ShareKey holder's sidecar role (§17.9), which an app runs only while open, so a share whose only holder is a phone can lapse after 7 days closed; -07's receipts are written by the sidecar role and coalesce what the component's status mirror counted.
+**BRIDGE-M6-05, -06, -07, -08 (shares, `ur tun` on macOS and Windows, reach receipts, M6-out).** Unchanged. A share link's delegation is signed by the share's ShareSigner, never by the forwarding key: the Forwarder reads it from the head it compiled, as the sidecar role does, writes the newest generation used into its sealed store before it signs, and signs only for a host that the state in force links to over that share. No record holds a signer, and the cache of bindings keeps none of another network, so after a restart share links open once a compile has read the signer and the host's binding was fetched again. A new signer has the live links signed again. The Forwarder fetches the binding of a share's host under the network and key that the alias pinned. So -05's host side sees the same `ShareCert`-signed delegations whoever built the link. The ShareKey itself never enters a VPN component: `BridgeShareSigner` files are re-certified by the ShareKey holder's sidecar role (§17.9), which an app runs only while open, so a share whose only holder is a phone can lapse after 7 days closed; -07's receipts are written by the sidecar role and coalesce what the component's status mirror counted.
 
 **BRIDGE-M8-01, -02, -03.** Changed, as listed.
 
@@ -6750,6 +6750,9 @@ receive(r, old, new):                                  // a shared ref; an owned
         it refuses a new shared ref (amended 2026-11-13,      delete the update; nothing planned, sealed or sent:
           QD-801): a branch measured from nothing             `ng <r> prefix rule: no shared base: <path>`
           a tag with no proof                                 `ng <r> prefix rule: not a shared branch's tip: <path>`
+        the refused path came with a merge                    `ng <r> prefix rule: a merge brings <path> into this branch:
+                                                              push it as a new branch or to a branch of your own, or
+                                                              merge this branch into main` (detail merge)
         the set is pending, or newer than this device reads,  delete the update; `ng <r> prefix rule: pending`,
           at step 3 or where a 409's replay waits (8.2.7)     or `prefix rule: update`
         tip moved (409, the history does not hold the push)   delete the update; `ng <r> non-fast-forward`
@@ -7205,8 +7208,9 @@ a blob of a git-mode ref that a committed     (amended 2026-11-21, QD-1156; owne
                                               <token path hex> <entry hash hex>`; a history blob so erased, which names
                                               no token path for a stub, still ends the export with ErrEvsErased
 a version breaks the repo's prefix rules      (amended 2026-11-13, section 16; QD-793) the row above, with reason
-                                              prefix_rule naming the signer and the path; recovery as below, by a
-                                              device the set names for every path
+                                              prefix_rule naming the signer and the path; recovery by the
+                                              admin's one act (16.2.6), or as below, by a device the set
+                                              names for every path
 a version's rule set is pending, or newer     the ref waits before it (`held` or `update` in `ur status`), no alarm on
   than this device reads                      it, as for a source that cannot be replayed; receive answers
                                               `ng <ref> prefix rule: pending`, or `update`
@@ -13371,7 +13375,7 @@ Each is filed under `.stack/questions/` and the section is built on its recommen
 
 ## 16. Client-checked prefix write rules (§8.8, §8.12, §11.7, §11.9)
 
-**Later (owner decision 586; QD-1032, 2026-11-17).** The owner moved the client-checked prefix write rules to Later, past launch. Launch uses a repo per prefix (D-ACL-11) as the write boundary, and what the build drafted of this section stays on the branches, dark behind one switch, `AclPrefixSettings.Enabled`, off. This section is not folded into DESIGN.md, and while the deferral stands it governs no task: it is the design the rules return with. [DESIGN-DEFER.md](DESIGN-DEFER.md#acl-prefix-write-rules) says what is deferred, why, what launch does instead, what is lost, what is dark in code and held, and what bringing the rules back would take.
+**In the launch (owner decisions 1593, 1595; 2026-12-27).** The rules are on in every repo that has a set, on every device, with no switch. DESIGN.md §8.8's statement and §11.7's rows carry what 1595 changed; 16.2.2, 16.2.6, 16.2.8, 16.2.9 and 16.2.11 follow them. No release without the rules was ever out, so nobody is told about older devices.
 
 Status: complete (2026-11-13; its amendments 16-A to 16-D were written into sections 5, 8 and 10 on 2026-11-13, as 16.7 lists; amended 2026-11-13, QD-801: 16.2.4, 16.2.6, 16.2.7, 16.2.9, 16.2.13, 16.3, 16.4, 16.5, 16.6, 16.7, 16.8 and 16.9, each place marked; amended 2026-11-13, QD-803: 16.1, 16.2.1, 16.2.4, 16.2.9, 16.2.12, 16.2.13, 16.3, 16.4, 16.5, 16.6, 16.7, 16.8 and 16.9, each place marked; amended 2026-11-13, amendment 6: 16.1, 16.2.9, 16.3, 16.6, 16.7 and 16.8, each place marked)
 
@@ -13454,7 +13458,7 @@ signer   a repo admin at the entry's position, or a config writer: checkRepoVers
 repo     in the rows, of kind general, not deleted (16.9, small reading 1)
 body     sealed_rules is 48 B and a positive multiple of 256 B, at most SealedMaxByteCount (64 KiB): config_seal's
          u64be(g), 24 B nonce, the padded plaintext and its 16 B tag
-count    the repo's rows hold fewer than SetMaxCount (256) sets; the next is refused naming the limit
+count    the repo's rows hold fewer than SetMaxCount (1,024) sets; the next is refused naming the limit
 effect   {signer, at} appended to AclRepo.prefix_rules, and nothing else: no right, holder or key changes, so
          holders_shrunk_at does not move and no generation is asked for
 ```
@@ -13465,7 +13469,7 @@ What an opened body is, by rules every reader applies to the same bytes:
 
 ```text
 opened   the AEAD and the padding pass; the message parses with no unknown field; every action is WRITE; at most
-         RuleMaxCount (256) rules, ascending by (subject bytes, then the path's components compared in order as
+         RuleMaxCount (4,096) rules, each path and each person of a role counted as one, ascending by (subject bytes, then the path's components compared in order as
          bytes, a shorter path first), none equal to its neighbour; each subject 16 B; each path at most the token
          path's 32 components (EvsFormatSettings), each component a name §11.6 takes (not empty, no slash, no NUL)
 newer    it parses, and holds an unknown field or an action above WRITE: a later release's set (D-PHASE-9)
@@ -13637,7 +13641,7 @@ prefix rules   u is outside the rules (16.2.4's line 1), or no set is in force a
                signer; a set that is pending or newer leaves the replay waiting at u, as an unreachable source does
 ```
 
-Directory changes are not judged here: a git-mode ref's directories follow from its files, `check` already holds the change list to the exact net change between two trees, and a tree cannot keep an empty directory, so a writer that removes its last file under `agents/build/` must be able to drop `agents/` with it. A push that fails the line is refused whole like any push that fails `check`: `evs_alarm` with reason `prefix_rule` in place of `version_rule`, `EvsGitRef.stuck_at = u`, nothing past u - 1 applied, the local ref left alone. Recovery is 8.5's and unchanged: an admin deletes the ref and pushes it again, and the push that re-creates it writes or removes every tainted token path. Every replaying device reaches the same verdict on u, a new one included (16.3's P1), so every mount stops at the same version.
+Directory changes are not judged here: a git-mode ref's directories follow from its files, `check` already holds the change list to the exact net change between two trees, and a tree cannot keep an empty directory, so a writer that removes its last file under `agents/build/` must be able to drop `agents/` with it. A push that fails the line is refused whole like any push that fails `check`: `evs_alarm` with reason `prefix_rule` in place of `version_rule`, `EvsGitRef.stuck_at = u`, nothing past u - 1 applied, the local ref left alone. Recovery is an admin's one act, `ur evs rules reset <branch>` or the app's: it deletes the ref and makes it again at the last tip that the rules allow, as this device's own replay says, and the push that re-creates it writes or removes every tainted token path. A device with a mount does it through its receive path, every other in a store of the bundled git made for the act. The good tip is noted before the deletion, so an act that was cut in between goes on; a branch whose first push was refused has none and is deleted. Every replaying device reaches the same verdict on u, a new one included (16.3's P1), so every mount stops at the same version.
 
 This gives a breaching writer nothing it did not hold: any writer of a git-mode ref can stop it today with one push whose tree does not hash. Skipping the push and going on would need every later push to rest on the tip before u while evs's entries hold u's changes, which is 8.5's taint rule on every push forever; the question is filed with the recommendation to stop (`details-16-git-mode-stop`).
 
@@ -13699,8 +13703,9 @@ The first allowed version after an ignored one is therefore a full copy, under t
 A repair is the repair form with no edit: the effective state written back so that evs's newest is an allowed version again.
 
 ```text
-who      a desktop or the daemon that mirrors the ref, holds rw, and is allowed every path the repair writes
-         (AllowPrefixWrite): an admin's device for any path, since the set names it for all, and any other
+who      on its own a desktop or the daemon that mirrors the ref; on its person's word any device that isn't
+         ephemeral and holds the breach in its journal, from its mirror or from a read. It holds rw, and is allowed
+         every path the repair writes (AllowPrefixWrite): an admin's device for any path, since the set names it for all, and any other
          writer's for paths under its prefixes
 when     RepairDelay (5 min) after the device journalled the ignored event, plus a share of RepairJitter (5 min)
          by SHA-256(sidecar_id || push id), so two candidates rarely send at once; one that loses 5g's CAS reads
@@ -13722,7 +13727,7 @@ Whether repair is automatic is the owner's (`details-16-repair`); the section re
 
 #### 16.2.9 Filing, and when a set binds
 
-`ur evs rules <repo> show | allow <subject> <path>... | deny <subject> | set <file> | lift` on an admin's device, with the daemon's control method behind it and the apps' repo settings over that. `show` prints the set in force and, with `--history`, each row's position, signer and state. The others build the next set from the one in force, add a rule {`sidecar:<id>`, no path} for each standing admin of the repo that it lacks, sort it, and file one `RepoPrefixRules`; `set` with `--as-written` files the file's rules alone and says which admins it leaves unable to write. The command that adds a repo admin offers to file the set again with it. A subject is `sidecar:<id>`, `user:<email>`, `tag:<name>`, or `autogroup:sidecar`, `autogroup:member`, `autogroup:tagged` or `autogroup:ephemeral`; `group:<name>` is refused with the list of its members' `user:` subjects to file instead. `lift` files the set that binds nobody.
+`ur evs rules <repo> show | limit <subject> <path>... | allow <subject> [<path>...] | free <subject> | others on|off | roles | set <file> | lift | reset <branch>` on an admin's device (`limit` replaces the subject's folders, `allow` adds to them, `free` takes its rules away), with the daemon's control method behind it and the apps' repo settings over that. `show` prints the set in force and, with `--history`, each row's position, signer and state. The others build the next set from the one in force, add a rule {`sidecar:<id>`, no path} for each standing admin of the repo who couldn't write otherwise, sort it, and file one `RepoPrefixRules`; `set` with `--as-written` files the file's rules alone and says which admins it leaves unable to write. The command that adds a repo admin offers to file the set again with it. A subject is `sidecar:<id>`, `user:<email>`, `tag:<name>`, or `autogroup:sidecar`, `autogroup:member`, `autogroup:tagged` or `autogroup:ephemeral`; `group:<name>`, `autogroup:owner`, `admin` and `auditor` name a role, whose people the filer writes in. `lift` files the set that binds nobody.
 
 A set is in the log from its entry. It binds a ref from the first push on that ref whose pin is at or above it, since readers judge at the pin and evs holds every later push's pin at or above the head's (G). The filer makes that push itself:
 
@@ -13730,7 +13735,8 @@ A set is in the log from its entry. It binds a ref from the first push on that r
 after the statement's 200:
    for each shared ref of the repo (GET .../refs, EVS1-M6-01; the mounts' refs until then):
        a push of no change at the filer's tip, which is at or above the set: on a file-mode ref a statement with
-       no change; on a git-mode ref an UPDATE whose new tip is its old tip, with no commit and no change
+       no change; on a git-mode ref an UPDATE whose new tip is its old tip, with no commit and no change, also
+       from a device without a mount
    a ref whose pin push fails is retried with the device's journal; `ur evs rules show` says which refs the set
        binds yet, comparing each head's auth pin with the set's position
 ```
@@ -13842,8 +13848,8 @@ One event per (repo, ref, signer) in `AlarmInterval` (1 min), carrying the first
 
 ```text
 SealedMaxByteCount     65,536     the longest sealed_rules; id level
-SetMaxCount            256        rule sets in a repo's rows; id level
-RuleMaxCount           256        rules in a set, the admins' among them
+SetMaxCount            1,024      rule sets in a repo's rows; id level
+RuleMaxCount           4,096      rules in a set, each path and each person of a role as one
 GenerationFormGrace    1 h        a set sealed to a generation signed later than this after its entry is void
 PendingVoidMargin      30 min     past the grace before a reader voids a set whose generation gkm does not name
 WalkBackVersionCount   64         ignored versions a read walks under before it answers EVS_PREFIX_RULE
@@ -13853,13 +13859,18 @@ RepairDepth            8          ignored versions over a versioned file before 
 RepairPushCount        60 / h     per repo and device
 RepairByteCount        1 GiB / d  per repo and device
 AlarmInterval          1 min      one event per (repo, ref, signer)
+RoleRefileDelay        15 min     from a change of a role's people to the set filed again
+RoleRefileJitter       15 min     spread across the admins' devices
+RoleRefileSetMaxCount  960        sets from which on a person files it
 ```
 
 A component's length and a path's depth are §11.6's, in `EvsFormatSettings`.
 
-#### 16.2.12 Releases that do not enforce
+#### 16.2.12 Roles, and agents' cloud computers
 
-The statement's number, the `AclRepo` field and the id-level rule land at M2 with the rule table (ACL-M2-18, 16.7), so that every verifier built from M2 on judges a `RepoPrefixRules` entry alike and folds its row, and no base forks on one (D-PHASE-9; QD-212's "reserve before M2's Gn-in"). A device built before M6 folds the row and enforces nothing: it reads the ref as evs has it. Rows carry no build, so the filer cannot list such devices; `ur evs rules` says once, at a repo's first set, that devices older than the release that carries this section do not follow the rules. evs formats 1 and 2 are untouched, and a repo of either takes rules. (amended 2026-11-13, QD-803) evs's clause (16.2.9) holds such a device's creating pushes as it holds any: the device pins its installed state, which passes whenever its log is at the set. It lacks the follow before a rebuild, so while its log is behind a set it is refused 412 GATE_CLOSED on a new shared ref until its own follower catches up, within the hour at worst.
+A role's rule is filed again by an admin's device on its own (§8.8's roles row). A device whose person was removed, demoted or suspended can file nothing, whatever pin it writes: the log judges the statement at its own place, as of a repo admin or config writer at that moment. While somebody is still an admin, their device can file any set, exactly as they can by hand: "the people of the role and nothing else changed" is what an honest device keeps to, the log doesn't check it and others can't tell the two apart, and the page's history says whose device filed each set. A set that landed before the demotion stays in force until somebody files the next one. Between a change of the role and the next filing, 15 to 30 min with an admin's device awake and longer without, somebody new in the role isn't held so far where others_write is set, and somebody who left still is; without others_write, somebody who left can still write in the role's folders. Whoever leaves the Team loses everything at once, by the removal itself. A deleted role keeps the people it had, and the page marks it as gone.
+
+An agents' cloud computer counts as its sponsor. The entry that removes the person revokes their enclaves too, so such a computer pushes nothing after it; what it pushed before is judged by the rules of then, since the row of a removed enclave keeps its sponsor. Where the sponsor's role changes, the enclave is held as the person's own devices are, by the same member id, from the same set on. No SponsorSet may name such an enclave, so nobody can make it count as somebody else later. Every other device with a tag is held as its tag, and a rule for a person says so.
 
 #### 16.2.13 What the rules do not stop
 

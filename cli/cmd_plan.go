@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -128,20 +129,30 @@ func urPlanConfirm(cli *urCli, question string) error {
 	return nil
 }
 
-// The notice is first. Read the complete signed disclosure on the tty
-// and record acknowledgment of that version before beginning any flow.
+// A plan that the signed list doesn't offer asks the person nothing. For
+// one it does the notice is first. Read the complete signed disclosure on
+// the tty and record acknowledgment of that version before beginning any flow.
 func urPlanSignin(ctx context.Context, cli *urCli, args *sidecar.DaemonPlanParams) error {
+	tty, err := cli.openTty()
+	if err != nil {
+		return fmt.Errorf("%w: %w", errUrNoTty, err)
+	}
+	tty.Close()
+	views := []*sidecar.PlanView{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodPlanList, &sidecar.DaemonPlanParams{Network: args.Network}, false, &views); err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(views, func(view *sidecar.PlanView) bool {
+		// off with no reason is a login of a plan that left the list
+		return view != nil && view.Id == args.Id && (view.State != sidecar.ConnectionStateOff || view.Reason != "")
+	}) {
+		return fmt.Errorf("a %s plan can't be connected now: ur plan ls shows the ones that can", args.Id)
+	}
 	if args.Id == sidecar.PlanIdGrok {
 		if err := urPlanConfirm(cli, sidecar.PlanGrokNotice+"\nContinue?"); err != nil {
 			return err
 		}
 		args.NoticeAccepted = true
-	} else {
-		tty, err := cli.openTty()
-		if err != nil {
-			return fmt.Errorf("%w: %w", errUrNoTty, err)
-		}
-		tty.Close()
 	}
 	args.Locale = urDisclosureLocale(cli)
 	if err := runUrDisclosuresAck(ctx, cli, args.Network, sidecar.PlanDisclosureId(args.Id)); err != nil {
@@ -150,8 +161,7 @@ func urPlanSignin(ctx context.Context, cli *urCli, args *sidecar.DaemonPlanParam
 	if err := urPlanConfirm(cli, "Connect your "+args.Id+" plan on this device?"); err != nil {
 		return err
 	}
-	tty, err := cli.openTty()
-	if err != nil {
+	if tty, err = cli.openTty(); err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	defer tty.Close()

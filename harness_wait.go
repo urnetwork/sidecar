@@ -333,7 +333,7 @@ func (self harnessWaitRow) allows(holds HarnessWaitHolds) bool {
 	switch self.row {
 	case "K-1":
 		return holds == HarnessWaitHoldsAgent || holds == HarnessWaitHoldsCall
-	case "K-13", "K-16", "K-38", "K-39", "K-47", "K-84", "K-85", "K-96", "K-130", "K-137":
+	case "K-13", "K-16", "K-38", "K-39", "K-47", "K-84", "K-85", "K-96", "K-137":
 		return holds == HarnessWaitHoldsRun
 	case "K-5", "K-24", "K-6", "K-7", "K-8", "K-11", "K-17", "K-18", "K-25", "K-32", "K-33", "K-90", "K-92", "K-124":
 		return holds == HarnessWaitHoldsAgent

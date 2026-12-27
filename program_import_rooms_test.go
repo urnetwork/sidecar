@@ -75,6 +75,8 @@ type importRoomTestContainer struct {
 	gate  *importGateTestWorld
 	run   func(spec *EnclaveContainerExec) int
 	stops int
+	// What a stop answers: something of it still runs.
+	left error
 }
 
 // Runs the program at once and answers its exit.
@@ -89,7 +91,7 @@ func (self *importRoomTestContainer) Plan() *EnclaveContainerPlan { return &Encl
 func (self *importRoomTestContainer) RootHandle() (*os.File, error) { return os.Open(self.root) }
 
 // Counts the stop.
-func (self *importRoomTestContainer) Stop(ctx context.Context) error { self.stops++; return nil }
+func (self *importRoomTestContainer) Stop(ctx context.Context) error { self.stops++; return self.left }
 
 // The gate's listener in memory.
 func (self *importRoomTestContainer) ListenInNamespace(network, address string) (net.Listener, error) {
@@ -101,10 +103,19 @@ func (self *importRoomTestContainer) ListenPacketInNamespace(network, address st
 	return net.ListenPacket("udp", "127.0.0.1:0")
 }
 
-// The enclave's exits: the gate's public side, and one archive.
+// The enclave's exits: the gate's public side, one archive, and the harness's publisher.
 type importRoomTestExits struct {
 	*importGateTestWorld
-	check *EgressAddressCheck
+	check     *EgressAddressCheck
+	publisher *importPackageTestPublisher
+}
+
+// The publisher's own addresses, else the gate's.
+func (self *importRoomTestExits) PublicAddresses(ctx context.Context, host string) ([]netip.Addr, error) {
+	if host == programImportPackageHost {
+		return self.publisher.addresses, nil
+	}
+	return self.importGateTestWorld.PublicAddresses(ctx, host)
 }
 
 // An archive that names what it is of, at a synthetic host.
@@ -122,8 +133,11 @@ func (self *importRoomTestExits) AddressCheck(context.Context) (*EgressAddressCh
 	return self.check, nil
 }
 
-// The gate's own dial.
+// The gate's own dial, or the publisher's.
 func (self *importRoomTestExits) DialPublic(ctx context.Context, host string, addresses []netip.Addr) (net.Conn, error) {
+	if host == programImportPackageHost {
+		return self.publisher.dial(addresses)
+	}
 	return self.dial(ctx, host, addresses)
 }
 
@@ -271,6 +285,11 @@ type importRoomsTestWorld struct {
 	programs map[string]func(root string, spec *EnclaveContainerExec) int
 	ran      []string
 	setups   []*importRoomTestContainer
+	// How many times the agents' container started, and what the stop of a setup's container answers.
+	agents int
+	left   error
+	// Whom Claude Code comes from.
+	publisher *importPackageTestPublisher
 	// The gateway grants a room asked for again, and what refuses them.
 	grants     []string
 	grantError error
@@ -377,7 +396,7 @@ func newImportRoomsTestWorld(t *testing.T) *importRoomsTestWorld {
 	instance, _, _ := enrolledInstance(t)
 	enclaveId, networkId, deviceId := NewId(), testNetworkId, NewId()
 	self := &importRoomsTestWorld{
-		t: t, ctx: t.Context(), driver: &importRoomTestDriver{}, vault: &importRoomTestVault{files: map[string][]byte{}}, running: true, mine: true,
+		t: t, ctx: t.Context(), publisher: newImportPackageTestPublisher(t), driver: &importRoomTestDriver{}, vault: &importRoomTestVault{files: map[string][]byte{}}, running: true, mine: true,
 		// ur install, which writes sidecar's hooks into the harness's own settings
 		programs: map[string]func(string, *EnclaveContainerExec) int{"ur": func(root string, spec *EnclaveContainerExec) int {
 			os.MkdirAll(filepath.Join(root, "home/agent/.claude"), 0o755)
@@ -437,6 +456,12 @@ func (self *importRoomsTestWorld) start(incarnation uint64) {
 			conn.Write([]byte("package"))
 		},
 	}
+	self.host(incarnation)
+}
+
+// Hosts the import's room over the disk as it is, as the enclave's daemon does each time it begins.
+func (self *importRoomsTestWorld) host(incarnation uint64) {
+	self.t.Helper()
 	container := func() *importRoomTestContainer {
 		root := self.layer
 		return &importRoomTestContainer{root: root, gate: self.gate, run: func(spec *EnclaveContainerExec) int {
@@ -454,10 +479,11 @@ func (self *importRoomsTestWorld) start(incarnation uint64) {
 	settings := DefaultProgramImportRoomSettings()
 	self.room, err = NewProgramImportRoom(self.ctx, &ProgramImportRoomArgs{
 		Settings: settings, EnclaveId: self.target.EnclaveId, Incarnation: incarnation, Authorize: func(context.Context, Id) bool { return self.mine },
-		Exits:     &importRoomTestExits{importGateTestWorld: self.gate, check: importGateTestCheck(self.t)},
+		Exits:     &importRoomTestExits{importGateTestWorld: self.gate, check: importGateTestCheck(self.t), publisher: self.publisher},
 		LayerPath: self.layer, ScratchPath: filepath.Join(self.t.TempDir(), "scratch"), ResolverAddress: netip.MustParseAddr("127.83.0.1"),
 		StartSetup: func(ctx context.Context) (ProgramImportRoomContainer, error) {
 			setup := container()
+			setup.left = self.left
 			self.setups = append(self.setups, setup)
 			return setup, nil
 		},
@@ -465,10 +491,12 @@ func (self *importRoomsTestWorld) start(incarnation uint64) {
 			if len(self.setups) != 0 && self.setups[len(self.setups)-1].stops != 1 {
 				self.t.Error("the agents' container started beside setup's")
 			}
+			self.agents++
 			return container(), &EnclaveDaemonService{Done: make(chan struct{}), Close: func() {}}, nil
 		},
-		Refused: func(op string, err error) { self.t.Logf("the room refused %s: %v", op, err) },
-		Driver:  self.driver, Writes: self.writes, Clock: &self.clock, Egress: func() EnclaveEgressMode { return "auto" }, Holds: func() map[Id]uint64 { return map[Id]uint64{} },
+		packageRoots: self.publisher.roots,
+		Refused:      func(op string, err error) { self.t.Logf("the room refused %s: %v", op, err) },
+		Driver:       self.driver, Writes: self.writes, Clock: &self.clock, Egress: func() EnclaveEgressMode { return "auto" }, Holds: func() map[Id]uint64 { return map[Id]uint64{} },
 		Billing: func(agentId Id) error { return self.bill(agentId) },
 		Grant: func(ctx context.Context, harness string) error {
 			self.grants = append(self.grants, fmt.Sprintf("%s of incarnation %d after %d starts", harness, incarnation, len(self.driver.starts)))
@@ -505,7 +533,9 @@ func (self *importRoomsTestWorld) reserve() programImportLease {
 func (self *importRoomsTestWorld) setup(guest ProgramImportEnclave) ([]ProgramImportUsage, error) {
 	pack, executable := importRoomsTestPack()
 	network := &ProgramImportNetwork{resolver: guest, check: guest.AddressCheck(), allowed: []string{"registry.example"}, lookups: map[string]*importLookup{}, usageMaxCount: 8}
-	err := guest.Setup(self.ctx, &ProgramImportSetup{Pack: pack, Executable: executable, Script: "./setup.sh", Network: network, Environment: map[string]string{"STYLE": "plain"}})
+	err := guest.Setup(self.ctx, &ProgramImportSetup{
+		Pack: pack, Executable: executable, Script: "./setup.sh", Network: network, Environment: map[string]string{"STYLE": "plain"}, harness: self.publisher.row,
+	})
 	return network.close(), err
 }
 

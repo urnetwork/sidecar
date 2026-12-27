@@ -1077,6 +1077,18 @@ func (self *StorageMoves) engineFor(origin SidecarActOrigin) (*StorageMigrationE
 	return engine, nil
 }
 
+// What going on without move's lost device, which removes it, does to its app: a DeviceSignOut* value.
+func (self *StorageMoves) LostSignOut(ctx context.Context, move *StorageServedMove) string {
+	switch {
+	case move == nil || !move.Lost:
+		return DeviceSignOutNone
+	case move.SidecarId == (Id{}):
+		// our servers don't say which it is
+		return DeviceSignOutUnless
+	}
+	return self.sidecar.lostDeviceSignOut(ctx, move.SidecarId)
+}
+
 // Our servers' answer now, within its time.
 func (self *StorageMoves) Served(ctx context.Context) (*StorageServedMoves, error) {
 	ctx, cancel := context.WithTimeout(ctx, storageMoveServedTimeout)

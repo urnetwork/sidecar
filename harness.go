@@ -254,6 +254,8 @@ type HarnessArgs struct {
 	SkillSettings *SkillSettings
 	// The loop's clock, its retries' and held retries' waits among them; nil for real time.
 	Clock Clock
+	// How the file tools read and change files that aren't text (SidecarSettings.FileDocuments). Nil for not at all.
+	Documents FileDocuments
 	// Interpret local wall times in this zone. Nil keeps the clock's location.
 	DeadlineZone *time.Location
 	// Required: the router every call goes through.
@@ -510,6 +512,7 @@ func (self *harnessSubscribers) close() {
 type Harness struct {
 	// Where the device keeps the store of a remote's repo; a test's in place of the network's (git_tool.go).
 	gitStoreOf func(remote string) string
+	documents  FileDocuments
 
 	tokens harnessJobTokens
 	// The scheduler of a Harness that names its hosts itself. A daemon's is
@@ -666,6 +669,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		skillSettings:   skillSettings,
 		log:             log,
 		clock:           clockOrReal(args.Clock),
+		documents:       args.Documents,
 		router:          args.Router,
 		journal:         args.Journal,
 		skill:           args.Skill,

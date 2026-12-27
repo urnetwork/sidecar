@@ -19,15 +19,18 @@ func (self *harnessToolSet) editFormat(format string) {
 	if index < 0 {
 		return
 	}
-	if _, ok := self.tools[index].(*harnessEditTool); !ok {
+	edit, ok := self.tools[index].(*harnessEditTool)
+	if !ok {
 		return
 	}
 	switch format {
 	case "apply_patch":
-		tool := &harnessPatchTool{}
+		tool := &harnessPatchTool{harnessEditTool: *edit}
 		spec := *self.specs[index]
 		spec.Name = tool.Name()
-		spec.New = func(*Harness) (HarnessTool, error) { return &harnessPatchTool{}, nil }
+		spec.New = func(harness *Harness) (HarnessTool, error) {
+			return &harnessPatchTool{harnessEditTool: harnessEditTool{documents: harness.documents}}, nil
+		}
 		self.names[index], self.tools[index], self.specs[index] = spec.Name, tool, &spec
 	case "write":
 		if slices.Contains(self.names, "write") {
@@ -113,5 +116,6 @@ func (self *harnessPatchTool) Execute(ctx context.Context, callId string, args [
 	if err != nil {
 		return nil, err
 	}
+	edit.documents = self.documents
 	return edit.execute(ctx, callId)
 }

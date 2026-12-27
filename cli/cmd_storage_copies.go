@@ -4,7 +4,8 @@
 //	ur storage copies                       who keeps a copy, until when each has copied, and who could keep one
 //	ur storage copies add [<device>]        a device keeps a full copy from now on, this one where none is named. `ur indexer add
 //	                                        --copy` is the same for this device
-//	ur storage copies remove [<device>]     it keeps none any more, and its copy is deleted there
+//	ur storage copies remove [<device>]     it keeps none any more, and its copy is deleted there. One that has changes your
+//	                                        network's storage doesn't have stays, until this is asked for on that device once more
 //	ur storage copies use [<device>]        once the device that has the storage is lost: a copy takes its place. What the copy
 //	                                        doesn't have is said by name before the question, since it's gone then
 //
@@ -164,6 +165,8 @@ func urStorageCopyStateText(row *sidecar.StorageCopy) string {
 		text = "no room left on it"
 	case sidecar.StorageCopyDamaged:
 		text = "part of it is damaged and is copied again"
+	case sidecar.StorageCopyAhead:
+		text = "holds changes that the storage in use doesn't have, so it stays as it is"
 	case sidecar.StorageCopyLeaving:
 		text = "being deleted"
 	}
@@ -250,13 +253,22 @@ func (self *urStorageCopies) remove(ctx context.Context, device string) error {
 		return err
 	}
 	if !row.CanRemove {
+		if row.CanDelete {
+			return self.delete(ctx, row)
+		}
 		if row.State == sidecar.StorageCopyNone {
 			self.cli.printf("%s keeps no full copy\n", urStorageCopyName(row))
 			return nil
 		}
 		return errors.New("that copy can't be removed from here now: ur storage copies says how it stands")
 	}
-	confirmed, err := confirmOnTty(self.cli, fmt.Sprintf("Remove the copy on %s? Your files stay in your network's storage.", urStorageCopyName(row)))
+	question, done := "Remove the copy on %s? Your files stay in your network's storage.", "the copy on %s is deleted there\n"
+	if row.State == sidecar.StorageCopyAhead {
+		// nothing deletes a copy that has more than the storage in use (storage_copy_ahead.go)
+		question = "End the full copy on %s? It has changes that your network's storage doesn't have, so it isn't deleted."
+		done = "%s copies no more, and what it has stays there. ur storage copies remove on that device deletes it too\n"
+	}
+	confirmed, err := confirmOnTty(self.cli, fmt.Sprintf(question, urStorageCopyName(row)))
 	if err != nil {
 		return err
 	}
@@ -267,7 +279,29 @@ func (self *urStorageCopies) remove(ctx context.Context, device string) error {
 	if err := self.act(ctx, sidecar.StorageCopiesAct{Act: sidecar.StorageCopiesActRemove, SidecarId: &row.SidecarId}); err != nil {
 		return err
 	}
-	self.cli.printf("the copy on %s is deleted there\n", urStorageCopyName(row))
+	self.cli.printf(done, urStorageCopyName(row))
+	return nil
+}
+
+// Deletes this device's copy, which nobody names any more and which has what the network's storage doesn't.
+func (self *urStorageCopies) delete(ctx context.Context, row *sidecar.StorageCopy) error {
+	from := ""
+	if row.CurrentAtMs != 0 {
+		from = fmt.Sprintf(" from %s", urStorageRestoreTime(row.CurrentAtMs))
+	}
+	confirmed, err := confirmOnTty(self.cli, fmt.Sprintf("Delete the copy%s on this device? It has changes that your network's storage doesn't have. "+
+		"They may be nowhere else, and nobody can bring them back.", from))
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		self.cli.printf("nothing changed\n")
+		return nil
+	}
+	if err := self.act(ctx, sidecar.StorageCopiesAct{Act: sidecar.StorageCopiesActDelete, SidecarId: &row.SidecarId}); err != nil {
+		return err
+	}
+	self.cli.printf("the copy on this device is deleted\n")
 	return nil
 }
 
@@ -313,6 +347,7 @@ func (self *urStorageCopies) use(ctx context.Context, device string) error {
 	}
 	old := urStorageCopiesHolder(page)
 	self.cli.printf("%s keeps your network's storage from now on, and %s loses its access to your network.\n", urStorageCopyName(row), old)
+	self.signsOut(page)
 	if 0 < row.CurrentAtMs {
 		self.cli.printf("The copy is from %s. What was saved only on %s after that is gone.\n", urStorageRestoreTime(row.CurrentAtMs), old)
 	} else {
@@ -344,6 +379,13 @@ func (self *urStorageCopies) use(ctx context.Context, device string) error {
 		return err
 	}
 	return self.follow(ctx)
+}
+
+// Says what the lost device's removal does to its app, where it does something.
+func (self *urStorageCopies) signsOut(page *sidecar.StorageCopies) {
+	if words := urSignOutWords(page.OldSignOut); words != "" {
+		self.cli.printf("%s\n", words)
+	}
 }
 
 // The page and row once it is known what the copy doesn't have.
@@ -401,6 +443,7 @@ func (self *urStorageCopies) removeLost(ctx context.Context, page *sidecar.Stora
 	}
 	old := urStorageCopiesOld(page)
 	self.cli.printf("Your network's storage is on %s now. %s still has access to your network.\n", urStorageCopiesHolder(page), old)
+	self.signsOut(page)
 	confirmed, err := confirmOnTty(self.cli, fmt.Sprintf("Remove %s from your network, so that it can't bring old files back?", old))
 	if err != nil {
 		return err

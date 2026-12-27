@@ -32,9 +32,20 @@ type storageTakeTestCopy struct {
 
 func newStorageTakeTestCopy(t *testing.T, readsPastCopy bool) *storageTakeTestCopy {
 	t.Helper()
+	return newStorageTakeTestCopyAt(t, readsPastCopy, bridge.MemberRole_MEMBER_ROLE_OWNER)
+}
+
+// The same on a device whose person has role by now.
+func newStorageTakeTestCopyAt(t *testing.T, readsPastCopy bool, role bridge.MemberRole) *storageTakeTestCopy {
+	t.Helper()
 	world := newStorageJoinTestWorld(t)
 	log := world.net
-	take := &storageTakeTestCopy{t: t, world: world, keeper: log.device("keeper of a copy", log.ownerMemberId)}
+	memberId := log.ownerMemberId
+	if role != bridge.MemberRole_MEMBER_ROLE_OWNER {
+		memberId = testConfigId("a person who keeps a copy")
+		log.admitMember(log.owner, memberId, role)
+	}
+	take := &storageTakeTestCopy{t: t, world: world, keeper: log.device("keeper of a copy", memberId)}
 	log.admitDevice(log.owner, take.keeper, 0)
 	take.copiedThrough = uint64(len(log.entries))
 	if readsPastCopy {
@@ -63,7 +74,7 @@ func newStorageTakeTestCopy(t *testing.T, readsPastCopy bool) *storageTakeTestCo
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := copied.pass(t.Context(), take.source(), nil); err != nil {
+	if _, err := copied.pass(t.Context(), take.source(), storageCopyTestStands, nil); err != nil {
 		t.Fatal(err)
 	}
 	if take.answer, err = sidecar.readOwnStorageCopy(t.Context(), copied); err != nil {
@@ -302,7 +313,13 @@ func TestACopyTakesTheLostDevicesPlaceAcrossKills(t *testing.T) {
 // A copy whose log is short of what the signer read refuses, says why, and stays what it was; with what the signer read beside the yes it
 // takes the storage over.
 func TestACopyShortOfTheSignersLogRefuses(t *testing.T) {
-	take := newStorageTakeTestCopy(t, false)
+	t.Run("the copy's device read as far as the copy", func(t *testing.T) { testACopyShortOfTheSignersLog(t, false) })
+	// the refused yes had put what the device read into the copy's log, and the next yes finds the log as it was
+	t.Run("the copy's device read further", func(t *testing.T) { testACopyShortOfTheSignersLog(t, true) })
+}
+
+func testACopyShortOfTheSignersLog(t *testing.T, readsPastCopy bool) {
+	take := newStorageTakeTestCopy(t, readsPastCopy)
 	sidecar, log := take.device.sidecar, take.world.net
 	log.admitDevice(log.owner, log.device("a device only the signer knows", log.ownerMemberId), 0)
 	step := func(ask *storageTakeAsk) *storageTake {
@@ -556,5 +573,35 @@ func TestThePageSaysWhereATakingOverStands(t *testing.T) {
 	joined := joinRepoIds(slices.Concat(first[:], second[:]), slices.Concat(second[:], []byte{1, 2}))
 	if len(joined) != 2*len(Id{}) || !bytes.Contains(joined, first[:]) || !bytes.Contains(joined, second[:]) {
 		t.Errorf("two lists of repos: %x", joined)
+	}
+}
+
+// The questions that have a lost device removed say what that does to its app. Another member's lost holder is suspended alone,
+// so its app stays signed in.
+func TestTheQuestionsAboutALostDeviceSayWhatTheySignOut(t *testing.T) {
+	world, api, state := newSignOutTestWorld(t)
+	api.say(false, true, true)
+	if signOut := world.sidecar.takenOverSignOut(t.Context(), state, world.selfId, world.otherId); signOut != DeviceSignOutEnds {
+		t.Errorf("the member's own lost holder: %q", signOut)
+	}
+	moves := &StorageMoves{sidecar: world.sidecar}
+	for _, one := range []struct {
+		name string
+		move *StorageServedMove
+		want string
+	}{
+		{name: "no move"},
+		{name: "a move whose device answers", move: &StorageServedMove{SidecarId: world.otherId}},
+		{name: "a move whose device is lost", move: &StorageServedMove{SidecarId: world.otherId, Lost: true}, want: DeviceSignOutEnds},
+		{name: "one whose device our servers don't name", move: &StorageServedMove{Lost: true}, want: DeviceSignOutUnless},
+	} {
+		if signOut := moves.LostSignOut(t.Context(), one.move); signOut != one.want {
+			t.Errorf("%s: %q", one.name, signOut)
+		}
+	}
+	otherMemberId := NewId()
+	state.sidecars[world.otherId].MemberId = otherMemberId.Bytes()
+	if signOut := world.sidecar.takenOverSignOut(t.Context(), state, world.selfId, world.otherId); signOut != DeviceSignOutNone {
+		t.Errorf("another member's lost holder: %q", signOut)
 	}
 }

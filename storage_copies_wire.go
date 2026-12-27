@@ -30,6 +30,8 @@ const (
 	StorageCopyFull = "full"
 	// a check found something that doesn't read; it is fetched again
 	StorageCopyDamaged = "damaged"
+	// it holds what the network's storage doesn't have, and stays as it is
+	StorageCopyAhead = "ahead"
 	// it is deleted there
 	StorageCopyLeaving = "leaving"
 )
@@ -64,6 +66,8 @@ type StorageCopy struct {
 	CanAdd      bool `json:"can_add"`
 	CanRemove   bool `json:"can_remove"`
 	CanTakeOver bool `json:"can_take_over"`
+	// this device's own copy, which has what the storage in use doesn't: only its person deletes it
+	CanDelete bool `json:"can_delete,omitempty"`
 }
 
 // How taking the holder's place goes (StorageCopies.TakeOver).
@@ -91,8 +95,11 @@ type StorageCopies struct {
 	TakeOver      string         `json:"take_over"`
 	TakeOverId    *Id            `json:"take_over_id,omitempty"`
 	// within waits, the lost device's name
-	TakeOverOldName string               `json:"take_over_old_name,omitempty"`
-	Progress        StorageBringProgress `json:"progress"`
+	TakeOverOldName string `json:"take_over_old_name,omitempty"`
+	// what the lost device's removal, which goes with a copy taking its place, does to its app: a DeviceSignOut* value. Where
+	// a copy can take the holder's place, and within waits
+	OldSignOut string               `json:"old_sign_out,omitempty"`
+	Progress   StorageBringProgress `json:"progress"`
 }
 
 // What a person does on the page (StorageCopiesAct.Act).
@@ -100,6 +107,8 @@ const (
 	StorageCopiesActAdd      = "add"
 	StorageCopiesActRemove   = "remove"
 	StorageCopiesActTakeOver = "take_over"
+	// StorageCopy.CanDelete's
+	StorageCopiesActDelete = "delete"
 )
 
 // One act of the page (Sidecar.ActOnStorageCopies). It is the person's alone, confirmed, and signed by this device; with a

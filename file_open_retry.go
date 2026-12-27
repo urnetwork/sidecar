@@ -174,7 +174,7 @@ func (self *Sidecar) finishFileDraft(ctx context.Context, id Id, path string) er
 	if open {
 		return ErrThreadNeedsOwner
 	}
-	vault, err := self.personDrafts(DefaultFileEditorSettings())
+	vault, err := self.personDrafts(self.fileEditorSettings())
 	if err != nil {
 		return err
 	}
@@ -200,7 +200,7 @@ func (self *Sidecar) finishFileDraft(ctx context.Context, id Id, path string) er
 // source and single explicit target are required independently of its
 // stored body. No remote daemon or agent may claim this work.
 func (self *Sidecar) retryFileSaves(ctx context.Context) error {
-	vault, err := self.personDrafts(DefaultFileEditorSettings())
+	vault, err := self.personDrafts(self.fileEditorSettings())
 	if err != nil {
 		return err
 	}

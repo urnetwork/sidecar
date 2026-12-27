@@ -1,0 +1,87 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+// A full copy after the network's storage went to our servers (storage_copy_moved.go).
+
+package sidecar
+
+import (
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+func TestACopyGoesWithTheStorageItIsOf(t *testing.T) {
+	for name, test := range map[string]struct {
+		change func(own *storageCopyOwn, copied *storageCopy)
+		stays  bool
+	}{
+		"of the storage that moved": {func(own *storageCopyOwn, copied *storageCopy) {}, false},
+		"ahead of it": {func(own *storageCopyOwn, copied *storageCopy) {
+			state, err := copied.state(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			state.Ahead = true
+			if err := copied.writeState(t.Context(), state); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		"of a device that nobody knows":       {func(own *storageCopyOwn, copied *storageCopy) { own.HolderId = nil }, true},
+		"of another device than the last one": {func(own *storageCopyOwn, copied *storageCopy) { other := NewId(); own.HolderId = &other }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			take := newStorageTakeTestCopy(t, true)
+			sidecar, holderId := take.device.sidecar, take.world.holder.sidecarId
+			own := *take.record().Own
+			own.HolderId = &holderId
+			copied, err := sidecar.openOwnStorageCopy(t.Context(), &own)
+			if err != nil {
+				t.Fatal(err)
+			}
+			test.change(&own, copied)
+			if err := copied.Close(); err != nil {
+				t.Fatal(err)
+			}
+			state, err := sidecar.verifiedConfigState()
+			if err != nil {
+				t.Fatal(err)
+			}
+			answer, err := sidecar.storageMovedWithCopy(t.Context(), state, &own)
+			if err != nil || (answer != nil) != test.stays || answer != nil && (answer.State != StorageCopyAhead || answer.CurrentAtMs == 0) {
+				t.Fatalf("%+v %v", answer, err)
+			}
+			if err := sidecar.removeMovedStorageCopy(t.Context(), &own); err != nil {
+				t.Fatal(err)
+			}
+			if copied, err = sidecar.openOwnStorageCopy(t.Context(), &own); err != nil {
+				t.Fatal(err)
+			}
+			defer copied.Close()
+			if state, err := copied.state(t.Context()); err != nil || state != nil {
+				t.Errorf("the deleted copy: %+v %v", state, err)
+			}
+		})
+	}
+}
+
+// Which entries of a log say that the storage was at another device.
+func TestEntriesThatNameAnotherHolder(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	log := world.net
+	other := log.device("another holder", log.ownerMemberId)
+	log.admitDevice(log.owner, other, 0)
+	before := len(log.entries)
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.storeIndexerSet(other))
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+		Header: log.header(), SidecarId: world.holder.sidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
+	})
+	for i, entry := range log.entries {
+		if names := storageEntryNamesAnother(entry, world.holder.sidecarId); names != (i == before) {
+			t.Errorf("entry %d of %d names another device: %t", i+1, len(log.entries), names)
+		}
+	}
+	if !storageEntryNamesAnother([]byte("no entry"), world.holder.sidecarId) {
+		t.Error("what doesn't parse was taken for an entry of nobody's")
+	}
+}

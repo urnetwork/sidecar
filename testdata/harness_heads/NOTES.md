@@ -118,3 +118,7 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `local-strong` 5a9af2fbe181f83f49064d41e81622df2665ca1252e18bb116482ad5548e67d8: Say in ssh_exec that a setup runs again after a failure. Each run on this head rewrites its cache once.
 - `enclave-strong` f2a1ed16feb7be99912a32e6adfa013090f3740ea76a22814fa0fb81794b7c31: Say in agent_prompt that an agent of another Harness gets its prompt in a thread. Each run on this head rewrites its cache once.
 - `local-strong` 7b68569bb67cfc0b7e5e0520130863e38704bc0e8e74a73fd9bce481cc95b224: Say in agent_prompt that an agent of another Harness gets its prompt in a thread. Each run on this head rewrites its cache once.
+- `enclave-strong` b0b5f4a40a03347b6dc34785ac5fc99e11e746d33703390a5f4d292118014181: Join two lines of the prompts and tools. Each run on this head rewrites its cache once.
+- `enclave-weak` ef01bc915d5aec511c4f292d40111942c16c37c698356f597866d4a3919e2b90: Join two lines of the prompts and tools. Each run on this head rewrites its cache once.
+- `local-strong` 42a5b81e2b1b981468757cce517a0603a406c594a025c410714796f0960f44ee: Join two lines of the prompts and tools. Each run on this head rewrites its cache once.
+- `local-weak` b5f07a6a593930fd3191843b3fe133af53167ebaddbfb9a9ffc0dc78880ca964: Join two lines of the prompts and tools. Each run on this head rewrites its cache once.
