@@ -720,25 +720,6 @@ func (self *harnessSaveFacts) ownRole(view *TeamAccessView, roleId Id) *harnessS
 	return self
 }
 
-// What the person's own key says yes to where it approves a request that this device filed: what the request is, and the lines
-// of its approval page (approval_page.go).
-func (self *ApprovalRender) keyedFacts() []*ApprovalLine {
-	facts := []*ApprovalLine{{Id: HarnessSaveFactAct, Name: HarnessSaveFactAct, Values: []*ApprovalNoteValue{approvalLineWord(self.KindName, self.KindName)}}}
-	for _, line := range self.pageLines() {
-		if len(line.Values) == 0 {
-			empty := *line
-			empty.Values = []*ApprovalNoteValue{approvalLineWord(ApprovalWordNone, "none")}
-			line = &empty
-		}
-		facts = append(facts, line)
-	}
-	if self.Kind == SidecarActionCalendarWrite {
-		// its events stand on cards beside the page
-		facts = append(facts, &ApprovalLine{Id: ApprovalLineDetails, Name: ApprovalLineDetails, Values: []*ApprovalNoteValue{approvalLineWord(HarnessSaveWordNotRead, "couldn't be read on this device")}})
-	}
-	return facts
-}
-
 // What a save of the network's policy changes: each rule that comes or goes, whom a name stands for from now on, and the
 // changed lines of the document, which hold everything else too.
 func aclPolicyFacts(before []byte, after []byte, resolutions []AclSaveResolution) []*ApprovalLine {
@@ -1123,9 +1104,19 @@ func (self *ApprovalApprover) ownRequestFacts(ctx context.Context, request *Stor
 		return facts.unread(ApprovalLineDetails).made()
 	}
 	for _, line := range render.pageLines() {
-		if !line.Support && line.Id != ApprovalLineAnswerBy {
-			facts.lines = append(facts.lines, line)
+		if line.Support || line.Id == ApprovalLineAnswerBy {
+			continue
 		}
+		if len(line.Values) == 0 {
+			empty := *line
+			empty.Values = []*ApprovalNoteValue{approvalLineWord(ApprovalWordNone, "none")}
+			line = &empty
+		}
+		facts.lines = append(facts.lines, line)
+	}
+	if render.Kind == SidecarActionCalendarWrite {
+		// its events stand on cards beside the page
+		facts.unread(ApprovalLineDetails)
 	}
 	return facts.made()
 }
