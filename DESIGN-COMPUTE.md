@@ -1896,7 +1896,7 @@ NVIDIA GPU (SPDM evidence, Hopper and Blackwell)
 
 **Codenames** (CO-83). A provider the design names by a codename until it agrees to be named, Partner P today, has its lines in the staging policy alone. The production signer keeps a list of codenames, "Partner P" and `partner-p` today, and refuses to sign a policy whose provider line, disclosure text in any locale, model name or catalog entry holds one, naming it; each release's strings are scanned for them too (§18). A rename puts the provider's name and slug in their place once it agrees (D-TEEP-7).
 
-**Each provider's highest privacy tier** (CO-204, §59.2; being built, 2026-12-25). Beside a provider's labels, its line carries the most that its models or machines may wear: Enterprise privacy, Privacy light, or nothing, which means Not private. The device lowers that by its own checks and never raises it, so no server can promote a provider. Privacy light is a list that the policy keeps, and a provider joins it only with isolation in hardware and its gate passed. Cathedral is on it by the owner's word, though it has no TEE label. Partner P's line comes with its gate.
+**Each provider's highest privacy tier** (CO-204, §59.2; being built, 2026-12-25). Beside a provider's labels, its line carries the most that its models or machines may wear: Enterprise privacy, Privacy light, or nothing, which means Not private. The device lowers that by its own checks and never raises it, so no server can promote a provider. Privacy light is a list that the policy keeps, and a provider joins it only with isolation in hardware and its gate passed. Cathedral is on it by the owner's word, though it has no TEE label, and so is Brave's search, though Brave reads each search ([owner decision 1557](DESIGN.md#od-1557)). Partner P's line comes with its gate.
 
 **The names a production policy may carry.** The signer keeps this list too, and refuses a production policy with any other provider. It has Chutes, under its public terms (CO-83), Cathedral, under its public terms for now (CO-143), and Google Cloud and AWS, each under the person's own contract with it ([owner decision 817](DESIGN.md#od-817)). Parallel joins them without a written agreement, as CO-27 has it ([owner decision 1235](DESIGN.md#od-1235), the lead's). The written agreement to be named is Partner P's alone (K-109). A name on the list opens nothing by itself. Not joined yet, and Parallel's not built (2026-12-24).
 
@@ -4898,7 +4898,7 @@ Brave and Parallel (§21) are not Bittensor providers and take no gamma; owner d
 
 **D-GAMMA-5 (QD-1638, QD-1920).** Forecast per §10.4, compare provider balances with trailing spend hourly and report realized margin from dollars paid weekly. Insufficient provider credit yields `capacity`. Only §10.10’s named TEE accounts require a broker balance hold. A failed Chutes gamma hold pages the operator and supplies a retry time. It cannot trigger spending.
 
-**D-GAMMA-6 (proposed).** One switch, `sidecarctl compute chains stop`, stops every mint, spend, transfer and x402 signature at once; any operator on call sets it, the hourly wallet check and the web search watcher each set it on unexplained activity, and two operators clear it. Paid models, enclaves and searches answer `paused`; customers' balances are dollars in URnetwork's ledger and are not touched. *Why:* CO-53; Bittensor's and Base's keys are on 256-bit curves.
+**D-GAMMA-6 (decided by the owner, [owner decision 1565](DESIGN.md#od-1565)).** One switch, `sidecarctl compute chains stop`, stops every mint, spend, transfer and x402 signature at once; any operator on call sets it, the hourly wallet check and the web search watcher each set it on unexplained activity, and two people clear it together: the owner and the builder, each with two keys of their own, which they make before the first paid service opens. Paid models, enclaves and searches answer `paused`; customers' balances are dollars in URnetwork's ledger and are not touched. *Why:* CO-53; Bittensor's and Base's keys are on 256-bit curves.
 
 ### 10.13 Questions
 
@@ -5939,7 +5939,7 @@ A remote call is small: a few to tens of KiB in, a stream out; at 1,000 calls a 
 
 **Release checks (QD-1792, QD-1794).** §5.4 requires refusal locations without matched text and signs a transport descriptor because every release that reads a policy supports it.
 
-**Stopping chain payments (QD-1738, QD-1739, QD-1774, PAY-7).** The platform keeps one durable stop in Postgres. The broker checks it before every admission, stops asking for signatures immediately and tells the signer over their existing link until it acknowledges its own durable `operator` stop. Show both states in `sidecarctl compute chains status`. Propagate a clear the same way. Two distinct configured operators must sign the same identified stop with their own keys within the configured window (default 24 hours), using decision 821’s two-part signatures. Refuse clear until the release signing tool supports them. A stop can still be set at once. No `compute_chain_stop` table or metadata fence is added here. The signer's own watcher stop is cleared before the platform's, since the broker raises the platform's again while the watcher's stands: `sidecarctl searchsigner resume <env> --stop=<name>@<block>` clears the one stop its operator read, never a later one, once the signer has read Base's final blocks to it, and only while the platform's stop stands, so payments start again only when two operators clear that one. A running signer keeps the stop in memory, so each host's is restarted between the two.
+**Stopping chain payments (QD-1738, QD-1739, QD-1774, PAY-7).** The platform keeps one durable stop in Postgres. The broker checks it before every admission, stops asking for signatures immediately and tells the signer over their existing link until it acknowledges its own durable `operator` stop. Show both states in `sidecarctl compute chains status`. Propagate a clear the same way. Two distinct configured operators, the owner and the builder ([owner decision 1565](DESIGN.md#od-1565)), must sign the same identified stop with their own keys within the configured window (default 24 hours), using decision 821’s two-part signatures. Refuse clear until the release signing tool supports them. A stop can still be set at once. No `compute_chain_stop` table or metadata fence is added here. The signer's own watcher stop is cleared before the platform's, since the broker raises the platform's again while the watcher's stands: `sidecarctl searchsigner resume <env> --stop=<name>@<block>` clears the one stop its operator read, never a later one, once the signer has read Base's final blocks to it, and only while the platform's stop stands, so payments start again only when two operators clear that one. A running signer keeps the stop in memory, so each host's is restarted between the two.
 
 With GAMMA-M12-02’s chain reader, check every Bittensor wallet’s transaction count against the recorded transactions on a timer set to one hour. An unexplained count pages and stops all chain payments. The web search watcher triggers that same stop. Detection can take an hour.
 
@@ -6603,7 +6603,7 @@ In the member's harness config (`harness/config.json`, DESIGN §16.7), the `mode
 }}
 ```
 
-`tiers` names the privacy tiers the person leaves on, at least one, on all their devices (§59.5; being built, 2026-12-25). It replaces `tee_only`, which is read as `not_private` left out, and that is what `tee_only` and "TEE only" mean in the rest of this document. So `tee_only` is the person's own floor of AP, and web search stops with it too. It narrows, never widens, what the policy grants; the gateway renders it into each harness's settings (§8.8). It binds everything sidecar hands a model, as a network floor above `none` does: the runs sidecar sends an attached session, what MCP gives a harness's session, and an agent's message to support, which then asks the person (§47.6). `mcp_mail` defaults to true across sessions. When false it closes access to mail and calendar via MCP, including mail search hits and resources. The independent setting `sign_in_mail` defaults to `withhold` for every model. Only `allow` reveals sign-in codes and links on an otherwise authorized read (§23.4). The person writes the `models` key only by their own act, `ur models set` on /dev/tty or `Models().SetSettings` in an app's UI, such as the tiers' switches (Q-CACL-3); no tool or MCP call writes it (DESIGN §16.6). Beside `models`, the key `compute.disclosures`, `{"<id>": <version>}`, holds the disclosures the person has acknowledged (§2.8), which only their own act writes, never MCP (DESIGN §16.6 refuses its writes to the vault's `harness/` path); a remote model is called only once `models:tiers` is accepted there, or on a tagged or cloud sidecar in the network's `disclosures` above, mail read or not (§59.4, §23.5). Beside them, the key `approvals`, `{"mode": "auto"}`, holds the person's automatic-approval setting, `auto` when absent (CO-40), which only their own act writes (§27.10). Beside them, the key `support`, `{"agents": true, "agent_logs": true}`, says whether the person's agents may write to support and attach the support log, which only their own act writes (§28.6).
+`tiers` names the privacy tiers the person leaves on, at least one, on all their devices (§59.5; being built, 2026-12-25). It replaces `tee_only`, which is read as `not_private` left out, and that is what `tee_only` and "TEE only" mean in the rest of this document. So `tee_only` is the person's own floor of AP, and Parallel, which is Not private, gets no search with it; Brave's search goes on, being Privacy light (§21.6). It narrows, never widens, what the policy grants; the gateway renders it into each harness's settings (§8.8). It binds everything sidecar hands a model, as a network floor above `none` does: the runs sidecar sends an attached session, what MCP gives a harness's session, and an agent's message to support, which then asks the person (§47.6). `mcp_mail` defaults to true across sessions. When false it closes access to mail and calendar via MCP, including mail search hits and resources. The independent setting `sign_in_mail` defaults to `withhold` for every model. Only `allow` reveals sign-in codes and links on an otherwise authorized read (§23.4). The person writes the `models` key only by their own act, `ur models set` on /dev/tty or `Models().SetSettings` in an app's UI, such as the tiers' switches (Q-CACL-3); no tool or MCP call writes it (DESIGN §16.6). Beside `models`, the key `compute.disclosures`, `{"<id>": <version>}`, holds the disclosures the person has acknowledged (§2.8), which only their own act writes, never MCP (DESIGN §16.6 refuses its writes to the vault's `harness/` path); a remote model is called only once `models:tiers` is accepted there, or on a tagged or cloud sidecar in the network's `disclosures` above, mail read or not (§59.4, §23.5). Beside them, the key `approvals`, `{"mode": "auto"}`, holds the person's automatic-approval setting, `auto` when absent (CO-40), which only their own act writes (§27.10). Beside them, the key `support`, `{"agents": true, "agent_logs": true}`, says whether the person's agents may write to support and attach the support log, which only their own act writes (§28.6).
 
 `picks` holds the person's pick for each task type, a model or a combination id (§40.14). The picker and `ur models set --task <type> --pick <combination>` write it, the person's own act like the rest of the key, never an agent, MCP or a process with a harness ancestor, and a run takes its model in §40.14's order (CO-91). The type a device's composer last used stays on that device (§40.6).
 
@@ -7945,7 +7945,7 @@ A search that Parallel takes over may have been read by both: the first request 
 
 **Chain stop (QD-1738, QD-1739, QD-1774).** §14.10’s durable platform and operator stops apply before admission and signing. Both watchers trigger them. Two distinct operators clear the same stop.
 
-**Which engine** (owner decision 1498). The signed policy's `search` line names the engines in order, Brave first. A search asks the first that the network's rule and the person's choice leave it (21.9) and whose disclosure is covered. The next takes over only while nothing was paid, and each engine passed over is told with its reason:
+**Which engine** (owner decision 1498). The signed policy's `search` line names the engines in order, Brave first. A search asks the first that the network's rule and the person's choice leave it (21.9), whose privacy tier is on (21.6) and whose disclosure is covered. The next takes over only while nothing was paid and its own tier is on, read again right before it is asked, and each engine passed over is told with its reason:
 
 | Brave | Reason | Then |
 |---|---|---|
@@ -7956,6 +7956,7 @@ A search that Parallel takes over may have been read by both: the first request 
 | asks to be paid at an address the line doesn't name | `payee` | it rests 10 minutes, or until a new policy changes its entry; the broker's log says so |
 | makes an offer that isn't one a search takes for any other reason | `offer` | asked last for 5 minutes |
 | isn't sold in the catalog, or is closed at the broker, which answers `search_off` with the reason `engine` | `closed` | asked last for 5 minutes |
+| or Parallel: has its privacy tier off | `tier` | not asked at all; named where nobody answered the search |
 
 Once an authorization has left for an engine, no other is asked in that search, whatever becomes of it, so no search is ever paid twice. A refusal of URnetwork's own, such as a budget's, ends the search. The answer's first line, outside the untrusted-data markers, says "Searched with Parallel. Brave wasn't used: it takes no more searches for now." The next engine takes over only if the person has already accepted its disclosure; nobody is asked for a second one in the middle of a search.
 
@@ -8088,24 +8089,58 @@ message ComputeSearchAuthorization {   // sealed back under sealed_payee's HPKE 
 |---|---|
 | Where | the local and app legs from M13, with MCP (§15.2) and `ur web-search` (§15.1), which the owner named so on 2026-12-02, folding QD-1382: a web search is charged and leaves the device, while `ur search` (DESIGN §16.10) is free and stays in the network, so they share neither a verb nor a file; enclaves with M14 (§11.10); ur.io's Harness from M13a, over C4 (§7.5, Q-HARN-13); the extension's when it returns (§15.4) |
 | Tier | R; its result is `Trust: untrusted` (§7.8) |
-| The disclosure | refused with `disclosure_required`, naming `models:tiers`, until the person has accepted the page of the privacy tiers, where Brave and Parallel stand under Not private (CO-207, §59.4). Each engine's own text, `search:brave` and `search:parallel` (below), is linked from there and asks nothing by itself |
-| The pill | each search's card and the search settings say "Brave · Not private" or "Parallel · Not private", by the engine. While that tier is off there is no search, and the tool answers with the reason, so that the agent doesn't try again. The check is the tool's own, since a search is no model call. Reading a page (§22) is no search and goes on |
+| The disclosure | refused with `disclosure_required`, naming `models:tiers`, until the person has accepted the page of the privacy tiers, where Brave stands under Privacy light and Parallel under Not private (CO-207, owner decision 1557, §59.4). Each engine's own text, `search:brave` and `search:parallel` (below), is linked from there and asks nothing by itself |
+| The pill | each search's card and the search settings say "Brave · Privacy light" or "Parallel · Not private", by the engine; the tier is the signed policy's line for `search:<engine>`, and an engine without one, or with a word this build doesn't know, is Not private (owner decision 1557). Each engine is asked only while its own tier is on for the person and the network |
+| Which tiers are on | **All:** Brave, and Parallel where Brave can't answer (21.5). **Not private off,** `tee_only`, or a network's `assurance_floor` above `none`: Brave alone; where it can't answer, the search fails with that reason and nothing goes to Parallel, whatever engine is set. **Privacy light off:** Parallel alone, and Brave gets nothing. **Enterprise privacy alone:** no search |
+| A choice of one engine | goes with its tier: held to Parallel with Not private off there is no search, since the terms promise that the other engine then gets nothing (21.11). The settings show such an engine as off and don't take it as a new choice |
+| Where no engine is left | the tool answers `search_off`, names each engine's tier and whose switch it is, and says not to try again. The check is the tool's own, since a search is no model call, and the broker holds the network's part by itself for each engine. Reading a page (§22) is no search and goes on |
 | Before sending | the objective and each query are checked against the record's redaction patterns (DESIGN §16.7), its secret rules and its personal-data rules (email addresses, phone numbers) both, a value the person kept as not secret passing (§37.7); in a run the person is attached to, a personal-data match first becomes a `confirm` request showing the query and what matched, the call parked meanwhile (§34.6), and the search leaves if the person confirms, since a person may mean to look up an address of their own; otherwise a match refuses the search and tells the model why, since a query leaves in plaintext (D-SRCH-4); in a tainted run, until G-SRCH-parallel settles whether the gateway fetches a URL it is given (21.5), so does an objective or query that names a URL or host the run may not fetch (§22.5) |
 | Shaping | to Brave the queries alone, as one (21.5); to Parallel the body holds `objective` (left out when empty), `search_queries` and `mode`, and nothing else (21.5); sources and recency go into the objective's words, as Parallel advises, since the gateway documents no filter |
 | Locale | none sent: the gateway takes none, and nothing ties a query to a place beyond its own words and the exit's address |
 | Engine | the answer's first line, and `details`, say which engine answered and which were passed over and why (21.5); which one is asked is the policy's order, the network's rule and the person's choice (21.9), never the model's |
 | Limits | 50 searches a run for up to 8 agents, growing with them (§53.7), and 30 a minute per agent by default, set per agent; the budgets and the network's daily cap bound the rest (21.9) |
 | To the model | between the untrusted-data markers, from a whitelist of fields: `[n] title — url (publish_date)` and the result's excerpts, each result's excerpts cut at 3,000 characters and the whole at 20,000; `warnings` as one line; never `search_id`, `session_id` or `usage` |
-| To the UI | `details` with `kind: "web_search"` and `keep: false`: the objective, the queries and mode, each result's title, URL, site, date and first excerpt, the charge, and the disclosure's one-line summary, "Parallel reads this search and may train on it; URnetwork does not see it", linking to its full text (CO-33). DESIGN-UI.md asks for one that names Vercel too, as the full text does: "Parallel and Vercel read this search, and Parallel may train on it; URnetwork doesn't see it". It takes a new version of `search:parallel`, which isn't made yet; the apps render a results list with links, the terminal a numbered list (§7.11). Apps hold `keep: false` details in memory only and after a reload show the call and "results not kept". No image is loaded (§7.6) |
+| To the UI | `details` with `kind: "web_search"` and `keep: false`: the objective, the queries and mode, each result's title, URL, site, date and first excerpt, the charge, and the one-line summary of the disclosure of the engine that answered (below), linking to its full text (CO-33); the apps render a results list with links, the terminal a numbered list (§7.11). Apps hold `keep: false` details in memory only and after a reload show the call and "results not kept". No image is loaded (§7.6) |
 | Recorded | a stub (CO-26): the tool entry keeps the call (objective, queries, mode), the number of results, the SHA-256 of the gateway's answer, the engine, the payment's nonce and transaction, and the charge, and its result text reads `[web_search: n results; not kept]`. The run's record of what the agent did stays complete; Parallel's output is what it leaves out. A resumed run sees the stub; the agent's own messages, which cite what it used, are kept as any are; CO-25 leaves this a stub in ingested transcripts too (§24.9) |
 | Kept nowhere else | results live in the running agent's context and the open UI only; there is no cache across calls or runs, so no result answers a later query (21.11); the sidecar skill tells agents to cite sources, not copy results (§20.9) |
 
-**The disclosure** (CO-31, CO-33). Search is the disclosure `search:parallel`, an instance of CO-33's mechanism: its text sits in the signed policy's `disclosures` line (§5.4), so no server can soften it; the prompt is a `ui_request` of kind `disclosure` (§7.6); each acknowledgment is kept in the person's sealed settings key `compute.disclosures`, as `{"search:parallel": <version>}`; and `ur disclosures` shows and acknowledges it at a terminal (§15.1). Version 1:
+**The disclosure** (CO-31, CO-33). Each engine has its own, `search:brave` and `search:parallel` (owner decision 1498), instances of CO-33's mechanism: their texts sit in the signed policy's `disclosures` line (§5.4), so no server can soften them; the prompt is a `ui_request` of kind `disclosure` (§7.6); each acknowledgment is kept in the person's sealed settings key `compute.disclosures`, as `{"search:parallel": <version>}`; and `ur disclosures` shows and acknowledges them at a terminal (§15.1). No engine is asked whose text the person hasn't accepted, and the policy builder signs no search line that names an engine without its text. Both at version 1, which no release has shown yet:
 
 ```text
+search:brave · version 1 · asks before the first search
+Summary: Brave reads this search; URnetwork doesn't see it
+
 Could be exposed
-- Parallel, the search provider, reads each search and its results. It may keep them and use them to
-  train its models, though not linked to you.
+- Brave, the search provider, reads each search. It keeps searches for up to 90 days, with the
+  internet address they came from, which is an exit's and not yours. Its site says that it doesn't
+  train on searches, but its terms don't promise that.
+- If Brave can't answer, Parallel gets the same search, but only while Not private is on, and then
+  both may have read it. The answer names the company it came from. If you choose Brave alone,
+  Parallel gets nothing.
+- Each search is a public USDC payment on the Base blockchain from URnetwork's payment address, so
+  anyone can count URnetwork's searches and see when they happen.
+- URnetwork's servers keep which of your network's agents searched in each minute for 72 hours. If
+  both Brave's records and URnetwork's were taken in that time, they could tie the search to your
+  network.
+- The exit that carries a search sees that it goes to Brave, and its size and timing.
+- So never search for passwords, secrets or personal details.
+
+Private
+- URnetwork's servers never see a search or its results. They learn only that your network searched,
+  with which company, when, and what it cost.
+- Brave sees an exit's address and URnetwork's payment address, never you, your device or your
+  network.
+- Results are not stored in your history. It keeps what you searched for, which company answered,
+  what it cost with the payment's number, and how many results came back.
+
+search:parallel · version 1 · asks before the first search
+Summary: Parallel and Vercel read this search, and Parallel may train on it; URnetwork doesn't see it
+
+Could be exposed
+- Parallel, the search provider, reads each search, a sentence that says what it is for, and its
+  results. It may keep them and use them to train its models, though not linked to you.
+- Parallel gets a search only while Not private is on: when Brave can't answer it, or when you
+  choose Parallel. If you choose Brave alone, Parallel gets nothing.
 - Vercel, which runs Parallel's search service, sees each search too.
 - Each search is a public USDC payment on the Base blockchain from URnetwork's payment address, so
   anyone can count URnetwork's searches and see when they happen.
@@ -8117,11 +8152,11 @@ Could be exposed
 
 Private
 - URnetwork's servers never see a search or its results. They learn only that your network searched,
-  when, and what it cost.
+  with which company, when, and what it cost.
 - Parallel sees an exit's address and URnetwork's payment address, never you, your device or your
   network.
-- Results are not stored in your history, which keeps only what you searched for and how many
-  results came back.
+- Results are not stored in your history. It keeps what you searched for, which company answered,
+  what it cost with the payment's number, and how many results came back.
 ```
 
 - **When.** Before a person's first search, and again once a new version of the text has passed its grace (§2.8), `web_search` answers `disclosure_required`, naming `search:parallel`, through the Harness, MCP, `ur web-search` and the sdk alike, until the person acknowledges that version.
@@ -8177,7 +8212,7 @@ Codex and Claude Code each have a built-in web search that their vendor's API ru
 
 - **Resource.** `compute:search`, action `query` (§16.2). Default: every member device and its agents, in personal and Team networks (§16.5); a network may narrow it to subjects or turn it off.
 - **The `compute` block** (§16.4) gains `"search": {"enabled": true, "modes": ["fast", "turbo", "basic", "advanced"], "engines": ["brave", "parallel"], "day_max": 2000}`. `engines` names those the network leaves on, every one where it is left out; it changes no order. The device enforces `modes` and `engines`, since the broker never sees a request's mode and learns the engine only once the engine has the query; the broker enforces `day_max`, the network's searches a UTC day, never above §9.11's search cap.
-- **The person's choice.** One row of the Models settings, and `ur models set --search-engine auto|brave|parallel`, hold a person's searches to one engine or leave them to the policy's order, which `auto` is; it is kept in their sealed `models` settings as `search_engine`. A search held to one engine goes to no other, and fails where that one can't take it. `ur web-search --engine` only narrows within that choice and the network's rule, and the tool takes no engine from a model. Of two versions of the settings that weren't confirmed, one that names an engine holds.
+- **The person's choice.** One row of the Models settings, and `ur models set --search-engine auto|brave|parallel`, hold a person's searches to one engine or leave them to the policy's order, which `auto` is; it is kept in their sealed `models` settings as `search_engine`. A search held to one engine goes to no other, and fails where that one can't take it or its privacy tier is off (21.6). `ur web-search --engine` only narrows within that choice and the network's rule, and the tool takes no engine from a model. Of two versions of the settings that weren't confirmed, one that names an engine holds.
 - **The web search clause.** A network's searches run under the compute terms' web search clause (21.11), which it accepts when it turns search on: with the compute terms at its first purchase, or, for a network that bought before search shipped, when an Owner or Admin first turns search on in the apps' compute settings. Each acceptance follows the clause's text, shown by the apps' checkout or compute settings (`Compute().AcceptTerms`, §15.3) or by `ur compute terms accept` on /dev/tty (§15.1), and is recorded by the checkout with a first purchase or by `POST api/compute/terms` (§14.3) from an untagged device of an Owner or Admin; api keeps it in `compute_terms`, the broker's projection carries it, and the broker admits no search for a network without it. The broker's refusal comes after the question has reached Parallel, with the request for the price, so the device doesn't rely on it: before each search it reads `GET api/compute/terms`, keeping no answer, and sends nothing, for the price neither, until the network accepted the version published now and `search_open` says that the broker takes its searches. Without the acceptance, or with an older version's, which the broker would still admit, the tool answers `terms_required`, naming the fix, an Owner or Admin accepting the clause, which `ur web-search` shows them at a terminal; with no clause published or searches not open it answers `search_off`, with the terms unread `unavailable`, and from a device that may not read them, a tagged sidecar, `device_refused`, which says that searches don't work from it.
 - **Budgets.** Searches spend from the same budgets as inference (§16.4): $5 a day and $50 a month per agent by default (CO-35), about 410 searches a day at $0.012 each; and, since a modified client can name new agent ids (21.5), at most `day_max` searches a day per network, 2,000 (about $24) by default, which the network's policy may lower, and raise only to the broker's search cap.
 - **The search cap.** Whatever the policy says, the broker admits a network's searches only up to §9.11's cap: 200 a day until 7 days after its oldest unreversed paid lot, 2,000 after, more only by URnetwork's review of its payment history. A fraudster administers its own network's policy, so `day_max` bounds nothing for one, and a card charged back takes back both the percentage CO-29 counts on and the USDC already paid; the cap per network and §9.11's limits per payer bound what a stolen card can cash out (§10.8, Q-SRCH-15).
@@ -8279,7 +8314,7 @@ If the test shows a `payTo` does not outlive the broker's round trip, or that Ve
 
 **D-SRCH-13 (proposed).** A search authorization that settles after the ticket joining it to its network was lost is URnetwork's expense, counted per UTC day in aggregate and charged to no network; the signer classes each authorization at its finality cursor, keeps each day's issued, settled, attributed and unattributed totals with no network, and keeps those not yet final under `max_unsettled`; `compute_reconcile` balances each day at 04:00 UTC, Base's settlements equal to the kind-6 charges' cost plus that expense; and per-search rows are purged every 5 minutes, none kept past 72 hours. *Why:* R2-09: Q-SRCH-11 keeps no join of payee to network, so a lost map's settlements cannot be charged but must still be counted; a daily deletion let a row outlive 72 hours by almost a day.
 
-**D-SRCH-14 (decided by the owner, decision 1498).** Web search has two engines behind one tool, from the first day: Brave Search, the default, and Parallel. The signed policy's line orders them and holds each to its host, its ceiling and, for Brave, its payee; the next engine takes over only before a payment, so a search is paid once; the answer names the engine and those passed over; the person may hold their searches to one, and a network may leave one out. URnetwork names itself to both, and never goes round a refusal. *Why:* half the price and page passages an agent can read, with a second engine where the first can't answer. It amends D-SRCH-1, D-SRCH-2, D-SRCH-6 and Q-SRCH-12.
+**D-SRCH-14 (decided by the owner, decision 1498).** Web search has two engines behind one tool, from the first day: Brave Search, the default, and Parallel. The signed policy's line orders them and holds each to its host, its ceiling and, for Brave, its payee; the next engine takes over only before a payment, so a search is paid once; the answer names the engine and those passed over; the person may hold their searches to one, and a network may leave one out. Each engine goes by its own privacy tier, Brave's Privacy light and Parallel's Not private (owner decision 1557). URnetwork names itself to both, and never goes round a refusal. *Why:* half the price and page passages an agent can read, with a second engine where the first can't answer. It amends D-SRCH-1, D-SRCH-2, D-SRCH-6 and Q-SRCH-12.
 
 ### 21.14 Questions
 
@@ -21015,7 +21050,7 @@ Outside these, a person can still give a lab their work through sidecar's neighb
 
 Whatever sidecar hands to a model passes the person's `tee_only` and `allow` and the network's `assurance_floor` and `providers`, as its own model calls do (§6.4): a run it sends a harness (D-FL-1), what its tools give a harness's session (D-FL-2), and what its agents send to support (D-FL-3). A person's own keys are refused the same way (§56.9). Q-GPLAN-6 bound a managed Antigravity because "Sidecar starts the process that sends the work, so the policy that governs what sidecar sends governs it"; the same reason binds every way sidecar sends. A Team's floor binds its members as the person's TEE only binds them, and the stricter of the two holds.
 
-**The switch is "Not private" now** (CO-204, §59.5; being built, 2026-12-25). "TEE only" on is "Not private" off, with everything that this section says of it, and web search stops too.
+**The switch is "Not private" now** (CO-204, §59.5; being built, 2026-12-25). "TEE only" on is "Not private" off, with everything that this section says of it, and web search then asks Brave alone, never Parallel, as it does under a Team's floor (§21.6, owner decision 1557).
 
 **A run sent to an attached session** (D-FL-1). Before it opens the run's thread (§7.12's Asking), the asking device checks the run as the router checks a plan's model (§30.7):
 
@@ -24614,8 +24649,8 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
 | Pill | What it means | Who has it in version 1 |
 |---|---|---|
 | **Enterprise privacy** | It runs on your own device. Or your device checked all the code that can read your work, and a named company answers for the machine | Local models. An enclave in your own Google Cloud, on Intel TDX |
-| **Privacy light** | It runs in protected hardware, but part of that isn't proven: the provider's own code, or who owns the machine | Chutes; Partner P once its gate passes; Cathedral, Hippius and Lium; an enclave in your own cloud on AMD |
-| **Not private** | The provider reads what you send | engy, SayGM; your own ChatGPT, Grok or Google AI plan; models in attached harnesses; web search by Brave or Parallel |
+| **Privacy light** | It runs in protected hardware, but part of that isn't proven: the provider's own code, or who owns the machine | Chutes; Partner P once its gate passes; Cathedral, Hippius and Lium; an enclave in your own cloud on AMD; web search by Brave, which has no such hardware and is here by the owner's word (59.2) |
+| **Not private** | The provider reads what you send | engy, SayGM; your own ChatGPT, Grok or Google AI plan; models in attached harnesses; web search by Parallel |
 
 - **One place explains them:** a page shown once, before a person's first use of anything off their device, then kept in Settings › Models. Its Continue is the permission. Nothing asks about a model or a provider again.
 - **One setting:** a switch for each pill on that page. All start on. A person can leave on only the one they want.
@@ -24648,12 +24683,13 @@ pill(model or enclave):
 
 - **The signed policy says the most a provider may have.** The device can lower that by its own checks and never raise it. So a server can't promote a provider, and a claimed holder counts for nothing until its evidence passes.
 - **A failed check still refuses the call,** as today. A pill never excuses it.
-- **Privacy light is a list the policy keeps,** since what each lacks differs. To be on it a provider needs isolation in hardware, and its gate passed.
-- **Cathedral** is on it by the owner's word. It has no TEE label: its machines are protected from outside, but Cathedral and URnetwork can run commands inside (CO-143). The page says so by name.
+- **Privacy light is a list the policy keeps,** since what each lacks differs. To be on it a provider needs isolation in hardware, and its gate passed, with two exceptions by the owner's word:
+- **Cathedral** has no TEE label: its machines are protected from outside, but Cathedral and URnetwork can run commands inside (CO-143). The page says so by name.
+- **Brave's search** ([owner decision 1557](DESIGN.md#od-1557)) runs in no protected hardware. Brave reads each search and keeps it for up to 90 days, so it can never be Enterprise privacy, which says that nobody else can read the work. The page says all of it by name. Parallel, which may train on searches, stays Not private.
 - **A provider's pill** is the best its models or machines can have today. Where they differ, each model's own pill rules.
 - **The labels `A1`, `A2`, `AP` and `none` and the holder stay** in the detail behind a tap, in the record, and in `--json`.
 - **A person's own provider key (§56)** gives "Not private", by the last line of the rule: whoever runs that address reads what it is sent, and the device can't check it. That holds for an address of the person's own too, since sidecar can't tell what stands behind it.
-- **As built (2026-12-25).** The policy's lines are `tiers: [{id, tier, name, since_ms}]`, keyed by the company's disclosure. They and the page's text, the disclosure `models:tiers`, come together or not at all. A company that has no line is Not private. Only a provider with a TEE label, a local model or an enclave may have a higher line, and a policy that says otherwise is refused. Under a policy from before the page, the earlier prompts ask as they did.
+- **As built (2026-12-25).** The policy's lines are `tiers: [{id, tier, name, since_ms}]`, keyed by the company's disclosure. They and the page's text, the disclosure `models:tiers`, come together or not at all. A company that has no line is Not private. Only a provider with a TEE label, a local model, an enclave or Brave's search, which may be Privacy light and no more, may have a higher line, and a policy that says otherwise is refused. Under a policy from before the page, the earlier prompts ask as they did.
 - **What the device's check gives.** A model shows Enterprise privacy only at A2, its code measured and its holder known. An enclave shows it at A1 or A2. So a computer in the person's own Google Cloud (Intel TDX, A1) has Enterprise privacy, and one in their own AWS (AMD, AP) and Cathedral's have Privacy light.
 
 ### 59.3 Where the pills show
@@ -24664,13 +24700,13 @@ pill(model or enclave):
 | Under an answer (T1) | "Qwen4 35B A3B · Privacy light", the tier that run had. A tap names Chutes, the holder and what was checked |
 | Create remote harness (T3), an enclave's card, Bridge's enclaves | Beside the seller |
 | Plans, attached harnesses, and a person's own provider keys | "Not private" |
-| Web search: each search's card, and its settings | Beside the engine that answered: "Brave · Not private" or "Parallel · Not private" (CO-207) |
+| Web search: each search's card, and its settings | Beside the engine that answered, and beside each engine in the settings: "Brave · Privacy light" or "Parallel · Not private" (CO-207, owner decision 1557) |
 | `ur models`, `ur enclave ls` | A tier column |
 | ur.io's price list and products page | On each model and seller |
 
 The words are always in the pill, so its color is never the only sign. Enterprise privacy is green, Privacy light has a pale outline, Not private a grey one.
 
-`GET /compute/tiers` carries the same for ur.io: `privacy_tiers`, with the page's version, revision and words in each language and every company with its tier, a `tier` on each price, and `search_tier` (built, 2026-12-25).
+`GET /compute/tiers` carries the same for ur.io: `privacy_tiers`, with the page's version, revision and words in each language and every company with its tier, a `tier` on each price, each search engine's included, and `search_tier`, the least private of the engines' (built, 2026-12-25 and 27).
 
 ### 59.4 The page: "Model privacy" (T86)
 
@@ -24681,8 +24717,8 @@ The words are always in the pill, so its color is never the only sign. Enterpris
 > *Local models · Your own Google Cloud*
 >
 > **Privacy light** · on
-> Runs in protected hardware, but we can't prove everything. Chutes' own code isn't checked, and we don't know who owns its machines. Cathedral and URnetwork can run commands inside Cathedral's machines.
-> *Chutes · Cathedral*
+> Only partly private: some of these companies can read what you send, and we can't prove everything. Chutes runs in protected hardware, but its own code isn't checked, and we don't know who owns its machines. Cathedral and URnetwork can run commands inside Cathedral's machines. Brave's search has no protected hardware: Brave reads each search and keeps it for up to 90 days. Its site says that it doesn't train on searches, but its terms don't promise that.
+> *Chutes · Cathedral · web search by Brave*
 >
 > **Not private** · on
 > The provider reads what you send.
@@ -24710,9 +24746,9 @@ The words are always in the pill, so its color is never the only sign. Enterpris
 - **What off does.** The tier's models leave the picker's list, under "2 tiers are off". No run, child, schedule, program, mentor, reviewer or alternate uses one. An enclave of that tier can't be made, and one that already exists is marked and gets no new work until the person decides. A model is refused as `model_refused` with the reason `tier`, a search with the same reason. An enclave that already runs goes on running, but gets no new prompt, start, child, program or mailbox grant. The prompts, `ur install` and MCP say "Not private is off" where they said "TEE only is on".
 - **A run whose model's tier goes off** stops before its next call and asks for another model. It never moves to another tier by itself.
 - **Not private off** is today's "TEE only", all of it: no plan, and nothing handed to a connected harness (§47.6). `tee_only` is read as that, and the switch replaces it.
-- **Web search follows its provider's pill.** With "Not private" off there is none, until a search provider earns a higher one, and an agent that needs it is told why. Reading a page (§22) is not a provider's search and goes on.
+- **Web search follows each engine's own pill** (owner decision 1557; §21.6). With "Not private" off Brave answers, and where it can't the search fails with that reason: nothing goes to Parallel, whatever engine is set. With "Privacy light" off Brave gets nothing. With "Enterprise privacy" alone there is no search, and an agent that needs one is told why. `tee_only` and a Team's `assurance_floor` above `none` count as "Not private" off here too. Reading a page (§22) is not a provider's search and goes on.
 - **Settings from before carry over.** `tee_only` on becomes "Not private" off. A network that set `anonymous_private` to false keeps mail away from machines whose holder isn't named until an admin has seen the new switches. Elsewhere in this document `tee_only` and "TEE only" mean "Not private" off.
-- **Enterprise privacy alone** leaves local models, and enclaves in the person's own Google Cloud, until 59.7.
+- **Enterprise privacy alone** leaves local models, and enclaves in the person's own Google Cloud, until 59.7, and no web search.
 
 ### 59.6 What it replaces
 
@@ -24723,7 +24759,7 @@ The words are always in the pill, so its color is never the only sign. Enterpris
 | `enclave:<slug>` asks before the first enclave there | The page. Creating one is still approved, since it costs money, with its pill on the card |
 | `anonymous_private`, off by default (CO-116) | Gone: Privacy light on means its models may read mail. A network that wants mail on Enterprise alone turns the tier off |
 | `search:parallel` asks before the first search (CO-31) | The page (CO-207) |
-| "TEE only" | "Not private" off, which now stops web search too |
+| "TEE only" | "Not private" off, which now keeps web searches from Parallel too |
 
 **What still asks,** since it isn't about who reads a model's input: connecting an account or a plan, which is the sign-in itself; connecting a provider key of the person's own (§56); anything sent, published or bought; publishing listeners; writing to support; importing someone else's skills.
 
@@ -24761,14 +24797,14 @@ Not built, and not part of the first release.
 - **D-PMT-4 (decided, CO-204).** A switch for each tier, all on at first, for a person and for a network.
 - **D-PMT-5 (decided, CO-202, CO-203).** Version 1 has Chutes, the pills, the page and the setting.
 - **D-PMT-6 (decided, CO-208).** A run never changes tier by itself. Within Enterprise privacy it may move between named holders, each named under its answer.
-- **D-PMT-7 (decided, CO-207).** A search provider wears a pill, is on the page, and follows the switches, as any other provider.
+- **D-PMT-7 (decided, CO-207, owner decision 1557).** A search provider wears a pill, is on the page, and follows the switches, as any other provider. Brave's is Privacy light, by the owner's word, and Parallel's Not private.
 
 ### 59.10 Questions
 
 - **Q-PMT-1. Which pill has a model without a TEE?** *Options:* (a) a third one, "Not private"; (b) "Privacy light". *Answer:* (a). *Decider:* owner, decided 2026-12-24 (CO-205).
 - **Q-PMT-2. What does the top tier take?** *Options:* (a) full attestation and a named holder; (b) full attestation alone. *Answer:* (a). *Decider:* owner, decided 2026-12-24 (CO-205).
 - **Q-PMT-3. Where are the tiers disclosed?** *Options:* (a) on one page, shown once, and then in Settings; (b) in Settings alone. *Answer:* (a). *Decider:* owner, decided 2026-12-24 (CO-205).
-- **Q-PMT-4. Does web search join the page?** *Answer:* yes. Parallel is named under "Not private", wears the pill, and its own prompt goes. *Decider:* owner, decided 2026-12-24 (CO-207).
+- **Q-PMT-4. Does web search join the page?** *Answer:* yes. Parallel is named under "Not private", wears the pill, and its own prompt goes. *Decider:* owner, decided 2026-12-24 (CO-207). Brave, which joined later, is named under "Privacy light" (owner decision 1557).
 - **Q-PMT-5. What does a person see who has already accepted a provider's own prompt?** *Answer:* the page, once. What they accepted was narrower. *Decider:* owner, decided 2026-12-24 (CO-208).
 - **Q-PMT-6. May "Enterprise privacy" models move between named holders during a run?** *Answer:* yes, within the tier, each named under its answer. *Decider:* owner, decided 2026-12-24 (CO-208).
 
@@ -24780,10 +24816,11 @@ Not built, and not part of the first release.
 | "Enterprise privacy" on a laptop's own model is read as a certificate | The page says why it has the pill: it runs on your own device. We claim no certification |
 | Nobody asks before mail goes to a "Not private" model | The page says a model may read mail, the pill is on the model as it is picked, and a person or an admin can turn the tier off. The owner chose this (CO-204) |
 | A provider's tier is wrong | The policy that lists it is signed, and the device's own checks can only lower it |
+| "Privacy light" is read as "Brave can't read it" | The page says in its first words that some of these companies can read what is sent, and names Brave, what it reads and for how long. The owner chose the level (owner decision 1557) |
 
 ## Appendix A. Decision register
 
-Every D- item, 770 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner decided (CO-181, CO-183), D-JJ-4, D-JJ-7, D-SKO-3, D-SKO-5 and D-SKO-7, which they decided too (CO-211, CO-213), D-JJ-2, D-JJ-3, D-JJ-5, D-JJ-6, D-MANY-1 to D-MANY-6, D-SKO-1 and D-SKO-2, taken as recommended under CO-188, D-IMP-4, which the owner deferred (CO-99, item 1), D-FL-1 to D-FL-7, which the owner decided (CO-115), D-TIER-37, decided under standing acceptance (QD-2078), and D-TIER-1 to D-TIER-36, D-TIER-38 and D-TIER-39, which the owner decided (CO-118 to CO-131, CO-138 to CO-140, UI-71 to UI-73, UI-77); each stands as the design unless the owner overrides it. The rows of §55 to §59 say for themselves what the owner decided.
+Every D- item, 770 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner decided (CO-181, CO-183), D-JJ-4, D-JJ-7, D-SKO-3, D-SKO-5 and D-SKO-7, which they decided too (CO-211, CO-213), D-JJ-2, D-JJ-3, D-JJ-5, D-JJ-6, D-MANY-1 to D-MANY-6, D-SKO-1 and D-SKO-2, taken as recommended under CO-188, D-IMP-4, which the owner deferred (CO-99, item 1), D-FL-1 to D-FL-7, which the owner decided (CO-115), D-GAMMA-6, which the owner decided (owner decision 1565), D-TIER-37, decided under standing acceptance (QD-2078), and D-TIER-1 to D-TIER-36, D-TIER-38 and D-TIER-39, which the owner decided (CO-118 to CO-131, CO-138 to CO-140, UI-71 to UI-73, UI-77); each stands as the design unless the owner overrides it. The rows of §55 to §59 say for themselves what the owner decided.
 
 | Id | § | Decision |
 |---|---|---|
@@ -24890,7 +24927,7 @@ Every D- item, 770 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-GAMMA-3 | §10 | Reconcile charges at cost, bills and dollars paid daily by provider (R-GAMMA-4). |
 | D-GAMMA-4 | §10 | Users never touch gamma; the balance stays a closed loop. |
 | D-GAMMA-5 | §10 | Forecast per §10.4, compare provider balances with trailing spend hourly and report realized margin from dollars paid weekly. Insufficient provider credit yields `capacity`. Only §10.10’s named TEE accounts require a broker balance hold. A failed Chutes gamma hold pages the operator and supplies a retry time. It cannot trigger spending. |
-| D-GAMMA-6 | §10 | One switch, `sidecarctl compute chains stop`, stops every mint, spend, transfer and x402 signature at once; any operator on call sets it, the hourly wallet check and the web search watcher each set it on unexplained activity, and two operators clear it. Paid models, enclaves and searches answer `paused`; customers' balances are dollars in URnetwork's ledger and are not touched. |
+| D-GAMMA-6 | §10 | One switch, `sidecarctl compute chains stop`, stops every mint, spend, transfer and x402 signature at once; any operator on call sets it, the hourly wallet check and the web search watcher each set it on unexplained activity, and two people clear it together, the owner and the builder. Paid models, enclaves and searches answer `paused`; customers' balances are dollars in URnetwork's ledger and are not touched. *(decided; owner decision 1565)* |
 | D-ENC-1 | §11 | An enclave is a named line of incarnations; each is a tagged, sponsored sidecar whose keys are made in its VM and bound in its evidence, admitted by the verifying person's device, an agents' enclave's as one of its sponsor's devices (D-ENC-16), and revoked at its stop. |
 | D-ENC-2 | §11 | The enclave platform contract, EPC-1 above all, gates every enclave provider; the reference provider serves development, CI and staging only, the production policy and catalog listing none of its profiles or shapes, and until a Bittensor provider passes no user is offered an enclave but in their own cloud (D-ENC-20). |
 | D-ENC-3 | §11 | Default egress on, mode `auto` unless the network's policy for `tag:enclave` says otherwise; `direct` only by an outward action. |
@@ -24979,7 +25016,7 @@ Every D- item, 770 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-SRCH-11 | §21 | Before signing, the signer screens each payee against the sanctions lists, and, once the gate shows the gateway's payees fresh, refuses any address with a past; an authorization is valid at most 3 minutes; one settled by any sender but the facilitator is kept with its network as a sanctions record and flagged; and the broker caps each network's searches a day by the age of its paid credit, a cap its policy cannot raise. |
 | D-SRCH-12 | §21 | The payer key sits in `searchsigner`, apart from the broker: the broker admits and holds by network and never sees a payee or nonce, which the device seals to the signer; the signer never sees a network; the ticket joining them lives in memory only, with persistence off; per-search rows keep their minute 72 hours; and the signer keeps its issued nonces durably, read from two Base sources. |
 | D-SRCH-13 | §21 | A search authorization that settles after the ticket joining it to its network was lost is URnetwork's expense, counted per UTC day in aggregate and charged to no network; the signer classes each authorization at its finality cursor, keeps each day's issued, settled, attributed and unattributed totals with no network, and keeps those not yet final under `max_unsettled`; `compute_reconcile` balances each day at 04:00 UTC, Base's settlements equal to the kind-6 charges' cost plus that expense; and per-search rows are purged every 5 minutes, none kept past 72 hours. |
-| D-SRCH-14 | §21 | Web search has two engines behind one tool, from the first day: Brave Search, the default, and Parallel. The signed policy's line orders them and holds each to its host, its ceiling and, for Brave, its payee; the next engine takes over only before a payment, so a search is paid once; the answer names the engine and those passed over; the person may hold their searches to one, and a network may leave one out. URnetwork names itself to both, and never goes round a refusal. |
+| D-SRCH-14 | §21 | Web search has two engines behind one tool, from the first day: Brave Search, the default, and Parallel. The signed policy's line orders them and holds each to its host, its ceiling and, for Brave, its payee; the next engine takes over only before a payment, so a search is paid once; the answer names the engine and those passed over; the person may hold their searches to one, and a network may leave one out. Each engine goes by its own privacy tier, Brave's Privacy light and Parallel's Not private (owner decision 1557). URnetwork names itself to both, and never goes round a refusal. |
 | D-FETCH-1 | §22 | `web_fetch` is a core tool on every leg, extracting one page on the device into `FetchedPage` with no model. |
 | D-FETCH-2 | §22 | Fetches leave through URnetwork's network (`auto`, or `exits` by policy), never directly from a device, their bytes counted as transfer, with no compute charge. |
 | D-FETCH-3 | §22 | Listed URLs are R; a URL the agent composed in a tainted run is outward action 23, `fetch_unlisted_url`; once tainted, the person's own URLs stay listed and uncounted, and other unapproved fetches stop at 10 a turn the person drives. |
@@ -25557,7 +25594,7 @@ Every D- item, 770 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-PMT-4 | §59 | A switch for each tier, all on at first, for a person and for a network. *(decided; CO-204; being built)* |
 | D-PMT-5 | §59 | Version 1 has Chutes, the pills, the page and the setting. *(decided; CO-202, CO-203; being built)* |
 | D-PMT-6 | §59 | A run never changes tier by itself. Within Enterprise privacy it may move between named holders. *(decided; CO-208; being built)* |
-| D-PMT-7 | §59 | A search provider wears a pill, is on the page, and follows the switches, as any other provider. *(decided; CO-207; being built)* |
+| D-PMT-7 | §59 | A search provider wears a pill, is on the page, and follows the switches, as any other provider; Brave's is Privacy light and Parallel's Not private. *(decided; CO-207, owner decision 1557; being built)* |
 
 ## Appendix B. Question register
 
@@ -27297,7 +27334,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-204 | one pill on every model and provider, one page, one setting; e.g. Dana leaves only "Enterprise privacy" on, and no run of hers leaves her devices for anything else | §59.3 → §59.4 → §59.5; PMT-1, PMT-3, PMT-4 | being built (2026-12-25) |
 | CO-205 | three pills, the top one for full attestation and a named holder, shown once and then in Settings; e.g. a seller that only claims a named holder keeps "Privacy light" | §59.2, §59.4; PMT-1, PMT-2 | being built (2026-12-25) |
 | CO-206 | a model on the device is "Enterprise privacy"; e.g. Dana chats on her phone with the local model, and the page of the tiers never opens | §59.2; PMT-1, PMT-2 | being built (2026-12-25) |
-| CO-207 | web search wears its pill and has no prompt of its own; e.g. an agent's search card reads "Parallel · Not private", and with that tier off it is told why there is no search | §59.4 → §21.6; PMT-2, PMT-3 | being built (2026-12-25) |
+| CO-207 | web search wears its pill and has no prompt of its own; e.g. an agent's search card reads "Brave · Privacy light"; with Not private off a search that Brave can't answer fails, and the agent is told that Parallel's tier is off (owner decision 1557) | §59.4 → §21.6; PMT-2, PMT-3 | being built (2026-12-25) |
 | CO-208 | the last two answers on the tiers; e.g. Dana accepted Chutes' own prompt last month, and sees the page of the tiers once | §59; PMT-2 | being built, 2026-12-25 |
 | CO-209 | the last answers on Go apps; e.g. `ur go build` needs no file beside `ur`, and a refusal by App Review leaves the rest of the iPhone app as it is | §58.3, §58.9; WASM-3 | being built, 2026-12-25 |
 | CO-210 | a Go app hears its own changes; e.g. one part of Dana's app writes `menu.md`, and another part that follows the folder is told, with `ev.Own` set | §58.5.1; WASM-15 | being built, 2026-12-25 |

@@ -162,12 +162,12 @@ func (self *WebSearchTool) SearchSurface(ctx context.Context, args *WebSearchSur
 	if err != nil {
 		return nil, err
 	}
-	engines, err := self.checkNetwork(ctx, line, arguments.Mode, args.Engine)
+	may, err := self.checkNetwork(ctx, line, arguments.Mode, args.Engine)
 	if err != nil {
 		return nil, err
 	}
 	// never asked (see the file header's disclosure row)
-	engines, err = self.covered(ctx, engines, func(verdict *ComputeDisclosureVerdict, summary string) error { return verdict.Required(summary) })
+	engines, err := self.covered(ctx, may.engines, func(verdict *ComputeDisclosureVerdict, summary string) error { return verdict.Required(summary) })
 	if err != nil {
 		return nil, err
 	}
@@ -191,11 +191,13 @@ func (self *WebSearchTool) SearchSurface(ctx context.Context, args *WebSearchSur
 	ctx = device.context(ctx)
 	payments := []*WebSearchPayment{}
 	answer, err := self.searcher.Search(ctx, &WebSearchQuery{
-		Objective: arguments.Objective,
-		Queries:   arguments.Queries,
-		Mode:      arguments.Mode,
-		Engines:   engines,
-		AgentId:   args.AgentId,
+		Objective:  arguments.Objective,
+		Queries:    arguments.Queries,
+		Mode:       arguments.Mode,
+		Engines:    engines,
+		TierOff:    may.tierOff,
+		AllowsTier: self.allowsTier,
+		AgentId:    args.AgentId,
 		BeforePay: func(payment *WebSearchPayment) error {
 			payments = append(payments, payment)
 			if args.BeforePay != nil {

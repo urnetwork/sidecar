@@ -137,6 +137,19 @@ func testAttestSearchLine(t *testing.T) json.RawMessage {
 	return line
 }
 
+// The texts of the line's engines, without which it isn't signed.
+func testAttestSearchDisclosures(t *testing.T) []*ComputePolicyDisclosureChange {
+	t.Helper()
+	changes := []*ComputePolicyDisclosureChange{}
+	for _, entry := range testWebSearchLine(t).Engines {
+		changes = append(changes, &ComputePolicyDisclosureChange{
+			Change:     ComputePolicyDisclosureFact,
+			Disclosure: testAttestBuildDisclosure(WebSearchDisclosureId(entry.Engine), 1, 0, 14, entry.Engine+" one"),
+		})
+	}
+	return changes
+}
+
 func testAttestServicesLine(t *testing.T) json.RawMessage {
 	t.Helper()
 	definition, err := os.ReadFile(filepath.Join("testdata", "oauth", "definitions", "google.json"))
@@ -419,9 +432,10 @@ func TestPolicyBuilderAppliesChanges(t *testing.T) {
 				{Provider: "teetest", Model: "test-model-27b", ProviderModelId: "chute-test-0002"},
 				{Provider: "teetest", Model: "test-model-70b", ProviderModelId: "chute-test-0003"},
 			},
-			Search:   testAttestSearchLine(t),
-			Services: testAttestServicesLine(t),
-			Custody:  []*ComputePolicyCustody{{Provider: "teetest", Registry: "test-registry", Chips: []*ComputePolicyChip{chip}}},
+			Search:      testAttestSearchLine(t),
+			Disclosures: testAttestSearchDisclosures(t),
+			Services:    testAttestServicesLine(t),
+			Custody:     []*ComputePolicyCustody{{Provider: "teetest", Registry: "test-registry", Chips: []*ComputePolicyChip{chip}}},
 			Revoke: &ComputePolicyRevoked{
 				Profiles:   []string{"teetest-2026.12.1"},
 				Chips:      []*ComputePolicyChip{chip},
@@ -703,6 +717,7 @@ func TestPolicyBuilderPutsAndRemovesPlans(t *testing.T) {
 	builder, keys, _ := newTestAttestBuilder(t, false, testAttestNow)
 	changes := testAttestFirstChanges()
 	changes.Search = testAttestSearchLine(t)
+	changes.Disclosures = append(changes.Disclosures, testAttestSearchDisclosures(t)...)
 	changes.Services = testAttestServicesLine(t)
 	first, err := builder.Build(&ComputePolicyBuildArgs{Changes: changes})
 	if err != nil {

@@ -13,7 +13,7 @@
 | Pill | Version 1 |
 |---|---|
 | Enterprise privacy | local models; an enclave in the person's own Google Cloud on Intel TDX |
-| Privacy light | Chutes, Partner P, Cathedral, Hippius, Lium; an enclave in the person's own cloud on AMD |
+| Privacy light | Chutes, Partner P, Cathedral, Hippius, Lium; an enclave in the person's own cloud on AMD; web search by Brave (owner decision 1557) |
 | Not private | engy, SayGM; plans; models in attached harnesses; web search by Parallel |
 
 ## Steps
@@ -36,7 +36,7 @@ Do 1 to 5 together. Retiring a prompt before the page and the switch exist would
 - **Cathedral has no TEE label,** so a rule on labels alone would call it Not private. Its tier comes from the policy's list, by the owner's word (CO-198). The page must say that Cathedral and URnetwork can run commands inside.
 - **An enclave's creation still asks,** as an approval, because it costs money. Only its disclosure goes.
 - **The page is needed even if every remote tier but one is off.** It is the permission, and the App Store requires one before personal data goes to a third party's AI (5.1.2(i)).
-- **Web search is a provider like any other** (CO-201): "Parallel · Not private" on each search card, and no search while "Not private" is off. Tell the agent why, so it doesn't retry. The check goes in the search tool itself (`cli/cmd_websearch.go`, and §21.6's tool), since it isn't a model call.
+- **Web search is a provider like any other** (CO-201): "Brave · Privacy light" or "Parallel · Not private" on each search card, and each engine asked only while its own tier is on (owner decision 1557): with "Not private" off Brave alone, and nothing for Parallel. Tell the agent why there is no search, so it doesn't retry. The check goes in the search tool itself (`cli/cmd_websearch.go`, and §21.6's tool), since it isn't a model call.
 - **Continue doesn't cover** a plan's sign-in, listeners, support or imports.
 - **A run nobody is attached to** waits with "Needs you". An enclave's runs use their sponsor's answer, tagged sidecars the network's.
 - **The EEA and the UK** keep their rule. Show why Chutes is off there.

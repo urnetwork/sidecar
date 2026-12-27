@@ -5,9 +5,11 @@
 //	"tiers": [{"id": "inference:chutes", "tier": "light", "name": "Chutes", "since_ms": …}, …]
 //
 // The id is the provider's disclosure, so one list names model sellers, enclave providers, plans, attached harnesses and
-// web search. A provider it doesn't name is Not private. Only what a device can check may stand above that: a provider
-// without protected hardware is refused a higher tier, and Enterprise privacy is taken only where this device's own
-// checks bear it out (modelTierOf and its callers), so a policy can't promise what no device proved.
+// web search. A provider it doesn't name is Not private. What stands above that has protected hardware, with one
+// exception by the owner's word (decision 1557): Brave's search may be Privacy light, though Brave reads each search on
+// machines of its own. No other search engine may be above Not private, and none is Enterprise privacy. Enterprise
+// privacy is taken only where this device's own checks bear it out (modelTierOf and its callers), so a policy can't
+// promise what no device proved.
 //
 // The line and the disclosure models:tiers, the page that explains the pills, come together or not at all. In a policy
 // from before them a provider in protected hardware is Privacy light, all others are Not private, and each provider's
@@ -87,6 +89,11 @@ func (self *ComputePolicy) highestTier(id string) ModelTier {
 	return ModelTierNotPrivate
 }
 
+// The pill of a web search by engine: its line's, and Not private for an engine without one or with one that isn't known.
+func (self *ComputePolicy) SearchTier(engine string) ModelTier {
+	return self.highestTier(WebSearchDisclosureId(engine)).Lower(ModelTierLight)
+}
+
 // The tiers line and the page together, each provider once, with a name, and none above what its kind can show.
 func (self *ComputePolicy) checkTiers(settings *AttestSettings) error {
 	page := self.tiersPage()
@@ -126,6 +133,10 @@ func (self *ComputePolicy) checkTiers(settings *AttestSettings) error {
 			}
 		case ComputeDisclosureFamilyEnclave:
 			continue
+		case ComputeDisclosureFamilySearch:
+			if slug == WebSearchEngineBrave && line.Tier == ModelTierLight {
+				continue
+			}
 		}
 		return computePolicyFormatError("tiers.%s has a tier its provider can't show", line.Id)
 	}

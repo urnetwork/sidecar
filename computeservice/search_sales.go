@@ -49,23 +49,27 @@ func computeSearchSales(question *computeSalesQuestion) computeSalesVerdict {
 	if len(versions) == 0 {
 		return computeSalesClosed("no_catalog")
 	}
-	// the offer a device makes from that policy and that catalog at an engine's price: one engine that takes it is
-	// enough, asked in the order the line names them
+	// the offer a device makes from that policy and that catalog at an engine's price: one engine that takes it, and
+	// whose privacy tier the network has on, is enough
 	offer := &protocol.ComputeSearchAuthorizeRequest{Asset: line.Asset[:], Network: line.Network}
 	refusal = computeSearchEngineClosed()
+	engines := []string{}
 	for _, entry := range line.Engines {
-		refusal = admission.checkOffer(question.ctx, offer, &computeSearchParsed{
+		offered := admission.checkOffer(question.ctx, offer, &computeSearchParsed{
 			engine: entry.Engine, amount: admission.settings.GatewayAmounts[entry.Engine], catalogVersion: versions[0].Version,
 		})
-		if refusal == nil {
-			break
+		if offered != nil {
+			refusal = offered
+			continue
 		}
+		engines = append(engines, entry.Engine)
 	}
-	if refusal != nil {
+	if len(engines) == 0 {
 		return computeSalesRefused(refusal)
 	}
+	refusal = nil
 	for caller := range question.callers {
-		_, _, refusal = admission.checkCaller(question.ctx, caller, engine.clock.Now())
+		_, _, refusal = admission.checkCaller(question.ctx, caller, engines, engine.clock.Now())
 		if refusal == nil || refusal.Reason == ComputeSearchOffReasonClause && admission.ledger().ClausePublished() {
 			return computeSalesOpenUntil(until)
 		}
