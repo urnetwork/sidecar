@@ -416,6 +416,13 @@ func (self *TlsComponent) Name() string {
 	return tlsComponentName
 }
 
+var _ SidecarActiveComponent = (*TlsComponent)(nil)
+
+// Whether a public name waits to come back: only a daemon that stays up opens it. An open one keeps the sockets active.
+func (self *TlsComponent) Active() bool {
+	return self.given.waits()
+}
+
 // Follows one generation: the manager calls the certificate routes on its api until env.Ctx ends, an order or a status
 // read certs answered 401 going once more under a new token (tlsCertRenewingApi), and its push feed's notices on topic
 // tls ask for the rows at once. A generation whose dispatcher has no push client yet attaches without hints, and the

@@ -118,7 +118,12 @@ func newTlsFrontLink(grantId []byte, host string, until time.Time) ([]byte, *tls
 	if _, err := cryptorand.Read(secret); err != nil {
 		return nil, nil, err
 	}
-	return secret, &tlsFrontLink{secretSha256: sha256.Sum256(secret), grantId: bytes.Clone(grantId), host: host, until: until}, nil
+	return secret, tlsFrontLinkOf(secret, grantId, host, until), nil
+}
+
+// The link that secret opens.
+func tlsFrontLinkOf(secret []byte, grantId []byte, host string, until time.Time) *tlsFrontLink {
+	return &tlsFrontLink{secretSha256: sha256.Sum256(secret), grantId: bytes.Clone(grantId), host: host, until: until}
 }
 
 // When the link of value ends, a link URL's t or a __Host-ur-link cookie, if it opens conn under grant, the endpoint's

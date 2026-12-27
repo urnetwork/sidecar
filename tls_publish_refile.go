@@ -319,6 +319,9 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 		endpoint.refreshVisitorGrant()
 	}
 	self.relink(name)
+	if self.keeper != nil {
+		self.keeper.publishChanged(name)
+	}
 
 	// step 4
 	if off {
