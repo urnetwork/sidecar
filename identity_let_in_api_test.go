@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -175,4 +176,42 @@ func TestARemovalGoesAgainUntilApiCountsItsDevice(t *testing.T) {
 	world.clock.advance(letInMinRetryInterval)
 	round("once the device counts", true, []string{"ok"}, 1, 0)
 	round("after it", true, nil, 0, 0)
+}
+
+// The removal of a device as compromised names at once what it parks, before the log carries it, and the same once it does.
+// Any other names nothing, and so does one that a proposal carries, which the network has yet to agree to.
+func TestARemovalNamesWhatItParks(t *testing.T) {
+	world, _ := newRemoveTestWorld(t, true)
+	net := newTestConfigNet(t)
+	own := testConfigDevice{sidecarId: world.selfId, memberId: net.ownerMemberId, key: testConfigDeviceKey("own")}
+	net.admitDevice(net.owner, own, 0)
+	laptop, before, since := net.device("laptop", net.ownerMemberId), net.device("before", net.ownerMemberId), net.device("since", net.ownerMemberId)
+	net.admitDevice(own, laptop, 0)
+	net.admitDevice(laptop, before, 0)
+	sinceN := net.n + 1
+	net.admitDevice(laptop, since, 0)
+	world.sidecar.setAuthority(&letInTestAuthority{revokeTestAuthority: world.authority, net: net})
+
+	revoke := net.compromise(laptop, sinceN)
+	signed := net.sign(own, bridge.SignedType_SIGNED_SIDECAR_REVOKE, revoke)
+	check := func(name string) {
+		t.Helper()
+		cascade := world.sidecar.cascadeWith(&sidecarPendingRemove{id: "a removal", signed: signed})
+		if cascade == nil || !slices.Equal(cascade.Parks, []LetInParked{{SidecarId: since.sidecarId}}) || !slices.Equal(cascade.Stands, []Id{before.sidecarId}) {
+			t.Errorf("%s: %+v", name, cascade)
+		}
+	}
+	check("before the log carries it")
+	net.mustPost(own, bridge.SignedType_SIGNED_SIDECAR_REVOKE, revoke)
+	check("once it does")
+	for name, other := range map[string][]byte{
+		"as lost": net.sign(own, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(since, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST)),
+		"proposed": net.sign(own, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, &protocol.AuthorityProposal{
+			Header: net.header(), StatementType: uint32(bridge.SignedType_SIGNED_SIDECAR_REVOKE), Statement: testConfigMarshal(t, revoke),
+		}),
+	} {
+		if cascade := world.sidecar.cascadeWith(&sidecarPendingRemove{id: "another", signed: other}); cascade != nil {
+			t.Errorf("a removal %s: %+v", name, cascade)
+		}
+	}
 }

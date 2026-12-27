@@ -5,6 +5,7 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -118,6 +119,95 @@ func TestAProposalIsHandedInOnceTheTeamAgreed(t *testing.T) {
 	} {
 		if admission, err := team.letInDevice(team.adminC).VerifyAdmission(cosigned[0].Signed, proposal, now); !errors.Is(err, ErrLetInInvalid) {
 			t.Errorf("a cosign with %s: %+v %v", name, admission, err)
+		}
+	}
+}
+
+// Who removes a device as compromised hands in what the log parked by it: each that it let in since, and what those let in,
+// and not what it let in before, which is named as standing on. Who lifts a park hands that in, signed later than the
+// removal. A removal as lost says nothing of others.
+func TestWhatACompromiseParksIsHandedIn(t *testing.T) {
+	net := newTestConfigNet(t)
+	member, laptop := net.consentedMember("somebody")
+	phone, tablet, watch := net.device("their phone", member), net.device("their tablet", member), net.device("their watch", member)
+	net.admitDevice(laptop, phone, 0)
+	sinceN := net.n + 1
+	net.admitDevice(laptop, tablet, configCapabilityBrowser)
+	net.admitDevice(tablet, watch, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.compromise(laptop, sinceN))
+	now := time.UnixMilli(net.timeMs)
+
+	// what the owner's device hands in of parks and lifts, after that it stands
+	last := func(count int) *sidecarLetInWire {
+		t.Helper()
+		letIns := net.log.State().letInsBy(net.owner.sidecarId)
+		if len(letIns) != 1+count {
+			t.Fatalf("%d statements, want %d", len(letIns)-1, count)
+		}
+		return letIns[len(letIns)-1].wire
+	}
+	names := func(cascade *LetInCascade) (parks []Id, stands []Id) {
+		for _, parked := range cascade.Parks {
+			if parked.Browser != (parked.SidecarId == tablet.sidecarId) {
+				t.Errorf("%s a browser: %t", parked.SidecarId, parked.Browser)
+			}
+			parks = append(parks, parked.SidecarId)
+		}
+		return parks, cascade.Stands
+	}
+	sorted := func(sidecarIds ...Id) []Id {
+		slices.SortFunc(sidecarIds, Id.Cmp)
+		return sidecarIds
+	}
+	removal := last(1)
+	parks, stands := names(removal.Cascade)
+	if !slices.Equal(parks, sorted(tablet.sidecarId, watch.sidecarId)) || !slices.Equal(stands, []Id{phone.sidecarId}) {
+		t.Fatalf("parked %v, standing on %v", parks, stands)
+	}
+	compromisedId, at, err := net.letInDevice(net.owner).VerifyCompromise(removal.Signed, nil, now)
+	if err != nil || compromisedId != laptop.sidecarId || at == 0 {
+		t.Fatalf("the removal: %s at %d, %v", compromisedId, at, err)
+	}
+	if letIns := net.log.State().letInsBy(tablet.sidecarId); letIns != nil {
+		t.Errorf("a parked device hands in %d", len(letIns))
+	}
+	if admission, err := net.letInDevice(net.owner).VerifyAdmission(removal.Signed, nil, now); !errors.Is(err, ErrLetInInvalid) {
+		t.Errorf("the removal as an admission: %+v %v", admission, err)
+	}
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMISSION_CONFIRM, &protocol.AdmissionConfirm{Header: net.header(), SidecarId: tablet.sidecarId.Bytes()})
+	lift := last(2)
+	admission, err := net.letInDevice(net.owner).VerifyAdmission(lift.Signed, nil, now)
+	if err != nil || !admission.Confirms || admission.OwnPerson || admission.SidecarId != tablet.sidecarId || admission.At <= at {
+		t.Fatalf("the lift: %+v %v, after a removal at %d", admission, err, at)
+	}
+	again := net.log.State().letInsBy(net.owner.sidecarId)
+	parks, stands = names(again[len(again)-2].wire.Cascade)
+	if !slices.Equal(parks, []Id{watch.sidecarId}) || !slices.Equal(stands, sorted(phone.sidecarId, tablet.sidecarId)) {
+		t.Errorf("after the lift: parked %v, standing on %v", parks, stands)
+	}
+	if letIns := net.log.State().letInsBy(tablet.sidecarId); len(letIns) == 0 || letIns[0].id == "stands" {
+		t.Error("a device whose park was lifted doesn't say again that it stands")
+	}
+
+	net.mustPost(phone, bridge.SignedType_SIGNED_OWNER_CONFIRM, net.ownerConfirm(watch))
+	letIns := net.log.State().letInsBy(phone.sidecarId)
+	admission, err = net.letInDevice(phone).VerifyAdmission(letIns[len(letIns)-1].wire.Signed, nil, now)
+	if err != nil || !admission.Confirms || !admission.OwnPerson || admission.SidecarId != watch.sidecarId || admission.At <= at {
+		t.Errorf("their own lift: %+v %v", admission, err)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(watch, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	last(2)
+
+	for name, signed := range map[string][]byte{
+		"as lost":        net.sign(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(laptop, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST)),
+		"of itself":      net.sign(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.compromise(net.owner, sinceN)),
+		"by another":     net.sign(phone, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.compromise(laptop, sinceN)),
+		"an admission":   net.sign(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(watch, nil, false, 0, 0)),
+		"at no position": net.sign(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{Header: &bridge.StatementHeader{NetworkId: net.networkId.Bytes(), Nonce: make([]byte, 16), NotAfterMs: net.timeMs + testConfigHourMs}, SidecarId: laptop.sidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE, SinceN: sinceN}),
+	} {
+		if sidecarId, at, err := net.letInDevice(net.owner).VerifyCompromise(signed, nil, now); !errors.Is(err, ErrLetInInvalid) {
+			t.Errorf("a removal %s: %s at %d, %v", name, sidecarId, at, err)
 		}
 	}
 }
